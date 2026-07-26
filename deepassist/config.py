@@ -50,7 +50,6 @@ TOOL_TIMEOUT = float(os.getenv("DEEPASSIST_TOOL_TIMEOUT", "300"))
 # 행(hang) 걸린 클라 도구가 heartbeat만 계속 보내면 서버가 무한 대기한다 → 절대 상한으로 차단.
 # 이 시간을 넘으면 heartbeat가 와도 강제 타임아웃. 대형 빌드 여유를 위해 기본 30분.
 TOOL_MAX_TIMEOUT = float(os.getenv("DEEPASSIST_TOOL_MAX_TIMEOUT", "1800"))
-MAX_SESSIONS = int(os.getenv("DEEPASSIST_MAX_SESSIONS", "200"))
 CORS_ORIGINS = [o.strip() for o in os.getenv("DEEPASSIST_CORS_ORIGINS", "*").split(",")]
 # 문제 진단 시 DEBUG로 올리면 SDK 메시지 타입·상세 로그가 노출된다.
 LOG_LEVEL = os.getenv("DEEPASSIST_LOG_LEVEL", "INFO").upper()
@@ -73,24 +72,21 @@ try:
 except Exception:  # noqa: BLE001 — 잘못된 JSON이어도 서버는 떠야 함
     MCP_SERVERS = {}
 
-# 자동 RAG 선검색+주입 (dev_agent_client _auto_rag_search 대응). 질문마다 지식베이스를
-# 검색해 결과가 있으면 프롬프트에 주입 — 로컬 모델이 rag_search 도구 결과를 스스로 활용
-# 못 하고 "없다"고 답하는 문제를 결정론적으로 해소.
-AUTO_RAG = _bool("DEEPASSIST_AUTO_RAG", True)
-AUTO_RAG_TOP_K = int(os.getenv("DEEPASSIST_AUTO_RAG_TOP_K", "6"))
+# ── 도구 분류 (§5) — 단일 출처: tools/registry.py ──
+# 도구 이름·클라이언트명·비활성 내장은 모두 레지스트리에서 파생한다(과거엔 4곳에 흩어져
+# 드리프트했다). 도구 추가/변경은 tools/registry.py 한 곳만 고친다. registry는 SDK를 import
+# 하지 않으므로 여기서 안전하게 가져올 수 있다(config는 SDK 미설치에도 import되어야 함).
+from .tools import registry as _registry   # noqa: E402
 
-# ── 도구 분류 (§5) ──
 # 클라 위임 도구: 모델에는 mcp__deepassist__<name> 으로 노출. 서버 FS 오염을 막기
 # 위해 SDK 내장 동종 도구(DISABLED_BUILTINS)는 disallowed_tools로 제거한다.
-DELEGATED_TOOLS = ["bash", "read", "write", "edit", "glob", "grep"]
-DISABLED_BUILTINS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep"]
-
+DELEGATED_TOOLS = _registry.DELEGATED_NAMES
+DISABLED_BUILTINS = _registry.DISABLED_BUILTINS
 # 위임 시 tool_request.tool_name 으로 보낼 클라이언트측 도구명 매핑.
 # ⚠ 검증(§11): 재사용하는 VSCode tool-executor가 기대하는 이름과 일치해야 한다.
-CLIENT_TOOL_NAME = {
-    "bash": "Bash", "read": "Read", "write": "Write",
-    "edit": "Edit", "glob": "Glob", "grep": "Grep",
-}
+CLIENT_TOOL_NAME = _registry.CLIENT_TOOL_NAME
+# 서버직접 지식(RAG) 도구 이름 — orchestrator allow 목록이 참조(과거 하드코딩 튜플 제거).
+KNOWLEDGE_TOOL_NAMES = _registry.KNOWLEDGE_TOOL_NAMES
 
 
 def skills_option():

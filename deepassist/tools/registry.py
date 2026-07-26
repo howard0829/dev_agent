@@ -1,0 +1,85 @@
+"""도구 레지스트리 — 위임/지식 MCP 도구의 단일 출처(SSOT).
+
+도구의 이름·클라이언트명·설명·파라미터 스키마를 여기 한 곳에서 정의하고,
+config(목록·매핑·비활성 내장) · tools/delegated(@tool 등록) · tools/knowledge(@tool 등록) ·
+orchestrator(allow 목록)가 **모두 이 리스트에서 파생**한다. 도구를 추가/변경할 때 이 파일만
+고치면 되므로, 이전처럼 이름이 4곳에 흩어져 조용히 드리프트하지 않는다.
+
+⚠ 이 모듈은 claude_agent_sdk를 import하지 않는다 — config가 SDK 미설치 환경에서도 import되어야
+하므로. 프롬프트(prompts.DEEPASSIST_TOOL_GUIDE)의 사용법 문구는 튜닝 산출물이라 손으로 유지하되,
+아래 이름과 반드시 일치해야 한다(정합성은 테스트로 감시).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class DelegatedTool:
+    """클라이언트(VSCode 확장)에 위임되는 워크스페이스 도구.
+
+    모델에는 ``mcp__deepassist__<mcp_name>`` 으로 노출되고, 위임 시
+    ``tool_request.tool_name = client_name`` 으로 클라 tool-executor가 실행한다.
+    """
+    mcp_name: str                        # 모델 노출명 (mcp__deepassist__<mcp_name>)
+    client_name: str                     # 위임 tool_name (클라 tool-executor case)
+    description: str                     # @tool 설명(모델용)
+    params: dict                         # @tool 파라미터 스키마
+    shadows_builtin: str | None = None   # 끌 SDK 내장 도구명(DISABLED_BUILTINS)
+
+
+@dataclass(frozen=True)
+class KnowledgeTool:
+    """서버에서 직접 실행되는 지식(RAG) 도구. rag.search의 함수를 호출한다."""
+    name: str                            # 모델 노출명 (mcp__knowledge__<name>)
+    description: str
+    params: dict                         # @tool 파라미터 스키마 (단일 인자)
+    rag_fn: str                          # 호출할 rag.search 함수명
+    extra_kwargs: dict = field(default_factory=dict)   # 예: rag_search의 top_k=6
+
+
+# ── 위임 도구 (순서 = create_sdk_mcp_server tools 순서 유지) ──
+DELEGATED: list[DelegatedTool] = [
+    DelegatedTool("bash",  "Bash",  "사용자 PC 셸에서 명령을 실행한다.",
+                  {"command": str}, "Bash"),
+    DelegatedTool("read",  "Read",  "파일을 읽는다. file_path는 슬래시 경로(Windows도 D:/... 형식, 공백 허용).",
+                  {"file_path": str}, "Read"),
+    DelegatedTool("write", "Write", "파일을 생성/덮어쓴다.",
+                  {"file_path": str, "content": str}, "Write"),
+    DelegatedTool("edit",  "Edit",  "파일의 문자열을 치환한다. 먼저 read로 현재 내용을 확인할 것.",
+                  {"file_path": str, "old_string": str, "new_string": str}, "Edit"),
+    DelegatedTool("glob",  "Glob",  "패턴으로 파일 경로를 찾는다. path에 검색 대상 폴더(슬래시 경로) 지정.",
+                  {"pattern": str, "path": str}, "Glob"),
+    DelegatedTool("grep",  "Grep",  "정규식으로 파일 내용을 검색한다. path에 검색 대상 폴더(슬래시 경로) 지정.",
+                  {"pattern": str, "path": str}, "Grep"),
+]
+
+# ── 지식(RAG) 도구 (서버직접) ──
+KNOWLEDGE: list[KnowledgeTool] = [
+    KnowledgeTool(
+        "rag_search",
+        "코드/문서 지식베이스(벡터 DB)를 의미 검색한다. 표준·요구사항 ID(예: STD-LOG-24), "
+        "기술 개념, 오류 메시지, 문서 섹션 등을 조회할 때 사용. 결과가 반환되면 그 내용을 "
+        "근거로 답하고, 결과에 있는 항목을 '없다'고 하지 마라.",
+        {"query": str}, "search_knowledge", {"top_k": 6}),
+    KnowledgeTool(
+        "lookup_symbol",
+        "지식 DB에서 심볼(함수/클래스/구조체) 정의와 위치를 찾는다. 이름을 정확히 알 때 rag_search보다 정밀.",
+        {"symbol": str}, "lookup_symbol"),
+    KnowledgeTool(
+        "get_file_outline",
+        "지식 DB에서 파일의 심볼 아웃라인(함수/클래스 목록)을 얻는다. 파일 전체 구조 파악용.",
+        {"file_path": str}, "get_file_outline"),
+    KnowledgeTool(
+        "get_callgraph",
+        "지식 DB에서 함수의 콜그래프(호출하는/호출받는 함수)를 얻는다. 의존·영향 범위 추적용.",
+        {"function_name": str}, "get_callgraph"),
+]
+
+
+# ── 파생 헬퍼 (config가 재노출) ──
+DELEGATED_NAMES: list[str] = [t.mcp_name for t in DELEGATED]
+CLIENT_TOOL_NAME: dict[str, str] = {t.mcp_name: t.client_name for t in DELEGATED}
+DISABLED_BUILTINS: list[str] = [t.shadows_builtin for t in DELEGATED if t.shadows_builtin]
+KNOWLEDGE_TOOL_NAMES: tuple[str, ...] = tuple(t.name for t in KNOWLEDGE)

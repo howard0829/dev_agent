@@ -12,6 +12,7 @@ from typing import Any
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
+from . import registry
 from .. import config
 from ..protocol import MessageType as MT
 from ..ws.session import Session
@@ -93,38 +94,18 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
     return _text(output, is_error=not success)
 
 
+def _make_delegated_tool(session: Session, spec: registry.DelegatedTool):
+    """레지스트리 스펙 하나를 위임형 @tool 로 만든다(spec별 클로저 바인딩)."""
+    async def _handler(args: dict[str, Any], _name: str = spec.mcp_name) -> dict:
+        return await _delegate(session, _name, args)
+    _handler.__name__ = spec.mcp_name   # 6개가 모두 '_handler'가 되지 않게
+    return tool(spec.mcp_name, spec.description, spec.params)(_handler)
+
+
 def build_delegated_server(session: Session):
-    """세션 bridge에 바인딩된 위임형 MCP 서버를 생성한다."""
+    """세션 bridge에 바인딩된 위임형 MCP 서버를 생성한다.
 
-    @tool("bash", "사용자 PC 셸에서 명령을 실행한다.", {"command": str})
-    async def bash(args: dict[str, Any]) -> dict:
-        return await _delegate(session, "bash", args)
-
-    @tool("read", "파일을 읽는다. file_path는 슬래시 경로(Windows도 D:/... 형식, 공백 허용).",
-          {"file_path": str})
-    async def read(args: dict[str, Any]) -> dict:
-        return await _delegate(session, "read", args)
-
-    @tool("write", "파일을 생성/덮어쓴다.", {"file_path": str, "content": str})
-    async def write(args: dict[str, Any]) -> dict:
-        return await _delegate(session, "write", args)
-
-    @tool("edit", "파일의 문자열을 치환한다. 먼저 read로 현재 내용을 확인할 것.",
-          {"file_path": str, "old_string": str, "new_string": str})
-    async def edit(args: dict[str, Any]) -> dict:
-        return await _delegate(session, "edit", args)
-
-    @tool("glob", "패턴으로 파일 경로를 찾는다. path에 검색 대상 폴더(슬래시 경로) 지정.",
-          {"pattern": str, "path": str})
-    async def glob(args: dict[str, Any]) -> dict:
-        return await _delegate(session, "glob", args)
-
-    @tool("grep", "정규식으로 파일 내용을 검색한다. path에 검색 대상 폴더(슬래시 경로) 지정.",
-          {"pattern": str, "path": str})
-    async def grep(args: dict[str, Any]) -> dict:
-        return await _delegate(session, "grep", args)
-
-    return create_sdk_mcp_server(
-        name="deepassist", version="0.1.0",
-        tools=[bash, read, write, edit, glob, grep],
-    )
+    도구 목록·이름·설명·스키마는 tools/registry.DELEGATED(SSOT)에서 파생한다.
+    """
+    tools = [_make_delegated_tool(session, spec) for spec in registry.DELEGATED]
+    return create_sdk_mcp_server(name="deepassist", version="0.1.0", tools=tools)

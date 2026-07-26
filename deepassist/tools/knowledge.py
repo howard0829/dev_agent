@@ -15,6 +15,8 @@ from typing import Any
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
+from . import registry
+
 logger = logging.getLogger(__name__)
 
 
@@ -45,42 +47,22 @@ def _call(fn_name: str, **kwargs) -> dict:
         return _text(f"[knowledge] {fn_name} 오류: {e}")
 
 
+def _make_knowledge_tool(spec: registry.KnowledgeTool):
+    """레지스트리 스펙 하나를 서버직접 @tool 로 만든다.
+
+    도구는 단일 인자를 받아 그 값을 rag.search의 해당 함수에 같은 이름으로 전달한다
+    (rag_search만 top_k=6 등 extra_kwargs 추가). 기존 개별 정의와 동작 동일.
+    """
+    param = next(iter(spec.params))   # 단일 인자명 (query/symbol/file_path/function_name)
+
+    async def _handler(args: dict[str, Any], _spec: registry.KnowledgeTool = spec,
+                       _param: str = param) -> dict:
+        return _call(_spec.rag_fn, **{_param: args.get(_param, ""), **_spec.extra_kwargs})
+    _handler.__name__ = spec.name
+    return tool(spec.name, spec.description, spec.params)(_handler)
+
+
 def build_knowledge_server(session=None):
-    @tool(
-        "rag_search",
-        "코드/문서 지식베이스(벡터 DB)를 의미 검색한다. 표준·요구사항 ID(예: STD-LOG-24), "
-        "기술 개념, 오류 메시지, 문서 섹션 등을 조회할 때 사용. 결과가 반환되면 그 내용을 "
-        "근거로 답하고, 결과에 있는 항목을 '없다'고 하지 마라.",
-        {"query": str},
-    )
-    async def rag_search(args: dict[str, Any]) -> dict:
-        return _call("search_knowledge", query=args.get("query", ""), top_k=6)
-
-    @tool(
-        "lookup_symbol",
-        "지식 DB에서 심볼(함수/클래스/구조체) 정의와 위치를 찾는다. 이름을 정확히 알 때 rag_search보다 정밀.",
-        {"symbol": str},
-    )
-    async def lookup_symbol(args: dict[str, Any]) -> dict:
-        return _call("lookup_symbol", symbol=args.get("symbol", ""))
-
-    @tool(
-        "get_file_outline",
-        "지식 DB에서 파일의 심볼 아웃라인(함수/클래스 목록)을 얻는다. 파일 전체 구조 파악용.",
-        {"file_path": str},
-    )
-    async def get_file_outline(args: dict[str, Any]) -> dict:
-        return _call("get_file_outline", file_path=args.get("file_path", ""))
-
-    @tool(
-        "get_callgraph",
-        "지식 DB에서 함수의 콜그래프(호출하는/호출받는 함수)를 얻는다. 의존·영향 범위 추적용.",
-        {"function_name": str},
-    )
-    async def get_callgraph(args: dict[str, Any]) -> dict:
-        return _call("get_callgraph", function_name=args.get("function_name", ""))
-
-    return create_sdk_mcp_server(
-        name="knowledge", version="0.1.0",
-        tools=[rag_search, lookup_symbol, get_file_outline, get_callgraph],
-    )
+    """지식(RAG) 도구 목록은 tools/registry.KNOWLEDGE(SSOT)에서 파생한다."""
+    tools = [_make_knowledge_tool(spec) for spec in registry.KNOWLEDGE]
+    return create_sdk_mcp_server(name="knowledge", version="0.1.0", tools=tools)

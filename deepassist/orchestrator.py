@@ -35,8 +35,7 @@ class Orchestrator:
         from .tools.knowledge import build_knowledge_server
 
         allowed = [f"mcp__deepassist__{t}" for t in config.DELEGATED_TOOLS]
-        allowed += [f"mcp__knowledge__{t}" for t in
-                    ("rag_search", "lookup_symbol", "get_file_outline", "get_callgraph")]
+        allowed += [f"mcp__knowledge__{t}" for t in config.KNOWLEDGE_TOOL_NAMES]
 
         # in-process MCP(위임·knowledge) + .env로 등록한 외부 MCP 병합.
         mcp_servers = {
