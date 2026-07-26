@@ -11,6 +11,10 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 권위 있는 설계 문서: **`docs/design/architecture.md`**. 코드 주석의 `§N`은 이 문서의 절을
 가리킨다(예: `⚠ 검증(§11)`).
 
+**개발자 인수인계 종합 문서: [`memory/handover.html`](memory/handover.html)** — 전체 구조·개발
+환경·query 라이프사이클 다이어그램. **살아있는 문서**이므로 의미있는 구조/흐름/계약 변경 시 그 문서
+"§11 유지보수 규칙"에 따라 해당 섹션과 변경 이력을 함께 갱신할 것.
+
 **기능 도메인 경계·세션 분할 가이드: [`docs/module-map.md`](docs/module-map.md).** 저장소는 6개 논리
 도메인(ws-transport / orchestration / tools / rag / vscode-client / core-infra)으로 나뉘며, 각 도메인
 폴더에 스코프 `CLAUDE.md`가 있다. **특정 도메인만 검토·수정하는 세션**은 그 폴더를 작업 디렉토리로

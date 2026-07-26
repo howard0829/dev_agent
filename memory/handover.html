@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepAssist 인수인계 문서</title>
+<style>
+  :root{
+    --bg:#F4F7FA; --surface:#FFFFFF; --surface-2:#EDF2F7; --border:#D3DDE6;
+    --text:#16212E; --muted:#57677A; --faint:#8496A6;
+    --accent:#2E7D95; --accent-strong:#1F6480; --accent-2:#B27C22;
+    --client:#2E7D95; --client-bg:#E3EFF3;
+    --server:#3E7A54; --server-bg:#E6F1E9;
+    --llm:#8A5AA8; --llm-bg:#EFE7F4;
+    --warn:#B27C22; --warn-bg:#F7EFDD; --ok:#3E7A54; --ok-bg:#E6F1E9;
+    --code-bg:#EDF2F7;
+    --shadow:0 1px 2px rgba(16,33,46,.05),0 8px 24px -14px rgba(16,33,46,.22);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:1120px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0D131B; --surface:#131C26; --surface-2:#1A2531; --border:#26333F;
+      --text:#E4EAF1; --muted:#9DAFBE; --faint:#6E8090;
+      --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+      --client:#57B0CB; --client-bg:#123039;
+      --server:#68B584; --server-bg:#143025;
+      --llm:#B487D2; --llm-bg:#241a30;
+      --warn:#D8A54A; --warn-bg:#2A2313; --ok:#68B584; --ok-bg:#143025;
+      --code-bg:#0F1720;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 12px 32px -16px rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="light"]{ --bg:#F4F7FA; --surface:#FFFFFF; --surface-2:#EDF2F7; --border:#D3DDE6; --text:#16212E; --muted:#57677A; --accent:#2E7D95; --client:#2E7D95; --client-bg:#E3EFF3; --server:#3E7A54; --server-bg:#E6F1E9; --llm:#8A5AA8; --llm-bg:#EFE7F4; --warn:#B27C22; --warn-bg:#F7EFDD; --ok:#3E7A54; --ok-bg:#E6F1E9; --code-bg:#EDF2F7; }
+  :root[data-theme="dark"]{ --bg:#0D131B; --surface:#131C26; --surface-2:#1A2531; --border:#26333F; --text:#E4EAF1; --muted:#9DAFBE; --accent:#57B0CB; --client:#57B0CB; --client-bg:#123039; --server:#68B584; --server-bg:#143025; --llm:#B487D2; --llm-bg:#241a30; --warn:#D8A54A; --warn-bg:#2A2313; --ok:#68B584; --ok-bg:#143025; --code-bg:#0F1720; }
+
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,3rem) clamp(1rem,4vw,2.2rem)}
+  a{color:var(--accent)}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.5rem;margin-bottom:1.6rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.8rem,4.2vw,2.7rem);line-height:1.1;margin:.5rem 0 .5rem;letter-spacing:-.01em;font-weight:700}
+  .lede{color:var(--muted);max-width:70ch;font-size:1.03rem;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.02em;padding:.28rem .6rem;border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:1rem 1.3rem;margin:1.4rem 0;box-shadow:var(--shadow)}
+  nav.toc b{font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+  nav.toc ol{margin:.5rem 0 0;padding-left:1.3rem;columns:2;column-gap:2rem}
+  nav.toc a{text-decoration:none} nav.toc a:hover{text-decoration:underline}
+
+  h2{font-size:1.4rem;margin:2.8rem 0 .5rem;letter-spacing:-.01em;padding-top:.7rem;border-top:2px solid var(--border);scroll-margin-top:1rem}
+  h3{font-size:1.08rem;margin:1.5rem 0 .3rem}
+  h4{font-size:.95rem;margin:1.1rem 0 .2rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;font-family:var(--font-mono)}
+  p{margin:.5rem 0} .muted{color:var(--muted)}
+  ul,ol{padding-left:1.3rem;margin:.5rem 0} li{margin:.28rem 0}
+  code{font-family:var(--font-mono);font-size:.85em;background:var(--code-bg);padding:.1em .4em;border-radius:4px}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:.9rem 1rem;overflow-x:auto;font-family:var(--font-mono);font-size:.8rem;line-height:1.55;margin:.7rem 0}
+  pre code{background:none;padding:0}
+  table{border-collapse:collapse;width:100%;font-size:.88rem;margin:.8rem 0}
+  th,td{border:1px solid var(--border);padding:.5rem .7rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:600}
+  .scroll{overflow-x:auto;margin:1rem 0;border:1px solid var(--border);border-radius:12px;background:var(--surface);box-shadow:var(--shadow)}
+  .scroll svg{display:block;min-width:640px}
+  figcaption{font-size:.82rem;color:var(--muted);margin:.4rem .2rem 0;font-style:italic}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:1.1rem 1.3rem;margin:1rem 0;box-shadow:var(--shadow)}
+  .callout{border-radius:10px;padding:.8rem 1.1rem;margin:1rem 0;border:1px solid var(--border)}
+  .callout.warn{background:var(--warn-bg);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
+  .callout.ok{background:var(--ok-bg);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
+  .label{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.05em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  .pill{display:inline-block;font-family:var(--font-mono);font-size:.7rem;padding:.12rem .5rem;border-radius:999px;font-weight:600}
+  .p-client{color:var(--client);background:var(--client-bg)} .p-server{color:var(--server);background:var(--server-bg)} .p-llm{color:var(--llm);background:var(--llm-bg)}
+  .p-warn{color:var(--warn);background:var(--warn-bg)}
+  /* SVG diagram theming */
+  svg .box{fill:var(--surface);stroke:var(--border);stroke-width:1.4}
+  svg .box-client{fill:var(--client-bg);stroke:var(--client)} svg .box-server{fill:var(--server-bg);stroke:var(--server)} svg .box-llm{fill:var(--llm-bg);stroke:var(--llm)}
+  svg .lbl{fill:var(--text);font-family:var(--font-sans);font-size:13px}
+  svg .lbl-sm{fill:var(--muted);font-family:var(--font-mono);font-size:10.5px}
+  svg .lifeline{stroke:var(--border);stroke-width:1.2;stroke-dasharray:4 4}
+  svg .flow{stroke:var(--accent);stroke-width:1.6;fill:none}
+  svg .flow-ret{stroke:var(--muted);stroke-width:1.4;fill:none;stroke-dasharray:5 4}
+  svg .mlbl{fill:var(--text);font-family:var(--font-mono);font-size:11px}
+  svg .self{fill:var(--warn-bg);stroke:var(--warn)}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);color:var(--faint);font-size:.82rem}
+  .banner{background:var(--accent);color:#fff;border-radius:10px;padding:.7rem 1.1rem;margin:1.2rem 0;font-size:.9rem}
+  .banner b{color:#fff}
+  @media (prefers-color-scheme:dark){ .banner{color:#08131a} .banner b{color:#08131a} }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <div class="kick">Handover · 인수인계 문서</div>
+  <h1>DeepAssist — 전체 구조 &amp; 동작 인수인계</h1>
+  <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전트 루프 대신 <b>Claude Agent SDK를 core로 감싸고</b>, 워크스페이스 도구를 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조·개발 환경·최초 query부터 출력까지의 처리 흐름을 개발자 인수인계용으로 정리한다.</p>
+  <div class="meta">
+    <span class="tag">문서버전 <b>v1.0</b></span>
+    <span class="tag">기준 커밋 <b>341e269</b></span>
+    <span class="tag">최종 갱신 <b>2026-07-26</b></span>
+    <span class="tag">서버 <b>Python / FastAPI</b></span>
+    <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
+  </div>
+</header>
+
+<div class="banner">📌 <b>이 문서는 "살아있는 문서"다.</b> 의미있는 구조·흐름·계약 변경이 생기면 <a href="#maint" style="color:inherit;text-decoration:underline">§11 유지보수 규칙</a>에 따라 해당 섹션과 상단 <a href="#changelog" style="color:inherit;text-decoration:underline">변경 이력</a>을 갱신할 것.</div>
+
+<nav class="toc">
+  <b>목차</b>
+  <ol>
+    <li><a href="#overview">개요 &amp; 핵심 설계 결정</a></li>
+    <li><a href="#topology">배포 토폴로지</a></li>
+    <li><a href="#devenv">개발 환경 · 실행 · 빌드</a></li>
+    <li><a href="#components">전체 컴포넌트 구조</a></li>
+    <li><a href="#protocol">WebSocket 프로토콜</a></li>
+    <li><a href="#lifecycle">Query 라이프사이클 (입력→출력)</a></li>
+    <li><a href="#delegation">위임 도구 왕복 상세</a></li>
+    <li><a href="#llm">LLM 연결 경로</a></li>
+    <li><a href="#contracts">설정 SSOT · 계약 카탈로그</a></li>
+    <li><a href="#limits">알려진 제약 · 미완(§11)</a></li>
+    <li><a href="#maint">유지보수 — 문서 갱신 규칙</a></li>
+    <li><a href="#changelog">변경 이력</a></li>
+  </ol>
+</nav>
+
+<!-- ============ 1 ============ -->
+<h2 id="overview">1. 개요 &amp; 핵심 설계 결정</h2>
+<p>DeepAssist는 서버측 <b>오케스트레이션 계층</b>이다. Claude Agent SDK의 <code>query()</code> 옵션을 세션마다 조립하고, SDK가 yield하는 메시지를 UI 프로토콜로 번역한다. 실제 파일/셸 작업은 서버가 아니라 <b>사용자 PC(VSCode 확장)</b>에서 실행된다.</p>
+<h3>핵심 설계 결정 3가지</h3>
+<div class="card">
+<ol>
+  <li><b>SDK는 서버, 워크스페이스 도구는 클라 위임.</b> SDK 내장 도구(Bash/Read/Write/Edit/Glob/Grep)는 서버 FS에서 돌기 때문에 <code>disallowed_tools</code>로 끄고(<code>config.DISABLED_BUILTINS</code>), 동일 책임의 <b>위임형 MCP 도구</b>(<code>mcp__deepassist__*</code>)로 대체한다. 각 도구 handler는 세션 bridge로 <code>tool_request</code>를 클라에 보내고 <code>tool_result</code>를 기다린다.</li>
+  <li><b>서버·클라이언트는 물리적으로 다른 머신.</b> 서버는 클라이언트 OS(Windows/Linux)를 가정하지 않는다 — 경로는 <b>불투명 라벨</b>로 전달하고, 셸/위험명령 판별은 클라가 담당한다(멀티 OS 불변식).</li>
+  <li><b>LLM은 외부 LiteLLM 경유.</b> SDK는 <code>ANTHROPIC_BASE_URL</code>로 외부 LiteLLM(Anthropic 포맷 <code>/v1/messages</code>)에 붙고, LiteLLM이 vLLM/OpenAI로 변환한다. 이 리포는 DeepAssist(8000)만 기동한다.</li>
+</ol>
+</div>
+<p class="muted">권위 설계문서: <code>docs/design/architecture.md</code> (코드 주석의 <code>§N</code>). 도메인 경계·세션 분할: <code>docs/module-map.md</code>.</p>
+
+<!-- ============ 2 ============ -->
+<h2 id="topology">2. 배포 토폴로지</h2>
+<p><b>단일 머신이 아니다.</b> 3개 구역이 네트워크로 연결된다: 클라이언트 PC ↔ 서버 ↔ 외부 LLM 스택.</p>
+<figure class="scroll">
+<svg viewBox="0 0 1000 400" width="1000" role="img" aria-label="배포 토폴로지 다이어그램">
+  <!-- Client zone -->
+  <rect class="box-client" x="20" y="40" width="260" height="320" rx="12"/>
+  <text class="lbl" x="34" y="66" font-weight="700">① 클라이언트 PC <tspan class="lbl-sm">(Windows / Linux)</tspan></text>
+  <rect class="box" x="40" y="82" width="220" height="46" rx="8"/><text class="lbl" x="52" y="103">VSCode 확장</text><text class="lbl-sm" x="52" y="119">webview UI (chat / settings)</text>
+  <rect class="box" x="40" y="140" width="220" height="46" rx="8"/><text class="lbl" x="52" y="161">ws-client</text><text class="lbl-sm" x="52" y="177">WebSocket 통신</text>
+  <rect class="box" x="40" y="198" width="220" height="60" rx="8"/><text class="lbl" x="52" y="219">tool-executor</text><text class="lbl-sm" x="52" y="235">파일/Bash native 실행</text><text class="lbl-sm" x="52" y="249">dangerous-commands 체크</text>
+  <text class="lbl-sm" x="52" y="292">gtas.serverUrl =</text><text class="lbl-sm" x="52" y="307">ws://&lt;서버-IP&gt;:8000</text>
+  <text class="lbl-sm" x="52" y="335">.vsix 빌드: Node 20 LTS+</text>
+
+  <!-- Server zone -->
+  <rect class="box-server" x="360" y="40" width="300" height="320" rx="12"/>
+  <text class="lbl" x="374" y="66" font-weight="700">② 서버 <tspan class="lbl-sm">(Ubuntu 22.04 · Py 3.10+)</tspan></text>
+  <rect class="box" x="380" y="82" width="260" height="52" rx="8"/><text class="lbl" x="392" y="103">DeepAssist (:8000)</text><text class="lbl-sm" x="392" y="120">FastAPI /ws · /api/health</text>
+  <rect class="box" x="380" y="146" width="260" height="46" rx="8"/><text class="lbl" x="392" y="167">ws/handler · bridge · session</text><text class="lbl-sm" x="392" y="183">세션별 위임 브리지</text>
+  <rect class="box" x="380" y="204" width="260" height="46" rx="8"/><text class="lbl" x="392" y="225">Orchestrator</text><text class="lbl-sm" x="392" y="241">query() 옵션 조립 · 메시지 번역</text>
+  <rect class="box" x="380" y="262" width="260" height="46" rx="8"/><text class="lbl" x="392" y="283">Claude Agent SDK</text><text class="lbl-sm" x="392" y="299">에이전트 루프 (native 서브프로세스)</text>
+  <rect class="box" x="380" y="320" width="260" height="30" rx="8"/><text class="lbl-sm" x="392" y="339">rag/ 지식베이스 (서버직접, ~/.deepassist/knowledge)</text>
+
+  <!-- LLM zone -->
+  <rect class="box-llm" x="740" y="40" width="240" height="320" rx="12"/>
+  <text class="lbl" x="754" y="66" font-weight="700">③ 외부 LLM 스택</text>
+  <text class="lbl-sm" x="754" y="82">(이 리포 밖에서 별도 실행)</text>
+  <rect class="box" x="760" y="98" width="200" height="52" rx="8"/><text class="lbl" x="772" y="119">LiteLLM (:4000)</text><text class="lbl-sm" x="772" y="136">Anthropic /v1/messages</text>
+  <rect class="box" x="760" y="168" width="200" height="52" rx="8"/><text class="lbl" x="772" y="189">vLLM (:8080)</text><text class="lbl-sm" x="772" y="206">사내 로컬 모델 서빙</text>
+  <rect class="box" x="760" y="238" width="200" height="40" rx="8"/><text class="lbl" x="772" y="263">OpenAI 호환 (대안)</text>
+
+  <!-- connectors -->
+  <defs><marker id="arw" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/></marker></defs>
+  <line x1="280" y1="163" x2="358" y2="163" class="flow" marker-end="url(#arw)"/>
+  <text class="mlbl" x="286" y="155">WebSocket</text>
+  <text class="lbl-sm" x="286" y="180">user_message ▸ / ◂ tool_request</text>
+  <line x1="660" y1="285" x2="738" y2="130" class="flow" marker-end="url(#arw)"/>
+  <text class="mlbl" x="662" y="210" transform="rotate(-28 662 210)">ANTHROPIC_BASE_URL</text>
+  <line x1="860" y1="150" x2="860" y2="166" class="flow" marker-end="url(#arw)"/>
+</svg>
+</figure>
+<figcaption>클라 tool-executor는 자기 OS에서 파일/셸을 native 실행한다. 서버는 클라 워크스페이스를 직접 만지지 않고 경로를 라벨로만 보유한다.</figcaption>
+
+<table>
+<tr><th>구역</th><th>구성</th><th>포트</th><th>비고</th></tr>
+<tr><td><span class="pill p-client">클라이언트</span></td><td>VSCode 확장 (Windows 또는 Linux)</td><td>—</td><td>파일/셸 native 실행. <code>gtas.serverUrl</code>로 서버 접속</td></tr>
+<tr><td><span class="pill p-server">서버</span></td><td>DeepAssist (이 리포)</td><td><b>8000</b></td><td>Ubuntu 22.04 · Python 3.10+ · <code>DEEPASSIST_HOST=0.0.0.0</code></td></tr>
+<tr><td><span class="pill p-llm">외부</span></td><td>LiteLLM</td><td>4000</td><td>Anthropic 포맷 수신 → vLLM/OpenAI 변환</td></tr>
+<tr><td><span class="pill p-llm">외부</span></td><td>vLLM</td><td>8080</td><td>사내 로컬 모델. 모델명은 <code>/v1/models</code>로 조회</td></tr>
+</table>
+
+<!-- ============ 3 ============ -->
+<h2 id="devenv">3. 개발 환경 · 실행 · 빌드</h2>
+<h4>서버 (Python)</h4>
+<pre><code>cp .env.sample .env          # 최초 1회 — ANTHROPIC_BASE_URL(외부 LiteLLM) 등 조정
+pip install -r requirements.txt
+./start.sh                   # DeepAssist(8000)만 기동/정리
+python -m deepassist.main    # 단독 기동 (리포 루트에서 — rag 절대 import 해석)
+curl http://localhost:8000/api/health</code></pre>
+<h4>클라이언트 (VSCode 확장)</h4>
+<pre><code>./build_client.sh            # deepassist-vscode/ → .vsix (Node 20 LTS+)
+                             # 빌드마다 package.json patch 자동 증가 (NO_BUMP=1로 생략)</code></pre>
+<p>설치 후 webview 캐시 때문에 <b>Reload Window</b>가 필요할 수 있다. 확장을 바꾸면 <code>package.json</code> version을 올려야 VSCode가 업데이트로 인식한다(같은 버전 vsix는 갱신 안 됨).</p>
+<h4>정적 검사 (테스트 스위트 없음 — 현재 유일한 정적 확인 수단)</h4>
+<pre><code>python -m py_compile deepassist/*.py deepassist/ws/*.py deepassist/tools/*.py
+bash -n start.sh</code></pre>
+<div class="callout warn"><span class="label">주의</span> vLLM·LiteLLM은 <b>이 리포 밖에서 별도 실행</b>한다. <code>start.sh</code>는 DeepAssist(8000)만 띄운다. <code>.env</code>의 <code>ANTHROPIC_BASE_URL</code>로 외부 LiteLLM에 접속하며, 이 모델명은 LiteLLM의 <code>model_name</code>과 반드시 일치해야 한다.</div>
+
+<!-- ============ 4 ============ -->
+<h2 id="components">4. 전체 컴포넌트 구조</h2>
+<p>저장소는 <b>6개 논리 도메인</b>으로 나뉜다(상세: <code>docs/module-map.md</code>). <code>core/infra</code>는 모두가 참조만 하는 공유 계약층이다.</p>
+<figure class="scroll">
+<svg viewBox="0 0 1000 430" width="1000" role="img" aria-label="컴포넌트 구조 다이어그램">
+  <!-- client -->
+  <rect class="box-client" x="20" y="30" width="200" height="380" rx="12"/>
+  <text class="lbl" x="34" y="54" font-weight="700">vscode-client</text><text class="lbl-sm" x="34" y="70">deepassist-vscode/</text>
+  <rect class="box" x="36" y="82" width="168" height="40" rx="7"/><text class="lbl-sm" x="46" y="100">connection/</text><text class="lbl-sm" x="46" y="114">ws-client · auth</text>
+  <rect class="box" x="36" y="132" width="168" height="52" rx="7"/><text class="lbl-sm" x="46" y="150">executor/</text><text class="lbl-sm" x="46" y="164">tool-executor · shell-</text><text class="lbl-sm" x="46" y="177">detector · dangerous-cmds</text>
+  <rect class="box" x="36" y="194" width="168" height="40" rx="7"/><text class="lbl-sm" x="46" y="212">providers/</text><text class="lbl-sm" x="46" y="226">chat · settings · status</text>
+  <rect class="box" x="36" y="244" width="168" height="40" rx="7"/><text class="lbl-sm" x="46" y="262">webview/</text><text class="lbl-sm" x="46" y="276">chat · settings (JS)</text>
+  <text class="lbl-sm" x="36" y="310">계약(seam):</text>
+  <text class="lbl-sm" x="36" y="326">protocol 필드명 ==</text>
+  <text class="lbl-sm" x="36" y="340">서버 MessageType</text>
+  <text class="lbl-sm" x="36" y="360">tool_name ==</text>
+  <text class="lbl-sm" x="36" y="374">CLIENT_TOOL_NAME</text>
+
+  <!-- server domains -->
+  <rect class="box-server" x="270" y="30" width="470" height="380" rx="12"/>
+  <text class="lbl" x="284" y="54" font-weight="700">서버 (deepassist/)</text>
+  <rect class="box" x="286" y="70" width="215" height="66" rx="7"/><text class="lbl" x="298" y="90">ws-transport</text><text class="lbl-sm" x="298" y="106">ws/ : handler · bridge ·</text><text class="lbl-sm" x="298" y="120">session</text>
+  <rect class="box" x="515" y="70" width="210" height="66" rx="7"/><text class="lbl" x="527" y="90">orchestration</text><text class="lbl-sm" x="527" y="106">orchestrator.py ·</text><text class="lbl-sm" x="527" y="120">prompts.py</text>
+  <rect class="box" x="286" y="148" width="215" height="66" rx="7"/><text class="lbl" x="298" y="168">tools</text><text class="lbl-sm" x="298" y="184">tools/ : delegated (위임) ·</text><text class="lbl-sm" x="298" y="198">knowledge (서버직접)</text>
+  <rect class="box" x="515" y="148" width="210" height="66" rx="7"/><text class="lbl" x="527" y="168">Claude Agent SDK</text><text class="lbl-sm" x="527" y="184">query() 에이전트 루프</text><text class="lbl-sm" x="527" y="198">(런타임 의존)</text>
+  <!-- core/infra bar -->
+  <rect class="box" x="286" y="228" width="439" height="60" rx="7" style="fill:var(--surface-2)"/><text class="lbl" x="298" y="248" font-weight="700">core/infra ⚑ 공유 계약층 (읽기만)</text><text class="lbl-sm" x="298" y="266">config.py (SSOT) · protocol.py (와이어 계약) · llm.py · main.py</text><text class="lbl-sm" x="298" y="280">여기 변경은 전 도메인 파급 — 루트 CLAUDE.md 확산 표 전개</text>
+  <rect class="box" x="286" y="300" width="439" height="44" rx="7"/><text class="lbl" x="298" y="320">rag/ (자기완결 지식/벡터)</text><text class="lbl-sm" x="298" y="336">chunker · parser · storage · search — 역의존 금지</text>
+  <text class="lbl-sm" x="286" y="368">knowledge.py → rag.search : search_knowledge · lookup_symbol ·</text>
+  <text class="lbl-sm" x="286" y="382">get_file_outline · get_callgraph  (이름 계약)</text>
+
+  <!-- external -->
+  <rect class="box-llm" x="790" y="30" width="190" height="180" rx="12"/>
+  <text class="lbl" x="804" y="54" font-weight="700">외부 LLM</text>
+  <rect class="box" x="806" y="70" width="158" height="52" rx="7"/><text class="lbl-sm" x="816" y="90">LiteLLM :4000</text><text class="lbl-sm" x="816" y="106">/v1/messages</text>
+  <rect class="box" x="806" y="132" width="158" height="52" rx="7"/><text class="lbl-sm" x="816" y="152">vLLM :8080</text><text class="lbl-sm" x="816" y="168">/v1/models 조회</text>
+
+  <defs><marker id="arw2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/></marker></defs>
+  <line x1="220" y1="102" x2="284" y2="102" class="flow" marker-end="url(#arw2)"/>
+  <line x1="284" y1="115" x2="220" y2="115" class="flow-ret" marker-end="url(#arw2)"/>
+  <line x1="725" y1="181" x2="788" y2="96" class="flow" marker-end="url(#arw2)"/>
+</svg>
+</figure>
+
+<h3>모듈별 책임 (파일 단위)</h3>
+<div class="scroll"><table>
+<tr><th>도메인</th><th>파일</th><th>책임</th></tr>
+<tr><td rowspan="3"><span class="pill p-server">ws-transport</span></td><td><code>ws/handler.py</code></td><td>연결 수명주기 + 수신 루프 라우팅(user_message→run 태스크, tool_result→resolve, tool_progress→heartbeat, stop/reset/설정조회)</td></tr>
+<tr><td><code>ws/bridge.py</code></td><td><code>AsyncBridge</code> — 루프/스레드 안전 위임 왕복. <code>request/resolve/heartbeat/send</code>, hard_deadline 절대 상한</td></tr>
+<tr><td><code>ws/session.py</code></td><td><code>Session</code> — 연결 상태(workspace·provider_config·sdk_session_id·modified_files·diffs) + 클라 OS 자동 인식</td></tr>
+<tr><td rowspan="2"><span class="pill p-server">orchestration</span></td><td><code>orchestrator.py</code></td><td><code>_build_options()</code>(ClaudeAgentOptions 조립) · <code>run()</code>(query 루프·완료 통지) · <code>_translate()</code>(SDK 메시지→UI 프로토콜)</td></tr>
+<tr><td><code>prompts.py</code></td><td><code>DEEPASSIST_TOOL_GUIDE</code> — 위임 도구 사용법·슬래시 경로·RAG 근거 규칙</td></tr>
+<tr><td rowspan="2"><span class="pill p-server">tools</span></td><td><code>tools/delegated.py</code></td><td>위임형 MCP(bash/read/write/edit/glob/grep). <code>_delegate()</code>가 bridge로 클라 위임 + 부수효과 반영</td></tr>
+<tr><td><code>tools/knowledge.py</code></td><td>서버직접 MCP — <code>rag/</code> 검색(rag_search/lookup_symbol/get_file_outline/get_callgraph)</td></tr>
+<tr><td rowspan="4"><span class="pill p-server">core/infra ⚑</span></td><td><code>config.py</code></td><td><b>모든 환경변수 SSOT</b> — 포트·타임아웃·모델명·도구 목록·CLIENT_TOOL_NAME</td></tr>
+<tr><td><code>protocol.py</code></td><td>와이어 계약 <code>MessageType</code> — 재사용 확장과 필드명 완전 일치</td></tr>
+<tr><td><code>llm.py</code></td><td>vLLM <code>/v1/models</code> 조회 · 설정 패널 연결 테스트(stdlib urllib)</td></tr>
+<tr><td><code>main.py</code></td><td>FastAPI 앱 · <code>/ws</code> 엔드포인트 · health · env fallback 주입</td></tr>
+<tr><td><span class="pill p-server">rag</span></td><td><code>rag/</code></td><td>자기완결 지식/벡터 — parser·chunker·storage·search. <code>rag.search</code>가 public seam</td></tr>
+<tr><td rowspan="3"><span class="pill p-client">vscode-client</span></td><td><code>src/connection/</code></td><td>ws-client(WS 송수신·25s heartbeat) · auth</td></tr>
+<tr><td><code>src/executor/</code></td><td>tool-executor(도구 native 실행) · shell-detector · dangerous-commands</td></tr>
+<tr><td><code>src/providers/ · webview/</code></td><td>chat/settings/status UI + 프론트(JS)</td></tr>
+</table></div>
+
+<!-- ============ 5 ============ -->
+<h2 id="protocol">5. WebSocket 프로토콜</h2>
+<p>와이어 포맷: <code>{"type": &lt;str&gt;, "payload": &lt;dict&gt;}</code>. 정의는 <code>deepassist/protocol.py</code>의 <code>MessageType</code>. 재사용 확장 <code>../dev_agent_client/shared/protocol.py</code>와 필드명이 <b>완전 일치</b>해야 한다.</p>
+<div class="scroll"><table>
+<tr><th>방향</th><th>메시지</th><th>용도</th></tr>
+<tr><td>클라 → 서버</td><td><code>user_message</code></td><td>프롬프트 + workspace·os·provider_config·attached_paths/snippets</td></tr>
+<tr><td>클라 → 서버</td><td><code>tool_result</code></td><td>위임 도구 실행 결과(output·success·side_effects) → <code>bridge.resolve</code></td></tr>
+<tr><td>클라 → 서버</td><td><code>tool_progress</code></td><td>장시간 도구 heartbeat(25s) → <code>bridge.heartbeat</code> deadline 연장</td></tr>
+<tr><td>클라 → 서버</td><td><code>stop_request</code> · <code>session_reset</code></td><td>실행 취소 / 세션 초기화</td></tr>
+<tr><td>클라 → 서버</td><td><code>fetch_vllm_models</code> · <code>test_llm_connection</code></td><td>설정 패널 — 서버 망 경유 모델 조회·연결 테스트</td></tr>
+<tr><td>클라 → 서버</td><td><code>workspace_metadata</code> · <code>ping</code></td><td>워크스페이스 메타 / keepalive</td></tr>
+<tr><td>서버 → 클라</td><td><code>session_init</code></td><td>세션 시작 — model·permission_mode 설정</td></tr>
+<tr><td>서버 → 클라</td><td><code>agent_text</code></td><td>모델 텍스트(스트리밍 누적, is_final)</td></tr>
+<tr><td>서버 → 클라</td><td><code>tool_request</code></td><td>워크스페이스 도구 위임(tool_name·arguments·id)</td></tr>
+<tr><td>서버 → 클라</td><td><code>tool_call_update</code> · <code>status_update</code></td><td>도구 호출 기록 · 상태</td></tr>
+<tr><td>서버 → 클라</td><td><code>modified_file_diff</code></td><td>파일 수정 시 즉시 unified diff 발송</td></tr>
+<tr><td>서버 → 클라</td><td><code>agent_complete</code></td><td>턴 종료 — response·modified_files·diffs·metrics (턴당 1회)</td></tr>
+<tr><td>서버 → 클라</td><td><code>error</code> · <code>pong</code></td><td>오류(type명 노출) / keepalive 응답</td></tr>
+</table></div>
+
+<!-- ============ 6 ============ -->
+<h2 id="lifecycle">6. Query 라이프사이클 — 입력부터 출력까지</h2>
+<p>사용자가 프롬프트를 입력한 뒤 최종 답이 렌더될 때까지의 <b>턴 단위</b> 흐름이다(도구 위임 왕복은 §7에서 확대).</p>
+<figure class="scroll">
+<svg viewBox="0 0 940 470" width="940" role="img" aria-label="Query 라이프사이클 시퀀스 다이어그램">
+  <defs><marker id="s1" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="var(--accent)"/></marker>
+        <marker id="s1r" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="var(--muted)"/></marker></defs>
+  <!-- lifelines -->
+  <g>
+    <rect class="box-client" x="20" y="28" width="150" height="40" rx="8"/><text class="lbl" x="34" y="52">Webview UI</text>
+    <rect class="box-client" x="195" y="28" width="120" height="40" rx="8"/><text class="lbl" x="209" y="52">ws-client</text>
+    <rect class="box-server" x="345" y="28" width="130" height="40" rx="8"/><text class="lbl" x="359" y="52">WSHandler</text>
+    <rect class="box-server" x="510" y="28" width="140" height="40" rx="8"/><text class="lbl" x="524" y="52">Orchestrator</text>
+    <rect class="box-llm" x="690" y="28" width="230" height="40" rx="8"/><text class="lbl" x="704" y="52">Agent SDK → LiteLLM/vLLM</text>
+  </g>
+  <line x1="95" y1="68" x2="95" y2="450" class="lifeline"/>
+  <line x1="255" y1="68" x2="255" y2="450" class="lifeline"/>
+  <line x1="410" y1="68" x2="410" y2="450" class="lifeline"/>
+  <line x1="580" y1="68" x2="580" y2="450" class="lifeline"/>
+  <line x1="805" y1="68" x2="805" y2="450" class="lifeline"/>
+
+  <!-- messages -->
+  <text class="mlbl" x="100" y="92">① sendPrompt()</text>
+  <line x1="95" y1="98" x2="253" y2="98" class="flow" marker-end="url(#s1)"/>
+  <text class="mlbl" x="140" y="120">② user_message {prompt, workspace, os, provider_config, attached_*}</text>
+  <line x1="255" y1="126" x2="408" y2="126" class="flow" marker-end="url(#s1)"/>
+  <text class="mlbl" x="415" y="148">③ run(session, prompt)  [asyncio.Task]</text>
+  <line x1="410" y1="154" x2="578" y2="154" class="flow" marker-end="url(#s1)"/>
+  <text class="mlbl" x="512" y="176">④ query(prompt, options)</text>
+  <line x1="580" y1="182" x2="803" y2="182" class="flow" marker-end="url(#s1)"/>
+  <rect class="self" x="510" y="190" width="150" height="30" rx="6"/><text class="lbl-sm" x="520" y="209">_build_options · _augment</text>
+
+  <text class="mlbl" x="600" y="242">⑤ AssistantMessage(TextBlock)</text>
+  <line x1="803" y1="248" x2="582" y2="248" class="flow-ret" marker-end="url(#s1r)"/>
+  <text class="mlbl" x="130" y="270">⑥ agent_text {text, is_final:false}  (스트리밍 누적, via ws)</text>
+  <line x1="578" y1="276" x2="97" y2="276" class="flow" marker-end="url(#s1)"/>
+
+  <!-- tool loop ref -->
+  <rect x="500" y="292" width="330" height="40" rx="8" style="fill:none;stroke:var(--warn);stroke-dasharray:5 4"/>
+  <text class="lbl-sm" x="512" y="309" style="fill:var(--warn)">↻ (도구 호출 시) 위임 왕복 — §7 참조</text>
+  <text class="lbl-sm" x="512" y="325" style="fill:var(--warn)">tool_request ↔ tool_result, 그 사이 agent_text 반복</text>
+
+  <text class="mlbl" x="600" y="356">⑦ ResultMessage(subtype=success)</text>
+  <line x1="803" y1="362" x2="582" y2="362" class="flow-ret" marker-end="url(#s1r)"/>
+  <rect class="self" x="510" y="370" width="150" height="30" rx="6"/><text class="lbl-sm" x="520" y="389">break + aclose() · 1회만</text>
+
+  <text class="mlbl" x="150" y="424">⑧ agent_complete {response, modified_files, diffs, metrics}</text>
+  <line x1="578" y1="430" x2="97" y2="430" class="flow" marker-end="url(#s1)"/>
+  <rect class="self" x="20" y="438" width="290" height="26" rx="6"/><text class="lbl-sm" x="30" y="455">⑨ handleAgentComplete: 렌더 · 입력 재활성화</text>
+</svg>
+</figure>
+
+<h3>단계별 상세</h3>
+<ol>
+  <li><b>①②  입력</b> — Webview가 <code>sendPrompt()</code> → ws-client가 <code>user_message</code> 전송. payload에 프롬프트·workspace·os·provider_config·첨부(paths/snippets).</li>
+  <li><b>③  실행 시작</b> — <code>WSHandler</code>가 <code>session.update_from_user_message()</code> 후 <code>orchestrator.run()</code>을 <b>asyncio 태스크</b>로 시작(이미 실행 중이면 <code>busy</code> 에러).</li>
+  <li><b>④  옵션 조립</b> — <code>run()</code>이 <code>begin_turn()</code> 후 <code>_build_options()</code>로 <code>ClaudeAgentOptions</code>를 만든다: 모델, <code>system_prompt</code>(claude_code 프리셋 + <code>DEEPASSIST_TOOL_GUIDE</code> + 클라 OS 노트), <code>disallowed_tools</code>(내장 6종), <code>allowed_tools</code>(위임/knowledge), <code>mcp_servers</code>(deepassist·knowledge·외부), permission·skills·<code>include_partial_messages=False</code>, <code>env</code>(ANTHROPIC_* 주입). <code>_augment_prompt()</code>로 첨부 컨텍스트를 프롬프트에 인라인.</li>
+  <li><b>⑤⑥  스트리밍</b> — <code>async for msg in query(...)</code>. <code>AssistantMessage</code>의 <code>TextBlock</code>마다 <code>_translate()</code>가 <code>agent_text {is_final:false}</code>를 클라로 보내고, Webview는 누적 렌더.</li>
+  <li><b>↻  도구 위임</b> — 모델이 <code>mcp__deepassist__*</code>를 호출하면 in-process handler가 클라로 왕복(§7). 파일 수정 시 <code>modified_file_diff</code> 즉시 발송.</li>
+  <li><b>⑦  종료</b> — <code>ResultMessage</code> 도착 시 <code>_translate()</code>가 완료 payload를 반환. <code>run()</code>은 <code>result_payload</code>·<code>saw_result=True</code> 세팅 후 <b>능동 <code>break</code></b>(§11 회귀 방어), <code>finally</code>에서 <code>aclose()</code>로 SDK 제너레이터/서브프로세스 종료.</li>
+  <li><b>⑧⑨  완료 통지</b> — 루프 종료 후 <code>agent_complete</code>를 <b>딱 1회</b> 전송(response·modified_files·diffs·metrics). Webview <code>handleAgentComplete()</code>가 최종 렌더 + 도구 호출 expander + diff 카드 + 입력창 재활성화. <span class="p-warn pill">주의</span> response가 빈 문자열이면 마지막 스트리밍 텍스트를 유지한다(§10 GLM 조기종료 현상 참조).</li>
+</ol>
+
+<!-- ============ 7 ============ -->
+<h2 id="delegation">7. 위임 도구 왕복 상세</h2>
+<p>모델의 <code>mcp__deepassist__read(...)</code> 한 번이 서버↔클라를 왕복하는 경로다. 핵심은 <code>AsyncBridge</code>가 <b>다른 이벤트 루프/스레드</b>에서 온 handler 호출과 WS 수신 루프를 Future로 안전하게 잇는 것.</p>
+<figure class="scroll">
+<svg viewBox="0 0 980 440" width="980" role="img" aria-label="위임 도구 왕복 시퀀스 다이어그램">
+  <defs><marker id="d1" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="var(--accent)"/></marker>
+        <marker id="d1r" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="var(--muted)"/></marker></defs>
+  <rect class="box-llm" x="20" y="26" width="120" height="40" rx="8"/><text class="lbl" x="34" y="50">Agent SDK</text>
+  <rect class="box-server" x="180" y="26" width="150" height="40" rx="8"/><text class="lbl" x="194" y="50">_delegate (tools)</text>
+  <rect class="box-server" x="380" y="26" width="130" height="40" rx="8"/><text class="lbl" x="394" y="50">AsyncBridge</text>
+  <rect class="box-server" x="560" y="26" width="150" height="40" rx="8"/><text class="lbl" x="574" y="50">WSHandler</text>
+  <rect class="box-client" x="770" y="26" width="180" height="40" rx="8"/><text class="lbl" x="784" y="50">tool-executor (클라)</text>
+  <line x1="80" y1="66" x2="80" y2="420" class="lifeline"/>
+  <line x1="255" y1="66" x2="255" y2="420" class="lifeline"/>
+  <line x1="445" y1="66" x2="445" y2="420" class="lifeline"/>
+  <line x1="635" y1="66" x2="635" y2="420" class="lifeline"/>
+  <line x1="860" y1="66" x2="860" y2="420" class="lifeline"/>
+
+  <text class="mlbl" x="85" y="90">① mcp__deepassist__read(args)</text>
+  <line x1="80" y1="96" x2="253" y2="96" class="flow" marker-end="url(#d1)"/>
+  <rect class="self" x="180" y="104" width="150" height="28" rx="6"/><text class="lbl-sm" x="188" y="122">경로 \\ → / 정규화</text>
+  <text class="mlbl" x="200" y="152">② request(TOOL_REQUEST, {tool_name, arguments})</text>
+  <line x1="255" y1="158" x2="443" y2="158" class="flow" marker-end="url(#d1)"/>
+  <text class="lbl-sm" x="260" y="174">tool_name = CLIENT_TOOL_NAME[read] = "Read"</text>
+  <text class="mlbl" x="450" y="196">③ send tool_request {id,…} (소유 루프)</text>
+  <line x1="445" y1="202" x2="633" y2="202" class="flow" marker-end="url(#d1)"/>
+  <text class="mlbl" x="640" y="224">④ tool_request (WebSocket)</text>
+  <line x1="635" y1="230" x2="858" y2="230" class="flow" marker-end="url(#d1)"/>
+  <rect class="self" x="770" y="238" width="180" height="28" rx="6"/><text class="lbl-sm" x="778" y="256">execute(): native 파일/셸 실행</text>
+
+  <!-- heartbeat loop -->
+  <rect x="620" y="272" width="345" height="34" rx="8" style="fill:none;stroke:var(--warn);stroke-dasharray:5 4"/>
+  <text class="lbl-sm" x="630" y="293" style="fill:var(--warn)">↻ 25s마다 tool_progress → heartbeat: deadline 연장(≤ hard_deadline)</text>
+
+  <text class="mlbl" x="500" y="330">⑤ tool_result {output, success, side_effects}</text>
+  <line x1="858" y1="336" x2="637" y2="336" class="flow-ret" marker-end="url(#d1r)"/>
+  <text class="mlbl" x="460" y="358">⑥ resolve(id, payload)</text>
+  <line x1="633" y1="364" x2="447" y2="364" class="flow" marker-end="url(#d1)"/>
+  <text class="mlbl" x="270" y="386">⑦ Future 완료 (payload 반환)</text>
+  <line x1="443" y1="392" x2="257" y2="392" class="flow-ret" marker-end="url(#d1r)"/>
+  <rect class="self" x="180" y="400" width="240" height="26" rx="6"/><text class="lbl-sm" x="188" y="417">modified_file_diff · tool_call_update emit</text>
+  <text class="mlbl" x="90" y="417">⑧ content 반환 → SDK 루프 계속</text>
+  <line x1="178" y1="410" x2="82" y2="410" class="flow-ret" marker-end="url(#d1r)"/>
+</svg>
+</figure>
+<h3>타임아웃 · heartbeat · 절대 상한</h3>
+<ul>
+  <li><b>기본 timeout</b> <code>TOOL_TIMEOUT</code>(300s) — <code>request()</code>의 초기 deadline.</li>
+  <li><b>heartbeat</b> — 클라가 25s마다 <code>tool_progress</code> 발송 → <code>bridge.heartbeat()</code>가 deadline을 연장(대형 빌드 대응).</li>
+  <li><b>hard_deadline</b> <code>TOOL_MAX_TIMEOUT</code>(1800s) — heartbeat로도 못 넘는 <b>절대 상한</b>. 행(hang) 걸린 도구가 heartbeat만 계속 보내며 서버를 무한 대기시키는 것을 차단(<code>a10ba9a</code> 패치).</li>
+  <li><b>cross-loop 안전</b> — 각 요청의 Future·소유 루프를 <code>_pending</code>에 기록하고, <code>resolve/close</code>는 소유 루프에 <code>call_soon_threadsafe</code>로 결과를 설정한다. <code>_pending</code>은 <code>threading.Lock</code>으로 보호.</li>
+</ul>
+<div class="callout ok"><span class="label">관측성</span> 왕복 각 분기(request 진입·pending 소실·종료 원인·resolve 대기없음·heartbeat)는 진단 로그로 추적 가능하다. 종료 원인 로깅은 <code>except BaseException</code>으로 잡되 <b>반드시 재전파</b>한다(취소·타임아웃 semantics 보존). 상세: <code>memory/2026-07-26_ws-bridge-observability.md</code>.</div>
+
+<!-- ============ 8 ============ -->
+<h2 id="llm">8. LLM 연결 경로</h2>
+<p>Agent SDK는 <b>native 서브프로세스(Claude Code CLI)</b>를 spawn하므로, LLM 접속 정보를 <b>두 곳</b>에서 주입한다: (1) <code>main.py</code>의 <code>os.environ.setdefault</code>(프로세스 환경 fallback), (2) <code>orchestrator._build_options()</code>의 <code>options.env</code>(SDK 서브프로세스 환경). 값의 SSOT는 <code>config.py</code>이며 <code>.env</code>에서 온다 — 총 <b>주입 3지점</b>.</p>
+<pre><code>모델 요청 → ANTHROPIC_BASE_URL (외부 LiteLLM :4000) → /v1/messages
+          → LiteLLM이 vLLM(:8080) 또는 OpenAI로 변환 → 응답</code></pre>
+<ul>
+  <li><code>DEEPASSIST_MODEL</code> == 외부 LiteLLM의 <code>model_name</code>과 <b>반드시 일치</b>. 불일치 시 라우팅 실패.</li>
+  <li><code>ANTHROPIC_SMALL_FAST_MODEL</code>(=<code>SMALL_MODEL</code>) 미지정 시 SDK가 기본 Haiku 모델명으로 백그라운드 호출 → 로컬 환경에서 실패.</li>
+  <li><code>CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1</code> — 텔레메트리·자동업데이트 등 비필수 트래픽 차단(로컬/오프라인 필수, 미설정 시 실패/행).</li>
+  <li>설정 패널의 모델 목록·연결 테스트는 <code>llm.py</code>가 <b>서버 망에서</b> vLLM <code>/v1/models</code>를 조회한다(클라가 외부에서 WS로 붙는 토폴로지 대응).</li>
+</ul>
+
+<!-- ============ 9 ============ -->
+<h2 id="contracts">9. 설정 SSOT · 계약 카탈로그</h2>
+<p><b>값·계약은 SSOT 한 곳</b>(<code>config.py</code> 또는 <code>.env</code>)에 두고 나머지는 참조한다. 아래 계약의 형태를 바꾸면 다른 도메인이 조용히 깨지므로 <b>변경 시 확산</b>(루트 <code>CLAUDE.md</code> 표)이 필수다.</p>
+<div class="scroll"><table>
+<tr><th>계약</th><th>정의 위치</th><th>함께 확인/수정할 곳</th></tr>
+<tr><td>와이어 프로토콜</td><td><code>protocol.MessageType</code></td><td>재사용 확장 <code>../dev_agent_client/shared/protocol.py</code> + 확장 src (필드명 1글자도 불일치 금지)</td></tr>
+<tr><td>설정 SSOT</td><td><code>config.py</code></td><td>포트·타임아웃·모델명·도구 목록. <code>.env(.sample)</code>·<code>start.sh</code>·README</td></tr>
+<tr><td>도구 계약</td><td><code>config.CLIENT_TOOL_NAME</code>·<code>DELEGATED_TOOLS</code></td><td>도구 추가/삭제 = <b>config + tools/delegated.py + orchestrator allowed + prompts.py 4~5곳 한 세트</b></td></tr>
+<tr><td>브리지 API</td><td><code>AsyncBridge</code></td><td><code>request/resolve/heartbeat/send/pending_ids</code> — ws·tools 공유</td></tr>
+<tr><td>RAG API</td><td><code>rag.search</code></td><td><code>tools/knowledge.py</code>가 4함수명으로 호출 — 시그니처 변경 시 함께 수정</td></tr>
+<tr><td>LLM 접속</td><td><code>ANTHROPIC_BASE_URL</code>·<code>ANTHROPIC_AUTH_TOKEN</code></td><td>주입 3곳: <code>config.py</code> · <code>main.py</code> · <code>orchestrator._build_options</code></td></tr>
+</table></div>
+<h4>주요 환경변수 (config.py · .env)</h4>
+<div class="scroll"><table>
+<tr><th>변수</th><th>기본값</th><th>의미</th></tr>
+<tr><td><code>DEEPASSIST_PORT</code></td><td>8000</td><td>서버 포트</td></tr>
+<tr><td><code>ANTHROPIC_BASE_URL</code></td><td>http://127.0.0.1:4000</td><td>외부 LiteLLM 엔드포인트</td></tr>
+<tr><td><code>DEEPASSIST_MODEL</code></td><td>deepassist</td><td>SDK 요청 모델명 = LiteLLM model_name</td></tr>
+<tr><td><code>DEEPASSIST_TOOL_TIMEOUT</code></td><td>300</td><td>위임 도구 기본 타임아웃(s)</td></tr>
+<tr><td><code>DEEPASSIST_TOOL_MAX_TIMEOUT</code></td><td>1800</td><td>heartbeat로도 못 넘는 절대 상한(s)</td></tr>
+<tr><td><code>DEEPASSIST_PERMISSION_MODE</code></td><td>acceptEdits</td><td>SDK permission 모드</td></tr>
+<tr><td><code>DEEPASSIST_AUTO_RAG</code></td><td>true</td><td>질문마다 지식베이스 선검색+주입</td></tr>
+<tr><td><code>DEEPASSIST_MCP_SERVERS</code></td><td>{}</td><td>외부 MCP 등록(JSON, stdio/http)</td></tr>
+</table></div>
+
+<!-- ============ 10 ============ -->
+<h2 id="limits">10. 알려진 제약 · 미완 (§11 검증 영역)</h2>
+<div class="callout warn">
+<p><b>SDK 연동은 런타임 미검증 영역이 있다(§11).</b> 옵션 kwarg명·SDK 메시지 클래스/필드·<code>@tool</code> 스키마는 코드에 <code>⚠ 검증(§11)</code>로 표시. <code>_translate()</code>는 클래스명 변경에 견디도록 <code>type(msg).__name__</code>+<code>getattr</code>로 방어적 처리 — 이 패턴을 유지할 것.</p>
+</div>
+<ul>
+  <li><b>토큰 스트리밍 미도입</b> — <code>include_partial_messages=False</code>(MVP: 턴 단위). 설계문서(§7)의 <code>StreamEvent</code> 기반 토큰 델타는 후속.</li>
+  <li><b>승인 게이트 골격만</b> — <code>canUseTool</code>→<code>approval_request</code> 경로는 프로토콜에 존재하나 미완. 멀티턴 <code>resume</code>(<code>sdk_session_id</code>)도 골격.</li>
+  <li><b>외부 LiteLLM 경로 회귀</b> — 일부 SDK/CLI + 로컬 모델 조합에서 (a) 종료형 ResultMessage 후 제너레이터 미종료 freeze(→ <code>a10ba9a</code>의 능동 break+aclose로 방어), (b) 모델이 본문 없이 조기 <code>success</code> 종료(GLM-5.2 관측 — 서버 정상, 모델 동작) 사례가 있었다. 후자는 <code>agent_complete.response</code>가 빈 문자열로 와서 UI가 "선언만 하고 끝난" 것처럼 보인다.</li>
+  <li><b>테스트 스위트 없음</b> — 정적 검사(py_compile·bash -n)가 유일한 자동 확인. 런타임 검증은 컴포넌트 직접 구동으로.</li>
+</ul>
+
+<!-- ============ 11 ============ -->
+<h2 id="maint">11. 유지보수 — 이 문서 갱신 규칙</h2>
+<p>이 문서는 <b>의미있는 변경이 생길 때마다 갱신</b>한다. 아래 매핑을 기준으로 해당 섹션만 고치고, 상단 문서버전과 <a href="#changelog">§12 변경 이력</a>에 한 줄 추가한다.</p>
+<div class="scroll"><table>
+<tr><th>코드 변경 영역</th><th>갱신할 문서 섹션</th></tr>
+<tr><td>배포/포트/토폴로지 (config·start.sh·.env)</td><td>§2 토폴로지, §3 개발환경, §9 환경변수</td></tr>
+<tr><td>모듈 추가/삭제·경계 변경 (deepassist/·rag/·확장)</td><td>§4 컴포넌트 구조, <code>docs/module-map.md</code></td></tr>
+<tr><td>프로토콜 메시지 변경 (protocol.py)</td><td>§5 프로토콜, §6/§7 다이어그램</td></tr>
+<tr><td>턴 종료/스트리밍/완료 통지 로직 (orchestrator.run·_translate)</td><td>§6 라이프사이클</td></tr>
+<tr><td>위임 왕복·bridge·타임아웃 (ws/·delegated)</td><td>§7 위임 왕복</td></tr>
+<tr><td>LLM 접속·모델·env 주입</td><td>§8 LLM, §9 계약</td></tr>
+<tr><td>도구 추가/삭제 (4~5곳 한 세트)</td><td>§4 모듈표, §9 계약, §5 프로토콜(필요 시)</td></tr>
+</table></div>
+<p class="muted">갱신 절차: ① 해당 섹션 수정 → ② 다이어그램(SVG)도 영향 있으면 수정 → ③ 상단 <code>문서버전</code>·<code>기준 커밋</code>·<code>최종 갱신</code> 갱신 → ④ §12에 한 줄 추가 → ⑤ <code>main</code>에 커밋·푸시.</p>
+
+<!-- ============ 12 ============ -->
+<h2 id="changelog">12. 변경 이력</h2>
+<div class="scroll"><table>
+<tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.0</b></td><td>2026-07-26</td><td><code>341e269</code></td><td>최초 작성 — 전체 구조·토폴로지·개발환경·query 라이프사이클·위임 왕복·LLM·계약·제약 정리. 다이어그램 4종(토폴로지·컴포넌트·라이프사이클·위임 왕복).</td></tr>
+</table></div>
+
+<footer>
+  DeepAssist 인수인계 문서 · 기준 커밋 <code>341e269</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · <code>CLAUDE.md</code> · <code>memory/</code>
+</footer>
+
+</div>
+</body>
+</html>
