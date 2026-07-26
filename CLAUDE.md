@@ -11,7 +11,7 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 권위 있는 설계 문서: **`docs/design/architecture.md`**. 코드 주석의 `§N`은 이 문서의 절을
 가리킨다(예: `⚠ 검증(§11)`).
 
-**개발자 인수인계 종합 문서: [`memory/handover.html`](memory/handover.html)** — 전체 구조·개발
+**프로젝트 구조 설명 가이드: [`memory/handover.html`](memory/handover.html)** — 전체 구조·개발
 환경·query 라이프사이클 다이어그램. **살아있는 문서**이므로 의미있는 구조/흐름/계약 변경 시 그 문서
 "§11 유지보수 규칙"에 따라 해당 섹션과 변경 이력을 함께 갱신할 것.
 
