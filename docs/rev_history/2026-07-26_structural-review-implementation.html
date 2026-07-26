@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>변경 이력 — 구조 리뷰 구현(도구 SSOT · MCP 확장성) (2026-07-26)</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-2:#B27C22;
+    --ok:#3E7A54; --ok-bg:#E7F1E9; --warn:#B27C22; --warn-bg:#F6EEDD;
+    --del:#B23B3B; --del-bg:#F6E6E6; --add:#3E7A54; --add-bg:#E7F1E9;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:1000px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-2:#D8A54A;
+      --ok:#68B584; --ok-bg:#153026; --warn:#D8A54A; --warn-bg:#2A2313;
+      --del:#E0777A; --del-bg:#2C1719; --add:#68B584; --add-bg:#153026;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="light"]{ --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6; --text:#18222E; --muted:#5C6B7A; --accent:#2E7D95; --ok:#3E7A54; --ok-bg:#E7F1E9; --warn:#B27C22; --warn-bg:#F6EEDD; --del:#B23B3B; --del-bg:#F6E6E6; --add:#3E7A54; --add-bg:#E7F1E9; --code-bg:#EEF2F6; }
+  :root[data-theme="dark"]{ --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443; --text:#E4EAF1; --muted:#9FB0BF; --accent:#57B0CB; --ok:#68B584; --ok-bg:#153026; --warn:#D8A54A; --warn-bg:#2A2313; --del:#E0777A; --del-bg:#2C1719; --add:#68B584; --add-bg:#153026; --code-bg:#101821; }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,3rem) clamp(1rem,4vw,2.2rem)}
+  a{color:var(--accent)}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.5rem;margin-bottom:2rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.6rem,4vw,2.4rem);line-height:1.12;margin:.5rem 0 .5rem;letter-spacing:-.01em;font-weight:700}
+  .lede{color:var(--muted);max-width:68ch;font-size:1.02rem;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.02em;padding:.28rem .6rem;border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.3rem;margin:2.5rem 0 .4rem;letter-spacing:-.01em;padding-top:.6rem;border-top:1px solid var(--border)}
+  h3{font-size:1.02rem;margin:1.4rem 0 .3rem}
+  p{margin:.5rem 0} .muted{color:var(--muted)}
+  ul,ol{padding-left:1.3rem;margin:.5rem 0} li{margin:.25rem 0}
+  code{font-family:var(--font-mono);font-size:.85em;background:var(--code-bg);padding:.1em .4em;border-radius:4px}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:.85rem 1rem;overflow-x:auto;font-family:var(--font-mono);font-size:.8rem;line-height:1.5;margin:.7rem 0}
+  pre code{background:none;padding:0}
+  .diff .del{color:var(--del);background:var(--del-bg);display:block;margin:0 -1rem;padding:0 1rem}
+  .diff .add{color:var(--add);background:var(--add-bg);display:block;margin:0 -1rem;padding:0 1rem}
+  .diff .ctx{color:var(--muted);display:block}
+  table{border-collapse:collapse;width:100%;font-size:.88rem;margin:.8rem 0}
+  th,td{border:1px solid var(--border);padding:.5rem .7rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:600}
+  .scroll{overflow-x:auto}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:1rem 1.25rem;margin:1rem 0;box-shadow:var(--shadow)}
+  .change{background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:10px;padding:1rem 1.2rem;margin:1.1rem 0}
+  .change.warnb{border-left-color:var(--warn)}
+  .change h3{margin-top:0}
+  .label{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.05em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  .badge{display:inline-block;font-family:var(--font-mono);font-size:.72rem;padding:.15rem .5rem;border-radius:999px;font-weight:600}
+  .b-ok{color:var(--ok);background:var(--ok-bg)} .b-warn{color:var(--warn);background:var(--warn-bg)}
+  .callout{border-radius:10px;padding:.8rem 1.1rem;margin:1rem 0;border:1px solid var(--border)}
+  .callout.warn{background:var(--warn-bg);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
+  .callout.ok{background:var(--ok-bg);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
+  .callout .label{display:block;margin-bottom:.2rem}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);color:var(--faint);font-size:.82rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <div class="kick">Revision History · DeepAssist</div>
+  <h1>구조 리뷰 구현 — 도구 SSOT · MCP 확장성 · 위생</h1>
+  <p class="lede">전체 코드 정밀 리뷰(중점: MCP/Tool 확장성)에서 도출한 구조 개선을 반영한다. 확장성 병목이던 <b>도구 정의의 SSOT 부재(H-1)</b>와 <b>외부 MCP 반쪽 배선(H-2)</b>을 해소하고, 승인 게이트 스캐폴딩(M-2)·dead 설정 폐기(M-3)·위생(L-1~L-3)을 함께 처리했다.</p>
+  <div class="meta">
+    <span class="tag">날짜 <b>2026-07-26</b></span>
+    <span class="tag">기준 <b>a0e17ca → 1f40941</b></span>
+    <span class="tag">유형 <b>리팩터링 / 확장성</b></span>
+    <span class="tag">커밋 <b>4</b></span>
+    <span class="tag">검증 <b>스텁 SDK 다중 테스트 · 동작 무변경</b></span>
+  </div>
+</header>
+
+<section>
+  <h2>0. 요약 (TL;DR)</h2>
+  <div class="card">
+    <p>정밀 리뷰 결과, 코어 아키텍처(위임 브리지·세션 격리·번역 계층)는 견고하나 <b>확장성의 병목이 "도구가 코드 여러 곳에 문자열로 흩어져 있다"</b> 하나로 수렴했다. 이를 <b>도구 레지스트리(SSOT)</b>로 해소하니 외부 MCP 통합·도구 추가가 연쇄적으로 쉬워졌다.</p>
+    <table>
+      <tr><th>#</th><th>항목</th><th>결과</th><th>커밋</th></tr>
+      <tr><td>H-1</td><td>도구 레지스트리(SSOT) 도입</td><td><span class="badge b-ok">반영</span> 19/19</td><td><code>9cb6f88</code></td></tr>
+      <tr><td>H-2</td><td>외부 MCP 도구 사전승인 배선</td><td><span class="badge b-ok">반영</span> 6/6</td><td><code>4c4d6e4</code></td></tr>
+      <tr><td>M-2</td><td>승인 게이트 스캐폴딩(기본 비활성)</td><td><span class="badge b-warn">스캐폴딩</span> 13/13 · §11-미검증</td><td><code>9cdad99</code></td></tr>
+      <tr><td>M-3</td><td>dead 설정 폐기</td><td><span class="badge b-ok">반영</span></td><td><code>9cb6f88</code></td></tr>
+      <tr><td>L-1~3</td><td>위생(subtype 감시·UserMessage 분기·세션 cwd)</td><td><span class="badge b-ok">반영</span></td><td><code>1f40941</code></td></tr>
+    </table>
+    <p class="muted">모든 변경은 <b>기본 동작 무변경</b>을 최우선으로 했다(SDK 미설치 환경이라 스텁 SDK로 스펙·경로·매핑 동등성을 검증).</p>
+  </div>
+</section>
+
+<section>
+  <h2>1. H-1 — 도구 정의 단일 출처(SSOT)</h2>
+  <div class="change">
+    <p class="label">왜</p>
+    <p>도구 하나를 추가/변경하려면 이름·설명·스키마·클라명이 <b>4곳(config 목록·<code>@tool</code> 정의·orchestrator allow·prompts 프로즈)</b>에 흩어져 손으로 정합시켜야 했고, 문자열이라 조용히 드리프트했다(<code>protocol.py</code> 주석도 "1글자만 달라도 조용히 무시").</p>
+    <p class="label">어떻게</p>
+    <p><code>tools/registry.py</code>를 신설해 <code>DelegatedTool</code>/<code>KnowledgeTool</code> 데이터클래스 + <code>DELEGATED</code>/<code>KNOWLEDGE</code> 리스트를 SSOT로 두고, 나머지를 전부 파생했다. registry는 SDK를 import하지 않아 config가 SDK 없이도 안전하게 가져온다.</p>
+    <pre class="diff"><code><span class="ctx">// config.py — 하드코딩 3개 → 레지스트리 파생</span>
+<span class="del">- DELEGATED_TOOLS = ["bash","read","write","edit","glob","grep"]
+- DISABLED_BUILTINS = ["Bash","Read","Write","Edit","Glob","Grep"]
+- CLIENT_TOOL_NAME = {"bash":"Bash", ...}</span>
+<span class="add">+ from .tools import registry as _registry
++ DELEGATED_TOOLS   = _registry.DELEGATED_NAMES
++ DISABLED_BUILTINS = _registry.DISABLED_BUILTINS
++ CLIENT_TOOL_NAME  = _registry.CLIENT_TOOL_NAME
++ KNOWLEDGE_TOOL_NAMES = _registry.KNOWLEDGE_TOOL_NAMES</span>
+
+<span class="ctx">// tools/delegated.py · knowledge.py — 하드코딩 @tool 6+4개 → 레지스트리 루프 생성</span>
+<span class="del">- @tool("read", "...", {"file_path": str})
+-     async def read(args): return await _delegate(session, "read", args)   (×6)</span>
+<span class="add">+ tools = [_make_delegated_tool(session, spec) for spec in registry.DELEGATED]</span>
+
+<span class="ctx">// orchestrator.py — knowledge allow 하드코딩 튜플 제거</span>
+<span class="del">- for t in ("rag_search","lookup_symbol","get_file_outline","get_callgraph")</span>
+<span class="add">+ for t in config.KNOWLEDGE_TOOL_NAMES</span></code></pre>
+    <p class="label">효과</p>
+    <p><b>도구 추가/변경은 이제 <code>registry.py</code> 한 곳.</b> 프롬프트(<code>DEEPASSIST_TOOL_GUIDE</code>)의 사용법 문구는 튜닝 산출물이라 손으로 유지하되, 이름은 레지스트리와 일치해야 하며 정합성은 테스트로 감시한다.</p>
+    <div class="callout ok"><span class="label">검증</span> 스텁 SDK로 <b>19/19</b> — config 파생값·생성된 도구 스펙(이름·설명·스키마)·위임 <code>tool_name</code>·경로 정규화·RAG 함수 매핑·allow 목록·프롬프트 이름 정합이 리팩터링 전과 <b>완전 동일</b>.</div>
+  </div>
+</section>
+
+<section>
+  <h2>2. H-2 — 외부 MCP 도구 사전승인 배선</h2>
+  <div class="change">
+    <p class="label">왜</p>
+    <p><code>.env</code>(<code>DEEPASSIST_MCP_SERVERS</code>)로 외부 MCP 서버를 등록해도, 그 도구가 <code>allowed_tools</code>에 없어 <code>permission_mode=acceptEdits</code> + 콜백 미배선 조합에서 <b>차단/승인대기로 멈출</b> 수 있었다. "외부 MCP 등록"이라는 광고된 확장 경로가 반쪽이었다.</p>
+    <p class="label">어떻게</p>
+    <p>등록된 서버마다 <code>mcp__&lt;name&gt;__*</code> glob을 <code>allowed_tools</code>에 추가한다. SDK 규칙상 리터럴 <code>mcp__&lt;server&gt;__</code> 프리픽스 뒤 glob만 유효하고(프리픽스만은 무시), 도구 목록 introspection 없이 서버 전체를 사전승인한다.</p>
+    <pre class="diff"><code><span class="ctx">  mcp_servers.update(config.MCP_SERVERS)</span>
+<span class="add">+ # 등록 서버의 도구를 mcp__<name>__* 로 통째 사전승인 (등록=opt-in이라 안전)
++ allowed += [f"mcp__{name}__*" for name in config.MCP_SERVERS]</span></code></pre>
+    <div class="callout ok"><span class="label">검증</span> 스텁 SDK <b>6/6</b> — 외부 서버가 <code>mcp__&lt;name&gt;__*</code>로 추가되고, 프리픽스만은 미사용, <b>MCP_SERVERS 비면(기본) 아무 것도 추가 안 함(무변경)</b>, base 도구·서버 병합 유지.</div>
+  </div>
+</section>
+
+<section>
+  <h2>3. M-2 — 승인 게이트 스캐폴딩 <span class="badge b-warn">§11-미검증</span></h2>
+  <div class="change warnb">
+    <p class="label">배경 정정</p>
+    <p>리뷰에선 "반쪽 배선(콜백만 추가하면 됨)"으로 봤으나, SDK 조사 결과 <code>can_use_tool</code>은 <b>(1) 스트리밍 입력 (2) PreToolUse keep-alive 훅 (3) 대상 도구를 allowed에서 제외</b> 세 조건이 함께 필요하고, 이 환경(SDK 미설치)에선 런타임 검증 불가였다. 즉 "콜백 배선"이 아니라 취약 루프의 스트리밍 재구성이다.</p>
+    <p class="label">어떻게 (안전 스캐폴딩)</p>
+    <ul>
+      <li><code>_make_can_use_tool</code>: <code>APPROVAL_TOOLS</code>에 든 도구를 <code>approval_request</code>로 클라에 물어 <code>approval_response(decision)</code>를 기다려 <code>PermissionResultAllow/Deny</code>로 매핑.</li>
+      <li><b>기본 비활성</b>: <code>APPROVAL_TOOLS</code>가 비면 콜백·훅 미부착, allowed 종전 동일, prompt 문자열 → <b>기본 경로 무변경</b>.</li>
+      <li>활성 시: 대상 도구를 allow에서 제외 + <code>run()</code>이 프롬프트를 스트리밍 입력으로 + keep-alive 훅 부착.</li>
+    </ul>
+    <div class="callout warn"><span class="label">미검증 · 후속</span> 활성 경로는 SDK <code>can_use_tool</code> 스트리밍 API에 의존하며 이 환경에서 검증 불가. <b>실사용 전 SDK 스모크 테스트 필요.</b> <code>handler</code>의 <code>approval_response→bridge.resolve</code> 분기가 이제 콜백의 <code>approval_request</code>와 짝을 이룬다.</div>
+    <div class="callout ok"><span class="label">검증</span> 스텁 SDK <b>13/13</b> — 기본 경로 옵션 무변경 보장 + 게이트 배선(콜백/훅/allow 제외) + 콜백 allow/deny/timeout 매핑.</div>
+  </div>
+</section>
+
+<section>
+  <h2>4. M-3 — dead 설정 폐기</h2>
+  <p>선언만 되고 배선되지 않아 표면과 동작이 어긋나던 설정을 제거했다.</p>
+  <table>
+    <tr><th>설정</th><th>문제</th></tr>
+    <tr><td><code>MAX_SESSIONS</code></td><td>세션 상한 미배선(handler에 카운트 없음) — 제거</td></tr>
+    <tr><td><code>AUTO_RAG</code> / <code>AUTO_RAG_TOP_K</code></td><td>"질문마다 자동 RAG 주입" 광고했으나 <code>_augment_prompt</code>에 미구현 — 제거</td></tr>
+  </table>
+  <p class="muted"><code>config.py</code>·<code>.env.sample</code>·<code>onboarding.html</code>에서 함께 제거.</p>
+</section>
+
+<section>
+  <h2>5. L-1~L-3 — 위생</h2>
+  <div class="change">
+    <h3>[L-1] ResultMessage subtype 감시 (제어흐름 무변경)</h3>
+    <p><code>_translate</code>가 ResultMessage subtype이 알려진 종료형(<code>success</code>/<code>error_max_turns</code>/<code>error_during_execution</code>)이 아니면 경고 로그를 남긴다. <b>break는 그대로</b> — 비종료 subtype을 안 끊으면 <code>a10ba9a</code>가 고친 freeze가 재발하므로, 게이팅하지 않고 <b>관측만</b> 한다(§11 회귀 감시).</p>
+  </div>
+  <div class="change">
+    <h3>[L-2] UserMessage 명시 분기</h3>
+    <p>도구 결과(tool_result)를 모델 히스토리에 재주입하는 <code>UserMessage</code>를 명시 분기로 무시 — "진짜 미지 SDK 타입" 로그와 구분해 관측성을 높였다(동작 무변경).</p>
+  </div>
+  <div class="change">
+    <h3>[L-3] 세션별 SDK cwd 격리</h3>
+    <p><code>Session.id</code>(uuid) 추가, SDK <code>cwd</code>를 <code>AGENT_CWD/&lt;id&gt;</code>로. 여러 세션이 같은 디렉토리를 공유하며 SDK 세션/임시 파일이 간섭하던 여지를 제거(실제 파일 작업은 위임이라 이 cwd는 플레이스홀더).</p>
+    <div class="callout ok"><span class="label">검증</span> 스텁 SDK로 세션별 cwd 분리 2/2 + <code>_translate</code> 분기 라우팅 스모크 4/4(UserMessage→무시, 정상/예상밖 subtype, 미지 타입).</div>
+  </div>
+</section>
+
+<section>
+  <h2>6. 확장성 관점 — Before / After</h2>
+  <table>
+    <tr><th>작업</th><th>이전</th><th>이후</th></tr>
+    <tr><td>위임 도구 1개 추가</td><td>config·delegated·orchestrator·prompts 4곳 수기 정합(드리프트 위험)</td><td><code>registry.py</code>의 <code>DELEGATED</code>에 1줄</td></tr>
+    <tr><td>지식(RAG) 도구 추가</td><td>knowledge.py + orchestrator 튜플 2곳</td><td><code>registry.py</code>의 <code>KNOWLEDGE</code>에 1줄</td></tr>
+    <tr><td>외부 MCP 서버 도구 사용</td><td>등록해도 allow 누락 → 차단/대기</td><td><code>.env</code> 한 줄 등록 → 자동 사전승인</td></tr>
+    <tr><td>특정 도구 승인 게이트</td><td>불가(콜백 미배선)</td><td><code>DEEPASSIST_APPROVAL_TOOLS</code> 설정(§11-미검증)</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>7. 후속 권고</h2>
+  <ul>
+    <li><b>M-2 활성 경로 SDK 스모크 테스트</b> — 실 SDK 환경에서 <code>can_use_tool</code> 스트리밍/allow 제외 동작을 확인해야 실사용 가능.</li>
+    <li>승인 게이트를 외부 MCP 도구에도 적용하려면 H-2의 자동 allow와 상호작용(allow면 콜백 스킵)을 조율해야 함.</li>
+    <li>세션별 <code>AGENT_CWD/&lt;id&gt;</code> 디렉토리 누적 — 장기 운용 시 정리(cleanup) 정책 검토.</li>
+  </ul>
+</section>
+
+<footer>
+  DeepAssist · 변경 이력 · 정밀 구조 리뷰 구현 · 기준 <code>a0e17ca → 1f40941</code> · 작성 2026-07-26 · 관련: <code>docs/module-map.md</code> · <code>memory/onboarding.html</code>
+</footer>
+
+</div>
+</body>
+</html>
