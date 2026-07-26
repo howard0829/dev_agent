@@ -84,8 +84,10 @@ class AsyncBridge:
                 "deadline": now + timeout, "initial": timeout,
                 "hard_deadline": hard,
             }
-        logger.debug("bridge.request id=%s type=%s owner_loop=%s cur_loop=%s",
-                     req_id, msg_type, id(self._loop), id(cur))
+        with self._lock:
+            pending_keys = list(self._pending.keys())
+        logger.info("bridge.request id=%s type=%s pending=%s owner_loop=%s cur_loop=%s",
+                    req_id, msg_type, pending_keys, id(self._loop), id(cur))
 
         await self.send(msg_type, {**payload, "id": req_id})
 
@@ -97,6 +99,8 @@ class AsyncBridge:
                     deadline = min(entry["deadline"], entry["hard_deadline"]) if entry else 0.0
                     hard = entry["hard_deadline"] if entry else 0.0
                 if entry is None:
+                    logger.warning("bridge.request id=%s: 대기 중 pending에서 사라짐 "
+                                   "(정리/취소) — 위임 왕복 미완료", req_id)
                     raise ConnectionError("요청이 정리되었습니다")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -109,18 +113,28 @@ class AsyncBridge:
                         asyncio.shield(fut), timeout=min(remaining, _CHUNK_SECONDS))
                 except asyncio.TimeoutError:
                     continue  # deadline 재확인 (heartbeat 갱신 가능)
+        except BaseException as exc:  # noqa: BLE001 — 종료 원인만 로깅 후 반드시 재전파
+            # Timeout/Cancelled/Connection 등 종료 원인을 구분해 남긴다. 로깅만 하고
+            # raise로 그대로 올려 취소·타임아웃 semantics를 보존한다(삼키면 위임 왕복 깨짐).
+            logger.info("bridge.request id=%s 종료: %s: %s",
+                        req_id, type(exc).__name__, exc)
+            raise
         finally:
             with self._lock:
-                self._pending.pop(req_id, None)
+                popped = self._pending.pop(req_id, None)
+            logger.debug("bridge.request id=%s finally pop=%s", req_id, popped is not None)
 
     # ── WS 수신 루프(소유 루프)에서 호출 ──
     def resolve(self, req_id: str, payload: dict) -> bool:
         with self._lock:
             entry = self._pending.get(req_id)
+            pending_keys = list(self._pending.keys())
         if entry is None:
             # 타임아웃/취소로 이미 정리된 요청에 뒤늦게 도착한 결과 — 무시해도 안전(uuid라
             # 다른 요청과 오배정 불가). 진짜 id 불일치 버그도 여기 걸리므로 로그는 남긴다.
-            logger.info("bridge.resolve: 대기 없음 id=%s (타임아웃 후 지각 결과 또는 id 불일치)", req_id)
+            # pending 키를 함께 노출: 비었으면 지각 결과, 다른 키가 있으면 id 불일치로 구분.
+            logger.warning("bridge.resolve: 대기 없음 id=%s pending=%s "
+                           "(타임아웃 후 지각 결과 또는 id 불일치)", req_id, pending_keys)
             return False
         fut = entry["future"]
         if fut.done():
@@ -133,11 +147,20 @@ class AsyncBridge:
     def heartbeat(self, req_id: str) -> bool:
         with self._lock:
             entry = self._pending.get(req_id)
-            if entry is None:
-                return False
-            # 연장하되 절대 상한(hard_deadline) 초과는 클램프 — 행 걸린 도구의 무한 연장 차단.
-            entry["deadline"] = min(time.monotonic() + entry["initial"], entry["hard_deadline"])
+            if entry is not None:
+                # 연장하되 절대 상한(hard_deadline) 초과는 클램프 — 행 걸린 도구의 무한 연장 차단.
+                entry["deadline"] = min(time.monotonic() + entry["initial"], entry["hard_deadline"])
+        if entry is None:
+            # 완료 후 지각 progress는 정상 — 노이즈 방지 위해 debug로만 남긴다.
+            logger.debug("bridge.heartbeat: 대기 없음 id=%s (완료 후 지각 progress)", req_id)
+            return False
         return True
+
+    @property
+    def pending_ids(self) -> list[str]:
+        """현재 대기 중인 요청 id 목록(스레드 안전) — 수신 단 교차 로깅용."""
+        with self._lock:
+            return list(self._pending.keys())
 
     def close(self) -> None:
         self._closed = True

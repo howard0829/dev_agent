@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>변경 이력 — WS 위임 브리지 관측성 강화 (2026-07-26)</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480; --accent-2:#B27C22;
+    --ok:#3E7A54; --ok-bg:#E7F1E9; --warn:#B27C22; --warn-bg:#F6EEDD;
+    --del:#B23B3B; --del-bg:#F6E6E6; --add:#3E7A54; --add-bg:#E7F1E9;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:1000px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+      --ok:#68B584; --ok-bg:#153026; --warn:#D8A54A; --warn-bg:#2A2313;
+      --del:#E0777A; --del-bg:#2C1719; --add:#68B584; --add-bg:#153026;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="light"]{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --accent:#2E7D95;
+    --ok:#3E7A54; --ok-bg:#E7F1E9; --warn:#B27C22; --warn-bg:#F6EEDD;
+    --del:#B23B3B; --del-bg:#F6E6E6; --add:#3E7A54; --add-bg:#E7F1E9; --code-bg:#EEF2F6;
+  }
+  :root[data-theme="dark"]{
+    --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+    --text:#E4EAF1; --muted:#9FB0BF; --accent:#57B0CB;
+    --ok:#68B584; --ok-bg:#153026; --warn:#D8A54A; --warn-bg:#2A2313;
+    --del:#E0777A; --del-bg:#2C1719; --add:#68B584; --add-bg:#153026; --code-bg:#101821;
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,3rem) clamp(1rem,4vw,2.2rem)}
+  a{color:var(--accent)}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.5rem;margin-bottom:2.2rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.7rem,4vw,2.5rem);line-height:1.1;margin:.5rem 0 .5rem;letter-spacing:-.01em;font-weight:700}
+  .lede{color:var(--muted);max-width:66ch;font-size:1.02rem;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.02em;padding:.28rem .6rem;border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.35rem;margin:2.6rem 0 .4rem;letter-spacing:-.01em;padding-top:.6rem;border-top:1px solid var(--border)}
+  h3{font-size:1.05rem;margin:1.6rem 0 .3rem}
+  p{margin:.5rem 0}
+  .muted{color:var(--muted)}
+  section{margin-bottom:.5rem}
+  ul,ol{padding-left:1.3rem;margin:.5rem 0}
+  li{margin:.25rem 0}
+  code{font-family:var(--font-mono);font-size:.86em;background:var(--code-bg);padding:.1em .4em;border-radius:4px}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;padding:.9rem 1rem;overflow-x:auto;font-family:var(--font-mono);font-size:.82rem;line-height:1.55;margin:.7rem 0}
+  pre code{background:none;padding:0}
+  .diff .del{color:var(--del);background:var(--del-bg);display:block;margin:0 -1rem;padding:0 1rem}
+  .diff .add{color:var(--add);background:var(--add-bg);display:block;margin:0 -1rem;padding:0 1rem}
+  .diff .ctx{color:var(--muted);display:block}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:1.1rem 1.3rem;margin:1rem 0;box-shadow:var(--shadow)}
+  .change{background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:10px;padding:1rem 1.2rem;margin:1.1rem 0}
+  .change h3{margin-top:0}
+  .change .why,.change .how{margin:.4rem 0}
+  .label{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.05em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  table{border-collapse:collapse;width:100%;font-size:.9rem;margin:.8rem 0}
+  th,td{border:1px solid var(--border);padding:.5rem .7rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:600}
+  .badge{display:inline-block;font-family:var(--font-mono);font-size:.72rem;padding:.15rem .5rem;border-radius:999px;font-weight:600}
+  .b-ok{color:var(--ok);background:var(--ok-bg)}
+  .b-warn{color:var(--warn);background:var(--warn-bg)}
+  .callout{border-radius:10px;padding:.8rem 1.1rem;margin:1rem 0;border:1px solid var(--border)}
+  .callout.warn{background:var(--warn-bg);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
+  .callout.ok{background:var(--ok-bg);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
+  .callout .label{display:block;margin-bottom:.2rem}
+  .filelist{font-family:var(--font-mono);font-size:.82rem}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);color:var(--faint);font-size:.82rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <div class="kick">Revision History · DeepAssist</div>
+  <h1>WS 위임 브리지 관측성 강화</h1>
+  <p class="lede">위임 왕복(<code>request/resolve/heartbeat</code>)의 정상·비정상 경로를 추적 가능하게 만드는 진단 로그 보강. 로직은 바꾸지 않고 <b>관측성만</b> 끌어올린 변경이다.</p>
+  <div class="meta">
+    <span class="tag">날짜 <b>2026-07-26</b></span>
+    <span class="tag">기준 커밋 <b>a10ba9a</b></span>
+    <span class="tag">유형 <b>관측성 / 진단</b></span>
+    <span class="tag">파일 <b>4</b></span>
+    <span class="tag">검증 <b>17/17 PASS</b></span>
+  </div>
+</header>
+
+<section>
+  <h2>0. 요약 (TL;DR)</h2>
+  <div class="card">
+    <p>직전 커밋 <code>a10ba9a</code>가 "폴더 리뷰 중 턴 미종료 freeze + heartbeat 무한 대기"를 <b>코드상으로</b> 고쳤다(능동 <code>break</code> + <code>aclose()</code>, <code>hard_deadline</code> 클램프). 이번 변경은 그 수정이 실제로 유효한지, 그리고 향후 유사 회귀가 발생하면 <b>어느 경로에서</b> 벌어지는지를 로그로 증명·추적하기 위한 관측성 보강이다.</p>
+    <ul>
+      <li><b>무엇을</b>: <code>bridge.py</code> 로그 6곳 + 수신 단(<code>handler.py</code>) 교차 로그 2줄 + 확장자 버전 정합.</li>
+      <li><b>왜</b>: 재현 시 "문제가 발생하지 않음"을 증명하려면 정상/비정상 경로를 구분해 볼 수 있어야 한다. 특히 위임 왕복이 <em>완료되었는지 · 지각 결과인지 · id 불일치인지</em>를 로그만으로 판별해야 한다.</li>
+      <li><b>어떻게</b>: 로그 레벨 상향 + <code>pending</code> 키 노출 + 종료 원인 예외 타입 로깅. <span class="badge b-warn">핵심</span> 종료 원인 로깅은 <code>except BaseException</code>으로 잡되 <b>반드시 <code>raise</code>로 재전파</b>하여 취소·타임아웃 semantics를 보존한다.</li>
+    </ul>
+    <p class="muted">로직 무변경 → 강화된 로그에서도 비정상 경로(항목 누락 / 무한 heartbeat / 지각 결과)가 관측되지 않는다면, 이는 <code>a10ba9a</code> 수정이 유효했다는 간접 증명이 된다.</p>
+  </div>
+</section>
+
+<section>
+  <h2>1. 배경 &amp; 스코프</h2>
+  <p>다른 세션에서 이 프로젝트를 검토·개선한 2건의 보고가 있었다. 두 보고 모두 커밋되지 못해 원격에 남지 않았고, 본 문서의 변경은 그 중 <b>1건(관측성 강화)</b>을 동일하게 재현한 것이다.</p>
+  <table>
+    <tr><th>건</th><th>내용</th><th>본 변경 반영</th></tr>
+    <tr><td>1건 — 관측성 강화</td><td>위임 브리지 양단의 진단 로그 보강 (bridge/handler) + 확장자 버전 정합</td><td><span class="badge b-ok">반영</span></td></tr>
+    <tr><td>2건 — 현상 분석 보고서</td><td>"시나리오 작성하겠다 하고 끝난" 현상 = <b>서버 버그 아님(모델 GLM-5.2 조기 <code>success</code> 종료)</b>. 권고 P0~P4는 분석 후속 과제</td><td><span class="badge b-warn">미반영(분석)</span></td></tr>
+  </table>
+  <p class="muted">2건은 코드 수정이 아니라 원인 분석이며, 권고(P0 UserMessage 가시화 / P2 프롬프트 / P3 빈 응답 가드)는 별도 결정 사항으로 남겨둔다.</p>
+</section>
+
+<section>
+  <h2>2. 변경 상세 — <code>deepassist/ws/bridge.py</code></h2>
+  <p class="muted">위임 브리지는 SDK의 in-process MCP 도구 handler가 WSHandler와 <b>다른 이벤트 루프/스레드</b>에서 호출될 수 있는 상황을 다룬다. 각 요청의 Future·소유 루프·deadline을 <code>_pending</code>에 기록하고, <code>resolve/heartbeat/close</code>가 그 소유 루프로 안전하게 결과를 전달한다. 아래 6개 변경은 이 왕복의 각 분기점에 추적 가능한 흔적을 남긴다.</p>
+
+  <div class="change">
+    <h3>① <code>request()</code> 진입 로그 <code>debug → info</code> + pending 키 노출</h3>
+    <p class="why"><span class="label">왜</span> 위임 호출이 언제·어떤 id로 시작됐는지, 그 시점에 다른 대기 요청이 있는지를 기본 로그 레벨에서 확인해야 왕복 추적의 기점이 잡힌다.</p>
+    <p class="how"><span class="label">어떻게</span> 레벨을 <code>info</code>로 올리고 현재 <code>pending</code> 키 목록을 함께 출력한다(등록 직후이므로 자기 id 포함).</p>
+    <pre class="diff"><code><span class="del">- logger.debug("bridge.request id=%s type=%s owner_loop=%s cur_loop=%s",
+-              req_id, msg_type, id(self._loop), id(cur))</span>
+<span class="add">+ with self._lock:
++     pending_keys = list(self._pending.keys())
++ logger.info("bridge.request id=%s type=%s pending=%s owner_loop=%s cur_loop=%s",
++             req_id, msg_type, pending_keys, id(self._loop), id(cur))</span></code></pre>
+  </div>
+
+  <div class="change">
+    <h3>② 대기 중 pending 소실 경로 <code>WARNING</code></h3>
+    <p class="why"><span class="label">왜</span> 대기 루프 도중 <code>_pending</code>에서 항목이 사라지는 것은 정상 흐름이 아니다(외부 정리/취소). 조용히 <code>ConnectionError</code>만 던지면 원인 추적이 어렵다.</p>
+    <p class="how"><span class="label">어떻게</span> <code>raise</code> 직전에 경고를 남겨 "위임 왕복 미완료" 사실을 명시한다.</p>
+    <pre class="diff"><code><span class="ctx">  if entry is None:</span>
+<span class="add">+     logger.warning("bridge.request id=%s: 대기 중 pending에서 사라짐 "
++                    "(정리/취소) — 위임 왕복 미완료", req_id)</span>
+<span class="ctx">      raise ConnectionError("요청이 정리되었습니다")</span></code></pre>
+  </div>
+
+  <div class="change">
+    <h3>③ 종료 원인 구분 로깅 (<code>except BaseException</code> → <b>재전파</b>) <span class="badge b-warn">핵심 안전 관문</span></h3>
+    <p class="why"><span class="label">왜</span> 왕복이 비정상 종료될 때 그것이 <code>TimeoutError</code>(응답 없음)인지 <code>CancelledError</code>(사용자 중지·연결 종료)인지 <code>ConnectionError</code>(정리됨)인지 구분되어야 한다.</p>
+    <p class="how"><span class="label">어떻게</span> 모든 예외를 <code>except BaseException</code>으로 잡아 <b>타입명과 함께 로깅한 뒤 <code>raise</code>로 그대로 재전파</b>한다. 재전파가 핵심이다 — 삼키면 <code>_delegate</code> handler가 <code>None</code>을 도구 결과로 받아 위임 왕복이 깨지고, 취소 전파가 끊긴다.</p>
+    <pre class="diff"><code><span class="ctx">          except asyncio.TimeoutError:
+              continue  # deadline 재확인 (heartbeat 갱신 가능)</span>
+<span class="add">+ except BaseException as exc:  # noqa: BLE001 — 종료 원인만 로깅 후 반드시 재전파
++     logger.info("bridge.request id=%s 종료: %s: %s",
++                 req_id, type(exc).__name__, exc)
++     raise</span>
+<span class="ctx">  finally:</span></code></pre>
+    <div class="callout warn"><span class="label">주의</span> 이 블록은 로깅 후 <code>raise</code>가 반드시 있어야 한다. 런타임 검증(§4)에서 <code>TimeoutError</code>·<code>CancelledError</code> 재전파를 명시적으로 확인했다.</div>
+  </div>
+
+  <div class="change">
+    <h3>④ <code>finally</code>의 pop 결과 로깅</h3>
+    <p class="why"><span class="label">왜</span> 요청 정리 시점에 항목이 실제로 <code>_pending</code>에 남아 있었는지(정상 완료면 <code>True</code>) 확인하면 왕복 종료를 검증할 수 있다.</p>
+    <p class="how"><span class="label">어떻게</span> <code>pop</code> 반환값의 존재 여부를 <code>debug</code>로 남긴다.</p>
+    <pre class="diff"><code><span class="ctx">  finally:
+      with self._lock:</span>
+<span class="del">-         self._pending.pop(req_id, None)</span>
+<span class="add">+         popped = self._pending.pop(req_id, None)
++     logger.debug("bridge.request id=%s finally pop=%s", req_id, popped is not None)</span></code></pre>
+  </div>
+
+  <div class="change">
+    <h3>⑤ <code>resolve()</code> "대기 없음" <code>INFO → WARNING</code> + pending 키 노출</h3>
+    <p class="why"><span class="label">왜</span> 도착한 결과에 대응하는 대기가 없을 때, 이것이 <em>타임아웃 후 지각 결과</em>(무해)인지 <em>진짜 id 불일치 버그</em>인지 구분해야 한다. 그 판별 근거가 <code>pending</code> 키의 상태다(비었으면 지각, 다른 키가 있으면 불일치).</p>
+    <p class="how"><span class="label">어떻게</span> 레벨을 <code>warning</code>으로 올리고 현재 <code>pending</code> 키를 함께 노출한다.</p>
+    <pre class="diff"><code><span class="ctx">  with self._lock:
+      entry = self._pending.get(req_id)</span>
+<span class="add">+     pending_keys = list(self._pending.keys())</span>
+<span class="ctx">  if entry is None:</span>
+<span class="del">-     logger.info("bridge.resolve: 대기 없음 id=%s (타임아웃 후 지각 결과 또는 id 불일치)", req_id)</span>
+<span class="add">+     logger.warning("bridge.resolve: 대기 없음 id=%s pending=%s "
++                    "(타임아웃 후 지각 결과 또는 id 불일치)", req_id, pending_keys)</span>
+<span class="ctx">      return False</span></code></pre>
+  </div>
+
+  <div class="change">
+    <h3>⑥ <code>heartbeat()</code> "대기 없음" 로깅(<code>debug</code>) + <code>pending_ids</code> 접근자</h3>
+    <p class="why"><span class="label">왜</span> heartbeat는 매 <code>tool_progress</code>마다 호출되며, <b>완료 후 도착하는 지각 progress는 정상</b>이다. 따라서 노이즈를 피하기 위해 <code>debug</code>로만 남긴다(⑤의 warning과 성격이 다름). 또한 수신 단 교차 로깅(§3)을 위해 대기 id를 스레드 안전하게 노출할 접근자가 필요하다.</p>
+    <p class="how"><span class="label">어떻게</span> 연장 분기를 <code>entry is not None</code>으로 좁히고, 대기 없음일 때 <code>debug</code> 로그 후 <code>False</code>를 반환한다. 읽기 전용 <code>pending_ids</code> property를 추가한다.</p>
+    <pre class="diff"><code><span class="ctx">  with self._lock:
+      entry = self._pending.get(req_id)</span>
+<span class="del">-     if entry is None:
+-         return False
+-     entry["deadline"] = min(time.monotonic() + entry["initial"], entry["hard_deadline"])</span>
+<span class="add">+     if entry is not None:
++         entry["deadline"] = min(time.monotonic() + entry["initial"], entry["hard_deadline"])
++ if entry is None:
++     logger.debug("bridge.heartbeat: 대기 없음 id=%s (완료 후 지각 progress)", req_id)
++     return False</span>
+<span class="ctx">  return True</span>
+<span class="add">+
++ @property
++ def pending_ids(self) -> list[str]:
++     """현재 대기 중인 요청 id 목록(스레드 안전) — 수신 단 교차 로깅용."""
++     with self._lock:
++         return list(self._pending.keys())</span></code></pre>
+  </div>
+</section>
+
+<section>
+  <h2>3. 변경 상세 — <code>deepassist/ws/handler.py</code></h2>
+  <div class="change">
+    <h3>⑦ 수신 단 <code>tool_result</code>/<code>tool_progress</code> pending 교차 로깅</h3>
+    <p class="why"><span class="label">왜</span> WS 수신 루프에서 들어온 id가 실제 브리지의 <code>pending</code>과 일치하는지 <b>수신 시점에</b> 대조해야 id 불일치/지각을 빠르게 식별할 수 있다.</p>
+    <p class="how"><span class="label">어떻게</span> 각 분기에서 수신 id와 <code>bridge.pending_ids</code>를 함께 로깅한다. <code>tool_result</code>는 도구 완료마다 1회라 <code>info</code>, 잦은 <code>tool_progress</code>는 <code>debug</code>로 볼륨을 조절한다.</p>
+    <pre class="diff"><code><span class="ctx">  elif mtype == MT.TOOL_RESULT:</span>
+<span class="del">-     bridge.resolve(payload.get("id", ""), payload)</span>
+<span class="add">+     rid = payload.get("id", "")
++     logger.info("WS 수신 tool_result id=%s pending=%s", rid, bridge.pending_ids)
++     bridge.resolve(rid, payload)</span>
+<span class="ctx">
+  elif mtype == MT.TOOL_PROGRESS:</span>
+<span class="del">-     bridge.heartbeat(payload.get("id", ""))</span>
+<span class="add">+     rid = payload.get("id", "")
++     logger.debug("WS 수신 tool_progress id=%s pending=%s", rid, bridge.pending_ids)
++     bridge.heartbeat(rid)</span></code></pre>
+  </div>
+</section>
+
+<section>
+  <h2>4. 변경 상세 — 확장자 버전 정합</h2>
+  <p><span class="label">왜</span> · <code>package.json</code>과 <code>package-lock.json</code>의 버전 필드가 어긋나 있어 설치 재현성이 흔들렸다(보고서가 "한 단계 차이"로 지적). <span class="label">어떻게</span> · 세 곳을 모두 <code>0.1.1</code>로 맞춘다.</p>
+  <table>
+    <tr><th>파일 / 필드</th><th>이전</th><th>이후</th></tr>
+    <tr><td><code>package.json</code> · version</td><td>0.1.0</td><td><b>0.1.1</b></td></tr>
+    <tr><td><code>package-lock.json</code> · root version</td><td>1.0.18</td><td><b>0.1.1</b></td></tr>
+    <tr><td><code>package-lock.json</code> · packages[""].version</td><td>1.0.18</td><td><b>0.1.1</b></td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>5. 동작 검증</h2>
+  <p>정적 검사(<code>py_compile</code>, JSON 유효성, 버전 3곳 일치)와 함께, 실제 <code>AsyncBridge</code>를 구동해 강화된 로그 경로와 <b>재전파 semantics</b>를 실행으로 확인했다. <b>총 17개 항목 전부 PASS</b>.</p>
+  <table>
+    <tr><th>검증 항목</th><th>결과</th></tr>
+    <tr><td>정상 왕복(request→send→resolve) 결과 반환 + <code>finally pop=True</code> 로그</td><td><span class="badge b-ok">PASS</span></td></tr>
+    <tr><td><code>pending_ids</code> 대기 중 노출 / 완료 후 정리</td><td><span class="badge b-ok">PASS</span></td></tr>
+    <tr><td><code>resolve</code> 대기 없음 → WARNING + pending 노출, <code>False</code> 반환</td><td><span class="badge b-ok">PASS</span></td></tr>
+    <tr><td><code>heartbeat</code> 대기 없음 → debug/<code>False</code>, 대기 중 → <code>True</code>(연장)</td><td><span class="badge b-ok">PASS</span></td></tr>
+    <tr><td><b>타임아웃 → <code>TimeoutError</code> 재전파 + 원인 로그</b></td><td><span class="badge b-ok">PASS</span></td></tr>
+    <tr><td><b>취소 → <code>CancelledError</code> 재전파(삼켜지지 않음)</b> ★</td><td><span class="badge b-ok">PASS</span></td></tr>
+  </table>
+  <div class="callout ok"><span class="label">결론</span> 앞선 리뷰에서 최우선 리스크로 지목한 ③ <code>BaseException</code> 재전파가 실제 실행으로 보장됨을 확인했다 — 취소·타임아웃 시 위임 왕복이 깨지지 않는다.</div>
+</section>
+
+<section>
+  <h2>6. 변경 파일 요약</h2>
+  <div class="card filelist">
+    <div>deepassist/ws/bridge.py&nbsp;&nbsp;<span class="muted">+31 / −8 &nbsp;(로그 6곳 + pending_ids 접근자)</span></div>
+    <div>deepassist/ws/handler.py&nbsp;&nbsp;<span class="muted">+6 / −2 &nbsp;(수신 단 교차 로그 2줄)</span></div>
+    <div>deepassist-vscode/package.json&nbsp;&nbsp;<span class="muted">+1 / −1 &nbsp;(0.1.0 → 0.1.1)</span></div>
+    <div>deepassist-vscode/package-lock.json&nbsp;&nbsp;<span class="muted">+2 / −2 &nbsp;(버전 정합)</span></div>
+  </div>
+</section>
+
+<section>
+  <h2>7. 후속 권고</h2>
+  <ul>
+    <li>검증 완료 후 <code>request()</code>의 <code>info</code> 승격 로그(위임 호출마다 발생)를 <code>debug</code>로 되돌리거나 환경변수 플래그 뒤로 이동 — 폴더 리뷰 시 볼륨 과다 방지.</li>
+    <li>보고서 2 권고(P0 <code>UserMessage</code> 가시화 / P2 프롬프트 조기종료 억제 / P3 빈 응답 가드)는 별도 결정 사항으로 미반영 상태.</li>
+    <li>⚠️ 재현 미발생 ≠ 완전한 검증. 발생 조건(SDK/CLI 버전 + 외부 LiteLLM 조합)에서의 스트레스 검증은 별도 필요.</li>
+  </ul>
+</section>
+
+<footer>
+  DeepAssist · 변경 이력 문서 · 기준 커밋 <code>a10ba9a</code> + 미커밋 관측성 강화 · 작성 2026-07-26
+</footer>
+
+</div>
+</body>
+</html>

@@ -2,7 +2,7 @@
     "name": "g-tas",
     "displayName": "DeepAssist",
     "description": "DeepAssist — Claude Agent SDK 기반 AI 코딩 에이전트 (VSCode 클라이언트)",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "publisher": "gtas",
     "engines": {
         "vscode": "^1.85.0"

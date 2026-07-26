@@ -60,10 +60,14 @@ class WSHandler:
                         orchestrator.run(session, prompt))
 
                 elif mtype == MT.TOOL_RESULT:
-                    bridge.resolve(payload.get("id", ""), payload)
+                    rid = payload.get("id", "")
+                    logger.info("WS 수신 tool_result id=%s pending=%s", rid, bridge.pending_ids)
+                    bridge.resolve(rid, payload)
 
                 elif mtype == MT.TOOL_PROGRESS:
-                    bridge.heartbeat(payload.get("id", ""))
+                    rid = payload.get("id", "")
+                    logger.debug("WS 수신 tool_progress id=%s pending=%s", rid, bridge.pending_ids)
+                    bridge.heartbeat(rid)
 
                 elif mtype == MT.APPROVAL_RESPONSE:
                     bridge.resolve(payload.get("id", ""), payload)
