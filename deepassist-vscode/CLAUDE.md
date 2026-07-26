@@ -1,0 +1,39 @@
+# 모듈: vscode-client (`deepassist-vscode/`)
+
+> 세션 스코프 컨텍스트. 전체 지도는 [`docs/module-map.md`](../docs/module-map.md), 파급 규칙은
+> 루트 [`CLAUDE.md`](../CLAUDE.md) "변경 시 확산" 표.
+
+## ⚠ 재사용 코드 — 수정 전 계약 먼저 확인
+
+이 확장은 형제 리포 **`../dev_agent_client/g-tas-vscode`를 그대로 가져온 재사용 코드**다. 명령/뷰/설정
+ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **서버와의 계약이 이 모듈의 존재 이유**다.
+확장 내부 로직을 바꾸기 전에 서버 `protocol.py`·`CLIENT_TOOL_NAME`과의 호환을 먼저 확인할 것.
+
+## 책임
+
+- `src/connection/` — `ws-client.ts`(서버 WS), `auth.ts`. 서버는 `ws://<서버-IP>:8000`(localhost 아님).
+- `src/executor/` — `tool-executor.ts`(위임 도구를 **자기 OS에서 native 실행**), `shell-detector.ts`,
+  `dangerous-commands.ts`(위험 명령 차단은 **클라 책임** — 서버는 POSIX 셸 가정 안 함).
+- `src/providers/` — chat/settings/status UI. `webview/` — 프론트(`chat/main.js` 등, 순수 JS + 로컬 lib).
+
+## 넘으면 안 되는 계약 (서버와의 seam)
+
+- **와이어 필드명** — 서버 `deepassist/protocol.py`의 `MessageType`/payload 필드와 **완전 일치**.
+  1글자만 달라도 서버가 조용히 무시/오동작.
+- **도구명** — 서버 `config.CLIENT_TOOL_NAME`이 보내는 `tool_name`(`Bash`/`Read`/…)을 `tool-executor`가
+  그대로 기대. 이름이 어긋나면 도구 실행 실패.
+- 위임 도구 결과 형태(`output`·`success`·`side_effects.{modified_files,diffs,created_files}`)는
+  서버 `_delegate`가 파싱한다.
+
+## 자주 하는 작업
+
+- 확장을 바꾸면 **`package.json`의 version을 올려야** VSCode가 업데이트로 인식(같은 버전 vsix는 갱신
+  안 됨). `build_client.sh`가 빌드마다 patch 자동 증가(`NO_BUMP=1`로 생략).
+- 설치 후 webview 캐시로 **Reload Window**가 필요할 수 있다.
+
+## 빌드
+
+```bash
+./build_client.sh          # deepassist-vscode/ → .vsix (Node 20 LTS+)
+```
+빌드는 형제 리포로 폴백 가능(`EXT_DIR`로 대상 지정). 서버 계약 변경과 짝지어 검증할 것.

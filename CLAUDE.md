@@ -11,6 +11,13 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 권위 있는 설계 문서: **`docs/design/architecture.md`**. 코드 주석의 `§N`은 이 문서의 절을
 가리킨다(예: `⚠ 검증(§11)`).
 
+**기능 도메인 경계·세션 분할 가이드: [`docs/module-map.md`](docs/module-map.md).** 저장소는 6개 논리
+도메인(ws-transport / orchestration / tools / rag / vscode-client / core-infra)으로 나뉘며, 각 도메인
+폴더에 스코프 `CLAUDE.md`가 있다. **특정 도메인만 검토·수정하는 세션**은 그 폴더를 작업 디렉토리로
+지정하면 해당 `CLAUDE.md`만 얹힌다. **동시 병렬 세션**은 도메인별 `git worktree`로 분리하고 각자
+`main`으로 머지한다. 도메인을 관통하는 계약(`protocol`·`config` SSOT·`CLIENT_TOOL_NAME`·`rag.search`
+API)은 module-map의 "계약 카탈로그"와 아래 "변경 시 확산" 표를 따른다.
+
 ## 배포 토폴로지 · 실행 환경
 
 **서버와 클라이언트는 물리적으로 다른 머신에서 동작한다. 로컬 단일 머신이 아니다.**

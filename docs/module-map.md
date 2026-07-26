@@ -1,0 +1,63 @@
+# 모듈 지도 · 세션 분할 가이드
+
+이 문서는 DeepAssist를 **기능 도메인으로 나눠 세션 단위로 작업**하기 위한 권위 지도다.
+저장소를 물리적으로 쪼개지 않는다 — 경계는 **논리적**이고, 세션 스코프는 **폴더별 `CLAUDE.md` +
+작업 디렉토리 지정**으로 실현한다. 상세 아키텍처는 [`docs/design/architecture.md`](design/architecture.md),
+변경 파급 규칙은 루트 [`CLAUDE.md`](../CLAUDE.md)의 "변경 시 확산" 표를 함께 본다.
+
+## 왜 논리적 분할인가
+
+`protocol.py`(와이어 계약)·`config.py`(설정 SSOT)·`CLIENT_TOOL_NAME`(도구 계약)이 **여러 모듈을
+관통**한다. 리포를 물리적으로 분리하면 이 계약들이 조용히 드리프트한다. 그래서 "경계는 논리적으로,
+계약은 한 곳(SSOT)에" 두고, 세션은 자기 도메인 폴더에서 작업하되 **계약층은 읽기만** 한다.
+
+## 도메인 지도
+
+| 도메인 | 경로 (owner) | 책임 | 넘으면 안 되는 계약 (읽기만) |
+|---|---|---|---|
+| **ws-transport** | `deepassist/ws/` | 연결 수명주기·메시지 라우팅·위임 왕복 브리지 | `protocol.MessageType`, `AsyncBridge` API, `config.TOOL_*` |
+| **orchestration** | `deepassist/orchestrator.py`, `prompts.py` | SDK `query()` 옵션 조립·메시지 번역(`_translate`)·시스템 프롬프트 | `protocol.MessageType`, `Session` 상태, `config`, 도구 allow 목록 |
+| **tools** | `deepassist/tools/` | 위임 MCP(`delegated`) + knowledge MCP(`knowledge`) | `config.CLIENT_TOOL_NAME`·`DELEGATED_TOOLS`, `rag.search` API, `AsyncBridge.request` |
+| **rag** | `rag/` | 자기완결 지식/벡터 서브시스템(chunker·parser·storage·search) | `rag.search`의 public 함수 시그니처 |
+| **vscode-client** | `deepassist-vscode/` | connection·executor·providers·webview (클라 도구 native 실행) | `protocol` 필드명, `CLIENT_TOOL_NAME`이 기대하는 도구명 |
+| **core/infra** ⚑ | `config.py`·`protocol.py`·`llm.py`·`main.py` | 설정 SSOT·프로토콜 계약·LLM 연결·앱 진입 | **공유 계약층 — 세션 분할 대상 아님. 바꾸면 전 도메인 파급** |
+
+⚑ `core/infra`는 "누구의 것도 아닌 공유 기반"이다. 여기를 바꾸는 작업은 단일 도메인 세션이 아니라
+루트 CLAUDE.md의 확산 표를 전개하는 **교차 작업**으로 다룬다.
+
+## 계약 카탈로그 (모듈 간 seam)
+
+세션이 자기 도메인을 바꿀 때 **이 목록의 형태를 바꾸면 다른 도메인이 깨진다.** 변경 시 확산 필수.
+
+- **와이어 프로토콜** — `deepassist/protocol.py`의 `MessageType`. 재사용 확장
+  `../dev_agent_client/shared/protocol.py`와 필드명이 **1글자도 달라선 안 됨**.
+- **설정 SSOT** — `deepassist/config.py`. 포트·타임아웃·모델명·도구 목록의 유일 출처.
+  값을 다른 파일에 복제하지 말 것.
+- **도구 계약** — `config.DELEGATED_TOOLS`(6개) · `config.DISABLED_BUILTINS` ·
+  `config.CLIENT_TOOL_NAME`(→ 클라 tool-executor 기대명). 도구 추가/삭제는
+  **`config` + `tools/delegated.py` + `orchestrator` allowed + `prompts.py` = 4~5곳이 한 세트**.
+- **브리지 API** — `AsyncBridge.request/resolve/heartbeat/send/pending_ids`. tools·ws가 공유.
+- **RAG API** — `rag.search`의 `search_knowledge`·`lookup_symbol`·`get_file_outline`·`get_callgraph`.
+  `tools/knowledge.py`가 이 이름으로 호출한다.
+- **세션 상태** — `ws/session.py`의 `Session` 필드(`workspace`·`provider_config`·`sdk_session_id`·
+  `modified_files`·`diffs` 등). orchestration·tools가 읽고 쓴다.
+
+## 세션 스코프 잡는 법
+
+1. **작업 디렉토리를 도메인 폴더로 지정** — 예: `rag`만 볼 세션은 `rag/`를 cwd 또는 추가 작업
+   디렉토리로. 그러면 루트 `CLAUDE.md` + 해당 폴더 `CLAUDE.md`만 컨텍스트에 얹힌다.
+2. **도메인 `CLAUDE.md`를 읽고 시작** — 각 폴더의 `CLAUDE.md`가 그 모듈의 책임·계약·자주 하는
+   작업·검증 방법을 담는다.
+3. **계약층은 읽기만** — core/infra나 다른 도메인의 계약(위 카탈로그)을 바꿔야 하면, 단독 수정하지
+   말고 확산 표를 전개하거나 교차 작업으로 승격한다.
+
+## 병렬 멀티세션
+
+- 서로 다른 도메인을 동시에 수정하는 세션은 **`git worktree`로 분리**해 충돌을 없앤다
+  (읽기·검토만이면 worktree 불필요, 서브에이전트 fan-out으로 충분).
+- 각 worktree는 작업 완료 후 저장소 정책대로 **`main`으로 머지·푸시**한다(루트 CLAUDE.md "Git 정책").
+
+## 후속 (지금은 미도입)
+
+도메인별 서브에이전트(`.claude/agents/`)는 실제 세션에서 필요할 때 추가한다 — 경계 지도와 모듈
+`CLAUDE.md`가 자리 잡은 뒤 붙이는 것이 과설계를 피한다.
