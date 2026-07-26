@@ -7,6 +7,7 @@ session_id), 그리고 이번 턴의 수정 파일/diff 누적을 보관한다.
 from __future__ import annotations
 
 import re
+import uuid
 
 from .bridge import AsyncBridge
 
@@ -17,6 +18,7 @@ _WIN_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 class Session:
     def __init__(self, bridge: AsyncBridge):
         self.bridge = bridge
+        self.id = uuid.uuid4().hex        # 연결 단위 고유 id — SDK cwd 세션별 격리에 사용(L-3)
         self.workspace: str = ""
         self.os: str = ""                          # 클라이언트 OS (user_message.os)
         self.workspace_meta: dict = {}

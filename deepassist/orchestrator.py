@@ -27,6 +27,12 @@ try:  # SDK는 런타임 의존 — 미설치 환경에서도 서버 import는 �
 except Exception as e:  # noqa: BLE001
     _SDK_OK, _SDK_ERR = False, str(e)
 
+# [L-1] ResultMessage는 SDK 계약상 턴의 최종 메시지라 run()이 여기서 break한다. 아래는 알려진
+# 종료형 subtype — 예상 밖 subtype이 오면 조기종료 회귀 감시를 위해 경고만 남기고(제어흐름은
+# 그대로 break) 넘어간다. break를 subtype으로 게이팅하지 않는 이유: 비종료 subtype을 안 끊으면
+# a10ba9a가 고친 '턴 미종료 freeze'가 재발할 수 있어서다(§11).
+_TERMINAL_RESULT_SUBTYPES = {"success", "error_max_turns", "error_during_execution"}
+
 
 class Orchestrator:
     def _build_options(self, session: Session):
@@ -98,8 +104,12 @@ class Orchestrator:
         # session.workspace(예: d:\KDK\...)를 cwd로 쓰면 SDK 서브프로세스가
         # 'Working directory does not exist'로 실패(멀티 OS 불변식). 실제 파일 접근은
         # 위임 도구가 클라에서 수행하므로 SDK cwd는 무관. 빈 서버 디렉토리라 프로젝트 오염도 없음.
-        os.makedirs(config.AGENT_CWD, exist_ok=True)
-        opts["cwd"] = config.AGENT_CWD
+        # [L-3] 세션별 cwd 격리 — 여러 세션이 같은 디렉토리를 공유하면 SDK가 그곳에 쓰는 세션/임시
+        # 파일이 동시성 간섭을 일으킬 수 있다. 실제 파일 작업은 위임되어 이 cwd는 플레이스홀더이지만,
+        # 세션 id로 하위 디렉토리를 분리해 안전하게 격리한다.
+        session_cwd = os.path.join(config.AGENT_CWD, session.id)
+        os.makedirs(session_cwd, exist_ok=True)
+        opts["cwd"] = session_cwd
         if session.sdk_session_id:
             opts["resume"] = session.sdk_session_id  # 멀티턴 연속성
         # ── 승인 게이트 배선 (§11-미검증) — APPROVAL_TOOLS 설정 시에만 활성 ──
@@ -263,8 +273,12 @@ class Orchestrator:
             if sid:
                 session.sdk_session_id = sid
             usage = getattr(msg, "usage", None) or {}
+            subtype = getattr(msg, "subtype", None)
             logger.info("ResultMessage 수신 (subtype=%s, num_turns=%s)",
-                        getattr(msg, "subtype", None), getattr(msg, "num_turns", None))
+                        subtype, getattr(msg, "num_turns", None))
+            if subtype not in _TERMINAL_RESULT_SUBTYPES:   # [L-1] 예상 밖 subtype 감시
+                logger.warning("ResultMessage subtype 예상 밖: %s — 턴 종료로 처리(§11 회귀 감시)",
+                               subtype)
             return {
                 "response": getattr(msg, "result", "") or "",
                 "metrics": {"usage": usage} if usage else {},
@@ -276,5 +290,11 @@ class Orchestrator:
                 session.sdk_session_id = sid
             return None
 
-        logger.debug("미처리 SDK 메시지 타입: %s", name)
+        if name == "UserMessage":
+            # [L-2] 도구 결과(tool_result)를 모델 히스토리에 재주입하는 SDK 메시지 — UI 번역 대상이
+            # 아니라 의도적으로 무시한다. 명시 분기로 두어 아래 '미처리' 로그(진짜 미지 타입)와 구분.
+            logger.debug("UserMessage 수신(도구 결과 재주입) — 번역 대상 아님, 무시")
+            return None
+
+        logger.debug("미처리 SDK 메시지 타입: %s (§11 감시 — 클래스명 변경 가능성)", name)
         return None
