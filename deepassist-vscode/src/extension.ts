@@ -1,9 +1,9 @@
 /**
- * G-TAS VSCode 확장 — 진입점.
+ * DeepAssist VSCode 확장 — 진입점.
  *
  * - WSClient: 서버 통신
  * - ChatController: 채팅 상태 + webview 메시지 라우팅 (사이드바 view + editor panel 공유)
- * - ChatViewProvider: 사이드바 webview view (Activity Bar의 G-TAS 컨테이너)
+ * - ChatViewProvider: 사이드바 webview view (Activity Bar의 DeepAssist 컨테이너)
  * - ChatPanelProvider: editor 영역 WebviewPanel — gtas.openChatInEditor 명령으로 호출
  * - SettingsViewProvider: 설정 webview (사이드바)
  * - OutputChannelLogger: 상태 로그 누적 + 파일 저장
@@ -49,7 +49,7 @@ export async function activate(context: vscode.ExtensionContext) {
     const workspace = resolveWorkspace();
     const toolExecutor = new ToolExecutor(workspace);
 
-    const logger = new OutputChannelLogger('G-TAS');
+    const logger = new OutputChannelLogger('DeepAssist');
     const statusBar = new GtasStatusBar();
     context.subscriptions.push(statusBar, logger);
 
@@ -74,7 +74,7 @@ export async function activate(context: vscode.ExtensionContext) {
     const chatPanelProvider = new ChatPanelProvider(context, chatController);
     const settingsProvider = new SettingsViewProvider(context, wsClient);
 
-    // webviewOptions.retainContextWhenHidden — 사이드바 view를 사용자가 "Move G-TAS
+    // webviewOptions.retainContextWhenHidden — 사이드바 view를 사용자가 "Move DeepAssist
     // into Editor Area"로 옮기거나 다른 위치(panel, secondary sidebar)로 끌어다 놓을 때
     // webview의 DOM/JS 상태(채팅 히스토리, 진행 패널, 발견사항)를 유지. VSCode는 view를
     // 옮길 때 일시적으로 hidden 상태를 거치는데, 이 옵션이 없으면 매번 webview가 재생성되어
@@ -160,7 +160,7 @@ export async function activate(context: vscode.ExtensionContext) {
         // 확장이 "There are no available repositories" 알림을 띄움. SCM 뷰는 파일시스템
         // 감시로 자동 갱신되므로 명시 refresh 불필요.
         // 사용자 정책: 워크스페이스에 status_log_*.txt를 생성하지 않음.
-        // 상태 로그는 OutputChannel(View)에만 누적 — 'G-TAS: Show Logs' 명령으로 확인.
+        // 상태 로그는 OutputChannel(View)에만 누적 — 'DeepAssist: Show Logs' 명령으로 확인.
     });
 
     wsClient.on('session_init', (msg) => {
@@ -191,7 +191,7 @@ export async function activate(context: vscode.ExtensionContext) {
     wsClient.on('error', (msg) => {
         const m = msg.payload.message || '알 수 없는 에러';
         logger.log(`❌ ${m}`);
-        vscode.window.showErrorMessage(`G-TAS: ${m}`);
+        vscode.window.showErrorMessage(`DeepAssist: ${m}`);
     });
 
     wsClient.onConnectionChange((info) => {
@@ -267,7 +267,7 @@ export async function activate(context: vscode.ExtensionContext) {
                 const editor = vscode.window.activeTextEditor;
                 const targetUri = uri || editor?.document?.uri;
                 if (!targetUri || targetUri.scheme !== 'file') {
-                    vscode.window.showWarningMessage('G-TAS: 첨부할 파일/폴더를 찾을 수 없습니다.');
+                    vscode.window.showWarningMessage('DeepAssist: 첨부할 파일/폴더를 찾을 수 없습니다.');
                     return;
                 }
 
@@ -336,11 +336,11 @@ export async function activate(context: vscode.ExtensionContext) {
     // ── 서버 연결 ──
     try {
         await wsClient.connect();
-        logger.log('G-TAS Server 연결 성공');
+        logger.log('DeepAssist Server 연결 성공');
     } catch (e: any) {
-        logger.log(`G-TAS Server 연결 실패: ${e.message}`);
+        logger.log(`DeepAssist Server 연결 실패: ${e.message}`);
         vscode.window.showWarningMessage(
-            `G-TAS 서버 연결 실패. Settings에서 서버 주소를 확인하세요. (${e.message})`,
+            `DeepAssist 서버 연결 실패. Settings에서 서버 주소를 확인하세요. (${e.message})`,
         );
     }
 }

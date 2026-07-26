@@ -1,5 +1,5 @@
 /**
- * G-TAS 도구 실행기 — VSCode API + 클라이언트 OS의 native 파일시스템 활용
+ * DeepAssist 도구 실행기 — VSCode API + 클라이언트 OS의 native 파일시스템 활용
  *
  * 서버가 tool_request로 위임한 도구를 클라이언트에서 실행.
  *
@@ -1234,7 +1234,7 @@ export class ToolExecutor {
         if (!args.command) {
             return { output: '명령이 비어있습니다', success: false };
         }
-        const name = args.name || 'G-TAS';
+        const name = args.name || 'DeepAssist';
         let term = vscode.window.terminals.find((t) => t.name === name);
         if (!term) {
             term = vscode.window.createTerminal({ name, cwd: this.workspace });

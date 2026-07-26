@@ -149,7 +149,7 @@
   <header class="masthead">
     <span class="kick">System Design · Draft</span>
     <h1>DeepAssist 아키텍처</h1>
-    <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 기존 G-TAS의 UI·위임 구조는 재활용하고, 자체 엔진을 <strong>Claude Agent SDK</strong>로 교체한다. LLM은 원격 <strong>LiteLLM</strong> 프록시를 거쳐 <strong>vLLM·OpenAI</strong>로 연결한다.</p>
+    <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 <code>dev_agent_client</code>의 UI·위임 구조는 재활용하고, 자체 엔진을 <strong>Claude Agent SDK</strong>로 교체한다. LLM은 원격 <strong>LiteLLM</strong> 프록시를 거쳐 <strong>vLLM·OpenAI</strong>로 연결한다.</p>
     <div class="meta">
       <span class="tag"><b>Core</b> · Claude Agent SDK (Python)</span>
       <span class="tag"><b>Client</b> · VSCode 확장 (TS)</span>
@@ -308,7 +308,7 @@ flowchart TB
   <section id="s5">
     <span class="kick">05 · Tooling</span>
     <h2><a href="#s5" class="anchor">도구 아키텍처 · 위임</a></h2>
-    <p>기존 G-TAS의 <code>execute=callable(서버직접) / None(클라위임)</code> 구도를 계승한다. 모든 도구를 SDK MCP 도구로 정의하되, handler 내부에서 위임 여부가 갈린다.</p>
+    <p>전신 <code>dev_agent_client</code>의 <code>execute=callable(서버직접) / None(클라위임)</code> 구도를 계승한다. 모든 도구를 SDK MCP 도구로 정의하되, handler 내부에서 위임 여부가 갈린다.</p>
     <div class="tablewrap">
       <table>
         <thead><tr><th>분류</th><th>도구</th><th>실행 위치</th><th>구현</th></tr></thead>
@@ -428,7 +428,7 @@ sequenceDiagram
     </div>
     <div class="callout">
       <p class="ct">9.3 · 지연 누적</p>
-      <p>도구 호출마다 서버↔클라 왕복. Agent SDK는 도구 호출이 잦아 지연이 쌓인다(G-TAS가 이미 감수하던 특성). 완화: <code>tool_progress</code> heartbeat, 병렬 안전 도구는 병렬 실행 검토.</p>
+      <p>도구 호출마다 서버↔클라 왕복. Agent SDK는 도구 호출이 잦아 지연이 쌓인다(전신 시스템이 이미 감수하던 특성). 완화: <code>tool_progress</code> heartbeat, 병렬 안전 도구는 병렬 실행 검토.</p>
     </div>
   </section>
 
@@ -438,7 +438,7 @@ sequenceDiagram
     <h2><a href="#s10" class="anchor">재사용 vs 폐기</a></h2>
     <div class="tablewrap">
       <table>
-        <thead><tr><th>영역</th><th>기존 G-TAS</th><th>상태</th></tr></thead>
+        <thead><tr><th>영역</th><th>전신 <code>dev_agent_client</code></th><th>상태</th></tr></thead>
         <tbody>
           <tr><td>webview UI</td><td><code>g-tas-vscode/webview</code></td><td><span class="chip keep">재사용</span></td></tr>
           <tr><td>클라 도구 실행</td><td><code>tool-executor.ts</code></td><td><span class="chip keep">재사용 (LSP 제외)</span></td></tr>

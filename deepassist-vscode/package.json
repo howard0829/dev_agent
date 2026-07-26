@@ -21,7 +21,7 @@
             "activitybar": [
                 {
                     "id": "gtas",
-                    "title": "G-TAS",
+                    "title": "DeepAssist",
                     "icon": "media/g-tas-icon.svg"
                 }
             ]
@@ -43,37 +43,37 @@
         "commands": [
             {
                 "command": "gtas.sendPrompt",
-                "title": "G-TAS: Send Prompt"
+                "title": "DeepAssist: Send Prompt"
             },
             {
                 "command": "gtas.stop",
-                "title": "G-TAS: Stop Agent"
+                "title": "DeepAssist: Stop Agent"
             },
             {
                 "command": "gtas.switchApp",
-                "title": "G-TAS: Switch App"
+                "title": "DeepAssist: Switch App"
             },
             {
                 "command": "gtas.configure",
-                "title": "G-TAS: Open VSCode Settings"
+                "title": "DeepAssist: Open VSCode Settings"
             },
             {
                 "command": "gtas.openSettingsView",
-                "title": "G-TAS: Open Settings Panel"
+                "title": "DeepAssist: Open Settings Panel"
             },
             {
                 "command": "gtas.showLogs",
-                "title": "G-TAS: Show Logs"
+                "title": "DeepAssist: Show Logs"
             },
             {
                 "command": "gtas.attachToContext",
-                "title": "G-TAS: Add to Context",
-                "category": "G-TAS"
+                "title": "DeepAssist: Add to Context",
+                "category": "DeepAssist"
             },
             {
                 "command": "gtas.openChatInEditor",
-                "title": "G-TAS: Open Chat in Editor",
-                "category": "G-TAS",
+                "title": "DeepAssist: Open Chat in Editor",
+                "category": "DeepAssist",
                 "icon": "$(layout-panel-off)"
             }
         ],
@@ -111,12 +111,12 @@
             }
         ],
         "configuration": {
-            "title": "G-TAS",
+            "title": "DeepAssist",
             "properties": {
                 "gtas.serverUrl": {
                     "type": "string",
                     "default": "",
-                    "description": "G-TAS Server WebSocket URL (예: ws://192.168.1.100:8000)"
+                    "description": "DeepAssist Server WebSocket URL (예: ws://192.168.1.100:8000)"
                 },
                 "gtas.defaultApp": {
                     "type": "string",

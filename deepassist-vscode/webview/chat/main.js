@@ -303,7 +303,7 @@
                 && !firstFailureNoticeShown) {
             firstFailureNoticeShown = true;
             appendSystemNotice(
-                'G-TAS 서버에 연결할 수 없습니다.\n터미널에서 `python g_tas_server/main.py` 실행 여부를 확인하세요. '
+                'DeepAssist 서버에 연결할 수 없습니다.\n터미널에서 `python -m deepassist.main` 실행 여부를 확인하세요. '
                 + '서버가 켜지면 자동으로 연결됩니다.'
             );
         }

@@ -1,6 +1,6 @@
 # DeepAssist 아키텍처 설계안
 
-VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. `dev_agent_client`(G-TAS)의 **VSCode UI와 위임(delegation) 아키텍처를 재활용**하되, 자체 제작 에이전트 엔진을 **Claude Agent SDK**로 교체한다. LLM은 원격 공유 서버의 **LiteLLM 프록시**를 거쳐 **vLLM/OpenAI**에 연결한다.
+VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent_client`의 **VSCode UI와 위임(delegation) 아키텍처를 재활용**하되, 자체 제작 에이전트 엔진을 **Claude Agent SDK**로 교체한다. LLM은 원격 공유 서버의 **LiteLLM 프록시**를 거쳐 **vLLM/OpenAI**에 연결한다.
 
 > 상태: 초안(설계 합의 완료, 구현 전). 미검증 항목은 §10에 명시.
 
@@ -100,7 +100,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. `dev_agent_client
 
 ### 5.1 분류: 서버직접 vs 클라위임
 
-기존 G-TAS의 `execute=callable(서버직접) / None(클라위임)` 구도를 그대로 계승한다. Agent SDK에서는 **모든 도구를 SDK MCP 도구로 정의**하되, handler 내부에서 위임 여부가 갈린다.
+전신 `dev_agent_client`의 `execute=callable(서버직접) / None(클라위임)` 구도를 그대로 계승한다. Agent SDK에서는 **모든 도구를 SDK MCP 도구로 정의**하되, handler 내부에서 위임 여부가 갈린다.
 
 | 분류 | 도구 | 실행 위치 | 구현 |
 |---|---|---|---|
@@ -216,14 +216,14 @@ options = ClaudeAgentOptions(
 - 기존 클라 `_beforeContentCache`·diff·`user_reject_change` 로직 재활용.
 
 ### 9.3 지연 누적
-- 도구 호출마다 서버↔클라 왕복. Agent SDK는 도구 호출이 잦아 지연이 쌓임(G-TAS가 이미 감수하던 특성).
+- 도구 호출마다 서버↔클라 왕복. Agent SDK는 도구 호출이 잦아 지연이 쌓임(전신 시스템이 이미 감수하던 특성).
 - 완화: `tool_progress` heartbeat, 병렬 안전 도구는 병렬 실행 검토.
 
 ---
 
 ## 10. 재사용 vs 신규 구현 매핑
 
-| 영역 | 기존 G-TAS | DeepAssist |
+| 영역 | 전신 `dev_agent_client` | DeepAssist |
 |---|---|---|
 | webview UI | `g-tas-vscode/webview` | **재사용** |
 | 클라 도구 실행 | `tool-executor.ts` 등 | **재사용** (LSP 제외) |

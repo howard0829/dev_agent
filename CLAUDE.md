@@ -99,7 +99,7 @@ Claude Agent SDK는 통제된 서버에서 돌고, 그 **내장 도구(Bash/Read
 `ClaudeAgentOptions`(위임 MCP + knowledge MCP + skills + system_prompt + permission)를 조립 →
 `async for msg in query(...)` 루프가 SDK 메시지를 `_translate()`로 UI 프로토콜로 변환.
 
-**async 브리지가 핵심.** `ws/bridge.py`는 `asyncio.Future` 기반(기존 G-TAS의 동기
+**async 브리지가 핵심.** `ws/bridge.py`는 `asyncio.Future` 기반(전신 `dev_agent_client`의 동기
 `threading.Event` 브리지와 다름). 위임 도구 handler와 `query()` 루프가 **같은 이벤트
 루프에서 동시에** 돌기 때문에 가능하다: handler가 `await bridge.request(...)`로 Future를
 대기하고, 수신 루프가 `tool_result` 도착 시 `bridge.resolve()`로 완료시킨다.

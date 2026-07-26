@@ -1,5 +1,5 @@
 /**
- * G-TAS 채팅 컨트롤러.
+ * DeepAssist 채팅 컨트롤러.
  *
  * 사이드바 view와 editor 영역 panel이 같은 채팅 세션을 공유할 수 있도록
  * 상태(apps, 첨부, 활성 파일, 연결 정보)와 webview ↔ ws-client 메시지 라우팅을

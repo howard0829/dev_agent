@@ -1,5 +1,5 @@
 /**
- * G-TAS 설정 webview.
+ * DeepAssist 설정 webview.
  *
  * - LLM 프로바이더 + 모델 + URL + API Key
  * - 연결 테스트 (서버 경유 WS 메시지 — test_llm_connection)
@@ -254,7 +254,7 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
     /**
      * 연결 테스트 — 서버 경유.
      *
-     * 클라이언트에서 직접 LLM 엔드포인트에 붙는 대신 G-TAS Server에 위임. vLLM이
+     * 클라이언트에서 직접 LLM 엔드포인트에 붙는 대신 DeepAssist Server에 위임. vLLM이
      * 서버 사내망에만 있고 클라이언트는 외부에서 WS만 붙는 토폴로지에서도 실제
      * Agent 실행과 동일한 망에서 검증된다.
      *

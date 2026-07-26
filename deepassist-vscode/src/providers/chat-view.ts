@@ -1,5 +1,5 @@
 /**
- * G-TAS 채팅 사이드바 view.
+ * DeepAssist 채팅 사이드바 view.
  *
  * 상태와 메시지 라우팅은 ChatController가 보유. 이 클래스는 사이드바 webview의
  * 라이프사이클(생성/표시/dispose)만 담당하고, webview를 controller에 attach.

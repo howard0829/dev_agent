@@ -1,5 +1,5 @@
 /**
- * G-TAS Server WebSocket 클라이언트
+ * DeepAssist Server WebSocket 클라이언트
  *
  * 기능:
  *   - 자동 재연결 (지수 백오프)
@@ -228,7 +228,7 @@ export class WSClient {
         attachedSnippets: { file: string; start_line: number; end_line: number; text: string }[] = [],
     ): void {
         if (!this.ws || !this.connected) {
-            vscode.window.showErrorMessage('G-TAS 서버에 연결되어 있지 않습니다.');
+            vscode.window.showErrorMessage('DeepAssist 서버에 연결되어 있지 않습니다.');
             return;
         }
 
@@ -413,7 +413,7 @@ export class WSClient {
             if (!this.notifiedPollingOnce) {
                 this.notifiedPollingOnce = true;
                 vscode.window.showWarningMessage(
-                    'G-TAS 서버 재연결 실패. 60초 간격으로 자동 재시도 — 상태 표시줄을 클릭하면 즉시 재시도.'
+                    'DeepAssist 서버 재연결 실패. 60초 간격으로 자동 재시도 — 상태 표시줄을 클릭하면 즉시 재시도.'
                 );
             }
             console.log(`재연결 폴링 (${delay}ms 후)`);

@@ -1,5 +1,5 @@
 /**
- * G-TAS 인증 관리
+ * DeepAssist 인증 관리
  *
  * 단일 사용자 로컬 모델 — 인증 미사용. globalState에 토큰 자리만 유지.
  */

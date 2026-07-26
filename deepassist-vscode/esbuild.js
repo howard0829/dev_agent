@@ -1,4 +1,4 @@
-// G-TAS VSCode 확장 번들 빌드.
+// DeepAssist VSCode 확장 번들 빌드.
 //
 // src/extension.ts를 단일 dist/extension.js로 번들합니다 — ws, marked, dompurify
 // 등 모든 production 의존성을 인라인하여 .vsix가 node_modules 없이도 동작.

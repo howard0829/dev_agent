@@ -1,5 +1,5 @@
 /**
- * G-TAS 채팅 패널 — main editor 영역에 표시되는 WebviewPanel 싱글턴.
+ * DeepAssist 채팅 패널 — main editor 영역에 표시되는 WebviewPanel 싱글턴.
  *
  * 사이드바 ChatViewProvider와 동일한 ChatController를 공유 — 두 webview가 동시에
  * 열려 있어도 서버 메시지가 양쪽에 broadcast된다. 사용자는 편한 위치를 선택.
@@ -34,7 +34,7 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
         }
         const panel = vscode.window.createWebviewPanel(
             ChatPanelProvider.viewType,
-            'G-TAS Chat',
+            'DeepAssist Chat',
             target,
             this._panelOptions(),
         );

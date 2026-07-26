@@ -1,5 +1,5 @@
 /**
- * G-TAS 출력 채널 — 상태 로그를 VSCode OutputChannel View에 누적.
+ * DeepAssist 출력 채널 — 상태 로그를 VSCode OutputChannel View에 누적.
  *
  * 사용자 정책으로 워크스페이스에 로그 파일(`status_log_*.txt`)을 생성하지 않음.
  * `saveToFile()` 메서드는 호환을 위해 유지하지만 기본 호출 경로(extension.ts의
@@ -15,7 +15,7 @@ export class OutputChannelLogger {
     private channel: vscode.OutputChannel;
     private buffer: string[] = [];
 
-    constructor(name: string = 'G-TAS') {
+    constructor(name: string = 'DeepAssist') {
         this.channel = vscode.window.createOutputChannel(name);
     }
 
