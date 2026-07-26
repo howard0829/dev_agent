@@ -56,7 +56,7 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
         }
         this.panel = panel;
         panel.iconPath = vscode.Uri.joinPath(
-            this.context.extensionUri, 'media', 'g-tas-icon.svg',
+            this.context.extensionUri, 'media', 'deepassist-icon.svg',
         );
         panel.webview.html = this._getHtml(panel.webview);
         this.attachSub = this.controller.attach(panel.webview);

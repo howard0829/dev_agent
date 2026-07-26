@@ -1,5 +1,5 @@
 {
-    "name": "g-tas",
+    "name": "deepassist",
     "displayName": "DeepAssist",
     "description": "DeepAssist — Claude Agent SDK 기반 AI 코딩 에이전트 (VSCode 클라이언트)",
     "version": "0.1.1",
@@ -15,14 +15,14 @@
         "onStartupFinished"
     ],
     "main": "./dist/extension.js",
-    "icon": "media/g-tas-icon.png",
+    "icon": "media/deepassist-icon.png",
     "contributes": {
         "viewsContainers": {
             "activitybar": [
                 {
                     "id": "gtas",
                     "title": "DeepAssist",
-                    "icon": "media/g-tas-icon.svg"
+                    "icon": "media/deepassist-icon.svg"
                 }
             ]
         },
