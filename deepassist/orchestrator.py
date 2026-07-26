@@ -34,7 +34,11 @@ class Orchestrator:
         from .tools.delegated import build_delegated_server
         from .tools.knowledge import build_knowledge_server
 
-        allowed = [f"mcp__deepassist__{t}" for t in config.DELEGATED_TOOLS]
+        # 승인 게이트(§11-미검증). APPROVAL_TOOLS에 든 위임 도구는 allowed_tools에서 빼야
+        # SDK가 can_use_tool 콜백으로 라우팅한다(사전승인=allowed면 콜백을 스킵함). APPROVAL_TOOLS가
+        # 비어 있으면(기본) gated는 공집합이라 아래 목록은 종전과 완전히 동일 → 기본 동작 무변경.
+        gated = {t for t in config.DELEGATED_TOOLS if t in config.APPROVAL_TOOLS}
+        allowed = [f"mcp__deepassist__{t}" for t in config.DELEGATED_TOOLS if t not in gated]
         allowed += [f"mcp__knowledge__{t}" for t in config.KNOWLEDGE_TOOL_NAMES]
 
         # in-process MCP(위임·knowledge) + .env로 등록한 외부 MCP 병합.
@@ -93,7 +97,54 @@ class Orchestrator:
         opts["cwd"] = config.AGENT_CWD
         if session.sdk_session_id:
             opts["resume"] = session.sdk_session_id  # 멀티턴 연속성
+        # ── 승인 게이트 배선 (§11-미검증) — APPROVAL_TOOLS 설정 시에만 활성 ──
+        # SDK가 can_use_tool을 호출하려면 세 조건이 함께 필요: (1) 스트리밍 입력(run()에서 처리)
+        # (2) PreToolUse keep-alive 훅 (3) 대상 도구를 allowed에서 제외(위 gated). 실사용 전
+        # SDK 스모크 테스트로 검증할 것. APPROVAL_TOOLS가 비면 아래는 건너뛰어 기본 경로 무변경.
+        if config.APPROVAL_TOOLS:
+            from claude_agent_sdk import HookMatcher
+            opts["can_use_tool"] = self._make_can_use_tool(session)
+            opts["hooks"] = {"PreToolUse": [HookMatcher(matcher=None, hooks=[self._keepalive_hook])]}
         return ClaudeAgentOptions(**opts)
+
+    # ── 승인 게이트 헬퍼 (§11-미검증) ──
+    @staticmethod
+    async def _keepalive_hook(input_data, tool_use_id, context):
+        """스트리밍 입력을 열어두기 위한 PreToolUse no-op 훅(can_use_tool 동작 요건)."""
+        return {"continue_": True}
+
+    @staticmethod
+    async def _as_user_stream(text: str):
+        """문자열 프롬프트 → SDK 스트리밍 입력(async generator). 승인 게이트 활성 시에만 사용."""
+        yield {"type": "user", "message": {"role": "user", "content": text}}
+
+    def _make_can_use_tool(self, session: Session):
+        """APPROVAL_TOOLS에 든 도구는 클라에 approval_request를 보내 사용자 결정을 기다린다.
+
+        반환은 SDK의 PermissionResultAllow/Deny. 클라 approval_response payload는 {decision,
+        feedback}(decision "approve"/"reject" 등). §11-미검증: SDK 콜백 시그니처·반환 타입 의존.
+        """
+        from claude_agent_sdk.types import PermissionResultAllow, PermissionResultDeny
+
+        approve_vals = {"approve", "allow", "yes", "accept", "ok"}
+
+        async def _can_use_tool(tool_name, input_data, context):
+            bare = str(tool_name).split("__")[-1]
+            if tool_name not in config.APPROVAL_TOOLS and bare not in config.APPROVAL_TOOLS:
+                return PermissionResultAllow(updated_input=input_data)   # 게이트 대상 아님
+            try:
+                resp = await session.bridge.request(
+                    MT.APPROVAL_REQUEST,
+                    {"tool_name": tool_name, "input": input_data},
+                    timeout=config.TOOL_MAX_TIMEOUT)
+            except (TimeoutError, ConnectionError) as e:
+                return PermissionResultDeny(message=f"승인 대기 실패/거부: {e}")
+            decision = str(resp.get("decision", "")).lower()
+            if decision in approve_vals:
+                return PermissionResultAllow(updated_input=input_data)
+            return PermissionResultDeny(message=resp.get("feedback") or "사용자가 승인을 거부했습니다")
+
+        return _can_use_tool
 
     def _augment_prompt(self, session: Session, prompt: str) -> str:
         """UI 첨부 컨텍스트를 프롬프트에 주입.
@@ -138,9 +189,12 @@ class Orchestrator:
         try:
             options = self._build_options(session)
             full_prompt = self._augment_prompt(session, prompt)
+            # 승인 게이트 활성 시 can_use_tool 콜백이 동작하려면 스트리밍 입력이 필요하다(§11-미검증).
+            # 비활성(기본)이면 종전처럼 문자열 프롬프트 → 기본 경로 무변경.
+            prompt_arg = self._as_user_stream(full_prompt) if config.APPROVAL_TOOLS else full_prompt
             # query()는 async generator. 아래 finally에서 aclose()로 명시적으로 닫아
             # SDK 서브프로세스를 확실히 종료한다(미종료 시 keepalive tool_progress 누수).
-            agen = query(prompt=full_prompt, options=options)
+            agen = query(prompt=prompt_arg, options=options)
             try:
                 async for msg in agen:
                     logger.debug("SDK 메시지 수신: %s", type(msg).__name__)

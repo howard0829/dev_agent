@@ -98,7 +98,7 @@
   <h1>DeepAssist — 전체 구조 &amp; 동작 가이드</h1>
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전트 루프 대신 <b>Claude Agent SDK를 core로 감싸고</b>, 워크스페이스 도구를 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조·개발 환경·최초 query부터 출력까지의 처리 흐름을 개발자가 이해할 수 있도록 설명하는 가이드다.</p>
   <div class="meta">
-    <span class="tag">문서버전 <b>v1.2</b></span>
+    <span class="tag">문서버전 <b>v1.3</b></span>
     <span class="tag">기준 커밋 <b>341e269</b></span>
     <span class="tag">최종 갱신 <b>2026-07-26</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
@@ -260,8 +260,9 @@ bash -n start.sh</code></pre>
 <tr><td><code>ws/session.py</code></td><td><code>Session</code> — 연결 상태(workspace·provider_config·sdk_session_id·modified_files·diffs) + 클라 OS 자동 인식</td></tr>
 <tr><td rowspan="2"><span class="pill p-server">orchestration</span></td><td><code>orchestrator.py</code></td><td><code>_build_options()</code>(ClaudeAgentOptions 조립) · <code>run()</code>(query 루프·완료 통지) · <code>_translate()</code>(SDK 메시지→UI 프로토콜)</td></tr>
 <tr><td><code>prompts.py</code></td><td><code>DEEPASSIST_TOOL_GUIDE</code> — 위임 도구 사용법·슬래시 경로·RAG 근거 규칙</td></tr>
-<tr><td rowspan="2"><span class="pill p-server">tools</span></td><td><code>tools/delegated.py</code></td><td>위임형 MCP(bash/read/write/edit/glob/grep). <code>_delegate()</code>가 bridge로 클라 위임 + 부수효과 반영</td></tr>
-<tr><td><code>tools/knowledge.py</code></td><td>서버직접 MCP — <code>rag/</code> 검색(rag_search/lookup_symbol/get_file_outline/get_callgraph)</td></tr>
+<tr><td rowspan="3"><span class="pill p-server">tools</span></td><td><code>tools/registry.py</code></td><td><b>도구 SSOT</b> — DelegatedTool/KnowledgeTool 리스트. config·delegated·knowledge·orchestrator가 여기서 파생(이름·스키마 단일 출처)</td></tr>
+<tr><td><code>tools/delegated.py</code></td><td>위임형 MCP(bash/read/write/edit/glob/grep). 레지스트리 루프로 <code>@tool</code> 생성. <code>_delegate()</code>가 bridge로 클라 위임 + 부수효과 반영</td></tr>
+<tr><td><code>tools/knowledge.py</code></td><td>서버직접 MCP — 레지스트리에서 파생, <code>rag/</code> 검색(rag_search/lookup_symbol/get_file_outline/get_callgraph)</td></tr>
 <tr><td rowspan="4"><span class="pill p-server">core/infra ⚑</span></td><td><code>config.py</code></td><td><b>모든 환경변수 SSOT</b> — 포트·타임아웃·모델명·도구 목록·CLIENT_TOOL_NAME</td></tr>
 <tr><td><code>protocol.py</code></td><td>와이어 계약 <code>MessageType</code> — 재사용 확장과 필드명 완전 일치</td></tr>
 <tr><td><code>llm.py</code></td><td>vLLM <code>/v1/models</code> 조회 · 설정 패널 연결 테스트(stdlib urllib)</td></tr>
@@ -443,6 +444,7 @@ bash -n start.sh</code></pre>
 <tr><td><code>DEEPASSIST_TOOL_MAX_TIMEOUT</code></td><td>1800</td><td>heartbeat로도 못 넘는 절대 상한(s)</td></tr>
 <tr><td><code>DEEPASSIST_PERMISSION_MODE</code></td><td>acceptEdits</td><td>SDK permission 모드</td></tr>
 <tr><td><code>DEEPASSIST_MCP_SERVERS</code></td><td>{}</td><td>외부 MCP 등록(JSON, stdio/http)</td></tr>
+<tr><td><code>DEEPASSIST_APPROVAL_TOOLS</code></td><td>(빈값)</td><td>승인 게이트 대상 도구(mcp명). 비면 게이트 없음. §11-미검증(활성 전 SDK 스모크 테스트)</td></tr>
 <tr><td><code>DEEPASSIST_BRIDGE_DIAG</code></td><td>false</td><td>브리지 왕복 진단 로그(request 진입·tool_result 수신)를 INFO로 노출. off면 debug(볼륨 억제)</td></tr>
 </table></div>
 
@@ -453,7 +455,7 @@ bash -n start.sh</code></pre>
 </div>
 <ul>
   <li><b>토큰 스트리밍 미도입</b> — <code>include_partial_messages=False</code>(MVP: 턴 단위). 설계문서(§7)의 <code>StreamEvent</code> 기반 토큰 델타는 후속.</li>
-  <li><b>승인 게이트 골격만</b> — <code>canUseTool</code>→<code>approval_request</code> 경로는 프로토콜에 존재하나 미완. 멀티턴 <code>resume</code>(<code>sdk_session_id</code>)도 골격.</li>
+  <li><b>승인 게이트 — 스캐폴딩됨(§11-미검증)</b> — <code>orchestrator._make_can_use_tool</code>이 <code>DEEPASSIST_APPROVAL_TOOLS</code>에 든 도구를 <code>approval_request</code>로 클라에 물어 <code>approval_response</code>를 기다린다. <b>기본 비활성</b>(APPROVAL_TOOLS 비면 콜백·훅 미부착, 기본 경로 무변경). 활성 경로는 스트리밍 입력 + PreToolUse keep-alive 훅 + 대상 도구 allow 제외가 필요하며, SDK <code>can_use_tool</code> 시그니처 의존이라 <b>실사용 전 SDK 스모크 테스트 필요</b>. 멀티턴 <code>resume</code>(<code>sdk_session_id</code>)도 골격.</li>
   <li><b>외부 LiteLLM 경로 회귀</b> — 일부 SDK/CLI + 로컬 모델 조합에서 (a) 종료형 ResultMessage 후 제너레이터 미종료 freeze(→ <code>a10ba9a</code>의 능동 break+aclose로 방어), (b) 모델이 본문 없이 조기 <code>success</code> 종료(GLM-5.2 관측 — 서버 정상, 모델 동작) 사례가 있었다. 후자는 <code>agent_complete.response</code>가 빈 문자열로 와서 UI가 "선언만 하고 끝난" 것처럼 보인다.</li>
   <li><b>테스트 스위트 없음</b> — 정적 검사(py_compile·bash -n)가 유일한 자동 확인. 런타임 검증은 컴포넌트 직접 구동으로.</li>
 </ul>
@@ -477,6 +479,7 @@ bash -n start.sh</code></pre>
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.3</b></td><td>2026-07-26</td><td><code>9cb6f88+</code></td><td>구조 리뷰 후속: 도구 레지스트리(SSOT, <code>tools/registry.py</code>) 도입 — 도구 정의 SSOT화. dead 설정(MAX_SESSIONS·AUTO_RAG) 폐기. 승인 게이트 스캐폴딩(§11-미검증, 기본 비활성). §9 <code>DEEPASSIST_AUTO_RAG</code> 제거·<code>DEEPASSIST_APPROVAL_TOOLS</code> 추가, §10 승인 게이트 갱신.</td></tr>
 <tr><td><b>v1.2</b></td><td>2026-07-26</td><td><code>a0e17ca+</code></td><td>확장 아이콘 G→D 아트워크 교체(<code>media/deepassist-icon.*</code>), vsix명 <code>deepassist-*.vsix</code>(name→deepassist, 확장 ID <code>gtas.deepassist</code>). §3에 재설치 안내 추가.</td></tr>
 <tr><td><b>v1.1</b></td><td>2026-07-26</td><td><code>32d58b7+</code></td><td>브랜드 표기 G-TAS→DeepAssist 통일 반영. §9에 <code>DEEPASSIST_BRIDGE_DIAG</code>(브리지 진단 로그 env 게이팅) 추가. 브리지 <code>request()</code> 락 병합.</td></tr>
 <tr><td><b>v1.0</b></td><td>2026-07-26</td><td><code>341e269</code></td><td>최초 작성 — 전체 구조·토폴로지·개발환경·query 라이프사이클·위임 왕복·LLM·계약·제약 정리. 다이어그램 4종(토폴로지·컴포넌트·라이프사이클·위임 왕복).</td></tr>
