@@ -98,7 +98,7 @@
   <h1>DeepAssist — 전체 구조 &amp; 동작 가이드</h1>
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전트 루프 대신 <b>Claude Agent SDK를 core로 감싸고</b>, 워크스페이스 도구를 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조·개발 환경·최초 query부터 출력까지의 처리 흐름을 개발자가 이해할 수 있도록 설명하는 가이드다.</p>
   <div class="meta">
-    <span class="tag">문서버전 <b>v1.0</b></span>
+    <span class="tag">문서버전 <b>v1.1</b></span>
     <span class="tag">기준 커밋 <b>341e269</b></span>
     <span class="tag">최종 갱신 <b>2026-07-26</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
@@ -443,6 +443,7 @@ bash -n start.sh</code></pre>
 <tr><td><code>DEEPASSIST_PERMISSION_MODE</code></td><td>acceptEdits</td><td>SDK permission 모드</td></tr>
 <tr><td><code>DEEPASSIST_AUTO_RAG</code></td><td>true</td><td>질문마다 지식베이스 선검색+주입</td></tr>
 <tr><td><code>DEEPASSIST_MCP_SERVERS</code></td><td>{}</td><td>외부 MCP 등록(JSON, stdio/http)</td></tr>
+<tr><td><code>DEEPASSIST_BRIDGE_DIAG</code></td><td>false</td><td>브리지 왕복 진단 로그(request 진입·tool_result 수신)를 INFO로 노출. off면 debug(볼륨 억제)</td></tr>
 </table></div>
 
 <!-- ============ 10 ============ -->
@@ -476,6 +477,7 @@ bash -n start.sh</code></pre>
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.1</b></td><td>2026-07-26</td><td><code>32d58b7+</code></td><td>브랜드 표기 G-TAS→DeepAssist 통일 반영. §9에 <code>DEEPASSIST_BRIDGE_DIAG</code>(브리지 진단 로그 env 게이팅) 추가. 브리지 <code>request()</code> 락 병합.</td></tr>
 <tr><td><b>v1.0</b></td><td>2026-07-26</td><td><code>341e269</code></td><td>최초 작성 — 전체 구조·토폴로지·개발환경·query 라이프사이클·위임 왕복·LLM·계약·제약 정리. 다이어그램 4종(토폴로지·컴포넌트·라이프사이클·위임 왕복).</td></tr>
 </table></div>
 

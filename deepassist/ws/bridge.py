@@ -24,10 +24,15 @@ import uuid
 
 from fastapi import WebSocket
 
+from .. import config
+
 logger = logging.getLogger(__name__)
 
 # heartbeat 갱신 확인용 wait chunk.
 _CHUNK_SECONDS = 5.0
+
+# 브리지 왕복 진단 로그 레벨 — 플래그 off면 debug(볼륨 억제), on이면 info(왕복 추적).
+_DIAG_LEVEL = logging.INFO if config.BRIDGE_DIAG else logging.DEBUG
 
 
 def _set_result_if_pending(fut: asyncio.Future, payload: dict) -> None:
@@ -84,10 +89,9 @@ class AsyncBridge:
                 "deadline": now + timeout, "initial": timeout,
                 "hard_deadline": hard,
             }
-        with self._lock:
-            pending_keys = list(self._pending.keys())
-        logger.info("bridge.request id=%s type=%s pending=%s owner_loop=%s cur_loop=%s",
-                    req_id, msg_type, pending_keys, id(self._loop), id(cur))
+            pending_keys = list(self._pending.keys())   # 등록 직후 스냅샷(자기 id 포함)
+        logger.log(_DIAG_LEVEL, "bridge.request id=%s type=%s pending=%s owner_loop=%s cur_loop=%s",
+                   req_id, msg_type, pending_keys, id(self._loop), id(cur))
 
         await self.send(msg_type, {**payload, "id": req_id})
 

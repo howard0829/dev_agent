@@ -61,7 +61,9 @@ class WSHandler:
 
                 elif mtype == MT.TOOL_RESULT:
                     rid = payload.get("id", "")
-                    logger.info("WS 수신 tool_result id=%s pending=%s", rid, bridge.pending_ids)
+                    logger.log(
+                        logging.INFO if config.BRIDGE_DIAG else logging.DEBUG,
+                        "WS 수신 tool_result id=%s pending=%s", rid, bridge.pending_ids)
                     bridge.resolve(rid, payload)
 
                 elif mtype == MT.TOOL_PROGRESS:

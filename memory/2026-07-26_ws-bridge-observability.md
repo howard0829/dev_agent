@@ -33,6 +33,7 @@
 
 ## 메모
 
-- 검증 후 `request()` info 로그는 debug 복귀 또는 env 플래그 게이팅 권장(볼륨 과다).
+- ✅ `request()` 진입·`tool_result` 수신 로그는 `DEEPASSIST_BRIDGE_DIAG` 플래그로 게이팅 완료
+  (기본 off=debug 볼륨 억제, on=info 왕복 추적). `request()`의 연속 락 2회도 병합.
 - 별도 현상(모델 GLM-5.2 조기 `success` 종료 = 서버 버그 아님) 권고 P0~P4는 미반영.
 - 재현 미발생 ≠ 완전 검증. SDK/CLI + 외부 LiteLLM 조합 스트레스 검증은 별도 필요.
