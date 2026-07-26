@@ -47,6 +47,11 @@ class Orchestrator:
             "knowledge": build_knowledge_server(session),
         }
         mcp_servers.update(config.MCP_SERVERS)   # 외부 MCP (.env DEEPASSIST_MCP_SERVERS)
+        # [H-2] .env로 등록한 외부 MCP 서버의 도구를 사전승인한다. 서버명만 알고 도구 목록은
+        # 몰라도, SDK는 'mcp__<server>__*' glob(리터럴 mcp__<server>__ 프리픽스 뒤 와일드카드)로
+        # 서버 전체를 통째 허용한다(introspection 불필요). 프리픽스만('mcp__<server>')은 무시되므로
+        # 반드시 '__*'가 필요. 등록 자체가 사용자 opt-in이라 안전 — 없으면(기본) 아무 것도 추가 안 함.
+        allowed += [f"mcp__{name}__*" for name in config.MCP_SERVERS]
 
         model = session.provider_config.get("model") or config.DEEPASSIST_MODEL
         # 클라이언트 OS 자동 인식(명시값 → 경로 형식) 후 OS별 지시문 주입 — 모델이 대상 OS를

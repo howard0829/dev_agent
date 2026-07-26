@@ -98,7 +98,7 @@
   <h1>DeepAssist — 전체 구조 &amp; 동작 가이드</h1>
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전트 루프 대신 <b>Claude Agent SDK를 core로 감싸고</b>, 워크스페이스 도구를 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조·개발 환경·최초 query부터 출력까지의 처리 흐름을 개발자가 이해할 수 있도록 설명하는 가이드다.</p>
   <div class="meta">
-    <span class="tag">문서버전 <b>v1.3</b></span>
+    <span class="tag">문서버전 <b>v1.4</b></span>
     <span class="tag">기준 커밋 <b>341e269</b></span>
     <span class="tag">최종 갱신 <b>2026-07-26</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
@@ -443,7 +443,7 @@ bash -n start.sh</code></pre>
 <tr><td><code>DEEPASSIST_TOOL_TIMEOUT</code></td><td>300</td><td>위임 도구 기본 타임아웃(s)</td></tr>
 <tr><td><code>DEEPASSIST_TOOL_MAX_TIMEOUT</code></td><td>1800</td><td>heartbeat로도 못 넘는 절대 상한(s)</td></tr>
 <tr><td><code>DEEPASSIST_PERMISSION_MODE</code></td><td>acceptEdits</td><td>SDK permission 모드</td></tr>
-<tr><td><code>DEEPASSIST_MCP_SERVERS</code></td><td>{}</td><td>외부 MCP 등록(JSON, stdio/http)</td></tr>
+<tr><td><code>DEEPASSIST_MCP_SERVERS</code></td><td>{}</td><td>외부 MCP 등록(JSON, stdio/http). 등록 서버 도구는 <code>mcp__&lt;name&gt;__*</code>로 자동 사전승인 [H-2]</td></tr>
 <tr><td><code>DEEPASSIST_APPROVAL_TOOLS</code></td><td>(빈값)</td><td>승인 게이트 대상 도구(mcp명). 비면 게이트 없음. §11-미검증(활성 전 SDK 스모크 테스트)</td></tr>
 <tr><td><code>DEEPASSIST_BRIDGE_DIAG</code></td><td>false</td><td>브리지 왕복 진단 로그(request 진입·tool_result 수신)를 INFO로 노출. off면 debug(볼륨 억제)</td></tr>
 </table></div>
@@ -479,6 +479,7 @@ bash -n start.sh</code></pre>
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.4</b></td><td>2026-07-26</td><td><code>9cdad99+</code></td><td>[H-2] 외부 MCP 도구 사전승인 배선 — <code>DEEPASSIST_MCP_SERVERS</code>로 등록한 서버 도구를 <code>allowed_tools</code>에 <code>mcp__&lt;name&gt;__*</code> glob으로 자동 추가(광고된 확장 경로 완성). §9 표 갱신.</td></tr>
 <tr><td><b>v1.3</b></td><td>2026-07-26</td><td><code>9cb6f88+</code></td><td>구조 리뷰 후속: 도구 레지스트리(SSOT, <code>tools/registry.py</code>) 도입 — 도구 정의 SSOT화. dead 설정(MAX_SESSIONS·AUTO_RAG) 폐기. 승인 게이트 스캐폴딩(§11-미검증, 기본 비활성). §9 <code>DEEPASSIST_AUTO_RAG</code> 제거·<code>DEEPASSIST_APPROVAL_TOOLS</code> 추가, §10 승인 게이트 갱신.</td></tr>
 <tr><td><b>v1.2</b></td><td>2026-07-26</td><td><code>a0e17ca+</code></td><td>확장 아이콘 G→D 아트워크 교체(<code>media/deepassist-icon.*</code>), vsix명 <code>deepassist-*.vsix</code>(name→deepassist, 확장 ID <code>gtas.deepassist</code>). §3에 재설치 안내 추가.</td></tr>
 <tr><td><b>v1.1</b></td><td>2026-07-26</td><td><code>32d58b7+</code></td><td>브랜드 표기 G-TAS→DeepAssist 통일 반영. §9에 <code>DEEPASSIST_BRIDGE_DIAG</code>(브리지 진단 로그 env 게이팅) 추가. 브리지 <code>request()</code> 락 병합.</td></tr>

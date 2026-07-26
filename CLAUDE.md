@@ -154,7 +154,9 @@ Claude Agent SDK는 통제된 서버에서 돌고, 그 **내장 도구(Bash/Read
   rag 의존성(langchain·faiss·sentence-transformers·tree-sitter…) 미설치 시 graceful 메시지 반환.
   `rag/`는 `from rag.X` 절대 import라 **리포 루트에서 실행**(`python -m deepassist.main`)해야 해석됨.
 - **외부 MCP**: `.env`의 **`DEEPASSIST_MCP_SERVERS`**(JSON)를 `orchestrator`가 Agent SDK `mcp_servers`에
-  병합. stdio(`{"n":{"command","args"}}`)·http(`{"n":{"type":"http","url"}}`) 등록 가능.
+  병합. stdio(`{"n":{"command","args"}}`)·http(`{"n":{"type":"http","url"}}`) 등록 가능. 등록한 서버의
+  도구는 `allowed_tools`에 **`mcp__<서버명>__*` glob으로 자동 사전승인**된다(도구 목록 introspection
+  불필요; 프리픽스만은 무시되므로 `__*` 필수). [H-2]
 
 ## 미완/후속 (§11)
 
