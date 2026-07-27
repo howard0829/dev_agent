@@ -66,6 +66,11 @@ bash -n start.sh                    # 스크립트 문법 검사
 빌드마다 patch를 자동 증가시킨다(`NO_BUMP=1`로 생략). 설치 후 webview 캐시 때문에 **Reload
 Window**가 필요할 수 있다.
 
+> **규칙: 클라이언트 빌드가 필요한 변경(확장 src/webview 수정, 또는 서버 계약 변경으로 재빌드가
+> 필요한 경우)은 `deepassist-vscode/package.json`의 version(revision)을 올린다.** `build_client.sh`로
+> 빌드하면 자동 증가되지만, 커밋에 빌드를 동반하지 않을 땐 수동으로라도 올려 재설치가 업데이트로
+> 인식되게 한다.
+
 - **테스트 스위트는 아직 없다.** 위 두 문법 검사가 현재 유일한 정적 확인 수단.
 - **vLLM·LiteLLM은 외부에서 별도 실행**한다. DeepAssist는 `.env`의 `ANTHROPIC_BASE_URL`로 외부
   LiteLLM에 접속하고, `start.sh`는 DeepAssist(8000)만 띄운다. LiteLLM 설정/기동은 이 리포 밖.
