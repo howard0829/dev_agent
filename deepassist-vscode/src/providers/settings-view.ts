@@ -47,6 +47,7 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
 
     private view?: vscode.WebviewView;
     private providers: ProviderMeta[] = [...DEFAULT_PROVIDERS];
+    private defaultProvider = '';   // 서버 .env(DEEPASSIST_DEFAULT_PROVIDER) — 미선택 시 기본
     private pendingTests: Map<string, PendingTest> = new Map();
     private pendingOllamaFetch: string | null = null;  // 최신 요청 id만 추적 (이전 요청 결과 무시)
     private pendingVllmFetch: string | null = null;    // vLLM 모델 조회 최신 요청 id
@@ -93,23 +94,53 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         });
     }
 
-    /** session_init.payload.config의 LLM_PROVIDERS를 webview에 전달 */
-    setProvidersFromServer(providers: ProviderMeta[]): void {
+    /**
+     * session_init.payload.config의 프로바이더 목록 + 기본 활성 프로바이더를 webview에 전달.
+     *
+     * 기본 프로바이더(.env DEEPASSIST_DEFAULT_PROVIDER)는 "미선택 시 기본"이다. 사용자가
+     * 설정 패널에서 명시적으로 고른 값이 있으면 그 값이 우선한다. 이를 위해 gtas.llmProvider의
+     * globalValue가 없거나 "이전에 .env로 자동 시드한 값 그대로"일 때만 서버 기본값으로 시드한다
+     * → .env를 바꾸면 (사용자가 UI에서 직접 고르지 않은 한) 다음 연결에 반영된다.
+     */
+    setProvidersFromServer(providers: ProviderMeta[], defaultProvider?: string): void {
         this.providers = providers;
+        if (defaultProvider) {
+            this.defaultProvider = defaultProvider;
+            this._seedDefaultProvider(defaultProvider);
+        }
         this.view?.webview.postMessage({
             type: 'session_config',
-            payload: { providers },
+            payload: { providers, default_provider: this.defaultProvider },
         });
+    }
+
+    /** .env 기본 프로바이더를 gtas.llmProvider에 시드(사용자 명시 선택은 보존). */
+    private _seedDefaultProvider(defaultProvider: string): void {
+        const cfg = vscode.workspace.getConfiguration('gtas');
+        const current = cfg.inspect<string>('llmProvider')?.globalValue;   // 미설정이면 undefined
+        const seeded = this.context.globalState.get<string>('deepassist.seededProvider');
+        // 미설정이거나, 직전 .env 시드값 그대로(=사용자가 안 바꿈)면 새 .env 기본값으로 갱신.
+        if (current === undefined || current === seeded) {
+            if (current !== defaultProvider) {
+                cfg.update('llmProvider', defaultProvider, vscode.ConfigurationTarget.Global)
+                    .then(undefined, () => { /* 쓰기 불가 무시 */ });
+            }
+            this.context.globalState.update('deepassist.seededProvider', defaultProvider);
+        }
     }
 
     private _sendInit(): void {
         const cfg = vscode.workspace.getConfiguration('gtas');
+        // 사용자가 명시적으로 고른 값이 없으면 서버 .env 기본 프로바이더로 초기화.
+        // (session_init이 패널 열기보다 늦게 와서 아직 시드가 안 됐을 수 있으므로 여기서도 보정.)
+        const userProvider = cfg.inspect<string>('llmProvider')?.globalValue;
+        const llmProvider = userProvider ?? this.defaultProvider ?? cfg.get<string>('llmProvider', 'vLLM');
         this.view?.webview.postMessage({
             type: 'init',
             payload: {
                 config: {
                     serverUrl: cfg.get<string>('serverUrl', ''),
-                    llmProvider: cfg.get<string>('llmProvider', 'vLLM'),
+                    llmProvider,
                     ollamaUrl: cfg.get<string>('ollamaUrl', ''),
                     vllmUrl: cfg.get<string>('vllmUrl', ''),
                     openaiBaseUrl: cfg.get<string>('openaiBaseUrl', 'https://api.openai.com/v1'),
@@ -117,17 +148,19 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                     model: cfg.get<string>('model', ''),
                 },
                 providers: this.providers,
+                default_provider: this.defaultProvider,
             },
         });
     }
 
     private async _persistConfig(c: any): Promise<void> {
         const cfg = vscode.workspace.getConfiguration('gtas');
-        // provider 전환 감지 → gtas.model 리셋(빈값). gtas.model은 Ollama/OpenAI가
-        // 공유하는 단일 설정이라, 다른 provider에서 고른 stale 모델이 따라가면 서버 _pick이
-        // 그 값을 .env보다 우선 적용해 Ollama 404(model not found)가 난다. 전환 시 비워
-        // 미선택 상태로 만들면 서버가 .env(OLLAMA_DEFAULT_MODEL 등)로 폴백. 같은 provider에서
-        // 모델만 바꾸는 경우(provider 동일)는 리셋하지 않아 'override 유지'와 양립.
+        // provider 전환 감지 → gtas.model 리셋(빈값). gtas.model은 provider들이 공유하는 단일
+        // 설정이라, 다른 provider에서 고른 stale 모델이 따라가면 서버가 그 값을 .env보다 우선
+        // 적용해 오작동(model not found)한다. 전환 시 비워 서버가 .env로 폴백하게 한다:
+        // vLLM은 라이브 조회, OpenAI는 서버 _resolve_model이 .env(OPENAI_MODEL)로 채운다.
+        // (설정 패널의 모델 표시는 webview가 provider default_model로 프리필 — 저장은 빈값 유지해
+        // .env를 단일 출처로 남긴다.) 같은 provider에서 모델만 바꾸면 리셋 안 함('override 유지').
         if (c.llmProvider !== undefined && c.llmProvider !== cfg.get<string>('llmProvider', '')) {
             c.model = '';
         }
@@ -266,9 +299,9 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
 
         if (!this.wsClient.isConnected) {
             result = { ok: false, message: '서버 미연결 — 먼저 서버에 연결한 뒤 다시 시도하세요.' };
-        } else if (provider === 'OpenAI' && !req.apiKey) {
-            result = { ok: false, message: 'API Key가 비어 있습니다' };
         } else {
+            // OpenAI Key가 비어 있어도 서버가 .env(OPENAI_API_KEY)로 폴백하므로 여기서 막지 않는다.
+            // 클라·서버 모두 키가 없으면 서버 test가 명확한 메시지를 회신한다.
             try {
                 result = await this._testViaServer(provider, req);
             } catch (e: any) {

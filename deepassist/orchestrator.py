@@ -34,6 +34,22 @@ except Exception as e:  # noqa: BLE001
 _TERMINAL_RESULT_SUBTYPES = {"success", "error_max_turns", "error_during_execution"}
 
 
+def _resolve_model(session: Session) -> str:
+    """실행에 쓸 모델명 결정. 클라 provider_config가 최우선.
+
+    클라가 모델을 비워 보냈고(OpenAI 선택 시 설정 패널이 아직 모델을 안 채운 경우 등)
+    provider가 openai면 서버 .env(OPENAI_MODEL)로 폴백한다 → "OpenAI 모델명을 .env에서
+    받아온다"를 실행 경로에서도 보장. 그 외에는 기본 DEEPASSIST_MODEL.
+    """
+    pc = session.provider_config or {}
+    model = (pc.get("model") or "").strip()
+    if model:
+        return model
+    if (pc.get("provider") or "").strip().lower() == "openai" and config.OPENAI_MODEL:
+        return config.OPENAI_MODEL
+    return config.DEEPASSIST_MODEL
+
+
 class Orchestrator:
     def _build_options(self, session: Session):
         # SDK 의존 모듈은 지연 import — SDK 미설치 시 서버 import가 깨지지 않게.
@@ -59,7 +75,7 @@ class Orchestrator:
         # 반드시 '__*'가 필요. 등록 자체가 사용자 opt-in이라 안전 — 없으면(기본) 아무 것도 추가 안 함.
         allowed += [f"mcp__{name}__*" for name in config.MCP_SERVERS]
 
-        model = session.provider_config.get("model") or config.DEEPASSIST_MODEL
+        model = _resolve_model(session)
         # 클라이언트 OS 자동 인식(명시값 → 경로 형식) 후 OS별 지시문 주입 — 모델이 대상 OS를
         # 명확히 인지해 서버(Linux) 기준으로 파일 접근을 거부하지 않게 한다. Windows/Linux 자동 대응.
         client_os = session.client_os()
@@ -197,7 +213,7 @@ class Orchestrator:
             return
 
         session.begin_turn()
-        model = session.provider_config.get("model") or config.DEEPASSIST_MODEL
+        model = _resolve_model(session)
         logger.info("query 시작 — model=%s, base_url=%s", model, config.ANTHROPIC_BASE_URL)
         result_payload = None
         saw_result = False

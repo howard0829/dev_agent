@@ -166,10 +166,13 @@ export async function activate(context: vscode.ExtensionContext) {
     wsClient.on('session_init', (msg) => {
         chatController.setApps(msg.payload.apps || []);
         chatController.postMessage(msg);
-        // session_init.config의 LLM_PROVIDERS를 설정 webview에 전달
+        // session_init.config의 LLM_PROVIDERS + 기본 활성 프로바이더를 설정 webview에 전달
         const cfg = msg.payload.config || {};
         if (cfg.providers || cfg.LLM_PROVIDERS) {
-            settingsProvider.setProvidersFromServer(cfg.providers || cfg.LLM_PROVIDERS);
+            settingsProvider.setProvidersFromServer(
+                cfg.providers || cfg.LLM_PROVIDERS,
+                cfg.default_provider,
+            );
         }
     });
 

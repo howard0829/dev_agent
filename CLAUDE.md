@@ -141,6 +141,7 @@ Claude Agent SDK는 통제된 서버에서 돌고, 그 **내장 도구(Bash/Read
 | **모델 라우팅** | `.env DEEPASSIST_MODEL` == **외부 LiteLLM**의 `model_name`. Agent SDK가 요청하는 모델명과 반드시 일치 |
 | **vLLM 모델** | 외부 LiteLLM의 vLLM 라우팅 모델 == 실제 vLLM 서빙 id(`VLLM_BASE_URL/v1/models`) |
 | **외부 LiteLLM 접속**(`ANTHROPIC_BASE_URL`·`ANTHROPIC_AUTH_TOKEN`) | `.env`(URL/토큰 기록) → 주입 지점 **3곳**: `config.py`(env 기본값) · `main.py`(os.environ.setdefault) · `orchestrator._build_options`(options.env) |
+| **LLM 프로바이더 기본값**(`DEEPASSIST_DEFAULT_PROVIDER`·`OPENAI_MODEL`·`OPENAI_BASE_URL`·`OPENAI_API_KEY`) | `.env(.sample)` → `config.py`(값+`llm_providers()`) → `ws/handler.py`(session_init `providers`·`default_provider`) → 클라 `extension.ts`(전달)·`settings-view.ts`(seed/hydrate)·`webview/settings/main.js`(프리필). OpenAI 모델 실행 폴백은 `orchestrator._resolve_model`, KEY 폴백은 `llm.py`. **비밀(KEY)은 webview로 내보내지 않고 서버측만 폴백** |
 | **서버 코드 일반** | 위 "멀티 OS 불변식" — 클라이언트 OS(Windows/Linux)를 가정하는 경로/셸 처리 금지 |
 
 원칙: 값·계약은 **SSOT 한 곳**(코드 또는 `.env`)에 두고 나머지는 그곳을 참조. 부득이 복제한 값은

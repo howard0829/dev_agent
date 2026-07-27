@@ -20,6 +20,8 @@
     ];
     let currentProvider = 'vLLM';
     let currentConfig = {};
+    let defaultProvider = '';      // 서버 .env 기본 프로바이더 (미선택 시 활성)
+    let userPicked = false;        // 사용자가 이 패널에서 프로바이더를 직접 눌렀는지
 
     // ── Extension → Webview ──
     window.addEventListener('message', (event) => {
@@ -28,11 +30,19 @@
             case 'init':
                 currentConfig = msg.payload.config || {};
                 if (msg.payload.providers) providers = msg.payload.providers;
+                if (msg.payload.default_provider) defaultProvider = msg.payload.default_provider;
                 hydrate();
                 break;
             case 'session_config':
                 if (msg.payload && msg.payload.providers) {
                     providers = msg.payload.providers;
+                    if (msg.payload.default_provider) defaultProvider = msg.payload.default_provider;
+                    // 사용자가 이 세션에서 직접 프로바이더를 고르지 않았으면 서버 .env 기본값을 활성화.
+                    // (session_init이 패널 열기보다 늦게 도착한 경우 여기서 반영.)
+                    if (defaultProvider && !userPicked
+                        && providers.some((p) => p.id === defaultProvider && p.visible !== false)) {
+                        currentProvider = defaultProvider;
+                    }
                     // 서버 .env가 갱신되어 새 default_url이 도착한 경우, 사용자가
                     // persist한 값이 없으면 UI에 반영. 사용자 입력은 항상 우선.
                     if (!currentConfig.ollamaUrl)
@@ -74,7 +84,7 @@
             || providerDefault('OpenAI', 'default_url', 'https://api.openai.com/v1');
         $('api-key').value = currentConfig.apiKey || '';
         $('model-input').value = currentConfig.model || '';
-        currentProvider = currentConfig.llmProvider || 'vLLM';
+        currentProvider = currentConfig.llmProvider || defaultProvider || 'vLLM';
         // 이전에 저장된 provider(예: 삭제된 Ollama)가 목록에 없으면 첫 프로바이더로 보정.
         if (!providers.some((p) => p.id === currentProvider && p.visible !== false)) {
             currentProvider = (providers.find((p) => p.visible !== false) || {}).id || 'vLLM';
@@ -95,6 +105,7 @@
         container.querySelectorAll('.provider-pill').forEach((el) => {
             el.addEventListener('click', () => {
                 if (el.disabled) return;
+                userPicked = true;   // 사용자가 직접 고름 → 서버 .env 기본값이 덮어쓰지 않음
                 currentProvider = el.dataset.provider;
                 container.querySelectorAll('.provider-pill').forEach((x) => {
                     x.classList.toggle('active', x.dataset.provider === currentProvider);
@@ -124,6 +135,13 @@
             requestOllamaModels();
         } else if (isVllm) {
             requestVllmModels();
+        } else if (isOpenAI) {
+            // OpenAI는 라이브 모델 조회가 없다. 빈 칸이면 서버 .env(OPENAI_MODEL/OPENAI_BASE_URL)에서
+            // 온 기본값으로 채운다 → "OpenAI 선택 시 모델명이 비어있음" 해소. 사용자 입력은 보존.
+            if (!$('model-input').value)
+                $('model-input').value = providerDefault('OpenAI', 'default_model', '');
+            if (!$('openai-url').value)
+                $('openai-url').value = providerDefault('OpenAI', 'default_url', 'https://api.openai.com/v1');
         }
     }
 

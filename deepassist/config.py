@@ -27,6 +27,16 @@ DEEPASSIST_PORT = int(os.getenv("DEEPASSIST_PORT", "8000"))
 # vLLM은 외부에서 서빙 중. 모델명은 /v1/models로 읽어 사용(dev_agent_client 방식).
 VLLM_BASE_URL = os.getenv("VLLM_BASE_URL", "http://localhost:8080").rstrip("/")
 
+# ── LLM 프로바이더 기본값 (설정 패널 초기화 — 서버 SSOT) ──
+# session_init으로 클라 설정 패널에 전달되어 "미선택 시 기본 활성 프로바이더"가 된다.
+# 사용자가 패널에서 명시적으로 고르면 그 값이 우선(클라 seed 로직 참조).
+DEFAULT_PROVIDER = os.getenv("DEEPASSIST_DEFAULT_PROVIDER", "vLLM").strip() or "vLLM"
+# OpenAI 백엔드(선택). 클라가 빈값을 보내면 이 .env 값으로 폴백(vLLM URL과 동일 패턴).
+# 설정 패널의 초기 채움값으로도 쓰인다(비밀인 KEY 제외 — KEY는 서버측 폴백만).
+OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "").strip() or "https://api.openai.com/v1"
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "").strip()
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+
 # ── 외부 LiteLLM 연결 (Agent SDK → LiteLLM, Anthropic 포맷) ──
 # vLLM·LiteLLM은 이 리포 밖에서 별도 실행. ANTHROPIC_BASE_URL 로 외부 LiteLLM 에 접속.
 ANTHROPIC_BASE_URL = os.getenv("ANTHROPIC_BASE_URL", "").strip() or "http://127.0.0.1:4000"
@@ -96,3 +106,18 @@ def skills_option():
     if SKILLS == "all":
         return "all"
     return [s.strip() for s in SKILLS.split(",") if s.strip()]
+
+
+def llm_providers() -> list[dict]:
+    """설정 패널(클라 webview)에 보낼 프로바이더 메타 — 서버 .env 기반 SSOT.
+
+    default_url/default_model은 UI 초기 채움값이다(사용자 입력이 항상 우선).
+    비밀값인 API Key는 여기 담지 않는다 — OpenAI Key는 서버측(llm.py)에서만
+    .env로 폴백한다(비밀을 webview로 내보내지 않음). session_init.config.providers로 전달.
+    """
+    return [
+        {"id": "vLLM", "visible": True, "enabled": True,
+         "default_url": VLLM_BASE_URL, "default_model": ""},
+        {"id": "OpenAI", "visible": True, "enabled": True,
+         "default_url": OPENAI_BASE_URL, "default_model": OPENAI_MODEL},
+    ]

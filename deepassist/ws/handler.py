@@ -41,6 +41,9 @@ class WSHandler:
             "config": {
                 "model": config.DEEPASSIST_MODEL,
                 "permission_mode": config.PERMISSION_MODE,
+                # 설정 패널 초기화 — 서버 .env가 프로바이더 목록·기본 활성 프로바이더의 SSOT.
+                "providers": config.llm_providers(),
+                "default_provider": config.DEFAULT_PROVIDER,
             },
         })
 

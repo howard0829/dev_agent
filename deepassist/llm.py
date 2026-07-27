@@ -64,7 +64,13 @@ async def test_llm_connection(
         return True, f"vLLM 연결 OK — 서빙 모델: {', '.join(models[:5])}"
 
     if p == "openai":
-        base = (openai_base_url or "https://api.openai.com/v1").rstrip("/")
+        # 클라가 빈값을 보내면 서버 .env로 폴백(vLLM URL과 동일 SSOT 패턴).
+        # 특히 API Key는 webview로 내려보내지 않으므로, 여기서 .env(OPENAI_API_KEY)로 폴백해
+        # "키는 .env에서 받아온다"를 만족시킨다.
+        base = (openai_base_url or config.OPENAI_BASE_URL).rstrip("/")
+        api_key = api_key or config.OPENAI_API_KEY
+        if not api_key:
+            return False, "OpenAI API Key가 없습니다 (.env OPENAI_API_KEY 또는 설정 패널에 입력)"
         url = f"{base}/models"
 
         def _get() -> None:
