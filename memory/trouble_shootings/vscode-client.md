@@ -5,7 +5,45 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-07-28 | [사내 SSL 인터셉션에서 웹서칭 TLS 검증 실패 (undici 시스템 CA 미참조)](#사내-ssl-인터셉션에서-웹서칭-tls-검증-실패-undici-시스템-ca-미참조) | 해결·커밋 `0.1.5` |
 | 2026-07-28 | [undici 번들 시 Node 20 버전 충돌](#undici-번들-시-node-20-버전-충돌) | 해결 — `^6`로 고정 |
+
+---
+
+## 사내 SSL 인터셉션에서 웹서칭 TLS 검증 실패 (undici 시스템 CA 미참조)
+- **날짜** 2026-07-28 · **클라 version** `0.1.4 → 0.1.5` · **설계안** `docs/design/web-search-tls-ca.html`
+
+### 증상
+사내 보안 프록시(SSL 가로채기) 환경에서 `web_search`/`web_fetch`가 100%
+`❌ 요청 실패: unable to verify the first certificate`로 실패. 같은 PC의 OS `curl`은 `HTTP 200`인데
+확장 내부 HTTP 클라이언트만 실패했다.
+
+### 원인
+undici(`fetch`)는 **OS 시스템 인증서 저장소를 보지 않고 내장 Mozilla CA 번들만** 신뢰한다. 사내
+프록시가 외부 인증서를 **사내 루트 CA로 재서명(인터셉션)**하는데, 그 사내 CA는 Windows 저장소엔
+등록돼 있지만 undici는 모른다 → 검증 실패. `curl`(schannel)은 시스템 저장소를 써서 통과했다.
+**`NODE_EXTRA_CA_CERTS`는 Node 내장 `https`에만 적용되고 undici `fetch`엔 무효**라 환경변수로도 못 푼다.
+
+### 해결
+특정 회사 CA를 **하드코딩하지 않고**, 신뢰할 CA를 런타임에 병합해 undici Agent에 주입
+(`tool-executor.ts`):
+- `_buildCaBundle()`(세션 1회 캐시) = **① `tls.rootCertificates`(공인 루트) + ② OS 시스템 저장소
+  자동 추출 + ③ `NODE_EXTRA_CA_CERTS` 파일 + ④ `deepassist.tls.caFile`/`caPem` 설정** 병합·dedup.
+- `_loadSystemCAs()`: Windows=PowerShell(`Cert:\LocalMachine|CurrentUser\Root·CA`), macOS=`security
+  find-certificate`, Linux=`/etc/ssl/certs/ca-certificates.crt`. `execFileSync` 직접(멀티 OS 안전).
+- `_getProxyDispatcher()`: 프록시 있으면 `ProxyAgent({uri, requestTls, proxyTls})`, 없으면
+  `Agent({connect:{ca}})`. **프록시가 없어도(투명 인터셉션 포함) 항상 CA를 실어 반환**.
+- 설정 3종(`deepassist.tls.caFile`·`caPem`·`rejectUnauthorized`) 추가. VSCode `http.proxyStrictSSL`도 존중.
+- TLS 오류(`CERT_*`/`UNABLE_TO_VERIFY_*`) 감지 시 "사내 CA를 `deepassist.tls.caFile`에 지정" 안내 메시지.
+
+### 교훈 (재발 방지)
+- **undici(`fetch`)는 시스템 CA도 `NODE_EXTRA_CA_CERTS`도 안 본다** — 사내 인터셉션 대응은
+  `Agent({connect:{ca}})`로 **명시 주입**이 유일한 길. (Node 22.15+ `--use-system-ca` 전까지)
+- **`connect.ca`는 기본 저장소를 '대체'(replace)한다** — 반드시 `tls.rootCertificates`와 **병합**해야
+  프록시 미경유 공인 사이트가 안 깨진다(실측: 병합 300개 주입해도 공개 사이트 200 OK).
+- **`ProxyAgent`는 단일 옵션 객체만** 받는다(`new ProxyAgent(uri, opts)` 2-arg는 타입 에러) —
+  origin TLS는 `requestTls`, 프록시 TLS는 `proxyTls` 필드로 CA를 전달.
+- 시스템 CA 추출은 프로세스 spawn이라 **세션 1회 캐시**(요청마다 실행 금지) + 타임아웃 + graceful.
 
 ---
 

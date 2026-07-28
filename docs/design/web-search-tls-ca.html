@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepAssist 웹서칭 TLS/CA 개선안</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480; --accent-2:#B27C22;
+    --delegate:#2E7D95; --delegate-bg:#E4F0F4;
+    --server:#3E7A54; --server-bg:#E7F1E9;
+    --off:#9AA6B2; --off-bg:#ECEFF2;
+    --paper:#F3F6F8; --paper-line:#DAE3EA; --paper-ink:#16202B;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:1080px; --prose:70ch;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+      --delegate:#57B0CB; --delegate-bg:#12303B;
+      --server:#68B584; --server-bg:#153026;
+      --off:#5E6E7C; --off-bg:#1B2530;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="light"]{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480; --accent-2:#B27C22;
+    --delegate:#2E7D95; --delegate-bg:#E4F0F4;
+    --server:#3E7A54; --server-bg:#E7F1E9;
+    --off:#9AA6B2; --off-bg:#ECEFF2; --code-bg:#EEF2F6;
+  }
+  :root[data-theme="dark"]{
+    --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+    --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+    --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+    --delegate:#57B0CB; --delegate-bg:#12303B;
+    --server:#68B584; --server-bg:#153026;
+    --off:#5E6E7C; --off-bg:#1B2530; --code-bg:#101821;
+  }
+
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.6;-webkit-font-smoothing:antialiased;margin:0}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,3rem) clamp(1rem,4vw,2.4rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  ::selection{background:var(--accent);color:var(--surface)}
+
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.6rem;margin-bottom:2.4rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.9rem,4.4vw,2.9rem);line-height:1.08;margin:.5rem 0 .4rem;letter-spacing:-.01em;text-wrap:balance;font-weight:700}
+  .lede{color:var(--muted);max-width:64ch;font-size:1.02rem;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.03em;padding:.28rem .6rem;border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1rem 1.2rem;margin-bottom:2.6rem;box-shadow:var(--shadow)}
+  nav.toc .kick{margin-bottom:.6rem;display:block}
+  nav.toc ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.35rem .9rem}
+  nav.toc li{font-size:.9rem}
+  nav.toc a{display:flex;gap:.55rem;text-decoration:none;color:var(--text);padding:.2rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.4em}
+
+  section{margin:0 0 3rem;scroll-margin-top:1.2rem}
+  section>.kick{display:block;margin-bottom:.35rem}
+  h2{font-size:clamp(1.3rem,2.6vw,1.7rem);margin:.1rem 0 1rem;letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  h3{font-size:1.02rem;margin:1.4rem 0 .5rem;font-weight:650}
+  p{max-width:var(--prose)}
+  .muted{color:var(--muted)}
+  strong{font-weight:650}
+  code{font-family:var(--font-mono);font-size:.86em;background:var(--code-bg);border:1px solid var(--border);border-radius:5px;padding:.06em .38em}
+
+  .tablewrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;margin:1.1rem 0;box-shadow:var(--shadow)}
+  table{border-collapse:collapse;width:100%;font-size:.9rem;background:var(--surface);min-width:560px}
+  th,td{text-align:left;padding:.65rem .85rem;border-bottom:1px solid var(--border);vertical-align:top}
+  thead th{background:var(--surface-2);font-family:var(--font-mono);font-size:.72rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;white-space:nowrap}
+  tbody tr:last-child td{border-bottom:none}
+  td code{white-space:nowrap}
+
+  .chip{display:inline-flex;align-items:center;gap:.35rem;font-family:var(--font-mono);font-size:.72rem;letter-spacing:.02em;padding:.16rem .5rem;border-radius:999px;font-weight:600;white-space:nowrap;border:1px solid transparent}
+  .chip::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:currentColor;opacity:.9}
+  .chip.delegate{color:var(--delegate);background:var(--delegate-bg);border-color:color-mix(in srgb,var(--delegate) 30%,transparent)}
+  .chip.server{color:var(--server);background:var(--server-bg);border-color:color-mix(in srgb,var(--server) 30%,transparent)}
+  .chip.off{color:var(--off);background:var(--off-bg);border-color:color-mix(in srgb,var(--off) 34%,transparent)}
+  .chip.drop{color:var(--accent-2);background:color-mix(in srgb,var(--accent-2) 14%,transparent);border-color:color-mix(in srgb,var(--accent-2) 32%,transparent)}
+  .chip.new{color:var(--accent);background:var(--delegate-bg);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
+
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:1rem;margin:1.2rem 0}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1.1rem 1.15rem;box-shadow:var(--shadow)}
+  .card .lbl{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  .card h3{margin:.35rem 0 .5rem;font-size:1.05rem}
+  .card p{font-size:.88rem;color:var(--muted);margin:0}
+  .card ul{margin:.5rem 0 0;padding-left:1.05rem;font-size:.86rem;color:var(--muted)}
+  .card li{margin:.2rem 0}
+
+  .steps{list-style:none;counter-reset:s;margin:1.2rem 0;padding:0;display:grid;gap:.7rem}
+  .steps li{counter-increment:s;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:.85rem 1rem .85rem 3.2rem;position:relative;box-shadow:var(--shadow);font-size:.92rem}
+  .steps li::before{content:counter(s,decimal-leading-zero);position:absolute;left:1rem;top:.85rem;font-family:var(--font-mono);font-size:.82rem;font-weight:700;color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);border-radius:7px;width:1.7rem;height:1.7rem;display:grid;place-items:center;background:var(--delegate-bg)}
+  .steps b{font-weight:650}
+  .steps .sub{display:block;color:var(--muted);font-size:.84rem;margin-top:.2rem}
+
+  .callout{border:1px solid var(--border);border-left:3px solid var(--accent);background:var(--surface);border-radius:0 12px 12px 0;padding:.9rem 1.1rem;margin:1rem 0;box-shadow:var(--shadow)}
+  .callout.warn{border-left-color:var(--accent-2)}
+  .callout .ct{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:700;margin:0 0 .3rem}
+  .callout.warn .ct{color:var(--accent-2)}
+  .callout p{margin:0;font-size:.9rem;color:var(--text);max-width:none}
+
+  pre.code{background:var(--code-bg);border:1px solid var(--border);border-radius:12px;padding:1rem 1.1rem;overflow-x:auto;font-family:var(--font-mono);font-size:.82rem;line-height:1.55;margin:1.1rem 0;box-shadow:var(--shadow)}
+  pre.code .c{color:var(--faint)}
+  pre.code .k{color:var(--accent-2)}
+  pre.code .s{color:var(--accent)}
+
+  ul.plain{padding-left:1.15rem}
+  ul.plain li{margin:.3rem 0;max-width:var(--prose)}
+
+  .flow{border:1px solid var(--border);border-radius:14px;background:var(--paper);
+    background-image:linear-gradient(var(--paper-line) 1px,transparent 1px),linear-gradient(90deg,var(--paper-line) 1px,transparent 1px);
+    background-size:22px 22px;background-position:-1px -1px;
+    padding:1.3rem 1.1rem;margin:1.2rem 0;overflow-x:auto;box-shadow:var(--shadow)}
+  .flow .row{display:flex;align-items:stretch;gap:.5rem;min-width:640px;flex-wrap:nowrap}
+  .flow .node{flex:1;background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:.7rem .8rem;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:.25rem}
+  .flow .node .who{font-family:var(--font-mono);font-size:.66rem;letter-spacing:.06em;text-transform:uppercase;font-weight:700}
+  .flow .node .what{font-size:.82rem;color:var(--text)}
+  .flow .node small{color:var(--muted);font-size:.74rem}
+  .flow .node.srv{border-top:3px solid var(--server)} .flow .node.srv .who{color:var(--server)}
+  .flow .node.cli{border-top:3px solid var(--delegate)} .flow .node.cli .who{color:var(--delegate)}
+  .flow .node.net{border-top:3px solid var(--accent-2)} .flow .node.net .who{color:var(--accent-2)}
+  .flow .arrow{align-self:center;font-family:var(--font-mono);color:var(--faint);font-size:1.1rem;padding:0 .1rem;flex:0 0 auto}
+  .cap{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.04em;color:var(--faint);text-transform:uppercase;margin:.4rem 0 0}
+
+  footer{border-top:1px solid var(--border);margin-top:2rem;padding-top:1.3rem;color:var(--faint);font-size:.82rem;font-family:var(--font-mono)}
+  a.anchor{color:inherit;text-decoration:none}
+  a.anchor:hover{color:var(--accent)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+  @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <span class="kick">Feature Design · Draft</span>
+    <h1>웹서칭 TLS/CA 개선안</h1>
+    <p class="lede">사내 <strong>SSL 가로채기(인터셉션) 프록시</strong> 환경에서 <code>web_search</code>/<code>web_fetch</code>가 <code>unable to verify the first certificate</code>로 실패한다. 원인은 undici가 OS 시스템 인증서 저장소를 보지 않는 것. <strong>사내 CA를 코드에 하드코딩하지 않고</strong>, 신뢰할 CA 풀을 런타임에 구성해 undici Agent에 주입하는 방식으로 해결한다.</p>
+    <div class="meta">
+      <span class="tag"><b>원인</b> · undici 시스템 CA 미참조</span>
+      <span class="tag"><b>해결</b> · 런타임 CA 풀 주입(하드코딩 0)</span>
+      <span class="tag"><b>범위</b> · 클라 전용 · 서버 무변경</span>
+      <span class="tag"><b>OS</b> · Windows·macOS·Linux</span>
+      <span class="tag"><b>Status</b> · 제안 · 2026-07-28</span>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="목차">
+    <span class="kick">Contents</span>
+    <ol>
+      <li><a href="#s1"><span class="n">01</span> 증상</a></li>
+      <li><a href="#s2"><span class="n">02</span> 원인 분석</a></li>
+      <li><a href="#s3"><span class="n">03</span> 핵심 결정</a></li>
+      <li><a href="#s4"><span class="n">04</span> CA 신뢰 소스 계층</a></li>
+      <li><a href="#s5"><span class="n">05</span> 클라 구현</a></li>
+      <li><a href="#s6"><span class="n">06</span> 확장 설정</a></li>
+      <li><a href="#s7"><span class="n">07</span> 오류 메시지 개선</a></li>
+      <li><a href="#s8"><span class="n">08</span> 변경 파일 · 확산</a></li>
+      <li><a href="#s9"><span class="n">09</span> 검증 · 리스크</a></li>
+      <li><a href="#s10"><span class="n">10</span> 다음 단계</a></li>
+    </ol>
+  </nav>
+
+  <!-- 01 -->
+  <section id="s1">
+    <span class="kick">01 · Symptom</span>
+    <h2><a href="#s1" class="anchor">증상</a></h2>
+    <p>웹 도구 호출이 100% 아래 오류로 실패한다. 같은 PC의 OS <code>curl</code>은 <code>HTTP 200</code>인데 확장 내부 HTTP 클라이언트만 실패한다.</p>
+    <pre class="code"><span class="c">❌ 요청 실패: unable to verify the first certificate</span>
+   → https://html.duckduckgo.com/html/?q=...</pre>
+    <p class="muted">환경: 사내 보안 프록시(SSL 가로채기)를 쓰는 기업망(SK hynix / Menlo Security 게이트웨이). 응답 헤더에 <code>Via: 1.1 … (squid)</code>·<code>MSIP-CRID</code> 프록시 흔적.</p>
+  </section>
+
+  <!-- 02 -->
+  <section id="s2">
+    <span class="kick">02 · Root Cause</span>
+    <h2><a href="#s2" class="anchor">원인 분석</a></h2>
+    <p>결정적 차이는 <strong>어떤 CA 저장소를 신뢰하느냐</strong>다. undici(<code>fetch</code>)는 <strong>자체 내장 Mozilla CA 번들만</strong> 신뢰하고 <strong>OS 시스템 인증서 저장소를 읽지 않는다.</strong> 반면 <code>curl</code>(Windows schannel)은 시스템 저장소를 쓴다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>클라이언트</th><th>CA 출처</th><th>사내 CA 인식</th><th>결과</th></tr></thead>
+        <tbody>
+          <tr><td>OS <code>curl</code> (schannel)</td><td>Windows 시스템 저장소</td><td><span class="chip server">인식</span></td><td>HTTP 200</td></tr>
+          <tr><td>DeepAssist (undici <code>fetch</code>)</td><td>undici 내장 Mozilla 번들</td><td><span class="chip off">미인식</span></td><td><code>unable to verify…</code></td></tr>
+          <tr><td>Python <code>urllib</code> (certifi)</td><td>certifi <code>cacert.pem</code></td><td><span class="chip off">미인식</span></td><td><code>CERTIFICATE_VERIFY_FAILED</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>SSL 가로채기 — 사내 CA가 외부 인증서를 재서명</h3>
+    <p>DuckDuckGo에서 실제 받은 인증서의 발급자가 공인 CA가 아니라 <strong>사내 조직</strong>이다. 사내 루트 CA는 Windows 저장소에 신뢰된 루트로 등록돼 있으나(만기 2039), undici가 그 저장소를 보지 않아 검증이 실패한다.</p>
+    <pre class="code"><span class="c">subject:</span> CN = *.duckduckgo.com  (Duck Duck Go, Inc.)
+<span class="c">issuer :</span> C = KR, O = SK hynix, OU = IT Security, CN = hynix
+         emailAddress = network@skhynix.com</pre>
+    <div class="callout warn">
+      <p class="ct">환경변수로 안 되는 이유</p>
+      <p><code>NODE_EXTRA_CA_CERTS</code>는 Node 내장 <code>https</code> 모듈에만 적용되고 <strong>undici <code>fetch</code>는 이를 무시</strong>한다. 따라서 사용자가 환경변수만으로는 해결할 수 없다 — undici를 쓰는 한 <code>Agent({connect:{ca}})</code>로 <strong>명시 주입</strong>이 필수다.</p>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section id="s3">
+    <span class="kick">03 · Decision</span>
+    <h2><a href="#s3" class="anchor">핵심 결정 — 하드코딩 대신 런타임 CA 풀 주입</a></h2>
+    <p>임시 조치는 특정 회사 CA(PEM)를 코드에 박아 <code>Agent({connect:{ca}})</code>로 넣는 것이었다. 정식 개선은 <strong>어떤 회사 CA도 코드에 두지 않고</strong>, 신뢰할 CA를 <strong>런타임에 여러 출처에서 모아 병합·캐시</strong>한 뒤 <code>Agent</code>/<code>ProxyAgent</code>에 주입한다. 서버(폐쇄망)는 손대지 않는다 — 웹 egress·TLS는 <strong>클라 책임</strong>이라는 기존 설계 원칙 그대로다.</p>
+    <div class="callout warn">
+      <p class="ct">함정 — connect.ca는 기본 저장소를 '대체'한다</p>
+      <p>Node TLS에서 <code>ca</code>를 주면 기본 루트 저장소가 <strong>추가가 아니라 대체(replace)</strong>된다. 사내 CA만 넣으면 프록시를 안 타는 사이트의 공인 CA 신뢰가 깨진다. <strong>반드시 <code>tls.rootCertificates</code>(공인 루트)와 병합</strong>해야 한다. (임시패치가 사내 CA만으로 됐던 건, 인터셉션 환경에선 모든 외부 인증서가 사내 CA로 재서명되기 때문이다.)</p>
+    </div>
+    <div class="flow" role="img" aria-label="CA 병합 흐름: 공인 루트 + 시스템 저장소 + NODE_EXTRA_CA_CERTS + 확장 설정을 하나의 CA 풀로 병합해 undici Agent의 connect.ca로 주입.">
+      <div class="row">
+        <div class="node cli"><span class="who">클라 · 수집</span><span class="what">공인 루트 + 시스템 저장소 + env + 설정</span><small>세션 1회 캐시</small></div>
+        <div class="arrow">→</div>
+        <div class="node cli"><span class="who">클라 · 병합</span><span class="what">dedup된 CA 풀(PEM[])</span><small>rootCertificates 포함 필수</small></div>
+        <div class="arrow">→</div>
+        <div class="node cli"><span class="who">클라 · 주입</span><span class="what"><code>Agent/ProxyAgent({connect:{ca}})</code></span><small>web_search·web_fetch 공용</small></div>
+        <div class="arrow">→</div>
+        <div class="node net"><span class="who">프록시 · 웹</span><span class="what">사내 CA로 재서명된 인증서 검증 통과</span><small>HTTP 200</small></div>
+      </div>
+      <p class="cap">CA 다출처 수집 → 병합·캐시 → undici Agent 주입 → 인터셉션 인증서 검증 성공</p>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section id="s4">
+    <span class="kick">04 · CA Sources</span>
+    <h2><a href="#s4" class="anchor">CA 신뢰 소스 계층 (모두 병합)</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>출처</th><th>효과</th><th>설정</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td><code>tls.rootCertificates</code> (Node 내장 공인 루트)</td><td>공개 사이트 신뢰 유지 <span class="chip new">필수</span></td><td>없음</td></tr>
+          <tr><td>2</td><td><strong>OS 시스템 신뢰 저장소</strong> (Win/mac/Linux 자동 추출)</td><td><strong>사내 CA 자동 인식 — 무설정 동작</strong></td><td>없음</td></tr>
+          <tr><td>3</td><td><code>NODE_EXTRA_CA_CERTS</code> 파일 (우리가 직접 읽어 합침)</td><td>기존 사내 관습 존중</td><td>기존 env</td></tr>
+          <tr><td>4</td><td><code>deepassist.tls.caFile</code>/<code>caPem</code> 설정</td><td>자동 실패 시 확실한 명시 지정</td><td>사용자 1회</td></tr>
+          <tr><td>5</td><td><code>rejectUnauthorized:false</code> (또는 VS Code <code>http.proxyStrictSSL:false</code>)</td><td>최후 임시 우회(보안 약화)</td><td>사용자</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout">
+      <p class="ct">시스템 저장소를 어떻게 읽나 (Node 20)</p>
+      <p>Node 22.15+의 <code>tls.getCACertificates('system')</code>·<code>--use-system-ca</code>는 VS Code Node가 20이라 아직 못 쓴다. 그래서 OS별로 추출한다 — <strong>Windows</strong>: PowerShell로 <code>Cert:\\LocalMachine\\Root</code>/<code>CurrentUser\\Root</code>를 PEM 내보내기, <strong>macOS</strong>: <code>security find-certificate -a -p</code>, <strong>Linux</strong>: <code>/etc/ssl/certs/ca-certificates.crt</code> 번들(사내 CA는 <code>update-ca-certificates</code>로 병합됨). 실패해도 1·3·4번이 남아 graceful.</p>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section id="s5">
+    <span class="kick">05 · Client</span>
+    <h2><a href="#s5" class="anchor">클라 구현 (<code>tool-executor.ts</code>)</a></h2>
+    <p>기존 <code>_getProxyDispatcher()</code>를 확장한다. 프록시가 없어도 CA를 실어야 하므로 항상 <code>Agent</code>를 반환한다. 시스템 CA 추출은 프로세스 spawn이라 <strong>세션 1회만</strong> 캐시한다.</p>
+    <pre class="code"><span class="k">import</span> * <span class="k">as</span> tls <span class="k">from</span> <span class="s">'tls'</span>;
+<span class="k">import</span> { readFileSync } <span class="k">from</span> <span class="s">'fs'</span>;
+
+<span class="c">private _caBundle: string[] | null = null;   // 세션 캐시</span>
+
+<span class="c">/** 신뢰 CA 풀 — 기본 루트 + 시스템 저장소 + NODE_EXTRA_CA_CERTS + 설정 (병합·dedup). */</span>
+private _buildCaBundle(): string[] {
+  <span class="k">if</span> (this._caBundle) <span class="k">return</span> this._caBundle;
+  <span class="k">const</span> pems: string[] = [];
+  <span class="k">try</span> { pems.push(...tls.rootCertificates); } <span class="k">catch</span> {}          <span class="c">// 1) 공인 루트 — 대체 방지</span>
+  <span class="k">try</span> { pems.push(...this._loadSystemCAs()); } <span class="k">catch</span> {}         <span class="c">// 2) OS 저장소(사내 CA)</span>
+  <span class="k">const</span> extra = (process.env.NODE_EXTRA_CA_CERTS || <span class="s">''</span>).trim();
+  <span class="k">if</span> (extra) { <span class="k">try</span> { pems.push(readFileSync(extra, <span class="s">'utf8'</span>)); } <span class="k">catch</span> {} }  <span class="c">// 3) 관습 존중</span>
+  <span class="k">const</span> cfg = vscode.workspace.getConfiguration(<span class="s">'deepassist.tls'</span>);          <span class="c">// 4) 명시 지정</span>
+  <span class="k">const</span> caPem = (cfg.get&lt;string&gt;(<span class="s">'caPem'</span>) || <span class="s">''</span>).trim();  <span class="k">if</span> (caPem) pems.push(caPem);
+  <span class="k">const</span> caFile = (cfg.get&lt;string&gt;(<span class="s">'caFile'</span>) || <span class="s">''</span>).trim();
+  <span class="k">if</span> (caFile) { <span class="k">try</span> { pems.push(readFileSync(caFile, <span class="s">'utf8'</span>)); } <span class="k">catch</span> {} }
+  this._caBundle = [...<span class="k">new</span> Set(pems.map(s =&gt; s.trim()).filter(Boolean))];
+  <span class="k">return</span> this._caBundle;
+}
+
+<span class="c">/** OS 시스템 신뢰 저장소 → PEM 배열 (best-effort). */</span>
+private _loadSystemCAs(): string[] {
+  <span class="k">const</span> run = (cmd, args) =&gt; cp.execFileSync(cmd, args,
+    { encoding: <span class="s">'utf8'</span>, timeout: 8000, maxBuffer: 32*1024*1024, windowsHide: <span class="k">true</span> });
+  <span class="k">if</span> (process.platform === <span class="s">'win32'</span>) {
+    <span class="k">const</span> ps = <span class="s">"$o=@();foreach($s in 'Root','CA'){foreach($sc in 'LocalMachine','CurrentUser'){"</span>
+      + <span class="s">"try{Get-ChildItem \"Cert:\\$sc\\$s\"|%{$b=[Convert]::ToBase64String($_.RawData,'InsertLineBreaks');"</span>
+      + <span class="s">"$o+=\"-----BEGIN CERTIFICATE-----`n$b`n-----END CERTIFICATE-----\"}}catch{}}};$o -join \"`n\""</span>;
+    <span class="k">return</span> this._splitPems(run(<span class="s">'powershell.exe'</span>, [<span class="s">'-NoProfile'</span>,<span class="s">'-NonInteractive'</span>,<span class="s">'-Command'</span>, ps]));
+  }
+  <span class="k">if</span> (process.platform === <span class="s">'darwin'</span>) {
+    <span class="k">const</span> sys = run(<span class="s">'/usr/bin/security'</span>, [<span class="s">'find-certificate'</span>,<span class="s">'-a'</span>,<span class="s">'-p'</span>,<span class="s">'/System/Library/Keychains/SystemRootCertificates.keychain'</span>]);
+    <span class="k">let</span> adm = <span class="s">''</span>; <span class="k">try</span> { adm = run(<span class="s">'/usr/bin/security'</span>, [<span class="s">'find-certificate'</span>,<span class="s">'-a'</span>,<span class="s">'-p'</span>,<span class="s">'/Library/Keychains/System.keychain'</span>]); } <span class="k">catch</span> {}
+    <span class="k">return</span> this._splitPems(sys + <span class="s">'\n'</span> + adm);
+  }
+  <span class="k">for</span> (<span class="k">const</span> p <span class="k">of</span> [<span class="s">'/etc/ssl/certs/ca-certificates.crt'</span>, <span class="s">'/etc/pki/tls/certs/ca-bundle.crt'</span>])
+    <span class="k">try</span> { <span class="k">return</span> this._splitPems(readFileSync(p, <span class="s">'utf8'</span>)); } <span class="k">catch</span> {}
+  <span class="k">return</span> [];
+}
+
+private _splitPems(s: string): string[] {
+  <span class="k">return</span> s.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
+}
+
+<span class="c">/** 항상 dispatcher 반환 — 프록시 없어도 CA를 실어야 한다. */</span>
+private _getProxyDispatcher(): Dispatcher | undefined {
+  <span class="k">const</span> ca = this._buildCaBundle();
+  <span class="k">const</span> strict = cfgBool(<span class="s">'deepassist.tls'</span>,<span class="s">'rejectUnauthorized'</span>,<span class="k">true</span>)
+             &amp;&amp; cfgBool(<span class="s">'http'</span>,<span class="s">'proxyStrictSSL'</span>,<span class="k">true</span>);   <span class="c">// VS Code 설정도 존중</span>
+  <span class="k">const</span> connect: <span class="k">any</span> = { ca }; <span class="k">if</span> (!strict) connect.rejectUnauthorized = <span class="k">false</span>;
+  <span class="k">let</span> proxy = readProxy();  <span class="c">// http.proxy → HTTPS_PROXY/HTTP_PROXY env</span>
+  <span class="k">try</span> { <span class="k">return</span> proxy ? <span class="k">new</span> ProxyAgent(proxy, { connect }) : <span class="k">new</span> Agent({ connect }); }
+  <span class="k">catch</span> { <span class="k">return</span> <span class="k">undefined</span>; }
+}</pre>
+    <p class="muted"><code>Agent</code>는 <code>undici</code> import에 추가한다(<code>import { fetch as undiciFetch, ProxyAgent, Agent, type Dispatcher } from 'undici'</code>). <code>cfgBool</code>/<code>readProxy</code>는 기존 로직을 짧게 표기한 것.</p>
+  </section>
+
+  <!-- 06 -->
+  <section id="s6">
+    <span class="kick">06 · Settings</span>
+    <h2><a href="#s6" class="anchor">확장 설정 (<code>package.json</code> · contributes.configuration)</a></h2>
+    <p>자동 인식이 막히는 정책(PowerShell 제한 등)에서도 <strong>사용자가 코드 수정·재배포 없이</strong> 사내 CA를 지정할 수 있게 한다.</p>
+    <pre class="code"><span class="s">"deepassist.tls.caFile"</span>: { <span class="s">"type"</span>:<span class="s">"string"</span>, <span class="s">"default"</span>:<span class="s">""</span>,
+  <span class="s">"description"</span>:<span class="s">"추가로 신뢰할 CA 인증서 파일(PEM) 경로. 사내 SSL 인터셉션 환경의 루트 CA 지정."</span> },
+<span class="s">"deepassist.tls.caPem"</span>: { <span class="s">"type"</span>:<span class="s">"string"</span>, <span class="s">"default"</span>:<span class="s">""</span>,
+  <span class="s">"description"</span>:<span class="s">"추가로 신뢰할 CA 인증서(PEM 본문). 파일 경로 대신 직접 입력."</span> },
+<span class="s">"deepassist.tls.rejectUnauthorized"</span>: { <span class="s">"type"</span>:<span class="s">"boolean"</span>, <span class="s">"default"</span>:<span class="k">true</span>,
+  <span class="s">"description"</span>:<span class="s">"false면 TLS 검증 생략(보안 약화, 임시 디버깅용)."</span> }</pre>
+  </section>
+
+  <!-- 07 -->
+  <section id="s7">
+    <span class="kick">07 · Error UX</span>
+    <h2><a href="#s7" class="anchor">오류 메시지 개선</a></h2>
+    <p><code>_httpGet</code>의 catch에서 TLS 오류 코드(<code>CERT_*</code>·<code>UNABLE_TO_VERIFY_*</code>·<code>SELF_SIGNED_*</code>)를 감지해 원인·해결로 안내한다.</p>
+    <pre class="code"><span class="k">const</span> code = e?.cause?.code || e?.code || <span class="s">''</span>;
+<span class="k">if</span> (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|CHAIN/i.test(code))
+  <span class="k">return</span> { ok:<span class="k">false</span>, error:
+    <span class="s">`❌ 웹 요청 실패: TLS 인증서 검증 실패 (${code}). 사내 보안 프록시(SSL 가로채기) 환경일 수 있습니다.\n`</span>
+  + <span class="s">`   대개 자동 인식되지만, 안 되면 설정 'deepassist.tls.caFile'에 사내 루트 CA(PEM) 경로를 지정하세요.\n`</span>
+  + <span class="s">`   원본: ${e?.cause?.message || e?.message} — ${url}`</span> };</pre>
+  </section>
+
+  <!-- 08 -->
+  <section id="s8">
+    <span class="kick">08 · Ripple</span>
+    <h2><a href="#s8" class="anchor">변경 파일 · 확산</a></h2>
+    <ol class="steps">
+      <li><b><code>deepassist-vscode/src/executor/tool-executor.ts</code></b> — <code>_getProxyDispatcher</code> 재작성 + <code>_buildCaBundle</code>·<code>_loadSystemCAs</code>·<code>_splitPems</code> + <code>_httpGet</code> catch 개선. undici import에 <code>Agent</code> 추가.
+        <span class="sub">웹 도구 2종은 모두 이 dispatcher를 타므로 한 곳 수정으로 둘 다 정상화.</span></li>
+      <li><b><code>deepassist-vscode/package.json</code></b> — <code>deepassist.tls.*</code> 설정 3개 + <strong>version <code>0.1.4 → 0.1.5</code></strong>(클라 변경 규칙, 재설치 인식).</li>
+      <li><b>서버 <span class="chip off">무변경</span></b> — TLS·egress는 클라 책임. <code>protocol</code>·<code>prompts</code>·<code>registry</code> 손대지 않음(기존 설계 원칙 유지).</li>
+      <li><b>문서</b> — <code>memory/trouble_shootings/vscode-client.md</code>에 "undici 시스템 CA 미인식" 항목 누적 + 루트 <code>CLAUDE.md</code> 확산표(선택).</li>
+    </ol>
+    <div class="callout">
+      <p class="ct">멀티 OS 불변식</p>
+      <p>Windows(PowerShell)·macOS(security)·Linux(번들 파일)를 클라에서 분기 처리한다. <code>execFileSync</code> 직접 호출이라 <code>curl</code>/<code>bash</code> 합성 없음 — 서버는 클라 OS를 가정하지 않는다.</p>
+    </div>
+  </section>
+
+  <!-- 09 -->
+  <section id="s9">
+    <span class="kick">09 · Verify</span>
+    <h2><a href="#s9" class="anchor">검증 · 리스크</a></h2>
+    <ul class="plain">
+      <li><strong>이미 확인됨</strong> — <code>new Agent({connect:{ca}})</code>에 사내 CA 주입 시 <code>OK 200</code>(현장 실측). 본 안은 그 CA 소스를 <strong>자동·설정 기반으로 일반화</strong>한 것뿐이라 동일하게 동작한다.</li>
+      <li><strong>replace 함정</strong> — <code>tls.rootCertificates</code> 병합 누락 시 프록시 미경유 사이트가 깨진다 → 반드시 포함(§03).</li>
+      <li><strong>성능</strong> — CA 번들 세션 1회 추출·캐시(요청마다 spawn 금지), 8초 타임아웃 + 실패 시 graceful(최소 루트+설정 확보).</li>
+      <li><strong>PowerShell 정책</strong> — <code>-Command</code> 인라인은 실행정책 영향 없음. 그래도 막히면 설정(<code>caFile</code>)이 확실한 폴백.</li>
+      <li><strong>보안</strong> — <code>rejectUnauthorized:false</code>는 최후 수단. 기본값 <code>true</code> 유지, VS Code <code>http.proxyStrictSSL</code>도 존중.</li>
+      <li><strong>계약 정합</strong> — 클라 변경이므로 <code>py_compile</code>(서버 무영향) + <code>tsc</code> + <code>esbuild --production</code> + 로드 스모크로 확인, 재빌드/재설치.</li>
+    </ul>
+  </section>
+
+  <!-- 10 -->
+  <section id="s10">
+    <span class="kick">10 · Next</span>
+    <h2><a href="#s10" class="anchor">다음 단계</a></h2>
+    <ol class="steps">
+      <li><b>구현</b> — <code>tool-executor.ts</code> + <code>package.json</code>(version 0.1.5). <code>tsc</code>·<code>esbuild --production</code>·로드 스모크 검증.</li>
+      <li><b>현장 확인</b> — 사내망 클라 PC에서 무설정 자동 인식 여부 → 안 되면 <code>caFile</code> 폴백 확인.</li>
+      <li><b>문서</b> — 트러블슈팅 로그(<code>vscode-client.md</code>) 누적. 이 개선안을 구현 리포트(<code>docs/rev_history/</code>)로 연결.</li>
+      <li><b>미래 단순화</b> — VS Code Node ≥ 22.15가 되면 <code>--use-system-ca</code> 하나로 대체 가능(현재는 Node 20이라 명시 주입이 정답).</li>
+    </ol>
+  </section>
+
+  <footer>
+    DeepAssist · docs/design/web-search-tls-ca.html · Feature Design Draft · 2026-07-28<br>
+    관련: docs/design/web-search.html · memory/trouble_shootings/vscode-client.md · 루트 CLAUDE.md(변경 시 확산 표)
+  </footer>
+
+</div>
+</body>
+</html>

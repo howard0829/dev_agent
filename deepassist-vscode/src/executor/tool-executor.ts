@@ -18,11 +18,12 @@
 
 import * as vscode from 'vscode';
 import * as fs from 'fs/promises';
-import { createReadStream } from 'fs';
+import { createReadStream, readFileSync } from 'fs';
 import * as readline from 'readline';
 import * as path from 'path';
 import * as cp from 'child_process';
-import { fetch as undiciFetch, ProxyAgent, type Dispatcher } from 'undici';
+import * as tls from 'tls';
+import { fetch as undiciFetch, ProxyAgent, Agent, type Dispatcher } from 'undici';
 import { detectShell } from './shell-detector';
 import { checkCatastrophic } from './dangerous-commands';
 
@@ -1571,9 +1572,18 @@ export class ToolExecutor {
             }
             return { ok: true, body, contentType, finalUrl: res.url };
         } catch (e: any) {
-            const msg = e?.name === 'AbortError'
-                ? `요청 타임아웃 (${Math.round(opts.timeoutMs / 1000)}초 초과)`
-                : (e?.cause?.message || e?.message || String(e));
+            if (e?.name === 'AbortError') {
+                return { ok: false, error: `❌ 요청 실패: 요청 타임아웃 (${Math.round(opts.timeoutMs / 1000)}초 초과) — ${url}` };
+            }
+            const code = String(e?.cause?.code || e?.code || '');
+            if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|CHAIN/i.test(code)) {
+                // 사내 SSL 인터셉션 등 TLS 검증 실패 — 사용자가 스스로 CA 설정으로 유도되게 안내.
+                return { ok: false, error:
+                    `❌ 웹 요청 실패: TLS 인증서 검증 실패 (${code}). 사내 보안 프록시(SSL 가로채기) 환경일 수 있습니다.\n`
+                    + `   대개 시스템 인증서로 자동 인식되지만, 안 되면 설정 'deepassist.tls.caFile'에 사내 루트 CA(PEM) 경로를 지정하세요.\n`
+                    + `   원본: ${e?.cause?.message || e?.message || String(e)} — ${url}` };
+            }
+            const msg = e?.cause?.message || e?.message || String(e);
             return { ok: false, error: `❌ 요청 실패: ${msg} — ${url}` };
         } finally {
             clearTimeout(timer);
@@ -1609,23 +1619,97 @@ export class ToolExecutor {
         return new TextDecoder('utf-8', { fatal: false }).decode(buf);
     }
 
+    // 세션 캐시 — 시스템 CA 추출은 프로세스 spawn이라 매 요청 재실행 금지(한 번만).
+    private _caBundle: string[] | null = null;
+
     /**
-     * 사내 프록시 dispatcher. VSCode `http.proxy` 우선, 없으면 표준 프록시 환경변수.
-     * 미설정이면 undefined(직접 접속). Node 전역 fetch는 프록시를 자동으로 타지 않으므로 명시 필요 —
-     * "보안메시지"의 실제 원인이 프록시 미경유일 가능성이 큼(설계안 §06).
+     * 신뢰할 CA 풀 구성(세션 1회 캐시). undici(fetch)는 OS 시스템 인증서 저장소를 보지 않고 내장
+     * Mozilla 번들만 신뢰한다 → 사내 SSL 인터셉션 프록시가 재서명한 인증서의 사내 CA를 모른다.
+     * [기본 공인 루트 + OS 시스템 저장소 + NODE_EXTRA_CA_CERTS + 확장 설정]을 병합해 Agent에 주입한다.
+     * ⚠ connect.ca는 기본 저장소를 '대체'하므로 tls.rootCertificates를 반드시 포함한다(누락 시 프록시
+     * 미경유 사이트의 공인 CA 신뢰가 깨짐). NODE_EXTRA_CA_CERTS는 undici가 무시하므로 직접 읽어 합친다.
+     */
+    private _buildCaBundle(): string[] {
+        if (this._caBundle) return this._caBundle;
+        const pems: string[] = [];
+        try { pems.push(...tls.rootCertificates); } catch { /* 공인 루트 — 대체 방지용 */ }
+        try { pems.push(...this._loadSystemCAs()); } catch { /* 시스템 저장소 실패 무시 */ }
+        const extra = (process.env.NODE_EXTRA_CA_CERTS || '').trim();
+        if (extra) { try { pems.push(readFileSync(extra, 'utf8')); } catch { /* 경로 오류 무시 */ } }
+        // 확장 설정 — 자동 인식이 막히는 정책 환경의 확실한 명시 지정.
+        const cfg = vscode.workspace.getConfiguration('deepassist.tls');
+        const caPem = (cfg.get<string>('caPem') || '').trim();
+        if (caPem) pems.push(caPem);
+        const caFile = (cfg.get<string>('caFile') || '').trim();
+        if (caFile) { try { pems.push(readFileSync(caFile, 'utf8')); } catch { /* 경로 오류 무시 */ } }
+        this._caBundle = [...new Set(pems.map((s) => s.trim()).filter(Boolean))];
+        return this._caBundle;
+    }
+
+    /**
+     * OS 시스템 신뢰 저장소 → PEM 배열(best-effort, 실패 시 빈 배열). 멀티 OS: Windows(PowerShell)·
+     * macOS(security)·Linux(배포판 통합 번들 — 사내 CA는 update-ca-certificates로 병합됨).
+     * curl/bash 합성 없이 execFileSync 직접 호출(멀티 OS 불변식 안전).
+     */
+    private _loadSystemCAs(): string[] {
+        const run = (cmd: string, args: string[]) =>
+            cp.execFileSync(cmd, args, { encoding: 'utf8', timeout: 8000, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+        if (process.platform === 'win32') {
+            // LocalMachine/CurrentUser의 Root·CA 저장소를 PEM(줄바꿈 포함 base64)으로 내보냄.
+            const ps = "$o=@();foreach($s in 'Root','CA'){foreach($sc in 'LocalMachine','CurrentUser'){"
+                + "try{Get-ChildItem \"Cert:\\$sc\\$s\"|%{$b=[Convert]::ToBase64String($_.RawData,'InsertLineBreaks');"
+                + "$o+=\"-----BEGIN CERTIFICATE-----`n$b`n-----END CERTIFICATE-----\"}}catch{}}};$o -join \"`n\"";
+            return this._splitPems(run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps]));
+        }
+        if (process.platform === 'darwin') {
+            const sys = run('/usr/bin/security', ['find-certificate', '-a', '-p', '/System/Library/Keychains/SystemRootCertificates.keychain']);
+            let admin = '';
+            try { admin = run('/usr/bin/security', ['find-certificate', '-a', '-p', '/Library/Keychains/System.keychain']); } catch { /* 관리자 키체인 없음 */ }
+            return this._splitPems(sys + '\n' + admin);
+        }
+        for (const p of ['/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/ca-bundle.pem']) {
+            try { return this._splitPems(readFileSync(p, 'utf8')); } catch { /* 다음 후보 */ }
+        }
+        return [];
+    }
+
+    private _splitPems(s: string): string[] {
+        return (s || '').match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
+    }
+
+    /**
+     * undici dispatcher — 신뢰 CA 풀(_buildCaBundle)을 connect.ca로 주입한다. 프록시가 없어도 CA를
+     * 실어야 하므로 항상 Agent를 반환(직접 접속). VSCode `http.proxy`/`http.proxyStrictSSL`·프록시
+     * 환경변수·확장 `deepassist.tls.rejectUnauthorized`를 존중. 사내 SSL 인터셉션 TLS 검증 실패를
+     * 근본 해결하는 지점(undici가 시스템 CA를 안 봐서 나던 unable to verify the first certificate).
      */
     private _getProxyDispatcher(): Dispatcher | undefined {
+        const ca = this._buildCaBundle();
+        const cfgBool = (section: string, key: string, dflt: boolean) => {
+            try { return vscode.workspace.getConfiguration(section).get<boolean>(key, dflt); }
+            catch { return dflt; }
+        };
+        // 기본 검증 유지. 확장 설정 또는 VSCode http.proxyStrictSSL 중 하나라도 false면 검증 생략.
+        const strict = cfgBool('deepassist.tls', 'rejectUnauthorized', true)
+            && cfgBool('http', 'proxyStrictSSL', true);
+        const connect: any = { ca };
+        if (!strict) connect.rejectUnauthorized = false;
+
         let proxy = '';
-        try {
-            proxy = (vscode.workspace.getConfiguration('http').get<string>('proxy') || '').trim();
-        } catch { /* 설정 접근 실패 시 환경변수로 폴백 */ }
+        try { proxy = (vscode.workspace.getConfiguration('http').get<string>('proxy') || '').trim(); }
+        catch { /* 설정 접근 실패 시 환경변수로 폴백 */ }
         if (!proxy) {
             proxy = (process.env.HTTPS_PROXY || process.env.https_proxy
                 || process.env.HTTP_PROXY || process.env.http_proxy || '').trim();
         }
-        if (!proxy) return undefined;
-        try { return new ProxyAgent(proxy); }
-        catch { return undefined; }   // 잘못된 프록시 URL이면 직접 접속으로 폴백
+        try {
+            // 프록시가 있으면 ProxyAgent(단일 옵션 객체) — requestTls는 터널 통과 후 origin TLS,
+            // proxyTls는 프록시 자신과의 TLS. 둘 다 같은 CA 풀을 실어 인터셉션 인증서를 검증한다.
+            // 프록시가 없으면(투명 인터셉션 포함) Agent에 connect.ca로 직접 주입.
+            return proxy
+                ? new ProxyAgent({ uri: proxy, requestTls: connect, proxyTls: connect })
+                : new Agent({ connect });
+        } catch { return undefined; }   // 잘못된 프록시 URL 등이면 undefined(undici 기본 Agent)
     }
 
     /**
