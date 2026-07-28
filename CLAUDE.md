@@ -22,6 +22,10 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 `main`으로 머지한다. 도메인을 관통하는 계약(`protocol`·`config` SSOT·`CLIENT_TOOL_NAME`·`rag.search`
 API)은 module-map의 "계약 카탈로그"와 아래 "변경 시 확산" 표를 따른다.
 
+**도메인별 트러블슈팅 로그: [`memory/trouble_shootings/`](memory/trouble_shootings/)** — 같은 6개 도메인
+기준으로 문제·원인·해결·**교훈**을 누적한다. 한 도메인을 작업하기 전, 해당 도메인 파일을 먼저 훑어
+같은 함정을 반복하지 말 것(새 이슈는 발생한 코드의 도메인 파일에 [양식](memory/trouble_shootings/README.md)대로 추가).
+
 ## 배포 토폴로지 · 실행 환경
 
 **서버와 클라이언트는 물리적으로 다른 머신에서 동작한다. 로컬 단일 머신이 아니다.**

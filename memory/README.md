@@ -6,11 +6,14 @@
   query부터 출력까지의 처리 다이어그램·계약·제약을 담는다. **의미있는 변경이 생길 때마다**
   문서 내 "§11 유지보수 규칙"에 따라 해당 섹션 + 상단 변경 이력을 갱신한다.
 
-## 이슈/개선 기록
+## 이슈/개선 기록 → [`trouble_shootings/`](trouble_shootings/)
 
-프로젝트에서 발견한 문제와 개선 내용을 짧게 남긴다. 파일명은 `YYYY-MM-DD_슬러그.md`.
-상세 변경 보고서는 `docs/rev_history/`에, 여기는 "무슨 문제를 어떻게 고쳤나"만 요약한다.
+프로젝트에서 만난 문제·원인·해결·교훈은 **도메인별 누적 로그**로 관리한다. `CLAUDE.md`를 분할한
+기준(= [`docs/module-map.md`](../docs/module-map.md)의 6개 논리 도메인)을 그대로 따르며, 문제가 난
+코드가 속한 도메인 파일에 기록한다. 상세 변경 보고서는 `docs/rev_history/`, 여기는 요약+교훈만.
 
-| 날짜 | 이슈 | 상태 |
-|---|---|---|
-| 2026-07-26 | [WS 위임 브리지 관측성 강화](2026-07-26_ws-bridge-observability.md) | 반영·커밋(`300184c`) |
+- 진입점·작성법: **[`trouble_shootings/README.md`](trouble_shootings/README.md)**
+- 도메인 파일: `ws-transport` · `orchestration` · `tools` · `rag` · `vscode-client` · `core-infra`
+
+> 이전의 단일 `YYYY-MM-DD_슬러그.md`(예: WS 위임 브리지 관측성)는 해당 도메인 파일
+> ([`trouble_shootings/ws-transport.md`](trouble_shootings/ws-transport.md))로 이관됐다.
