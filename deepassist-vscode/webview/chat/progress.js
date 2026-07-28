@@ -425,6 +425,137 @@
         }
     }
 
+    /**
+     * 실행 중 서브에이전트(Agent 도구) 라이브 패널.
+     *
+     * 서버가 흐름제어로 관측한 라이프사이클을 agent_activity 이벤트로 push:
+     *   {event:'start'|'progress'|'end', agent_id, name, status, detail, tool_count, duration}
+     * 정책: **실행 중인 서브에이전트만 모두 표시하고, 종료되면 즉시 제거한다.** agent_id로
+     * 로스터를 유지하고 실행 중 항목은 클라 타이머로 경과초를 매초 갱신한다. 로스터가 비면
+     * 패널을 숨긴다. 서버가 서브에이전트를 정의·통제하지 않으므로(SDK 몫) 순수 관측 뷰다.
+     */
+    class AgentsTracker {
+        constructor(container) {
+            this.container = container;
+            this.section = document.getElementById('agents-section');
+            this.countEl = document.getElementById('agents-count');
+            this.reset();
+        }
+
+        reset() {
+            // 삽입 순서 보존 위해 Map 사용. 실행 중 항목만 보관 — value: {name,detail,toolCount,startTime}
+            this.agents = new Map();
+            if (this.timerHandle) { clearInterval(this.timerHandle); this.timerHandle = null; }
+        }
+
+        /** 턴 시작 — 이전 로스터 비우고 숨김(첫 start 도착 시 표시). */
+        start() {
+            this.reset();
+            this.render();
+            this._hideSection();
+        }
+
+        stop() {
+            if (this.timerHandle) { clearInterval(this.timerHandle); this.timerHandle = null; }
+        }
+
+        hide() {
+            this.stop();
+            this.reset();
+            this.render();
+            this._hideSection();
+        }
+
+        _showSection() {
+            if (this.section) this.section.classList.add('visible');
+        }
+        _hideSection() {
+            if (this.section) this.section.classList.remove('visible');
+        }
+
+        _ensureTimer() {
+            if (this.timerHandle) return;
+            this.timerHandle = setInterval(() => {
+                // 실행 중 항목이 없으면 타이머 정지(종료 항목은 이미 제거됨).
+                if (this.agents.size === 0) { this.stop(); return; }
+                this.render();
+            }, 1000);
+        }
+
+        /** 실행 중 항목이 없으면 패널을 감추고 타이머를 멈춘다. */
+        _syncVisibility() {
+            if (this.agents.size === 0) {
+                this.stop();
+                this._hideSection();
+            } else {
+                this._showSection();
+                this._ensureTimer();
+            }
+        }
+
+        onActivity(payload) {
+            const p = payload || {};
+            const id = p.agent_id;
+            if (!id) return;
+            const event = p.event || 'progress';
+
+            if (event === 'end') {
+                // 종료 — 즉시 로스터에서 제거. 마지막 하나가 끝나면 패널을 감춘다.
+                this.agents.delete(id);
+            } else {
+                // start / progress — 실행 중 항목으로 upsert.
+                const a = this.agents.get(id);
+                if (a) {
+                    if (p.name) a.name = p.name;
+                    if (p.detail) a.detail = p.detail;
+                    if (typeof p.tool_count === 'number') a.toolCount = p.tool_count;
+                } else {
+                    this.agents.set(id, {
+                        name: p.name || 'subagent',
+                        detail: p.detail || '',
+                        toolCount: p.tool_count || 0,
+                        startTime: Date.now(),
+                    });
+                }
+            }
+            this._syncVisibility();
+            this.render();
+        }
+
+        _elapsedStr(a) {
+            const secs = Math.max(0, (Date.now() - a.startTime) / 1000);
+            const m = Math.floor(secs / 60);
+            const s = Math.floor(secs % 60);
+            return m > 0 ? `${m}:${String(s).padStart(2, '0')}` : `${secs.toFixed(secs < 10 ? 1 : 0)}s`;
+        }
+
+        render() {
+            if (!this.container) return;
+            const items = Array.from(this.agents.values());
+            if (this.countEl) {
+                this.countEl.textContent = items.length ? `(${items.length} 실행 중)` : '';
+            }
+            if (!items.length) { this.container.innerHTML = ''; return; }
+
+            const rows = items.map((a) => {
+                const detail = a.detail ? `<div class="ag-detail">${escapeHtml(a.detail)}</div>` : '';
+                const tools = a.toolCount ? `<span class="ag-tools">🔧 ${a.toolCount}</span>` : '';
+                return `
+                    <div class="ag-entry ag-running">
+                        <div class="ag-head">
+                            <span class="ag-status"><span class="ag-spinner"></span></span>
+                            <span class="ag-name">${escapeHtml(a.name)}</span>
+                            ${tools}
+                            <span class="ag-time">${this._elapsedStr(a)}</span>
+                        </div>
+                        ${detail}
+                    </div>
+                `;
+            }).join('');
+            this.container.innerHTML = rows;
+        }
+    }
+
     function escapeHtml(s) {
         return String(s == null ? '' : s)
             .replace(/&/g, '&amp;')
@@ -434,5 +565,5 @@
             .replace(/'/g, '&#039;');
     }
 
-    window.GtasProgress = { ProgressTracker };
+    window.GtasProgress = { ProgressTracker, AgentsTracker };
 })();

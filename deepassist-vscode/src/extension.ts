@@ -141,6 +141,8 @@ export async function activate(context: vscode.ExtensionContext) {
     wsClient.on('agent_text', (msg) => chatController.postMessage(msg));
     wsClient.on('progress_update', (msg) => chatController.postMessage(msg));
     wsClient.on('tool_call_update', (msg) => chatController.postMessage(msg));
+    // 서브에이전트(Agent 도구) 라이프사이클 — webview가 '실행 중 에이전트' 라이브 패널에 렌더.
+    wsClient.on('agent_activity' as any, (msg) => chatController.postMessage(msg));
     wsClient.on('finding_added', (msg) => chatController.postMessage(msg));
     wsClient.on('phase_enter' as any, (msg) => chatController.postMessage(msg));
     wsClient.on('phase_exit' as any, (msg) => chatController.postMessage(msg));

@@ -7,10 +7,19 @@
 
 ## A. orchestration (도메인 — 여기서 작업)
 
+> **대원칙: Claude Agent SDK가 core agent다 — 중복 제어 금지.** SDK가 하는 일(에이전트 루프·도구 실행
+> 결정·서브에이전트 스폰·계획/재시도)을 여기서 재구현하거나 스트림을 가로채 강제하지 말 것. 특별한
+> 요청이 없으면 이 도메인의 역할은 **① `query()` 옵션 조립, ② 클라이언트로의 흐름 제어(위임 왕복·turn
+> 종료·서브에이전트 라이프사이클 관측/drain·`_translate` 번역)** 뿐이다. SDK 동작 변경은 옵션(허용
+> 도구·프롬프트)으로만 유도한다. 루트 [`CLAUDE.md`](../CLAUDE.md) "지켜야 할 것들" 첫 항목 참조.
+
 - `orchestrator.py` — `Orchestrator`. `_build_options()`가 `ClaudeAgentOptions`(위임 MCP + knowledge MCP +
   skills + system_prompt + permission + env)를 조립하고, `run()`이 `query()` 메시지를 `_translate()`로
-  UI 프로토콜로 번역. **종료형 `ResultMessage`에서 능동 `break` + `aclose()`**, `AGENT_COMPLETE`는 루프
-  종료 후 **1회만** 전송(조기 종료 방지). SDK 메시지는 `type(msg).__name__`+`getattr`로 방어적 처리.
+  UI 프로토콜로 번역. 종료형 `ResultMessage`를 보면 **남은 서브에이전트가 없을 때 즉시 종료**(조기 종료
+  회귀 방어 유지), 있으면 **끝날 때까지 drain**(흐름 제어, 유한 예산)한 뒤 `aclose()`. `AGENT_COMPLETE`는
+  루프 종료 후 **1회만** 전송(조기 종료 방지). 서브에이전트는 정의하지 않고(`agents=` 미지정) SDK 내장
+  `Agent`/`Task`만 사전승인 — 스폰은 SDK/모델이 결정, 여기선 관측·drain만. SDK 메시지는
+  `type(msg).__name__`+`getattr`로 방어적 처리.
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_TOOL_GUIDE`). 위임 도구 사용법·슬래시 경로·RAG 근거
   규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에 덧붙인다.
 
@@ -26,7 +35,7 @@ core/infra를 바꿔야 하면 단독 수정 금지 — 루트 CLAUDE.md 확산 
 
 ## 자주 하는 작업
 
-- 조기/미종료 등 턴 종료 동작 → `orchestrator.run()` 루프(break·aclose·1회 완료 통지 불변식 유지).
+- 조기/미종료 등 턴 종료 동작 → `orchestrator.run()` 루프(위 A절 불변식 유지: 서브에이전트 drain·`aclose`·완료 통지 1회).
 - 모델 지시 튜닝 → `prompts.py` (도구 지침은 tools 도메인과 한 세트).
 - 옵션 kwarg·SDK 메시지 필드는 `⚠ 검증(§11)` — 방어적 접근 패턴 유지.
 

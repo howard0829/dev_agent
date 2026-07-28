@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 
 from . import config
 from .prompts import DEEPASSIST_TOOL_GUIDE
@@ -32,6 +33,21 @@ except Exception as e:  # noqa: BLE001
 # 그대로 break) 넘어간다. break를 subtype으로 게이팅하지 않는 이유: 비종료 subtype을 안 끊으면
 # a10ba9a가 고친 '턴 미종료 freeze'가 재발할 수 있어서다(§11).
 _TERMINAL_RESULT_SUBTYPES = {"success", "error_max_turns", "error_during_execution"}
+
+# 서브에이전트 스폰 도구명. v2.1.63에서 Task → Agent로 개명됐다(§11 미검증) — 두 이름을
+# 모두 사전승인·감시해 SDK 버전에 관계없이 동작하게 한다.
+_SUBAGENT_TOOL_NAMES = ("Agent", "Task")
+
+# ── 서브에이전트 흐름제어 정책 ──
+# DeepAssist는 서브에이전트를 **정의·통제하지 않는다**. 무엇을 어떻게 스폰할지는 Claude Agent
+# SDK/모델이 결정한다(agents= 미지정 → SDK 기본 general-purpose 서브에이전트). DeepAssist의
+# 역할은 오직 **흐름제어**다: (1) 메시지 스트림에서 서브에이전트 라이프사이클을 관측해 UI에
+# 노출하고, (2) SDK가 서브에이전트를 백그라운드로 돌려 최종 ResultMessage가 먼저 나오더라도
+# 남은 서브에이전트가 끝날 때까지 턴 종료(AGENT_COMPLETE)를 미룬다(drain). 아래 두 상수가
+# drain의 유한 예산 — 서브에이전트가 종료를 보고하지 않아도 턴이 영구 freeze되지 않게 한다(§11).
+# 정상 경로에선 서브에이전트가 끝나며 Agent ToolResult가 스트림에 실려 즉시 drain이 풀리므로,
+# 이 예산은 '종료를 영영 보고하지 않는' 병리적 경우의 안전망일 뿐이다(대형 빌드 여유로 30분).
+_DRAIN_BUDGET_SECONDS = 1800.0   # 터미널 ResultMessage 이후 서브에이전트 종료 최대 대기(초)
 
 
 def _resolve_model(session: Session) -> str:
@@ -74,6 +90,12 @@ class Orchestrator:
         # 서버 전체를 통째 허용한다(introspection 불필요). 프리픽스만('mcp__<server>')은 무시되므로
         # 반드시 '__*'가 필요. 등록 자체가 사용자 opt-in이라 안전 — 없으면(기본) 아무 것도 추가 안 함.
         allowed += [f"mcp__{name}__*" for name in config.MCP_SERVERS]
+
+        # ── 병렬 서브에이전트 (§11 미검증) — 항상 활성 ──
+        # DeepAssist는 서브에이전트를 정의하지 않는다(agents= 미지정). SDK 내장 Agent/Task 도구만
+        # 사전승인해 **무엇을·몇 개·어떻게 스폰할지는 전적으로 SDK/모델이 결정**하게 한다. DeepAssist는
+        # run()의 drain으로 종료만 흐름제어한다(위 _DRAIN_* 정책 참조).
+        allowed += list(_SUBAGENT_TOOL_NAMES)   # Agent/Task 사전승인 (정의는 SDK에 위임)
 
         model = _resolve_model(session)
         # 클라이언트 OS 자동 인식(명시값 → 경로 형식) 후 OS별 지시문 주입 — 모델이 대상 OS를
@@ -226,19 +248,49 @@ class Orchestrator:
             # query()는 async generator. 아래 finally에서 aclose()로 명시적으로 닫아
             # SDK 서브프로세스를 확실히 종료한다(미종료 시 keepalive tool_progress 누수).
             agen = query(prompt=prompt_arg, options=options)
+            # async for와 동일 의미로 이터레이터를 확보(직접 __anext__ 호출 위함). 대다수 async
+            # generator는 __aiter__가 self라 agen 그대로지만, 방어적으로 해석한다.
+            ait = agen.__aiter__() if hasattr(agen, "__aiter__") else agen
+            drain_deadline = 0.0
             try:
-                async for msg in agen:
+                # 수동 반복 — 서브에이전트 drain(흐름제어)을 위해 async for 대신 __anext__을 쓴다.
+                while True:
+                    # ★ 정상 종료: 터미널 ResultMessage를 봤고 남은 서브에이전트가 없음.
+                    #   (서브에이전트가 없거나 SDK가 동기 실행했으면 여기서 곧장 끝나 종전 동작 유지 —
+                    #    a10ba9a의 'ResultMessage 후 도구 지속' 회귀 방어도 그대로: active 비면 즉시 break.)
+                    if saw_result and not session.active_agents:
+                        break
+                    try:
+                        if saw_result:
+                            # drain 모드 — 남은 서브에이전트 종료 메시지를 '남은 예산'만큼 유한 대기.
+                            # 예산 전체를 timeout으로 한 번만 wait_for → 메시지가 오면 정상 반환(재진입
+                            # 안전), 예산 소진 시에만 __anext__ 취소 후 즉시 break(재진입 없음 → 제너레이터
+                            # 손상 회피). 서브에이전트가 끝나면 Agent ToolResult가 실려 곧 active가 비워진다.
+                            remaining = drain_deadline - time.monotonic()
+                            if remaining <= 0:
+                                logger.warning("서브에이전트 drain 예산(%.0fs) 초과 — 남은 %d개 미완료로 턴 종료(§11)",
+                                               _DRAIN_BUDGET_SECONDS, len(session.active_agents))
+                                break
+                            msg = await asyncio.wait_for(ait.__anext__(), timeout=remaining)
+                        else:
+                            msg = await ait.__anext__()
+                    except StopAsyncIteration:
+                        break                                 # 제너레이터 자연 종료
+                    except asyncio.TimeoutError:
+                        logger.warning("서브에이전트 drain 예산(%.0fs) 초과 — 남은 %d개 미완료로 턴 종료(§11)",
+                                       _DRAIN_BUDGET_SECONDS, len(session.active_agents))
+                        break
                     logger.debug("SDK 메시지 수신: %s", type(msg).__name__)
                     rp = await self._translate(session, msg)
-                    if rp is not None:                    # ResultMessage payload
+                    if rp is not None:                        # 메인 세션 ResultMessage payload
                         result_payload, saw_result = rp, True
-                        # ⚠(§11) 일부 SDK/CLI 버전 + 로컬 모델(외부 LiteLLM) 경로에서
-                        # query()가 종료형(success) ResultMessage 후에도 제너레이터를
-                        # 스스로 끝내지 않고 도구 호출을 계속하는 회귀가 관측됐다. 그 경우
-                        # 루프가 안 끝나 agent_complete가 안 나가고 UI가 멈춘다(무한
-                        # tool_progress). ResultMessage는 턴의 최종 메시지라는 SDK 계약에
-                        # 따라 여기서 능동적으로 루프를 끊는다(제너레이터는 finally에서 닫음).
-                        break
+                        if session.active_agents:
+                            # SDK가 서브에이전트를 백그라운드로 돌려 최종 ResultMessage가 먼저 나온 경우 —
+                            # DeepAssist는 서브에이전트를 통제하지 않고, 남은 것들이 끝날 때까지 턴 종료만
+                            # 미룬다(흐름제어). 동기 실행됐다면 active는 이미 비어 다음 top에서 곧장 break.
+                            drain_deadline = time.monotonic() + _DRAIN_BUDGET_SECONDS
+                            logger.info("터미널 ResultMessage 수신 — 서브에이전트 %d개 진행 중, 종료까지 drain 대기",
+                                        len(session.active_agents))
             finally:
                 aclose = getattr(agen, "aclose", None)
                 if aclose is not None:
@@ -260,6 +312,10 @@ class Orchestrator:
         #    종료) 딱 한 번. 이 시점에만 UI가 turn 종료로 인식(전송버튼 재활성화).
         if not saw_result:
             logger.warning("ResultMessage 없이 종료 (SDK 메시지 형태 확인 필요, §11)")
+        # 종료 신호를 못 받고 남은 서브에이전트가 있으면(예: drain 예산 초과) UI 라이브 타이머가
+        # 좀비로 남지 않게 end로 정리한다. 정상 경로에선 이미 비어 있어 no-op.
+        for aid in list(session.active_agents.keys()):
+            await self._end_subagent(session, aid, incomplete=True)
         final = result_payload or {}
         await session.send(MT.AGENT_COMPLETE, {
             "response": final.get("response", ""),
@@ -275,16 +331,35 @@ class Orchestrator:
         않는다 — 조기 종료 방지를 위해 run()이 루프 종료 후 1회만 전송). 그 외 None.
         """
         name = type(msg).__name__
+        # 서브에이전트 귀속 — 값이 있으면 이 메시지는 서브에이전트 실행 컨텍스트에서 나온 것.
+        # (§11 미검증: 필드명 parent_tool_use_id. 방어적으로 getattr.)
+        parent = getattr(msg, "parent_tool_use_id", None)
 
         if name == "AssistantMessage":
-            for block in (getattr(msg, "content", None) or []):
-                if type(block).__name__ == "TextBlock" or getattr(block, "type", None) == "text":
+            blocks = getattr(msg, "content", None) or []
+            if parent:
+                # 서브에이전트 내부 산출 — 메인 답변(agent_text)으로 흘리지 않고 활동만 요약해 노출.
+                await self._emit_subagent_progress(session, parent, blocks)
+                return None
+            for block in blocks:
+                bname = type(block).__name__
+                if bname == "ToolUseBlock" or getattr(block, "type", None) == "tool_use":
+                    tool = getattr(block, "name", "") or ""
+                    if tool in _SUBAGENT_TOOL_NAMES:
+                        await self._begin_subagent(session, block)   # 서브에이전트 스폰 감지
+                        continue
+                if bname == "TextBlock" or getattr(block, "type", None) == "text":
                     text = getattr(block, "text", "") or ""
                     if text:
                         await session.send(MT.AGENT_TEXT, {"text": text, "is_final": False})
             return None
 
         if name == "ResultMessage":
+            if parent:
+                # 서브에이전트 자체의 ResultMessage — 메인 턴 종료로 오인하면 조기 종료된다.
+                # 종료 신호는 Agent ToolResult(아래 UserMessage)가 담당하므로 여기선 진행으로만.
+                logger.debug("서브에이전트 ResultMessage(parent=%s) — 메인 종료 아님, 무시", parent)
+                return None
             sid = getattr(msg, "session_id", None)
             if sid:
                 session.sdk_session_id = sid
@@ -307,10 +382,95 @@ class Orchestrator:
             return None
 
         if name == "UserMessage":
-            # [L-2] 도구 결과(tool_result)를 모델 히스토리에 재주입하는 SDK 메시지 — UI 번역 대상이
-            # 아니라 의도적으로 무시한다. 명시 분기로 두어 아래 '미처리' 로그(진짜 미지 타입)와 구분.
-            logger.debug("UserMessage 수신(도구 결과 재주입) — 번역 대상 아님, 무시")
+            # [L-2] 도구 결과(tool_result) 재주입 메시지. 일반 도구 결과는 UI 번역 대상이 아니지만,
+            # ToolResultBlock의 tool_use_id가 살아있는 서브에이전트(Agent 도구)면 그 서브에이전트의
+            # **종료 신호**다(SDK가 백그라운드로 돌렸어도 여기서 결과가 메인 세션에 실려 온다).
+            blocks = getattr(msg, "content", None)
+            if isinstance(blocks, list):
+                for block in blocks:
+                    is_result = (type(block).__name__ == "ToolResultBlock"
+                                 or getattr(block, "type", None) == "tool_result")
+                    if not is_result:
+                        continue
+                    tuid = getattr(block, "tool_use_id", None) or getattr(block, "id", None)
+                    if tuid and tuid in session.active_agents:
+                        await self._end_subagent(session, tuid, result_block=block)
+            if parent:
+                # 서브에이전트 내부 도구 결과 — 진행 신호로만.
+                await self._emit_subagent_progress(
+                    session, parent, blocks if isinstance(blocks, list) else [])
             return None
 
         logger.debug("미처리 SDK 메시지 타입: %s (§11 감시 — 클래스명 변경 가능성)", name)
         return None
+
+    # ── 서브에이전트 라이프사이클 (흐름제어 관측 — 정의·통제는 SDK 몫) ──
+    @staticmethod
+    def _subagent_label(block) -> str:
+        """Agent ToolUseBlock에서 표시용 이름을 뽑는다(§11: input 스키마 미검증 → 방어적)."""
+        inp = getattr(block, "input", None) or {}
+        if isinstance(inp, dict):
+            for k in ("subagent_type", "agent", "name", "description"):
+                v = inp.get(k)
+                if v:
+                    return str(v).strip().splitlines()[0][:60]
+        return "subagent"
+
+    async def _begin_subagent(self, session: Session, block) -> None:
+        """메인 세션의 Agent/Task ToolUseBlock → 서브에이전트 시작으로 기록·노출."""
+        aid = getattr(block, "id", None) or getattr(block, "tool_use_id", None)
+        if not aid:
+            logger.debug("Agent ToolUseBlock에 id 없음 — 서브에이전트 추적 생략(§11)")
+            return
+        if aid in session.active_agents:
+            return                                            # 멱등
+        label = self._subagent_label(block)
+        session.active_agents[aid] = {"name": label, "start": time.monotonic(), "tool_count": 0}
+        inp = getattr(block, "input", None) or {}
+        detail = ""
+        if isinstance(inp, dict):
+            detail = str(inp.get("description") or inp.get("prompt") or "").strip().replace("\n", " ")[:120]
+        logger.info("서브에이전트 시작: %s (id=%s)", label, aid)
+        await session.send(MT.AGENT_ACTIVITY, {
+            "event": "start", "agent_id": aid, "name": label,
+            "status": "running", "detail": detail,
+        })
+
+    async def _end_subagent(self, session: Session, aid: str, result_block=None,
+                            incomplete: bool = False) -> None:
+        """Agent ToolResult(또는 턴 종료 flush) → 서브에이전트 종료로 기록·노출."""
+        info = session.active_agents.pop(aid, None)
+        if info is None:
+            return
+        dur = round(time.monotonic() - info["start"], 1)
+        is_err = bool(getattr(result_block, "is_error", False)) if result_block is not None else False
+        status = "error" if is_err else ("incomplete" if incomplete else "done")
+        logger.info("서브에이전트 종료: %s (id=%s, %.1fs, status=%s)", info["name"], aid, dur, status)
+        await session.send(MT.AGENT_ACTIVITY, {
+            "event": "end", "agent_id": aid, "name": info["name"],
+            "status": status, "duration": dur, "tool_count": info.get("tool_count", 0),
+        })
+
+    async def _emit_subagent_progress(self, session: Session, parent_id: str, blocks) -> None:
+        """서브에이전트 내부 활동(도구 실행/텍스트)을 진행 신호로 노출. 시작을 못 본 부모는 무시."""
+        info = session.active_agents.get(parent_id)
+        if info is None:
+            return
+        detail = ""
+        for block in (blocks or []):
+            bname = type(block).__name__
+            if bname == "ToolUseBlock" or getattr(block, "type", None) == "tool_use":
+                detail = f"{getattr(block, 'name', '') or '도구'} 실행"
+                info["tool_count"] = info.get("tool_count", 0) + 1
+                break
+            if bname == "TextBlock" or getattr(block, "type", None) == "text":
+                t = (getattr(block, "text", "") or "").strip().replace("\n", " ")
+                if t:
+                    detail = t[:80]
+                    break
+        if not detail:
+            return
+        await session.send(MT.AGENT_ACTIVITY, {
+            "event": "progress", "agent_id": parent_id, "name": info["name"],
+            "status": "running", "detail": detail, "tool_count": info.get("tool_count", 0),
+        })

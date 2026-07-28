@@ -29,6 +29,7 @@ class MessageType:
     TEST_LLM_CONNECTION_RESULT = "test_llm_connection_result"
     AGENT_TEXT = "agent_text"
     AGENT_COMPLETE = "agent_complete"
+    AGENT_ACTIVITY = "agent_activity"        # 서브에이전트(Agent 도구) 라이프사이클 — 라이브 패널
     TOOL_REQUEST = "tool_request"            # 워크스페이스 도구 위임
     TOOL_CALL_UPDATE = "tool_call_update"
     STATUS_UPDATE = "status_update"

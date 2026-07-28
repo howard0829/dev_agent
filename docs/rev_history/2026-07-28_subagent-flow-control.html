@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>2026-07-28 · 서브에이전트 흐름제어 + 실행 중 에이전트 라이브 패널</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+  h1 { font-size: 1.5rem; border-bottom: 2px solid #d0d7de; padding-bottom: .4rem; }
+  h2 { font-size: 1.15rem; margin-top: 1.8rem; border-left: 4px solid #3794ff; padding-left: .5rem; }
+  code { background: #f6f8fa; padding: .1em .35em; border-radius: 4px; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .92rem; }
+  th, td { border: 1px solid #d0d7de; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  ul { margin: .4rem 0; }
+</style>
+</head>
+<body>
+<h1>서브에이전트 흐름제어 + 실행 중 에이전트 라이브 패널</h1>
+<p><strong>날짜</strong> 2026-07-28 · <strong>범위</strong> orchestration · ws-transport · vscode-client</p>
+
+<h2>증상 / 배경</h2>
+<p>대규모 작업 시 모델이 “백그라운드 에이전트 결과를 기다리겠다”고 <em>텍스트로만</em> 말한 뒤
+턴이 종료되어, UI는 “완료” + 전송 버튼 활성 상태가 됐다. 조사 결과:</p>
+<ul>
+  <li>DeepAssist는 서브에이전트 메커니즘이 전무했고, SDK 내장 <code>Agent</code>(구 <code>Task</code>) 도구는
+      <code>DISABLED_BUILTINS</code>(파일/셸 6종)에 없어 <strong>끄지도 않은</strong> 상태였다.</li>
+  <li>SDK v2.1.198+는 서브에이전트를 <strong>기본 백그라운드</strong>로 돌려 최종 <code>ResultMessage</code>가
+      서브에이전트 종료 전에 나올 수 있다. 그런데 <code>run()</code>은 그 <code>ResultMessage</code>에서 즉시
+      <code>break</code> + <code>aclose()</code>로 서브프로세스를 닫아, 실제 서브에이전트가 있었다면 죽거나 버려졌다.</li>
+</ul>
+
+<h2>설계 결정</h2>
+<p><strong>DeepAssist는 서브에이전트를 정의·통제하지 않는다.</strong> 무엇을·몇 개·어떻게 스폰할지는 전적으로
+Claude Agent SDK/모델이 결정한다(<code>agents=</code> 미지정). DeepAssist의 역할은 <strong>흐름제어</strong>뿐:
+(1) 메시지 스트림에서 서브에이전트 라이프사이클을 관측해 UI에 노출, (2) 백그라운드 서브에이전트가 남아 있으면
+남은 것이 끝날 때까지 턴 종료(<code>AGENT_COMPLETE</code>)를 미룬다(drain).</p>
+
+<h2>변경 파일</h2>
+<table>
+<tr><th>파일</th><th>변경</th></tr>
+<tr><td><code>deepassist/protocol.py</code></td><td><code>AGENT_ACTIVITY = "agent_activity"</code> 추가(서버→클라).</td></tr>
+<tr><td><code>deepassist/orchestrator.py</code></td><td>서브에이전트는 <strong>항상 활성</strong>(별도 플래그 없음) — <code>Agent</code>/<code>Task</code> 사전승인.</td></tr>
+<tr><td><code>deepassist/orchestrator.py</code></td><td>SUBAGENTS_ENABLED 시 <code>Agent</code>/<code>Task</code> 사전승인(정의는 안 함). <code>run()</code>을 수동 <code>__anext__</code> 반복으로 바꿔 <strong>drain</strong>(유한 예산 <code>_DRAIN_BUDGET_SECONDS</code>). <code>_translate</code>가 <code>parent_tool_use_id</code>·Agent ToolUse/ToolResult로 서브에이전트 시작/진행/종료를 감지해 <code>agent_activity</code> 발송. 턴 종료 시 남은 에이전트 flush.</td></tr>
+<tr><td><code>deepassist/ws/session.py</code></td><td><code>active_agents</code> 상태 + <code>begin_turn</code>에서 clear.</td></tr>
+<tr><td><code>deepassist/prompts.py</code></td><td>병렬 서브에이전트 사용법(한 메시지에 Agent 여러 개 = 병렬) + “기다리는 척하고 턴 끝내기 금지” 각인.</td></tr>
+<tr><td><code>deepassist-vscode/</code></td><td>ws-client MessageType·extension 포워딩에 <code>agent_activity</code>; <code>index.html</code> 전용 <code>agents-section</code> 패널; <code>progress.js</code> <code>AgentsTracker</code>(실행 중만 표시·종료 시 제거·라이브 초 타이머); <code>main.js</code> 배선; <code>styles.css</code> 스타일. <code>package.json</code> 0.1.1→0.1.2.</td></tr>
+</table>
+
+<h2>UI 정책</h2>
+<p>실행 중인 서브에이전트를 모두 표시하고(이름·경과초·현재 활동·도구 수, 회전 스피너),
+<strong>종료되면 즉시 로스터에서 제거</strong>한다. 남은 게 없으면 패널을 감춘다.</p>
+
+<div class="warn">
+<strong>⚠ 런타임 미검증(§11) — 실기기 스모크 테스트 필요.</strong> 이 서버 환경엔 SDK가 미설치라
+아래 가정은 실제 SDK/모델로 확인해야 한다:
+<ul>
+  <li>서브에이전트 도구명 <code>Agent</code>/<code>Task</code> 및 <code>allowed_tools</code> 사전승인 동작.</li>
+  <li>메시지의 <code>parent_tool_use_id</code> 필드, Agent <code>ToolResultBlock.tool_use_id</code> 귀속.</li>
+  <li>백그라운드 서브에이전트 종료가 스트림에 실려 drain이 풀리는지(안 실리면 예산 초과로 안전 종료).</li>
+  <li>로컬 vLLM 모델이 Agent 도구를 실제로 구동하는지(모델 성능 의존).</li>
+</ul>
+서브에이전트는 항상 활성이며 별도 on/off 플래그는 없다(모델이 안 쓰면 자연히 종전 단일 에이전트 동작).
+</div>
+
+<h2>검증</h2>
+<p><code>python -m py_compile deepassist/*.py deepassist/ws/*.py deepassist/tools/*.py</code> 통과.
+webview JS <code>node --check</code> 통과. TS는 형제 클라 <code>build_client.sh</code>(Node 20+)로 빌드·검증.</p>
+</body>
+</html>

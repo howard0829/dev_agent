@@ -27,8 +27,8 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
 
 ## 자주 하는 작업
 
-- 확장을 바꾸면 **`package.json`의 version을 올려야** VSCode가 업데이트로 인식(같은 버전 vsix는 갱신
-  안 됨). `build_client.sh`가 빌드마다 patch 자동 증가(`NO_BUMP=1`로 생략).
+- 확장을 바꾸면 **`package.json`의 version을 직접 올려야** VSCode가 업데이트로 인식(같은 버전 vsix는
+  갱신 안 됨). `build_client.sh`는 기록된 버전 그대로 빌드한다(자동 증가·`NO_BUMP` 없음).
 - 설치 후 webview 캐시로 **Reload Window**가 필요할 수 있다.
 
 ## 빌드

@@ -1104,3 +1104,64 @@ body {
 .modified-file-card.reverted .modified-file-diff-area {
     opacity: 0.5;
 }
+
+/* ── 실행 중 서브에이전트 라이브 패널 (agents-section) ───────────── */
+/* 정책: 실행 중인 서브에이전트만 모두 표시하고, 종료되면 즉시 제거(로스터가 비면 패널 숨김). */
+.agents-panel {
+    padding: 6px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+#agents-count { font-weight: 400; opacity: 0.75; font-size: 0.85em; }
+.ag-entry {
+    border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.25));
+    border-left: 3px solid var(--vscode-progressBar-background, #3794ff);
+    border-radius: 4px;
+    padding: 5px 8px;
+    background: var(--vscode-editorWidget-background, rgba(0,0,0,0.04));
+}
+.ag-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.ag-status { display: inline-flex; align-items: center; }
+.ag-name {
+    flex: 1;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.ag-tools {
+    font-size: 0.78em;
+    opacity: 0.7;
+    white-space: nowrap;
+}
+.ag-time {
+    font-variant-numeric: tabular-nums;
+    font-size: 0.82em;
+    opacity: 0.85;
+    min-width: 3.2em;
+    text-align: right;
+}
+.ag-detail {
+    margin-top: 3px;
+    font-size: 0.82em;
+    opacity: 0.72;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+/* 실행 중 스피너 — 회전 링 */
+.ag-spinner {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    border: 2px solid var(--vscode-progressBar-background, #3794ff);
+    border-top-color: transparent;
+    border-radius: 50%;
+    animation: agSpin 0.8s linear infinite;
+}
+@keyframes agSpin { to { transform: rotate(360deg); } }

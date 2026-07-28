@@ -24,7 +24,7 @@ export type MessageType =
     | 'fetch_vllm_models'                                          // vLLM 모델 목록 조회 (서버 경유)
     // Server → Client
     | 'tool_request' | 'status_update' | 'progress_update'
-    | 'tool_call_update' | 'agent_text' | 'agent_complete' | 'finding_added'
+    | 'tool_call_update' | 'agent_text' | 'agent_complete' | 'agent_activity' | 'finding_added'
     | 'config_push' | 'session_init' | 'error'
     | 'phase_enter' | 'phase_exit'                                 // phase 전환 명시
     | 'modified_file_diff'                                         // 즉시 발송 unified diff

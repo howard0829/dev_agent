@@ -31,6 +31,10 @@ class Session:
         # 이번 실행에서 위임 도구가 보고한 부수효과.
         self.modified_files: set[str] = set()
         self.diffs: dict[str, str] = {}
+        # 이번 턴에 살아있는 서브에이전트(Agent 도구) — {agent_tool_use_id: {name, start, tools}}.
+        # orchestrator._translate가 Agent ToolUseBlock(시작)↔ToolResult(종료)로 채우고,
+        # run()이 턴 종료 시 남은 항목을 flush해 UI 라이브 타이머가 좀비로 남지 않게 한다.
+        self.active_agents: dict[str, dict] = {}
 
     async def send(self, msg_type: str, payload: dict) -> None:
         await self.bridge.send(msg_type, payload)
@@ -72,6 +76,7 @@ class Session:
     def begin_turn(self) -> None:
         self.modified_files.clear()
         self.diffs.clear()
+        self.active_agents.clear()
 
     def reset(self) -> None:
         self.sdk_session_id = None

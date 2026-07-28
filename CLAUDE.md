@@ -61,20 +61,16 @@ bash -n start.sh                    # 스크립트 문법 검사
 그대로 가져온 재사용 코드**다. 명령/뷰/설정 ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로
 경량 리브랜딩), 서버와의 계약은 `protocol.py` 필드명·`CLIENT_TOOL_NAME`으로 맞춘다. 확장 내부
 로직을 수정하기 전, 서버 protocol과의 호환을 먼저 확인할 것. `build_client.sh`는 `EXT_DIR`로
-대상 지정, 없으면 형제 리포로 폴백. **확장을 바꾸면 `deepassist-vscode/package.json`의 version을
-올려야** VSCode가 재설치를 업데이트로 인식한다(같은 버전 vsix는 갱신 안 됨). `build_client.sh`가
-빌드마다 patch를 자동 증가시킨다(`NO_BUMP=1`로 생략). 설치 후 webview 캐시 때문에 **Reload
-Window**가 필요할 수 있다.
+대상 지정(없으면 형제 리포로 폴백), **`package.json`에 기록된 버전 그대로 빌드**한다(자동 증가·
+`NO_BUMP` 없음). 설치 후 webview 캐시 때문에 **Reload Window**가 필요할 수 있다.
 
 > **규칙: 클라이언트 빌드가 필요한 변경(확장 src/webview 수정, 또는 서버 계약 변경으로 재빌드가
-> 필요한 경우)은 `deepassist-vscode/package.json`의 version(revision)을 올린다.** `build_client.sh`로
-> 빌드하면 자동 증가되지만, 커밋에 빌드를 동반하지 않을 땐 수동으로라도 올려 재설치가 업데이트로
-> 인식되게 한다.
+> 필요한 경우)은 `deepassist-vscode/package.json`의 version(revision)을 직접 올린다.**
+> `build_client.sh`는 자동으로 올려주지 않으므로, 확장을 바꿨으면 커밋 전에 수동으로 version을
+> 상향해 재설치가 업데이트로 인식되게 한다.
 
 - **테스트 스위트는 아직 없다.** 위 두 문법 검사가 현재 유일한 정적 확인 수단.
-- **vLLM·LiteLLM은 외부에서 별도 실행**한다. DeepAssist는 `.env`의 `ANTHROPIC_BASE_URL`로 외부
-  LiteLLM에 접속하고, `start.sh`는 DeepAssist(8000)만 띄운다. LiteLLM 설정/기동은 이 리포 밖.
-- 포트: DeepAssist **8000**(이 리포) / LiteLLM **4000** · vLLM **8080**(외부).
+- 포트: DeepAssist **8000**(이 리포가 기동) / LiteLLM **4000** · vLLM **8080**(이 리포 밖에서 별도 실행).
 
 ## Git 정책
 
@@ -99,6 +95,13 @@ Claude Agent SDK는 통제된 서버에서 돌고, 그 **내장 도구(Bash/Read
 클라에 보내고 `tool_result`를 기다린다 — 실제 실행은 VSCode 확장이 사용자 워크스페이스에서
 한다. (훅으로는 위임 불가: 내장 도구가 서버에서 먼저 실행되기 때문. §5.2)
 
+**첨부 파일/폴더도 클라이언트 소유다.** 사용자가 붙인 `attached_paths`·`attached_snippets`(및
+활성 파일)의 실제 내용은 **클라 워크스페이스에만** 있고 서버엔 없다 — 서버는 그 경로를 불투명
+라벨로만 보유한다(`orchestrator._augment_prompt`는 경로를 제시만 할 뿐 열지 않는다). 따라서
+에이전트는 첨부 경로를 서버 로컬로 열려 하지 말고 **반드시 위임 도구(`mcp__deepassist__read/
+glob/grep/write/edit`)로만 읽고 편집**해야 한다. "서버가 Linux라 Windows 경로를 못 읽는다" 같은
+거부는 틀렸다(§9.1 프롬프트가 이를 각인). 즉 **파일 편집의 유일한 경로는 위임 도구다.**
+
 **요청 경로.** `main.py`(/ws) → `ws/handler.py`가 메시지 라우팅 → `user_message`면
 `orchestrator.run()`을 태스크로 시작 → `orchestrator._build_options()`가
 `ClaudeAgentOptions`(위임 MCP + knowledge MCP + skills + system_prompt + permission)를 조립 →
@@ -117,6 +120,14 @@ Claude Agent SDK는 통제된 서버에서 돌고, 그 **내장 도구(Bash/Read
 
 ## 이 저장소에서 지켜야 할 것들
 
+- **Claude Agent SDK가 core agent다 — 중복 제어 금지, 클라이언트 흐름 제어에 집중.** 에이전트
+  루프·도구 실행 결정·서브에이전트 스폰·계획/재시도 등 **SDK가 이미 하는 일을 DeepAssist에서
+  재구현하거나 스트림을 가로채 강제하지 말 것.** 특별한 요청이 없는 한 DeepAssist의 역할은 딱 둘이다:
+  **(1)** `query()` 옵션 조립(허용 도구·프롬프트·MCP·permission), **(2)** 클라이언트로의 **흐름 제어**
+  — 위임 도구 왕복(`bridge`), turn 종료 관측, 서브에이전트 라이프사이클 관측/미완 drain, UI 프로토콜
+  번역(`_translate`). SDK 동작을 바꿔야 하면 **옵션(허용 도구·시스템 프롬프트)으로만 유도**하고
+  내부 제어를 흉내내지 말 것. (예: 서브에이전트는 정의·통제하지 않는다 — `agents=` 미지정으로
+  스폰 결정은 SDK/모델에 맡기고, DeepAssist는 종료까지 흐름만 제어한다.)
 - **`deepassist/config.py`가 모든 환경변수의 SSOT.** 값·기본값을 다른 곳에 복제하지 말 것.
 - **`deepassist/protocol.py`의 메시지 필드명은 재사용하는 VSCode 확장(`../dev_agent_client`의
   `shared/protocol.py`)과 반드시 일치**해야 한다. 확장은 이 프로젝트에서 재구현하지 않고 그대로

@@ -10,13 +10,15 @@
     'use strict';
 
     const vscode = acquireVsCodeApi();
-    const { ProgressTracker } = window.GtasProgress;
+    const { ProgressTracker, AgentsTracker } = window.GtasProgress;
     const { render: mdRender, escapeHtml } = window.GtasMarkdown;
 
     const $ = (id) => document.getElementById(id);
     const chatMessages = $('chat-messages');
     const progressContainer = $('progress-panel');
     const tracker = new ProgressTracker(progressContainer);
+    // 실행 중 서브에이전트 라이브 패널(서버 agent_activity 관측 뷰).
+    const agentsTracker = new AgentsTracker($('agents-panel'));
 
     let apps = [];
     let currentApp = '';
@@ -86,6 +88,10 @@
                 // 과거엔 청크마다(초당 ~10회) onAgentText→render()로 패널 전체 innerHTML이
                 // 재생성되어 도구 타임라인이 깜빡였다. 최종(is_final)만 패널 요약 1회 갱신.
                 if (msg.payload && msg.payload.is_final) tracker.onAgentText(msg.payload);
+                break;
+            case 'agent_activity':
+                // 서브에이전트 라이프사이클 — 실행 중인 것만 라이브 패널에 표시(종료 시 제거).
+                agentsTracker.onActivity(msg.payload);
                 break;
             case 'agent_complete':
                 handleAgentComplete(msg.payload);
@@ -448,6 +454,7 @@
         toolCallBuffer = [];
         pendingDiffs = {};
         tracker.hide();
+        agentsTracker.hide();   // 턴 종료 — 남은 서브에이전트 표시 정리(서버가 end로 flush 후 도착).
         $('send-btn').classList.remove('hidden');
         $('stop-btn').classList.remove('active');
         $('prompt-input').disabled = false;
@@ -945,6 +952,7 @@
         const fs = document.getElementById('findings-section');
         if (fs) fs.remove();
         tracker.hide();
+        agentsTracker.hide();
         // 새로고침 = 처음부터 모두 새로 시작. 진행 중이던 pending UI(중지 버튼 active /
         // 입력 disabled)도 즉시 정상 상태로 복원해 다음 입력을 막지 않음. 서버 측에서
         // _handle_session_reset이 stop_requested=True로 agent를 멈추므로 늦게 도착하는
@@ -1067,8 +1075,10 @@
         // 채팅 모드는 도구/Phase 없이 단순 대화 — Progress 패널 숨김
         if (currentMode === 'agent') {
             tracker.start();
+            agentsTracker.start();   // 새 턴 — 이전 서브에이전트 표시 초기화(첫 start 도착 시 노출)
         } else {
             tracker.hide();
+            agentsTracker.hide();
         }
     }
 
