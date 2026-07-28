@@ -4,27 +4,44 @@
 <meta charset="UTF-8">
 <title>2026-07-28 · 서브에이전트 흐름제어 + 실행 중 에이전트 라이브 패널</title>
 <style>
-  body { font-family: -apple-system, "Segoe UI", sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+  body { font-family: -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
   h1 { font-size: 1.5rem; border-bottom: 2px solid #d0d7de; padding-bottom: .4rem; }
-  h2 { font-size: 1.15rem; margin-top: 1.8rem; border-left: 4px solid #3794ff; padding-left: .5rem; }
+  h2 { font-size: 1.18rem; margin-top: 2rem; border-left: 4px solid #3794ff; padding-left: .5rem; }
+  h3 { font-size: 1.0rem; margin-top: 1.4rem; color: #24292f; }
+  h3 code { font-size: .95em; }
   code { background: #f6f8fa; padding: .1em .35em; border-radius: 4px; font-size: .9em; }
   table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .92rem; }
   th, td { border: 1px solid #d0d7de; padding: .4rem .6rem; text-align: left; vertical-align: top; }
   th { background: #f6f8fa; }
   .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .note { background: #ddf4ff; border-left: 4px solid #3794ff; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
   ul { margin: .4rem 0; }
+  .filemeta { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; color: #57606a; margin: .2rem 0 .5rem; }
+  .chip { display: inline-block; font-family: ui-monospace, monospace; font-size: .7rem; font-weight: 700; padding: .05rem .4rem; border-radius: 999px; vertical-align: middle; }
+  .chip.srv { background: #e7f1e9; color: #1a7f37; }
+  .chip.cli { background: #e4f0f4; color: #0969a3; }
+  /* diff blocks */
+  pre.diff { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: .5rem 0; overflow-x: auto;
+             font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; line-height: 1.5; margin: .7rem 0; }
+  pre.diff span { display: block; padding: 0 .8rem; white-space: pre; }
+  pre.diff .add { background: #e6ffec; }
+  pre.diff .del { background: #ffebe9; }
+  pre.diff .hunk { color: #8250df; background: #f6f0ff; }
+  pre.diff .ctx { color: #4b5563; }
+  pre.diff .fn { color: #57606a; font-style: italic; }
 </style>
 </head>
 <body>
 <h1>서브에이전트 흐름제어 + 실행 중 에이전트 라이브 패널</h1>
-<p><strong>날짜</strong> 2026-07-28 · <strong>범위</strong> orchestration · ws-transport · vscode-client</p>
+<p><strong>날짜</strong> 2026-07-28 · <strong>커밋</strong> <code>b0c50a9</code> · <strong>범위</strong> orchestration · ws-transport · vscode-client</p>
 
 <h2>증상 / 배경</h2>
 <p>대규모 작업 시 모델이 “백그라운드 에이전트 결과를 기다리겠다”고 <em>텍스트로만</em> 말한 뒤
 턴이 종료되어, UI는 “완료” + 전송 버튼 활성 상태가 됐다. 조사 결과:</p>
 <ul>
   <li>DeepAssist는 서브에이전트 메커니즘이 전무했고, SDK 내장 <code>Agent</code>(구 <code>Task</code>) 도구는
-      <code>DISABLED_BUILTINS</code>(파일/셸 6종)에 없어 <strong>끄지도 않은</strong> 상태였다.</li>
+      <code>DISABLED_BUILTINS</code>(파일/셸 6종)에 없어 <strong>끄지도 않은</strong> 상태였다 —
+      허용도, 관측도, 표시도 없이 방치.</li>
   <li>SDK v2.1.198+는 서브에이전트를 <strong>기본 백그라운드</strong>로 돌려 최종 <code>ResultMessage</code>가
       서브에이전트 종료 전에 나올 수 있다. 그런데 <code>run()</code>은 그 <code>ResultMessage</code>에서 즉시
       <code>break</code> + <code>aclose()</code>로 서브프로세스를 닫아, 실제 서브에이전트가 있었다면 죽거나 버려졌다.</li>
@@ -36,20 +53,311 @@ Claude Agent SDK/모델이 결정한다(<code>agents=</code> 미지정). DeepAss
 (1) 메시지 스트림에서 서브에이전트 라이프사이클을 관측해 UI에 노출, (2) 백그라운드 서브에이전트가 남아 있으면
 남은 것이 끝날 때까지 턴 종료(<code>AGENT_COMPLETE</code>)를 미룬다(drain).</p>
 
-<h2>변경 파일</h2>
+<h2>변경 파일 요약</h2>
 <table>
-<tr><th>파일</th><th>변경</th></tr>
-<tr><td><code>deepassist/protocol.py</code></td><td><code>AGENT_ACTIVITY = "agent_activity"</code> 추가(서버→클라).</td></tr>
-<tr><td><code>deepassist/orchestrator.py</code></td><td>서브에이전트는 <strong>항상 활성</strong>(별도 플래그 없음) — <code>Agent</code>/<code>Task</code> 사전승인.</td></tr>
-<tr><td><code>deepassist/orchestrator.py</code></td><td>SUBAGENTS_ENABLED 시 <code>Agent</code>/<code>Task</code> 사전승인(정의는 안 함). <code>run()</code>을 수동 <code>__anext__</code> 반복으로 바꿔 <strong>drain</strong>(유한 예산 <code>_DRAIN_BUDGET_SECONDS</code>). <code>_translate</code>가 <code>parent_tool_use_id</code>·Agent ToolUse/ToolResult로 서브에이전트 시작/진행/종료를 감지해 <code>agent_activity</code> 발송. 턴 종료 시 남은 에이전트 flush.</td></tr>
-<tr><td><code>deepassist/ws/session.py</code></td><td><code>active_agents</code> 상태 + <code>begin_turn</code>에서 clear.</td></tr>
-<tr><td><code>deepassist/prompts.py</code></td><td>병렬 서브에이전트 사용법(한 메시지에 Agent 여러 개 = 병렬) + “기다리는 척하고 턴 끝내기 금지” 각인.</td></tr>
-<tr><td><code>deepassist-vscode/</code></td><td>ws-client MessageType·extension 포워딩에 <code>agent_activity</code>; <code>index.html</code> 전용 <code>agents-section</code> 패널; <code>progress.js</code> <code>AgentsTracker</code>(실행 중만 표시·종료 시 제거·라이브 초 타이머); <code>main.js</code> 배선; <code>styles.css</code> 스타일. <code>package.json</code> 0.1.1→0.1.2.</td></tr>
+<tr><th>파일</th><th>변경</th><th>±</th></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/protocol.py</code></td><td><code>AGENT_ACTIVITY</code> 메시지 타입 추가(서버→클라).</td><td>+1</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/session.py</code></td><td><code>active_agents</code> 상태 + <code>begin_turn</code>에서 clear.</td><td>+5</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/orchestrator.py</code></td><td>Agent/Task 상시 사전승인 · <code>run()</code> drain 루프 · <code>_translate</code> 라이프사이클 감지 · 3개 헬퍼 추가.</td><td>+188/−16</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/prompts.py</code></td><td>병렬 서브에이전트 사용법 + “기다리는 척 금지” 각인.</td><td>+13</td></tr>
+<tr><td><span class="chip cli">CLI</span> <code>src/connection/ws-client.ts</code></td><td><code>MessageType</code> 유니온에 <code>agent_activity</code> 추가.</td><td>+1/−1</td></tr>
+<tr><td><span class="chip cli">CLI</span> <code>src/extension.ts</code></td><td><code>agent_activity</code> → webview 포워딩 배선.</td><td>+2</td></tr>
+<tr><td><span class="chip cli">CLI</span> <code>webview/chat/index.html</code></td><td>전용 <code>agents-section</code> 패널 마크업.</td><td>+10</td></tr>
+<tr><td><span class="chip cli">CLI</span> <code>webview/chat/main.js</code></td><td><code>AgentsTracker</code> 배선(활동 수신·턴 시작/종료 hook).</td><td>+11/−1</td></tr>
+<tr><td><span class="chip cli">CLI</span> <code>webview/chat/progress.js</code></td><td><code>AgentsTracker</code> 클래스 신규(라이브 로스터·초 타이머).</td><td>+133</td></tr>
+<tr><td><span class="chip cli">CLI</span> <code>webview/chat/styles.css</code></td><td>에이전트 패널 스타일 + 스피너 애니메이션.</td><td>+61</td></tr>
+<tr><td><span class="chip cli">CLI</span> <code>package.json</code></td><td>revision <code>0.1.1</code>→<code>0.1.3</code>(클라 재빌드 필요).</td><td>+8/−8</td></tr>
+</table>
+
+<!-- ══════════════════════ 서버측 ══════════════════════ -->
+<h2>서버측 코드 변경 (상세)</h2>
+
+<h3>1. <code>protocol.py</code> — 와이어 계약에 이벤트 타입 추가 <span class="chip srv">SRV</span></h3>
+<p>서브에이전트 라이프사이클을 클라로 push할 새 메시지 타입. 재사용 확장의
+<code>shared/protocol.py</code>·<code>ws-client.ts</code> 유니온과 <strong>문자열이 1글자도 달라선 안 된다</strong>(확산 필수).</p>
+<pre class="diff"><span class="ctx">     AGENT_TEXT = "agent_text"</span>
+<span class="ctx">     AGENT_COMPLETE = "agent_complete"</span>
+<span class="add">+    AGENT_ACTIVITY = "agent_activity"        # 서브에이전트(Agent 도구) 라이프사이클 — 라이브 패널</span>
+<span class="ctx">     TOOL_REQUEST = "tool_request"            # 워크스페이스 도구 위임</span></pre>
+
+<h3>2. <code>ws/session.py</code> — 턴 단위 서브에이전트 상태 <span class="chip srv">SRV</span></h3>
+<p>이번 턴에 살아있는 서브에이전트를 <code>{tool_use_id: {name, start, tool_count}}</code>로 보관한다.
+<code>orchestrator</code>가 시작(<code>ToolUseBlock</code>)↔종료(<code>ToolResultBlock</code>)로 채우고,
+<code>begin_turn()</code>이 새 턴마다 비워 이전 턴의 잔여가 새 턴에 새지 않게 한다.</p>
+<pre class="diff"><span class="ctx">         self.modified_files: set[str] = set()</span>
+<span class="ctx">         self.diffs: dict[str, str] = {}</span>
+<span class="add">+        # 이번 턴에 살아있는 서브에이전트(Agent 도구) — {agent_tool_use_id: {name, start, tools}}.</span>
+<span class="add">+        # orchestrator._translate가 Agent ToolUseBlock(시작)↔ToolResult(종료)로 채우고,</span>
+<span class="add">+        # run()이 턴 종료 시 남은 항목을 flush해 UI 라이브 타이머가 좀비로 남지 않게 한다.</span>
+<span class="add">+        self.active_agents: dict[str, dict] = {}</span>
+<span class="ctx"> </span>
+<span class="ctx">     def begin_turn(self) -> None:</span>
+<span class="ctx">         self.modified_files.clear()</span>
+<span class="ctx">         self.diffs.clear()</span>
+<span class="add">+        self.active_agents.clear()</span></pre>
+
+<h3>3. <code>orchestrator.py</code> — 흐름제어의 핵심 <span class="chip srv">SRV</span></h3>
+<p class="filemeta">+188 / −16 · 이 변경의 심장부. 네 부분으로 나눠 설명한다.</p>
+
+<h4>3-1. 모듈 상수 — 도구명과 drain 예산</h4>
+<p><code>Task</code>는 SDK v2.1.63에서 <code>Agent</code>로 개명됐다. 버전에 관계없이 동작하도록 <strong>두 이름을 모두</strong>
+사전승인·감시한다. <code>_DRAIN_BUDGET_SECONDS</code>는 “종료를 영영 보고하지 않는” 병리 케이스에서 턴이 영구
+freeze되지 않게 하는 유한 안전망(정상 경로에선 종료 메시지가 실려 즉시 풀림).</p>
+<pre class="diff"><span class="ctx"> import asyncio</span>
+<span class="ctx"> import logging</span>
+<span class="ctx"> import os</span>
+<span class="add">+import time</span>
+<span class="ctx"> ...</span>
+<span class="add">+# 서브에이전트 스폰 도구명. v2.1.63에서 Task → Agent로 개명됐다(§11 미검증) — 두 이름을</span>
+<span class="add">+# 모두 사전승인·감시해 SDK 버전에 관계없이 동작하게 한다.</span>
+<span class="add">+_SUBAGENT_TOOL_NAMES = ("Agent", "Task")</span>
+<span class="add">+</span>
+<span class="add">+# drain의 유한 예산 — 서브에이전트가 종료를 보고하지 않아도 턴이 영구 freeze되지 않게 한다(§11).</span>
+<span class="add">+_DRAIN_BUDGET_SECONDS = 1800.0   # 터미널 ResultMessage 이후 서브에이전트 종료 최대 대기(초)</span></pre>
+
+<h4>3-2. <code>_build_options()</code> — Agent/Task 상시 사전승인</h4>
+<p>서브에이전트를 <em>정의</em>하지 않는다(<code>agents=</code> 미지정). 내장 <code>Agent</code>/<code>Task</code> 도구만
+<code>allowed_tools</code>에 넣어 <strong>스폰 결정은 SDK/모델에</strong> 맡기고, DeepAssist는 관측·drain만 한다.</p>
+<pre class="diff"><span class="ctx">         allowed += [f"mcp__{name}__*" for name in config.MCP_SERVERS]</span>
+<span class="add">+</span>
+<span class="add">+        # ── 병렬 서브에이전트 (§11 미검증) — 항상 활성 ──</span>
+<span class="add">+        # SDK 내장 Agent/Task 도구만 사전승인해 무엇을·몇 개·어떻게 스폰할지는 SDK/모델이 결정.</span>
+<span class="add">+        allowed += list(_SUBAGENT_TOOL_NAMES)   # Agent/Task 사전승인 (정의는 SDK에 위임)</span></pre>
+
+<h4>3-3. <code>run()</code> — <code>async for</code>를 수동 <code>__anext__</code> drain 루프로 교체</h4>
+<p>핵심 회귀 수정. 기존은 터미널 <code>ResultMessage</code>에서 무조건 <code>break</code>했다. 이제:
+<strong>남은 서브에이전트가 없으면 즉시 break</strong>(종전 동작·조기종료 회귀 방어 유지), <strong>있으면 남은
+예산만큼 종료 메시지를 유한 대기(drain)</strong>한다. 예산 전체를 <code>wait_for</code> 한 번으로 감싸 — 메시지가
+오면 정상 반환(재진입 안전), 예산 소진 시에만 취소 후 break(제너레이터 손상 회피).</p>
+<pre class="diff"><span class="ctx">             agen = query(prompt=prompt_arg, options=options)</span>
+<span class="add">+            ait = agen.__aiter__() if hasattr(agen, "__aiter__") else agen</span>
+<span class="add">+            drain_deadline = 0.0</span>
+<span class="ctx">             try:</span>
+<span class="del">-                async for msg in agen:</span>
+<span class="add">+                while True:</span>
+<span class="add">+                    # ★ 정상 종료: 터미널 ResultMessage를 봤고 남은 서브에이전트가 없음.</span>
+<span class="add">+                    if saw_result and not session.active_agents:</span>
+<span class="add">+                        break</span>
+<span class="add">+                    try:</span>
+<span class="add">+                        if saw_result:</span>
+<span class="add">+                            # drain 모드 — 남은 종료 메시지를 '남은 예산'만큼 유한 대기.</span>
+<span class="add">+                            remaining = drain_deadline - time.monotonic()</span>
+<span class="add">+                            if remaining &lt;= 0:</span>
+<span class="add">+                                break</span>
+<span class="add">+                            msg = await asyncio.wait_for(ait.__anext__(), timeout=remaining)</span>
+<span class="add">+                        else:</span>
+<span class="add">+                            msg = await ait.__anext__()</span>
+<span class="add">+                    except StopAsyncIteration:</span>
+<span class="add">+                        break                                 # 제너레이터 자연 종료</span>
+<span class="add">+                    except asyncio.TimeoutError:</span>
+<span class="add">+                        break                                 # drain 예산 초과 — 안전 종료</span>
+<span class="ctx">                     rp = await self._translate(session, msg)</span>
+<span class="ctx">                     if rp is not None:                        # 메인 세션 ResultMessage payload</span>
+<span class="ctx">                         result_payload, saw_result = rp, True</span>
+<span class="del">-                        # ⚠(§11) ResultMessage는 턴의 최종 메시지 — 능동적으로 루프를 끊는다.</span>
+<span class="del">-                        break</span>
+<span class="add">+                        if session.active_agents:</span>
+<span class="add">+                            # 백그라운드 서브에이전트가 남음 — 끝날 때까지 턴 종료만 미룬다(drain).</span>
+<span class="add">+                            drain_deadline = time.monotonic() + _DRAIN_BUDGET_SECONDS</span></pre>
+<p>턴 종료 직전, 예산 초과 등으로 아직 로스터에 남은 서브에이전트를 <code>incomplete</code>로 flush한다 —
+UI의 라이브 초 타이머가 좀비로 남지 않도록. 정상 경로에선 이미 비어 no-op.</p>
+<pre class="diff"><span class="ctx">         if not saw_result:</span>
+<span class="ctx">             logger.warning("ResultMessage 없이 종료 (SDK 메시지 형태 확인 필요, §11)")</span>
+<span class="add">+        # 종료 신호를 못 받고 남은 서브에이전트가 있으면 end로 정리(좀비 타이머 방지).</span>
+<span class="add">+        for aid in list(session.active_agents.keys()):</span>
+<span class="add">+            await self._end_subagent(session, aid, incomplete=True)</span>
+<span class="ctx">         final = result_payload or {}</span>
+<span class="ctx">         await session.send(MT.AGENT_COMPLETE, {...})</span></pre>
+
+<h4>3-4. <code>_translate()</code> — <code>parent_tool_use_id</code>로 귀속 판정</h4>
+<p>메시지가 서브에이전트 컨텍스트에서 왔는지를 <code>parent_tool_use_id</code>로 가른다. 세 갈래로 분기:</p>
+<ul>
+  <li><b><code>AssistantMessage</code></b> — <code>parent</code>가 있으면 서브에이전트 내부 산출이므로 메인 답변
+      (<code>agent_text</code>)으로 흘리지 않고 <strong>진행 요약</strong>만 노출. <code>parent</code>가 없고 블록이
+      <code>Agent</code>/<code>Task</code> <code>ToolUseBlock</code>이면 <strong>스폰 감지</strong>.</li>
+  <li><b><code>ResultMessage</code></b> — <code>parent</code>가 있으면 서브에이전트 자체의 결과다. 이걸 메인 턴
+      종료로 <strong>오인하면 조기 종료</strong>되므로 무시(진행으로만 처리).</li>
+  <li><b><code>UserMessage</code></b> — <code>ToolResultBlock.tool_use_id</code>가 살아있는 서브에이전트면 그것의
+      <strong>종료 신호</strong>(SDK가 백그라운드로 돌려도 결과는 메인 세션에 실려 온다).</li>
+</ul>
+<pre class="diff"><span class="ctx">         name = type(msg).__name__</span>
+<span class="add">+        # 서브에이전트 귀속 — 값이 있으면 서브에이전트 실행 컨텍스트에서 나온 메시지.</span>
+<span class="add">+        parent = getattr(msg, "parent_tool_use_id", None)</span>
+<span class="ctx"> </span>
+<span class="ctx">         if name == "AssistantMessage":</span>
+<span class="add">+            blocks = getattr(msg, "content", None) or []</span>
+<span class="add">+            if parent:</span>
+<span class="add">+                await self._emit_subagent_progress(session, parent, blocks)</span>
+<span class="add">+                return None</span>
+<span class="add">+            for block in blocks:</span>
+<span class="add">+                bname = type(block).__name__</span>
+<span class="add">+                if bname == "ToolUseBlock" or getattr(block, "type", None) == "tool_use":</span>
+<span class="add">+                    tool = getattr(block, "name", "") or ""</span>
+<span class="add">+                    if tool in _SUBAGENT_TOOL_NAMES:</span>
+<span class="add">+                        await self._begin_subagent(session, block)   # 스폰 감지</span>
+<span class="add">+                        continue</span>
+<span class="add">+                if bname == "TextBlock" or getattr(block, "type", None) == "text":</span>
+<span class="ctx">                     ... await session.send(MT.AGENT_TEXT, {"text": text, ...})</span>
+<span class="ctx"> </span>
+<span class="ctx">         if name == "ResultMessage":</span>
+<span class="add">+            if parent:</span>
+<span class="add">+                # 서브에이전트 자체의 ResultMessage — 메인 종료 아님, 무시(조기종료 방지).</span>
+<span class="add">+                return None</span>
+<span class="ctx">             ...</span>
+<span class="ctx"> </span>
+<span class="ctx">         if name == "UserMessage":</span>
+<span class="del">-            # [L-2] 도구 결과 재주입 — 무시.</span>
+<span class="add">+            blocks = getattr(msg, "content", None)</span>
+<span class="add">+            if isinstance(blocks, list):</span>
+<span class="add">+                for block in blocks:</span>
+<span class="add">+                    is_result = (type(block).__name__ == "ToolResultBlock"</span>
+<span class="add">+                                 or getattr(block, "type", None) == "tool_result")</span>
+<span class="add">+                    if not is_result:</span>
+<span class="add">+                        continue</span>
+<span class="add">+                    tuid = getattr(block, "tool_use_id", None) or getattr(block, "id", None)</span>
+<span class="add">+                    if tuid and tuid in session.active_agents:</span>
+<span class="add">+                        await self._end_subagent(session, tuid, result_block=block)  # 종료 신호</span>
+<span class="add">+            if parent:</span>
+<span class="add">+                await self._emit_subagent_progress(session, parent, blocks or [])</span></pre>
+
+<h4>3-5. 라이프사이클 헬퍼 3종 (신규)</h4>
+<p>순수 <strong>관측 뷰</strong> — 서버는 서브에이전트를 통제하지 않고 <code>agent_activity</code> 이벤트로만 UI에
+중계한다. 모든 SDK 필드 접근은 스키마 미검증(§11)이라 <code>getattr</code>로 방어적으로 처리한다.</p>
+<pre class="diff"><span class="add">+    async def _begin_subagent(self, session, block) -> None:</span>
+<span class="add">+        """Agent/Task ToolUseBlock → 서브에이전트 시작으로 기록·노출."""</span>
+<span class="add">+        aid = getattr(block, "id", None) or getattr(block, "tool_use_id", None)</span>
+<span class="add">+        if not aid or aid in session.active_agents:   # id 없으면 생략 · 멱등</span>
+<span class="add">+            return</span>
+<span class="add">+        label = self._subagent_label(block)           # subagent_type/description에서 표시명</span>
+<span class="add">+        session.active_agents[aid] = {"name": label, "start": time.monotonic(), "tool_count": 0}</span>
+<span class="add">+        await session.send(MT.AGENT_ACTIVITY, {"event": "start", "agent_id": aid,</span>
+<span class="add">+            "name": label, "status": "running", "detail": detail})</span>
+<span class="add">+</span>
+<span class="add">+    async def _end_subagent(self, session, aid, result_block=None, incomplete=False) -> None:</span>
+<span class="add">+        """Agent ToolResult(또는 턴 종료 flush) → 종료로 기록·노출."""</span>
+<span class="add">+        info = session.active_agents.pop(aid, None)</span>
+<span class="add">+        if info is None:</span>
+<span class="add">+            return</span>
+<span class="add">+        dur = round(time.monotonic() - info["start"], 1)</span>
+<span class="add">+        is_err = bool(getattr(result_block, "is_error", False)) if result_block else False</span>
+<span class="add">+        status = "error" if is_err else ("incomplete" if incomplete else "done")</span>
+<span class="add">+        await session.send(MT.AGENT_ACTIVITY, {"event": "end", "agent_id": aid,</span>
+<span class="add">+            "name": info["name"], "status": status, "duration": dur,</span>
+<span class="add">+            "tool_count": info.get("tool_count", 0)})</span>
+<span class="add">+</span>
+<span class="add">+    async def _emit_subagent_progress(self, session, parent_id, blocks) -> None:</span>
+<span class="add">+        """서브에이전트 내부 도구실행/텍스트를 진행 신호로 노출. 시작 못 본 부모는 무시."""</span>
+<span class="add">+        info = session.active_agents.get(parent_id)</span>
+<span class="add">+        if info is None:</span>
+<span class="add">+            return</span>
+<span class="add">+        # ToolUseBlock이면 "<도구> 실행"+tool_count++, TextBlock이면 앞 80자를 detail로.</span>
+<span class="add">+        await session.send(MT.AGENT_ACTIVITY, {"event": "progress", "agent_id": parent_id, ...})</span></pre>
+
+<h3>4. <code>prompts.py</code> — 모델 행동 각인 <span class="chip srv">SRV</span></h3>
+<p>SDK 동작은 코드가 아니라 <strong>옵션·프롬프트로만 유도</strong>한다는 원칙에 따라, 병렬 스폰 방법과
+“기다리는 척 금지”를 시스템 프롬프트에 추가했다. drain 흐름제어(코드)와 짝을 이룬다.</p>
+<pre class="diff"><span class="add">+[병렬 서브에이전트 — 반드시 준수]</span>
+<span class="add">+큰 작업은 Agent 도구로 서브에이전트를 스폰해 병렬로 나눠 처리할 수 있다.</span>
+<span class="add">+- **병렬로 돌리려면 한 메시지(한 assistant 턴)에서 Agent 호출을 여러 개 동시에 발행하라.**</span>
+<span class="add">+- **서브에이전트의 결과는 이 턴 안에서 되돌아온다. 반드시 받아 최종 답변에 반영한 뒤 끝내라.**</span>
+<span class="add">+- **금지:** "결과가 오면 하겠다"며 작업을 미뤄 두고 턴을 끝내지 마라. 너는 나중에 재개되지 않는다.</span></pre>
+
+<!-- ══════════════════════ 클라이언트측 ══════════════════════ -->
+<h2>클라이언트측 코드 변경 (상세)</h2>
+
+<h3>5. 배선 — <code>ws-client.ts</code> · <code>extension.ts</code> <span class="chip cli">CLI</span></h3>
+<p>서버의 새 <code>agent_activity</code> 이벤트를 타입 유니온에 등록하고 webview로 포워딩한다. 필드명이
+서버 <code>protocol.py</code>와 정확히 일치해야 한다.</p>
+<pre class="diff"><span class="fn">// ws-client.ts — MessageType 유니온</span>
+<span class="del">-    | 'tool_call_update' | 'agent_text' | 'agent_complete' | 'finding_added'</span>
+<span class="add">+    | 'tool_call_update' | 'agent_text' | 'agent_complete' | 'agent_activity' | 'finding_added'</span>
+<span class="fn">// extension.ts — webview 포워딩</span>
+<span class="add">+    wsClient.on('agent_activity' as any, (msg) =&gt; chatController.postMessage(msg));</span></pre>
+
+<h3>6. 마크업 — <code>index.html</code> <span class="chip cli">CLI</span></h3>
+<p>채팅 메시지 영역 위에 접이식 전용 패널(<code>agents-section</code>)을 둔다. 개수 배지(<code>agents-count</code>)와
+로스터 컨테이너(<code>agents-panel</code>)를 포함.</p>
+<pre class="diff"><span class="add">+    &lt;div class="collapsible-section" id="agents-section"&gt;</span>
+<span class="add">+        &lt;div class="collapsible-header" data-toggle-section="agents"&gt;</span>
+<span class="add">+            &lt;span class="collapsible-chevron"&gt;▼&lt;/span&gt;</span>
+<span class="add">+            &lt;span class="collapsible-title"&gt;🤖 실행 중 에이전트 &lt;span id="agents-count"&gt;&lt;/span&gt;&lt;/span&gt;</span>
+<span class="add">+        &lt;/div&gt;</span>
+<span class="add">+        &lt;div class="collapsible-body"&gt;&lt;div class="agents-panel" id="agents-panel"&gt;&lt;/div&gt;&lt;/div&gt;</span>
+<span class="add">+    &lt;/div&gt;</span></pre>
+
+<h3>7. 배선 — <code>main.js</code> <span class="chip cli">CLI</span></h3>
+<p><code>AgentsTracker</code>를 인스턴스화하고, <code>agent_activity</code> 수신 시 <code>onActivity</code>로 넘긴다.
+턴 시작(<code>agent</code> 모드)에서 <code>start()</code>, 턴 종료·새로고침에서 <code>hide()</code>로 정리한다.</p>
+<pre class="diff"><span class="del">-    const { ProgressTracker } = window.GtasProgress;</span>
+<span class="add">+    const { ProgressTracker, AgentsTracker } = window.GtasProgress;</span>
+<span class="add">+    const agentsTracker = new AgentsTracker($('agents-panel'));</span>
+<span class="ctx"> ...</span>
+<span class="add">+            case 'agent_activity':</span>
+<span class="add">+                agentsTracker.onActivity(msg.payload);   // 실행 중인 것만 표시(종료 시 제거)</span>
+<span class="add">+                break;</span>
+<span class="ctx"> ...</span>
+<span class="add">+            tracker.start(); agentsTracker.start();      // 새 턴 — 이전 표시 초기화</span></pre>
+
+<h3>8. 뷰 로직 — <code>progress.js</code> <code>AgentsTracker</code> 클래스 (신규) <span class="chip cli">CLI</span></h3>
+<p class="filemeta">+133 줄 · 클라이언트 표시의 심장부.</p>
+<p>서버가 push한 <code>{event, agent_id, name, status, detail, tool_count, duration}</code>를 받아
+<strong>실행 중 로스터</strong>를 <code>Map</code>(삽입순 보존)으로 유지한다. 정책은 명확하다 —
+<strong>실행 중인 것만 모두 표시하고, <code>end</code>가 오면 즉시 제거</strong>. 로스터가 비면 패널을 숨긴다.
+실행 중 항목의 경과초는 서버 왕복 없이 <strong>클라 1초 타이머</strong>로 매초 갱신한다.</p>
+<pre class="diff"><span class="add">+    class AgentsTracker {</span>
+<span class="add">+        onActivity(payload) {</span>
+<span class="add">+            const id = payload.agent_id; if (!id) return;</span>
+<span class="add">+            const event = payload.event || 'progress';</span>
+<span class="add">+            if (event === 'end') {</span>
+<span class="add">+                this.agents.delete(id);              // 종료 — 즉시 로스터에서 제거</span>
+<span class="add">+            } else {</span>
+<span class="add">+                const a = this.agents.get(id);       // start/progress — upsert</span>
+<span class="add">+                if (a) { /* name·detail·toolCount 갱신 */ }</span>
+<span class="add">+                else this.agents.set(id, {name, detail, toolCount, startTime: Date.now()});</span>
+<span class="add">+            }</span>
+<span class="add">+            this._syncVisibility();   // 비면 숨김+타이머 정지, 있으면 표시+타이머 가동</span>
+<span class="add">+            this.render();</span>
+<span class="add">+        }</span>
+<span class="add">+        _ensureTimer() {   // 실행 중이면 1초마다 경과초 재렌더</span>
+<span class="add">+            this.timerHandle = setInterval(() =&gt; {</span>
+<span class="add">+                if (this.agents.size === 0) { this.stop(); return; }</span>
+<span class="add">+                this.render();</span>
+<span class="add">+            }, 1000);</span>
+<span class="add">+        }</span>
+<span class="add">+        render() {   // 각 항목: 스피너 + 이름 + 🔧도구수 + 경과초 + detail</span>
+<span class="add">+            ... '&lt;div class="ag-entry ag-running"&gt;...&lt;span class="ag-spinner"&gt;&lt;/span&gt;...'</span>
+<span class="add">+        }</span>
+<span class="add">+    }</span>
+<span class="del">-    window.GtasProgress = { ProgressTracker };</span>
+<span class="add">+    window.GtasProgress = { ProgressTracker, AgentsTracker };</span></pre>
+
+<h3>9. 스타일 — <code>styles.css</code> <span class="chip cli">CLI</span></h3>
+<p>패널·엔트리 카드·회전 스피너(<code>@keyframes agSpin</code>) 스타일 61줄 추가. VSCode 테마 변수
+(<code>--vscode-progressBar-background</code> 등)를 써 라이트/다크 자동 대응.</p>
+<pre class="diff"><span class="add">+.ag-entry { border-left: 3px solid var(--vscode-progressBar-background, #3794ff); ... }</span>
+<span class="add">+.ag-time { font-variant-numeric: tabular-nums; ... }   /* 경과초 폭 흔들림 방지 */</span>
+<span class="add">+.ag-spinner { width:11px; height:11px; border:2px solid var(--vscode-progressBar-background);</span>
+<span class="add">+    border-top-color: transparent; border-radius:50%; animation: agSpin 0.8s linear infinite; }</span>
+<span class="add">+@keyframes agSpin { to { transform: rotate(360deg); } }</span></pre>
+
+<!-- ══════════════════════ 계약 · 정책 ══════════════════════ -->
+<h2>프로토콜 계약 — <code>agent_activity</code> payload</h2>
+<p>서버→클라 단방향 관측 이벤트. <code>AgentsTracker.onActivity</code>가 소비한다.</p>
+<table>
+<tr><th>필드</th><th>타입</th><th>의미</th></tr>
+<tr><td><code>event</code></td><td><code>"start"</code> | <code>"progress"</code> | <code>"end"</code></td><td>라이프사이클 단계</td></tr>
+<tr><td><code>agent_id</code></td><td>string</td><td>Agent ToolUse의 <code>tool_use_id</code> — 로스터 키</td></tr>
+<tr><td><code>name</code></td><td>string</td><td>표시명(<code>subagent_type</code>/<code>description</code>에서 추출)</td></tr>
+<tr><td><code>status</code></td><td><code>running</code> | <code>done</code> | <code>error</code> | <code>incomplete</code></td><td>종료 사유 구분</td></tr>
+<tr><td><code>detail</code></td><td>string</td><td>현재 활동 요약(도구 실행 / 텍스트 앞부분)</td></tr>
+<tr><td><code>tool_count</code></td><td>number</td><td>서브에이전트가 실행한 도구 누적 수</td></tr>
+<tr><td><code>duration</code></td><td>number</td><td><code>end</code>에서의 총 소요(초)</td></tr>
 </table>
 
 <h2>UI 정책</h2>
 <p>실행 중인 서브에이전트를 모두 표시하고(이름·경과초·현재 활동·도구 수, 회전 스피너),
-<strong>종료되면 즉시 로스터에서 제거</strong>한다. 남은 게 없으면 패널을 감춘다.</p>
+<strong>종료되면 즉시 로스터에서 제거</strong>한다. 남은 게 없으면 패널을 감춘다. 서버가 서브에이전트를
+정의·통제하지 않으므로(SDK 몫) 이 패널은 순수 <strong>관측 뷰</strong>다.</p>
 
 <div class="warn">
 <strong>⚠ 런타임 미검증(§11) — 실기기 스모크 테스트 필요.</strong> 이 서버 환경엔 SDK가 미설치라
@@ -65,6 +373,7 @@ Claude Agent SDK/모델이 결정한다(<code>agents=</code> 미지정). DeepAss
 
 <h2>검증</h2>
 <p><code>python -m py_compile deepassist/*.py deepassist/ws/*.py deepassist/tools/*.py</code> 통과.
-webview JS <code>node --check</code> 통과. TS는 형제 클라 <code>build_client.sh</code>(Node 20+)로 빌드·검증.</p>
+webview JS <code>node --check</code> 통과. <code>package.json</code> JSON 유효(v0.1.3).
+TS는 형제 클라 <code>build_client.sh</code>(Node 20+)로 빌드·검증.</p>
 </body>
 </html>
