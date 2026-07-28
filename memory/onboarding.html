@@ -359,6 +359,7 @@ bash -n start.sh</code></pre>
 <!-- ============ 7 ============ -->
 <h2 id="delegation">7. 위임 도구 왕복 상세</h2>
 <p>모델의 <code>mcp__deepassist__read(...)</code> 한 번이 서버↔클라를 왕복하는 경로다. 핵심은 <code>AsyncBridge</code>가 <b>다른 이벤트 루프/스레드</b>에서 온 handler 호출과 WS 수신 루프를 Future로 안전하게 잇는 것.</p>
+<div class="callout"><span class="label">웹 도구도 같은 경로</span> <code>web_search</code>·<code>web_fetch</code>(빌트인 <code>WebSearch</code>/<code>WebFetch</code>를 shadow)도 이 위임 왕복을 그대로 탄다. <b>서버는 폐쇄망이라 웹 egress가 불가</b>하므로, 인터넷이 되는 <b>클라 PC</b>가 native <code>fetch</code>(undici)로 실행하고 결과만 <code>tool_result</code>로 돌려준다. 프록시(VSCode <code>http.proxy</code>→<code>undici.ProxyAgent</code>)·보안 인터스티셜 감지·SSRF 방어는 클라 <code>tool-executor</code> 책임. 설계: <code>docs/design/web-search.html</code>.</div>
 <figure class="scroll">
 <svg viewBox="0 0 980 440" width="980" role="img" aria-label="위임 도구 왕복 시퀀스 다이어그램">
   <defs><marker id="d1" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="var(--accent)"/></marker>

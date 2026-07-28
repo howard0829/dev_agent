@@ -22,6 +22,7 @@ import { createReadStream } from 'fs';
 import * as readline from 'readline';
 import * as path from 'path';
 import * as cp from 'child_process';
+import { fetch as undiciFetch, ProxyAgent, type Dispatcher } from 'undici';
 import { detectShell } from './shell-detector';
 import { checkCatastrophic } from './dangerous-commands';
 
@@ -177,6 +178,9 @@ export class ToolExecutor {
                 case 'Glob':    result = await this.globFiles(args); break;
                 case 'Grep':    result = await this.grep(args); break;
                 case 'Bash':    result = await this.bash(args); break;
+                // 웹 도구 (서버 빌트인 WebSearch/WebFetch를 shadow — 인터넷 되는 클라에서 native 실행)
+                case 'WebSearch': result = await this.webSearch(args); break;
+                case 'WebFetch':  result = await this.webFetch(args); break;
                 default:
                     result = { output: `알 수 없는 도구: ${req.tool_name}`, success: false };
             }
@@ -1447,5 +1451,276 @@ export class ToolExecutor {
             return `${fp}:${r.start.line + 1}:${r.start.character + 1}`;
         });
         return { output: lines.join('\n'), success: true };
+    }
+
+    // ── 웹 도구 (무API키) ─────────────────────────────────────────
+    // 서버는 폐쇄망이라 인터넷이 안 되므로, 서버 빌트인 WebSearch/WebFetch를 끄고(disallowed)
+    // 인터넷이 되는 클라 PC에서 native로 실행한다. 사내 프록시·보안 인터스티셜·SSRF를 여기서 통제.
+    // 크로스 플랫폼(Windows/Linux) — Node fetch(undici)와 정규식 파서만 사용, curl/bash 합성 없음.
+
+    private static readonly WEB_UA =
+        'Mozilla/5.0 (compatible; DeepAssist/1.0; +vscode-extension)';
+
+    /**
+     * WebSearch — DuckDuckGo HTML 엔드포인트를 스크레이핑(무API키, ddgs가 내부적으로 하는 것과 동일).
+     * 결과는 제목/URL/스니펫 목록. 모델은 이어서 web_fetch로 볼 URL을 고른다.
+     */
+    private async webSearch(args: { query: string; max_results?: number }) {
+        const query = (args.query || '').trim();
+        if (!query) return { output: '❌ query가 비어 있습니다', success: false };
+        const maxResults = Math.max(1, Math.min(20, args.max_results || 6));
+        const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+        const res = await this._httpGet(url, { timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024 });
+        if (!res.ok) return { output: res.error!, success: false };
+        const html = res.body!;
+        if (this._looksBlocked(html, res.contentType)) {
+            return {
+                output: '⚠️ 사내 보안정책으로 차단된 검색 요청으로 보입니다 (보안 게이트웨이 인터스티셜). '
+                    + '다른 방법이나 키워드를 시도하세요.',
+                success: false,
+            };
+        }
+        const results = this._parseDuckDuckGo(html, maxResults);
+        if (results.length === 0) {
+            return {
+                output: `🔍 '${query}' 검색 결과를 찾지 못했습니다 (결과 없음 또는 DuckDuckGo 마크업 변경).`,
+                success: true,
+            };
+        }
+        const lines = results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}${r.snippet ? `\n   ${r.snippet}` : ''}`);
+        return {
+            output: `🔍 웹 검색 결과 (${results.length}건) — "${query}"\n\n${lines.join('\n\n')}`,
+            success: true,
+        };
+    }
+
+    /**
+     * WebFetch — URL 전문 읽기. HTML → 본문 텍스트 추출(script/style 제거 + 태그 스트립 + 공백 정리).
+     * SSRF 방어(사설/루프백/링크로컬 거부) · 리다이렉트 follow · 타임아웃 · 크기 상한 · 차단 감지.
+     */
+    private async webFetch(args: { url: string }) {
+        const raw = (args.url || '').trim();
+        if (!raw) return { output: '❌ url이 비어 있습니다', success: false };
+        let target: URL;
+        try { target = new URL(raw); }
+        catch { return { output: `❌ 잘못된 URL입니다: ${raw}`, success: false }; }
+        if (!/^https?:$/.test(target.protocol)) {
+            return { output: `❌ http/https URL만 지원합니다 (받은 프로토콜: ${target.protocol})`, success: false };
+        }
+        if (this._isBlockedHost(target.hostname)) {
+            return {
+                output: `❌ 내부망/로컬 주소는 접근할 수 없습니다 (SSRF 방지): ${target.hostname}`,
+                success: false,
+            };
+        }
+        const res = await this._httpGet(target.toString(), { timeoutMs: 20_000, maxBytes: 2 * 1024 * 1024 });
+        if (!res.ok) return { output: res.error!, success: false };
+        const body = res.body!;
+        if (this._looksBlocked(body, res.contentType)) {
+            return {
+                output: `⚠️ 사내 보안정책으로 차단된 URL로 보입니다 (보안 게이트웨이 인터스티셜): ${target.hostname}`,
+                success: false,
+            };
+        }
+        const ct = res.contentType || '';
+        // JSON/평문/XML은 그대로, HTML은 본문 텍스트만 추출.
+        const text = /application\/json|text\/plain|\bxml\b/i.test(ct) ? body.trim() : this._extractText(body);
+        const MAX_CHARS = 30_000;
+        const truncated = text.length > MAX_CHARS;
+        const shown = truncated ? text.slice(0, MAX_CHARS) : text;
+        const redirected = res.finalUrl && res.finalUrl !== target.toString() ? ` (→ ${res.finalUrl})` : '';
+        const header = `🌐 ${target.toString()}${redirected}`;
+        if (!shown.trim()) {
+            return { output: `${header}\n\n(본문에서 추출할 텍스트가 없습니다 — content-type: ${ct || '미상'})`, success: true };
+        }
+        return {
+            output: `${header}\n\n${shown}${truncated ? `\n\n… (본문이 길어 ${MAX_CHARS}자에서 잘림)` : ''}`,
+            success: true,
+        };
+    }
+
+    /**
+     * 공통 GET — undici fetch(전역 fetch가 아닌 undici 제공 fetch를 써 dispatcher 타입 일치 보장).
+     * 사내 프록시 dispatcher 장착 · abort 타임아웃 · 스트리밍 크기 상한. 전역 fetch는 HTTP_PROXY를
+     * 자동으로 타지 않으므로, VSCode http.proxy(또는 프록시 환경변수)를 ProxyAgent로 명시 장착한다.
+     */
+    private async _httpGet(
+        url: string,
+        opts: { timeoutMs: number; maxBytes: number },
+    ): Promise<{ ok: boolean; body?: string; contentType?: string; finalUrl?: string; error?: string }> {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
+        try {
+            const dispatcher = this._getProxyDispatcher();
+            const init: Parameters<typeof undiciFetch>[1] = {
+                method: 'GET',
+                redirect: 'follow',
+                signal: controller.signal,
+                headers: {
+                    'User-Agent': ToolExecutor.WEB_UA,
+                    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                    'Accept-Language': 'ko,en;q=0.8',
+                },
+            };
+            if (dispatcher) (init as any).dispatcher = dispatcher;
+            const res = await undiciFetch(url, init);
+            const contentType = res.headers.get('content-type') || '';
+            const body = await this._readCapped(res, opts.maxBytes);
+            if (!res.ok) {
+                return { ok: false, error: `❌ HTTP ${res.status} ${res.statusText || ''} — ${url}`.trim() };
+            }
+            return { ok: true, body, contentType, finalUrl: res.url };
+        } catch (e: any) {
+            const msg = e?.name === 'AbortError'
+                ? `요청 타임아웃 (${Math.round(opts.timeoutMs / 1000)}초 초과)`
+                : (e?.cause?.message || e?.message || String(e));
+            return { ok: false, error: `❌ 요청 실패: ${msg} — ${url}` };
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    /**
+     * 응답 본문을 maxBytes까지만 스트리밍 수집(대용량 페이지 메모리 폭주·행 방어). UTF-8 디코드.
+     */
+    private async _readCapped(res: Awaited<ReturnType<typeof undiciFetch>>, maxBytes: number): Promise<string> {
+        const stream: any = res.body;
+        const reader = stream?.getReader?.();
+        if (!reader) {
+            // body 스트림이 없으면(빈 응답 등) 텍스트로 폴백.
+            try { return (await res.text()).slice(0, maxBytes); } catch { return ''; }
+        }
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        while (total < maxBytes) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) { chunks.push(value); total += value.length; }
+        }
+        try { await reader.cancel(); } catch { /* 상한 도달 후 나머지 취소 — 실패 무시 */ }
+        const buf = new Uint8Array(Math.min(total, maxBytes));
+        let off = 0;
+        for (const c of chunks) {
+            if (off >= buf.length) break;
+            const slice = c.subarray(0, buf.length - off);
+            buf.set(slice, off);
+            off += slice.length;
+        }
+        return new TextDecoder('utf-8', { fatal: false }).decode(buf);
+    }
+
+    /**
+     * 사내 프록시 dispatcher. VSCode `http.proxy` 우선, 없으면 표준 프록시 환경변수.
+     * 미설정이면 undefined(직접 접속). Node 전역 fetch는 프록시를 자동으로 타지 않으므로 명시 필요 —
+     * "보안메시지"의 실제 원인이 프록시 미경유일 가능성이 큼(설계안 §06).
+     */
+    private _getProxyDispatcher(): Dispatcher | undefined {
+        let proxy = '';
+        try {
+            proxy = (vscode.workspace.getConfiguration('http').get<string>('proxy') || '').trim();
+        } catch { /* 설정 접근 실패 시 환경변수로 폴백 */ }
+        if (!proxy) {
+            proxy = (process.env.HTTPS_PROXY || process.env.https_proxy
+                || process.env.HTTP_PROXY || process.env.http_proxy || '').trim();
+        }
+        if (!proxy) return undefined;
+        try { return new ProxyAgent(proxy); }
+        catch { return undefined; }   // 잘못된 프록시 URL이면 직접 접속으로 폴백
+    }
+
+    /**
+     * 보안 게이트웨이 차단 페이지 감지. 벤더 시그니처·차단 문구를 앞부분에서 찾으면 raw HTML을
+     * 흘리지 않고 명확한 실패로 처리 → 모델이 다른 소스를 시도. (시그니처는 실환경 PoC로 보강 대상.)
+     */
+    private _looksBlocked(html: string, contentType?: string): boolean {
+        const sample = (html || '').slice(0, 4000).toLowerCase();
+        if (!sample) return false;
+        const sigs = [
+            'zscaler', 'forcepoint', 'websense', 'blue coat', 'bluecoat', 'fortiguard', 'fortinet',
+            'palo alto', 'mcafee web gateway', 'symantec web', 'trellix', 'netskope', 'sonicwall',
+            'cisco umbrella', 'barracuda', 'web page blocked', 'this website is blocked',
+            'access to this website is blocked', 'blocked by your organization', 'content filter',
+            'web filter', '웹 필터', '차단된 사이트', '접근이 차단', '보안 정책에 의해', '유해 사이트',
+        ];
+        return sigs.some((s) => sample.includes(s));
+    }
+
+    /**
+     * SSRF 방어 — 루프백/사설/링크로컬 호스트 fetch 거부(내부망 스캔 방지). 사내 보안 필수.
+     * DNS 리바인딩까지는 막지 않지만(호스트명→IP 재확인은 별도), 리터럴 내부 주소는 차단한다.
+     */
+    private _isBlockedHost(hostname: string): boolean {
+        const h = (hostname || '').toLowerCase().replace(/^\[|\]$/g, '');   // IPv6 대괄호 제거
+        if (!h) return true;
+        if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '::') return true;
+        const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+        if (m) {
+            const a = +m[1], b = +m[2];
+            if (a === 127 || a === 10 || a === 0) return true;         // 루프백·사설·미지정
+            if (a === 172 && b >= 16 && b <= 31) return true;          // 사설
+            if (a === 192 && b === 168) return true;                   // 사설
+            if (a === 169 && b === 254) return true;                   // 링크로컬(메타데이터 포함)
+        }
+        if (h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true;  // IPv6 링크로컬/ULA
+        return false;
+    }
+
+    /** DuckDuckGo HTML 결과 파싱 — 결과 링크(result__a)와 스니펫(result__snippet)을 순서로 짝짓는다. */
+    private _parseDuckDuckGo(html: string, max: number): Array<{ title: string; url: string; snippet: string }> {
+        const out: Array<{ title: string; url: string; snippet: string }> = [];
+        const linkRe = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+        const snippetRe = /<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
+        const snippets: string[] = [];
+        let sm: RegExpExecArray | null;
+        while ((sm = snippetRe.exec(html)) !== null) snippets.push(this._stripTags(sm[1]));
+        let lm: RegExpExecArray | null;
+        let idx = 0;
+        while ((lm = linkRe.exec(html)) !== null && out.length < max) {
+            const title = this._stripTags(lm[2]);
+            const url = this._resolveDdgUrl(lm[1]);
+            if (title && url) out.push({ title, url, snippet: (snippets[idx] || '').slice(0, 300) });
+            idx++;
+        }
+        return out;
+    }
+
+    /** DuckDuckGo 리다이렉트 링크(//duckduckgo.com/l/?uddg=…)에서 실제 목적지 URL을 복원. */
+    private _resolveDdgUrl(href: string): string {
+        let h = href;
+        if (h.startsWith('//')) h = 'https:' + h;
+        try {
+            const u = new URL(h);
+            const uddg = u.searchParams.get('uddg');
+            return uddg ? decodeURIComponent(uddg) : u.toString();
+        } catch { return ''; }
+    }
+
+    /** HTML → 본문 텍스트. script/style/주석 제거 + 블록태그를 개행으로 + 태그 스트립 + 엔티티 디코드 + 공백 정리. */
+    private _extractText(html: string): string {
+        let s = html || '';
+        s = s.replace(/<script[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+            .replace(/<!--[\s\S]*?-->/g, ' ')
+            .replace(/<(head|nav|footer|noscript|svg)[\s\S]*?<\/\1>/gi, ' ');
+        s = s.replace(/<\/(p|div|h[1-6]|li|tr|section|article)>/gi, '\n')
+            .replace(/<br\s*\/?>/gi, '\n');
+        s = s.replace(/<[^>]+>/g, ' ');
+        s = this._decodeEntities(s);
+        return s.replace(/[ \t\f\v]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+    /** 태그 제거 + 엔티티 디코드 + 공백 축약(제목/스니펫 정리용). */
+    private _stripTags(s: string): string {
+        return this._decodeEntities((s || '').replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
+    }
+
+    /** 흔한 HTML 엔티티 디코드(파서·본문 추출 공용). */
+    private _decodeEntities(s: string): string {
+        return (s || '')
+            .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"').replace(/&#0*39;/g, "'").replace(/&#x0*27;/gi, "'")
+            .replace(/&apos;/g, "'").replace(/&nbsp;/g, ' ')
+            .replace(/&#(\d+);/g, (_, n) => { try { return String.fromCodePoint(+n); } catch { return _; } })
+            .replace(/&#x([0-9a-f]+);/gi, (_, n) => { try { return String.fromCodePoint(parseInt(n, 16)); } catch { return _; } });
     }
 }

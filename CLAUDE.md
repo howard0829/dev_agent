@@ -153,7 +153,8 @@ glob/grep/write/edit`)로만 읽고 편집**해야 한다. "서버가 Linux라 W
 | **포트**(8000·4000·8080) | `.env(.sample)` · `start.sh`(8000) · `deepassist/config.py` · `README.txt`·`CLAUDE` · **클라이언트 `gtas.serverUrl`(8000)** · 외부 LiteLLM(4000)·vLLM(8080) 실행 설정 |
 | **WS 메시지 필드**(`protocol.py`) | 재사용 확장 `../dev_agent_client/shared/protocol.py` + 확장 src. 필드명이 1글자만 달라도 확장이 조용히 무시/오동작 |
 | **위임 도구명**(`config.CLIENT_TOOL_NAME`) | 클라이언트 `tool-executor`가 기대하는 tool_name. 불일치 시 도구 실행 실패(§11) |
-| **워크스페이스 도구 추가/삭제** | `config.DELEGATED_TOOLS` + `config.DISABLED_BUILTINS` + `tools/delegated.py`(build_delegated_server) + `orchestrator` allowed_tools + `prompts.py`(도구 지침). **5곳이 한 세트** |
+| **워크스페이스 도구 추가/삭제** | `config.DELEGATED_TOOLS` + `config.DISABLED_BUILTINS` + `tools/delegated.py`(build_delegated_server) + `orchestrator` allowed_tools + `prompts.py`(도구 지침). **5곳이 한 세트**. (단, `tools/registry.py`가 SSOT이므로 실제로는 registry 항목 추가만으로 config·delegated·orchestrator가 자동 파생됨 — 손으로 맞출 곳은 `prompts.py` 문구뿐) |
+| **웹 도구**(`web_search`·`web_fetch`) | `tools/registry.py`(DelegatedTool 2줄, `shadows_builtin="WebSearch"/"WebFetch"` → 빌트인 OFF·`CLIENT_TOOL_NAME` 자동 파생) + `prompts.py`(사용법·근거 우선순위) + **클라 `tool-executor.ts`**(`case 'WebSearch'`/`'WebFetch'` + `webSearch`/`webFetch`). **모든 웹 egress는 서버(폐쇄망)가 아니라 클라 PC에서** 실행 — 프록시(VSCode `http.proxy`→`undici.ProxyAgent`)·보안 인터스티셜 감지·SSRF(사설/루프백 거부)는 **클라 책임**. 클라 변경이므로 `package.json` version 상향 필수. 설계: `docs/design/web-search.html` |
 | **모델 라우팅** | `.env DEEPASSIST_MODEL` == **외부 LiteLLM**의 `model_name`. Agent SDK가 요청하는 모델명과 반드시 일치 |
 | **vLLM 모델** | 외부 LiteLLM의 vLLM 라우팅 모델 == 실제 vLLM 서빙 id(`VLLM_BASE_URL/v1/models`) |
 | **외부 LiteLLM 접속**(`ANTHROPIC_BASE_URL`·`ANTHROPIC_AUTH_TOKEN`) | `.env`(URL/토큰 기록) → 주입 지점 **3곳**: `config.py`(env 기본값) · `main.py`(os.environ.setdefault) · `orchestrator._build_options`(options.env) |

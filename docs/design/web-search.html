@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepAssist 웹서칭 설계안</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480; --accent-2:#B27C22;
+    --delegate:#2E7D95; --delegate-bg:#E4F0F4;
+    --server:#3E7A54; --server-bg:#E7F1E9;
+    --off:#9AA6B2; --off-bg:#ECEFF2;
+    --paper:#F3F6F8; --paper-line:#DAE3EA; --paper-ink:#16202B;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:1080px; --prose:70ch;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+      --delegate:#57B0CB; --delegate-bg:#12303B;
+      --server:#68B584; --server-bg:#153026;
+      --off:#5E6E7C; --off-bg:#1B2530;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="light"]{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480; --accent-2:#B27C22;
+    --delegate:#2E7D95; --delegate-bg:#E4F0F4;
+    --server:#3E7A54; --server-bg:#E7F1E9;
+    --off:#9AA6B2; --off-bg:#ECEFF2; --code-bg:#EEF2F6;
+  }
+  :root[data-theme="dark"]{
+    --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+    --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+    --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+    --delegate:#57B0CB; --delegate-bg:#12303B;
+    --server:#68B584; --server-bg:#153026;
+    --off:#5E6E7C; --off-bg:#1B2530; --code-bg:#101821;
+  }
+
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.6;-webkit-font-smoothing:antialiased;margin:0}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,3rem) clamp(1rem,4vw,2.4rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  ::selection{background:var(--accent);color:var(--surface)}
+
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.6rem;margin-bottom:2.4rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.9rem,4.4vw,2.9rem);line-height:1.08;margin:.5rem 0 .4rem;letter-spacing:-.01em;text-wrap:balance;font-weight:700}
+  .lede{color:var(--muted);max-width:64ch;font-size:1.02rem;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.03em;padding:.28rem .6rem;border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1rem 1.2rem;margin-bottom:2.6rem;box-shadow:var(--shadow)}
+  nav.toc .kick{margin-bottom:.6rem;display:block}
+  nav.toc ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.35rem .9rem}
+  nav.toc li{font-size:.9rem}
+  nav.toc a{display:flex;gap:.55rem;text-decoration:none;color:var(--text);padding:.2rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.4em}
+
+  section{margin:0 0 3rem;scroll-margin-top:1.2rem}
+  section>.kick{display:block;margin-bottom:.35rem}
+  h2{font-size:clamp(1.3rem,2.6vw,1.7rem);margin:.1rem 0 1rem;letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  h3{font-size:1.02rem;margin:1.4rem 0 .5rem;font-weight:650}
+  p{max-width:var(--prose)}
+  .muted{color:var(--muted)}
+  strong{font-weight:650}
+  code{font-family:var(--font-mono);font-size:.86em;background:var(--code-bg);border:1px solid var(--border);border-radius:5px;padding:.06em .38em}
+
+  .tablewrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;margin:1.1rem 0;box-shadow:var(--shadow)}
+  table{border-collapse:collapse;width:100%;font-size:.9rem;background:var(--surface);min-width:560px}
+  th,td{text-align:left;padding:.65rem .85rem;border-bottom:1px solid var(--border);vertical-align:top}
+  thead th{background:var(--surface-2);font-family:var(--font-mono);font-size:.72rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;white-space:nowrap}
+  tbody tr:last-child td{border-bottom:none}
+  td code{white-space:nowrap}
+
+  .chip{display:inline-flex;align-items:center;gap:.35rem;font-family:var(--font-mono);font-size:.72rem;letter-spacing:.02em;padding:.16rem .5rem;border-radius:999px;font-weight:600;white-space:nowrap;border:1px solid transparent}
+  .chip::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:currentColor;opacity:.9}
+  .chip.delegate{color:var(--delegate);background:var(--delegate-bg);border-color:color-mix(in srgb,var(--delegate) 30%,transparent)}
+  .chip.server{color:var(--server);background:var(--server-bg);border-color:color-mix(in srgb,var(--server) 30%,transparent)}
+  .chip.off{color:var(--off);background:var(--off-bg);border-color:color-mix(in srgb,var(--off) 34%,transparent)}
+  .chip.drop{color:var(--accent-2);background:color-mix(in srgb,var(--accent-2) 14%,transparent);border-color:color-mix(in srgb,var(--accent-2) 32%,transparent)}
+  .chip.new{color:var(--accent);background:var(--delegate-bg);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
+
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:1rem;margin:1.2rem 0}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1.1rem 1.15rem;box-shadow:var(--shadow)}
+  .card .lbl{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  .card h3{margin:.35rem 0 .5rem;font-size:1.05rem}
+  .card p{font-size:.88rem;color:var(--muted);margin:0}
+  .card ul{margin:.5rem 0 0;padding-left:1.05rem;font-size:.86rem;color:var(--muted)}
+  .card li{margin:.2rem 0}
+
+  .steps{list-style:none;counter-reset:s;margin:1.2rem 0;padding:0;display:grid;gap:.7rem}
+  .steps li{counter-increment:s;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:.85rem 1rem .85rem 3.2rem;position:relative;box-shadow:var(--shadow);font-size:.92rem}
+  .steps li::before{content:counter(s,decimal-leading-zero);position:absolute;left:1rem;top:.85rem;font-family:var(--font-mono);font-size:.82rem;font-weight:700;color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);border-radius:7px;width:1.7rem;height:1.7rem;display:grid;place-items:center;background:var(--delegate-bg)}
+  .steps b{font-weight:650}
+  .steps .sub{display:block;color:var(--muted);font-size:.84rem;margin-top:.2rem}
+
+  .callout{border:1px solid var(--border);border-left:3px solid var(--accent);background:var(--surface);border-radius:0 12px 12px 0;padding:.9rem 1.1rem;margin:1rem 0;box-shadow:var(--shadow)}
+  .callout.warn{border-left-color:var(--accent-2)}
+  .callout .ct{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:700;margin:0 0 .3rem}
+  .callout.warn .ct{color:var(--accent-2)}
+  .callout p{margin:0;font-size:.9rem;color:var(--text);max-width:none}
+
+  pre.code{background:var(--code-bg);border:1px solid var(--border);border-radius:12px;padding:1rem 1.1rem;overflow-x:auto;font-family:var(--font-mono);font-size:.82rem;line-height:1.55;margin:1.1rem 0;box-shadow:var(--shadow)}
+  pre.code .c{color:var(--faint)}
+  pre.code .k{color:var(--accent-2)}
+  pre.code .s{color:var(--accent)}
+
+  ul.plain{padding-left:1.15rem}
+  ul.plain li{margin:.3rem 0;max-width:var(--prose)}
+
+  /* flow diagram (offline, no mermaid) */
+  .flow{border:1px solid var(--border);border-radius:14px;background:var(--paper);
+    background-image:linear-gradient(var(--paper-line) 1px,transparent 1px),linear-gradient(90deg,var(--paper-line) 1px,transparent 1px);
+    background-size:22px 22px;background-position:-1px -1px;
+    padding:1.3rem 1.1rem;margin:1.2rem 0;overflow-x:auto;box-shadow:var(--shadow)}
+  .flow .row{display:flex;align-items:stretch;gap:.5rem;min-width:640px;flex-wrap:nowrap}
+  .flow .node{flex:1;background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:.7rem .8rem;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:.25rem}
+  .flow .node .who{font-family:var(--font-mono);font-size:.66rem;letter-spacing:.06em;text-transform:uppercase;font-weight:700}
+  .flow .node .what{font-size:.82rem;color:var(--text)}
+  .flow .node small{color:var(--muted);font-size:.74rem}
+  .flow .node.srv{border-top:3px solid var(--server)} .flow .node.srv .who{color:var(--server)}
+  .flow .node.cli{border-top:3px solid var(--delegate)} .flow .node.cli .who{color:var(--delegate)}
+  .flow .node.net{border-top:3px solid var(--accent-2)} .flow .node.net .who{color:var(--accent-2)}
+  .flow .arrow{align-self:center;font-family:var(--font-mono);color:var(--faint);font-size:1.1rem;padding:0 .1rem;flex:0 0 auto}
+  .cap{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.04em;color:var(--faint);text-transform:uppercase;margin:.4rem 0 0}
+
+  footer{border-top:1px solid var(--border);margin-top:2rem;padding-top:1.3rem;color:var(--faint);font-size:.82rem;font-family:var(--font-mono)}
+  a.anchor{color:inherit;text-decoration:none}
+  a.anchor:hover{color:var(--accent)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+  @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <span class="kick">Feature Design · Draft</span>
+    <h1>웹서칭 기능 설계안</h1>
+    <p class="lede">사내 보안 환경을 위한 무API키 웹 검색·전문 fetch. 빌트인 <code>WebSearch</code>/<code>WebFetch</code>를 서버에서 끄고, 인터넷이 되는 <strong>클라이언트 PC</strong>에서 native 실행하는 <strong>위임형 도구</strong>로 대체한다 — <code>Bash</code>/<code>Read</code>를 위임으로 바꾼 것과 동일 구조.</p>
+    <div class="meta">
+      <span class="tag"><b>배치</b> · Delegated (클라 실행)</span>
+      <span class="tag"><b>비용</b> · 무료 · 무API키</span>
+      <span class="tag"><b>검색</b> · DuckDuckGo HTML</span>
+      <span class="tag"><b>Egress</b> · 클라 PC만 인터넷</span>
+      <span class="tag"><b>Status</b> · 제안 · 2026-07-28</span>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="목차">
+    <span class="kick">Contents</span>
+    <ol>
+      <li><a href="#s1"><span class="n">01</span> 개요 · 요구사항</a></li>
+      <li><a href="#s2"><span class="n">02</span> 핵심 결정</a></li>
+      <li><a href="#s3"><span class="n">03</span> 배치 근거 (egress)</a></li>
+      <li><a href="#s4"><span class="n">04</span> 도구 스펙</a></li>
+      <li><a href="#s5"><span class="n">05</span> 요청 흐름</a></li>
+      <li><a href="#s6"><span class="n">06</span> 클라 구현</a></li>
+      <li><a href="#s7"><span class="n">07</span> 변경 파일 세트</a></li>
+      <li><a href="#s8"><span class="n">08</span> 사내 보안 대응</a></li>
+      <li><a href="#s9"><span class="n">09</span> 검증 · 리스크</a></li>
+      <li><a href="#s10"><span class="n">10</span> 다음 단계</a></li>
+    </ol>
+  </nav>
+
+  <!-- 01 -->
+  <section id="s1">
+    <span class="kick">01 · Overview</span>
+    <h2><a href="#s1" class="anchor">개요 · 요구사항</a></h2>
+    <p>DeepAssist 에이전트에 웹 검색과 URL 전문 읽기를 추가한다. 검색 스니펫만으로는 부족한 근거를, 실제 페이지 본문으로 보강하기 위함이다. 다섯 개 제약을 모두 만족해야 한다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>요구사항</th><th>설계 반영</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>사내 보안 환경</td><td>프록시 존중 · 보안 인터스티셜 감지 · SSRF 방어(§08)</td></tr>
+          <tr><td>2</td><td><code>ddgs</code>만으로는 URL 전문을 못 읽고 보안메시지가 뜸</td><td>검색과 전문 fetch를 <strong>별도 도구</strong>로 분리 · fetch가 차단페이지를 감지해 정직하게 실패</td></tr>
+          <tr><td>3</td><td>URL fetch는 따로 구현</td><td><code>web_fetch</code> 독립 도구(§04)</td></tr>
+          <tr><td>4</td><td>API 키 발급 없는 무료</td><td>DuckDuckGo HTML 스크레이핑 + Node 내장 <code>fetch</code> — 키·과금 없음</td></tr>
+          <tr><td>5</td><td>DeepAssist에 바로 연동</td><td>기존 위임 도구 SSOT(<code>registry.py</code>)에 2줄 추가로 파생 — 새 계층 없음</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section id="s2">
+    <span class="kick">02 · Decision</span>
+    <h2><a href="#s2" class="anchor">핵심 결정 — 빌트인 shadow 재사용</a></h2>
+    <p>Claude Code에는 이미 빌트인 <code>WebSearch</code>/<code>WebFetch</code> 도구가 있고, 이들은 SDK가 도는 <strong>서버(폐쇄망)에서 실행</strong>되므로 인터넷이 없어 실패한다. 이는 빌트인 <code>Bash</code>/<code>Read</code>를 서버에서 끄고 위임형으로 대체한 것과 <strong>완전히 같은 상황</strong>이다. 따라서 새 메커니즘 없이 기존 <code>shadows_builtin</code> 위임 패턴을 그대로 재사용한다.</p>
+
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>모델 노출명</th><th>client_name (tool-executor case)</th><th>shadows 빌트인</th><th>인자</th></tr></thead>
+        <tbody>
+          <tr><td><code>mcp__deepassist__web_search</code></td><td><code>WebSearch</code></td><td><span class="chip drop">WebSearch OFF</span></td><td><code>query</code></td></tr>
+          <tr><td><code>mcp__deepassist__web_fetch</code></td><td><code>WebFetch</code></td><td><span class="chip drop">WebFetch OFF</span></td><td><code>url</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="callout">
+      <p class="ct">왜 이게 깔끔한가</p>
+      <p><code>_delegate()</code>의 경로 정규화는 <code>file_path</code>/<code>path</code>만 건드린다 — 웹 도구의 <code>query</code>/<code>url</code>은 무영향. 부수효과(<code>modified_files</code>/<code>diffs</code>)도 없다. 서버측은 순수 파생 변경뿐이고, 실질 작업은 클라 <code>tool-executor</code>에 두 case를 추가하는 것이다.</p>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <span class="lbl">유지</span>
+        <h3>기존 위임 브리지</h3>
+        <p><code>bridge.request(TOOL_REQUEST)</code> → <code>tool_result</code> 왕복. 웹 도구도 이 경로를 그대로 탄다.</p>
+      </div>
+      <div class="card">
+        <span class="lbl">끔 · <span class="chip drop">shadow</span></span>
+        <h3>빌트인 웹 도구</h3>
+        <p><code>WebSearch</code>·<code>WebFetch</code>를 <code>DISABLED_BUILTINS</code>로 제거. 로컬 vLLM+LiteLLM 조합에선 어차피 동작 안 하므로 순손실 없음.</p>
+      </div>
+      <div class="card">
+        <span class="lbl">신규 · <span class="chip new">add</span></span>
+        <h3>위임형 웹 도구</h3>
+        <p>클라 PC에서 native 실행. DuckDuckGo HTML 검색 + Node <code>fetch</code> 본문 추출.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section id="s3">
+    <span class="kick">03 · Rationale</span>
+    <h2><a href="#s3" class="anchor">배치 근거 — 왜 서버직접이 아니라 위임인가</a></h2>
+    <p>결정적 분기점은 <strong>웹 egress(HTTP 아웃바운드)가 실제로 가능한 머신</strong>이다. 확인 결과 <strong>서버(Ubuntu 워크스테이션)는 폐쇄망, 인터넷은 클라 PC만 가능</strong>하다. 따라서 RAG처럼 서버에서 직접 HTTP를 내는 방식은 불가하고, 워크스페이스 도구처럼 클라에 위임해야 한다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>후보</th><th>실행 위치</th><th>본 환경 적합성</th></tr></thead>
+        <tbody>
+          <tr><td>서버직접 (RAG형)</td><td><span class="chip server">서버</span></td><td><span class="chip off">불가</span> — 서버가 폐쇄망이라 아웃바운드 없음</td></tr>
+          <tr><td><strong>위임 (bash/read형)</strong></td><td><span class="chip delegate">클라 PC</span></td><td><span class="chip new">채택</span> — 인터넷 되는 클라가 native 실행</td></tr>
+          <tr><td>외부 MCP 등록</td><td>서버/외부</td><td><span class="chip off">부적합</span> — 보안메시지·프록시·화이트리스트를 통제 못 함</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout warn">
+      <p class="ct">파급 — ddgs는 못 쓴다</p>
+      <p><code>ddgs</code>는 Python 라이브러리라 서버(폐쇄망)·클라(Node/TS) 어디서도 쓸 수 없다. 클라에서 <strong>DuckDuckGo HTML 엔드포인트를 직접 스크레이핑</strong>(ddgs가 내부적으로 하는 것과 동일)해 무API키 검색을 구현한다.</p>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section id="s4">
+    <span class="kick">04 · Tools</span>
+    <h2><a href="#s4" class="anchor">도구 스펙</a></h2>
+    <div class="cards">
+      <div class="card">
+        <span class="lbl"><span class="chip delegate">web_search</span></span>
+        <h3>웹 검색</h3>
+        <p>인자 <code>query</code>. DuckDuckGo HTML 엔드포인트 GET → 결과 파싱 → <em>제목 / URL / 스니펫</em> 목록 반환. 모델은 이어서 fetch 대상 URL을 고른다.</p>
+        <ul>
+          <li><code>https://html.duckduckgo.com/html/?q=…</code></li>
+          <li><code>max_results</code> 상한(기본 6)</li>
+          <li>파싱: <code>node-html-parser</code> 또는 무의존 정규식</li>
+        </ul>
+      </div>
+      <div class="card">
+        <span class="lbl"><span class="chip delegate">web_fetch</span></span>
+        <h3>URL 전문 읽기 <span class="chip new">요구 2·3</span></h3>
+        <p>인자 <code>url</code>. Node 20 내장 <code>fetch</code> → HTML → <strong>본문 텍스트 추출</strong>(<code>&lt;script&gt;</code>/<code>&lt;style&gt;</code> 제거 + 태그 스트립 + 공백 정리).</p>
+        <ul>
+          <li>리다이렉트 follow · 타임아웃 · 크기 상한(≈2MB)</li>
+          <li>보안 차단페이지 감지 → 정직한 실패</li>
+          <li><code>jsdom</code>/<code>readability</code>는 번들이 무거워 비권장</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section id="s5">
+    <span class="kick">05 · Flow</span>
+    <h2><a href="#s5" class="anchor">요청 흐름</a></h2>
+    <div class="flow" role="img" aria-label="웹 도구 위임 흐름: 서버 SDK가 위임 도구 호출을 브리지로 클라에 보내고, 클라가 사내 프록시를 통해 웹에 접속한 뒤 결과를 서버로 되돌린다.">
+      <div class="row">
+        <div class="node srv"><span class="who">서버 · SDK</span><span class="what">모델이 <code>mcp__deepassist__web_fetch</code> 호출</span><small>빌트인 WebFetch는 OFF</small></div>
+        <div class="arrow">→</div>
+        <div class="node srv"><span class="who">서버 · bridge</span><span class="what"><code>TOOL_REQUEST</code>{WebFetch, url}</span><small>tool_result 대기</small></div>
+        <div class="arrow">→</div>
+        <div class="node cli"><span class="who">클라 · executor</span><span class="what"><code>case 'WebFetch'</code> native fetch</span><small>ProxyAgent 장착</small></div>
+        <div class="arrow">→</div>
+        <div class="node net"><span class="who">사내 프록시 · 웹</span><span class="what">HTTP(S) GET</span><small>차단 시 인터스티셜</small></div>
+      </div>
+      <p class="cap">요청 → 위임 → 클라 native 실행 → 프록시 경유 웹 · 결과는 tool_result로 역경로 반환</p>
+    </div>
+    <p class="muted">역경로: 클라가 본문 텍스트(또는 차단 메시지)를 <code>{output, success}</code>로 반환 → 서버 <code>_delegate</code>가 <code>TOOL_CALL_UPDATE</code>로 UI에 노출하고 SDK 루프로 결과를 돌려준다. 부수효과 없음.</p>
+  </section>
+
+  <!-- 06 -->
+  <section id="s6">
+    <span class="kick">06 · Client</span>
+    <h2><a href="#s6" class="anchor">클라 구현 (<code>tool-executor.ts</code>, Node 20)</a></h2>
+    <p><code>execute()</code>의 <code>switch (req.tool_name)</code>에 두 case를 추가하고 각 메서드를 구현한다. 기존 파일 도구와 동일하게 <code>{output, success, duration}</code> 형태를 반환한다.</p>
+    <pre class="code"><span class="c">// tool-executor.ts — switch에 추가</span>
+<span class="k">case</span> <span class="s">'WebSearch'</span>: result = <span class="k">await</span> this.webSearch(args); <span class="k">break</span>;
+<span class="k">case</span> <span class="s">'WebFetch'</span>:  result = <span class="k">await</span> this.webFetch(args);  <span class="k">break</span>;</pre>
+    <div class="cards">
+      <div class="card">
+        <span class="lbl">공통 · 프록시</span>
+        <h3>사내 프록시 통과</h3>
+        <p>Node 내장 <code>fetch</code>(undici)는 <code>HTTP_PROXY</code>를 <strong>자동으로 안 탄다.</strong> VSCode <code>http.proxy</code> 설정을 읽어 <code>undici.ProxyAgent</code>를 <code>dispatcher</code>로 넘겨야 통과한다. <strong>이게 "보안메시지"의 실제 원인일 가능성이 큼</strong> — 프록시 미경유.</p>
+      </div>
+      <div class="card">
+        <span class="lbl">공통 · 차단 감지</span>
+        <h3>보안 인터스티셜</h3>
+        <p>응답이 보안 게이트웨이 차단 페이지면(벤더 시그니처·비정상 content-type) raw HTML을 흘리지 말고 <code>"⚠️ 사내 보안정책으로 차단된 URL"</code>을 <code>success:false</code>로 반환 → 모델이 다른 소스를 시도.</p>
+      </div>
+      <div class="card">
+        <span class="lbl">공통 · SSRF</span>
+        <h3>내부망 차단</h3>
+        <p><code>localhost</code>·사설 IP(<code>10./172.16-31./192.168./127.</code>)·링크로컬 fetch 거부 — 내부망 스캔 방지. 사내 보안 필수.</p>
+      </div>
+      <div class="card">
+        <span class="lbl">공통 · 멀티 OS</span>
+        <h3>Windows·Linux 공통</h3>
+        <p>Node <code>fetch</code>·파서는 크로스 플랫폼이라 클라 OS 무관하게 동작(멀티 OS 불변식 안전). <code>curl</code>/<code>bash</code> 합성 회피.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 07 -->
+  <section id="s7">
+    <span class="kick">07 · Ripple</span>
+    <h2><a href="#s7" class="anchor">변경 파일 세트 — "한 세트"</a></h2>
+    <h3>서버 (파생만)</h3>
+    <ol class="steps">
+      <li><b><code>tools/registry.py</code></b> — <code>DELEGATED</code>에 <code>web_search</code>·<code>web_fetch</code> 2줄 추가(<code>shadows_builtin="WebSearch"/"WebFetch"</code>).
+        <span class="sub"><code>DELEGATED_NAMES</code>·<code>CLIENT_TOOL_NAME</code>·<code>DISABLED_BUILTINS</code>가 여기서 자동 파생 — SSOT.</span></li>
+      <li><b><code>config.py</code></b> — 파생 재노출이라 <strong>수정 불필요.</strong> 튜닝용 <code>.env</code>(예: <code>WEB_MAX_RESULTS</code>)를 둘 경우에만 추가.</li>
+      <li><b><code>orchestrator._build_options</code></b> — <code>allowed_tools</code>·<code>disallowed_tools</code>가 모두 registry 파생이라 <strong>수정 불필요.</strong></li>
+      <li><b><code>prompts.py</code></b> — 웹 도구 사용법 + <strong>근거 우선순위</strong>(① <code>rag_search</code> 내부지식 → ② 없으면 웹) 지침 추가.</li>
+    </ol>
+    <div class="callout">
+      <p class="ct">요지</p>
+      <p>SSOT 파생 설계 덕분에 서버는 실질적으로 <strong>registry 2줄 + prompts 문구</strong>만 바뀐다.</p>
+    </div>
+    <h3>클라이언트 (실질 작업)</h3>
+    <ol class="steps">
+      <li><b><code>deepassist-vscode/src/executor/tool-executor.ts</code></b> — <code>switch</code>에 <code>case 'WebSearch'</code>/<code>case 'WebFetch'</code> + 두 메서드 구현(§06).</li>
+      <li><b><code>package.json</code></b> — (택 시) <code>dependencies</code>에 <code>node-html-parser</code> + <strong><code>version</code> 0.1.3 → 0.1.4 상향</strong>(클라 변경 시 revision 필수 규칙).</li>
+      <li><b>문서</b> — <code>.env.sample</code> · 루트 <code>CLAUDE.md</code> 확산표 신규 행 · <code>memory/onboarding.html</code> 갱신.</li>
+    </ol>
+  </section>
+
+  <!-- 08 -->
+  <section id="s8">
+    <span class="kick">08 · Security</span>
+    <h2><a href="#s8" class="anchor">사내 보안 대응</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>위협 / 제약</th><th>대응</th></tr></thead>
+        <tbody>
+          <tr><td>프록시 미경유로 접속 실패·차단</td><td>VSCode <code>http.proxy</code> → <code>undici.ProxyAgent</code> 장착</td></tr>
+          <tr><td>보안 게이트웨이 차단 페이지</td><td>시그니처 감지 → raw 미노출, 명확한 실패 메시지</td></tr>
+          <tr><td>SSRF(내부망 스캔)</td><td>사설/루프백/링크로컬 IP fetch 거부</td></tr>
+          <tr><td>과도한 데이터/행(hang)</td><td>타임아웃 · 크기 상한 · truncate · <code>max_results</code> 상한</td></tr>
+          <tr><td>도메인 통제 필요 시</td><td>(옵션) <code>.env</code> 화이트리스트로 허용 도메인 제한</td></tr>
+          <tr><td>서버 폐쇄망 불변식</td><td>서버는 웹에 직접 접속하지 않음 — 모든 egress는 클라 경유</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 09 -->
+  <section id="s9">
+    <span class="kick">09 · Verify</span>
+    <h2><a href="#s9" class="anchor">검증 · 리스크 (§11 미검증)</a></h2>
+    <ul class="plain">
+      <li><strong>PoC 우선</strong> — 클라 PC에서 <code>node -e</code>로 (a) DuckDuckGo HTML GET이 프록시를 통과하는지, (b) 임의 URL fetch가 보안 차단인지 전문이 오는지 확인 → 파서·차단감지 시그니처를 여기서 확정.</li>
+      <li><strong>파서 취약</strong> — DuckDuckGo HTML 마크업 변경 시 파싱 실패 가능 → 실패해도 명확 메시지로 graceful.</li>
+      <li><strong>레이트리밋</strong> — 과다 검색 시 일시 차단 가능 → <code>max_results</code>·간단 캐시 고려.</li>
+      <li><strong>shadow 안전성</strong> — 빌트인 WebSearch/WebFetch는 로컬 vLLM+LiteLLM 조합에선 원래 동작하지 않으므로 끄는 데 순손실 없음.</li>
+      <li><strong>계약 정합</strong> — <code>client_name</code>(<code>WebSearch</code>/<code>WebFetch</code>)이 tool-executor <code>case</code>와 1글자도 어긋나면 실행 실패 → 커밋 전 <code>py_compile</code> + 확장 재빌드/재설치로 확인.</li>
+    </ul>
+  </section>
+
+  <!-- 10 -->
+  <section id="s10">
+    <span class="kick">10 · Next</span>
+    <h2><a href="#s10" class="anchor">다음 단계</a></h2>
+    <ol class="steps">
+      <li><b>PoC</b> — 클라 PC에서 DuckDuckGo GET · 임의 URL fetch를 프록시 경유로 시험, 차단 페이지 시그니처 수집.<span class="sub">파서·차단감지·프록시 배선을 실측으로 확정.</span></li>
+      <li><b>서버 파생</b> — <code>registry.py</code> 2줄 + <code>prompts.py</code> 지침. <code>python -m py_compile</code>로 검증.</li>
+      <li><b>클라 구현</b> — <code>tool-executor.ts</code> 두 메서드 + <code>package.json</code> revision 상향 + <code>build_client.sh</code> 재빌드/재설치.</li>
+      <li><b>문서</b> — 확산표·onboarding 갱신. 이 설계안을 구현 리포트(<code>docs/rev_history/</code>)로 연결.</li>
+    </ol>
+  </section>
+
+  <footer>
+    DeepAssist · docs/design/web-search.html · Feature Design Draft · 2026-07-28<br>
+    관련: docs/design/architecture.html · docs/module-map.md · 루트 CLAUDE.md(변경 시 확산 표)
+  </footer>
+
+</div>
+</body>
+</html>

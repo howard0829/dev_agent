@@ -53,6 +53,16 @@ DELEGATED: list[DelegatedTool] = [
                   {"pattern": str, "path": str}, "Glob"),
     DelegatedTool("grep",  "Grep",  "정규식으로 파일 내용을 검색한다. path에 검색 대상 폴더(슬래시 경로) 지정.",
                   {"pattern": str, "path": str}, "Grep"),
+    # ── 웹 도구 (무API키) — 서버는 폐쇄망이라 인터넷이 되는 클라 PC에서 native 실행(위임).
+    #    빌트인 WebSearch/WebFetch는 서버에서 실행돼 폐쇄망에서 실패하므로 shadow로 끈다.
+    DelegatedTool("web_search", "WebSearch",
+                  "웹을 검색한다(무API키, DuckDuckGo). query에 검색어를 준다. 결과는 제목·URL·"
+                  "스니펫 목록이며, 이어서 web_fetch로 볼 URL을 고른다.",
+                  {"query": str}, "WebSearch"),
+    DelegatedTool("web_fetch", "WebFetch",
+                  "URL의 웹페이지 전문을 읽어 본문 텍스트를 반환한다. url에 대상 주소(http/https)를 "
+                  "준다. 검색 스니펫만으로 부족한 근거를 페이지 본문으로 보강할 때 쓴다.",
+                  {"url": str}, "WebFetch"),
 ]
 
 # ── 지식(RAG) 도구 (서버직접) ──
