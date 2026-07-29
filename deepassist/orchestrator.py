@@ -567,6 +567,11 @@ class Orchestrator:
             return
         if aid in session.active_agents:
             return                                            # 멱등
+        if session.turn_done:
+            # 턴 종료 통지 후에 스폰이 관측되면 turn 경계가 깨진 것이다(§11). 위 _delegate의
+            # 경고와 짝 — 둘 다 없으면 "결과 출력 후 서브에이전트 실행"은 UI 착시(모델이
+            # 중간 요약을 agent_text로 흘린 뒤 계속 작업)로 판정할 수 있다.
+            logger.warning("⚠ 턴 종료 후 서브에이전트 스폰 관측 (§11)")
         label = self._subagent_label(block)
         inp = getattr(block, "input", None) or {}
         # [P0-C] 백그라운드 스폰 여부를 기록한다. 백그라운드면 ToolResult가 완료가 아니라

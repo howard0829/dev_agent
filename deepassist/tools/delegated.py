@@ -44,6 +44,13 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
     """위임 공통 처리 — tool_request 전송 → tool_result 대기 → 부수효과 반영."""
     client_tool = config.CLIENT_TOOL_NAME.get(mcp_name, mcp_name)
     args = _normalize_path_args(args)      # 백슬래시 경로 → 슬래시 (Windows 방어)
+    if session.turn_done:
+        # 턴이 끝난 뒤(agent_complete 발송 후)에도 위임 요청이 온다 = SDK가 aclose 이후에도
+        # 살아서 도구를 부르고 있다는 뜻이다. 그 결과는 아무도 보지 않으며 사용자 PC 자원만
+        # 쓴다. 실제로 관측되면 흐름제어를 고쳐야 하므로 **반드시 눈에 띄게** 남긴다.
+        # (동작은 바꾸지 않는다 — 기전을 모른 채 차단하면 정상 경로를 깰 수 있다.)
+        logger.warning("⚠ 턴 종료 후 위임 도구 호출 — %s %s (SDK가 aclose 후에도 살아있음, §11)",
+                       client_tool, {k: args[k] for k in ("file_path", "path") if k in args})
     logger.info("도구 위임 → %s %s", client_tool, {k: args[k] for k in ("file_path", "path") if k in args})
     # 도구별 "{tool} 실행" status_update는 보내지 않는다 — 확장이 이 메시지를 Output 채널에
     # 매번 logger.log 하고 채팅에도 라인으로 렌더해 중복 출력됐다. 도구 호출 기록은
