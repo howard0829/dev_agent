@@ -245,6 +245,10 @@ class Orchestrator:
             await session.send(MT.ERROR, {
                 "code": "sdk_missing",
                 "message": f"claude-agent-sdk 미설치/로드 실패: {_SDK_ERR}"})
+            # 오류로 끝나도 턴 종료 통지는 나가야 한다 — 안 보내면 UI가 '실행 중'에 갇혀
+            # 사용자가 다시 입력할 수 없다(에러 토스트만 뜨고 입력창이 죽는다).
+            session.begin_turn()          # turn_done 초기화 후 통지 1회
+            await self.finish_turn(session)
             return
 
         session.begin_turn()

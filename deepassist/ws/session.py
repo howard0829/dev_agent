@@ -250,11 +250,19 @@ class Session:
         cwd 슬러그를 재구성하지 않고 **세션 id(uuid)로 찾는다** — 슬러그 규칙은 Claude Code
         내부 구현(§11 미검증)이라 바뀌면 조용히 빗나가지만, 세션 id는 전역 유일해 안전하다.
         """
+        if not config.CLAUDE_CONFIG_DIR or not os.path.isabs(config.CLAUDE_CONFIG_DIR):
+            # 상대경로면 서버 프로세스 cwd 기준으로 해석되어 엉뚱한 파일을 지울 수 있다.
+            logger.warning("CLAUDE_CONFIG_DIR가 절대경로가 아님 — 트랜스크립트 회수 생략: %r",
+                           config.CLAUDE_CONFIG_DIR)
+            return []
         root = os.path.join(config.CLAUDE_CONFIG_DIR, "projects")
         found: list[str] = []
         for sid in self.sdk_session_ids:
-            found.extend(glob.glob(os.path.join(root, "*", f"{sid}.jsonl")))
-            found.extend(glob.glob(os.path.join(root, "*", f"{sid}.json")))
+            # ⚠ sid는 SDK가 준 외부 문자열이다. glob 메타문자(*, ?, [])가 섞이면 **삭제**가
+            #   의도치 않게 번진다(예: sid="*" → 모든 세션 기록 삭제). 반드시 escape.
+            safe = glob.escape(sid)
+            found.extend(glob.glob(os.path.join(root, "*", f"{safe}.jsonl")))
+            found.extend(glob.glob(os.path.join(root, "*", f"{safe}.json")))
         return found
 
     def release(self) -> None:

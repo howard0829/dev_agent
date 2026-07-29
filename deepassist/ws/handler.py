@@ -34,6 +34,14 @@ _RUN_TASK_CLEANUP_SECONDS = 10.0
 _RETIRED_DRAIN_SECONDS = 10.0
 
 
+def _swallow_result(task: asyncio.Task) -> None:
+    """뒤늦게 끝난 태스크의 예외를 회수한다 — 방치 시 GC가 트레이스백을 뱉는다."""
+    if task.cancelled():
+        return
+    with contextlib.suppress(BaseException):
+        task.exception()
+
+
 async def _drain_retired(retired: list[asyncio.Task]) -> None:
     """중지되어 정리 중인 실행 태스크를 회수한다(예외 회수 포함).
 
@@ -175,33 +183,29 @@ class WSHandler:
             else:
                 logger.exception("WS 핸들러 오류: %s", e)
         finally:
-            if run_task and not run_task.done():
-                run_task.cancel()
-            for t in retired:
+            # 현재 실행 + 중지되어 정리 중인 것들을 **한 예산으로 함께** 기다린다.
+            # (예전엔 retired에 1s씩만 줘서, 중지 직후 끊으면 SDK aclose가 못 끝나
+            #  settled=False가 되고 트랜스크립트가 영영 회수되지 않았다.)
+            tasks = {t for t in ([run_task] if run_task is not None else []) + retired}
+            for t in tasks:
                 if not t.done():
                     t.cancel()
             bridge.close()
             settled = True                   # 모든 실행 태스크가 실제로 끝났는가
-            for t in retired:                # 중지분 예외 회수 (GC 트레이스백 방지)
-                with contextlib.suppress(BaseException):
-                    await asyncio.wait({t}, timeout=1.0)
-                if t.done():
-                    with contextlib.suppress(BaseException):
-                        t.result()
-                else:
-                    settled = False
-            if run_task is not None:
+            if tasks:
                 # 취소한 태스크의 결과를 **의도적으로 회수**한다. 방치하면 GC 시점에
                 # asyncio가 "Task exception was never retrieved" 트레이스백을 뱉는다.
                 # (wait는 타임아웃이 나도 태스크를 취소하지 않으므로 정리를 방해하지 않는다.)
-                done, _ = await asyncio.wait({run_task}, timeout=_RUN_TASK_CLEANUP_SECONDS)
-                if done:
+                done, alive = await asyncio.wait(tasks, timeout=_RUN_TASK_CLEANUP_SECONDS)
+                for t in done:
                     with contextlib.suppress(BaseException):
-                        run_task.result()
-                else:
+                        t.result()
+                if alive:
                     settled = False
-                    logger.warning("실행 태스크가 %.0fs 내 정리되지 않아 백그라운드로 남김",
-                                   _RUN_TASK_CLEANUP_SECONDS)
+                    logger.warning("실행 태스크 %d개가 %.0fs 내 정리되지 않아 백그라운드로 남김",
+                                   len(alive), _RUN_TASK_CLEANUP_SECONDS)
+                    for t in alive:          # 늦게 끝나도 예외가 방치되지 않게 미리 회수 예약
+                        t.add_done_callback(_swallow_result)
             # 세션 리소스 회수 — SDK 서브프로세스가 끝난 **뒤에만** 대화 트랜스크립트를 지운다.
             # (안 지우면 접속할 때마다 모든 사용자의 대화 전문이 서버에 무기한 누적된다)
             # ⚠ 정리가 안 끝났으면 지우지 않는다 — 아직 살아있는 SDK가 기록 중인 파일을
