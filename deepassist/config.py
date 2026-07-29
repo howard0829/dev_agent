@@ -96,6 +96,17 @@ from .tools import registry as _registry   # noqa: E402
 # 위해 SDK 내장 동종 도구(DISABLED_BUILTINS)는 disallowed_tools로 제거한다.
 DELEGATED_TOOLS = _registry.DELEGATED_NAMES
 DISABLED_BUILTINS = _registry.DISABLED_BUILTINS
+
+# ── 서브에이전트(Agent/Task) 허용 여부 — 기본 OFF ──
+# SDK의 Agent 도구는 **기본이 백그라운드 스폰**이라, ToolResult로 검토 결과가 아니라
+# "started in background" ack(0.0s, 성공)를 즉시 돌려준다. 모델은 그 ack만 보고
+# "결과가 모이는 대로 정리하겠다"는 예고문으로 턴을 끝낸다 — 그리고 DeepAssist에는
+# 턴을 넘겨 그 결과를 받을 수단이 없다(연결 단위 Session, 연결 간 resume 없음).
+# 즉 **백그라운드 스폰은 이 아키텍처와 근본적으로 맞지 않는다.** 프롬프트로 동기 실행을
+# 요구해 봤지만(2026-07-29 P0-A) 실사용에서 지켜지지 않았다.
+# → 기본적으로 끈다. 모델은 메인 루프에서 위임 도구로 직접 작업한다(실측: 한 턴에 47회 정상 수행).
+# 서브에이전트를 실험할 때만 1로 켠다.
+ALLOW_SUBAGENTS = _bool("DEEPASSIST_ALLOW_SUBAGENTS", False)
 # 위임 시 tool_request.tool_name 으로 보낼 클라이언트측 도구명 매핑.
 # ⚠ 검증(§11): 재사용하는 VSCode tool-executor가 기대하는 이름과 일치해야 한다.
 CLIENT_TOOL_NAME = _registry.CLIENT_TOOL_NAME

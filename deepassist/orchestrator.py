@@ -65,6 +65,12 @@ _SETTLE_GRACE_SECONDS = 60.0
 # 또한 창이 짧으면 안 된다 — LLM 한 턴이 30초를 넘는 것은 흔하다. 이 값은 '종료를 영영 보고하지
 #   않는' 병리 케이스의 안전망일 뿐이므로 넉넉히 잡는다.
 _SUBAGENT_QUIET_SECONDS = 180.0
+# 서브에이전트 ToolResult가 이 시간 안에 돌아오면 **완료가 아니라 스폰 ack**로 본다.
+# 실제 검토는 최소 수 초가 걸린다 — 0.0s로 끝나는 것은 "started in background"뿐이다.
+# ⚠ 요청 인자(run_in_background)로 판정하면 안 된다: 모델이 인자를 생략하면 SDK 기본값
+#   (백그라운드)로 뜨는데 우리는 False(동기)로 읽어 ack를 완료로 오인한다 — 2026-07-29
+#   P0-C가 바로 이 실수를 했고, 그래서 같은 증상이 계속 재발했다. **관측된 소요시간**으로 판정한다.
+_SUBAGENT_ACK_SECONDS = 1.0
 # drain 중 종료 게이트 재평가 주기(초). 스트림을 취소하지 않고 폴링하기 위한 창.
 _DRAIN_POLL_SECONDS = 0.5
 
@@ -110,11 +116,16 @@ class Orchestrator:
         # 반드시 '__*'가 필요. 등록 자체가 사용자 opt-in이라 안전 — 없으면(기본) 아무 것도 추가 안 함.
         allowed += [f"mcp__{name}__*" for name in config.MCP_SERVERS]
 
-        # ── 병렬 서브에이전트 (§11 미검증) — 항상 활성 ──
-        # DeepAssist는 서브에이전트를 정의하지 않는다(agents= 미지정). SDK 내장 Agent/Task 도구만
-        # 사전승인해 **무엇을·몇 개·어떻게 스폰할지는 전적으로 SDK/모델이 결정**하게 한다. DeepAssist는
-        # run()의 drain으로 종료만 흐름제어한다(위 _DRAIN_* 정책 참조).
-        allowed += list(_SUBAGENT_TOOL_NAMES)   # Agent/Task 사전승인 (정의는 SDK에 위임)
+        # ── 서브에이전트(Agent/Task) — 기본 OFF ──
+        # SDK의 Agent는 기본이 백그라운드 스폰이고, 그 ToolResult는 검토 결과가 아니라
+        # "started in background" ack(0.0s)다. 모델은 그 ack만 보고 예고문으로 턴을 끝내며,
+        # DeepAssist에는 턴을 넘겨 결과를 받을 수단이 없다 → 작업이 통째로 버려진다.
+        # 근거·경위는 config.ALLOW_SUBAGENTS 주석 참조. 끄면 모델이 메인 루프에서 직접 처리한다.
+        disabled_builtins = list(config.DISABLED_BUILTINS)
+        if config.ALLOW_SUBAGENTS:
+            allowed += list(_SUBAGENT_TOOL_NAMES)   # 실험용 opt-in (스폰 결정은 SDK/모델)
+        else:
+            disabled_builtins += list(_SUBAGENT_TOOL_NAMES)
 
         model = _resolve_model(session)
         # 클라이언트 OS 자동 인식(명시값 → 경로 형식) 후 OS별 지시문 주입 — 모델이 대상 OS를
@@ -138,7 +149,7 @@ class Orchestrator:
                 "type": "preset", "preset": "claude_code",
                 "append": guide,       # §9.1 도구 지침 + 클라 OS 컨텍스트
             },
-            disallowed_tools=list(config.DISABLED_BUILTINS),   # 내장 워크스페이스 도구 제거
+            disallowed_tools=disabled_builtins,                # 내장 워크스페이스 도구(+서브에이전트) 제거
             allowed_tools=allowed,                             # 위임/서버직접 사전 승인
             mcp_servers=mcp_servers,
             permission_mode=config.PERMISSION_MODE,
@@ -585,18 +596,20 @@ class Orchestrator:
             logger.warning("⚠ 턴 종료 후 서브에이전트 스폰 관측 (§11)")
         label = self._subagent_label(block)
         inp = getattr(block, "input", None) or {}
-        # [P0-C] 백그라운드 스폰 여부를 기록한다. 백그라운드면 ToolResult가 완료가 아니라
-        # 스폰 확인으로 즉시 돌아오므로, 종료 판정 근거가 완전히 달라진다(_end_gate 참조).
-        background = bool(inp.get("run_in_background")) if isinstance(inp, dict) else False
+        # ⚠ 요청 인자(run_in_background)는 신뢰하지 않는다 — 생략 시 SDK 기본값이 백그라운드인데
+        #   False로 읽혀 ack를 완료로 오인한다. background 여부는 **ToolResult 소요시간**으로
+        #   _end_subagent가 판정한다(_SUBAGENT_ACK_SECONDS).
+        requested_bg = bool(inp.get("run_in_background")) if isinstance(inp, dict) else None
         session.active_agents[aid] = {"name": label, "start": time.monotonic(),
-                                      "tool_count": 0, "background": background, "acked": False}
+                                      "tool_count": 0, "background": False, "acked": False}
         detail = ""
         if isinstance(inp, dict):
             detail = str(inp.get("description") or inp.get("prompt") or "").strip().replace("\n", " ")[:120]
-        logger.info("서브에이전트 시작: %s (id=%s, background=%s)", label, aid, background)
+        logger.info("서브에이전트 시작: %s (id=%s, 요청 run_in_background=%s)",
+                    label, aid, requested_bg)
         await session.send(MT.AGENT_ACTIVITY, {
             "event": "start", "agent_id": aid, "name": label,
-            "status": "running", "detail": detail, "background": background,
+            "status": "running", "detail": detail,
         })
 
     async def _note_background_ack(self, session: Session, aid: str) -> None:
@@ -621,7 +634,13 @@ class Orchestrator:
             return
         dur = round(time.monotonic() - info["start"], 1)
         is_err = bool(getattr(result_block, "is_error", False)) if result_block is not None else False
-        status = "error" if is_err else ("incomplete" if incomplete else "done")
+        # 즉시 돌아온 성공 결과 = 완료가 아니라 **백그라운드 스폰 ack**다. 이걸 done으로 세면
+        # "서브에이전트 4개(done=4)인데 응답은 예고문"이라는 모순된 로그가 나오고, 실제로는
+        # 검토 결과가 모델 컨텍스트에 들어오지 않은 채 턴이 끝난다.
+        is_ack = (result_block is not None and not is_err and not incomplete
+                  and dur < _SUBAGENT_ACK_SECONDS)
+        status = ("error" if is_err else "background-ack" if is_ack
+                  else "incomplete" if incomplete else "done")
         session.turn_agents[status] = session.turn_agents.get(status, 0) + 1
         if is_err:
             # 실패는 INFO에 묻히면 안 된다 — 서브에이전트가 전부 실패하고 모델이 "결과가 모이면
@@ -629,6 +648,10 @@ class Orchestrator:
             detail = getattr(result_block, "content", "") if result_block is not None else ""
             logger.warning("서브에이전트 실패: %s (id=%s, %.1fs) — %s",
                            info["name"], aid, dur, str(detail)[:300] or "(내용 없음)")
+        elif is_ack:
+            logger.warning("서브에이전트가 %.1fs만에 '성공' 반환 — 완료가 아니라 백그라운드 스폰 "
+                           "ack다: %s (id=%s). 검토 결과는 이 턴에 오지 않는다 "
+                           "(DEEPASSIST_ALLOW_SUBAGENTS 참조)", dur, info["name"], aid)
         else:
             logger.info("서브에이전트 종료: %s (id=%s, %.1fs, status=%s)", info["name"], aid, dur, status)
         await session.send(MT.AGENT_ACTIVITY, {
