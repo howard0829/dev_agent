@@ -116,11 +116,15 @@ class WSHandler:
                     # 중지는 **즉시** 반응해야 한다. 취소를 걸고, SDK 정리(aclose 등)가 끝나길
                     # 기다리지 않고 여기서 바로 턴 종료를 통지한다 — UI는 agent_complete를
                     # 받아야만 입력창을 되살리기 때문. 정리는 뒤에서 진행된다(retired).
+                    # 유휴 상태에서 눌렀다면 아무것도 하지 않는다 — 무조건 통지하면 돌지도
+                    # 않은 턴에 대해 "중지됨" + agent_complete가 가짜로 나간다.
                     if run_task and not run_task.done():
                         run_task.cancel()
                         retired.append(run_task)
-                    run_task = None
-                    await orchestrator.finish_turn(session, stopped=True)
+                        run_task = None
+                        await orchestrator.finish_turn(session, stopped=True)
+                    else:
+                        logger.debug("stop_request — 진행 중인 실행 없음, 무시")
 
                 elif mtype == MT.FETCH_VLLM_MODELS:
                     # dev_agent_client 방식 — 서버 망에서 vLLM 서빙 모델명 조회.
@@ -177,11 +181,15 @@ class WSHandler:
                 if not t.done():
                     t.cancel()
             bridge.close()
+            settled = True                   # 모든 실행 태스크가 실제로 끝났는가
             for t in retired:                # 중지분 예외 회수 (GC 트레이스백 방지)
                 with contextlib.suppress(BaseException):
                     await asyncio.wait({t}, timeout=1.0)
-                    if t.done():
+                if t.done():
+                    with contextlib.suppress(BaseException):
                         t.result()
+                else:
+                    settled = False
             if run_task is not None:
                 # 취소한 태스크의 결과를 **의도적으로 회수**한다. 방치하면 GC 시점에
                 # asyncio가 "Task exception was never retrieved" 트레이스백을 뱉는다.
@@ -191,8 +199,15 @@ class WSHandler:
                     with contextlib.suppress(BaseException):
                         run_task.result()
                 else:
+                    settled = False
                     logger.warning("실행 태스크가 %.0fs 내 정리되지 않아 백그라운드로 남김",
                                    _RUN_TASK_CLEANUP_SECONDS)
-            # 세션 리소스 회수 — SDK 서브프로세스가 끝난 **뒤에** 작업 디렉토리를 지운다.
+            # 세션 리소스 회수 — SDK 서브프로세스가 끝난 **뒤에만** 작업 디렉토리를 지운다.
             # (연결마다 새 uuid로 만들어지므로 안 지우면 재연결마다 영구 누적)
-            session.release()
+            # ⚠ 정리가 안 끝났으면 지우지 않는다 — 아직 살아있는 SDK 서브프로세스의 cwd를
+            #   빼앗으면 그쪽에서 예상 못한 오류가 난다. 디렉토리 하나 남기는 편이 안전하다.
+            if settled:
+                session.release()
+            else:
+                logger.warning("실행 태스크 정리 미완 — 세션 작업 디렉토리 회수 보류: %s",
+                               session.agent_cwd)
