@@ -11,7 +11,7 @@
 ---
 
 ## RAG 도구가 이벤트 루프를 막아 다중 클라이언트 전체가 정지
-- **날짜** 2026-07-29 · **기준 커밋** `83b332b` · **교차** [ws-transport.md](ws-transport.md)
+- **날짜** 2026-07-29 · **기준 커밋** `83b332b` · **교차** [ws-transport.md](ws-transport.md) · **상세 보고서** `docs/rev_history/2026-07-29_turn-lifecycle-and-multiclient.html`
 
 ### 증상
 다중 클라이언트 동시 접속 정밀 검증 중 발견. 한 클라이언트가 `mcp__knowledge__rag_search`를

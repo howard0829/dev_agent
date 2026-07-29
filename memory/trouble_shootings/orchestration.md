@@ -14,7 +14,7 @@
 ---
 
 ## 중지 버튼을 눌러도 UI가 종료되지 않음 (agent_complete 미발송)
-- **날짜** 2026-07-29 · **기준 커밋** `05f11ba` · **교차** [ws-transport.md](ws-transport.md)
+- **날짜** 2026-07-29 · **기준 커밋** `05f11ba` · **교차** [ws-transport.md](ws-transport.md) · **상세 보고서** `docs/rev_history/2026-07-29_turn-lifecycle-and-multiclient.html`
 
 ### 증상
 에이전트 실행 중 **중지** 버튼을 눌러도 즉시 종료되지 않았다. 서버는 취소를 수행했는데
@@ -58,7 +58,7 @@ UI는 계속 '실행 중'(전송 버튼 숨김·중지 버튼 active·입력창 
 ---
 
 ## 백그라운드 서브에이전트 오인 + 위임 왕복 강제 취소(CancelledError)
-- **날짜** 2026-07-29 · **기준 커밋** `a620be0` · **교차** [ws-transport.md](ws-transport.md) · [vscode-client.md](vscode-client.md)
+- **날짜** 2026-07-29 · **기준 커밋** `a620be0` · **교차** [ws-transport.md](ws-transport.md) · [vscode-client.md](vscode-client.md) · **상세 보고서** `docs/rev_history/2026-07-29_turn-lifecycle-and-multiclient.html`
 
 ### 증상
 대규모 리뷰에서 모델이 병렬 서브에이전트 6개를 띄운 뒤 *"진행 중인 병렬 리뷰가 완료되는 대로

@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>2026-07-29 · 턴 종료·중단·리소스 회수 정비 + 다중 클라이언트 안전성</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+  h1 { font-size: 1.5rem; border-bottom: 2px solid #d0d7de; padding-bottom: .4rem; }
+  h2 { font-size: 1.18rem; margin-top: 2rem; border-left: 4px solid #3794ff; padding-left: .5rem; }
+  h3 { font-size: 1.0rem; margin-top: 1.4rem; color: #24292f; }
+  h3 code { font-size: .95em; }
+  h4 { font-size: .95rem; margin-top: 1.1rem; color: #24292f; }
+  code { background: #f6f8fa; padding: .1em .35em; border-radius: 4px; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .92rem; }
+  th, td { border: 1px solid #d0d7de; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .note { background: #ddf4ff; border-left: 4px solid #3794ff; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .ok   { background: #e6ffec; border-left: 4px solid #1a7f37; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk { background: #ffebe9; border-left: 4px solid #cf222e; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk b:first-child { color: #cf222e; }
+  ul { margin: .4rem 0; }
+  .filemeta { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; color: #57606a; margin: .2rem 0 .5rem; }
+  .chip { display: inline-block; font-family: ui-monospace, monospace; font-size: .7rem; font-weight: 700; padding: .05rem .4rem; border-radius: 999px; vertical-align: middle; }
+  .chip.srv { background: #e7f1e9; color: #1a7f37; }
+  .chip.cli { background: #e4f0f4; color: #0969a3; }
+  .chip.doc { background: #f0e9f7; color: #6639ba; }
+  /* diff blocks */
+  pre.diff { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: .5rem 0; overflow-x: auto;
+             font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; line-height: 1.5; margin: .7rem 0; }
+  pre.diff span { display: block; padding: 0 .8rem; white-space: pre; }
+  pre.diff .add { background: #e6ffec; }
+  pre.diff .del { background: #ffebe9; }
+  pre.diff .hunk { color: #8250df; background: #f6f0ff; }
+  pre.diff .ctx { color: #4b5563; }
+  pre.diff .fn { color: #57606a; font-style: italic; }
+  pre.log { background: #24292f; color: #d1d5da; border-radius: 6px; padding: .6rem .8rem; overflow-x: auto;
+            font-family: ui-monospace, monospace; font-size: .78rem; line-height: 1.5; }
+  .toc { background:#f6f8fa; border:1px solid #d0d7de; border-radius:6px; padding:.6rem 1rem; font-size:.9rem; }
+  .toc ol { margin:.3rem 0; padding-left:1.2rem; }
+</style>
+</head>
+<body>
+<h1>턴 종료·중단·리소스 회수 정비 + 다중 클라이언트 안전성</h1>
+<p><strong>날짜</strong> 2026-07-29 · <strong>커밋</strong> <code>4ab565f</code>‥<code>b555ca4</code>(12개) ·
+<strong>기준</strong> <code>a620be0</code> · <strong>범위</strong> orchestration · ws-transport · tools · vscode-client · core-infra</p>
+<p class="filemeta">26 files changed, 1237 insertions(+), 99 deletions(-) · 클라 <code>0.1.5</code> → <code>0.1.8</code></p>
+
+<div class="note">
+<b>한 줄 요약</b> — “병렬 리뷰 중 턴이 조기 종료된다”는 신고 하나에서 출발해, <b>턴 종료 판정 · 사용자 중단 ·
+리소스 회수 · 다중 클라이언트 안전성</b>까지 연쇄적으로 드러난 결함 <b>13건</b>을 고쳤다. 그 과정에서
+2026-07-26 구조 리뷰의 <b><code>[L-3]</code> 전제가 실측으로 틀린 것이 확인</b>되어 되돌렸다.
+</div>
+
+<div class="toc">
+<b>목차</b>
+<ol>
+  <li><a href="#i1">턴 종료 게이트 — 백그라운드 서브에이전트 오인 + 위임 왕복 강제 취소</a></li>
+  <li><a href="#i2">중지·재연결 시 터미널 오류 트레이스백</a></li>
+  <li><a href="#i3">중지 버튼이 즉시 종료되지 않음</a></li>
+  <li><a href="#i4">세션 리소스 회수 (+ 그 수정이 만든 부작용 2건)</a></li>
+  <li><a href="#i5">RAG 도구가 이벤트 루프를 막아 다중 클라이언트 전체가 정지</a></li>
+  <li><a href="#i6"><code>[L-3]</code> 정정 — 세션별 cwd 폐기 + 트랜스크립트 회수</a></li>
+  <li><a href="#i7">정밀 코드 리뷰에서 찾은 부작용 3건</a></li>
+  <li><a href="#i8">마무리 2건 — Glob/Grep 실제 중단 · rag 락 범위</a></li>
+  <li><a href="#verify">검증</a> · <a href="#docs">문서 갱신</a> · <a href="#next">후속</a></li>
+</ol>
+</div>
+
+<h2>변경 파일 요약</h2>
+<table>
+<tr><th>파일</th><th>변경</th><th>±</th></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/orchestrator.py</code></td><td><code>_end_gate</code>(턴 종료 게이트)·<code>finish_turn</code>(종료 통지 단일 창구)·백그라운드 서브에이전트 판정·drain 폴링 방식 교체·cwd 고정.</td><td>+173/−42</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/session.py</code></td><td><code>turn_done</code>·<code>sdk_session_ids</code>·<code>apply_side_effects</code>·<code>absorb_late_result</code>·<code>agent_cwd</code>/<code>release</code>(트랜스크립트 회수)·<code>prune_agent_cwd</code>.</td><td>+208</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/bridge.py</code></td><td><code>is_disconnect</code>·<code>last_activity</code>·<code>wait_settled</code>·<code>_send_soon</code>/<code>_send_quiet</code>·취소 통지·지각 결과 로그 분류.</td><td>+141</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/handler.py</code></td><td>절단 예외 분류·태스크 예외 회수·<code>retired</code> 관리·즉시 종료 통지·세션 리소스 회수 호출.</td><td>+105</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/tools/knowledge.py</code></td><td>rag 호출 스레드 offload + <code>threading.Lock</code> 직렬화(락 범위는 호출 구간만).</td><td>+41</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/tools/delegated.py</code></td><td><code>CancelledError</code> 로깅 후 재전파 · 부수효과 반영을 <code>session.apply_side_effects</code>로 통합.</td><td>+10/−12</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/protocol.py</code></td><td><code>TOOL_CANCEL</code> 메시지 타입 추가(서버→클라).</td><td>+4</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/config.py</code></td><td><code>CLAUDE_CONFIG_DIR</code> 추가(트랜스크립트 위치 SSOT).</td><td>+4</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/main.py</code></td><td>lifespan 시작 시 <code>prune_agent_cwd()</code> 호출.</td><td>+4</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/prompts.py</code></td><td><code>run_in_background: false</code> 필수 각인 + 병렬성과 양립함을 명시.</td><td>+9/−3</td></tr>
+<tr><td><span class="chip cli">CLI</span> <code>src/executor/tool-executor.ts</code></td><td><code>_inflight</code>(id→{ctrl,tool})·<code>cancel</code>/<code>cancelAll</code>·<code>ABORTABLE</code>·Bash/Web/Glob/Grep abort 배선.</td><td>+128/−17</td></tr>
+<tr><td><span class="chip cli">CLI</span> <code>src/extension.ts</code></td><td><code>tool_cancel</code> 수신 배선 · 연결 끊김 시 <code>cancelAll()</code>.</td><td>+20</td></tr>
+<tr><td><span class="chip cli">CLI</span> <code>src/connection/ws-client.ts</code></td><td><code>MessageType</code> 유니온에 <code>tool_cancel</code> 추가.</td><td>+1</td></tr>
+<tr><td><span class="chip cli">CLI</span> <code>package.json</code></td><td>version <code>0.1.5</code>→<code>0.1.8</code>(클라 재빌드 필요).</td><td>+2/−2</td></tr>
+<tr><td><span class="chip doc">DOC</span> <code>CLAUDE.md</code>(루트)</td><td><b>다중 클라이언트 불변식</b> 신설 + 토폴로지에 동시 접속 명시 + 확산 표 갱신.</td><td>+23</td></tr>
+<tr><td><span class="chip doc">DOC</span> <code>deepassist/ws/CLAUDE.md</code></td><td><b>사용자의 중단 조작 불변식</b>(무오류·즉시·리소스 회수) + 회수 경계.</td><td>+63</td></tr>
+<tr><td><span class="chip doc">DOC</span> <code>deepassist/tools/CLAUDE.md</code></td><td><b>서버직접 도구는 이벤트 루프를 막지 마라</b> 불변식.</td><td>+22</td></tr>
+<tr><td><span class="chip doc">DOC</span> <code>deepassist/CLAUDE.md</code> · <code>deepassist-vscode/CLAUDE.md</code></td><td><code>finish_turn</code> 단일 창구 · 클라 중단 회수 담당 구분.</td><td>+29</td></tr>
+<tr><td><span class="chip doc">DOC</span> <code>memory/trouble_shootings/*.md</code> · <code>memory/onboarding.html</code></td><td>도메인별 이슈 4건 기록 · onboarding v1.6(§5 프로토콜·§6 종료 게이트).</td><td>+282</td></tr>
+<tr><td><span class="chip doc">DOC</span> <code>.env.sample</code></td><td><code>CLAUDE_CONFIG_DIR</code> 등재 · <code>AGENT_CWD</code> 설명 정정.</td><td>+9/−2</td></tr>
+</table>
+
+<!-- ══════════════════════ 1 ══════════════════════ -->
+<h2 id="i1">1. 턴 종료 게이트 — 백그라운드 서브에이전트 오인 + 위임 왕복 강제 취소</h2>
+<p class="filemeta">커밋 <code>4ab565f</code> · orchestration · ws-transport · tools · vscode-client</p>
+
+<h3>증상</h3>
+<p>대규모 리뷰에서 모델이 병렬 서브에이전트 6개를 띄운 뒤 <em>“진행 중인 병렬 리뷰가 완료되는 대로 이어서
+정리해 드리겠습니다”</em> 만 남기고 턴이 끝났다(전송 버튼 재활성화). 서버 터미널:</p>
+<pre class="log">INFO  bridge.request id=9744…33 종료: CancelledError:
+WARN  bridge.resolve: 대기 없음 id=9744…33 pending=[] (타임아웃 후 지각 결과 또는 id 불일치)</pre>
+<p>id는 일치했다 — 즉 <b>id 불일치도 타임아웃도 아니고 서버가 스스로 왕복을 끊은 것</b>이다.
+<code>b0c50a9</code>가 넣은 drain은 한 번도 발동하지 않았다.</p>
+
+<h3>원인 (두 겹)</h3>
+<p><b>① <code>active_agents</code>가 서브에이전트 생존의 지표가 아니었다.</b> SDK의 <code>Agent</code> 도구는
+<b>기본이 백그라운드 스폰</b>이라 ToolResult가 “started in background” 확인용으로 <b>즉시</b> 온다.
+<code>_translate</code>가 이걸 완료로 읽어 6개를 전부 <code>0.0s status=done</code>으로 마감 →
+<code>active_agents</code>가 비어 drain 게이트가 무력화 → 즉시 <code>break</code>.</p>
+<p><b>② 턴 종료 게이트가 in-flight 위임 왕복을 보지 않았다.</b> <code>break</code> → <code>finally</code>의
+<code>aclose()</code>가 SDK task group을 무너뜨려 <b>실행 중이던 위임 도구 handler가 CancelledError로 사망</b>.
+<code>_delegate</code>는 <code>TimeoutError/ConnectionError</code>만 잡아 그대로 전파됐고, pending이 pop된 뒤
+클라가 보낸 진짜 결과는 주인을 잃었다. 서브에이전트가 없어도 재현된다.</p>
+
+<div class="risk">
+<b>안 고치면</b> — ① 사용자가 큰 작업을 시킬 때마다 <b>결과 없이 턴이 끝난다</b>(모델이 “곧 정리하겠다”고만 하고 종료).
+② 클라가 사용자 PC에서 <b>실제로 수행한 파일 수정</b>의 <code>side_effects</code>가 통째로 유실되어,
+write/edit이 일어난 파일이 UI 변경 목록·diff에서 누락된다 — <b>사용자가 모르는 사이 파일이 바뀌어 있다</b>.
+③ 아무도 결과를 읽지 않을 빌드/검색이 사용자 PC에서 계속 돈다.
+</div>
+
+<h3>수정</h3>
+<h4>1-1. <code>prompts.py</code> — 동기 스폰 유도(P0-A) <span class="chip srv">SRV</span></h4>
+<p>기존 프롬프트는 “기다리는 척하고 끝내지 마라”를 <b>금지</b>했지만, 모델에게 <b>지킬 수단</b>을 주지 않았다.
+<code>run_in_background: false</code>를 명시해야 결과가 이 턴 안으로 돌아온다.</p>
+<pre class="diff"><span class="add">+- **Agent 호출에는 반드시 `run_in_background: false`를 넣어라(동기 실행).** 이 인자를 생략하면</span>
+<span class="add">+  서브에이전트가 백그라운드로 떠서 "띄웠다"는 확인만 즉시 돌아오고 **결과는 이 턴에 오지 않는다.**</span>
+<span class="add">+  너는 턴을 넘어 재개되지 않으므로, 그 상태로 끝내면 작업이 통째로 버려진다.</span>
+<span class="del">-- **병렬로 돌리려면 한 메시지에서 Agent 호출을 여러 개 동시에 발행하라.** 그러면 동시에 실행된다.</span>
+<span class="add">+- **병렬로 돌리려면 한 메시지에서 Agent 호출을 여러 개 동시에 발행하라.** 동기 실행이어도 한 턴에서</span>
+<span class="add">+  여러 개를 함께 발행하면 **동시에 실행된다** — 병렬성과 결과 회수는 양립한다.</span></pre>
+
+<h4>1-2. <code>orchestrator.py</code> — 종료 게이트에 위임 왕복 포함(P0-B) <span class="chip srv">SRV</span></h4>
+<pre class="diff"><span class="add">+    @staticmethod</span>
+<span class="add">+    def _end_gate(session: Session) -> str | None:</span>
+<span class="add">+        """터미널 ResultMessage 이후 턴을 끝내도 되는지 판정. None이면 종료 가능."""</span>
+<span class="add">+        if session.bridge.pending_ids:</span>
+<span class="add">+            return "pending"     # 클라이언트가 아직 이 턴의 일을 하고 있다</span>
+<span class="add">+        live = session.active_agents</span>
+<span class="add">+        if any(not info.get("background") for info in live.values()):</span>
+<span class="add">+            return "agents"      # 동기 스폰 — ToolResult가 곧 종료를 알린다</span>
+<span class="add">+        if live:</span>
+<span class="add">+            return "quiet"       # 백그라운드만 남음 — 무활동으로 판정</span>
+<span class="add">+        return None</span></pre>
+<p><code>finally</code>에서는 <code>aclose()</code> <b>전에</b> 진행 중인 왕복을 정산한다. 중지 요청이면 유예 0으로 즉시 종료.</p>
+<pre class="diff"><span class="add">+                # aclose()는 SDK task group을 무너뜨려 실행 중인 위임 도구 handler를 취소한다.</span>
+<span class="add">+                # 닫기 전에 진행 중인 왕복을 유예시간만큼 정산해, 사용자 PC에서 이미 돌고 있는</span>
+<span class="add">+                # 작업의 결과를 살린다. 단 중지를 눌렀다면 기다리지 않는다.</span>
+<span class="add">+                grace = 0.0 if stopping else _SETTLE_GRACE_SECONDS</span>
+<span class="add">+                leftover = await session.bridge.wait_settled(grace)</span>
+<span class="ctx">                 aclose = getattr(agen, "aclose", None)</span></pre>
+
+<div class="warn">
+<b>drain 폴링의 함정</b> — 게이트를 주기적으로 재평가해야 하는데 <code>wait_for(ait.__anext__(), t)</code>는
+타임아웃 시 <code>__anext__</code>을 <b>취소</b>해 async generator를 손상시킨다(재진입 불가).
+<code>asyncio.ensure_future</code> + <code>asyncio.wait</code>로 폴링하면 타임아웃이 나도 Task가 살아 있어 안전하다.
+</div>
+<pre class="diff"><span class="del">-                            msg = await asyncio.wait_for(ait.__anext__(), timeout=remaining)</span>
+<span class="add">+                            if anext_task is None:</span>
+<span class="add">+                                anext_task = asyncio.ensure_future(ait.__anext__())</span>
+<span class="add">+                            done, _ = await asyncio.wait({anext_task}, timeout=_DRAIN_POLL_SECONDS)</span>
+<span class="add">+                            if not done:</span>
+<span class="add">+                                continue          # 게이트 재평가 (스트림은 무손상)</span>
+<span class="add">+                            finished, anext_task = anext_task, None</span>
+<span class="add">+                            msg = finished.result()</span></pre>
+
+<h4>1-3. 백그라운드 스폰을 완료로 오인하지 않기(P0-C) <span class="chip srv">SRV</span></h4>
+<pre class="diff"><span class="ctx">                     tuid = getattr(block, "tool_use_id", None) or getattr(block, "id", None)</span>
+<span class="del">-                    if tuid and tuid in session.active_agents:</span>
+<span class="del">-                        await self._end_subagent(session, tuid, result_block=block)</span>
+<span class="add">+                    if not (tuid and tuid in session.active_agents):</span>
+<span class="add">+                        continue</span>
+<span class="add">+                    if session.active_agents[tuid].get("background"):</span>
+<span class="add">+                        # 백그라운드 스폰의 ToolResult는 "띄웠다"는 확인일 뿐 완료 신호가 아니다.</span>
+<span class="add">+                        # 이걸 종료로 읽는 바람에 6개가 전부 `0.0s status=done`으로 마감됐다.</span>
+<span class="add">+                        await self._note_background_ack(session, tuid)</span>
+<span class="add">+                        continue</span>
+<span class="add">+                    await self._end_subagent(session, tuid, result_block=block)</span></pre>
+
+<h4>1-4. <code>TOOL_CANCEL</code> 프로토콜(P1) <span class="chip srv">SRV</span> <span class="chip cli">CLI</span></h4>
+<p>서버가 왕복을 포기하면 클라에 알린다. 취소 컨텍스트에서는 <code>await</code>가 즉시 되튕기므로
+fire-and-forget 전용 창구(<code>_send_soon</code>)가 필요하다.</p>
+<pre class="diff"><span class="ctx">             logger.info("bridge.request id=%s 종료: %s: %s", req_id, type(exc).__name__, exc)</span>
+<span class="add">+            # 서버가 이 왕복을 포기했다 — 클라는 아직 실행 중이므로 반드시 알려준다.</span>
+<span class="add">+            if isinstance(exc, (asyncio.CancelledError, TimeoutError, asyncio.TimeoutError)):</span>
+<span class="add">+                self._mark_cancelled(req_id)</span>
+<span class="add">+                self._send_soon(MT.TOOL_CANCEL, {"id": req_id, "reason": type(exc).__name__})</span>
+<span class="ctx">             raise</span></pre>
+
+<h4>1-5. 지각 결과 부수효과 흡수(P2) <span class="chip srv">SRV</span></h4>
+<pre class="diff"><span class="ctx">                 elif mtype == MT.TOOL_RESULT:</span>
+<span class="del">-                    bridge.resolve(rid, payload)</span>
+<span class="add">+                    # 주인 없는 결과(취소·타임아웃 후 지각)라도 클라가 사용자 PC에서</span>
+<span class="add">+                    # 실제로 한 파일 수정은 유실시키지 않는다 — 부수효과만 흡수.</span>
+<span class="add">+                    if not bridge.resolve(rid, payload):</span>
+<span class="add">+                        await session.absorb_late_result(rid, payload)</span></pre>
+
+<div class="note">
+<b>P3</b> — SDK의 <code>ResultMessage</code>에는 <code>parent_tool_use_id</code> 필드가 <b>없어</b>
+기존 서브에이전트 귀속 가드가 사실상 죽은 코드임을 확인했다. 가드는 방어적으로 남기되 실제 안전망은
+<code>_end_gate</code>임을 코드/경고 로그로 명시했다.
+</div>
+
+<h3>검증 결과</h3>
+<table>
+<tr><th></th><th>수정 전</th><th>수정 후</th></tr>
+<tr><td>사용자 사례 최종 답변</td><td>“완료되는 대로 정리하겠습니다”</td><td><b>“6개 리뷰를 종합한 최종 산출물”</b></td></tr>
+<tr><td>수정 파일 유실</td><td>발생</td><td>없음</td></tr>
+<tr><td>서브에이전트 로그</td><td><code>0.0s status=done</code> ×6 (거짓)</td><td><code>background=True</code> → <code>incomplete</code> (정직)</td></tr>
+</table>
+
+<!-- ══════════════════════ 2 ══════════════════════ -->
+<h2 id="i2">2. 중지·재연결 시 터미널 오류 트레이스백</h2>
+<p class="filemeta">커밋 <code>05f11ba</code> · ws-transport</p>
+
+<h3>증상 / 원인</h3>
+<p>에이전트 동작 중 <b>중지</b> 또는 <b>재연결</b>을 누르면 서버 터미널에 오류가 찍혔다. 원인은 독립된 둘.</p>
+<p><b>① <code>Future exception was never retrieved: ConnectionError</code></b> — 위임 도구가 in-flight인 채
+연결이 끊기면 <code>handler</code>의 <code>finally</code>가 <code>run_task.cancel()</code> → <code>bridge.close()</code>를
+차례로 한다. cancel이 먼저 전달되면 <code>request()</code>의 <code>finally</code>가 pending을 pop하지만,
+<b><code>asyncio.shield(fut)</code>는 바깥 대기만 취소하고 <code>fut</code> 자체는 살려둔다.</b> 뒤이어
+<code>close()</code>가 그 <code>fut</code>에 <code>ConnectionError</code>를 심는데 아무도 회수하지 않아 GC 시점에
+asyncio가 트레이스백을 뱉었다.</p>
+<p><b>② <code>logger.exception("WS 핸들러 오류")</code></b> — 재연결이 항상 <code>WebSocketDisconnect</code>로 오지
+않는다. 백엔드·타이밍에 따라 <code>ConnectionResetError</code>나 starlette의 상태 <code>RuntimeError</code>로
+올라오는데, 이들이 <code>except Exception</code> 갈래로 빠져 <b>정상 종료가 서버 오류 트레이스백으로</b> 기록됐다.</p>
+
+<div class="risk">
+<b>안 고치면</b> — 사용자가 정상적으로 중지·재연결할 때마다 터미널에 트레이스백이 쌓여, <b>진짜 버그와
+구분할 수 없게 된다</b>. 운영 중 로그를 보는 사람이 “늘 나는 그 오류”로 학습하면 실제 장애를 놓친다.
+</div>
+
+<h3>수정</h3>
+<pre class="diff"><span class="ctx">         finally:</span>
+<span class="ctx">             with self._lock:</span>
+<span class="ctx">                 popped = self._pending.pop(req_id, None)</span>
+<span class="add">+            # 대기를 그만두면 내부 Future도 반드시 정리한다. shield는 바깥 대기만 취소하고</span>
+<span class="add">+            # fut 자체는 살려두므로, 이후 close()가 여기에 ConnectionError를 심으면</span>
+<span class="add">+            # 아무도 회수하지 않아 GC 시점에 트레이스백이 터미널에 찍힌다.</span>
+<span class="add">+            if not fut.done():</span>
+<span class="add">+                fut.cancel()</span></pre>
+<pre class="diff"><span class="add">+def is_disconnect(exc: BaseException) -> bool:</span>
+<span class="add">+    """이 예외가 '클라이언트가 끊어졌다'는 뜻인가 — 서버 오류가 아니라 정상 종료인가."""</span>
+<span class="add">+    if isinstance(exc, (ConnectionError, BrokenPipeError, EOFError)):</span>
+<span class="add">+        return True</span>
+<span class="add">+    if type(exc).__name__ in _DISCONNECT_TYPES:</span>
+<span class="add">+        return True</span>
+<span class="add">+    if isinstance(exc, RuntimeError):</span>
+<span class="add">+        return any(hint in str(exc).lower() for hint in _DISCONNECT_HINTS)</span>
+<span class="add">+    return False</span></pre>
+<pre class="diff"><span class="ctx">         except Exception as e:</span>
+<span class="del">-            logger.exception(f"WS 핸들러 오류: {e}")</span>
+<span class="add">+            if is_disconnect(e):</span>
+<span class="add">+                logger.info("클라이언트 연결 종료 (%s: %s)", type(e).__name__, e)</span>
+<span class="add">+            else:</span>
+<span class="add">+                logger.exception("WS 핸들러 오류: %s", e)   # 진짜 예외는 트레이스백 유지</span></pre>
+
+<div class="ok">
+<b>과잉 억제 방지</b> — 하니스에 <b>음성 대조</b>(진짜 서버 버그 <code>ValueError</code>)를 넣어, 미분류 예외는
+여전히 트레이스백이 남는 것을 매 실행마다 확인한다. 절단 예외를 낮추는 변경은 <b>진짜 버그를 가릴 위험</b>이
+있어 이 대조군이 없으면 안 된다.
+</div>
+
+<!-- ══════════════════════ 3 ══════════════════════ -->
+<h2 id="i3">3. 중지 버튼이 즉시 종료되지 않음</h2>
+<p class="filemeta">커밋 <code>007c004</code> · orchestration · ws-transport</p>
+
+<h3>증상 / 원인</h3>
+<p>서버는 취소를 제대로 수행했는데 UI는 계속 ‘실행 중’(전송 버튼 숨김·입력창 disabled)에 머물렀다.</p>
+<p><b>UI가 턴 종료로 인식하는 프레임은 <code>agent_complete</code> 하나뿐인데, 중지 경로가 그것을 보내지 않았다.</b>
+webview <code>handleAgentComplete()</code>만 입력창 상태를 되돌리고, <code>stop_request</code> 클릭 자체는
+UI를 바꾸지 않는다(서버 응답 대기 설계). 그런데 <code>run()</code>의 취소 경로는
+<code>status_update("중지됨")</code>만 보내고 <code>raise</code>했다. <b>오류 경로도 동일</b>하게
+<code>error</code>만 보내고 <code>return</code>한다(webview에 <code>error</code> 케이스 자체가 없다).</p>
+<p>두 번째 원인: 통지를 <code>run()</code> 안에서 보내면 <b>SDK 정리(<code>aclose</code>)가 끝난 뒤에야</b> 나간다.</p>
+
+<div class="risk">
+<b>안 고치면</b> — 중지를 눌러도 <b>입력창이 영영 살아나지 않아 사용자가 다음 질문을 할 수 없다</b>.
+새로고침/재연결만이 탈출구가 된다. 에이전트 오류가 났을 때도 같은 상태에 갇힌다.
+</div>
+
+<h3>수정 — 종료 통지 단일 창구</h3>
+<pre class="diff"><span class="add">+    async def finish_turn(self, session: Session, result_payload: dict | None = None,</span>
+<span class="add">+                          *, stopped: bool = False) -> None:</span>
+<span class="add">+        """턴 종료 통지 — **어떤 경로로 끝나든 정확히 1회**(정상·중지·오류·연결종료)."""</span>
+<span class="add">+        if session.turn_done:</span>
+<span class="add">+            return</span>
+<span class="add">+        session.turn_done = True</span>
+<span class="add">+        if stopped:</span>
+<span class="add">+            await session.send(MT.STATUS_UPDATE, {"message": "중지됨"})</span>
+<span class="add">+        for aid in list(session.active_agents.keys()):</span>
+<span class="add">+            await self._end_subagent(session, aid, incomplete=True)</span>
+<span class="add">+        await session.send(MT.AGENT_COMPLETE, {..., "stopped": stopped})</span></pre>
+<p>그리고 <b>핸들러가 즉시</b> 부른다 — SDK 정리를 기다리지 않으므로 체감 지연이 0이다.</p>
+<pre class="diff"><span class="ctx">                 elif mtype == MT.STOP_REQUEST:</span>
+<span class="add">+                    # 중지는 **즉시** 반응해야 한다. 취소를 걸고, SDK 정리가 끝나길 기다리지</span>
+<span class="add">+                    # 않고 여기서 바로 턴 종료를 통지한다. 정리는 뒤에서 진행된다(retired).</span>
+<span class="ctx">                     if run_task and not run_task.done():</span>
+<span class="ctx">                         run_task.cancel()</span>
+<span class="add">+                        retired.append(run_task)</span>
+<span class="add">+                        run_task = None</span>
+<span class="add">+                        await orchestrator.finish_turn(session, stopped=True)</span></pre>
+<div class="ok"><b>실측</b> — SDK 정리(<code>aclose</code>)가 <b>8초</b> 걸리는 상황을 만들어도 <code>agent_complete</code> 도착 지연 <b>0.00s</b>.</div>
+
+<!-- ══════════════════════ 4 ══════════════════════ -->
+<h2 id="i4">4. 세션 리소스 회수 (+ 그 수정이 만든 부작용 2건)</h2>
+<p class="filemeta">커밋 <code>c9354cc</code> · <code>066b366</code> · <code>83b332b</code> · <code>52a4705</code></p>
+
+<h3>요구사항 감사</h3>
+<p>“종료/재연결 시 오류 없이 즉시 중단 + 리소스 회수”를 항목으로 쪼개 감사한 결과,
+<b>“종료”는 충족, “재연결”은 미충족 2건</b>이었다.</p>
+<ul>
+  <li><b>세션 작업 디렉토리 미회수</b> — <code>session.id</code>는 연결마다 새 uuid라, 재연결할 때마다
+      <code>AGENT_CWD</code> 아래 디렉토리가 영구 누적됐다.</li>
+  <li><b>끊긴 뒤 클라 PC의 도구가 계속 돎</b> — 소켓이 사라져 서버는 <code>tool_cancel</code>을 보낼 수 없는데
+      클라도 스스로 정리하지 않았다.</li>
+</ul>
+
+<div class="risk">
+<b>안 고치면</b> — 재연결 반복만으로 서버 디스크에 빈 디렉토리가 무한 증식하고, 결과를 받을 사람이 없는
+빌드/검색이 <b>사용자 PC 자원을 계속 소모</b>한다.
+</div>
+
+<h3>수정 — 담당이 갈린다</h3>
+<pre class="diff"><span class="add">+    // 연결이 끊기면(재연결·서버 종료) 이 세션이 시키던 위임 도구를 전부 중단한다.</span>
+<span class="add">+    // 끊긴 뒤엔 서버가 tool_cancel을 보낼 수 없으므로 클라가 스스로 회수해야 한다.</span>
+<span class="add">+    if (!info.connected) {</span>
+<span class="add">+        const n = toolExecutor.cancelAll();</span>
+<span class="add">+        if (n > 0) logger.log(`연결 끊김 — 실행 중이던 위임 도구 ${n}건 중단`);</span>
+<span class="add">+    }</span></pre>
+
+<h3>그 수정이 만든 부작용 2건 <span class="chip srv">SRV</span></h3>
+<p>회수 로직을 넣은 뒤 <b>부작용 검사 하니스</b>를 따로 만들어 15개 항목을 확인했고, <b>2건이 실패</b>했다.</p>
+<table>
+<tr><th>부작용</th><th>원인</th><th>안 고치면</th></tr>
+<tr><td>유휴 상태에서 “종료”를 누르면 가짜 턴 종료 통지</td><td><code>stop_request</code> 분기가 <code>run_task</code> 유무와 무관하게 <code>finish_turn()</code> 호출. <code>turn_done</code> 초기값이 <code>False</code>라 그대로 발송됐다.</td><td>아무것도 안 도는데 채팅에 “중지됨” 가짜 라인이 남는다.</td></tr>
+<tr><td>정리 미완인데 세션 디렉토리 삭제</td><td><code>finally</code>가 <code>release()</code>를 무조건 호출. 실행 태스크가 10s 내 정리되지 않아 <b>SDK 서브프로세스가 살아있어도</b> cwd를 지웠다.</td><td>살아있는 프로세스의 작업 디렉토리를 빼앗아 <b>예상 못한 오류</b>를 유발한다.</td></tr>
+</table>
+<pre class="diff"><span class="add">+            # 정리가 안 끝났으면 지우지 않는다 — 아직 살아있는 SDK의 cwd를 빼앗으면</span>
+<span class="add">+            # 그쪽에서 예상 못한 오류가 난다. 하나 남기는 편이 안전하다.</span>
+<span class="add">+            if settled:</span>
+<span class="add">+                session.release()</span>
+<span class="add">+            else:</span>
+<span class="add">+                logger.warning("실행 태스크 정리 미완 — 회수 보류")</span></pre>
+
+<h3>기동 정리 + 소유자 표식 <span class="chip srv">SRV</span></h3>
+<p>비정상 종료·회수 보류로 남은 잔여는 기동 시 정리한다. 다만 <b>같은 <code>AGENT_CWD</code>를 쓰는 인스턴스를
+하나 더 띄우면 나중에 뜬 쪽이 먼저 뜬 쪽의 진행 중인 세션을 지운다</b> — 문서로만 막던 것을 코드로 막았다.</p>
+<pre class="diff"><span class="add">+def _pid_alive(pid: int) -> bool:</span>
+<span class="add">+    """해당 pid가 살아 있는가. **판단이 애매하면 살아있다고 본다**(보수적).</span>
+<span class="add">+</span>
+<span class="add">+    실패 방향을 한쪽으로 고정한다 — 최악이 "디렉토리 하나 남김"이지, 절대</span>
+<span class="add">+    "남의 살아있는 세션을 지움"이 되지 않게 한다.</span>
+<span class="add">+    """</span>
+<span class="add">+    if os.name != "posix":</span>
+<span class="add">+        # Windows의 os.kill은 signal 0도 TerminateProcess로 처리해 **대상을 죽인다**.</span>
+<span class="add">+        return True</span>
+<span class="add">+    try:</span>
+<span class="add">+        os.kill(pid, 0)</span>
+<span class="add">+    except ProcessLookupError:</span>
+<span class="add">+        return False                 # 확실히 죽었다 → 잔여물</span>
+<span class="add">+    except PermissionError:</span>
+<span class="add">+        return True                  # 다른 OS 사용자의 살아있는 프로세스 → 건드리지 않는다</span>
+<span class="add">+    return True</span></pre>
+
+<!-- ══════════════════════ 5 ══════════════════════ -->
+<h2 id="i5">5. RAG 도구가 이벤트 루프를 막아 다중 클라이언트 전체가 정지</h2>
+<p class="filemeta">커밋 <code>18e31d4</code> · tools</p>
+
+<h3>증상</h3>
+<p>다중 클라이언트 동시 접속 정밀 검증 중 발견. 한 클라이언트가 <code>mcp__knowledge__rag_search</code>를
+호출하는 동안 <b>다른 모든 클라이언트가 멈췄다.</b></p>
+<table>
+<tr><th></th><th>수정 전</th><th>수정 후</th></tr>
+<tr><td>이벤트 루프 지연</td><td><b>2053ms</b></td><td>63ms</td></tr>
+<tr><td>다른 클라 ping 왕복</td><td><b>2006ms</b></td><td>58ms</td></tr>
+<tr><td>유휴 기준선</td><td colspan="2">51ms</td></tr>
+</table>
+
+<h3>원인</h3>
+<p><code>_handler</code>는 <code>async def</code>였지만 내부 <code>_call</code>이
+<code>rag.search.search_knowledge(...)</code>를 <b>동기로 그대로 호출</b>했다. DeepAssist는 단일 이벤트 루프에
+다수 클라이언트를 태우므로, 이 CPU 작업(FAISS 조회 + CrossEncoder 리랭킹)이 도는 동안 WS 수신 루프·위임
+왕복·heartbeat·<b>중지 요청</b>이 전부 정지했다. 첫 호출은 <code>from rag import search</code>가
+langchain·faiss·sentence-transformers를 끌어오고 모델까지 로드해 <b>수십 초</b>가 될 수 있다.</p>
+<p>부가로 <code>rag/</code>는 <b>락 없는 모듈 전역 상태</b>를 쓴다 — <code>rag.search._rag_cache</code>(DB 캐시),
+<code>rag.base._reranker_model</code>(리랭커).</p>
+
+<div class="risk">
+<b>안 고치면</b> — 한 사용자의 지식 검색 한 번이 <b>전체 서버를 수 초~수십 초 정지</b>시킨다. 그 동안
+다른 사용자의 도구 실행도, <b>중지 버튼도 먹지 않는다</b>(중지 요청조차 수신 루프에서 읽히지 않으므로).
+이 세션에서 세운 “즉시 중단” 불변식이 근본에서 무너진다.
+</div>
+
+<h3>수정</h3>
+<pre class="diff"><span class="del">-def _call(fn_name: str, **kwargs) -> dict:</span>
+<span class="del">-    mod, err = _rag()</span>
+<span class="del">-    ...</span>
+<span class="del">-    return _text(fn(**kwargs))          # ← 이벤트 루프에서 동기 실행</span>
+<span class="add">+def _call_sync(fn_name: str, **kwargs) -> dict:</span>
+<span class="add">+    """스레드에서 실행되는 실제 rag 호출."""</span>
+<span class="add">+    mod, err = _rag()                       # ← 락 밖 (import는 파이썬이 직렬화한다)</span>
+<span class="add">+    ...</span>
+<span class="add">+    with _rag_lock:                         # ← 전역 캐시/모델을 만지는 구간만 직렬화</span>
+<span class="add">+        return _text(fn(**kwargs))</span>
+<span class="add">+</span>
+<span class="add">+async def _call(fn_name: str, **kwargs) -> dict:</span>
+<span class="add">+    """이벤트 루프를 막지 않고 rag를 호출한다(스레드 offload)."""</span>
+<span class="add">+    return await asyncio.to_thread(_call_sync, fn_name, **kwargs)</span></pre>
+<div class="note">
+<b>왜 <code>threading.Lock</code>인가</b> — SDK가 in-process MCP handler를 WSHandler와 <b>다른 이벤트 루프/
+스레드</b>에서 호출할 수 있어(<code>ws/bridge.py</code>), 루프에 묶인 <code>asyncio.Semaphore</code>는 그 경우 깨진다.
+</div>
+
+<h3>같이 확인된 것 (이상 없음)</h3>
+<ul>
+<li>세션 작업 디렉토리·<code>sdk_session_id</code>·부수효과·<code>agent_complete</code> 귀속 — 전부 격리</li>
+<li>위임 요청 id 전역 유일 → <b>오배정 불가</b></li>
+<li>한 클라의 중지/끊김이 다른 클라에 무영향(취소 통지 귀속 정확)</li>
+<li><code>deepassist/</code> 서버 코드에 모듈 수준 가변 상태 <b>없음</b> — 모든 상태가 <code>Session</code>/<code>AsyncBridge</code> 단위</li>
+</ul>
+
+<div class="warn">
+<b>측정 방법에 대한 경고</b> — C3 첫 실행은 “통과”로 나왔지만 <b>오측</b>이었다. 관측 태스크를 작업 직후
+취소해 지연이 기록되기 전에 죽었던 것. 측정 방식을 고친 뒤에야 2053ms 블로킹이 드러났다.
+<b>성능/블로킹 측정에서 관측 태스크를 작업 직후 취소하지 마라.</b>
+</div>
+
+<!-- ══════════════════════ 6 ══════════════════════ -->
+<h2 id="i6">6. <code>[L-3]</code> 정정 — 세션별 cwd 폐기 + 트랜스크립트 회수</h2>
+<p class="filemeta">커밋 <code>12eb898</code> · ws-transport · orchestration · core-infra</p>
+
+<h3>실서버 관찰</h3>
+<ol>
+<li><code>AGENT_CWD/&lt;uuid&gt;</code> 디렉토리는 세션이 살아있는 동안에도 <b>완전히 비어 있었다.</b></li>
+<li>대신 <code>~/.claude/projects/-…-deepassist-agent-&lt;uuid&gt;/</code> 가 <b>접속할 때마다 하나씩</b> 생기고,
+그 안에 대화 전문(<code>&lt;세션id&gt;.jsonl</code>)이 들어 있었다. 아무도 지우지 않았다.</li>
+</ol>
+
+<h3>원인 — 2026-07-26 구조 리뷰의 전제가 틀렸다</h3>
+<p><code>[L-3]</code>는 “여러 세션이 같은 cwd를 공유하면 SDK가 그곳에 쓰는 세션/임시 파일이 간섭한다”고 보고
+<code>AGENT_CWD/&lt;session.id&gt;</code>로 쪼갰다. 그런데 <b>SDK는 cwd에 아무것도 쓰지 않는다.</b> 세션 상태는
+<code>&lt;CLAUDE_CONFIG_DIR&gt;/projects/&lt;cwd 슬러그&gt;/</code>에 쌓인다.</p>
+<p>그 결과 cwd를 쪼갠 것이 <b>역효과</b>를 냈다 — 연결마다 cwd가 달라지니 슬러그도 달라져,
+<b>접속 1회당 프로젝트 디렉토리가 하나씩 영구히</b> 생겼다. 즉 그동안의 회수·기동정리·소유자표식 로직은
+<b>빈 껍데기를 지키고</b> 있었고, 진짜 누적은 손도 대지 않은 곳에서 벌어지고 있었다.</p>
+
+<div class="risk">
+<b>안 고치면</b> — 접속할 때마다 프로젝트 디렉토리가 하나씩 늘고, 그 안에 <b>모든 사용자의 대화 전문</b>이
+무기한 쌓인다(로컬 참고치: 프로젝트 3개에 <b>220MB</b>). 디스크 증가뿐 아니라 <b>다중 사용자 서버에 개인
+대화가 영구 보존</b>되는 프라이버시 문제가 된다.
+</div>
+
+<h3>수정</h3>
+<pre class="diff"><span class="ctx">     @property</span>
+<span class="ctx">     def agent_cwd(self) -> str:</span>
+<span class="add">+        """SDK 서브프로세스의 작업 디렉토리 — **모든 세션이 공유하는 고정 경로**.</span>
+<span class="add">+</span>
+<span class="add">+        실측 결과 SDK는 이 디렉토리에 아무것도 쓰지 않는다(빈 껍데기).</span>
+<span class="add">+        ⚠ 예전에는 `AGENT_CWD/&lt;session.id&gt;`로 연결마다 쪼갰다([L-3]). 그 전제가 실측으로</span>
+<span class="add">+          틀린 것이 확인됐다 — 오히려 슬러그가 매번 달라져 **접속 1회당 프로젝트 디렉토리</span>
+<span class="add">+          1개**가 영구히 생겼다. 고정하면 한 곳에 모이고, 세션 구분은 SDK가 파일명으로 한다.</span>
+<span class="add">+        """</span>
+<span class="del">-        return os.path.join(config.AGENT_CWD, self.id)</span>
+<span class="add">+        return config.AGENT_CWD</span></pre>
+<p>회수 대상을 <b>대화 트랜스크립트</b>로 교체했다. 슬러그를 재구성하지 않고 <b>세션 id로 찾는다</b> —
+슬러그 규칙은 Claude Code 내부 구현(§11 미검증)이라 바뀌면 조용히 빗나간다.</p>
+<pre class="diff"><span class="add">+    def _transcript_paths(self) -&gt; list[str]:</span>
+<span class="add">+        root = os.path.join(config.CLAUDE_CONFIG_DIR, "projects")</span>
+<span class="add">+        found: list[str] = []</span>
+<span class="add">+        for sid in self.sdk_session_ids:</span>
+<span class="add">+            safe = glob.escape(sid)</span>
+<span class="add">+            found.extend(glob.glob(os.path.join(root, "*", f"{safe}.jsonl")))</span>
+<span class="add">+        return found</span></pre>
+
+<div class="note">
+<b>트랜스크립트의 역할과 삭제 시점</b> — 이 파일은 <b>같은 연결의 멀티턴 연속성에 필수</b>다
+(<code>opts["resume"] = session.sdk_session_id</code>가 이 파일로 이전 맥락을 복원한다).
+연결이 끝나면 <code>Session</code>이 소멸해 연결 간 resume이 없으므로 그때부터 쓰이지 않는다.
+<b>그래서 삭제 시점이 “연결 종료”인 것이 정확한 경계다</b> — 더 일찍 지우면 멀티턴이 깨지고,
+안 지우면 무기한 누적된다. 멀티턴에서 세션 id가 바뀔 수 있어 <code>note_sdk_session()</code>이
+<b>본 id를 모두</b> 모으고 <code>release()</code>가 전부 회수한다.
+</div>
+
+<!-- ══════════════════════ 7 ══════════════════════ -->
+<h2 id="i7">7. 정밀 코드 리뷰에서 찾은 부작용 3건</h2>
+<p class="filemeta">커밋 <code>c5ed55f</code></p>
+<table>
+<tr><th>#</th><th>결함</th><th>원인</th><th>안 고치면</th></tr>
+<tr><td>1</td><td>SDK 미설치 시 UI 영구 잠김<br><span class="filemeta">(기존 결함)</span></td>
+    <td><code>run()</code>의 <code>sdk_missing</code> 조기 반환이 <code>ERROR</code>만 보내고 <code>agent_complete</code>를 안 보냄. <code>try</code> 블록보다 앞이라 <code>finish_turn</code> 정비에서 누락됐다.</td>
+    <td>SDK가 없는 서버에서 <b>에러 토스트만 뜨고 사용자가 다시 입력할 수 없다.</b></td></tr>
+<tr><td>2</td><td>세션 id의 glob 메타문자가 삭제를 번지게 함</td>
+    <td><code>_transcript_paths()</code>가 SDK가 준 <code>session_id</code>를 glob 패턴에 그대로 끼워 넣음.</td>
+    <td><code>sid="*"</code> 같은 값이 오면 <b>다른 세션의 기록까지 전부 삭제</b>된다. 삭제를 외부 문자열로 구동하는 경로라 위험도가 높다.</td></tr>
+<tr><td>3</td><td>중지 직후 끊으면 트랜스크립트가 영영 회수되지 않음</td>
+    <td><code>finally</code>가 <code>retired</code>에는 1s씩만, <code>run_task</code>에만 10s를 줌. 중지하면 현재 실행이 <code>retired</code>로 옮겨진다.</td>
+    <td>트랜스크립트에는 기동 시 잔여 정리가 없어 <b>그대로 영구 누적</b>된다.</td></tr>
+</table>
+<pre class="diff"><span class="ctx">         if not _SDK_OK:</span>
+<span class="ctx">             await session.send(MT.ERROR, {"code": "sdk_missing", ...})</span>
+<span class="add">+            # 오류로 끝나도 턴 종료 통지는 나가야 한다 — 안 보내면 UI가 '실행 중'에 갇혀</span>
+<span class="add">+            # 사용자가 다시 입력할 수 없다.</span>
+<span class="add">+            session.begin_turn()          # turn_done 초기화 후 통지 1회</span>
+<span class="add">+            await self.finish_turn(session)</span>
+<span class="ctx">             return</span></pre>
+<pre class="diff"><span class="del">-            for t in retired:                # 1s씩 따로 대기 → 중지분이 정리 못 됨</span>
+<span class="del">-                await asyncio.wait({t}, timeout=1.0)</span>
+<span class="add">+            # 현재 실행 + 중지되어 정리 중인 것들을 **한 예산으로 함께** 기다린다.</span>
+<span class="add">+            tasks = {t for t in ([run_task] if run_task is not None else []) + retired}</span>
+<span class="add">+            done, alive = await asyncio.wait(tasks, timeout=_RUN_TASK_CLEANUP_SECONDS)</span>
+<span class="add">+            for t in done:</span>
+<span class="add">+                with contextlib.suppress(BaseException):</span>
+<span class="add">+                    t.result()</span>
+<span class="add">+            if alive:</span>
+<span class="add">+                settled = False</span>
+<span class="add">+                for t in alive:          # 늦게 끝나도 예외가 방치되지 않게 미리 회수 예약</span>
+<span class="add">+                    t.add_done_callback(_swallow_result)</span></pre>
+
+<!-- ══════════════════════ 8 ══════════════════════ -->
+<h2 id="i8">8. 마무리 2건 — Glob/Grep 실제 중단 · rag 락 범위</h2>
+<p class="filemeta">커밋 <code>b555ca4</code> · 클라 <code>0.1.8</code></p>
+
+<h3>8-1. <code>cancel()</code>이 즉답 도구에 실효가 없는데 로그는 “실행 중단”이라 찍혔다</h3>
+<p>Glob/Grep은 대형 트리에서 수십 초까지 걸리는데 <code>abort.signal</code>을 받지 않아, <code>tool_cancel</code>을
+받아도 끝까지 스캔했다. walk 루프와 grep 파일 루프의 <b>기존 예산 검사 지점</b>에 검사를 나란히 추가했다
+(새 루프를 만들지 않아 성능 영향 없음).</p>
+<pre class="diff"><span class="ctx">        const walk = async (dir, depth) =&gt; {</span>
+<span class="ctx">            if (results.length &gt;= limit || depth &gt; 20 || this._lastGlobTruncated) return;</span>
+<span class="add">+            if (signal?.aborted) { this._lastGlobTruncated = true; return; }         // 서버가 포기함</span>
+<span class="ctx">            if (Date.now() &gt; deadline) { this._lastGlobTruncated = true; return; }   // 총 시간 예산</span></pre>
+<p>그리고 <code>cancel()</code>이 boolean 대신 <b>세 가지 상태</b>를 돌려주게 해 로그를 정직하게 만들었다.</p>
+<pre class="diff"><span class="add">+    private static readonly ABORTABLE = new Set(['Bash', 'Glob', 'Grep', 'WebSearch', 'WebFetch']);</span>
+<span class="add">+</span>
+<span class="del">-    cancel(requestId: string): boolean {</span>
+<span class="add">+    cancel(requestId: string): 'aborted' | 'not-abortable' | 'not-found' {</span>
+<span class="add">+        const entry = this._inflight.get(requestId);</span>
+<span class="add">+        if (!entry) return 'not-found';</span>
+<span class="add">+        if (!ToolExecutor.ABORTABLE.has(entry.tool)) return 'not-abortable';</span>
+<span class="add">+        entry.ctrl.abort();</span>
+<span class="add">+        return 'aborted';</span>
+<span class="add">+    }</span></pre>
+<div class="risk">
+<b>안 고치면</b> — 중지해도 대형 트리 Glob/Grep이 수십 초 더 사용자 PC를 점유하고, <b>로그는 “실행 중단”이라
+거짓을 기록</b>해 문제 추적을 방해한다.
+</div>
+
+<h3>8-2. <code>_rag_lock</code>이 지연 import까지 잡고 있었다</h3>
+<p>첫 호출에서 langchain·faiss·sentence-transformers 로딩이 끝날 때까지 뒤따르는 RAG 요청 스레드가
+불필요하게 줄섰다. import는 파이썬 자체 import 락으로 이미 스레드 안전하므로 락 밖으로 뺐다(위 5절 diff 참조).
+직렬화 보장은 그대로 — 3대 동시 호출 시 rag 동시 진입 최대 1 유지.</p>
+
+<!-- ══════════════════════ 검증 ══════════════════════ -->
+<h2 id="verify">검증</h2>
+<div class="note">
+SDK가 설치되지 않은 개발 환경이라, <b><code>claude_agent_sdk</code> 스텁</b>을 만들어 실제
+<code>Orchestrator</code>/<code>AsyncBridge</code>/<code>Session</code>/<code>WSHandler</code>를 구동했다.
+스텁은 “도구 handler는 query의 task group 자식이고, <code>aclose()</code> 시 취소된다”는
+<b>취소 semantics만</b> 모사한다 — 이 결함들의 핵심이 그 지점이기 때문.
+</div>
+<table>
+<tr><th>하니스</th><th>대상</th><th>결과</th></tr>
+<tr><td><code>repro.py</code></td><td>P0~P3 — 백그라운드 서브에이전트·위임 취소·정산·중지</td><td>6/6</td></tr>
+<tr><td><code>repro_stop.py</code></td><td>중지·정상 close·급작 절단 2종·리셋 + <b>음성 대조</b></td><td>오류 0건 (대조군은 트레이스백 유지)</td></tr>
+<tr><td><code>audit_lifecycle.py</code></td><td>“오류 없이·즉시·리소스 회수” 요구사항 감사</td><td>종료·재연결 모두 충족</td></tr>
+<tr><td><code>sideeffects.py</code></td><td>평상시 동작 회귀(멀티턴·동시 세션·중지 후 재실행)</td><td>17/17</td></tr>
+<tr><td><code>concurrency.py</code></td><td>다중 클라이언트 격리·오배정·이벤트 루프·rag 직렬화</td><td>20/20</td></tr>
+<tr><td><code>transcript_test.py</code></td><td>트랜스크립트 회수 범위(자기 것만)</td><td>12/12</td></tr>
+<tr><td><code>prune_test.py</code></td><td>기동 정리 안전성(형식 필터 + 소유자 생존)</td><td>11/11</td></tr>
+<tr><td><code>review_fixes.py</code></td><td>리뷰 발견 3건</td><td>6/6</td></tr>
+<tr><td>정적</td><td><code>python -m py_compile</code> · <code>tsc --noEmit</code> · <code>bash -n start.sh</code></td><td>통과</td></tr>
+</table>
+<p class="filemeta">하니스는 저장소에 포함하지 않았다(테스트 스위트 부재 정책 유지). 필요 시 회귀 테스트로 정착 가능.</p>
+
+<!-- ══════════════════════ 문서 ══════════════════════ -->
+<h2 id="docs">문서 갱신 — 재발 방지</h2>
+<p>이번에 드러난 제약은 <b>코드 주석만으로는 다음 세션에 전달되지 않는다.</b> 3계층으로 나눠 기록했다.</p>
+<table>
+<tr><th>위치</th><th>내용</th></tr>
+<tr><td><code>CLAUDE.md</code>(루트)</td><td><b>다중 클라이언트 불변식</b> — 이벤트 루프 블로킹 금지·모듈 전역 가변 상태 금지·<code>threading</code> 동기화·공유 자원 회수 범위·실측 검증(그리고 관측 태스크 조기 취소 함정). 토폴로지에 “여러 사용자가 동시 접속” 명시.</td></tr>
+<tr><td><code>deepassist/ws/CLAUDE.md</code></td><td><b>사용자의 중단 조작 불변식</b> — ①오류 없이 ②즉시 ③리소스 회수(조작별 담당 표) + 회수의 경계(정리 미완 시 보류·유휴 중지 no-op·클라 파일 롤백 안 함).</td></tr>
+<tr><td><code>deepassist/tools/CLAUDE.md</code></td><td><b>서버직접 도구는 이벤트 루프를 막지 마라</b> — offload·락 범위·<code>threading.Lock</code> 이유.</td></tr>
+<tr><td><code>deepassist/CLAUDE.md</code></td><td><code>agent_complete</code>는 모든 종료 경로에서 정확히 1회 — <code>finish_turn()</code> 단일 창구.</td></tr>
+<tr><td><code>deepassist-vscode/CLAUDE.md</code></td><td>중단 회수 담당 구분(종료=서버 통지 / 재연결=클라 <code>cancelAll</code>) + <code>ABORTABLE</code> 등재 규칙.</td></tr>
+<tr><td><code>memory/trouble_shootings/</code></td><td>도메인별 이슈 4건(orchestration 2 · ws-transport 2 · tools 1 · vscode-client 교차) — 증상/원인/해결/<b>교훈</b>.</td></tr>
+<tr><td><code>memory/onboarding.html</code></td><td>v1.6 — §5 프로토콜 표에 <code>tool_cancel</code>, §6 ⑦ 종료 게이트 재작성.</td></tr>
+</table>
+
+<!-- ══════════════════════ 후속 ══════════════════════ -->
+<h2 id="next">후속 · 배포</h2>
+<div class="warn">
+<b>배포 필수</b> — 클라이언트 <code>0.1.8</code> 재빌드가 필요하다(<code>./build_client.sh</code> → 설치 →
+<b>Reload Window</b>). 그 전까지는 <code>tool_cancel</code>·연결 끊김 시 도구 회수·Glob/Grep 중단이 동작하지 않는다.
+</div>
+<ul>
+<li><b>기존 잔여 수동 정리</b> — 이미 쌓인 <code>~/.claude/projects/*deepassist-agent-*</code>는 자동 정리 대상이
+아니다. 개수 확인 후 삭제:
+<code>ls -d ~/.claude/projects/*deepassist-agent-* | wc -l</code> → <code>rm -rf ~/.claude/projects/*deepassist-agent-*</code>.
+<code>AGENT_CWD</code> 아래 구버전 <code>&lt;uuid&gt;</code> 디렉토리는 서버 재기동 시 자동 정리된다.</li>
+<li><b>§11 미검증</b> — <code>run_in_background</code> 인자 존재는 SDK 버전 의존. 실서버 스모크 테스트로 확인할 것.
+받지 않더라도 <code>_end_gate</code>가 안전망으로 동작한다.</li>
+<li><b>형제 리포</b> — <code>../dev_agent_client/shared/protocol.py</code>에도 <code>tool_cancel</code> 반영 필요(이 리포 밖).</li>
+<li><b>연결 간 대화 이어가기</b>가 요구되면 설계가 달라진다 — 클라가 세션 id를 보관·재전송하고 서버는
+트랜스크립트를 <b>보존</b>해야 한다. 그때는 삭제 정책을 “연결 종료 시” 대신 “N일 미사용 시”로 바꾼다.</li>
+<li><b>즉답 도구 중단</b>은 의도적으로 제외했다(Read/Write/Edit·VSCode API 계열). 밀리초 단위라 실익이 없고,
+취소 가능한 API도 없다. <code>cancel()</code>이 <code>'not-abortable'</code>로 정직하게 보고한다.</li>
+</ul>
+
+<hr>
+<p style="font-size:.82rem;color:#57606a">관련:
+<code>memory/trouble_shootings/{orchestration,ws-transport,tools,vscode-client}.md</code> ·
+<code>memory/onboarding.html</code>(v1.6) · 루트 <code>CLAUDE.md</code>(두 불변식 + 확산 표) ·
+선행 <code>docs/rev_history/2026-07-28_subagent-flow-control.html</code>(<code>b0c50a9</code>) ·
+<code>docs/rev_history/2026-07-26_structural-review-implementation.html</code>(<code>[L-3]</code> 원문 — 본 문서에서 정정)</p>
+</body>
+</html>
