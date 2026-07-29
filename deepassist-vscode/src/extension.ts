@@ -130,6 +130,15 @@ export async function activate(context: vscode.ExtensionContext) {
         }
     });
 
+    // 서버가 이 위임 왕복을 포기했다(턴 종료·중지·정산 유예 초과). 아무도 읽지 않을 빌드/검색을
+    // 사용자 PC가 끝까지 돌리지 않도록 중단한다. 결과는 그대로 보내 서버가 부수효과만 흡수한다.
+    wsClient.on('tool_cancel', (msg) => {
+        const id: string = msg.payload?.id || '';
+        const stopped = toolExecutor.cancel(id);
+        logger.log(`서버 취소 통지: id=${id} reason=${msg.payload?.reason || '-'} `
+            + `→ ${stopped ? '실행 중단' : '해당 실행 없음(이미 완료)'}`);
+    });
+
     wsClient.on('status_update', (msg) => {
         logger.log(msg.payload.message || '');
         chatController.postMessage(msg);

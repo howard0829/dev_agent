@@ -67,7 +67,10 @@ class WSHandler:
                     logger.log(
                         logging.INFO if config.BRIDGE_DIAG else logging.DEBUG,
                         "WS 수신 tool_result id=%s pending=%s", rid, bridge.pending_ids)
-                    bridge.resolve(rid, payload)
+                    # [P2] 주인 없는 결과(취소·타임아웃 후 지각)라도 클라가 사용자 PC에서
+                    # 실제로 한 파일 수정은 유실시키지 않는다 — 부수효과만 흡수.
+                    if not bridge.resolve(rid, payload):
+                        await session.absorb_late_result(rid, payload)
 
                 elif mtype == MT.TOOL_PROGRESS:
                     rid = payload.get("id", "")

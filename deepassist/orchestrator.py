@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import time
@@ -48,6 +49,18 @@ _SUBAGENT_TOOL_NAMES = ("Agent", "Task")
 # 정상 경로에선 서브에이전트가 끝나며 Agent ToolResult가 스트림에 실려 즉시 drain이 풀리므로,
 # 이 예산은 '종료를 영영 보고하지 않는' 병리적 경우의 안전망일 뿐이다(대형 빌드 여유로 30분).
 _DRAIN_BUDGET_SECONDS = 1800.0   # 터미널 ResultMessage 이후 서브에이전트 종료 최대 대기(초)
+
+# [P0-B] aclose() 전에 진행 중인 **위임 왕복**을 정산할 유예(초). SDK 제너레이터를 닫으면
+# task group teardown으로 도구 handler가 취소되어, 사용자 PC에서 실행 중이던 read/bash가
+# CancelledError로 죽고 그 결과가 주인 없는 tool_result가 된다. 닫기 전에 기다려 준다.
+_SETTLE_GRACE_SECONDS = 60.0
+
+# [P0-C] 백그라운드 서브에이전트가 남아 있을 때 "이제 정말 조용하다"고 볼 무활동 창(초).
+# 백그라운드 스폰은 완료를 ToolResult로 보고하지 않으므로(§11) 종료 신호를 기다릴 수 없다.
+# 대신 위임 왕복 활동이 이 시간만큼 끊기면 더 볼 일이 없다고 보고 미완으로 정리한다.
+_SUBAGENT_QUIET_SECONDS = 30.0
+# drain 중 종료 게이트 재평가 주기(초). 스트림을 취소하지 않고 폴링하기 위한 창.
+_DRAIN_POLL_SECONDS = 0.5
 
 
 def _resolve_model(session: Session) -> str:
@@ -252,46 +265,83 @@ class Orchestrator:
             # generator는 __aiter__가 self라 agen 그대로지만, 방어적으로 해석한다.
             ait = agen.__aiter__() if hasattr(agen, "__aiter__") else agen
             drain_deadline = 0.0
+            anext_task: asyncio.Task | None = None
+            stopping = False        # 사용자 중지/취소 — 정산을 기다리지 않고 즉시 정리한다
             try:
                 # 수동 반복 — 서브에이전트 drain(흐름제어)을 위해 async for 대신 __anext__을 쓴다.
                 while True:
-                    # ★ 정상 종료: 터미널 ResultMessage를 봤고 남은 서브에이전트가 없음.
-                    #   (서브에이전트가 없거나 SDK가 동기 실행했으면 여기서 곧장 끝나 종전 동작 유지 —
-                    #    a10ba9a의 'ResultMessage 후 도구 지속' 회귀 방어도 그대로: active 비면 즉시 break.)
-                    if saw_result and not session.active_agents:
-                        break
+                    # ★ 정상 종료: 터미널 ResultMessage를 봤고 남은 일이 없음.
+                    #   "남은 일"은 서브에이전트뿐이 아니다 — **진행 중인 위임 왕복**도 포함한다(P0-B).
+                    #   (남은 게 없으면 여기서 곧장 끝나 종전 동작 유지 — a10ba9a의 'ResultMessage 후
+                    #    도구 지속' 회귀 방어도 그대로.)
+                    if saw_result:
+                        gate = self._end_gate(session)
+                        if gate is None:
+                            break
+                        if time.monotonic() >= drain_deadline:
+                            logger.warning("drain 예산(%.0fs) 초과(사유=%s) — 서브에이전트 %d개 / "
+                                           "위임 %d건 미완료로 턴 종료(§11)",
+                                           _DRAIN_BUDGET_SECONDS, gate, len(session.active_agents),
+                                           len(session.bridge.pending_ids))
+                            break
+                        if gate == "quiet" and (
+                                time.monotonic() - session.bridge.last_activity
+                                >= _SUBAGENT_QUIET_SECONDS):
+                            # 백그라운드 서브에이전트만 남았고 위임 왕복도 이만큼 조용하다 —
+                            # 완료를 보고하지 않는 종류라 더 기다려도 신호가 오지 않는다.
+                            logger.warning("백그라운드 서브에이전트 %d개가 %.0fs간 무활동 — "
+                                           "미완으로 턴 종료(§11)",
+                                           len(session.active_agents), _SUBAGENT_QUIET_SECONDS)
+                            break
                     try:
                         if saw_result:
-                            # drain 모드 — 남은 서브에이전트 종료 메시지를 '남은 예산'만큼 유한 대기.
-                            # 예산 전체를 timeout으로 한 번만 wait_for → 메시지가 오면 정상 반환(재진입
-                            # 안전), 예산 소진 시에만 __anext__ 취소 후 즉시 break(재진입 없음 → 제너레이터
-                            # 손상 회피). 서브에이전트가 끝나면 Agent ToolResult가 실려 곧 active가 비워진다.
-                            remaining = drain_deadline - time.monotonic()
-                            if remaining <= 0:
-                                logger.warning("서브에이전트 drain 예산(%.0fs) 초과 — 남은 %d개 미완료로 턴 종료(§11)",
-                                               _DRAIN_BUDGET_SECONDS, len(session.active_agents))
-                                break
-                            msg = await asyncio.wait_for(ait.__anext__(), timeout=remaining)
+                            # drain 모드 — 게이트를 주기적으로 재평가해야 하는데, `wait_for`는
+                            # 타임아웃 시 `__anext__`을 **취소**해 async generator를 손상시킨다
+                            # (재진입 불가). 그래서 Task로 감싸 `asyncio.wait`로 폴링한다 —
+                            # 타임아웃이 나도 Task는 그대로 살아 다음 폴에서 이어 대기한다.
+                            if anext_task is None:
+                                anext_task = asyncio.ensure_future(ait.__anext__())
+                            done, _ = await asyncio.wait({anext_task},
+                                                         timeout=_DRAIN_POLL_SECONDS)
+                            if not done:
+                                continue                      # 게이트 재평가 (스트림은 무손상)
+                            finished, anext_task = anext_task, None
+                            msg = finished.result()
                         else:
                             msg = await ait.__anext__()
                     except StopAsyncIteration:
                         break                                 # 제너레이터 자연 종료
-                    except asyncio.TimeoutError:
-                        logger.warning("서브에이전트 drain 예산(%.0fs) 초과 — 남은 %d개 미완료로 턴 종료(§11)",
-                                       _DRAIN_BUDGET_SECONDS, len(session.active_agents))
-                        break
                     logger.debug("SDK 메시지 수신: %s", type(msg).__name__)
                     rp = await self._translate(session, msg)
                     if rp is not None:                        # 메인 세션 ResultMessage payload
                         result_payload, saw_result = rp, True
-                        if session.active_agents:
+                        pending = session.bridge.pending_ids
+                        if session.active_agents or pending:
                             # SDK가 서브에이전트를 백그라운드로 돌려 최종 ResultMessage가 먼저 나온 경우 —
                             # DeepAssist는 서브에이전트를 통제하지 않고, 남은 것들이 끝날 때까지 턴 종료만
-                            # 미룬다(흐름제어). 동기 실행됐다면 active는 이미 비어 다음 top에서 곧장 break.
+                            # 미룬다(흐름제어). 남은 게 없으면 active·pending이 비어 다음 top에서 곧장 break.
                             drain_deadline = time.monotonic() + _DRAIN_BUDGET_SECONDS
-                            logger.info("터미널 ResultMessage 수신 — 서브에이전트 %d개 진행 중, 종료까지 drain 대기",
-                                        len(session.active_agents))
+                            logger.info("터미널 ResultMessage 수신 — 서브에이전트 %d개 / 위임 왕복 %d건 "
+                                        "진행 중, 종료까지 drain 대기",
+                                        len(session.active_agents), len(pending))
+            except asyncio.CancelledError:
+                stopping = True                               # 중지 요청 — 정산 생략(즉시 응답)
+                raise
             finally:
+                # [P0-B] aclose()는 SDK task group을 무너뜨려 실행 중인 위임 도구 handler를
+                # 취소한다. 닫기 전에 진행 중인 왕복을 유예시간만큼 정산해, 사용자 PC에서 이미
+                # 돌고 있는 작업의 결과를 살린다. 유예를 넘긴 것은 bridge가 tool_cancel로 통지.
+                # (정산 → __anext__ 정리 → aclose 순서: SDK를 최대한 살려둔 채 정산한다.)
+                # 단 사용자가 중지를 눌렀다면 기다리지 않는다 — 중지는 즉시 반응해야 한다.
+                grace = 0.0 if stopping else _SETTLE_GRACE_SECONDS
+                leftover = await session.bridge.wait_settled(grace)
+                if leftover:
+                    logger.warning("위임 왕복 정산 유예(%.0fs) 초과 — %d건을 취소한다 (id=%s)",
+                                   _SETTLE_GRACE_SECONDS, len(leftover), leftover)
+                if anext_task is not None and not anext_task.done():
+                    anext_task.cancel()                       # 어차피 닫으므로 여기선 안전
+                    with contextlib.suppress(BaseException):
+                        await anext_task
                 aclose = getattr(agen, "aclose", None)
                 if aclose is not None:
                     try:
@@ -323,6 +373,27 @@ class Orchestrator:
             "diffs": session.diffs,
             "metrics": final.get("metrics", {}),
         })
+
+    # ── 턴 종료 게이트 (흐름제어) ──
+    @staticmethod
+    def _end_gate(session: Session) -> str | None:
+        """터미널 ResultMessage 이후 턴을 끝내도 되는지 판정. None이면 종료 가능.
+
+        반환 사유:
+          - "pending" : **클라이언트가 아직 이 턴의 일을 하고 있다**(위임 왕복 in-flight).
+                        여기서 끝내면 aclose가 그 도구 handler를 취소해 결과가 유실되고
+                        주인 없는 tool_result만 되돌아온다(이 게이트의 존재 이유).
+          - "agents"  : 동기 스폰 서브에이전트가 살아 있다 — ToolResult가 곧 종료를 알린다.
+          - "quiet"   : 백그라운드 서브에이전트만 남았다 — 완료를 보고하지 않으므로 무활동 판정.
+        """
+        if session.bridge.pending_ids:
+            return "pending"
+        live = session.active_agents
+        if any(not info.get("background") for info in live.values()):
+            return "agents"
+        if live:
+            return "quiet"
+        return None
 
     async def _translate(self, session: Session, msg):
         """SDK 메시지 → UI 프로토콜 (방어적).
@@ -360,6 +431,17 @@ class Orchestrator:
                 # 종료 신호는 Agent ToolResult(아래 UserMessage)가 담당하므로 여기선 진행으로만.
                 logger.debug("서브에이전트 ResultMessage(parent=%s) — 메인 종료 아님, 무시", parent)
                 return None
+            # [P3] ⚠ 위 parent 가드는 **거의 발동하지 않는다**: SDK의 ResultMessage에는
+            # AssistantMessage/UserMessage와 달리 parent_tool_use_id 필드가 없다(§11 미검증).
+            # 서브에이전트발 ResultMessage가 섞여 오면 메인 종료로 오인될 수 있다. 가드는
+            # 방어적으로 남기되, 실제 안전망은 `_end_gate`다 — 살아있는 서브에이전트나 진행 중인
+            # 위임 왕복이 있으면 이 payload를 받고도 턴을 끝내지 않는다. 오인 가능성 자체는
+            # 아래 경고로 관측한다(정상 동기 실행이면 이 시점에 active_agents는 이미 비어 있다).
+            if session.active_agents:
+                logger.warning("ResultMessage 수신 시점에 서브에이전트 %d개 생존 — 귀속 오인 가능성"
+                               "(§11 감시). _end_gate가 종료를 보류한다: %s",
+                               len(session.active_agents),
+                               [i["name"] for i in session.active_agents.values()])
             sid = getattr(msg, "session_id", None)
             if sid:
                 session.sdk_session_id = sid
@@ -393,8 +475,16 @@ class Orchestrator:
                     if not is_result:
                         continue
                     tuid = getattr(block, "tool_use_id", None) or getattr(block, "id", None)
-                    if tuid and tuid in session.active_agents:
-                        await self._end_subagent(session, tuid, result_block=block)
+                    if not (tuid and tuid in session.active_agents):
+                        continue
+                    if session.active_agents[tuid].get("background"):
+                        # [P0-C] 백그라운드 스폰의 ToolResult는 "띄웠다"는 **확인**일 뿐
+                        # 완료 신호가 아니다. 이걸 종료로 읽는 바람에 6개 서브에이전트가
+                        # 전부 `0.0s status=done`으로 마감되고, active_agents가 비어
+                        # drain이 발동하지 못한 채 턴이 조기 종료됐다.
+                        await self._note_background_ack(session, tuid)
+                        continue
+                    await self._end_subagent(session, tuid, result_block=block)
             if parent:
                 # 서브에이전트 내부 도구 결과 — 진행 신호로만.
                 await self._emit_subagent_progress(
@@ -425,15 +515,33 @@ class Orchestrator:
         if aid in session.active_agents:
             return                                            # 멱등
         label = self._subagent_label(block)
-        session.active_agents[aid] = {"name": label, "start": time.monotonic(), "tool_count": 0}
         inp = getattr(block, "input", None) or {}
+        # [P0-C] 백그라운드 스폰 여부를 기록한다. 백그라운드면 ToolResult가 완료가 아니라
+        # 스폰 확인으로 즉시 돌아오므로, 종료 판정 근거가 완전히 달라진다(_end_gate 참조).
+        background = bool(inp.get("run_in_background")) if isinstance(inp, dict) else False
+        session.active_agents[aid] = {"name": label, "start": time.monotonic(),
+                                      "tool_count": 0, "background": background, "acked": False}
         detail = ""
         if isinstance(inp, dict):
             detail = str(inp.get("description") or inp.get("prompt") or "").strip().replace("\n", " ")[:120]
-        logger.info("서브에이전트 시작: %s (id=%s)", label, aid)
+        logger.info("서브에이전트 시작: %s (id=%s, background=%s)", label, aid, background)
         await session.send(MT.AGENT_ACTIVITY, {
             "event": "start", "agent_id": aid, "name": label,
-            "status": "running", "detail": detail,
+            "status": "running", "detail": detail, "background": background,
+        })
+
+    async def _note_background_ack(self, session: Session, aid: str) -> None:
+        """백그라운드 스폰 확인 ToolResult — 완료가 아니라 '띄웠다'는 신호. 1회만 노출."""
+        info = session.active_agents.get(aid)
+        if info is None or info.get("acked"):
+            return
+        info["acked"] = True
+        logger.info("서브에이전트 백그라운드 스폰 확인: %s (id=%s) — 완료 아님, 계속 관측",
+                    info["name"], aid)
+        await session.send(MT.AGENT_ACTIVITY, {
+            "event": "progress", "agent_id": aid, "name": info["name"],
+            "status": "running", "detail": "백그라운드 실행 중",
+            "tool_count": info.get("tool_count", 0), "background": True,
         })
 
     async def _end_subagent(self, session: Session, aid: str, result_block=None,

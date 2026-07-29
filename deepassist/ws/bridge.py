@@ -25,11 +25,16 @@ import uuid
 from fastapi import WebSocket
 
 from .. import config
+from ..protocol import MessageType as MT
 
 logger = logging.getLogger(__name__)
 
 # heartbeat 갱신 확인용 wait chunk.
 _CHUNK_SECONDS = 5.0
+
+# 취소된 요청 id 보관 기간(초). 지각 결과가 도착했을 때 "취소된 요청"인지 "정말 모르는 id"인지
+# 구분해 로깅하기 위한 것 — 무한 증식하지 않도록 이 기간이 지나면 정리한다.
+_CANCELLED_TTL_SECONDS = 900.0
 
 # 브리지 왕복 진단 로그 레벨 — 플래그 off면 debug(볼륨 억제), on이면 info(왕복 추적).
 _DIAG_LEVEL = logging.INFO if config.BRIDGE_DIAG else logging.DEBUG
@@ -53,11 +58,41 @@ class AsyncBridge:
         self._lock = threading.Lock()             # _pending 보호
         self._send_lock = asyncio.Lock()          # 소유 루프 전용 — 프레임 인터리브 방지
         self._closed = False
+        # 마지막 왕복 활동 시각(request/resolve/heartbeat). 오케스트레이터가 "클라 쪽이
+        # 정말 조용한지"를 판정하는 데 쓴다(백그라운드 서브에이전트 quiet 창).
+        self._last_activity = time.monotonic()
+        self._cancelled: dict[str, float] = {}    # 취소된 id -> 취소 시각 (지각 결과 구분용)
 
     # ── 전송 (소유 루프에서 실제 write) ──
     async def _send_on_owner(self, message: dict) -> None:
         async with self._send_lock:
             await self._ws.send_json(message)
+
+    def _send_soon(self, msg_type: str, payload: dict) -> None:
+        """대기 없이(fire-and-forget) 소유 루프에 전송을 스케줄한다.
+
+        취소(CancelledError) 처리 중에는 `await`가 즉시 CancelledError로 되튕기므로
+        일반 `send()`를 쓸 수 없다. 그 경로에서 클라에 통지하기 위한 전용 창구.
+        """
+        if self._closed:
+            return
+        message = {"type": msg_type, "payload": payload or {}}
+
+        def _spawn() -> None:
+            self._loop.create_task(self._send_on_owner(message))
+
+        try:
+            self._loop.call_soon_threadsafe(_spawn)
+        except RuntimeError:      # 루프가 이미 닫힘 — 통지는 best-effort
+            logger.debug("bridge._send_soon: 루프 종료로 전송 생략 type=%s", msg_type)
+
+    def _mark_cancelled(self, req_id: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._cancelled[req_id] = now
+            stale = [k for k, t in self._cancelled.items() if now - t > _CANCELLED_TTL_SECONDS]
+            for k in stale:
+                self._cancelled.pop(k, None)
 
     async def send(self, msg_type: str, payload: dict) -> None:
         if self._closed:
@@ -90,6 +125,7 @@ class AsyncBridge:
                 "hard_deadline": hard,
             }
             pending_keys = list(self._pending.keys())   # 등록 직후 스냅샷(자기 id 포함)
+            self._last_activity = now
         logger.log(_DIAG_LEVEL, "bridge.request id=%s type=%s pending=%s owner_loop=%s cur_loop=%s",
                    req_id, msg_type, pending_keys, id(self._loop), id(cur))
 
@@ -122,6 +158,16 @@ class AsyncBridge:
             # raise로 그대로 올려 취소·타임아웃 semantics를 보존한다(삼키면 위임 왕복 깨짐).
             logger.info("bridge.request id=%s 종료: %s: %s",
                         req_id, type(exc).__name__, exc)
+            # [P1] 서버가 이 왕복을 포기했다 — 클라는 아직 실행 중이므로 반드시 알려준다.
+            # 통지가 없으면 사용자 PC가 아무도 읽지 않을 빌드/검색을 끝까지 돌리고, 그 결과가
+            # 주인 없는 tool_result로 되돌아온다(= "대기 없음" 경고의 원인).
+            # CancelledError는 SDK 제너레이터 종료(aclose)/stop 요청으로 도구 handler가
+            # 함께 취소될 때 들어온다. Timeout도 같은 처지라 함께 통지한다.
+            # (py3.10에서는 asyncio.TimeoutError가 builtins.TimeoutError와 별개라 함께 나열)
+            if isinstance(exc, (asyncio.CancelledError, TimeoutError, asyncio.TimeoutError)):
+                self._mark_cancelled(req_id)
+                self._send_soon(MT.TOOL_CANCEL, {
+                    "id": req_id, "reason": type(exc).__name__})
             raise
         finally:
             with self._lock:
@@ -133,12 +179,21 @@ class AsyncBridge:
         with self._lock:
             entry = self._pending.get(req_id)
             pending_keys = list(self._pending.keys())
+            cancelled_at = self._cancelled.pop(req_id, None)
+            self._last_activity = time.monotonic()
         if entry is None:
             # 타임아웃/취소로 이미 정리된 요청에 뒤늦게 도착한 결과 — 무시해도 안전(uuid라
             # 다른 요청과 오배정 불가). 진짜 id 불일치 버그도 여기 걸리므로 로그는 남긴다.
-            # pending 키를 함께 노출: 비었으면 지각 결과, 다른 키가 있으면 id 불일치로 구분.
-            logger.warning("bridge.resolve: 대기 없음 id=%s pending=%s "
-                           "(타임아웃 후 지각 결과 또는 id 불일치)", req_id, pending_keys)
+            # 원인을 셋으로 갈라 남긴다(예전 문구는 '취소'를 '타임아웃'으로 오도했다):
+            #   - cancelled_at 있음 → 서버가 포기한 요청의 지각 결과 (턴 종료·stop·정산 초과)
+            #   - pending 비었음   → 그 밖의 지각 결과
+            #   - pending 있음     → 진짜 id 불일치 의심 (계약 버그)
+            if cancelled_at is not None:
+                logger.warning("bridge.resolve: 취소된 요청의 지각 결과 id=%s (%.1fs 전 취소) "
+                               "— 부수효과만 흡수한다", req_id, time.monotonic() - cancelled_at)
+            else:
+                logger.warning("bridge.resolve: 대기 없음 id=%s pending=%s "
+                               "(지각 결과 또는 id 불일치)", req_id, pending_keys)
             return False
         fut = entry["future"]
         if fut.done():
@@ -151,6 +206,7 @@ class AsyncBridge:
     def heartbeat(self, req_id: str) -> bool:
         with self._lock:
             entry = self._pending.get(req_id)
+            self._last_activity = time.monotonic()
             if entry is not None:
                 # 연장하되 절대 상한(hard_deadline) 초과는 클램프 — 행 걸린 도구의 무한 연장 차단.
                 entry["deadline"] = min(time.monotonic() + entry["initial"], entry["hard_deadline"])
@@ -162,9 +218,35 @@ class AsyncBridge:
 
     @property
     def pending_ids(self) -> list[str]:
-        """현재 대기 중인 요청 id 목록(스레드 안전) — 수신 단 교차 로깅용."""
+        """현재 대기 중인 요청 id 목록(스레드 안전) — 수신 단 교차 로깅 + 턴 종료 게이트용.
+
+        비어 있지 않다 == **클라이언트가 이 턴을 위해 아직 일하고 있다**. 오케스트레이터는
+        이 값이 빌 때까지 턴을 끝내지 않는다(orchestrator._turn_can_end).
+        """
         with self._lock:
             return list(self._pending.keys())
+
+    @property
+    def last_activity(self) -> float:
+        """마지막 왕복 활동(request/resolve/heartbeat) 시각(monotonic)."""
+        with self._lock:
+            return self._last_activity
+
+    async def wait_settled(self, grace: float, poll: float = 0.1) -> list[str]:
+        """in-flight 위임 왕복이 끝날 때까지 유한 대기하고, 끝내 남은 id를 돌려준다.
+
+        SDK 제너레이터를 aclose()하면 도구 handler가 통째로 취소되므로, **닫기 전에**
+        진행 중인 왕복을 정산할 시간을 준다. 유예를 넘긴 것은 호출자가 포기하되,
+        `request()`의 취소 경로가 클라에 `tool_cancel`을 보낸다.
+        """
+        if not self.pending_ids or grace <= 0:
+            return self.pending_ids
+        deadline = time.monotonic() + grace
+        while True:
+            pending = self.pending_ids
+            if not pending or time.monotonic() >= deadline:
+                return pending
+            await asyncio.sleep(poll)
 
     def close(self) -> None:
         self._closed = True

@@ -6,8 +6,74 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-07-29 | [백그라운드 서브에이전트 오인 + 위임 왕복 강제 취소(CancelledError)](#백그라운드-서브에이전트-오인--위임-왕복-강제-취소cancellederror) | 해결 (P0~P3) |
 | 2026-07-28 | [서브에이전트를 스폰하고 턴이 조기 종료됨](#서브에이전트를-스폰하고-턴이-조기-종료됨) | 해결·커밋 `b0c50a9` |
 | 2026-07-26 | [모델 조기 `success` 종료 (GLM-5.2)](#모델-조기-success-종료-glm-52) | 관찰 — 서버 버그 아님, 후속 미반영 |
+
+---
+
+## 백그라운드 서브에이전트 오인 + 위임 왕복 강제 취소(CancelledError)
+- **날짜** 2026-07-29 · **기준 커밋** `a620be0` · **교차** [ws-transport.md](ws-transport.md) · [vscode-client.md](vscode-client.md)
+
+### 증상
+대규모 리뷰에서 모델이 병렬 서브에이전트 6개를 띄운 뒤 *"진행 중인 병렬 리뷰가 완료되는 대로
+이어서 정리해 드리겠습니다"* 만 남기고 턴이 끝났다(전송 버튼 재활성화). 이어서 물어도 같은 식으로
+또 끝났다. 서버 터미널:
+
+```
+INFO  bridge.request id=9744…33 종료: CancelledError:
+WARN  bridge.resolve: 대기 없음 id=9744…33 pending=[] (타임아웃 후 지각 결과 또는 id 불일치)
+```
+
+id는 일치했다 — 즉 **id 불일치도 타임아웃도 아니고 서버가 스스로 왕복을 끊은 것**이다.
+`b0c50a9`가 넣은 drain은 한 번도 발동하지 않았다.
+
+### 원인 (두 겹)
+1. **`active_agents`가 서브에이전트 생존의 지표가 아니었다.** SDK의 `Agent` 도구는 **기본이
+   백그라운드 스폰**이라 ToolResult가 "started in background" 확인용으로 **즉시** 온다.
+   `_translate`가 이걸 완료로 읽어 6개를 전부 `0.0s status=done`으로 마감 → `active_agents`가
+   비어 drain 게이트가 무력화 → 즉시 `break`. (로그 지문: **서브에이전트가 전부 `0.0s done`**)
+2. **턴 종료 게이트가 in-flight 위임 왕복을 보지 않았다.** `break` → `finally`의 `aclose()`가
+   SDK task group을 무너뜨려 **실행 중이던 위임 도구 handler가 CancelledError로 사망**.
+   `_delegate`는 `TimeoutError/ConnectionError`만 잡아 그대로 전파됐고, pending이 pop된 뒤
+   클라가 보낸 진짜 결과는 주인을 잃었다. 서브에이전트가 없어도 재현된다.
+   부수 피해: 클라가 **실제로 수행한 파일 수정**의 `side_effects`가 통째로 유실(수정 목록·diff 누락).
+
+프롬프트는 "결과를 기다리는 척하고 끝내지 마라"를 금지했지만, 모델에게 **동기 실행 수단
+(`run_in_background: false`)을 알려주지 않아** 지킬 방법이 없는 금지였다.
+
+### 해결 (P0~P3)
+- **P0-A `prompts.py`** — `Agent` 호출에 **`run_in_background: false` 필수**를 각인(+ 한 턴에 여러 개
+  발행하면 동기여도 병렬로 돈다는 점 명시). SDK 재구현 금지 원칙대로 *옵션·프롬프트로 유도*.
+- **P0-B `orchestrator.run`** — 종료 게이트 `_end_gate()`에 **`bridge.pending_ids`** 포함, 터미널
+  ResultMessage 시 pending도 drain 대상, `aclose()` **전에** `bridge.wait_settled(60s)`로 정산.
+  중지(stop) 시엔 유예 0 — 즉시 반응.
+- **P0-C `_begin_subagent`/`_translate`** — `run_in_background`를 기록해 **백그라운드 스폰의
+  ToolResult를 완료로 읽지 않는다**(`_note_background_ack`). 백그라운드만 남으면 왕복 무활동
+  `_SUBAGENT_QUIET_SECONDS`(30s)로 판정해 `incomplete`로 정직하게 정리.
+- **P1 취소 통지** — `protocol.TOOL_CANCEL` 신설. 서버가 왕복을 포기하면 클라가 실행을 중단.
+- **P2 지각 결과 흡수** — `Session.absorb_late_result()`가 주인 없는 결과의 부수효과만 반영.
+- **P3** — `ResultMessage`에는 `parent_tool_use_id`가 **없어** 기존 서브에이전트 귀속 가드가 사실상
+  죽은 코드임을 명시하고, 실제 안전망이 `_end_gate`임을 코드/로그로 남김.
+
+**drain 폴링 주의**: 게이트를 주기적으로 재평가해야 하는데 `wait_for(ait.__anext__(), t)`는 타임아웃
+시 `__anext__`을 취소해 async generator를 **손상**시킨다(재진입 불가). `asyncio.ensure_future` +
+`asyncio.wait`로 폴링하면 타임아웃이 나도 Task가 살아 있어 안전하다.
+
+### 검증
+`claude_agent_sdk` 스텁(“도구 handler는 query의 task group 자식, aclose 시 취소” 의미론 모사) +
+실제 `Orchestrator`/`AsyncBridge`/`Session` 구동 하니스로 6/6 통과: 사용자 사례 재현→해소,
+동기 대조군, 서브에이전트 없는 재현, 6개 병렬 동기 스폰, 정산 유예 초과(취소통지+흡수),
+중지 즉시 반응(0.00s). `python -m py_compile` · `tsc --noEmit` 통과.
+
+### 교훈 (재발 방지)
+- **"서브에이전트가 끝났다"의 근거를 ToolResult 하나에 의존하지 마라** — 백그라운드 스폰에서는
+  그게 *시작* 신호다. 스폰 인자(`run_in_background`)로 의미가 뒤집힌다.
+- **턴 종료 판정에는 클라이언트가 하고 있는 일(`bridge.pending_ids`)을 반드시 포함하라.**
+  서버가 아는 종료 신호만으로 끝내면 사용자 PC의 실제 작업을 잘라먹는다.
+- **`aclose()`는 파괴적이다** — SDK task group teardown = 위임 도구 handler 취소. 닫기 전에 정산.
+- **모델에게 금지만 시키고 수단을 안 주면 못 지킨다** — 금지 문구 옆에 항상 대안 인자를 적어라.
+- `wait_for`로 async generator의 `__anext__`을 폴링하지 마라(취소=손상). `asyncio.wait`를 써라.
 
 ---
 

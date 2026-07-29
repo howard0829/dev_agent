@@ -6,10 +6,14 @@ session_id), 그리고 이번 턴의 수정 파일/diff 누적을 보관한다.
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 
+from ..protocol import MessageType as MT
 from .bridge import AsyncBridge
+
+logger = logging.getLogger(__name__)
 
 # Windows 드라이브레터 경로 (C:\ , D:/ 등)
 _WIN_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
@@ -38,6 +42,37 @@ class Session:
 
     async def send(self, msg_type: str, payload: dict) -> None:
         await self.bridge.send(msg_type, payload)
+
+    async def apply_side_effects(self, side: dict, op: str = "") -> None:
+        """위임 도구가 보고한 부수효과를 세션에 반영하고 diff를 즉시 발송.
+
+        정상 왕복(tools/delegated._delegate)과 **지각 결과 흡수**(absorb_late_result)가
+        같은 경로를 쓰도록 여기로 모았다 — 한쪽만 고쳐 드리프트하는 것을 막는다.
+        """
+        side = side or {}
+        diffs = side.get("diffs") or {}
+        for path in (side.get("modified_files") or []):
+            self.modified_files.add(path)
+            if diffs.get(path):
+                self.diffs[path] = diffs[path]
+                await self.send(MT.MODIFIED_FILE_DIFF, {
+                    "file_path": path, "diff": diffs[path], "op": op})
+        for path in (side.get("created_files") or []):
+            self.modified_files.add(path)
+
+    async def absorb_late_result(self, req_id: str, payload: dict) -> None:
+        """[P2] 주인 없는(취소·타임아웃 후 지각) tool_result의 부수효과만 흡수한다.
+
+        도구 결과 본문은 이미 갈 곳(SDK 도구 handler)이 사라졌지만, **클라가 사용자 PC에서
+        실제로 수행한 파일 수정은 사라지지 않는다.** 이걸 버리면 write/edit이 실제로 일어난
+        파일이 UI 변경 목록·diff에서 통째로 누락된다. 결과는 못 쓰더라도 부수효과는 남긴다.
+        """
+        side = payload.get("side_effects") or {}
+        if not (side.get("modified_files") or side.get("created_files")):
+            return
+        logger.warning("지각 tool_result 부수효과 흡수 id=%s modified=%s created=%s",
+                       req_id, side.get("modified_files") or [], side.get("created_files") or [])
+        await self.apply_side_effects(side, op="(취소된 도구)")
 
     def update_from_user_message(self, payload: dict) -> None:
         self.workspace = payload.get("workspace", self.workspace)

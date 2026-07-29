@@ -64,7 +64,24 @@ export class ToolExecutor {
     // collectGlobMatches가 walk 예산(시간/방문수) 초과로 부분 결과를 반환했는지 — globFiles가 표기.
     private _lastGlobTruncated = false;
 
+    /**
+     * [P1] 실행 중인 위임 요청의 AbortController. 키=서버 tool_request의 id.
+     *
+     * 서버가 위임 왕복을 포기하면(턴 종료·중지·정산 유예 초과) `tool_cancel`을 보낸다.
+     * 통지가 없던 시절엔 아무도 읽지 않을 빌드/검색을 사용자 PC가 끝까지 돌렸다.
+     * 취소돼도 **결과는 그대로 되돌려 보낸다** — 서버가 부수효과(수정 파일/diff)만 흡수한다.
+     */
+    private _inflight: Map<string, AbortController> = new Map();
+
     constructor(private workspace: string) {}
+
+    /** 서버 tool_cancel 처리. 해당 id가 실행 중이면 중단 신호를 보낸다. */
+    cancel(requestId: string): boolean {
+        const ctrl = this._inflight.get(requestId);
+        if (!ctrl) return false;
+        ctrl.abort();
+        return true;
+    }
 
     /**
      * fs/child I/O를 타임아웃으로 감싼다 — 행 걸린 fs(네트워크 마운트·죽은 심볼릭)에서 단일
@@ -151,8 +168,11 @@ export class ToolExecutor {
         }
     }
 
-    async execute(req: { tool_name: string; arguments: Record<string, any> }): Promise<ToolResult> {
+    async execute(req: { tool_name: string; arguments: Record<string, any>; id?: string }): Promise<ToolResult> {
         const start = Date.now();
+        // [P1] 취소 가능한 실행으로 등록. id가 없으면(구버전 서버) 취소 불가 — 종전 동작.
+        const abort = new AbortController();
+        if (req.id) this._inflight.set(req.id, abort);
 
         try {
             // 워크스페이스 경계 검사 폐기 (재앙 명령만 차단하는 정책과 일관).
@@ -178,10 +198,11 @@ export class ToolExecutor {
                 case 'MultiEdit': result = await this.multiEdit(args); break;
                 case 'Glob':    result = await this.globFiles(args); break;
                 case 'Grep':    result = await this.grep(args); break;
-                case 'Bash':    result = await this.bash(args); break;
+                // 분 단위로 길어질 수 있는 도구만 취소 신호를 받는다(즉답 도구는 중단 의미 없음).
+                case 'Bash':    result = await this.bash(args, abort.signal); break;
                 // 웹 도구 (서버 빌트인 WebSearch/WebFetch를 shadow — 인터넷 되는 클라에서 native 실행)
-                case 'WebSearch': result = await this.webSearch(args); break;
-                case 'WebFetch':  result = await this.webFetch(args); break;
+                case 'WebSearch': result = await this.webSearch(args, abort.signal); break;
+                case 'WebFetch':  result = await this.webFetch(args, abort.signal); break;
                 default:
                     result = { output: `알 수 없는 도구: ${req.tool_name}`, success: false };
             }
@@ -193,6 +214,8 @@ export class ToolExecutor {
                 success: false,
                 duration: (Date.now() - start) / 1000,
             };
+        } finally {
+            if (req.id) this._inflight.delete(req.id);
         }
     }
 
@@ -955,7 +978,7 @@ export class ToolExecutor {
      * Linux: /bin/bash. Windows: WSL → Git Bash → PowerShell.
      * cwd는 워크스페이스. 출력 stdout+stderr 합쳐서 10000자 잘림.
      */
-    private async bash(args: { command: string; timeout?: number }) {
+    private async bash(args: { command: string; timeout?: number }, signal?: AbortSignal) {
         const command = args.command || '';
         if (!command.trim()) return { output: `❌ command가 비어 있습니다`, success: false };
         const shell = detectShell();
@@ -988,6 +1011,21 @@ export class ToolExecutor {
                     success: false,
                 });
             }, timeoutMs);
+            // [P1] 서버가 이 왕복을 포기했다 — 사용자 PC에서 계속 돌 이유가 없으니 즉시 죽인다.
+            const onAbort = () => {
+                if (resolved) return;
+                resolved = true;
+                clearTimeout(timer);
+                try { child.kill('SIGKILL'); } catch (_) { /* 무시 */ }
+                resolve({
+                    output: `⏹️ 서버가 요청을 취소해 명령을 중단했습니다: ${command.slice(0, 80)}`,
+                    success: false,
+                });
+            };
+            if (signal) {
+                if (signal.aborted) { onAbort(); return; }
+                signal.addEventListener('abort', onAbort, { once: true });
+            }
             child.stdout?.on('data', (d) => { stdout += d.toString(); });
             child.stderr?.on('data', (d) => { stderr += d.toString(); });
             child.on('error', (e) => {
@@ -1466,12 +1504,12 @@ export class ToolExecutor {
      * WebSearch — DuckDuckGo HTML 엔드포인트를 스크레이핑(무API키, ddgs가 내부적으로 하는 것과 동일).
      * 결과는 제목/URL/스니펫 목록. 모델은 이어서 web_fetch로 볼 URL을 고른다.
      */
-    private async webSearch(args: { query: string; max_results?: number }) {
+    private async webSearch(args: { query: string; max_results?: number }, signal?: AbortSignal) {
         const query = (args.query || '').trim();
         if (!query) return { output: '❌ query가 비어 있습니다', success: false };
         const maxResults = Math.max(1, Math.min(20, args.max_results || 6));
         const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-        const res = await this._httpGet(url, { timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024 });
+        const res = await this._httpGet(url, { timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024, signal });
         if (!res.ok) return { output: res.error!, success: false };
         const html = res.body!;
         if (this._looksBlocked(html, res.contentType)) {
@@ -1499,7 +1537,7 @@ export class ToolExecutor {
      * WebFetch — URL 전문 읽기. HTML → 본문 텍스트 추출(script/style 제거 + 태그 스트립 + 공백 정리).
      * SSRF 방어(사설/루프백/링크로컬 거부) · 리다이렉트 follow · 타임아웃 · 크기 상한 · 차단 감지.
      */
-    private async webFetch(args: { url: string }) {
+    private async webFetch(args: { url: string }, signal?: AbortSignal) {
         const raw = (args.url || '').trim();
         if (!raw) return { output: '❌ url이 비어 있습니다', success: false };
         let target: URL;
@@ -1514,7 +1552,7 @@ export class ToolExecutor {
                 success: false,
             };
         }
-        const res = await this._httpGet(target.toString(), { timeoutMs: 20_000, maxBytes: 2 * 1024 * 1024 });
+        const res = await this._httpGet(target.toString(), { timeoutMs: 20_000, maxBytes: 2 * 1024 * 1024, signal });
         if (!res.ok) return { output: res.error!, success: false };
         const body = res.body!;
         if (this._looksBlocked(body, res.contentType)) {
@@ -1547,10 +1585,16 @@ export class ToolExecutor {
      */
     private async _httpGet(
         url: string,
-        opts: { timeoutMs: number; maxBytes: number },
+        opts: { timeoutMs: number; maxBytes: number; signal?: AbortSignal },
     ): Promise<{ ok: boolean; body?: string; contentType?: string; finalUrl?: string; error?: string }> {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
+        // [P1] 서버 tool_cancel → 진행 중인 HTTP 요청도 함께 중단.
+        const onAbort = () => controller.abort();
+        if (opts.signal) {
+            if (opts.signal.aborted) controller.abort();
+            else opts.signal.addEventListener('abort', onAbort, { once: true });
+        }
         try {
             const dispatcher = this._getProxyDispatcher();
             const init: Parameters<typeof undiciFetch>[1] = {
@@ -1573,6 +1617,10 @@ export class ToolExecutor {
             return { ok: true, body, contentType, finalUrl: res.url };
         } catch (e: any) {
             if (e?.name === 'AbortError') {
+                // 서버 취소와 자체 타임아웃을 구분해 보고(원인 오도 방지).
+                if (opts.signal?.aborted) {
+                    return { ok: false, error: `⏹️ 서버가 요청을 취소해 중단했습니다 — ${url}` };
+                }
                 return { ok: false, error: `❌ 요청 실패: 요청 타임아웃 (${Math.round(opts.timeoutMs / 1000)}초 초과) — ${url}` };
             }
             const code = String(e?.cause?.code || e?.code || '');
@@ -1587,6 +1635,7 @@ export class ToolExecutor {
             return { ok: false, error: `❌ 요청 실패: ${msg} — ${url}` };
         } finally {
             clearTimeout(timer);
+            opts.signal?.removeEventListener('abort', onAbort);
         }
     }
 

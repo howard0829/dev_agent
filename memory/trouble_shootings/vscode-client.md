@@ -5,8 +5,17 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-07-29 | `tool_cancel` 수신 → 실행 중단 배선 (본문: [orchestration.md](orchestration.md#백그라운드-서브에이전트-오인--위임-왕복-강제-취소cancellederror)) | 해결·`0.1.6` |
 | 2026-07-28 | [사내 SSL 인터셉션에서 웹서칭 TLS 검증 실패 (undici 시스템 CA 미참조)](#사내-ssl-인터셉션에서-웹서칭-tls-검증-실패-undici-시스템-ca-미참조) | 해결·커밋 `0.1.5` |
 | 2026-07-28 | [undici 번들 시 Node 20 버전 충돌](#undici-번들-시-node-20-버전-충돌) | 해결 — `^6`로 고정 |
+
+---
+
+> **2026-07-29 교차 메모 (`0.1.6`)** — 서버가 위임 왕복을 포기하면 `tool_cancel`을 보낸다.
+> `ToolExecutor._inflight`(id→`AbortController`) + `cancel(id)`가 이를 받아 **Bash는 SIGKILL,
+> WebSearch/WebFetch는 fetch abort**로 중단한다(즉답 도구는 중단 의미가 없어 제외). 중요한 계약:
+> **취소돼도 `tool_result`는 그대로 보낸다** — 서버가 부수효과(수정 파일·diff)만 흡수하기 때문.
+> 통지가 없던 시절엔 아무도 읽지 않을 빌드를 사용자 PC가 끝까지 돌렸다.
 
 ---
 

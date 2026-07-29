@@ -31,6 +31,10 @@ class MessageType:
     AGENT_COMPLETE = "agent_complete"
     AGENT_ACTIVITY = "agent_activity"        # 서브에이전트(Agent 도구) 라이프사이클 — 라이브 패널
     TOOL_REQUEST = "tool_request"            # 워크스페이스 도구 위임
+    # 서버가 위임 왕복을 포기(취소·정산 유예 초과)했음을 클라에 알린다. 클라는 해당 id의
+    # 실행을 중단(abort)해 사용자 PC 자원 낭비를 막는다. 결과는 그래도 되돌려 보내면
+    # 서버가 부수효과(수정 파일/diff)만 흡수한다(ws/handler.py 지각 결과 처리).
+    TOOL_CANCEL = "tool_cancel"
     TOOL_CALL_UPDATE = "tool_call_update"
     STATUS_UPDATE = "status_update"
     MODIFIED_FILE_DIFF = "modified_file_diff"

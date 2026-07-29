@@ -7,6 +7,7 @@ tool_request를 위임하고 tool_result를 기다린 뒤 결과를 SDK 루프�
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -57,6 +58,13 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
     except (TimeoutError, ConnectionError) as e:
         logger.warning("도구 위임 실패 ← %s: %s", client_tool, e)
         return _text(f"도구 위임 실패: {e}", is_error=True)
+    except asyncio.CancelledError:
+        # SDK 제너레이터 종료(aclose)·stop 요청으로 이 handler가 취소된 경우. **삼키지 않고
+        # 재전파**해야 취소 semantics가 보존된다(ws-transport 교훈). 클라 통지(tool_cancel)와
+        # 지각 결과 흡수는 bridge/handler가 담당하므로 여기선 원인만 남긴다.
+        logger.warning("도구 위임 취소 ← %s (턴 종료/중지로 handler 취소) %s",
+                       client_tool, {k: args[k] for k in ("file_path", "path") if k in args})
+        raise
 
     output = result.get("output", "") or ""
     success = result.get("success", True)
@@ -72,18 +80,8 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
                        client_tool,
                        {k: args[k] for k in ("file_path", "path", "pattern") if k in args},
                        output[:500] or "(빈 응답)")
-    side = result.get("side_effects") or {}
-
-    # 부수효과 누적 + 수정 파일 diff 즉시 발송
-    diffs = side.get("diffs") or {}
-    for path in (side.get("modified_files") or []):
-        session.modified_files.add(path)
-        if diffs.get(path):
-            session.diffs[path] = diffs[path]
-            await session.send(MT.MODIFIED_FILE_DIFF, {
-                "file_path": path, "diff": diffs[path], "op": client_tool})
-    for path in (side.get("created_files") or []):
-        session.modified_files.add(path)
+    # 부수효과 누적 + 수정 파일 diff 즉시 발송 (지각 결과 흡수와 같은 경로 — session이 SSOT)
+    await session.apply_side_effects(result.get("side_effects") or {}, op=client_tool)
 
     await session.send(MT.TOOL_CALL_UPDATE, {
         "tool_name": client_tool,

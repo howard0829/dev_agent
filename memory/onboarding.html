@@ -98,8 +98,8 @@
   <h1>DeepAssist — 전체 구조 &amp; 동작 가이드</h1>
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전트 루프 대신 <b>Claude Agent SDK를 core로 감싸고</b>, 워크스페이스 도구를 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조·개발 환경·최초 query부터 출력까지의 처리 흐름을 개발자가 이해할 수 있도록 설명하는 가이드다.</p>
   <div class="meta">
-    <span class="tag">문서버전 <b>v1.5</b></span>
-    <span class="tag">기준 커밋 <b>789b064+</b></span>
+    <span class="tag">문서버전 <b>v1.6</b></span>
+    <span class="tag">기준 커밋 <b>a620be0+</b></span>
     <span class="tag">최종 갱신 <b>2026-07-29</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
     <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
@@ -286,6 +286,7 @@ bash -n start.sh</code></pre>
 <tr><td>서버 → 클라</td><td><code>session_init</code></td><td>세션 시작 — model·permission_mode 설정</td></tr>
 <tr><td>서버 → 클라</td><td><code>agent_text</code></td><td>모델 텍스트(스트리밍 누적, is_final)</td></tr>
 <tr><td>서버 → 클라</td><td><code>tool_request</code></td><td>워크스페이스 도구 위임(tool_name·arguments·id)</td></tr>
+<tr><td>서버 → 클라</td><td><code>tool_cancel</code></td><td>서버가 위임 왕복을 포기(턴 종료·중지·정산 유예 초과) → 클라가 해당 <code>id</code> 실행 중단(Bash SIGKILL·fetch abort). <b>결과는 그래도 되돌려 보낸다</b> — 서버가 부수효과만 흡수</td></tr>
 <tr><td>서버 → 클라</td><td><code>tool_call_update</code> · <code>status_update</code></td><td>도구 호출 기록 · 상태</td></tr>
 <tr><td>서버 → 클라</td><td><code>modified_file_diff</code></td><td>파일 수정 시 즉시 unified diff 발송</td></tr>
 <tr><td>서버 → 클라</td><td><code>agent_complete</code></td><td>턴 종료 — response·modified_files·diffs·metrics (턴당 1회)</td></tr>
@@ -351,7 +352,7 @@ bash -n start.sh</code></pre>
   <li><b>④  옵션 조립</b> — <code>run()</code>이 <code>begin_turn()</code> 후 <code>_build_options()</code>로 <code>ClaudeAgentOptions</code>를 만든다: 모델, <code>system_prompt</code>(claude_code 프리셋 + <code>DEEPASSIST_TOOL_GUIDE</code> + 클라 OS 노트), <code>disallowed_tools</code>(내장 6종), <code>allowed_tools</code>(위임/knowledge), <code>mcp_servers</code>(deepassist·knowledge·외부), permission·skills·<code>include_partial_messages=False</code>, <code>env</code>(ANTHROPIC_* 주입). <code>_augment_prompt()</code>로 첨부 컨텍스트를 프롬프트에 인라인.</li>
   <li><b>⑤⑥  스트리밍</b> — <code>async for msg in query(...)</code>. <code>AssistantMessage</code>의 <code>TextBlock</code>마다 <code>_translate()</code>가 <code>agent_text {is_final:false}</code>를 클라로 보내고, Webview는 누적 렌더.</li>
   <li><b>↻  도구 위임</b> — 모델이 <code>mcp__deepassist__*</code>를 호출하면 in-process handler가 클라로 왕복(§7). 파일 수정 시 <code>modified_file_diff</code> 즉시 발송.</li>
-  <li><b>⑦  종료</b> — <code>ResultMessage</code> 도착 시 <code>_translate()</code>가 완료 payload를 반환. <code>run()</code>은 <code>result_payload</code>·<code>saw_result=True</code> 세팅 후 <b>능동 <code>break</code></b>(§11 회귀 방어), <code>finally</code>에서 <code>aclose()</code>로 SDK 제너레이터/서브프로세스 종료.</li>
+  <li><b>⑦  종료 게이트</b> — <code>ResultMessage</code> 도착 시 <code>_translate()</code>가 완료 payload를 반환하고 <code>saw_result=True</code>가 된다. 하지만 <b>곧장 끝내지 않는다</b> — <code>_end_gate()</code>가 세 가지를 본다: <code>bridge.pending_ids</code>(클라가 아직 실행 중인 위임 왕복) · 동기 서브에이전트 생존 · 백그라운드 서브에이전트의 왕복 무활동(<code>_SUBAGENT_QUIET_SECONDS</code> 30s). 하나라도 걸리면 유한 예산(<code>_DRAIN_BUDGET_SECONDS</code> 1800s) 안에서 drain한다. 이때 게이트 재평가는 <code>asyncio.ensure_future</code>+<code>asyncio.wait</code> <b>폴링</b>으로 한다 — <code>wait_for</code>는 타임아웃 시 <code>__anext__</code>을 취소해 async generator를 손상시키기 때문. <code>finally</code>에서는 <code>aclose()</code> <b>전에</b> <code>bridge.wait_settled(60s)</code>로 진행 중인 왕복을 정산한다(<code>aclose()</code>가 SDK task group을 무너뜨려 위임 도구 handler를 취소하므로). 중지 요청이면 유예 0으로 즉시 종료. <span class="p-warn pill">주의</span> 백그라운드 스폰(<code>run_in_background</code>)의 Agent ToolResult는 <b>완료가 아니라 시작 확인</b>이다 — 완료로 읽으면 턴이 조기 종료된다.</li>
   <li><b>⑧⑨  완료 통지</b> — 루프 종료 후 <code>agent_complete</code>를 <b>딱 1회</b> 전송(response·modified_files·diffs·metrics). Webview <code>handleAgentComplete()</code>가 최종 렌더 + 도구 호출 expander + diff 카드 + 입력창 재활성화. <span class="p-warn pill">주의</span> response가 빈 문자열이면 마지막 스트리밍 텍스트를 유지한다(§10 GLM 조기종료 현상 참조).</li>
 </ol>
 
@@ -479,6 +480,7 @@ bash -n start.sh</code></pre>
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.6</b></td><td>2026-07-29</td><td><code>a620be0+</code></td><td><b>턴 종료 게이트 정비(P0~P3)</b> — 백그라운드 서브에이전트의 Agent ToolResult를 완료로 오인해 turn이 조기 종료되고, <code>aclose()</code>가 실행 중인 위임 도구 handler를 <code>CancelledError</code>로 죽이던 결함 수정. <code>_end_gate()</code>(pending 왕복·서브에이전트·무활동) + <code>bridge.wait_settled()</code> 정산 + <code>tool_cancel</code> 신설 + 지각 결과 부수효과 흡수(<code>Session.absorb_late_result</code>) + <code>prompts.py</code>에 <code>run_in_background: false</code> 각인. 클라 <code>0.1.6</code>(AbortController 배선). §5 프로토콜 표·§6 ⑦ 갱신.</td></tr>
 <tr><td><b>v1.5</b></td><td>2026-07-29</td><td><code>789b064+</code></td><td><b>코드 RAG 폐기</b> — <code>rag/code.py</code>·<code>parser/</code>·<code>chunker/</code>·<code>storage/</code>·<code>models.py</code>·<code>enricher.py</code> 및 tree-sitter 의존성 삭제. knowledge 도구가 <code>rag_search</code> 하나로 축소(<code>lookup_symbol</code>·<code>get_file_outline</code>·<code>get_callgraph</code> 제거). 문서(마크다운) RAG는 무손상 — 기존 코드 DB는 <code>_is_code_db()</code>로 목록·로드에서 제외. §4 컴포넌트·파일 표, §10 계약 표 갱신.</td></tr>
 <tr><td><b>v1.4</b></td><td>2026-07-26</td><td><code>9cdad99+</code></td><td>[H-2] 외부 MCP 도구 사전승인 배선 — <code>DEEPASSIST_MCP_SERVERS</code>로 등록한 서버 도구를 <code>allowed_tools</code>에 <code>mcp__&lt;name&gt;__*</code> glob으로 자동 추가(광고된 확장 경로 완성). §9 표 갱신.</td></tr>
 <tr><td><b>v1.3</b></td><td>2026-07-26</td><td><code>9cb6f88+</code></td><td>구조 리뷰 후속: 도구 레지스트리(SSOT, <code>tools/registry.py</code>) 도입 — 도구 정의 SSOT화. dead 설정(MAX_SESSIONS·AUTO_RAG) 폐기. 승인 게이트 스캐폴딩(§11-미검증, 기본 비활성). §9 <code>DEEPASSIST_AUTO_RAG</code> 제거·<code>DEEPASSIST_APPROVAL_TOOLS</code> 추가, §10 승인 게이트 갱신.</td></tr>
