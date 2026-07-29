@@ -42,14 +42,15 @@
 </head>
 <body>
 <h1>턴 종료·중단·리소스 회수 정비 + 다중 클라이언트 안전성</h1>
-<p><strong>날짜</strong> 2026-07-29 · <strong>커밋</strong> <code>4ab565f</code>‥<code>b555ca4</code>(12개) ·
+<p><strong>날짜</strong> 2026-07-29 · <strong>커밋</strong> <code>4ab565f</code>‥<code>9762ae3</code>(13개) ·
 <strong>기준</strong> <code>a620be0</code> · <strong>범위</strong> orchestration · ws-transport · tools · vscode-client · core-infra</p>
-<p class="filemeta">26 files changed, 1237 insertions(+), 99 deletions(-) · 클라 <code>0.1.5</code> → <code>0.1.8</code></p>
+<p class="filemeta">코드 21파일 +1008/−97 · 문서 별도 · 클라 <code>0.1.5</code> → <code>0.1.8</code></p>
 
 <div class="note">
 <b>한 줄 요약</b> — “병렬 리뷰 중 턴이 조기 종료된다”는 신고 하나에서 출발해, <b>턴 종료 판정 · 사용자 중단 ·
 리소스 회수 · 다중 클라이언트 안전성</b>까지 연쇄적으로 드러난 결함 <b>13건</b>을 고쳤다. 그 과정에서
 2026-07-26 구조 리뷰의 <b><code>[L-3]</code> 전제가 실측으로 틀린 것이 확인</b>되어 되돌렸다.
+<br><br>⚠ <b>다만 최초 신고 증상(“예고만 하고 종료”)은 아직 닫히지 않았다</b> — 9절 참조. 그 절이 이 보고서에서 가장 중요하다.
 </div>
 
 <div class="toc">
@@ -63,6 +64,7 @@
   <li><a href="#i6"><code>[L-3]</code> 정정 — 세션별 cwd 폐기 + 트랜스크립트 회수</a></li>
   <li><a href="#i7">정밀 코드 리뷰에서 찾은 부작용 3건</a></li>
   <li><a href="#i8">마무리 2건 — Glob/Grep 실제 중단 · rag 락 범위</a></li>
+  <li><a href="#i9"><b>재발 — “예고만 하고 종료”가 여전히 발생. 관측 수단 부재가 진짜 원인</b></a></li>
   <li><a href="#verify">검증</a> · <a href="#docs">문서 갱신</a> · <a href="#next">후속</a></li>
 </ol>
 </div>
@@ -70,12 +72,12 @@
 <h2>변경 파일 요약</h2>
 <table>
 <tr><th>파일</th><th>변경</th><th>±</th></tr>
-<tr><td><span class="chip srv">SRV</span> <code>deepassist/orchestrator.py</code></td><td><code>_end_gate</code>(턴 종료 게이트)·<code>finish_turn</code>(종료 통지 단일 창구)·백그라운드 서브에이전트 판정·drain 폴링 방식 교체·cwd 고정.</td><td>+173/−42</td></tr>
-<tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/session.py</code></td><td><code>turn_done</code>·<code>sdk_session_ids</code>·<code>apply_side_effects</code>·<code>absorb_late_result</code>·<code>agent_cwd</code>/<code>release</code>(트랜스크립트 회수)·<code>prune_agent_cwd</code>.</td><td>+208</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/orchestrator.py</code></td><td><code>_end_gate</code>(턴 종료 게이트)·<code>finish_turn</code>(종료 통지 단일 창구)·백그라운드 서브에이전트 판정·drain 폴링 방식 교체·cwd 고정·<b><code>_log_turn_summary</code>(턴 활동 요약)</b>.</td><td>+212/−43</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/session.py</code></td><td><code>turn_done</code>·<code>turn_tool_calls</code>/<code>turn_agents</code>(활동 계수)·<code>sdk_session_ids</code>·<code>apply_side_effects</code>·<code>absorb_late_result</code>·<code>agent_cwd</code>/<code>release</code>(트랜스크립트 회수)·<code>prune_agent_cwd</code>.</td><td>+216</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/bridge.py</code></td><td><code>is_disconnect</code>·<code>last_activity</code>·<code>wait_settled</code>·<code>_send_soon</code>/<code>_send_quiet</code>·취소 통지·지각 결과 로그 분류.</td><td>+141</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/handler.py</code></td><td>절단 예외 분류·태스크 예외 회수·<code>retired</code> 관리·즉시 종료 통지·세션 리소스 회수 호출.</td><td>+105</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/tools/knowledge.py</code></td><td>rag 호출 스레드 offload + <code>threading.Lock</code> 직렬화(락 범위는 호출 구간만).</td><td>+41</td></tr>
-<tr><td><span class="chip srv">SRV</span> <code>deepassist/tools/delegated.py</code></td><td><code>CancelledError</code> 로깅 후 재전파 · 부수효과 반영을 <code>session.apply_side_effects</code>로 통합.</td><td>+10/−12</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/tools/delegated.py</code></td><td><code>CancelledError</code> 로깅 후 재전파 · 부수효과 반영을 <code>session.apply_side_effects</code>로 통합.</td><td>+12/−13</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/protocol.py</code></td><td><code>TOOL_CANCEL</code> 메시지 타입 추가(서버→클라).</td><td>+4</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/config.py</code></td><td><code>CLAUDE_CONFIG_DIR</code> 추가(트랜스크립트 위치 SSOT).</td><td>+4</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/main.py</code></td><td>lifespan 시작 시 <code>prune_agent_cwd()</code> 호출.</td><td>+4</td></tr>
@@ -552,6 +554,97 @@ langchain·faiss·sentence-transformers를 끌어오고 모델까지 로드해 <
 불필요하게 줄섰다. import는 파이썬 자체 import 락으로 이미 스레드 안전하므로 락 밖으로 뺐다(위 5절 diff 참조).
 직렬화 보장은 그대로 — 3대 동시 호출 시 rag 동시 진입 최대 1 유지.</p>
 
+
+<!-- ══════════════════════ 9 ══════════════════════ -->
+<h2 id="i9">9. 재발 — “예고만 하고 종료”가 여전히 발생 <span class="chip srv">SRV</span></h2>
+<p class="filemeta">커밋 <code>9762ae3</code> · orchestration · <b>상태: 관측 반영, 원인 미확정</b></p>
+
+<h3>신고</h3>
+<p>위 1~8절을 모두 적용한 버전에서 <b>같은 증상이 재발했다.</b> “병렬 에이전트를 수행하고 결과가
+모이는 대로 종합 리뷰를 제공하겠다”고 말한 뒤 턴 종료, 전송 버튼 활성. 서버 로그의 마지막 줄:</p>
+<pre class="log">INFO: ResultMessage 수신 (subtype=success, num_turns=10)</pre>
+<p>사용자 지적: <em>“이러한 문제가 리비전 될 때 빈번하게 발생하고 있잖아. 분명 해당 내용이 발생될 때마다
+CLAUDE.md들과 memory에도 기록되지 않았어?”</em> — <b>맞는 지적이다.</b> 2026-07-26 이후 이 증상 계열은
+네 번 반복됐고(GLM 조기 <code>success</code> → 서브에이전트 drain → 백그라운드 오인 → 이번),
+그때마다 기록은 남겼지만 <b>매번 “그럴듯한 서버측 원인 하나”를 고쳤을 뿐</b>이다.</p>
+
+<h3>재현 — 세 가설이 모두 같은 로그를 낸다</h3>
+<p>먼저 위 한 줄이 무엇을 증명하는지 코드로 확정했다. <code>_end_gate</code>의 판정 근거인
+<code>active_agents</code>·<code>pending_ids</code>가 모두 비어 있어야만 저 지점에서 종료된다 —
+즉 <b>이번 건에서 흐름제어 게이트는 정상 동작했다.</b> 그렇다면 원인은 그 앞에 있다.</p>
+<p>가설 3종을 하니스(<code>deferred_end.py</code>)로 각각 구동했다.</p>
+<table>
+<tr><th>가설</th><th>실제로 벌어진 일</th><th>대응</th><th>구동 결과</th></tr>
+<tr><td><b>H1</b></td><td>Agent를 아예 호출하지 않고 텍스트로만 예고</td><td>프롬프트 문제</td><td>사용자 로그와 <b>동일</b></td></tr>
+<tr><td><b>H2</b></td><td>Agent 동기 스폰·정상 완료했는데 예고문으로 종료</td><td>순수 모델 행동</td><td>사용자 로그와 <b>동일</b></td></tr>
+<tr><td><b>H3</b></td><td>Agent 호출이 <b>인자 오류로 실패</b> → 포기</td><td><b>서버(우리) 잘못</b></td><td>사용자 로그와 <b>동일</b></td></tr>
+</table>
+<p>세 경우의 대응이 완전히 다른데 <b>서버 로그로는 구분할 수 없었다.</b> UI 상태(전송 버튼 활성)도 동일하다.</p>
+
+<div class="risk">
+<b>진짜 결함</b> — 흐름제어가 아니라 <b>“모델이 이 턴에 무엇을 했는지”를 서버가 기록하지 않은 것</b>이다.
+그래서 매 리비전마다 로그로 원인을 못 가르고, 후보 하나를 추측으로 고치고, 같은 신고를 다시 받았다.
+<b>안 고치면</b> — 이 순환이 계속된다. 다음에도 증상만 보고 또 다른 후보를 추측으로 고치게 된다.
+</div>
+<p>부수적으로, 서브에이전트 실패(<code>status=error</code>)조차 <code>INFO</code>에 묻혀 있었다 —
+H3의 <b>유일한 단서</b>인데도 성공과 같은 레벨로 흘렀다.</p>
+
+<h3>수정 — 관측만, 흐름제어 로직 무변경</h3>
+<pre class="diff"><span class="add">+    @staticmethod</span>
+<span class="add">+    def _log_turn_summary(session, result_payload, *, stopped: bool) -&gt; None:</span>
+<span class="add">+        """턴이 **실제로 무엇을 했는지** 한 줄로 남긴다 — 이 로그가 없어 원인을 못 갈랐다.</span>
+<span class="add">+</span>
+<span class="add">+        산출물이 하나도 없으면 WARNING으로 올린다 — 사용자에게는 '완료'로 보이는 턴이므로,</span>
+<span class="add">+        서버 로그만이 그것이 빈 턴이었음을 알 수 있는 유일한 창구다.</span>
+<span class="add">+        """</span>
+<span class="add">+        barren = (session.turn_tool_calls == 0 and not session.modified_files</span>
+<span class="add">+                  and n_agent - n_err &lt;= 0)</span>
+<span class="add">+        if barren and not stopped:</span>
+<span class="add">+            logger.warning(summary + " ← **산출물 없이 종료**. 원인 확인: 서브에이전트 실패 로그가"</span>
+<span class="add">+                           " 있으면 도구/인자 문제, 없으면 모델이 예고만 하고 끝낸 것(§11)", *args)</span></pre>
+<pre class="diff"><span class="ctx">         status = "error" if is_err else ("incomplete" if incomplete else "done")</span>
+<span class="add">+        session.turn_agents[status] = session.turn_agents.get(status, 0) + 1</span>
+<span class="add">+        if is_err:</span>
+<span class="add">+            # 실패는 INFO에 묻히면 안 된다 — 서브에이전트가 전부 실패하고 모델이 "결과가 모이면</span>
+<span class="add">+            # 정리하겠다"로 끝내는 사고의 **유일한 단서**가 이 줄이다. 실패 본문까지 남긴다.</span>
+<span class="add">+            detail = getattr(result_block, "content", "") if result_block is not None else ""</span>
+<span class="add">+            logger.warning("서브에이전트 실패: %s (id=%s, %.1fs) — %s", ...)</span>
+<span class="add">+        else:</span>
+<span class="ctx">             logger.info("서브에이전트 종료: %s (id=%s, %.1fs, status=%s)", ...)</span></pre>
+
+<h3>효과 — 이제 로그 한 줄로 갈린다</h3>
+<pre class="log">H1: 턴 종료 요약 — 위임도구 3회 · 서브에이전트 0개 · 수정파일 0개 · 응답 40자
+H2: 턴 종료 요약 — 위임도구 3회 · 서브에이전트 3개(done=3) · 수정파일 0개 · 응답 40자
+H3: WARNING 서브에이전트 실패: 파트 — Error: Agent tool does not accept parameter 'run_in_background'
+    WARNING 턴 종료 요약 — 위임도구 0회 · 서브에이전트 3개(error=3) · 수정파일 0개 ← **산출물 없이 종료**</pre>
+
+<div class="warn">
+<b>미확정 — H3라면 이 보고서 1절의 P0-A가 원인이다.</b> 프롬프트에
+<code>run_in_background: false</code>를 <b>“반드시 넣어라”</b>라고 강제했는데, 이 인자는
+<b>§11 미검증</b>으로 표시해 둔 것이다. SDK가 받지 않으면 Agent 호출이 통째로 실패하고 모델이
+재시도하다 포기한다 — <code>num_turns=10</code>과도 부합한다. 실서버 로그의
+<code>서브에이전트 실패</code> 유무로 확정한 뒤 되돌린다.
+</div>
+
+<div class="note">
+<b>“3번 연속 정상 동작” 보고에 대해</b> — <code>9762ae3</code>은 <b>동작을 바꾸지 않는다</b>(로그·카운터뿐,
+diff로 확인). 따라서 이 커밋이 증상을 고쳤을 수 없다. 이 실패는 모델 선택에 좌우되는 확률적 현상이라
+3연속 성공은 근거가 약하다(실패율 30%여도 3연속 성공 확률 34%). <b>해결로 간주하지 않는다.</b>
+성공 케이스의 <code>턴 종료 요약</code> 줄만으로도 H3 배제 여부는 먼저 판정할 수 있다.
+</div>
+
+<h3>교훈</h3>
+<ul>
+<li><b>증상이 반복되면 다음 수정 대상은 “원인”이 아니라 “원인을 가를 수단”이다.</b> 관측 없이 고치면
+    그럴듯한 후보를 하나씩 소거하며 같은 신고를 계속 받는다 — 실제로 4번 반복했다.</li>
+<li><b>턴이 끝날 때 그 턴이 무엇을 했는지 한 줄로 남겨라.</b> 사용자에게는 ‘완료’로 보이는 턴이므로
+    서버 로그가 “빈 턴”이었음을 알 수 있는 유일한 창구다.</li>
+<li><b>실패를 성공과 같은 로그 레벨에 두지 마라.</b> <code>status=error</code>가 INFO에 묻혀 결정적
+    단서가 사라졌다.</li>
+<li><b>§11 미검증 인자를 프롬프트로 “반드시 넣어라”라고 강제하지 마라</b> — 도구 호출이 통째로 실패해
+    모델이 포기하는 경로를 만든다. 유도하되 실패해도 진행되게 쓴다.</li>
+</ul>
+
 <!-- ══════════════════════ 검증 ══════════════════════ -->
 <h2 id="verify">검증</h2>
 <div class="note">
@@ -570,6 +663,7 @@ SDK가 설치되지 않은 개발 환경이라, <b><code>claude_agent_sdk</code>
 <tr><td><code>transcript_test.py</code></td><td>트랜스크립트 회수 범위(자기 것만)</td><td>12/12</td></tr>
 <tr><td><code>prune_test.py</code></td><td>기동 정리 안전성(형식 필터 + 소유자 생존)</td><td>11/11</td></tr>
 <tr><td><code>review_fixes.py</code></td><td>리뷰 발견 3건</td><td>6/6</td></tr>
+<tr><td><code>deferred_end.py</code></td><td>“예고만 하고 종료” 가설 3종 — 관측 전/후 구분 가능성</td><td>관측 전 구분 불가 → 후 구분됨</td></tr>
 <tr><td>정적</td><td><code>python -m py_compile</code> · <code>tsc --noEmit</code> · <code>bash -n start.sh</code></td><td>통과</td></tr>
 </table>
 <p class="filemeta">하니스는 저장소에 포함하지 않았다(테스트 스위트 부재 정책 유지). 필요 시 회귀 테스트로 정착 가능.</p>
@@ -590,6 +684,14 @@ SDK가 설치되지 않은 개발 환경이라, <b><code>claude_agent_sdk</code>
 
 <!-- ══════════════════════ 후속 ══════════════════════ -->
 <h2 id="next">후속 · 배포</h2>
+<div class="risk">
+<b>미해결 — 이 보고서에서 유일하게 닫히지 않은 항목</b> — “예고만 하고 종료”(9절). 관측만 반영했고
+원인은 미확정이다. 다음 재발 시 로그에 <code>← **산출물 없이 종료**</code> WARNING이 뜨고, 그 앞의
+<code>서브에이전트</code> 줄이 H1/H2/H3를 가른다. <b>H3(=<code>run_in_background</code> 인자 오류)로
+확정되면 1절 P0-A의 프롬프트를 되돌린다.</b> 성공 케이스의 <code>턴 종료 요약</code> 줄만으로도
+H3 배제 여부는 먼저 판정할 수 있다.
+</div>
+
 <div class="warn">
 <b>배포 필수</b> — 클라이언트 <code>0.1.8</code> 재빌드가 필요하다(<code>./build_client.sh</code> → 설치 →
 <b>Reload Window</b>). 그 전까지는 <code>tool_cancel</code>·연결 끊김 시 도구 회수·Glob/Grep 중단이 동작하지 않는다.
