@@ -1,38 +1,49 @@
-# DeepAssist 서버 의존성
+# DeepAssist 서버 의존성 (Python 3.10+)
 # 설치:  pip install -r requirements.txt
 #
 # 주: vLLM·LiteLLM은 이 리포 밖에서 별도로 실행하므로 여기 포함하지 않는다.
 #     (DeepAssist는 .env 의 ANTHROPIC_BASE_URL 로 외부 LiteLLM 에 접속한다)
 
-# --- 웹/WS 서버 ---
+# ── 웹/WS 서버 (deepassist/main.py, ws/) ──
 fastapi>=0.110
 uvicorn[standard]>=0.29
+# FastAPI WebSocket 백엔드. uvicorn[standard]가 이미 끌어오지만 직접 의존이므로 명시.
 websockets>=12.0
+# .env 로드 (config.py). 미설치여도 셸 환경변수로 동작하는 선택 의존이지만 기본 설치 권장.
 python-dotenv>=1.0
 
-# --- Core agent ---
+# ── Core agent ──
 # Claude Code를 라이브러리로 감싼 SDK. 내부에 native 바이너리 동봉.
+# 미설치 시에도 서버는 부팅되고 user_message에서만 sdk_missing을 반환한다(지연 import).
 claude-agent-sdk>=0.1.0
 
-# --- 관측/디버그 (DEBUG·telemetry 모드) ---
-opentelemetry-api
-opentelemetry-sdk
-opentelemetry-exporter-otlp
+# ══════════════════════════════════════════════════════════════════
+# 이하 RAG(리포 루트 rag/ — 서버직접 지식 도구) 전용.
+# 생략해도 서버는 정상 기동하며, knowledge 도구가 graceful 메시지를 반환한다.
+# ══════════════════════════════════════════════════════════════════
 
-# --- RAG (리포 루트 rag/ — dev_agent_client 재사용, 서버직접) ---
-langchain>=0.2.0,<1.0.0
-langchain-community>=0.2.0,<1.0.0
-langchain-core>=0.3.27,<0.4.0
-langchain-ollama>=0.2.0,<1.0.0
+# ── 벡터 검색 · 하이브리드 리트리버 (rag/base.py) ──
+langchain>=0.2.0,<1.0.0                 # EnsembleRetriever
+langchain-community>=0.2.0,<1.0.0       # FAISS, BM25Retriever
+langchain-core>=0.3.27,<0.4.0           # Document
+langchain-ollama>=0.2.0,<1.0.0          # OllamaEmbeddings (임베딩은 별도 Ollama 엔드포인트 필요)
 faiss-cpu>=1.7.4,<2.0.0
-rank_bm25>=0.2.2,<1.0.0
-sentence-transformers>=3.0.0,<4.0.0
+rank_bm25>=0.2.2,<1.0.0                 # BM25Retriever 런타임 백엔드
+sentence-transformers>=3.0.0,<4.0.0     # CrossEncoder 리랭커 (RERANKER_MODEL)
+
+# ── 문서 수집/파싱 (rag/markdown.py, rag/search.py) ──
 beautifulsoup4>=4.12.0,<5.0.0
 trafilatura>=1.6.0,<2.0.0
 requests>=2.31.0,<3.0.0
 tqdm>=4.66.0,<5.0.0
+
+# ── 코드 파싱 (rag/parser/, rag/constants.py) ──
 tree-sitter>=0.23.0,<1.0.0
 tree-sitter-python>=0.23.0,<1.0.0
 tree-sitter-c>=0.23.0,<1.0.0
 tree-sitter-cpp>=0.23.0,<1.0.0
 tree-sitter-java>=0.23.0,<1.0.0
+
+# ── 선택: rag/search.py의 외부 웹 검색 폴백 (지연 import, 없으면 해당 경로만 비활성) ──
+# 에이전트의 web_search 도구는 클라이언트가 실행하므로 이것과 무관하다.
+duckduckgo-search>=6.0.0

@@ -154,7 +154,7 @@ glob/grep/write/edit`)로만 읽고 편집**해야 한다. "서버가 Linux라 W
 
 | 바꾸는 것 | 함께 확인/수정할 곳 |
 |---|---|
-| **포트**(8000·4000·8080) | `.env(.sample)` · `start.sh`(8000) · `deepassist/config.py` · `README.txt`·`CLAUDE` · **클라이언트 `gtas.serverUrl`(8000)** · 외부 LiteLLM(4000)·vLLM(8080) 실행 설정 |
+| **포트**(8000·4000·8080) | `.env(.sample)` · `start.sh`(8000) · `deepassist/config.py` · `README.md`·`CLAUDE` · **클라이언트 `gtas.serverUrl`(8000)** · 외부 LiteLLM(4000)·vLLM(8080) 실행 설정 |
 | **WS 메시지 필드**(`protocol.py`) | 재사용 확장 `../dev_agent_client/shared/protocol.py` + 확장 src. 필드명이 1글자만 달라도 확장이 조용히 무시/오동작 |
 | **위임 도구명**(`config.CLIENT_TOOL_NAME`) | 클라이언트 `tool-executor`가 기대하는 tool_name. 불일치 시 도구 실행 실패(§11) |
 | **워크스페이스 도구 추가/삭제** | `config.DELEGATED_TOOLS` + `config.DISABLED_BUILTINS` + `tools/delegated.py`(build_delegated_server) + `orchestrator` allowed_tools + `prompts.py`(도구 지침). **5곳이 한 세트**. (단, `tools/registry.py`가 SSOT이므로 실제로는 registry 항목 추가만으로 config·delegated·orchestrator가 자동 파생됨 — 손으로 맞출 곳은 `prompts.py` 문구뿐) |
