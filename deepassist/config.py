@@ -70,6 +70,10 @@ BRIDGE_DIAG = _bool("DEEPASSIST_BRIDGE_DIAG", False)
 # Agent SDK 서브프로세스의 작업 디렉토리(서버측). session.workspace(클라 경로)를 쓰면
 # SDK가 'Working directory does not exist'로 실패한다(멀티 OS 불변식). 빈 서버 디렉토리 사용.
 AGENT_CWD = os.path.expanduser(os.getenv("DEEPASSIST_AGENT_CWD", "~/.deepassist/agent"))
+# Claude Code(SDK)의 설정/기록 디렉토리. **우리가 만든 변수가 아니라 SDK가 읽는 것**이라
+# 이름을 그대로 쓴다(env로 주면 서브프로세스도 같은 값을 본다). 대화 트랜스크립트가
+# <여기>/projects/<cwd 슬러그>/<세션id>.jsonl 로 쌓이며, 연결 종료 시 회수 대상이다.
+CLAUDE_CONFIG_DIR = os.path.expanduser(os.getenv("CLAUDE_CONFIG_DIR", "~/.claude"))
 
 # 외부 MCP 서버 (.env로 등록). JSON dict:
 #   stdio : {"name": {"command": "python", "args": ["path/to/server.py"]}}

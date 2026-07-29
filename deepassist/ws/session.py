@@ -6,6 +6,7 @@ session_id), 그리고 이번 턴의 수정 파일/diff 누적을 보관한다.
 
 from __future__ import annotations
 
+import glob
 import logging
 import os
 import re
@@ -27,17 +28,9 @@ _WIN_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 _SESSION_DIR_NAME = re.compile(r"^[0-9a-f]{32}$")
 
 # 세션 디렉토리 소유자 표식(그 디렉토리를 만든 DeepAssist 프로세스의 pid).
-# 기동 정리가 **살아있는 다른 인스턴스의 세션을 지우지 않도록** 하는 근거다.
+# 지금은 **더 이상 만들지 않는다**(cwd 고정) — 구버전이 남긴 디렉토리를 정리할 때
+# 그 인스턴스가 아직 살아있는지 확인하는 용도로 읽기만 한다.
 _OWNER_FILE = ".deepassist-owner"
-
-
-def _write_owner(path: str) -> None:
-    try:
-        with open(os.path.join(path, _OWNER_FILE), "w", encoding="utf-8") as f:
-            f.write(f"{os.getpid()}\n")
-    except OSError as e:
-        # 표식이 없으면 잔여로 간주되어 다음 기동에 지워질 뿐 — 치명적이지 않다.
-        logger.debug("소유자 표식 기록 실패: %s (%s)", path, e)
 
 
 def _owner_pid(path: str) -> int | None:
@@ -70,15 +63,15 @@ def _pid_alive(pid: int) -> bool:
 
 
 def prune_agent_cwd() -> int:
-    """기동 시 `AGENT_CWD`에 남은 세션 작업 디렉토리를 정리한다. 제거 개수를 반환.
+    """기동 시 `AGENT_CWD`에 남은 **구버전 세션 디렉토리**를 정리한다. 제거 개수를 반환.
 
-    정상 경로에서는 연결이 끝날 때 `Session.release()`가 회수하지만, 서버가 비정상
-    종료했거나 실행 태스크 정리가 제한 시간을 넘겨 **회수를 보류**한 경우 디렉토리가 남는다.
-    기동 시점에는 이 프로세스에 살아있는 세션이 없으므로 남은 것은 전부 잔여물이다.
+    지금은 cwd가 고정이라 세션별 하위 디렉토리를 더 이상 만들지 않는다. 이 함수는 세션별
+    cwd를 쓰던 버전이 남긴 `<uuid>` 디렉토리(내용은 비어 있다)를 치우는 **이행용**이며,
+    한동안 두었다가 현장 정리가 끝나면 제거해도 된다.
 
-    ⚠ 전제: 이 저장소는 **서버 1대 단일 인스턴스** 운용이다(`start.sh`가 기존 프로세스를
-      정리한다). 같은 `AGENT_CWD`를 공유하는 인스턴스를 동시에 띄우면 서로의 **살아있는**
-      세션 디렉토리를 지우게 되므로, 그런 구성에서는 `DEEPASSIST_AGENT_CWD`를 분리할 것.
+    안전장치 두 겹: ① 이름이 `uuid4().hex` 형식인 **디렉토리만** 대상,
+    ② 소유자 표식(`.deepassist-owner`)의 pid가 **살아 있으면 건너뛴다** — 같은 `AGENT_CWD`를
+    공유하는 구버전 인스턴스의 진행 중인 세션을 보호한다.
     """
     root = config.AGENT_CWD
     if not os.path.isdir(root):
@@ -124,6 +117,8 @@ class Session:
         self.attached_snippets: list[dict] = []    # {file,start_line,end_line,text}
         # Agent SDK 세션 연속성 (다음 턴 resume). init/result에서 채움.
         self.sdk_session_id: str | None = None
+        # 이 연결에서 본 SDK 세션 id 전부 — 연결 종료 시 트랜스크립트 회수 대상(release).
+        self.sdk_session_ids: set[str] = set()
         # 이번 실행에서 위임 도구가 보고한 부수효과.
         self.modified_files: set[str] = set()
         self.diffs: dict[str, str] = {}
@@ -212,42 +207,77 @@ class Session:
 
     def reset(self) -> None:
         self.sdk_session_id = None
+        # sdk_session_ids는 일부러 비우지 않는다 — 리셋 이전 턴이 남긴 트랜스크립트도
+        # 연결 종료 시 함께 회수해야 한다.
         self.begin_turn()
 
     # ── 세션 리소스 ──
     @property
     def agent_cwd(self) -> str:
-        """이 세션의 SDK 작업 디렉토리 경로(SSOT).
+        """SDK 서브프로세스의 작업 디렉토리 — **모든 세션이 공유하는 고정 경로**.
 
-        orchestrator가 `_build_options`에서 만들고, 연결 종료 시 `release()`가 지운다.
-        실제 파일 작업은 클라에 위임되므로 여기 남는 건 SDK의 세션/임시 파일뿐이다.
+        실측 결과 SDK는 이 디렉토리에 아무것도 쓰지 않는다(빈 껍데기). `cwd`는 프로세스를
+        spawn할 때 OS가 요구하는 자리 표시자일 뿐이고, 실제 파일 작업은 전부 클라에 위임된다.
+        세션별 상태는 여기가 아니라 `<CLAUDE_CONFIG_DIR>/projects/<cwd 슬러그>/`에 쌓인다.
+
+        ⚠ 예전에는 `AGENT_CWD/<session.id>`로 연결마다 쪼갰다([L-3]). 그 전제("여러 세션이
+          같은 cwd를 공유하면 SDK 세션/임시 파일이 간섭한다")가 실측으로 틀린 것이 확인됐다 —
+          간섭할 파일 자체가 cwd에 없다. 오히려 cwd를 쪼개면 슬러그가 매번 달라져 **접속 1회당
+          프로젝트 디렉토리 1개**가 영구히 생겼다. 고정하면 한 곳에 모이고, 세션 구분은 SDK가
+          파일명(`<세션id>.jsonl`)으로 한다 — 동시 세션도 파일이 갈려 안전하다.
         """
-        return os.path.join(config.AGENT_CWD, self.id)
+        return config.AGENT_CWD
 
     def ensure_agent_cwd(self) -> str:
-        """세션 작업 디렉토리를 만들고 **소유자 표식**을 남긴다. 경로를 반환.
+        """SDK 작업 디렉토리를 준비하고 경로를 반환(공유 경로라 생성만 한다)."""
+        os.makedirs(config.AGENT_CWD, exist_ok=True)
+        return config.AGENT_CWD
 
-        표식이 있어야 다른 인스턴스의 기동 정리가 이 세션을 살아있는 것으로 알아보고
-        건드리지 않는다(`prune_agent_cwd`).
+    def note_sdk_session(self, sid: str) -> None:
+        """SDK가 알려준 세션 id를 기록. resume 근거이자 트랜스크립트 회수 대상이다.
+
+        멀티턴에서 턴마다 새 id가 발급될 수 있으므로 **본 것을 모두** 모아 둔다 —
+        하나만 들고 있으면 앞 턴의 기록이 회수되지 않고 남는다.
         """
-        cwd = self.agent_cwd
-        os.makedirs(cwd, exist_ok=True)
-        _write_owner(cwd)
-        return cwd
+        if not sid:
+            return
+        self.sdk_session_id = sid
+        self.sdk_session_ids.add(sid)
+
+    def _transcript_paths(self) -> list[str]:
+        """이 세션이 서버에 남긴 대화 트랜스크립트 경로들.
+
+        cwd 슬러그를 재구성하지 않고 **세션 id(uuid)로 찾는다** — 슬러그 규칙은 Claude Code
+        내부 구현(§11 미검증)이라 바뀌면 조용히 빗나가지만, 세션 id는 전역 유일해 안전하다.
+        """
+        root = os.path.join(config.CLAUDE_CONFIG_DIR, "projects")
+        found: list[str] = []
+        for sid in self.sdk_session_ids:
+            found.extend(glob.glob(os.path.join(root, "*", f"{sid}.jsonl")))
+            found.extend(glob.glob(os.path.join(root, "*", f"{sid}.json")))
+        return found
 
     def release(self) -> None:
         """세션 리소스 회수 — 연결이 끝날 때 1회.
 
-        세션 작업 디렉토리는 **연결마다 새 uuid**로 만들어지므로, 지우지 않으면
-        재연결할 때마다 `AGENT_CWD` 아래에 디렉토리가 영구 누적된다.
+        회수 대상은 **대화 트랜스크립트**(`<CLAUDE_CONFIG_DIR>/projects/*/<세션id>.jsonl`)다.
+        연결이 끝나면 `sdk_session_id`가 사라져 연결 간 resume이 불가능하므로 이 파일은
+        기능적으로 쓰이지 않는데, 남겨두면 **접속할 때마다 모든 사용자의 대화 전문이 서버에
+        무기한 누적**된다. 정책상 연결 종료 시 회수한다.
+
+        ⚠ 공유 작업 디렉토리(`AGENT_CWD`)는 지우지 않는다 — 다른 세션이 쓰고 있다.
         ⚠ SDK 서브프로세스가 완전히 종료된 뒤에 부를 것(handler가 실행 태스크를 회수한 후).
         """
-        cwd = self.agent_cwd
-        if not os.path.isdir(cwd):
+        paths = self._transcript_paths()
+        if not paths:
             return
-        try:
-            shutil.rmtree(cwd)
-            logger.info("세션 작업 디렉토리 회수: %s", cwd)
-        except OSError as e:
-            # 회수 실패는 치명적이지 않다(다음 기동에서 남을 뿐) — 원인만 남긴다.
-            logger.warning("세션 작업 디렉토리 회수 실패: %s (%s)", cwd, e)
+        removed = 0
+        for path in paths:
+            try:
+                os.remove(path)
+                removed += 1
+            except OSError as e:
+                logger.warning("세션 트랜스크립트 회수 실패: %s (%s)", path, e)
+        if removed:
+            logger.info("세션 트랜스크립트 회수: %d개 (세션 %s)",
+                        removed, ", ".join(sorted(self.sdk_session_ids)))

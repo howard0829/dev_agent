@@ -154,13 +154,12 @@ class Orchestrator:
         # cwd는 클라이언트(다른 OS) 경로가 아니라 서버의 유효 디렉토리로 지정한다.
         # session.workspace(예: d:\KDK\...)를 cwd로 쓰면 SDK 서브프로세스가
         # 'Working directory does not exist'로 실패(멀티 OS 불변식). 실제 파일 접근은
-        # 위임 도구가 클라에서 수행하므로 SDK cwd는 무관. 빈 서버 디렉토리라 프로젝트 오염도 없음.
-        # [L-3] 세션별 cwd 격리 — 여러 세션이 같은 디렉토리를 공유하면 SDK가 그곳에 쓰는 세션/임시
-        # 파일이 동시성 간섭을 일으킬 수 있다. 실제 파일 작업은 위임되어 이 cwd는 플레이스홀더이지만,
-        # 세션 id로 하위 디렉토리를 분리해 안전하게 격리한다.
-        # 경로 SSOT는 Session.agent_cwd — 연결 종료 시 Session.release()가 같은 경로를 지운다.
-        # ensure_agent_cwd()가 소유자 표식(pid)까지 남겨, 다른 인스턴스의 기동 정리가
-        # 살아있는 이 세션을 지우지 않게 한다.
+        # 위임 도구가 클라에서 수행하므로 SDK cwd는 무관 — spawn에 필요한 자리 표시자일 뿐이다.
+        # [L-3 정정] 예전엔 세션별로 cwd를 쪼갰다("SDK 세션/임시 파일 간섭" 우려). 실서버 관찰로
+        # 그 전제가 틀린 것이 확인됐다 — cwd에는 **아무것도 쓰이지 않는다**. 세션 상태는
+        # <CLAUDE_CONFIG_DIR>/projects/<cwd 슬러그>/<세션id>.jsonl 에 쌓이므로, cwd를 쪼개면
+        # 오히려 접속 1회당 프로젝트 디렉토리가 하나씩 영구히 생겼다. 고정 경로로 되돌리고
+        # 세션 구분은 SDK의 파일명(세션id)에 맡긴다. 자세한 근거는 Session.agent_cwd 참조.
         opts["cwd"] = session.ensure_agent_cwd()
         if session.sdk_session_id:
             opts["resume"] = session.sdk_session_id  # 멀티턴 연속성
@@ -464,7 +463,7 @@ class Orchestrator:
                                [i["name"] for i in session.active_agents.values()])
             sid = getattr(msg, "session_id", None)
             if sid:
-                session.sdk_session_id = sid
+                session.note_sdk_session(sid)   # resume 근거 + 트랜스크립트 회수 대상 기록
             usage = getattr(msg, "usage", None) or {}
             subtype = getattr(msg, "subtype", None)
             logger.info("ResultMessage 수신 (subtype=%s, num_turns=%s)",
@@ -480,7 +479,7 @@ class Orchestrator:
         if name == "SystemMessage":
             sid = getattr(msg, "session_id", None)
             if sid:
-                session.sdk_session_id = sid
+                session.note_sdk_session(sid)   # resume 근거 + 트랜스크립트 회수 대상 기록
             return None
 
         if name == "UserMessage":
