@@ -34,9 +34,10 @@ API)은 module-map의 "계약 카탈로그"와 아래 "변경 시 확산" 표를
   기동**하고, **LiteLLM(4000)·vLLM(8080)은 이 리포 밖에서 별도로 실행**한다(같은 서버든 다른 곳이든 무방).
   DeepAssist는 `.env`의 `ANTHROPIC_BASE_URL`로 외부 LiteLLM에 접속한다. `start.sh`·health의
   `localhost`/`127.0.0.1`은 모두 **이 서버 호스트** 기준이다 — 클라이언트 머신의 localhost가 아니다.
-- **클라이언트**: **Windows 또는 Linux** 중 하나의 VSCode (vsix 빌드는 Node.js 20 LTS+ 필요). 확장이
+- **클라이언트**: **Windows 또는 Linux**의 VSCode (vsix 빌드는 Node.js 20 LTS+ 필요). 확장이
   파일/셸 도구를 **자기 OS에서 native 실행**한다. 서버는 클라이언트 워크스페이스를 직접 만지지
   않으며, 파일/셸은 위임 도구로 클라가 native 실행하고 서버는 경로를 **라벨로만 보유**한다.
+  **여러 사용자의 클라이언트가 이 서버 1대에 동시 접속한다** — 아래 다중 클라이언트 불변식 참조.
 - **연결**: 확장 ↔ 서버는 네트워크 WebSocket. 설정 `gtas.serverUrl = ws://<서버-IP>:8000`
   (localhost 아님). 서버는 `DEEPASSIST_HOST=0.0.0.0`으로 외부 접속을 받고, 방화벽/보안그룹에서
   8000 포트가 클라이언트에 열려 있어야 한다.
@@ -47,6 +48,24 @@ API)은 module-map의 "계약 카탈로그"와 아래 "변경 시 확산" 표를
 - 셸이 다르다(Linux `bash` vs Windows `git-bash`/`powershell`/`cmd`). 셸 감지·위험명령 차단은
   **클라이언트 tool-executor**가 담당한다. 서버는 POSIX 셸을 가정한 명령을 합성하지 않는다.
 - 줄바꿈(CRLF/LF)·파일 인코딩 차이에 민감한 도구 결과 처리에 주의.
+
+**다중 클라이언트 불변식 (서버 코드 수정 시 필수 고려) — 서버는 단일 프로세스·단일 이벤트 루프에
+여러 사용자의 세션을 함께 태운다. "내 세션 하나"만 생각하고 짜면 남의 세션을 망가뜨린다:**
+- **이벤트 루프를 막지 마라.** 한 클라의 동기 CPU/IO 작업이 도는 동안 **모든 클라**의 WS 수신
+  루프·위임 왕복·heartbeat·중지 요청이 함께 멈춘다. 동기 라이브러리 호출(RAG 등 서버직접 도구)은
+  반드시 `asyncio.to_thread`로 offload하고, **무거운 지연 import도 스레드 안에** 둔다.
+  (실측 사례: 2초 rag 검색 = 루프 지연 2.05s → offload 후 63ms. `deepassist/tools/CLAUDE.md`)
+- **상태는 연결 단위에만 둔다.** 모든 가변 상태는 `Session`/`AsyncBridge`가 소유한다.
+  `deepassist/`에 **모듈 수준 가변 상태를 만들지 말 것** — 만드는 순간 세션 간에 새어 나간다.
+  재사용 코드(`rag/`)의 락 없는 전역 캐시처럼 피할 수 없는 것은 **호출측에서 직렬화**한다.
+- **동기화 객체는 `threading` 계열로.** SDK가 in-process MCP handler를 WSHandler와 **다른 이벤트
+  루프/스레드**에서 호출할 수 있어(`ws/bridge.py`), 루프에 묶인 `asyncio.Lock/Semaphore`는 깨진다.
+- **공유 자원을 세션 소유로 착각하지 마라.** SDK 작업 디렉토리(`AGENT_CWD`)·`~/.claude`·rag 캐시는
+  전 세션 공용이다. 회수할 때는 **자기 것만** 확실한 키(세션 id 등)로 골라 지운다.
+  한 세션의 중지·끊김이 다른 세션에 어떤 영향도 주면 안 된다(`deepassist/ws/CLAUDE.md`).
+- **검증은 실측으로.** 다중 클라 문제는 단일 클라 테스트를 100% 통과한다. 이벤트 루프 tick 지연을
+  재고, 클라를 여러 대 동시에 붙여 상태 교차·오배정을 확인한다. ⚠ 관측 태스크를 작업 직후
+  취소하면 지연이 기록되기 전에 죽어 **가짜 통과**가 된다(실제로 한 번 놓칠 뻔했다).
 
 ## 명령어
 
@@ -163,7 +182,7 @@ glob/grep/write/edit`)로만 읽고 편집**해야 한다. "서버가 Linux라 W
 | **vLLM 모델** | 외부 LiteLLM의 vLLM 라우팅 모델 == 실제 vLLM 서빙 id(`VLLM_BASE_URL/v1/models`) |
 | **외부 LiteLLM 접속**(`ANTHROPIC_BASE_URL`·`ANTHROPIC_AUTH_TOKEN`) | `.env`(URL/토큰 기록) → 주입 지점 **3곳**: `config.py`(env 기본값) · `main.py`(os.environ.setdefault) · `orchestrator._build_options`(options.env) |
 | **LLM 프로바이더 기본값**(`DEEPASSIST_DEFAULT_PROVIDER`·`OPENAI_MODEL`·`OPENAI_BASE_URL`·`OPENAI_API_KEY`) | `.env(.sample)` → `config.py`(값+`llm_providers()`) → `ws/handler.py`(session_init `providers`·`default_provider`) → 클라 `extension.ts`(전달)·`settings-view.ts`(seed/hydrate)·`webview/settings/main.js`(프리필). OpenAI 모델 실행 폴백은 `orchestrator._resolve_model`, KEY 폴백은 `llm.py`. **비밀(KEY)은 webview로 내보내지 않고 서버측만 폴백** |
-| **서버 코드 일반** | 위 "멀티 OS 불변식" — 클라이언트 OS(Windows/Linux)를 가정하는 경로/셸 처리 금지 |
+| **서버 코드 일반** | 위 **"멀티 OS 불변식"**(클라 OS를 가정하는 경로/셸 처리 금지) + **"다중 클라이언트 불변식"**(이벤트 루프 블로킹·모듈 전역 가변 상태·공유 자원 회수 범위). 도메인별 상세: `deepassist/ws/CLAUDE.md`(세션 격리·리소스 회수) · `deepassist/tools/CLAUDE.md`(서버직접 도구 offload) |
 
 원칙: 값·계약은 **SSOT 한 곳**(코드 또는 `.env`)에 두고 나머지는 그곳을 참조. 부득이 복제한 값은
 이 표에 등재해 드리프트를 막는다.
