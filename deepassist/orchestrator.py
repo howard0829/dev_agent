@@ -57,8 +57,14 @@ _SETTLE_GRACE_SECONDS = 60.0
 
 # [P0-C] 백그라운드 서브에이전트가 남아 있을 때 "이제 정말 조용하다"고 볼 무활동 창(초).
 # 백그라운드 스폰은 완료를 ToolResult로 보고하지 않으므로(§11) 종료 신호를 기다릴 수 없다.
-# 대신 위임 왕복 활동이 이 시간만큼 끊기면 더 볼 일이 없다고 보고 미완으로 정리한다.
-_SUBAGENT_QUIET_SECONDS = 30.0
+#
+# ⚠ 무활동의 근거는 **SDK 스트림 + 위임 왕복 둘 다**여야 한다. 위임 왕복만 보면, 서브에이전트가
+#   LLM 추론 중일 때(도구를 안 부르는 구간) 브리지가 조용하다는 이유로 **살아있는 에이전트를
+#   죽은 것으로 오판**한다. 실제로 그래서 턴이 조기 종료되고, 그 뒤에 에이전트가 깨어나
+#   작업하는 사고가 났다("완료됐는데 잠시 후 서브에이전트가 수행됨").
+# 또한 창이 짧으면 안 된다 — LLM 한 턴이 30초를 넘는 것은 흔하다. 이 값은 '종료를 영영 보고하지
+#   않는' 병리 케이스의 안전망일 뿐이므로 넉넉히 잡는다.
+_SUBAGENT_QUIET_SECONDS = 180.0
 # drain 중 종료 게이트 재평가 주기(초). 스트림을 취소하지 않고 폴링하기 위한 창.
 _DRAIN_POLL_SECONDS = 0.5
 
@@ -269,6 +275,7 @@ class Orchestrator:
             # generator는 __aiter__가 self라 agen 그대로지만, 방어적으로 해석한다.
             ait = agen.__aiter__() if hasattr(agen, "__aiter__") else agen
             drain_deadline = 0.0
+            last_msg_at = time.monotonic()   # SDK 스트림에서 마지막 메시지를 받은 시각
             anext_task: asyncio.Task | None = None
             stopping = False        # 사용자 중지/취소 — 정산을 기다리지 않고 즉시 정리한다
             try:
@@ -288,14 +295,13 @@ class Orchestrator:
                                            _DRAIN_BUDGET_SECONDS, gate, len(session.active_agents),
                                            len(session.bridge.pending_ids))
                             break
-                        if gate == "quiet" and (
-                                time.monotonic() - session.bridge.last_activity
-                                >= _SUBAGENT_QUIET_SECONDS):
-                            # 백그라운드 서브에이전트만 남았고 위임 왕복도 이만큼 조용하다 —
-                            # 완료를 보고하지 않는 종류라 더 기다려도 신호가 오지 않는다.
-                            logger.warning("백그라운드 서브에이전트 %d개가 %.0fs간 무활동 — "
-                                           "미완으로 턴 종료(§11)",
-                                           len(session.active_agents), _SUBAGENT_QUIET_SECONDS)
+                        # 살아있다는 증거는 **둘 중 아무거나**면 된다: SDK 스트림 메시지(서브에이전트
+                        # 진행 보고 포함) 또는 위임 왕복. 둘 다 이 시간만큼 끊겨야 비로소 무활동이다.
+                        idle = time.monotonic() - max(session.bridge.last_activity, last_msg_at)
+                        if gate == "quiet" and idle >= _SUBAGENT_QUIET_SECONDS:
+                            logger.warning("백그라운드 서브에이전트 %d개가 %.0fs간 무활동"
+                                           "(스트림·위임 모두) — 미완으로 턴 종료(§11)",
+                                           len(session.active_agents), idle)
                             break
                     try:
                         if saw_result:
@@ -315,6 +321,7 @@ class Orchestrator:
                             msg = await ait.__anext__()
                     except StopAsyncIteration:
                         break                                 # 제너레이터 자연 종료
+                    last_msg_at = time.monotonic()   # 스트림이 살아있다는 증거(quiet 판정 근거)
                     logger.debug("SDK 메시지 수신: %s", type(msg).__name__)
                     rp = await self._translate(session, msg)
                     if rp is not None:                        # 메인 세션 ResultMessage payload
@@ -350,8 +357,12 @@ class Orchestrator:
                 if aclose is not None:
                     try:
                         await aclose()
-                    except Exception:  # noqa: BLE001 — 종료 정리는 best-effort
-                        pass
+                    except Exception as e:  # noqa: BLE001 — 종료 정리는 best-effort
+                        # ⚠ 삼키면 안 된다. aclose 실패 = SDK가 살아남았다는 뜻이고,
+                        #   그 뒤 서브에이전트가 계속 도는 사고의 직접 원인이 된다.
+                        logger.warning("SDK 제너레이터 종료(aclose) 실패 — %s: %s "
+                                       "(SDK가 살아남아 턴 종료 후에도 작업할 수 있다, §11)",
+                                       type(e).__name__, e)
         except asyncio.CancelledError:
             # 중지/리셋/연결종료. 통지는 이미 handler가 즉시 보냈을 수 있으므로 멱등 호출.
             await self.finish_turn(session, result_payload, stopped=True)

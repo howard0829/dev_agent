@@ -46,11 +46,15 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
     args = _normalize_path_args(args)      # 백슬래시 경로 → 슬래시 (Windows 방어)
     if session.turn_done:
         # 턴이 끝난 뒤(agent_complete 발송 후)에도 위임 요청이 온다 = SDK가 aclose 이후에도
-        # 살아서 도구를 부르고 있다는 뜻이다. 그 결과는 아무도 보지 않으며 사용자 PC 자원만
-        # 쓴다. 실제로 관측되면 흐름제어를 고쳐야 하므로 **반드시 눈에 띄게** 남긴다.
-        # (동작은 바꾸지 않는다 — 기전을 모른 채 차단하면 정상 경로를 깰 수 있다.)
-        logger.warning("⚠ 턴 종료 후 위임 도구 호출 — %s %s (SDK가 aclose 후에도 살아있음, §11)",
+        # 살아서 도구를 부르고 있다는 뜻이다(실사용에서 관측됨). 그 결과를 볼 사람이 없고,
+        # UI는 이미 다음 입력을 받는 상태다. 그런데도 실행하면 **사용자 PC에서 아무도 읽지 않을
+        # 파일 탐색·빌드가 계속 돌고**, 그 부수효과가 다음 턴의 수정 목록에 섞여 들어간다.
+        # → 클라로 보내지 않고 여기서 끊는다. 에이전트는 오류를 받고 멈춘다.
+        logger.warning("⚠ 턴 종료 후 위임 도구 호출 차단 — %s %s "
+                       "(SDK가 aclose 후에도 살아있음, §11)",
                        client_tool, {k: args[k] for k in ("file_path", "path") if k in args})
+        return _text("턴이 이미 종료되었습니다. 이 요청은 실행되지 않았습니다 "
+                     "(사용자에게 전달되지 않는 작업).", is_error=True)
     logger.info("도구 위임 → %s %s", client_tool, {k: args[k] for k in ("file_path", "path") if k in args})
     # 도구별 "{tool} 실행" status_update는 보내지 않는다 — 확장이 이 메시지를 Output 채널에
     # 매번 logger.log 하고 채팅에도 라인으로 렌더해 중복 출력됐다. 도구 호출 기록은
