@@ -159,9 +159,9 @@ class Orchestrator:
         # 파일이 동시성 간섭을 일으킬 수 있다. 실제 파일 작업은 위임되어 이 cwd는 플레이스홀더이지만,
         # 세션 id로 하위 디렉토리를 분리해 안전하게 격리한다.
         # 경로 SSOT는 Session.agent_cwd — 연결 종료 시 Session.release()가 같은 경로를 지운다.
-        session_cwd = session.agent_cwd
-        os.makedirs(session_cwd, exist_ok=True)
-        opts["cwd"] = session_cwd
+        # ensure_agent_cwd()가 소유자 표식(pid)까지 남겨, 다른 인스턴스의 기동 정리가
+        # 살아있는 이 세션을 지우지 않게 한다.
+        opts["cwd"] = session.ensure_agent_cwd()
         if session.sdk_session_id:
             opts["resume"] = session.sdk_session_id  # 멀티턴 연속성
         # ── 승인 게이트 배선 (§11-미검증) — APPROVAL_TOOLS 설정 시에만 활성 ──

@@ -26,6 +26,48 @@ _WIN_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 # 사용자가 둔 다른 파일/폴더는 절대 건드리지 않기 위한 안전장치.
 _SESSION_DIR_NAME = re.compile(r"^[0-9a-f]{32}$")
 
+# 세션 디렉토리 소유자 표식(그 디렉토리를 만든 DeepAssist 프로세스의 pid).
+# 기동 정리가 **살아있는 다른 인스턴스의 세션을 지우지 않도록** 하는 근거다.
+_OWNER_FILE = ".deepassist-owner"
+
+
+def _write_owner(path: str) -> None:
+    try:
+        with open(os.path.join(path, _OWNER_FILE), "w", encoding="utf-8") as f:
+            f.write(f"{os.getpid()}\n")
+    except OSError as e:
+        # 표식이 없으면 잔여로 간주되어 다음 기동에 지워질 뿐 — 치명적이지 않다.
+        logger.debug("소유자 표식 기록 실패: %s (%s)", path, e)
+
+
+def _owner_pid(path: str) -> int | None:
+    try:
+        with open(os.path.join(path, _OWNER_FILE), encoding="utf-8") as f:
+            return int(f.readline().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _pid_alive(pid: int) -> bool:
+    """해당 pid의 프로세스가 살아 있는가. **판단이 애매하면 살아있다고 본다**(보수적).
+
+    실패 방향을 한쪽으로 고정한다 — 최악이 "디렉토리 하나 남김"이지, 절대
+    "남의 살아있는 세션을 지움"이 되지 않게 한다.
+    """
+    if os.name != "posix":
+        # Windows의 os.kill은 signal 0도 TerminateProcess로 처리해 **대상을 죽인다**.
+        # 서버는 Ubuntu 전제지만, 다른 OS에서는 아예 확인하지 않고 보존한다.
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False                 # 확실히 죽었다 → 잔여물
+    except PermissionError:
+        return True                  # 다른 OS 사용자의 살아있는 프로세스 → 건드리지 않는다
+    except OSError:
+        return True                  # 판단 불가 → 보존
+    return True
+
 
 def prune_agent_cwd() -> int:
     """기동 시 `AGENT_CWD`에 남은 세션 작업 디렉토리를 정리한다. 제거 개수를 반환.
@@ -41,20 +83,31 @@ def prune_agent_cwd() -> int:
     root = config.AGENT_CWD
     if not os.path.isdir(root):
         return 0
-    removed, failed = 0, 0
+    me = os.getpid()
+    removed, failed, in_use = 0, 0, 0
     for name in sorted(os.listdir(root)):
         path = os.path.join(root, name)
         if not _SESSION_DIR_NAME.match(name) or not os.path.isdir(path):
             continue                      # 세션 디렉토리 형식이 아니면 손대지 않는다
+        # 다른 DeepAssist 인스턴스가 **지금 쓰고 있는** 세션이면 절대 건드리지 않는다.
+        # (표식이 없으면 구버전/기록 실패의 잔여물로 보고 정리한다.)
+        owner = _owner_pid(path)
+        if owner is not None and owner != me and _pid_alive(owner):
+            in_use += 1
+            logger.info("잔여 정리 건너뜀 — 다른 인스턴스(pid=%s)가 사용 중: %s", owner, path)
+            continue
         try:
             shutil.rmtree(path)
             removed += 1
         except OSError as e:
             failed += 1
             logger.warning("잔여 세션 디렉토리 정리 실패: %s (%s)", path, e)
-    if removed or failed:
-        logger.info("기동 정리 — 잔여 세션 작업 디렉토리 %d개 제거%s (%s)",
-                    removed, f", {failed}개 실패" if failed else "", root)
+    if removed or failed or in_use:
+        logger.info("기동 정리 — 잔여 세션 작업 디렉토리 %d개 제거%s%s (%s)",
+                    removed,
+                    f", {failed}개 실패" if failed else "",
+                    f", {in_use}개 사용 중 보존" if in_use else "",
+                    root)
     return removed
 
 
@@ -170,6 +223,17 @@ class Session:
         실제 파일 작업은 클라에 위임되므로 여기 남는 건 SDK의 세션/임시 파일뿐이다.
         """
         return os.path.join(config.AGENT_CWD, self.id)
+
+    def ensure_agent_cwd(self) -> str:
+        """세션 작업 디렉토리를 만들고 **소유자 표식**을 남긴다. 경로를 반환.
+
+        표식이 있어야 다른 인스턴스의 기동 정리가 이 세션을 살아있는 것으로 알아보고
+        건드리지 않는다(`prune_agent_cwd`).
+        """
+        cwd = self.agent_cwd
+        os.makedirs(cwd, exist_ok=True)
+        _write_owner(cwd)
+        return cwd
 
     def release(self) -> None:
         """세션 리소스 회수 — 연결이 끝날 때 1회.
