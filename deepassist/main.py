@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__, config
 from .ws.handler import WSHandler
+from .ws.session import prune_agent_cwd
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,9 @@ async def lifespan(app: FastAPI):
     logger.info(
         f"DeepAssist 시작 (port={config.DEEPASSIST_PORT}, model={config.DEEPASSIST_MODEL}, "
         f"base_url={config.ANTHROPIC_BASE_URL})")
+    # 이전 실행이 비정상 종료했거나 회수를 보류한 세션 작업 디렉토리 정리.
+    # 기동 시점엔 살아있는 세션이 없으므로 남은 것은 전부 잔여물이다(단일 인스턴스 전제).
+    prune_agent_cwd()
     yield
     logger.info("DeepAssist 종료")
 

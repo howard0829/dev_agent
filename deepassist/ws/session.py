@@ -21,6 +21,42 @@ logger = logging.getLogger(__name__)
 # Windows 드라이브레터 경로 (C:\ , D:/ 등)
 _WIN_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 
+# 세션 작업 디렉토리 이름 = `uuid4().hex`(32자리 소문자 16진).
+# 기동 시 잔여 정리는 **이 형식에 정확히 맞는 디렉토리만** 지운다 — AGENT_CWD 아래에
+# 사용자가 둔 다른 파일/폴더는 절대 건드리지 않기 위한 안전장치.
+_SESSION_DIR_NAME = re.compile(r"^[0-9a-f]{32}$")
+
+
+def prune_agent_cwd() -> int:
+    """기동 시 `AGENT_CWD`에 남은 세션 작업 디렉토리를 정리한다. 제거 개수를 반환.
+
+    정상 경로에서는 연결이 끝날 때 `Session.release()`가 회수하지만, 서버가 비정상
+    종료했거나 실행 태스크 정리가 제한 시간을 넘겨 **회수를 보류**한 경우 디렉토리가 남는다.
+    기동 시점에는 이 프로세스에 살아있는 세션이 없으므로 남은 것은 전부 잔여물이다.
+
+    ⚠ 전제: 이 저장소는 **서버 1대 단일 인스턴스** 운용이다(`start.sh`가 기존 프로세스를
+      정리한다). 같은 `AGENT_CWD`를 공유하는 인스턴스를 동시에 띄우면 서로의 **살아있는**
+      세션 디렉토리를 지우게 되므로, 그런 구성에서는 `DEEPASSIST_AGENT_CWD`를 분리할 것.
+    """
+    root = config.AGENT_CWD
+    if not os.path.isdir(root):
+        return 0
+    removed, failed = 0, 0
+    for name in sorted(os.listdir(root)):
+        path = os.path.join(root, name)
+        if not _SESSION_DIR_NAME.match(name) or not os.path.isdir(path):
+            continue                      # 세션 디렉토리 형식이 아니면 손대지 않는다
+        try:
+            shutil.rmtree(path)
+            removed += 1
+        except OSError as e:
+            failed += 1
+            logger.warning("잔여 세션 디렉토리 정리 실패: %s (%s)", path, e)
+    if removed or failed:
+        logger.info("기동 정리 — 잔여 세션 작업 디렉토리 %d개 제거%s (%s)",
+                    removed, f", {failed}개 실패" if failed else "", root)
+    return removed
+
 
 class Session:
     def __init__(self, bridge: AsyncBridge):
