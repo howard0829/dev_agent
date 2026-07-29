@@ -63,58 +63,46 @@ def _rrf_merge(results_per_db: List[List[Document]], top_k: int, k: int = 60) ->
     return [docs_map[key] for key in sorted_keys[:top_k]]
 
 
-def _detect_rag_type(db_path: str) -> str:
-    """DB 경로 내 인덱스 파일로 RAG 유형(markdown/code) 자동 감지"""
-    if os.path.exists(os.path.join(db_path, "symbol_index.pkl")):
-        return "code"
-    return "markdown"
+def _is_code_db(db_path: str) -> bool:
+    """폐기된 코드 RAG로 구축된 DB인지 판별한다.
+
+    코드 RAG는 폐기되어 이 DB들은 더 이상 로드할 수 없다. 디스크에 남아 있어도
+    마크다운 RAG로 잘못 로드하면 문서 검색 결과가 오염되므로 목록 단계에서 제외한다.
+    """
+    return (os.path.exists(os.path.join(db_path, "symbol_index.pkl"))
+            or os.path.exists(os.path.join(db_path, "project_meta.pkl")))
 
 
-def _detect_source_type(source_path: str) -> str:
-    """소스 경로의 파일 확장자 분포로 RAG 유형 자동 결정"""
-    code_exts = {'.py', '.c', '.cpp', '.h', '.hpp', '.cc', '.java', '.js', '.ts'}
-    md_exts = {'.md'}
-
+def _has_markdown_source(source_path: str) -> bool:
+    """소스 경로에 마크다운(.md)이 있는지 확인 (구축 대상 검증용)."""
     source_path = os.path.abspath(os.path.expanduser(source_path))
     if os.path.isfile(source_path):
-        ext = os.path.splitext(source_path)[1].lower()
-        return "code" if ext in code_exts else "markdown"
+        return os.path.splitext(source_path)[1].lower() == ".md"
 
-    code_count = 0
-    md_count = 0
     for root, dirs, filenames in os.walk(source_path):
-        dirs[:] = [d for d in dirs if d not in {'.venv', 'venv', 'node_modules', '__pycache__', '.git', 'build', 'dist'}]
-        for f in filenames:
-            ext = os.path.splitext(f)[1].lower()
-            if ext in code_exts:
-                code_count += 1
-            elif ext in md_exts:
-                md_count += 1
-
-    if code_count > 0 and md_count == 0:
-        return "code"
-    elif md_count > 0 and code_count == 0:
-        return "markdown"
-    elif code_count > md_count:
-        return "code"
-    return "markdown"
+        dirs[:] = [d for d in dirs if d not in {'.venv', 'venv', 'node_modules',
+                                                '__pycache__', '.git', 'build', 'dist'}]
+        if any(os.path.splitext(f)[1].lower() == ".md" for f in filenames):
+            return True
+    return False
 
 
 def _load_and_search(db_path: str, query: str, top_k: int) -> List[Document]:
     """단일 DB를 로드하고 검색 결과를 반환. DB가 없으면 빈 리스트."""
-    from rag import MarkdownRAG, CodeRAG
-
     db_path = os.path.abspath(os.path.expanduser(db_path))
 
     if db_path in _rag_cache:
         return _rag_cache[db_path].retrieve(query, top_k=top_k)
 
-    rag_type = _detect_rag_type(db_path)
+    # 코드 RAG DB는 폐기 — 마크다운으로 잘못 로드하지 않도록 여기서도 차단한다.
+    # (무거운 rag import보다 먼저 판정해 불필요한 로드를 피한다)
+    if _is_code_db(db_path):
+        logger.warning("폐기된 코드 RAG DB를 건너뜁니다: %s", db_path)
+        return []
 
-    if rag_type == "code":
-        rag = CodeRAG(db_store_path=db_path)
-    else:
-        rag = MarkdownRAG(db_store_path=db_path)
+    from rag import MarkdownRAG
+
+    rag = MarkdownRAG(db_store_path=db_path)
 
     if not rag.is_db_exists():
         return []
@@ -129,42 +117,13 @@ def _format_results(docs: List[Document]) -> str:
     for i, doc in enumerate(docs):
         meta = doc.metadata
         source = meta.get("source", "Unknown")
-        chunk_type = meta.get("chunk_type", "")
 
-        if chunk_type in ("file_summary", "function", "class", "subchunk", "declarations"):
-            # 코드 RAG 결과
-            language = meta.get("language", "")
-            hierarchy = meta.get("hierarchy", "")
-            signature = meta.get("signature", "")
-            line_range = meta.get("line_range", "")
-            req_ids = meta.get("requirement_ids", [])
-
-            project = meta.get("project", "")
-            header_parts = [f"[결과 {i+1}]"]
-            if project:
-                header_parts.append(f"프로젝트: {project}")
-            header_parts.append(f"파일: {source}")
-            if language:
-                header_parts.append(f"언어: {language}")
-            if chunk_type:
-                header_parts.append(f"유형: {chunk_type}")
-            if line_range:
-                header_parts.append(f"라인: {line_range[0]}-{line_range[1]}")
-            if hierarchy:
-                header_parts.append(f"계층: {hierarchy}")
-            if req_ids:
-                header_parts.append(f"Req IDs: {', '.join(req_ids[:10])}")
-            header = " | ".join(header_parts)
-            if signature and chunk_type != "file_summary":
-                header += f"\n  시그니처: {signature}"
-        else:
-            # 마크다운 RAG 결과
-            doc_name = meta.get("doc_name", "")
-            section = meta.get("section", meta.get("Header 2", "N/A"))
-            page = meta.get("page", "")
-            doc_info = f"문서: {doc_name} | " if doc_name else ""
-            page_info = f" | 페이지: {page}" if page else ""
-            header = f"[결과 {i+1}] {doc_info}파일: {source} | 섹션: {section}{page_info}"
+        doc_name = meta.get("doc_name", "")
+        section = meta.get("section", meta.get("Header 2", "N/A"))
+        page = meta.get("page", "")
+        doc_info = f"문서: {doc_name} | " if doc_name else ""
+        page_info = f" | 페이지: {page}" if page else ""
+        header = f"[결과 {i+1}] {doc_info}파일: {source} | 섹션: {section}{page_info}"
 
         output.append(f"{header}\n{doc.page_content.strip()}")
     return ("\n" + "-"*50 + "\n").join(output)
@@ -242,14 +201,12 @@ def _list_all_dbs() -> List[dict]:
         if not os.path.exists(os.path.join(db_path, "faiss_index")):
             continue
 
-        db_info = {"path": db_path, "type": "unknown", "name": entry}
+        # 폐기된 코드 RAG DB는 목록에서 제외한다. 남겨두면 마크다운 RAG로 잘못
+        # 로드되어 문서 검색 결과가 오염된다(디스크의 DB 자체는 지우지 않는다).
+        if _is_code_db(db_path):
+            continue
 
-        project_meta_path = os.path.join(db_path, "project_meta.pkl")
-        if os.path.exists(project_meta_path):
-            meta = _safe_pickle_load(project_meta_path)
-            db_info["type"] = "code"
-            db_info["name"] = meta.get("project_name", entry)
-            db_info["project_root"] = meta.get("project_root", "")
+        db_info = {"path": db_path, "type": "unknown", "name": entry}
 
         doc_meta_path = os.path.join(db_path, "doc_meta.pkl")
         if os.path.exists(doc_meta_path):
@@ -267,25 +224,30 @@ def _list_all_dbs() -> List[dict]:
 # ──────────────────────────────────────────────
 
 def build_knowledge_db(source_path: str, db_path: str = "", force_rebuild: bool = False) -> str:
-    """파일/폴더를 청킹·임베딩하여 Vector DB를 구축하고 디스크에 저장"""
-    from rag import MarkdownRAG, CodeRAG
+    """마크다운 문서를 청킹·임베딩하여 Vector DB를 구축하고 디스크에 저장.
 
+    코드 RAG는 폐기되었다 — 마크다운(.md)이 없는 소스는 조용히 오인덱싱하지 않고
+    명시적으로 거부한다.
+    """
     resolved_db_path = db_path.strip() if db_path.strip() else _auto_db_path(source_path)
     resolved_db_path = os.path.abspath(os.path.expanduser(resolved_db_path))
 
     try:
-        src_type = _detect_source_type(source_path)
+        if not _has_markdown_source(source_path):
+            return ("❌ 마크다운(.md)이 없는 소스는 인덱싱할 수 없습니다: "
+                    f"{source_path}\n"
+                    "   코드 RAG(소스코드 인덱싱)는 폐기되었습니다. "
+                    "문서 RAG는 마크다운 문서만 지원합니다.")
 
-        if src_type == "code":
-            rag = CodeRAG(db_store_path=resolved_db_path)
-        else:
-            rag = MarkdownRAG(db_store_path=resolved_db_path)
+        from rag import MarkdownRAG
+
+        rag = MarkdownRAG(db_store_path=resolved_db_path)
 
         if rag.is_db_exists() and not force_rebuild:
-            return f"✅ 기존 DB 재사용 ({src_type}): {resolved_db_path}\n(재구축하려면 force_rebuild=True 로 호출하세요)"
+            return f"✅ 기존 DB 재사용: {resolved_db_path}\n(재구축하려면 force_rebuild=True 로 호출하세요)"
 
         rag._build_from_source(source_path)
-        return f"✅ DB 구축 완료 ({src_type}): {resolved_db_path}"
+        return f"✅ DB 구축 완료: {resolved_db_path}"
 
     except Exception as e:
         return f"❌ DB 구축 중 오류가 발생했습니다: {e}"
@@ -719,163 +681,3 @@ def search_wikipedia(query: str, lang: str = "ko", top_k: int = 2, mode: str = "
 
     except Exception as e:
         return f"❌ Wikipedia 검색 중 오류가 발생했습니다: {str(e)}"
-
-
-# ──────────────────────────────────────────────
-# 새 기능: 심볼 조회, 파일 아웃라인, 콜 그래프
-# ──────────────────────────────────────────────
-
-def lookup_symbol(symbol: str, db_path: str = "") -> str:
-    """심볼 정의를 검색하여 소스코드와 위치를 반환한다."""
-    try:
-        from rag.code import CodeRAG
-
-        dbs = _list_all_dbs()
-        code_dbs = [db for db in dbs if db.get("type") == "code"]
-
-        if db_path:
-            paths = [p.strip() for p in db_path.split(",") if p.strip()]
-        elif code_dbs:
-            paths = [db["path"] for db in code_dbs]
-        else:
-            return "❌ 구축된 CodeRAG DB가 없습니다."
-
-        for path in paths:
-            cache_key = os.path.abspath(path)
-            if cache_key in _rag_cache:
-                rag = _rag_cache[cache_key]
-            else:
-                rag = CodeRAG(db_store_path=path)
-                if not rag.is_db_exists():
-                    continue
-                rag.load_db()
-                _rag_cache[cache_key] = rag
-
-            if not isinstance(rag, CodeRAG):
-                continue
-
-            result = rag.lookup_symbol(symbol)
-            if result:
-                parts = [f"## {result.get('name', symbol)}"]
-                if result.get("file_path") or result.get("file"):
-                    parts.append(f"파일: {result.get('file_path') or result.get('file')}")
-                if result.get("signature"):
-                    parts.append(f"시그니처: {result['signature']}")
-                line_start = result.get("line_start", 0)
-                line_end = result.get("line_end", 0)
-                if line_start:
-                    parts.append(f"라인: {line_start}-{line_end}")
-                if result.get("code"):
-                    parts.append(f"\n```\n{result['code']}\n```")
-                return "\n".join(parts)
-
-        return f"❌ 심볼 '{symbol}'을 찾을 수 없습니다."
-
-    except Exception as e:
-        return f"❌ 심볼 조회 중 오류: {str(e)}"
-
-
-def get_file_outline(file_path: str, db_path: str = "") -> str:
-    """파일 구조 요약(함수/클래스 목록)을 반환한다."""
-    try:
-        from rag.code import CodeRAG
-
-        dbs = _list_all_dbs()
-        code_dbs = [db for db in dbs if db.get("type") == "code"]
-
-        if db_path:
-            paths = [p.strip() for p in db_path.split(",") if p.strip()]
-        elif code_dbs:
-            paths = [db["path"] for db in code_dbs]
-        else:
-            return "❌ 구축된 CodeRAG DB가 없습니다."
-
-        for path in paths:
-            cache_key = os.path.abspath(path)
-            if cache_key in _rag_cache:
-                rag = _rag_cache[cache_key]
-            else:
-                rag = CodeRAG(db_store_path=path)
-                if not rag.is_db_exists():
-                    continue
-                rag.load_db()
-                _rag_cache[cache_key] = rag
-
-            if not isinstance(rag, CodeRAG):
-                continue
-
-            result = rag.get_file_outline(file_path)
-            if result:
-                return result
-
-        return f"❌ 파일 '{file_path}'의 아웃라인을 찾을 수 없습니다."
-
-    except Exception as e:
-        return f"❌ 파일 아웃라인 조회 중 오류: {str(e)}"
-
-
-def get_callgraph(function_name: str, db_path: str = "", depth: int = 2) -> str:
-    """함수의 콜 그래프(호출하는 함수 + 호출받는 함수)를 반환한다."""
-    try:
-        from rag.code import CodeRAG
-
-        dbs = _list_all_dbs()
-        code_dbs = [db for db in dbs if db.get("type") == "code"]
-
-        if db_path:
-            paths = [p.strip() for p in db_path.split(",") if p.strip()]
-        elif code_dbs:
-            paths = [db["path"] for db in code_dbs]
-        else:
-            return "❌ 구축된 CodeRAG DB가 없습니다."
-
-        for path in paths:
-            cache_key = os.path.abspath(path)
-            if cache_key in _rag_cache:
-                rag = _rag_cache[cache_key]
-            else:
-                rag = CodeRAG(db_store_path=path)
-                if not rag.is_db_exists():
-                    continue
-                rag.load_db()
-                _rag_cache[cache_key] = rag
-
-            if not isinstance(rag, CodeRAG):
-                continue
-
-            result = rag.get_callgraph(function_name, depth=depth)
-            if result is None:
-                continue
-
-            parts = [f"## 콜 그래프: {function_name}"]
-
-            calls = result.get("calls", [])
-            if calls:
-                parts.append(f"\n### 호출하는 함수 ({len(calls)}개)")
-                for c in calls:
-                    sig = c.get("signature", "")
-                    file_info = c.get("file", "")
-                    parts.append(f"  - {c['name']}")
-                    if sig:
-                        parts.append(f"    시그니처: {sig}")
-                    if file_info:
-                        parts.append(f"    파일: {file_info}")
-
-            called_by = result.get("called_by", [])
-            if called_by:
-                parts.append(f"\n### 호출받는 함수 ({len(called_by)}개)")
-                for c in called_by:
-                    file_info = c.get("file", "")
-                    parts.append(f"  - {c['name']}")
-                    if file_info:
-                        parts.append(f"    파일: {file_info}")
-
-            if not calls and not called_by:
-                parts.append("\n콜 그래프 정보 없음 (그래프 스토어가 비어있거나 해당 함수 없음)")
-
-            return "\n".join(parts)
-
-        return f"❌ 함수 '{function_name}'의 콜 그래프를 찾을 수 없습니다."
-
-    except Exception as e:
-        return f"❌ 콜 그래프 조회 중 오류: {str(e)}"

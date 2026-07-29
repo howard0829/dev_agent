@@ -1,5 +1,5 @@
 """
-rag/__main__.py — MarkdownRAG / CodeRAG 테스트 실행
+rag/__main__.py — MarkdownRAG 테스트 실행
 
 사용법:
     # 구축된 DB에 바로 쿼리
@@ -16,7 +16,6 @@ rag/__main__.py — MarkdownRAG / CodeRAG 테스트 실행
     # TESTS 리스트 기반 테스트
     python -m rag             → 전체 테스트
     python -m rag markdown    → 마크다운 RAG만
-    python -m rag code        → 코드 RAG만
 """
 
 import hashlib
@@ -29,7 +28,6 @@ from langchain_core.documents import Document
 
 from rag.config import KNOWLEDGE_BASE_DIR
 from rag.markdown import MarkdownRAG
-from rag.code import CodeRAG
 
 # CLI 실행 시 로깅 출력 활성화
 logging.basicConfig(
@@ -55,17 +53,8 @@ def _print_results(tag: str, query: str, docs: List[Document]) -> None:
     print('='*60)
     for i, doc in enumerate(docs):
         meta = doc.metadata
-        chunk_type = meta.get("chunk_type", "")
-
         section = meta.get("section", "")
         page = meta.get("page", "")
-
-        hierarchy = meta.get("hierarchy", "")
-        signature = meta.get("signature", "")
-        language = meta.get("language", "")
-        line_range = meta.get("line_range", "")
-
-        source = meta.get("source", "Unknown")
         req_ids = meta.get("requirement_ids", [])
         req_info = f" | IDs: {', '.join(req_ids[:20])}" if req_ids else ""
         if len(req_ids) > 20:
@@ -80,29 +69,11 @@ def _print_results(tag: str, query: str, docs: List[Document]) -> None:
             rag_tags.append(f"score: {rerank_score:.2f}")
         rag_info = f" [{', '.join(rag_tags)}]" if rag_tags else ""
 
-        if chunk_type in ("file_summary", "function", "class", "subchunk", "declarations"):
-            project = meta.get("project", "")
-            info_parts = [f"결과 {i+1}{rag_info}"]
-            if project:
-                info_parts.append(f"프로젝트: {project}")
-            if language:
-                info_parts.append(f"언어: {language}")
-            if chunk_type:
-                info_parts.append(f"유형: {chunk_type}")
-            if line_range:
-                info_parts.append(f"라인: {line_range[0]}-{line_range[1]}")
-            if hierarchy:
-                info_parts.append(f"계층: {hierarchy}")
-            info_parts.append(f"파일: {source}")
-            print(f"  {' | '.join(info_parts)}{req_info}")
-            if signature and chunk_type != "file_summary":
-                print(f"  시그니처: {signature}")
-        else:
-            doc_name = meta.get("doc_name", "")
-            doc_info = f" | 문서: {doc_name}" if doc_name else ""
-            page_info = f" | 페이지: {page}" if page else ""
-            section_info = f" | 섹션: {section}" if section else ""
-            print(f"  결과 {i+1}{rag_info}{doc_info}{page_info}{section_info}{req_info}")
+        doc_name = meta.get("doc_name", "")
+        doc_info = f" | 문서: {doc_name}" if doc_name else ""
+        page_info = f" | 페이지: {page}" if page else ""
+        section_info = f" | 섹션: {section}" if section else ""
+        print(f"  결과 {i+1}{rag_info}{doc_info}{page_info}{section_info}{req_info}")
 
         content = doc.page_content
         if len(content) > 2000:
@@ -120,7 +91,7 @@ def _run_test_suite(rag, label: str, queries: List[dict]) -> None:
 
 
 # ══════════════════════════════════════════════════════════════
-# __main__ — MarkdownRAG / CodeRAG 테스트 실행
+# __main__ — MarkdownRAG 테스트 실행
 # ══════════════════════════════════════════════════════════════
 
 TESTS = [
@@ -134,17 +105,6 @@ TESTS = [
     #     "queries": [
     #         {"tag": "의미 검색",       "query": "큐(Queue)의 제출 및 완료 메커니즘은 어떻게 동작하나요?"},
     #         {"tag": "약어: RESERVS",  "query": "RESERVS"},
-    #     ],
-    # },
-    # ── 코드 RAG 테스트 예시 ──────────────────────────────────
-    # {
-    #     "type": "code",
-    #     "label": "NVMe Test Framework",
-    #     "source": "/path/to/your/code/project",
-    #     "db_path": "/path/to/knowledge/nvme_test_code",
-    #     "queries": [
-    #         {"tag": "Req ID 검색",   "query": "TEL-2 관련 평가를 진행하고 싶어"},
-    #         {"tag": "심볼 검색",      "query": "allocate_block"},
     #     ],
     # },
 ]
@@ -169,11 +129,13 @@ def _load_rag_from_db(db_path: str):
         print(f"❌ 유효한 Knowledge DB가 아닙니다 (faiss_index 없음): {db_path}")
         sys.exit(1)
 
-    # 코드/마크다운 자동 감지
-    if os.path.exists(os.path.join(db_path, "symbol_index.pkl")):
-        rag = CodeRAG(db_store_path=db_path)
-    else:
-        rag = MarkdownRAG(db_store_path=db_path)
+    # 폐기된 코드 RAG DB는 마크다운으로 잘못 로드하지 않고 명시적으로 거부한다.
+    from rag.search import _is_code_db
+    if _is_code_db(db_path):
+        print(f"❌ 폐기된 코드 RAG DB입니다 (코드 인덱싱은 더 이상 지원하지 않습니다): {db_path}")
+        sys.exit(1)
+
+    rag = MarkdownRAG(db_store_path=db_path)
     rag.load_db()
     return rag
 
@@ -305,13 +267,13 @@ elif mode == "interactive":
     sys.exit(0)
 
 # 기존 TESTS 기반 테스트 모드
-valid_modes = {"all", "markdown", "code"}
+valid_modes = {"all", "markdown"}
 if mode not in valid_modes:
     print("사용법:")
     print("  python -m rag query \"검색어\" [--db PATH] [--top_k N]  — 단일 쿼리")
     print("  python -m rag interactive [--db PATH] [--top_k N]      — 인터랙티브 모드")
     print("  python -m rag list                                     — 구축된 DB 목록")
-    print("  python -m rag [all|markdown|code]                      — TESTS 기반 테스트")
+    print("  python -m rag [all|markdown]                           — TESTS 기반 테스트")
     sys.exit(1)
 
 filtered_tests = [t for t in TESTS if mode == "all" or t["type"] == mode]
@@ -330,13 +292,10 @@ try:
         print(f"🚀 [{test_type.upper()}] {label} RAG 구축/로드")
         print(f"{'='*60}")
 
-        if test_type == "markdown":
-            rag = MarkdownRAG(db_store_path=db_path)
-        elif test_type == "code":
-            rag = CodeRAG(db_store_path=db_path)
-        else:
-            print(f"⚠️ 알 수 없는 유형: {test_type}")
+        if test_type != "markdown":
+            print(f"⚠️ 지원하지 않는 유형: {test_type} (마크다운 문서만 지원)")
             continue
+        rag = MarkdownRAG(db_store_path=db_path)
 
         rag.build_or_load(source)
         _run_test_suite(rag, label, test_cfg["queries"])
@@ -364,5 +323,4 @@ except Exception as e:
     traceback.print_exc()
     print("\n💡 팁:")
     print("  - Ollama 서버 실행 중이고 OLLAMA_EMBEDDING_MODEL이 .env에 설정되어 있어야 합니다.")
-    print("  - CodeRAG는 tree-sitter 설치 시 정확도가 크게 향상됩니다:")
-    print("    pip install tree-sitter tree-sitter-python tree-sitter-c tree-sitter-cpp tree-sitter-java")
+    print("  - 문서 RAG는 마크다운(.md)만 인덱싱합니다 (코드 RAG는 폐기).")

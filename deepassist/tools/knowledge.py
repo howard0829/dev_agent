@@ -1,10 +1,10 @@
-"""서버직접 SDK MCP 도구 — RAG/knowledge (§4.2, §10).
+"""서버직접 SDK MCP 도구 — 문서 RAG/knowledge (§4.2, §10).
 
 서버에서 직접 실행되며 클라 위임하지 않는다. 리포 루트 `rag/` 모듈(dev_agent_client
 재사용)의 검색 API에 연결한다. 벡터 DB는 서버의 `KNOWLEDGE_BASE_DIR`(기본
-`~/.deepassist/knowledge`)를 그대로 검색한다.
+`~/.deepassist/knowledge`)를 그대로 검색한다. 코드 RAG는 폐기되어 마크다운 문서 검색만 제공한다.
 
-rag 의존성(langchain·faiss·sentence-transformers·tree-sitter 등) 미설치 시에도 서버가
+rag 의존성(langchain·faiss·sentence-transformers 등) 미설치 시에도 서버가
 죽지 않도록 지연 import + graceful 메시지로 처리한다.
 """
 

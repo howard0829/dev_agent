@@ -170,11 +170,14 @@ glob/grep/write/edit`)로만 읽고 편집**해야 한다. "서버가 Linux라 W
 
 ## RAG · MCP
 
-- **RAG(서버직접)**: 리포 루트 **`rag/`**(dev_agent_client 재사용, 자기완결)를 `tools/knowledge.py`가
-  연결. `mcp__knowledge__{rag_search,lookup_symbol,get_file_outline,get_callgraph}`로 노출. 벡터 DB는
+- **문서 RAG(서버직접)**: 리포 루트 **`rag/`**(dev_agent_client 재사용, 자기완결)를 `tools/knowledge.py`가
+  연결. `mcp__knowledge__rag_search` 하나로 노출. 벡터 DB는
   서버의 `KNOWLEDGE_BASE_DIR`(기본 `~/.deepassist/knowledge`)를 그대로 검색(위임 없이 서버 실행).
-  rag 의존성(langchain·faiss·sentence-transformers·tree-sitter…) 미설치 시 graceful 메시지 반환.
+  rag 의존성(langchain·faiss·sentence-transformers…) 미설치 시 graceful 메시지 반환.
   `rag/`는 `from rag.X` 절대 import라 **리포 루트에서 실행**(`python -m deepassist.main`)해야 해석됨.
+  **마크다운 문서 전용이다 — 코드 RAG(심볼·아웃라인·콜그래프·AST 인덱싱)는 폐기되었다.** 소스코드는
+  지식 DB가 아니라 위임 도구(glob/grep/read)로 클라 워크스페이스에서 직접 확인한다. 디스크에 남은
+  과거 코드 DB(`symbol_index.pkl`/`project_meta.pkl` 보유)는 `rag.search`가 목록·로드에서 제외한다.
 - **외부 MCP**: `.env`의 **`DEEPASSIST_MCP_SERVERS`**(JSON)를 `orchestrator`가 Agent SDK `mcp_servers`에
   병합. stdio(`{"n":{"command","args"}}`)·http(`{"n":{"type":"http","url"}}`) 등록 가능. 등록한 서버의
   도구는 `allowed_tools`에 **`mcp__<서버명>__*` glob으로 자동 사전승인**된다(도구 목록 introspection

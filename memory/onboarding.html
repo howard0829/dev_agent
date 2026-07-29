@@ -98,9 +98,9 @@
   <h1>DeepAssist — 전체 구조 &amp; 동작 가이드</h1>
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전트 루프 대신 <b>Claude Agent SDK를 core로 감싸고</b>, 워크스페이스 도구를 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조·개발 환경·최초 query부터 출력까지의 처리 흐름을 개발자가 이해할 수 있도록 설명하는 가이드다.</p>
   <div class="meta">
-    <span class="tag">문서버전 <b>v1.4</b></span>
-    <span class="tag">기준 커밋 <b>341e269</b></span>
-    <span class="tag">최종 갱신 <b>2026-07-26</b></span>
+    <span class="tag">문서버전 <b>v1.5</b></span>
+    <span class="tag">기준 커밋 <b>789b064+</b></span>
+    <span class="tag">최종 갱신 <b>2026-07-29</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
     <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
   </div>
@@ -160,7 +160,7 @@
   <rect class="box" x="380" y="146" width="260" height="46" rx="8"/><text class="lbl" x="392" y="167">ws/handler · bridge · session</text><text class="lbl-sm" x="392" y="183">세션별 위임 브리지</text>
   <rect class="box" x="380" y="204" width="260" height="46" rx="8"/><text class="lbl" x="392" y="225">Orchestrator</text><text class="lbl-sm" x="392" y="241">query() 옵션 조립 · 메시지 번역</text>
   <rect class="box" x="380" y="262" width="260" height="46" rx="8"/><text class="lbl" x="392" y="283">Claude Agent SDK</text><text class="lbl-sm" x="392" y="299">에이전트 루프 (native 서브프로세스)</text>
-  <rect class="box" x="380" y="320" width="260" height="30" rx="8"/><text class="lbl-sm" x="392" y="339">rag/ 지식베이스 (서버직접, ~/.deepassist/knowledge)</text>
+  <rect class="box" x="380" y="320" width="260" height="30" rx="8"/><text class="lbl-sm" x="392" y="339">rag/ 문서 지식베이스 (서버직접, ~/.deepassist/knowledge)</text>
 
   <!-- LLM zone -->
   <rect class="box-llm" x="740" y="40" width="240" height="320" rx="12"/>
@@ -235,9 +235,8 @@ bash -n start.sh</code></pre>
   <rect class="box" x="515" y="148" width="210" height="66" rx="7"/><text class="lbl" x="527" y="168">Claude Agent SDK</text><text class="lbl-sm" x="527" y="184">query() 에이전트 루프</text><text class="lbl-sm" x="527" y="198">(런타임 의존)</text>
   <!-- core/infra bar -->
   <rect class="box" x="286" y="228" width="439" height="60" rx="7" style="fill:var(--surface-2)"/><text class="lbl" x="298" y="248" font-weight="700">core/infra ⚑ 공유 계약층 (읽기만)</text><text class="lbl-sm" x="298" y="266">config.py (SSOT) · protocol.py (와이어 계약) · llm.py · main.py</text><text class="lbl-sm" x="298" y="280">여기 변경은 전 도메인 파급 — 루트 CLAUDE.md 확산 표 전개</text>
-  <rect class="box" x="286" y="300" width="439" height="44" rx="7"/><text class="lbl" x="298" y="320">rag/ (자기완결 지식/벡터)</text><text class="lbl-sm" x="298" y="336">chunker · parser · storage · search — 역의존 금지</text>
-  <text class="lbl-sm" x="286" y="368">knowledge.py → rag.search : search_knowledge · lookup_symbol ·</text>
-  <text class="lbl-sm" x="286" y="382">get_file_outline · get_callgraph  (이름 계약)</text>
+  <rect class="box" x="286" y="300" width="439" height="44" rx="7"/><text class="lbl" x="298" y="320">rag/ (자기완결 문서 지식/벡터)</text><text class="lbl-sm" x="298" y="336">markdown · base · search (마크다운 전용) — 역의존 금지</text>
+  <text class="lbl-sm" x="286" y="368">knowledge.py → rag.search : search_knowledge  (이름 계약)</text>
 
   <!-- external -->
   <rect class="box-llm" x="790" y="30" width="190" height="180" rx="12"/>
@@ -262,12 +261,12 @@ bash -n start.sh</code></pre>
 <tr><td><code>prompts.py</code></td><td><code>DEEPASSIST_TOOL_GUIDE</code> — 위임 도구 사용법·슬래시 경로·RAG 근거 규칙</td></tr>
 <tr><td rowspan="3"><span class="pill p-server">tools</span></td><td><code>tools/registry.py</code></td><td><b>도구 SSOT</b> — DelegatedTool/KnowledgeTool 리스트. config·delegated·knowledge·orchestrator가 여기서 파생(이름·스키마 단일 출처)</td></tr>
 <tr><td><code>tools/delegated.py</code></td><td>위임형 MCP(bash/read/write/edit/glob/grep). 레지스트리 루프로 <code>@tool</code> 생성. <code>_delegate()</code>가 bridge로 클라 위임 + 부수효과 반영</td></tr>
-<tr><td><code>tools/knowledge.py</code></td><td>서버직접 MCP — 레지스트리에서 파생, <code>rag/</code> 검색(rag_search/lookup_symbol/get_file_outline/get_callgraph)</td></tr>
+<tr><td><code>tools/knowledge.py</code></td><td>서버직접 MCP — 레지스트리에서 파생, <code>rag/</code> 문서 검색(<code>rag_search</code>). 코드 RAG는 폐기</td></tr>
 <tr><td rowspan="4"><span class="pill p-server">core/infra ⚑</span></td><td><code>config.py</code></td><td><b>모든 환경변수 SSOT</b> — 포트·타임아웃·모델명·도구 목록·CLIENT_TOOL_NAME</td></tr>
 <tr><td><code>protocol.py</code></td><td>와이어 계약 <code>MessageType</code> — 재사용 확장과 필드명 완전 일치</td></tr>
 <tr><td><code>llm.py</code></td><td>vLLM <code>/v1/models</code> 조회 · 설정 패널 연결 테스트(stdlib urllib)</td></tr>
 <tr><td><code>main.py</code></td><td>FastAPI 앱 · <code>/ws</code> 엔드포인트 · health · env fallback 주입</td></tr>
-<tr><td><span class="pill p-server">rag</span></td><td><code>rag/</code></td><td>자기완결 지식/벡터 — parser·chunker·storage·search. <code>rag.search</code>가 public seam</td></tr>
+<tr><td><span class="pill p-server">rag</span></td><td><code>rag/</code></td><td>자기완결 문서 지식/벡터 — markdown·base·search(<b>마크다운 전용</b>). <code>rag.search</code>가 public seam</td></tr>
 <tr><td rowspan="3"><span class="pill p-client">vscode-client</span></td><td><code>src/connection/</code></td><td>ws-client(WS 송수신·25s heartbeat) · auth</td></tr>
 <tr><td><code>src/executor/</code></td><td>tool-executor(도구 native 실행) · shell-detector · dangerous-commands</td></tr>
 <tr><td><code>src/providers/ · webview/</code></td><td>chat/settings/status UI + 프론트(JS)</td></tr>
@@ -432,7 +431,7 @@ bash -n start.sh</code></pre>
 <tr><td>설정 SSOT</td><td><code>config.py</code></td><td>포트·타임아웃·모델명·도구 목록. <code>.env(.sample)</code>·<code>start.sh</code>·README</td></tr>
 <tr><td>도구 계약</td><td><code>config.CLIENT_TOOL_NAME</code>·<code>DELEGATED_TOOLS</code></td><td>도구 추가/삭제 = <b>config + tools/delegated.py + orchestrator allowed + prompts.py 4~5곳 한 세트</b></td></tr>
 <tr><td>브리지 API</td><td><code>AsyncBridge</code></td><td><code>request/resolve/heartbeat/send/pending_ids</code> — ws·tools 공유</td></tr>
-<tr><td>RAG API</td><td><code>rag.search</code></td><td><code>tools/knowledge.py</code>가 4함수명으로 호출 — 시그니처 변경 시 함께 수정</td></tr>
+<tr><td>RAG API</td><td><code>rag.search</code></td><td><code>tools/knowledge.py</code>가 <code>search_knowledge</code> 이름으로 호출 — 시그니처 변경 시 함께 수정</td></tr>
 <tr><td>LLM 접속</td><td><code>ANTHROPIC_BASE_URL</code>·<code>ANTHROPIC_AUTH_TOKEN</code></td><td>주입 3곳: <code>config.py</code> · <code>main.py</code> · <code>orchestrator._build_options</code></td></tr>
 </table></div>
 <h4>주요 환경변수 (config.py · .env)</h4>
@@ -480,6 +479,7 @@ bash -n start.sh</code></pre>
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.5</b></td><td>2026-07-29</td><td><code>789b064+</code></td><td><b>코드 RAG 폐기</b> — <code>rag/code.py</code>·<code>parser/</code>·<code>chunker/</code>·<code>storage/</code>·<code>models.py</code>·<code>enricher.py</code> 및 tree-sitter 의존성 삭제. knowledge 도구가 <code>rag_search</code> 하나로 축소(<code>lookup_symbol</code>·<code>get_file_outline</code>·<code>get_callgraph</code> 제거). 문서(마크다운) RAG는 무손상 — 기존 코드 DB는 <code>_is_code_db()</code>로 목록·로드에서 제외. §4 컴포넌트·파일 표, §10 계약 표 갱신.</td></tr>
 <tr><td><b>v1.4</b></td><td>2026-07-26</td><td><code>9cdad99+</code></td><td>[H-2] 외부 MCP 도구 사전승인 배선 — <code>DEEPASSIST_MCP_SERVERS</code>로 등록한 서버 도구를 <code>allowed_tools</code>에 <code>mcp__&lt;name&gt;__*</code> glob으로 자동 추가(광고된 확장 경로 완성). §9 표 갱신.</td></tr>
 <tr><td><b>v1.3</b></td><td>2026-07-26</td><td><code>9cb6f88+</code></td><td>구조 리뷰 후속: 도구 레지스트리(SSOT, <code>tools/registry.py</code>) 도입 — 도구 정의 SSOT화. dead 설정(MAX_SESSIONS·AUTO_RAG) 폐기. 승인 게이트 스캐폴딩(§11-미검증, 기본 비활성). §9 <code>DEEPASSIST_AUTO_RAG</code> 제거·<code>DEEPASSIST_APPROVAL_TOOLS</code> 추가, §10 승인 게이트 갱신.</td></tr>
 <tr><td><b>v1.2</b></td><td>2026-07-26</td><td><code>a0e17ca+</code></td><td>확장 아이콘 G→D 아트워크 교체(<code>media/deepassist-icon.*</code>), vsix명 <code>deepassist-*.vsix</code>(name→deepassist, 확장 ID <code>gtas.deepassist</code>). §3에 재설치 안내 추가.</td></tr>

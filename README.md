@@ -127,7 +127,7 @@ VSCode 설정:
 | 에이전트 루프 | 서버 (Agent SDK) | 계획·도구 선택·서브에이전트 스폰은 전적으로 SDK/모델이 결정 |
 | 워크스페이스 도구 | **클라이언트 PC** | `bash` `read` `write` `edit` `glob` `grep` — SDK 내장 동종 도구는 끄고(`disallowed_tools`) 위임 MCP로 대체 |
 | 웹 도구 | **클라이언트 PC** | `web_search` `web_fetch` — 모든 웹 egress는 서버(폐쇄망)가 아닌 클라에서. 프록시·SSRF 차단은 클라 책임 |
-| 지식(RAG) | 서버 | `mcp__knowledge__{rag_search,lookup_symbol,get_file_outline,get_callgraph}` — `KNOWLEDGE_BASE_DIR`를 서버가 직접 검색 |
+| 지식(문서 RAG) | 서버 | `mcp__knowledge__rag_search` — `KNOWLEDGE_BASE_DIR`의 마크다운 벡터 DB를 서버가 직접 검색. 코드 RAG는 폐기 |
 
 첨부 파일·폴더의 실제 내용도 **클라이언트에만 존재**한다. 서버는 경로를 불투명 라벨로만 들고 있으므로,
 에이전트는 첨부 경로를 서버 로컬로 열지 않고 반드시 위임 도구로 읽고 편집한다.
@@ -157,3 +157,4 @@ bash -n start.sh
 | 위임 도구 실패 | `DEEPASSIST_BRIDGE_DIAG=1`로 위임 왕복(request↔tool_result) 추적. `DEEPASSIST_LOG_LEVEL=DEBUG`는 SDK 메시지까지 노출 |
 | 도구 타임아웃 | `DEEPASSIST_TOOL_TIMEOUT`(기본 300s, heartbeat로 연장) / `DEEPASSIST_TOOL_MAX_TIMEOUT`(절대 상한 1800s) |
 | RAG 도구가 안내 메시지만 반환 | RAG 의존성 미설치 또는 `KNOWLEDGE_BASE_DIR` 비어 있음 |
+| 문서 DB가 목록에 안 보임 | 코드 RAG로 구축된 DB(`symbol_index.pkl`/`project_meta.pkl` 보유)는 폐기되어 제외된다. 마크다운으로 재구축 필요 |

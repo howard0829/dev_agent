@@ -2,7 +2,7 @@
 rag/base.py — BaseRAG 공통 인프라
 
 임베딩 모델 초기화, FAISS/BM25 벡터 스토어 관리, 앙상블 검색 설정 등
-MarkdownRAG와 CodeRAG의 공통 기반 클래스.
+MarkdownRAG(마크다운 문서 RAG)의 기반 클래스.
 """
 
 import logging
@@ -88,7 +88,7 @@ def rerank_documents(query: str, docs: List[Document], top_k: int) -> List[Docum
 
 
 class BaseRAG:
-    """MarkdownRAG와 CodeRAG의 공통 기반 클래스.
+    """MarkdownRAG(마크다운 문서 RAG)의 기반 클래스.
 
     임베딩 모델 초기화, FAISS/BM25 벡터 스토어 관리, 앙상블 검색 설정 등
     양쪽 RAG에서 동일하게 사용하는 인프라를 제공한다.

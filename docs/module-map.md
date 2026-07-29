@@ -18,7 +18,7 @@
 | **ws-transport** | `deepassist/ws/` | 연결 수명주기·메시지 라우팅·위임 왕복 브리지 | `protocol.MessageType`, `AsyncBridge` API, `config.TOOL_*` |
 | **orchestration** | `deepassist/orchestrator.py`, `prompts.py` | SDK `query()` 옵션 조립·메시지 번역(`_translate`)·시스템 프롬프트 | `protocol.MessageType`, `Session` 상태, `config`, 도구 allow 목록 |
 | **tools** | `deepassist/tools/` | 위임 MCP(`delegated`) + knowledge MCP(`knowledge`) | `config.CLIENT_TOOL_NAME`·`DELEGATED_TOOLS`, `rag.search` API, `AsyncBridge.request` |
-| **rag** | `rag/` | 자기완결 지식/벡터 서브시스템(chunker·parser·storage·search) | `rag.search`의 public 함수 시그니처 |
+| **rag** | `rag/` | 자기완결 지식/벡터 서브시스템(마크다운 청킹·임베딩·검색). 코드 RAG는 폐기 | `rag.search`의 public 함수 시그니처 |
 | **vscode-client** | `deepassist-vscode/` | connection·executor·providers·webview (클라 도구 native 실행) | `protocol` 필드명, `CLIENT_TOOL_NAME`이 기대하는 도구명 |
 | **core/infra** ⚑ | `config.py`·`protocol.py`·`llm.py`·`main.py` | 설정 SSOT·프로토콜 계약·LLM 연결·앱 진입 | **공유 계약층 — 세션 분할 대상 아님. 바꾸면 전 도메인 파급** |
 
@@ -37,8 +37,8 @@
   `config.CLIENT_TOOL_NAME`(→ 클라 tool-executor 기대명). 도구 추가/삭제는
   **`config` + `tools/delegated.py` + `orchestrator` allowed + `prompts.py` = 4~5곳이 한 세트**.
 - **브리지 API** — `AsyncBridge.request/resolve/heartbeat/send/pending_ids`. tools·ws가 공유.
-- **RAG API** — `rag.search`의 `search_knowledge`·`lookup_symbol`·`get_file_outline`·`get_callgraph`.
-  `tools/knowledge.py`가 이 이름으로 호출한다.
+- **RAG API** — `rag.search`의 `search_knowledge`. `tools/knowledge.py`가 이 이름으로 호출한다.
+  (코드 RAG의 `lookup_symbol`·`get_file_outline`·`get_callgraph`는 폐기되어 더 이상 계약이 아니다.)
 - **세션 상태** — `ws/session.py`의 `Session` 필드(`workspace`·`provider_config`·`sdk_session_id`·
   `modified_files`·`diffs` 등). orchestration·tools가 읽고 쓴다.
 

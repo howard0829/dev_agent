@@ -20,7 +20,6 @@ except ImportError:
 
 OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 OLLAMA_EMBEDDING_MODEL: str = os.getenv("OLLAMA_EMBEDDING_MODEL", "bge-m3:latest")
-CODE_EMBEDDING_MODEL: str = os.getenv("CODE_EMBEDDING_MODEL", "")
 
 # ──────────────────────────────────────────────
 # Knowledge DB 설정

@@ -1,7 +1,7 @@
 """
-rag/utils.py — 마크다운/코드 RAG 공유 유틸리티
+rag/utils.py — RAG 공용 유틸리티
 
-BM25 전처리, 청크 문맥 추출 등 양쪽 RAG에서 사용하는 공통 함수.
+BM25 전처리, 청크 문맥 추출 등 마크다운 RAG와 검색 계층이 공유하는 함수.
 """
 
 import logging

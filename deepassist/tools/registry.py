@@ -31,7 +31,7 @@ class DelegatedTool:
 
 @dataclass(frozen=True)
 class KnowledgeTool:
-    """서버에서 직접 실행되는 지식(RAG) 도구. rag.search의 함수를 호출한다."""
+    """서버에서 직접 실행되는 지식(문서 RAG) 도구. rag.search의 함수를 호출한다."""
     name: str                            # 모델 노출명 (mcp__knowledge__<name>)
     description: str
     params: dict                         # @tool 파라미터 스키마 (단일 인자)
@@ -65,26 +65,15 @@ DELEGATED: list[DelegatedTool] = [
                   {"url": str}, "WebFetch"),
 ]
 
-# ── 지식(RAG) 도구 (서버직접) ──
+# ── 지식(문서 RAG) 도구 (서버직접) ──
+# 코드 RAG(심볼·아웃라인·콜그래프)는 폐기됨 — 마크다운 문서 검색만 남는다.
 KNOWLEDGE: list[KnowledgeTool] = [
     KnowledgeTool(
         "rag_search",
-        "코드/문서 지식베이스(벡터 DB)를 의미 검색한다. 표준·요구사항 ID(예: STD-LOG-24), "
+        "문서 지식베이스(벡터 DB)를 의미 검색한다. 표준·요구사항 ID(예: STD-LOG-24), "
         "기술 개념, 오류 메시지, 문서 섹션 등을 조회할 때 사용. 결과가 반환되면 그 내용을 "
         "근거로 답하고, 결과에 있는 항목을 '없다'고 하지 마라.",
         {"query": str}, "search_knowledge", {"top_k": 6}),
-    KnowledgeTool(
-        "lookup_symbol",
-        "지식 DB에서 심볼(함수/클래스/구조체) 정의와 위치를 찾는다. 이름을 정확히 알 때 rag_search보다 정밀.",
-        {"symbol": str}, "lookup_symbol"),
-    KnowledgeTool(
-        "get_file_outline",
-        "지식 DB에서 파일의 심볼 아웃라인(함수/클래스 목록)을 얻는다. 파일 전체 구조 파악용.",
-        {"file_path": str}, "get_file_outline"),
-    KnowledgeTool(
-        "get_callgraph",
-        "지식 DB에서 함수의 콜그래프(호출하는/호출받는 함수)를 얻는다. 의존·영향 범위 추적용.",
-        {"function_name": str}, "get_callgraph"),
 ]
 
 
