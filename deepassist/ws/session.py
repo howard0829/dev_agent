@@ -39,6 +39,10 @@ class Session:
         # orchestrator._translate가 Agent ToolUseBlock(시작)↔ToolResult(종료)로 채우고,
         # run()이 턴 종료 시 남은 항목을 flush해 UI 라이브 타이머가 좀비로 남지 않게 한다.
         self.active_agents: dict[str, dict] = {}
+        # 이번 턴의 종료 통지(agent_complete)를 이미 보냈는가. UI는 이 프레임을 받아야만
+        # 입력창을 되살리므로 **모든 종료 경로에서 정확히 1회** 보내야 한다(중지·오류 포함).
+        # orchestrator.finish_turn()이 이 플래그로 멱등성을 보장한다.
+        self.turn_done: bool = False
 
     async def send(self, msg_type: str, payload: dict) -> None:
         await self.bridge.send(msg_type, payload)
@@ -112,6 +116,7 @@ class Session:
         self.modified_files.clear()
         self.diffs.clear()
         self.active_agents.clear()
+        self.turn_done = False
 
     def reset(self) -> None:
         self.sdk_session_id = None

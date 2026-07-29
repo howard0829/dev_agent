@@ -6,9 +6,54 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-07-29 | [중지 버튼을 눌러도 UI가 종료되지 않음 (agent_complete 미발송)](#중지-버튼을-눌러도-ui가-종료되지-않음-agent_complete-미발송) | 해결 |
 | 2026-07-29 | [백그라운드 서브에이전트 오인 + 위임 왕복 강제 취소(CancelledError)](#백그라운드-서브에이전트-오인--위임-왕복-강제-취소cancellederror) | 해결 (P0~P3) |
 | 2026-07-28 | [서브에이전트를 스폰하고 턴이 조기 종료됨](#서브에이전트를-스폰하고-턴이-조기-종료됨) | 해결·커밋 `b0c50a9` |
 | 2026-07-26 | [모델 조기 `success` 종료 (GLM-5.2)](#모델-조기-success-종료-glm-52) | 관찰 — 서버 버그 아님, 후속 미반영 |
+
+---
+
+## 중지 버튼을 눌러도 UI가 종료되지 않음 (agent_complete 미발송)
+- **날짜** 2026-07-29 · **기준 커밋** `05f11ba` · **교차** [ws-transport.md](ws-transport.md)
+
+### 증상
+에이전트 실행 중 **중지** 버튼을 눌러도 즉시 종료되지 않았다. 서버는 취소를 수행했는데
+UI는 계속 '실행 중'(전송 버튼 숨김·중지 버튼 active·입력창 disabled)에 머물렀다.
+
+### 원인
+**UI가 턴 종료로 인식하는 프레임은 `agent_complete` 하나뿐인데, 중지 경로가 그것을 보내지
+않았다.** webview `handleAgentComplete()`만 `send-btn`/`stop-btn`/입력창 상태를 되돌리고,
+`stop_request` 클릭 자체는 UI 상태를 바꾸지 않는다(서버 응답을 기다리는 설계).
+그런데 `orchestrator.run()`의 취소 경로는 `status_update("중지됨")`만 보내고 `raise`해
+`agent_complete`를 건너뛰었다. **오류 경로(`except Exception`)도 동일**하게 `error`만 보내고
+`return`해 같은 증상을 만든다(webview에 `error` 케이스 자체가 없다).
+
+두 번째 원인: 통지를 `run()` 안에서 보내면 **SDK 정리(`aclose`, 서브프로세스 종료)가 끝난
+뒤에야** 나간다. 정리가 수 초 걸리면 그만큼 UI가 늦게 풀린다.
+
+### 해결
+- `Orchestrator.finish_turn(session, result_payload, *, stopped)` 신설 — **어떤 경로로 끝나든
+  정확히 1회** 종료 통지(`session.turn_done` 멱등 플래그). 정상·중지·오류 경로가 모두 이걸 쓴다.
+  `stopped=True`면 `status_update("중지됨")`도 함께, payload에 `stopped` 필드 추가.
+- `WSHandler`의 `stop_request`/`session_reset`: `run_task.cancel()` 직후 **핸들러가 직접**
+  `finish_turn()`을 호출한다 — SDK 정리를 기다리지 않으므로 체감 지연 0. 정리는 `retired`
+  목록에서 뒤에서 진행되고, `run()`이 나중에 부르는 `finish_turn()`은 멱등이라 no-op.
+- 중지된 실행이 정리 중이어도 다음 `user_message`가 "이미 실행 중입니다"로 막히지 않게
+  `run_task=None`으로 내리고, 다음 메시지에서 `_drain_retired()`로 최대 10s만 회수한다
+  (같은 세션에 SDK query가 겹치지 않게).
+
+### 검증
+하니스에서 `aclose`가 **8초** 걸리는 상황을 만들어도 `agent_complete` 도착 지연 **0.00s**.
+중지·세션 초기화 모두 `status_update("중지됨")` + `tool_cancel` + `agent_complete` 수신.
+앞선 P0~P3 하니스 6/6, 끊김 하니스 6케이스 회귀 없음.
+
+### 교훈 (재발 방지)
+- **턴 종료 통지는 모든 종료 경로에서 정확히 1회** — 정상·중지·오류·예외. 한 경로라도 빠지면
+  UI는 영영 '실행 중'에 갇힌다. 종료 통지 지점을 여러 곳에 복제하지 말고 멱등 함수 하나로 모아라.
+- **사용자 조작에 대한 응답은 정리 작업 뒤에 두지 마라.** 취소를 걸고 즉시 응답한 뒤, 무거운
+  teardown은 뒤에서 진행한다(`retired`).
+- UI가 어떤 프레임으로 상태를 되돌리는지 확인하고 고쳐라 — 서버가 "취소했다"고 로그를 남긴 것과
+  사용자가 "종료됐다"고 인식하는 것은 다른 사건이다.
 
 ---
 

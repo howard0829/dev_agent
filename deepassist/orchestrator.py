@@ -349,21 +349,39 @@ class Orchestrator:
                     except Exception:  # noqa: BLE001 — 종료 정리는 best-effort
                         pass
         except asyncio.CancelledError:
-            await session.send(MT.STATUS_UPDATE, {"message": "중지됨"})
+            # 중지/리셋/연결종료. 통지는 이미 handler가 즉시 보냈을 수 있으므로 멱등 호출.
+            await self.finish_turn(session, result_payload, stopped=True)
             raise
         except Exception as e:  # noqa: BLE001
             logger.exception("에이전트 실행 오류")
             # 예외 타입명을 함께 노출 — LiteLLM 연결·SDK 옵션 오류 등 원인 파악용.
             await session.send(MT.ERROR, {
                 "code": "agent_error", "message": f"{type(e).__name__}: {e}"})
+            # 오류로 끝나도 턴은 끝난 것이다. 이걸 안 보내면 UI가 영영 '실행 중'에 머문다.
+            await self.finish_turn(session, result_payload)
             return
 
-        # ★ 완료 통지는 루프 종료 후(종료형 ResultMessage에서 break, 또는 제너레이터 자연
-        #    종료) 딱 한 번. 이 시점에만 UI가 turn 종료로 인식(전송버튼 재활성화).
         if not saw_result:
             logger.warning("ResultMessage 없이 종료 (SDK 메시지 형태 확인 필요, §11)")
-        # 종료 신호를 못 받고 남은 서브에이전트가 있으면(예: drain 예산 초과) UI 라이브 타이머가
-        # 좀비로 남지 않게 end로 정리한다. 정상 경로에선 이미 비어 있어 no-op.
+        await self.finish_turn(session, result_payload)
+
+    async def finish_turn(self, session: Session, result_payload: dict | None = None,
+                          *, stopped: bool = False) -> None:
+        """턴 종료 통지 — **어떤 경로로 끝나든 정확히 1회**(정상·중지·오류·연결종료).
+
+        UI는 `agent_complete`를 받아야만 입력창을 되살린다(webview `handleAgentComplete`).
+        예전엔 중지 시 `status_update("중지됨")`만 보내고 이 프레임을 보내지 않아, 중지를
+        눌러도 UI가 계속 '실행 중'에 머물렀다 — 사용자에게는 "종료되지 않음"으로 보였다.
+        `session.turn_done`으로 멱등성을 보장하므로 handler(즉시 통지)와 run()(정리 후)
+        양쪽에서 안전하게 부를 수 있다.
+        """
+        if session.turn_done:
+            return
+        session.turn_done = True
+        if stopped:
+            await session.send(MT.STATUS_UPDATE, {"message": "중지됨"})
+        # 남은 서브에이전트가 있으면(중지·drain 예산 초과 등) UI 라이브 타이머가 좀비로
+        # 남지 않게 end로 정리한다. 정상 경로에선 이미 비어 있어 no-op.
         for aid in list(session.active_agents.keys()):
             await self._end_subagent(session, aid, incomplete=True)
         final = result_payload or {}
@@ -372,6 +390,7 @@ class Orchestrator:
             "modified_files": sorted(session.modified_files),
             "diffs": session.diffs,
             "metrics": final.get("metrics", {}),
+            "stopped": stopped,
         })
 
     # ── 턴 종료 게이트 (흐름제어) ──

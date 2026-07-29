@@ -30,6 +30,28 @@ logger = logging.getLogger(__name__)
 # SDK 제너레이터 aclose(서브프로세스 종료)까지 포함해 여유를 둔다.
 _RUN_TASK_CLEANUP_SECONDS = 10.0
 
+# 중지된 실행이 뒤에서 정리될 때까지, 다음 user_message가 기다려 줄 시간(초).
+_RETIRED_DRAIN_SECONDS = 10.0
+
+
+async def _drain_retired(retired: list[asyncio.Task]) -> None:
+    """중지되어 정리 중인 실행 태스크를 회수한다(예외 회수 포함).
+
+    중지 응답은 이미 나간 뒤이므로 여기서 기다려도 사용자 체감 지연은 없다. 목적은
+    같은 세션에서 SDK query가 겹치지 않게 하는 것.
+    """
+    alive = [t for t in retired if not t.done()]
+    if alive:
+        await asyncio.wait(alive, timeout=_RETIRED_DRAIN_SECONDS)
+    for t in list(retired):
+        if t.done():
+            with contextlib.suppress(BaseException):
+                t.result()          # 예외 회수 — 방치 시 GC가 트레이스백을 뱉는다
+            retired.remove(t)
+        else:
+            logger.warning("중지된 실행 태스크가 %.0fs 내 정리되지 않음 — 계속 진행",
+                           _RETIRED_DRAIN_SECONDS)
+
 
 class WSHandler:
     def __init__(self, websocket: WebSocket):
@@ -41,6 +63,7 @@ class WSHandler:
         session = Session(bridge)
         orchestrator = Orchestrator()
         run_task: asyncio.Task | None = None
+        retired: list[asyncio.Task] = []    # 중지되어 뒤에서 정리 중인 실행 태스크
 
         await bridge.send(MT.SESSION_INIT, {
             "config": {
@@ -62,6 +85,10 @@ class WSHandler:
                         await bridge.send(MT.ERROR, {
                             "code": "busy", "message": "이미 실행 중입니다"})
                         continue
+                    # 직전에 중지된 실행이 아직 정리 중이면(SDK aclose 등) 잠깐 기다린다.
+                    # 중지 응답 자체는 이미 즉시 나갔으므로 사용자가 체감하는 지연은 없고,
+                    # 같은 세션에 SDK query가 겹치는 것만 피한다.
+                    await _drain_retired(retired)
                     session.update_from_user_message(payload)
                     prompt = payload.get("prompt", "")
                     run_task = asyncio.create_task(
@@ -86,8 +113,14 @@ class WSHandler:
                     bridge.resolve(payload.get("id", ""), payload)
 
                 elif mtype == MT.STOP_REQUEST:
+                    # 중지는 **즉시** 반응해야 한다. 취소를 걸고, SDK 정리(aclose 등)가 끝나길
+                    # 기다리지 않고 여기서 바로 턴 종료를 통지한다 — UI는 agent_complete를
+                    # 받아야만 입력창을 되살리기 때문. 정리는 뒤에서 진행된다(retired).
                     if run_task and not run_task.done():
                         run_task.cancel()
+                        retired.append(run_task)
+                    run_task = None
+                    await orchestrator.finish_turn(session, stopped=True)
 
                 elif mtype == MT.FETCH_VLLM_MODELS:
                     # dev_agent_client 방식 — 서버 망에서 vLLM 서빙 모델명 조회.
@@ -115,6 +148,9 @@ class WSHandler:
                 elif mtype == MT.SESSION_RESET:
                     if run_task and not run_task.done():
                         run_task.cancel()
+                        retired.append(run_task)
+                        await orchestrator.finish_turn(session, stopped=True)
+                    run_task = None
                     session.reset()
 
                 elif mtype == MT.PING:
@@ -137,7 +173,15 @@ class WSHandler:
         finally:
             if run_task and not run_task.done():
                 run_task.cancel()
+            for t in retired:
+                if not t.done():
+                    t.cancel()
             bridge.close()
+            for t in retired:                # 중지분 예외 회수 (GC 트레이스백 방지)
+                with contextlib.suppress(BaseException):
+                    await asyncio.wait({t}, timeout=1.0)
+                    if t.done():
+                        t.result()
             if run_task is not None:
                 # 취소한 태스크의 결과를 **의도적으로 회수**한다. 방치하면 GC 시점에
                 # asyncio가 "Task exception was never retrieved" 트레이스백을 뱉는다.
