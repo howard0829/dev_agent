@@ -130,6 +130,12 @@ class Session:
         # 입력창을 되살리므로 **모든 종료 경로에서 정확히 1회** 보내야 한다(중지·오류 포함).
         # orchestrator.finish_turn()이 이 플래그로 멱등성을 보장한다.
         self.turn_done: bool = False
+        # ── 턴 활동 계수 (진단 전용) ──
+        # "모델이 예고만 하고 끝났다"는 신고가 반복되는데, 서버 로그로는 **모델이 실제로 무엇을
+        # 했는지** 알 수 없었다(도구를 썼는지, 서브에이전트가 실패했는지). 턴 종료 요약 한 줄로
+        # 원인을 가르기 위한 카운터다 — finish_turn()이 읽는다.
+        self.turn_tool_calls: int = 0                 # 위임 도구 왕복 완료 수
+        self.turn_agents: dict[str, int] = {}         # 서브에이전트 종료 상태별 수
 
     async def send(self, msg_type: str, payload: dict) -> None:
         await self.bridge.send(msg_type, payload)
@@ -204,6 +210,8 @@ class Session:
         self.diffs.clear()
         self.active_agents.clear()
         self.turn_done = False
+        self.turn_tool_calls = 0
+        self.turn_agents = {}
 
     def reset(self) -> None:
         self.sdk_session_id = None

@@ -382,6 +382,7 @@ class Orchestrator:
         if session.turn_done:
             return
         session.turn_done = True
+        self._log_turn_summary(session, result_payload, stopped=stopped)
         if stopped:
             await session.send(MT.STATUS_UPDATE, {"message": "중지됨"})
         # 남은 서브에이전트가 있으면(중지·drain 예산 초과 등) UI 라이브 타이머가 좀비로
@@ -396,6 +397,35 @@ class Orchestrator:
             "metrics": final.get("metrics", {}),
             "stopped": stopped,
         })
+
+    @staticmethod
+    def _log_turn_summary(session: Session, result_payload: dict | None,
+                          *, stopped: bool) -> None:
+        """턴이 **실제로 무엇을 했는지** 한 줄로 남긴다 — 이 로그가 없어 원인을 못 갈랐다.
+
+        "모델이 예고만 하고 끝났다"는 신고가 반복됐는데, 서버 로그로는 세 경우를 구분할 수
+        없었다: ① 도구를 아예 안 썼다 ② 서브에이전트가 전부 실패했다 ③ 다 했는데 모델이
+        말로만 미뤘다. 셋의 대응이 완전히 다르므로(프롬프트/인자 오류/모델 행동) 반드시 가른다.
+
+        산출물이 하나도 없으면 WARNING으로 올린다 — 사용자에게는 '완료'로 보이는 턴이므로,
+        서버 로그만이 그것이 빈 턴이었음을 알 수 있는 유일한 창구다.
+        """
+        agents = session.turn_agents
+        n_agent = sum(agents.values())
+        n_err = agents.get("error", 0)
+        response = (result_payload or {}).get("response", "") or ""
+        barren = (session.turn_tool_calls == 0 and not session.modified_files
+                  and n_agent - n_err <= 0)
+        summary = ("턴 종료 요약 — 위임도구 %d회 · 서브에이전트 %d개%s · 수정파일 %d개 · "
+                   "응답 %d자%s")
+        args = (session.turn_tool_calls, n_agent,
+                f"({', '.join(f'{k}={v}' for k, v in sorted(agents.items()))})" if agents else "",
+                len(session.modified_files), len(response), " · 중지됨" if stopped else "")
+        if barren and not stopped:
+            logger.warning(summary + " ← **산출물 없이 종료**. 원인 확인: 서브에이전트 실패 로그가"
+                           " 있으면 도구/인자 문제, 없으면 모델이 예고만 하고 끝낸 것(§11)", *args)
+        else:
+            logger.info(summary, *args)
 
     # ── 턴 종료 게이트 (흐름제어) ──
     @staticmethod
@@ -576,7 +606,15 @@ class Orchestrator:
         dur = round(time.monotonic() - info["start"], 1)
         is_err = bool(getattr(result_block, "is_error", False)) if result_block is not None else False
         status = "error" if is_err else ("incomplete" if incomplete else "done")
-        logger.info("서브에이전트 종료: %s (id=%s, %.1fs, status=%s)", info["name"], aid, dur, status)
+        session.turn_agents[status] = session.turn_agents.get(status, 0) + 1
+        if is_err:
+            # 실패는 INFO에 묻히면 안 된다 — 서브에이전트가 전부 실패하고 모델이 "결과가 모이면
+            # 정리하겠다"로 끝내는 사고의 **유일한 단서**가 이 줄이다. 실패 본문까지 남긴다.
+            detail = getattr(result_block, "content", "") if result_block is not None else ""
+            logger.warning("서브에이전트 실패: %s (id=%s, %.1fs) — %s",
+                           info["name"], aid, dur, str(detail)[:300] or "(내용 없음)")
+        else:
+            logger.info("서브에이전트 종료: %s (id=%s, %.1fs, status=%s)", info["name"], aid, dur, status)
         await session.send(MT.AGENT_ACTIVITY, {
             "event": "end", "agent_id": aid, "name": info["name"],
             "status": status, "duration": dur, "tool_count": info.get("tool_count", 0),

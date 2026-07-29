@@ -66,6 +66,7 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
                        client_tool, {k: args[k] for k in ("file_path", "path") if k in args})
         raise
 
+    session.turn_tool_calls += 1        # 턴 활동 계수(진단) — finish_turn 요약에 쓰인다
     output = result.get("output", "") or ""
     success = result.get("success", True)
     # glob 결과 경로는 Windows에서 백슬래시(path.join native)로 온다 → 모델이 그대로 read에
