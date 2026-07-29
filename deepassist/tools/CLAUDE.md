@@ -15,6 +15,26 @@ Agent SDK MCP 도구 정의. **두 종류**를 구분한다:
   rag 의존성 미설치 시 graceful 메시지(지연 import). `build_knowledge_server()`.
   코드 RAG(심볼·아웃라인·콜그래프)는 폐기 — 소스코드는 위임 도구(glob/grep/read)로 본다.
 
+## ⚠ 불변식: 서버직접 도구는 이벤트 루프를 막지 마라
+
+DeepAssist는 **단일 이벤트 루프에 다수 클라이언트**를 태운다. `knowledge.py`처럼 위임하지 않고
+서버에서 직접 도는 도구가 동기 CPU/IO 작업을 루프에서 그대로 실행하면, 그 시간 동안 **모든
+클라이언트**의 WS 수신 루프·위임 왕복·heartbeat·**중지 요청**이 함께 멈춘다.
+(실측: 2s짜리 rag 검색 = 이벤트 루프 지연 2.05s → offload 후 63ms.)
+
+- 동기 라이브러리 호출은 **`asyncio.to_thread`로 offload**한다(`llm.py`도 같은 패턴).
+  무거운 지연 import(`from rag import search`가 langchain·faiss·sentence-transformers를 끌어온다)도
+  스레드 안에 두어야 한다 — 첫 호출의 모델 로드가 가장 오래 막는다.
+- `rag/`는 **락 없는 모듈 전역 상태**를 쓴다 — `rag.search._rag_cache`(DB 캐시),
+  `rag.base._reranker_model`(리랭커). 여러 스레드가 동시에 캐시 미스를 내면 같은 인덱스/모델을
+  중복 로드하고 딕셔너리를 동시에 갱신한다. `rag/`는 재사용 코드라 손대지 않고 `knowledge._rag_lock`
+  으로 **호출을 직렬화**해 막는다. 검색은 큐잉되지만 이벤트 루프는 계속 돈다.
+- 동기화 객체는 **`threading.Lock`**을 쓴다(`asyncio.Semaphore` 아님). SDK가 in-process MCP handler를
+  WSHandler와 **다른 이벤트 루프/스레드**에서 호출할 수 있어(`ws/bridge.py` 참조) 루프에 묶인
+  객체는 그 경우 깨진다.
+
+새 서버직접 도구를 추가할 때 이 세 가지를 그대로 따를 것.
+
 ## 넘으면 안 되는 계약 (읽기만)
 
 - `..config.CLIENT_TOOL_NAME` — 위임 시 클라 tool-executor가 기대하는 도구명 매핑. 불일치 시 도구 실패.

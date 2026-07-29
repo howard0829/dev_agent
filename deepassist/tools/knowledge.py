@@ -10,7 +10,9 @@ rag 의존성(langchain·faiss·sentence-transformers 등) 미설치 시에도 �
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import threading
 from typing import Any
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
@@ -18,6 +20,21 @@ from claude_agent_sdk import create_sdk_mcp_server, tool
 from . import registry
 
 logger = logging.getLogger(__name__)
+
+# ── 동시 접속 안전장치 (서버는 단일 이벤트 루프에 다수 클라이언트를 태운다) ──
+# rag 검색은 **동기 CPU 작업**이다(FAISS 조회 + CrossEncoder 리랭킹, 첫 호출은 모델 로드까지).
+# 이벤트 루프에서 그대로 부르면 그 시간 동안 **모든 클라이언트**의 WS 수신 루프·위임 왕복·
+# heartbeat·중지 요청이 함께 멈춘다(측정: 2s 검색 = 루프 지연 2.05s). 그래서 스레드로 offload한다.
+#
+# 게다가 `rag/`는 **락 없는 모듈 전역 상태**를 쓴다 — `rag.search._rag_cache`(DB 캐시)와
+# `rag.base._reranker_model`(리랭커). 여러 스레드가 동시에 캐시 미스를 내면 같은 인덱스/모델을
+# 중복 로드하고 딕셔너리를 동시에 갱신한다. `rag/`는 재사용 코드라 손대지 않고, 이쪽에서
+# 동시 실행을 1건으로 직렬화해 막는다. (검색은 큐잉되지만 이벤트 루프는 계속 돈다.)
+#
+# 직렬화는 **스레드 락**으로 한다(asyncio.Semaphore 아님) — SDK가 in-process MCP handler를
+# WSHandler와 **다른 이벤트 루프/스레드**에서 호출할 수 있기 때문(ws/bridge.py 참조).
+# 루프에 묶인 동기화 객체는 그 경우 깨진다. threading.Lock은 루프에 무관하다.
+_rag_lock = threading.Lock()
 
 
 def _rag():
@@ -33,18 +50,31 @@ def _text(text: str) -> dict:
     return {"content": [{"type": "text", "text": text}]}
 
 
-def _call(fn_name: str, **kwargs) -> dict:
-    mod, err = _rag()
-    if mod is None:
-        return _text(f"[knowledge] RAG 사용 불가 (의존성 미설치?): {err}")
-    fn = getattr(mod, fn_name, None)
-    if fn is None:
-        return _text(f"[knowledge] rag.search.{fn_name} 없음")
-    try:
-        return _text(fn(**kwargs))
-    except Exception as e:  # noqa: BLE001
-        logger.warning("knowledge.%s 오류: %s", fn_name, e)
-        return _text(f"[knowledge] {fn_name} 오류: {e}")
+def _call_sync(fn_name: str, **kwargs) -> dict:
+    """스레드에서 실행되는 실제 rag 호출. 지연 import(첫 호출의 무거운 로드)도 여기 포함.
+
+    `_rag_lock`으로 한 번에 하나만 들어간다 — `rag/`의 락 없는 전역 캐시/모델 보호.
+    """
+    with _rag_lock:
+        mod, err = _rag()
+        if mod is None:
+            return _text(f"[knowledge] RAG 사용 불가 (의존성 미설치?): {err}")
+        fn = getattr(mod, fn_name, None)
+        if fn is None:
+            return _text(f"[knowledge] rag.search.{fn_name} 없음")
+        try:
+            return _text(fn(**kwargs))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("knowledge.%s 오류: %s", fn_name, e)
+            return _text(f"[knowledge] {fn_name} 오류: {e}")
+
+
+async def _call(fn_name: str, **kwargs) -> dict:
+    """이벤트 루프를 막지 않고 rag를 호출한다(스레드 offload).
+
+    ⚠ 이벤트 루프에서 동기로 부르지 말 것 — 다중 클라이언트 전체가 멈춘다(위 주석 참조).
+    """
+    return await asyncio.to_thread(_call_sync, fn_name, **kwargs)
 
 
 def _make_knowledge_tool(spec: registry.KnowledgeTool):
@@ -57,7 +87,7 @@ def _make_knowledge_tool(spec: registry.KnowledgeTool):
 
     async def _handler(args: dict[str, Any], _spec: registry.KnowledgeTool = spec,
                        _param: str = param) -> dict:
-        return _call(_spec.rag_fn, **{_param: args.get(_param, ""), **_spec.extra_kwargs})
+        return await _call(_spec.rag_fn, **{_param: args.get(_param, ""), **_spec.extra_kwargs})
     _handler.__name__ = spec.name
     return tool(spec.name, spec.description, spec.params)(_handler)
 
