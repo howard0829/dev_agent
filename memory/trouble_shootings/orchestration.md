@@ -16,7 +16,7 @@
 ---
 
 ## 원인 확정 — Agent는 기본 백그라운드, ack(0.0s)를 완료로 오인
-- **날짜** 2026-07-29 · **기준 커밋** `62647ac` · **상세 보고서** `docs/rev_history/2026-07-29_turn-lifecycle-and-multiclient.html`
+- **날짜** 2026-07-29 · **기준 커밋** `62647ac` · **상세 보고서** `docs/rev_history/2026-07-29_turn-lifecycle-and-multiclient.html` (§11)
 
 ### 결정적 증거 (사용자 로그)
 ```
