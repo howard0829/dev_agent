@@ -134,9 +134,13 @@ export async function activate(context: vscode.ExtensionContext) {
     // 사용자 PC가 끝까지 돌리지 않도록 중단한다. 결과는 그대로 보내 서버가 부수효과만 흡수한다.
     wsClient.on('tool_cancel', (msg) => {
         const id: string = msg.payload?.id || '';
-        const stopped = toolExecutor.cancel(id);
-        logger.log(`서버 취소 통지: id=${id} reason=${msg.payload?.reason || '-'} `
-            + `→ ${stopped ? '실행 중단' : '해당 실행 없음(이미 완료)'}`);
+        const outcome = toolExecutor.cancel(id);
+        const label = {
+            'aborted': '실행 중단',
+            'not-abortable': '중단 불가 도구 — 곧 끝남(즉답 계열)',
+            'not-found': '해당 실행 없음(이미 완료)',
+        }[outcome];
+        logger.log(`서버 취소 통지: id=${id} reason=${msg.payload?.reason || '-'} → ${label}`);
     });
 
     wsClient.on('status_update', (msg) => {

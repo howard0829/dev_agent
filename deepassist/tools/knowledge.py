@@ -51,22 +51,25 @@ def _text(text: str) -> dict:
 
 
 def _call_sync(fn_name: str, **kwargs) -> dict:
-    """스레드에서 실행되는 실제 rag 호출. 지연 import(첫 호출의 무거운 로드)도 여기 포함.
+    """스레드에서 실행되는 실제 rag 호출.
 
-    `_rag_lock`으로 한 번에 하나만 들어간다 — `rag/`의 락 없는 전역 캐시/모델 보호.
+    락 범위를 **rag 호출에만** 좁힌다. 지연 import(langchain·faiss·sentence-transformers
+    로딩)는 무겁지만 파이썬 자체 import 락으로 이미 스레드 안전하므로, 여기까지 우리 락으로
+    묶으면 첫 호출이 끝날 때까지 뒤따르는 요청이 불필요하게 줄서게 된다.
+    보호가 필요한 건 `rag/`의 락 없는 전역 상태(`_rag_cache`·`_reranker_model`)뿐이다.
     """
-    with _rag_lock:
-        mod, err = _rag()
-        if mod is None:
-            return _text(f"[knowledge] RAG 사용 불가 (의존성 미설치?): {err}")
-        fn = getattr(mod, fn_name, None)
-        if fn is None:
-            return _text(f"[knowledge] rag.search.{fn_name} 없음")
-        try:
+    mod, err = _rag()                       # ← 락 밖 (import는 파이썬이 직렬화한다)
+    if mod is None:
+        return _text(f"[knowledge] RAG 사용 불가 (의존성 미설치?): {err}")
+    fn = getattr(mod, fn_name, None)
+    if fn is None:
+        return _text(f"[knowledge] rag.search.{fn_name} 없음")
+    try:
+        with _rag_lock:                     # ← 전역 캐시/모델을 만지는 구간만 직렬화
             return _text(fn(**kwargs))
-        except Exception as e:  # noqa: BLE001
-            logger.warning("knowledge.%s 오류: %s", fn_name, e)
-            return _text(f"[knowledge] {fn_name} 오류: {e}")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("knowledge.%s 오류: %s", fn_name, e)
+        return _text(f"[knowledge] {fn_name} 오류: {e}")
 
 
 async def _call(fn_name: str, **kwargs) -> dict:

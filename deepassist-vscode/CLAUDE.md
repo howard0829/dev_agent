@@ -25,10 +25,15 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
 - **"재연결"/연결 끊김** → **소켓이 없어 서버는 통지할 수 없다.** 클라가 스스로 회수해야 한다:
   `wsClient.onConnectionChange`에서 `connected === false`면 `ToolExecutor.cancelAll()`.
 
-`ToolExecutor._inflight`(id→`AbortController`)가 근거이고, 중단 신호는 Bash=SIGKILL,
-WebSearch/WebFetch=fetch abort로 전달된다(즉답 도구는 중단 의미가 없어 제외).
+`ToolExecutor._inflight`(id→`{ctrl, tool}`)가 근거다. 중단을 **실제로 반영하는 도구는
+`ToolExecutor.ABORTABLE`에 등재된 것뿐**이다 — Bash=SIGKILL, WebSearch/WebFetch=fetch abort,
+Glob/Grep=walk·파일 루프에서 `signal.aborted` 검사 후 부분 결과 반환. 나머지(Read/Write/Edit·
+VSCode API 계열)는 밀리초 단위로 끝나거나 취소 가능한 API가 없어 제외한다.
+`cancel()`은 `'aborted' | 'not-abortable' | 'not-found'`를 돌려주고 확장이 그대로 로그에
+쓴다 — **로그가 사실과 어긋나지 않게** 하는 것이 이 반환값의 목적이다.
 **취소돼도 `tool_result`는 그대로 보낸다** — 서버가 부수효과(수정 파일·diff)만 흡수하기 때문.
-새 장시간 도구를 추가하면 `execute()`에서 `abort.signal`을 반드시 넘길 것.
+새 장시간 도구를 추가하면 `execute()`에서 `abort.signal`을 넘기고 **`ABORTABLE`에도 등재**할 것
+(둘 중 하나만 하면 신호가 무시되거나 로그가 거짓말을 한다).
 서버 쪽 전체 규칙: [`deepassist/ws/CLAUDE.md`](../deepassist/ws/CLAUDE.md) "불변식: 사용자의 중단 조작".
 
 ## 넘으면 안 되는 계약 (서버와의 seam)

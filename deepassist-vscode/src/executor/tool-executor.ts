@@ -71,16 +71,29 @@ export class ToolExecutor {
      * 통지가 없던 시절엔 아무도 읽지 않을 빌드/검색을 사용자 PC가 끝까지 돌렸다.
      * 취소돼도 **결과는 그대로 되돌려 보낸다** — 서버가 부수효과(수정 파일/diff)만 흡수한다.
      */
-    private _inflight: Map<string, AbortController> = new Map();
+    private _inflight: Map<string, { ctrl: AbortController; tool: string }> = new Map();
+
+    /**
+     * 중단 신호를 **실제로 반영하는** 도구. 나머지(Read/Write/Edit/VSCode API 계열)는
+     * 밀리초 단위로 끝나거나 취소 가능한 API가 없어 신호를 받아도 의미가 없다.
+     * cancel()이 이 목록을 근거로 정직한 결과를 돌려준다 — 로그가 사실과 어긋나지 않게.
+     */
+    private static readonly ABORTABLE = new Set(['Bash', 'Glob', 'Grep', 'WebSearch', 'WebFetch']);
 
     constructor(private workspace: string) {}
 
-    /** 서버 tool_cancel 처리. 해당 id가 실행 중이면 중단 신호를 보낸다. */
-    cancel(requestId: string): boolean {
-        const ctrl = this._inflight.get(requestId);
-        if (!ctrl) return false;
-        ctrl.abort();
-        return true;
+    /**
+     * 서버 tool_cancel 처리.
+     *   'aborted'       — 중단 신호를 보냈고 해당 도구가 실제로 반영한다
+     *   'not-abortable' — 실행 중이지만 중단할 수 없는 도구(즉답 계열). 곧 끝난다
+     *   'not-found'     — 그 id의 실행이 없다(이미 완료)
+     */
+    cancel(requestId: string): 'aborted' | 'not-abortable' | 'not-found' {
+        const entry = this._inflight.get(requestId);
+        if (!entry) return 'not-found';
+        if (!ToolExecutor.ABORTABLE.has(entry.tool)) return 'not-abortable';
+        entry.ctrl.abort();
+        return 'aborted';
     }
 
     /**
@@ -91,9 +104,10 @@ export class ToolExecutor {
      * 반환값은 실제로 중단 신호를 보낸 개수.
      */
     cancelAll(): number {
-        const n = this._inflight.size;
-        for (const ctrl of this._inflight.values()) {
-            try { ctrl.abort(); } catch (_) { /* 무시 */ }
+        let n = 0;
+        for (const { ctrl, tool } of this._inflight.values()) {
+            if (!ToolExecutor.ABORTABLE.has(tool)) continue;   // 중단 못 하는 건 세지 않는다
+            try { ctrl.abort(); n++; } catch (_) { /* 무시 */ }
         }
         return n;
     }
@@ -187,7 +201,7 @@ export class ToolExecutor {
         const start = Date.now();
         // [P1] 취소 가능한 실행으로 등록. id가 없으면(구버전 서버) 취소 불가 — 종전 동작.
         const abort = new AbortController();
-        if (req.id) this._inflight.set(req.id, abort);
+        if (req.id) this._inflight.set(req.id, { ctrl: abort, tool: req.tool_name });
 
         try {
             // 워크스페이스 경계 검사 폐기 (재앙 명령만 차단하는 정책과 일관).
@@ -211,8 +225,8 @@ export class ToolExecutor {
                 case 'Write':   result = await this.write(args); break;
                 case 'Edit':    result = await this.edit(args); break;
                 case 'MultiEdit': result = await this.multiEdit(args); break;
-                case 'Glob':    result = await this.globFiles(args); break;
-                case 'Grep':    result = await this.grep(args); break;
+                case 'Glob':    result = await this.globFiles(args, abort.signal); break;
+                case 'Grep':    result = await this.grep(args, abort.signal); break;
                 // 분 단위로 길어질 수 있는 도구만 취소 신호를 받는다(즉답 도구는 중단 의미 없음).
                 case 'Bash':    result = await this.bash(args, abort.signal); break;
                 // 웹 도구 (서버 빌트인 WebSearch/WebFetch를 shadow — 인터넷 되는 클라에서 native 실행)
@@ -909,7 +923,8 @@ export class ToolExecutor {
     /**
      * Glob. JS 자체 구현 (Windows 호환). path 인자가 워크스페이스 외부면 그쪽 검색.
      */
-    private async globFiles(args: { pattern: string; path?: string; limit?: number }) {
+    private async globFiles(args: { pattern: string; path?: string; limit?: number },
+                            signal?: AbortSignal) {
         const searchPath = args.path ? this.resolvePath(args.path) : this.workspace;
         if (!searchPath) {
             return { output: `❌ 워크스페이스가 지정되지 않았습니다. path 인자로 명시 검색 경로 지정 필요.`, success: false };
@@ -919,7 +934,11 @@ export class ToolExecutor {
         // 명시 한도 지정 (기본 200, 최대 50000). LLM이 직접 호출하는 일반 Glob은
         // 인자 없이 200을 그대로 사용 (응답 폭증 방지).
         const requested = Math.max(1, Math.min(50000, args.limit || 200));
-        const matches = await this.collectGlobMatches(searchPath, pattern, requested);
+        const matches = await this.collectGlobMatches(searchPath, pattern, requested, signal);
+        if (signal?.aborted) {
+            return { output: `⏹️ 서버가 요청을 취소해 탐색을 중단했습니다 (${matches.length}건까지 수집)`,
+                     success: false };
+        }
         if (matches.length === 0) {
             return { output: `🔍 패턴 '${pattern}'에 일치하는 파일이 없습니다. (검색 경로: ${searchPath})`, success: true };
         }
@@ -943,7 +962,8 @@ export class ToolExecutor {
      * include 패턴(예: "*.py")으로 파일 필터. 결과 캡은 args.max_matches(기본 200, 최대 2000).
      * 캡 도달 시 절단 사실을 출력에 명시 — cross-file 리팩토링에서 사용처 누락을 인지하도록.
      */
-    private async grep(args: { pattern: string; path?: string; include?: string; max_matches?: number }) {
+    private async grep(args: { pattern: string; path?: string; include?: string; max_matches?: number },
+                       signal?: AbortSignal) {
         const searchPath = args.path ? this.resolvePath(args.path) : this.workspace;
         if (!searchPath) {
             return { output: `❌ 워크스페이스가 지정되지 않았습니다. path 인자로 명시 검색 경로 지정 필요.`, success: false };
@@ -955,7 +975,7 @@ export class ToolExecutor {
         catch (e: any) { return { output: `❌ 잘못된 정규식: ${e.message}`, success: false }; }
 
         const includePattern = args.include || '**/*';
-        const files = await this.collectGlobMatches(searchPath, includePattern, 5000);
+        const files = await this.collectGlobMatches(searchPath, includePattern, 5000, signal);
 
         const matches: string[] = [];
         // 캡: cross-file 리팩토링은 모든 사용처가 필요하므로 50→기본 200으로 상향(최대 2000).
@@ -965,7 +985,10 @@ export class ToolExecutor {
         const PERFILE_MS = 3_000;
         const grepDeadline = Date.now() + 20_000;
         let truncated = false;
+        let aborted = false;
         for (const file of files) {
+            // 서버가 이 왕복을 포기했다 — 남은 파일을 계속 읽을 이유가 없다.
+            if (signal?.aborted) { aborted = true; break; }
             if (matches.length >= MAX_MATCHES) { truncated = true; break; }
             if (Date.now() > grepDeadline) { truncated = true; break; }
             try {
@@ -980,6 +1003,10 @@ export class ToolExecutor {
                     }
                 }
             } catch (_) { /* binary·행 파일·타임아웃 무시(스킵) */ }
+        }
+        if (aborted) {
+            return { output: `⏹️ 서버가 요청을 취소해 검색을 중단했습니다 (${matches.length}건까지 수집)`,
+                     success: false };
         }
         if (matches.length === 0) {
             return { output: `🔍 패턴 '${args.pattern}'에 일치하는 결과가 없습니다.`, success: true };
@@ -1080,7 +1107,8 @@ export class ToolExecutor {
      * JS 자체 glob 매칭. node-glob 같은 외부 의존 없이 단순 패턴 처리.
      * 지원: **(임의 깊이), *(임의 문자), 정확 매칭. 흔한 케이스만 — node_modules/.git 자동 스킵.
      */
-    private async collectGlobMatches(rootPath: string, pattern: string, limit: number): Promise<string[]> {
+    private async collectGlobMatches(rootPath: string, pattern: string, limit: number,
+                                     signal?: AbortSignal): Promise<string[]> {
         const results: string[] = [];
         const SKIP_DIRS = new Set([
             'node_modules', '.git', '.venv', 'venv', '__pycache__', 'dist', 'build', '.next',
@@ -1105,6 +1133,7 @@ export class ToolExecutor {
 
         const walk = async (dir: string, depth: number): Promise<void> => {
             if (results.length >= limit || depth > 20 || this._lastGlobTruncated) return;
+            if (signal?.aborted) { this._lastGlobTruncated = true; return; }         // 서버가 포기함
             if (Date.now() > deadline) { this._lastGlobTruncated = true; return; }   // 총 시간 예산
             let entries: { name: string; isDir: boolean }[];
             try {
@@ -1116,6 +1145,7 @@ export class ToolExecutor {
             } catch (_) { hungSkip = true; return; }
             for (const entry of entries) {
                 if (results.length >= limit || this._lastGlobTruncated) return;
+                if (signal?.aborted) { this._lastGlobTruncated = true; return; }
                 if (++visited % 5000 === 0) {
                     if (visited > MAX_ENTRIES || (Date.now() - startTime) > MAX_MS) {
                         this._lastGlobTruncated = true;

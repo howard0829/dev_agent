@@ -29,6 +29,8 @@ DeepAssist는 **단일 이벤트 루프에 다수 클라이언트**를 태운다
   `rag.base._reranker_model`(리랭커). 여러 스레드가 동시에 캐시 미스를 내면 같은 인덱스/모델을
   중복 로드하고 딕셔너리를 동시에 갱신한다. `rag/`는 재사용 코드라 손대지 않고 `knowledge._rag_lock`
   으로 **호출을 직렬화**해 막는다. 검색은 큐잉되지만 이벤트 루프는 계속 돈다.
+  ⚠ 락 범위는 **rag 호출 구간만**이다. 지연 import는 락 **밖**에 둔다 — 파이썬 import 락으로
+  이미 스레드 안전한데 우리 락까지 씌우면 첫 호출이 끝날 때까지 뒤 요청이 불필요하게 줄선다.
 - 동기화 객체는 **`threading.Lock`**을 쓴다(`asyncio.Semaphore` 아님). SDK가 in-process MCP handler를
   WSHandler와 **다른 이벤트 루프/스레드**에서 호출할 수 있어(`ws/bridge.py` 참조) 루프에 묶인
   객체는 그 경우 깨진다.
