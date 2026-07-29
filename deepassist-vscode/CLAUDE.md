@@ -16,6 +16,21 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
   `dangerous-commands.ts`(위험 명령 차단은 **클라 책임** — 서버는 POSIX 셸 가정 안 함).
 - `src/providers/` — chat/settings/status UI. `webview/` — 프론트(`chat/main.js` 등, 순수 JS + 로컬 lib).
 
+## ⚠ 불변식: 중단 시 클라 리소스 회수
+
+사용자가 **"종료"/"재연결"** 을 누르면 사용자 PC에서 돌던 위임 도구도 함께 멈춰야 한다 —
+아무도 결과를 읽지 않을 빌드/검색이 계속 도는 것을 막는다. 담당이 갈린다:
+
+- **"종료"** → 서버가 `tool_cancel {id}`을 보낸다 → `ToolExecutor.cancel(id)`.
+- **"재연결"/연결 끊김** → **소켓이 없어 서버는 통지할 수 없다.** 클라가 스스로 회수해야 한다:
+  `wsClient.onConnectionChange`에서 `connected === false`면 `ToolExecutor.cancelAll()`.
+
+`ToolExecutor._inflight`(id→`AbortController`)가 근거이고, 중단 신호는 Bash=SIGKILL,
+WebSearch/WebFetch=fetch abort로 전달된다(즉답 도구는 중단 의미가 없어 제외).
+**취소돼도 `tool_result`는 그대로 보낸다** — 서버가 부수효과(수정 파일·diff)만 흡수하기 때문.
+새 장시간 도구를 추가하면 `execute()`에서 `abort.signal`을 반드시 넘길 것.
+서버 쪽 전체 규칙: [`deepassist/ws/CLAUDE.md`](../deepassist/ws/CLAUDE.md) "불변식: 사용자의 중단 조작".
+
 ## 넘으면 안 되는 계약 (서버와의 seam)
 
 - **와이어 필드명** — 서버 `deepassist/protocol.py`의 `MessageType`/payload 필드와 **완전 일치**.

@@ -84,6 +84,21 @@ export class ToolExecutor {
     }
 
     /**
+     * 연결이 끊겼을 때(재연결·서버 종료) 실행 중인 위임 도구를 **전부** 중단한다.
+     *
+     * 끊긴 뒤에는 서버가 `tool_cancel`을 보낼 수 없다 — 소켓이 없기 때문. 클라가 스스로
+     * 정리하지 않으면, 결과를 받을 사람이 아무도 없는 빌드/검색이 사용자 PC에서 계속 돈다.
+     * 반환값은 실제로 중단 신호를 보낸 개수.
+     */
+    cancelAll(): number {
+        const n = this._inflight.size;
+        for (const ctrl of this._inflight.values()) {
+            try { ctrl.abort(); } catch (_) { /* 무시 */ }
+        }
+        return n;
+    }
+
+    /**
      * fs/child I/O를 타임아웃으로 감싼다 — 행 걸린 fs(네트워크 마운트·죽은 심볼릭)에서 단일
      * 호출이 영영 안 끝나면 heartbeat 도구(Glob/Grep)가 서버 timeout 없이 무한 대기하던 갭 방어.
      * 초과 시 reject → 호출자가 그 항목만 스킵. (pending 원 호출은 leak되나 대기는 안 함.)

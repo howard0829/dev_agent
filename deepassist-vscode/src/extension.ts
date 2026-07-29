@@ -211,6 +211,13 @@ export async function activate(context: vscode.ExtensionContext) {
     wsClient.onConnectionChange((info) => {
         statusBar.setConnected(info.connected);
         chatController.notifyConnection(info);
+        // 연결이 끊기면(재연결·서버 종료) 이 세션이 시키던 위임 도구를 전부 중단한다.
+        // 끊긴 뒤엔 서버가 tool_cancel을 보낼 수 없으므로 클라가 스스로 회수해야 한다 —
+        // 안 하면 결과를 받을 사람이 없는 빌드/검색이 사용자 PC에서 계속 돈다.
+        if (!info.connected) {
+            const n = toolExecutor.cancelAll();
+            if (n > 0) logger.log(`연결 끊김 — 실행 중이던 위임 도구 ${n}건 중단`);
+        }
         // 연결 성공 시마다 환경 메타 push (재연결 후 서버 재시작 시도 시도 양쪽 커버)
         if (info.connected) {
             try {

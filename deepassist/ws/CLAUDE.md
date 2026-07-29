@@ -13,19 +13,58 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
   `asyncio.Future`를 대기, 수신 루프가 `resolve()`로 완료. `heartbeat()`가 deadline 연장(단 `hard_deadline`
   절대 상한으로 클램프). cross-loop 대응이 이 파일의 존재 이유 — 소유 루프 기록 + `call_soon_threadsafe`.
 - `session.py` — `Session`. 연결 상태(워크스페이스·provider_config·`sdk_session_id`·`modified_files`·
-  `diffs`)와 클라 OS 자동 인식(`client_os()`).
+  `diffs`·`turn_done`)와 클라 OS 자동 인식(`client_os()`), 세션 리소스(`agent_cwd`/`release()`).
+
+## ⚠ 불변식: 사용자의 중단 조작 (반드시 지킬 것)
+
+> **UI의 "종료"(`stop_request`)·"재연결"(연결 종료)을 사용자가 누르면, 어떠한 오류도 없이 즉시
+> 중단되어야 한다. "종료"는 그 **턴**의 리소스를, "재연결"은 그 **세션**의 리소스를 회수한다.**
+
+이 세 가지(무오류·즉시·리소스 회수)는 각각 과거에 깨진 적이 있다
+([트러블슈팅](../../memory/trouble_shootings/ws-transport.md)·[orchestration](../../memory/trouble_shootings/orchestration.md)).
+중단 경로를 건드릴 땐 아래를 전부 만족하는지 확인한다.
+
+**① 오류 없이** — 사용자 조작은 정상 종료다. 서버 터미널에 트레이스백이 남으면 안 된다.
+- 절단성 예외는 `bridge.is_disconnect()`로 분류해 `info` 한 줄. **미분류 예외는 반드시
+  `logger.exception` 유지** — 과잉 억제는 진짜 버그를 가린다.
+- 취소한 태스크·Future는 **예외를 의도적으로 회수**한다. 방치하면 GC 시점에 asyncio가
+  "Task/Future exception was never retrieved"를 대신 뱉는다. `asyncio.shield`로 감싼 Future는
+  대기를 그만둘 때 직접 `cancel()`할 것(`request()`의 `finally`).
+
+**② 즉시** — 사용자 조작에 대한 응답을 **무거운 정리 뒤에 두지 말 것**. 취소를 걸고 곧바로
+`orchestrator.finish_turn()`으로 통지한 다음, SDK `aclose()` 같은 teardown은 `retired`에서
+뒤에서 진행한다. (UI는 `agent_complete`를 받아야만 입력창을 되살린다.)
+
+**③ 리소스 회수**
+
+| 조작 | 회수 대상 | 담당 |
+|---|---|---|
+| 공통 | 진행 중 위임 왕복(`bridge.pending_ids`) | `request()` 취소 → pending pop |
+| 공통 | 살아있는 서브에이전트(`active_agents`) | `finish_turn()`이 `incomplete`로 flush |
+| 공통 | SDK 제너레이터·서브프로세스 | `run()`의 `finally` `aclose()` |
+| **종료** | 클라 PC에서 도는 도구 | 서버가 `tool_cancel` 발송 (소켓 살아 있음) |
+| **종료** | 턴 상태(`turn_done`·부수효과 보고) | `finish_turn()` 1회 |
+| **재연결** | 클라 PC에서 도는 도구 | **클라가 스스로** `toolExecutor.cancelAll()` — 소켓이 없어 서버는 통지 불가 |
+| **재연결** | 세션 작업 디렉토리 `AGENT_CWD/<session.id>` | `Session.release()` (연결마다 새 uuid라 안 지우면 영구 누적) |
+
+`release()`는 **SDK 서브프로세스가 끝난 뒤**에 부른다(`handler`의 `finally`에서 실행 태스크 회수 후).
 
 ## 넘으면 안 되는 계약 (읽기만)
 
 - `..protocol.MessageType` — 라우팅 분기의 근거. 필드/타입명 변경은 tools·orchestration·확장까지 파급.
 - `..config.TOOL_TIMEOUT` / `TOOL_MAX_TIMEOUT` — `request()`의 deadline·절대 상한.
-- `AsyncBridge` 공개 API(`request/resolve/heartbeat/send/pending_ids`) — tools(`_delegate`)가 의존.
+- `AsyncBridge` 공개 API(`request/resolve/heartbeat/send/pending_ids/last_activity/wait_settled`) —
+  tools(`_delegate`)·orchestration(`_end_gate`·정산)이 의존.
+- `..orchestrator.Orchestrator.finish_turn()` — 턴 종료 통지의 **유일한** 창구(멱등). handler의
+  `stop_request`/`session_reset`이 즉시 통지용으로 직접 호출한다.
 
 ## 자주 하는 작업
 
 - 새 클라 메시지 타입 처리 → `handler.py` 분기 추가 + `protocol.MessageType` 상수(계약: 확장과 일치).
 - 위임 왕복 타임아웃/heartbeat 로직 → `bridge.py`. 예외는 **반드시 재전파**(취소·타임아웃 semantics).
 - 관측성/진단 → 로그는 `debug` 기본, 비정상 경로만 `warning`. 완료 후 지각 progress는 정상(스팸 금지).
+- **중단(stop/reset/연결종료) 경로 수정 → 위 "불변식: 사용자의 중단 조작" 3항목을 모두 재확인.**
+  세션 리소스를 새로 만들면(디렉토리·임시파일·외부 핸들) `Session.release()`에 회수를 추가한다.
 
 ## 검증
 

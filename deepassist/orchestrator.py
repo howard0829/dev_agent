@@ -158,7 +158,8 @@ class Orchestrator:
         # [L-3] 세션별 cwd 격리 — 여러 세션이 같은 디렉토리를 공유하면 SDK가 그곳에 쓰는 세션/임시
         # 파일이 동시성 간섭을 일으킬 수 있다. 실제 파일 작업은 위임되어 이 cwd는 플레이스홀더이지만,
         # 세션 id로 하위 디렉토리를 분리해 안전하게 격리한다.
-        session_cwd = os.path.join(config.AGENT_CWD, session.id)
+        # 경로 SSOT는 Session.agent_cwd — 연결 종료 시 Session.release()가 같은 경로를 지운다.
+        session_cwd = session.agent_cwd
         os.makedirs(session_cwd, exist_ok=True)
         opts["cwd"] = session_cwd
         if session.sdk_session_id:

@@ -7,9 +7,12 @@ session_id), 그리고 이번 턴의 수정 파일/diff 누적을 보관한다.
 from __future__ import annotations
 
 import logging
+import os
 import re
+import shutil
 import uuid
 
+from .. import config
 from ..protocol import MessageType as MT
 from .bridge import AsyncBridge
 
@@ -121,3 +124,30 @@ class Session:
     def reset(self) -> None:
         self.sdk_session_id = None
         self.begin_turn()
+
+    # ── 세션 리소스 ──
+    @property
+    def agent_cwd(self) -> str:
+        """이 세션의 SDK 작업 디렉토리 경로(SSOT).
+
+        orchestrator가 `_build_options`에서 만들고, 연결 종료 시 `release()`가 지운다.
+        실제 파일 작업은 클라에 위임되므로 여기 남는 건 SDK의 세션/임시 파일뿐이다.
+        """
+        return os.path.join(config.AGENT_CWD, self.id)
+
+    def release(self) -> None:
+        """세션 리소스 회수 — 연결이 끝날 때 1회.
+
+        세션 작업 디렉토리는 **연결마다 새 uuid**로 만들어지므로, 지우지 않으면
+        재연결할 때마다 `AGENT_CWD` 아래에 디렉토리가 영구 누적된다.
+        ⚠ SDK 서브프로세스가 완전히 종료된 뒤에 부를 것(handler가 실행 태스크를 회수한 후).
+        """
+        cwd = self.agent_cwd
+        if not os.path.isdir(cwd):
+            return
+        try:
+            shutil.rmtree(cwd)
+            logger.info("세션 작업 디렉토리 회수: %s", cwd)
+        except OSError as e:
+            # 회수 실패는 치명적이지 않다(다음 기동에서 남을 뿐) — 원인만 남긴다.
+            logger.warning("세션 작업 디렉토리 회수 실패: %s (%s)", cwd, e)

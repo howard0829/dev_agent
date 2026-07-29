@@ -23,6 +23,15 @@
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_TOOL_GUIDE`). 위임 도구 사용법·슬래시 경로·RAG 근거
   규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에 덧붙인다.
 
+### ⚠ 턴 종료 통지는 `finish_turn()` 하나로 (불변식)
+
+**`agent_complete`는 어떤 종료 경로에서든 정확히 1회 나가야 한다 — 정상·중지·오류·연결종료.**
+UI가 실행 중 상태를 되돌리는 프레임은 이것뿐이라(webview `handleAgentComplete`), 한 경로라도
+빠지면 사용자는 "종료되지 않는다"고 느낀다. 종료 통지를 여러 곳에 복제하지 말고 **멱등
+`Orchestrator.finish_turn()`**(`session.turn_done` 가드)만 부를 것. 중지/리셋 시에는 `ws/handler.py`가
+SDK 정리를 기다리지 않고 **먼저** 호출해 체감 지연을 0으로 만든다 — 전체 규칙은
+[`ws/CLAUDE.md`](ws/CLAUDE.md) "불변식: 사용자의 중단 조작" 참조.
+
 ## B. core/infra (계약층 ⚑ — 바꾸면 전 도메인 파급, 원칙 읽기만)
 
 - `config.py` — **모든 환경변수의 SSOT.** 포트·타임아웃·모델명·도구 목록·`CLIENT_TOOL_NAME`. 값을

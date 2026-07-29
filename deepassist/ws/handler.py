@@ -193,3 +193,6 @@ class WSHandler:
                 else:
                     logger.warning("실행 태스크가 %.0fs 내 정리되지 않아 백그라운드로 남김",
                                    _RUN_TASK_CLEANUP_SECONDS)
+            # 세션 리소스 회수 — SDK 서브프로세스가 끝난 **뒤에** 작업 디렉토리를 지운다.
+            # (연결마다 새 uuid로 만들어지므로 안 지우면 재연결마다 영구 누적)
+            session.release()
