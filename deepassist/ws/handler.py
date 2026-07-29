@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -20,10 +21,14 @@ from .. import config
 from ..orchestrator import Orchestrator
 from ..protocol import MessageType as MT
 from ..protocol import decode
-from .bridge import AsyncBridge
+from .bridge import AsyncBridge, is_disconnect
 from .session import Session
 
 logger = logging.getLogger(__name__)
+
+# 연결 종료 후 실행 태스크(orchestrator.run)가 정리될 때까지 기다릴 시간(초).
+# SDK 제너레이터 aclose(서브프로세스 종료)까지 포함해 여유를 둔다.
+_RUN_TASK_CLEANUP_SECONDS = 10.0
 
 
 class WSHandler:
@@ -117,9 +122,30 @@ class WSHandler:
 
         except WebSocketDisconnect:
             logger.info("클라이언트 연결 종료")
+        except asyncio.CancelledError:
+            logger.info("WS 핸들러 취소됨 (서버 종료) — 정리 후 전파")
+            raise
         except Exception as e:  # noqa: BLE001
-            logger.exception(f"WS 핸들러 오류: {e}")
+            # 사용자가 재연결/창닫기를 하면 백엔드에 따라 WebSocketDisconnect가 아니라
+            # ConnectionResetError나 starlette 상태 RuntimeError로 올라온다. 이걸
+            # logger.exception으로 찍으면 정상 종료인데도 터미널에 트레이스백이 남아
+            # 진짜 버그와 구분되지 않는다 — 절단이면 info 한 줄로 끝낸다.
+            if is_disconnect(e):
+                logger.info("클라이언트 연결 종료 (%s: %s)", type(e).__name__, e)
+            else:
+                logger.exception("WS 핸들러 오류: %s", e)
         finally:
             if run_task and not run_task.done():
                 run_task.cancel()
             bridge.close()
+            if run_task is not None:
+                # 취소한 태스크의 결과를 **의도적으로 회수**한다. 방치하면 GC 시점에
+                # asyncio가 "Task exception was never retrieved" 트레이스백을 뱉는다.
+                # (wait는 타임아웃이 나도 태스크를 취소하지 않으므로 정리를 방해하지 않는다.)
+                done, _ = await asyncio.wait({run_task}, timeout=_RUN_TASK_CLEANUP_SECONDS)
+                if done:
+                    with contextlib.suppress(BaseException):
+                        run_task.result()
+                else:
+                    logger.warning("실행 태스크가 %.0fs 내 정리되지 않아 백그라운드로 남김",
+                                   _RUN_TASK_CLEANUP_SECONDS)

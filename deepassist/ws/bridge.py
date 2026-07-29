@@ -40,6 +40,31 @@ _CANCELLED_TTL_SECONDS = 900.0
 _DIAG_LEVEL = logging.INFO if config.BRIDGE_DIAG else logging.DEBUG
 
 
+# 연결 절단으로 볼 RuntimeError 메시지 힌트(starlette/uvicorn이 상태 오류로 던진다).
+_DISCONNECT_HINTS = ("disconnect", "close", "not connected", "connection lost",
+                     "connection reset", "websocket is not connected")
+# 백엔드(websockets/wsproto)별 절단 예외 클래스명 — 임포트 없이 이름으로 식별한다.
+_DISCONNECT_TYPES = ("ConnectionClosed", "ConnectionClosedOK", "ConnectionClosedError",
+                     "ClientDisconnected", "WebSocketDisconnect")
+
+
+def is_disconnect(exc: BaseException) -> bool:
+    """이 예외가 '클라이언트가 끊어졌다'는 뜻인가 — 서버 오류가 아니라 정상 종료인가.
+
+    사용자가 재연결/창닫기를 하면 백엔드에 따라 `WebSocketDisconnect`가 아니라
+    `ConnectionResetError`나 starlette의 상태 `RuntimeError`로 올라온다. 이걸 서버
+    오류로 취급하면 터미널에 트레이스백이 찍혀 진짜 버그와 구분되지 않는다.
+    """
+    if isinstance(exc, (ConnectionError, BrokenPipeError, EOFError)):
+        return True
+    if type(exc).__name__ in _DISCONNECT_TYPES:
+        return True
+    if isinstance(exc, RuntimeError):
+        msg = str(exc).lower()
+        return any(hint in msg for hint in _DISCONNECT_HINTS)
+    return False
+
+
 def _set_result_if_pending(fut: asyncio.Future, payload: dict) -> None:
     if not fut.done():
         fut.set_result(payload)
@@ -66,7 +91,24 @@ class AsyncBridge:
     # ── 전송 (소유 루프에서 실제 write) ──
     async def _send_on_owner(self, message: dict) -> None:
         async with self._send_lock:
-            await self._ws.send_json(message)
+            try:
+                await self._ws.send_json(message)
+            except Exception as exc:  # noqa: BLE001
+                if not is_disconnect(exc):
+                    raise
+                # 이미 끊긴 연결로의 전송 실패는 서버 오류가 아니다. 이후 전송은
+                # 조용히 생략되도록 닫힘으로 표시한다(취소 정리 중 연쇄 예외 방지).
+                if not self._closed:
+                    logger.info("bridge: 연결이 이미 끊겨 전송 생략 (%s: %s)",
+                                type(exc).__name__, exc)
+                self._closed = True
+
+    async def _send_quiet(self, message: dict) -> None:
+        """fire-and-forget 전송 — 실패해도 태스크 예외로 남기지 않는다."""
+        try:
+            await self._send_on_owner(message)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("bridge: 통지 전송 실패(무시) %s: %s", type(exc).__name__, exc)
 
     def _send_soon(self, msg_type: str, payload: dict) -> None:
         """대기 없이(fire-and-forget) 소유 루프에 전송을 스케줄한다.
@@ -79,7 +121,7 @@ class AsyncBridge:
         message = {"type": msg_type, "payload": payload or {}}
 
         def _spawn() -> None:
-            self._loop.create_task(self._send_on_owner(message))
+            self._loop.create_task(self._send_quiet(message))
 
         try:
             self._loop.call_soon_threadsafe(_spawn)
@@ -172,6 +214,13 @@ class AsyncBridge:
         finally:
             with self._lock:
                 popped = self._pending.pop(req_id, None)
+            # 대기를 그만두면 내부 Future도 반드시 정리한다. `asyncio.shield(fut)`는 바깥
+            # 대기만 취소하고 fut 자체는 살려두므로, 이후 close()가 여기에
+            # ConnectionError를 심으면 아무도 회수하지 않아 GC 시점에
+            # "Future exception was never retrieved" 트레이스백이 터미널에 찍힌다
+            # (재연결/창닫기 때 매번 발생). cancel해 두면 _set_*_if_pending이 건너뛴다.
+            if not fut.done():
+                fut.cancel()
             logger.debug("bridge.request id=%s finally pop=%s", req_id, popped is not None)
 
     # ── WS 수신 루프(소유 루프)에서 호출 ──
