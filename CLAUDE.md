@@ -186,5 +186,10 @@ bash -n start.sh                    # 스크립트 문법 검사
 
 ## 미완/후속 (§11)
 
-토큰 단위 스트리밍(`include_partial_messages`)·승인 게이트(`canUseTool`→`approval_request`)·멀티턴
-`resume`는 골격만 존재. 새 기능 추가 전 설계 문서의 해당 절을 먼저 확인할 것.
+토큰 단위 스트리밍(`include_partial_messages`)·승인 게이트(`canUseTool`→`approval_request`)는 골격만
+존재. 새 기능 추가 전 설계 문서의 해당 절을 먼저 확인할 것.
+
+**멀티턴 `resume`는 배선 완료**다(`_build_options`가 `session.sdk_session_id`로 주입, `_synthesize`도
+같은 경로). ⚠ **터미널 이후 관측된 세션 id로 resume 대상을 갱신하지 말 것** — 서브에이전트 세션이라
+다음 턴의 맥락이 끊긴다(`Session.note_sdk_session()` 잠금). 트랜스크립트 **회수** 대상(`sdk_session_ids`)은
+반대로 본 id를 전부 모은다 — 목적이 다른 두 집합을 합치지 말 것.
