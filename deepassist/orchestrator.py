@@ -63,7 +63,9 @@ _DRAIN_BUDGET_SECONDS = 1800.0   # 터미널 ResultMessage 이후 서브에이�
 # CancelledError로 죽고 그 결과가 주인 없는 tool_result가 된다. 닫기 전에 기다려 준다.
 _SETTLE_GRACE_SECONDS = 60.0
 
-# [P0-C] 백그라운드 서브에이전트가 남아 있을 때 "이제 정말 조용하다"고 볼 무활동 창(초).
+# (폐기) 백그라운드 서브에이전트 무활동 창 — 터미널 ResultMessage 이후에는 아예 기다리지
+# 않으므로 더 이상 쓰이지 않는다(_end_gate 주석 참조). 이력 보존용으로만 남긴다.
+# [구] 백그라운드 서브에이전트가 남아 있을 때 "이제 정말 조용하다"고 볼 무활동 창(초).
 # 백그라운드 스폰은 완료를 ToolResult로 보고하지 않으므로(§11) 종료 신호를 기다릴 수 없다.
 #
 # ⚠ 무활동의 근거는 **SDK 스트림 + 위임 왕복 둘 다**여야 한다. 위임 왕복만 보면, 서브에이전트가
@@ -293,7 +295,6 @@ class Orchestrator:
             # generator는 __aiter__가 self라 agen 그대로지만, 방어적으로 해석한다.
             ait = agen.__aiter__() if hasattr(agen, "__aiter__") else agen
             drain_deadline = 0.0
-            last_msg_at = time.monotonic()   # SDK 스트림에서 마지막 메시지를 받은 시각
             anext_task: asyncio.Task | None = None
             stopping = False        # 사용자 중지/취소 — 정산을 기다리지 않고 즉시 정리한다
             try:
@@ -313,14 +314,6 @@ class Orchestrator:
                                            _DRAIN_BUDGET_SECONDS, gate, len(session.active_agents),
                                            len(session.bridge.pending_ids))
                             break
-                        # 살아있다는 증거는 **둘 중 아무거나**면 된다: SDK 스트림 메시지(서브에이전트
-                        # 진행 보고 포함) 또는 위임 왕복. 둘 다 이 시간만큼 끊겨야 비로소 무활동이다.
-                        idle = time.monotonic() - max(session.bridge.last_activity, last_msg_at)
-                        if gate == "quiet" and idle >= _SUBAGENT_QUIET_SECONDS:
-                            logger.warning("백그라운드 서브에이전트 %d개가 %.0fs간 무활동"
-                                           "(스트림·위임 모두) — 미완으로 턴 종료(§11)",
-                                           len(session.active_agents), idle)
-                            break
                     try:
                         if saw_result:
                             # drain 모드 — 게이트를 주기적으로 재평가해야 하는데, `wait_for`는
@@ -339,10 +332,18 @@ class Orchestrator:
                             msg = await ait.__anext__()
                     except StopAsyncIteration:
                         break                                 # 제너레이터 자연 종료
-                    last_msg_at = time.monotonic()   # 스트림이 살아있다는 증거(quiet 판정 근거)
                     logger.debug("SDK 메시지 수신: %s", type(msg).__name__)
                     rp = await self._translate(session, msg)
                     if rp is not None:                        # 메인 세션 ResultMessage payload
+                        if saw_result:
+                            # 이미 터미널 결과를 받았다. 이후 오는 ResultMessage는 서브에이전트
+                            # 것으로 관측됐다(parent_tool_use_id가 없어 구분이 안 된다, §11).
+                            # **덮어쓰면 최종 답변이 서브에이전트 결과로 갈아치워진다** —
+                            # 실제로 5개가 연달아 도착한 사례가 있다. 첫 터미널 결과를 유지한다.
+                            logger.warning("터미널 이후 추가 ResultMessage 무시 — 서브에이전트발로 "
+                                           "추정(응답 %d자 유지, §11)",
+                                           len((result_payload or {}).get("response", "") or ""))
+                            continue
                         result_payload, saw_result = rp, True
                         pending = session.bridge.pending_ids
                         if session.active_agents or pending:
@@ -469,25 +470,18 @@ class Orchestrator:
     def _end_gate(session: Session) -> str | None:
         """터미널 ResultMessage 이후 턴을 끝내도 되는지 판정. None이면 종료 가능.
 
-        반환 사유:
-          - "pending" : **클라이언트가 아직 이 턴의 일을 하고 있다**(위임 왕복 in-flight).
-                        여기서 끝내면 aclose가 그 도구 handler를 취소해 결과가 유실되고
-                        주인 없는 tool_result만 되돌아온다(이 게이트의 존재 이유).
-          - "agents"  : 동기 스폰 서브에이전트가 살아 있다 — ToolResult가 곧 종료를 알린다.
-          - "quiet"   : 백그라운드 서브에이전트만 남았다 — 완료를 보고하지 않으므로 무활동 판정.
+        **서브에이전트는 더 이상 기다리지 않는다.** 실서버 관찰(2026-07-30):
+        터미널 ResultMessage가 나오면 CLI 서브프로세스가 정리에 들어가 도구 결과를 받지 못한다
+        (`ProcessTransport is not ready for writing`). 즉 그 시점 이후 서브에이전트가 무엇을 하든
+        **모델에게 전달될 경로가 없다** — 5개를 210~239초 기다렸다가 전부 `incomplete`로 버린
+        사례가 있었다(사용자 대기 시간만 3분 늘었다). 서브에이전트 산출물은 모델이 **턴 안에서**
+        회수해야 하며(prompts.py), 못 했으면 그 작업은 이미 잃은 것이다 — 기다려도 돌아오지 않는다.
+
+        유일하게 기다릴 것은 **진행 중인 위임 왕복**이다: 사용자 PC에서 이미 실행 중인
+        read/write/bash의 결과와 부수효과(수정 파일·diff)를 잃지 않기 위해서다(P0-B).
         """
         if session.bridge.pending_ids:
             return "pending"
-        live = session.active_agents
-        if any(not info.get("background") for info in live.values()):
-            return "agents"
-        if live:
-            # 백그라운드 ack만 남은 상태. 모델이 **한 번이라도 산출물을 회수했다면**
-            # 스스로 다 읽고 마무리한 것이므로 종료를 신뢰한다. 회수 이력이 전혀 없으면
-            # "띄우고 안 읽은" 상태라 지금 끝내면 작업이 버려진다 → 붙잡는다.
-            if session.turn_harvests > 0:
-                return None
-            return "quiet"
         return None
 
     async def _translate(self, session: Session, msg):

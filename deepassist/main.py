@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -26,6 +27,24 @@ os.environ.setdefault("ANTHROPIC_SMALL_FAST_MODEL", config.SMALL_MODEL)
 os.environ.setdefault("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", config.DISABLE_NONESSENTIAL_TRAFFIC)
 
 
+# SDK 내부 태스크(Query._handle_control_request 등)가 남기는 transport 오류. 터미널
+# ResultMessage 이후 CLI 서브프로세스가 정리에 들어가면 도구 결과를 되돌려 쓸 수 없어
+# CLIConnectionError("ProcessTransport is not ready for writing")가 난다. 우리가 await할 수
+# 없는 태스크라 asyncio가 GC 시점에 **전체 트레이스백**을 뱉는데, 이는 정상 teardown의
+# 부산물이므로 한 줄로 낮춘다. ⚠ 그 밖의 예외는 기본 핸들러로 넘겨 트레이스백을 유지한다.
+_SDK_TEARDOWN_HINTS = ("not ready for writing", "ProcessTransport", "CLIConnectionError")
+
+
+def _loop_exception_handler(loop, context) -> None:
+    exc = context.get("exception")
+    text = f"{type(exc).__name__}: {exc}" if exc else str(context.get("message", ""))
+    if any(h in text for h in _SDK_TEARDOWN_HINTS) or any(
+            h in str(context.get("message", "")) for h in _SDK_TEARDOWN_HINTS):
+        logger.info("SDK teardown 부산물(무해) — %s", text[:160])
+        return
+    loop.default_exception_handler(context)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(
@@ -34,6 +53,7 @@ async def lifespan(app: FastAPI):
     # 이전 실행이 비정상 종료했거나 회수를 보류한 세션 작업 디렉토리 정리.
     # 기동 시점엔 살아있는 세션이 없으므로 남은 것은 전부 잔여물이다(단일 인스턴스 전제).
     prune_agent_cwd()
+    asyncio.get_running_loop().set_exception_handler(_loop_exception_handler)
     yield
     logger.info("DeepAssist 종료")
 
