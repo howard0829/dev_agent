@@ -42,15 +42,15 @@
 </head>
 <body>
 <h1>턴 종료·중단·리소스 회수 정비 + 다중 클라이언트 안전성</h1>
-<p><strong>날짜</strong> 2026-07-29 · <strong>커밋</strong> <code>4ab565f</code>‥<code>862056f</code>(19개) ·
+<p><strong>날짜</strong> 2026-07-29~30 · <strong>커밋</strong> <code>4ab565f</code>‥<code>c9fa807</code>(22개) ·
 <strong>기준</strong> <code>a620be0</code> · <strong>범위</strong> orchestration · ws-transport · tools · vscode-client · core-infra</p>
-<p class="filemeta">코드 19파일 +1051/−112 · 문서 별도 · 클라 <code>0.1.5</code> → <code>0.1.8</code></p>
+<p class="filemeta">코드 19파일 +1093/−111 · 문서 별도 · 클라 <code>0.1.5</code> → <code>0.1.8</code></p>
 
 <div class="note">
 <b>한 줄 요약</b> — “병렬 리뷰 중 턴이 조기 종료된다”는 신고 하나에서 출발해, <b>턴 종료 판정 · 사용자 중단 ·
 리소스 회수 · 다중 클라이언트 안전성</b>까지 연쇄적으로 드러난 결함 <b>13건</b>을 고쳤다. 그 과정에서
 2026-07-26 구조 리뷰의 <b><code>[L-3]</code> 전제가 실측으로 틀린 것이 확인</b>되어 되돌렸다.
-<br><br>⚠ <b>최초 신고 증상(“예고만 하고 종료”)은 1절의 P0-A·P0-C가 잘못 잡은 것이었다.</b> 관측을 붙이고(9절) 두 번 더 파고들어(10·11절) 결론에 도달했다: <b>SDK의 백그라운드 서브에이전트는 이 아키텍처로 받을 수 없다 → 기본 비활성화(11절).</b> <b>11절이 이 보고서의 결론이다.</b>
+<br><br>⚠ <b>최초 신고 증상(“예고만 하고 종료”)은 1절의 P0-A·P0-C가 잘못 잡은 것이었다.</b> 관측을 붙이고(9절) 두 번 더 파고들어(10·11절) 결론에 도달했다: <b>서브에이전트 스폰만 승인하고 <u>결과 회수 도구를 승인하지 않은 것</u>이 다섯 번 재발의 원인이었다(12절).</b> 11절의 “아키텍처가 못 받는다 → 끈다”는 <b>증거 없는 단정이자 회피</b>였고 12절에서 철회했다. <b>12절이 이 보고서의 결론이다.</b>
 </div>
 
 <div class="toc">
@@ -66,7 +66,8 @@
   <li><a href="#i8">마무리 2건 — Glob/Grep 실제 중단 · rag 락 범위</a></li>
   <li><a href="#i9"><b>재발 — “예고만 하고 종료”. 관측 수단 부재로 원인을 못 갈랐다</b></a></li>
   <li><a href="#i10">중간 원인 — quiet 판정이 살아있는 서브에이전트를 죽은 것으로 오판</a></li>
-  <li><a href="#i11"><b>결론 — Agent는 기본 백그라운드. ack(0.0s)를 완료로 오인했다 → 서브에이전트 기본 OFF</b></a></li>
+  <li><a href="#i11">Agent는 기본 백그라운드. ack(0.0s)를 완료로 오인 → (회피)서브에이전트 OFF</a></li>
+  <li><a href="#i12"><b>결론 — 스폰만 승인하고 결과 회수 도구를 승인하지 않았다. 회피 철회</b></a></li>
   <li><a href="#verify">검증</a> · <a href="#docs">문서 갱신</a> · <a href="#next">후속</a></li>
 </ol>
 </div>
@@ -74,16 +75,16 @@
 <h2>변경 파일 요약</h2>
 <table>
 <tr><th>파일</th><th>변경</th><th>±</th></tr>
-<tr><td><span class="chip srv">SRV</span> <code>deepassist/orchestrator.py</code></td><td><code>_end_gate</code>(턴 종료 게이트)·<code>finish_turn</code>(종료 통지 단일 창구)·백그라운드 서브에이전트 판정·drain 폴링 방식 교체·cwd 고정·<b><code>_log_turn_summary</code>(턴 활동 요약)</b>.</td><td>+259/−51</td></tr>
-<tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/session.py</code></td><td><code>turn_done</code>·<code>turn_tool_calls</code>/<code>turn_agents</code>(활동 계수)·<code>sdk_session_ids</code>·<code>apply_side_effects</code>·<code>absorb_late_result</code>·<code>agent_cwd</code>/<code>release</code>(트랜스크립트 회수)·<code>prune_agent_cwd</code>.</td><td>+216</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/orchestrator.py</code></td><td><code>_end_gate</code>(턴 종료 게이트)·<code>finish_turn</code>(종료 통지 단일 창구)·백그라운드 서브에이전트 판정·drain 폴링 방식 교체·cwd 고정·<b><code>_log_turn_summary</code>(턴 활동 요약)</b>.</td><td>+292/−51</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/session.py</code></td><td><code>turn_done</code>·<code>turn_tool_calls</code>/<code>turn_agents</code>(활동 계수)·<code>sdk_session_ids</code>·<code>apply_side_effects</code>·<code>absorb_late_result</code>·<code>agent_cwd</code>/<code>release</code>(트랜스크립트 회수)·<code>prune_agent_cwd</code>.</td><td>+222</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/bridge.py</code></td><td><code>is_disconnect</code>·<code>last_activity</code>·<code>wait_settled</code>·<code>_send_soon</code>/<code>_send_quiet</code>·취소 통지·지각 결과 로그 분류.</td><td>+141</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/handler.py</code></td><td>절단 예외 분류·태스크 예외 회수·<code>retired</code> 관리·즉시 종료 통지·세션 리소스 회수 호출.</td><td>+105</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/tools/knowledge.py</code></td><td>rag 호출 스레드 offload + <code>threading.Lock</code> 직렬화(락 범위는 호출 구간만).</td><td>+41</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/tools/delegated.py</code></td><td><code>CancelledError</code> 로깅 후 재전파 · 부수효과 반영을 <code>session.apply_side_effects</code>로 통합.</td><td>+23/−13</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/protocol.py</code></td><td><code>TOOL_CANCEL</code> 메시지 타입 추가(서버→클라).</td><td>+4</td></tr>
-<tr><td><span class="chip srv">SRV</span> <code>deepassist/config.py</code></td><td><code>CLAUDE_CONFIG_DIR</code>(트랜스크립트 위치 SSOT) · <b><code>ALLOW_SUBAGENTS</code>(기본 OFF)</b>.</td><td>+15</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/config.py</code></td><td><code>CLAUDE_CONFIG_DIR</code>(트랜스크립트 위치 SSOT) · <b><code>ALLOW_SUBAGENTS</code>(기본 ON, kill switch)</b>.</td><td>+13</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/main.py</code></td><td>lifespan 시작 시 <code>prune_agent_cwd()</code> 호출.</td><td>+4</td></tr>
-<tr><td><span class="chip srv">SRV</span> <code>deepassist/prompts.py</code></td><td>“병렬 서브에이전트” 절 → <b>“큰 작업 처리 방식”</b>으로 교체(서브에이전트 비활성·미루기 금지·부분 결과 권장).</td><td>+10/−12</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/prompts.py</code></td><td>병렬 스폰 지시 + <b>“스폰은 시작일 뿐 — <code>TaskOutput</code>으로 반드시 회수하라”</b>를 최상위 규칙으로.</td><td>+15/−11</td></tr>
 <tr><td><span class="chip cli">CLI</span> <code>src/executor/tool-executor.ts</code></td><td><code>_inflight</code>(id→{ctrl,tool})·<code>cancel</code>/<code>cancelAll</code>·<code>ABORTABLE</code>·Bash/Web/Glob/Grep abort 배선.</td><td>+128/−17</td></tr>
 <tr><td><span class="chip cli">CLI</span> <code>src/extension.ts</code></td><td><code>tool_cancel</code> 수신 배선 · 연결 끊김 시 <code>cancelAll()</code>.</td><td>+20</td></tr>
 <tr><td><span class="chip cli">CLI</span> <code>src/connection/ws-client.ts</code></td><td><code>MessageType</code> 유니온에 <code>tool_cancel</code> 추가.</td><td>+1</td></tr>
@@ -738,8 +739,9 @@ diff로 확인). 따라서 이 커밋이 증상을 고쳤을 수 없다. 이 실
 
 
 <!-- ══════════════════════ 11 ══════════════════════ -->
-<h2 id="i11">11. 결론 — Agent는 기본 백그라운드. ack(0.0s)를 완료로 오인했다 <span class="chip srv">SRV</span></h2>
-<p class="filemeta">커밋 <code>862056f</code> · orchestration · core-infra · <b>이 보고서의 결론</b></p>
+<h2 id="i11">11. Agent는 기본 백그라운드. ack(0.0s)를 완료로 오인 <span class="chip srv">SRV</span></h2>
+<p class="filemeta">커밋 <code>862056f</code> · orchestration · core-infra · <b>⚠ 결론이 아니다 — 여기서 내린 “끈다”는 회피였고 <a href="#i12">12절</a>에서 철회</b></p>
+<div class="risk"><b>⚠ 이 절의 대응(서브에이전트 기본 OFF)은 근본 원인 제거가 아니었다.</b> “아키텍처가 백그라운드 결과를 받을 수 없다”는 판단은 <b>증거 없는 단정</b>이었다 — 받을 <b>도구</b>가 있는데 승인하지 않았을 뿐이다(<a href="#i12">12절</a>). 이 절에서 유효하게 남은 것은 <b>ack 판정을 관측 소요시간으로 바꾼 것</b>뿐이다.</div>
 
 <h3>결정적 증거</h3>
 <p>9절에서 넣은 턴 요약 로그가 마침내 모순을 드러냈다.</p>
@@ -823,6 +825,95 @@ diff로 확인). 따라서 이 커밋이 증상을 고쳤을 수 없다. 이 실
     코드는 그 지문을 쓰지 않고 요청 인자를 믿었다. 문서화만으로는 재발을 막지 못한다.</li>
 </ul>
 
+
+<!-- ══════════════════════ 12 ══════════════════════ -->
+<h2 id="i12">12. 결론 — 스폰만 승인하고 <u>결과 회수 도구를 승인하지 않았다</u> <span class="chip srv">SRV</span></h2>
+<p class="filemeta">2026-07-30 · 커밋 <code>c9fa807</code> · orchestration · core-infra · <b>이 보고서의 결론</b></p>
+
+<h3>지적</h3>
+<p><em>“문제가 발생하면 회피하거나 덮어버리지 말고 근본 원인을 제거하는 방향으로 진행하라고 했잖아.”</em>
+— 정당한 지적이다. 11절의 대응은 <b>기능을 끈 것</b>이고, 증상은 사라지지만 사용자는 병렬 처리를
+잃는다. 근본 원인 제거가 아니다.</p>
+
+<h3>진짜 근본 원인</h3>
+<pre class="diff"><span class="ctx">        # 이전 — 스폰 도구만 승인했다</span>
+<span class="del">-        allowed += list(_SUBAGENT_TOOL_NAMES)   # Agent, Task</span></pre>
+<p>SDK는 서브에이전트를 백그라운드로 띄우고 ToolResult로 <code>"started in background"</code> ack만 준다.
+<b>실제 산출물은 모델이 회수 도구(<code>TaskOutput</code>/<code>TaskList</code>)로 읽어야 한다.</b>
+그런데 그 도구가 <code>allowed_tools</code>에 <b>없었다</b> — 모델은 결과를 읽을 수단이 없었고,
+할 수 있는 유일하게 정직한 말을 했다: <em>“결과가 모이는 대로 종합 리뷰를 제공하겠습니다.”</em></p>
+
+<div class="risk">
+<b>시작하는 문은 열고 수확하는 문은 닫아둔 것이다. 모델은 정상이었고 설정이 반쪽이었다.</b><br>
+그리고 이것은 이 저장소에 <b>이미 기록된 실수</b>다 — <code>[H-2] 등록해도 allow 누락 → 차단/대기</code>
+(외부 MCP 서버를 등록만 하고 도구를 allow하지 않아 차단되던 건). <b>같은 부류인데 서브에이전트에
+적용하지 못했다.</b> 교훈이 문서에 있어도 <b>부류로 일반화하지 않으면</b> 재발한다.
+<br><br><b>안 고치면</b> — 병렬을 시도하는 모든 작업이 예고문만 남긴다. 그리고 “끈 채로” 두면
+사용자는 큰 작업의 병렬 처리를 영구히 잃는다.
+</div>
+
+<h3>수정</h3>
+<h4>12-1. 스폰 · 회수를 <b>한 세트로</b> 승인</h4>
+<pre class="diff"><span class="add">+# ⚠ 스폰 도구만 승인하면 **결과를 회수할 수 없다.** 실제 산출물은 모델이 아래 회수 도구로</span>
+<span class="add">+# 읽어야 한다. 이걸 사전승인하지 않아 모델이 "결과가 모이는 대로 정리하겠다"로 끝내는</span>
+<span class="add">+# 사고가 반복됐다(스폰만 열고 회수를 닫은 것). 도구명은 SDK 버전에 따라 두 계열(§11 미검증).</span>
+<span class="add">+_SUBAGENT_HARVEST_TOOLS = ("TaskOutput", "TaskList", "TaskStop",</span>
+<span class="add">+                           "AgentOutput", "AgentList", "AgentStop")</span>
+<span class="ctx"> </span>
+<span class="add">+            allowed += list(_SUBAGENT_TOOL_NAMES) + list(_SUBAGENT_HARVEST_TOOLS)</span></pre>
+
+<h4>12-2. ack는 완료로 세지 않고 <b>살려둔다</b> — 회수 이력이 게이트를 푼다</h4>
+<pre class="diff"><span class="add">+                    if not is_err and dur &lt; _SUBAGENT_ACK_SECONDS:</span>
+<span class="add">+                        await self._note_background_ack(session, tuid)   # 살려둔다</span>
+<span class="add">+                        continue</span></pre>
+<pre class="diff"><span class="ctx">         if live:</span>
+<span class="add">+            # 모델이 **한 번이라도 산출물을 회수했다면** 스스로 다 읽고 마무리한 것이므로</span>
+<span class="add">+            # 종료를 신뢰한다. 회수 이력이 전혀 없으면 "띄우고 안 읽은" 상태다 → 붙잡는다.</span>
+<span class="add">+            if session.turn_harvests &gt; 0:</span>
+<span class="add">+                return None</span>
+<span class="ctx">             return "quiet"</span></pre>
+<p>이 게이트가 없으면 정상 턴도 무활동 창(180s)만큼 지연된다.</p>
+
+<h4>12-3. 관측 — 이 로그 한 줄이 다섯 번의 재발을 막을 수 있었다</h4>
+<pre class="diff"><span class="add">+                    # 메인 세션이 시도한 도구를 모두 남긴다 — 회수 도구가 승인 누락으로</span>
+<span class="add">+                    # 거부되면 지금까지 **아무 로그도 없어** 원인을 못 찾았다.</span>
+<span class="add">+                    logger.info("모델 도구 호출: %s", tool or "(이름 없음)")</span></pre>
+<p>추가로 메인 세션 도구 실패를 WARNING으로, 턴 요약에 <code>산출물 회수 N회</code>를 넣고,
+<b>스폰했는데 회수 0회면 WARNING으로 원인을 직접 지목</b>한다.</p>
+
+<h4>12-4. 프롬프트 — 회수를 최상위 규칙으로</h4>
+<p>병렬 스폰 지시를 복원하고, <b>“⚠ 가장 중요 — 스폰은 시작일 뿐이다. 결과를 반드시 회수해야
+한다”</b>를 최상위에 뒀다. <code>TaskOutput</code>으로 읽고, 회수 도구가 실패하면 <b>미루지 말고
+직접 위임 도구로 확인</b>해 결론을 내라는 대안 경로까지 명시했다.</p>
+
+<h4>12-5. 부수로 발견한 보고 버그 2건</h4>
+<p>ack 경로는 <code>_end_subagent</code>를 타지 않으므로 <b>스폰 수가 0으로 집계</b>됐다
+(<code>turn_agents_spawned</code> 추가). 그리고 <b>회수했는데도 “산출물 없이 종료” 경고</b>가 떴다
+(<code>barren</code> 판정에 회수 횟수 반영). 관측 로그가 거짓이면 다음 진단이 또 어긋난다.</p>
+
+<h3>검증 — <code>harvest.py</code> A/B 대조</h3>
+<table>
+<tr><th></th><th>로그</th><th>최종 응답</th></tr>
+<tr><td><b>A</b> 회수 도구 없음(구버전)</td><td><code>4개 스폰 · 회수 0회</code> + <b>원인 지목 WARNING</b></td><td>예고문 <b>(신고 증상 재현)</b></td></tr>
+<tr><td><b>B</b> 회수 도구 승인(수정 후)</td><td><code>4개 스폰 · 회수 4회</code> (경고 없음)</td><td><b>실제 종합 리뷰</b></td></tr>
+</table>
+<p>회귀: 부작용 17/17 · 동시 접속 20/20 · 감사(종료·재연결) 충족 · 리뷰 수정 6/6 · quiet_gate 2/2.</p>
+
+<h3>교훈</h3>
+<ul>
+<li><b>권한을 열 때는 “왕복 한 세트”를 열어라.</b> 시작(spawn)·조회(list)·수확(output)·중단(stop)은
+    한 기능의 부분들이다. 하나만 승인하면 모델은 시작만 하고 아무것도 못 가져온다.
+    <b><code>[H-2]</code>로 이미 기록된 교훈인데 적용하지 못했다 — 교훈은 부류로 일반화해서 적용해야 한다.</b></li>
+<li><b>“기능을 끈다”는 근본 원인 제거가 아니다.</b> 끄면 증상은 사라지지만 사용자는 기능을 잃는다.
+    끄기 전에 <b>“이 기능이 성립하려면 무엇이 더 필요한가”</b>를 먼저 묻는다.</li>
+<li><b>“아키텍처가 불가능하다”는 결론에는 증거가 필요하다.</b> 나는 회수 경로를 확인하지 않고
+    불가능하다고 단정했다. 도구 목록 한 번만 봤으면 알 수 있었다.</li>
+<li><b>모델이 시도한 도구명을 남겨라.</b> 승인 누락은 모델 쪽에서 조용히 실패하므로, 서버가 시도를
+    기록하지 않으면 영원히 보이지 않는다.</li>
+<li><b>관측 로그가 거짓이면 다음 진단이 또 어긋난다.</b> 12-5의 두 버그(스폰 0개, 거짓 경고)는
+    바로잡지 않으면 다음 신고에서 또 오독을 만든다.</li>
+</ul>
+
 <!-- ══════════════════════ 검증 ══════════════════════ -->
 <h2 id="verify">검증</h2>
 <div class="note">
@@ -841,6 +932,7 @@ SDK가 설치되지 않은 개발 환경이라, <b><code>claude_agent_sdk</code>
 <tr><td><code>transcript_test.py</code></td><td>트랜스크립트 회수 범위(자기 것만)</td><td>12/12</td></tr>
 <tr><td><code>prune_test.py</code></td><td>기동 정리 안전성(형식 필터 + 소유자 생존)</td><td>11/11</td></tr>
 <tr><td><code>review_fixes.py</code></td><td>리뷰 발견 3건</td><td>6/6</td></tr>
+<tr><td><code>harvest.py</code></td><td>스폰만 승인 vs 회수까지 승인(12절) — A/B 대조</td><td>A 예고문 / B 실제 종합</td></tr>
 <tr><td><code>bg_default.py</code></td><td>ack(0.0s)를 완료로 오인(11절) — 사용자 로그 재현</td><td><code>done=4</code> → <code>background-ack=4</code></td></tr>
 <tr><td><code>quiet_gate.py</code></td><td>살아있는 서브에이전트 오판(10절) — 수정 전/후</td><td>예고문 → 실제 결과, 턴후 실행 0건</td></tr>
 <tr><td><code>deferred_end.py</code></td><td>“예고만 하고 종료” 가설 3종 — 관측 전/후 구분 가능성</td><td>관측 전 구분 불가 → 후 구분됨</td></tr>
@@ -865,7 +957,16 @@ SDK가 설치되지 않은 개발 환경이라, <b><code>claude_agent_sdk</code>
 <!-- ══════════════════════ 후속 ══════════════════════ -->
 <h2 id="next">후속 · 배포</h2>
 <div class="ok">
-<b>결론 — 서브에이전트는 기본 비활성화됐다(11절).</b> “예고만 하고 종료” 증상의 원인은
+<b>결론 — 서브에이전트는 정상 동작한다(12절). 스폰·회수를 한 세트로 승인했다.</b>
+<code>DEEPASSIST_ALLOW_SUBAGENTS</code>는 <b>기본 ON</b>이며 문제 격리용 kill switch로만 남긴다.
+1·10·11절의 흐름제어(drain·quiet·ack 판정)는 이제 <b>실제로 쓰이는 안전망</b>이다.
+<br><br>⚠ <b>다시 손대려는 사람에게</b>: 1절 P0-A(프롬프트로 동기 요구)·P0-C(요청 인자로 판정),
+11절(기능을 끈다)은 <b>모두 실패한 접근</b>이다. 12절을 먼저 읽을 것. 그리고 회수 도구명은
+§11 미검증이므로, 실서버 로그의 <code>산출물 회수 N회</code>가 0이 아닌지로 확인한다.
+</div>
+
+<div class="note">
+<b>(경위) 9절 관측 → 10·11절 중간 원인 → 12절 최종 원인</b> “예고만 하고 종료” 증상의 원인은
 <b>SDK Agent의 백그라운드 기본값</b>이었고, 이 아키텍처는 그 결과를 받을 수 없다.
 따라서 1·10절의 서브에이전트 흐름제어(drain·quiet·background 판정)는 이제
 <b><code>DEEPASSIST_ALLOW_SUBAGENTS=1</code>일 때만 동작하는 휴면 안전망</b>이다.
@@ -874,7 +975,7 @@ SDK가 설치되지 않은 개발 환경이라, <b><code>claude_agent_sdk</code>
 </div>
 
 <div class="note">
-<b>(경위) 9절 증상은 10절에서 부분적으로, 11절에서 최종 해소됐다</b> — 원인은 1절 P0-C의 <code>quiet</code> 판정이었다. 다만 관측
+<b>(경위 상세)</b> — 원인은 1절 P0-C의 <code>quiet</code> 판정이었다. 다만 관측
 계측(9절)은 그대로 유지한다: 다음에 비슷한 신고가 오면 <code>턴 종료 요약</code> 한 줄로
 ① 도구 미사용 ② 서브에이전트 실패 ③ 정상 수행 후 모델이 미룸을 즉시 가를 수 있다.
 <br><br>⚠ <b>남은 감시 항목</b> — 1절 P0-A의 <code>run_in_background: false</code> 강제는 여전히
