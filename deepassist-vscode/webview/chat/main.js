@@ -233,6 +233,13 @@
     });
 
     function handleSessionInit(payload) {
+        // session_init = 서버가 만든 **새 세션**. 직전 턴이 진행 중이었다면 그 턴은
+        // (서버 재시작·재연결로) 회수 불가가 확정이며 agent_complete는 영원히 오지 않는다.
+        // 실행 상태를 여기서 풀지 않으면 입력창이 disabled로 잠긴 채 남아, 상태바는
+        // "연결됨"인데 쿼리를 보낼 수 없는 상태가 된다(새로고침 외에는 복구 불가였다).
+        // 첫 연결에서는 이미 정상 상태라 멱등하게 무해하다.
+        restoreIdleState();
+
         apps = (payload && payload.apps) || [];
         renderAppSwitcher();
         if (apps.length > 0 && !currentApp) {
@@ -455,10 +462,20 @@
         pendingDiffs = {};
         tracker.hide();
         agentsTracker.hide();   // 턴 종료 — 남은 서브에이전트 표시 정리(서버가 end로 flush 후 도착).
+        restoreIdleState();
+        $('prompt-input').focus();
+    }
+
+    /**
+     * 실행 중 UI(전송버튼 숨김 · 중지버튼 활성 · 입력창 잠금)를 유휴 상태로 되돌린다.
+     * 호출처는 셋뿐이며 **모두 "이 턴은 끝났다"가 확정된 시점**이다:
+     *   agent_complete(정상 종료) · 새로고침(세션 리셋) · session_init(새 세션 = 이전 턴 소멸).
+     * 멱등이므로 이미 유휴여도 무해하다.
+     */
+    function restoreIdleState() {
         $('send-btn').classList.remove('hidden');
         $('stop-btn').classList.remove('active');
         $('prompt-input').disabled = false;
-        $('prompt-input').focus();
     }
 
     // 답변 메시지 복사 (markdown 원본 + 렌더된 HTML 동시 클립보드 쓰기).
@@ -957,9 +974,7 @@
         // 입력 disabled)도 즉시 정상 상태로 복원해 다음 입력을 막지 않음. 서버 측에서
         // _handle_session_reset이 stop_requested=True로 agent를 멈추므로 늦게 도착하는
         // agent_complete가 와도 같은 상태로 멱등 처리됨.
-        $('send-btn').classList.remove('hidden');
-        $('stop-btn').classList.remove('active');
-        $('prompt-input').disabled = false;
+        restoreIdleState();
     }
 
     // ── 리뷰 발견사항 ──

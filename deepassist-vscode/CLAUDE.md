@@ -36,6 +36,26 @@ VSCode API 계열)는 밀리초 단위로 끝나거나 취소 가능한 API가 �
 (둘 중 하나만 하면 신호가 무시되거나 로그가 거짓말을 한다).
 서버 쪽 전체 규칙: [`deepassist/ws/CLAUDE.md`](../deepassist/ws/CLAUDE.md) "불변식: 사용자의 중단 조작".
 
+## ⚠ 불변식: 재연결 상태머신 (`ws-client.ts`)
+
+서버 재시작·네트워크 절단은 **정상 시나리오**다. 여기가 깨지면 "상태바는 연결됨인데 쿼리가
+안 나가는" 유령 상태가 된다([트러블슈팅 2026-07-30](../memory/trouble_shootings/vscode-client.md)).
+이 파일을 고칠 땐 넷을 모두 지킬 것:
+
+1. **소켓 콜백은 정체성부터 확인한다** — `onopen/onmessage/onclose/onerror` 첫 줄은
+   `if (this.ws !== sock) return;`. 콜백이 소켓이 아니라 **인스턴스** 상태를 쓰기 때문에,
+   버려진 소켓 하나가 살아 있는 연결을 `connected=false`로 죽인다.
+2. **소켓은 `closeSocket()`으로만 버린다** — `this.ws`에 새 소켓을 그냥 덮어쓰지 말 것.
+   방치된 소켓은 **서버에 살아있는 `Session`으로 남는다**(중복 세션).
+3. **동시 `connect()`를 만들지 않는다** — `connectPromise`로 in-flight 시도를 단일화.
+   재연결 타이머와 사용자의 "재연결" 클릭은 **반드시 겹친다**.
+4. **타이머 핸들을 덮어쓰지 않는다** — `scheduleReconnect()`는 `clearReconnectTimer()`로 시작.
+   덮어쓰면 이전 타이머가 취소 불가 상태로 살아남아 재연결 체인이 병렬 증식한다.
+
+heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다 — ping만 보내는 것은 감시가 아니다.
+UI 쪽 짝: 실행 중 상태(입력 잠금)를 푸는 `restoreIdleState()`는 `agent_complete`뿐 아니라
+**`session_init`(새 세션 = 이전 턴 소멸 확정)에서도** 불러야 입력창이 영구히 잠기지 않는다.
+
 ## 넘으면 안 되는 계약 (서버와의 seam)
 
 - **와이어 필드명** — 서버 `deepassist/protocol.py`의 `MessageType`/payload 필드와 **완전 일치**.

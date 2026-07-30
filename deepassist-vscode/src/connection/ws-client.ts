@@ -83,6 +83,9 @@ export class WSClient {
     private isPolling = false;
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private pingTimer: ReturnType<typeof setInterval> | null = null;
+    private readonly pingInterval = 30000;   // heartbeat 주기
+    private lastPongAt = 0;                  // [R4] 마지막 pong 수신 시각 — half-open 감지용
+    private connectPromise: Promise<void> | null = null;  // [R3] 진행 중인 connect 시도(중복 방지)
     private connected = false;
     private lastError = '';
     private hasEverConnected = false;
@@ -119,9 +122,41 @@ export class WSClient {
     }
 
     /**
-     * 서버에 WebSocket 연결
+     * 현재 소켓을 확실히 떼어내고 파기한다.
+     *
+     * [R3] 새 소켓을 만들기 전/끊을 때 **반드시** 거쳐야 하는 경로. 예전엔 `this.ws`를 그냥
+     * 덮어써서 이전 소켓이 살아남았고, 서버에는 같은 클라의 세션이 2~3개씩 동시에 남았다.
+     * `this.ws`를 먼저 null로 떼기 때문에, 이후 이 소켓이 뒤늦게 뱉는 콜백은 전부
+     * [R2] 정체성 가드에 걸려 무시된다.
+     */
+    private closeSocket(): void {
+        const sock: any = this.ws;
+        this.ws = null;
+        if (!sock) return;
+        try { sock.close(); } catch (_) { /* 무시 */ }
+        // close 핸드셰이크에 응답하지 않는 half-open 대비 강제 파기(ws 라이브러리).
+        // 이미 떼어낸 소켓이라 우아한 종료를 기다릴 이유가 없다.
+        try { sock.terminate?.(); } catch (_) { /* 무시 */ }
+    }
+
+    /**
+     * 서버에 WebSocket 연결.
+     *
+     * [R3] 동시 호출을 막는다 — 재연결 타이머와 사용자의 "재연결" 클릭이 겹치면 예전엔
+     * connect()가 중첩 실행되어 소켓이 여러 개 생겼다. 진행 중인 시도가 있으면 그 프라미스를 공유한다.
      */
     async connect(): Promise<void> {
+        if (this.connectPromise) return this.connectPromise;
+        let p: Promise<void>;
+        p = this._connect().finally(() => {
+            // 우리 시도가 아직 현역일 때만 해제 — manualReconnect가 중간에 갈아치웠다면 건드리지 않는다.
+            if (this.connectPromise === p) this.connectPromise = null;
+        });
+        this.connectPromise = p;
+        return p;
+    }
+
+    private _connect(): Promise<void> {
         return new Promise((resolve, reject) => {
             try {
                 const wsUrl = this.token
@@ -130,9 +165,21 @@ export class WSClient {
 
                 // Node.js 환경 (VSCode extension)
                 const WebSocketImpl = require('ws') as typeof WebSocket;
-                this.ws = new WebSocketImpl(wsUrl) as any;
+                this.closeSocket();               // [R3] 이전 소켓을 남기지 않는다
+                const sock = new WebSocketImpl(wsUrl) as any;
+                this.ws = sock;
 
-                this.ws!.onopen = () => {
+                // [R2] 모든 콜백은 **자기 소켓이 아직 현역인지** 먼저 확인한다.
+                // 예전엔 버려진 소켓의 onclose가 살아있는 최신 연결을 connected=false로
+                // 뒤집고 ping을 끄고 재연결까지 걸어, "연결됐는데 전송이 안 되는" 상태를 만들었다.
+                const isCurrent = () => this.ws === sock;
+
+                sock.onopen = () => {
+                    if (!isCurrent()) {
+                        try { sock.close(); } catch (_) { /* 무시 */ }
+                        reject(new Error('연결 시도가 대체됨'));
+                        return;
+                    }
                     this.connected = true;
                     this.hasEverConnected = true;
                     this.reconnectAttempts = 0;
@@ -144,7 +191,8 @@ export class WSClient {
                     resolve();
                 };
 
-                this.ws!.onmessage = (event: MessageEvent) => {
+                sock.onmessage = (event: MessageEvent) => {
+                    if (!isCurrent()) return;
                     try {
                         const data: WSMessage = JSON.parse(
                             typeof event.data === 'string' ? event.data : event.data.toString()
@@ -155,14 +203,21 @@ export class WSClient {
                     }
                 };
 
-                this.ws!.onclose = () => {
+                sock.onclose = () => {
+                    if (!isCurrent()) {
+                        // 대체된 시도 — 프라미스를 반드시 정리한다(안 하면 connectPromise가
+                        // 영원히 남아 이후 connect()가 모두 무응답이 된다).
+                        reject(new Error('연결 시도가 대체됨'));
+                        return;
+                    }
                     this.connected = false;
                     this.notifyState();
                     this.stopPingPong();
                     this.scheduleReconnect();
                 };
 
-                this.ws!.onerror = (err: any) => {
+                sock.onerror = (err: any) => {
+                    if (!isCurrent()) return;
                     // ws 라이브러리는 ErrorEvent에 .message/.error 둘 중 하나로 정보 제공
                     this.lastError = this.formatError(err?.error || err?.message || err);
                     if (!this.connected) {
@@ -340,17 +395,15 @@ export class WSClient {
      * burst 카운터를 리셋하고 즉시 시도 — 이미 polling 중이거나 한도 초과 상태여도 재시작.
      */
     async manualReconnect(): Promise<void> {
-        if (this.reconnectTimer) {
-            clearTimeout(this.reconnectTimer);
-            this.reconnectTimer = null;
-        }
+        this.clearReconnectTimer();
         this.reconnectAttempts = 0;
         this.isPolling = false;
         this.notifiedPollingOnce = false;
-        if (this.ws) {
-            try { this.ws.close(); } catch (_) { /* 무시 */ }
-            this.ws = null;
-        }
+        this.stopPingPong();
+        // [R3] 진행 중인 시도까지 확실히 버리고 새로 시작한다. 버린 시도의 프라미스는
+        // 곧 reject되지만, connectPromise를 먼저 비워야 아래 connect()가 새 소켓을 만든다.
+        this.closeSocket();
+        this.connectPromise = null;
         this.connected = false;
         this.notifyState();
         try {
@@ -365,14 +418,9 @@ export class WSClient {
      */
     disconnect(): void {
         this.stopPingPong();
-        if (this.reconnectTimer) {
-            clearTimeout(this.reconnectTimer);
-            this.reconnectTimer = null;
-        }
-        if (this.ws) {
-            this.ws.close();
-            this.ws = null;
-        }
+        this.clearReconnectTimer();
+        this.closeSocket();
+        this.connectPromise = null;
         this.connected = false;
     }
 
@@ -388,6 +436,10 @@ export class WSClient {
             this.send('pong', '', {});
             return;
         }
+        // [R4] 서버가 살아있다는 유일한 증거 — 어떤 수신이든 생존 신호로 인정한다
+        // (pong뿐 아니라 스트리밍 중이면 pong 없이도 트래픽이 흐른다).
+        this.lastPongAt = Date.now();
+        if (msg.type === 'pong') return;
 
         const handlers = this.handlers.get(msg.type) || [];
         for (const handler of handlers) {
@@ -399,7 +451,19 @@ export class WSClient {
         }
     }
 
+    private clearReconnectTimer(): void {
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
+    }
+
     private scheduleReconnect(): void {
+        // [R1] 기존 예약을 **반드시** 취소한다. 예전엔 핸들만 덮어써서, 취소 불가가 된
+        // 이전 타이머가 그대로 살아 재연결 체인이 병렬로 증식했다. 체인이 늘면
+        // reconnectAttempts가 배로 빨리 올라 백오프가 30s→60s 폴링까지 폭주하고,
+        // 동시에 여러 소켓이 열려 서버에 세션이 중복 생성됐다.
+        this.clearReconnectTimer();
         let delay: number;
         if (this.reconnectAttempts < this.maxBurstAttempts) {
             // Burst 단계: 지수 백오프 1s,2s,4s,8s,16s,30s,30s,30s,30s,30s
@@ -423,6 +487,7 @@ export class WSClient {
         this.notifyState();
 
         this.reconnectTimer = setTimeout(async () => {
+            this.reconnectTimer = null;
             try {
                 await this.connect();
             } catch (e: any) {
@@ -432,12 +497,31 @@ export class WSClient {
         }, delay);
     }
 
+    /**
+     * heartbeat 시작.
+     *
+     * [R4] ping을 보내는 것만으로는 부족하다 — 서버가 죽거나 경로가 끊겨도 소켓이 OPEN으로
+     * 남는 half-open 상태에서는 `send()`가 조용히 성공하고 UI는 계속 "연결됨"을 표시한다.
+     * (서버는 `handler.py`에서 PING에 PONG으로 답한다.) 응답이 2주기 넘게 없으면
+     * 죽은 연결로 판정하고 직접 끊어 재연결 사이클에 태운다.
+     */
     private startPingPong(): void {
+        this.stopPingPong();
+        this.lastPongAt = Date.now();
         this.pingTimer = setInterval(() => {
-            if (this.connected) {
-                this.send('ping', '', {});
+            if (!this.connected) return;
+            if (Date.now() - this.lastPongAt > this.pingInterval * 2 + 5000) {
+                console.warn('pong 무응답 — half-open 연결로 판정, 강제 재연결');
+                this.lastError = '서버 응답 없음 (heartbeat 시간 초과)';
+                this.stopPingPong();
+                this.closeSocket();      // this.ws=null → 이 소켓의 onclose는 [R2] 가드에 걸린다
+                this.connected = false;
+                this.notifyState();
+                this.scheduleReconnect();
+                return;
             }
-        }, 30000); // 30초 간격
+            this.send('ping', '', {});
+        }, this.pingInterval);
     }
 
     private stopPingPong(): void {
