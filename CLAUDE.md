@@ -79,7 +79,9 @@ bash -n start.sh                    # 스크립트 문법 검사
 > (기본 브랜치 보호용 "브랜치 먼저 생성" 관습은 이 저장소에 적용하지 않음 — 단일 사용자 로컬 운용)
 
 - 커밋 메시지: 제목 `[FIX]/[DIAG]/docs` 등 + 본문 `증상/원인/수정/검증`, 마지막 줄
-  `Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>`.
+  `Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>`.
+  ⚠ 모델명은 **실제로 작성한 모델**을 쓴다 — 이 줄은 귀속(attribution)이지 고정 문자열이 아니다.
+  다른 모델로 작업했으면 그 이름으로 바꾸고, 이 템플릿도 함께 갱신할 것.
 - 커밋 제외(.gitignore): `.env`·`__pycache__`·`*.pyc`·`deepassist-vscode/node_modules`·`dist`·`*.vsix`.
   템플릿 `.env.sample`은 추적한다.
 
