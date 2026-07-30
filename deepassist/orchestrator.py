@@ -113,12 +113,33 @@ _SYNTHESIS_BUDGET_SECONDS = 180.0
 # drain 중 종료 게이트 재평가 주기(초). 스트림을 취소하지 않고 폴링하기 위한 창.
 _DRAIN_POLL_SECONDS = 0.5
 
+# run() 메시지 루프의 종료 사유 라벨. **"잡은 턴"과 "놓친 턴"을 로그 한 줄로 가르기 위한 것**이다.
+# 예전엔 진입 로그("…drain 대기")만 있고 어떻게 끝났는지가 없어, 수집 안전망이 산출물을 확보하고
+# 정상 종료한 턴인지 예산이 만료돼 뒤쪽 작업을 버린 턴인지를 사후에 판별할 수 없었다.
+_LOOP_EXIT_LABELS = {
+    "stream_end": "SDK 스트림 자연 종료",
+    "gate_clear": "남은 일 없음(즉시 종료)",
+    "collect_budget": "수집 예산 만료",
+    "drain_budget": "drain 예산 초과",
+}
+# 예산이 끊은 종료 — 이 사유는 **작업을 버렸을 수 있다**는 뜻이라 WARNING으로 올린다.
+_LOOP_EXIT_TRUNCATED = ("collect_budget", "drain_budget")
+
+# 한 턴에 기억할 메인 세션 tool_use id→도구명 매핑의 상한. 도구 실패(is_error) 로그에 **어떤
+# 도구가** 실패했는지 붙이기 위한 것 — 특히 회수 도구(TaskOutput 등)가 승인 누락으로 거부되는
+# 경우가 지금까지 본문만 남고 이름이 없어 원인을 못 갈랐다. 무한 증가를 막으려 상한을 둔다.
+_TURN_TOOL_USE_CAP = 512
+
 # 산출물 1건의 상한(자). 트랜스크립트 폴백은 파일 전체를 담을 수 있어 반드시 자른다 —
 # 종합(_synthesize) 프롬프트가 컨텍스트를 넘기면 회수 자체가 실패한다.
 _HARVEST_MAX_CHARS = 20000
 # 트랜스크립트 폴백이 읽을 파일 수 상한. 서브에이전트 수만큼만 있으면 되고, 그 이상이면
 # 대상 산정(turn_sdk_session_ids)이 잘못된 것이므로 무한정 읽지 않는다.
 _HARVEST_MAX_FILES = 32
+# 보강 sid(⓪)의 "이번 턴 파일인가" 판정에 주는 여유(초). 파일 mtime과 턴 시작 시각을 비교하는데,
+# 파일시스템 mtime 해상도·시계 오차로 경계에서 놓치는 것을 막는다(넉넉해도 지난 턴과는 분 단위로
+# 벌어지므로 오염 위험이 없다).
+_HARVEST_MTIME_SLACK_SECONDS = 5.0
 
 
 def _stringify_tool_result(content) -> str:
@@ -219,6 +240,67 @@ def _read_transcript_outputs(path: str, *, sidechain_only: bool = False) -> list
     elif last:
         outs.append(last)
     return [o[:_HARVEST_MAX_CHARS] for o in outs if o]
+
+
+# 트랜스크립트에서 SDK 세션 id가 실려 오는 키 이름(표기 흔들림 대비, §11 미검증).
+_SID_KEYS = frozenset(("sessionId", "session_id", "agentSessionId", "agent_session_id"))
+# 중첩 스캔 깊이 상한 — 한 레코드가 깊어도 폭주하지 않게.
+_SID_SCAN_MAX_DEPTH = 8
+
+
+def _looks_like_sid(value: str) -> bool:
+    """세션 id로 볼 만한 문자열인가(uuid류 가정 없이 최소한의 형태만 본다).
+
+    엄격히 uuid를 요구하지 않는 이유: id 형식은 §11 미검증이라 규칙을 좁히면 조용히 놓친다.
+    반대로 아무 문자열이나 받으면 회수 대상·로그에 잡음이 섞이므로 최소 형태만 거른다.
+    """
+    v = value.strip()
+    return 8 <= len(v) <= 128 and not any(c.isspace() or c in "/\\" for c in v)
+
+
+def _scan_transcript_session_ids(path: str) -> set[str]:
+    """트랜스크립트 jsonl 1개에서 **언급된 SDK 세션 id를 전부** 긁는다.
+
+    존재 이유: 산출물 디스크 폴백의 대상(`turn_sdk_session_ids`)은 **스트림에서 세션 id를
+    관측했을 때만** 채워진다. 서브에이전트가 끝까지 백그라운드로만 돌아 메인 스트림에 메시지를
+    한 번도 섞지 않으면 그 id가 기록되지 않고, **마지막 안전망인 폴백이 통째로 무력화**된다.
+    메인 트랜스크립트에는 그 왕복이 남아 있으므로 여기서 id 단서를 보강한다.
+
+    ⚠ **우리 세션이 소유한 파일만** 스캔한다(메인 트랜스크립트). 디렉토리를 훑어 시간순으로
+      줍는 방식은 절대 쓰지 않는다 — `AGENT_CWD`가 고정이라 `projects/<슬러그>/`에는 **다른
+      사용자 세션의 트랜스크립트가 함께** 쌓이고, 그러면 남의 대화를 산출물로 실어 나른다.
+      우리 파일 안에서 참조된 id는 정의상 우리 세션(또는 그 서브에이전트)의 것이다.
+    """
+    sids: set[str] = set()
+
+    def _walk(node, depth: int) -> None:
+        # 최상위에만 있으리라 가정하지 않는다 — 서브에이전트 id는 `toolUseResult` 같은
+        # **중첩 구조 안**에 실려 올 수 있다(§11 미검증). 깊이 상한으로 폭주만 막는다.
+        if depth > _SID_SCAN_MAX_DEPTH:
+            return
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k in _SID_KEYS and isinstance(v, str) and _looks_like_sid(v):
+                    sids.add(v)
+                elif isinstance(v, (dict, list)):
+                    _walk(v, depth + 1)
+        elif isinstance(node, list):
+            for item in node:
+                if isinstance(item, (dict, list)):
+                    _walk(item, depth + 1)
+
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except (ValueError, TypeError):
+                continue                      # 잘린 마지막 줄 등 — 무시하고 계속
+            if isinstance(rec, (dict, list)):
+                _walk(rec, 0)
+    return sids
 
 
 def _dedupe_outputs(items: list[str]) -> list[str]:
@@ -460,6 +542,7 @@ class Orchestrator:
             collected: list[str] = []        # 수집한 서브에이전트 산출물
             anext_task: asyncio.Task | None = None
             stopping = False        # 사용자 중지/취소 — 정산을 기다리지 않고 즉시 정리한다
+            exit_reason = "stream_end"       # 루프 종료 사유(_LOOP_EXIT_LABELS) — 종료 직후 1줄 확정
             try:
                 # 수동 반복 — 서브에이전트 drain(흐름제어)을 위해 async for 대신 __anext__을 쓴다.
                 while True:
@@ -495,15 +578,18 @@ class Orchestrator:
                                                _SUBAGENT_COLLECT_SECONDS,
                                                ", 상한 도달" if now >= collect_hard_deadline else "",
                                                got)
+                                exit_reason = "collect_budget"
                                 break
                             gate = "collect"
                         if gate is None:
+                            exit_reason = "gate_clear"
                             break
                         if time.monotonic() >= drain_deadline:
                             logger.warning("drain 예산(%.0fs) 초과(사유=%s) — 서브에이전트 %d개 / "
                                            "위임 %d건 미완료로 턴 종료(§11)",
                                            _DRAIN_BUDGET_SECONDS, gate, len(session.active_agents),
                                            len(session.bridge.pending_ids))
+                            exit_reason = "drain_budget"
                             break
                     try:
                         if saw_result:
@@ -522,6 +608,7 @@ class Orchestrator:
                         else:
                             msg = await ait.__anext__()
                     except StopAsyncIteration:
+                        exit_reason = "stream_end"
                         break                                 # 제너레이터 자연 종료
                     logger.debug("SDK 메시지 수신: %s", type(msg).__name__)
                     rp = await self._translate(session, msg)
@@ -574,6 +661,17 @@ class Orchestrator:
                             logger.info("터미널 ResultMessage 수신 — 서브에이전트 %d개 / 위임 왕복 %d건 "
                                         "진행 중, 종료까지 drain 대기",
                                         len(session.active_agents), len(pending))
+                # ★ 루프가 **어떻게** 끝났는지 한 줄로 확정한다. drain/collect 진입 로그는 있었지만
+                #   종료 로그가 없어, 산출물을 확보하고 정상 종료한 턴과 예산 만료로 뒤쪽 작업을
+                #   버린 턴을 사후에 구분할 수 없었다(안전망의 성패가 안 보였다).
+                got = len(collected) + len(session.collected_outputs)
+                level = (logger.warning if exit_reason in _LOOP_EXIT_TRUNCATED
+                         else logger.info)
+                level("메시지 루프 종료 — 사유=%s(%s) · 수집모드=%s · 서버수집 %d건 · "
+                      "서브에이전트 잔여 %d개 · 위임 잔여 %d건",
+                      exit_reason, _LOOP_EXIT_LABELS.get(exit_reason, "?"),
+                      "on" if collecting else "off", got,
+                      len(session.active_agents), len(session.bridge.pending_ids))
             except asyncio.CancelledError:
                 stopping = True                               # 중지 요청 — 정산 생략(즉시 응답)
                 raise
@@ -683,6 +781,9 @@ class Orchestrator:
 
         대상은 **이번 턴에 본 id 중 메인(resume 대상)을 뺀 것**이다. 연결 전체를 쓰면 지난 턴
         산출물이 섞이고, 메인을 안 빼면 모델 자신의 예고문을 산출물로 되먹인다.
+        ⚠ 그 id는 **스트림에서 관측됐을 때만** 채워진다 — 끝까지 백그라운드로만 돈 서브에이전트는
+          기록될 기회가 없어 이 마지막 안전망이 통째로 죽는다. 그래서 대상 산정 전에
+          `_scan_transcript_session_ids()`로 **메인 트랜스크립트가 언급하는 id**를 보강한다(⓪).
 
         ⚠ 호출 시점: SDK `aclose()` **이후**여야 기록이 디스크에 flush돼 있다. `release()`는 연결
           종료 시에만 지우므로 이 시점엔 파일이 살아 있다.
@@ -697,35 +798,74 @@ class Orchestrator:
                            "관측하지 못했다(§11 session_id 필드 확인)")
             return []
 
-        def _read_all() -> list[str]:
+        def _read_all() -> tuple[list[str], set[str]]:
             out: list[str] = []
+            mains = (sorted(session.transcript_paths({main_sid}))[:_HARVEST_MAX_FILES]
+                     if main_sid else [])
+            # ⓪ **sid 관측 의존성 완화** — 스트림에서 서브에이전트 세션 id를 한 번도 못 봤으면
+            #    ①의 대상 집합이 비어 폴백이 통째로 무력화된다(백그라운드 전용 서브에이전트).
+            #    메인 트랜스크립트가 언급하는 id를 긁어 대상을 보강한다(우리 파일 안의 id만).
+            discovered: set[str] = set()
+            for path in mains:
+                try:
+                    discovered |= _scan_transcript_session_ids(path)
+                except OSError as e:
+                    logger.warning("트랜스크립트 세션 id 스캔 실패: %s (%s)", path, e)
+            # 메인 계열 id는 제외한다 — 이번 턴 것뿐 아니라 **지난 턴의 메인 id**도 뺀다.
+            # resume로 이어온 트랜스크립트에는 지난 턴 id가 남아 있어, 안 빼면 모델 자신의
+            # 지난 답변을 "서브에이전트 산출물"로 되먹인다.
+            known_main = set(session.sdk_session_ids) - set(session.subagent_sdk_session_ids)
+            discovered -= (sub_sids | known_main | {main_sid})
+            # ⚠ 보강 id는 **이번 턴에 갱신된 파일**만 회수한다. 같은 트랜스크립트에 지난 턴의
+            #   서브에이전트 id도 남아 있어, 거르지 않으면 지난 턴 산출물이 이번 답변에 섞인다
+            #   (`turn_sdk_session_ids`로 턴을 가르는 것과 같은 이유). 파일 mtime이 그 경계다.
+            cutoff = session.turn_started_at - _HARVEST_MTIME_SLACK_SECONDS
+            fresh: set[str] = set()
+            for sid in discovered:
+                for p in session.transcript_paths({sid}):
+                    try:
+                        if os.path.getmtime(p) >= cutoff:
+                            fresh.add(sid)
+                            break
+                    except OSError:
+                        continue
+            if discovered:
+                logger.info("트랜스크립트 폴백 ⓪sid 보강 — 스트림 미관측 세션 %d개 발견"
+                            "(이번 턴 갱신 %d개만 회수, 지난 턴 %d개 제외): %s",
+                            len(discovered), len(fresh), len(discovered - fresh), sorted(fresh))
+            targets = sub_sids | fresh
             # ① 서브에이전트가 **자기 세션 파일**을 갖는 레이아웃.
-            paths = sorted(session.transcript_paths(sub_sids))[:_HARVEST_MAX_FILES]
+            paths = sorted(session.transcript_paths(targets))[:_HARVEST_MAX_FILES] if targets else []
             for path in paths:
                 try:
                     out.extend(_read_transcript_outputs(path))
                 except OSError as e:
                     logger.warning("트랜스크립트 읽기 실패: %s (%s)", path, e)
-            logger.info("트랜스크립트 폴백 ①별도세션 — 세션 %d개 / 파일 %d개 / 산출물 %d건",
-                        len(sub_sids), len(paths), len(out))
+            logger.info("트랜스크립트 폴백 ①별도세션 — 세션 %d개(관측 %d + 보강 %d) / 파일 %d개 / "
+                        "산출물 %d건", len(targets), len(sub_sids), len(discovered),
+                        len(paths), len(out))
             if out or not main_sid:
-                return out
+                return out, discovered
             # ② 서브에이전트가 부모 파일에 `isSidechain: true`로 섞이는 레이아웃.
             #    ①이 0건일 때만 본다 — 둘 다 읽으면 같은 산출물을 두 번 실을 수 있다.
-            mains = sorted(session.transcript_paths({main_sid}))[:_HARVEST_MAX_FILES]
             for path in mains:
                 try:
                     out.extend(_read_transcript_outputs(path, sidechain_only=True))
                 except OSError as e:
                     logger.warning("트랜스크립트 읽기 실패: %s (%s)", path, e)
             logger.info("트랜스크립트 폴백 ②sidechain — 파일 %d개 / 산출물 %d건", len(mains), len(out))
-            return out
+            return out, discovered
 
         try:
-            results = await asyncio.to_thread(_read_all)
+            results, discovered = await asyncio.to_thread(_read_all)
         except Exception as e:  # noqa: BLE001 — 폴백 실패가 턴을 깨면 안 된다
             logger.warning("트랜스크립트 폴백 실패 — %s: %s", type(e).__name__, e)
             return []
+        # 보강으로 알아낸 세션 id는 **회수 대상에도 등록**한다. 안 하면 그 서브에이전트
+        # 트랜스크립트가 `release()`를 빠져나가 사용자 대화가 서버에 무기한 남는다(회수 불변식).
+        # ⚠ 세션 상태 변경은 스레드가 아니라 여기(이벤트 루프)에서 한다.
+        for sid in discovered:
+            session.note_sdk_session(sid, resume_candidate=False)
         if not results:
             logger.warning("트랜스크립트 폴백 0건 — 파일이 없거나 jsonl 포맷 가정이 틀렸다"
                            "(§11 미검증: {\"type\":\"assistant\",\"message\":{\"content\":[...]}})")
@@ -854,24 +994,37 @@ class Orchestrator:
         # 서브에이전트 세션 id 관측 수 — 0이면 "sid가 기록되지 않는" 회귀이고, 그 즉시
         # 트랜스크립트 회수·산출물 디스크 폴백이 둘 다 무력화된다. 요약에 상시 노출한다.
         n_sub_sids = len(set(session.turn_sdk_session_ids) - {session.sdk_session_id or ""})
+        n_collected = len(session.collected_outputs)
+        num_turns = ((result_payload or {}).get("metrics") or {}).get("num_turns")
         summary = ("턴 종료 요약 — 위임도구 %d회 · 서브에이전트 %d개 스폰%s · "
                    "산출물 회수 %d회(상태조회 %d회, 서버수집 %d건, 서브세션id %d개) · "
-                   "수정파일 %d개 · 응답 %d자%s")
+                   "수정파일 %d개 · 응답 %d자 · num_turns=%s%s")
         args = (session.turn_tool_calls, n_spawned,
                 f"({', '.join(f'{k}={v}' for k, v in sorted(agents.items()))})" if agents else "",
                 session.turn_harvests, session.turn_polls,
-                len(session.collected_outputs), n_sub_sids,
-                len(session.modified_files), len(response), " · 중지됨" if stopped else "")
+                n_collected, n_sub_sids,
+                len(session.modified_files), len(response),
+                num_turns if num_turns is not None else "?",
+                " · 중지됨" if stopped else "")
         if n_spawned and session.turn_harvests == 0 and not stopped:
-            if session.turn_polls:
+            # ⚠ 경고의 강도는 **산출물이 실제로 살았는지**로 가른다. 안전망이 전부 건져낸 턴까지
+            #   WARNING으로 찍으면 정상 동작에 경고가 묻혀 진짜 회귀(0건)를 놓친다.
+            #   모델이 회수하지 않았다는 사실 자체는 어느 쪽이든 남긴다(회귀 감시 유지).
+            if n_collected:
+                logger.info("서브에이전트 %d개를 모델이 회수하지 않았지만(상태조회 %d회) 서버 "
+                            "안전망이 %d건을 건져 답변에 반영했다 — 데이터 유실 없음. 모델 회수 "
+                            "경로 자체는 여전히 실패 중이다(회귀 감시)",
+                            n_spawned, session.turn_polls, n_collected)
+            elif session.turn_polls:
                 # 가장 흔한 실패 형태: TaskList로 "아직 실행 중"만 확인하고 기다리지 않고 끝낸다.
                 logger.warning("서브에이전트 %d개 스폰 · 상태조회 %d회 — 그런데 **산출물을 한 번도 "
-                               "읽지 않고 종료**했다. 모델이 '아직 실행 중'을 보고 기다리지 않은 "
-                               "것이다. 그 작업은 전부 버려진다(§11 prompts 폴링 지시 확인)",
-                               n_spawned, session.turn_polls)
+                               "읽지 않고 종료**했고 서버 수집도 0건이다. 모델이 '아직 실행 중'을 "
+                               "보고 기다리지 않은 것이다. 그 작업은 전부 버려진다"
+                               "(§11 prompts 폴링 지시 확인)", n_spawned, session.turn_polls)
             else:
-                logger.warning("서브에이전트 %d개를 띄웠으나 **회수를 시도조차 하지 않았다** — "
-                               "그 작업은 버려진다. 회수 도구 승인/사용을 확인하라(§11)", n_spawned)
+                logger.warning("서브에이전트 %d개를 띄웠으나 **회수를 시도조차 하지 않았고** 서버 "
+                               "수집도 0건이다 — 그 작업은 버려진다. 회수 도구 승인/사용을 "
+                               "확인하라(§11)", n_spawned)
         if barren and not stopped:
             logger.warning(summary + " ← **산출물 없이 종료**. 원인 확인: 서브에이전트 실패 로그가"
                            " 있으면 도구/인자 문제, 없으면 모델이 예고만 하고 끝낸 것(§11)", *args)
@@ -932,6 +1085,11 @@ class Orchestrator:
                     # 메인 세션이 시도한 도구를 모두 남긴다 — 회수 도구(TaskOutput 등)가 승인
                     # 누락으로 거부되면 지금까지 **아무 로그도 없어** 원인을 못 찾았다.
                     logger.info("모델 도구 호출: %s", tool or "(이름 없음)")
+                    # id→이름을 기억해 둔다. 실패 ToolResult에는 이름이 없어(tool_use_id만) 이
+                    # 매핑 없이는 "무엇이 거부됐는지"를 로그로 가릴 수 없다.
+                    tuid = getattr(block, "id", None) or getattr(block, "tool_use_id", None)
+                    if tuid and len(session.turn_tool_uses) < _TURN_TOOL_USE_CAP:
+                        session.turn_tool_uses[str(tuid)] = tool or "(이름 없음)"
                     if tool in _SUBAGENT_READ_TOOLS:
                         session.turn_harvests += 1     # 실제 산출물 읽기
                     elif tool in _SUBAGENT_HARVEST_TOOLS:
@@ -969,15 +1127,28 @@ class Orchestrator:
             # (세션 id 기록은 이 메서드 상단에서 이미 처리 — 여기서 중복 호출하지 않는다.)
             usage = getattr(msg, "usage", None) or {}
             subtype = getattr(msg, "subtype", None)
-            logger.info("ResultMessage 수신 (subtype=%s, num_turns=%s)",
-                        subtype, getattr(msg, "num_turns", None))
+            num_turns = getattr(msg, "num_turns", None)
+            logger.info("ResultMessage 수신 (subtype=%s, num_turns=%s)", subtype, num_turns)
             if subtype not in _TERMINAL_RESULT_SUBTYPES:   # [L-1] 예상 밖 subtype 감시
                 logger.warning("ResultMessage subtype 예상 밖: %s — 턴 종료로 처리(§11 회귀 감시)",
                                subtype)
+            if subtype == "error_max_turns":
+                # 턴 한도로 **모델이 하려던 일이 잘렸다.** 회수 절차(TaskList→TaskOutput) 도중에
+                # 잘리면 산출물이 없는 채로 끝난다 — INFO에 묻히면 "모델이 안 기다렸다"로 오진한다.
+                # 이 줄이 반복되면 그때 max_turns 상향(옵션)을 검토할 것. 지금은 SDK 기본값이다.
+                logger.warning("턴 한도(max_turns) 도달로 중단 — num_turns=%s. 모델이 회수 절차를 "
+                               "끝내지 못했을 수 있다(서버 수집 안전망이 이어받는다)", num_turns)
             session.lock_sdk_session()   # 이후 서브에이전트 id가 resume 대상을 덮지 않게
+            metrics: dict = {}
+            if usage:
+                metrics["usage"] = usage
+            if num_turns is not None:
+                # 턴 요약 로그가 이 값을 함께 찍는다 — "num_turns가 몇까지 갔나"를 요약 한 줄로
+                # 확인하기 위함(회수 시도 중 한도에 걸렸는지 판별).
+                metrics["num_turns"] = num_turns
             return {
                 "response": getattr(msg, "result", "") or "",
-                "metrics": {"usage": usage} if usage else {},
+                "metrics": metrics,
             }
 
         if name == "SystemMessage":
@@ -997,8 +1168,17 @@ class Orchestrator:
                     tuid = getattr(block, "tool_use_id", None) or getattr(block, "id", None)
                     if getattr(block, "is_error", False) and not parent:
                         # 메인 세션 도구 실패 — 승인 누락·인자 오류가 여기서만 드러난다.
-                        logger.warning("모델 도구 실패(메인): %s",
-                                       str(getattr(block, "content", ""))[:300] or "(내용 없음)")
+                        # **어떤 도구가** 실패했는지 함께 남긴다(위 turn_tool_uses 매핑).
+                        failed = session.turn_tool_uses.get(str(tuid or ""), "(이름 미상)")
+                        detail = str(getattr(block, "content", ""))[:300] or "(내용 없음)"
+                        if failed in _SUBAGENT_HARVEST_TOOLS or failed in _SUBAGENT_TOOL_NAMES:
+                            # 회수/스폰 도구의 실패는 성격이 다르다 — 모델 행동이 아니라 **승인
+                            # 누락(allowed_tools)이나 도구명 드리프트**일 수 있다. 별도로 외친다.
+                            logger.warning("서브에이전트 도구 실패(메인): %s — %s. 사전승인 목록"
+                                           "(_SUBAGENT_TOOL_NAMES/_SUBAGENT_HARVEST_TOOLS)과 SDK "
+                                           "실제 도구명을 확인하라(§11)", failed, detail)
+                        else:
+                            logger.warning("모델 도구 실패(메인): %s — %s", failed, detail)
                     if not (tuid and tuid in session.active_agents):
                         continue
                     # 즉시(<_SUBAGENT_ACK_SECONDS) 돌아온 성공은 완료가 아니라 백그라운드 스폰

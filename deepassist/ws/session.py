@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import shutil
+import time
 import uuid
 
 from .. import config
@@ -150,10 +151,19 @@ class Session:
         self.turn_harvests: int = 0                   # 실제 산출물 읽기(TaskOutput/TaskGet)
         self.turn_polls: int = 0                      # 상태 조회만(TaskList) — 회수가 아니다
         self.turn_agents_spawned: int = 0             # 이번 턴에 스폰한 서브에이전트 수
+        # 메인 세션 tool_use id → 도구명. 도구 실패(ToolResultBlock.is_error)에는 이름이 실려
+        # 오지 않아, 지금까지 "무엇이 실패했는지" 없이 본문만 남았다. 특히 **회수 도구
+        # (TaskOutput 등)가 승인 누락으로 거부되는 경우**를 이 매핑 없이는 가릴 수 없다.
+        # 상한은 orchestrator._TURN_TOOL_USE_CAP (무한 증가 방지).
+        self.turn_tool_uses: dict[str, str] = {}
         # 서버가 스트림에서 건져낸 서브에이전트 산출물 본문(모델 회수와 무관하게 담는다).
         # 자연 완료한 서브에이전트의 Agent ToolResult 본문이 여기 쌓인다 — 예전엔 이 본문을
         # 로깅만 하고 **버렸다**. 모델이 회수했으면(turn_harvests>0) orchestrator가 무시한다.
         self.collected_outputs: list[str] = []
+        # 이번 턴이 시작된 **벽시계** 시각(time.time). 트랜스크립트 폴백이 "이번 턴에 갱신된
+        # 파일"만 회수 대상으로 삼는 데 쓴다 — monotonic이 아니라 time인 이유는 파일 mtime과
+        # 비교해야 하기 때문. 지난 턴 산출물이 이번 답변에 섞이는 것을 막는 경계선이다.
+        self.turn_started_at: float = time.time()
 
     async def send(self, msg_type: str, payload: dict) -> None:
         await self.bridge.send(msg_type, payload)
@@ -227,6 +237,7 @@ class Session:
         # 새 턴에서는 resume 대상을 다시 잡을 수 있게 잠금을 푼다 — 직전 턴 id로 resume한 뒤
         # SDK가 새 id를 주면 그것이 이번 턴의 대상이 된다.
         self._sid_locked = False
+        self.turn_started_at = time.time()
         self.modified_files.clear()
         self.diffs.clear()
         self.active_agents.clear()
@@ -236,6 +247,7 @@ class Session:
         self.turn_harvests = 0
         self.turn_polls = 0
         self.turn_agents_spawned = 0
+        self.turn_tool_uses = {}
         self.turn_sdk_session_ids = set()
         self.collected_outputs = []
 
