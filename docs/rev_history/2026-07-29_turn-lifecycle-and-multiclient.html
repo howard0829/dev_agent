@@ -42,15 +42,15 @@
 </head>
 <body>
 <h1>턴 종료·중단·리소스 회수 정비 + 다중 클라이언트 안전성</h1>
-<p><strong>날짜</strong> 2026-07-29~30 · <strong>커밋</strong> <code>4ab565f</code>‥<code>c9fa807</code>(22개) ·
+<p><strong>날짜</strong> 2026-07-29~30 · <strong>커밋</strong> <code>4ab565f</code>‥<code>b565e85</code>(26개) ·
 <strong>기준</strong> <code>a620be0</code> · <strong>범위</strong> orchestration · ws-transport · tools · vscode-client · core-infra</p>
-<p class="filemeta">코드 19파일 +1093/−111 · 문서 별도 · 클라 <code>0.1.5</code> → <code>0.1.8</code></p>
+<p class="filemeta">코드 19파일 +1120/−111 · 문서 별도 · 클라 <code>0.1.5</code> → <code>0.1.8</code></p>
 
 <div class="note">
 <b>한 줄 요약</b> — “병렬 리뷰 중 턴이 조기 종료된다”는 신고 하나에서 출발해, <b>턴 종료 판정 · 사용자 중단 ·
 리소스 회수 · 다중 클라이언트 안전성</b>까지 연쇄적으로 드러난 결함 <b>13건</b>을 고쳤다. 그 과정에서
 2026-07-26 구조 리뷰의 <b><code>[L-3]</code> 전제가 실측으로 틀린 것이 확인</b>되어 되돌렸다.
-<br><br>⚠ <b>최초 신고 증상(“예고만 하고 종료”)은 1절의 P0-A·P0-C가 잘못 잡은 것이었다.</b> 관측을 붙이고(9절) 두 번 더 파고들어(10·11절) 결론에 도달했다: <b>서브에이전트 스폰만 승인하고 <u>결과 회수 도구를 승인하지 않은 것</u>이 다섯 번 재발의 원인이었다(12절).</b> 11절의 “아키텍처가 못 받는다 → 끈다”는 <b>증거 없는 단정이자 회피</b>였고 12절에서 철회했다. <b>12절이 이 보고서의 결론이다.</b>
+<br><br>⚠ <b>최초 신고 증상(“예고만 하고 종료”)은 1절의 P0-A·P0-C가 잘못 잡은 것이었다.</b> 관측을 붙이고(9절) 두 번 더 파고들어(10·11절) 결론에 도달했다: <b>최종 원인: 모델이 <code>Agent</code>의 ToolResult를 못 받아 <u>task id를 얻지 못해</u> <code>TaskOutput</code>을 부를 수 없었다 → <code>TaskList</code>로 열거하는 경로를 열었다(14절).</b><br>가는 길에 <b>세 번 잘못된 결론</b>을 냈다: 11절 “아키텍처 불가 → 끈다”(회피) · 12절 “승인 누락”(방향만 맞음) · “도구 없음”(번들 grep 실패를 오독). <b>13·14절이 이 보고서의 결론이다.</b>
 </div>
 
 <div class="toc">
@@ -67,7 +67,9 @@
   <li><a href="#i9"><b>재발 — “예고만 하고 종료”. 관측 수단 부재로 원인을 못 갈랐다</b></a></li>
   <li><a href="#i10">중간 원인 — quiet 판정이 살아있는 서브에이전트를 죽은 것으로 오판</a></li>
   <li><a href="#i11">Agent는 기본 백그라운드. ack(0.0s)를 완료로 오인 → (회피)서브에이전트 OFF</a></li>
-  <li><a href="#i12"><b>결론 — 스폰만 승인하고 결과 회수 도구를 승인하지 않았다. 회피 철회</b></a></li>
+  <li><a href="#i12">스폰만 승인하고 회수 도구를 승인하지 않았다 (회피 철회 · 방향은 맞았으나 원인은 아님)</a></li>
+  <li><a href="#i13"><b>실서버 로그 — 터미널 이후 대기는 무용 · 최종 답변 갈아치움 · SDK teardown 소음</b></a></li>
+  <li><a href="#i14"><b>최종 원인 — task id를 못 얻어 <code>TaskOutput</code>을 부를 수 없었다</b></a></li>
   <li><a href="#verify">검증</a> · <a href="#docs">문서 갱신</a> · <a href="#next">후속</a></li>
 </ol>
 </div>
@@ -75,7 +77,7 @@
 <h2>변경 파일 요약</h2>
 <table>
 <tr><th>파일</th><th>변경</th><th>±</th></tr>
-<tr><td><span class="chip srv">SRV</span> <code>deepassist/orchestrator.py</code></td><td><code>_end_gate</code>(턴 종료 게이트)·<code>finish_turn</code>(종료 통지 단일 창구)·백그라운드 서브에이전트 판정·drain 폴링 방식 교체·cwd 고정·<b><code>_log_turn_summary</code>(턴 활동 요약)</b>.</td><td>+292/−51</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/orchestrator.py</code></td><td><code>_end_gate</code>(턴 종료 게이트)·<code>finish_turn</code>(종료 통지 단일 창구)·백그라운드 서브에이전트 판정·drain 폴링 방식 교체·cwd 고정·<b><code>_log_turn_summary</code>(턴 활동 요약)</b>.</td><td>+297/−51</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/session.py</code></td><td><code>turn_done</code>·<code>turn_tool_calls</code>/<code>turn_agents</code>(활동 계수)·<code>sdk_session_ids</code>·<code>apply_side_effects</code>·<code>absorb_late_result</code>·<code>agent_cwd</code>/<code>release</code>(트랜스크립트 회수)·<code>prune_agent_cwd</code>.</td><td>+222</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/bridge.py</code></td><td><code>is_disconnect</code>·<code>last_activity</code>·<code>wait_settled</code>·<code>_send_soon</code>/<code>_send_quiet</code>·취소 통지·지각 결과 로그 분류.</td><td>+141</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/ws/handler.py</code></td><td>절단 예외 분류·태스크 예외 회수·<code>retired</code> 관리·즉시 종료 통지·세션 리소스 회수 호출.</td><td>+105</td></tr>
@@ -83,8 +85,8 @@
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/tools/delegated.py</code></td><td><code>CancelledError</code> 로깅 후 재전파 · 부수효과 반영을 <code>session.apply_side_effects</code>로 통합.</td><td>+23/−13</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/protocol.py</code></td><td><code>TOOL_CANCEL</code> 메시지 타입 추가(서버→클라).</td><td>+4</td></tr>
 <tr><td><span class="chip srv">SRV</span> <code>deepassist/config.py</code></td><td><code>CLAUDE_CONFIG_DIR</code>(트랜스크립트 위치 SSOT) · <b><code>ALLOW_SUBAGENTS</code>(기본 ON, kill switch)</b>.</td><td>+13</td></tr>
-<tr><td><span class="chip srv">SRV</span> <code>deepassist/main.py</code></td><td>lifespan 시작 시 <code>prune_agent_cwd()</code> 호출.</td><td>+4</td></tr>
-<tr><td><span class="chip srv">SRV</span> <code>deepassist/prompts.py</code></td><td>병렬 스폰 지시 + <b>“스폰은 시작일 뿐 — <code>TaskOutput</code>으로 반드시 회수하라”</b>를 최상위 규칙으로.</td><td>+15/−11</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/main.py</code></td><td><code>prune_agent_cwd()</code> 호출 · <b>루프 예외 핸들러</b>(SDK teardown transport 오류만 INFO로 강등).</td><td>+24</td></tr>
+<tr><td><span class="chip srv">SRV</span> <code>deepassist/prompts.py</code></td><td>병렬 스폰 지시 + <b>“스폰은 시작일 뿐 — <code>TaskOutput</code>으로 반드시 회수하라”</b>를 최상위 규칙으로.</td><td>+17/−11</td></tr>
 <tr><td><span class="chip cli">CLI</span> <code>src/executor/tool-executor.ts</code></td><td><code>_inflight</code>(id→{ctrl,tool})·<code>cancel</code>/<code>cancelAll</code>·<code>ABORTABLE</code>·Bash/Web/Glob/Grep abort 배선.</td><td>+128/−17</td></tr>
 <tr><td><span class="chip cli">CLI</span> <code>src/extension.ts</code></td><td><code>tool_cancel</code> 수신 배선 · 연결 끊김 시 <code>cancelAll()</code>.</td><td>+20</td></tr>
 <tr><td><span class="chip cli">CLI</span> <code>src/connection/ws-client.ts</code></td><td><code>MessageType</code> 유니온에 <code>tool_cancel</code> 추가.</td><td>+1</td></tr>
@@ -827,8 +829,9 @@ diff로 확인). 따라서 이 커밋이 증상을 고쳤을 수 없다. 이 실
 
 
 <!-- ══════════════════════ 12 ══════════════════════ -->
-<h2 id="i12">12. 결론 — 스폰만 승인하고 <u>결과 회수 도구를 승인하지 않았다</u> <span class="chip srv">SRV</span></h2>
-<p class="filemeta">2026-07-30 · 커밋 <code>c9fa807</code> · orchestration · core-infra · <b>이 보고서의 결론</b></p>
+<h2 id="i12">12. 스폰만 승인하고 <u>결과 회수 도구를 승인하지 않았다</u> <span class="chip srv">SRV</span></h2>
+<p class="filemeta">2026-07-30 · 커밋 <code>c9fa807</code> · orchestration · core-infra · <b>⚠ 방향은 맞았으나 실제 블로커는 아니었다 — <a href="#i14">14절</a></b></p>
+<div class="warn"><b>보정</b> — 회수 도구를 <code>allowed_tools</code>에 넣은 것은 필요한 조치였다(승인 없으면 호출이 차단된다). 그러나 <b>모델은 애초에 회수를 시도조차 하지 않았다</b> — task id가 없어 부를 수 없었기 때문이다(<a href="#i14">14절</a>). 이 절만 읽고 “해결됐다”고 보면 안 된다.</div>
 
 <h3>지적</h3>
 <p><em>“문제가 발생하면 회피하거나 덮어버리지 말고 근본 원인을 제거하는 방향으로 진행하라고 했잖아.”</em>
@@ -914,6 +917,120 @@ diff로 확인). 따라서 이 커밋이 증상을 고쳤을 수 없다. 이 실
     바로잡지 않으면 다음 신고에서 또 오독을 만든다.</li>
 </ul>
 
+
+<!-- ══════════════════════ 13 ══════════════════════ -->
+<h2 id="i13">13. 실서버 로그 — 터미널 이후 대기는 무용 · 최종 답변 갈아치움 · teardown 소음 <span class="chip srv">SRV</span></h2>
+<p class="filemeta">2026-07-30 · 커밋 <code>f03989a</code> · orchestration · core-infra</p>
+<pre class="log">09:42:14 ResultMessage 수신 (num_turns=13)   ← 메인 답변 7923자, 서브에이전트 5개 생존
+09:42:15 도구 완료 ← Bash  →  asyncio ERROR: Task exception was never retrieved
+         CLIConnectionError('ProcessTransport is not ready for writing')   ×2
+09:45:26 ResultMessage(num_turns=1) ×5 연속 → 각각 "터미널 …drain 대기" 재기록
+09:45:26 서브에이전트 5개 incomplete (210~239s)</pre>
+
+<h3>세 가지 새 사실</h3>
+<ol>
+<li><b>터미널 ResultMessage 이후 CLI는 도구 결과를 받지 못한다.</b> 위임 Bash가 끝나 SDK가 결과를
+    되돌려 쓰는 순간 transport가 닫혀 있었다. → 그 시점 이후 서브에이전트가 무엇을 하든
+    <b>모델에게 전달될 경로가 없다.</b> 그런데 <code>_end_gate</code>는 “살아있다”고 보고
+    <b>192초를 기다렸다가 5개 전부 버렸다</b>(210~239s). 대기 시간만 3분 늘고 회수는 0.</li>
+<li><b>서브에이전트발 ResultMessage가 <code>parent_tool_use_id</code> 없이 5개 연달아 온다.</b>
+    P3에서 “가드가 발동하지 않는다”고 적어둔 상황이 실제로 발생했고, <code>run()</code>이
+    <code>result_payload</code>를 덮어써 <b>7923자 메인 답변이 짧은 서브에이전트 결과로 조용히
+    갈아치워질 수 있었다.</b></li>
+<li>우리가 <code>await</code>할 수 없는 SDK 내부 태스크의 transport 오류가 <b>전체 트레이스백</b>으로 찍힌다.</li>
+</ol>
+
+<div class="risk">
+<b>안 고치면</b> — ① 병렬을 쓰는 모든 큰 작업에 수 분의 헛된 대기가 붙는다 ② 사용자가 받는 최종
+답변이 서브에이전트 부분 결과로 바뀌는데 <b>아무 흔적도 남지 않는다</b> ③ 정상 teardown이 매번
+장애처럼 보인다.
+</div>
+
+<h3>수정</h3>
+<pre class="diff"><span class="add">+        """**서브에이전트는 더 이상 기다리지 않는다.** 터미널 ResultMessage가 나오면 CLI가</span>
+<span class="add">+        도구 결과를 받지 못한다(ProcessTransport is not ready for writing). 즉 그 이후</span>
+<span class="add">+        서브에이전트가 무엇을 하든 모델에게 전달될 경로가 없다 — 기다려도 돌아오지 않는다."""</span>
+<span class="ctx">         if session.bridge.pending_ids:</span>
+<span class="ctx">             return "pending"</span>
+<span class="add">+        return None            # 위임 왕복만 기다린다(P0-B: 사용자 PC 도구 결과·부수효과 보존)</span></pre>
+<pre class="diff"><span class="add">+                        if saw_result:</span>
+<span class="add">+                            # 첫 터미널 결과를 유지한다. 덮어쓰면 최종 답변이 서브에이전트</span>
+<span class="add">+                            # 결과로 갈아치워진다(실제로 5개가 연달아 도착했다).</span>
+<span class="add">+                            logger.warning("터미널 이후 추가 ResultMessage 무시 … 내용 %d자: %r", ...)</span>
+<span class="add">+                            continue</span></pre>
+<p><code>main.py</code>에 루프 예외 핸들러를 달아 transport 오류만 INFO 한 줄로 낮췄다.
+⚠ <b>그 밖의 예외는 기본 핸들러로 넘겨 트레이스백을 유지</b>한다(과잉 억제 금지).</p>
+
+<h3>검증 — <code>dup_terminal.py</code></h3>
+<table>
+<tr><th></th><th>수정 전</th><th>수정 후</th></tr>
+<tr><td>최종 답변</td><td>서브에이전트 결과로 대체 가능</td><td><b>메인 것 유지</b>(4400자)</td></tr>
+<tr><td>종료 시각</td><td>192초 대기</td><td><b>0.2초</b></td></tr>
+</table>
+
+<h3>교훈</h3>
+<ul>
+<li><b>“살아있다”와 “결과를 받을 수 있다”는 다르다.</b> 기다림의 전제는 <b>‘받을 수 있는가’</b>다.</li>
+<li><b>터미널 신호는 한 번만 유효하다.</b> 이후 같은 타입이 와도 최초 결과를 유지하라 —
+    덮어쓰면 사용자가 받는 답변이 조용히 바뀐다.</li>
+<li><b>남의 태스크 예외는 핸들러로 분류하되, 알려진 무해 조건만 낮추고 나머지는 유지하라.</b></li>
+</ul>
+
+<!-- ══════════════════════ 14 ══════════════════════ -->
+<h2 id="i14">14. 최종 원인 — task id를 못 얻어 <code>TaskOutput</code>을 부를 수 없었다 <span class="chip srv">SRV</span></h2>
+<p class="filemeta">2026-07-30 · 커밋 <code>b565e85</code> · orchestration · <b>이 보고서의 최종 결론</b></p>
+
+<h3>확인 방법이 결정적이었다</h3>
+<p>도구 존재 여부를 CLI 번들 grep으로 확인하려 했으나 <b>이 설치는 SDK가 CLI를 동봉하지 않았다</b>
+(<code>site-packages/claude_agent_sdk/</code>에 <code>cli.js</code>·<code>.mjs</code> 없음). 그 실패를
+“도구가 없다”로 오독했다.</p>
+<p>→ <b>에이전트에게 직접 물었다</b>: <em>“너가 지금 사용할 수 있는 도구의 전체 목록을 나열해라.”</em></p>
+<pre class="log">Agent                                                       ← 스폰
+TaskCreate TaskGet TaskList TaskOutput TaskStop TaskUpdate   ← 작업 관리 6종
+SendMessage</pre>
+<p><b><code>TaskOutput</code>은 존재했다.</b> 10초짜리 질문 하나가 세 번의 잘못된 결론을 끝냈다.</p>
+
+<h3>원인</h3>
+<p>모델은 <code>Agent</code> 5회만 부르고 회수를 <b>시도조차 하지 않았다</b>(<code>모델 도구 호출</code>
+로그에 <code>TaskOutput</code> 없음). 이유: <b><code>Agent</code> 호출의 ToolResult가 오지 않아 task id를
+얻지 못했다.</b> <code>TaskOutput</code>은 id를 인자로 받으므로 <b>부를 수가 없었다.</b></p>
+
+<div class="risk">
+<b>즉 “<code>TaskOutput</code>으로 회수하라”는 실행 불가능한 지시였다.</b> id를 주지 않고 “id로
+조회하라”고 한 것이다. 모델은 그럴 때 <b>말로 도피한다</b> — “결과가 모이는 대로 정리하겠습니다”가
+바로 그것이었다. 모델은 정상이었고 <b>지시가 성립하지 않았다.</b>
+<br><br><b>안 고치면</b> — 병렬을 시도하는 모든 작업에서 서브에이전트 산출물이 영구히 버려진다.
+</div>
+
+<h3>수정 — <code>TaskList</code>가 열쇠</h3>
+<p><b><code>TaskList</code>는 id 없이 자기 작업을 열거한다.</b> 회수 경로의 첫 단계로 넣었다.</p>
+<pre class="diff"><span class="add">+1) 스폰 → 2) **`TaskList`** 로 작업 목록·상태 확인 → 3) 완료된 것마다 **`TaskOutput`** 으로</span>
+<span class="add">+   산출물 읽기 → 4) 진행 중이면 다른 작업 후 다시 `TaskList` → 5) **모두 반영한 뒤** 종료</span>
+<span class="add">+- **`TaskList`를 부르지 않고 답을 쓰지 마라.**</span>
+<span class="add">+- 회수가 계속 실패하면 **미루지 말고 직접 위임 도구로 확인**해 결론을 내라 —</span>
+<span class="add">+  부분 결과 + 정직한 한계가, 예고문보다 언제나 낫다.</span></pre>
+<pre class="diff"><span class="del">-_SUBAGENT_HARVEST_TOOLS = ("TaskOutput", "TaskList", "TaskStop", ...)</span>
+<span class="add">+# **`TaskList`가 핵심** — id를 몰라도 자기 작업을 열거할 수 있다.</span>
+<span class="add">+_SUBAGENT_HARVEST_TOOLS = ("TaskList", "TaskOutput", "TaskGet", "TaskStop",</span>
+<span class="add">+                           "TaskCreate", "TaskUpdate", "SendMessage", ...)</span></pre>
+
+<h3>검증 — <code>harvest.py</code></h3>
+<table>
+<tr><th></th><th>도구 호출 로그</th><th>턴 요약</th><th>최종 응답</th></tr>
+<tr><td><b>A</b></td><td><code>Agent</code> ×4</td><td><code>회수 0회</code> + 경고</td><td>예고문</td></tr>
+<tr><td><b>B</b></td><td><code>Agent</code>×4 → <code>TaskList</code> → <code>TaskOutput</code>×4</td><td><b><code>회수 5회</code></b></td><td><b>실제 종합</b></td></tr>
+</table>
+
+<h3>교훈</h3>
+<ul>
+<li><b>도구 목록은 에이전트에게 직접 물어라.</b> 번들 grep·문서 추측보다 정확하고 10초면 된다.
+    이 질문 하나가 <b>세 번의 잘못된 결론</b>(“아키텍처 불가” → “승인 누락” → “도구 없음”)을 끝냈다.</li>
+<li><b>인자가 필요한 도구를 지시할 때는 그 인자를 얻는 경로도 함께 지시하라.</b> id를 주지 않고
+    “id로 조회하라”고 하면 실행 불가능한 지시다 — 모델은 그럴 때 말로 도피한다.</li>
+<li><b>도구 계열은 통째로 승인하라.</b> <code>Task*</code> 중 일부만 열면 열거→조회 흐름이 끊긴다.</li>
+<li><b>실행 불가능한 지시에는 항상 대안 경로를 붙여라.</b> 예고문 도피를 막는 마지막 방어선이다.</li>
+</ul>
+
 <!-- ══════════════════════ 검증 ══════════════════════ -->
 <h2 id="verify">검증</h2>
 <div class="note">
@@ -932,6 +1049,7 @@ SDK가 설치되지 않은 개발 환경이라, <b><code>claude_agent_sdk</code>
 <tr><td><code>transcript_test.py</code></td><td>트랜스크립트 회수 범위(자기 것만)</td><td>12/12</td></tr>
 <tr><td><code>prune_test.py</code></td><td>기동 정리 안전성(형식 필터 + 소유자 생존)</td><td>11/11</td></tr>
 <tr><td><code>review_fixes.py</code></td><td>리뷰 발견 3건</td><td>6/6</td></tr>
+<tr><td><code>dup_terminal.py</code></td><td>터미널 이후 중복 ResultMessage(13절) — 로그 순서 재현</td><td>메인 답변 유지 · 0.2s 종료</td></tr>
 <tr><td><code>harvest.py</code></td><td>스폰만 승인 vs 회수까지 승인(12절) — A/B 대조</td><td>A 예고문 / B 실제 종합</td></tr>
 <tr><td><code>bg_default.py</code></td><td>ack(0.0s)를 완료로 오인(11절) — 사용자 로그 재현</td><td><code>done=4</code> → <code>background-ack=4</code></td></tr>
 <tr><td><code>quiet_gate.py</code></td><td>살아있는 서브에이전트 오판(10절) — 수정 전/후</td><td>예고문 → 실제 결과, 턴후 실행 0건</td></tr>
@@ -957,12 +1075,10 @@ SDK가 설치되지 않은 개발 환경이라, <b><code>claude_agent_sdk</code>
 <!-- ══════════════════════ 후속 ══════════════════════ -->
 <h2 id="next">후속 · 배포</h2>
 <div class="ok">
-<b>결론 — 서브에이전트는 정상 동작한다(12절). 스폰·회수를 한 세트로 승인했다.</b>
+<b>결론 — 회수 경로는 <code>TaskList</code> → <code>TaskOutput</code>이다(14절).</b> 스폰(<code>Agent</code>)과 <code>Task*</code> 6종·<code>SendMessage</code>를 한 세트로 승인하고, 프롬프트가 <b>id 없이 <code>TaskList</code>로 열거</b>하도록 지시한다.
 <code>DEEPASSIST_ALLOW_SUBAGENTS</code>는 <b>기본 ON</b>이며 문제 격리용 kill switch로만 남긴다.
 1·10·11절의 흐름제어(drain·quiet·ack 판정)는 이제 <b>실제로 쓰이는 안전망</b>이다.
-<br><br>⚠ <b>다시 손대려는 사람에게</b>: 1절 P0-A(프롬프트로 동기 요구)·P0-C(요청 인자로 판정),
-11절(기능을 끈다)은 <b>모두 실패한 접근</b>이다. 12절을 먼저 읽을 것. 그리고 회수 도구명은
-§11 미검증이므로, 실서버 로그의 <code>산출물 회수 N회</code>가 0이 아닌지로 확인한다.
+<br><br>⚠ <b>다시 손대려는 사람에게 — 실패한 접근 목록</b>: 1절 P0-A(프롬프트로 동기 스폰 요구) · 1절 P0-C(요청 인자로 background 판정) · 11절(기능을 끈다) · 12절(승인만 추가) · “번들 grep으로 도구 존재 확인”(SDK가 CLI를 동봉하지 않아 실패). <b>도구 목록은 에이전트에게 직접 물어라.</b> 확인 지표: 로그의 <code>모델 도구 호출: TaskList</code>와 <code>산출물 회수 N회</code>(N&gt;0).
 </div>
 
 <div class="note">
