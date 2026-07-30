@@ -20,7 +20,9 @@
                 <button class="icon-btn" id="open-settings-btn" title="설정">⚙</button>
             </div>
         </div>
-        <div class="app-switcher" id="app-switcher"></div>
+        <!-- 앱 카드가 있을 때만 펼친다(renderAppSwitcher가 토글). 서버가 session_init.apps를
+             보내지 않는 DeepAssist에서는 계속 접힌 상태로 남는다. -->
+        <div class="app-switcher" id="app-switcher" hidden></div>
     </div>
 
     <div class="collapsible-section" id="progress-section">

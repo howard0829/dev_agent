@@ -122,6 +122,11 @@ body {
     grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
     gap: 4px;
 }
+/* 표시할 앱 카드가 없으면 영역을 접는다. `display: grid`가 [hidden]의 기본
+   `display: none`을 이기므로 이 규칙이 반드시 필요하다(없으면 hidden이 무시된다). */
+.app-switcher[hidden] {
+    display: none;
+}
 .app-card {
     background: var(--vscode-editor-background);
     border: 1px solid var(--vscode-panel-border);
