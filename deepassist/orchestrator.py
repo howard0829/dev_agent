@@ -300,7 +300,11 @@ class Orchestrator:
 
         session.begin_turn()
         model = _resolve_model(session)
-        logger.info("query 시작 — model=%s, base_url=%s", model, config.ANTHROPIC_BASE_URL)
+        # 서브에이전트 허용 여부를 매 턴 남긴다 — "병렬이 안 도는데 왜?"를 로그 한 줄로 가른다.
+        # (.env의 DEEPASSIST_ALLOW_SUBAGENTS가 코드 기본값을 덮으므로 실효값을 찍어야 한다.)
+        logger.info("query 시작 — model=%s, base_url=%s, 서브에이전트=%s",
+                    model, config.ANTHROPIC_BASE_URL,
+                    "허용" if config.ALLOW_SUBAGENTS else "차단(DEEPASSIST_ALLOW_SUBAGENTS=0)")
         result_payload = None
         saw_result = False
         try:
