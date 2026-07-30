@@ -52,6 +52,9 @@ _SUBAGENT_HARVEST_TOOLS = ("TaskList", "TaskOutput", "TaskGet", "TaskStop",
                            "TaskCreate", "TaskUpdate", "SendMessage",
                            # 구/신 명칭 변형 대비(없는 이름은 무해하게 무시)
                            "AgentOutput", "AgentList", "AgentStop")
+# 그중 **실제로 산출물을 읽는** 도구. 상태 조회(TaskList)를 회수로 세면 "회수했다"는 거짓 로그가
+# 나온다 — 실제로 폴링만 하고 끝난 사례가 있었다(2026-07-30). 반드시 구분한다.
+_SUBAGENT_READ_TOOLS = ("TaskOutput", "TaskGet", "AgentOutput")
 
 # ── 서브에이전트 흐름제어 정책 ──
 # DeepAssist는 서브에이전트를 **정의·통제하지 않는다**. 무엇을 어떻게 스폰할지는 Claude Agent
@@ -87,6 +90,15 @@ _SUBAGENT_QUIET_SECONDS = 180.0
 #   (백그라운드)로 뜨는데 우리는 False(동기)로 읽어 ack를 완료로 오인한다 — 2026-07-29
 #   P0-C가 바로 이 실수를 했고, 그래서 같은 증상이 계속 재발했다. **관측된 소요시간**으로 판정한다.
 _SUBAGENT_ACK_SECONDS = 1.0
+
+# 모델이 서브에이전트를 띄우고 **회수하지 않은 채** 턴을 끝냈을 때, 서버가 대신 산출물을 모으는
+# 최대 시간(초). 근거: 서브에이전트 결과는 터미널 ResultMessage 이후에도 스트림으로 도착한다
+# (실측 192초 뒤 5개 도착, §13). 모델은 기다리지 않지만 **DeepAssist는 받을 수 있다** —
+# 프롬프트로 세 번 유도해 세 번 실패했으므로, 모델 행동에 의존하지 않는 경로를 둔다.
+_SUBAGENT_COLLECT_SECONDS = 300.0
+# 이 길이 미만의 메인 응답은 "완료되는 대로 전달하겠습니다"류 예고문으로 보고, 서버가 수집한
+# 산출물로 최종 답변을 구성할 때 **머리에 두지 않는다**(실측 사례: 74자 예고문).
+_PLACEHOLDER_MAX_CHARS = 300
 # drain 중 종료 게이트 재평가 주기(초). 스트림을 취소하지 않고 폴링하기 위한 창.
 _DRAIN_POLL_SECONDS = 0.5
 
@@ -301,6 +313,9 @@ class Orchestrator:
             # generator는 __aiter__가 self라 agen 그대로지만, 방어적으로 해석한다.
             ait = agen.__aiter__() if hasattr(agen, "__aiter__") else agen
             drain_deadline = 0.0
+            collecting = False               # 모델 미회수 → 서버가 산출물을 대신 모으는 중
+            collect_deadline = 0.0
+            collected: list[str] = []        # 수집한 서브에이전트 산출물
             anext_task: asyncio.Task | None = None
             stopping = False        # 사용자 중지/취소 — 정산을 기다리지 않고 즉시 정리한다
             try:
@@ -312,6 +327,14 @@ class Orchestrator:
                     #    도구 지속' 회귀 방어도 그대로.)
                     if saw_result:
                         gate = self._end_gate(session)
+                        if gate is None and collecting:
+                            # 모델이 회수하지 않고 끝냈다 — 서버가 대신 모은다(모델 행동 무의존).
+                            if time.monotonic() >= collect_deadline:
+                                logger.warning("서브에이전트 산출물 수집 예산(%.0fs) 초과 — "
+                                               "%d건 수집하고 종료",
+                                               _SUBAGENT_COLLECT_SECONDS, len(collected))
+                                break
+                            gate = "collect"
                         if gate is None:
                             break
                         if time.monotonic() >= drain_deadline:
@@ -349,13 +372,29 @@ class Orchestrator:
                             # ⚠ 이 메시지가 서브에이전트의 **산출물을 담고 있는지**가 관건이다.
                             #   담고 있다면 후속 턴으로 모델에 되먹여 종합할 수 있고, 비어 있다면
                             #   이 SDK 버전에서 백그라운드 서브에이전트는 회수 불가다(§11 판정 근거).
-                            extra = (rp.get("response", "") or "")
-                            logger.warning("터미널 이후 추가 ResultMessage 무시 — 서브에이전트발로 "
-                                           "추정(기존 응답 %d자 유지). 이 메시지 내용 %d자: %r",
-                                           len((result_payload or {}).get("response", "") or ""),
-                                           len(extra), extra[:400])
+                            extra = (rp.get("response", "") or "").strip()
+                            if extra:
+                                collected.append(extra)
+                            logger.warning("서브에이전트 산출물 수신 %d건째 — %d자 (기존 응답 %d자 "
+                                           "유지, 최종 답변에 덧붙인다)",
+                                           len(collected), len(extra),
+                                           len((result_payload or {}).get("response", "") or ""))
                             continue
                         result_payload, saw_result = rp, True
+                        # 스폰했는데 한 번도 읽지 않았다 = 모델이 결과를 버리고 끝낸 것.
+                        # 그 산출물은 이후 스트림으로 오므로 서버가 대신 모은다.
+                        if session.turn_agents_spawned and session.turn_harvests == 0:
+                            collecting = True
+                            collect_deadline = time.monotonic() + _SUBAGENT_COLLECT_SECONDS
+                            # 수집 모드에서도 일반 drain 예산이 루프를 끊지 않게 함께 연장한다.
+                            drain_deadline = max(drain_deadline,
+                                                 collect_deadline + _DRAIN_POLL_SECONDS)
+                            logger.warning("모델이 서브에이전트 %d개를 회수하지 않고 종료 — "
+                                           "서버가 산출물을 대신 수집한다(최대 %.0fs)",
+                                           session.turn_agents_spawned, _SUBAGENT_COLLECT_SECONDS)
+                            await session.send(MT.STATUS_UPDATE, {
+                                "message": f"서브에이전트 {session.turn_agents_spawned}개의 결과를 "
+                                           f"수집하는 중입니다…"})
                         pending = session.bridge.pending_ids
                         if session.active_agents or pending:
                             # SDK가 서브에이전트를 백그라운드로 돌려 최종 ResultMessage가 먼저 나온 경우 —
@@ -408,6 +447,27 @@ class Orchestrator:
 
         if not saw_result:
             logger.warning("ResultMessage 없이 종료 (SDK 메시지 형태 확인 필요, §11)")
+        if collected:
+            # 모델이 회수하지 않은 서브에이전트 산출물을 살려 최종 답변에 넣는다. 종합(synthesis)은
+            # 못 하지만 **원문이라도 전달**한다 — "잠시만 기다려 주세요"만 받는 것보다 낫다.
+            #
+            # 배치 규칙: 메인 응답이 **실질적이면 그대로 머리에 두고** 산출물을 아래에 덧붙인다.
+            # 예고문(짧은 "곧 전달하겠습니다"류)이면 그것을 머리에 두면 안 되므로 버리고
+            # 산출물을 본문으로 올린다. 실측 사례: 74자 예고문 / 7923자 실답변 둘 다 존재.
+            original = ((result_payload or {}).get("response", "") or "").strip()
+            body = "\n\n---\n\n".join(collected)
+            block = (f"### 서브에이전트 산출물 {len(collected)}건\n"
+                     f"> 메인 에이전트가 회수하지 않아 서버가 대신 수집했습니다. 종합 정리는 "
+                     f"되어 있지 않으니 필요하면 이어서 요청하세요.\n\n{body}")
+            if len(original) >= _PLACEHOLDER_MAX_CHARS:
+                merged = f"{original}\n\n---\n\n{block}"      # 실질 답변 우선
+                logger.info("메인 응답 %d자 유지 + 산출물 %d건 덧붙임", len(original), len(collected))
+            else:
+                merged = block                                  # 예고문은 버린다
+                logger.info("메인 응답 %d자는 예고문으로 판단해 제외 — 산출물 %d건으로 답변 구성",
+                            len(original), len(collected))
+            result_payload = dict(result_payload or {})
+            result_payload["response"] = merged
         await self.finish_turn(session, result_payload)
 
     async def finish_turn(self, session: Session, result_payload: dict | None = None,
@@ -460,16 +520,22 @@ class Orchestrator:
         barren = (session.turn_tool_calls == 0 and not session.modified_files
                   and session.turn_harvests == 0
                   and sum(agents.values()) - n_err <= 0)
-        summary = ("턴 종료 요약 — 위임도구 %d회 · 서브에이전트 %d개 스폰%s · 산출물 회수 %d회 · "
-                   "수정파일 %d개 · 응답 %d자%s")
+        summary = ("턴 종료 요약 — 위임도구 %d회 · 서브에이전트 %d개 스폰%s · "
+                   "산출물 회수 %d회(상태조회 %d회) · 수정파일 %d개 · 응답 %d자%s")
         args = (session.turn_tool_calls, n_spawned,
                 f"({', '.join(f'{k}={v}' for k, v in sorted(agents.items()))})" if agents else "",
-                session.turn_harvests,
+                session.turn_harvests, session.turn_polls,
                 len(session.modified_files), len(response), " · 중지됨" if stopped else "")
         if n_spawned and session.turn_harvests == 0 and not stopped:
-            logger.warning("서브에이전트 %d개를 띄웠으나 **산출물을 한 번도 회수하지 않았다** — "
-                           "그 작업은 버려진다. 회수 도구(TaskOutput 등) 승인/사용을 확인하라(§11)",
-                           n_spawned)
+            if session.turn_polls:
+                # 가장 흔한 실패 형태: TaskList로 "아직 실행 중"만 확인하고 기다리지 않고 끝낸다.
+                logger.warning("서브에이전트 %d개 스폰 · 상태조회 %d회 — 그런데 **산출물을 한 번도 "
+                               "읽지 않고 종료**했다. 모델이 '아직 실행 중'을 보고 기다리지 않은 "
+                               "것이다. 그 작업은 전부 버려진다(§11 prompts 폴링 지시 확인)",
+                               n_spawned, session.turn_polls)
+            else:
+                logger.warning("서브에이전트 %d개를 띄웠으나 **회수를 시도조차 하지 않았다** — "
+                               "그 작업은 버려진다. 회수 도구 승인/사용을 확인하라(§11)", n_spawned)
         if barren and not stopped:
             logger.warning(summary + " ← **산출물 없이 종료**. 원인 확인: 서브에이전트 실패 로그가"
                            " 있으면 도구/인자 문제, 없으면 모델이 예고만 하고 끝낸 것(§11)", *args)
@@ -519,9 +585,10 @@ class Orchestrator:
                     # 메인 세션이 시도한 도구를 모두 남긴다 — 회수 도구(TaskOutput 등)가 승인
                     # 누락으로 거부되면 지금까지 **아무 로그도 없어** 원인을 못 찾았다.
                     logger.info("모델 도구 호출: %s", tool or "(이름 없음)")
-                    if tool in _SUBAGENT_HARVEST_TOOLS:
-                        # 모델이 산출물을 읽으러 갔다 — 종료 게이트를 풀어줄 근거.
-                        session.turn_harvests += 1
+                    if tool in _SUBAGENT_READ_TOOLS:
+                        session.turn_harvests += 1     # 실제 산출물 읽기
+                    elif tool in _SUBAGENT_HARVEST_TOOLS:
+                        session.turn_polls += 1        # 상태 조회 등(회수 아님)
                     if tool in _SUBAGENT_TOOL_NAMES:
                         await self._begin_subagent(session, block)   # 서브에이전트 스폰 감지
                         continue
@@ -544,8 +611,12 @@ class Orchestrator:
             # 위임 왕복이 있으면 이 payload를 받고도 턴을 끝내지 않는다. 오인 가능성 자체는
             # 아래 경고로 관측한다(정상 동기 실행이면 이 시점에 active_agents는 이미 비어 있다).
             if session.active_agents:
-                logger.warning("ResultMessage 수신 시점에 서브에이전트 %d개 생존 — 귀속 오인 가능성"
-                               "(§11 감시). _end_gate가 종료를 보류한다: %s",
+                # ⚠ 예전 문구는 "_end_gate가 종료를 보류한다"였으나 그것은 **거짓**이 됐다 —
+                #   터미널 이후 CLI가 도구 결과를 받지 못하므로 서브에이전트 대기는 폐지했다(§13).
+                #   지금 이 시점에 남은 서브에이전트는 **회수되지 못한 채 버려진다**.
+                logger.warning("ResultMessage 수신 시점에 서브에이전트 %d개가 아직 미회수 — "
+                               "턴은 여기서 끝나고 그 작업은 **버려진다**(대기해도 결과가 오는 "
+                               "경로가 없다, §13): %s",
                                len(session.active_agents),
                                [i["name"] for i in session.active_agents.values()])
             sid = getattr(msg, "session_id", None)
@@ -636,7 +707,9 @@ class Orchestrator:
         # ⚠ 요청 인자(run_in_background)는 신뢰하지 않는다 — 생략 시 SDK 기본값이 백그라운드인데
         #   False로 읽혀 ack를 완료로 오인한다. background 여부는 **ToolResult 소요시간**으로
         #   _end_subagent가 판정한다(_SUBAGENT_ACK_SECONDS).
-        requested_bg = bool(inp.get("run_in_background")) if isinstance(inp, dict) else None
+        # 생략(None)과 명시 False를 **구분**해서 남긴다. 둘 다 "False"로 찍으면
+        # "모델이 False를 줬는데 SDK가 무시했다"인지 "모델이 인자를 안 줬다"인지 알 수 없다.
+        requested_bg = inp.get("run_in_background", "(생략)") if isinstance(inp, dict) else "(?)"
         session.active_agents[aid] = {"name": label, "start": time.monotonic(),
                                       "tool_count": 0, "background": False, "acked": False}
         detail = ""

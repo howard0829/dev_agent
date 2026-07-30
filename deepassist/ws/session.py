@@ -138,7 +138,8 @@ class Session:
         self.turn_agents: dict[str, int] = {}         # 서브에이전트 종료 상태별 수
         # 모델이 서브에이전트 산출물을 회수(TaskOutput 등)한 횟수. 0이면 "띄우고 안 읽었다"는
         # 뜻이고, 그 상태로 턴이 끝나면 작업이 버려진다 — 종료 게이트와 요약 경고의 근거.
-        self.turn_harvests: int = 0
+        self.turn_harvests: int = 0                   # 실제 산출물 읽기(TaskOutput/TaskGet)
+        self.turn_polls: int = 0                      # 상태 조회만(TaskList) — 회수가 아니다
         self.turn_agents_spawned: int = 0             # 이번 턴에 스폰한 서브에이전트 수
 
     async def send(self, msg_type: str, payload: dict) -> None:
@@ -217,6 +218,7 @@ class Session:
         self.turn_tool_calls = 0
         self.turn_agents = {}
         self.turn_harvests = 0
+        self.turn_polls = 0
         self.turn_agents_spawned = 0
 
     def reset(self) -> None:
