@@ -21,7 +21,8 @@
 ---
 
 ## 서버 재시작 후 "연결됨"인데 쿼리가 안 나감 — 재연결 상태머신 붕괴
-- **날짜** 2026-07-30 · **기준 버전** `0.1.8` → **해결 `0.1.9`** · 파일 `src/connection/ws-client.ts` · `webview/chat/main.js`
+- **날짜** 2026-07-30 · **기준 버전** `0.1.8` → **해결 `0.1.9`**(커밋 `56646e5`) · 파일 `src/connection/ws-client.ts` · `webview/chat/main.js`
+- **상세 보고서** `docs/rev_history/2026-07-30_reconnect-state-machine.html`
 
 ### 증상
 클라이언트를 켜 둔 채 **서버를 재시작**하면, 상태바는 "연결됨"으로 돌아오는데 쿼리가 동작하지

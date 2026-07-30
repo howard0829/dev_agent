@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>2026-07-30 · 재연결 상태머신 붕괴 — "연결됨"인데 쿼리가 안 나가는 유령 상태</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+  h1 { font-size: 1.5rem; border-bottom: 2px solid #d0d7de; padding-bottom: .4rem; }
+  h2 { font-size: 1.18rem; margin-top: 2rem; border-left: 4px solid #3794ff; padding-left: .5rem; }
+  h3 { font-size: 1.0rem; margin-top: 1.4rem; color: #24292f; }
+  h3 code { font-size: .95em; }
+  h4 { font-size: .95rem; margin-top: 1.1rem; color: #24292f; }
+  code { background: #f6f8fa; padding: .1em .35em; border-radius: 4px; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .92rem; }
+  th, td { border: 1px solid #d0d7de; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .note { background: #ddf4ff; border-left: 4px solid #3794ff; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .ok   { background: #e6ffec; border-left: 4px solid #1a7f37; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk { background: #ffebe9; border-left: 4px solid #cf222e; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk b:first-child { color: #cf222e; }
+  ul { margin: .4rem 0; }
+  .filemeta { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; color: #57606a; margin: .2rem 0 .5rem; }
+  .chip { display: inline-block; font-family: ui-monospace, monospace; font-size: .7rem; font-weight: 700; padding: .05rem .4rem; border-radius: 999px; vertical-align: middle; }
+  .chip.srv { background: #e7f1e9; color: #1a7f37; }
+  .chip.cli { background: #e4f0f4; color: #0969a3; }
+  .chip.doc { background: #f0e9f7; color: #6639ba; }
+  pre.diff { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: .5rem 0; overflow-x: auto;
+             font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; line-height: 1.5; margin: .7rem 0; }
+  pre.diff span { display: block; padding: 0 .8rem; white-space: pre; }
+  pre.diff .add { background: #e6ffec; }
+  pre.diff .del { background: #ffebe9; }
+  pre.diff .hunk { color: #8250df; background: #f6f0ff; }
+  pre.diff .ctx { color: #4b5563; }
+  pre.diff .fn { color: #57606a; font-style: italic; }
+  pre.log { background: #24292f; color: #d1d5da; border-radius: 6px; padding: .6rem .8rem; overflow-x: auto;
+            font-family: ui-monospace, monospace; font-size: .78rem; line-height: 1.5; }
+  .toc { background:#f6f8fa; border:1px solid #d0d7de; border-radius:6px; padding:.6rem 1rem; font-size:.9rem; }
+  .toc ol { margin:.3rem 0; padding-left:1.2rem; }
+</style>
+</head>
+<body>
+<h1>재연결 상태머신 붕괴 — "연결됨"인데 쿼리가 안 나가는 유령 상태</h1>
+<p><strong>날짜</strong> 2026-07-30 · <strong>커밋</strong> <code>56646e5</code> ·
+<strong>기준</strong> <code>d4279ac</code> · <strong>범위</strong> vscode-client (서버 변경 없음)</p>
+<p class="filemeta">코드 2파일 +159/−37 · 문서 3파일 · 클라 <code>0.1.8</code> → <code>0.1.9</code></p>
+
+<div class="note">
+<b>한 줄 요약</b> — "클라이언트를 켜 둔 채 서버를 재시작하면 연결은 되는데 쿼리가 동작하지 않고,
+재연결을 몇 번 누르면 정상이 된다"는 신고. <b>그 "몇 번"이라는 비결정성이 곧 경합의 지문</b>이었다.
+원인은 서버가 아니라 <b>클라이언트 재연결 상태머신</b>이었고, 독립적인 결함 5개가 겹쳐 있었다.
+<br><br>
+<b>핵심</b> — 소켓 콜백이 <b>자기 소켓이 아니라 클라이언트 인스턴스</b>를 건드렸다. 버려진 소켓
+하나가 뒤늦게 닫히면 <b>살아 있는 최신 연결</b>을 죽였다. 여기에 타이머 핸들 덮어쓰기와 동시
+<code>connect()</code>가 얹혀, 사용자가 "재연결"을 누를수록 상태가 더 망가졌다.
+</div>
+
+<div class="toc">
+<b>목차</b>
+<ol>
+<li><a href="#s1">증상과 최초 가설</a></li>
+<li><a href="#s2">재현 — 실 클라이언트 상태머신 하네스</a></li>
+<li><a href="#s3">원인 R1 — 재연결 타이머 핸들 덮어쓰기</a></li>
+<li><a href="#s4">원인 R2 — 소켓 콜백에 정체성 검사 없음 (핵심)</a></li>
+<li><a href="#s5">원인 R3 — 동시 <code>connect()</code> 가드 없음</a></li>
+<li><a href="#s6">원인 R4 — ping 응답을 확인하지 않음</a></li>
+<li><a href="#s7">원인 R5 — 턴 도중 서버 재시작 시 입력창 영구 잠김</a></li>
+<li><a href="#s8">코드 변경</a></li>
+<li><a href="#s9">검증 — 회귀 + 음성 대조</a></li>
+<li><a href="#s10">안 고쳤다면 무슨 일이 생기나</a></li>
+<li><a href="#s11">교훈 · 남은 일</a></li>
+</ol>
+</div>
+
+<h2 id="s1">1. 증상과 최초 가설</h2>
+<p>사용자 신고 원문: <em>"클라이언트가 실행되는 상황에서 서버를 재시작 후 연결되면, 처음에
+클라이언트가 연결은 되었지만 쿼리가 동작하지 않는것 같아. 재연결을 몇번 누르면 정상 동작되."</em></p>
+
+<p>서버 로그에는 아무 흔적이 없었다 — <b>당연했다. 메시지가 서버에 도착조차 하지 않았기 때문이다.</b>
+그래서 처음부터 클라이언트 전송 경로를 봤고, <code>ws-client.ts</code>의 <code>send()</code>가
+<code>this.connected</code>만 보고 소켓 상태는 보지 않는다는 점이 눈에 띄었다.</p>
+
+<pre class="diff"><span class="ctx">send(type, id, payload): boolean {</span>
+<span class="ctx">    if (!this.ws || !this.connected) {</span>
+<span class="ctx">        console.warn('WebSocket 미연결 상태에서 전송 시도');   // 콘솔에만 남는다 — 사용자는 모른다</span>
+<span class="ctx">        return false;</span>
+<span class="ctx">    }</span></pre>
+
+<div class="warn">
+<b>여기서 멈추지 않은 이유</b> — "<code>connected</code>가 false라서 전송이 막힌다"까지는 쉽게 나온다.
+하지만 그러면 <b>상태바도 "끊김"으로 보여야</b> 한다. 사용자는 "연결은 되었다"고 했다. 두 진술이
+모순이라는 것이 곧 <b>상태가 서로 다른 두 소켓 사이에서 갈라져 있다</b>는 신호였다.
+</div>
+
+<h2 id="s2">2. 재현 — 실 클라이언트 상태머신 하네스</h2>
+<p>추측을 끊기 위해 <b>실제 <code>ws-client.ts</code>를 esbuild로 번들</b>(<code>vscode</code> 모듈만 스텁)해
+진짜 WebSocket 서버에 붙이고, 서버를 죽였다 살리는 하네스를 만들었다. 코드를 다시 쓴 것이 아니라
+<b>배포되는 그 코드를 그대로</b> 돌린다.</p>
+
+<pre class="log">시나리오: 연결 → 서버 다운(6초) → 그 사이 "재연결" N회 클릭 → 서버 복구 → 안정화 후 쿼리 전송
+측정: (a) UI 표시 연결상태 (b) send() 반환값 (c) 서버 실제 수신 여부 (d) 서버측 동시 소켓 수</pre>
+
+<table>
+<tr><th>다운 중 "재연결" 클릭</th><th>결과 (수정 전)</th></tr>
+<tr><td>0회 (자동 재연결만)</td><td>정상 8/8</td></tr>
+<tr><td><b>1회</b></td><td><b>불량 5/5</b> — 복구 실패, 쿼리 미도달 5/5</td></tr>
+<tr><td>2회</td><td>정상 5/5 <em>(타이밍 운)</em></td></tr>
+<tr><td><b>3회</b></td><td><b>불량 5/5</b> — 서버측 동시 소켓 <b>2개</b></td></tr>
+<tr><td><b>4회</b></td><td><b>불량</b> — 서버측 동시 소켓 <b>3개</b></td></tr>
+</table>
+
+<div class="risk">
+<b>결정적 발견</b> — <b>클릭이 곧 파괴 요인이었다.</b> 자동 재연결만 두면 8/8 정상인데, 사용자가
+"재연결"을 누르는 순간 무너진다. 사용자는 고치려고 누른 것이 상황을 악화시키고 있었고,
+운 좋게 일관된 상태에 안착할 때까지 누르고 있었던 것이다. 이것이 "<b>몇 번</b> 누르면 정상"의 정체다.
+</div>
+
+<p>실제 하네스 로그 — 소켓 3개가 동시에 살아 있고, 그중 하나가 닫히자 나머지 둘이 멀쩡한데도
+클라이언트가 "끊김"으로 전환한다:</p>
+
+<pre class="log">   [서버] 접속 #7 (동시 1개)     [클라] 상태변화 connected=true
+   [서버] 접속 #8 (동시 2개)     [클라] 상태변화 connected=true
+   [서버] 접속 #9 (동시 3개)     [클라] 상태변화 connected=true
+   ...
+   [서버] 종료 #7 (동시 2개)  ← #8·#9는 살아 있다
+   [클라] 상태변화 connected=false        ← 그런데 클라는 "끊김"이 됐다
+   재연결 시도 1/10 (1000ms 후)          ← 그리고 또 새 소켓을 만든다</pre>
+
+<h2 id="s3">3. 원인 R1 — 재연결 타이머 핸들 덮어쓰기</h2>
+<p><code>scheduleReconnect()</code>가 기존 타이머를 지우지 않고 <code>this.reconnectTimer</code>에
+새 핸들을 <b>덮어썼다</b>. 이전 타이머는 핸들을 잃고도 살아남아, <code>manualReconnect()</code>의
+<code>clearTimeout(this.reconnectTimer)</code>으로 <b>취소할 방법이 없다</b>.</p>
+
+<p>결과: 재연결 체인이 <b>병렬로 증식</b>한다. 체인이 2개면 <code>reconnectAttempts</code>가 배로 빨리
+올라 백오프가 1s→2s→4s→…→30s→60초 폴링까지 <b>폭주</b>한다. 클릭 1회 케이스에서 서버가 복구되고
+3.5초가 지나도 소켓이 <b>0개</b>였던 것이 이것이다 — 다음 시도가 한참 뒤로 밀려 있었다.</p>
+
+<h2 id="s4">4. 원인 R2 — 소켓 콜백에 정체성 검사 없음 <em>(핵심)</em></h2>
+<pre class="diff"><span class="ctx">this.ws!.onclose = () =&gt; {</span>
+<span class="del">    this.connected = false;      // ← 이 소켓이 아니라 **클라이언트 인스턴스**를 건드린다</span>
+<span class="del">    this.notifyState();</span>
+<span class="del">    this.stopPingPong();</span>
+<span class="del">    this.scheduleReconnect();</span>
+<span class="ctx">};</span></pre>
+
+<p>콜백은 <b>자기가 속한 소켓</b>이 아니라 공유 인스턴스 상태를 직접 쓴다. 그래서 이미 버려진 소켓이
+뒤늦게 닫히면:</p>
+<ul>
+<li>살아 있는 최신 연결을 <code>connected = false</code>로 뒤집고 → <code>send()</code>가 막힌다</li>
+<li><code>stopPingPong()</code>으로 최신 연결의 heartbeat를 끄고</li>
+<li><code>scheduleReconnect()</code>로 또 새 소켓을 만들어 <b>동작 중인 연결을 고아로 만든다</b></li>
+</ul>
+
+<div class="warn">
+<b>이것이 사용자 증상과 정확히 맞는다</b> — 상태바 갱신(<code>notifyState</code>)과 <code>send()</code>의
+게이트가 같은 <code>this.connected</code>를 본다. 그래서 "연결됨으로 보이는데 전송이 안 되는" 구간은
+<b>상태 전이 사이의 짧은 창</b>이거나, <code>this.ws</code>와 <code>connected</code>를 서로 다른 소켓이
+써 놓은 <b>불일치 상태</b>다. 어느 쪽이든 근원은 하나 — <b>정체성 검사의 부재</b>다.
+</div>
+
+<h2 id="s5">5. 원인 R3 — 동시 <code>connect()</code> 가드 없음</h2>
+<pre class="diff"><span class="del">this.ws = new WebSocketImpl(wsUrl) as any;   // 이전 소켓을 닫지 않고 그냥 덮어쓴다</span></pre>
+<p><code>connect()</code>는 <b>재연결 타이머</b>와 <b>사용자의 "재연결" 클릭</b> 두 곳에서 불린다 —
+겹치는 것이 예외가 아니라 정상이다. 겹치면 이전 소켓은 <code>close()</code>되지 않은 채 참조만
+잃는다. TCP 연결은 살아 있으므로 <b>서버에는 같은 클라이언트의 <code>Session</code>이 2~3개 중복</b>으로
+남는다(실측 최대 3개).</p>
+
+<p class="filemeta">※ 서버는 연결 1개당 <code>Session</code> 1개를 만든다(<code>ws/handler.py</code>).
+고아 세션은 사용자가 VSCode를 닫을 때까지 서버 자원을 점유한다.</p>
+
+<h2 id="s6">6. 원인 R4 — ping 응답을 확인하지 않음</h2>
+<pre class="diff"><span class="ctx">private startPingPong(): void {</span>
+<span class="ctx">    this.pingTimer = setInterval(() =&gt; {</span>
+<span class="ctx">        if (this.connected) {</span>
+<span class="del">            this.send('ping', '', {});      // 보내기만 한다. 답이 오는지는 아무도 안 본다.</span>
+<span class="ctx">        }</span>
+<span class="ctx">    }, 30000);</span></pre>
+<p>서버는 <code>handler.py</code>에서 <code>PING</code>에 <code>PONG</code>으로 답한다. 그런데 클라이언트는
+<b>받았는지 확인하지 않는다.</b> 소켓이 OPEN인 채 경로가 죽는 half-open 상태에서는 상태바가 영구히
+"연결됨"이고 <code>send()</code>는 조용히 성공하며, 메시지는 어디에도 도착하지 않는다.</p>
+
+<h2 id="s7">7. 원인 R5 — 턴 도중 서버 재시작 시 입력창 영구 잠김 <em>(별개 결함)</em></h2>
+<p>위 넷과 무관하게 독립적으로 존재하던 결함. <code>webview/chat/main.js</code>의 <code>send()</code>는
+전송 시 입력을 잠근다:</p>
+<pre class="diff"><span class="ctx">input.disabled = true;</span>
+<span class="ctx">$('send-btn').classList.add('hidden');</span>
+<span class="ctx">$('stop-btn').classList.add('active');</span></pre>
+<p>이걸 되돌리는 곳은 <b><code>agent_complete</code>와 새로고침 둘뿐</b>이었다. 서버가 턴 도중
+재시작되면 <code>agent_complete</code>는 <b>영원히 오지 않고</b>, <code>connection_state</code>도
+<code>session_init</code>도 이 상태를 복구하지 않는다.</p>
+
+<div class="risk">
+<b>재연결로는 절대 안 풀린다</b> — 사용자가 "재연결"을 아무리 눌러도 입력창은 잠긴 채다.
+<b>새로고침만이 유일한 탈출구</b>였고, 그걸 모르면 확장이 고장 난 것처럼 보인다.
+중지 버튼을 눌러도 소용없다 — 새 세션은 유휴 상태라 <code>stop_request</code>가 no-op이고
+<code>agent_complete</code>를 보내지 않는다(<code>ws/CLAUDE.md</code>의 의도된 불변식).
+</div>
+
+<h2 id="s8">8. 코드 변경</h2>
+
+<h3><code>src/connection/ws-client.ts</code> <span class="chip cli">CLIENT</span></h3>
+<p class="filemeta">+136 / −31</p>
+
+<h4>R3 — 소켓 폐기 단일 경로 + 동시 <code>connect()</code> 차단</h4>
+<pre class="diff"><span class="add">+    private closeSocket(): void {</span>
+<span class="add">+        const sock: any = this.ws;</span>
+<span class="add">+        this.ws = null;                 // 먼저 떼어낸다 → 이후 이 소켓의 콜백은 R2 가드에 걸린다</span>
+<span class="add">+        if (!sock) return;</span>
+<span class="add">+        try { sock.close(); } catch (_) { /* 무시 */ }</span>
+<span class="add">+        // close 핸드셰이크에 응답하지 않는 half-open 대비 강제 파기(ws 라이브러리).</span>
+<span class="add">+        try { sock.terminate?.(); } catch (_) { /* 무시 */ }</span>
+<span class="add">+    }</span>
+<span class="ctx"></span>
+<span class="add">+    async connect(): Promise&lt;void&gt; {</span>
+<span class="add">+        if (this.connectPromise) return this.connectPromise;   // 진행 중이면 그것을 공유</span>
+<span class="add">+        let p: Promise&lt;void&gt;;</span>
+<span class="add">+        p = this._connect().finally(() =&gt; {</span>
+<span class="add">+            if (this.connectPromise === p) this.connectPromise = null;   // 우리 것일 때만 해제</span>
+<span class="add">+        });</span>
+<span class="add">+        this.connectPromise = p;</span>
+<span class="add">+        return p;</span>
+<span class="add">+    }</span></pre>
+<p class="filemeta">※ <code>finally</code>에서 <b>동일성 검사</b>가 필요한 이유 — <code>manualReconnect</code>가
+중간에 <code>connectPromise</code>를 갈아치웠다면, 뒤늦게 끝난 옛 시도가 <b>새 시도의 가드를 지워버린다.</b></p>
+
+<h4>R2 — 모든 콜백에 정체성 가드</h4>
+<pre class="diff"><span class="del">-                this.ws = new WebSocketImpl(wsUrl) as any;</span>
+<span class="del">-                this.ws!.onopen = () =&gt; {</span>
+<span class="add">+                this.closeSocket();               // 이전 소켓을 남기지 않는다</span>
+<span class="add">+                const sock = new WebSocketImpl(wsUrl) as any;</span>
+<span class="add">+                this.ws = sock;</span>
+<span class="add">+                const isCurrent = () =&gt; this.ws === sock;</span>
+<span class="add">+</span>
+<span class="add">+                sock.onopen = () =&gt; {</span>
+<span class="add">+                    if (!isCurrent()) {</span>
+<span class="add">+                        try { sock.close(); } catch (_) {}</span>
+<span class="add">+                        reject(new Error('연결 시도가 대체됨'));</span>
+<span class="add">+                        return;</span>
+<span class="add">+                    }</span>
+<span class="ctx">                     this.connected = true;</span>
+<span class="ctx">                     ...</span>
+<span class="ctx"></span>
+<span class="add">+                sock.onclose = () =&gt; {</span>
+<span class="add">+                    if (!isCurrent()) {</span>
+<span class="add">+                        // 대체된 시도 — 프라미스를 반드시 정리한다(안 하면 connectPromise가</span>
+<span class="add">+                        // 영원히 남아 이후 connect()가 모두 무응답이 된다).</span>
+<span class="add">+                        reject(new Error('연결 시도가 대체됨'));</span>
+<span class="add">+                        return;</span>
+<span class="add">+                    }</span>
+<span class="ctx">                     this.connected = false;</span>
+<span class="ctx">                     this.notifyState();</span>
+<span class="ctx">                     this.stopPingPong();</span>
+<span class="ctx">                     this.scheduleReconnect();</span>
+<span class="ctx">                 };</span></pre>
+<div class="warn">
+<b>여기서 한 번 함정에 빠질 뻔했다</b> — 대체된 소켓의 콜백을 <b>그냥 <code>return</code>만</b> 하면,
+<code>_connect()</code>의 프라미스가 <b>영원히 settle되지 않는다.</b> 그러면
+<code>connectPromise</code>가 남아 이후 모든 <code>connect()</code>가 그 죽은 프라미스를 돌려주고
+<b>재연결이 완전히 멈춘다</b>(원래 버그보다 나쁜 상태). 그래서 <code>onopen</code>·<code>onclose</code>
+양쪽에서 <code>reject</code>로 반드시 닫아준다. <code>resolve</code> 이후의 <code>reject</code>는 no-op이라 안전하다.
+</div>
+
+<h4>R1 — 타이머 핸들 덮어쓰기 제거</h4>
+<pre class="diff"><span class="add">+    private clearReconnectTimer(): void {</span>
+<span class="add">+        if (this.reconnectTimer) {</span>
+<span class="add">+            clearTimeout(this.reconnectTimer);</span>
+<span class="add">+            this.reconnectTimer = null;</span>
+<span class="add">+        }</span>
+<span class="add">+    }</span>
+<span class="ctx"></span>
+<span class="ctx">     private scheduleReconnect(): void {</span>
+<span class="add">+        // [R1] 기존 예약을 **반드시** 취소한다. 예전엔 핸들만 덮어써서, 취소 불가가 된</span>
+<span class="add">+        // 이전 타이머가 그대로 살아 재연결 체인이 병렬로 증식했다.</span>
+<span class="add">+        this.clearReconnectTimer();</span>
+<span class="ctx">         let delay: number;</span>
+<span class="ctx">         ...</span>
+<span class="ctx">         this.reconnectTimer = setTimeout(async () =&gt; {</span>
+<span class="add">+            this.reconnectTimer = null;</span>
+<span class="ctx">             try { await this.connect(); } catch (e) { ... }</span>
+<span class="ctx">         }, delay);</span></pre>
+
+<h4>R4 — heartbeat 응답 확인</h4>
+<pre class="diff"><span class="ctx">     private handleMessage(msg: WSMessage): void {</span>
+<span class="ctx">         if (msg.type === 'ping') { this.send('pong', '', {}); return; }</span>
+<span class="add">+        // [R4] 서버가 살아있다는 유일한 증거 — 어떤 수신이든 생존 신호로 인정한다</span>
+<span class="add">+        // (pong뿐 아니라 스트리밍 중이면 pong 없이도 트래픽이 흐른다).</span>
+<span class="add">+        this.lastPongAt = Date.now();</span>
+<span class="add">+        if (msg.type === 'pong') return;</span>
+<span class="ctx">         const handlers = this.handlers.get(msg.type) || [];</span>
+
+<span class="ctx">     private startPingPong(): void {</span>
+<span class="add">+        this.stopPingPong();</span>
+<span class="add">+        this.lastPongAt = Date.now();</span>
+<span class="ctx">         this.pingTimer = setInterval(() =&gt; {</span>
+<span class="add">+            if (!this.connected) return;</span>
+<span class="add">+            if (Date.now() - this.lastPongAt &gt; this.pingInterval * 2 + 5000) {</span>
+<span class="add">+                console.warn('pong 무응답 — half-open 연결로 판정, 강제 재연결');</span>
+<span class="add">+                this.lastError = '서버 응답 없음 (heartbeat 시간 초과)';</span>
+<span class="add">+                this.stopPingPong();</span>
+<span class="add">+                this.closeSocket();     // this.ws=null → 이 소켓의 onclose는 R2 가드에 걸린다</span>
+<span class="add">+                this.connected = false;</span>
+<span class="add">+                this.notifyState();</span>
+<span class="add">+                this.scheduleReconnect();</span>
+<span class="add">+                return;</span>
+<span class="add">+            }</span>
+<span class="add">+            this.send('ping', '', {});</span>
+<span class="add">+        }, this.pingInterval);</span></pre>
+<p class="filemeta">※ <b>모든 수신</b>을 생존 신호로 인정하는 이유 — 긴 턴 동안 <code>agent_text</code>·
+<code>tool_request</code>가 흐르면 pong이 없어도 서버는 명백히 살아 있다. pong만 세면 오탐이 난다.</p>
+
+<h3><code>webview/chat/main.js</code> <span class="chip cli">CLIENT</span></h3>
+<p class="filemeta">+23 / −6</p>
+<pre class="diff"><span class="ctx">     function handleSessionInit(payload) {</span>
+<span class="add">+        // session_init = 서버가 만든 **새 세션**. 직전 턴이 진행 중이었다면 그 턴은</span>
+<span class="add">+        // (서버 재시작·재연결로) 회수 불가가 확정이며 agent_complete는 영원히 오지 않는다.</span>
+<span class="add">+        restoreIdleState();</span>
+<span class="ctx">         apps = (payload &amp;&amp; payload.apps) || [];</span>
+<span class="ctx"></span>
+<span class="add">+    /**</span>
+<span class="add">+     * 실행 중 UI(전송버튼 숨김 · 중지버튼 활성 · 입력창 잠금)를 유휴 상태로 되돌린다.</span>
+<span class="add">+     * 호출처는 셋뿐이며 **모두 "이 턴은 끝났다"가 확정된 시점**이다:</span>
+<span class="add">+     *   agent_complete(정상 종료) · 새로고침(세션 리셋) · session_init(새 세션 = 이전 턴 소멸).</span>
+<span class="add">+     * 멱등이므로 이미 유휴여도 무해하다.</span>
+<span class="add">+     */</span>
+<span class="add">+    function restoreIdleState() {</span>
+<span class="add">+        $('send-btn').classList.remove('hidden');</span>
+<span class="add">+        $('stop-btn').classList.remove('active');</span>
+<span class="add">+        $('prompt-input').disabled = false;</span>
+<span class="add">+    }</span></pre>
+<p><b>안전성 근거</b> — 서버는 <code>SESSION_INIT</code>을 <b>연결당 정확히 1회</b>, 수신 루프 진입 전에만
+보낸다(<code>ws/handler.py:76</code>이 유일한 발신 지점). 따라서 진행 중인 턴을 이 복구가 건드릴 경로가 없다.</p>
+
+<h2 id="s9">9. 검증 — 회귀 + 음성 대조</h2>
+
+<h3>9.1 재연결 시나리오 (R1·R2·R3)</h3>
+<table>
+<tr><th>다운 중 "재연결" 클릭</th><th>수정 전</th><th>수정 후</th></tr>
+<tr><td>0회 (자동만)</td><td>정상 8/8</td><td class="filemeta"><b>정상 5/5</b></td></tr>
+<tr><td>1회</td><td><b>불량 5/5</b> (쿼리 미도달 5/5)</td><td><b>정상 5/5</b></td></tr>
+<tr><td>2회</td><td>정상 5/5 (운)</td><td><b>정상 5/5</b></td></tr>
+<tr><td>3회</td><td><b>불량 5/5</b> (동시 소켓 2)</td><td><b>정상 5/5</b></td></tr>
+<tr><td>4회</td><td><b>불량</b> (동시 소켓 3)</td><td><b>정상 5/5</b></td></tr>
+</table>
+<p>전 시나리오에서 <b>서버측 동시 소켓 1개</b> — 세션 중복 생성이 사라졌다.</p>
+
+<h3>9.2 half-open 감지 (R4)</h3>
+<pre class="log">서버가 소켓만 열어두고 어떤 응답도 하지 않음 (ping 주기 단축 패치본으로 가속)
+
+수정 전:  t=4.0s  연결됨=true  서버측 접속수=1   ← 죽은 연결을 계속 "연결됨"으로 유지
+수정 후:  pong 무응답 — half-open 연결로 판정, 강제 재연결
+          t=4.0s  연결됨=true  서버측 접속수=2   ← 감지하고 새 연결을 맺음</pre>
+
+<h3>9.3 입력창 잠김 (R5)</h3>
+<p>실제 <code>webview/chat/main.js</code>를 최소 DOM 셰임 위에 <b>그대로 로드</b>해 검증(코드 복사 아님):</p>
+<pre class="log">턴 진행 중   : 입력잠금=true  전송숨김=true  중지활성=true
+수정 전 → session_init 후: 입력잠금=true  전송숨김=true  중지활성=true   ▶ 불량
+수정 후 → session_init 후: 입력잠금=false 전송숨김=false 중지활성=false  ▶ 정상</pre>
+
+<div class="ok">
+<b>음성 대조 (negative control)</b> — 같은 테스트를 <code>git show HEAD:</code>로 뽑은 <b>구버전 번들</b>과
+<b>구버전 <code>main.js</code></b>에 돌려 R4·R5 모두 "불량"이 나오는 것을 확인했다.
+<b>테스트가 실제로 판별한다는 근거</b>가 없으면 "통과"는 아무 의미가 없다 —
+2026-07-29에 관측 태스크를 일찍 죽여 <b>가짜 통과</b>를 낼 뻔한 전례가 있다.
+</div>
+
+<h3>9.4 정적 검사 · 부작용 점검</h3>
+<ul>
+<li><code>tsc --noEmit</code> 오류 0 · webview JS 문법 OK · <code>esbuild --production</code> 성공(519.8kb)</li>
+<li><code>handleMessage</code>에 <code>pong</code> early-return을 추가 — <code>src/</code> 전체에
+<code>'pong'</code> 핸들러 등록이 없어 영향 없음(grep 확인)</li>
+<li>대체된 소켓의 <code>onclose</code>는 <code>scheduleReconnect</code>를 부르지 않는다.
+<code>closeSocket()</code> 호출처 <b>4곳</b>(<code>_connect</code>·<code>manualReconnect</code>·
+<code>disconnect</code>·R4 경로)이 모두 뒤에 <b>새 연결 또는 의도적 종료</b>를 이어가므로 재연결 체인이
+끊기는 구멍은 없다</li>
+<li>R4 오탐 위험 — 서버는 ping에 항상 pong으로 답하고 스트리밍 트래픽도 생존 신호로 인정하므로
+<b>65초 완전 무음</b>일 때만 발동</li>
+</ul>
+<p class="filemeta">※ <code>node dist/extension.js</code> 로드 스모크는 <code>Cannot find module 'vscode'</code>로
+실패하는데, <code>vscode</code>는 VSCode 호스트에서만 제공되므로 정상이다(번들 무결성과 무관).</p>
+
+<h2 id="s10">10. 안 고쳤다면 무슨 일이 생기나</h2>
+<table>
+<tr><th>항목</th><th>방치했을 때</th></tr>
+<tr><td><b>R1</b> 타이머 증식</td><td>서버를 재시작할 때마다 재연결이 <b>1분 이상 지연</b>되거나 아예 폴링
+단계로 떨어진다. 사용자는 "서버 올렸는데 왜 안 붙지"를 반복하고, 눌러서 고치려는 시도가 상황을 악화시킨다.</td></tr>
+<tr><td><b>R2</b> 정체성 미검사</td><td>가장 위험. 정상 연결이 <b>임의 시점에 죽는다.</b> 재현이 안 되니
+"가끔 그래요"로 남고, 실제로는 긴 리뷰 작업 중에도 발생해 <b>진행 중인 턴을 통째로 날린다.</b></td></tr>
+<tr><td><b>R3</b> 세션 중복</td><td>서버에 고아 <code>Session</code>이 쌓인다. 다중 클라이언트 서버에서
+사용자 1명이 세션 3개를 점유하고, 각 세션이 트랜스크립트를 따로 남긴다
+(<code>~/.claude/projects/</code> 누적 — 2026-07-29에 이미 겪은 문제).</td></tr>
+<tr><td><b>R4</b> half-open</td><td>사내망/VPN 절단, 서버 강제 종료처럼 FIN이 오지 않는 상황에서
+<b>영구히 "연결됨"</b>으로 표시되고 모든 전송이 조용히 사라진다. <b>사용자에게는 아무 오류도 보이지 않는다.</b></td></tr>
+<tr><td><b>R5</b> 입력창 잠김</td><td>턴 도중 서버가 재시작되면 <b>확장이 완전히 먹통</b>이 된다.
+새로고침을 모르면 VSCode 재시작 외에 방법이 없고, "DeepAssist가 고장났다"는 인상을 남긴다.</td></tr>
+</table>
+
+<h2 id="s11">11. 교훈 · 남은 일</h2>
+<div class="note">
+<b>교훈 (<code>memory/trouble_shootings/vscode-client.md</code>에 기록)</b>
+<ul>
+<li><b>소켓/커넥션 콜백은 반드시 "내가 아직 현역인가"를 먼저 물어야 한다.</b> 콜백이 공유 인스턴스
+상태를 직접 쓰면, 버려진 연결 하나가 살아 있는 연결을 죽인다. 재연결이 있는 <b>모든</b> 전송 계층의 기본기다.</li>
+<li><b>취소 가능한 타이머는 핸들을 덮어쓰지 마라</b> — 덮어쓰는 순간 이전 타이머는 영원히 취소 불가가
+되고, "재시도"가 "재시도 폭주"로 바뀐다.</li>
+<li><b>heartbeat는 보내는 쪽이 아니라 받는 쪽을 확인해야 의미가 있다.</b> ping만 보내는 코드는
+연결 감시가 아니라 연결 감시의 <b>흉내</b>다.</li>
+<li><b>UI의 "실행 중" 상태를 푸는 경로를 정상 종료 하나로 두지 마라.</b> 서버가 사라지면 그 경로는
+영원히 오지 않는다. 종료가 <b>확정되는 모든 시점</b>(새 세션 수립 포함)에서 멱등하게 풀 것.</li>
+<li><b>비결정적 증상("몇 번 누르면 됨")은 경합의 지문이다.</b> 한 번 재현해 보고 넘기지 말고
+<b>시행을 반복해 불량률을 재라</b> — 5/5와 0/5가 갈리는 지점이 곧 원인의 위치였다.</li>
+</ul>
+</div>
+
+<div class="warn">
+<b>배포 필수</b> — 클라이언트 <code>0.1.9</code> 재빌드(<code>./build_client.sh</code> → 설치 →
+<b>Reload Window</b>). 서버 변경은 없다. <code>0.1.8</code>을 아직 설치하지 않았다면 이번 빌드 하나로
+<code>0.1.6</code>~<code>0.1.9</code>의 클라 변경(<code>tool_cancel</code> 수신, 연결 끊김 시 도구 회수,
+Glob/Grep 중단, 본 문서의 재연결 정비)이 모두 들어간다.
+</div>
+
+<ul>
+<li><b>연결 간 대화 이어가기</b>는 여전히 미지원 — 재연결은 항상 <b>새 세션</b>이다. R5의 상태 복구가
+안전한 것도 이 전제 위에 서 있다. 이어가기를 넣으려면 클라가 세션 id를 보관·재전송하고 서버가
+트랜스크립트를 보존해야 하며, <b>R5 복구 조건을 다시 설계</b>해야 한다.</li>
+<li><b>서버측 고아 세션 방어</b>는 넣지 않았다 — 클라이언트에서 원인을 제거했으므로 서버에 중복
+탐지를 얹는 것은 <b>증상 덮기</b>다. 다만 악성/구버전 클라를 상정한다면 서버 idle timeout이 별도 과제로 남는다.</li>
+<li><b>하네스는 커밋하지 않았다</b>(<code>scratchpad/reconn/</code>). 리포에 회귀 스위트가 아직 없어
+개별 하네스만 두는 것이 일관되지 않는다 — 스위트 도입 시 이 4종을 첫 입주자로 삼을 것.</li>
+</ul>
+
+<hr>
+<p style="font-size:.82rem;color:#57606a">관련:
+<code>memory/trouble_shootings/vscode-client.md</code>(2026-07-30 항목) ·
+<code>deepassist-vscode/CLAUDE.md</code>(재연결 상태머신 불변식 4항) ·
+선행 <code>docs/rev_history/2026-07-29_turn-lifecycle-and-multiclient.html</code>(<code>0.1.5</code>→<code>0.1.8</code>,
+중단·회수 불변식의 서버측 짝)</p>
+</body>
+</html>
