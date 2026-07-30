@@ -119,6 +119,8 @@ class Session:
         self.sdk_session_id: str | None = None
         # 이 연결에서 본 SDK 세션 id 전부 — 연결 종료 시 트랜스크립트 회수 대상(release).
         self.sdk_session_ids: set[str] = set()
+        # 터미널 이후 서브에이전트 id가 resume 대상을 덮어쓰지 않게 하는 잠금(턴마다 해제).
+        self._sid_locked: bool = False
         # 이번 실행에서 위임 도구가 보고한 부수효과.
         self.modified_files: set[str] = set()
         self.diffs: dict[str, str] = {}
@@ -211,6 +213,9 @@ class Session:
         return "unknown"
 
     def begin_turn(self) -> None:
+        # 새 턴에서는 resume 대상을 다시 잡을 수 있게 잠금을 푼다 — 직전 턴 id로 resume한 뒤
+        # SDK가 새 id를 주면 그것이 이번 턴의 대상이 된다.
+        self._sid_locked = False
         self.modified_files.clear()
         self.diffs.clear()
         self.active_agents.clear()
@@ -252,13 +257,26 @@ class Session:
     def note_sdk_session(self, sid: str) -> None:
         """SDK가 알려준 세션 id를 기록. resume 근거이자 트랜스크립트 회수 대상이다.
 
-        멀티턴에서 턴마다 새 id가 발급될 수 있으므로 **본 것을 모두** 모아 둔다 —
-        하나만 들고 있으면 앞 턴의 기록이 회수되지 않고 남는다.
+        ⚠ **터미널 ResultMessage 이후에는 resume 대상을 갱신하지 않는다**(`lock_sdk_session`).
+          서브에이전트도 자기 `ResultMessage`를 내놓는데(터미널 이후 도착, §13) 그 id로 덮어쓰면
+          다음 턴의 `resume`이 **서브에이전트 세션을 이어받아** 메인 대화 맥락이 끊긴다.
+          잠금은 `begin_turn()`에서 풀리므로, 턴마다 SDK가 새 id를 줘도 정상 반영된다.
+        회수 대상(`sdk_session_ids`)에는 **본 것을 모두** 넣는다 — 서브에이전트 트랜스크립트도
+        연결 종료 시 함께 지워야 하기 때문.
         """
         if not sid:
             return
+        self.sdk_session_ids.add(sid)          # 회수 대상: 전부
+        if self._sid_locked:
+            if sid != self.sdk_session_id:
+                logger.debug("터미널 이후 다른 세션 id 관측(%s) — resume 대상은 %s 유지",
+                             sid, self.sdk_session_id)
+            return
         self.sdk_session_id = sid
-        self.sdk_session_ids.add(sid)
+
+    def lock_sdk_session(self) -> None:
+        """터미널 ResultMessage를 본 시점에 호출 — 이후 id 갱신을 막는다."""
+        self._sid_locked = True
 
     def _transcript_paths(self) -> list[str]:
         """이 세션이 서버에 남긴 대화 트랜스크립트 경로들.

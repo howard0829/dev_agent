@@ -99,6 +99,9 @@ _SUBAGENT_COLLECT_SECONDS = 300.0
 # 이 길이 미만의 메인 응답은 "완료되는 대로 전달하겠습니다"류 예고문으로 보고, 서버가 수집한
 # 산출물로 최종 답변을 구성할 때 **머리에 두지 않는다**(실측 사례: 74자 예고문).
 _PLACEHOLDER_MAX_CHARS = 300
+
+# 수집한 산출물을 모델에게 되먹여 **종합**시킬 때의 예산(초). 실패하면 원문 이어붙이기로 폴백한다.
+_SYNTHESIS_BUDGET_SECONDS = 180.0
 # drain 중 종료 게이트 재평가 주기(초). 스트림을 취소하지 않고 폴링하기 위한 창.
 _DRAIN_POLL_SECONDS = 0.5
 
@@ -455,6 +458,14 @@ class Orchestrator:
             # 예고문(짧은 "곧 전달하겠습니다"류)이면 그것을 머리에 두면 안 되므로 버리고
             # 산출물을 본문으로 올린다. 실측 사례: 74자 예고문 / 7923자 실답변 둘 다 존재.
             original = ((result_payload or {}).get("response", "") or "").strip()
+            # ① 먼저 모델에게 종합을 맡긴다(resume으로 직전 맥락 유지). 성공하면 그것이 최종 답변.
+            synthesized = await self._synthesize(session, collected, original)
+            if synthesized:
+                result_payload = dict(result_payload or {})
+                result_payload["response"] = synthesized
+                await self.finish_turn(session, result_payload)
+                return
+            # ② 종합 실패 시 폴백 — 원문이라도 전달한다(아래).
             body = "\n\n---\n\n".join(collected)
             block = (f"### 서브에이전트 산출물 {len(collected)}건\n"
                      f"> 메인 에이전트가 회수하지 않아 서버가 대신 수집했습니다. 종합 정리는 "
@@ -469,6 +480,69 @@ class Orchestrator:
             result_payload = dict(result_payload or {})
             result_payload["response"] = merged
         await self.finish_turn(session, result_payload)
+
+    async def _synthesize(self, session: Session, collected: list[str],
+                          original: str) -> str | None:
+        """수집한 서브에이전트 산출물을 **모델에게 되먹여 종합**시킨다. 실패 시 None.
+
+        모델이 회수하지 않고 턴을 끝냈으므로 그 산출물은 모델 컨텍스트에 없다. `resume`으로
+        같은 SDK 세션을 이어받아(직전 대화 맥락 유지) 원문을 넘기고 정리를 시킨다.
+        이것이 없으면 사용자는 정돈되지 않은 원문 나열만 받는다.
+
+        ⚠ 실패해도 턴을 깨지 않는다 — 호출부가 원문 이어붙이기로 폴백한다.
+        """
+        if not session.sdk_session_id:
+            logger.info("종합 생략 — resume 대상 세션 id 없음")
+            return None
+        joined = "\n\n---\n\n".join(collected)
+        prompt = (
+            "직전 턴에서 네가 띄운 서브에이전트들의 산출물이 아래에 있다. 너는 이것을 회수하지 "
+            "못한 채 답변을 마쳤다. 지금 이 내용을 **종합해 최종 답변을 완성하라.**\n"
+            "- 도구를 호출하지 말고 아래 내용과 직전 대화만으로 정리하라.\n"
+            "- 중복은 합치고 영역별로 구조화하라. 발견사항·근거·권고를 분명히 하라.\n"
+            "- 예고문('나중에 전달하겠습니다')은 절대 쓰지 마라. 지금이 마지막 기회다.\n\n"
+            f"[직전에 네가 낸 답변]\n{original or '(없음)'}\n\n"
+            f"[서브에이전트 산출물 {len(collected)}건]\n{joined}")
+        try:
+            options = self._build_options(session)   # resume=sdk_session_id 포함
+        except Exception as e:  # noqa: BLE001
+            logger.warning("종합 옵션 조립 실패 — %s: %s", type(e).__name__, e)
+            return None
+        logger.info("서브에이전트 산출물 %d건 종합 시작 (resume=%s)",
+                    len(collected), session.sdk_session_id)
+        await session.send(MT.STATUS_UPDATE, {"message": "수집한 결과를 종합하는 중입니다…"})
+
+        async def _run() -> str:
+            out = ""
+            agen = query(prompt=prompt, options=options)
+            try:
+                async for m in agen:
+                    if type(m).__name__ == "ResultMessage" and not getattr(
+                            m, "parent_tool_use_id", None):
+                        out = getattr(m, "result", "") or ""
+                        break
+            finally:
+                aclose = getattr(agen, "aclose", None)
+                if aclose is not None:
+                    with contextlib.suppress(Exception):
+                        await aclose()
+            return out
+
+        try:
+            text = await asyncio.wait_for(_run(), timeout=_SYNTHESIS_BUDGET_SECONDS)
+        except asyncio.TimeoutError:
+            logger.warning("종합 예산(%.0fs) 초과 — 원문 이어붙이기로 폴백",
+                           _SYNTHESIS_BUDGET_SECONDS)
+            return None
+        except Exception as e:  # noqa: BLE001
+            logger.warning("종합 실패 — %s: %s (원문 이어붙이기로 폴백)", type(e).__name__, e)
+            return None
+        text = (text or "").strip()
+        if len(text) < _PLACEHOLDER_MAX_CHARS:
+            logger.warning("종합 결과가 %d자로 부실 — 원문 이어붙이기로 폴백", len(text))
+            return None
+        logger.info("종합 완료 — %d자", len(text))
+        return text
 
     async def finish_turn(self, session: Session, result_payload: dict | None = None,
                           *, stopped: bool = False) -> None:
@@ -629,6 +703,7 @@ class Orchestrator:
             if subtype not in _TERMINAL_RESULT_SUBTYPES:   # [L-1] 예상 밖 subtype 감시
                 logger.warning("ResultMessage subtype 예상 밖: %s — 턴 종료로 처리(§11 회귀 감시)",
                                subtype)
+            session.lock_sdk_session()   # 이후 서브에이전트 id가 resume 대상을 덮지 않게
             return {
                 "response": getattr(msg, "result", "") or "",
                 "metrics": {"usage": usage} if usage else {},
