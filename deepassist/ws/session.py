@@ -136,6 +136,10 @@ class Session:
         # 원인을 가르기 위한 카운터다 — finish_turn()이 읽는다.
         self.turn_tool_calls: int = 0                 # 위임 도구 왕복 완료 수
         self.turn_agents: dict[str, int] = {}         # 서브에이전트 종료 상태별 수
+        # 모델이 서브에이전트 산출물을 회수(TaskOutput 등)한 횟수. 0이면 "띄우고 안 읽었다"는
+        # 뜻이고, 그 상태로 턴이 끝나면 작업이 버려진다 — 종료 게이트와 요약 경고의 근거.
+        self.turn_harvests: int = 0
+        self.turn_agents_spawned: int = 0             # 이번 턴에 스폰한 서브에이전트 수
 
     async def send(self, msg_type: str, payload: dict) -> None:
         await self.bridge.send(msg_type, payload)
@@ -212,6 +216,8 @@ class Session:
         self.turn_done = False
         self.turn_tool_calls = 0
         self.turn_agents = {}
+        self.turn_harvests = 0
+        self.turn_agents_spawned = 0
 
     def reset(self) -> None:
         self.sdk_session_id = None

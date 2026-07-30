@@ -97,16 +97,14 @@ from .tools import registry as _registry   # noqa: E402
 DELEGATED_TOOLS = _registry.DELEGATED_NAMES
 DISABLED_BUILTINS = _registry.DISABLED_BUILTINS
 
-# ── 서브에이전트(Agent/Task) 허용 여부 — 기본 OFF ──
-# SDK의 Agent 도구는 **기본이 백그라운드 스폰**이라, ToolResult로 검토 결과가 아니라
-# "started in background" ack(0.0s, 성공)를 즉시 돌려준다. 모델은 그 ack만 보고
-# "결과가 모이는 대로 정리하겠다"는 예고문으로 턴을 끝낸다 — 그리고 DeepAssist에는
-# 턴을 넘겨 그 결과를 받을 수단이 없다(연결 단위 Session, 연결 간 resume 없음).
-# 즉 **백그라운드 스폰은 이 아키텍처와 근본적으로 맞지 않는다.** 프롬프트로 동기 실행을
-# 요구해 봤지만(2026-07-29 P0-A) 실사용에서 지켜지지 않았다.
-# → 기본적으로 끈다. 모델은 메인 루프에서 위임 도구로 직접 작업한다(실측: 한 턴에 47회 정상 수행).
-# 서브에이전트를 실험할 때만 1로 켠다.
-ALLOW_SUBAGENTS = _bool("DEEPASSIST_ALLOW_SUBAGENTS", False)
+# ── 서브에이전트(Agent/Task) 허용 여부 — 기본 ON ──
+# SDK Agent는 기본이 백그라운드 스폰이라 ToolResult로 "started in background" ack(0.0s)만 준다.
+# **실제 산출물은 모델이 회수 도구(TaskOutput 등)로 읽어야 한다.** 2026-07-29에 스폰만 사전승인하고
+# 회수 도구를 승인하지 않아, 모델이 에이전트를 띄운 뒤 결과를 읽을 수단이 없어 "결과가 모이는 대로
+# 정리하겠다"로 턴을 끝내는 사고가 반복됐다(스폰만 열고 회수를 닫음).
+# → 회수 도구를 함께 승인해 근본 원인을 제거했다(orchestrator._SUBAGENT_HARVEST_TOOLS).
+# 이 스위치는 문제 격리용 kill switch로만 남긴다(0으로 끄면 모델이 메인 루프에서 순차 처리).
+ALLOW_SUBAGENTS = _bool("DEEPASSIST_ALLOW_SUBAGENTS", True)
 # 위임 시 tool_request.tool_name 으로 보낼 클라이언트측 도구명 매핑.
 # ⚠ 검증(§11): 재사용하는 VSCode tool-executor가 기대하는 이름과 일치해야 한다.
 CLIENT_TOOL_NAME = _registry.CLIENT_TOOL_NAME

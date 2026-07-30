@@ -39,6 +39,14 @@ _TERMINAL_RESULT_SUBTYPES = {"success", "error_max_turns", "error_during_executi
 # 모두 사전승인·감시해 SDK 버전에 관계없이 동작하게 한다.
 _SUBAGENT_TOOL_NAMES = ("Agent", "Task")
 
+# ⚠ 스폰 도구만 승인하면 **결과를 회수할 수 없다.** SDK는 서브에이전트를 백그라운드로 띄우고
+# ToolResult로 ack만 준다 — 실제 산출물은 모델이 아래 회수 도구로 읽어야 한다. 이걸 사전승인하지
+# 않아 모델이 "결과가 모이는 대로 정리하겠다"로 끝내는 사고가 반복됐다(스폰만 열고 회수를 닫은 것).
+# 도구명은 SDK 버전에 따라 Task*/Agent* 두 계열이 있으므로(§11 미검증) 양쪽을 모두 승인한다 —
+# 존재하지 않는 이름은 무해하게 무시된다.
+_SUBAGENT_HARVEST_TOOLS = ("TaskOutput", "TaskList", "TaskStop",
+                           "AgentOutput", "AgentList", "AgentStop")
+
 # ── 서브에이전트 흐름제어 정책 ──
 # DeepAssist는 서브에이전트를 **정의·통제하지 않는다**. 무엇을 어떻게 스폰할지는 Claude Agent
 # SDK/모델이 결정한다(agents= 미지정 → SDK 기본 general-purpose 서브에이전트). DeepAssist의
@@ -116,16 +124,15 @@ class Orchestrator:
         # 반드시 '__*'가 필요. 등록 자체가 사용자 opt-in이라 안전 — 없으면(기본) 아무 것도 추가 안 함.
         allowed += [f"mcp__{name}__*" for name in config.MCP_SERVERS]
 
-        # ── 서브에이전트(Agent/Task) — 기본 OFF ──
-        # SDK의 Agent는 기본이 백그라운드 스폰이고, 그 ToolResult는 검토 결과가 아니라
-        # "started in background" ack(0.0s)다. 모델은 그 ack만 보고 예고문으로 턴을 끝내며,
-        # DeepAssist에는 턴을 넘겨 결과를 받을 수단이 없다 → 작업이 통째로 버려진다.
-        # 근거·경위는 config.ALLOW_SUBAGENTS 주석 참조. 끄면 모델이 메인 루프에서 직접 처리한다.
+        # ── 서브에이전트: 스폰 + **결과 회수**를 한 세트로 승인 ──
+        # 스폰(Agent/Task)만 열고 회수(TaskOutput 등)를 닫아두면, 모델은 에이전트를 띄우고
+        # ack만 받은 뒤 결과를 읽을 수단이 없어 "결과가 모이는 대로 정리하겠다"로 끝낸다.
+        # 이것이 같은 증상이 리비전마다 재발한 근본 원인이었다 — 반드시 둘을 함께 승인한다.
         disabled_builtins = list(config.DISABLED_BUILTINS)
         if config.ALLOW_SUBAGENTS:
-            allowed += list(_SUBAGENT_TOOL_NAMES)   # 실험용 opt-in (스폰 결정은 SDK/모델)
+            allowed += list(_SUBAGENT_TOOL_NAMES) + list(_SUBAGENT_HARVEST_TOOLS)
         else:
-            disabled_builtins += list(_SUBAGENT_TOOL_NAMES)
+            disabled_builtins += list(_SUBAGENT_TOOL_NAMES) + list(_SUBAGENT_HARVEST_TOOLS)
 
         model = _resolve_model(session)
         # 클라이언트 OS 자동 인식(명시값 → 경로 형식) 후 OS별 지시문 주입 — 모델이 대상 OS를
@@ -433,16 +440,24 @@ class Orchestrator:
         서버 로그만이 그것이 빈 턴이었음을 알 수 있는 유일한 창구다.
         """
         agents = session.turn_agents
-        n_agent = sum(agents.values())
+        n_spawned = session.turn_agents_spawned
         n_err = agents.get("error", 0)
         response = (result_payload or {}).get("response", "") or ""
+        # "산출물 없이 종료" 판정: 위임 도구도, 파일 수정도, 성공한 서브에이전트도,
+        # **회수한 산출물도** 없을 때만. 회수를 셈에 넣지 않으면 정상 턴에도 경고가 뜬다.
         barren = (session.turn_tool_calls == 0 and not session.modified_files
-                  and n_agent - n_err <= 0)
-        summary = ("턴 종료 요약 — 위임도구 %d회 · 서브에이전트 %d개%s · 수정파일 %d개 · "
-                   "응답 %d자%s")
-        args = (session.turn_tool_calls, n_agent,
+                  and session.turn_harvests == 0
+                  and sum(agents.values()) - n_err <= 0)
+        summary = ("턴 종료 요약 — 위임도구 %d회 · 서브에이전트 %d개 스폰%s · 산출물 회수 %d회 · "
+                   "수정파일 %d개 · 응답 %d자%s")
+        args = (session.turn_tool_calls, n_spawned,
                 f"({', '.join(f'{k}={v}' for k, v in sorted(agents.items()))})" if agents else "",
+                session.turn_harvests,
                 len(session.modified_files), len(response), " · 중지됨" if stopped else "")
+        if n_spawned and session.turn_harvests == 0 and not stopped:
+            logger.warning("서브에이전트 %d개를 띄웠으나 **산출물을 한 번도 회수하지 않았다** — "
+                           "그 작업은 버려진다. 회수 도구(TaskOutput 등) 승인/사용을 확인하라(§11)",
+                           n_spawned)
         if barren and not stopped:
             logger.warning(summary + " ← **산출물 없이 종료**. 원인 확인: 서브에이전트 실패 로그가"
                            " 있으면 도구/인자 문제, 없으면 모델이 예고만 하고 끝낸 것(§11)", *args)
@@ -467,6 +482,11 @@ class Orchestrator:
         if any(not info.get("background") for info in live.values()):
             return "agents"
         if live:
+            # 백그라운드 ack만 남은 상태. 모델이 **한 번이라도 산출물을 회수했다면**
+            # 스스로 다 읽고 마무리한 것이므로 종료를 신뢰한다. 회수 이력이 전혀 없으면
+            # "띄우고 안 읽은" 상태라 지금 끝내면 작업이 버려진다 → 붙잡는다.
+            if session.turn_harvests > 0:
+                return None
             return "quiet"
         return None
 
@@ -491,6 +511,12 @@ class Orchestrator:
                 bname = type(block).__name__
                 if bname == "ToolUseBlock" or getattr(block, "type", None) == "tool_use":
                     tool = getattr(block, "name", "") or ""
+                    # 메인 세션이 시도한 도구를 모두 남긴다 — 회수 도구(TaskOutput 등)가 승인
+                    # 누락으로 거부되면 지금까지 **아무 로그도 없어** 원인을 못 찾았다.
+                    logger.info("모델 도구 호출: %s", tool or "(이름 없음)")
+                    if tool in _SUBAGENT_HARVEST_TOOLS:
+                        # 모델이 산출물을 읽으러 갔다 — 종료 게이트를 풀어줄 근거.
+                        session.turn_harvests += 1
                     if tool in _SUBAGENT_TOOL_NAMES:
                         await self._begin_subagent(session, block)   # 서브에이전트 스폰 감지
                         continue
@@ -550,13 +576,19 @@ class Orchestrator:
                     if not is_result:
                         continue
                     tuid = getattr(block, "tool_use_id", None) or getattr(block, "id", None)
+                    if getattr(block, "is_error", False) and not parent:
+                        # 메인 세션 도구 실패 — 승인 누락·인자 오류가 여기서만 드러난다.
+                        logger.warning("모델 도구 실패(메인): %s",
+                                       str(getattr(block, "content", ""))[:300] or "(내용 없음)")
                     if not (tuid and tuid in session.active_agents):
                         continue
-                    if session.active_agents[tuid].get("background"):
-                        # [P0-C] 백그라운드 스폰의 ToolResult는 "띄웠다"는 **확인**일 뿐
-                        # 완료 신호가 아니다. 이걸 종료로 읽는 바람에 6개 서브에이전트가
-                        # 전부 `0.0s status=done`으로 마감되고, active_agents가 비어
-                        # drain이 발동하지 못한 채 턴이 조기 종료됐다.
+                    # 즉시(<_SUBAGENT_ACK_SECONDS) 돌아온 성공은 완료가 아니라 백그라운드 스폰
+                    # ack다. 종료로 세면 active_agents가 비어 턴이 끝나고, 모델이 결과를 회수할
+                    # 기회를 잃는다 → 살려두어 _end_gate가 턴을 붙잡게 한다.
+                    info = session.active_agents[tuid]
+                    dur = time.monotonic() - info["start"]
+                    is_err = bool(getattr(block, "is_error", False))
+                    if not is_err and dur < _SUBAGENT_ACK_SECONDS:
                         await self._note_background_ack(session, tuid)
                         continue
                     await self._end_subagent(session, tuid, result_block=block)
@@ -605,6 +637,7 @@ class Orchestrator:
         detail = ""
         if isinstance(inp, dict):
             detail = str(inp.get("description") or inp.get("prompt") or "").strip().replace("\n", " ")[:120]
+        session.turn_agents_spawned += 1
         logger.info("서브에이전트 시작: %s (id=%s, 요청 run_in_background=%s)",
                     label, aid, requested_bg)
         await session.send(MT.AGENT_ACTIVITY, {
