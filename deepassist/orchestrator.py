@@ -44,7 +44,13 @@ _SUBAGENT_TOOL_NAMES = ("Agent", "Task")
 # 않아 모델이 "결과가 모이는 대로 정리하겠다"로 끝내는 사고가 반복됐다(스폰만 열고 회수를 닫은 것).
 # 도구명은 SDK 버전에 따라 Task*/Agent* 두 계열이 있으므로(§11 미검증) 양쪽을 모두 승인한다 —
 # 존재하지 않는 이름은 무해하게 무시된다.
-_SUBAGENT_HARVEST_TOOLS = ("TaskOutput", "TaskList", "TaskStop",
+# 실환경 확인(2026-07-30, 에이전트에게 도구 목록을 직접 물어 얻음): `Agent`(스폰)와
+# `Task*` 6종(TaskCreate/TaskGet/TaskList/TaskOutput/TaskStop/TaskUpdate)이 함께 제공된다.
+# **`TaskList`가 핵심**이다 — id를 몰라도 자기 작업을 열거할 수 있다. `Agent` 호출의 ToolResult가
+# 오지 않아 task id를 얻지 못하던 것이 회수 실패의 직접 원인이었으므로, 열거 경로를 반드시 열어둔다.
+_SUBAGENT_HARVEST_TOOLS = ("TaskList", "TaskOutput", "TaskGet", "TaskStop",
+                           "TaskCreate", "TaskUpdate", "SendMessage",
+                           # 구/신 명칭 변형 대비(없는 이름은 무해하게 무시)
                            "AgentOutput", "AgentList", "AgentStop")
 
 # ── 서브에이전트 흐름제어 정책 ──
