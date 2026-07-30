@@ -119,6 +119,13 @@ class Session:
         self.sdk_session_id: str | None = None
         # 이 연결에서 본 SDK 세션 id 전부 — 연결 종료 시 트랜스크립트 회수 대상(release).
         self.sdk_session_ids: set[str] = set()
+        # 이번 턴에 본 id만(begin_turn에서 초기화). 트랜스크립트 폴백 회수는 **이번 턴 것만**
+        # 대상으로 삼아야 한다 — 연결 전체(sdk_session_ids)를 쓰면 지난 턴의 서브에이전트
+        # 산출물이 이번 답변에 섞여 들어온다.
+        self.turn_sdk_session_ids: set[str] = set()
+        # 서브에이전트 컨텍스트(parent_tool_use_id 보유)에서 관측된 id. **resume 대상 금지**이며,
+        # "서브에이전트 세션이 몇 개 있었나"를 턴 요약에서 관측하기 위한 진단값이기도 하다.
+        self.subagent_sdk_session_ids: set[str] = set()
         # 터미널 이후 서브에이전트 id가 resume 대상을 덮어쓰지 않게 하는 잠금(턴마다 해제).
         self._sid_locked: bool = False
         # 이번 실행에서 위임 도구가 보고한 부수효과.
@@ -143,6 +150,10 @@ class Session:
         self.turn_harvests: int = 0                   # 실제 산출물 읽기(TaskOutput/TaskGet)
         self.turn_polls: int = 0                      # 상태 조회만(TaskList) — 회수가 아니다
         self.turn_agents_spawned: int = 0             # 이번 턴에 스폰한 서브에이전트 수
+        # 서버가 스트림에서 건져낸 서브에이전트 산출물 본문(모델 회수와 무관하게 담는다).
+        # 자연 완료한 서브에이전트의 Agent ToolResult 본문이 여기 쌓인다 — 예전엔 이 본문을
+        # 로깅만 하고 **버렸다**. 모델이 회수했으면(turn_harvests>0) orchestrator가 무시한다.
+        self.collected_outputs: list[str] = []
 
     async def send(self, msg_type: str, payload: dict) -> None:
         await self.bridge.send(msg_type, payload)
@@ -225,6 +236,8 @@ class Session:
         self.turn_harvests = 0
         self.turn_polls = 0
         self.turn_agents_spawned = 0
+        self.turn_sdk_session_ids = set()
+        self.collected_outputs = []
 
     def reset(self) -> None:
         self.sdk_session_id = None
@@ -254,19 +267,31 @@ class Session:
         os.makedirs(config.AGENT_CWD, exist_ok=True)
         return config.AGENT_CWD
 
-    def note_sdk_session(self, sid: str) -> None:
-        """SDK가 알려준 세션 id를 기록. resume 근거이자 트랜스크립트 회수 대상이다.
+    def note_sdk_session(self, sid: str, *, resume_candidate: bool = True) -> None:
+        """SDK가 알려준 세션 id를 기록. resume 근거이자 트랜스크립트 회수/폴백 대상이다.
 
         ⚠ **터미널 ResultMessage 이후에는 resume 대상을 갱신하지 않는다**(`lock_sdk_session`).
           서브에이전트도 자기 `ResultMessage`를 내놓는데(터미널 이후 도착, §13) 그 id로 덮어쓰면
           다음 턴의 `resume`이 **서브에이전트 세션을 이어받아** 메인 대화 맥락이 끊긴다.
           잠금은 `begin_turn()`에서 풀리므로, 턴마다 SDK가 새 id를 줘도 정상 반영된다.
+        ⚠ `resume_candidate=False`는 **잠금 이전에도** resume 대상 갱신을 막는다. 서브에이전트
+          메시지(`parent_tool_use_id` 보유)는 터미널 **전에도** 도착하므로 잠금만으로는 부족하다 —
+          이걸 구분하지 않으면 스트림 중간의 서브에이전트 id가 메인 resume 대상을 덮어쓴다.
         회수 대상(`sdk_session_ids`)에는 **본 것을 모두** 넣는다 — 서브에이전트 트랜스크립트도
-        연결 종료 시 함께 지워야 하기 때문.
+        연결 종료 시 함께 지워야 하고, 산출물 디스크 폴백이 읽을 곳도 여기뿐이기 때문.
         """
         if not sid:
             return
+        first = sid not in self.sdk_session_ids
         self.sdk_session_ids.add(sid)          # 회수 대상: 전부
+        self.turn_sdk_session_ids.add(sid)     # 폴백 회수 대상: 이번 턴 것만
+        if not resume_candidate:
+            self.subagent_sdk_session_ids.add(sid)
+            if first:
+                # 예전엔 서브에이전트 id가 **어디에도 기록되지 않아** 트랜스크립트가 서버에
+                # 무기한 남고(회수 누락) 산출물 폴백도 읽을 파일을 찾지 못했다. 관측을 남긴다.
+                logger.info("서브에이전트 SDK 세션 id 기록: %s (resume 대상 아님)", sid)
+            return
         if self._sid_locked:
             if sid != self.sdk_session_id:
                 logger.debug("터미널 이후 다른 세션 id 관측(%s) — resume 대상은 %s 유지",
@@ -278,11 +303,14 @@ class Session:
         """터미널 ResultMessage를 본 시점에 호출 — 이후 id 갱신을 막는다."""
         self._sid_locked = True
 
-    def _transcript_paths(self) -> list[str]:
-        """이 세션이 서버에 남긴 대화 트랜스크립트 경로들.
+    def transcript_paths(self, sids: set[str] | None = None) -> list[str]:
+        """이 세션이 서버에 남긴 대화 트랜스크립트 경로들(`sids` 미지정 시 본 것 전부).
 
         cwd 슬러그를 재구성하지 않고 **세션 id(uuid)로 찾는다** — 슬러그 규칙은 Claude Code
         내부 구현(§11 미검증)이라 바뀌면 조용히 빗나가지만, 세션 id는 전역 유일해 안전하다.
+
+        ⚠ 블로킹 IO(glob)다. 요청 처리 경로에서 부를 땐 `asyncio.to_thread`로 감쌀 것 —
+          단일 이벤트 루프에 여러 사용자 세션이 함께 타고 있다(루트 CLAUDE.md 서버 불변식).
         """
         if not config.CLAUDE_CONFIG_DIR or not os.path.isabs(config.CLAUDE_CONFIG_DIR):
             # 상대경로면 서버 프로세스 cwd 기준으로 해석되어 엉뚱한 파일을 지울 수 있다.
@@ -291,7 +319,7 @@ class Session:
             return []
         root = os.path.join(config.CLAUDE_CONFIG_DIR, "projects")
         found: list[str] = []
-        for sid in self.sdk_session_ids:
+        for sid in (self.sdk_session_ids if sids is None else sids):
             # ⚠ sid는 SDK가 준 외부 문자열이다. glob 메타문자(*, ?, [])가 섞이면 **삭제**가
             #   의도치 않게 번진다(예: sid="*" → 모든 세션 기록 삭제). 반드시 escape.
             safe = glob.escape(sid)
@@ -310,7 +338,7 @@ class Session:
         ⚠ 공유 작업 디렉토리(`AGENT_CWD`)는 지우지 않는다 — 다른 세션이 쓰고 있다.
         ⚠ SDK 서브프로세스가 완전히 종료된 뒤에 부를 것(handler가 실행 태스크를 회수한 후).
         """
-        paths = self._transcript_paths()
+        paths = self.transcript_paths()
         if not paths:
             return
         removed = 0

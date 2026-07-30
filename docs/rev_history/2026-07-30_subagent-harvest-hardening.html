@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>2026-07-30 · 서브에이전트 산출물 회수 3중화 — 본문 유실·sid 미기록·고정 예산</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+  h1 { font-size: 1.5rem; border-bottom: 2px solid #d0d7de; padding-bottom: .4rem; }
+  h2 { font-size: 1.18rem; margin-top: 2rem; border-left: 4px solid #3794ff; padding-left: .5rem; }
+  h3 { font-size: 1.0rem; margin-top: 1.4rem; color: #24292f; }
+  h3 code { font-size: .95em; }
+  h4 { font-size: .95rem; margin-top: 1.1rem; color: #24292f; }
+  code { background: #f6f8fa; padding: .1em .35em; border-radius: 4px; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .92rem; }
+  th, td { border: 1px solid #d0d7de; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .note { background: #ddf4ff; border-left: 4px solid #3794ff; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .ok   { background: #e6ffec; border-left: 4px solid #1a7f37; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk { background: #ffebe9; border-left: 4px solid #cf222e; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk b:first-child { color: #cf222e; }
+  ul { margin: .4rem 0; }
+  .filemeta { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; color: #57606a; margin: .2rem 0 .5rem; }
+  .chip { display: inline-block; font-family: ui-monospace, monospace; font-size: .7rem; font-weight: 700; padding: .05rem .4rem; border-radius: 999px; vertical-align: middle; }
+  .chip.srv { background: #e7f1e9; color: #1a7f37; }
+  .chip.cli { background: #e4f0f4; color: #0969a3; }
+  .chip.doc { background: #f0e9f7; color: #6639ba; }
+  pre.diff { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: .5rem 0; overflow-x: auto;
+             font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; line-height: 1.5; margin: .7rem 0; }
+  pre.diff span { display: block; padding: 0 .8rem; white-space: pre; }
+  pre.diff .add { background: #e6ffec; }
+  pre.diff .del { background: #ffebe9; }
+  pre.diff .hunk { color: #8250df; background: #f6f0ff; }
+  pre.diff .ctx { color: #4b5563; }
+  pre.diff .fn { color: #57606a; font-style: italic; }
+  pre.log { background: #24292f; color: #d1d5da; border-radius: 6px; padding: .6rem .8rem; overflow-x: auto;
+            font-family: ui-monospace, monospace; font-size: .78rem; line-height: 1.5; }
+  .toc { background:#f6f8fa; border:1px solid #d0d7de; border-radius:6px; padding:.6rem 1rem; font-size:.9rem; }
+  .toc ol { margin:.3rem 0; padding-left:1.2rem; }
+</style>
+</head>
+<body>
+<h1>서브에이전트 산출물 회수 3중화 — 본문 유실 · sid 미기록 · 고정 예산</h1>
+<p><strong>날짜</strong> 2026-07-30 · <strong>기준</strong> <code>cba178e</code> ·
+<strong>범위</strong> orchestration + ws-transport (서버만, 클라 변경 없음)</p>
+<p class="filemeta">코드 2파일 <code>deepassist/orchestrator.py</code> · <code>deepassist/ws/session.py</code> · 문서 2파일</p>
+
+<div class="note">
+<b>한 줄 요약</b> — "병렬 에이전트 실행 시 자꾸 중간에 종료된다"의 남은 절반. 모델이 회수하지 않는
+문제는 이미 <b>서버 수집 안전망</b>으로 막아 뒀는데, <b>그 안전망 자체가 0건으로 끝나고 있었다.</b>
+안전망은 <code>ResultMessage.response</code> 한 형태만 보고 있었고, 실제 산출물은
+<code>ToolResult.content</code>로 오거나 디스크 트랜스크립트에만 남았다.
+<br><br>
+<b>핵심</b> — 산출물은 <b>세 경로</b>로 온다. 셋 다 잡고, 셋 다 놓쳤을 때를 로그로 드러낸다.
+그리고 그 폴백이 동작하려면 <b>서브에이전트 세션 id가 기록되어 있어야 하는데 — 기록되지 않고 있었다.</b>
+</div>
+
+<div class="toc">
+<b>목차</b>
+<ol>
+<li><a href="#s1">증상 — 실측 수치</a></li>
+<li><a href="#s2">원인 G1 — <code>_end_subagent</code>가 산출물 본문을 버렸다</a></li>
+<li><a href="#s3">원인 G2 — 서브에이전트 sid가 기록되지 않는다 (핵심)</a></li>
+<li><a href="#s4">원인 G3 — 디스크 폴백 부재 · G4 고정 예산</a></li>
+<li><a href="#s5">코드 변경</a></li>
+<li><a href="#s6">트랜스크립트 포맷 — §11 미검증 해소</a></li>
+<li><a href="#s7">검증 — 하네스 30항목 + 음성 대조</a></li>
+<li><a href="#s8">남은 위험 · 다음 세션이 할 일</a></li>
+</ol>
+</div>
+
+<h2 id="s1">1. 증상 — 실측 수치</h2>
+<p>병렬 서브에이전트를 띄우면 턴이 중간에 끝나고 그 작업이 통째로 버려진다. 한 번의 실행 관측:</p>
+<pre class="log">turn_agents_spawned = 6     서브에이전트 6개 백그라운드 스폰
+turn_harvests       = 0     TaskOutput 등 산출물 읽기 0회
+turn_polls          = 19    TaskList 상태 조회만 19회
+최종 응답            = 92자  "결과가 모이는 대로 정리해 드리겠습니다"류 예고문
+서버 수집 안전망      = 발동했으나 산출물 0건 → 6개 전부 incomplete 폐기</pre>
+<div class="warn">
+<b>여기서 새로운 것</b> — "모델이 회수하지 않는다"(<code>turn_harvests=0</code>)는 이미 알려진
+문제이고 프롬프트로 세 번 유도해 세 번 실패했다. 그래서 <b>모델 행동에 의존하지 않는 서버 수집
+경로</b>를 뒀는데, <b>그 경로마저 0건</b>이었다는 것이 이번에 드러난 사실이다.
+안전망이 있다는 사실과 안전망이 잡는다는 사실은 다르다.
+</div>
+
+<h2 id="s2">2. 원인 G1 — <code>_end_subagent</code>가 산출물 본문을 버렸다</h2>
+<p>서브에이전트가 <b>자연 완료</b>하면 SDK는 그 산출물을 메인 스트림에 실어 보낸다:
+<code>UserMessage → ToolResultBlock.content</code>. 그런데 <code>_end_subagent()</code>는
+<code>is_error</code>를 보고 로깅하고 <code>agent_activity</code> 이벤트를 낼 뿐
+<b><code>content</code>를 한 번도 읽지 않았다.</b></p>
+<p>한편 수집 안전망은 <code>run()</code> 루프에서 <b>터미널 이후 도착하는
+<code>ResultMessage.response</code></b>만 <code>collected</code>에 담고 있었다.
+두 코드가 각각 다른 형태를 보고 있었고, 이번 실행에서 실제로 온 형태는 전자였다 →
+<b>양쪽 모두 통과했는데 결과는 0건.</b></p>
+
+<h2 id="s3">3. 원인 G2 — 서브에이전트 sid가 기록되지 않는다 (핵심)</h2>
+<p><code>_translate()</code>는 세션 id를 <b>두 분기 안에서만</b> 기록하고 있었다. 그중
+<code>ResultMessage</code> 분기의 호출은 서브에이전트 조기 반환 <b>아래</b>에 있었다:</p>
+<pre class="diff"><span class="ctx">        if name == "ResultMessage":</span>
+<span class="ctx">            if parent:</span>
+<span class="del">                return None          ← 서브에이전트면 여기서 끝. 아래로 못 간다</span>
+<span class="ctx">            ...</span>
+<span class="del">            sid = getattr(msg, "session_id", None)</span>
+<span class="del">            if sid:</span>
+<span class="del">                session.note_sdk_session(sid)   ← 서브에이전트는 절대 도달하지 못하는 줄</span></pre>
+<p><code>AssistantMessage</code>/<code>UserMessage</code>의 서브에이전트 분기에도 기록이 없었다.
+<code>SystemMessage</code>만이 유일한 통로였는데, 그것에 의존할 근거가 없다(§11).</p>
+<div class="risk">
+<b>파급 — 두 기능이 동시에 무력화된다</b>
+<ul>
+<li><b>트랜스크립트 회수 누락</b> — <code>Session.release()</code>는
+<code>sdk_session_ids</code>에 있는 id만 지운다. 서브에이전트 트랜스크립트는 이 집합에 없으므로
+<b>모든 사용자의 서브에이전트 대화가 서버에 무기한 누적</b>된다.</li>
+<li><b>디스크 폴백 불가</b> — 산출물이 <code>&lt;세션id&gt;.jsonl</code>에 남아 있어도
+<b>그 파일을 찾을 키가 없다.</b> 폴백을 구현해도 0건이 된다.</li>
+</ul>
+</div>
+<h3>왜 <code>lock_sdk_session()</code>만으로는 부족했나</h3>
+<p>직전 리비전은 "터미널 이후에는 resume 대상을 갱신하지 않는다"는 잠금으로 오염을 막았다.
+그러나 <b>서브에이전트 메시지는 터미널 <u>이전에도</u> 온다</b> — 잠금이 걸리기 전이다.
+그래서 기록만 되살리면 이번엔 반대 방향으로 깨진다: 스트림 중간의 서브에이전트 id가
+<code>sdk_session_id</code>를 덮어 <b>다음 턴 resume이 서브에이전트 세션을 이어받는다.</b></p>
+<p>→ 기록 여부와 resume 후보 여부를 <b>분리</b>했다:
+<code>note_sdk_session(sid, resume_candidate=not parent)</code>.</p>
+
+<h2 id="s4">4. 원인 G3 — 디스크 폴백 부재 · G4 고정 예산</h2>
+<p><b>G3</b> 스트림으로 아무것도 오지 않아도 작업 결과는
+<code>&lt;CLAUDE_CONFIG_DIR&gt;/projects/*/&lt;세션id&gt;.jsonl</code>에 남아 있다. 그것을 읽는 경로가 없었다.</p>
+<p><b>G4</b> 수집 예산 <code>_SUBAGENT_COLLECT_SECONDS = 300.0</code>이 <b>총량 고정</b>이었다.
+서브에이전트 6개가 순차로 끝나면 앞쪽 몇 개만 받고 예산이 만료돼 나머지를 버린다.
+대기 대상이 N개일 때 예산은 총량이 아니라 <b>무활동 창 + 절대 상한</b>이어야 한다.</p>
+
+<h2 id="s5">5. 코드 변경</h2>
+<table>
+<tr><th>키</th><th>변경</th><th>위치</th></tr>
+<tr><td>A</td><td><code>status=="done"</code>일 때 <code>ToolResult.content</code>를 직렬화해
+<code>session.collected_outputs</code>에 담는다. ack/에러/incomplete는 제외</td>
+<td><code>orchestrator._end_subagent()</code></td></tr>
+<tr><td>B</td><td>세션 id 기록을 <b>모든 분기보다 위</b>로 올리고
+<code>resume_candidate=not parent</code>로 의도를 명시</td>
+<td><code>orchestrator._translate()</code> 진입부</td></tr>
+<tr><td>B'</td><td><code>note_sdk_session(sid, *, resume_candidate=True)</code>.
+<code>turn_sdk_session_ids</code>(턴 단위) · <code>subagent_sdk_session_ids</code>(진단) 추가</td>
+<td><code>ws/session.py</code></td></tr>
+<tr><td>C</td><td><code>_harvest_from_transcripts()</code> — 스트림 0건일 때 디스크에서 최종 발화 회수.
+<code>asyncio.to_thread</code> offload</td><td><code>orchestrator</code></td></tr>
+<tr><td>D</td><td>종료 합성이 세 소스를 <code>_dedupe_outputs()</code>로 병합.
+<code>turn_harvests&gt;0</code>이면 서버 수집분 전량 폐기(정상 경로 무영향)</td>
+<td><code>orchestrator.run()</code> 말미</td></tr>
+<tr><td>E</td><td>수집 예산을 <b>무활동 창 1800s</b>로 바꾸고 산출물마다 연장,
+<code>_SUBAGENT_COLLECT_MAX_SECONDS</code>(3600s)로 클램프</td>
+<td><code>orchestrator.run()</code> 게이트</td></tr>
+<tr><td>F</td><td>턴 요약에 <code>서버수집 N건 · 서브세션id N개</code> 상시 노출.
+<code>barren</code> 판정도 서버 수집분을 산출물로 인정</td><td><code>_log_turn_summary()</code></td></tr>
+<tr><td>G</td><td><code>_synthesize()</code>의 2차 query가 만든 세션 id도 회수 대상에 기록</td>
+<td><code>orchestrator._synthesize()</code></td></tr>
+</table>
+
+<div class="note">
+<b>SSOT 유지</b> — 서브에이전트를 <b>정의·통제하지 않는다</b>는 대원칙은 그대로다. 이번 변경은
+전부 <b>관측과 회수</b>이며, SDK의 에이전트 루프·스폰 결정에는 손대지 않았다.
+</div>
+
+<h3>연장 로직 (E)</h3>
+<pre class="diff"><span class="add">got = len(collected) + len(session.collected_outputs)</span>
+<span class="add">if got &gt; collected_seen:                      # 새 산출물이 들어왔다</span>
+<span class="add">    collected_seen = got</span>
+<span class="add">    collect_deadline = min(time.monotonic() + _SUBAGENT_COLLECT_SECONDS,</span>
+<span class="add">                           collect_hard_deadline)   # ← 무한 연장 클램프</span>
+<span class="add">    drain_deadline = max(drain_deadline, collect_deadline + _DRAIN_POLL_SECONDS)</span></pre>
+<p><code>AsyncBridge</code>의 <code>heartbeat()</code>/<code>hard_deadline</code>과 같은 사상이다 —
+활동이 있으면 연장하되 절대 상한으로 자른다.</p>
+
+<h2 id="s6">6. 트랜스크립트 포맷 — §11 미검증 해소</h2>
+<p>디스크 폴백은 Claude Code 내부 포맷에 의존한다. <b>실제 기록 파일로 확인했다</b>(추측 아님):</p>
+<pre class="log">$ 레코드 타입 분포 (1개 파일)
+{'user': 34, 'assistant': 63, 'system': 7, 'attachment': 8,
+ 'mode': 10, 'permission-mode': 10, 'file-history-snapshot': 9, ...}
+
+$ assistant 레코드 키
+['cwd','entrypoint','gitBranch','isSidechain','message','parentUuid',
+ 'requestId','sessionId','timestamp','type','userType','uuid','version']
+
+$ message 키 → role='assistant', content=list
+$ content 블록 type: 'thinking' | 'text' | 'tool_use'</pre>
+<div class="warn">
+<b>여기서 발견한 설계 위험 — <code>isSidechain</code></b><br>
+서브에이전트 메시지가 <b>자기 세션 파일</b>에 가는지, 부모 파일 안에
+<code>isSidechain: true</code>로 섞이는지가 SDK/CLI 버전에 달렸다. 전자만 가정하면
+후자 레이아웃에서 폴백이 조용히 0건이 된다.<br>
+→ <code>_read_transcript_outputs(path, sidechain_only=)</code>가 <b>두 레이아웃을 모두</b> 지원한다.
+①(별도 세션 파일)이 0건일 때만 ②(sidechain 구간)를 본다 — 둘 다 읽으면 중복이 실린다.
+</div>
+<p>추출 규칙: <b>마지막 assistant 발화만</b> 취한다(구간별로는 구간의 마지막).
+전문을 이어붙이면 <code>_synthesize</code> 프롬프트가 컨텍스트를 넘기고, 사용자에게도 결론이 아니라
+로그가 전달된다. <code>thinking</code>/<code>tool_use</code> 블록은 건너뛴다.</p>
+
+<h2 id="s7">7. 검증 — 하네스 30항목 + 음성 대조</h2>
+<pre class="log">[1] _stringify_tool_result        7/7   None·str·블록리스트·dict·SDK객체·미지블록
+[2] _read_transcript_outputs      4/4   별도세션 · sidechain 구간별 · 비-sidechain · 실제파일
+[3] _dedupe_outputs               1/1   공백 정규화 중복 제거
+[4] sid 추적                      9/9   resume 미오염 · 회수 대상 기록 · _translate 3형태
+[5] _end_subagent 산출물 수집      7/7   done만 수집 / error·ack·incomplete 제외
+[6] begin_turn 초기화             2/2   턴 초기화 · 연결 단위 회수 대상 유지
+                                 ─────
+                                 30/30  실패 0건</pre>
+<div class="ok">
+<b>음성 대조 2건 — 테스트의 판별력을 확인했다</b>
+<ul>
+<li><code>resume_candidate</code> 구분을 빼면 <b>실제로</b> <code>sdk_session_id</code>가
+서브에이전트 id로 덮인다 → 테스트가 그 결함을 잡는다.</li>
+<li>옛 <code>_end_subagent</code> 경로(본문 미수집)였다면 <code>collected_outputs</code>가
+<b>0건</b>이 되는 시나리오를 그대로 태워, 지금 1건이 되는 것을 확인했다.</li>
+</ul>
+판별력이 입증되지 않은 테스트의 "통과"는 무의미하다 — 이 저장소에 가짜 통과 전례가 있다.
+</div>
+<p>실제 트랜스크립트 20개에 파서를 돌려 18개에서 텍스트를 추출했다(나머지 2개는 assistant 발화가
+없는 파일). <code>python -m py_compile</code> 통과.</p>
+
+<h2 id="s8">8. 남은 위험 · 다음 세션이 할 일</h2>
+<table>
+<tr><th>항목</th><th>상태</th><th>실패 시 영향</th></tr>
+<tr><td>실서버 end-to-end</td><td>⚠ 미검증</td>
+<td>백그라운드 서브에이전트 자연 완료 → <code>collected_outputs</code> 적재 →
+<code>turn_harvests==0</code>일 때 최종 답변 합성까지 실측 필요. 로컬 GLM-5.2로 재현.</td></tr>
+<tr><td>산출물이 <code>ToolResult</code>로 오는가</td><td>§11 SDK 버전 의존</td>
+<td>안 오면 빈 컨테이너 — <b>무해</b>. 오면 잡는다.</td></tr>
+<tr><td>jsonl 포맷/레이아웃</td><td>포맷 실측 확인 · 레이아웃 2종 대응</td>
+<td>내부 구현이 바뀌면 조용히 0건. 턴 종료 요약의 <code>서브세션id N개</code>와
+"트랜스크립트 폴백 0건" WARNING이 그것을 드러낸다.</td></tr>
+<tr><td><code>prompts.py</code> 재튜닝</td><td>범위 밖</td>
+<td>서버 안전망이 1차 방어선. 프롬프트 유도는 세 번 실패한 이력이 있다.</td></tr>
+</table>
+<div class="risk">
+<b>정상 경로는 건드리지 않았다</b> — 모델이 제대로 회수하면(<code>turn_harvests&gt;0</code>)
+서버 수집분은 <b>전량 폐기</b>되고 모델 답변이 그대로 나간다. 이번 변경이 정상 턴의 답변을
+바꾸는 경로는 없다.
+</div>
+
+</body>
+</html>
