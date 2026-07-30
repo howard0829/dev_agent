@@ -340,9 +340,14 @@ class Orchestrator:
                             # 것으로 관측됐다(parent_tool_use_id가 없어 구분이 안 된다, §11).
                             # **덮어쓰면 최종 답변이 서브에이전트 결과로 갈아치워진다** —
                             # 실제로 5개가 연달아 도착한 사례가 있다. 첫 터미널 결과를 유지한다.
+                            # ⚠ 이 메시지가 서브에이전트의 **산출물을 담고 있는지**가 관건이다.
+                            #   담고 있다면 후속 턴으로 모델에 되먹여 종합할 수 있고, 비어 있다면
+                            #   이 SDK 버전에서 백그라운드 서브에이전트는 회수 불가다(§11 판정 근거).
+                            extra = (rp.get("response", "") or "")
                             logger.warning("터미널 이후 추가 ResultMessage 무시 — 서브에이전트발로 "
-                                           "추정(응답 %d자 유지, §11)",
-                                           len((result_payload or {}).get("response", "") or ""))
+                                           "추정(기존 응답 %d자 유지). 이 메시지 내용 %d자: %r",
+                                           len((result_payload or {}).get("response", "") or ""),
+                                           len(extra), extra[:400])
                             continue
                         result_payload, saw_result = rp, True
                         pending = session.bridge.pending_ids
