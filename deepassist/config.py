@@ -7,6 +7,7 @@ start.sh가 .env를 셸 환경으로 로드하지만, 직접 실행(`python -m d
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -70,10 +71,42 @@ BRIDGE_DIAG = _bool("DEEPASSIST_BRIDGE_DIAG", False)
 # Agent SDK 서브프로세스의 작업 디렉토리(서버측). session.workspace(클라 경로)를 쓰면
 # SDK가 'Working directory does not exist'로 실패한다(멀티 OS 불변식). 빈 서버 디렉토리 사용.
 AGENT_CWD = os.path.expanduser(os.getenv("DEEPASSIST_AGENT_CWD", "~/.deepassist/agent"))
-# Claude Code(SDK)의 설정/기록 디렉토리. **우리가 만든 변수가 아니라 SDK가 읽는 것**이라
-# 이름을 그대로 쓴다(env로 주면 서브프로세스도 같은 값을 본다). 대화 트랜스크립트가
+# Claude Code(SDK)의 설정/기록 디렉토리. 대화 트랜스크립트가
 # <여기>/projects/<cwd 슬러그>/<세션id>.jsonl 로 쌓이며, 연결 종료 시 회수 대상이다.
-CLAUDE_CONFIG_DIR = os.path.expanduser(os.getenv("CLAUDE_CONFIG_DIR", "~/.claude"))
+#
+# ⚠ env 노브를 두지 않는다. CLAUDE_CONFIG_DIR는 우리 변수가 아니라 CLI가 읽는 것인데,
+#   **주면 설정 파일 위치까지 함께 옮겨간다**:
+#       설정 디렉토리 = $CLAUDE_CONFIG_DIR ?? <home>/.claude        ← 트랜스크립트는 여기 밑
+#       설정 파일     = ($CLAUDE_CONFIG_DIR ?? <home>)/.claude.json ← 주면 디렉토리 **안**으로 이동
+#   즉 값을 넘겨도 트랜스크립트 위치는 그대로인데 CLI는 표준 `~/.claude.json` 대신
+#   `~/.claude/.claude.json`을 보게 되어 기존 설정과 단절된다("Claude configuration file not
+#   found at:" 경고 후 기본값 기동). 게다가 .env에 `~/.claude`로 적으면 여기서는 expanduser로
+#   펴지지만 os.environ에는 틸드가 남아 CLI가 리터럴 상대경로를 잡는다.
+#   → 아래 _pin_claude_config_dir()로 **변수를 제거**해 CLI 기본값을 쓰게 하고, 그 기본값과
+#     같은 절대경로를 코드가 직접 계산해 이 상수로 고정한다(회수 로직이 참조).
+#   ⚠ 검증(§11): CLI 기본값(`join(homedir(), ".claude")`)에 의존한다. CLI가 이 규칙을 바꾸면
+#     트랜스크립트 회수가 조용히 빗나가므로, 회수 0건이 이어지면 여기부터 의심할 것.
+#   Path.home()은 $HOME이 없어도 pwd 엔트리로 폴백하므로 항상 절대경로다.
+CLAUDE_CONFIG_DIR = str(Path.home() / ".claude")
+
+
+def _pin_claude_config_dir() -> None:
+    """상속된 CLAUDE_CONFIG_DIR를 제거해 CLI 기본 경로로 고정한다.
+
+    셸·부모 프로세스(중첩 실행 등)에서 새어 들어온 값이 남아 있으면 SDK 서브프로세스가
+    그것을 상속해 위 상수와 어긋난다. **모든 진입점이 config를 import하므로 여기서 한 번만**
+    정규화한다(orchestrator의 `env={**os.environ, ...}`도 자동으로 깨끗해진다).
+    """
+    stale = os.environ.pop("CLAUDE_CONFIG_DIR", None)
+    if stale is not None and os.path.expanduser(stale) != CLAUDE_CONFIG_DIR:
+        # 조용히 삼키지 않는다 — 의도적으로 설정한 사람에게 무시됐다는 사실을 알려야 한다.
+        # (logging 설정 전이지만 WARNING은 lastResort 핸들러로 stderr에 나간다.)
+        logging.getLogger(__name__).warning(
+            "상속된 CLAUDE_CONFIG_DIR=%r를 무시하고 %s로 고정한다 "
+            "(CLI 설정 파일은 표준 위치 <home>/.claude.json 사용)", stale, CLAUDE_CONFIG_DIR)
+
+
+_pin_claude_config_dir()
 
 # 외부 MCP 서버 (.env로 등록). JSON dict:
 #   stdio : {"name": {"command": "python", "args": ["path/to/server.py"]}}

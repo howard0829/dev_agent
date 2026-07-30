@@ -25,6 +25,9 @@ os.environ.setdefault("ANTHROPIC_AUTH_TOKEN", config.ANTHROPIC_AUTH_TOKEN)
 os.environ.setdefault("ANTHROPIC_API_KEY", config.ANTHROPIC_AUTH_TOKEN)
 os.environ.setdefault("ANTHROPIC_SMALL_FAST_MODEL", config.SMALL_MODEL)
 os.environ.setdefault("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", config.DISABLE_NONESSENTIAL_TRAFFIC)
+# ⚠ CLAUDE_CONFIG_DIR는 여기에 **추가하지 말 것**. 주는 순간 CLI 설정 파일이
+# <home>/.claude.json → <home>/.claude/.claude.json 로 옮겨가 기존 설정과 단절된다.
+# config._pin_claude_config_dir()가 import 시점에 상속값을 제거해 이미 고정해 뒀다.
 
 
 # SDK 내부 태스크(Query._handle_control_request 등)가 남기는 transport 오류. 터미널

@@ -167,6 +167,7 @@ bash -n start.sh                    # 스크립트 문법 검사
 | **서브에이전트**(`DEEPASSIST_ALLOW_SUBAGENTS`·`_SUBAGENT_*_TOOLS`) | `.env(.sample)` → `config.py` → `orchestrator`(`_SUBAGENT_TOOL_NAMES` **+ `_SUBAGENT_HARVEST_TOOLS`를 한 세트로**) + `prompts.py`(회수 지시). ⚠ **스폰만 승인하면 모델이 결과를 못 읽어 "결과가 모이는 대로 정리하겠다"로 끝난다.** 경위: `docs/rev_history/2026-07-29_…html` §12 |
 | **모델 이름 체인** | `.env DEEPASSIST_MODEL` == **외부 LiteLLM** `model_name` == SDK가 요청하는 모델명. LiteLLM의 vLLM 라우팅 모델 == 실제 vLLM 서빙 id(`VLLM_BASE_URL/v1/models`) |
 | **외부 LiteLLM 접속**(`ANTHROPIC_BASE_URL`·`ANTHROPIC_AUTH_TOKEN`) | `.env` → 주입 지점 **3곳**: `config.py`(env 기본값) · `main.py`(`os.environ.setdefault`) · `orchestrator._build_options`(`options.env`) |
+| **`CLAUDE_CONFIG_DIR`**(SDK 설정/기록 디렉토리) | **env 노브 없음 — `.env`·`main.py`·`options.env` 어디에도 넣지 말 것.** 주면 CLI 설정 파일이 `<home>/.claude.json` → `<home>/.claude/.claude.json`로 **옮겨가 기존 설정과 단절**된다(트랜스크립트 위치는 불변). `config._pin_claude_config_dir()`가 import 시점에 상속값을 제거하고, 같은 절대경로를 `config.CLAUDE_CONFIG_DIR`로 계산해 회수에 쓴다 → `memory/trouble_shootings/core-infra.md` |
 | **LLM 프로바이더 기본값**(`DEEPASSIST_DEFAULT_PROVIDER`·`OPENAI_*`) | `.env(.sample)` → `config.py`(값+`llm_providers()`) → `ws/handler.py`(session_init `providers`) → 클라 `extension.ts`·`settings-view.ts`·`webview/settings/main.js`. 실행 폴백은 `orchestrator._resolve_model`, KEY 폴백은 `llm.py`. **비밀(KEY)은 webview로 내보내지 않는다** |
 | **서버 코드 일반** | 위 **"서버 코드 불변식"**(멀티 OS · 이벤트 루프 · 모듈 전역 상태 · 회수 범위) 전체 |
 

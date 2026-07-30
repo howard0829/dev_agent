@@ -196,6 +196,9 @@ class Orchestrator:
                 "ANTHROPIC_SMALL_FAST_MODEL": config.SMALL_MODEL,
                 # 비필수 트래픽 차단 — 잘 되는 CLI와 동일. 미설정 시 실패/행의 주원인.
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": config.DISABLE_NONESSENTIAL_TRAFFIC,
+                # ⚠ CLAUDE_CONFIG_DIR는 넣지 말 것 — 주면 CLI 설정 파일이 디렉토리 안으로
+                # 옮겨가 기존 설정과 단절된다. config가 import 시점에 제거해 뒀으므로
+                # 위 **os.environ에도 남아 있지 않다(config.py `_pin_claude_config_dir`).
             },
         )
         # cwd는 클라이언트(다른 OS) 경로가 아니라 서버의 유효 디렉토리로 지정한다.

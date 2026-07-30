@@ -98,8 +98,8 @@
   <h1>DeepAssist — 전체 구조 &amp; 동작 가이드</h1>
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전트 루프 대신 <b>Claude Agent SDK를 core로 감싸고</b>, 워크스페이스 도구를 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조·개발 환경·최초 query부터 출력까지의 처리 흐름을 개발자가 이해할 수 있도록 설명하는 가이드다.</p>
   <div class="meta">
-    <span class="tag">문서버전 <b>v1.9</b></span>
-    <span class="tag">기준 커밋 <b>afc7a5d</b></span>
+    <span class="tag">문서버전 <b>v1.10</b></span>
+    <span class="tag">기준 커밋 <b>06254bb+</b></span>
     <span class="tag">최종 갱신 <b>2026-07-30</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
     <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
@@ -457,7 +457,7 @@ bash -n start.sh</code></pre>
 <tr><td><code>DEEPASSIST_MCP_SERVERS</code></td><td>{}</td><td>외부 MCP 등록(JSON, stdio/http). 등록 서버 도구는 <code>mcp__&lt;name&gt;__*</code>로 자동 사전승인 [H-2]</td></tr>
 <tr><td><code>DEEPASSIST_APPROVAL_TOOLS</code></td><td>(빈값)</td><td>승인 게이트 대상 도구(mcp명). 비면 게이트 없음. §11-미검증(활성 전 SDK 스모크 테스트)</td></tr>
 <tr><td><code>DEEPASSIST_ALLOW_SUBAGENTS</code></td><td><b>true</b></td><td><b>서브에이전트(Agent/Task) 허용.</b> 기본 ON. v1.7의 “기본 OFF”는 <b>회피였고 철회했다</b> — 진짜 원인은 스폰만 승인하고 <b>회수 도구를 승인하지 않은 것</b>이었다(§6 ⑦). 끄면 병렬 작업이 조용히 사라지므로 진단 목적 외에는 0으로 두지 말 것. 실효값은 매 턴 <code>query 시작 — … 서브에이전트=허용/차단</code> 로그로 확인</td></tr>
-<tr><td><code>CLAUDE_CONFIG_DIR</code></td><td>~/.claude</td><td>SDK 설정/기록 디렉토리(SDK 표준 변수명). 대화 트랜스크립트가 <code>projects/&lt;cwd 슬러그&gt;/&lt;세션id&gt;.jsonl</code>로 쌓이며 <b>연결 종료 시 회수</b>된다</td></tr>
+<tr><td><code>CLAUDE_CONFIG_DIR</code></td><td><b>코드 고정</b><br><code>&lt;home&gt;/.claude</code></td><td><b>env 노브 없음 — 어디에도 주입하지 않는다(<code>.env</code>·<code>main.py</code>·<code>options.env</code> 전부).</b> CLI 경로 규칙이 <code>설정 디렉토리 = $CLAUDE_CONFIG_DIR ?? &lt;home&gt;/.claude</code>, <code>설정 파일 = ($CLAUDE_CONFIG_DIR ?? &lt;home&gt;)/.claude.json</code>이라, <b>값을 주면 트랜스크립트 위치는 그대로인데 설정 파일만 디렉토리 안으로 옮겨가</b> 기존 설정과 단절된다. <code>config._pin_claude_config_dir()</code>가 import 시점에 상속값을 <b>제거</b>(다르면 WARNING 1줄)해 CLI 기본 경로로 고정하고, 같은 절대경로를 <code>Path.home()/".claude"</code>로 계산해 상수로 둔다 — 대화 트랜스크립트(<code>projects/&lt;cwd 슬러그&gt;/&lt;세션id&gt;.jsonl</code>, <b>연결 종료 시 회수</b>)가 이 상수를 참조한다. <b>§11 미검증</b>: CLI 기본값 규칙에 의존하므로 회수 0건이 이어지면 여기부터 의심</td></tr>
 <tr><td><code>DEEPASSIST_BRIDGE_DIAG</code></td><td>false</td><td>브리지 왕복 진단 로그(request 진입·tool_result 수신)를 INFO로 노출. off면 debug(볼륨 억제)</td></tr>
 </table></div>
 
@@ -499,6 +499,7 @@ bash -n start.sh</code></pre>
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.10</b></td><td>2026-07-30</td><td><code>06254bb+</code></td><td><b><code>CLAUDE_CONFIG_DIR</code> 주입 폐지 — 변수를 제거해 CLI 기본 경로로 고정.</b> 서버에서 <code>Claude configuration file not found at: /home/&lt;user&gt;/.claude/.claude.json</code>이 관측됐다. CLI 바이너리를 확인한 결과 <b>설정 디렉토리 <code>= $CLAUDE_CONFIG_DIR ?? &lt;home&gt;/.claude</code></b>, <b>설정 파일 <code>= ($CLAUDE_CONFIG_DIR ?? &lt;home&gt;)/.claude.json</code></b> — 즉 값을 주면 <b>트랜스크립트 위치는 그대로인 채 설정 파일만 디렉토리 안으로 이동</b>해 기존 <code>~/.claude.json</code>과 단절된다(원인 ①). 더해 <code>.env</code>에 <code>~/.claude</code>로 적으면 <code>config.py</code>는 <code>expanduser</code>로 펴 쓰지만 <b><code>os.environ</code>에는 틸드가 남아</b> CLI가 리터럴 상대경로를 잡았다(원인 ②). 주입을 전부 걷어내고(<code>main.py</code>·<code>orchestrator._build_options()</code>·<code>.env.sample</code>) <code>config._pin_claude_config_dir()</code>가 import 시점에 상속값을 <b>제거</b>, 회수용 경로만 <code>Path.home()/".claude"</code>로 계산해 상수화. 검증: 오염된 <code>CLAUDE_CONFIG_DIR=~/leaked-tilde</code> 상태로 import 시 변수 제거 + WARNING 1줄, CLI 설정 파일 <code>&lt;home&gt;/.claude.json</code>·회수 경로 <code>&lt;home&gt;/.claude</code> 일치 확인(음성 대조로 구코드 결함 재현). §9 환경변수 표 갱신 · <code>memory/trouble_shootings/core-infra.md</code> 신규 엔트리.</td></tr>
 <tr><td><b>v1.9</b></td><td>2026-07-30</td><td><code>afc7a5d</code></td><td><b>모델 행동에 의존하지 않는 산출물 회수 + 재연결 상태머신 + 규칙 문서 재편.</b> ① 종료 게이트가 <b>위임 왕복만</b> 기다린다 — 터미널 이후엔 CLI가 정리에 들어가 서브에이전트 결과가 모델에 닿을 경로가 없으므로 대기를 제거(5개를 239초 기다렸다 전부 버린 사례). ② 대신 <b>서버가 산출물을 수집</b>(<code>_SUBAGENT_COLLECT_SECONDS</code> 300s)하고 <code>resume</code>으로 되먹여 <b><code>_synthesize()</code>가 종합</b>, 실패 시 원문 이어붙이기 폴백(예고문 300자 미만은 버림). 터미널 이후 <code>ResultMessage</code>가 <b>최종 답변을 갈아치우던 버그</b> 수정. ③ 회수 계수를 <b>실제 읽기 도구만</b>으로 한정(<code>TaskList</code> 폴링을 회수로 세던 거짓 로그 제거), <code>TaskList</code> 열거 경로 신설(task id 부재가 회수 실패의 직접 원인). ④ <code>resume</code> 대상이 <b>서브에이전트 세션으로 오염</b>되던 버그 수정(<code>note_sdk_session()</code> 잠금) — 멀티턴 resume은 이제 골격이 아니다. ⑤ 클라 <code>0.1.9</code> <b>재연결 상태머신</b>(콜백 정체성 검사·<code>closeSocket()</code> 단일 폐기·<code>connectPromise</code>·타이머 보호, <code>session_init</code>에서 <code>restoreIdleState()</code>) — “연결됨인데 쿼리가 안 나감” 유령 상태 제거. ⑥ SDK teardown 부산물만 <code>info</code>로 분류(<code>main.py</code>, 미분류는 그대로). ⑦ 루트 <code>CLAUDE.md</code> 241→190줄 축약, 상세는 도메인 <code>CLAUDE.md</code> 소유로 이관. §4·§5·§6 ⑦/⑦-b·§10·§11 갱신.</td></tr>
 <tr><td><b>v1.8</b></td><td>2026-07-30</td><td><code>bf3a6cc+</code></td><td><b>진짜 근본 원인 제거 — 서브에이전트 결과 회수 도구 승인.</b> v1.7의 “기본 OFF”는 회피였다. 스폰(<code>Agent</code>/<code>Task</code>)만 사전승인하고 회수(<code>TaskOutput</code>/<code>TaskList</code>/<code>TaskStop</code>)를 승인하지 않아, 모델이 에이전트를 띄운 뒤 산출물을 읽을 수단이 없어 예고문으로 턴을 끝내던 것이 다섯 번 재발의 원인이었다(<code>[H-2]</code>와 같은 부류). 스폰·회수를 한 세트로 승인하고 <code>ALLOW_SUBAGENTS</code> 기본 ON 복귀. ack는 완료로 세지 않고 살려두되 회수 이력이 있으면 종료 신뢰. 메인 세션 도구 호출명·실패를 로그로 노출(승인 누락이 조용히 실패하던 갭). §6 ⑦·§10 갱신.</td></tr>
 <tr><td><b>v1.7</b></td><td>2026-07-29</td><td><code>924c4f6</code></td><td><b>서브에이전트 기본 비활성화 + 턴 활동 관측.</b> “예고만 하고 종료”가 리비전마다 재발한 원인이 확정됐다 — SDK <code>Agent</code>는 기본 백그라운드 스폰이고 그 ToolResult는 0.0s ack인데, v1.6의 P0-C가 <b>요청 인자</b>로 background를 판정해 정반대로 읽어 ack를 완료로 셌다. 아키텍처가 ack 이후 결과를 받을 수 없으므로 <code>ALLOW_SUBAGENTS</code>(기본 OFF)로 차단하고, 판정을 <b>관측 소요시간</b>으로 교체(<code>background-ack</code>). 무활동 창은 스트림·왕복 둘 다를 보고 180s로 상향. <code>finish_turn</code> 턴 요약 로그 신설, <code>prompts.py</code>를 “큰 작업 처리 방식”으로 교체. §6 ④⑦·§9 환경변수·§10 제약 갱신.</td></tr>
@@ -512,7 +513,7 @@ bash -n start.sh</code></pre>
 </table></div>
 
 <footer>
-  DeepAssist 구조 설명 가이드 · 기준 커밋 <code>afc7a5d</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
+  DeepAssist 구조 설명 가이드 · 기준 커밋 <code>06254bb+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
 </footer>
 
 </div>
