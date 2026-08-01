@@ -31,11 +31,16 @@ VLLM_BASE_URL = os.getenv("VLLM_BASE_URL", "http://localhost:8080").rstrip("/")
 # ── LLM 프로바이더 기본값 (설정 패널 초기화 — 서버 SSOT) ──
 # session_init으로 클라 설정 패널에 전달되어 "미선택 시 기본 활성 프로바이더"가 된다.
 # 사용자가 패널에서 명시적으로 고르면 그 값이 우선(클라 seed 로직 참조).
-DEFAULT_PROVIDER = os.getenv("DEEPASSIST_DEFAULT_PROVIDER", "vLLM").strip() or "vLLM"
-# OpenAI 백엔드(선택). 클라가 빈값을 보내면 이 .env 값으로 폴백(vLLM URL과 동일 패턴).
-# 설정 패널의 초기 채움값으로도 쓰인다(비밀인 KEY 제외 — KEY는 서버측 폴백만).
-OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "").strip() or "https://api.openai.com/v1"
+DEFAULT_PROVIDER = os.getenv("DEEPASSIST_DEFAULT_PROVIDER", "OpenAI").strip() or "OpenAI"
+# OpenAI 백엔드. 클라가 빈값을 보내면 이 .env 값으로 폴백하고, 설정 패널 초기 채움값이 된다.
+# ⚠ 미설정 시 **빈 문자열을 그대로 유지**한다 — 하드코딩 기본값을 두면 ".env가 비면 UI도
+#   빈칸"이 성립하지 않는다. 권장값은 코드가 아니라 .env.sample에 적어 둔다.
+OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "").strip()
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "").strip()
+# ⚠ 비밀이지만 설정 패널 초기값으로 webview에 전달된다(llm/base.py `ui_meta`).
+#   **다중 사용자 서버에서는 반드시 비워 둘 것.** 채워 두면 접속한 모든 클라이언트에 소유자
+#   키가 내려가고, 아무도 바꾸지 않으면 전원이 소유자 예산을 소진한다. 단독 개발 환경의
+#   편의 기능으로만 쓴다 → README "LLM 프로바이더 · 키 운영".
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 
 # ── 외부 LiteLLM 연결 (Agent SDK → LiteLLM, Anthropic 포맷) ──
@@ -44,7 +49,7 @@ ANTHROPIC_BASE_URL = os.getenv("ANTHROPIC_BASE_URL", "").strip() or "http://127.
 # 외부 LiteLLM의 인증 토큰. master_key 미사용이면 아무 값이나 가능(잘 되는 CLI는 "dummy" 사용).
 ANTHROPIC_AUTH_TOKEN = os.getenv("ANTHROPIC_AUTH_TOKEN", "").strip() or "dummy"
 # Agent SDK가 요청할 모델명 = 외부 LiteLLM의 model_name 과 반드시 일치해야 한다.
-DEEPASSIST_MODEL = os.getenv("DEEPASSIST_MODEL", "deepassist")
+DEEPASSIST_MODEL = os.getenv("DEEPASSIST_MODEL", "minimax-m2.5")
 # Claude Code는 백그라운드 작업에 small/fast 모델을 별도로 호출한다. 로컬 모델 환경에선
 # 이것도 같은 LiteLLM 모델로 지정하지 않으면 기본 Haiku 모델명으로 호출해 실패한다.
 SMALL_MODEL = os.getenv("DEEPASSIST_SMALL_MODEL", "").strip() or DEEPASSIST_MODEL
@@ -155,15 +160,14 @@ def skills_option():
 
 
 def llm_providers() -> list[dict]:
-    """설정 패널(클라 webview)에 보낼 프로바이더 메타 — 서버 .env 기반 SSOT.
+    """설정 패널(클라 webview)에 보낼 프로바이더 메타 — `llm/registry.py`가 SSOT.
 
-    default_url/default_model은 UI 초기 채움값이다(사용자 입력이 항상 우선).
-    비밀값인 API Key는 여기 담지 않는다 — OpenAI Key는 서버측(llm.py)에서만
-    .env로 폴백한다(비밀을 webview로 내보내지 않음). session_init.config.providers로 전달.
+    `default_*`는 UI 초기 채움값이며 `.env`가 비면 빈 문자열로 나간다(사용자 입력이 항상 우선).
+    `capabilities`로 어떤 입력란을 보일지까지 서버가 지시하므로, 프로바이더를 추가해도
+    클라(vsix)를 다시 배포할 필요가 없다 — 상세는 `llm/base.py` 참조.
+    ⚠ `default_api_key`는 비밀을 webview로 내보낸다. 운영 주의사항은 OPENAI_API_KEY 정의부 참조.
+
+    지연 import — `llm` 패키지가 `.env` 값을 이 모듈에서 읽으므로 순환을 피한다.
     """
-    return [
-        {"id": "vLLM", "visible": True, "enabled": True,
-         "default_url": VLLM_BASE_URL, "default_model": ""},
-        {"id": "OpenAI", "visible": True, "enabled": True,
-         "default_url": OPENAI_BASE_URL, "default_model": OPENAI_MODEL},
-    ]
+    from .llm import registry as _llm_registry
+    return _llm_registry.ui_meta()

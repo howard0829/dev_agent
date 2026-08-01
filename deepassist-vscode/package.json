@@ -1,197 +1,197 @@
 {
-    "name": "deepassist",
-    "displayName": "DeepAssist",
-    "description": "Claude Agent SDK 기반 AI 코딩 에이전트/오케스트레이터의 VSCode 클라이언트. 서버(DeepAssist)에 WebSocket으로 연결해 파일·셸 도구를 내 PC에서 실행하고, 병렬 서브에이전트를 실시간으로 표시합니다.",
-    "version": "0.1.10",
-    "publisher": "gtas",
-    "author": {
-        "name": "kdkim",
-        "email": "kidong.kim1@sk.com"
-    },
-    "engines": {
-        "vscode": "^1.85.0"
-    },
-    "categories": [
-        "AI",
-        "Programming Languages"
-    ],
-    "activationEvents": [
-        "onStartupFinished"
-    ],
-    "main": "./dist/extension.js",
-    "icon": "media/deepassist-icon.png",
-    "contributes": {
-        "viewsContainers": {
-            "activitybar": [
-                {
-                    "id": "gtas",
-                    "title": "DeepAssist",
-                    "icon": "media/deepassist-icon.svg"
-                }
-            ]
-        },
-        "views": {
-            "gtas": [
-                {
-                    "type": "webview",
-                    "id": "gtas.chatView",
-                    "name": "Chat"
-                },
-                {
-                    "type": "webview",
-                    "id": "gtas.settingsView",
-                    "name": "Settings"
-                }
-            ]
-        },
-        "commands": [
-            {
-                "command": "gtas.sendPrompt",
-                "title": "DeepAssist: Send Prompt"
-            },
-            {
-                "command": "gtas.stop",
-                "title": "DeepAssist: Stop Agent"
-            },
-            {
-                "command": "gtas.switchApp",
-                "title": "DeepAssist: Switch App"
-            },
-            {
-                "command": "gtas.configure",
-                "title": "DeepAssist: Open VSCode Settings"
-            },
-            {
-                "command": "gtas.openSettingsView",
-                "title": "DeepAssist: Open Settings Panel"
-            },
-            {
-                "command": "gtas.showLogs",
-                "title": "DeepAssist: Show Logs"
-            },
-            {
-                "command": "gtas.attachToContext",
-                "title": "DeepAssist: Add to Context",
-                "category": "DeepAssist"
-            },
-            {
-                "command": "gtas.openChatInEditor",
-                "title": "DeepAssist: Open Chat in Editor",
-                "category": "DeepAssist",
-                "icon": "$(layout-panel-off)"
-            }
-        ],
-        "menus": {
-            "explorer/context": [
-                {
-                    "command": "gtas.attachToContext",
-                    "group": "9_gtas@1"
-                }
-            ],
-            "editor/title/context": [
-                {
-                    "command": "gtas.attachToContext",
-                    "group": "9_gtas@1"
-                }
-            ],
-            "editor/context": [
-                {
-                    "command": "gtas.attachToContext",
-                    "group": "9_gtas@1"
-                }
-            ],
-            "view/title": [
-                {
-                    "command": "gtas.openChatInEditor",
-                    "when": "view == gtas.chatView",
-                    "group": "navigation"
-                }
-            ]
-        },
-        "keybindings": [
-            {
-                "command": "gtas.sendPrompt",
-                "key": "ctrl+shift+g"
-            }
-        ],
-        "configuration": {
-            "title": "DeepAssist",
-            "properties": {
-                "gtas.serverUrl": {
-                    "type": "string",
-                    "default": "",
-                    "description": "DeepAssist Server WebSocket URL (예: ws://192.168.1.100:8000)"
-                },
-                "gtas.defaultApp": {
-                    "type": "string",
-                    "default": "deep_assist",
-                    "description": "기본 Agent App"
-                },
-                "gtas.llmProvider": {
-                    "type": "string",
-                    "enum": [
-                        "vLLM",
-                        "OpenAI"
-                    ],
-                    "default": "vLLM"
-                },
-                "gtas.vllmUrl": {
-                    "type": "string",
-                    "default": "",
-                    "description": "vLLM Base URL. 비워두면 서버 .env(VLLM_BASE_URL)에 위임 — 단일 출처 권장."
-                },
-                "gtas.openaiBaseUrl": {
-                    "type": "string",
-                    "default": "https://api.openai.com/v1",
-                    "description": "OpenAI 호환 Base URL"
-                },
-                "gtas.apiKey": {
-                    "type": "string",
-                    "default": "",
-                    "description": "OpenAI API Key"
-                },
-                "gtas.model": {
-                    "type": "string",
-                    "default": ""
-                },
-                "deepassist.tls.caFile": {
-                    "type": "string",
-                    "default": "",
-                    "description": "추가로 신뢰할 CA 인증서 파일(PEM) 경로. 사내 보안 프록시(SSL 가로채기) 환경에서 사내 루트 CA를 지정하면 웹 검색/페치가 정상 동작합니다. (대개 시스템 인증서로 자동 인식되며, 자동 인식이 막힐 때만 지정)"
-                },
-                "deepassist.tls.caPem": {
-                    "type": "string",
-                    "default": "",
-                    "description": "추가로 신뢰할 CA 인증서(PEM 본문). 파일 경로 대신 PEM 내용을 직접 입력할 수 있습니다."
-                },
-                "deepassist.tls.rejectUnauthorized": {
-                    "type": "boolean",
-                    "default": true,
-                    "description": "false로 설정 시 웹 도구의 TLS 인증서 검증을 생략합니다(보안 약화, 임시 디버깅용). VSCode http.proxyStrictSSL=false 도 동일하게 검증을 끕니다."
-                }
-            }
+  "name": "deepassist",
+  "displayName": "DeepAssist",
+  "description": "Claude Agent SDK 기반 AI 코딩 에이전트/오케스트레이터의 VSCode 클라이언트. 서버(DeepAssist)에 WebSocket으로 연결해 파일·셸 도구를 내 PC에서 실행하고, 병렬 서브에이전트를 실시간으로 표시합니다.",
+  "version": "0.1.11",
+  "publisher": "gtas",
+  "author": {
+    "name": "kdkim",
+    "email": "kidong.kim1@sk.com"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "AI",
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "icon": "media/deepassist-icon.png",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "gtas",
+          "title": "DeepAssist",
+          "icon": "media/deepassist-icon.svg"
         }
+      ]
     },
-    "scripts": {
-        "vscode:prepublish": "node esbuild.js --production",
-        "compile": "node esbuild.js",
-        "watch": "node esbuild.js --watch",
-        "check-types": "tsc --noEmit -p ./",
-        "lint": "eslint src --ext ts",
-        "package": "vsce package"
+    "views": {
+      "gtas": [
+        {
+          "type": "webview",
+          "id": "gtas.chatView",
+          "name": "Chat"
+        },
+        {
+          "type": "webview",
+          "id": "gtas.settingsView",
+          "name": "Settings"
+        }
+      ]
     },
-    "devDependencies": {
-        "@types/node": "^20.0.0",
-        "@types/vscode": "^1.85.0",
-        "@types/ws": "^8.5.0",
-        "@vscode/vsce": "^2.0.0",
-        "esbuild": "^0.24.2",
-        "typescript": "^5.3.0"
+    "commands": [
+      {
+        "command": "gtas.sendPrompt",
+        "title": "DeepAssist: Send Prompt"
+      },
+      {
+        "command": "gtas.stop",
+        "title": "DeepAssist: Stop Agent"
+      },
+      {
+        "command": "gtas.switchApp",
+        "title": "DeepAssist: Switch App"
+      },
+      {
+        "command": "gtas.configure",
+        "title": "DeepAssist: Open VSCode Settings"
+      },
+      {
+        "command": "gtas.openSettingsView",
+        "title": "DeepAssist: Open Settings Panel"
+      },
+      {
+        "command": "gtas.showLogs",
+        "title": "DeepAssist: Show Logs"
+      },
+      {
+        "command": "gtas.attachToContext",
+        "title": "DeepAssist: Add to Context",
+        "category": "DeepAssist"
+      },
+      {
+        "command": "gtas.openChatInEditor",
+        "title": "DeepAssist: Open Chat in Editor",
+        "category": "DeepAssist",
+        "icon": "$(layout-panel-off)"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "gtas.attachToContext",
+          "group": "9_gtas@1"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "gtas.attachToContext",
+          "group": "9_gtas@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "gtas.attachToContext",
+          "group": "9_gtas@1"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "gtas.openChatInEditor",
+          "when": "view == gtas.chatView",
+          "group": "navigation"
+        }
+      ]
     },
-    "dependencies": {
-        "dompurify": "^3.4.1",
-        "marked": "^18.0.2",
-        "undici": "^6.21.0",
-        "ws": "^8.16.0"
+    "keybindings": [
+      {
+        "command": "gtas.sendPrompt",
+        "key": "ctrl+shift+g"
+      }
+    ],
+    "configuration": {
+      "title": "DeepAssist",
+      "properties": {
+        "gtas.serverUrl": {
+          "type": "string",
+          "default": "",
+          "description": "DeepAssist Server WebSocket URL (예: ws://192.168.1.100:8000)"
+        },
+        "gtas.defaultApp": {
+          "type": "string",
+          "default": "deep_assist",
+          "description": "기본 Agent App"
+        },
+        "gtas.llmProvider": {
+          "type": "string",
+          "enum": [
+            "vLLM",
+            "OpenAI"
+          ],
+          "default": "vLLM"
+        },
+        "gtas.vllmUrl": {
+          "type": "string",
+          "default": "",
+          "description": "vLLM Base URL. 비워두면 서버 .env(VLLM_BASE_URL)에 위임 — 단일 출처 권장."
+        },
+        "gtas.openaiBaseUrl": {
+          "type": "string",
+          "default": "https://api.openai.com/v1",
+          "description": "OpenAI 호환 Base URL"
+        },
+        "gtas.apiKey": {
+          "type": "string",
+          "default": "",
+          "description": "OpenAI API Key"
+        },
+        "gtas.model": {
+          "type": "string",
+          "default": ""
+        },
+        "deepassist.tls.caFile": {
+          "type": "string",
+          "default": "",
+          "description": "추가로 신뢰할 CA 인증서 파일(PEM) 경로. 사내 보안 프록시(SSL 가로채기) 환경에서 사내 루트 CA를 지정하면 웹 검색/페치가 정상 동작합니다. (대개 시스템 인증서로 자동 인식되며, 자동 인식이 막힐 때만 지정)"
+        },
+        "deepassist.tls.caPem": {
+          "type": "string",
+          "default": "",
+          "description": "추가로 신뢰할 CA 인증서(PEM 본문). 파일 경로 대신 PEM 내용을 직접 입력할 수 있습니다."
+        },
+        "deepassist.tls.rejectUnauthorized": {
+          "type": "boolean",
+          "default": true,
+          "description": "false로 설정 시 웹 도구의 TLS 인증서 검증을 생략합니다(보안 약화, 임시 디버깅용). VSCode http.proxyStrictSSL=false 도 동일하게 검증을 끕니다."
+        }
+      }
     }
+  },
+  "scripts": {
+    "vscode:prepublish": "node esbuild.js --production",
+    "compile": "node esbuild.js",
+    "watch": "node esbuild.js --watch",
+    "check-types": "tsc --noEmit -p ./",
+    "lint": "eslint src --ext ts",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "@types/ws": "^8.5.0",
+    "@vscode/vsce": "^2.0.0",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.3.0"
+  },
+  "dependencies": {
+    "dompurify": "^3.4.1",
+    "marked": "^18.0.2",
+    "undici": "^6.21.0",
+    "ws": "^8.16.0"
+  }
 }

@@ -157,7 +157,7 @@ LiteLLM이 vLLM/OpenAI로 변환한다(설정은 리포 밖). SDK가 native 서�
 | **모델 이름 체인** | `.env DEEPASSIST_MODEL` == **외부 LiteLLM** `model_name` == SDK가 요청하는 모델명. LiteLLM의 vLLM 라우팅 모델 == 실제 vLLM 서빙 id(`VLLM_BASE_URL/v1/models`) |
 | **외부 LiteLLM 접속**(`ANTHROPIC_BASE_URL`·`ANTHROPIC_AUTH_TOKEN`) | `.env` → 주입 지점 **3곳**: `config.py`(env 기본값) · `main.py`(`os.environ.setdefault`) · `orchestrator._build_options`(`options.env`) |
 | **`CLAUDE_CONFIG_DIR`**(SDK 설정/기록 디렉토리) | **env 노브 없음 — `.env`·`main.py`·`options.env` 어디에도 넣지 말 것.** 주면 CLI 설정 파일이 `<home>/.claude.json` → `<home>/.claude/.claude.json`로 **옮겨가 기존 설정과 단절**된다(트랜스크립트 위치는 불변). `config._pin_claude_config_dir()`가 import 시점에 상속값을 제거하고, 같은 절대경로를 `config.CLAUDE_CONFIG_DIR`로 계산해 회수에 쓴다 → `memory/trouble_shootings/core-infra.md` |
-| **LLM 프로바이더 기본값**(`DEEPASSIST_DEFAULT_PROVIDER`·`OPENAI_*`) | `.env(.sample)` → `config.py`(값+`llm_providers()`) → `ws/handler.py`(session_init `providers`) → 클라 `extension.ts`·`settings-view.ts`·`webview/settings/main.js`. 실행 폴백은 `orchestrator._resolve_model`, KEY 폴백은 `llm.py`. **비밀(KEY)은 webview로 내보내지 않는다** |
+| **LLM 프로바이더**(`DEEPASSIST_DEFAULT_PROVIDER`·`OPENAI_*`·`VLLM_BASE_URL`) | `.env(.sample)` → `config.py`(값) → **`llm/registry.py`가 SSOT**(목록·capabilities·`ui_meta`) → `config.llm_providers()` → `ws/handler.py`(session_init `providers`) → 클라 `settings-view.ts`·`webview/settings/main.js`. **값 해석(클라 입력 > `.env`)은 `llm/base.py`의 `resolve()` 한 곳** — 연결 테스트와 실행이 공유한다. 실행 모델 폴백은 `orchestrator._resolve_model`. ⚠ **`OPENAI_API_KEY`는 설정 패널 초기값으로 webview에 내려간다** — 다중 사용자 서버에서는 `.env`를 비울 것(README "LLM 프로바이더 · 키 운영") |
 | **서버 코드 일반** | 위 **"서버 코드 불변식"**(멀티 OS · 이벤트 루프 · 모듈 전역 상태 · 회수 범위) 전체 |
 
 원칙: 값·계약은 **SSOT 한 곳**(코드 또는 `.env`)에 두고 나머지는 그곳을 참조. 부득이 복제한 값은 이

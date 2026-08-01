@@ -14,7 +14,7 @@
 | [tools.md](tools.md) | tools | `deepassist/tools/` |
 | [rag.md](rag.md) | rag | `rag/` |
 | [vscode-client.md](vscode-client.md) | vscode-client | `deepassist-vscode/` |
-| [core-infra.md](core-infra.md) ⚑ | core/infra (공유 계약층) | `config.py` · `protocol.py` · `llm.py` · `main.py` |
+| [core-infra.md](core-infra.md) ⚑ | core/infra (공유 계약층) | `config.py` · `protocol.py` · `llm/` · `main.py` |
 
 ⚑ core/infra 이슈는 대개 여러 도메인에 파급된다 — 루트 [`CLAUDE.md`](../../CLAUDE.md) "변경 시
 확산" 표와 함께 본다.

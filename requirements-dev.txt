@@ -1,0 +1,8 @@
+# 개발/테스트 전용 의존성 — 서버 실행에는 필요 없다.
+#
+#   pip install -r requirements-dev.txt
+#   pytest tests/ -q          # 반드시 리포 루트에서 (deepassist·rag 절대 import 해석)
+#
+# 테스트는 네트워크·claude-agent-sdk·LiteLLM 없이 돈다. HTTP는 Fetcher 스텁으로 주입하고
+# (deepassist/llm/base.py), 프로바이더는 순수 계약이라 단독으로 다룰 수 있다.
+pytest>=8.0

@@ -53,15 +53,103 @@ RAG(`rag/`)를 쓰지 않는다면 `requirements.txt`의 RAG 블록은 생략해
 
 ```bash
 python -m vllm.entrypoints.openai.api_server \
-    --model <모델경로/ID> --served-model-name minimax-m2.5 --port 8080
+    --model <모델경로/ID> \
+    --served-model-name minimax-m2.5 \   # ← 이름 체인의 시작점 (아래 참조)
+    --host 0.0.0.0 --port 8080
 ```
 
-DeepAssist는 서빙 모델명을 선언하지 않고 `VLLM_BASE_URL/v1/models`로 읽는다(설정 패널의 모델 목록).
+| 옵션 | 의미 |
+|---|---|
+| `--served-model-name` | `/v1/models`가 돌려주는 id. **LiteLLM `config.yaml`의 `litellm_params.model`이 이 이름을 가리켜야 한다.** |
+| `--host 0.0.0.0` | LiteLLM이 같은 호스트면 생략 가능. 다른 머신이면 필수 |
+| `--api-key <키>` | (선택) vLLM에 공통 키 1개를 걸 때. DeepAssist는 이 키를 다루지 않고 **LiteLLM이 보관**한다 |
+
+확인:
+
+```bash
+curl http://localhost:8080/v1/models      # {"data":[{"id":"minimax-m2.5",...}]}
+```
+
+> **vLLM은 사용자별 예산 개념이 없다.** 키를 안 쓰거나 공통 키 1개를 쓰며, 그 키는 LiteLLM
+> `config.yaml`에만 둔다. 사용자별 키(BYOK)는 OpenAI 쪽에만 해당한다.
 
 ### 2) (외부) LiteLLM — Anthropic ↔ OpenAI 변환, 4000
 
-이 리포는 LiteLLM 설정·기동을 관리하지 않는다. 직접 실행하고, `.env`의 `ANTHROPIC_BASE_URL`이
-그 주소를 가리키게 한다. **LiteLLM의 `model_name`과 `.env`의 `DEEPASSIST_MODEL`이 반드시 일치**해야 한다.
+Agent SDK(Claude Code CLI)는 **Anthropic `/v1/messages` 포맷만** 말하고 vLLM·OpenAI는 OpenAI
+포맷만 말한다. LiteLLM이 그 사이를 잇는 **필수 번역 계층**이다(배경·기각한 대안:
+[`docs/adr/0001-keep-litellm.html`](docs/adr/0001-keep-litellm.html)).
+
+이 리포는 LiteLLM 설정·기동을 관리하지 않는다. 아래를 참고해 직접 운영한다.
+
+#### `config.yaml`
+
+```yaml
+model_list:
+  # vLLM — 서버 소유 키(또는 없음)
+  - model_name: minimax-m2.5                 # ← 클라가 요청하는 이름 = .env DEEPASSIST_MODEL
+    litellm_params:
+      model: hosted_vllm/minimax-m2.5        # ← vLLM --served-model-name 과 일치
+      api_base: http://localhost:8080/v1
+      # api_key: os.environ/VLLM_SHARED_KEY  # vLLM에 --api-key를 걸었을 때만
+
+  # OpenAI
+  - model_name: gpt-4o-mini
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY  # .env ANTHROPIC_AUTH_TOKEN 과 일치시킨다
+
+litellm_settings:
+  request_timeout: 1800    # ⚠ DEEPASSIST_TOOL_MAX_TIMEOUT(1800)과 맞출 것
+  drop_params: true        # 백엔드가 모르는 파라미터로 400이 나는 것을 방지
+```
+
+```bash
+litellm --config config.yaml --port 4000
+```
+
+#### ⚠ 이름 체인 — 한 곳만 어긋나도 조용히 실패한다
+
+```
+.env DEEPASSIST_MODEL   ==  LiteLLM model_name
+                            └─ litellm_params.model  ==  vLLM --served-model-name
+```
+
+확인:
+
+```bash
+curl http://localhost:4000/v1/models \
+  -H "Authorization: Bearer $LITELLM_MASTER_KEY"     # model_name 목록
+curl http://localhost:4000/health \
+  -H "Authorization: Bearer $LITELLM_MASTER_KEY"     # 각 백엔드 도달 여부
+```
+
+#### 타임아웃 정합
+
+LiteLLM의 요청 타임아웃이 DeepAssist의 도구 타임아웃보다 짧으면, 긴 생성 도중 LiteLLM이 먼저
+끊는다. 그러면 서버 로그에는 SDK 예외만 남아 원인을 짚을 수 없다. `request_timeout`을
+`DEEPASSIST_TOOL_MAX_TIMEOUT`(기본 1800)과 **명시적으로 같게** 둔다.
+
+#### 다중 클라이언트 — 서브에이전트 팬아웃
+
+`DEEPASSIST_ALLOW_SUBAGENTS=1`(기본)이면 **한 사용자의 한 턴이 동시 요청 5~10개**가 된다.
+사용자가 늘면 vLLM 배치 용량에서 경합이 생기고, 증상은 LiteLLM이 아니라 DeepAssist 쪽에서
+"가끔 멈춘다"로 나타난다. Claude Code가 모든 요청에 붙이는 헤더로 LiteLLM 로그에서 분해할 수 있다:
+
+| 헤더 | 용도 |
+|---|---|
+| `x-claude-code-session-id` | 세션 단위 집계 |
+| `x-claude-code-agent-id` | **서브에이전트 단위** 집계 |
+| `x-claude-code-parent-agent-id` | 상위 에이전트 추적 |
+
+#### 예정 변경 (미적용 — 검증 대기)
+
+사용자별 키·예산 분리(BYOK)와 모델 목록 일원화가 설계되어 있으나 **실서버 검증 전이라 아직
+적용하지 않았다.** 결정·검증 절차는
+[`docs/adr/0002-byok-auth-split.html`](docs/adr/0002-byok-auth-split.html) ·
+[`docs/adr/0004-model-namespace.html`](docs/adr/0004-model-namespace.html) 참조.
 
 ### 3) `.env` 설정
 
@@ -79,8 +167,8 @@ cp .env.sample .env
 | `DEEPASSIST_SMALL_MODEL` | 백그라운드/small 모델. 비우면 `DEEPASSIST_MODEL` 사용 |
 | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | 로컬/폐쇄망 필수(기본 `1`). 끄면 텔레메트리·자동업데이트가 외부로 나가 실패/행 |
 | `VLLM_BASE_URL` | vLLM 주소 — 모델 목록 조회·연결 테스트 전용(실행 경로 아님) |
-| `DEEPASSIST_DEFAULT_PROVIDER` | 설정 패널 기본 활성 provider (`vLLM` \| `OpenAI`) |
-| `OPENAI_BASE_URL` · `OPENAI_MODEL` · `OPENAI_API_KEY` | OpenAI 백엔드(선택). Key는 webview로 내려가지 않고 서버측 폴백만 |
+| `DEEPASSIST_DEFAULT_PROVIDER` | 설정 패널 기본 활성 provider (`vLLM` \| `OpenAI`). 기본 `OpenAI` |
+| `OPENAI_BASE_URL` · `OPENAI_MODEL` · `OPENAI_API_KEY` | OpenAI 백엔드. **설정 패널 초기 채움값으로 webview에 내려간다** — 비우면 UI도 빈칸. ⚠ Key는 아래 "키 운영" 필독 |
 | `DEEPASSIST_HOST` · `DEEPASSIST_PORT` | 기본 `0.0.0.0:8000`. 외부 접속을 받으려면 `0.0.0.0` 유지 |
 | `KNOWLEDGE_BASE_DIR` | RAG 벡터 DB 경로 (기본 `~/.deepassist/knowledge`) |
 | `DEEPASSIST_MCP_SERVERS` | 외부 MCP 서버 등록 JSON (선택) |
@@ -97,6 +185,37 @@ curl http://localhost:8000/api/health
 ```
 
 방화벽/보안그룹에서 **8000 포트가 클라이언트에 열려 있어야** 한다.
+
+### 5) LLM 프로바이더 · 키 운영
+
+`.env`의 프로바이더 값은 **설정 패널의 초기 채움값**으로 클라이언트에 전달된다(`session_init`).
+값이 없으면 UI도 빈칸이다 — 코드에 하드코딩 기본값을 두지 않는다.
+
+| `.env` | 설정 패널에서 |
+|---|---|
+| `DEEPASSIST_DEFAULT_PROVIDER` | 미선택 시 활성화될 프로바이더 |
+| `OPENAI_BASE_URL` · `OPENAI_MODEL` | 해당 입력란 초기값 |
+| `OPENAI_API_KEY` | API Key 입력란 초기값 |
+
+사용자가 패널에서 입력한 값이 **항상 우선**하고, 비워 보내면 서버 `.env`로 폴백한다.
+
+> #### ⚠️ `OPENAI_API_KEY`는 다중 사용자 서버에서 반드시 비워 둔다
+>
+> 이 값은 접속한 **모든 클라이언트의 webview로 전달**된다. 채워 두면 아무도 값을 바꾸지 않는
+> 한 전원이 서버 소유자의 키로 호출하게 되고, 예산이 고갈되는 순간 **전원이 에이전트를 쓸 수
+> 없게 된다.**
+>
+> | 운영 형태 | `OPENAI_API_KEY` |
+> |---|---|
+> | 여러 사용자가 한 서버에 접속 | **비워 둔다** — 각자 설정 패널에 자기 키를 입력 |
+> | 단독 개발 | 채워도 된다(편의) |
+>
+> 사용자별 예산 분리를 구조적으로 보장하는 방식(BYOK)은 설계만 되어 있고 실서버 검증 전이다 →
+> [`docs/adr/0002-byok-auth-split.html`](docs/adr/0002-byok-auth-split.html).
+
+프로바이더를 추가하려면 서버 `deepassist/llm/`에 클래스 1개 + `registry.py`에 한 줄이면 된다.
+UI는 서버가 내려주는 `capabilities`(키 필요 여부·모델 조회 방식)로 입력란을 그리므로
+**확장(vsix) 재배포가 필요 없다** → [`docs/adr/0003-provider-abstraction.html`](docs/adr/0003-provider-abstraction.html).
 
 ---
 

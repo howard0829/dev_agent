@@ -20,7 +20,7 @@
 | **tools** | `deepassist/tools/` | 위임 MCP(`delegated`) + knowledge MCP(`knowledge`) | `config.CLIENT_TOOL_NAME`·`DELEGATED_TOOLS`, `rag.search` API, `AsyncBridge.request` |
 | **rag** | `rag/` | 자기완결 지식/벡터 서브시스템(마크다운 청킹·임베딩·검색). 코드 RAG는 폐기 | `rag.search`의 public 함수 시그니처 |
 | **vscode-client** | `deepassist-vscode/` | connection·executor·providers·webview (클라 도구 native 실행) | `protocol` 필드명, `CLIENT_TOOL_NAME`이 기대하는 도구명 |
-| **core/infra** ⚑ | `config.py`·`protocol.py`·`llm.py`·`main.py` | 설정 SSOT·프로토콜 계약·LLM 연결·앱 진입 | **공유 계약층 — 세션 분할 대상 아님. 바꾸면 전 도메인 파급** |
+| **core/infra** ⚑ | `config.py`·`protocol.py`·`llm/`·`main.py` | 설정 SSOT·프로토콜 계약·LLM 연결·앱 진입 | **공유 계약층 — 세션 분할 대상 아님. 바꾸면 전 도메인 파급** |
 
 ⚑ `core/infra`는 "누구의 것도 아닌 공유 기반"이다. 여기를 바꾸는 작업은 단일 도메인 세션이 아니라
 루트 CLAUDE.md의 확산 표를 전개하는 **교차 작업**으로 다룬다.

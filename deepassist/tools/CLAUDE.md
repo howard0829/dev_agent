@@ -22,7 +22,7 @@ DeepAssist는 **단일 이벤트 루프에 다수 클라이언트**를 태운다
 클라이언트**의 WS 수신 루프·위임 왕복·heartbeat·**중지 요청**이 함께 멈춘다.
 (실측: 2s짜리 rag 검색 = 이벤트 루프 지연 2.05s → offload 후 63ms.)
 
-- 동기 라이브러리 호출은 **`asyncio.to_thread`로 offload**한다(`llm.py`도 같은 패턴).
+- 동기 라이브러리 호출은 **`asyncio.to_thread`로 offload**한다(`llm/base.py`의 `urllib_fetch`도 같은 패턴).
   무거운 지연 import(`from rag import search`가 langchain·faiss·sentence-transformers를 끌어온다)도
   스레드 안에 두어야 한다 — 첫 호출의 모델 로드가 가장 오래 막는다.
 - `rag/`는 **락 없는 모듈 전역 상태**를 쓴다 — `rag.search._rag_cache`(DB 캐시),

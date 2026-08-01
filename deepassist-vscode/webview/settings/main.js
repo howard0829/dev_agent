@@ -51,6 +51,10 @@
                         $('vllm-url').value = providerDefault('vLLM', 'default_url', 'http://localhost:8080');
                     if (!currentConfig.openaiBaseUrl)
                         $('openai-url').value = providerDefault('OpenAI', 'default_url', 'https://api.openai.com/v1');
+                    // API Key도 서버 .env(OPENAI_API_KEY)를 초기값으로 받는다. 사용자가 이미
+                    // 입력한 값이 있으면 건드리지 않는다. .env가 비어 있으면 빈칸 유지.
+                    if (!currentConfig.apiKey)
+                        $('api-key').value = providerDefault('OpenAI', 'default_api_key', '');
                     renderProviderRadios();
                     onProviderChange(currentProvider);
                 }
@@ -82,7 +86,9 @@
             || providerDefault('vLLM', 'default_url', 'http://localhost:8080');
         $('openai-url').value = currentConfig.openaiBaseUrl
             || providerDefault('OpenAI', 'default_url', 'https://api.openai.com/v1');
-        $('api-key').value = currentConfig.apiKey || '';
+        // API Key 초기값: 사용자 저장값 → 서버 .env(OPENAI_API_KEY). 둘 다 없으면 빈칸.
+        $('api-key').value = currentConfig.apiKey
+            || providerDefault('OpenAI', 'default_api_key', '');
         $('model-input').value = currentConfig.model || '';
         currentProvider = currentConfig.llmProvider || defaultProvider || 'vLLM';
         // 이전에 저장된 provider(예: 삭제된 Ollama)가 목록에 없으면 첫 프로바이더로 보정.
