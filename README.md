@@ -144,12 +144,50 @@ LiteLLM의 요청 타임아웃이 DeepAssist의 도구 타임아웃보다 짧으
 | `x-claude-code-agent-id` | **서브에이전트 단위** 집계 |
 | `x-claude-code-parent-agent-id` | 상위 에이전트 추적 |
 
-#### 예정 변경 (미적용 — 검증 대기)
+#### 인증 모드 — `legacy` / `byok`
 
-사용자별 키·예산 분리(BYOK)와 모델 목록 일원화가 설계되어 있으나 **실서버 검증 전이라 아직
-적용하지 않았다.** 결정·검증 절차는
-[`docs/adr/0002-byok-auth-split.html`](docs/adr/0002-byok-auth-split.html) ·
-[`docs/adr/0004-model-namespace.html`](docs/adr/0004-model-namespace.html) 참조.
+`.env`의 `DEEPASSIST_AUTH_MODE`가 **어떤 자격증명이 어디로 나가는지**를 결정한다.
+
+| | `legacy` (기본) | `byok` |
+|---|---|---|
+| 프록시 인증 | `Authorization: Bearer <프록시 키>` | `x-litellm-api-key: <프록시 키>` |
+| 업스트림 인증 | 프록시 키(= 서버 소유) | **사용자 키** → `x-api-key` |
+| 과금 주체 | 서버 소유자 | **각 사용자** |
+| vLLM 요청에 키 | 실림 | **안 실림** (예산 없음 + 누출 방지) |
+
+`byok`를 쓰려면 LiteLLM에 다음이 필요하다.
+
+```yaml
+litellm_settings:
+  forward_llm_provider_auth_headers: true   # v1.82+
+model_list:
+  - model_name: gpt-4o-mini
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_FALLBACK_KEY   # 클라이언트 x-api-key가 우선한다
+    forward_client_headers_to_llm_api: true     # 가능하면 모델 그룹 단위로 건다
+```
+
+> ⚠️ **`byok`는 코드 배선만 끝났고 실서버 검증 전이다.** 기본값이 `legacy`이므로 이 값을
+> 바꾸지 않는 한 동작은 종전과 같다. 아래를 통과한 뒤 전환할 것:
+>
+> ```bash
+> curl $LITELLM/v1/messages \
+>   -H "x-litellm-api-key: $PROXY_KEY" -H "x-api-key: $USER_OPENAI_KEY" \
+>   -H "anthropic-version: 2023-06-01" \
+>   -d '{"model":"gpt-4o-mini","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}'
+> # → OpenAI 대시보드에서 **사용자 계정에 과금됐는지** 확인. 이것이 진짜 검증이다.
+> ```
+>
+> 알려진 제약: LiteLLM 이슈 [#15237](https://github.com/BerriAI/litellm/issues/15237)로
+> **커스텀 프로바이더(vLLM 등)에는 BYOK가 전달되지 않는다**(수정 계획 없음). vLLM에 예산이
+> 없어 무해하지만, vLLM 측에 키·예산이 도입되면 재검토가 필요하다.
+> 배경·기각한 대안: [`docs/adr/0002-byok-auth-split.html`](docs/adr/0002-byok-auth-split.html).
+
+#### 예정 변경 (미적용)
+
+모델 목록을 LiteLLM `/v1/models`로 일원화하는 건은 아직 적용하지 않았다 →
+[`docs/adr/0004-model-namespace.html`](docs/adr/0004-model-namespace.html).
 
 ### 3) `.env` 설정
 
@@ -162,7 +200,8 @@ cp .env.sample .env
 | 변수 | 의미 |
 |---|---|
 | `ANTHROPIC_BASE_URL` | 외부 LiteLLM 접속 URL (예: `http://localhost:4000`) |
-| `ANTHROPIC_AUTH_TOKEN` | LiteLLM 인증 토큰. master_key 미사용이면 `dummy` |
+| `DEEPASSIST_LITELLM_KEY` | LiteLLM **프록시 인증** 키. master_key 미사용이면 `dummy`. 구 이름 `ANTHROPIC_AUTH_TOKEN`도 인식 |
+| `DEEPASSIST_AUTH_MODE` | `legacy`(기본) \| `byok` — 아래 "인증 모드" 참조. **byok는 검증 전** |
 | `DEEPASSIST_MODEL` | **LiteLLM의 `model_name`과 동일해야 함** (예: `minimax-m2.5`) |
 | `DEEPASSIST_SMALL_MODEL` | 백그라운드/small 모델. 비우면 `DEEPASSIST_MODEL` 사용 |
 | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | 로컬/폐쇄망 필수(기본 `1`). 끄면 텔레메트리·자동업데이트가 외부로 나가 실패/행 |

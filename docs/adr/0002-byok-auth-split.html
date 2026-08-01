@@ -19,6 +19,17 @@
   </div>
 </header>
 
+<div class="note box">
+  <p><b>구현 상태 (2026-08-02)</b> — 코드 배선은 완료됐고 <code>.env</code>의
+  <code>DEEPASSIST_AUTH_MODE</code> 스위치로 켠다. <strong>기본값은 <code>legacy</code>(종전
+  동작)이므로 배포해도 동작이 바뀌지 않는다.</strong> 아래 §검증 ②가 통과한 뒤
+  <code>byok</code>로 전환하고, 안정화되면 스위치와 legacy 분기를 제거한다.</p>
+  <p>조립 로직은 <code>deepassist/llm/env.py</code>의 <code>build_agent_env()</code>에 있다 —
+  <code>_build_options()</code>가 SDK 의존이라 테스트에서 호출할 수 없어(개발 환경 SDK 0.1.50에
+  <code>skills</code> 필드 없음) <strong>SDK를 모르는 순수 함수로 분리</strong>했다. 누출 방지
+  규칙은 <code>tests/test_agent_env.py</code>가 음성 대조까지 포함해 고정한다.</p>
+</div>
+
 <h2>맥락</h2>
 
 <p>서버 1대에 여러 클라이언트가 동시 접속한다. <strong>사용자마다 예산이 걸린 자기 OpenAI 키를

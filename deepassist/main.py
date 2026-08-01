@@ -20,9 +20,14 @@ from .ws.session import prune_agent_cwd
 logger = logging.getLogger(__name__)
 
 # Agent SDK 서브프로세스가 프로세스 환경도 참조할 수 있으므로 fallback 주입.
+# ⚠ **권위 있는 값은 여기가 아니라 `llm/env.py`의 `build_agent_env()`다** — 실행마다 세션별로
+#   조립해 `options.env`로 넘긴다(인증 모드·키 누출 방지 포함). 아래는 그 경로를 타지 않는
+#   호출에 대한 안전망일 뿐이므로, 값 규칙을 여기에 복제하지 말 것.
+#   특히 byok 모드에서는 build_agent_env가 자식 env에서 ANTHROPIC_AUTH_TOKEN을 **제거**한다
+#   (남아 있으면 LiteLLM이 그 토큰으로 인증해 x-litellm-api-key 경로가 무력화된다).
 os.environ.setdefault("ANTHROPIC_BASE_URL", config.ANTHROPIC_BASE_URL)
-os.environ.setdefault("ANTHROPIC_AUTH_TOKEN", config.ANTHROPIC_AUTH_TOKEN)
-os.environ.setdefault("ANTHROPIC_API_KEY", config.ANTHROPIC_AUTH_TOKEN)
+os.environ.setdefault("ANTHROPIC_AUTH_TOKEN", config.LITELLM_PROXY_KEY)
+os.environ.setdefault("ANTHROPIC_API_KEY", config.LITELLM_PROXY_KEY)
 os.environ.setdefault("ANTHROPIC_SMALL_FAST_MODEL", config.SMALL_MODEL)
 os.environ.setdefault("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", config.DISABLE_NONESSENTIAL_TRAFFIC)
 # ⚠ CLAUDE_CONFIG_DIR는 여기에 **추가하지 말 것**. 주는 순간 CLI 설정 파일이
@@ -84,6 +89,8 @@ async def health():
         "version": __version__,
         "model": config.DEEPASSIST_MODEL,
         "anthropic_base_url": config.ANTHROPIC_BASE_URL,
+        # 인증 모드는 진단에 유용하다(어느 경로로 나가는지). ⚠ 키 자체는 절대 노출하지 말 것.
+        "auth_mode": config.AUTH_MODE,
     }
 
 

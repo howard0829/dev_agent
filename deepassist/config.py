@@ -48,6 +48,30 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 ANTHROPIC_BASE_URL = os.getenv("ANTHROPIC_BASE_URL", "").strip() or "http://127.0.0.1:4000"
 # 외부 LiteLLM의 인증 토큰. master_key 미사용이면 아무 값이나 가능(잘 되는 CLI는 "dummy" 사용).
 ANTHROPIC_AUTH_TOKEN = os.getenv("ANTHROPIC_AUTH_TOKEN", "").strip() or "dummy"
+# LiteLLM **프록시 인증** 키 — 위 토큰의 새 이름. 인증 모드(byok)에서는 이 값이
+# Authorization이 아니라 x-litellm-api-key 헤더로 나가므로, 이름을 목적에 맞게 바꿨다.
+# 구 ANTHROPIC_AUTH_TOKEN도 계속 받아들인다(기존 배포 호환).
+LITELLM_PROXY_KEY = os.getenv("DEEPASSIST_LITELLM_KEY", "").strip() or ANTHROPIC_AUTH_TOKEN
+
+
+def _auth_mode() -> str:
+    """인증 모드 검증 — 잘못된 값은 조용히 넘기지 않고 경고 후 legacy로 떨어뜨린다.
+
+    ⚠ byok는 LiteLLM `forward_llm_provider_auth_headers: true`(v1.82+)를 전제로 하며
+      **실서버 검증 전**이다(docs/adr/0002-byok-auth-split.html §검증 ②).
+      기본값이 legacy이므로 이 값을 바꾸지 않는 한 동작은 종전과 같다.
+    """
+    from .llm.env import AUTH_MODE_LEGACY, AUTH_MODES   # 순환 회피 — 함수 내부 import
+    raw = os.getenv("DEEPASSIST_AUTH_MODE", AUTH_MODE_LEGACY).strip().lower()
+    if raw not in AUTH_MODES:
+        logging.getLogger(__name__).warning(
+            "DEEPASSIST_AUTH_MODE=%r 는 알 수 없는 값이다 — %s 로 진행한다 (가능: %s)",
+            raw, AUTH_MODE_LEGACY, ", ".join(AUTH_MODES))
+        return AUTH_MODE_LEGACY
+    return raw
+
+
+AUTH_MODE = _auth_mode()
 # Agent SDK가 요청할 모델명 = 외부 LiteLLM의 model_name 과 반드시 일치해야 한다.
 DEEPASSIST_MODEL = os.getenv("DEEPASSIST_MODEL", "minimax-m2.5")
 # Claude Code는 백그라운드 작업에 small/fast 모델을 별도로 호출한다. 로컬 모델 환경에선

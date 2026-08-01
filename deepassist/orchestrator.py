@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
 import os
 import time
 
 from . import config
+from .llm import registry as llm_registry
+from .llm.env import AgentEnvSpec, MissingCredential, build_agent_env, redact_env
 from .prompts import DEEPASSIST_TOOL_GUIDE
 from .protocol import MessageType as MT
 from .ws.session import Session
@@ -318,20 +321,52 @@ def _dedupe_outputs(items: list[str]) -> list[str]:
     return out
 
 
-def _resolve_model(session: Session) -> str:
-    """실행에 쓸 모델명 결정. 클라 provider_config가 최우선.
+def _resolve_target(session: Session):
+    """실행에 쓸 (프로바이더, 접속 정보). 클라 provider_config가 최우선.
 
-    클라가 모델을 비워 보냈고(OpenAI 선택 시 설정 패널이 아직 모델을 안 채운 경우 등)
-    provider가 openai면 서버 .env(OPENAI_MODEL)로 폴백한다 → "OpenAI 모델명을 .env에서
-    받아온다"를 실행 경로에서도 보장. 그 외에는 기본 DEEPASSIST_MODEL.
+    폴백 규칙(클라 입력 > 서버 `.env`)은 `llm/base.py`의 `resolve()` **한 곳**에 있고
+    연결 테스트도 같은 함수를 지난다 — 테스트는 통과하는데 실행은 다른 곳으로 나가는
+    오탐이 구조적으로 생길 수 없다(ADR-0003).
+
+    모델만 마지막 폴백이 하나 더 있다: 클라도 프로바이더 `.env`도 비었으면
+    `DEEPASSIST_MODEL`(LiteLLM `model_name`)을 쓴다. 모델이 비면 SDK가 기본 Anthropic
+    모델명을 요청해 LiteLLM에서 404가 나기 때문이다.
     """
-    pc = session.provider_config or {}
-    model = (pc.get("model") or "").strip()
-    if model:
-        return model
-    if (pc.get("provider") or "").strip().lower() == "openai" and config.OPENAI_MODEL:
-        return config.OPENAI_MODEL
-    return config.DEEPASSIST_MODEL
+    provider, target = llm_registry.resolve(session.provider_config)
+    if not target.model:
+        target = dataclasses.replace(target, model=config.DEEPASSIST_MODEL)
+    return provider, target
+
+
+# 실행 오류 분류 — **원인이 확정되는 것만** 사람 말로 바꾼다(추측 금지).
+# 순서가 곧 우선순위다: quota 오류는 보통 429로도 오므로 rate limit보다 앞에 둔다.
+#
+# ⚠ Claude Code는 업스트림 오류 **문구를 매칭해** 자동 재시도·기능 비활성을 수행한다.
+#   여기서 하는 것은 UI 안내를 덧붙이는 것뿐이고 SDK가 받는 응답 본문은 건드리지 않는다.
+#   그리고 예외 원문은 **지우지 않는다** — 분류가 틀렸을 때 유일한 진단 수단이다.
+_ERROR_HINTS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ("llm_budget_exceeded",
+     ("insufficient_quota", "exceeded your current quota", "billing", "budget"),
+     "예산·쿼터가 소진되었습니다 — 사용 중인 API Key의 잔액/한도를 확인하세요."),
+    ("llm_auth_failed",
+     ("401", "unauthorized", "invalid api key", "invalid_api_key", "authentication_error"),
+     "LLM 인증에 실패했습니다 — 설정 패널의 API Key를 확인하세요."),
+    ("llm_rate_limited",
+     ("429", "rate limit", "rate_limit"),
+     "요청이 일시적으로 제한되었습니다(429) — 잠시 후 다시 시도하세요."),
+    ("llm_model_not_found",
+     ("404", "model not found", "does not exist"),
+     "모델을 찾을 수 없습니다 — LiteLLM의 model_name과 선택한 모델이 일치하는지 확인하세요."),
+)
+
+
+def _classify_agent_error(exc: BaseException) -> tuple[str, str]:
+    """(에러 코드, 안내 문구). 확정할 수 없으면 ("agent_error", "")."""
+    text = f"{type(exc).__name__}: {exc}".lower()
+    for code, hints, message in _ERROR_HINTS:
+        if any(hint in text for hint in hints):
+            return code, message
+    return "agent_error", ""
 
 
 class Orchestrator:
@@ -369,7 +404,13 @@ class Orchestrator:
         else:
             disabled_builtins += list(_SUBAGENT_TOOL_NAMES) + list(_SUBAGENT_HARVEST_TOOLS)
 
-        model = _resolve_model(session)
+        # 프로바이더·접속정보 해석 → SDK 서브프로세스 환경변수 조립.
+        # env 조립은 SDK를 모르는 순수 함수(llm/env.py)에 있다 — 여기서 결정되는 것이
+        # "어떤 자격증명이 어느 백엔드로 나가는가"라 테스트 가능해야 하기 때문이다.
+        # 키가 필요한데 없으면 MissingCredential이 올라간다(run()이 잡아 안내).
+        provider, target = _resolve_target(session)
+        agent_env = build_agent_env(provider, target, AgentEnvSpec.from_config())
+        model = target.model
         # 클라이언트 OS 자동 인식(명시값 → 경로 형식) 후 OS별 지시문 주입 — 모델이 대상 OS를
         # 명확히 인지해 서버(Linux) 기준으로 파일 접근을 거부하지 않게 한다. Windows/Linux 자동 대응.
         client_os = session.client_os()
@@ -405,22 +446,10 @@ class Orchestrator:
             # 남의 엔드포인트로 나간다(실측 2026-08-01).
             # 대가: `~/.claude/skills`·프로젝트 스킬은 탐색되지 않는다(내장 스킬만).
             setting_sources=[],
-            # 전체 부모 환경(PATH·HOME 등) + Anthropic 오버라이드를 함께 전달.
-            # small/fast 모델도 같은 LiteLLM 모델로 지정하지 않으면 기본 Haiku 호출로 실패.
+            # 전체 부모 환경(PATH·HOME 등) + Anthropic 오버라이드. 조립은 llm/env.py 참조
+            # (인증 모드·키 누출 방지·small 모델 고정이 모두 거기 있다).
             # ⚠ 이 env만으로는 접속이 보장되지 않는다 — 위 setting_sources와 한 세트다.
-            env={
-                **os.environ,
-                "ANTHROPIC_BASE_URL": config.ANTHROPIC_BASE_URL,
-                "ANTHROPIC_AUTH_TOKEN": config.ANTHROPIC_AUTH_TOKEN,
-                "ANTHROPIC_API_KEY": config.ANTHROPIC_AUTH_TOKEN,
-                "ANTHROPIC_MODEL": model,
-                "ANTHROPIC_SMALL_FAST_MODEL": config.SMALL_MODEL,
-                # 비필수 트래픽 차단 — 잘 되는 CLI와 동일. 미설정 시 실패/행의 주원인.
-                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": config.DISABLE_NONESSENTIAL_TRAFFIC,
-                # ⚠ CLAUDE_CONFIG_DIR는 넣지 말 것 — 주면 CLI 설정 파일이 디렉토리 안으로
-                # 옮겨가 기존 설정과 단절된다. config가 import 시점에 제거해 뒀으므로
-                # 위 **os.environ에도 남아 있지 않다(config.py `_pin_claude_config_dir`).
-            },
+            env=agent_env,
         )
         # cwd는 클라이언트(다른 OS) 경로가 아니라 서버의 유효 디렉토리로 지정한다.
         # session.workspace(예: d:\KDK\...)를 cwd로 쓰면 SDK 서브프로세스가
@@ -523,16 +552,18 @@ class Orchestrator:
             return
 
         session.begin_turn()
-        model = _resolve_model(session)
-        # 서브에이전트 허용 여부를 매 턴 남긴다 — "병렬이 안 도는데 왜?"를 로그 한 줄로 가른다.
-        # (.env의 DEEPASSIST_ALLOW_SUBAGENTS가 코드 기본값을 덮으므로 실효값을 찍어야 한다.)
-        logger.info("query 시작 — model=%s, base_url=%s, 서브에이전트=%s",
-                    model, config.ANTHROPIC_BASE_URL,
-                    "허용" if config.ALLOW_SUBAGENTS else "차단(DEEPASSIST_ALLOW_SUBAGENTS=0)")
         result_payload = None
         saw_result = False
         try:
             options = self._build_options(session)
+            # 서브에이전트 허용 여부와 **실제로 나가는 접속 설정**을 매 턴 남긴다.
+            # 연결 테스트는 서버 프로세스가 하고 에이전트는 SDK 서브프로세스가 하므로,
+            # env 주입이 어긋나는 사고(예: ~/.claude/settings.json이 덮어쓴 2026-08-01 건)는
+            # 테스트로 잡히지 않는다 — 이 한 줄이 "에이전트가 어디로 나갔는가"의 유일한
+            # 관측 지점이다. 자격증명은 redact_env가 마스킹한다(원문 로깅 금지).
+            logger.info("query 시작 — %s, auth=%s, 서브에이전트=%s",
+                        redact_env(getattr(options, "env", {}) or {}), config.AUTH_MODE,
+                        "허용" if config.ALLOW_SUBAGENTS else "차단(DEEPASSIST_ALLOW_SUBAGENTS=0)")
             full_prompt = self._augment_prompt(session, prompt)
             # 승인 게이트 활성 시 can_use_tool 콜백이 동작하려면 스트리밍 입력이 필요하다(§11-미검증).
             # 비활성(기본)이면 종전처럼 문자열 프롬프트 → 기본 경로 무변경.
@@ -709,15 +740,27 @@ class Orchestrator:
                         logger.warning("SDK 제너레이터 종료(aclose) 실패 — %s: %s "
                                        "(SDK가 살아남아 턴 종료 후에도 작업할 수 있다, §11)",
                                        type(e).__name__, e)
+        except MissingCredential as e:
+            # SDK를 띄웠다가 401로 죽으면 사용자는 원인을 알 수 없다 — **턴을 시작하기 전에**
+            # 거부하고 무엇을 해야 하는지 알린다. 종료 통지는 여기서도 반드시 나가야 한다.
+            logger.warning("자격증명 없음 — 턴 미시작: %s", e)
+            await session.send(MT.ERROR, {
+                "code": "missing_credential", "message": str(e)})
+            await self.finish_turn(session, result_payload)
+            return
         except asyncio.CancelledError:
             # 중지/리셋/연결종료. 통지는 이미 handler가 즉시 보냈을 수 있으므로 멱등 호출.
             await self.finish_turn(session, result_payload, stopped=True)
             raise
         except Exception as e:  # noqa: BLE001
             logger.exception("에이전트 실행 오류")
-            # 예외 타입명을 함께 노출 — LiteLLM 연결·SDK 옵션 오류 등 원인 파악용.
+            # 확정 가능한 원인만 사람 말로 덧붙인다. 예외 원문(타입명 포함)은 **지우지 않는다** —
+            # 분류가 틀렸거나 미분류일 때 유일한 진단 단서다.
+            code, hint = _classify_agent_error(e)
+            detail = f"{type(e).__name__}: {e}"
             await session.send(MT.ERROR, {
-                "code": "agent_error", "message": f"{type(e).__name__}: {e}"})
+                "code": code,
+                "message": f"{hint}\n({detail})" if hint else detail})
             # 오류로 끝나도 턴은 끝난 것이다. 이걸 안 보내면 UI가 영영 '실행 중'에 머문다.
             await self.finish_turn(session, result_payload)
             return

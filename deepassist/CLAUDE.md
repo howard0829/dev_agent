@@ -70,6 +70,11 @@ SDK 정리를 기다리지 않고 **먼저** 호출해 체감 지연을 0으로 
   연결 테스트와 실행이 공유하므로 "테스트는 통과하는데 실행은 다른 데로"가 생기지 않는다.
   프로바이더 추가 = 클래스 1개 + registry 1줄(UI는 `capabilities`로 그려져 vsix 재배포 불필요).
   HTTP는 `Fetcher` 주입 seam이라 테스트가 네트워크 없이 돈다(`tests/test_llm_registry.py`).
+  ⚠ **`llm/env.py`는 SDK 서브프로세스 env 조립의 유일한 출처**다(`build_agent_env`).
+  `_build_options()`가 `ClaudeAgentOptions(**opts)`를 만드는 탓에 SDK 없이는 호출할 수 없어,
+  *어떤 자격증명이 어느 백엔드로 나가는가*라는 가장 위험한 결정을 SDK 비의존 순수 함수로
+  떼어냈다. 인증 모드(`legacy`/`byok`)와 **vLLM에 키를 싣지 않는 누출 방지**가 여기 있으니,
+  `tests/test_agent_env.py`의 대조 테스트를 약화시키지 말 것.
 - `main.py` — FastAPI 앱·`/ws`·health 진입점.
 
 core/infra를 바꿔야 하면 단독 수정 금지 — 루트 CLAUDE.md 확산 표의 해당 행을 전개한다.
