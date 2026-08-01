@@ -1,8 +1,16 @@
 /*
  * 설정 webview 진입점.
- * - LLM 프로바이더 라디오 (visible/enabled 패턴)
- * - 모델 셀렉트박스 (Ollama·vLLM 라이브 조회) / 입력 (OpenAI)
- * - 연결 테스트
+ *
+ * ⚠ 이 파일은 **프로바이더 이름을 모른다**(ADR-0003). 어떤 입력란을 보일지·모델을 어떻게
+ *   고를지는 서버가 session_init으로 내려주는 capabilities가 결정한다:
+ *     needs_api_key          → API Key 입력란
+ *     supports_model_listing → 셀렉트(라이브 조회) / 아니면 모델명 직접 입력
+ *     editable_base_url      → Base URL 입력란
+ *   isVllm/isOpenAI 같은 분기를 다시 넣지 말 것 — 넣는 순간 프로바이더 추가마다
+ *   vsix를 다시 배포해야 한다.
+ *
+ * ⚠ 하드코딩 기본값도 넣지 말 것. 초기값의 유일한 출처는 서버 .env이며,
+ *   비어 있으면 **빈칸**이 정상이다.
  */
 
 (function () {
@@ -11,89 +19,70 @@
     const vscode = acquireVsCodeApi();
     const $ = (id) => document.getElementById(id);
 
-    // 기본 프로바이더 메타. 서버 session_init.config에서 덮어씀.
-    let providers = [
-        { id: 'vLLM', visible: true, enabled: true,
-            default_url: 'http://localhost:8080', default_model: '' },
-        { id: 'OpenAI', visible: true, enabled: true,
-            default_url: 'https://api.openai.com/v1', default_model: 'gpt-4o-mini' },
-    ];
-    let currentProvider = 'vLLM';
+    // 서버 session_init이 채운다. 하드코딩 목록을 두지 않는다 — 도착 전에는 아무것도 못 그린다.
+    let providers = [];
+    let currentProvider = '';
     let currentConfig = {};
     let defaultProvider = '';      // 서버 .env 기본 프로바이더 (미선택 시 활성)
     let userPicked = false;        // 사용자가 이 패널에서 프로바이더를 직접 눌렀는지
 
     // ── Extension → Webview ──
     window.addEventListener('message', (event) => {
-        const msg = event.data;
+        const msg = event.data || {};
+        const payload = msg.payload || {};
         switch (msg.type) {
             case 'init':
-                currentConfig = msg.payload.config || {};
-                if (msg.payload.providers) providers = msg.payload.providers;
-                if (msg.payload.default_provider) defaultProvider = msg.payload.default_provider;
+                currentConfig = payload.config || {};
+                if (payload.providers) providers = payload.providers;
+                if (payload.default_provider) defaultProvider = payload.default_provider;
                 hydrate();
                 break;
             case 'session_config':
-                if (msg.payload && msg.payload.providers) {
-                    providers = msg.payload.providers;
-                    if (msg.payload.default_provider) defaultProvider = msg.payload.default_provider;
-                    // 사용자가 이 세션에서 직접 프로바이더를 고르지 않았으면 서버 .env 기본값을 활성화.
+                if (payload.providers) {
+                    providers = payload.providers;
+                    if (payload.default_provider) defaultProvider = payload.default_provider;
+                    // 사용자가 이 세션에서 직접 고르지 않았으면 서버 .env 기본값을 활성화.
                     // (session_init이 패널 열기보다 늦게 도착한 경우 여기서 반영.)
-                    if (defaultProvider && !userPicked
-                        && providers.some((p) => p.id === defaultProvider && p.visible !== false)) {
+                    if (defaultProvider && !userPicked && findProvider(defaultProvider)) {
                         currentProvider = defaultProvider;
                     }
-                    // 서버 .env가 갱신되어 새 default_url이 도착한 경우, 사용자가
-                    // persist한 값이 없으면 UI에 반영. 사용자 입력은 항상 우선.
-                    if (!currentConfig.ollamaUrl)
-                        $('ollama-url').value = providerDefault('Ollama', 'default_url', 'http://localhost:11434');
-                    if (!currentConfig.vllmUrl)
-                        $('vllm-url').value = providerDefault('vLLM', 'default_url', 'http://localhost:8080');
-                    if (!currentConfig.openaiBaseUrl)
-                        $('openai-url').value = providerDefault('OpenAI', 'default_url', 'https://api.openai.com/v1');
-                    // API Key도 서버 .env(OPENAI_API_KEY)를 초기값으로 받는다. 사용자가 이미
-                    // 입력한 값이 있으면 건드리지 않는다. .env가 비어 있으면 빈칸 유지.
-                    if (!currentConfig.apiKey)
-                        $('api-key').value = providerDefault('OpenAI', 'default_api_key', '');
                     renderProviderRadios();
                     onProviderChange(currentProvider);
                 }
                 break;
             case 'connection_test_result':
-                showTestResult(msg.payload.ok, msg.payload.message);
+                showTestResult(payload.ok, payload.message);
                 break;
-            case 'ollama_models':
-                populateModelSelect(msg.payload.models || []);
-                break;
-            case 'vllm_models':
-                populateModelSelect(msg.payload.models || []);
+            case 'models':
+                populateModelSelect(payload.models || [], payload.error || '');
                 break;
         }
     });
 
-    /** providers[id].key를 안전 조회 — 서버 session_init이 아직 안 왔으면 fallback. */
-    function providerDefault(id, key, fallback) {
-        const p = providers.find((x) => x.id === id);
-        return (p && p[key]) || fallback;
+    function findProvider(id) {
+        return providers.find((p) => p.id === id && p.visible !== false) || null;
+    }
+
+    /** 현재 프로바이더의 capabilities. 서버 메타가 아직 없으면 전부 숨김(안전한 기본). */
+    function capsOf(id) {
+        const p = findProvider(id);
+        return (p && p.capabilities) || {
+            needs_api_key: false, supports_model_listing: false, editable_base_url: false,
+        };
+    }
+
+    /** providers[id][key]를 안전 조회. **폴백 기본값을 두지 않는다** — 없으면 빈 문자열. */
+    function providerDefault(id, key) {
+        const p = findProvider(id);
+        return (p && p[key]) || '';
     }
 
     function hydrate() {
         $('server-url').value = currentConfig.serverUrl || '';
-        // URL 초기값은 서버 .env(LLM_PROVIDERS.default_url) → 사용자 persisted 값 우선
-        $('ollama-url').value = currentConfig.ollamaUrl
-            || providerDefault('Ollama', 'default_url', 'http://localhost:11434');
-        $('vllm-url').value = currentConfig.vllmUrl
-            || providerDefault('vLLM', 'default_url', 'http://localhost:8080');
-        $('openai-url').value = currentConfig.openaiBaseUrl
-            || providerDefault('OpenAI', 'default_url', 'https://api.openai.com/v1');
-        // API Key 초기값: 사용자 저장값 → 서버 .env(OPENAI_API_KEY). 둘 다 없으면 빈칸.
-        $('api-key').value = currentConfig.apiKey
-            || providerDefault('OpenAI', 'default_api_key', '');
-        $('model-input').value = currentConfig.model || '';
-        currentProvider = currentConfig.llmProvider || defaultProvider || 'vLLM';
-        // 이전에 저장된 provider(예: 삭제된 Ollama)가 목록에 없으면 첫 프로바이더로 보정.
-        if (!providers.some((p) => p.id === currentProvider && p.visible !== false)) {
-            currentProvider = (providers.find((p) => p.visible !== false) || {}).id || 'vLLM';
+        currentProvider = currentConfig.llmProvider || defaultProvider || '';
+        // 저장된 provider가 목록에 없으면(예: 폐기된 Ollama) 첫 프로바이더로 보정.
+        if (!findProvider(currentProvider)) {
+            currentProvider = (providers.find((p) => p.visible !== false) || {}).id || '';
         }
         renderProviderRadios();
         onProviderChange(currentProvider);
@@ -106,7 +95,8 @@
             const disabled = p.enabled === false;
             const active = p.id === currentProvider;
             const cls = ['provider-pill', active ? 'active' : ''].filter(Boolean).join(' ');
-            return `<button class="${cls}" data-provider="${p.id}" ${disabled ? 'disabled' : ''}>${p.id}</button>`;
+            const label = p.label || p.id;
+            return `<button class="${cls}" data-provider="${p.id}" ${disabled ? 'disabled' : ''}>${label}</button>`;
         }).join('');
         container.querySelectorAll('.provider-pill').forEach((el) => {
             el.addEventListener('click', () => {
@@ -122,65 +112,50 @@
         });
     }
 
+    /** capabilities에 따라 입력란을 그리고 초기값을 채운다. */
     function onProviderChange(provider) {
-        const isOllama = provider === 'Ollama';
-        const isVllm = provider === 'vLLM';
-        const isOpenAI = provider === 'OpenAI';
+        const caps = capsOf(provider);
 
-        // Ollama·vLLM은 URL을 서버 .env(OLLAMA_BASE_URL/VLLM_BASE_URL)에 위임 — UI 숨김
-        $('row-ollama-url').style.display = 'none';
-        $('row-vllm-url').style.display = 'none';
-        $('row-openai-url').style.display = isOpenAI ? '' : 'none';
-        $('row-api-key').style.display = isOpenAI ? '' : 'none';
+        $('row-base-url').style.display = caps.editable_base_url ? '' : 'none';
+        $('row-api-key').style.display = caps.needs_api_key ? '' : 'none';
+        $('row-model-select').style.display = caps.supports_model_listing ? '' : 'none';
+        $('row-model-input').style.display = caps.supports_model_listing ? 'none' : '';
 
-        // Ollama·vLLM: 모델 셀렉트박스(라이브 조회), OpenAI: 모델 입력
-        $('model-select').parentElement.style.display = (isOllama || isVllm) ? '' : 'none';
-        $('row-model-input').style.display = isOpenAI ? '' : 'none';
+        // 초기값: 사용자가 저장한 값 → 서버 .env(default_*). 둘 다 없으면 빈칸.
+        $('base-url').value = currentConfig.baseUrl || providerDefault(provider, 'default_url');
+        $('api-key').value = currentConfig.apiKey || providerDefault(provider, 'default_api_key');
+        $('model-input').value = currentConfig.model || providerDefault(provider, 'default_model');
 
-        if (isOllama) {
-            requestOllamaModels();
-        } else if (isVllm) {
-            requestVllmModels();
-        } else if (isOpenAI) {
-            // OpenAI는 라이브 모델 조회가 없다. 빈 칸이면 서버 .env(OPENAI_MODEL/OPENAI_BASE_URL)에서
-            // 온 기본값으로 채운다 → "OpenAI 선택 시 모델명이 비어있음" 해소. 사용자 입력은 보존.
-            if (!$('model-input').value)
-                $('model-input').value = providerDefault('OpenAI', 'default_model', '');
-            if (!$('openai-url').value)
-                $('openai-url').value = providerDefault('OpenAI', 'default_url', 'https://api.openai.com/v1');
-        }
+        const hasEnvKey = !!(findProvider(provider) || {}).has_env_api_key;
+        $('api-key-hint').textContent = hasEnvKey
+            ? '비우면 서버 .env의 키를 사용합니다.'
+            : '이 키로 사용량이 과금됩니다.';
+
+        if (caps.supports_model_listing) requestModels();
+        else $('model-hint').textContent = '';
     }
 
-    function requestOllamaModels() {
-        // Ollama URL은 서버 .env(OLLAMA_BASE_URL)로 위임 — 항상 빈값. 숨겨진 #ollama-url의
-        // stale DOM 값(특히 1.0.0 업그레이드 시 gtas.ollamaUrl에 남은 실제 URL)을 보내면
-        // 모델 목록을 .env와 다른 서버에서 가져와 사용자가 없는 모델을 고르게 된다.
-        vscode.postMessage({
-            type: 'request_ollama_models',
-            ollamaUrl: '',
-        });
+    /** 모델 목록 조회 — 서버가 LiteLLM에서 가져온다(실행이 요청하는 이름과 동일). */
+    function requestModels() {
+        $('model-hint').textContent = '모델 목록을 불러오는 중...';
+        vscode.postMessage({ type: 'request_models', provider: currentProvider });
     }
 
-    function requestVllmModels() {
-        // vLLM URL도 서버 .env(VLLM_BASE_URL) 단일 출처 — 빈값으로 요청.
-        // 서버가 /v1/models를 호출해 실제 서빙 중인 모델(보통 1개)을 회신.
-        vscode.postMessage({
-            type: 'request_vllm_models',
-            vllmUrl: '',
-        });
-    }
-
-    function populateModelSelect(models) {
+    function populateModelSelect(models, error) {
         const select = $('model-select');
         const current = currentConfig.model || '';
         if (!models.length) {
             select.innerHTML = '<option value="">(모델을 가져올 수 없음)</option>';
+            $('model-hint').textContent = error || '모델 목록이 비어 있습니다.';
             return;
         }
         select.innerHTML = models.map((m) => {
             const sel = m === current ? 'selected' : '';
             return `<option value="${m}" ${sel}>${m}</option>`;
         }).join('');
+        // 저장값이 목록에 없으면 첫 항목이 선택된다 — 그 값을 즉시 반영해 UI와 실제를 맞춘다.
+        if (current && !models.includes(current)) persistConfig();
+        $('model-hint').textContent = error || '';
     }
 
     function showTestResult(ok, message) {
@@ -195,50 +170,41 @@
         el.textContent = '🔄 연결 테스트 중...';
     }
 
-    function persistConfig() {
-        // Ollama·vLLM 선택 시 URL을 비워서 서버 .env(OLLAMA_BASE_URL/VLLM_BASE_URL)로 위임.
-        // 모델은 Ollama·vLLM 모두 라이브 조회 셀렉트에서 사용자가 고른 값을 전송(실재 모델
-        // 보장 → 404 없음). 미선택이면 빈값 → 서버 _pick(client → env → default) 폴백.
-        const isOllama = currentProvider === 'Ollama';
-        const isVllm = currentProvider === 'vLLM';
-        const cfg = {
+    /** 현재 입력 상태 → 설정 객체. **강제 공백 처리를 넣지 말 것.** */
+    function collect() {
+        const caps = capsOf(currentProvider);
+        return {
             serverUrl: $('server-url').value,
             llmProvider: currentProvider,
-            ollamaUrl: isOllama ? '' : $('ollama-url').value,
-            vllmUrl: isVllm ? '' : $('vllm-url').value,
-            openaiBaseUrl: $('openai-url').value,
-            apiKey: $('api-key').value,
-            model: (isOllama || isVllm) ? $('model-select').value
-                : $('model-input').value,
+            baseUrl: caps.editable_base_url ? $('base-url').value : '',
+            apiKey: caps.needs_api_key ? $('api-key').value : '',
+            model: caps.supports_model_listing ? $('model-select').value : $('model-input').value,
         };
-        currentConfig = cfg;
-        vscode.postMessage({ type: 'persist_config', config: cfg });
     }
 
-    // 입력 변화 시 저장
-    ['server-url', 'ollama-url', 'vllm-url', 'openai-url', 'api-key', 'model-input']
-        .forEach((id) => {
-            $(id).addEventListener('change', persistConfig);
-        });
+    function persistConfig() {
+        currentConfig = collect();
+        vscode.postMessage({ type: 'persist_config', config: currentConfig });
+    }
+
+    ['server-url', 'base-url', 'api-key', 'model-input'].forEach((id) => {
+        $(id).addEventListener('change', persistConfig);
+    });
     $('model-select').addEventListener('change', persistConfig);
-    $('ollama-url').addEventListener('change', requestOllamaModels);
+    // Base URL이 바뀌면 그 엔드포인트 기준으로 목록을 다시 가져와야 일관된다.
+    $('base-url').addEventListener('change', () => {
+        if (capsOf(currentProvider).supports_model_listing) requestModels();
+    });
 
     $('connection-test-btn').addEventListener('click', () => {
         showPending();
-        // Ollama·vLLM URL은 서버 .env로 위임(빈값) — sendPrompt·persistConfig와 동일.
-        // 모델은 Ollama·vLLM 모두 라이브 조회 셀렉트 선택값으로 검증(실재 모델). 숨겨진
-        // 입력란(#ollama-url/#vllm-url)의 stale DOM URL을 보내면 테스트가 agent 실제 실행과
-        // 다른 엔드포인트를 검증해 오탐을 낸다. openai_url/api_key는 사용자 입력값이라 그대로 전송.
+        const cfg = collect();
         vscode.postMessage({
             type: 'test_connection',
-            provider: currentProvider,
-            ollamaUrl: '',
-            vllmUrl: '',
-            openaiBaseUrl: $('openai-url').value,
-            apiKey: $('api-key').value,
-            model: (currentProvider === 'Ollama' || currentProvider === 'vLLM')
-                ? $('model-select').value
-                : $('model-input').value,
+            provider: cfg.llmProvider,
+            baseUrl: cfg.baseUrl,
+            apiKey: cfg.apiKey,
+            model: cfg.model,
         });
     });
 

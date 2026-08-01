@@ -53,6 +53,8 @@ export async function activate(context: vscode.ExtensionContext) {
     const statusBar = new GtasStatusBar();
     context.subscriptions.push(statusBar, logger);
 
+    await migrateLegacySettings(context, logger);
+
     // ── 채팅 컨트롤러 + view + panel ──
     // 사이드바 view와 editor panel이 동일 controller를 공유 → 메시지 broadcast.
     const chatController = new ChatController(
@@ -196,15 +198,15 @@ export async function activate(context: vscode.ExtensionContext) {
         settingsProvider.handleTestResult(p.id || '', !!p.ok, p.message || '');
     });
 
-    wsClient.on('fetch_ollama_models_result' as any, (msg) => {
-        const p = msg.payload || {};
-        settingsProvider.handleOllamaModelsResult(p.id || '', Array.isArray(p.models) ? p.models : []);
-    });
-
-    wsClient.on('fetch_vllm_models_result' as any, (msg) => {
-        const p = msg.payload || {};
-        settingsProvider.handleVllmModelsResult(p.id || '', Array.isArray(p.models) ? p.models : []);
-    });
+    // 모델 목록 — 출처는 LiteLLM(model_name). 구 메시지(fetch_vllm_models_result)도 함께
+    // 받는다: 서버는 구버전 vsix 호환으로 두 이름을 모두 회신하고, 여기서 같은 핸들러로 모은다.
+    for (const type of ['fetch_models_result', 'fetch_vllm_models_result']) {
+        wsClient.on(type as any, (msg) => {
+            const p = msg.payload || {};
+            settingsProvider.handleModelsResult(
+                p.id || '', Array.isArray(p.models) ? p.models : [], p.error || '');
+        });
+    }
 
     wsClient.on('error', (msg) => {
         const m = msg.payload.message || '알 수 없는 에러';
@@ -486,6 +488,59 @@ async function handleModifiedFileAction(
     } catch (e: any) {
         vscode.window.showErrorMessage(`파일 열기 실패: ${e.message}`);
     }
+}
+
+/**
+ * 구버전 설정 1회 정리 (v0.1.12).
+ *
+ * **왜 필요한가.** 예전에는 프로바이더마다 별도 URL 키(`gtas.ollamaUrl`·`gtas.vllmUrl`·
+ * `gtas.openaiBaseUrl`)를 썼고, settings.json에 남은 stale 값이 서버 `.env`를 이기는 문제가
+ * 있었다. 그걸 "전송 시점에 URL·모델을 강제로 비운다"로 덮어 왔는데, 그 회피 때문에 설정
+ * 패널의 모델 선택이 아예 반영되지 않았다(장식). 회피를 걷어내려면 **원인인 stale 값을
+ * 실제로 제거**해야 한다 — 그게 이 마이그레이션이다.
+ *
+ * 한 번만 돌고(globalState 플래그), 실패해도 확장 기동을 막지 않는다.
+ */
+async function migrateLegacySettings(
+    context: vscode.ExtensionContext,
+    logger: { log: (m: string) => void },
+): Promise<void> {
+    const FLAG = 'deepassist.migratedSettings.v0_1_12';
+    if (context.globalState.get<boolean>(FLAG)) return;
+
+    const cfg = vscode.workspace.getConfiguration('gtas');
+    const removed: string[] = [];
+
+    // ① 폐기된 프로바이더별 URL 키. 모든 스코프에서 지운다(워크스페이스 값이 Global을 가린다).
+    for (const key of ['ollamaUrl', 'vllmUrl', 'openaiBaseUrl']) {
+        for (const scope of [
+            vscode.ConfigurationTarget.Global,
+            vscode.ConfigurationTarget.Workspace,
+            vscode.ConfigurationTarget.WorkspaceFolder,
+        ]) {
+            try {
+                if (cfg.inspect(key) === undefined) continue;
+                await cfg.update(key, undefined, scope);
+            } catch (_) {
+                // 워크스페이스 미오픈 등으로 쓰기 불가 — 무시(다음 기동에 다시 시도되지는 않지만
+                // 서버가 모르는 키라 남아 있어도 해가 없다).
+            }
+        }
+        removed.push(key);
+    }
+
+    // ② 폐기된 프로바이더(Ollama)가 선택돼 있으면 비운다 → 서버 .env 기본값으로 다시 시드된다.
+    try {
+        const provider = cfg.inspect<string>('llmProvider')?.globalValue;
+        if (provider && provider.toLowerCase() === 'ollama') {
+            await cfg.update('llmProvider', undefined, vscode.ConfigurationTarget.Global);
+            await cfg.update('model', undefined, vscode.ConfigurationTarget.Global);
+            removed.push('llmProvider(Ollama)');
+        }
+    } catch (_) { /* 무시 */ }
+
+    await context.globalState.update(FLAG, true);
+    logger.log(`⚙ 구버전 설정 정리 완료: ${removed.join(', ')}`);
 }
 
 export function deactivate() {}

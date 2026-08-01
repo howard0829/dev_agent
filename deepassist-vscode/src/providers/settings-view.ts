@@ -16,31 +16,29 @@ interface PendingTest {
     timer: ReturnType<typeof setTimeout>;
 }
 
+/** 서버가 내려주는 입력란 렌더링 규칙 (ADR-0003). */
+interface ProviderCapabilities {
+    needs_api_key: boolean;
+    supports_model_listing: boolean;
+    editable_base_url: boolean;
+}
+
 interface ProviderMeta {
     id: string;
+    label?: string;
     visible: boolean;
     enabled: boolean;
     default_url: string;
-    models?: string[];
     default_model: string;
+    default_api_key?: string;
+    has_env_api_key?: boolean;
+    capabilities?: ProviderCapabilities;
 }
 
-const DEFAULT_PROVIDERS: ProviderMeta[] = [
-    {
-        id: 'vLLM',
-        visible: true,
-        enabled: true,
-        default_url: '',
-        default_model: '',
-    },
-    {
-        id: 'OpenAI',
-        visible: true,
-        enabled: true,
-        default_url: 'https://api.openai.com/v1',
-        default_model: 'gpt-4o-mini',
-    },
-];
+// ⚠ 하드코딩 목록을 두지 않는다 — 프로바이더의 단일 출처는 서버 llm/registry.py이고
+//   session_init.config.providers로 내려온다. 여기에 기본값을 두면 서버와 조용히 드리프트하고,
+//   프로바이더를 추가할 때마다 vsix를 다시 배포해야 한다.
+const DEFAULT_PROVIDERS: ProviderMeta[] = [];
 
 export class SettingsViewProvider implements vscode.WebviewViewProvider {
     public static readonly viewType = 'gtas.settingsView';
@@ -49,8 +47,8 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
     private providers: ProviderMeta[] = [...DEFAULT_PROVIDERS];
     private defaultProvider = '';   // 서버 .env(DEEPASSIST_DEFAULT_PROVIDER) — 미선택 시 기본
     private pendingTests: Map<string, PendingTest> = new Map();
-    private pendingOllamaFetch: string | null = null;  // 최신 요청 id만 추적 (이전 요청 결과 무시)
-    private pendingVllmFetch: string | null = null;    // vLLM 모델 조회 최신 요청 id
+    // 모델 목록 조회 — 최신 요청 id만 추적(사용자가 빠르게 바꾸면 이전 결과는 버린다).
+    private pendingModelsFetch: string | null = null;
 
     constructor(
         private context: vscode.ExtensionContext,
@@ -79,12 +77,8 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                     await this._persistConfig(msg.config);
                     break;
 
-                case 'request_ollama_models':
-                    await this._fetchOllamaModels();
-                    break;
-
-                case 'request_vllm_models':
-                    await this._fetchVllmModels();
+                case 'request_models':
+                    this._fetchModels(msg.provider || '');
                     break;
 
                 case 'test_connection':
@@ -134,16 +128,16 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         // 사용자가 명시적으로 고른 값이 없으면 서버 .env 기본 프로바이더로 초기화.
         // (session_init이 패널 열기보다 늦게 와서 아직 시드가 안 됐을 수 있으므로 여기서도 보정.)
         const userProvider = cfg.inspect<string>('llmProvider')?.globalValue;
-        const llmProvider = userProvider ?? this.defaultProvider ?? cfg.get<string>('llmProvider', 'vLLM');
+        const llmProvider = userProvider ?? this.defaultProvider ?? cfg.get<string>('llmProvider', '');
         this.view?.webview.postMessage({
             type: 'init',
             payload: {
+                // ⚠ 하드코딩 기본값을 넣지 말 것 — 저장값이 없으면 빈 문자열이어야 webview가
+                //   서버 .env(default_*)로 채운다. 여기에 값을 두면 .env가 영원히 무시된다.
                 config: {
                     serverUrl: cfg.get<string>('serverUrl', ''),
                     llmProvider,
-                    ollamaUrl: cfg.get<string>('ollamaUrl', ''),
-                    vllmUrl: cfg.get<string>('vllmUrl', ''),
-                    openaiBaseUrl: cfg.get<string>('openaiBaseUrl', 'https://api.openai.com/v1'),
+                    baseUrl: cfg.get<string>('baseUrl', ''),
                     apiKey: cfg.get<string>('apiKey', ''),
                     model: cfg.get<string>('model', ''),
                 },
@@ -155,21 +149,18 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
 
     private async _persistConfig(c: any): Promise<void> {
         const cfg = vscode.workspace.getConfiguration('gtas');
-        // provider 전환 감지 → gtas.model 리셋(빈값). gtas.model은 provider들이 공유하는 단일
-        // 설정이라, 다른 provider에서 고른 stale 모델이 따라가면 서버가 그 값을 .env보다 우선
-        // 적용해 오작동(model not found)한다. 전환 시 비워 서버가 .env로 폴백하게 한다:
-        // vLLM은 라이브 조회, OpenAI는 서버 _resolve_model이 .env(OPENAI_MODEL)로 채운다.
-        // (설정 패널의 모델 표시는 webview가 provider default_model로 프리필 — 저장은 빈값 유지해
-        // .env를 단일 출처로 남긴다.) 같은 provider에서 모델만 바꾸면 리셋 안 함('override 유지').
+        // provider 전환 감지 → gtas.model·baseUrl 리셋(빈값). 이 값들은 provider들이 공유하는
+        // 단일 설정이라, 다른 provider에서 고른 stale 값이 따라가면 서버가 그것을 .env보다 우선
+        // 적용해 오작동(model not found)한다. 전환 시 비워 서버 .env로 폴백하게 하고, webview가
+        // 새 provider의 default_*로 다시 채운다. 같은 provider 안에서 바꾸면 리셋하지 않는다.
         if (c.llmProvider !== undefined && c.llmProvider !== cfg.get<string>('llmProvider', '')) {
             c.model = '';
+            c.baseUrl = '';
         }
         const keys: [string, any][] = [
             ['serverUrl', c.serverUrl],
             ['llmProvider', c.llmProvider],
-            ['ollamaUrl', c.ollamaUrl],
-            ['vllmUrl', c.vllmUrl],
-            ['openaiBaseUrl', c.openaiBaseUrl],
+            ['baseUrl', c.baseUrl],
             ['apiKey', c.apiKey],
             ['model', c.model],
         ];
@@ -183,9 +174,8 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
             }
             // 워크스페이스/폴더 스코프에 남은 값을 제거해 Global을 가리지 못하게 한다.
             // 이 값이 남아 있으면 sendPrompt의 cfg.get(병합 읽기)이 Global보다 워크스페이스를
-            // 우선 적용해, 연결 테스트(라이브 selection)는 vLLM인데 실제 실행은 Ollama로 가
-            // localhost:11434/api/chat 404가 나던 회귀가 발생한다. 단일 사용자 로컬 모델
-            // 가정상 provider/URL/모델의 per-workspace 분리는 사용하지 않음.
+            // 우선 적용해, 설정 패널에서 고른 것과 실제 실행 대상이 갈리는 회귀가 발생한다
+            // (과거 실측 사고). provider/URL/모델의 per-workspace 분리는 쓰지 않는다.
             for (const scope of [
                 vscode.ConfigurationTarget.Workspace,
                 vscode.ConfigurationTarget.WorkspaceFolder,
@@ -206,82 +196,39 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
     }
 
     /**
-     * Ollama 모델 목록을 서버 경유로 조회.
+     * 모델 목록 조회 — 서버 경유(WS). **출처는 LiteLLM의 model_name**이다(ADR-0004).
      *
-     * Settings 패널에서 Ollama 선택 시 URL이 숨겨지므로 클라이언트는 빈 ollama_url로
-     * 요청 → 서버가 .env(OLLAMA_BASE_URL)로 폴백. WS 미연결이면 빈 목록.
+     * 예전에는 프로바이더별로 다른 메시지(Ollama/vLLM)를 썼고 목록도 백엔드 서빙 id였다.
+     * 그 이름은 실행이 요구하는 LiteLLM model_name과 달라서 고른 값을 보내면 404가 났고,
+     * 그래서 "vLLM이면 모델을 항상 비워 보내는" 회피가 생겼다(= 셀렉트박스가 장식이 됨).
+     * 이제 목록과 실행이 같은 네임스페이스를 쓰므로 고른 값을 그대로 보낸다.
+     *
+     * 클라이언트가 직접 LLM에 붙지 않는 이유: vLLM/LiteLLM이 서버 사내망에만 있고
+     * 클라이언트는 외부에서 WS만 붙는 토폴로지에서도 동작해야 하기 때문. 미연결이면 빈 목록.
      */
-    private _fetchOllamaModels(): void {
+    private _fetchModels(provider: string): void {
         if (!this.wsClient.isConnected) {
-            this.view?.webview.postMessage({
-                type: 'ollama_models',
-                payload: { models: [] },
-            });
+            this._postModels([], 'DeepAssist 서버에 연결되어 있지 않습니다.');
             return;
         }
         const id = randomUUID();
-        this.pendingOllamaFetch = id;
-        // Ollama URL은 항상 서버 .env(OLLAMA_BASE_URL)로 위임 — stale 값 차단(계약 동기화 방어선).
-        const sent = this.wsClient.send('fetch_ollama_models', id, {
-            ollama_url: '',
-        });
+        this.pendingModelsFetch = id;
+        const sent = this.wsClient.send('fetch_models', id, { provider });
         if (!sent) {
-            this.pendingOllamaFetch = null;
-            this.view?.webview.postMessage({
-                type: 'ollama_models',
-                payload: { models: [] },
-            });
+            this.pendingModelsFetch = null;
+            this._postModels([], '모델 목록 요청을 보내지 못했습니다.');
         }
     }
 
-    /** wsClient의 fetch_ollama_models_result 메시지 라우터에서 호출. */
-    handleOllamaModelsResult(id: string, models: string[]): void {
-        // 사용자가 URL을 빠르게 바꿔 여러 요청을 보낸 경우, 마지막 요청 결과만 반영
-        if (id !== this.pendingOllamaFetch) return;
-        this.pendingOllamaFetch = null;
-        this.view?.webview.postMessage({
-            type: 'ollama_models',
-            payload: { models },
-        });
+    /** wsClient의 fetch_models_result 라우터에서 호출. */
+    handleModelsResult(id: string, models: string[], error = ''): void {
+        if (id !== this.pendingModelsFetch) return;   // 지난 요청의 지각 응답은 버린다
+        this.pendingModelsFetch = null;
+        this._postModels(models, error);
     }
 
-    /**
-     * vLLM 모델 목록을 서버 경유로 조회 (OpenAI 호환 /v1/models).
-     *
-     * vLLM URL은 서버 .env(VLLM_BASE_URL)가 단일 출처라 클라이언트는 빈 vllm_url로
-     * 요청 → 서버가 .env로 폴백. Ollama 조회와 동일 패턴. WS 미연결이면 빈 목록.
-     */
-    private _fetchVllmModels(): void {
-        if (!this.wsClient.isConnected) {
-            this.view?.webview.postMessage({
-                type: 'vllm_models',
-                payload: { models: [] },
-            });
-            return;
-        }
-        const id = randomUUID();
-        this.pendingVllmFetch = id;
-        // vLLM URL은 항상 서버 .env(VLLM_BASE_URL)로 위임 — stale 값 차단(계약 동기화 방어선).
-        const sent = this.wsClient.send('fetch_vllm_models', id, {
-            vllm_url: '',
-        });
-        if (!sent) {
-            this.pendingVllmFetch = null;
-            this.view?.webview.postMessage({
-                type: 'vllm_models',
-                payload: { models: [] },
-            });
-        }
-    }
-
-    /** wsClient의 fetch_vllm_models_result 메시지 라우터에서 호출. */
-    handleVllmModelsResult(id: string, models: string[]): void {
-        if (id !== this.pendingVllmFetch) return;
-        this.pendingVllmFetch = null;
-        this.view?.webview.postMessage({
-            type: 'vllm_models',
-            payload: { models },
-        });
+    private _postModels(models: string[], error: string): void {
+        this.view?.webview.postMessage({ type: 'models', payload: { models, error } });
     }
 
     /**
@@ -323,18 +270,16 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
             }, 15000);
             this.pendingTests.set(id, { resolve, timer });
 
-            // Ollama·vLLM URL은 서버 .env로 위임 — 빈값으로 보내야 서버 _pick이 .env로
-            // 폴백한다. 모델은 Ollama·vLLM 모두 라이브 조회 셀렉트에서 고른 값을 그대로
-            // 검증(실재 모델이라 404 없음). 미선택이면 빈값 → 서버가 사용 가능 목록만 회신.
-            // openai_base_url/api_key는 사용자 입력값이라 그대로 통과.
-            const model = req.model || '';
+            // 사용자 입력을 **그대로** 보낸다. 빈값이면 서버가 .env로 폴백하고, 그 폴백
+            // 규칙은 실행과 같은 함수(llm/base.py resolve())에 있다 — 테스트는 통과하는데
+            // 실행은 다른 곳으로 나가는 오탐이 구조적으로 생기지 않는다(ADR-0003).
+            // ⚠ 예전처럼 URL을 강제로 비워 보내지 말 것: 그건 stale 설정값 문제의 회피였고,
+            //   근본 원인은 확장 activate 시 1회 마이그레이션으로 제거했다.
             const sent = this.wsClient.send('test_llm_connection', id, {
                 provider,
-                ollama_url: '',
-                vllm_url: '',
-                openai_base_url: req.openaiBaseUrl || '',
+                base_url: req.baseUrl || '',
                 api_key: req.apiKey || '',
-                model,
+                model: req.model || '',
             });
             if (!sent) {
                 clearTimeout(timer);

@@ -184,10 +184,17 @@ model_list:
 > 없어 무해하지만, vLLM 측에 키·예산이 도입되면 재검토가 필요하다.
 > 배경·기각한 대안: [`docs/adr/0002-byok-auth-split.html`](docs/adr/0002-byok-auth-split.html).
 
-#### 예정 변경 (미적용)
+#### 설정 패널의 모델 목록 = LiteLLM `model_name`
 
-모델 목록을 LiteLLM `/v1/models`로 일원화하는 건은 아직 적용하지 않았다 →
-[`docs/adr/0004-model-namespace.html`](docs/adr/0004-model-namespace.html).
+설정 패널은 `GET {LiteLLM}/v1/models`로 **등록된 `model_name` 목록**을 그대로 보여준다.
+사용자가 고른 값이 곧 `ANTHROPIC_MODEL`이 되므로 이름이 어긋날 여지가 없다.
+
+- `model_name`에 `vllm/` · `openai/` 접두사를 쓰면 프로바이더별로 자동 분류된다.
+- **접두사는 강제하지 않는다.** 없는 이름(예: `minimax-m2.5`)은 모든 프로바이더에서 보인다.
+- LiteLLM 조회가 실패하면 프로바이더 직접 조회로 폴백하고 **경고를 함께 표시**한다.
+  이때 목록은 백엔드 서빙 id라 `model_name`과 다를 수 있어 실행에서 404가 날 수 있다.
+
+배경: [`docs/adr/0004-model-namespace.html`](docs/adr/0004-model-namespace.html).
 
 ### 3) `.env` 설정
 

@@ -20,8 +20,7 @@ export type MessageType =
     | 'clarification_response'                                     // AskUser 질문에 대한 사용자 답변
     | 'user_reject_change'                                         // 사용자가 파일 변경 거부·되돌림
     | 'test_llm_connection'                                        // 설정 패널 연결 테스트 (서버 경유)
-    | 'fetch_ollama_models'                                        // Ollama 모델 목록 조회 (서버 경유)
-    | 'fetch_vllm_models'                                          // vLLM 모델 목록 조회 (서버 경유)
+    | 'fetch_models'                                               // 모델 목록 조회 (서버 경유, 출처=LiteLLM)
     // Server → Client
     | 'tool_request' | 'status_update' | 'progress_update'
     | 'tool_cancel'                                                // 서버가 위임 왕복을 포기 → 실행 중단
@@ -33,8 +32,8 @@ export type MessageType =
     | 'approval_resolved'                                          // 승인 게이트 해소 통지 (카드 닫기)
     | 'clarification_request'                                      // AskUser — 구현 중 사용자에게 질문
     | 'test_llm_connection_result'                                 // 설정 패널 연결 테스트 응답
-    | 'fetch_ollama_models_result'                                 // Ollama 모델 목록 응답
-    | 'fetch_vllm_models_result'                                   // vLLM 모델 목록 응답
+    | 'fetch_models_result'                                        // 모델 목록 응답
+    | 'fetch_vllm_models_result'                                   // 〃 (구 이름, 서버 호환용)
     // 양방향
     | 'ping' | 'pong';
 
@@ -288,27 +287,23 @@ export class WSClient {
             return;
         }
 
-        // Settings 패널의 LLM 프로바이더·모델·엔드포인트를 매 요청마다 동봉.
-        // 서버 _run_agent_sync는 provider_config가 채워져 있으면 환경변수 기본값보다
-        // 이쪽을 우선 적용 — 사용자가 패널에서 vLLM/Ollama/OpenAI를 토글하면 다음 프롬프트
-        // 부터 즉시 반영. apiKey는 OpenAI HTTPS 엔드포인트에만 의미가 있으며, vLLM/Ollama
-        // 호출 시 서버는 무시.
+        // Settings 패널의 프로바이더·모델·엔드포인트·키를 매 요청마다 동봉한다.
+        // 서버는 provider_config가 채워져 있으면 .env 기본값보다 이쪽을 우선 적용하므로,
+        // 패널에서 바꾸면 다음 프롬프트부터 즉시 반영된다.
         const cfg = vscode.workspace.getConfiguration('gtas');
-        // vLLM은 모델을 서버 .env(VLLM_DEFAULT_MODEL)에 위임한다(패널의 모델 입력란도 숨김).
-        // 다른 프로바이더에서 고른 stale gtas.model이 남아 있으면 서버 _pick이 그 값을
-        // .env보다 우선 적용해 .env 변경이 무시되므로, vLLM이면 전송 시점에 강제로 비운다.
-        const provider = cfg.get<string>('llmProvider', '') || '';
-        // Ollama·vLLM URL은 Settings 패널에서 hidden — 서버 .env(OLLAMA_BASE_URL/VLLM_BASE_URL)가
-        // 단일 출처다. gtas.ollamaUrl/vllmUrl의 package.json 기본값(localhost)이나 settings.json에
-        // 남은 stale 값을 보내면 서버 _pick이 그 값을 .env보다 우선 적용해 .env 변경이 무시된다
-        // (model에서 고친 것과 동일한 회귀). 따라서 전송 시점에 항상 비워 .env로 위임한다.
-        // openai_base_url은 OpenAI 선택 시 사용자가 직접 편집하는 값이라 그대로 전송.
+        // 설정 패널에서 고른 값을 **그대로** 보낸다. 빈값이면 서버가 .env로 폴백하며, 그
+        // 규칙은 llm/base.py의 resolve() 한 곳에 있다(연결 테스트와 공유).
+        //
+        // ⚠ 예전에는 "vLLM이면 model을 강제로 비우고 URL도 항상 빈값" 처리를 했다. 그건
+        //   ① 모델 목록이 vLLM 서빙 id라 실행이 요구하는 LiteLLM model_name과 달랐고
+        //   ② settings.json에 남은 stale 값이 서버 .env를 이겼기 때문의 **회피**였다.
+        //   ①은 목록 출처를 LiteLLM으로 옮겨(ADR-0004), ②는 확장 activate 시 1회
+        //   마이그레이션으로 근본 제거했다. 강제 공백 처리를 되살리지 말 것 — 되살리는 순간
+        //   설정 패널의 모델 선택이 다시 장식이 된다.
         const providerConfig = {
-            provider,
-            model: provider === 'vLLM' ? '' : (cfg.get<string>('model', '') || ''),
-            ollama_url: '',
-            vllm_url: '',
-            openai_base_url: cfg.get<string>('openaiBaseUrl', '') || '',
+            provider: cfg.get<string>('llmProvider', '') || '',
+            model: cfg.get<string>('model', '') || '',
+            base_url: cfg.get<string>('baseUrl', '') || '',
             api_key: cfg.get<string>('apiKey', '') || '',
         };
 

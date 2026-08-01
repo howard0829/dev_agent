@@ -19,13 +19,17 @@ class MessageType:
     APPROVAL_RESPONSE = "approval_response"
     WORKSPACE_METADATA = "workspace_metadata"
     SESSION_RESET = "session_reset"
-    FETCH_VLLM_MODELS = "fetch_vllm_models"   # 설정 패널 — 서버 망에서 vLLM /v1/models 조회
+    # 설정 패널 모델 목록. 출처는 LiteLLM(`model_name`)이며 payload.provider로 그룹을 고른다.
+    FETCH_MODELS = "fetch_models"
+    # 구 이름 — 프로바이더별 직접 조회 시절의 잔재. 구버전 vsix 호환을 위해 계속 처리한다.
+    FETCH_VLLM_MODELS = "fetch_vllm_models"
     TEST_LLM_CONNECTION = "test_llm_connection"  # 설정 패널 — 연결 테스트
     PING = "ping"
 
     # Server → Client
     SESSION_INIT = "session_init"
-    FETCH_VLLM_MODELS_RESULT = "fetch_vllm_models_result"
+    FETCH_MODELS_RESULT = "fetch_models_result"
+    FETCH_VLLM_MODELS_RESULT = "fetch_vllm_models_result"   # 구 이름(구버전 vsix 호환)
     TEST_LLM_CONNECTION_RESULT = "test_llm_connection_result"
     AGENT_TEXT = "agent_text"
     AGENT_COMPLETE = "agent_complete"

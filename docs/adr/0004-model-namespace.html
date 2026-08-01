@@ -19,6 +19,20 @@
   </div>
 </header>
 
+<div class="note box">
+  <p><b>구현 상태 (2026-08-02)</b> — 적용 완료. 모델 목록의 출처가 LiteLLM
+  <code>/v1/models</code>로 바뀌었고(<code>llm/litellm_gateway.py</code>), 클라이언트의 강제
+  공백 전송 회피는 제거됐다. stale 설정값이라는 근본 원인은 확장 activate 시
+  <strong>1회 마이그레이션</strong>으로 없앴다(<code>extension.ts</code>
+  <code>migrateLegacySettings</code>).</p>
+  <p>⚠ 실서버 LiteLLM 응답(§검증 ③)은 확인 전이다. 조회 실패·빈 응답이면 <strong>프로바이더
+  직접 조회로 폴백</strong>하되 경고 문자열을 UI에 함께 표시한다 — 폴백 목록은 LiteLLM
+  <code>model_name</code>과 다를 수 있어 실행에서 404가 날 수 있고, 그걸 조용히 감추면 예전과
+  같은 상태로 돌아간다.</p>
+  <p>명명 규칙(<code>vllm/…</code>·<code>openai/…</code>)은 <strong>강제하지 않는다.</strong>
+  접두사가 없는 이름(기존 <code>minimax-m2.5</code> 등)은 모든 프로바이더 그룹에 남긴다.</p>
+</div>
+
 <h2>맥락 — 요구 "UI 입력이 실행에 반영되게 하라"가 실패하는 진짜 원인</h2>
 
 <p>증상은 "설정 패널에서 고른 모델이 실행에 반영되지 않는다"지만, 원인은 배선 누락이 아니라

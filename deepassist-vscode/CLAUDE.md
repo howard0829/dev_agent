@@ -56,6 +56,21 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다 
 UI 쪽 짝: 실행 중 상태(입력 잠금)를 푸는 `restoreIdleState()`는 `agent_complete`뿐 아니라
 **`session_init`(새 세션 = 이전 턴 소멸 확정)에서도** 불러야 입력창이 영구히 잠기지 않는다.
 
+## ⚠ 설정 패널은 프로바이더 이름을 모른다 (ADR-0003)
+
+`webview/settings/main.js`는 **어떤 입력란을 보일지 스스로 결정하지 않는다.** 서버가
+`session_init.config.providers[].capabilities`로 내려주는 세 플래그가 결정한다:
+`needs_api_key`(키 입력란) · `supports_model_listing`(셀렉트 vs 직접 입력) ·
+`editable_base_url`(URL 입력란).
+
+- **`isVllm`/`isOpenAI` 같은 분기를 다시 넣지 말 것.** 넣는 순간 프로바이더를 추가할 때마다
+  vsix를 다시 배포해야 한다(추가 비용을 서버 코드 한 줄로 만든 것이 이 설계의 목적).
+- **하드코딩 기본값도 넣지 말 것.** 초기값의 유일한 출처는 서버 `.env`이고, 비어 있으면
+  **빈칸이 정상**이다. `settings-view.ts`의 `_sendInit`도 마찬가지다.
+- 모델 목록의 출처는 **LiteLLM `model_name`**이다(ADR-0004). 예전처럼 "vLLM이면 model을
+  강제로 비워 보내는" 처리를 되살리면 셀렉트박스가 다시 장식이 된다 — 그건 회피였고,
+  원인(stale 설정값)은 `extension.ts`의 `migrateLegacySettings`가 제거했다.
+
 ## 넘으면 안 되는 계약 (서버와의 seam)
 
 - **와이어 필드명** — 서버 `deepassist/protocol.py`의 `MessageType`/payload 필드와 **완전 일치**.

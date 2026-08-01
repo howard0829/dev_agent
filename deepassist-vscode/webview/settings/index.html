@@ -18,39 +18,36 @@
         </div>
     </div>
 
+    <!-- ⚠ 입력란의 표시 여부는 서버가 내려주는 capabilities가 결정한다(ADR-0003).
+         프로바이더 이름으로 분기하지 말 것 — 새 프로바이더가 추가돼도 이 파일은
+         고치지 않아야 vsix 재배포 없이 확장된다. -->
     <div class="settings-section">
         <h3>⚙ LLM 프로바이더</h3>
         <div class="provider-radios" id="provider-radios"></div>
 
-        <div class="settings-row" id="row-ollama-url" style="display:none">
-            <label for="ollama-url">Ollama URL</label>
-            <input type="text" id="ollama-url" placeholder="http://localhost:11434" />
+        <!-- capabilities.editable_base_url -->
+        <div class="settings-row" id="row-base-url" style="display:none">
+            <label for="base-url">Base URL</label>
+            <input type="text" id="base-url" />
         </div>
 
-        <div class="settings-row" id="row-vllm-url" style="display:none">
-            <label for="vllm-url">vLLM URL</label>
-            <input type="text" id="vllm-url" placeholder="http://localhost:8080" />
-        </div>
-
-        <div class="settings-row" id="row-openai-url" style="display:none">
-            <label for="openai-url">OpenAI Base URL</label>
-            <input type="text" id="openai-url" placeholder="https://api.openai.com/v1" />
-        </div>
-
+        <!-- capabilities.needs_api_key -->
         <div class="settings-row" id="row-api-key" style="display:none">
             <label for="api-key">API Key</label>
-            <input type="password" id="api-key" placeholder="sk-..." />
+            <input type="password" id="api-key" />
+            <small id="api-key-hint" class="field-hint"></small>
         </div>
 
-        <div class="settings-row">
+        <!-- capabilities.supports_model_listing -->
+        <div class="settings-row" id="row-model-select" style="display:none">
             <label for="model-select">모델</label>
             <select id="model-select"></select>
         </div>
-
         <div class="settings-row" id="row-model-input" style="display:none">
             <label for="model-input">모델명</label>
-            <input type="text" id="model-input" placeholder="예: gemma3:27b" />
+            <input type="text" id="model-input" />
         </div>
+        <div class="field-hint" id="model-hint"></div>
 
         <button class="action-btn" id="connection-test-btn">🔌 연결 테스트</button>
         <div class="test-result" id="test-result"></div>
