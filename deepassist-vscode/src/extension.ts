@@ -19,6 +19,7 @@ import { ChatController } from './providers/chat-controller';
 import { ChatViewProvider } from './providers/chat-view';
 import { ChatPanelProvider } from './providers/chat-panel';
 import { SettingsViewProvider } from './providers/settings-view';
+import { CredentialStore } from './util/credential-store';
 import { OutputChannelLogger } from './providers/output-channel';
 import { GtasStatusBar } from './providers/status-bar';
 import { ToolExecutor } from './executor/tool-executor';
@@ -39,9 +40,15 @@ export async function activate(context: vscode.ExtensionContext) {
     const auth = new AuthManager(context);
     const token = await auth.ensureAuthenticated(serverUrl);
 
+    // API Key는 OS 키체인에 둔다(평문 settings.json 금지). sendPrompt가 동기 경로라
+    // **여기서 미리 로드해 캐시**해야 한다 — 구 gtas.apiKey 이관도 이 시점에 일어난다.
+    const credentials = new CredentialStore(context);
+    context.subscriptions.push(credentials);
+
     const wsClient = new WSClient(
         serverUrl ? `${serverUrl}/ws` : DEFAULT_SERVER_WS_URL,
         token,
+        credentials,
     );
 
     // VSCode 워크스페이스 폴더가 없으면 ~/gtas_workspace로 폴백 (자동 생성).
@@ -53,6 +60,7 @@ export async function activate(context: vscode.ExtensionContext) {
     const statusBar = new GtasStatusBar();
     context.subscriptions.push(statusBar, logger);
 
+    await credentials.load(logger);
     await migrateLegacySettings(context, logger);
 
     // ── 채팅 컨트롤러 + view + panel ──
@@ -74,7 +82,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     const chatViewProvider = new ChatViewProvider(context, chatController);
     const chatPanelProvider = new ChatPanelProvider(context, chatController);
-    const settingsProvider = new SettingsViewProvider(context, wsClient);
+    const settingsProvider = new SettingsViewProvider(context, wsClient, credentials);
 
     // webviewOptions.retainContextWhenHidden — 사이드바 view를 사용자가 "Move DeepAssist
     // into Editor Area"로 옮기거나 다른 위치(panel, secondary sidebar)로 끌어다 놓을 때

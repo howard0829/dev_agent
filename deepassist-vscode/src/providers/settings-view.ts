@@ -10,6 +10,7 @@ import * as vscode from 'vscode';
 import { randomUUID } from 'crypto';
 import { loadWebviewHtml } from '../util/webview-html';
 import { WSClient } from '../connection/ws-client';
+import { CredentialStore } from '../util/credential-store';
 
 interface PendingTest {
     resolve: (result: { ok: boolean; message: string }) => void;
@@ -53,6 +54,8 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
     constructor(
         private context: vscode.ExtensionContext,
         private wsClient: WSClient,
+        // API Key는 settings.json이 아니라 OS 키체인에 있다(평문 저장 금지).
+        private credentials: CredentialStore,
     ) {}
 
     resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -138,7 +141,7 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                     serverUrl: cfg.get<string>('serverUrl', ''),
                     llmProvider,
                     baseUrl: cfg.get<string>('baseUrl', ''),
-                    apiKey: cfg.get<string>('apiKey', ''),
+                    apiKey: this.credentials.get(),
                     model: cfg.get<string>('model', ''),
                 },
                 providers: this.providers,
@@ -157,11 +160,13 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
             c.model = '';
             c.baseUrl = '';
         }
+        // ⚠ apiKey는 이 목록에 넣지 말 것 — settings.json에 평문으로 남는다.
+        //    키체인(CredentialStore)으로만 저장한다.
+        if (c.apiKey !== undefined) await this.credentials.set(c.apiKey);
         const keys: [string, any][] = [
             ['serverUrl', c.serverUrl],
             ['llmProvider', c.llmProvider],
             ['baseUrl', c.baseUrl],
-            ['apiKey', c.apiKey],
             ['model', c.model],
         ];
         for (const [key, value] of keys) {

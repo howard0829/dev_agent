@@ -71,6 +71,18 @@ UI 쪽 짝: 실행 중 상태(입력 잠금)를 푸는 `restoreIdleState()`는 `
   강제로 비워 보내는" 처리를 되살리면 셀렉트박스가 다시 장식이 된다 — 그건 회피였고,
   원인(stale 설정값)은 `extension.ts`의 `migrateLegacySettings`가 제거했다.
 
+## ⚠ API Key는 `settings.json`에 쓰지 않는다
+
+`util/credential-store.ts`(OS 키체인 = VSCode SecretStorage)가 **유일한 보관소**다.
+`gtas.apiKey` 설정은 폐기됐고, 구 값은 activate 시 자동 이관 후 삭제된다.
+
+- `cfg.update('apiKey', …)`를 **되살리지 말 것** — Settings Sync로 클라우드에 올라가고,
+  `byok` 모드에서 이 키는 실제 과금 자격증명이 된다.
+- `CredentialStore`는 **동기 `get()`을 제공하려고 메모리 캐시를 둔다.** `WSClient.sendPrompt()`가
+  동기 경로(매 user_message에 provider_config 동봉)라 async API를 직접 쓸 수 없기 때문이다.
+  따라서 **`activate`에서 `await credentials.load()`가 webview 등록보다 먼저** 끝나야 한다.
+- 다른 창의 변경은 `secrets.onDidChange`로 캐시에 반영된다.
+
 ## 넘으면 안 되는 계약 (서버와의 seam)
 
 - **와이어 필드명** — 서버 `deepassist/protocol.py`의 `MessageType`/payload 필드와 **완전 일치**.

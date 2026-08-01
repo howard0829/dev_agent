@@ -150,10 +150,16 @@ litellm_settings:
 버려졌기 때문에 위험이 잠재 상태였다.</p>
 <table>
   <tr><th>문제</th><th>조치</th></tr>
-  <tr><td><code>gtas.apiKey</code>가 VSCode <code>settings.json</code>에 <strong>평문</strong> 저장
-      (<code>settings-view.ts:180</code>). Settings Sync 시 클라우드 동기화</td>
-      <td><code>context.secrets</code>(OS 키체인) 이관, <code>package.json</code>에서 항목 삭제</td></tr>
-  <tr><td><code>ws://</code>로 <strong>매 메시지 평문 전송</strong></td><td><code>wss://</code></td></tr>
+  <tr><td><code>gtas.apiKey</code>가 VSCode <code>settings.json</code>에 <strong>평문</strong> 저장.
+      Settings Sync 시 클라우드 동기화</td>
+      <td><span class="status accepted">완료</span> <code>context.secrets</code>(OS 키체인)로 이관
+      — <code>util/credential-store.ts</code>. 구 설정값은 activate 시 자동 이관 후 모든
+      스코프에서 삭제하고, <code>package.json</code>에서 항목을 제거했다.<br>
+      ⚠ <code>WSClient.sendPrompt()</code>가 동기 경로라 SecretStorage(async)를 직접 쓸 수 없다.
+      activate에서 1회 로드해 <strong>메모리에 캐시</strong>하고 동기 <code>get()</code>을 제공하며,
+      다른 창의 변경은 <code>secrets.onDidChange</code>로 따라간다.</td></tr>
+  <tr><td><code>ws://</code>로 <strong>매 메시지 평문 전송</strong></td>
+      <td><span class="status proposed">미완</span> <code>wss://</code> — 인프라 작업</td></tr>
   <tr><td>로그·health 노출</td>
       <td><code>ResolvedTarget.redacted()</code>만 로깅, <code>/api/health</code>에 키 금지</td></tr>
 </table>

@@ -70,6 +70,11 @@ export interface ConnectionInfo {
 
 type MessageHandler = (msg: WSMessage) => void | Promise<void>;
 
+/** API Key 동기 조회 seam — 구현체는 util/credential-store.ts의 CredentialStore. */
+export interface CredentialReader {
+    get(): string;
+}
+
 export class WSClient {
     private ws: WebSocket | null = null;
     private url: string;
@@ -90,10 +95,14 @@ export class WSClient {
     private hasEverConnected = false;
     private notifiedPollingOnce = false;
     private _onConnectionChange: ((info: ConnectionInfo) => void) | null = null;
+    // API Key는 settings.json이 아니라 OS 키체인에 있다(CredentialStore). sendPrompt가
+    // 동기 경로라 동기 get()만 쓴다 — 값은 activate에서 미리 로드해 캐시돼 있다.
+    private credentials: CredentialReader | null = null;
 
-    constructor(url: string, token: string = '') {
+    constructor(url: string, token: string = '', credentials?: CredentialReader) {
         this.url = url;
         this.token = token;
+        this.credentials = credentials ?? null;
     }
 
     private getInfo(): ConnectionInfo {
@@ -304,7 +313,8 @@ export class WSClient {
             provider: cfg.get<string>('llmProvider', '') || '',
             model: cfg.get<string>('model', '') || '',
             base_url: cfg.get<string>('baseUrl', '') || '',
-            api_key: cfg.get<string>('apiKey', '') || '',
+            // ⚠ settings.json이 아니라 OS 키체인에서 읽는다 — 평문 저장 금지.
+            api_key: this.credentials?.get() || '',
         };
 
         const message: WSMessage = {

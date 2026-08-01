@@ -2,7 +2,7 @@
   "name": "deepassist",
   "displayName": "DeepAssist",
   "description": "Claude Agent SDK 기반 AI 코딩 에이전트/오케스트레이터의 VSCode 클라이언트. 서버(DeepAssist)에 WebSocket으로 연결해 파일·셸 도구를 내 PC에서 실행하고, 병렬 서브에이전트를 실시간으로 표시합니다.",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "publisher": "gtas",
   "author": {
     "name": "kdkim",
@@ -131,11 +131,6 @@
           "type": "string",
           "default": "",
           "description": "LLM 프로바이더. 목록은 서버가 내려준다(session_init) — 비우면 서버 .env(DEEPASSIST_DEFAULT_PROVIDER) 기본값을 쓴다."
-        },
-        "gtas.apiKey": {
-          "type": "string",
-          "default": "",
-          "description": "선택한 프로바이더의 API Key. 비우면 서버 .env 값을 쓴다. ⚠ 평문으로 저장되므로 Settings Sync 사용 시 주의."
         },
         "gtas.model": {
           "type": "string",
