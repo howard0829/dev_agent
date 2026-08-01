@@ -20,9 +20,6 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 - **[`docs/module-map.md`](docs/module-map.md)** — 6개 논리 도메인(ws-transport / orchestration / tools /
   rag / vscode-client / core-infra) 경계와 "계약 카탈로그". 각 도메인 폴더에 스코프 `CLAUDE.md`가 있어
   **그 폴더를 작업 디렉토리로 지정하면 해당 파일만 얹힌다**. 병렬 세션은 도메인별 `git worktree`로 분리.
-- **[`docs/ops/`](docs/ops/deployment.html)** — 운영 런북(배포 절차·전환 게이트·롤백·트러블슈팅).
-  코드가 아니라 **서버에서 사람이 하는 일**을 적는다. `.env`·LiteLLM 설정을 바꾸는 변경을 만들면
-  여기 절차도 함께 갱신할 것.
 - **[`memory/trouble_shootings/`](memory/trouble_shootings/)** — 같은 6개 도메인별 문제·원인·해결·**교훈**.
   한 도메인 작업 전 해당 파일을 먼저 훑을 것(새 이슈는 [양식](memory/trouble_shootings/README.md)대로 추가).
 
