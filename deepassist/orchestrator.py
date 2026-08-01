@@ -397,8 +397,17 @@ class Orchestrator:
             permission_mode=config.PERMISSION_MODE,
             skills=config.skills_option(),
             include_partial_messages=False,   # MVP: 턴 단위 (§11: 토큰 스트리밍 후속)
+            # ⚠ CLI settings 파일을 하나도 로드하지 않는다 — **지우지 말 것.**
+            # SDK(0.1.70+)는 위 `skills`가 지정되면 setting_sources를 ["user","project"]로
+            # **자동 설정**한다(스킬 탐색용). 그러면 CLI가 `~/.claude/settings.json`을 읽는데,
+            # settings의 `env` 블록은 아래 env(상속 환경)보다 **뒤에** 적용돼 덮어쓴다 —
+            # 서버 계정으로 대화형 Claude Code도 쓰면 그쪽 ANTHROPIC_* 가 이겨서 에이전트가
+            # 남의 엔드포인트로 나간다(실측 2026-08-01).
+            # 대가: `~/.claude/skills`·프로젝트 스킬은 탐색되지 않는다(내장 스킬만).
+            setting_sources=[],
             # 전체 부모 환경(PATH·HOME 등) + Anthropic 오버라이드를 함께 전달.
             # small/fast 모델도 같은 LiteLLM 모델로 지정하지 않으면 기본 Haiku 호출로 실패.
+            # ⚠ 이 env만으로는 접속이 보장되지 않는다 — 위 setting_sources와 한 세트다.
             env={
                 **os.environ,
                 "ANTHROPIC_BASE_URL": config.ANTHROPIC_BASE_URL,

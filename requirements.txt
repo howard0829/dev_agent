@@ -15,7 +15,11 @@ python-dotenv>=1.0
 # ── Core agent ──
 # Claude Code를 라이브러리로 감싼 SDK. 내부에 native 바이너리 동봉.
 # 미설치 시에도 서버는 부팅되고 user_message에서만 sdk_missing을 반환한다(지연 import).
-claude-agent-sdk>=0.1.0
+# ⚠ 하한 0.1.60 — `skills` 옵션이 있는 최소 계열(0.1.50에는 없어 _build_options가 TypeError).
+# 그리고 0.1.70+ 는 `skills`를 주면 `setting_sources`를 **["user","project"]로 자동 설정**한다
+# (스킬 탐색용). 그 부작용으로 ~/.claude/settings.json 의 env가 LLM 접속을 덮으므로,
+# _build_options가 `setting_sources=[]`를 명시해 끈다 — 둘은 한 세트다.
+claude-agent-sdk>=0.1.60
 
 # ══════════════════════════════════════════════════════════════════
 # 이하 문서 RAG(리포 루트 rag/ — 서버직접 지식 도구) 전용.

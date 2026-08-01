@@ -6,7 +6,42 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-08-01 | [`skills` 옵션 때문에 `~/.claude/settings.json`이 로드돼 LLM 접속이 가로채짐](#skills-옵션-때문에-claudesettingsjson이-로드돼-llm-접속이-가로채짐) | 해결(`setting_sources=[]`) |
 | 2026-07-30 | [`CLAUDE_CONFIG_DIR` 틸드가 CLI 서브프로세스로 새어 설정 파일 유실](#claude_config_dir-틸드가-cli-서브프로세스로-새어-설정-파일-유실) | 해결(env 노브 제거) |
+
+## `skills` 옵션 때문에 `~/.claude/settings.json`이 로드돼 LLM 접속이 가로채짐
+- **날짜** 2026-08-01 · **기준 커밋** `612b857+`
+
+### 증상
+`.env`의 `ANTHROPIC_BASE_URL`(외부 LiteLLM)을 설정했는데 에이전트 실행이 **다른 엔드포인트**로 나간다.
+서버 계정으로 대화형 Claude Code도 함께 쓰는 환경에서만 발생.
+
+### 원인
+두 단계가 겹쳤다.
+
+1. **SDK(0.1.70+)는 `skills` 옵션을 주면 `setting_sources`를 `["user","project"]`로 자동 설정한다**
+   (스킬 탐색용, `subprocess_cli._apply_skills_defaults`). 우리는 `DEEPASSIST_SKILLS=all`이라 항상 걸린다.
+2. 그래서 CLI가 `~/.claude/settings.json`을 읽는데, **settings의 `env` 블록은 상속 env(=`options.env`)보다
+   뒤에 적용돼 덮어쓴다.** 개인 Claude Code 설정의 `ANTHROPIC_BASE_URL`·`AUTH_TOKEN`이 이긴다.
+
+`options.env`에 넣었으니 적용됐으리라는 전제가 틀렸던 것이다. 모델명만은 `--model`(=`options.model`)이
+settings보다 우선해 살아남아, **"우리 모델명으로 남의 엔드포인트를 때리는"** 형태로 증상이 나타났다.
+
+### 해결
+- `orchestrator._build_options`에 **`setting_sources=[]`** 명시 — settings 파일을 하나도 로드하지 않는다.
+- `requirements.txt` 하한 `>=0.1.60`(`skills` 옵션이 있는 최소 계열).
+- 대가: `~/.claude/skills`·프로젝트 스킬은 탐색되지 않는다(내장 스킬만 사용).
+
+**검증**(SDK 0.2.128 + 가짜 `HOME`의 settings.json으로 프로브 서버 2대에 실측):
+수정 전 → settings가 가리킨 8092로 나감(`FROM_SETTINGS`), 수정 후 → `.env`가 가리킨 8091로 나감(`FROM_ENV`).
+
+### 교훈 (재발 방지)
+- **`options.env`에 넣었다고 적용됐다고 믿지 마라.** 자식 프로세스가 자기 설정 파일로 그 위를 덮을 수
+  있다. 검증은 옵션 덤프가 아니라 **요청이 실제로 어디로 갔는지**로 한다.
+- **편의 기본값을 제공하는 옵션은 다른 옵션을 조용히 켠다.** `skills` 하나가 `setting_sources`를
+  바꿔놓았다. SDK 옵션을 추가할 땐 그 옵션이 파생시키는 CLI 인자까지 확인할 것.
+- 서버가 **사람이 대화형 도구를 쓰는 계정과 같다면**, 그 도구의 개인 설정이 서버 동작에 새어든다는
+  전제로 설계한다.
 
 ## `CLAUDE_CONFIG_DIR` 틸드가 CLI 서브프로세스로 새어 설정 파일 유실
 - **날짜** 2026-07-30 · **기준 커밋** `06254bb+` · **상세** [`memory/onboarding.html`](../onboarding.html) §9
