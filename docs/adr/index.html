@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepAssist ADR — 아키텍처 결정 기록</title>
+<link rel="stylesheet" href="adr.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">Architecture Decision Records</span>
+  <h1>DeepAssist 아키텍처 결정 기록</h1>
+  <p class="muted">되돌리기 어렵거나, 나중에 "왜 이렇게 했지?"를 부를 결정을 한 건씩 남긴다.
+  <strong>결정된 내용뿐 아니라 기각된 대안과 그 이유</strong>를 함께 적는 것이 목적이다 —
+  대안이 기록되지 않으면 같은 검토를 반복하게 된다.</p>
+</header>
+
+<h2>목록</h2>
+
+<ul class="adr-list">
+  <li>
+    <span class="status accepted">채택됨</span>
+    <a href="0001-keep-litellm.html"><span class="num">ADR-0001</span>LiteLLM을 번역 계층으로 유지한다</a>
+    <p>Claude Code CLI는 Anthropic 포맷만 말하므로 번역 계층은 제거할 수 없다. 자체 게이트웨이를
+    만들지 않기로 한 이유(tool_use 스트리밍 위험 · 성능 이득 없음 · 이벤트 루프 불변식).</p>
+  </li>
+  <li>
+    <span class="status proposed">제안됨</span>
+    <a href="0002-byok-auth-split.html"><span class="num">ADR-0002</span>프록시 인증과 업스트림 인증을 헤더로 분리한다 (BYOK)</a>
+    <p><code>x-litellm-api-key</code>로 프록시를 인증하고 <code>x-api-key</code>로 사용자 벤더 키를
+    업스트림에 전달해, 사용자별 예산에서 차감되게 한다. <strong>실서버 검증 ②가 전제.</strong></p>
+  </li>
+  <li>
+    <span class="status accepted">채택됨</span>
+    <a href="0003-provider-abstraction.html"><span class="num">ADR-0003</span>프로바이더 추상화를 capabilities 기반으로 세운다</a>
+    <p>3곳에 흩어진 프로바이더 분기를 <code>LLMProvider</code> + registry로 모으고, UI는
+    capabilities로 렌더링한다. <code>.env</code>가 UI 초기값의 유일한 출처. Ollama는 LLM
+    프로바이더에서 폐기(RAG 임베딩은 존치).</p>
+  </li>
+  <li>
+    <span class="status proposed">제안됨</span>
+    <a href="0004-model-namespace.html"><span class="num">ADR-0004</span>모델 네임스페이스를 LiteLLM <code>model_name</code>으로 일원화한다</a>
+    <p>UI가 보여주는 vLLM 서빙 id와 실행이 요구하는 LiteLLM <code>model_name</code>이 달라 모델
+    셀렉트박스가 장식이 된 문제를 근본 제거한다. <strong>실서버 검증 ③이 전제.</strong></p>
+  </li>
+</ul>
+
+<h2>진행을 막고 있는 검증</h2>
+
+<div class="warn box">
+  <p>ADR-0002·0004는 <strong>실서버 LiteLLM에서 확인해야 확정된다.</strong> 개발 머신에는 LiteLLM이
+  설치되어 있지 않아 이 저장소에서는 검증할 수 없다. 착수 전에 아래를 돌릴 것.</p>
+</div>
+
+<pre><code>L=http://&lt;litellm&gt;:4000
+
+# ① 버전 — forward_llm_provider_auth_headers는 v1.82+
+python -c "import litellm; print(litellm.__version__)"
+
+# ② BYOK 실동작 (ADR-0002의 전제)
+curl -s $L/v1/messages \
+  -H "x-litellm-api-key: $PROXY_KEY" \
+  -H "x-api-key: $USER_OPENAI_KEY" \
+  -H "anthropic-version: 2023-06-01" \
+  -d '{"model":"openai/gpt-4o-mini","max_tokens":1,
+       "messages":[{"role":"user","content":"hi"}]}'
+#   → OpenAI 대시보드에서 **사용자 계정에 찍혔는지** 확인. 이것이 진짜 검증이다.
+
+# ③ 모델 목록이 UI SSOT가 될 수 있는가 (ADR-0004의 전제)
+curl -s $L/v1/models -H "x-litellm-api-key: $PROXY_KEY"</code></pre>
+
+<table>
+  <tr><th>결과</th><th>영향</th></tr>
+  <tr><td>② 실패</td><td>ADR-0002 기각 → 대안인 <code>x-litellm-customer-id</code> customer budget
+      (Postgres 필요)으로 전환. 회계 구조가 달라지므로 재승인 필요.</td></tr>
+  <tr><td>③ 실패</td><td>ADR-0004의 목록 출처만 <code>.env</code> 매핑으로 변경. 결정 자체는 유지.</td></tr>
+  <tr><td>① v1.82 미만</td><td>LiteLLM 업그레이드가 선행 작업.</td></tr>
+</table>
+
+<h2>작성 규칙</h2>
+
+<ul>
+  <li>파일명 <code>NNNN-kebab-title.html</code>, 번호는 순차 증가. <strong>번호는 재사용하지 않는다.</strong></li>
+  <li>스타일은 공용 <code>adr.css</code>를 링크한다. 결정마다 파일이 늘어나는 구조라
+      CSS를 인라인하지 않는다(<code>docs/design</code>·<code>rev_history</code>와 다른 점).</li>
+  <li>구성: <strong>맥락 → 결정 → 결과 → 검토한 대안</strong>. 대안과 기각 사유는 생략하지 않는다.</li>
+  <li>상태는 <span class="status accepted">채택됨</span> ·
+      <span class="status proposed">제안됨</span> ·
+      <span class="status superseded">대체됨</span> 셋. 뒤집힌 결정은
+      <strong>삭제하지 말고</strong> 상태를 바꾸고 대체 ADR을 링크한다 — 기록을 지우면 교훈이 사라진다.</li>
+  <li>코드 위치는 <code>파일:줄</code>로 적는다. 줄이 밀려도 검색으로 찾을 수 있게 식별자를 함께 남긴다.</li>
+</ul>
+
+<h2>다른 문서와의 관계</h2>
+
+<table>
+  <tr><th>문서</th><th>역할</th></tr>
+  <tr><td><code>docs/design/</code></td><td>지금 시스템이 <strong>어떻게 동작하는가</strong>(현재형 설계).
+      코드 주석의 <code>§N</code>이 가리킨다.</td></tr>
+  <tr><td><code>docs/adr/</code></td><td><strong>왜 그렇게 정했는가</strong>와 무엇을 기각했는가(시점별 결정).</td></tr>
+  <tr><td><code>docs/rev_history/</code></td><td>특정 리비전에서 <strong>무엇을 어떻게 고쳤는가</strong>(작업 기록).</td></tr>
+  <tr><td><code>memory/trouble_shootings/</code></td><td>문제·원인·해결·<strong>교훈</strong>(사고 기록).</td></tr>
+</table>
+
+<p class="muted">ADR이 채택되어 구현되면 <code>docs/design/architecture.*</code>와
+<code>memory/onboarding.html</code>을 함께 갱신한다 — 그쪽이 "현재 상태"의 출처다.</p>
+
+<footer>
+  DeepAssist · 최종 갱신 2026-08-01
+</footer>
+
+</div>
+</body>
+</html>

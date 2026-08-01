@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR-0002 · 프록시 인증과 업스트림 인증을 분리해 사용자별 과금을 실현한다</title>
+<link rel="stylesheet" href="adr.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">ADR-0002</span>
+  <h1>프록시 인증과 업스트림 인증을 헤더로 분리한다 — 사용자별 키·예산(BYOK)</h1>
+  <div class="meta">
+    <span class="status proposed">제안됨 · 실서버 검증 대기</span>
+    <span class="tag">기안일 <b>2026-08-01</b></span>
+    <span class="tag">영역 <b>orchestration · vscode-client · core-infra</b></span>
+  </div>
+</header>
+
+<h2>맥락</h2>
+
+<p>서버 1대에 여러 클라이언트가 동시 접속한다. <strong>사용자마다 예산이 걸린 자기 OpenAI 키를
+가지고 있고, 쓴 만큼 각자 계정에서 차감되어야 한다.</strong> 현재는 서버
+<code>.env</code>의 키 하나(리포 소유자 소유)로 전원이 호출하므로 예산이 빠르게 고갈되고,
+고갈되면 모든 사용자가 함께 에이전트를 쓸 수 없게 된다.</p>
+
+<h3>지금 키가 어디서 끊기는가</h3>
+<p>UI에 입력한 키는 <strong>와이어를 끝까지 타고 서버까지 도착한 뒤 버려진다.</strong></p>
+<pre><code>webview/settings/index.html:40-43   #api-key
+  ↓ persistConfig()
+settings-view.ts:173                cfg.update('apiKey', …, ConfigurationTarget.Global)
+  ↓ 매 user_message
+ws-client.ts:312                    provider_config.api_key
+  ↓
+session.py:205                      self.provider_config = payload["provider_config"]
+  ↓
+orchestrator._resolve_model:328-334 pc.get("model")만 읽는다        ← ❌ 여기서 버려짐
+  ↓
+_build_options:414-415              ANTHROPIC_AUTH_TOKEN = config.…  ← 서버 .env 고정값</code></pre>
+<p>키를 소비하는 곳은 <code>llm.py:71</code>의 연결 테스트뿐이고, 그마저 실행과 <strong>다른
+엔드포인트</strong>(api.openai.com 직결)를 검증한다. "테스트는 통과하는데 실행엔 반영 안 된다"는
+체감이 여기서 나온다.</p>
+
+<h3>왜 지금까지 불가능했는가</h3>
+<p>헤더 하나(<code>Authorization</code>)가 프록시 인증을 떠맡고 있고, LiteLLM은 그 헤더를
+<strong>업스트림에 절대 전달하지 않는다</strong>(프록시 자신의 자격증명이 벤더로 새는 것을 막기 위해).
+따라서 <code>ANTHROPIC_AUTH_TOKEN</code>에 사용자 키를 넣어도 업스트림에 도달할 수 없다.</p>
+
+<h2>결정</h2>
+
+<p><strong>인증을 두 헤더로 분리한다.</strong></p>
+
+<table>
+  <tr><th>헤더</th><th>값</th><th>역할</th><th>업스트림 전달</th></tr>
+  <tr>
+    <td><code>x-litellm-api-key</code></td>
+    <td>서버 소유 LiteLLM 키</td>
+    <td>프록시 인증</td>
+    <td>❌ 소비됨</td>
+  </tr>
+  <tr>
+    <td><code>x-api-key</code></td>
+    <td><strong>사용자 각자의 벤더 키</strong></td>
+    <td>업스트림 인증 · 과금 주체</td>
+    <td>✅ <code>forward_llm_provider_auth_headers: true</code> 시</td>
+  </tr>
+</table>
+
+<h3>DeepAssist 측 — <code>_build_options</code></h3>
+<pre><code>provider, target = registry.resolve(session.provider_config)
+
+env = {
+    **os.environ,
+    "ANTHROPIC_BASE_URL": config.ANTHROPIC_BASE_URL,
+    "ANTHROPIC_MODEL": target.model,
+    "ANTHROPIC_SMALL_FAST_MODEL": config.SMALL_MODEL,
+    "ANTHROPIC_CUSTOM_HEADERS": f"x-litellm-api-key: {config.LITELLM_PROXY_KEY}",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": config.DISABLE_NONESSENTIAL_TRAFFIC,
+}
+if provider.capabilities.needs_api_key:
+    env["ANTHROPIC_API_KEY"] = target.api_key   # → x-api-key → 업스트림
+
+# ⚠ ANTHROPIC_AUTH_TOKEN은 더 이상 설정하지 않는다 — Authorization은 전달되지 않으므로
+#   여기에 사용자 키를 넣으면 과금 분리가 성립하지 않는다.</code></pre>
+<p><code>options.env</code>는 이미 세션마다 새로 조립되므로 <strong>추가 배선이 필요 없다.</strong>
+서브에이전트도 이 env를 상속하므로 팬아웃까지 같은 키에 자동 귀속된다.</p>
+
+<h3>LiteLLM 측</h3>
+<pre><code>model_list:
+  # vLLM — 서버 소유 키(또는 없음). BYOK 미적용.
+  - model_name: vllm/qwen3-32b
+    litellm_params:
+      model: hosted_vllm/Qwen3-32B
+      api_base: http://localhost:8080/v1
+
+  # OpenAI — config의 키는 폴백. 클라이언트 x-api-key가 우선한다.
+  - model_name: openai/gpt-4o-mini
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_FALLBACK_KEY
+    forward_client_headers_to_llm_api: true    # 가능하면 모델 그룹 단위로 건다
+
+litellm_settings:
+  forward_llm_provider_auth_headers: true      # v1.82+ 필수
+  request_timeout: 1800                         # DEEPASSIST_TOOL_MAX_TIMEOUT과 일치</code></pre>
+
+<h3>프로바이더별 적용 범위</h3>
+<table>
+  <tr><th>프로바이더</th><th><code>x-api-key</code></th><th>과금</th><th>근거</th></tr>
+  <tr><td><strong>OpenAI</strong></td><td>사용자 키 전송</td><td>사용자 계정</td>
+      <td>LiteLLM BYOK가 OpenAI 프로바이더에서 동작</td></tr>
+  <tr><td><strong>vLLM</strong></td><td><strong>전송하지 않음</strong></td><td>해당 없음</td>
+      <td>키를 안 쓰거나 공통 키 1개 · 예산 없음</td></tr>
+</table>
+
+<div class="risk box">
+  <p><b>vLLM에 키를 보내지 않는 것은 단순화가 아니라 누출 방지다.</b>
+  <code>forward_llm_provider_auth_headers</code>가 켜진 상태에서 vLLM 요청에 OpenAI 키를 실으면
+  사내 vLLM 엔드포인트로 외부 자격증명이 흘러간다. 판단 근거는
+  <code>Capabilities.needs_api_key</code> 하나이며, <strong>UI 렌더링과 헤더 전송이 같은 값에서
+  파생</strong>되어야 두 판단이 갈라지지 않는다(<a href="0003-provider-abstraction.html">ADR-0003</a>).</p>
+</div>
+
+<h3><code>.env</code> 폴백 금지</h3>
+<pre><code>if provider.capabilities.needs_api_key and not target.api_key:
+    if not config.ALLOW_SHARED_KEY:          # 기본 False
+        raise MissingCredential("OpenAI API Key를 설정 패널에 입력하세요")</code></pre>
+<p>공용 키로 조용히 폴백하면 <strong>이 ADR이 해결하려는 문제가 그대로 재현된다.</strong>
+<code>DEEPASSIST_ALLOW_SHARED_KEY=1</code>은 단독 개발용 opt-in으로만 남기고, 켜져 있으면 기동
+로그에 경고를 남긴다. 키가 없으면 턴을 시작하기 전에 거부하되 <code>finish_turn</code>은 반드시
+보낸다 — 안 보내면 UI가 '실행 중'에 갇힌다.</p>
+
+<h2>결과</h2>
+
+<h3>보안 — "권장"에서 "필수"로 올라간다</h3>
+<p>키가 실행에 쓰이는 순간 <strong>유효한 과금 자격증명</strong>이 흐르기 시작한다. 지금까지는 키가
+버려졌기 때문에 위험이 잠재 상태였다.</p>
+<table>
+  <tr><th>문제</th><th>조치</th></tr>
+  <tr><td><code>gtas.apiKey</code>가 VSCode <code>settings.json</code>에 <strong>평문</strong> 저장
+      (<code>settings-view.ts:180</code>). Settings Sync 시 클라우드 동기화</td>
+      <td><code>context.secrets</code>(OS 키체인) 이관, <code>package.json</code>에서 항목 삭제</td></tr>
+  <tr><td><code>ws://</code>로 <strong>매 메시지 평문 전송</strong></td><td><code>wss://</code></td></tr>
+  <tr><td>로그·health 노출</td>
+      <td><code>ResolvedTarget.redacted()</code>만 로깅, <code>/api/health</code>에 키 금지</td></tr>
+</table>
+
+<h3>오류 분류</h3>
+<p><code>orchestrator.py:718</code>은 예외 타입명만 노출한다. 원인이 확정된 것만 사람 말로 바꾼다.</p>
+<table>
+  <tr><th>상황</th><th>메시지</th></tr>
+  <tr><td>업스트림 401</td><td>OpenAI API Key가 유효하지 않습니다 — 설정 패널을 확인하세요</td></tr>
+  <tr><td>업스트림 429 / quota</td><td>예산·쿼터 소진 — OpenAI 계정 잔액을 확인하세요</td></tr>
+  <tr><td>프록시 401</td><td>LiteLLM 인증 실패 — 서버 설정 문제입니다(관리자 문의)</td></tr>
+</table>
+<div class="warn box">
+  <p><b>업스트림 오류 본문 자체는 변형하지 않는다.</b> Claude Code는 오류 문구를 매칭해 자동
+  재시도·기능 비활성을 수행하므로, 감싸면 복구 경로가 깨진다(게이트웨이 명세). 우리는
+  <strong>분류해 별도 메시지를 덧붙일</strong> 뿐이다.</p>
+</div>
+
+<h3>턴 중간 예산 소진</h3>
+<p><code>DEEPASSIST_ALLOW_SUBAGENTS=1</code>이라 한 턴이 동시 요청 5~10개가 될 수 있어, 턴 도중
+예산이 바닥날 수 있다. 이때 ① 완료된 위임 도구의 부수효과(파일 수정)를 유실시키지 않고
+② <code>finish_turn</code>을 반드시 내보내며 ③ 부분 산출물을 회수해 보여준다.</p>
+
+<h3>부수 수확 — 서브에이전트 귀속</h3>
+<p>Claude Code는 모든 요청에 <code>x-claude-code-session-id</code> ·
+<code>x-claude-code-agent-id</code> · <code>x-claude-code-parent-agent-id</code>를 자동으로 붙인다.
+설정할 것이 없고, LiteLLM 로그에서 <strong>누구의 어느 서브에이전트가 예산을 태웠는지</strong>
+분해할 수 있다.</p>
+
+<h2>검토한 대안</h2>
+
+<table>
+  <tr><th>대안</th><th>판단</th></tr>
+  <tr>
+    <td><strong>요청 본문으로 자격증명 전달</strong><br>
+        <span class="muted"><code>configurable_clientside_auth_params</code> + <code>extra_body</code></span></td>
+    <td>기각. 본문은 Claude Code가 만들므로 <code>api_key</code> 필드를 끼워 넣을 수 없다.</td>
+  </tr>
+  <tr>
+    <td><strong>사용자 수만큼 <code>model_list</code> 항목 생성</strong></td>
+    <td>기각. 사용자×모델로 증식하고 키가 <code>config.yaml</code>에 평문으로 쌓인다.</td>
+  </tr>
+  <tr>
+    <td><strong>LiteLLM customer budget</strong><br>
+        <span class="muted"><code>x-litellm-customer-id</code> + Postgres</span></td>
+    <td><strong>보류(유효한 대안).</strong> 비밀이 네트워크를 건너지 않고 vLLM에서도 동작하지만,
+        서버가 벤더 키를 소유하고 내부 배분하는 <strong>다른 회계 구조</strong>다. 사용자가 각자
+        자기 명의 계정을 가진 현 구조와 맞지 않아 채택하지 않았다.
+        <a href="0002-byok-auth-split.html#verify">검증 ②</a>가 실패하면 이 안으로 전환한다.</td>
+  </tr>
+</table>
+
+<h2 id="verify">검증 — 이 ADR의 전제</h2>
+
+<div class="warn box">
+  <p><b>아래 ②가 이 결정 전체의 전제다.</b> 실패하면 인증 구조가 성립하지 않으며 customer
+  budget 안으로 전환해야 한다. 착수 전에 반드시 확인할 것.</p>
+</div>
+
+<pre><code>L=http://&lt;litellm&gt;:4000
+
+# ① 버전 — forward_llm_provider_auth_headers는 v1.82+
+python -c "import litellm; print(litellm.__version__)"
+
+# ② BYOK 실동작
+curl -s $L/v1/messages \
+  -H "x-litellm-api-key: $PROXY_KEY" \
+  -H "x-api-key: $USER_OPENAI_KEY" \
+  -H "anthropic-version: 2023-06-01" \
+  -d '{"model":"openai/gpt-4o-mini","max_tokens":1,
+       "messages":[{"role":"user","content":"hi"}]}'
+#   → 성공 후 OpenAI 대시보드에서 **사용자 계정에 찍혔는지** 확인. 이것이 진짜 검증이다.</code></pre>
+
+<h3>알려진 제약</h3>
+<div class="note box">
+  <p>LiteLLM 이슈 <a href="https://github.com/BerriAI/litellm/issues/15237">#15237</a>: 커스텀
+  프로바이더로 라우팅할 때 <code>x-api-key</code>가 전달되지 않는다. 헤더가
+  <code>secret_fields</code>에 포함되는 것은 프로바이더가 OpenAI일 때뿐이며,
+  <strong>수정 계획 없음(<code>not planned</code>)으로 닫혔다.</strong></p>
+  <p>공식 BYOK 튜토리얼도 Anthropic 업스트림만 다룬다. <strong>본 결정이 성립하는 이유는
+  vLLM에 예산이 없기 때문</strong>이다 — 제약이 걸리는 쪽에 지킬 예산이 없다. vLLM 측에 키·예산이
+  도입되면 이 ADR을 재검토해야 한다.</p>
+</div>
+
+<h2>참고 문헌</h2>
+<ul>
+  <li><a href="https://docs.litellm.ai/docs/tutorials/claude_code_byok">Claude Code with BYOK — LiteLLM</a></li>
+  <li><a href="https://docs.litellm.ai/docs/proxy/forward_client_headers">Forward Client Headers to LLM API — LiteLLM</a></li>
+  <li><a href="https://docs.litellm.ai/docs/proxy/request_headers">Request Headers — LiteLLM</a></li>
+  <li><a href="https://docs.litellm.ai/docs/tutorials/claude_code_customer_tracking">Claude Code Granular Cost Tracking — LiteLLM</a></li>
+  <li><a href="https://code.claude.com/docs/en/llm-gateway-protocol">Gateway protocol reference — Claude Code Docs</a></li>
+  <li><a href="https://github.com/BerriAI/litellm/issues/15237">Issue #15237 — x-api-key dropped for custom provider</a></li>
+  <li><a href="https://github.com/anthropics/claude-code/issues/1859">Issue #1859 — multiple ANTHROPIC_CUSTOM_HEADERS</a></li>
+</ul>
+
+<footer>
+  DeepAssist ADR · <a href="index.html">목록으로</a><br>
+  관련: <a href="0001-keep-litellm.html">ADR-0001</a> ·
+  <a href="0003-provider-abstraction.html">ADR-0003</a> ·
+  <a href="0004-model-namespace.html">ADR-0004</a>
+</footer>
+
+</div>
+</body>
+</html>

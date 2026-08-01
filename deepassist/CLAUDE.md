@@ -23,6 +23,19 @@
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_TOOL_GUIDE`). 위임 도구 사용법·슬래시 경로·RAG 근거
   규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에 덧붙인다.
 
+### 외부 MCP 서버 등록 (`DEEPASSIST_MCP_SERVERS`)
+
+`.env`의 JSON dict를 `config`가 파싱하고 `_build_options()`가 in-process MCP(위임·knowledge)와 함께
+SDK `mcp_servers`에 병합한다. 두 형태를 받는다:
+
+- stdio — `{"name": {"command": "python", "args": ["path/to/server.py"]}}`
+- http — `{"name": {"type": "http", "url": "https://..."}}`
+
+⚠ 등록 서버의 도구는 `allowed_tools`에 **`mcp__<서버명>__*` glob으로 자동 사전승인**된다. 서버명만
+알고 도구 목록을 몰라도 통째 허용되므로 introspection이 필요 없다 — 다만 **`__*`가 빠지면 프리픽스만
+남아 SDK가 무시**하고 모든 도구가 승인되지 않는다. 등록 자체가 사용자 opt-in이라 통째 승인은 안전하다
+(잘못된 JSON이어도 서버는 떠야 하므로 `config`가 빈 dict로 폴백한다).
+
 ### ⚠ 첨부 경로는 클라이언트 소유 — 서버에서 열지 않는다
 
 `attached_paths`·`attached_snippets`·활성 파일의 실제 내용은 **클라 워크스페이스에만** 있다.
@@ -62,6 +75,19 @@ core/infra를 바꿔야 하면 단독 수정 금지 — 루트 CLAUDE.md 확산 
 - 조기/미종료 등 턴 종료 동작 → `orchestrator.run()` 루프(위 A절 불변식 유지: 서브에이전트 drain·`aclose`·완료 통지 1회).
 - 모델 지시 튜닝 → `prompts.py` (도구 지침은 tools 도메인과 한 세트).
 - 옵션 kwarg·SDK 메시지 필드는 `⚠ 검증(§11)` — 방어적 접근 패턴 유지.
+
+## 미완 골격 (§11) — 켜기 전에 확인할 것
+
+아래 둘은 **`_build_options()`에 배선만 되어 있고 런타임 검증이 안 됐다.** 관련 기능을 추가하기 전에
+설계 문서(`docs/design/architecture.md`)의 해당 절을 먼저 읽을 것.
+
+- **토큰 단위 스트리밍** — `include_partial_messages=False`로 꺼 둔 상태(턴 단위 전송). 켜면
+  `_translate()`가 받는 메시지 종류가 늘어나므로, `type(msg).__name__`+`getattr` 방어 패턴을 그대로
+  유지한 채 확장해야 한다.
+- **승인 게이트** — `canUseTool` → `approval_request`. SDK가 콜백을 부르려면 **세 조건이 함께** 필요하다:
+  ① 스트리밍 입력(`run()`의 `_as_user_stream`) ② `PreToolUse` keep-alive 훅 ③ 대상 도구를
+  `allowed_tools`에서 제외. `config.APPROVAL_TOOLS`가 비면(기본) 이 경로 전체를 건너뛰므로 기본 동작은
+  무변경이다. 실사용 전 SDK 스모크 테스트로 검증할 것.
 
 ## 검증
 

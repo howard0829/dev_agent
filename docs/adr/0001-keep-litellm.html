@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR-0001 · LiteLLM을 번역 계층으로 유지한다</title>
+<link rel="stylesheet" href="adr.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">ADR-0001</span>
+  <h1>LiteLLM을 번역 계층으로 유지한다 — 자체 Anthropic↔OpenAI 게이트웨이를 만들지 않는다</h1>
+  <div class="meta">
+    <span class="status accepted">채택됨</span>
+    <span class="tag">결정일 <b>2026-08-01</b></span>
+    <span class="tag">영역 <b>orchestration · core-infra</b></span>
+  </div>
+</header>
+
+<h2>맥락</h2>
+
+<p>DeepAssist는 Claude Agent SDK를 core agent로 감싸고, SDK는 native Claude Code CLI를
+서브프로세스로 spawn한다. 그 CLI가 어떤 포맷을 말할 수 있는지가 이 결정의 전제다.</p>
+
+<p><strong>CLI 바이너리(v2.1.220)를 직접 조사한 결과</strong> 지원 백엔드는 Anthropic ·
+Bedrock · Vertex · Foundry · Mantle 뿐이며, <strong>OpenAI 호환 엔드포인트를 네이티브로 말하지
+못한다.</strong> 호출하는 엔드포인트는 세 개다.</p>
+
+<pre><code>/v1/messages
+/v1/models
+/v1/messages/count_tokens</code></pre>
+
+<p>반면 서빙 백엔드인 vLLM과 OpenAI는 OpenAI Chat Completions 포맷만 말한다. 따라서
+<strong>번역 계층은 제거할 수 없고, 소유자만 바뀔 수 있다.</strong> 현재는 리포 밖에서 별도
+실행되는 LiteLLM(4000)이 담당한다.</p>
+
+<h3>폐기를 검토한 이유</h3>
+<ul>
+  <li>리포 밖 <code>config.yaml</code>이 모델명 체인의 중간에 있어, 어긋나도 리포 검사로 잡히지 않는다
+      (<code>.env DEEPASSIST_MODEL</code> == LiteLLM <code>model_name</code> == vLLM 서빙 id).</li>
+  <li>운영 프로세스·포트가 하나 더 필요하다.</li>
+  <li><strong>가장 큰 동기</strong> — <code>config.yaml</code>은 정적이라 "이 세션은 A의 키로, 저 세션은
+      B의 키로"를 표현할 수 없어, UI 입력을 실행에 반영하는 요구를 만족시킬 수 없다고 판단했다.</li>
+</ul>
+
+<h2>결정</h2>
+
+<p><strong>LiteLLM을 유지한다.</strong> DeepAssist 내부에 Anthropic↔OpenAI 번역 게이트웨이를
+구현하지 않는다.</p>
+
+<h2>근거</h2>
+
+<h3>1. 폐기의 주 동기가 소멸했다</h3>
+<p>세션별 프로바이더·키 적용은 LiteLLM을 유지한 채로 달성 가능하다는 것이 확인됐다
+(<a href="0002-byok-auth-split.html">ADR-0002</a>). 남은 동기는 운영 편의뿐이고, 그것만으로는
+아래 비용을 정당화하지 못한다.</p>
+
+<h3>2. 자체 구현의 위험이 이 리포에서 특히 나쁜 형태다</h3>
+<p>번역의 난이도는 요청 매핑이 아니라 <strong>스트리밍 응답의 상태 기계</strong>에 있다. OpenAI는
+평평한 delta 나열이고 Anthropic은 블록 생명주기를 가진다.</p>
+<pre><code>message_start
+  content_block_start(text) → content_block_delta(text_delta)* → content_block_stop
+  content_block_start(tool_use) → content_block_delta(input_json_delta)* → content_block_stop
+message_delta(stop_reason, usage)
+message_stop</code></pre>
+<div class="risk box">
+  <p><b>실패 증상이 기존 사고와 구분되지 않는다.</b> <code>finish_reason: tool_calls →
+  stop_reason: tool_use</code> 매핑이 어긋나면 CLI가 도구 결과를 되돌려 보내지 않고 턴을 끝낸다.
+  이는 <code>memory/trouble_shootings/</code>에 반복 등장하는 <em>"모델이 예고만 하고 끝났다"</em>와
+  증상이 동일해, 원인 판별에 드는 비용이 크다.</p>
+</div>
+
+<h3>3. 성능 이득이 없다</h3>
+<p>홉 수가 줄지 않는다. 두 구성 모두 loopback 1회 + 백엔드 1회다.</p>
+<pre><code>현재:  CLI --(loopback)--&gt; LiteLLM:4000 --(HTTP)--&gt; vLLM:8080
+자체:  CLI --(loopback)--&gt; 게이트웨이   --(HTTP)--&gt; vLLM:8080</code></pre>
+<p>지연의 지배 항은 모델 추론(초 단위)이고 번역 오버헤드는 요청당 수 ms다. 실질 이득은
+프로세스 하나가 줄어드는 것(메모리 수백 MB)뿐이다.</p>
+
+<h3>4. 이벤트 루프 불변식을 위협한다</h3>
+<div class="warn box">
+  <p>자체 게이트웨이는 별도 uvicorn 인스턴스로 띄워도 <strong>DeepAssist와 같은 프로세스·같은
+  이벤트 루프</strong>에서 돈다. 리포 최상위 불변식은 <em>"이벤트 루프를 막지 마라 — 막는 동안
+  모든 클라의 위임 왕복·heartbeat·중지 요청이 함께 멈춘다"</em>인데, LLM 스트리밍은 세션당
+  <strong>지속적인</strong> 루프 작업(청크마다 JSON 파싱 + 이벤트 인코딩)이다.</p>
+  <p>LiteLLM은 별도 프로세스라 이 부담이 구조적으로 격리돼 있다. 진짜로 격리하려면 자체
+  게이트웨이도 별도 프로세스여야 하는데, 그러면 LiteLLM을 자작한 것과 같아진다.</p>
+</div>
+
+<h2>결과</h2>
+
+<h3>받아들이는 비용</h3>
+<ul>
+  <li>리포 밖 <code>config.yaml</code> 의존이 계속된다. <code>CLAUDE.md</code>의 확산(ripple) 표로
+      드리프트를 관리한다.</li>
+  <li>LiteLLM 버전 업그레이드가 회귀 요인으로 남는다. 특히
+      <code>forward_llm_provider_auth_headers</code>(v1.82+)에 의존하게 되므로
+      (<a href="0002-byok-auth-split.html">ADR-0002</a>) 버전 하한이 생긴다.</li>
+</ul>
+
+<h3>완화</h3>
+<ul>
+  <li>모델명 체인 드리프트는 <a href="0004-model-namespace.html">ADR-0004</a>로 UI에서 조기
+      검출되게 만든다 — 런타임 실패를 기다리지 않는다.</li>
+  <li>LiteLLM 요청 타임아웃을 <code>DEEPASSIST_TOOL_MAX_TIMEOUT</code>(1800)과 명시적으로
+      일치시킨다. 어긋나면 긴 생성 도중 LiteLLM이 먼저 끊고, DeepAssist는 원인을 알 수 없다.</li>
+</ul>
+
+<h2>검토한 대안</h2>
+
+<table>
+  <tr><th>대안</th><th>판단</th></tr>
+  <tr>
+    <td><strong>DeepAssist 내부 게이트웨이</strong><br><span class="muted">FastAPI 라우터 + 루프백 uvicorn</span></td>
+    <td>보류. 위 근거 2·4. 프로토타입(<code>deepassist/llm/</code> 패키지)을 작성했다가
+        <strong>되돌렸다</strong> — 추적 파일은 수정하지 않았다.</td>
+  </tr>
+  <tr>
+    <td><strong>별도 프로세스 자체 게이트웨이</strong></td>
+    <td>기각. 격리는 얻지만 LiteLLM을 자작하는 것과 같아 검증량만 잃는다.</td>
+  </tr>
+  <tr>
+    <td><strong>CLI의 다른 백엔드 모드 활용</strong><br><span class="muted">Bedrock·Vertex·Foundry</span></td>
+    <td>기각. 모두 Anthropic 모델 게이트웨이이며 vLLM/OpenAI를 대상으로 하지 않는다.</td>
+  </tr>
+</table>
+
+<h2>재검토 조건</h2>
+<ul>
+  <li>LiteLLM이 BYOK(<a href="0002-byok-auth-split.html">ADR-0002</a>) 지원을 철회하는 경우</li>
+  <li>요구가 LiteLLM <code>config.yaml</code>의 표현력을 넘어서는 경우</li>
+  <li>동시 스트리밍 부하에서 LiteLLM이 병목으로 <strong>실측</strong>되는 경우</li>
+</ul>
+
+<footer>
+  DeepAssist ADR · <a href="index.html">목록으로</a><br>
+  관련: <a href="0002-byok-auth-split.html">ADR-0002</a> ·
+  <a href="0003-provider-abstraction.html">ADR-0003</a> ·
+  <a href="0004-model-namespace.html">ADR-0004</a>
+</footer>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR-0003 · LLM 프로바이더 추상화를 capabilities 기반으로 세운다</title>
+<link rel="stylesheet" href="adr.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">ADR-0003</span>
+  <h1>LLM 프로바이더 추상화를 세우고, UI는 capabilities로 렌더링한다 — Ollama는 폐기</h1>
+  <div class="meta">
+    <span class="status accepted">채택됨</span>
+    <span class="tag">결정일 <b>2026-08-01</b></span>
+    <span class="tag">영역 <b>orchestration · vscode-client</b></span>
+  </div>
+</header>
+
+<h2>맥락</h2>
+
+<p><strong>추상화 계층은 현재 존재하지 않는다.</strong> 프로바이더 지식이 세 곳에 하드코딩되어 있다.</p>
+
+<table>
+  <tr><th>위치</th><th>형태</th></tr>
+  <tr><td><code>deepassist/llm.py:54-90</code></td><td><code>if p == "vllm" / elif p == "openai"</code> 분기</td></tr>
+  <tr><td><code>deepassist/config.py:164-169</code></td><td><code>llm_providers()</code>의 리터럴 리스트</td></tr>
+  <tr><td><code>webview/settings/main.js:120-146</code></td><td><code>isOllama / isVllm / isOpenAI</code> 분기</td></tr>
+</table>
+
+<p>프로바이더 하나를 추가하려면 서버 2곳 + 클라 1곳을 함께 고쳐야 하고, 클라가 바뀌므로
+<strong>vsix 재빌드·재배포까지 필요</strong>하다. 게다가 세 곳이 각자 프로바이더를 알기 때문에
+조용히 드리프트한다 — 실제로 <code>main.js:88</code>에는 "삭제된 Ollama가 목록에 없으면 보정"하는
+방어 코드가 남아 있다.</p>
+
+<h2>결정</h2>
+
+<h3>1. <code>deepassist/llm.py</code> → <code>deepassist/llm/</code> 패키지</h3>
+<p><code>__init__.py</code>에서 기존 심볼을 re-export해 호출부를 바꾸지 않는다.</p>
+<table>
+  <tr><th>파일</th><th>역할</th></tr>
+  <tr><td><code>base.py</code></td><td><code>LLMProvider</code> ABC · <code>Capabilities</code> · <code>ResolvedTarget</code></td></tr>
+  <tr><td><code>litellm_gateway.py</code></td><td>LiteLLM <code>/v1/models</code>·<code>/health</code> 조회, 1토큰 검증</td></tr>
+  <tr><td><code>providers.py</code></td><td><code>VllmProvider</code> · <code>OpenAIProvider</code> — 선언만, 각 10줄 내외</td></tr>
+  <tr><td><code>registry.py</code></td><td>SSOT. <code>config.llm_providers()</code>가 여기서 파생</td></tr>
+</table>
+<p><code>tools/registry.py</code>가 도구에 대해 하는 일과 같은 패턴이다 — 값을 한 곳에 두고 나머지가
+파생한다.</p>
+
+<h3>2. <code>Capabilities</code>가 UI 렌더링과 헤더 전송을 <em>함께</em> 결정한다</h3>
+<pre><code>class Capabilities:
+    needs_api_key: bool          # 키 입력란 표시 + x-api-key 전송 여부
+    supports_model_listing: bool # 라이브 조회 셀렉트 vs 직접 입력
+    editable_base_url: bool      # Base URL 입력란 표시
+
+VllmProvider:   Capabilities(needs_api_key=False, supports_model_listing=True,  editable_base_url=False)
+OpenAIProvider: Capabilities(needs_api_key=True,  supports_model_listing=True,  editable_base_url=False)</code></pre>
+
+<p>클라는 이 값을 <code>session_init.config.providers[].capabilities</code>로 받아 렌더링한다.</p>
+<pre><code>const cap = providers.find(p =&gt; p.id === provider).capabilities;
+$('row-api-key').style.display = cap.needs_api_key ? '' : 'none';</code></pre>
+
+<div class="ok box">
+  <p><b>이것이 "UI가 프로바이더 이름을 모른다"의 의미다.</b> 사용자는 지금처럼 프로바이더를 고르고
+  모델·키를 입력한다. 바뀌는 것은 <strong>어떤 입력란을 보일지 누가 결정하느냐</strong>뿐이다.
+  이후 프로바이더 추가는 서버에 클래스 1개 + registry 1줄이며 <strong>vsix 재배포가 필요 없다.</strong></p>
+</div>
+
+<div class="risk box">
+  <p><b><code>needs_api_key</code>를 한 값에서 파생시키는 것이 안전 요구다.</b> 이 플래그는
+  입력란 표시와 <code>ANTHROPIC_API_KEY</code> 주입을 동시에 결정한다
+  (<a href="0002-byok-auth-split.html">ADR-0002</a>). 두 판단이 갈라지면 ① 입력란은 있는데 안 먹거나
+  ② vLLM 요청에 OpenAI 키가 실려 사내 엔드포인트로 외부 자격증명이 샌다.</p>
+</div>
+
+<h3>3. <code>.env</code>가 UI 초기값의 유일한 출처 — 없으면 빈칸</h3>
+<p>빈칸이 되지 않는 이유는 하드코딩 폴백이 3층으로 깔려 있어서다. 전부 걷어낸다.</p>
+<table>
+  <tr><th>위치</th><th>현재</th><th>조치</th></tr>
+  <tr><td><code>config.py:37</code></td><td><code>OPENAI_BASE_URL</code> 기본 <code>https://api.openai.com/v1</code></td><td><strong>변수 제거</strong> — LiteLLM이 소유</td></tr>
+  <tr><td><code>config.py:38</code></td><td><code>OPENAI_MODEL</code></td><td><strong>제거</strong> — 목록이 LiteLLM에서 온다(<a href="0004-model-namespace.html">ADR-0004</a>)</td></tr>
+  <tr><td><code>config.py:39</code></td><td><code>OPENAI_API_KEY</code></td><td><strong>제거</strong> 또는 <code>ALLOW_SHARED_KEY</code> 전용</td></tr>
+  <tr><td><code>main.js:15-20</code></td><td>프로바이더 하드코딩 배열</td><td>빈 배열 — <code>session_init</code>이 SSOT</td></tr>
+  <tr><td><code>main.js:79-84,142-144</code></td><td><code>providerDefault(…, 'https://…')</code></td><td>폴백 인자 제거</td></tr>
+  <tr><td><code>package.json</code></td><td><code>gtas.openaiBaseUrl</code> 기본값</td><td>항목 삭제</td></tr>
+</table>
+
+<p>결과적으로 <code>.env</code>에 남는 LLM 항목은 넷뿐이다.</p>
+<pre><code>ANTHROPIC_BASE_URL=http://localhost:4000     # LiteLLM
+DEEPASSIST_LITELLM_KEY=sk-...                # 프록시 인증 (구 ANTHROPIC_AUTH_TOKEN)
+DEEPASSIST_MODEL=vllm/qwen3-32b              # 기본 선택 모델
+DEEPASSIST_DEFAULT_PROVIDER=vLLM</code></pre>
+<div class="warn box">
+  <p><code>ANTHROPIC_AUTH_TOKEN</code> → <code>DEEPASSIST_LITELLM_KEY</code> 개명은 <strong>기존 배포에
+  대한 파괴적 변경</strong>이다. 기동 시 구 변수가 남아 있으면 경고와 함께 자동 이관한다.</p>
+</div>
+
+<h3>4. Ollama를 LLM 프로바이더에서 폐기한다</h3>
+<p>이미 <code>config.llm_providers()</code>에서는 빠졌지만 클라에 잔재가 남아 있다.</p>
+<ul>
+  <li><code>webview/settings/index.html:25-28</code> — <code>row-ollama-url</code></li>
+  <li><code>webview/settings/main.js</code> — <code>isOllama</code> 분기, <code>requestOllamaModels</code>,
+      <code>ollama_models</code> 케이스 <span class="muted">(위 capabilities 렌더링으로 대부분 자연 소멸)</span></li>
+  <li><code>src/extension.ts:199-201</code> — <code>fetch_ollama_models_result</code> + <code>handleOllamaModelsResult</code></li>
+  <li><code>settings-view.ts</code> · <code>ws-client.ts</code> — <code>ollamaUrl</code> / <code>ollama_url</code> 필드</li>
+  <li>사용자 <code>settings.json</code>의 <code>gtas.ollamaUrl</code> — 확장 activate 시 1회 마이그레이션에서 삭제</li>
+</ul>
+<div class="note box">
+  <p><b>존치:</b> RAG <strong>임베딩</strong> 백엔드로서의 Ollama(<code>rag/</code>,
+  <code>langchain-ollama</code>, <code>OLLAMA_BASE_URL</code>, <code>OLLAMA_EMBEDDING_MODEL</code>)는
+  전혀 다른 경로다. 인덱싱 시점과 검색 시점의 임베딩 모델이 다르면 검색 품질이 깨지므로,
+  바꾸려면 벡터 DB 재구축이 필요하다. 이 ADR의 범위 밖이다.</p>
+</div>
+
+<h2>결과</h2>
+
+<h3>얻는 것</h3>
+<ul>
+  <li>프로바이더 추가 비용이 <strong>서버 코드 한 곳</strong>으로 축소된다(vsix 재배포 불필요).</li>
+  <li>연결 테스트와 실행이 <code>registry.resolve()</code> 하나를 공유한다 → "테스트는 통과하는데
+      실행은 다른 데로 나간다"가 <strong>구조적으로 불가능</strong>해진다.</li>
+</ul>
+
+<h3>남는 간극 — 정직하게 기록</h3>
+<div class="warn box">
+  <p>연결 테스트와 에이전트는 <strong>같은 설정·같은 목적지</strong>를 쓰지만 <strong>같은 프로세스는
+  아니다.</strong> 에이전트는 SDK가 spawn한 CLI 서브프로세스가, 테스트는 서버 파이썬이 호출한다.
+  따라서 <strong>서브프로세스 env 주입 실패는 연결 테스트로 잡히지 않는다</strong> —
+  <code>skills</code> 옵션이 <code>setting_sources</code>를 자동 설정해
+  <code>~/.claude/settings.json</code>의 <code>env</code>가 우리 설정을 덮었던 2026-08-01 사고가
+  그 계열이다(<code>orchestrator.py:400-407</code>). <code>setting_sources=[]</code>는 <b>반드시
+  유지</b>하고, 간극은 테스트가 아니라 매 턴 로그(<code>ResolvedTarget.redacted()</code>)로 메운다.</p>
+</div>
+
+<h3>클라 변경 수반</h3>
+<p><code>deepassist-vscode/package.json</code>의 <strong>version 상향이 필수</strong>다 —
+<code>build_client.sh</code>는 자동 증가하지 않으므로 같은 버전 vsix는 업데이트로 인식되지 않는다.</p>
+
+<h2>검토한 대안</h2>
+<table>
+  <tr><th>대안</th><th>판단</th></tr>
+  <tr><td><strong>현행 유지 + 프로바이더 추가 시마다 3곳 수정</strong></td>
+      <td>기각. 드리프트가 이미 발생했고(<code>main.js:88</code>의 보정 코드) 재발이 확실하다.</td></tr>
+  <tr><td><strong>서버가 UI 스키마(폼 정의)를 통째로 내려보냄</strong></td>
+      <td>기각. 표현력은 크지만 webview가 임의 스키마 렌더러가 되어야 해 비용이 과하다.
+          프로바이더 차이는 플래그 3개로 충분히 표현된다.</td></tr>
+  <tr><td><strong>프로바이더별 <code>.env</code> 프리픽스 규약만 도입</strong>
+          <span class="muted">(코드 추상화 없이)</span></td>
+      <td>기각. 서버 <code>.env</code>는 정리되지만 클라 분기와 <code>if/elif</code>가 그대로 남는다.</td></tr>
+</table>
+
+<footer>
+  DeepAssist ADR · <a href="index.html">목록으로</a><br>
+  관련: <a href="0001-keep-litellm.html">ADR-0001</a> ·
+  <a href="0002-byok-auth-split.html">ADR-0002</a> ·
+  <a href="0004-model-namespace.html">ADR-0004</a>
+</footer>
+
+</div>
+</body>
+</html>

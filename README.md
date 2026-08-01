@@ -136,9 +136,18 @@ VSCode 설정:
 
 ## 개발
 
+### 자주 쓰는 명령
+
 ```bash
+cp .env.sample .env                 # 최초 1회 — ANTHROPIC_BASE_URL(외부 LiteLLM) 등 조정
+pip install -r requirements.txt
+./start.sh                          # DeepAssist(8000)만 기동/정리
+python -m deepassist.main           # 단독 기동 (rag 절대 import 때문에 리포 루트에서)
+curl http://localhost:8000/api/health
+
 python -m py_compile deepassist/*.py deepassist/ws/*.py deepassist/tools/*.py   # 문법 검사
-bash -n start.sh
+bash -n start.sh                    # 스크립트 문법 검사
+./build_client.sh                   # VSCode 확장(deepassist-vscode/) → .vsix (Node 20+)
 ```
 
 **테스트 스위트는 아직 없다** — 위 두 문법 검사가 현재 유일한 정적 확인 수단이다.

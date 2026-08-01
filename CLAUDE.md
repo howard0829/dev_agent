@@ -11,6 +11,10 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 ## 문서 지도
 
 - **`docs/design/architecture.md`** — 권위 있는 설계 문서. 코드 주석의 `§N`이 이 문서의 절(예: `⚠ 검증(§11)`).
+- **[`docs/adr/`](docs/adr/index.html)** — 아키텍처 결정 기록. 설계 문서가 "**어떻게** 동작하는가"라면
+  여기는 "**왜 그렇게 정했는가**와 무엇을 기각했는가"다. 되돌리기 어려운 결정을 건드리기 전에 해당
+  ADR을 먼저 볼 것 — 대안과 기각 사유가 적혀 있어 같은 검토를 반복하지 않는다. ⚠ 뒤집힌 결정은
+  **지우지 말고** 상태를 `대체됨`으로 바꾸고 후속 ADR을 링크한다.
 - **[`memory/onboarding.html`](memory/onboarding.html)** — 구조·개발환경·query 라이프사이클 다이어그램.
   **살아있는 문서** — 의미있는 구조/흐름/계약 변경 시 그 문서 "§11 유지보수 규칙"대로 함께 갱신할 것.
 - **[`docs/module-map.md`](docs/module-map.md)** — 6개 논리 도메인(ws-transport / orchestration / tools /
@@ -52,26 +56,13 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 - **검증은 실측으로.** 다중 클라 문제는 단일 클라 테스트를 100% 통과한다. 루프 tick 지연을 재고,
   여러 대를 동시에 붙여 상태 교차를 확인한다.
 
-## 명령어
+## 명령어 · 설치
 
-```bash
-cp .env.sample .env                 # 최초 1회 — ANTHROPIC_BASE_URL(외부 LiteLLM) 등 조정
-pip install -r requirements.txt
-./start.sh                          # DeepAssist(8000)만 기동/정리
-python -m deepassist.main           # 단독 기동 (rag 절대 import 때문에 리포 루트에서)
-curl http://localhost:8000/api/health
-python -m py_compile deepassist/*.py deepassist/ws/*.py deepassist/tools/*.py   # 문법 검사
-bash -n start.sh                    # 스크립트 문법 검사
-./build_client.sh                   # VSCode 확장(deepassist-vscode/) → .vsix (Node 20+)
-```
+[`README.md`](README.md) "개발 › 자주 쓰는 명령"에 모아 두었다(설치·기동·문법 검사·vsix 빌드).
+**테스트 스위트는 아직 없다** — 문법 검사가 현재 유일한 정적 확인 수단이다.
 
-**테스트 스위트는 아직 없다** — 위 두 문법 검사가 현재 유일한 정적 확인 수단.
-
-**클라이언트 확장(`deepassist-vscode/`)은 형제 리포 `../dev_agent_client/g-tas-vscode`의 재사용 코드**다
-(ID는 `gtas.*` 유지, 표시 이름만 리브랜딩). 수정 전 서버 `protocol.py`·`CLIENT_TOOL_NAME` 호환을 먼저
-확인할 것. **확장을 바꿨으면 `deepassist-vscode/package.json`의 version을 직접 올린다** —
-`build_client.sh`는 자동 증가하지 않으므로 같은 버전 vsix는 업데이트로 인식되지 않는다.
-상세: [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md).
+**클라이언트 확장(`deepassist-vscode/`)은 형제 리포 `../dev_agent_client/g-tas-vscode`의 재사용 코드**다.
+수정 전 계약 확인·version 상향 규칙은 [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md).
 
 ## Git 정책
 
@@ -91,12 +82,8 @@ bash -n start.sh                    # 스크립트 문법 검사
 서버 FS에서 돌지만 서버엔 사용자 파일이 없다. 그래서 내장 도구를 `disallowed_tools`로 끄고
 (`config.DISABLED_BUILTINS`) 같은 책임의 **위임형 SDK MCP 도구**(`tools/delegated.py`)로 대체한다.
 각 handler는 세션 bridge로 `tool_request`를 보내고 `tool_result`를 기다린다. (훅으로는 위임 불가 —
-내장 도구가 서버에서 먼저 실행되기 때문. §5.2)
-
-**첨부 파일/폴더도 클라이언트 소유다.** `attached_paths`·`attached_snippets`·활성 파일의 실제 내용은
-클라 워크스페이스에만 있고 서버는 경로를 불투명 라벨로만 갖는다. **파일 편집·열람의 유일한 경로는
-위임 도구**(`mcp__deepassist__read/glob/grep/write/edit`)다 — "서버가 Linux라 Windows 경로를 못 읽는다"는
-거부는 틀렸다(§9.1 프롬프트가 각인).
+내장 도구가 서버에서 먼저 실행되기 때문. §5.2) **첨부 파일·활성 파일도 클라 소유**라 파일 열람·편집의
+유일한 경로는 위임 도구다 → [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md).
 
 **요청 경로.** `main.py`(/ws) → `ws/handler.py` 라우팅 → `user_message`면 `orchestrator.run()` 태스크 →
 `_build_options()`가 `ClaudeAgentOptions`(위임 MCP + knowledge MCP + skills + system_prompt + permission)를
@@ -107,9 +94,9 @@ bash -n start.sh                    # 스크립트 문법 검사
 가능하다 — handler가 `await bridge.request(...)`, 수신 루프가 `resolve()`로 완료, `tool_progress`가
 `heartbeat()`로 deadline 연장.
 
-**LLM 연결.** SDK는 `.env`의 `ANTHROPIC_BASE_URL`(외부 LiteLLM, 기본 4000)로 Anthropic 포맷
-`/v1/messages`를 호출하고, LiteLLM이 vLLM/OpenAI로 변환한다(LiteLLM 설정은 리포 밖). SDK가 native
-서브프로세스를 spawn하므로 base URL·토큰은 **3곳에서 주입**(확산 표 참조).
+**LLM 연결.** SDK는 `ANTHROPIC_BASE_URL`(외부 LiteLLM)로 Anthropic 포맷 `/v1/messages`를 호출하고
+LiteLLM이 vLLM/OpenAI로 변환한다(설정은 리포 밖). SDK가 native 서브프로세스를 spawn하므로 base URL·
+토큰은 **3곳에서 주입** — 지점은 확산 표, 결정 배경은 [`docs/adr/`](docs/adr/index.html).
 
 ## ⚠ 최우선 원칙: 회피·은폐 금지, 근본 원인을 제거한다
 
@@ -178,21 +165,9 @@ bash -n start.sh                    # 스크립트 문법 검사
 
 ## RAG · MCP
 
-- **문서 RAG(서버직접)**: 리포 루트 **`rag/`**(재사용·자기완결)를 `tools/knowledge.py`가 연결,
-  `mcp__knowledge__rag_search` 하나로 노출. 위임 없이 서버의 `KNOWLEDGE_BASE_DIR`(기본
-  `~/.deepassist/knowledge`)를 검색한다. **마크다운 문서 전용 — 코드 RAG는 폐기됐다**(소스코드는 위임
-  도구 glob/grep/read로 클라 워크스페이스에서 직접 확인). 상세: [`rag/CLAUDE.md`](rag/CLAUDE.md) ·
-  [`deepassist/tools/CLAUDE.md`](deepassist/tools/CLAUDE.md).
-- **외부 MCP**: `.env`의 **`DEEPASSIST_MCP_SERVERS`**(JSON)를 `orchestrator`가 SDK `mcp_servers`에 병합.
-  stdio(`{"n":{"command","args"}}`)·http(`{"n":{"type":"http","url"}}`). 등록 서버의 도구는
-  `allowed_tools`에 **`mcp__<서버명>__*` glob으로 자동 사전승인**된다(프리픽스만은 무시되므로 `__*` 필수).
-
-## 미완/후속 (§11)
-
-토큰 단위 스트리밍(`include_partial_messages`)·승인 게이트(`canUseTool`→`approval_request`)는 골격만
-존재. 새 기능 추가 전 설계 문서의 해당 절을 먼저 확인할 것.
-
-**멀티턴 `resume`는 배선 완료**다(`_build_options`가 `session.sdk_session_id`로 주입, `_synthesize`도
-같은 경로). ⚠ **터미널 이후 관측된 세션 id로 resume 대상을 갱신하지 말 것** — 서브에이전트 세션이라
-다음 턴의 맥락이 끊긴다(`Session.note_sdk_session()` 잠금). 트랜스크립트 **회수** 대상(`sdk_session_ids`)은
-반대로 본 id를 전부 모은다 — 목적이 다른 두 집합을 합치지 말 것.
+- **문서 RAG(서버직접)**: `rag/`(재사용·자기완결)를 `tools/knowledge.py`가 위임 없이 호출,
+  `mcp__knowledge__rag_search` 하나로 노출. **마크다운 문서 전용 — 코드 RAG는 폐기됐다**(소스코드는
+  위임 도구 glob/grep/read로 클라 워크스페이스에서 확인).
+  → [`rag/CLAUDE.md`](rag/CLAUDE.md) · [`deepassist/tools/CLAUDE.md`](deepassist/tools/CLAUDE.md)
+- **외부 MCP**: `.env`의 `DEEPASSIST_MCP_SERVERS`(JSON)를 orchestrator가 SDK `mcp_servers`에 병합.
+  → [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md)
