@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>2026-08-02 · 모델 네임스페이스 일원화 — 셀렉트박스가 장식이던 이유</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+  h1 { font-size: 1.5rem; border-bottom: 2px solid #d0d7de; padding-bottom: .4rem; }
+  h2 { font-size: 1.18rem; margin-top: 2rem; border-left: 4px solid #3794ff; padding-left: .5rem; }
+  h3 { font-size: 1.0rem; margin-top: 1.4rem; color: #24292f; }
+  code { background: #f6f8fa; padding: .1em .35em; border-radius: 4px; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .92rem; }
+  th, td { border: 1px solid #d0d7de; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .note { background: #ddf4ff; border-left: 4px solid #3794ff; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .ok   { background: #e6ffec; border-left: 4px solid #1a7f37; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk { background: #ffebe9; border-left: 4px solid #cf222e; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk b:first-child { color: #cf222e; }
+  .filemeta { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; color: #57606a; margin: .2rem 0 .5rem; }
+  pre { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: .7rem .9rem; overflow-x: auto; font-size: .82rem; line-height: 1.5; }
+  pre code { background: none; padding: 0; font-size: 1em; }
+  pre.diff { padding: .5rem 0; }
+  pre.diff span { display: block; padding: 0 .8rem; white-space: pre; }
+  pre.diff .add { background: #e6ffec; }
+  pre.diff .del { background: #ffebe9; }
+  pre.diff .ctx { color: #4b5563; }
+</style>
+</head>
+<body>
+<h1>모델 네임스페이스 일원화 — 셀렉트박스가 장식이던 이유</h1>
+<p><strong>날짜</strong> 2026-08-02 · <strong>커밋</strong> <code>c7bfc32</code> ·
+<strong>범위</strong> orchestration + ws-transport + vscode-client</p>
+<p class="filemeta">신규 <code>deepassist/llm/litellm_gateway.py</code> ·
+<code>tests/test_model_listing.py</code>(16) ·
+설계 근거 <a href="../adr/0004-model-namespace.html">ADR-0004</a></p>
+
+<div class="note">
+<b>한 줄 요약</b> — "설정 패널에서 고른 모델이 실행에 반영되지 않는다"의 원인은 배선 누락이
+아니라 <b>이름이 서로 다른 두 네임스페이스에 있었던 것</b>이다. UI는 vLLM 서빙 id를 보여주고
+실행은 LiteLLM <code>model_name</code>을 요구했다. 목록 출처를 LiteLLM으로 옮겨 하나로 만들고,
+그 불일치를 덮고 있던 <b>회피 코드를 제거</b>했다.
+</div>
+
+<h2>1. 증상 · 원인</h2>
+
+<table>
+<tr><th></th><th>UI가 보여주던 값</th><th>실행이 요구하는 값</th></tr>
+<tr><td>vLLM</td><td><code>VLLM_BASE_URL/v1/models</code>의 <b>서빙 모델 id</b></td>
+    <td>LiteLLM <code>config.yaml</code>의 <b><code>model_name</code></b></td></tr>
+</table>
+
+<p>둘은 일치할 의무가 없다. 고른 값을 보내면 LiteLLM에 없는 이름이라 404, 안 보내면
+<code>_resolve_model</code>이 <code>.env DEEPASSIST_MODEL</code>로 폴백. 후자를 택한 결과가
+이 코드다.</p>
+
+<pre class="diff"><span class="ctx">// ws-client.ts:308 — 개편 전</span>
+<span class="del">model: provider === 'vLLM' ? '' : (cfg.get&lt;string&gt;('model', '') || ''),</span></pre>
+
+<p><code>settings-view.ts</code>·<code>main.js</code>에 흩어진 "stale 값이 <code>.env</code>를
+이긴다"는 방어 코드들(URL도 항상 빈값 전송)도 모두 같은 뿌리였다.</p>
+
+<div class="risk">
+<b>이것은 회피(workaround)였다</b> — 증상을 없앴을 뿐 원인은 그대로 남아 UI를 무력화했다.
+루트 CLAUDE.md 최우선 원칙("회피·은폐 금지, 근본 원인을 제거한다")에 정면으로 걸리는 코드였다.
+</div>
+
+<h2>2. 수정</h2>
+
+<h3>2.1 목록 출처를 LiteLLM으로</h3>
+
+<p><code>llm/litellm_gateway.py</code>가 <code>GET {LiteLLM}/v1/models</code>로 등록된
+<code>model_name</code>을 가져오고, 접두사(<code>vllm/</code>·<code>openai/</code>)로
+프로바이더 그룹을 나눈다. 사용자가 고른 값이 곧 <code>ANTHROPIC_MODEL</code>이 되므로
+<b>네임스페이스가 하나가 되고 회피가 필요 없어진다.</b></p>
+
+<p>프록시 인증은 <code>Authorization: Bearer</code>로 보낸다 — LiteLLM이 이 헤더를 업스트림에
+전달하지 않으므로 인증 모드와 무관하게 안전하다.</p>
+
+<div class="warn">
+<b>접두사는 강제하지 않는다.</b> 리포 밖 <code>config.yaml</code>의 명명 규칙을 이 리포가
+통제할 수 없다. 접두사가 없는 이름(기존 <code>minimax-m2.5</code> 등)은 <b>모든 프로바이더
+그룹에 남긴다</b> — 강제했다면 기존 배포의 모델이 어느 프로바이더에서도 안 보이게 된다.
+</div>
+
+<h3>2.2 폴백 — 실패해도 UI는 살린다</h3>
+
+<p>LiteLLM 조회가 실패하면 프로바이더 직접 조회로 폴백하되 <b>경고 문자열을 함께 반환</b>해
+UI가 표시한다. 폴백 목록은 백엔드 서빙 id라 <code>model_name</code>과 달라 실행에서 404가 날
+수 있고, <b>그걸 조용히 감추면 개편 전 상태로 돌아간다.</b></p>
+
+<h3>2.3 회피 제거 + 근본 원인 해소</h3>
+
+<pre class="diff"><span class="del">- model: provider === 'vLLM' ? '' : (cfg.get&lt;string&gt;('model', '') || ''),</span>
+<span class="del">- ollama_url: '', vllm_url: '',                   // 항상 빈값 강제</span>
+<span class="add">+ model: cfg.get&lt;string&gt;('model', '') || '',     // 고른 값을 그대로</span>
+<span class="add">+ base_url: cfg.get&lt;string&gt;('baseUrl', '') || '',</span></pre>
+
+<p>회피의 진짜 이유였던 <b>stale 설정값</b>은 <code>extension.ts</code>의
+<code>migrateLegacySettings()</code>가 activate 시 1회 제거한다 —
+<code>gtas.ollamaUrl</code>·<code>vllmUrl</code>·<code>openaiBaseUrl</code> 삭제,
+<code>llmProvider=Ollama</code>면 초기화(서버 <code>.env</code> 기본값으로 재시드).
+<b>회피를 회피로 덮지 않는다.</b></p>
+
+<h3>2.4 프로토콜</h3>
+
+<p><code>fetch_models</code>/<code>fetch_models_result</code>를 신설하고, 구
+<code>fetch_vllm_models</code>도 <b>같은 경로로 계속 처리</b>해 구버전 vsix를 살렸다.
+<code>test_llm_connection</code>도 통일 키(<code>base_url</code>)와 구 키
+(<code>vllm_url</code>·<code>openai_base_url</code>)를 모두 받는다.</p>
+
+<h2>3. 검증</h2>
+
+<p><code>tests/test_model_listing.py</code> 16개. 음성 대조 3건 전부 판별 확인:</p>
+
+<table>
+<tr><th>주입한 결함</th><th>결과</th></tr>
+<tr><td>접두사 없는 모델을 첫 그룹에만 넣기</td><td>2건 실패</td></tr>
+<tr><td>프록시 인증 헤더 누락</td><td>1건 실패</td></tr>
+<tr><td>LiteLLM 실패 시 폴백 제거</td><td>2건 실패</td></tr>
+</table>
+
+<h2>4. 남은 위험</h2>
+
+<div class="warn">
+<b>실서버 LiteLLM 응답은 미검증이다</b>
+(<a href="../adr/0004-model-namespace.html">ADR-0004 §검증 ③</a>).
+<code>curl $LITELLM/v1/models</code>가 <code>model_name</code> 목록을 돌려주는지 확인해야 한다.
+실패해도 폴백으로 UI는 살지만, 목록이 <code>model_name</code>과 달라 실행에서 404가 날 수 있다
+(경고는 표시된다).
+</div>
+
+<ul>
+<li><code>.env DEEPASSIST_MODEL</code>은 클라·프로바이더 <code>.env</code>가 모두 빈 경우의
+<b>최종 폴백</b>으로 남는다. 모델이 비면 SDK가 기본 Anthropic 모델명을 요청해 LiteLLM에서
+404가 나기 때문이다.</li>
+<li>LiteLLM 안쪽의 <code>litellm_params.model</code> == vLLM <code>--served-model-name</code>
+일치는 리포 밖 <code>config.yaml</code> 소관이라 <b>UI 목록에 뜨는지로만 확인된다.</b></li>
+<li>구버전 vsix는 여전히 "vLLM이면 모델을 비워 보내는" 동작을 한다 — 모델 선택이 실제로
+반영되려면 <b>0.1.12 이상</b>이 필요하다.</li>
+</ul>
+
+</body>
+</html>

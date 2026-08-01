@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>2026-08-02 · 문서 체계 정비 — ADR 도입 · CLAUDE.md 슬림화 · 배포 런북</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+  h1 { font-size: 1.5rem; border-bottom: 2px solid #d0d7de; padding-bottom: .4rem; }
+  h2 { font-size: 1.18rem; margin-top: 2rem; border-left: 4px solid #3794ff; padding-left: .5rem; }
+  h3 { font-size: 1.0rem; margin-top: 1.4rem; color: #24292f; }
+  code { background: #f6f8fa; padding: .1em .35em; border-radius: 4px; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .92rem; }
+  th, td { border: 1px solid #d0d7de; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .note { background: #ddf4ff; border-left: 4px solid #3794ff; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .ok   { background: #e6ffec; border-left: 4px solid #1a7f37; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk { background: #ffebe9; border-left: 4px solid #cf222e; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk b:first-child { color: #cf222e; }
+  .filemeta { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; color: #57606a; margin: .2rem 0 .5rem; }
+  pre { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: .7rem .9rem; overflow-x: auto; font-size: .82rem; line-height: 1.5; }
+</style>
+</head>
+<body>
+<h1>문서 체계 정비 — ADR 도입 · CLAUDE.md 슬림화 · 배포 런북</h1>
+<p><strong>날짜</strong> 2026-08-02 · <strong>커밋</strong> <code>9fefb85</code> ·
+<code>82c69ea</code> · <code>6876622</code> · <strong>범위</strong> 문서만(코드 변경 없음)</p>
+<p class="filemeta">신규 <code>docs/adr/</code>(ADR 4 + index + adr.css) ·
+<code>docs/ops/deployment.html</code> · 루트 <code>CLAUDE.md</code> 199 → 173줄</p>
+
+<div class="note">
+<b>한 줄 요약</b> — LLM 프로바이더 개편에서 <b>기각한 대안이 채택한 안보다 많았다.</b>
+기록하지 않으면 다음 사람이 같은 검토를 반복한다. 결정 기록(<code>docs/adr/</code>)과
+운영 런북(<code>docs/ops/</code>)을 신설하고, 그 과정에서 비대해진 루트 CLAUDE.md를
+스코프 파일로 분산했다.
+</div>
+
+<h2>1. ADR 도입 — 왜 구현보다 먼저인가</h2>
+
+<p>기존 문서 종류로는 "왜 그렇게 정했는가"를 담을 곳이 없었다.</p>
+
+<table>
+<tr><th>문서</th><th>담는 것</th></tr>
+<tr><td><code>docs/design/</code></td><td>지금 시스템이 <b>어떻게 동작하는가</b>(현재형)</td></tr>
+<tr><td><b><code>docs/adr/</code></b></td><td><b>왜 그렇게 정했는가 · 무엇을 기각했는가</b>(시점별)</td></tr>
+<tr><td><code>docs/rev_history/</code></td><td>특정 리비전에서 <b>무엇을 어떻게 고쳤는가</b></td></tr>
+<tr><td><code>memory/trouble_shootings/</code></td><td>문제·원인·해결·<b>교훈</b>(사고 기록)</td></tr>
+</table>
+
+<h3>1.1 작성한 ADR</h3>
+
+<table>
+<tr><th>ADR</th><th>결정</th><th>상태</th></tr>
+<tr><td>0001</td><td>LiteLLM을 번역 계층으로 <b>유지</b>. 자체 게이트웨이 미도입</td><td>채택됨</td></tr>
+<tr><td>0002</td><td>프록시/업스트림 인증을 헤더로 분리(BYOK)</td><td>제안됨 · 검증 대기</td></tr>
+<tr><td>0003</td><td>프로바이더 추상화를 capabilities 기반으로. Ollama 폐기</td><td>채택됨</td></tr>
+<tr><td>0004</td><td>모델 네임스페이스를 LiteLLM <code>model_name</code>으로 일원화</td><td>제안됨 · 검증 대기</td></tr>
+</table>
+
+<p><b>상태를 나눈 것이 핵심이다.</b> 0002·0004는 실서버 LiteLLM에서 확인해야 확정되는데,
+개발 환경에 LiteLLM이 없어 검증할 수 없다. "채택됨"으로 적으면 거짓이 되므로 index에
+<b>검증 커맨드 3개와 실패 시 어느 ADR이 어떻게 바뀌는지</b>를 표로 함께 넣었다.</p>
+
+<h3>1.2 ADR-0001 — 실측으로 내린 결정</h3>
+
+<p>LiteLLM 폐기를 검토했으나 유지로 결정했다. 근거는 추측이 아니라 실측이다 —
+Claude Code CLI 바이너리(v2.1.220)를 직접 조사해 지원 백엔드가 Anthropic·Bedrock·Vertex·
+Foundry·Mantle뿐이고 <b>OpenAI 호환을 네이티브로 말하지 못함</b>을, 호출 엔드포인트가
+<code>/v1/messages</code>·<code>/v1/models</code>·<code>/v1/messages/count_tokens</code>
+셋임을 확인했다.</p>
+
+<p>자체 번역 게이트웨이 프로토타입(<code>deepassist/llm/</code> 패키지)을 작성했다가
+<b>되돌렸다</b> — tool_use 스트리밍 상태 기계의 실패 증상이 기존 사고("모델이 예고만 하고
+끝났다")와 구분되지 않고, 홉 수가 줄지 않아 성능 이득이 없으며, 게이트웨이가 DeepAssist와
+같은 이벤트 루프를 공유해 리포 최상위 불변식을 위협하기 때문이다. 추적 파일은 하나도 수정하지
+않은 상태로 복구했다.</p>
+
+<div class="ok">
+폐기의 <b>진짜 동기</b>였던 "세션별 프로바이더·키 적용"은 LiteLLM을 유지한 채
+<a href="2026-08-02_per-user-billing-auth.html">헤더 분리</a>로 달성 가능함이 확인되어,
+폐기 명분 자체가 소멸했다.
+</div>
+
+<h2>2. 루트 CLAUDE.md 슬림화 (199 → 173줄)</h2>
+
+<p>매 세션 무조건 로드되는 컨텍스트에 README·스코프 CLAUDE.md와 중복된 내용이 쌓여 있었다.</p>
+
+<table>
+<tr><th>이동한 것</th><th>어디로</th><th>비고</th></tr>
+<tr><td><code>## 명령어</code></td><td>README "개발 › 자주 쓰는 명령"</td>
+    <td>8개 항목이 README에 <b>이미 전부 중복</b>돼 있어 사실상 중복 제거</td></tr>
+<tr><td>미완/후속 — 토큰 스트리밍 · 승인 게이트</td><td><code>deepassist/CLAUDE.md</code></td>
+    <td>둘 다 <code>_build_options()</code> 옵션</td></tr>
+<tr><td>미완/후속 — SDK 세션 id 두 집합</td><td><code>deepassist/ws/CLAUDE.md</code></td>
+    <td><code>Session</code> 상태 소유권 문제</td></tr>
+<tr><td>외부 MCP(<code>DEEPASSIST_MCP_SERVERS</code>)</td><td><code>deepassist/CLAUDE.md</code></td>
+    <td>순수 orchestration 지식</td></tr>
+<tr><td>첨부 경로 문단 · 문서 RAG 설명</td><td>축약 + 링크</td>
+    <td>스코프 파일과 원문 수준 중복</td></tr>
+</table>
+
+<p>옮기면서 <b>코드에는 있으나 문서에 빠져 있던 것을 함께 채웠다</b> — 승인 게이트가 동작하기
+위한 3조건, resume 대상 잠금(<code>_sid_locked</code>)의 이유, MCP glob에서 <code>__*</code>가
+빠지면 모든 도구가 승인되지 않는다는 실패 결과.</p>
+
+<div class="warn">
+<b>첨부 경로 문단은 완전 삭제하지 않았다.</b> 스코프 파일은 해당 폴더 작업 시에만 얹히는데,
+이 규칙 위반("서버가 Linux라 Windows 경로를 못 읽는다"는 거부)은 <b>실제 전례가 있다.</b>
+다른 폴더에서 작업하다 위반할 수 있어 한 문장 가드 + 링크로 남겼다.
+</div>
+
+<h2>3. 배포 런북 <code>docs/ops/</code></h2>
+
+<p>개편 적용 절차가 README·ADR·커밋 메시지에 흩어져 있어 <b>무엇을 어떤 순서로 해야 하는지</b>
+알 수 없었다. 특히 두 가지가 문서 사이에 묻혀 있었다:</p>
+
+<ul>
+<li><code>OPENAI_API_KEY</code>를 채워 두면 <b>전원에게 소유자 키가 내려간다</b>는 사실</li>
+<li><code>byok</code>는 실서버 검증을 통과해야 켤 수 있다는 <b>게이트</b></li>
+</ul>
+
+<p><code>ops/</code>는 코드가 아니라 <b>"서버에서 사람이 하는 일"</b>을 담는 자리다. 구성:
+변경 요약 → 사전 확인 → 서버 적용 → 클라 적용 → 확인 체크리스트 → byok 전환(게이트 3단) →
+롤백 → 트러블슈팅 → 부록(커밋·<code>.env</code> 변경·설정 키 매핑·미검증 항목).</p>
+
+<h2>4. 되돌린 것 — 요청 없는 CLAUDE.md 편집</h2>
+
+<p><code>82c69ea</code>에서 문서 지도에 <code>docs/ops/</code> 항목 3줄을 자발적으로 추가했으나,
+사용자가 요청하지 않은 변경이라 <code>6876622</code>에서 철회했다.</p>
+
+<div class="risk">
+<b>교훈</b> — 루트 CLAUDE.md는 매 세션 로드되는 사용자의 주 컨텍스트이고, 같은 세션에서
+"너무 비대하다"며 직접 슬림화를 지시한 이력이 있다. <b>좋은 의도의 자발적 등재도 그 의도를
+되돌리는 셈</b>이 된다. 새 문서를 만들면 파일만 만들고, 등재가 필요해 보이면 <b>묻는다.</b>
+</div>
+
+<h2>5. 검증</h2>
+
+<ul>
+<li>HTML 파서로 전 문서 구조 검사 — 태그 오류 0 · 미닫힘 0 · 깨진 앵커 0.</li>
+<li>내부 상대 링크 전수 확인(ADR 상호 링크 · 런북 → ADR/README/module-map).</li>
+<li>루트 CLAUDE.md 링크 14개 전수 확인.</li>
+</ul>
+
+<div class="note">
+<b>스타일 관례</b> — <code>docs/adr/</code>는 결정마다 파일이 늘어나는 구조라 공용
+<code>adr.css</code>로 분리했다(같은 CSS를 N번 복제하면 드리프트한다).
+<code>docs/design/</code>·<code>rev_history/</code>·<code>ops/</code>의 독립 문서는
+기존 관례대로 CSS를 인라인한다.
+</div>
+
+</body>
+</html>
