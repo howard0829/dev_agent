@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepAssist 배포 런북 — LLM 프로바이더 개편 적용</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480;
+    --ok:#1a7f37; --ok-bg:#E7F1E9;
+    --warn:#9a6700; --warn-bg:#FFF8C5;
+    --risk:#cf222e; --risk-bg:#FFEBE9;
+    --note:#1F6480; --note-bg:#DDF4FF;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:960px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA;
+      --ok:#68B584; --ok-bg:#153026;
+      --warn:#D8A54A; --warn-bg:#2E2611;
+      --risk:#E5726B; --risk-bg:#331A1A;
+      --note:#57B0CB; --note-bg:#12303B;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,2.8rem) clamp(1rem,4vw,2rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.3rem;margin-bottom:1.8rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.5rem,3.4vw,2.1rem);line-height:1.15;margin:.45rem 0 .5rem;
+    letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  .lede{color:var(--muted);max-width:70ch;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.26rem .6rem;
+    border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.2rem;margin:2.4rem 0 .8rem;padding-left:.6rem;
+    border-left:4px solid var(--accent);font-weight:700;scroll-margin-top:1rem}
+  h3{font-size:1rem;margin:1.6rem 0 .5rem;font-weight:650}
+  p,li{max-width:78ch}
+  .muted{color:var(--muted)}
+  code{background:var(--code-bg);padding:.1em .38em;border-radius:4px;
+    font-family:var(--font-mono);font-size:.88em}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
+    padding:.85rem 1rem;overflow-x:auto;font-size:.84rem;line-height:1.55}
+  pre code{background:none;padding:0;font-size:1em}
+  table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  .box{border-left:4px solid;padding:.7rem .9rem;margin:1.1rem 0;border-radius:6px;font-size:.94rem}
+  .box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+  .box.note{background:var(--note-bg);border-color:var(--note)}
+  .box.warn{background:var(--warn-bg);border-color:var(--warn)}
+  .box.risk{background:var(--risk-bg);border-color:var(--risk)}
+  .box.ok{background:var(--ok-bg);border-color:var(--ok)}
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:.9rem 1.1rem;margin-bottom:2rem;box-shadow:var(--shadow)}
+  nav.toc ol{list-style:none;margin:.4rem 0 0;padding:0;display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:.3rem .9rem}
+  nav.toc li{font-size:.9rem;max-width:none}
+  nav.toc a{display:flex;gap:.5rem;text-decoration:none;color:var(--text);padding:.15rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.5em}
+  .step{counter-reset:none;background:var(--surface);border:1px solid var(--border);
+    border-radius:10px;padding:.9rem 1.1rem;margin:.9rem 0;box-shadow:var(--shadow)}
+  .step h3{margin-top:0}
+  .chk{list-style:none;padding:0}
+  .chk li{padding:.25rem 0 .25rem 1.7rem;position:relative}
+  .chk li::before{content:"☐";position:absolute;left:.2rem;color:var(--accent);font-size:1.05em}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
+    color:var(--faint);font-size:.84rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">Operations · Runbook</span>
+  <h1>LLM 프로바이더 개편 배포 절차</h1>
+  <p class="lede">추상화 계층 · <code>.env</code> 기반 UI 초기화 · 모델 목록 일원화 · Ollama 폐기 ·
+  API Key 키체인 이관을 실서버에 적용하는 순서. <strong>기본 동작(<code>legacy</code>)은 종전과
+  같으므로 이 배포 자체는 동작을 바꾸지 않는다.</strong> 사용자별 과금 분리(<code>byok</code>)는
+  검증 게이트를 통과한 뒤 별도로 켠다.</p>
+  <div class="meta">
+    <span class="tag">작성 <b>2026-08-02</b></span>
+    <span class="tag">대상 <b>서버 관리자</b></span>
+    <span class="tag">소요 <b>서버 5분 · 클라 5분</b></span>
+    <span class="tag">확장 버전 <b>0.1.13</b></span>
+  </div>
+</header>
+
+<nav class="toc">
+  <span class="kick">목차</span>
+  <ol>
+    <li><a href="#what"><span class="n">1</span>무엇이 바뀌었나</a></li>
+    <li><a href="#pre"><span class="n">2</span>사전 확인</a></li>
+    <li><a href="#server"><span class="n">3</span>서버 적용</a></li>
+    <li><a href="#client"><span class="n">4</span>클라이언트 적용</a></li>
+    <li><a href="#verify"><span class="n">5</span>적용 확인</a></li>
+    <li><a href="#byok"><span class="n">6</span>byok 전환(선택)</a></li>
+    <li><a href="#rollback"><span class="n">7</span>롤백</a></li>
+    <li><a href="#trouble"><span class="n">8</span>트러블슈팅</a></li>
+    <li><a href="#appendix"><span class="n">A</span>부록 — 변경 전체</a></li>
+  </ol>
+</nav>
+
+<h2 id="what">1. 무엇이 바뀌었나</h2>
+
+<table>
+  <tr><th>영역</th><th>변경</th><th>사용자 체감</th></tr>
+  <tr><td>프로바이더 추상화</td>
+      <td><code>deepassist/llm/</code> 패키지. 프로바이더 SSOT가 <code>registry.py</code>로 통합</td>
+      <td>없음(내부 구조)</td></tr>
+  <tr><td>설정 패널 렌더링</td>
+      <td>서버가 내려주는 <code>capabilities</code>로 입력란 결정</td>
+      <td>프로바이더에 따라 보이는 칸이 달라짐</td></tr>
+  <tr><td><strong>모델 목록</strong></td>
+      <td>출처가 vLLM 서빙 id → <strong>LiteLLM <code>model_name</code></strong></td>
+      <td><strong>고른 모델이 실제로 적용된다</strong>(종전엔 무시됨)</td></tr>
+  <tr><td><code>.env</code> → UI</td>
+      <td>하드코딩 기본값 제거. 비면 빈칸</td>
+      <td><code>.env</code>가 비면 입력란도 빈칸</td></tr>
+  <tr><td>Ollama</td>
+      <td>LLM 프로바이더에서 폐기(RAG 임베딩은 존치)</td>
+      <td>목록에서 사라짐</td></tr>
+  <tr><td><strong>API Key 저장</strong></td>
+      <td><code>settings.json</code> 평문 → <strong>OS 키체인</strong></td>
+      <td>자동 이관, 조치 불필요</td></tr>
+  <tr><td>인증 모드</td>
+      <td><code>legacy</code>(기본) / <code>byok</code> 스위치 신설</td>
+      <td>기본값은 종전과 동일</td></tr>
+</table>
+
+<div class="ok box">
+  <p><b>런타임 의존성 추가 없음.</b> HTTP는 stdlib <code>urllib</code>을 그대로 쓴다 —
+  <code>pip install</code>을 다시 돌릴 필요가 없다. (<code>requirements-dev.txt</code>는
+  테스트 전용이며 서버 실행에 불필요.)</p>
+</div>
+
+<h2 id="pre">2. 사전 확인</h2>
+
+<pre><code># 현재 서버가 무엇을 보고 있는지
+curl -s http://localhost:8000/api/health
+
+# LiteLLM에 등록된 model_name 목록 — 배포 후 설정 패널이 이 목록을 보여준다
+curl -s $LITELLM/v1/models -H "Authorization: Bearer $PROXY_KEY"</code></pre>
+
+<div class="warn box">
+  <p><b>두 번째 명령이 실패하면</b> 설정 패널이 프로바이더 직접 조회로 폴백하고 경고를 표시한다.
+  UI는 살아 있지만 목록이 LiteLLM <code>model_name</code>과 달라 실행에서 404가 날 수 있다.
+  배포는 진행해도 되지만, 이 조회가 되도록 LiteLLM 쪽을 먼저 손보는 편이 낫다.</p>
+</div>
+
+<h2 id="server">3. 서버 적용</h2>
+
+<div class="step">
+  <h3>3-1. 코드 갱신</h3>
+<pre><code>cd &lt;서버&gt;/dev_agent
+git pull
+# 새 런타임 의존성 없음 — pip install 불필요</code></pre>
+</div>
+
+<div class="step">
+  <h3>3-2. <code>.env</code> 점검</h3>
+  <p>모든 변경이 <strong>하위 호환</strong>이라 그대로 두어도 동작한다. 다만 아래 두 줄은
+  확인이 필요하다.</p>
+  <table>
+    <tr><th>변수</th><th>조치</th><th>이유</th></tr>
+    <tr><td><code>ANTHROPIC_AUTH_TOKEN</code></td>
+        <td>그대로 두어도 됨<br><span class="muted">원하면 <code>DEEPASSIST_LITELLM_KEY</code>로 개명</span></td>
+        <td>구 이름을 계속 인식한다</td></tr>
+    <tr><td><code>DEEPASSIST_AUTH_MODE</code></td>
+        <td>없으면 <code>legacy</code></td>
+        <td>기본값 = 종전 동작</td></tr>
+    <tr><td><code>DEEPASSIST_DEFAULT_PROVIDER</code></td>
+        <td>확인</td>
+        <td>코드 기본값이 <code>vLLM</code>→<code>OpenAI</code>로 바뀌었다.
+            <code>.env</code>에 명시돼 있으면 그 값이 유지된다</td></tr>
+    <tr><td><b><code>OPENAI_BASE_URL</code></b></td>
+        <td><b>명시 필요</b><br><code>https://api.openai.com/v1</code></td>
+        <td>⚠ 코드의 하드코딩 기본값을 제거했다. <code>.env</code>에 없으면 UI가 빈칸이 된다</td></tr>
+    <tr><td><b><code>OPENAI_API_KEY</code></b></td>
+        <td><b>다중 사용자면 비운다</b></td>
+        <td>⚠ 이제 설정 패널 초기값으로 <strong>모든 클라이언트의 webview에 내려간다</strong></td></tr>
+  </table>
+  <div class="risk box">
+    <p><b><code>OPENAI_API_KEY</code>를 채워 두면</b> 접속한 모든 사용자의 패널에 소유자 키가
+    기본값으로 뜬다. 아무도 바꾸지 않으면 전원이 소유자 예산을 쓰고, 고갈되는 순간
+    <strong>전원이 에이전트를 쓸 수 없게 된다</strong> — 지금 겪고 있는 문제 그대로다.</p>
+    <p>→ <b>다중 사용자</b>: 비우고 각자 패널에 자기 키 입력 · <b>단독 개발</b>: 채워도 무방</p>
+  </div>
+</div>
+
+<div class="step">
+  <h3>3-3. 재기동</h3>
+<pre><code>./start.sh
+curl -s http://localhost:8000/api/health
+# {"status":"ok", ..., "model":"minimax-m2.5", "auth_mode":"legacy"}</code></pre>
+</div>
+
+<h2 id="client">4. 클라이언트 적용</h2>
+
+<div class="step">
+  <h3>4-1. vsix 빌드 · 설치</h3>
+<pre><code>./build_client.sh                                   # Node 20 LTS+
+code --install-extension deepassist-vscode/deepassist-0.1.13.vsix
+# 설치 후 Reload Window (webview 캐시)</code></pre>
+  <p class="muted">서버만 갱신하고 확장을 그대로 두어도 동작한다 — 서버가 구 메시지
+  (<code>fetch_vllm_models</code>·프로바이더별 URL 키)를 계속 처리한다. 다만 모델 선택이
+  실제로 반영되는 것과 키체인 이관은 <strong>새 확장에서만</strong> 적용된다.</p>
+</div>
+
+<div class="step">
+  <h3>4-2. 첫 실행 시 자동 마이그레이션</h3>
+  <p>사용자 조치 없이 아래가 1회 수행된다. Output 패널(DeepAssist)에 로그가 남는다.</p>
+  <ul>
+    <li><code>gtas.apiKey</code> → <strong>OS 키체인</strong>으로 이관 후 <code>settings.json</code>에서 삭제</li>
+    <li>stale <code>gtas.ollamaUrl</code> · <code>gtas.vllmUrl</code> · <code>gtas.openaiBaseUrl</code> 제거</li>
+    <li><code>llmProvider</code>가 <code>Ollama</code>였으면 초기화 → 서버 <code>.env</code> 기본값으로 재시드</li>
+  </ul>
+</div>
+
+<h2 id="verify">5. 적용 확인</h2>
+
+<ul class="chk">
+  <li><code>/api/health</code>의 <code>auth_mode</code>가 <code>legacy</code></li>
+  <li>설정 패널의 <strong>모델 목록</strong>이 <code>curl $LITELLM/v1/models</code> 결과와 일치</li>
+  <li>vLLM 선택 시 <strong>API Key 입력란이 보이지 않음</strong>(<code>needs_api_key=false</code>)</li>
+  <li>OpenAI 선택 시 API Key 입력란이 보이고, <code>.env</code>가 비면 <strong>빈칸</strong></li>
+  <li>프로바이더 목록에 <strong>Ollama가 없음</strong></li>
+  <li><code>settings.json</code>에 <code>gtas.apiKey</code>가 <strong>없음</strong>(키체인으로 이동)</li>
+  <li>모델을 바꾼 뒤 프롬프트 1회 → 서버 로그 <code>query 시작 — {...'model': '고른값'...}</code></li>
+</ul>
+
+<div class="note box">
+  <p>마지막 항목이 이 개편의 핵심이다. 종전에는 vLLM 선택 시 모델이 강제로 비워져
+  <code>.env DEEPASSIST_MODEL</code>로 폴백했다(= 셀렉트박스가 장식). 이제 고른 값이
+  그대로 로그에 찍혀야 한다.</p>
+</div>
+
+<h2 id="byok">6. byok 전환 (선택 · 검증 게이트 있음)</h2>
+
+<p><strong>BYOK = Bring Your Own Key.</strong> 각 사용자가 자기 키로 자기 예산에서 차감되게 한다.
+LiteLLM은 <code>Authorization</code>을 업스트림에 전달하지 않으므로, 인증을 두 헤더로 나눈다.</p>
+
+<table>
+  <tr><th></th><th><code>legacy</code> (기본)</th><th><code>byok</code></th></tr>
+  <tr><td>프록시 인증</td><td><code>Authorization: Bearer &lt;서버 키&gt;</code></td>
+      <td><code>x-litellm-api-key: &lt;서버 키&gt;</code></td></tr>
+  <tr><td>업스트림 인증</td><td>서버 키</td><td><b><code>x-api-key: &lt;사용자 키&gt;</code></b></td></tr>
+  <tr><td>과금 주체</td><td>서버 소유자</td><td><b>각 사용자</b></td></tr>
+  <tr><td>한 명이 예산 소진</td><td><b>전원 중단</b></td><td>그 사람만 막힘</td></tr>
+  <tr><td>vLLM 요청에 키</td><td>실림</td><td>안 실림(예산 없음 + 누출 방지)</td></tr>
+</table>
+
+<div class="risk box">
+  <p><b>검증 없이 켜지 말 것.</b> 기본값이 <code>legacy</code>인 이유는 아래 ②가 실서버에서
+  확인되지 않았기 때문이다. LiteLLM이 <code>x-api-key</code>를 실제로 업스트림에 넘기지 않으면
+  인증이 통째로 실패한다.</p>
+</div>
+
+<div class="step">
+  <h3>① LiteLLM 버전 — v1.82+ 필수</h3>
+<pre><code>python -c "import litellm; print(litellm.__version__)"</code></pre>
+  <p><code>forward_llm_provider_auth_headers</code>가 v1.82에서 도입됐다. 미만이면 업그레이드가 선행이다.</p>
+</div>
+
+<div class="step">
+  <h3>② LiteLLM 설정 + <strong>실동작 검증</strong> — 여기가 관문</h3>
+<pre><code># config.yaml
+litellm_settings:
+  forward_llm_provider_auth_headers: true
+
+model_list:
+  - model_name: gpt-4o-mini
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_FALLBACK_KEY   # 클라이언트 x-api-key가 우선한다
+    forward_client_headers_to_llm_api: true     # 가능하면 모델 그룹 단위로</code></pre>
+<pre><code>curl $LITELLM/v1/messages \
+  -H "x-litellm-api-key: $PROXY_KEY" \
+  -H "x-api-key: $USER_OPENAI_KEY" \
+  -H "anthropic-version: 2023-06-01" \
+  -d '{"model":"gpt-4o-mini","max_tokens":1,
+       "messages":[{"role":"user","content":"hi"}]}'</code></pre>
+  <div class="warn box">
+    <p><b>200이 오는 것만으로는 부족하다.</b> OpenAI 대시보드에서 <strong>그 사용자 계정에
+    과금됐는지</strong> 확인해야 한다. 서버 폴백 키로 나갔다면 실패한 것이다.</p>
+  </div>
+  <p class="muted">알려진 제약 — LiteLLM 이슈
+  <a href="https://github.com/BerriAI/litellm/issues/15237">#15237</a>로 커스텀 프로바이더
+  (vLLM 등)에는 BYOK가 전달되지 않는다(수정 계획 없음). vLLM에 예산이 없어 무해하지만,
+  vLLM 측에 키·예산이 도입되면 재검토가 필요하다.</p>
+</div>
+
+<div class="step">
+  <h3>③ 전환</h3>
+<pre><code># .env
+DEEPASSIST_AUTH_MODE=byok
+OPENAI_API_KEY=            # ⚠ 반드시 비운다</code></pre>
+  <p><code>OPENAI_API_KEY</code>를 비우는 것이 핵심이다. 채워 두면 전원이 그 키를 기본값으로
+  받아 byok가 무의미해진다.</p>
+<pre><code>./start.sh
+curl -s http://localhost:8000/api/health   # "auth_mode":"byok"</code></pre>
+</div>
+
+<div class="step">
+  <h3>④ 사용자 안내</h3>
+  <p>각자 설정 패널에서 OpenAI를 고르고 <strong>자기 키를 입력</strong>한다. 키가 없으면
+  턴이 시작되기 전에 거부되고 안내가 뜬다(조용히 남의 키를 쓰지 않는다).</p>
+  <div class="warn box">
+    <p>🔒 <b>켜기 전에 <code>gtas.serverUrl</code>을 <code>wss://</code>로 바꾸는 것을 권한다.</b>
+    저장은 OS 키체인으로 안전해졌지만 <strong>전송은 아직 평문</strong>이다 —
+    <code>ws://</code>면 유효한 과금 키가 매 메시지마다 평문으로 네트워크를 건넌다.</p>
+  </div>
+</div>
+
+<h2 id="rollback">7. 롤백</h2>
+
+<table>
+  <tr><th>상황</th><th>조치</th></tr>
+  <tr><td>byok가 안 됨</td>
+      <td><code>DEEPASSIST_AUTH_MODE=legacy</code> + 재기동. <strong>그게 전부다</strong></td></tr>
+  <tr><td>서버 전체 되돌리기</td>
+      <td><code>git checkout 9fefb85</code> 또는
+          <code>git revert f910376 c7bfc32 347165d 1047003</code></td></tr>
+  <tr><td>클라이언트</td>
+      <td>이전 vsix 재설치. ⚠ 키체인으로 옮긴 API Key는 구버전이 읽지 못하므로 패널에 다시 입력</td></tr>
+  <tr><td><code>.env</code></td>
+      <td>되돌릴 필요 없음 — 구 변수명을 계속 인식한다</td></tr>
+</table>
+
+<h2 id="trouble">8. 트러블슈팅</h2>
+
+<table>
+  <tr><th>증상</th><th>확인</th></tr>
+  <tr><td>모델 목록이 비었거나 경고가 뜬다</td>
+      <td><code>curl $LITELLM/v1/models -H "Authorization: Bearer $PROXY_KEY"</code>.
+          실패하면 프로바이더 직접 조회로 폴백된 상태 — 목록이 <code>model_name</code>과 달라
+          실행에서 404가 날 수 있다</td></tr>
+  <tr><td>고른 모델이 반영되지 않는다</td>
+      <td>확장이 0.1.13 이상인지 확인. 구버전은 vLLM 선택 시 모델을 강제로 비워 보낸다</td></tr>
+  <tr><td>"API Key가 설정되지 않았습니다"</td>
+      <td>OpenAI 선택 + 패널·<code>.env</code> 양쪽 모두 키 없음. 설계된 동작이다
+          (조용히 남의 키를 쓰지 않는다)</td></tr>
+  <tr><td>인증 실패 / 예산 소진 메시지</td>
+      <td>서버가 분류해 안내한다(<code>llm_auth_failed</code>·<code>llm_budget_exceeded</code>·
+          <code>llm_rate_limited</code>·<code>llm_model_not_found</code>). 괄호 안 원문이 실제 오류</td></tr>
+  <tr><td>에이전트가 엉뚱한 엔드포인트로 나간다</td>
+      <td>서버 로그 <code>query 시작 — {'base_url':…, 'model':…, 'auth_token':'***'}</code>.
+          ⚠ <code>~/.claude/settings.json</code>의 <code>env</code> 블록이 덮어쓴 전례가 있다
+          (<code>setting_sources=[]</code>로 차단 중)</td></tr>
+  <tr><td>설정 패널이 비어 있다</td>
+      <td>WS 미연결. 프로바이더 목록은 <code>session_init</code>으로만 온다(클라에 하드코딩 없음)</td></tr>
+  <tr><td>키체인 접근 실패 로그</td>
+      <td>원격/컨테이너 환경. 키 없이 동작하므로 패널에 다시 입력하면 된다</td></tr>
+</table>
+
+<h2 id="appendix">부록 A — 변경 전체</h2>
+
+<h3>커밋</h3>
+<table>
+  <tr><th>커밋</th><th>내용</th></tr>
+  <tr><td><code>9fefb85</code></td><td>ADR 문서 체계 도입 + 루트 CLAUDE.md 슬림화</td></tr>
+  <tr><td><code>1047003</code></td><td>Phase 1 — 프로바이더 추상화 + <code>.env</code> 기반 UI 초기화</td></tr>
+  <tr><td><code>347165d</code></td><td>Phase 2 — 인증 모드 분리 + SDK env 조립을 순수 함수로 추출</td></tr>
+  <tr><td><code>c7bfc32</code></td><td>Phase 3 — capabilities 렌더링 + 모델 목록 일원화 + Ollama 폐기</td></tr>
+  <tr><td><code>f910376</code></td><td>API Key를 OS 키체인(SecretStorage)으로 이관</td></tr>
+</table>
+
+<h3><code>.env</code> 변경 요약</h3>
+<pre><code>- ANTHROPIC_AUTH_TOKEN=dummy          # 계속 인식됨(선택적 개명)
++ DEEPASSIST_LITELLM_KEY=dummy
++ DEEPASSIST_AUTH_MODE=legacy         # 신설 · 기본값
+- DEEPASSIST_DEFAULT_PROVIDER=vLLM    # 코드 기본값이 OpenAI로 변경
++ DEEPASSIST_DEFAULT_PROVIDER=OpenAI
+  OPENAI_BASE_URL=...                 # ⚠ 하드코딩 기본값 제거 — 비우면 UI도 빈칸
+  OPENAI_API_KEY=                     # ⚠ webview로 전달됨 — 다중 사용자면 비울 것</code></pre>
+
+<h3>클라이언트 설정 키</h3>
+<table>
+  <tr><th>구</th><th>신</th></tr>
+  <tr><td><code>gtas.vllmUrl</code> · <code>gtas.openaiBaseUrl</code> · <code>gtas.ollamaUrl</code></td>
+      <td><code>gtas.baseUrl</code> (통합)</td></tr>
+  <tr><td><code>gtas.apiKey</code> <span class="muted">(settings.json 평문)</span></td>
+      <td><strong>OS 키체인</strong> <span class="muted">(설정 항목 삭제)</span></td></tr>
+</table>
+
+<h3>미검증 항목</h3>
+<div class="warn box">
+  <p>개발 환경에서 확인할 수 없어 실서버 확인이 필요한 것들이다.</p>
+  <ul>
+    <li><b>BYOK 업스트림 전달</b>(§6 ②) — 실패 시 <code>legacy</code> 유지</li>
+    <li><b>LiteLLM <code>/v1/models</code> 응답</b>(§2) — 실패해도 폴백으로 UI는 산다</li>
+    <li><b>vsix 설치 후 키체인 접근·이관</b> — 확장을 실행해야 확인된다</li>
+  </ul>
+  <p>타입체크(<code>tsc</code>)·번들 빌드·서버 테스트 79개·문법 검사는 통과했다.</p>
+</div>
+
+<footer>
+  DeepAssist 운영 문서 · 관련:
+  <a href="../adr/index.html">ADR 목록</a> ·
+  <a href="../../README.md">README</a> ·
+  <a href="../module-map.md">module-map</a>
+</footer>
+
+</div>
+</body>
+</html>
