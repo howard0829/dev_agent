@@ -25,10 +25,12 @@
 그 키를 <em>어느 헤더로</em> 업스트림까지 흘려보내느냐다.</p>
 
 <div class="note box">
-  <p><b>구현 상태 (2026-08-02)</b> — 코드 배선은 완료됐고 <code>.env</code>의
-  <code>DEEPASSIST_AUTH_MODE</code> 스위치로 켠다. <strong>기본값은 <code>legacy</code>(종전
-  동작)이므로 배포해도 동작이 바뀌지 않는다.</strong> 아래 §검증 ②가 통과한 뒤
-  <code>byok</code>로 전환하고, 안정화되면 스위치와 legacy 분기를 제거한다.</p>
+  <p><b>구현 상태 (2026-08-02)</b> — 코드 배선 완료. <strong>같은 날 기본값을
+  <code>legacy</code> → <code>byok</code>로 전환했다</strong>(서버 운영자 판단 — 검증을 실서버에서
+  수행하기 위해 §검증 ② 통과 <em>전에</em> 전환. 원안은 ② 통과 후 전환이었다).
+  전제인 LiteLLM <code>forward_llm_provider_auth_headers: true</code>가 없으면 업스트림 인증이
+  통째로 실패하므로, 되돌릴 때는 <code>.env</code>에 <code>DEEPASSIST_AUTH_MODE=legacy</code>를
+  명시하고 재기동한다. 안정화되면 스위치와 legacy 분기를 제거한다.</p>
   <p>조립 로직은 <code>deepassist/llm/env.py</code>의 <code>build_agent_env()</code>에 있다 —
   <code>_build_options()</code>가 SDK 의존이라 테스트에서 호출할 수 없어(개발 환경 SDK 0.1.50에
   <code>skills</code> 필드 없음) <strong>SDK를 모르는 순수 함수로 분리</strong>했다. 누출 방지

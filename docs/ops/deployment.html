@@ -91,9 +91,11 @@
   <span class="kick">Operations · Runbook</span>
   <h1>LLM 프로바이더 개편 배포 절차</h1>
   <p class="lede">추상화 계층 · <code>.env</code> 기반 UI 초기화 · 모델 목록 일원화 · Ollama 폐기 ·
-  API Key 키체인 이관을 실서버에 적용하는 순서. <strong>기본 동작(<code>legacy</code>)은 종전과
-  같으므로 이 배포 자체는 동작을 바꾸지 않는다.</strong> 사용자별 과금 분리(<code>byok</code>)는
-  검증 게이트를 통과한 뒤 별도로 켠다.</p>
+  API Key 키체인 이관을 실서버에 적용하는 순서. <strong>⚠ 2026-08-02 갱신 — 인증 모드
+  기본값이 <code>byok</code>로 바뀌었다. 이 배포는 더 이상 무해하지 않다</strong>:
+  <code>.env</code>에 <code>DEEPASSIST_AUTH_MODE</code>가 없으면 <code>byok</code>로 뜨고,
+  LiteLLM에 <code>forward_llm_provider_auth_headers</code>가 없으면 업스트림 인증이 실패한다.
+  §6을 <strong>배포와 같은 창에서</strong> 함께 수행할 것.</p>
   <div class="meta">
     <span class="tag">작성 <b>2026-08-02</b></span>
     <span class="tag">대상 <b>서버 관리자</b></span>
@@ -110,7 +112,7 @@
     <li><a href="#server"><span class="n">3</span>서버 적용</a></li>
     <li><a href="#client"><span class="n">4</span>클라이언트 적용</a></li>
     <li><a href="#verify"><span class="n">5</span>적용 확인</a></li>
-    <li><a href="#byok"><span class="n">6</span>byok 전환(선택)</a></li>
+    <li><a href="#byok"><span class="n">6</span>byok 확인(기본 모드)</a></li>
     <li><a href="#rollback"><span class="n">7</span>롤백</a></li>
     <li><a href="#trouble"><span class="n">8</span>트러블슈팅</a></li>
     <li><a href="#appendix"><span class="n">A</span>부록 — 변경 전체</a></li>
@@ -140,8 +142,8 @@
       <td><code>settings.json</code> 평문 → <strong>OS 키체인</strong></td>
       <td>자동 이관, 조치 불필요</td></tr>
   <tr><td>인증 모드</td>
-      <td><code>legacy</code>(기본) / <code>byok</code> 스위치 신설</td>
-      <td>기본값은 종전과 동일</td></tr>
+      <td><code>byok</code>(기본) / <code>legacy</code> 스위치 신설</td>
+      <td><b>⚠ 동작이 바뀐다</b> — §6 확인</td></tr>
 </table>
 
 <div class="ok box">
@@ -183,8 +185,8 @@ git pull
         <td>그대로 두어도 됨<br><span class="muted">원하면 <code>DEEPASSIST_LITELLM_KEY</code>로 개명</span></td>
         <td>구 이름을 계속 인식한다</td></tr>
     <tr><td><code>DEEPASSIST_AUTH_MODE</code></td>
-        <td>없으면 <code>legacy</code></td>
-        <td>기본값 = 종전 동작</td></tr>
+        <td><b>없으면 <code>byok</code></b></td>
+        <td>⚠ 기본값이 바뀌었다 — 종전 동작을 유지하려면 <code>legacy</code>를 명시</td></tr>
     <tr><td><code>DEEPASSIST_DEFAULT_PROVIDER</code></td>
         <td>확인</td>
         <td>코드 기본값이 <code>vLLM</code>→<code>OpenAI</code>로 바뀌었다.
@@ -208,7 +210,7 @@ git pull
   <h3>3-3. 재기동</h3>
 <pre><code>./start.sh
 curl -s http://localhost:8000/api/health
-# {"status":"ok", ..., "model":"minimax-m2.5", "auth_mode":"legacy"}</code></pre>
+# {"status":"ok", ..., "model":"minimax-m2.5", "auth_mode":"byok"}</code></pre>
 </div>
 
 <h2 id="client">4. 클라이언트 적용</h2>
@@ -236,7 +238,8 @@ code --install-extension deepassist-vscode/deepassist-0.1.13.vsix
 <h2 id="verify">5. 적용 확인</h2>
 
 <ul class="chk">
-  <li><code>/api/health</code>의 <code>auth_mode</code>가 <code>legacy</code></li>
+  <li><code>/api/health</code>의 <code>auth_mode</code>가 <code>byok</code>
+      <span class="muted">(<code>.env</code>에 <code>legacy</code>를 명시했다면 그 값)</span></li>
   <li>설정 패널의 <strong>모델 목록</strong>이 <code>curl $LITELLM/v1/models</code> 결과와 일치</li>
   <li>vLLM 선택 시 <strong>API Key 입력란이 보이지 않음</strong>(<code>needs_api_key=false</code>)</li>
   <li>OpenAI 선택 시 API Key 입력란이 보이고, <code>.env</code>가 비면 <strong>빈칸</strong></li>
@@ -251,25 +254,27 @@ code --install-extension deepassist-vscode/deepassist-0.1.13.vsix
   그대로 로그에 찍혀야 한다.</p>
 </div>
 
-<h2 id="byok">6. byok 전환 (선택 · 검증 게이트 있음)</h2>
+<h2 id="byok">6. byok 확인 (기본 모드 · 배포와 함께 수행)</h2>
 
 <p><strong>BYOK = Bring Your Own Key.</strong> 각 사용자가 자기 키로 자기 예산에서 차감되게 한다.
 LiteLLM은 <code>Authorization</code>을 업스트림에 전달하지 않으므로, 인증을 두 헤더로 나눈다.</p>
 
 <table>
-  <tr><th></th><th><code>legacy</code> (기본)</th><th><code>byok</code></th></tr>
-  <tr><td>프록시 인증</td><td><code>Authorization: Bearer &lt;서버 키&gt;</code></td>
-      <td><code>x-litellm-api-key: &lt;서버 키&gt;</code></td></tr>
-  <tr><td>업스트림 인증</td><td>서버 키</td><td><b><code>x-api-key: &lt;사용자 키&gt;</code></b></td></tr>
-  <tr><td>과금 주체</td><td>서버 소유자</td><td><b>각 사용자</b></td></tr>
-  <tr><td>한 명이 예산 소진</td><td><b>전원 중단</b></td><td>그 사람만 막힘</td></tr>
-  <tr><td>vLLM 요청에 키</td><td>실림</td><td>안 실림(예산 없음 + 누출 방지)</td></tr>
+  <tr><th></th><th><code>byok</code> (기본)</th><th><code>legacy</code> (롤백용)</th></tr>
+  <tr><td>프록시 인증</td><td><code>x-litellm-api-key: &lt;서버 키&gt;</code></td>
+      <td><code>Authorization: Bearer &lt;서버 키&gt;</code></td></tr>
+  <tr><td>업스트림 인증</td><td><b><code>x-api-key: &lt;사용자 키&gt;</code></b></td><td>서버 키</td></tr>
+  <tr><td>과금 주체</td><td><b>각 사용자</b></td><td>서버 소유자</td></tr>
+  <tr><td>한 명이 예산 소진</td><td>그 사람만 막힘</td><td><b>전원 중단</b></td></tr>
+  <tr><td>vLLM 요청에 키</td><td>안 실림(예산 없음 + 누출 방지)</td><td>실림</td></tr>
 </table>
 
 <div class="risk box">
-  <p><b>검증 없이 켜지 말 것.</b> 기본값이 <code>legacy</code>인 이유는 아래 ②가 실서버에서
-  확인되지 않았기 때문이다. LiteLLM이 <code>x-api-key</code>를 실제로 업스트림에 넘기지 않으면
-  인증이 통째로 실패한다.</p>
+  <p><b>이 절은 더 이상 선택이 아니다.</b> <code>byok</code>가 기본값이므로
+  <code>.env</code>를 손대지 않으면 그대로 켜진 채 뜬다. LiteLLM이 <code>x-api-key</code>를
+  실제로 업스트림에 넘기지 않으면 <strong>인증이 통째로 실패</strong>하므로, ①·②를 배포와 같은
+  창에서 확인할 것. 실패하면 <code>DEEPASSIST_AUTH_MODE=legacy</code> + 재기동으로 즉시
+  되돌린다(§7).</p>
 </div>
 
 <div class="step">
@@ -307,8 +312,8 @@ model_list:
 </div>
 
 <div class="step">
-  <h3>③ 전환</h3>
-<pre><code># .env
+  <h3>③ 적용</h3>
+<pre><code># .env — byok는 기본값이라 생략해도 되지만, 의도를 명시해 두는 편이 낫다
 DEEPASSIST_AUTH_MODE=byok
 OPENAI_API_KEY=            # ⚠ 반드시 비운다</code></pre>
   <p><code>OPENAI_API_KEY</code>를 비우는 것이 핵심이다. 채워 두면 전원이 그 키를 기본값으로
@@ -384,7 +389,7 @@ curl -s http://localhost:8000/api/health   # "auth_mode":"byok"</code></pre>
 <h3><code>.env</code> 변경 요약</h3>
 <pre><code>- ANTHROPIC_AUTH_TOKEN=dummy          # 계속 인식됨(선택적 개명)
 + DEEPASSIST_LITELLM_KEY=dummy
-+ DEEPASSIST_AUTH_MODE=legacy         # 신설 · 기본값
++ DEEPASSIST_AUTH_MODE=byok           # 신설 · 기본값(2026-08-02 전환, 롤백은 legacy)
 - DEEPASSIST_DEFAULT_PROVIDER=vLLM    # 코드 기본값이 OpenAI로 변경
 + DEEPASSIST_DEFAULT_PROVIDER=OpenAI
   OPENAI_BASE_URL=...                 # ⚠ 하드코딩 기본값 제거 — 비우면 UI도 빈칸
@@ -403,7 +408,8 @@ curl -s http://localhost:8000/api/health   # "auth_mode":"byok"</code></pre>
 <div class="warn box">
   <p>개발 환경에서 확인할 수 없어 실서버 확인이 필요한 것들이다.</p>
   <ul>
-    <li><b>BYOK 업스트림 전달</b>(§6 ②) — 실패 시 <code>legacy</code> 유지</li>
+    <li><b>BYOK 업스트림 전달</b>(§6 ②) — <b>기본 모드이므로 배포 직후 확인이 필수</b>.
+        실패 시 <code>DEEPASSIST_AUTH_MODE=legacy</code>로 롤백</li>
     <li><b>LiteLLM <code>/v1/models</code> 응답</b>(§2) — 실패해도 폴백으로 UI는 산다</li>
     <li><b>vsix 설치 후 키체인 접근·이관</b> — 확장을 실행해야 확인된다</li>
   </ul>

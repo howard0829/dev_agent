@@ -150,14 +150,15 @@ LiteLLM의 요청 타임아웃이 DeepAssist의 도구 타임아웃보다 짧으
 **BYOK = Bring Your Own Key**("자기 키를 가져와 쓴다") — 서버가 소유한 공용 키 하나로 전원이
 호출하는 대신, 사용자마다 자기 벤더 키로 실행해 **각자 계정에서 과금**되게 하는 방식이다.
 
-| | `legacy` (기본) | `byok` |
+| | `byok` (기본) | `legacy` (롤백용) |
 |---|---|---|
-| 프록시 인증 | `Authorization: Bearer <프록시 키>` | `x-litellm-api-key: <프록시 키>` |
-| 업스트림 인증 | 프록시 키(= 서버 소유) | **사용자 키** → `x-api-key` |
-| 과금 주체 | 서버 소유자 | **각 사용자** |
-| vLLM 요청에 키 | 실림 | **안 실림** (예산 없음 + 누출 방지) |
+| 프록시 인증 | `x-litellm-api-key: <프록시 키>` | `Authorization: Bearer <프록시 키>` |
+| 업스트림 인증 | **사용자 키** → `x-api-key` | 프록시 키(= 서버 소유) |
+| 과금 주체 | **각 사용자** | 서버 소유자 |
+| vLLM 요청에 키 | **안 실림** (예산 없음 + 누출 방지) | 실림 |
 
-`byok`를 쓰려면 LiteLLM에 다음이 필요하다.
+`byok`가 **기본값**이므로(2026-08-02 전환) LiteLLM에 다음 설정이 **반드시** 있어야 한다.
+없으면 업스트림 인증이 통째로 실패한다.
 
 ```yaml
 litellm_settings:
@@ -170,8 +171,9 @@ model_list:
     forward_client_headers_to_llm_api: true     # 가능하면 모델 그룹 단위로 건다
 ```
 
-> ⚠️ **`byok`는 코드 배선만 끝났고 실서버 검증 전이다.** 기본값이 `legacy`이므로 이 값을
-> 바꾸지 않는 한 동작은 종전과 같다. 아래를 통과한 뒤 전환할 것:
+> ⚠️ **`byok`는 아직 실서버에서 검증되지 않았다.** 기본값이므로 아무것도 설정하지 않으면
+> `byok`로 뜬다 — LiteLLM 전제가 갖춰지지 않았다면 `.env`에 `DEEPASSIST_AUTH_MODE=legacy`를
+> 명시해 되돌린다(재기동만 하면 된다). 검증은 아래로 한다:
 >
 > ```bash
 > curl $LITELLM/v1/messages \
@@ -210,7 +212,7 @@ cp .env.sample .env
 |---|---|
 | `ANTHROPIC_BASE_URL` | 외부 LiteLLM 접속 URL (예: `http://localhost:4000`) |
 | `DEEPASSIST_LITELLM_KEY` | LiteLLM **프록시 인증** 키. master_key 미사용이면 `dummy`. 구 이름 `ANTHROPIC_AUTH_TOKEN`도 인식 |
-| `DEEPASSIST_AUTH_MODE` | `legacy`(기본) \| `byok` — 아래 "인증 모드" 참조. **byok는 검증 전** |
+| `DEEPASSIST_AUTH_MODE` | `byok`(기본) \| `legacy` — 위 "인증 모드" 참조. **byok는 LiteLLM `forward_llm_provider_auth_headers` 전제 · 실서버 검증 전** |
 | `DEEPASSIST_MODEL` | **LiteLLM의 `model_name`과 동일해야 함** (예: `minimax-m2.5`) |
 | `DEEPASSIST_SMALL_MODEL` | 백그라운드/small 모델. 비우면 `DEEPASSIST_MODEL` 사용 |
 | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | 로컬/폐쇄망 필수(기본 `1`). 끄면 텔레메트리·자동업데이트가 외부로 나가 실패/행 |

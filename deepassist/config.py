@@ -56,19 +56,20 @@ LITELLM_PROXY_KEY = os.getenv("DEEPASSIST_LITELLM_KEY", "").strip() or ANTHROPIC
 
 
 def _auth_mode() -> str:
-    """인증 모드 검증 — 잘못된 값은 조용히 넘기지 않고 경고 후 legacy로 떨어뜨린다.
+    """인증 모드 검증 — 잘못된 값은 조용히 넘기지 않고 경고 후 기본 모드로 떨어뜨린다.
 
-    ⚠ byok는 LiteLLM `forward_llm_provider_auth_headers: true`(v1.82+)를 전제로 하며
-      **실서버 검증 전**이다(docs/adr/0002-byok-auth-split.html §검증 ②).
-      기본값이 legacy이므로 이 값을 바꾸지 않는 한 동작은 종전과 같다.
+    ⚠ 기본값은 **byok**다(2026-08-02 전환). LiteLLM
+      `forward_llm_provider_auth_headers: true`(v1.82+)가 전제이므로, 그 설정이 없는
+      LiteLLM에 붙으면 업스트림 인증이 실패한다 — 그때는 `.env`에 `legacy`를 명시해
+      되돌린다(docs/adr/0002-byok-auth-split.html §검증 ②).
     """
-    from .llm.env import AUTH_MODE_LEGACY, AUTH_MODES   # 순환 회피 — 함수 내부 import
-    raw = os.getenv("DEEPASSIST_AUTH_MODE", AUTH_MODE_LEGACY).strip().lower()
+    from .llm.env import AUTH_MODE_DEFAULT, AUTH_MODES   # 순환 회피 — 함수 내부 import
+    raw = os.getenv("DEEPASSIST_AUTH_MODE", AUTH_MODE_DEFAULT).strip().lower()
     if raw not in AUTH_MODES:
         logging.getLogger(__name__).warning(
             "DEEPASSIST_AUTH_MODE=%r 는 알 수 없는 값이다 — %s 로 진행한다 (가능: %s)",
-            raw, AUTH_MODE_LEGACY, ", ".join(AUTH_MODES))
-        return AUTH_MODE_LEGACY
+            raw, AUTH_MODE_DEFAULT, ", ".join(AUTH_MODES))
+        return AUTH_MODE_DEFAULT
     return raw
 
 

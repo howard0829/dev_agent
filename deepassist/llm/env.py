@@ -23,12 +23,17 @@ from .base import LLMProvider, ResolvedTarget
 #           설정 패널에 넣은 자기 벤더 키로 실행해 **각자 계정에서 과금**되게 한다.
 #           프록시 인증은 x-litellm-api-key(커스텀 헤더), 사용자 키는 x-api-key로 업스트림 전달.
 #
-# ⚠ byok는 LiteLLM `forward_llm_provider_auth_headers: true`(v1.82+)를 전제로 하며 **실서버
-#   검증 전이다**(ADR-0002 §검증 ②). 기본값을 legacy로 두어 배포 시 동작이 바뀌지 않게 한다.
-#   ②가 통과하면 .env에서 byok로 전환하고, 안정화된 뒤 이 스위치와 legacy 분기를 제거할 것.
+# ⚠ byok는 LiteLLM `forward_llm_provider_auth_headers: true`(v1.82+)를 전제로 한다.
+#   2026-08-02부터 **기본값이 byok**다(사용자 판단 — 검증은 실서버에서 수행). 전제가 갖춰지지
+#   않은 LiteLLM에 붙으면 업스트림 인증이 실패하므로, 되돌릴 때는 .env에 legacy를 명시한다.
+#   안정화된 뒤 이 스위치와 legacy 분기를 제거할 것.
 AUTH_MODE_LEGACY = "legacy"
 AUTH_MODE_BYOK = "byok"
 AUTH_MODES = (AUTH_MODE_LEGACY, AUTH_MODE_BYOK)
+# .env 미지정·오타 시 쓰는 모드 — config._auth_mode()가 참조하는 SSOT.
+# ⚠ 폴백을 legacy로 두지 않는 이유: 오타 하나로 **조용히** 서버 공용 키 과금으로 되돌아간다.
+#   byok로 떨어지면 키 없는 사용자가 MissingCredential로 즉시 막혀 오설정이 드러난다.
+AUTH_MODE_DEFAULT = AUTH_MODE_BYOK
 
 # 프록시 인증용 커스텀 헤더 이름(LiteLLM BYOK 규약).
 LITELLM_KEY_HEADER = "x-litellm-api-key"
@@ -48,7 +53,7 @@ class AgentEnvSpec:
     litellm_key: str              # LiteLLM 프록시 인증 키
     small_model: str              # 백그라운드/small 모델
     disable_nonessential: str     # CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
-    mode: str = AUTH_MODE_LEGACY
+    mode: str = AUTH_MODE_DEFAULT
 
     @classmethod
     def from_config(cls) -> "AgentEnvSpec":

@@ -72,9 +72,14 @@ def test_legacy_uses_proxy_key_in_both_headers():
     assert "ANTHROPIC_CUSTOM_HEADERS" not in env
 
 
-def test_legacy_is_the_default_mode():
+def test_byok_is_the_default_mode():
+    """기본 모드 고정 — 2026-08-02 legacy → byok 전환.
+
+    오타·미지정으로 legacy에 떨어지면 **조용히** 서버 공용 키 과금으로 되돌아가므로,
+    기본값이 무엇인지는 테스트로 못박는다.
+    """
     assert AgentEnvSpec(base_url="", litellm_key="", small_model="",
-                        disable_nonessential="1").mode == AUTH_MODE_LEGACY
+                        disable_nonessential="1").mode == AUTH_MODE_BYOK
 
 
 # ── byok 모드 — 사용자 키를 업스트림으로 ──────────────────────────
@@ -189,6 +194,22 @@ def test_spec_from_config_reads_config(monkeypatch):
     s = AgentEnvSpec.from_config()
     assert (s.base_url, s.litellm_key, s.small_model, s.mode) == \
            ("http://x:4000", "sk-k", "sm", AUTH_MODE_BYOK)
+
+
+def test_auth_mode_env_parsing(monkeypatch):
+    """`.env` 해석 — 미지정·오타는 기본 모드(byok)로, 유효값은 그대로.
+
+    ⚠ 오타를 legacy로 떨어뜨리면 오설정이 **조용히** 서버 공용 키 과금으로 되돌아간다.
+      byok로 떨어져야 키 없는 사용자가 즉시 막혀 오설정이 드러난다.
+    """
+    monkeypatch.delenv("DEEPASSIST_AUTH_MODE", raising=False)
+    assert config._auth_mode() == AUTH_MODE_BYOK
+
+    monkeypatch.setenv("DEEPASSIST_AUTH_MODE", "byok2")     # 오타
+    assert config._auth_mode() == AUTH_MODE_BYOK
+
+    monkeypatch.setenv("DEEPASSIST_AUTH_MODE", " LEGACY ")  # 공백·대문자 허용
+    assert config._auth_mode() == AUTH_MODE_LEGACY
 
 
 # ── 로그 마스킹 ───────────────────────────────────────────────────
