@@ -3,7 +3,8 @@
  *
  * **왜 필요한가.** 예전에는 키를 `gtas.apiKey`로 `settings.json`에 **평문 저장**했다.
  * Settings Sync를 켜면 클라우드로 동기화되고, 설정 파일을 공유하면 그대로 새어 나간다.
- * 인증 모드가 `byok`가 되면 이 키는 실제 과금 자격증명이 되므로 노출 = 금전 피해다.
+ * 인증 모드가 `byok`(Bring Your Own Key — 사용자가 가져온 자기 벤더 키로 실행)가 되면
+ * 이 키는 실제 과금 자격증명이 되므로 노출 = 금전 피해다.
  *
  * **왜 캐시를 두는가.** `SecretStorage`는 async인데 `WSClient.sendPrompt()`는 동기 경로다
  * (매 user_message에 provider_config를 동봉한다). sendPrompt를 async로 바꾸면 채팅 전송

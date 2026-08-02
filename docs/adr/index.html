@@ -29,8 +29,10 @@
   <li>
     <span class="status proposed">제안됨</span>
     <a href="0002-byok-auth-split.html"><span class="num">ADR-0002</span>프록시 인증과 업스트림 인증을 헤더로 분리한다 (BYOK)</a>
-    <p><code>x-litellm-api-key</code>로 프록시를 인증하고 <code>x-api-key</code>로 사용자 벤더 키를
-    업스트림에 전달해, 사용자별 예산에서 차감되게 한다. <strong>실서버 검증 ②가 전제.</strong></p>
+    <p><b>BYOK</b>(<b>B</b>ring <b>Y</b>our <b>O</b>wn <b>K</b>ey) — 공용 키 하나가 아니라 사용자가 가져온
+    자기 벤더 키로 실행한다. <code>x-litellm-api-key</code>로 프록시를 인증하고 <code>x-api-key</code>로
+    사용자 벤더 키를 업스트림에 전달해, 사용자별 예산에서 차감되게 한다.
+    <strong>실서버 검증 ②가 전제.</strong></p>
   </li>
   <li>
     <span class="status accepted">채택됨</span>

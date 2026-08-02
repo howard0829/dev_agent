@@ -77,7 +77,8 @@ UI 쪽 짝: 실행 중 상태(입력 잠금)를 푸는 `restoreIdleState()`는 `
 `gtas.apiKey` 설정은 폐기됐고, 구 값은 activate 시 자동 이관 후 삭제된다.
 
 - `cfg.update('apiKey', …)`를 **되살리지 말 것** — Settings Sync로 클라우드에 올라가고,
-  `byok` 모드에서 이 키는 실제 과금 자격증명이 된다.
+  `byok`(Bring Your Own Key — 사용자가 가져온 자기 벤더 키로 실행) 모드에서 이 키는 실제 과금
+  자격증명이 된다.
 - `CredentialStore`는 **동기 `get()`을 제공하려고 메모리 캐시를 둔다.** `WSClient.sendPrompt()`가
   동기 경로(매 user_message에 provider_config 동봉)라 async API를 직접 쓸 수 없기 때문이다.
   따라서 **`activate`에서 `await credentials.load()`가 webview 등록보다 먼저** 끝나야 한다.

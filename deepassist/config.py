@@ -48,7 +48,8 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 ANTHROPIC_BASE_URL = os.getenv("ANTHROPIC_BASE_URL", "").strip() or "http://127.0.0.1:4000"
 # 외부 LiteLLM의 인증 토큰. master_key 미사용이면 아무 값이나 가능(잘 되는 CLI는 "dummy" 사용).
 ANTHROPIC_AUTH_TOKEN = os.getenv("ANTHROPIC_AUTH_TOKEN", "").strip() or "dummy"
-# LiteLLM **프록시 인증** 키 — 위 토큰의 새 이름. 인증 모드(byok)에서는 이 값이
+# LiteLLM **프록시 인증** 키 — 위 토큰의 새 이름. 인증 모드(byok = Bring Your Own Key,
+# 사용자가 가져온 자기 벤더 키로 실행)에서는 이 값이
 # Authorization이 아니라 x-litellm-api-key 헤더로 나가므로, 이름을 목적에 맞게 바꿨다.
 # 구 ANTHROPIC_AUTH_TOKEN도 계속 받아들인다(기존 배포 호환).
 LITELLM_PROXY_KEY = os.getenv("DEEPASSIST_LITELLM_KEY", "").strip() or ANTHROPIC_AUTH_TOKEN

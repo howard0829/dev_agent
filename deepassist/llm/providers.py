@@ -53,7 +53,8 @@ class OpenAICompatProvider(LLMProvider):
 class VllmProvider(OpenAICompatProvider):
     """외부 vLLM. 인증 없이(또는 공통 키 1개로) 열려 있고 서빙 모델을 라이브 조회한다.
 
-    ⚠ 사용자별 예산이 없는 프로바이더다. 그래서 BYOK(사용자 키 업스트림 전달) 대상이 아니며,
+    ⚠ 사용자별 예산이 없는 프로바이더다. 그래서 BYOK(Bring Your Own Key — 사용자 키를
+      업스트림으로 전달) 대상이 아니며,
       `needs_api_key=False`가 **실행 시 키 미주입**의 근거가 된다(Phase 2 / ADR-0002).
     """
 

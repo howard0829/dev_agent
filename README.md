@@ -71,7 +71,7 @@ curl http://localhost:8080/v1/models      # {"data":[{"id":"minimax-m2.5",...}]}
 ```
 
 > **vLLM은 사용자별 예산 개념이 없다.** 키를 안 쓰거나 공통 키 1개를 쓰며, 그 키는 LiteLLM
-> `config.yaml`에만 둔다. 사용자별 키(BYOK)는 OpenAI 쪽에만 해당한다.
+> `config.yaml`에만 둔다. 사용자별 키(BYOK — Bring Your Own Key)는 OpenAI 쪽에만 해당한다.
 
 ### 2) (외부) LiteLLM — Anthropic ↔ OpenAI 변환, 4000
 
@@ -147,6 +147,8 @@ LiteLLM의 요청 타임아웃이 DeepAssist의 도구 타임아웃보다 짧으
 #### 인증 모드 — `legacy` / `byok`
 
 `.env`의 `DEEPASSIST_AUTH_MODE`가 **어떤 자격증명이 어디로 나가는지**를 결정한다.
+**BYOK = Bring Your Own Key**("자기 키를 가져와 쓴다") — 서버가 소유한 공용 키 하나로 전원이
+호출하는 대신, 사용자마다 자기 벤더 키로 실행해 **각자 계정에서 과금**되게 하는 방식이다.
 
 | | `legacy` (기본) | `byok` |
 |---|---|---|

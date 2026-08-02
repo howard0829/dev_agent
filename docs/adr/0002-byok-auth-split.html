@@ -19,6 +19,11 @@
   </div>
 </header>
 
+<p class="muted"><b>BYOK</b> — <b>B</b>ring <b>Y</b>our <b>O</b>wn <b>K</b>ey, "자기 키를 가져와 쓴다".
+서버가 소유한 공용 키 하나로 전원이 LLM을 호출하는 대신, <strong>사용자마다 자기 벤더 키(OpenAI 등)를
+설정 패널에 입력하고 그 키로 실행되어 각자 계정에서 과금</strong>되게 하는 방식이다. 이 ADR이 정하는 것은
+그 키를 <em>어느 헤더로</em> 업스트림까지 흘려보내느냐다.</p>
+
 <div class="note box">
   <p><b>구현 상태 (2026-08-02)</b> — 코드 배선은 완료됐고 <code>.env</code>의
   <code>DEEPASSIST_AUTH_MODE</code> 스위치로 켠다. <strong>기본값은 <code>legacy</code>(종전

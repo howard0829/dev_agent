@@ -19,7 +19,9 @@ from .base import LLMProvider, ResolvedTarget
 
 # 인증 모드 — 마이그레이션 스위치.
 #   legacy: 현행. 프록시 인증을 ANTHROPIC_AUTH_TOKEN으로 하고 사용자 키는 실행에 쓰지 않는다.
-#   byok  : 프록시 인증은 x-litellm-api-key(커스텀 헤더), 사용자 키는 x-api-key로 업스트림 전달.
+#   byok  : Bring Your Own Key("자기 키를 가져와 쓴다") — 서버 소유 공용 키가 아니라 사용자가
+#           설정 패널에 넣은 자기 벤더 키로 실행해 **각자 계정에서 과금**되게 한다.
+#           프록시 인증은 x-litellm-api-key(커스텀 헤더), 사용자 키는 x-api-key로 업스트림 전달.
 #
 # ⚠ byok는 LiteLLM `forward_llm_provider_auth_headers: true`(v1.82+)를 전제로 하며 **실서버
 #   검증 전이다**(ADR-0002 §검증 ②). 기본값을 legacy로 두어 배포 시 동작이 바뀌지 않게 한다.

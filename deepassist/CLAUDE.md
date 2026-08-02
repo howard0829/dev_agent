@@ -73,7 +73,8 @@ SDK 정리를 기다리지 않고 **먼저** 호출해 체감 지연을 0으로 
   ⚠ **`llm/env.py`는 SDK 서브프로세스 env 조립의 유일한 출처**다(`build_agent_env`).
   `_build_options()`가 `ClaudeAgentOptions(**opts)`를 만드는 탓에 SDK 없이는 호출할 수 없어,
   *어떤 자격증명이 어느 백엔드로 나가는가*라는 가장 위험한 결정을 SDK 비의존 순수 함수로
-  떼어냈다. 인증 모드(`legacy`/`byok`)와 **vLLM에 키를 싣지 않는 누출 방지**가 여기 있으니,
+  떼어냈다. 인증 모드(`legacy`/`byok` — Bring Your Own Key, 사용자가 가져온 자기 벤더 키로
+  실행)와 **vLLM에 키를 싣지 않는 누출 방지**가 여기 있으니,
   `tests/test_agent_env.py`의 대조 테스트를 약화시키지 말 것.
 - `main.py` — FastAPI 앱·`/ws`·health 진입점.
 
