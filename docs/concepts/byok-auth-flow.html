@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>개념 — 사용자 키는 어떻게 OpenAI까지 가는가 (BYOK 인증 흐름)</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480;
+    --ok:#1a7f37; --ok-bg:#E7F1E9;
+    --warn:#9a6700; --warn-bg:#FFF8C5;
+    --risk:#cf222e; --risk-bg:#FFEBE9;
+    --note:#1F6480; --note-bg:#DDF4FF;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:960px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA;
+      --ok:#68B584; --ok-bg:#153026;
+      --warn:#D8A54A; --warn-bg:#2E2611;
+      --risk:#E5726B; --risk-bg:#331A1A;
+      --note:#57B0CB; --note-bg:#12303B;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,2.8rem) clamp(1rem,4vw,2rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.3rem;margin-bottom:1.8rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.5rem,3.4vw,2.1rem);line-height:1.15;margin:.45rem 0 .5rem;
+    letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  .lede{color:var(--muted);max-width:70ch;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.26rem .6rem;
+    border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.2rem;margin:2.4rem 0 .8rem;padding-left:.6rem;
+    border-left:4px solid var(--accent);font-weight:700;scroll-margin-top:1rem}
+  h3{font-size:1rem;margin:1.6rem 0 .5rem;font-weight:650}
+  p,li{max-width:78ch}
+  .muted{color:var(--muted)}
+  code{background:var(--code-bg);padding:.1em .38em;border-radius:4px;
+    font-family:var(--font-mono);font-size:.88em}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
+    padding:.85rem 1rem;overflow-x:auto;font-size:.84rem;line-height:1.55}
+  pre code{background:none;padding:0;font-size:1em}
+  pre.diagram{line-height:1.35;font-size:.8rem}
+  table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  .box{border-left:4px solid;padding:.7rem .9rem;margin:1.1rem 0;border-radius:6px;font-size:.94rem}
+  .box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+  .box.note{background:var(--note-bg);border-color:var(--note)}
+  .box.warn{background:var(--warn-bg);border-color:var(--warn)}
+  .box.risk{background:var(--risk-bg);border-color:var(--risk)}
+  .box.ok{background:var(--ok-bg);border-color:var(--ok)}
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:.9rem 1.1rem;margin-bottom:2rem;box-shadow:var(--shadow)}
+  nav.toc ol{list-style:none;margin:.4rem 0 0;padding:0;display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem}
+  nav.toc li{font-size:.9rem;max-width:none}
+  nav.toc a{display:flex;gap:.5rem;text-decoration:none;color:var(--text);padding:.15rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.5em}
+  .card{background:var(--surface);border:1px solid var(--border);
+    border-radius:10px;padding:.9rem 1.1rem;margin:.9rem 0;box-shadow:var(--shadow)}
+  .card h3{margin-top:0}
+  .keyline{font-family:var(--font-mono);font-size:.86rem;color:var(--accent-strong);font-weight:650}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
+    color:var(--faint);font-size:.84rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">Concepts · 개념 설명</span>
+  <h1>사용자 키는 어떻게 OpenAI까지 가는가</h1>
+  <p class="lede">설정 패널에 입력한 OpenAI API Key가 LiteLLM을 지나 실제 과금까지 도달하는
+  경로를, HTTP 헤더 수준에서 처음부터 설명한다. <strong>"왜 헤더를 두 개로 나눠야 했는가"</strong>가
+  이 문서의 중심이다.</p>
+  <div class="meta">
+    <span class="tag">작성 <b>2026-08-02</b></span>
+    <span class="tag">대상 <b>이 리포를 처음 읽는 사람</b></span>
+    <span class="tag">관련 <b>ADR-0002</b></span>
+  </div>
+</header>
+
+<div class="note box">
+  <p><b>한 문장 요약.</b> LiteLLM은 <code>Authorization</code> 헤더를 <b>자기 인증에 소비하고
+  업스트림에 넘기지 않기</b> 때문에, 프록시 인증을 <code>x-litellm-api-key</code>로 옮겨 그 자리를
+  비우고, 사용자 키를 <code>x-api-key</code>에 실어 벤더까지 도달시킨다.</p>
+</div>
+
+<nav class="toc">
+  <b>목차</b>
+  <ol>
+    <li><a href="#doors"><span class="n">1</span>문이 두 개다</a></li>
+    <li><a href="#headers"><span class="n">2</span>HTTP 헤더 기초</a></li>
+    <li><a href="#env"><span class="n">3</span>env → 헤더 매핑</a></li>
+    <li><a href="#litellm"><span class="n">4</span>LiteLLM: 소비 vs 전달</a></li>
+    <li><a href="#why"><span class="n">5</span>왜 예전엔 불가능했나</a></li>
+    <li><a href="#compare"><span class="n">6</span>legacy vs byok 실제 요청</a></li>
+    <li><a href="#confusing"><span class="n">7</span>헷갈리는 지점</a></li>
+    <li><a href="#full"><span class="n">8</span>전체 흐름도</a></li>
+    <li><a href="#failure"><span class="n">9</span>어긋나면 생기는 일</a></li>
+    <li><a href="#code"><span class="n">10</span>코드 색인 · 검증 상태</a></li>
+  </ol>
+</nav>
+
+<h2 id="doors">1. 문이 두 개다</h2>
+
+<p>요청 하나가 <b>서로 다른 두 개의 인증</b>을 통과해야 한다. 이 사실 하나만 잡고 있으면 나머지는
+따라온다.</p>
+
+<pre class="diagram"><code>DeepAssist 서버  ──①──▶  LiteLLM (프록시)  ──②──▶  api.openai.com (벤더)
+                  문 1                        문 2
+</code></pre>
+
+<table>
+  <tr><th></th><th>문 1 · 프록시 인증</th><th>문 2 · 업스트림 인증</th></tr>
+  <tr><td>묻는 것</td><td>"너 이 LiteLLM 쓸 자격 있어?"</td><td>"이 요청 요금 <b>누구한테</b> 청구해?"</td></tr>
+  <tr><td>쓰는 키</td><td><b>서버 소유</b> 프록시 키 1개(전원 공용)</td><td><b>사용자 개인</b> 벤더 키(각자 다름)</td></tr>
+  <tr><td>비유</td><td>회사 로비 출입증</td><td>내 신용카드</td></tr>
+</table>
+
+<p><b>출입증으로 결제할 수 없고, 신용카드로 로비를 통과할 수 없다.</b> 두 자격증명은 성격도
+소유자도 다르다. 그런데 예전에는 이 둘을 넣을 <b>주머니(헤더)가 하나뿐</b>이었다 — 이 문서가
+설명하는 설계는 결국 <b>주머니를 두 개로 나눈 것</b>이다.</p>
+
+<h2 id="headers">2. HTTP 헤더 기초 — 요청 봉투에 붙는 라벨</h2>
+
+<p>HTTP 요청은 본문(JSON) 앞에 <code>이름: 값</code> 형태의 줄이 붙는 구조다. 그 줄 하나하나가
+<b>헤더</b>이고, 인증 정보도 헤더로 실려 간다.</p>
+
+<pre><code>POST /v1/messages HTTP/1.1
+Host: 192.168.0.10:4000
+Authorization: Bearer sk-proxy-abc      ← 헤더
+x-api-key: sk-user-xyz                  ← 헤더
+anthropic-version: 2023-06-01           ← 헤더
+
+{"model":"gpt-4o-mini","messages":[...]}   ← 본문</code></pre>
+
+<p>이 이야기의 등장인물은 세 헤더다. <b>이름이 다르면 완전히 다른 헤더</b>이고, 받는 쪽은 이름을
+보고 처리를 결정한다.</p>
+
+<table>
+  <tr><th>헤더</th><th>이름을 정한 주체</th><th>이 시스템에서의 역할</th></tr>
+  <tr><td><code>Authorization: Bearer &lt;값&gt;</code></td>
+      <td>HTTP 표준. 가장 범용적인 인증 헤더</td>
+      <td>LiteLLM이 <b>자기 인증</b>에 쓴다</td></tr>
+  <tr><td><code>x-api-key: &lt;값&gt;</code></td>
+      <td>Anthropic API의 고유 인증 헤더</td>
+      <td><b>벤더 인증</b>용으로 빌려 쓴다</td></tr>
+  <tr><td><code>x-litellm-api-key: &lt;값&gt;</code></td>
+      <td>LiteLLM이 만든 전용 헤더</td>
+      <td>프록시 인증의 <b>대체 통로</b></td></tr>
+</table>
+
+<h2 id="env">3. env → 헤더 매핑 — 왜 환경변수로 조종하나</h2>
+
+<p>DeepAssist는 HTTP 요청을 <b>직접 만들지 않는다.</b> Claude Agent SDK가 Claude Code CLI를
+<b>별도 프로세스</b>로 띄우고, 그 CLI가 요청을 만들어 쏜다.</p>
+
+<pre class="diagram"><code>DeepAssist (파이썬 · 이 리포)
+     │
+     │  subprocess spawn — 이때 환경변수를 물려준다
+     │  (options.env = build_agent_env(...) 의 결과)
+     ▼
+Claude Code CLI (별도 프로세스)   ← 실제로 HTTP를 쏘는 주체
+     │
+     ▼  POST {ANTHROPIC_BASE_URL}/v1/messages
+   LiteLLM
+</code></pre>
+
+<p>자식 프로세스에게 "이렇게 요청해라"라고 지시할 수단이 <b>환경변수뿐</b>이다. CLI는 정해진
+환경변수를 읽어 헤더로 바꾸도록 만들어져 있고, 우리가 쓰는 것은 <b>세 개의 노브</b>다.</p>
+
+<table>
+  <tr><th>환경변수</th><th>CLI가 만드는 헤더</th></tr>
+  <tr><td><code>ANTHROPIC_AUTH_TOKEN=X</code></td><td><code>Authorization: Bearer X</code></td></tr>
+  <tr><td><code>ANTHROPIC_API_KEY=Y</code></td><td><code>x-api-key: Y</code></td></tr>
+  <tr><td><code>ANTHROPIC_CUSTOM_HEADERS="이름: 값"</code></td><td>그 줄을 <b>헤더로 그대로 추가</b></td></tr>
+</table>
+
+<p>핵심은 <b>셋이 각각 다른 헤더로 나간다</b>는 것뿐이다. 같은 값을 두 헤더에 넣을 수도, 서로 다른
+값을 각각 넣을 수도 있다. 그 선택을 하는 곳이 <code>deepassist/llm/env.py</code>의
+<code>build_agent_env()</code>다.</p>
+
+<pre><code># llm/env.py:95-108 (byok 분기)
+if spec.mode == AUTH_MODE_BYOK:
+    env["ANTHROPIC_CUSTOM_HEADERS"] = f"x-litellm-api-key: {spec.litellm_key}"
+    env.pop("ANTHROPIC_AUTH_TOKEN", None)     # ⚠ 반드시 제거
+    if needs_key:
+        env["ANTHROPIC_API_KEY"] = target.api_key      # 사용자 키
+    else:
+        env.pop("ANTHROPIC_API_KEY", None)             # vLLM 누출 방지</code></pre>
+
+<div class="warn box">
+  <p><b>이 매핑은 CLI의 동작이라 이 리포에서 런타임 검증이 되지 않았다</b>(코드의
+  <code>⚠ 검증(§11)</code> 표시와 같은 성격). 설계 전체가 여기에 기대고 있고, 실서버 검증
+  ②가 확인하려는 것도 결국 이것이다.</p>
+</div>
+
+<h2 id="litellm">4. LiteLLM 안에서 벌어지는 일 — 소비 vs 전달</h2>
+
+<p>LiteLLM이 헤더를 어떻게 처리하는지가 이 설계의 심장이다. 헤더의 운명은 둘 중 하나다.</p>
+
+<ul>
+  <li><b>소비(consume)</b> — LiteLLM이 읽고 <b>거기서 끝</b>. 업스트림으로 보내지 않는다.</li>
+  <li><b>전달(forward)</b> — 업스트림 요청에 <b>실어서 보낸다</b>.</li>
+</ul>
+
+<pre class="diagram"><code>        들어온 헤더                     LiteLLM의 처리            업스트림으로
+──────────────────────────────────────────────────────────────────────────────
+Authorization: Bearer sk-proxy    →   프록시 인증에 소비       ❌ 절대 전달 안 함
+x-litellm-api-key: sk-proxy       →   프록시 인증에 소비       ❌ 전달 안 함
+x-api-key: sk-user                →   벤더 자격증명으로 인식   ✅ 전달 (옵션 켤 때만)
+</code></pre>
+
+<div class="card">
+  <h3><code>forward_llm_provider_auth_headers: true</code>가 하는 일</h3>
+  <p>LiteLLM v1.82에서 생긴 설정으로, <b>"클라이언트가 보낸 벤더 인증 헤더를 업스트림에 넘겨라"</b>는
+  뜻이다. 꺼져 있으면 <code>x-api-key</code>를 보내도 무시하고 자기 <code>config.yaml</code>에
+  적힌 키로 호출한다.</p>
+  <p class="keyline">→ 이 옵션이 byok의 유일한 전제다. 없으면 서버 코드가 아무리 옳아도 사용자
+  키는 OpenAI에 닿지 못한다.</p>
+</div>
+
+<h2 id="why">5. 왜 예전엔 불가능했나 — 근본 원인</h2>
+
+<p><code>Authorization</code>이 업스트림에 전달되지 않는 것은 버그가 아니라 <b>의도된 보안
+설계</b>다. 이 헤더에는 보통 <b>프록시 자신의 마스터 키</b>가 들어 있다. 그대로 흘려보내면 OpenAI
+같은 외부 업체에 <b>우리 LiteLLM의 키가 노출</b>된다. 그래서 LiteLLM은 자기 선에서 잘라낸다.</p>
+
+<pre class="diagram"><code>[예전 · 유일한 선택지였던 경로]
+
+  사용자 키를 넣을 자리가 ANTHROPIC_AUTH_TOKEN 뿐이었다
+        │
+        ▼
+  Authorization: Bearer sk-USER-홍길동
+        │
+        ▼
+  LiteLLM ──✂── 여기서 잘림 (프록시 자신의 인증으로 소비)
+        │
+        ▼
+  OpenAI 는 이 키를 영원히 보지 못한다
+</code></pre>
+
+<div class="risk box">
+  <p><b>한 문장으로:</b> 하나의 헤더가 "프록시에게 나를 증명하는 일"과 "벤더에게 사용자를
+  증명하는 일"을 동시에 할 수 없었다. <b>코드 실수가 아니라 구조적 불가능</b>이었고, 그래서
+  서버에서 키를 읽어 넣는 것만으로는 절대 해결되지 않았다.</p>
+</div>
+
+<h2 id="compare">6. legacy vs byok — 실제 요청을 나란히</h2>
+
+<h3>legacy (구 동작 · 롤백용)</h3>
+<pre><code># ① DeepAssist → LiteLLM
+POST /v1/messages
+Authorization: Bearer sk-proxy-abc     ← 서버 소유 키
+x-api-key: sk-proxy-abc                ← 같은 값(의미 없음)
+
+# ② LiteLLM → OpenAI       ※ 위 두 헤더는 모두 소비됨
+Authorization: Bearer sk-OWNER-KEY     ← config.yaml에 적힌 소유자 키</code></pre>
+<p class="muted">→ <b>누가 요청하든 소유자 계정에 청구.</b> 사용자 키는 어디에도 등장하지 않는다.
+한 사람이 예산을 소진하면 <b>전원이 함께 멈춘다.</b></p>
+
+<h3>byok (현재 기본값)</h3>
+<pre><code># ① DeepAssist → LiteLLM
+POST /v1/messages
+x-litellm-api-key: sk-proxy-abc        ← 프록시 인증 (여기로 옮겼다)
+x-api-key: sk-USER-홍길동               ← 홍길동 개인 키
+#  ⚠ Authorization 없음 — 일부러 지웠다
+
+# ② LiteLLM → OpenAI
+Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔다</code></pre>
+<p class="muted">→ <b>홍길동 계정에 청구.</b> 김철수가 쓰면 김철수 키가 실린다. 한 사람이 예산을
+소진해도 <b>그 사람만 막힌다.</b></p>
+
+<h2 id="confusing">7. 헷갈리는 지점</h2>
+
+<div class="card">
+  <h3>"<code>x-api-key</code>는 Anthropic 헤더인데 왜 OpenAI 키를 넣나?"</h3>
+  <p>Claude Code CLI는 <b>Anthropic 포맷으로만 말할 줄 안다</b>(ADR-0001이 LiteLLM을 번역
+  계층으로 유지하는 이유). 그래서 헤더 <b>이름</b>은 Anthropic 규약을 따른다. 하지만 그 헤더의
+  <b>값</b>이 무엇인지는 CLI가 신경 쓰지 않는다 — 우리가 넣은 문자열을 실어 보낼 뿐이다.</p>
+  <p>LiteLLM이 <b>번역기</b> 역할을 한다. "클라이언트가 벤더 인증용으로 준 값"으로 인식하고,
+  업스트림이 OpenAI면 <b>OpenAI 방식(<code>Authorization: Bearer</code>)으로 다시 붙여</b> 보낸다.</p>
+  <p class="keyline">→ 경계를 넘으면서 헤더 이름은 바뀌고, 값(사용자 키)만 살아남는다.</p>
+</div>
+
+<div class="card">
+  <h3>"vLLM에는 왜 키를 안 보내나?"</h3>
+  <p>단순화가 아니라 <b>누출 방지</b>다. 전달 옵션이 켜진 상태에서 vLLM 요청에 OpenAI 키를 실으면,
+  <b>사내 폐쇄망 엔드포인트로 외부 벤더 자격증명이 흘러간다.</b> vLLM은 사용자별 예산 개념도 없어
+  실을 이유 자체가 없다.</p>
+  <p>판단 근거는 <code>Capabilities.needs_api_key</code> <b>하나</b>이며, 같은 값이 설정 패널의
+  API Key 입력란 표시 여부도 결정한다(ADR-0003). 두 판단이 갈라지면 그것이 곧 사고다.</p>
+</div>
+
+<h2 id="full">8. 전체 흐름도 — 입력란에서 과금까지</h2>
+
+<pre class="diagram"><code>┌─ VSCode 확장 (클라이언트 PC) ────────────────────────────────────────────┐
+│                                                                          │
+│  설정 패널 webview   #api-key 입력                                        │
+│        │ postMessage                                                     │
+│        ▼                                                                 │
+│  providers/settings-view.ts:165   await this.credentials.set(apiKey)     │
+│        │    ⚠ settings.json에 넣지 않는다 — 평문 저장 금지                 │
+│        ▼                                                                 │
+│  util/credential-store.ts      OS 키체인(SecretStorage) + 메모리 캐시      │
+│        │    activate에서 1회 load → 동기 get() 제공                       │
+│        ▼                                                                 │
+│  connection/ws-client.ts:317   매 user_message에 동봉                     │
+│        provider_config = { provider, model, base_url, api_key }          │
+└────────────────────────────────┬─────────────────────────────────────────┘
+                                 │  WebSocket  (⚠ ws:// 평문)
+┌────────────────────────────────▼─── DeepAssist 서버 (Ubuntu) ────────────┐
+│  ws/session.py:205        session.provider_config = payload[...]         │
+│        ▼                                                                 │
+│  orchestrator.py:411      _resolve_target(session)                       │
+│        ▼                                                                 │
+│  llm/base.py:141          resolve()  ★ 폴백 규칙 SSOT                     │
+│        api_key = 클라 입력 or .env      → ResolvedTarget                  │
+│        ▼                                                                 │
+│  llm/env.py:70            build_agent_env()  ★ SDK 비의존 순수 함수        │
+│        키 없으면 MissingCredential → 턴 시작 전 거부                       │
+│        byok 분기에서 헤더 3개를 확정                                       │
+│        ▼                                                                 │
+│  orchestrator.py:452      ClaudeAgentOptions(env=agent_env)              │
+│        세션마다 새로 조립 → 다중 사용자 자동 격리 · 서브에이전트도 상속      │
+└────────────────────────────────┬─────────────────────────────────────────┘
+                                 │  SDK가 native 서브프로세스 spawn
+                                 ▼
+   Claude Code CLI — env를 헤더로 변환
+     ANTHROPIC_CUSTOM_HEADERS → x-litellm-api-key: &lt;프록시 키&gt;
+     ANTHROPIC_API_KEY        → x-api-key: &lt;사용자 키&gt;
+     ANTHROPIC_AUTH_TOKEN     → (byok에선 존재하지 않음)
+                                 │  POST {ANTHROPIC_BASE_URL}/v1/messages
+                                 ▼
+┌─ LiteLLM :4000 (리포 밖에서 별도 실행) ──────────────────────────────────┐
+│   x-litellm-api-key  →  프록시 인증에 소비            ❌ 업스트림 미전달   │
+│   x-api-key          →  forward_llm_provider_auth_headers: true 이면     │
+│                         업스트림 인증으로 전달        ✅                  │
+│   config.yaml의 api_key는 폴백 — 클라이언트 헤더가 우선                   │
+└────────────────────────────────┬─────────────────────────────────────────┘
+                                 ▼
+                  api.openai.com — 사용자 계정에 과금
+</code></pre>
+
+<h2 id="failure">9. 어긋나면 생기는 일</h2>
+
+<table>
+  <tr><th>어긋난 것</th><th>증상</th></tr>
+  <tr><td>LiteLLM에 <code>forward_llm_provider_auth_headers</code>가 없음</td>
+      <td>사용자 키가 무시되고 <code>config.yaml</code> 폴백 키로 나간다(= 조용히 legacy처럼 동작).
+          폴백 키도 없으면 <b>401 실패</b></td></tr>
+  <tr><td><code>ANTHROPIC_AUTH_TOKEN</code>을 지우지 않음</td>
+      <td><code>Authorization</code>이 남아 LiteLLM이 그것으로 인증해
+          <code>x-litellm-api-key</code> 경로가 무력화된다 → <code>env.py:101</code>에서
+          <b>명시적으로 제거</b>하는 이유</td></tr>
+  <tr><td>vLLM인데 <code>ANTHROPIC_API_KEY</code>를 지우지 않음</td>
+      <td>사내 폐쇄망 엔드포인트로 <b>외부 벤더 키 유출</b></td></tr>
+  <tr><td>사용자가 설정 패널에 키를 입력하지 않음</td>
+      <td><code>MissingCredential</code> — 턴 시작 전 거부.
+          <span class="muted">조용한 공용 키 폴백보다 낫다</span></td></tr>
+  <tr><td>서버 <code>.env</code>의 <code>OPENAI_API_KEY</code>가 채워져 있음</td>
+      <td>키를 입력하지 않은 사용자가 그 값으로 <b>조용히 폴백</b>해 byok가 무의미해진다
+          → 다중 사용자 서버에서는 반드시 비울 것</td></tr>
+</table>
+
+<h2 id="code">10. 코드 색인 · 검증 상태</h2>
+
+<table>
+  <tr><th>단계</th><th>파일</th></tr>
+  <tr><td>키 저장(OS 키체인)</td><td><code>deepassist-vscode/src/util/credential-store.ts</code></td></tr>
+  <tr><td>키 전송</td><td><code>deepassist-vscode/src/connection/ws-client.ts:317</code></td></tr>
+  <tr><td>세션 보관</td><td><code>deepassist/ws/session.py:205</code></td></tr>
+  <tr><td>폴백 해석 <b>(SSOT)</b></td><td><code>deepassist/llm/base.py:141</code> <code>resolve()</code></td></tr>
+  <tr><td>헤더 확정 <b>(SSOT)</b></td><td><code>deepassist/llm/env.py:70</code> <code>build_agent_env()</code></td></tr>
+  <tr><td>SDK 주입</td><td><code>deepassist/orchestrator.py:452</code> <code>options.env</code></td></tr>
+  <tr><td>모드 해석</td><td><code>deepassist/config.py</code> <code>_auth_mode()</code> · 기본값 <code>byok</code></td></tr>
+  <tr><td>회귀 방어</td><td><code>tests/test_agent_env.py</code> — 누출 방지·기본 모드 고정</td></tr>
+</table>
+
+<div class="warn box">
+  <p><b>검증 상태 (2026-08-02).</b> 코드 배선과 테스트는 완료됐고 기본 모드는 <code>byok</code>다.
+  다만 <b>LiteLLM이 <code>x-api-key</code>를 실제로 업스트림에 넘기는지는 실서버에서만 확인된다.</b>
+  200 응답이 오는 것으로는 부족하고, <b>OpenAI 대시보드에서 그 사용자 계정에 과금됐는지</b>가
+  진짜 검증이다. 실패하면 <code>.env</code>에 <code>DEEPASSIST_AUTH_MODE=legacy</code>를 명시하고
+  재기동하면 즉시 되돌아간다.</p>
+  <p>알려진 제약 — LiteLLM 이슈
+  <a href="https://github.com/BerriAI/litellm/issues/15237">#15237</a>로 커스텀 프로바이더(vLLM 등)에는
+  BYOK가 전달되지 않는다(수정 계획 없음). vLLM에 예산이 없어 현재는 무해하다.</p>
+</div>
+
+<footer>
+  <p>더 읽을 것 —
+  <a href="../adr/0002-byok-auth-split.html">ADR-0002 (왜 이렇게 정했나 · 기각한 대안)</a> ·
+  <a href="../adr/0003-provider-abstraction.html">ADR-0003 (capabilities 기반 프로바이더 추상화)</a> ·
+  <a href="../adr/0001-keep-litellm.html">ADR-0001 (LiteLLM을 번역 계층으로 유지)</a> ·
+  <a href="../ops/deployment.html">배포 런북 §6</a></p>
+  <p>이 문서는 <b>개념 설명</b>이다. 결정의 근거와 기각한 대안은 ADR에, 실제 적용 절차는 런북에 있다.</p>
+</footer>
+
+</div>
+</body>
+</html>
