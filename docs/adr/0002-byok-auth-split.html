@@ -37,6 +37,33 @@
   규칙은 <code>tests/test_agent_env.py</code>가 음성 대조까지 포함해 고정한다.</p>
 </div>
 
+<div class="warn box">
+  <p><b>실측 (2026-08-03) — 전제가 안 갖춰졌을 때의 증상을 기록해 둔다.</b>
+  LiteLLM <code>config.yaml</code>에 <code>forward_llm_provider_auth_headers: true</code>가
+  <strong>없는</strong> 상태에서 나타난 증상은
+  <strong>"설정 패널 연결 테스트는 통과하는데 에이전트만 인증 실패"</strong>였다.
+  이 조합이 <em>클라이언트 회귀</em>로 오인되어 수사가 엉뚱한 곳으로 갔다.
+  (키는 <code>x-api-key</code>로 끝까지 잘 갔고 LiteLLM이 전달하지 않고 버렸다 — 그래서
+  양쪽 로그 어디에도 "키가 없다"는 흔적이 남지 않는다.)</p>
+  <p><b>왜 오인되는가</b> — 두 경로가 겹치지 않는다:</p>
+  <table>
+    <tr><th></th><th>지나는 곳</th></tr>
+    <tr><td>연결 테스트</td>
+        <td>DeepAssist → <strong>프로바이더 엔드포인트 직접</strong>
+        (<code>{OPENAI_BASE_URL}/models</code>)</td></tr>
+    <tr><td>에이전트 실행</td>
+        <td>DeepAssist → <strong>LiteLLM</strong>
+        (<code>{ANTHROPIC_BASE_URL}/v1/messages</code>) → 업스트림</td></tr>
+  </table>
+  <p><strong>연결 테스트는 LiteLLM을 지나지 않으므로 이 ADR의 전제 위반을 원리적으로 잡을 수
+  없다.</strong> 통과는 "키와 엔드포인트가 유효하다"까지만 뜻한다 — 이것이
+  <a href="0004-model-namespace.html">ADR-0004</a>의 "연결 테스트를 LiteLLM 경유 1토큰 생성으로"
+  안의 실증 근거다(한 번 구현됐다가 되돌려졌다: <code>6048a1e</code> → <code>fe26223</code>).</p>
+  <p>전제 설정의 전체 샘플을 리포에 두었다 —
+  <code><a href="../../litellm.config.sample.yaml">litellm.config.sample.yaml</a></code>.
+  경위·교훈은 <code>memory/trouble_shootings/core-infra.md</code>.</p>
+</div>
+
 <h2>맥락</h2>
 
 <p>서버 1대에 여러 클라이언트가 동시 접속한다. <strong>사용자마다 예산이 걸린 자기 OpenAI 키를

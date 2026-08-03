@@ -6,8 +6,59 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-08-03 | [연결 테스트는 통과하는데 에이전트만 인증 실패 — LiteLLM `config.yaml` BYOK 미설정](#연결-테스트는-통과하는데-에이전트만-인증-실패--litellm-configyaml-byok-미설정) | 해결(리포 밖 설정) |
 | 2026-08-01 | [`skills` 옵션 때문에 `~/.claude/settings.json`이 로드돼 LLM 접속이 가로채짐](#skills-옵션-때문에-claudesettingsjson이-로드돼-llm-접속이-가로채짐) | 해결(`setting_sources=[]`) |
 | 2026-07-30 | [`CLAUDE_CONFIG_DIR` 틸드가 CLI 서브프로세스로 새어 설정 파일 유실](#claude_config_dir-틸드가-cli-서브프로세스로-새어-설정-파일-유실) | 해결(env 노브 제거) |
+
+## 연결 테스트는 통과하는데 에이전트만 인증 실패 — LiteLLM `config.yaml` BYOK 미설정
+- **날짜** 2026-08-03 · **기준 커밋** `643abde`(v0.1.23) · **원인은 리포 밖**(LiteLLM 설정)
+- 관련: [`litellm.config.sample.yaml`](../../litellm.config.sample.yaml) ·
+  [`docs/adr/0002-byok-auth-split.html`](../../docs/adr/0002-byok-auth-split.html)
+
+### 증상
+설정 패널에 API Key를 넣고 **"🔌 연결 테스트"를 누르면 통과**하는데, 실제 에이전트 실행은
+인증에 실패한다. "프로바이더 차원을 만든 커밋 직전까지는 동작했다"는 관찰이 함께 있어
+**클라이언트 회귀로 의심**됐다.
+
+### 원인
+**LiteLLM `config.yaml`에 `litellm_settings.forward_llm_provider_auth_headers: true`가 없었다**
+(리포 밖 설정). DeepAssist 코드 문제가 아니었다.
+
+`DEEPASSIST_AUTH_MODE=byok`는 **기본값**이고, `llm/env.py`는 정상적으로 사용자 키를
+`ANTHROPIC_API_KEY` → `x-api-key`로 실어 보낸다. 그런데 이 옵션이 없으면 LiteLLM이 그 헤더를
+**업스트림으로 전달하지 않고 버린다** → 벤더 인증이 통째로 실패. 즉 키는 끝까지 잘 갔는데
+LiteLLM에서 멈춘 것이라, 클라이언트·서버 어느 쪽 로그에도 "키가 없다"는 흔적이 남지 않는다.
+
+**왜 클라이언트를 의심하게 되는가** — 이것이 이 이슈의 진짜 교훈이다.
+두 경로가 **겹치지 않는다**:
+
+| | 지나는 곳 |
+|---|---|
+| 🔌 연결 테스트 | DeepAssist → **프로바이더 엔드포인트 직접**(`{OPENAI_BASE_URL}/models`) |
+| 에이전트 실행 | DeepAssist → **LiteLLM**(`{ANTHROPIC_BASE_URL}/v1/messages`) → 업스트림 |
+
+즉 **연결 테스트는 LiteLLM을 지나지 않아 LiteLLM 오설정을 원리적으로 잡을 수 없다.**
+통과는 "키와 엔드포인트가 유효하다"까지만 뜻하는데, UI 문구는 그보다 넓게 읽힌다.
+게다가 증상 발생 시점이 클라이언트 대개편(v0.1.22)과 겹쳐 상관관계가 인과로 보였다.
+
+### 해결
+- LiteLLM `config.yaml`에 `forward_llm_provider_auth_headers: true` 추가(리포 밖).
+- 리포에는 **복사해 쓸 수 있는 전체 샘플** `litellm.config.sample.yaml`을 추가하고,
+  README·`.env.sample`에서 링크 + **"연결 테스트로는 못 잡는다"를 명시**했다.
+- 클라이언트 코드는 **되돌리지 않았다** — 원인이 아니었다.
+
+### 교훈 (재발 방지)
+- **"A는 되는데 B는 안 된다"면 A와 B가 같은 경로를 지나는지부터 확인한다.** 여기서는 겹치는
+  구간이 거의 없었는데도 "테스트가 통과했으니 설정은 맞다"로 읽어 클라이언트를 뒤졌다.
+  검증 수단이 **무엇을 덮지 않는지**를 모르면 그 통과는 오히려 수사를 잘못된 곳으로 보낸다.
+- **시점의 우연을 인과로 읽지 말 것.** "직전 커밋까지 동작했다"는 강력해 보이는 단서지만,
+  그 사이에 리포 밖 설정이 바뀌었을 수 있다. 경계를 넘는 변경은 git log에 남지 않는다.
+- **리포가 기동하지 않는 외부 컴포넌트라도, 이 리포의 기본값이 전제로 삼는 설정은 샘플로
+  들고 있어야 한다.** `byok`가 기본값인 이상 LiteLLM 설정은 "남의 일"이 아니다.
+- 연결 테스트를 LiteLLM 경유 1토큰 생성으로 바꾸는 안이 ADR-0004에 있고 한 번 구현됐다가
+  되돌려졌다(`6048a1e` → `fe26223`). **이 이슈가 그 안의 근거를 실증한다** — 재개할 때 참조할 것.
+
+---
 
 ## `skills` 옵션 때문에 `~/.claude/settings.json`이 로드돼 LLM 접속이 가로채짐
 - **날짜** 2026-08-01 · **기준 커밋** `612b857+`

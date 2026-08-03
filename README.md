@@ -157,19 +157,34 @@ LiteLLM의 요청 타임아웃이 DeepAssist의 도구 타임아웃보다 짧으
 | 과금 주체 | **각 사용자** | 서버 소유자 |
 | vLLM 요청에 키 | **안 실림** (예산 없음 + 누출 방지) | 실림 |
 
-`byok`가 **기본값**이므로(2026-08-02 전환) LiteLLM에 다음 설정이 **반드시** 있어야 한다.
-없으면 업스트림 인증이 통째로 실패한다.
+`byok`가 **기본값**이므로(2026-08-02 전환) LiteLLM 쪽 `config.yaml`이 함께 맞아야 한다.
+**복사해서 쓸 수 있는 전체 샘플: [`litellm.config.sample.yaml`](litellm.config.sample.yaml)**
+(이 리포는 LiteLLM을 기동하지 않는다 — 샘플을 LiteLLM 쪽에 두고 띄운다).
 
 ```yaml
+general_settings:
+  master_key: sk-proxy-key-here             # = .env DEEPASSIST_LITELLM_KEY
 litellm_settings:
-  forward_llm_provider_auth_headers: true   # v1.82+
+  forward_llm_provider_auth_headers: true   # v1.82+ — BYOK의 전제. 없으면 인증이 통째로 실패
 model_list:
-  - model_name: gpt-4o-mini
+  - model_name: gpt-4o-mini                 # = 설정 패널 "LLM 모델" 칸에 적는 이름
     litellm_params:
       model: openai/gpt-4o-mini
-      api_key: os.environ/OPENAI_FALLBACK_KEY   # 클라이언트 x-api-key가 우선한다
-    forward_client_headers_to_llm_api: true     # 가능하면 모델 그룹 단위로 건다
+      # ⚠ api_key를 여기 적으면 그 키가 항상 이겨 BYOK가 무력화된다(전원이 소유자 예산 사용)
+    forward_client_headers_to_llm_api: true
 ```
+
+> #### ⚠️ 이 설정이 틀리면 "연결 테스트는 통과하는데 에이전트만 실패"로 나타난다
+>
+> 두 경로가 **겹치지 않기 때문**이다 — 원인을 클라이언트에서 찾다 시간을 버리기 쉽다.
+>
+> | | 지나는 곳 |
+> |---|---|
+> | 🔌 연결 테스트 | DeepAssist → **프로바이더 엔드포인트 직접** (`{OPENAI_BASE_URL}/models`) |
+> | 실제 에이전트 실행 | DeepAssist → **LiteLLM** (`{ANTHROPIC_BASE_URL}/v1/messages`) → 업스트림 |
+>
+> **연결 테스트는 LiteLLM을 지나지 않으므로 LiteLLM 오설정을 원리적으로 잡을 수 없다.**
+> 통과는 "키와 엔드포인트가 유효하다"까지만 뜻한다. LiteLLM 쪽은 아래 curl로 따로 확인한다.
 
 > ⚠️ **`byok`는 아직 실서버에서 검증되지 않았다.** 기본값이므로 아무것도 설정하지 않으면
 > `byok`로 뜬다 — LiteLLM 전제가 갖춰지지 않았다면 `.env`에 `DEEPASSIST_AUTH_MODE=legacy`를
@@ -196,6 +211,9 @@ model_list:
 이름이 맞는지 확인하는 경로는 **"🔌 연결 테스트" 하나**다 — 서버 망에서 실제 엔드포인트를
 찔러 서빙 여부까지 알려준다. (v0.1.22까지 있던 "사용 가능: …" 목록 힌트는 폐기했다.
 힌트와 연결 테스트가 실패 조건이 달라 서로 다른 말을 할 수 있었기 때문이다.)
+
+⚠ 다만 연결 테스트는 **프로바이더 엔드포인트를 직접** 찌른다 — LiteLLM을 지나지 않으므로
+LiteLLM `config.yaml` 문제는 잡지 못한다. 그쪽은 위 "인증 모드"의 curl로 따로 확인한다.
 
 배경: [`docs/adr/0004-model-namespace.html`](docs/adr/0004-model-namespace.html) ·
 [`docs/adr/0005-provider-scoped-settings.html`](docs/adr/0005-provider-scoped-settings.html).

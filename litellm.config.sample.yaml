@@ -1,0 +1,83 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# LiteLLM config.yaml 샘플 — DeepAssist `byok` 모드 전제 설정
+#
+# ⚠ 이 파일은 **이 리포가 읽지 않는다.** LiteLLM(4000)은 리포 밖에서 별도로 돌고, 이 리포가
+#   기동하는 것은 DeepAssist(8000)뿐이다. 복사해서 LiteLLM 쪽에 두고 띄운다:
+#
+#     litellm --config config.yaml --port 4000
+#
+# **왜 샘플을 리포에 두는가.** `DEEPASSIST_AUTH_MODE=byok`(기본값)는 LiteLLM 쪽 설정이
+# 맞아야만 동작하는데, 그 설정이 틀렸을 때의 증상이 **"설정 패널 연결 테스트는 통과하는데
+# 에이전트만 실패"** 라서 원인을 엉뚱한 곳(클라이언트)에서 찾게 된다. 이유는 아래 참조.
+#
+#   ▸ 연결 테스트 : DeepAssist → **프로바이더 엔드포인트 직접** (`{OPENAI_BASE_URL}/models`)
+#   ▸ 실제 실행   : DeepAssist → **LiteLLM** (`{ANTHROPIC_BASE_URL}/v1/messages`) → 업스트림
+#
+#   두 경로는 겹치지 않는다. **연결 테스트는 LiteLLM을 지나지 않으므로 LiteLLM 오설정을
+#   원리적으로 잡을 수 없다.** 연결 테스트 통과는 "키와 엔드포인트가 유효하다"까지만 뜻한다.
+#
+# 관련: docs/adr/0002-byok-auth-split.html · README "인증 모드" · .env.sample
+# ─────────────────────────────────────────────────────────────────────────────
+
+general_settings:
+  # DeepAssist `.env`의 DEEPASSIST_LITELLM_KEY와 **같은 값**이어야 한다.
+  # byok 모드에서 이 키는 `x-litellm-api-key` 헤더로 온다(Authorization이 아니다).
+  master_key: sk-proxy-key-here
+
+litellm_settings:
+  # ── BYOK의 핵심 전제 (LiteLLM v1.82+) ──
+  # 클라이언트가 보낸 `x-api-key`를 업스트림 벤더로 **전달**하게 한다.
+  # 이 줄이 없으면 사용자 키는 LiteLLM에서 버려지고, 업스트림 인증이 통째로 실패한다.
+  # → 사용자에게는 "설정 패널에 키를 넣었는데 에이전트가 인증 실패"로 보인다.
+  forward_llm_provider_auth_headers: true
+
+model_list:
+  # ═══ OpenAI (BYOK 대상) ═══════════════════════════════════════════════════
+  # `model_name`은 **설정 패널의 "LLM 모델" 칸에 적는 이름**이자 `.env DEEPASSIST_MODEL`의
+  # 값이다. 여기 없는 이름을 적으면 실행에서 404가 난다.
+  - model_name: gpt-4o-mini
+    litellm_params:
+      model: openai/gpt-4o-mini
+      # ⚠ api_key를 여기 **적지 않는다.** 적으면 그 키가 항상 쓰여 BYOK가 무력화되고,
+      #   전원이 서버 소유자 예산으로 호출하게 된다(= byok를 켠 의미가 사라진다).
+      #   폴백 키가 꼭 필요하면 os.environ/… 로 두되, 사용자 키가 우선하는지 반드시
+      #   실측할 것(우선순위는 LiteLLM 버전에 따라 달라질 수 있다).
+    # 모델 그룹 단위로도 걸 수 있다. litellm_settings의 전역 설정과 함께 쓰면 안전하다.
+    forward_client_headers_to_llm_api: true
+
+  # ═══ vLLM (BYOK 대상 아님) ════════════════════════════════════════════════
+  # ⚠ LiteLLM 이슈 #15237 — **커스텀 프로바이더(vLLM 등)에는 BYOK가 전달되지 않는다**
+  #   (수정 계획 없음). 그래서 vLLM 모델은 여기에 키를 둬야 한다.
+  #   DeepAssist도 같은 전제로 동작한다: vLLM은 `needs_api_key=False`라 실행 env에
+  #   ANTHROPIC_API_KEY를 **싣지 않는다**(사내 엔드포인트로의 외부 키 누출 방지).
+  - model_name: minimax-m2.5
+    litellm_params:
+      # `model:`의 접미사는 **vLLM의 --served-model-name과 같아야** 한다.
+      # 이 일치는 리포 밖 소관이라, 설정 패널 목록/연결 테스트로만 확인된다.
+      model: openai/minimax-m2.5
+      api_base: http://vllm-host:8080/v1
+      api_key: dummy        # vLLM이 인증을 요구하지 않으면 아무 값
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 검증 — **설정을 바꿨으면 반드시 이 두 가지를 돌린다.**
+# DeepAssist의 "🔌 연결 테스트"는 위에서 설명한 이유로 이 계열 오류를 잡지 못한다.
+#
+#   L=http://<litellm>:4000
+#
+#   ① 모델 이름이 실제로 서빙되는가 (설정 패널에 적을 이름과 같은지)
+#      curl -s $L/v1/models -H "x-litellm-api-key: $PROXY_KEY"
+#
+#   ② BYOK 실동작 — DeepAssist 실행과 **동일한 헤더 조합**
+#      curl -s $L/v1/messages \
+#        -H "x-litellm-api-key: $PROXY_KEY" \
+#        -H "x-api-key: $USER_OPENAI_KEY" \
+#        -H "anthropic-version: 2023-06-01" \
+#        -d '{"model":"gpt-4o-mini","max_tokens":1,
+#             "messages":[{"role":"user","content":"hi"}]}'
+#
+#      → 200이 떠도 절반만 확인된 것이다. **OpenAI 대시보드에서 그 호출이 사용자 계정에
+#        찍혔는지**까지 봐야 한다. 서버 소유자 계정에 찍혔다면 config의 api_key가 이긴 것이다.
+#
+# 되돌리기: 위 전제를 갖출 수 없으면 DeepAssist `.env`에 DEEPASSIST_AUTH_MODE=legacy를
+#          명시하고 재기동한다(그게 전부다). 모든 호출이 서버 소유 키로 나간다.
+# ─────────────────────────────────────────────────────────────────────────────
