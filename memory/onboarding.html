@@ -98,21 +98,24 @@
   <h1>DeepAssist — 전체 구조 &amp; 동작 가이드</h1>
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전트 루프 대신 <b>Claude Agent SDK를 core로 감싸고</b>, 워크스페이스 도구를 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조·개발 환경·최초 query부터 출력까지의 처리 흐름을 개발자가 이해할 수 있도록 설명하는 가이드다.</p>
   <div class="meta">
-    <span class="tag">릴리스 <b>v0.2.0-beta.1</b> (1차 베타)</span>
-    <span class="tag">문서버전 <b>v1.12</b></span>
-    <span class="tag">기준 커밋 <b>b58459b+</b></span>
-    <span class="tag">최종 갱신 <b>2026-08-01</b></span>
+    <span class="tag">릴리스 <b>v0.2.0-beta.2</b> (2차 베타)</span>
+    <span class="tag">문서버전 <b>v1.13</b></span>
+    <span class="tag">기준 커밋 <b>63dda8b+</b></span>
+    <span class="tag">최종 갱신 <b>2026-08-03</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
     <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
   </div>
 </header>
 
-<div class="callout warn"><span class="label">현재 릴리스 — <code>v0.2.0-beta.1</code> (1차 베타 · pre-release)</span>
-<b>기능 검증이 "임시 완료"된 상태다. 운영 투입 전 단계이며 미해결 이슈 4건이 남아 있다.</b>
-① 병렬 서브에이전트는 동작하나 <b>서버 로그에 회수 실패 메시지</b>가 남는다(로그 버그인지 실제 미회수인지 미판별) ·
-② <b>LiteLLM 의존</b> 상태이며 Agent SDK가 <code>~/.claude/settings.json</code>에 연결되는 문제 ·
-③ <b>UI에서 입력한 키·URL이 반영되지 않음</b>(②와 연관 추정) ·
-④ 실제로 연결되지 않았는데 <b>UI 연결 테스트가 성공으로 표시</b>(③과 연관 추정).
+<div class="callout warn"><span class="label">현재 릴리스 — <code>v0.2.0-beta.2</code> (2차 베타 · pre-release)</span>
+<b>1차 베타의 미해결 4건 중 3건(B-2·B-3·B-4)이 해소됐다. 여전히 운영 투입 전 단계다.</b>
+해소 — ② Agent SDK가 서버 <code>~/.claude/settings.json</code>에 연결되던 문제(<code>setting_sources=[]</code>) ·
+③ UI 입력 키·URL 미반영(<b>진짜 원인은 LiteLLM <code>forward_llm_provider_auth_headers</code> 누락</b>이었고,
+URL은 입력 자체를 폐기해 서버 <code>.env</code>로 일원화) ·
+④ 연결 테스트가 UI 입력값이 아닌 서버 설정으로 검사하던 문제(실행과 <code>resolve()</code> 공유).
+<b>남은 것</b> — ① 병렬 서브에이전트 <b>회수 실패 로그</b>(로그 버그인지 실제 미회수인지 <b>여전히 미판별</b>) ·
+클라 <code>v0.1.22~0.1.23</code> 설정 패널 개편의 <b>실측 확인 미완</b>.
+⚠ 연결 테스트는 <b>LiteLLM을 지나지 않는다</b> — 통과해도 LiteLLM 오설정은 걸리지 않는다(의도된 범위).
 상세는 <a href="#limits" style="color:inherit;text-decoration:underline">§10 알려진 제약</a>.</div>
 
 <div class="banner">📌 <b>이 문서는 "살아있는 문서"다.</b> 의미있는 구조·흐름·계약 변경이 생기면 <a href="#maint" style="color:inherit;text-decoration:underline">§11 유지보수 규칙</a>에 따라 해당 섹션과 상단 <a href="#changelog" style="color:inherit;text-decoration:underline">변경 이력</a>을 갱신할 것.</div>
@@ -475,18 +478,22 @@ bash -n start.sh</code></pre>
 <!-- ============ 10 ============ -->
 <h2 id="limits">10. 알려진 제약 · 미완 (§11 검증 영역)</h2>
 
-<h3>10-0. <code>v0.2.0-beta.1</code> 미해결 이슈 (1차 베타 시점)</h3>
-<p>아래 4건은 <b>기능 검증이 임시 완료된 시점(2026-08-01, <code>b58459b</code>)에 열려 있던</b> 이슈다. 다음 리비전의 작업 목록이며, 해소되면 이 표에서 지우고 §12에 한 줄 남긴다.</p>
+<h3>10-0. <code>v0.2.0-beta.2</code> 미해결 이슈 (2차 베타 시점)</h3>
+<p>아래는 <b>2026-08-03(<code>63dda8b</code>) 기준으로 열려 있는</b> 이슈다. 다음 리비전의 작업 목록이며, 해소되면 이 표에서 지우고 §12에 한 줄 남긴다.</p>
 <div class="scroll"><table>
 <tr><th>#</th><th>증상</th><th>현재 판단</th></tr>
-<tr><td><b>B-1</b></td><td><b>병렬 서브에이전트 — 회수 실패 로그.</b> 기능 자체는 검증됐으나, 서버 로그에 산출물을 <b>회수하지 못했다</b>는 메시지가 계속 남는다.</td><td><b>미판별</b> — 로그 출력만의 버그인지, 실제로 회수가 안 되는데 서버 안전망(§6 ⑦-b)이 가려주고 있는 것인지 확정되지 않았다. 판별 단서는 §10의 “루프 종료 사유 확정 로깅”과 턴 종료 요약(<code>turn_harvests</code>) 대조.</td></tr>
-<tr><td><b>B-2</b></td><td><b>LiteLLM 의존.</b> 실행 경로가 외부 LiteLLM에 묶여 있고, Agent SDK가 서버의 <code>~/.claude/settings.json</code>에 연결되는 문제가 있다.</td><td><b>근본 원인 후보</b> — 세션별로 주입해야 할 접속 설정이 사용자 홈의 전역 설정에 흡수되는 경로가 남아 있는 것으로 보인다(§8 LLM 연결 경로 · v1.10의 <code>CLAUDE_CONFIG_DIR</code> 폐지 후속). <b>B-3·B-4의 상위 원인</b>으로 추정.</td></tr>
-<tr><td><b>B-3</b></td><td><b>UI의 키·URL 미반영.</b> 설정 패널에서 입력한 API 키와 base URL이 실제 요청에 반영되지 않는다.</td><td><b>B-2와 연관 추정</b> — UI 값이 <code>_build_options()</code>의 <code>env=</code>까지 도달하지 못하고 전역 설정이 우선되는 것으로 보인다.</td></tr>
-<tr><td><b>B-4</b></td><td><b>연결 테스트 위양성.</b> 실제로 연결되지 않은 상태인데 UI의 연결 테스트가 “연결됨”으로 표시된다.</td><td><b>B-3와 연관 추정</b> — 테스트가 UI에 입력된 값이 아니라 <b>서버가 이미 들고 있는 설정</b>으로 검사하고 있을 가능성. 테스트 대상 경로가 실제 실행 경로와 같은지 먼저 확인할 것.</td></tr>
+<tr><td><b>B-1</b><br><span class="muted">1차에서 이월</span></td><td><b>병렬 서브에이전트 — 회수 실패 로그.</b> 기능 자체는 검증됐으나, 서버 로그에 산출물을 <b>회수하지 못했다</b>는 메시지가 계속 남는다.</td><td><b>여전히 미판별</b> — 로그 출력만의 버그인지, 실제로 회수가 안 되는데 서버 안전망(§6 ⑦-b)이 가려주고 있는 것인지 확정되지 않았다. 판별 단서는 §10의 “루프 종료 사유 확정 로깅”과 턴 종료 요약(<code>turn_harvests</code>) 대조. <b>1차 베타 이후 진전 없음</b>(다른 작업이 선행됐다).</td></tr>
+<tr><td><b>B-5</b><br><span class="muted">신규</span></td><td><b>설정 패널 개편(<code>v0.1.22~0.1.23</code>)의 실측 미완.</b> 프로바이더별 값 분리·재연결 시 모델 초기화·vLLM 엔드포인트 비표시가 실제 vsix에서 의도대로 도는지 확인되지 않았다.</td><td><b>테스트로는 잡히지 않는 영역</b> — 서버측 계약은 <code>tests/</code> 96건이 덮지만, VSCode 설정/키체인 왕복과 webview 렌더링은 실제 설치 후 조작으로만 확인된다. 확인 항목: ① vLLM↔OpenAI 전환 시 각자 값이 유지되는가 ② 재연결 후 모델만 <code>.env</code>로 돌아오고 <b>API Key는 남는가</b> ③ vLLM 선택 시 엔드포인트 줄이 사라지는가.</td></tr>
 </table></div>
-<p class="muted">⚠ B-2~B-4는 <b>연관 추정</b>이지 확정된 인과가 아니다. B-2를 먼저 끊고 B-3·B-4가 함께 사라지는지 확인하는 순서를 권한다 — 개별 증상에 국소 수정을 얹으면 원인이 가려진다.</p>
+<p class="muted">⚠ 1차 베타의 <b>B-2·B-3·B-4는 해소</b>됐다(경위는 <a href="#changelog" style="color:inherit;text-decoration:underline">§12 v1.13</a>). 특히 B-3의 진짜 원인은 서버·클라 어느 쪽도 아닌 <b>리포 밖 LiteLLM <code>config.yaml</code></b>이었다 — 증상 시점이 클라 대개편과 겹쳐 오진을 불렀다. “직전 커밋까지 동작했다”를 인과로 읽지 말 것(경계를 넘는 설정 변경은 git log에 남지 않는다).</p>
 
 <h3>10-1. 구조적 제약</h3>
+<div class="callout warn">
+<p><b>연결 테스트는 LiteLLM을 지나지 않는다 — 통과가 "실행도 된다"를 뜻하지 않는다.</b>
+연결 테스트는 <b>프로바이더 엔드포인트를 직접</b>(<code>{OPENAI_BASE_URL}/models</code>) 찌르고, 실제 실행만 <b>LiteLLM</b>(<code>{ANTHROPIC_BASE_URL}/v1/messages</code>)을 지난다. 두 경로가 겹치지 않으므로 <b>LiteLLM 오설정은 연결 테스트로 원리적으로 잡히지 않는다</b>(1차 베타 B-4가 실제로 이 형태로 재발했다 — <code>forward_llm_provider_auth_headers</code> 누락).
+범위를 넓히자는 안(생성 요청으로 전환)은 <b>철회됐다</b> — 사용자 예산을 소모하는 검사를 UI 버튼에 두지 않기로 했다(<code>docs/adr/0004-model-namespace.html</code> §4).
+LiteLLM 경유 경로는 <b>분리된 절차</b>로 확인한다: 리포 루트 <code>litellm.config.sample.yaml</code>의 curl 2종.</p>
+</div>
 <div class="callout warn">
 <p><b>SDK 연동은 런타임 미검증 영역이 있다(§11).</b> 옵션 kwarg명·SDK 메시지 클래스/필드·<code>@tool</code> 스키마는 코드에 <code>⚠ 검증(§11)</code>로 표시. <code>_translate()</code>는 클래스명 변경에 견디도록 <code>type(msg).__name__</code>+<code>getattr</code>로 방어적 처리 — 이 패턴을 유지할 것.</p>
 </div>
@@ -523,6 +530,11 @@ bash -n start.sh</code></pre>
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.13</b></td><td>2026-08-03</td><td><code>63dda8b+</code></td><td><b>2차 베타 릴리스 <code>v0.2.0-beta.2</code> 표기 — 1차 미해결 4건 중 3건 해소.</b>
+<b>B-2 해소</b>: Agent SDK가 서버 <code>~/.claude/settings.json</code>에 연결되던 경로를 <code>setting_sources=[]</code>로 끊었다(<code>skills</code> 옵션이 SDK 0.1.70+에서 setting_sources를 <code>["user","project"]</code>로 되돌리던 것이 원인 — <code>memory/trouble_shootings/core-infra.md</code>). 함께 묶여 있던 “LiteLLM 의존”은 결함이 아니라 <b>결정</b>이므로(ADR-0001) 이슈에서 뺐다.
+<b>B-3 해소</b>: UI 입력 키·URL 미반영. <b>URL</b>은 입력 자체를 폐기하고 서버 <code>.env</code>를 유일한 출처로 만들었다(ADR-0005 — 클라가 보낸 URL은 서버가 읽지 않는다. stale 값이 <code>.env</code>를 이기던 반복 사고의 제거). <b>키</b>의 진짜 원인은 서버·클라 어느 쪽도 아닌 <b>리포 밖 LiteLLM <code>config.yaml</code>에 <code>forward_llm_provider_auth_headers: true</code>가 없던 것</b>이었다 — 키는 <code>x-api-key</code>로 끝까지 갔고 LiteLLM이 전달하지 않고 버려, 양쪽 로그 어디에도 흔적이 남지 않았다. 재발 방지로 <code>litellm.config.sample.yaml</code>(전체 샘플 + 검증 curl)을 리포에 두고 README·<code>.env.sample</code>에서 링크했다.
+<b>B-4 해소</b>: 연결 테스트가 UI 입력값이 아니라 서버가 들고 있는 설정으로 검사하던 문제는 테스트와 실행이 <code>llm/base.py</code>의 <code>resolve()</code> <b>한 함수를 공유</b>하게 해 없앴다(ADR-0003). 다만 <b>테스트가 LiteLLM을 지나지 않는다</b>는 성질은 남으며, 이는 결함이 아니라 <b>의도된 범위</b>로 확정해 §10-1로 옮겼다(범위 확대안은 철회 — ADR-0004 §4).
+<b>그 밖</b>: 설정 패널을 프로바이더 단위로 재편(클라 <code>v0.1.22~0.1.23</code> — 모델 <code>gtas.providerConfigs</code>·키 키체인 <code>deepassist.apiKeys</code>, 재연결 시 모델만 <code>.env</code>로 초기화, vLLM 엔드포인트 비노출, 모델 목록 힌트 폐기). §10-0을 B-1(이월)·B-5(신규 — 그 개편의 실측 미완)로 교체.</td></tr>
 <tr><td><b>v1.12</b></td><td>2026-08-01</td><td><code>b58459b+</code></td><td><b>1차 베타 릴리스 <code>v0.2.0-beta.1</code> 표기.</b> 기능 검증이 <b>임시 완료</b>된 시점을 GitHub pre-release로 고정하고, 그 시점의 <b>미해결 이슈 4건</b>을 §10-0에 표로 남겼다 — <b>B-1</b> 병렬 서브에이전트 회수 실패 로그(로그 버그 / 실제 미회수 <b>미판별</b>), <b>B-2</b> LiteLLM 의존 + Agent SDK가 <code>~/.claude/settings.json</code>에 연결되는 문제, <b>B-3</b> UI 입력 키·URL 미반영, <b>B-4</b> 미연결 상태에서 연결 테스트가 성공으로 표시. B-2를 상위 원인으로 보고 B-3·B-4를 연관 추정으로 묶었다(확정 인과 아님 — 국소 수정 금지). 상단에 릴리스 배지·경고 배너 추가, §10을 10-0(베타 이슈)/10-1(구조적 제약)로 분리. 코드 변경 없음.</td></tr>
 <tr><td><b>v1.11</b></td><td>2026-07-30</td><td><code>1d80654+</code></td><td><b>산출물 회수 안전망의 관측성·판별력 보강(코드 리뷰 후속).</b> ① <b>루프 종료 사유 확정 로깅</b> — <code>run()</code>의 메시지 루프가 <code>stream_end</code>/<code>gate_clear</code>/<code>collect_budget</code>/<code>drain_budget</code> 중 무엇으로 끝났는지 한 줄로 남긴다(예산 만료만 WARNING). 진입 로그(“…drain 대기”)만 있어 <b>안전망이 잡은 턴과 예산 만료로 버린 턴을 사후에 가릴 수 없던</b> 문제를 없앴다. ② <b>트랜스크립트 폴백의 sid 의존성 완화</b> — 서브에이전트가 끝까지 백그라운드로만 돌면 세션 id가 스트림에 나타나지 않아 최후 안전망이 0건이 된다. <code>_scan_transcript_session_ids()</code>가 <b>메인 트랜스크립트가 언급하는 id</b>(중첩 포함)를 긁어 대상을 보강하고, 발견한 id를 <code>release()</code> 회수 대상에도 등록한다. 오염 방지 3중 가드: <b>우리 파일 안의 id만</b>(공유 <code>projects/</code>에 남의 세션이 섞여 있다) · <b>메인 계열(지난 턴 포함) 제외</b> · <b>mtime이 이번 턴 시작 이후</b>인 파일만. ③ <b>경고 강도 조정</b> — 서버 안전망이 산출물을 건진 턴은 <code>turn_harvests==0</code>이어도 INFO로 낮춘다(모델 회수 실패 사실은 그대로 기록). 잦은 경고에 진짜 회귀(수집 0건)가 묻히는 것을 막는다. ④ <b>턴 한도·도구 실패 판별</b> — 턴 요약에 <code>num_turns</code>를 상시 노출하고 <code>subtype=error_max_turns</code>를 WARNING으로 올린다. 메인 세션 <code>tool_use id→도구명</code>을 턴 단위로 기억해(<code>Session.turn_tool_uses</code>) <b>어떤 도구가 실패했는지</b>를 로그에 붙인다 — 회수 도구(<code>TaskOutput</code> 등)의 승인 누락·이름 드리프트는 별도 경고. 검증: SDK/fastapi 스텁 하네스 <b>35/35 통과</b>(음성 대조 포함 — 보강 ⓪을 끄면 회수 0건으로 되돌아감, 지난 턴 파일·지난 턴 메인 id 제외 확인, 정상 경로 무변경 회귀 4건). <code>memory/trouble_shootings/orchestration.md</code> 신규 엔트리.</td></tr>
 <tr><td><b>v1.10</b></td><td>2026-07-30</td><td><code>06254bb+</code></td><td><b><code>CLAUDE_CONFIG_DIR</code> 주입 폐지 — 변수를 제거해 CLI 기본 경로로 고정.</b> 서버에서 <code>Claude configuration file not found at: /home/&lt;user&gt;/.claude/.claude.json</code>이 관측됐다. CLI 바이너리를 확인한 결과 <b>설정 디렉토리 <code>= $CLAUDE_CONFIG_DIR ?? &lt;home&gt;/.claude</code></b>, <b>설정 파일 <code>= ($CLAUDE_CONFIG_DIR ?? &lt;home&gt;)/.claude.json</code></b> — 즉 값을 주면 <b>트랜스크립트 위치는 그대로인 채 설정 파일만 디렉토리 안으로 이동</b>해 기존 <code>~/.claude.json</code>과 단절된다(원인 ①). 더해 <code>.env</code>에 <code>~/.claude</code>로 적으면 <code>config.py</code>는 <code>expanduser</code>로 펴 쓰지만 <b><code>os.environ</code>에는 틸드가 남아</b> CLI가 리터럴 상대경로를 잡았다(원인 ②). 주입을 전부 걷어내고(<code>main.py</code>·<code>orchestrator._build_options()</code>·<code>.env.sample</code>) <code>config._pin_claude_config_dir()</code>가 import 시점에 상속값을 <b>제거</b>, 회수용 경로만 <code>Path.home()/".claude"</code>로 계산해 상수화. 검증: 오염된 <code>CLAUDE_CONFIG_DIR=~/leaked-tilde</code> 상태로 import 시 변수 제거 + WARNING 1줄, CLI 설정 파일 <code>&lt;home&gt;/.claude.json</code>·회수 경로 <code>&lt;home&gt;/.claude</code> 일치 확인(음성 대조로 구코드 결함 재현). §9 환경변수 표 갱신 · <code>memory/trouble_shootings/core-infra.md</code> 신규 엔트리.</td></tr>
@@ -539,7 +551,7 @@ bash -n start.sh</code></pre>
 </table></div>
 
 <footer>
-  DeepAssist 구조 설명 가이드 · 릴리스 <code>v0.2.0-beta.1</code>(1차 베타) · 기준 커밋 <code>b58459b+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
+  DeepAssist 구조 설명 가이드 · 릴리스 <code>v0.2.0-beta.2</code>(2차 베타) · 기준 커밋 <code>63dda8b+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
 </footer>
 
 </div>
