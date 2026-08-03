@@ -1,6 +1,6 @@
 # DeepAssist
 
-**Claude Agent SDK 기반 AI 코딩 에이전트/오케스트레이터의 VSCode 클라이언트.**
+**AI 코딩 에이전트/오케스트레이터의 VSCode 클라이언트.**
 
 DeepAssist 서버에 WebSocket으로 연결해, 서버의 에이전트가 요청하는 파일·셸 도구를
 **내 PC(워크스페이스)에서 직접 실행**하고 결과만 서버로 돌려줍니다. 서버는 사용자 파일을
