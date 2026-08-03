@@ -72,6 +72,17 @@ curl http://localhost:8080/v1/models      # {"data":[{"id":"minimax-m2.5",...}]}
 
 > **vLLM은 사용자별 예산 개념이 없다.** 키를 안 쓰거나 공통 키 1개를 쓰며, 그 키는 LiteLLM
 > `config.yaml`에만 둔다. 사용자별 키(BYOK — Bring Your Own Key)는 OpenAI 쪽에만 해당한다.
+>
+> **백엔드 주소는 LiteLLM `config.yaml`이 정한다.** 설정 패널에 Base URL 입력란이 없고
+> `VLLM_BASE_URL`·`OPENAI_BASE_URL`도 폐기됐다(ADR-0004 §3) — DeepAssist가 아는 엔드포인트는
+> `ANTHROPIC_BASE_URL`(LiteLLM) 하나뿐이고 실행·모델 목록·연결 확인이 모두 그 한 곳을 지난다.
+> ⚠ 설정 패널의 모델·API Key는 **프로바이더별로 따로 보관**된다 — 하나를 공유하던 시절
+> OpenAI용 주소가 vLLM에 따라가 401이 났다(`memory/trouble_shootings/vscode-client.md`).
+
+> **설정 패널의 두 버튼.** `연결 확인`은 LiteLLM에 그 `model_name`이 등록됐는지만 본다(무료,
+> 즉시). `생성 테스트`는 `max_tokens=1`로 실제 생성해 **프록시 인증 → BYOK 전달 → 업스트림
+> 인증 → 예산 → 백엔드 생존**까지 한 번에 확인한다 — OpenAI를 고르면 자기 키로 과금되므로
+> 확인 후 실행된다. 목록만으로는 "LiteLLM은 떠 있고 vLLM은 죽은" 상태를 가릴 수 없다.
 
 ### 2) (외부) LiteLLM — Anthropic ↔ OpenAI 변환, 4000
 

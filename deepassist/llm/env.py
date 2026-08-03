@@ -37,6 +37,10 @@ AUTH_MODE_DEFAULT = AUTH_MODE_BYOK
 
 # 프록시 인증용 커스텀 헤더 이름(LiteLLM BYOK 규약).
 LITELLM_KEY_HEADER = "x-litellm-api-key"
+# 사용자 벤더 키를 업스트림으로 전달하는 헤더(Anthropic 포맷 규약).
+USER_KEY_HEADER = "x-api-key"
+# LiteLLM `/v1/messages`(Anthropic 포맷)가 요구하는 버전 헤더.
+ANTHROPIC_VERSION = "2023-06-01"
 
 
 class MissingCredential(Exception):
@@ -67,6 +71,55 @@ class AgentEnvSpec:
         )
 
 
+def require_credential(provider: LLMProvider, target: ResolvedTarget) -> None:
+    """키가 필요한 프로바이더인데 키가 없으면 즉시 막는다.
+
+    Raises:
+        MissingCredential: 세션에도 `.env`에도 키가 없을 때. (`resolve()`가 이미 `.env`
+            폴백을 마쳤으므로, 여기서 비었다는 것은 정말 없다는 뜻이다.)
+    """
+    if provider.capabilities.needs_api_key and not target.api_key:
+        raise MissingCredential(
+            f"{provider.label} API Key가 설정되지 않았습니다 — 설정 패널에 입력하세요")
+
+
+def build_gateway_headers(
+    provider: LLMProvider,
+    target: ResolvedTarget,
+    spec: AgentEnvSpec,
+) -> dict:
+    """LiteLLM에 **직접** 붙을 때 쓸 HTTP 헤더 — 인증 결정의 SSOT.
+
+    ⚠ 이 함수가 "어떤 자격증명이 어느 백엔드로 나가는가"의 유일한 판단자이고,
+      `build_agent_env()`는 그 결과를 **환경변수로 번역만** 한다. 두 경로(SDK 실행 /
+      서버 직접 호출)가 각자 판단하면 반드시 갈라지고, 갈라지는 순간
+      "연결 테스트는 통과하는데 실행은 실패"가 생긴다(ADR-0003 §연결 테스트).
+
+    Raises:
+        MissingCredential: `require_credential()` 참조.
+    """
+    require_credential(provider, target)
+    headers = {
+        "content-type": "application/json",
+        "anthropic-version": ANTHROPIC_VERSION,
+    }
+    if spec.mode == AUTH_MODE_BYOK:
+        # 프록시 인증은 커스텀 헤더로 옮긴다. Authorization은 LiteLLM이 소비하고
+        # 업스트림에 전달하지 않으므로, 사용자 키를 거기 실으면 벤더에 도달하지 못한다.
+        headers[LITELLM_KEY_HEADER] = spec.litellm_key
+        if provider.capabilities.needs_api_key:
+            # 사용자 키 → x-api-key → (forward_llm_provider_auth_headers) 업스트림.
+            headers[USER_KEY_HEADER] = target.api_key
+        # ⚠ else에서 키를 싣지 않는 것이 누출 방지의 핵심이다. vLLM처럼 키를 쓰지 않는
+        #   백엔드에 키를 실으면, BYOK 전달이 켜진 상태에서 사내 엔드포인트로 외부 벤더
+        #   자격증명이 나간다.
+    else:
+        # legacy — 현행 동작 그대로. 프록시 인증을 두 헤더 모두로 보낸다.
+        headers["Authorization"] = f"Bearer {spec.litellm_key}"
+        headers[USER_KEY_HEADER] = spec.litellm_key
+    return headers
+
+
 def build_agent_env(
     provider: LLMProvider,
     target: ResolvedTarget,
@@ -75,16 +128,16 @@ def build_agent_env(
 ) -> dict:
     """SDK 서브프로세스 환경변수를 조립한다.
 
+    ⚠ 인증 판단은 하지 않는다 — `build_gateway_headers()`의 결과를 **번역**할 뿐이다.
+      (Claude Code CLI는 `ANTHROPIC_API_KEY`를 `x-api-key`로, `ANTHROPIC_AUTH_TOKEN`을
+      `Authorization: Bearer`로, `ANTHROPIC_CUSTOM_HEADERS`를 그대로 헤더로 보낸다.)
+      여기에 `if mode == ...` 분기를 다시 넣지 말 것 — 그 순간 두 경로가 갈라진다.
+
     Raises:
         MissingCredential: 키가 필요한 프로바이더인데 세션에도 `.env`에도 키가 없을 때.
-            (`resolve()`가 이미 `.env` 폴백을 마쳤으므로, 여기서 비었다는 것은 정말 없다는 뜻이다.)
     """
+    headers = build_gateway_headers(provider, target, spec)
     env = dict(os.environ if base_env is None else base_env)
-
-    needs_key = provider.capabilities.needs_api_key
-    if needs_key and not target.api_key:
-        raise MissingCredential(
-            f"{provider.label} API Key가 설정되지 않았습니다 — 설정 패널에 입력하세요")
 
     env["ANTHROPIC_BASE_URL"] = spec.base_url
     env["ANTHROPIC_MODEL"] = target.model
@@ -92,25 +145,25 @@ def build_agent_env(
     # 로컬/폐쇄망 필수 — 텔레메트리·자동업데이트·비필수 백그라운드 호출 차단.
     env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = spec.disable_nonessential
 
-    if spec.mode == AUTH_MODE_BYOK:
-        # 프록시 인증은 커스텀 헤더로 옮긴다. Authorization은 LiteLLM이 소비하고
-        # 업스트림에 전달하지 않으므로, 사용자 키를 거기 실으면 벤더에 도달하지 못한다.
-        env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"
-        # ⚠ 상속된 값을 반드시 제거한다. main.py가 os.environ에 setdefault로 심어 두므로
-        #   그대로 두면 LiteLLM이 이 토큰으로 인증해 x-litellm-api-key 경로가 무력화된다.
-        env.pop("ANTHROPIC_AUTH_TOKEN", None)
-        if needs_key:
-            # 사용자 키 → x-api-key → (forward_llm_provider_auth_headers) 업스트림.
-            env["ANTHROPIC_API_KEY"] = target.api_key
-        else:
-            # ⚠ 누출 방지의 핵심. vLLM처럼 키를 쓰지 않는 백엔드에 키를 실으면, BYOK 전달이
-            #   켜진 상태에서 사내 엔드포인트로 외부 벤더 자격증명이 나간다.
-            env.pop("ANTHROPIC_API_KEY", None)
+    # 헤더 → 환경변수 번역. **없는 헤더는 반드시 pop**한다 — 상속된 값이 남으면
+    # (main.py가 os.environ에 setdefault로 심는다) 결정이 조용히 뒤집힌다.
+    proxy_header = headers.get(LITELLM_KEY_HEADER)
+    if proxy_header:
+        env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {proxy_header}"
     else:
-        # legacy — 현행 동작 그대로. 프록시 인증을 두 헤더 모두로 보낸다.
-        env["ANTHROPIC_AUTH_TOKEN"] = spec.litellm_key
-        env["ANTHROPIC_API_KEY"] = spec.litellm_key
         env.pop("ANTHROPIC_CUSTOM_HEADERS", None)
+
+    authorization = headers.get("Authorization", "")
+    if authorization:
+        env["ANTHROPIC_AUTH_TOKEN"] = authorization.removeprefix("Bearer ")
+    else:
+        env.pop("ANTHROPIC_AUTH_TOKEN", None)
+
+    user_key = headers.get(USER_KEY_HEADER)
+    if user_key:
+        env["ANTHROPIC_API_KEY"] = user_key
+    else:
+        env.pop("ANTHROPIC_API_KEY", None)
 
     # ⚠ CLAUDE_CONFIG_DIR는 넣지 않는다 — 주면 CLI 설정 파일이 디렉토리 안으로 옮겨가
     #   기존 설정과 단절된다. config가 import 시점에 제거하므로 base_env에도 없다.

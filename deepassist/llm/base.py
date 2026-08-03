@@ -18,10 +18,9 @@ HTTP는 stdlib urllib을 `asyncio.to_thread`로 offload해 쓴다(추가 의존�
 from __future__ import annotations
 
 import asyncio
-import json
 import urllib.error
 import urllib.request
-from abc import ABC, abstractmethod
+from abc import ABC
 from dataclasses import dataclass
 from typing import Awaitable, Callable, ClassVar
 
@@ -51,6 +50,26 @@ async def urllib_fetch(url: str, headers: dict, timeout: float) -> FetchResult:
     return await asyncio.to_thread(_get)
 
 
+# POST용 Fetcher. GET과 시그니처가 달라 별도 타입을 둔다(스텁 주입 지점을 흐리지 않으려고
+# 하나의 함수에 optional body를 얹지 않는다).
+PostFetcher = Callable[[str, dict, bytes, float], Awaitable[FetchResult]]
+
+
+async def urllib_post(url: str, headers: dict, body: bytes, timeout: float) -> FetchResult:
+    """기본 PostFetcher — stdlib urllib. `urllib_fetch`와 같은 이유로 스레드에 offload한다."""
+    def _post() -> FetchResult:
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return int(resp.status), resp.read(), ""
+        except urllib.error.HTTPError as e:      # 4xx/5xx는 통신 성공 — 본문을 살려 전달
+            return int(e.code), e.read() or b"", ""
+        except Exception as e:                   # noqa: BLE001 — DNS·타임아웃·거부 등
+            return 0, b"", str(e)
+
+    return await asyncio.to_thread(_post)
+
+
 @dataclass(frozen=True)
 class Capabilities:
     """UI 렌더링 규칙 — 설정 패널이 프로바이더 이름 대신 이 플래그를 본다.
@@ -63,13 +82,11 @@ class Capabilities:
     """
     needs_api_key: bool = False           # API Key 입력란을 보일지
     supports_model_listing: bool = False  # 라이브 모델 조회(셀렉트) vs 모델명 직접 입력
-    editable_base_url: bool = True        # Base URL 입력란을 보일지
 
     def as_dict(self) -> dict:
         return {
             "needs_api_key": self.needs_api_key,
             "supports_model_listing": self.supports_model_listing,
-            "editable_base_url": self.editable_base_url,
         }
 
 
@@ -77,12 +94,12 @@ class Capabilities:
 class ResolvedTarget:
     """실제 호출에 쓸 접속 정보 — 클라 입력과 서버 `.env`를 병합한 결과.
 
-    `base_url`은 **OpenAI 호환 루트(`.../v1`)로 정규화**된 값이다. `.env`의 vLLM URL은
-    `http://host:8080`처럼 `/v1` 없이, OpenAI는 `https://api.openai.com/v1`처럼 포함해
-    적히는데 그 불일치를 여기서 흡수한다(호출부는 항상 `{base_url}/models`로 붙이면 된다).
+    ⚠ **엔드포인트 주소는 여기 없다.** 모든 트래픽(실행·조회·연결 테스트)은 LiteLLM
+      (`ANTHROPIC_BASE_URL`) 한 곳으로 나가고, 백엔드 주소는 LiteLLM `config.yaml`의
+      `api_base`가 정한다(ADR-0004). 프로바이더별 `VLLM_BASE_URL`·`OPENAI_BASE_URL`은
+      폐기됐다 — 실행에 쓰이지 않으면서 연결 테스트만 다른 곳을 찔러 오탐을 만들었다.
     """
     provider: str
-    base_url: str
     api_key: str
     model: str
 
@@ -90,22 +107,9 @@ class ResolvedTarget:
         """로그·진단용 — API Key는 절대 원문으로 남기지 않는다."""
         return {
             "provider": self.provider,
-            "base_url": self.base_url,
             "model": self.model,
             "api_key": f"***{self.api_key[-4:]}" if self.api_key else "",
         }
-
-
-def normalize_base_url(url: str) -> str:
-    """OpenAI 호환 루트로 정규화 — 끝의 `/` 제거 후 `/v1`이 없으면 붙인다.
-
-    빈 문자열은 빈 문자열 그대로 둔다 — `.env` 미설정을 "빈칸"으로 유지하기 위함이며,
-    호출부가 `if not base_url`로 미설정을 판별할 수 있어야 한다.
-    """
-    u = (url or "").strip().rstrip("/")
-    if not u:
-        return ""
-    return u if u.endswith("/v1") else f"{u}/v1"
 
 
 class LLMProvider(ABC):
@@ -114,21 +118,8 @@ class LLMProvider(ABC):
     id: ClassVar[str] = ""
     label: ClassVar[str] = ""
     capabilities: ClassVar[Capabilities] = Capabilities()
-    # 클라 provider_config에서 Base URL을 찾을 키 이름(우선순위 순).
-    # ⚠ 현재 확장은 프로바이더마다 다른 키(`vllm_url`·`openai_base_url`)를 보낸다.
-    #    `base_url`로의 통일은 Phase 3(클라 변경)이며, 그때까지 양쪽을 모두 받아들인다.
-    client_url_keys: ClassVar[tuple[str, ...]] = ("base_url",)
-
-    def __init__(self, fetch: Fetcher | None = None):
-        # 테스트에서 네트워크 없이 스텁을 주입하기 위한 seam. 전역 상태를 두지 않으려고
-        # 모듈 훅이 아니라 생성자 인자로 받는다.
-        self._fetch: Fetcher = fetch or urllib_fetch
 
     # ── `.env` 기본값 (config가 SSOT — 서브클래스는 읽기만 한다) ──
-
-    @abstractmethod
-    def env_base_url(self) -> str:
-        """설정 패널 초기 채움값이자 클라가 URL을 비워 보냈을 때의 폴백(원문)."""
 
     def env_model(self) -> str:
         return ""
@@ -141,19 +132,18 @@ class LLMProvider(ABC):
     def resolve(self, cfg: dict | None = None) -> ResolvedTarget:
         """클라 provider_config + `.env` → 실제 접속 정보.
 
-        규칙은 하나다: **클라가 값을 주면 그 값, 비었으면 `.env`.** URL·Key·모델 셋 다 같은
+        규칙은 하나다: **클라가 값을 주면 그 값, 비었으면 `.env`.** Key·모델 둘 다 같은
         규칙을 따르므로, 연결 테스트와 실행이 이 함수를 공유하는 한 "테스트는 통과하는데
         실행은 다른 데로 나간다"가 구조적으로 생길 수 없다.
+
+        ⚠ 클라가 보내는 URL 키(`base_url`·`vllm_url`·`openai_base_url`)는 **읽지 않는다.**
+          엔드포인트는 LiteLLM 하나뿐이고 백엔드 주소는 `config.yaml`이 정한다(ADR-0004).
+          구버전 vsix가 계속 그 필드를 보내지만 무시된다 — 되살리지 말 것. 되살리는 순간
+          "연결 테스트만 다른 곳을 찌르는" 오탐이 돌아온다.
         """
         cfg = cfg or {}
-        raw_url = ""
-        for key in self.client_url_keys:
-            raw_url = (cfg.get(key) or "").strip()
-            if raw_url:
-                break
         return ResolvedTarget(
             provider=self.id,
-            base_url=normalize_base_url(raw_url or self.env_base_url()),
             api_key=(cfg.get("api_key") or "").strip() or self.env_api_key(),
             model=(cfg.get("model") or "").strip() or self.env_model(),
         )
@@ -172,37 +162,8 @@ class LLMProvider(ABC):
             "label": self.label,
             "visible": True,
             "enabled": True,
-            "default_url": self.env_base_url(),
             "default_model": self.env_model(),
             "default_api_key": self.env_api_key(),
             "has_env_api_key": bool(self.env_api_key()),
             "capabilities": self.capabilities.as_dict(),
         }
-
-    # ── 조회 ──
-
-    async def _get_json(self, url: str, target: ResolvedTarget,
-                        timeout: float = DEFAULT_TIMEOUT) -> tuple[dict | None, str]:
-        """GET → (parsed, error). error가 빈 문자열이면 성공."""
-        headers = {"Accept": "application/json"}
-        if target.api_key:
-            headers["Authorization"] = f"Bearer {target.api_key}"
-        status, body, error = await self._fetch(url, headers, timeout)
-        if error:
-            return None, error
-        if status >= 400:
-            detail = body.decode("utf-8", "replace")[:200]
-            return None, f"HTTP {status}: {detail}" if detail else f"HTTP {status}"
-        try:
-            parsed = json.loads(body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError) as e:
-            return None, f"응답 파싱 실패: {e}"
-        return (parsed if isinstance(parsed, dict) else None), ""
-
-    @abstractmethod
-    async def list_models(self, target: ResolvedTarget) -> tuple[list[str], str]:
-        """(모델 id 목록, 에러문자열). error가 빈 문자열이면 성공."""
-
-    @abstractmethod
-    async def test_connection(self, target: ResolvedTarget) -> tuple[bool, str]:
-        """(ok, 사용자에게 보일 메시지)."""

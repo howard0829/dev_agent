@@ -161,6 +161,19 @@ class WSHandler:
                     await bridge.send(MT.TEST_LLM_CONNECTION_RESULT, {
                         "id": payload.get("id", ""), "ok": ok, "message": message})
 
+                elif mtype == MT.TEST_LLM_GENERATION:
+                    # 생성 테스트(과금) — 실행과 **같은 헤더 조립**(llm/env.build_gateway_headers)
+                    # 으로 LiteLLM에 1토큰을 요청한다. 무료 확인(위)이 놓치는 "LiteLLM은 떠
+                    # 있는데 백엔드가 죽음"을 여기서 잡는다(ADR-0004 §4).
+                    from ..llm import test_llm_generation
+                    ok, message = await test_llm_generation(
+                        provider=payload.get("provider", ""),
+                        api_key=payload.get("api_key", ""),
+                        model=payload.get("model", ""),
+                    )
+                    await bridge.send(MT.TEST_LLM_GENERATION_RESULT, {
+                        "id": payload.get("id", ""), "ok": ok, "message": message})
+
                 elif mtype == MT.WORKSPACE_METADATA:
                     session.workspace_meta = payload
 

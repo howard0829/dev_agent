@@ -5,12 +5,78 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-08-03 | [설정 패널 입력값이 프로바이더 공용 — OpenAI 주소로 vLLM 테스트가 나가 401](#설정-패널-입력값이-프로바이더-공용--openai-주소로-vllm-테스트가-나가-401) | 해결·`0.1.16` |
 | 2026-07-30 | [서버 재시작 후 "연결됨"인데 쿼리가 안 나감 — 재연결 상태머신 붕괴](#서버-재시작-후-연결됨인데-쿼리가-안-나감--재연결-상태머신-붕괴) | 해결·`0.1.9` |
 | 2026-07-29 | `tool_cancel` 수신 → 실행 중단 배선 (본문: [orchestration.md](orchestration.md#백그라운드-서브에이전트-오인--위임-왕복-강제-취소cancellederror)) | 해결·`0.1.6` |
 | 2026-07-28 | [사내 SSL 인터셉션에서 웹서칭 TLS 검증 실패 (undici 시스템 CA 미참조)](#사내-ssl-인터셉션에서-웹서칭-tls-검증-실패-undici-시스템-ca-미참조) | 해결·커밋 `0.1.5` |
 | 2026-07-28 | [undici 번들 시 Node 20 버전 충돌](#undici-번들-시-node-20-버전-충돌) | 해결 — `^6`로 고정 |
 
 ---
+
+## 설정 패널 입력값이 프로바이더 공용 — OpenAI 주소로 vLLM 테스트가 나가 401
+- **날짜** 2026-08-03 · **기준 커밋** `d549f9f` · **버전** `0.1.16`
+
+### 증상
+설정 패널에서 vLLM 연결 테스트를 누르면 401이 떴다. **vLLM은 키 없이 띄운 상태였다.**
+
+```
+vLLM 연결 실패: HTTP 401: {"error":{"message":"Missing credentials: no Bearer token found",
+                          "type":"token_not_found_in_request","param":"key","code":"401"}}
+```
+
+### 원인
+그 401은 **vLLM이 낸 것이 아니다.** 요청이 vLLM에 가지 않았다.
+
+설정 패널의 Base URL·모델·API Key가 **프로바이더 공용**이었다 — 저장소가
+`gtas.baseUrl`·`gtas.model` 각각 하나, 키체인 시크릿도 `deepassist.apiKey` 하나. 그래서
+프로바이더를 바꿔도 직전 값이 그대로 남았고, OpenAI용으로 넣은 주소(LiteLLM 앞단)가
+vLLM 연결 테스트에 그대로 쓰여 **그 앞단이 Bearer 토큰을 요구해** 401이 났다.
+`webview/settings/main.js`의 `onProviderChange()`가 `currentConfig.baseUrl || default_url`로
+채우는데, 공용 값이 비어 있지 않으니 `.env`의 `VLLM_BASE_URL`은 영영 쓰이지 않았다.
+
+`settings-view.ts`에는 "전환 시 model·baseUrl을 빈값으로 민다"는 **회피**가 있었지만, 그건
+같은 세션에서 되돌아올 때마다 다시 입력하게 만들 뿐 근본(저장이 공용인 것)을 두지 않았다.
+
+### 해결
+1. **저장을 프로바이더별로 나눈다**(근본) — URL·모델은 `globalState`의
+   `deepassist.providerSettings`(`{provider: {baseUrl, model}}`), 키는 키체인 슬롯
+   `deepassist.apiKey.<provider>`. flat 키(`gtas.baseUrl`·`gtas.model`)는 **활성 프로바이더의
+   사본**으로만 유지한다 — `ws-client`가 매 `user_message`에 그것을 읽어 보내기 때문.
+   전환 시엔 비우는 대신 **그 프로바이더의 저장값을 꺼내 복원**한다.
+2. **vLLM 주소는 서버가 정한다** — `VllmProvider.capabilities.editable_base_url=False`.
+   패널에서 입력란이 사라지고(capabilities 기반 렌더링), `.env VLLM_BASE_URL`이 유일한 출처.
+3. **서버가 강제한다** — `LLMProvider.resolve()`가 `editable_base_url=False`면 클라 URL을
+   **무시**한다. UI만 숨기면 구버전 vsix가 보내는 `vllm_url`이 그대로 먹힌다.
+
+### 검증
+- `tests/test_llm_registry.py::test_vllm_base_url_ignores_client_and_uses_env` 신설
+  (사고 형태 `{"vllm_url": "https://api.openai.com/v1"}` 포함) · capabilities·registry 테스트 갱신.
+- **음성 대조**: `git worktree`로 뽑은 수정 전 코드에 같은 테스트 → **3 실패**(새 계약을
+  기술한 것만 정확히 실패) → 판별력 확인. 수정 후 전체 **92 passed**.
+- `npm run check-types` 통과 · esbuild 번들 성공.
+- 미검증(§11): 실제 VSCode에서의 전환 UX(프로바이더를 오가며 값이 각각 보존되는지)는
+  vsix 설치 후 확인이 필요하다.
+
+### 후속 (2026-08-03, `0.1.17`)
+근본 질문 하나가 남아 있었다 — **"그 URL이 실행에 쓰이기는 하는가?"** 답은 아니오였다.
+실행 env에는 `ANTHROPIC_BASE_URL`(LiteLLM)만 들어가고 `VLLM_BASE_URL`·`OPENAI_BASE_URL`은
+**연결 테스트에서만** 쓰였다. 즉 테스트와 실행이 서로 다른 곳을 보고 있었고, 그래서
+"테스트는 실패하는데 실행은 정상"(이번 사고)도 그 반대도 가능했다.
+→ 두 변수를 **폐기**하고 조회·연결 테스트를 LiteLLM으로 옮겼다(ADR-0004 §3·§4 / Phase 2).
+설정 패널의 Base URL 입력란도 사라졌다. 자세한 내용은 ADR-0004의 구현 상태 절.
+
+### 교훈
+- **"공유 저장 + 전환 시 초기화"는 회피다.** 값이 프로바이더마다 다른 것이 정상이면
+  **저장을 나눠야** 한다. 초기화는 증상만 지우고 사용자에게 재입력을 떠넘긴다.
+- **UI를 숨기는 것은 계약이 아니다.** 구버전 클라이언트는 계속 그 필드를 보낸다 —
+  서버가 무시해야 계약이 된다(capabilities를 UI와 `resolve()` 양쪽의 단일 근거로).
+- **에러 본문의 형식이 출처를 알려준다.** `token_not_found_in_request`는 vLLM의 어휘가
+  아니었다. "그 오류를 낼 수 있는 주체가 누구인가"를 먼저 물었으면 더 빨랐다.
+- 연결 테스트 실패 메시지에 **어느 URL을 찔렀는지가 없었다** — 이번 진단이 느려진 직접
+  원인이다. 후속 폐기로 "찌를 수 있는 URL"이 하나가 되어 문제 자체가 사라졌다.
+- **"이 값이 실제로 쓰이는가"를 먼저 물어야 한다.** 값이 공유돼서 생긴 버그로 보였지만,
+  진짜 문제는 **그 값이 실행에 쓰이지 않는데도 테스트만 그것을 보고 있었다**는 것이었다.
+  프로바이더별 분리(1차 수정)는 필요했지만 그것만으로는 오탐의 뿌리가 남았다.
 
 > **2026-07-29 교차 메모 (`0.1.6`)** — 서버가 위임 왕복을 포기하면 `tool_cancel`을 보낸다.
 > `ToolExecutor._inflight`(id→`AbortController`) + `cancel(id)`가 이를 받아 **Bash는 SIGKILL,

@@ -89,7 +89,9 @@ export async function activate(context: vscode.ExtensionContext) {
     const statusBar = new GtasStatusBar();
     context.subscriptions.push(statusBar, logger);
 
-    await credentials.load(logger);
+    // 키체인 슬롯은 프로바이더별이고 열거 API가 없다 — 지금 선택된 프로바이더 것만 데워
+    // 둔다(sendPrompt의 동기 조회용). 나머지는 설정 패널이 전환 시점에 읽는다.
+    await credentials.load(config.get<string>('llmProvider', '') || '', logger);
     await migrateLegacySettings(context, logger);
 
     // ── 채팅 컨트롤러 + view + panel ──
@@ -230,10 +232,14 @@ export async function activate(context: vscode.ExtensionContext) {
         }
     });
 
-    wsClient.on('test_llm_connection_result' as any, (msg) => {
-        const p = msg.payload || {};
-        settingsProvider.handleTestResult(p.id || '', !!p.ok, p.message || '');
-    });
+    // 연결 확인(무료)과 생성 테스트(과금)는 응답 타입이 다르지만 대기 슬롯(pendingTests)은
+    // 하나다 — id로 매칭하므로 같은 핸들러로 모은다.
+    for (const type of ['test_llm_connection_result', 'test_llm_generation_result']) {
+        wsClient.on(type as any, (msg) => {
+            const p = msg.payload || {};
+            settingsProvider.handleTestResult(p.id || '', !!p.ok, p.message || '');
+        });
+    }
 
     // 모델 목록 — 출처는 LiteLLM(model_name). 구 메시지(fetch_vllm_models_result)도 함께
     // 받는다: 서버는 구버전 vsix 호환으로 두 이름을 모두 회신하고, 여기서 같은 핸들러로 모은다.

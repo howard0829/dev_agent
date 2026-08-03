@@ -46,7 +46,7 @@ def spec(mode: str = AUTH_MODE_LEGACY) -> AgentEnvSpec:
 
 
 def target(provider_id: str, *, model: str = "m", api_key: str = "") -> ResolvedTarget:
-    return ResolvedTarget(provider=provider_id, base_url="", api_key=api_key, model=model)
+    return ResolvedTarget(provider=provider_id, api_key=api_key, model=model)
 
 
 # 부모 환경 흉내 — main.py가 os.environ에 심어 두는 값을 포함한다.

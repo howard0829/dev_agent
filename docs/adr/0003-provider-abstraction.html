@@ -53,10 +53,10 @@
 <pre><code>class Capabilities:
     needs_api_key: bool          # 키 입력란 표시 + x-api-key 전송 여부
     supports_model_listing: bool # 라이브 조회 셀렉트 vs 직접 입력
-    editable_base_url: bool      # Base URL 입력란 표시
+    <span style="opacity:.55">editable_base_url: bool      # 폐기됨 (ADR-0004 §3, 2026-08-03)</span>
 
-VllmProvider:   Capabilities(needs_api_key=False, supports_model_listing=True,  editable_base_url=False)
-OpenAIProvider: Capabilities(needs_api_key=True,  supports_model_listing=True,  editable_base_url=False)</code></pre>
+VllmProvider:   Capabilities(needs_api_key=False, supports_model_listing=True)
+OpenAIProvider: Capabilities(needs_api_key=True,  supports_model_listing=True)</code></pre>
 
 <p>클라는 이 값을 <code>session_init.config.providers[].capabilities</code>로 받아 렌더링한다.</p>
 <pre><code>const cap = providers.find(p =&gt; p.id === provider).capabilities;

@@ -25,11 +25,9 @@
         <h3>⚙ LLM 프로바이더</h3>
         <div class="provider-radios" id="provider-radios"></div>
 
-        <!-- capabilities.editable_base_url -->
-        <div class="settings-row" id="row-base-url" style="display:none">
-            <label for="base-url">Base URL</label>
-            <input type="text" id="base-url" />
-        </div>
+        <!-- ⚠ Base URL 입력란은 폐기됐다(ADR-0004). 백엔드 주소는 LiteLLM config.yaml이
+             정하고 서버는 ANTHROPIC_BASE_URL 하나만 안다. 되살리면 "연결 테스트만 다른 곳을
+             찌르는" 오탐이 돌아온다. -->
 
         <!-- capabilities.needs_api_key -->
         <div class="settings-row" id="row-api-key" style="display:none">
@@ -49,7 +47,13 @@
         </div>
         <div class="field-hint" id="model-hint"></div>
 
-        <button class="action-btn" id="connection-test-btn">🔌 연결 테스트</button>
+        <button class="action-btn" id="connection-test-btn">🔌 연결 확인</button>
+        <button class="action-btn" id="generation-test-btn">⚡ 생성 테스트</button>
+        <div class="field-hint" id="test-hint">
+            <b>연결 확인</b>은 LiteLLM에 모델이 등록됐는지만 봅니다(무료).
+            <b>생성 테스트</b>는 1토큰을 실제로 생성해 백엔드·인증·예산까지 확인합니다 —
+            OpenAI를 고르면 <b>자기 키로 과금</b>됩니다.
+        </div>
         <div class="test-result" id="test-result"></div>
     </div>
 

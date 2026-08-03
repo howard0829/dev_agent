@@ -16,8 +16,13 @@ from __future__ import annotations
 
 import json
 
-from .base import DEFAULT_TIMEOUT, Fetcher, urllib_fetch
-from .env import AgentEnvSpec
+from .base import (DEFAULT_TIMEOUT, Fetcher, LLMProvider, PostFetcher, ResolvedTarget,
+                   urllib_fetch, urllib_post)
+from .env import AgentEnvSpec, build_gateway_headers
+
+# 생성 테스트의 타임아웃(초). 목록 조회보다 길게 준다 — 콜드 스타트한 vLLM은 첫 토큰까지
+# 수십 초가 걸릴 수 있고, 그걸 "연결 실패"로 보고하면 오진이다.
+GENERATION_TIMEOUT = 60.0
 
 
 async def list_models(spec: AgentEnvSpec, *, fetch: Fetcher | None = None,
@@ -69,3 +74,53 @@ def group_by_provider(models: list[str], provider_ids: list[str]) -> dict[str, l
         for pid in (owner,) if owner else provider_ids:
             grouped[pid].append(name)
     return grouped
+
+
+async def probe_generation(
+    provider: LLMProvider,
+    target: ResolvedTarget,
+    spec: AgentEnvSpec,
+    *,
+    post: PostFetcher | None = None,
+    timeout: float = GENERATION_TIMEOUT,
+) -> tuple[bool, str]:
+    """`max_tokens=1` 실제 생성으로 **실행 경로 전체**를 검증한다 (ADR-0004 §4).
+
+    목록 조회(`list_models`)는 LiteLLM `config.yaml`에 이름이 적혀 있는지만 본다 —
+    **백엔드가 죽어 있어도 목록은 정상으로 나온다**(거짓 양성). 1토큰 생성은
+    프록시 인증 → BYOK 헤더 전달 → 업스트림 인증 → 예산 → 백엔드 생존까지 한 번에 건다.
+
+    ⚠ OpenAI를 고르면 이 호출은 **사용자 예산에서 차감**된다(금액은 무시할 수준이지만
+      UI에 명시할 것). 그래서 기본 연결 확인은 무료 조회로 두고 이 함수는 별도 버튼이다.
+
+    헤더는 `build_gateway_headers()`에서 온다 — 실행(`build_agent_env`)과 **같은 판단**이라
+    "테스트는 통과하는데 실행은 실패"가 구조적으로 생길 수 없다.
+    """
+    base = (spec.base_url or "").rstrip("/")
+    if not base:
+        return False, "ANTHROPIC_BASE_URL(LiteLLM 주소)이 비어 있습니다"
+    if not target.model:
+        return False, "모델이 선택되지 않았습니다"
+
+    headers = build_gateway_headers(provider, target, spec)
+    body = json.dumps({
+        "model": target.model,
+        "max_tokens": 1,
+        "messages": [{"role": "user", "content": "hi"}],
+    }).encode("utf-8")
+
+    status, raw, error = await (post or urllib_post)(
+        f"{base}/v1/messages", headers, body, timeout)
+    if error:
+        return False, f"LiteLLM에 연결하지 못했습니다: {error}"
+    if status >= 400:
+        detail = raw.decode("utf-8", "replace")[:300]
+        # 상태코드별 원인은 추측하지 않고 **확정되는 것만** 덧붙인다(오분류가 더 나쁘다).
+        hint = {
+            401: " — 프록시 인증 실패(DEEPASSIST_LITELLM_KEY) 또는 업스트림 키 거부",
+            403: " — 권한 거부(키의 모델 접근 범위 확인)",
+            404: f" — LiteLLM에 '{target.model}' model_name이 없습니다",
+            429: " — 요청 한도 초과",
+        }.get(status, "")
+        return False, f"HTTP {status}{hint}: {detail}"
+    return True, f"{provider.label} 연결 OK — '{target.model}' 1토큰 생성 성공"

@@ -1,8 +1,8 @@
 /**
  * DeepAssist 설정 webview.
  *
- * - LLM 프로바이더 + 모델 + URL + API Key
- * - 연결 테스트 (서버 경유 WS 메시지 — test_llm_connection)
+ * - LLM 프로바이더 + 모델 + API Key (엔드포인트는 서버가 정한다 — ADR-0004)
+ * - 연결 확인(무료, test_llm_connection) / 생성 테스트(과금, test_llm_generation)
  * - VSCode Settings의 gtas.* 와 양방향 동기화
  */
 
@@ -21,7 +21,7 @@ interface PendingTest {
 interface ProviderCapabilities {
     needs_api_key: boolean;
     supports_model_listing: boolean;
-    editable_base_url: boolean;
+    // ⚠ editable_base_url은 폐기됐다(ADR-0004) — 엔드포인트는 LiteLLM 하나뿐이다.
 }
 
 interface ProviderMeta {
@@ -29,7 +29,6 @@ interface ProviderMeta {
     label?: string;
     visible: boolean;
     enabled: boolean;
-    default_url: string;
     default_model: string;
     default_api_key?: string;
     has_env_api_key?: boolean;
@@ -80,12 +79,20 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                     await this._persistConfig(msg.config);
                     break;
 
+                case 'request_provider_config':
+                    await this._sendProviderConfig(msg.provider || '');
+                    break;
+
                 case 'request_models':
                     this._fetchModels(msg.provider || '');
                     break;
 
                 case 'test_connection':
                     await this._testConnection(msg);
+                    break;
+
+                case 'test_generation':
+                    await this._testConnection(msg, { generation: true });
                     break;
             }
         });
@@ -126,12 +133,57 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         }
     }
 
+    // ── 프로바이더별 입력값 보관 ──
+    // **왜 나누는가.** 예전에는 URL·모델·키가 `gtas.baseUrl`·`gtas.model`·시크릿 1개로
+    // 프로바이더 공용이었다. 그래서 프로바이더를 바꾸면 직전 값이 그대로 따라왔고, 실제로
+    // OpenAI에 넣은 주소로 vLLM 연결 테스트가 나가 401이 났다(2026-08-03). 전환 시 값을
+    // 비우는 회피도 있었지만(그러면 매번 다시 입력해야 한다) 근본은 **저장을 나누는 것**이다.
+    // 평문이어도 무방한 URL·모델만 여기 두고, 키는 프로바이더별 키체인 슬롯에 둔다.
+    private static readonly STORE_KEY = 'deepassist.providerSettings';
+
+    private _allProviderSettings(): Record<string, { model?: string }> {
+        return this.context.globalState.get<Record<string, { model?: string }>>(
+            SettingsViewProvider.STORE_KEY, {}) || {};
+    }
+
+    private _settingsOf(provider: string): { model: string } {
+        const saved = this._allProviderSettings()[provider] || {};
+        return { model: saved.model || '' };
+    }
+
+    private async _saveSettingsOf(provider: string, values: { model?: string })
+        : Promise<void> {
+        if (!provider) return;
+        const all = { ...this._allProviderSettings() };
+        all[provider] = { ...(all[provider] || {}), ...values };
+        await this.context.globalState.update(SettingsViewProvider.STORE_KEY, all);
+    }
+
+    /** 프로바이더 전환 시 그 프로바이더의 저장값을 webview로. 키는 키체인에서 데워 읽는다. */
+    private async _sendProviderConfig(provider: string): Promise<void> {
+        if (!provider) return;
+        await this.credentials.ensureLoaded(provider);
+        const saved = this._settingsOf(provider);
+        this.view?.webview.postMessage({
+            type: 'provider_config',
+            payload: {
+                provider,
+                model: saved.model,
+                apiKey: this.credentials.get(provider),
+            },
+        });
+    }
+
     private _sendInit(): void {
         const cfg = vscode.workspace.getConfiguration('gtas');
         // 사용자가 명시적으로 고른 값이 없으면 서버 .env 기본 프로바이더로 초기화.
         // (session_init이 패널 열기보다 늦게 와서 아직 시드가 안 됐을 수 있으므로 여기서도 보정.)
         const userProvider = cfg.inspect<string>('llmProvider')?.globalValue;
         const llmProvider = userProvider ?? this.defaultProvider ?? cfg.get<string>('llmProvider', '');
+        // 활성 프로바이더의 저장값. 프로바이더별 보관소가 비어 있으면(구버전에서 올라온 첫
+        // 실행) 공용 설정이던 flat 키를 그 프로바이더의 값으로 본다 — 한 번은 이어받아야
+        // 사용자가 다시 입력하지 않는다.
+        const saved = this._settingsOf(llmProvider);
         this.view?.webview.postMessage({
             type: 'init',
             payload: {
@@ -140,9 +192,8 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                 config: {
                     serverUrl: cfg.get<string>('serverUrl', ''),
                     llmProvider,
-                    baseUrl: cfg.get<string>('baseUrl', ''),
-                    apiKey: this.credentials.get(),
-                    model: cfg.get<string>('model', ''),
+                    apiKey: this.credentials.get(llmProvider),
+                    model: saved.model || cfg.get<string>('model', ''),
                 },
                 providers: this.providers,
                 default_provider: this.defaultProvider,
@@ -152,21 +203,27 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
 
     private async _persistConfig(c: any): Promise<void> {
         const cfg = vscode.workspace.getConfiguration('gtas');
-        // provider 전환 감지 → gtas.model·baseUrl 리셋(빈값). 이 값들은 provider들이 공유하는
-        // 단일 설정이라, 다른 provider에서 고른 stale 값이 따라가면 서버가 그것을 .env보다 우선
-        // 적용해 오작동(model not found)한다. 전환 시 비워 서버 .env로 폴백하게 하고, webview가
-        // 새 provider의 default_*로 다시 채운다. 같은 provider 안에서 바꾸면 리셋하지 않는다.
-        if (c.llmProvider !== undefined && c.llmProvider !== cfg.get<string>('llmProvider', '')) {
-            c.model = '';
-            c.baseUrl = '';
+        const provider = (c.llmProvider ?? cfg.get<string>('llmProvider', '')) || '';
+        const switching = c.llmProvider !== undefined
+            && c.llmProvider !== cfg.get<string>('llmProvider', '');
+        if (switching) {
+            // ⚠ 전환 시 **직전 프로바이더의 값을 그대로 쓰지 않는다.** 예전에는 여기서
+            //   model·baseUrl을 빈값으로 밀었는데(공용 설정이라 stale 값이 따라가는 것을
+            //   막으려는 회피), 그러면 되돌아올 때마다 다시 입력해야 했다. 지금은 보관소가
+            //   프로바이더별이므로 **새 프로바이더의 저장값을 꺼내 쓴다**(없으면 빈값 →
+            //   webview가 서버 .env의 default_*로 채운다).
+            c.model = this._settingsOf(provider).model;
         }
-        // ⚠ apiKey는 이 목록에 넣지 말 것 — settings.json에 평문으로 남는다.
-        //    키체인(CredentialStore)으로만 저장한다.
-        if (c.apiKey !== undefined) await this.credentials.set(c.apiKey);
+        // ⚠ apiKey는 아래 flat 키 목록에 넣지 말 것 — settings.json에 평문으로 남는다.
+        //    키체인(CredentialStore)의 **프로바이더별 슬롯**에만 저장한다.
+        if (c.apiKey !== undefined && !switching) await this.credentials.set(provider, c.apiKey);
+        // 프로바이더별 보관소가 SSOT. 아래 flat 키(gtas.baseUrl·gtas.model)는 **활성
+        // 프로바이더의 사본**일 뿐이다 — ws-client가 매 user_message에 그걸 읽어 보내므로
+        // 함께 갱신해야 패널과 실행 대상이 갈리지 않는다.
+        await this._saveSettingsOf(provider, { model: c.model });
         const keys: [string, any][] = [
             ['serverUrl', c.serverUrl],
             ['llmProvider', c.llmProvider],
-            ['baseUrl', c.baseUrl],
             ['model', c.model],
         ];
         for (const [key, value] of keys) {
@@ -245,7 +302,7 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
      *
      * WS 미연결 시는 명시 에러 — 직접 HTTP 폴백 안 함(테스트 의미 흐려짐 방지).
      */
-    private async _testConnection(req: any): Promise<void> {
+    private async _testConnection(req: any, opts: { generation?: boolean } = {}): Promise<void> {
         const provider = req.provider as string;
         let result: { ok: boolean; message: string };
 
@@ -255,7 +312,7 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
             // OpenAI Key가 비어 있어도 서버가 .env(OPENAI_API_KEY)로 폴백하므로 여기서 막지 않는다.
             // 클라·서버 모두 키가 없으면 서버 test가 명확한 메시지를 회신한다.
             try {
-                result = await this._testViaServer(provider, req);
+                result = await this._testViaServer(provider, req, opts.generation === true);
             } catch (e: any) {
                 result = { ok: false, message: `연결 오류: ${e.message || e}` };
             }
@@ -266,23 +323,27 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         });
     }
 
-    private _testViaServer(provider: string, req: any): Promise<{ ok: boolean; message: string }> {
+    private _testViaServer(provider: string, req: any, generation: boolean)
+        : Promise<{ ok: boolean; message: string }> {
         return new Promise((resolve, reject) => {
             const id = randomUUID();
+            // 생성 테스트는 실제 추론이라 훨씬 오래 걸린다(콜드 스타트한 vLLM은 수십 초).
+            // 무료 확인은 목록 조회 한 번이라 짧게 잡는다.
+            const budgetMs = generation ? 90000 : 15000;
             const timer = setTimeout(() => {
                 this.pendingTests.delete(id);
-                reject(new Error('타임아웃 (15초) — 서버가 LLM 엔드포인트에 응답하지 못했습니다'));
-            }, 15000);
+                reject(new Error(`타임아웃 (${budgetMs / 1000}초) — 서버가 LiteLLM에 응답하지 못했습니다`));
+            }, budgetMs);
             this.pendingTests.set(id, { resolve, timer });
 
             // 사용자 입력을 **그대로** 보낸다. 빈값이면 서버가 .env로 폴백하고, 그 폴백
             // 규칙은 실행과 같은 함수(llm/base.py resolve())에 있다 — 테스트는 통과하는데
             // 실행은 다른 곳으로 나가는 오탐이 구조적으로 생기지 않는다(ADR-0003).
-            // ⚠ 예전처럼 URL을 강제로 비워 보내지 말 것: 그건 stale 설정값 문제의 회피였고,
-            //   근본 원인은 확장 activate 시 1회 마이그레이션으로 제거했다.
-            const sent = this.wsClient.send('test_llm_connection', id, {
+            // ⚠ URL은 보내지 않는다. 엔드포인트는 LiteLLM 하나뿐이고 백엔드 주소는 LiteLLM
+            //   config.yaml이 정한다(ADR-0004) — 클라가 정할 것이 없다.
+            const sent = this.wsClient.send(
+                generation ? 'test_llm_generation' : 'test_llm_connection', id, {
                 provider,
-                base_url: req.baseUrl || '',
                 api_key: req.apiKey || '',
                 model: req.model || '',
             });

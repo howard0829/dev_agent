@@ -25,17 +25,18 @@ def _bool(name: str, default: bool) -> bool:
 # ── 포트/호스트 ──
 DEEPASSIST_HOST = os.getenv("DEEPASSIST_HOST", "0.0.0.0")
 DEEPASSIST_PORT = int(os.getenv("DEEPASSIST_PORT", "8000"))
-# vLLM은 외부에서 서빙 중. 모델명은 /v1/models로 읽어 사용(dev_agent_client 방식).
-VLLM_BASE_URL = os.getenv("VLLM_BASE_URL", "http://localhost:8080").rstrip("/")
+# ⚠ VLLM_BASE_URL·OPENAI_BASE_URL은 **폐기됐다**(ADR-0004 §3, 2026-08-03).
+#   백엔드 주소는 LiteLLM `config.yaml`의 `api_base`가 정하고, 이 서버가 아는 엔드포인트는
+#   ANTHROPIC_BASE_URL(LiteLLM) 하나뿐이다. 두 변수는 실행에 쓰이지 않으면서 연결 테스트만
+#   다른 곳을 찔러 오탐을 만들었다(vLLM은 멀쩡한데 401). 되살리지 말 것.
 
 # ── LLM 프로바이더 기본값 (설정 패널 초기화 — 서버 SSOT) ──
 # session_init으로 클라 설정 패널에 전달되어 "미선택 시 기본 활성 프로바이더"가 된다.
 # 사용자가 패널에서 명시적으로 고르면 그 값이 우선(클라 seed 로직 참조).
 DEFAULT_PROVIDER = os.getenv("DEEPASSIST_DEFAULT_PROVIDER", "OpenAI").strip() or "OpenAI"
-# OpenAI 백엔드. 클라가 빈값을 보내면 이 .env 값으로 폴백하고, 설정 패널 초기 채움값이 된다.
+# OpenAI 모델명. 클라가 빈값을 보내면 이 .env 값으로 폴백하고, 설정 패널 초기값이 된다.
 # ⚠ 미설정 시 **빈 문자열을 그대로 유지**한다 — 하드코딩 기본값을 두면 ".env가 비면 UI도
 #   빈칸"이 성립하지 않는다. 권장값은 코드가 아니라 .env.sample에 적어 둔다.
-OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "").strip()
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "").strip()
 # ⚠ 비밀이지만 설정 패널 초기값으로 webview에 전달된다(llm/base.py `ui_meta`).
 #   **다중 사용자 서버에서는 반드시 비워 둘 것.** 채워 두면 접속한 모든 클라이언트에 소유자

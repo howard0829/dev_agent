@@ -19,7 +19,8 @@ export type MessageType =
     | 'approval_response'                                          // Plan Mode 사용자 결정
     | 'clarification_response'                                     // AskUser 질문에 대한 사용자 답변
     | 'user_reject_change'                                         // 사용자가 파일 변경 거부·되돌림
-    | 'test_llm_connection'                                        // 설정 패널 연결 테스트 (서버 경유)
+    | 'test_llm_connection'                                        // 설정 패널 연결 확인(무료)
+    | 'test_llm_generation'                                        // 설정 패널 생성 테스트(과금)
     | 'fetch_models'                                               // 모델 목록 조회 (서버 경유, 출처=LiteLLM)
     // Server → Client
     | 'tool_request' | 'status_update' | 'progress_update'
@@ -31,7 +32,8 @@ export type MessageType =
     | 'approval_request'                                           // Plan Mode 승인 요청
     | 'approval_resolved'                                          // 승인 게이트 해소 통지 (카드 닫기)
     | 'clarification_request'                                      // AskUser — 구현 중 사용자에게 질문
-    | 'test_llm_connection_result'                                 // 설정 패널 연결 테스트 응답
+    | 'test_llm_connection_result'                                 // 연결 확인 응답
+    | 'test_llm_generation_result'                                 // 생성 테스트 응답
     | 'fetch_models_result'                                        // 모델 목록 응답
     | 'fetch_vllm_models_result'                                   // 〃 (구 이름, 서버 호환용)
     // 양방향
@@ -70,9 +72,13 @@ export interface ConnectionInfo {
 
 type MessageHandler = (msg: WSMessage) => void | Promise<void>;
 
-/** API Key 동기 조회 seam — 구현체는 util/credential-store.ts의 CredentialStore. */
+/**
+ * API Key 동기 조회 seam — 구현체는 util/credential-store.ts의 CredentialStore.
+ *
+ * 슬롯은 **프로바이더별**이다. 인자를 없애면 다른 프로바이더의 키가 실려 나간다.
+ */
 export interface CredentialReader {
-    get(): string;
+    get(provider: string): string;
 }
 
 export class WSClient {
@@ -309,12 +315,16 @@ export class WSClient {
         //   ①은 목록 출처를 LiteLLM으로 옮겨(ADR-0004), ②는 확장 activate 시 1회
         //   마이그레이션으로 근본 제거했다. 강제 공백 처리를 되살리지 말 것 — 되살리는 순간
         //   설정 패널의 모델 선택이 다시 장식이 된다.
+        const provider = cfg.get<string>('llmProvider', '') || '';
         const providerConfig = {
-            provider: cfg.get<string>('llmProvider', '') || '',
+            provider,
             model: cfg.get<string>('model', '') || '',
-            base_url: cfg.get<string>('baseUrl', '') || '',
+            // ⚠ base_url은 보내지 않는다 — 엔드포인트는 LiteLLM 하나뿐이고 백엔드 주소는
+            //   LiteLLM config.yaml이 정한다(ADR-0004). 되살리면 서버가 무시하지만,
+            //   "클라가 엔드포인트를 정한다"는 오해가 되살아난다.
             // ⚠ settings.json이 아니라 OS 키체인에서 읽는다 — 평문 저장 금지.
-            api_key: this.credentials?.get() || '',
+            //   슬롯은 **프로바이더별**이다. 다른 프로바이더의 키가 실려 나가면 안 된다.
+            api_key: this.credentials?.get(provider) || '',
         };
 
         const message: WSMessage = {

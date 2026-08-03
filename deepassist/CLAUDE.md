@@ -70,7 +70,14 @@ SDK 정리를 기다리지 않고 **먼저** 호출해 체감 지연을 0으로 
   연결 테스트와 실행이 공유하므로 "테스트는 통과하는데 실행은 다른 데로"가 생기지 않는다.
   프로바이더 추가 = 클래스 1개 + registry 1줄(UI는 `capabilities`로 그려져 vsix 재배포 불필요).
   HTTP는 `Fetcher` 주입 seam이라 테스트가 네트워크 없이 돈다(`tests/test_llm_registry.py`).
+  ⚠ **엔드포인트는 LiteLLM 하나뿐이다**(ADR-0004 §3). `VLLM_BASE_URL`·`OPENAI_BASE_URL`은
+  폐기됐고 `ResolvedTarget`에 `base_url` 필드가 없다 — 프로바이더는 "LiteLLM 모델 그룹의
+  이름표"이고 백엔드 주소는 LiteLLM `config.yaml`이 정한다. 연결 확인(무료·목록 조회)과
+  생성 테스트(과금·`max_tokens=1`)는 `litellm_gateway`에 있다.
   ⚠ **`llm/env.py`는 SDK 서브프로세스 env 조립의 유일한 출처**다(`build_agent_env`).
+  그중 **인증 판단의 SSOT는 `build_gateway_headers()`** 하나이고 `build_agent_env()`는
+  그것을 환경변수로 **번역만** 한다 — 생성 테스트도 같은 함수를 쓰므로 "테스트는 통과하는데
+  실행은 실패"가 구조적으로 불가능하다. 분기를 복제하지 말 것.
   `_build_options()`가 `ClaudeAgentOptions(**opts)`를 만드는 탓에 SDK 없이는 호출할 수 없어,
   *어떤 자격증명이 어느 백엔드로 나가는가*라는 가장 위험한 결정을 SDK 비의존 순수 함수로
   떼어냈다. 인증 모드(`legacy`/`byok` — Bring Your Own Key, 사용자가 가져온 자기 벤더 키로

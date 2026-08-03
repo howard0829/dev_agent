@@ -23,7 +23,10 @@ class MessageType:
     FETCH_MODELS = "fetch_models"
     # 구 이름 — 프로바이더별 직접 조회 시절의 잔재. 구버전 vsix 호환을 위해 계속 처리한다.
     FETCH_VLLM_MODELS = "fetch_vllm_models"
-    TEST_LLM_CONNECTION = "test_llm_connection"  # 설정 패널 — 연결 테스트
+    TEST_LLM_CONNECTION = "test_llm_connection"  # 설정 패널 — 연결 확인(무료, LiteLLM 등록 조회)
+    # 설정 패널 — 생성 테스트(**과금**). max_tokens=1 실제 호출로 실행 경로 전체를 검증한다
+    # (프록시 인증 → BYOK 전달 → 업스트림 인증 → 예산 → 백엔드 생존). ADR-0004 §4.
+    TEST_LLM_GENERATION = "test_llm_generation"
     PING = "ping"
 
     # Server → Client
@@ -31,6 +34,7 @@ class MessageType:
     FETCH_MODELS_RESULT = "fetch_models_result"
     FETCH_VLLM_MODELS_RESULT = "fetch_vllm_models_result"   # 구 이름(구버전 vsix 호환)
     TEST_LLM_CONNECTION_RESULT = "test_llm_connection_result"
+    TEST_LLM_GENERATION_RESULT = "test_llm_generation_result"
     AGENT_TEXT = "agent_text"
     AGENT_COMPLETE = "agent_complete"
     AGENT_ACTIVITY = "agent_activity"        # 서브에이전트(Agent 도구) 라이프사이클 — 라이브 패널

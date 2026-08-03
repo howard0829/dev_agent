@@ -141,37 +141,21 @@ def test_fetch_models_returns_all_when_provider_unknown(gateway):
     assert run(fetch_models("Ollama")) == (["a", "openai/b"], "")
 
 
-def test_fetch_models_falls_back_to_provider_probe(gateway, monkeypatch):
-    """LiteLLM 조회가 실패해도 UI가 죽지 않아야 한다(ADR-0004 §검증 ③ 실패 대비).
+def test_fetch_models_has_no_direct_fallback(gateway):
+    """⚠ 프로바이더 직접 조회 폴백은 **폐기됐다**(ADR-0004 §3, 2026-08-03).
 
-    ⚠ 폴백 목록은 LiteLLM model_name과 다를 수 있어 실행에서 404가 날 수 있다 —
-      그래서 경고 문자열을 함께 돌려주고 UI가 표시한다. 조용히 성공한 척하지 않는다.
+    폴백 목록은 vLLM의 서빙 id라 LiteLLM `model_name`과 다를 수 있었고, 고르면 실행에서
+    404가 났다 — "목록은 보이는데 쓰면 실패"라는 예전 상태로 되돌아가는 경로였다.
+    조용히 틀린 목록을 주느니 **빈 목록 + 원인**을 준다.
     """
     gateway([], "Connection refused")
-
-    async def _probe(self, _target):
-        return ["served-id-only"], ""
-    monkeypatch.setattr(type(registry.get("vLLM")), "list_models", _probe)
-
     models, error = run(fetch_models("vLLM"))
-    assert models == ["served-id-only"]
-    assert "Connection refused" in error and "직접 조회" in error
+    assert models == [] and "Connection refused" in error
 
 
-def test_fetch_models_empty_for_provider_without_listing(gateway, monkeypatch):
-    """OpenAI는 라이브 조회가 없다 — 사용자가 모델명을 직접 입력한다."""
+def test_fetch_models_reports_failure_reason(gateway, monkeypatch):
+    """실패는 조용히 빈 목록이 되지 않고 원인이 UI까지 올라와야 한다."""
     gateway([], "boom")
     monkeypatch.setattr(config, "DEFAULT_PROVIDER", "OpenAI")
     models, error = run(fetch_models("OpenAI"))
-    assert models == [] and error == "boom"
-
-
-def test_fetch_models_reports_failure_when_fallback_also_fails(gateway, monkeypatch):
-    gateway([], "gateway down")
-
-    async def _probe(self, _target):
-        return [], "vllm down"
-    monkeypatch.setattr(type(registry.get("vLLM")), "list_models", _probe)
-
-    models, error = run(fetch_models("vLLM"))
-    assert models == [] and error == "vllm down"
+    assert models == [] and "boom" in error
