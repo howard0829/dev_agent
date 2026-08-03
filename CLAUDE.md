@@ -58,8 +58,9 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 
 ## 명령어 · 설치
 
-[`README.md`](README.md) "개발 › 자주 쓰는 명령"에 모아 두었다(설치·기동·문법 검사·vsix 빌드).
-**테스트 스위트는 아직 없다** — 문법 검사가 현재 유일한 정적 확인 수단이다.
+[`README.md`](README.md) "개발 › 자주 쓰는 명령"에 모아 두었다(설치·기동·문법 검사·테스트·vsix 빌드).
+**`tests/`는 부분 커버리지다** — 네트워크·SDK 없이 도는 순수 계약만 덮으므로, 그 밖의 경로는
+문법 검사와 실측 하네스로 확인한다(특히 다중 클라·이벤트 루프 문제는 테스트로 잡히지 않는다).
 
 **클라이언트 확장(`deepassist-vscode/`)은 형제 리포 `../dev_agent_client/g-tas-vscode`의 재사용 코드**다.
 수정 전 계약 확인·version 상향 규칙은 [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md).

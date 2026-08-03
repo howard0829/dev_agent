@@ -59,6 +59,12 @@ _SUBAGENT_HARVEST_TOOLS = ("TaskList", "TaskOutput", "TaskGet", "TaskStop",
 # 그중 **실제로 산출물을 읽는** 도구. 상태 조회(TaskList)를 회수로 세면 "회수했다"는 거짓 로그가
 # 나온다 — 실제로 폴링만 하고 끝난 사례가 있었다(2026-07-30). 반드시 구분한다.
 _SUBAGENT_READ_TOOLS = ("TaskOutput", "TaskGet", "AgentOutput")
+# 턴 요약의 "산출물 없이 종료" 판정에서 **활동으로 세지 않는** 도구들. 서브에이전트 스폰·상태
+# 조회·회수는 그 자체가 산출물이 아니라 산출물을 만들려는 시도이고(성패는 turn_harvests·
+# turn_agents로 따로 반영된다), TodoWrite는 모델 자신의 메모다. 이것들을 활동으로 세면
+# "띄우고 예고만 하고 끝낸 턴"이 스스로 알리바이를 만들어 경고가 침묵한다.
+_NON_PRODUCTIVE_TOOLS = frozenset(_SUBAGENT_TOOL_NAMES) | frozenset(_SUBAGENT_HARVEST_TOOLS) \
+    | frozenset(_SUBAGENT_READ_TOOLS) | {"TodoWrite"}
 
 # ── 서브에이전트 흐름제어 정책 ──
 # DeepAssist는 서브에이전트를 **정의·통제하지 않는다**. 무엇을 어떻게 스폰할지는 Claude Agent
@@ -1035,14 +1041,31 @@ class Orchestrator:
         """
         agents = session.turn_agents
         n_spawned = session.turn_agents_spawned
-        n_err = agents.get("error", 0)
         response = (result_payload or {}).get("response", "") or ""
-        # "산출물 없이 종료" 판정: 위임 도구도, 파일 수정도, 성공한 서브에이전트도,
-        # **회수한 산출물도** 없을 때만. 회수를 셈에 넣지 않으면 정상 턴에도 경고가 뜬다.
-        barren = (session.turn_tool_calls == 0 and not session.modified_files
+        # ── "산출물 없이 종료" 판정 ──
+        # ⚠ 산출물에는 **모델의 답변 자체**가 포함된다. 예전 판정식은 도구 부수효과만 봐서,
+        #   도구 없이 대화로 답한 턴이 예고문만 남긴 빈 턴과 **입력이 완전히 같아** 구분되지
+        #   않았다(도구 왕복이 0이면 SDK 루프가 첫 응답에서 끝나 num_turns=1 → 조건이 자동
+        #   충족). 실측으로 1,842자 답변과 50자 예고문이 같은 WARNING을 냈다 — 정상 턴에
+        #   경고가 도배되면 진짜 빈 턴이 묻힌다(아래 회수 경고에 적용한 "경고 강도는 산출물의
+        #   생사로 가른다"와 같은 원칙). 예고문 기준은 _synthesize와 같은 상수를 공유한다.
+        substantive = len(response.strip()) >= _PLACEHOLDER_MAX_CHARS
+        # 위임 외 도구(knowledge RAG·외부 MCP)는 turn_tool_calls를 올리지 않는다 — 계수 지점이
+        # tools/delegated._delegate 하나뿐이기 때문이다. 메인 세션이 **시도한 모든 도구**가
+        # 담기는 turn_tool_uses를 함께 본다(begin_turn에서 리셋되므로 턴 경계도 정확하다).
+        # ⚠ 단 서브에이전트 스폰·관리 도구는 **활동으로 세지 않는다**. 스폰만 하고 산출물 없이
+        #   끝내는 것이 바로 이 경고가 잡아야 할 사고이므로, 그 호출 자체를 알리바이로 삼으면
+        #   경고가 자기를 무력화한다(회수 성공은 turn_harvests·done으로 따로 반영된다).
+        any_tool = bool(session.turn_tool_calls) or any(
+            name not in _NON_PRODUCTIVE_TOOLS for name in session.turn_tool_uses.values())
+        # 산출물로 인정되는 서브에이전트는 `done`뿐이다. `incomplete`(버려짐)·
+        # `background-ack`(띄우기만 함)는 _end_subagent 주석대로 **완료가 아니다** — 이것들을
+        # 세면 이 경고가 원래 잡으려던 사고(스폰만 하고 끝난 턴)에서 되레 침묵한다.
+        productive_agents = agents.get("done", 0)
+        barren = (not substantive and not any_tool and not session.modified_files
                   and session.turn_harvests == 0
                   and not session.collected_outputs      # 서버가 대신 건진 것도 산출물이다
-                  and sum(agents.values()) - n_err <= 0)
+                  and productive_agents <= 0)
         # 서브에이전트 세션 id 관측 수 — 0이면 "sid가 기록되지 않는" 회귀이고, 그 즉시
         # 트랜스크립트 회수·산출물 디스크 폴백이 둘 다 무력화된다. 요약에 상시 노출한다.
         n_sub_sids = len(set(session.turn_sdk_session_ids) - {session.sdk_session_id or ""})

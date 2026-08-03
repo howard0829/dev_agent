@@ -324,10 +324,12 @@ curl http://localhost:8000/api/health
 
 python -m py_compile deepassist/*.py deepassist/ws/*.py deepassist/tools/*.py   # 문법 검사
 bash -n start.sh                    # 스크립트 문법 검사
+pip install -r requirements-dev.txt && python -m pytest tests/ -q   # 테스트 (리포 루트에서)
 ./build_client.sh                   # VSCode 확장(deepassist-vscode/) → .vsix (Node 20+)
 ```
 
-**테스트 스위트는 아직 없다** — 위 두 문법 검사가 현재 유일한 정적 확인 수단이다.
+**테스트는 부분 커버리지다** — 네트워크·SDK 없이 도는 순수 계약(`llm/` 프로바이더·SDK env 조립·
+턴 종료 요약 판정)만 덮는다. 그 밖의 경로는 문법 검사와 실측 하네스가 여전히 유일한 확인 수단이다.
 
 - 값·계약은 SSOT 한 곳에 둔다: 환경변수는 `deepassist/config.py`, 와이어 계약은 `deepassist/protocol.py`,
   도구 목록은 `deepassist/tools/registry.py`.
