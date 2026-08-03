@@ -75,7 +75,7 @@ class WSHandler:
 
         await bridge.send(MT.SESSION_INIT, {
             "config": {
-                "model": config.DEEPASSIST_MODEL,
+                "model": config.VLLM_MODEL,
                 "permission_mode": config.PERMISSION_MODE,
                 # 설정 패널 초기화 — 서버 .env가 프로바이더 목록·기본 활성 프로바이더의 SSOT.
                 "providers": config.llm_providers(),
@@ -147,7 +147,7 @@ class WSHandler:
                         "id": payload.get("id", ""), "models": models, "error": error})
 
                 elif mtype == MT.TEST_LLM_CONNECTION:
-                    # 설정 패널 연결 테스트 — 서버 망에서 프로바이더 엔드포인트 검증.
+                    # 설정 패널 연결 테스트 — 실행이 지나는 곳(LiteLLM)에 그 모델이 등록됐는지.
                     from ..llm import test_llm_connection
                     ok, message = await test_llm_connection(
                         provider=payload.get("provider", ""),
@@ -159,19 +159,6 @@ class WSHandler:
                         model=payload.get("model", ""),
                     )
                     await bridge.send(MT.TEST_LLM_CONNECTION_RESULT, {
-                        "id": payload.get("id", ""), "ok": ok, "message": message})
-
-                elif mtype == MT.TEST_LLM_GENERATION:
-                    # 생성 테스트(과금) — 실행과 **같은 헤더 조립**(llm/env.build_gateway_headers)
-                    # 으로 LiteLLM에 1토큰을 요청한다. 무료 확인(위)이 놓치는 "LiteLLM은 떠
-                    # 있는데 백엔드가 죽음"을 여기서 잡는다(ADR-0004 §4).
-                    from ..llm import test_llm_generation
-                    ok, message = await test_llm_generation(
-                        provider=payload.get("provider", ""),
-                        api_key=payload.get("api_key", ""),
-                        model=payload.get("model", ""),
-                    )
-                    await bridge.send(MT.TEST_LLM_GENERATION_RESULT, {
                         "id": payload.get("id", ""), "ok": ok, "message": message})
 
                 elif mtype == MT.WORKSPACE_METADATA:

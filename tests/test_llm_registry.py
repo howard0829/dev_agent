@@ -66,8 +66,11 @@ def env(monkeypatch):
 
 # 폐기된 두 변수도 지운다 — 개발자 셸에 남아 있어도 테스트가 흔들리지 않게 하고,
 # config가 그것들을 다시 읽기 시작하면 아래 hasattr 단언이 잡는다(ADR-0004 §3).
-_ENV_KEYS = ("OPENAI_MODEL", "OPENAI_API_KEY", "DEEPASSIST_MODEL",
-             "DEEPASSIST_DEFAULT_PROVIDER", "OPENAI_BASE_URL", "VLLM_BASE_URL")
+_ENV_KEYS = ("OPENAI_MODEL", "OPENAI_API_KEY", "VLLM_MODEL",
+             "DEEPASSIST_DEFAULT_PROVIDER",
+             # 폐기된 노브 — 되살아나면 아래 hasattr 단언이 잡는다.
+             "OPENAI_BASE_URL", "VLLM_BASE_URL", "DEEPASSIST_MODEL",
+             "DEEPASSIST_SMALL_MODEL", "DEEPASSIST_LITELLM_KEY", "ANTHROPIC_AUTH_TOKEN")
 
 
 @pytest.fixture
@@ -143,9 +146,10 @@ def test_redacted_never_exposes_key():
 def test_capabilities_are_provider_specific():
     assert VllmProvider().capabilities.needs_api_key is False
     assert OpenAIProvider().capabilities.needs_api_key is True
-    # 목록은 둘 다 LiteLLM에서 온다(ADR-0004) — 사용자가 이름을 손으로 적지 않는다.
-    assert VllmProvider().capabilities.supports_model_listing is True
-    assert OpenAIProvider().capabilities.supports_model_listing is True
+    # ⚠ 둘 다 **드롭다운이 아니라 텍스트 입력**이다(2026-08-03). 목록을 띄우면 접두사 없는
+    #   이름이 모든 그룹에 들어가 "vLLM 칸에 OpenAI 모델이 함께 뜨는" 혼선이 생겼다.
+    assert VllmProvider().capabilities.supports_model_listing is False
+    assert OpenAIProvider().capabilities.supports_model_listing is False
 
 
 def test_capabilities_as_dict_shape():
@@ -249,14 +253,16 @@ def test_env_values_are_read_and_trimmed(reload_config):
 def test_default_model_and_provider(reload_config):
     """요구 2·3 — 미설정 시의 기본값을 고정한다."""
     cfg = reload_config()
-    assert cfg.DEEPASSIST_MODEL == "minimax-m2.5"
+    # ⚠ 전역 모델(구 DEEPASSIST_MODEL)은 폐기 — 기본값은 프로바이더별이고, 미설정이면 빈칸이다.
+    assert not hasattr(cfg, "DEEPASSIST_MODEL")
+    assert cfg.VLLM_MODEL == "" and cfg.OPENAI_MODEL == ""
     assert cfg.DEFAULT_PROVIDER == "OpenAI"
 
 
 def test_env_overrides_defaults(reload_config):
-    cfg = reload_config(DEEPASSIST_MODEL="other-model",
+    cfg = reload_config(VLLM_MODEL="minimax-m2.5", OPENAI_MODEL="glm-5.2",
                         DEEPASSIST_DEFAULT_PROVIDER="vLLM")
-    assert cfg.DEEPASSIST_MODEL == "other-model"
+    assert (cfg.VLLM_MODEL, cfg.OPENAI_MODEL) == ("minimax-m2.5", "glm-5.2")
     assert cfg.DEFAULT_PROVIDER == "vLLM"
 
 
@@ -314,53 +320,47 @@ def test_connection_check_uses_litellm_not_provider_endpoint(env, monkeypatch):
     assert ok is False and "없는모델" in message
 
 
-def test_generation_probe_shares_headers_with_execution(env):
-    """⚠ 생성 테스트의 헤더 = 실행의 헤더. 갈라지면 "테스트만 통과"가 돌아온다.
+def test_agent_env_is_translated_from_gateway_headers(env):
+    """⚠ 인증 판단은 `build_gateway_headers()` 한 곳 — env는 그것의 **번역**이다.
 
-    byok에서 vLLM(키 불필요)에는 사용자 키를 싣지 않는 누출 방지 규칙까지 함께 고정한다.
+    두 곳에서 각자 `if mode == byok`를 판단하면 갈라지고, 갈라지는 순간 "확인은 통과하는데
+    실행은 실패"가 생긴다. byok에서 vLLM(키 불필요)에 사용자 키를 싣지 않는 누출 방지
+    규칙(ADR-0002)까지 같은 판단에서 나오는지 함께 고정한다.
     """
-    from deepassist.llm import litellm_gateway
     from deepassist.llm.env import (AUTH_MODE_BYOK, AgentEnvSpec, LITELLM_KEY_HEADER,
-                                    build_agent_env)
+                                    USER_KEY_HEADER, build_agent_env, build_gateway_headers)
 
     spec = AgentEnvSpec(base_url="http://litellm:4000", litellm_key="proxy-key",
-                        small_model="m", disable_nonessential="1", mode=AUTH_MODE_BYOK)
-    seen: list = []
-
-    async def _post(url, headers, body, timeout):
-        seen.append((url, dict(headers), json.loads(body.decode())))
-        return 200, b'{"content":[]}', ""
+                        disable_nonessential="1", mode=AUTH_MODE_BYOK)
 
     vllm = VllmProvider()
-    target = vllm.resolve({"model": "vllm/qwen3-32b", "api_key": "sk-user"})
-    ok, message = run(litellm_gateway.probe_generation(vllm, target, spec, post=_post))
-    assert ok is True
-    url, headers, payload = seen[0]
-    assert url == "http://litellm:4000/v1/messages"
-    assert payload["max_tokens"] == 1 and payload["model"] == "vllm/qwen3-32b"
-    assert headers[LITELLM_KEY_HEADER] == "proxy-key"
-    # 누출 방지 — vLLM에는 사용자 키를 싣지 않는다(ADR-0002).
-    assert "x-api-key" not in headers
-    # 실행 env와 같은 판단인지 대조.
+    target = vllm.resolve({"model": "minimax-m2.5", "api_key": "sk-user"})
+    headers = build_gateway_headers(vllm, target, spec)
     env_vars = build_agent_env(vllm, target, spec, base_env={})
+    assert headers[LITELLM_KEY_HEADER] == "proxy-key"
+    assert USER_KEY_HEADER not in headers                      # 누출 방지
     assert env_vars["ANTHROPIC_CUSTOM_HEADERS"] == f"{LITELLM_KEY_HEADER}: proxy-key"
     assert "ANTHROPIC_API_KEY" not in env_vars
+    # small/fast 모델은 선택한 모델과 항상 같다(별도 노브 폐기).
+    assert env_vars["ANTHROPIC_SMALL_FAST_MODEL"] == "minimax-m2.5"
+
+    openai = OpenAIProvider()
+    target = openai.resolve({"model": "glm-5.2", "api_key": "sk-user"})
+    headers = build_gateway_headers(openai, target, spec)
+    env_vars = build_agent_env(openai, target, spec, base_env={})
+    assert headers[USER_KEY_HEADER] == "sk-user"               # BYOK 전달
+    assert env_vars["ANTHROPIC_API_KEY"] == "sk-user"
 
 
-def test_generation_probe_surfaces_http_error(env):
-    from deepassist.llm import litellm_gateway
-    from deepassist.llm.env import AgentEnvSpec
+def test_model_is_required(env):
+    """모델이 비면 CLI가 기본 Anthropic 이름을 요청해 404가 난다 — 사람 말로 먼저 막는다."""
+    from deepassist.llm.env import AgentEnvSpec, MissingCredential, build_agent_env
 
-    spec = AgentEnvSpec(base_url="http://litellm:4000", litellm_key="k",
-                        small_model="m", disable_nonessential="1")
-
-    async def _post(url, headers, body, timeout):
-        return 404, b'{"error":"model not found"}', ""
-
+    env(VLLM_MODEL="")
+    spec = AgentEnvSpec(base_url="http://litellm:4000", litellm_key="k", disable_nonessential="1")
     vllm = VllmProvider()
-    ok, message = run(litellm_gateway.probe_generation(
-        vllm, vllm.resolve({"model": "absent"}), spec, post=_post))
-    assert ok is False and "404" in message and "absent" in message
+    with pytest.raises(MissingCredential):
+        build_agent_env(vllm, vllm.resolve({}), spec, base_env={})
 
 
 # ── 하위 호환 seam (ws/handler.py가 그대로 호출한다) ───────────────
@@ -369,7 +369,8 @@ def test_legacy_entrypoints_still_exist():
     from deepassist import llm
     assert callable(llm.fetch_vllm_models)
     assert callable(llm.test_llm_connection)
-    assert callable(llm.test_llm_generation)
+    # 생성 테스트는 UI에서 폐기됐다(2026-08-03) — 서버 경로도 함께 제거.
+    assert not hasattr(llm, "test_llm_generation")
 
 
 def test_legacy_test_llm_connection_rejects_unknown_provider():

@@ -27,12 +27,24 @@
   (실측 2026-08-03: 키 없이 뜬 vLLM에 대해 연결 테스트가 401). 이제
   <code>ResolvedTarget</code>에 <code>base_url</code> 필드 자체가 없고, 백엔드 주소는
   LiteLLM <code>config.yaml</code>의 <code>api_base</code>가 단독으로 정한다.
-  연결 테스트는 둘로 나뉘었다 — <b>연결 확인</b>(무료, LiteLLM 등록 조회)과
-  <b>생성 테스트</b>(과금, <code>max_tokens=1</code> 실제 생성,
-  <code>llm/litellm_gateway.probe_generation</code>). 생성 테스트의 헤더는
-  <code>llm/env.build_gateway_headers()</code>에서 오고 <code>build_agent_env()</code>가 같은
-  결과를 환경변수로 번역하므로, <b>테스트와 실행의 인증 판단이 구조적으로 갈라질 수 없다</b>.
-  모델 목록의 <b>프로바이더 직접 조회 폴백도 폐기</b>했다(틀린 이름을 주느니 빈 목록 + 원인).
+  연결 테스트는 <b>LiteLLM에 그 <code>model_name</code>이 등록됐는지</b>를 확인한다 —
+  실행이 지나는 곳을 그대로 본다. 인증 판단은
+  <code>llm/env.build_gateway_headers()</code> 한 곳이고 <code>build_agent_env()</code>가
+  그것을 환경변수로 번역하므로, <b>테스트와 실행이 구조적으로 갈라질 수 없다</b>.
+  모델 목록의 <b>프로바이더 직접 조회 폴백도 폐기</b>했다(틀린 이름을 주느니 빈 목록 + 원인).</p>
+
+  <p><b>§4(1토큰 생성 테스트)는 채택하지 않는다 (2026-08-03).</b> 구현했다가 <b>철회</b>했다 —
+  UI에 버튼이 둘이 되고 과금 확인 팝업까지 붙어 설정 화면이 무거워졌다(사용자 판단).
+  대가는 명확히 남는다: <b>LiteLLM은 떠 있고 백엔드(vLLM)가 죽은 상태를 연결 테스트가 잡지
+  못한다</b> — 등록 목록은 <code>config.yaml</code>에 적혀 있는지만 보기 때문이다. 그 판별이
+  필요하면 LiteLLM <code>/health</code>를 직접 보거나, 되살릴 때
+  <code>build_gateway_headers()</code>를 재사용해 실행과 같은 인증으로 보낼 것.</p>
+
+  <p><b>설정 패널의 모델 입력은 드롭다운이 아니라 텍스트다 (2026-08-03).</b>
+  목록을 띄우면 접두사 없는 <code>model_name</code>이 어느 그룹에도 속하지 않아 모든
+  프로바이더에 함께 뜬다 — vLLM 칸에 OpenAI 모델이 보이는 혼선이 실제로 발생했다.
+  초기값은 <b>프로바이더별</b> <code>.env</code>(<code>VLLM_MODEL</code>·
+  <code>OPENAI_MODEL</code>)이고 전역 폴백(구 <code>DEEPASSIST_MODEL</code>)은 폐기했다.
   ⚠ 실서버 검증(§검증)은 여전히 대기 중이다.</p>
 
   <p><b>구현 상태 (2026-08-02)</b> — 적용 완료. 모델 목록의 출처가 LiteLLM

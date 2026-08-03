@@ -9,9 +9,6 @@
 
 from __future__ import annotations
 
-import dataclasses
-
-from .. import config
 from .base import Capabilities, LLMProvider, ResolvedTarget
 from .providers import OpenAIProvider, VllmProvider
 from . import registry
@@ -19,8 +16,7 @@ from . import registry
 __all__ = [
     "Capabilities", "LLMProvider", "ResolvedTarget",
     "OpenAIProvider", "VllmProvider", "registry",
-    "fetch_models", "fetch_vllm_models",
-    "test_llm_connection", "test_llm_generation",
+    "fetch_models", "fetch_vllm_models", "test_llm_connection",
 ]
 
 
@@ -70,14 +66,16 @@ async def test_llm_connection(
     model: str = "",
     base_url: str = "",
 ) -> tuple[bool, str]:
-    """연결 확인(**무료**) — LiteLLM에 그 모델이 등록되어 있는지 본다 (ADR-0004 §4).
+    """연결 테스트 — LiteLLM에 그 모델이 등록되어 있는지 본다 (ADR-0004 §4).
 
     실행이 지나는 곳(LiteLLM)을 그대로 확인한다. 예전에는 프로바이더 엔드포인트를 직접
     찔렀는데, 그 주소는 실행에 쓰이지 않아 **테스트와 실행이 서로 다른 곳을 보는** 오탐이
     생겼다(실측 2026-08-03: vLLM은 멀쩡한데 401 실패).
 
-    ⚠ 한계: 목록에 이름이 있다는 것은 `config.yaml`에 적혀 있다는 뜻일 뿐 **백엔드 생존을
-      보장하지 않는다.** 그것까지 확인하려면 `test_llm_generation()`(과금)을 쓴다.
+    ⚠ 한계: 목록에 이름이 있다는 것은 LiteLLM `config.yaml`에 적혀 있다는 뜻일 뿐
+      **백엔드 생존을 보장하지 않는다**(LiteLLM은 떠 있고 vLLM이 죽어도 목록은 정상).
+      1토큰 생성으로 그것까지 확인하는 경로가 있었으나 UI에서 폐기됐다(2026-08-03) —
+      되살릴 때는 `llm/env.build_gateway_headers()`를 재사용해 실행과 같은 인증으로 보낼 것.
 
     ⚠ URL 인자 3종은 **무시된다** — 구버전 vsix 호환을 위해 시그니처만 남겼다.
     """
@@ -96,31 +94,5 @@ async def test_llm_connection(
         return False, (f"'{target.model}'이 LiteLLM에 없습니다. "
                        f"사용 가능: {', '.join(models[:5])}")
     chosen = target.model or "(미선택)"
-    return True, (f"{impl.label} 연결 OK — LiteLLM 등록 확인 (모델: {chosen}). "
-                  f"백엔드 생존은 '생성 테스트'로 확인하세요")
-
-
-async def test_llm_generation(
-    provider: str,
-    api_key: str = "",
-    model: str = "",
-) -> tuple[bool, str]:
-    """생성 테스트(**과금**) — `max_tokens=1` 실제 호출로 실행 경로 전체를 검증한다.
-
-    프록시 인증 → BYOK 헤더 전달 → 업스트림 인증 → 예산 → 백엔드 생존까지 한 번에 걸린다.
-    OpenAI를 고르면 사용자 예산에서 차감되므로 UI가 별도 버튼으로 분리하고 그 사실을 알린다.
-    """
-    from .env import AgentEnvSpec, MissingCredential
-    from . import litellm_gateway
-
-    impl = registry.get(provider)
-    if impl is None:
-        return False, f"지원하지 않는 provider: {provider}"
-    target = impl.resolve({"api_key": api_key, "model": model})
-    if not target.model:
-        target = dataclasses.replace(target, model=config.DEEPASSIST_MODEL)
-    try:
-        return await litellm_gateway.probe_generation(
-            impl, target, AgentEnvSpec.from_config())
-    except MissingCredential as e:
-        return False, str(e)
+    return True, (f"{impl.label} 연결 OK — 모델: {chosen} "
+                  f"(LiteLLM 등록 {len(models)}종: {', '.join(models[:5])})")

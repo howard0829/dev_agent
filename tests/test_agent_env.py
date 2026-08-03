@@ -39,7 +39,6 @@ def spec(mode: str = AUTH_MODE_LEGACY) -> AgentEnvSpec:
     return AgentEnvSpec(
         base_url="http://litellm:4000",
         litellm_key=PROXY_KEY,
-        small_model="small-model",
         disable_nonessential="1",
         mode=mode,
     )
@@ -78,7 +77,7 @@ def test_byok_is_the_default_mode():
     오타·미지정으로 legacy에 떨어지면 **조용히** 서버 공용 키 과금으로 되돌아가므로,
     기본값이 무엇인지는 테스트로 못박는다.
     """
-    assert AgentEnvSpec(base_url="", litellm_key="", small_model="",
+    assert AgentEnvSpec(base_url="", litellm_key="",
                         disable_nonessential="1").mode == AUTH_MODE_BYOK
 
 
@@ -154,7 +153,9 @@ def test_common_values_and_parent_env_passthrough(mode):
                           spec(mode), base_env=BASE_ENV)
     assert env["ANTHROPIC_BASE_URL"] == "http://litellm:4000"
     assert env["ANTHROPIC_MODEL"] == "qwen3-32b"
-    assert env["ANTHROPIC_SMALL_FAST_MODEL"] == "small-model"
+    # ⚠ small/fast 모델 = 선택한 모델. 별도 노브(구 DEEPASSIST_SMALL_MODEL)를 두면
+    #   LiteLLM에 없는 이름이 되어 백그라운드 호출이 404로 실패한다.
+    assert env["ANTHROPIC_SMALL_FAST_MODEL"] == "qwen3-32b"
     assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
     # 부모 환경(PATH·HOME)은 그대로 전달되어야 SDK 서브프로세스가 실행된다
     assert env["PATH"] == "/usr/bin" and env["HOME"] == "/home/svc"
@@ -188,12 +189,12 @@ def test_two_sessions_do_not_cross_contaminate():
 def test_spec_from_config_reads_config(monkeypatch):
     monkeypatch.setattr(config, "ANTHROPIC_BASE_URL", "http://x:4000")
     monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "sk-k")
-    monkeypatch.setattr(config, "SMALL_MODEL", "sm")
     monkeypatch.setattr(config, "DISABLE_NONESSENTIAL_TRAFFIC", "1")
     monkeypatch.setattr(config, "AUTH_MODE", AUTH_MODE_BYOK)
     s = AgentEnvSpec.from_config()
-    assert (s.base_url, s.litellm_key, s.small_model, s.mode) == \
-           ("http://x:4000", "sk-k", "sm", AUTH_MODE_BYOK)
+    assert (s.base_url, s.litellm_key, s.mode) == ("http://x:4000", "sk-k", AUTH_MODE_BYOK)
+    # 폐기된 노브가 되살아나면 잡는다(2026-08-03).
+    assert not hasattr(config, "SMALL_MODEL")
 
 
 def test_auth_mode_env_parsing(monkeypatch):
@@ -233,18 +234,25 @@ def test_redact_env_reports_routing_fields():
 
 # ── orchestrator 배선 헬퍼 (SDK 없이 호출 가능한 부분) ─────────────
 
-def test_resolve_target_falls_back_to_deepassist_model(monkeypatch):
+def test_resolve_target_uses_per_provider_env_model(monkeypatch):
+    """⚠ 전역 모델 폴백(구 `DEEPASSIST_MODEL`)은 폐기됐다 — 폴백은 **프로바이더별**이다.
+
+    하나의 전역값을 두면 vLLM을 골라도 OpenAI를 골라도 같은 모델이 기본으로 떠서,
+    "왜 둘 다 같은 모델이 뜨냐"는 혼선이 생긴다(실측 2026-08-03).
+    """
     from deepassist.orchestrator import _resolve_target
-    monkeypatch.setattr(config, "DEEPASSIST_MODEL", "minimax-m2.5")
-    monkeypatch.setattr(config, "OPENAI_MODEL", "")
-    session = SimpleNamespace(provider_config={"provider": "OpenAI"})
-    _, resolved = _resolve_target(session)
-    assert resolved.model == "minimax-m2.5"
+    monkeypatch.setattr(config, "VLLM_MODEL", "minimax-m2.5")
+    monkeypatch.setattr(config, "OPENAI_MODEL", "glm-5.2")
+    for provider, expected in (("vLLM", "minimax-m2.5"), ("OpenAI", "glm-5.2")):
+        session = SimpleNamespace(provider_config={"provider": provider})
+        _, resolved = _resolve_target(session)
+        assert resolved.model == expected
+    assert not hasattr(config, "DEEPASSIST_MODEL")
 
 
 def test_resolve_target_prefers_client_model(monkeypatch):
     from deepassist.orchestrator import _resolve_target
-    monkeypatch.setattr(config, "DEEPASSIST_MODEL", "minimax-m2.5")
+    monkeypatch.setattr(config, "VLLM_MODEL", "minimax-m2.5")
     session = SimpleNamespace(provider_config={"provider": "vLLM", "model": "picked"})
     provider, resolved = _resolve_target(session)
     assert provider.id == "vLLM" and resolved.model == "picked"

@@ -19,8 +19,7 @@ export type MessageType =
     | 'approval_response'                                          // Plan Mode 사용자 결정
     | 'clarification_response'                                     // AskUser 질문에 대한 사용자 답변
     | 'user_reject_change'                                         // 사용자가 파일 변경 거부·되돌림
-    | 'test_llm_connection'                                        // 설정 패널 연결 확인(무료)
-    | 'test_llm_generation'                                        // 설정 패널 생성 테스트(과금)
+    | 'test_llm_connection'                                        // 설정 패널 연결 확인
     | 'fetch_models'                                               // 모델 목록 조회 (서버 경유, 출처=LiteLLM)
     // Server → Client
     | 'tool_request' | 'status_update' | 'progress_update'
@@ -33,7 +32,6 @@ export type MessageType =
     | 'approval_resolved'                                          // 승인 게이트 해소 통지 (카드 닫기)
     | 'clarification_request'                                      // AskUser — 구현 중 사용자에게 질문
     | 'test_llm_connection_result'                                 // 연결 확인 응답
-    | 'test_llm_generation_result'                                 // 생성 테스트 응답
     | 'fetch_models_result'                                        // 모델 목록 응답
     | 'fetch_vllm_models_result'                                   // 〃 (구 이름, 서버 호환용)
     // 양방향

@@ -232,14 +232,10 @@ export async function activate(context: vscode.ExtensionContext) {
         }
     });
 
-    // 연결 확인(무료)과 생성 테스트(과금)는 응답 타입이 다르지만 대기 슬롯(pendingTests)은
-    // 하나다 — id로 매칭하므로 같은 핸들러로 모은다.
-    for (const type of ['test_llm_connection_result', 'test_llm_generation_result']) {
-        wsClient.on(type as any, (msg) => {
-            const p = msg.payload || {};
-            settingsProvider.handleTestResult(p.id || '', !!p.ok, p.message || '');
-        });
-    }
+    wsClient.on('test_llm_connection_result' as any, (msg) => {
+        const p = msg.payload || {};
+        settingsProvider.handleTestResult(p.id || '', !!p.ok, p.message || '');
+    });
 
     // 모델 목록 — 출처는 LiteLLM(model_name). 구 메시지(fetch_vllm_models_result)도 함께
     // 받는다: 서버는 구버전 vsix 호환으로 두 이름을 모두 회신하고, 여기서 같은 핸들러로 모은다.

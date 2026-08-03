@@ -159,5 +159,12 @@ DEEPASSIST_DEFAULT_PROVIDER=vLLM</code></pre>
 </footer>
 
 </div>
+  <h2>보강 (2026-08-03)</h2>
+  <p>"연결 테스트와 실행이 같은 곳을 본다"는 이 ADR의 약속은 <b>모델·키 축에서만</b> 지켜지고
+  있었다. 엔드포인트는 <code>VLLM_BASE_URL</code>·<code>OPENAI_BASE_URL</code>로 갈라져 있었고
+  (ADR-0004 §3에서 폐기), 프록시 인증 헤더도 조회는 <code>Authorization</code>·실행은
+  <code>x-litellm-api-key</code>(byok)로 갈라져 있었다. 지금은 셋 다 한 곳에서 나온다:
+  주소는 <code>ANTHROPIC_BASE_URL</code>, 모델·키는 <code>resolve()</code>,
+  프록시 인증은 <code>env.build_proxy_headers()</code>.</p>
 </body>
 </html>

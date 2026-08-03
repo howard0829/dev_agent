@@ -50,25 +50,6 @@ async def urllib_fetch(url: str, headers: dict, timeout: float) -> FetchResult:
     return await asyncio.to_thread(_get)
 
 
-# POST용 Fetcher. GET과 시그니처가 달라 별도 타입을 둔다(스텁 주입 지점을 흐리지 않으려고
-# 하나의 함수에 optional body를 얹지 않는다).
-PostFetcher = Callable[[str, dict, bytes, float], Awaitable[FetchResult]]
-
-
-async def urllib_post(url: str, headers: dict, body: bytes, timeout: float) -> FetchResult:
-    """기본 PostFetcher — stdlib urllib. `urllib_fetch`와 같은 이유로 스레드에 offload한다."""
-    def _post() -> FetchResult:
-        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return int(resp.status), resp.read(), ""
-        except urllib.error.HTTPError as e:      # 4xx/5xx는 통신 성공 — 본문을 살려 전달
-            return int(e.code), e.read() or b"", ""
-        except Exception as e:                   # noqa: BLE001 — DNS·타임아웃·거부 등
-            return 0, b"", str(e)
-
-    return await asyncio.to_thread(_post)
-
 
 @dataclass(frozen=True)
 class Capabilities:

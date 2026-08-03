@@ -79,10 +79,11 @@ curl http://localhost:8080/v1/models      # {"data":[{"id":"minimax-m2.5",...}]}
 > ⚠ 설정 패널의 모델·API Key는 **프로바이더별로 따로 보관**된다 — 하나를 공유하던 시절
 > OpenAI용 주소가 vLLM에 따라가 401이 났다(`memory/trouble_shootings/vscode-client.md`).
 
-> **설정 패널의 두 버튼.** `연결 확인`은 LiteLLM에 그 `model_name`이 등록됐는지만 본다(무료,
-> 즉시). `생성 테스트`는 `max_tokens=1`로 실제 생성해 **프록시 인증 → BYOK 전달 → 업스트림
-> 인증 → 예산 → 백엔드 생존**까지 한 번에 확인한다 — OpenAI를 고르면 자기 키로 과금되므로
-> 확인 후 실행된다. 목록만으로는 "LiteLLM은 떠 있고 vLLM은 죽은" 상태를 가릴 수 없다.
+> **설정 패널의 모델 입력.** 드롭다운이 아니라 **텍스트 입력**이고 초기값은 `.env`의
+> `VLLM_MODEL`·`OPENAI_MODEL`이다(프로바이더마다 따로). `연결 확인` 버튼은 그 이름이 LiteLLM에
+> 등록됐는지 확인한다.
+> ⚠ 한계 — 등록 확인은 `config.yaml`에 적혀 있는지만 본다. **LiteLLM은 떠 있고 vLLM이 죽은**
+> 상태도 "연결 OK"로 나온다. 백엔드 생존까지 보려면 LiteLLM `/health`를 직접 확인할 것.
 
 ### 2) (외부) LiteLLM — Anthropic ↔ OpenAI 변환, 4000
 
@@ -97,7 +98,7 @@ Agent SDK(Claude Code CLI)는 **Anthropic `/v1/messages` 포맷만** 말하고 v
 ```yaml
 model_list:
   # vLLM — 서버 소유 키(또는 없음)
-  - model_name: minimax-m2.5                 # ← 클라가 요청하는 이름 = .env DEEPASSIST_MODEL
+  - model_name: minimax-m2.5                 # ← 클라가 요청하는 이름 = .env VLLM_MODEL
     litellm_params:
       model: hosted_vllm/minimax-m2.5        # ← vLLM --served-model-name 과 일치
       api_base: http://localhost:8080/v1
@@ -110,7 +111,7 @@ model_list:
       api_key: os.environ/OPENAI_API_KEY
 
 general_settings:
-  master_key: os.environ/LITELLM_MASTER_KEY  # .env ANTHROPIC_AUTH_TOKEN 과 일치시킨다
+  # master_key: os.environ/LITELLM_MASTER_KEY   # ⚠ 아래 주의 참조 — 현재 서버는 "dummy" 고정
 
 litellm_settings:
   request_timeout: 1800    # ⚠ DEEPASSIST_TOOL_MAX_TIMEOUT(1800)과 맞출 것
@@ -124,9 +125,15 @@ litellm --config config.yaml --port 4000
 #### ⚠ 이름 체인 — 한 곳만 어긋나도 조용히 실패한다
 
 ```
-.env DEEPASSIST_MODEL   ==  LiteLLM model_name
-                            └─ litellm_params.model  ==  vLLM --served-model-name
+.env VLLM_MODEL   ==  LiteLLM model_name          (OpenAI는 .env OPENAI_MODEL)
+                      └─ litellm_params.model  ==  vLLM --served-model-name
 ```
+
+> ⚠ **LiteLLM `master_key`를 걸면 현재 서버는 접속하지 못한다.** 프록시 인증 키 노브
+> (`DEEPASSIST_LITELLM_KEY`)를 폐기하면서 값이 `"dummy"` 상수로 고정됐다(2026-08-03 —
+> 운영 LiteLLM이 키를 쓰지 않아 늘 그 값이었다). 키를 걸어야 한다면
+> `deepassist/config.py`의 `LITELLM_PROXY_KEY`를 `os.getenv(...)`로 되돌리고
+> `.env.sample`·이 문서에 항목을 복원할 것. 헤더 전송 경로는 그대로 살아 있다.
 
 확인:
 
@@ -201,8 +208,12 @@ model_list:
 
 #### 설정 패널의 모델 목록 = LiteLLM `model_name`
 
-설정 패널은 `GET {LiteLLM}/v1/models`로 **등록된 `model_name` 목록**을 그대로 보여준다.
-사용자가 고른 값이 곧 `ANTHROPIC_MODEL`이 되므로 이름이 어긋날 여지가 없다.
+설정 패널의 모델 입력란은 **텍스트**이고 초기값은 `.env`의 프로바이더별 기본값이다. 사용자가
+적은 값이 곧 `ANTHROPIC_MODEL`이 되므로 이름이 어긋날 여지가 없다. `연결 확인`이
+`GET {LiteLLM}/v1/models`로 **그 이름이 등록되어 있는지** 검증한다.
+
+⚠ 예전에는 이 목록을 드롭다운으로 띄웠으나 폐기했다 — 접두사 없는 `model_name`은 어느
+그룹에도 속하지 않아 **vLLM 칸에 OpenAI 모델까지 함께 떴다**.
 
 - `model_name`에 `vllm/` · `openai/` 접두사를 쓰면 프로바이더별로 자동 분류된다.
 - **접두사는 강제하지 않는다.** 없는 이름(예: `minimax-m2.5`)은 모든 프로바이더에서 보인다.
@@ -222,11 +233,10 @@ cp .env.sample .env
 | 변수 | 의미 |
 |---|---|
 | `ANTHROPIC_BASE_URL` | 외부 LiteLLM 접속 URL (예: `http://localhost:4000`) |
-| `DEEPASSIST_LITELLM_KEY` | LiteLLM **프록시 인증** 키. master_key 미사용이면 `dummy`. 구 이름 `ANTHROPIC_AUTH_TOKEN`도 인식 |
+
 | `DEEPASSIST_AUTH_MODE` | `byok`(기본) \| `legacy` — 위 "인증 모드" 참조. **byok는 LiteLLM `forward_llm_provider_auth_headers` 전제 · 실서버 검증 전** |
-| `DEEPASSIST_MODEL` | **LiteLLM의 `model_name`과 동일해야 함** (예: `minimax-m2.5`) |
-| `DEEPASSIST_SMALL_MODEL` | 백그라운드/small 모델. 비우면 `DEEPASSIST_MODEL` 사용 |
-| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | 로컬/폐쇄망 필수(기본 `1`). 끄면 텔레메트리·자동업데이트가 외부로 나가 실패/행 |
+| `VLLM_MODEL` | vLLM 그룹의 기본 모델명. **LiteLLM `model_name`과 동일해야 함**(예: `minimax-m2.5`) |
+| `OPENAI_MODEL` | OpenAI 그룹의 기본 모델명(예: `glm-5.2`). 위와 같은 규칙 |
 | `VLLM_BASE_URL` | vLLM 주소 — 모델 목록 조회·연결 테스트 전용(실행 경로 아님) |
 | `DEEPASSIST_DEFAULT_PROVIDER` | 설정 패널 기본 활성 provider (`vLLM` \| `OpenAI`). 기본 `OpenAI` |
 | `OPENAI_BASE_URL` · `OPENAI_MODEL` · `OPENAI_API_KEY` | OpenAI 백엔드. **설정 패널 초기 채움값으로 webview에 내려간다** — 비우면 UI도 빈칸. ⚠ Key는 아래 "키 운영" 필독 |

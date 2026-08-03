@@ -30,12 +30,17 @@ class VllmProvider(LLMProvider):
 
     id = "vLLM"
     label = "vLLM"
+    # ⚠ supports_model_listing=False — 설정 패널은 **드롭다운이 아니라 텍스트 입력**이다.
+    #   목록을 띄우면 LiteLLM `/v1/models` 전체가 오는데, 접두사 없는 이름은 어느 그룹에도
+    #   속하지 않아 **vLLM 칸에 OpenAI 모델까지 함께 뜬다**(실측 2026-08-03). 프로바이더마다
+    #   쓰는 모델이 정해져 있는 운영에서는 `.env` 기본값을 보여주고 고치게 하는 편이 맞다.
+    #   (목록 조회 자체는 연결 확인이 서버측에서 계속 쓴다 — 이름이 LiteLLM에 있는지 검증.)
     capabilities: ClassVar[Capabilities] = Capabilities(
-        needs_api_key=False, supports_model_listing=True)
+        needs_api_key=False, supports_model_listing=False)
 
     def env_model(self) -> str:
-        # vLLM 그룹은 보통 모델이 하나뿐이라 `.env`에 이름을 박지 않고 목록에서 고른다.
-        return ""
+        from .. import config
+        return config.VLLM_MODEL
 
 
 class OpenAIProvider(LLMProvider):
@@ -44,7 +49,7 @@ class OpenAIProvider(LLMProvider):
     id = "OpenAI"
     label = "OpenAI"
     capabilities: ClassVar[Capabilities] = Capabilities(
-        needs_api_key=True, supports_model_listing=True)
+        needs_api_key=True, supports_model_listing=False)
 
     def env_model(self) -> str:
         from .. import config

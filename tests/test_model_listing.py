@@ -24,9 +24,12 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def spec(base_url: str = "http://litellm:4000", key: str = "sk-proxy") -> AgentEnvSpec:
-    return AgentEnvSpec(base_url=base_url, litellm_key=key,
-                        small_model="", disable_nonessential="1")
+def spec(base_url: str = "http://litellm:4000", key: str = "sk-proxy",
+         mode: str | None = None) -> AgentEnvSpec:
+    kwargs = {"base_url": base_url, "litellm_key": key, "disable_nonessential": "1"}
+    if mode is not None:
+        kwargs["mode"] = mode
+    return AgentEnvSpec(**kwargs)
 
 
 def stub_fetch(status: int = 200, payload=None, error: str = "", record: list | None = None):
@@ -84,13 +87,27 @@ def test_group_returns_all_providers_even_when_empty():
 # ── litellm_gateway.list_models ──────────────────────────────────
 
 def test_list_models_parses_and_authenticates():
-    seen: list = []
-    models, error = run(litellm_gateway.list_models(
-        spec(), fetch=stub_fetch(payload=models_payload("a", "b"), record=seen)))
-    assert (models, error) == (["a", "b"], "")
-    assert seen[0][0] == "http://litellm:4000/v1/models"
-    # 프록시 인증은 Authorization으로 — LiteLLM이 소비하고 업스트림에 전달하지 않는다.
-    assert seen[0][1]["Authorization"] == "Bearer sk-proxy"
+    """⚠ 조회의 프록시 인증은 **에이전트 실행과 같은 헤더**여야 한다.
+
+    예전에는 인증 모드와 무관하게 Authorization을 썼는데, byok 실행은
+    x-litellm-api-key로 나간다 — 한쪽만 통과하는 LiteLLM 구성에서는 "연결 테스트는
+    되는데 실행은 안 된다"가 된다. 두 경로 모두 env.build_proxy_headers()에서 온다.
+    """
+    from deepassist.llm.env import (AUTH_MODE_BYOK, AUTH_MODE_LEGACY, LITELLM_KEY_HEADER,
+                                    build_proxy_headers)
+
+    for mode, header, value in ((AUTH_MODE_BYOK, LITELLM_KEY_HEADER, "sk-proxy"),
+                                (AUTH_MODE_LEGACY, "Authorization", "Bearer sk-proxy")):
+        seen: list = []
+        s = spec(mode=mode)
+        models, error = run(litellm_gateway.list_models(
+            s, fetch=stub_fetch(payload=models_payload("a", "b"), record=seen)))
+        assert (models, error) == (["a", "b"], "")
+        assert seen[0][0] == "http://litellm:4000/v1/models"
+        assert seen[0][1][header] == value
+        # 실행 경로가 쓰는 프록시 인증과 **글자 그대로** 같아야 한다.
+        for k, v in build_proxy_headers(s).items():
+            assert seen[0][1][k] == v
 
 
 def test_list_models_requires_base_url():
@@ -110,10 +127,17 @@ def test_list_models_surfaces_errors(fetch, needle):
 
 
 def test_list_models_omits_auth_when_no_key():
-    seen: list = []
-    run(litellm_gateway.list_models(spec(key=""),
-                                    fetch=stub_fetch(payload=models_payload("a"), record=seen)))
-    assert "Authorization" not in seen[0][1]
+    """키가 없으면 **어느 헤더도** 보내지 않는다 — 빈 값을 보내면 키 없는 프록시에서도
+    "틀린 키"로 401이 날 수 있다. 두 모드 모두에서 확인한다."""
+    from deepassist.llm.env import AUTH_MODE_BYOK, AUTH_MODE_LEGACY, LITELLM_KEY_HEADER
+
+    for mode in (AUTH_MODE_BYOK, AUTH_MODE_LEGACY):
+        seen: list = []
+        run(litellm_gateway.list_models(
+            spec(key="", mode=mode),
+            fetch=stub_fetch(payload=models_payload("a"), record=seen)))
+        assert "Authorization" not in seen[0][1]
+        assert LITELLM_KEY_HEADER not in seen[0][1]
 
 
 # ── fetch_models — LiteLLM 우선, 실패 시 폴백 ──────────────────────

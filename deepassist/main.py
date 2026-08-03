@@ -28,7 +28,6 @@ logger = logging.getLogger(__name__)
 os.environ.setdefault("ANTHROPIC_BASE_URL", config.ANTHROPIC_BASE_URL)
 os.environ.setdefault("ANTHROPIC_AUTH_TOKEN", config.LITELLM_PROXY_KEY)
 os.environ.setdefault("ANTHROPIC_API_KEY", config.LITELLM_PROXY_KEY)
-os.environ.setdefault("ANTHROPIC_SMALL_FAST_MODEL", config.SMALL_MODEL)
 os.environ.setdefault("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", config.DISABLE_NONESSENTIAL_TRAFFIC)
 # ⚠ CLAUDE_CONFIG_DIR는 여기에 **추가하지 말 것**. 주는 순간 CLI 설정 파일이
 # <home>/.claude.json → <home>/.claude/.claude.json 로 옮겨가 기존 설정과 단절된다.
@@ -56,7 +55,7 @@ def _loop_exception_handler(loop, context) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(
-        f"DeepAssist 시작 (port={config.DEEPASSIST_PORT}, model={config.DEEPASSIST_MODEL}, "
+        f"DeepAssist 시작 (port={config.DEEPASSIST_PORT}, vllm_model={config.VLLM_MODEL}, "
         f"base_url={config.ANTHROPIC_BASE_URL})")
     # 이전 실행이 비정상 종료했거나 회수를 보류한 세션 작업 디렉토리 정리.
     # 기동 시점엔 살아있는 세션이 없으므로 남은 것은 전부 잔여물이다(단일 인스턴스 전제).
@@ -87,7 +86,8 @@ async def health():
         "status": "ok",
         "service": "DeepAssist",
         "version": __version__,
-        "model": config.DEEPASSIST_MODEL,
+        "vllm_model": config.VLLM_MODEL,
+        "openai_model": config.OPENAI_MODEL,
         "anthropic_base_url": config.ANTHROPIC_BASE_URL,
         # 인증 모드는 진단에 유용하다(어느 경로로 나가는지). ⚠ 키 자체는 절대 노출하지 말 것.
         "auth_mode": config.AUTH_MODE,

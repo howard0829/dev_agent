@@ -75,9 +75,10 @@ SDK 정리를 기다리지 않고 **먼저** 호출해 체감 지연을 0으로 
   이름표"이고 백엔드 주소는 LiteLLM `config.yaml`이 정한다. 연결 확인(무료·목록 조회)과
   생성 테스트(과금·`max_tokens=1`)는 `litellm_gateway`에 있다.
   ⚠ **`llm/env.py`는 SDK 서브프로세스 env 조립의 유일한 출처**다(`build_agent_env`).
-  그중 **인증 판단의 SSOT는 `build_gateway_headers()`** 하나이고 `build_agent_env()`는
-  그것을 환경변수로 **번역만** 한다 — 생성 테스트도 같은 함수를 쓰므로 "테스트는 통과하는데
-  실행은 실패"가 구조적으로 불가능하다. 분기를 복제하지 말 것.
+  그중 **인증 판단의 SSOT는 `build_proxy_headers()`(프록시) + `build_gateway_headers()`
+  (프록시+업스트림 사용자 키)** 이고, `build_agent_env()`는 그것을 환경변수로 **번역만** 한다.
+  모델 조회·연결 테스트(`litellm_gateway.list_models`)도 같은 프록시 헤더를 쓴다 —
+  **에이전트와 연결 테스트가 다른 자격증명으로 붙지 않게** 하는 것이 요점이다. 분기를 복제하지 말 것.
   `_build_options()`가 `ClaudeAgentOptions(**opts)`를 만드는 탓에 SDK 없이는 호출할 수 없어,
   *어떤 자격증명이 어느 백엔드로 나가는가*라는 가장 위험한 결정을 SDK 비의존 순수 함수로
   떼어냈다. 인증 모드(`legacy`/`byok` — Bring Your Own Key, 사용자가 가져온 자기 벤더 키로

@@ -213,7 +213,7 @@
     function showPending(message) {
         const el = $('test-result');
         el.className = 'test-result visible pending';
-        el.textContent = message || '🔄 확인 중...';
+        el.textContent = message || '🔄 연결 테스트 중...';
     }
 
     /** 현재 입력 상태 → 설정 객체. **강제 공백 처리를 넣지 말 것.** */
@@ -249,30 +249,12 @@
     });
     $('model-select').addEventListener('change', persistConfig);
 
-    // 연결 확인(무료) — LiteLLM에 그 model_name이 등록됐는지만 본다.
+    // 연결 테스트 — LiteLLM에 그 model_name이 등록됐는지 확인한다.
     $('connection-test-btn').addEventListener('click', () => {
-        showPending('🔄 연결 확인 중...');
+        showPending('🔄 연결 테스트 중...');
         const cfg = collect();
         vscode.postMessage({
             type: 'test_connection',
-            provider: cfg.llmProvider,
-            apiKey: cfg.apiKey,
-            model: cfg.model,
-        });
-    });
-
-    // 생성 테스트(과금) — 1토큰을 실제로 생성해 백엔드·인증·예산까지 확인한다.
-    // ⚠ 과금되므로 확인을 받는다. 무료 확인과 버튼을 나눈 이유가 이것이다(ADR-0004 §4).
-    $('generation-test-btn').addEventListener('click', () => {
-        const cfg = collect();
-        const ok = window.confirm(
-            '1토큰을 실제로 생성해 백엔드까지 확인합니다.\n'
-            + 'OpenAI를 선택했다면 입력한 자기 키로 과금됩니다(금액은 매우 작습니다).\n\n'
-            + '진행할까요?');
-        if (!ok) return;
-        showPending('🔄 생성 테스트 중... (콜드 스타트면 수십 초 걸릴 수 있습니다)');
-        vscode.postMessage({
-            type: 'test_generation',
             provider: cfg.llmProvider,
             apiKey: cfg.apiKey,
             model: cfg.model,
