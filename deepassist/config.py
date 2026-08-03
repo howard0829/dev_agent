@@ -25,18 +25,17 @@ def _bool(name: str, default: bool) -> bool:
 # ── 포트/호스트 ──
 DEEPASSIST_HOST = os.getenv("DEEPASSIST_HOST", "0.0.0.0")
 DEEPASSIST_PORT = int(os.getenv("DEEPASSIST_PORT", "8000"))
-# ⚠ VLLM_BASE_URL·OPENAI_BASE_URL은 **폐기됐다**(ADR-0004 §3, 2026-08-03).
-#   백엔드 주소는 LiteLLM `config.yaml`의 `api_base`가 정하고, 이 서버가 아는 엔드포인트는
-#   ANTHROPIC_BASE_URL(LiteLLM) 하나뿐이다. 두 변수는 실행에 쓰이지 않으면서 연결 테스트만
-#   다른 곳을 찔러 오탐을 만들었다(vLLM은 멀쩡한데 401). 되살리지 말 것.
+# vLLM은 외부에서 서빙 중. 모델명은 /v1/models로 읽어 사용(dev_agent_client 방식).
+VLLM_BASE_URL = os.getenv("VLLM_BASE_URL", "http://localhost:8080").rstrip("/")
 
 # ── LLM 프로바이더 기본값 (설정 패널 초기화 — 서버 SSOT) ──
 # session_init으로 클라 설정 패널에 전달되어 "미선택 시 기본 활성 프로바이더"가 된다.
 # 사용자가 패널에서 명시적으로 고르면 그 값이 우선(클라 seed 로직 참조).
 DEFAULT_PROVIDER = os.getenv("DEEPASSIST_DEFAULT_PROVIDER", "OpenAI").strip() or "OpenAI"
-# OpenAI 모델명. 클라가 빈값을 보내면 이 .env 값으로 폴백하고, 설정 패널 초기값이 된다.
+# OpenAI 백엔드. 클라가 빈값을 보내면 이 .env 값으로 폴백하고, 설정 패널 초기 채움값이 된다.
 # ⚠ 미설정 시 **빈 문자열을 그대로 유지**한다 — 하드코딩 기본값을 두면 ".env가 비면 UI도
 #   빈칸"이 성립하지 않는다. 권장값은 코드가 아니라 .env.sample에 적어 둔다.
+OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "").strip()
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "").strip()
 # ⚠ 비밀이지만 설정 패널 초기값으로 webview에 전달된다(llm/base.py `ui_meta`).
 #   **다중 사용자 서버에서는 반드시 비워 둘 것.** 채워 두면 접속한 모든 클라이언트에 소유자
@@ -47,14 +46,13 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 # ── 외부 LiteLLM 연결 (Agent SDK → LiteLLM, Anthropic 포맷) ──
 # vLLM·LiteLLM은 이 리포 밖에서 별도 실행. ANTHROPIC_BASE_URL 로 외부 LiteLLM 에 접속.
 ANTHROPIC_BASE_URL = os.getenv("ANTHROPIC_BASE_URL", "").strip() or "http://127.0.0.1:4000"
-# LiteLLM **프록시 인증** 키. 인증 모드에 따라 x-litellm-api-key(byok) 또는
-# Authorization(legacy) 헤더로 나간다.
-#
-# ⚠ env 노브를 폐기했다(2026-08-03) — 운영 중인 LiteLLM이 `master_key`를 쓰지 않아 값이 늘
-#   "dummy"였다. **키를 건 LiteLLM에 붙이려면 이 상수를 되살려야 한다**(`DEEPASSIST_LITELLM_KEY`
-#   os.getenv를 여기 복원 + `.env.sample` 항목 추가 + README 인증 절). 헤더 자체는 계속
-#   보내므로, 값만 바꾸면 그 구성이 다시 동작한다.
-LITELLM_PROXY_KEY = "dummy"
+# 외부 LiteLLM의 인증 토큰. master_key 미사용이면 아무 값이나 가능(잘 되는 CLI는 "dummy" 사용).
+ANTHROPIC_AUTH_TOKEN = os.getenv("ANTHROPIC_AUTH_TOKEN", "").strip() or "dummy"
+# LiteLLM **프록시 인증** 키 — 위 토큰의 새 이름. 인증 모드(byok = Bring Your Own Key,
+# 사용자가 가져온 자기 벤더 키로 실행)에서는 이 값이
+# Authorization이 아니라 x-litellm-api-key 헤더로 나가므로, 이름을 목적에 맞게 바꿨다.
+# 구 ANTHROPIC_AUTH_TOKEN도 계속 받아들인다(기존 배포 호환).
+LITELLM_PROXY_KEY = os.getenv("DEEPASSIST_LITELLM_KEY", "").strip() or ANTHROPIC_AUTH_TOKEN
 
 
 def _auth_mode() -> str:
@@ -77,19 +75,13 @@ def _auth_mode() -> str:
 
 AUTH_MODE = _auth_mode()
 # Agent SDK가 요청할 모델명 = 외부 LiteLLM의 model_name 과 반드시 일치해야 한다.
-# vLLM 그룹의 기본 모델명(= LiteLLM `model_name`). 설정 패널의 vLLM 모델 입력란 초기값이자,
-# 클라가 빈값을 보냈을 때의 폴백이다. OpenAI 쪽 대응 항목은 OPENAI_MODEL.
-# ⚠ 구 이름은 DEEPASSIST_MODEL이었다 — 프로바이더 구분이 없던 시절의 전역 모델이라
-#   "vLLM에도 OpenAI에도 같은 값이 기본으로 뜨는" 혼선을 낳아 프로바이더별 이름으로 갈랐다.
-VLLM_MODEL = os.getenv("VLLM_MODEL", "").strip()
+DEEPASSIST_MODEL = os.getenv("DEEPASSIST_MODEL", "minimax-m2.5")
 # Claude Code는 백그라운드 작업에 small/fast 모델을 별도로 호출한다. 로컬 모델 환경에선
-# ⚠ DEEPASSIST_SMALL_MODEL 노브는 폐기했다(2026-08-03) — 실제로 설정된 적이 없고, 값을
-#   따로 주면 LiteLLM에 없는 이름이 되어 백그라운드 호출이 404로 실패한다. 이제 small/fast
-#   모델은 **선택한 모델과 항상 같다**(llm/env.build_agent_env가 target.model을 그대로 쓴다).
-# 로컬/폐쇄망 환경 **필수** — 텔레메트리·자동업데이트·비필수 백그라운드 호출을 끈다.
-# 끄지 않으면 Claude Code가 api.anthropic.com으로 비필수 요청을 보내 실패하거나 멈춘다.
-# ⚠ env 노브를 폐기했다(2026-08-03) — 이 환경에서 0으로 둘 이유가 없어 늘 1이었다.
-DISABLE_NONESSENTIAL_TRAFFIC = "1"
+# 이것도 같은 LiteLLM 모델로 지정하지 않으면 기본 Haiku 모델명으로 호출해 실패한다.
+SMALL_MODEL = os.getenv("DEEPASSIST_SMALL_MODEL", "").strip() or DEEPASSIST_MODEL
+# 로컬/오프라인 모델 환경 필수 — 텔레메트리·자동업데이트·비필수 백그라운드 호출을 끈다.
+# 미설정 시 Claude Code가 api.anthropic.com·small모델 등 비필수 요청으로 실패/행. 잘 되는 CLI가 사용.
+DISABLE_NONESSENTIAL_TRAFFIC = os.getenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
 
 # ── 에이전트 동작 ──
 PERMISSION_MODE = os.getenv("DEEPASSIST_PERMISSION_MODE", "acceptEdits")

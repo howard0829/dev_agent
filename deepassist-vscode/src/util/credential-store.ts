@@ -12,23 +12,15 @@
  * 제공한다. 쓰기는 항상 async(`set()`)이며 캐시와 키체인을 함께 갱신한다.
  *
  * ⚠ 캐시는 이 확장 인스턴스의 것이다. 다른 창에서 값이 바뀌면 `onDidChange`로 동기화한다.
- *
- * **왜 프로바이더별인가.** 예전에는 키가 하나(`deepassist.apiKey`)라 프로바이더를 바꿔도
- * 같은 키가 따라갔다. URL·모델도 같은 문제였고, 실제로 OpenAI에 넣은 주소로 vLLM 연결
- * 테스트가 나가 401이 났다(2026-08-03). 프로바이더마다 자격증명이 다른 것이 정상이므로
- * 슬롯을 나눈다 — `deepassist.apiKey.<providerId>`.
  */
 
 import * as vscode from 'vscode';
 
-/** 프로바이더별 시크릿 키. 구 단일 키(SECRET_KEY_LEGACY)는 load에서 이관한다. */
-const secretKeyOf = (provider: string) => `deepassist.apiKey.${provider}`;
-const SECRET_KEY_LEGACY = 'deepassist.apiKey';
+const SECRET_KEY = 'deepassist.apiKey';
 const LEGACY_SETTING = 'apiKey';
 
 export class CredentialStore implements vscode.Disposable {
-    /** providerId → key. SecretStorage는 열거 API가 없어 **읽은 것만** 채워진다. */
-    private cached = new Map<string, string>();
+    private cached = '';
     private subscription: vscode.Disposable | null = null;
 
     constructor(private context: vscode.ExtensionContext) {}
@@ -40,80 +32,51 @@ export class CredentialStore implements vscode.Disposable {
      * `gtas.apiKey`가 package.json에서 빠졌으므로 VSCode가 "Unknown Configuration Setting"
      * 경고까지 띄운다.
      */
-    async load(activeProvider: string, logger?: { log: (m: string) => void }): Promise<void> {
-        await this.ensureLoaded(activeProvider, logger);
-
-        // ── 구 단일 키 → 활성 프로바이더 슬롯으로 이관 ──
-        // 키가 하나뿐이던 시절의 값이다. 어느 프로바이더 것인지 기록이 없으므로 **지금 선택된
-        // 프로바이더**의 것으로 본다(키가 필요한 프로바이더는 실질적으로 하나였다).
-        let legacySecret = '';
+    async load(logger?: { log: (m: string) => void }): Promise<void> {
+        let value = '';
         try {
-            legacySecret = (await this.context.secrets.get(SECRET_KEY_LEGACY)) || '';
-        } catch (_) { /* 아래 settings.json 이관 경로가 남아 있다 */ }
-        const legacy = legacySecret || this.readLegacySetting();
+            value = (await this.context.secrets.get(SECRET_KEY)) || '';
+        } catch (e: any) {
+            // 키체인 접근 실패(원격/컨테이너 등)는 치명적이지 않다 — 키 없이 동작하고
+            // 사용자가 패널에 다시 입력하면 된다. 조용히 삼키지 않고 알린다.
+            logger?.log(`⚠ SecretStorage 읽기 실패: ${e?.message ?? e}`);
+        }
+
+        const legacy = this.readLegacySetting();
         if (legacy) {
-            if (activeProvider && !this.cached.get(activeProvider)) {
-                await this.set(activeProvider, legacy);
-                logger?.log(`🔐 API Key를 ${activeProvider} 슬롯으로 이관했습니다.`);
-            }
-            if (legacySecret) {
+            if (!value) {
+                value = legacy;
                 try {
-                    await this.context.secrets.delete(SECRET_KEY_LEGACY);
-                } catch (_) { /* 남아도 읽히지 않는다 — 다음 기동에 재시도 */ }
+                    await this.context.secrets.store(SECRET_KEY, value);
+                    logger?.log('🔐 API Key를 settings.json → OS 키체인으로 이관했습니다.');
+                } catch (e: any) {
+                    logger?.log(`⚠ SecretStorage 저장 실패: ${e?.message ?? e}`);
+                }
             }
             await this.clearLegacySetting();
         }
 
+        this.cached = value;
         // 다른 창에서 바뀐 값을 따라간다(캐시가 낡아 인증이 실패하는 것을 막는다).
         this.subscription = this.context.secrets.onDidChange(async (e) => {
-            for (const provider of this.cached.keys()) {
-                if (e.key !== secretKeyOf(provider)) continue;
-                try {
-                    this.cached.set(provider,
-                        (await this.context.secrets.get(e.key)) || '');
-                } catch (_) { /* 무시 — 다음 set()에서 복구된다 */ }
-                return;
-            }
+            if (e.key !== SECRET_KEY) return;
+            try {
+                this.cached = (await this.context.secrets.get(SECRET_KEY)) || '';
+            } catch (_) { /* 무시 — 다음 set()에서 복구된다 */ }
         });
     }
 
-    /**
-     * 해당 프로바이더의 키를 캐시에 적재한다(이미 있으면 no-op).
-     *
-     * SecretStorage는 열거 API가 없어 "모두 미리 로드"가 불가능하다. 그래서 **쓰기 직전·
-     * 표시 직전에** 이 함수로 데워 두고, 동기 `get()`은 데워진 캐시만 본다.
-     */
-    async ensureLoaded(provider: string, logger?: { log: (m: string) => void }): Promise<void> {
-        if (!provider || this.cached.has(provider)) return;
-        try {
-            this.cached.set(provider, (await this.context.secrets.get(secretKeyOf(provider))) || '');
-        } catch (e: any) {
-            // 키체인 접근 실패(원격/컨테이너 등)는 치명적이지 않다 — 키 없이 동작하고
-            // 사용자가 패널에 다시 입력하면 된다. 조용히 삼키지 않고 알린다.
-            this.cached.set(provider, '');
-            logger?.log(`⚠ SecretStorage 읽기 실패(${provider}): ${e?.message ?? e}`);
-        }
-    }
-
-    /**
-     * 동기 조회 — sendPrompt처럼 async가 될 수 없는 경로용.
-     *
-     * ⚠ `ensureLoaded()`로 데워지지 않은 프로바이더는 빈 문자열이 나온다(키체인이 동기
-     *   조회를 지원하지 않는다). 그 경우 서버가 `.env` 키로 폴백하므로 "남의 키가 나가는"
-     *   사고는 없다. 활성 프로바이더는 activate와 프로바이더 전환 시점에 데워 둔다.
-     */
-    get(provider: string): string {
-        return this.cached.get(provider) || '';
+    /** 동기 조회 — sendPrompt처럼 async가 될 수 없는 경로용. */
+    get(): string {
+        return this.cached;
     }
 
     /** 저장. 빈 값이면 키체인에서 삭제한다(빈 문자열을 남겨두지 않는다). */
-    async set(provider: string, value: string): Promise<void> {
-        if (!provider) return;
-        const trimmed = (value || '').trim();
-        this.cached.set(provider, trimmed);
+    async set(value: string): Promise<void> {
+        this.cached = (value || '').trim();
         try {
-            if (trimmed) await this.context.secrets.store(secretKeyOf(provider), trimmed);
-            else await this.context.secrets.delete(secretKeyOf(provider));
+            if (this.cached) await this.context.secrets.store(SECRET_KEY, this.cached);
+            else await this.context.secrets.delete(SECRET_KEY);
         } catch (_) {
             // 저장 실패해도 이번 세션은 캐시로 동작한다. 다음 기동에 다시 입력받는다.
         }
@@ -153,6 +116,6 @@ export class CredentialStore implements vscode.Disposable {
     dispose(): void {
         this.subscription?.dispose();
         this.subscription = null;
-        this.cached.clear();
+        this.cached = '';
     }
 }

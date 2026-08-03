@@ -19,7 +19,7 @@ import os
 import time
 
 from . import config
-from .llm import check_model_ownership, registry as llm_registry
+from .llm import registry as llm_registry
 from .llm.env import AgentEnvSpec, MissingCredential, build_agent_env, redact_env
 from .prompts import DEEPASSIST_TOOL_GUIDE
 from .protocol import MessageType as MT
@@ -334,17 +334,13 @@ def _resolve_target(session: Session):
     연결 테스트도 같은 함수를 지난다 — 테스트는 통과하는데 실행은 다른 곳으로 나가는
     오탐이 구조적으로 생길 수 없다(ADR-0003).
 
-    ⚠ 전역 모델 폴백(`DEEPASSIST_MODEL`)은 폐기했다(2026-08-03). 프로바이더마다 기본값이
-    다른 것이 정상인데(vLLM=`VLLM_MODEL`, OpenAI=`OPENAI_MODEL`) 하나의 전역값을 두면
-    **어느 프로바이더를 골라도 같은 모델이 뜬다.** 폴백은 각 프로바이더의 `env_model()`이
-    하고, 그래도 비면 `build_agent_env`가 사람이 읽을 수 있는 오류로 막는다.
+    모델만 마지막 폴백이 하나 더 있다: 클라도 프로바이더 `.env`도 비었으면
+    `DEEPASSIST_MODEL`(LiteLLM `model_name`)을 쓴다. 모델이 비면 SDK가 기본 Anthropic
+    모델명을 요청해 LiteLLM에서 404가 나기 때문이다.
     """
     provider, target = llm_registry.resolve(session.provider_config)
-    # ⚠ 연결 테스트와 **같은 함수**로 소속을 확인한다. 실행에만 없으면 "테스트는 막는데
-    #   실행은 통과"가 되어, vLLM을 골라도 OpenAI 모델이 조용히 도는 상태가 된다.
-    ok, message = check_model_ownership(provider.id, target.model)
-    if not ok:
-        raise MissingCredential(message)
+    if not target.model:
+        target = dataclasses.replace(target, model=config.DEEPASSIST_MODEL)
     return provider, target
 
 

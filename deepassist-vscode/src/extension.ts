@@ -89,9 +89,7 @@ export async function activate(context: vscode.ExtensionContext) {
     const statusBar = new GtasStatusBar();
     context.subscriptions.push(statusBar, logger);
 
-    // 키체인 슬롯은 프로바이더별이고 열거 API가 없다 — 지금 선택된 프로바이더 것만 데워
-    // 둔다(sendPrompt의 동기 조회용). 나머지는 설정 패널이 전환 시점에 읽는다.
-    await credentials.load(config.get<string>('llmProvider', '') || '', logger);
+    await credentials.load(logger);
     await migrateLegacySettings(context, logger);
 
     // ── 채팅 컨트롤러 + view + panel ──

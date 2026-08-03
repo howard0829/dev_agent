@@ -23,7 +23,7 @@ class MessageType:
     FETCH_MODELS = "fetch_models"
     # 구 이름 — 프로바이더별 직접 조회 시절의 잔재. 구버전 vsix 호환을 위해 계속 처리한다.
     FETCH_VLLM_MODELS = "fetch_vllm_models"
-    TEST_LLM_CONNECTION = "test_llm_connection"  # 설정 패널 — 연결 테스트(LiteLLM 등록 조회)
+    TEST_LLM_CONNECTION = "test_llm_connection"  # 설정 패널 — 연결 테스트
     PING = "ping"
 
     # Server → Client

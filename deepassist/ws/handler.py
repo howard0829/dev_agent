@@ -75,7 +75,7 @@ class WSHandler:
 
         await bridge.send(MT.SESSION_INIT, {
             "config": {
-                "model": config.VLLM_MODEL,
+                "model": config.DEEPASSIST_MODEL,
                 "permission_mode": config.PERMISSION_MODE,
                 # 설정 패널 초기화 — 서버 .env가 프로바이더 목록·기본 활성 프로바이더의 SSOT.
                 "providers": config.llm_providers(),
@@ -147,7 +147,7 @@ class WSHandler:
                         "id": payload.get("id", ""), "models": models, "error": error})
 
                 elif mtype == MT.TEST_LLM_CONNECTION:
-                    # 설정 패널 연결 테스트 — 실행이 지나는 곳(LiteLLM)에 그 모델이 등록됐는지.
+                    # 설정 패널 연결 테스트 — 서버 망에서 프로바이더 엔드포인트 검증.
                     from ..llm import test_llm_connection
                     ok, message = await test_llm_connection(
                         provider=payload.get("provider", ""),
