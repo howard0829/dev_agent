@@ -32,6 +32,8 @@ interface PendingTest {
  */
 interface ProviderCapabilities {
     needs_api_key: boolean;
+    /** 엔드포인트 주소를 클라에 알려도 되는지. False면 서버가 `default_url`을 빈 값으로 보낸다. */
+    exposes_endpoint: boolean;
 }
 
 /** 프로바이더별로 따로 보관하는 값(`gtas.providerConfigs`). */
@@ -78,8 +80,6 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
     private providers: ProviderMeta[] = [...DEFAULT_PROVIDERS];
     private defaultProvider = '';   // 서버 .env(DEEPASSIST_DEFAULT_PROVIDER) — 미선택 시 기본
     private pendingTests: Map<string, PendingTest> = new Map();
-    // 모델 목록 조회 — 최신 요청 id만 추적(사용자가 빠르게 바꾸면 이전 결과는 버린다).
-    private pendingModelsFetch: string | null = null;
 
     constructor(
         private context: vscode.ExtensionContext,
@@ -108,10 +108,6 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
 
                 case 'persist_config':
                     await this._persistConfig(msg.config);
-                    break;
-
-                case 'request_models':
-                    this._fetchModels(msg.provider || '');
                     break;
 
                 case 'test_connection':
@@ -269,41 +265,6 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
             if (value === undefined) continue;
             await this._updateGlobalOnly(key, value);
         }
-    }
-
-    /**
-     * 모델 **참고 목록** 조회 — 서버 경유(WS). 출처는 LiteLLM의 model_name이다(ADR-0004).
-     *
-     * 모델은 셀렉트가 아니라 텍스트로 입력하므로(ADR-0005) 이 목록은 입력란 아래 힌트로만
-     * 쓰인다. 그래도 조회를 남기는 이유: 유효한 이름이 무엇인지 보이지 않으면 사용자가
-     * 추측해서 적고, 틀린 이름은 실행 시점 404로만 드러난다.
-     *
-     * 클라이언트가 직접 LLM에 붙지 않는 이유: vLLM/LiteLLM이 서버 사내망에만 있고
-     * 클라이언트는 외부에서 WS만 붙는 토폴로지에서도 동작해야 하기 때문. 미연결이면 빈 목록.
-     */
-    private _fetchModels(provider: string): void {
-        if (!this.wsClient.isConnected) {
-            this._postModels([], 'DeepAssist 서버에 연결되어 있지 않습니다.');
-            return;
-        }
-        const id = randomUUID();
-        this.pendingModelsFetch = id;
-        const sent = this.wsClient.send('fetch_models', id, { provider });
-        if (!sent) {
-            this.pendingModelsFetch = null;
-            this._postModels([], '모델 목록 요청을 보내지 못했습니다.');
-        }
-    }
-
-    /** wsClient의 fetch_models_result 라우터에서 호출. */
-    handleModelsResult(id: string, models: string[], error = ''): void {
-        if (id !== this.pendingModelsFetch) return;   // 지난 요청의 지각 응답은 버린다
-        this.pendingModelsFetch = null;
-        this._postModels(models, error);
-    }
-
-    private _postModels(models: string[], error: string): void {
-        this.view?.webview.postMessage({ type: 'models', payload: { models, error } });
     }
 
     /**

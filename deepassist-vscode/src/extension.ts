@@ -238,15 +238,9 @@ export async function activate(context: vscode.ExtensionContext) {
         settingsProvider.handleTestResult(p.id || '', !!p.ok, p.message || '');
     });
 
-    // 모델 목록 — 출처는 LiteLLM(model_name). 구 메시지(fetch_vllm_models_result)도 함께
-    // 받는다: 서버는 구버전 vsix 호환으로 두 이름을 모두 회신하고, 여기서 같은 핸들러로 모은다.
-    for (const type of ['fetch_models_result', 'fetch_vllm_models_result']) {
-        wsClient.on(type as any, (msg) => {
-            const p = msg.payload || {};
-            settingsProvider.handleModelsResult(
-                p.id || '', Array.isArray(p.models) ? p.models : [], p.error || '');
-        });
-    }
+    // ⚠ `fetch_models`(+구 `fetch_vllm_models`)는 **더 이상 요청하지 않는다.** 모델은 직접
+    //    입력하고 유효성은 연결 테스트가 확인한다(ADR-0005 §3 갱신). 서버는 구버전 vsix를
+    //    위해 두 메시지를 계속 처리하므로 protocol에는 남아 있다 — 여기서 되살리지 말 것.
 
     wsClient.on('error', (msg) => {
         const m = msg.payload.message || '알 수 없는 에러';

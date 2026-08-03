@@ -67,9 +67,13 @@ class Capabilities:
       갖는 플래그를 되살리지 말 것 — 분기 없는 분기는 UI와 서버를 함께 흔들 뿐이다.
     """
     needs_api_key: bool = False           # API Key 입력란을 보일지
+    exposes_endpoint: bool = False        # 엔드포인트 주소를 클라에 알려도 되는지
 
     def as_dict(self) -> dict:
-        return {"needs_api_key": self.needs_api_key}
+        return {
+            "needs_api_key": self.needs_api_key,
+            "exposes_endpoint": self.exposes_endpoint,
+        }
 
 
 @dataclass(frozen=True)
@@ -162,8 +166,14 @@ class LLMProvider(ABC):
         """설정 패널에 내려보낼 메타. `.env`가 비면 default_*도 빈 문자열로 나가고,
         클라는 그대로 빈칸을 보인다.
 
-        `default_url`은 **읽기 전용 표시용**이다(입력란 아님 — ADR-0005). 어디로 나가는지
-        보이지 않으면 프로바이더를 잘못 고른 것을 알아챌 방법이 없어서 남긴다.
+        `default_url`은 **읽기 전용 표시용**이고, `capabilities.exposes_endpoint`가 False인
+        프로바이더에서는 **아예 내려보내지 않는다**(빈 문자열). UI에서 숨기기만 하면 주소는
+        여전히 webview에 도달하므로(개발자 도구에서 그대로 보인다), 감출 값이라면 **보내지
+        않는 것**이 유일하게 의미 있는 조치다. 사내망 vLLM 주소가 그 대상이다.
+
+        ⚠ 그 결과 클라는 "미설정"과 "비공개"를 구분할 수 없다 — 의도한 바다. 엔드포인트
+          미설정은 UI 문구가 아니라 **연결 테스트**가 알려야 할 사실이고(`list_models`가
+          "Base URL이 비어 있습니다"를 반환), 진단 경로를 두 곳으로 늘리지 않는다.
 
         `default_model`은 **재연결 때마다 UI 모델 칸을 되돌리는 기준값**이기도 하다.
         그래서 프로바이더 `.env`가 비어 있으면 `DEEPASSIST_MODEL`(실행이 실제로 쓰는 최종
@@ -180,7 +190,7 @@ class LLMProvider(ABC):
             "label": self.label,
             "visible": True,
             "enabled": True,
-            "default_url": self.env_base_url(),
+            "default_url": self.env_base_url() if self.capabilities.exposes_endpoint else "",
             "default_model": self.env_model() or config.DEEPASSIST_MODEL,
             "default_api_key": self.env_api_key(),
             "has_env_api_key": bool(self.env_api_key()),

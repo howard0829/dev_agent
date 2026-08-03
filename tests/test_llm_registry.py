@@ -156,6 +156,9 @@ def test_redacted_never_exposes_key():
 def test_capabilities_are_provider_specific():
     assert VllmProvider().capabilities.needs_api_key is False
     assert OpenAIProvider().capabilities.needs_api_key is True
+    # 사내망 vLLM 주소는 클라에 알리지 않는다
+    assert VllmProvider().capabilities.exposes_endpoint is False
+    assert OpenAIProvider().capabilities.exposes_endpoint is True
 
 
 def test_capabilities_as_dict_shape():
@@ -164,7 +167,7 @@ def test_capabilities_as_dict_shape():
     `editable_base_url`·`supports_model_listing`은 두 프로바이더가 같은 값을 갖게 되어
     폐기했다 — 되살아나면 UI가 다시 분기 없는 분기를 갖게 되므로 여기서 잡는다.
     """
-    assert set(Capabilities().as_dict()) == {"needs_api_key"}
+    assert set(Capabilities().as_dict()) == {"needs_api_key", "exposes_endpoint"}
 
 
 # ── registry ─────────────────────────────────────────────────────
@@ -211,7 +214,20 @@ def test_ui_meta_reflects_env(env):
     assert meta["OpenAI"]["default_model"] == "gpt-4o-mini"
     assert meta["OpenAI"]["default_api_key"] == "sk-abc"
     assert meta["OpenAI"]["has_env_api_key"] is True
-    assert meta["vLLM"]["default_url"] == "http://vllm:8080"
+
+
+def test_ui_meta_withholds_endpoint_when_not_exposed(env):
+    """`exposes_endpoint=False`면 주소를 **아예 내려보내지 않는다** (ADR-0005).
+
+    ⚠ UI에서 숨기는 것으로는 부족하다 — session_init에 실려 가면 개발자 도구에서 그대로
+      보인다. 사내망 vLLM 주소가 webview로 새지 않는다는 것을 여기서 고정한다.
+      실행·연결 테스트는 서버 `.env`를 그대로 쓰므로 영향받지 않는다.
+    """
+    env(VLLM_BASE_URL="http://internal-vllm:8080")
+    meta = {m["id"]: m for m in registry.ui_meta()}
+    assert meta["vLLM"]["default_url"] == ""
+    # 서버 쪽 실제 접속 정보는 그대로여야 한다
+    assert VllmProvider().resolve({}).base_url == "http://internal-vllm:8080/v1"
 
 
 def test_ui_meta_model_falls_back_to_deepassist_model(env):

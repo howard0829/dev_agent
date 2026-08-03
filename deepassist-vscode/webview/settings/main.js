@@ -12,8 +12,10 @@
  *   `configs[provider]`·`keys[provider]`로 나눈 것이 그 근본 원인의 제거다 —
  *   "전환하면 지운다" 같은 보정으로 되돌리지 말 것.
  *
- * ⚠ Base URL은 입력하지 않는다 — 서버 `.env`가 유일한 출처이고 여기서는 표시만 한다.
- * ⚠ 모델은 항상 텍스트 입력이다(셀렉트 없음). 서버가 주는 목록은 힌트로만 쓴다.
+ * ⚠ Base URL은 입력하지 않는다 — 서버 `.env`가 유일한 출처다. 표시조차 서버가
+ *   `default_url`을 내려준 프로바이더에서만 한다(`capabilities.exposes_endpoint`).
+ * ⚠ 모델은 항상 텍스트 입력이고 **목록 힌트는 없다.** 모델명 유효성은 "연결 테스트"가
+ *   확인한다 — 안내 문구를 여러 곳에 늘리지 말 것.
  *
  * ⚠ 하드코딩 기본값도 넣지 말 것. 초기값의 유일한 출처는 서버 .env이며,
  *   비어 있으면 **빈칸**이 정상이다.
@@ -72,9 +74,6 @@
             case 'connection_test_result':
                 showTestResult(payload.ok, payload.message);
                 break;
-            case 'models':
-                showModelHint(payload.models || [], payload.error || '');
-                break;
         }
     });
 
@@ -97,7 +96,7 @@
     /** 현재 프로바이더의 capabilities. 서버 메타가 아직 없으면 전부 숨김(안전한 기본). */
     function capsOf(id) {
         const p = findProvider(id);
-        return (p && p.capabilities) || { needs_api_key: false };
+        return (p && p.capabilities) || { needs_api_key: false, exposes_endpoint: false };
     }
 
     /** providers[id][key]를 안전 조회. **폴백 기본값을 두지 않는다** — 없으면 빈 문자열. */
@@ -161,36 +160,16 @@
         $('model-input').value = saved.model || providerDefault(provider, 'default_model');
         $('api-key').value = keys[provider] || providerDefault(provider, 'default_api_key');
 
+        // 서버가 주지 않으면(사내망 주소 등) 줄 자체를 숨긴다. "미설정" 문구를 대신 띄우지
+        // 말 것 — 클라는 "비공개"와 "미설정"을 구분할 수 없고, 미설정은 연결 테스트가 알린다.
         const envUrl = providerDefault(provider, 'default_url');
-        $('base-url-display').textContent = envUrl
-            ? `엔드포인트(서버 .env): ${envUrl}`
-            : '엔드포인트가 서버 .env에 설정되어 있지 않습니다.';
+        $('base-url-display').textContent = envUrl ? `엔드포인트(서버 .env): ${envUrl}` : '';
+        $('base-url-display').style.display = envUrl ? '' : 'none';
 
         const hasEnvKey = !!(findProvider(provider) || {}).has_env_api_key;
         $('api-key-hint').textContent = hasEnvKey
             ? '비우면 서버 .env의 키를 사용합니다.'
             : '이 키로 사용량이 과금됩니다.';
-
-        requestModels();
-    }
-
-    /** 모델 참고 목록 조회 — 서버가 LiteLLM에서 가져온다(실행이 요청하는 이름과 동일). */
-    function requestModels() {
-        $('model-hint').textContent = '사용 가능한 모델을 불러오는 중...';
-        vscode.postMessage({ type: 'request_models', provider: currentProvider });
-    }
-
-    /**
-     * 목록은 **힌트**다 — 값을 대신 고르지 않는다(ADR-0005).
-     * 서버가 못 가져와도 사용자가 적은 모델명은 그대로 유효할 수 있으므로, 실패를 이유로
-     * 입력값을 지우거나 막지 않는다.
-     */
-    function showModelHint(models, error) {
-        if (models.length) {
-            $('model-hint').textContent = `사용 가능: ${models.join(', ')}`;
-            return;
-        }
-        $('model-hint').textContent = error || '';
     }
 
     function showTestResult(ok, message) {

@@ -16,7 +16,7 @@
     <span class="status accepted">채택됨</span>
     <span class="tag">기안일 <b>2026-08-03</b></span>
     <span class="tag">영역 <b>vscode-client · core-infra</b></span>
-    <span class="tag">클라 <b>v0.1.22</b></span>
+    <span class="tag">클라 <b>v0.1.22</b> · 갱신 <b>v0.1.23</b></span>
   </div>
 </header>
 
@@ -82,18 +82,36 @@ if (c.llmProvider !== cfg.get('llmProvider', '')) {
   <li>"settings.json에 남은 stale URL이 서버 <code>.env</code>를 이긴다"는 반복 사고의 뿌리가
   <strong>클라가 URL을 보낼 수 있다는 사실 자체</strong>였다. ADR-0004는 이것을 1회
   마이그레이션으로 청소했지만, 보낼 수 있는 한 다시 쌓인다. 이번엔 경로를 없앤다.</li>
-  <li>대신 <strong>어디로 나가는지는 읽기 전용으로 보여준다</strong>. 감추면 프로바이더를 잘못
-  고른 것을 알아챌 방법이 없다.</li>
 </ul>
+
+<div class="note box">
+  <p><b>갱신 (v0.1.23)</b> — 표시 여부도 프로바이더가 정한다:
+  <code>capabilities.exposes_endpoint</code>. <strong>vLLM은 False</strong>(사내망 주소를 굳이
+  내보내지 않는다), OpenAI는 True(자기 키가 어디로 나가는지는 오히려 보여야 한다).</p>
+  <p>⚠ 핵심은 <strong>UI에서 숨기는 게 아니라 <code>ui_meta()</code>가 보내지 않는 것</strong>이다.
+  숨기기만 하면 주소는 여전히 <code>session_init</code>에 실려 webview에 도달하고 개발자
+  도구에서 그대로 보인다. 감출 값이라면 보내지 않는 것이 유일하게 의미 있는 조치다.</p>
+  <p>그 결과 클라는 "비공개"와 "미설정"을 구분할 수 없다 — 의도한 바다. 엔드포인트 미설정은
+  UI 문구가 아니라 <strong>연결 테스트</strong>가 알린다("Base URL이 비어 있습니다").
+  진단 경로를 두 곳으로 늘리지 않는다.</p>
+</div>
 
 <h3>3. 모델은 어떤 프로바이더에서도 텍스트로 입력한다</h3>
 
 <p>vLLM의 셀렉트박스를 없애고 양쪽 모두 텍스트 입력으로 통일한다. 표기도
 <strong>"LLM 모델"</strong> 하나로 맞춘다(전에는 vLLM "모델" / OpenAI "모델명").</p>
 
-<p>서버의 모델 조회(ADR-0004의 LiteLLM <code>model_name</code>)는 <strong>버리지 않고 힌트로
-강등</strong>한다 — 입력란 아래 "사용 가능: …"으로 표시. 유효한 이름이 무엇인지 보이지 않으면
-사용자가 추측해 적고, 틀린 이름은 실행 시점 404로만 드러난다.</p>
+<p>서버의 모델 조회(ADR-0004의 LiteLLM <code>model_name</code>)는 처음에 <strong>힌트로 강등</strong>
+했다 — 입력란 아래 "사용 가능: …" 표시.</p>
+
+<div class="note box">
+  <p><b>갱신 (v0.1.23)</b> — 그 힌트도 <strong>폐기</strong>했다. 모델명 유효성을 알려주는
+  경로가 <em>힌트</em>와 <em>연결 테스트</em> 둘로 갈려 있었고, 둘은 실패 조건이 달라
+  (힌트는 LiteLLM 조회, 테스트는 프로바이더 엔드포인트) 서로 다른 말을 할 수 있었다.
+  <strong>유효성 확인은 "연결 테스트" 하나가 담당한다.</strong></p>
+  <p>클라는 더 이상 <code>fetch_models</code>를 요청하지 않는다. 서버 핸들러와 protocol
+  메시지는 <strong>구버전 vsix를 위해 남는다</strong> — 확장 쪽에서 되살리지 말 것.</p>
+</div>
 
 <h3>4. 연결(재연결)마다 모델 칸을 서버 <code>.env</code> 값으로 되돌린다</h3>
 
@@ -110,10 +128,11 @@ if (c.llmProvider !== cfg.get('llmProvider', '')) {
 
 <h3>5. capabilities는 <em>실제로 다른 것</em>만 남긴다</h3>
 
-<p><code>editable_base_url</code>·<code>supports_model_listing</code>을 폐기하고
-<code>needs_api_key</code>만 남긴다. 두 프로바이더가 같은 값을 갖는 플래그는 분기가 아니라
-분기의 시늉이고, UI와 서버 양쪽에 죽은 갈래를 남긴다. ADR-0003의 "클라는 프로바이더 이름을
-모른다"는 그대로 유지된다.</p>
+<p><code>editable_base_url</code>·<code>supports_model_listing</code>을 폐기한다. 두 프로바이더가
+같은 값을 갖는 플래그는 분기가 아니라 분기의 시늉이고, UI와 서버 양쪽에 죽은 갈래를 남긴다.
+남는 것은 <strong>실제로 갈리는 둘</strong>이다 — <code>needs_api_key</code>,
+<code>exposes_endpoint</code>(v0.1.23 추가). ADR-0003의 "클라는 프로바이더 이름을 모른다"는
+그대로 유지된다.</p>
 
 <h2>결과</h2>
 
@@ -163,13 +182,18 @@ if (c.llmProvider !== cfg.get('llmProvider', '')) {
   </tr>
   <tr>
     <td>모델 셀렉트박스를 프로바이더별로 유지</td>
-    <td>목록의 출처(LiteLLM)가 실패하면 선택 자체가 불가능해진다. 텍스트 입력 + 힌트는
-    조회가 죽어도 사용자가 계속 진행할 수 있다.</td>
+    <td>목록의 출처(LiteLLM)가 실패하면 선택 자체가 불가능해진다. 텍스트 입력은 조회가
+    죽어도 사용자가 계속 진행할 수 있다.</td>
   </tr>
   <tr>
-    <td>모델 조회(<code>fetch_models</code>) 경로를 통째로 제거</td>
-    <td>셀렉트박스가 사라져도 "어떤 이름이 유효한가"는 여전히 필요한 정보다. 서버 핸들러는
-    구버전 vsix도 쓰고 있어 제거하면 그쪽 패널이 죽는다.</td>
+    <td>모델 조회(<code>fetch_models</code>) 서버 경로까지 통째로 제거</td>
+    <td>클라는 v0.1.23부터 요청하지 않지만, <strong>구버전 vsix가 아직 쓴다</strong> —
+    서버에서 지우면 그쪽 패널이 죽는다. 죽은 코드가 아니라 하위호환 경로다.</td>
+  </tr>
+  <tr>
+    <td>엔드포인트를 <code>session_init</code>으로는 보내되 UI에서만 숨긴다</td>
+    <td>숨김은 표시 문제일 뿐 노출 문제를 풀지 못한다 — 주소는 webview에 도달하고 개발자
+    도구에서 그대로 보인다. 감출 값이라면 보내지 않아야 한다.</td>
   </tr>
 </table>
 
@@ -180,6 +204,10 @@ if (c.llmProvider !== cfg.get('llmProvider', '')) {
   <code>base_url</code>·<code>vllm_url</code>·<code>openai_base_url</code>을 <strong>무시</strong>하는지
   (음성 대조 확인: 종전 구현을 되돌리면 3케이스 모두 실패),
   <code>capabilities</code> 모양, <code>test_llm_connection</code> 시그니처에 URL 인자가 없는지.</li>
+  <li><code>tests/test_llm_registry.py</code> — <code>exposes_endpoint=False</code>인
+  프로바이더의 <code>ui_meta().default_url</code>이 <strong>빈 값</strong>이면서
+  <code>resolve().base_url</code>은 <code>.env</code> 그대로인지(표시만 감추고 실행은 그대로).
+  음성 대조 확인: vLLM을 True로 되돌리면 실패.</li>
   <li><code>tests/test_model_listing.py</code> — 폴백에 프로바이더별 예외가 없는지.</li>
   <li>실측(테스트로 잡히지 않음) — vLLM에서 모델 입력 → OpenAI 전환 시 <strong>OpenAI 칸의
   값이 보이는지</strong>, 다시 vLLM으로 돌아오면 이전 값이 살아 있는지, 서버 재시작 후

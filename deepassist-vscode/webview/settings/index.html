@@ -23,13 +23,14 @@
          고치지 않아야 vsix 재배포 없이 확장된다.
 
          ⚠ Base URL 입력란을 되살리지 말 것(ADR-0005). 엔드포인트는 서버 `.env` 하나가
-         출처이고, 여기서는 어디로 나가는지 **읽기 전용으로 보여주기만** 한다. -->
+         출처이고, 여기서는 읽기 전용 표시뿐이다 — 그나마도 서버가 `default_url`을 내려준
+         프로바이더에서만 보인다(`capabilities.exposes_endpoint`). -->
     <div class="settings-section">
         <h3>⚙ LLM 프로바이더</h3>
         <div class="provider-radios" id="provider-radios"></div>
 
-        <!-- 서버 .env의 엔드포인트 — 표시 전용(입력 불가) -->
-        <div class="field-hint" id="base-url-display"></div>
+        <!-- 서버 .env의 엔드포인트 — 표시 전용(입력 불가). 값이 없으면 줄 자체가 숨는다. -->
+        <div class="field-hint" id="base-url-display" style="display:none"></div>
 
         <!-- capabilities.needs_api_key -->
         <div class="settings-row" id="row-api-key" style="display:none">
@@ -38,12 +39,13 @@
             <small id="api-key-hint" class="field-hint"></small>
         </div>
 
-        <!-- 모델은 프로바이더와 무관하게 항상 직접 입력한다(ADR-0005). -->
+        <!-- 모델은 프로바이더와 무관하게 항상 직접 입력한다(ADR-0005).
+             ⚠ "사용 가능: …" 목록 힌트를 되살리지 말 것 — 폐기됐다(ADR-0005 §3 갱신).
+                유효성 확인은 "연결 테스트" 하나가 담당한다. -->
         <div class="settings-row" id="row-model-input">
             <label for="model-input">LLM 모델</label>
             <input type="text" id="model-input" />
         </div>
-        <div class="field-hint" id="model-hint"></div>
 
         <button class="action-btn" id="connection-test-btn">🔌 연결 테스트</button>
         <div class="test-result" id="test-result"></div>

@@ -191,15 +191,14 @@ model_list:
 #### 설정 패널의 모델 = LiteLLM `model_name`
 
 모델은 **"LLM 모델" 텍스트 칸에 직접 입력**하고, 적은 값이 곧 `ANTHROPIC_MODEL`이 된다.
-입력란 아래에는 `GET {LiteLLM}/v1/models`로 가져온 **등록된 `model_name` 목록**이 참고용으로
-표시된다(선택지가 아니라 힌트 — 조회가 실패해도 입력값은 그대로 쓰인다).
+따라서 그 이름은 **LiteLLM `config.yaml`의 `model_name`과 같아야** 한다(예: `minimax-m2.5`).
 
-- `model_name`에 `vllm/` · `openai/` 접두사를 쓰면 프로바이더별로 자동 분류된다.
-- **접두사는 강제하지 않는다.** 없는 이름(예: `minimax-m2.5`)은 모든 프로바이더에서 보인다.
-- LiteLLM 조회가 실패하면 프로바이더 직접 조회로 폴백하고 **경고를 함께 표시**한다.
-  이때 목록은 백엔드 서빙 id라 `model_name`과 다를 수 있어 실행에서 404가 날 수 있다.
+이름이 맞는지 확인하는 경로는 **"🔌 연결 테스트" 하나**다 — 서버 망에서 실제 엔드포인트를
+찔러 서빙 여부까지 알려준다. (v0.1.22까지 있던 "사용 가능: …" 목록 힌트는 폐기했다.
+힌트와 연결 테스트가 실패 조건이 달라 서로 다른 말을 할 수 있었기 때문이다.)
 
-배경: [`docs/adr/0004-model-namespace.html`](docs/adr/0004-model-namespace.html).
+배경: [`docs/adr/0004-model-namespace.html`](docs/adr/0004-model-namespace.html) ·
+[`docs/adr/0005-provider-scoped-settings.html`](docs/adr/0005-provider-scoped-settings.html).
 
 ### 3) `.env` 설정
 
@@ -245,7 +244,8 @@ curl http://localhost:8000/api/health
 | `.env` | 설정 패널에서 |
 |---|---|
 | `DEEPASSIST_DEFAULT_PROVIDER` | 미선택 시 활성화될 프로바이더 |
-| `VLLM_BASE_URL` · `OPENAI_BASE_URL` | **엔드포인트 — 읽기 전용 표시**(입력란 없음) |
+| `OPENAI_BASE_URL` | 엔드포인트 — **읽기 전용 표시**(입력란 없음) |
+| `VLLM_BASE_URL` | 엔드포인트 — **패널에 표시하지 않는다**(사내망 주소라 webview로 내보내지 않음) |
 | `OPENAI_MODEL`(없으면 `DEEPASSIST_MODEL`) | "LLM 모델" 칸의 초기값이자 **재연결 시 되돌아갈 값** |
 | `OPENAI_API_KEY` | API Key 입력란 초기값 |
 

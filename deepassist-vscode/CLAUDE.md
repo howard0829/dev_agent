@@ -60,7 +60,9 @@ UI 쪽 짝: 실행 중 상태(입력 잠금)를 푸는 `restoreIdleState()`는 `
 
 `webview/settings/main.js`는 **어떤 입력란을 보일지 스스로 결정하지 않는다.** 서버가
 `session_init.config.providers[].capabilities`로 내려주는 플래그가 결정한다 — 지금은
-`needs_api_key`(키 입력란) 하나다.
+`needs_api_key`(키 입력란) · `exposes_endpoint`(엔드포인트 주소를 클라에 알릴지) 둘이다.
+⚠ `exposes_endpoint=False`면 서버가 `default_url`을 **빈 값으로 보낸다** — UI에서 숨기는 것으로
+바꾸지 말 것. 숨기기만 하면 주소는 webview에 도달해 개발자 도구에서 그대로 보인다.
 
 - **`isVllm`/`isOpenAI` 같은 분기를 다시 넣지 말 것.** 넣는 순간 프로바이더를 추가할 때마다
   vsix를 다시 배포해야 한다(추가 비용을 서버 코드 한 줄로 만든 것이 이 설계의 목적).
@@ -80,8 +82,10 @@ UI 쪽 짝: 실행 중 상태(입력 잠금)를 푸는 `restoreIdleState()`는 `
 - **Base URL은 클라가 갖지 않는다.** 엔드포인트의 출처는 서버 `.env` 하나이고 서버는
   payload의 URL을 읽지 않는다. 입력란·설정 키를 되살리지 말 것 — stale 값이 서버 `.env`를
   이기던 반복 사고의 뿌리가 "클라가 URL을 보낼 수 있다"는 사실 자체였다.
-- **모델은 항상 텍스트 입력**이고, 서버가 주는 목록(LiteLLM `model_name` — ADR-0004)은
-  입력란 아래 **힌트**로만 쓴다. 조회가 실패해도 입력값을 지우거나 막지 않는다.
+- **모델은 항상 텍스트 입력**이고 **목록 힌트는 없다**(v0.1.23에 폐기). 유효성을 알려주는
+  경로는 **"연결 테스트" 하나**다 — 힌트(LiteLLM 조회)와 테스트(프로바이더 엔드포인트)는
+  실패 조건이 달라 서로 다른 말을 했다. 확장은 `fetch_models`를 **요청하지 않는다**(서버
+  핸들러·protocol 메시지는 구버전 vsix용으로 남아 있을 뿐이니 되살리지 말 것).
 - **`session_init`마다 모델 칸은 서버 `default_model`로 되돌아간다**(`setProvidersFromServer`).
   **API Key는 되돌리지 않는다** — 사용자 자격증명이라 서버가 대신 정할 값이 아니다.
   초기화를 "값 종류와 무관한 일괄 규칙"으로 만들지 말 것.

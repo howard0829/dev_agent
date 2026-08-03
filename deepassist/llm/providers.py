@@ -60,7 +60,9 @@ class VllmProvider(OpenAICompatProvider):
 
     id = "vLLM"
     label = "vLLM"
-    capabilities = Capabilities(needs_api_key=False)
+    # 사내망 주소는 클라에 알리지 않는다 — 사용자가 바꿀 수도 없는 값이고, 다중 사용자
+    # 서버에서 굳이 내보낼 이유가 없다. `ui_meta()`가 default_url을 비워서 내려보낸다.
+    capabilities = Capabilities(needs_api_key=False, exposes_endpoint=False)
 
     def env_base_url(self) -> str:
         from .. import config
@@ -77,7 +79,9 @@ class OpenAIProvider(OpenAICompatProvider):
 
     id = "OpenAI"
     label = "OpenAI"
-    capabilities = Capabilities(needs_api_key=True)
+    # 공개 엔드포인트(또는 사용자가 이미 아는 상용 주소)라 숨길 이유가 없다 — 자기 키가
+    # 어디로 나가는지는 오히려 보여야 한다.
+    capabilities = Capabilities(needs_api_key=True, exposes_endpoint=True)
 
     def env_base_url(self) -> str:
         from .. import config
