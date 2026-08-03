@@ -68,6 +68,26 @@ echo -e "\n${CYAN}⚙️  타입 체크${NC}"
 npm run check-types
 echo -e "${GREEN}   ✅ 타입 체크 통과${NC}"
 
+# ── 기본 서버 URL을 리포 .env에서 읽어 빌드에 주입 ──
+# 배포 대상 서버 IP를 확장 소스에 하드코딩하지 않기 위한 것. 확장은 서버와 다른 머신에서
+# 돌아 .env를 런타임에 읽을 수 없으므로, .env가 있는 이 머신(=서버)에서 빌드할 때 굽는다.
+# 이미 환경에 GTAS_SERVER_URL이 있으면 그것을 존중한다(.env로 덮지 않는다).
+if [ -z "${GTAS_SERVER_URL:-}" ] && [ -f "$SCRIPT_DIR/.env" ]; then
+    # .env 전체를 source하지 않는다 — 따옴표·특수문자·다른 키(API KEY 등)까지 셸에 풀리는
+    # 것을 막기 위해 이 한 줄만 뽑는다.
+    GTAS_SERVER_URL=$(grep -E '^[[:space:]]*GTAS_SERVER_URL[[:space:]]*=' "$SCRIPT_DIR/.env" \
+        | tail -1 | cut -d= -f2- | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+        -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")
+    export GTAS_SERVER_URL
+fi
+if [ -n "${GTAS_SERVER_URL:-}" ]; then
+    echo -e "${CYAN}   🌐 기본 서버 URL 주입: ${GTAS_SERVER_URL}${NC}"
+else
+    echo -e "${YELLOW}   ⚠️  GTAS_SERVER_URL 없음 — 기본값 없이 빌드합니다."
+    echo -e "      (.env에 GTAS_SERVER_URL=ws://<서버-IP>:8000 을 넣거나, 사용자가"
+    echo -e "       VSCode 설정 gtas.serverUrl 에 직접 입력해야 연결됩니다.)${NC}"
+fi
+
 echo -e "\n${CYAN}📦 esbuild 번들 (production)${NC}"
 node esbuild.js --production
 echo -e "${GREEN}   ✅ dist/extension.js (의존성 인라인)${NC}"

@@ -15,7 +15,27 @@ const esbuild = require('esbuild');
 const watch = process.argv.includes('--watch');
 const production = process.argv.includes('--production');
 
+// ── 기본 서버 URL 주입 ──
+// 배포 대상 서버 IP를 **소스에 하드코딩하지 않는다** — 주소가 코드와 `.env` 두 곳으로 갈라지면
+// 서버를 옮길 때 한쪽만 고쳐 조용히 어긋난다. 값은 리포 루트 `.env(.sample)`의 GTAS_SERVER_URL
+// 하나로 관리하고, build_client.sh가 export한 것을 여기서 굽는다. 확장은 서버와 다른 머신에서
+// 돌아 `.env`를 런타임에 읽을 수 없기 때문에 빌드 주입이다.
+// 사용자가 VSCode 설정(gtas.serverUrl)이나 환경변수를 주면 그쪽이 항상 우선한다.
+const rawDefaultUrl = (process.env.GTAS_SERVER_URL || '').trim();
+// 자리표시자(`ws://<서버-IP>:8000` 같은 꺾쇠 포함 값)를 걸러낸다 — 그대로 구우면 사용자에게
+// 연결 불가 URL이 배포되고 원인도 안 보인다.
+const defaultServerUrl = /[<>]/.test(rawDefaultUrl) ? '' : rawDefaultUrl;
+if (rawDefaultUrl && !defaultServerUrl) {
+    console.warn(`[esbuild] ⚠ GTAS_SERVER_URL이 자리표시자입니다("${rawDefaultUrl}") — `
+        + '기본값 없이 빌드합니다. .env에 실제 주소를 넣으세요.');
+} else {
+    console.log(`[esbuild] 기본 서버 URL: ${defaultServerUrl || '(없음 — 사용자가 설정해야 함)'}`);
+}
+
 const buildOptions = {
+    define: {
+        __DEFAULT_SERVER_URL__: JSON.stringify(defaultServerUrl),
+    },
     entryPoints: ['src/extension.ts'],
     bundle: true,
     format: 'cjs',

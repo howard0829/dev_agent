@@ -26,16 +26,28 @@ import { ToolExecutor } from './executor/tool-executor';
 import { resolveWorkspace } from './util/workspace-default';
 import { buildWorkspaceMetadata } from './util/workspace-metadata';
 
+/**
+ * 빌드 시점에 주입되는 기본 서버 URL. `esbuild.js`가 리포 `.env`의 `GTAS_SERVER_URL`을
+ * define으로 굽는다(값이 없으면 빈 문자열). 배포 대상 IP를 소스에 남기지 않기 위한 것.
+ */
+declare const __DEFAULT_SERVER_URL__: string;
+
 export async function activate(context: vscode.ExtensionContext) {
     const config = vscode.workspace.getConfiguration('gtas');
-    // 우선순위: VSCode 설정 gtas.serverUrl → 환경변수 GTAS_SERVER_URL → 코드 기본값.
+    // 우선순위: VSCode 설정 gtas.serverUrl → 환경변수 GTAS_SERVER_URL → 빌드 주입 기본값.
     // Settings webview의 서버 URL 입력란이 숨겨져 있으므로, 외부 배포 환경에서는
-    // GTAS_SERVER_URL 환경변수로 설정하거나 settings.json에 직접 기재. 둘 다 없으면
-    // 아래 DEFAULT_SERVER_WS_URL이 사용됨 (배포 머신 IP에 맞춰 코드 갱신).
-    const DEFAULT_SERVER_WS_URL = 'ws://10.138.152.73:8000/ws';
+    // GTAS_SERVER_URL 환경변수로 설정하거나 settings.json에 직접 기재한다.
+    //
+    // ⚠ 기본값을 **소스에 하드코딩하지 않는다.** 배포 대상 서버 IP는 리포의 `.env(.sample)`
+    //   (GTAS_SERVER_URL)에 두고 `build_client.sh` → esbuild define으로 빌드 시점에 굽는다.
+    //   확장은 서버와 **다른 머신**에서 돌아 `.env`를 런타임에 읽을 수 없기 때문이다.
+    //   여기에 되돌려 적으면 주소가 두 곳으로 갈라져, 서버를 옮길 때 한쪽만 고치게 된다.
+    //   `.env`에 값이 없으면 빈 문자열로 주입되고, 그 경우 사용자가 설정으로 지정해야 한다.
     const cfgServerUrl = (config.get<string>('serverUrl', '') || '').trim();
     const envServerUrl = (process.env.GTAS_SERVER_URL || '').trim();
-    const serverUrl = cfgServerUrl || envServerUrl;
+    const bakedServerUrl = (typeof __DEFAULT_SERVER_URL__ === 'string'
+        ? __DEFAULT_SERVER_URL__ : '').trim();
+    const serverUrl = cfgServerUrl || envServerUrl || bakedServerUrl;
 
     const auth = new AuthManager(context);
     const token = await auth.ensureAuthenticated(serverUrl);
@@ -45,11 +57,28 @@ export async function activate(context: vscode.ExtensionContext) {
     const credentials = new CredentialStore(context);
     context.subscriptions.push(credentials);
 
-    const wsClient = new WSClient(
-        serverUrl ? `${serverUrl}/ws` : DEFAULT_SERVER_WS_URL,
-        token,
-        credentials,
-    );
+    // 세 경로(설정·환경변수·빌드 주입)가 `/ws` 유무를 제각각으로 줄 수 있어 여기서 한 번만
+    // 정규화한다 — 예전엔 설정값에만 `/ws`를 붙이고 기본값은 이미 붙은 채로 들어와 둘의
+    // 형식이 달랐다. 끝의 슬래시·중복 `/ws`를 떼고 다시 붙인다.
+    const wsUrl = serverUrl
+        ? `${serverUrl.replace(/\/+$/, '').replace(/\/ws$/, '')}/ws`
+        : '';
+    if (!wsUrl) {
+        // 기본값 없이 빌드된 vsix — 여기서 알리지 않으면 사용자는 "연결 안 됨"만 보고
+        // 무엇을 해야 하는지 알 수 없다(빈 URL로 조용히 재연결만 반복한다).
+        void vscode.window.showWarningMessage(
+            'DeepAssist: 서버 주소가 설정되지 않았습니다. 설정 gtas.serverUrl 에 '
+            + 'ws://<서버-IP>:8000 형식으로 입력하세요.',
+            '설정 열기',
+        ).then((sel) => {
+            if (sel) {
+                void vscode.commands.executeCommand(
+                    'workbench.action.openSettings', 'gtas.serverUrl');
+            }
+        });
+    }
+
+    const wsClient = new WSClient(wsUrl, token, credentials);
 
     // VSCode 워크스페이스 폴더가 없으면 ~/gtas_workspace로 폴백 (자동 생성).
     // 도구 실행과 user_message.workspace 둘 다 같은 경로를 사용하도록 보장.

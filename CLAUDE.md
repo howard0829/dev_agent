@@ -150,7 +150,8 @@ LiteLLM이 vLLM/OpenAI로 변환한다(설정은 리포 밖). SDK가 native 서�
 
 | 바꾸는 것 | 함께 확인/수정할 곳 |
 |---|---|
-| **포트**(8000·4000·8080) | `.env(.sample)` · `start.sh`(8000) · `config.py` · `README.md`·`CLAUDE.md` · **클라 `gtas.serverUrl`** · 외부 LiteLLM(4000)·vLLM(8080) 실행 설정 |
+| **포트**(8000·4000·8080) | `.env(.sample)` · `start.sh`(8000) · `config.py` · `README.md`·`CLAUDE.md` · **클라 `gtas.serverUrl`** · **`.env`의 `GTAS_SERVER_URL`**(아래 행) · 외부 LiteLLM(4000)·vLLM(8080) 실행 설정 |
+| **클라가 접속할 서버 주소**(`GTAS_SERVER_URL`) | **확장 소스에 하드코딩 금지 — 주소는 이 노브 하나로만 관리한다.** `.env(.sample)`에 두고 `build_client.sh`가 그 한 줄을 뽑아 `esbuild.js`의 `define`으로 `__DEFAULT_SERVER_URL__`에 굽는다 → `extension.ts`가 읽는다. 확장은 서버와 **다른 머신**이라 `.env`를 런타임에 못 읽으므로 **빌드 시점 주입**이다. ⚠ `.env.sample`에 현재 배포 IP가 기본값으로 들어 있다(그대로 복사·빌드하면 종전 동작) — **배포 서버가 바뀌면 여기부터 고칠 것**. 런타임 우선순위는 `gtas.serverUrl` > 클라 `GTAS_SERVER_URL` > 빌드 주입값 |
 | **WS 메시지 필드**(`protocol.py`) | 재사용 확장 `../dev_agent_client/shared/protocol.py` + 확장 src. **1글자만 달라도 조용히 무시/오동작** |
 | **워크스페이스 도구 추가/삭제** | `tools/registry.py`가 SSOT — 항목 추가만으로 `config.DELEGATED_TOOLS`·`DISABLED_BUILTINS`·`CLIENT_TOOL_NAME`·`delegated.py`·`orchestrator` allowed_tools가 파생된다. **손으로 맞출 곳은 `prompts.py` 도구 지침뿐.** `CLIENT_TOOL_NAME`은 클라 `tool-executor`가 기대하는 이름과 일치해야 함(불일치 시 도구 실패, §11) |
 | **웹 도구**(`web_search`·`web_fetch`) | `registry.py`(`shadows_builtin="WebSearch"/"WebFetch"`) + `prompts.py`(근거 우선순위) + **클라 `tool-executor.ts`**(`case 'WebSearch'/'WebFetch'`). **모든 웹 egress는 폐쇄망 서버가 아니라 클라 PC에서** — 프록시·인터스티셜 감지·SSRF 거부는 **클라 책임**. 클라 변경이므로 version 상향 필수. 설계: `docs/design/web-search.html` |

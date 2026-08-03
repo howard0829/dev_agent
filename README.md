@@ -290,6 +290,16 @@ VSCode 설정:
 "gtas.serverUrl": "ws://<서버-IP>:8000"   // localhost 아님 — 서버 IP
 ```
 
+- **기본 접속 주소는 `.env`의 `GTAS_SERVER_URL`에서 온다.** `build_client.sh`가 이 값을 vsix에
+  구워 기본값으로 쓰므로, 사용자가 `gtas.serverUrl`을 넣지 않아도 바로 연결된다(확장 소스에 IP를
+  하드코딩하지 않기 위한 경로 — 자세한 내용은 `.env.sample`의 해당 항목).
+  ```bash
+  GTAS_SERVER_URL=ws://<서버-IP>:8000     # .env.sample에 현재 배포 주소가 기본값으로 들어 있다
+  ```
+  `cp .env.sample .env` 후 그대로 빌드하면 종전대로 동작한다. **다른 서버에 배포할 때는 이 값을
+  바꾸고 다시 빌드**할 것. 비워 두면 기본값 없이 빌드되고, 그 vsix는 사용자가 `gtas.serverUrl`을
+  직접 넣어야 연결된다(미설정 시 확장이 설정 열기 버튼과 함께 경고를 띄운다).
+- 런타임 우선순위: `gtas.serverUrl` > 클라 환경변수 `GTAS_SERVER_URL` > 빌드 주입 기본값.
 - 명령/뷰/설정 ID는 재사용 원본(`../dev_agent_client/g-tas-vscode`)의 `gtas.*`로 남아 있다.
 - 설치 후 webview 캐시 때문에 **Reload Window**가 필요할 수 있다.
 - `build_client.sh`는 버전을 자동 증가시키지 않는다. 확장을 수정했으면

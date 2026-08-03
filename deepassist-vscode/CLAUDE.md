@@ -105,3 +105,18 @@ UI 쪽 짝: 실행 중 상태(입력 잠금)를 푸는 `restoreIdleState()`는 `
 ./build_client.sh          # deepassist-vscode/ → .vsix (Node 20 LTS+)
 ```
 빌드는 형제 리포로 폴백 가능(`EXT_DIR`로 대상 지정). 서버 계약 변경과 짝지어 검증할 것.
+
+### ⚠ 기본 서버 주소는 빌드 시점에 주입된다 — 소스에 하드코딩하지 말 것
+
+배포 대상 서버 IP를 `extension.ts`에 적으면 **주소가 두 곳으로 갈라진다**(코드와 `.env`).
+값은 리포 루트 `.env(.sample)`의 `GTAS_SERVER_URL` 하나로 관리하고, `build_client.sh`가 그 한 줄만
+뽑아 `esbuild.js`의 `define`으로 `__DEFAULT_SERVER_URL__`에 굽는다. 확장은 서버와 **다른 머신**에서
+돌아 `.env`를 런타임에 읽을 수 없으므로, `.env`가 있는 서버에서 빌드할 때 굽는 것이 유일한 경로다.
+
+- 런타임 우선순위: VSCode 설정 `gtas.serverUrl` > 클라 환경변수 `GTAS_SERVER_URL` > 빌드 주입값.
+- `.env.sample`에 **현재 배포 서버 주소가 기본값**으로 들어 있다 — `cp .env.sample .env` 후
+  그대로 빌드하면 사용자 설정 없이 접속된다. 배포 서버가 바뀌면 그 값을 고치고 다시 빌드한다.
+- 값을 비우면 **기본값 없이** 빌드된다(자리표시자 `<...>`를 넣은 경우도 esbuild가 걸러 같은 결과).
+  그 vsix는 사용자가 `gtas.serverUrl`을 넣어야 연결되며, 미설정 시 `activate`가 설정 열기 버튼과
+  함께 경고를 띄운다.
+- `/ws` 접미사는 `extension.ts`가 한 번만 정규화한다 — 값에 붙여도 빼도 같은 결과.
