@@ -46,7 +46,17 @@
     <span class="status proposed">제안됨</span>
     <a href="0004-model-namespace.html"><span class="num">ADR-0004</span>모델 네임스페이스를 LiteLLM <code>model_name</code>으로 일원화한다</a>
     <p>UI가 보여주는 vLLM 서빙 id와 실행이 요구하는 LiteLLM <code>model_name</code>이 달라 모델
-    셀렉트박스가 장식이 된 문제를 근본 제거한다. <strong>실서버 검증 ③이 전제.</strong></p>
+    셀렉트박스가 장식이 된 문제를 근본 제거한다. <strong>실서버 검증 ③이 전제.</strong>
+    <em>모델 목록의 용도는 ADR-0005에서 선택지 → 힌트로 바뀌었다(네임스페이스 결정은 유지).</em></p>
+  </li>
+  <li>
+    <span class="status accepted">채택됨</span>
+    <a href="0005-provider-scoped-settings.html"><span class="num">ADR-0005</span>LLM 설정을 프로바이더 단위로 분리하고 엔드포인트를 서버 <code>.env</code>로 고정한다</a>
+    <p>"vLLM에서 넣은 값이 OpenAI에도 그대로 적용된다"의 원인은 <strong>프로바이더는 둘인데
+    설정 칸이 하나</strong>였던 것. 전환 시 값을 지우던 회피를 걷어내고 칸 자체를 프로바이더별로
+    나눈다(키 누출도 함께 해소). Base URL 입력란은 폐기 — 엔드포인트의 출처는 서버
+    <code>.env</code> 하나다. 모델은 항상 텍스트 입력이고 재연결마다 <code>.env</code> 값으로
+    되돌아온다(API Key는 유지).</p>
   </li>
 </ul>
 

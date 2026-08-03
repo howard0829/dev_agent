@@ -2,7 +2,7 @@
   "name": "deepassist",
   "displayName": "DeepAssist",
   "description": "AI 코딩 에이전트/오케스트레이터의 VSCode 클라이언트. 서버(DeepAssist)에 WebSocket으로 연결해 파일·셸 도구를 내 PC에서 실행하고, 병렬 서브에이전트를 실시간으로 표시합니다.",
-  "version": "0.1.15",
+  "version": "0.1.22",
   "publisher": "gtas",
   "author": {
     "name": "kdkim",
@@ -132,10 +132,10 @@
           "default": "",
           "description": "LLM 프로바이더. 목록은 서버가 내려준다(session_init) — 비우면 서버 .env(DEEPASSIST_DEFAULT_PROVIDER) 기본값을 쓴다."
         },
-        "gtas.model": {
-          "type": "string",
-          "default": "",
-          "description": "모델명. 설정 패널에서 고른 LiteLLM model_name이 저장된다."
+        "gtas.providerConfigs": {
+          "type": "object",
+          "default": {},
+          "description": "프로바이더별 설정. { \"vLLM\": { \"model\": \"...\" }, \"OpenAI\": { \"model\": \"...\" } } — 설정 패널이 관리한다. API Key는 여기 저장하지 않는다(OS 키체인). Base URL도 없다(서버 .env가 유일한 출처)."
         },
         "deepassist.tls.caFile": {
           "type": "string",
@@ -151,11 +151,6 @@
           "type": "boolean",
           "default": true,
           "description": "false로 설정 시 웹 도구의 TLS 인증서 검증을 생략합니다(보안 약화, 임시 디버깅용). VSCode http.proxyStrictSSL=false 도 동일하게 검증을 끕니다."
-        },
-        "gtas.baseUrl": {
-          "type": "string",
-          "default": "",
-          "description": "선택한 프로바이더의 Base URL. 비우면 서버 .env에 위임한다(권장)."
         }
       }
     }

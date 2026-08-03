@@ -70,9 +70,12 @@ export interface ConnectionInfo {
 
 type MessageHandler = (msg: WSMessage) => void | Promise<void>;
 
-/** API Key 동기 조회 seam — 구현체는 util/credential-store.ts의 CredentialStore. */
+/**
+ * API Key 동기 조회 seam — 구현체는 util/credential-store.ts의 CredentialStore.
+ * 키는 **프로바이더별**로 나뉘어 있다(ADR-0005) — 인자를 없애면 남의 프로바이더 키가 실린다.
+ */
 export interface CredentialReader {
-    get(): string;
+    get(provider: string): string;
 }
 
 export class WSClient {
@@ -306,15 +309,19 @@ export class WSClient {
         // ⚠ 예전에는 "vLLM이면 model을 강제로 비우고 URL도 항상 빈값" 처리를 했다. 그건
         //   ① 모델 목록이 vLLM 서빙 id라 실행이 요구하는 LiteLLM model_name과 달랐고
         //   ② settings.json에 남은 stale 값이 서버 .env를 이겼기 때문의 **회피**였다.
-        //   ①은 목록 출처를 LiteLLM으로 옮겨(ADR-0004), ②는 확장 activate 시 1회
-        //   마이그레이션으로 근본 제거했다. 강제 공백 처리를 되살리지 말 것 — 되살리는 순간
-        //   설정 패널의 모델 선택이 다시 장식이 된다.
+        //   ①은 목록 출처를 LiteLLM으로 옮겨(ADR-0004), ②는 URL을 아예 보내지 않는 것으로
+        //   해소했다(ADR-0005 — 엔드포인트의 출처는 서버 .env 하나). 강제 공백 처리를
+        //   되살리지 말 것 — 되살리는 순간 설정 패널의 모델 입력이 다시 장식이 된다.
+        //
+        // ⚠ 모델·키는 **고른 프로바이더의 칸**에서 읽는다. 하나를 공유하면 vLLM에서 적은
+        //   모델이 OpenAI 요청에 실려 나가고, OpenAI 키가 사내 vLLM으로 새어 나간다.
+        const provider = cfg.get<string>('llmProvider', '') || '';
+        const perProvider = cfg.get<Record<string, { model?: string }>>('providerConfigs', {}) || {};
         const providerConfig = {
-            provider: cfg.get<string>('llmProvider', '') || '',
-            model: cfg.get<string>('model', '') || '',
-            base_url: cfg.get<string>('baseUrl', '') || '',
+            provider,
+            model: (perProvider[provider] || {}).model || '',
             // ⚠ settings.json이 아니라 OS 키체인에서 읽는다 — 평문 저장 금지.
-            api_key: this.credentials?.get() || '',
+            api_key: this.credentials?.get(provider) || '',
         };
 
         const message: WSMessage = {

@@ -20,16 +20,16 @@
 
     <!-- ⚠ 입력란의 표시 여부는 서버가 내려주는 capabilities가 결정한다(ADR-0003).
          프로바이더 이름으로 분기하지 말 것 — 새 프로바이더가 추가돼도 이 파일은
-         고치지 않아야 vsix 재배포 없이 확장된다. -->
+         고치지 않아야 vsix 재배포 없이 확장된다.
+
+         ⚠ Base URL 입력란을 되살리지 말 것(ADR-0005). 엔드포인트는 서버 `.env` 하나가
+         출처이고, 여기서는 어디로 나가는지 **읽기 전용으로 보여주기만** 한다. -->
     <div class="settings-section">
         <h3>⚙ LLM 프로바이더</h3>
         <div class="provider-radios" id="provider-radios"></div>
 
-        <!-- capabilities.editable_base_url -->
-        <div class="settings-row" id="row-base-url" style="display:none">
-            <label for="base-url">Base URL</label>
-            <input type="text" id="base-url" />
-        </div>
+        <!-- 서버 .env의 엔드포인트 — 표시 전용(입력 불가) -->
+        <div class="field-hint" id="base-url-display"></div>
 
         <!-- capabilities.needs_api_key -->
         <div class="settings-row" id="row-api-key" style="display:none">
@@ -38,13 +38,9 @@
             <small id="api-key-hint" class="field-hint"></small>
         </div>
 
-        <!-- capabilities.supports_model_listing -->
-        <div class="settings-row" id="row-model-select" style="display:none">
-            <label for="model-select">모델</label>
-            <select id="model-select"></select>
-        </div>
-        <div class="settings-row" id="row-model-input" style="display:none">
-            <label for="model-input">모델명</label>
+        <!-- 모델은 프로바이더와 무관하게 항상 직접 입력한다(ADR-0005). -->
+        <div class="settings-row" id="row-model-input">
+            <label for="model-input">LLM 모델</label>
             <input type="text" id="model-input" />
         </div>
         <div class="field-hint" id="model-hint"></div>

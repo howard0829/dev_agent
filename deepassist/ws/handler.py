@@ -135,9 +135,9 @@ class WSHandler:
                         logger.debug("stop_request — 진행 중인 실행 없음, 무시")
 
                 elif mtype in (MT.FETCH_MODELS, MT.FETCH_VLLM_MODELS):
-                    # 설정 패널 모델 목록. **출처는 LiteLLM의 model_name**이다 — 실행이 실제로
-                    # 요청하는 이름을 보여줘야 고른 값이 그대로 동작한다(ADR-0004).
-                    # 조회 실패 시 프로바이더 직접 조회로 폴백한다.
+                    # 설정 패널 모델 참고 목록. **출처는 LiteLLM의 model_name**이다 — 실행이
+                    # 실제로 요청하는 이름을 보여줘야 사용자가 적은 값이 그대로 동작한다
+                    # (ADR-0004). 조회 실패 시 프로바이더 직접 조회로 폴백한다.
                     # 구 메시지(fetch_vllm_models)도 같은 경로로 처리해 구버전 vsix를 살린다.
                     from ..llm import fetch_models
                     models, error = await fetch_models(payload.get("provider", ""))
@@ -148,13 +148,12 @@ class WSHandler:
 
                 elif mtype == MT.TEST_LLM_CONNECTION:
                     # 설정 패널 연결 테스트 — 서버 망에서 프로바이더 엔드포인트 검증.
+                    # ⚠ payload의 URL 계열 필드(`base_url`·`vllm_url`·`openai_base_url`)는
+                    #   **읽지 않는다.** 엔드포인트의 출처는 서버 `.env` 하나다(ADR-0005).
+                    #   구버전 vsix가 계속 실어 보내지만 무시되며, 그게 의도한 동작이다.
                     from ..llm import test_llm_connection
                     ok, message = await test_llm_connection(
                         provider=payload.get("provider", ""),
-                        base_url=payload.get("base_url", ""),
-                        # 구버전 vsix가 보내는 프로바이더별 키도 계속 받는다.
-                        vllm_url=payload.get("vllm_url", ""),
-                        openai_base_url=payload.get("openai_base_url", ""),
                         api_key=payload.get("api_key", ""),
                         model=payload.get("model", ""),
                     )

@@ -60,22 +60,21 @@ class Capabilities:
     ⚠ `needs_api_key`는 UI 표시뿐 아니라 **실행 시 `ANTHROPIC_API_KEY` 주입 여부**도 결정할
       예정이다(Phase 2 / ADR-0002). 두 판단이 갈라지면 vLLM 요청에 OpenAI 키가 실려 사내
       엔드포인트로 외부 자격증명이 샌다 — 반드시 이 한 값에서 파생시킬 것.
+
+    ⚠ 여기 남는 플래그는 **프로바이더마다 실제로 다른 것**뿐이다(ADR-0005). 전과 달리
+      Base URL은 항상 서버 `.env`가 유일한 출처이고 모델은 항상 텍스트 입력이므로,
+      `editable_base_url`·`supports_model_listing`은 폐기했다. 모든 프로바이더가 같은 값을
+      갖는 플래그를 되살리지 말 것 — 분기 없는 분기는 UI와 서버를 함께 흔들 뿐이다.
     """
     needs_api_key: bool = False           # API Key 입력란을 보일지
-    supports_model_listing: bool = False  # 라이브 모델 조회(셀렉트) vs 모델명 직접 입력
-    editable_base_url: bool = True        # Base URL 입력란을 보일지
 
     def as_dict(self) -> dict:
-        return {
-            "needs_api_key": self.needs_api_key,
-            "supports_model_listing": self.supports_model_listing,
-            "editable_base_url": self.editable_base_url,
-        }
+        return {"needs_api_key": self.needs_api_key}
 
 
 @dataclass(frozen=True)
 class ResolvedTarget:
-    """실제 호출에 쓸 접속 정보 — 클라 입력과 서버 `.env`를 병합한 결과.
+    """실제 호출에 쓸 접속 정보 — 서버 `.env`(엔드포인트) + 클라 입력(모델·키)의 병합 결과.
 
     `base_url`은 **OpenAI 호환 루트(`.../v1`)로 정규화**된 값이다. `.env`의 vLLM URL은
     `http://host:8080`처럼 `/v1` 없이, OpenAI는 `https://api.openai.com/v1`처럼 포함해
@@ -114,10 +113,6 @@ class LLMProvider(ABC):
     id: ClassVar[str] = ""
     label: ClassVar[str] = ""
     capabilities: ClassVar[Capabilities] = Capabilities()
-    # 클라 provider_config에서 Base URL을 찾을 키 이름(우선순위 순).
-    # ⚠ 현재 확장은 프로바이더마다 다른 키(`vllm_url`·`openai_base_url`)를 보낸다.
-    #    `base_url`로의 통일은 Phase 3(클라 변경)이며, 그때까지 양쪽을 모두 받아들인다.
-    client_url_keys: ClassVar[tuple[str, ...]] = ("base_url",)
 
     def __init__(self, fetch: Fetcher | None = None):
         # 테스트에서 네트워크 없이 스텁을 주입하기 위한 seam. 전역 상태를 두지 않으려고
@@ -128,7 +123,10 @@ class LLMProvider(ABC):
 
     @abstractmethod
     def env_base_url(self) -> str:
-        """설정 패널 초기 채움값이자 클라가 URL을 비워 보냈을 때의 폴백(원문)."""
+        """이 프로바이더의 엔드포인트. **유일한 출처**다(ADR-0005).
+
+        클라 입력으로 덮어쓸 수 없다 — 설정 패널에는 읽기 전용 표시로만 내려간다.
+        """
 
     def env_model(self) -> str:
         return ""
@@ -141,19 +139,21 @@ class LLMProvider(ABC):
     def resolve(self, cfg: dict | None = None) -> ResolvedTarget:
         """클라 provider_config + `.env` → 실제 접속 정보.
 
-        규칙은 하나다: **클라가 값을 주면 그 값, 비었으면 `.env`.** URL·Key·모델 셋 다 같은
-        규칙을 따르므로, 연결 테스트와 실행이 이 함수를 공유하는 한 "테스트는 통과하는데
-        실행은 다른 데로 나간다"가 구조적으로 생길 수 없다.
+        규칙이 항목마다 다르다(ADR-0005):
+
+        - **base_url**: 언제나 서버 `.env`. 클라가 무엇을 보내든 무시한다 — 엔드포인트는
+          서버 사내망 사실이고 클라가 알 수도, 바꿀 이유도 없다. (구버전 vsix가 아직
+          `base_url`·`vllm_url`·`openai_base_url`을 보내지만 여기서 조용히 버려지고,
+          그 결과 stale 값이 서버 `.env`를 이기던 회귀가 구조적으로 사라진다.)
+        - **model·api_key**: 클라가 값을 주면 그 값, 비었으면 `.env`.
+
+        연결 테스트와 실행이 이 함수를 공유하므로 "테스트는 통과하는데 실행은 다른 데로
+        나간다"가 구조적으로 생길 수 없다.
         """
         cfg = cfg or {}
-        raw_url = ""
-        for key in self.client_url_keys:
-            raw_url = (cfg.get(key) or "").strip()
-            if raw_url:
-                break
         return ResolvedTarget(
             provider=self.id,
-            base_url=normalize_base_url(raw_url or self.env_base_url()),
+            base_url=normalize_base_url(self.env_base_url()),
             api_key=(cfg.get("api_key") or "").strip() or self.env_api_key(),
             model=(cfg.get("model") or "").strip() or self.env_model(),
         )
@@ -162,18 +162,26 @@ class LLMProvider(ABC):
         """설정 패널에 내려보낼 메타. `.env`가 비면 default_*도 빈 문자열로 나가고,
         클라는 그대로 빈칸을 보인다.
 
+        `default_url`은 **읽기 전용 표시용**이다(입력란 아님 — ADR-0005). 어디로 나가는지
+        보이지 않으면 프로바이더를 잘못 고른 것을 알아챌 방법이 없어서 남긴다.
+
+        `default_model`은 **재연결 때마다 UI 모델 칸을 되돌리는 기준값**이기도 하다.
+        그래서 프로바이더 `.env`가 비어 있으면 `DEEPASSIST_MODEL`(실행이 실제로 쓰는 최종
+        폴백)을 보여준다 — 빈칸을 보여주면 "무엇으로 도는지 모르는" 상태가 된다.
+
         ⚠ `default_api_key`는 **비밀을 webview로 내보낸다.** 다중 사용자 서버에서는
           `.env OPENAI_API_KEY`를 비워 두고 각 사용자가 자기 키를 입력하게 할 것 —
           채워 두면 접속한 모든 클라이언트에 소유자 키가 전달되고, 아무도 바꾸지 않으면
           전원이 소유자 예산을 쓴다(운영 지침은 README·.env.sample 참조).
         """
+        from .. import config
         return {
             "id": self.id,
             "label": self.label,
             "visible": True,
             "enabled": True,
             "default_url": self.env_base_url(),
-            "default_model": self.env_model(),
+            "default_model": self.env_model() or config.DEEPASSIST_MODEL,
             "default_api_key": self.env_api_key(),
             "has_env_api_key": bool(self.env_api_key()),
             "capabilities": self.capabilities.as_dict(),

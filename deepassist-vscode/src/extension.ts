@@ -89,8 +89,11 @@ export async function activate(context: vscode.ExtensionContext) {
     const statusBar = new GtasStatusBar();
     context.subscriptions.push(statusBar, logger);
 
+    // ⚠ 순서 주의: credentials.load()가 `gtas.llmProvider`를 근거로 구 단일 키를 그 프로바이더
+    //    칸으로 이관한다. 프로바이더 값을 건드리는 마이그레이션보다 **먼저** 돌아야 한다.
     await credentials.load(logger);
     await migrateLegacySettings(context, logger);
+    await migrateToProviderScopedSettings(context, logger);
 
     // ── 채팅 컨트롤러 + view + panel ──
     // 사이드바 view와 editor panel이 동일 controller를 공유 → 메시지 broadcast.
@@ -578,6 +581,61 @@ async function migrateLegacySettings(
 
     await context.globalState.update(FLAG, true);
     logger.log(`⚙ 구버전 설정 정리 완료: ${removed.join(', ')}`);
+}
+
+/**
+ * 단일 설정 → 프로바이더별 설정 이관 (v0.1.22 / ADR-0005).
+ *
+ * **왜 필요한가.** `gtas.model`은 모든 프로바이더가 공유하는 칸이었다. vLLM에서 적은 모델이
+ * OpenAI를 골라도 그대로 따라가는 사용자 신고의 원인이고, `gtas.baseUrl`은 서버 `.env`를
+ * 이기는 stale 값의 원인이었다. 두 키를 **실제로 제거**해야 회피 코드를 걷어낼 수 있다.
+ *
+ * `gtas.model`의 값은 버리지 않고 **그때 선택돼 있던 프로바이더의 칸**으로 옮긴다.
+ * `gtas.baseUrl`은 옮길 곳이 없다 — 엔드포인트는 이제 서버 `.env`만 결정하므로 삭제한다.
+ *
+ * 한 번만 돌고(globalState 플래그), 실패해도 확장 기동을 막지 않는다.
+ */
+async function migrateToProviderScopedSettings(
+    context: vscode.ExtensionContext,
+    logger: { log: (m: string) => void },
+): Promise<void> {
+    const FLAG = 'deepassist.migratedSettings.v0_1_22';
+    if (context.globalState.get<boolean>(FLAG)) return;
+
+    const cfg = vscode.workspace.getConfiguration('gtas');
+    const notes: string[] = [];
+
+    try {
+        const provider = cfg.get<string>('llmProvider', '') || '';
+        const legacyModel = (cfg.get<string>('model', '') || '').trim();
+        if (provider && legacyModel) {
+            const configs = cfg.get<Record<string, any>>('providerConfigs', {}) || {};
+            if (!configs[provider]) {
+                configs[provider] = { model: legacyModel };
+                await cfg.update('providerConfigs', configs, vscode.ConfigurationTarget.Global);
+                notes.push(`model → providerConfigs.${provider}`);
+            }
+        }
+    } catch (_) { /* 이관 실패해도 아래 삭제는 진행 — 값이 남아 있는 편이 더 해롭다 */ }
+
+    // 폐기된 키를 모든 스코프에서 제거(워크스페이스 값이 Global을 가린다).
+    for (const key of ['model', 'baseUrl']) {
+        for (const scope of [
+            vscode.ConfigurationTarget.Global,
+            vscode.ConfigurationTarget.Workspace,
+            vscode.ConfigurationTarget.WorkspaceFolder,
+        ]) {
+            try {
+                await cfg.update(key, undefined, scope);
+            } catch (_) {
+                // 워크스페이스 미오픈 등으로 쓰기 불가 — 무시(서버가 모르는 키라 해가 없다).
+            }
+        }
+        notes.push(`-${key}`);
+    }
+
+    await context.globalState.update(FLAG, true);
+    logger.log(`⚙ 프로바이더별 설정으로 이관 완료: ${notes.join(', ')}`);
 }
 
 export function deactivate() {}

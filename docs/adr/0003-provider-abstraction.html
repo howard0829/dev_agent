@@ -58,6 +58,15 @@
 VllmProvider:   Capabilities(needs_api_key=False, supports_model_listing=True,  editable_base_url=False)
 OpenAIProvider: Capabilities(needs_api_key=True,  supports_model_listing=True,  editable_base_url=False)</code></pre>
 
+<div class="warn box">
+  <p><b>갱신 (2026-08-03 · <a href="0005-provider-scoped-settings.html">ADR-0005</a>)</b> —
+  <code>supports_model_listing</code>·<code>editable_base_url</code>은 <strong>폐기됐다.</strong>
+  Base URL은 어떤 프로바이더에서도 입력하지 않고(서버 <code>.env</code>가 유일한 출처), 모델은
+  어떤 프로바이더에서도 텍스트로 입력하므로 두 플래그는 모든 프로바이더가 같은 값을 갖는
+  <em>분기의 시늉</em>이 됐다. 남는 것은 <code>needs_api_key</code> 하나이며, 아래의
+  "UI가 프로바이더 이름을 모른다"는 결정 자체는 그대로 유효하다.</p>
+</div>
+
 <p>클라는 이 값을 <code>session_init.config.providers[].capabilities</code>로 받아 렌더링한다.</p>
 <pre><code>const cap = providers.find(p =&gt; p.id === provider).capabilities;
 $('row-api-key').style.display = cap.needs_api_key ? '' : 'none';</code></pre>

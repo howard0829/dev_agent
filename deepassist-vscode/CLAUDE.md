@@ -59,17 +59,32 @@ UI 쪽 짝: 실행 중 상태(입력 잠금)를 푸는 `restoreIdleState()`는 `
 ## ⚠ 설정 패널은 프로바이더 이름을 모른다 (ADR-0003)
 
 `webview/settings/main.js`는 **어떤 입력란을 보일지 스스로 결정하지 않는다.** 서버가
-`session_init.config.providers[].capabilities`로 내려주는 세 플래그가 결정한다:
-`needs_api_key`(키 입력란) · `supports_model_listing`(셀렉트 vs 직접 입력) ·
-`editable_base_url`(URL 입력란).
+`session_init.config.providers[].capabilities`로 내려주는 플래그가 결정한다 — 지금은
+`needs_api_key`(키 입력란) 하나다.
 
 - **`isVllm`/`isOpenAI` 같은 분기를 다시 넣지 말 것.** 넣는 순간 프로바이더를 추가할 때마다
   vsix를 다시 배포해야 한다(추가 비용을 서버 코드 한 줄로 만든 것이 이 설계의 목적).
 - **하드코딩 기본값도 넣지 말 것.** 초기값의 유일한 출처는 서버 `.env`이고, 비어 있으면
   **빈칸이 정상**이다. `settings-view.ts`의 `_sendInit`도 마찬가지다.
-- 모델 목록의 출처는 **LiteLLM `model_name`**이다(ADR-0004). 예전처럼 "vLLM이면 model을
-  강제로 비워 보내는" 처리를 되살리면 셀렉트박스가 다시 장식이 된다 — 그건 회피였고,
-  원인(stale 설정값)은 `extension.ts`의 `migrateLegacySettings`가 제거했다.
+- **모든 프로바이더가 같은 값을 갖는 capability를 추가하지 말 것** — 분기 없는 분기는 UI와
+  서버 양쪽에 죽은 갈래를 남긴다(`editable_base_url`·`supports_model_listing`이 그래서 폐기됐다).
+
+## ⚠ LLM 설정은 프로바이더 단위다 (ADR-0005)
+
+**같은 칸을 여러 프로바이더가 공유하게 만들지 말 것.** vLLM에서 입력한 값이 OpenAI에 그대로
+남는 사용자 신고의 원인이 그것이었고, 당시 대응이었던 "프로바이더가 바뀌면 값을 지운다"는
+**회피**였다(키는 지우지 않아 누출이 남았고, 돌아왔을 때 이전 값도 잃었다).
+
+- 모델 → `gtas.providerConfigs` = `{ "<providerId>": { "model": "…" } }`
+- API Key → 키체인 `deepassist.apiKeys` = `{ "<providerId>": "…" }`
+- **Base URL은 클라가 갖지 않는다.** 엔드포인트의 출처는 서버 `.env` 하나이고 서버는
+  payload의 URL을 읽지 않는다. 입력란·설정 키를 되살리지 말 것 — stale 값이 서버 `.env`를
+  이기던 반복 사고의 뿌리가 "클라가 URL을 보낼 수 있다"는 사실 자체였다.
+- **모델은 항상 텍스트 입력**이고, 서버가 주는 목록(LiteLLM `model_name` — ADR-0004)은
+  입력란 아래 **힌트**로만 쓴다. 조회가 실패해도 입력값을 지우거나 막지 않는다.
+- **`session_init`마다 모델 칸은 서버 `default_model`로 되돌아간다**(`setProvidersFromServer`).
+  **API Key는 되돌리지 않는다** — 사용자 자격증명이라 서버가 대신 정할 값이 아니다.
+  초기화를 "값 종류와 무관한 일괄 규칙"으로 만들지 말 것.
 
 ## ⚠ API Key는 `settings.json`에 쓰지 않는다
 
@@ -79,9 +94,13 @@ UI 쪽 짝: 실행 중 상태(입력 잠금)를 푸는 `restoreIdleState()`는 `
 - `cfg.update('apiKey', …)`를 **되살리지 말 것** — Settings Sync로 클라우드에 올라가고,
   `byok`(Bring Your Own Key — 사용자가 가져온 자기 벤더 키로 실행) 모드에서 이 키는 실제 과금
   자격증명이 된다.
+- **키는 프로바이더별로 나뉘어 있다**(`get(provider)`). 인자를 없애 하나로 되돌리면 OpenAI 키가
+  사내 vLLM 엔드포인트로 실려 나간다 — ADR-0002가 막으려는 바로 그 누출이다.
 - `CredentialStore`는 **동기 `get()`을 제공하려고 메모리 캐시를 둔다.** `WSClient.sendPrompt()`가
   동기 경로(매 user_message에 provider_config 동봉)라 async API를 직접 쓸 수 없기 때문이다.
   따라서 **`activate`에서 `await credentials.load()`가 webview 등록보다 먼저** 끝나야 한다.
+  `load()`는 `gtas.llmProvider`를 근거로 구 단일 키를 귀속시키므로 **프로바이더 값을 건드리는
+  마이그레이션보다 먼저** 돌아야 한다.
 - 다른 창의 변경은 `secrets.onDidChange`로 캐시에 반영된다.
 
 ## 넘으면 안 되는 계약 (서버와의 seam)

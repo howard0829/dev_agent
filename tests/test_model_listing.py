@@ -158,12 +158,22 @@ def test_fetch_models_falls_back_to_provider_probe(gateway, monkeypatch):
     assert "Connection refused" in error and "직접 조회" in error
 
 
-def test_fetch_models_empty_for_provider_without_listing(gateway, monkeypatch):
-    """OpenAI는 라이브 조회가 없다 — 사용자가 모델명을 직접 입력한다."""
+def test_fetch_models_falls_back_for_every_provider(gateway, monkeypatch):
+    """폴백에 프로바이더별 예외를 두지 않는다 (ADR-0005).
+
+    예전에는 `supports_model_listing=False`인 프로바이더(OpenAI)를 폴백에서 제외했다.
+    그 플래그는 셀렉트박스 유무를 정하던 것인데 셀렉트박스가 사라졌으므로, 목록은
+    **모든 프로바이더에서 힌트로** 쓰인다.
+    """
     gateway([], "boom")
     monkeypatch.setattr(config, "DEFAULT_PROVIDER", "OpenAI")
+
+    async def _probe(self, _target):
+        return ["gpt-4o-mini"], ""
+    monkeypatch.setattr(type(registry.get("OpenAI")), "list_models", _probe)
+
     models, error = run(fetch_models("OpenAI"))
-    assert models == [] and error == "boom"
+    assert models == ["gpt-4o-mini"] and "boom" in error
 
 
 def test_fetch_models_reports_failure_when_fallback_also_fails(gateway, monkeypatch):

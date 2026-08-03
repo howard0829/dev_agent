@@ -66,8 +66,11 @@ SDK 정리를 기다리지 않고 **먼저** 호출해 체감 지연을 0으로 
   다른 곳에 복제하지 말 것.
 - `protocol.py` — 와이어 계약(`MessageType`). 재사용 확장의 `shared/protocol.py`와 **필드명 완전 일치**.
 - `llm/` — **LLM 프로바이더 추상화**(ADR-0003). `registry.py`가 프로바이더 SSOT이고
-  `config.llm_providers()`가 여기서 파생한다. `base.py`의 `resolve()`(클라 입력 > `.env`)를
-  연결 테스트와 실행이 공유하므로 "테스트는 통과하는데 실행은 다른 데로"가 생기지 않는다.
+  `config.llm_providers()`가 여기서 파생한다. `base.py`의 `resolve()`를 연결 테스트와 실행이
+  공유하므로 "테스트는 통과하는데 실행은 다른 데로"가 생기지 않는다. 규칙은 항목마다 다르다
+  (ADR-0005): **모델·키는 클라 입력 > `.env`, 엔드포인트는 언제나 `.env`.**
+  ⚠ 클라가 보낸 `base_url`·`vllm_url`·`openai_base_url`을 다시 읽지 말 것 — 구버전 vsix가
+  아직 보내지만 무시하는 것이 의도다(stale 주소가 서버 `.env`를 이기던 반복 사고의 제거).
   프로바이더 추가 = 클래스 1개 + registry 1줄(UI는 `capabilities`로 그려져 vsix 재배포 불필요).
   HTTP는 `Fetcher` 주입 seam이라 테스트가 네트워크 없이 돈다(`tests/test_llm_registry.py`).
   ⚠ **`llm/env.py`는 SDK 서브프로세스 env 조립의 유일한 출처**다(`build_agent_env`).

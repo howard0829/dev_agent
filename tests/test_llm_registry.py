@@ -105,24 +105,21 @@ def test_normalize_base_url(raw, expected):
     assert normalize_base_url(raw) == expected
 
 
-# ── resolve: 클라 입력 > .env ─────────────────────────────────────
+# ── resolve: 모델·키는 클라 입력 > .env, 엔드포인트는 언제나 .env ───
 
-def test_resolve_prefers_client_over_env(env):
+def test_resolve_prefers_client_over_env_for_model_and_key(env):
     env(OPENAI_BASE_URL="https://env.example/v1", OPENAI_MODEL="env-model",
         OPENAI_API_KEY="env-key")
-    target = OpenAIProvider().resolve({
-        "openai_base_url": "https://client.example/v1",
-        "model": "client-model",
-        "api_key": "client-key",
-    })
-    assert (target.base_url, target.model, target.api_key) == \
-           ("https://client.example/v1", "client-model", "client-key")
+    target = OpenAIProvider().resolve({"model": "client-model", "api_key": "client-key"})
+    assert (target.model, target.api_key) == ("client-model", "client-key")
+    # 엔드포인트는 클라가 바꿀 수 없다
+    assert target.base_url == "https://env.example/v1"
 
 
 def test_resolve_falls_back_to_env_when_client_blank(env):
     env(OPENAI_BASE_URL="https://env.example/v1", OPENAI_MODEL="env-model",
         OPENAI_API_KEY="env-key")
-    target = OpenAIProvider().resolve({"openai_base_url": "", "model": "", "api_key": ""})
+    target = OpenAIProvider().resolve({"model": "", "api_key": ""})
     assert (target.base_url, target.model, target.api_key) == \
            ("https://env.example/v1", "env-model", "env-key")
 
@@ -134,14 +131,17 @@ def test_resolve_blank_when_env_also_blank(env):
     assert (target.base_url, target.model, target.api_key) == ("", "", "")
 
 
-def test_resolve_accepts_legacy_client_url_keys(env):
-    """현재 확장은 프로바이더마다 다른 키를 보낸다(Phase 3에서 통일 예정)."""
+@pytest.mark.parametrize("key", ["base_url", "vllm_url", "openai_base_url"])
+def test_resolve_ignores_client_supplied_base_url(env, key):
+    """엔드포인트의 출처는 서버 `.env` 하나다 (ADR-0005).
+
+    ⚠ 이 테스트가 존재하는 이유: 구버전 vsix는 아직 URL을 실어 보낸다. 그 값이 다시
+      먹히기 시작하면 settings.json에 남은 stale 주소가 서버 `.env`를 이기던 회귀가
+      그대로 되살아난다(과거 실측 사고 — "테스트는 통과하는데 실행은 다른 데로 나간다").
+    """
     env(VLLM_BASE_URL="http://env-vllm:8080")
-    assert VllmProvider().resolve({"vllm_url": "http://client:9000"}).base_url \
-        == "http://client:9000/v1"
-    # 통일 후 키(base_url)도 이미 받아들인다
-    assert VllmProvider().resolve({"base_url": "http://client:9000"}).base_url \
-        == "http://client:9000/v1"
+    assert VllmProvider().resolve({key: "http://client:9000"}).base_url \
+        == "http://env-vllm:8080/v1"
 
 
 def test_redacted_never_exposes_key():
@@ -156,13 +156,15 @@ def test_redacted_never_exposes_key():
 def test_capabilities_are_provider_specific():
     assert VllmProvider().capabilities.needs_api_key is False
     assert OpenAIProvider().capabilities.needs_api_key is True
-    # 두 프로바이더 모두 Base URL은 편집 가능(Phase 3에서 정책 변경 여지 있음)
-    assert VllmProvider().capabilities.editable_base_url is True
 
 
 def test_capabilities_as_dict_shape():
-    keys = set(Capabilities().as_dict())
-    assert keys == {"needs_api_key", "supports_model_listing", "editable_base_url"}
+    """플래그는 **프로바이더마다 실제로 다른 것**만 남긴다 (ADR-0005).
+
+    `editable_base_url`·`supports_model_listing`은 두 프로바이더가 같은 값을 갖게 되어
+    폐기했다 — 되살아나면 UI가 다시 분기 없는 분기를 갖게 되므로 여기서 잡는다.
+    """
+    assert set(Capabilities().as_dict()) == {"needs_api_key"}
 
 
 # ── registry ─────────────────────────────────────────────────────
@@ -192,8 +194,9 @@ def test_default_provider_falls_back_when_env_invalid(env):
 
 
 def test_resolve_returns_provider_and_target(env):
-    env(DEFAULT_PROVIDER="OpenAI", OPENAI_BASE_URL="https://x/v1")
-    provider, target = registry.resolve({"provider": "vLLM", "vllm_url": "http://v:8080"})
+    env(DEFAULT_PROVIDER="OpenAI", OPENAI_BASE_URL="https://x/v1",
+        VLLM_BASE_URL="http://v:8080")
+    provider, target = registry.resolve({"provider": "vLLM"})
     assert provider.id == "vLLM"
     assert target.provider == "vLLM" and target.base_url == "http://v:8080/v1"
 
@@ -211,9 +214,24 @@ def test_ui_meta_reflects_env(env):
     assert meta["vLLM"]["default_url"] == "http://vllm:8080"
 
 
+def test_ui_meta_model_falls_back_to_deepassist_model(env):
+    """프로바이더 전용 모델 노브가 없으면 실행이 실제로 쓰는 최종 폴백을 보여준다.
+
+    이 값은 **재연결 때마다 UI 모델 칸을 되돌리는 기준**이기도 하다(ADR-0005). 빈칸을
+    보여주면 사용자는 무엇으로 도는지 알 수 없다 — vLLM은 전용 노브가 없으므로 여기서
+    `DEEPASSIST_MODEL`이 나와야 한다.
+    """
+    env(VLLM_BASE_URL="http://vllm:8080", DEEPASSIST_MODEL="fallback-model")
+    meta = {m["id"]: m for m in registry.ui_meta()}
+    assert meta["vLLM"]["default_model"] == "fallback-model"
+
+
 def test_ui_meta_blank_when_env_unset(env):
-    """요구 2 — `.env`에 값이 없으면 UI 초기값도 빈칸이어야 한다."""
-    env(OPENAI_BASE_URL="", OPENAI_MODEL="", OPENAI_API_KEY="")
+    """요구 2 — `.env`에 값이 없으면 UI 초기값도 빈칸이어야 한다.
+
+    (모델만 예외 — `DEEPASSIST_MODEL` 폴백이 있다. 위 테스트가 그쪽을 고정한다.)
+    """
+    env(OPENAI_BASE_URL="", OPENAI_MODEL="", OPENAI_API_KEY="", DEEPASSIST_MODEL="")
     meta = {m["id"]: m for m in registry.ui_meta()}["OpenAI"]
     assert meta["default_url"] == ""
     assert meta["default_model"] == ""
@@ -352,15 +370,23 @@ def test_test_connection_rejects_empty_model_list(env):
     assert ok is False and "모델이 없습니다" in message
 
 
-# ── 하위 호환 seam (ws/handler.py가 그대로 호출한다) ───────────────
+# ── ws/handler.py가 호출하는 진입점 ────────────────────────────────
 
-def test_legacy_entrypoints_still_exist():
+def test_handler_entrypoints_exist():
     from deepassist import llm
-    assert callable(llm.fetch_vllm_models)
+    assert callable(llm.fetch_models)
     assert callable(llm.test_llm_connection)
 
 
-def test_legacy_test_llm_connection_rejects_unknown_provider():
+def test_test_llm_connection_rejects_unknown_provider():
     from deepassist import llm
     ok, message = run(llm.test_llm_connection(provider="Ollama"))
     assert ok is False and "지원하지 않는" in message
+
+
+def test_test_llm_connection_takes_no_base_url(env):
+    """URL 인자를 되살리면 잡는다 — 엔드포인트의 출처는 서버 `.env` 하나다(ADR-0005)."""
+    import inspect
+    from deepassist import llm
+    params = set(inspect.signature(llm.test_llm_connection).parameters)
+    assert params == {"provider", "api_key", "model"}

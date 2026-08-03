@@ -188,10 +188,11 @@ model_list:
 > 없어 무해하지만, vLLM 측에 키·예산이 도입되면 재검토가 필요하다.
 > 배경·기각한 대안: [`docs/adr/0002-byok-auth-split.html`](docs/adr/0002-byok-auth-split.html).
 
-#### 설정 패널의 모델 목록 = LiteLLM `model_name`
+#### 설정 패널의 모델 = LiteLLM `model_name`
 
-설정 패널은 `GET {LiteLLM}/v1/models`로 **등록된 `model_name` 목록**을 그대로 보여준다.
-사용자가 고른 값이 곧 `ANTHROPIC_MODEL`이 되므로 이름이 어긋날 여지가 없다.
+모델은 **"LLM 모델" 텍스트 칸에 직접 입력**하고, 적은 값이 곧 `ANTHROPIC_MODEL`이 된다.
+입력란 아래에는 `GET {LiteLLM}/v1/models`로 가져온 **등록된 `model_name` 목록**이 참고용으로
+표시된다(선택지가 아니라 힌트 — 조회가 실패해도 입력값은 그대로 쓰인다).
 
 - `model_name`에 `vllm/` · `openai/` 접두사를 쓰면 프로바이더별로 자동 분류된다.
 - **접두사는 강제하지 않는다.** 없는 이름(예: `minimax-m2.5`)은 모든 프로바이더에서 보인다.
@@ -244,10 +245,19 @@ curl http://localhost:8000/api/health
 | `.env` | 설정 패널에서 |
 |---|---|
 | `DEEPASSIST_DEFAULT_PROVIDER` | 미선택 시 활성화될 프로바이더 |
-| `OPENAI_BASE_URL` · `OPENAI_MODEL` | 해당 입력란 초기값 |
+| `VLLM_BASE_URL` · `OPENAI_BASE_URL` | **엔드포인트 — 읽기 전용 표시**(입력란 없음) |
+| `OPENAI_MODEL`(없으면 `DEEPASSIST_MODEL`) | "LLM 모델" 칸의 초기값이자 **재연결 시 되돌아갈 값** |
 | `OPENAI_API_KEY` | API Key 입력란 초기값 |
 
-사용자가 패널에서 입력한 값이 **항상 우선**하고, 비워 보내면 서버 `.env`로 폴백한다.
+패널에서 입력한 **모델·API Key**가 항상 우선하고, 비워 보내면 서버 `.env`로 폴백한다.
+**엔드포인트는 클라가 바꿀 수 없다** — 서버 `.env`가 유일한 출처다.
+
+설정은 **프로바이더별로 따로 보관**된다(모델은 `gtas.providerConfigs`, 키는 OS 키체인).
+vLLM에서 입력한 값이 OpenAI로 따라가지 않고, 되돌아오면 이전 값이 그대로 있다.
+**서버에 (재)연결할 때마다 모델 칸은 서버 `.env` 값으로 초기화**되고 **API Key는 유지**된다 —
+모델 이름의 유효성은 서버 LiteLLM 설정에 달려 있어 서버 기준을 따르는 편이 안전하기 때문이다.
+
+배경·기각한 대안: [`docs/adr/0005-provider-scoped-settings.html`](docs/adr/0005-provider-scoped-settings.html).
 
 **클라이언트의 키 보관 위치** — 설정 패널에 입력한 API Key는 `settings.json`이 아니라
 **OS 키체인**(VSCode SecretStorage)에 저장된다. 따라서 Settings Sync로 동기화되지 않고 설정
