@@ -19,7 +19,7 @@ import os
 import time
 
 from . import config
-from .llm import registry as llm_registry
+from .llm import check_model_ownership, registry as llm_registry
 from .llm.env import AgentEnvSpec, MissingCredential, build_agent_env, redact_env
 from .prompts import DEEPASSIST_TOOL_GUIDE
 from .protocol import MessageType as MT
@@ -339,7 +339,13 @@ def _resolve_target(session: Session):
     **어느 프로바이더를 골라도 같은 모델이 뜬다.** 폴백은 각 프로바이더의 `env_model()`이
     하고, 그래도 비면 `build_agent_env`가 사람이 읽을 수 있는 오류로 막는다.
     """
-    return llm_registry.resolve(session.provider_config)
+    provider, target = llm_registry.resolve(session.provider_config)
+    # ⚠ 연결 테스트와 **같은 함수**로 소속을 확인한다. 실행에만 없으면 "테스트는 막는데
+    #   실행은 통과"가 되어, vLLM을 골라도 OpenAI 모델이 조용히 도는 상태가 된다.
+    ok, message = check_model_ownership(provider.id, target.model)
+    if not ok:
+        raise MissingCredential(message)
+    return provider, target
 
 
 # 실행 오류 분류 — **원인이 확정되는 것만** 사람 말로 바꾼다(추측 금지).

@@ -251,7 +251,7 @@
 
     // 연결 테스트 — LiteLLM에 그 model_name이 등록됐는지 확인한다.
     $('connection-test-btn').addEventListener('click', () => {
-        showPending('🔄 연결 테스트 중...');
+        showPending('🔄 연결 테스트 중... (콜드 스타트면 수십 초 걸릴 수 있습니다)');
         const cfg = collect();
         vscode.postMessage({
             type: 'test_connection',

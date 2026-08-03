@@ -39,6 +39,9 @@ AUTH_MODE_DEFAULT = AUTH_MODE_BYOK
 LITELLM_KEY_HEADER = "x-litellm-api-key"
 # 사용자 벤더 키를 업스트림으로 전달하는 헤더(Anthropic 포맷 규약).
 USER_KEY_HEADER = "x-api-key"
+# LiteLLM `/v1/messages`(Anthropic 포맷)가 요구하는 API 버전 헤더. SDK가 붙이는 것과 같은
+# 값을 서버가 직접 호출할 때도 써야 한다(연결 테스트).
+ANTHROPIC_VERSION = "2023-06-01"
 
 
 class MissingCredential(Exception):

@@ -80,10 +80,13 @@ curl http://localhost:8080/v1/models      # {"data":[{"id":"minimax-m2.5",...}]}
 > OpenAI용 주소가 vLLM에 따라가 401이 났다(`memory/trouble_shootings/vscode-client.md`).
 
 > **설정 패널의 모델 입력.** 드롭다운이 아니라 **텍스트 입력**이고 초기값은 `.env`의
-> `VLLM_MODEL`·`OPENAI_MODEL`이다(프로바이더마다 따로). `연결 확인` 버튼은 그 이름이 LiteLLM에
-> 등록됐는지 확인한다.
-> ⚠ 한계 — 등록 확인은 `config.yaml`에 적혀 있는지만 본다. **LiteLLM은 떠 있고 vLLM이 죽은**
-> 상태도 "연결 OK"로 나온다. 백엔드 생존까지 보려면 LiteLLM `/health`를 직접 확인할 것.
+> `VLLM_MODEL`·`OPENAI_MODEL`이다(프로바이더마다 따로).
+>
+> **`연결 테스트`는 1토큰을 실제로 생성한다.** ① 모델↔프로바이더 소속 → ② LiteLLM 등록 여부
+> → ③ `max_tokens=1` 생성 순으로 확인하므로 **잘못된 API Key·죽은 백엔드·없는 모델이 모두
+> 여기서 걸린다.** OpenAI 선택 시 자기 키로 과금되지만 1토큰이라 사실상 0원이고, vLLM은 무과금.
+> (등록 조회만 하던 버전에서는 잘못된 키가 그대로 통과했다 — 사용자 키가 조회 경로에
+> 등장하지 않기 때문이다.)
 
 ### 2) (외부) LiteLLM — Anthropic ↔ OpenAI 변환, 4000
 
@@ -95,19 +98,22 @@ Agent SDK(Claude Code CLI)는 **Anthropic `/v1/messages` 포맷만** 말하고 v
 
 #### `config.yaml`
 
+⚠ **`model_name`에 `vllm/`·`openai/` 접두사를 붙일 것.** 서버는 이 접두사로만 모델의 소속을
+판단한다. 없으면 판단할 수 없어 **vLLM을 골라도 OpenAI 모델이 그대로 실행된다**(실측 사고).
+
 ```yaml
 model_list:
   # vLLM — 서버 소유 키(또는 없음)
-  - model_name: minimax-m2.5                 # ← 클라가 요청하는 이름 = .env VLLM_MODEL
+  - model_name: vllm/minimax-m2.5            # ← 클라가 요청하는 이름 = .env VLLM_MODEL
     litellm_params:
       model: hosted_vllm/minimax-m2.5        # ← vLLM --served-model-name 과 일치
       api_base: http://localhost:8080/v1
       # api_key: os.environ/VLLM_SHARED_KEY  # vLLM에 --api-key를 걸었을 때만
 
   # OpenAI
-  - model_name: gpt-4o-mini
+  - model_name: openai/glm-5.2               # ← .env OPENAI_MODEL 과 일치
     litellm_params:
-      model: openai/gpt-4o-mini
+      model: openai/glm-5.2
       api_key: os.environ/OPENAI_API_KEY
 
 general_settings:
@@ -126,7 +132,7 @@ litellm --config config.yaml --port 4000
 
 ```
 .env VLLM_MODEL   ==  LiteLLM model_name          (OpenAI는 .env OPENAI_MODEL)
-                      └─ litellm_params.model  ==  vLLM --served-model-name
+   └ vllm/ 접두사        └─ litellm_params.model  ==  vLLM --served-model-name
 ```
 
 > ⚠ **LiteLLM `master_key`를 걸면 현재 서버는 접속하지 못한다.** 프록시 인증 키 노브

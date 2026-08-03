@@ -300,11 +300,12 @@ def test_fetch_models_groups_by_prefix(env, monkeypatch):
     assert openai_models == ["openai/gpt-4o-mini", "minimax-m2.5"]
 
 
-def test_connection_check_uses_litellm_not_provider_endpoint(env, monkeypatch):
-    """⚠ 연결 확인은 **실행이 지나는 곳**(LiteLLM)을 본다.
+def test_connection_test_actually_generates(env, monkeypatch):
+    """⚠ 연결 테스트는 **1토큰을 실제로 생성**한다 — 등록 조회만으로는 부족하다.
 
-    예전에는 프로바이더 엔드포인트를 직접 찔러 "테스트는 실패하는데 실행은 정상"이
-    가능했다(실측 2026-08-03). 이 테스트가 그 회귀를 막는다.
+    조회만 하던 시절에는 사용자 키가 경로에 등장하지 않아 **잘못된 API Key가 통과**했다
+    (실측 2026-08-03). 아래 두 단언이 그 회귀를 막는다: ① 생성 요청이 실제로 나간다
+    ② 업스트림이 401을 주면 실패로 보고한다.
     """
     from deepassist import llm
     from deepassist.llm import litellm_gateway
@@ -313,11 +314,58 @@ def test_connection_check_uses_litellm_not_provider_endpoint(env, monkeypatch):
         return ["vllm/qwen3-32b"], ""
 
     monkeypatch.setattr(litellm_gateway, "list_models", _list)
-    ok, message = run(llm.test_llm_connection(provider="vLLM", model="vllm/qwen3-32b"))
-    assert ok is True and "vllm/qwen3-32b" in message
 
-    ok, message = run(llm.test_llm_connection(provider="vLLM", model="없는모델"))
-    assert ok is False and "없는모델" in message
+    calls: list = []
+
+    async def _ok(provider, target, spec, **kw):
+        calls.append(target.model)
+        return True, "generated"
+
+    monkeypatch.setattr(litellm_gateway, "probe_generation", _ok)
+    ok, message = run(llm.test_llm_connection(provider="vLLM", model="vllm/qwen3-32b"))
+    assert ok is True and calls == ["vllm/qwen3-32b"]
+
+    async def _unauthorized(provider, target, spec, **kw):
+        return False, "HTTP 401 — 인증 실패(API Key 또는 LiteLLM 프록시 키를 확인하세요)"
+
+    monkeypatch.setattr(litellm_gateway, "probe_generation", _unauthorized)
+    ok, message = run(llm.test_llm_connection(provider="vLLM", model="vllm/qwen3-32b"))
+    assert ok is False and "401" in message
+
+
+def test_connection_test_rejects_unregistered_model(env, monkeypatch):
+    from deepassist import llm
+    from deepassist.llm import litellm_gateway
+
+    async def _list(spec, **kw):
+        return ["vllm/qwen3-32b"], ""
+
+    monkeypatch.setattr(litellm_gateway, "list_models", _list)
+    ok, message = run(llm.test_llm_connection(provider="vLLM", model="vllm/absent"))
+    assert ok is False and "vllm/absent" in message
+
+
+def test_model_ownership_is_enforced_on_both_paths(env, monkeypatch):
+    """⚠ vLLM을 골랐는데 `openai/…` 모델이면 **연결 테스트도 실행도** 거부한다.
+
+    한쪽에만 두면 "테스트는 막는데 실행은 통과"가 되어 조용히 다른 백엔드로 나간다.
+    접두사가 없는 이름은 분류 불가라 통과시킨다 — 근거 없이 막으면 정상 구성이 안 돈다.
+    """
+    from types import SimpleNamespace
+    from deepassist import llm
+    from deepassist.llm.env import MissingCredential
+    from deepassist.orchestrator import _resolve_target
+
+    assert llm.check_model_ownership("vLLM", "openai/glm-5.2")[0] is False
+    assert llm.check_model_ownership("vLLM", "vllm/minimax-m2.5")[0] is True
+    assert llm.check_model_ownership("vLLM", "minimax-m2.5")[0] is True     # 분류 불가
+
+    session = SimpleNamespace(provider_config={"provider": "vLLM", "model": "openai/glm-5.2"})
+    with pytest.raises(MissingCredential):
+        _resolve_target(session)
+
+    ok, message = run(llm.test_llm_connection(provider="vLLM", model="openai/glm-5.2"))
+    assert ok is False and "openai" in message
 
 
 def test_agent_env_is_translated_from_gateway_headers(env):

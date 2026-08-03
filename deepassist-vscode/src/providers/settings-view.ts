@@ -176,9 +176,11 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         // (session_init이 패널 열기보다 늦게 와서 아직 시드가 안 됐을 수 있으므로 여기서도 보정.)
         const userProvider = cfg.inspect<string>('llmProvider')?.globalValue;
         const llmProvider = userProvider ?? this.defaultProvider ?? cfg.get<string>('llmProvider', '');
-        // 활성 프로바이더의 저장값. 프로바이더별 보관소가 비어 있으면(구버전에서 올라온 첫
-        // 실행) 공용 설정이던 flat 키를 그 프로바이더의 값으로 본다 — 한 번은 이어받아야
-        // 사용자가 다시 입력하지 않는다.
+        // 활성 프로바이더의 저장값.
+        // ⚠ **flat 키(gtas.model)로 폴백하지 말 것.** 그 값은 프로바이더 구분이 없어서,
+        //   보관소가 비어 있으면(업그레이드 직후) 어느 프로바이더를 열든 옛 공용값이
+        //   뜬다 — 실제로 OpenAI를 골랐는데 minimax-m2.5가 초기값으로 나왔다(2026-08-03).
+        //   비어 있으면 빈 문자열이 정답이다: webview가 서버 .env의 default_model로 채운다.
         const saved = this._settingsOf(llmProvider);
         this.view?.webview.postMessage({
             type: 'init',
@@ -189,7 +191,7 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                     serverUrl: cfg.get<string>('serverUrl', ''),
                     llmProvider,
                     apiKey: this.credentials.get(llmProvider),
-                    model: saved.model || cfg.get<string>('model', ''),
+                    model: saved.model,
                 },
                 providers: this.providers,
                 default_provider: this.defaultProvider,
@@ -323,10 +325,12 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         : Promise<{ ok: boolean; message: string }> {
         return new Promise((resolve, reject) => {
             const id = randomUUID();
+            // 연결 테스트는 1토큰을 **실제로 생성**한다 — 콜드 스타트한 백엔드는 첫 토큰까지
+            // 수십 초가 걸린다. 짧게 잡으면 정상 구성을 "타임아웃"으로 오진한다.
             const timer = setTimeout(() => {
                 this.pendingTests.delete(id);
-                reject(new Error('타임아웃 (15초) — 서버가 LiteLLM에 응답하지 못했습니다'));
-            }, 15000);
+                reject(new Error('타임아웃 (90초) — 서버가 LiteLLM에 응답하지 못했습니다'));
+            }, 90000);
             this.pendingTests.set(id, { resolve, timer });
 
             // 사용자 입력을 **그대로** 보낸다. 빈값이면 서버가 .env로 폴백하고, 그 폴백
