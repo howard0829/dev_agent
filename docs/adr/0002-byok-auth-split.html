@@ -56,9 +56,8 @@
         (<code>{ANTHROPIC_BASE_URL}/v1/messages</code>) → 업스트림</td></tr>
   </table>
   <p><strong>연결 테스트는 LiteLLM을 지나지 않으므로 이 ADR의 전제 위반을 원리적으로 잡을 수
-  없다.</strong> 통과는 "키와 엔드포인트가 유효하다"까지만 뜻한다 — 이것이
-  <a href="0004-model-namespace.html">ADR-0004</a>의 "연결 테스트를 LiteLLM 경유 1토큰 생성으로"
-  안의 실증 근거다(한 번 구현됐다가 되돌려졌다: <code>6048a1e</code> → <code>fe26223</code>).</p>
+  없다.</strong> 통과는 "키와 엔드포인트가 유효하다"까지만 뜻한다 — LiteLLM 쪽은 아래
+  §검증의 curl로 <strong>따로</strong> 확인해야 한다.</p>
   <p>전제 설정의 전체 샘플을 리포에 두었다 —
   <code><a href="../../litellm.config.sample.yaml">litellm.config.sample.yaml</a></code>.
   경위·교훈은 <code>memory/trouble_shootings/core-infra.md</code>.</p>
