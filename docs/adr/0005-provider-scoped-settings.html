@@ -209,9 +209,11 @@ if (c.llmProvider !== cfg.get('llmProvider', '')) {
   <code>resolve().base_url</code>은 <code>.env</code> 그대로인지(표시만 감추고 실행은 그대로).
   음성 대조 확인: vLLM을 True로 되돌리면 실패.</li>
   <li><code>tests/test_model_listing.py</code> — 폴백에 프로바이더별 예외가 없는지.</li>
-  <li>실측(테스트로 잡히지 않음) — vLLM에서 모델 입력 → OpenAI 전환 시 <strong>OpenAI 칸의
-  값이 보이는지</strong>, 다시 vLLM으로 돌아오면 이전 값이 살아 있는지, 서버 재시작 후
-  모델이 <code>.env</code> 값으로 돌아오고 <strong>API Key는 남아 있는지</strong>.</li>
+  <li><b>실측 — 완료 (2026-08-04, 운영 환경).</b> 테스트로 잡히지 않는 영역(VSCode 설정·키체인
+  왕복 · webview 렌더링)을 실제 vsix 설치 후 조작으로 확인했다: vLLM↔OpenAI 전환 시
+  <strong>각자의 값이 유지</strong>되고, 재연결 후 <strong>모델만 <code>.env</code>로 돌아오며
+  API Key는 남고</strong>, vLLM 선택 시 엔드포인트 줄이 보이지 않는다. 이 ADR의 결정이
+  의도대로 동작함.</li>
 </ul>
 
 <div class="note box">

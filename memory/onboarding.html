@@ -99,9 +99,9 @@
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전트 루프 대신 <b>Claude Agent SDK를 core로 감싸고</b>, 워크스페이스 도구를 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조·개발 환경·최초 query부터 출력까지의 처리 흐름을 개발자가 이해할 수 있도록 설명하는 가이드다.</p>
   <div class="meta">
     <span class="tag">릴리스 <b>v0.2.0-beta.2</b> (2차 베타)</span>
-    <span class="tag">문서버전 <b>v1.13</b></span>
+    <span class="tag">문서버전 <b>v1.14</b></span>
     <span class="tag">기준 커밋 <b>63dda8b+</b></span>
-    <span class="tag">최종 갱신 <b>2026-08-03</b></span>
+    <span class="tag">최종 갱신 <b>2026-08-04</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
     <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
   </div>
@@ -113,8 +113,8 @@
 ③ UI 입력 키·URL 미반영(<b>진짜 원인은 LiteLLM <code>forward_llm_provider_auth_headers</code> 누락</b>이었고,
 URL은 입력 자체를 폐기해 서버 <code>.env</code>로 일원화) ·
 ④ 연결 테스트가 UI 입력값이 아닌 서버 설정으로 검사하던 문제(실행과 <code>resolve()</code> 공유).
-<b>남은 것</b> — ① 병렬 서브에이전트 <b>회수 실패 로그</b>(로그 버그인지 실제 미회수인지 <b>여전히 미판별</b>) ·
-클라 <code>v0.1.22~0.1.23</code> 설정 패널 개편의 <b>실측 확인 미완</b>.
+<b>남은 것은 1건</b> — ① 병렬 서브에이전트 <b>회수 실패 로그</b>(로그 버그인지 실제 미회수인지 <b>여전히 미판별</b>).
+클라 <code>v0.1.22~0.1.23</code> 설정 패널 개편은 <b>운영 환경 실측 완료</b>(2026-08-04).
 ⚠ 연결 테스트는 <b>LiteLLM을 지나지 않는다</b> — 통과해도 LiteLLM 오설정은 걸리지 않는다(의도된 범위).
 상세는 <a href="#limits" style="color:inherit;text-decoration:underline">§10 알려진 제약</a>.</div>
 
@@ -479,11 +479,10 @@ bash -n start.sh</code></pre>
 <h2 id="limits">10. 알려진 제약 · 미완 (§11 검증 영역)</h2>
 
 <h3>10-0. <code>v0.2.0-beta.2</code> 미해결 이슈 (2차 베타 시점)</h3>
-<p>아래는 <b>2026-08-03(<code>63dda8b</code>) 기준으로 열려 있는</b> 이슈다. 다음 리비전의 작업 목록이며, 해소되면 이 표에서 지우고 §12에 한 줄 남긴다.</p>
+<p>아래는 <b>2026-08-04 기준으로 열려 있는</b> 이슈다 — <b>1건</b>. 다음 리비전의 작업 목록이며, 해소되면 이 표에서 지우고 §12에 한 줄 남긴다.</p>
 <div class="scroll"><table>
 <tr><th>#</th><th>증상</th><th>현재 판단</th></tr>
 <tr><td><b>B-1</b><br><span class="muted">1차에서 이월</span></td><td><b>병렬 서브에이전트 — 회수 실패 로그.</b> 기능 자체는 검증됐으나, 서버 로그에 산출물을 <b>회수하지 못했다</b>는 메시지가 계속 남는다.</td><td><b>여전히 미판별</b> — 로그 출력만의 버그인지, 실제로 회수가 안 되는데 서버 안전망(§6 ⑦-b)이 가려주고 있는 것인지 확정되지 않았다. 판별 단서는 §10의 “루프 종료 사유 확정 로깅”과 턴 종료 요약(<code>turn_harvests</code>) 대조. <b>1차 베타 이후 진전 없음</b>(다른 작업이 선행됐다).</td></tr>
-<tr><td><b>B-5</b><br><span class="muted">신규</span></td><td><b>설정 패널 개편(<code>v0.1.22~0.1.23</code>)의 실측 미완.</b> 프로바이더별 값 분리·재연결 시 모델 초기화·vLLM 엔드포인트 비표시가 실제 vsix에서 의도대로 도는지 확인되지 않았다.</td><td><b>테스트로는 잡히지 않는 영역</b> — 서버측 계약은 <code>tests/</code> 96건이 덮지만, VSCode 설정/키체인 왕복과 webview 렌더링은 실제 설치 후 조작으로만 확인된다. 확인 항목: ① vLLM↔OpenAI 전환 시 각자 값이 유지되는가 ② 재연결 후 모델만 <code>.env</code>로 돌아오고 <b>API Key는 남는가</b> ③ vLLM 선택 시 엔드포인트 줄이 사라지는가.</td></tr>
 </table></div>
 <p class="muted">⚠ 1차 베타의 <b>B-2·B-3·B-4는 해소</b>됐다(경위는 <a href="#changelog" style="color:inherit;text-decoration:underline">§12 v1.13</a>). 특히 B-3의 진짜 원인은 서버·클라 어느 쪽도 아닌 <b>리포 밖 LiteLLM <code>config.yaml</code></b>이었다 — 증상 시점이 클라 대개편과 겹쳐 오진을 불렀다. “직전 커밋까지 동작했다”를 인과로 읽지 말 것(경계를 넘는 설정 변경은 git log에 남지 않는다).</p>
 
@@ -530,6 +529,7 @@ LiteLLM 경유 경로는 <b>분리된 절차</b>로 확인한다: 리포 루트 
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.14</b></td><td>2026-08-04</td><td><code>fc80f4c+</code></td><td><b>B-5 해소 — 설정 패널 개편의 운영 환경 실측 완료.</b> 클라 <code>v0.1.22~0.1.23</code>의 프로바이더별 값 분리·재연결 시 모델 초기화·vLLM 엔드포인트 비표시가 <b>실제 vsix에서 모두 의도대로 동작</b>함을 확인했다(① 전환 시 각자 값 유지 ② 재연결 후 모델만 <code>.env</code>로 복귀하고 API Key는 유지 ③ vLLM 선택 시 엔드포인트 줄 비표시). §10-0에서 B-5를 지우고 <b>B-1 1건만</b> 남겼다. 리비전 보고서 <code>docs/rev_history/2026-08-03_provider-scoped-settings.html</code> 신규 — <b>여러 번 번복된 항목(모델 목록 용도 · Base URL 표시 범위 · 연결 테스트 범위 · 클라 버전 번호)은 최종 상태 1건만</b> 기록했다(번복 자체가 결정인 "연결 테스트 범위 철회"만 그 사실을 명시). 코드 변경 없음.</td></tr>
 <tr><td><b>v1.13</b></td><td>2026-08-03</td><td><code>63dda8b+</code></td><td><b>2차 베타 릴리스 <code>v0.2.0-beta.2</code> 표기 — 1차 미해결 4건 중 3건 해소.</b>
 <b>B-2 해소</b>: Agent SDK가 서버 <code>~/.claude/settings.json</code>에 연결되던 경로를 <code>setting_sources=[]</code>로 끊었다(<code>skills</code> 옵션이 SDK 0.1.70+에서 setting_sources를 <code>["user","project"]</code>로 되돌리던 것이 원인 — <code>memory/trouble_shootings/core-infra.md</code>). 함께 묶여 있던 “LiteLLM 의존”은 결함이 아니라 <b>결정</b>이므로(ADR-0001) 이슈에서 뺐다.
 <b>B-3 해소</b>: UI 입력 키·URL 미반영. <b>URL</b>은 입력 자체를 폐기하고 서버 <code>.env</code>를 유일한 출처로 만들었다(ADR-0005 — 클라가 보낸 URL은 서버가 읽지 않는다. stale 값이 <code>.env</code>를 이기던 반복 사고의 제거). <b>키</b>의 진짜 원인은 서버·클라 어느 쪽도 아닌 <b>리포 밖 LiteLLM <code>config.yaml</code>에 <code>forward_llm_provider_auth_headers: true</code>가 없던 것</b>이었다 — 키는 <code>x-api-key</code>로 끝까지 갔고 LiteLLM이 전달하지 않고 버려, 양쪽 로그 어디에도 흔적이 남지 않았다. 재발 방지로 <code>litellm.config.sample.yaml</code>(전체 샘플 + 검증 curl)을 리포에 두고 README·<code>.env.sample</code>에서 링크했다.

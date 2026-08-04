@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>2026-08-03 · LLM 설정을 프로바이더 단위로 분리 + BYOK 전제 문서화 (v0.2.0-beta.2)</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+  h1 { font-size: 1.5rem; border-bottom: 2px solid #d0d7de; padding-bottom: .4rem; }
+  h2 { font-size: 1.18rem; margin-top: 2rem; border-left: 4px solid #3794ff; padding-left: .5rem; }
+  h3 { font-size: 1.0rem; margin-top: 1.4rem; color: #24292f; }
+  code { background: #f6f8fa; padding: .1em .35em; border-radius: 4px; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .92rem; }
+  th, td { border: 1px solid #d0d7de; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .note { background: #ddf4ff; border-left: 4px solid #3794ff; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .ok   { background: #e6ffec; border-left: 4px solid #1a7f37; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk { background: #ffebe9; border-left: 4px solid #cf222e; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk b:first-child { color: #cf222e; }
+  .filemeta { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; color: #57606a; margin: .2rem 0 .5rem; }
+  pre { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: .7rem .9rem; overflow-x: auto; font-size: .82rem; line-height: 1.5; }
+  pre code { background: none; padding: 0; font-size: 1em; }
+</style>
+</head>
+<body>
+<h1>LLM 설정을 프로바이더 단위로 분리 + BYOK 전제 문서화</h1>
+<p><strong>날짜</strong> 2026-08-03 · <strong>커밋</strong> <code>db2690d</code> ·
+<code>643abde</code> · <code>d64805c</code> · <code>63dda8b</code> ·
+<strong>릴리스</strong> <code>v0.2.0-beta.2</code> (클라 <code>v0.1.23</code>) ·
+<strong>범위</strong> vscode-client + core/infra</p>
+<p class="filemeta">신규 <code>litellm.config.sample.yaml</code> ·
+<code>docs/adr/0005-provider-scoped-settings.html</code> ·
+설계 근거 <a href="../adr/0005-provider-scoped-settings.html">ADR-0005</a> ·
+<a href="../adr/0002-byok-auth-split.html">ADR-0002</a></p>
+
+<div class="note">
+<b>한 줄 요약</b> — ① 프로바이더는 둘인데 <b>설정 칸이 하나</b>라 vLLM 값이 OpenAI에 그대로
+남던 문제를, 전환 시 값을 지우는 회피 대신 <b>칸 자체를 프로바이더별로 분리</b>해 없앴다.
+② 그 직후 보고된 "연결 테스트는 통과하는데 에이전트만 실패"는 <b>클라 회귀가 아니라 리포 밖
+LiteLLM <code>config.yaml</code></b> 문제였고, 재발 방지로 전제 설정을 샘플로 리포에 들였다.
+</div>
+
+<div class="warn">
+<b>이 문서의 기록 원칙</b> — 이번 리비전은 같은 지점을 <b>여러 번 번복</b>했다(모델 목록의
+용도, Base URL 표시 범위, 클라 버전 번호, 연결 테스트 범위). 아래는 <b>최종 상태 1건만</b>
+적는다. 중간 단계를 좇지 않아야 다음 사람이 지금 코드를 그대로 읽을 수 있다. 번복 자체가
+결정인 항목(연결 테스트 범위 <b>철회</b>)만 그 사실을 명시한다.
+</div>
+
+<h2>1. 증상</h2>
+
+<p>사용자 신고 — <b>"vLLM에서 URL·모델을 입력해 쓰다가 OpenAI를 눌렀는데 vLLM에서 설정한
+값이 그대로 적용된다."</b></p>
+
+<p>증상은 이미 알려져 있었고 대응 코드도 있었다. 문제는 그 대응이 <b>회피</b>였다는 것이다.</p>
+
+<pre><code>// v0.1.15 settings-view.ts — 전환을 감지해 '지우는' 처리
+if (c.llmProvider !== cfg.get('llmProvider', '')) {
+    c.model = '';
+    c.baseUrl = '';
+}</code></pre>
+
+<div class="risk">
+<b>왜 회피인가</b> — 원인은 "칸이 하나뿐"인데 고친 것은 "따라온 값을 지운다"였다. 그래서
+① <b>지우는 목록에 없던 API Key는 계속 따라다녔고</b>(OpenAI 키가 사내 vLLM 요청에 실림 —
+ADR-0002가 막으려던 누출), ② 되돌아왔을 때 이전 프로바이더의 값도 함께 잃었으며,
+③ 그럼에도 사용자에게는 여전히 "값이 따라온다"로 보였다.
+</div>
+
+<h2>2. 수정 — 최종 상태</h2>
+
+<h3>2.1 설정 저장소를 프로바이더 단위로 분리</h3>
+
+<table>
+<tr><th>값</th><th>v0.1.15 (공유)</th><th>최종 (프로바이더별)</th></tr>
+<tr><td>모델</td><td><code>gtas.model</code></td><td><code>gtas.providerConfigs</code> = <code>{ "&lt;id&gt;": { "model": "…" } }</code></td></tr>
+<tr><td>API Key</td><td>키체인 <code>deepassist.apiKey</code></td><td>키체인 <code>deepassist.apiKeys</code> = <code>{ "&lt;id&gt;": "…" }</code></td></tr>
+<tr><td>Base URL</td><td><code>gtas.baseUrl</code></td><td><b>폐기</b> — 서버 <code>.env</code>가 유일한 출처</td></tr>
+</table>
+
+<p>섞일 저장소가 없으므로 "전환 시 지운다" 보정을 함께 제거했다. 구 값은 <code>extension.ts</code>
+<code>migrateToProviderScopedSettings</code>가 1회 이관한다(<code>gtas.model</code>은 그때
+선택돼 있던 프로바이더 칸으로, <code>gtas.baseUrl</code>은 옮길 곳이 없어 삭제).</p>
+
+<p>키를 <b>시크릿 하나에 JSON 맵</b>으로 둔 이유: 프로바이더 목록은 서버가 <code>session_init</code>으로
+늦게 알려주는데, 키마다 별도 시크릿을 쓰면 <code>activate</code> 시점에 무엇을 읽어야 할지
+알 수 없다(<code>CredentialStore</code>는 동기 <code>get()</code>을 위해 캐시를 미리 채워야 한다).</p>
+
+<h3>2.2 엔드포인트는 서버 <code>.env</code> 하나 — 표시조차 프로바이더가 정한다</h3>
+
+<p><code>resolve()</code>가 언제나 <code>env_base_url()</code>을 쓴다. 클라가 보낸
+<code>base_url</code>·<code>vllm_url</code>·<code>openai_base_url</code>은 <b>읽지 않는다</b>
+— 구버전 vsix가 계속 보내지만 무시되며, 그 결과 stale 주소가 <code>.env</code>를 이기던 회귀가
+구조적으로 사라졌다.</p>
+
+<p>표시 여부는 <code>capabilities.exposes_endpoint</code>가 정한다 — <b>vLLM은 False</b>(사내망
+주소를 내보내지 않는다), OpenAI는 True.</p>
+
+<div class="warn">
+<b>핵심</b> — UI에서 숨기는 것이 아니라 <b><code>ui_meta()</code>가 <code>default_url</code>을
+보내지 않는다</b>. 숨기기만 하면 주소는 <code>session_init</code>에 실려 webview에 도달하고
+개발자 도구에서 그대로 보인다. 그래서 클라는 "비공개"와 "미설정"을 구분할 수 없는데, 이는
+의도한 바다 — 미설정은 UI 문구가 아니라 <b>연결 테스트</b>가 알린다.
+</div>
+
+<h3>2.3 모델은 텍스트 입력, 목록 힌트는 없음</h3>
+
+<p>양쪽 프로바이더 모두 <b>"LLM 모델"</b> 텍스트 칸에 직접 입력한다(전에는 vLLM만 셀렉트,
+라벨도 "모델"/"모델명"으로 갈렸다). 모델명 유효성을 알려주는 경로는 <b>"🔌 연결 테스트"
+하나</b>다.</p>
+
+<p>확장은 <code>fetch_models</code>를 <b>요청하지 않는다.</b> 서버 핸들러와 protocol 메시지는
+<b>구버전 vsix용으로 존치</b>한다 — 죽은 코드가 아니라 하위호환 경로다.</p>
+
+<h3>2.4 재연결마다 모델만 서버 <code>.env</code> 값으로 초기화</h3>
+
+<p><code>session_init</code>마다 <code>setProvidersFromServer()</code>가 각 프로바이더 칸의
+모델을 서버 <code>default_model</code>로 되돌린다. 모델 이름의 유효성은 서버 LiteLLM 설정에
+달려 있어, 서버 구성이 바뀌면 클라에 남은 이름은 그 순간 무효가 되기 때문이다.</p>
+
+<div class="warn">
+<b>API Key는 되돌리지 않는다</b> — 사용자 자격증명이고 서버가 대신 정할 값이 아니다
+(<code>.env</code>의 키는 폴백일 뿐). 초기화를 "값 종류와 무관한 일괄 규칙"으로 만들지 말 것.
+</div>
+
+<h3>2.5 capabilities는 실제로 갈리는 것만</h3>
+
+<pre><code>Capabilities(needs_api_key: bool, exposes_endpoint: bool)
+
+VllmProvider:   needs_api_key=False, exposes_endpoint=False
+OpenAIProvider: needs_api_key=True,  exposes_endpoint=True</code></pre>
+
+<p><code>editable_base_url</code>·<code>supports_model_listing</code>은 <b>폐기</b>했다 — 두
+프로바이더가 같은 값을 갖게 되어 분기가 아니라 <b>분기의 시늉</b>이 됐고, UI와 서버 양쪽에
+죽은 갈래를 남겼다. ADR-0003의 "클라는 프로바이더 이름을 모른다"는 그대로 유지된다.</p>
+
+<h2>3. 오진 — "연결 테스트는 통과, 에이전트만 실패"</h2>
+
+<p>위 개편 직후 <b>"UI에서 API Key를 넣고 연결 테스트는 통과하는데 에이전트는 인증 실패"</b>가
+보고됐다. <b>"프로바이더 차원을 만든 커밋 직전까지는 동작했다"</b>는 관찰이 함께 있어
+클라이언트 회귀로 의심됐고, 실제로 그 방향으로 조사가 진행됐다.</p>
+
+<p><b>원인은 리포 밖이었다</b> — LiteLLM <code>config.yaml</code>에
+<code>litellm_settings.forward_llm_provider_auth_headers: true</code>가 없었다.
+<code>llm/env.py</code>는 사용자 키를 <code>ANTHROPIC_API_KEY</code> → <code>x-api-key</code>로
+정상 전달하는데, 이 옵션이 없으면 LiteLLM이 그 헤더를 업스트림으로 넘기지 않고 버린다.
+<b>키는 끝까지 잘 갔고 LiteLLM에서 멈춘 것</b>이라, 클라·서버 어느 쪽 로그에도 "키가 없다"는
+흔적이 남지 않았다.</p>
+
+<h3>3.1 왜 클라이언트를 의심하게 되는가 — 두 경로가 겹치지 않는다</h3>
+
+<table>
+<tr><th></th><th>지나는 곳</th></tr>
+<tr><td>🔌 연결 테스트</td><td>DeepAssist → <b>프로바이더 엔드포인트 직접</b> (<code>{OPENAI_BASE_URL}/models</code>)</td></tr>
+<tr><td>에이전트 실행</td><td>DeepAssist → <b>LiteLLM</b> (<code>{ANTHROPIC_BASE_URL}/v1/messages</code>) → 업스트림</td></tr>
+</table>
+
+<div class="risk">
+<b>연결 테스트는 LiteLLM을 지나지 않으므로 LiteLLM 오설정을 원리적으로 잡을 수 없다.</b>
+통과는 "키와 엔드포인트가 유효하다"까지만 뜻하는데, UI 문구는 그보다 넓게 읽힌다.
+1차 베타의 <b>B-4(연결 테스트 위양성)</b>가 사실상 이 형태로 재발한 것이다.
+</div>
+
+<h3>3.2 재발 방지</h3>
+
+<ul>
+<li><b><code>litellm.config.sample.yaml</code></b>(신규) — 복사해 쓰는 전체 샘플.
+<code>forward_llm_provider_auth_headers</code>를 최상단 함정으로, <code>litellm_params.api_key</code>
+하드코딩 시 BYOK가 무력화된다는 경고, vLLM은 BYOK 대상이 아님(LiteLLM 이슈 #15237), 검증 curl 2종.</li>
+<li>README · <code>.env.sample</code> — 샘플 링크와 함께 <b>"연결 테스트로는 못 잡는다"</b>를 명시.</li>
+<li>루트 <code>CLAUDE.md</code> 확산 표의 LiteLLM 행에 전제와 오진 증상 등재.</li>
+</ul>
+
+<h2>4. 번복된 항목 — 최종 상태만</h2>
+
+<table>
+<tr><th>항목</th><th>최종 상태</th></tr>
+<tr><td>모델 목록(LiteLLM <code>model_name</code>)의 용도</td>
+    <td><b>UI에서 폐기.</b> 모델은 텍스트 입력이고 유효성은 연결 테스트가 담당한다.
+    힌트와 연결 테스트는 실패 조건이 달라(전자는 LiteLLM 조회, 후자는 프로바이더 엔드포인트)
+    서로 다른 말을 할 수 있었다. 서버 <code>fetch_models</code>는 구버전 vsix용으로 존치.</td></tr>
+<tr><td>Base URL 표시</td>
+    <td><code>capabilities.exposes_endpoint</code>로 프로바이더가 결정. vLLM 비노출 ·
+    OpenAI 읽기 전용 표시. <b>입력란은 어느 쪽도 없다.</b></td></tr>
+<tr><td>연결 테스트 범위</td>
+    <td><b>철회됨</b> — LiteLLM 경유 생성 요청으로 넓히는 안(ADR-0004 §4)은 추진하지 않는다.
+    사용자 예산을 소모하는 검사를 UI 버튼에 두는 맞바꿈을 받아들이지 않기로 했다.
+    LiteLLM 경유 경로는 <b>분리된 curl 절차</b>로 확인한다.
+    <i>(번복 자체가 결정이라 명시한다.)</i></td></tr>
+<tr><td>클라 버전 번호</td>
+    <td><code>0.1.23</code>. <code>0.1.16</code>~<code>0.1.21</code>은 이전에 배포됐다가
+    revert된 번호라(<code>bb96484</code>) 건너뛰었다 — 그 vsix를 설치한 환경에서는 같거나
+    낮은 번호가 <b>업데이트로 인식되지 않는다.</b></td></tr>
+</table>
+
+<h2>5. 검증</h2>
+
+<h3>5.1 자동 (<code>tests/</code> 96 passed)</h3>
+<table>
+<tr><th>고정한 것</th><th>음성 대조</th></tr>
+<tr><td><code>resolve()</code>가 클라가 보낸 URL 3종(<code>base_url</code>·<code>vllm_url</code>·
+    <code>openai_base_url</code>)을 <b>무시</b>하는가</td>
+    <td>종전 구현(클라 URL 우선)으로 되돌리자 <b>3케이스 모두 실패</b> — 확인 후 복구</td></tr>
+<tr><td><code>exposes_endpoint=False</code>인 프로바이더의 <code>ui_meta().default_url</code>이
+    빈 값이면서 <code>resolve().base_url</code>은 <code>.env</code> 그대로인가</td>
+    <td>vLLM을 True로 되돌리자 <b>2건 실패</b> — 확인 후 복구</td></tr>
+<tr><td><code>Capabilities.as_dict()</code> 모양 · <code>test_llm_connection</code> 시그니처에
+    URL 인자가 없는가 · 모델 목록 폴백에 프로바이더별 예외가 없는가</td>
+    <td>—</td></tr>
+</table>
+
+<h3>5.2 정적</h3>
+<p><code>tsc --noEmit</code> · <code>node --check</code> · production 번들 빌드 +
+<b>로드 스모크</b>(<code>vscode</code> 스텁 주입) · <code>py_compile</code> · 샘플 YAML 파싱.</p>
+
+<h3>5.3 실측 — 운영 환경, 완료 (2026-08-04)</h3>
+<div class="ok">
+<b>테스트로는 잡히지 않는 영역</b>(VSCode 설정·키체인 왕복 · webview 렌더링)을 실제 vsix
+설치 후 조작으로 확인했다. <b>모두 의도대로 동작</b>:
+① vLLM↔OpenAI 전환 시 <b>각자의 값이 유지</b>되고 되돌아와도 살아 있다 ·
+② 재연결 후 <b>모델만 <code>.env</code>로 돌아오고 API Key는 남는다</b> ·
+③ vLLM 선택 시 엔드포인트 줄이 보이지 않는다.
+</div>
+
+<h2>6. 교훈</h2>
+
+<ul>
+<li><b>"전환 시 값을 지운다"가 나오면 대개 저장소 설계가 틀린 것이다.</b> 지우는 규칙은 지울
+항목을 하나 빠뜨리는 순간(여기선 API Key) 조용히 뚫린다 — 섞이면 안 되는 값은
+<b>섞일 수 없는 자리</b>에 둔다.</li>
+<li><b>클라가 보낼 수 있는 값은 언젠가 stale이 되어 서버 <code>.env</code>를 이긴다.</b>
+1회 마이그레이션으로 청소해도 보낼 수 있는 한 다시 쌓인다(ADR-0004 → 0005의 경로).
+서버 사실은 서버만 정하게 한다.</li>
+<li><b>감출 값은 "UI에서 숨기기"로 감춰지지 않는다</b> — webview로 보낸 순간 개발자 도구에
+보인다. 숨길 것이면 보내지 않는다.</li>
+<li><b>같은 사실을 알려주는 UI 경로를 둘 두지 말 것</b> — 모델 유효성을 "목록 힌트"와
+"연결 테스트" 둘이 말하게 했더니 실패 조건이 달라 서로 어긋났다. 진단은 한 곳으로 모은다.</li>
+<li><b>"A는 되는데 B는 안 된다"면 A와 B가 같은 경로를 지나는지부터 확인한다.</b> 검증 수단이
+<b>무엇을 덮지 않는지</b> 모르면 그 통과는 오히려 수사를 잘못된 곳으로 보낸다.</li>
+<li><b>시점의 우연을 인과로 읽지 말 것.</b> "직전 커밋까지 동작했다"는 강력해 보이지만,
+그 사이에 <b>리포 밖 설정</b>이 바뀌었을 수 있다 — 경계를 넘는 변경은 git log에 남지 않는다.</li>
+<li><b>리포가 기동하지 않는 외부 컴포넌트라도, 이 리포의 기본값이 전제로 삼는 설정은 샘플로
+들고 있어야 한다.</b> <code>byok</code>가 기본값인 이상 LiteLLM 설정은 "남의 일"이 아니다.</li>
+</ul>
+
+<h2>7. 남은 것</h2>
+
+<ul>
+<li><b>B-1</b>(1차 베타에서 이월) — 병렬 서브에이전트 회수 실패 로그. 로그 버그인지 실제
+미회수인지 <b>여전히 미판별</b>. 이번 리비전에서 진전 없음.</li>
+<li>ADR-0002 §검증 ② — BYOK가 실제로 <b>사용자 계정에 과금</b>되는지는 OpenAI 대시보드로
+확인해야 확정된다(에이전트가 도는 것만으로는 절반만 확인된 것이다).</li>
+</ul>
+
+<p class="filemeta">관련 — <a href="../adr/0005-provider-scoped-settings.html">ADR-0005</a> ·
+<a href="../adr/0002-byok-auth-split.html">ADR-0002</a> ·
+<code>memory/trouble_shootings/vscode-client.md</code> ·
+<code>memory/trouble_shootings/core-infra.md</code> ·
+<code>memory/onboarding.html</code> v1.14</p>
+
+</body>
+</html>
