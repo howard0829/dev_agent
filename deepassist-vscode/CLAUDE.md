@@ -36,6 +36,24 @@ VSCode API 계열)는 밀리초 단위로 끝나거나 취소 가능한 API가 �
 (둘 중 하나만 하면 신호가 무시되거나 로그가 거짓말을 한다).
 서버 쪽 전체 규칙: [`deepassist/ws/CLAUDE.md`](../deepassist/ws/CLAUDE.md) "불변식: 사용자의 중단 조작".
 
+## ⚠ 불변식: 인코딩을 UTF-8로 단정하지 않는다 (`executor/`)
+
+`Buffer.toString()`(인자 없음)과 `fs.readFile(p, 'utf-8')`은 "인코딩을 안 정한 것"이 아니라
+**UTF-8이라고 단정한 것**이다. 멀티 OS 불변식은 경로·셸뿐 아니라 **인코딩**에도 적용된다 —
+한국어 Windows에서 WSL·Git Bash가 없으면 셸이 PowerShell로 폴백하고 그 출력은 **CP949**다.
+판별은 `executor/text-encoding.ts` 한 곳이 담당한다.
+
+- **하위 프로세스 출력** — 청크를 `Buffer[]`로 모아 **종료 시 한 번** `decodeProcessOutput`.
+  청크마다 디코딩하면 멀티바이트 문자가 **청크 경계**에서 잘려 UTF-8 환경에서도 깨진다.
+- **파일 읽기** — `_readTextFile`/`decodeFileBuffer`. `editable=false`(레거시·UTF-16·바이너리)면
+  **Edit/Write/MultiEdit는 거부**한다. UTF-8로 덮어쓰면 인코딩이 조용히 바뀌고 원문이
+  비가역 손상되며 되돌리기로도 복구되지 않는다.
+- ⚠ **인코딩을 자동 변환하지 말 것** — 사용자의 결정이다. 막고 안내한다.
+- ⚠ **코드페이지를 949로 박지 말 것** — `chcp`로 실측(1회 캐시)하고, 모르면 **모른다고 출력에
+  남긴다.** 근사 매핑은 "그럴듯하게 깨진" 텍스트를 만들어 원인 추적을 더 어렵게 한다.
+
+경위: [트러블슈팅 2026-08-04](../memory/trouble_shootings/vscode-client.md).
+
 ## ⚠ 불변식: 재연결 상태머신 (`ws-client.ts`)
 
 서버 재시작·네트워크 절단은 **정상 시나리오**다. 여기가 깨지면 "상태바는 연결됨인데 쿼리가

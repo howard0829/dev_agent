@@ -26,6 +26,9 @@ import * as tls from 'tls';
 import { fetch as undiciFetch, ProxyAgent, Agent, type Dispatcher } from 'undici';
 import { detectShell } from './shell-detector';
 import { checkCatastrophic } from './dangerous-commands';
+import {
+    decodeFileBuffer, decodeProcessOutput, trimIncompleteUtf8Tail, type DecodedFile,
+} from './text-encoding';
 
 export interface ToolResult {
     output: string;
@@ -151,8 +154,13 @@ export class ToolExecutor {
         }
         // 되돌리기 취소용으로 현재(변경 후) 콘텐츠 캡처. 단, 이미 되돌려진 상태
         // (파일==before)면 덮어쓰지 않음 — 반복 토글 시 after 캐시 손상 방지.
+        // 캐시(_captureBefore)는 BOM을 포함한 원본 형태로 들고 있으므로 디스크도 같은 기준으로
+        // 읽어야 비교가 성립한다 — 'utf-8' 고정 읽기는 BOM 유무에서 어긋난다.
         let current = '';
-        try { current = await fs.readFile(absPath, 'utf-8'); } catch { current = ''; }
+        try {
+            const dec = decodeFileBuffer(await fs.readFile(absPath));
+            current = this._withBom(dec, dec.text);
+        } catch { current = ''; }
         if (current !== before) {
             this._afterContentCache.set(absPath, current);
         }
@@ -258,6 +266,59 @@ export class ToolExecutor {
     }
 
     /**
+     * 텍스트 파일 읽기 — 인코딩을 **판별해서** 디코딩한다.
+     *
+     * ⚠ `fs.readFile(p, 'utf-8')`을 직접 쓰지 말 것. 한국어 Windows에 흔한 CP949 소스를
+     *   UTF-8로 오해석하면 한글이 U+FFFD()가 되고, 그 문자열로 Edit이 성공하면 쓰기가
+     *   파일 전체를 UTF-8로 다시 써서 손상이 디스크에 확정된다(되돌리기로도 복구 불가).
+     */
+    private async _readTextFile(fullPath: string): Promise<DecodedFile> {
+        return decodeFileBuffer(await fs.readFile(fullPath));
+    }
+
+    /** 파일 앞부분만 읽는다(대용량 파일의 인코딩 판별용). */
+    private async _readHead(fullPath: string, bytes: number): Promise<Buffer> {
+        const fh = await fs.open(fullPath, 'r');
+        try {
+            const buf = Buffer.alloc(bytes);
+            const { bytesRead } = await fh.read(buf, 0, bytes, 0);
+            // 자른 위치가 멀티바이트 문자 한가운데면 UTF-8 파일을 레거시로 오판한다.
+            return trimIncompleteUtf8Tail(buf.subarray(0, bytesRead));
+        } finally {
+            await fh.close();
+        }
+    }
+
+    /** 쓰기 직전 BOM 복원. 판별 시 떼어낸 UTF-8 BOM을 잃지 않게 한다. */
+    private _withBom(dec: DecodedFile, text: string): string {
+        return dec.bom ? '\uFEFF' + text : text;
+    }
+
+    /** Read 헤더에 붙는 인코딩 경고. UTF-8이 아니면 **조용히 넘기지 않는다**. */
+    private _encodingNote(dec: DecodedFile): string {
+        if (dec.editable) return '';
+        return ` ⚠ 인코딩 ${dec.encoding} — UTF-8이 아니라 Edit/Write가 차단됩니다`;
+    }
+
+    /**
+     * UTF-8이 아닌 파일의 수정을 막는다.
+     *
+     * ⚠ **자동 변환하지 않는다.** 인코딩을 바꾸는 것은 사용자의 결정이고, 조용히 바꾸면
+     *   빌드 스크립트·레거시 툴체인이 깨진다. 무엇을 해야 하는지만 정확히 알린다.
+     */
+    private _encodingBlocked(fullPath: string, dec: DecodedFile) {
+        const detail = dec.encoding === 'binary'
+            ? '바이너리 파일로 보입니다(NUL 바이트 포함). 텍스트 도구로는 다룰 수 없습니다.'
+            : dec.encoding === 'unknown'
+                ? '텍스트 인코딩을 판별하지 못했습니다. UTF-8로 덮어쓰면 원문이 손상됩니다.'
+                : `UTF-8이 아닙니다(감지: ${dec.encoding}). 이대로 쓰면 파일 전체가 UTF-8로 바뀌며 `
+                  + '한글이 깨진 상태로 확정되고 되돌리기로도 복구되지 않습니다.\n'
+                  + 'VSCode에서 파일을 연 뒤 상태 표시줄의 인코딩 → "인코딩하여 다시 열기"로 '
+                  + `${dec.encoding}을(를) 확인하고, "인코딩하여 저장"으로 UTF-8로 변환한 다음 다시 시도하세요.`;
+        return { output: `❌ ${fullPath} — ${detail}`, success: false };
+    }
+
+    /**
      * Read. 서버 file_tools.read_file와 출력 형식 호환 유지.
      * 줄 수 캡은 args.max_lines(없으면 500). 서버가 implement/debug 의도에서 정책값을
      * 주입해 상향(리팩토링이 파일 전문을 보게).
@@ -280,13 +341,15 @@ export class ToolExecutor {
 
         // ≤5MB: 전량 read + slice (빠름, 정확한 total).
         if (sizeMB <= 5) {
-            const content = await fs.readFile(fullPath, 'utf-8');
-            const lines = content.split('\n');
+            // 인코딩 판별 후 디코딩 — 'utf-8' 고정으로 읽으면 CP949 소스가 전부 로 온다.
+            const dec = await this._readTextFile(fullPath);
+            if (dec.encoding === 'binary') return this._encodingBlocked(fullPath, dec);
+            const lines = dec.text.split('\n');
             const total = lines.length;
             let end = Math.min(total, args.end_line || total);
             if (end - start + 1 > cap) end = start + cap - 1;
             const sliced = lines.slice(start - 1, end).map((l, i) => `${start + i}\t${l.replace(/\s+$/, '')}`);
-            const header = `📄 ${fullPath} (줄 ${start}-${end}/${total})`;
+            const header = `📄 ${fullPath} (줄 ${start}-${end}/${total})${this._encodingNote(dec)}`;
             return { output: `${header}\n${sliced.join('\n')}`, success: true };
         }
 
@@ -296,6 +359,10 @@ export class ToolExecutor {
         if (sizeMB > HARD_MAX_MB) {
             return { output: `❌ 파일이 너무 큽니다: ${sizeMB.toFixed(1)}MB (최대 ${HARD_MAX_MB}MB). 범위를 지정해도 한도를 초과합니다.`, success: false };
         }
+        // 스트림 디코딩은 UTF-8 고정이라 레거시 인코딩 파일을 그대로 흘리면 전량 U+FFFD가
+        // 되어 조용히 쓰레기를 서버로 올린다. 앞부분으로 먼저 판별하고, 아니면 명시적으로 거절.
+        const headDec = decodeFileBuffer(await this._readHead(fullPath, 64 * 1024));
+        if (!headDec.editable) return this._encodingBlocked(fullPath, headDec);
         const wantEnd = (typeof args.end_line === 'number' && args.end_line > 0)
             ? Math.min(args.end_line, start + cap - 1)
             : start + cap - 1;
@@ -339,12 +406,18 @@ export class ToolExecutor {
         const isNew = !(await fs.stat(fullPath).then(() => true, () => false));
         // diff 생성용으로 변경 전 콘텐츠 보존 (신규 파일이면 빈 문자열)
         let beforeContent = '';
+        let existing: DecodedFile | null = null;
         if (!isNew) {
-            try { beforeContent = await fs.readFile(fullPath, 'utf-8'); } catch { /* ignore */ }
+            try { existing = await this._readTextFile(fullPath); } catch { /* 읽기 불가 — 아래에서 그대로 덮어씀 */ }
+            // UTF-8이 아닌 파일을 UTF-8로 덮어쓰면 인코딩이 조용히 바뀐다. 막고 알린다.
+            if (existing && !existing.editable) return this._encodingBlocked(fullPath, existing);
+            if (existing) beforeContent = existing.text;
         }
-        // VSCode native diff용 메모리 캐시 (최초 변경 전 콘텐츠 보존)
-        this._captureBefore(fullPath, beforeContent);
-        const writeRes = await this._writeFileRobust(fullPath, content);
+        // VSCode native diff용 메모리 캐시 (최초 변경 전 콘텐츠 보존).
+        // BOM은 붙여서 캐시한다 — 되돌리기가 원본 바이트를 그대로 복원해야 한다.
+        this._captureBefore(fullPath, existing ? this._withBom(existing, beforeContent) : beforeContent);
+        const writeRes = await this._writeFileRobust(
+            fullPath, existing ? this._withBom(existing, content) : content);
         if (!writeRes.ok) {
             return { output: writeRes.error, success: false };
         }
@@ -527,10 +600,13 @@ export class ToolExecutor {
         const rawOld = args.old_string ?? args.old_text ?? '';
         const rawNew = args.new_string ?? args.new_text ?? '';
         if (!rawOld) return { output: `❌ old_string가 비어 있습니다`, success: false };
-        let beforeContent: string;
-        try { beforeContent = await fs.readFile(fullPath, 'utf-8'); }
+        let dec: DecodedFile;
+        try { dec = await this._readTextFile(fullPath); }
         catch (e: any) { return { output: `❌ 파일을 찾을 수 없습니다: ${fullPath}`, success: false }; }
-        this._captureBefore(fullPath, beforeContent);
+        // UTF-8이 아니면 여기서 멈춘다 — 진행하면 파일 전체가 UTF-8로 재기록되며 손상된다.
+        if (!dec.editable) return this._encodingBlocked(fullPath, dec);
+        const beforeContent = dec.text;
+        this._captureBefore(fullPath, this._withBom(dec, beforeContent));
 
         // 파일의 dominant EOL에 맞춰 old/new 정규화. 디스크 EOL은 그대로 보존.
         const fileEol = this._detectEol(beforeContent);
@@ -573,7 +649,7 @@ export class ToolExecutor {
                 }
             }
         }
-        const writeRes = await this._writeFileRobust(fullPath, content);
+        const writeRes = await this._writeFileRobust(fullPath, this._withBom(dec, content));
         if (!writeRes.ok) {
             return { output: writeRes.error, success: false };
         }
@@ -718,10 +794,13 @@ export class ToolExecutor {
             return { output: `❌ edits 배열이 비어 있습니다`, success: false };
         }
 
-        let beforeContent: string;
-        try { beforeContent = await fs.readFile(fullPath, 'utf-8'); }
+        let dec: DecodedFile;
+        try { dec = await this._readTextFile(fullPath); }
         catch (e: any) { return { output: `❌ 파일을 찾을 수 없습니다: ${fullPath}`, success: false }; }
-        this._captureBefore(fullPath, beforeContent);
+        // UTF-8이 아니면 여기서 멈춘다 — 진행하면 파일 전체가 UTF-8로 재기록되며 손상된다.
+        if (!dec.editable) return this._encodingBlocked(fullPath, dec);
+        const beforeContent = dec.text;
+        this._captureBefore(fullPath, this._withBom(dec, beforeContent));
 
         // 파일 EOL 감지 후 모든 edit의 old_string/new_string을 동일 convention으로
         // 정규화. CRLF 파일에 LLM이 LF만 보내도 매치 성공. 디스크 EOL은 그대로 보존됨.
@@ -803,7 +882,7 @@ export class ToolExecutor {
         }
 
         // Phase 2 — 원자적 적용
-        const writeRes = await this._atomicWrite(fullPath, simulated);
+        const writeRes = await this._atomicWrite(fullPath, this._withBom(dec, simulated));
         if (!writeRes.ok) {
             return { output: writeRes.error, success: false };
         }
@@ -994,8 +1073,12 @@ export class ToolExecutor {
             try {
                 const stat = await this._withTimeout(fs.stat(file), PERFILE_MS, 'stat');
                 if (!stat.isFile() || stat.size > 5 * 1024 * 1024) continue;  // 5MB 초과 파일 건너뜀
-                const content = await this._withTimeout(fs.readFile(file, 'utf-8'), PERFILE_MS, 'readFile');
-                const lines = content.split('\n');
+                // 'utf-8' 고정으로 읽으면 레거시 인코딩 파일의 한글이 로 와서 한글 패턴이
+                // 조용히 안 맞는다("결과 없음"으로 보고돼 원인도 안 보인다).
+                const dec = decodeFileBuffer(
+                    await this._withTimeout(fs.readFile(file), PERFILE_MS, 'readFile'));
+                if (dec.encoding === 'binary') continue;
+                const lines = dec.text.split('\n');
                 for (let i = 0; i < lines.length; i++) {
                     if (regex.test(lines[i])) {
                         matches.push(`${file}:${i + 1}:${lines[i].trim()}`);
@@ -1036,8 +1119,14 @@ export class ToolExecutor {
         const cwd = this.workspace || process.cwd();
 
         return new Promise<{ output: string; success: boolean }>((resolve) => {
-            let stdout = '';
-            let stderr = '';
+            // ⚠ 청크를 문자열로 이어붙이지 말 것(`stdout += d.toString()`).
+            //   ① toString()은 인자가 없으면 UTF-8 고정이라, PowerShell 폴백 환경(한국어
+            //      Windows에서 WSL·Git Bash가 없을 때)의 CP949 출력이 전부 U+FFFD가 된다.
+            //   ② 청크는 문자 경계를 지키지 않아, 멀티바이트 문자가 경계에 걸리면 UTF-8
+            //      환경에서도 그 글자가 깨진다.
+            //   버퍼로 모아 종료 시 한 번 디코딩한다 → text-encoding.decodeProcessOutput.
+            const outChunks: Buffer[] = [];
+            const errChunks: Buffer[] = [];
             let resolved = false;
             const child = cp.spawn(shell.executable, [...shell.argsPrefix, command], {
                 cwd,
@@ -1068,8 +1157,8 @@ export class ToolExecutor {
                 if (signal.aborted) { onAbort(); return; }
                 signal.addEventListener('abort', onAbort, { once: true });
             }
-            child.stdout?.on('data', (d) => { stdout += d.toString(); });
-            child.stderr?.on('data', (d) => { stderr += d.toString(); });
+            child.stdout?.on('data', (d: Buffer) => { outChunks.push(d); });
+            child.stderr?.on('data', (d: Buffer) => { errChunks.push(d); });
             child.on('error', (e) => {
                 if (resolved) return;
                 resolved = true;
@@ -1083,9 +1172,11 @@ export class ToolExecutor {
                 if (resolved) return;
                 resolved = true;
                 clearTimeout(timer);
+                const out = decodeProcessOutput(outChunks);
+                const err = decodeProcessOutput(errChunks);
                 let combined = '';
-                if (stdout.trim()) combined += stdout.trim();
-                if (stderr.trim()) combined += (combined ? '\n' : '') + `[stderr]\n${stderr.trim()}`;
+                if (out.text.trim()) combined += out.text.trim();
+                if (err.text.trim()) combined += (combined ? '\n' : '') + `[stderr]\n${err.text.trim()}`;
                 if (!combined) combined = '(출력 없음)';
                 // 10000자 잘림 — 줄 경계
                 if (combined.length > 10000) {
@@ -1094,6 +1185,10 @@ export class ToolExecutor {
                     const skipped = combined.length - head.length - tail.length;
                     combined = `${head}\n\n... (${skipped}자 생략) ...\n\n${tail}`;
                 }
+                // 디코딩에 실패했으면 **조용히 넘기지 않는다** — 깨진 텍스트를 그럴듯한
+                // 결과로 서버(LLM)에 올리는 것이 이 결함의 실제 피해였다.
+                const warning = out.warning || err.warning;
+                if (warning) combined = `⚠ ${warning}\n${combined}`;
                 if (code !== 0) {
                     resolve({ output: `⚠️ 종료 코드: ${code}\n${combined}`, success: false });
                 } else {

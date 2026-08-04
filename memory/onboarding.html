@@ -99,8 +99,8 @@
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전트 루프 대신 <b>Claude Agent SDK를 core로 감싸고</b>, 워크스페이스 도구를 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조·개발 환경·최초 query부터 출력까지의 처리 흐름을 개발자가 이해할 수 있도록 설명하는 가이드다.</p>
   <div class="meta">
     <span class="tag">릴리스 <b>v0.2.0-beta.2</b> (2차 베타)</span>
-    <span class="tag">문서버전 <b>v1.14</b></span>
-    <span class="tag">기준 커밋 <b>63dda8b+</b></span>
+    <span class="tag">문서버전 <b>v1.15</b></span>
+    <span class="tag">기준 커밋 <b>bf92877+</b></span>
     <span class="tag">최종 갱신 <b>2026-08-04</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
     <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
@@ -529,6 +529,7 @@ LiteLLM 경유 경로는 <b>분리된 절차</b>로 확인한다: 리포 루트 
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.15</b></td><td>2026-08-04</td><td><code>bf92877+</code></td><td><b>클라 텍스트 인코딩 수정 — 한국어 Windows에서 한글이 깨지던 결함(클라 <code>v0.1.24</code>).</b> 확장이 <code>Buffer.toString()</code>·<code>fs.readFile(p,'utf-8')</code>으로 <b>UTF-8을 단정</b>하고 있었다. WSL·Git Bash가 없으면 셸이 PowerShell로 폴백하는데 그 출력은 <b>CP949</b>라 한글이 전량 <code>U+FFFD</code>가 되고, <b>exit code가 0이라 도구는 성공으로 보고</b>돼 깨진 텍스트가 그대로 LLM에 올라갔다(청크마다 디코딩하던 것은 <b>모든 OS</b>에서 문자 경계를 깨는 별개 버그). 파일 쪽은 CP949 소스를 Edit하면 쓰기가 파일 전체를 UTF-8로 재기록해 <b>되돌리기로도 복구 불가</b>했다. 신규 <code>src/executor/text-encoding.ts</code>가 판별을 전담한다 — 셸 출력은 버퍼로 모아 한 번 디코딩(UTF-8 → 실측 코드페이지 → 실패 시 <b>경고 부착</b>), 레거시 인코딩 파일은 <b>Read/Grep은 허용하되 Edit/Write는 차단</b>한다(자동 변환하지 않는다 — 사용자 결정). <code>deepassist-vscode/CLAUDE.md</code>에 불변식 추가. 리비전 보고서 <code>docs/rev_history/2026-08-04_client-text-encoding.html</code> 신규 — 발단이 된 “Provider 버튼이 안 나온다” 신고는 <b>코드 결함이 아니라 서버 미연결</b>이었고(낡은 <code>gtas.serverUrl</code>이 빌드 주입값을 이긴다), 이 인코딩 결함과는 <b>원인이 무관</b>하다.</td></tr>
 <tr><td><b>v1.14</b></td><td>2026-08-04</td><td><code>fc80f4c+</code></td><td><b>B-5 해소 — 설정 패널 개편의 운영 환경 실측 완료.</b> 클라 <code>v0.1.22~0.1.23</code>의 프로바이더별 값 분리·재연결 시 모델 초기화·vLLM 엔드포인트 비표시가 <b>실제 vsix에서 모두 의도대로 동작</b>함을 확인했다(① 전환 시 각자 값 유지 ② 재연결 후 모델만 <code>.env</code>로 복귀하고 API Key는 유지 ③ vLLM 선택 시 엔드포인트 줄 비표시). §10-0에서 B-5를 지우고 <b>B-1 1건만</b> 남겼다. 리비전 보고서 <code>docs/rev_history/2026-08-03_provider-scoped-settings.html</code> 신규 — <b>여러 번 번복된 항목(모델 목록 용도 · Base URL 표시 범위 · 연결 테스트 범위 · 클라 버전 번호)은 최종 상태 1건만</b> 기록했다(번복 자체가 결정인 "연결 테스트 범위 철회"만 그 사실을 명시). 코드 변경 없음.</td></tr>
 <tr><td><b>v1.13</b></td><td>2026-08-03</td><td><code>63dda8b+</code></td><td><b>2차 베타 릴리스 <code>v0.2.0-beta.2</code> 표기 — 1차 미해결 4건 중 3건 해소.</b>
 <b>B-2 해소</b>: Agent SDK가 서버 <code>~/.claude/settings.json</code>에 연결되던 경로를 <code>setting_sources=[]</code>로 끊었다(<code>skills</code> 옵션이 SDK 0.1.70+에서 setting_sources를 <code>["user","project"]</code>로 되돌리던 것이 원인 — <code>memory/trouble_shootings/core-infra.md</code>). 함께 묶여 있던 “LiteLLM 의존”은 결함이 아니라 <b>결정</b>이므로(ADR-0001) 이슈에서 뺐다.
