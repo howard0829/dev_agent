@@ -318,11 +318,23 @@ CP949를 실제로 만났을 때만 실행된다. <b>우회가 아니라 근거 
 <td>이번 변경이 <code>deepassist/</code>에 <b>모듈 수준 가변 상태를 추가하지 않았고</b>
 (<code>_INTERPRETER_*</code>는 상수, <code>_format_interpreters</code>·<code>_interpreter_note</code>는
 순수 함수로 세션 값만 읽는다), 새 블로킹 IO도 없다 — 다중 클라 상태 교차 위험 없음.</td></tr>
-<tr><td>클라 테스트 인프라 부재</td>
-<td>⚠ <b>미해소.</b> <code>text-encoding.ts</code>(305줄)를 포함해 클라에 <b>커밋된 테스트가
-하나도 없다</b>(<code>package.json</code>에 <code>test</code> 스크립트 없음). 검증에 쓴 하네스
-26건이 리포에 남지 않아 <b>회귀 방지가 0</b>이다. 별도 작업으로 남긴다.</td></tr>
+<tr><td>클라 테스트 인프라 부재<br><span class="muted">착수하지 않기로 결정</span></td>
+<td><b>사실</b>: <code>text-encoding.ts</code>(305줄)를 포함해 클라에 <b>커밋된 테스트가 하나도
+없다</b>(<code>package.json</code>에 <code>test</code> 스크립트 없음, <code>*.test.*</code> 0개).
+검증에 쓴 하네스 26건은 리포에 남지 않아 <b>회귀 방지가 0</b>이다.<br>
+<b>결정</b>: <b>사용자 결정으로 착수하지 않는다</b>(2026-08-05). 기각 사유는 별도로 제시되지
+않았으므로 여기에 추정해 적지 않는다.<br>
+<b>남는 위험</b>: 인코딩 판별(CP949·BOM·청크 경계·charset)은 <b>눈으로 리뷰해 잡기 어려운</b>
+부류다. 다음에 <code>decodeFileBuffer</code>·<code>decodeProcessOutput</code>·
+<code>decodeHttpBody</code>를 건드리는 사람은 <b>안전망 없이</b> 고치게 된다 — 그때 이 칸을
+근거로 판단할 것.</td></tr>
 </table>
+
+<div class="warn">
+<b>왜 지우지 않고 남기나.</b> 하기로 하지 않은 것과 <b>문제가 없는 것</b>은 다르다. 기록을
+지우면 다음 사람은 공백의 존재조차 모른 채 그 코드를 만지게 되고, 그것이 리포의 최우선
+원칙이 금지하는 "덮어버리기"다. <b>안 하기로 한 결정도 결정이므로 근거와 함께 남긴다.</b>
+</div>
 
 <h2>5. 교훈</h2>
 
