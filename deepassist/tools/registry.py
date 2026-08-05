@@ -41,7 +41,15 @@ class KnowledgeTool:
 
 # ── 위임 도구 (순서 = create_sdk_mcp_server tools 순서 유지) ──
 DELEGATED: list[DelegatedTool] = [
-    DelegatedTool("bash",  "Bash",  "사용자 PC 셸에서 명령을 실행한다.",
+    DelegatedTool("bash",  "Bash",
+                  "사용자 PC 셸에서 명령을 실행한다. "
+                  # pip 실행 파일은 없거나 PATH에 없을 수 있다(특히 Windows) — 파이썬 모듈로
+                  # 부르면 그 차이가 사라진다. ⚠ 파이썬 실행 파일 이름은 여기서 단정하지 않는다:
+                  # 클라가 실측해 보고한 값을 orchestrator._interpreter_note가 따로 주입한다.
+                  "패키지 설치는 `pip`/`pip3` 실행 파일 대신 `<파이썬> -m pip`로 부른다. "
+                  # 상한 없는 명령이 걸리면 위임 왕복이 서버 상한까지 물려 그 턴 전체가 멈춘다.
+                  "응답이 없을 수 있는 명령에는 명령 자체에 시간 상한을 붙여라"
+                  "(POSIX 셸 `timeout 60 …`, `curl --max-time 30`).",
                   {"command": str}, "Bash"),
     DelegatedTool("read",  "Read",  "파일을 읽는다. file_path는 슬래시 경로(Windows도 D:/... 형식, 공백 허용).",
                   {"file_path": str}, "Read"),
@@ -57,7 +65,13 @@ DELEGATED: list[DelegatedTool] = [
     #    빌트인 WebSearch/WebFetch는 서버에서 실행돼 폐쇄망에서 실패하므로 shadow로 끈다.
     DelegatedTool("web_search", "WebSearch",
                   "웹을 검색한다(무API키, DuckDuckGo). query에 검색어를 준다. 결과는 제목·URL·"
-                  "스니펫 목록이며, 이어서 web_fetch로 볼 URL을 고른다.",
+                  "스니펫 목록이며, 이어서 web_fetch로 볼 URL을 고른다. "
+                  # 실측: 검색 1회가 503으로 실패하자 모델이 그대로 포기하고 예고문만 남긴 턴이
+                  # 있었다(턴 요약 경고 '도구 실패 후 포기'). 일시적 실패는 클라가 이미 다른
+                  # 엔드포인트까지 재시도한 뒤 보고하는 것이므로, 여기서 한 번 더 포기하면 끝이다.
+                  "⚠ 한 번 실패했다고 검색을 포기하지 마라 — 다른 검색어로 다시 시도하고, "
+                  "그래도 안 되면 아는 범위에서 답하되 검색이 실패했다는 사실을 답변에 밝혀라. "
+                  "아무 산출물 없이 '나중에 알려주겠다'로 끝내지 마라.",
                   {"query": str}, "WebSearch"),
     DelegatedTool("web_fetch", "WebFetch",
                   "URL의 웹페이지 전문을 읽어 본문 텍스트를 반환한다. url에 대상 주소(http/https)를 "

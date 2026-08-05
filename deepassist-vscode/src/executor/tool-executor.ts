@@ -1118,7 +1118,12 @@ export class ToolExecutor {
                 success: false,
             };
         }
-        const timeoutMs = (args.timeout || 120) * 1000;
+        // ⚠ 서버 위임 왕복 상한과 정렬한다(deepassist/config.py: TOOL_TIMEOUT=300s,
+        //   TOOL_MAX_TIMEOUT=1800s). 기본 120s는 **서버보다 먼저** 끊어서, 서버가 아직
+        //   180초를 더 기다려 줄 빌드·테스트가 클라 쪽에서 타임아웃으로 죽었다.
+        //   args.timeout(초)이 오면 그 값을 쓰되 절대 상한으로 clamp한다.
+        const timeoutSec = Math.max(1, Math.min(1800, args.timeout || 300));
+        const timeoutMs = timeoutSec * 1000;
         const cwd = this.workspace || process.cwd();
 
         return new Promise<{ output: string; success: boolean }>((resolve) => {
@@ -1141,7 +1146,7 @@ export class ToolExecutor {
                 resolved = true;
                 try { child.kill('SIGKILL'); } catch (_) { /* 무시 */ }
                 resolve({
-                    output: `❌ 명령 타임아웃 (${args.timeout || 120}초 초과): ${command.slice(0, 80)}`,
+                    output: `❌ 명령 타임아웃 (${timeoutSec}초 초과): ${command.slice(0, 80)}`,
                     success: false,
                 });
             }, timeoutMs);
@@ -1202,15 +1207,68 @@ export class ToolExecutor {
                 //   조용하게 만들지 않는다(CLAUDE.md 최우선 원칙).
                 // 어느 쪽이든 종료 코드는 출력에 남긴다: 모델이 "0이 아니었다"를 알아야
                 // 매치 없음과 성공을 구분한다.
+                // ⚠ 단 `exit 1` **전부**가 정상 부산물인 것은 아니다. `cat /없는경로`는 exit 1로
+                //   떨어지는 **진짜 실패**인데(실측: `ls`는 GNU coreutils에서 2라 이미 실패로
+                //   잡히지만 `cat`·`cp`·`rm`·`mkdir`·`cd`는 1이다) 이것까지 success로 정규화하면
+                //   ① 서버 barren 판정이 실패한 시도를 산출물 활동으로 세고(orchestrator
+                //   `turn_failed_tool_ids`) ② 모델도 `is_error=false`로 받는다. 그래서 **입증된
+                //   실패 시그니처**가 stderr에 있을 때만 실패로 되돌린다(_stderrLooksRealFailure).
                 if (code === 0) {
                     resolve({ output: combined, success: true });
                 } else if (code === 1) {
-                    resolve({ output: `⚠️ 종료 코드: 1\n${combined}`, success: true });
+                    // stdout에 결과가 있으면 명령이 **무언가는 해냈다** — 이 가드가 없으면
+                    // pytest·npm test·tsc처럼 결과를 stdout에 쏟고 1로 끝나는 정상 부산물이
+                    // 전부 실패로 뒤집혀 `0.1.26`에서 없앤 WARNING 도배가 그대로 재발한다
+                    // (실측 대조: `python3 -m pytest …; echo ok; exit 1`은 stderr에 'No module
+                    //  named pytest'가 있어도 stdout이 있어 benign으로 남는다).
+                    const sig = out.text.trim() ? null : this._stderrLooksRealFailure(err.text);
+                    resolve(sig
+                        ? { output: `⚠️ 종료 코드: 1 (${sig})\n${combined}`, success: false }
+                        : { output: `⚠️ 종료 코드: 1\n${combined}`, success: true });
                 } else {
                     resolve({ output: `⚠️ 종료 코드: ${code}\n${combined}`, success: false });
                 }
             });
         });
+    }
+
+    /**
+     * `exit 1`이 **진짜 실패**임을 말해주는 stderr 시그니처. 아래 규칙을 반드시 지킬 것.
+     *
+     * - **실측으로 확인한 것만 넣는다.** 목록이 커질수록 정상 부산물을 실패로 뒤집을 확률이
+     *   올라가고, 그것이 `0.1.26`에서 없앤 WARNING 도배의 재발 경로다. 항목을 추가할 땐
+     *   **음성 대조**(grep 매치 없음·diff 차이·테스트 실패가 여전히 success인지)를 함께 돌린다.
+     * - **판정 방향은 한쪽뿐이다** — 오늘 success인 것 중 입증된 것만 failure로 내린다.
+     *   매치되지 않으면 종전 동작 그대로이므로, 목록의 공백은 회귀가 아니라 미탐이다.
+     * - ⚠ **로케일 의존이 남은 우회다(근본 해결 아님).** 한국어 Windows에서 PowerShell로
+     *   폴백되면 메시지가 지역화돼 매치되지 않는다 → 그 환경의 `cat` 실패는 여전히 success로
+     *   보고된다. 종료 코드만으로는 구분할 수 없다는 것이 남은 근본 원인이다.
+     *
+     * 실측(2026-08-05, GNU coreutils 9.5 / bash): `cat`·`cp`·`rm`·`mkdir`·`cd`의 없는 경로,
+     * 권한 거부, 파이썬 예외/모듈 없음이 모두 **exit 1 + stdout 비었음 + 아래 문구**였다.
+     */
+    private static readonly EXIT1_FAILURE_SIGNATURES: Array<{ re: RegExp; label: string }> = [
+        { re: /no such file or directory/i, label: '대상 경로 없음' },
+        { re: /permission denied/i, label: '권한 없음' },
+        { re: /command not found/i, label: '명령 없음' },
+        { re: /no module named/i, label: '파이썬 모듈 없음' },
+        { re: /traceback \(most recent call last\)/i, label: '파이썬 예외' },
+        // ⚠ 검증(§11) — Windows PowerShell/cmd의 영문 로케일 문구. 이 환경 실측 미완이라
+        //   매치되지 않을 수 있다(그 경우 종전 동작 = success 유지).
+        { re: /is not recognized as (an internal|the name of)/i, label: '명령 없음(Windows)' },
+    ];
+
+    /**
+     * `exit 1`의 stderr가 **입증된 실패 시그니처**를 담고 있는가. 매치되면 사람이 읽을 라벨,
+     * 아니면 null(= 정상 부산물로 간주). 호출부(`bash()`)는 **stdout이 비었을 때만** 부른다.
+     */
+    private _stderrLooksRealFailure(stderr: string): string | null {
+        const s = (stderr || '').trim();
+        if (!s) return null;                        // 조용한 exit 1 = grep 매치 없음·test 거짓
+        for (const { re, label } of ToolExecutor.EXIT1_FAILURE_SIGNATURES) {
+            if (re.test(s)) return label;
+        }
+        return null;
     }
 
     /**
@@ -1655,37 +1713,137 @@ export class ToolExecutor {
     private static readonly WEB_UA =
         'Mozilla/5.0 (compatible; DeepAssist/1.0; +vscode-extension)';
 
+    /** DuckDuckGo 엔드포인트 — 한쪽이 503을 뱉어도 다른 쪽은 살아 있는 경우가 많다(마크업이 다르므로
+     *  파서가 두 형태를 모두 읽는다 → `_parseDuckDuckGo`). 순서대로 순회한다.
+     *  ⚠ 실측(2026-08-05, 데이터센터 IP): html 쪽은 200 + 결과 10건, lite 쪽은 **202 + 봇 챌린지
+     *  페이지**(GET·POST 동일)였다. 웹 egress는 서버가 아니라 **사용자 PC**에서 나가므로 이 결과가
+     *  배포 환경을 대표하지 않는다 — 그래서 lite를 빼지 않고 남기되, 챌린지 응답을 결과 0건으로
+     *  오인하지 않도록 `_looksDdgChallenge`로 따로 분류한다(레이트리밋을 '검색 결과 없음'으로
+     *  보고하면 모델이 사실과 다른 결론을 낸다). */
+    private static readonly DDG_ENDPOINTS = [
+        (q: string) => `https://html.duckduckgo.com/html/?q=${q}`,
+        (q: string) => `https://lite.duckduckgo.com/lite/?q=${q}`,
+    ];
+    /** 총 시도 횟수(엔드포인트 순회 포함)와 시도 사이 대기(지수 백오프). */
+    private static readonly WEB_SEARCH_ATTEMPTS = 3;
+    private static readonly WEB_SEARCH_BACKOFF_MS = [1_000, 2_000];
+
     /**
      * WebSearch — DuckDuckGo HTML 엔드포인트를 스크레이핑(무API키, ddgs가 내부적으로 하는 것과 동일).
      * 결과는 제목/URL/스니펫 목록. 모델은 이어서 web_fetch로 볼 URL을 고른다.
+     *
+     * ⚠ **일시적 실패로 검색 전체를 포기하지 않는다.** 실측에서 DDG의 단발성 503 하나가
+     * 그대로 도구 실패가 되고, 모델은 그 한 번의 실패를 보고 검색을 접은 뒤 예고문만 남기고
+     * 턴을 끝냈다(서버 턴 요약의 '도구 실패 후 포기'). 그래서 **재시도할 가치가 있는 실패에만**
+     * 엔드포인트를 바꿔가며 지수 백오프로 재시도한다.
+     * 재시도하지 않는 것: 보안 인터스티셜·4xx(요청 자체가 거부됨)·TLS 실패·서버 취소 —
+     * 같은 요청을 다시 보내도 결과가 같으므로 기다림만 늘어난다.
      */
     private async webSearch(args: { query: string; max_results?: number }, signal?: AbortSignal) {
         const query = (args.query || '').trim();
         if (!query) return { output: '❌ query가 비어 있습니다', success: false };
         const maxResults = Math.max(1, Math.min(20, args.max_results || 6));
-        const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-        const res = await this._httpGet(url, { timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024, signal });
-        if (!res.ok) return { output: res.error!, success: false };
-        const html = res.body!;
-        if (this._looksBlocked(html, res.contentType)) {
+        const q = encodeURIComponent(query);
+        const endpoints = ToolExecutor.DDG_ENDPOINTS;
+        let lastError = '';
+        let emptyHits = 0;          // 200인데 결과 0건 — 다른 엔드포인트 마크업으로 한 번 더 본다
+        const tried: string[] = [];
+
+        for (let attempt = 0; attempt < ToolExecutor.WEB_SEARCH_ATTEMPTS; attempt++) {
+            if (attempt > 0) {
+                const waitMs = ToolExecutor.WEB_SEARCH_BACKOFF_MS[attempt - 1]
+                    ?? ToolExecutor.WEB_SEARCH_BACKOFF_MS[ToolExecutor.WEB_SEARCH_BACKOFF_MS.length - 1];
+                // 대기 중에도 서버 취소는 즉시 듣는다(사용자가 "종료"를 눌렀는데 백오프를 다 세고
+                // 있으면 안 된다).
+                if (!await this._sleep(waitMs, signal)) {
+                    return { output: `⏹️ 서버가 요청을 취소해 검색을 중단했습니다: ${query}`, success: false };
+                }
+            }
+            const host = endpoints[attempt % endpoints.length];
+            const url = host(q);
+            tried.push(new URL(url).host);
+            const res = await this._httpGet(url, { timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024, signal });
+            if (!res.ok) {
+                if (!this._isRetryableWebFailure(res)) return { output: res.error!, success: false };
+                lastError = res.error!;
+                continue;
+            }
+            const html = res.body!;
+            if (this._looksBlocked(html, res.contentType)) {
+                // 사내 게이트웨이가 막은 것 — 다른 엔드포인트도 같은 정책에 걸린다.
+                return {
+                    output: '⚠️ 사내 보안정책으로 차단된 검색 요청으로 보입니다 (보안 게이트웨이 인터스티셜). '
+                        + '다른 방법이나 키워드를 시도하세요.',
+                    success: false,
+                };
+            }
+            if (this._looksDdgChallenge(html)) {
+                // 레이트리밋/봇 챌린지 — 결과가 없는 게 아니라 **받지 못한** 것이다.
+                // 다른 엔드포인트나 잠깐의 대기로 풀리는 경우가 있으므로 재시도 대상.
+                lastError = `❌ DuckDuckGo가 봇 차단(레이트리밋) 페이지를 반환했습니다 — ${tried[attempt]}`;
+                continue;
+            }
+            const results = this._parseDuckDuckGo(html, maxResults);
+            if (results.length === 0) { emptyHits++; continue; }
+            const lines = results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}${r.snippet ? `\n   ${r.snippet}` : ''}`);
+            const retried = attempt > 0 ? ` [${attempt + 1}번째 시도 · ${tried[attempt]}]` : '';
             return {
-                output: '⚠️ 사내 보안정책으로 차단된 검색 요청으로 보입니다 (보안 게이트웨이 인터스티셜). '
-                    + '다른 방법이나 키워드를 시도하세요.',
-                success: false,
+                output: `🔍 웹 검색 결과 (${results.length}건) — "${query}"${retried}\n\n${lines.join('\n\n')}`,
+                success: true,
             };
         }
-        const results = this._parseDuckDuckGo(html, maxResults);
-        if (results.length === 0) {
+
+        if (emptyHits && !lastError) {
+            // 모든 엔드포인트가 정상 응답했는데 결과가 없다 — 재시도해도 같다.
             return {
                 output: `🔍 '${query}' 검색 결과를 찾지 못했습니다 (결과 없음 또는 DuckDuckGo 마크업 변경).`,
                 success: true,
             };
         }
-        const lines = results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}${r.snippet ? `\n   ${r.snippet}` : ''}`);
+        // 실패 사실을 그대로 보고한다(성공으로 위장하지 않는다). 다만 **다음 행동**을 함께 알려
+        // 모델이 검색 자체를 포기하지 않게 한다 — 포기가 곧 빈 턴이었다.
         return {
-            output: `🔍 웹 검색 결과 (${results.length}건) — "${query}"\n\n${lines.join('\n\n')}`,
-            success: true,
+            output: `${lastError}\n`
+                + `↑ 검색 엔드포인트 ${ToolExecutor.WEB_SEARCH_ATTEMPTS}회 시도(${[...new Set(tried)].join(', ')}) 모두 실패했습니다`
+                + `${emptyHits ? ` (그중 ${emptyHits}회는 응답은 왔으나 결과 0건)` : ''}.\n`
+                + `일시적 장애일 수 있습니다 — 다른 검색어로 다시 시도하거나, 아는 URL이 있으면 web_fetch로 직접 읽으세요. `
+                + `검색이 안 된다는 이유로 답변 없이 끝내지 마세요.`,
+            success: false,
         };
+    }
+
+    /**
+     * DuckDuckGo 봇 차단(anomaly 챌린지) 응답인가. 실측: 상태코드 **202**에 `anomaly.js`·
+     * `/anomaly/images/challenge/…`를 담은 페이지가 온다(정상 결과 페이지엔 없는 표식).
+     * 이걸 '결과 0건'으로 처리하면 레이트리밋이 "그런 검색 결과는 없다"로 둔갑한다.
+     */
+    private _looksDdgChallenge(html: string): boolean {
+        return /anomaly\.js|\/anomaly\/images\/challenge\//i.test(html);
+    }
+
+    /**
+     * 재시도할 가치가 있는 웹 실패인가 — 5xx/429(서버가 지금 못 받는 상태)·네트워크 오류·타임아웃만.
+     * 4xx(요청 거부)·TLS 검증 실패·서버 취소는 같은 요청을 반복해도 결과가 같으므로 즉시 포기한다.
+     */
+    private _isRetryableWebFailure(res: { status?: number; kind?: string }): boolean {
+        if (res.kind === 'abort') return false;      // 서버가 이 왕복을 포기했다
+        if (res.kind === 'tls') return false;        // CA 설정 문제 — 재시도로 풀리지 않는다
+        if (typeof res.status === 'number') return res.status === 429 || res.status >= 500;
+        return res.kind === 'network' || res.kind === 'timeout';
+    }
+
+    /** 취소 가능한 대기. 반환값 false = 대기 중 취소됨(호출부가 중단으로 처리). */
+    private _sleep(ms: number, signal?: AbortSignal): Promise<boolean> {
+        if (signal?.aborted) return Promise.resolve(false);
+        return new Promise<boolean>((resolve) => {
+            let timer: NodeJS.Timeout;
+            const onAbort = () => { clearTimeout(timer); resolve(false); };
+            timer = setTimeout(() => {
+                signal?.removeEventListener('abort', onAbort);
+                resolve(true);
+            }, ms);
+            signal?.addEventListener('abort', onAbort, { once: true });
+        });
     }
 
     /**
@@ -1751,6 +1909,10 @@ export class ToolExecutor {
         encoding?: string;
         /** 선언된 charset을 그대로 따르지 못했을 때의 사유. */
         encodingWarning?: string;
+        /** 실패가 HTTP 응답이었을 때의 상태 코드. 재시도 판단의 근거(webSearch). */
+        status?: number;
+        /** 실패의 성격 — 사실만 돌려주고 재시도 여부는 호출부가 정한다. */
+        kind?: 'http' | 'network' | 'timeout' | 'abort' | 'tls';
     }> {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
@@ -1777,7 +1939,8 @@ export class ToolExecutor {
             const contentType = res.headers.get('content-type') || '';
             const bytes = await this._readCappedBytes(res, opts.maxBytes);
             if (!res.ok) {
-                return { ok: false, error: `❌ HTTP ${res.status} ${res.statusText || ''} — ${url}`.trim() };
+                return { ok: false, status: res.status, kind: 'http',
+                         error: `❌ HTTP ${res.status} ${res.statusText || ''} — ${url}`.trim() };
             }
             // charset은 헤더 → BOM → <meta> 순으로 본다. UTF-8 단정은 국내 EUC-KR 사이트를 깬다.
             const decoded = decodeHttpBody(bytes, contentType);
@@ -1793,20 +1956,21 @@ export class ToolExecutor {
             if (e?.name === 'AbortError') {
                 // 서버 취소와 자체 타임아웃을 구분해 보고(원인 오도 방지).
                 if (opts.signal?.aborted) {
-                    return { ok: false, error: `⏹️ 서버가 요청을 취소해 중단했습니다 — ${url}` };
+                    return { ok: false, kind: 'abort', error: `⏹️ 서버가 요청을 취소해 중단했습니다 — ${url}` };
                 }
-                return { ok: false, error: `❌ 요청 실패: 요청 타임아웃 (${Math.round(opts.timeoutMs / 1000)}초 초과) — ${url}` };
+                return { ok: false, kind: 'timeout',
+                         error: `❌ 요청 실패: 요청 타임아웃 (${Math.round(opts.timeoutMs / 1000)}초 초과) — ${url}` };
             }
             const code = String(e?.cause?.code || e?.code || '');
             if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|CHAIN/i.test(code)) {
                 // 사내 SSL 인터셉션 등 TLS 검증 실패 — 사용자가 스스로 CA 설정으로 유도되게 안내.
-                return { ok: false, error:
+                return { ok: false, kind: 'tls', error:
                     `❌ 웹 요청 실패: TLS 인증서 검증 실패 (${code}). 사내 보안 프록시(SSL 가로채기) 환경일 수 있습니다.\n`
                     + `   대개 시스템 인증서로 자동 인식되지만, 안 되면 설정 'deepassist.tls.caFile'에 사내 루트 CA(PEM) 경로를 지정하세요.\n`
                     + `   원본: ${e?.cause?.message || e?.message || String(e)} — ${url}` };
             }
             const msg = e?.cause?.message || e?.message || String(e);
-            return { ok: false, error: `❌ 요청 실패: ${msg} — ${url}` };
+            return { ok: false, kind: 'network', error: `❌ 요청 실패: ${msg} — ${url}` };
         } finally {
             clearTimeout(timer);
             opts.signal?.removeEventListener('abort', onAbort);
@@ -1980,16 +2144,28 @@ export class ToolExecutor {
     /** DuckDuckGo HTML 결과 파싱 — 결과 링크(result__a)와 스니펫(result__snippet)을 순서로 짝짓는다. */
     private _parseDuckDuckGo(html: string, max: number): Array<{ title: string; url: string; snippet: string }> {
         const out: Array<{ title: string; url: string; snippet: string }> = [];
-        const linkRe = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-        const snippetRe = /<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
+        // ⚠ 두 엔드포인트의 마크업을 **모두** 읽는다. html 쪽은 `class="result__a"`(속성이 큰따옴표,
+        //   class가 href보다 앞), lite 쪽은 `class='result-link'`(작은따옴표, href가 앞)이고
+        //   스니펫도 `<a class="result__snippet">` vs `<td class='result-snippet'>`로 다르다.
+        //   한쪽만 읽으면 폴백 엔드포인트가 매번 "결과 0건"으로 돌아와, 살아있는 검색이 조용히
+        //   빈손이 된다. 속성 순서·따옴표에 의존하지 않도록 태그를 먼저 잡고 속성을 따로 판다.
         const snippets: string[] = [];
+        const snippetRe = /<(a|td)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
         let sm: RegExpExecArray | null;
-        while ((sm = snippetRe.exec(html)) !== null) snippets.push(this._stripTags(sm[1]));
+        while ((sm = snippetRe.exec(html)) !== null) {
+            if (/class\s*=\s*["'][^"']*result(?:__|-)snippet/i.test(sm[2])) {
+                snippets.push(this._stripTags(sm[3]));
+            }
+        }
+        const linkRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
         let lm: RegExpExecArray | null;
         let idx = 0;
         while ((lm = linkRe.exec(html)) !== null && out.length < max) {
+            const attrs = lm[1];
+            if (!/class\s*=\s*["'][^"']*result(?:__a|-link)\b/i.test(attrs)) continue;
+            const href = /href\s*=\s*["']([^"']+)["']/i.exec(attrs);
             const title = this._stripTags(lm[2]);
-            const url = this._resolveDdgUrl(lm[1]);
+            const url = href ? this._resolveDdgUrl(href[1]) : '';
             if (title && url) out.push({ title, url, snippet: (snippets[idx] || '').slice(0, 300) });
             idx++;
         }

@@ -65,6 +65,9 @@ _SUBAGENT_READ_TOOLS = ("TaskOutput", "TaskGet", "AgentOutput")
 # "띄우고 예고만 하고 끝낸 턴"이 스스로 알리바이를 만들어 경고가 침묵한다.
 _NON_PRODUCTIVE_TOOLS = frozenset(_SUBAGENT_TOOL_NAMES) | frozenset(_SUBAGENT_HARVEST_TOOLS) \
     | frozenset(_SUBAGENT_READ_TOOLS) | {"TodoWrite"}
+# 위임 도구가 모델에 노출되는 이름의 접두사. allowed_tools 조립과 턴 요약의 "실패한 위임 왕복"
+# 판별이 같은 값을 봐야 하므로 상수 하나로 둔다(registry가 SSOT인 도구명과 짝).
+_DELEGATED_PREFIX = "mcp__deepassist__"
 
 # ── 서브에이전트 흐름제어 정책 ──
 # DeepAssist는 서브에이전트를 **정의·통제하지 않는다**. 무엇을 어떻게 스폰할지는 Claude Agent
@@ -447,7 +450,7 @@ class Orchestrator:
         # SDK가 can_use_tool 콜백으로 라우팅한다(사전승인=allowed면 콜백을 스킵함). APPROVAL_TOOLS가
         # 비어 있으면(기본) gated는 공집합이라 아래 목록은 종전과 완전히 동일 → 기본 동작 무변경.
         gated = {t for t in config.DELEGATED_TOOLS if t in config.APPROVAL_TOOLS}
-        allowed = [f"mcp__deepassist__{t}" for t in config.DELEGATED_TOOLS if t not in gated]
+        allowed = [f"{_DELEGATED_PREFIX}{t}" for t in config.DELEGATED_TOOLS if t not in gated]
         allowed += [f"mcp__knowledge__{t}" for t in config.KNOWLEDGE_TOOL_NAMES]
 
         # in-process MCP(위임·knowledge) + .env로 등록한 외부 MCP 병합.
@@ -1125,8 +1128,20 @@ class Orchestrator:
         # ⚠ 단 서브에이전트 스폰·관리 도구는 **활동으로 세지 않는다**. 스폰만 하고 산출물 없이
         #   끝내는 것이 바로 이 경고가 잡아야 할 사고이므로, 그 호출 자체를 알리바이로 삼으면
         #   경고가 자기를 무력화한다(회수 성공은 turn_harvests·done으로 따로 반영된다).
-        any_tool = bool(session.turn_tool_calls) or any(
-            name not in _NON_PRODUCTIVE_TOOLS for name in session.turn_tool_uses.values())
+        # ⚠ **실패한 도구 시도는 산출물이 아니다.** 도구를 불렀다는 사실만 세면, WebSearch가
+        #   503으로 실패한 뒤 예고문만 남기고 끝난 턴이 "도구를 썼으니 정상"으로 분류된다
+        #   (실측 로그: 위임 1회·전부 실패·응답 85자). 위임 왕복 0회 케이스는 지금도 잡히지만
+        #   1회+전부 실패는 그대로 빠져나갔다 — 실패한 tool_use id를 빼고 센다.
+        failed_ids = session.turn_failed_tool_ids
+        failed_names = sorted({session.turn_tool_uses.get(i, "(이름 미상)") for i in failed_ids})
+        # turn_tool_calls는 **위임 왕복만** 세므로 뺄 것도 위임 도구 실패분뿐이다. 다른 도구
+        # (RAG·Task*) 실패까지 빼면 과잉 차감돼 정상 턴이 빈 턴으로 뒤집힌다.
+        failed_delegated = sum(1 for i in failed_ids
+                               if session.turn_tool_uses.get(i, "").startswith(_DELEGATED_PREFIX))
+        successful_tool_calls = max(0, session.turn_tool_calls - failed_delegated)
+        any_tool = bool(successful_tool_calls) or any(
+            name not in _NON_PRODUCTIVE_TOOLS
+            for tuid, name in session.turn_tool_uses.items() if tuid not in failed_ids)
         # 산출물로 인정되는 서브에이전트는 `done`뿐이다. `incomplete`(버려짐)·
         # `background-ack`(띄우기만 함)는 _end_subagent 주석대로 **완료가 아니다** — 이것들을
         # 세면 이 경고가 원래 잡으려던 사고(스폰만 하고 끝난 턴)에서 되레 침묵한다.
@@ -1140,10 +1155,10 @@ class Orchestrator:
         n_sub_sids = len(set(session.turn_sdk_session_ids) - {session.sdk_session_id or ""})
         n_collected = len(session.collected_outputs)
         num_turns = ((result_payload or {}).get("metrics") or {}).get("num_turns")
-        summary = ("턴 종료 요약 — 위임도구 %d회 · 서브에이전트 %d개 스폰%s · "
+        summary = ("턴 종료 요약 — 위임도구 %d회(도구 실패 %d건) · 서브에이전트 %d개 스폰%s · "
                    "산출물 회수 %d회(상태조회 %d회, 서버수집 %d건, 서브세션id %d개) · "
                    "수정파일 %d개 · 응답 %d자 · num_turns=%s%s")
-        args = (session.turn_tool_calls, n_spawned,
+        args = (session.turn_tool_calls, len(failed_ids), n_spawned,
                 f"({', '.join(f'{k}={v}' for k, v in sorted(agents.items()))})" if agents else "",
                 session.turn_harvests, session.turn_polls,
                 n_collected, n_sub_sids,
@@ -1170,8 +1185,17 @@ class Orchestrator:
                                "수집도 0건이다 — 그 작업은 버려진다. 회수 도구 승인/사용을 "
                                "확인하라(§11)", n_spawned)
         if barren and not stopped:
-            logger.warning(summary + " ← **산출물 없이 종료**. 원인 확인: 서브에이전트 실패 로그가"
-                           " 있으면 도구/인자 문제, 없으면 모델이 예고만 하고 끝낸 것(§11)", *args)
+            # 대응이 완전히 다르므로 문구를 가른다 — 도구가 실패해서 포기한 턴은 도구/네트워크를
+            # 고쳐야 하고, 실패가 하나도 없는 턴은 프롬프트/모델 행동 문제다. 한 문구에 묻으면
+            # 이 경고를 보고도 어느 쪽인지 알 수 없어(실제로 그랬다) 원인을 못 가른다.
+            if failed_names:
+                logger.warning(summary + " ← **산출물 없이 종료** (도구 실패 %d건 후 포기: %s)."
+                               " 도구/네트워크 원인이다 — 위 '모델 도구 실패(메인)' 상세를 먼저"
+                               " 보라(§11)", *args, len(failed_ids), ", ".join(failed_names[:5]))
+            else:
+                logger.warning(summary + " ← **산출물 없이 종료**. 실패한 도구가 하나도 없으므로"
+                               " 모델이 예고만 하고 끝낸 것이다 — 프롬프트/모델 행동을 보라(§11)",
+                               *args)
         else:
             logger.info(summary, *args)
 
@@ -1314,6 +1338,10 @@ class Orchestrator:
                         # 메인 세션 도구 실패 — 승인 누락·인자 오류가 여기서만 드러난다.
                         # **어떤 도구가** 실패했는지 함께 남긴다(위 turn_tool_uses 매핑).
                         failed = session.turn_tool_uses.get(str(tuid or ""), "(이름 미상)")
+                        # 턴 요약의 barren 판정이 이 집합을 빼고 센다 — 실패한 도구 시도가
+                        # "활동"으로 위장해 빈 턴 경고를 침묵시키던 구멍(_log_turn_summary).
+                        if tuid:
+                            session.turn_failed_tool_ids.add(str(tuid))
                         detail = str(getattr(block, "content", ""))[:300] or "(내용 없음)"
                         if failed in _SUBAGENT_HARVEST_TOOLS or failed in _SUBAGENT_TOOL_NAMES:
                             # 회수/스폰 도구의 실패는 성격이 다르다 — 모델 행동이 아니라 **승인

@@ -38,12 +38,16 @@ def _session(**state):
     return s
 
 
-def _warned(caplog, state, payload, *, stopped=False) -> bool:
+def _barren_records(caplog, state, payload, *, stopped=False):
     caplog.clear()
     with caplog.at_level(logging.DEBUG, logger="deepassist.orchestrator"):
         Orchestrator._log_turn_summary(_session(**state), payload, stopped=stopped)
-    return any(r.levelno >= logging.WARNING and _BARREN_MARK in r.getMessage()
-               for r in caplog.records)
+    return [r for r in caplog.records
+            if r.levelno >= logging.WARNING and _BARREN_MARK in r.getMessage()]
+
+
+def _warned(caplog, state, payload, *, stopped=False) -> bool:
+    return bool(_barren_records(caplog, state, payload, stopped=stopped))
 
 
 # (id, 세션 상태, result_payload, stopped, 경고가_나야_하는가)
@@ -89,6 +93,35 @@ def test_substantive_answer_alone_is_an_artifact(caplog):
     assert _warned(caplog, dict(), long_answer) is False
     # 판별력 확인 — 같은 조건에서 답변만 짧아지면 경고가 나야 한다(둘 다 무경고면 무의미한 통과).
     assert _warned(caplog, dict(), short_promise) is True
+
+
+def test_failed_tools_do_not_suppress_barren_warning(caplog):
+    """**실패한** 도구 시도는 산출물이 아니다 — 알리바이로 쓰이면 경고가 침묵한다.
+
+    실측 사례: WebSearch가 503으로 실패하자 모델이 85자 예고문만 남기고 턴을 끝냈다.
+    위임 왕복은 1회 있었으므로 옛 판정식에선 '정상 턴'이었다(왕복 0회 케이스만 잡혔다).
+    """
+    failed = dict(turn_tool_calls=1,
+                  turn_tool_uses={"t1": "mcp__deepassist__web_search"},
+                  turn_failed_tool_ids={"t1"})
+    short = {"response": "검색이 실패했습니다. 다시 시도해 알려드리겠습니다.", "metrics": {"num_turns": 2}}
+    assert _warned(caplog, failed, short) is True
+    # 음성 대조 — 같은 호출이 **성공**했으면 경고가 나면 안 된다(판별력 확인).
+    succeeded = dict(failed, turn_failed_tool_ids=set())
+    assert _warned(caplog, succeeded, short) is False
+
+
+def test_barren_warning_names_failed_tools(caplog):
+    """도구 실패로 포기한 턴과 예고만 하고 끝난 턴은 대응이 다르므로 문구가 갈려야 한다."""
+    failed = dict(turn_tool_calls=1,
+                  turn_tool_uses={"t1": "mcp__deepassist__web_search"},
+                  turn_failed_tool_ids={"t1"})
+    (rec,) = _barren_records(caplog, failed, {"response": "", "metrics": {}})
+    msg = rec.getMessage()
+    assert "도구 실패 1건 후 포기" in msg and "mcp__deepassist__web_search" in msg
+    # 실패가 없는 빈 턴은 같은 문구를 쓰면 안 된다 — 원인이 반대편(프롬프트/모델 행동)이다.
+    (plain,) = _barren_records(caplog, dict(), {"response": "", "metrics": {}})
+    assert "후 포기" not in plain.getMessage()
 
 
 def test_subagent_spawn_is_not_an_alibi(caplog):

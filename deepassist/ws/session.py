@@ -156,6 +156,11 @@ class Session:
         # (TaskOutput 등)가 승인 누락으로 거부되는 경우**를 이 매핑 없이는 가릴 수 없다.
         # 상한은 orchestrator._TURN_TOOL_USE_CAP (무한 증가 방지).
         self.turn_tool_uses: dict[str, str] = {}
+        # 그중 **실패한**(ToolResultBlock.is_error) 메인 세션 도구의 tool_use id.
+        # 실패한 도구 시도를 활동으로 세면 "도구가 전부 실패해서 포기한 턴"이 정상 턴으로
+        # 위장한다 — orchestrator._log_turn_summary의 barren 판정이 이 집합을 빼고 세고,
+        # 경고 문구가 실패한 도구명을 지목하는 근거로도 쓴다.
+        self.turn_failed_tool_ids: set[str] = set()
         # 서버가 스트림에서 건져낸 서브에이전트 산출물 본문(모델 회수와 무관하게 담는다).
         # 자연 완료한 서브에이전트의 Agent ToolResult 본문이 여기 쌓인다 — 예전엔 이 본문을
         # 로깅만 하고 **버렸다**. 모델이 회수했으면(turn_harvests>0) orchestrator가 무시한다.
@@ -248,6 +253,7 @@ class Session:
         self.turn_polls = 0
         self.turn_agents_spawned = 0
         self.turn_tool_uses = {}
+        self.turn_failed_tool_ids = set()
         self.turn_sdk_session_ids = set()
         self.collected_outputs = []
 
