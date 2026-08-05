@@ -28,6 +28,9 @@
 <p><strong>날짜</strong> 2026-08-05 · <strong>기준 커밋</strong> <code>ee2f27b</code>(직전) ·
 <strong>클라</strong> <code>v0.1.25</code> → <code>v0.1.26</code> ·
 <strong>범위</strong> orchestration + vscode-client (WS 계약 1건 추가)</p>
+<p class="muted">이 문서는 <b>최종 상태</b>를 적는다. 길이 상한은 초안(200자 절단) → 리뷰 지적 →
+<b>512자 + 초과 시 폐기</b>로 정정됐고, 아래 §1.4·§3·§5는 정정된 동작 기준이다
+(정정 자체가 교훈이라 §5에 남긴다).</p>
 <p class="filemeta">수정 <code>deepassist/orchestrator.py</code> ·
 <code>src/util/workspace-metadata.ts</code> · <code>src/connection/ws-client.ts</code> ·
 <code>src/executor/tool-executor.ts</code> · 신규 <code>tests/test_interpreter_note.py</code></p>
@@ -160,10 +163,16 @@ pyenv·conda·`~/.local/bin`처럼 init 스크립트로만 PATH에 들어가는 
 <h2>3. 검증</h2>
 
 <div class="ok">
-<b>순수 함수 테스트 14건 추가 — 누적 110 passed.</b> <b>음성 대조</b>: 순진한 구현
-(<code>" · ".join(f"{k}: {v}" for k,v in raw.items())</code>)으로 갈아끼우면 <b>13건 중 7건이 실패</b>
-하는 것을 확인했다(정제·키 순서·미등록 키 차단·주입 방어). 판별력이 입증되지 않은 테스트의
-“통과”는 무의미하다는 원칙에 따른다.
+<b>순수 함수 테스트 14건 추가 — 누적 110 passed.</b> 판별력이 입증되지 않은 테스트의
+“통과”는 무의미하므로 <b>음성 대조를 두 번</b> 돌렸다 — 잘못된 구현을 끼워 넣고 <b>실제로
+빨간불이 나는지</b> 확인한 것이다:
+<table style="margin-top:.6rem">
+<tr><th>끼워 넣은 잘못된 구현</th><th>결과(14건 중)</th><th>잡아낸 것</th></tr>
+<tr><td>정제 없음 — <code>" · ".join(f"{k}: {v}" for k,v in raw.items())</code></td>
+<td><b>7 실패</b> / 7 통과</td><td>키 순서 · 미등록 키 차단 · 빈 값 · 줄바꿈/제어문자 · 길이</td></tr>
+<tr><td>초과 시 <b>절단</b>(수정 전 200자 상한)</td>
+<td><b>2 실패</b> / 12 통과</td><td>초과 값 폐기 · <code>MAX_PATH</code> 초과 정상 경로 생존</td></tr>
+</table>
 </div>
 
 <table>
@@ -222,6 +231,14 @@ payload를 <b>불투명 dict</b>로 넘긴다(<code>session.workspace_meta = pay
 모델에게 그대로 전달된다. 분류를 틀리면 모델의 판단까지 틀어진다.</li>
 <li><b>클라가 보낸 문자열이 시스템 프롬프트로 들어가는 경로는 신뢰 경계다.</b>
 다중 사용자 서버에서 정제는 선택이 아니다.</li>
+<li><b>“정제”와 “길이 상한”은 다른 일이다 — 섞으면 상한을 조이는 잘못을 한다.</b>
+주입을 막는 것은 <b>키 허용목록 + 제어문자 제거</b>이고, 길이 상한은 프롬프트 비대화 방지다.
+첫 구현은 이 둘을 뭉뚱그려 상한을 200자로 잡았는데, Windows 전통 <code>MAX_PATH</code>(260)보다
+짧아 <b>정상 경로가 걸릴 수 있었다</b>. 리뷰 질문(“200자를 넘으면 뒤가 없어지느냐”)에서 드러나
+512자 + 폐기로 정정했다.</li>
+<li><b>상한을 넘겼을 때 자르는 것은 “안전”이 아니다.</b> 잘린 경로는 <b>틀린 값이 “실측값”의
+얼굴로</b> 올라가 모델이 그걸 믿고 쓴다 — 추측을 없애려던 기능이 추측을 다시 만드는 꼴이다.
+버리고 침묵하는 쪽이 옳다(§1.4의 “모르면 침묵한다”와 같은 규칙).</li>
 </ul>
 
 </body>
