@@ -28,7 +28,8 @@
 ---
 
 ## `exit 1` 일괄 정규화가 **진짜 실패**까지 삼킨다 (`cat /없는경로`)
-- **날짜** 2026-08-05 · **기준 버전** `0.1.28` → **해결 `0.1.29`** ·
+- **날짜** 2026-08-05 · **기준 버전** `0.1.28` → **해결 `0.1.29`** · **상세 보고서**
+  [`2026-08-05_barren-and-web-resilience.html`](../../docs/rev_history/2026-08-05_barren-and-web-resilience.html#exit1) ·
   아래 [`exit 1`(정상 신호)이 도구 실패로 승격돼 서버 WARNING이 도배](#exit-1정상-신호이-도구-실패로-승격돼-서버-warning이-도배)(`0.1.26`)의 **보강**
 - 파일 `src/executor/tool-executor.ts` (`bash()` close 핸들러 · `_stderrLooksRealFailure`)
 
@@ -71,7 +72,8 @@ Bash 쪽 입구다.
 ---
 
 ## WebSearch가 단발 503으로 끝난다 — 재시도 없음 + Bash 타임아웃이 서버보다 먼저 끊긴다
-- **날짜** 2026-08-05 · **기준 커밋** `bcab522`(직전) · **클라** `0.1.28`
+- **날짜** 2026-08-05 · **기준 커밋** `bcab522`(직전) · **클라** `0.1.28` · **상세 보고서**
+  [`2026-08-05_barren-and-web-resilience.html`](../../docs/rev_history/2026-08-05_barren-and-web-resilience.html#websearch)
 - 파일 `src/executor/tool-executor.ts`(`webSearch`·`_httpGet`·`_parseDuckDuckGo`·`bash`) ·
   교차: [orchestration.md](orchestration.md#실패한-도구-시도가-산출물로-위장--도구-실패-후-포기한-턴이-정상-턴으로-분류)
 

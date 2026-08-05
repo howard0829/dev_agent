@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>2026-08-05 · 빈 턴 판정 정밀화 + 웹 검색 회복력 — "실패했는데 정상으로 보이는" 경로 제거 (클라 v0.1.29)</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+  h1 { font-size: 1.5rem; border-bottom: 2px solid #d0d7de; padding-bottom: .4rem; }
+  h2 { font-size: 1.18rem; margin-top: 2rem; border-left: 4px solid #3794ff; padding-left: .5rem; }
+  h3 { font-size: 1.0rem; margin-top: 1.4rem; color: #24292f; }
+  code { background: #f6f8fa; padding: .1em .35em; border-radius: 4px; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .92rem; }
+  th, td { border: 1px solid #d0d7de; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .note { background: #ddf4ff; border-left: 4px solid #3794ff; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .ok   { background: #e6ffec; border-left: 4px solid #1a7f37; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk { background: #ffebe9; border-left: 4px solid #cf222e; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk b:first-child { color: #cf222e; }
+  .filemeta { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; color: #57606a; margin: .2rem 0 .5rem; }
+  pre { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: .7rem .9rem; overflow-x: auto; font-size: .82rem; line-height: 1.5; }
+  pre code { background: none; padding: 0; font-size: 1em; }
+  .muted { color: #57606a; font-size: .92rem; }
+</style>
+</head>
+<body>
+<h1>빈 턴 판정 정밀화 + 웹 검색 회복력</h1>
+<p><strong>날짜</strong> 2026-08-05 · <strong>기준 커밋</strong> <code>bcab522</code>(직전) →
+<code>d439411</code> · <strong>클라</strong> <code>v0.1.28</code> → <code>v0.1.29</code> ·
+<strong>범위</strong> orchestration + tools + vscode-client</p>
+<p class="muted">이 문서는 <b>최종 상태</b>를 적는다. 같은 이슈를 두 번 손댄 곳(빈 턴 판정 ·
+<code>exit 1</code> 분류)은 <b>현행 규칙만</b> 기술하고, 중간 상태는 남기지 않는다 —
+다만 <b>기각한 대안</b>은 같은 검토를 반복하지 않기 위해 사유와 함께 §6에 남긴다.</p>
+<p class="filemeta">수정 <code>deepassist/orchestrator.py</code> · <code>deepassist/ws/session.py</code> ·
+<code>deepassist/tools/registry.py</code> · <code>deepassist/prompts.py</code> ·
+<code>src/executor/tool-executor.ts</code> · <code>tests/test_turn_summary.py</code></p>
+
+<div class="note">
+<b>한 줄 요약</b> — <b>"실패했는데 시스템은 정상이라고 말하는"</b> 경로 세 개를 닫고,
+반대로 <b>"정상인데 경고가 뜨는"</b> 경로 하나를 닫았다. 넷 다 같은 뿌리다 —
+<b>판정이 성패를 보지 않거나, 기대치를 보지 않았다.</b>
+</div>
+
+<table>
+<tr><th>#</th><th>고친 것</th><th>방향</th></tr>
+<tr><td>§1</td><td>실패한 도구 시도가 "산출물 활동"으로 계수됨</td><td>미탐 제거</td></tr>
+<tr><td>§2</td><td>인사 턴("hi")에 "산출물 없이 종료" 경고</td><td>오탐 제거</td></tr>
+<tr><td>§3</td><td>웹 검색이 단발 503으로 끝남 → 모델이 검색 포기</td><td>회복력</td></tr>
+<tr><td>§4</td><td><code>exit 1</code> 일괄 정규화가 진짜 실패까지 삼킴</td><td>미탐 제거</td></tr>
+<tr><td>§5</td><td>Bash 타임아웃이 서버보다 먼저 끊김(120s vs 300s)</td><td>계약 정렬</td></tr>
+</table>
+
+<h2 id="failed">1. 실패한 도구 시도가 "산출물"로 위장</h2>
+
+<h3>1.1 증상</h3>
+<p><code>web_search</code>가 HTTP 503으로 실패하자 모델이 <b>85자 예고문만 남기고</b> 턴을 끝냈다.
+사용자에게는 '완료'로 보이는데 서버의 <code>← **산출물 없이 종료**</code> 경고는 <b>뜨지 않았다.</b></p>
+
+<h3>1.2 원인</h3>
+<p>판정이 <b>"도구를 불렀다"는 사실만</b> 봤다(<code>any_tool = bool(turn_tool_calls) or …</code>).
+위임 왕복이 0회면 잡히지만, <b>1회 + 그 1회가 실패</b>한 경우는 실패한 시도가 그대로 활동으로
+세어져 정상 턴이 됐다. 실패 여부는 <code>_translate</code>의 <code>is_error</code> 분기가 이미
+알고 있었지만 <b>로그 한 줄로 흘려보내고 판정에 쓰지 않았다.</b></p>
+
+<h3>1.3 수정 (현행)</h3>
+<pre><code>failed_ids = session.turn_failed_tool_ids          # _translate의 is_error에서 수집
+failed_delegated = sum(1 for i in failed_ids
+                       if session.turn_tool_uses.get(i, "").startswith(_DELEGATED_PREFIX))
+successful_tool_calls = max(0, session.turn_tool_calls - failed_delegated)
+
+any_tool = bool(successful_tool_calls) or any(
+    name not in _NON_PRODUCTIVE_TOOLS
+    for tuid, name in session.turn_tool_uses.items() if tuid not in failed_ids)</code></pre>
+<p><b>위임 왕복 수에서는 위임 도구 실패분만 차감한다</b>(<code>mcp__deepassist__</code> 접두사).
+RAG·<code>Task*</code> 실패까지 빼면 과잉 차감으로 <b>정상 턴이 빈 턴으로 뒤집힌다.</b></p>
+
+<h3>1.4 경고 문구를 둘로 가른다</h3>
+<table>
+<tr><th>상황</th><th>꼬리말</th><th>봐야 할 곳</th></tr>
+<tr><td>실패한 도구 있음</td><td><code>(도구 실패 N건 후 포기: &lt;도구명&gt;)</code></td><td>도구·네트워크</td></tr>
+<tr><td>실패한 도구 없음</td><td>실패한 도구가 하나도 없으므로 모델이 시작만 하고 끝냈다</td><td>프롬프트·모델 행동</td></tr>
+</table>
+<p><b>대응이 반대</b>이기 때문이다. 한 문구에 묻으면 경고를 보고도 어느 쪽인지 알 수 없어,
+원인을 가르려고 만든 경고가 그 일을 못 한다.</p>
+
+<h2 id="greeting">2. 인사 턴 오탐 — 경고 게이트 <code>attempted</code></h2>
+
+<h3>2.1 증상</h3>
+<p>사용자가 습관적으로 치는 <code>hi</code>·<code>hello</code>·<code>안녕하세요</code>가
+<b>매번</b> <code>← **산출물 없이 종료**</code> WARNING을 냈다.</p>
+
+<h3>2.2 원인 — 임계값으로는 못 가른다</h3>
+<p>조건 ①(<code>substantive</code>)이 <b>응답 길이</b>(<code>&gt;= 300자</code>)로 실질 답변을
+판정한다. 짧은 질문에는 짧은 답이 정상인데, 판정식이 <b>"이 턴이 산출물을 기대받는 턴인가"</b>를
+보지 않았다.</p>
+<div class="risk">
+<b>실측 — 두 분포가 겹친다.</b> 인사 응답 <b>18자</b>, 기록된 예고문 <b>25자</b>. 같은 WARNING이
+찍혔다. <code>_PLACEHOLDER_MAX_CHARS</code>를 어디로 옮겨도 한쪽을 살리면 다른 쪽이 죽는다 —
+게다가 이 상수는 <code>_synthesize</code>(산출물 앞에 메인 응답을 둘지 결정)와 <b>공유</b>라
+값 변경이 그쪽까지 파급된다. <b>임계 조정은 애초에 답이 아니었다.</b>
+</div>
+
+<h3>2.3 수정 (현행) — 판정이 아니라 게이트</h3>
+<pre><code>attempted = bool(session.turn_agents_spawned or session.turn_tool_uses)
+
+if barren and not stopped and attempted:   # WARNING (문구는 §1.4대로 두 갈래)
+elif barren and not stopped:               # INFO + "(대화 턴 — 시작한 작업 없음)"</code></pre>
+<p>판정식 6조건은 <b>손대지 않았다</b> — <code>stopped</code>와 같은 자리에 게이트를 하나 더 둔
+것이다(판정과 보고의 분리 유지). <code>barren</code> 분기 안에서 <code>turn_tool_uses</code>가
+비어있지 않다는 것은 <b>"시도했으나 전부 실패했거나 제외 대상이었다"</b>는 뜻이다 — 성공한
+생산적 도구가 하나라도 있었으면 애초에 <code>barren</code>이 아니다.</p>
+<div class="warn">
+<b>같은 근본 원인의 재발이었다.</b> 2026-08-03 오탐의 뿌리로 관측 문서가 적어 둔 것이
+<b>"스폰 여부라는 전제 없이 모든 턴에 적용된 것"</b>인데, 그 전제가 형태만 바꿔 여전히 없었다.
+</div>
+<p><b>남은 미탐(명시).</b> 도구를 하나도 안 쓰고 <b>말로만</b> 끝낸 턴은 INFO로 내려간다. 꼬리말로
+전수 조사는 가능하다(<code>grep "대화 턴 — 시작한 작업 없음"</code>). 미탐이 실측되면 그때
+<b>구조 신호</b>(사용자의 명시 첨부 <code>attached_paths</code> 등)부터 검토할 것 — 텍스트 매칭이 아니라.</p>
+
+<h2 id="websearch">3. 웹 검색 회복력 — 단발 503으로 끝나지 않는다</h2>
+
+<h3>3.1 원인</h3>
+<p><code>webSearch</code>가 요청을 <b>1회만</b> 보내고 어떤 실패든 그대로 반환했다. 재시도할 가치가
+있는 실패(5xx·429·네트워크·타임아웃)와 무의미한 실패(4xx·TLS·인터스티셜·서버 취소)를 <b>구분할
+정보 자체가 없었다</b> — <code>_httpGet</code>이 상태코드를 문자열 메시지에 녹여 버렸기 때문이다.</p>
+
+<h3>3.2 수정 (현행)</h3>
+<table>
+<tr><th>대상</th><th>내용</th></tr>
+<tr><td><code>_httpGet</code></td><td>실패를 <b>사실 그대로</b> 반환 — <code>status</code>(숫자) ·
+<code>kind</code>(<code>http|network|timeout|abort|tls</code>). <b>정책(재시도할까)은 호출부</b>가 정한다</td></tr>
+<tr><td>재시도</td><td>엔드포인트 2종(<code>html.duckduckgo.com</code> → <code>lite.duckduckgo.com</code>)을
+순회하며 최대 3회, <b>1s→2s 지수 백오프</b>. 백오프 대기도 <code>tool_cancel</code>에 즉시 반응한다
+(<code>_sleep(ms, signal)</code>)</td></tr>
+<tr><td>파서</td><td>두 엔드포인트의 마크업을 <b>모두</b> 읽는다(<code>result__a</code> /
+<code>result-link</code>, 속성 순서·따옴표 무관). 한쪽만 읽으면 폴백이 매번 "결과 0건"으로
+돌아와 <b>살아있는 검색이 조용히 빈손</b>이 된다</td></tr>
+<tr><td>봇 챌린지</td><td>DDG의 <code>anomaly.js</code>(HTTP 202)를 <b>"결과 없음"과 구분</b>한다.
+합치면 레이트리밋이 <b>"그런 검색 결과는 없다"로 둔갑</b>한다</td></tr>
+<tr><td>예방(프롬프트)</td><td><code>registry.py</code>·<code>prompts.py</code>에 "한 번 실패로
+검색을 포기하지 말 것 · 실패 사실이라도 답변에 남길 것"</td></tr>
+</table>
+<div class="warn">
+<b>실측 한계를 함께 남긴다.</b> 이 서버(데이터센터 IP)에서 <code>lite</code>는 GET·POST 모두
+<b>202 봇 챌린지</b>였다. 웹 egress는 서버가 아니라 <b>사용자 PC</b>에서 나가므로 이 측정이 배포
+환경을 대표하지 않는다 — 그래서 폴백에서 빼지 않되, 챌린지를 <b>실패로 정직하게 보고</b>하는
+쪽을 택했다.
+</div>
+
+<h2 id="exit1">4. <code>exit 1</code> 분류 — 현행 규칙</h2>
+
+<p><code>exit 1</code>을 <b>일괄</b>로 <code>success</code>로 낮추던 규칙(<code>v0.1.26</code>)이
+과했다. <code>cat /없는경로</code>는 exit 1로 떨어지는 <b>진짜 실패</b>이고, 이것이
+<code>is_error=false</code>로 흘러 §1의 위장 경로가 <b>Bash 쪽에도</b> 열려 있었다.</p>
+
+<div class="ok">
+<b>현행 규칙 — 세 조건이 모두 참일 때만 실패로 되돌린다.</b><br>
+<code>exit 1</code> <b>AND</b> <code>stdout</code>이 비었음 <b>AND</b> <code>stderr</code>에 입증된 실패 시그니처
+</div>
+
+<table>
+<tr><th>요소</th><th>내용</th><th>근거</th></tr>
+<tr><td>시그니처</td><td><code>No such file or directory</code> · <code>Permission denied</code> ·
+<code>command not found</code> · <code>No module named</code> ·
+<code>Traceback (most recent call last)</code> · (⚠ 검증 §11) Windows <code>is not recognized as</code></td>
+<td>실측(GNU coreutils 9.5 / bash) — <code>cat</code>·<code>cp</code>·<code>rm</code>·
+<code>mkdir</code>·<code>cd</code>의 없는 경로가 모두 exit 1 + stdout 비었음</td></tr>
+<tr><td><code>stdout</code> 가드</td><td>결과가 있으면 <b>정상 부산물로 남긴다</b></td>
+<td>pytest·npm test·tsc는 결과를 stdout에 쏟고 1로 끝난다 — 가드가 없으면
+<code>v0.1.26</code>이 없앤 <b>WARNING 도배가 재발</b>한다</td></tr>
+<tr><td>판정 방향</td><td>오늘 <code>success</code>인 것 중 <b>입증된 것만</b> failure로</td>
+<td>매치 실패 = 종전 동작 유지 → 목록의 공백은 회귀가 아니라 미탐</td></tr>
+</table>
+<p><code>0</code> / <code>2</code> 이상 / <code>127</code> / 시그널 종료 / 타임아웃의 분류는
+<a href="2026-08-05_env-probe-and-exit-code.html">직전 보고서 §2.2</a>와 동일하다(변경 없음).</p>
+<div class="warn">
+<b>남은 근본 원인(우회임을 명시).</b> 한국어 Windows에서 PowerShell로 폴백되면 오류 문구가
+지역화돼 시그니처가 매치되지 않는다 — 그 환경의 <code>cat</code> 실패는 여전히
+<code>success</code>다. <b>종료 코드만으로는 구분할 수 없다</b>는 것이 남은 원인이고,
+코드 주석·<code>CLAUDE.md</code>·트러블슈팅 세 곳에 적어 두었다.
+</div>
+
+<h2 id="timeout">5. Bash 타임아웃 정렬</h2>
+<p>서버는 위임 왕복을 <code>TOOL_TIMEOUT=300s</code>까지 기다리는데 클라 Bash는 <b>120s</b>에
+먼저 끊었다 — 서버가 아직 180초를 더 기다려 줄 빌드·테스트가 <b>클라 쪽에서</b> 죽었다.
+기본값을 <b>300s</b>로 맞추고 <code>args.timeout</code>은 <b>1~1800s</b>(<code>TOOL_MAX_TIMEOUT</code>)로
+clamp한다. 짝을 이루는 값이므로 주석에 상대편 출처(<code>deepassist/config.py</code>)를 적었다.</p>
+
+<h2 id="rejected">6. 기각한 대안</h2>
+<table>
+<tr><th>대안</th><th>기각 사유</th></tr>
+<tr><td>빈 턴 판정 — <b>응답 문구로 예고를 판별</b>(정규식: "…하겠습니다", "I'll …")</td>
+<td>기록된 실제 사고 3건이 <b>모두 <code>attempted=True</code></b>였고(2026-07-29 스폰 ·
+2026-07-30 폴링 · 2026-08-05 도구 실패), <code>attempted=False</code>인 barren은 <b>테스트
+픽스처에만</b> 존재했다. 말버릇·언어(한/영)에 거는 판정은 모델이 바뀌면 <b>조용히 낡는다</b> —
+실물 없는 클래스를 지키려고 유지비와 오탐을 사는 셈</td></tr>
+<tr><td>빈 턴 판정 — <b>길이 임계 조정</b></td>
+<td>인사 18자 vs 예고문 25자로 <b>분포가 겹친다</b>(§2.2). 상수는 <code>_synthesize</code>와 공유</td></tr>
+<tr><td>인사말 <b>화이트리스트</b></td><td>표현이 무한하고, 증상만 지우는 은폐에 가깝다</td></tr>
+<tr><td><code>attempted</code>에 <b>사용자 명시 첨부</b>를 포함</td>
+<td>방향은 옳지만(구조 신호) <b>실물 사례가 아직 없다.</b> "입증된 것만" 원칙에 따라
+미탐이 실측되면 그때 추가 — 주석에 후보로만 남겼다</td></tr>
+<tr><td><code>exit 1</code> — <b>stderr 유무만으로</b> 판정</td>
+<td><code>npm test</code>·Git Bash의 CRLF 경고처럼 <b>정상 부산물도 stderr를 쓴다</b> →
+WARNING 도배 재발</td></tr>
+</table>
+
+<h2 id="verify">7. 검증</h2>
+<div class="ok">
+<b>서버 126 passed</b>(신규 9건) · <b><code>tsc --noEmit</code> 통과</b> ·
+<b><code>exit 1</code> 하네스 18/18</b>
+</div>
+<table>
+<tr><th>대상</th><th>방법</th><th>음성 대조(수정 전 코드)</th></tr>
+<tr><td>§1 실패 도구 제외</td><td><code>tests/test_turn_summary.py</code> 2건</td>
+<td><b>2 실패</b> — 수정 전엔 "위임도구 1회" 요약이 INFO로 조용히 나갔다</td></tr>
+<tr><td>§2 인사 턴 게이트</td><td>인사 5종 INFO + <b>대조</b>(같은 짧은 응답이라도 도구를
+시도했거나 스폰했으면 WARNING)</td>
+<td><b>7 실패</b> — 게이트가 "조용해진 것"이 아니라 "정확해진 것"임을 이 대조가 고정한다</td></tr>
+<tr><td>§3 DDG 파서</td><td>두 엔드포인트 실제 마크업 표본으로 하네스</td><td>양쪽 동일 결과 확인</td></tr>
+<tr><td>§4 <code>exit 1</code></td><td>실제 명령 18종 하네스. 시그니처를 <b>TS 소스에서 추출</b>해
+복사본이 아니라 <b>배포될 패턴</b>을 검증</td>
+<td><b>7 실패</b> — <code>cat</code>·<code>cp</code>·<code>rm</code>·<code>mkdir</code>·
+<code>cd</code>·파이썬 예외·모듈 없음이 전부 success였다</td></tr>
+</table>
+<p class="muted">정상 부산물 재발 감시: <code>grep</code> 매치 없음 · <code>test</code> 거짓 ·
+<code>diff</code> 차이 · <code>pytest</code> 실패가 <b>여전히 success</b>임을 같은 하네스에서 확인.</p>
+
+<h2 id="ripple">8. 확산(ripple) — 확인·수정한 곳</h2>
+<table>
+<tr><th>바꾼 것</th><th>함께 손댄 곳</th></tr>
+<tr><td>웹 도구 동작</td><td><code>registry.py</code>(설명) · <code>prompts.py</code>(근거 우선순위 4항) ·
+클라 <code>tool-executor.ts</code> → <b>클라 변경이므로 version 상향</b> <code>v0.1.29</code></td></tr>
+<tr><td>종료 코드 분류</td><td><code>deepassist-vscode/CLAUDE.md</code> "⚠ 불변식: 종료 코드 분류"
+개정(3조건 · <code>stdout</code> 가드 유지 · 시그니처 추가 시 음성 대조 필수 · 로케일 미탐 명시)</td></tr>
+<tr><td>빈 턴 판정</td><td><code>docs/observability/turn-summary-barren.html</code> §3·§4·§6~§9·§11 ·
+<code>memory/trouble_shootings/orchestration.md</code> 2건</td></tr>
+<tr><td>세션 상태 추가</td><td><code>Session.turn_failed_tool_ids</code> — <code>begin_turn()</code>
+리셋에 등록(턴 경계 정확성)</td></tr>
+</table>
+
+<h2 id="lessons">9. 교훈</h2>
+<ul>
+<li><b>"시도했다"를 "해냈다"로 세지 마라.</b> 활동 카운터는 성패를 함께 봐야 한다 — 실패한 시도는
+그 자체가 경고가 잡아야 할 대상이지 알리바이가 아니다. 서브에이전트 스폰에 이미 있던 교훈을
+도구 실패에는 적용하지 않았다.</li>
+<li><b>경고는 "기대받은 것을 못 했을 때" 뜬다.</b> 기대 자체가 없는 턴(인사·잡담)에 같은 잣대를
+들이대면 그 경고는 배경 소음이 된다 — 경고의 가치는 희소성에서 나온다.</li>
+<li><b>두 분포가 겹치면 임계값은 답이 아니다.</b> 18자 vs 25자를 확인했으면 <b>다른 축</b>을 찾아야
+한다(여기서는 "일을 시작했는가"라는 구조 신호).</li>
+<li><b>텍스트(말버릇) 매칭보다 구조 신호.</b> 구조는 위조 불가·로케일 무관·유지비 0이고, 정규식은
+모델이 바뀌는 순간 아무도 모르게 죽는다.</li>
+<li><b>오류를 문자열로만 돌려주면 상류가 판단할 수 없다.</b> 실패는 사실(상태코드·성격)을 구조로
+남기고, 정책은 호출부에 둔다.</li>
+<li><b>"결과 없음"과 "결과를 받지 못함"을 합치지 마라.</b> 차단·레이트리밋을 결과 없음으로 보고하면
+모델이 사실과 다른 결론을 내고, 그 오류는 추적이 거의 불가능하다.</li>
+<li><b>"입증된 것만"은 양방향이다.</b> <code>v0.1.26</code>은 이 자격 심사를 "실패로 올리는 것"에만
+적용하고 "성공으로 낮추는 것"에는 적용하지 않았다 — 덮는 방향의 일괄 규칙도 은폐가 될 수 있다.</li>
+<li><b>오탐을 없앨 때는 "조용해진 것"과 "정확해진 것"을 구분하는 대조 테스트를 함께 둔다.</b></li>
+</ul>
+
+<p class="muted">더 읽을 것 —
+<a href="../observability/turn-summary-barren.html">관측 · 빈 턴 판정</a> ·
+<a href="../../memory/trouble_shootings/orchestration.md">트러블슈팅 orchestration</a> ·
+<a href="../../memory/trouble_shootings/vscode-client.md">트러블슈팅 vscode-client</a> ·
+<a href="2026-08-05_env-probe-and-exit-code.html">직전 보고서(환경 실측 · 종료 코드)</a></p>
+
+</body>
+</html>

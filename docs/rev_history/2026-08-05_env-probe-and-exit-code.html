@@ -145,7 +145,8 @@ pyenv·conda·`~/.local/bin`처럼 init 스크립트로만 PATH에 들어가는 
 <table>
 <tr><th>종료 코드</th><th><code>success</code></th><th>근거</th></tr>
 <tr><td><code>0</code></td><td><code>true</code></td><td>종전대로</td></tr>
-<tr><td><code>1</code></td><td><b><code>true</code></b><br><span class="muted">출력에 <code>⚠️ 종료 코드: 1</code> 표기</span></td>
+<tr><td><code>1</code></td><td><b><code>true</code></b><br><span class="muted">출력에 <code>⚠️ 종료 코드: 1</code> 표기</span><br>
+<span class="muted">⚠ <code>v0.1.29</code>에서 조건부로 정정 — 아래 박스</span></td>
 <td>grep 매치 없음 · test 거짓 · 검증 불일치 — <b>정상 동작의 부산물임이 입증된</b> 코드</td></tr>
 <tr><td><code>2</code> 이상</td><td><code>false</code></td><td>오용·실행 오류</td></tr>
 <tr><td><code>127</code></td><td><code>false</code></td><td>명령 없음 — <b>문제 A가 이 코드로 드러난다</b></td></tr>
@@ -158,6 +159,16 @@ pyenv·conda·`~/.local/bin`처럼 init 스크립트로만 PATH에 들어가는 
 <code>exit 1</code> 하나뿐이고, <code>2+</code>·<code>127</code>·시그널 종료는 <b>그대로 실패로 보고</b>한다.
 종료 코드는 성공으로 분류해도 <b>출력에 남겨</b> 모델이 “0이 아니었다”를 여전히 인지한다.
 “시끄러우니 다 낮추자”였다면 그건 은폐다.
+</div>
+
+<div class="risk">
+<b>⚠ 이 표는 더 이상 현행이 아니다 (<code>v0.1.29</code> 정정).</b> <code>exit 1</code>을
+<b>일괄</b>로 낮춘 것이 과했다 — <code>cat /없는경로</code>는 <b>exit 1로 떨어지는 진짜 실패</b>다
+(실측: <code>ls</code>는 GNU coreutils에서 <code>2</code>지만 <code>cat</code>·<code>cp</code>·
+<code>rm</code>·<code>mkdir</code>·<code>cd</code>는 <code>1</code>). 현행 규칙은
+<b><code>exit 1</code> + <code>stdout</code> 비었음 + <code>stderr</code>에 입증된 실패
+시그니처</b>일 때만 실패로 되돌린다. 나머지 <code>exit 1</code>은 이 표대로 <code>success</code>다.
+경위·근거는 <a href="2026-08-05_barren-and-web-resilience.html#exit1">후속 보고서 §4</a>.
 </div>
 
 <h2>3. 검증</h2>

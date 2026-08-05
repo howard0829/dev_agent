@@ -27,7 +27,8 @@
 ---
 
 ## "hi" 한 마디에 "산출물 없이 종료" WARNING — 인사 턴 오탐
-- **날짜** 2026-08-05 · **기준 커밋** `ce5fabf`(직전) · 관측 문서
+- **날짜** 2026-08-05 · **기준 커밋** `ce5fabf`(직전) · **상세 보고서**
+  [`2026-08-05_barren-and-web-resilience.html`](../../docs/rev_history/2026-08-05_barren-and-web-resilience.html#greeting) · 관측 문서
   [`docs/observability/turn-summary-barren.html`](../../docs/observability/turn-summary-barren.html) §6
 - 파일 `deepassist/orchestrator.py`(`_log_turn_summary` 경고 게이트)
 
@@ -82,7 +83,8 @@ attempted = bool(session.turn_agents_spawned or session.turn_tool_uses)
 ---
 
 ## 실패한 도구 시도가 "산출물"로 위장 — 도구 실패 후 포기한 턴이 정상 턴으로 분류
-- **날짜** 2026-08-05 · **기준 커밋** `bcab522`(직전) · **클라** `0.1.28`
+- **날짜** 2026-08-05 · **기준 커밋** `bcab522`(직전) · **클라** `0.1.28` · **상세 보고서**
+  [`2026-08-05_barren-and-web-resilience.html`](../../docs/rev_history/2026-08-05_barren-and-web-resilience.html#failed)
 - 파일 `deepassist/orchestrator.py`(`_log_turn_summary`·`_translate`) · `deepassist/ws/session.py`
   (`turn_failed_tool_ids`) · `deepassist/tools/registry.py`·`prompts.py`(예방 지시) ·
   교차: [vscode-client.md](vscode-client.md#websearch가-단발-503으로-끝난다--재시도-없음--bash-타임아웃이-서버보다-먼저-끊긴다)
