@@ -153,7 +153,9 @@ _HARVEST_MTIME_SLACK_SECONDS = 5.0
 
 # 클라가 실측해 보고하는 인터프리터. 여기 없는 키는 프롬프트에 싣지 않는다.
 _INTERPRETER_KEYS = ("python3", "python", "node")
-_INTERPRETER_VALUE_MAX = 200
+# 경로 하나의 길이 상한. Windows 전통 MAX_PATH(260)보다 넉넉히 잡는다 — 실제 경로가 여기
+# 걸리면 안 된다. 이 값의 목적은 경로 절단이 아니라 **프롬프트 비대화 방지**다.
+_INTERPRETER_VALUE_MAX = 512
 
 
 def _format_interpreters(raw: object) -> str:
@@ -164,7 +166,12 @@ def _format_interpreters(raw: object) -> str:
 
     ⚠ 값은 **클라가 보낸 것**이다. 그대로 시스템 프롬프트에 이어 붙이면 프롬프트 주입
       경로가 된다(다중 사용자 서버에 여러 클라가 붙는다). 알려진 키만 취하고, 줄바꿈·
-      제어문자를 제거하고, 길이 상한을 적용한다.
+      제어문자를 제거한다. **이 정제가 주입 방어의 본체**다.
+    ⚠ 길이 상한을 넘으면 **자르지 말고 통째로 버린다.** 잘린 경로는
+      `C:\\...\\python.ex`처럼 **틀린 경로가 "실측값"의 얼굴로** 프롬프트에 올라가고, 모델은
+      그걸 믿고 쓰다 실패한다 — 이 함수가 없애려던 실패(추측한 경로로 실행)를 형태만 바꿔
+      되살리는 것이다. 길이 상한의 목적은 경로 절단이 아니라 프롬프트 비대화 방지이고,
+      정상 경로는 여기 걸리지 않는다(`_INTERPRETER_VALUE_MAX` 참조).
     ⚠ 경로를 파싱·정규화하지 않는다 — Windows `C:\\...`와 POSIX `/usr/bin/...`이 함께 온다
       (멀티 OS 불변식). 불투명 라벨로 그대로 전달한다.
     """
@@ -176,8 +183,8 @@ def _format_interpreters(raw: object) -> str:
         if not isinstance(value, str):
             continue
         cleaned = "".join(ch for ch in value if ch.isprintable()).strip()
-        if cleaned:
-            parts.append(f"{key}: {cleaned[:_INTERPRETER_VALUE_MAX]}")
+        if cleaned and len(cleaned) <= _INTERPRETER_VALUE_MAX:
+            parts.append(f"{key}: {cleaned}")
     return " · ".join(parts)
 
 

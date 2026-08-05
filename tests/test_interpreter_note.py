@@ -76,10 +76,20 @@ class TestSanitize:
         out = _format_interpreters({"node": "/usr/bin/\tnode\x00\x1b[31m"})
         assert "\t" not in out and "\x00" not in out and "\x1b" not in out
 
-    def test_length_is_capped(self):
+    def test_overlong_value_is_dropped_not_truncated(self):
+        """⚠ 자르면 **틀린 경로가 '실측값'의 얼굴로** 올라간다 — 통째로 버려야 한다.
+
+        잘린 `C:\\...\\python.ex`를 모델이 믿고 쓰면, 이 기능이 없애려던 실패(추측한
+        경로로 실행 → command not found)를 형태만 바꿔 되살린다. 침묵이 옳다.
+        """
         out = _format_interpreters({"python3": "/" + "a" * 5000})
-        # "python3: " 접두 + 상한 200
-        assert len(out) < 300
+        assert out == ""
+
+    def test_long_but_realistic_path_survives(self):
+        """상한이 정상 경로를 자르면 안 된다 — Windows 전통 MAX_PATH(260)보다 넉넉해야 한다."""
+        deep = "C:\\Users\\hong\\AppData\\Local\\" + "\\".join(["nested"] * 40) + "\\python.exe"
+        assert 260 < len(deep) <= 512, f"픽스처 길이 확인: {len(deep)}"
+        assert deep in _format_interpreters({"python3": deep})
 
     def test_only_registered_keys_survive_mixed_payload(self):
         out = _format_interpreters({"python3": "/usr/bin/python3", "evil": "무시되어야 함"})
