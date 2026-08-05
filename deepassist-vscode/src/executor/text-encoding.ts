@@ -145,6 +145,111 @@ export function decodeProcessOutput(chunks: Buffer[]): DecodedOutput {
     };
 }
 
+/**
+ * WHATWG가 인정하지 않는 흔한 별칭 → 표준 라벨.
+ *
+ * ⚠ 실측으로 확인한 목록이다 — `TextDecoder('cp949')`는 **던진다**(표준 라벨은 `euc-kr`).
+ *   국내 레거시 사이트가 `charset=cp949`로 선언하는 경우가 흔해 여기서 흡수한다.
+ *   추측으로 늘리지 말 것: 새 항목은 `new TextDecoder(label)`로 확인하고 넣는다.
+ */
+const CHARSET_ALIASES: Record<string, string> = {
+    'cp949': 'euc-kr',
+    'ms949': 'euc-kr',
+    'cp932': 'shift_jis',
+    'ms932': 'shift_jis',
+    'cp936': 'gbk',
+    'ms936': 'gbk',
+    'cp950': 'big5',
+    'ms950': 'big5',
+    'cp1252': 'windows-1252',
+};
+
+/** charset 문자열을 사용 가능한 TextDecoder 라벨로 정규화. 불가하면 null. */
+function normalizeCharset(raw: string | undefined | null): string | null {
+    if (!raw) return null;
+    const key = raw.trim().toLowerCase().replace(/^["']|["']$/g, '');
+    if (!key) return null;
+    const label = CHARSET_ALIASES[key] || key;
+    return decoderAvailable(label) ? label : null;
+}
+
+/** `text/html; charset=euc-kr` → `euc-kr`. */
+function charsetFromContentType(contentType?: string): string | null {
+    const m = /charset\s*=\s*("[^"]+"|'[^']+'|[^;\s]+)/i.exec(contentType || '');
+    return m ? normalizeCharset(m[1]) : null;
+}
+
+/** BOM으로 판정. HTTP 응답에도 BOM은 온다. */
+function charsetFromBom(bytes: Buffer): string | null {
+    if (bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) return 'utf-8';
+    if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) return 'utf-16le';
+    if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) return 'utf-16be';
+    return null;
+}
+
+/**
+ * HTML `<meta charset=…>` / `<meta http-equiv="Content-Type" content="…charset=…">`.
+ *
+ * **왜 필요한가.** 국내 레거시 사이트는 EUC-KR로 서빙하면서 **헤더에는 charset을 안 붙이고**
+ * meta 태그로만 선언하는 경우가 많다(브라우저가 그걸 보고 렌더한다). 헤더만 보면 놓친다.
+ * 선언부는 ASCII라 앞부분을 latin1(바이트 보존)로 훑어 찾는다.
+ */
+function charsetFromMetaTag(bytes: Buffer): string | null {
+    const head = bytes.subarray(0, 4096).toString('latin1');
+    const m = /<meta[^>]+charset\s*=\s*["']?\s*([\w:.+-]+)/i.exec(head);
+    return m ? normalizeCharset(m[1]) : null;
+}
+
+export interface DecodedHttpBody {
+    text: string;
+    /** 실제로 디코딩에 쓴 인코딩 라벨. */
+    encoding: string;
+    /** 선언을 그대로 따르지 못했을 때의 사유. 호출부가 출력에 실어 보낸다. */
+    warning?: string;
+}
+
+/**
+ * HTTP 응답 본문 디코딩.
+ *
+ * **왜 필요한가.** `TextDecoder('utf-8')` 고정이면 EUC-KR로 서빙하는 국내 사이트(공공기관·
+ * 구형 게시판)의 본문이 전부 U+FFFD가 된다. 부수적으로 `_looksBlocked()`의 인터스티셜
+ * 감지도 오작동한다.
+ *
+ * 우선순위: **Content-Type 헤더 → BOM → `<meta charset>` → 엄격 UTF-8**.
+ * ⚠ 선언이 없고 UTF-8도 아니면 **추측하지 않는다** — 손실 디코딩 + 경고다.
+ *   (실제로 레거시 인코딩 사이트는 브라우저 렌더를 위해 거의 항상 선언을 갖고 있다.)
+ */
+export function decodeHttpBody(bytes: Buffer, contentType?: string): DecodedHttpBody {
+    if (!bytes.length) return { text: '', encoding: 'utf-8' };
+
+    const rawDeclared = /charset\s*=\s*("[^"]+"|'[^']+'|[^;\s]+)/i.exec(contentType || '')?.[1];
+    const declared = charsetFromContentType(contentType) || charsetFromBom(bytes) || charsetFromMetaTag(bytes);
+    if (declared) {
+        const text = safeDecode(declared, bytes);   // BOM은 TextDecoder가 알아서 제거한다
+        if (text !== null) return { text, encoding: declared };
+    }
+    // 헤더가 charset을 선언했는데 쓸 수 없었던 경우만 별도로 알린다(선언 없음과 구분).
+    const unsupported = rawDeclared && !charsetFromContentType(contentType) && !declared;
+
+    const utf8 = decodeStrictUtf8(trimIncompleteUtf8Tail(bytes));
+    if (utf8 !== null) {
+        return {
+            text: utf8,
+            encoding: 'utf-8',
+            warning: unsupported
+                ? `선언된 charset(${rawDeclared})을 지원하지 않아 UTF-8로 읽었습니다.`
+                : undefined,
+        };
+    }
+    return {
+        text: new TextDecoder('utf-8', { fatal: false }).decode(bytes),
+        encoding: 'utf-8',
+        warning: unsupported
+            ? `선언된 charset(${rawDeclared})을 지원하지 않고 UTF-8도 아니어서 일부 문자가 깨졌을 수 있습니다.`
+            : 'charset 선언이 없고 UTF-8도 아니어서 일부 문자가 깨졌을 수 있습니다.',
+    };
+}
+
 export interface DecodedFile {
     text: string;
     /** 'utf-8' | 'utf-8-bom' | 'utf-16le' | 'utf-16be' | <레거시 라벨> | 'unknown' | 'binary' */

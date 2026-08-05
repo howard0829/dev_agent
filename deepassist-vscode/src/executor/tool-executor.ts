@@ -27,7 +27,8 @@ import { fetch as undiciFetch, ProxyAgent, Agent, type Dispatcher } from 'undici
 import { detectShell } from './shell-detector';
 import { checkCatastrophic } from './dangerous-commands';
 import {
-    decodeFileBuffer, decodeProcessOutput, trimIncompleteUtf8Tail, type DecodedFile,
+    decodeFileBuffer, decodeHttpBody, decodeProcessOutput, trimIncompleteUtf8Tail,
+    type DecodedFile,
 } from './text-encoding';
 
 export interface ToolResult {
@@ -1708,7 +1709,11 @@ export class ToolExecutor {
         const truncated = text.length > MAX_CHARS;
         const shown = truncated ? text.slice(0, MAX_CHARS) : text;
         const redirected = res.finalUrl && res.finalUrl !== target.toString() ? ` (→ ${res.finalUrl})` : '';
-        const header = `🌐 ${target.toString()}${redirected}`;
+        // UTF-8이 아닌 문서였으면 무엇으로 읽었는지 밝힌다. 디코딩에 실패했으면 그 사실도
+        // 함께 — 깨진 본문을 멀쩡한 결과인 척 올리지 않는다.
+        const encNote = res.encoding && res.encoding !== 'utf-8' ? ` [인코딩: ${res.encoding}]` : '';
+        const warnNote = res.encodingWarning ? `\n⚠ ${res.encodingWarning}` : '';
+        const header = `🌐 ${target.toString()}${redirected}${encNote}${warnNote}`;
         if (!shown.trim()) {
             return { output: `${header}\n\n(본문에서 추출할 텍스트가 없습니다 — content-type: ${ct || '미상'})`, success: true };
         }
@@ -1726,7 +1731,13 @@ export class ToolExecutor {
     private async _httpGet(
         url: string,
         opts: { timeoutMs: number; maxBytes: number; signal?: AbortSignal },
-    ): Promise<{ ok: boolean; body?: string; contentType?: string; finalUrl?: string; error?: string }> {
+    ): Promise<{
+        ok: boolean; body?: string; contentType?: string; finalUrl?: string; error?: string;
+        /** 본문 디코딩에 실제로 쓴 인코딩 라벨. */
+        encoding?: string;
+        /** 선언된 charset을 그대로 따르지 못했을 때의 사유. */
+        encodingWarning?: string;
+    }> {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
         // [P1] 서버 tool_cancel → 진행 중인 HTTP 요청도 함께 중단.
@@ -1750,11 +1761,20 @@ export class ToolExecutor {
             if (dispatcher) (init as any).dispatcher = dispatcher;
             const res = await undiciFetch(url, init);
             const contentType = res.headers.get('content-type') || '';
-            const body = await this._readCapped(res, opts.maxBytes);
+            const bytes = await this._readCappedBytes(res, opts.maxBytes);
             if (!res.ok) {
                 return { ok: false, error: `❌ HTTP ${res.status} ${res.statusText || ''} — ${url}`.trim() };
             }
-            return { ok: true, body, contentType, finalUrl: res.url };
+            // charset은 헤더 → BOM → <meta> 순으로 본다. UTF-8 단정은 국내 EUC-KR 사이트를 깬다.
+            const decoded = decodeHttpBody(bytes, contentType);
+            return {
+                ok: true,
+                body: decoded.text,
+                contentType,
+                finalUrl: res.url,
+                encoding: decoded.encoding,
+                encodingWarning: decoded.warning,
+            };
         } catch (e: any) {
             if (e?.name === 'AbortError') {
                 // 서버 취소와 자체 타임아웃을 구분해 보고(원인 오도 방지).
@@ -1780,14 +1800,19 @@ export class ToolExecutor {
     }
 
     /**
-     * 응답 본문을 maxBytes까지만 스트리밍 수집(대용량 페이지 메모리 폭주·행 방어). UTF-8 디코드.
+     * 응답 본문을 maxBytes까지만 스트리밍 수집(대용량 페이지 메모리 폭주·행 방어).
+     *
+     * ⚠ **바이트로 돌려준다.** 여기서 디코딩하면 charset을 알 수 없어 UTF-8로 단정하게 되고,
+     *   EUC-KR로 서빙하는 국내 사이트 본문이 전부 U+FFFD가 된다 — 디코딩은 헤더·BOM·meta를
+     *   함께 보는 `decodeHttpBody`의 몫이다.
      */
-    private async _readCapped(res: Awaited<ReturnType<typeof undiciFetch>>, maxBytes: number): Promise<string> {
+    private async _readCappedBytes(res: Awaited<ReturnType<typeof undiciFetch>>, maxBytes: number): Promise<Buffer> {
         const stream: any = res.body;
         const reader = stream?.getReader?.();
         if (!reader) {
-            // body 스트림이 없으면(빈 응답 등) 텍스트로 폴백.
-            try { return (await res.text()).slice(0, maxBytes); } catch { return ''; }
+            // body 스트림이 없으면(빈 응답 등) 통째로 폴백.
+            try { return Buffer.from((await res.arrayBuffer()).slice(0, maxBytes)); }
+            catch { return Buffer.alloc(0); }
         }
         const chunks: Uint8Array[] = [];
         let total = 0;
@@ -1805,7 +1830,7 @@ export class ToolExecutor {
             buf.set(slice, off);
             off += slice.length;
         }
-        return new TextDecoder('utf-8', { fatal: false }).decode(buf);
+        return Buffer.from(buf);
     }
 
     // 세션 캐시 — 시스템 CA 추출은 프로세스 spawn이라 매 요청 재실행 금지(한 번만).
