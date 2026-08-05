@@ -37,6 +37,18 @@ export type MessageType =
     // 양방향
     | 'ping' | 'pong';
 
+/**
+ * 사용자 PC 셸에서 **실측된** 인터프리터 절대경로. 감지 못한 항목은 키 자체가 없다.
+ *
+ * ⚠ "있을 법한 것"을 채우지 말 것 — 이 필드의 존재 이유가 **서버·모델의 추측을 없애는 것**이다.
+ *   비어 있으면 `null`을 보내고, 서버는 아무 안내도 덧붙이지 않는다.
+ */
+export interface InterpreterPaths {
+    python3?: string;
+    python?: string;
+    node?: string;
+}
+
 /** 클라이언트 환경 메타데이터. 세션 시작 시 1회 + 재연결 시 재발송. */
 export interface WorkspaceMetadata {
     workspace_label: string;
@@ -44,6 +56,8 @@ export interface WorkspaceMetadata {
     shell: 'bash' | 'git-bash' | 'wsl-bash' | 'powershell' | 'cmd';
     deepassist_md: string | null;
     test_runner_hint: string | null;
+    /** 실측된 인터프리터 경로. 하나도 못 찾았으면 null. */
+    interpreters: InterpreterPaths | null;
     protocol_version: number;
 }
 

@@ -151,6 +151,36 @@ _HARVEST_MAX_FILES = 32
 _HARVEST_MTIME_SLACK_SECONDS = 5.0
 
 
+# 클라가 실측해 보고하는 인터프리터. 여기 없는 키는 프롬프트에 싣지 않는다.
+_INTERPRETER_KEYS = ("python3", "python", "node")
+_INTERPRETER_VALUE_MAX = 200
+
+
+def _format_interpreters(raw: object) -> str:
+    """클라가 **실측해** 보낸 인터프리터 경로를 시스템 프롬프트용 한 줄로 정제한다.
+
+    빈 문자열이면 호출부는 아무 안내도 덧붙이지 않는다 — 목록이 없을 때 지어내면
+    "python3가 있다"는 추측이 원인이던 exit 127 실패를 이름만 바꿔 반복하게 된다.
+
+    ⚠ 값은 **클라가 보낸 것**이다. 그대로 시스템 프롬프트에 이어 붙이면 프롬프트 주입
+      경로가 된다(다중 사용자 서버에 여러 클라가 붙는다). 알려진 키만 취하고, 줄바꿈·
+      제어문자를 제거하고, 길이 상한을 적용한다.
+    ⚠ 경로를 파싱·정규화하지 않는다 — Windows `C:\\...`와 POSIX `/usr/bin/...`이 함께 온다
+      (멀티 OS 불변식). 불투명 라벨로 그대로 전달한다.
+    """
+    if not isinstance(raw, dict):
+        return ""
+    parts: list[str] = []
+    for key in _INTERPRETER_KEYS:
+        value = raw.get(key)
+        if not isinstance(value, str):
+            continue
+        cleaned = "".join(ch for ch in value if ch.isprintable()).strip()
+        if cleaned:
+            parts.append(f"{key}: {cleaned[:_INTERPRETER_VALUE_MAX]}")
+    return " · ".join(parts)
+
+
 def _stringify_tool_result(content) -> str:
     """ToolResult의 `content`(형태가 SDK 버전마다 다름, §11)를 사람이 읽는 텍스트로 직렬화.
 
@@ -422,8 +452,10 @@ class Orchestrator:
         client_os = session.client_os()
         os_label = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}.get(client_os, "unknown")
         shell = (session.workspace_meta or {}).get("shell", "")
+        runtimes = _format_interpreters((session.workspace_meta or {}).get("interpreters"))
         workspace = session.workspace or "(미지정)"
-        logger.info("클라이언트 OS 인식: %s (shell=%s)", client_os, shell or "-")
+        logger.info("클라이언트 OS 인식: %s (shell=%s, runtimes=%s)",
+                    client_os, shell or "-", runtimes or "-")
         note = f"[현재 세션] 사용자 PC OS: {os_label} · 워크스페이스: {workspace}"
         if client_os == "windows":
             note += (f"\n사용자 PC는 Windows다. 경로는 `C:\\...`/`D:\\...` 형식이며 위임 도구에 그대로 "
@@ -431,6 +463,16 @@ class Orchestrator:
                      f"명령을 피하고 파일 열람·탐색은 read/glob/grep을 우선 사용하라.")
         elif client_os in ("linux", "macos"):
             note += "\n사용자 PC는 POSIX(경로 `/...`)다. 위임 도구로 접근하라."
+        # 인터프리터는 **클라가 자기 셸에서 실측한 것만** 알린다. 서버는 사용자 PC에 무엇이
+        # 깔렸는지 알 수 없고(멀티 OS 불변식), 모델의 "리눅스니 python3는 있겠지"라는 추측이
+        # 곧 bash 도구의 exit 127이었다. 실측값이 없으면 **아무것도 덧붙이지 않는다** —
+        # 없는 목록을 지어내면 같은 실패를 이름만 바꿔 반복한다.
+        if runtimes:
+            note += (f"\n사용자 PC 셸에서 **실측된** 사용 가능 런타임 — {runtimes}. "
+                     "이 목록에 없는 인터프리터는 **있다고 가정하지 말 것**: bash 도구는 "
+                     "비대화형 셸로 실행되어 pyenv·conda·`~/.local/bin`처럼 init 스크립트로만 "
+                     "PATH에 들어가는 것은 잡히지 않는다(exit 127). 필요한 런타임이 목록에 "
+                     "없으면 스크립트를 짜지 말고 read/glob/grep으로 대체하라.")
         guide = f"{DEEPASSIST_TOOL_GUIDE}\n\n{note}"
         opts = dict(
             model=model,

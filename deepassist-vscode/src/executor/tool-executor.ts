@@ -1190,10 +1190,22 @@ export class ToolExecutor {
                 // 결과로 서버(LLM)에 올리는 것이 이 결함의 실제 피해였다.
                 const warning = out.warning || err.warning;
                 if (warning) combined = `⚠ ${warning}\n${combined}`;
-                if (code !== 0) {
-                    resolve({ output: `⚠️ 종료 코드: ${code}\n${combined}`, success: false });
-                } else {
+                // exit 1은 **정상 동작의 부산물임이 입증된** 종료 코드다 — grep의 "매치 없음",
+                // test/[ ]의 "거짓", 검증 스크립트의 "불일치 발견"이 모두 1로 끝난다. 이걸
+                // 실패로 보고하면 서버가 호출마다 `도구 실패 상세` WARNING을 찍어 **진짜 회귀가
+                // 그 노이즈에 묻힌다**. 게다가 `_delegate`가 is_error로 SDK에 넘겨 모델까지
+                // "실패"로 읽는다.
+                // ⚠ 낮추는 것은 **exit 1 하나뿐**이다. 2 이상(오용·오류), 127(명령 없음),
+                //   시그널 종료(code=null), 타임아웃은 그대로 실패로 보고한다 — 오류를 삼켜
+                //   조용하게 만들지 않는다(CLAUDE.md 최우선 원칙).
+                // 어느 쪽이든 종료 코드는 출력에 남긴다: 모델이 "0이 아니었다"를 알아야
+                // 매치 없음과 성공을 구분한다.
+                if (code === 0) {
                     resolve({ output: combined, success: true });
+                } else if (code === 1) {
+                    resolve({ output: `⚠️ 종료 코드: 1\n${combined}`, success: true });
+                } else {
+                    resolve({ output: `⚠️ 종료 코드: ${code}\n${combined}`, success: false });
                 }
             });
         });

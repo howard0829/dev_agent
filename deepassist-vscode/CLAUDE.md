@@ -36,6 +36,30 @@ VSCode API 계열)는 밀리초 단위로 끝나거나 취소 가능한 API가 �
 (둘 중 하나만 하면 신호가 무시되거나 로그가 거짓말을 한다).
 서버 쪽 전체 규칙: [`deepassist/ws/CLAUDE.md`](../deepassist/ws/CLAUDE.md) "불변식: 사용자의 중단 조작".
 
+## ⚠ 불변식: 환경은 실측해서 보고한다 (`util/workspace-metadata.ts`)
+
+서버는 사용자 PC에 무엇이 깔렸는지 **알 수 없다**. 그래서 모델은 "리눅스니 python3는 있겠지"로
+채우고 Bash 도구가 `exit 127`로 실패했다. 아는 쪽이 실측해 `workspace_metadata`로 알려주는 것이
+유일한 경로다([트러블슈팅 2026-08-05](../memory/trouble_shootings/orchestration.md)).
+
+- **셸은 `executor/shell-detector.ts`가 SSOT다** — 여기서 다시 감지하지 말 것. 보고하는 셸과
+  Bash 도구가 실제로 쓰는 셸이 갈리면 서버 안내가 사실과 어긋난다(WSL 안의 `python3`와
+  Windows의 `python`은 서로 다른 것이다).
+- **실측은 실행해 보는 것이다** — 경로 존재로 판단하지 말 것. Windows `python.exe`는 Microsoft
+  Store 앱 실행 별칭(스텁)일 수 있어 존재 검사는 오탐한다. `--version` 성공만 보고한다.
+- **못 찾은 항목은 키를 비운다**(전체가 비면 `null`). 서버는 값이 없으면 아무 안내도 덧붙이지
+  않는다 — 그럴듯한 기본값을 채우면 추측이 원인이던 실패를 이름만 바꿔 반복한다.
+- 프로세스 spawn이므로 **세션 1회 캐시**(재연결마다 다시 띄우지 않는다) + 타임아웃.
+
+## ⚠ 불변식: 종료 코드 분류 (`executor/tool-executor.ts` `bash()`)
+
+**`exit 1`만** `success: true`로 낮춘다 — grep 매치 없음·test 거짓·검증 불일치가 모두 1이라,
+실패로 보고하면 서버 WARNING이 도배돼 **진짜 회귀가 묻히고** `is_error`로 모델까지 오도한다.
+
+- ⚠ **`2` 이상·`127`·시그널 종료(`code=null`)·타임아웃은 그대로 실패**다. 자격은 "정상 동작의
+  부산물임이 **입증된** 것"에만 주어진다 — 범위를 넓히면 은폐가 된다.
+- 성공으로 분류해도 **종료 코드는 출력에 남긴다**(모델이 매치 없음과 성공을 구분해야 한다).
+
 ## ⚠ 불변식: 인코딩을 UTF-8로 단정하지 않는다 (`executor/`)
 
 `Buffer.toString()`(인자 없음)과 `fs.readFile(p, 'utf-8')`은 "인코딩을 안 정한 것"이 아니라
