@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>관측 — 턴이 비었다는 판정 (barren) · 산출물 없이 종료 경고</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480;
+    --ok:#1a7f37; --ok-bg:#E7F1E9;
+    --warn:#9a6700; --warn-bg:#FFF8C5;
+    --risk:#cf222e; --risk-bg:#FFEBE9;
+    --note:#1F6480; --note-bg:#DDF4FF;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:960px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA;
+      --ok:#68B584; --ok-bg:#153026;
+      --warn:#D8A54A; --warn-bg:#2E2611;
+      --risk:#E5726B; --risk-bg:#331A1A;
+      --note:#57B0CB; --note-bg:#12303B;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,2.8rem) clamp(1rem,4vw,2rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.3rem;margin-bottom:1.8rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.5rem,3.4vw,2.1rem);line-height:1.15;margin:.45rem 0 .5rem;
+    letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  .lede{color:var(--muted);max-width:70ch;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.26rem .6rem;
+    border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.2rem;margin:2.4rem 0 .8rem;padding-left:.6rem;
+    border-left:4px solid var(--accent);font-weight:700;scroll-margin-top:1rem}
+  h3{font-size:1rem;margin:1.6rem 0 .5rem;font-weight:650}
+  p,li{max-width:78ch}
+  .muted{color:var(--muted)}
+  code{background:var(--code-bg);padding:.1em .38em;border-radius:4px;
+    font-family:var(--font-mono);font-size:.88em}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
+    padding:.85rem 1rem;overflow-x:auto;font-size:.84rem;line-height:1.55}
+  pre code{background:none;padding:0;font-size:1em}
+  pre.diagram{line-height:1.35;font-size:.8rem}
+  table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  .box{border-left:4px solid;padding:.7rem .9rem;margin:1.1rem 0;border-radius:6px;font-size:.94rem}
+  .box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+  .box.note{background:var(--note-bg);border-color:var(--note)}
+  .box.warn{background:var(--warn-bg);border-color:var(--warn)}
+  .box.risk{background:var(--risk-bg);border-color:var(--risk)}
+  .box.ok{background:var(--ok-bg);border-color:var(--ok)}
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:.9rem 1.1rem;margin-bottom:2rem;box-shadow:var(--shadow)}
+  nav.toc ol{list-style:none;margin:.4rem 0 0;padding:0;display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem}
+  nav.toc li{font-size:.9rem;max-width:none}
+  nav.toc a{display:flex;gap:.5rem;text-decoration:none;color:var(--text);padding:.15rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.5em}
+  .card{background:var(--surface);border:1px solid var(--border);
+    border-radius:10px;padding:.9rem 1.1rem;margin:.9rem 0;box-shadow:var(--shadow)}
+  .card h3{margin-top:0;display:flex;align-items:baseline;gap:.5rem;flex-wrap:wrap}
+  .card h3 .cond{font-family:var(--font-mono);font-size:.86rem;color:var(--accent-strong)}
+  .card h3 .idx{font-family:var(--font-mono);font-size:.72rem;color:var(--faint);
+    border:1px solid var(--border);border-radius:999px;padding:.1rem .5rem}
+  .keyline{font-family:var(--font-mono);font-size:.86rem;color:var(--accent-strong);font-weight:650}
+  .yes{color:var(--ok);font-weight:650}
+  .no{color:var(--risk);font-weight:650}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
+    color:var(--faint);font-size:.84rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">Observability · 서버 로그 진단</span>
+  <h1>턴이 비었다는 판정 — <code>barren</code></h1>
+  <p class="lede">사용자 눈에는 <b>정상 완료</b>로 보이는 턴이 실제로는 아무것도 남기지 않았을 때,
+  서버 로그가 그것을 알리는 유일한 창구가 <code>_log_turn_summary()</code>의
+  <b>"산출물 없이 종료"</b> WARNING이다. 이 문서는 그 판정식의 <b>여섯 조건이 각각 무엇을 보고,
+  언제 성립하며, 왜 하필 그렇게 정의됐는지</b>를 조건 단위로 설명한다.</p>
+  <div class="meta">
+    <span class="tag">작성 <b>2026-08-05</b></span>
+    <span class="tag">대상 <b><code>orchestrator._log_turn_summary()</code></b></span>
+    <span class="tag">성격 <b>관측 전용 · 흐름제어 아님</b></span>
+    <span class="tag">회귀방어 <b><code>tests/test_turn_summary.py</code></b></span>
+  </div>
+</header>
+
+<div class="note box">
+  <p><b>한 문장 요약.</b> <code>barren</code>은 <b>"이 턴이 남긴 산출물이 정말 하나도 없는가"</b>를
+  여섯 개의 <b>독립적인 산출물 증거</b>로 확인하는 AND 판정이고, <b>하나라도 있으면 빈 턴이 아니다</b>.
+  참이면 턴 요약 로그가 INFO 대신 WARNING으로 올라간다 — <b>그것이 전부다. 동작은 아무것도 바뀌지
+  않는다.</b></p>
+</div>
+
+<nav class="toc">
+  <b>목차</b>
+  <ol>
+    <li><a href="#why"><span class="n">1</span>왜 이 판정이 필요했나</a></li>
+    <li><a href="#where"><span class="n">2</span>판정이 놓이는 자리</a></li>
+    <li><a href="#formula"><span class="n">3</span>판정식 전문</a></li>
+    <li><a href="#conditions"><span class="n">4</span>여섯 조건 상세</a></li>
+    <li><a href="#and"><span class="n">5</span>왜 AND인가 — 실패 방향의 비대칭</a></li>
+    <li><a href="#stopped"><span class="n">6</span><code>not stopped</code> 게이트</a></li>
+    <li><a href="#output"><span class="n">7</span>판정 결과 — 로그 두 갈래</a></li>
+    <li><a href="#matrix"><span class="n">8</span>시나리오 판정표</a></li>
+    <li><a href="#incident"><span class="n">9</span>판별력 0이었던 시절</a></li>
+    <li><a href="#triage"><span class="n">10</span>경고를 봤을 때의 진단 순서</a></li>
+    <li><a href="#code"><span class="n">11</span>코드 색인 · 손댈 때 규칙</a></li>
+  </ol>
+</nav>
+
+<h2 id="why">1. 왜 이 판정이 필요했나</h2>
+
+<p>"모델이 예고만 하고 끝났다"는 신고가 반복됐다. 그런데 그 턴은 UI에서 <b>정상적으로 완료된 것처럼
+보인다</b> — <code>agent_complete</code>가 정상으로 나가고 입력창이 되살아난다. 서버 로그를 봐도
+<b>세 가지 완전히 다른 사고가 똑같이 생겼다</b>:</p>
+
+<table>
+  <tr><th>실제로 일어난 일</th><th>고쳐야 할 곳</th></tr>
+  <tr><td>① 도구를 아예 쓰지 않았다</td><td><b>프롬프트</b> — 도구 지침·근거 규칙(<code>prompts.py</code>)</td></tr>
+  <tr><td>② 서브에이전트를 띄웠는데 전부 실패했다</td><td><b>도구/인자</b> — 승인 누락·스키마 오류</td></tr>
+  <tr><td>③ 다 해놓고 모델이 말로만 미뤘다</td><td><b>모델 행동</b> — 회수 지시·합성 경로</td></tr>
+</table>
+
+<p>대응이 전부 다르므로 반드시 갈라야 하는데, 가를 <b>수단</b>이 없었다. 그래서 턴이 끝날 때
+<b>이 턴이 실제로 무엇을 했는지 한 줄</b>을 남기고, 그 줄이 <b>아무것도 아니면</b> 로그 레벨을
+올린다. <code>barren</code>은 그 "아무것도 아님"의 정의다.</p>
+
+<div class="box warn">
+  <p><b>이것은 진단선이지 안전장치가 아니다.</b> <code>barren</code>이 참이어도 턴은 그대로 끝나고,
+  거짓이어도 아무것도 더 하지 않는다. 흐름 제어(서브에이전트 drain·서버 수집 안전망·합성)는
+  <b>별도 경로</b>이며 이 판정과 무관하게 이미 끝난 뒤에 평가된다. 이 판정을 흐름 제어의 근거로
+  승격시키지 말 것 — 관측이 관측으로 남아야 오탐의 비용이 로그 한 줄에 그친다.</p>
+</div>
+
+<h2 id="where">2. 판정이 놓이는 자리</h2>
+
+<pre class="diagram"><code>query() 루프 종료
+   │
+   ├─ (서브에이전트 drain · 서버 수집 안전망 · _synthesize)   ← 흐름 제어. 산출물을 **만드는** 단계
+   │        └─ 여기서 collected_outputs / response 가 확정된다
+   │
+   └─ finish_turn()
+        ├─ _log_turn_summary(session, result_payload, stopped=…)   ← ★ barren 판정 (관측)
+        │      · 세션 카운터 + 최종 payload 를 읽기만 한다
+        │      · INFO 또는 WARNING 한 줄
+        └─ agent_complete 전송 (멱등 · 1회)</code></pre>
+
+<p>판정은 <b>모든 회수·합성이 끝난 뒤</b>에 돌아간다. 그래서 "서버 안전망이 대신 건진 산출물"도
+이 시점에는 이미 <code>session.collected_outputs</code>에 들어 있고, 정당하게 산출물로 셀 수 있다.</p>
+
+<p>입력은 두 갈래뿐이다 — <b>턴 경계로 리셋되는 세션 카운터</b>(<code>Session.begin_turn()</code>이
+전부 0/빈 값으로 초기화)와 <b>최종 결과 payload</b>(<code>result_payload["response"]</code>).
+외부 상태를 읽지 않으므로 테스트가 <code>Session</code> 하나만 조립해 그대로 구동할 수 있다.</p>
+
+<h2 id="formula">3. 판정식 전문</h2>
+
+<pre><code>substantive = len(response.strip()) &gt;= _PLACEHOLDER_MAX_CHARS          # ① 실질 답변
+
+failed_ids = session.turn_failed_tool_ids                              # 실패한 시도는 제외
+failed_delegated = sum(1 for i in failed_ids
+                       if session.turn_tool_uses.get(i, "").startswith(_DELEGATED_PREFIX))
+successful_tool_calls = max(0, session.turn_tool_calls - failed_delegated)
+
+any_tool = bool(successful_tool_calls) or any(                         # ② 생산적 도구
+    name not in _NON_PRODUCTIVE_TOOLS
+    for tuid, name in session.turn_tool_uses.items() if tuid not in failed_ids)
+
+productive_agents = agents.get("done", 0)                              # ⑥ 완주한 서브에이전트
+
+barren = (not substantive and not any_tool and not session.modified_files   # ③ 파일 수정
+          and session.turn_harvests == 0                                    # ④ 모델의 회수
+          and not session.collected_outputs                                 # ⑤ 서버의 수집
+          and productive_agents &lt;= 0)</code></pre>
+
+<p class="muted"><code>deepassist/orchestrator.py:1121–1147</code></p>
+
+<p>여섯 조건은 <b>서로 다른 종류의 증거</b>를 본다. 대충 나누면 이렇다:</p>
+
+<table>
+  <tr><th>증거의 성격</th><th>조건</th><th>"산출물"이라는 말의 의미</th></tr>
+  <tr><td><b>대화</b>로 남긴 것</td><td>① <code>substantive</code></td><td>모델의 답변 텍스트 자체</td></tr>
+  <tr><td><b>행동</b>한 것</td><td>② <code>any_tool</code> · ③ <code>modified_files</code></td>
+      <td>도구를 실제로 썼다 / 사용자 PC의 파일이 바뀌었다</td></tr>
+  <tr><td><b>병렬 작업</b>을 건진 것</td><td>④ <code>turn_harvests</code> · ⑤ <code>collected_outputs</code> · ⑥ <code>done</code></td>
+      <td>모델이 읽었다 / 서버가 대신 건졌다 / 에이전트가 완주했다</td></tr>
+</table>
+
+<h2 id="conditions">4. 여섯 조건 상세</h2>
+
+<p>각 조건을 <b>무엇을 보는가 · 어디서 값이 오르는가 · 언제 성립하는가 · 왜 그 정의인가</b> 순서로
+본다. 판정식이 원하는 것은 전부 <b>"산출물이 없다"</b> 쪽이므로, 아래에서 <b class="no">빈 턴 쪽</b>은
+그 조건이 barren을 계속 참으로 두는 값, <b class="yes">산출물 쪽</b>은 barren을 즉시 깨는 값이다.</p>
+
+<div class="card">
+  <h3><span class="idx">조건 ①</span><span class="cond">not substantive</span> — 답변 자체가 산출물이다</h3>
+
+  <p><b>무엇을 보나.</b> <code>result_payload["response"]</code>, 즉 UI로 나가는 최종 답변 본문의
+  <b>공백 제거 후 길이</b>. <code>len(response.strip()) &gt;= 300</code>이면 실질 답변으로 본다
+  (<code>_PLACEHOLDER_MAX_CHARS = 300</code>).</p>
+
+  <p><b>언제 성립하나.</b></p>
+  <table>
+    <tr><th></th><th>값</th><th>판정</th></tr>
+    <tr><td><b class="no">빈 턴 쪽</b></td><td>답변이 없거나 <b>300자 미만</b></td>
+        <td>"결과가 모이는 대로 정리해서 알려드리겠습니다" 류 <b>예고문</b>으로 본다</td></tr>
+    <tr><td><b class="yes">산출물 쪽</b></td><td>답변이 <b>300자 이상</b></td>
+        <td>도구를 하나도 안 썼어도 <b>빈 턴이 아니다</b> — 즉시 barren 탈락</td></tr>
+  </table>
+
+  <p><b>왜 길이인가.</b> 예고문과 실질 답변을 <b>내용으로</b> 가르려면 또 하나의 판정기가 필요하고,
+  그 판정기가 틀리면 진단선 자체를 믿을 수 없게 된다. 길이는 틀려도 <b>어느 쪽으로 틀리는지가
+  예측 가능한</b> 기준이다. 300이라는 값은 실측 예고문(74자)으로 보정했다.</p>
+
+  <div class="box note">
+    <p><b>이 상수는 <code>_synthesize()</code>와 공유한다.</b> 같은 300자 기준이 "서버가 수집한
+    산출물로 최종 답변을 구성할 때 메인 응답을 머리에 둘지"를 정하는 데도 쓰인다
+    (<code>orchestrator.py:890</code>·<code>1064</code>). <b>두 곳이 다른 값을 쓰면</b> 합성이 예고문으로
+    본 응답을 판정은 실질 답변으로 세는 모순이 생긴다 — 반드시 상수를 공유할 것.</p>
+  </div>
+
+  <p><b>주의.</b> 이 조건은 <b>품질을 보지 않는다.</b> 300자짜리 사과문도 실질 답변으로 센다.
+  판정의 목적은 "모델이 아무것도 안 했다"를 잡는 것이지 "답이 좋은가"를 재는 것이 아니다.</p>
+</div>
+
+<div class="card">
+  <h3><span class="idx">조건 ②</span><span class="cond">not any_tool</span> — 생산적 도구를 하나도 안 썼다</h3>
+
+  <p><b>무엇을 보나.</b> <b>두 개의 서로 다른 계수</b>를 OR로 묶는다. 하나로는 부족하기 때문이다.</p>
+
+  <table>
+    <tr><th>계수</th><th>증가 지점</th><th>담는 것</th><th>한계</th></tr>
+    <tr><td><code>turn_tool_calls</code> (int)</td>
+        <td><code>tools/delegated.py:80</code> — <b>단 한 곳</b></td>
+        <td><b>완료된</b> 위임 왕복 수(클라 PC에서 실제로 실행되고 결과가 돌아온 것)</td>
+        <td>위임 도구만 센다. RAG·외부 MCP는 못 본다</td></tr>
+    <tr><td><code>turn_tool_uses</code> (dict)</td>
+        <td><code>orchestrator.py:1235</code> — <code>_translate</code>의 ToolUseBlock</td>
+        <td>메인 세션이 <b>시도한 모든 도구</b>의 <code>tool_use_id → 도구명</code></td>
+        <td>시도일 뿐 성공 보장 아님. 상한 <code>_TURN_TOOL_USE_CAP</code></td></tr>
+    <tr><td><code>turn_failed_tool_ids</code> (set)</td>
+        <td><code>orchestrator.py</code> — <code>_translate</code>의 <code>is_error</code> ToolResultBlock</td>
+        <td><b>실패한</b> 메인 세션 도구의 <code>tool_use_id</code></td>
+        <td>위 둘에서 <b>빼는</b> 집합이다(2026-08-05 추가 — 아래 참조)</td></tr>
+  </table>
+
+  <p><b>왜 둘 다 보나.</b> <code>turn_tool_calls</code>의 증가 지점이 <code>_delegate</code> 하나뿐이라
+  <b>서버직접 도구</b>(<code>mcp__knowledge__rag_search</code>)와 <b>외부 MCP 도구</b>는 위임을 거치지
+  않아 영원히 0이다. 이것만 보면 <b>RAG로 근거를 찾아 답한 턴</b>이 "위임도구 0회"로 빈 턴 취급된다
+  — 실제로 났던 오탐이다. <code>turn_tool_uses</code>는 모델이 부른 도구를 이름으로 전부 담으므로
+  그 구멍을 메운다.</p>
+
+  <p><b>단, 모든 도구가 활동으로 세지지는 않는다.</b> <code>_NON_PRODUCTIVE_TOOLS</code>에 든 이름은
+  제외한다(<code>orchestrator.py:66</code>):</p>
+
+  <pre><code>_NON_PRODUCTIVE_TOOLS = _SUBAGENT_TOOL_NAMES        # 스폰: Agent, Task …
+                      | _SUBAGENT_HARVEST_TOOLS     # 관리: TaskList, TaskGet, TaskOutput, TaskStop …
+                      | _SUBAGENT_READ_TOOLS        # 회수: TaskOutput, TaskGet, AgentOutput
+                      | {"TodoWrite"}               # 모델 자신의 메모</code></pre>
+
+  <div class="box risk">
+    <p><b>이 제외가 이 조건의 핵심이다 — 지우면 경고가 스스로를 무력화한다.</b>
+    이 경고가 잡아야 할 대표 사고가 <b>"서브에이전트를 띄우기만 하고 산출물 없이 끝낸 턴"</b>인데,
+    그 턴은 정의상 <code>Agent</code>·<code>TaskList</code>를 호출한다. 스폰·조회 호출을 활동으로 세면
+    <b>사고 자체가 자기 알리바이가 되어</b> 경고가 침묵한다.</p>
+    <p>스폰·조회·회수는 <b>산출물이 아니라 산출물을 만들려는 시도</b>이고, 그 <b>성패</b>는
+    조건 ④·⑥(<code>turn_harvests</code>·<code>done</code>)에 따로 반영된다. 즉 정보가 버려지는 게
+    아니라 <b>올바른 조건으로 옮겨져 있다</b>.</p>
+  </div>
+
+  <p><b>언제 성립하나.</b></p>
+  <table>
+    <tr><th></th><th>상황</th></tr>
+    <tr><td><b class="no">빈 턴 쪽</b></td>
+        <td>도구 호출이 아예 없거나, 있어도 전부 <code>Agent</code>/<code>Task*</code>/<code>TodoWrite</code></td></tr>
+    <tr><td><b class="yes">산출물 쪽</b></td>
+        <td>위임 왕복이 1회라도 <b>성공</b>했거나(<code>successful_tool_calls &gt; 0</code>),
+            제외 목록에 없는 도구를 <b>실패하지 않고</b> 시도했다(RAG·외부 MCP·웹 도구 포함)</td></tr>
+  </table>
+
+  <p><b>비대칭에 주의.</b> <code>turn_tool_calls</code>는 <b>결과가 돌아온 뒤에만</b> 오른다 —
+  타임아웃·<code>CancelledError</code>는 예외 경로에서 <code>return</code>/<code>raise</code>하므로
+  세지 않는다. 반면 <code>turn_tool_uses</code>는 <b>시도한 순간</b> 기록된다.</p>
+
+  <div class="box warn">
+  <p><b>⚠ 2026-08-05 정정 — 실패한 시도는 산출물이 아니다.</b> 예전에는 "위임 도구를 불렀지만 전부
+  실패한 턴"이 <code>turn_tool_uses</code> 쪽에 걸려 barren이 <b>아니었다.</b> 이 문서는 그것을
+  "의도된 동작"이라고 적었지만, <b>실측이 반증했다</b>: WebSearch가 HTTP 503으로 실패하자 모델이
+  85자 예고문만 남기고 끝낸 턴이 <b>경고 없이</b> 지나갔다(위임 왕복 1회 · 전부 실패 · 응답 85자).
+  왕복이 0회면 잡혔지만 <b>1회 + 전부 실패</b>는 그대로 빠져나갔다.</p>
+  <p>지금은 <code>turn_failed_tool_ids</code>를 두 계수에서 모두 뺀다. 위임 왕복 수에서는
+  <b>위임 도구 실패분만</b> 차감한다(<code>mcp__deepassist__</code> 접두사) — RAG·<code>Task*</code>
+  실패까지 빼면 과잉 차감으로 정상 턴이 빈 턴으로 뒤집힌다. 당시 이 문서가 적은
+  <b>"진단 문구가 달라야 한다"</b>는 지적 자체는 옳았고, 지금은 <a href="#output">§7</a>에서
+  문구가 두 갈래로 갈린다.</p>
+  </div>
+</div>
+
+<div class="card">
+  <h3><span class="idx">조건 ③</span><span class="cond">not session.modified_files</span> — 파일이 하나도 안 바뀌었다</h3>
+
+  <p><b>무엇을 보나.</b> 이번 턴에 <b>클라 PC에서 실제로 생성·수정된 파일 경로</b>의 집합.
+  위임 도구가 <code>side_effects</code>로 보고한 것을 <code>Session.apply_side_effects()</code>가 담는다.</p>
+
+  <p><b>왜 별도 조건인가.</b> 조건 ②와 겹쳐 보이지만 <b>덮는 구간이 다르다</b>. 특히
+  <code>absorb_late_result()</code> 경로 — 취소·타임아웃 뒤에 <b>지각 도착한</b> <code>tool_result</code>는
+  결과 본문을 쓸 곳이 없어 버려지지만, <b>부수효과는 흡수한다</b>. 이 경우 왕복 계수는 오르지
+  않았는데 사용자 파일은 실제로 바뀌어 있다. 그 턴을 "아무것도 안 한 턴"이라고 부르면 거짓이다.</p>
+
+  <p><b>언제 성립하나.</b> <b class="no">빈 턴 쪽</b> = 집합이 비었을 때.
+  <b class="yes">산출물 쪽</b> = 경로가 하나라도 있으면 — <b>답변이 "완료"</b> 두 글자여도 barren이
+  아니다. 이것이 짧은 답변을 정당하게 구제하는 주 경로다.</p>
+</div>
+
+<div class="card">
+  <h3><span class="idx">조건 ④</span><span class="cond">session.turn_harvests == 0</span> — 모델이 산출물을 안 읽었다</h3>
+
+  <p><b>무엇을 보나.</b> 모델이 서브에이전트 산출물을 <b>실제로 읽은</b> 횟수.
+  <code>_translate</code>가 메인 세션의 ToolUseBlock 이름을 보고 센다(<code>orchestrator.py:1237</code>).</p>
+
+  <pre><code>if tool in _SUBAGENT_READ_TOOLS:        # TaskOutput · TaskGet · AgentOutput
+    session.turn_harvests += 1         # ← 실제 산출물 읽기
+elif tool in _SUBAGENT_HARVEST_TOOLS:  # TaskList · TaskStop · TaskCreate …
+    session.turn_polls += 1            # ← 상태 조회. **회수가 아니다**</code></pre>
+
+  <div class="box warn">
+    <p><b>읽기와 조회를 반드시 가른다.</b> <code>TaskList</code>로 "아직 실행 중"만 확인하고 기다리지
+    않은 채 끝내는 것이 <b>가장 흔한 실패 형태</b>다(2026-07-30 관측). 조회를 회수로 세면
+    <b>"회수했다"는 거짓 로그</b>가 남아 진단이 반대 방향으로 간다. 그래서
+    <code>_SUBAGENT_READ_TOOLS</code>를 <code>_SUBAGENT_HARVEST_TOOLS</code>에서 따로 떼어 놓았고,
+    <code>turn_polls</code>는 판정식에 <b>들어가지 않는다</b> — 요약문과 별도 경고에만 쓰인다.</p>
+  </div>
+
+  <p><b>언제 성립하나.</b> <b class="no">빈 턴 쪽</b> = 읽기 도구를 한 번도 안 불렀을 때(조회만 100번
+  해도 0이다). <b class="yes">산출물 쪽</b> = <code>TaskOutput</code>/<code>TaskGet</code>을 한 번이라도
+  호출했을 때.</p>
+
+  <p><b>주의 — 이 조건은 "시도"를 센다.</b> 회수 도구를 불렀지만 승인 누락으로 거부됐어도
+  <code>turn_harvests</code>는 오른다. 관대한 쪽으로 기운 선택인데, 그 실패는
+  <code>turn_tool_uses</code> 매핑 덕에 <b>도구 실패 로그로 따로 드러난다</b>(그 매핑을 만든 이유가
+  바로 이 케이스다 — 실패 ToolResult에는 도구 이름이 실려 오지 않는다).</p>
+
+  <p><b>흐름 제어와의 연결.</b> <code>turn_harvests &gt; 0</code>이면 <code>run()</code>이 서버 수집분을
+  <b>전량 폐기</b>한다 — 모델이 이미 제대로 읽었으므로 중복 주입하지 않는다
+  (<code>orchestrator.py:854</code>). 판정식에서 이 조건이 독립적으로 필요한 이유이기도 하다:
+  그 경로에서는 <code>collected_outputs</code>가 비게 되므로 조건 ⑤만으로는 못 잡는다.</p>
+</div>
+
+<div class="card">
+  <h3><span class="idx">조건 ⑤</span><span class="cond">not session.collected_outputs</span> — 서버 안전망도 못 건졌다</h3>
+
+  <p><b>무엇을 보나.</b> <b>모델의 회수와 무관하게</b> 서버가 스트림에서 직접 건져낸 서브에이전트
+  산출물 본문의 리스트. <code>_end_subagent()</code>가 <code>status == "done"</code>인 에이전트의
+  <code>ToolResult.content</code>를 담는다(<code>orchestrator.py:1431</code>).</p>
+
+  <p><b>왜 이것도 산출물인가.</b> 모델이 회수하지 않았어도 <b>그 내용이 최종 답변에 실렸다면</b>
+  사용자는 결과를 받은 것이다. 데이터 유실이 없는 턴을 "산출물 없이 종료"라고 부르면 틀린 진단이다.
+  이 조건은 <b>서버 수집 안전망이 들어오면서 함께 추가</b>됐다(2026-07-30).</p>
+
+  <p><b>언제 성립하나.</b> <b class="no">빈 턴 쪽</b> = 리스트가 비었을 때 — 스폰이 없었거나, 있었어도
+  전부 <code>error</code>/<code>incomplete</code>/<code>background-ack</code>이거나, <code>done</code>인데
+  본문이 비어 있었을 때(이 경우 별도 WARNING이 따로 뜬다).
+  <b class="yes">산출물 쪽</b> = 본문이 한 건이라도 담겼을 때.</p>
+
+  <div class="box note">
+    <p><b>④와 ⑤는 짝이다.</b> 모델이 읽었으면 ④가, 서버가 대신 건졌으면 ⑤가 barren을 깬다.
+    둘 다 0이면 <b>그 병렬 작업은 실제로 버려진 것</b>이다 — 터미널 <code>ResultMessage</code> 이후에는
+    결과가 모델에게 전달될 경로가 없기 때문이다(<code>_end_gate</code> 주석 §13).</p>
+  </div>
+</div>
+
+<div class="card">
+  <h3><span class="idx">조건 ⑥</span><span class="cond">productive_agents &lt;= 0</span> — 완주한 서브에이전트가 없다</h3>
+
+  <p><b>무엇을 보나.</b> <code>session.turn_agents</code>는 서브에이전트 <b>종료 상태별 개수</b>이고,
+  그중 <code>"done"</code> 하나만 센다. 상태 어휘는 <code>_end_subagent()</code>가 정한다
+  (<code>orchestrator.py:1420</code>):</p>
+
+  <table>
+    <tr><th>상태</th><th>판정 근거</th><th>산출물?</th></tr>
+    <tr><td><code>error</code></td><td><code>ToolResult.is_error</code></td><td class="no">아니다 — 실패</td></tr>
+    <tr><td><code>background-ack</code></td><td>성공 결과가 <b><code>_SUBAGENT_ACK_SECONDS</code>(1.0s) 미만</b>에 돌아옴</td>
+        <td class="no">아니다 — 완료가 아니라 <b>"백그라운드에서 시작됨"</b> 응답</td></tr>
+    <tr><td><code>incomplete</code></td><td>턴 종료 시점에 살아 있어 flush됨</td><td class="no">아니다 — 버려짐</td></tr>
+    <tr><td><code>done</code></td><td>위 셋 중 어느 것도 아님</td><td class="yes"><b>그렇다</b></td></tr>
+  </table>
+
+  <div class="box risk">
+    <p><b><code>incomplete</code>·<code>background-ack</code>을 세면 미탐이 된다.</b> 이 둘은 주석이
+    명시하듯 <b>완료가 아니다</b>. 그런데 예전 판정식은 <code>sum(agents.values()) - n_err &lt;= 0</code>,
+    즉 <code>error</code>만 빼고 나머지를 전부 완료로 셌다. 그래서 <b>"5개 띄웠는데 전부 incomplete"</b>
+    같은 <b>가장 전형적인 사고에서 되레 침묵했다</b>.</p>
+  </div>
+
+  <p><b><code>background-ack</code>은 인자가 아니라 소요시간으로 판정한다.</b> 요청 인자
+  (<code>run_in_background</code>)로 판정하면, 모델이 인자를 생략했을 때 SDK 기본값(백그라운드)으로
+  뜨는데 서버는 동기로 읽어 <b>ack를 완료로 오인</b>한다. 2026-07-29에 실제로 그 실수를 해서 같은
+  증상이 반복 재발했다. 실제 검토는 최소 수 초가 걸리므로 <b>1초 미만 성공 = 스폰 ack</b>다.</p>
+
+  <p><b>왜 <code>&lt;= 0</code>인가.</b> 카운터가 음수가 될 경로는 없지만, 방어적으로
+  <code>== 0</code> 대신 <code>&lt;= 0</code>을 쓴다.</p>
+
+  <p><b>⑤와 중복 아닌가?</b> 대부분 겹치지만 아니다. <code>done</code>인데 <code>ToolResult</code> 본문이
+  <b>비어 있으면</b> ⑤는 비고 ⑥만 산출물을 인정한다(그 경우 산출물은 트랜스크립트 폴백으로만 회수
+  가능하다는 WARNING이 따로 뜬다). 반대로 <code>_synthesize</code> 경로에서는 ⑥이 0이어도 ⑤에 내용이
+  남아 있을 수 있다.</p>
+</div>
+
+<h2 id="and">5. 왜 AND인가 — 실패 방향의 비대칭</h2>
+
+<p>여섯 조건이 <b>전부 참일 때만</b> barren이다. 즉 <b>증거가 하나라도 있으면 빈 턴이 아니다</b>.
+이 보수적 설계는 두 실패의 비용이 <b>대칭이 아니기</b> 때문이다.</p>
+
+<table>
+  <tr><th></th><th>오탐(false positive)</th><th>미탐(false negative)</th></tr>
+  <tr><td>무슨 일</td><td>정상 턴에 경고가 뜬다</td><td>진짜 빈 턴에 경고가 안 뜬다</td></tr>
+  <tr><td>즉각 피해</td><td>없음 — 로그 한 줄</td><td>없음 — 로그 한 줄</td></tr>
+  <tr><td><b>진짜 피해</b></td>
+      <td><b>경고가 도배돼 진짜 회귀가 묻힌다.</b> 경고의 가치는 희소성에서 나오므로,
+          오탐은 <b>이 진단선 전체를 무력화</b>한다</td>
+      <td>그 사고를 <b>이번에</b> 놓친다. 다만 서브에이전트 유실은 §7의 <b>별도 경고 경로</b>가
+          여전히 잡는다</td></tr>
+</table>
+
+<p>그래서 판정은 <b>"산출물이 있다"는 증거에 관대하고, "없다"는 결론에 인색하다.</b> 새 조건을
+추가할 때도 같은 방향을 지킬 것 — <b>새로운 산출물 종류가 생기면 그것을 AND에 추가</b>해
+barren이 더 어려워지게 만든다.</p>
+
+<h2 id="stopped">6. <code>not stopped</code> 게이트</h2>
+
+<pre><code>if barren and not stopped:
+    if failed_names:                       # 도구가 실패해서 포기한 턴
+        logger.warning(summary + " ← **산출물 없이 종료** (도구 실패 N건 후 포기: …)")
+    else:                                  # 도구는 멀쩡한데 말로만 끝낸 턴
+        logger.warning(summary + " ← **산출물 없이 종료**. 실패한 도구가 하나도 없으므로 …")
+else:
+    logger.info(summary, *args)</code></pre>
+
+<p><code>stopped</code>는 사용자가 UI의 "종료"를 눌러 끝난 턴이라는 뜻이다. 그 턴이 비어 있는 것은
+<b>사고가 아니라 요청대로 된 것</b>이므로 경고 대상에서 뺀다.</p>
+
+<p>중요한 것은 <b>제외 지점의 위치</b>다. <code>barren</code> 계산식 자체에는 <code>stopped</code>가
+들어가지 않는다 — <b>판정("비었는가")과 보고("경고할 일인가")를 분리</b>해 둔 것이다. 그래서 중지된
+턴도 요약 한 줄은 그대로 남고(<code>· 중지됨</code> 접미), 나중에 "중지된 턴 중 몇 개가 실제로
+비어 있었나" 같은 질문에 답할 여지가 남는다.</p>
+
+<h2 id="output">7. 판정 결과 — 로그 두 갈래</h2>
+
+<p>요약문 자체는 <b>판정과 무관하게 항상 같은 형식</b>이고, barren이 레벨과 꼬리말만 바꾼다.</p>
+
+<pre><code>턴 종료 요약 — 위임도구 %d회(도구 실패 %d건) · 서브에이전트 %d개 스폰(done=2, error=1) ·
+산출물 회수 %d회(상태조회 %d회, 서버수집 %d건, 서브세션id %d개) ·
+수정파일 %d개 · 응답 %d자 · num_turns=%s[ · 중지됨]</code></pre>
+
+<table>
+  <tr><th>판정</th><th>레벨</th><th>꼬리말</th></tr>
+  <tr><td><code>barren</code> · 실패한 도구 <b>있음</b></td><td><b>WARNING</b></td>
+      <td>← <b>산출물 없이 종료</b> (도구 실패 N건 후 포기: <i>도구명</i>). 도구/네트워크 원인이다 —
+          위 '모델 도구 실패(메인)' 상세를 먼저 보라(§11)</td></tr>
+  <tr><td><code>barren</code> · 실패한 도구 <b>없음</b></td><td><b>WARNING</b></td>
+      <td>← <b>산출물 없이 종료</b>. 실패한 도구가 하나도 없으므로 모델이 예고만 하고 끝낸 것이다 —
+          프롬프트/모델 행동을 보라(§11)</td></tr>
+  <tr><td>그 외</td><td>INFO</td><td>(없음)</td></tr>
+</table>
+
+<p><b>왜 문구를 가르나.</b> 두 경우의 <b>대응이 반대</b>이기 때문이다 — 전자는 도구·네트워크를
+고쳐야 하고(예: DuckDuckGo 503 → 클라 재시도), 후자는 프롬프트·모델 행동 문제다. 한 문구에 묻으면
+경고를 보고도 어느 쪽인지 알 수 없어, 원인을 가르려고 만든 경고가 그 일을 못 한다.</p>
+
+<h3>혼동 주의 — 이것과 다른 경고가 하나 더 있다</h3>
+
+<p>바로 위 블록(<code>orchestrator.py:1153</code>)에 <b>서브에이전트 회수 실패 경고</b>가 따로 있다.
+조건은 <code>n_spawned and turn_harvests == 0 and not stopped</code>로 <b>barren과 독립</b>이며,
+안전망이 건졌으면 INFO로 낮춘다.</p>
+
+<table>
+  <tr><th>상황</th><th>레벨</th><th>의미</th></tr>
+  <tr><td>스폰 O · 회수 X · <b>서버 수집 O</b></td><td>INFO</td>
+      <td>데이터 유실 없음. 다만 <b>모델 회수 경로는 여전히 실패 중</b>(회귀 감시용으로 계속 남긴다)</td></tr>
+  <tr><td>스폰 O · 회수 X · 수집 X · <b>조회는 함</b></td><td>WARNING</td>
+      <td>"아직 실행 중"만 보고 기다리지 않았다 — 그 작업은 전부 버려진다</td></tr>
+  <tr><td>스폰 O · <b>회수 시도조차 없음</b></td><td>WARNING</td>
+      <td>회수 도구 승인/사용을 확인하라</td></tr>
+</table>
+
+<div class="box note">
+  <p><b>두 경고가 공유하는 원칙 — "경고의 강도는 산출물의 생사로 가른다."</b>
+  안전망이 전부 건져낸 턴까지 WARNING으로 찍으면 정상 동작에 경고가 묻혀 진짜 회귀(수집 0건)를
+  놓친다. barren의 조건 ⑤가 <code>collected_outputs</code>를 산출물로 인정하는 것과 정확히 같은 판단이다.</p>
+</div>
+
+<h2 id="matrix">8. 시나리오 판정표</h2>
+
+<p><code>tests/test_turn_summary.py</code>가 고정하고 있는 시나리오들이다.
+<span class="muted">(○ = 조건이 barren을 깬다 / — = 빈 턴 쪽)</span></p>
+
+<table>
+  <tr><th>시나리오</th><th>① 답변</th><th>② 도구</th><th>③ 파일</th><th>④ 회수</th><th>⑤ 수집</th><th>⑥ done</th><th>결과</th></tr>
+  <tr><td>대화로만 답한 턴 (1842자)</td><td>○</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>INFO</td></tr>
+  <tr><td>RAG만 써서 답한 턴</td><td>○</td><td>○</td><td>—</td><td>—</td><td>—</td><td>—</td><td>INFO</td></tr>
+  <tr><td>위임 도구 사용</td><td>○</td><td>○</td><td>—</td><td>—</td><td>—</td><td>—</td><td>INFO</td></tr>
+  <tr><td><b>파일 수정 + 답변 "완료"</b></td><td>—</td><td>○</td><td><b>○</b></td><td>—</td><td>—</td><td>—</td><td>INFO</td></tr>
+  <tr><td>서브에이전트 done 2 + 안전망 수집</td><td>○</td><td>—</td><td>—</td><td>—</td><td>○</td><td>○</td><td>INFO</td></tr>
+  <tr><td>사용자가 중지한 빈 턴</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>INFO <span class="muted">(stopped)</span></td></tr>
+  <tr><td><b>예고문만 남기고 종료</b></td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td><b>WARNING</b></td></tr>
+  <tr><td><b>5개 스폰 → 전부 incomplete</b></td><td>—</td><td>— <span class="muted">(Agent·TaskList는 제외)</span></td><td>—</td><td>—</td><td>—</td><td>—</td><td><b>WARNING</b></td></tr>
+  <tr><td><b>3개 스폰 → ack만 받음</b></td><td>— <span class="muted">(예고문)</span></td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td><b>WARNING</b></td></tr>
+  <tr><td><b>web_search 1회 → 503 실패 후 포기</b></td><td>— <span class="muted">(예고문)</span></td>
+      <td>— <span class="muted">(실패분 제외)</span></td><td>—</td><td>—</td><td>—</td><td>—</td>
+      <td><b>WARNING</b> <span class="muted">(도구 실패 후 포기)</span></td></tr>
+</table>
+
+<p>표에서 읽어야 할 것 두 가지: <b>4행</b>은 답변이 두 글자여도 파일 수정 하나로 정상 판정이 되고,
+<b>8·9행</b>은 도구를 불렀는데도 그것이 전부 제외 목록이라 활동으로 세지지 않는다는 점이다.</p>
+
+<h2 id="incident">9. 판별력 0이었던 시절 (2026-08-03)</h2>
+
+<p>이 경고는 <code>9762ae3 [DIAG]</code>에서 <b>서브에이전트 회수 실패</b>를 가르려고 들어왔다.
+그 맥락에서는 "도구 흔적 없음 = 사고"가 맞았지만, <b>스폰 여부라는 전제 없이 모든 턴에 적용</b>된
+것이 오탐의 뿌리였다.</p>
+
+<pre><code>턴 종료 요약 — 위임도구 0회 · … · 응답 1842자 · num_turns=1 ← **산출물 없이 종료**</code></pre>
+
+<table>
+  <tr><th></th><th>무엇이 틀렸나</th></tr>
+  <tr><td><b>오탐 (주 증상)</b></td>
+      <td>판정식에 <b>조건 ①이 아예 없었다</b>. <code>response</code>를 바로 윗줄에서 꺼내
+      요약문에 "응답 N자"로 찍기만 하고 조건에는 넣지 않았다. 도구 왕복이 0이면 SDK 루프는 첫 응답에서
+      끝나 <code>num_turns=1</code>이 되고, 그 순간 나머지 조건이 <b>자동으로 전부 참</b>이 된다 →
+      <b>도구 없이 대화로 답한 모든 턴이 무조건 경고</b>. <b>판별력이 0인 구간</b>이었다.
+      멀티턴 <code>resume</code>로 지난 턴에 읽은 파일이 컨텍스트에 남아 있으면 모델은 도구 없이
+      답하므로 발생률도 높았다</td></tr>
+  <tr><td><b>오탐 (2차)</b></td>
+      <td>조건 ②가 <code>turn_tool_calls</code>만 봐서 RAG·외부 MCP를 활동으로 세지 못했다</td></tr>
+  <tr><td><b>미탐 (반대 방향)</b></td>
+      <td>조건 ⑥이 <code>error</code>만 제외해 <code>incomplete</code>·<code>background-ack</code>을
+      완료로 셌다 — 원래 잡으려던 사고에서 침묵</td></tr>
+</table>
+
+<div class="box ok">
+  <p><b>검증 — 음성 대조로 판별력을 먼저 입증했다.</b> 같은 테스트를 <code>git worktree</code>로 뽑은
+  <b>수정 전 코드</b>에 돌려 <b>6 실패 / 5 통과</b>(대화 답변·RAG 답변 오탐, incomplete·ack 미탐)를
+  재현한 뒤, 수정 후 <b>11/11 통과</b>를 확인했다.</p>
+  <p class="muted">판별력이 입증되지 않은 테스트의 "통과"는 무의미하다 — 이 경고 자체가 <b>사고
+  시나리오만 검증해 판별력 0인 판정식이 "통과"로 배포된</b> 사례다.</p>
+</div>
+
+<h3>남아 있던 미탐 하나 (2026-08-05 · <code>0.1.29</code>)</h3>
+
+<p>위 교정 뒤에도 구멍이 하나 남아 있었다. 조건 ②가 <b>도구를 불렀다는 사실</b>만 봐서,
+<b>불렀는데 전부 실패한 턴</b>이 활동으로 세어졌다. 실측 로그: <code>web_search</code>가 HTTP 503으로
+실패하자 모델이 85자 예고문만 남기고 종료 — 위임 왕복이 <b>0회면 잡혔지만 1회 + 전부 실패</b>는
+경고 없이 지나갔다.</p>
+
+<table>
+  <tr><th>고친 것</th><th>내용</th></tr>
+  <tr><td>판정</td><td><code>turn_failed_tool_ids</code>를 두 계수에서 제외.
+      위임 왕복은 <b>위임 도구 실패분만</b> 차감(과잉 차감 시 정상 턴이 뒤집힌다)</td></tr>
+  <tr><td>문구</td><td>실패 도구 유무로 <a href="#output">두 갈래</a> — 대응이 반대이기 때문</td></tr>
+  <tr><td>예방</td><td>클라 <code>web_search</code> 재시도(엔드포인트 2종·백오프) ·
+      <code>registry.py</code>·<code>prompts.py</code>에 "한 번 실패로 포기하지 말 것"</td></tr>
+  <tr><td>연관</td><td>클라 <code>exit 1</code> 일괄 정규화도 같은 위장 경로였다 —
+      <code>cat /없는경로</code>가 <code>success</code>로 보고돼 실패가 <code>turn_failed_tool_ids</code>에
+      들어오지 못했다(<code>0.1.29</code>에서 함께 수정)</td></tr>
+</table>
+
+<p class="muted">음성 대조: 신규 테스트 2건을 수정 전 코드에 돌려 <b>2 실패</b>를 재현한 뒤
+수정 후 통과를 확인했다.</p>
+
+<h2 id="triage">10. 경고를 봤을 때의 진단 순서</h2>
+
+<ol>
+  <li><b>꼬리말이 <code>(도구 실패 N건 후 포기: …)</code>인지 먼저 본다.</b>
+    맞으면 원인은 <b>도구·네트워크</b>다 — 지목된 도구명으로 위의 <code>모델 도구 실패(메인):</code>
+    상세를 찾아 실패 본문을 읽는다(예: DuckDuckGo 503 → 클라 <code>web_search</code> 재시도 경로).
+    아래 2~5는 <b>서브에이전트가 얽힌 경우</b>의 순서다.</li>
+  <li><b>같은 요약문의 <code>서브에이전트 N개 스폰</code>을 본다.</b>
+    <ul>
+      <li><b>0개</b> → 서브에이전트와 무관한 빈 턴이다. 모델이 <b>예고만 하고 끝낸 것</b>이거나
+        도구를 쓸 생각을 못 한 것 → <code>prompts.py</code>의 도구 지침·근거 규칙을 본다.</li>
+      <li><b>1개 이상</b> → 아래 2로.</li>
+    </ul>
+  </li>
+  <li><b>위로 스크롤해 <code>서브에이전트 실패:</code> WARNING이 있는지 본다.</b>
+    있으면 도구/인자 문제(승인 누락·스키마 오류)다. 실패 본문 300자가 함께 찍힌다.</li>
+  <li><b><code>모델 도구 호출:</code> INFO 줄로 실제 호출 이름을 확인한다.</b>
+    <code>TaskList</code>만 있고 <code>TaskOutput</code>이 없으면 <b>폴링만 하고 안 기다린 것</b>
+    (§7 두 번째 행의 WARNING이 함께 떠 있어야 한다).</li>
+  <li><b><code>서버수집 N건</code>과 <code>서브세션id N개</code>를 본다.</b>
+    서브세션id가 <b>0이면 회귀</b>다 — 세션 id가 기록되지 않으면 트랜스크립트 회수와 산출물 디스크
+    폴백이 <b>둘 다 동시에</b> 무력화된다. 그래서 이 값은 요약에 상시 노출한다.</li>
+  <li><b><code>num_turns</code>과 <code>error_max_turns</code> WARNING을 확인한다.</b>
+    턴 한도로 잘렸다면 모델이 회수 절차를 <b>끝내지 못한 것</b>이지 안 기다린 것이 아니다 —
+    오진하기 쉬운 지점이다.</li>
+</ol>
+
+<h2 id="code">11. 코드 색인 · 손댈 때 규칙</h2>
+
+<table>
+  <tr><th>대상</th><th>위치</th></tr>
+  <tr><td><b>판정식 본체</b></td><td><code>deepassist/orchestrator.py:1134</code> <code>_log_turn_summary()</code></td></tr>
+  <tr><td>① 예고문 길이 상수 <b>(공유)</b></td><td><code>orchestrator.py:118</code> <code>_PLACEHOLDER_MAX_CHARS</code> — <code>_synthesize</code>와 공유</td></tr>
+  <tr><td>② 제외 도구 집합</td><td><code>orchestrator.py:66</code> <code>_NON_PRODUCTIVE_TOOLS</code></td></tr>
+  <tr><td>② 위임 왕복 계수 <b>(유일 지점)</b></td><td><code>deepassist/tools/delegated.py:80</code></td></tr>
+  <tr><td>② 도구 시도 기록</td><td><code>orchestrator.py:1235</code> <code>_translate</code> ToolUseBlock</td></tr>
+  <tr><td>③ 부수효과 반영</td><td><code>deepassist/ws/session.py:171</code> <code>apply_side_effects()</code> · <code>188</code> <code>absorb_late_result()</code></td></tr>
+  <tr><td>④ 회수/조회 분류</td><td><code>orchestrator.py:1237</code> · 목록 <code>orchestrator.py:55–61</code></td></tr>
+  <tr><td>⑤ 서버 수집</td><td><code>orchestrator.py:1431</code> <code>_end_subagent()</code></td></tr>
+  <tr><td>⑥ 상태 어휘</td><td><code>orchestrator.py:1420</code> · ack 임계 <code>_SUBAGENT_ACK_SECONDS</code>(<code>:102</code>)</td></tr>
+  <tr><td>카운터 정의·턴 리셋</td><td><code>ws/session.py:143–171</code> · <code>begin_turn()</code> <code>:241</code></td></tr>
+  <tr><td>별도 회수 경고</td><td><code>orchestrator.py:1153</code></td></tr>
+  <tr><td><b>회귀 방어 테스트</b></td><td><code>tests/test_turn_summary.py</code> — 정상 6 + 사고 3 + 회귀 2 + 도구실패 2</td></tr>
+</table>
+
+<div class="box warn">
+  <p><b>이 판정을 고칠 때 지킬 것.</b></p>
+  <ol>
+    <li><b>정상 턴 시나리오를 먼저 통과시켜라.</b> 사고 시나리오만 검증하면 판별력 0인 판정식도
+      "통과"한다 — 이 경고가 오탐을 달고 배포된 경위가 정확히 그것이다.</li>
+    <li><b>음성 대조 없이 "고쳤다"고 하지 마라.</b> 수정 전 코드에 같은 테스트를 돌려 <b>실패가
+      재현되는지</b> 확인한다.</li>
+    <li><b>새 산출물 종류가 생기면 AND에 조건을 추가한다</b>(barren이 더 어려워지는 방향).
+      반대로 조건을 빼는 것은 미탐을 만든다.</li>
+    <li><b>스폰·조회·회수 도구를 활동으로 세지 마라.</b> 경고가 자기 알리바이를 만든다.</li>
+    <li><b>관측을 흐름 제어로 승격시키지 마라.</b> barren은 로그 레벨만 바꾼다 — 이 성질이
+      오탐의 비용을 로그 한 줄로 묶어 준다.</li>
+  </ol>
+</div>
+
+<footer>
+  <p>더 읽을 것 —
+  <a href="../../memory/trouble_shootings/orchestration.md">트러블슈팅 · orchestration</a>
+  ("산출물 없이 종료" 경고가 정상 대화 턴에 도배) ·
+  <a href="../rev_history/2026-07-30_subagent-harvest-hardening.html">리비전 2026-07-30 (서버 수집 안전망 · 항목 F)</a> ·
+  <a href="../rev_history/2026-07-29_turn-lifecycle-and-multiclient.html">리비전 2026-07-29 (턴 라이프사이클 · 판정 도입)</a> ·
+  <a href="../module-map.md">모듈 지도</a></p>
+  <p>이 문서는 <b>관측 로직 설명</b>이다. 턴 종료 흐름 제어(drain·수집 예산·합성)는 리비전 문서에,
+  사고 경위와 교훈은 트러블슈팅에 있다.</p>
+</footer>
+
+</div>
+</body>
+</html>
