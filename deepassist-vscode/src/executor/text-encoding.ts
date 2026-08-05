@@ -58,8 +58,14 @@ function safeDecode(label: string, buf: Uint8Array): string | null {
 /**
  * 이 PC의 레거시(비유니코드) 인코딩 라벨. Windows가 아니거나 알 수 없으면 null.
  *
- * `chcp.com`을 1회만 spawn해 실측한다(`shell-detector.isWslUsable`과 같은 패턴).
- * **UTF-8 디코딩이 실패했을 때만** 호출되므로 정상 경로에는 비용이 없다.
+ * `chcp.com`을 1회만 spawn해 실측한다. **UTF-8 디코딩이 실패했을 때만** 호출되므로 정상
+ * 경로에는 비용이 없다.
+ *
+ * ⚠ 여기만 `spawnSync`가 남아 있다(`shell-detector`는 전부 비동기로 옮겼다). 디코딩은
+ *   `decodeProcessOutput`·`decodeFileBuffer`라는 **동기 경로**에서 불리기 때문이다. 감내하는
+ *   근거는 셋이다: ① `chcp.com`은 출력 한 줄짜리 초소형 콘솔 앱이라 수십 ms다(PowerShell·WSL
+ *   콜드 스타트와 다르다), ② 세션 **1회** 캐시, ③ CP949 출력을 실제로 만났을 때만 실행된다.
+ *   이 셋 중 하나라도 깨지면(예: 더 무거운 판별 수단으로 교체) 비동기로 옮겨야 한다.
  */
 export function systemLegacyEncoding(): string | null {
     if (_legacyLabel !== undefined) return _legacyLabel;

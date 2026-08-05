@@ -188,6 +188,31 @@ def _format_interpreters(raw: object) -> str:
     return " · ".join(parts)
 
 
+def _interpreter_note(raw: object) -> str:
+    """실측 런타임 안내 문단. 실측값이 없으면 빈 문자열(호출부가 아무것도 덧붙이지 않는다).
+
+    ⚠ **실측 범위를 반드시 함께 밝힌다.** "목록에 없으면 없다고 보라"만 쓰면 모델이 그것을
+      일반화해 `git`·`npm`·`cargo`처럼 **실측한 적도 없는 명령까지 "없다"로 읽고 회피**한다.
+      추측을 없애려던 지시가 반대편 과잉을 만드는 것이다(로컬 모델일수록 위험하다).
+      범위 문구는 `_INTERPRETER_KEYS`에서 파생시킨다 — 대상을 늘렸을 때 안내만 낡는 드리프트를
+      구조적으로 막는다.
+    """
+    runtimes = _format_interpreters(raw)
+    if not runtimes:
+        return ""
+    probed = " · ".join(_INTERPRETER_KEYS)
+    return (
+        f"\n사용자 PC 셸에서 **실측된** 사용 가능 런타임 — {runtimes}."
+        f" (실측 대상은 {probed} 뿐이다.)"
+        " 이 셋 중 위 목록에 없는 것은 **있다고 가정하지 말 것**: bash 도구는 비대화형 셸로"
+        " 실행되어 pyenv·conda·`~/.local/bin`처럼 init 스크립트로만 PATH에 들어가는 것은"
+        " 잡히지 않는다(exit 127). 없는 런타임으로 스크립트를 짜지 말고 read/glob/grep으로"
+        " 대체하라."
+        " **그 밖의 명령(git·npm·cargo 등)은 실측 대상이 아니므로 종전대로 시도하라** —"
+        " 위 목록에 없다는 것이 없다는 뜻이 아니다."
+    )
+
+
 def _stringify_tool_result(content) -> str:
     """ToolResult의 `content`(형태가 SDK 버전마다 다름, §11)를 사람이 읽는 텍스트로 직렬화.
 
@@ -471,15 +496,10 @@ class Orchestrator:
         elif client_os in ("linux", "macos"):
             note += "\n사용자 PC는 POSIX(경로 `/...`)다. 위임 도구로 접근하라."
         # 인터프리터는 **클라가 자기 셸에서 실측한 것만** 알린다. 서버는 사용자 PC에 무엇이
-        # 깔렸는지 알 수 없고(멀티 OS 불변식), 모델의 "리눅스니 python3는 있겠지"라는 추측이
+        # 깔렸는지 알 수 없고(멀티 오에스 불변식), 모델의 "리눅스니 python3는 있겠지"라는 추측이
         # 곧 bash 도구의 exit 127이었다. 실측값이 없으면 **아무것도 덧붙이지 않는다** —
         # 없는 목록을 지어내면 같은 실패를 이름만 바꿔 반복한다.
-        if runtimes:
-            note += (f"\n사용자 PC 셸에서 **실측된** 사용 가능 런타임 — {runtimes}. "
-                     "이 목록에 없는 인터프리터는 **있다고 가정하지 말 것**: bash 도구는 "
-                     "비대화형 셸로 실행되어 pyenv·conda·`~/.local/bin`처럼 init 스크립트로만 "
-                     "PATH에 들어가는 것은 잡히지 않는다(exit 127). 필요한 런타임이 목록에 "
-                     "없으면 스크립트를 짜지 말고 read/glob/grep으로 대체하라.")
+        note += _interpreter_note((session.workspace_meta or {}).get("interpreters"))
         guide = f"{DEEPASSIST_TOOL_GUIDE}\n\n{note}"
         opts = dict(
             model=model,

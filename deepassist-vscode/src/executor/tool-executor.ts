@@ -1107,7 +1107,9 @@ export class ToolExecutor {
     private async bash(args: { command: string; timeout?: number }, signal?: AbortSignal) {
         const command = args.command || '';
         if (!command.trim()) return { output: `❌ command가 비어 있습니다`, success: false };
-        const shell = detectShell();
+        // ⚠ await — 셸 감지는 Windows에서 `wsl.exe` 프로브를 동반한다(동기로 하면 확장 호스트가
+        //   멈춘다). 결과는 세션 1회 캐시라 두 번째 호출부터는 즉시 반환된다.
+        const shell = await detectShell();
         // 재앙 명령 차단
         const violation = checkCatastrophic(command, shell.kind);
         if (violation) {

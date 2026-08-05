@@ -26,7 +26,7 @@
 <body>
 <h1>환경 실측 주입 + 종료 코드 분류</h1>
 <p><strong>날짜</strong> 2026-08-05 · <strong>기준 커밋</strong> <code>ee2f27b</code>(직전) ·
-<strong>클라</strong> <code>v0.1.25</code> → <code>v0.1.26</code> ·
+<strong>클라</strong> <code>v0.1.25</code> → <code>v0.1.26</code> → <code>v0.1.27</code>(§6) ·
 <strong>범위</strong> orchestration + vscode-client (WS 계약 1건 추가)</p>
 <p class="muted">이 문서는 <b>최종 상태</b>를 적는다. 길이 상한은 초안(200자 절단) → 리뷰 지적 →
 <b>512자 + 초과 시 폐기</b>로 정정됐고, 아래 §1.4·§3·§5는 정정된 동작 기준이다
@@ -215,6 +215,115 @@ payload를 <b>불투명 dict</b>로 넘긴다(<code>session.workspace_meta = pay
 (별도 리포라 이번 변경에 포함하지 않았다).</td></tr>
 </table>
 
+
+<h2 id="s6">6. 리뷰 반영 (<code>v0.1.27</code>) — 자체 리뷰에서 잡은 두 건</h2>
+
+<p>베타 이후 변경분을 스스로 리뷰하다 <b>이 리비전이 만든 회귀 하나</b>와 <b>지시문 과잉 하나</b>를
+찾았다. 사용자 신고 전이고, 둘 다 <code>v0.1.27</code>에서 해소했다.</p>
+
+<h3>6.1 감지용 <code>spawnSync</code>가 확장 호스트를 멈춘다</h3>
+
+<div class="risk">
+<b>내가 만든 회귀다.</b> §1.3의 인터프리터 실측을 <code>spawnSync</code>로 넣었다 —
+<b>“기존 <code>isWslUsable()</code>도 그렇게 하고 있으니 괜찮겠지”</b>가 판단 근거였고,
+그건 근거가 아니다. 결과적으로 2.5초짜리 동기 spawn 옆에 6초짜리를 하나 더 얹었다.
+</div>
+
+<p>확장 호스트는 <b>단일 스레드</b>다. <code>spawnSync</code>가 도는 동안 사용자의 타이핑·
+IntelliSense·다른 확장이 <b>전부 멈춘다</b>. 그리고 두 프로브는 모두
+<code>onConnectionChange</code> → <code>buildWorkspaceMetadata()</code> 경로에 있어
+<b>기동 직후에 몰린다</b>.</p>
+
+<p><code>spawnCapture()</code>(비동기 · 타임아웃 · SIGKILL)를 만들고 감지 경로를 전부 옮겼다 —
+<code>isWslUsable()</code>·<code>detectShell()</code>·인터프리터 실측이 모두 async다.</p>
+
+<div class="warn">
+<b>부분 수정은 수정이 아니다.</b> 내가 넣은 것만 async로 바꿨다면 Windows에서
+6초 → 2.5초가 됐을 뿐이다. <b>같은 경로의 기존 동기 spawn(<code>isWslUsable</code>)까지</b>
+걷어내야 실효가 생긴다. 그래서 이번 수정은 <code>shell-detector</code> 전체를 비동기로 바꿨고,
+호출부는 둘뿐이라(<code>bash()</code>·<code>buildWorkspaceMetadata()</code>) 파급이 작았다.
+</div>
+
+<div class="risk">
+<b>비동기 전환이 판정 기준을 바꿨다.</b> <code>spawnSync</code>의 <code>status === 0</code>을
+그대로 옮겼더니, <code>for</code> 루프의 <b>마지막 <code>--version</code>이 실패하면 앞에서 찾은
+인터프리터까지 통째로 버려졌다</b>(셸 스크립트는 마지막 명령의 상태를 물려받는다). 초안이 실제로
+그랬다. <code>spawnCapture</code>는 <b>종료 코드로 stdout을 버리지 않고</b>, 판정 근거를
+<b>출력 줄</b>로 바꿨다.
+</div>
+
+<p>그 밖의 배선: <code>extension.ts</code>는 콜백을 async로 만들지 <b>않고</b> 내부 IIFE로 감쌌다
+(<code>notifyState</code>가 반환값을 버려 미처리 rejection이 된다). 실측을 기다리는 동안 끊겼을 수
+있으므로 전송 직전 <code>wsClient.isConnected</code>를 다시 본다.</p>
+
+<div class="ok">
+<b>실측 — 10ms 간격 타이머의 지연으로 이벤트 루프 정체를 쟀다.</b> 음성 대조가 같은 하네스에
+들어 있어, 구 방식이 <b>실제로</b> 정체를 내는 것을 먼저 확인하고 비교한다.
+<table style="margin-top:.6rem">
+<tr><th></th><th>소요</th><th>이벤트 루프 정체</th></tr>
+<tr><td>수정 전 <code>spawnSync</code></td><td>131ms</td><td><b>131ms</b></td></tr>
+<tr><td>수정 후 <code>spawnCapture</code></td><td>152ms</td><td><b>20ms</b> (3회 반복 19~22ms)</td></tr>
+</table>
+잔여 20ms는 <code>uv_spawn</code>(fork/exec) 자체로 비동기로 없앨 수 없는 몫이다.
+Linux/bash 기준이며 <b>Windows/WSL은 감소폭이 훨씬 크다</b>(PowerShell 콜드 스타트·정지 상태
+WSL은 초 단위).
+</div>
+
+<p class="muted">⚠ <code>text-encoding.systemLegacyEncoding()</code>의 <code>chcp.com</code> 하나는
+<b>동기로 남겼다</b> — 동기 디코딩 경로에서 불리고, 출력 한 줄짜리 초소형 콘솔 앱이며, 세션 1회 +
+CP949를 실제로 만났을 때만 실행된다. <b>우회가 아니라 근거 있는 예외</b>이며 그 세 전제를 코드
+주석에 적어 두었다(하나라도 깨지면 함께 옮길 것).</p>
+
+<h3>6.2 지시문이 실측 범위를 밝히지 않아 과잉 일반화 위험</h3>
+
+<p>§1.4의 초안은 <b>“이 목록에 없는 인터프리터는 있다고 가정하지 말 것”</b>만 말하고,
+<b>실측 대상이 <code>python3</code>·<code>python</code>·<code>node</code> 셋뿐이라는 사실을 밝히지
+않았다.</b></p>
+
+<div class="risk">
+모델(특히 이 배포가 대상으로 하는 <b>로컬 모델</b>)이 이를 일반화해
+<code>git</code>·<code>npm</code>·<code>cargo</code>처럼 <b>실측한 적도 없는 명령까지 “없다”로 읽고
+회피</b>할 수 있다. 추측을 없애려던 지시가 <b>반대 방향의 오작동</b>을 만드는 것이다 —
+게다가 이런 소극성은 배포 후 발견해도 원인 추적이 어렵다(모델이 조용히 안 하는 것뿐이라
+에러가 남지 않는다).
+</div>
+
+<p>문구를 <code>_interpreter_note()</code>라는 <b>순수 함수로 분리</b>하고 두 문장을 넣었다 —
+<b>“(실측 대상은 python3 · python · node 뿐이다.)”</b> 와
+<b>“그 밖의 명령(git·npm·cargo 등)은 실측 대상이 아니므로 종전대로 시도하라 — 위 목록에 없다는
+것이 없다는 뜻이 아니다.”</b> 범위 문구는 <code>_INTERPRETER_KEYS</code>에서 <b>파생</b>시켜,
+대상을 늘렸을 때 안내만 낡는 드리프트를 구조적으로 막는다.</p>
+
+<div class="ok">
+<b>테스트 6건 추가 — 누적 116 passed.</b> 범위 명시·파생 여부(키를 늘리면 문구도 따라오는가)·
+범위 밖 허용 문장·문단 형태를 고정했다. <b>음성 대조</b>: 범위를 안 밝히는 초안 문구로
+갈아끼우면 <b>6건 중 3건이 실패</b>한다.
+</div>
+
+<h3>6.3 이번 리뷰에서 함께 확인한 것 (조치 없음)</h3>
+
+<table>
+<tr><th>항목</th><th>판단</th></tr>
+<tr><td><code>exit 1</code> 정규화의 의미론</td>
+<td><code>pytest</code>·<code>eslint</code>도 실패 시 1이라 “테스트 실패”가
+<code>is_error=False</code>로 간다. 사용자가 근거와 함께 결정한 트레이드오프이고,
+<code>⚠️ 종료 코드: 1</code>이 <b>절단보다 뒤에 붙어</b> 출력 첫 줄에 살아남는 것을 확인했다.
+<b>운영 로그에서 관찰</b>하고, 오독이 실제로 보이면 <code>test_runner_hint</code>와 결합해 러너
+계열만 예외 처리하는 길이 있다.</td></tr>
+<tr><td><code>_readCappedBytes</code> 폴백</td>
+<td><code>res.arrayBuffer()</code>가 본문을 통째로 버퍼링한 뒤 자른다 — <code>maxBytes</code>가
+메모리 상한 역할을 못 한다. 기존 <code>res.text()</code>도 같아 <b>회귀는 아니고</b>,
+<code>body.getReader</code>가 없을 때만 도달하는 경로라 이번 범위에서 제외했다.</td></tr>
+<tr><td>서버 측 불변식</td>
+<td>이번 변경이 <code>deepassist/</code>에 <b>모듈 수준 가변 상태를 추가하지 않았고</b>
+(<code>_INTERPRETER_*</code>는 상수, <code>_format_interpreters</code>·<code>_interpreter_note</code>는
+순수 함수로 세션 값만 읽는다), 새 블로킹 IO도 없다 — 다중 클라 상태 교차 위험 없음.</td></tr>
+<tr><td>클라 테스트 인프라 부재</td>
+<td>⚠ <b>미해소.</b> <code>text-encoding.ts</code>(305줄)를 포함해 클라에 <b>커밋된 테스트가
+하나도 없다</b>(<code>package.json</code>에 <code>test</code> 스크립트 없음). 검증에 쓴 하네스
+26건이 리포에 남지 않아 <b>회귀 방지가 0</b>이다. 별도 작업으로 남긴다.</td></tr>
+</table>
+
 <h2>5. 교훈</h2>
 
 <ul>
@@ -231,6 +340,12 @@ payload를 <b>불투명 dict</b>로 넘긴다(<code>session.workspace_meta = pay
 모델에게 그대로 전달된다. 분류를 틀리면 모델의 판단까지 틀어진다.</li>
 <li><b>클라가 보낸 문자열이 시스템 프롬프트로 들어가는 경로는 신뢰 경계다.</b>
 다중 사용자 서버에서 정제는 선택이 아니다.</li>
+<li><b>기존 코드가 그렇게 하고 있다는 것은 근거가 아니다</b>(§6.1). 관행을 따라가면 원래 있던
+결함을 같이 복제한다 — 이번엔 2.5초짜리 동기 spawn 옆에 6초짜리를 더 얹었다.</li>
+<li><b>부분 수정은 수정이 아니다.</b> 내가 넣은 것만 고쳤다면 Windows에서 6초가 2.5초가 됐을
+뿐이다. 같은 경로의 기존 결함까지 걷어내야 실효가 생긴다.</li>
+<li><b>지시문은 양쪽 과잉을 다 봐야 한다</b>(§6.2). “추측하지 마라”만 쓰면 모델은 범위를 넓혀
+읽고 <b>해도 되는 일까지 안 한다</b>. 그런 소극성은 에러를 남기지 않아 배포 후 추적이 어렵다.</li>
 <li><b>“정제”와 “길이 상한”은 다른 일이다 — 섞으면 상한을 조이는 잘못을 한다.</b>
 주입을 막는 것은 <b>키 허용목록 + 제어문자 제거</b>이고, 길이 상한은 프롬프트 비대화 방지다.
 첫 구현은 이 둘을 뭉뚱그려 상한을 200자로 잡았는데, Windows 전통 <code>MAX_PATH</code>(260)보다

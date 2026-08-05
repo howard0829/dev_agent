@@ -259,14 +259,26 @@ export async function activate(context: vscode.ExtensionContext) {
             if (n > 0) logger.log(`연결 끊김 — 실행 중이던 위임 도구 ${n}건 중단`);
         }
         // 연결 성공 시마다 환경 메타 push (재연결 후 서버 재시작 시도 시도 양쪽 커버)
+        //
+        // ⚠ 빌드는 **비동기**다 — 셸 감지·인터프리터 실측이 프로세스를 띄우므로 동기로 하면
+        //   그동안 확장 호스트가 통째로 멈춘다(타이핑·IntelliSense·다른 확장 포함). 이 콜백은
+        //   기동 직후에 불리므로 체감이 크다. 메타가 1~2초 늦게 도착해도 무해하다: 서버는
+        //   `user_message` 시점에 읽는다.
+        // ⚠ 콜백 자체를 async로 만들지 않는다 — 호출부(notifyState)가 반환값을 버려
+        //   미처리 rejection이 된다. 안에서 잡는다.
         if (info.connected) {
-            try {
-                const meta = buildWorkspaceMetadata();
-                wsClient.sendWorkspaceMetadata(meta);
-                logger.log(`✓ workspace_metadata 전송 [os=${meta.client_os} shell=${meta.shell}]`);
-            } catch (e: any) {
-                logger.log(`⚠️ workspace_metadata 빌드 실패: ${e?.message || e}`);
-            }
+            void (async () => {
+                try {
+                    const meta = await buildWorkspaceMetadata();
+                    // 실측을 기다리는 동안 끊겼을 수 있다 — 죽은 소켓에 쏘지 않는다.
+                    if (!wsClient.isConnected) return;
+                    wsClient.sendWorkspaceMetadata(meta);
+                    logger.log(`✓ workspace_metadata 전송 [os=${meta.client_os} shell=${meta.shell}`
+                        + ` runtimes=${Object.keys(meta.interpreters || {}).join(',') || '-'}]`);
+                } catch (e: any) {
+                    logger.log(`⚠️ workspace_metadata 빌드 실패: ${e?.message || e}`);
+                }
+            })();
         }
     });
 

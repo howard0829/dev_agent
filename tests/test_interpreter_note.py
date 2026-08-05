@@ -14,7 +14,9 @@
 
 from __future__ import annotations
 
-from deepassist.orchestrator import _format_interpreters
+from deepassist.orchestrator import (
+    _INTERPRETER_KEYS, _format_interpreters, _interpreter_note,
+)
 
 
 class TestPresent:
@@ -94,3 +96,52 @@ class TestSanitize:
     def test_only_registered_keys_survive_mixed_payload(self):
         out = _format_interpreters({"python3": "/usr/bin/python3", "evil": "무시되어야 함"})
         assert out == "python3: /usr/bin/python3"
+
+
+class TestNote:
+    """프롬프트 문단 — ⚠ **과잉 일반화 방지**가 핵심이다.
+
+    "목록에 없으면 없다고 보라"만 쓰면 모델이 그것을 일반화해 `git`·`npm`처럼 **실측한 적도
+    없는 명령까지 회피**한다. 추측을 없애려던 지시가 반대편 과잉을 만드는 것이다(로컬 모델일수록
+    위험). 그래서 이 문단은 **실측 범위**와 **범위 밖은 종전대로**를 함께 말해야 한다.
+    """
+
+    _RAW = {"python3": "/usr/bin/python3"}
+
+    def test_absent_produces_nothing(self):
+        # 실측값이 없으면 문단 자체가 없다 — 호출부가 note에 그대로 더해도 안전해야 한다.
+        for empty in (None, {}, {"ruby": "/usr/bin/ruby"}, "python3"):
+            assert _interpreter_note(empty) == ""
+
+    def test_includes_measured_paths(self):
+        assert "/usr/bin/python3" in _interpreter_note(self._RAW)
+
+    def test_states_the_probe_scope(self):
+        """⚠ 실측 대상을 밝히지 않으면 모델이 범위를 넓혀 읽는다."""
+        note = _interpreter_note(self._RAW)
+        assert "실측 대상은" in note
+        for key in _INTERPRETER_KEYS:
+            assert key in note, f"실측 대상 {key}가 안내에 없다"
+
+    def test_scope_is_derived_not_hardcoded(self):
+        """`_INTERPRETER_KEYS`를 늘렸을 때 안내만 낡는 드리프트를 막는다."""
+        import deepassist.orchestrator as orch
+        original = orch._INTERPRETER_KEYS
+        try:
+            orch._INTERPRETER_KEYS = original + ("ruby",)
+            note = orch._interpreter_note({"python3": "/usr/bin/python3"})
+            assert "ruby" in note, "범위 문구가 _INTERPRETER_KEYS에서 파생되지 않았다"
+        finally:
+            orch._INTERPRETER_KEYS = original
+
+    def test_permits_commands_outside_the_probe(self):
+        """⚠ 이 문장이 빠지면 모델이 git·npm까지 '없다'로 읽고 회피한다."""
+        note = _interpreter_note(self._RAW)
+        assert "종전대로 시도하라" in note
+        assert "git" in note and "npm" in note
+
+    def test_single_paragraph_no_stray_newlines(self):
+        # note에 이어 붙는 문단이라 줄이 늘면 프롬프트 구조가 흐트러진다(앞의 개행 1개만).
+        note = _interpreter_note(self._RAW)
+        assert note.startswith("\n")
+        assert note.count("\n") == 1
