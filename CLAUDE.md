@@ -22,6 +22,11 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
   **그 폴더를 작업 디렉토리로 지정하면 해당 파일만 얹힌다**. 병렬 세션은 도메인별 `git worktree`로 분리.
 - **[`memory/trouble_shootings/`](memory/trouble_shootings/)** — 같은 6개 도메인별 문제·원인·해결·**교훈**.
   한 도메인 작업 전 해당 파일을 먼저 훑을 것(새 이슈는 [양식](memory/trouble_shootings/README.md)대로 추가).
+- **[`docs/observability/`](docs/observability/turn-summary-barren.html)** — **서버 로그를 어떻게 읽는가.**
+  진단 신호 하나를 골라 *무엇을 보고 판정하는지·경고를 봤을 때 무엇부터 확인하는지*를 조건 단위로
+  적는다. 현재 1편: 턴 종료 요약의 "산출물 없이 종료"(barren) 판정.
+  ⚠ **살아있는 문서** — 판정식·경고 문구를 바꾸면 **같은 커밋에서** 함께 고친다(문서가 코드와
+  반대를 말하면 진단이 오히려 느려진다. 실제로 한 번 어긋난 적이 있다).
 
 ## 배포 토폴로지 · 실행 환경
 
