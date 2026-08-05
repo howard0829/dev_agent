@@ -121,7 +121,7 @@
     <li><a href="#formula"><span class="n">3</span>판정식 전문</a></li>
     <li><a href="#conditions"><span class="n">4</span>여섯 조건 상세</a></li>
     <li><a href="#and"><span class="n">5</span>왜 AND인가 — 실패 방향의 비대칭</a></li>
-    <li><a href="#stopped"><span class="n">6</span><code>not stopped</code> 게이트</a></li>
+    <li><a href="#stopped"><span class="n">6</span>경고 게이트 — <code>stopped</code>·<code>attempted</code></a></li>
     <li><a href="#output"><span class="n">7</span>판정 결과 — 로그 두 갈래</a></li>
     <li><a href="#matrix"><span class="n">8</span>시나리오 판정표</a></li>
     <li><a href="#incident"><span class="n">9</span>판별력 0이었던 시절</a></li>
@@ -447,15 +447,42 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:  # TaskList · TaskStop · TaskCreate …
 추가할 때도 같은 방향을 지킬 것 — <b>새로운 산출물 종류가 생기면 그것을 AND에 추가</b>해
 barren이 더 어려워지게 만든다.</p>
 
-<h2 id="stopped">6. <code>not stopped</code> 게이트</h2>
+<h2 id="stopped">6. 경고 게이트 — <code>not stopped</code> · <code>attempted</code></h2>
 
-<pre><code>if barren and not stopped:
+<pre><code>attempted = bool(session.turn_agents_spawned or session.turn_tool_uses)
+
+if barren and not stopped and attempted:
     if failed_names:                       # 도구가 실패해서 포기한 턴
         logger.warning(summary + " ← **산출물 없이 종료** (도구 실패 N건 후 포기: …)")
-    else:                                  # 도구는 멀쩡한데 말로만 끝낸 턴
+    else:                                  # 시작만 하고 끝낸 턴
         logger.warning(summary + " ← **산출물 없이 종료**. 실패한 도구가 하나도 없으므로 …")
+elif barren and not stopped:
+    logger.info(summary + " ← 산출물 없음 (대화 턴 — 시작한 작업 없음)")
 else:
     logger.info(summary, *args)</code></pre>
+
+<div class="box warn">
+  <p><b>⚠ <code>attempted</code> 게이트 (2026-08-05 · <code>0.1.29</code>)</b> — <b>산출물을 기대받은
+  턴만 비난할 수 있다.</b> <code>barren</code>은 "이 턴이 남긴 게 없다"는 <b>사실</b>일 뿐 그 자체로
+  사고가 아니다. 사용자가 <code>hi</code>라고 인사한 턴은 남길 것이 없는 게 정상이고, 그때마다
+  WARNING이 뜨면 <b>이 경고의 주 노이즈원</b>이 된다(실제 신고).</p>
+  <p><b>길이 임계로는 못 가른다.</b> 실측 — 인사 응답 <b>18자</b>, 예고문 <b>25자</b>. 두 분포가
+  겹치므로 <code>_PLACEHOLDER_MAX_CHARS</code>를 어디로 옮겨도 한쪽을 살리면 다른 쪽이 죽는다
+  (게다가 그 상수는 <code>_synthesize</code>와 <b>공유</b>라 값 변경이 그쪽까지 파급된다).
+  가르는 축은 길이가 아니라 <b>모델이 일을 시작했는가</b>다.</p>
+  <p><b>왜 텍스트(예고 문구 정규식)를 안 쓰나.</b> 검토했고 <b>기각</b>했다 — 기록된 실제 사고 3건이
+  모두 <code>attempted=True</code>였고(2026-07-29 스폰 · 2026-07-30 폴링 · 2026-08-05 도구 실패),
+  <code>attempted=False</code>인 barren은 <b>테스트 픽스처에만</b> 존재했다. 말버릇과 언어(한/영)에
+  거는 판정은 모델이 바뀌면 조용히 낡는다.</p>
+  <p><b>놓치는 것(명시).</b> 도구를 하나도 안 쓰고 말로만 끝낸 턴은 INFO로 내려간다. 꼬리말
+  <code>(대화 턴 — 시작한 작업 없음)</code>로 전수 조사는 가능하다. 미탐이 실측되면 그때
+  <b>구조 신호</b>(사용자의 명시 첨부 <code>attached_paths</code> 등)부터 검토할 것 — 텍스트 매칭이
+  아니라.</p>
+</div>
+
+<p><code>barren</code> 분기 안에서 <code>turn_tool_uses</code>가 비어 있지 않다는 것은 <b>"도구를
+시도했지만 전부 실패했거나 제외 대상(<code>Agent</code>·<code>Task*</code>·<code>TodoWrite</code>)이었다"</b>는
+뜻이다 — 성공한 생산적 도구가 하나라도 있었으면 조건 ②가 참이라 애초에 barren이 아니기 때문이다.</p>
 
 <p><code>stopped</code>는 사용자가 UI의 "종료"를 눌러 끝난 턴이라는 뜻이다. 그 턴이 비어 있는 것은
 <b>사고가 아니라 요청대로 된 것</b>이므로 경고 대상에서 뺀다.</p>
@@ -481,6 +508,8 @@ else:
   <tr><td><code>barren</code> · 실패한 도구 <b>없음</b></td><td><b>WARNING</b></td>
       <td>← <b>산출물 없이 종료</b>. 실패한 도구가 하나도 없으므로 모델이 예고만 하고 끝낸 것이다 —
           프롬프트/모델 행동을 보라(§11)</td></tr>
+  <tr><td><code>barren</code> · <b>시작한 작업 없음</b>(<code>attempted=False</code>)</td><td>INFO</td>
+      <td>← 산출물 없음 <b>(대화 턴 — 시작한 작업 없음)</b> · 인사·잡담이 여기 온다</td></tr>
   <tr><td>그 외</td><td>INFO</td><td>(없음)</td></tr>
 </table>
 
@@ -529,6 +558,8 @@ else:
   <tr><td><b>web_search 1회 → 503 실패 후 포기</b></td><td>— <span class="muted">(예고문)</span></td>
       <td>— <span class="muted">(실패분 제외)</span></td><td>—</td><td>—</td><td>—</td><td>—</td>
       <td><b>WARNING</b> <span class="muted">(도구 실패 후 포기)</span></td></tr>
+  <tr><td>인사 턴 ("hi" → 18자 응답)</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>
+      <td>INFO <span class="muted">(대화 턴 — <code>attempted=False</code>)</span></td></tr>
 </table>
 
 <p>표에서 읽어야 할 것 두 가지: <b>4행</b>은 답변이 두 글자여도 파일 수정 하나로 정상 판정이 되고,
@@ -585,6 +616,21 @@ else:
       들어오지 못했다(<code>0.1.29</code>에서 함께 수정)</td></tr>
 </table>
 
+<h3>그리고 남아 있던 오탐 하나 — 인사 턴 (2026-08-05 · <code>0.1.29</code>)</h3>
+
+<p>사용자가 습관적으로 치는 <code>hi</code>·<code>hello</code>가 <b>매번</b> WARNING을 냈다. 조건 ①이
+<b>길이</b>로 실질 답변을 판정하는데, 짧은 질문에는 짧은 답이 정상이기 때문이다. 실측으로 인사 응답
+<b>18자</b>와 예고문 <b>25자</b>가 <b>완전히 같은 경고</b>를 냈다 — 임계 조정으로는 영영 못 가른다.</p>
+
+<p>해결은 판정식이 아니라 <a href="#stopped">경고 게이트</a>에 두었다(<code>attempted</code>).
+2026-08-03 오탐의 뿌리로 이 문서가 적어 둔 <b>"스폰 여부라는 전제 없이 모든 턴에 적용된 것"</b>과
+<b>같은 근본 원인</b>이 형태만 바꿔 남아 있던 셈이다 — 판정이 "이 턴이 산출물을 기대받는 턴인가"를
+보지 않았다.</p>
+
+<p class="muted">음성 대조: 인사 5종 + 관련 케이스를 수정 전 코드에 돌려 <b>7 실패</b>를 재현한 뒤
+수정 후 <b>126 통과</b>를 확인했다. 게이트가 "전부 INFO로 내려 조용해진" 것이 아님을 보이려고,
+<b>같은 짧은 응답이라도 도구를 시도했거나 스폰했으면 WARNING</b>인 대조 테스트를 함께 둔다.</p>
+
 <p class="muted">음성 대조: 신규 테스트 2건을 수정 전 코드에 돌려 <b>2 실패</b>를 재현한 뒤
 수정 후 통과를 확인했다.</p>
 
@@ -619,7 +665,7 @@ else:
 
 <table>
   <tr><th>대상</th><th>위치</th></tr>
-  <tr><td><b>판정식 본체</b></td><td><code>deepassist/orchestrator.py:1134</code> <code>_log_turn_summary()</code></td></tr>
+  <tr><td><b>판정식 본체</b></td><td><code>deepassist/orchestrator.py:1149</code> <code>_log_turn_summary()</code> · 경고 게이트 <code>:1180</code></td></tr>
   <tr><td>① 예고문 길이 상수 <b>(공유)</b></td><td><code>orchestrator.py:118</code> <code>_PLACEHOLDER_MAX_CHARS</code> — <code>_synthesize</code>와 공유</td></tr>
   <tr><td>② 제외 도구 집합</td><td><code>orchestrator.py:66</code> <code>_NON_PRODUCTIVE_TOOLS</code></td></tr>
   <tr><td>② 위임 왕복 계수 <b>(유일 지점)</b></td><td><code>deepassist/tools/delegated.py:80</code></td></tr>
@@ -630,7 +676,7 @@ else:
   <tr><td>⑥ 상태 어휘</td><td><code>orchestrator.py:1420</code> · ack 임계 <code>_SUBAGENT_ACK_SECONDS</code>(<code>:102</code>)</td></tr>
   <tr><td>카운터 정의·턴 리셋</td><td><code>ws/session.py:143–171</code> · <code>begin_turn()</code> <code>:241</code></td></tr>
   <tr><td>별도 회수 경고</td><td><code>orchestrator.py:1153</code></td></tr>
-  <tr><td><b>회귀 방어 테스트</b></td><td><code>tests/test_turn_summary.py</code> — 정상 6 + 사고 3 + 회귀 2 + 도구실패 2</td></tr>
+  <tr><td><b>회귀 방어 테스트</b></td><td><code>tests/test_turn_summary.py</code> — 정상 8 + 사고 3 + 회귀 2 + 도구실패 2 + 대화 턴 7</td></tr>
 </table>
 
 <div class="box warn">

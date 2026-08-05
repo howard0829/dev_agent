@@ -68,9 +68,19 @@ CASES = [
      {"response": "정리했습니다." * 60, "metrics": {"num_turns": 8}}, False, False),
     # 사용자가 중지한 턴은 비어 있는 게 당연하다 — 경고 대상이 아니다.
     ("중지된_빈턴", dict(), {"response": "", "metrics": {"num_turns": 2}}, True, False),
+    # 인사·잡담: 남길 산출물이 애초에 없다. 사용자가 "hi"를 칠 때마다 WARNING이 뜨던 것이
+    # 이 경고의 주 노이즈원이었다(실측: 인사 18자와 예고문 25자가 같은 경고를 냈다).
+    ("인사_턴", dict(),
+     {"response": "안녕하세요! 무엇을 도와드릴까요?", "metrics": {"num_turns": 1}}, False, False),
+    # ⚠ 의도적 미탐 — 도구를 하나도 안 쓰고 말로만 끝낸 턴은 이제 INFO다(attempted 게이트).
+    #   응답 문구로 예고를 판별하는 안은 기각했다(말버릇·언어 의존). 이 케이스를 지우지 말 것 —
+    #   기대값이 뒤집히면 그 결정을 되돌린 것이므로 근거를 남기고 바꿔야 한다.
+    ("예고문만_남기고_종료_도구없음", dict(),
+     {"response": "결과가 모이는 대로 정리해서 알려드리겠습니다.", "metrics": {"num_turns": 1}}, False, False),
     # ── 진짜 빈 턴: 반드시 경고해야 한다 ──
-    ("예고문만_남기고_종료", dict(),
-     {"response": "결과가 모이는 대로 정리해서 알려드리겠습니다.", "metrics": {"num_turns": 1}}, False, True),
+    ("예고문_남기고_종료_도구시도함", dict(turn_tool_uses={"t1": "mcp__deepassist__glob"},
+                                turn_failed_tool_ids={"t1"}),
+     {"response": "결과가 모이는 대로 정리해서 알려드리겠습니다.", "metrics": {"num_turns": 2}}, False, True),
     ("스폰5개_전부_incomplete", dict(turn_agents_spawned=5, turn_agents={"incomplete": 5},
                                  turn_polls=2, turn_tool_uses={"t1": "Agent", "t2": "TaskList"}),
      {"response": "", "metrics": {"num_turns": 9}}, False, True),
@@ -90,9 +100,45 @@ def test_substantive_answer_alone_is_an_artifact(caplog):
     """도구를 하나도 안 써도 **실질 답변**이 있으면 빈 턴이 아니다(주 오탐의 회귀 방어)."""
     long_answer = {"response": "가" * 400, "metrics": {"num_turns": 1}}
     short_promise = {"response": "가" * 50, "metrics": {"num_turns": 1}}
-    assert _warned(caplog, dict(), long_answer) is False
+    # ⚠ attempted를 **고정한 채** 길이만 바꾼다. 게이트가 생긴 뒤로 "도구도 안 쓴 짧은 답변"은
+    #   경고 대상이 아니므로, 스폰을 준 상태에서 비교해야 길이의 판별력을 확인할 수 있다.
+    started = dict(turn_agents_spawned=1, turn_agents={"background-ack": 1},
+                   turn_tool_uses={"t1": "Agent"})
+    assert _warned(caplog, started, long_answer) is False
     # 판별력 확인 — 같은 조건에서 답변만 짧아지면 경고가 나야 한다(둘 다 무경고면 무의미한 통과).
-    assert _warned(caplog, dict(), short_promise) is True
+    assert _warned(caplog, started, short_promise) is True
+
+
+CONVERSATIONAL = [
+    "안녕하세요! 무엇을 도와드릴까요?",
+    "hi",
+    "Hello! How can I help you today?",
+    "네, 알겠습니다.",
+    "2 + 2 = 4 입니다.",
+]
+
+
+@pytest.mark.parametrize("response", CONVERSATIONAL)
+def test_conversational_turn_is_not_a_warning(caplog, response):
+    """인사·잡담 턴은 경고 대상이 아니다 — 남길 산출물이 애초에 없다.
+
+    사용자가 습관적으로 "hi"를 치면 매번 WARNING이 떴다. 정상 경로에서 뜨는 경고는 경고가
+    아니라 배경 소음이고, 그 상태에서는 진짜 빈 턴이 묻힌다.
+    """
+    assert _warned(caplog, dict(), {"response": response, "metrics": {"num_turns": 1}}) is False
+
+
+def test_conversational_gate_still_warns_when_work_started(caplog):
+    """게이트의 판별력 — **같은 짧은 응답**이라도 일을 시작했으면 경고해야 한다.
+
+    이 대조가 없으면 "전부 INFO로 내려서 조용해진" 판정식도 위 테스트를 통과한다.
+    """
+    payload = {"response": "안녕하세요! 무엇을 도와드릴까요?", "metrics": {"num_turns": 1}}
+    started = dict(turn_tool_uses={"t1": "mcp__deepassist__read"}, turn_failed_tool_ids={"t1"})
+    assert _warned(caplog, started, payload) is True
+    spawned = dict(turn_agents_spawned=1, turn_agents={"incomplete": 1},
+                   turn_tool_uses={"t1": "Agent"})
+    assert _warned(caplog, spawned, payload) is True
 
 
 def test_failed_tools_do_not_suppress_barren_warning(caplog):
@@ -120,7 +166,10 @@ def test_barren_warning_names_failed_tools(caplog):
     msg = rec.getMessage()
     assert "도구 실패 1건 후 포기" in msg and "mcp__deepassist__web_search" in msg
     # 실패가 없는 빈 턴은 같은 문구를 쓰면 안 된다 — 원인이 반대편(프롬프트/모델 행동)이다.
-    (plain,) = _barren_records(caplog, dict(), {"response": "", "metrics": {}})
+    # (attempted 게이트가 생긴 뒤로 경고 자체가 "일을 시작한 턴"에만 붙으므로 스폰을 준다.)
+    spawned = dict(turn_agents_spawned=1, turn_agents={"incomplete": 1},
+                   turn_tool_uses={"t1": "Agent"})
+    (plain,) = _barren_records(caplog, spawned, {"response": "", "metrics": {}})
     assert "후 포기" not in plain.getMessage()
 
 
