@@ -1939,8 +1939,18 @@ export class ToolExecutor {
             const contentType = res.headers.get('content-type') || '';
             const bytes = await this._readCappedBytes(res, opts.maxBytes);
             if (!res.ok) {
+                // 실패 응답의 **본문도 함께** 보고한다. REST API는 4xx/5xx 사유를 본문 JSON에
+                // 담는 경우가 많은데, 상태 코드만 주면 모델이 "거부됐다"에서 멈추고 엔드포인트를
+                // 무작위로 바꿔가며 같은 실패를 반복한다(실측: 사내 API 400 응답에 경로를 4번
+                // 바꿔 호출 → 전부 400, 사유는 본문에 있었다).
+                // ⚠ bytes는 위에서 이미 읽었다 — 여기서 res를 다시 읽으면 스트림이 소진돼 실패한다.
+                let detailNote = '';
+                try {
+                    const detail = decodeHttpBody(bytes.subarray(0, 2048), contentType).text.trim();
+                    if (detail) detailNote = `\n[응답 본문]\n${detail.slice(0, 2000)}`;
+                } catch { /* 본문 디코딩 실패는 무시 — 상태 코드만으로도 보고는 성립한다 */ }
                 return { ok: false, status: res.status, kind: 'http',
-                         error: `❌ HTTP ${res.status} ${res.statusText || ''} — ${url}`.trim() };
+                         error: `❌ HTTP ${res.status} ${res.statusText || ''} — ${url}${detailNote}`.trim() };
             }
             // charset은 헤더 → BOM → <meta> 순으로 본다. UTF-8 단정은 국내 EUC-KR 사이트를 깬다.
             const decoded = decodeHttpBody(bytes, contentType);

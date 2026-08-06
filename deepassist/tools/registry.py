@@ -49,7 +49,17 @@ DELEGATED: list[DelegatedTool] = [
                   "패키지 설치는 `pip`/`pip3` 실행 파일 대신 `<파이썬> -m pip`로 부른다. "
                   # 상한 없는 명령이 걸리면 위임 왕복이 서버 상한까지 물려 그 턴 전체가 멈춘다.
                   "응답이 없을 수 있는 명령에는 명령 자체에 시간 상한을 붙여라"
-                  "(POSIX 셸 `timeout 60 …`, `curl --max-time 30`).",
+                  "(POSIX 셸 `timeout 60 …`, `curl --max-time 30`). "
+                  # 실측: `print('x:', v[:60]!r)` 한 줄이 SyntaxError로 턴을 끝냈다. `!r`은 f-string
+                  # 치환 필드({...!r}) 안에서만 유효한 변환 지정자다.
+                  "`<파이썬> -c '<코드>'`로 한 줄 스크립트를 짤 때는 따옴표 짝을 맞추고, "
+                  "`!r`을 f-string 밖에서 쓰지 마라(값을 그대로 보려면 `repr(x)`, "
+                  "f-string이면 `f\"{x!r}\"`). "
+                  # 실측: 모델이 짠 스크립트가 ModuleNotFoundError로 끝났다. 사용자 PC의 파이썬
+                  # 환경은 서버가 보장하지 않는다 — 없으면 설치하거나 다른 인터프리터를 쓴다.
+                  "`ModuleNotFoundError`가 나면 그 패키지가 실행한 인터프리터에 없는 것이다 — "
+                  "`<파이썬> -m pip install <패키지>`로 설치하거나, 가상환경의 파이썬을 직접 지정해 "
+                  "다시 실행하라(시스템 파이썬과 venv/conda는 서로 다른 환경이다).",
                   {"command": str}, "Bash"),
     DelegatedTool("read",  "Read",  "파일을 읽는다. file_path는 슬래시 경로(Windows도 D:/... 형식, 공백 허용).",
                   {"file_path": str}, "Read"),
