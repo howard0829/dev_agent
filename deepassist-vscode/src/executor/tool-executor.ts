@@ -622,8 +622,8 @@ export class ToolExecutor {
             if (replacements > 0) {
                 content = parts.join(newText);
             } else {
-                // #1 — 정확 매치 실패 → 트레일링 공백 허용 라인 매칭 폴백
-                const t = this._editTrailingWsTolerant(content, oldText, newText, fileEol, true);
+                // 정확 매치 실패 → 폴백 체인(#1 트레일링 공백 → #2 공백 관용)
+                const t = this._editFallbackChain(content, oldText, newText, fileEol, true);
                 if (t && 'content' in t) {
                     content = t.content; replacements = t.replaced;
                 } else {
@@ -636,8 +636,8 @@ export class ToolExecutor {
                 content = content.slice(0, idx) + newText + content.slice(idx + oldText.length);
                 replacements = 1;
             } else {
-                // #1 — 정확 매치 실패 → 트레일링 공백 허용 라인 매칭 폴백
-                const t = this._editTrailingWsTolerant(content, oldText, newText, fileEol, false);
+                // 정확 매치 실패 → 폴백 체인(#1 트레일링 공백 → #2 공백 관용)
+                const t = this._editFallbackChain(content, oldText, newText, fileEol, false);
                 if (t && 'content' in t) {
                     content = t.content; replacements = t.replaced;
                 } else if (t && 'ambiguousLines' in t) {
@@ -718,7 +718,70 @@ export class ToolExecutor {
         if (!hint && lines > 3) {
             hint = '\n힌트: 다중 라인 매치는 들여쓰기·트레일링 공백·중간 빈 줄 같은 미세 차이에 민감합니다. old_string을 더 짧고 고유한 1~2줄 패턴으로 줄여 시도하세요.';
         }
-        return `❌ ${argName}을 찾을 수 없습니다${eolHint}.${hint}`;
+        // ⚠ 위 힌트는 **추정**이다. 실측 사고에서 "트레일링 공백/CRLF" 힌트가 떴지만 실제 원인은
+        //   mid-line 공백 차이였고, 모델은 틀린 힌트를 따라 같은 실패를 반복했다. 추정 대신
+        //   **실제 차이를 눈으로 보여준다** — 가장 비슷한 파일 줄과 old_string을 나란히.
+        const near = this._nearestLineDiff(normalizedOld, beforeContent, fileEol);
+        // 재Read 지시는 힌트가 있든 없든 **항상** 붙인다. 파일이 이미 바뀌었을 가능성(직전 edit·
+        // 외부 편집)은 어떤 힌트로도 알 수 없고, 확인 수단은 다시 읽는 것뿐이다.
+        const reread = '\n다음 행동: 이 파일을 Read로 **다시 읽어** 현재 내용을 확인한 뒤, '
+            + '실제 본문에서 복사한 짧고 고유한 1~2줄로 old_string을 다시 만드세요 '
+            + '(같은 old_string을 그대로 재전송하지 마세요).';
+        return `❌ ${argName}을 찾을 수 없습니다${eolHint}.${hint}${near}${reread}`;
+    }
+
+    /** 공백을 눈에 보이게 — 스페이스 `·`, 탭 `→`. 차이를 "보여주기" 위한 표시 전용. */
+    private _visibleWs(s: string, max = 160): string {
+        const cut = s.length > max ? `${s.slice(0, max)}…` : s;
+        return cut.replace(/ /g, '·').replace(/\t/g, '→');
+    }
+
+    /**
+     * 두 줄의 유사도(0~1) — 공통 접두/접미 길이 기반의 값싼 근사.
+     *
+     * ⚠ 비교 전에 **줄 내부 연속 공백을 축약**한다. 축약하지 않으면 `a = 1` ↔ `a  =  1`이
+     *   0.57로 나와, 정작 이 진단이 가장 필요한 "공백만 다른 줄"이 문턱 아래로 떨어진다
+     *   (접두/접미 근사는 중간 차이에 약하다 — 실측으로 확인).
+     */
+    private _lineSimilarity(a: string, b: string): number {
+        const norm = (s: string) => s.trim().replace(/[ \t]+/g, ' ');
+        const x = norm(a), y = norm(b);
+        if (!x || !y) return 0;
+        if (x === y) return 1;
+        const min = Math.min(x.length, y.length);
+        let p = 0;
+        while (p < min && x[p] === y[p]) p++;
+        let s = 0;
+        while (s < min - p && x[x.length - 1 - s] === y[y.length - 1 - s]) s++;
+        return (p + s) / Math.max(x.length, y.length);
+    }
+
+    /**
+     * old_string의 첫 실질 줄과 **가장 비슷한 파일 줄**을 찾아 차이를 나란히 보여준다.
+     * 매치 실패의 실제 원인(공백·문장부호·오탈자)은 이 두 줄을 붙여 놓으면 즉시 보인다.
+     * 충분히 비슷한 줄이 없으면(= 그 내용이 파일에 아예 없음) 빈 문자열 — 없는 것을
+     * 있는 것처럼 가리키지 않는다.
+     */
+    private _nearestLineDiff(
+        normalizedOld: string,
+        beforeContent: string,
+        fileEol: '\r\n' | '\n',
+    ): string {
+        const oldLines = normalizedOld.split(fileEol).filter(l => l.trim());
+        if (oldLines.length === 0) return '';
+        const target = oldLines[0];
+        const fileLines = beforeContent.split(fileEol);
+        let best = -1;
+        let bestScore = 0;
+        for (let i = 0; i < fileLines.length; i++) {
+            const score = this._lineSimilarity(target, fileLines[i]);
+            if (score > bestScore) { bestScore = score; best = i; }
+        }
+        // 0.6 미만은 "비슷한 줄"이라 부를 수 없다 — 보여주면 오히려 엉뚱한 곳을 가리킨다.
+        if (best < 0 || bestScore < 0.6) return '';
+        return `\n가장 비슷한 파일 줄 (line ${best + 1}, 유사도 ${Math.round(bestScore * 100)}%) — 공백 표시(·=스페이스, →=탭):`
+            + `\n  파일      : ${this._visibleWs(fileLines[best])}`
+            + `\n  old_string: ${this._visibleWs(target)}`;
     }
 
     /**
@@ -767,6 +830,86 @@ export class ToolExecutor {
             lines = [...lines.slice(0, s), ...newLines, ...lines.slice(s + oldLines.length)];
         }
         return { content: lines.join(eol), replaced: targets.length };
+    }
+
+    /**
+     * 줄 하나의 공백 정규화 키 — #2 폴백의 비교 단위.
+     *
+     * - **들여쓰기는 탭을 4칸 탭스톱으로 펼친 "열 수"로만 비교**한다. 탭↔스페이스 스타일 차이는
+     *   흡수하되 **깊이가 다르면 다른 줄**로 본다. ⚠ 들여쓰기를 통째로 무시하면 Python·YAML에서
+     *   엉뚱한 블록에 매치돼 파일이 조용히 망가진다 — 관용의 상한을 여기서 고정한다.
+     * - 줄 **내부**의 연속 공백은 하나로 축약하고 줄 끝 공백은 제거한다(실측 실패의 실제 원인).
+     */
+    private _wsKey(line: string): string {
+        const lead = /^[ \t]*/.exec(line)![0];
+        let col = 0;
+        for (const ch of lead) col = ch === '\t' ? col + 4 - (col % 4) : col + 1;
+        const body = line.slice(lead.length).replace(/[ \t]+/g, ' ').replace(/\s+$/, '');
+        return `${col} ${body}`;
+    }
+
+    /**
+     * #2 — 공백 관용 라인 매칭 (#1 트레일링 공백 폴백으로도 못 잡은 경우).
+     *
+     * 실측: Read가 줄 끝 공백을 제거해 보여주므로 LLM의 old_string에는 그 공백이 없고, 거기에
+     * **줄 내부** 공백(탭↔스페이스, 연속 공백)까지 어긋나면 #1의 full-line 정확 비교도 실패한다.
+     * 그 턴은 "old_string을 찾을 수 없습니다 + 추정 힌트"만 남기고 끝났다.
+     *
+     * ⚠ 관용을 넓히는 폴백이라 **오매치가 곧 파일 손상**이다. 두 가지로 상한을 건다:
+     *   ① 들여쓰기 깊이는 여전히 일치해야 한다(`_wsKey`)
+     *   ② replace_all이 아닌데 2곳 이상 맞으면 **고르지 않고 모호로 보고**한다.
+     * 반환 계약은 `_editTrailingWsTolerant`와 동일.
+     */
+    private _editWhitespaceTolerant(
+        content: string,
+        oldStr: string,
+        newStr: string,
+        eol: '\r\n' | '\n',
+        replaceAll: boolean,
+    ): { content: string; replaced: number } | { ambiguousLines: number[] } | null {
+        const fileLines = content.split(eol);
+        const oldLines = oldStr.split(eol);
+        if (oldLines.length === 0) return null;
+        const fileKeys = fileLines.map(l => this._wsKey(l));
+        const oldKeys = oldLines.map(l => this._wsKey(l));
+        const starts: number[] = [];
+        for (let i = 0; i + oldKeys.length <= fileKeys.length; i++) {
+            let ok = true;
+            for (let j = 0; j < oldKeys.length; j++) {
+                if (fileKeys[i + j] !== oldKeys[j]) { ok = false; break; }
+            }
+            if (ok) {
+                starts.push(i);
+                if (starts.length > 5) break;   // 메시지 폭주 방지
+            }
+        }
+        if (starts.length === 0) return null;
+        if (!replaceAll && starts.length > 1) return { ambiguousLines: starts.map(s => s + 1) };
+        const newLines = newStr.split(eol);
+        const targets = replaceAll ? [...starts].reverse() : [starts[0]];
+        let lines = fileLines;
+        for (const s of targets) {
+            lines = [...lines.slice(0, s), ...newLines, ...lines.slice(s + oldLines.length)];
+        }
+        return { content: lines.join(eol), replaced: targets.length };
+    }
+
+    /**
+     * 폴백 체인 — indexOf(정확) → #1 트레일링 공백 → #2 공백 관용 → 실패.
+     * Edit·MultiEdit가 **같은 체인**을 쓰게 한 곳으로 모은다(한쪽만 고쳐 갈라지던 것을 막는다).
+     */
+    private _editFallbackChain(
+        content: string,
+        oldStr: string,
+        newStr: string,
+        eol: '\r\n' | '\n',
+        replaceAll: boolean,
+    ): { content: string; replaced: number } | { ambiguousLines: number[] } | null {
+        const t1 = this._editTrailingWsTolerant(content, oldStr, newStr, eol, replaceAll);
+        if (t1 && 'content' in t1) return t1;
+        const t2 = this._editWhitespaceTolerant(content, oldStr, newStr, eol, replaceAll);
+        if (t2) return t2;
+        return t1;      // #1이 모호(ambiguousLines)만 냈다면 그 진단을 그대로 살린다
     }
 
     /**
@@ -830,8 +973,8 @@ export class ToolExecutor {
                     simulated = parts.join(newStr);
                     validations.push({ index: i, replaced: count });
                 } else {
-                    // #1 — 정확 매치 실패 → 트레일링 공백 허용 라인 매칭 폴백
-                    const t = this._editTrailingWsTolerant(simulated, oldStr, newStr, fileEol, true);
+                    // 정확 매치 실패 → 폴백 체인(#1 트레일링 공백 → #2 공백 관용)
+                    const t = this._editFallbackChain(simulated, oldStr, newStr, fileEol, true);
                     if (t && 'content' in t) {
                         simulated = t.content; validations.push({ index: i, replaced: t.replaced });
                     } else {
@@ -863,8 +1006,8 @@ export class ToolExecutor {
                         success: false,
                     };
                 } else {
-                    // occurrences === 0 → #1 트레일링 공백 허용 폴백
-                    const t = this._editTrailingWsTolerant(simulated, oldStr, newStr, fileEol, false);
+                    // occurrences === 0 → 폴백 체인(#1 트레일링 공백 → #2 공백 관용)
+                    const t = this._editFallbackChain(simulated, oldStr, newStr, fileEol, false);
                     if (t && 'content' in t) {
                         simulated = t.content; validations.push({ index: i, replaced: t.replaced });
                     } else if (t && 'ambiguousLines' in t) {

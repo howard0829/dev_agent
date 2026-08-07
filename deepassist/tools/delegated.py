@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import Any
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
@@ -20,9 +21,88 @@ from ..ws.session import Session
 
 logger = logging.getLogger(__name__)
 
+# ── 서버 스풀(tool-results) 직접 읽기 ──────────────────────────────────────────
+# Claude Code CLI는 큰 MCP 도구 결과를 **서버 디스크**에 떨어뜨리고 그 경로를 모델에게 노출한다:
+#     <CLAUDE_CONFIG_DIR>/projects/<cwd 슬러그>/<SDK 세션id>/tool-results/…
+# 모델이 이전 결과를 다시 보려고 그 경로를 read에 넘기면, read는 **클라이언트로 위임**되어
+# Windows 클라가 절대 Linux 경로를 `c:\home\…`로 오판하고 "파일 없음"으로 끝난다.
+# 이 파일은 서버에만 존재하므로 위임할 대상 자체가 없다 → 서버에서 직접 읽어 돌려준다.
+_SPOOL_DIR_NAME = "tool-results"
+# 스풀 본문 상한(문자). 결과 재참조용이라 통째로 주는 것이 원칙이지만, 상한 없이 넘기면
+# 한 번의 read가 컨텍스트를 통째로 먹는다. 잘릴 때는 잘렸다고 **밝힌다**(조용한 절단 금지).
+_SPOOL_MAX_CHARS = 200_000
+
 
 def _text(text: str, is_error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": text}], "is_error": is_error}
+
+
+def _is_server_spool_path(path: Any, session: Session) -> str | None:
+    """서버 스풀 경로면 정규화된 절대경로를, 아니면 None을 돌려준다.
+
+    ⚠ **이 세션이 본 SDK 세션 id 밑에 있는 것만** 인정한다. `projects/` 아래에는 이 서버에
+      접속한 **모든 사용자**의 스풀이 함께 쌓이므로(AGENT_CWD가 고정 경로라 슬러그도 공유),
+      경로 모양만 보고 열어주면 남의 도구 결과를 읽어주는 통로가 된다. 소유 판정 키는
+      `Session.sdk_session_ids` — 메인·서브에이전트 id를 모두 담고 있어(§note_sdk_session)
+      정상 재참조는 통과하고 남의 세션은 걸린다.
+    """
+    if not isinstance(path, str) or not path:
+        return None
+    root = config.CLAUDE_CONFIG_DIR
+    if not root or not os.path.isabs(root):
+        return None
+    projects = os.path.join(root, "projects")
+    # realpath로 심볼릭 링크·`..`를 먼저 접는다 — 문자열 prefix 검사만 하면
+    # `…/tool-results/../../../etc/passwd` 같은 경로가 그대로 통과한다.
+    real = os.path.realpath(path)
+    try:
+        rel = os.path.relpath(real, os.path.realpath(projects))
+    except ValueError:                      # 드라이브가 다른 경우 등
+        return None
+    parts = rel.split(os.sep)
+    # <슬러그>/<세션id>/tool-results/<...>  — 스풀 안에 하위 디렉토리가 더 있을 수 있다(pdf-* 등)
+    if len(parts) < 4 or parts[0] == ".." or parts[2] != _SPOOL_DIR_NAME:
+        return None
+    sid = parts[1]
+    if sid not in session.sdk_session_ids:
+        logger.warning("⚠ 서버 스풀 접근 거부 — 이 세션이 소유하지 않은 SDK 세션 id: %s (%s)",
+                       sid, real)
+        return None
+    return real
+
+
+def _read_spool_file(real_path: str) -> tuple[str, bool]:
+    """스풀 파일을 읽어 (본문, 잘렸는지)를 돌려준다. **동기 IO — to_thread로만 부를 것.**"""
+    with open(real_path, "r", encoding="utf-8", errors="replace") as f:
+        text = f.read(_SPOOL_MAX_CHARS + 1)
+    if len(text) > _SPOOL_MAX_CHARS:
+        return text[:_SPOOL_MAX_CHARS], True
+    return text, False
+
+
+async def _read_server_spool(session: Session, real_path: str) -> dict:
+    """서버 스풀 파일을 위임 없이 서버에서 직접 읽어 반환한다."""
+    try:
+        # ⚠ 파일 IO는 반드시 offload — 단일 이벤트 루프에 여러 사용자 세션이 함께 탄다.
+        text, truncated = await asyncio.to_thread(_read_spool_file, real_path)
+    except FileNotFoundError:
+        logger.warning("서버 스풀 파일 없음: %s", real_path)
+        return _text(f"❌ 파일을 찾을 수 없습니다(서버 스풀): {real_path}", is_error=True)
+    except OSError as e:
+        logger.warning("서버 스풀 읽기 실패: %s (%s)", real_path, e)
+        return _text(f"❌ 서버 스풀 읽기 실패: {e}", is_error=True)
+
+    session.turn_tool_calls += 1        # 위임 경로와 같은 활동 계수(barren 판정의 근거)
+    note = f"\n\n… (본문이 길어 {_SPOOL_MAX_CHARS}자에서 잘림)" if truncated else ""
+    output = text + note
+    logger.info("도구 완료 ← Read (서버 스풀 직접 읽기, %d자%s)", len(text), " · 잘림" if truncated else "")
+    await session.send(MT.TOOL_CALL_UPDATE, {
+        "tool_name": "Read",
+        "arguments": {"file_path": real_path},
+        "result_preview": output[:400],
+        "duration": 0.0,
+    })
+    return _text(output)
 
 
 def _normalize_path_args(args: dict[str, Any]) -> dict[str, Any]:
@@ -55,6 +135,13 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
                        client_tool, {k: args[k] for k in ("file_path", "path") if k in args})
         return _text("턴이 이미 종료되었습니다. 이 요청은 실행되지 않았습니다 "
                      "(사용자에게 전달되지 않는 작업).", is_error=True)
+    if mcp_name == "read":
+        # CLI가 서버 디스크에 spool한 도구 결과를 모델이 다시 읽으려는 경우 —
+        # 그 파일은 **서버에만** 있어 클라로 위임하면 반드시 실패한다(위 _is_server_spool_path 참조).
+        spool = _is_server_spool_path(args.get("file_path"), session)
+        if spool:
+            logger.info("도구 위임 우회 → Read (서버 스풀): %s", spool)
+            return await _read_server_spool(session, spool)
     logger.info("도구 위임 → %s %s", client_tool, {k: args[k] for k in ("file_path", "path") if k in args})
     # 도구별 "{tool} 실행" status_update는 보내지 않는다 — 확장이 이 메시지를 Output 채널에
     # 매번 logger.log 하고 채팅에도 라인으로 렌더해 중복 출력됐다. 도구 호출 기록은

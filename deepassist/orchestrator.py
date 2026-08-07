@@ -538,6 +538,14 @@ class Orchestrator:
         # <CLAUDE_CONFIG_DIR>/projects/<cwd 슬러그>/<세션id>.jsonl 에 쌓이므로, cwd를 쪼개면
         # 오히려 접속 1회당 프로젝트 디렉토리가 하나씩 영구히 생겼다. 고정 경로로 되돌리고
         # 세션 구분은 SDK의 파일명(세션id)에 맡긴다. 자세한 근거는 Session.agent_cwd 참조.
+        # [L-4 정정] "cwd에는 아무것도 쓰이지 않는다"는 여전히 맞지만, **projects 디렉토리에는
+        # `<세션id>.jsonl` 말고도 쌓이는 것이 있다**: CLI가 큰 도구 결과를
+        # `<CLAUDE_CONFIG_DIR>/projects/<슬러그>/<세션id>/tool-results/`에 spool하고 그 **서버
+        # 경로를 모델에게 노출**한다. 모델이 그 경로를 read에 넘기면 위임된 클라(Windows)가
+        # 절대 Linux 경로를 `c:\home\…`로 오판해 실패했다 → `tools/delegated.py`의
+        # `_is_server_spool_path`가 그 경우만 위임을 우회해 서버에서 직접 읽는다.
+        # ⚠ 이 스풀은 `Session.release()`의 회수 대상이 아니다(트랜스크립트 `*.jsonl`만 지운다) —
+        #   남은 근본 문제로 트러블슈팅에 기록해 두었다.
         opts["cwd"] = session.ensure_agent_cwd()
         if session.sdk_session_id:
             opts["resume"] = session.sdk_session_id  # 멀티턴 연속성

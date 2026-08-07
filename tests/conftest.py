@@ -25,3 +25,18 @@ _fastapi_stub = types.ModuleType("fastapi")
 _fastapi_stub.WebSocket = type("WebSocket", (), {})
 _fastapi_stub.WebSocketDisconnect = type("WebSocketDisconnect", (Exception,), {})
 sys.modules.setdefault("fastapi", _fastapi_stub)
+
+# ── claude_agent_sdk 스텁 ─────────────────────────────────────────────────────
+# `deepassist/tools/delegated.py`가 `from claude_agent_sdk import create_sdk_mcp_server, tool`을
+# **모듈 최상단**에서 한다(위임 @tool 정의에 필요). 그런데 SDK는 서버 실행 환경에만 설치돼 있어
+# (`requirements.txt`), 순수 로직(스풀 경로 판정 등)을 검증하는 테스트가 import에서 죽는다.
+#
+# `setdefault`이므로 **실제 SDK가 설치돼 있으면 그쪽이 그대로 쓰인다** — 스텁이 진짜를 가리지 않는다.
+#
+# ⚠ 이 스텁은 **import를 통과시키기 위한 것일 뿐**이다. `@tool` 스키마·`create_sdk_mcp_server`의
+#   실제 계약(§11 미검증)을 여기에 기대어 검증하지 말 것 — 그건 가짜 통과가 된다.
+#   SDK 연동은 실제 SDK를 깐 환경의 스모크 테스트로 확인한다.
+_sdk_stub = types.ModuleType("claude_agent_sdk")
+_sdk_stub.create_sdk_mcp_server = lambda **kw: kw
+_sdk_stub.tool = lambda *a, **kw: (lambda fn: fn)
+sys.modules.setdefault("claude_agent_sdk", _sdk_stub)
