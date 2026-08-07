@@ -33,6 +33,11 @@ _SESSION_DIR_NAME = re.compile(r"^[0-9a-f]{32}$")
 # 그 인스턴스가 아직 살아있는지 확인하는 용도로 읽기만 한다.
 _OWNER_FILE = ".deepassist-owner"
 
+# SDK 세션 id = uuid4 문자열. **삭제 대상 디렉토리 이름을 이 형식으로 못박는다**(`spool_dirs`).
+# sid는 SDK가 준 외부 문자열이라 형식을 확인하지 않으면 `rmtree`가 엉뚱한 트리로 번질 수 있다 —
+# 파일 하나를 지우는 트랜스크립트 회수와 달리, 여기서의 실수는 디렉토리 통째다.
+_SDK_SESSION_ID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
+
 
 def _owner_pid(path: str) -> int | None:
     try:
@@ -345,27 +350,77 @@ class Session:
             found.extend(glob.glob(os.path.join(root, "*", f"{safe}.json")))
         return found
 
+    def spool_dirs(self, sids: set[str] | None = None) -> list[str]:
+        """이 세션이 서버에 남긴 **부산물 디렉토리**(`projects/*/<세션id>/`)들.
+
+        CLI는 세션 하나당 파일 1개(`<세션id>.jsonl`)와 디렉토리 1개(`<세션id>/`)를 남긴다.
+        디렉토리 쪽에는 큰 도구 결과 스풀(`tool-results/`)·`subagents/`·`workflows/`가 들어가는데,
+        내용이 **사용자 파일 본문·검색 결과·명령 출력**이라 트랜스크립트와 성격이 같다.
+        회수하지 않으면 접속마다 무기한 누적된다(실측: 세션 1개가 49MB를 남긴 사례).
+
+        ⚠ **삭제가 디렉토리 통째라 판정 실패의 파장이 트랜스크립트보다 크다.** 세 겹으로 막는다:
+          ① 이름이 uuid 형식인 것만(`_SDK_SESSION_ID`) — sid는 SDK가 준 외부 문자열이다.
+          ② 심볼릭 링크는 제외 — 링크를 따라가면 대상 트리가 지워진다.
+          ③ realpath가 `projects/` 아래인지 재확인 — 상위 디렉토리가 링크인 경우 방어.
+          어느 하나라도 애매하면 **지우지 않는다**(최악이 "하나 남김"이지 "남의 것 삭제"가
+          되지 않게 실패 방향을 고정 — `prune_agent_cwd`와 같은 원칙).
+
+        ⚠ 블로킹 IO(glob)다 — 요청 처리 경로에서 부를 땐 `asyncio.to_thread`로 감쌀 것.
+        """
+        if not config.CLAUDE_CONFIG_DIR or not os.path.isabs(config.CLAUDE_CONFIG_DIR):
+            logger.warning("CLAUDE_CONFIG_DIR가 절대경로가 아님 — 스풀 회수 생략: %r",
+                           config.CLAUDE_CONFIG_DIR)
+            return []
+        root = os.path.join(config.CLAUDE_CONFIG_DIR, "projects")
+        root_real = os.path.realpath(root)
+        found: list[str] = []
+        for sid in (self.sdk_session_ids if sids is None else sids):
+            if not _SDK_SESSION_ID.match(sid or ""):
+                # 형식이 다르면 우리가 아는 그 디렉토리가 아니다 — 조용히 넘기지 않고 남긴다.
+                logger.warning("스풀 회수 건너뜀 — SDK 세션 id 형식이 아님: %r", sid)
+                continue
+            for path in glob.glob(os.path.join(root, "*", glob.escape(sid))):
+                if not os.path.isdir(path) or os.path.islink(path):
+                    continue
+                real = os.path.realpath(path)
+                if os.path.commonpath([root_real, real]) != root_real:
+                    logger.warning("스풀 회수 건너뜀 — projects 밖을 가리킴: %s → %s", path, real)
+                    continue
+                found.append(real)
+        return found
+
     def release(self) -> None:
         """세션 리소스 회수 — 연결이 끝날 때 1회.
 
-        회수 대상은 **대화 트랜스크립트**(`<CLAUDE_CONFIG_DIR>/projects/*/<세션id>.jsonl`)다.
-        연결이 끝나면 `sdk_session_id`가 사라져 연결 간 resume이 불가능하므로 이 파일은
-        기능적으로 쓰이지 않는데, 남겨두면 **접속할 때마다 모든 사용자의 대화 전문이 서버에
-        무기한 누적**된다. 정책상 연결 종료 시 회수한다.
+        회수 대상은 이 세션이 서버에 남긴 **CLI 산출물 한 쌍**이다:
+        - 대화 트랜스크립트 `<CLAUDE_CONFIG_DIR>/projects/*/<세션id>.jsonl`
+        - 부산물 디렉토리 `<CLAUDE_CONFIG_DIR>/projects/*/<세션id>/`
+          (도구 결과 스풀 `tool-results/` · `subagents/` · `workflows/`)
 
+        연결이 끝나면 `sdk_session_id`가 사라져 연결 간 resume이 불가능하므로 **둘 다 기능적으로
+        쓰이지 않는데**, 남겨두면 접속할 때마다 모든 사용자의 대화 전문과 파일 내용이 서버에
+        무기한 누적된다. 정책상 연결 종료 시 회수한다.
+
+        ⚠ 한동안 파일(`.jsonl`)만 지우고 같은 이름의 디렉토리는 남겨 두었다 — 같은 성격의
+          데이터를 절반만 회수하던 상태였다. 정책을 한쪽으로 맞춘 것이 이 변경이다.
         ⚠ 공유 작업 디렉토리(`AGENT_CWD`)는 지우지 않는다 — 다른 세션이 쓰고 있다.
         ⚠ SDK 서브프로세스가 완전히 종료된 뒤에 부를 것(handler가 실행 태스크를 회수한 후).
+          아직 기록 중인 트랜스크립트/스풀을 지우면 그쪽에서 오류가 난다.
         """
-        paths = self.transcript_paths()
-        if not paths:
-            return
         removed = 0
-        for path in paths:
+        for path in self.transcript_paths():
             try:
                 os.remove(path)
                 removed += 1
             except OSError as e:
                 logger.warning("세션 트랜스크립트 회수 실패: %s (%s)", path, e)
-        if removed:
-            logger.info("세션 트랜스크립트 회수: %d개 (세션 %s)",
-                        removed, ", ".join(sorted(self.sdk_session_ids)))
+        removed_dirs = 0
+        for path in self.spool_dirs():
+            try:
+                shutil.rmtree(path)
+                removed_dirs += 1
+            except OSError as e:
+                logger.warning("세션 스풀 디렉토리 회수 실패: %s (%s)", path, e)
+        if removed or removed_dirs:
+            logger.info("세션 산출물 회수: 트랜스크립트 %d개 · 스풀 디렉토리 %d개 (세션 %s)",
+                        removed, removed_dirs, ", ".join(sorted(self.sdk_session_ids)))

@@ -544,8 +544,8 @@ class Orchestrator:
         # 경로를 모델에게 노출**한다. 모델이 그 경로를 read에 넘기면 위임된 클라(Windows)가
         # 절대 Linux 경로를 `c:\home\…`로 오판해 실패했다 → `tools/delegated.py`의
         # `_is_server_spool_path`가 그 경우만 위임을 우회해 서버에서 직접 읽는다.
-        # ⚠ 이 스풀은 `Session.release()`의 회수 대상이 아니다(트랜스크립트 `*.jsonl`만 지운다) —
-        #   남은 근본 문제로 트러블슈팅에 기록해 두었다.
+        # ⚠ 이 스풀 디렉토리도 `Session.release()`의 회수 대상이다(트랜스크립트 `*.jsonl`과 한 쌍).
+        #   회수하지 않던 시절엔 접속마다 무기한 누적됐다 — `Session.spool_dirs()` 참조.
         opts["cwd"] = session.ensure_agent_cwd()
         if session.sdk_session_id:
             opts["resume"] = session.sdk_session_id  # 멀티턴 연속성
