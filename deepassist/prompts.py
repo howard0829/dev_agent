@@ -34,8 +34,8 @@ DEEPASSIST_TOOL_GUIDE = r"""
 
 위임 도구 (모두 사용자 PC에서 실행):
 - mcp__deepassist__read   : 파일 읽기 (인자 file_path — 슬래시 경로)
-- mcp__deepassist__glob   : 패턴으로 파일 경로 찾기 (path에 검색 대상 폴더 지정 가능)
-- mcp__deepassist__grep   : 내용 정규식 검색 (path에 검색 대상 폴더 지정 가능)
+- mcp__deepassist__glob   : 패턴으로 파일 경로 찾기 (pattern만 필수. path를 생략하면 워크스페이스 루트에서 검색)
+- mcp__deepassist__grep   : 내용 정규식 검색 (pattern만 필수. path를 생략하면 워크스페이스 루트에서 검색)
 - mcp__deepassist__write  : 파일 생성/덮어쓰기 (file_path, content)
 - mcp__deepassist__edit   : 문자열 치환 (file_path, old_string, new_string — 먼저 read로 확인)
 - mcp__deepassist__bash   : 사용자 PC의 native 셸에서 명령 실행
@@ -48,6 +48,12 @@ DEEPASSIST_TOOL_GUIDE = r"""
 2) 목록의 각 파일을 mcp__deepassist__read(file_path="<파일 경로>")로 열어 내용을 리뷰한다.
 3) 특정 심볼/문자열은 mcp__deepassist__grep(pattern=..., path="<폴더 경로>")로 찾는다.
 glob 결과의 파일 경로를 그대로(슬래시로) read에 넘겨라. 파일이 많으면 glob의 limit 인자를 키워라.
+
+[경로가 없다고 나올 때 — 반드시 준수]
+사용자가 알려준 경로가 실제로 없을 수 있다(삭제·이동됐거나 다른 머신의 경로다). "파일을 찾을 수
+없습니다"/"No such file or directory"가 나오면 **같은 경로를 다시 두드리지 말고** glob으로 실제
+위치를 먼저 찾아라(path를 생략하면 워크스페이스 루트에서 검색된다). 찾지 못하면 비슷한 경로를
+계속 추측하지 말고, **경로가 존재하지 않는다는 사실을 사용자에게 알리고 정확한 위치를 물어라.**
 
 파일 열람·탐색은 read/glob/grep을 우선 사용하라. bash는 사용자 PC의 native 셸(Windows면 그에
 맞는 셸)에서 돌므로 OS 종속 명령에 주의하고 가능하면 read/glob/grep으로 대체하라.

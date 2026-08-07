@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>2026-08-07 · 없는 경로 반복 시도 + glob 스키마가 path를 필수로 강제 — 한 턴 도구 실패 6건의 4가지 원인 (클라 v0.1.32)</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+  h1 { font-size: 1.5rem; border-bottom: 2px solid #d0d7de; padding-bottom: .4rem; }
+  h2 { font-size: 1.18rem; margin-top: 2rem; border-left: 4px solid #3794ff; padding-left: .5rem; }
+  h3 { font-size: 1.0rem; margin-top: 1.4rem; color: #24292f; }
+  code { background: #f6f8fa; padding: .1em .35em; border-radius: 4px; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .92rem; }
+  th, td { border: 1px solid #d0d7de; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .note { background: #ddf4ff; border-left: 4px solid #3794ff; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .ok   { background: #e6ffec; border-left: 4px solid #1a7f37; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk { background: #ffebe9; border-left: 4px solid #cf222e; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk b:first-child { color: #cf222e; }
+  .filemeta { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; color: #57606a; margin: .2rem 0 .5rem; }
+  pre { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: .7rem .9rem; overflow-x: auto; font-size: .82rem; line-height: 1.5; }
+  pre code { background: none; padding: 0; font-size: 1em; }
+  .muted { color: #57606a; font-size: .92rem; }
+</style>
+</head>
+<body>
+<h1>없는 경로 반복 시도 + glob 스키마가 <code>path</code>를 필수로 강제</h1>
+<p><strong>날짜</strong> 2026-08-07 · <strong>기준 커밋</strong> <code>0b1b590</code> ·
+<strong>클라</strong> <code>v0.1.31</code> → <code>v0.1.32</code> ·
+<strong>범위</strong> tools + orchestration + ws-transport + vscode-client</p>
+<p class="filemeta">수정 <code>deepassist/tools/registry.py</code> · <code>deepassist/tools/delegated.py</code> ·
+<code>deepassist/ws/session.py</code> · <code>deepassist/orchestrator.py</code> · <code>deepassist/prompts.py</code> ·
+<code>deepassist-vscode/src/providers/chat-controller.ts</code> ·
+신규 <code>tests/test_missing_path_tracking.py</code> · <code>tests/test_tool_schema.py</code></p>
+
+<div class="note">
+<b>한 줄 요약</b> — 서버 로그 한 화면에 찍힌 <b>도구 실패 6건</b>은 하나의 버그가 아니라
+<b>서로 독립된 원인 4가지</b>가 겹친 것이었다. 하나(스키마)는 결정적 결함, 둘(반복 시도·타임아웃
+이중 관리)은 계약이 흐린 곳, 넷째(경로 검증 부재)는 <b>아무도 확인하지 않는 사실</b>을 모델이
+사실로 믿은 것이다.
+</div>
+
+<h2 id="symptom">1. 증상 — 한 턴에 WARNING 6건</h2>
+<p>사용자가 <code>general_parser/parallel_version</code> 프로젝트 작업을 요청했다. 그 경로는
+<b>사용자 PC에 존재하지 않았다</b>(전수 조사로 시스템 어디에도 없음 — 삭제·이동됐거나 다른
+머신의 경로). 서버 터미널:</p>
+<pre><code>10:14:12 모델 도구 실패(메인): mcp__deepassist__glob — Input validation error: 'path' is a required property
+10:14:41 모델 도구 실패(메인): mcp__deepassist__read — ❌ 파일을 찾을 수 없습니다: …/parallel_version/CURRENT_STATUS.md
+10:15:05 모델 도구 실패(메인): mcp__deepassist__bash — ⚠️ 종료 코드: 1 (출력 없음)
+10:15:27 모델 도구 실패(메인): mcp__deepassist__bash — head: cannot open 'o_ocp_2p6_pipeline.log' … No such file
+10:17:51 모델 도구 실패(메인): mcp__deepassist__bash — ❌ 명령 타임아웃 (120초 초과): cd …/parallel_version && PDF_PATH="…"</code></pre>
+<p>결과: 턴이 실패 연쇄로 소진되고 사용자에게 산출물이 돌아가지 않는다.</p>
+
+<h2 id="causes">2. 원인 4가지</h2>
+<table>
+<tr><th>#</th><th>원인</th><th>성격</th></tr>
+<tr><td>1</td><td>glob/grep 스키마가 <code>path</code>를 <b>필수</b>로 강제</td><td>결정적 결함</td></tr>
+<tr><td>2</td><td>없는 경로로 <b>반복</b> 시도 — 서버가 사실을 알려주지 않음</td><td>흐름 제어 부재</td></tr>
+<tr><td>3</td><td>서버·클라 타임아웃 <b>이중 관리</b></td><td>계약 드리프트</td></tr>
+<tr><td>4</td><td>첨부·본문 경로의 <b>존재 검증 부재</b></td><td>검증 공백</td></tr>
+</table>
+
+<h3>2.1 원인 1 — 단순 dict 스키마는 "전부 필수"라는 뜻이다</h3>
+<p><code>registry.py</code>의 glob/grep은 <code>{"pattern": str, "path": str}</code>였다. SDK의
+<code>tool()</code> → <code>_build_schema</code>는 단순 dict를 받으면 이렇게 펼친다:</p>
+<pre><code>{"type": "object", "properties": properties, "required": list(properties.keys())}</code></pre>
+<p>즉 <b>모든 키가 required</b>가 된다. 표준 Claude Code <code>Glob</code>은 <code>path</code>가
+선택이고, 우리 클라 <code>tool-executor</code>도 그렇게 구현돼 있다:</p>
+<pre><code>const searchPath = args.path ? this.resolvePath(args.path) : this.workspace;</code></pre>
+<div class="risk"><b>즉</b> — 클라는 관대하고 모델은 표준을 따랐는데 <b>서버 스키마만 표준보다
+엄격했다.</b> 정상 호출(<code>pattern</code>만)이 <code>Input validation error</code>로 거부됐고,
+경로를 못 찾은 모델이 그 뒤로 read·bash 추측을 반복하게 만든 <b>시작점</b>이 이것이다.</div>
+<p>해결의 열쇠도 같은 함수에 있다 — dict가 <b>이미 JSON Schema 형태</b>이면 SDK가 변형하지 않고
+그대로 쓴다. 그래서 선택 인자가 있는 도구는 스키마를 직접 쓴다:</p>
+<pre><code>def _optional_path_schema(pattern_desc: str) -> dict:
+    return {
+        "type": "object",
+        "properties": {
+            "pattern": {"type": "string", "description": pattern_desc},
+            "path": {"type": "string", "description": "…생략하면 워크스페이스 루트에서 검색한다."},
+        },
+        "required": ["pattern"],
+    }</code></pre>
+<div class="warn"><b>⚠ 검증(§11)</b> — SDK 내부 동작에 기대는 수정이다. 업그레이드로 이 전제가
+깨지면 실사용이 먼저 깨지므로, <code>tests/test_tool_schema.py</code>가 <b>required 목록을 값으로
+고정</b>해 최소한 의도가 코드에 남게 한다(전 인자 필수인 도구는 단순 dict를 유지 — 불필요한
+변환을 퍼뜨리지 않는다).</div>
+
+<h3>2.2 원인 2 — 실패를 돌려주는 것만으로는 루프가 끊기지 않는다</h3>
+<p>서버는 클라의 실패 문구를 그대로 모델에게 전달했다. 그 문구에는 "이 파일이 없다"는 말은
+있어도 <b>"이 경로 자체가 사용자 PC에 없다"</b>는 판단이 없다. 모델은 같은 경로로 read → bash →
+bash를 4회 두드리며 턴을 태웠다.</p>
+<p><code>Session.turn_failed_paths</code>(턴 단위 <code>{경로: 실패 수}</code>)에 "없는 경로" 실패를
+세고, <b>2회째부터</b> 결과 본문에 안내를 덧붙인다:</p>
+<pre><code>⚠ [서버 안내] 이 경로는 이번 턴에 2회 실패했다: …/parallel_version/CURRENT_STATUS.md
+사용자 PC에 존재하지 않을 가능성이 높다. **같은 경로로 다시 시도하지 마라.**
+1) 상위 폴더를 mcp__deepassist__glob(pattern="**/&lt;찾는 이름&gt;*", path="&lt;상위 폴더&gt;")로 …
+2) 상위 폴더도 모르면 path를 생략해 워크스페이스 루트에서 …
+3) 그래도 없으면 … 사용자에게 알리고 정확한 위치를 물어라.</code></pre>
+<div class="note"><b>도구를 막지 않는다.</b> 판단은 모델 몫이고, 서버는 <b>사실 한 줄</b>을 더할
+뿐이다. 차단하면 모델이 정당하게 재시도할 여지까지 사라지고, 그건 증상 은폐에 가깝다.
+1회는 개입하지 않는다 — 추측→확인은 정상적인 탐색 과정이다.</div>
+<div class="risk"><b>오탐이 절반이다</b> — 시그니처(<code>_MISSING_HINTS</code>)에 맨
+"찾을 수 없습니다"를 넣지 말 것. 클라 Edit의 <code>old_string을 찾을 수 없습니다</code>는
+<b>파일은 있고 문자열이 없는</b> 경우라, 경로 안내를 붙이면 모델이 멀쩡한 파일을 버리고 엉뚱한
+곳을 뒤진다. <code>test_edit_old_string_miss_is_not_a_missing_path</code>가 이걸 지킨다.</div>
+<p><code>bash</code>는 경로 인자가 없어 명령 맨 앞의 <code>cd &lt;경로&gt;</code>만 보수적으로
+뽑는다(관측된 실패 형태). 못 뽑으면 <b>추적하지 않는다</b> — 엉뚱한 경로에 실패를 귀속시키느니
+아무것도 하지 않는 편이 낫다.</p>
+
+<h3>2.3 원인 3 — 같은 상한을 양쪽이 따로 적어두면 반드시 어긋난다</h3>
+<p>서버 <code>TOOL_TIMEOUT=300s</code>, 클라 <code>args.timeout || 300</code>. 값은 지금 같지만
+<b>출처가 둘</b>이다. 실제로 클라 기본이 120s이던 시절, 서버가 180초를 더 기다려 줄 빌드·테스트가
+클라 쪽에서 먼저 죽었다(위 로그의 마지막 줄). <code>0.1.28</code>에서 <b>클라 기본값만</b> 300s로
+올린 것은 증상 제거였고, 근본 원인인 <b>이중 관리</b>는 남아 있었다.</p>
+<pre><code>if mcp_name == "bash" and not args.get("timeout"):
+    args["timeout"] = int(config.TOOL_TIMEOUT)   # 상한의 SSOT는 서버 config</code></pre>
+<p>클라는 받은 값을 1~1800s로 clamp한다. 모델이 명시한 값은 덮어쓰지 않는다(짧은 상한을 일부러
+준 경우를 존중).</p>
+
+<h3>2.4 원인 4 — 아무도 확인하지 않은 경로를 모델이 사실로 믿는다</h3>
+<p>경로가 모델에게 도달하는 통로는 둘이고, <b>둘 다 검증되지 않았다.</b></p>
+<table>
+<tr><th>통로</th><th>검증할 수 있는 쪽</th><th>조치</th></tr>
+<tr><td><code>attached_paths</code> (우클릭 첨부)</td><td><b>클라만</b> — 서버는 클라 FS를 볼 수 없다</td><td><code>attachPaths</code>가 <code>fs.existsSync</code>로 거르고 경고</td></tr>
+<tr><td>프롬프트 본문에 타이핑된 경로</td><td>아무도 — 사용자 입력이다</td><td><code>_augment_prompt</code>가 "확인되지 않은 문자열"이라는 규칙을 덧붙임</td></tr>
+</table>
+<p>본문 규칙은 <b>절대경로처럼 보이는 토큰이 있을 때만</b> 붙인다(Windows 드라이브 · POSIX 절대경로 ·
+<code>~/</code>). 상대경로까지 잡으면 거의 모든 프롬프트에 규칙이 붙어 잔소리가 되고, URL은
+lookbehind로 제외한다.</p>
+
+<h2 id="verify">3. 검증</h2>
+<div class="ok"><b>pytest</b> <code>175 passed</code>(신규 25) · <b>클라</b> <code>tsc --noEmit</code> exit 0 ·
+<b>서버 문법</b> <code>py_compile</code> 통과</div>
+<p><b>음성 대조(negative control)</b> — 신규 테스트만 남기고 <b>수정 전 서버 소스</b>로 되돌려
+같은 테스트를 돌렸다: <code>19 failed, 6 passed</code>.</p>
+<table>
+<tr><th>실패 유형</th><th>무엇을 잡았나</th></tr>
+<tr><td><code>KeyError: 'type'</code></td><td>단순 dict 스키마 = <code>required</code>가 아예 없음(원인 1)</td></tr>
+<tr><td><code>AttributeError: turn_failed_paths</code></td><td>반복 추적 상태 부재(원인 2)</td></tr>
+<tr><td>안내 미주입 / 타임아웃 미전달</td><td><code>_delegate</code> 경로의 두 배선(원인 2·3)</td></tr>
+</table>
+<p class="muted">수정 전에도 통과한 6건은 모두 <b>"바뀌지 않아야 하는 것"</b>을 지키는
+케이스다 — 전 인자 필수 도구(read/write/edit/bash)의 단순 dict 스키마 유지, 모델이 명시한
+<code>timeout</code> 보존, bash 아닌 도구에 <code>timeout</code>을 싣지 않음. 나머지 19건이
+전부 실패했다는 것은 이 테스트들이 <b>변경 자체를 재고 있다</b>는 뜻이다.</p>
+<div class="warn"><b>⚠ 실사용 검증은 남아 있다</b> — SDK 스키마 통과 여부(원인 1)는 SDK가 설치된
+서버에서 <code>path</code> 없는 glob 호출이 <b>실제로</b> 성공하는지로만 최종 확인된다. 이
+저장소의 테스트 환경에는 SDK가 없어 스텁으로 돈다(<code>tests/conftest.py</code>).
+<b>서버를 재기동해야 반영된다.</b></div>
+
+<h2 id="lessons">4. 교훈</h2>
+<ul>
+<li><b><code>{"a": str, "b": str}</code>는 "인자 두 개"가 아니라 "둘 다 필수"다.</b> 선택 인자가
+하나라도 있으면 JSON Schema로 직접 쓰고, 그 전제를 테스트로 고정한다.</li>
+<li><b>서버 스키마가 클라 구현보다 엄격하면 안 된다.</b> 계약의 실제 관대함은
+<code>tool-executor</code>에 있다 — 스키마를 쓸 때 클라의 기본값 처리를 같이 읽을 것.</li>
+<li><b>실패를 그대로 돌려주는 것만으로는 모델의 루프가 끊기지 않는다.</b> 반복이 관측되면
+결과에 <b>사실을 덧붙여</b> 행동을 바꾸게 하되, 도구를 막지는 않는다.</li>
+<li><b>같은 값을 양쪽이 각자 적어두면 반드시 어긋난다.</b> 한쪽을 SSOT로 두고 값을 실어 보낸다.
+"기본값만 맞춰 두기"는 다음 변경까지만 버틴다.</li>
+<li><b>서버가 검증할 수 없는 사실은 아는 쪽이 검증해서 보낸다.</b> 클라 파일 존재 여부가 그렇다
+— 멀티 OS·원격 클라 구조에서는 "누가 알 수 있는가"가 곧 "누가 검증해야 하는가"다.</li>
+<li><b>WARNING 6건이 버그 1개라는 보장은 없다.</b> 하나를 고치고 재현이 줄면 원인을 찾은 것처럼
+보이지만, 여기서는 실제로 4개가 겹쳐 있었다. 로그를 <b>줄 단위로</b> 원인에 대응시킬 것.</li>
+</ul>
+</body>
+</html>

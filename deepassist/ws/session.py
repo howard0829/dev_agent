@@ -166,6 +166,12 @@ class Session:
         # 위장한다 — orchestrator._log_turn_summary의 barren 판정이 이 집합을 빼고 세고,
         # 경고 문구가 실패한 도구명을 지목하는 근거로도 쓴다.
         self.turn_failed_tool_ids: set[str] = set()
+        # 이번 턴에 **없는 경로**로 실패한 횟수 — {정규화된 경로: 실패 수}.
+        # 실측(2026-08-07): 사용자 PC에 존재하지 않는 프로젝트 경로로 read→bash→bash…를
+        # 4회 연속 시도하며 턴을 태웠다. 서버는 실패를 그대로 돌려줄 뿐 "이 경로가 없다"는
+        # 사실을 알려주지 않아 모델이 같은 경로를 계속 두드렸다. 반복을 세어
+        # tools/delegated._track_missing_path가 결과에 안내를 붙인다(턴 단위 초기화).
+        self.turn_failed_paths: dict[str, int] = {}
         # 서버가 스트림에서 건져낸 서브에이전트 산출물 본문(모델 회수와 무관하게 담는다).
         # 자연 완료한 서브에이전트의 Agent ToolResult 본문이 여기 쌓인다 — 예전엔 이 본문을
         # 로깅만 하고 **버렸다**. 모델이 회수했으면(turn_harvests>0) orchestrator가 무시한다.
@@ -259,6 +265,7 @@ class Session:
         self.turn_agents_spawned = 0
         self.turn_tool_uses = {}
         self.turn_failed_tool_ids = set()
+        self.turn_failed_paths = {}
         self.turn_sdk_session_ids = set()
         self.collected_outputs = []
 

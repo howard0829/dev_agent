@@ -6,6 +6,7 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-08-07 | 프롬프트 본문의 경로는 검증된 적이 없다 — `_augment_prompt`에 경로 확인 규칙 주입 (본문: [tools.md](tools.md#없는-경로-반복-시도--glob-스키마가-path를-필수로-강제--한-턴에-도구-실패-6건)) | 해결 (프롬프트) |
 | 2026-08-07 | `[L-4 정정]` cwd 전제의 예외 — CLI가 `projects/<sid>/tool-results/`에 도구 결과를 spool (본문: [tools.md](tools.md#cli가-서버에-spool한-도구-결과를-read하면-실패--서버-경로를-클라에-위임)) | 해결 (주석·우회 경로) |
 | 2026-08-06 | 도구 입력 JSON이 잘려 `InputValidationError` — 프롬프트에 JSON 완결성 지시 추가 (본문: [vscode-client.md](vscode-client.md#webfetch가-http-4xx의-사유를-버린다--상태-코드만-보고-엔드포인트를-헤맴)) | 억제 (프롬프트) |
 | 2026-08-05 | ["hi" 한 마디에 "산출물 없이 종료" WARNING — 인사 턴 오탐](#hi-한-마디에-산출물-없이-종료-warning--인사-턴-오탐) | 해결 (`attempted` 경고 게이트) |

@@ -39,6 +39,31 @@ class KnowledgeTool:
     extra_kwargs: dict = field(default_factory=dict)   # 예: rag_search의 top_k=6
 
 
+# ── 파라미터 스키마 ───────────────────────────────────────────────────────────
+# ⚠ **`{"pattern": str, "path": str}` 같은 단순 dict는 "모든 키가 필수"라는 뜻이 된다.**
+#   SDK(`claude_agent_sdk.tool` → `_build_schema`)는 단순 dict를 받으면
+#   `{"type": "object", "properties": …, "required": list(properties.keys())}`로 펼쳐
+#   **모든 인자를 required로** 만든다. 그래서 모델이 표준 Glob처럼 `pattern`만 넘기는 정상
+#   호출이 `Input validation error: 'path' is a required property`로 거부됐다(실측, 2026-08-07).
+#   dict가 **이미 JSON Schema 형태**(`type`/`properties` 보유)이면 SDK가 그대로 통과시키므로,
+#   선택 인자가 있는 도구는 아래처럼 스키마를 직접 쓴다. ⚠ 검증(§11) — SDK 내부 동작 의존이라
+#   업그레이드 시 `tests/test_tool_schema.py`(required 목록 고정)로 회귀를 감시한다.
+def _optional_path_schema(pattern_desc: str) -> dict:
+    """`pattern` 필수 + `path` 선택인 JSON Schema(glob/grep 공용)."""
+    return {
+        "type": "object",
+        "properties": {
+            "pattern": {"type": "string", "description": pattern_desc},
+            "path": {
+                "type": "string",
+                "description": "검색 대상 폴더의 절대경로(슬래시 표기). "
+                               "생략하면 사용자 워크스페이스 루트에서 검색한다.",
+            },
+        },
+        "required": ["pattern"],
+    }
+
+
 # ── 위임 도구 (순서 = create_sdk_mcp_server tools 순서 유지) ──
 DELEGATED: list[DelegatedTool] = [
     DelegatedTool("bash",  "Bash",
@@ -67,10 +92,17 @@ DELEGATED: list[DelegatedTool] = [
                   {"file_path": str, "content": str}, "Write"),
     DelegatedTool("edit",  "Edit",  "파일의 문자열을 치환한다. 먼저 read로 현재 내용을 확인할 것.",
                   {"file_path": str, "old_string": str, "new_string": str}, "Edit"),
-    DelegatedTool("glob",  "Glob",  "패턴으로 파일 경로를 찾는다. path에 검색 대상 폴더(슬래시 경로) 지정.",
-                  {"pattern": str, "path": str}, "Glob"),
-    DelegatedTool("grep",  "Grep",  "정규식으로 파일 내용을 검색한다. path에 검색 대상 폴더(슬래시 경로) 지정.",
-                  {"pattern": str, "path": str}, "Grep"),
+    # ⚠ glob/grep의 `path`는 **선택 인자**다 — 생략하면 클라가 워크스페이스 루트를 쓴다
+    #   (`tool-executor.globFiles/grep`: `args.path ? resolvePath(args.path) : this.workspace`).
+    #   그래서 스키마를 아래 `_OPTIONAL_PATH_SCHEMA`처럼 **JSON Schema dict**로 직접 쓴다.
+    DelegatedTool("glob",  "Glob",
+                  "패턴으로 파일 경로를 찾는다. path를 주면 그 폴더(슬래시 경로) 아래에서, "
+                  "생략하면 워크스페이스 루트에서 검색한다.",
+                  _optional_path_schema("찾을 파일 glob 패턴 (예: **/*.py)"), "Glob"),
+    DelegatedTool("grep",  "Grep",
+                  "정규식으로 파일 내용을 검색한다. path를 주면 그 폴더(슬래시 경로) 아래에서, "
+                  "생략하면 워크스페이스 루트에서 검색한다.",
+                  _optional_path_schema("검색할 정규식"), "Grep"),
     # ── 웹 도구 (무API키) — 서버는 폐쇄망이라 인터넷이 되는 클라 PC에서 native 실행(위임).
     #    빌트인 WebSearch/WebFetch는 서버에서 실행돼 폐쇄망에서 실패하므로 shadow로 끈다.
     DelegatedTool("web_search", "WebSearch",

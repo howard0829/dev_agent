@@ -13,6 +13,7 @@
  */
 
 import * as vscode from 'vscode';
+import * as fs from 'fs';
 import { WSClient, WSMessage, ConnectionInfo } from '../connection/ws-client';
 import { resolveWorkspace } from '../util/workspace-default';
 
@@ -97,11 +98,32 @@ export class ChatController {
         this.postMessage({ type: 'focus_input' as any, payload: {} });
     }
 
-    /** 외부(우클릭 명령 등)에서 파일/폴더를 컨텍스트에 첨부. 중복 제거. */
+    /**
+     * 외부(우클릭 명령 등)에서 파일/폴더를 컨텍스트에 첨부. 중복 제거.
+     *
+     * ⚠ **존재하지 않는 경로는 첨부하지 않는다.** 첨부 경로는 서버 프롬프트에 "이 파일을 보라"는
+     * 사실로 실려 나가고(orchestrator._augment_prompt), 서버는 클라 파일시스템을 볼 수 없어
+     * 검증할 방법이 없다. 실측(2026-08-07)에서 사용자 PC에 없는 경로를 모델이 사실로 믿고
+     * read→bash를 4회 반복하며 턴 하나를 통째로 태웠다 — 존재 여부를 아는 쪽은 여기뿐이다.
+     */
     attachPaths(paths: string[]): void {
         const set = new Set(this.attachedPaths);
-        for (const p of paths) set.add(p);
+        const missing: string[] = [];
+        for (const p of paths) {
+            // 동기 검사지만 stat 1회(로컬 경로)라 확장 호스트 정체는 무시할 수준이고,
+            // 우클릭 첨부는 사용자 조작 시점의 1회성 호출이다.
+            let exists = false;
+            try { exists = fs.existsSync(p); } catch (_) { exists = false; }
+            if (exists) set.add(p);
+            else missing.push(p);
+        }
         this.attachedPaths = Array.from(set);
+        if (missing.length > 0) {
+            const head = missing.slice(0, 3).join(', ');
+            const more = missing.length > 3 ? ` 외 ${missing.length - 3}건` : '';
+            vscode.window.showWarningMessage(
+                `첨부하지 않았습니다 — 경로를 찾을 수 없습니다: ${head}${more}`);
+        }
         this._broadcastContextUpdate();
     }
 

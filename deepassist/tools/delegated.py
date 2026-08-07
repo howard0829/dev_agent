@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from typing import Any
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
@@ -120,10 +121,94 @@ def _normalize_path_args(args: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# ── 없는 경로 반복 시도 감지 ──────────────────────────────────────────────────
+# 실측(2026-08-07): 사용자 PC에 **존재하지 않는** 프로젝트 경로로 read→bash→bash…를 4회 연속
+# 시도하며 턴 하나를 태웠다. 서버는 클라의 실패 문구를 그대로 돌려줄 뿐 "이 경로가 없다"는
+# 사실을 알려주지 않아, 모델이 같은 경로를 계속 두드렸다. 반복을 세어 2회째부터 결과에
+# **경로를 먼저 찾으라는 안내**를 붙인다(도구를 막지는 않는다 — 판단은 모델 몫).
+#
+# ⚠ 시그니처는 **입증된 것만** 넣는다. 특히 맨 "찾을 수 없습니다"를 넣지 말 것 —
+#   클라 Edit의 `old_string을 찾을 수 없습니다`는 **파일은 있고 문자열이 없는** 경우라
+#   경로 안내를 붙이면 모델을 엉뚱한 곳으로 보낸다.
+_MISSING_HINTS = (
+    "파일을 찾을 수 없습니다",        # 클라 tool-executor Read/Write/Edit — 대상 파일 자체가 없음
+    "경로를 찾을 수 없습니다",
+    "디렉터리를 찾을 수 없습니다",
+    "no such file or directory",     # POSIX 셸/coreutils
+    "no such directory",
+    "cannot open",                   # head: cannot open 'x' for reading
+    "cannot access",                 # ls: cannot access 'x'
+    "does not exist",
+    "cannot find the file specified",   # Windows(영문 로케일)
+    "cannot find the path specified",
+)
+
+# 몇 회째 실패부터 안내를 붙일 것인가. 1회는 정상적인 탐색 과정(추측→확인)이라 그대로 두고,
+# **같은 경로를 두 번째로 두드릴 때** 개입한다.
+_MISSING_REPEAT_THRESHOLD = 2
+
+# bash는 경로 인자가 없다 — 명령 맨 앞의 `cd <경로>`만 보수적으로 뽑는다(관측된 실패 형태:
+# `cd <없는 경로> && <빌드/실행>`). 못 뽑으면 추적하지 않는다(추측 금지).
+_BASH_CD = re.compile(r"^\s*cd\s+(\"[^\"]+\"|'[^']+'|[^\s;&|]+)")
+
+
+def _looks_like_missing(output: str) -> bool:
+    """도구 실패 본문이 '그 경로가 없다'는 뜻인가."""
+    low = (output or "").lower()
+    return any(h.lower() in low for h in _MISSING_HINTS)
+
+
+def _path_key(mcp_name: str, args: dict[str, Any]) -> str | None:
+    """이 호출이 두드린 경로(추적 키). 알 수 없으면 None."""
+    for k in ("file_path", "path"):
+        v = args.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip().rstrip("/")
+    if mcp_name == "bash":
+        m = _BASH_CD.match(args.get("command") or "")
+        if m:
+            return m.group(1).strip("\"'").replace("\\", "/").rstrip("/")
+    return None
+
+
+def _track_missing_path(session: Session, mcp_name: str, args: dict[str, Any],
+                        output: str) -> str:
+    """없는 경로 실패를 세고, 반복이면 모델에게 붙일 안내 문구를 돌려준다(아니면 빈 문자열)."""
+    if not _looks_like_missing(output):
+        return ""
+    key = _path_key(mcp_name, args)
+    if not key:
+        return ""
+    count = session.turn_failed_paths.get(key, 0) + 1
+    session.turn_failed_paths[key] = count
+    if count < _MISSING_REPEAT_THRESHOLD:
+        return ""
+    # 서버 로그에도 남긴다 — "도구 실패 6건"만 보이고 **왜 반복됐는지**는 안 보이던 지점이다.
+    logger.warning("⚠ 없는 경로 반복 시도 %d회 — %s (도구=%s). 결과에 경로 확인 안내를 주입한다.",
+                   count, key, mcp_name)
+    return (
+        f"\n\n⚠ [서버 안내] 이 경로는 이번 턴에 {count}회 실패했다: {key}\n"
+        "사용자 PC에 존재하지 않을 가능성이 높다(삭제·이동됐거나 다른 머신의 경로). "
+        "**같은 경로로 다시 시도하지 마라.**\n"
+        "1) 상위 폴더를 mcp__deepassist__glob(pattern=\"**/<찾는 이름>*\", path=\"<상위 폴더>\")로 "
+        "훑어 실제 위치를 찾아라.\n"
+        "2) 상위 폴더도 모르면 path를 생략해 워크스페이스 루트에서 glob으로 찾아라.\n"
+        "3) 그래도 없으면 다른 경로를 추측해 두드리지 말고, **경로가 존재하지 않는다는 사실을 "
+        "사용자에게 알리고 정확한 위치를 물어라.**"
+    )
+
+
 async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> dict:
     """위임 공통 처리 — tool_request 전송 → tool_result 대기 → 부수효과 반영."""
     client_tool = config.CLIENT_TOOL_NAME.get(mcp_name, mcp_name)
     args = _normalize_path_args(args)      # 백슬래시 경로 → 슬래시 (Windows 방어)
+    if mcp_name == "bash" and not args.get("timeout"):
+        # 명령 실행 상한의 SSOT는 **서버 config**다. 클라 tool-executor는 `args.timeout`이
+        # 없으면 자기 기본값으로 끊는데, 그 값이 서버 상한보다 짧던 시절(120s vs 300s)
+        # **서버가 아직 180초를 더 기다려 줄 빌드·테스트가 클라 쪽에서 먼저 죽었다.**
+        # 두 곳에 상수를 따로 적어 두면 조용히 어긋나므로 매 요청에 실어 보낸다
+        # (클라는 받은 값을 1~1800s로 clamp한다).
+        args["timeout"] = int(config.TOOL_TIMEOUT)
     if session.turn_done:
         # 턴이 끝난 뒤(agent_complete 발송 후)에도 위임 요청이 온다 = SDK가 aclose 이후에도
         # 살아서 도구를 부르고 있다는 뜻이다(실사용에서 관측됨). 그 결과를 볼 사람이 없고,
@@ -179,6 +264,8 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
                        client_tool,
                        {k: args[k] for k in ("file_path", "path", "pattern") if k in args},
                        output[:500] or "(빈 응답)")
+        # 같은 경로를 반복해서 두드리는 중이면 결과에 안내를 덧붙인다(위 _track_missing_path).
+        output += _track_missing_path(session, mcp_name, args, output)
     # 부수효과 누적 + 수정 파일 diff 즉시 발송 (지각 결과 흡수와 같은 경로 — session이 SSOT)
     await session.apply_side_effects(result.get("side_effects") or {}, op=client_tool)
 

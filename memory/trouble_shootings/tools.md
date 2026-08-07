@@ -6,9 +6,83 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-08-07 | [없는 경로 반복 시도 + glob 스키마가 `path`를 필수로 강제 — 한 턴에 도구 실패 6건](#없는-경로-반복-시도--glob-스키마가-path를-필수로-강제--한-턴에-도구-실패-6건) | 해결 (스키마 완화 · 반복 감지 · 타임아웃 정렬 · 경로 검증) |
 | 2026-08-07 | [CLI가 서버에 spool한 도구 결과를 read하면 실패 — 서버 경로를 클라에 위임](#cli가-서버에-spool한-도구-결과를-read하면-실패--서버-경로를-클라에-위임) | 해결 (스풀 직접 읽기) |
 | 2026-08-06 | 모델 생성 `python -c` 코드의 SyntaxError(`!r`)·`ModuleNotFoundError` — bash 도구 설명 보강 (본문: [vscode-client.md](vscode-client.md#webfetch가-http-4xx의-사유를-버린다--상태-코드만-보고-엔드포인트를-헤맴)) | 억제 (도구 설명) |
 | 2026-07-29 | [RAG 도구가 이벤트 루프를 막아 다중 클라이언트 전체가 정지](#rag-도구가-이벤트-루프를-막아-다중-클라이언트-전체가-정지) | 해결 |
+
+---
+
+## 없는 경로 반복 시도 + glob 스키마가 `path`를 필수로 강제 — 한 턴에 도구 실패 6건
+- **날짜** 2026-08-07 · **기준 커밋** `0b1b590` · **교차** [orchestration.md](orchestration.md) ·
+  [vscode-client.md](vscode-client.md) · **상세 보고서** `docs/rev_history/2026-08-07_missing-path-and-glob-schema.html`
+- 파일 `deepassist/tools/registry.py`(`_optional_path_schema`) ·
+  `deepassist/tools/delegated.py`(`_track_missing_path`·bash timeout 주입) ·
+  `deepassist/ws/session.py`(`turn_failed_paths`) · `deepassist/orchestrator.py`(`_augment_prompt`) ·
+  `deepassist/prompts.py`(glob `path` 선택 · 경로 없음 대응) ·
+  `deepassist-vscode/src/providers/chat-controller.ts`(`attachPaths`, `0.1.32`) ·
+  테스트 `tests/test_missing_path_tracking.py` · `tests/test_tool_schema.py`
+
+### 증상
+서버 터미널에서 **한 턴에 "모델 도구 실패(메인)" WARNING 6건이 연쇄**로 찍혔다. 모델은
+`general_parser/parallel_version` 프로젝트에서 작업하려 했으나 그 경로는 사용자 PC에 없었다
+(전수 조사로 시스템 어디에도 없음 — 삭제·이동됐거나 다른 머신의 경로).
+
+```
+10:14:12 glob — Input validation error: 'path' is a required property
+10:14:41 read — ❌ 파일을 찾을 수 없습니다: …/parallel_version/CURRENT_STATUS.md
+10:15:05 bash — ⚠️ 종료 코드: 1 (출력 없음)
+10:15:27 bash — head: cannot open 'o_ocp_2p6_pipeline.log' … No such file
+10:17:51 bash — ❌ 명령 타임아웃 (120초 초과): cd …/parallel_version && PDF_PATH="…"
+```
+턴이 실패 연쇄로 낭비되고 사용자에게 산출물이 돌아가지 않는다.
+
+### 원인 (독립 4가지가 한 로그로 수렴)
+1. **glob 스키마가 `path`를 필수로 강제**(결정적). `registry.py`의 glob/grep 스키마가 단순 dict
+   `{"pattern": str, "path": str}`였다. SDK(`claude_agent_sdk.tool` → `_build_schema`)는 단순
+   dict를 받으면 **모든 키를 `required`로** 펼친다. 그래서 표준 Glob처럼 `pattern`만 넘기는
+   정상 호출이 거부됐다 — 클라 `tool-executor`는 `path`가 없으면 워크스페이스 루트를 쓰는데
+   (`args.path ? resolvePath(args.path) : this.workspace`) **서버 스키마만 표준보다 엄격했다.**
+2. **없는 경로로 반복 시도.** 서버는 실패를 그대로 모델에 돌려줄 뿐 "이 경로가 없다"는 사실을
+   말해주지 않아, 모델이 같은 경로로 read→bash를 4회 두드렸다.
+3. **서버·클라 타임아웃 불일치.** 서버 `TOOL_TIMEOUT=300s`인데 클라는 `args.timeout`이 없으면
+   자기 기본값으로 끊는다. 서버가 상한을 **실어 보내지 않아** 값이 두 곳에 따로 적혀 있었다
+   (클라 기본 120s 시절 서버가 180초를 더 기다려 줄 작업이 클라에서 먼저 죽었다 — `0.1.28`에서
+   클라 기본값만 300s로 올려 **증상만** 사라진 상태였다).
+4. **세션 컨텍스트 검증 부재.** `attached_paths`가 사용자 PC에 실제로 있는지 아무도 확인하지
+   않았다. 프롬프트 본문에 타이핑된 경로는 더 무방비다(모델이 사실로 믿는다).
+
+### 해결
+- **A. 스키마** — glob/grep 파라미터를 **JSON Schema dict**로 직접 쓴다(`_optional_path_schema`).
+  이미 JSON Schema 형태이면 SDK가 그대로 통과시키므로 `required: ["pattern"]`이 유지된다.
+  ⚠ SDK 내부 동작 의존(§11) → `tests/test_tool_schema.py`가 required 목록을 값으로 고정.
+- **B. 반복 감지** — `Session.turn_failed_paths`(턴 단위)에 "없는 경로" 실패를 세고, **2회째부터**
+  결과 본문에 `[서버 안내]`(같은 경로 재시도 금지 · glob으로 실제 위치 탐색 · 없으면 사용자에게
+  질문)를 덧붙이고 서버에도 WARNING을 남긴다. **도구를 막지는 않는다** — 판단은 모델 몫이다.
+- **C. 타임아웃** — `_delegate`가 bash 위임에 `args.timeout = config.TOOL_TIMEOUT`을 실어 보낸다
+  (상한의 SSOT는 서버 config, 클라는 1~1800s로 clamp). 모델이 명시한 값은 덮어쓰지 않는다.
+- **D. 경로 검증** — 클라 `attachPaths`가 `fs.existsSync`로 거른 뒤 없는 경로는 첨부하지 않고
+  경고를 띄운다(존재를 아는 쪽은 클라뿐). 서버는 프롬프트 본문에 절대경로가 보이면
+  `_augment_prompt`가 "적힌 경로는 아직 확인되지 않은 문자열"이라는 규칙을 덧붙인다.
+
+### 검증
+`pytest tests/ -q` **175 passed**(신규 25). **음성 대조**: 수정 전 소스에 같은 테스트를 돌려
+19건 실패(스키마 `KeyError: 'type'`, 추적 상태 `AttributeError`, 안내 미주입, 타임아웃 미전달) —
+판별력 확인. 클라 `tsc --noEmit` 통과. ⚠ 서버 재기동해야 반영된다.
+
+### 교훈 (재발 방지)
+- **`{"a": str, "b": str}`는 "인자 두 개"가 아니라 "둘 다 필수"라는 뜻이다.** SDK가 dict를 펼치는
+  방식 때문에 선택 인자가 조용히 필수가 된다. **선택 인자가 하나라도 있으면 JSON Schema로 직접
+  쓸 것** — 그리고 그 전제(SDK가 JSON Schema를 그대로 통과)는 §11 미검증이므로 테스트로 고정한다.
+- **서버 스키마는 클라 구현보다 엄격하면 안 된다.** 도구 계약의 실제 관대함은 `tool-executor`에
+  있다 — 스키마를 쓸 때 클라 구현의 기본값 처리를 함께 읽을 것.
+- **실패를 그대로 돌려주는 것만으로는 루프가 끊기지 않는다.** 모델은 같은 시도를 반복한다.
+  반복이 관측되면 **결과에 사실을 한 줄 덧붙여** 다음 행동을 바꾸게 하되, 도구를 막지는 않는다
+  (막으면 회피가 되고, 모델이 정당하게 재시도할 여지까지 사라진다).
+- **양쪽이 같은 상한을 각자 적어두면 반드시 어긋난다.** 한쪽(서버 config)을 SSOT로 두고 **값을
+  실어 보내라.** `0.1.28`에서 클라 기본값만 올린 것은 증상 제거였고, 근본 원인(값의 이중 관리)은
+  이번에 제거했다.
+- **서버가 검증할 수 없는 사실은 아는 쪽이 검증해 보낸다.** 클라 파일 존재 여부가 그렇다.
 
 ---
 

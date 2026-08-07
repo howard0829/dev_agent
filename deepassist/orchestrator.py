@@ -16,6 +16,7 @@ import dataclasses
 import json
 import logging
 import os
+import re
 import time
 
 from . import config
@@ -38,6 +39,15 @@ except Exception as e:  # noqa: BLE001
 # 그대로 break) 넘어간다. break를 subtype으로 게이팅하지 않는 이유: 비종료 subtype을 안 끊으면
 # a10ba9a가 고친 '턴 미종료 freeze'가 재발할 수 있어서다(§11).
 _TERMINAL_RESULT_SUBTYPES = {"success", "error_max_turns", "error_during_execution"}
+
+# 프롬프트 본문에 "경로처럼 보이는 문자열"이 있는가 — `_augment_prompt`가 경로 확인 규칙을
+# 덧붙일지 판단한다. **보수적으로** 절대경로 형태만 본다(Windows 드라이브 · POSIX 절대경로 ·
+# `~/`). `src/main.c` 같은 상대경로까지 잡으면 거의 모든 프롬프트에 규칙이 붙어 잔소리가 된다.
+_TEXT_PATH = re.compile(
+    r"[A-Za-z]:[\\/][^\s\"'<>|]+"                # C:\proj\… · D:/proj/…
+    r"|~/[^\s\"'<>|]+"                           # ~/Project/…
+    r"|(?<![\w.:/])/[\w.\-]+(?:/[\w.\-]+)+"      # /home/user/… (2단계 이상)
+)                                                # 앞의 (?<!…)가 URL(`https://…/a/b`)을 제외한다
 
 # 서브에이전트 스폰 도구명. v2.1.63에서 Task → Agent로 개명됐다(§11 미검증) — 두 이름을
 # 모두 사전승인·감시해 SDK 버전에 관계없이 동작하게 한다.
@@ -622,6 +632,17 @@ class Orchestrator:
                          "폴더면 read하지 말고 glob(pattern=\"**/*\", path=\"<폴더>\")로 파일을 나열한 뒤 "
                          "각 파일을 read하라.")
             parts.extend(f"- {p.replace(chr(92), '/')}" for p in paths)   # 백슬래시 → 슬래시
+
+        # 프롬프트 **본문에 적힌** 경로는 아무도 검증하지 않았다 — 첨부(attached_paths)는 클라가
+        # 존재를 확인하고 보내지만(chat-controller.attachPaths), 사용자가 타이핑한 경로는 오타·
+        # 지난 머신의 경로·삭제된 폴더일 수 있다. 실측(2026-08-07)에서 모델이 존재하지 않는
+        # 경로를 사실로 믿고 read→bash를 4회 반복해 턴 하나를 통째로 태웠다.
+        if _TEXT_PATH.search(prompt or ""):
+            parts.append("[경로 확인 규칙] 아래 요청에 적힌 경로는 **아직 확인되지 않은 문자열**이다"
+                         "(사용자가 손으로 적었을 수 있다). 그 경로가 없다는 결과가 나오면 같은 "
+                         "경로를 다시 두드리지 말고 mcp__deepassist__glob으로 실제 위치를 먼저 "
+                         "찾아라(path 생략 시 워크스페이스 루트에서 검색). 찾지 못하면 다른 경로를 "
+                         "추측하지 말고 존재하지 않는다는 사실을 사용자에게 알려라.")
 
         parts.append(prompt)
         return "\n\n".join(p for p in parts if p)
