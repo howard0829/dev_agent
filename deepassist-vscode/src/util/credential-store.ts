@@ -52,6 +52,8 @@ export class CredentialStore implements vscode.Disposable {
     private logger: Logger | null = null;
     // 저장 실패 안내를 매 입력마다 띄우지 않기 위한 래치. 저장이 한 번 성공하면 풀린다.
     private warnedWriteFailure = false;
+    // 프로바이더 없이 조회된 경우의 안내 래치(매 프롬프트마다 찍지 않는다).
+    private warnedEmptyProvider = false;
 
     constructor(private context: vscode.ExtensionContext) {}
 
@@ -105,8 +107,27 @@ export class CredentialStore implements vscode.Disposable {
         });
     }
 
-    /** 동기 조회 — sendPrompt처럼 async가 될 수 없는 경로용. 없으면 빈 문자열. */
+    /**
+     * 동기 조회 — sendPrompt처럼 async가 될 수 없는 경로용. 없으면 빈 문자열.
+     *
+     * ⚠ **프로바이더가 빈 값이면 조회 자체가 성립하지 않는다.** 키는 프로바이더별로
+     *   보관되므로(ADR-0005) `get('')`은 언제나 빈 문자열이고, 그러면 서버는 "키 없음"으로
+     *   턴을 거부한다. 이 상태는 **키 문제가 아니라 프로바이더 선택이 유실된 것**이므로
+     *   조용히 넘기면 진단이 정반대 방향으로 간다(2026-08-11 실사고: settings.json 쓰기
+     *   실패로 gtas.llmProvider가 ""가 되어 키를 다른 칸에서 찾았다).
+     */
     get(provider: string): string {
+        if (!provider) {
+            if (!this.warnedEmptyProvider) {
+                this.warnedEmptyProvider = true;
+                this.logger?.log(
+                    '⚠ 프로바이더가 비어 있어 API Key를 조회할 수 없습니다 — 키 문제가 아니라 '
+                    + '프로바이더 선택이 전달되지 않은 것입니다. '
+                    + 'gtas.llmProvider 저장 실패(User settings.json의 JSON 오류 등)를 확인하세요.');
+            }
+            return '';
+        }
+        this.warnedEmptyProvider = false;
         return this.cached[provider] || '';
     }
 

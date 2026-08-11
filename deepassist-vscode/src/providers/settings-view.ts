@@ -17,6 +17,7 @@ import { randomUUID } from 'crypto';
 import { loadWebviewHtml } from '../util/webview-html';
 import { WSClient } from '../connection/ws-client';
 import { CredentialStore } from '../util/credential-store';
+import { EffectiveSettings } from '../util/effective-settings';
 
 interface PendingTest {
     resolve: (result: { ok: boolean; message: string }) => void;
@@ -88,6 +89,9 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         private wsClient: WSClient,
         // API Key는 settings.json이 아니라 OS 키체인에 있다(평문 저장 금지).
         private credentials: CredentialStore,
+        // ⚠ settings.json 쓰기가 실패해도 사용자가 고른 값을 이번 창에서는 유지한다.
+        //   `sendPrompt`가 같은 객체를 읽으므로 "저장은 됐는데 조회는 옛 값"이 생기지 않는다.
+        private effective: EffectiveSettings,
     ) {}
 
     resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -229,7 +233,14 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         let ok = true;
         try {
             await cfg.update(key, value, vscode.ConfigurationTarget.Global);
+            // 파일이 다시 진실이 됐으므로 메모리 오버레이를 버린다.
+            this.effective.noteWriteSuccess(key);
         } catch (e: any) {
+            // ⚠ 쓰기에 실패해도 **사용자가 고른 값은 잃지 않는다.** settings.json을 유일한
+            //   실효값 출처로 두면, 그 파일의 문법 오류 하나가 "프로바이더 선택 소실 →
+            //   키를 다른 칸에서 조회 → 턴 거부"까지 번진다(2026-08-11 실사고).
+            //   경고는 그대로 띄운다 — 이건 우회가 아니라 이번 창을 살려두는 것이다.
+            this.effective.noteWriteFailure(key, value);
             // ⚠ 삼키지 말 것 — Global 쓰기가 실패하면 패널에서 고른 값이 다음 프롬프트에
             //   반영되지 않는다(sendPrompt는 settings.json을 읽는다). 표시 없이 넘기면
             //   "골랐는데 적용이 안 된다"가 원인 불명으로 남는다.

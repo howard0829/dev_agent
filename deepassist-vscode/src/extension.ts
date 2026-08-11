@@ -19,6 +19,7 @@ import { ChatController } from './providers/chat-controller';
 import { ChatViewProvider } from './providers/chat-view';
 import { ChatPanelProvider } from './providers/chat-panel';
 import { SettingsViewProvider } from './providers/settings-view';
+import { EffectiveSettings } from './util/effective-settings';
 import { CredentialStore } from './util/credential-store';
 import { OutputChannelLogger } from './providers/output-channel';
 import { GtasStatusBar } from './providers/status-bar';
@@ -78,7 +79,11 @@ export async function activate(context: vscode.ExtensionContext) {
         });
     }
 
-    const wsClient = new WSClient(wsUrl, token, credentials);
+    // 설정 실효값의 단일 출처 — WSClient(조회)와 SettingsViewProvider(저장)가 **같은
+    // 인스턴스**를 공유해야 한다. settings.json 쓰기가 실패해도(사용자 파일의 JSON 문법
+    // 오류 등) 이번 창에서는 사용자가 고른 값으로 동작한다 — 2026-08-11 실사고 참조.
+    const effectiveSettings = new EffectiveSettings('gtas');
+    const wsClient = new WSClient(wsUrl, token, credentials, effectiveSettings);
 
     // VSCode 워크스페이스 폴더가 없으면 ~/gtas_workspace로 폴백 (자동 생성).
     // 도구 실행과 user_message.workspace 둘 다 같은 경로를 사용하도록 보장.
@@ -91,6 +96,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     // ⚠ 순서 주의: credentials.load()가 `gtas.llmProvider`를 근거로 구 단일 키를 그 프로바이더
     //    칸으로 이관한다. 프로바이더 값을 건드리는 마이그레이션보다 **먼저** 돌아야 한다.
+    effectiveSettings.setLogger(logger);   // 오버레이 발생/해제를 로그로 남긴다
     await credentials.load(logger);
     await migrateLegacySettings(context, logger);
     await migrateToProviderScopedSettings(context, logger);
@@ -114,7 +120,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     const chatViewProvider = new ChatViewProvider(context, chatController);
     const chatPanelProvider = new ChatPanelProvider(context, chatController);
-    const settingsProvider = new SettingsViewProvider(context, wsClient, credentials);
+    const settingsProvider = new SettingsViewProvider(context, wsClient, credentials, effectiveSettings);
 
     // webviewOptions.retainContextWhenHidden — 사이드바 view를 사용자가 "Move DeepAssist
     // into Editor Area"로 옮기거나 다른 위치(panel, secondary sidebar)로 끌어다 놓을 때

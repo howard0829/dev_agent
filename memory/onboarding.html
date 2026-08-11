@@ -98,24 +98,30 @@
   <h1>DeepAssist — 전체 구조 &amp; 동작 가이드</h1>
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전트 루프 대신 <b>Claude Agent SDK를 core로 감싸고</b>, 워크스페이스 도구를 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조·개발 환경·최초 query부터 출력까지의 처리 흐름을 개발자가 이해할 수 있도록 설명하는 가이드다.</p>
   <div class="meta">
-    <span class="tag">릴리스 <b>v0.2.0-beta.3</b> (3차 베타)</span>
-    <span class="tag">문서버전 <b>v1.21</b></span>
-    <span class="tag">기준 커밋 <b>19c6718+</b></span>
+    <span class="tag">릴리스 <b>v0.2.0-beta.4</b> (4차 베타)</span>
+    <span class="tag">문서버전 <b>v1.24</b></span>
+    <span class="tag">기준 커밋 <b>24dae04+</b></span>
     <span class="tag">최종 갱신 <b>2026-08-11</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
     <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
   </div>
 </header>
 
-<div class="callout warn"><span class="label">현재 릴리스 — <code>v0.2.0-beta.3</code> (3차 베타 · pre-release)</span>
-<b>2차 베타 이후 관측·회복력을 손봤다. 미해결은 여전히 B-1 1건이고, 신규 2건(B-6·B-7)이 열렸다. 운영 투입 전 단계다.</b>
-이번 베타의 축은 <b>"실패했는데 시스템은 정상이라고 말하는" 경로를 닫은 것</b>이다 —
-① 실패한 도구 시도가 산출물로 계수되던 것(빈 턴 경고가 침묵) ·
-② 클라 <code>exit 1</code> 일괄 정규화가 <code>cat /없는경로</code> 같은 진짜 실패까지 삼키던 것 ·
-③ 웹 검색이 단발 503으로 끝나 모델이 검색을 포기하던 것(재시도·엔드포인트 순회) ·
-④ 반대로 인사 턴(<code>hi</code>)에 빈 턴 경고가 뜨던 오탐(<code>attempted</code> 게이트).
-클라 <b><code>v0.1.29</code></b> — <b>vsix 재빌드·배포가 필요하다</b>(③④의 클라 몫이 사용자 PC에 반영되려면).
-⚠ 연결 테스트는 <b>LiteLLM을 지나지 않는다</b> — 통과해도 LiteLLM 오설정은 걸리지 않는다(의도된 범위).
+<div class="callout warn"><span class="label">현재 릴리스 — <code>v0.2.0-beta.4</code> (4차 베타 · pre-release)</span>
+<b>3차 베타 이후 <u>자격증명 전달 경로</u>를 손봤다. 미해결 6건, 운영 투입 전 단계다.</b>
+이번 베타의 축은 <b>"실패가 아무 데도 남지 않는" 경로를 닫은 것</b>이다. 서버 <code>.env</code>의 공용
+<code>OPENAI_API_KEY</code>를 비우자 <b>일부 사용자만</b> "키를 입력해도 동작하지 않는" 상태가 됐는데,
+원인은 그 변경이 만든 새 버그가 아니라 <b>그동안 서버 폴백이 받아내 주어 한 번도 실행된 적이 없던
+클라 키 전달 경로</b>에 이미 있던 무음 실패들이었다 —
+① 키체인 저장 실패가 <b>완전 무음</b>(<code>logger?.log</code>가 optional 인자라 호출부가 빠뜨림) ·
+② 저장 직후 <code>onDidChange</code> 재읽기 실패가 <b>방금 저장한 키를 스스로 삭제</b> ·
+③ 저장 트리거가 <code>change</code>뿐이라 포커스를 빼기 전 패널을 접으면 입력값 소실 ·
+④ 설정 쓰기 실패를 <code>catch (_) {}</code>로 삼켜, <code>settings.json</code>의 <b>콤마 하나</b>가
+"프로바이더 선택 소실 → 키를 다른 칸에서 조회 → 턴 거부"까지 번짐.
+<b>실배포에서 새 진단 3종이 순서대로 원인을 지목해 그 자리에서 해결됐다</b>(§12 v1.23).
+함께: 서버 로그 기본 레벨을 <code>WARNING</code>으로 — 다중 사용자 로그에 <b>세션 식별자가 없어</b>
+INFO에서는 경고가 묻힌다(진단 시 INFO로 올릴 것, README 진단 표).
+클라 <b><code>v0.1.35</code></b> — <b>vsix 재빌드·배포가 필요하다</b>.
 상세는 <a href="#limits" style="color:inherit;text-decoration:underline">§10 알려진 제약</a>.</div>
 
 <div class="banner">📌 <b>이 문서는 "살아있는 문서"다.</b> 의미있는 구조·흐름·계약 변경이 생기면 <a href="#maint" style="color:inherit;text-decoration:underline">§11 유지보수 규칙</a>에 따라 해당 섹션과 상단 <a href="#changelog" style="color:inherit;text-decoration:underline">변경 이력</a>을 갱신할 것.</div>
@@ -479,8 +485,8 @@ bash -n start.sh</code></pre>
 <!-- ============ 10 ============ -->
 <h2 id="limits">10. 알려진 제약 · 미완 (§11 검증 영역)</h2>
 
-<h3>10-0. <code>v0.2.0-beta.3</code> 미해결 이슈 (3차 베타 시점)</h3>
-<p>아래는 <b>2026-08-11 기준으로 열려 있는</b> 이슈다 — <b>5건</b>. 다음 리비전의 작업 목록이며, 해소되면 이 표에서 지우고 §12에 한 줄 남긴다.</p>
+<h3>10-0. <code>v0.2.0-beta.4</code> 미해결 이슈 (4차 베타 시점)</h3>
+<p>아래는 <b>2026-08-11 기준으로 열려 있는</b> 이슈다 — <b>6건</b>. 다음 리비전의 작업 목록이며, 해소되면 이 표에서 지우고 §12에 한 줄 남긴다.</p>
 <div class="scroll"><table>
 <tr><th>#</th><th>증상</th><th>현재 판단</th></tr>
 <tr><td><b>B-1</b><br><span class="muted">1차에서 이월</span></td><td><b>병렬 서브에이전트 — 회수 실패 로그.</b> 기능 자체는 검증됐으나, 서버 로그에 산출물을 <b>회수하지 못했다</b>는 메시지가 계속 남는다.</td><td><b>여전히 미판별</b> — 로그 출력만의 버그인지, 실제로 회수가 안 되는데 서버 안전망(§6 ⑦-b)이 가려주고 있는 것인지 확정되지 않았다. 판별 단서는 §10의 “루프 종료 사유 확정 로깅”과 턴 종료 요약(<code>turn_harvests</code>) 대조. <b>3차 베타에서 판별 수단이 늘었다</b> — 턴 종료 요약이 <code>도구 실패 N건</code>과 실패한 도구명을 함께 찍고, 빈 턴 경고가 "도구 실패 후 포기 / 시작만 하고 끝냄"으로 갈린다(§12 v1.20). 판별 자체는 <b>아직 안 했다</b>.</td></tr>
@@ -488,6 +494,7 @@ bash -n start.sh</code></pre>
 <tr><td><b>B-7</b><br><span class="muted">3차 신규</span></td><td><b>웹 검색 폴백 엔드포인트(<code>lite.duckduckgo.com</code>)가 실사용 환경에서 동작하는지 미실측.</b></td><td><b>측정 불가 지점</b> — 이 서버(데이터센터 IP)에서는 GET·POST 모두 <b>202 봇 챌린지</b>였다. 웹 egress는 <b>사용자 PC</b>에서 나가므로 서버 측정이 배포 환경을 대표하지 않는다. 폴백은 유지하되 챌린지를 실패로 정직하게 보고하도록 해 두었다 — 클라에서 <code>[2번째 시도 · lite.duckduckgo.com]</code> 표기가 실제로 나오는지로 확인할 것.</td></tr>
 <tr><td><b>B-8</b><br><span class="muted">4차 신규</span></td><td><b><code>WebSearch</code>가 "알 수 없는 도구"로 실패</b>(2026-08-10 로그, 3회 연속).</td><td><b>코드 결함이 아니라 배포 불일치</b> — 서버 <code>registry.py</code>·클라 소스 <code>tool-executor.ts</code>·빌드 <code>dist/extension.js</code> 모두에 핸들러가 있다. <b>사용자 PC에 설치된 확장이 핸들러 추가 이전 버전</b>이라 <code>default</code> 분기로 떨어진 것. <b>vsix 재빌드·재설치로만 해소된다</b>(<code>build_client.sh</code>). 같은 계열의 증상은 "서버는 아는 도구인데 클라가 모른다"로 나타나므로, 도구 실패를 보면 <b>확장 버전부터</b> 확인할 것.</td></tr>
 <tr><td><b>B-9</b><br><span class="muted">4차 신규</span></td><td><b>클라 <code>spawn EPERM</code> 재시도가 실환경에서 회복시키는지 미실측.</b></td><td><b>측정 불가 지점</b> — 재현에 AV/EDR이 자식 프로세스 생성을 막는 Windows 환경이 필요하다. 상태머신 자체는 시뮬레이션으로 고정했고(재시도·상한 소진·취소/타임아웃 정합 8/8), 실환경 확인은 재시도 시 <code>console.warn</code>에 <code>spawn EPERM — …ms 후 재시도</code>가 찍히는지로 한다.</td></tr>
+<tr><td><b>B-10</b><br><span class="muted">4차 신규</span></td><td><b>클라 자격증명·설정 경로 수정분이 실환경에서 회복시키는지 부분 미실측.</b> <code>settings.json</code> 쓰기 실패 케이스는 실사고로 확인됐으나, <b>키체인이 동작하지 않는 환경</b>(libsecret 미설치 리눅스·Remote-SSH·컨테이너)에서 <code>⚠ 저장 실패</code> 알림과 <code>EffectiveSettings</code> 오버레이가 실제로 동작하는지는 확인되지 않았다.</td><td><b>측정 불가 지점</b> — 재현에 키체인이 없는 클라 환경이 필요하다. <code>tests/</code>는 <b>서버측 순수 계약만</b> 덮으므로 이 경로에는 자동 테스트가 없다(클라 테스트 인프라 부재는 v1.19에서 <b>착수하지 않기로 결정</b>된 항목이며 그 상태 그대로다). 확인 방법: <code>DeepAssist: Show Logs</code>에 <code>⚠ SecretStorage 저장 실패</code>와 <code>이번 창에서만 메모리 값으로 사용합니다</code>가 찍히는지.</td></tr>
 </table></div>
 <p class="muted">⚠ 1차 베타의 <b>B-2·B-3·B-4는 해소</b>됐다(경위는 <a href="#changelog" style="color:inherit;text-decoration:underline">§12 v1.13</a>). 특히 B-3의 진짜 원인은 서버·클라 어느 쪽도 아닌 <b>리포 밖 LiteLLM <code>config.yaml</code></b>이었다 — 증상 시점이 클라 대개편과 겹쳐 오진을 불렀다. “직전 커밋까지 동작했다”를 인과로 읽지 말 것(경계를 넘는 설정 변경은 git log에 남지 않는다).</p>
 
@@ -534,6 +541,7 @@ LiteLLM 경유 경로는 <b>분리된 절차</b>로 확인한다: 리포 루트 
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.24</b></td><td>2026-08-11</td><td><code>24dae04+</code></td><td><b>4차 베타 릴리스 <code>v0.2.0-beta.4</code> 표기 — 설정 실효값을 파일에서 떼어냈다(클라 <code>v0.1.35</code>).</b> v1.23에서 확정한 남은 결함(키의 <b>저장 키</b>는 webview 메모리, <b>조회 키</b>는 <code>settings.json</code>)을 제거했다. 새 <code>util/effective-settings.ts</code>의 <code>EffectiveSettings</code>를 <b><code>WSClient</code>(조회)와 <code>SettingsViewProvider</code>(저장)가 같은 인스턴스로 공유</b>한다 — 쓰기에 실패하면 그 값을 <b>이번 창 한정</b> 오버레이로 들고 있고, 쓰기가 복구되면 <b>즉시 버린다</b>(남겨두면 다른 창·직접 편집이 이 창에서만 무시되는 더 찾기 어려운 문제가 된다). ⚠ <b>우회가 아니다</b> — 쓰기 실패 알림은 그대로 띄우고 오버레이는 로그에 남으며 재시작하면 사라진다. <code>CredentialStore.get('')</code>도 이제 조용히 빈 문자열을 돌려주지 않고 <b>"키 문제가 아니라 프로바이더 선택이 유실된 것"</b>이라고 로그에 남긴다(래치 1회) — 이번 사고에서 진단이 정반대로 갈 뻔한 지점이다. <b>신규 미해결 B-10</b>: 키체인이 동작하지 않는 환경에서의 알림·오버레이 동작은 미실측(재현 환경 필요, 클라 자동 테스트 없음).</td></tr>
 <tr><td><b>v1.23</b></td><td>2026-08-11</td><td><code>5407b77+</code></td><td><b>실배포 확정 — 사용자 <code>settings.json</code>의 콤마 누락 하나가 "키를 입력해도 인증 실패"로 나타났다.</b> VSCode는 <b>문법 오류가 있는 <code>settings.json</code>에 프로그램적 쓰기를 전부 거부</b>하므로 <code>cfg.update(…, Global)</code>이 모두 실패했고, <code>gtas.llmProvider</code>가 <code>package.json</code> 기본값 <code>""</code>에 고정됐다. 키는 webview의 <code>currentProvider</code>(<code>OpenAI</code>) 칸에 <b>정상 저장돼 있었는데</b> <code>sendPrompt</code>는 <code>cfg.get('llmProvider')</code> = <code>""</code> 칸에서 찾아 빈 값을 보냈다 → 서버가 <code>.env</code> 기본값 OpenAI로 폴백 → <code>MissingCredential</code>. ⚠ <b>진단 3종이 순서대로 범위를 좁혔다</b>: 서버의 <code>api_key_source</code>가 "클라 쪽이 비었다"를 확정 → 설정 쓰기 실패 알림이 이유를 지목 → <b>키체인 알림이 뜨지 않은 것</b>이 "키 자체는 저장됐다"를 알려 시선을 설정 쪽으로 옮겼다(무음을 없애 두면 <b>침묵이 정보가 된다</b>). <b>남은 코드 결함</b>: 키의 <b>저장 키</b>(webview 메모리)와 <b>조회 키</b>(settings.json)의 출처가 달라 설정 쓰기 실패 시 갈린다 — 설정 쓰기 실패 시 쓸 인메모리 실효값을 확장이 들고 있어야 한다. 문서: README 진단 표 2행 신설 · 트러블슈팅 · <code>docs/rev_history/2026-08-11_credential-delivery-unmasked.html</code> §5.1~5.2·§6·§7 갱신.</td></tr>
 <tr><td><b>v1.22</b></td><td>2026-08-11</td><td><code>e9b973f+</code></td><td><b>서버 로그 기본 레벨 INFO → WARNING</b>(<code>.env.sample</code> + <code>config.py</code> + <code>main.py</code> 폴백 3곳 정렬). <b>왜</b> — 이 서버는 단일 프로세스에 여러 사용자 세션이 함께 타고 로그에 <b>세션 식별자가 없다</b>. INFO에서는 전원의 턴 로그가 교차해 경고가 묻힌다(직전 자격증명 진단에서 실제로 걸림돌이었다). ⚠ <b>대가</b>: <code>query 시작 — model=…, base_url=…</code>(에이전트가 <b>어디로 나갔는가</b>의 유일한 관측 지점)와 <code>클라이언트 OS 인식</code>·정상 종료 요약이 기본에서 사라진다 — 진단 시 <code>DEEPASSIST_LOG_LEVEL=INFO</code>로 올려야 하며 README 진단 표 2행에 그 전제를 명시했다. <code>DEEPASSIST_BRIDGE_DIAG=1</code>은 이제 <b>단독으로는 무효</b>다(INFO와 병용). 판정 신호(자격증명 없음·barren·잘린 턴)는 WARNING 이상이라 기본값에서도 보인다. 함께: <code>.env.sample</code>의 <code>OPENAI_MODEL</code>을 배포 환경 값(<code>openai/GLM-5.2</code>)으로 갱신 — 이 값은 그대로 <code>ANTHROPIC_MODEL</code>로 나가므로 <b>LiteLLM <code>model_name</code>과 정확히 일치</b>해야 한다(ADR-0004). 프리픽스를 임의로 조정하면 <b>연결 테스트는 통과하는데 실행만 404</b>가 된다.</td></tr>
 <tr><td><b>v1.21</b></td><td>2026-08-11</td><td><code>19c6718+</code></td><td><b>서버 로그 8종 관측분 대응 — "안내가 도달하지 않는다" 3건 + 클라 분류 결함 2건(클라 <code>v0.1.33</code>).</b> <b>①</b> 2026-08-05에 넣은 인터프리터 실측 안내가 <b>도달하지 못해</b> <code>exit 127</code>이 재발했다. 원인은 <b>"실측했는데 하나도 없었다"와 "실측 자체가 없다"를 같은 값으로 뭉갠 것</b> — 클라 <code>_probeInterpreters</code>가 셋 다 못 찾으면 <code>null</code>을 보냈고, 서버는 그것을 "메타 없음"으로 읽어 <b>안내를 통째로 생략</b>했다. 클라는 이제 <code>{}</code>(프로브는 돌았음)와 <code>null</code>(수단 없음)을 구분해 보내고, 서버는 <code>{}</code>에 <b>"모른다 — 있다고 가정하지 말고 <code>command -v</code>로 확인하라"</b>는 문단을 낸다(§5 표). ⚠ "없다"고 <b>단정하지 않는다</b> — 비대화형 셸에서 안 잡혔을 뿐이고, 확인 명령은 <code>_INTERPRETER_KEYS</code>에서 파생시켜 드리프트를 막았다. <b>②</b> 같은 <b>안내 도달</b> 문제가 Bash 실패 전반에 있었다(127·타임아웃 300s·128·시그널 종료 <code>null</code>이 각각 한 턴에 반복). 시스템 프롬프트는 턴 시작에 한 번 읽히지만 <b>도구 결과는 실패 순간에 반드시 읽힌다</b> — 이미 검증된 <code>_track_missing_path</code>와 같은 구조로 <code>_maybe_bash_hint</code>가 <b>실패 본문에 유형별 안내를 주입</b>한다(127은 빠진 명령 이름을 뽑아 <code>command -v &lt;그 명령&gt;</code>으로 구체화, 타임아웃은 상한 값·<code>timeout 60 …</code>·백그라운드, 128은 재시도 금지·<b>stdout 부분 결과 활용</b>·저장소 확인, <code>null</code>은 <code>pkill -P $$</code>/<code>kill -- -$$</code> 금지·<code>pid=$!</code>/<code>pgrep -f</code>로 범위 좁히기). ⚠ <b>판정은 건드리지 않았다</b> — <code>null</code>을 success로 정규화하자는 안은 <b>기각</b>(SIGSEGV 같은 진짜 크래시를 삼킨다). 안내는 <b>하나만</b> 붙고 <code>[서버 안내]</code> 마커로 중복을 막는다. <b>③</b> 클라 <code>bash()</code>의 <code>spawn EPERM</code>에 <b>재시도가 없었다</b> — Write/Edit(<code>_writeFileRobust</code>)엔 이미 EPERM/EBUSY/EACCES 재시도가 있는데 spawn만 빠져, AV/EDR의 <b>일시</b> 거부에 턴이 즉시 실패했다. <code>attachChild()</code>로 재구성해 2회 재시도(120·400ms). ⚠ <b>타임아웃은 전체 경과 기준</b>이라 재시도로 연장되지 않고, 대기 중 취소·타임아웃이 오면 새 프로세스를 띄우지 않는다. <b>④</b> <code>exit 1</code> 가드가 <code>echo</code> 마커 한 줄에 뚫렸다 — 모델의 <code>echo "=== X ==="; python -c '…'</code> 패턴에서 <code>stdout이 비었음</code> 가드가 거짓이 되어 stderr의 <code>Traceback</code>/<code>FileNotFoundError</code>를 <b>보지도 않고</b> success로 정규화했다(v1.20이 세운 세 조건 중 하나가 무력화). 가드를 <b>"비었는가"에서 "실질이 있는가"</b>로 바꿨다(<code>_stdoutHasSubstance</code>). ⚠ 장식 판정은 <b>보수적</b>이다 — 넓히면 <code>v0.1.26</code>이 없앤 WARNING 도배가 재발하므로, <code>===</code>/<code>---</code>/<code>***</code>/<code>~~~</code>로만 이뤄지거나 그것으로 둘러싸인 라벨만 장식으로 보고 나머지는 전부 "실질 있음"이다. 검증: 서버 <b>테스트 신규 32건</b>(<code>tests/test_bash_hint.py</code> 27 + <code>test_interpreter_note.py</code> 보강) + <b>음성 대조</b>(시그널 안내 제거 시 4/6 실패) · 클라 <code>tsc --noEmit</code>+<code>esbuild</code> · spawn 재시도 <b>상태머신 시뮬레이션 8/8</b>(취소·타임아웃 정합 포함) · 장식 판정 대조표 16/16. ⚠ <b>남은 것</b>: <code>WebSearch</code> "알 수 없는 도구"는 <b>배포 불일치</b>다 — 소스·빌드엔 핸들러가 있고 사용자 PC 확장이 구버전이라 <b>vsix 재설치로만</b> 해소된다. 클라 EPERM 실측은 AV 잠금 환경 필요(미실측). 문서: 트러블슈팅 3건(tools·orchestration·vscode-client) · 도메인 <code>CLAUDE.md</code> 불변식 갱신.</td></tr>
@@ -565,7 +573,7 @@ LiteLLM 경유 경로는 <b>분리된 절차</b>로 확인한다: 리포 루트 
 </table></div>
 
 <footer>
-  DeepAssist 구조 설명 가이드 · 릴리스 <code>v0.2.0-beta.3</code>(3차 베타) · 기준 커밋 <code>d439411+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
+  DeepAssist 구조 설명 가이드 · 릴리스 <code>v0.2.0-beta.4</code>(4차 베타) · 기준 커밋 <code>24dae04+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
 </footer>
 
 </div>

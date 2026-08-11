@@ -9,6 +9,7 @@
  */
 
 import * as vscode from 'vscode';
+import { EffectiveSettings } from '../util/effective-settings';
 
 // WebSocket 메시지 타입 (shared/protocol.py와 동일)
 export type MessageType =
@@ -115,11 +116,16 @@ export class WSClient {
     // API Key는 settings.json이 아니라 OS 키체인에 있다(CredentialStore). sendPrompt가
     // 동기 경로라 동기 get()만 쓴다 — 값은 activate에서 미리 로드해 캐시돼 있다.
     private credentials: CredentialReader | null = null;
+    // 설정 실효값의 단일 출처. 설정 패널(`settings-view.ts`)과 **같은 인스턴스**를 공유해야
+    // 저장한 값과 조회하는 값이 갈리지 않는다.
+    private settings: EffectiveSettings;
 
-    constructor(url: string, token: string = '', credentials?: CredentialReader) {
+    constructor(url: string, token: string = '', credentials?: CredentialReader,
+                settings?: EffectiveSettings) {
         this.url = url;
         this.token = token;
         this.credentials = credentials ?? null;
+        this.settings = settings ?? new EffectiveSettings('gtas');
     }
 
     private getInfo(): ConnectionInfo {
@@ -316,7 +322,11 @@ export class WSClient {
         // Settings 패널의 프로바이더·모델·엔드포인트·키를 매 요청마다 동봉한다.
         // 서버는 provider_config가 채워져 있으면 .env 기본값보다 이쪽을 우선 적용하므로,
         // 패널에서 바꾸면 다음 프롬프트부터 즉시 반영된다.
-        const cfg = vscode.workspace.getConfiguration('gtas');
+        // ⚠ `vscode.workspace.getConfiguration()`을 직접 읽지 말 것 — `settings.json` 쓰기가
+        //   실패하면(예: 사용자 파일의 JSON 문법 오류) 여기만 기본값으로 되돌아가, 설정 패널이
+        //   저장한 프로바이더와 **다른 칸에서 키를 조회하게** 된다(2026-08-11 실사고).
+        //   실효값은 `EffectiveSettings` 하나가 결정한다 — 설정 패널도 같은 객체를 쓴다.
+        const cfg = this.settings;
         // 설정 패널에서 고른 값을 **그대로** 보낸다. 빈값이면 서버가 .env로 폴백하며, 그
         // 규칙은 llm/base.py의 resolve() 한 곳에 있다(연결 테스트와 공유).
         //

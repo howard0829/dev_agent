@@ -194,6 +194,14 @@ UI 쪽 짝: 실행 중 상태(입력 잠금)를 푸는 `restoreIdleState()`는 `
   자격증명이 된다.
 - **키는 프로바이더별로 나뉘어 있다**(`get(provider)`). 인자를 없애 하나로 되돌리면 OpenAI 키가
   사내 vLLM 엔드포인트로 실려 나간다 — ADR-0002가 막으려는 바로 그 누출이다.
+- ⚠ **설정 실효값은 `util/effective-settings.ts`의 `EffectiveSettings` 하나가 결정한다.**
+  `sendPrompt`에서 `vscode.workspace.getConfiguration('gtas')`를 **직접 읽지 말 것** — 설정 패널은
+  webview 메모리 값으로 키를 저장하는데 조회만 `settings.json`을 보면, 그 파일에 쓰지 못하는 순간
+  둘이 갈려 **키가 있는데도 다른 칸에서 찾는다**(2026-08-11: 사용자 `settings.json`의 콤마 하나가
+  "프로바이더 선택 소실 → 턴 거부"까지 번졌다 — VSCode는 문법 오류가 있는 `settings.json`에
+  프로그램적 쓰기를 **전부 거부**한다). `WSClient`와 `SettingsViewProvider`가 **같은 인스턴스**를
+  공유해야 하며, 쓰기 성공 시 오버레이는 **즉시 버린다**(남기면 다른 창의 변경이 이 창에서만
+  무시된다). 오버레이는 우회가 아니다 — 쓰기 실패 알림은 그대로 띄운다.
 - **저장은 `input` 이벤트로 자동 저장한다 — 저장 버튼을 만들지 말 것.** 예전에는 `change`
   (= blur/Enter)에만 걸려 있어, 키를 입력하고 포커스를 빼기 전에 패널을 접으면(뷰 dispose)
   입력값이 **조용히 사라졌다**. 해법은 사용자에게 클릭을 하나 더 시키는 것이 아니다 —
