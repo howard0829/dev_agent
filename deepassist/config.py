@@ -93,11 +93,19 @@ TOOL_TIMEOUT = float(os.getenv("DEEPASSIST_TOOL_TIMEOUT", "300"))
 # 이 시간을 넘으면 heartbeat가 와도 강제 타임아웃. 대형 빌드 여유를 위해 기본 30분.
 TOOL_MAX_TIMEOUT = float(os.getenv("DEEPASSIST_TOOL_MAX_TIMEOUT", "1800"))
 CORS_ORIGINS = [o.strip() for o in os.getenv("DEEPASSIST_CORS_ORIGINS", "*").split(",")]
-# 문제 진단 시 DEBUG로 올리면 SDK 메시지 타입·상세 로그가 노출된다.
-LOG_LEVEL = os.getenv("DEEPASSIST_LOG_LEVEL", "INFO").upper()
+# 로그 레벨. 기본 WARNING — **다중 사용자 서버의 로그는 전원의 것이 한 스트림에 섞인다.**
+# INFO로 두면 턴마다 수십 줄이 교차해 정작 봐야 할 경고가 묻힌다.
+# 올려서 볼 것: INFO = 턴 라이프사이클(OS 인식·루프 종료 사유·수집 결과),
+#              DEBUG = SDK 메시지 타입까지.
+# ⚠ 판정에 쓰이는 신호(자격증명 없음·barren 판정·예산 만료로 잘린 턴)는 모두 WARNING 이상이라
+#   기본값에서도 보인다. 새 진단 신호를 INFO로 넣으면 기본 배포에서 보이지 않는다는 뜻이니,
+#   "문제를 알리는" 로그는 WARNING으로 둘 것.
+LOG_LEVEL = os.getenv("DEEPASSIST_LOG_LEVEL", "WARNING").upper()
 # 위임 브리지 왕복 진단 로그. 켜면 request 진입·tool_result 수신을 INFO로 노출(왕복 추적),
 # 끄면 debug로 낮춰 볼륨을 억제한다(위임 호출마다 1줄이라 폴더 리뷰 시 과다). 기본 off.
 # 전체 DEBUG(LOG_LEVEL) 없이도 브리지 경로만 관측하고 싶을 때 사용.
+# ⚠ LOG_LEVEL 기본이 WARNING이므로 이 노브만 켜면 아무것도 보이지 않는다 —
+#   BRIDGE_DIAG=1은 DEEPASSIST_LOG_LEVEL=INFO와 **함께** 써야 한다.
 BRIDGE_DIAG = _bool("DEEPASSIST_BRIDGE_DIAG", False)
 # Agent SDK 서브프로세스의 작업 디렉토리(서버측). session.workspace(클라 경로)를 쓰면
 # SDK가 'Working directory does not exist'로 실패한다(멀티 OS 불변식). 빈 서버 디렉토리 사용.

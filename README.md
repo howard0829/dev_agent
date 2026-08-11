@@ -379,8 +379,8 @@ pip install -r requirements-dev.txt && python -m pytest tests/ -q   # 테스트 
 
 | 증상 | 확인 |
 |---|---|
-| 응답 없음 / 모델 오류 | 서버 로그의 `query 시작 — model=..., base_url=...` 한 줄. `base_url`은 LiteLLM(4000)이어야 하고 `model`은 LiteLLM `model_name`과 일치해야 한다 |
-| 위임 도구 실패 | `DEEPASSIST_BRIDGE_DIAG=1`로 위임 왕복(request↔tool_result) 추적. `DEEPASSIST_LOG_LEVEL=DEBUG`는 SDK 메시지까지 노출 |
+| 응답 없음 / 모델 오류 | **먼저 `DEEPASSIST_LOG_LEVEL=INFO`로 올린다**(기본 WARNING). 그러면 `query 시작 — model=..., base_url=...` 한 줄이 보인다 — `base_url`은 LiteLLM(4000)이어야 하고 `model`은 LiteLLM `model_name`과 일치해야 한다 |
+| 위임 도구 실패 | `DEEPASSIST_BRIDGE_DIAG=1` + **`DEEPASSIST_LOG_LEVEL=INFO`**(둘을 함께 — 진단 로그가 INFO로 나가므로 기본 WARNING에서는 켜도 보이지 않는다)로 위임 왕복(request↔tool_result) 추적. `DEEPASSIST_LOG_LEVEL=DEBUG`는 SDK 메시지까지 노출 |
 | 도구 타임아웃 | `DEEPASSIST_TOOL_TIMEOUT`(기본 300s, heartbeat로 연장) / `DEEPASSIST_TOOL_MAX_TIMEOUT`(절대 상한 1800s) |
 | RAG 도구가 안내 메시지만 반환 | RAG 의존성 미설치 또는 `KNOWLEDGE_BASE_DIR` 비어 있음 |
 | 문서 DB가 목록에 안 보임 | 코드 RAG로 구축된 DB(`symbol_index.pkl`/`project_meta.pkl` 보유)는 폐기되어 제외된다. 마크다운으로 재구축 필요 |

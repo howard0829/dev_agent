@@ -97,7 +97,9 @@ async def health():
 def main() -> None:
     import uvicorn
     logging.basicConfig(
-        level=getattr(logging, config.LOG_LEVEL, logging.INFO),
+        # ⚠ 폴백은 config의 기본값과 같아야 한다 — 오타(`WARN` 등)로 여기 떨어졌을 때
+        #   의도보다 시끄러워지면 "기본이 WARNING"이라는 문서가 거짓말이 된다.
+        level=getattr(logging, config.LOG_LEVEL, logging.WARNING),
         format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
     )
     uvicorn.run(app, host=config.DEEPASSIST_HOST, port=config.DEEPASSIST_PORT)
