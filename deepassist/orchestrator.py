@@ -201,17 +201,50 @@ def _format_interpreters(raw: object) -> str:
     return " · ".join(parts)
 
 
+def _interpreter_probe_failed_note() -> str:
+    """클라가 실측을 시도했으나 등록 런타임을 **하나도** 잡지 못했을 때의 안내 문단.
+
+    침묵하면 모델이 "리눅스니 python3는 있겠지"로 채워 exit 127을 낸다. 그렇다고 "없다"고
+    단정할 수도 없다 — 비대화형 셸에서 안 잡혔을 뿐 대화형 셸엔 있을 수 있다(pyenv·conda).
+    사실 그대로 **"모른다"** 를 말하고, 필요하면 **직접 확인하라**고 시킨다.
+    """
+    probed = " · ".join(_INTERPRETER_KEYS)
+    # 확인 명령도 레지스트리에서 파생한다 — 대상을 늘렸을 때 안내만 낡는 드리프트 방지.
+    probe_cmd = " || ".join(f"command -v {k}" for k in _INTERPRETER_KEYS[:2])
+    return (
+        f"\n사용자 PC 셸에서 런타임을 실측했으나 **{probed} 중 아무것도 잡지 못했다**."
+        " bash 도구는 비대화형 셸로 실행되어 pyenv·conda·`~/.local/bin`처럼 init 스크립트로만"
+        " PATH에 들어가는 것은 잡히지 않는다 — 즉 **셸에 있는지 없는지 모르는 상태**이지"
+        " 없다고 확정된 것이 아니다."
+        " **있다고 가정하고 명령을 짜지 마라(exit 127로 끝난다).**"
+        f" 파이썬·노드가 필요하면 먼저 `{probe_cmd}`로 실제 위치를"
+        " 확인하고, 나온 경로로 실행하라. 확인되지 않으면 read/glob/grep으로 대체하라."
+        " **그 밖의 명령(git·npm·cargo 등)은 실측 대상이 아니므로 종전대로 시도하라.**"
+    )
+
+
 def _interpreter_note(raw: object) -> str:
-    """실측 런타임 안내 문단. 실측값이 없으면 빈 문자열(호출부가 아무것도 덧붙이지 않는다).
+    """실측 런타임 안내 문단. 실측 자체가 없었으면 빈 문자열(호출부가 아무것도 덧붙이지 않는다).
 
     ⚠ **실측 범위를 반드시 함께 밝힌다.** "목록에 없으면 없다고 보라"만 쓰면 모델이 그것을
       일반화해 `git`·`npm`·`cargo`처럼 **실측한 적도 없는 명령까지 "없다"로 읽고 회피**한다.
       추측을 없애려던 지시가 반대편 과잉을 만드는 것이다(로컬 모델일수록 위험하다).
       범위 문구는 `_INTERPRETER_KEYS`에서 파생시킨다 — 대상을 늘렸을 때 안내만 낡는 드리프트를
       구조적으로 막는다.
+
+    ⚠ **"실측했는데 하나도 없었다"와 "실측 자체가 없다"는 다른 사건이다**(2026-08-10 실측).
+      둘 다 빈 문자열로 뭉개던 시절, Linux 클라에서 셋 다 못 잡힌 세션이 "메타 없음"으로
+      붕괴해 **아무 안내도 붙지 않았고**, 모델의 "리눅스니 python3는 있겠지"가 그대로 살아
+      exit 127이 됐다. 클라는 프로브가 돌았지만 소득이 없으면 **빈 dict**를, 실측 수단
+      자체가 없으면(cmd 폴백·spawn 실패) **null**을 보낸다(`workspace-metadata.ts`).
+      여기서 그 둘을 갈라 각각 다른 안내를 낸다.
     """
     runtimes = _format_interpreters(raw)
     if not runtimes:
+        # dict가 왔다 = 클라가 프로브를 돌렸다. 정제 결과가 비었으면 **셋 다 못 잡은 것**이다.
+        # (null/비-dict = 실측 수단이 없었다 → 종전대로 침묵. 없는 사실을 지어내지 않는다.)
+        if isinstance(raw, dict):
+            return _interpreter_probe_failed_note()
         return ""
     probed = " · ".join(_INTERPRETER_KEYS)
     return (

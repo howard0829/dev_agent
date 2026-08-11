@@ -845,7 +845,7 @@ export class ToolExecutor {
         let col = 0;
         for (const ch of lead) col = ch === '\t' ? col + 4 - (col % 4) : col + 1;
         const body = line.slice(lead.length).replace(/[ \t]+/g, ' ').replace(/\s+$/, '');
-        return `${col} ${body}`;
+        return `${col} ${body}`;
     }
 
     /**
@@ -1279,15 +1279,20 @@ export class ToolExecutor {
             const outChunks: Buffer[] = [];
             const errChunks: Buffer[] = [];
             let resolved = false;
-            const child = cp.spawn(shell.executable, [...shell.argsPrefix, command], {
-                cwd,
-                shell: false,
-                windowsHide: true,
-            });
+            let current: cp.ChildProcess | null = null;   // 재시도 중이면 null일 수 있다
+            let retries = 0;
+            let retryTimer: NodeJS.Timeout | null = null;
+            const spawnOpts = { cwd, shell: false, windowsHide: true } as const;
+            const killCurrent = () => { try { current?.kill('SIGKILL'); } catch (_) { /* 무시 */ } };
+            const clearRetry = () => { if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; } };
+
+            // ⚠ 타임아웃은 **전체 경과** 기준이다(재시도마다 리셋하지 않는다) — 리셋하면
+            //   서버 왕복 상한과 어긋나 서버가 먼저 포기한 뒤에도 사용자 PC에서 계속 돈다.
             const timer = setTimeout(() => {
                 if (resolved) return;
                 resolved = true;
-                try { child.kill('SIGKILL'); } catch (_) { /* 무시 */ }
+                clearRetry();
+                killCurrent();
                 resolve({
                     output: `❌ 명령 타임아웃 (${timeoutSec}초 초과): ${command.slice(0, 80)}`,
                     success: false,
@@ -1298,81 +1303,183 @@ export class ToolExecutor {
                 if (resolved) return;
                 resolved = true;
                 clearTimeout(timer);
-                try { child.kill('SIGKILL'); } catch (_) { /* 무시 */ }
+                clearRetry();
+                killCurrent();
                 resolve({
                     output: `⏹️ 서버가 요청을 취소해 명령을 중단했습니다: ${command.slice(0, 80)}`,
                     success: false,
                 });
             };
             if (signal) {
-                if (signal.aborted) { onAbort(); return; }
+                if (signal.aborted) { onAbort(); return; }   // 아직 spawn 전 — 프로세스를 만들지 않는다
                 signal.addEventListener('abort', onAbort, { once: true });
             }
-            child.stdout?.on('data', (d: Buffer) => { outChunks.push(d); });
-            child.stderr?.on('data', (d: Buffer) => { errChunks.push(d); });
-            child.on('error', (e) => {
-                if (resolved) return;
-                resolved = true;
-                clearTimeout(timer);
-                resolve({
-                    output: `❌ 셸 실행 오류 (${shell.label}): ${e.message}`,
-                    success: false,
+
+            /**
+             * 자식 프로세스 하나에 수집·분류 핸들러를 건다. **재시도 때 다시 불린다**.
+             *
+             * ⚠ `spawn EPERM`은 명령이 잘못된 것이 아니라 **OS가 자식 프로세스 생성을 잠깐
+             *   막은 것**이다(Windows의 안티바이러스/EDR·그룹 정책에서 관측). Write/Edit 경로엔
+             *   이미 EPERM/EBUSY/EACCES 재시도가 있는데 여기만 없어, 한 번 걸리면 턴이 즉시
+             *   실패했다 — 잠깐 뒤면 성공했을 명령이다.
+             */
+            // ⚠ 반환형을 명시한다 — 본문에서 자기 자신을 부르므로(재시도) 추론만으로는
+            //   "직접/간접 자기 참조" 오류가 난다.
+            const attachChild = (c: cp.ChildProcess): void => {
+                current = c;
+                c.stdout?.on('data', (d: Buffer) => { outChunks.push(d); });
+                c.stderr?.on('data', (d: Buffer) => { errChunks.push(d); });
+                c.on('error', (e: NodeJS.ErrnoException) => {
+                    if (resolved) return;
+                    const code = e.code || '';
+                    if (ToolExecutor.SPAWN_RETRYABLE.has(code)
+                        && retries < ToolExecutor.SPAWN_RETRY_DELAYS_MS.length) {
+                        const delay = ToolExecutor.SPAWN_RETRY_DELAYS_MS[retries];
+                        retries += 1;
+                        current = null;
+                        console.warn(`[DeepAssist] spawn ${code} — ${delay}ms 후 재시도 `
+                            + `(${retries}/${ToolExecutor.SPAWN_RETRY_DELAYS_MS.length}): ${shell.label}`);
+                        retryTimer = setTimeout(() => {
+                            retryTimer = null;
+                            if (resolved) return;   // 그 사이 타임아웃·취소로 끝났으면 다시 띄우지 않는다
+                            try {
+                                attachChild(cp.spawn(shell.executable, [...shell.argsPrefix, command], spawnOpts));
+                            } catch (err: any) {
+                                if (resolved) return;
+                                resolved = true;
+                                clearTimeout(timer);
+                                resolve({
+                                    output: `❌ 셸 실행 오류 (${shell.label}): ${err?.message || err}`,
+                                    success: false,
+                                });
+                            }
+                        }, delay);
+                        return;
+                    }
+                    resolved = true;
+                    clearTimeout(timer);
+                    clearRetry();
+                    resolve({
+                        output: `❌ 셸 실행 오류 (${shell.label}): ${e.message}`
+                            + (retries ? ` (spawn 재시도 ${retries}회 후에도 실패)` : ''),
+                        success: false,
+                    });
                 });
-            });
-            child.on('close', (code) => {
-                if (resolved) return;
-                resolved = true;
+                c.on('close', (code) => {
+                    if (resolved) return;
+                    resolved = true;
+                    clearTimeout(timer);
+                    clearRetry();
+                    const out = decodeProcessOutput(outChunks);
+                    const err = decodeProcessOutput(errChunks);
+                    let combined = '';
+                    if (out.text.trim()) combined += out.text.trim();
+                    if (err.text.trim()) combined += (combined ? '\n' : '') + `[stderr]\n${err.text.trim()}`;
+                    if (!combined) combined = '(출력 없음)';
+                    // 10000자 잘림 — 줄 경계
+                    if (combined.length > 10000) {
+                        const head = combined.slice(0, 5000);
+                        const tail = combined.slice(-3000);
+                        const skipped = combined.length - head.length - tail.length;
+                        combined = `${head}\n\n... (${skipped}자 생략) ...\n\n${tail}`;
+                    }
+                    // 디코딩에 실패했으면 **조용히 넘기지 않는다** — 깨진 텍스트를 그럴듯한
+                    // 결과로 서버(LLM)에 올리는 것이 이 결함의 실제 피해였다.
+                    const warning = out.warning || err.warning;
+                    if (warning) combined = `⚠ ${warning}\n${combined}`;
+                    // exit 1은 **정상 동작의 부산물임이 입증된** 종료 코드다 — grep의 "매치 없음",
+                    // test/[ ]의 "거짓", 검증 스크립트의 "불일치 발견"이 모두 1로 끝난다. 이걸
+                    // 실패로 보고하면 서버가 호출마다 `도구 실패 상세` WARNING을 찍어 **진짜 회귀가
+                    // 그 노이즈에 묻힌다**. 게다가 `_delegate`가 is_error로 SDK에 넘겨 모델까지
+                    // "실패"로 읽는다.
+                    // ⚠ 낮추는 것은 **exit 1 하나뿐**이다. 2 이상(오용·오류), 127(명령 없음),
+                    //   시그널 종료(code=null), 타임아웃은 그대로 실패로 보고한다 — 오류를 삼켜
+                    //   조용하게 만들지 않는다(CLAUDE.md 최우선 원칙).
+                    // 어느 쪽이든 종료 코드는 출력에 남긴다: 모델이 "0이 아니었다"를 알아야
+                    // 매치 없음과 성공을 구분한다.
+                    // ⚠ 단 `exit 1` **전부**가 정상 부산물인 것은 아니다. `cat /없는경로`는 exit 1로
+                    //   떨어지는 **진짜 실패**인데(실측: `ls`는 GNU coreutils에서 2라 이미 실패로
+                    //   잡히지만 `cat`·`cp`·`rm`·`mkdir`·`cd`는 1이다) 이것까지 success로 정규화하면
+                    //   ① 서버 barren 판정이 실패한 시도를 산출물 활동으로 세고(orchestrator
+                    //   `turn_failed_tool_ids`) ② 모델도 `is_error=false`로 받는다. 그래서 **입증된
+                    //   실패 시그니처**가 stderr에 있을 때만 실패로 되돌린다(_stderrLooksRealFailure).
+                    if (code === 0) {
+                        resolve({ output: combined, success: true });
+                    } else if (code === 1) {
+                        // stdout에 **실질 결과**가 있으면 명령이 무언가는 해냈다 — 이 가드가 없으면
+                        // pytest·npm test·tsc처럼 결과를 stdout에 쏟고 1로 끝나는 정상 부산물이
+                        // 전부 실패로 뒤집혀 `0.1.26`에서 없앤 WARNING 도배가 그대로 재발한다
+                        // (실측 대조: `python3 -m pytest …; echo ok; exit 1`은 stderr에 'No module
+                        //  named pytest'가 있어도 stdout이 있어 benign으로 남는다).
+                        // ⚠ "비었는가"가 아니라 "**실질이 있는가**"로 묻는다(_stdoutHasSubstance).
+                        //   실측(2026-08-10): `echo "=== X ==="; python -c '…'`처럼 구분자 echo와
+                        //   실패 스크립트를 한 명령으로 묶으면, 마커 한 줄 때문에 stdout이
+                        //   "비지 않음"이 되어 stderr의 Traceback/FileNotFoundError가 통째로
+                        //   무시되고 **진짜 실패가 success로 둔갑**했다.
+                        const sig = this._stdoutHasSubstance(out.text)
+                            ? null
+                            : this._stderrLooksRealFailure(err.text);
+                        resolve(sig
+                            ? { output: `⚠️ 종료 코드: 1 (${sig})\n${combined}`, success: false }
+                            : { output: `⚠️ 종료 코드: 1\n${combined}`, success: true });
+                    } else {
+                        // code === null = 시그널 종료(SIGKILL/SIGTERM). 템플릿에 문자열 "null"이
+                        // 박히고 서버 `_maybe_bash_hint`가 그것을 보고 원인 안내를 붙인다 —
+                        // **여기서 성공으로 둔갑시키지 않는다**(진짜 크래시를 삼키게 된다).
+                        resolve({ output: `⚠️ 종료 코드: ${code}\n${combined}`, success: false });
+                    }
+                });
+            };
+
+            try {
+                attachChild(cp.spawn(shell.executable, [...shell.argsPrefix, command], spawnOpts));
+            } catch (e: any) {
                 clearTimeout(timer);
-                const out = decodeProcessOutput(outChunks);
-                const err = decodeProcessOutput(errChunks);
-                let combined = '';
-                if (out.text.trim()) combined += out.text.trim();
-                if (err.text.trim()) combined += (combined ? '\n' : '') + `[stderr]\n${err.text.trim()}`;
-                if (!combined) combined = '(출력 없음)';
-                // 10000자 잘림 — 줄 경계
-                if (combined.length > 10000) {
-                    const head = combined.slice(0, 5000);
-                    const tail = combined.slice(-3000);
-                    const skipped = combined.length - head.length - tail.length;
-                    combined = `${head}\n\n... (${skipped}자 생략) ...\n\n${tail}`;
-                }
-                // 디코딩에 실패했으면 **조용히 넘기지 않는다** — 깨진 텍스트를 그럴듯한
-                // 결과로 서버(LLM)에 올리는 것이 이 결함의 실제 피해였다.
-                const warning = out.warning || err.warning;
-                if (warning) combined = `⚠ ${warning}\n${combined}`;
-                // exit 1은 **정상 동작의 부산물임이 입증된** 종료 코드다 — grep의 "매치 없음",
-                // test/[ ]의 "거짓", 검증 스크립트의 "불일치 발견"이 모두 1로 끝난다. 이걸
-                // 실패로 보고하면 서버가 호출마다 `도구 실패 상세` WARNING을 찍어 **진짜 회귀가
-                // 그 노이즈에 묻힌다**. 게다가 `_delegate`가 is_error로 SDK에 넘겨 모델까지
-                // "실패"로 읽는다.
-                // ⚠ 낮추는 것은 **exit 1 하나뿐**이다. 2 이상(오용·오류), 127(명령 없음),
-                //   시그널 종료(code=null), 타임아웃은 그대로 실패로 보고한다 — 오류를 삼켜
-                //   조용하게 만들지 않는다(CLAUDE.md 최우선 원칙).
-                // 어느 쪽이든 종료 코드는 출력에 남긴다: 모델이 "0이 아니었다"를 알아야
-                // 매치 없음과 성공을 구분한다.
-                // ⚠ 단 `exit 1` **전부**가 정상 부산물인 것은 아니다. `cat /없는경로`는 exit 1로
-                //   떨어지는 **진짜 실패**인데(실측: `ls`는 GNU coreutils에서 2라 이미 실패로
-                //   잡히지만 `cat`·`cp`·`rm`·`mkdir`·`cd`는 1이다) 이것까지 success로 정규화하면
-                //   ① 서버 barren 판정이 실패한 시도를 산출물 활동으로 세고(orchestrator
-                //   `turn_failed_tool_ids`) ② 모델도 `is_error=false`로 받는다. 그래서 **입증된
-                //   실패 시그니처**가 stderr에 있을 때만 실패로 되돌린다(_stderrLooksRealFailure).
-                if (code === 0) {
-                    resolve({ output: combined, success: true });
-                } else if (code === 1) {
-                    // stdout에 결과가 있으면 명령이 **무언가는 해냈다** — 이 가드가 없으면
-                    // pytest·npm test·tsc처럼 결과를 stdout에 쏟고 1로 끝나는 정상 부산물이
-                    // 전부 실패로 뒤집혀 `0.1.26`에서 없앤 WARNING 도배가 그대로 재발한다
-                    // (실측 대조: `python3 -m pytest …; echo ok; exit 1`은 stderr에 'No module
-                    //  named pytest'가 있어도 stdout이 있어 benign으로 남는다).
-                    const sig = out.text.trim() ? null : this._stderrLooksRealFailure(err.text);
-                    resolve(sig
-                        ? { output: `⚠️ 종료 코드: 1 (${sig})\n${combined}`, success: false }
-                        : { output: `⚠️ 종료 코드: 1\n${combined}`, success: true });
-                } else {
-                    resolve({ output: `⚠️ 종료 코드: ${code}\n${combined}`, success: false });
-                }
-            });
+                resolved = true;
+                resolve({ output: `❌ 셸 실행 오류 (${shell.label}): ${e?.message || e}`, success: false });
+            }
         });
+    }
+
+    /**
+     * spawn이 **일시적으로** 거부되는 코드. 명령이 잘못된 것이 아니라 OS가 자식 프로세스
+     * 생성을 잠깐 막은 것이다(Windows 안티바이러스/EDR·그룹 정책에서 관측). Write/Edit 경로의
+     * `_writeFileRobust`가 같은 코드 집합을 재시도한다 — 그쪽과 다른 판단을 하지 말 것.
+     */
+    private static readonly SPAWN_RETRYABLE = new Set(['EPERM', 'EBUSY', 'EACCES']);
+    /**
+     * 재시도 간격(ms). 2회까지만 — AV 잠금은 수백 ms 단위로 풀리고, 영구 거부(정책 차단)라면
+     * 오래 매달리는 것보다 **빨리 실패를 보고하는 편**이 낫다(원인이 로그에 그대로 남는다).
+     */
+    private static readonly SPAWN_RETRY_DELAYS_MS = [120, 400];
+
+    /**
+     * stdout에 **실질 결과**가 있는가. 장식/구분자 라인만 있으면 false.
+     *
+     * `exit 1` 분류에서 "stdout이 비었는가"의 자리를 대신한다. 모델이 즐겨 쓰는
+     * `echo "=== 단계 1 ==="; <명령>` 패턴에서 마커 한 줄이 "결과가 있다"로 오판돼,
+     * stderr의 입증된 실패 시그니처가 무시되고 실패가 success로 둔갑했다(2026-08-10 실측).
+     *
+     * ⚠ **보수적으로만 판정한다.** 실질 결과를 장식으로 오판하면 정상 부산물이 실패로 뒤집혀
+     *   `0.1.26`이 없앤 WARNING 도배가 재발한다. 그래서 `=`/`-`/`*`/`~` 3개 이상으로만
+     *   이뤄졌거나 그것으로 시작/끝나는 라벨 줄만 장식으로 보고, **그 밖의 텍스트가 한 줄이라도
+     *   있으면 실질 있음**으로 판정한다.
+     */
+    private static readonly DECORATION_LINE: RegExp[] = [
+        /^[#\s]*[=\-*~]{3,}$/,                 // ===, ---, ***, ~~~, "# ---"
+        /^[#\s]*[=\-*~]{3,}[^\n]*[=\-*~]{3,}$/, // === X ===
+        /^[#\s]*[=\-*~]{3,}\s*\S[^\n]*$/,      // === X
+        /^[^\n]*\S\s*[=\-*~]{3,}$/,            // X ===
+    ];
+
+    private _stdoutHasSubstance(stdout: string): boolean {
+        for (const raw of (stdout || '').split(/\r?\n/)) {
+            const line = raw.trim();
+            if (!line) continue;                                        // 공백 줄은 실질이 아니다
+            if (ToolExecutor.DECORATION_LINE.some(re => re.test(line))) continue;
+            return true;
+        }
+        return false;
     }
 
     /**

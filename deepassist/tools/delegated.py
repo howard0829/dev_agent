@@ -198,6 +198,116 @@ def _track_missing_path(session: Session, mcp_name: str, args: dict[str, Any],
     )
 
 
+# ── Bash 실패 유형별 즉시 안내 ────────────────────────────────────────────────
+# 실측(2026-08-10 서버 로그): 같은 종류의 Bash 실패가 한 턴에 반복됐다 — `python3: command not
+# found`(exit 127), 300초 타임아웃, exit 128, 시그널 종료(code=null). 시스템 프롬프트에 안내를
+# 실어도 모델이 그것을 **실패 시점에 떠올리지 못했다**. 없는 경로 반복(`_track_missing_path`)에서
+# 검증된 것과 같은 근거로, **실패 결과 본문에 직접 안내를 덧붙인다** — 모델은 도구 결과를
+# 반드시 읽으므로 고칠 기회가 바로 그 자리에 생긴다.
+#
+# ⚠ 이것은 **안내 주입일 뿐 실패를 성공으로 바꾸지 않는다.** 종료 코드 분류(성공/실패)는
+#   클라 tool-executor의 책임이고, 여기서 뒤집으면 오류를 삼키는 것이 된다(CLAUDE.md 최우선 원칙).
+_BASH_HINT_MARKER = "[서버 안내]"
+
+# 안내를 이미 단 결과에 또 달지 않는다(중복 주입 방지).
+# 매칭 문구는 **클라 tool-executor가 실제로 만드는 형태**에서 가져온다:
+#   `⚠️ 종료 코드: ${code}` — code가 null이면 문자열 "null"이 그대로 박힌다(시그널 종료).
+#   `❌ 명령 타임아웃 (${timeoutSec}초 초과): …`
+# 영문 표기는 다른 셸/구버전 클라 대비 보조 시그니처다.
+
+# 명령 이름 추출 — `/usr/bin/bash: line 1: python3: command not found`
+_CMD_NOT_FOUND = re.compile(r"([\w.+-]+):\s*command not found", re.I)
+
+
+def _bash_hint_127(output: str) -> str:
+    """exit 127 / command not found — 그 명령이 **비대화형 셸의 PATH에 없다**."""
+    m = _CMD_NOT_FOUND.search(output)
+    missing = m.group(1) if m else ""
+    probe = f"`command -v {missing}`" if missing else "`command -v <명령>`"
+    what = f"`{missing}`" if missing else "그 명령"
+    return (
+        f"\n\n⚠ {_BASH_HINT_MARKER} 종료 코드 127 = {what}을(를) 셸이 찾지 못했다.\n"
+        "bash 도구는 **비대화형 셸**(`bash -c`)로 돌아, pyenv·conda·`~/.local/bin`처럼 "
+        "`.bashrc` 등 init 스크립트로만 PATH에 들어가는 것은 잡히지 않는다. "
+        "**같은 명령을 그대로 재시도하지 마라.**\n"
+        f"1) 먼저 {probe}(또는 `command -v python3 || command -v python`)로 실제 위치를 확인하고, "
+        "나온 **절대경로**로 실행하라.\n"
+        "2) 확인되지 않으면 그 런타임은 이 셸에 없다 — 다른 수단(mcp__deepassist__read/glob/grep, "
+        "또는 사용자에게 경로 질문)으로 우회하고, **경로를 추측해 두드리지 마라.**"
+    )
+
+
+def _bash_hint_timeout(output: str) -> str:
+    """타임아웃 — 상한(`config.TOOL_TIMEOUT`)을 넘겼다. 같은 명령 재시도는 같은 결과다."""
+    return (
+        f"\n\n⚠ {_BASH_HINT_MARKER} 이 명령은 서버 상한({int(config.TOOL_TIMEOUT)}초)을 넘겨 "
+        "중단됐다. **같은 명령을 그대로 재시도하지 마라 — 같은 자리에서 다시 끊긴다.**\n"
+        "1) 명령 자체에 더 짧은 상한을 붙여라: `timeout 60 <명령>`, `curl --max-time 30 …`.\n"
+        "2) 작업을 쪼개라(전체 빌드/전체 테스트 → 대상 하나씩).\n"
+        "3) 오래 걸리는 것이 정상이면 **백그라운드로 돌리고 나중에 확인**하라: "
+        "`nohup <명령> > /tmp/out.log 2>&1 & echo $!`로 PID를 남긴 뒤, 별도 호출에서 "
+        "로그 파일을 read/grep으로 확인한다."
+    )
+
+
+def _bash_hint_128(output: str) -> str:
+    """exit 128 — 치명적 오류(잘못된 인자·저장소 밖 git 등). 재시도로 회복되지 않는다."""
+    return (
+        f"\n\n⚠ {_BASH_HINT_MARKER} 종료 코드 128 = 치명적 오류다(잘못된 인자, git 저장소 "
+        "바깥에서의 git 명령 등). **재시도로 회복되지 않으니 같은 명령을 반복하지 마라.**\n"
+        "1) stdout에 앞선 명령의 **부분 결과가 남아 있으면 그것을 활용하라** — 체인(`&&`·`;`·`|`) "
+        "중 뒤쪽 명령만 실패한 경우다.\n"
+        "2) git 명령이었다면 그 경로가 저장소 안인지 먼저 확인하라(`ls -a <경로>`로 `.git` 확인, "
+        "또는 `git -C <경로> rev-parse --show-toplevel`).\n"
+        "3) 체인을 **한 단계씩 분리 실행**해 어느 명령이 128을 냈는지 좁혀라."
+    )
+
+
+def _bash_hint_signal(output: str) -> str:
+    """종료 코드 null — 셸이 **시그널로** 죽었다(정상 종료가 아니라 kill을 당한 것)."""
+    return (
+        f"\n\n⚠ {_BASH_HINT_MARKER} 종료 코드가 null = 셸이 정상 종료하지 못하고 "
+        "**시그널로 죽었다**(SIGKILL/SIGTERM). 흔한 원인은 명령 안의 `kill`/`pkill`이 "
+        "**자기 자신(도구가 띄운 bash) 또는 그 프로세스 그룹까지** 죽인 것이다.\n"
+        "1) `pkill -P $$` · `kill -- -$$` · 대상이 넓은 `pkill <이름>`을 쓰지 마라 — "
+        "도구 셸과 사용자 PC의 무관한 프로세스까지 함께 죽는다.\n"
+        "2) 백그라운드 작업은 띄울 때 **PID를 남겨라**: `nohup <명령> & pid=$!` → 정리는 "
+        "`kill $pid` 하나로.\n"
+        "3) PID를 놓쳤으면 `pgrep -f '<그 작업만 맞는 고유 패턴>'`으로 **범위를 좁혀 확인한 뒤** "
+        "그 PID만 죽여라.\n"
+        "4) stdout에 결과가 남아 있으면 그 내용은 유효하다 — 활용하되, 죽은 명령을 그대로 "
+        "재시도하지는 마라.\n"
+        "(메모리 부족(OOM Killer)으로 죽었을 수도 있다. 그 경우엔 처리 단위를 줄여라.)"
+    )
+
+
+# 판정 순서 = 등록 순서. 위에서 걸리면 아래는 보지 않는다(안내는 **하나만** 붙인다).
+# ⚠ 타임아웃을 127보다 먼저 본다 — 타임아웃 본문에는 잘린 명령이 실려 `command not found`가
+#   우연히 섞일 수 있는데, 이 결과의 원인은 타임아웃이기 때문이다.
+_BASH_HINTS: tuple[tuple[tuple[str, ...], Any], ...] = (
+    (("명령 타임아웃", "timed out", "timeout exceeded"), _bash_hint_timeout),
+    (("종료 코드: 127", "exit code 127", "command not found"), _bash_hint_127),
+    (("종료 코드: 128", "exit code 128"), _bash_hint_128),
+    (("종료 코드: null", "exit code null"), _bash_hint_signal),
+)
+
+
+def _maybe_bash_hint(output: str) -> str:
+    """Bash 실패 본문을 보고 붙일 안내를 고른다. 해당 없으면 빈 문자열.
+
+    ⚠ 호출부는 **bash 실패(success=False)일 때만** 부른다. 성공한 결과에 붙이면 정상 동작을
+      실패처럼 읽히게 만든다.
+    """
+    text = output or ""
+    if _BASH_HINT_MARKER in text:       # 이미 안내가 붙은 결과 — 중복 주입 금지
+        return ""
+    low = text.lower()
+    for needles, build in _BASH_HINTS:
+        if any(n.lower() in low for n in needles):
+            return build(text)
+    return ""
+
+
 async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> dict:
     """위임 공통 처리 — tool_request 전송 → tool_result 대기 → 부수효과 반영."""
     client_tool = config.CLIENT_TOOL_NAME.get(mcp_name, mcp_name)
@@ -266,6 +376,12 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
                        output[:500] or "(빈 응답)")
         # 같은 경로를 반복해서 두드리는 중이면 결과에 안내를 덧붙인다(위 _track_missing_path).
         output += _track_missing_path(session, mcp_name, args, output)
+        if mcp_name == "bash":
+            # 실패 유형(127·타임아웃·128·시그널)별 즉시 안내. 성공/실패 판정은 바꾸지 않는다.
+            hint = _maybe_bash_hint(output)
+            if hint:
+                logger.info("Bash 실패 안내 주입 ← %s (%s)", client_tool, output[:80].replace("\n", " "))
+                output += hint
     # 부수효과 누적 + 수정 파일 diff 즉시 발송 (지각 결과 흡수와 같은 경로 — session이 SSOT)
     await session.apply_side_effects(result.get("side_effects") or {}, op=client_tool)
 

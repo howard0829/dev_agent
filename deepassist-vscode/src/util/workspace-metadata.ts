@@ -74,7 +74,16 @@ let _interpreterCache: InterpreterPaths | null | undefined;
 let _interpreterProbe: Promise<InterpreterPaths | null> | null = null;
 
 /**
- * 사용자 PC 셸에서 사용 가능한 인터프리터를 **실측**한다. 하나도 없으면 null.
+ * 사용자 PC 셸에서 사용 가능한 인터프리터를 **실측**한다.
+ *
+ * 반환값이 **세 가지**임에 주의(서버 `orchestrator._interpreter_note`가 셋을 갈라 읽는다):
+ *   - `{python3: '/usr/bin/python3', …}` — 실측된 것들
+ *   - `{}`  — **프로브는 돌았는데 하나도 못 잡았다**(= "모른다"를 서버가 모델에게 말해야 함)
+ *   - `null` — **실측 수단 자체가 없다**(cmd 폴백) 또는 프로브 spawn 실패/타임아웃
+ *
+ * ⚠ `{}`와 `null`을 합치지 말 것. 2026-08-10 실측에서 Linux 클라가 셋 다 못 잡은 세션이
+ *   `null`로 보고돼 서버가 "메타 없음"으로 붕괴했고, **아무 안내도 붙지 않아** 모델의
+ *   "리눅스니 python3는 있겠지"가 그대로 살아 `exit 127`이 됐다. "없었다"는 것도 실측 결과다.
  *
  * **왜 필요한가.** Bash 도구는 **비대화형** 셸(`bash -c`, `shell:false`)로 돈다. pyenv·conda·
  * `~/.local/bin`처럼 init 스크립트(`.bashrc` 등)로만 PATH에 들어가는 인터프리터는 잡히지
@@ -110,7 +119,7 @@ async function _probeInterpreters(shell: ShellSpec): Promise<InterpreterPaths | 
             + `if(-not $g){continue};`
             + `try{& $g.Source --version *> $null;if($LASTEXITCODE -eq 0){Write-Output ("{0}={1}" -f $c,$g.Source)}}catch{}}`;
     } else if (shell.kind === 'cmd') {
-        return null;   // 실측 수단이 없다 — 추측하느니 보고하지 않는다
+        return null;   // 실측 **수단**이 없다(`{}`와 다르다) — 추측하느니 보고하지 않는다
     } else {
         // POSIX(bash / git-bash / WSL bash). `which`보다 이식성 좋은 `command -v`.
         script = `for c in ${INTERPRETERS.join(' ')}; do p=$(command -v "$c" 2>/dev/null) || continue; `
@@ -120,7 +129,7 @@ async function _probeInterpreters(shell: ShellSpec): Promise<InterpreterPaths | 
     // ⚠ 종료 코드로 판정하지 않는다 — 루프는 마지막 `--version`의 상태를 물려받으므로,
     //   앞에서 찾은 인터프리터가 있어도 0이 아닐 수 있다. 판정 근거는 **출력 줄**이다.
     const res = await spawnCapture(shell.executable, [...shell.argsPrefix, script], PROBE_TIMEOUT_MS);
-    if (!res) return null;
+    if (!res) return null;   // spawn 실패·타임아웃 = 실측하지 **못했다**(못 찾은 것과 다르다)
     // 경로에 한글이 섞일 수 있다(C:\Users\<한글>\...) — 인코딩을 단정하지 않는다.
     const text = decodeProcessOutput([res.stdout]).text;
     const found: InterpreterPaths = {};
@@ -128,7 +137,9 @@ async function _probeInterpreters(shell: ShellSpec): Promise<InterpreterPaths | 
         const m = /^(python3|python|node)=(.+)$/.exec(line.trim());
         if (m && m[2].trim()) found[m[1] as keyof InterpreterPaths] = m[2].trim();
     }
-    return Object.keys(found).length ? found : null;
+    // ⚠ 하나도 못 찾아도 `{}`를 돌려준다(null 아님). 프로브가 **실제로 돌았다**는 사실이
+    //   서버에는 정보다 — 서버는 이걸 "셋 다 없다(모른다)"는 명시적 안내로 바꾼다.
+    return found;
 }
 
 /**

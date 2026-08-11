@@ -7,9 +7,18 @@
 - **멀티 OS다.** Windows `C:\\...`와 POSIX `/usr/bin/...`이 함께 온다 —
   경로를 파싱·정규화하면 한쪽이 깨진다(리포 불변식). 불투명 라벨로 통과시켜야 한다.
 
-⚠ 이 테스트의 핵심은 **"목록이 없으면 빈 문자열"** 을 고정하는 것이다. 호출부는 빈 문자열일
-때 아무 안내도 덧붙이지 않는다 — 없는 목록을 지어내면 "python3는 있겠지"라는 추측이
-원인이던 exit 127 실패를 이름만 바꿔 반복하게 된다.
+⚠ 이 테스트의 핵심은 **"목록이 없으면 빈 문자열"**(`_format_interpreters`)과, 그 빈 목록을
+문단으로 바꾸는 `_interpreter_note`가 **세 상태를 구분**한다는 것이다:
+
+| 클라가 보낸 값 | 뜻 | 문단 |
+|---|---|---|
+| `{"python3": "…"}` | 실측된 것들 | 목록 + 실측 범위 안내 |
+| `{}` | 프로브는 돌았고 **셋 다 못 잡았다** | "모른다 — 있다고 가정하지 마라" 안내 |
+| `null`·비-dict | 실측 **수단 자체가 없다**(cmd 폴백·spawn 실패) | 없음(침묵) |
+
+없는 목록을 지어내면 "python3는 있겠지"라는 추측이 원인이던 exit 127 실패를 이름만 바꿔
+반복하게 되고, 반대로 `{}`를 침묵으로 뭉개면 그 추측이 **아무 제지 없이** 살아남는다
+(2026-08-10 실측: 후자 때문에 Linux 클라에서 exit 127이 재발했다).
 """
 
 from __future__ import annotations
@@ -108,9 +117,12 @@ class TestNote:
 
     _RAW = {"python3": "/usr/bin/python3"}
 
-    def test_absent_produces_nothing(self):
-        # 실측값이 없으면 문단 자체가 없다 — 호출부가 note에 그대로 더해도 안전해야 한다.
-        for empty in (None, {}, {"ruby": "/usr/bin/ruby"}, "python3"):
+    def test_no_measurement_at_all_produces_nothing(self):
+        """실측 **수단 자체가 없었으면**(null·비-dict) 문단이 없다 — 없는 사실을 지어내지 않는다.
+
+        클라는 cmd 폴백·프로브 spawn 실패에서 `null`을 보낸다(`workspace-metadata.ts`).
+        """
+        for empty in (None, "python3", ["python3"], 42):
             assert _interpreter_note(empty) == ""
 
     def test_includes_measured_paths(self):
@@ -143,5 +155,63 @@ class TestNote:
     def test_single_paragraph_no_stray_newlines(self):
         # note에 이어 붙는 문단이라 줄이 늘면 프롬프트 구조가 흐트러진다(앞의 개행 1개만).
         note = _interpreter_note(self._RAW)
+        assert note.startswith("\n")
+        assert note.count("\n") == 1
+
+
+class TestProbeFailed:
+    """⚠ **"실측했는데 하나도 없었다"와 "실측 자체가 없다"는 다른 사건이다**(2026-08-10 실측).
+
+    둘을 같은 빈 문자열로 뭉개던 시절, Linux 클라에서 셋 다 못 잡힌 세션이 "메타 없음"으로
+    붕괴해 **아무 안내도 붙지 않았고**, 모델의 "리눅스니 python3는 있겠지"가 그대로 살아
+    `exit 127`이 됐다. 클라는 프로브가 돌았으면 빈 dict를, 실측 수단이 없었으면 null을 보낸다.
+    """
+
+    def test_empty_dict_means_probe_failed(self):
+        note = _interpreter_note({})
+        assert note, "빈 dict(=실측했으나 소득 없음)에 안내가 붙지 않았다"
+        assert "아무것도 잡지 못했" in note
+
+    def test_unknown_keys_only_is_also_a_failed_probe(self):
+        # 등록 런타임이 하나도 없는 dict = 프로브는 돌았고 셋 다 못 잡았다.
+        assert _interpreter_note({"ruby": "/usr/bin/ruby"}) == _interpreter_note({})
+
+    def test_forbids_assuming_presence(self):
+        """⚠ 이 문장이 이 문단의 존재 이유다 — 없으면 모델이 다시 추측으로 채운다."""
+        assert "있다고 가정" in _interpreter_note({})
+
+    def test_tells_how_to_check(self):
+        """"쓰지 마라"만 말하면 막다른 길이 된다 — 확인 수단을 함께 준다."""
+        note = _interpreter_note({})
+        assert "command -v" in note
+
+    def test_check_command_is_derived_from_registry(self):
+        """확인 명령도 `_INTERPRETER_KEYS`에서 파생 — 대상을 늘렸을 때 안내만 낡지 않게."""
+        import deepassist.orchestrator as orch
+        original = orch._INTERPRETER_KEYS
+        try:
+            orch._INTERPRETER_KEYS = ("ruby", "perl")
+            note = orch._interpreter_note({})
+            assert "command -v ruby" in note and "command -v perl" in note
+        finally:
+            orch._INTERPRETER_KEYS = original
+
+    def test_does_not_declare_absence_as_fact(self):
+        """⚠ 과잉의 반대편 — 비대화형 셸에서 안 잡혔을 뿐 "없다"고 확정된 것이 아니다."""
+        assert "모르는 상태" in _interpreter_note({})
+
+    def test_permits_commands_outside_the_probe(self):
+        """실측값이 있을 때와 같은 이유 — git·npm까지 '없다'로 읽고 회피하는 것을 막는다."""
+        note = _interpreter_note({})
+        assert "종전대로 시도하라" in note
+        assert "git" in note and "npm" in note
+
+    def test_states_the_probe_scope(self):
+        note = _interpreter_note({})
+        for key in _INTERPRETER_KEYS:
+            assert key in note, f"실측 대상 {key}가 안내에 없다"
+
+    def test_single_paragraph_no_stray_newlines(self):
+        note = _interpreter_note({})
         assert note.startswith("\n")
         assert note.count("\n") == 1
