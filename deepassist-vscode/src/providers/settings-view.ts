@@ -80,6 +80,8 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
     private providers: ProviderMeta[] = [...DEFAULT_PROVIDERS];
     private defaultProvider = '';   // 서버 .env(DEEPASSIST_DEFAULT_PROVIDER) — 미선택 시 기본
     private pendingTests: Map<string, PendingTest> = new Map();
+    // 설정 쓰기 실패 알림의 중복 방지(설정 키별 1회). 성공하면 해제된다.
+    private warnedSettingWrite: Set<string> = new Set();
 
     constructor(
         private context: vscode.ExtensionContext,
@@ -211,8 +213,8 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
             .get<Record<string, ProviderConfig>>('providerConfigs', {}));
     }
 
-    private async _writeProviderConfigs(next: Record<string, ProviderConfig>): Promise<void> {
-        await this._updateGlobalOnly('providerConfigs', next);
+    private async _writeProviderConfigs(next: Record<string, ProviderConfig>): Promise<boolean> {
+        return this._updateGlobalOnly('providerConfigs', next);
     }
 
     /**
@@ -222,13 +224,25 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
      * 설정 패널에서 고른 것과 실제 실행 대상이 갈리는 회귀가 발생한다(과거 실측 사고).
      * provider/모델의 per-workspace 분리는 쓰지 않는다.
      */
-    private async _updateGlobalOnly(key: string, value: any): Promise<void> {
+    private async _updateGlobalOnly(key: string, value: any): Promise<boolean> {
         const cfg = vscode.workspace.getConfiguration('gtas');
+        let ok = true;
         try {
             await cfg.update(key, value, vscode.ConfigurationTarget.Global);
-        } catch (_) {
-            // package.json에 없는 키 등 — 무시
+        } catch (e: any) {
+            // ⚠ 삼키지 말 것 — Global 쓰기가 실패하면 패널에서 고른 값이 다음 프롬프트에
+            //   반영되지 않는다(sendPrompt는 settings.json을 읽는다). 표시 없이 넘기면
+            //   "골랐는데 적용이 안 된다"가 원인 불명으로 남는다.
+            ok = false;
+            // 재연결마다 `_resetModelsToServerDefaults`가 이 경로를 타므로, 래치가 없으면
+            // 쓰기 불가 환경에서 알림이 연결할 때마다 반복된다. 키별 1회로 묶는다.
+            if (!this.warnedSettingWrite.has(key)) {
+                this.warnedSettingWrite.add(key);
+                void vscode.window.showWarningMessage(
+                    `DeepAssist: 설정 gtas.${key} 저장에 실패했습니다. (${e?.message ?? e})`);
+            }
         }
+        if (ok) this.warnedSettingWrite.delete(key);
         for (const scope of [
             vscode.ConfigurationTarget.Workspace,
             vscode.ConfigurationTarget.WorkspaceFolder,
@@ -240,9 +254,11 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                     : inspected?.workspaceFolderValue !== undefined;
                 if (shadowing) await cfg.update(key, undefined, scope);
             } catch (_) {
-                // 워크스페이스 미오픈 등으로 쓰기 불가 시 무시
+                // 워크스페이스 미오픈 등으로 쓰기 불가 시 무시 — 지울 값이 없는 정상 상태가
+                // 대부분이라 실패를 성공/실패 판정에 넣지 않는다(Global 쓰기만이 판정 대상).
             }
         }
+        return ok;
     }
 
     /**
@@ -255,16 +271,25 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         const provider = (c.llmProvider || '') as string;
         // ⚠ apiKey는 settings.json에 쓰지 말 것 — 평문으로 남는다. 키체인으로만 저장한다.
         //    현재 프로바이더 것만 온다(webview가 나머지 비밀을 왕복시키지 않는다).
-        if (c.apiKey !== undefined && provider) await this.credentials.set(provider, c.apiKey);
+        let ok = true;
+        if (c.apiKey !== undefined && provider) {
+            ok = await this.credentials.set(provider, c.apiKey);
+        }
         // 모델은 전체 맵으로 온다 — 전환 직전 타이핑한 값이 이벤트 순서에 따라 유실되지 않게.
-        if (c.providerConfigs) await this._writeProviderConfigs(normalizeConfigs(c.providerConfigs));
+        if (c.providerConfigs) {
+            if (!await this._writeProviderConfigs(normalizeConfigs(c.providerConfigs))) ok = false;
+        }
         for (const [key, value] of [
             ['serverUrl', c.serverUrl],
             ['llmProvider', c.llmProvider],
         ] as [string, any][]) {
             if (value === undefined) continue;
-            await this._updateGlobalOnly(key, value);
+            if (!await this._updateGlobalOnly(key, value)) ok = false;
         }
+        // ⚠ 결과를 **반드시** 돌려준다. webview가 낙관적으로 "저장됨"을 띄우면, 키체인
+        //   저장이 실패한 환경에서 UI가 사실과 어긋난 확인을 보여준다 — 사용자는 키를
+        //   넣었다고 믿고 서버는 키가 없다고 답하는, 이번 사고의 모양 그대로가 된다.
+        this.view?.webview.postMessage({ type: 'persist_result', payload: { ok } });
     }
 
     /**

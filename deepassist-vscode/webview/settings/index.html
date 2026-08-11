@@ -47,6 +47,13 @@
             <input type="text" id="model-input" />
         </div>
 
+        <!-- ⚠ 저장 버튼을 만들지 말 것. 입력은 `input` 이벤트로 자동 저장된다(main.js).
+             예전에는 `change`(= blur/Enter)에만 저장이 걸려 있어, 키를 입력하고 포커스를
+             빼기 전에 패널을 접으면 입력값이 **조용히 사라졌다**. 그 해법은 사용자에게
+             클릭을 하나 더 시키는 것이 아니라 유실 경로를 없애는 것이다.
+             이 줄은 사용자에게 행동을 요구하지 않는 **수동적 확인 표시**다. -->
+        <div class="save-status" id="save-status" aria-live="polite"></div>
+
         <button class="action-btn" id="connection-test-btn">🔌 연결 테스트</button>
         <div class="test-result" id="test-result"></div>
     </div>

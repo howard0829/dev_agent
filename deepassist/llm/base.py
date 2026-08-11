@@ -88,6 +88,12 @@ class ResolvedTarget:
     base_url: str
     api_key: str
     model: str
+    # 키가 **어디서 왔는가** — "client" | "env" | ""(양쪽 다 없음). 진단 전용이며 실행 동작을
+    # 바꾸지 않는다. 존재 이유: 키가 비어 실패했을 때 "사용자가 입력을 안 한 것"과 "입력했지만
+    # 클라에서 서버까지 오지 못한 것"을 구분할 수단이 없었다. `.env` 폴백이 있는 동안에는 그
+    # 구분이 필요 없었지만(어느 쪽이 비어도 `.env`가 받아냈다), 폴백을 비우는 순간 이것이
+    # 유일한 판별 정보가 된다.
+    api_key_source: str = ""
 
     def redacted(self) -> dict:
         """로그·진단용 — API Key는 절대 원문으로 남기지 않는다."""
@@ -96,6 +102,7 @@ class ResolvedTarget:
             "base_url": self.base_url,
             "model": self.model,
             "api_key": f"***{self.api_key[-4:]}" if self.api_key else "",
+            "api_key_source": self.api_key_source or "(none)",
         }
 
 
@@ -155,11 +162,16 @@ class LLMProvider(ABC):
         나간다"가 구조적으로 생길 수 없다.
         """
         cfg = cfg or {}
+        # ⚠ 두 출처를 각각 붙잡아 둔다. 병합 결과만 들고 가면 "비었다"의 원인이 클라인지
+        #   `.env`인지 사후에 알 수 없다 — 실제로 그 구분이 없어 진단이 막힌 적이 있다.
+        client_key = (cfg.get("api_key") or "").strip()
+        env_key = self.env_api_key()
         return ResolvedTarget(
             provider=self.id,
             base_url=normalize_base_url(self.env_base_url()),
-            api_key=(cfg.get("api_key") or "").strip() or self.env_api_key(),
+            api_key=client_key or env_key,
             model=(cfg.get("model") or "").strip() or self.env_model(),
+            api_key_source="client" if client_key else ("env" if env_key else ""),
         )
 
     def ui_meta(self) -> dict:

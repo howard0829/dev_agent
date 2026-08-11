@@ -83,8 +83,16 @@ def build_agent_env(
 
     needs_key = provider.capabilities.needs_api_key
     if needs_key and not target.api_key:
+        # ⚠ "키가 없다"만 말하면 안 된다. `resolve()`가 `클라 입력 or .env`로 병합하므로
+        #   결과가 비었다는 것은 **양쪽 모두 비었다**는 확정 사실이고, 그 둘을 갈라 말해야
+        #   다음 행동이 정해진다(사용자가 입력을 안 한 것인지, 입력했지만 서버까지 오지
+        #   못한 것인지). 이 정보가 없어서 "키를 입력해도 안 된다"는 신고의 원인을
+        #   좁히지 못한 적이 있다 — 문구를 다시 한 줄로 줄이지 말 것.
         raise MissingCredential(
-            f"{provider.label} API Key가 설정되지 않았습니다 — 설정 패널에 입력하세요")
+            f"{provider.label} API Key가 없습니다 "
+            f"(클라이언트가 보낸 값: 없음 / 서버 .env: 없음) — "
+            f"설정 패널에 키를 입력하세요. 입력은 자동 저장되며 패널에 '저장됨'이 표시됩니다. "
+            f"표시가 없거나 저장 실패 경고가 뜨면 키가 서버까지 전달되지 않은 것입니다.")
 
     env["ANTHROPIC_BASE_URL"] = spec.base_url
     env["ANTHROPIC_MODEL"] = target.model

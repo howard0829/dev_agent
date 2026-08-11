@@ -113,6 +113,20 @@ body {
 }
 .row-2 > * { flex: 1; }
 
+/* 자동 저장 확인 표시 — 조작 대상이 아니라 상태 표시다(버튼을 두지 않는 이유는 index.html 참조).
+   자리를 항상 차지하게 두어(min-height) 문구가 나타날 때 아래 버튼이 밀리지 않게 한다. */
+.save-status {
+    font-size: 0.72rem;
+    opacity: 0.75;
+    margin-top: 6px;
+    min-height: 1em;
+    word-break: break-word;
+}
+.save-status.err {
+    opacity: 1;
+    color: var(--vscode-inputValidation-errorForeground, #f85149);
+}
+
 .test-result {
     padding: 6px 10px;
     border-radius: 3px;

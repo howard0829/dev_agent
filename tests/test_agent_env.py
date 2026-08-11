@@ -133,6 +133,22 @@ def test_missing_credential_raises_for_key_requiring_provider():
     assert "API Key" in str(exc.value)
 
 
+def test_missing_credential_names_both_empty_sources():
+    """⚠ "키가 없다"만 말하면 다음 행동이 정해지지 않는다.
+
+    `resolve()`가 `클라 입력 or .env`로 병합하므로 결과가 비었다는 것은 **양쪽 모두
+    비었다**는 확정 사실이다. 그 둘을 갈라 말해야 "사용자가 입력을 안 했다"와 "입력했지만
+    클라에서 서버까지 오지 못했다"를 구분할 수 있다 — 이 정보가 없어 실제로 진단이 막혔다.
+    문구를 한 줄로 줄이지 말 것.
+    """
+    with pytest.raises(MissingCredential) as exc:
+        build_agent_env(OpenAIProvider(), target("OpenAI", api_key=""),
+                        spec(AUTH_MODE_BYOK), base_env=BASE_ENV)
+    message = str(exc.value)
+    assert "클라이언트" in message and ".env" in message
+    assert "OpenAI" in message          # 어느 프로바이더로 해석됐는지
+
+
 def test_missing_credential_raises_in_legacy_too():
     """legacy에서도 키가 없으면 거부한다 — 모드에 따라 판정이 갈리면 혼란만 커진다."""
     with pytest.raises(MissingCredential):

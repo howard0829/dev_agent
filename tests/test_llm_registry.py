@@ -406,3 +406,35 @@ def test_test_llm_connection_takes_no_base_url(env):
     from deepassist import llm
     params = set(inspect.signature(llm.test_llm_connection).parameters)
     assert params == {"provider", "api_key", "model"}
+
+
+# ── api_key_source: 키가 **어디서 왔는가**(진단 전용) ────────────────
+#
+# 존재 이유: `.env` 폴백이 있는 동안에는 클라 키가 서버까지 오지 못해도 `.env`가 받아내
+# 아무도 몰랐다. `.env`를 비우면 이 경로가 유일한 전달 수단이 되므로, 실패 시 "사용자가
+# 입력을 안 한 것"과 "입력했지만 전달되지 못한 것"을 갈라 말할 수단이 필요하다.
+
+def test_api_key_source_marks_client_input(env):
+    env(OPENAI_BASE_URL="https://env.example/v1", OPENAI_API_KEY="env-key")
+    assert OpenAIProvider().resolve({"api_key": "client-key"}).api_key_source == "client"
+
+
+def test_api_key_source_marks_env_fallback(env):
+    env(OPENAI_BASE_URL="https://env.example/v1", OPENAI_API_KEY="env-key")
+    assert OpenAIProvider().resolve({"api_key": ""}).api_key_source == "env"
+
+
+def test_api_key_source_blank_when_both_empty(env):
+    """양쪽 다 비면 빈 문자열 — 이 상태가 곧 MissingCredential의 원인이다."""
+    env(OPENAI_BASE_URL="https://env.example/v1", OPENAI_API_KEY="")
+    target = OpenAIProvider().resolve({"api_key": ""})
+    assert (target.api_key, target.api_key_source) == ("", "")
+
+
+def test_redacted_reports_key_source(env):
+    """로그에 출처가 남아야 한다 — 원문은 남기지 않는다."""
+    env(OPENAI_BASE_URL="https://env.example/v1", OPENAI_API_KEY="")
+    red = OpenAIProvider().resolve({"api_key": "sk-abcdef"}).redacted()
+    assert red["api_key_source"] == "client"
+    assert red["api_key"] == "***cdef"
+    assert "sk-abcdef" not in str(red)

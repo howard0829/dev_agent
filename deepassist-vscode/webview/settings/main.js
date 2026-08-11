@@ -74,6 +74,9 @@
             case 'connection_test_result':
                 showTestResult(payload.ok, payload.message);
                 break;
+            case 'persist_result':
+                showSaveResult(!!payload.ok);
+                break;
         }
     });
 
@@ -207,13 +210,59 @@
         vscode.postMessage({ type: 'persist_config', config: collect() });
     }
 
+    /**
+     * 자동 저장 결과를 알리는 **수동적 표시**. 사용자에게 아무 조작도 요구하지 않는다.
+     *
+     * ⚠ 낙관적으로 띄우지 말 것 — 실제 저장은 확장이 비동기로 하고 실패할 수 있다
+     * (키체인 없는 리눅스·Remote-SSH·컨테이너). 여기서 미리 "저장됨"을 보이면 UI가 사실과
+     * 어긋나고, 사용자는 키를 넣었다고 믿는데 서버는 키가 없다고 답하는 상태가 된다.
+     * 표시는 확장의 `persist_result`를 받은 뒤에만 한다.
+     */
+    let savedTimer = null;
+    function showSaveResult(ok) {
+        const el = $('save-status');
+        el.className = ok ? 'save-status' : 'save-status err';
+        el.textContent = ok ? '✓ 저장됨' : '⚠ 저장 실패 — 이 창에서만 유지됩니다';
+        if (savedTimer) clearTimeout(savedTimer);
+        // 실패는 지우지 않는다 — 사라지면 못 보고 지나간다.
+        if (ok) savedTimer = setTimeout(() => { el.textContent = ''; }, 2000);
+    }
+
+    /**
+     * ⚠ 저장 트리거는 **`input`**이다 — `change`만 걸면 blur/Enter 전에는 저장되지 않아,
+     *   키를 입력하고 포커스를 빼기 전에 패널을 접으면(뷰 dispose) 입력값이 조용히 사라진다.
+     *   서버 `.env`에 공용 키가 있는 동안에는 서버가 폴백으로 받아내 이 유실이 드러나지
+     *   않았다. `.env`를 비우면 이 경로가 유일한 키 전달 수단이 된다.
+     *
+     *   ⚠ **저장 버튼으로 되돌리지 말 것.** 사용자에게 조작을 하나 더 시키는 것은 유실
+     *   경로를 없애는 것이 아니라 유실 조건을 "안 눌렀을 때"로 옮기는 것뿐이다.
+     *
+     *   디바운스는 타이핑 중간값이 키체인에 매 글자 기록되는 것만 막는다(붙여넣기는
+     *   `input` 1회라 지연 없이 저장된다). `change`도 함께 걸어 blur 시점에 즉시 확정한다.
+     */
+    const SAVE_DEBOUNCE_MS = 400;
+    let saveTimer = null;
+    function persistSoon() {
+        if (saveTimer) clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => { saveTimer = null; persistConfig(); }, SAVE_DEBOUNCE_MS);
+    }
+    function persistNow() {
+        if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+        persistConfig();
+    }
+
     ['server-url', 'api-key', 'model-input'].forEach((id) => {
-        $(id).addEventListener('change', persistConfig);
+        $(id).addEventListener('input', persistSoon);
+        $(id).addEventListener('change', persistNow);
     });
 
     $('connection-test-btn').addEventListener('click', () => {
         showPending();
         captureCurrent();
+        // 대기 중인 디바운스를 먼저 확정한다 — 테스트한 값과 실행이 쓸 값을 같게 만든다.
+        // (예전에는 테스트가 DOM 값을 직접 보내고 저장은 하지 않아, "테스트는 통과하는데
+        //  실행만 인증 실패"가 구조적으로 가능했다.)
+        persistNow();
         // 화면에 보이는 값 그대로 테스트한다 — 저장 왕복을 기다리지 않는다.
         // ⚠ base_url은 보내지 않는다: 엔드포인트의 출처는 서버 `.env` 하나다(ADR-0005).
         vscode.postMessage({

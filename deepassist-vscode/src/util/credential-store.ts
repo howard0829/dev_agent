@@ -18,6 +18,15 @@
  * 제공한다. 쓰기는 항상 async(`set()`)이며 캐시와 키체인을 함께 갱신한다.
  *
  * ⚠ 캐시는 이 확장 인스턴스의 것이다. 다른 창에서 값이 바뀌면 `onDidChange`로 동기화한다.
+ *
+ * ⚠ **실패를 조용히 넘기지 않는다.** 서버 `.env`에 공용 키가 있는 동안에는 이 경로가 끊겨도
+ *   서버가 폴백으로 받아내 아무도 몰랐다(`llm/base.py resolve()` = `클라 입력 or .env`).
+ *   `.env`를 비우는 순간 이 경로가 **유일한** 키 전달 수단이 되므로, 읽기/저장 실패는 반드시
+ *   드러나야 한다. 두 규칙을 지킬 것:
+ *     ① 읽기는 **실패**와 **정말 비었음**을 구분한다(`ReadResult`) — 합치면 `onDidChange`가
+ *        방금 저장한 키를 스스로 지운다.
+ *     ② 저장 실패는 로그 + 사용자 알림으로 알린다 — 캐시로 이번 세션만 동작하고 재시작하면
+ *        사라지는데, 그 사실을 모르면 "키를 넣었는데 안 된다"로만 보인다.
  */
 
 import * as vscode from 'vscode';
@@ -28,9 +37,21 @@ const LEGACY_SETTING = 'apiKey';                // 평문 settings.json 시절
 
 type KeyMap = Record<string, string>;
 
+/** 읽기 결과 — **실패**와 **정말 비었음**을 구분한다. 둘을 합치면 캐시를 지워도 되는지 알 수 없다. */
+type ReadResult = { ok: true; map: KeyMap } | { ok: false; error: string };
+
+interface Logger { log: (m: string) => void }
+
 export class CredentialStore implements vscode.Disposable {
     private cached: KeyMap = {};
     private subscription: vscode.Disposable | null = null;
+    // ⚠ logger를 인스턴스가 들고 있어야 하는 이유: 예전에는 `load(logger)`만 받아서
+    //   `set()` → `writeMap()` 경로가 logger 없이 돌았고, catch 블록의 `logger?.log(...)`가
+    //   **아무 일도 하지 않았다**. 키체인 저장 실패가 완전 무음이 되어, 사용자는 키를
+    //   입력했다고 믿고 서버는 키가 없다고 답하는 상태가 됐다.
+    private logger: Logger | null = null;
+    // 저장 실패 안내를 매 입력마다 띄우지 않기 위한 래치. 저장이 한 번 성공하면 풀린다.
+    private warnedWriteFailure = false;
 
     constructor(private context: vscode.ExtensionContext) {}
 
@@ -43,8 +64,13 @@ export class CredentialStore implements vscode.Disposable {
      *     프로바이더 이름을 코드에 박지 않으려고 `gtas.llmProvider`를 근거로 삼는다.
      *     선택된 프로바이더가 없으면 귀속시킬 곳이 없으므로 버린다(사용자가 다시 입력).
      */
-    async load(logger?: { log: (m: string) => void }): Promise<void> {
-        this.cached = await this.readMap(logger);
+    async load(logger?: Logger): Promise<void> {
+        this.logger = logger ?? null;
+        const first = await this.readMap();
+        // 기동 시점에는 보존할 캐시가 없으므로 실패해도 빈 맵으로 출발한다 — 다만 그 사실을
+        // **반드시 남긴다**. 이 줄이 없으면 "키가 저장이 안 되는 환경"이라는 진단 단서가
+        // 어디에도 남지 않는다(키체인 없는 리눅스·Remote-SSH·컨테이너).
+        this.cached = first.ok ? first.map : {};
 
         const legacyProvider = vscode.workspace
             .getConfiguration('gtas').get<string>('llmProvider', '') || '';
@@ -54,16 +80,28 @@ export class CredentialStore implements vscode.Disposable {
 
         if (legacy && legacyProvider && !this.cached[legacyProvider]) {
             this.cached[legacyProvider] = legacy;
-            await this.writeMap(logger);
+            await this.writeMap();
             logger?.log(`🔐 API Key를 ${legacyProvider} 전용으로 이관했습니다.`);
         }
         if (legacySecret) await this.clearLegacySecret();
         if (legacyPlain) await this.clearLegacySetting();
 
         // 다른 창에서 바뀐 값을 따라간다(캐시가 낡아 인증이 실패하는 것을 막는다).
+        //
+        // ⚠ 읽기에 **실패하면 캐시를 건드리지 않는다.** 이 이벤트는 우리 자신의 `store()`
+        //   로도 발화하므로, 실패를 빈 맵으로 취급하면 **방금 저장에 성공한 키를 곧바로
+        //   스스로 지운다**(저장 → onDidChange → 읽기 실패 → cached = {}). 그 상태에서
+        //   sendPrompt는 빈 키를 보내고 서버는 "키 없음"으로 턴을 거부한다.
         this.subscription = this.context.secrets.onDidChange(async (e) => {
             if (e.key !== SECRET_KEY) return;
-            this.cached = await this.readMap();
+            const result = await this.readMap();
+            if (!result.ok) {
+                this.logger?.log(
+                    '⚠ SecretStorage 변경 통지를 받았으나 재읽기에 실패했습니다 — '
+                    + '기존 캐시를 유지합니다(덮어쓰면 저장된 키를 잃습니다).');
+                return;
+            }
+            this.cached = result.map;
         });
     }
 
@@ -77,51 +115,79 @@ export class CredentialStore implements vscode.Disposable {
         return { ...this.cached };
     }
 
-    /** 저장. 빈 값이면 그 프로바이더 항목을 지운다(빈 문자열을 남겨두지 않는다). */
-    async set(provider: string, value: string): Promise<void> {
-        if (!provider) return;
+    /**
+     * 저장. 빈 값이면 그 프로바이더 항목을 지운다(빈 문자열을 남겨두지 않는다).
+     *
+     * @returns 키체인까지 실제로 기록됐는지. **호출부가 "저장됨"을 표시하려면 이 값을
+     *   봐야 한다** — 메모리 캐시는 항상 갱신되므로 반환값 없이는 성공과 실패가 같아 보이고,
+     *   UI가 사실과 어긋난 확인을 사용자에게 보여주게 된다.
+     */
+    async set(provider: string, value: string): Promise<boolean> {
+        if (!provider) return false;
         const trimmed = (value || '').trim();
         if (trimmed) this.cached[provider] = trimmed;
         else delete this.cached[provider];
-        await this.writeMap();
+        return this.writeMap();
     }
 
-    private async readMap(logger?: { log: (m: string) => void }): Promise<KeyMap> {
+    private async readMap(): Promise<ReadResult> {
         try {
             const raw = (await this.context.secrets.get(SECRET_KEY)) || '';
-            if (!raw) return {};
+            if (!raw) return { ok: true, map: {} };
             const parsed = JSON.parse(raw);
-            if (!parsed || typeof parsed !== 'object') return {};
+            // ⚠ 형태가 깨진 것은 **읽기 실패**로 분류한다. "비었다"로 취급하면 호출부가
+            //   캐시를 지워도 된다고 오판한다 — 손상된 JSON은 아직 키가 있을 수 있다.
+            if (!parsed || typeof parsed !== 'object') {
+                return { ok: false, error: 'JSON 형태가 올바르지 않습니다' };
+            }
             const out: KeyMap = {};
             for (const [k, v] of Object.entries(parsed)) {
                 if (typeof v === 'string' && v) out[k] = v;
             }
-            return out;
+            return { ok: true, map: out };
         } catch (e: any) {
-            // 키체인 접근 실패(원격/컨테이너 등)나 손상된 JSON은 치명적이지 않다 — 키 없이
-            // 동작하고 사용자가 패널에 다시 입력하면 된다. 조용히 삼키지 않고 알린다.
-            logger?.log(`⚠ SecretStorage 읽기 실패: ${e?.message ?? e}`);
-            return {};
+            // 키체인 접근 실패(원격/컨테이너 등)나 손상된 JSON. 조용히 삼키지 않는다.
+            const error = String(e?.message ?? e);
+            this.logger?.log(`⚠ SecretStorage 읽기 실패: ${error}`);
+            return { ok: false, error };
         }
     }
 
-    private async writeMap(logger?: { log: (m: string) => void }): Promise<void> {
+    /**
+     * 캐시를 키체인에 반영한다.
+     *
+     * ⚠ **실패를 삼키지 않는다.** 이번 세션은 메모리 캐시로 계속 동작하지만, 창을 닫으면
+     *   키가 사라진다 — 사용자에게는 "분명히 키를 넣었는데 다음에 켜니 안 된다"로 보인다.
+     *   로그만으로는 사용자가 보지 않으므로 **알림까지** 띄운다(저장이 성공할 때까지 1회).
+     */
+    private async writeMap(): Promise<boolean> {
         try {
             if (Object.keys(this.cached).length) {
                 await this.context.secrets.store(SECRET_KEY, JSON.stringify(this.cached));
             } else {
                 await this.context.secrets.delete(SECRET_KEY);
             }
+            this.warnedWriteFailure = false;
+            return true;
         } catch (e: any) {
-            // 저장 실패해도 이번 세션은 캐시로 동작한다. 다음 기동에 다시 입력받는다.
-            logger?.log(`⚠ SecretStorage 저장 실패: ${e?.message ?? e}`);
+            const error = String(e?.message ?? e);
+            this.logger?.log(`⚠ SecretStorage 저장 실패: ${error}`);
+            if (this.warnedWriteFailure) return false;
+            this.warnedWriteFailure = true;
+            void vscode.window.showWarningMessage(
+                'DeepAssist: API Key를 OS 키체인에 저장하지 못했습니다. '
+                + `이번 창에서는 동작하지만 재시작하면 사라집니다. (${error})`);
+            return false;
         }
     }
 
     private async readLegacySecret(): Promise<string> {
         try {
             return ((await this.context.secrets.get(LEGACY_SECRET_KEY)) || '').trim();
-        } catch (_) {
+        } catch (e: any) {
+            // 이관 실패는 치명적이지 않다(사용자가 다시 입력하면 된다). 다만 여기가 실패하면
+            // 키체인 자체가 동작하지 않는 환경이라는 신호이므로 삼키지 않고 남긴다.
+            this.logger?.log(`⚠ SecretStorage 구 키 읽기 실패: ${e?.message ?? e}`);
             return '';
         }
     }
