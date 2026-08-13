@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>개념 — 스폰은 시작일 뿐이다 (서브에이전트 스폰 vs 회수)</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480;
+    --ok:#1a7f37; --ok-bg:#E7F1E9;
+    --warn:#9a6700; --warn-bg:#FFF8C5;
+    --risk:#cf222e; --risk-bg:#FFEBE9;
+    --note:#1F6480; --note-bg:#DDF4FF;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:960px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA;
+      --ok:#68B584; --ok-bg:#153026;
+      --warn:#D8A54A; --warn-bg:#2E2611;
+      --risk:#E5726B; --risk-bg:#331A1A;
+      --note:#57B0CB; --note-bg:#12303B;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,2.8rem) clamp(1rem,4vw,2rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.3rem;margin-bottom:1.8rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.5rem,3.4vw,2.1rem);line-height:1.15;margin:.45rem 0 .5rem;
+    letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  .lede{color:var(--muted);max-width:70ch;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.26rem .6rem;
+    border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.2rem;margin:2.4rem 0 .8rem;padding-left:.6rem;
+    border-left:4px solid var(--accent);font-weight:700;scroll-margin-top:1rem}
+  h3{font-size:1rem;margin:1.6rem 0 .5rem;font-weight:650}
+  p,li{max-width:78ch}
+  .muted{color:var(--muted)}
+  code{background:var(--code-bg);padding:.1em .38em;border-radius:4px;
+    font-family:var(--font-mono);font-size:.88em}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
+    padding:.85rem 1rem;overflow-x:auto;font-size:.84rem;line-height:1.55}
+  pre code{background:none;padding:0;font-size:1em}
+  pre.diagram{line-height:1.35;font-size:.8rem}
+  table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  .box{border-left:4px solid;padding:.7rem .9rem;margin:1.1rem 0;border-radius:6px;font-size:.94rem}
+  .box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+  .box.note{background:var(--note-bg);border-color:var(--note)}
+  .box.warn{background:var(--warn-bg);border-color:var(--warn)}
+  .box.risk{background:var(--risk-bg);border-color:var(--risk)}
+  .box.ok{background:var(--ok-bg);border-color:var(--ok)}
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:.9rem 1.1rem;margin-bottom:2rem;box-shadow:var(--shadow)}
+  nav.toc ol{list-style:none;margin:.4rem 0 0;padding:0;display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem}
+  nav.toc li{font-size:.9rem;max-width:none}
+  nav.toc a{display:flex;gap:.5rem;text-decoration:none;color:var(--text);padding:.15rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.5em}
+  .card{background:var(--surface);border:1px solid var(--border);
+    border-radius:10px;padding:.9rem 1.1rem;margin:.9rem 0;box-shadow:var(--shadow)}
+  .card h3{margin-top:0}
+  .keyline{font-family:var(--font-mono);font-size:.86rem;color:var(--accent-strong);font-weight:650}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
+    color:var(--faint);font-size:.84rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">Concepts · 개념 설명</span>
+  <h1>스폰은 시작일 뿐이다</h1>
+  <p class="lede">서브에이전트를 띄우는 것과 그 결과를 받아오는 것은 <b>완전히 다른 두 동작</b>이다.
+  이 구분을 놓쳐 <strong>2026-07-26부터 닷새간 같은 사고가 다섯 번 재발했다.</strong> 이 문서는 그
+  구분이 왜 존재하는지, 놓치면 무엇이 조용히 사라지는지를 설명한다.</p>
+  <div class="meta">
+    <span class="tag">작성 <b>2026-08-14</b></span>
+    <span class="tag">대상 <b>이 리포를 처음 읽는 사람</b></span>
+    <span class="tag">코드 <b>deepassist/orchestrator.py</b></span>
+  </div>
+</header>
+
+<div class="risk box">
+  <p><b>한 문장 요약.</b> SDK <code>Agent</code>는 <b>백그라운드로</b> 뜨고 그 ToolResult는 검토
+  결과가 아니라 <code>"started in background"</code> ack(<b>0.0초</b>)다 — 실제 산출물은
+  <b>모델이 회수 도구로 직접 읽어야 하고</b>, 읽지 못한 작업은 <b>턴이 끝나는 순간 버려진다.</b></p>
+</div>
+
+<nav class="toc">
+  <b>목차</b>
+  <ol>
+    <li><a href="#two"><span class="n">1</span>두 개의 동사</a></li>
+    <li><a href="#ack"><span class="n">2</span>ack는 완료가 아니다</a></li>
+    <li><a href="#doors"><span class="n">3</span>문을 한 세트로 열어라</a></li>
+    <li><a href="#taskid"><span class="n">4</span>id가 없으면 회수는 불가능</a></li>
+    <li><a href="#window"><span class="n">5</span>회수 창은 턴 안에만 있다</a></li>
+    <li><a href="#safety"><span class="n">6</span>서버 안전망 3단</a></li>
+    <li><a href="#count"><span class="n">7</span>회수와 폴링을 나눠 센다</a></li>
+    <li><a href="#history"><span class="n">8</span>다섯 번의 재발 연표</a></li>
+    <li><a href="#confusing"><span class="n">9</span>헷갈리는 지점</a></li>
+    <li><a href="#failure"><span class="n">10</span>어긋나면 생기는 일</a></li>
+    <li><a href="#code"><span class="n">11</span>코드 색인 · 검증 상태</a></li>
+  </ol>
+</nav>
+
+<h2 id="two">1. 두 개의 동사 — 스폰과 회수</h2>
+
+<p>보통 "도구를 부른다"는 것은 <b>부르면 결과가 돌아온다</b>는 뜻이다. <code>read</code>를 부르면
+파일 내용이 온다. 그런데 <code>Agent</code>는 다르다.</p>
+
+<pre class="diagram"><code>일반 도구                                 서브에이전트
+─────────                                 ────────────
+mcp__deepassist__read(...)                Agent(prompt="…리뷰해라")
+        │                                         │
+        ├─ 실행                                   ├─ 백그라운드로 **띄운다**
+        ▼                                         ▼
+   파일 내용 ◀── ToolResult              "started in background" ◀── ToolResult (0.0s)
+                                                  │
+   ✅ 여기서 끝                          ❌ 여기서 끝나면 **아무것도 못 받은 것**
+                                                  │
+                                          (수십 초~수 분 뒤 실제 작업 완료)
+                                                  │
+                                          TaskOutput(id) ─────▶ 진짜 산출물
+                                                     ↑
+                                          **모델이 직접 불러야 한다**
+</code></pre>
+
+<table>
+  <tr><th></th><th>스폰(spawn)</th><th>회수(harvest)</th></tr>
+  <tr><td>도구</td><td><code>Agent</code> · <code>Task</code></td>
+      <td><code>TaskList</code> → <code>TaskOutput</code> · <code>TaskGet</code></td></tr>
+  <tr><td>돌아오는 것</td><td>ack (0.0s, 내용 없음)</td><td><b>실제 산출물 본문</b></td></tr>
+  <tr><td>안 하면</td><td>병렬 처리를 안 하는 것뿐(무해)</td>
+      <td><b>서브에이전트가 한 일이 통째로 버려진다</b></td></tr>
+  <tr><td>비유</td><td>주문서를 넣었다</td><td>주방에서 음식을 <b>받아 온다</b></td></tr>
+</table>
+
+<div class="note box">
+  <p><b>DeepAssist는 서브에이전트를 정의하지도 통제하지도 않는다.</b> 무엇을 어떻게 스폰할지는
+  Claude Agent SDK와 모델이 결정한다(<code>agents=</code> 미지정 → SDK 기본 general-purpose).
+  DeepAssist의 역할은 둘뿐이다: <b>①</b> 스트림에서 라이프사이클을 관측해 UI에 노출,
+  <b>②</b> 남은 것이 끝날 때까지 턴 종료를 미루는 흐름제어. 이것이 리포 규칙
+  "SDK가 core agent다 — 중복 제어 금지"의 적용이다.</p>
+</div>
+
+<h2 id="ack">2. ack는 완료가 아니다</h2>
+
+<p>ToolResult가 <b>성공으로</b> 돌아왔는데 그것이 완료가 아니라는 것 — 여기가 첫 함정이다.
+이걸 완료로 세면 <code>서브에이전트 4개(done=4)인데 응답은 예고문</code>이라는 <b>모순된 로그</b>가
+나오고, 실제로는 검토 결과가 모델 컨텍스트에 들어오지 않은 채 턴이 끝난다.</p>
+
+<pre><code># orchestrator.py — 판정 기준은 **관측된 소요시간**이다
+_SUBAGENT_ACK_SECONDS = 1.0
+
+is_ack = (result_block is not None and not is_err and not incomplete
+          and dur &lt; _SUBAGENT_ACK_SECONDS)
+status = ("error" if is_err else "background-ack" if is_ack
+          else "incomplete" if incomplete else "done")
+</code></pre>
+
+<table>
+  <tr><th>status</th><th>뜻</th><th>산출물 본문을 모으나?</th></tr>
+  <tr><td><code>done</code></td><td>자연 완료 — ToolResult에 본문이 실려 온다</td><td><b>✅ 모은다</b></td></tr>
+  <tr><td><code>background-ack</code></td><td>1초 미만 성공 = 띄우기만 함</td><td>❌ 본문이 없다</td></tr>
+  <tr><td><code>error</code></td><td>실패</td><td>❌ 실패 메시지다</td></tr>
+  <tr><td><code>incomplete</code></td><td>턴 종료 시점에 아직 살아 있던 것 = <b>버려짐</b></td><td>❌</td></tr>
+</table>
+
+<div class="risk box">
+  <p><b>⚠ 요청 인자 <code>run_in_background</code>로 판정하면 안 된다.</b> 모델이 인자를 생략하면
+  SDK 기본값(백그라운드)으로 뜨는데 우리는 <code>False</code>(동기)로 읽어 <b>ack를 완료로 오인</b>한다.
+  2026-07-29의 <code>P0-C</code>가 정확히 이 실수를 했고, 그래서 같은 증상이 계속 재발했다.</p>
+  <p>같은 날 <code>P0-A</code>는 한 걸음 더 나갔다 — 프롬프트로
+  <b>"<code>run_in_background: false</code>를 반드시 넣어라"</b>라고 강제했는데, 그 인자는
+  §11 미검증이었고 실제로는 <b>존재하지 않았다</b>:</p>
+  <pre><code>Error: Agent tool does not accept parameter 'run_in_background'</code></pre>
+  <p>무시되고 넘어간 것이 아니라 <b>Agent 호출이 통째로 실패</b>했고 모델은 재시도하다 포기했다.
+  <b>미검증 가정 위에 강제를 쌓지 마라</b> — 방어는 하되 강요는 하지 않는다(설계문서 §11.1-5).</p>
+</div>
+
+<p>지금은 요청 인자를 <b>판정에 쓰지 않되 로그에는 남긴다.</b> 그것도 <b>생략과 명시 False를
+구분해서</b> — 둘 다 <code>False</code>로 찍으면 "모델이 False를 줬는데 SDK가 무시했다"인지
+"모델이 인자를 안 줬다"인지 알 수 없다.</p>
+
+<pre><code>requested_bg = inp.get("run_in_background", "(생략)") if isinstance(inp, dict) else "(?)"</code></pre>
+
+<h2 id="doors">3. 문을 한 세트로 열어라</h2>
+
+<p>다섯 번 재발의 <b>진짜 근본 원인</b>이 여기다. <code>_build_options</code>가
+<code>allowed_tools</code>에 <b>스폰 도구만</b> 넣고 있었다.</p>
+
+<pre class="diagram"><code>       allowed_tools
+  ┌───────────────────────┐
+  │  Agent   ✅ 열림       │  ← 모델은 서브에이전트를 띄울 수 있다
+  │  TaskOutput  ❌ 닫힘   │  ← 그런데 결과를 읽을 수단이 없다
+  │  TaskList    ❌ 닫힘   │
+  └───────────────────────┘
+                 ▼
+   모델이 할 수 있는 유일하게 정직한 말:
+   "결과가 모이는 대로 정리하겠습니다."
+</code></pre>
+
+<div class="warn box">
+  <p><b>시작하는 문은 열고 수확하는 문은 닫아둔 것이다.</b> 이는 이 저장소에 이미 기록돼 있던
+  <code>[H-2]</code>(외부 MCP 서버를 등록만 하고 도구를 allow하지 않아 차단되던 건)와 <b>완전히
+  같은 부류</b>의 실수다. 교훈이 있었는데도 서브에이전트에 적용하지 못했다 —
+  <b>교훈은 부류로 일반화해서 적용해야 한다.</b></p>
+</div>
+
+<p>현재는 스폰과 회수를 <b>한 세트로</b> 승인한다.</p>
+
+<pre><code>if config.ALLOW_SUBAGENTS:
+    allowed += list(_SUBAGENT_TOOL_NAMES) + list(_SUBAGENT_HARVEST_TOOLS)
+else:
+    disabled_builtins += list(_SUBAGENT_TOOL_NAMES) + list(_SUBAGENT_HARVEST_TOOLS)
+</code></pre>
+
+<table>
+  <tr><th>집합</th><th>내용</th><th>역할</th></tr>
+  <tr><td><code>_SUBAGENT_TOOL_NAMES</code></td><td><code>Agent</code> · <code>Task</code></td>
+      <td>스폰. v2.1.63에서 <code>Task</code>→<code>Agent</code> 개명(§11 미검증) — <b>양쪽 등재</b></td></tr>
+  <tr><td><code>_SUBAGENT_HARVEST_TOOLS</code></td>
+      <td><code>TaskList</code> <code>TaskOutput</code> <code>TaskGet</code> <code>TaskStop</code>
+          <code>TaskCreate</code> <code>TaskUpdate</code> <code>SendMessage</code> +
+          <code>Agent*</code> 변형 3종</td>
+      <td>회수 <b>계열 전체</b>. 없는 이름은 무해하게 무시된다</td></tr>
+  <tr><td><code>_SUBAGENT_READ_TOOLS</code></td>
+      <td><code>TaskOutput</code> <code>TaskGet</code> <code>AgentOutput</code></td>
+      <td>그중 <b>실제로 산출물을 읽는</b> 것 — 계수용(§7)</td></tr>
+</table>
+
+<div class="ok box">
+  <p><b><code>DEEPASSIST_ALLOW_SUBAGENTS</code>는 kill switch로만 남아 있다</b>(기본 ON). 예전에
+  회수가 안 되자 이 스위치를 <code>0</code>으로 꺼서 증상을 없앤 적이 있는데, <b>그건 회피였고
+  철회됐다.</b> 리포 최우선 원칙 — <b>"기능을 끈다"는 근본 원인 제거가 아니다.</b> 끄기 전에
+  "이 기능이 성립하려면 무엇이 더 필요한가"를 먼저 묻는다.</p>
+</div>
+
+<h2 id="taskid">4. id가 없으면 회수는 불가능하다</h2>
+
+<p>회수 도구를 열었는데도 모델이 <code>TaskOutput</code>을 <b>한 번도 부르지 않았다.</b>
+로그에 시도 자체가 없었다. 이유는 허무하다.</p>
+
+<div class="risk box">
+  <p><b><code>Agent</code> 호출의 ToolResult가 오지 않아 task id를 얻지 못했다.</b>
+  <code>TaskOutput</code>은 id를 인자로 받으므로 <b>부를 수가 없었다.</b>
+  프롬프트가 "TaskOutput으로 회수하라"고 지시해도 <b>id가 없으면 실행 불가능한 지시</b>다.</p>
+</div>
+
+<p>그래서 <b><code>TaskList</code>가 회수 경로의 첫 단계</b>가 됐다 — <b>id를 몰라도 자기 작업을
+열거할 수 있는 유일한 경로</b>이기 때문이다.</p>
+
+<pre class="diagram"><code>  ① TaskList          자기 작업 열거 (id를 몰라도 된다)  ← 이 문이 없으면 전부 막힌다
+        │
+        ▼
+  ② TaskOutput(id)    완료된 것부터 산출물을 읽는다
+        │
+        ▼
+  ③ 아직 실행 중이면 → **기다린다**
+     (놀지 않고 glob/read/grep으로 다른 영역을 직접 확인하며,
+      주기적으로 ①로 돌아가 완료분을 읽는다)
+        │
+        ▼
+  ④ 전부 읽었으면 종합해 최종 답변
+     (끝나지 않으면 TaskStop으로 정리 + 확인 못한 범위를 **명시**)
+</code></pre>
+
+<div class="card">
+  <h3>도구 목록은 에이전트에게 직접 물었다</h3>
+  <p>CLI 번들 grep으로 확인하려 했으나 이 설치에는 SDK가 CLI를 동봉하지 않아 실패했다. 그래서
+  <b>에이전트에게 직접 물었다</b> — "네가 지금 사용할 수 있는 도구의 전체 목록을 나열해라."</p>
+  <pre><code>Agent                                                       ← 스폰
+TaskCreate TaskGet TaskList TaskOutput TaskStop TaskUpdate  ← 작업 관리 6종
+SendMessage</code></pre>
+  <p class="muted">이 <b>한 번의 질문이 세 번의 잘못된 결론</b>("아키텍처 불가" → "승인 누락" →
+  "도구 없음")을 끝냈다. 번들 grep·문서 추측보다 정확하고 10초면 된다.</p>
+</div>
+
+<p>그리고 프롬프트(<code>prompts.py</code>)는 <b>실행 불가능해질 때의 대안 경로</b>를 함께 준다 —
+"회수가 안 되면 직접 위임 도구로 확인하고 결론을 내라". <b>지시가 실행 불가능할 때 대안이 없으면
+모델은 말로 도피한다.</b></p>
+
+<pre><code>⛔ 절대 금지 — 다음 문장으로 턴을 끝내는 것:
+   "완료되는 대로 결과를 취합해 전달하겠습니다" / "잠시만 기다려 주세요" /
+   "백그라운드에서 실행 중입니다" / "결과가 모이는 대로 정리하겠습니다"
+   **너는 턴을 넘어 재개되지 않는다.** 사용자는 이 턴의 답변만 받는다.
+   부분 결과 + 정직한 한계가, 예고문보다 언제나 낫다.
+</code></pre>
+
+<h2 id="window">5. 회수 창은 턴 안에만 있다</h2>
+
+<p>"턴이 끝나면 버려진다"는 표현은 비유가 아니라 <b>기술적 사실</b>이다.</p>
+
+<div class="risk box">
+  <p>터미널 <code>ResultMessage</code> 뒤에는 CLI 서브프로세스가 정리에 들어가 <b>도구 결과를 쓸 수
+  없다</b>(<code>ProcessTransport is not ready for writing</code>). 즉 그 시점 이후 서브에이전트가
+  무엇을 하든 <b>모델에게 전달될 경로가 없다.</b></p>
+</div>
+
+<p>이것을 몰랐던 시절 <code>_end_gate</code>가 서브에이전트를 기다렸다 — <b>5개를 210~239초
+기다렸다가 전부 <code>incomplete</code>로 버렸고</b>, 사용자 대기 시간만 3분 늘었다. 지금은
+기다리지 않는다.</p>
+
+<pre><code># orchestrator._end_gate — 지금 기다리는 것은 하나뿐이다
+if session.bridge.pending_ids:
+    return "pending"      # 진행 중인 **위임 왕복**만 기다린다 (P0-B)
+return None               # 서브에이전트는 기다리지 않는다
+</code></pre>
+
+<p>진행 중인 위임 왕복을 기다리는 이유는 다르다 — 사용자 PC에서 <b>이미 실행 중인</b>
+read/write/bash의 결과와 부수효과(수정 파일·diff)를 잃지 않기 위해서다. 자세한 것은
+<a href="async-bridge-roundtrip.html">AsyncBridge 왕복</a> §8.</p>
+
+<h2 id="safety">6. 서버 안전망 3단 — 모델 행동에 의존하지 않는 경로</h2>
+
+<p>프롬프트로 <b>세 번 유도해 세 번 실패</b>했다. 그래서 <b>모델이 회수하지 않아도</b> 서버가 대신
+건지는 경로를 뒀다. 산출물은 <b>세 형태</b>로 들어오며, <b>하나만 보면 나머지 형태에서 0건이
+된다</b>(실측 사고: 6개 스폰 → 수집 0건).</p>
+
+<pre class="diagram"><code>  모델이 회수했는가?
+        │
+   ┌────┴─────────────────────────────────────────────┐
+  YES (turn_harvests &gt; 0)                            NO
+   │                                                  │
+   │ 서버 수집분은 **쓰지 않는다**          ┌─────────┴──────────┐
+   │ (이미 답변에 반영 — 덧붙이면 중복)     │  ① ToolResult 본문  │ status=done
+   │ 정상 경로는 종전과 완전히 동일          │     (자연 완료분)    │
+   ▼                                        ├────────────────────┤
+ 그대로 종료                                │  ② 터미널 이후      │ 실측: 192초 뒤
+                                            │     ResultMessage   │ 5개 도착
+                                            ├────────────────────┤
+                                            │  ③ 디스크           │ ①②가 둘 다
+                                            │     트랜스크립트     │ 0건일 때만
+                                            └─────────┬──────────┘
+                                                      ▼
+                                        _dedupe_outputs() → _synthesize()
+                                                      │
+                                        ┌─────────────┴──────────────┐
+                                     성공                          실패/부실
+                                        │                            │
+                                 종합된 최종 답변          원문 이어붙이기 폴백
+                                                          (메인 응답이 300자 미만
+                                                           예고문이면 **버리고**
+                                                           산출물을 본문으로)
+</code></pre>
+
+<h3>수집 예산은 "무활동 창"이지 총 예산이 아니다</h3>
+
+<pre><code>_SUBAGENT_COLLECT_SECONDS     = 1800.0   # 마지막 활동 이후 창 — 하나 들어올 때마다 다시 연다
+_SUBAGENT_COLLECT_MAX_SECONDS = 3600.0   # 연장의 절대 상한 (턴이 영영 안 끝나는 것 방지)
+</code></pre>
+
+<div class="warn box">
+  <p>300초 <b>고정</b>이던 시절, 서브에이전트 6개가 <b>순차로</b> 끝나는 동안 첫 예산이 만료돼
+  <b>뒤쪽 작업이 통째로 버려졌다.</b> 지금은 산출물이 하나 들어올 때마다 창을 다시 열되
+  <code>_SUBAGENT_COLLECT_MAX_SECONDS</code>로 클램프한다 —
+  <a href="async-bridge-roundtrip.html#time"><code>AsyncBridge</code>의 <code>hard_deadline</code></a>과
+  같은 사상이다(연장은 하되 상한으로 클램프).</p>
+</div>
+
+<div class="note box">
+  <p><b>안전망은 안전망일 뿐이다.</b> 산출물을 서버가 건져도 그것은 <b>모델의 정상 회수를 대체하지
+  않는다</b> — 종합의 질이 다르고, 회수 경로 자체는 여전히 고장 나 있는 것이다. 그래서 안전망이
+  건진 턴에도 <b>"모델 회수 경로는 여전히 실패 중"이라는 로그를 남긴다</b>(회귀 감시).
+  <code>prompts.py</code>의 각인을 <b>약화시키지 말 것.</b></p>
+</div>
+
+<h2 id="count">7. 회수와 폴링을 나눠 센다</h2>
+
+<p><code>TaskList</code>는 회수 도구이지만 <b>회수가 아니다.</b> 상태만 볼 뿐 산출물을 읽지 않는다.
+이 둘을 합쳐 세면 <b>"회수했다"는 거짓 로그</b>가 나온다 — 실제로 폴링만 하고 끝난 사례가 있었다.</p>
+
+<pre><code># _translate — 도구 이름으로 갈라 센다
+if tool in _SUBAGENT_READ_TOOLS:        session.turn_harvests += 1   # 실제 산출물 읽기
+elif tool in _SUBAGENT_HARVEST_TOOLS:   session.turn_polls += 1      # 상태 조회 — 회수 아님
+</code></pre>
+
+<p>그리고 스폰·회수 도구는 턴 요약의 "산출물 없이 종료"(barren) 판정에서 <b>활동으로 세지
+않는다</b>(<code>_NON_PRODUCTIVE_TOOLS</code>).</p>
+
+<div class="warn box">
+  <p><b>스폰만 하고 산출물 없이 끝내는 것이 바로 이 경고가 잡아야 할 사고인데, 그 호출 자체를
+  알리바이로 삼으면 경고가 자기를 무력화한다.</b> 회수 성공은 <code>turn_harvests</code>와
+  <code>done</code>으로 따로 반영된다.</p>
+</div>
+
+<p>그 결과 턴 요약 한 줄이 실패 형태를 <b>세 갈래로</b> 가른다.</p>
+
+<table>
+  <tr><th>관측</th><th>판정</th><th>로그 레벨</th></tr>
+  <tr><td>스폰 N · 회수 0 · <b>서버수집 M</b></td>
+      <td>안전망이 건졌다 — 데이터 유실 없음. 다만 <b>모델 회수 경로는 여전히 실패 중</b></td>
+      <td><span class="keyline">INFO</span></td></tr>
+  <tr><td>스폰 N · 회수 0 · <b>상태조회 P</b> · 수집 0</td>
+      <td>가장 흔한 형태 — <code>TaskList</code>로 "아직 실행 중"만 보고 <b>기다리지 않고 끝냈다</b></td>
+      <td><span class="keyline">WARNING</span></td></tr>
+  <tr><td>스폰 N · 회수 0 · 조회 0 · 수집 0</td>
+      <td><b>회수를 시도조차 하지 않았다</b> — 승인/사용을 확인하라</td>
+      <td><span class="keyline">WARNING</span></td></tr>
+</table>
+
+<p class="muted">경고의 강도를 <b>산출물이 실제로 살았는지</b>로 가르는 이유: 안전망이 전부 건져낸
+턴까지 WARNING으로 찍으면 정상 동작에 경고가 묻혀 <b>진짜 회귀(0건)를 놓친다.</b></p>
+
+<h2 id="history">8. 다섯 번의 재발 연표</h2>
+
+<p>같은 증상 — <b>"병렬 에이전트를 수행하고 결과가 모이는 대로 종합해 제공하겠습니다"로 턴 종료"</b>
+— 가 닷새간 다섯 번 재발했다. 매번 다른 원인이 지목됐고 매번 틀렸다.</p>
+
+<table>
+  <tr><th>날짜</th><th>무엇을 원인이라 생각했나</th><th>실제</th></tr>
+  <tr><td>07-26~28</td><td>모델 행동 / 프롬프트 부족</td>
+      <td>프롬프트를 세 번 강화했으나 세 번 실패</td></tr>
+  <tr><td>07-29</td><td><code>Agent</code> ToolResult를 완료로 오인</td>
+      <td>맞다 — 하지만 <b>고치는 방법이 틀렸다</b>: 요청 인자로 판정(<code>P0-C</code>) +
+          프롬프트로 인자 강제(<code>P0-A</code>) → 인자가 실재하지 않아 <b>호출 자체가 실패</b></td></tr>
+  <tr><td>07-29</td><td>(직전 대응) <code>ALLOW_SUBAGENTS=0</code>으로 <b>기능을 끔</b></td>
+      <td><b>회피 — 철회됐다</b></td></tr>
+  <tr><td>07-30</td><td>회수 도구가 승인 목록에 없다</td>
+      <td>✅ <b>진짜 근본 원인</b> — 스폰만 열고 회수를 닫았다</td></tr>
+  <tr><td>07-30</td><td>회수 도구를 열었는데도 안 부른다 → "도구가 없나?"</td>
+      <td>✅ <b>id를 못 얻어 <code>TaskOutput</code>을 부를 수 없었다</b> → <code>TaskList</code> 신설</td></tr>
+</table>
+
+<div class="risk box">
+  <p><b>진단 자체의 실패도 기록돼 있다.</b> 07-29에 세운 가설 H1·H2·H3가 <b>전부 모델 행동
+  쪽</b>이었는데, 실제 원인은 <b>그날 자기가 넣은 안전망</b>(quiet 판정)이었다.</p>
+  <p class="muted">— "자기가 방금 넣은 안전망을 용의자 목록에 올리지 않은 것이 이 진단의 실수다."</p>
+</div>
+
+<div class="ok box">
+  <p><b>다섯 번을 끝낸 것은 새 가설이 아니라 관측 수단이었다.</b> 메인 세션이 <b>시도한 모든
+  도구명</b>을 로그에 남기기 시작하자, <code>TaskOutput</code>이 <b>시도조차 안 됐다</b>는 사실이
+  즉시 드러났다. 그 전까지는 승인 누락도 id 부재도 모델 쪽에서 <b>조용히</b> 실패해 서버 로그에
+  아무 흔적이 없었다.</p>
+  <p class="muted">리포 규칙 — <b>같은 문제가 반복 재발하면, 다음에 고칠 것은 또 하나의 추측된
+  원인이 아니라 원인을 판별할 수단이다.</b></p>
+</div>
+
+<h2 id="confusing">9. 헷갈리는 지점</h2>
+
+<div class="card">
+  <h3>"ToolResult가 성공으로 왔는데 왜 완료가 아닌가?"</h3>
+  <p>성공한 것은 <b>스폰</b>이다 — "백그라운드에 띄웠다"가 성공적으로 보고된 것. 검토는 이제 막
+  시작됐다. 판정은 <b>내용이 아니라 소요시간</b>으로 한다: 실제 검토는 최소 수 초가 걸리므로
+  <b>1초 미만으로 끝나는 성공은 ack뿐</b>이다.</p>
+</div>
+
+<div class="card">
+  <h3>"서버가 대신 수집하는데 왜 프롬프트가 필요한가?"</h3>
+  <p>서버 수집은 <b>원문 나열</b>이고, 모델 회수는 <b>맥락 속의 종합</b>이다. 게다가 수집분은
+  <code>_synthesize</code>로 되먹여야 정리되는데 그 자체가 예산(180초)과 실패 가능성을 가진
+  추가 왕복이다. <b>안전망은 데이터 유실을 막을 뿐 품질을 대체하지 않는다.</b></p>
+</div>
+
+<div class="card">
+  <h3>"모델이 회수했는데 서버 수집분은 왜 버리나?"</h3>
+  <p>이미 모델 답변에 반영돼 있어 덧붙이면 <b>중복</b>이 된다. <code>turn_harvests &gt; 0</code>이면
+  서버 수집분을 전부 버려 <b>정상 경로를 종전과 완전히 동일하게</b> 유지한다 — 안전망이 정상
+  동작을 바꾸면 안 된다.</p>
+</div>
+
+<div class="card">
+  <h3>"<code>TaskCreate</code>·<code>SendMessage</code>는 왜 승인하나?"</h3>
+  <p><b>도구 계열은 통째로 연다.</b> 일부만 열면 열거→조회 흐름이 어디선가 끊기고, 끊긴 지점은
+  모델 쪽에서 조용히 실패해 보이지 않는다. 존재하지 않는 이름은 무해하게 무시되므로
+  <b>과잉 승인의 비용이 누락의 비용보다 훨씬 싸다.</b></p>
+</div>
+
+<h2 id="failure">10. 어긋나면 생기는 일</h2>
+
+<table>
+  <tr><th>어긋난 것</th><th>증상</th></tr>
+  <tr><td>회수 도구를 <code>allowed_tools</code>에 안 넣음</td>
+      <td><b>"결과가 모이는 대로 정리하겠습니다"</b>로 턴 종료. 모델 쪽에서 조용히 실패해
+          서버 로그에 흔적이 없다</td></tr>
+  <tr><td><code>TaskList</code>만 빠짐</td>
+      <td>id를 못 얻어 <code>TaskOutput</code>을 <b>부를 수가 없다</b> — 위와 같은 증상</td></tr>
+  <tr><td>ack를 <code>done</code>으로 셈</td>
+      <td><code>서브에이전트 4개(done=4)인데 응답은 예고문</code>이라는 모순된 로그</td></tr>
+  <tr><td>스폰·회수 도구를 barren 판정의 <b>활동</b>으로 셈</td>
+      <td>띄우고 예고만 한 턴이 <b>스스로 알리바이를 만들어</b> 경고가 침묵</td></tr>
+  <tr><td><code>TaskList</code>(폴링)를 회수로 셈</td>
+      <td>"회수했다"는 <b>거짓 로그</b> — 실제로는 상태만 보고 끝났다</td></tr>
+  <tr><td>터미널 이후 서브에이전트를 기다림</td>
+      <td>5개를 239초 기다렸다 <b>전부 버림</b> — 결과가 오는 경로가 애초에 없다</td></tr>
+  <tr><td>서브에이전트 <code>session_id</code>를 기록 안 함</td>
+      <td>트랜스크립트 폴백이 <b>읽을 파일을 못 찾고</b>, 회수 대상에서도 빠져 서버에 무기한 남는다</td></tr>
+  <tr><td>수집 예산을 <b>고정</b>으로 둠</td>
+      <td>순차로 끝나는 서브에이전트의 <b>뒤쪽이 통째로 버려진다</b></td></tr>
+  <tr><td>안전망이 건진 턴도 WARNING으로 찍음</td>
+      <td>정상 동작에 경고가 묻혀 <b>진짜 회귀(0건)를 놓친다</b></td></tr>
+</table>
+
+<h2 id="code">11. 코드 색인 · 검증 상태</h2>
+
+<table>
+  <tr><th>단계</th><th>파일</th></tr>
+  <tr><td><b>도구 집합 (SSOT)</b></td>
+      <td><code>deepassist/orchestrator.py:54</code> <code>_SUBAGENT_TOOL_NAMES</code> ·
+          <code>:65</code> <code>_SUBAGENT_HARVEST_TOOLS</code> ·
+          <code>:71</code> <code>_SUBAGENT_READ_TOOLS</code></td></tr>
+  <tr><td>한 세트 승인</td><td><code>deepassist/orchestrator.py:516</code> <code>_build_options</code></td></tr>
+  <tr><td>ack 판정</td><td><code>deepassist/orchestrator.py:115</code> <code>_SUBAGENT_ACK_SECONDS</code></td></tr>
+  <tr><td>스폰 관측</td><td><code>deepassist/orchestrator.py:1467</code> <code>_begin_subagent()</code></td></tr>
+  <tr><td>종료·본문 수집</td><td><code>deepassist/orchestrator.py:1515</code> <code>_end_subagent()</code></td></tr>
+  <tr><td>회수/폴링 계수</td><td><code>deepassist/orchestrator.py:1342</code> <code>_translate()</code></td></tr>
+  <tr><td>수집 모드 진입·연장</td><td><code>deepassist/orchestrator.py:815</code> (run 루프)</td></tr>
+  <tr><td>3단 정산</td><td><code>deepassist/orchestrator.py:916</code> (harvested 분기)</td></tr>
+  <tr><td>디스크 폴백</td><td><code>deepassist/orchestrator.py:966</code> <code>_harvest_from_transcripts()</code></td></tr>
+  <tr><td>종합</td><td><code>deepassist/orchestrator.py:1066</code> <code>_synthesize()</code> (resume)</td></tr>
+  <tr><td>턴 요약 판정</td><td><code>deepassist/orchestrator.py:1165</code> <code>_log_turn_summary()</code></td></tr>
+  <tr><td>턴 종료 게이트</td><td><code>deepassist/orchestrator.py:1284</code> <code>_end_gate()</code></td></tr>
+  <tr><td>모델 지시</td><td><code>deepassist/prompts.py</code> "[병렬 서브에이전트]" · "[회수 절차]"</td></tr>
+  <tr><td>세션 계수</td><td><code>deepassist/ws/session.py</code> <code>turn_harvests</code> ·
+      <code>turn_polls</code> · <code>turn_agents_spawned</code> · <code>collected_outputs</code></td></tr>
+  <tr><td>회귀 방어</td><td><code>tests/test_turn_summary.py</code> — barren 판정 고정</td></tr>
+</table>
+
+<div class="warn box">
+  <p><b>검증 상태.</b> A/B 하네스(<code>harvest.py</code>)로 판별력을 확인했다 —
+  <b>A(회수 도구 없음)</b> = 신고 증상 재현(<code>4개 스폰 · 회수 0회</code> + 예고문) ·
+  <b>B(회수 도구 승인)</b> = <code>4개 스폰 · 회수 4회</code> + 실제 종합 리뷰. 이것이 리포 규칙의
+  <b>음성 대조</b>다 — 판별력이 입증되지 않은 테스트의 통과는 무의미하다.</p>
+  <p><b>여전히 열려 있는 것</b>(설계문서 §11.2): 도구명 <code>Task*</code>/<code>Agent*</code> 두
+  계열은 SDK 버전 의존이라 양쪽을 등재해 둔 상태이고, 트랜스크립트의 서브에이전트 <b>레이아웃</b>
+  (자기 세션 파일 vs 부모 파일에 <code>isSidechain</code> 혼재)도 미확정이라 두 형태를 모두 지원한다.
+  온보딩 <b>B-1</b>(회수 실패 로그가 실제 실패인지 로그만의 문제인지)은 <b>아직 판별하지
+  않았다.</b></p>
+</div>
+
+<div class="risk box">
+  <p><b>고칠 때 지킬 것.</b></p>
+  <ol>
+    <li><b>새 도구 계열을 열 때는 시작·조회·수확·중단을 한 세트로</b> 승인한다.
+        하나만 열면 모델은 시작만 하고 아무것도 못 가져온다.</li>
+    <li><b>인자가 필요한 도구를 지시할 때는 그 인자를 얻는 경로도 함께</b> 지시한다.
+        id를 주지 않고 "id로 조회하라"는 실행 불가능한 지시다.</li>
+    <li><b>실행 불가능해질 때의 대안 경로를 항상 붙인다</b> — 그것이 예고문 도피를 막는
+        마지막 방어선이다.</li>
+    <li><b>회수(<code>turn_harvests</code>)와 폴링(<code>turn_polls</code>)을 합치지 말 것.</b></li>
+    <li><b>안전망이 정상 경로의 동작을 바꾸지 않게</b> 한다(<code>turn_harvests &gt; 0</code>이면
+        수집분 폐기).</li>
+    <li><b>기능을 끄는 것으로 증상을 없애지 말 것.</b> <code>ALLOW_SUBAGENTS</code>는 문제 격리용
+        kill switch일 뿐이다.</li>
+  </ol>
+</div>
+
+<footer>
+  <p>더 읽을 것 —
+  <a href="async-bridge-roundtrip.html">개념 — AsyncBridge 위임 왕복(턴 종료 게이트)</a> ·
+  <a href="../observability/turn-summary-barren.html">관측 — 턴 종료 요약의 barren 판정</a> ·
+  <a href="../../memory/trouble_shootings/orchestration.md">트러블슈팅 — 다섯 번의 재발 전문</a> ·
+  <a href="../rev_history/2026-07-29_turn-lifecycle-and-multiclient.html">리비전 보고서 §11~§16</a> ·
+  <a href="../../memory/onboarding.html#lifecycle">온보딩 §6 ⑦·⑦-b</a></p>
+  <p>이 문서는 <b>개념 설명</b>이다. 결정의 근거와 기각한 대안은 ADR에, 실제 증상·원인·교훈은
+  트러블슈팅에, 로그를 어떻게 읽는지는 <code>docs/observability/</code>에 있다.</p>
+</footer>
+
+</div>
+</body>
+</html>

@@ -20,6 +20,10 @@
   루프 종료 후 **1회만** 전송(조기 종료 방지). 서브에이전트는 정의하지 않고(`agents=` 미지정) SDK 내장
   `Agent`/`Task`만 사전승인 — 스폰은 SDK/모델이 결정, 여기선 관측·drain만. SDK 메시지는
   `type(msg).__name__`+`getattr`로 방어적 처리.
+  ⚠ **스폰과 회수는 다른 동작이다** — 스폰 도구만 승인하면 모델이 결과를 못 읽어 "결과가 모이는
+  대로 정리하겠다"로 끝난다(2026-07-26~30 다섯 번 재발). 왜 그런지·무엇이 조용히 사라지는지는 개념
+  문서 [`docs/concepts/subagent-spawn-vs-harvest.html`](../docs/concepts/subagent-spawn-vs-harvest.html)
+  — 서브에이전트 관련 상수·프롬프트를 건드리기 전에 읽을 것.
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_TOOL_GUIDE`). 위임 도구 사용법·슬래시 경로·RAG 근거
   규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에 덧붙인다.
 
