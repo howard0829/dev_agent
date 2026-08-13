@@ -2,7 +2,7 @@
 
 VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent_client`의 **VSCode UI와 위임(delegation) 아키텍처를 재활용**하되, 자체 제작 에이전트 엔진을 **Claude Agent SDK**로 교체한다. LLM은 원격 공유 서버의 **LiteLLM 프록시**를 거쳐 **vLLM/OpenAI**에 연결한다.
 
-> 상태: 초안(설계 합의 완료, 구현 전). 미검증 항목은 §10에 명시.
+> 상태: 설계 초안에서 출발해 **구현·실배포 완료**(베타 운용 중). 이 문서는 여전히 "무엇을 왜 그렇게 설계했는가"의 권위 있는 출처이며, **우리가 소유하지 않은 외부 계약에 대한 가정과 그 검증 상태는 §11**에 모아 둔다.
 
 ---
 
@@ -85,7 +85,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 
 **Claude Agent SDK** — 에이전트 루프·컨텍스트 관리·도구 호출을 담당. 서버 프로세스에서 구동. `ANTHROPIC_BASE_URL`을 로컬 LiteLLM으로 지정.
 
-**LiteLLM 프록시** — Anthropic 포맷 `/v1/messages`를 수신해 vLLM/OpenAI 백엔드로 변환. `cache_control`·`thinking`·`count_tokens` 등 Anthropic 고유 필드 처리 필요(§10 검증 항목).
+**LiteLLM 프록시** — Anthropic 포맷 `/v1/messages`를 수신해 vLLM/OpenAI 백엔드로 변환. `cache_control`·`thinking`·`count_tokens` 등 Anthropic 고유 필드 처리 필요(§11 검증 항목 1).
 
 **RAG / MCP** — 기존 `g_tas_server/rag`, `g_tas_server/mcp` 자산을 **서버직접 MCP 도구** 또는 in-process 도구로 재활용. 무거운 인덱싱은 서버에 유지.
 
@@ -237,12 +237,66 @@ options = ClaudeAgentOptions(
 
 ---
 
-## 11. 검증·리스크 항목 (구현 전 확인)
+## 11. 검증·리스크 항목 — 외부 계약 가정
 
-1. **LiteLLM `/v1/messages` 호환**: Agent SDK가 보내는 `cache_control`·`thinking`·`count_tokens`를 LiteLLM이 vLLM/OpenAI로 정상 변환/패스스루하는지. → 최소 왕복 스파이크.
-2. **위임 MCP handler ↔ bridge 연동**: async MCP handler에서 `bridge.request_and_wait` await가 세션 스코프로 정확히 매칭되는지.
-3. **내장 도구 비활성화 후 도구 선택 품질**: 위임형 MCP 도구만 남겼을 때 모델이 적절히 사용하는지(§9.1 프롬프트 튜닝과 함께).
-4. **모델 능력**: vLLM 로컬 모델의 도구 호출·장기 에이전트 스태미나(기존 `llm-providers.md`의 interleaved thinking 보존 등 고려).
+이 절은 **"문서로 확정할 수 없고 실제로 돌려봐야 아는 것"** 의 목록이다. 대상은 **우리가 소유하지 않은 계약** — Claude Agent SDK의 메시지 클래스·옵션 kwarg·`@tool` 스키마, Claude Code CLI의 파일 배치 규칙, LiteLLM의 헤더 처리, 재사용 확장 `tool-executor.ts`의 실패 문구다. 우리 코드 안의 계약(`protocol.py` 필드명, `registry.py` 도구 목록)은 여기 해당하지 않는다 — 그건 SSOT를 고치면 끝나는 문제다.
+
+코드에는 `⚠ 검증(§11)` / `§11 미검증`으로 표시한다(2026-08-14 기준 리포 전체 48곳, 대부분 `orchestrator.py`). ⚠ **`§11`은 아래 번호 매겨진 항목을 가리키는 포인터가 아니라 "이건 외부 계약 가정이다"라는 분류 라벨로 쓰인다.** 실제 인벤토리는 §11.2다.
+
+### 11.1 §11 항목을 다루는 규칙
+
+1. **방어적으로 접근한다.** `isinstance` 대신 `type(msg).__name__`, 필드는 `getattr(…, default)`, 블록 판별은 클래스명 **또는** `.type` 둘 다 본다(`orchestrator._translate`). SDK가 클래스를 옮기거나 필드명을 바꿔도 조용히 죽지 않기 위함이다 — **이 패턴을 유지할 것.**
+2. **가정에는 마커를 남긴다.** 마커 없는 가정은 다음 사람에게 *확정된 계약*으로 읽힌다.
+3. **틀렸을 때 조용히 넘어가지 않는다 — 제어흐름은 그대로 두고 경고로 관측한다.** 예: 예상 밖 `ResultMessage.subtype`은 WARNING만 남기고 종료 처리를 유지한다(종료를 subtype으로 게이팅하면 `a10ba9a`가 고친 '턴 미종료 freeze'가 재발한다). 산출물 폴백이 0건이면 그 사실을 WARNING으로 남긴다. **삼켜서 조용하게 만드는 것은 `CLAUDE.md` 최우선 원칙("회피·은폐 금지") 위반이다.**
+4. **해소는 실측 또는 테스트 고정으로만.** 스텁에 기댄 통과는 **가짜 통과**다(`tests/conftest.py`의 SDK 스텁은 import를 통과시키는 용도일 뿐 — 그 위에서 `@tool` 스키마를 "검증"하지 말 것). 해소하면 이 절에서 §11.4로 옮기고 코드 마커를 지운다.
+5. **미검증 가정 위에 강제를 쌓지 마라.** 프롬프트로 "반드시 이 인자를 넣어라"라고 지시했다가 그 인자가 실재하지 않아 도구 호출이 통째로 실패한 전례가 있다(`memory/trouble_shootings/orchestration.md`). 방어는 하되 강요는 하지 않는다.
+
+### 11.2 현재 열려 있는 가정 (코드 마커 인벤토리)
+
+| 분류 | 가정 | 마커 | 틀리면 나타나는 증상 | 현재 안전망 |
+|---|---|---|---|---|
+| **SDK 메시지** | `ResultMessage`에는 `parent_tool_use_id`가 **없다**(Assistant/UserMessage와 달리) | `orchestrator.py` `_translate` `[P3]` | 서브에이전트발 결과를 메인 턴 종료로 오인 → 조기 종료 | `_end_gate`(위임 왕복만 대기) + 첫 터미널 결과 유지, 후속은 `collected`에 덧붙임 |
+| | 종결 `subtype` = `success`/`error_max_turns`/`error_during_execution` | `_TERMINAL_RESULT_SUBTYPES` `[L-1]` | 종료 판정이 흔들림 | 예상 밖 값은 **WARNING만** 남기고 break 유지 |
+| | `session_id` 필드명 | `_translate` 상단 | 트랜스크립트 회수·`resume` 실패 | 메시지 종류와 무관하게 상단에서 1회 수집, 미관측 시 WARNING |
+| | `ToolResult.content` 형태가 SDK 버전마다 다름 | `_stringify_tool_result` | 도구 결과 직렬화 실패 | 문자열/리스트/객체 다형 처리 |
+| | 토큰 스트리밍(`include_partial_messages=True`) 시 늘어나는 메시지 종류 | `_build_options` | 미확인 | **켜지 않았다**(턴 단위 전송). 켤 때 위 방어 패턴을 유지한 채 확장할 것 |
+| **서브에이전트** | 스폰/회수 도구명이 `Task*`·`Agent*` **두 계열**(v2.1.63 개명) | `_SUBAGENT_TOOL_NAMES` · `_SUBAGENT_HARVEST_TOOLS` | 회수 도구 미승인 → 모델이 결과를 못 읽고 예고문으로 턴 종료 | **양쪽 이름을 모두 등재**(없는 이름은 무해). 스폰·조회·수확·중단을 **한 세트로** 승인 |
+| | 백그라운드 스폰은 완료를 ToolResult로 보고하지 않는다(ack만 0.0s) | `_SUBAGENT_ACK_SECONDS` 주변 | 종료 신호를 기다릴 수 없음 | 유한 예산 drain + 서버측 산출물 수집(활동 기반 연장 + 절대 상한) |
+| | 터미널 `ResultMessage` 이후 CLI가 도구 결과를 쓸 수 없다(`ProcessTransport is not ready for writing`) | `_end_gate` · §13 판정 | 기다려도 산출물이 오지 않음(5개를 239초 기다렸다 전부 버린 사례) | 서브에이전트 대기 **폐지** — 회수는 턴 안에서만. 못 했으면 그 작업은 이미 잃은 것 |
+| | SDK가 `aclose()` 이후에도 살아 도구를 부를 수 있다 | `tools/delegated.py` `turn_done` 가드 | 사용자 PC에서 아무도 읽지 않을 작업이 계속 돎 | 턴 종료 후 위임 요청은 클라로 보내지 않고 서버에서 차단 |
+| **`@tool` 스키마** | 단순 dict 스키마를 SDK가 **모든 키 required**로 펼친다(`_build_schema`) | `tools/registry.py` `_optional_path_schema` | 선택 인자를 생략한 정상 호출이 `'path' is a required property`로 거부(실측 2026-08-07) | JSON Schema를 직접 기술 + `tests/test_tool_schema.py`가 **required 목록을 값으로 고정** |
+| **승인 게이트**<br>(미완 골격) | `can_use_tool` 콜백 시그니처·반환 타입, 그리고 동작 3조건(스트리밍 입력 + `PreToolUse` keep-alive 훅 + 대상 도구를 `allowed_tools`에서 제외) | `_make_can_use_tool` · `_keepalive_hook` · `_as_user_stream` | 게이트 무동작 또는 턴 전체 실패 | **기본 비활성** — `DEEPASSIST_APPROVAL_TOOLS`가 비면 콜백·훅 미부착으로 경로 전체를 건너뛴다. **활성 전 SDK 스모크 테스트 필수** |
+| **CLI 파일 배치** | 설정 디렉토리 기본값 = `join(homedir(), ".claude")` | `config.CLAUDE_CONFIG_DIR` | 트랜스크립트·스풀 회수가 조용히 빗나감 | **회수 0건이 이어지면 여기부터 의심.** `CLAUDE_CONFIG_DIR`는 노브를 두지 않고 import 시점에 상속값을 제거 |
+| | `projects/<cwd 슬러그>` 슬러그 생성 규칙 | `deepassist/ws/CLAUDE.md` | 경로 재구성이 빗나감 | 슬러그를 **재구성하지 않는다** — 세션 id(uuid)로 찾아 지운다 |
+| | 트랜스크립트 jsonl의 서브에이전트 레이아웃 2종(자기 세션 파일 / 부모 파일에 `isSidechain: true` 혼재) | `_read_transcript_outputs` | 산출물 디스크 폴백이 0건 | **두 레이아웃 모두 지원** + 0건이면 WARNING |
+| | 세션 id가 실려 오는 키 이름(`sessionId`/`session_id`/`agentSessionId`/`agent_session_id`) | `_SID_KEYS` | 서브에이전트 트랜스크립트가 회수 대상에서 누락 | 후보 4종 전부 스캔(깊이 상한으로 폭주만 차단) |
+| **클라 계약** | `config.CLIENT_TOOL_NAME`의 값이 재사용 확장 `tool-executor`의 `case` 이름과 일치 | `config.py` | 도구가 통째로 실패 | `tools/registry.py` SSOT. 확장 수정 시 **version 상향 필수**(미상향 배포는 "알 수 없는 도구"로 나타난다) |
+| | Windows 영문 로케일의 실패 문구(`is not recognized as …`) | `tool-executor.ts` `EXIT1_FAILURE_SIGNATURES` | `exit 1` 분류 누락 | 매치 실패 시 **종전 동작(success) 유지** — 오분류보다 안전한 방향 |
+| **LiteLLM** | Anthropic 고유 필드(`cache_control`·`count_tokens`)를 vLLM/OpenAI로 정상 변환/패스스루 | 아래 §11.3-1 | 미확인 | 기본 `/v1/messages` 왕복은 실배포로 확인됨 |
+| | `byok`는 `forward_llm_provider_auth_headers: true`(LiteLLM v1.82+)를 전제로 한다 | `llm/env.py` · ADR-0002 | **"연결 테스트는 통과하는데 에이전트만 인증 실패"** — 키는 끝까지 갔는데 LiteLLM이 버려 양쪽 로그 어디에도 흔적이 없다 | ⚠ **연결 테스트로는 원리적으로 잡히지 않는다**(두 경로가 겹치지 않음). 복붙용 `litellm.config.sample.yaml` + README·`.env.sample` 링크 |
+| **모델 행동** | 위임 도구만 남겼을 때의 도구 선택 품질 (= §11.3-3) | `prompts.py` | 없는 경로 반복 시도 · 실패 후 포기 · 회수 누락 | 도구 결과 본문에 **서버 안내 주입**(경로 반복·Bash 실패 유형별) + 턴 종료 요약 경고 |
+
+### 11.3 설계 시점 4항목의 현재 상태
+
+> ⚠ **번호를 유지한다** — `prompts.py`가 "§11 검증 항목 3"을 참조한다. 재번호하려면 그쪽도 함께 고칠 것.
+
+1. **LiteLLM `/v1/messages` 호환** — 🟡 **부분 해소.** 기본 왕복은 실배포 운용으로 확인됐다. 다만 ⓐ `cache_control`·`count_tokens` 개별 패스스루는 여전히 개별 확인이 없고, ⓑ **설계 시점에 없던 전제 두 개가 드러났다**: `forward_llm_provider_auth_headers: true`(byok 필수) 및 타임아웃 정합(`request_timeout` = `DEEPASSIST_TOOL_MAX_TIMEOUT`). 둘 다 리포 밖 `config.yaml` 소관 → `litellm.config.sample.yaml`.
+2. **위임 MCP handler ↔ bridge 연동** — ✅ **해소.** `ws/bridge.py`의 `AsyncBridge`가 세션 스코프 매칭을 수행한다. 실제로는 설계 시점 가정보다 조건이 **하나 더** 있었다: SDK가 handler를 **WSHandler와 다른 이벤트 루프/스레드**에서 부를 수 있어, Future와 그 **소유 루프를 쌍으로** 기록하고 `call_soon_threadsafe`로 완료시켜야 한다. 동기화도 `threading.Lock`이어야 한다(루프에 묶인 객체는 그 경우 깨진다). ⚠ 이 절의 옛 표기 `bridge.request_and_wait`는 **존재하지 않는 이름**이다 — 현재 API는 `AsyncBridge.request()`.
+3. **내장 도구 비활성화 후 도구 선택 품질** — ⬜ **미해소(상시 항목).** 모델·프롬프트가 바뀔 때마다 재평가 대상이다. 튜닝 지점은 `prompts.py`(§9.1), 관측 수단은 턴 종료 요약의 "산출물 없이 종료"(barren) 판정 → `docs/observability/turn-summary-barren.html`.
+4. **모델 능력** — 🟡 **부분.** 도구 호출 자체는 동작한다. 장기 에이전트 스태미나는 **반복되는 실패 형태**로 드러났다: 서브에이전트를 스폰만 하고 회수하지 않음 · 도구 1회 실패 후 포기 · 존재하지 않는 경로 반복 시도 · `exit 127`을 같은 명령으로 재시도. 현재는 **서버측 안내 주입과 수집 안전망**으로 대응 중이며(§11.2 "모델 행동"), 모델 교체 시 전부 재평가할 것.
+
+### 11.4 해소된 가정 (기록 — 되살리지 말 것)
+
+- **`AGENT_CWD`를 세션별로 쪼갤 필요가 있다**(`[L-3]`) → ❌ 틀렸다. SDK는 cwd에 **아무것도 쓰지 않는다**(spawn용 자리 표시자). 쪼개니 오히려 접속 1회당 `projects/` 디렉토리가 영구히 하나씩 생겼다 → 고정 경로로 복귀.
+- **cwd에는 아무것도 쌓이지 않는다**(`[L-4]` 정정) → 부분적으로 틀렸다. `projects/<슬러그>/<세션id>/tool-results/`에 CLI가 큰 도구 결과를 spool하고 **그 서버 경로를 모델에게 노출**한다 → `delegated._is_server_spool_path`가 그 경우만 위임을 우회해 서버에서 직접 읽고, `Session.spool_dirs()`가 회수한다.
+- **트랜스크립트 jsonl 레코드 포맷** → 실제 파일로 확인(2026-07-30). 단, 서브에이전트 **레이아웃**(자기 파일 vs sidechain 혼재)은 여전히 §11.2에 남아 있다.
+
+### 11.5 관련 문서
+
+- `memory/onboarding.html` §10 "알려진 제약 · 미완(§11 검증 영역)" — 같은 영역을 **운용 관점**에서 다룬다(베타 미해결 이슈 트래커). 역할 분담: **여기 §11.2 = 코드 마커 인벤토리**(가정 자체와 안전망), **온보딩 §10 = 그 가정이 만든 운용 이슈**(B-N 번호). 한쪽을 고치면 다른 쪽도 볼 것.
+  ⚠ 이름 충돌 주의 — 온보딩 문서의 **§11은 "유지보수 규칙"**이라 이 절과 무관하다. 코드 주석의 `§11`은 언제나 **이 문서**를 가리킨다.
+- `memory/trouble_shootings/<도메인>.md` — 각 가정이 실제로 깨졌을 때의 증상·원인·교훈.
+- `docs/adr/` — 되돌리기 어려운 결정의 배경과 기각안.
 
 ## 12. 미결정 / 향후
 

@@ -457,12 +457,50 @@ sequenceDiagram
   <!-- 11 -->
   <section id="s11">
     <span class="kick">11 · Verify</span>
-    <h2><a href="#s11" class="anchor">검증 · 리스크</a></h2>
+    <h2><a href="#s11" class="anchor">검증 · 리스크 — 외부 계약 가정</a></h2>
+    <p><strong>“문서로 확정할 수 없고 실제로 돌려봐야 아는 것”</strong>의 목록. 대상은 <strong>우리가 소유하지 않은 계약</strong> — Agent SDK의 메시지 클래스·옵션 kwarg·<code>@tool</code> 스키마, Claude Code CLI의 파일 배치, LiteLLM의 헤더 처리, 재사용 확장 <code>tool-executor.ts</code>의 실패 문구. 코드에는 <code>⚠ 검증(§11)</code>로 표시한다(2026-08-14 기준 48곳).</p>
+    <p>⚠ <code>§11</code>은 아래 번호를 가리키는 포인터가 아니라 <strong>“이건 외부 계약 가정이다”라는 분류 라벨</strong>로 쓰인다. 전체 인벤토리·상태·안전망은 <strong>정본 <code>architecture.md</code> §11.2</strong>에 있다.</p>
+
+    <h3>다루는 규칙</h3>
     <ul class="plain">
-      <li><strong>LiteLLM <code>/v1/messages</code> 호환</strong> — Agent SDK가 보내는 <code>cache_control·thinking·count_tokens</code>를 vLLM/OpenAI로 정상 변환/패스스루하는지. → 최소 왕복 스파이크.</li>
-      <li><strong>위임 MCP handler ↔ bridge 연동</strong> — async handler에서 <code>bridge.request_and_wait</code> await가 세션 스코프로 정확히 매칭되는지.</li>
-      <li><strong>내장 도구 비활성화 후 도구 선택 품질</strong> — 위임형 MCP 도구만 남겼을 때 모델이 적절히 사용하는지(§9.1 프롬프트 튜닝과 함께).</li>
-      <li><strong>모델 능력</strong> — vLLM 로컬 모델의 도구 호출·장기 에이전트 스태미나(interleaved thinking 보존 등 고려).</li>
+      <li><strong>방어적 접근</strong> — <code>isinstance</code> 대신 <code>type(msg).__name__</code>, 필드는 <code>getattr</code>, 블록은 클래스명 <em>또는</em> <code>.type</code>. 이 패턴을 유지할 것.</li>
+      <li><strong>가정에는 마커를</strong> — 마커 없는 가정은 다음 사람에게 <em>확정된 계약</em>으로 읽힌다.</li>
+      <li><strong>틀려도 삼키지 않는다</strong> — 제어흐름은 그대로 두고 <strong>경고로 관측</strong>한다(예상 밖 <code>subtype</code>은 WARNING만 남기고 종료 유지 — 게이팅하면 ‘턴 미종료 freeze’ 재발).</li>
+      <li><strong>해소는 실측·테스트 고정으로만</strong> — <code>conftest.py</code>의 SDK 스텁에 기댄 통과는 <strong>가짜 통과</strong>다.</li>
+      <li><strong>미검증 위에 강제를 쌓지 마라</strong> — 실재하지 않는 인자를 프롬프트로 강제해 도구 호출이 통째로 실패한 전례가 있다.</li>
+    </ul>
+
+    <h3>현재 열려 있는 가정 (요약)</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>분류</th><th>가정</th><th>틀리면</th><th>안전망</th></tr></thead>
+        <tbody>
+          <tr><td>SDK 메시지</td><td><code>ResultMessage</code>엔 <code>parent_tool_use_id</code>가 <strong>없다</strong> · 종결 <code>subtype</code> 3종 · <code>session_id</code> 필드명 · <code>ToolResult.content</code> 형태</td><td>서브에이전트 결과를 메인 종료로 오인 · 회수/resume 실패</td><td><code>_end_gate</code>가 실제 안전망. 예상 밖 값은 WARNING만, 제어흐름 유지</td></tr>
+          <tr><td>서브에이전트</td><td>도구명 <code>Task*</code>/<code>Agent*</code> 두 계열 · 백그라운드 스폰은 완료를 보고하지 않음 · <strong>터미널 이후 결과가 모델에 닿는 경로가 없다</strong> · <code>aclose()</code> 후에도 SDK가 살아있다</td><td>산출물 유실 · 종료 후 유령 작업</td><td>양쪽 이름 등재 · 스폰·조회·수확·중단 <strong>한 세트</strong> 승인 · 유한 예산 drain + 서버 수집 · <code>turn_done</code> 가드</td></tr>
+          <tr><td><code>@tool</code> 스키마</td><td>단순 dict를 <strong>전 키 required</strong>로 펼친다</td><td>선택 인자 생략한 정상 호출이 거부(실측 2026-08-07)</td><td>JSON Schema 직접 기술 + <code>tests/test_tool_schema.py</code>가 required 목록을 값으로 고정</td></tr>
+          <tr><td>승인 게이트<br><span class="tag">미완 골격</span></td><td><code>can_use_tool</code> 시그니처 · 동작 3조건(스트리밍 입력 + PreToolUse 훅 + allow 제외)</td><td>게이트 무동작/턴 실패</td><td><strong>기본 비활성</strong>(<code>APPROVAL_TOOLS</code> 비면 경로 전체 스킵). 활성 전 SDK 스모크 테스트 필수</td></tr>
+          <tr><td>CLI 파일 배치</td><td>설정 디렉토리 기본값 <code>&lt;home&gt;/.claude</code> · cwd 슬러그 규칙 · 트랜스크립트 서브에이전트 레이아웃 2종 · 세션 id 키 이름 4종</td><td>트랜스크립트·스풀 회수가 <strong>조용히</strong> 빗나감</td><td>슬러그를 재구성하지 않고 <strong>세션 id(uuid)</strong>로 회수 · 두 레이아웃 모두 지원 · 0건이면 WARNING</td></tr>
+          <tr><td>클라 계약</td><td><code>CLIENT_TOOL_NAME</code> ↔ <code>tool-executor</code> case 이름 · Windows 영문 로케일 실패 문구</td><td>도구 통째 실패 · <code>exit 1</code> 분류 누락</td><td><code>registry.py</code> SSOT + 확장 <strong>version 상향 필수</strong> · 매치 실패 시 종전 동작 유지</td></tr>
+          <tr><td>LiteLLM</td><td><code>cache_control</code>·<code>count_tokens</code> 패스스루 · <strong><code>forward_llm_provider_auth_headers: true</code>(v1.82+)가 byok의 전제</strong></td><td>“연결 테스트는 통과하는데 에이전트만 인증 실패” — 양쪽 로그 어디에도 흔적이 없다</td><td>⚠ <strong>연결 테스트로는 원리적으로 못 잡는다</strong>(두 경로가 겹치지 않음) → <code>litellm.config.sample.yaml</code></td></tr>
+          <tr><td>모델 행동</td><td>위임 도구만 남겼을 때의 도구 선택 품질</td><td>없는 경로 반복 · 1회 실패 후 포기 · 회수 누락</td><td>도구 결과 본문에 <strong>서버 안내 주입</strong> + 턴 종료 요약 경고(barren 판정)</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>설계 시점 4항목의 현재 상태</h3>
+    <p>⚠ <strong>번호를 유지한다</strong> — <code>prompts.py</code>가 “§11 검증 항목 3”을 참조한다.</p>
+    <ul class="plain">
+      <li><strong>1. LiteLLM <code>/v1/messages</code> 호환</strong> — 🟡 <strong>부분 해소.</strong> 기본 왕복은 실배포로 확인. 다만 <code>cache_control</code>·<code>count_tokens</code> 개별 확인은 없고, <strong>설계 시점에 없던 전제 둘</strong>이 드러났다(<code>forward_llm_provider_auth_headers</code> · <code>request_timeout</code> 정합).</li>
+      <li><strong>2. 위임 MCP handler ↔ bridge 연동</strong> — ✅ <strong>해소</strong>(<code>AsyncBridge</code>). 조건이 하나 더 있었다: SDK가 handler를 <strong>다른 루프/스레드</strong>에서 부를 수 있어 Future와 <strong>소유 루프를 쌍으로</strong> 기록하고 <code>call_soon_threadsafe</code>로 완료시켜야 하며, 락은 <code>threading.Lock</code>이어야 한다. ⚠ 옛 표기 <code>bridge.request_and_wait</code>는 <strong>존재하지 않는 이름</strong> — 현재 API는 <code>AsyncBridge.request()</code>.</li>
+      <li><strong>3. 내장 도구 비활성화 후 도구 선택 품질</strong> — ⬜ <strong>미해소(상시)</strong>. 튜닝은 <code>prompts.py</code>(§9.1), 관측은 턴 요약 barren 판정.</li>
+      <li><strong>4. 모델 능력</strong> — 🟡 <strong>부분.</strong> 도구 호출은 동작. 장기 스태미나는 반복 실패 형태로 드러났고(회수 누락·실패 후 포기·없는 경로 반복·<code>exit 127</code> 재시도) 서버측 안내·수집 안전망으로 대응 중 — <strong>모델 교체 시 전부 재평가</strong>.</li>
+    </ul>
+
+    <h3>해소된 가정 (되살리지 말 것)</h3>
+    <ul class="plain">
+      <li><strong><code>AGENT_CWD</code>를 세션별로 쪼갠다</strong>(<code>[L-3]</code>) — ❌ 전제가 틀렸다. SDK는 cwd에 아무것도 쓰지 않으며, 쪼개니 접속 1회당 <code>projects/</code> 디렉토리가 영구히 하나씩 생겼다 → 고정 경로로 복귀.</li>
+      <li><strong>cwd에는 아무것도 쌓이지 않는다</strong>(<code>[L-4]</code> 정정) — CLI가 큰 도구 결과를 <code>tool-results/</code>에 spool하고 <strong>그 서버 경로를 모델에게 노출</strong>한다 → 위임 우회 + 회수 대상.</li>
+      <li><strong>트랜스크립트 jsonl 레코드 포맷</strong> — 실제 파일로 확인(2026-07-30). 서브에이전트 <em>레이아웃</em>은 여전히 열려 있다.</li>
     </ul>
   </section>
 

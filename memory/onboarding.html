@@ -99,9 +99,9 @@
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전트 루프 대신 <b>Claude Agent SDK를 core로 감싸고</b>, 워크스페이스 도구를 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조·개발 환경·최초 query부터 출력까지의 처리 흐름을 개발자가 이해할 수 있도록 설명하는 가이드다.</p>
   <div class="meta">
     <span class="tag">릴리스 <b>v0.2.0-beta.4</b> (4차 베타)</span>
-    <span class="tag">문서버전 <b>v1.25</b></span>
-    <span class="tag">기준 커밋 <b>0483dbf+</b></span>
-    <span class="tag">최종 갱신 <b>2026-08-13</b></span>
+    <span class="tag">문서버전 <b>v1.26</b></span>
+    <span class="tag">기준 커밋 <b>3184bc8+</b></span>
+    <span class="tag">최종 갱신 <b>2026-08-14</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
     <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
   </div>
@@ -485,7 +485,7 @@ pip install -r requirements-dev.txt && python -m pytest tests/ -q   # 216 passed
 </table></div>
 
 <!-- ============ 10 ============ -->
-<h2 id="limits">10. 알려진 제약 · 미완 (§11 검증 영역)</h2>
+<h2 id="limits">10. 알려진 제약 · 미완 (설계문서 §11 검증 영역)</h2>
 
 <h3>10-0. <code>v0.2.0-beta.4</code> 미해결 이슈 (4차 베타 시점)</h3>
 <p>아래는 <b>2026-08-11 기준으로 열려 있는</b> 이슈다 — <b>6건</b>. 다음 리비전의 작업 목록이며, 해소되면 이 표에서 지우고 §12에 한 줄 남긴다.</p>
@@ -509,6 +509,8 @@ LiteLLM 경유 경로는 <b>분리된 절차</b>로 확인한다: 리포 루트 
 </div>
 <div class="callout warn">
 <p><b>SDK 연동은 런타임 미검증 영역이 있다(§11).</b> 옵션 kwarg명·SDK 메시지 클래스/필드·<code>@tool</code> 스키마는 코드에 <code>⚠ 검증(§11)</code>로 표시. <code>_translate()</code>는 클래스명 변경에 견디도록 <code>type(msg).__name__</code>+<code>getattr</code>로 방어적 처리 — 이 패턴을 유지할 것.</p>
+<p><b>가정의 전체 목록은 여기가 아니라 <code>docs/design/architecture.md</code> §11.2</b>(코드 마커 인벤토리 — 분류·마커 위치·틀리면 나타나는 증상·현재 안전망)에 있다. 역할 분담: <b>설계문서 §11.2 = 가정 그 자체</b>, <b>이 §10 = 그 가정이 만든 운용 이슈</b>(위 B-N 표와 아래 목록). 가정이 늘거나 해소되면 <b>양쪽을 함께</b> 고친다 — 한쪽만 고치면 “코드 마커는 남았는데 아무도 열려 있다고 생각하지 않는” 상태가 된다.</p>
+<p>⚠ <b><code>§11</code>이라는 표기는 두 문서에 있다.</b> 코드 주석의 <code>§11</code>·<code>§11 미검증</code>은 <b>언제나 설계문서</b>(<code>architecture.md</code> §11 “검증·리스크 항목 — 외부 계약 가정”)를 가리킨다. <b>이 문서의 §11은 “유지보수 규칙”</b>이라 전혀 다른 것이다.</p>
 </div>
 <ul>
   <li><b>토큰 스트리밍 미도입</b> — <code>include_partial_messages=False</code>(MVP: 턴 단위). 설계문서(§7)의 <code>StreamEvent</code> 기반 토큰 델타는 후속.</li>
@@ -535,6 +537,7 @@ LiteLLM 경유 경로는 <b>분리된 절차</b>로 확인한다: 리포 루트 
 <tr><td>도구 추가/삭제 (4~5곳 한 세트)</td><td>§4 모듈표, §9 계약, §5 프로토콜(필요 시)</td></tr>
 <tr><td>서브에이전트 흐름제어·회수·수집/종합 (orchestrator·prompts)</td><td>§6 ⑦·⑦-b, §10 제약</td></tr>
 <tr><td>클라 재연결·연결 상태머신·UI 상태 복구 (ws-client.ts·webview)</td><td>§4 모듈표, §5 프로토콜(<code>session_init</code>), <code>deepassist-vscode/CLAUDE.md</code></td></tr>
+<tr><td><b>외부 계약 가정</b>이 늘거나 해소됨 (코드에 <code>⚠ 검증(§11)</code> 추가/삭제)</td><td><b><code>docs/design/architecture.md</code> §11.2</b>(가정 인벤토리 — <b>정본</b>)와 <b>이 문서 §10</b>(그 가정이 만든 운용 이슈)을 <b>한 세트로</b> 고친다. 한쪽만 고치면 “코드 마커는 남았는데 아무도 열려 있다고 생각하지 않는” 상태가 된다 — 실제로 설계문서 §11이 초기 4항목에 멈춘 채 코드 마커만 48곳까지 늘어난 적이 있다(v1.26에서 해소)</td></tr>
 <tr><td>규칙 문서 구조 변경 (루트·도메인 <code>CLAUDE.md</code>)</td><td>§4 컴포넌트, <code>docs/module-map.md</code> — 상세는 도메인 <code>CLAUDE.md</code>가 소유하므로 여기서 복제하지 말고 참조</td></tr>
 <tr><td>설치·실행 절차, 개발 명령, 의존성 (<code>README.md</code>·<code>requirements*.txt</code>)</td><td>§3 개발환경 — <b>명령이 어긋나면 여기부터 낡는다</b>(실제로 <code>py_compile</code> 나열이 <code>llm/</code>·<code>rag/</code>를 빠뜨린 채, <b>테스트 스위트 없음</b>이라는 문구와 함께 남아 있었다). ⚠ README는 <b>진입 문서</b>다 — 상세의 소유자는 <code>.env.sample</code>·<code>litellm.config.sample.yaml</code>·<code>docs/adr/</code>·<code>memory/trouble_shootings/</code>이므로 <b>복제하지 말고 링크</b>한다</td></tr>
 </table></div>
@@ -544,6 +547,7 @@ LiteLLM 경유 경로는 <b>분리된 절차</b>로 확인한다: 리포 루트 
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.26</b></td><td>2026-08-14</td><td><code>3184bc8+</code></td><td><b>설계문서 §11(외부 계약 가정)을 코드 마커 기준으로 되살리고, 이 문서 §10과 역할을 갈랐다. 코드 변경 없음.</b> <code>docs/design/architecture.md</code> §11이 <b>설계 시점 4항목에 멈춘 채</b> 코드 마커만 <b>48곳</b>까지 늘어나 있었다 — 그래서 <code>§11</code>은 사실상 “이건 외부 계약 가정이다”라는 <b>분류 라벨</b>로만 쓰이고, <b>무엇이 아직 열려 있는지 읽을 수 있는 목록이 어디에도 없었다</b>. §11을 11.1 규칙 / <b>11.2 마커 인벤토리</b>(분류·마커·틀리면 나타나는 증상·현재 안전망) / 11.3 초기 4항목의 상태 / 11.4 해소된 가정 / 11.5 관련 문서로 재편했다. ⚠ <b>번호는 유지</b>했다 — <code>prompts.py</code>가 “§11 검증 항목 3”을 참조한다. 함께 정정: 설계문서가 가리키던 <code>§10 검증 항목</code>은 <b>존재하지 않는 참조</b>였고(§10은 “재사용 매핑”), 항목 2의 <code>bridge.request_and_wait</code>는 <b>실재하지 않는 이름</b>이었다(현재 API는 <code>AsyncBridge.request()</code>). <b>이 문서 변경</b>: §10 제목을 <code>(설계문서 §11 검증 영역)</code>으로 명확히 하고, SDK 미검증 callout에 <b>인벤토리 정본 링크 + 역할 분담 + <code>§11</code> 이름 충돌 경고</b>(코드 주석의 <code>§11</code>은 <b>언제나 설계문서</b>이고 이 문서의 §11은 “유지보수 규칙”)를 넣었다. <b>§11 매핑표에 행 신설</b>: 코드에 <code>⚠ 검증(§11)</code>이 늘거나 지워지면 설계문서 §11.2와 이 문서 §10을 <b>한 세트로</b> 고친다 — 이번 드리프트가 정확히 그 트리거가 없어서 생겼다.</td></tr>
 <tr><td><b>v1.25</b></td><td>2026-08-13</td><td><code>0483dbf+</code></td><td><b>문서 정합 — README를 진입 문서로 되돌리고(388→210줄), 이 문서에 남아 있던 <u>사실과 다른 3곳</u>을 고쳤다. 코드 변경 없음.</b> ① <b><code>build_client.sh</code>가 버전을 자동 증가시킨다</b>고 적혀 있었다 — 실제 스크립트는 <code>package.json</code>에 기록된 값 그대로 빌드하고, 함께 적힌 <code>NO_BUMP=1</code>은 <b>스크립트에 존재하지 않는 노브</b>였다. 확장을 고치고도 버전을 안 올린 채 배포하면 VSCode가 업데이트로 인식하지 않아 <b>B-8("알 수 없는 도구")과 똑같은 배포 불일치</b>가 된다 — 문서가 반대를 말하고 있었으니 그 사고를 부추기는 쪽이었다. ② <b>"테스트 스위트 없음"</b>이 §3 제목과 §10-1에 남아 있었다(실제로는 <b>216 passed</b>). 다만 <b>"있다"로만 고치면 반대편 오해</b>가 되므로, 덮는 것(순수 계약)과 <b>덮지 못하는 것</b>(WS·SDK 계약 — <code>conftest.py</code> 스텁에 기대면 <b>가짜 통과</b> · 다중 클라는 단일 클라 테스트를 100% 통과)을 함께 적었다. ③ 정적 검사 명령이 <code>py_compile</code> <b>파일 나열</b>이라 <code>deepassist/llm/</code>·<code>rag/</code>를 <b>조용히 빠뜨리고</b> 있었다 → <code>compileall -q deepassist rag</code>. <b>§11에 행 신설</b>: 설치·실행 절차/개발 명령/의존성이 바뀌면 §3을 함께 고친다 — 이번 3건이 모두 "코드가 아니라 <b>명령·절차</b>가 낡은" 부류였고, 종전 매핑표에는 그 트리거가 없었다. 함께(리포): <code>requirements.txt</code>의 <code>langchain</code> 하한을 <b>실제 설치되는 값</b>으로 정정(<code>&gt;=0.2.0</code>은 바로 아래 <code>langchain-core&gt;=0.3.27</code>과 <b>동시에 성립하지 않았다</b>) · <code>duckduckgo-search</code> 상한과 <code>ddgs</code> 개명 경위 · <code>litellm.config.sample.yaml</code>에 <code>request_timeout</code>(=<code>DEEPASSIST_TOOL_MAX_TIMEOUT</code>) 추가(ADR 본문에만 있고 <b>복붙용 샘플엔 없었다</b>). ⚠ 릴리스 표기는 <b>건드리지 않았다</b> — 베타 판정은 이 문서가 소유한다.</td></tr>
 <tr><td><b>v1.24</b></td><td>2026-08-11</td><td><code>24dae04+</code></td><td><b>4차 베타 릴리스 <code>v0.2.0-beta.4</code> 표기 — 설정 실효값을 파일에서 떼어냈다(클라 <code>v0.1.35</code>).</b> v1.23에서 확정한 남은 결함(키의 <b>저장 키</b>는 webview 메모리, <b>조회 키</b>는 <code>settings.json</code>)을 제거했다. 새 <code>util/effective-settings.ts</code>의 <code>EffectiveSettings</code>를 <b><code>WSClient</code>(조회)와 <code>SettingsViewProvider</code>(저장)가 같은 인스턴스로 공유</b>한다 — 쓰기에 실패하면 그 값을 <b>이번 창 한정</b> 오버레이로 들고 있고, 쓰기가 복구되면 <b>즉시 버린다</b>(남겨두면 다른 창·직접 편집이 이 창에서만 무시되는 더 찾기 어려운 문제가 된다). ⚠ <b>우회가 아니다</b> — 쓰기 실패 알림은 그대로 띄우고 오버레이는 로그에 남으며 재시작하면 사라진다. <code>CredentialStore.get('')</code>도 이제 조용히 빈 문자열을 돌려주지 않고 <b>"키 문제가 아니라 프로바이더 선택이 유실된 것"</b>이라고 로그에 남긴다(래치 1회) — 이번 사고에서 진단이 정반대로 갈 뻔한 지점이다. <b>신규 미해결 B-10</b>: 키체인이 동작하지 않는 환경에서의 알림·오버레이 동작은 미실측(재현 환경 필요, 클라 자동 테스트 없음).</td></tr>
 <tr><td><b>v1.23</b></td><td>2026-08-11</td><td><code>5407b77+</code></td><td><b>실배포 확정 — 사용자 <code>settings.json</code>의 콤마 누락 하나가 "키를 입력해도 인증 실패"로 나타났다.</b> VSCode는 <b>문법 오류가 있는 <code>settings.json</code>에 프로그램적 쓰기를 전부 거부</b>하므로 <code>cfg.update(…, Global)</code>이 모두 실패했고, <code>gtas.llmProvider</code>가 <code>package.json</code> 기본값 <code>""</code>에 고정됐다. 키는 webview의 <code>currentProvider</code>(<code>OpenAI</code>) 칸에 <b>정상 저장돼 있었는데</b> <code>sendPrompt</code>는 <code>cfg.get('llmProvider')</code> = <code>""</code> 칸에서 찾아 빈 값을 보냈다 → 서버가 <code>.env</code> 기본값 OpenAI로 폴백 → <code>MissingCredential</code>. ⚠ <b>진단 3종이 순서대로 범위를 좁혔다</b>: 서버의 <code>api_key_source</code>가 "클라 쪽이 비었다"를 확정 → 설정 쓰기 실패 알림이 이유를 지목 → <b>키체인 알림이 뜨지 않은 것</b>이 "키 자체는 저장됐다"를 알려 시선을 설정 쪽으로 옮겼다(무음을 없애 두면 <b>침묵이 정보가 된다</b>). <b>남은 코드 결함</b>: 키의 <b>저장 키</b>(webview 메모리)와 <b>조회 키</b>(settings.json)의 출처가 달라 설정 쓰기 실패 시 갈린다 — 설정 쓰기 실패 시 쓸 인메모리 실효값을 확장이 들고 있어야 한다. 문서: README 진단 표 2행 신설 · 트러블슈팅 · <code>docs/rev_history/2026-08-11_credential-delivery-unmasked.html</code> §5.1~5.2·§6·§7 갱신.</td></tr>
