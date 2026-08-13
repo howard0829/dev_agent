@@ -12,6 +12,9 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
 - `bridge.py` — `AsyncBridge`. **루프/스레드 안전 위임 브리지**. `request()`가 `tool_request`를 보내고
   `asyncio.Future`를 대기, 수신 루프가 `resolve()`로 완료. `heartbeat()`가 deadline 연장(단 `hard_deadline`
   절대 상한으로 클램프). cross-loop 대응이 이 파일의 존재 이유 — 소유 루프 기록 + `call_soon_threadsafe`.
+  **왕복이 정상적으로 안 끝날 때**(취소·타임아웃·절단·지각 결과·정산 유예)의 전체 그림은 개념 문서
+  [`docs/concepts/async-bridge-roundtrip.html`](../../docs/concepts/async-bridge-roundtrip.html) —
+  이 파일을 고치기 전에 읽을 것.
 - `session.py` — `Session`. 연결 상태(워크스페이스·provider_config·`sdk_session_id`·`modified_files`·
   `diffs`·`turn_done`)와 클라 OS 자동 인식(`client_os()`), 세션 리소스(`agent_cwd`/`release()`).
 
