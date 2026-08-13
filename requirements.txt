@@ -3,11 +3,14 @@
 #
 # 주: vLLM·LiteLLM은 이 리포 밖에서 별도로 실행하므로 여기 포함하지 않는다.
 #     (DeepAssist는 .env 의 ANTHROPIC_BASE_URL 로 외부 LiteLLM 에 접속한다)
+# 주: 테스트 전용 의존성은 requirements-dev.txt 에 있다(서버 실행에는 불필요).
+#     테스트는 fastapi·claude-agent-sdk가 없어도 돈다 — tests/conftest.py 가 스텁을 넣는다.
 
 # ── 웹/WS 서버 (deepassist/main.py, ws/) ──
 fastapi>=0.110
 uvicorn[standard]>=0.29
-# FastAPI WebSocket 백엔드. uvicorn[standard]가 이미 끌어오지만 직접 의존이므로 명시.
+# WebSocket 프로토콜 백엔드. 코드가 직접 import하지는 않지만(연결은 fastapi/starlette 경유)
+# 이것이 없으면 /ws 핸드셰이크 자체가 성립하지 않으므로, extras에 묻어오길 기대하지 않고 명시한다.
 websockets>=12.0
 # .env 로드 (config.py). 미설치여도 셸 환경변수로 동작하는 선택 의존이지만 기본 설치 권장.
 python-dotenv>=1.0
@@ -27,14 +30,22 @@ claude-agent-sdk>=0.1.60
 # 생략해도 서버는 정상 기동하며, knowledge 도구가 graceful 메시지를 반환한다.
 # ══════════════════════════════════════════════════════════════════
 
-# ── 벡터 검색 · 하이브리드 리트리버 (rag/base.py) ──
-langchain>=0.2.0,<1.0.0                 # EnsembleRetriever
-langchain-community>=0.2.0,<1.0.0       # FAISS, BM25Retriever
+# ── 벡터 검색 · 하이브리드 리트리버 (rag/base.py, rag/markdown.py) ──
+# ⚠ 하한이 0.3인 이유: langchain 0.2 계열은 langchain-core<0.3 을 요구해 아래 core 하한과
+#   함께 성립하지 않는다. 종전 표기(>=0.2.0)로도 pip은 결국 0.3.x를 골랐으므로 동작은 같고,
+#   "실제로 설치되는 것"을 그대로 적어 오해를 없앤다.
+langchain>=0.3.0,<1.0.0                 # EnsembleRetriever, RecursiveCharacterTextSplitter
+langchain-community>=0.3.0,<1.0.0       # FAISS, BM25Retriever
 langchain-core>=0.3.27,<0.4.0           # Document
-langchain-ollama>=0.2.0,<1.0.0          # OllamaEmbeddings (임베딩은 별도 Ollama 엔드포인트 필요)
+# OllamaEmbeddings — ⚠ 패키지만으로는 부족하다. 별도 Ollama 엔드포인트가 떠 있어야 한다
+# (.env OLLAMA_BASE_URL · OLLAMA_EMBEDDING_MODEL / SSOT는 rag/config.py).
+# 추론용 LiteLLM·vLLM과 무관한 별개 엔드포인트다.
+langchain-ollama>=0.2.0,<1.0.0
 faiss-cpu>=1.7.4,<2.0.0
 rank_bm25>=0.2.2,<1.0.0                 # BM25Retriever 런타임 백엔드
-sentence-transformers>=3.0.0,<4.0.0     # CrossEncoder 리랭커 (RERANKER_MODEL)
+# CrossEncoder 리랭커 (RERANKER_MODEL). 가중치 내려받기도 이 패키지를 쓴다:
+#   python -m rag.download_reranker           # --check 로 존재 여부만 확인
+sentence-transformers>=3.0.0,<4.0.0
 
 # ── 문서 수집/파싱 (rag/markdown.py, rag/search.py) ──
 beautifulsoup4>=4.12.0,<5.0.0
@@ -43,5 +54,9 @@ requests>=2.31.0,<3.0.0
 tqdm>=4.66.0,<5.0.0
 
 # ── 선택: rag/search.py의 외부 웹 검색 폴백 (지연 import, 없으면 해당 경로만 비활성) ──
-# 에이전트의 web_search 도구는 클라이언트가 실행하므로 이것과 무관하다.
-duckduckgo-search>=6.0.0
+# 에이전트의 web_search 도구는 **클라이언트가** 실행하므로 이것과 무관하다. 서버는 폐쇄망이라
+# 이 경로는 대개 쓰이지 않는다 — 빼도 서버는 정상 기동하고 해당 함수만 안내 문구를 반환한다.
+# ⚠ 배포판 이름이 duckduckgo-search → ddgs 로 바뀌었지만, rag/search.py 는 여전히
+#   `from duckduckgo_search import DDGS` 를 import한다. 이름을 바꾸려면 코드도 함께 고칠 것
+#   (지금은 구 배포판을 명시해 둔다 — 상한은 모듈명이 사라지는 메이저 승격을 막기 위한 것).
+duckduckgo-search>=6.0.0,<9.0.0

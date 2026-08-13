@@ -31,6 +31,14 @@ litellm_settings:
   # → 사용자에게는 "설정 패널에 키를 넣었는데 에이전트가 인증 실패"로 보인다.
   forward_llm_provider_auth_headers: true
 
+  # ── 타임아웃 정합 ──
+  # DeepAssist의 도구 절대 상한(.env DEEPASSIST_TOOL_MAX_TIMEOUT, 기본 1800)과 **같게** 둔다.
+  # 여기가 더 짧으면 긴 생성 도중 LiteLLM이 먼저 끊는데, 서버 로그에는 SDK 예외만 남아
+  # 원인을 짚을 수 없다.
+  request_timeout: 1800
+  # 백엔드가 모르는 파라미터로 400이 나는 것을 방지.
+  drop_params: true
+
 model_list:
   # ═══ OpenAI (BYOK 대상) ═══════════════════════════════════════════════════
   # `model_name`은 **설정 패널의 "LLM 모델" 칸에 적는 이름**이자 `.env DEEPASSIST_MODEL`의
