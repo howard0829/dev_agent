@@ -259,7 +259,7 @@ options = ClaudeAgentOptions(
 | | 종결 `subtype` = `success`/`error_max_turns`/`error_during_execution` | `_TERMINAL_RESULT_SUBTYPES` `[L-1]` | 종료 판정이 흔들림 | 예상 밖 값은 **WARNING만** 남기고 break 유지 |
 | | `session_id` 필드명 | `_translate` 상단 | 트랜스크립트 회수·`resume` 실패 | 메시지 종류와 무관하게 상단에서 1회 수집, 미관측 시 WARNING |
 | | `ToolResult.content` 형태가 SDK 버전마다 다름 | `_stringify_tool_result` | 도구 결과 직렬화 실패 | 문자열/리스트/객체 다형 처리 |
-| | 토큰 스트리밍(`include_partial_messages=True`) 시 늘어나는 메시지 종류 | `_build_options` | 미확인 | **켜지 않았다**(턴 단위 전송). 켤 때 위 방어 패턴을 유지한 채 확장할 것 |
+| | 토큰 스트리밍(`include_partial_messages=True`) 시 늘어나는 메시지 종류 | `_build_options` | 미확인 | **켜지 않았다**(턴 단위 전송). 켤 때 위 방어 패턴을 유지한 채 확장할 것. 전환 설계와 선행 실측 항목은 [진행 표시·스트리밍 설계안](progress-streaming.html) |
 | **서브에이전트** | 스폰/회수 도구명이 `Task*`·`Agent*` **두 계열**(v2.1.63 개명) | `_SUBAGENT_TOOL_NAMES` · `_SUBAGENT_HARVEST_TOOLS` | 회수 도구 미승인 → 모델이 결과를 못 읽고 예고문으로 턴 종료 | **양쪽 이름을 모두 등재**(없는 이름은 무해). 스폰·조회·수확·중단을 **한 세트로** 승인 |
 | | 백그라운드 스폰은 완료를 ToolResult로 보고하지 않는다(ack만 0.0s) | `_SUBAGENT_ACK_SECONDS` 주변 | 종료 신호를 기다릴 수 없음 | 유한 예산 drain + 서버측 산출물 수집(활동 기반 연장 + 절대 상한) |
 | | 터미널 `ResultMessage` 이후 CLI가 도구 결과를 쓸 수 없다(`ProcessTransport is not ready for writing`) | `_end_gate` · §13 판정 | 기다려도 산출물이 오지 않음(5개를 239초 기다렸다 전부 버린 사례) | 서브에이전트 대기 **폐지** — 회수는 턴 안에서만. 못 했으면 그 작업은 이미 잃은 것 |
@@ -297,6 +297,12 @@ options = ClaudeAgentOptions(
   ⚠ 이름 충돌 주의 — 온보딩 문서의 **§11은 "유지보수 규칙"**이라 이 절과 무관하다. 코드 주석의 `§11`은 언제나 **이 문서**를 가리킨다.
 - `memory/trouble_shootings/<도메인>.md` — 각 가정이 실제로 깨졌을 때의 증상·원인·교훈.
 - `docs/adr/` — 되돌리기 어려운 결정의 배경과 기각안.
+- [`docs/design/progress-streaming.html`](progress-streaming.html) — **제안 단계**(2026-08-14). UI 진행 표시를
+  append-only 타임라인으로 바꾸는 설계안. 이 절과의 접점: 착수 전 실측이 필요한 **외부 계약 가정 6건**을
+  S1–S6으로 묶어 두었다 — `@tool` handler가 `tool_use_id`를 받는가 · `ToolUseBlock`이 도구 실행보다
+  먼저 나오는가 · `include_partial_messages=True`의 메시지 구조와 완결본 중복 여부 ·
+  `ResultMessage.result`와 마지막 텍스트 블록의 관계 · `ThinkingBlock`이 LiteLLM/vLLM 경유로 오는가.
+  **구현에 착수하면 §11.2로 승격**하고 코드에 `⚠ 검증(§11)` 마커를 남길 것.
 
 ## 12. 미결정 / 향후
 

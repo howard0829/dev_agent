@@ -1,0 +1,613 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepAssist 진행 표시 · 스트리밍 설계안</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480; --accent-2:#B27C22;
+    --delegate:#2E7D95; --delegate-bg:#E4F0F4;
+    --server:#3E7A54; --server-bg:#E7F1E9;
+    --off:#9AA6B2; --off-bg:#ECEFF2;
+    --paper:#F3F6F8; --paper-line:#DAE3EA;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:1080px; --prose:70ch;
+  }
+  @media (prefers-color-scheme:dark){
+    :root:not([data-theme="light"]){
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+      --delegate:#57B0CB; --delegate-bg:#12303B;
+      --server:#68B584; --server-bg:#153026;
+      --off:#5E6E7C; --off-bg:#1B2530;
+      --paper:#101821; --paper-line:#1C2836;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+    --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+    --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+    --delegate:#57B0CB; --delegate-bg:#12303B;
+    --server:#68B584; --server-bg:#153026;
+    --off:#5E6E7C; --off-bg:#1B2530;
+    --paper:#101821; --paper-line:#1C2836;
+    --code-bg:#101821;
+  }
+
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.6;-webkit-font-smoothing:antialiased;margin:0}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,3rem) clamp(1rem,4vw,2.4rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  ::selection{background:var(--accent);color:var(--surface)}
+
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.6rem;margin-bottom:2.4rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.9rem,4.4vw,2.9rem);line-height:1.08;margin:.5rem 0 .4rem;letter-spacing:-.01em;text-wrap:balance;font-weight:700}
+  .lede{color:var(--muted);max-width:64ch;font-size:1.02rem;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.03em;padding:.28rem .6rem;border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1rem 1.2rem;margin-bottom:2.6rem;box-shadow:var(--shadow)}
+  nav.toc .kick{margin-bottom:.6rem;display:block}
+  nav.toc ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.35rem .9rem}
+  nav.toc li{font-size:.9rem}
+  nav.toc a{display:flex;gap:.55rem;text-decoration:none;color:var(--text);padding:.2rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.4em}
+
+  section{margin:0 0 3rem;scroll-margin-top:1.2rem}
+  section>.kick{display:block;margin-bottom:.35rem}
+  h2{font-size:clamp(1.3rem,2.6vw,1.7rem);margin:.1rem 0 1rem;letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  h3{font-size:1.02rem;margin:1.4rem 0 .5rem;font-weight:650}
+  p{max-width:var(--prose)}
+  .muted{color:var(--muted)}
+  strong{font-weight:650}
+  code{font-family:var(--font-mono);font-size:.86em;background:var(--code-bg);border:1px solid var(--border);border-radius:5px;padding:.06em .38em}
+
+  .tablewrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;margin:1.1rem 0;box-shadow:var(--shadow)}
+  table{border-collapse:collapse;width:100%;font-size:.9rem;background:var(--surface);min-width:560px}
+  th,td{text-align:left;padding:.65rem .85rem;border-bottom:1px solid var(--border);vertical-align:top}
+  thead th{background:var(--surface-2);font-family:var(--font-mono);font-size:.72rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;white-space:nowrap}
+  tbody tr:last-child td{border-bottom:none}
+  td code{white-space:nowrap}
+
+  .chip{display:inline-flex;align-items:center;gap:.35rem;font-family:var(--font-mono);font-size:.72rem;letter-spacing:.02em;padding:.16rem .5rem;border-radius:999px;font-weight:600;white-space:nowrap;border:1px solid transparent}
+  .chip::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:currentColor;opacity:.9}
+  .chip.srv{color:var(--server);background:var(--server-bg);border-color:color-mix(in srgb,var(--server) 30%,transparent)}
+  .chip.cli{color:var(--delegate);background:var(--delegate-bg);border-color:color-mix(in srgb,var(--delegate) 30%,transparent)}
+  .chip.off{color:var(--off);background:var(--off-bg);border-color:color-mix(in srgb,var(--off) 34%,transparent)}
+  .chip.new{color:var(--accent);background:var(--delegate-bg);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
+  .chip.warn{color:var(--accent-2);background:color-mix(in srgb,var(--accent-2) 14%,transparent);border-color:color-mix(in srgb,var(--accent-2) 32%,transparent)}
+
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:1rem;margin:1.2rem 0}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1.1rem 1.15rem;box-shadow:var(--shadow)}
+  .card .lbl{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  .card h3{margin:.35rem 0 .5rem;font-size:1.05rem}
+  .card p{font-size:.88rem;color:var(--muted);margin:0}
+  .card ul{margin:.5rem 0 0;padding-left:1.05rem;font-size:.86rem;color:var(--muted)}
+  .card li{margin:.2rem 0}
+
+  .steps{list-style:none;counter-reset:s;margin:1.2rem 0;padding:0;display:grid;gap:.7rem}
+  .steps li{counter-increment:s;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:.85rem 1rem .85rem 3.2rem;position:relative;box-shadow:var(--shadow);font-size:.92rem}
+  .steps li::before{content:counter(s,decimal-leading-zero);position:absolute;left:1rem;top:.85rem;font-family:var(--font-mono);font-size:.82rem;font-weight:700;color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);border-radius:7px;width:1.7rem;height:1.7rem;display:grid;place-items:center;background:var(--delegate-bg)}
+  .steps b{font-weight:650}
+  .steps .sub{display:block;color:var(--muted);font-size:.84rem;margin-top:.2rem}
+
+  .callout{border:1px solid var(--border);border-left:3px solid var(--accent);background:var(--surface);border-radius:0 12px 12px 0;padding:.9rem 1.1rem;margin:1rem 0;box-shadow:var(--shadow)}
+  .callout.warn{border-left-color:var(--accent-2)}
+  .callout .ct{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:700;margin:0 0 .3rem}
+  .callout.warn .ct{color:var(--accent-2)}
+  .callout p{margin:0;font-size:.9rem;color:var(--text);max-width:none}
+  .callout p + p{margin-top:.5rem}
+
+  pre.code{background:var(--code-bg);border:1px solid var(--border);border-radius:12px;padding:1rem 1.1rem;overflow-x:auto;font-family:var(--font-mono);font-size:.82rem;line-height:1.55;margin:1.1rem 0;box-shadow:var(--shadow)}
+  pre.code .c{color:var(--faint)}
+  pre.code .k{color:var(--accent-2)}
+  pre.code .s{color:var(--accent)}
+
+  ul.plain{padding-left:1.15rem}
+  ul.plain li{margin:.3rem 0;max-width:var(--prose)}
+
+  /* flow diagram (offline, no mermaid) */
+  .flow{border:1px solid var(--border);border-radius:14px;background:var(--paper);
+    background-image:linear-gradient(var(--paper-line) 1px,transparent 1px),linear-gradient(90deg,var(--paper-line) 1px,transparent 1px);
+    background-size:22px 22px;background-position:-1px -1px;
+    padding:1.3rem 1.1rem;margin:1.2rem 0;overflow-x:auto;box-shadow:var(--shadow)}
+  .flow .row{display:flex;align-items:stretch;gap:.5rem;min-width:660px;flex-wrap:nowrap}
+  .flow .row + .row{margin-top:.9rem}
+  .flow .node{flex:1;background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:.7rem .8rem;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:.25rem}
+  .flow .node .who{font-family:var(--font-mono);font-size:.66rem;letter-spacing:.06em;text-transform:uppercase;font-weight:700}
+  .flow .node .what{font-size:.82rem;color:var(--text)}
+  .flow .node small{color:var(--muted);font-size:.74rem}
+  .flow .node.srv{border-top:3px solid var(--server)} .flow .node.srv .who{color:var(--server)}
+  .flow .node.cli{border-top:3px solid var(--delegate)} .flow .node.cli .who{color:var(--delegate)}
+  .flow .node.net{border-top:3px solid var(--accent-2)} .flow .node.net .who{color:var(--accent-2)}
+  .flow .node.dim{opacity:.62}
+  .flow .arrow{align-self:center;font-family:var(--font-mono);color:var(--faint);font-size:1.1rem;padding:0 .1rem;flex:0 0 auto}
+  .cap{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.04em;color:var(--faint);text-transform:uppercase;margin:.4rem 0 0}
+
+  footer{border-top:1px solid var(--border);margin-top:2rem;padding-top:1.3rem;color:var(--faint);font-size:.82rem;font-family:var(--font-mono)}
+  footer p{max-width:none;margin:.3rem 0}
+  a.anchor{color:inherit;text-decoration:none}
+  a.anchor:hover{color:var(--accent)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+  @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <span class="kick">Feature Design · Draft</span>
+    <h1>진행 표시 · 스트리밍 설계안</h1>
+    <p class="lede">에이전트가 <strong>무엇을 하고 있는지</strong>를 실시간으로 보여준다. 지금은 SDK가 완성해 넘긴 메시지를 <strong>사후에 요약</strong>해 보여주지만, 목표는 텍스트·도구·서브에이전트가 도착 순서대로 쌓이는 <strong>append-only 타임라인</strong>이다. 확장 사고(<code>ThinkingBlock</code>)는 <strong>이번 범위에서 제외</strong>한다 — 수신 여부 자체가 미검증이기 때문.</p>
+    <div class="meta">
+      <span class="tag"><b>범위</b> · 서버 <code>_translate</code> + webview 렌더</span>
+      <span class="tag"><b>계약</b> · <code>agent_text</code> · <code>tool_call_*</code></span>
+      <span class="tag"><b>하위호환</b> · 구버전 vsix 무변경 동작</span>
+      <span class="tag"><b>제외</b> · ThinkingBlock (후속)</span>
+      <span class="tag"><b>Status</b> · 제안 · 2026-08-14</span>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="목차">
+    <span class="kick">Contents</span>
+    <ol>
+      <li><a href="#s1"><span class="n">01</span> 문제 정의</a></li>
+      <li><a href="#s2"><span class="n">02</span> 현재 구조 인벤토리</a></li>
+      <li><a href="#s3"><span class="n">03</span> 목표 · 비목표</a></li>
+      <li><a href="#s4"><span class="n">04</span> 설계 결정</a></li>
+      <li><a href="#s5"><span class="n">05</span> 프로토콜 계약</a></li>
+      <li><a href="#s6"><span class="n">06</span> 흐름 (현재 → 목표)</a></li>
+      <li><a href="#s7"><span class="n">07</span> 단계별 계획</a></li>
+      <li><a href="#s8"><span class="n">08</span> 미검증 가정 · 실측</a></li>
+      <li><a href="#s9"><span class="n">09</span> 확산 · 변경 파일</a></li>
+      <li><a href="#s10"><span class="n">10</span> 검증 계획</a></li>
+      <li><a href="#s11"><span class="n">11</span> 리스크 · 롤백</a></li>
+      <li><a href="#s12"><span class="n">12</span> 후속: ThinkingBlock</a></li>
+    </ol>
+  </nav>
+
+  <!-- 01 -->
+  <section id="s1">
+    <span class="kick">01 · Problem</span>
+    <h2><a href="#s1" class="anchor">문제 정의</a></h2>
+    <p>사용자에게 "생각 과정"으로 보이는 것의 정체는 <strong>도구 호출 사이에 모델이 쓴 서술 텍스트</strong>와 진행 패널의 상태 문구다. 그 결과 네 가지 증상이 있다.</p>
+    <div class="cards">
+      <div class="card">
+        <span class="lbl">증상 1</span>
+        <h3>도구 사이 무음 구간</h3>
+        <p>토큰 델타를 구독하지 않아 <code>AssistantMessage</code>가 <strong>완성될 때까지</strong> 화면에 아무것도 뜨지 않는다. 도구가 도는 동안에도 제네릭 스피너뿐이다.</p>
+      </div>
+      <div class="card">
+        <span class="lbl">증상 2</span>
+        <h3>중간 서술이 증발</h3>
+        <p>채팅 버블이 <strong>덮어쓰기</strong>다. <code>텍스트 → 도구 → 텍스트</code> 시퀀스에서 앞 서술이 사라지고, 마지막에 <code>ResultMessage.result</code>로 한 번 더 덮인다.</p>
+      </div>
+      <div class="card">
+        <span class="lbl">증상 3</span>
+        <h3>도구 실패가 안 보임</h3>
+        <p>완료 이벤트가 <strong>성공 경로에만</strong> 있다. 타임아웃·연결끊김·취소는 UI에 흔적을 남기지 않아 사용자에게는 "그냥 멈춘 것"으로 보인다.</p>
+      </div>
+      <div class="card">
+        <span class="lbl">증상 4</span>
+        <h3>시간축이 두 표면으로 분리</h3>
+        <p>채팅 버블과 진행 패널이 별개다. 서브에이전트는 종료되면 패널에서 <strong>사라져</strong> 기록이 남지 않는다.</p>
+      </div>
+    </div>
+    <div class="callout warn">
+      <p class="ct">부수 결함 — <code>&lt;think&gt;</code> 비대칭</p>
+      <p>모델이 본문에 <code>&lt;think&gt;…&lt;/think&gt;</code>를 섞어 보내면 두 표면이 <strong>다르게</strong> 동작한다. 요약 카드(<code>progress.js:189</code>)는 구간을 통째로 제거하지만, 채팅 버블은 DOMPurify가 <strong>태그만 지우고 내용은 남긴다</strong>(<code>markdown.js</code>의 <code>ALLOWED_TAGS</code>에 <code>think</code>가 없어 태그는 제거, 기본 <code>KEEP_CONTENT</code>로 본문은 유지). 같은 응답이 화면 두 곳에서 달라 보인다.</p>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section id="s2">
+    <span class="kick">02 · Inventory</span>
+    <h2><a href="#s2" class="anchor">현재 구조 인벤토리</a></h2>
+    <p>설계 논의의 출발점을 <strong>코드가 실제로 하는 일</strong>로 고정한다. 아래는 전부 실제 코드 근거다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>위치</th><th>현재 동작</th><th>귀결</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><code>orchestrator.py:561</code></td>
+            <td><code>include_partial_messages=False</code> — 델타 미구독</td>
+            <td>메시지(블록) 단위 전송</td>
+          </tr>
+          <tr>
+            <td><code>orchestrator.py:1327-1351</code></td>
+            <td><code>_translate</code> 블록 루프에 <code>ToolUseBlock</code>·<code>TextBlock</code> 분기만 존재</td>
+            <td><code>ThinkingBlock</code>은 어느 분기에도 안 걸려 <strong>조용히 통과</strong>(로그도 없음)</td>
+          </tr>
+          <tr>
+            <td><code>orchestrator.py:287-288</code></td>
+            <td><code>_stringify_tool_result</code>가 <code>thinking</code> 속성 보유 블록에 <code>""</code> 반환</td>
+            <td>서브에이전트 회수에서 사고 과정 제외(의도)</td>
+          </tr>
+          <tr>
+            <td><code>orchestrator.py:348</code></td>
+            <td>트랜스크립트에서 <code>text</code> 블록만 취함</td>
+            <td>종합 프롬프트에 결론만 투입(의도)</td>
+          </tr>
+          <tr>
+            <td><code>delegated.py:388</code> · <code>:100</code></td>
+            <td><code>tool_call_update</code>를 <strong>도구 완료 후</strong> 1회 발송(결과 400자 + duration)</td>
+            <td>호출 시점·실행 중 상태가 UI에 없음</td>
+          </tr>
+          <tr>
+            <td><code>delegated.py:352-366</code></td>
+            <td>타임아웃 / 연결끊김 / <code>CancelledError</code> 경로에 완료 이벤트 <strong>없음</strong></td>
+            <td>실패가 UI에 남지 않음 (증상 3)</td>
+          </tr>
+          <tr>
+            <td><code>main.js:435</code></td>
+            <td><code>content.innerHTML = mdRender(text)</code> — 버블 교체</td>
+            <td>블록 단위 전송과 어긋나 앞 서술 소실 (증상 2)</td>
+          </tr>
+          <tr>
+            <td><code>main.js:451</code></td>
+            <td><code>agent_complete.response</code>로 다시 전체 교체</td>
+            <td>중간 서술이 최종 기록에도 안 남음</td>
+          </tr>
+          <tr>
+            <td><code>orchestrator.py:1562</code>+</td>
+            <td><code>agent_activity</code> — detail 80자 절단, 종료 시 패널에서 제거</td>
+            <td>서브에이전트 활동 기록 미보존 (증상 4)</td>
+          </tr>
+          <tr>
+            <td><code>ws-client.ts:483</code></td>
+            <td>등록되지 않은 <code>msg.type</code>은 핸들러 0개 → 무시</td>
+            <td><strong>신규 메시지 타입 추가가 안전</strong>(하위호환의 근거)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout warn">
+      <p class="ct">문서 드리프트 — 이 설계와 함께 정정</p>
+      <p><code>architecture.md:155,197</code>과 <code>architecture.html:368,409</code>는 <code>include_partial_messages=True</code>(토큰 델타)를 전제로 서술돼 있으나 <strong>코드는 <code>False</code></strong>다. 정확히 적힌 곳은 <code>memory/onboarding.html:516</code>뿐. 살아있는 문서 규칙상 Phase 0에서 함께 고친다.</p>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section id="s3">
+    <span class="kick">03 · Goals</span>
+    <h2><a href="#s3" class="anchor">목표 · 비목표</a></h2>
+    <h3>목표</h3>
+    <ul class="plain">
+      <li><strong>토큰 단위 스트리밍</strong> — 도구 사이 무음 구간 제거</li>
+      <li><strong>append-only 타임라인</strong> — 텍스트·도구·서브에이전트가 도착 순서대로 영구 엔트리</li>
+      <li><strong>도구를 호출 시점에</strong> 인자와 함께 표시 → 실행중 → 결과 채움 → <strong>실패도 표시</strong></li>
+      <li><strong>서브에이전트 기록 보존</strong> — 종료 후에도 요약 1줄이 타임라인에 남음</li>
+      <li><strong><code>&lt;think&gt;</code> 처리 일원화</strong> — 서버 한 곳에서 채널 분리</li>
+    </ul>
+    <h3>비목표 (이번 범위 밖)</h3>
+    <ul class="plain">
+      <li><code>ThinkingBlock</code> 배선 — §12 후속</li>
+      <li>signature 왕복(멀티턴 사고 연속성) — ThinkingBlock 해제 후 별건</li>
+      <li>진행 패널(<code>progress.js</code>) 전면 재설계 — 타임라인과 역할 중복이 남지만 이번엔 <strong>중복 감축까지만</strong></li>
+    </ul>
+  </section>
+
+  <!-- 04 -->
+  <section id="s4">
+    <span class="kick">04 · Decisions</span>
+    <h2><a href="#s4" class="anchor">설계 결정</a></h2>
+    <p>각 결정에 <strong>기각한 대안</strong>을 함께 적는다. 되돌리기 어려운 것(D3·D6)은 채택 시 <a href="../adr/index.html">ADR</a>로 승격한다.</p>
+
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>결정</th><th>이유 · 기각한 대안</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><b>D1</b></td>
+            <td><strong>도구 <em>시작</em> 이벤트의 SSOT는 <code>_translate</code></strong> — <code>ToolUseBlock</code>을 볼 때 발송</td>
+            <td>SDK 스트림이 유일하게 <strong>모든</strong> 도구(위임·knowledge·스킬·서브에이전트)를 한 자리에서 보는 지점이다. <span class="chip off">기각</span> <code>_delegate</code> 진입 시점 발송 — 위임 도구만 덮고 나머지는 계속 안 보인다</td>
+          </tr>
+          <tr>
+            <td><b>D2</b></td>
+            <td><strong>완료 이벤트는 <code>delegated.py</code>에 남긴다</strong> (<code>tool_call_update</code> 유지)</td>
+            <td>duration·부수효과·스풀 우회 결과를 아는 유일한 지점. <span class="chip off">기각</span> 완료도 <code>_translate</code>의 <code>ToolResultBlock</code>으로 이관 — duration과 <code>side_effects</code> 연결을 잃는다</td>
+          </tr>
+          <tr>
+            <td><b>D3</b></td>
+            <td><strong><code>agent_text</code>는 append 계약</strong> — 클라가 세그먼트를 <em>추가</em>한다. payload에 <code>block_id</code>·<code>delta</code> 추가</td>
+            <td>서버는 이미 블록 단위로 보내는데 클라만 덮어쓰고 있었다 — <strong>상류가 옳고 하류가 틀린 케이스</strong>라 하류를 고친다. <span class="chip off">기각</span> 서버가 누적 전문을 매번 재전송 — 델타 도입 시 대역폭이 O(n²)</td>
+          </tr>
+          <tr>
+            <td><b>D4</b></td>
+            <td><strong>신규 타입 <code>tool_call_start</code></strong>를 만든다 (기존 타입 재사용 안 함)</td>
+            <td>구버전 vsix는 미등록 타입을 무시하므로(<code>ws-client.ts:483</code>) <strong>종전 동작이 그대로</strong> 보존된다. <span class="chip off">기각</span> <code>tool_call_update</code>에 <code>status</code> 필드 추가 — 구버전이 시작·완료를 <strong>2건</strong>으로 렌더</td>
+          </tr>
+          <tr>
+            <td><b>D5</b></td>
+            <td><strong>추론 텍스트는 서버가 채널 분리</strong> — <code>agent_text{channel:"answer"|"reasoning"}</code></td>
+            <td>지금은 처리 지점이 클라 2곳으로 갈려 비대칭이다. 서버를 SSOT로 두면 표면이 늘어도 규칙이 하나다. <span class="chip off">기각</span> 클라에서 정규식으로 제거 — 지금과 같은 드리프트가 반복되고, <strong>지우는 것은 은폐</strong>라 접힌 영역으로 <em>보여준다</em></td>
+          </tr>
+          <tr>
+            <td><b>D6</b></td>
+            <td><strong>스트리밍은 노브 뒤에서 실측 후 기본 on</strong> (<code>DEEPASSIST_STREAM_PARTIAL</code>)</td>
+            <td>단일 프로세스·단일 루프에 여러 사용자가 탄다 — 메시지 수 급증은 <strong>남의 세션</strong>을 멈춘다. 노브는 <em>실험·회귀 격리용</em>이며 증상 은폐용이 아님을 코드 주석에 명시하고, <strong>기본 on이 목표 상태</strong>다</td>
+          </tr>
+          <tr>
+            <td><b>D7</b></td>
+            <td><strong>call_id 상관관계는 실측(S1) 결과에 따른다</strong></td>
+            <td>SDK <code>@tool</code> handler가 <code>tool_use_id</code>를 받으면 직결. 못 받으면 <code>(도구명, 인자 지문)</code> FIFO 매칭을 <strong>대체 수단임을 명시</strong>하고 쓴다 — 조용한 우회 금지 원칙</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section id="s5">
+    <span class="kick">05 · Contract</span>
+    <h2><a href="#s5" class="anchor">프로토콜 계약</a></h2>
+    <p><code>deepassist/protocol.py</code>가 SSOT이며, 필드명은 재사용 확장(<code>../dev_agent_client/shared/protocol.py</code>)과 <strong>완전히 일치</strong>해야 한다. 1글자만 달라도 조용히 무시된다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>타입</th><th>상태</th><th>payload</th><th>구버전 vsix</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><code>tool_call_start</code></td>
+            <td><span class="chip new">신설</span></td>
+            <td><code>{call_id, tool_name, arguments}</code> — <code>tool_name</code>은 <code>CLIENT_TOOL_NAME</code> 역참조로 기존 표기(<code>Read</code>/<code>Bash</code>) 유지</td>
+            <td>무시 → 종전 동작</td>
+          </tr>
+          <tr>
+            <td><code>tool_call_update</code></td>
+            <td><span class="chip warn">필드 추가</span></td>
+            <td>기존 <code>{tool_name, arguments, result_preview, duration}</code> + <code>call_id</code>, <code>ok</code>(실패 표시)</td>
+            <td>추가 필드 무시 → 종전 동작</td>
+          </tr>
+          <tr>
+            <td><code>agent_text</code></td>
+            <td><span class="chip warn">필드 추가</span></td>
+            <td>기존 <code>{text, is_final}</code> + <code>block_id</code>, <code>delta</code>(bool), <code>channel</code>(<code>"answer"</code>/<code>"reasoning"</code>)</td>
+            <td>추가 필드 무시. ⚠ 단 <code>delta=true</code>는 구버전에서 <strong>덮어쓰기</strong>로 깨지므로 노브(D6) off 시 발송 금지</td>
+          </tr>
+          <tr>
+            <td><code>agent_activity</code></td>
+            <td><span class="chip off">변경 없음</span></td>
+            <td>종료 이벤트를 클라가 <strong>지우지 않고 요약으로 남기는</strong> 것은 렌더 정책 변경 — 서버 계약 무변경</td>
+            <td>해당 없음</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout">
+      <p class="ct">불변식</p>
+      <p><strong>기존 필드는 제거·재해석하지 않는다.</strong> 모든 변경은 필드 추가 또는 신규 타입이며, 새 필드가 없을 때의 동작이 곧 종전 동작이다. 이 규칙이 "서버만 먼저 배포해도 안전"을 성립시킨다.</p>
+    </div>
+  </section>
+
+  <!-- 06 -->
+  <section id="s6">
+    <span class="kick">06 · Flow</span>
+    <h2><a href="#s6" class="anchor">흐름 (현재 → 목표)</a></h2>
+
+    <h3>현재</h3>
+    <div class="flow">
+      <div class="row">
+        <div class="node srv"><span class="who">SDK</span><span class="what">AssistantMessage <b>완결본</b></span><small>델타 미구독</small></div>
+        <span class="arrow">→</span>
+        <div class="node srv"><span class="who">_translate</span><span class="what">TextBlock만 추출</span><small>ThinkingBlock 통과</small></div>
+        <span class="arrow">→</span>
+        <div class="node net"><span class="who">WS</span><span class="what">agent_text</span><small>블록 단위</small></div>
+        <span class="arrow">→</span>
+        <div class="node cli"><span class="who">Webview</span><span class="what">버블 <b>덮어쓰기</b></span><small>앞 서술 소실</small></div>
+      </div>
+      <div class="row">
+        <div class="node cli dim"><span class="who">클라 실행</span><span class="what">도구 완료</span><small>실행 중 무표시</small></div>
+        <span class="arrow">→</span>
+        <div class="node srv"><span class="who">_delegate</span><span class="what">tool_call_update <b>사후 1회</b></span><small>실패 경로엔 없음</small></div>
+        <span class="arrow">→</span>
+        <div class="node cli"><span class="who">Webview</span><span class="what">버퍼에 적재</span><small>완료 시 expander</small></div>
+        <span class="arrow">→</span>
+        <div class="node cli dim"><span class="who">agent_complete</span><span class="what">response로 재덮어쓰기</span><small>중간 기록 유실</small></div>
+      </div>
+      <p class="cap">현재 — 사후 요약 모델</p>
+    </div>
+
+    <h3>목표</h3>
+    <div class="flow">
+      <div class="row">
+        <div class="node srv"><span class="who">SDK</span><span class="what">StreamEvent <b>text_delta</b></span><small>Phase 3</small></div>
+        <span class="arrow">→</span>
+        <div class="node srv"><span class="who">_translate</span><span class="what">채널 분리 + coalescing</span><small>answer / reasoning</small></div>
+        <span class="arrow">→</span>
+        <div class="node net"><span class="who">WS</span><span class="what">agent_text{delta, block_id}</span><small>30–50ms 창</small></div>
+        <span class="arrow">→</span>
+        <div class="node cli"><span class="who">Webview</span><span class="what">세그먼트 <b>append</b></span><small>순서 보존</small></div>
+      </div>
+      <div class="row">
+        <div class="node srv"><span class="who">SDK</span><span class="what">ToolUseBlock</span><small>실행 <b>전</b></small></div>
+        <span class="arrow">→</span>
+        <div class="node srv"><span class="who">_translate</span><span class="what">tool_call_start{call_id}</span><small>D1</small></div>
+        <span class="arrow">→</span>
+        <div class="node cli"><span class="who">Webview</span><span class="what"><b>pending</b> 카드</span><small>인자 표시</small></div>
+        <span class="arrow">→</span>
+        <div class="node srv"><span class="who">_delegate</span><span class="what">tool_call_update{call_id, ok}</span><small>성공·실패 모두</small></div>
+      </div>
+      <p class="cap">목표 — append-only 타임라인</p>
+    </div>
+
+    <div class="callout warn">
+      <p class="ct">전제 (S2로 실측)</p>
+      <p>목표 흐름은 <strong><code>ToolUseBlock</code>이 도구 실행보다 먼저 스트림에 나온다</strong>는 가정 위에 있다. CLI가 assistant 메시지를 내보낸 뒤 MCP 도구를 호출하는 순서라면 성립하지만 §11 미검증이다. 뒤집히면 D1을 버리고 <code>_delegate</code> 진입 시점 발송으로 축소한다.</p>
+    </div>
+  </section>
+
+  <!-- 07 -->
+  <section id="s7">
+    <span class="kick">07 · Plan</span>
+    <h2><a href="#s7" class="anchor">단계별 계획</a></h2>
+    <p>Phase 0·1은 <strong>서버만</strong> 건드려 구버전 vsix에서 종전 동작이다 — 중간에 멈춰도 안전하다. Phase 2부터 vsix 배포가 필요하다.</p>
+
+    <ol class="steps">
+      <li><b>Phase 0-A · 실측 스파이크</b> <span class="chip srv">서버</span>
+        <span class="sub">§08의 S1–S6을 1턴 임시 로깅으로 확정. <b>뒤 단계의 미확정 분기가 전부 여기서 닫힌다.</b> 산출물은 <code>architecture.md</code> §11 가정 인벤토리에 등재. <b>규모 S</b></span></li>
+      <li><b>Phase 0-B · 계약 정의 + 문서 정정</b> <span class="chip srv">서버</span>
+        <span class="sub"><code>protocol.py</code>에 <code>TOOL_CALL_START</code> 추가, <code>agent_text</code>에 <code>block_id</code>·<code>delta</code> 필드 추가(발송은 아직 없음). <code>architecture.md:155,197</code>·<code>architecture.html:368,409</code>의 <code>include_partial_messages</code> 서술 정정.
+        <b>수용 기준</b> — 구버전 vsix로 접속해 종전과 완전히 동일하게 동작. <b>규모 S</b></span></li>
+      <li><b>Phase 1 · 도구 호출 시점 노출 + 실패 가시화</b> <span class="chip srv">서버</span>
+        <span class="sub"><code>_translate</code> ToolUseBlock 분기에서 <code>tool_call_start</code> 발송(D1) · call_id 상관관계(D7) · <code>_delegate</code> 예외 3경로(타임아웃·연결끊김·취소)에서 실패 완료 이벤트 발송 · <code>finish_turn</code>에서 미완 pending 마감. <code>tests/test_translate_events.py</code> 신설.
+        <b>수용 기준</b> — 모든 도구 호출이 시작·종료 이벤트 쌍을 갖고 <b>고아 pending 0</b>. <b>규모 M</b></span></li>
+      <li><b>Phase 2 · 렌더 모델 전환 (덮어쓰기 → append)</b> <span class="chip cli">클라</span>
+        <span class="sub"><code>main.js:435</code> 세그먼트 append · <code>main.js:451</code> 전체 덮어쓰기 폐지(S5 규칙) · 복사용 <code>mdSource</code> 재구성 · 도구 카드 인라인 배치(기본 접힘, 구경로는 expander 폴백) · 서브에이전트 종료 시 요약 1줄 보존 · <code>package.json</code> version 상향 + vsix 재빌드.
+        <b>수용 기준</b> — <code>텍스트→도구→텍스트</code>에서 앞 서술이 남고 완료 후에도 순서 보존. <b>규모 M</b></span></li>
+      <li><b>Phase 3 · 토큰 스트리밍</b> <span class="chip srv">서버</span> <span class="chip cli">클라</span>
+        <span class="sub"><code>include_partial_messages=True</code> + <code>StreamEvent</code> 분기(S3 구조 기준) · <b>중복 억제 계약</b>: 델타로 내보낸 <code>block_id</code>는 완결 메시지에서 재전송하지 않고 <code>is_final</code>만(S4 근거) · 30–50ms coalescing · 노브 <code>DEEPASSIST_STREAM_PARTIAL</code>(D6).
+        <b>수용 기준</b> — 델타 중복 0 · 순서 보존 · 중지 즉시 반응 · 루프 tick 지연이 기준선 대비 허용 범위 · 노브 off = 종전 동작. <b>규모 L</b></span></li>
+      <li><b>Phase 4 · <code>&lt;think&gt;</code> 일원화</b> <span class="chip srv">서버</span> <span class="chip cli">클라</span>
+        <span class="sub">서버가 <code>channel</code>로 분리(D5) · 델타 경계에 태그가 걸리므로 블록별 <code>in_think</code> 상태 머신(그래서 Phase 3 이후) · 닫히지 않고 끝나면 reasoning으로 마감 · <code>progress.js:189</code>의 클라측 제거 로직 삭제.
+        <b>수용 기준</b> — 같은 응답이 채팅과 요약 카드에서 다르게 보이지 않음. <b>규모 M</b></span></li>
+    </ol>
+
+    <pre class="code"><span class="c">// 의존 관계 — 실측이 모든 분기를 연다</span>
+Phase 0-A (실측)
+   ├─ S1,S2 ──→ Phase 1 ──→ Phase 2 ──→ Phase 3 ──→ Phase 4
+   ├─ S3,S4 ───────────────────────────┘
+   ├─ S5 ──────────────────┘
+   └─ S6 ──→ <span class="k">후속</span>: ThinkingBlock (§12)</pre>
+  </section>
+
+  <!-- 08 -->
+  <section id="s8">
+    <span class="kick">08 · Unknowns</span>
+    <h2><a href="#s8" class="anchor">미검증 가정 · 실측</a></h2>
+    <p>SDK 연동은 런타임 미검증(<code>⚠ 검증(§11)</code>)이다. <strong>추측으로 배선하지 않는다</strong> — 아래를 먼저 실측한다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>확인할 것</th><th>왜 필요한가</th><th>확인 실패 시 대체안</th></tr></thead>
+        <tbody>
+          <tr><td><b>S1</b></td><td>SDK <code>@tool</code> handler가 <code>tool_use_id</code>를 받는가</td><td>call_id 상관관계(D7)</td><td><code>(도구명, 인자 지문)</code> FIFO 매칭</td></tr>
+          <tr><td><b>S2</b></td><td><code>ToolUseBlock</code>이 실제 도구 실행보다 <b>먼저</b> 나오는가</td><td>pending 카드의 전제(§06)</td><td><code>_delegate</code> 진입 시점 발송으로 축소</td></tr>
+          <tr><td><b>S3</b></td><td><code>include_partial_messages=True</code>의 클래스명·필드 구조</td><td><code>_translate</code> 분기를 쓸 수 없음</td><td>Phase 3 보류</td></tr>
+          <tr><td><b>S4</b></td><td>델타와 완결 <code>AssistantMessage</code>의 <b>중복 여부</b></td><td>중복 억제 규칙의 근거</td><td>완결 메시지 무시 규칙</td></tr>
+          <tr><td><b>S5</b></td><td><code>ResultMessage.result</code>와 마지막 텍스트 블록의 관계</td><td><code>agent_complete</code> 덮어쓰기 폐지 규칙</td><td>항상 새 세그먼트로 append</td></tr>
+          <tr><td><b>S6</b></td><td><code>ThinkingBlock</code>이 LiteLLM/vLLM 경유로 오는가</td><td>§12 후속의 해제 조건</td><td>후속 유지</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout">
+      <p class="ct">방법</p>
+      <p>실서버에 붙여 <code>_translate</code> 진입부에서 <code>type(msg).__name__</code>과 블록 타입을 1턴 덤프한다. <strong>지금은 미분류 블록에 로그가 없어</strong>(§02) 사고 과정이 <code>ThinkingBlock</code>으로 오는지 <code>&lt;think&gt;</code> 인라인으로 오는지조차 로그로 확인할 수 없다 — S6이 필요한 이유가 이것이다.</p>
+    </div>
+  </section>
+
+  <!-- 09 -->
+  <section id="s9">
+    <span class="kick">09 · Ripple</span>
+    <h2><a href="#s9" class="anchor">확산 · 변경 파일</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>바꾸는 것</th><th>함께 확인 · 수정</th></tr></thead>
+        <tbody>
+          <tr><td><code>protocol.py</code> 타입 · 필드</td><td>형제 리포 <code>shared/protocol.py</code> <span class="chip warn">이 머신에서 경로 미확인 — 착수 전 소재 확인</span> · <code>ws-client.ts</code> MessageType 유니온 · <code>extension.ts</code> 포워딩 · <code>webview/chat/main.js</code></td></tr>
+          <tr><td>확장(<code>deepassist-vscode/</code>) 코드</td><td><code>package.json</code> version 상향 <b>필수</b>(같은 버전 vsix는 업데이트로 인식 안 됨) → vsix 재빌드</td></tr>
+          <tr><td>신규 env(<code>DEEPASSIST_STREAM_PARTIAL</code>)</td><td><code>config.py</code>(SSOT) · <code>.env.sample</code> · <code>README.md</code></td></tr>
+          <tr><td>살아있는 문서</td><td><code>docs/design/architecture.md</code>(§7 메시지 매핑 · §11 가정 인벤토리) · <code>memory/onboarding.html</code>(query 라이프사이클 ④) · 판정 문구가 바뀌면 <code>docs/observability/</code></td></tr>
+          <tr><td>결정 기록</td><td>D3(계약 변경) · D6(스트리밍 전환) 채택 시 <code>docs/adr/</code>에 신규 ADR</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 10 -->
+  <section id="s10">
+    <span class="kick">10 · Verification</span>
+    <h2><a href="#s10" class="anchor">검증 계획</a></h2>
+    <div class="cards">
+      <div class="card">
+        <span class="lbl">자동</span>
+        <h3>계약 테스트 신설</h3>
+        <p><code>tests/test_translate_events.py</code> — 덕타이핑 스텁 메시지를 <code>_translate</code>에 넣고 <strong>이벤트 시퀀스</strong>를 단언. SDK·네트워크 불필요.</p>
+        <ul>
+          <li>ToolUse → start 1건</li>
+          <li>실패 ToolResult → ok=false 1건</li>
+          <li>델타 후 완결 → 재전송 없음</li>
+        </ul>
+      </div>
+      <div class="card">
+        <span class="lbl">음성 대조</span>
+        <h3>판별력 입증</h3>
+        <p>각 Phase의 테스트를 <strong>변경 전 코드</strong>에 돌려 실패하는지 먼저 확인한다. 판별력이 입증되지 않은 테스트의 통과는 무의미하다(가짜 통과 전례 있음).</p>
+      </div>
+      <div class="card">
+        <span class="lbl">실측</span>
+        <h3>다중 클라 부하</h3>
+        <p>Phase 3의 게이트. 클라 2–3대 동시 접속 + 긴 응답으로 <strong>이벤트 루프 tick 지연 p95</strong>·초당 WS 메시지 수를 재고 기준선과 비교. 단일 클라 테스트는 이 문제를 100% 통과한다.</p>
+      </div>
+      <div class="card">
+        <span class="lbl">수동</span>
+        <h3>회귀 체크리스트</h3>
+        <p>실패 4종(없는 파일 read / bash 타임아웃 / 중지 버튼 / 연결 끊김) + <code>main.js:439</code>에 기록된 과거 회귀(도구 expander·수정파일 카드 소실) 재확인.</p>
+      </div>
+    </div>
+    <div class="callout warn">
+      <p class="ct">⚠ <code>agent-current</code> id 수명</p>
+      <p>과거에 <code>is_final=true</code> 시점에 id를 떼서 후속 <code>agent_complete</code>가 대상을 못 찾고 <strong>도구 expander와 수정파일 카드가 통째로 사라진</strong> 회귀가 있었다(<code>main.js:439</code> 주석). Phase 2는 같은 지점을 건드리므로 id 수명은 <code>agent_complete</code> 단독 소유를 유지한다.</p>
+    </div>
+  </section>
+
+  <!-- 11 -->
+  <section id="s11">
+    <span class="kick">11 · Risk</span>
+    <h2><a href="#s11" class="anchor">리스크 · 롤백</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>리스크</th><th>영향</th><th>완화 · 롤백</th></tr></thead>
+        <tbody>
+          <tr><td>델타 폭증으로 이벤트 루프 지연</td><td><b>다른 사용자 세션</b>의 위임 왕복·heartbeat·중지까지 함께 멈춤</td><td>coalescing + 실측 게이트. 기준 미달이면 노브 off로 Phase 2 상태 유지(기능은 유지, 델타만 정지)</td></tr>
+          <tr><td>call_id 지문 오매칭</td><td>결과가 엉뚱한 카드에 채워짐</td><td>S1 성공 시 폐기. 미매칭은 call_id 없이 <b>종전 경로로 안전 강등</b></td></tr>
+          <tr><td><code>agent_complete</code> 덮어쓰기 폐지로 종합 답변 누락</td><td>최종 답변이 화면에 안 보임</td><td>S5로 규칙 확정 전 <b>착수 금지</b>. 불확실하면 항상 append(중복 표시가 누락보다 낫다)</td></tr>
+          <tr><td>구버전 vsix 혼재</td><td>일부 사용자만 화면이 깨짐</td><td>필드 추가 · 신규 타입만 사용(§05 불변식). <code>delta=true</code>는 노브 off 시 발송 금지</td></tr>
+          <tr><td>진행 패널과 타임라인의 정보 중복</td><td>화면 소음</td><td>이번 범위는 중복 감축까지. 전면 재설계는 별도 제안</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 12 -->
+  <section id="s12">
+    <span class="kick">12 · Deferred</span>
+    <h2><a href="#s12" class="anchor">후속: ThinkingBlock</a></h2>
+    <p><strong>이번 범위에서 제외한다.</strong> LiteLLM/vLLM 경유에서 Anthropic <code>thinking</code> 블록이 그대로 오는지 자체가 미검증이고, 오지 않는 경로에 코드를 깔면 "왜 되는지 모르는" 배선이 남는다.</p>
+
+    <h3>현재 사실</h3>
+    <ul class="plain">
+      <li><strong>UI 경로에서만 버려진다</strong> — <code>_translate</code>의 블록 루프에 분기가 없어 조용히 통과(<code>orchestrator.py:1327-1351</code>), 회수 경로에서도 명시적으로 제외(<code>:287-288</code>, <code>:348</code>).</li>
+      <li><strong>모델의 대화 맥락은 손실 없음</strong> — 메시지 히스토리를 재조립하지 않고 <code>resume=session.sdk_session_id</code>만 넘긴다. 사고 연속성은 SDK/CLI가 자기 트랜스크립트로 관리한다.</li>
+      <li><strong>디스크에는 남는다</strong> — 트랜스크립트 jsonl에 <code>thinking</code> 레코드가 존재한다(<code>_read_transcript_outputs</code>의 실측 포맷 주석이 근거). 단 <code>Session.release()</code> 회수 대상이라 세션 종료 시 삭제된다.</li>
+      <li><strong>경로가 두 갈래이고 어느 쪽인지 미확정</strong> — <code>ThinkingBlock</code>으로 오면 위처럼 버려지고, <code>&lt;think&gt;</code> 인라인으로 오면 <code>TextBlock</code>이라 <b>전혀 버려지지 않고</b> 답변 본문에 섞인다(§01 부수 결함).</li>
+    </ul>
+
+    <h3>해제 조건 · 연결점</h3>
+    <ul class="plain">
+      <li><b>해제 조건</b> — S6에서 <code>ThinkingBlock</code> 수신 확인.</li>
+      <li><b>연결점</b> — Phase 4에서 만드는 <code>channel:"reasoning"</code>에 그대로 합류시키면 <strong>클라 변경 없이</strong> 붙는다. 이것이 D5를 "제거"가 아니라 "채널 분리"로 설계한 이유다.</li>
+      <li><b>등재</b> — <code>architecture.md</code> §11 가정 인벤토리 + <code>memory/onboarding.html</code>.</li>
+      <li><b>별건</b> — signature 왕복(멀티턴 사고 연속성)은 해제 후 따로 검토. 지금은 <code>resume</code>이 담당하므로 급하지 않다.</li>
+    </ul>
+  </section>
+
+  <footer>
+    <p>DeepAssist · 진행 표시 · 스트리밍 설계안 · Status: 제안 · 2026-08-14</p>
+    <p>채택 시 D3·D6은 docs/adr/ 로 승격 · 구현 후 architecture.md §7/§11 및 memory/onboarding.html 갱신</p>
+  </footer>
+
+</div>
+</body>
+</html>
