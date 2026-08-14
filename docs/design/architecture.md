@@ -135,10 +135,10 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 1. 사용자 프롬프트        클라 → 서버 : user_message(prompt, workspace, provider_config …)
 2. 세션 준비              DeepAssist: ClaudeAgentOptions 조립(위임 MCP + RAG MCP + skills + system_prompt)
 3. 에이전트 실행          for msg in query(prompt, options):
-     - StreamEvent(text_delta)      → agent_text (스트리밍)
-     - AssistantMessage(tool_use)   → tool_call_update / status_update
+     - AssistantMessage(text 블록)  → agent_text  ⚠ 블록 단위 (토큰 델타 미도입, §7·§11.2)
+     - AssistantMessage(tool_use)   → 도구 로깅 · 서브에이전트 스폰 감지
        └─ (위임 도구면) handler가 tool_request↔tool_result 왕복 수행
-          └─ 파일 수정 시 modified_file_diff 즉시 emit
+          └─ 완료 후 tool_call_update, 파일 수정 시 modified_file_diff 즉시 emit
      - canUseTool(위험 작업)        → approval_request ↔ approval_response
      - SystemMessage(init)          → session_init 보강
 4. 완료                   ResultMessage → agent_complete(response, modified_files, diffs, metrics)
@@ -152,8 +152,9 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 
 | Agent SDK (yield/callback) | UI 프로토콜 메시지 | 비고 |
 |---|---|---|
-| `StreamEvent` content_block_delta(text_delta) | `agent_text`(스트리밍) | `include_partial_messages=True` 필요 |
-| `AssistantMessage` tool_use 블록 | `tool_call_update` / `status_update` | 표시용 |
+| `AssistantMessage` text 블록 | `agent_text` | **현재 경로** — 블록 하나당 1건(`is_final=False`) |
+| `StreamEvent` content_block_delta(text_delta) | `agent_text`(토큰 델타) | ⚠ **미구현** — `include_partial_messages=False`(§11.2). 전환 설계는 [진행 표시·스트리밍 설계안](progress-streaming.html) Phase 3 |
+| `AssistantMessage` tool_use 블록 | (직접 발송 없음 — 로깅·서브에이전트 감지) | `tool_call_update`는 **도구 완료 후** `tools/delegated.py`가 발송한다. 호출 시점 노출은 설계안 Phase 1 |
 | 위임 MCP handler 내부 | `tool_request` → `tool_result` | 실제 위임 왕복 |
 | 파일 수정 감지(side_effects) | `modified_file_diff` | 도구 결과 직후 즉시 |
 | `canUseTool` 콜백(위험 작업) | `approval_request` ↔ `approval_response` | Plan/승인 게이트 |
@@ -194,7 +195,7 @@ options = ClaudeAgentOptions(
     permission_mode="default",                   # canUseTool로 위험작업 승인 게이트
     agents={...},                                # subagents (선택)
     skills="all" 또는 ["..."],                    # skills 디렉토리 로드
-    include_partial_messages=True,               # 스트리밍 UI
+    include_partial_messages=False,              # 현재: 블록 단위 전송 (§11.2 — 델타 전환은 후속)
     cwd=workspace_label,                         # 명목상(실 실행은 클라)
     env={"ANTHROPIC_BASE_URL": litellm_url,
          "ANTHROPIC_AUTH_TOKEN": token},         # 또는 프로세스 환경

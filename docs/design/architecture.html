@@ -351,7 +351,7 @@ sequenceDiagram
     <ol class="steps">
       <li><b>사용자 프롬프트</b><span class="sub">클라 → 서버 : <code>user_message</code>(prompt, workspace, provider_config …)</span></li>
       <li><b>세션 준비</b><span class="sub">DeepAssist가 <code>ClaudeAgentOptions</code> 조립 — 위임 MCP + RAG MCP + skills + system_prompt</span></li>
-      <li><b>에이전트 실행</b><span class="sub"><code>for msg in query(prompt, options)</code> — StreamEvent→<code>agent_text</code>, tool_use→<code>tool_call_update</code>, 위임 도구는 <code>tool_request↔tool_result</code> 왕복, 파일수정→<code>modified_file_diff</code>, 위험작업→<code>approval_request</code></span></li>
+      <li><b>에이전트 실행</b><span class="sub"><code>for msg in query(prompt, options)</code> — AssistantMessage text 블록→<code>agent_text</code>(⚠ 블록 단위, 토큰 델타 미도입), tool_use→로깅·서브에이전트 감지, 위임 도구는 <code>tool_request↔tool_result</code> 왕복 후 <code>tool_call_update</code>, 파일수정→<code>modified_file_diff</code>, 위험작업→<code>approval_request</code></span></li>
       <li><b>완료</b><span class="sub">ResultMessage → <code>agent_complete</code>(response, modified_files, diffs, metrics)</span></li>
     </ol>
   </section>
@@ -365,8 +365,9 @@ sequenceDiagram
       <table>
         <thead><tr><th>Agent SDK (yield / callback)</th><th>UI 프로토콜 메시지</th><th>비고</th></tr></thead>
         <tbody>
-          <tr><td>StreamEvent · text_delta</td><td><code>agent_text</code></td><td><code>include_partial_messages=True</code></td></tr>
-          <tr><td>AssistantMessage · tool_use</td><td><code>tool_call_update</code> / <code>status_update</code></td><td>표시용</td></tr>
+          <tr><td>AssistantMessage · text 블록</td><td><code>agent_text</code></td><td><b>현재 경로</b> — 블록 하나당 1건(<code>is_final=False</code>)</td></tr>
+          <tr><td>StreamEvent · text_delta</td><td><code>agent_text</code>(토큰 델타)</td><td>⚠ <b>미구현</b> — <code>include_partial_messages=False</code>(§11.2). 전환 설계는 <a href="progress-streaming.html">진행 표시·스트리밍 설계안</a> Phase 3</td></tr>
+          <tr><td>AssistantMessage · tool_use</td><td>(직접 발송 없음 — 로깅·서브에이전트 감지)</td><td><code>tool_call_update</code>는 <b>도구 완료 후</b> <code>tools/delegated.py</code>가 발송. 호출 시점 노출은 설계안 Phase 1</td></tr>
           <tr><td>위임 MCP handler 내부</td><td><code>tool_request</code> → <code>tool_result</code></td><td>실제 위임 왕복</td></tr>
           <tr><td>파일 수정(side_effects)</td><td><code>modified_file_diff</code></td><td>도구 결과 직후 즉시</td></tr>
           <tr><td>canUseTool 콜백(위험 작업)</td><td><code>approval_request</code> ↔ <code>approval_response</code></td><td>승인 게이트</td></tr>
@@ -406,7 +407,7 @@ sequenceDiagram
     permission_mode=<span class="s">"default"</span>,                   <span class="c"># canUseTool 승인 게이트</span>
     agents={...},                                <span class="c"># subagents (선택)</span>
     skills=<span class="s">"all"</span>,                              <span class="c"># skills 로드</span>
-    include_partial_messages=<span class="k">True</span>,             <span class="c"># 스트리밍 UI</span>
+    include_partial_messages=<span class="k">False</span>,            <span class="c"># 현재: 블록 단위 전송 (§11.2 — 델타 전환은 후속)</span>
     cwd=workspace_label,                         <span class="c"># 명목상(실 실행은 클라)</span>
     env={<span class="s">"ANTHROPIC_BASE_URL"</span>: litellm_url,
          <span class="s">"ANTHROPIC_AUTH_TOKEN"</span>: token},
