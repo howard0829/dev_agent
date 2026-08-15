@@ -33,6 +33,10 @@ _SESSION_DIR_NAME = re.compile(r"^[0-9a-f]{32}$")
 # 그 인스턴스가 아직 살아있는지 확인하는 용도로 읽기만 한다.
 _OWNER_FILE = ".deepassist-owner"
 
+# 미분류 SDK 타입 로그의 턴당 상한(설계안 D7). 관측이 목적이므로 종류만 알면 되고,
+# 상한이 없으면 포맷이 바뀐 날 로그가 통째로 잡음이 된다.
+_UNCLASSIFIED_LOG_CAP = 12
+
 # SDK 세션 id = uuid4 문자열. **삭제 대상 디렉토리 이름을 이 형식으로 못박는다**(`spool_dirs`).
 # sid는 SDK가 준 외부 문자열이라 형식을 확인하지 않으면 `rmtree`가 엉뚱한 트리로 번질 수 있다 —
 # 파일 하나를 지우는 트랜스크립트 회수와 달리, 여기서의 실수는 디렉토리 통째다.
@@ -172,6 +176,20 @@ class Session:
         # 사실을 알려주지 않아 모델이 같은 경로를 계속 두드렸다. 반복을 세어
         # tools/delegated._track_missing_path가 결과에 안내를 붙인다(턴 단위 초기화).
         self.turn_failed_paths: dict[str, int] = {}
+        # ── 진행 표시(설계안 progress-streaming.html Phase 1) ──
+        # 실행 중인 위임 도구 — {call_id: {"tool": 도구명, "start": monotonic}}.
+        # `tool_call_start`를 보낸 뒤 완료 이벤트를 보낼 때까지 남는다. 턴이 끝날 때
+        # 남아 있으면 **고아 pending**(UI에 영원히 도는 카드)이므로 finish_turn이 마감한다.
+        self.open_tool_calls: dict[str, dict] = {}
+        # call_id 발급기. **턴 경계에서 초기화하지 않는다** — 지각 결과(absorb_late_result)가
+        # 다음 턴에 도착할 수 있어, 번호를 재사용하면 남의 카드를 갱신한다.
+        self._tool_call_seq: int = 0
+        # agent_text 블록 식별자 발급기(턴 단위). 클라가 세그먼트를 **덮어쓰지 않고 이어붙이는**
+        # 근거이며, 토큰 델타를 켜면 같은 id의 연속 델타를 한 세그먼트로 모으는 키가 된다.
+        self._text_block_seq: int = 0
+        # 이번 턴에 **분류하지 못한** SDK 블록/메시지 타입(중복 로그 억제용, 설계안 D7).
+        # 착수 전 스파이크 대신 이 로그로 관측한다 — ThinkingBlock 수신 여부가 여기서 드러난다.
+        self.turn_seen_unclassified: set[str] = set()
         # 서버가 스트림에서 건져낸 서브에이전트 산출물 본문(모델 회수와 무관하게 담는다).
         # 자연 완료한 서브에이전트의 Agent ToolResult 본문이 여기 쌓인다 — 예전엔 이 본문을
         # 로깅만 하고 **버렸다**. 모델이 회수했으면(turn_harvests>0) orchestrator가 무시한다.
@@ -183,6 +201,44 @@ class Session:
 
     async def send(self, msg_type: str, payload: dict) -> None:
         await self.bridge.send(msg_type, payload)
+
+    # ── 진행 표시 식별자 (설계안 progress-streaming.html §05) ──
+    def open_tool_call(self, tool: str) -> str:
+        """도구 실행 시작을 등록하고 `call_id`를 발급한다.
+
+        발급 지점이 `tools/delegated._delegate` 하나인 이유(설계안 D1): 그 함수가 위임 왕복의
+        **양끝**에 서 있어 시작·완료를 같은 곳에서 짝지을 수 있다. SDK 스트림(`ToolUseBlock`)을
+        쓰면 모든 도구를 덮는 대신 `tool_use_id` 전달 여부·블록 순서라는 **미검증 가정 두 개**를
+        새로 떠안는다 — 그래서 여기다.
+        """
+        self._tool_call_seq += 1
+        call_id = f"tc{self._tool_call_seq}"
+        self.open_tool_calls[call_id] = {"tool": tool, "start": time.monotonic()}
+        return call_id
+
+    def close_tool_call(self, call_id: str) -> dict | None:
+        """완료 통지를 보낸 도구를 추적에서 제거한다(없으면 None — 이중 마감 방어)."""
+        return self.open_tool_calls.pop(call_id, None)
+
+    def next_text_block_id(self) -> int:
+        """`agent_text` 세그먼트 식별자(턴 단위 단조 증가)."""
+        self._text_block_seq += 1
+        return self._text_block_seq
+
+    def note_unclassified(self, kind: str, name: str) -> bool:
+        """분류하지 못한 SDK 블록/메시지 타입을 **턴당 1회만** 로깅하도록 판정한다.
+
+        True면 호출부가 로그를 남긴다. 착수 전 1회성 스파이크 대신 이 관측을 두는 이유
+        (설계안 D7): 스파이크는 한 번 보고 버리는 정보라 **회귀를 잡지 못하고**, 같은 질문이
+        SDK 업그레이드마다 반복된다. 여기서 `ThinkingBlock` 수신 여부도 함께 드러난다.
+        """
+        key = f"{kind}:{name}"
+        if key in self.turn_seen_unclassified:
+            return False
+        if len(self.turn_seen_unclassified) >= _UNCLASSIFIED_LOG_CAP:
+            return False                  # 폭주 방어 — 턴 하나가 로그를 채우지 않게
+        self.turn_seen_unclassified.add(key)
+        return True
 
     async def apply_side_effects(self, side: dict, op: str = "") -> None:
         """위임 도구가 보고한 부수효과를 세션에 반영하고 diff를 즉시 발송.
@@ -268,6 +324,10 @@ class Session:
         self.turn_failed_paths = {}
         self.turn_sdk_session_ids = set()
         self.collected_outputs = []
+        # ⚠ open_tool_calls는 **여기서 비우지 않는다** — 비우면 이전 턴의 pending이 마감되지
+        #   않은 채 추적에서만 사라져 UI 카드가 영원히 돈다. 마감은 finish_turn이 담당한다.
+        self._text_block_seq = 0
+        self.turn_seen_unclassified = set()
 
     def reset(self) -> None:
         self.sdk_session_id = None

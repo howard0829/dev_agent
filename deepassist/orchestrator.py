@@ -1152,6 +1152,22 @@ class Orchestrator:
         # 남지 않게 end로 정리한다. 정상 경로에선 이미 비어 있어 no-op.
         for aid in list(session.active_agents.keys()):
             await self._end_subagent(session, aid, incomplete=True)
+        # 남은 위임 도구 pending도 마감한다. 없으면 UI 카드가 **영원히 도는 상태**로 남는다
+        # (SDK가 aclose 이후에도 handler를 부르다 취소되는 경로가 실재한다 — delegated.py
+        # turn_done 가드 참조). 결과는 모르므로 실패로 단정하지 않고 미완으로 표기한다.
+        for call_id, info in list(session.open_tool_calls.items()):
+            session.close_tool_call(call_id)
+            elapsed = time.monotonic() - info.get("start", time.monotonic())
+            logger.warning("턴 종료 시점에 미완 도구 pending: %s (%.1fs) — 카드를 미완으로 마감",
+                           info.get("tool", "(이름 미상)"), elapsed)
+            await session.send(MT.TOOL_CALL_UPDATE, {
+                "call_id": call_id,
+                "tool_name": info.get("tool", ""),
+                "arguments": {},
+                "result_preview": "⏹ 턴이 종료되어 결과를 받지 못했습니다.",
+                "duration": elapsed,
+                "ok": False,
+            })
         final = result_payload or {}
         await session.send(MT.AGENT_COMPLETE, {
             "response": final.get("response", ""),
@@ -1344,11 +1360,24 @@ class Orchestrator:
                         session.turn_polls += 1        # 상태 조회 등(회수 아님)
                     if tool in _SUBAGENT_TOOL_NAMES:
                         await self._begin_subagent(session, block)   # 서브에이전트 스폰 감지
-                        continue
+                    continue
                 if bname == "TextBlock" or getattr(block, "type", None) == "text":
                     text = getattr(block, "text", "") or ""
                     if text:
-                        await session.send(MT.AGENT_TEXT, {"text": text, "is_final": False})
+                        # block_id — 클라가 세그먼트를 **덮어쓰지 않고 이어붙이는** 키.
+                        # delta=False는 "이 텍스트가 블록 전문"이라는 뜻(토큰 델타는 후속).
+                        await session.send(MT.AGENT_TEXT, {
+                            "text": text, "is_final": False,
+                            "block_id": session.next_text_block_id(), "delta": False,
+                        })
+                    continue
+                # 어느 분기에도 걸리지 않은 블록 — **조용히 넘어가지 않는다**(설계안 D7).
+                # 사고 과정이 ThinkingBlock으로 오는지 <think> 인라인으로 오는지를 지금까지
+                # 로그로 확인할 수 없었던 것이 여기에 else가 없었기 때문이다.
+                if session.note_unclassified("block", bname):
+                    logger.info("미분류 SDK 블록: %s(type=%s) — §11 관측. 새 타입이면 "
+                                "docs/design/progress-streaming.html §12를 볼 것",
+                                bname, getattr(block, "type", None))
             return None
 
         if name == "ResultMessage":
@@ -1449,7 +1478,11 @@ class Orchestrator:
                     session, parent, blocks if isinstance(blocks, list) else [])
             return None
 
-        logger.debug("미처리 SDK 메시지 타입: %s (§11 감시 — 클래스명 변경 가능성)", name)
+        # 미처리 메시지 타입도 턴당 1회 INFO로 남긴다(설계안 D7). debug로만 두던 시절엔
+        # 운영 로그 레벨에서 보이지 않아, 토큰 스트리밍을 켜면 무엇이 늘어나는지(StreamEvent
+        # 계열)를 착수 전에 알 방법이 없었다 — 그 관측을 여기서 얻는다.
+        if session.note_unclassified("msg", name):
+            logger.info("미처리 SDK 메시지 타입: %s (§11 감시 — 클래스명 변경·신규 이벤트)", name)
         return None
 
     # ── 서브에이전트 라이프사이클 (흐름제어 관측 — 정의·통제는 SDK 몫) ──

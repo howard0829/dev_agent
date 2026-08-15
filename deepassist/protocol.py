@@ -39,6 +39,13 @@ class MessageType:
     # 실행을 중단(abort)해 사용자 PC 자원 낭비를 막는다. 결과는 그래도 되돌려 보내면
     # 서버가 부수효과(수정 파일/diff)만 흡수한다(ws/handler.py 지각 결과 처리).
     TOOL_CANCEL = "tool_cancel"
+    # 도구 실행 **시작** 통지(위임 도구 한정 — `tools/delegated.py`가 왕복 직전에 발송).
+    # ⚠ 신규 타입이다. 구버전 확장은 미등록 타입을 무시하므로(ws-client `handleMessage`)
+    #    보내도 종전 동작이 유지된다 — 설계안 `docs/design/progress-streaming.html` §05.
+    TOOL_CALL_START = "tool_call_start"
+    # 도구 실행 **종료** 통지. `call_id`로 위 start와 짝을 이루고, `ok=false`면 실패다.
+    # 성공 경로에만 보내던 시절엔 타임아웃·연결끊김·취소가 UI에 흔적을 남기지 않아
+    # 사용자에게는 "그냥 멈춘 것"으로 보였다 — **모든 종료 경로에서 보낸다**.
     TOOL_CALL_UPDATE = "tool_call_update"
     STATUS_UPDATE = "status_update"
     MODIFIED_FILE_DIFF = "modified_file_diff"

@@ -81,28 +81,74 @@ def _read_spool_file(real_path: str) -> tuple[str, bool]:
     return text, False
 
 
-async def _read_server_spool(session: Session, real_path: str) -> dict:
+async def _emit_tool_start(session: Session, tool: str, args: dict[str, Any]) -> str:
+    """도구 실행 시작을 UI에 알리고 `call_id`를 돌려준다(설계안 D1).
+
+    예전에는 완료 이벤트 하나뿐이라 **도구가 도는 동안 화면에 아무 것도 뜨지 않았다**
+    (긴 bash·빌드에서는 그 침묵이 수십 초다). 시작을 먼저 보내 UI가 인자와 함께
+    pending 카드를 세우고, 아래 `_emit_tool_end`가 같은 `call_id`로 결과를 채운다.
+    """
+    call_id = session.open_tool_call(tool)
+    await session.send(MT.TOOL_CALL_START, {
+        "call_id": call_id, "tool_name": tool, "arguments": args,
+    })
+    return call_id
+
+
+async def _emit_tool_end(session: Session, call_id: str, tool: str, args: dict[str, Any],
+                         *, ok: bool, preview: str, duration: float = 0.0) -> None:
+    """도구 실행 종료를 UI에 알린다 — **성공·실패·타임아웃·취소 전부 이 경로로.**
+
+    ⚠ 실패 경로에서 이 통지를 빼면 pending 카드가 영원히 남는다(고아 pending). 예전엔
+    타임아웃·연결끊김·취소가 UI에 흔적을 남기지 않아 사용자에게 "그냥 멈춘 것"으로 보였다.
+    """
+    session.close_tool_call(call_id)
+    await session.send(MT.TOOL_CALL_UPDATE, {
+        "call_id": call_id,
+        "tool_name": tool,
+        "arguments": args,
+        "result_preview": preview[:400],
+        "duration": duration,
+        "ok": ok,
+    })
+
+
+async def _emit_tool_end_quietly(session: Session, call_id: str, tool: str,
+                                 args: dict[str, Any], *, preview: str) -> None:
+    """취소·teardown 경로 전용 종료 통지 — 전송 실패를 원래 예외보다 앞세우지 않는다.
+
+    소켓이 이미 닫히는 중이면 전송이 실패할 수 있는데, 그 오류가 `CancelledError`를 가리면
+    취소 semantics가 깨진다(ws-transport 교훈). **`Exception`만** 잡으므로 `CancelledError`는
+    그대로 전파된다 — 삼키는 것이 아니라 순서를 지키는 것이고, 실패는 debug로 남긴다.
+    """
+    try:
+        await _emit_tool_end(session, call_id, tool, args, ok=False, preview=preview)
+    except Exception as e:                 # noqa: BLE001 — teardown 중 전송 실패만 해당
+        logger.debug("취소 통지 전송 실패(연결 정리 중으로 추정) ← %s: %s", tool, e)
+
+
+async def _read_server_spool(session: Session, real_path: str, call_id: str) -> dict:
     """서버 스풀 파일을 위임 없이 서버에서 직접 읽어 반환한다."""
+    args = {"file_path": real_path}
     try:
         # ⚠ 파일 IO는 반드시 offload — 단일 이벤트 루프에 여러 사용자 세션이 함께 탄다.
         text, truncated = await asyncio.to_thread(_read_spool_file, real_path)
     except FileNotFoundError:
         logger.warning("서버 스풀 파일 없음: %s", real_path)
-        return _text(f"❌ 파일을 찾을 수 없습니다(서버 스풀): {real_path}", is_error=True)
+        msg = f"❌ 파일을 찾을 수 없습니다(서버 스풀): {real_path}"
+        await _emit_tool_end(session, call_id, "Read", args, ok=False, preview=msg)
+        return _text(msg, is_error=True)
     except OSError as e:
         logger.warning("서버 스풀 읽기 실패: %s (%s)", real_path, e)
-        return _text(f"❌ 서버 스풀 읽기 실패: {e}", is_error=True)
+        msg = f"❌ 서버 스풀 읽기 실패: {e}"
+        await _emit_tool_end(session, call_id, "Read", args, ok=False, preview=msg)
+        return _text(msg, is_error=True)
 
     session.turn_tool_calls += 1        # 위임 경로와 같은 활동 계수(barren 판정의 근거)
     note = f"\n\n… (본문이 길어 {_SPOOL_MAX_CHARS}자에서 잘림)" if truncated else ""
     output = text + note
     logger.info("도구 완료 ← Read (서버 스풀 직접 읽기, %d자%s)", len(text), " · 잘림" if truncated else "")
-    await session.send(MT.TOOL_CALL_UPDATE, {
-        "tool_name": "Read",
-        "arguments": {"file_path": real_path},
-        "result_preview": output[:400],
-        "duration": 0.0,
-    })
+    await _emit_tool_end(session, call_id, "Read", args, ok=True, preview=output)
     return _text(output)
 
 
@@ -336,11 +382,15 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
         spool = _is_server_spool_path(args.get("file_path"), session)
         if spool:
             logger.info("도구 위임 우회 → Read (서버 스풀): %s", spool)
-            return await _read_server_spool(session, spool)
+            spool_call = await _emit_tool_start(session, "Read", {"file_path": spool})
+            return await _read_server_spool(session, spool, spool_call)
     logger.info("도구 위임 → %s %s", client_tool, {k: args[k] for k in ("file_path", "path") if k in args})
     # 도구별 "{tool} 실행" status_update는 보내지 않는다 — 확장이 이 메시지를 Output 채널에
     # 매번 logger.log 하고 채팅에도 라인으로 렌더해 중복 출력됐다. 도구 호출 기록은
     # 아래 tool_call_update가 이미 담당한다.
+    # 시작 통지 — 왕복 **직전**에 보낸다(설계안 D1). 이 지점이 "도구가 돌기 시작했다"는
+    # 사실을 아는 가장 이른 곳이면서, 아래 종료 통지와 같은 함수 안이라 짝이 어긋나지 않는다.
+    call_id = await _emit_tool_start(session, client_tool, args)
     try:
         result = await session.bridge.request(
             MT.TOOL_REQUEST,
@@ -350,13 +400,18 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
         )
     except (TimeoutError, ConnectionError) as e:
         logger.warning("도구 위임 실패 ← %s: %s", client_tool, e)
-        return _text(f"도구 위임 실패: {e}", is_error=True)
+        msg = f"도구 위임 실패: {e}"
+        await _emit_tool_end(session, call_id, client_tool, args, ok=False, preview=f"❌ {msg}")
+        return _text(msg, is_error=True)
     except asyncio.CancelledError:
         # SDK 제너레이터 종료(aclose)·stop 요청으로 이 handler가 취소된 경우. **삼키지 않고
         # 재전파**해야 취소 semantics가 보존된다(ws-transport 교훈). 클라 통지(tool_cancel)와
         # 지각 결과 흡수는 bridge/handler가 담당하므로 여기선 원인만 남긴다.
         logger.warning("도구 위임 취소 ← %s (턴 종료/중지로 handler 취소) %s",
                        client_tool, {k: args[k] for k in ("file_path", "path") if k in args})
+        # 카드를 pending으로 남기지 않는다. 전송 실패가 취소를 가리지 않도록 조용한 변형을 쓴다.
+        await _emit_tool_end_quietly(session, call_id, client_tool, args,
+                                     preview="⏹ 중지되었습니다(도구 실행 취소).")
         raise
 
     session.turn_tool_calls += 1        # 턴 활동 계수(진단) — finish_turn 요약에 쓰인다
@@ -385,12 +440,9 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
     # 부수효과 누적 + 수정 파일 diff 즉시 발송 (지각 결과 흡수와 같은 경로 — session이 SSOT)
     await session.apply_side_effects(result.get("side_effects") or {}, op=client_tool)
 
-    await session.send(MT.TOOL_CALL_UPDATE, {
-        "tool_name": client_tool,
-        "arguments": args,
-        "result_preview": output[:400],
-        "duration": result.get("duration", 0.0),
-    })
+    await _emit_tool_end(session, call_id, client_tool, args,
+                         ok=bool(success), preview=output,
+                         duration=result.get("duration", 0.0))
     return _text(output, is_error=not success)
 
 

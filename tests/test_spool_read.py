@@ -43,6 +43,10 @@ class FakeSession:
         self.sdk_session_ids = sids if sids is not None else {OWN_SID}
         self.turn_tool_calls = 0
         self.sent: list[tuple[str, dict]] = []
+        self.open_tool_calls: dict[str, dict] = {}
+
+    def close_tool_call(self, call_id):
+        return self.open_tool_calls.pop(call_id, None)
 
     async def send(self, msg_type, payload):
         self.sent.append((msg_type, payload))
@@ -115,7 +119,7 @@ class TestSpoolRead:
     def test_reads_content_and_reports_activity(self, spool):
         session = FakeSession()
         path = str(spool / "out.txt")
-        res = asyncio.run(delegated._read_server_spool(session, path))
+        res = asyncio.run(delegated._read_server_spool(session, path, "tc1"))
         assert res["is_error"] is False
         assert "결과 본문" in res["content"][0]["text"]
         # 위임 경로와 같은 활동 계수 — 빠지면 barren("산출물 없이 종료") 판정이 오탐한다.
@@ -125,7 +129,7 @@ class TestSpoolRead:
 
     def test_missing_file_is_reported_as_error(self, spool):
         session = FakeSession()
-        res = asyncio.run(delegated._read_server_spool(session, str(spool / "nope.txt")))
+        res = asyncio.run(delegated._read_server_spool(session, str(spool / "nope.txt"), "tc1"))
         assert res["is_error"] is True
         assert "찾을 수 없습니다" in res["content"][0]["text"]
         assert session.turn_tool_calls == 0
@@ -134,12 +138,12 @@ class TestSpoolRead:
         # 잘렸으면 잘렸다고 밝힌다 — 조용한 절단은 "전부 읽었다"는 오해를 만든다.
         monkeypatch.setattr(delegated, "_SPOOL_MAX_CHARS", 10)
         session = FakeSession()
-        res = asyncio.run(delegated._read_server_spool(session, str(spool / "out.txt")))
+        res = asyncio.run(delegated._read_server_spool(session, str(spool / "out.txt"), "tc1"))
         text = res["content"][0]["text"]
         assert "잘림" in text
         assert res["is_error"] is False
 
     def test_full_content_has_no_truncation_note(self, spool):
         session = FakeSession()
-        res = asyncio.run(delegated._read_server_spool(session, str(spool / "out.txt")))
+        res = asyncio.run(delegated._read_server_spool(session, str(spool / "out.txt"), "tc1"))
         assert "잘림" not in res["content"][0]["text"]
