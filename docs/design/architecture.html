@@ -408,11 +408,15 @@ sequenceDiagram
     agents={...},                                <span class="c"># subagents (선택)</span>
     skills=<span class="s">"all"</span>,                              <span class="c"># skills 로드</span>
     include_partial_messages=<span class="k">False</span>,            <span class="c"># 현재: 블록 단위 전송 (§11.2 — 델타 전환은 후속)</span>
-    cwd=workspace_label,                         <span class="c"># 명목상(실 실행은 클라)</span>
+    cwd=config.AGENT_CWD,                        <span class="c"># 전 세션 공유 <b>고정</b> 경로 — 클라 경로 아님</span>
     env={<span class="s">"ANTHROPIC_BASE_URL"</span>: litellm_url,
          <span class="s">"ANTHROPIC_AUTH_TOKEN"</span>: token},
 )</pre>
     <p class="muted"><code>bash_tool</code> 등은 <code>@tool</code>로 정의하고, handler가 세션 bridge를 캡처해 <code>tool_request</code>를 위임한다.</p>
+    <div class="callout warn">
+      <p class="ct">⚠ 이 블록은 설계 시점 개략이다</p>
+      <p>권위 있는 조립은 <code>orchestrator._build_options()</code> 하나뿐이다 — 값을 여기에 복제하지 말 것. 현재 실제와 다른 점: <code>permission_mode</code> 기본값은 <code>acceptEdits</code>(<code>DEEPASSIST_PERMISSION_MODE</code>) · <code>disallowed_tools</code>는 <b>8종</b>(위 6종 + <code>WebSearch</code>/<code>WebFetch</code>, <code>registry.py</code>에서 파생) · <code>agents=</code>는 넘기지 않는다(서브에이전트는 allowed/disallowed 도구로만 통제) · <b><code>setting_sources=[]</code>가 빠져 있다</b> — 생략 가능한 항목이 아니라 <b>지우면 안 되는 항목</b>이다(<code>skills</code> 지정 시 SDK가 자동으로 <code>["user","project"]</code>로 켜서 <code>~/.claude/settings.json</code>의 <code>env</code>가 <code>options.env</code>를 덮어쓴다, 실측 2026-08-01).</p>
+    </div>
   </section>
 
   <!-- 09 -->

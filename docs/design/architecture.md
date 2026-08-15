@@ -196,13 +196,21 @@ options = ClaudeAgentOptions(
     agents={...},                                # subagents (선택)
     skills="all" 또는 ["..."],                    # skills 디렉토리 로드
     include_partial_messages=False,              # 현재: 블록 단위 전송 (§11.2 — 델타 전환은 후속)
-    cwd=workspace_label,                         # 명목상(실 실행은 클라)
+    cwd=config.AGENT_CWD,                        # 전 세션 공유 **고정** 경로 — 클라 경로 아님
     env={"ANTHROPIC_BASE_URL": litellm_url,
          "ANTHROPIC_AUTH_TOKEN": token},         # 또는 프로세스 환경
 )
 ```
 
 > `bash_tool` 등은 `@tool` 데코레이터로 정의하고, handler가 세션 bridge를 캡처해 `tool_request`를 위임한다.
+
+> ⚠ **이 블록은 설계 시점 개략이다 — 권위 있는 조립은 `orchestrator._build_options()`** 하나뿐이다.
+> 값을 여기에 복제하지 말 것. 현재 실제와 다른 점: `permission_mode` 기본값은 `acceptEdits`
+> (`DEEPASSIST_PERMISSION_MODE`) · `disallowed_tools`는 **8종**(위 6종 + `WebSearch`/`WebFetch`,
+> `registry.py`에서 파생) · `agents=`는 넘기지 않는다(서브에이전트는 allowed/disallowed 도구로만 통제) ·
+> **`setting_sources=[]`가 빠져 있다** — 이건 생략 가능한 항목이 아니라 **지우면 안 되는 항목**이다
+> (`skills` 지정 시 SDK가 자동으로 `["user","project"]`로 켜서 `~/.claude/settings.json`의 `env`가
+> `options.env`를 덮어쓴다, 실측 2026-08-01).
 
 ---
 
