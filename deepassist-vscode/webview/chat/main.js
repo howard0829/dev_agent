@@ -75,9 +75,17 @@
             case 'progress_update':
                 tracker.onProgress(msg.payload);
                 break;
+            case 'tool_call_start':
+                // 도구가 **돌기 시작한** 시점. 인자와 함께 pending 카드를 타임라인에 세운다.
+                handleToolCallStart(msg.payload);
+                break;
             case 'tool_call_update':
                 tracker.onToolCall(msg.payload);
-                toolCallBuffer.push(msg.payload);
+                // call_id가 있으면 위에서 세운 카드를 제자리에서 갱신한다(신 경로).
+                // 없으면 구 경로 — 종전대로 버퍼에 모았다가 agent_complete에서 expander로.
+                if (!handleToolCallEnd(msg.payload)) {
+                    toolCallBuffer.push(msg.payload);
+                }
                 break;
             case 'finding_added':
                 appendFinding(msg.payload);
@@ -92,6 +100,12 @@
             case 'agent_activity':
                 // 서브에이전트 라이프사이클 — 실행 중인 것만 라이브 패널에 표시(종료 시 제거).
                 agentsTracker.onActivity(msg.payload);
+                // 라이브 패널은 끝나면 항목을 지운다. 그러면 "무엇을 시켰고 얼마나 걸렸는지"가
+                // 대화에 전혀 남지 않아, 스크롤을 올려도 그 구간이 비어 보였다.
+                // 종료 1건당 타임라인에 요약 한 줄을 남긴다.
+                if (msg.payload && msg.payload.event === 'end') {
+                    appendSubagentSummary(msg.payload);
+                }
                 break;
             case 'agent_complete':
                 handleAgentComplete(msg.payload);
@@ -409,8 +423,8 @@
             const content = document.createElement('div');
             content.className = 'message-content';
             el.appendChild(content);
-            // 답변 복사 버튼. 도구 호출 expander/modified-files 카드가 추가되어도
-            // .message-content만 캡처해 답변 텍스트만 깔끔하게 복사. 호버 시 노출.
+            // 답변 복사 버튼. 도구 카드·서브에이전트 요약·modified-files 카드가 섞여도
+            // **텍스트 세그먼트(.agent-seg)만** 캡처해 답변만 깔끔하게 복사(copyAgentMessage).
             const copyBtn = document.createElement('button');
             copyBtn.type = 'button';
             copyBtn.className = 'msg-copy-btn';
@@ -427,14 +441,51 @@
         return el;
     }
 
+    /** 타임라인(도착 순서대로 쌓이는 영역)을 확보한다.
+     *  텍스트 세그먼트·도구 카드·서브에이전트 요약이 **같은 컨테이너**에 시간순으로 들어간다. */
+    function ensureTimeline() {
+        const el = ensureAgentBubble();
+        let tl = el.querySelector('.agent-timeline');
+        if (!tl) {
+            tl = document.createElement('div');
+            tl.className = 'agent-timeline';
+            // .message-content 바로 뒤 — 기존 구조(복사 버튼·카드)를 건드리지 않는다.
+            el.insertBefore(tl, el.querySelector('.msg-copy-btn'));
+        }
+        return tl;
+    }
+
+    /** 이 버블의 텍스트 세그먼트를 순서대로 이어붙인 markdown 원본(복사용). */
+    function collectMdSource(el) {
+        return Array.from(el.querySelectorAll('.agent-seg'))
+            .map((s) => s.dataset.raw || '')
+            .filter(Boolean)
+            .join('\n\n');
+    }
+
     function handleAgentText(payload) {
         const el = ensureAgentBubble();
-        const content = el.querySelector('.message-content');
+        const timeline = ensureTimeline();
         const text = payload.text || '';
-        // 스트리밍: 누적 텍스트로 매번 재렌더
-        content.innerHTML = mdRender(text);
-        // 복사용 markdown 원본 보관. handleAgentComplete가 최종값으로 덮어씀.
-        el.dataset.mdSource = text;
+        if (!text) return;
+        // ⚠ 덮어쓰지 않는다. 서버는 **블록 단위**로 보내므로(텍스트→도구→텍스트) 교체하면
+        //   앞 서술이 사라진다. block_id별 세그먼트로 append하고, 같은 id의 후속(델타)만
+        //   그 세그먼트 안에서 누적한다.
+        const bid = (payload.block_id === undefined || payload.block_id === null)
+            ? `legacy-${timeline.childElementCount}`   // 구버전 서버: 매번 새 세그먼트
+            : String(payload.block_id);
+        let seg = timeline.querySelector(`.agent-seg[data-block="${CSS.escape(bid)}"]`);
+        if (!seg) {
+            seg = document.createElement('div');
+            seg.className = 'agent-seg';
+            seg.dataset.block = bid;
+            seg.dataset.raw = '';
+            timeline.appendChild(seg);
+        }
+        seg.dataset.raw = payload.delta ? (seg.dataset.raw || '') + text : text;
+        seg.innerHTML = mdRender(seg.dataset.raw);
+        // 복사용 markdown 원본 — 세그먼트 전체를 이어붙여 재구성.
+        el.dataset.mdSource = collectMdSource(el);
         // 회귀 패치 — id 제거는 agent_complete가 단독 담당.
         // 과거에 is_final=true 시 즉시 id를 떼면 후속 agent_complete의
         // getElementById('agent-current')가 null이 되어 도구 호출 expander/
@@ -446,11 +497,24 @@
     function handleAgentComplete(payload) {
         const el = document.getElementById('agent-current');
         if (el) {
-            const content = el.querySelector('.message-content');
-            if (payload.response) {
-                content.innerHTML = mdRender(payload.response);
-                // agent_complete.response가 canonical (agent_text는 스트리밍 누적)
-                el.dataset.mdSource = payload.response;
+            // ⚠ response로 버블 전체를 덮어쓰지 않는다 — 그러면 도구 사이의 중간 서술이
+            //   최종 화면에서 통째로 사라진다(이전 동작). 방어 규칙: **마지막 세그먼트와
+            //   같으면 무시, 다르면 새 세그먼트로 append.** response가 마지막 발화든
+            //   서버 종합 답변이든 어느 쪽이어도 옳고, 불확실하면 append 쪽으로 실패한다
+            //   (중복 표시가 누락보다 낫다).
+            const response = (payload.response || '').trim();
+            if (response) {
+                const segs = el.querySelectorAll('.agent-seg');
+                const last = segs.length ? (segs[segs.length - 1].dataset.raw || '').trim() : '';
+                if (response !== last) {
+                    const seg = document.createElement('div');
+                    seg.className = 'agent-seg';
+                    seg.dataset.block = 'final';
+                    seg.dataset.raw = response;
+                    seg.innerHTML = mdRender(response);
+                    ensureTimeline().appendChild(seg);
+                }
+                el.dataset.mdSource = collectMdSource(el);
             }
             // 도구 호출 기록 expander
             if (toolCallBuffer.length > 0) {
@@ -492,8 +556,14 @@
     // ClipboardItem 미지원 환경(구 Electron 등)에서는 writeText 폴백 — markdown만 살림.
     async function copyAgentMessage(bubbleEl, btnEl) {
         const md = (bubbleEl && bubbleEl.dataset && bubbleEl.dataset.mdSource) || '';
+        // 답변 텍스트만 캡처한다(도구 카드·서브에이전트 요약 제외). 에이전트 버블은
+        // 타임라인의 `.agent-seg`들이 본문이고, 사용자 메시지·구형 버블은 `.message-content`다
+        // — 한쪽만 보면 한쪽이 빈 클립보드가 된다.
+        const segs = bubbleEl.querySelectorAll('.agent-seg');
         const contentEl = bubbleEl.querySelector('.message-content');
-        const html = contentEl ? contentEl.innerHTML : '';
+        const html = segs.length
+            ? Array.from(segs).map((s) => s.innerHTML).join('\n')
+            : (contentEl ? contentEl.innerHTML : '');
         if (!md && !html) return;
 
         const plainText = md || _stripHtmlToText(html);
@@ -533,6 +603,71 @@
         const tmp = document.createElement('div');
         tmp.innerHTML = html || '';
         return tmp.textContent || tmp.innerText || '';
+    }
+
+    /** 도구 인자를 한 줄로 요약 — 카드 접힘 상태에서도 "무엇에 대해"가 보이게. */
+    function toolArgSummary(args) {
+        const a = args || {};
+        const one = a.file_path || a.path || a.pattern || a.command || a.url || a.query || '';
+        return String(one).slice(0, 120);
+    }
+
+    /** `tool_call_start` — 실행 중 카드를 타임라인에 세운다. */
+    function handleToolCallStart(payload) {
+        const callId = payload && payload.call_id;
+        if (!callId) return;                        // call_id 없는 발송은 무시(구 경로 보호)
+        const timeline = ensureTimeline();
+        const card = document.createElement('details');
+        card.className = 'tool-card running';
+        card.dataset.callId = String(callId);
+        const summary = document.createElement('summary');
+        summary.innerHTML = `<span class="tc-spin"></span>`
+            + `<span class="tc-name">${escapeHtml(payload.tool_name || '도구')}</span>`
+            + `<span class="tc-arg">${escapeHtml(toolArgSummary(payload.arguments))}</span>`
+            + `<span class="tc-state">실행 중…</span>`;
+        card.appendChild(summary);
+        const body = document.createElement('div');
+        body.className = 'tc-body';
+        body.innerHTML = `<pre>${escapeHtml(JSON.stringify(payload.arguments || {}, null, 2).slice(0, 400))}</pre>`;
+        card.appendChild(body);
+        timeline.appendChild(card);
+        scrollToBottom();
+    }
+
+    /** `tool_call_update` — 같은 call_id 카드를 결과로 채운다.
+     *  처리했으면 true(구 경로 버퍼로 넘기지 않음). */
+    function handleToolCallEnd(payload) {
+        const callId = payload && payload.call_id;
+        if (!callId) return false;
+        const card = chatMessages.querySelector(`.tool-card[data-call-id="${CSS.escape(String(callId))}"]`);
+        if (!card) return false;                    // 시작을 못 본 경우 — 구 경로로 넘긴다
+        const ok = payload.ok !== false;
+        card.classList.remove('running');
+        card.classList.add(ok ? 'ok' : 'failed');
+        const state = card.querySelector('.tc-state');
+        if (state) state.textContent = `${ok ? '완료' : '실패'} · ${(payload.duration || 0).toFixed(1)}s`;
+        const spin = card.querySelector('.tc-spin');
+        if (spin) spin.textContent = ok ? '✓' : '✕';
+        const result = (payload.result_preview || '').slice(0, 400);
+        if (result) {
+            const pre = document.createElement('pre');
+            pre.textContent = result;
+            card.querySelector('.tc-body').appendChild(pre);
+        }
+        return true;
+    }
+
+    /** 서브에이전트 종료 요약 — 라이브 패널에서 지워져도 대화에는 남는다. */
+    function appendSubagentSummary(payload) {
+        const row = document.createElement('div');
+        row.className = 'subagent-summary';
+        const status = payload.status || 'done';
+        const tools = payload.tool_count || 0;
+        row.innerHTML = `<span class="sa-icon">🤖</span>`
+            + `<span class="sa-name">${escapeHtml(payload.name || '서브에이전트')}</span>`
+            + `<span class="sa-meta">${escapeHtml(status)} · 도구 ${tools}회 · ${(payload.duration || 0).toFixed(1)}s</span>`;
+        ensureTimeline().appendChild(row);
+        scrollToBottom();
     }
 
     function buildToolCallExpander(records) {

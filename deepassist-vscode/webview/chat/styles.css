@@ -478,6 +478,71 @@ body {
 }
 
 /* 도구 호출 기록 expander */
+/* ── 타임라인: 텍스트 세그먼트 · 도구 카드 · 서브에이전트 요약이 도착 순서대로 쌓인다 ── */
+.agent-timeline { display: flex; flex-direction: column; gap: 6px; }
+.agent-seg:empty { display: none; }
+
+.tool-card {
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 6px;
+    background: var(--vscode-editor-background);
+    font-size: 0.78rem;
+}
+.tool-card > summary {
+    cursor: pointer;
+    user-select: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    list-style: none;
+}
+.tool-card > summary::-webkit-details-marker { display: none; }
+.tool-card .tc-name { font-weight: 600; color: var(--vscode-textLink-foreground); }
+.tool-card .tc-arg {
+    color: var(--vscode-descriptionForeground);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto;
+}
+.tool-card .tc-state { color: var(--vscode-descriptionForeground); font-size: 0.72rem; flex: 0 0 auto; }
+.tool-card .tc-spin {
+    width: 9px; height: 9px; flex: 0 0 auto;
+    border-radius: 50%;
+    border: 1.5px solid var(--vscode-descriptionForeground);
+    border-top-color: transparent;
+    animation: tc-spin 0.9s linear infinite;
+}
+@keyframes tc-spin { to { transform: rotate(360deg); } }
+/* 완료·실패는 회전을 멈추고 기호로 바꾼다 — 돌고 있는 표시는 "아직 실행 중"만 의미해야 한다. */
+.tool-card.ok .tc-spin, .tool-card.failed .tc-spin {
+    border: none; animation: none; width: auto; height: auto; font-size: 0.8rem; line-height: 1;
+}
+.tool-card.ok .tc-spin { color: var(--vscode-testing-iconPassed, #3fb950); }
+.tool-card.failed { border-color: var(--vscode-inputValidation-errorBorder, #f85149); }
+.tool-card.failed .tc-spin { color: var(--vscode-testing-iconFailed, #f85149); }
+.tool-card .tc-body { padding: 0 8px 6px; }
+.tool-card .tc-body pre {
+    margin: 4px 0 0;
+    padding: 5px 6px;
+    background: var(--vscode-textCodeBlock-background);
+    border-radius: 4px;
+    font-size: 0.72rem;
+    max-height: 180px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+@media (prefers-reduced-motion: reduce) { .tool-card .tc-spin { animation: none; } }
+
+.subagent-summary {
+    display: flex; align-items: center; gap: 6px;
+    padding: 4px 8px;
+    font-size: 0.76rem;
+    border-left: 2px solid var(--vscode-textLink-foreground);
+    background: var(--vscode-editor-background);
+}
+.subagent-summary .sa-name { font-weight: 600; }
+.subagent-summary .sa-meta { color: var(--vscode-descriptionForeground); font-size: 0.72rem; }
+
 .tool-calls-expander {
     margin-top: 6px;
     border-top: 1px dashed var(--vscode-panel-border);
