@@ -185,8 +185,13 @@
         onAgentText(payload) {
             const text = (payload && payload.text) || '';
             this.state.isThinking = false;
-            // <think> 블록 제거
-            const clean = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+            // 추론 채널은 요약 카드에 올리지 않는다(답변만 요약한다).
+            if (payload && payload.channel === 'reasoning') return;
+            // ⚠ 예전엔 여기서 `<think>` 구간을 정규식으로 지웠다. 그런데 채팅 버블은 지우지
+            //   않아(sanitizer가 태그만 제거) **같은 응답이 두 화면에서 다르게 보였다.**
+            //   지금은 서버가 채널로 분리해 보내므로(deepassist/reasoning.py) 여기서 지울
+            //   것이 없다 — 규칙이 서버 한 곳에 있다.
+            const clean = text.trim();
             if (!clean) return;
             const lines = clean.split('\n')
                 .map((l) => l.trim())

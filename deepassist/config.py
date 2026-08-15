@@ -92,6 +92,19 @@ TOOL_TIMEOUT = float(os.getenv("DEEPASSIST_TOOL_TIMEOUT", "300"))
 # 행(hang) 걸린 클라 도구가 heartbeat만 계속 보내면 서버가 무한 대기한다 → 절대 상한으로 차단.
 # 이 시간을 넘으면 heartbeat가 와도 강제 타임아웃. 대형 빌드 여유를 위해 기본 30분.
 TOOL_MAX_TIMEOUT = float(os.getenv("DEEPASSIST_TOOL_MAX_TIMEOUT", "1800"))
+# 토큰 단위 스트리밍(SDK `include_partial_messages`). 켜면 답변이 타이핑되듯 흐르고
+# 도구 사이 무음 구간이 사라진다.
+#
+# ⚠ **기본 off인 이유는 성능이 아니라 미검증이다.** 델타를 켜면 WS 메시지 수가 수십 배로
+#   늘고, 이 서버는 단일 프로세스·단일 이벤트 루프에 여러 사용자 세션을 함께 태운다 —
+#   과부하는 내 세션이 아니라 **남의 세션**의 위임 왕복·heartbeat·중지를 멈춘다.
+#   루트 CLAUDE.md의 "검증은 실측으로"에 따라, **다중 클라 tick 지연 실측을 통과하면
+#   기본값을 on으로 올린다**(설계안 docs/design/progress-streaming.html D6·§10).
+#   이 노브는 증상을 덮는 스위치가 아니라 그 실측을 위한 것이다.
+STREAM_PARTIAL = _bool("DEEPASSIST_STREAM_PARTIAL", False)
+# 델타 병합 창(초). 토큰 하나마다 WS 프레임을 보내지 않고 이 시간만큼 모아 보낸다.
+# 0이면 병합하지 않는다(디버깅용). 메시지 경계·턴 종료에서는 창과 무관하게 flush한다.
+STREAM_COALESCE_SEC = float(os.getenv("DEEPASSIST_STREAM_COALESCE_SEC", "0.04"))
 CORS_ORIGINS = [o.strip() for o in os.getenv("DEEPASSIST_CORS_ORIGINS", "*").split(",")]
 # 로그 레벨. 기본 WARNING — **다중 사용자 서버의 로그는 전원의 것이 한 스트림에 섞인다.**
 # INFO로 두면 턴마다 수십 줄이 교차해 정작 봐야 할 경고가 묻힌다.

@@ -16,6 +16,7 @@ import uuid
 
 from .. import config
 from ..protocol import MessageType as MT
+from ..textstream import AgentTextEmitter
 from .bridge import AsyncBridge
 
 logger = logging.getLogger(__name__)
@@ -187,6 +188,9 @@ class Session:
         # agent_text 블록 식별자 발급기(턴 단위). 클라가 세그먼트를 **덮어쓰지 않고 이어붙이는**
         # 근거이며, 토큰 델타를 켜면 같은 id의 연속 델타를 한 세그먼트로 모으는 키가 된다.
         self._text_block_seq: int = 0
+        # `agent_text` 발송기(세그먼트 식별·채널 분리·델타 병합). 턴 단위 상태를 들고 있어
+        # begin_turn에서 새로 만든다 — 이전 턴의 분리기 상태가 새 턴에 새면 안 된다.
+        self.text = AgentTextEmitter(self)
         # 이번 턴에 **분류하지 못한** SDK 블록/메시지 타입(중복 로그 억제용, 설계안 D7).
         # 착수 전 스파이크 대신 이 로그로 관측한다 — ThinkingBlock 수신 여부가 여기서 드러난다.
         self.turn_seen_unclassified: set[str] = set()
@@ -327,6 +331,7 @@ class Session:
         # ⚠ open_tool_calls는 **여기서 비우지 않는다** — 비우면 이전 턴의 pending이 마감되지
         #   않은 채 추적에서만 사라져 UI 카드가 영원히 돈다. 마감은 finish_turn이 담당한다.
         self._text_block_seq = 0
+        self.text = AgentTextEmitter(self)
         self.turn_seen_unclassified = set()
 
     def reset(self) -> None:

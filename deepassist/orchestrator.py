@@ -558,7 +558,10 @@ class Orchestrator:
             mcp_servers=mcp_servers,
             permission_mode=config.PERMISSION_MODE,
             skills=config.skills_option(),
-            include_partial_messages=False,   # MVP: 턴 단위 (§11: 토큰 스트리밍 후속)
+            # 토큰 델타 구독. 기본 off이며 **실측(다중 클라 tick 지연) 후 기본 on으로 승격**한다
+            # — 값·이유의 SSOT는 config.STREAM_PARTIAL 주석. 켜면 _translate이 받는 메시지
+            # 종류가 늘어나므로 방어 패턴(클래스명+getattr)을 그대로 유지한 채 확장했다.
+            include_partial_messages=config.STREAM_PARTIAL,
             # ⚠ CLI settings 파일을 하나도 로드하지 않는다 — **지우지 말 것.**
             # SDK(0.1.70+)는 위 `skills`가 지정되면 setting_sources를 ["user","project"]로
             # **자동 설정**한다(스킬 탐색용). 그러면 CLI가 `~/.claude/settings.json`을 읽는데,
@@ -1145,6 +1148,12 @@ class Orchestrator:
         if session.turn_done:
             return
         session.turn_done = True
+        # 버퍼에 남은 델타를 **먼저** 내보낸다. agent_complete 뒤에 도착하면 클라는 이미
+        # 턴을 닫은 뒤라 그 텍스트를 버린다 — 병합 창이 삼킨 것처럼 보이게 된다.
+        try:
+            await session.text.finish()
+        except Exception:                       # noqa: BLE001 — 종료 통지를 막지 않는다
+            logger.exception("잔여 텍스트 flush 실패 — agent_complete는 계속 진행한다")
         self._log_turn_summary(session, result_payload, stopped=stopped)
         if stopped:
             await session.send(MT.STATUS_UPDATE, {"message": "중지됨"})
@@ -1336,12 +1345,46 @@ class Orchestrator:
         if sid:
             session.note_sdk_session(sid, resume_candidate=not parent)
 
+        # ── 토큰 델타(StreamEvent) — config.STREAM_PARTIAL을 켰을 때만 도착한다 ──
+        # ⚠ 구조는 §11 미검증이라 dict 접근도 전부 방어적으로 한다. 모르는 형태면
+        #   아래 미분류 관측(D7)에 걸려 로그로 드러나고, 턴은 계속 진행된다.
+        if name in ("StreamEvent", "PartialAssistantMessage"):
+            if parent:
+                return None            # 서브에이전트 내부 델타 — 메인 답변에 섞지 않는다
+            ev = getattr(msg, "event", None)
+            if not isinstance(ev, dict):
+                ev = getattr(msg, "raw", None)
+            if not isinstance(ev, dict):
+                if session.note_unclassified("stream", name):
+                    logger.info("StreamEvent 형태 미상(event/raw 없음): %s — §11 관측", name)
+                return None
+            etype = ev.get("type")
+            index = ev.get("index", 0)
+            if etype == "content_block_delta":
+                delta = ev.get("delta") or {}
+                dtype = delta.get("type") if isinstance(delta, dict) else None
+                if dtype == "text_delta":
+                    await session.text.stream_delta(index, delta.get("text") or "")
+                elif session.note_unclassified("delta", str(dtype)):
+                    # thinking_delta·input_json_delta 등. **버리지 않고 관측한다** —
+                    # ThinkingBlock 수신 여부(설계안 §12)가 여기서도 드러난다.
+                    logger.info("미분류 델타 종류: %s — §11 관측", dtype)
+            elif etype == "content_block_stop":
+                await session.text.block_stopped(index)
+            elif etype in ("message_stop", "message_delta"):
+                await session.text.flush()
+            elif etype not in ("content_block_start", "message_start", "ping"):
+                if session.note_unclassified("stream_event", str(etype)):
+                    logger.info("미분류 StreamEvent 종류: %s — §11 관측", etype)
+            return None
+
         if name == "AssistantMessage":
             blocks = getattr(msg, "content", None) or []
             if parent:
                 # 서브에이전트 내부 산출 — 메인 답변(agent_text)으로 흘리지 않고 활동만 요약해 노출.
                 await self._emit_subagent_progress(session, parent, blocks)
                 return None
+            text_seq = 0          # 이 메시지에서 몇 번째 텍스트 블록인가(중복 억제의 키)
             for block in blocks:
                 bname = type(block).__name__
                 if bname == "ToolUseBlock" or getattr(block, "type", None) == "tool_use":
@@ -1362,14 +1405,11 @@ class Orchestrator:
                         await self._begin_subagent(session, block)   # 서브에이전트 스폰 감지
                     continue
                 if bname == "TextBlock" or getattr(block, "type", None) == "text":
-                    text = getattr(block, "text", "") or ""
-                    if text:
-                        # block_id — 클라가 세그먼트를 **덮어쓰지 않고 이어붙이는** 키.
-                        # delta=False는 "이 텍스트가 블록 전문"이라는 뜻(토큰 델타는 후속).
-                        await session.send(MT.AGENT_TEXT, {
-                            "text": text, "is_final": False,
-                            "block_id": session.next_text_block_id(), "delta": False,
-                        })
+                    # 발송은 session.text 하나로 모은다 — 델타로 이미 나간 블록을 여기서
+                    # 다시 보내지 않기 위한 **중복 억제**가 그 안에 있다(textstream 참조).
+                    # `text_seq`는 이 메시지에서 몇 번째 텍스트 블록인가(델타와 순서가 같다).
+                    await session.text.emit_block(getattr(block, "text", "") or "", text_seq)
+                    text_seq += 1
                     continue
                 # 어느 분기에도 걸리지 않은 블록 — **조용히 넘어가지 않는다**(설계안 D7).
                 # 사고 과정이 ThinkingBlock으로 오는지 <think> 인라인으로 오는지를 지금까지
@@ -1378,6 +1418,8 @@ class Orchestrator:
                     logger.info("미분류 SDK 블록: %s(type=%s) — §11 관측. 새 타입이면 "
                                 "docs/design/progress-streaming.html §12를 볼 것",
                                 bname, getattr(block, "type", None))
+            # 메시지 경계 — 보류된 델타 꼬리를 확정해 내보내고 블록 상태를 초기화한다.
+            await session.text.message_done()
             return None
 
         if name == "ResultMessage":

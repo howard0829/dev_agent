@@ -455,6 +455,22 @@
         return tl;
     }
 
+    /** 추론(reasoning) 세그먼트 — 기본 접힘. 답변 본문과 섞이지 않게 별도 클래스를 쓴다
+     *  (복사·mdSource 수집에서 제외되는 근거이기도 하다). */
+    function buildReasoningSeg(bid) {
+        const el = document.createElement('details');
+        el.className = 'reasoning-seg';
+        el.dataset.block = bid;
+        el.dataset.raw = '';
+        const summary = document.createElement('summary');
+        summary.textContent = '💭 추론 과정';
+        el.appendChild(summary);
+        const body = document.createElement('div');
+        body.className = 'reasoning-body';
+        el.appendChild(body);
+        return el;
+    }
+
     /** 이 버블의 텍스트 세그먼트를 순서대로 이어붙인 markdown 원본(복사용). */
     function collectMdSource(el) {
         return Array.from(el.querySelectorAll('.agent-seg'))
@@ -474,16 +490,23 @@
         const bid = (payload.block_id === undefined || payload.block_id === null)
             ? `legacy-${timeline.childElementCount}`   // 구버전 서버: 매번 새 세그먼트
             : String(payload.block_id);
-        let seg = timeline.querySelector(`.agent-seg[data-block="${CSS.escape(bid)}"]`);
+        // 추론 채널은 접힌 영역에 따로 쌓는다. 서버가 <think> 구간을 분리해 보내므로
+        // (deepassist/reasoning.py) 클라는 **지우지 않고 접어서 보여주기만** 한다.
+        const isReasoning = payload.channel === 'reasoning';
+        let seg = timeline.querySelector(
+            `${isReasoning ? '.reasoning-seg' : '.agent-seg'}[data-block="${CSS.escape(bid)}"]`);
         if (!seg) {
-            seg = document.createElement('div');
-            seg.className = 'agent-seg';
-            seg.dataset.block = bid;
-            seg.dataset.raw = '';
+            seg = isReasoning ? buildReasoningSeg(bid) : document.createElement('div');
+            if (!isReasoning) {
+                seg.className = 'agent-seg';
+                seg.dataset.block = bid;
+                seg.dataset.raw = '';
+            }
             timeline.appendChild(seg);
         }
         seg.dataset.raw = payload.delta ? (seg.dataset.raw || '') + text : text;
-        seg.innerHTML = mdRender(seg.dataset.raw);
+        const body = isReasoning ? seg.querySelector('.reasoning-body') : seg;
+        body.innerHTML = mdRender(seg.dataset.raw);
         // 복사용 markdown 원본 — 세그먼트 전체를 이어붙여 재구성.
         el.dataset.mdSource = collectMdSource(el);
         // 회귀 패치 — id 제거는 agent_complete가 단독 담당.

@@ -98,9 +98,12 @@ core/infra를 바꿔야 하면 단독 수정 금지 — 루트 CLAUDE.md 확산 
 아래 둘은 **`_build_options()`에 배선만 되어 있고 런타임 검증이 안 됐다.** 관련 기능을 추가하기 전에
 설계 문서(`docs/design/architecture.md`)의 해당 절을 먼저 읽을 것.
 
-- **토큰 단위 스트리밍** — `include_partial_messages=False`로 꺼 둔 상태(턴 단위 전송). 켜면
-  `_translate()`가 받는 메시지 종류가 늘어나므로, `type(msg).__name__`+`getattr` 방어 패턴을 그대로
-  유지한 채 확장해야 한다.
+- **토큰 단위 스트리밍** — 배선 완료, **노브 뒤에서 기본 off**(`DEEPASSIST_STREAM_PARTIAL`).
+  `_translate()`에 `StreamEvent` 분기가 있고 발송은 `textstream.AgentTextEmitter`로 모았다(중복
+  억제·채널 분리·델타 병합). ⚠ **기본 off인 이유는 성능이 아니라 미검증**이다 — 델타는 WS 메시지를
+  수십 배로 늘리는데 이 서버는 단일 루프에 여러 사용자를 태운다. **다중 클라 tick 지연 실측을
+  통과하면 기본값을 on으로 올린다**(`docs/design/progress-streaming.html` §10). 방어 패턴
+  (`type(msg).__name__`+`getattr`)은 새 분기에도 그대로 유지할 것.
 - **승인 게이트** — `canUseTool` → `approval_request`. SDK가 콜백을 부르려면 **세 조건이 함께** 필요하다:
   ① 스트리밍 입력(`run()`의 `_as_user_stream`) ② `PreToolUse` keep-alive 훅 ③ 대상 도구를
   `allowed_tools`에서 제외. `config.APPROVAL_TOOLS`가 비면(기본) 이 경로 전체를 건너뛰므로 기본 동작은

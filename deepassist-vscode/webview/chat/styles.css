@@ -533,6 +533,25 @@ body {
 }
 @media (prefers-reduced-motion: reduce) { .tool-card .tc-spin { animation: none; } }
 
+/* 추론 채널 — 지우지 않고 접어서 보여준다(서버가 answer/reasoning으로 분리해 보낸다). */
+.reasoning-seg {
+    border-left: 2px dashed var(--vscode-descriptionForeground);
+    padding-left: 8px;
+    opacity: 0.85;
+}
+.reasoning-seg > summary {
+    cursor: pointer;
+    user-select: none;
+    font-size: 0.76rem;
+    color: var(--vscode-descriptionForeground);
+}
+.reasoning-seg > summary:hover { color: var(--vscode-foreground); }
+.reasoning-body {
+    font-size: 0.82rem;
+    color: var(--vscode-descriptionForeground);
+    margin-top: 4px;
+}
+
 .subagent-summary {
     display: flex; align-items: center; gap: 6px;
     padding: 4px 8px;
