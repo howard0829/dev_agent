@@ -307,11 +307,11 @@ options = ClaudeAgentOptions(
 - `memory/trouble_shootings/<도메인>.md` — 각 가정이 실제로 깨졌을 때의 증상·원인·교훈.
 - `docs/adr/` — 되돌리기 어려운 결정의 배경과 기각안.
 - [`docs/design/progress-streaming.html`](progress-streaming.html) — **제안 단계**(2026-08-14). UI 진행 표시를
-  append-only 타임라인으로 바꾸는 설계안. 이 절과의 접점: 착수 전 실측이 필요한 **외부 계약 가정 6건**을
-  S1–S6으로 묶어 두었다 — `@tool` handler가 `tool_use_id`를 받는가 · `ToolUseBlock`이 도구 실행보다
-  먼저 나오는가 · `include_partial_messages=True`의 메시지 구조와 완결본 중복 여부 ·
-  `ResultMessage.result`와 마지막 텍스트 블록의 관계 · `ThinkingBlock`이 LiteLLM/vLLM 경유로 오는가.
-  **구현에 착수하면 §11.2로 승격**하고 코드에 `⚠ 검증(§11)` 마커를 남길 것.
+  append-only 타임라인으로 바꾸는 설계안. 이 절과의 접점: **새 가정을 만들지 않는 방향으로 설계했다** —
+  도구 이벤트는 우리가 소유한 `_delegate` 양끝에서 보내고(가정 0), 완결본 중복·최종 응답 관계는
+  *어느 결과가 나와도 옳은* 방어 규칙으로 대체했다. 남은 두 가지(`include_partial_messages=True`의
+  메시지 구조 · `ThinkingBlock` 수신 여부)는 **착수를 막는 스파이크가 아니라** `_translate`의
+  미분류 타입 로깅으로 관측한다. 그 로그로 확정되면 §11.2에 등재할 것.
 
 ## 12. 미결정 / 향후
 
