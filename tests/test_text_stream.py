@@ -68,9 +68,10 @@ class TestCompletedPath:
         assert {p["block_id"] for p in s.texts} == {1, 2}
 
     def test_think_block_is_split_into_channels(self):
+        # ⚠ 여는 태그는 **블록 맨 앞**에서만 인정된다(reasoning.py A안).
         s = FakeSession()
-        asyncio.run(s.text.emit_block("앞<think>추론</think>뒤", 0))
-        assert s.joined(ANSWER) == "앞뒤"
+        asyncio.run(s.text.emit_block("<think>추론</think>답변", 0))
+        assert s.joined(ANSWER) == "답변"
         assert s.joined(REASONING) == "추론"
         # 채널이 다르면 세그먼트도 달라야 한다.
         ids = {(p["channel"], p["block_id"]) for p in s.texts}
@@ -129,13 +130,13 @@ class TestStreamingPath:
         s = FakeSession()
 
         async def go():
-            await s.text.stream_delta(0, "앞<thi")
-            await s.text.stream_delta(0, "nk>추론</think>뒤")
+            await s.text.stream_delta(0, "<thi")
+            await s.text.stream_delta(0, "nk>추론</think>답변")
             await s.text.block_stopped(0)
             await s.text.message_done()
 
         asyncio.run(go())
-        assert s.joined(ANSWER) == "앞뒤"
+        assert s.joined(ANSWER) == "답변"
         assert s.joined(REASONING) == "추론"
         assert "<thi" not in s.joined(ANSWER)
 
@@ -143,7 +144,7 @@ class TestStreamingPath:
         s = FakeSession()
 
         async def go():
-            await s.text.stream_delta(0, "답<think>생각</think>변")
+            await s.text.stream_delta(0, "<think>생각</think>답변")
             await s.text.block_stopped(0)
             await s.text.message_done()
 
