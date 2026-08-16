@@ -183,6 +183,9 @@ except Exception:  # noqa: BLE001 — 잘못된 JSON이어도 서버는 떠야 �
 # 하지 않으므로 여기서 안전하게 가져올 수 있다(config는 SDK 미설치에도 import되어야 함).
 from .tools import registry as _registry   # noqa: E402
 
+# 위임 도구가 모델에 노출되는 이름의 접두사. allowed_tools 조립과 턴 요약의 "실패한 위임 왕복"
+# 판별이 같은 값을 봐야 하므로 상수 하나로 둔다(registry가 SSOT인 도구명과 짝).
+DELEGATED_PREFIX = "mcp__deepassist__"
 # 클라 위임 도구: 모델에는 mcp__deepassist__<name> 으로 노출. 서버 FS 오염을 막기
 # 위해 SDK 내장 동종 도구(DISABLED_BUILTINS)는 disallowed_tools로 제거한다.
 DELEGATED_TOOLS = _registry.DELEGATED_NAMES

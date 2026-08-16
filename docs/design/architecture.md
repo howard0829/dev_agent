@@ -270,8 +270,8 @@ options = ClaudeAgentOptions(
 | | `session_id` 필드명 | `_translate` 상단 | 트랜스크립트 회수·`resume` 실패 | 메시지 종류와 무관하게 상단에서 1회 수집, 미관측 시 WARNING |
 | | `ToolResult.content` 형태가 SDK 버전마다 다름 | `_stringify_tool_result` | 도구 결과 직렬화 실패 | 문자열/리스트/객체 다형 처리 |
 | | 토큰 스트리밍(`include_partial_messages=True`) 시 늘어나는 메시지 종류 | `_build_options` · `_translate`의 `StreamEvent` 분기 | 델타가 화면에 안 뜨거나 완결본과 겹쳐 두 번 보임 | **미분류 이벤트·델타 종류를 턴당 1회 INFO로 관측**(설계안 D7) + 되돌리기 노브(`DEEPASSIST_STREAM_PARTIAL=0`). 중복은 "델타로 나간 블록은 완결본에서 재전송 안 함" 규칙이 흡수한다 |
-| **서브에이전트** | 스폰/회수 도구명이 `Task*`·`Agent*` **두 계열**(v2.1.63 개명) | `_SUBAGENT_TOOL_NAMES` · `_SUBAGENT_HARVEST_TOOLS` | 회수 도구 미승인 → 모델이 결과를 못 읽고 예고문으로 턴 종료 | **양쪽 이름을 모두 등재**(없는 이름은 무해). 스폰·조회·수확·중단을 **한 세트로** 승인 |
-| | 백그라운드 스폰은 완료를 ToolResult로 보고하지 않는다(ack만 0.0s) | `_SUBAGENT_ACK_SECONDS` 주변 | 종료 신호를 기다릴 수 없음 | 유한 예산 drain + 서버측 산출물 수집(활동 기반 연장 + 절대 상한) |
+| **서브에이전트** | 스폰/회수 도구명이 `Task*`·`Agent*` **두 계열**(v2.1.63 개명) | `subagent.py`의 `_SUBAGENT_TOOL_NAMES` · `_SUBAGENT_HARVEST_TOOLS` | 회수 도구 미승인 → 모델이 결과를 못 읽고 예고문으로 턴 종료 | **양쪽 이름을 모두 등재**(없는 이름은 무해). 스폰·조회·수확·중단을 **한 세트로** 승인 |
+| | 백그라운드 스폰은 완료를 ToolResult로 보고하지 않는다(ack만 0.0s) | `subagent.py` `_SUBAGENT_ACK_SECONDS` · `orchestrator._end_subagent` | 종료 신호를 기다릴 수 없음 | 유한 예산 drain + 서버측 산출물 수집(활동 기반 연장 + 절대 상한) |
 | | 터미널 `ResultMessage` 이후 CLI가 도구 결과를 쓸 수 없다(`ProcessTransport is not ready for writing`) | `_end_gate` · §13 판정 | 기다려도 산출물이 오지 않음(5개를 239초 기다렸다 전부 버린 사례) | 서브에이전트 대기 **폐지** — 회수는 턴 안에서만. 못 했으면 그 작업은 이미 잃은 것 |
 | | SDK가 `aclose()` 이후에도 살아 도구를 부를 수 있다 | `tools/delegated.py` `turn_done` 가드 | 사용자 PC에서 아무도 읽지 않을 작업이 계속 돎 | 턴 종료 후 위임 요청은 클라로 보내지 않고 서버에서 차단 |
 | **`@tool` 스키마** | 단순 dict 스키마를 SDK가 **모든 키 required**로 펼친다(`_build_schema`) | `tools/registry.py` `_optional_path_schema` | 선택 인자를 생략한 정상 호출이 `'path' is a required property`로 거부(실측 2026-08-07) | JSON Schema를 직접 기술 + `tests/test_tool_schema.py`가 **required 목록을 값으로 고정** |

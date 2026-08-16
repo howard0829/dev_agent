@@ -24,6 +24,12 @@ from .llm import registry as llm_registry
 from .llm.env import AgentEnvSpec, MissingCredential, build_agent_env, redact_env
 from . import env_notes
 from .env_notes import session_context_note
+from .subagent import (
+    _NON_PRODUCTIVE_TOOLS, _SUBAGENT_ACK_SECONDS, _SUBAGENT_COLLECT_MAX_SECONDS,
+    _SUBAGENT_COLLECT_SECONDS, _SUBAGENT_HARVEST_TOOLS, _SUBAGENT_QUIET_SECONDS,
+    _SUBAGENT_READ_TOOLS, _SUBAGENT_TOOL_NAMES,
+)
+from .turn_summary import _PLACEHOLDER_MAX_CHARS, log_turn_summary
 from .prompts import DEEPASSIST_TOOL_GUIDE
 from .protocol import MessageType as MT, tool_call_update
 from .ws.session import Session
@@ -51,35 +57,8 @@ _TEXT_PATH = re.compile(
     r"|(?<![\w.:/])/[\w.\-]+(?:/[\w.\-]+)+"      # /home/user/… (2단계 이상)
 )                                                # 앞의 (?<!…)가 URL(`https://…/a/b`)을 제외한다
 
-# 서브에이전트 스폰 도구명. v2.1.63에서 Task → Agent로 개명됐다(§11 미검증) — 두 이름을
-# 모두 사전승인·감시해 SDK 버전에 관계없이 동작하게 한다.
-_SUBAGENT_TOOL_NAMES = ("Agent", "Task")
 
-# ⚠ 스폰 도구만 승인하면 **결과를 회수할 수 없다.** SDK는 서브에이전트를 백그라운드로 띄우고
-# ToolResult로 ack만 준다 — 실제 산출물은 모델이 아래 회수 도구로 읽어야 한다. 이걸 사전승인하지
-# 않아 모델이 "결과가 모이는 대로 정리하겠다"로 끝내는 사고가 반복됐다(스폰만 열고 회수를 닫은 것).
-# 도구명은 SDK 버전에 따라 Task*/Agent* 두 계열이 있으므로(§11 미검증) 양쪽을 모두 승인한다 —
-# 존재하지 않는 이름은 무해하게 무시된다.
-# 실환경 확인(2026-07-30, 에이전트에게 도구 목록을 직접 물어 얻음): `Agent`(스폰)와
-# `Task*` 6종(TaskCreate/TaskGet/TaskList/TaskOutput/TaskStop/TaskUpdate)이 함께 제공된다.
-# **`TaskList`가 핵심**이다 — id를 몰라도 자기 작업을 열거할 수 있다. `Agent` 호출의 ToolResult가
-# 오지 않아 task id를 얻지 못하던 것이 회수 실패의 직접 원인이었으므로, 열거 경로를 반드시 열어둔다.
-_SUBAGENT_HARVEST_TOOLS = ("TaskList", "TaskOutput", "TaskGet", "TaskStop",
-                           "TaskCreate", "TaskUpdate", "SendMessage",
-                           # 구/신 명칭 변형 대비(없는 이름은 무해하게 무시)
-                           "AgentOutput", "AgentList", "AgentStop")
-# 그중 **실제로 산출물을 읽는** 도구. 상태 조회(TaskList)를 회수로 세면 "회수했다"는 거짓 로그가
-# 나온다 — 실제로 폴링만 하고 끝난 사례가 있었다(2026-07-30). 반드시 구분한다.
-_SUBAGENT_READ_TOOLS = ("TaskOutput", "TaskGet", "AgentOutput")
-# 턴 요약의 "산출물 없이 종료" 판정에서 **활동으로 세지 않는** 도구들. 서브에이전트 스폰·상태
-# 조회·회수는 그 자체가 산출물이 아니라 산출물을 만들려는 시도이고(성패는 turn_harvests·
-# turn_agents로 따로 반영된다), TodoWrite는 모델 자신의 메모다. 이것들을 활동으로 세면
-# "띄우고 예고만 하고 끝낸 턴"이 스스로 알리바이를 만들어 경고가 침묵한다.
-_NON_PRODUCTIVE_TOOLS = frozenset(_SUBAGENT_TOOL_NAMES) | frozenset(_SUBAGENT_HARVEST_TOOLS) \
-    | frozenset(_SUBAGENT_READ_TOOLS) | {"TodoWrite"}
-# 위임 도구가 모델에 노출되는 이름의 접두사. allowed_tools 조립과 턴 요약의 "실패한 위임 왕복"
-# 판별이 같은 값을 봐야 하므로 상수 하나로 둔다(registry가 SSOT인 도구명과 짝).
-_DELEGATED_PREFIX = "mcp__deepassist__"
+
 
 # ── 서브에이전트 흐름제어 정책 ──
 # DeepAssist는 서브에이전트를 **정의·통제하지 않는다**. 무엇을 어떻게 스폰할지는 Claude Agent
@@ -97,40 +76,8 @@ _DRAIN_BUDGET_SECONDS = 1800.0   # 터미널 ResultMessage 이후 서브에이�
 # CancelledError로 죽고 그 결과가 주인 없는 tool_result가 된다. 닫기 전에 기다려 준다.
 _SETTLE_GRACE_SECONDS = 60.0
 
-# (폐기) 백그라운드 서브에이전트 무활동 창 — 터미널 ResultMessage 이후에는 아예 기다리지
-# 않으므로 더 이상 쓰이지 않는다(_end_gate 주석 참조). 이력 보존용으로만 남긴다.
-# [구] 백그라운드 서브에이전트가 남아 있을 때 "이제 정말 조용하다"고 볼 무활동 창(초).
-# 백그라운드 스폰은 완료를 ToolResult로 보고하지 않으므로(§11) 종료 신호를 기다릴 수 없다.
-#
-# ⚠ 무활동의 근거는 **SDK 스트림 + 위임 왕복 둘 다**여야 한다. 위임 왕복만 보면, 서브에이전트가
-#   LLM 추론 중일 때(도구를 안 부르는 구간) 브리지가 조용하다는 이유로 **살아있는 에이전트를
-#   죽은 것으로 오판**한다. 실제로 그래서 턴이 조기 종료되고, 그 뒤에 에이전트가 깨어나
-#   작업하는 사고가 났다("완료됐는데 잠시 후 서브에이전트가 수행됨").
-# 또한 창이 짧으면 안 된다 — LLM 한 턴이 30초를 넘는 것은 흔하다. 이 값은 '종료를 영영 보고하지
-#   않는' 병리 케이스의 안전망일 뿐이므로 넉넉히 잡는다.
-_SUBAGENT_QUIET_SECONDS = 180.0
-# 서브에이전트 ToolResult가 이 시간 안에 돌아오면 **완료가 아니라 스폰 ack**로 본다.
-# 실제 검토는 최소 수 초가 걸린다 — 0.0s로 끝나는 것은 "started in background"뿐이다.
-# ⚠ 요청 인자(run_in_background)로 판정하면 안 된다: 모델이 인자를 생략하면 SDK 기본값
-#   (백그라운드)로 뜨는데 우리는 False(동기)로 읽어 ack를 완료로 오인한다 — 2026-07-29
-#   P0-C가 바로 이 실수를 했고, 그래서 같은 증상이 계속 재발했다. **관측된 소요시간**으로 판정한다.
-_SUBAGENT_ACK_SECONDS = 1.0
 
-# 모델이 서브에이전트를 띄우고 **회수하지 않은 채** 턴을 끝냈을 때, 서버가 대신 산출물을 모으는
-# 최대 시간(초). 근거: 서브에이전트 결과는 터미널 ResultMessage 이후에도 스트림으로 도착한다
-# (실측 192초 뒤 5개 도착, §13). 모델은 기다리지 않지만 **DeepAssist는 받을 수 있다** —
-# 프롬프트로 세 번 유도해 세 번 실패했으므로, 모델 행동에 의존하지 않는 경로를 둔다.
-#
-# ⚠ 이 값은 "마지막 활동 이후" 창이지 총 예산이 아니다 — 산출물이 하나 들어올 때마다 아래
-#   연장 로직이 다시 이만큼 늘린다. 300s 고정이던 시절, 서브에이전트 6개가 순차로 끝나는
-#   동안 첫 예산이 만료돼 **뒤쪽 작업이 통째로 버려졌다.** 대형 병렬 작업 여유로 30분.
-_SUBAGENT_COLLECT_SECONDS = 1800.0
-# 연장의 절대 상한(초). 활동이 계속되면 무한정 늘어나 턴이 영영 안 끝나는 것을 막는다 —
-# `AsyncBridge`의 `hard_deadline`과 같은 사상(연장은 하되 상한으로 클램프).
-_SUBAGENT_COLLECT_MAX_SECONDS = 3600.0
-# 이 길이 미만의 메인 응답은 "완료되는 대로 전달하겠습니다"류 예고문으로 보고, 서버가 수집한
-# 산출물로 최종 답변을 구성할 때 **머리에 두지 않는다**(실측 사례: 74자 예고문).
-_PLACEHOLDER_MAX_CHARS = 300
+
 
 # 수집한 산출물을 모델에게 되먹여 **종합**시킬 때의 예산(초). 실패하면 원문 이어붙이기로 폴백한다.
 _SYNTHESIS_BUDGET_SECONDS = 180.0
@@ -401,7 +348,7 @@ class Orchestrator:
         # SDK가 can_use_tool 콜백으로 라우팅한다(사전승인=allowed면 콜백을 스킵함). APPROVAL_TOOLS가
         # 비어 있으면(기본) gated는 공집합이라 아래 목록은 종전과 완전히 동일 → 기본 동작 무변경.
         gated = {t for t in config.DELEGATED_TOOLS if t in config.APPROVAL_TOOLS}
-        allowed = [f"{_DELEGATED_PREFIX}{t}" for t in config.DELEGATED_TOOLS if t not in gated]
+        allowed = [f"{config.DELEGATED_PREFIX}{t}" for t in config.DELEGATED_TOOLS if t not in gated]
         allowed += [f"mcp__knowledge__{t}" for t in config.KNOWLEDGE_TOOL_NAMES]
 
         # in-process MCP(위임·knowledge) + .env로 등록한 외부 MCP 병합.
@@ -1050,7 +997,7 @@ class Orchestrator:
             await session.text.finish()
         except Exception:                       # noqa: BLE001 — 종료 통지를 막지 않는다
             logger.exception("잔여 텍스트 flush 실패 — agent_complete는 계속 진행한다")
-        self._log_turn_summary(session, result_payload, stopped=stopped)
+        log_turn_summary(session, result_payload, stopped=stopped)
         if stopped:
             await session.send(MT.STATUS_UPDATE, {"message": "중지됨"})
         # 남은 서브에이전트가 있으면(중지·drain 예산 초과 등) UI 라이브 타이머가 좀비로
@@ -1083,125 +1030,6 @@ class Orchestrator:
             "stopped": stopped,
         })
 
-    @staticmethod
-    def _log_turn_summary(session: Session, result_payload: dict | None,
-                          *, stopped: bool) -> None:
-        """턴이 **실제로 무엇을 했는지** 한 줄로 남긴다 — 이 로그가 없어 원인을 못 갈랐다.
-
-        "모델이 예고만 하고 끝났다"는 신고가 반복됐는데, 서버 로그로는 세 경우를 구분할 수
-        없었다: ① 도구를 아예 안 썼다 ② 서브에이전트가 전부 실패했다 ③ 다 했는데 모델이
-        말로만 미뤘다. 셋의 대응이 완전히 다르므로(프롬프트/인자 오류/모델 행동) 반드시 가른다.
-
-        산출물이 하나도 없으면 WARNING으로 올린다 — 사용자에게는 '완료'로 보이는 턴이므로,
-        서버 로그만이 그것이 빈 턴이었음을 알 수 있는 유일한 창구다.
-        """
-        agents = session.turn_agents
-        n_spawned = session.turn_agents_spawned
-        response = (result_payload or {}).get("response", "") or ""
-        # ── "산출물 없이 종료" 판정 ──
-        # ⚠ 산출물에는 **모델의 답변 자체**가 포함된다. 예전 판정식은 도구 부수효과만 봐서,
-        #   도구 없이 대화로 답한 턴이 예고문만 남긴 빈 턴과 **입력이 완전히 같아** 구분되지
-        #   않았다(도구 왕복이 0이면 SDK 루프가 첫 응답에서 끝나 num_turns=1 → 조건이 자동
-        #   충족). 실측으로 1,842자 답변과 50자 예고문이 같은 WARNING을 냈다 — 정상 턴에
-        #   경고가 도배되면 진짜 빈 턴이 묻힌다(아래 회수 경고에 적용한 "경고 강도는 산출물의
-        #   생사로 가른다"와 같은 원칙). 예고문 기준은 _synthesize와 같은 상수를 공유한다.
-        substantive = len(response.strip()) >= _PLACEHOLDER_MAX_CHARS
-        # 위임 외 도구(knowledge RAG·외부 MCP)는 turn_tool_calls를 올리지 않는다 — 계수 지점이
-        # tools/delegated._delegate 하나뿐이기 때문이다. 메인 세션이 **시도한 모든 도구**가
-        # 담기는 turn_tool_uses를 함께 본다(begin_turn에서 리셋되므로 턴 경계도 정확하다).
-        # ⚠ 단 서브에이전트 스폰·관리 도구는 **활동으로 세지 않는다**. 스폰만 하고 산출물 없이
-        #   끝내는 것이 바로 이 경고가 잡아야 할 사고이므로, 그 호출 자체를 알리바이로 삼으면
-        #   경고가 자기를 무력화한다(회수 성공은 turn_harvests·done으로 따로 반영된다).
-        # ⚠ **실패한 도구 시도는 산출물이 아니다.** 도구를 불렀다는 사실만 세면, WebSearch가
-        #   503으로 실패한 뒤 예고문만 남기고 끝난 턴이 "도구를 썼으니 정상"으로 분류된다
-        #   (실측 로그: 위임 1회·전부 실패·응답 85자). 위임 왕복 0회 케이스는 지금도 잡히지만
-        #   1회+전부 실패는 그대로 빠져나갔다 — 실패한 tool_use id를 빼고 센다.
-        failed_ids = session.turn_failed_tool_ids
-        failed_names = sorted({session.turn_tool_uses.get(i, "(이름 미상)") for i in failed_ids})
-        # turn_tool_calls는 **위임 왕복만** 세므로 뺄 것도 위임 도구 실패분뿐이다. 다른 도구
-        # (RAG·Task*) 실패까지 빼면 과잉 차감돼 정상 턴이 빈 턴으로 뒤집힌다.
-        failed_delegated = sum(1 for i in failed_ids
-                               if session.turn_tool_uses.get(i, "").startswith(_DELEGATED_PREFIX))
-        successful_tool_calls = max(0, session.turn_tool_calls - failed_delegated)
-        any_tool = bool(successful_tool_calls) or any(
-            name not in _NON_PRODUCTIVE_TOOLS
-            for tuid, name in session.turn_tool_uses.items() if tuid not in failed_ids)
-        # 산출물로 인정되는 서브에이전트는 `done`뿐이다. `incomplete`(버려짐)·
-        # `background-ack`(띄우기만 함)는 _end_subagent 주석대로 **완료가 아니다** — 이것들을
-        # 세면 이 경고가 원래 잡으려던 사고(스폰만 하고 끝난 턴)에서 되레 침묵한다.
-        productive_agents = agents.get("done", 0)
-        barren = (not substantive and not any_tool and not session.modified_files
-                  and session.turn_harvests == 0
-                  and not session.collected_outputs      # 서버가 대신 건진 것도 산출물이다
-                  and productive_agents <= 0)
-        # 서브에이전트 세션 id 관측 수 — 0이면 "sid가 기록되지 않는" 회귀이고, 그 즉시
-        # 트랜스크립트 회수·산출물 디스크 폴백이 둘 다 무력화된다. 요약에 상시 노출한다.
-        n_sub_sids = len(set(session.turn_sdk_session_ids) - {session.sdk_session_id or ""})
-        n_collected = len(session.collected_outputs)
-        num_turns = ((result_payload or {}).get("metrics") or {}).get("num_turns")
-        summary = ("턴 종료 요약 — 위임도구 %d회(도구 실패 %d건) · 서브에이전트 %d개 스폰%s · "
-                   "산출물 회수 %d회(상태조회 %d회, 서버수집 %d건, 서브세션id %d개) · "
-                   "수정파일 %d개 · 응답 %d자 · num_turns=%s%s")
-        args = (session.turn_tool_calls, len(failed_ids), n_spawned,
-                f"({', '.join(f'{k}={v}' for k, v in sorted(agents.items()))})" if agents else "",
-                session.turn_harvests, session.turn_polls,
-                n_collected, n_sub_sids,
-                len(session.modified_files), len(response),
-                num_turns if num_turns is not None else "?",
-                " · 중지됨" if stopped else "")
-        if n_spawned and session.turn_harvests == 0 and not stopped:
-            # ⚠ 경고의 강도는 **산출물이 실제로 살았는지**로 가른다. 안전망이 전부 건져낸 턴까지
-            #   WARNING으로 찍으면 정상 동작에 경고가 묻혀 진짜 회귀(0건)를 놓친다.
-            #   모델이 회수하지 않았다는 사실 자체는 어느 쪽이든 남긴다(회귀 감시 유지).
-            if n_collected:
-                logger.info("서브에이전트 %d개를 모델이 회수하지 않았지만(상태조회 %d회) 서버 "
-                            "안전망이 %d건을 건져 답변에 반영했다 — 데이터 유실 없음. 모델 회수 "
-                            "경로 자체는 여전히 실패 중이다(회귀 감시)",
-                            n_spawned, session.turn_polls, n_collected)
-            elif session.turn_polls:
-                # 가장 흔한 실패 형태: TaskList로 "아직 실행 중"만 확인하고 기다리지 않고 끝낸다.
-                logger.warning("서브에이전트 %d개 스폰 · 상태조회 %d회 — 그런데 **산출물을 한 번도 "
-                               "읽지 않고 종료**했고 서버 수집도 0건이다. 모델이 '아직 실행 중'을 "
-                               "보고 기다리지 않은 것이다. 그 작업은 전부 버려진다"
-                               "(§11 prompts 폴링 지시 확인)", n_spawned, session.turn_polls)
-            else:
-                logger.warning("서브에이전트 %d개를 띄웠으나 **회수를 시도조차 하지 않았고** 서버 "
-                               "수집도 0건이다 — 그 작업은 버려진다. 회수 도구 승인/사용을 "
-                               "확인하라(§11)", n_spawned)
-        # ── 경고 게이트: **산출물을 기대받은 턴만** 비난할 수 있다 ──
-        # barren은 "이 턴이 남긴 게 없다"는 사실일 뿐 그 자체로 사고가 아니다. 사용자가 "hi"라고
-        # 인사한 턴은 남길 것이 없는 게 정상이다. 실측: 인사 응답 18자와 예고문 25자가 **완전히
-        # 같은 WARNING**을 냈다 — 길이 임계로는 영영 못 가른다(두 분포가 겹친다).
-        # 가르는 축은 길이가 아니라 **모델이 일을 시작했는가**다. barren 분기 안에서
-        # turn_tool_uses가 비어있지 않다는 것은 "도구를 시도했지만 전부 실패했거나 제외
-        # 대상(Agent·TaskList·TodoWrite)이었다"는 뜻이다 — 성공한 생산적 도구가 하나라도
-        # 있었으면 any_tool이 참이라 애초에 barren이 아니다.
-        # ⚠ 이 게이트가 **놓치는 것**: 도구를 하나도 안 쓰고 말로만 끝낸 턴은 INFO로 내려간다.
-        #   응답 문구로 예고를 판별하는 안(정규식)은 기각했다 — 기록된 실제 사고 3건이 모두
-        #   attempted=True였고(2026-07-29 스폰·2026-07-30 폴링·2026-08-05 도구 실패), 말버릇과
-        #   언어(한/영)에 거는 판정은 모델이 바뀌면 **조용히 낡는다.** 미탐이 실측되면 그때
-        #   사용자의 명시 첨부(`attached_paths`) 같은 **구조 신호**부터 검토할 것 — 텍스트 매칭 금지.
-        attempted = bool(session.turn_agents_spawned or session.turn_tool_uses)
-        if barren and not stopped and attempted:
-            # 대응이 완전히 다르므로 문구를 가른다 — 도구가 실패해서 포기한 턴은 도구/네트워크를
-            # 고쳐야 하고, 실패가 하나도 없는 턴은 프롬프트/모델 행동 문제다. 한 문구에 묻으면
-            # 이 경고를 보고도 어느 쪽인지 알 수 없어(실제로 그랬다) 원인을 못 가른다.
-            if failed_names:
-                logger.warning(summary + " ← **산출물 없이 종료** (도구 실패 %d건 후 포기: %s)."
-                               " 도구/네트워크 원인이다 — 위 '모델 도구 실패(메인)' 상세를 먼저"
-                               " 보라(§11)", *args, len(failed_ids), ", ".join(failed_names[:5]))
-            else:
-                logger.warning(summary + " ← **산출물 없이 종료**. 실패한 도구가 하나도 없으므로"
-                               " 모델이 시작만 하고 끝낸 것이다 — 프롬프트/모델 행동을 보라(§11)",
-                               *args)
-        elif barren and not stopped:
-            # 도구도 서브에이전트도 없는 빈 턴 — 인사·잡담이면 정상이다. 경고로 올리지 않되
-            # **사실은 남긴다**(꼬리말로 전수 조사 가능). 위 게이트가 놓치는 클래스가 여기 섞인다.
-            logger.info(summary + " ← 산출물 없음 (대화 턴 — 시작한 작업 없음)", *args)
-        else:
-            logger.info(summary, *args)
-
-    # ── 턴 종료 게이트 (흐름제어) ──
     @staticmethod
     def _end_gate(session: Session) -> str | None:
         """터미널 ResultMessage 이후 턴을 끝내도 되는지 판정. None이면 종료 가능.

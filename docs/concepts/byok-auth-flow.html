@@ -200,7 +200,7 @@ Claude Code CLI (별도 프로세스)   ← 실제로 HTTP를 쏘는 주체
 값을 각각 넣을 수도 있다. 그 선택을 하는 곳이 <code>deepassist/llm/env.py</code>의
 <code>build_agent_env()</code>다.</p>
 
-<pre><code># llm/env.py:95-108 (byok 분기)
+<pre><code># llm/env.py        (byok 분기)
 if spec.mode == AUTH_MODE_BYOK:
     env["ANTHROPIC_CUSTOM_HEADERS"] = f"x-litellm-api-key: {spec.litellm_key}"
     env.pop("ANTHROPIC_AUTH_TOKEN", None)     # ⚠ 반드시 제거
@@ -330,18 +330,18 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
 └────────────────────────────────┬─────────────────────────────────────────┘
                                  │  WebSocket  (⚠ ws:// 평문)
 ┌────────────────────────────────▼─── DeepAssist 서버 (Ubuntu) ────────────┐
-│  ws/session.py:265        session.provider_config = payload[...]         │
+│  ws/session.py            session.provider_config = payload[...]         │
 │        ▼                                                                 │
-│  orchestrator.py:438      _resolve_target(session)                       │
+│  orchestrator.py          _resolve_target(session)                       │
 │        ▼                                                                 │
-│  llm/base.py:141          resolve()  ★ 폴백 규칙 SSOT                     │
+│  llm/base.py              resolve()  ★ 폴백 규칙 SSOT                     │
 │        api_key = 클라 입력 or .env      → ResolvedTarget                  │
 │        ▼                                                                 │
-│  llm/env.py:70            build_agent_env()  ★ SDK 비의존 순수 함수        │
+│  llm/env.py               build_agent_env()  ★ SDK 비의존 순수 함수        │
 │        키 없으면 MissingCredential → 턴 시작 전 거부                       │
 │        byok 분기에서 헤더 3개를 확정                                       │
 │        ▼                                                                 │
-│  orchestrator.py:576      ClaudeAgentOptions(env=agent_env)              │
+│  orchestrator.py          ClaudeAgentOptions(env=agent_env)              │
 │        세션마다 새로 조립 → 다중 사용자 자동 격리 · 서브에이전트도 상속      │
 └────────────────────────────────┬─────────────────────────────────────────┘
                                  │  SDK가 native 서브프로세스 spawn
@@ -371,7 +371,7 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
           폴백 키도 없으면 <b>401 실패</b></td></tr>
   <tr><td><code>ANTHROPIC_AUTH_TOKEN</code>을 지우지 않음</td>
       <td><code>Authorization</code>이 남아 LiteLLM이 그것으로 인증해
-          <code>x-litellm-api-key</code> 경로가 무력화된다 → <code>env.py:101</code>에서
+          <code>x-litellm-api-key</code> 경로가 무력화된다 → <code>env.py</code>에서
           <b>명시적으로 제거</b>하는 이유</td></tr>
   <tr><td>vLLM인데 <code>ANTHROPIC_API_KEY</code>를 지우지 않음</td>
       <td>사내 폐쇄망 엔드포인트로 <b>외부 벤더 키 유출</b></td></tr>
@@ -389,10 +389,10 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
   <tr><th>단계</th><th>파일</th></tr>
   <tr><td>키 저장(OS 키체인)</td><td><code>deepassist-vscode/src/util/credential-store.ts</code></td></tr>
   <tr><td>키 전송</td><td><code>deepassist-vscode/src/connection/ws-client.ts:317</code></td></tr>
-  <tr><td>세션 보관</td><td><code>deepassist/ws/session.py:265</code></td></tr>
-  <tr><td>폴백 해석 <b>(SSOT)</b></td><td><code>deepassist/llm/base.py:141</code> <code>resolve()</code></td></tr>
-  <tr><td>헤더 확정 <b>(SSOT)</b></td><td><code>deepassist/llm/env.py:70</code> <code>build_agent_env()</code></td></tr>
-  <tr><td>SDK 주입</td><td><code>deepassist/orchestrator.py:576</code> <code>options.env</code></td></tr>
+  <tr><td>세션 보관</td><td><code>deepassist/ws/session.py</code></td></tr>
+  <tr><td>폴백 해석 <b>(SSOT)</b></td><td><code>deepassist/llm/base.py</code> <code>resolve()</code></td></tr>
+  <tr><td>헤더 확정 <b>(SSOT)</b></td><td><code>deepassist/llm/env.py</code> <code>build_agent_env()</code></td></tr>
+  <tr><td>SDK 주입</td><td><code>deepassist/orchestrator.py</code> <code>options.env</code></td></tr>
   <tr><td>모드 해석</td><td><code>deepassist/config.py</code> <code>_auth_mode()</code> · 기본값 <code>byok</code></td></tr>
   <tr><td>회귀 방어</td><td><code>tests/test_agent_env.py</code> — 누출 방지·기본 모드 고정</td></tr>
 </table>

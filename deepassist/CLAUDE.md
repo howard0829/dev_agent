@@ -24,6 +24,10 @@
   대로 정리하겠다"로 끝난다(2026-07-26~30 다섯 번 재발). 왜 그런지·무엇이 조용히 사라지는지는 개념
   문서 [`docs/concepts/subagent-spawn-vs-harvest.html`](../docs/concepts/subagent-spawn-vs-harvest.html)
   — 서브에이전트 관련 상수·프롬프트를 건드리기 전에 읽을 것.
+- `subagent.py` · `turn_summary.py` · `env_notes.py` — orchestrator에서 떼어낸 **순수 로직**.
+  서브에이전트 상수(이름·ack·수집 예산) / 턴 종료 요약과 barren 판정 / 모델에게 줄 환경 안내 문구.
+  ⚠ `subagent.py`의 식별자는 **밑줄 접두사를 유지**한다 — 문서·`.env.sample`·트러블슈팅이 그 이름을
+  키로 참조하므로 리네임은 동작을 안 바꾸면서 문서 6곳을 건드린다(그 파일 docstring에 근거).
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_TOOL_GUIDE`). 위임 도구 사용법·슬래시 경로·RAG 근거
   규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에 덧붙인다.
 

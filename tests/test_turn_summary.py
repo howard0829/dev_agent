@@ -21,7 +21,7 @@ import types
 
 import pytest
 
-from deepassist.orchestrator import Orchestrator
+from deepassist.turn_summary import log_turn_summary
 from deepassist.ws.session import Session
 
 # (fastapi 미설치 환경에서 import를 통과시키는 스텁은 conftest.py에 있다)
@@ -41,7 +41,7 @@ def _session(**state):
 def _barren_records(caplog, state, payload, *, stopped=False):
     caplog.clear()
     with caplog.at_level(logging.DEBUG, logger="deepassist.orchestrator"):
-        Orchestrator._log_turn_summary(_session(**state), payload, stopped=stopped)
+        log_turn_summary(_session(**state), payload, stopped=stopped)
     return [r for r in caplog.records
             if r.levelno >= logging.WARNING and _BARREN_MARK in r.getMessage()]
 

@@ -194,7 +194,7 @@ barren = (not substantive and not any_tool and not session.modified_files   # �
           and not session.collected_outputs                                 # ⑤ 서버의 수집
           and productive_agents &lt;= 0)</code></pre>
 
-<p class="muted"><code>deepassist/orchestrator.py:1196–1233</code></p>
+<p class="muted"><code>deepassist/turn_summary.py</code></p>
 
 <p>여섯 조건은 <b>서로 다른 종류의 증거</b>를 본다. 대충 나누면 이렇다:</p>
 
@@ -236,7 +236,7 @@ barren = (not substantive and not any_tool and not session.modified_files   # �
   <div class="box note">
     <p><b>이 상수는 <code>_synthesize()</code>와 공유한다.</b> 같은 300자 기준이 "서버가 수집한
     산출물로 최종 답변을 구성할 때 메인 응답을 머리에 둘지"를 정하는 데도 쓰인다
-    (<code>orchestrator.py:893</code>·<code>1064</code>). <b>두 곳이 다른 값을 쓰면</b> 합성이 예고문으로
+    (<code>orchestrator.py</code>·<code>975</code>). <b>두 곳이 다른 값을 쓰면</b> 합성이 예고문으로
     본 응답을 판정은 실질 답변으로 세는 모순이 생긴다 — 반드시 상수를 공유할 것.</p>
   </div>
 
@@ -252,11 +252,11 @@ barren = (not substantive and not any_tool and not session.modified_files   # �
   <table>
     <tr><th>계수</th><th>증가 지점</th><th>담는 것</th><th>한계</th></tr>
     <tr><td><code>turn_tool_calls</code> (int)</td>
-        <td><code>tools/delegated.py:75</code> — <b>단 한 곳</b></td>
+        <td><code>tools/delegated.py</code> — <b>단 한 곳</b></td>
         <td><b>완료된</b> 위임 왕복 수(클라 PC에서 실제로 실행되고 결과가 돌아온 것)</td>
         <td>위임 도구만 센다. RAG·외부 MCP는 못 본다</td></tr>
     <tr><td><code>turn_tool_uses</code> (dict)</td>
-        <td><code>orchestrator.py:1235</code> — <code>_translate</code>의 ToolUseBlock</td>
+        <td><code>orchestrator.py</code> — <code>_translate</code>의 ToolUseBlock</td>
         <td>메인 세션이 <b>시도한 모든 도구</b>의 <code>tool_use_id → 도구명</code></td>
         <td>시도일 뿐 성공 보장 아님. 상한 <code>_TURN_TOOL_USE_CAP</code></td></tr>
     <tr><td><code>turn_failed_tool_ids</code> (set)</td>
@@ -272,7 +272,7 @@ barren = (not substantive and not any_tool and not session.modified_files   # �
   그 구멍을 메운다.</p>
 
   <p><b>단, 모든 도구가 활동으로 세지지는 않는다.</b> <code>_NON_PRODUCTIVE_TOOLS</code>에 든 이름은
-  제외한다(<code>orchestrator.py:65</code>):</p>
+  제외한다(<code>subagent.py</code>):</p>
 
   <pre><code>_NON_PRODUCTIVE_TOOLS = _SUBAGENT_TOOL_NAMES        # 스폰: Agent, Task …
                       | _SUBAGENT_HARVEST_TOOLS     # 관리: TaskList, TaskGet, TaskOutput, TaskStop …
@@ -337,7 +337,7 @@ barren = (not substantive and not any_tool and not session.modified_files   # �
   <h3><span class="idx">조건 ④</span><span class="cond">session.turn_harvests == 0</span> — 모델이 산출물을 안 읽었다</h3>
 
   <p><b>무엇을 보나.</b> 모델이 서브에이전트 산출물을 <b>실제로 읽은</b> 횟수.
-  <code>_translate</code>가 메인 세션의 ToolUseBlock 이름을 보고 센다(<code>orchestrator.py:1237</code>).</p>
+  <code>_translate</code>가 메인 세션의 ToolUseBlock 이름을 보고 센다(<code>orchestrator.py</code>).</p>
 
   <pre><code>if tool in _SUBAGENT_READ_TOOLS:        # TaskOutput · TaskGet · AgentOutput
     session.turn_harvests += 1         # ← 실제 산출물 읽기
@@ -363,7 +363,7 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:  # TaskList · TaskStop · TaskCreate …
 
   <p><b>흐름 제어와의 연결.</b> <code>turn_harvests &gt; 0</code>이면 <code>run()</code>이 서버 수집분을
   <b>전량 폐기</b>한다 — 모델이 이미 제대로 읽었으므로 중복 주입하지 않는다
-  (<code>orchestrator.py:854</code>). 판정식에서 이 조건이 독립적으로 필요한 이유이기도 하다:
+  (<code>orchestrator.py</code>). 판정식에서 이 조건이 독립적으로 필요한 이유이기도 하다:
   그 경로에서는 <code>collected_outputs</code>가 비게 되므로 조건 ⑤만으로는 못 잡는다.</p>
 </div>
 
@@ -372,7 +372,7 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:  # TaskList · TaskStop · TaskCreate …
 
   <p><b>무엇을 보나.</b> <b>모델의 회수와 무관하게</b> 서버가 스트림에서 직접 건져낸 서브에이전트
   산출물 본문의 리스트. <code>_end_subagent()</code>가 <code>status == "done"</code>인 에이전트의
-  <code>ToolResult.content</code>를 담는다(<code>orchestrator.py:1519</code>).</p>
+  <code>ToolResult.content</code>를 담는다(<code>orchestrator.py</code>).</p>
 
   <p><b>왜 이것도 산출물인가.</b> 모델이 회수하지 않았어도 <b>그 내용이 최종 답변에 실렸다면</b>
   사용자는 결과를 받은 것이다. 데이터 유실이 없는 턴을 "산출물 없이 종료"라고 부르면 틀린 진단이다.
@@ -395,7 +395,7 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:  # TaskList · TaskStop · TaskCreate …
 
   <p><b>무엇을 보나.</b> <code>session.turn_agents</code>는 서브에이전트 <b>종료 상태별 개수</b>이고,
   그중 <code>"done"</code> 하나만 센다. 상태 어휘는 <code>_end_subagent()</code>가 정한다
-  (<code>orchestrator.py:1508</code>):</p>
+  (<code>orchestrator.py</code>):</p>
 
   <table>
     <tr><th>상태</th><th>판정 근거</th><th>산출물?</th></tr>
@@ -519,7 +519,7 @@ else:
 
 <h3>혼동 주의 — 이것과 다른 경고가 하나 더 있다</h3>
 
-<p>바로 위 블록(<code>orchestrator.py:1272</code>)에 <b>서브에이전트 회수 실패 경고</b>가 따로 있다.
+<p>바로 위 블록(<code>turn_summary.py</code>)에 <b>서브에이전트 회수 실패 경고</b>가 따로 있다.
 조건은 <code>n_spawned and turn_harvests == 0 and not stopped</code>로 <b>barren과 독립</b>이며,
 안전망이 건졌으면 INFO로 낮춘다.</p>
 
@@ -663,19 +663,26 @@ else:
 
 <h2 id="code">11. 코드 색인 · 손댈 때 규칙</h2>
 
+<div class="warn box">
+<p><b>2026-08-16 — 판정식이 <code>deepassist/turn_summary.py</code>로 옮겨졌다</b>(orchestrator 분할).
+동작·문구는 그대로지만 <b>로그의 logger 이름이 <code>deepassist.orchestrator</code> →
+<code>deepassist.turn_summary</code>로 바뀌었다.</b> logger 이름으로 필터링하고 있었다면 함께 고칠 것
+(메시지 본문 "산출물 없이 종료"로 거르고 있었다면 영향 없다).</p>
+</div>
+
 <table>
   <tr><th>대상</th><th>위치</th></tr>
-  <tr><td><b>판정식 본체</b></td><td><code>deepassist/orchestrator.py:1235</code> <code>_log_turn_summary()</code> · 경고 게이트 <code>:1293</code></td></tr>
-  <tr><td>① 예고문 길이 상수 <b>(공유)</b></td><td><code>orchestrator.py:131</code> <code>_PLACEHOLDER_MAX_CHARS</code> — <code>_synthesize</code>와 공유</td></tr>
-  <tr><td>② 제외 도구 집합</td><td><code>orchestrator.py:76</code> <code>_NON_PRODUCTIVE_TOOLS</code></td></tr>
-  <tr><td>② 위임 왕복 계수 <b>(유일 지점)</b></td><td><code>deepassist/tools/delegated.py:429</code></td></tr>
-  <tr><td>② 도구 시도 기록</td><td><code>orchestrator.py:1405</code> <code>_translate</code> ToolUseBlock</td></tr>
-  <tr><td>③ 부수효과 반영</td><td><code>deepassist/ws/session.py:247</code> <code>apply_side_effects()</code> · <code>264</code> <code>absorb_late_result()</code></td></tr>
-  <tr><td>④ 회수/조회 분류</td><td><code>orchestrator.py:1407–1409</code> · 목록 <code>orchestrator.py:54–64</code></td></tr>
-  <tr><td>⑤ 서버 수집</td><td><code>orchestrator.py:1596</code> <code>_end_subagent()</code></td></tr>
-  <tr><td>⑥ 상태 어휘</td><td><code>orchestrator.py:1608</code> · ack 임계 <code>_SUBAGENT_ACK_SECONDS</code>(<code>:115</code>)</td></tr>
-  <tr><td>카운터 정의·턴 리셋</td><td><code>ws/session.py:157–173</code> · <code>begin_turn()</code> <code>:312</code></td></tr>
-  <tr><td>별도 회수 경고</td><td><code>orchestrator.py:1272</code></td></tr>
+  <tr><td><b>판정식 본체</b></td><td><code>deepassist/turn_summary.py</code> <code>log_turn_summary()</code> · 판정식 · 경고 게이트</td></tr>
+  <tr><td>① 예고문 길이 상수 <b>(공유)</b></td><td><code>turn_summary.py</code> <code>_PLACEHOLDER_MAX_CHARS</code> — <code>_synthesize</code>와 공유</td></tr>
+  <tr><td>② 제외 도구 집합</td><td><code>subagent.py</code> <code>_NON_PRODUCTIVE_TOOLS</code></td></tr>
+  <tr><td>② 위임 왕복 계수 <b>(유일 지점)</b></td><td><code>deepassist/tools/delegated.py</code></td></tr>
+  <tr><td>② 도구 시도 기록</td><td><code>orchestrator.py</code> <code>_translate</code> ToolUseBlock</td></tr>
+  <tr><td>③ 부수효과 반영</td><td><code>deepassist/ws/session.py</code> <code>apply_side_effects()</code> · <code>264</code> <code>absorb_late_result()</code></td></tr>
+  <tr><td>④ 회수/조회 분류</td><td><code>orchestrator.py</code> · 목록 <code>subagent.py</code></td></tr>
+  <tr><td>⑤ 서버 수집</td><td><code>orchestrator.py</code> <code>_end_subagent()</code></td></tr>
+  <tr><td>⑥ 상태 어휘</td><td><code>orchestrator.py</code> · ack 임계 <code>_SUBAGENT_ACK_SECONDS</code>(<code>subagent.py</code>)</td></tr>
+  <tr><td>카운터 정의·턴 리셋</td><td><code>ws/session.py</code> · <code>begin_turn()</code></td></tr>
+  <tr><td>별도 회수 경고</td><td><code>turn_summary.py</code></td></tr>
   <tr><td><b>회귀 방어 테스트</b></td><td><code>tests/test_turn_summary.py</code> — 정상 8 + 사고 3 + 회귀 2 + 도구실패 2 + 대화 턴 7</td></tr>
 </table>
 

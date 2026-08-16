@@ -150,7 +150,7 @@ LiteLLM이 vLLM/OpenAI로 변환한다(설정은 리포 밖). SDK가 native 서�
 | **WS 메시지 필드**(`protocol.py`) | 재사용 확장 `../dev_agent_client/shared/protocol.py` + 확장 src. **1글자만 달라도 조용히 무시/오동작** |
 | **워크스페이스 도구 추가/삭제** | `tools/registry.py`가 SSOT — 항목 추가만으로 `config.DELEGATED_TOOLS`·`DISABLED_BUILTINS`·`CLIENT_TOOL_NAME`·`delegated.py`·`orchestrator` allowed_tools가 파생된다. **손으로 맞출 곳은 `prompts.py` 도구 지침뿐.** `CLIENT_TOOL_NAME`은 클라 `tool-executor`가 기대하는 이름과 일치해야 함(불일치 시 도구 실패, §11) |
 | **웹 도구**(`web_search`·`web_fetch`) | `registry.py`(`shadows_builtin="WebSearch"/"WebFetch"`) + `prompts.py`(근거 우선순위) + **클라 `tool-executor.ts`**(`case 'WebSearch'/'WebFetch'`). **모든 웹 egress는 폐쇄망 서버가 아니라 클라 PC에서** — 프록시·인터스티셜 감지·SSRF 거부는 **클라 책임**. 클라 변경이므로 version 상향 필수. 설계: `docs/design/web-search.html` |
-| **서브에이전트**(`DEEPASSIST_ALLOW_SUBAGENTS`·`_SUBAGENT_*_TOOLS`) | `.env(.sample)` → `config.py` → `orchestrator`(`_SUBAGENT_TOOL_NAMES` **+ `_SUBAGENT_HARVEST_TOOLS`를 한 세트로**) + `prompts.py`(회수 지시). ⚠ **스폰만 승인하면 모델이 결과를 못 읽어 "결과가 모이는 대로 정리하겠다"로 끝난다.** 경위: `docs/rev_history/2026-07-29_…html` §12 |
+| **서브에이전트**(`DEEPASSIST_ALLOW_SUBAGENTS`·`_SUBAGENT_*_TOOLS`) | `.env(.sample)` → `config.py` → **`subagent.py`**(`_SUBAGENT_TOOL_NAMES` **+ `_SUBAGENT_HARVEST_TOOLS`를 한 세트로**) → `orchestrator._build_options` + `prompts.py`(회수 지시). ⚠ **스폰만 승인하면 모델이 결과를 못 읽어 "결과가 모이는 대로 정리하겠다"로 끝난다.** 경위: `docs/rev_history/2026-07-29_…html` §12 |
 | **모델 이름 체인** | **네임스페이스는 LiteLLM `model_name` 하나다** — 설정 패널 목록도 실행 모델(`ANTHROPIC_MODEL`)도 이 이름을 쓴다(`llm/litellm_gateway.py`가 `/v1/models`로 조회). `.env DEEPASSIST_MODEL`은 클라·프로바이더 `.env`가 모두 빈 경우의 최종 폴백. LiteLLM 안쪽에서 `litellm_params.model` == 실제 vLLM `--served-model-name`이어야 하고, 이 일치는 리포 밖 `config.yaml` 소관이라 **UI 목록에 뜨는지로만 확인된다** |
 | **외부 LiteLLM 접속**(`ANTHROPIC_BASE_URL`·`DEEPASSIST_LITELLM_KEY`·`DEEPASSIST_AUTH_MODE`) | ⚠ **`byok`(기본값)는 리포 밖 LiteLLM `config.yaml`을 전제로 한다** — 샘플은 `litellm.config.sample.yaml`(README·`.env.sample`에서 링크). 전제가 깨지면 증상이 **"설정 패널 연결 테스트는 통과하는데 에이전트만 인증 실패"** 로 나온다: 연결 테스트는 프로바이더 엔드포인트를 **직접** 찌르고 실행만 LiteLLM을 지나기 때문이다(두 경로가 겹치지 않는다 — `memory/trouble_shootings/core-infra.md`). **권위 있는 조립은 `llm/env.py`의 `build_agent_env()` 한 곳**(SDK 비의존 순수 함수 — 어떤 자격증명이 어느 백엔드로 나가는지를 결정하므로 반드시 테스트로 고정). `orchestrator._build_options`가 결과를 `options.env`로 넘기고, `main.py`의 `os.environ.setdefault`는 그 경로를 타지 않는 호출용 안전망일 뿐이다(**값 규칙을 복제하지 말 것**). 인증 모드 `byok`(Bring Your Own Key — 사용자가 가져온 자기 벤더 키로 실행)에서는 상속된 `ANTHROPIC_AUTH_TOKEN`을 자식 env에서 **제거**해야 한다 |
 | **`CLAUDE_CONFIG_DIR`**(SDK 설정/기록 디렉토리) | **env 노브 없음 — `.env`·`main.py`·`options.env` 어디에도 넣지 말 것.** 주면 CLI 설정 파일이 `<home>/.claude.json` → `<home>/.claude/.claude.json`로 **옮겨가 기존 설정과 단절**된다(트랜스크립트 위치는 불변). `config._pin_claude_config_dir()`가 import 시점에 상속값을 제거하고, 같은 절대경로를 `config.CLAUDE_CONFIG_DIR`로 계산해 회수에 쓴다 → `memory/trouble_shootings/core-infra.md` |
@@ -174,6 +174,10 @@ LiteLLM이 vLLM/OpenAI로 변환한다(설정은 리포 밖). SDK가 native 서�
 - **테스트 추가** → 수정 전 코드에서 실패하는가(**음성 대조**)
 
 고치지 않기로 한 것은 커밋 `검증` 절에 **미확인으로 명시**한다 — "확인 못 했다"와 "문제없다"는 다르다.
+
+⚠ **문서에 코드 줄번호(`file.py:123`)를 쓰지 말 것 — 심볼 이름으로 가리킨다.** 리팩터링 한 번에
+전부 어긋나고, 일괄 치환으로 고치면 서로 다른 항목이 같은 번호로 수렴해 **더 틀린 문서**가 된다
+(2026-08-16에 실제로 그랬다). 심볼은 grep으로 즉시 찾히고 드리프트하지 않는다.
 
 ## RAG · MCP
 

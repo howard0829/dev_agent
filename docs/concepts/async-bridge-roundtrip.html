@@ -500,17 +500,17 @@ def pending_ids(self):
 
 <table>
   <tr><th>단계</th><th>파일</th></tr>
-  <tr><td>도구 handler 진입</td><td><code>deepassist/tools/delegated.py:361</code> <code>_delegate()</code></td></tr>
-  <tr><td>턴 종료 후 차단</td><td><code>deepassist/tools/delegated.py:372</code> <code>turn_done</code> 가드</td></tr>
-  <tr><td><b>요청·대기 (SSOT)</b></td><td><code>deepassist/ws/bridge.py:152</code> <code>request()</code></td></tr>
-  <tr><td>완료 전달</td><td><code>deepassist/ws/bridge.py:227</code> <code>resolve()</code></td></tr>
-  <tr><td>deadline 연장</td><td><code>deepassist/ws/bridge.py:255</code> <code>heartbeat()</code></td></tr>
-  <tr><td>취소 통지 창구</td><td><code>deepassist/ws/bridge.py:113</code> <code>_send_soon()</code></td></tr>
-  <tr><td>절단 분류</td><td><code>deepassist/ws/bridge.py:51</code> <code>is_disconnect()</code></td></tr>
-  <tr><td>수신 라우팅</td><td><code>deepassist/ws/handler.py:105</code> (tool_result·tool_progress·approval_response)</td></tr>
-  <tr><td>지각 결과 흡수</td><td><code>deepassist/ws/session.py:264</code> <code>absorb_late_result()</code></td></tr>
-  <tr><td>턴 종료 게이트</td><td><code>deepassist/orchestrator.py:1315</code> <code>_end_gate()</code></td></tr>
-  <tr><td>정산 유예</td><td><code>deepassist/orchestrator.py:868</code> <code>wait_settled(60s)</code></td></tr>
+  <tr><td>도구 handler 진입</td><td><code>deepassist/tools/delegated.py</code> <code>_delegate()</code></td></tr>
+  <tr><td>턴 종료 후 차단</td><td><code>deepassist/tools/delegated.py</code> <code>turn_done</code> 가드</td></tr>
+  <tr><td><b>요청·대기 (SSOT)</b></td><td><code>deepassist/ws/bridge.py</code> <code>request()</code></td></tr>
+  <tr><td>완료 전달</td><td><code>deepassist/ws/bridge.py</code> <code>resolve()</code></td></tr>
+  <tr><td>deadline 연장</td><td><code>deepassist/ws/bridge.py</code> <code>heartbeat()</code></td></tr>
+  <tr><td>취소 통지 창구</td><td><code>deepassist/ws/bridge.py</code> <code>_send_soon()</code></td></tr>
+  <tr><td>절단 분류</td><td><code>deepassist/ws/bridge.py</code> <code>is_disconnect()</code></td></tr>
+  <tr><td>수신 라우팅</td><td><code>deepassist/ws/handler.py</code> (tool_result·tool_progress·approval_response)</td></tr>
+  <tr><td>지각 결과 흡수</td><td><code>deepassist/ws/session.py</code> <code>absorb_late_result()</code></td></tr>
+  <tr><td>턴 종료 게이트</td><td><code>deepassist/orchestrator.py</code> <code>_end_gate()</code></td></tr>
+  <tr><td>정산 유예</td><td><code>deepassist/orchestrator.py</code> <code>wait_settled(60s)</code></td></tr>
   <tr><td>클라 heartbeat 타이머</td><td><code>deepassist-vscode/src/extension.ts:152</code> <code>HEARTBEAT_TOOLS</code> / 25s</td></tr>
   <tr><td>클라 timeout clamp</td><td><code>deepassist-vscode/src/executor/tool-executor.ts:1268</code> 1~1800s</td></tr>
 </table>
