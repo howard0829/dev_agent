@@ -13,6 +13,15 @@
 
 from __future__ import annotations
 
+import json
+import logging
+import time
+
+from .protocol import MessageType as MT
+from .ws.session import Session
+
+logger = logging.getLogger(__name__)
+
 # 서브에이전트 스폰 도구명. v2.1.63에서 Task → Agent로 개명됐다(§11 미검증) — 두 이름을
 # 모두 사전승인·감시해 SDK 버전에 관계없이 동작하게 한다.
 _SUBAGENT_TOOL_NAMES = ("Agent", "Task")
@@ -70,3 +79,170 @@ _SUBAGENT_COLLECT_SECONDS = 1800.0
 # 연장의 절대 상한(초). 활동이 계속되면 무한정 늘어나 턴이 영영 안 끝나는 것을 막는다 —
 # `AsyncBridge`의 `hard_deadline`과 같은 사상(연장은 하되 상한으로 클램프).
 _SUBAGENT_COLLECT_MAX_SECONDS = 3600.0
+
+
+# ── 라이프사이클 (흐름제어 관측 — 정의·통제는 SDK 몫) ──
+#
+# ⚠ 여기 있는 함수는 **관측과 표시**만 한다. 스폰 여부·언제 끝내는지는 SDK/모델이 정하고,
+#   우리는 그것을 보고 UI에 알리고 카운터를 올릴 뿐이다(루트 CLAUDE.md "중복 제어 금지").
+
+def _stringify_tool_result(content) -> str:
+    """ToolResult의 `content`(형태가 SDK 버전마다 다름, §11)를 사람이 읽는 텍스트로 직렬화.
+
+    관측된 형태: `str` / `[{"type":"text","text":...}, ...]` / SDK 블록 객체 리스트 / `dict` / `None`.
+    **어떤 형태가 와도 예외를 내지 않는다** — 여기서 터지면 산출물 회수 전체가 무너진다.
+    """
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, (list, tuple)):
+        parts = [_stringify_tool_result(item) for item in content]
+        return "\n".join(p for p in parts if p).strip()
+    if isinstance(content, dict):
+        if content.get("type") in (None, "text") and content.get("text") is not None:
+            return str(content["text"]).strip()
+        try:
+            return json.dumps(content, ensure_ascii=False).strip()
+        except (TypeError, ValueError):
+            return str(content).strip()
+    # SDK 블록 객체(TextBlock 등) — 속성 접근으로 한 번 더 시도한다.
+    # ⚠ `getattr(..., None)`의 **참/거짓**으로 갈리면 안 된다: 빈 TextBlock이 falsy라
+    #   repr 폴백으로 새어나가 `<TextBlock object at 0x…>`가 사용자 답변에 실린다.
+    #   속성의 **존재**로 판정한다.
+    if hasattr(content, "text"):
+        return str(getattr(content, "text") or "").strip()
+    if hasattr(content, "thinking"):
+        return ""                     # 사고 과정은 산출물이 아니다 — 답변에 싣지 않는다
+    return str(content).strip()
+
+
+# ── 서브에이전트 라이프사이클 (흐름제어 관측 — 정의·통제는 SDK 몫) ──
+def subagent_label(block) -> str:
+    """Agent ToolUseBlock에서 표시용 이름을 뽑는다(§11: input 스키마 미검증 → 방어적)."""
+    inp = getattr(block, "input", None) or {}
+    if isinstance(inp, dict):
+        for k in ("subagent_type", "agent", "name", "description"):
+            v = inp.get(k)
+            if v:
+                return str(v).strip().splitlines()[0][:60]
+    return "subagent"
+
+async def begin_subagent(session: Session, block) -> None:
+    """메인 세션의 Agent/Task ToolUseBlock → 서브에이전트 시작으로 기록·노출."""
+    aid = getattr(block, "id", None) or getattr(block, "tool_use_id", None)
+    if not aid:
+        logger.debug("Agent ToolUseBlock에 id 없음 — 서브에이전트 추적 생략(§11)")
+        return
+    if aid in session.active_agents:
+        return                                            # 멱등
+    if session.turn_done:
+        # 턴 종료 통지 후에 스폰이 관측되면 turn 경계가 깨진 것이다(§11). 위 _delegate의
+        # 경고와 짝 — 둘 다 없으면 "결과 출력 후 서브에이전트 실행"은 UI 착시(모델이
+        # 중간 요약을 agent_text로 흘린 뒤 계속 작업)로 판정할 수 있다.
+        logger.warning("⚠ 턴 종료 후 서브에이전트 스폰 관측 (§11)")
+    label = subagent_label(block)
+    inp = getattr(block, "input", None) or {}
+    # ⚠ 요청 인자(run_in_background)는 신뢰하지 않는다 — 생략 시 SDK 기본값이 백그라운드인데
+    #   False로 읽혀 ack를 완료로 오인한다. background 여부는 **ToolResult 소요시간**으로
+    #   end_subagent가 판정한다(_SUBAGENT_ACK_SECONDS).
+    # 생략(None)과 명시 False를 **구분**해서 남긴다. 둘 다 "False"로 찍으면
+    # "모델이 False를 줬는데 SDK가 무시했다"인지 "모델이 인자를 안 줬다"인지 알 수 없다.
+    requested_bg = inp.get("run_in_background", "(생략)") if isinstance(inp, dict) else "(?)"
+    session.active_agents[aid] = {"name": label, "start": time.monotonic(),
+                                  "tool_count": 0, "background": False, "acked": False}
+    detail = ""
+    if isinstance(inp, dict):
+        detail = str(inp.get("description") or inp.get("prompt") or "").strip().replace("\n", " ")[:120]
+    session.turn_agents_spawned += 1
+    logger.info("서브에이전트 시작: %s (id=%s, 요청 run_in_background=%s)",
+                label, aid, requested_bg)
+    await session.send(MT.AGENT_ACTIVITY, {
+        "event": "start", "agent_id": aid, "name": label,
+        "status": "running", "detail": detail,
+    })
+
+async def note_background_ack(session: Session, aid: str) -> None:
+    """백그라운드 스폰 확인 ToolResult — 완료가 아니라 '띄웠다'는 신호. 1회만 노출."""
+    info = session.active_agents.get(aid)
+    if info is None or info.get("acked"):
+        return
+    info["acked"] = True
+    logger.info("서브에이전트 백그라운드 스폰 확인: %s (id=%s) — 완료 아님, 계속 관측",
+                info["name"], aid)
+    await session.send(MT.AGENT_ACTIVITY, {
+        "event": "progress", "agent_id": aid, "name": info["name"],
+        "status": "running", "detail": "백그라운드 실행 중",
+        "tool_count": info.get("tool_count", 0), "background": True,
+    })
+
+async def end_subagent(session: Session, aid: str, result_block=None,
+                        incomplete: bool = False) -> None:
+    """Agent ToolResult(또는 턴 종료 flush) → 서브에이전트 종료로 기록·노출."""
+    info = session.active_agents.pop(aid, None)
+    if info is None:
+        return
+    dur = round(time.monotonic() - info["start"], 1)
+    is_err = bool(getattr(result_block, "is_error", False)) if result_block is not None else False
+    # 즉시 돌아온 성공 결과 = 완료가 아니라 **백그라운드 스폰 ack**다. 이걸 done으로 세면
+    # "서브에이전트 4개(done=4)인데 응답은 예고문"이라는 모순된 로그가 나오고, 실제로는
+    # 검토 결과가 모델 컨텍스트에 들어오지 않은 채 턴이 끝난다.
+    is_ack = (result_block is not None and not is_err and not incomplete
+              and dur < _SUBAGENT_ACK_SECONDS)
+    status = ("error" if is_err else "background-ack" if is_ack
+              else "incomplete" if incomplete else "done")
+    session.turn_agents[status] = session.turn_agents.get(status, 0) + 1
+    if status == "done":
+        # ★ 산출물 본문을 **버리지 않는다.** 서브에이전트가 자연 완료하면 SDK가 산출물을
+        #   메인 스트림의 ToolResult.content로 실어 보낸다. 예전 코드는 이 본문을 읽지 않고
+        #   activity 이벤트만 냈고, 서버 수집 안전망은 ResultMessage.response만 보고 있어
+        #   이 형태를 통째로 놓쳤다(스폰 6개 → 수집 0건). ack/에러/incomplete는 제외 —
+        #   본문이 없거나 실패 메시지라 답변에 실으면 안 된다.
+        body = _stringify_tool_result(getattr(result_block, "content", None))
+        if body:
+            session.collected_outputs.append(body)
+            logger.info("서브에이전트 산출물 확보: %s (id=%s, %d자) — 서버 수집분 %d건",
+                        info["name"], aid, len(body), len(session.collected_outputs))
+        else:
+            logger.warning("서브에이전트가 완료했으나 ToolResult 본문이 비었다: %s (id=%s) — "
+                           "산출물은 트랜스크립트 폴백으로만 회수 가능(§11)", info["name"], aid)
+    if is_err:
+        # 실패는 INFO에 묻히면 안 된다 — 서브에이전트가 전부 실패하고 모델이 "결과가 모이면
+        # 정리하겠다"로 끝내는 사고의 **유일한 단서**가 이 줄이다. 실패 본문까지 남긴다.
+        detail = getattr(result_block, "content", "") if result_block is not None else ""
+        logger.warning("서브에이전트 실패: %s (id=%s, %.1fs) — %s",
+                       info["name"], aid, dur, str(detail)[:300] or "(내용 없음)")
+    elif is_ack:
+        logger.warning("서브에이전트가 %.1fs만에 '성공' 반환 — 완료가 아니라 백그라운드 스폰 "
+                       "ack다: %s (id=%s). 검토 결과는 이 턴에 오지 않는다 "
+                       "(DEEPASSIST_ALLOW_SUBAGENTS 참조)", dur, info["name"], aid)
+    else:
+        logger.info("서브에이전트 종료: %s (id=%s, %.1fs, status=%s)", info["name"], aid, dur, status)
+    await session.send(MT.AGENT_ACTIVITY, {
+        "event": "end", "agent_id": aid, "name": info["name"],
+        "status": status, "duration": dur, "tool_count": info.get("tool_count", 0),
+    })
+
+async def emit_subagent_progress(session: Session, parent_id: str, blocks) -> None:
+    """서브에이전트 내부 활동(도구 실행/텍스트)을 진행 신호로 노출. 시작을 못 본 부모는 무시."""
+    info = session.active_agents.get(parent_id)
+    if info is None:
+        return
+    detail = ""
+    for block in (blocks or []):
+        bname = type(block).__name__
+        if bname == "ToolUseBlock" or getattr(block, "type", None) == "tool_use":
+            detail = f"{getattr(block, 'name', '') or '도구'} 실행"
+            info["tool_count"] = info.get("tool_count", 0) + 1
+            break
+        if bname == "TextBlock" or getattr(block, "type", None) == "text":
+            t = (getattr(block, "text", "") or "").strip().replace("\n", " ")
+            if t:
+                detail = t[:80]
+                break
+    if not detail:
+        return
+    await session.send(MT.AGENT_ACTIVITY, {
+        "event": "progress", "agent_id": parent_id, "name": info["name"],
+        "status": "running", "detail": detail, "tool_count": info.get("tool_count", 0),
+    })
