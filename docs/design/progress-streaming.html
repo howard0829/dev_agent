@@ -189,7 +189,7 @@
         <tbody>
           <tr><td>0 · 계약 + 관측 로그</td><td><span class="chip srv">완료</span></td><td><code>protocol.py</code> <code>TOOL_CALL_START</code> · <code>_translate</code> 미분류 타입 관측(턴당 1회)</td></tr>
           <tr><td>1 · 도구 호출 시점 + 실패 가시화</td><td><span class="chip srv">완료</span></td><td><code>tools/delegated.py</code> <code>_emit_tool_start</code>/<code>_emit_tool_end</code> · <code>finish_turn</code> 고아 pending 마감</td></tr>
-          <tr><td>2 · append 타임라인</td><td><span class="chip srv">완료</span> <span class="chip warn">런타임 미확인</span></td><td><code>webview/chat/main.js</code> <code>.agent-timeline</code> · 도구 카드는 채팅에만(진행 패널의 도구 타임라인 제거) · vsix 0.1.38</td></tr>
+          <tr><td>2 · append 타임라인</td><td><span class="chip srv">완료</span></td><td><code>webview/chat/main.js</code> <code>.agent-timeline</code> · 도구 카드는 채팅에만(진행 패널의 도구 타임라인 제거) · vsix 0.1.38</td></tr>
           <tr><td>3 · 토큰 스트리밍</td><td><span class="chip srv">기본 on</span> <span class="chip warn">부하 실측 미완</span></td><td><code>DEEPASSIST_STREAM_PARTIAL=1</code> · <code>textstream.AgentTextEmitter</code> — 되돌리기·완화 경로는 §10</td></tr>
           <tr><td>4 · <code>&lt;think&gt;</code> 일원화</td><td><span class="chip srv">완료</span></td><td><code>reasoning.ThinkSplitter</code>(서버 SSOT) · 클라는 <b>흐르는 동안 펼치고 답변 시작 시 접는다</b>(<code>max-height</code> 180px + 꼬리 추적) · <code>progress.js</code> 제거 로직 폐기</td></tr>
           <tr><td>후속 · ThinkingBlock</td><td><span class="chip off">보류</span></td><td>Phase 0 관측 로그가 수신 여부를 답한다(§12)</td></tr>
@@ -199,7 +199,7 @@
     <div class="callout warn">
       <p class="ct">남은 두 가지</p>
       <p><b>① Phase 3 부하 실측</b>(§10) — <b>아직 하지 않았다.</b> 운영자 결정으로 기능은 켜 두었으므로(2026-08-15), 실측은 <b>사후</b>로 남는다. 여러 명이 동시에 붙었을 때만 나타나는 도구 타임아웃·heartbeat 지연·중지 반응 지연은 이것부터 의심하고, 완화는 <code>STREAM_COALESCE_SEC</code> 상향 → <code>STREAM_PARTIAL=0</code> 순.
-      <b>② 클라 런타임 확인</b> — 이 저장소에 DOM 테스트 환경이 없어 렌더는 VSCode에서 눈으로 봐야 한다(순서 보존 · pending→완료 전이 · 실패 카드 · 복사 · 구버전 서버 호환).</p>
+      <b>② 클라 런타임 확인</b> — <span style="color:var(--server)">해소(2026-08-16)</span>. jsdom 렌더 테스트 10건이 순서 보존 · pending→완료/실패 · 추론 펼침·접힘 · 복사 범위 · 구버전 폴백 · <code>agent-current</code> id 수명을 고정한다(<code>deepassist-vscode/test/chat-render.test.js</code>, <code>npm test</code>). 남은 것은 실제 VSCode에서의 시각 확인(색·간격)뿐이다.</p>
     </div>
   </section>
 

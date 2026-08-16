@@ -239,6 +239,21 @@ UI 쪽 짝: 실행 중 상태(입력 잠금)를 푸는 `restoreIdleState()`는 `
   갱신 안 됨). `build_client.sh`는 기록된 버전 그대로 빌드한다(자동 증가·`NO_BUMP` 없음).
 - 설치 후 webview 캐시로 **Reload Window**가 필요할 수 있다.
 
+## 검증
+
+```bash
+npm test                   # 채팅 렌더 계약 (node --test + jsdom, 네트워크·VSCode 불필요)
+npm run check-types        # tsc --noEmit
+```
+
+`test/chat-render.test.js`가 **실제 `webview/chat/index.html`을 jsdom에 띄우고** `main.js`를
+평가한다(손으로 흉내 낸 DOM이면 "main.js가 참조하는 id가 index.html에 없다"를 놓친다).
+marked·DOMPurify·progress.js는 스텁 — 검증 대상은 **렌더 배치**지 마크다운 파서가 아니다.
+고정한 계약: 세그먼트 append 순서 · 델타 누적/완결본 교체 · 도구 카드 pending→완료/실패 ·
+추론 펼침→접힘 · 복사 범위(답변만) · 서브에이전트 요약 · **구버전 서버 폴백** ·
+`agent-current` id 수명.
+⚠ 렌더를 바꾸면 **음성 대조**로 판별력을 확인할 것 — 되돌린 코드에서 그 테스트가 실패해야 한다.
+
 ## 빌드
 
 ```bash
