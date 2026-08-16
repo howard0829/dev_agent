@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>2026-08-16 · 위험한 곳에 테스트가 없었다 — 안전망 27건과 orchestrator 41% 분할 (클라 v0.1.38)</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+  h1 { font-size: 1.5rem; border-bottom: 2px solid #d0d7de; padding-bottom: .4rem; }
+  h2 { font-size: 1.18rem; margin-top: 2rem; border-left: 4px solid #3794ff; padding-left: .5rem; }
+  h3 { font-size: 1.0rem; margin-top: 1.4rem; color: #24292f; }
+  code { background: #f6f8fa; padding: .1em .35em; border-radius: 4px; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .92rem; }
+  th, td { border: 1px solid #d0d7de; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .note { background: #ddf4ff; border-left: 4px solid #3794ff; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .ok   { background: #e6ffec; border-left: 4px solid #1a7f37; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk { background: #ffebe9; border-left: 4px solid #cf222e; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk b:first-child { color: #cf222e; }
+  .filemeta { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; color: #57606a; margin: .2rem 0 .5rem; }
+  pre { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: .7rem .9rem; overflow-x: auto; font-size: .82rem; line-height: 1.5; }
+  pre code { background: none; padding: 0; font-size: 1em; }
+  .muted { color: #57606a; font-size: .92rem; }
+</style>
+</head>
+<body>
+<h1>위험한 곳에 테스트가 없었다 — 안전망 27건과 orchestrator 41% 분할</h1>
+<p><strong>날짜</strong> 2026-08-16 · <strong>커밋</strong> <code>1058a48</code> → <code>5d031eb</code>(15개) ·
+<strong>클라</strong> <code>v0.1.36</code> → <code>v0.1.38</code> ·
+<strong>범위</strong> orchestration · ws-transport · vscode-client · 문서 전반</p>
+<p class="filemeta">신설 <code>deepassist/{env_notes,turn_summary,subagent,transcript}.py</code> ·
+<code>tests/{test_bridge_roundtrip,test_subagent_lifecycle}.py</code> ·
+<code>deepassist-vscode/test/{chat-render.test.js,helpers/chat-dom.js}</code> ·
+<code>docs/concepts/{bridge-contract-testing,webview-render-testing}.html</code></p>
+
+<div class="note">
+<b>한 줄 요약</b> — 진행 표시 개편(<a href="2026-08-15_progress-streaming.html">전편</a>) 직후 구조를 훑었더니
+<b>커버리지 분포가 위험 분포와 정확히 반대</b>였다: 순수 함수 145줄에 20건, 동시성 314줄에 0건, 클라 화면 0건.
+막고 있던 것은 난이도가 아니라 <b>"인프라가 필요하다"는 틀린 전제</b>였다. 안전망을 먼저 깔고(27건),
+그 위에서 <code>orchestrator.py</code>를 1,665 → 974줄로 쪼갰다.
+</div>
+
+<h2 id="why">1. 발단 — 구조 리뷰가 가리킨 것</h2>
+
+<p>전편의 개편이 끝난 뒤 코드 구조를 점검했다. 가장 두드러진 것은 파일 크기가 아니라
+<b>커버리지와 위험의 어긋남</b>이었다.</p>
+
+<table>
+  <thead><tr><th>모듈</th><th>성격</th><th>당시 테스트</th></tr></thead>
+  <tbody>
+    <tr><td><code>reasoning.py</code> (145줄)</td><td>순수 문자열 처리</td><td>20건</td></tr>
+    <tr><td><code>ws/bridge.py</code> (314줄)</td><td>cross-loop Future · 취소 · deadline</td><td><b>0건</b></td></tr>
+    <tr><td><code>ws/handler.py</code> (223줄)</td><td>수신 루프 · 중지/리셋</td><td><b>0건</b></td></tr>
+    <tr><td><code>webview/chat/main.js</code> (1,363줄)</td><td>화면 렌더 전부</td><td><b>0건</b></td></tr>
+  </tbody>
+</table>
+
+<p><code>ws/CLAUDE.md</code>에는 오랫동안 <b>"테스트 스위트는 아직 없음"</b>이라 적혀 있었고, 그 영역의
+회귀는 매번 실사용에서 발견됐다. 그리고 전편의 회귀 3건도 전부 <b>클라 렌더</b>에서 나왔다 —
+<code>tsc</code>와 <code>node --check</code>를 통과한 채로.</p>
+
+<h2 id="insight">2. 열쇠 — "무엇이 필요한가"를 세어 보라</h2>
+
+<p>두 영역 모두 같은 이유로 막혀 있었고, 같은 방식으로 열렸다.</p>
+
+<table>
+  <thead><tr><th></th><th>믿고 있던 전제</th><th>실제 요구</th></tr></thead>
+  <tbody>
+    <tr><td><code>AsyncBridge</code></td><td>"WebSocket이 필요하다"</td>
+        <td>314줄 중 <code>self._ws</code>를 쓰는 곳은 <b>한 줄</b> — <code>await send_json(dict)</code></td></tr>
+    <tr><td>webview 렌더</td><td>"브라우저가 필요하다"</td>
+        <td>바깥 의존 5개 중 3개는 우리 전역(스텁 가능), 나머지는 <b>DOM</b>(jsdom이 제공)</td></tr>
+  </tbody>
+</table>
+
+<div class="ok">
+<b>결과</b> — 브리지 17건 · 렌더 10건, 합쳐 <b>0.7초</b>에 돌아간다. 네트워크도 VSCode도 필요 없다.
+방법론은 개념 문서 두 편으로 남겼다:
+<a href="../concepts/bridge-contract-testing.html">브리지 계약 테스트</a> ·
+<a href="../concepts/webview-render-testing.html">jsdom 렌더 테스트</a>.
+</div>
+
+<h3>특히 중요한 두 가지 설계</h3>
+<ul>
+  <li><b>루프를 흉내 내지 않고 진짜로 둘 돌린다.</b> cross-loop 실패(<code>call_soon_threadsafe</code>
+      누락)는 <b>단일 루프 테스트를 100% 통과한다.</b> 별도 스레드에 두 번째 루프를 띄워야만 잡힌다.</li>
+  <li><b>실제 <code>index.html</code>을 읽는다.</b> 손으로 만든 DOM은 "main.js가 참조하는 id가
+      index.html에 없다"는 부류를 영영 놓친다 — 테스트가 자기가 만든 세계에서만 옳아진다.</li>
+</ul>
+
+<h2 id="found">3. 안전망이 잡은 것 · 안전망도 못 잡은 것</h2>
+
+<table>
+  <thead><tr><th>#</th><th>결함</th><th>무엇이 잡았나</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>취소 경로의 도구 완료 통지가 <b>실제로는 나가지 못했다</b>. 취소 중에는
+        <code>await</code>가 즉시 되튕겨 <code>session.send()</code>가 끝까지 못 간다</td>
+        <td><b>개념 문서</b> — 브리지에 <code>send_soon</code>이 있는 이유가 그 문서에 적혀 있었고,
+        그것을 읽다가 내 코드가 같은 함정을 반복한 것을 발견</td></tr>
+    <tr><td>2</td><td><code>finish_turn</code>의 pending 마감이 <b><code>agent_complete</code>를 막을 수
+        있었다</b>(전송 실패 시 종료 통지 누락 → UI가 잠긴 채 "실행 중")</td>
+        <td>자체 점검 — "종료 경로에 코드를 추가했으면 뒤의 통지를 막지 않는가"</td></tr>
+    <tr><td>3</td><td>델타 병합 창이 <b>텍스트와 도구 카드의 순서를 뒤집을 수 있었다</b></td>
+        <td>자체 점검 — "버퍼를 넣었으면 다른 이벤트와의 순서"</td></tr>
+    <tr><td>4</td><td><code>_SUBAGENT_ACK_SECONDS</code> 임포트 누락(리팩터링 중)</td>
+        <td><b>아무것도 못 잡았다</b> — 279건이 전부 통과. 스폰↔종료를 <b>손으로 돌려</b> 발견</td></tr>
+  </tbody>
+</table>
+
+<div class="risk">
+<b>4번이 이번 작업의 가장 중요한 사건이다.</b> 테스트를 27건 늘린 직후에도,
+<b>테스트가 지나지 않는 경로</b>는 여전히 사람이 손으로 밟아야 드러났다. 커밋 전 자체 점검
+(<a href="../../CLAUDE.md">CLAUDE.md</a> "구현 후 회귀 점검")을 규칙으로 세워 둔 것이 실제로 값을 했다 —
+그 절차가 없었으면 배포됐을 것이다. 발견 즉시
+<code>tests/test_subagent_lifecycle.py</code> 9건으로 그 구멍을 메웠다.
+</div>
+
+<h2 id="quality">4. 테스트의 품질 — "썼다"와 "잡는다"는 다르다</h2>
+
+<p>이번에 <b>판별력 0인 테스트를 두 번 만들었다.</b> 둘 다 음성 대조(고친 코드를 되돌려 실패하는지
+확인)에서 드러났다.</p>
+
+<h3>① heartbeat 절대 상한 클램프</h3>
+<pre><code>t=0.01  heartbeat → now+0.4 = 0.41   (hard = 0.6)   → 클램프 없어도 0.41 ≤ 0.6   ✗ 판별 불가
+t=0.30  heartbeat → now+0.4 = 0.70   (hard = 0.6)   → 클램프 없으면 0.70 &gt; 0.6   ✓ 검출</code></pre>
+<p>요청 직후에 재면 <code>now + initial</code>이 아직 상한 안쪽이라, 클램프를 제거해도 통과했다.
+<b>상한에 가까워진 뒤</b> 연장하도록 고쳐서야 음성 대조가 실패했다.</p>
+
+<div class="warn">
+<b>덤으로 알게 된 것</b> — 이 계약은 <b>두 곳</b>에서 지켜진다(<code>heartbeat()</code>의 클램프와
+<code>request()</code> 대기 루프의 <code>min</code>). 그래서 한쪽만 제거하면 <b>결과는 여전히 옳다</b>.
+결과만 보는 테스트는 이중 방어 중 하나가 사라진 것을 알려주지 않는다 — 내부 상태 직접 단언이 필요했다.
+</div>
+
+<h3>② 도구 카드보다 텍스트가 먼저 나가는가</h3>
+<p>병합 창 기본값(0.04초)에 기대면 머신 속도에 따라 이미 flush돼 판별력이 사라진다.
+창을 60초로 고정해 "갇힌 상태"를 결정적으로 만든 뒤에야 검사가 성립했다.</p>
+
+<h2 id="split">5. 분할 — 클래스는 건드리지 않는다</h2>
+
+<p>안전망이 깔린 뒤 <code>orchestrator.py</code>를 쪼갰다. 원칙은 하나였다:
+<b>순수 함수 묶음만 옮기고 <code>Orchestrator</code>의 공개 형태는 그대로 둔다.</b>
+SDK 계약이 §11 미검증인 상태에서 구조를 흔들면, 깨졌을 때 "우리 탓인지 SDK 탓인지" 가릴 수 없다.</p>
+
+<table>
+  <thead><tr><th>모듈</th><th>줄</th><th>왜 여기로</th></tr></thead>
+  <tbody>
+    <tr><td><code>env_notes.py</code></td><td>132</td><td>SDK도 세션도 모르는 순수 문자열 조립. 전용 테스트가 이미 있었다</td></tr>
+    <tr><td><code>turn_summary.py</code></td><td>147</td><td>관측은 흐름 제어가 아니라 <b>로그 레벨만</b> 바꾼다 — 실행 경로와 결합이 없다</td></tr>
+    <tr><td><code>subagent.py</code></td><td>248</td><td>스폰·ack·회수 예산은 <b>한 세트로</b> 이해해야 한다. 상수와 라이프사이클을 같이 뒀다</td></tr>
+    <tr><td><code>transcript.py</code></td><td>281</td><td>전부 jsonl 파싱. 포맷 가정이 §11이라 <b>바뀔 때 이 파일만</b> 보게</td></tr>
+    <tr><td><code>orchestrator.py</code></td><td><b>974</b></td><td>남은 것: 옵션 조립 · 턴 루프 · SDK 메시지 번역</td></tr>
+  </tbody>
+</table>
+
+<div class="note">
+<b>이름을 바꾸지 않은 결정.</b> <code>subagent.py</code>의 식별자는 밑줄 접두사를 그대로 뒀다
+(<code>_SUBAGENT_TOOL_NAMES</code> 등). 스타일로는 공개 이름이 맞지만, 이 이름들은 CLAUDE.md 확산 표 ·
+<code>.env.sample</code> · 트러블슈팅 · 개념 문서 · 관측 문서가 <b>키로 참조</b>한다. 리네임은 동작을
+하나도 바꾸지 않으면서 문서 6곳을 건드리고 리비전 기록을 미묘하게 틀리게 만든다.
+<b>이름 유지가 드리프트가 적다</b> — 근거를 파일 docstring에 남겼다.
+</div>
+
+<h2 id="lineno">6. 문서에서 코드 줄번호를 걷어냈다 (56건)</h2>
+
+<p>리팩터링으로 파일이 줄자 문서의 <code>file.py:123</code> 참조가 무더기로 어긋났다.
+<b>이번 세션에만 세 번 고쳤고, 그중 두 번은 고치다가 더 틀리게 만들었다.</b></p>
+
+<pre><code>일괄 치환: "orchestrator.py:1149" → "orchestrator.py:1235"
+그런데 문서에는 이미 다른 항목이 1235를 쓰고 있었다
+  → 서로 다른 두 항목이 같은 줄을 가리킴 (항목별 재확인으로 복구)</code></pre>
+
+<p>세 번째에 이르러 <b>고칠 것은 또 하나의 번호가 아니라 참조 방식</b>이라고 판단했다.
+개념·관측 문서 4편에서 줄번호를 전부 제거하고 <b>심볼 이름</b>으로 바꿨다(ASCII 다이어그램은
+공백으로 대체해 열 정렬 보존). 심볼은 grep으로 즉시 찾히고 리팩터링에 드리프트하지 않는다.
+규칙은 <a href="../../CLAUDE.md">루트 CLAUDE.md</a>에 등재했다.</p>
+
+<h2 id="numbers">7. 숫자</h2>
+
+<table>
+  <thead><tr><th></th><th>전편 직후</th><th>지금</th></tr></thead>
+  <tbody>
+    <tr><td>서버 테스트</td><td>246</td><td><b>288</b></td></tr>
+    <tr><td>클라 테스트</td><td>0</td><td><b>10</b> (<code>npm test</code>)</td></tr>
+    <tr><td><code>orchestrator.py</code></td><td>1,665줄</td><td><b>974줄</b> (-41%)</td></tr>
+    <tr><td><code>ws/bridge.py</code> 커버리지</td><td>없음</td><td>핵심 계약 8종</td></tr>
+    <tr><td><code>docs/concepts/</code></td><td>3편</td><td>5편</td></tr>
+    <tr><td>클라 버전</td><td>v0.1.36</td><td>v0.1.38</td></tr>
+  </tbody>
+</table>
+
+<h2 id="lesson">8. 교훈</h2>
+
+<ol>
+  <li><b>"인프라가 필요해서 테스트 못 한다"를 만나면 무엇이 필요한지 세어 보라.</b> 두 번 다
+      실제 요구는 <b>메서드 하나</b>와 <b>DOM 하나</b>였다. 세어 보기 전에는 둘 다 불가능해 보였다.</li>
+  <li><b>커버리지의 분포를 위험의 분포와 비교하라.</b> 총량이 아니라 배치가 문제다 —
+      쉬운 곳에 몰려 있으면 숫자가 커도 사고는 그대로 난다.</li>
+  <li><b>테스트를 늘려도 "테스트가 지나지 않는 경로"는 남는다.</b> 커밋 전 자체 점검을
+      절차로 두는 것이 그 잔여를 잡는 유일한 수단이었다(§3-4번).</li>
+  <li><b>음성 대조 없이 "테스트를 썼다"고 하지 마라.</b> 이번에 판별력 0인 테스트를 두 번 만들었고,
+      둘 다 되돌려 보고서야 알았다.</li>
+  <li><b>같은 드리프트를 세 번 고치면, 고칠 것은 대상이 아니라 방식이다.</b> 줄번호 → 심볼.</li>
+</ol>
+
+<h2 id="left">9. 남은 것</h2>
+
+<table>
+  <thead><tr><th>항목</th><th>상태</th></tr></thead>
+  <tbody>
+    <tr><td><b>다중 클라 부하 실측</b></td><td>미완 — 스트리밍을 실측 전에 켰다. 관측·완화·복귀 경로는
+        <code>config.py</code> 주석 · <code>.env.sample</code> · <a href="../design/progress-streaming.html">설계안 §10</a>에</td></tr>
+    <tr><td>시각 확인(색·간격·스크롤 감)</td><td>미완 — jsdom은 레이아웃을 하지 않는다</td></tr>
+    <tr><td><code>run()</code> 282줄 · <code>_translate()</code> 203줄</td><td>미착수 — 함수 내부 분해는
+        제어 흐름을 건드려 위험이 한 단계 높다</td></tr>
+    <tr><td><code>Session</code> 32필드 → <code>TurnState</code></td><td>미착수 — diff 최대.
+        "<code>begin_turn</code>에서 비울 것/안 비울 것"을 타입 배치로 표현하는 이득</td></tr>
+    <tr><td><code>ws/handler.py</code> 수신 루프</td><td>여전히 테스트 0 — 실측 영역</td></tr>
+  </tbody>
+</table>
+
+<p class="muted">관련: <a href="2026-08-15_progress-streaming.html">전편 — 진행 표시 개편</a> ·
+<a href="../concepts/bridge-contract-testing.html">개념 — 브리지 계약 테스트</a> ·
+<a href="../concepts/webview-render-testing.html">개념 — jsdom 렌더 테스트</a> ·
+<a href="../module-map.md">모듈 지도</a></p>
+</body>
+</html>
