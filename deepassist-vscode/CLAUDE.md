@@ -253,6 +253,8 @@ marked·DOMPurify·progress.js는 스텁 — 검증 대상은 **렌더 배치**�
 추론 펼침→접힘 · 복사 범위(답변만) · 서브에이전트 요약 · **구버전 서버 폴백** ·
 `agent-current` id 수명.
 ⚠ 렌더를 바꾸면 **음성 대조**로 판별력을 확인할 것 — 되돌린 코드에서 그 테스트가 실패해야 한다.
+왜 이렇게 검증하는지·새 계약을 어떻게 추가하는지는 개념 문서
+[`docs/concepts/webview-render-testing.html`](../docs/concepts/webview-render-testing.html).
 
 ## 빌드
 
