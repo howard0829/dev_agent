@@ -95,13 +95,19 @@ TOOL_MAX_TIMEOUT = float(os.getenv("DEEPASSIST_TOOL_MAX_TIMEOUT", "1800"))
 # 토큰 단위 스트리밍(SDK `include_partial_messages`). 켜면 답변이 타이핑되듯 흐르고
 # 도구 사이 무음 구간이 사라진다.
 #
-# ⚠ **기본 off인 이유는 성능이 아니라 미검증이다.** 델타를 켜면 WS 메시지 수가 수십 배로
-#   늘고, 이 서버는 단일 프로세스·단일 이벤트 루프에 여러 사용자 세션을 함께 태운다 —
-#   과부하는 내 세션이 아니라 **남의 세션**의 위임 왕복·heartbeat·중지를 멈춘다.
-#   루트 CLAUDE.md의 "검증은 실측으로"에 따라, **다중 클라 tick 지연 실측을 통과하면
-#   기본값을 on으로 올린다**(설계안 docs/design/progress-streaming.html D6·§10).
-#   이 노브는 증상을 덮는 스위치가 아니라 그 실측을 위한 것이다.
-STREAM_PARTIAL = _bool("DEEPASSIST_STREAM_PARTIAL", False)
+# 기본 **on**(2026-08-15, 운영자 결정으로 승격 — 그전까지는 미검증을 이유로 off였다).
+#
+# ⚠ **다중 클라 부하 실측은 아직 하지 않았다.** 델타를 켜면 WS 메시지 수가 수십 배로 늘고,
+#   이 서버는 단일 프로세스·단일 이벤트 루프에 여러 사용자 세션을 함께 태운다 — 과부하는
+#   내 세션이 아니라 **남의 세션**의 위임 왕복·heartbeat·중지를 멈춘다.
+#   그래서 켜 두되 **관측과 되돌리기 경로를 함께** 남긴다:
+#     · 이상 징후: 위임 도구 타임아웃 증가 · heartbeat 지연 · 중지 버튼 반응 지연
+#       (특히 여러 명이 동시에 붙어 있을 때만 나타난다면 이것을 의심할 것)
+#     · 1차 완화: STREAM_COALESCE_SEC를 키운다(0.04 → 0.1). 프레임 수가 그만큼 준다.
+#     · 되돌리기: DEEPASSIST_STREAM_PARTIAL=0 → 완결 블록 단위 전송으로 즉시 복귀.
+#       기능이 사라질 뿐 답변은 그대로 나온다(중복 억제 규칙이 양쪽에서 옳다).
+#   실측 방법·기준은 설계안 docs/design/progress-streaming.html §10.
+STREAM_PARTIAL = _bool("DEEPASSIST_STREAM_PARTIAL", True)
 # 델타 병합 창(초). 토큰 하나마다 WS 프레임을 보내지 않고 이 시간만큼 모아 보낸다.
 # 0이면 병합하지 않는다(디버깅용). 메시지 경계·턴 종료에서는 창과 무관하게 flush한다.
 STREAM_COALESCE_SEC = float(os.getenv("DEEPASSIST_STREAM_COALESCE_SEC", "0.04"))

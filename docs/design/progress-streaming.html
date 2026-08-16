@@ -190,7 +190,7 @@
           <tr><td>0 · 계약 + 관측 로그</td><td><span class="chip srv">완료</span></td><td><code>protocol.py</code> <code>TOOL_CALL_START</code> · <code>_translate</code> 미분류 타입 관측(턴당 1회)</td></tr>
           <tr><td>1 · 도구 호출 시점 + 실패 가시화</td><td><span class="chip srv">완료</span></td><td><code>tools/delegated.py</code> <code>_emit_tool_start</code>/<code>_emit_tool_end</code> · <code>finish_turn</code> 고아 pending 마감</td></tr>
           <tr><td>2 · append 타임라인</td><td><span class="chip srv">완료</span> <span class="chip warn">런타임 미확인</span></td><td><code>webview/chat/main.js</code> <code>.agent-timeline</code> · vsix 0.1.37</td></tr>
-          <tr><td>3 · 토큰 스트리밍</td><td><span class="chip warn">배선 완료 · 기본 off</span></td><td><code>DEEPASSIST_STREAM_PARTIAL</code> · <code>textstream.AgentTextEmitter</code> — <b>§10 부하 실측 통과 시 기본 on으로 승격</b></td></tr>
+          <tr><td>3 · 토큰 스트리밍</td><td><span class="chip srv">기본 on</span> <span class="chip warn">부하 실측 미완</span></td><td><code>DEEPASSIST_STREAM_PARTIAL=1</code> · <code>textstream.AgentTextEmitter</code> — 되돌리기·완화 경로는 §10</td></tr>
           <tr><td>4 · <code>&lt;think&gt;</code> 일원화</td><td><span class="chip srv">완료</span></td><td><code>reasoning.ThinkSplitter</code>(서버 SSOT) · 클라 reasoning 접힘 영역 · <code>progress.js</code> 제거 로직 폐기</td></tr>
           <tr><td>후속 · ThinkingBlock</td><td><span class="chip off">보류</span></td><td>Phase 0 관측 로그가 수신 여부를 답한다(§12)</td></tr>
         </tbody>
@@ -198,7 +198,7 @@
     </div>
     <div class="callout warn">
       <p class="ct">남은 두 가지</p>
-      <p><b>① Phase 3 부하 실측</b>(§10) — 통과 전까지 <code>DEEPASSIST_STREAM_PARTIAL</code>은 기본 0이다. 이 노브는 증상을 덮는 스위치가 아니라 <b>승격 조건이 붙은 미검증 기능</b>이다.
+      <p><b>① Phase 3 부하 실측</b>(§10) — <b>아직 하지 않았다.</b> 운영자 결정으로 기능은 켜 두었으므로(2026-08-15), 실측은 <b>사후</b>로 남는다. 여러 명이 동시에 붙었을 때만 나타나는 도구 타임아웃·heartbeat 지연·중지 반응 지연은 이것부터 의심하고, 완화는 <code>STREAM_COALESCE_SEC</code> 상향 → <code>STREAM_PARTIAL=0</code> 순.
       <b>② 클라 런타임 확인</b> — 이 저장소에 DOM 테스트 환경이 없어 렌더는 VSCode에서 눈으로 봐야 한다(순서 보존 · pending→완료 전이 · 실패 카드 · 복사 · 구버전 서버 호환).</p>
     </div>
   </section>
@@ -362,8 +362,8 @@
           </tr>
           <tr>
             <td><b>D6</b></td>
-            <td><strong>스트리밍은 노브 뒤에서 실측 후 기본 on</strong> (<code>DEEPASSIST_STREAM_PARTIAL</code>)</td>
-            <td>단일 프로세스·단일 루프에 여러 사용자가 탄다 — 메시지 수 급증은 <strong>남의 세션</strong>을 멈춘다. 노브는 <em>실험·회귀 격리용</em>이며 증상 은폐용이 아님을 코드 주석에 명시하고, <strong>기본 on이 목표 상태</strong>다</td>
+            <td><strong>스트리밍은 노브를 두고 기본 on</strong> (<code>DEEPASSIST_STREAM_PARTIAL=1</code>)</td>
+            <td>단일 프로세스·단일 루프에 여러 사용자가 탄다 — 메시지 수 급증은 <strong>남의 세션</strong>을 멈춘다. <span class="chip warn">경위</span> 설계 시점에는 "실측 후 기본 on"이었으나 <b>2026-08-15 운영자 결정으로 실측 전에 켰다</b>. 노브는 그대로 남는다: 완화(<code>STREAM_COALESCE_SEC</code> 상향) → 되돌리기(<code>=0</code>). 되돌려도 답변 내용은 같고 흐름만 블록 단위가 된다</td>
           </tr>
           <tr>
             <td><b>D7</b></td>

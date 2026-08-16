@@ -98,11 +98,13 @@ core/infra를 바꿔야 하면 단독 수정 금지 — 루트 CLAUDE.md 확산 
 아래 둘은 **`_build_options()`에 배선만 되어 있고 런타임 검증이 안 됐다.** 관련 기능을 추가하기 전에
 설계 문서(`docs/design/architecture.md`)의 해당 절을 먼저 읽을 것.
 
-- **토큰 단위 스트리밍** — 배선 완료, **노브 뒤에서 기본 off**(`DEEPASSIST_STREAM_PARTIAL`).
+- **토큰 단위 스트리밍** — 배선 완료, **기본 on**(`DEEPASSIST_STREAM_PARTIAL=1`, 2026-08-15 승격).
   `_translate()`에 `StreamEvent` 분기가 있고 발송은 `textstream.AgentTextEmitter`로 모았다(중복
-  억제·채널 분리·델타 병합). ⚠ **기본 off인 이유는 성능이 아니라 미검증**이다 — 델타는 WS 메시지를
-  수십 배로 늘리는데 이 서버는 단일 루프에 여러 사용자를 태운다. **다중 클라 tick 지연 실측을
-  통과하면 기본값을 on으로 올린다**(`docs/design/progress-streaming.html` §10). 방어 패턴
+  억제·채널 분리·델타 병합). ⚠ **다중 클라 부하 실측은 아직 하지 않았다** — 델타는 WS 메시지를
+  수십 배로 늘리는데 이 서버는 단일 루프에 여러 사용자를 태운다. 여러 명이 붙었을 때만 나타나는
+  도구 타임아웃·heartbeat 지연·중지 반응 지연은 **이것부터 의심**하고, 완화는
+  `STREAM_COALESCE_SEC` 상향 → 그래도 남으면 `STREAM_PARTIAL=0`(답변은 그대로, 흐름만 블록 단위).
+  실측 방법·기준은 `docs/design/progress-streaming.html` §10. 방어 패턴
   (`type(msg).__name__`+`getattr`)은 새 분기에도 그대로 유지할 것.
 - **승인 게이트** — `canUseTool` → `approval_request`. SDK가 콜백을 부르려면 **세 조건이 함께** 필요하다:
   ① 스트리밍 입력(`run()`의 `_as_user_stream`) ② `PreToolUse` keep-alive 훅 ③ 대상 도구를

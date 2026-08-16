@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>2026-08-15 · 사후 요약에서 append 타임라인으로 — 진행 표시 전면 개편 (클라 v0.1.37)</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+  h1 { font-size: 1.5rem; border-bottom: 2px solid #d0d7de; padding-bottom: .4rem; }
+  h2 { font-size: 1.18rem; margin-top: 2rem; border-left: 4px solid #3794ff; padding-left: .5rem; }
+  h3 { font-size: 1.0rem; margin-top: 1.4rem; color: #24292f; }
+  code { background: #f6f8fa; padding: .1em .35em; border-radius: 4px; font-size: .9em; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .92rem; }
+  th, td { border: 1px solid #d0d7de; padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; }
+  .warn { background: #fff8c5; border-left: 4px solid #d4a72c; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .note { background: #ddf4ff; border-left: 4px solid #3794ff; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .ok   { background: #e6ffec; border-left: 4px solid #1a7f37; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk { background: #ffebe9; border-left: 4px solid #cf222e; padding: .6rem .8rem; margin: 1rem 0; border-radius: 4px; }
+  .risk b:first-child { color: #cf222e; }
+  .filemeta { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .8rem; color: #57606a; margin: .2rem 0 .5rem; }
+  pre { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 6px; padding: .7rem .9rem; overflow-x: auto; font-size: .82rem; line-height: 1.5; }
+  pre code { background: none; padding: 0; font-size: 1em; }
+  .muted { color: #57606a; font-size: .92rem; }
+</style>
+</head>
+<body>
+<h1>사후 요약에서 append 타임라인으로 — 진행 표시 전면 개편</h1>
+<p><strong>날짜</strong> 2026-08-15 · <strong>커밋</strong> <code>e63d311</code> → <code>5666569</code>(+ 기능 활성화) ·
+<strong>클라</strong> <code>v0.1.35</code> → <code>v0.1.37</code> ·
+<strong>범위</strong> orchestration · tools · ws-transport · vscode-client</p>
+<p class="filemeta">신설 <code>deepassist/reasoning.py</code> · <code>deepassist/textstream.py</code> ·
+<code>docs/design/progress-streaming.html</code> ·
+테스트 <code>tests/test_tool_call_events.py</code> · <code>tests/test_reasoning_split.py</code> · <code>tests/test_text_stream.py</code><br>
+수정 <code>deepassist/{protocol,config,orchestrator}.py</code> · <code>deepassist/ws/session.py</code> ·
+<code>deepassist/tools/delegated.py</code> ·
+<code>deepassist-vscode/webview/chat/{main.js,progress.js,styles.css}</code> ·
+<code>deepassist-vscode/src/{extension.ts,connection/ws-client.ts}</code></p>
+
+<div class="note">
+<b>한 줄 요약</b> — UI가 "SDK가 완성해 넘긴 메시지를 <b>사후에 요약</b>"하는 구조였다. 그래서 도구가
+도는 동안 화면이 멈추고, 도구 사이의 서술이 <b>덮어쓰기로 사라지고</b>, 실패한 도구는 흔적조차 남지
+않았다. 텍스트·도구·서브에이전트가 도착 순서대로 쌓이는 <b>append-only 타임라인</b>으로 바꾸고,
+토큰 델타와 <code>&lt;think&gt;</code> 채널 분리를 함께 얹었다.
+</div>
+
+<h2 id="symptom">1. 증상 — 다섯 가지가 한 뿌리였다</h2>
+<table>
+  <thead><tr><th>#</th><th>사용자가 본 것</th><th>실제로 일어난 일</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>도구가 도는 동안 화면이 멈춘다(긴 <code>bash</code>·빌드는 수십 초)</td>
+        <td>도구 이벤트가 <b>완료 후 1회</b>뿐. 시작을 알리는 신호가 없었다</td></tr>
+    <tr><td>2</td><td><code>텍스트 → 도구 → 텍스트</code>로 답하면 <b>앞 서술이 사라진다</b></td>
+        <td>서버는 블록 단위로 보내는데 클라가 <code>innerHTML</code>을 매번 교체했다</td></tr>
+    <tr><td>3</td><td>턴이 끝나면 중간 기록이 최종 화면에도 없다</td>
+        <td><code>agent_complete.response</code>가 버블 전체를 다시 덮어썼다</td></tr>
+    <tr><td>4</td><td>도구가 실패하면 "그냥 멈춘 것"처럼 보인다</td>
+        <td>완료 통지가 <b>성공 경로에만</b> 있었다. 타임아웃·연결끊김·취소는 무음</td></tr>
+    <tr><td>5</td><td>같은 답변인데 채팅과 진행 패널이 <b>다르게</b> 보인다</td>
+        <td><code>&lt;think&gt;</code> 처리가 클라 두 곳으로 갈려 한쪽만 지웠다</td></tr>
+  </tbody>
+</table>
+
+<h2 id="cause">2. 원인 — 상류와 하류의 계약 불일치</h2>
+<p>다섯 증상의 공통 뿌리는 <b>같은 데이터에 대해 서버와 클라가 다른 계약을 가정</b>한 것이다.</p>
+<ul>
+  <li><b>서버</b>: <code>agent_text</code>를 <b>블록 단위</b>로 보낸다(한 블록 = 한 조각).</li>
+  <li><b>클라</b>: 받은 텍스트가 <b>누적 전문</b>이라고 보고 매번 교체한다.</li>
+</ul>
+<p>둘 중 <b>상류가 옳았다</b>. 그래서 하류를 고쳤다 — 반대로 서버가 매번 누적 전문을 재전송하게
+만들면 토큰 델타를 켜는 순간 대역폭이 O(n²)가 된다.</p>
+<p>도구 쪽은 이벤트 자체가 부족했다. <code>tool_call_update</code>는 <code>_delegate</code>가
+<b>성공 경로에서만</b> 보냈으므로, "실행 중"도 "실패"도 표현할 수 없었다.</p>
+
+<h2 id="design">3. 설계에서 바뀐 것 — 실측 6건을 1건으로</h2>
+<p>초안은 착수 전에 SDK 계약 6가지를 실측하도록 요구했다(<code>tool_use_id</code> 전달 여부,
+<code>ToolUseBlock</code> 순서, 델타 구조·중복, <code>ResultMessage.result</code> 관계,
+<code>ThinkingBlock</code> 수신). 검토 결과 <b>대부분은 실측이 아니라 설계로 없앨 수 있었다.</b></p>
+<table>
+  <thead><tr><th>원래 가정</th><th>어떻게 없앴나</th></tr></thead>
+  <tbody>
+    <tr><td><code>@tool</code> handler가 <code>tool_use_id</code>를 받는가<br><code>ToolUseBlock</code>이 실행보다 먼저 나오는가</td>
+        <td><b>설계로 제거</b> — 도구 시작·완료를 <b><code>_delegate</code> 양끝</b>에서 보내고 <code>call_id</code>도 거기서 발급한다. 그 함수는 위임 왕복의 양끝이라 <b>순서가 정의상 보장</b>되고 SDK 가정이 0이다</td></tr>
+    <tr><td><code>ResultMessage.result</code>와 마지막 블록의 관계</td>
+        <td><b>방어 규칙</b> — "마지막 세그먼트와 같으면 무시, 다르면 append". 관계가 무엇이든 옳다</td></tr>
+    <tr><td>델타와 완결본의 중복 여부</td>
+        <td><b>방어 규칙</b> — "델타를 보낸 <code>block_id</code>는 완결본에서 재전송 안 함". 중복이 없으면 no-op</td></tr>
+    <tr><td>델타 메시지 구조 · <code>ThinkingBlock</code> 수신</td>
+        <td><b>관측으로 이동</b> — <code>_translate</code>에 미분류 타입 로깅(턴당 1회)을 넣었다</td></tr>
+  </tbody>
+</table>
+<div class="note">
+<b>왜 스파이크 대신 로그인가</b> — 스파이크는 한 번 보고 버리는 정보라 <b>회귀를 잡지 못하고</b>,
+같은 질문이 SDK 업그레이드마다 반복된다. 게다가 스파이크가 필요해 보였던 이유 자체가
+"<code>_translate</code>의 미분류 블록에 로그가 없다"는 것이었다 — 고칠 것은 또 하나의 추측이 아니라
+<b>판별 수단</b>이다. 대가는 도구 커버리지다: <code>rag_search</code>·서브에이전트 스폰은 pending 카드를
+갖지 않는다(각각 즉시 완료 / <code>agent_activity</code> 패널이 담당).
+</div>
+
+<h2 id="changes">4. 구현</h2>
+
+<h3>4.1 도구 — 시작 이벤트와 모든 종료 경로 (서버)</h3>
+<pre><code>_delegate(session, tool, args)
+  ├─ call_id = session.open_tool_call(tool)         # 발급·추적
+  ├─ tool_call_start {call_id, tool_name, arguments} ← UI가 pending 카드를 세운다
+  ├─ await bridge.request(...)                       # 클라 왕복
+  └─ tool_call_update {call_id, ok, result_preview, duration}
+       성공 · 보고된 실패 · 타임아웃 · 연결끊김 · 취소  ← 전부 이 경로</code></pre>
+<ul>
+  <li>취소 경로는 <code>_emit_tool_end_quietly</code>를 쓴다. <code>Exception</code>만 잡으므로
+      <b><code>CancelledError</code>는 그대로 전파</b>된다 — 전송 실패가 취소를 가리면 취소 semantics가 깨진다.</li>
+  <li><code>finish_turn</code>이 남은 pending을 <b>미완으로 마감</b>한다(고아 카드 0).</li>
+</ul>
+<div class="warn">
+<b>턴 경계에서 비우면 안 되는 것</b> — <code>open_tool_calls</code>와 <code>call_id</code> 시퀀스는
+<code>begin_turn</code>에서 초기화하지 <b>않는다</b>. 비우면 이전 턴 pending이 마감되지 않은 채
+추적에서만 사라지고, 번호를 재사용하면 <b>지각 결과가 남의 카드를 갱신</b>한다.
+</div>
+
+<h3>4.2 렌더 — 덮어쓰기에서 append로 (클라)</h3>
+<p><code>.agent-timeline</code> 하나에 텍스트 세그먼트·도구 카드·서브에이전트 요약이
+<b>도착 순서대로</b> 쌓인다. 세그먼트 키는 서버가 주는 <code>block_id</code>다.</p>
+<ul>
+  <li><code>agent_complete</code>는 더 이상 전체를 덮어쓰지 않는다(§3의 방어 규칙).</li>
+  <li>서브에이전트는 라이브 패널에서 사라져도 <b>타임라인에 요약 1줄</b>이 남는다.</li>
+  <li><code>call_id</code>가 없거나 시작을 못 본 도구는 <b>종전 expander로 안전 강등</b> — 구버전 서버와도 붙는다.</li>
+</ul>
+<div class="warn">
+<b>함께 고친 것</b> — 복사 버튼이 <code>.message-content</code>만 캡처하는데 본문이 타임라인으로
+옮겨가 <b>리치텍스트 복사가 빈 클립보드가 될 상태</b>였다. <code>.agent-seg</code> 우선으로 바꿨다
+(도구 카드·추론은 여전히 제외).
+</div>
+
+<h3>4.3 토큰 스트리밍 — 발송 창구를 하나로</h3>
+<p>텍스트가 두 경로(완결 <code>AssistantMessage</code> / <code>StreamEvent</code> 델타)로 오므로,
+각자 보내면 중복 아니면 누락이 된다. <code>textstream.AgentTextEmitter</code>로 모아
+<b>규칙 하나</b>로 판정한다.</p>
+<table>
+  <thead><tr><th>규칙</th><th>내용</th><th>왜 안전한가</th></tr></thead>
+  <tbody>
+    <tr><td>중복 억제</td><td>델타로 나간 텍스트 블록은 완결본에서 재전송하지 않는다</td>
+        <td>스트리밍이 꺼져 있으면 그 수가 항상 0 → <b>종전과 동일 동작</b></td></tr>
+    <tr><td>채널 전환 = 새 세그먼트</td><td>한 <code>block_id</code>에 answer/reasoning을 섞지 않는다</td>
+        <td>섞으면 클라 세그먼트가 서로를 덮어쓴다</td></tr>
+    <tr><td>델타 병합</td><td>크기(400자)·경과 시간으로 흘려보낸다. <b>타이머 없음</b></td>
+        <td>세션마다 백그라운드 flush 태스크를 띄우면 그 자체가 다중 클라 부하이자 취소 대상</td></tr>
+  </tbody>
+</table>
+<p><code>finish_turn</code>은 잔여 텍스트를 <code>agent_complete</code> <b>앞에서</b> flush한다 —
+뒤에 도착하면 클라가 이미 턴을 닫아 그 텍스트를 버린다(병합 창이 삼킨 것처럼 보인다).</p>
+
+<h3>4.4 <code>&lt;think&gt;</code> — 지우지 않고 나눈다</h3>
+<p><code>reasoning.ThinkSplitter</code>가 서버에서 <code>answer</code>/<code>reasoning</code>으로
+<b>분류만</b> 한다. 삭제는 은폐이므로 UI가 접힌 영역에 보여준다.</p>
+<pre><code>"앞&lt;thi"  +  "nk&gt;추론&lt;/think&gt;뒤"     ← 태그가 델타 경계에 걸린 경우
+   └ 접두사 꼬리를 다음 입력까지 보류 → 본문에 "&lt;thi"가 새지 않는다
+   └ close()에서 남김없이 flush (닫히지 않고 끝나면 reasoning으로 마감)</code></pre>
+<p>클라 <code>progress.js</code>의 정규식 제거 로직은 <b>폐기</b>했다 — 규칙이 서버 한 곳으로 갔으므로
+지울 것이 없다. 이것이 증상 5(두 화면 불일치)의 근본 제거다.</p>
+<div class="note">
+<b>후속과의 연결점</b> — SDK 확장 사고(<code>ThinkingBlock</code>)가 실제로 온다는 것이 관측되면
+<b>같은 <code>reasoning</code> 채널로 합류</b>시키면 된다. 클라는 다시 바꾸지 않는다. 그래서 D5를
+"제거"가 아니라 "채널 분리"로 설계했다.
+</div>
+
+<h2 id="verify">5. 검증</h2>
+<table>
+  <thead><tr><th>수단</th><th>내용</th></tr></thead>
+  <tbody>
+    <tr><td>계약 테스트 신설</td>
+        <td><code>test_tool_call_events.py</code>(7) 시작·종료 짝 / <code>test_reasoning_split.py</code>(12) 청크 경계·미닫힘 / <code>test_text_stream.py</code>(11) 중복 억제·병합. <b>전체 246 passed</b></td></tr>
+    <tr><td><b>음성 대조</b></td>
+        <td>수정 전 코드(<code>git stash</code>)에 도구 이벤트 테스트를 돌려 <b>5/7 실패</b> 확인. 통과한 2건은 이번 변경과 무관한 기존 계약(<code>turn_done</code> 가드·timeout 전달)이라 통과가 정상이다</td></tr>
+    <tr><td>배선 확인</td>
+        <td>가짜 SDK 메시지로 <code>_translate</code>를 돌려 ① <code>&lt;think&gt;</code> 3세그먼트 분리 ② 델타 후 완결본 미재전송 ③ <code>ThinkingBlock</code>이 관측 로그에 <b>턴당 1회만</b> 기록되는 것을 확인</td></tr>
+    <tr><td>정적</td><td><code>py_compile</code> 전체 · <code>tsc --noEmit</code> 0 · <code>node --check</code> 통과</td></tr>
+  </tbody>
+</table>
+
+<div class="risk">
+<b>미확인 — 반드시 알고 있을 것</b>
+<ul>
+  <li><b>다중 클라 부하 실측을 하지 않았다.</b> 델타는 WS 메시지 수를 수십 배로 늘리고, 이 서버는
+      단일 이벤트 루프에 여러 사용자를 태운다. 설계 시점 계획은 "실측 후 기본 on"이었으나
+      <b>운영자 결정으로 실측 전에 켰다</b>(아래 §6). 실측은 사후로 남는다.</li>
+  <li><b>클라 렌더는 런타임 미확인이다.</b> 이 저장소에 DOM 테스트 환경이 없어 문법·타입 검사까지만
+      했다. VSCode에서 확인할 것: 순서 보존 · pending→완료 전이 · 실패 카드 · 복사 · 구버전 서버 호환.</li>
+</ul>
+</div>
+
+<h2 id="operate">6. 운영 — 켜 둔 상태에서 무엇을 보고 어떻게 되돌리나</h2>
+<p><code>DEEPASSIST_STREAM_PARTIAL=1</code>(기본)로 배포한다. 부하 실측이 없으므로
+<b>관측과 되돌리기 경로를 미리 정해 둔다.</b></p>
+<table>
+  <thead><tr><th>단계</th><th>무엇을</th><th>왜</th></tr></thead>
+  <tbody>
+    <tr><td>① 관측</td><td>위임 도구 타임아웃 증가 · heartbeat 지연 · <b>중지 버튼 반응 지연</b>.
+        <b>여러 명이 동시에 붙었을 때만</b> 나타나면 이것을 의심</td>
+        <td>이벤트 루프 포화는 내 세션이 아니라 <b>남의 세션</b>에서 먼저 드러난다</td></tr>
+    <tr><td>② 완화</td><td><code>DEEPASSIST_STREAM_COALESCE_SEC</code> 0.04 → 0.1</td>
+        <td>스트리밍을 끄지 않고 <b>프레임 수만</b> 줄인다. 체감은 약간 덜 매끄러워질 뿐</td></tr>
+    <tr><td>③ 되돌리기</td><td><code>DEEPASSIST_STREAM_PARTIAL=0</code> + 재기동</td>
+        <td>완결 블록 단위 전송으로 복귀. <b>답변 내용은 그대로</b>고 흐름만 블록 단위가 된다
+        (중복 억제 규칙이 양쪽에서 옳기 때문)</td></tr>
+  </tbody>
+</table>
+<div class="warn">
+<b>이 노브를 "증상 끄기"로 쓰지 말 것.</b> ③으로 되돌렸다면 그것은 <b>부하 문제가 실재한다는 관측
+결과</b>이므로, 끄고 끝내지 말고 수치(동시 접속 수·tick 지연)를 남긴 뒤 병합 창 튜닝이나 발송
+경로 개선으로 되돌아올 것. 근본 원인을 남긴 채 기능만 끄는 것은 이 저장소가 반복해서 겪은 사고다.
+</div>
+
+<h2 id="ripple">7. 문서 · 계약 확산</h2>
+<ul>
+  <li><b>프로토콜</b> — <code>tool_call_start</code> 신설, <code>tool_call_update</code>에
+      <code>call_id</code>·<code>ok</code> 추가, <code>agent_text</code>에 <code>block_id</code>·
+      <code>delta</code>·<code>channel</code> 추가. <b>전부 추가만</b> 했고 기존 필드는 제거·재해석하지
+      않았다 — 그래서 <b>서버만 먼저 배포해도 안전</b>하다(구버전 확장은 미등록 타입을 무시한다).</li>
+  <li><b>살아있는 문서</b> — <code>architecture.md/html</code> §6·§7·§8·§11.2 ·
+      <code>memory/onboarding.html</code> · <code>deepassist/CLAUDE.md</code> "미완 골격"을 같은 커밋에서 갱신.
+      작업 중 <code>include_partial_messages</code>·<code>cwd</code>·<code>tool_use</code> 매핑의
+      <b>기존 드리프트 3건</b>도 함께 정정했다.</li>
+  <li><b>설계 문서</b> — <code>docs/design/progress-streaming.html</code>(결정 D1–D7과 기각안, 단계별
+      계획, 리스크). §00에 구현 상태 표가 있다.</li>
+</ul>
+
+<h2 id="lesson">8. 교훈</h2>
+<ol>
+  <li><b>"실측이 필요하다"는 판단도 설계 대상이다.</b> 6건 중 5건은 <em>어느 결과가 나와도 옳은</em>
+      규칙이나, 우리가 소유한 지점으로 발송을 옮기는 것으로 사라졌다. 착수 비용이 크게 느껴지면
+      가정을 줄일 설계가 있는지 먼저 본다.</li>
+  <li><b>계약이 어긋나면 어느 쪽이 옳은지부터 정한다.</b> 이번엔 상류(블록 단위 전송)가 옳았고
+      하류를 고쳤다. 반대로 했으면 스트리밍에서 대역폭이 터졌을 것이다.</li>
+  <li><b>성공 경로만 통지하는 코드는 실패를 안 보이게 만든다.</b> 시작·종료를 짝으로 두면
+      "고아 pending 0"이라는 <b>검사 가능한 불변식</b>이 생긴다.</li>
+  <li><b>같은 규칙이 두 곳에 있으면 반드시 갈라진다.</b> <code>&lt;think&gt;</code>가 그랬다. SSOT를
+      서버로 옮기니 표면이 늘어도 어긋나지 않는다.</li>
+</ol>
+
+<p class="muted">관련: <a href="../design/progress-streaming.html">설계안</a> ·
+<a href="../design/architecture.md">아키텍처 §7·§11</a> ·
+<a href="../../memory/onboarding.html">온보딩</a></p>
+</body>
+</html>

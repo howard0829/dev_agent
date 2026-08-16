@@ -366,7 +366,7 @@ sequenceDiagram
         <thead><tr><th>Agent SDK (yield / callback)</th><th>UI 프로토콜 메시지</th><th>비고</th></tr></thead>
         <tbody>
           <tr><td>AssistantMessage · text 블록</td><td><code>agent_text</code></td><td><b>현재 경로</b> — 블록 하나당 1건(<code>is_final=False</code>)</td></tr>
-          <tr><td>StreamEvent · text_delta</td><td><code>agent_text</code>(토큰 델타 · <code>delta=true</code>)</td><td>배선 완료, <b>기본 off</b> — <code>DEEPASSIST_STREAM_PARTIAL</code>. 발송은 <code>textstream.AgentTextEmitter</code> 단독(델타로 나간 블록은 완결본에서 재전송 안 함). 승격 조건은 <a href="progress-streaming.html">설계안</a> §10 실측</td></tr>
+          <tr><td>StreamEvent · text_delta</td><td><code>agent_text</code>(토큰 델타 · <code>delta=true</code>)</td><td><b>기본 on</b> — <code>DEEPASSIST_STREAM_PARTIAL=1</code>. 발송은 <code>textstream.AgentTextEmitter</code> 단독(델타로 나간 블록은 완결본에서 재전송 안 함). ⚠ 다중 클라 부하 실측 미완 — 되돌리기·완화 경로는 <a href="progress-streaming.html">설계안</a> §10</td></tr>
           <tr><td>AssistantMessage · tool_use</td><td>(직접 발송 없음 — 로깅·서브에이전트 감지)</td><td><code>tool_call_update</code>는 <b>도구 완료 후</b> <code>tools/delegated.py</code>가 발송. 호출 시점 노출은 설계안 Phase 1</td></tr>
           <tr><td>위임 MCP handler 내부</td><td><code>tool_request</code> → <code>tool_result</code></td><td>실제 위임 왕복</td></tr>
           <tr><td>파일 수정(side_effects)</td><td><code>modified_file_diff</code></td><td>도구 결과 직후 즉시</td></tr>
@@ -407,7 +407,7 @@ sequenceDiagram
     permission_mode=<span class="s">"default"</span>,                   <span class="c"># canUseTool 승인 게이트</span>
     agents={...},                                <span class="c"># subagents (선택)</span>
     skills=<span class="s">"all"</span>,                              <span class="c"># skills 로드</span>
-    include_partial_messages=config.STREAM_PARTIAL,  <span class="c"># 기본 off — 실측 후 승격(§11.2)</span>
+    include_partial_messages=config.STREAM_PARTIAL,  <span class="c"># 기본 on (§11.2 · 부하 실측 미완)</span>
     cwd=config.AGENT_CWD,                        <span class="c"># 전 세션 공유 <b>고정</b> 경로 — 클라 경로 아님</span>
     env={<span class="s">"ANTHROPIC_BASE_URL"</span>: litellm_url,
          <span class="s">"ANTHROPIC_AUTH_TOKEN"</span>: token},

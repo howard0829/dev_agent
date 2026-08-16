@@ -135,7 +135,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 1. 사용자 프롬프트        클라 → 서버 : user_message(prompt, workspace, provider_config …)
 2. 세션 준비              DeepAssist: ClaudeAgentOptions 조립(위임 MCP + RAG MCP + skills + system_prompt)
 3. 에이전트 실행          for msg in query(prompt, options):
-     - StreamEvent(text_delta)      → agent_text{delta:true}  (STREAM_PARTIAL=1일 때만)
+     - StreamEvent(text_delta)      → agent_text{delta:true}  (기본 경로 · STREAM_PARTIAL)
      - AssistantMessage(text 블록)  → agent_text  (델타로 이미 나간 블록은 재전송 안 함)
      - AssistantMessage(tool_use)   → 도구 로깅 · 서브에이전트 스폰 감지
        └─ (위임 도구면) handler가 tool_request↔tool_result 왕복 수행
@@ -154,7 +154,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 | Agent SDK (yield/callback) | UI 프로토콜 메시지 | 비고 |
 |---|---|---|
 | `AssistantMessage` text 블록 | `agent_text` | **현재 경로** — 블록 하나당 1건(`is_final=False`) |
-| `StreamEvent` content_block_delta(text_delta) | `agent_text`(토큰 델타 · `delta=true`) | 배선 완료, **기본 off** — `DEEPASSIST_STREAM_PARTIAL`. 발송은 `textstream.AgentTextEmitter`가 단독 담당(델타로 나간 블록은 완결본에서 **재전송하지 않는다**). 기본값 승격 조건은 [설계안](progress-streaming.html) §10 실측 |
+| `StreamEvent` content_block_delta(text_delta) | `agent_text`(토큰 델타 · `delta=true`) | **기본 on** — `DEEPASSIST_STREAM_PARTIAL=1`. 발송은 `textstream.AgentTextEmitter`가 단독 담당(델타로 나간 블록은 완결본에서 **재전송하지 않는다**). ⚠ 다중 클라 부하 실측은 미완 — 되돌리기·완화 경로는 [설계안](progress-streaming.html) §10 |
 | `AssistantMessage` tool_use 블록 | (직접 발송 없음 — 로깅·서브에이전트 감지) | `tool_call_update`는 **도구 완료 후** `tools/delegated.py`가 발송한다. 호출 시점 노출은 설계안 Phase 1 |
 | 위임 MCP handler 내부 | `tool_request` → `tool_result` | 실제 위임 왕복 |
 | 파일 수정 감지(side_effects) | `modified_file_diff` | 도구 결과 직후 즉시 |
@@ -196,7 +196,7 @@ options = ClaudeAgentOptions(
     permission_mode="default",                   # canUseTool로 위험작업 승인 게이트
     agents={...},                                # subagents (선택)
     skills="all" 또는 ["..."],                    # skills 디렉토리 로드
-    include_partial_messages=config.STREAM_PARTIAL,  # 기본 off — 실측 후 승격(§11.2)
+    include_partial_messages=config.STREAM_PARTIAL,  # 기본 on (§11.2 · 부하 실측 미완)
     cwd=config.AGENT_CWD,                        # 전 세션 공유 **고정** 경로 — 클라 경로 아님
     env={"ANTHROPIC_BASE_URL": litellm_url,
          "ANTHROPIC_AUTH_TOKEN": token},         # 또는 프로세스 환경
@@ -269,7 +269,7 @@ options = ClaudeAgentOptions(
 | | 종결 `subtype` = `success`/`error_max_turns`/`error_during_execution` | `_TERMINAL_RESULT_SUBTYPES` `[L-1]` | 종료 판정이 흔들림 | 예상 밖 값은 **WARNING만** 남기고 break 유지 |
 | | `session_id` 필드명 | `_translate` 상단 | 트랜스크립트 회수·`resume` 실패 | 메시지 종류와 무관하게 상단에서 1회 수집, 미관측 시 WARNING |
 | | `ToolResult.content` 형태가 SDK 버전마다 다름 | `_stringify_tool_result` | 도구 결과 직렬화 실패 | 문자열/리스트/객체 다형 처리 |
-| | 토큰 스트리밍(`include_partial_messages=True`) 시 늘어나는 메시지 종류 | `_build_options` · `_translate`의 `StreamEvent` 분기 | 델타가 화면에 안 뜨거나 완결본과 겹쳐 두 번 보임 | 노브 기본 off(`DEEPASSIST_STREAM_PARTIAL`) + **미분류 이벤트·델타 종류를 턴당 1회 INFO로 관측**(설계안 D7). 중복은 "델타로 나간 블록은 완결본에서 재전송 안 함" 규칙이 흡수한다 |
+| | 토큰 스트리밍(`include_partial_messages=True`) 시 늘어나는 메시지 종류 | `_build_options` · `_translate`의 `StreamEvent` 분기 | 델타가 화면에 안 뜨거나 완결본과 겹쳐 두 번 보임 | **미분류 이벤트·델타 종류를 턴당 1회 INFO로 관측**(설계안 D7) + 되돌리기 노브(`DEEPASSIST_STREAM_PARTIAL=0`). 중복은 "델타로 나간 블록은 완결본에서 재전송 안 함" 규칙이 흡수한다 |
 | **서브에이전트** | 스폰/회수 도구명이 `Task*`·`Agent*` **두 계열**(v2.1.63 개명) | `_SUBAGENT_TOOL_NAMES` · `_SUBAGENT_HARVEST_TOOLS` | 회수 도구 미승인 → 모델이 결과를 못 읽고 예고문으로 턴 종료 | **양쪽 이름을 모두 등재**(없는 이름은 무해). 스폰·조회·수확·중단을 **한 세트로** 승인 |
 | | 백그라운드 스폰은 완료를 ToolResult로 보고하지 않는다(ack만 0.0s) | `_SUBAGENT_ACK_SECONDS` 주변 | 종료 신호를 기다릴 수 없음 | 유한 예산 drain + 서버측 산출물 수집(활동 기반 연장 + 절대 상한) |
 | | 터미널 `ResultMessage` 이후 CLI가 도구 결과를 쓸 수 없다(`ProcessTransport is not ready for writing`) | `_end_gate` · §13 판정 | 기다려도 산출물이 오지 않음(5개를 239초 기다렸다 전부 버린 사례) | 서브에이전트 대기 **폐지** — 회수는 턴 안에서만. 못 했으면 그 작업은 이미 잃은 것 |
