@@ -462,6 +462,10 @@
         el.className = 'reasoning-seg';
         el.dataset.block = bid;
         el.dataset.raw = '';
+        // **흐르는 동안은 펼쳐 둔다.** 접어 두면 추론에 20~30초를 쓰는 모델에서 화면이
+        // 그대로 멈춰 있어, 이번 개편이 없애려던 "무음 구간"이 추론 구간에 그대로 남는다.
+        // 답변이 시작되거나 도구가 호출되면(=추론 국면 종료) collapseReasoning()이 접는다.
+        el.open = true;
         const summary = document.createElement('summary');
         summary.textContent = '💭 추론 과정';
         el.appendChild(summary);
@@ -469,6 +473,20 @@
         body.className = 'reasoning-body';
         el.appendChild(body);
         return el;
+    }
+
+    /** 추론 국면이 끝났다 — 펼쳐 둔 추론 세그먼트를 접는다(내용은 그대로 남는다).
+     *  `except`로 지정한 요소는 건드리지 않는다(방금 갱신 중인 세그먼트). */
+    function collapseReasoning(except) {
+        chatMessages.querySelectorAll('.reasoning-seg[open]').forEach((el) => {
+            if (el !== except) el.open = false;
+        });
+    }
+
+    /** 추론 본문은 max-height로 잘려 있다 — 새 델타가 붙으면 아래로 따라간다.
+     *  ⚠ 사용자가 위로 스크롤해 읽는 중이면 따라가지 않는다(읽던 위치를 뺏지 않는다). */
+    function followReasoningTail(body, wasNearBottom) {
+        if (wasNearBottom) body.scrollTop = body.scrollHeight;
     }
 
     /** 이 버블의 텍스트 세그먼트를 순서대로 이어붙인 markdown 원본(복사용). */
@@ -495,6 +513,7 @@
         const isReasoning = payload.channel === 'reasoning';
         let seg = timeline.querySelector(
             `${isReasoning ? '.reasoning-seg' : '.agent-seg'}[data-block="${CSS.escape(bid)}"]`);
+        const created = !seg;
         if (!seg) {
             seg = isReasoning ? buildReasoningSeg(bid) : document.createElement('div');
             if (!isReasoning) {
@@ -506,7 +525,17 @@
         }
         seg.dataset.raw = payload.delta ? (seg.dataset.raw || '') + text : text;
         const body = isReasoning ? seg.querySelector('.reasoning-body') : seg;
+        // 갱신 **전에** 바닥 근처였는지 재둔다 — 갱신 후엔 scrollHeight가 이미 늘어나 판정이 깨진다.
+        const nearBottom = isReasoning
+            && (body.scrollHeight - body.scrollTop - body.clientHeight) < 32;
         body.innerHTML = mdRender(seg.dataset.raw);
+        if (isReasoning) {
+            followReasoningTail(body, nearBottom);
+        } else if (created) {
+            // 답변 세그먼트가 **새로 생겼다** = 추론 국면 종료. 델타마다 부르지 않는 이유는
+            // 스트리밍에서 초당 수십 회 DOM 질의가 되기 때문 — 경계에서 한 번이면 충분하다.
+            collapseReasoning();
+        }
         // 복사용 markdown 원본 — 세그먼트 전체를 이어붙여 재구성.
         el.dataset.mdSource = collectMdSource(el);
         // 회귀 패치 — id 제거는 agent_complete가 단독 담당.
@@ -550,6 +579,9 @@
                     : pendingDiffs;
                 el.appendChild(buildModifiedFiles(payload.modified_files, diffs));
             }
+            // 턴이 끝났다 — 펼쳐 둔 추론은 모두 접는다. 최종 화면은 "답변 + 접힌 추론"이며
+            // 흐르는 동안 펼치기 **전과 동일**하다(진행 중 화면만 달라진다).
+            collapseReasoning();
             el.removeAttribute('id');
         }
         toolCallBuffer = [];
@@ -654,6 +686,7 @@
         body.innerHTML = `<pre>${escapeHtml(JSON.stringify(payload.arguments || {}, null, 2).slice(0, 400))}</pre>`;
         card.appendChild(body);
         timeline.appendChild(card);
+        collapseReasoning();      // 도구를 부르기 시작했다 = 추론 국면 종료
         scrollToBottom();
     }
 

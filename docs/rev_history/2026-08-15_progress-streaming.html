@@ -26,7 +26,7 @@
 <body>
 <h1>사후 요약에서 append 타임라인으로 — 진행 표시 전면 개편</h1>
 <p><strong>날짜</strong> 2026-08-15 · <strong>커밋</strong> <code>e63d311</code> → <code>5666569</code>(+ 기능 활성화) ·
-<strong>클라</strong> <code>v0.1.35</code> → <code>v0.1.37</code> ·
+<strong>클라</strong> <code>v0.1.35</code> → <code>v0.1.38</code> ·
 <strong>범위</strong> orchestration · tools · ws-transport · vscode-client</p>
 <p class="filemeta">신설 <code>deepassist/reasoning.py</code> · <code>deepassist/textstream.py</code> ·
 <code>docs/design/progress-streaming.html</code> ·
@@ -157,6 +157,30 @@
 <pre><code>"앞&lt;thi"  +  "nk&gt;추론&lt;/think&gt;뒤"     ← 태그가 델타 경계에 걸린 경우
    └ 접두사 꼬리를 다음 입력까지 보류 → 본문에 "&lt;thi"가 새지 않는다
    └ close()에서 남김없이 flush (닫히지 않고 끝나면 reasoning으로 마감)</code></pre>
+<h3>4.5 추론 표시 정책 — 흐르는 동안 펼침</h3>
+<p>추론을 <b>기본 접힘</b>으로 두면 이번 개편의 1번 목표와 충돌한다. 우리 실행 모델은 추론형이라
+턴 시작에 20~30초를 추론에 쓰는데, 접혀 있으면 델타가 흘러도 <b>화면이 변하지 않아</b> 개편 전과
+체감이 같아진다(도구 구간의 무음만 없애고 추론 구간의 무음은 남기는 셈).</p>
+<pre><code>추론 델타 도착   → &lt;details open&gt;   실시간으로 흐른다 (max-height 180px + 바닥 추적)
+답변 세그먼트 생성 / 도구 호출 → open 제거   추론 국면 종료
+턴 종료(agent_complete)        → 남은 것 모두 접음</code></pre>
+<ul>
+  <li>최종 화면은 <b>"답변 + 접힌 추론"</b>으로 접힘 기본과 동일하다 — 달라지는 것은 <b>기다리는 동안</b>뿐이다.</li>
+  <li>높이를 고정하지 않으면 추론이 긴 모델에서 답변 시작 전에 화면이 통째로 밀린다. <code>max-height</code> + 자체 스크롤로 카드 높이를 묶었다.</li>
+  <li>바닥 추적은 <b>사용자가 위로 스크롤해 읽는 중이면 멈춘다</b>(갱신 <em>전</em>에 바닥 근접을 판정 — 갱신 후엔 <code>scrollHeight</code>가 이미 늘어나 판정이 깨진다).</li>
+  <li>부수 효과: <code>&lt;think&gt;</code> 오탐이 나도 펼쳐져 있어 사용자가 즉시 알아챈다(복사 누락은 별개로 남는다 — §9).</li>
+</ul>
+
+<h3>4.6 도구 정보 이중 표시 해소</h3>
+<p>인라인 도구 카드가 생기면서 같은 내용이 진행 패널의 도구 타임라인과 겹쳤다. <b>패널 쪽을
+렌더에서 뺐다</b> — 인라인 카드는 실행 시점부터 인자와 함께 보이고 턴이 끝나도 남는 반면, 패널은
+완료된 최근 8건만 보여주고 턴 종료 시 사라진다. 남길 이유가 없는 쪽이 패널이다.</p>
+<div class="note">
+<b>함수는 지우지 않았다</b> — <code>_renderToolTimeline()</code>과 <code>state.toolEntries</code> 수집은
+그대로 두고 <code>render()</code>에서 호출만 뺐다. 인라인 카드에 문제가 생기면 한 줄 되돌리기로
+즉시 복구된다. 되돌릴 일이 없다고 판단되면 그때 함께 제거한다.
+</div>
+
 <p>클라 <code>progress.js</code>의 정규식 제거 로직은 <b>폐기</b>했다 — 규칙이 서버 한 곳으로 갔으므로
 지울 것이 없다. ⚠ 그 코드는 애초에 <b>실행된 적이 없었다</b>(위 증상 5 주석): 서버가
 <code>agent_text.is_final</code>을 항상 <code>false</code>로 보내 <code>tracker.onAgentText</code>가

@@ -550,7 +550,14 @@ body {
     font-size: 0.82rem;
     color: var(--vscode-descriptionForeground);
     margin-top: 4px;
+    /* 흐르는 동안 펼쳐 두므로 높이를 고정한다 — 추론이 긴 모델에서 답변이 시작되기도 전에
+       화면이 통째로 밀리는 것을 막는다. 새 델타는 main.js가 바닥으로 따라붙인다
+       (사용자가 위로 스크롤해 읽는 중이면 따라가지 않는다). */
+    max-height: 180px;
+    overflow-y: auto;
+    overscroll-behavior: contain;   /* 끝까지 스크롤해도 채팅 전체가 함께 밀리지 않게 */
 }
+.reasoning-seg[open] > summary { color: var(--vscode-foreground); }
 
 .subagent-summary {
     display: flex; align-items: center; gap: 6px;

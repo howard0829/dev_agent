@@ -189,9 +189,9 @@
         <tbody>
           <tr><td>0 · 계약 + 관측 로그</td><td><span class="chip srv">완료</span></td><td><code>protocol.py</code> <code>TOOL_CALL_START</code> · <code>_translate</code> 미분류 타입 관측(턴당 1회)</td></tr>
           <tr><td>1 · 도구 호출 시점 + 실패 가시화</td><td><span class="chip srv">완료</span></td><td><code>tools/delegated.py</code> <code>_emit_tool_start</code>/<code>_emit_tool_end</code> · <code>finish_turn</code> 고아 pending 마감</td></tr>
-          <tr><td>2 · append 타임라인</td><td><span class="chip srv">완료</span> <span class="chip warn">런타임 미확인</span></td><td><code>webview/chat/main.js</code> <code>.agent-timeline</code> · vsix 0.1.37</td></tr>
+          <tr><td>2 · append 타임라인</td><td><span class="chip srv">완료</span> <span class="chip warn">런타임 미확인</span></td><td><code>webview/chat/main.js</code> <code>.agent-timeline</code> · 도구 카드는 채팅에만(진행 패널의 도구 타임라인 제거) · vsix 0.1.38</td></tr>
           <tr><td>3 · 토큰 스트리밍</td><td><span class="chip srv">기본 on</span> <span class="chip warn">부하 실측 미완</span></td><td><code>DEEPASSIST_STREAM_PARTIAL=1</code> · <code>textstream.AgentTextEmitter</code> — 되돌리기·완화 경로는 §10</td></tr>
-          <tr><td>4 · <code>&lt;think&gt;</code> 일원화</td><td><span class="chip srv">완료</span></td><td><code>reasoning.ThinkSplitter</code>(서버 SSOT) · 클라 reasoning 접힘 영역 · <code>progress.js</code> 제거 로직 폐기</td></tr>
+          <tr><td>4 · <code>&lt;think&gt;</code> 일원화</td><td><span class="chip srv">완료</span></td><td><code>reasoning.ThinkSplitter</code>(서버 SSOT) · 클라는 <b>흐르는 동안 펼치고 답변 시작 시 접는다</b>(<code>max-height</code> 180px + 꼬리 추적) · <code>progress.js</code> 제거 로직 폐기</td></tr>
           <tr><td>후속 · ThinkingBlock</td><td><span class="chip off">보류</span></td><td>Phase 0 관측 로그가 수신 여부를 답한다(§12)</td></tr>
         </tbody>
       </table>
@@ -499,6 +499,7 @@
         <b>수용 기준</b> — 델타 중복 0 · 순서 보존 · 중지 즉시 반응 · 루프 tick 지연이 기준선 대비 허용 범위 · 노브 off = 종전 동작. <b>규모 L</b></span></li>
       <li><b>Phase 4 · <code>&lt;think&gt;</code> 일원화</b> <span class="chip srv">서버</span> <span class="chip cli">클라</span>
         <span class="sub">서버가 <code>channel</code>로 분리(D5) · 델타 경계에 태그가 걸리므로 블록별 <code>in_think</code> 상태 머신(그래서 Phase 3 이후) · 닫히지 않고 끝나면 reasoning으로 마감 · <code>progress.js:189</code>의 클라측 제거 로직 삭제.
+        <b>표시 정책</b>: 추론은 <b>흐르는 동안 펼침</b> → 답변 세그먼트가 생기거나 도구가 호출되면 접힘. 접어 두면 추론에 20~30초를 쓰는 모델에서 <b>무음 구간이 그대로 남기 때문</b>이다(개편의 1번 목표와 충돌). 높이는 <code>max-height:180px</code>로 고정하고 새 델타를 바닥으로 따라붙인다(사용자가 위로 스크롤 중이면 따라가지 않는다).
         <b>수용 기준</b> — 같은 응답이 채팅과 요약 카드에서 다르게 보이지 않음. <b>규모 M</b></span></li>
     </ol>
 

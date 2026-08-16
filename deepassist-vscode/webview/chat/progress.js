@@ -234,7 +234,8 @@
             html.push(this._renderAvatar());
             html.push(this._renderMetricsAndRing());
             if (this.state.isThinking) html.push(this._renderThinkingBubble());
-            html.push(this._renderToolTimeline());
+            // ⚠ 도구 타임라인은 **의도적으로 렌더하지 않는다**(_renderToolTimeline 주석 참조).
+            //   채팅 타임라인의 인라인 카드가 같은 정보를 실행 시점부터 보여주므로 중복이다.
             if (this.state.lastDiff) html.push(this._renderDiffPreview());
             if (this.state.phases.length || this.state.subTasks.length) {
                 html.push(this._renderPhaseProgress());
@@ -320,6 +321,17 @@
             `;
         }
 
+        /** 도구 타임라인 — **현재 render()에서 호출하지 않는다.**
+         *
+         * 채팅 타임라인에 인라인 도구 카드가 생기면서(진행 표시 개편, v0.1.37) 같은 내용이
+         * 두 곳에 뜨게 됐다. 인라인 카드는 **실행 시점부터** 인자와 함께 보이고 턴이 끝나도
+         * 기록으로 남는 반면, 이 패널은 완료된 최근 8건만 보여주고 턴 종료 시 사라진다 —
+         * 남길 이유가 없는 쪽이 이쪽이다.
+         *
+         * ⚠ 함수는 지우지 않고 남긴다: `state.toolEntries` 수집은 계속되고 있어(onToolCall),
+         *   인라인 카드에 문제가 생기면 render()에 한 줄 되돌리는 것으로 즉시 복구된다.
+         *   되돌릴 일이 없다고 판단되면 그때 이 함수와 toolEntries를 함께 제거할 것.
+         */
         _renderToolTimeline() {
             const recent = this.state.toolEntries.slice(-8);
             if (!recent.length) return '';
