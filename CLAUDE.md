@@ -10,27 +10,13 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 
 ## 문서 지도
 
-- **`docs/design/architecture.md`** — 권위 있는 설계 문서. 코드 주석의 `§N`이 이 문서의 절(예: `⚠ 검증(§11)`).
-- **[`docs/adr/`](docs/adr/index.html)** — 아키텍처 결정 기록. 설계 문서가 "**어떻게** 동작하는가"라면
-  여기는 "**왜 그렇게 정했는가**와 무엇을 기각했는가"다. 되돌리기 어려운 결정을 건드리기 전에 해당
-  ADR을 먼저 볼 것 — 대안과 기각 사유가 적혀 있어 같은 검토를 반복하지 않는다. ⚠ 뒤집힌 결정은
-  **지우지 말고** 상태를 `대체됨`으로 바꾸고 후속 ADR을 링크한다.
-- **[`memory/onboarding.html`](memory/onboarding.html)** — 구조·개발환경·query 라이프사이클 다이어그램.
-  **살아있는 문서** — 의미있는 구조/흐름/계약 변경 시 그 문서 "§11 유지보수 규칙"대로 함께 갱신할 것.
-- **[`docs/module-map.md`](docs/module-map.md)** — 6개 논리 도메인(ws-transport / orchestration / tools /
-  rag / vscode-client / core-infra) 경계와 "계약 카탈로그". 각 도메인 폴더에 스코프 `CLAUDE.md`가 있어
-  **그 폴더를 작업 디렉토리로 지정하면 해당 파일만 얹힌다**. 병렬 세션은 도메인별 `git worktree`로 분리.
-- **[`memory/trouble_shootings/`](memory/trouble_shootings/)** — 같은 6개 도메인별 문제·원인·해결·**교훈**.
-  한 도메인 작업 전 해당 파일을 먼저 훑을 것(새 이슈는 [양식](memory/trouble_shootings/README.md)대로 추가).
-- **[`docs/concepts/`](docs/concepts/async-bridge-roundtrip.html)** — **여러 파일에 흩어진 메커니즘 하나를
-  서사로 설명한다("*왜 이렇게 동작하나*"). 그 영역을 처음 만지기 전에 읽는 문서**로, 지금 3편이 있다:
-  AsyncBridge 위임 왕복 · 서브에이전트 스폰 vs 회수 · byok 인증 흐름. 아래 `observability/`와 축이
-  다르다 — 여기는 **고치기 전**, 저기는 **로그를 본 뒤**다. 개념을 저쪽에 다시 쓰지 말고 링크할 것.
-- **[`docs/observability/`](docs/observability/turn-summary-barren.html)** — **서버 로그를 어떻게 읽는가.**
-  진단 신호 하나를 골라 *무엇을 보고 판정하는지·경고를 봤을 때 무엇부터 확인하는지*를 조건 단위로
-  적는다. 현재 1편: 턴 종료 요약의 "산출물 없이 종료"(barren) 판정.
-  ⚠ **살아있는 문서** — 판정식·경고 문구를 바꾸면 **같은 커밋에서** 함께 고친다(문서가 코드와
-  반대를 말하면 진단이 오히려 느려진다. 실제로 한 번 어긋난 적이 있다).
+- **[`docs/design/architecture.md`](docs/design/architecture.md)** — 권위 있는 설계. 코드의 `§N`이 이 문서의 절.
+- **[`docs/adr/`](docs/adr/index.html)** — 결정의 **근거와 기각안**. 되돌리기 어려운 결정 전에 볼 것(뒤집힌 ADR은 지우지 말고 `대체됨` + 후속 링크).
+- **[`docs/concepts/`](docs/concepts/async-bridge-roundtrip.html)** — 흩어진 메커니즘 하나를 서사로("왜 이렇게 동작하나"). 그 영역을 **처음 만지기 전에**.
+- **[`docs/observability/`](docs/observability/turn-summary-barren.html)** — **로그를 어떻게 읽는가**(경고를 본 뒤). ⚠ 살아있는 문서 — 판정식·문구를 바꾸면 **같은 커밋에서**.
+- **[`docs/module-map.md`](docs/module-map.md)** — 6개 도메인 경계와 계약 카탈로그. 도메인 폴더를 작업 디렉토리로 잡으면 그 스코프 `CLAUDE.md`만 얹힌다.
+- **[`memory/onboarding.html`](memory/onboarding.html)** — 구조·개발환경·query 라이프사이클. ⚠ 살아있는 문서(그 문서 §11 규칙대로 갱신).
+- **[`memory/trouble_shootings/`](memory/trouble_shootings/)** — 도메인별 증상·원인·해결·**교훈**. 한 도메인 작업 전 훑을 것([양식](memory/trouble_shootings/README.md)).
 
 ## 배포 토폴로지 · 실행 환경
 
