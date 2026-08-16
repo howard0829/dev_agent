@@ -37,11 +37,22 @@ class FakeBridge:
         self._error = error
         self.requests: list[tuple[str, dict]] = []
 
+        self.soon: list[tuple[str, dict]] = []
+        self.session = None            # 취소 상태를 세션에 알리기 위해 연결(테스트용)
+
     async def request(self, msg_type, payload, timeout=None, max_timeout=None):
         self.requests.append((msg_type, payload))
         if self._error is not None:
+            if isinstance(self._error, asyncio.CancelledError) and self.session is not None:
+                # ⚠ 실제 동작 재현: 취소가 걸린 뒤에는 `await`가 즉시 CancelledError로
+                #   되튕겨 일반 send()가 끝까지 가지 못한다(bridge.send_soon이 있는 이유).
+                self.session.cancelling = True
             raise self._error
         return self._result
+
+    def send_soon(self, msg_type, payload):
+        """취소 경로 전용 fire-and-forget 창구(실제 AsyncBridge와 같은 계약)."""
+        self.soon.append((msg_type, payload))
 
 
 class FakeSession:
@@ -49,6 +60,8 @@ class FakeSession:
 
     def __init__(self, bridge: FakeBridge):
         self.bridge = bridge
+        bridge.session = self
+        self.cancelling = False        # True면 await send()가 취소로 되튕긴다(실제 동작)
         self.sent: list[tuple[str, dict]] = []
         self.turn_done = False
         self.turn_tool_calls = 0
@@ -74,13 +87,17 @@ class FakeSession:
         return self.open_tool_calls.pop(call_id, None)
 
     async def send(self, msg_type, payload):
+        if self.cancelling:
+            raise asyncio.CancelledError()
         self.sent.append((msg_type, payload))
 
     async def apply_side_effects(self, side, op=""):
         pass
 
     def of(self, msg_type) -> list[dict]:
-        return [p for t, p in self.sent if t == msg_type]
+        """`send`와 `send_soon` 양쪽에서 나간 것을 함께 본다(둘 다 클라에 도달한다)."""
+        return ([p for t, p in self.sent if t == msg_type]
+                + [p for t, p in self.bridge.soon if t == msg_type])
 
 
 def _run(session: FakeSession, tool: str = "read", **args):
@@ -138,6 +155,9 @@ class TestToolCallEvents:
         assert len(end) == 1 and end[0]["ok"] is False
         assert "중지" in end[0]["result_preview"]
         assert not session.open_tool_calls
+        # ⚠ 통지는 **send_soon**으로 나가야 한다 — 취소 중 `await send()`는 되튕긴다
+        #   (위 FakeSession.send가 그 동작을 재현한다). await 경로로 보내면 이 단언이 깨진다.
+        assert session.bridge.soon and session.bridge.soon[0][0] == MT.TOOL_CALL_UPDATE
 
     def test_no_start_after_turn_done(self):
         # 턴 종료 후 도착한 호출은 클라로 보내지 않는다(delegated의 turn_done 가드).

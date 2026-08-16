@@ -330,9 +330,9 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
 └────────────────────────────────┬─────────────────────────────────────────┘
                                  │  WebSocket  (⚠ ws:// 평문)
 ┌────────────────────────────────▼─── DeepAssist 서버 (Ubuntu) ────────────┐
-│  ws/session.py:205        session.provider_config = payload[...]         │
+│  ws/session.py:265        session.provider_config = payload[...]         │
 │        ▼                                                                 │
-│  orchestrator.py:411      _resolve_target(session)                       │
+│  orchestrator.py:438      _resolve_target(session)                       │
 │        ▼                                                                 │
 │  llm/base.py:141          resolve()  ★ 폴백 규칙 SSOT                     │
 │        api_key = 클라 입력 or .env      → ResolvedTarget                  │
@@ -341,7 +341,7 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
 │        키 없으면 MissingCredential → 턴 시작 전 거부                       │
 │        byok 분기에서 헤더 3개를 확정                                       │
 │        ▼                                                                 │
-│  orchestrator.py:452      ClaudeAgentOptions(env=agent_env)              │
+│  orchestrator.py:576      ClaudeAgentOptions(env=agent_env)              │
 │        세션마다 새로 조립 → 다중 사용자 자동 격리 · 서브에이전트도 상속      │
 └────────────────────────────────┬─────────────────────────────────────────┘
                                  │  SDK가 native 서브프로세스 spawn
@@ -389,10 +389,10 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
   <tr><th>단계</th><th>파일</th></tr>
   <tr><td>키 저장(OS 키체인)</td><td><code>deepassist-vscode/src/util/credential-store.ts</code></td></tr>
   <tr><td>키 전송</td><td><code>deepassist-vscode/src/connection/ws-client.ts:317</code></td></tr>
-  <tr><td>세션 보관</td><td><code>deepassist/ws/session.py:205</code></td></tr>
+  <tr><td>세션 보관</td><td><code>deepassist/ws/session.py:265</code></td></tr>
   <tr><td>폴백 해석 <b>(SSOT)</b></td><td><code>deepassist/llm/base.py:141</code> <code>resolve()</code></td></tr>
   <tr><td>헤더 확정 <b>(SSOT)</b></td><td><code>deepassist/llm/env.py:70</code> <code>build_agent_env()</code></td></tr>
-  <tr><td>SDK 주입</td><td><code>deepassist/orchestrator.py:452</code> <code>options.env</code></td></tr>
+  <tr><td>SDK 주입</td><td><code>deepassist/orchestrator.py:576</code> <code>options.env</code></td></tr>
   <tr><td>모드 해석</td><td><code>deepassist/config.py</code> <code>_auth_mode()</code> · 기본값 <code>byok</code></td></tr>
   <tr><td>회귀 방어</td><td><code>tests/test_agent_env.py</code> — 누출 방지·기본 모드 고정</td></tr>
 </table>

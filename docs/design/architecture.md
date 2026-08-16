@@ -23,7 +23,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 | 실행 토폴로지 | **원격 공유 서버**에 Agent SDK 상주, 워크스페이스 도구만 클라 위임 | Agent SDK가 통제된 서버 환경에서 도는 게 설계 의도. 확장 host에서 subprocess 구동 리스크 회피 |
 | 언어 | 서버 = **Python** / 클라 = **TypeScript** | 기존 Python RAG·MCP 자산 재활용, 기존 TS 확장 재활용 |
 | UI 재사용 범위 | **기존 위임 프로토콜 그대로 유지** | 위임 토폴로지와 정합. `protocol.py` + `tool-executor.ts` 재사용 |
-| 워크스페이스 도구 처리 | 내장 Bash/Read/Write/Edit/Glob/Grep **비활성화** → 동일 책임의 **위임형 SDK MCP 도구**로 대체 | 훅으로는 "다른 곳에서 실행" 불가(내장이 서버에서 먼저 실행됨) |
+| 워크스페이스 도구 처리 | 내장 Bash/Read/Write/Edit/Glob/Grep(+ WebSearch/WebFetch) **비활성화** → 동일 책임의 **위임형 SDK MCP 도구**로 대체 | 훅으로는 "다른 곳에서 실행" 불가(내장이 서버에서 먼저 실행됨) |
 | LLM 연결 | `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` → LiteLLM `/v1/messages` | Agent SDK 표준 커스텀 엔드포인트 방식 |
 | LSP | 제외 | 범위 축소 |
 
@@ -104,9 +104,9 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 
 | 분류 | 도구 | 실행 위치 | 구현 |
 |---|---|---|---|
-| **클라 위임** | bash, read, write, edit, glob, grep | 클라 워크스페이스 | handler가 `bridge.request_and_wait(tool_request)`로 위임 |
+| **클라 위임** | bash, read, write, edit, glob, grep, **web_search, web_fetch** | 클라 워크스페이스 | handler가 `bridge.request(tool_request)`로 위임 |
 | **서버 직접** | RAG/knowledge 검색, scratch, 거대파일 변환, ask_user 등 | 서버 | handler가 서버 리소스 직접 호출 |
-| **비활성화** | Agent SDK 내장 Bash/Read/Write/Edit/Glob/Grep | — | `disallowed_tools`로 제거(서버 FS 오염 방지) |
+| **비활성화** | Agent SDK 내장 Bash/Read/Write/Edit/Glob/Grep **+ WebSearch/WebFetch**(8종) | — | `disallowed_tools`로 제거(서버 FS 오염 방지 · 웹 egress는 클라에서) |
 | **제외** | LSP 계열 | — | 이번 범위 밖 |
 
 ### 5.2 위임 메커니즘 (핵심)
@@ -117,7 +117,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 모델: mcp__deepassist__bash(command="pytest")
   → SDK가 handler 호출 (서버, async)
      → ToolRequest(id, "bash", {command}) 생성
-     → await bridge.request_and_wait(ToolRequest)      # 기존 브리지 재사용
+     → await bridge.request(TOOL_REQUEST, …)           # 기존 브리지 재사용
         → ws로 tool_request 전송 → 클라 tool-executor 실행
         ← tool_result(output, side_effects)
      → 필요시 modified_file_diff 등 부수효과 emit
@@ -291,7 +291,7 @@ options = ClaudeAgentOptions(
 > ⚠ **번호를 유지한다** — `prompts.py`가 "§11 검증 항목 3"을 참조한다. 재번호하려면 그쪽도 함께 고칠 것.
 
 1. **LiteLLM `/v1/messages` 호환** — 🟡 **부분 해소.** 기본 왕복은 실배포 운용으로 확인됐다. 다만 ⓐ `cache_control`·`count_tokens` 개별 패스스루는 여전히 개별 확인이 없고, ⓑ **설계 시점에 없던 전제 두 개가 드러났다**: `forward_llm_provider_auth_headers: true`(byok 필수) 및 타임아웃 정합(`request_timeout` = `DEEPASSIST_TOOL_MAX_TIMEOUT`). 둘 다 리포 밖 `config.yaml` 소관 → `litellm.config.sample.yaml`.
-2. **위임 MCP handler ↔ bridge 연동** — ✅ **해소.** `ws/bridge.py`의 `AsyncBridge`가 세션 스코프 매칭을 수행한다. 실제로는 설계 시점 가정보다 조건이 **하나 더** 있었다: SDK가 handler를 **WSHandler와 다른 이벤트 루프/스레드**에서 부를 수 있어, Future와 그 **소유 루프를 쌍으로** 기록하고 `call_soon_threadsafe`로 완료시켜야 한다. 동기화도 `threading.Lock`이어야 한다(루프에 묶인 객체는 그 경우 깨진다). ⚠ 이 절의 옛 표기 `bridge.request_and_wait`는 **존재하지 않는 이름**이다 — 현재 API는 `AsyncBridge.request()`.
+2. **위임 MCP handler ↔ bridge 연동** — ✅ **해소.** `ws/bridge.py`의 `AsyncBridge`가 세션 스코프 매칭을 수행한다. 실제로는 설계 시점 가정보다 조건이 **하나 더** 있었다: SDK가 handler를 **WSHandler와 다른 이벤트 루프/스레드**에서 부를 수 있어, Future와 그 **소유 루프를 쌍으로** 기록하고 `call_soon_threadsafe`로 완료시켜야 한다. 동기화도 `threading.Lock`이어야 한다(루프에 묶인 객체는 그 경우 깨진다). ⚠ 설계 초안의 `bridge.request_and_wait`는 **존재하지 않는 이름**이었다(§5 본문은 현재 API `AsyncBridge.request()`로 정정 완료). 취소 경로 전용 `send_soon`이 하나 더 있다 — 취소 중에는 `await send()`가 되튕긴다.
 3. **내장 도구 비활성화 후 도구 선택 품질** — ⬜ **미해소(상시 항목).** 모델·프롬프트가 바뀔 때마다 재평가 대상이다. 튜닝 지점은 `prompts.py`(§9.1), 관측 수단은 턴 종료 요약의 "산출물 없이 종료"(barren) 판정 → `docs/observability/turn-summary-barren.html`.
 4. **모델 능력** — 🟡 **부분.** 도구 호출 자체는 동작한다. 장기 에이전트 스태미나는 **반복되는 실패 형태**로 드러났다: 서브에이전트를 스폰만 하고 회수하지 않음 · 도구 1회 실패 후 포기 · 존재하지 않는 경로 반복 시도 · `exit 127`을 같은 명령으로 재시도. 현재는 **서버측 안내 주입과 수집 안전망**으로 대응 중이며(§11.2 "모델 행동"), 모델 교체 시 전부 재평가할 것.
 

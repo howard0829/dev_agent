@@ -140,7 +140,7 @@
     <p class="label">어떻게</p>
     <p>등록된 서버마다 <code>mcp__&lt;name&gt;__*</code> glob을 <code>allowed_tools</code>에 추가한다. SDK 규칙상 리터럴 <code>mcp__&lt;server&gt;__</code> 프리픽스 뒤 glob만 유효하고(프리픽스만은 무시), 도구 목록 introspection 없이 서버 전체를 사전승인한다.</p>
     <pre class="diff"><code><span class="ctx">  mcp_servers.update(config.MCP_SERVERS)</span>
-<span class="add">+ # 등록 서버의 도구를 mcp__<name>__* 로 통째 사전승인 (등록=opt-in이라 안전)
+<span class="add">+ # 등록 서버의 도구를 mcp__&lt;name&gt;__* 로 통째 사전승인 (등록=opt-in이라 안전)
 + allowed += [f"mcp__{name}__*" for name in config.MCP_SERVERS]</span></code></pre>
     <div class="callout ok"><span class="label">검증</span> 스텁 SDK <b>6/6</b> — 외부 서버가 <code>mcp__&lt;name&gt;__*</code>로 추가되고, 프리픽스만은 미사용, <b>MCP_SERVERS 비면(기본) 아무 것도 추가 안 함(무변경)</b>, base 도구·서버 병합 유지.</div>
   </div>

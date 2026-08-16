@@ -117,18 +117,26 @@ async def _emit_tool_end(session: Session, call_id: str, tool: str, args: dict[s
     })
 
 
-async def _emit_tool_end_quietly(session: Session, call_id: str, tool: str,
-                                 args: dict[str, Any], *, preview: str) -> None:
-    """취소·teardown 경로 전용 종료 통지 — 전송 실패를 원래 예외보다 앞세우지 않는다.
+def _emit_tool_end_cancelled(session: Session, call_id: str, tool: str,
+                             args: dict[str, Any], *, preview: str) -> None:
+    """취소 경로 전용 종료 통지 — **`await`를 쓰지 않는다.**
 
-    소켓이 이미 닫히는 중이면 전송이 실패할 수 있는데, 그 오류가 `CancelledError`를 가리면
-    취소 semantics가 깨진다(ws-transport 교훈). **`Exception`만** 잡으므로 `CancelledError`는
-    그대로 전파된다 — 삼키는 것이 아니라 순서를 지키는 것이고, 실패는 debug로 남긴다.
+    ⚠ `CancelledError` 처리 중에는 `await`가 즉시 CancelledError로 되튕겨 일반
+    `session.send()`가 **끝까지 가지 못한다**(그래서 브리지에 `send_soon`이라는 전용 창구가
+    있고, `tool_cancel`도 그 경로로 나간다 — `docs/concepts/async-bridge-roundtrip.html` §취소).
+    같은 함정을 여기서 반복하면 카드가 "실행 중"으로 남은 채 사용자만 기다린다.
+
+    fire-and-forget이라 실패해도 취소 전파를 막지 않는다.
     """
-    try:
-        await _emit_tool_end(session, call_id, tool, args, ok=False, preview=preview)
-    except Exception as e:                 # noqa: BLE001 — teardown 중 전송 실패만 해당
-        logger.debug("취소 통지 전송 실패(연결 정리 중으로 추정) ← %s: %s", tool, e)
+    session.close_tool_call(call_id)
+    session.bridge.send_soon(MT.TOOL_CALL_UPDATE, {
+        "call_id": call_id,
+        "tool_name": tool,
+        "arguments": args,
+        "result_preview": preview[:400],
+        "duration": 0.0,
+        "ok": False,
+    })
 
 
 async def _read_server_spool(session: Session, real_path: str, call_id: str) -> dict:
@@ -413,9 +421,9 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
         # 지각 결과 흡수는 bridge/handler가 담당하므로 여기선 원인만 남긴다.
         logger.warning("도구 위임 취소 ← %s (턴 종료/중지로 handler 취소) %s",
                        client_tool, {k: args[k] for k in ("file_path", "path") if k in args})
-        # 카드를 pending으로 남기지 않는다. 전송 실패가 취소를 가리지 않도록 조용한 변형을 쓴다.
-        await _emit_tool_end_quietly(session, call_id, client_tool, args,
-                                     preview="⏹ 중지되었습니다(도구 실행 취소).")
+        # 카드를 pending으로 남기지 않는다. ⚠ 여기서 await를 쓰면 통지가 나가지 못한다.
+        _emit_tool_end_cancelled(session, call_id, client_tool, args,
+                                 preview="⏹ 중지되었습니다(도구 실행 취소).")
         raise
 
     session.turn_tool_calls += 1        # 턴 활동 계수(진단) — finish_turn 요약에 쓰인다

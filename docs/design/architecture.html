@@ -201,7 +201,7 @@
           <tr><td>실행 토폴로지</td><td><strong>원격 공유 서버</strong>에 Agent SDK 상주, 워크스페이스 도구만 클라 위임</td><td>SDK가 통제된 서버 환경에서 도는 게 설계 의도. 확장 host subprocess 구동 리스크 회피</td></tr>
           <tr><td>언어</td><td>서버 <strong>Python</strong> / 클라 <strong>TypeScript</strong></td><td>기존 Python RAG·MCP 자산 및 TS 확장 재활용</td></tr>
           <tr><td>UI 재사용 범위</td><td><strong>기존 위임 프로토콜 그대로 유지</strong></td><td>위임 토폴로지와 정합. <code>protocol.py</code> + <code>tool-executor.ts</code> 재사용</td></tr>
-          <tr><td>워크스페이스 도구</td><td>내장 Bash/Read/Write/Edit/Glob/Grep <strong>비활성화</strong> → 위임형 MCP 도구로 대체</td><td>훅으로는 "다른 곳에서 실행" 불가(내장이 서버에서 먼저 실행됨)</td></tr>
+          <tr><td>워크스페이스 도구</td><td>내장 Bash/Read/Write/Edit/Glob/Grep(+WebSearch/WebFetch) <strong>비활성화</strong> → 위임형 MCP 도구로 대체</td><td>훅으로는 "다른 곳에서 실행" 불가(내장이 서버에서 먼저 실행됨)</td></tr>
           <tr><td>LLM 연결</td><td><code>ANTHROPIC_BASE_URL</code> → LiteLLM <code>/v1/messages</code></td><td>Agent SDK 표준 커스텀 엔드포인트 방식</td></tr>
           <tr><td>LSP</td><td>제외</td><td>범위 축소</td></tr>
         </tbody>
@@ -313,9 +313,9 @@ flowchart TB
       <table>
         <thead><tr><th>분류</th><th>도구</th><th>실행 위치</th><th>구현</th></tr></thead>
         <tbody>
-          <tr><td><span class="chip delegate">클라 위임</span></td><td>bash · read · write · edit · glob · grep</td><td>클라 워크스페이스</td><td>handler가 <code>bridge.request_and_wait</code>로 위임</td></tr>
+          <tr><td><span class="chip delegate">클라 위임</span></td><td>bash · read · write · edit · glob · grep · <b>web_search · web_fetch</b></td><td>클라 워크스페이스</td><td>handler가 <code>bridge.request</code>로 위임</td></tr>
           <tr><td><span class="chip server">서버 직접</span></td><td>RAG/knowledge 검색 · scratch · 거대파일 변환 · ask_user</td><td>서버</td><td>handler가 서버 리소스 직접 호출</td></tr>
-          <tr><td><span class="chip off">비활성화</span></td><td>SDK 내장 Bash/Read/Write/Edit/Glob/Grep</td><td>—</td><td><code>disallowed_tools</code>로 제거 (서버 FS 오염 방지)</td></tr>
+          <tr><td><span class="chip off">비활성화</span></td><td>SDK 내장 Bash/Read/Write/Edit/Glob/Grep + WebSearch/WebFetch(8종)</td><td>—</td><td><code>disallowed_tools</code>로 제거 (서버 FS 오염 방지)</td></tr>
           <tr><td><span class="chip off">제외</span></td><td>LSP 계열</td><td>—</td><td>이번 범위 밖</td></tr>
         </tbody>
       </table>
@@ -496,7 +496,7 @@ sequenceDiagram
     <p>⚠ <strong>번호를 유지한다</strong> — <code>prompts.py</code>가 “§11 검증 항목 3”을 참조한다.</p>
     <ul class="plain">
       <li><strong>1. LiteLLM <code>/v1/messages</code> 호환</strong> — 🟡 <strong>부분 해소.</strong> 기본 왕복은 실배포로 확인. 다만 <code>cache_control</code>·<code>count_tokens</code> 개별 확인은 없고, <strong>설계 시점에 없던 전제 둘</strong>이 드러났다(<code>forward_llm_provider_auth_headers</code> · <code>request_timeout</code> 정합).</li>
-      <li><strong>2. 위임 MCP handler ↔ bridge 연동</strong> — ✅ <strong>해소</strong>(<code>AsyncBridge</code>). 조건이 하나 더 있었다: SDK가 handler를 <strong>다른 루프/스레드</strong>에서 부를 수 있어 Future와 <strong>소유 루프를 쌍으로</strong> 기록하고 <code>call_soon_threadsafe</code>로 완료시켜야 하며, 락은 <code>threading.Lock</code>이어야 한다. ⚠ 옛 표기 <code>bridge.request_and_wait</code>는 <strong>존재하지 않는 이름</strong> — 현재 API는 <code>AsyncBridge.request()</code>.</li>
+      <li><strong>2. 위임 MCP handler ↔ bridge 연동</strong> — ✅ <strong>해소</strong>(<code>AsyncBridge</code>). 조건이 하나 더 있었다: SDK가 handler를 <strong>다른 루프/스레드</strong>에서 부를 수 있어 Future와 <strong>소유 루프를 쌍으로</strong> 기록하고 <code>call_soon_threadsafe</code>로 완료시켜야 하며, 락은 <code>threading.Lock</code>이어야 한다. ⚠ 옛 표기 <code>bridge.request</code>는 <strong>존재하지 않는 이름</strong> — 현재 API는 <code>AsyncBridge.request()</code>.</li>
       <li><strong>3. 내장 도구 비활성화 후 도구 선택 품질</strong> — ⬜ <strong>미해소(상시)</strong>. 튜닝은 <code>prompts.py</code>(§9.1), 관측은 턴 요약 barren 판정.</li>
       <li><strong>4. 모델 능력</strong> — 🟡 <strong>부분.</strong> 도구 호출은 동작. 장기 스태미나는 반복 실패 형태로 드러났고(회수 누락·실패 후 포기·없는 경로 반복·<code>exit 127</code> 재시도) 서버측 안내·수집 안전망으로 대응 중 — <strong>모델 교체 시 전부 재평가</strong>.</li>
     </ul>

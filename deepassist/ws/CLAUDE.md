@@ -98,7 +98,7 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
 
 - `..protocol.MessageType` — 라우팅 분기의 근거. 필드/타입명 변경은 tools·orchestration·확장까지 파급.
 - `..config.TOOL_TIMEOUT` / `TOOL_MAX_TIMEOUT` — `request()`의 deadline·절대 상한.
-- `AsyncBridge` 공개 API(`request/resolve/heartbeat/send/pending_ids/last_activity/wait_settled`) —
+- `AsyncBridge` 공개 API(`request/resolve/heartbeat/send/send_soon/pending_ids/last_activity/wait_settled`) —
   tools(`_delegate`)·orchestration(`_end_gate`·정산)이 의존.
 - `..orchestrator.Orchestrator.finish_turn()` — 턴 종료 통지의 **유일한** 창구(멱등). handler의
   `stop_request`/`session_reset`이 즉시 통지용으로 직접 호출한다.

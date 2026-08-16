@@ -110,11 +110,12 @@ class AsyncBridge:
         except Exception as exc:  # noqa: BLE001
             logger.debug("bridge: 통지 전송 실패(무시) %s: %s", type(exc).__name__, exc)
 
-    def _send_soon(self, msg_type: str, payload: dict) -> None:
-        """대기 없이(fire-and-forget) 소유 루프에 전송을 스케줄한다.
+    def send_soon(self, msg_type: str, payload: dict) -> None:
+        """대기 없이(fire-and-forget) 소유 루프에 전송을 스케줄한다. **공개 API**.
 
         취소(CancelledError) 처리 중에는 `await`가 즉시 CancelledError로 되튕기므로
-        일반 `send()`를 쓸 수 없다. 그 경로에서 클라에 통지하기 위한 전용 창구.
+        일반 `send()`를 쓸 수 없다. 그 경로에서 클라에 통지하기 위한 전용 창구다 —
+        `tool_cancel`(브리지)과 도구 진행 표시 마감(`tools/delegated`)이 함께 쓴다.
         """
         if self._closed:
             return
@@ -126,7 +127,7 @@ class AsyncBridge:
         try:
             self._loop.call_soon_threadsafe(_spawn)
         except RuntimeError:      # 루프가 이미 닫힘 — 통지는 best-effort
-            logger.debug("bridge._send_soon: 루프 종료로 전송 생략 type=%s", msg_type)
+            logger.debug("bridge.send_soon: 루프 종료로 전송 생략 type=%s", msg_type)
 
     def _mark_cancelled(self, req_id: str) -> None:
         now = time.monotonic()
@@ -208,7 +209,7 @@ class AsyncBridge:
             # (py3.10에서는 asyncio.TimeoutError가 builtins.TimeoutError와 별개라 함께 나열)
             if isinstance(exc, (asyncio.CancelledError, TimeoutError, asyncio.TimeoutError)):
                 self._mark_cancelled(req_id)
-                self._send_soon(MT.TOOL_CANCEL, {
+                self.send_soon(MT.TOOL_CANCEL, {
                     "id": req_id, "reason": type(exc).__name__})
             raise
         finally:
