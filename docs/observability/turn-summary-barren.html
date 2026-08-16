@@ -665,16 +665,16 @@ else:
 
 <table>
   <tr><th>대상</th><th>위치</th></tr>
-  <tr><td><b>판정식 본체</b></td><td><code>deepassist/orchestrator.py:1235</code> <code>_log_turn_summary()</code> · 경고 게이트 <code>:1180</code></td></tr>
-  <tr><td>① 예고문 길이 상수 <b>(공유)</b></td><td><code>orchestrator.py:115</code> <code>_PLACEHOLDER_MAX_CHARS</code> — <code>_synthesize</code>와 공유</td></tr>
-  <tr><td>② 제외 도구 집합</td><td><code>orchestrator.py:65</code> <code>_NON_PRODUCTIVE_TOOLS</code></td></tr>
-  <tr><td>② 위임 왕복 계수 <b>(유일 지점)</b></td><td><code>deepassist/tools/delegated.py:75</code></td></tr>
-  <tr><td>② 도구 시도 기록</td><td><code>orchestrator.py:1235</code> <code>_translate</code> ToolUseBlock</td></tr>
-  <tr><td>③ 부수효과 반영</td><td><code>deepassist/ws/session.py:173</code> <code>apply_side_effects()</code> · <code>188</code> <code>absorb_late_result()</code></td></tr>
-  <tr><td>④ 회수/조회 분류</td><td><code>orchestrator.py:1237</code> · 목록 <code>orchestrator.py:54–64</code></td></tr>
-  <tr><td>⑤ 서버 수집</td><td><code>orchestrator.py:1519</code> <code>_end_subagent()</code></td></tr>
-  <tr><td>⑥ 상태 어휘</td><td><code>orchestrator.py:1508</code> · ack 임계 <code>_SUBAGENT_ACK_SECONDS</code>(<code>:102</code>)</td></tr>
-  <tr><td>카운터 정의·턴 리셋</td><td><code>ws/session.py:157–173</code> · <code>begin_turn()</code> <code>:241</code></td></tr>
+  <tr><td><b>판정식 본체</b></td><td><code>deepassist/orchestrator.py:1235</code> <code>_log_turn_summary()</code> · 경고 게이트 <code>:1293</code></td></tr>
+  <tr><td>① 예고문 길이 상수 <b>(공유)</b></td><td><code>orchestrator.py:131</code> <code>_PLACEHOLDER_MAX_CHARS</code> — <code>_synthesize</code>와 공유</td></tr>
+  <tr><td>② 제외 도구 집합</td><td><code>orchestrator.py:76</code> <code>_NON_PRODUCTIVE_TOOLS</code></td></tr>
+  <tr><td>② 위임 왕복 계수 <b>(유일 지점)</b></td><td><code>deepassist/tools/delegated.py:429</code></td></tr>
+  <tr><td>② 도구 시도 기록</td><td><code>orchestrator.py:1405</code> <code>_translate</code> ToolUseBlock</td></tr>
+  <tr><td>③ 부수효과 반영</td><td><code>deepassist/ws/session.py:247</code> <code>apply_side_effects()</code> · <code>264</code> <code>absorb_late_result()</code></td></tr>
+  <tr><td>④ 회수/조회 분류</td><td><code>orchestrator.py:1407–1409</code> · 목록 <code>orchestrator.py:54–64</code></td></tr>
+  <tr><td>⑤ 서버 수집</td><td><code>orchestrator.py:1596</code> <code>_end_subagent()</code></td></tr>
+  <tr><td>⑥ 상태 어휘</td><td><code>orchestrator.py:1608</code> · ack 임계 <code>_SUBAGENT_ACK_SECONDS</code>(<code>:115</code>)</td></tr>
+  <tr><td>카운터 정의·턴 리셋</td><td><code>ws/session.py:157–173</code> · <code>begin_turn()</code> <code>:312</code></td></tr>
   <tr><td>별도 회수 경고</td><td><code>orchestrator.py:1272</code></td></tr>
   <tr><td><b>회귀 방어 테스트</b></td><td><code>tests/test_turn_summary.py</code> — 정상 8 + 사고 3 + 회귀 2 + 도구실패 2 + 대화 턴 7</td></tr>
 </table>
@@ -696,13 +696,21 @@ else:
 
 <footer>
   <p>더 읽을 것 —
+  <a href="../concepts/subagent-spawn-vs-harvest.html">개념 — 스폰 vs 회수</a>
+  (④⑤ 조건이 왜 필요한지의 배경) ·
+  <a href="../concepts/async-bridge-roundtrip.html">개념 — AsyncBridge 왕복</a>
+  (② 위임 계수가 언제 올라가는지) ·
   <a href="../../memory/trouble_shootings/orchestration.md">트러블슈팅 · orchestration</a>
   ("산출물 없이 종료" 경고가 정상 대화 턴에 도배) ·
   <a href="../rev_history/2026-07-30_subagent-harvest-hardening.html">리비전 2026-07-30 (서버 수집 안전망 · 항목 F)</a> ·
   <a href="../rev_history/2026-07-29_turn-lifecycle-and-multiclient.html">리비전 2026-07-29 (턴 라이프사이클 · 판정 도입)</a> ·
   <a href="../module-map.md">모듈 지도</a></p>
-  <p>이 문서는 <b>관측 로직 설명</b>이다. 턴 종료 흐름 제어(drain·수집 예산·합성)는 리비전 문서에,
-  사고 경위와 교훈은 트러블슈팅에 있다.</p>
+  <p>이 문서는 <b>관측 로직 설명</b>이다 — "이 경고를 봤다, 무엇부터 확인하나". 턴 종료 흐름
+  제어(drain·수집 예산·합성)는 리비전 문서에, 사고 경위와 교훈은 트러블슈팅에 있다.</p>
+  <p><b><code>docs/concepts/</code>와의 역할 분담</b> — 저기는 <b>고치기 전</b>("왜 이렇게 동작하나"),
+  여기는 <b>로그를 본 뒤</b>("무엇을 판정했나")다. 그래서 이 문서는 스폰·회수 같은 <b>개념을 다시
+  설명하지 않고 링크한다</b> — 같은 설명이 두 곳에 생기면 반드시 갈라진다. 반대로 개념 문서에
+  판정식을 복제하지도 말 것.</p>
 </footer>
 
 </div>
