@@ -55,8 +55,11 @@
         <td><code>agent_complete.response</code>가 버블 전체를 다시 덮어썼다</td></tr>
     <tr><td>4</td><td>도구가 실패하면 "그냥 멈춘 것"처럼 보인다</td>
         <td>완료 통지가 <b>성공 경로에만</b> 있었다. 타임아웃·연결끊김·취소는 무음</td></tr>
-    <tr><td>5</td><td>같은 답변인데 채팅과 진행 패널이 <b>다르게</b> 보인다</td>
-        <td><code>&lt;think&gt;</code> 처리가 클라 두 곳으로 갈려 한쪽만 지웠다</td></tr>
+    <tr><td>5</td><td>추론이 <b>답변 본문에 섞여</b> 보인다</td>
+        <td>모델이 보낸 <code>&lt;think&gt;</code>를 sanitizer가 <b>태그만</b> 지우고 내용은 남겼다.
+        제거 규칙은 <code>progress.js</code>에도 복제돼 있었지만 <b>도달 불가능한 죽은 코드</b>였다
+        (서버가 <code>is_final=true</code>를 보낸 적이 없어 그 경로가 실행되지 않는다) — 규칙이
+        두 곳에 있으면서 <b>실제로는 한 곳도 동작하지 않던</b> 상태다</td></tr>
   </tbody>
 </table>
 
@@ -155,7 +158,9 @@
    └ 접두사 꼬리를 다음 입력까지 보류 → 본문에 "&lt;thi"가 새지 않는다
    └ close()에서 남김없이 flush (닫히지 않고 끝나면 reasoning으로 마감)</code></pre>
 <p>클라 <code>progress.js</code>의 정규식 제거 로직은 <b>폐기</b>했다 — 규칙이 서버 한 곳으로 갔으므로
-지울 것이 없다. 이것이 증상 5(두 화면 불일치)의 근본 제거다.</p>
+지울 것이 없다. ⚠ 그 코드는 애초에 <b>실행된 적이 없었다</b>(위 증상 5 주석): 서버가
+<code>agent_text.is_final</code>을 항상 <code>false</code>로 보내 <code>tracker.onAgentText</code>가
+호출되지 않는다. <b>죽은 방어 코드가 "처리하고 있다"는 인상을 준 것</b>이 이 건의 숨은 절반이다.</p>
 <div class="note">
 <b>후속과의 연결점</b> — SDK 확장 사고(<code>ThinkingBlock</code>)가 실제로 온다는 것이 관측되면
 <b>같은 <code>reasoning</code> 채널로 합류</b>시키면 된다. 클라는 다시 바꾸지 않는다. 그래서 D5를
@@ -232,8 +237,9 @@
       하류를 고쳤다. 반대로 했으면 스트리밍에서 대역폭이 터졌을 것이다.</li>
   <li><b>성공 경로만 통지하는 코드는 실패를 안 보이게 만든다.</b> 시작·종료를 짝으로 두면
       "고아 pending 0"이라는 <b>검사 가능한 불변식</b>이 생긴다.</li>
-  <li><b>같은 규칙이 두 곳에 있으면 반드시 갈라진다.</b> <code>&lt;think&gt;</code>가 그랬다. SSOT를
-      서버로 옮기니 표면이 늘어도 어긋나지 않는다.</li>
+  <li><b>같은 규칙이 두 곳에 있으면 반드시 갈라진다</b> — 그리고 <b>둘 중 하나가 죽어 있을 수도 있다.</b>
+      <code>&lt;think&gt;</code> 제거는 두 곳에 있었지만 실행되는 곳은 없었다. 방어 코드를 볼 때
+      "있다"가 아니라 <b>"불리는가"</b>를 확인할 것.</li>
 </ol>
 
 <p class="muted">관련: <a href="../design/progress-streaming.html">설계안</a> ·

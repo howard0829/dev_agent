@@ -88,6 +88,10 @@ async def _emit_tool_start(session: Session, tool: str, args: dict[str, Any]) ->
     (긴 bash·빌드에서는 그 침묵이 수십 초다). 시작을 먼저 보내 UI가 인자와 함께
     pending 카드를 세우고, 아래 `_emit_tool_end`가 같은 `call_id`로 결과를 채운다.
     """
+    # ⚠ 텍스트 버퍼를 **먼저** 비운다. 델타 병합 창(최대 STREAM_COALESCE_SEC) 안에 텍스트가
+    #   남아 있는 채로 도구 카드를 보내면, 도구 호출 **앞에** 있던 서술이 카드 **뒤에** 붙는다
+    #   — 타임라인은 도착 순서대로 쌓이므로 순서가 뒤집혀 보인다.
+    await session.text.flush()
     call_id = session.open_tool_call(tool)
     await session.send(MT.TOOL_CALL_START, {
         "call_id": call_id, "tool_name": tool, "arguments": args,

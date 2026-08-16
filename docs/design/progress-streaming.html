@@ -231,8 +231,8 @@
       </div>
     </div>
     <div class="callout warn">
-      <p class="ct">부수 결함 — <code>&lt;think&gt;</code> 비대칭</p>
-      <p>모델이 본문에 <code>&lt;think&gt;…&lt;/think&gt;</code>를 섞어 보내면 두 표면이 <strong>다르게</strong> 동작한다. 요약 카드(<code>progress.js:189</code>)는 구간을 통째로 제거하지만, 채팅 버블은 DOMPurify가 <strong>태그만 지우고 내용은 남긴다</strong>(<code>markdown.js</code>의 <code>ALLOWED_TAGS</code>에 <code>think</code>가 없어 태그는 제거, 기본 <code>KEEP_CONTENT</code>로 본문은 유지). 같은 응답이 화면 두 곳에서 달라 보인다.</p>
+      <p class="ct">부수 결함 — <code>&lt;think&gt;</code>가 답변 본문에 섞인다</p>
+      <p>모델이 본문에 <code>&lt;think&gt;…&lt;/think&gt;</code>를 섞어 보내면 채팅 버블에서 DOMPurify가 <strong>태그만 지우고 내용은 남긴다</strong>(<code>markdown.js</code>의 <code>ALLOWED_TAGS</code>에 <code>think</code>가 없어 태그는 제거, 기본 <code>KEEP_CONTENT</code>로 본문은 유지) — 추론이 답변 본문에 섞인다. 제거 규칙이 <code>progress.js:189</code>에도 복제돼 있지만 <strong>그 경로는 실행되지 않는다</strong>(서버가 <code>is_final=true</code>를 보낸 적이 없어 <code>tracker.onAgentText</code>가 호출되지 않는다). <strong>규칙이 두 곳에 있는데 동작하는 곳은 없는</strong> 상태다.</p>
     </div>
   </section>
 
@@ -358,7 +358,7 @@
           <tr>
             <td><b>D5</b></td>
             <td><strong>추론 텍스트는 서버가 채널 분리</strong> — <code>agent_text{channel:"answer"|"reasoning"}</code></td>
-            <td>지금은 처리 지점이 클라 2곳으로 갈려 비대칭이다. 서버를 SSOT로 두면 표면이 늘어도 규칙이 하나다. <span class="chip off">기각</span> 클라에서 정규식으로 제거 — 지금과 같은 드리프트가 반복되고, <strong>지우는 것은 은폐</strong>라 접힌 영역으로 <em>보여준다</em></td>
+            <td>지금은 처리 지점이 클라 2곳에 복제돼 있는데 <b>그중 하나는 죽은 코드</b>다(§01) — 규칙이 둘인데 동작하는 것은 없다. 서버를 SSOT로 두면 표면이 늘어도 규칙이 하나다. <span class="chip off">기각</span> 클라에서 정규식으로 제거 — 지금과 같은 드리프트가 반복되고, <strong>지우는 것은 은폐</strong>라 접힌 영역으로 <em>보여준다</em></td>
           </tr>
           <tr>
             <td><b>D6</b></td>

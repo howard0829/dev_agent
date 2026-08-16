@@ -25,6 +25,7 @@ import pytest
 
 from deepassist import config
 from deepassist.protocol import MessageType as MT
+from deepassist.textstream import AgentTextEmitter
 from deepassist.tools import delegated
 
 
@@ -55,6 +56,12 @@ class FakeSession:
         self.sdk_session_ids: set[str] = set()
         self.open_tool_calls: dict[str, dict] = {}
         self._seq = 0
+        self._text_seq = 0
+        self.text = AgentTextEmitter(self)
+
+    def next_text_block_id(self) -> int:
+        self._text_seq += 1
+        return self._text_seq
 
     # ── 진행 표시 식별자(실제 Session과 같은 계약) ──
     def open_tool_call(self, tool: str) -> str:
@@ -142,6 +149,20 @@ class TestToolCallEvents:
         assert res["is_error"] is True
         assert session.sent == [], "차단된 호출은 어떤 진행 이벤트도 만들지 않는다"
         assert not session.open_tool_calls
+
+    def test_pending_text_is_flushed_before_tool_card(self, monkeypatch):
+        # 델타 병합 창에 텍스트가 갇힌 채 도구 카드가 나가면 **순서가 뒤집힌다**
+        # (타임라인은 도착 순서대로 쌓인다). 시작 통지 전에 반드시 flush한다.
+        # 창을 크게 잡아 "갇힌 상태"를 결정적으로 만든다 — 기본값(0.04s)에 기대면
+        # 머신 속도에 따라 이미 나가 버려 판별력이 사라진다.
+        monkeypatch.setattr(config, "STREAM_COALESCE_SEC", 60.0)
+        session = FakeSession(FakeBridge())
+        asyncio.run(session.text.stream_delta(0, "도구를 부르기 전 서술"))
+        assert session.sent == [], "창 안에서는 아직 나가지 않는다(전제 확인)"
+        _run(session, "read", file_path="/tmp/a.txt")
+        kinds = [t for t, _ in session.sent]
+        assert kinds.index(MT.AGENT_TEXT) < kinds.index(MT.TOOL_CALL_START), \
+            "버퍼에 남은 텍스트가 도구 카드보다 먼저 나가야 한다"
 
     def test_timeout_is_passed_to_client_for_bash(self):
         # 회귀 방어(기존 계약) — 진행 표시를 끼워 넣으면서 인자 조립이 깨지지 않았는지.

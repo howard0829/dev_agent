@@ -1164,19 +1164,25 @@ class Orchestrator:
         # 남은 위임 도구 pending도 마감한다. 없으면 UI 카드가 **영원히 도는 상태**로 남는다
         # (SDK가 aclose 이후에도 handler를 부르다 취소되는 경로가 실재한다 — delegated.py
         # turn_done 가드 참조). 결과는 모르므로 실패로 단정하지 않고 미완으로 표기한다.
-        for call_id, info in list(session.open_tool_calls.items()):
-            session.close_tool_call(call_id)
-            elapsed = time.monotonic() - info.get("start", time.monotonic())
-            logger.warning("턴 종료 시점에 미완 도구 pending: %s (%.1fs) — 카드를 미완으로 마감",
-                           info.get("tool", "(이름 미상)"), elapsed)
-            await session.send(MT.TOOL_CALL_UPDATE, {
-                "call_id": call_id,
-                "tool_name": info.get("tool", ""),
-                "arguments": {},
-                "result_preview": "⏹ 턴이 종료되어 결과를 받지 못했습니다.",
-                "duration": elapsed,
-                "ok": False,
-            })
+        # ⚠ 이 정리는 **agent_complete를 막을 수 없어야 한다.** 전송 실패(끊긴 연결이 아닌
+        #   미분류 예외)가 여기서 올라오면 아래 종료 통지가 통째로 누락되고, UI는 입력창이
+        #   잠긴 채 "실행 중"에 머문다 — 턴 종료 통지 1회 불변식이 깨진다.
+        try:
+            for call_id, info in list(session.open_tool_calls.items()):
+                session.close_tool_call(call_id)
+                elapsed = time.monotonic() - info.get("start", time.monotonic())
+                logger.warning("턴 종료 시점에 미완 도구 pending: %s (%.1fs) — 카드를 미완으로 마감",
+                               info.get("tool", "(이름 미상)"), elapsed)
+                await session.send(MT.TOOL_CALL_UPDATE, {
+                    "call_id": call_id,
+                    "tool_name": info.get("tool", ""),
+                    "arguments": {},
+                    "result_preview": "⏹ 턴이 종료되어 결과를 받지 못했습니다.",
+                    "duration": elapsed,
+                    "ok": False,
+                })
+        except Exception:                       # noqa: BLE001 — 종료 통지를 막지 않는다
+            logger.exception("미완 pending 마감 실패 — agent_complete는 계속 진행한다")
         final = result_payload or {}
         await session.send(MT.AGENT_COMPLETE, {
             "response": final.get("response", ""),
