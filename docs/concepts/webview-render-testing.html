@@ -159,7 +159,7 @@
 <div class="ok box">
   <p><b>같은 형태의 오해가 서버에도 있었다.</b> <code>AsyncBridge</code>도 "WebSocket이 필요해서 테스트
   못 한다"고 여겨졌지만, 실제 요구는 <code>await send_json(dict)</code> <b>메서드 하나</b>였다
-  (<a href="async-bridge-roundtrip.html">개념 — AsyncBridge 왕복</a>). <b>"무엇이 필요한가"를
+  (<a href="bridge-contract-testing.html">개념 — 브리지 계약 테스트</a>). <b>"무엇이 필요한가"를
   세어 보면 대개 생각보다 적다</b> — 두 경우 모두 그것이 테스트를 여는 열쇠였다.</p>
 </div>
 
@@ -335,8 +335,9 @@ assert.ok(h.$('.tool-calls-expander'));</code></pre>
 
 <footer>
   <p>더 읽을 것 —
-  <a href="async-bridge-roundtrip.html">개념 — AsyncBridge 왕복</a>
+  <a href="bridge-contract-testing.html">개념 — 브리지 계약 테스트</a>
   ("필요한 건 메서드 하나"라는 같은 형태의 깨달음) ·
+  <a href="async-bridge-roundtrip.html">개념 — AsyncBridge 왕복</a> ·
   <a href="../design/progress-streaming.html">진행 표시 설계안</a> ·
   <a href="../rev_history/2026-08-15_progress-streaming.html">리비전 2026-08-15</a> ·
   <a href="../../deepassist-vscode/CLAUDE.md">vscode-client CLAUDE.md</a></p>

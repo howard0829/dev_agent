@@ -114,7 +114,17 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
 ## 검증
 
 ```bash
+python -m pytest tests/test_bridge_roundtrip.py -q   # 브리지 계약 17건
 python -m py_compile deepassist/ws/*.py
 ```
-bridge 왕복·재전파는 `AsyncBridge`를 직접 구동하는 런타임 테스트로 확인(참고:
-`memory/2026-07-26_ws-bridge-observability.md`). 테스트 스위트는 아직 없음.
+
+`tests/test_bridge_roundtrip.py`가 **WebSocket 없이** 브리지를 구동한다 — 브리지가 WS에 요구하는
+것은 `await send_json(dict)` 하나뿐이라 그 한 점만 가짜로 주면 된다. cross-loop 완료는 **별도
+스레드에 두 번째 루프를 실제로 띄워** 검증한다(단일 루프 테스트는 그 실패를 100% 통과한다).
+고정한 계약: cross-loop 완료·지각 결과 · heartbeat 절대 상한 클램프 · 취소(재전파+정리+통지) ·
+close 시 대기자 깨우기 · `is_disconnect` 분류(정상 5 / 진짜 버그 3).
+왜 이렇게 검증하는지·새 계약 추가법은 개념 문서
+[`docs/concepts/bridge-contract-testing.html`](../../docs/concepts/bridge-contract-testing.html).
+
+⚠ **WS 수신 루프·재연결 상태머신은 여전히 실측 영역**이다(참고:
+`memory/2026-07-26_ws-bridge-observability.md`).
