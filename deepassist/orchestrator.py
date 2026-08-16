@@ -23,7 +23,7 @@ from . import config
 from .llm import registry as llm_registry
 from .llm.env import AgentEnvSpec, MissingCredential, build_agent_env, redact_env
 from .prompts import DEEPASSIST_TOOL_GUIDE
-from .protocol import MessageType as MT
+from .protocol import MessageType as MT, tool_call_update
 from .ws.session import Session
 
 logger = logging.getLogger(__name__)
@@ -1173,14 +1173,9 @@ class Orchestrator:
                 elapsed = time.monotonic() - info.get("start", time.monotonic())
                 logger.warning("턴 종료 시점에 미완 도구 pending: %s (%.1fs) — 카드를 미완으로 마감",
                                info.get("tool", "(이름 미상)"), elapsed)
-                await session.send(MT.TOOL_CALL_UPDATE, {
-                    "call_id": call_id,
-                    "tool_name": info.get("tool", ""),
-                    "arguments": {},
-                    "result_preview": "⏹ 턴이 종료되어 결과를 받지 못했습니다.",
-                    "duration": elapsed,
-                    "ok": False,
-                })
+                await session.send(MT.TOOL_CALL_UPDATE, tool_call_update(
+                    call_id, info.get("tool", ""), {}, ok=False, duration=elapsed,
+                    preview="⏹ 턴이 종료되어 결과를 받지 못했습니다."))
         except Exception:                       # noqa: BLE001 — 종료 통지를 막지 않는다
             logger.exception("미완 pending 마감 실패 — agent_complete는 계속 진행한다")
         final = result_payload or {}

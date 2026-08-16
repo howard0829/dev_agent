@@ -54,6 +54,36 @@ class MessageType:
     PONG = "pong"
 
 
+# ── payload 빌더 ───────────────────────────────────────────────────────────────
+# 같은 메시지를 여러 곳에서 손으로 조립하면 **필드 하나를 추가할 때 한 곳을 빠뜨린다**
+# (그 경로만 조용히 다른 payload를 보낸다). 발송 지점이 둘 이상인 메시지는 여기서 만든다.
+
+# 결과 미리보기 상한 — UI 카드에 실리는 길이. 도구 출력 전문은 모델에게만 간다.
+TOOL_PREVIEW_MAX_CHARS = 400
+
+
+def tool_call_start(call_id: str, tool_name: str, arguments: dict) -> dict:
+    """도구 실행 **시작** payload. 발송은 `tools/delegated.py` 한 곳(설계안 D1)."""
+    return {"call_id": call_id, "tool_name": tool_name, "arguments": arguments}
+
+
+def tool_call_update(call_id: str, tool_name: str, arguments: dict, *,
+                     ok: bool, preview: str = "", duration: float = 0.0) -> dict:
+    """도구 실행 **종료** payload — 성공·실패·타임아웃·취소·턴종료 마감이 모두 이 형태다.
+
+    발송 지점이 셋(위임 완료 · 취소 fire-and-forget · 턴 종료 미완 마감)이라 조립을 여기
+    하나로 모은다. `ok=False`면 UI가 실패 카드로 그린다.
+    """
+    return {
+        "call_id": call_id,
+        "tool_name": tool_name,
+        "arguments": arguments,
+        "result_preview": (preview or "")[:TOOL_PREVIEW_MAX_CHARS],
+        "duration": duration,
+        "ok": ok,
+    }
+
+
 def encode(msg_type: str, payload: Any) -> dict:
     """{"type", "payload"} 봉투로 직렬화."""
     if not isinstance(payload, dict):

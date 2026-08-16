@@ -17,7 +17,7 @@ from claude_agent_sdk import create_sdk_mcp_server, tool
 
 from . import registry
 from .. import config
-from ..protocol import MessageType as MT
+from ..protocol import MessageType as MT, tool_call_start, tool_call_update
 from ..ws.session import Session
 
 logger = logging.getLogger(__name__)
@@ -93,9 +93,7 @@ async def _emit_tool_start(session: Session, tool: str, args: dict[str, Any]) ->
     #   — 타임라인은 도착 순서대로 쌓이므로 순서가 뒤집혀 보인다.
     await session.text.flush()
     call_id = session.open_tool_call(tool)
-    await session.send(MT.TOOL_CALL_START, {
-        "call_id": call_id, "tool_name": tool, "arguments": args,
-    })
+    await session.send(MT.TOOL_CALL_START, tool_call_start(call_id, tool, args))
     return call_id
 
 
@@ -107,14 +105,9 @@ async def _emit_tool_end(session: Session, call_id: str, tool: str, args: dict[s
     타임아웃·연결끊김·취소가 UI에 흔적을 남기지 않아 사용자에게 "그냥 멈춘 것"으로 보였다.
     """
     session.close_tool_call(call_id)
-    await session.send(MT.TOOL_CALL_UPDATE, {
-        "call_id": call_id,
-        "tool_name": tool,
-        "arguments": args,
-        "result_preview": preview[:400],
-        "duration": duration,
-        "ok": ok,
-    })
+    await session.send(MT.TOOL_CALL_UPDATE,
+                       tool_call_update(call_id, tool, args, ok=ok,
+                                        preview=preview, duration=duration))
 
 
 def _emit_tool_end_cancelled(session: Session, call_id: str, tool: str,
@@ -129,14 +122,8 @@ def _emit_tool_end_cancelled(session: Session, call_id: str, tool: str,
     fire-and-forget이라 실패해도 취소 전파를 막지 않는다.
     """
     session.close_tool_call(call_id)
-    session.bridge.send_soon(MT.TOOL_CALL_UPDATE, {
-        "call_id": call_id,
-        "tool_name": tool,
-        "arguments": args,
-        "result_preview": preview[:400],
-        "duration": 0.0,
-        "ok": False,
-    })
+    session.bridge.send_soon(MT.TOOL_CALL_UPDATE,
+                             tool_call_update(call_id, tool, args, ok=False, preview=preview))
 
 
 async def _read_server_spool(session: Session, real_path: str, call_id: str) -> dict:

@@ -190,3 +190,33 @@ class TestToolCallEvents:
         _run(session, "bash", command="ls")
         sent_args = session.bridge.requests[0][1]["arguments"]
         assert sent_args["timeout"] == int(config.TOOL_TIMEOUT)
+
+
+class TestPayloadBuilder:
+    """발송 지점이 셋이라 조립을 `protocol.py`로 모았다 — 세 경로가 같은 형태여야 한다.
+
+    필드 하나를 추가하면서 한 곳을 빠뜨리면 그 경로만 조용히 다른 payload를 보낸다.
+    """
+
+    _FIELDS = {"call_id", "tool_name", "arguments", "result_preview", "duration", "ok"}
+
+    def test_all_three_end_paths_share_the_same_shape(self):
+        # ① 정상 완료
+        ok_s = FakeSession(FakeBridge({"output": "본문", "success": True}))
+        _run(ok_s, "read", file_path="/a")
+        # ② 취소(fire-and-forget)
+        cancel_s = FakeSession(FakeBridge(error=asyncio.CancelledError()))
+        with pytest.raises(asyncio.CancelledError):
+            _run(cancel_s, "bash", command="x")
+        # ③ 타임아웃
+        to_s = FakeSession(FakeBridge(error=TimeoutError("t")))
+        _run(to_s, "bash", command="y")
+
+        for label, s in (("완료", ok_s), ("취소", cancel_s), ("타임아웃", to_s)):
+            payload = s.of(MT.TOOL_CALL_UPDATE)[0]
+            assert set(payload) == self._FIELDS, f"{label} 경로의 payload 형태가 다르다"
+
+    def test_preview_is_capped(self):
+        from deepassist.protocol import TOOL_PREVIEW_MAX_CHARS, tool_call_update
+        p = tool_call_update("tc1", "Bash", {}, ok=True, preview="가" * 5000)
+        assert len(p["result_preview"]) == TOOL_PREVIEW_MAX_CHARS
