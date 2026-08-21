@@ -14,8 +14,10 @@
  *
  * ⚠ Base URL은 입력하지 않는다 — 서버 `.env`가 유일한 출처다. 표시조차 서버가
  *   `default_url`을 내려준 프로바이더에서만 한다(`capabilities.exposes_endpoint`).
- * ⚠ 모델은 항상 텍스트 입력이고 **목록 힌트는 없다.** 모델명 유효성은 "연결 테스트"가
- *   확인한다 — 안내 문구를 여러 곳에 늘리지 말 것.
+ * ⚠ 모델 칸의 형태도 **서버 데이터가 정한다**(ADR-0006): `models` 목록이 오면 드롭다운,
+ *   비어 있으면 텍스트 입력. 목록의 출처는 서버 `.env` 선언 하나이고 **조회하지 않는다**.
+ *   폐기된 것은 LiteLLM 조회 기반 "사용 가능: …" **힌트**이며(연결 테스트와 다른 말을
+ *   했다), 그것을 되살리지 말 것 — 모델명 유효성은 여전히 "연결 테스트"가 확인한다.
  *
  * ⚠ 하드코딩 기본값도 넣지 말 것. 초기값의 유일한 출처는 서버 .env이며,
  *   비어 있으면 **빈칸**이 정상이다.
@@ -108,6 +110,51 @@
         return (p && p[key]) || '';
     }
 
+    /** 서버가 선언한 모델 선택지. 비어 있으면 이 프로바이더는 텍스트 입력을 쓴다. */
+    function modelsOf(id) {
+        const p = findProvider(id);
+        return (p && Array.isArray(p.models) ? p.models : [])
+            .map((m) => String(m || '')).filter(Boolean);
+    }
+
+    /** 지금 모델 값을 들고 있는 엘리먼트(드롭다운 또는 텍스트 입력). */
+    function modelEl(id) {
+        return modelsOf(id).length ? $('model-select') : $('model-input');
+    }
+
+    function escapeHtml(s) {
+        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+    }
+
+    /**
+     * 모델 칸을 그린다 — 목록이 있으면 드롭다운, 없으면 텍스트 입력(ADR-0006).
+     *
+     * ⚠ 목록 밖의 저장값은 **첫 항목으로 보정**한다. 그대로 두면 select가 표시할 수 없는
+     *   값이라 빈칸으로 보이는데, 저장소에는 남아 실행은 그 값으로 나간다 — "보이는 모델
+     *   ≠ 도는 모델"이 된다. 보정 결과는 호출부가 곧바로 저장한다.
+     */
+    function renderModelField(provider, value) {
+        const list = modelsOf(provider);
+        const select = $('model-select');
+        const input = $('model-input');
+        const label = $('model-label');
+        if (list.length) {
+            select.innerHTML = list.map((m) =>
+                `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+            select.value = list.indexOf(value) >= 0 ? value : list[0];
+            select.style.display = '';
+            input.style.display = 'none';
+            if (label) label.htmlFor = 'model-select';
+        } else {
+            input.value = value;
+            input.style.display = '';
+            select.style.display = 'none';
+            select.innerHTML = '';       // 안 보이는 칸에 남은 값이 잡히지 않게 비운다
+            if (label) label.htmlFor = 'model-input';
+        }
+    }
+
     function hydrate() {
         $('server-url').value = serverUrl;
         if (!currentProvider) currentProvider = defaultProvider || '';
@@ -149,7 +196,7 @@
     /** 현재 입력란의 값을 현재 프로바이더 칸에 담아 둔다(전환 직전에 호출). */
     function captureCurrent() {
         if (!currentProvider) return;
-        configs[currentProvider] = { model: $('model-input').value };
+        configs[currentProvider] = { model: modelEl(currentProvider).value };
         if (capsOf(currentProvider).needs_api_key) keys[currentProvider] = $('api-key').value;
     }
 
@@ -160,7 +207,7 @@
 
         const saved = configs[provider] || {};
         // 초기값: 그 프로바이더에 저장된 값 → 서버 .env(default_*). 둘 다 없으면 빈칸.
-        $('model-input').value = saved.model || providerDefault(provider, 'default_model');
+        renderModelField(provider, saved.model || providerDefault(provider, 'default_model'));
         $('api-key').value = keys[provider] || providerDefault(provider, 'default_api_key');
 
         // 서버가 주지 않으면(사내망 주소 등) 줄 자체를 숨긴다. "미설정" 문구를 대신 띄우지
@@ -168,6 +215,10 @@
         const envUrl = providerDefault(provider, 'default_url');
         $('base-url-display').textContent = envUrl ? `엔드포인트(서버 .env): ${envUrl}` : '';
         $('base-url-display').style.display = envUrl ? '' : 'none';
+
+        // 화면에 그려진 값을 그대로 메모리 칸에도 반영한다 — 드롭다운이 목록 밖 저장값을
+        // 보정했을 때, 다음 저장까지 "보이는 값"과 "보낼 값"이 갈리지 않게.
+        if (provider) configs[provider] = { model: modelEl(provider).value };
 
         const hasEnvKey = !!(findProvider(provider) || {}).has_env_api_key;
         $('api-key-hint').textContent = hasEnvKey
@@ -251,7 +302,9 @@
         persistConfig();
     }
 
-    ['server-url', 'api-key', 'model-input'].forEach((id) => {
+    // ⚠ 드롭다운(`model-select`)도 함께 건다 — 빠뜨리면 모델을 골라도 저장되지 않아,
+    //   화면에는 고른 값이 보이는데 실행은 종전 값으로 나간다.
+    ['server-url', 'api-key', 'model-input', 'model-select'].forEach((id) => {
         $(id).addEventListener('input', persistSoon);
         $(id).addEventListener('change', persistNow);
     });
@@ -269,7 +322,7 @@
             type: 'test_connection',
             provider: currentProvider,
             apiKey: capsOf(currentProvider).needs_api_key ? $('api-key').value : '',
-            model: $('model-input').value,
+            model: modelEl(currentProvider).value,
         });
     });
 

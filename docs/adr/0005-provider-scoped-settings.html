@@ -113,6 +113,15 @@ if (c.llmProvider !== cfg.get('llmProvider', '')) {
   메시지는 <strong>구버전 vsix를 위해 남는다</strong> — 확장 쪽에서 되살리지 말 것.</p>
 </div>
 
+<div class="warn box">
+  <p><b>갱신 (v0.1.40 · <a href="0006-env-declared-model-choices.html">ADR-0006</a>)</b> —
+  "항상 텍스트 입력"은 <strong>서버 <code>.env</code>가 선택지를 선언한 프로바이더에서
+  드롭다운</strong>으로 바뀌었다. 위 기각·폐기 사유는 목록이 <strong>런타임 조회</strong>라는
+  전제 위에 있었고(조회가 죽으면 선택 불가 · 연결 테스트와 다른 백엔드를 봐 다른 말을 함),
+  선언 목록에는 그 전제가 없다. <strong>폐기 상태가 유지되는 것은 "사용 가능: …" 조회 힌트</strong>이며,
+  유효성 확인이 <strong>연결 테스트 하나</strong>라는 결론도 그대로다(목록은 유효성을 주장하지 않는다).</p>
+</div>
+
 <h3>4. 연결(재연결)마다 모델 칸을 서버 <code>.env</code> 값으로 되돌린다</h3>
 
 <p>모델 이름의 유효성은 서버 쪽 LiteLLM 설정에 달려 있다. 서버 구성이 바뀌면 클라
@@ -124,6 +133,14 @@ if (c.llmProvider !== cfg.get('llmProvider', '')) {
   <p><b>API Key는 되돌리지 않는다.</b> 키는 사용자 자격증명이고 서버가 대신 정할 수 있는 값이
   아니다(<code>.env</code>의 키는 폴백일 뿐). 함께 초기화하면 매 재연결마다 재입력이 된다.
   "설정 초기화"를 값 종류와 무관한 일괄 규칙으로 만들지 말 것.</p>
+</div>
+
+<div class="warn box">
+  <p><b>갱신 (v0.1.40 · <a href="0006-env-declared-model-choices.html">ADR-0006</a>)</b> —
+  고른 값이 서버가 방금 내려준 <code>models</code> 목록에 <strong>있으면 유지</strong>한다.
+  되돌리는 근거가 <em>"서버 구성이 바뀌면 그 이름은 유효하지 않다"</em>인데, 서버가 그 이름을
+  선택지로 보냈다면 성립하지 않는다. 목록에 없는 값은 종전대로 <code>default_model</code>로
+  되돌린다. 이 예외가 없으면 드롭다운에서 고른 모델이 재연결마다 첫 항목으로 돌아간다.</p>
 </div>
 
 <h3>5. capabilities는 <em>실제로 다른 것</em>만 남긴다</h3>

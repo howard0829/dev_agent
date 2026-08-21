@@ -39,11 +39,16 @@
             <small id="api-key-hint" class="field-hint"></small>
         </div>
 
-        <!-- 모델은 프로바이더와 무관하게 항상 직접 입력한다(ADR-0005).
-             ⚠ "사용 가능: …" 목록 힌트를 되살리지 말 것 — 폐기됐다(ADR-0005 §3 갱신).
-                유효성 확인은 "연결 테스트" 하나가 담당한다. -->
+        <!-- 모델 칸은 **서버가 목록(`models`)을 내려줬는지**에 따라 둘 중 하나만 보인다
+             (ADR-0006). 목록이 있으면 드롭다운, 없으면 종전대로 텍스트 입력.
+             ⚠ 프로바이더 이름으로 분기하지 말 것 — 판단 근거는 이름이 아니라 데이터다.
+             ⚠ "사용 가능: …" 목록 **힌트**를 되살리지 말 것 — 폐기됐다(ADR-0005 §3 갱신).
+                그건 LiteLLM 조회라 연결 테스트와 다른 말을 했다. 여기 드롭다운의 출처는
+                서버 `.env` 선언 하나이고 조회하지 않는다. 유효성 확인은 여전히
+                "연결 테스트" 하나가 담당한다. -->
         <div class="settings-row" id="row-model-input">
-            <label for="model-input">LLM 모델</label>
+            <label for="model-input" id="model-label">LLM 모델</label>
+            <select id="model-select" style="display:none"></select>
             <input type="text" id="model-input" />
         </div>
 

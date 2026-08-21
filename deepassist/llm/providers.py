@@ -69,10 +69,12 @@ class VllmProvider(OpenAICompatProvider):
         from .. import config
         return config.VLLM_BASE_URL
 
-    def env_model(self) -> str:
-        # vLLM 전용 모델 노브는 없다 — 비면 `ui_meta`/orchestrator가 DEEPASSIST_MODEL로
+    def env_models(self) -> list[str]:
+        # 목록이 곧 기본값이다 — 첫 항목이 `env_model()`(= UI `default_model`)이 된다.
+        # 비면 vLLM 전용 모델 노브가 없으므로 `ui_meta`/orchestrator가 DEEPASSIST_MODEL로
         # 폴백한다(LiteLLM model_name 네임스페이스, ADR-0004).
-        return ""
+        from .. import config
+        return config.VLLM_MODELS
 
 
 class OpenAIProvider(OpenAICompatProvider):
@@ -88,9 +90,21 @@ class OpenAIProvider(OpenAICompatProvider):
         from .. import config
         return config.OPENAI_BASE_URL
 
-    def env_model(self) -> str:
+    def env_models(self) -> list[str]:
+        """드롭다운 선택지 — `OPENAI_MODELS`만이 출처다."""
         from .. import config
-        return config.OPENAI_MODEL
+        return config.OPENAI_MODELS
+
+    def env_model(self) -> str:
+        """기본 모델 = 목록의 첫 항목, 목록이 없으면 구형 단일 노브 `OPENAI_MODEL`.
+
+        ⚠ 단일 노브를 **1개짜리 목록으로 승격하지 않는다.** 승격하면 `OPENAI_MODEL`만
+          설정한 기존 배포에서 모델 칸이 선택지 하나뿐인 드롭다운으로 바뀌어, 다른
+          모델을 적어 넣던 경로가 사라진다 — 목록을 켜는 것은 운영자의 명시적 선언
+          (`OPENAI_MODELS`)이어야 한다.
+        """
+        from .. import config
+        return super().env_model() or config.OPENAI_MODEL
 
     def env_api_key(self) -> str:
         from .. import config

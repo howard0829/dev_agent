@@ -64,6 +64,12 @@ interface ProviderMeta {
     enabled: boolean;
     default_url: string;
     default_model: string;
+    /**
+     * 서버 `.env`가 선언한 모델 선택지(ADR-0006). 비었거나 없으면 webview가 텍스트 입력을
+     * 그린다 — **별도 플래그를 만들지 말 것.** "목록이 있는가"는 이미 데이터에 있고,
+     * 같은 사실을 capability로 한 번 더 말하면 둘이 어긋날 수 있다.
+     */
+    models?: string[];
     default_api_key?: string;
     has_env_api_key?: boolean;
     capabilities?: ProviderCapabilities;
@@ -161,13 +167,22 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
      * ⚠ **API Key는 되돌리지 않는다** — 사용자 자격증명이고 서버가 대신 정할 수 있는 값이
      *   아니다(`.env` 키는 폴백일 뿐). 키까지 초기화하면 매 재연결마다 재입력이 된다.
      *
+     * ⚠ **선택지 목록(`models`)이 있는 프로바이더는 예외**다(ADR-0006). 고른 값이 그 목록에
+     *   아직 있으면 유지한다. 되돌리는 이유가 "서버 구성이 바뀌면 그 이름은 유효하지 않은
+     *   값이 된다"였는데, 서버가 방금 그 이름을 **선택지로 내려보냈다면 여전히 유효**하다.
+     *   그래도 덮으면 사용자가 고른 모델이 재연결마다 첫 항목으로 돌아가 "골라도 안 먹는"
+     *   것으로 보인다. 목록에 없는 값은 종전대로 `default_model`로 되돌린다.
+     *
      * 목록에서 사라진 프로바이더의 칸은 함께 지운다(폐기된 프로바이더의 stale 값 방지).
      */
     private async _resetModelsToServerDefaults(providers: ProviderMeta[]): Promise<void> {
         if (!providers.length) return;
+        const saved = this._readProviderConfigs();
         const next: Record<string, ProviderConfig> = {};
         for (const p of providers) {
-            next[p.id] = { model: p.default_model || '' };
+            const choices = Array.isArray(p.models) ? p.models : [];
+            const keep = saved[p.id]?.model ?? '';
+            next[p.id] = { model: choices.includes(keep) ? keep : (p.default_model || '') };
         }
         await this._writeProviderConfigs(next);
     }

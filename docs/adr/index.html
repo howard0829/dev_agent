@@ -56,7 +56,16 @@
     설정 칸이 하나</strong>였던 것. 전환 시 값을 지우던 회피를 걷어내고 칸 자체를 프로바이더별로
     나눈다(키 누출도 함께 해소). Base URL 입력란은 폐기 — 엔드포인트의 출처는 서버
     <code>.env</code> 하나다. 모델은 항상 텍스트 입력이고 재연결마다 <code>.env</code> 값으로
-    되돌아온다(API Key는 유지).</p>
+    되돌아온다(API Key는 유지).
+    <em>모델 입력 방식(§3)과 재연결 초기화(§4)는 ADR-0006에서 갱신됐다 — 나머지는 유지.</em></p>
+  </li>
+  <li>
+    <span class="status accepted">채택됨</span>
+    <a href="0006-env-declared-model-choices.html"><span class="num">ADR-0006</span>모델 선택지를 서버 <code>.env</code> 선언으로 두고 설정 패널을 드롭다운으로 되돌린다</a>
+    <p>셀렉트박스를 없앴던 기각 사유는 <strong>목록이 런타임 조회였다는 것</strong>이었다
+    (조회가 죽으면 선택 불가 · 연결 테스트와 다른 말). 출처를 <code>OPENAI_MODELS</code>·
+    <code>VLLM_MODELS</code> <strong>선언</strong>으로 바꾸면 그 전제가 사라진다. 첫 항목이
+    기본값이고, UI 형태는 플래그가 아니라 <strong>목록이 비었는가</strong>로 갈린다.</p>
   </li>
 </ul>
 
@@ -121,7 +130,7 @@ curl -s $L/v1/models -H "x-litellm-api-key: $PROXY_KEY"</code></pre>
 <code>memory/onboarding.html</code>을 함께 갱신한다 — 그쪽이 "현재 상태"의 출처다.</p>
 
 <footer>
-  DeepAssist · 최종 갱신 2026-08-01
+  DeepAssist · 최종 갱신 2026-08-21
 </footer>
 
 </div>

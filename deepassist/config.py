@@ -22,11 +22,37 @@ def _bool(name: str, default: bool) -> bool:
     return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _model_list(name: str) -> list[str]:
+    """모델 목록 노브 → 순서를 지킨 문자열 리스트. 비었으면 빈 리스트.
+
+    받는 형태(모두 같은 결과): `["a", "b"]` · `["a", "b",]`(뒤 콤마) · `a, b`.
+
+    ⚠ **`json.loads`를 쓰지 않는 이유** — 뒤 콤마 하나(사람이 흔히 적는다)에 예외가 나고,
+      그 자리에서 빈 리스트로 떨어지면 **드롭다운이 조용히 사라진다.** 설정을 조용히
+      무시하는 대신 관대하게 읽는다. 대괄호·따옴표는 장식으로 보고 벗긴다.
+    """
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return []
+    if raw.startswith("[") and raw.endswith("]"):
+        raw = raw[1:-1]
+    out: list[str] = []
+    for item in raw.split(","):
+        model = item.strip().strip('"').strip("'").strip()
+        if model and model not in out:      # 중복은 드롭다운에서 같은 줄이 두 번 보일 뿐이다
+            out.append(model)
+    return out
+
+
 # ── 포트/호스트 ──
 DEEPASSIST_HOST = os.getenv("DEEPASSIST_HOST", "0.0.0.0")
 DEEPASSIST_PORT = int(os.getenv("DEEPASSIST_PORT", "8000"))
 # vLLM은 외부에서 서빙 중. 모델명은 /v1/models로 읽어 사용(dev_agent_client 방식).
 VLLM_BASE_URL = os.getenv("VLLM_BASE_URL", "http://localhost:8080").rstrip("/")
+# vLLM 선택 시 설정 패널이 **드롭다운으로 보여줄 모델 목록**. 예: VLLM_MODELS=["minimax-m2.5"]
+# 비우면 종전대로 텍스트 입력이 뜬다(목록이 UI를 만드는 유일한 근거 — 별도 스위치 없음).
+# ⚠ 이름은 LiteLLM `model_name` 네임스페이스다(ADR-0004) — vLLM이 서빙하는 id가 아니다.
+VLLM_MODELS = _model_list("VLLM_MODELS")
 
 # ── LLM 프로바이더 기본값 (설정 패널 초기화 — 서버 SSOT) ──
 # session_init으로 클라 설정 패널에 전달되어 "미선택 시 기본 활성 프로바이더"가 된다.
@@ -36,7 +62,12 @@ DEFAULT_PROVIDER = os.getenv("DEEPASSIST_DEFAULT_PROVIDER", "OpenAI").strip() or
 # ⚠ 미설정 시 **빈 문자열을 그대로 유지**한다 — 하드코딩 기본값을 두면 ".env가 비면 UI도
 #   빈칸"이 성립하지 않는다. 권장값은 코드가 아니라 .env.sample에 적어 둔다.
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "").strip()
+# 단일 모델 노브(구형). 아래 목록이 비었을 때만 쓰인다 — 목록이 있으면 그 첫 항목이 기본이다.
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "").strip()
+# OpenAI 선택 시 설정 패널이 **드롭다운으로 보여줄 모델 목록**. 예: OPENAI_MODELS=["GLM-5.2", "Kimi-K2.6"]
+# 목록의 **첫 항목이 기본 모델**이 된다(= `default_model`). 비우면 OPENAI_MODEL 한 값으로
+# 종전처럼 텍스트 입력이 뜬다. 파생 규칙은 `llm/providers.py`의 `env_models()` 한 곳.
+OPENAI_MODELS = _model_list("OPENAI_MODELS")
 # ⚠ 비밀이지만 설정 패널 초기값으로 webview에 전달된다(llm/base.py `ui_meta`).
 #   **다중 사용자 서버에서는 반드시 비워 둘 것.** 채워 두면 접속한 모든 클라이언트에 소유자
 #   키가 내려가고, 아무도 바꾸지 않으면 전원이 소유자 예산을 소진한다. 단독 개발 환경의

@@ -139,8 +139,20 @@ class LLMProvider(ABC):
         클라 입력으로 덮어쓸 수 없다 — 설정 패널에는 읽기 전용 표시로만 내려간다.
         """
 
+    def env_models(self) -> list[str]:
+        """설정 패널에 **선택지로 내려보낼** 모델 목록. 비면 UI는 텍스트 입력을 쓴다.
+
+        출처는 서버 `.env`뿐이다 — 조회(LiteLLM `/v1/models`)를 되살리지 말 것. 목록과
+        연결 테스트가 서로 다른 백엔드를 보고 **다른 말을 하던 것**이 옛 힌트를 폐기한
+        이유였다(ADR-0005 §3). `.env` 목록은 조회가 아니라 **운영자의 선언**이라
+        네트워크 실패로 선택 자체가 불가능해지는 경로가 없다(ADR-0006).
+        """
+        return []
+
     def env_model(self) -> str:
-        return ""
+        """기본 모델 = 목록의 첫 항목. 목록이 없는 프로바이더는 서브클래스가 재정의한다."""
+        models = self.env_models()
+        return models[0] if models else ""
 
     def env_api_key(self) -> str:
         return ""
@@ -191,6 +203,14 @@ class LLMProvider(ABC):
         그래서 프로바이더 `.env`가 비어 있으면 `DEEPASSIST_MODEL`(실행이 실제로 쓰는 최종
         폴백)을 보여준다 — 빈칸을 보여주면 "무엇으로 도는지 모르는" 상태가 된다.
 
+        `models`는 **선택지 목록**이다(ADR-0006). 비어 있지 않으면 클라가 드롭다운을,
+        비어 있으면 종전대로 텍스트 입력을 그린다 — 별도 capability 플래그를 두지 않는
+        이유는 "목록이 있는가"가 이미 프로바이더마다 다른 **데이터**이고, 같은 사실을
+        플래그로 한 번 더 말하면 둘이 어긋날 수 있기 때문이다(ADR-0005 §5).
+        ⚠ `default_model`은 언제나 이 목록 안에 있어야 한다 — 목록 밖 값을 기본으로
+        내려보내면 클라 드롭다운이 그것을 표시할 수 없어 **UI가 보여주는 모델과 실행
+        모델이 갈린다.** `env_model()`이 목록의 첫 항목을 쓰는 것이 그 보장이다.
+
         ⚠ `default_api_key`는 **비밀을 webview로 내보낸다.** 다중 사용자 서버에서는
           `.env OPENAI_API_KEY`를 비워 두고 각 사용자가 자기 키를 입력하게 할 것 —
           채워 두면 접속한 모든 클라이언트에 소유자 키가 전달되고, 아무도 바꾸지 않으면
@@ -204,6 +224,7 @@ class LLMProvider(ABC):
             "enabled": True,
             "default_url": self.env_base_url() if self.capabilities.exposes_endpoint else "",
             "default_model": self.env_model() or config.DEEPASSIST_MODEL,
+            "models": list(self.env_models()),
             "default_api_key": self.env_api_key(),
             "has_env_api_key": bool(self.env_api_key()),
             "capabilities": self.capabilities.as_dict(),

@@ -59,13 +59,18 @@ def env(monkeypatch):
       해석 로직 자체는 아래 `reload_config`로 검증한다.
     """
     def _set(**kwargs):
-        for key, value in kwargs.items():
+        # 모델 목록은 **명시하지 않으면 비어 있다.** 개발자 머신의 `.env`에 목록이 들어
+        # 있으면 `default_model`이 그 첫 항목으로 바뀌어 다른 테스트가 함께 흔들린다.
+        values = {"OPENAI_MODELS": [], "VLLM_MODELS": []}
+        values.update(kwargs)
+        for key, value in values.items():
             monkeypatch.setattr(config, key, value, raising=False)
     return _set
 
 
-_ENV_KEYS = ("OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY",
-             "VLLM_BASE_URL", "DEEPASSIST_MODEL", "DEEPASSIST_DEFAULT_PROVIDER")
+_ENV_KEYS = ("OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_MODELS", "OPENAI_API_KEY",
+             "VLLM_BASE_URL", "VLLM_MODELS",
+             "DEEPASSIST_MODEL", "DEEPASSIST_DEFAULT_PROVIDER")
 
 
 @pytest.fixture
@@ -253,6 +258,80 @@ def test_ui_meta_blank_when_env_unset(env):
     assert meta["default_model"] == ""
     assert meta["default_api_key"] == ""
     assert meta["has_env_api_key"] is False
+
+
+# ── 모델 목록(드롭다운 선택지) — ADR-0006 ────────────────────────
+#
+# 목록의 출처는 서버 `.env` 하나다. 클라는 "목록이 비었는가"만 보고 드롭다운/텍스트를
+# 정하므로, 여기서 고정하는 것이 곧 UI 계약이다.
+
+@pytest.mark.parametrize("raw,expected", [
+    ('["GLM-5.2", "Kimi-K2.6"]', ["GLM-5.2", "Kimi-K2.6"]),
+    ('["GLM-5.2", "Kimi-K2.6",]', ["GLM-5.2", "Kimi-K2.6"]),   # 사람이 흔히 적는 뒤 콤마
+    ("GLM-5.2, Kimi-K2.6", ["GLM-5.2", "Kimi-K2.6"]),          # 대괄호·따옴표 없이
+    ("['minimax-m2.5']", ["minimax-m2.5"]),                    # 홑따옴표
+    ('["a", "", "a", "b"]', ["a", "b"]),                       # 빈 항목·중복 제거
+    ("", []),
+    ("   ", []),
+])
+def test_model_list_parsing_is_lenient(reload_config, raw, expected):
+    """⚠ `json.loads`로 되돌리면 뒤 콤마 케이스가 실패한다.
+
+    엄격 파서는 예외를 삼켜 빈 목록으로 떨어지고, 그 결과가 **드롭다운이 조용히
+    사라지는 것**이라 사용자는 `.env`를 고쳤는데 아무 일도 안 일어난 것으로 본다.
+    """
+    assert reload_config(OPENAI_MODELS=raw).OPENAI_MODELS == expected
+
+
+def test_ui_meta_carries_model_list_and_first_is_default(env):
+    """요구사항 그대로 — 목록을 내려보내고 **첫 항목이 기본**이다."""
+    env(OPENAI_MODELS=["GLM-5.2", "Kimi-K2.6"], VLLM_MODELS=["minimax-m2.5"])
+    meta = {m["id"]: m for m in registry.ui_meta()}
+    assert meta["OpenAI"]["models"] == ["GLM-5.2", "Kimi-K2.6"]
+    assert meta["OpenAI"]["default_model"] == "GLM-5.2"
+    assert meta["vLLM"]["models"] == ["minimax-m2.5"]
+    assert meta["vLLM"]["default_model"] == "minimax-m2.5"
+
+
+def test_default_model_is_always_in_the_list(env):
+    """목록 밖 값을 기본으로 내려보내면 드롭다운이 그것을 표시할 수 없다.
+
+    = "UI가 보여주는 모델"과 "실행 모델"이 갈리는 상태. 구형 단일 노브가 목록을
+    이기지 못하게 하는 것이 그 보장이다.
+    """
+    env(OPENAI_MODEL="목록에-없는-모델", OPENAI_MODELS=["GLM-5.2", "Kimi-K2.6"])
+    meta = {m["id"]: m for m in registry.ui_meta()}["OpenAI"]
+    assert meta["default_model"] in meta["models"]
+    assert meta["default_model"] == "GLM-5.2"
+
+
+def test_single_model_knob_still_works_without_list(env):
+    """구형 `OPENAI_MODEL`을 죽은 설정으로 만들지 않는다(목록이 없으면 그 값이 산다)."""
+    env(OPENAI_MODEL="gpt-4o-mini", OPENAI_MODELS=[])
+    meta = {m["id"]: m for m in registry.ui_meta()}["OpenAI"]
+    assert meta["default_model"] == "gpt-4o-mini"
+    # 목록이 비면 클라는 텍스트 입력을 그린다 — 단일 노브를 1개짜리 목록으로 승격하지 않는다.
+    assert meta["models"] == []
+
+
+def test_ui_meta_models_blank_when_env_unset(env):
+    """`.env`가 비면 목록도 빈 리스트 — 종전 UI(텍스트 입력)가 그대로 유지된다."""
+    env(OPENAI_MODEL="", DEEPASSIST_MODEL="fallback")
+    meta = {m["id"]: m for m in registry.ui_meta()}
+    assert meta["OpenAI"]["models"] == [] and meta["vLLM"]["models"] == []
+    assert meta["vLLM"]["default_model"] == "fallback"
+
+
+def test_client_model_still_wins_over_list(env):
+    """목록은 **UI 선택지**일 뿐 실행 규칙이 아니다 (ADR-0005의 resolve 규칙 유지).
+
+    서버가 목록 밖 모델을 거부하게 만들지 말 것 — 구버전 vsix·수동 설정이 즉시 막히고,
+    유효성 확인은 여전히 "연결 테스트" 하나가 담당한다.
+    """
+    env(OPENAI_BASE_URL="https://env/v1", OPENAI_MODELS=["GLM-5.2", "Kimi-K2.6"])
+    assert OpenAIProvider().resolve({"model": "Kimi-K2.6"}).model == "Kimi-K2.6"
+    assert OpenAIProvider().resolve({"model": "목록-밖"}).model == "목록-밖"
+    assert OpenAIProvider().resolve({}).model == "GLM-5.2"
 
 
 def test_ui_meta_carries_capabilities():
