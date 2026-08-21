@@ -1,3 +1,8 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DeepAssist 아키텍처</title>
 <style>
   :root{
@@ -22,6 +27,7 @@
       --delegate:#57B0CB; --delegate-bg:#12303B;
       --server:#68B584; --server-bg:#153026;
       --off:#5E6E7C; --off-bg:#1B2530;
+      --paper:#111A23; --paper-line:#1E2B37; --paper-ink:#E4EAF1;
       --code-bg:#101821;
       --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
     }
@@ -33,6 +39,7 @@
     --delegate:#2E7D95; --delegate-bg:#E4F0F4;
     --server:#3E7A54; --server-bg:#E7F1E9;
     --off:#9AA6B2; --off-bg:#ECEFF2; --code-bg:#EEF2F6;
+    --paper:#F3F6F8; --paper-line:#DAE3EA; --paper-ink:#16202B;
   }
   :root[data-theme="dark"]{
     --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
@@ -41,6 +48,7 @@
     --delegate:#57B0CB; --delegate-bg:#12303B;
     --server:#68B584; --server-bg:#153026;
     --off:#5E6E7C; --off-bg:#1B2530; --code-bg:#101821;
+    --paper:#111A23; --paper-line:#1E2B37; --paper-ink:#E4EAF1;
   }
 
   *{box-sizing:border-box}
@@ -77,14 +85,37 @@
   strong{font-weight:650}
   code{font-family:var(--font-mono);font-size:.86em;background:var(--code-bg);border:1px solid var(--border);border-radius:5px;padding:.06em .38em}
 
-  /* diagram panel — consistent drafting paper in both themes */
+  /* diagram panel — drafting paper. 다이어그램은 인라인 SVG다(오프라인 · mermaid 런타임 없음):
+     폐쇄망 서버·클라에서 file://로 열리므로 CDN 스크립트를 쓸 수 없다. onboarding.html과 같은 방식. */
   .diagram{background:var(--paper);
     background-image:linear-gradient(var(--paper-line) 1px,transparent 1px),linear-gradient(90deg,var(--paper-line) 1px,transparent 1px);
     background-size:22px 22px;background-position:-1px -1px;
     border:1px solid var(--border);border-radius:14px;padding:1.1rem;margin:1.2rem 0;
     overflow-x:auto;box-shadow:var(--shadow)}
-  .diagram pre.mermaid{margin:0;text-align:center;min-width:520px}
+  .diagram svg{display:block;margin:0 auto;width:100%;height:auto;min-width:620px}
   .cap{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.04em;color:var(--faint);text-transform:uppercase;margin:.2rem 0 0}
+
+  /* SVG 다이어그램 테마 — 색은 전부 CSS 변수라 라이트/다크가 함께 따라온다 */
+  svg .zone{fill:none;stroke-width:1.4}
+  /* 각 zone의 첫 fill은 color-mix 미지원 브라우저용 폴백 */
+  svg .zone-client{fill:var(--delegate-bg);fill:color-mix(in srgb,var(--delegate) 9%,transparent);stroke:var(--delegate)}
+  svg .zone-server{fill:var(--server-bg);fill:color-mix(in srgb,var(--server) 9%,transparent);stroke:var(--server)}
+  svg .zone-llm{fill:var(--surface-2);fill:color-mix(in srgb,var(--accent-2) 10%,transparent);stroke:var(--accent-2)}
+  svg .box{fill:var(--surface);stroke:var(--border);stroke-width:1.3}
+  svg .box-d{fill:var(--delegate-bg);stroke:var(--delegate);stroke-width:1.5}
+  svg .box-s{fill:var(--server-bg);stroke:var(--server);stroke-width:1.5}
+  svg .t{fill:var(--text);font-family:var(--font-sans);font-size:13px}
+  svg .tb{fill:var(--text);font-family:var(--font-sans);font-size:13px;font-weight:700}
+  svg .ts{fill:var(--muted);font-family:var(--font-mono);font-size:10.5px}
+  svg .tm{fill:var(--text);font-family:var(--font-mono);font-size:11px}
+  svg .lifeline{stroke:var(--border);stroke-width:1.2;stroke-dasharray:4 4}
+  svg .link{stroke:var(--faint);stroke-width:1.4;fill:none}
+  svg .arw{stroke:var(--accent);stroke-width:1.6;fill:none}
+  svg .arw-thick{stroke:var(--accent);stroke-width:2.4;fill:none}
+  svg .arw-ret{stroke:var(--muted);stroke-width:1.4;fill:none;stroke-dasharray:5 4}
+  svg .self{fill:var(--surface-2);stroke:var(--border);stroke-width:1.2}
+  svg .note{fill:none;stroke:var(--accent-2);stroke-width:1.3;stroke-dasharray:5 4}
+  svg .note-t{fill:var(--accent-2);font-family:var(--font-mono);font-size:10.5px}
 
   /* tables */
   .tablewrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;margin:1.1rem 0;box-shadow:var(--shadow)}
@@ -143,6 +174,8 @@
   :focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
   @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 </style>
+</head>
+<body>
 
 <div class="wrap">
 
@@ -215,48 +248,99 @@
     <h2><a href="#s3" class="anchor">시스템 아키텍처</a></h2>
     <p>세 계층 — 클라이언트(VSCode 확장), 원격 서버(DeepAssist + Agent SDK), LLM 백엔드. 워크스페이스를 건드리는 도구만 서버에서 클라로 위임되고, RAG 등은 서버에서 직접 실행된다.</p>
     <div class="diagram">
-      <pre class="mermaid">
-%%{init:{'theme':'base','themeVariables':{'fontFamily':'ui-monospace,Menlo,monospace','fontSize':'12px','primaryColor':'#EAF1F5','primaryBorderColor':'#2E7D95','primaryTextColor':'#16202B','lineColor':'#67788A','clusterBkg':'#FBFCFD','clusterBorder':'#C6D2DC'}}}%%
-flowchart TB
-  subgraph CLIENT["클라이언트 · VSCode 확장 (TypeScript)"]
-    direction TB
-    UI["webview UI<br/>chat · settings"]
-    WS["ws-client"]
-    TE["tool-executor<br/>파일 · Bash native 실행"]
-  end
-  subgraph SERVER["원격 공유 서버 (Python)"]
-    direction TB
-    H["ws handler · bridge · session_pool"]
-    DA["DeepAssist 오케스트레이터<br/>query() 옵션 조립"]
-    SDK["Claude Agent SDK<br/>에이전트 루프"]
-    MD["위임형 MCP 도구<br/>bash·read·write·edit·glob·grep"]
-    MS["서버직접 MCP 도구<br/>RAG · knowledge"]
-  end
-  subgraph LLM["LLM 백엔드"]
-    direction TB
-    LT["LiteLLM 프록시<br/>/v1/messages"]
-    VP["vLLM · OpenAI"]
-  end
-  UI --- WS
-  WS <== WebSocket ==> H
-  H --> DA
-  DA -- "query(prompt, options)" --> SDK
-  DA --> MD
-  DA --> MS
-  SDK -- "도구 호출" --> MD
-  SDK -- "도구 호출" --> MS
-  MD -- "tool_request" --> H
-  H -- "tool_request" --> TE
-  TE -. "tool_result" .-> MD
-  SDK -- "ANTHROPIC_BASE_URL" --> LT
-  LT --> VP
-  classDef delegate fill:#E4F0F4,stroke:#2E7D95,color:#16202B;
-  classDef server fill:#E7F1E9,stroke:#3E7A54,color:#16202B;
-  class MD delegate;
-  class MS server;
-      </pre>
+      <svg viewBox="0 0 1000 560" role="img"
+           aria-label="계층 구조 다이어그램: 클라이언트 VSCode 확장, 원격 공유 서버(DeepAssist + Agent SDK + MCP 도구), LLM 백엔드의 3개 구역. 워크스페이스 도구만 서버에서 클라로 위임되고, RAG는 서버에서 직접 실행되며, SDK는 ANTHROPIC_BASE_URL로 LiteLLM에 연결된다.">
+        <defs>
+          <marker id="f1-a" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+            <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/></marker>
+          <marker id="f1-b" markerWidth="9" markerHeight="9" refX="0" refY="3" orient="auto">
+            <path d="M7,0 L0,3 L7,6 Z" fill="var(--accent)"/></marker>
+          <marker id="f1-r" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+            <path d="M0,0 L7,3 L0,6 Z" fill="var(--muted)"/></marker>
+        </defs>
+
+        <!-- ① 클라이언트 구역 -->
+        <rect class="zone zone-client" x="20" y="44" width="240" height="492" rx="12"/>
+        <text class="tb" x="34" y="70">클라이언트 PC</text>
+        <text class="ts" x="34" y="88">VSCode 확장 · TypeScript</text>
+        <rect class="box" x="40" y="110" width="200" height="52" rx="9"/>
+        <text class="t"  x="54" y="134">webview UI</text>
+        <text class="ts" x="54" y="152">chat · settings</text>
+        <rect class="box" x="40" y="194" width="200" height="52" rx="9"/>
+        <text class="t"  x="54" y="218">ws-client</text>
+        <text class="ts" x="54" y="236">WebSocket 연결 유지</text>
+        <rect class="box" x="40" y="452" width="200" height="68" rx="9"/>
+        <text class="t"  x="54" y="478">tool-executor</text>
+        <text class="ts" x="54" y="496">파일 · Bash native 실행</text>
+        <text class="ts" x="54" y="511">위험명령 판별은 클라 책임</text>
+
+        <!-- ② 서버 구역 -->
+        <rect class="zone zone-server" x="330" y="44" width="380" height="492" rx="12"/>
+        <text class="tb" x="344" y="70">원격 공유 서버</text>
+        <text class="ts" x="344" y="88">DeepAssist(:8000) · Python · 단일 프로세스</text>
+        <rect class="box" x="350" y="194" width="340" height="52" rx="9"/>
+        <text class="t"  x="364" y="218">ws handler · bridge · session_pool</text>
+        <text class="ts" x="364" y="236">세션별 위임 브리지 (asyncio.Future)</text>
+        <rect class="box" x="350" y="278" width="340" height="52" rx="9"/>
+        <text class="t"  x="364" y="302">DeepAssist 오케스트레이터</text>
+        <text class="ts" x="364" y="320">query() 옵션 조립 · SDK 메시지 번역</text>
+        <rect class="box" x="350" y="362" width="280" height="52" rx="9"/>
+        <text class="t"  x="364" y="386">Claude Agent SDK</text>
+        <text class="ts" x="364" y="404">에이전트 루프 (core agent)</text>
+        <rect class="box-d" x="350" y="452" width="160" height="68" rx="9"/>
+        <text class="t"  x="362" y="476">위임형 MCP 도구</text>
+        <text class="ts" x="362" y="493">bash · read · write</text>
+        <text class="ts" x="362" y="508">edit · glob · grep</text>
+        <rect class="box-s" x="530" y="452" width="160" height="68" rx="9"/>
+        <text class="t"  x="542" y="476">서버직접 MCP 도구</text>
+        <text class="ts" x="542" y="493">RAG · knowledge</text>
+        <text class="ts" x="542" y="508">위임 없이 서버에서 실행</text>
+
+        <!-- ③ LLM 구역 -->
+        <rect class="zone zone-llm" x="780" y="44" width="200" height="492" rx="12"/>
+        <text class="tb" x="794" y="70">LLM 백엔드</text>
+        <text class="ts" x="794" y="88">이 리포 밖에서 별도 실행</text>
+        <rect class="box" x="798" y="278" width="164" height="52" rx="9"/>
+        <text class="t"  x="810" y="302">LiteLLM 프록시</text>
+        <text class="ts" x="810" y="320">/v1/messages (:4000)</text>
+        <rect class="box" x="798" y="362" width="164" height="52" rx="9"/>
+        <text class="t"  x="810" y="386">vLLM · OpenAI</text>
+        <text class="ts" x="810" y="404">모델 서빙 (:8080)</text>
+
+        <!-- 연결 -->
+        <line class="link" x1="140" y1="162" x2="140" y2="194"/>
+
+        <text class="tm" x="295" y="212" text-anchor="middle">WebSocket</text>
+        <line class="arw-thick" x1="244" y1="222" x2="346" y2="222"
+              marker-start="url(#f1-b)" marker-end="url(#f1-a)"/>
+
+        <line class="arw" x1="520" y1="246" x2="520" y2="274" marker-end="url(#f1-a)"/>
+
+        <line class="arw" x1="460" y1="330" x2="460" y2="358" marker-end="url(#f1-a)"/>
+        <text class="tm" x="470" y="350">query(prompt, options)</text>
+
+        <!-- 오케스트레이터가 두 MCP 세트를 옵션에 등록 (좌측 채널로 우회) -->
+        <path class="arw-ret" d="M350,304 L338,304 L338,486 L348,486" marker-end="url(#f1-r)"/>
+        <text class="ts" x="344" y="348">mcp_servers 등록</text>
+
+        <line class="arw" x1="400" y1="414" x2="400" y2="448" marker-end="url(#f1-a)"/>
+        <text class="tm" x="408" y="438">도구 호출</text>
+        <line class="arw" x1="600" y1="414" x2="600" y2="448" marker-end="url(#f1-a)"/>
+        <text class="tm" x="608" y="438">도구 호출</text>
+
+        <!-- 위임 왕복: 서버 위임 도구 ↔ 클라 tool-executor (상세는 Fig.2) -->
+        <text class="tm" x="295" y="470" text-anchor="middle">tool_request</text>
+        <line class="arw" x1="346" y1="478" x2="244" y2="478" marker-end="url(#f1-a)"/>
+        <line class="arw-ret" x1="244" y1="504" x2="346" y2="504" marker-end="url(#f1-r)"/>
+        <text class="tm" x="295" y="521" text-anchor="middle">tool_result</text>
+
+        <path class="arw" d="M630,388 L740,388 L740,304 L794,304" marker-end="url(#f1-a)"/>
+        <text class="ts" x="636" y="406">ANTHROPIC_BASE_URL</text>
+
+        <line class="arw" x1="880" y1="330" x2="880" y2="358" marker-end="url(#f1-a)"/>
+      </svg>
     </div>
-    <p class="cap">Fig. 1 — 계층 구조 및 도구 위임 경로 (파랑=위임 · 초록=서버직접)</p>
+    <p class="cap">Fig. 1 — 계층 구조 및 도구 위임 경로 (파랑=위임 · 초록=서버직접). <code>tool_request</code>/<code>tool_result</code>는 실제로는 세션 bridge와 ws handler를 거쳐 오간다 — 상세는 Fig. 2</p>
   </section>
 
   <!-- 04 -->
@@ -324,22 +408,54 @@ flowchart TB
     <h3>위임 메커니즘</h3>
     <p>내장 도구는 서버 FS에서 실행되므로 반드시 <strong>끄고</strong>, 동일 책임의 위임형 MCP 도구로 대체한다. 훅(PreToolUse/PostToolUse)은 내장 도구가 서버에서 먼저 실행되는 문제로 위임 용도에 부적합.</p>
     <div class="diagram">
-      <pre class="mermaid">
-%%{init:{'theme':'base','themeVariables':{'fontFamily':'ui-monospace,Menlo,monospace','fontSize':'12px','primaryColor':'#EAF1F5','primaryBorderColor':'#2E7D95','primaryTextColor':'#16202B','lineColor':'#67788A','actorBkg':'#E4F0F4','actorBorder':'#2E7D95','actorTextColor':'#16202B','signalColor':'#4A5B6C','signalTextColor':'#16202B','noteBkgColor':'#F3ECDD','noteBorderColor':'#B27C22','noteTextColor':'#3A2E14'}}}%%
-sequenceDiagram
-  participant M as 모델 (Agent SDK)
-  participant Hd as 위임 MCP handler
-  participant Br as bridge (세션)
-  participant Cl as VSCode tool-executor
-  M->>Hd: mcp__deepassist__bash(command)
-  Hd->>Br: ToolRequest(id,"bash",args)
-  Br->>Cl: tool_request (WebSocket)
-  Cl->>Cl: 워크스페이스에서 native 실행
-  Cl-->>Br: tool_result(output, side_effects)
-  Br-->>Hd: ToolResult
-  Hd-->>M: content 반환 → 루프 계속
-  Note over Cl,Br: 장시간 도구는 tool_progress heartbeat로 timeout 연장
-      </pre>
+      <svg viewBox="0 0 980 400" role="img"
+           aria-label="위임형 도구 호출 왕복 시퀀스 다이어그램: 모델이 위임 MCP handler를 호출하면 handler가 세션 bridge를 통해 클라 tool-executor에 tool_request를 보내고, 클라가 워크스페이스에서 native 실행한 뒤 tool_result를 되돌려 SDK 루프가 계속된다.">
+        <defs>
+          <marker id="f2-a" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+            <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/></marker>
+          <marker id="f2-r" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+            <path d="M0,0 L7,3 L0,6 Z" fill="var(--muted)"/></marker>
+        </defs>
+
+        <!-- participant -->
+        <rect class="box" x="30" y="26" width="190" height="44" rx="9"/>
+        <text class="t" x="44" y="54">모델 (Agent SDK)</text>
+        <rect class="box-d" x="290" y="26" width="190" height="44" rx="9"/>
+        <text class="t" x="304" y="54">위임 MCP handler</text>
+        <rect class="box" x="550" y="26" width="150" height="44" rx="9"/>
+        <text class="t" x="564" y="54">bridge (세션)</text>
+        <rect class="box-d" x="760" y="26" width="190" height="44" rx="9"/>
+        <text class="t" x="774" y="54">VSCode tool-executor</text>
+
+        <line class="lifeline" x1="125" y1="70" x2="125" y2="380"/>
+        <line class="lifeline" x1="385" y1="70" x2="385" y2="380"/>
+        <line class="lifeline" x1="625" y1="70" x2="625" y2="380"/>
+        <line class="lifeline" x1="855" y1="70" x2="855" y2="380"/>
+
+        <text class="tm" x="132" y="104">mcp__deepassist__bash(command)</text>
+        <line class="arw" x1="125" y1="112" x2="383" y2="112" marker-end="url(#f2-a)"/>
+
+        <text class="tm" x="392" y="146">ToolRequest(id, "bash", args)</text>
+        <line class="arw" x1="385" y1="154" x2="623" y2="154" marker-end="url(#f2-a)"/>
+
+        <text class="tm" x="632" y="188">tool_request (WebSocket)</text>
+        <line class="arw" x1="625" y1="196" x2="853" y2="196" marker-end="url(#f2-a)"/>
+
+        <rect class="self" x="760" y="208" width="190" height="30" rx="7"/>
+        <text class="ts" x="772" y="227">워크스페이스에서 native 실행</text>
+
+        <rect class="note" x="558" y="252" width="394" height="32" rx="7"/>
+        <text class="note-t" x="570" y="272">장시간 도구는 tool_progress heartbeat로 timeout 연장</text>
+
+        <text class="tm" x="640" y="304">tool_result(output, side_effects)</text>
+        <line class="arw-ret" x1="853" y1="312" x2="627" y2="312" marker-end="url(#f2-r)"/>
+
+        <text class="tm" x="400" y="338">ToolResult (Future 완료)</text>
+        <line class="arw-ret" x1="623" y1="346" x2="387" y2="346" marker-end="url(#f2-r)"/>
+
+        <text class="tm" x="140" y="372">content 반환 → SDK 루프 계속</text>
+        <line class="arw-ret" x1="383" y1="380" x2="127" y2="380" marker-end="url(#f2-r)"/>
+      </svg>
     </div>
     <p class="cap">Fig. 2 — 위임형 도구 호출 왕복 (handler가 세션 bridge를 클로저로 캡처)</p>
   </section>
@@ -526,3 +642,5 @@ sequenceDiagram
   </footer>
 
 </div>
+</body>
+</html>
