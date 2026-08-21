@@ -56,8 +56,17 @@
 
 <h3>1. 선택지의 출처는 서버 <code>.env</code> 하나다</h3>
 
-<pre><code>OPENAI_MODELS=["GLM-5.2", "Kimi-K2.6"]
-VLLM_MODELS=["minimax-m2.5"]</code></pre>
+<pre><code>OPENAI_MODELS='["GLM-5.2", "Kimi-K2.6"]'
+VLLM_MODELS='["minimax-m2.5"]'</code></pre>
+
+<div class="warn box">
+  <p><b>값 전체를 홑따옴표로 감싼다.</b> <code>start.sh</code>가 <code>set -a; source ./.env</code>로
+  이 파일을 <strong>셸에 실행</strong>시키므로, 따옴표 없는 공백은 단어 분리를 일으켜
+  <code>Kimi-K2.6]: command not found</code>가 나고 <strong>변수가 통째로 빈다</strong>(= 드롭다운
+  실종). <code>python -m deepassist.main</code>은 dotenv로 직접 읽어 같은 줄이 정상 동작하므로
+  <strong>기동 방식에 따라 갈린다</strong> — 2026-08-21 실측
+  (<code>memory/trouble_shootings/core-infra.md</code>).</p>
+</div>
 
 <p>엔드포인트와 같은 규칙이다(ADR-0005 §2) — <strong>서버가 아는 사실은 서버가 정한다.</strong>
 어떤 모델이 실제로 서빙되는지는 리포 밖 LiteLLM <code>config.yaml</code>이 결정하고, 그것을 아는

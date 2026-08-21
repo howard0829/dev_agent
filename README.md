@@ -93,7 +93,7 @@ cp .env.sample .env
 | `DEEPASSIST_AUTH_MODE` | `byok`(기본, 사용자 키로 실행·각자 과금) \| `legacy`(서버 키로 실행, 롤백용) |
 | `DEEPASSIST_MODEL` | **LiteLLM `model_name`과 동일해야 함**(클라가 모델을 보내지 않을 때의 폴백) |
 | `OPENAI_BASE_URL` · `OPENAI_MODEL` · `OPENAI_API_KEY` | 설정 패널 **초기 채움값**으로 내려간다. ⚠ Key는 아래 "키 운영" |
-| `OPENAI_MODELS` · `VLLM_MODELS` | 설정 패널 "LLM 모델"의 **드롭다운 선택지**(예: `["GLM-5.2", "Kimi-K2.6"]`). **첫 항목이 기본값**, 비우면 텍스트 입력 → [ADR-0006](docs/adr/0006-env-declared-model-choices.html) |
+| `OPENAI_MODELS` · `VLLM_MODELS` | 설정 패널 "LLM 모델"의 **드롭다운 선택지**(예: `'["GLM-5.2", "Kimi-K2.6"]'` — ⚠ `.env`는 셸이 `source`하므로 **홑따옴표 필수**). **첫 항목이 기본값**, 비우면 텍스트 입력 → [ADR-0006](docs/adr/0006-env-declared-model-choices.html) |
 | `VLLM_BASE_URL` | vLLM 주소 — 모델 목록 조회·연결 테스트 전용(실행 경로 아님) |
 | `DEEPASSIST_HOST` · `DEEPASSIST_PORT` | 기본 `0.0.0.0:8000`. 외부 접속을 받으려면 `0.0.0.0` 유지 |
 | `DEEPASSIST_LOG_LEVEL` | 기본 `WARNING`. 진단 시 `INFO` / `DEBUG` |
@@ -121,10 +121,20 @@ Key가 항상 우선**하고, **엔드포인트는 클라가 바꿀 수 없다**
 프로바이더별로 따로 보관되고, 키는 `settings.json`이 아니라 **OS 키체인**에 저장된다 →
 [ADR-0005](docs/adr/0005-provider-scoped-settings.html).
 
-**모델 칸을 드롭다운으로 만들려면** `.env`에 그 프로바이더의 선택지를 선언한다(`OPENAI_MODELS` ·
-`VLLM_MODELS`). 목록의 **첫 항목이 기본값**이고, 비워 두면 종전대로 텍스트 입력이다 — 목록의
-존재 자체가 UI를 정하므로 별도 스위치는 없다. 이름은 **LiteLLM `model_name`**이어야 한다
-(ADR-0004) → [ADR-0006](docs/adr/0006-env-declared-model-choices.html).
+**모델 칸을 드롭다운으로 만들려면** `.env`에 그 프로바이더의 선택지를 선언한다. 목록의
+**첫 항목이 기본값**이고, 비워 두면 종전대로 텍스트 입력이다 — 목록의 존재 자체가 UI를
+정하므로 별도 스위치는 없다. 이름은 **LiteLLM `model_name`**이어야 한다(ADR-0004)
+→ [ADR-0006](docs/adr/0006-env-declared-model-choices.html).
+
+```bash
+OPENAI_MODELS='["GLM-5.2", "Kimi-K2.6"]'
+VLLM_MODELS='["minimax-m2.5"]'
+```
+
+> ⚠ **값 전체를 홑따옴표로 감쌀 것.** `start.sh`는 `.env`를 `source`한다 — 따옴표 없는 공백은
+> 셸이 단어로 갈라 `Kimi-K2.6]: command not found`를 내고 **변수가 통째로 비어** 드롭다운이
+> 사라진다. `python -m deepassist.main`(dotenv 직접 로드)에서는 이 증상이 안 나타나
+> 기동 방식에 따라 갈린다 → [트러블슈팅](memory/trouble_shootings/core-infra.md).
 
 > **⚠️ `OPENAI_API_KEY`는 다중 사용자 서버에서 반드시 비워 둔다.** 이 값은 접속한 **모든
 > 클라이언트의 webview로 전달**되므로, 채워 두면 전원이 서버 소유자의 키로 호출하게 되고 예산이

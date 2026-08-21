@@ -27,6 +27,12 @@ def _model_list(name: str) -> list[str]:
 
     받는 형태(모두 같은 결과): `["a", "b"]` · `["a", "b",]`(뒤 콤마) · `a, b`.
 
+    ⚠ **`.env`에는 값 전체를 홑따옴표로 감싸 적을 것** — `start.sh`가 `source ./.env`로
+      **셸에 실행시키기 때문**에 따옴표 없는 공백은 단어 분리를 일으켜 값이 잘린다
+      (2026-08-21 실측: 변수가 아예 비어 드롭다운이 사라졌다 —
+      `memory/trouble_shootings/core-infra.md`). 셸도 dotenv도 바깥 따옴표를 벗기지만,
+      **어느 로더를 지나왔든 같은 결과가 되도록** 여기서도 한 겹 벗긴다.
+
     ⚠ **`json.loads`를 쓰지 않는 이유** — 뒤 콤마 하나(사람이 흔히 적는다)에 예외가 나고,
       그 자리에서 빈 리스트로 떨어지면 **드롭다운이 조용히 사라진다.** 설정을 조용히
       무시하는 대신 관대하게 읽는다. 대괄호·따옴표는 장식으로 보고 벗긴다.
@@ -34,6 +40,10 @@ def _model_list(name: str) -> list[str]:
     raw = os.getenv(name, "").strip()
     if not raw:
         return []
+    for quote in ("'", '"'):        # 로더가 남긴 바깥 따옴표 한 겹
+        if len(raw) >= 2 and raw.startswith(quote) and raw.endswith(quote):
+            raw = raw[1:-1].strip()
+            break
     if raw.startswith("[") and raw.endswith("]"):
         raw = raw[1:-1]
     out: list[str] = []
