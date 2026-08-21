@@ -58,6 +58,26 @@ VSCode API 계열)는 밀리초 단위로 끝나거나 취소 가능한 API가 �
   "목록에 없으면 없다"만 말하면 모델이 일반화해 `git`·`npm`처럼 **실측한 적도 없는 명령까지
   회피**한다 — 추측을 없애려던 지시가 반대편 과잉을 만든다.
 
+## ⚠ 불변식: 마크다운 본문은 `md-body`로만 넣는다 (`webview/chat/`)
+
+`theme.css`의 전역 리셋 `* { padding: 0 }`이 `ul/ol` 들여쓰기를 지우므로, 본문 타이포그래피
+(목록 들여쓰기·문단 여백·표 테두리·긴 토큰 줄바꿈)는 `styles.css`의 **`.md-body` 규칙이
+되살린다**. 클래스가 빠지면 `list-style-position: outside` 마커가 패딩 0인 콘텐츠 박스
+**왼쪽 바깥**(= 말풍선 밖, 사이드바 가장자리)에 그려진다.
+
+- 마크다운은 `main.js`의 **`mdInto(el, text)`로만** 넣는다(템플릿 문자열이면 마크업에
+  `md-body`를 직접 적는다 — 승인·질문 카드가 그 경우다).
+- ⚠ **CSS 선택자를 특정 컨테이너 클래스로 되돌리지 말 것.** 본문이 들어가는 컨테이너는
+  개편마다 바뀐다 — 실제로 `0.1.36`에서 `.message-content` → `.agent-seg`로 옮겨가며
+  규칙이 따라오지 못해 불렛·번호가 창 가장자리로 튀어나갔다(`0.1.39`에서 수정).
+  클래스를 **렌더 지점에서** 찍는 지금 구조라야 새 표면이 생겨도 잊을 수가 없다.
+- **좁은 폭 + 공백 없는 긴 토큰이 기본 시나리오다.** 사이드바는 200px까지 줄고 답변에는
+  URL·Windows 경로가 늘 섞인다. 새 표면을 추가하면 줄바꿈(또는 말줄임)을 함께 준다 —
+  `.chat-messages`가 `overflow-y: auto`라 `overflow-x`도 auto로 계산돼, 넘친 글자는
+  **가로 스크롤해야만** 보인다.
+
+경위·실측: [트러블슈팅 2026-08-21](../memory/trouble_shootings/vscode-client.md).
+
 ## ⚠ 불변식: 확장 호스트에서 동기 spawn 금지 (`executor/`)
 
 확장 호스트는 **단일 스레드**다. `spawnSync`가 도는 동안 사용자의 타이핑·IntelliSense·다른 확장이
@@ -252,6 +272,25 @@ marked·DOMPurify·progress.js는 스텁 — 검증 대상은 **렌더 배치**�
 고정한 계약: 세그먼트 append 순서 · 델타 누적/완결본 교체 · 도구 카드 pending→완료/실패 ·
 추론 펼침→접힘 · 복사 범위(답변만) · 서브에이전트 요약 · **구버전 서버 폴백** ·
 `agent-current` id 수명.
+
+`test/markdown-surface.test.js`는 한 겹 더 묻는다 — **그 배치에 스타일이 적용되는가.**
+하네스가 `theme.css`·`chat/styles.css`를 실물 그대로 인라인하므로 jsdom 캐스케이드로
+`getComputedStyle`을 물을 수 있다. 배치만 보던 테스트가 v0.1.36의 불렛 튀어나감을 놓친
+것이 이 파일이 생긴 이유다(본문이 `.message-content` → `.agent-seg`로 옮겨갔는데 CSS
+선택자가 따라오지 못했다). 고정한 계약: 마크다운 표면 전부가 `md-body`를 찍는다 ·
+목록 들여쓰기가 0이 아니다 · 긴 토큰 줄바꿈 · 표는 자체 스크롤 · 서브에이전트 이름 말줄임.
+⚠ **jsdom에는 레이아웃이 없다** — 마커의 픽셀 좌표·실제 오버플로 폭은 여기서 잴 수 없고
+원인 조건만 고정한다. 좌표까지 봐야 하면 실제 브라우저 하네스가 필요하다
+(경위·측정법: [트러블슈팅](../memory/trouble_shootings/vscode-client.md) 2026-08-21).
+
+`test/markdown-sanitize.test.js`는 위 둘과 달리 **실물 marked + 실물 DOMPurify**로 돈다
+(나머지는 렌더 배치를 보려고 이 둘을 스텁으로 바꾸므로 sanitize 회귀가 잡히지 않는다).
+⚠ **`ALLOWED_ATTR`에 넣는 것만으로는 속성이 살아남지 않는다** — DOMPurify는 URI-safe로
+선언되지 않은 속성의 **값을 `ALLOWED_URI_REGEXP`로 검사**한다. 좁은 정규식을 쓰는 이 코드에서는
+URI가 아닌 값(`type="checkbox"`)이 그래서 지워졌다. 면제는 `ADD_URI_SAFE_ATTR`로 주되
+**`href`는 절대 넣지 말 것**(링크 주소 검사가 통째로 풀린다). `input`은 **체크박스 전용**이고
+훅이 그것을 강제한다 — 답변에 입력칸을 그리지 않는다(LLM 응답은 신뢰 대상이 아니다).
+
 ⚠ 렌더를 바꾸면 **음성 대조**로 판별력을 확인할 것 — 되돌린 코드에서 그 테스트가 실패해야 한다.
 왜 이렇게 검증하는지·새 계약을 어떻게 추가하는지는 개념 문서
 [`docs/concepts/webview-render-testing.html`](../docs/concepts/webview-render-testing.html).

@@ -454,25 +454,55 @@ body {
     color: var(--vscode-descriptionForeground);
     padding: 2px 6px;
     margin: 2px 0;
+    /* 상태줄에는 파일 경로가 그대로 실린다(`✅ C:\...\styles.css 처리 완료`). */
+    overflow-wrap: anywhere;
 }
-.message-content > :first-child { margin-top: 0; }
-.message-content > :last-child { margin-bottom: 0; }
-.message-content p { margin: 6px 0; }
-.message-content ul, .message-content ol {
+/* ── 마크다운 본문(`.md-body`) ───────────────────────────────────
+   ⚠ **선택자를 특정 컨테이너 클래스(`.message-content` 등)로 되돌리지 말 것.**
+   본문이 들어가는 컨테이너는 렌더 개편마다 바뀐다(v0.1.36에 `.message-content` →
+   `.agent-seg`로 옮겨갔다). 그때 이 규칙이 따라오지 못해 `theme.css`의 전역 리셋
+   (`* { padding: 0 }`)이 지운 목록 들여쓰기가 되살아나지 않았고, `list-style-position:
+   outside` 마커가 콘텐츠 박스 왼쪽 **바깥**(= 말풍선 밖, 사이드바 가장자리)에 찍혔다.
+   클래스는 마크다운을 넣는 지점(`main.js`의 `mdInto()`)이 찍으므로, 새 표면이 생겨도
+   여기를 고칠 필요가 없다 — 그것이 이 선택자의 존재 이유다. */
+.md-body > :first-child { margin-top: 0; }
+.md-body > :last-child { margin-bottom: 0; }
+.md-body p { margin: 6px 0; }
+.md-body ul, .md-body ol {
     padding-left: 22px;
     margin: 6px 0;
 }
-.message-content blockquote {
+/* 중첩 목록은 바깥 목록 항목에 붙는다 — 위아래 6px씩 벌리면 계층이 끊겨 보인다. */
+.md-body li > ul, .md-body li > ol { margin: 2px 0; }
+/* 체크박스 목록(`- [x]`) — 불렛과 체크박스가 나란히 찍히면 표식이 둘이 된다.
+   `:has()` 미지원 환경에서는 불렛이 남을 뿐이라 안전하게 퇴화한다(Chromium 105+, VSCode 1.85⁺).
+   ⚠ 전역 리셋이 체크박스의 기본 여백까지 지워 글자와 붙으므로 간격은 여기서 준다. */
+.md-body li:has(> input[type="checkbox"]) { list-style: none; }
+.md-body li > input[type="checkbox"] { margin-right: 6px; }
+.md-body blockquote {
     border-left: 3px solid var(--vscode-textBlockQuote-border);
     background: var(--vscode-textBlockQuote-background);
     padding: 4px 10px;
     margin: 6px 0;
 }
-.message-content table {
+/* 사이드바는 좁고(200px까지) 답변에는 URL·Windows 경로처럼 **공백 없는 긴 토큰**이
+   흔하다. 줄바꿈 기회가 없으면 그대로 창 밖으로 나가고, `.chat-messages`가
+   `overflow-y: auto`라 `overflow-x`도 auto로 계산돼 **가로 스크롤해야만 보인다**.
+   `anywhere`는 `break-word`와 달리 min-content 폭에도 반영돼 표 칸까지 줄여 준다. */
+.md-body { overflow-wrap: anywhere; }
+/* `white-space: pre`인 코드블록은 위 규칙으로 줄바꿈되지 않는다 — 종전대로 자체 가로
+   스크롤(theme.css의 `pre { overflow-x: auto }`)로 처리된다. */
+.md-body table {
     border-collapse: collapse;
     margin: 6px 0;
+    /* 칸을 줄여도 안 들어가는 넓은 표는 **표만** 가로 스크롤한다(대화 전체가 밀리지
+       않게). block이라야 스크롤 컨테이너가 된다. */
+    display: block;
+    width: max-content;
+    max-width: 100%;
+    overflow-x: auto;
 }
-.message-content th, .message-content td {
+.md-body th, .md-body td {
     border: 1px solid var(--vscode-panel-border);
     padding: 4px 8px;
 }
@@ -566,8 +596,23 @@ body {
     border-left: 2px solid var(--vscode-textLink-foreground);
     background: var(--vscode-editor-background);
 }
-.subagent-summary .sa-name { font-weight: 600; }
-.subagent-summary .sa-meta { color: var(--vscode-descriptionForeground); font-size: 0.72rem; }
+/* 서브에이전트 이름은 모델이 지은 긴 설명문일 수 있다 — 도구 카드(.tc-arg/.tc-state)와
+   같은 방식으로 이름만 말줄임하고 메타(도구 횟수·소요)는 고정 폭으로 남긴다. */
+.subagent-summary .sa-name {
+    font-weight: 600;
+    /* ⚠ `1 1 auto`(도구 카드의 .tc-arg 방식)로 두지 말 것 — 짧은 이름일 때 이름 칸이 늘어나
+       메타가 오른쪽 끝으로 밀린다(종전 배치가 바뀐다). 여기서 필요한 건 **넘칠 때만 줄이기**다. */
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.subagent-summary .sa-meta {
+    color: var(--vscode-descriptionForeground);
+    font-size: 0.72rem;
+    flex: 0 0 auto;
+}
 
 .tool-calls-expander {
     margin-top: 6px;
@@ -995,6 +1040,7 @@ body {
     font-weight: 600;
     margin-bottom: 4px;
     color: var(--vscode-textLink-foreground);
+    overflow-wrap: anywhere;
 }
 .approval-summary {
     margin-bottom: 6px;
@@ -1004,14 +1050,17 @@ body {
     margin: 4px 0 8px 18px;
     padding: 0;
 }
+/* 계획 항목·예상 파일 목록은 전부 파일 경로다 — 공백이 없어 그대로 두면 창 밖으로 나간다. */
 .approval-plan li {
     margin: 2px 0;
     line-height: 1.4;
+    overflow-wrap: anywhere;
 }
 .approval-files {
     font-size: 0.8rem;
     opacity: 0.75;
     margin-bottom: 8px;
+    overflow-wrap: anywhere;
 }
 .approval-actions {
     display: flex;
@@ -1083,6 +1132,7 @@ body {
     font-weight: 600;
     margin-bottom: 4px;
     color: var(--vscode-inputValidation-warningForeground, var(--vscode-textLink-foreground));
+    overflow-wrap: anywhere;
 }
 .clarification-question {
     margin-bottom: 8px;

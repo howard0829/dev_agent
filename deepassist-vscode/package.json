@@ -2,7 +2,7 @@
   "name": "deepassist",
   "displayName": "DeepAssist",
   "description": "AI 코딩 에이전트/오케스트레이터의 VSCode 클라이언트. 서버(DeepAssist)에 WebSocket으로 연결해 파일·셸 도구를 내 PC에서 실행하고, 병렬 서브에이전트를 실시간으로 표시합니다.",
-  "version": "0.1.38",
+  "version": "0.1.39",
   "publisher": "gtas",
   "author": {
     "name": "kdkim",
@@ -162,7 +162,7 @@
     "check-types": "tsc --noEmit -p ./",
     "lint": "eslint src --ext ts",
     "package": "vsce package",
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test test/"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

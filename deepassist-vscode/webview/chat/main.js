@@ -13,6 +13,20 @@
     const { ProgressTracker, AgentsTracker } = window.GtasProgress;
     const { render: mdRender, escapeHtml } = window.GtasMarkdown;
 
+    /** 마크다운을 컨테이너에 렌더한다.
+     *  ⚠ **마크다운 본문은 반드시 이 함수(또는 템플릿의 `md-body` 클래스)로만 넣는다.**
+     *  `theme.css`의 전역 리셋(`* { padding: 0 }`)이 `ul/ol` 들여쓰기를 지우기 때문에,
+     *  본문 타이포그래피(목록 들여쓰기·문단 여백·표 테두리·긴 토큰 줄바꿈)는 전부
+     *  `styles.css`의 `.md-body` 규칙이 되살린다. 클래스가 빠지면 `list-style-position:
+     *  outside` 마커가 패딩 0인 콘텐츠 박스 **왼쪽 바깥**(= 말풍선 밖)에 그려진다.
+     *  실제로 v0.1.36에서 본문이 `.message-content` → `.agent-seg`로 옮겨가며 규칙이
+     *  적용 대상에서 빠져 불렛·번호가 사이드바 가장자리로 튀어나갔다. */
+    function mdInto(el, text) {
+        el.classList.add('md-body');
+        el.innerHTML = mdRender(text);
+        return el;
+    }
+
     const $ = (id) => document.getElementById(id);
     const chatMessages = $('chat-messages');
     const progressContainer = $('progress-panel');
@@ -408,7 +422,7 @@
         div.className = 'message user';
         const content = document.createElement('div');
         content.className = 'message-content';
-        content.innerHTML = mdRender(text);
+        mdInto(content, text);
         div.appendChild(content);
         chatMessages.appendChild(div);
         scrollToBottom();
@@ -528,7 +542,7 @@
         // 갱신 **전에** 바닥 근처였는지 재둔다 — 갱신 후엔 scrollHeight가 이미 늘어나 판정이 깨진다.
         const nearBottom = isReasoning
             && (body.scrollHeight - body.scrollTop - body.clientHeight) < 32;
-        body.innerHTML = mdRender(seg.dataset.raw);
+        mdInto(body, seg.dataset.raw);
         if (isReasoning) {
             followReasoningTail(body, nearBottom);
         } else if (created) {
@@ -563,7 +577,7 @@
                     seg.className = 'agent-seg';
                     seg.dataset.block = 'final';
                     seg.dataset.raw = response;
-                    seg.innerHTML = mdRender(response);
+                    mdInto(seg, response);
                     ensureTimeline().appendChild(seg);
                 }
                 el.dataset.mdSource = collectMdSource(el);
@@ -836,7 +850,7 @@
 
         card.innerHTML = `
             <div class="approval-title">${escapeHtml(payload.title || 'Implementation Phase 진입 승인')}</div>
-            <div class="approval-summary">${mdRender(payload.summary || '')}</div>
+            <div class="approval-summary md-body">${mdRender(payload.summary || '')}</div>
             ${planItems.length > 0 ? `<ul class="approval-plan">${planItems.map(p => `<li>${escapeHtml(p)}</li>`).join('')}</ul>` : ''}
             <div class="approval-files">${filesText}</div>
             <div class="approval-actions">
@@ -1016,7 +1030,7 @@
 
         card.innerHTML = `
             <div class="clarification-title">🤔 에이전트의 질문</div>
-            <div class="clarification-question">${mdRender(payload.question || '')}</div>
+            <div class="clarification-question md-body">${mdRender(payload.question || '')}</div>
             <div class="clarification-actions">
                 <button data-action="answer">답변 입력…</button>
             </div>

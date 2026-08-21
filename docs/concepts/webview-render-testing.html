@@ -168,7 +168,8 @@
 <pre class="diagram"><code>test/helpers/chat-dom.js  ─ loadChat()
 
    webview/chat/index.html  ──┐                    ← 실물 (손으로 흉내내지 않는다)
-                              ├─▶ JSDOM ─▶ window
+   shared/theme.css          ─┤                    ← 실물 (링크를 &lt;style&gt;로 인라인)
+   chat/styles.css           ─┼─▶ JSDOM ─▶ window
    {{템플릿 script}} 제거   ──┘                       │
                                                      ├─ acquireVsCodeApi()  스텁 (postMessage 기록)
                                                      ├─ GtasMarkdown        스텁 (입력을 그대로 통과)
@@ -191,6 +192,22 @@
 않으므로 "함수 단위 단위테스트"는 애초에 불가능하다. 대신 <code>window.eval()</code>로 통째로 얹으면
 <b>실제와 같은 방식으로 배선된다</b> — 우리가 검증하려는 것도 개별 함수가 아니라 <b>메시지 → 화면</b>의
 연결이다.</p>
+
+<h3>왜 CSS까지 실물로 싣는가 <span class="muted">(2026-08-21 추가)</span></h3>
+
+<p>jsdom에 레이아웃은 없지만 <b>캐스케이드는 있다</b>. <code>getComputedStyle</code>로 물을 수 있는
+질문이 하나 더 생긴다 — <b>"이 규칙이 이 요소에 적용되기는 하는가"</b>. 배치만 보던 테스트가
+놓친 회귀가 정확히 그것이었다: 답변 본문이 <code>.message-content</code> → <code>.agent-seg</code>로
+옮겨갔는데 <code>styles.css</code>의 본문 규칙은 옛 선택자에 남아, 전역 리셋
+(<code>* { padding: 0 }</code>)이 지운 목록 들여쓰기가 되살아나지 않았다. <code>list-style-position:
+outside</code>라 <b>불렛·번호가 말풍선 밖</b>에 그려졌는데도 <b>렌더 배치 테스트는 전부 통과</b>했다
+(<code>.agent-seg</code>는 제 순서로 잘 쌓여 있었으니까).</p>
+
+<p>그래서 <code>markdown-surface.test.js</code>는 두 가지를 고정한다 — 마크다운을 넣는 <b>모든</b>
+지점이 본문 클래스(<code>md-body</code>)를 찍는가, 그 클래스에 본문 규칙이 <b>적용되는가</b>
+(<code>ul/ol</code>의 <code>padding-left</code>가 0이 아닌가 · 긴 토큰 줄바꿈이 있는가).
+<b>픽셀 좌표는 여전히 못 잰다</b> — 오버플로의 <b>원인 조건</b>만 고정하고, 좌표는 실제 브라우저
+하네스 몫이다(§7).</p>
 
 <h2 id="choices">4. 세 가지 선택과 그 이유</h2>
 
@@ -278,6 +295,7 @@ assert.ok(h.$('.tool-calls-expander'));</code></pre>
     <tr><td>세그먼트 append → 덮어쓰기(구 동작)</td><td><b>4건</b> — 순서 보존 · 추론 접힘 · complete append · 구버전 폴백</td></tr>
     <tr><td>추론 자동 펼침 제거(<code>open = false</code>)</td><td><b>2건</b> — 펼침·접힘 · 도구가 국면 종료</td></tr>
     <tr><td>복사 범위를 <code>.message-content</code>로 환원</td><td><b>1건</b> — 복사 범위</td></tr>
+    <tr><td><code>md-body</code> 클래스·본문 CSS 규칙 되돌리기 <span class="muted">(2026-08-21)</span></td><td><b>8건</b> — 마크다운 표면 전부 + 번호 목록 + 표 스크롤 + 서브에이전트 이름 말줄임</td></tr>
   </tbody>
 </table>
 
@@ -294,8 +312,9 @@ assert.ok(h.$('.tool-calls-expander'));</code></pre>
   <thead><tr><th>영역</th><th>왜 못 덮나</th><th>대신 무엇으로</th></tr></thead>
   <tbody>
     <tr><td>색·간격·스크롤 감</td><td>jsdom은 레이아웃·페인트를 하지 않는다(<code>getBoundingClientRect</code>는 0)</td><td>실제 VSCode에서 눈으로</td></tr>
+    <tr><td>오버플로의 <b>정도</b>(몇 px 나갔나 · 마커 좌표)</td><td>같은 이유. 캐스케이드로 <b>원인 조건</b>은 물을 수 있어도 결과 좌표는 못 잰다</td><td>헤드리스 브라우저 하네스 <span class="muted">(1회성으로 씀 — 2026-08-21 불렛 사고. <code>::marker</code>는 rect가 없어 <code>list-style-position:inside</code>로 바꿔 잰 텍스트 시작점 차이로 마커 폭을 역산했다)</span></td></tr>
     <tr><td>VSCode API 실동작</td><td><code>acquireVsCodeApi</code>가 스텁</td><td>확장 통합 테스트(미도입)</td></tr>
-    <tr><td>marked·DOMPurify 실제 출력</td><td>의도적으로 스텁</td><td>sanitizer 정책은 별도 관심사</td></tr>
+    <tr><td>marked·DOMPurify 실제 출력</td><td>이 하네스에서는 의도적으로 스텁</td><td><code>test/markdown-sanitize.test.js</code> <span class="muted">(실물 둘을 그대로 돌린다 — 2026-08-21 추가)</span></td></tr>
     <tr><td>WS 연결·재연결</td><td>webview 밖(<code>ws-client.ts</code>)</td><td>실측 <span class="muted">(여전히 미덮음)</span></td></tr>
   </tbody>
 </table>
@@ -326,7 +345,9 @@ assert.ok(h.$('.tool-calls-expander'));</code></pre>
   <tbody>
     <tr><td>하네스(<code>loadChat</code>)</td><td><code>deepassist-vscode/test/helpers/chat-dom.js</code></td></tr>
     <tr><td>렌더 계약 10건</td><td><code>deepassist-vscode/test/chat-render.test.js</code></td></tr>
-    <tr><td>실행</td><td><code>npm test</code> → <code>node --test "test/*.test.js"</code></td></tr>
+    <tr><td>마크다운 본문 스타일 계약 9건</td><td><code>deepassist-vscode/test/markdown-surface.test.js</code></td></tr>
+    <tr><td>sanitize 계약 5건</td><td><code>deepassist-vscode/test/markdown-sanitize.test.js</code></td></tr>
+    <tr><td>실행</td><td><code>npm test</code> → <code>node --test test/</code></td></tr>
     <tr><td>검증 대상 실물</td><td><code>webview/chat/index.html</code> · <code>webview/chat/main.js</code></td></tr>
     <tr><td>모듈 규칙</td><td><code>deepassist-vscode/CLAUDE.md</code> "검증"</td></tr>
     <tr><td>설계 배경</td><td><a href="../design/progress-streaming.html">진행 표시 · 스트리밍 설계안</a></td></tr>

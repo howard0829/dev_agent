@@ -10,18 +10,35 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { JSDOM } = require('jsdom');
+const { JSDOM, VirtualConsole } = require('jsdom');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const CHAT = path.join(ROOT, 'webview', 'chat');
+const SHARED = path.join(ROOT, 'webview', 'shared');
 
 function loadChat() {
+    // ⚠ CSS도 **실물을 그대로** 인라인한다. jsdom에는 레이아웃이 없지만 캐스케이드는 있어서
+    //   `getComputedStyle`로 "규칙이 이 요소에 실제로 적용되는가"를 물을 수 있다 —
+    //   본문 컨테이너가 바뀌었는데 스타일 선택자가 따라오지 못한 회귀(v0.1.36의 불렛
+    //   튀어나감)를 잡는 유일한 자동 수단이다.
     const html = fs.readFileSync(path.join(CHAT, 'index.html'), 'utf8')
         // 템플릿 자리표시자 script는 로드하지 않는다(아래에서 스텁/실물을 직접 주입).
-        .replace(/<script src="\{\{[A-Z_]+\}\}"><\/script>/g, '');
+        .replace(/<script src="\{\{[A-Z_]+\}\}"><\/script>/g, '')
+        .replace('<link rel="stylesheet" href="{{THEME_CSS}}">',
+            `<style>${fs.readFileSync(path.join(SHARED, 'theme.css'), 'utf8')}</style>`)
+        .replace('<link rel="stylesheet" href="{{STYLES_CSS}}">',
+            `<style>${fs.readFileSync(path.join(CHAT, 'styles.css'), 'utf8')}</style>`);
 
-    const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true });
+    // ⚠ 이벤트 핸들러 안에서 난 예외는 jsdom이 삼킨다 — 핸들러가 중간에 끊겨도 테스트는
+    //   통과한다. 모아 두고 `errors`로 노출해 **단언할 수 있게** 한다(콘솔로도 계속 흘린다).
+    const errors = [];
+    const virtualConsole = new VirtualConsole();
+    virtualConsole.forwardTo(console);          // 콘솔로도 계속 흘린다(삼키지 않는다)
+    virtualConsole.on('jsdomError', (e) => errors.push(e));
+
+    const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole });
     const { window } = dom;
+    window.addEventListener('error', (e) => errors.push(e.error || e.message));
 
     const posted = [];
     window.acquireVsCodeApi = () => ({
@@ -50,9 +67,17 @@ function loadChat() {
         onAgentText(p) { trackerCalls.push(['onAgentText', p]); }
         incrementLlmCount() {}
     }
+    // ⚠ 스텁은 **실물의 공개 메서드를 모두** 갖춰야 한다(`progress.js`의 `AgentsTracker`).
+    //   빠진 메서드는 이벤트 핸들러 안에서 TypeError를 내는데, jsdom은 그것을 삼키고
+    //   테스트는 그대로 통과한다 — 핸들러가 중간에 끊긴 채로. (`start()`가 실제로 빠져
+    //   있었고, 전송 버튼 클릭 경로가 조용히 중단되고 있었다.)
     class StubAgents {
+        reset() {}
+        start() { trackerCalls.push('agents:start'); }
+        stop() {}
+        hide() { trackerCalls.push('agents:hide'); }
         onActivity(p) { trackerCalls.push(['onActivity', p]); }
-        hide() {}
+        render() {}
     }
     window.GtasProgress = { ProgressTracker: StubTracker, AgentsTracker: StubAgents };
     window.GtasDiff = { render: () => '' };
@@ -77,7 +102,7 @@ function loadChat() {
     const $ = (sel) => window.document.querySelector(sel);
     const $$ = (sel) => Array.from(window.document.querySelectorAll(sel));
 
-    return { dom, window, document: window.document, send, posted, trackerCalls, $, $$ };
+    return { dom, window, document: window.document, send, posted, trackerCalls, errors, $, $$ };
 }
 
 module.exports = { loadChat };
