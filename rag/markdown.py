@@ -222,17 +222,38 @@ class MarkdownRAG(BaseRAG):
         self.doc_name: str = doc_name
 
     def is_db_exists(self) -> bool:
-        """FAISS DB, BM25 캐시, 용어 인덱스가 모두 존재하는지 확인"""
+        """검색 가능한 DB인지 확인 — FAISS DB와 BM25 캐시가 있으면 참.
+
+        `term_index.pkl`·`doc_meta.pkl`은 **이 리포의 빌더만 남기는 부가 산출물**이다.
+        외부 RAG가 만든 DB(FAISS + BM25만 보유)에는 없으므로 필수 조건에 두면 그 DB가
+        통째로 "존재하지 않는 DB"로 분류되어 검색에서 빠진다. 둘 다 선택 사항으로 내리고,
+        term_index가 없으면 `retrieve()`가 Ensemble(BM25+FAISS)→rerank 경로로 폴백한다.
+        """
         return (os.path.exists(self.faiss_path)
-                and os.path.exists(self.bm25_path)
-                and os.path.exists(self.term_index_path))
+                and os.path.exists(self.bm25_path))
 
     def load_db(self):
-        """기존 구축된 DB 로드"""
+        """기존 구축된 DB 로드.
+
+        term_index/doc_meta는 있으면 쓰고 없으면 건너뛴다(외부 RAG DB 호환).
+        ⚠ **파일이 있는데 읽기가 실패하면 예외를 그대로 올린다** — 손상된 인덱스를
+        조용히 빈 값으로 갈아치우면 pinned가 사라진 이유를 알 수 없게 된다.
+        """
         logger.info(f"📦 로컬에 구축된 DB를 '{self.db_store_path}'에서 로드 중...")
         self._load_vector_stores()
-        with open(self.term_index_path, "rb") as f:
-            self.term_index = pickle.load(f)
+        if os.path.exists(self.term_index_path):
+            with open(self.term_index_path, "rb") as f:
+                self.term_index = pickle.load(f)
+        else:
+            self.term_index = {}
+            # doc_meta는 있는데 term_index만 없다 = **이 리포의 빌더가 중간에 멈춘 DB**다
+            # (구축 순서: faiss → bm25 → doc_meta → term_index). 외부 RAG DB는 둘 다 없다.
+            # 폴백으로 검색은 되지만 pinned를 잃은 것이므로, 폴백 뒤에 숨기지 말고 알린다.
+            if os.path.exists(self.doc_meta_path):
+                logger.warning(
+                    "⚠️ term_index.pkl만 없습니다 — DB 구축이 중단된 흔적입니다(%s). "
+                    "검색은 폴백 경로로 계속되지만 용어 pinned는 동작하지 않습니다. "
+                    "force_rebuild=True로 재구축하세요.", self.db_store_path)
         if os.path.exists(self.doc_meta_path):
             with open(self.doc_meta_path, "rb") as f:
                 meta = pickle.load(f)
@@ -240,8 +261,12 @@ class MarkdownRAG(BaseRAG):
                     self.doc_name = meta.get("doc_name", "")
         self._setup_ensemble()
         display_name = self.doc_name or "(미지정)"
-        logger.info(f"✅ DB 재로드 완료! (문서: {display_name}, "
-                     f"용어 인덱스: {len(self.term_index)}종)")
+        if self.term_index:
+            logger.info(f"✅ DB 재로드 완료! (문서: {display_name}, "
+                         f"용어 인덱스: {len(self.term_index)}종)")
+        else:
+            logger.info(f"✅ DB 재로드 완료! (문서: {display_name}, 용어 인덱스 없음 "
+                         f"— Ensemble(BM25+FAISS)→rerank로 검색)")
 
     def build_db_from_files(self, file_paths: List[str]):
         """마크다운 파일 목록을 헤더 경계 기준 청킹 후 Vector DB와 BM25 구축"""
@@ -359,14 +384,8 @@ class MarkdownRAG(BaseRAG):
     # 키워드 직접 매칭 결과가 최종 top_k에서 차지할 최대 비율
     MAX_TERM_RATIO = 0.5
 
-    def retrieve(self, query: str, top_k: int = 6) -> List[Document]:
-        """하이브리드 검색: 희귀 용어 직접 매칭 상위 고정 + 앙상블 Rerank 보충."""
-        if not self.ensemble_retriever:
-            raise RuntimeError("검색할 DB가 로드되지 않았습니다. build_or_load()를 먼저 호출하세요.")
-
-        # reranker 사용 시 후보를 넓게 가져와서 정제
-        fetch_k = top_k * 2 if _RERANKER_AVAILABLE else top_k
-
+    def _pinned_by_terms(self, query: str, top_k: int) -> List[Document]:
+        """희귀 용어 직접 매칭으로 상위 고정할 문서를 고른다(term_index 보유 DB 전용)."""
         query_terms = self._extract_terms(query)
         rare_terms = {t for t in query_terms
                       if len(self.term_index.get(t, [])) <= self.TERM_INDEX_MAX_HITS}
@@ -387,6 +406,22 @@ class MarkdownRAG(BaseRAG):
         term_limit = min(len(pinned), int(top_k * self.MAX_TERM_RATIO))
         if len(pinned) > term_limit:
             pinned = rerank_documents(query, pinned, term_limit)
+        return pinned
+
+    def retrieve(self, query: str, top_k: int = 6) -> List[Document]:
+        """하이브리드 검색: 희귀 용어 직접 매칭 상위 고정 + 앙상블 Rerank 보충.
+
+        term_index가 없는 DB(외부 RAG 산출물)에서는 pinned 단계를 건너뛰고
+        **Ensemble(BM25+FAISS)→rerank** 만으로 검색한다. term_index가 있으면
+        종전 경로 그대로다.
+        """
+        if not self.ensemble_retriever:
+            raise RuntimeError("검색할 DB가 로드되지 않았습니다. build_or_load()를 먼저 호출하세요.")
+
+        # reranker 사용 시 후보를 넓게 가져와서 정제
+        fetch_k = top_k * 2 if _RERANKER_AVAILABLE else top_k
+
+        pinned = self._pinned_by_terms(query, top_k) if self.term_index else []
         pinned_keys = {doc.page_content[:150] for doc in pinned}
 
         # ── Ensemble 검색 (pinned과 중복 제거) ──

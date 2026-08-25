@@ -31,6 +31,7 @@ download_reranker.py          -- Reranker 모델 로컬 다운로드/체크 스�
 - 2단계 분할: 1차 헤더 경계 → 2차 `RecursiveCharacterTextSplitter`로 대형 청크 재분할
 - 용어 인덱스: Requirement ID (예: `TEL-6`, `STD-LOG-23` 등 다중 하이픈 ID 지원)와 약어 (예: `NVMe`)를 청크에 매핑하여 정확 매칭 지원
 - 하이브리드 검색: 키워드 직접 매칭 상위 고정(pinned, `MAX_TERM_RATIO=0.5`) → 앙상블(FAISS + BM25) 보충 → Reranker로 나머지 슬롯 채움. pinned 초과 시 Reranker로 관련성 높은 것만 선별
+- 용어 인덱스가 없는 DB(외부 RAG 산출물)에서는 pinned 단계를 건너뛰고 **Ensemble→rerank로 폴백** — 아래 [DB 디렉토리 구성](#db-디렉토리-구성--필수-vs-선택) 참조
 
 ### 검색 모듈 (`search.py`)
 
@@ -39,7 +40,7 @@ MCP 어댑터(`mcp/server.py`)와 도구 어댑터(`tools/knowledge_tools.py`)�
 - **`search_knowledge(query, db_path, top_k)`** — Knowledge DB에서 하이브리드 검색. 복수 DB Fan-out + RRF 병합 지원. 포맷된 문자열 반환
 - **`search_knowledge_docs(query, db_path, top_k)`** — 위와 동일한 검색이지만 `Document` 리스트를 그대로 반환. `pinned`, `rerank_score` 등 메타데이터에 접근 가능 (에이전트 자동 선행 검색에서 관련성 판단용)
 - **`build_knowledge_db(source_path, db_path, force_rebuild)`** — 마크다운 파일/폴더에서 벡터 DB 구축. `.md`가 없는 소스는 명시적으로 거부
-- **`list_knowledge_dbs()`** — `KNOWLEDGE_BASE_DIR` 아래 구축된 모든 Knowledge DB 목록 반환
+- **`list_knowledge_dbs()`** — `KNOWLEDGE_BASE_DIR` 아래 구축된 모든 Knowledge DB 목록 반환. `doc_meta.pkl` 보유 시 `MARKDOWN`, 없으면 `EXTERNAL`(외부 RAG 산출물)로 표시
 - **`search_web_and_scrape(query, max_results)`** — DuckDuckGo 웹 검색 + 페이지 스크래핑 (requests+BS4, trafilatura 폴백)
 - **`search_wikipedia(query, lang, top_k, mode)`** — Wikipedia 검색 (MediaWiki API, 요약/전문 모드, 자동 ko→en 폴백)
 
@@ -224,6 +225,8 @@ python -m rag.download_reranker --output /path/to/local/reranker
         │   ├─ [있음] → 직접 매칭 → pinned         │
         │   │   (metadata["pinned"]=True 태깅)     │
         │   └─ [없음] → Ensemble 검색만 수행       │
+        │   ※ term_index 자체가 없는 DB(외부 RAG   │
+        │     산출물)는 ①~③을 통째로 건너뛴다     │
         │                                          │
         │ ③ pinned 상한 적용 (MAX_TERM_RATIO=0.5)  │
         │   ├─ 상한 이내 → 그대로 상위 고정        │
@@ -261,6 +264,23 @@ python -m rag.download_reranker --output /path/to/local/reranker
    - BM25 어휘 인덱스 (도메인 특화 전처리)
    - 용어 인덱스 (Requirement ID·약어 정확 매칭용)
 4. **영속화**: 모든 인덱스를 `db_store_path`에 FAISS 인덱스 + pickle 파일로 저장
+
+### DB 디렉토리 구성 — 필수 vs 선택
+
+`is_db_exists()`가 요구하는 것은 **아래 2개뿐**이다. 나머지는 이 리포의 빌더가 남기는 부가
+산출물이라, 없으면 해당 기능만 꺼지고 검색 자체는 계속된다. 덕분에 **외부 RAG가 만든 DB
+(FAISS + BM25만 보유)도 그대로 검색된다.**
+
+| 파일 | 필수 | 없으면 |
+|---|---|---|
+| `faiss_index/` | ✅ | DB로 인식되지 않음 (검색 제외) |
+| `bm25_retriever.pkl` | ✅ | DB로 인식되지 않음 (검색 제외) |
+| `term_index.pkl` | ⬜ | 희귀 용어 pinned 없이 **Ensemble(BM25+FAISS)→rerank로 폴백** |
+| `doc_meta.pkl` | ⬜ | 문서명(`doc_name`)을 알 수 없어 폴더명으로 표시, 목록 타입 `EXTERNAL` |
+
+> ⚠ **`doc_meta.pkl`은 있는데 `term_index.pkl`만 없다면 외부 DB가 아니라 구축이 중단된 DB다.**
+> 구축 순서가 `faiss → bm25 → doc_meta → term_index`이기 때문. `load_db()`가 이 조합만 골라
+> 경고하며, `force_rebuild=True`로 재구축하면 pinned가 복구된다.
 
 ### 검색 결과 형식
 

@@ -105,6 +105,8 @@ def _load_and_search(db_path: str, query: str, top_k: int) -> List[Document]:
     rag = MarkdownRAG(db_store_path=db_path)
 
     if not rag.is_db_exists():
+        logger.warning(
+            "검색 가능한 DB가 아닙니다(faiss_index/bm25_retriever.pkl 부재): %s", db_path)
         return []
     rag.load_db()
     _rag_cache[db_path] = rag
@@ -213,6 +215,11 @@ def _list_all_dbs() -> List[dict]:
             meta = _safe_pickle_load(doc_meta_path)
             db_info["type"] = "markdown"
             db_info["name"] = meta.get("doc_name", entry)
+        elif os.path.exists(os.path.join(db_path, "bm25_retriever.pkl")):
+            # 외부 RAG가 만든 DB — doc_meta.pkl이 없어 문서명을 알 수 없다(폴더명으로 대체).
+            # FAISS+BM25가 있으면 MarkdownRAG가 그대로 로드해 Ensemble→rerank로 검색하므로
+            # 목록에 남긴다. term_index.pkl도 없으면 용어 pinned 없이 동작한다.
+            db_info["type"] = "external"
 
         dbs.append(db_info)
 
@@ -244,7 +251,14 @@ def build_knowledge_db(source_path: str, db_path: str = "", force_rebuild: bool 
         rag = MarkdownRAG(db_store_path=resolved_db_path)
 
         if rag.is_db_exists() and not force_rebuild:
-            return f"✅ 기존 DB 재사용: {resolved_db_path}\n(재구축하려면 force_rebuild=True 로 호출하세요)"
+            # term_index는 선택 사항이라 없어도 "존재하는 DB"다(외부 RAG DB 호환).
+            # 다만 재사용한다고만 답하면 중단된 DB를 고치러 온 호출이 조용한 무동작이 된다.
+            note = ""
+            if not os.path.exists(rag.term_index_path):
+                note = ("\n⚠️ term_index.pkl이 없어 용어 pinned 없이 "
+                        "Ensemble(BM25+FAISS)→rerank로 검색합니다.")
+            return (f"✅ 기존 DB 재사용: {resolved_db_path}{note}"
+                    "\n(재구축하려면 force_rebuild=True 로 호출하세요)")
 
         rag._build_from_source(source_path)
         return f"✅ DB 구축 완료: {resolved_db_path}"

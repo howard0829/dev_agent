@@ -32,6 +32,13 @@ knowledge 도구가 깨진다:**
   (`markdown.py`가 심는 메타데이터). 필드를 지우면 검색 결과 표시가 조용히 손상된다.
 - 과거 코드 RAG DB(`symbol_index.pkl`/`project_meta.pkl` 보유)는 `_is_code_db()`가 목록·로드에서
   **제외**한다. 이 가드를 없애면 코드 DB가 마크다운으로 잘못 로드되어 문서 검색 결과가 오염된다.
+- **DB 필수 파일은 `faiss_index`·`bm25_retriever.pkl` 둘뿐이다**(`is_db_exists()`).
+  `term_index.pkl`·`doc_meta.pkl`은 이 리포의 빌더만 남기는 **부가 산출물**이라 선택 사항 —
+  외부 RAG가 만든 DB(FAISS+BM25만 보유)에는 없다. **다시 필수로 올리지 말 것**: 그 순간 외부 DB가
+  "존재하지 않는 DB"로 분류되어 검색에서 통째로 빠진다. `term_index`가 비면 `retrieve()`가
+  pinned 없이 Ensemble(BM25+FAISS)→rerank로 폴백하고, 있으면 종전 pinned 경로 그대로다.
+  ⚠ `doc_meta.pkl`은 있는데 `term_index.pkl`만 없으면 **외부 DB가 아니라 구축이 중단된 DB**다
+  (구축 순서: faiss → bm25 → doc_meta → term_index) — `load_db()`가 이 경우만 골라 경고한다.
 
 ## 경계 규칙
 
