@@ -298,8 +298,10 @@ class BaseRAG:
         if self.bm25_retriever is not None:
             self.bm25_retriever.k = k
         if self.faiss_retriever is not None:
-            self.faiss_retriever.search_kwargs = {**self.faiss_retriever.search_kwargs,
-                                                  "k": k}
+            # dict를 **제자리에서** 고친다(속성 대입 아님) — langchain 리트리버는 pydantic
+            # 모델이라 모델 설정(frozen 등)에 따라 속성 대입이 막힐 수 있지만, 이미 들고 있는
+            # dict를 고치는 것은 그 경로를 타지 않는다.
+            self.faiss_retriever.search_kwargs["k"] = k
 
     # FAISS 배치 빌드 크기 (대규모 문서셋에서 메모리 효율 향상)
     FAISS_BATCH_SIZE = 10000
