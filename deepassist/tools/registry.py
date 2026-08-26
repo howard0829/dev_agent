@@ -132,7 +132,7 @@ KNOWLEDGE: list[KnowledgeTool] = [
         # ⚠ top_k는 `rag/config.py`의 DEFAULT_TOP_K가 SSOT다. 여기서 rag를 import하면 서버
         #   부팅이 langchain 설치에 묶이므로(지연 import 규칙) 부득이 리터럴로 복제한다 —
         #   `tests/test_rag_config.py`가 두 값의 일치를 고정한다.
-        {"query": str}, "search_knowledge", {"top_k": 12}),
+        {"query": str}, "search_knowledge", {"top_k": 8}),
 ]
 
 

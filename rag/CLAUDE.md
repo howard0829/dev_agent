@@ -52,7 +52,7 @@ knowledge 도구가 깨진다:**
 
 ## top_k · 후보 수 (k)
 
-- **`config.DEFAULT_TOP_K`가 SSOT다**(현재 12). `search_knowledge()`·`retrieve()`·CLI가 모두
+- **`config.DEFAULT_TOP_K`가 SSOT다**(현재 8). `search_knowledge()`·`retrieve()`·CLI가 모두
   이걸 쓴다. ⚠ **한 곳만 복제되어 있다** — `deepassist/tools/registry.py`의 `rag_search`
   `extra_kwargs`. 모듈 정의 시점에 값이 필요한데 거기서 rag를 import하면 서버 부팅이 langchain
   설치에 묶이기 때문이다. 값을 바꾸면 **양쪽을 함께** 고칠 것(`tests/test_rag_config.py`가 고정).

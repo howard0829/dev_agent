@@ -107,7 +107,7 @@ KNOWLEDGE_BASE_DIR: str = os.path.expanduser(
 #   "설정했는데 왜 안 먹지"의 전형이라 2026-08-26에 전부 지웠다.
 #   (RRF 파라미터는 `search._rrf_merge(k=60)` 기본 인자가 실제 출처다.)
 
-DEFAULT_TOP_K: int = 12
+DEFAULT_TOP_K: int = 8
 """문서 검색이 돌려줄 기본 결과 수 — **이 값이 SSOT다.**
 
 `search_knowledge()`·`MarkdownRAG.retrieve()`·`python -m rag` CLI가 모두 이걸 기본값으로 쓴다.

@@ -78,7 +78,7 @@ md_rag = MarkdownRAG(db_store_path="./my_knowledge_db")
 md_rag.build_or_load("/path/to/documents")
 
 # 검색
-results = md_rag.retrieve("큐 제출 메커니즘은 어떻게 동작하나요?")   # 기본 top_k=12
+results = md_rag.retrieve("큐 제출 메커니즘은 어떻게 동작하나요?")   # 기본 top_k=8
 for doc in results:
     print(doc.metadata["section"], doc.page_content[:200])
 
@@ -152,12 +152,12 @@ python -m rag interactive --db /path/to/db --top_k 4
   --------------------------------------------------------
   결과 3 [score: 3.45] | 문서: spec.md | 섹션: Logging > Architecture
   내용: ...
-📊 12개 결과 (top_k=12 | pinned: 2 | max_score: 3.45)
+📊 8개 결과 (top_k=8 | pinned: 2 | max_score: 3.45)
 
-🔎 쿼리 (12): /top_k 8    ← top_k 실시간 변경
-🔎 쿼리 (8): NVMe 큐 메커니즘
+🔎 쿼리 (8): /top_k 4     ← top_k 실시간 변경
+🔎 쿼리 (4): NVMe 큐 메커니즘
   ... 검색 결과 ...
-🔎 쿼리 (8): quit          ← 종료
+🔎 쿼리 (4): quit          ← 종료
 ```
 
 ### 배치 테스트 스크립트
@@ -337,7 +337,7 @@ Document(
 
 ### top_k
 
-기본값은 **12**이며 `rag/config.py`의 `DEFAULT_TOP_K` 하나가 SSOT입니다 —
+기본값은 **8**이며 `rag/config.py`의 `DEFAULT_TOP_K` 하나가 SSOT입니다 —
 `search_knowledge()`·`retrieve()`·CLI가 모두 이 값을 씁니다.
 
 ⚠ 한 곳만 이 상수를 import할 수 없습니다: `deepassist/tools/registry.py`의 `rag_search` 스펙
