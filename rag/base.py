@@ -249,6 +249,7 @@ class BaseRAG:
 
         self.vector_store: Optional[FAISS] = None
         self.bm25_retriever: Optional[BM25Retriever] = None
+        self.faiss_retriever = None          # 검색 시 k를 조정하려면 **이 핸들**이 필요하다
         self.ensemble_retriever: Optional[EnsembleRetriever] = None
 
         self.embeddings = self._init_embeddings(embedding_model_override)
@@ -264,15 +265,41 @@ class BaseRAG:
 
     def _setup_ensemble(self, faiss_k: int = 8, bm25_k: int = 8,
                         weights: Optional[List[float]] = None):
-        """FAISS와 BM25를 묶어 Hybrid Retriever를 구성한다."""
+        """FAISS와 BM25를 묶어 Hybrid Retriever를 구성한다.
+
+        ⚠ 여기서 만든 FAISS 리트리버를 `self.faiss_retriever`에 **보관한다.** 검색 시점에
+          후보 수(k)를 늘리려면 그 리트리버의 `search_kwargs`를 고쳐야 하기 때문이다 —
+          벡터 스토어 쪽에 무언가를 설정해도 리트리버는 보지 않는다(`set_k()` 참조).
+        """
         if weights is None:
             weights = [0.4, 0.6]
-        faiss_retriever = self.vector_store.as_retriever(search_kwargs={"k": faiss_k})
+        self.faiss_retriever = self.vector_store.as_retriever(search_kwargs={"k": faiss_k})
         self.bm25_retriever.k = bm25_k
         self.ensemble_retriever = EnsembleRetriever(
-            retrievers=[self.bm25_retriever, faiss_retriever],
+            retrievers=[self.bm25_retriever, self.faiss_retriever],
             weights=weights,
         )
+
+    def set_k(self, k: int):
+        """이번 검색에서 각 리트리버가 가져올 후보 수를 맞춘다.
+
+        ## 왜 함수로 떼어냈나
+
+        예전 `retrieve()`는 BM25는 `bm25_retriever.k`로 제대로 늘리면서, FAISS 쪽은
+        `vector_store.override_search_kwargs = {"k": fetch_k}`로 설정했다. **그런 속성은
+        langchain에 없다** — `VectorStoreRetriever`는 자기 `search_kwargs`만 보므로 그 줄은
+        인스턴스에 속성 하나를 붙일 뿐 아무 효과가 없었고, FAISS는 계속 `_setup_ensemble`의
+        기본값(8)으로 검색했다. 오류가 나지 않아 드러나지 않는 종류의 결함이라
+        (리랭커에 들어가는 후보만 조용히 적어진다) 함수로 모으고 테스트로 고정한다.
+
+        ⚠ 리트리버 상태를 바꾸므로 **호출을 직렬화하는 쪽**(`knowledge._rag_lock`)에
+          의존한다. `_rag_cache`가 인스턴스를 여러 세션에 공유하기 때문이다.
+        """
+        if self.bm25_retriever is not None:
+            self.bm25_retriever.k = k
+        if self.faiss_retriever is not None:
+            self.faiss_retriever.search_kwargs = {**self.faiss_retriever.search_kwargs,
+                                                  "k": k}
 
     # FAISS 배치 빌드 크기 (대규모 문서셋에서 메모리 효율 향상)
     FAISS_BATCH_SIZE = 10000

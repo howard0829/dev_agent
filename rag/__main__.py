@@ -35,7 +35,7 @@ from typing import List
 
 from langchain_core.documents import Document
 
-from rag.config import KNOWLEDGE_BASE_DIR, load_config, use_config
+from rag.config import DEFAULT_TOP_K, KNOWLEDGE_BASE_DIR, load_config, use_config
 from rag.markdown import MarkdownRAG
 
 # CLI 실행 시 로깅 출력 활성화
@@ -95,7 +95,7 @@ def _run_test_suite(rag, label: str, queries: List[dict]) -> None:
     """테스트 쿼리 목록을 순차 실행하고 결과 출력"""
     for i, q in enumerate(queries, 1):
         tag = f"{label} Test {i} - {q['tag']}"
-        docs = rag.retrieve(q["query"], top_k=q.get("top_k", 6))
+        docs = rag.retrieve(q["query"], top_k=q.get("top_k", DEFAULT_TOP_K))
         _print_results(tag, q["query"], docs)
 
 
@@ -259,7 +259,8 @@ def _cmd_query(args: list) -> None:
     parser = argparse.ArgumentParser(prog="python -m rag query")
     parser.add_argument("query", help="검색 쿼리")
     parser.add_argument("--db", default="", help="DB 경로 (미지정 시 자동 선택)")
-    parser.add_argument("--top_k", type=int, default=6, help="반환 결과 수 (기본: 6)")
+    parser.add_argument("--top_k", type=int, default=DEFAULT_TOP_K,
+                        help=f"반환 결과 수 (기본: {DEFAULT_TOP_K})")
     _add_api_key_arg(parser)
     parsed = parser.parse_args(args)
     api_key = _require_api_key(parsed.api_key)
@@ -281,7 +282,8 @@ def _cmd_interactive(args: list) -> None:
     import argparse
     parser = argparse.ArgumentParser(prog="python -m rag interactive")
     parser.add_argument("--db", default="", help="DB 경로 (미지정 시 자동 선택)")
-    parser.add_argument("--top_k", type=int, default=6, help="기본 반환 결과 수 (기본: 6)")
+    parser.add_argument("--top_k", type=int, default=DEFAULT_TOP_K,
+                        help=f"기본 반환 결과 수 (기본: {DEFAULT_TOP_K})")
     _add_api_key_arg(parser)
     parsed = parser.parse_args(args)
     api_key = _require_api_key(parsed.api_key)

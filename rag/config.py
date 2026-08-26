@@ -98,33 +98,31 @@ KNOWLEDGE_BASE_DIR: str = os.path.expanduser(
 )
 
 # ──────────────────────────────────────────────
-# 코드 청킹 설정
-# ──────────────────────────────────────────────
-
-CHUNK_SEARCH_BUDGET: int = int(os.getenv("CHUNK_SEARCH_BUDGET", "256"))
-"""검색 청크 예산 (비공백 문자 기준, 기본 256 × 4 = 1024자 초과 시 분할)."""
-
-CHUNK_MIN_SIZE: int = int(os.getenv("CHUNK_MIN_SIZE", "64"))
-"""최소 청크 크기 (비공백 문자 기준, 이보다 작으면 인접 청크와 병합)."""
-
-LARGE_FUNCTION_THRESHOLD: int = int(os.getenv("LARGE_FUNCTION_THRESHOLD", "500"))
-"""대형 함수 판정 기준 (라인 수). 이상이면 2-level 분할."""
-
-HUGE_FUNCTION_THRESHOLD: int = int(os.getenv("HUGE_FUNCTION_THRESHOLD", "1000"))
-"""초대형 함수 판정 기준 (라인 수). 이상이면 3-level 분할."""
-
-CHUNK_AUTO_MERGE_RATIO: float = float(os.getenv("CHUNK_AUTO_MERGE_RATIO", "0.6"))
-"""인접 소형 청크 자동 병합 비율."""
-
-# ──────────────────────────────────────────────
 # 검색 설정
 # ──────────────────────────────────────────────
+#
+# ⚠ 여기에 **읽는 사람이 없는 노브를 두지 말 것.** 예전에 `CHUNK_*`·`LARGE/HUGE_FUNCTION_THRESHOLD`
+#   (코드 RAG 잔재)·`RETRIEVAL_INITIAL_TOP_K`·`RETRIEVAL_RRF_K` 일곱 개가 선언만 된 채 남아
+#   있었다. 운영자가 값을 바꿔도 아무 일이 일어나지 않는데 그 사실을 알 방법이 없다 —
+#   "설정했는데 왜 안 먹지"의 전형이라 2026-08-26에 전부 지웠다.
+#   (RRF 파라미터는 `search._rrf_merge(k=60)` 기본 인자가 실제 출처다.)
 
-RETRIEVAL_INITIAL_TOP_K: int = int(os.getenv("RETRIEVAL_INITIAL_TOP_K", "100"))
-"""하이브리드 검색 시 초기 후보 수."""
+DEFAULT_TOP_K: int = 12
+"""문서 검색이 돌려줄 기본 결과 수 — **이 값이 SSOT다.**
 
-RETRIEVAL_RRF_K: int = int(os.getenv("RETRIEVAL_RRF_K", "60"))
-"""RRF (Reciprocal Rank Fusion) 파라미터."""
+`search_knowledge()`·`MarkdownRAG.retrieve()`·`python -m rag` CLI가 모두 이걸 기본값으로 쓴다.
+
+⚠ **한 곳은 이 상수를 import할 수 없다** — `deepassist/tools/registry.py`의
+`rag_search` 스펙(`extra_kwargs`)이다. 모듈 정의 시점에 값이 필요한데, 거기서 `rag.config`를
+import하면 서버 부팅이 langchain 설치에 묶인다(지연 import 규칙). 그래서 리터럴로 복제하고
+`tests/test_rag_config.py`가 두 값의 일치를 고정한다 — 어긋나면 **모델이 쓰는 도구만**
+다른 개수를 받는다.
+
+검색 파이프라인에서 파생되는 값들:
+  - 후보 확보(`fetch_k`) = top_k × 2 (리랭커가 켜져 있을 때)
+  - 용어 pinned 상한 = top_k × `MarkdownRAG.MAX_TERM_RATIO`(0.5)
+  - 리랭커 `top_n` = top_k − pinned 수
+"""
 
 
 # ══════════════════════════════════════════════════════════════

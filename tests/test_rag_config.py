@@ -497,3 +497,83 @@ def test_repr_masks_the_api_key(env):
 def test_repr_of_empty_key_is_not_masked_into_a_lie(env):
     """키가 아예 없을 때 `***`로 보이면 "설정됐는데 틀렸다"로 오진한다."""
     assert "***" not in repr(env.load_config(""))
+
+
+# ══════════════════════════════════════════════════════════════
+# top_k — SSOT 일치와 후보 수 전파
+# ══════════════════════════════════════════════════════════════
+
+def test_tool_top_k_matches_the_rag_default():
+    """모델이 쓰는 도구의 top_k가 rag 기본값과 같은가.
+
+    `deepassist/tools/registry.py`는 `rag.config`를 import할 수 없어(서버 부팅이 langchain
+    설치에 묶인다) 값을 리터럴로 복제한다. 어긋나면 **모델이 쓰는 경로만** 다른 개수를
+    받는데, CLI로 확인하면 정상으로 보여서 알아채기 어렵다.
+    """
+    from deepassist.tools import registry
+    spec = next(t for t in registry.KNOWLEDGE if t.name == "rag_search")
+    assert spec.extra_kwargs["top_k"] == cfgmod.DEFAULT_TOP_K
+
+
+def test_set_k_reaches_both_retrievers():
+    """후보 수(k)가 BM25와 **FAISS 양쪽**에 실제로 반영되는가.
+
+    ⚠ 이 테스트가 잡는 것: 예전 `retrieve()`는 FAISS 쪽을
+      `vector_store.override_search_kwargs = {...}` 로 설정했는데 **langchain에 없는 속성**이라
+      아무 효과가 없었다. FAISS는 계속 8개만 가져왔고, 오류가 나지 않아 드러나지 않았다
+      (리랭커에 들어가는 후보만 조용히 적어진다).
+    """
+    base = _base_module()
+
+    class _FakeVS:
+        def __init__(self):
+            self.made = None
+
+        def as_retriever(self, search_kwargs):
+            self.made = types_simple(search_kwargs=dict(search_kwargs))
+            return self.made
+
+    import types as _t
+
+    def types_simple(**kw):
+        return _t.SimpleNamespace(**kw)
+
+    rag = base.BaseRAG.__new__(base.BaseRAG)      # __init__의 임베딩 초기화를 건너뛴다
+    rag.vector_store = _FakeVS()
+    rag.bm25_retriever = _t.SimpleNamespace(k=0)
+    rag.faiss_retriever = None
+    rag.ensemble_retriever = None
+
+    original_ensemble = base.EnsembleRetriever
+    base.EnsembleRetriever = lambda **kw: _t.SimpleNamespace(**kw)
+    try:
+        rag._setup_ensemble(faiss_k=8, bm25_k=8)
+        assert rag.faiss_retriever is not None, "FAISS 리트리버 핸들을 보관해야 한다"
+        rag.set_k(24)
+    finally:
+        base.EnsembleRetriever = original_ensemble
+
+    assert rag.bm25_retriever.k == 24
+    assert rag.faiss_retriever.search_kwargs["k"] == 24
+
+
+def test_set_k_tolerates_an_unloaded_db():
+    """DB 로드 전에 불려도 죽지 않는다(리트리버가 아직 없다)."""
+    base = _base_module()
+    rag = base.BaseRAG.__new__(base.BaseRAG)
+    rag.bm25_retriever = None
+    rag.faiss_retriever = None
+    rag.set_k(10)          # 예외가 나지 않으면 통과
+
+
+def test_dead_env_knobs_are_gone():
+    """읽는 사람이 없는 노브를 되살리지 않는다.
+
+    선언만 있고 참조가 없으면 운영자가 값을 바꿔도 아무 일이 없는데, 그 사실을 알 방법이
+    없다 — "설정했는데 왜 안 먹지"의 전형이다. 되살리려면 **읽는 코드와 함께** 넣을 것.
+    """
+    dead = ("CHUNK_SEARCH_BUDGET", "CHUNK_MIN_SIZE", "LARGE_FUNCTION_THRESHOLD",
+            "HUGE_FUNCTION_THRESHOLD", "CHUNK_AUTO_MERGE_RATIO",
+            "RETRIEVAL_INITIAL_TOP_K", "RETRIEVAL_RRF_K")
+    present = [name for name in dead if hasattr(cfgmod, name)]
+    assert not present, f"참조 없는 설정이 다시 생겼다: {present}"

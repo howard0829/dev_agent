@@ -50,6 +50,19 @@ knowledge 도구가 깨진다:**
 - ⚠ `rag/config.py`는 **표준 라이브러리 + python-dotenv에만** 의존한다. 테스트가 패키지 `__init__`
   (→ langchain·faiss)을 거치지 않고 이 파일만 로드하므로, 여기에 무거운 import를 넣지 말 것.
 
+## top_k · 후보 수 (k)
+
+- **`config.DEFAULT_TOP_K`가 SSOT다**(현재 12). `search_knowledge()`·`retrieve()`·CLI가 모두
+  이걸 쓴다. ⚠ **한 곳만 복제되어 있다** — `deepassist/tools/registry.py`의 `rag_search`
+  `extra_kwargs`. 모듈 정의 시점에 값이 필요한데 거기서 rag를 import하면 서버 부팅이 langchain
+  설치에 묶이기 때문이다. 값을 바꾸면 **양쪽을 함께** 고칠 것(`tests/test_rag_config.py`가 고정).
+- **검색 시점 후보 수는 `BaseRAG.set_k()` 하나로 맞춘다.** BM25와 FAISS **양쪽**이다.
+  ⚠ 예전에는 FAISS 쪽을 `vector_store.override_search_kwargs = {...}`로 설정했는데 langchain에
+  없는 속성이라 아무 효과가 없었고, FAISS는 계속 8개만 가져왔다. 오류가 나지 않아 드러나지
+  않는 결함이었다(리랭커 후보만 조용히 적어진다) — 리트리버 상태는 반드시 `set_k()`로.
+- **참조 없는 설정을 두지 말 것.** `CHUNK_*`·`*_FUNCTION_THRESHOLD`·`RETRIEVAL_*` 일곱 개가
+  선언만 된 채 남아 있다가 2026-08-26에 제거됐다. 되살리려면 **읽는 코드와 함께** 넣는다.
+
 ## 문서 RAG 무손상 규칙 (필수)
 
 - **`rag/__init__.py`의 `bm25_preprocessor` 재노출을 지우지 말 것.** 기존 `.pkl`(BM25Retriever)이

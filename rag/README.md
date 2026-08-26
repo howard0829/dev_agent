@@ -21,7 +21,7 @@ __main__.py                   -- CLI (query / interactive / list / 테스트)
 **BaseRAG** (`base.py`):
 - 임베딩 (OpenAI 호환 엔드포인트 — `EMBEDDING_URL`·`EMBEDDING_MODEL`)
 - FAISS 벡터 스토어 + BM25 인덱스 구축/저장/로드
-- 앙상블 리트리버 설정 (BM25:FAISS 가중치 기본 0.6:0.4, k=8)
+- 앙상블 리트리버 설정 (가중치 BM25 0.4 : FAISS 0.6). 후보 수 k는 검색 시점에 `set_k(fetch_k)`가 **양쪽 모두** 맞춘다
 - 배치 FAISS 임베딩으로 메모리 효율 확보 (`FAISS_BATCH_SIZE = 10000`)
 - Reranker (OpenAI 호환 rerank 엔드포인트 — `RERANKER_URL`·`RERANKER_MODEL`). 각 문서에 `rerank_score` 메타데이터 기록. 미설정 시 리랭킹만 건너뛰고 검색은 정상 동작
 
@@ -78,7 +78,7 @@ md_rag = MarkdownRAG(db_store_path="./my_knowledge_db")
 md_rag.build_or_load("/path/to/documents")
 
 # 검색
-results = md_rag.retrieve("큐 제출 메커니즘은 어떻게 동작하나요?", top_k=6)
+results = md_rag.retrieve("큐 제출 메커니즘은 어떻게 동작하나요?")   # 기본 top_k=12
 for doc in results:
     print(doc.metadata["section"], doc.page_content[:200])
 
@@ -152,9 +152,9 @@ python -m rag interactive --db /path/to/db --top_k 4
   --------------------------------------------------------
   결과 3 [score: 3.45] | 문서: spec.md | 섹션: Logging > Architecture
   내용: ...
-📊 6개 결과 (top_k=6 | pinned: 2 | max_score: 3.45)
+📊 12개 결과 (top_k=12 | pinned: 2 | max_score: 3.45)
 
-🔎 쿼리 (6): /top_k 8     ← top_k 실시간 변경
+🔎 쿼리 (12): /top_k 8    ← top_k 실시간 변경
 🔎 쿼리 (8): NVMe 큐 메커니즘
   ... 검색 결과 ...
 🔎 쿼리 (8): quit          ← 종료
@@ -248,13 +248,13 @@ RERANKER_MODEL=bge-reranker-v2-m3
         │   └─ 초과 → Reranker로 상위만 선별       │
         │                                          │
         │ ④ Ensemble 검색 (pinned 중복 제거)       │
-        │   ├─ FAISS: 벡터 유사도 (k=8)           │
-        │   ├─ BM25: 어휘 매칭 (k=8)              │
-        │   └─ 가중 병합: BM25 0.6 + FAISS 0.4    │
+        │   ├─ FAISS: 벡터 유사도 (k=fetch_k)      │
+        │   ├─ BM25: 어휘 매칭 (k=fetch_k)         │
+        │   │   fetch_k = top_k×2 (리랭커 켜짐)    │
+        │   └─ 가중 병합: BM25 0.4 + FAISS 0.6    │
         │                                          │
-        │ ⑤ Cross-encoder Reranking (Ensemble만)   │
-        │   ├─ 모델: ms-marco-MiniLM-L-6-v2       │
-        │   │   (원격 endpoint, RERANKER_URL)      │
+        │ ⑤ Reranking (Ensemble 결과만)            │
+        │   ├─ 원격 endpoint (RERANKER_URL)        │
         │   ├─ (query, doc) 쌍의 관련성 점수 계산  │
         │   ├─ metadata["rerank_score"] 기록        │
         │   └─ 나머지 슬롯(top_k - pinned) 채움    │
@@ -335,15 +335,20 @@ Document(
 )
 ```
 
-### 의도별 top_k 권장값
+### top_k
 
-에이전트가 의도 분류 결과에 따라 top_k 힌트를 제공합니다:
+기본값은 **12**이며 `rag/config.py`의 `DEFAULT_TOP_K` 하나가 SSOT입니다 —
+`search_knowledge()`·`retrieve()`·CLI가 모두 이 값을 씁니다.
 
-| 의도 | top_k | 이유 |
-|------|:-----:|------|
-| research, analyze | 8 | 넓은 맥락 파악, recall 우선 |
-| implement, ideate, review, debug, plan | 6 | 균형 (기본값) |
-| question, explain | 4 | 단일 개념, 정확한 소수 청크 |
+⚠ 한 곳만 이 상수를 import할 수 없습니다: `deepassist/tools/registry.py`의 `rag_search` 스펙
+(`extra_kwargs`)입니다. 모듈 정의 시점에 값이 필요한데 거기서 rag를 import하면 서버 부팅이
+langchain 설치에 묶입니다. 리터럴로 복제하고 `tests/test_rag_config.py`가 일치를 고정합니다.
+
+| 파생값 | 계산 |
+|---|---|
+| 후보 확보 `fetch_k` | `top_k × 2` (리랭커 켜짐) / `top_k` (꺼짐) |
+| 용어 pinned 상한 | `int(top_k × MAX_TERM_RATIO)` = `top_k`의 절반 |
+| 리랭커 `top_n` | `top_k − pinned 수` |
 
 ### explain/question 자동 선행 검색
 

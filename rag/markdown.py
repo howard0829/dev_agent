@@ -17,6 +17,7 @@ from langchain_core.documents import Document
 from tqdm import tqdm
 
 from rag.base import BaseRAG, rerank_documents, reranker_active
+from rag.config import DEFAULT_TOP_K
 from rag.constants import (
     _HEADER_RE, _PAGE_RE, _TABLE_ROW_RE, _TABLE_SEP_RE,
     _REQ_ID_RE, _REQ_ID_EXCLUDE, _ABBR_DEF_RE,
@@ -408,7 +409,7 @@ class MarkdownRAG(BaseRAG):
             pinned = rerank_documents(query, pinned, term_limit)
         return pinned
 
-    def retrieve(self, query: str, top_k: int = 6) -> List[Document]:
+    def retrieve(self, query: str, top_k: int = DEFAULT_TOP_K) -> List[Document]:
         """하이브리드 검색: 희귀 용어 직접 매칭 상위 고정 + 앙상블 Rerank 보충.
 
         term_index가 없는 DB(외부 RAG 산출물)에서는 pinned 단계를 건너뛰고
@@ -425,8 +426,9 @@ class MarkdownRAG(BaseRAG):
         pinned_keys = {doc.page_content[:150] for doc in pinned}
 
         # ── Ensemble 검색 (pinned과 중복 제거) ──
-        self.bm25_retriever.k = fetch_k
-        self.vector_store.override_search_kwargs = {"k": fetch_k}
+        # BM25와 FAISS **양쪽** 후보 수를 맞춘다. 예전엔 FAISS 쪽 설정이 실제로는 반영되지
+        # 않아(존재하지 않는 속성에 대입) 후보가 8개로 고정돼 있었다 — `BaseRAG.set_k` 참조.
+        self.set_k(fetch_k)
         ensemble_results = self.ensemble_retriever.invoke(query)
         ensemble_only = [doc for doc in ensemble_results
                          if doc.page_content[:150] not in pinned_keys]

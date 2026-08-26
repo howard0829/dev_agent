@@ -36,7 +36,7 @@ class KnowledgeTool:
     description: str
     params: dict                         # @tool 파라미터 스키마 (단일 인자)
     rag_fn: str                          # 호출할 rag.search 함수명
-    extra_kwargs: dict = field(default_factory=dict)   # 예: rag_search의 top_k=6
+    extra_kwargs: dict = field(default_factory=dict)   # 예: rag_search의 top_k
 
 
 # ── 파라미터 스키마 ───────────────────────────────────────────────────────────
@@ -129,7 +129,10 @@ KNOWLEDGE: list[KnowledgeTool] = [
         "문서 지식베이스(벡터 DB)를 의미 검색한다. 표준·요구사항 ID(예: STD-LOG-24), "
         "기술 개념, 오류 메시지, 문서 섹션 등을 조회할 때 사용. 결과가 반환되면 그 내용을 "
         "근거로 답하고, 결과에 있는 항목을 '없다'고 하지 마라.",
-        {"query": str}, "search_knowledge", {"top_k": 6}),
+        # ⚠ top_k는 `rag/config.py`의 DEFAULT_TOP_K가 SSOT다. 여기서 rag를 import하면 서버
+        #   부팅이 langchain 설치에 묶이므로(지연 import 규칙) 부득이 리터럴로 복제한다 —
+        #   `tests/test_rag_config.py`가 두 값의 일치를 고정한다.
+        {"query": str}, "search_knowledge", {"top_k": 12}),
 ]
 
 

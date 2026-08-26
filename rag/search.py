@@ -15,7 +15,7 @@ from typing import Dict, List
 
 from langchain_core.documents import Document
 
-from rag.config import KNOWLEDGE_BASE_DIR, load_config, use_config
+from rag.config import DEFAULT_TOP_K, KNOWLEDGE_BASE_DIR, load_config, use_config
 
 logger = logging.getLogger(__name__)
 
@@ -303,7 +303,7 @@ def list_knowledge_dbs() -> str:
     return "\n".join(lines)
 
 
-def search_knowledge(query: str, db_path: str = "", top_k: int = 6,
+def search_knowledge(query: str, db_path: str = "", top_k: int = DEFAULT_TOP_K,
                      api_key: str = "") -> str:
     """Knowledge DB(FAISS + BM25 하이브리드)에서 기술 문서를 검색.
 
@@ -368,7 +368,7 @@ def _search_text(query: str, db_path: str, top_k: int) -> str:
         return f"❌ 문서 검색 중 오류가 발생했습니다: {e}"
 
 
-def search_knowledge_docs(query: str, db_path: str = "", top_k: int = 6,
+def search_knowledge_docs(query: str, db_path: str = "", top_k: int = DEFAULT_TOP_K,
                           api_key: str = "") -> List[Document]:
     """Knowledge DB에서 검색하여 Document 리스트를 반환한다.
 
