@@ -49,8 +49,9 @@ pip install -r requirements-dev.txt      # (선택) 테스트용
 ```
 
 RAG(`rag/`)를 쓰지 않으면 `requirements.txt`의 RAG 블록은 생략해도 서버는 뜬다(knowledge 도구가
-안내 메시지를 반환한다). 쓴다면 **임베딩용 Ollama 엔드포인트가 따로** 필요하고 리랭커 가중치를
-받아야 한다(`python -m rag.download_reranker`) → [`rag/CLAUDE.md`](rag/CLAUDE.md).
+안내 메시지를 반환한다). 쓴다면 **OpenAI 호환 임베딩 엔드포인트**(`.env EMBEDDING_URL`)가 서버에서
+도달 가능해야 하고, 리랭커(`RERANKER_URL`)는 선택이다 — 비우면 리랭킹만 건너뛴다. **API Key는
+설정 패널 입력값**을 쓰며 `.env` 폴백이 없다 → [`rag/CLAUDE.md`](rag/CLAUDE.md).
 
 ### 1) 외부 vLLM(8080) · LiteLLM(4000)
 
@@ -98,7 +99,7 @@ cp .env.sample .env
 | `DEEPASSIST_HOST` · `DEEPASSIST_PORT` | 기본 `0.0.0.0:8000`. 외부 접속을 받으려면 `0.0.0.0` 유지 |
 | `DEEPASSIST_LOG_LEVEL` | 기본 `WARNING`. 진단 시 `INFO` / `DEBUG` |
 | `GTAS_SERVER_URL` | 서버 런타임은 쓰지 않는다 — 확장 빌드에 구워 넣을 기본 접속 주소(아래 "클라이언트 설치") |
-| `KNOWLEDGE_BASE_DIR` · `OLLAMA_*` · `RERANKER_MODEL` | RAG 전용(SSOT는 `rag/config.py`) |
+| `KNOWLEDGE_BASE_DIR` · `EMBEDDING_URL` · `EMBEDDING_MODEL` · `RERANKER_URL` · `RERANKER_MODEL` · `RAG_HTTP_TIMEOUT` | RAG 전용(SSOT는 `rag/config.py`). 임베딩·리랭커는 OpenAI 호환 엔드포인트, **API Key는 설정 패널 입력값**(서버 `.env`에 두지 않는다 — 폴백 없음) |
 
 ### 3) 실행 — 8000
 

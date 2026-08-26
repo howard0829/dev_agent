@@ -14,7 +14,8 @@ Agent SDK MCP 도구 정의. **두 종류**를 구분한다:
   **실패 결과에는 안내를 덧붙인다** — 같은 경로 반복(`_track_missing_path`)과 Bash 실패 유형
   (`_maybe_bash_hint`: 127·타임아웃·128·시그널 종료). 아래 불변식 참조.
 - `knowledge.py` — **서버직접**. 위임하지 않고 서버에서 `rag/` 모듈을 직접 호출(문서 RAG 의미 검색).
-  rag 의존성 미설치 시 graceful 메시지(지연 import). `build_knowledge_server()`.
+  rag 의존성 미설치 시 graceful 메시지(지연 import). `build_knowledge_server(session)` —
+  세션을 받는 이유는 **rag 임베딩·리랭커에 쓸 API Key**를 호출 시점에 읽기 위해서다.
   코드 RAG(심볼·아웃라인·콜그래프)는 폐기 — 소스코드는 위임 도구(glob/grep/read)로 본다.
 
 ## ⚠ 불변식: 서버직접 도구는 이벤트 루프를 막지 마라
@@ -25,12 +26,16 @@ DeepAssist는 **단일 이벤트 루프에 다수 클라이언트**를 태운다
 (실측: 2s짜리 rag 검색 = 이벤트 루프 지연 2.05s → offload 후 63ms.)
 
 - 동기 라이브러리 호출은 **`asyncio.to_thread`로 offload**한다(`llm/base.py`의 `urllib_fetch`도 같은 패턴).
-  무거운 지연 import(`from rag import search`가 langchain·faiss·sentence-transformers를 끌어온다)도
-  스레드 안에 두어야 한다 — 첫 호출의 모델 로드가 가장 오래 막는다.
-- `rag/`는 **락 없는 모듈 전역 상태**를 쓴다 — `rag.search._rag_cache`(DB 캐시),
-  `rag.base._reranker_model`(리랭커). 여러 스레드가 동시에 캐시 미스를 내면 같은 인덱스/모델을
-  중복 로드하고 딕셔너리를 동시에 갱신한다. `rag/`는 재사용 코드라 손대지 않고 `knowledge._rag_lock`
-  으로 **호출을 직렬화**해 막는다. 검색은 큐잉되지만 이벤트 루프는 계속 돈다.
+  무거운 지연 import(`from rag import search`가 langchain·faiss를 끌어온다)도 스레드 안에 두어야
+  한다 — 첫 호출의 인덱스 로드가 가장 오래 막는다. 임베딩·리랭커는 이제 **HTTP 왕복**이라
+  블로킹 시간이 네트워크에 좌우된다.
+- `rag/`는 **락 없는 모듈 전역 상태**를 쓴다 — `rag.search._rag_cache`(DB 캐시). 여러 스레드가
+  동시에 캐시 미스를 내면 같은 인덱스를 중복 로드하고 딕셔너리를 동시에 갱신한다. `rag/`는 재사용
+  코드라 손대지 않고 `knowledge._rag_lock`으로 **호출을 직렬화**해 막는다. 검색은 큐잉되지만
+  이벤트 루프는 계속 돈다.
+  ⚠ **이 캐시에 자격증명은 없다.** 사용자마다 다른 API Key는 캐시된 인스턴스가 아니라 호출 시점의
+  활성 Config에서 온다(`rag/base.py`의 `_RuntimeEmbeddings`) — 그래서 캐시를 공유해도 키가 섞이지
+  않는다. 세션 키는 `_session_api_key()`가 `llm_registry.resolve()`로 얻는다(ADR-0005).
   ⚠ 락 범위는 **rag 호출 구간만**이다. 지연 import는 락 **밖**에 둔다 — 파이썬 import 락으로
   이미 스레드 안전한데 우리 락까지 씌우면 첫 호출이 끝날 때까지 뒤 요청이 불필요하게 줄선다.
 - 동기화 객체는 **`threading.Lock`**을 쓴다(`asyncio.Semaphore` 아님). SDK가 in-process MCP handler를
@@ -66,7 +71,8 @@ tick 지연을 재고(`asyncio.sleep(0.01)` 반복 + 실제 경과 시간 비교
 
 - `..config.CLIENT_TOOL_NAME` — 위임 시 클라 tool-executor가 기대하는 도구명 매핑. 불일치 시 도구 실패.
 - `..config.DELEGATED_TOOLS` / `DISABLED_BUILTINS` — 도구 집합의 SSOT.
-- `rag.search`의 함수명: `search_knowledge` (knowledge.py가 이 이름으로 호출 — rag 도메인과의 seam).
+- `rag.search`의 함수명·인자: `search_knowledge(query, top_k, api_key)`
+  (knowledge.py가 이 이름으로 호출 — rag 도메인과의 seam).
 - `..ws.bridge.AsyncBridge.request` 시그니처 · `..protocol.MessageType`.
 
 ## ⚠ 도구 추가/삭제는 "한 세트"

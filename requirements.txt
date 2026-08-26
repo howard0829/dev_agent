@@ -37,15 +37,14 @@ claude-agent-sdk>=0.1.60
 langchain>=0.3.0,<1.0.0                 # EnsembleRetriever, RecursiveCharacterTextSplitter
 langchain-community>=0.3.0,<1.0.0       # FAISS, BM25Retriever
 langchain-core>=0.3.27,<0.4.0           # Document
-# OllamaEmbeddings — ⚠ 패키지만으로는 부족하다. 별도 Ollama 엔드포인트가 떠 있어야 한다
-# (.env OLLAMA_BASE_URL · OLLAMA_EMBEDDING_MODEL / SSOT는 rag/config.py).
-# 추론용 LiteLLM·vLLM과 무관한 별개 엔드포인트다.
-langchain-ollama>=0.2.0,<1.0.0
+# OpenAIEmbeddings — ⚠ 패키지만으로는 부족하다. OpenAI 호환 임베딩 엔드포인트가 떠 있어야
+# 하고(.env EMBEDDING_URL · EMBEDDING_MODEL / SSOT는 rag/config.py), API Key는 설정 패널
+# 입력값을 쓴다(서버 .env에 공용 키를 두지 않는다).
+langchain-openai>=0.2.0,<1.0.0
 faiss-cpu>=1.7.4,<2.0.0
 rank_bm25>=0.2.2,<1.0.0                 # BM25Retriever 런타임 백엔드
-# CrossEncoder 리랭커 (RERANKER_MODEL). 가중치 내려받기도 이 패키지를 쓴다:
-#   python -m rag.download_reranker           # --check 로 존재 여부만 확인
-sentence-transformers>=3.0.0,<4.0.0
+# 리랭커는 별도 패키지가 필요 없다 — .env RERANKER_URL 엔드포인트에 requests로 POST한다
+# (예전 sentence-transformers CrossEncoder는 폐기: torch 의존을 통째로 걷어냈다).
 
 # ── 문서 수집/파싱 (rag/markdown.py, rag/search.py) ──
 beautifulsoup4>=4.12.0,<5.0.0

@@ -8,8 +8,11 @@
 시점에 `config`에서 읽고, 세션별 값은 `resolve(cfg)` 인자로만 들어온다(리포 불변식
 "모듈 수준 가변 상태 금지"에 저촉되지 않는다).
 
-⚠ Ollama는 LLM 프로바이더로 폐기됐다 — 여기 등록하지 말 것. RAG **임베딩** 백엔드로 쓰이는
-  Ollama(`rag/`, `OLLAMA_BASE_URL`)는 전혀 다른 경로이며 그대로 유지된다.
+⚠ Ollama는 LLM 프로바이더로 폐기됐다 — 여기 등록하지 말 것. RAG 임베딩 백엔드로 쓰이던
+  Ollama도 폐기됐다(`rag/`는 이제 OpenAI 호환 `EMBEDDING_URL`을 쓴다).
+
+⚠ `resolve()`가 돌려주는 API Key는 **LLM 실행에만 쓰이는 것이 아니다** — `tools/knowledge.py`가
+  같은 함수로 rag 임베딩·리랭커 키를 얻는다. 키 해석 규칙을 바꾸면 문서 검색도 함께 영향받는다.
 """
 
 from __future__ import annotations

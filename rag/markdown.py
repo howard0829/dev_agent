@@ -16,7 +16,7 @@ from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain_core.documents import Document
 from tqdm import tqdm
 
-from rag.base import BaseRAG, rerank_documents, _RERANKER_AVAILABLE
+from rag.base import BaseRAG, rerank_documents, reranker_active
 from rag.constants import (
     _HEADER_RE, _PAGE_RE, _TABLE_ROW_RE, _TABLE_SEP_RE,
     _REQ_ID_RE, _REQ_ID_EXCLUDE, _ABBR_DEF_RE,
@@ -419,7 +419,7 @@ class MarkdownRAG(BaseRAG):
             raise RuntimeError("검색할 DB가 로드되지 않았습니다. build_or_load()를 먼저 호출하세요.")
 
         # reranker 사용 시 후보를 넓게 가져와서 정제
-        fetch_k = top_k * 2 if _RERANKER_AVAILABLE else top_k
+        fetch_k = top_k * 2 if reranker_active() else top_k
 
         pinned = self._pinned_by_terms(query, top_k) if self.term_index else []
         pinned_keys = {doc.page_content[:150] for doc in pinned}

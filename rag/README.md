@@ -10,21 +10,20 @@ BaseRAG (base.py)             -- 공통 인프라: 임베딩, FAISS/BM25, 앙상
   └── MarkdownRAG (markdown.py)  -- 마크다운 기술문서 (헤더 경계 청킹, 용어 인덱스)
 
 search.py                     -- 검색 핵심 로직: DB 검색, 웹 검색/스크래핑, Wikipedia
-config.py                     -- 임베딩 & Knowledge DB & Reranker 설정 (환경변수 기반)
+config.py                     -- 엔드포인트/DB 설정 + 호출 단위 Config (환경변수 기반)
 constants.py                  -- 공유 상수, 정규식 패턴
 utils.py                      -- BM25 전처리, 청크 문맥 추출 공용 함수
 __main__.py                   -- CLI (query / interactive / list / 테스트)
-download_reranker.py          -- Reranker 모델 로컬 다운로드/체크 스크립트
 ```
 
 ### 클래스 계층
 
 **BaseRAG** (`base.py`):
-- 임베딩 모델 초기화 (Ollama 또는 Gemini)
+- 임베딩 (OpenAI 호환 엔드포인트 — `EMBEDDING_URL`·`EMBEDDING_MODEL`)
 - FAISS 벡터 스토어 + BM25 인덱스 구축/저장/로드
 - 앙상블 리트리버 설정 (BM25:FAISS 가중치 기본 0.6:0.4, k=8)
 - 배치 FAISS 임베딩으로 메모리 효율 확보 (`FAISS_BATCH_SIZE = 10000`)
-- Cross-encoder Reranker (로컬 자동 다운로드, `RERANKER_MODEL` 환경변수로 경로 지정 가능). 각 문서에 `rerank_score` 메타데이터 기록
+- Reranker (OpenAI 호환 rerank 엔드포인트 — `RERANKER_URL`·`RERANKER_MODEL`). 각 문서에 `rerank_score` 메타데이터 기록. 미설정 시 리랭킹만 건너뛰고 검색은 정상 동작
 
 **MarkdownRAG** (`markdown.py`):
 - 헤더 경계 청킹: 마크다운 헤더(`#` ~ `######`) 기준 분할, 테이블 구조 보존
@@ -37,9 +36,11 @@ download_reranker.py          -- Reranker 모델 로컬 다운로드/체크 스�
 
 MCP 어댑터(`mcp/server.py`)와 도구 어댑터(`tools/knowledge_tools.py`)가 공유하는 공개 API:
 
-- **`search_knowledge(query, db_path, top_k)`** — Knowledge DB에서 하이브리드 검색. 복수 DB Fan-out + RRF 병합 지원. 포맷된 문자열 반환
-- **`search_knowledge_docs(query, db_path, top_k)`** — 위와 동일한 검색이지만 `Document` 리스트를 그대로 반환. `pinned`, `rerank_score` 등 메타데이터에 접근 가능 (에이전트 자동 선행 검색에서 관련성 판단용)
-- **`build_knowledge_db(source_path, db_path, force_rebuild)`** — 마크다운 파일/폴더에서 벡터 DB 구축. `.md`가 없는 소스는 명시적으로 거부
+- **`search_knowledge(query, db_path, top_k, api_key)`** — Knowledge DB에서 하이브리드 검색. 복수 DB Fan-out + RRF 병합 지원. 포맷된 문자열 반환
+- **`search_knowledge_docs(query, db_path, top_k, api_key)`** — 위와 동일한 검색이지만 `Document` 리스트를 그대로 반환. `pinned`, `rerank_score` 등 메타데이터에 접근 가능 (에이전트 자동 선행 검색에서 관련성 판단용)
+- **`build_knowledge_db(source_path, db_path, force_rebuild, api_key)`** — 마크다운 파일/폴더에서 벡터 DB 구축. `.md`가 없는 소스는 명시적으로 거부
+
+⚠ `api_key`는 임베딩·리랭커 호출에 쓰인다. **폴백이 없다** — 비면 검색하지 않고 안내 문자열을 돌려준다.
 - **`list_knowledge_dbs()`** — `KNOWLEDGE_BASE_DIR` 아래 구축된 모든 Knowledge DB 목록 반환. `doc_meta.pkl` 보유 시 `MARKDOWN`, 없으면 `EXTERNAL`(외부 RAG 산출물)로 표시
 - **`search_web_and_scrape(query, max_results)`** — DuckDuckGo 웹 검색 + 페이지 스크래핑 (requests+BS4, trafilatura 폴백)
 - **`search_wikipedia(query, lang, top_k, mode)`** — Wikipedia 검색 (MediaWiki API, 요약/전문 모드, 자동 ko→en 폴백)
@@ -50,14 +51,18 @@ MCP 어댑터(`mcp/server.py`)와 도구 어댑터(`tools/knowledge_tools.py`)�
 
 | 변수 | 기본값 | 설명 |
 |------|--------|------|
-| `EMBEDDING_PROVIDER` | `ollama` | 임베딩 프로바이더: `ollama` 또는 `gemini` |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama 서버 URL |
-| `OLLAMA_EMBEDDING_MODEL` | `bge-m3:latest` | Ollama 임베딩 모델명 |
-| `GEMINI_API_KEY` | (빈 값) | Google Gemini API 키 |
-| `GEMINI_EMBEDDING_MODEL` | `models/text-embedding-004` | Gemini 임베딩 모델명 |
+| `EMBEDDING_URL` | (빈 값) | 임베딩 서버 **base URL** (OpenAI 호환). 예: `http://gw:4000/v1` — 라이브러리가 `/embeddings`를 붙인다 |
+| `EMBEDDING_MODEL` | (빈 값) | 임베딩 모델명. ⚠ 구축 시점과 검색 시점이 같아야 한다 |
+| `RERANKER_URL` | (빈 값) | 리랭커 **전체 엔드포인트**. 예: `http://gw:4000/v1/rerank`. **켜 두는 것이 기본** |
+| `RERANKER_MODEL` | (빈 값) | 리랭커 모델명. 비우면 리랭킹을 건너뛰고 기동 로그에 경고 |
+| `RAG_HTTP_TIMEOUT` | `30` | 임베딩·리랭커 HTTP 타임아웃(초) |
 | `KNOWLEDGE_BASE_DIR` | `~/.deepassist/knowledge` | 구축된 DB 저장 디렉토리 |
-| `RERANKER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Reranker 모델 ID 또는 로컬 경로 |
 | `SEARCH_PROXY` | (빈 값) | 웹 검색용 프록시 (예: `socks5://host:port`) |
+
+⚠ **API Key는 환경변수로 받지 않는다.** 호출자가 인자로 넘긴다(서버는 설정 패널 입력값, CLI는
+`--api-key`). 폴백을 두면 다중 사용자 서버에서 전원이 소유자 예산을 쓰기 때문이다.
+
+⚠ **두 URL은 모양이 다르다** — `EMBEDDING_URL`은 base URL, `RERANKER_URL`은 전체 경로. 섞으면 404.
 
 ## 사용법
 
@@ -105,11 +110,20 @@ from rag.search import search_wikipedia
 print(search_wikipedia("NVMe", lang="en", mode="full"))
 ```
 
-### CLI — 구축된 DB에 바로 쿼리
+### CLI — DB 구축 · 검색
 
-DB가 이미 구축되어 있으면 코드 작성 없이 CLI에서 바로 검색할 수 있습니다.
+코드 작성 없이 CLI에서 DB를 만들고 바로 검색할 수 있습니다.
+
+**API Key는 실행할 때 따로 입력받습니다**(`getpass` 프롬프트, 화면에 찍히지 않음). `--api-key`로
+미리 줄 수도 있지만 셸 히스토리와 `ps` 출력에 남으므로 비대화형 실행(CI·파이프)에서만 쓰세요.
+`.env` 폴백은 없습니다. `list`는 임베딩을 부르지 않으므로 키가 필요 없습니다.
 
 ```bash
+# 마크다운 파일/폴더 → 벡터 DB 구축 (경로 미지정 시 KNOWLEDGE_BASE_DIR 아래 자동 결정)
+python -m rag build /path/to/docs
+python -m rag build /path/to/spec.md --db ~/.deepassist/knowledge/spec --force
+#   API Key (임베딩·리랭커용): ******
+
 # 구축된 DB 목록 확인
 python -m rag list
 
@@ -181,23 +195,24 @@ python -m rag markdown
 
 `rag/__main__.py`의 `TESTS` 리스트를 편집하여 소스 경로와 쿼리를 설정하세요.
 
-### Reranker 모델 관리
+### Reranker 운영
 
-`start.sh` 실행 시 로컬에 Reranker 모델이 없으면 자동 다운로드합니다.
-수동으로 관리하려면:
+리랭커는 **원격 엔드포인트**다. 로컬 모델 다운로드가 필요 없다(예전 `rag/download_reranker.py`와
+`sentence-transformers` CrossEncoder는 폐기됐다 — torch 의존을 통째로 걷어냈다).
 
 ```bash
-# 존재 여부 확인
-python -m rag.download_reranker --check
-
-# 수동 다운로드
-python -m rag.download_reranker
-
-# 저장 경로 지정
-python -m rag.download_reranker --output /path/to/local/reranker
+# .env
+RERANKER_URL=http://gw:4000/v1/rerank
+RERANKER_MODEL=bge-reranker-v2-m3
 ```
 
-다운로드 후 `.env`에 `RERANKER_MODEL=경로`를 설정하면 네트워크 없이도 Reranker가 동작합니다.
+⚠ `RERANKER_MODEL`은 예전엔 **로컬 모델 경로**였다. 지금은 게이트웨이에 보낼 **모델 이름**이다 —
+옛 값(`~/.deepassist/models/reranker`)이 남아 있으면 400/404가 난다(`rag/config.py`가 기동 시 경고).
+
+**켜 두는 것이 기본입니다.** 둘 중 하나라도 비면 리랭킹을 건너뛰고 Ensemble 순서 그대로 상위
+`top_k`를 쓰며, 그 상태는 기동 로그에 경고로 남습니다(오류 없이 정밀도만 떨어지는 상태를 조용히
+두지 않기 위함). 호출이 실패해도 경고를 남기고 같은 폴백을 탑니다 — **검색이 통째로 실패하지는
+않습니다.**
 
 ## 검색 파이프라인 상세
 
@@ -239,7 +254,7 @@ python -m rag.download_reranker --output /path/to/local/reranker
         │                                          │
         │ ⑤ Cross-encoder Reranking (Ensemble만)   │
         │   ├─ 모델: ms-marco-MiniLM-L-6-v2       │
-        │   │   (로컬 자동 다운로드, RERANKER_MODEL)│
+        │   │   (원격 endpoint, RERANKER_URL)      │
         │   ├─ (query, doc) 쌍의 관련성 점수 계산  │
         │   ├─ metadata["rerank_score"] 기록        │
         │   └─ 나머지 슬롯(top_k - pinned) 채움    │
@@ -304,7 +319,7 @@ NVMe OCP 2.6 spec에서 TEL-3는 Temperature Telemetry...
 | `section` | 마크다운 헤더 (소속 섹션) |
 | `page` | 페이지 번호 (있는 경우) |
 | `pinned` | 키워드 직접 매칭 여부 (`True`/없음) |
-| `rerank_score` | Cross-encoder 관련성 점수 (Reranker 통과 시) |
+| `rerank_score` | 리랭커 관련성 점수 (Reranker 통과 시) |
 
 ### Document 객체 구조
 
@@ -341,13 +356,13 @@ Document(
 ## 의존성
 
 **필수:**
-- `langchain-core`, `langchain-community`, `langchain-ollama` — 벡터 스토어, 리트리버, 임베딩
+- `langchain-core`, `langchain-community`, `langchain-openai` — 벡터 스토어, 리트리버, 임베딩
 - `faiss-cpu` — 벡터 유사도 검색
 - `rank-bm25` — BM25 어휘 검색
 - `tqdm` — 진행률 표시
 
+리랭커는 별도 패키지가 필요 없다 — `requests`로 엔드포인트에 POST한다.
+
 **선택:**
-- `langchain-google-genai` — Gemini 임베딩 지원
-- `sentence-transformers` — Cross-encoder Reranker (검색 정밀도 향상, `start.sh`에서 모델 자동 다운로드)
 - `duckduckgo-search`, `requests`, `beautifulsoup4` — 웹 검색
 - `trafilatura` — 웹 스크래핑 폴백

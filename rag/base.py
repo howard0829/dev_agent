@@ -3,84 +3,223 @@ rag/base.py — BaseRAG 공통 인프라
 
 임베딩 모델 초기화, FAISS/BM25 벡터 스토어 관리, 앙상블 검색 설정 등
 MarkdownRAG(마크다운 문서 RAG)의 기반 클래스.
+
+## 임베딩·리랭커 백엔드
+
+둘 다 **OpenAI 호환 HTTP 엔드포인트**를 쓴다(예전 Ollama 임베딩 + 로컬
+sentence-transformers CrossEncoder 리랭커는 폐기됐다 — 되살리지 말 것).
+접속 정보는 `rag/config.py`의 **호출 단위 Config**에서 온다.
 """
 
 import logging
 import os
 import pickle
 import tempfile
-from typing import List, Optional
+from typing import List, Optional, Sequence, Tuple
 
+import requests
 from tqdm import tqdm
 
 from langchain_community.vectorstores import FAISS
 from langchain_community.retrievers import BM25Retriever
 from langchain.retrievers import EnsembleRetriever
 from langchain_core.documents import Document
-from langchain_ollama import OllamaEmbeddings
+from langchain_core.embeddings import Embeddings
+from langchain_openai import OpenAIEmbeddings
 
 from rag.config import (
-    OLLAMA_BASE_URL, OLLAMA_EMBEDDING_MODEL,
-    RERANKER_MODEL,
+    Config, RagConfigError, active_config, reranker_enabled,
 )
 
 logger = logging.getLogger(__name__)
 
-# ── Cross-encoder Reranker (선택적 의존성) ────────────────────
-_RERANKER_AVAILABLE = False
-_reranker_model = None
 
-try:
-    from sentence_transformers import CrossEncoder
-    _RERANKER_AVAILABLE = True
-except ImportError:
-    pass
+# ══════════════════════════════════════════════════════════════
+# 임베딩 — 호출 시점에 활성 Config로 위임하는 프록시
+# ══════════════════════════════════════════════════════════════
 
+class _RuntimeEmbeddings(Embeddings):
+    """자격증명을 **보관하지 않는** 임베딩 프록시.
 
-def _init_reranker(model_name: str = ""):
-    """Cross-encoder reranker를 초기화한다. 미설치 시 None 반환.
+    ## 왜 프록시인가
 
-    로드 우선순위:
-      1. model_name 파라미터 (명시적 지정)
-      2. RERANKER_MODEL 환경변수/config 값
-      3. 기본값 'cross-encoder/ms-marco-MiniLM-L-6-v2'
+    `rag/search.py`의 `_rag_cache`는 FAISS 인덱스를 재로드하지 않으려고 RAG 인스턴스를
+    `db_path`만으로 캐시한다. 그런데 `FAISS.load_local(path, embeddings)`가 임베딩 객체를
+    벡터 스토어 안에 붙들고, 그 객체는 **검색할 때마다 질의를 임베딩하는 데 쓰인다.**
+    여기에 API Key를 구워 넣으면 먼저 접속한 사용자의 키가 캐시에 남아 다음 사용자의
+    질의를 임베딩한다 — 조용히, 서버 재시작 전까지.
 
-    로컬 디렉토리 경로를 지정하면 네트워크 없이 동작합니다.
+    그래서 이 객체는 키를 들지 않고, 실제 호출 순간에 `active_config()`로 그 호출의
+    Config를 찾아 `OpenAIEmbeddings`를 만들어 위임한다. 캐시에는 인덱스만 남는다.
+    (객체 생성 비용은 HTTP 클라이언트 준비뿐이라 네트워크 왕복에 비해 무시할 수준이고,
+    메모이즈하면 다시 "키를 들고 있는 캐시"가 생기므로 하지 않는다.)
+
+    ⚠ `FAISS.save_local()`은 docstore와 index만 직렬화하고 임베딩 객체는 저장하지
+      않는다 — 이 프록시가 `.pkl`에 섞여 들어가지 않는다.
     """
-    global _reranker_model
-    if not _RERANKER_AVAILABLE:
-        return None
-    if _reranker_model is None:
-        resolved = model_name or RERANKER_MODEL or "cross-encoder/ms-marco-MiniLM-L-6-v2"
-        resolved = os.path.expanduser(resolved)
+
+    def __init__(self, model_override: str = ""):
+        self._model_override = (model_override or "").strip()
+
+    def _client(self) -> OpenAIEmbeddings:
+        cfg: Config = active_config()
+        model = self._model_override or cfg.embedding_model
+        problem = cfg.problem()
+        if problem:
+            raise RagConfigError(problem)
+        return OpenAIEmbeddings(
+            base_url=cfg.embedding_url,          # ⚠ 검증(§11) — langchain_openai 별칭
+            model=model,
+            api_key=cfg.openai_api_key,
+            timeout=cfg.timeout,
+            # OpenAI 호환 서버(vLLM·TEI·infinity 등)는 langchain이 tiktoken으로 토큰화해
+            # 보내는 **토큰 ID 배열**을 거부하는 경우가 있다. 두 플래그를 끄면 원문
+            # 문자열을 그대로 보낸다. (check_...=False면 tiktoken 경로 자체를 타지 않아
+            # tiktoken_enabled는 사실상 무효지만, 의도를 명시하려고 함께 둔다.)
+            check_embedding_ctx_length=False,
+            tiktoken_enabled=False,
+        )
+
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        return self._client().embed_documents(texts)
+
+    def embed_query(self, text: str) -> List[float]:
+        return self._client().embed_query(text)
+
+
+# ══════════════════════════════════════════════════════════════
+# 리랭커 — OpenAI 호환 rerank 엔드포인트
+# ══════════════════════════════════════════════════════════════
+
+def reranker_active() -> bool:
+    """현재 호출 컨텍스트에서 리랭커를 쓸 수 있는가(설정 여부로 판정)."""
+    return reranker_enabled(active_config())
+
+
+def _parse_rerank_results(payload: dict, doc_count: int) -> List[Tuple[int, float]]:
+    """rerank 응답을 (원본 인덱스, 점수) 목록으로 바꾼다. 점수 내림차순.
+
+    표준 형태는 `{"results": [{"index": 0, "relevance_score": 0.9}, ...]}`.
+    일부 게이트웨이가 `data`/`score`를 쓰므로 함께 받는다.
+    ⚠ 범위를 벗어난 index는 버린다 — 잘못된 응답이 IndexError로 검색 전체를 죽이면
+      "리랭킹만 실패"가 "검색 실패"로 번진다.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError(f"예상치 못한 rerank 응답 타입: {type(payload).__name__}")
+    rows = payload.get("results")
+    if rows is None:
+        rows = payload.get("data")
+    if not isinstance(rows, list):
+        raise ValueError(f"rerank 응답에 results/data 배열이 없습니다: {str(payload)[:200]}")
+
+    ranked: List[Tuple[int, float]] = []
+    dropped = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            dropped += 1
+            continue
+        # 숫자 문자열("1", "0.9")도 받는다 — 게이트웨이마다 직렬화가 다르고, 여기서 조용히
+        # 버리면 그 행만큼 검색 결과가 이유 없이 줄어든다(실측으로 확인한 경로).
         try:
-            _reranker_model = CrossEncoder(resolved)
-            logger.info(f"✅ Reranker 로드 완료: {resolved}")
-        except Exception as e:
-            logger.warning(f"⚠️ Reranker 로드 실패: {e}")
-            return None
-    return _reranker_model
+            idx = int(row.get("index"))
+            score = float(row.get("relevance_score", row.get("score")))
+        except (TypeError, ValueError):
+            dropped += 1
+            continue
+        if not (0 <= idx < doc_count):
+            dropped += 1
+            continue
+        ranked.append((idx, score))
+    if dropped:
+        logger.warning("⚠️ rerank 응답 %d건을 해석하지 못해 제외했습니다(전체 %d건)",
+                       dropped, len(rows))
+    ranked.sort(key=lambda x: x[1], reverse=True)
+    return ranked
+
+
+def run_reranker(query: str, documents: Sequence[str], top_n: int) -> List[Tuple[int, float]]:
+    """리랭커 엔드포인트에 POST해 (원본 인덱스, 점수) 목록을 받는다.
+
+    자격증명·엔드포인트는 활성 Config에서 읽는다(호출 단위 — `rag/config.py` 참조).
+    실패는 예외로 올린다. 검색을 죽일지 말지는 호출자(`rerank_documents`)가 정한다.
+    """
+    cfg: Config = active_config()
+    sess = requests.Session()
+    try:
+        http_header = {
+            "Authorization": "Bearer " + cfg.openai_api_key,
+            "Content-Type": "application/json",
+        }
+        http_body = {
+            "model": cfg.reranker_model,
+            "top_n": top_n,
+            "query": query,
+            "documents": list(documents),
+        }
+        resp = sess.post(cfg.reranker_url, headers=http_header,
+                         json=http_body, timeout=cfg.timeout)
+        if resp.status_code >= 400:
+            # 본문을 잘라 남긴다 — 상태코드만으로는 모델명 오타와 인증 실패를 못 가른다.
+            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+        return _parse_rerank_results(resp.json(), len(documents))
+    finally:
+        sess.close()
+
+
+# 리랭커에 보낼 문서 1건의 최대 길이(문자). 종전 CrossEncoder 입력과 동일하게 유지한다.
+RERANK_DOC_MAX_CHARS = 512
 
 
 def rerank_documents(query: str, docs: List[Document], top_k: int) -> List[Document]:
-    """Cross-encoder로 문서를 재순위화한다.
+    """리랭커로 문서를 재순위화한다.
 
     각 문서의 metadata["rerank_score"]에 점수를 기록한다.
-    reranker 미설치 시 원본 그대로 반환 (점수 없음).
+    리랭커 미설정·호출 실패 시 원본 순서 상위 top_k를 반환한다(검색은 계속된다).
     """
     if not docs or len(docs) <= top_k:
         return docs
-    reranker = _init_reranker()
-    if reranker is None:
+    if top_k <= 0:
+        # 종전(CrossEncoder)도 결과가 빈 리스트였다. 굳이 왕복하지 않는다.
+        return []
+    if not reranker_active():
         return docs[:top_k]
     try:
-        pairs = [(query, doc.page_content[:512]) for doc in docs]
-        scores = reranker.predict(pairs)
-        scored_docs = sorted(zip(scores, docs), key=lambda x: x[0], reverse=True)
-        result = []
-        for score, doc in scored_docs[:top_k]:
+        texts = [doc.page_content[:RERANK_DOC_MAX_CHARS] for doc in docs]
+        ranked = run_reranker(query, texts, top_k)
+        if not ranked:
+            logger.warning("⚠️ Rerank 결과가 비었습니다, 원본 순서 유지")
+            return docs[:top_k]
+
+        result: List[Document] = []
+        used: set = set()
+        for idx, score in ranked:
+            if len(result) >= top_k:
+                break
+            if idx in used:          # 같은 문서를 두 번 돌려주는 게이트웨이 방어
+                continue
+            doc = docs[idx]
             doc.metadata["rerank_score"] = float(score)
+            used.add(idx)
             result.append(doc)
+
+        # 리랭커가 요청(top_n)보다 적게 돌려줬거나 일부 행을 해석하지 못한 경우.
+        # 조용히 짧은 결과를 내면 **검색 품질만 이유 없이 떨어지고** 아무도 알아채지 못한다
+        # (리랭커 없는 경로는 top_k개를 채워 준다). 원본 순서로 채우고 경고를 남긴다.
+        if len(result) < top_k:
+            logger.warning("⚠️ Rerank가 %d건 요청에 %d건만 반환 — 부족분은 원본 순서로 채웁니다",
+                           top_k, len(result))
+            for i, doc in enumerate(docs):
+                if len(result) >= top_k:
+                    break
+                if i not in used:
+                    # ⚠ 리트리버(BM25)는 **같은 Document 객체**를 질의마다 재사용한다.
+                    #   이전 질의의 rerank_score가 남아 있으면, 이번 질의가 점수를 매기지
+                    #   않은 문서가 "리랭커가 고른 문서"처럼 보인다(한 리스트 안에 점수 있는
+                    #   것과 없는 것이 섞이므로 특히 오해하기 쉽다). 이 경로에서만 지운다 —
+                    #   폴백 경로(원본 상위 top_k)는 종전 동작을 유지한다.
+                    doc.metadata.pop("rerank_score", None)
+                    used.add(i)
+                    result.append(doc)
         return result
     except Exception as e:
         logger.warning(f"⚠️ Rerank 실패, 원본 순서 유지: {e}")
@@ -115,14 +254,13 @@ class BaseRAG:
         self.embeddings = self._init_embeddings(embedding_model_override)
 
     def _init_embeddings(self, model_override: Optional[str] = None):
-        """Ollama 임베딩 모델을 초기화한다."""
-        model = model_override or OLLAMA_EMBEDDING_MODEL
-        if not model:
-            raise ValueError("OLLAMA_EMBEDDING_MODEL 값이 설정되지 않았습니다.")
-        # URL 정규화 — 끝 슬래시/잘못된 suffix로 인한 임베딩 404 차단. rag 패키지는
-        # 서버 config(normalize_ollama_url)에 비의존(순환 의존 회피)이라 인라인 처리.
-        base_url = (OLLAMA_BASE_URL or "http://localhost:11434").strip().rstrip("/")
-        return OllamaEmbeddings(base_url=base_url, model=model)
+        """임베딩 프록시를 만든다.
+
+        ⚠ 여기서 엔드포인트·키를 확정하지 않는다 — 인스턴스가 캐시돼 여러 사용자에게
+          재사용되기 때문이다. 실제 접속 정보는 임베딩이 호출되는 순간의 활성 Config에서
+          온다(`_RuntimeEmbeddings` 참조).
+        """
+        return _RuntimeEmbeddings(model_override or "")
 
     def _setup_ensemble(self, faiss_k: int = 8, bm25_k: int = 8,
                         weights: Optional[List[float]] = None):

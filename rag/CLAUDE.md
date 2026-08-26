@@ -20,9 +20,35 @@
 `deepassist/tools/knowledge.py`가 **`rag.search`의 아래 함수를 이름으로** 호출한다. **시그니처를 바꾸면
 knowledge 도구가 깨진다:**
 
-- `search_knowledge(query, top_k)`
+- `search_knowledge(query, top_k, api_key)`
 
 이 이름·인자를 바꾸면 `deepassist/tools/knowledge.py`도 함께 고칠 것.
+
+## 임베딩·리랭커 — OpenAI 호환 원격 엔드포인트 (자격증명은 호출 단위)
+
+**둘 다 HTTP로 나간다.** 임베딩은 `langchain_openai.OpenAIEmbeddings`(`.env EMBEDDING_URL`·
+`EMBEDDING_MODEL`), 리랭커는 `.env RERANKER_URL`·`RERANKER_MODEL`에 `requests`로 직접 POST한다.
+⚠ **Ollama 임베딩과 로컬 sentence-transformers CrossEncoder는 폐기됐다 — 되살리지 말 것.**
+**리랭커는 켜 두는 것이 기본이다.** `.env`가 비면 리랭킹만 건너뛰고 검색은 그대로 돌지만
+정밀도가 떨어지므로, 그 상태를 기동 로그에서 알린다(`config._startup_warnings()`) — 오류 없이
+성능만 나빠지는 상태를 조용히 두지 않기 위함.
+
+- ⚠ **두 URL은 모양이 다르다.** `EMBEDDING_URL`은 base URL(라이브러리가 `/embeddings`를 붙인다),
+  `RERANKER_URL`은 우리가 POST하는 전체 경로. 섞으면 404.
+- ⚠ **API Key를 인스턴스·모듈 전역에 두지 말 것.** 키는 세션(설정 패널 입력값)에서 오고 사용자마다
+  다른데, `search.py`의 `_rag_cache`는 RAG 인스턴스를 `db_path`만으로 캐시해 **모든 사용자가 공유**한다.
+  키를 구워 넣으면 먼저 접속한 사람의 키로 다음 사람의 질의가 임베딩된다 — 조용히, 단일 클라
+  테스트는 100% 통과한 채로. 그래서 `config.py`가 `Config`를 **호출 단위**로 만들어
+  `use_config()`(ContextVar)로 활성화하고, `base.py`의 `_RuntimeEmbeddings`가 호출 순간에
+  `active_config()`로 조회한다. **캐시에는 인덱스만, 키는 어디에도 남지 않는다.**
+  고정 테스트: `tests/test_rag_config.py`(음성 대조 포함) — 약화시키지 말 것.
+- **폴백 키를 두지 마라.** `.env`에 공용 키를 깔면 다중 사용자 서버에서 전원이 소유자 예산을 쓴다.
+  키가 없으면 `search_knowledge()`가 사람이 읽을 수 있는 안내 문자열을 돌려준다(예외 아님 —
+  트레이스백은 모델이 원인을 모른 채 재시도하게 만든다).
+- ⚠ **임베딩 모델을 바꾸면 DB를 재구축해야 한다.** 벡터 차원·공간이 어긋나면 로드는 통과하고
+  **검색 시점에** 깨진다(또는 조용히 무의미한 결과).
+- ⚠ `rag/config.py`는 **표준 라이브러리 + python-dotenv에만** 의존한다. 테스트가 패키지 `__init__`
+  (→ langchain·faiss)을 거치지 않고 이 파일만 로드하므로, 여기에 무거운 import를 넣지 말 것.
 
 ## 문서 RAG 무손상 규칙 (필수)
 
@@ -46,13 +72,18 @@ knowledge 도구가 깨진다:**
   아니다.
 - `from rag.X` **절대 import**를 쓰므로 **리포 루트에서 실행**해야 해석된다(`python -m deepassist.main`
   또는 `python -m rag`).
-- 무거운 의존성(langchain·faiss·sentence-transformers)은 미설치 환경에서도 서버가 죽지
+- 무거운 의존성(langchain·faiss·langchain-openai)은 미설치 환경에서도 서버가 죽지
   않도록 호출부(knowledge.py)가 지연 import + graceful 처리한다 — rag 내부에서 top-level 필수화 주의.
 
 ## 검증
 
 ```bash
 python -m py_compile rag/*.py
-python -m rag list                      # 문서 DB 목록 (코드 DB는 제외되어야 정상)
-python -m rag query "<실제 문서 쿼리>"   # 검색 회귀 확인
+python -m pytest tests/test_rag_config.py tests/test_knowledge_api_key.py -q
+python -m rag list                          # 문서 DB 목록 (코드 DB는 제외되어야 정상)
+python -m rag build <소스경로>               # 구축 (API Key를 프롬프트로 입력받는다)
+python -m rag query "<실제 문서 쿼리>"        # 검색 회귀 확인 (마찬가지)
 ```
+
+⚠ API Key는 **실행 시 입력받는다**(폴백 없음). `--api-key`로도 줄 수 있으나 셸 히스토리에
+남으므로 비대화형 실행에서만. 임베딩·리랭커 엔드포인트가 **서버에서 도달 가능**해야 한다.

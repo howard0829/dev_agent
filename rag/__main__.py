@@ -2,6 +2,10 @@
 rag/__main__.py — MarkdownRAG 테스트 실행
 
 사용법:
+    # 마크다운 문서로 DB 구축 (임베딩 호출에 API Key가 필요하다)
+    python -m rag build /path/to/docs
+    python -m rag build /path/to/spec.md --db /path/to/db --force
+
     # 구축된 DB에 바로 쿼리
     python -m rag query "검색할 내용"
     python -m rag query "TEL-3 설명" --db /path/to/db --top_k 4
@@ -16,8 +20,13 @@ rag/__main__.py — MarkdownRAG 테스트 실행
     # TESTS 리스트 기반 테스트
     python -m rag             → 전체 테스트
     python -m rag markdown    → 마크다운 RAG만
+
+⚠ API Key는 **실행할 때 따로 입력받는다**(getpass 프롬프트) — `list`는 임베딩을 부르지 않아
+  예외다. `.env` 폴백은 없다. `--api-key`로 미리 줄 수도 있지만 셸 히스토리·`ps` 출력에
+  남으므로 비대화형 실행(CI·파이프)에서만 쓸 것.
 """
 
+import getpass
 import hashlib
 import logging
 import os
@@ -26,7 +35,7 @@ from typing import List
 
 from langchain_core.documents import Document
 
-from rag.config import KNOWLEDGE_BASE_DIR
+from rag.config import KNOWLEDGE_BASE_DIR, load_config, use_config
 from rag.markdown import MarkdownRAG
 
 # CLI 실행 시 로깅 출력 활성화
@@ -110,8 +119,39 @@ TESTS = [
 ]
 
 # ══════════════════════════════════════════════════════════════
-# CLI 명령: query / list / interactive
+# CLI 명령: build / query / list / interactive
 # ══════════════════════════════════════════════════════════════
+
+def _add_api_key_arg(parser) -> None:
+    """`--api-key` 공통 인자(생략 시 실행할 때 입력받는다).
+
+    ⚠ `.env` 폴백을 두지 않는다 — 서버 경로(설정 패널 입력값)와 규칙을 같게 유지하기
+      위해서다. 공용 키를 `.env`에 깔아두면 다중 사용자 서버에서 전원이 소유자 예산을 쓴다.
+    """
+    parser.add_argument("--api-key", dest="api_key", default="",
+                        help="임베딩·리랭커 API Key (생략하면 실행 시 입력받는다)")
+
+
+def _require_api_key(api_key: str) -> str:
+    """API Key를 확정한다. 인자로 안 주면 **따로 입력받는다.**
+
+    기본을 대화형 입력으로 둔 이유: `--api-key sk-...`는 셸 히스토리와 `ps` 출력에 그대로
+    남는다. `getpass`는 화면에도 찍지 않는다.
+    ⚠ 비대화형(파이프·CI)에서는 입력을 받을 수 없으므로 그때는 `--api-key`를 쓸 것.
+    """
+    api_key = (api_key or "").strip()
+    if api_key:
+        return api_key
+    try:
+        api_key = getpass.getpass("API Key (임베딩·리랭커용): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print("\n취소됨.")
+        sys.exit(1)
+    if not api_key:
+        print("❌ API Key가 필요합니다 (임베딩 호출에 쓰입니다). --api-key 로도 줄 수 있습니다.")
+        sys.exit(1)
+    return api_key
+
 
 def _cmd_list() -> None:
     """구축된 모든 Knowledge DB 목록을 출력"""
@@ -178,6 +218,41 @@ def _resolve_db_path(db_arg: str) -> str:
             sys.exit(0)
 
 
+def _cmd_build(args: list) -> None:
+    """DB 구축: python -m rag build SOURCE [--db PATH] [--force]
+
+    실제 구축은 `rag.search.build_knowledge_db()`가 한다 — 서버와 **같은 함수**를 지나야
+    "CLI로는 되는데 서버에서는 안 된다"가 생기지 않는다(경로 자동 결정·`.md` 없는 소스
+    거부·기존 DB 재사용 판정이 전부 거기 있다).
+    """
+    import argparse
+    parser = argparse.ArgumentParser(prog="python -m rag build")
+    parser.add_argument("source", help="마크다운 파일 또는 폴더 경로")
+    parser.add_argument("--db", default="",
+                        help="DB 저장 경로 (미지정 시 KNOWLEDGE_BASE_DIR 아래 자동 결정)")
+    parser.add_argument("--force", action="store_true",
+                        help="기존 DB가 있어도 재구축")
+    _add_api_key_arg(parser)
+    parsed = parser.parse_args(args)
+
+    source = os.path.abspath(os.path.expanduser(parsed.source))
+    if not os.path.exists(source):
+        print(f"❌ 소스 경로가 존재하지 않습니다: {source}")
+        sys.exit(1)
+
+    api_key = _require_api_key(parsed.api_key)
+
+    from rag.search import build_knowledge_db
+    print(f"🚀 DB 구축 시작: {source}")
+    result = build_knowledge_db(source, db_path=parsed.db,
+                                force_rebuild=parsed.force, api_key=api_key)
+    print(result)
+    # build_knowledge_db는 실패도 문자열로 돌려준다(서버 도구용). CLI는 종료 코드로도 알려야
+    # 스크립트가 이어서 판단할 수 있다.
+    if result.startswith("❌"):
+        sys.exit(1)
+
+
 def _cmd_query(args: list) -> None:
     """단일 쿼리 실행: python -m rag query "검색어" [--db PATH] [--top_k N]"""
     import argparse
@@ -185,11 +260,14 @@ def _cmd_query(args: list) -> None:
     parser.add_argument("query", help="검색 쿼리")
     parser.add_argument("--db", default="", help="DB 경로 (미지정 시 자동 선택)")
     parser.add_argument("--top_k", type=int, default=6, help="반환 결과 수 (기본: 6)")
+    _add_api_key_arg(parser)
     parsed = parser.parse_args(args)
+    api_key = _require_api_key(parsed.api_key)
 
     db_path = _resolve_db_path(parsed.db)
     rag = _load_rag_from_db(db_path)
-    docs = rag.retrieve(parsed.query, top_k=parsed.top_k)
+    with use_config(load_config(api_key)):
+        docs = rag.retrieve(parsed.query, top_k=parsed.top_k)
     _print_results("Query", parsed.query, docs)
     pinned_count = sum(1 for d in docs if d.metadata.get("pinned"))
     scored = [d for d in docs if d.metadata.get("rerank_score") is not None]
@@ -204,7 +282,9 @@ def _cmd_interactive(args: list) -> None:
     parser = argparse.ArgumentParser(prog="python -m rag interactive")
     parser.add_argument("--db", default="", help="DB 경로 (미지정 시 자동 선택)")
     parser.add_argument("--top_k", type=int, default=6, help="기본 반환 결과 수 (기본: 6)")
+    _add_api_key_arg(parser)
     parsed = parser.parse_args(args)
+    api_key = _require_api_key(parsed.api_key)
 
     db_path = _resolve_db_path(parsed.db)
     rag = _load_rag_from_db(db_path)
@@ -240,7 +320,8 @@ def _cmd_interactive(args: list) -> None:
             continue
 
         query_count += 1
-        docs = rag.retrieve(query, top_k=top_k)
+        with use_config(load_config(api_key)):
+            docs = rag.retrieve(query, top_k=top_k)
         _print_results(f"Q{query_count}", query, docs)
         pinned_count = sum(1 for d in docs if d.metadata.get("pinned"))
         scored = [d for d in docs if d.metadata.get("rerank_score") is not None]
@@ -256,7 +337,10 @@ def _cmd_interactive(args: list) -> None:
 mode = sys.argv[1].lower() if len(sys.argv) > 1 else "all"
 
 # 새 CLI 명령 분기
-if mode == "query":
+if mode == "build":
+    _cmd_build(sys.argv[2:])
+    sys.exit(0)
+elif mode == "query":
     _cmd_query(sys.argv[2:])
     sys.exit(0)
 elif mode == "list":
@@ -270,10 +354,13 @@ elif mode == "interactive":
 valid_modes = {"all", "markdown"}
 if mode not in valid_modes:
     print("사용법:")
-    print("  python -m rag query \"검색어\" [--db PATH] [--top_k N]  — 단일 쿼리")
+    print("  python -m rag build SOURCE [--db PATH] [--force]       — 마크다운 → 벡터 DB 구축")
+    print("  python -m rag query \"검색어\" [--db PATH] [--top_k N]   — 단일 쿼리")
     print("  python -m rag interactive [--db PATH] [--top_k N]      — 인터랙티브 모드")
     print("  python -m rag list                                     — 구축된 DB 목록")
     print("  python -m rag [all|markdown]                           — TESTS 기반 테스트")
+    print("")
+    print("  API Key는 실행 시 입력받는다(list 제외). --api-key 로 미리 줄 수도 있다.")
     sys.exit(1)
 
 filtered_tests = [t for t in TESTS if mode == "all" or t["type"] == mode]
@@ -281,46 +368,50 @@ if not filtered_tests:
     print(f"⚠️ '{mode}' 유형의 테스트 설정이 없습니다. TESTS 리스트에 항목을 추가하세요.")
     sys.exit(0)
 
+# TESTS 모드도 임베딩을 부른다(구축·검색 모두) — 키를 따로 입력받는다.
+_test_api_key = _require_api_key("")
+
 try:
-    for test_cfg in filtered_tests:
-        test_type = test_cfg["type"]
-        label = test_cfg["label"]
-        source = test_cfg["source"]
-        db_path = test_cfg.get("db_path", "").strip() or _auto_db_path(test_cfg["source"])
+    with use_config(load_config(_test_api_key)):
+        for test_cfg in filtered_tests:
+            test_type = test_cfg["type"]
+            label = test_cfg["label"]
+            source = test_cfg["source"]
+            db_path = test_cfg.get("db_path", "").strip() or _auto_db_path(test_cfg["source"])
 
-        print(f"\n{'='*60}")
-        print(f"🚀 [{test_type.upper()}] {label} RAG 구축/로드")
-        print(f"{'='*60}")
+            print(f"\n{'='*60}")
+            print(f"🚀 [{test_type.upper()}] {label} RAG 구축/로드")
+            print(f"{'='*60}")
 
-        if test_type != "markdown":
-            print(f"⚠️ 지원하지 않는 유형: {test_type} (마크다운 문서만 지원)")
-            continue
-        rag = MarkdownRAG(db_store_path=db_path)
+            if test_type != "markdown":
+                print(f"⚠️ 지원하지 않는 유형: {test_type} (마크다운 문서만 지원)")
+                continue
+            rag = MarkdownRAG(db_store_path=db_path)
 
-        rag.build_or_load(source)
-        _run_test_suite(rag, label, test_cfg["queries"])
+            rag.build_or_load(source)
+            _run_test_suite(rag, label, test_cfg["queries"])
 
-    # ── DB 재로드 검증 ──
-    md_tests = [t for t in filtered_tests if t["type"] == "markdown"]
-    if md_tests:
-        print(f"\n{'='*60}")
-        print("[재로드 검증] 기존 DB를 디스크에서 재로드 후 검색")
-        print(f"{'='*60}")
-        reload_db_path = md_tests[0].get("db_path", "").strip() or _auto_db_path(md_tests[0]["source"])
-        rag_reload = MarkdownRAG(db_store_path=reload_db_path)
-        rag_reload.build_or_load(md_tests[0]["source"])
-        _print_results(
-            "재로드 검증",
-            "Endurance Group 정의 및 용도",
-            rag_reload.retrieve("Endurance Group 정의 및 용도", top_k=2),
-        )
+        # ── DB 재로드 검증 ──
+        md_tests = [t for t in filtered_tests if t["type"] == "markdown"]
+        if md_tests:
+            print(f"\n{'='*60}")
+            print("[재로드 검증] 기존 DB를 디스크에서 재로드 후 검색")
+            print(f"{'='*60}")
+            reload_db_path = md_tests[0].get("db_path", "").strip() or _auto_db_path(md_tests[0]["source"])
+            rag_reload = MarkdownRAG(db_store_path=reload_db_path)
+            rag_reload.build_or_load(md_tests[0]["source"])
+            _print_results(
+                "재로드 검증",
+                "Endurance Group 정의 및 용도",
+                rag_reload.retrieve("Endurance Group 정의 및 용도", top_k=2),
+            )
 
-    print(f"\n✅ 전체 테스트 완료!")
+        print(f"\n✅ 전체 테스트 완료!")
 
 except Exception as e:
     print(f"\n❌ 실행 중 오류 발생: {e}")
     import traceback
     traceback.print_exc()
     print("\n💡 팁:")
-    print("  - Ollama 서버 실행 중이고 OLLAMA_EMBEDDING_MODEL이 .env에 설정되어 있어야 합니다.")
+    print("  - EMBEDDING_URL·EMBEDDING_MODEL이 .env에 설정되어 있고, API Key가 주어져야 합니다.")
     print("  - 문서 RAG는 마크다운(.md)만 인덱싱합니다 (코드 RAG는 폐기).")

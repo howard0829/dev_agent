@@ -15,7 +15,7 @@ from typing import Dict, List
 
 from langchain_core.documents import Document
 
-from rag.config import KNOWLEDGE_BASE_DIR
+from rag.config import KNOWLEDGE_BASE_DIR, load_config, use_config
 
 logger = logging.getLogger(__name__)
 
@@ -230,11 +230,15 @@ def _list_all_dbs() -> List[dict]:
 # 공개 API — MCP 어댑터와 Tool 어댑터가 공유
 # ──────────────────────────────────────────────
 
-def build_knowledge_db(source_path: str, db_path: str = "", force_rebuild: bool = False) -> str:
+def build_knowledge_db(source_path: str, db_path: str = "", force_rebuild: bool = False,
+                       api_key: str = "") -> str:
     """마크다운 문서를 청킹·임베딩하여 Vector DB를 구축하고 디스크에 저장.
 
     코드 RAG는 폐기되었다 — 마크다운(.md)이 없는 소스는 조용히 오인덱싱하지 않고
     명시적으로 거부한다.
+
+    api_key: 임베딩에 쓸 API Key. 폴백이 없으므로 비면 구축이 실패한다
+             (`rag/config.py`의 "자격증명은 왜 모듈 전역이 아닌가" 참조).
     """
     resolved_db_path = db_path.strip() if db_path.strip() else _auto_db_path(source_path)
     resolved_db_path = os.path.abspath(os.path.expanduser(resolved_db_path))
@@ -260,7 +264,16 @@ def build_knowledge_db(source_path: str, db_path: str = "", force_rebuild: bool 
             return (f"✅ 기존 DB 재사용: {resolved_db_path}{note}"
                     "\n(재구축하려면 force_rebuild=True 로 호출하세요)")
 
-        rag._build_from_source(source_path)
+        # 키 확인은 **여기서** 한다 — 위의 "기존 DB 재사용" 경로는 임베딩을 부르지 않으므로
+        # 키 없이도 정상 응답해야 하고, 반대로 구축은 문서를 다 청킹한 뒤에 실패하면
+        # 사용자가 그 시간을 통째로 버린다.
+        cfg = load_config(api_key)
+        problem = cfg.problem()
+        if problem:
+            return f"❌ {problem}"
+
+        with use_config(cfg):
+            rag._build_from_source(source_path)
         return f"✅ DB 구축 완료: {resolved_db_path}"
 
     except Exception as e:
@@ -290,8 +303,25 @@ def list_knowledge_dbs() -> str:
     return "\n".join(lines)
 
 
-def search_knowledge(query: str, db_path: str = "", top_k: int = 6) -> str:
-    """Knowledge DB(FAISS + BM25 하이브리드)에서 기술 문서를 검색"""
+def search_knowledge(query: str, db_path: str = "", top_k: int = 6,
+                     api_key: str = "") -> str:
+    """Knowledge DB(FAISS + BM25 하이브리드)에서 기술 문서를 검색.
+
+    api_key: 임베딩·리랭커에 쓸 API Key(설정 패널 입력값). **폴백이 없다** —
+             비어 있으면 검색하지 않고 사람이 읽을 수 있는 안내를 돌려준다.
+             예외로 죽이지 않는 이유: 이 문자열은 모델이 그대로 사용자에게 전달할 수
+             있지만, 트레이스백은 원인을 모른 채 재시도하게 만든다.
+    """
+    cfg = load_config(api_key)
+    problem = cfg.problem()
+    if problem:
+        return f"❌ {problem}"
+    with use_config(cfg):
+        return _search_text(query, db_path, top_k)
+
+
+def _search_text(query: str, db_path: str, top_k: int) -> str:
+    """검색 본체. **활성 Config 안에서만** 호출된다(임베딩·리랭커가 키를 여기서 얻는다)."""
     if db_path.strip():
         db_paths = [p.strip() for p in db_path.split(",") if p.strip()]
     else:
@@ -338,13 +368,28 @@ def search_knowledge(query: str, db_path: str = "", top_k: int = 6) -> str:
         return f"❌ 문서 검색 중 오류가 발생했습니다: {e}"
 
 
-def search_knowledge_docs(query: str, db_path: str = "", top_k: int = 6) -> List[Document]:
+def search_knowledge_docs(query: str, db_path: str = "", top_k: int = 6,
+                          api_key: str = "") -> List[Document]:
     """Knowledge DB에서 검색하여 Document 리스트를 반환한다.
 
     search_knowledge()와 동일한 검색 로직이지만 포맷팅 없이 Document 객체를
     그대로 반환한다. metadata에 pinned, rerank_score 등이 포함되어 있어
     호출자가 관련성 판단에 활용할 수 있다.
+
+    ⚠ 설정이 불완전하면 빈 리스트를 반환한다(문자열 안내를 돌려줄 곳이 없다).
+      이유는 로그로 남긴다 — 조용히 0건이 되면 "DB에 없다"와 구분할 수 없다.
     """
+    cfg = load_config(api_key)
+    problem = cfg.problem()
+    if problem:
+        logger.warning("문서 검색을 건너뜁니다: %s", problem)
+        return []
+    with use_config(cfg):
+        return _search_docs(query, db_path, top_k)
+
+
+def _search_docs(query: str, db_path: str, top_k: int) -> List[Document]:
+    """Document 반환 검색 본체. **활성 Config 안에서만** 호출된다."""
     if db_path.strip():
         db_paths = [p.strip() for p in db_path.split(",") if p.strip()]
     else:
