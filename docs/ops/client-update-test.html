@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepAssist — 확장 자동 업데이트 실기능 점검 체크리스트</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480;
+    --ok:#1a7f37; --ok-bg:#E7F1E9;
+    --warn:#9a6700; --warn-bg:#FFF8C5;
+    --risk:#cf222e; --risk-bg:#FFEBE9;
+    --note:#1F6480; --note-bg:#DDF4FF;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:960px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA;
+      --ok:#68B584; --ok-bg:#153026;
+      --warn:#D8A54A; --warn-bg:#2E2611;
+      --risk:#E5726B; --risk-bg:#331A1A;
+      --note:#57B0CB; --note-bg:#12303B;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,2.8rem) clamp(1rem,4vw,2rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.3rem;margin-bottom:1.8rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.5rem,3.4vw,2.1rem);line-height:1.15;margin:.45rem 0 .5rem;
+    letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  .lede{color:var(--muted);max-width:70ch;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.26rem .6rem;
+    border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.2rem;margin:2.4rem 0 .8rem;padding-left:.6rem;
+    border-left:4px solid var(--accent);font-weight:700;scroll-margin-top:1rem}
+  h3{font-size:1rem;margin:1.6rem 0 .5rem;font-weight:650}
+  p,li{max-width:78ch}
+  .muted{color:var(--muted)}
+  code{background:var(--code-bg);padding:.1em .38em;border-radius:4px;
+    font-family:var(--font-mono);font-size:.88em}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
+    padding:.85rem 1rem;overflow-x:auto;font-size:.84rem;line-height:1.55}
+  pre code{background:none;padding:0;font-size:1em}
+  table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  .box{border-left:4px solid;padding:.7rem .9rem;margin:1.1rem 0;border-radius:6px;font-size:.94rem}
+  .box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+  .box.note{background:var(--note-bg);border-color:var(--note)}
+  .box.warn{background:var(--warn-bg);border-color:var(--warn)}
+  .box.risk{background:var(--risk-bg);border-color:var(--risk)}
+  .box.ok{background:var(--ok-bg);border-color:var(--ok)}
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:.9rem 1.1rem;margin-bottom:2rem;box-shadow:var(--shadow)}
+  nav.toc ol{list-style:none;margin:.4rem 0 0;padding:0;display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:.3rem .9rem}
+  nav.toc li{font-size:.9rem;max-width:none}
+  nav.toc a{display:flex;gap:.5rem;text-decoration:none;color:var(--text);padding:.15rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.5em}
+  .step{counter-reset:none;background:var(--surface);border:1px solid var(--border);
+    border-radius:10px;padding:.9rem 1.1rem;margin:.9rem 0;box-shadow:var(--shadow)}
+  .step h3{margin-top:0}
+  .chk{list-style:none;padding:0}
+  .chk li{padding:.25rem 0 .25rem 1.7rem;position:relative}
+  .chk li::before{content:"☐";position:absolute;left:.2rem;color:var(--accent);font-size:1.05em}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
+    color:var(--faint);font-size:.84rem}
+</style></head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">Operations · Test Checklist</span>
+  <h1>확장 자동 업데이트 — 실기능 점검 체크리스트</h1>
+  <p class="lede">자동 테스트로는 <strong>여기까지밖에 못 온다</strong>. 알림이 실제로 뜨는지,
+  <code>workbench.extensions.installExtension</code>이 진짜로 확장을 교체하는지, 리로드 후
+  버전이 바뀌는지는 <strong>확장 호스트가 있어야</strong> 확인된다. 릴리스 전에 이 순서로 한 번
+  돌린다.</p>
+  <div class="meta">
+    <span class="tag">작성 <b>2026-08-27</b></span>
+    <span class="tag">대상 <b>클라 v1.0.2+</b></span>
+    <span class="tag">설계 <b><a href="../adr/0008-server-hosted-client-update.html">ADR-0008</a></b></span>
+    <span class="tag">소요 <b>20~30분</b></span>
+  </div>
+</header>
+
+<div class="risk box">
+  <p><b>⚠ 운영 서버에 테스트 게시하지 말 것.</b> <code>--publish</code>는 그 서버에 접속 중인
+  <b>전원</b>에게 나간다. 테스트는 아래 §2처럼 <b>별도 배포 디렉토리 + 별도 포트</b>의 두 번째
+  인스턴스로 한다. 운영 <code>dist/client</code>는 건드리지 않는다.</p>
+</div>
+
+<nav class="toc">
+  <b>순서</b>
+  <ol>
+    <li><a href="#vsix"><span class="n">1</span>준비물 — 단계별 vsix</a></li>
+    <li><a href="#server"><span class="n">2</span>격리된 테스트 서버</a></li>
+    <li><a href="#scenarios"><span class="n">3</span>시나리오 A~D</a></li>
+    <li><a href="#failures"><span class="n">4</span>실패 경로 강제</a></li>
+    <li><a href="#observe"><span class="n">5</span>확인 지점(로그 문구)</a></li>
+    <li><a href="#cleanup"><span class="n">6</span>반복 · 원복</a></li>
+  </ol>
+</nav>
+
+<h2 id="vsix">1. 준비물 — 단계별 vsix</h2>
+
+<p><b>이전 버전과 최신 버전이 둘 다 있어야 한다.</b> 서버에 게시된 버전이 설치본보다 높을 때만
+알림이 뜨기 때문이다. 단계별 산출물이 <code>deepassist-vscode/*.vsix</code>에 남아 있으면 그대로
+쓴다(기능이 실제로 들어 있는지는 아래 표대로 <code>unzip -p</code>로 확인할 수 있다).</p>
+
+<table>
+  <tr><th>vsix</th><th>알림</th><th>자동 설치</th><th><code>autoUpdate</code> 노브</th>
+      <th>버전 보고</th><th>용도</th></tr>
+  <tr><td><code>1.0.0</code></td><td>–</td><td>–</td><td>–</td><td>–</td>
+      <td><b>대조군</b> — 업데이트 코드가 없다. 아무 일도 일어나지 않아야 한다</td></tr>
+  <tr><td><code>1.0.2</code></td><td>O</td><td>–</td><td>–</td><td>–</td>
+      <td>1단계 — 알림 + 브라우저 다운로드</td></tr>
+  <tr><td><code>1.0.3</code></td><td>O</td><td>O</td><td>–</td><td>–</td>
+      <td>2단계 — 확장이 직접 설치</td></tr>
+  <tr><td><code>1.0.4</code></td><td>O</td><td>O</td><td>O</td><td>O</td>
+      <td>3단계 — 모드 노브 · 접속 버전 보고</td></tr>
+</table>
+
+<pre><code># 그 vsix에 그 기능이 실제로 들어 있는지 (문자열은 esbuild가 \u 이스케이프하므로 ASCII 마커로 본다)
+for v in 1.0.0 1.0.2 1.0.3 1.0.4; do
+  js=$(unzip -p deepassist-vscode/deepassist-$v.vsix extension/dist/extension.js)
+  printf "%-6s update=%s install=%s mode=%s\n" "$v" \
+    "$(grep -qF client_update &lt;&lt;&lt;"$js" &amp;&amp; echo O || echo -)" \
+    "$(grep -qF workbench.extensions.installExtension &lt;&lt;&lt;"$js" &amp;&amp; echo O || echo -)" \
+    "$(grep -qF autoUpdate &lt;&lt;&lt;"$js" &amp;&amp; echo O || echo -)"
+done</code></pre>
+
+<h3>파일이 없어졌다면 — 옛 커밋에서 다시 굽는다</h3>
+
+<pre><code>git worktree add /tmp/v103 e16a7d5            # 그 버전의 커밋
+cp -r deepassist-vscode/node_modules /tmp/v103/deepassist-vscode/   # 폐쇄망: 재설치 회피
+cd /tmp/v103 &amp;&amp; GTAS_SERVER_URL=ws://&lt;서버-IP&gt;:8001 ./build_client.sh
+git worktree remove /tmp/v103                 # 끝나면 정리</code></pre>
+
+<div class="note box">
+  <p><b>워크트리에는 <code>.env</code>가 없다</b>(커밋 대상이 아니다). 위처럼 셸 환경변수로
+  <code>GTAS_SERVER_URL</code>을 주면 그 값이 vsix에 구워진다 — 빌드 로그의 <b>출처</b> 줄로
+  무엇이 이겼는지 반드시 확인할 것.</p>
+</div>
+
+<h2 id="server">2. 격리된 테스트 서버</h2>
+
+<div class="step">
+  <h3>2-1. 테스트 전용 배포 디렉토리에 게시</h3>
+<pre><code>mkdir -p /tmp/da-test/client
+PUBLISH_DIR=/tmp/da-test/client ./build_client.sh --publish --notes "테스트 게시"</code></pre>
+</div>
+
+<div class="step">
+  <h3>2-2. 두 번째 인스턴스를 다른 포트로</h3>
+<pre><code>DEEPASSIST_CLIENT_DIST_DIR=/tmp/da-test/client \
+DEEPASSIST_PORT=8001 DEEPASSIST_LOG_LEVEL=INFO \
+  python -m deepassist.main
+
+curl -s http://localhost:8001/api/client/latest    # 게시본 확인</code></pre>
+  <p class="muted">환경변수가 <code>.env</code>를 이긴다(<code>load_dotenv</code>는 기존 값을
+  덮지 않는다). <code>LOG_LEVEL=INFO</code>는 접속 버전 로그를 보기 위한 것이다 — 기본
+  <code>WARNING</code>에서는 최소 요구 미달만 보인다.</p>
+</div>
+
+<div class="step">
+  <h3>2-3. 클라이언트를 테스트 서버로 돌린다</h3>
+<pre><code>// settings.json — 설정이 빌드 주입값을 **언제나** 이긴다
+"gtas.serverUrl": "ws://&lt;서버-IP&gt;:8001"</code></pre>
+  <p class="muted">끝나고 <b>반드시 지운다</b>(§6). 남겨 두면 그 PC는 재빌드해도 계속 테스트
+  서버로 붙는다 — 실제로 있었던 사고다.</p>
+</div>
+
+<h2 id="scenarios">3. 시나리오 A~D</h2>
+
+<p>이전 버전을 깔 때는 <b>먼저 제거</b>한다 — VSCode는 다운그레이드를 업데이트로 보지 않는다.</p>
+
+<pre><code>code --uninstall-extension gtas.deepassist
+code --install-extension deepassist-vscode/deepassist-1.0.3.vsix
+# → Reload Window → 사이드바 DeepAssist 열어 접속</code></pre>
+
+<div class="step">
+  <h3>A. 하위호환 — 구버전은 아무 일도 없어야 한다 (<code>1.0.0</code>)</h3>
+  <ul class="chk">
+    <li>업데이트 알림이 <b>뜨지 않는다</b></li>
+    <li>채팅·도구 실행이 종전대로 동작한다(모르는 필드를 무시하는지)</li>
+    <li>서버 로그: <code>클라이언트 접속 — 버전 미보고(구버전 확장)</code></li>
+  </ul>
+</div>
+
+<div class="step">
+  <h3>B. 1단계 — 알림 + 브라우저 다운로드 (<code>1.0.2</code>)</h3>
+  <ul class="chk">
+    <li>접속 직후 <code>새 버전 v… 이 있습니다</code> 알림 + <code>notes</code> 문구가 보인다</li>
+    <li><code>다운로드</code> → 브라우저가 vsix를 받는다(주소가 <b>테스트 서버</b>인지 확인)</li>
+    <li><code>이 버전 건너뛰기</code> → 창을 다시 열어도 그 버전은 다시 알리지 않는다</li>
+  </ul>
+</div>
+
+<div class="step">
+  <h3>C. 2단계 — 확장이 직접 설치 (<code>1.0.3</code>)</h3>
+  <ul class="chk">
+    <li><code>지금 업데이트</code> → 진행률 알림(취소 버튼 포함)</li>
+    <li><code>설치 완료… 다시 로드하면 적용됩니다</code> → <code>지금 다시 로드</code></li>
+    <li>리로드 후 확장 뷰의 버전이 <b>게시본과 같다</b></li>
+    <li><b>턴 게이트</b> — 시간이 걸리는 작업(큰 저장소 grep 등)을 돌리는 중에 업데이트하면
+        <b>리로드 제안이 뜨지 않고</b>, 작업이 끝나는 순간 뜬다</li>
+    <li><b>끊김 경로</b> — 턴 도중 서버를 잠깐 내렸다 올려 재접속시키면, 그때 리로드를 다시 묻는다</li>
+  </ul>
+</div>
+
+<div class="step">
+  <h3>D. 3단계 — 모드 노브 (<code>1.0.4</code>)</h3>
+  <ul class="chk">
+    <li><code>"gtas.autoUpdate": "auto"</code> → <b>묻지 않고</b> 설치, 리로드만 제안</li>
+    <li><code>"off"</code> → 알림도 설치도 없다(출력 채널에는 근거가 남는다)</li>
+    <li><code>off</code>인 채로 명령 <code>DeepAssist: Check for Update</code> → <b>묻는다</b></li>
+    <li>서버 로그에 <code>클라이언트 접속 — v1.0.4 (게시본 v…)</code></li>
+  </ul>
+</div>
+
+<h2 id="failures">4. 실패 경로 강제</h2>
+
+<p>정상 경로만 보면 <b>방어 코드가 실제로 도는지</b>는 알 수 없다("있다" ≠ "동작한다").</p>
+
+<div class="step">
+  <h3>4-1. 최소 요구 미달 경고 — <code>off</code>여도 떠야 한다</h3>
+<pre><code>PUBLISH_MIN_VERSION=&lt;게시할 버전&gt; PUBLISH_DIR=/tmp/da-test/client \
+  ./build_client.sh --publish</code></pre>
+  <ul class="chk">
+    <li><code>autoUpdate=off</code>인 클라에도 <b>경고(노란) 알림</b>이 뜬다</li>
+    <li>그 알림에는 <code>이 버전 건너뛰기</code>가 <b>없다</b></li>
+    <li>서버 로그가 <code>구버전 클라이언트 접속 — …</code> <b>WARNING</b>으로 올라온다</li>
+  </ul>
+</div>
+
+<div class="step">
+  <h3>4-2. 무결성 실패 — 손상된 vsix를 설치하지 않는가</h3>
+<pre><code># 서버는 크기만 대조하므로, sha만 다른 64자리로 바꾸면 통과하고 **클라가** 잡는다
+python - &lt;&lt;'P'
+import json, pathlib
+p = pathlib.Path('/tmp/da-test/client/latest.json'); m = json.loads(p.read_text())
+m['sha256'] = 'b' * 64; p.write_text(json.dumps(m))
+P</code></pre>
+  <ul class="chk">
+    <li>알림: <code>자동 업데이트 실패 (sha256 불일치 …)</code> — <b>사유가 보인다</b></li>
+    <li>확장 버전이 <b>바뀌지 않는다</b>(설치를 시도하지 않았다)</li>
+    <li>받아 둔 파일이 남아 있고 <code>파일 위치 열기</code>·<code>설치 명령 복사</code>가 동작한다</li>
+  </ul>
+</div>
+
+<div class="step">
+  <h3>4-3. 미게시 · 깨진 매니페스트</h3>
+<pre><code>rm /tmp/da-test/client/latest.json          # 미게시
+# 또는: echo '{ 깨진' &gt; /tmp/da-test/client/latest.json</code></pre>
+  <ul class="chk">
+    <li><code>curl … /api/client/latest</code> → <b>404</b></li>
+    <li>클라에 알림이 없고, 출력 채널에 <code>서버가 배포본을 알리지 않음</code></li>
+    <li>깨진 경우 서버 로그에 <code>클라이언트 배포본 무시 — …</code> WARNING(사유 포함)</li>
+    <li><b>접속·채팅은 정상</b>이어야 한다 — 배포본 문제가 서비스를 막으면 안 된다</li>
+  </ul>
+</div>
+
+<h2 id="observe">5. 확인 지점 — 로그 문구</h2>
+
+<p>명령 팔레트 <code>DeepAssist: Show Logs</code>(출력 채널 <code>DeepAssist</code>). 어느 갈래로
+갔는지가 문구 하나로 갈린다 — <b>알림이 안 뜬다</b>의 원인이 버전인지, 건너뛰기인지, 모드인지,
+서버 미게시인지를 여기서 가린다.</p>
+
+<table>
+  <tr><th>문구</th><th>뜻</th></tr>
+  <tr><td><code>서버가 배포본을 알리지 않음 (미게시 또는 구버전 서버)</code></td>
+      <td>서버 쪽 문제 — <code>curl /api/client/latest</code>로 확인</td></tr>
+  <tr><td><code>최신 (설치 v… · 서버 v…)</code></td><td>정상. 올릴 것이 없다</td></tr>
+  <tr><td><code>새 버전 v… 사용 가능 (설치 v… · mode=…)</code></td><td>알림을 띄우기 직전</td></tr>
+  <tr><td><code>… 사용자가 건너뛰기로 지정함 (mode=…)</code></td><td>건너뛰기 기록 때문</td></tr>
+  <tr><td><code>… gtas.autoUpdate=off — 알리지 않음</code></td><td>설정 때문</td></tr>
+  <tr><td><code>gtas.autoUpdate=auto — 확인 없이 설치를 시작합니다</code></td><td>auto 경로 진입</td></tr>
+  <tr><td><code>검증 통과 — &lt;경로&gt; (N bytes)</code></td><td>sha256·크기 대조 통과</td></tr>
+  <tr><td><code>v… 설치 완료 — 턴 실행 중이라 리로드 제안을 미룹니다</code></td><td>턴 게이트가 동작</td></tr>
+  <tr><td><code>⚠️ … 다운로드/검증 실패 — …</code> · <code>⚠️ … 설치 명령 실패 — …</code></td>
+      <td>실패 사유. 뒤이어 수동 경로 알림이 뜬다</td></tr>
+</table>
+
+<p>서버 쪽은 <code>deepassist.ws.handler</code> 로거를 본다.</p>
+<pre><code>클라이언트 접속 — v1.0.4 (게시본 v1.0.5)                    # INFO
+클라이언트 접속 — 버전 미보고(구버전 확장) · 게시본 v1.0.5   # INFO
+구버전 클라이언트 접속 — v1.0.1 (서버 최소 요구 v… · 게시본 v…)  # WARNING ← 조치 필요
+클라이언트 배포본 무시 — &lt;사유&gt;                            # WARNING ← 게시가 잘못됐다</code></pre>
+
+<h2 id="cleanup">6. 반복 · 원복</h2>
+
+<p>한 번 올라가면 설치본이 최신이 되어 같은 시나리오를 다시 못 돈다. 둘 중 하나로 되돌린다.</p>
+<ul>
+  <li><b>이전 vsix 재설치</b> — <code>code --uninstall-extension gtas.deepassist</code> 후 설치
+      (다운그레이드는 제거가 먼저다)</li>
+  <li><b>버전을 올려 테스트 서버에만 재게시</b> — <code>package.json</code>의 <code>version</code>을
+      올리고 <code>PUBLISH_DIR=/tmp/da-test/client</code>로 게시</li>
+</ul>
+
+<div class="warn box">
+  <p><b>끝나면 반드시 원복한다.</b></p>
+  <ul class="chk">
+    <li>클라 <code>settings.json</code>의 <code>gtas.serverUrl</code>(테스트 8001)을 <b>지운다</b> —
+        남기면 그 PC는 재빌드해도 계속 테스트 서버로 붙는다</li>
+    <li><code>gtas.autoUpdate</code>를 바꿨다면 되돌린다</li>
+    <li>테스트 서버 종료 · <code>rm -rf /tmp/da-test</code></li>
+    <li>운영 <code>curl -s http://&lt;서버&gt;:8000/api/client/latest</code>가 <b>의도한 버전</b>인지 확인</li>
+    <li>테스트로 올린 <code>package.json</code> 버전을 커밋하지 않았는지 <code>git status</code></li>
+  </ul>
+</div>
+
+<h2>왜 이 문서가 필요한가</h2>
+
+<p>자동 테스트는 <b>서버 계약</b>(매니페스트 검증 · 라우트 · 접속 로그 판정)과 <b>클라 순수 로직</b>
+(버전 비교 · 주소 파생 · 모드 · 리로드 시점 · 다운로드/검증/설치 호출)까지 덮는다. 덮지 <b>못하는</b>
+것은 하나다 — <b>VSCode가 실제로 확장을 교체하는가</b>. <code>installExtension</code>은 공식 API
+문서에 없는 내장 명령이라(코드에 <code>⚠</code>로 표시) 배포판·버전에 따라 실패할 수 있고, 그때
+남는 길이 §4-2의 수동 경로다. <b>그 두 가지가 이 체크리스트의 존재 이유다.</b></p>
+
+<footer>
+  DeepAssist · 확장 자동 업데이트 실기능 점검 · 설계는
+  <a href="../adr/0008-server-hosted-client-update.html">ADR-0008</a> ·
+  배포 절차는 <a href="deployment.html">배포 런북</a>
+</footer>
+
+</div>
+</body>
+</html>

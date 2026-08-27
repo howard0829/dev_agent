@@ -219,7 +219,7 @@ curl http://localhost:8000/api/health</code></pre>
 <pre><code>./build_client.sh            # deepassist-vscode/ → .vsix (Node 20 LTS+)
                              # ⚠ 버전 자동 증가는 하지 않는다 — package.json에 기록된 값 그대로 빌드
 ./build_client.sh --publish  # 빌드 + 서버 배포 디렉토리 게시 → 기존 사용자에게 업데이트 알림</code></pre>
-<p><b>게시하면 배포가 끝난다</b> — 사용자는 다음 접속 때 <code>session_init.client_update</code>로 새 버전을 통보받는다(<a href="../docs/adr/0008-server-hosted-client-update.html">ADR-0008</a>). 게시 위치는 <code>DEEPASSIST_CLIENT_DIST_DIR</code>(기본 <code>dist/client</code>), 빌드 머신이 서버와 다르면 <code>PUBLISH_DIR</code>로 맞춘다.</p>
+<p><b>게시하면 배포가 끝난다</b> — 사용자는 다음 접속 때 <code>session_init.client_update</code>로 새 버전을 통보받는다(<a href="../docs/adr/0008-server-hosted-client-update.html">ADR-0008</a>). 게시 위치는 <code>DEEPASSIST_CLIENT_DIST_DIR</code>(기본 <code>dist/client</code>), 빌드 머신이 서버와 다르면 <code>PUBLISH_DIR</code>로 맞춘다. 릴리스 전 실기능 점검은 <a href="../docs/ops/client-update-test.html">점검 체크리스트</a>(확장 호스트가 있어야 확인되는 부분).</p>
 <p>설치 후 webview 캐시 때문에 <b>Reload Window</b>가 필요할 수 있다. 확장을 바꾸면 <code>package.json</code> version을 올려야 VSCode가 업데이트로 인식한다(같은 버전 vsix는 갱신 안 됨).</p>
 <div class="callout warn"><span class="label">리브랜딩 후 설치</span> 확장 <code>name</code>이 <code>deepassist</code>로 바뀌어 vsix는 <code>deepassist-&lt;ver&gt;.vsix</code>, 확장 ID는 <code>gtas.deepassist</code>가 된다. 기존 <code>gtas.g-tas</code> 설치본이 있으면 <b>한 번은 제거 후 재설치</b>해야 한다(VSCode가 다른 확장으로 인식). 설정값(<code>gtas.*</code> 키)은 유지된다. 아이콘은 <code>media/deepassist-icon.*</code>("D" 글리프).</div>
 <h4>정적 검사 · 테스트</h4>

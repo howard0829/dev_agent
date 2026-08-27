@@ -175,6 +175,8 @@ code --install-extension deepassist-vscode/<파일>.vsix
 
 폐쇄망이라 마켓플레이스가 없지만, **모든 클라이언트가 이미 이 서버에 붙어 있다.** 그래서
 배포 채널을 서버 자신으로 둔다 → [ADR-0008](docs/adr/0008-server-hosted-client-update.html).
+릴리스 전 실기능 점검은
+[체크리스트](docs/ops/client-update-test.html)를 따른다(확장 호스트가 있어야 확인되는 부분).
 
 ```bash
 ./build_client.sh --publish --notes "무엇이 바뀌었는지 한 줄"
