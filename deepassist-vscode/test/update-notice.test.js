@@ -1,0 +1,175 @@
+/*
+ * 확장 자동 업데이트 — 알림 판정과 **리로드 제안 시점** 고정.
+ *
+ * 여기서 막는 것 넷:
+ *   ① 같은 버전에 알림이 뜨는 것(눌러도 아무 일이 없는 알림).
+ *   ② 건너뛰기가 기억되지 않는 것.
+ *   ③ **턴이 도는 동안 리로드를 제안하는 것.** 리로드는 WS를 끊고, 끊기면 그 턴이 서버에서
+ *      취소된다(ADR-0007) — 사용자가 시킨 작업이 업데이트 때문에 사라진다.
+ *   ④ 미뤄 둔 제안이 **영원히** 미뤄지는 것(턴 종료·재접속 어느 쪽으로든 다시 물어야 한다).
+ *
+ * 실제 로컬 HTTP 서버로 vsix를 받아 설치까지 태운다. `vscode`만 스텁이다.
+ *
+ * 실행: npm test  (node --test)
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const http = require('node:http');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { loadTs } = require('./helpers/load-ts');
+
+const { mod, vscode } = loadTs('update/update-notice.ts');
+const { UpdateNotifier } = mod;
+
+const BODY = Buffer.from('가짜 vsix'.repeat(32), 'utf8');
+const SHA = crypto.createHash('sha256').update(BODY).digest('hex');
+const CURRENT = '1.0.2';
+
+async function serve() {
+    const server = http.createServer((_req, res) => { res.writeHead(200); res.end(BODY); });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address();
+    return { wsUrl: `ws://127.0.0.1:${port}/ws`, close: () => new Promise((r) => server.close(r)) };
+}
+
+/** 알림기 1개 + 조작 가능한 상태. `turnRunning`을 바꾸면 리로드 제안 시점이 갈린다. */
+function fixture(wsUrl = 'ws://127.0.0.1:1/ws') {
+    vscode.__reset();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deepassist-notice-'));
+    const store = new Map();
+    const context = {
+        extension: { packageJSON: { version: CURRENT } },
+        globalState: {
+            get: (k, d) => (store.has(k) ? store.get(k) : d),
+            update: async (k, v) => { store.set(k, v); },
+        },
+        globalStorageUri: vscode.Uri.file(dir),
+    };
+    const box = { turnRunning: false };
+    const notifier = new UpdateNotifier(
+        context, { log() {} }, wsUrl, () => box.turnRunning);
+    return { notifier, box, store, dir };
+}
+
+const update = (over = {}) => Object.assign(
+    { version: '1.0.3', filename: 'deepassist-1.0.3.vsix', sha256: SHA, size: BODY.length,
+      download_path: '/api/client/download' }, over);
+
+const texts = () => vscode.__state.messages.map((m) => m.text);
+const reloadCalls = () =>
+    vscode.__state.calls.filter((c) => c.command === 'workbench.action.reloadWindow');
+
+test('같은 버전이면 아무것도 알리지 않는다', async () => {
+    const { notifier } = fixture();
+    await notifier.handleSessionInit({ client_update: update({ version: CURRENT }) });
+    assert.deepStrictEqual(vscode.__state.messages, []);
+});
+
+test('배포본 필드가 없으면(구버전 서버·미게시) 조용하다', async () => {
+    const { notifier } = fixture();
+    await notifier.handleSessionInit({ config: {} });
+    assert.deepStrictEqual(vscode.__state.messages, []);
+});
+
+test('새 버전이면 알리고, 버튼에 지금 업데이트가 있다', async () => {
+    const { notifier } = fixture();
+    vscode.__state.picks = ['나중에'];
+    await notifier.handleSessionInit({ client_update: update({ notes: '끊김 대응' }) });
+    assert.strictEqual(vscode.__state.messages.length, 1);
+    const m = vscode.__state.messages[0];
+    assert.match(m.text, /1\.0\.3/);
+    assert.match(m.text, /끊김 대응/);
+    assert.ok(m.items.includes('지금 업데이트'));
+});
+
+test('재연결마다 같은 알림이 다시 뜨지는 않는다', async () => {
+    const { notifier } = fixture();
+    vscode.__state.picks = ['나중에'];
+    await notifier.handleSessionInit({ client_update: update() });
+    await notifier.handleSessionInit({ client_update: update() });
+    assert.strictEqual(vscode.__state.messages.length, 1);
+});
+
+test('건너뛴 버전은 다음 창에서도 알리지 않는다', async () => {
+    const { notifier, store } = fixture();
+    vscode.__state.picks = ['이 버전 건너뛰기'];
+    await notifier.handleSessionInit({ client_update: update() });
+    assert.strictEqual(store.get('deepassist.skippedUpdateVersion'), '1.0.3');
+
+    // 같은 서버 정보를 받는 새 창(= 새 알림기)이라도 조용해야 한다.
+    vscode.__reset();
+    const fresh = new UpdateNotifier(
+        { extension: { packageJSON: { version: CURRENT } },
+          globalState: { get: (k, d) => (store.has(k) ? store.get(k) : d), update: async () => {} },
+          globalStorageUri: vscode.Uri.file(os.tmpdir()) },
+        { log() {} }, 'ws://127.0.0.1:1/ws', () => false);
+    await fresh.handleSessionInit({ client_update: update() });
+    assert.deepStrictEqual(vscode.__state.messages, []);
+});
+
+test('서버 최소 요구 버전보다 낮으면 경고로 알리고 건너뛰기를 주지 않는다', async () => {
+    const { notifier } = fixture();
+    vscode.__state.picks = ['나중에'];
+    await notifier.handleSessionInit({ client_update: update({ min_version: '1.0.3' }) });
+    const m = vscode.__state.messages[0];
+    assert.strictEqual(m.kind, 'warn');
+    assert.ok(!m.items.includes('이 버전 건너뛰기'));
+});
+
+test('턴이 도는 동안에는 리로드를 제안하지 않고, 끝나면 제안한다', async () => {
+    const srv = await serve();
+    const { notifier, box } = fixture(srv.wsUrl);
+    try {
+        box.turnRunning = true;
+        vscode.__state.picks = ['지금 업데이트'];
+        await notifier.handleSessionInit({ client_update: update() });
+
+        // 설치는 됐지만(설치 명령 호출) 리로드 제안은 없어야 한다.
+        assert.strictEqual(
+            vscode.__state.calls.filter((c) => c.command === 'workbench.extensions.installExtension').length,
+            1, '설치가 되지 않았다');
+        assert.ok(!texts().some((t) => /다시 로드/.test(t)), '턴 실행 중에 리로드를 제안했다');
+
+        // 턴이 끝나면 그때 묻는다.
+        box.turnRunning = false;
+        vscode.__state.picks = ['지금 다시 로드'];
+        await notifier.notifyTurnIdle();
+        assert.ok(texts().some((t) => /다시 로드하면 적용/.test(t)), '턴 종료 후에도 묻지 않았다');
+        assert.strictEqual(reloadCalls().length, 1);
+    } finally { await srv.close(); }
+});
+
+test('턴 도중 끊겨도 재접속(session_init)에서 리로드를 다시 묻는다', async () => {
+    // 끊김만으로는 실행 중 표시가 풀리지 않는다(onConnectionChange는 setIdle을 부르지 않는다).
+    // 재접속의 session_init = 이전 턴 소멸 확정(ADR-0007)이 유일하게 확실한 재시도 지점이다.
+    const srv = await serve();
+    const { notifier, box } = fixture(srv.wsUrl);
+    try {
+        box.turnRunning = true;
+        vscode.__state.picks = ['지금 업데이트'];
+        await notifier.handleSessionInit({ client_update: update() });
+        assert.ok(!texts().some((t) => /다시 로드/.test(t)));
+
+        box.turnRunning = false;
+        vscode.__state.picks = ['나중에'];
+        await notifier.handleSessionInit({ client_update: update() });
+        assert.ok(texts().some((t) => /다시 로드하면 적용/.test(t)), '재접속에서 다시 묻지 않았다');
+    } finally { await srv.close(); }
+});
+
+test('설치가 실패하면 사유를 드러내고 수동 경로를 준다', async () => {
+    const srv = await serve();
+    const { notifier } = fixture(srv.wsUrl);
+    try {
+        vscode.__state.executeThrows = 'installExtension 없음';
+        vscode.__state.picks = ['지금 업데이트', '설치 명령 복사'];
+        await notifier.handleSessionInit({ client_update: update() });
+        const err = vscode.__state.messages.find((m) => m.kind === 'error');
+        assert.ok(err, '실패를 알리지 않았다');
+        assert.match(err.text, /installExtension 없음/);
+        assert.match(vscode.__state.clipboard, /code --install-extension/);
+    } finally { await srv.close(); }
+});

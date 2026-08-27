@@ -16,7 +16,7 @@
     <span class="status accepted">채택됨</span>
     <span class="tag">기안일 <b>2026-08-27</b></span>
     <span class="tag">영역 <b>배포 · vscode-client</b></span>
-    <span class="tag">클라 <b>v1.0.2</b></span>
+    <span class="tag">클라 <b>v1.0.2 → v1.0.3</b></span>
   </div>
 </header>
 
@@ -74,6 +74,19 @@
   기존 규칙("클라 수정 시 <code>package.json</code> version 상향")이 여기서 관례가 아니라
   <b>기능 요건</b>이 된다.</li>
 
+  <li><b>설치는 VSCode에 맡기되, 검증을 통과한 것만 넘긴다.</b> 확장이 받아서 sha256·크기를
+  확인하고 <code>globalStorage</code>에 저장한 뒤에만
+  <code>workbench.extensions.installExtension</code>에 파일 <code>Uri</code>를 넘긴다. 이 검증이
+  막는 것은 <b>전송 손상·중간 절단</b>이지 "서버를 믿어도 되는가"가 아니다 — 해시도 그 서버가
+  준 것이다. 신뢰의 근거는 <b>주소가 이미 붙어 있는 서버라는 것</b> 하나이고, 그래서 호스트를
+  매니페스트가 정하지 못하게 했다(리다이렉트도 같은 호스트로만 따라간다).</li>
+
+  <li><b>리로드는 제안만 하고, 턴이 도는 동안에는 제안하지도 않는다.</b> 리로드는 WS를 끊고,
+  끊기면 그 턴이 서버에서 취소된다(ADR-0007) — 사용자가 시킨 작업이 업데이트 때문에 사라지는
+  것은 받아들일 수 없다. 설치는 이미 끝났으므로 미뤄도 잃는 것이 없다. 미뤄 둔 제안은
+  <b>턴 종료(<code>agent_complete</code>)와 재접속(<code>session_init</code>) 양쪽</b>에서 다시
+  묻는다 — 턴 도중 끊기면 <code>agent_complete</code>가 영영 오지 않기 때문이다.</li>
+
   <li><b><code>min_version</code>은 권고다.</b> 서버는 구버전 클라를 차단하지 않는다 — 와이어
   계약은 추가만 한다는 규칙과, "접속은 되는데 이유를 모르는 거부"가 더 나쁘다는 판단.
   클라는 이 값보다 낮을 때 알림 문구만 <b>경고</b>로 바꾸고 "건너뛰기"를 감춘다.</li>
@@ -82,12 +95,13 @@
 <h3>단계</h3>
 <table>
   <tr><th>단계</th><th>내용</th><th>상태</th></tr>
-  <tr><td>1</td><td>서버 게시·서빙 + <code>session_init</code> 필드 + <b>클라 알림</b>
-      (브라우저로 vsix 다운로드 → 사용자가 설치)</td><td><b>구현됨</b> (클라 v1.0.2)</td></tr>
+  <tr><td>1</td><td>서버 게시·서빙 + <code>session_init</code> 필드 + <b>클라 알림</b></td>
+      <td><b>구현됨</b> (클라 v1.0.2)</td></tr>
   <tr><td>2</td><td>확장이 직접 다운로드 → sha256·크기 검증 →
       <code>workbench.extensions.installExtension</code>(파일 <code>Uri</code>) → 리로드 제안.
-      <b>턴 실행 중에는 리로드를 제안하지 않는다</b>(끊기면 그 턴이 취소된다 — ADR-0007)</td>
-      <td>예정</td></tr>
+      <b>턴 실행 중에는 리로드를 제안하지 않고</b> 턴 종료 또는 재접속에서 다시 묻는다
+      (끊기면 그 턴이 취소된다 — ADR-0007). 실패하면 받아 둔 파일을 남기고 수동 경로를 연다</td>
+      <td><b>구현됨</b> (클라 v1.0.3)</td></tr>
   <tr><td>3</td><td><code>gtas.autoUpdate</code>(<code>prompt</code>/<code>auto</code>/<code>off</code>) ·
       접속 클라 버전 서버 로깅</td><td>예정</td></tr>
 </table>
@@ -162,7 +176,21 @@
   <li><b>미확인</b> — HTTP 라우트(<code>/api/client/latest</code>·<code>/download</code>)와
   <code>session_init</code> 전송은 <b>개발 환경에 fastapi가 없어 실행하지 못했다.</b> 서버에서
   <code>curl -s http://localhost:8000/api/client/latest</code>로 확인할 것.</li>
-  <li><b>미확인</b> — 실제 VSCode에서의 알림 표시·다운로드 열기(확장 호스트 필요).</li>
+  <li><code>deepassist-vscode/test/update-install.test.js</code>(신설, 8건) — <b>실제 로컬 HTTP
+  서버</b>로 바이트를 받아 설치 경로를 태운다: 정상 저장·설치 명령 인자 · sha256 불일치 ·
+  크기 불일치(중간 절단) · 404 · 같은 호스트 리다이렉트 추적 · <b>다른 호스트 리다이렉트 거부</b> ·
+  설치 명령 실패 시 <b>파일 보존</b> · 이전 vsix 정리. <b>음성 대조 확인</b> — 검증 두 개와
+  호스트 가드를 무력화하면 3건 실패.
+  ⚠ 확인되는 것은 <b>"검증에 실패하면 설치 명령을 부르지 않는다"</b>까지다 — 설치 자체는
+  확장 호스트가 필요해 여기서 검증되지 않는다(<code>vscode</code>는 스텁).</li>
+  <li><code>deepassist-vscode/test/update-notice.test.js</code>(신설, 9건) — 같은 버전 무알림 ·
+  미게시 무알림 · 재연결 중복 억제 · 건너뛰기 지속 · <code>min_version</code> 경고 ·
+  <b>턴 실행 중 리로드 제안 금지 → 턴 종료 시 제안</b> · <b>턴 도중 끊김 → 재접속에서 재질의</b> ·
+  설치 실패 시 수동 경로. <b>음성 대조 확인</b> — 턴 게이트·재접속 재시도·건너뛰기를 각각
+  무력화하면 3건 실패.</li>
+  <li><b>미확인</b> — 실제 VSCode에서의 알림 표시·설치·리로드(확장 호스트 필요).
+  특히 <code>workbench.extensions.installExtension</code>이 파일 <code>Uri</code>를 받는 동작은
+  <b>공식 API 문서에 없는 내장 명령</b>에 대한 의존이다(코드에 그렇게 표시했다).</li>
 </ul>
 
 <p class="muted"><a href="index.html">← ADR 목록</a></p>

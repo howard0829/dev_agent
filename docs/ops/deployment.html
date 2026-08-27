@@ -231,7 +231,8 @@ code --install-extension deepassist-vscode/deepassist-0.1.13.vsix
 curl -s http://localhost:8000/api/client/latest      # 게시 확인 (서버 재기동 불필요)</code></pre>
   <p>게시하면 사용자는 <strong>다음 접속(재연결) 때</strong> 알림을 받는다 —
   <code>session_init.client_update</code>로 최신 버전이 실려 오고, 지금 설치본보다 높을 때만
-  뜬다. 게시 위치는 <code>.env</code>의 <code>DEEPASSIST_CLIENT_DIST_DIR</code>(기본
+  뜬다. <code>지금 업데이트</code>를 누르면 확장이 직접 받아 <b>sha256·크기를 검증하고 설치</b>한 뒤
+  창 리로드를 제안한다(턴이 도는 중이면 끝날 때까지 제안을 미룬다). 게시 위치는 <code>.env</code>의 <code>DEEPASSIST_CLIENT_DIST_DIR</code>(기본
   <code>dist/client</code>)이고, 빌드 머신이 서버와 다르면 <code>PUBLISH_DIR</code>로 맞춘다.
   결정·기각안은 <a href="../adr/0008-server-hosted-client-update.html">ADR-0008</a>.</p>
   <div class="warn box">

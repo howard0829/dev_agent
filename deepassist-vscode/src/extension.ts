@@ -113,7 +113,10 @@ export async function activate(context: vscode.ExtensionContext) {
 
     // 확장 자동 업데이트 판정기. 서버 주소를 그대로 받는다 — 다운로드 호스트는 **지금 붙어
     // 있는 서버**에서만 파생한다(매니페스트가 임의 호스트로 유도하지 못하게).
-    const updateNotifier = new UpdateNotifier(context, logger, wsUrl || serverUrl);
+    // 넷째 인자는 **리로드를 제안해도 되는가**의 판정자다 — 턴이 도는 동안 리로드하면
+    // WS가 끊겨 그 턴이 서버에서 취소된다(ADR-0007).
+    const updateNotifier = new UpdateNotifier(
+        context, logger, wsUrl || serverUrl, () => statusBar.isRunning());
 
     // ⚠ 순서 주의: credentials.load()가 `gtas.llmProvider`를 근거로 구 단일 키를 그 프로바이더
     //    칸으로 이관한다. 프로바이더 값을 건드리는 마이그레이션보다 **먼저** 돌아야 한다.
@@ -242,6 +245,8 @@ export async function activate(context: vscode.ExtensionContext) {
     wsClient.on('agent_complete', (msg) => {
         chatController.postMessage(msg);
         statusBar.setIdle();
+        // 턴이 끝났다 — 설치는 끝났는데 미뤄 둔 리로드 제안이 있으면 지금 한다.
+        void updateNotifier.notifyTurnIdle();
         // git.refresh는 호출하지 않음 — git 저장소 없는 워크스페이스에서 VSCode Git
         // 확장이 "There are no available repositories" 알림을 띄움. SCM 뷰는 파일시스템
         // 감시로 자동 갱신되므로 명시 refresh 불필요.
@@ -254,7 +259,7 @@ export async function activate(context: vscode.ExtensionContext) {
         chatController.postMessage(msg);
         // 확장 자동 업데이트 — 서버가 게시한 vsix가 지금 설치본보다 새로우면 알린다.
         // 폴링하지 않는 이유: 접속·재접속마다 이 핸드셰이크가 오므로 그것으로 충분하다(ADR-0008).
-        updateNotifier.handleSessionInit(msg.payload);
+        void updateNotifier.handleSessionInit(msg.payload);
         // session_init.config의 LLM_PROVIDERS + 기본 활성 프로바이더를 설정 webview에 전달
         const cfg = msg.payload.config || {};
         if (cfg.providers || cfg.LLM_PROVIDERS) {

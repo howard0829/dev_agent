@@ -63,6 +63,17 @@ export class GtasStatusBar {
         this._render();
     }
 
+    /**
+     * 지금 턴이 도는가. 자동 업데이트가 **리로드를 제안해도 되는 시점**을 가리는 데 쓴다
+     * (리로드는 WS를 끊고, 끊기면 그 턴이 서버에서 취소된다 — ADR-0007).
+     *
+     * ⚠ 끊김만으로는 이 값이 풀리지 않는다(`onConnectionChange`는 `setIdle`을 부르지 않는다).
+     *   그래서 호출부는 `session_init`에서도 한 번 더 재시도한다 — 재연결 = 이전 턴 소멸 확정.
+     */
+    isRunning(): boolean {
+        return this.running;
+    }
+
     private _render(): void {
         if (!this.connected) {
             this.item.text = '$(hubot) DeepAssist ⚠';
