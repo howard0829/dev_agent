@@ -31,8 +31,10 @@
   SDK/모델이 정한다(중복 제어 금지).
   ⚠ `subagent.py`의 식별자는 **밑줄 접두사를 유지**한다 — 문서·`.env.sample`·트러블슈팅이 그 이름을
   키로 참조하므로 리네임은 동작을 안 바꾸면서 문서 6곳을 건드린다(그 파일 docstring에 근거).
-- `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_TOOL_GUIDE`). 위임 도구 사용법·슬래시 경로·RAG 근거
-  규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에 덧붙인다.
+- `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_IDENTITY` + `DEEPASSIST_TOOL_GUIDE`). 제품 정체성
+  각인 / 위임 도구 사용법·슬래시 경로·RAG 근거 규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에
+  덧붙인다. ⚠ 정체성은 **preset `claude_code` + append**로만 덮는다 — preset을 교체하면 프리셋의
+  작업 지침이 통째로 사라진다(성능 저하).
 
 ### 외부 MCP 서버 등록 (`DEEPASSIST_MCP_SERVERS`)
 

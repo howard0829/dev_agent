@@ -31,7 +31,7 @@ from .subagent import (
 )
 from .transcript import _dedupe_outputs, harvest_from_transcripts
 from .turn_summary import _PLACEHOLDER_MAX_CHARS, log_turn_summary
-from .prompts import DEEPASSIST_TOOL_GUIDE
+from .prompts import DEEPASSIST_IDENTITY, DEEPASSIST_TOOL_GUIDE
 from .protocol import MessageType as MT, tool_call_update
 from .ws.session import Session
 
@@ -208,7 +208,10 @@ class Orchestrator:
         logger.info("클라이언트 OS 인식: %s (shell=%s, runtimes=%s)", client_os, shell or "-",
                     env_notes.format_interpreters(meta.get("interpreters")) or "-")
         note = session_context_note(client_os, session.workspace, shell, meta.get("interpreters"))
-        guide = f"{DEEPASSIST_TOOL_GUIDE}\n\n{note}"
+        # 정체성 문구를 **맨 앞**에 둔다 — 뒤쪽 긴 도구 지침에 묻히지 않게. preset은
+        # 그대로 두고 append로만 덮는다(preset을 갈아치우면 claude_code의 작업 지침이
+        # 통째로 사라져 성능이 떨어진다).
+        guide = f"{DEEPASSIST_IDENTITY}\n\n{DEEPASSIST_TOOL_GUIDE}\n\n{note}"
         opts = dict(
             model=model,
             system_prompt={
