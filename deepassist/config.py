@@ -195,6 +195,12 @@ BRIDGE_DIAG = _bool("DEEPASSIST_BRIDGE_DIAG", False)
 # Agent SDK 서브프로세스의 작업 디렉토리(서버측). session.workspace(클라 경로)를 쓰면
 # SDK가 'Working directory does not exist'로 실패한다(멀티 OS 불변식). 빈 서버 디렉토리 사용.
 AGENT_CWD = os.path.expanduser(os.getenv("DEEPASSIST_AGENT_CWD", "~/.deepassist/agent"))
+# ── 클라이언트 vsix 배포 (확장 자동 업데이트) ──
+# `build_client.sh --publish`가 vsix와 latest.json을 여기에 놓고, 서버가 /api/client/* 로
+# 서빙한다. 확장은 접속할 때마다 session_init.client_update로 새 버전을 알게 된다.
+# ⚠ 이 디렉토리는 **읽기 전용 자원**이다 — 서버가 쓰지 않는다(빌드 스크립트만 쓴다).
+CLIENT_DIST_DIR = os.path.expanduser(
+    os.getenv("DEEPASSIST_CLIENT_DIST_DIR", str(Path(__file__).resolve().parent.parent / "dist" / "client")))
 # Claude Code(SDK)의 설정/기록 디렉토리. 대화 트랜스크립트가
 # <여기>/projects/<cwd 슬러그>/<세션id>.jsonl 로 쌓이며, 연결 종료 시 회수 대상이다.
 #

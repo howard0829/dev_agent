@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR-0008 · 확장 배포 채널을 DeepAssist 서버 자신으로 둔다 (사설 갤러리 기각)</title>
+<link rel="stylesheet" href="adr.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">ADR-0008</span>
+  <h1>확장 배포 채널을 <strong>DeepAssist 서버 자신</strong>으로 둔다 — 사설 갤러리 기각</h1>
+  <div class="meta">
+    <span class="status accepted">채택됨</span>
+    <span class="tag">기안일 <b>2026-08-27</b></span>
+    <span class="tag">영역 <b>배포 · vscode-client</b></span>
+    <span class="tag">클라 <b>v1.0.2</b></span>
+  </div>
+</header>
+
+<div class="note box">
+  <p><b>계기</b> — vsix를 고칠 때마다 사용자 전원에게 "파일 받아서 다시 설치하세요"를 안내해야
+  했다. 실제로는 <b>아무도 다시 설치하지 않아</b> 클라 버전이 제각각으로 남고, 서버만 갱신된
+  상태에서 "왜 나만 안 되나"가 반복된다. 폐쇄망이라 마켓플레이스 자동 업데이트는 없다.</p>
+</div>
+
+<h2>맥락 — 이미 있는 것과 없는 것</h2>
+
+<p><b>없는 것:</b> 마켓플레이스. 확장은 <code>publisher: gtas</code>의 사설 빌드이고, VSCode의
+네이티브 자동 업데이트는 설치본 <code>product.json</code>의 <code>extensionsGallery</code>가
+가리키는 갤러리에만 붙는다.</p>
+
+<p><b>이미 있는 것:</b> <b>모든 클라이언트가 상시 접속하는 서버 1대.</b> 게다가 vsix에는
+<code>build_client.sh</code>가 <code>.env</code>의 <code>GTAS_SERVER_URL</code>을 구워 넣는다 —
+즉 <b>"이 서버에 맞는 vsix"가 무엇인지는 서버가 가장 잘 안다.</b> 배포 채널을 새로 만들 것이
+아니라, 이미 있는 이 연결을 배포 채널로 쓰면 된다.</p>
+
+<p>버전 정보를 나르는 경로도 이미 있다. 접속·재접속 때마다 오는
+<code>session_init</code>이다. 여기에 필드를 하나 <b>추가</b>하면 클라에 폴링 스케줄러를 새로
+만들지 않아도 된다.</p>
+
+<h2>결정</h2>
+
+<ol>
+  <li><b>서버가 vsix를 서빙한다.</b> <code>config.CLIENT_DIST_DIR</code>
+  (<code>DEEPASSIST_CLIENT_DIST_DIR</code>, 기본 <code>dist/client</code>) 아래의
+  <code>latest.json</code> + vsix를 <code>/api/client/latest</code> ·
+  <code>/api/client/download</code>로 노출한다. 서버는 이 디렉토리를 <b>읽기만</b> 한다.</li>
+
+  <li><b>게시는 빌드 스크립트가 한다.</b> <code>./build_client.sh --publish</code>가 vsix를
+  복사하고 <code>package.json</code>의 version + <code>sha256sum</code>으로 매니페스트를 쓴다.
+  <b>버전·해시의 SSOT는 빌드 산출물</b>이고 서버는 계산하지 않는다. 매니페스트 교체는
+  <b>원자적</b>이다(임시 파일 → <code>mv</code>) — 게시 도중 읽힌 반쪽 JSON이 조용히
+  "배포본 없음"으로 떨어지는 것을 막는다.</li>
+
+  <li><b>알림은 WS로, 바이트는 HTTP로.</b> <code>session_init.client_update</code>에 매니페스트를
+  얹고(배포본이 있을 때만 <b>필드 추가</b>), 다운로드만 HTTP로 한다. 구버전 확장은 모르는
+  필드를 무시하므로 종전대로 동작한다.</li>
+
+  <li><b>다운로드 호스트는 매니페스트가 정하지 않는다.</b> payload에는 <b>경로만</b> 싣고
+  (<code>client_dist.update_payload</code>), 클라는 <b>자기가 붙어 있는 서버 주소</b>에서
+  파생한다(<code>version.ts</code>의 <code>httpBaseFrom</code>·<code>downloadUrlFrom</code>).
+  절대 URL이 오면 무시하고 기본 경로로 되돌린다 — 서버 파일 한 줄로 클라를 임의 호스트에
+  붙일 수 있는 결합은 폐쇄망이라도 만들지 않는다.</li>
+
+  <li><b>매니페스트는 신뢰 경계 밖으로 다룬다.</b> <code>client_dist.read_manifest</code>가
+  버전 형식 · <b>순수 <code>.vsix</code> 파일명</b>(경로 순회 차단) · sha256 형식 · 실물 존재 ·
+  <b>크기 일치</b>를 전부 확인하고, 하나라도 어긋나면 <b>알리지 않는다</b>. 모르는 필드는
+  클라로 전달하지 않는다. 어긋난 이유는 warning으로 남긴다 — 조용한 <code>None</code>은 없다.</li>
+
+  <li><b>버전 상향이 배포 조건이다.</b> VSCode는 같은 버전 vsix를 업데이트로 보지 않는다.
+  기존 규칙("클라 수정 시 <code>package.json</code> version 상향")이 여기서 관례가 아니라
+  <b>기능 요건</b>이 된다.</li>
+
+  <li><b><code>min_version</code>은 권고다.</b> 서버는 구버전 클라를 차단하지 않는다 — 와이어
+  계약은 추가만 한다는 규칙과, "접속은 되는데 이유를 모르는 거부"가 더 나쁘다는 판단.
+  클라는 이 값보다 낮을 때 알림 문구만 <b>경고</b>로 바꾸고 "건너뛰기"를 감춘다.</li>
+</ol>
+
+<h3>단계</h3>
+<table>
+  <tr><th>단계</th><th>내용</th><th>상태</th></tr>
+  <tr><td>1</td><td>서버 게시·서빙 + <code>session_init</code> 필드 + <b>클라 알림</b>
+      (브라우저로 vsix 다운로드 → 사용자가 설치)</td><td><b>구현됨</b> (클라 v1.0.2)</td></tr>
+  <tr><td>2</td><td>확장이 직접 다운로드 → sha256·크기 검증 →
+      <code>workbench.extensions.installExtension</code>(파일 <code>Uri</code>) → 리로드 제안.
+      <b>턴 실행 중에는 리로드를 제안하지 않는다</b>(끊기면 그 턴이 취소된다 — ADR-0007)</td>
+      <td>예정</td></tr>
+  <tr><td>3</td><td><code>gtas.autoUpdate</code>(<code>prompt</code>/<code>auto</code>/<code>off</code>) ·
+      접속 클라 버전 서버 로깅</td><td>예정</td></tr>
+</table>
+
+<h2>결과</h2>
+
+<ul>
+  <li>배포 절차가 <b>한 줄</b>이 된다 — <code>./build_client.sh --publish</code>. 서버 재기동도
+  필요 없다(매니페스트를 요청마다 읽는다).</li>
+  <li>사용자는 <b>다음 접속 때</b> 알림을 받는다. 별도 공지·사내 메일이 필요 없다.</li>
+  <li>인프라가 늘지 않는다. 포트도 프로세스도 그대로고, 주소 노브
+  (<code>GTAS_SERVER_URL</code>)를 그대로 재사용한다.</li>
+  <li><b>비용 — 자체 구현이다.</b> 버전 비교·무결성 검증·설치 트리거를 우리가 들고 간다.
+  특히 2단계의 <code>workbench.extensions.installExtension</code>은 <b>문서가 얕은 내장 명령</b>
+  이라 실패 시 수동 경로(<code>Install from VSIX...</code>)를 반드시 함께 노출해야 한다.</li>
+  <li><b>미확인으로 남은 것</b> — Remote-SSH/WSL 환경에서는 확장이 원격 호스트에서 돌아
+  다운로드·설치도 그쪽에서 일어난다. 사내에 해당 사용자가 있는지 확인되지 않았다.</li>
+</ul>
+
+<h2>검토한 대안</h2>
+
+<h3>A. 사설 확장 갤러리 (Open VSX·Nexus + <code>product.json</code> 치환)</h3>
+<p><b>기각.</b> 가장 "정석"이고 VSCode 네이티브 업데이트를 그대로 얻지만, 값이 비용을 넘지
+못한다.</p>
+<ul>
+  <li><b>클라이언트 설치본을 건드려야 한다</b> — <code>product.json</code>은 VSCode 설치
+  디렉토리 안이라 관리자 권한이 필요하고, <b>VSCode가 업데이트될 때마다 되돌아간다.</b>
+  사용자 PC가 Windows·Linux로 갈리므로 안내도 두 벌이다.</li>
+  <li>서버 1대·확장 1개를 위해 <b>갤러리 서비스를 하나 더 운영</b>하게 된다(기동·백업·포트).</li>
+  <li>갤러리를 바꾸면 <b>다른 확장의 설치 경로도 함께 바뀐다</b> — 우리 확장 하나 때문에
+  사용자의 VSCode 전체 동작을 바꾸는 셈이다.</li>
+</ul>
+<p>다시 검토할 조건: 배포 확장이 여러 개가 되거나, 사내 표준 VSCode 이미지를 우리가 만들게
+되는 경우.</p>
+
+<h3>B. 공유 폴더 + 로그온 스크립트 (<code>code --install-extension</code>)</h3>
+<p><b>기각.</b> 확장 코드는 안 건드려도 되지만 <b>멀티 OS 스크립트를 또 하나</b> 만든다
+(PowerShell + bash). <code>code</code>가 PATH에 있어야 하고, 실행 시점이 사용자마다 제각각이라
+"업데이트했는데 왜 그대로냐"의 원인이 스크립트인지 캐시인지 갈리지 않는다. 서버가 이미
+붙어 있는데 별도 전송 경로(SMB/NFS)를 여는 것도 방화벽 항목만 늘린다.</p>
+
+<h3>C. 확장이 주기적으로 <code>/api/client/latest</code>를 폴링</h3>
+<p><b>기각(2단계에서도).</b> <code>session_init</code>이 <b>접속·재연결마다</b> 오므로 폴링이
+주는 추가 정보가 없다. 타이머는 그 자체로 상태이고(창 여러 개 · 절전 복귀 · 재연결 폭주),
+"알림이 왜 지금 떴나"를 설명하기 어렵게 만든다. 수동 확인은 명령
+(<code>DeepAssist: Check for Update</code>)으로 충분하다.</p>
+
+<h3>D. 서버가 구버전 클라의 접속을 거부한다</h3>
+<p><b>기각.</b> 프로토콜은 <b>필드 추가만</b> 한다는 규칙이 있어 구버전은 계속 동작해야 하고,
+무엇보다 <b>거부는 사용자에게 "연결 안 됨"으로만 보인다</b> — 업데이트하라는 안내가 도달하는
+경로가 바로 그 연결이다. <code>min_version</code>을 권고로만 둔 이유.</p>
+
+<h3>E. 확장이 자기 자신을 조용히 교체 (파일 복사)</h3>
+<p><b>기각.</b> <code>~/.vscode/extensions</code>를 직접 쓰는 것은 VSCode의 확장 레지스트리를
+우회하는 일이라 <b>동작을 설명할 수 없다</b>(캐시·활성화 상태·제거 시점). 리포 최우선 원칙의
+"왜 되는지 설명할 수 없으면 안 고친 것"에 해당한다. 설치는 VSCode에 맡기고, 실패하면
+<b>드러내</b> 수동 경로를 준다.</p>
+
+<h2>검증</h2>
+<ul>
+  <li><code>tests/test_client_dist.py</code>(신설) — 매니페스트 계약 24건: 경로 순회 ·
+  크기 불일치 · 실물 없음 · 형식 위반 · 모르는 필드 차단 · <code>min_version</code> 부분 무시.
+  <b>음성 대조 확인</b> — 경로 가드를 빼면 2건, 크기 대조를 빼면 1건이 실패한다.
+  ⚠ 순회 테스트는 <b>실물이 존재하고 크기까지 맞는</b> 파일을 심는다. 그러지 않으면 존재·크기
+  검사에 먼저 걸려 <b>가드가 없어도 통과</b>한다(가짜 통과를 만들 뻔한 지점).</li>
+  <li><code>deepassist-vscode/test/update-version.test.js</code>(신설) — 버전 비교(<code>1.0.10 >
+  1.0.9</code>) · 같은 버전에 알리지 않음 · 형식 위반은 판단 보류 · 주소 파생(절대 URL 거부).
+  <b>음성 대조 확인</b> — 문자열 비교로 되돌리면 1건, 매니페스트 URL을 신뢰하면 1건 실패.</li>
+  <li><b>게시 실측</b> — <code>./build_client.sh --publish</code>로 v1.0.2를 게시하고
+  <code>read_manifest</code>가 그대로 읽는 것, <code>sha256sum</code>이 매니페스트와 일치하는 것을
+  확인했다.</li>
+  <li><b>미확인</b> — HTTP 라우트(<code>/api/client/latest</code>·<code>/download</code>)와
+  <code>session_init</code> 전송은 <b>개발 환경에 fastapi가 없어 실행하지 못했다.</b> 서버에서
+  <code>curl -s http://localhost:8000/api/client/latest</code>로 확인할 것.</li>
+  <li><b>미확인</b> — 실제 VSCode에서의 알림 표시·다운로드 열기(확장 호스트 필요).</li>
+</ul>
+
+<p class="muted"><a href="index.html">← ADR 목록</a></p>
+
+</div>
+</body>
+</html>

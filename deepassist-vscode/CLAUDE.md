@@ -344,8 +344,26 @@ URI가 아닌 값(`type="checkbox"`)이 그래서 지워졌다. 면제는 `ADD_U
 
 ```bash
 ./build_client.sh          # deepassist-vscode/ → .vsix (Node 20 LTS+)
+./build_client.sh --publish  # 빌드 + 서버 게시 → 기존 사용자에게 업데이트 알림 (ADR-0008)
 ```
 빌드는 형제 리포로 폴백 가능(`EXT_DIR`로 대상 지정). 서버 계약 변경과 짝지어 검증할 것.
+
+### ⚠ `package.json`의 `version`은 이제 **배포 조건**이다 (`src/update/`)
+
+서버가 게시한 vsix 버전이 설치본보다 **높을 때만** 사용자에게 알림이 간다
+(`session_init.client_update` → `update/update-notice.ts`). 확장을 고치고 version을 올리지
+않으면 **아무에게도 전달되지 않는다** — VSCode도 같은 버전 vsix를 업데이트로 보지 않는다.
+
+- 판정부(`update/version.ts`)에 **`vscode`를 import하지 말 것.** 순수하기 때문에
+  `test/update-version.test.js`가 esbuild로 번들해 그대로 돌린다(확장 호스트 스텁 불필요).
+- **다운로드 호스트는 매니페스트가 정하지 않는다** — 지금 붙어 있는 서버 주소에서만 파생하고,
+  `download_path`에 절대 URL이 오면 무시한다. 서버 파일 한 줄로 클라를 임의 호스트에 붙일 수
+  있는 결합은 만들지 않는다.
+- 폴링 타이머를 추가하지 말 것. 접속·재접속마다 `session_init`이 오므로 그것으로 충분하다
+  (수동 확인은 명령 `gtas.checkForUpdate`).
+- 2단계(확장이 직접 다운로드·검증·설치)를 넣을 때: `workbench.extensions.installExtension`에
+  파일 `Uri`를 넘기고, **실패하면 드러내고** 수동 경로(`Install from VSIX...`)를 준다.
+  ⚠ **턴 실행 중에는 리로드를 제안하지 말 것** — 끊기면 그 턴이 취소된다(ADR-0007).
 
 ### ⚠ 기본 서버 주소는 빌드 시점에 주입된다 — 소스에 하드코딩하지 말 것
 

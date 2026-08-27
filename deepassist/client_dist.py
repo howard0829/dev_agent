@@ -1,0 +1,117 @@
+"""클라이언트 vsix 배포본 — 매니페스트 읽기·검증.
+
+`build_client.sh --publish`가 vsix와 `latest.json`을 배포 디렉토리
+(`config.CLIENT_DIST_DIR`)에 놓고, 서버는 그것을 **읽기만** 한다.
+버전·해시를 서버가 계산하지 않는 이유는 SSOT가 하나여야 하기 때문이다 —
+버전은 `deepassist-vscode/package.json`, 해시는 빌드 시점의 산출물이다.
+
+⚠ 여기 함수들은 **동기 파일 IO**다. 호출부(WS 핸들러·HTTP 라우트)에서
+  `asyncio.to_thread`로 감싼다 — 다중 클라가 한 이벤트 루프에 올라타 있다.
+
+설계 배경·기각안: `docs/adr/0008-server-hosted-client-update.html`.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+# 배포 디렉토리 안의 매니페스트 파일명. build_client.sh와 **같은 이름**이어야 한다.
+MANIFEST_NAME = "latest.json"
+# 클라가 vsix를 받아 갈 경로. session_init payload에도 이 값이 실린다.
+DOWNLOAD_PATH = "/api/client/download"
+
+_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _reject(reason: str, **kv) -> None:
+    """왜 배포본을 못 읽었는지 남긴다 — 조용히 None을 돌려주지 않는다."""
+    logger.warning("클라이언트 배포본 무시 — %s%s", reason,
+                   "".join(f" {k}={v!r}" for k, v in kv.items()))
+
+
+def read_manifest(dist_dir: str | Path) -> dict | None:
+    """검증을 통과한 매니페스트, 없거나 어긋나면 ``None``.
+
+    "아직 배포하지 않음"(파일 없음)은 **정상 상태**라 debug로만 남기고, 그 밖의
+    불일치(깨진 JSON·필드 누락·실물 vsix 없음)는 warning으로 남긴다. 여기서 걸러야
+    클라가 "새 버전이 있다"는 알림을 받고도 404를 만나는 일이 없다.
+    """
+    base = Path(dist_dir)
+    path = base / MANIFEST_NAME
+    if not path.is_file():
+        logger.debug("클라이언트 배포본 없음 — %s", path)
+        return None
+
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        _reject(f"매니페스트를 읽을 수 없음: {exc}", path=str(path))
+        return None
+    if not isinstance(raw, dict):
+        _reject("매니페스트가 객체가 아님", path=str(path))
+        return None
+
+    version = str(raw.get("version", "")).strip()
+    filename = str(raw.get("filename", "")).strip()
+    sha256 = str(raw.get("sha256", "")).strip().lower()
+    size = raw.get("size")
+
+    if not _VERSION_RE.match(version):
+        _reject("version이 N.N.N 형식이 아님", version=version)
+        return None
+    # ⚠ 경로 순회 차단 — filename은 **디렉토리 성분 없는 순수 파일명**이어야 한다.
+    #   매니페스트는 사람이 손으로 고칠 수 있는 파일이고, 이 값이 그대로 파일 열기에 쓰인다.
+    if filename != Path(filename).name or not filename.endswith(".vsix") \
+            or filename.startswith("."):
+        _reject("filename이 순수 .vsix 파일명이 아님", filename=filename)
+        return None
+    if not _SHA256_RE.match(sha256):
+        _reject("sha256이 64자리 16진수가 아님", sha256=sha256)
+        return None
+    if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+        _reject("size가 양의 정수가 아님", size=size)
+        return None
+
+    vsix = base / filename
+    if not vsix.is_file():
+        _reject("매니페스트가 가리키는 vsix가 없음", path=str(vsix))
+        return None
+    actual = vsix.stat().st_size
+    if actual != size:
+        # 크기가 다르면 sha256도 틀렸다는 뜻 — 클라의 무결성 검증이 실패할 것이므로 여기서 막는다.
+        _reject("vsix 크기가 매니페스트와 다름", expected=size, actual=actual)
+        return None
+
+    out = {"version": version, "filename": filename, "sha256": sha256, "size": size}
+    notes = str(raw.get("notes", "")).strip()
+    if notes:
+        out["notes"] = notes
+    # 권고값 — 서버가 구버전 클라를 차단하지는 않는다(와이어 계약은 추가만).
+    min_version = str(raw.get("min_version", "")).strip()
+    if min_version:
+        if _VERSION_RE.match(min_version):
+            out["min_version"] = min_version
+        else:
+            # 나머지가 멀쩡하면 배포 자체를 버릴 이유는 없다 — 이 필드만 떨어뜨린다.
+            _reject("min_version 형식이 잘못됨 — 이 필드만 무시", min_version=min_version)
+    return out
+
+
+def vsix_path(dist_dir: str | Path, manifest: dict) -> Path:
+    """매니페스트가 가리키는 vsix의 절대 경로. `read_manifest`가 검증한 값만 넘길 것."""
+    return Path(dist_dir) / manifest["filename"]
+
+
+def update_payload(manifest: dict) -> dict:
+    """`session_init.client_update`에 실을 형태 — 매니페스트 + 내려받을 경로.
+
+    경로만 주고 **호스트는 주지 않는다.** 클라는 자기가 이미 붙어 있는 서버 주소에서
+    파생해 받는다 — 매니페스트가 임의 호스트로 유도할 수 없게 하기 위함이다.
+    """
+    return {**manifest, "download_path": DOWNLOAD_PATH}

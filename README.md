@@ -157,6 +157,8 @@ VLLM_MODELS='["minimax-m2.5"]'
 code --install-extension deepassist-vscode/<파일>.vsix
 ```
 
+**두 번째부터는 자동이다** — 서버에 게시하면 사용자에게 업데이트 알림이 간다(→ 아래).
+
 ```jsonc
 "gtas.serverUrl": "ws://<서버-IP>:8000"   // localhost 아님 — 서버 IP
 ```
@@ -168,6 +170,25 @@ code --install-extension deepassist-vscode/<파일>.vsix
 - 설치 후 webview 캐시 때문에 **Reload Window**가 필요할 수 있다.
 - `build_client.sh`는 버전을 올리지 않는다. 확장을 수정했으면 `deepassist-vscode/package.json`의
   `version`을 직접 올려야 재설치가 업데이트로 인식된다.
+
+### 확장 업데이트 배포 (자동 알림)
+
+폐쇄망이라 마켓플레이스가 없지만, **모든 클라이언트가 이미 이 서버에 붙어 있다.** 그래서
+배포 채널을 서버 자신으로 둔다 → [ADR-0008](docs/adr/0008-server-hosted-client-update.html).
+
+```bash
+./build_client.sh --publish --notes "무엇이 바뀌었는지 한 줄"
+curl -s http://localhost:8000/api/client/latest      # 게시 확인 (서버 재기동 불필요)
+```
+
+- 게시 위치는 `.env`의 `DEEPASSIST_CLIENT_DIST_DIR`(기본 `dist/client`). 빌드 머신과 서버가
+  다르면 `PUBLISH_DIR=/서버/경로 ./build_client.sh --publish`로 맞춘다.
+- 사용자는 **다음 접속(재연결) 때** 알림을 받는다 — `session_init`에 최신 버전이 실려 온다.
+  받은 vsix를 설치하고 **Reload Window**하면 끝. (확장이 직접 설치까지 하는 것은 2단계다.)
+- ⚠ **`package.json`의 `version`을 올리지 않으면 아무에게도 알림이 가지 않는다.** VSCode도
+  같은 버전 vsix를 업데이트로 보지 않는다.
+- 게시본이 없으면(`latest.json` 없음·깨짐·vsix 크기 불일치) 서버는 **아무 필드도 내려보내지
+  않는다.** 이유는 서버 로그에 warning으로 남는다.
 
 ---
 
@@ -197,12 +218,15 @@ python -m compileall -q deepassist rag              # 문법 검사 (하위 폴�
 bash -n start.sh build_client.sh                    # 스크립트 문법 검사
 pip install -r requirements-dev.txt && python -m pytest tests/ -q   # 테스트 (리포 루트에서)
 ./build_client.sh                   # VSCode 확장 → .vsix (Node 20+)
+./build_client.sh --publish         # 빌드 + 서버 배포 디렉토리에 게시(사용자에게 업데이트 알림)
+cd deepassist-vscode && npm test    # 클라 테스트 (node --test · jsdom)
 ```
 
 **테스트는 부분 커버리지다** — 네트워크·LiteLLM·SDK 없이 도는 **순수 계약**만 덮는다
 (`conftest.py`가 `fastapi`·`claude_agent_sdk`를 스텁으로 통과시킨다). 바꿔 말해 **WS 동작·SDK
 계약·다중 클라 문제는 이 테스트로 잡히지 않는다** — 문법 검사와 실측 하네스가 유일한 확인
-수단이다. 클라이언트에는 커밋된 자동 테스트가 없다.
+수단이다. 클라이언트에는 webview 렌더·순수 모듈에 한해 `npm test`(node --test · jsdom)가 있고,
+WS 경로·확장 호스트 동작은 덮지 않는다.
 
 - 값·계약은 SSOT 한 곳에 둔다: 환경변수는 `deepassist/config.py`, 와이어 계약은 `deepassist/protocol.py`,
   도구 목록은 `deepassist/tools/registry.py`.

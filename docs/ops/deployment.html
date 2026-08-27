@@ -226,6 +226,24 @@ code --install-extension deepassist-vscode/deepassist-0.1.13.vsix
 </div>
 
 <div class="step">
+  <h3>4-1b. 기존 사용자에게 업데이트 알리기 (<code>--publish</code>)</h3>
+<pre><code>./build_client.sh --publish --notes "무엇이 바뀌었는지 한 줄"
+curl -s http://localhost:8000/api/client/latest      # 게시 확인 (서버 재기동 불필요)</code></pre>
+  <p>게시하면 사용자는 <strong>다음 접속(재연결) 때</strong> 알림을 받는다 —
+  <code>session_init.client_update</code>로 최신 버전이 실려 오고, 지금 설치본보다 높을 때만
+  뜬다. 게시 위치는 <code>.env</code>의 <code>DEEPASSIST_CLIENT_DIST_DIR</code>(기본
+  <code>dist/client</code>)이고, 빌드 머신이 서버와 다르면 <code>PUBLISH_DIR</code>로 맞춘다.
+  결정·기각안은 <a href="../adr/0008-server-hosted-client-update.html">ADR-0008</a>.</p>
+  <div class="warn box">
+    <p>⚠ <b><code>deepassist-vscode/package.json</code>의 <code>version</code>을 올리지 않으면
+    아무에게도 알림이 가지 않는다.</b> VSCode도 같은 버전 vsix를 업데이트로 보지 않는다.</p>
+    <p>게시본이 깨져 있으면(<code>latest.json</code> 없음·JSON 오류·vsix 크기 불일치) 서버는
+    <b>필드를 아예 내려보내지 않는다</b>. "알림이 안 뜬다"면 위 <code>curl</code>이 404인지
+    먼저 보고, 서버 로그의 <code>클라이언트 배포본 무시 —</code> warning을 확인한다.</p>
+  </div>
+</div>
+
+<div class="step">
   <h3>4-2. 첫 실행 시 자동 마이그레이션</h3>
   <p>사용자 조치 없이 아래가 1회 수행된다. Output 패널(DeepAssist)에 로그가 남는다.</p>
   <ul>

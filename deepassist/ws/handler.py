@@ -17,7 +17,7 @@ import logging
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from .. import config
+from .. import client_dist, config
 from ..orchestrator import Orchestrator
 from ..protocol import MessageType as MT
 from ..protocol import decode
@@ -73,7 +73,7 @@ class WSHandler:
         run_task: asyncio.Task | None = None
         retired: list[asyncio.Task] = []    # 중지되어 뒤에서 정리 중인 실행 태스크
 
-        await bridge.send(MT.SESSION_INIT, {
+        init_payload: dict = {
             "config": {
                 "model": config.DEEPASSIST_MODEL,
                 "permission_mode": config.PERMISSION_MODE,
@@ -81,7 +81,15 @@ class WSHandler:
                 "providers": config.llm_providers(),
                 "default_provider": config.DEFAULT_PROVIDER,
             },
-        })
+        }
+        # 확장 자동 업데이트 — 배포본이 있을 때만 **필드를 추가**한다(ADR-0008).
+        # 구버전 확장은 모르는 필드를 무시하므로 종전대로 동작한다. 폴링 스케줄러를 클라에
+        # 새로 만들지 않기 위해 이미 있는 핸드셰이크에 얹었다 — 접속·재접속마다 확인된다.
+        # ⚠ 파일 IO는 to_thread로 — 여기서 막으면 *모든* 세션의 루프가 함께 멈춘다.
+        manifest = await asyncio.to_thread(client_dist.read_manifest, config.CLIENT_DIST_DIR)
+        if manifest:
+            init_payload["client_update"] = client_dist.update_payload(manifest)
+        await bridge.send(MT.SESSION_INIT, init_payload)
 
         try:
             while True:

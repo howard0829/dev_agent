@@ -75,6 +75,15 @@
     승인 카드 카운트다운). 세션 재개는 <strong>기각</strong> — 부분 재개는 부분 취소보다 위험하다.
     유실된 <code>tool_result</code>는 재전송하되 <strong>완화이지 해결이 아님을 명시</strong>한다.</p>
   </li>
+  <li>
+    <span class="status accepted">채택됨</span>
+    <a href="0008-server-hosted-client-update.html"><span class="num">ADR-0008</span>확장 배포 채널을 DeepAssist 서버 자신으로 둔다</a>
+    <p>폐쇄망이라 마켓플레이스가 없고, <strong>모든 클라이언트는 이미 이 서버에 붙어 있다</strong>.
+    <code>build_client.sh --publish</code>가 게시하고 서버가 <code>/api/client/*</code>로 서빙하며,
+    새 버전 통지는 이미 있는 <code>session_init</code>에 필드로 얹는다(폴링 없음). 사설 갤러리는
+    <strong>기각</strong> — 클라 <code>product.json</code>을 건드려야 하고 VSCode 업데이트마다
+    되돌아간다. 다운로드 호스트는 매니페스트가 아니라 <strong>접속 중인 서버</strong>에서 파생한다.</p>
+  </li>
 </ul>
 
 <h2>진행을 막고 있는 검증</h2>
@@ -120,7 +129,7 @@ curl -s $L/v1/models -H "x-litellm-api-key: $PROXY_KEY"</code></pre>
       <span class="status proposed">제안됨</span> ·
       <span class="status superseded">대체됨</span> 셋. 뒤집힌 결정은
       <strong>삭제하지 말고</strong> 상태를 바꾸고 대체 ADR을 링크한다 — 기록을 지우면 교훈이 사라진다.</li>
-  <li>코드 위치는 <code>파일:줄</code>로 적는다. 줄이 밀려도 검색으로 찾을 수 있게 식별자를 함께 남긴다.</li>
+  <li>코드 위치는 <strong>심볼 이름</strong>으로 적는다(<code>파일:줄</code> 금지 — 리팩터링 한 번에 전부 어긋난다. 리포 <code>CLAUDE.md</code> 전역 규칙).</li>
 </ul>
 
 <h2>다른 문서와의 관계</h2>
@@ -138,7 +147,7 @@ curl -s $L/v1/models -H "x-litellm-api-key: $PROXY_KEY"</code></pre>
 <code>memory/onboarding.html</code>을 함께 갱신한다 — 그쪽이 "현재 상태"의 출처다.</p>
 
 <footer>
-  DeepAssist · 최종 갱신 2026-08-21
+  DeepAssist · 최종 갱신 2026-08-27
 </footer>
 
 </div>

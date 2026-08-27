@@ -26,6 +26,7 @@ import { GtasStatusBar } from './providers/status-bar';
 import { ToolExecutor } from './executor/tool-executor';
 import { resolveWorkspace } from './util/workspace-default';
 import { buildWorkspaceMetadata } from './util/workspace-metadata';
+import { UpdateNotifier } from './update/update-notice';
 
 /**
  * 빌드 시점에 주입되는 기본 서버 URL. `esbuild.js`가 리포 `.env`의 `GTAS_SERVER_URL`을
@@ -109,6 +110,10 @@ export async function activate(context: vscode.ExtensionContext) {
     // 전송 실패·재전송처럼 **사용자가 알아야 하는** WS 사건을 출력 채널로 끌어낸다.
     // 없으면 tool_result 유실이 console에만 남아 아무도 못 본다.
     wsClient.setLogger(logger);
+
+    // 확장 자동 업데이트 판정기. 서버 주소를 그대로 받는다 — 다운로드 호스트는 **지금 붙어
+    // 있는 서버**에서만 파생한다(매니페스트가 임의 호스트로 유도하지 못하게).
+    const updateNotifier = new UpdateNotifier(context, logger, wsUrl || serverUrl);
 
     // ⚠ 순서 주의: credentials.load()가 `gtas.llmProvider`를 근거로 구 단일 키를 그 프로바이더
     //    칸으로 이관한다. 프로바이더 값을 건드리는 마이그레이션보다 **먼저** 돌아야 한다.
@@ -247,6 +252,9 @@ export async function activate(context: vscode.ExtensionContext) {
     wsClient.on('session_init', (msg) => {
         chatController.setApps(msg.payload.apps || []);
         chatController.postMessage(msg);
+        // 확장 자동 업데이트 — 서버가 게시한 vsix가 지금 설치본보다 새로우면 알린다.
+        // 폴링하지 않는 이유: 접속·재접속마다 이 핸드셰이크가 오므로 그것으로 충분하다(ADR-0008).
+        updateNotifier.handleSessionInit(msg.payload);
         // session_init.config의 LLM_PROVIDERS + 기본 활성 프로바이더를 설정 webview에 전달
         const cfg = msg.payload.config || {};
         if (cfg.providers || cfg.LLM_PROVIDERS) {
@@ -340,6 +348,9 @@ export async function activate(context: vscode.ExtensionContext) {
         }),
         vscode.commands.registerCommand('gtas.showLogs', () => {
             logger.show();
+        }),
+        vscode.commands.registerCommand('gtas.checkForUpdate', () => {
+            void updateNotifier.checkNow();
         }),
         // 컨텍스트 첨부 — explorer 우클릭(uri, uris) + editor 우클릭(uri) 양쪽 수용.
         // editor 우클릭이고 텍스트가 선택되어 있으면 path 대신 *스니펫*으로 첨부 —

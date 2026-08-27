@@ -1,0 +1,80 @@
+/**
+ * 확장 자동 업데이트 — **vscode에 의존하지 않는** 순수 판정부.
+ *
+ * 여기에 vscode를 import하지 말 것. 이 파일이 순수하기 때문에 `test/update-version.test.js`가
+ * esbuild로 번들해 그대로 돌릴 수 있다(확장 호스트 스텁 없이). 알림·설치 등 vscode가 필요한
+ * 부분은 `update-notice.ts`에 둔다.
+ *
+ * 설계: docs/adr/0008-server-hosted-client-update.html
+ */
+
+/** 서버가 `session_init.client_update`로 내려주는 배포본 정보. 서버 `client_dist.py`와 짝. */
+export interface ClientUpdateInfo {
+    version: string;
+    filename: string;
+    sha256: string;
+    size: number;
+    /** vsix를 받아 갈 **경로**. 호스트는 내가 붙어 있는 서버에서 파생한다(임의 호스트 금지). */
+    download_path?: string;
+    notes?: string;
+    /** 권고값 — 이보다 낮으면 서버가 기대하는 계약과 어긋날 수 있다. 차단은 하지 않는다. */
+    min_version?: string;
+}
+
+/** `1.2.3` 형태만 받는다. vsix 버전은 언제나 세 자리 숫자다. */
+const VERSION_RE = /^\d+\.\d+\.\d+$/;
+
+export function isValidVersion(v: unknown): v is string {
+    return typeof v === 'string' && VERSION_RE.test(v.trim());
+}
+
+/**
+ * semver 비교(숫자 세 자리 한정). a>b면 1, a<b면 -1, 같으면 0.
+ * 형식이 아닌 값은 **비교하지 않는다** — 판단할 수 없으면 0을 돌려 "새 버전 아님"으로 둔다.
+ * (판단 불가를 "업데이트 있음"으로 처리하면 사용자가 영원히 알림을 본다.)
+ */
+export function compareVersions(a: string, b: string): number {
+    if (!isValidVersion(a) || !isValidVersion(b)) return 0;
+    const pa = a.trim().split('.').map(Number);
+    const pb = b.trim().split('.').map(Number);
+    for (let i = 0; i < 3; i++) {
+        if (pa[i] > pb[i]) return 1;
+        if (pa[i] < pb[i]) return -1;
+    }
+    return 0;
+}
+
+/** 서버가 알려온 버전이 지금 설치본보다 **높은가**. 같거나 낮으면 false. */
+export function isNewerVersion(offered: string, current: string): boolean {
+    return compareVersions(offered, current) > 0;
+}
+
+/**
+ * WS 주소 → HTTP 베이스. `ws://h:8000/ws` → `http://h:8000`, `wss://` → `https://`.
+ *
+ * ⚠ 다운로드 호스트는 **지금 붙어 있는 서버**에서만 파생한다. 매니페스트가 준 URL을 따라가면
+ *   서버 파일 한 줄로 클라를 임의 호스트에 붙일 수 있다(폐쇄망이라도 두지 않을 결합이다).
+ */
+export function httpBaseFrom(serverUrl: string): string {
+    const raw = (serverUrl || '').trim();
+    if (!raw) return '';
+    const base = raw
+        .replace(/^ws:\/\//i, 'http://')
+        .replace(/^wss:\/\//i, 'https://')
+        .replace(/\/+$/, '')
+        .replace(/\/ws$/i, '')
+        .replace(/\/+$/, '');
+    return /^https?:\/\//i.test(base) ? base : `http://${base}`;
+}
+
+/** 다운로드 절대 URL. 경로는 서버가 준 값을 쓰되 **경로 형태**일 때만 받아들인다. */
+export function downloadUrlFrom(serverUrl: string, info: ClientUpdateInfo): string {
+    const base = httpBaseFrom(serverUrl);
+    if (!base) return '';
+    const raw = (info.download_path || '/api/client/download').trim();
+    // 절대 URL(스킴·`//host`)은 거부하고 기본 경로로 되돌린다 — 위 ⚠와 같은 이유.
+    const path = /^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith('//')
+        ? '/api/client/download'
+        : raw.startsWith('/') ? raw : `/${raw}`;
+    return `${base}${path}`;
+}

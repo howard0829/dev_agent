@@ -21,3 +21,7 @@ __pycache__/
 deepassist-vscode/node_modules/
 deepassist-vscode/dist/
 *.vsix
+
+# 서버가 서빙하는 클라이언트 배포본 (build_client.sh --publish 산출물)
+# vsix는 위 *.vsix로 이미 제외되지만 latest.json도 커밋 대상이 아니다 — 빌드 산출물이다.
+/dist/client/

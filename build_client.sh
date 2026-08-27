@@ -7,10 +7,31 @@
 #     기본  deepassist-vscode/   (이 리포에 동봉된 재사용 확장)
 #     없으면 ../dev_agent_client/g-tas-vscode 로 폴백
 #     EXT_DIR 환경변수로 강제 지정 가능:  EXT_DIR=/path/to/ext ./build_client.sh
+#
+#   옵션:
+#     --publish            빌드한 vsix를 서버 배포 디렉토리에 게시한다(확장 자동 업데이트).
+#                          기본 위치 dist/client — 서버의 DEEPASSIST_CLIENT_DIST_DIR와 같아야
+#                          하고, PUBLISH_DIR로 덮어쓸 수 있다.
+#     --notes "<한 줄>"    게시 매니페스트에 표시할 변경 요약(PUBLISH_NOTES와 동일).
+#   관련: docs/adr/0008-server-hosted-client-update.html
 # ──────────────────────────────────────────────────────────────
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+# ── 옵션 ──
+PUBLISH=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --publish) PUBLISH=1 ;;
+        --notes)   shift; PUBLISH_NOTES="${1:-}" ;;
+        --notes=*) PUBLISH_NOTES="${1#--notes=}" ;;
+        -h|--help)
+            sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "알 수 없는 옵션: $1 (--help)"; exit 1 ;;
+    esac
+    shift
+done
 
 GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'; CYAN='\033[0;36m'; NC='\033[0m'
 
@@ -131,6 +152,44 @@ if [ -z "$VSIX_FILE" ]; then
 fi
 VSIX_PATH="$VSCODE_DIR/$(basename "$VSIX_FILE")"
 
+# ── 서버 배포 디렉토리에 게시 (--publish) ──
+# 서버가 이 디렉토리를 /api/client/* 로 서빙하고, 확장은 session_init.client_update로
+# 새 버전을 알게 된다(ADR-0008). 버전·해시의 출처는 여기 하나다 — 서버는 계산하지 않는다.
+PUBLISHED_DIR=""
+if [ "$PUBLISH" = "1" ]; then
+    DIST_DIR="${PUBLISH_DIR:-$SCRIPT_DIR/dist/client}"
+    echo -e "\n${CYAN}🚚 서버 배포 디렉토리에 게시${NC}"
+    mkdir -p "$DIST_DIR"
+    # 이전 vsix는 지운다 — 여러 개가 남으면 매니페스트가 가리키지 않는 파일이 섞여
+    # "어느 것이 최신인가"를 사람이 판단해야 한다(서버는 매니페스트만 본다).
+    find "$DIST_DIR" -maxdepth 1 -name '*.vsix' -type f -delete
+    cp "$VSIX_PATH" "$DIST_DIR/"
+    VSIX_NAME=$(basename "$VSIX_PATH")
+    SHA=$(sha256sum "$DIST_DIR/$VSIX_NAME" | cut -d' ' -f1)
+    SIZE=$(wc -c < "$DIST_DIR/$VSIX_NAME" | tr -d ' ')
+
+    # ⚠ 매니페스트는 **원자적으로** 교체한다. 게시 도중 읽힌 반쪽 JSON은 서버에서
+    #   "배포본 없음"으로 조용히 떨어진다(client_dist.read_manifest).
+    #   JSON 조립은 node에 맡긴다 — notes에 따옴표가 들어와도 깨지지 않게.
+    VSIX_NAME="$VSIX_NAME" VER="$CUR_VER" SHA="$SHA" SIZE="$SIZE" \
+    NOTES="${PUBLISH_NOTES:-}" MINVER="${PUBLISH_MIN_VERSION:-}" \
+    node -e '
+        const m = {
+            version: process.env.VER,
+            filename: process.env.VSIX_NAME,
+            sha256: process.env.SHA,
+            size: Number(process.env.SIZE),
+        };
+        if (process.env.NOTES) m.notes = process.env.NOTES;
+        if (process.env.MINVER) m.min_version = process.env.MINVER;
+        process.stdout.write(JSON.stringify(m, null, 2) + "\n");
+    ' > "$DIST_DIR/latest.json.tmp"
+    mv -f "$DIST_DIR/latest.json.tmp" "$DIST_DIR/latest.json"
+    PUBLISHED_DIR="$DIST_DIR"
+    echo -e "${GREEN}   ✅ ${DIST_DIR}/${VSIX_NAME}${NC}"
+    echo -e "${CYAN}      latest.json — v${CUR_VER} · ${SIZE} bytes · sha256 ${SHA:0:12}…${NC}"
+fi
+
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo -e "${GREEN}✅ 빌드 완료!${NC}"
@@ -141,4 +200,12 @@ echo -e "         또는 VSCode → Extensions → ··· → Install from VSIX.
 echo -e "   ${YELLOW}주소:${NC} 위 주입값으로 자동 연결됩니다 — VSCode 설정은 비워 두세요."
 echo -e "         (gtas.serverUrl에 값이 있으면 주입값보다 **우선**해, 재빌드해도 그 값으로 붙습니다."
 echo -e "          실효 주소·출처는 상태바 툴팁과 출력 채널 'DeepAssist'에서 확인)"
+if [ -n "$PUBLISHED_DIR" ]; then
+    echo -e "   ${YELLOW}배포:${NC} ${PUBLISHED_DIR} — 서버 재기동 없이 즉시 반영됩니다."
+    echo -e "         확인: curl -s http://localhost:8000/api/client/latest"
+    echo -e "         기존 사용자에게는 다음 접속(재연결) 때 업데이트 알림이 뜹니다."
+else
+    echo -e "   ${YELLOW}배포:${NC} --publish 를 주면 서버 배포 디렉토리에 게시되어,"
+    echo -e "         기존 사용자 확장에 업데이트 알림이 뜹니다 (dist/client)."
+fi
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

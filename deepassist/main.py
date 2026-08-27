@@ -11,10 +11,11 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, HTTPException, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
-from . import __version__, config
+from . import __version__, client_dist, config
 from .ws.handler import WSHandler
 from .ws.session import prune_agent_cwd
 
@@ -136,6 +137,33 @@ async def health():
         "ws_ping_interval": config.WS_PING_INTERVAL,
         "ws_ping_timeout": config.WS_PING_TIMEOUT,
     }
+
+
+# ── 클라이언트 vsix 배포 (확장 자동 업데이트) ─────────────────────────────────
+# 폐쇄망이라 마켓플레이스가 없고, 확장은 이미 이 서버에 붙어 있다. 배포 채널을 서버 자신으로
+# 두면 주소 노브(GTAS_SERVER_URL) 하나를 그대로 재사용할 수 있다 — ADR-0008.
+# ⚠ 파일 IO는 to_thread로 offload한다(다중 클라 · 단일 이벤트 루프).
+
+@app.get("/api/client/latest")
+async def client_latest():
+    """최신 확장 빌드의 매니페스트. 배포본이 없으면 404(정상 상태 — 아직 안 올린 것)."""
+    manifest = await asyncio.to_thread(client_dist.read_manifest, config.CLIENT_DIST_DIR)
+    if not manifest:
+        raise HTTPException(status_code=404, detail="배포된 클라이언트 빌드가 없습니다")
+    return client_dist.update_payload(manifest)
+
+
+@app.get("/api/client/download")
+async def client_download():
+    """최신 vsix 바이트. 응답 조립을 FileResponse에 맡겨 루프를 막지 않는다."""
+    manifest = await asyncio.to_thread(client_dist.read_manifest, config.CLIENT_DIST_DIR)
+    if not manifest:
+        raise HTTPException(status_code=404, detail="배포된 클라이언트 빌드가 없습니다")
+    return FileResponse(
+        client_dist.vsix_path(config.CLIENT_DIST_DIR, manifest),
+        media_type="application/octet-stream",
+        filename=manifest["filename"],
+    )
 
 
 def main() -> None:
