@@ -61,6 +61,31 @@ async def _drain_retired(retired: list[asyncio.Task]) -> None:
                            _RETIRED_DRAIN_SECONDS)
 
 
+def _log_client_version(payload: dict, manifest: dict | None) -> None:
+    """접속한 확장의 버전을 남긴다. **최소 요구 미달일 때만 WARNING**이다.
+
+    ⚠ 기본 로그 레벨이 WARNING이라 INFO 줄은 평소에 보이지 않는다. 그래서 "구버전이 붙어
+      있다"처럼 **조치가 필요한 경우에만** WARNING으로 올린다(`min_version`은 게시자가
+      명시적으로 넣었을 때만 있으므로 기본 상태에서는 이 경로 자체가 없다).
+      전수 파악이 필요하면 `DEEPASSIST_LOG_LEVEL=INFO`로 띄운다.
+    """
+    reported = str(payload.get("client_version", "")).strip()
+    latest = (manifest or {}).get("version", "")
+    if not reported:
+        logger.info("클라이언트 접속 — 버전 미보고(구버전 확장)%s",
+                    f" · 게시본 v{latest}" if latest else "")
+        return
+
+    min_version = (manifest or {}).get("min_version", "")
+    if min_version and client_dist.compare_versions(reported, min_version) < 0:
+        logger.warning(
+            "구버전 클라이언트 접속 — v%s (서버 최소 요구 v%s · 게시본 v%s)",
+            reported, min_version, latest or "-")
+        return
+    logger.info("클라이언트 접속 — v%s%s", reported,
+                f" (게시본 v{latest})" if latest else "")
+
+
 class WSHandler:
     def __init__(self, websocket: WebSocket):
         self.ws = websocket
@@ -86,7 +111,7 @@ class WSHandler:
         # 구버전 확장은 모르는 필드를 무시하므로 종전대로 동작한다. 폴링 스케줄러를 클라에
         # 새로 만들지 않기 위해 이미 있는 핸드셰이크에 얹었다 — 접속·재접속마다 확인된다.
         # ⚠ 파일 IO는 to_thread로 — 여기서 막으면 *모든* 세션의 루프가 함께 멈춘다.
-        manifest = await asyncio.to_thread(client_dist.read_manifest, config.CLIENT_DIST_DIR)
+        manifest = await asyncio.to_thread(client_dist.read_manifest, config.CLIENT_DIST_DIR)   # 접속 시점 스냅샷(연결 단위 지역 변수)
         if manifest:
             init_payload["client_update"] = client_dist.update_payload(manifest)
         await bridge.send(MT.SESSION_INIT, init_payload)
@@ -170,6 +195,10 @@ class WSHandler:
 
                 elif mtype == MT.WORKSPACE_METADATA:
                     session.workspace_meta = payload
+                    # 누가 몇 버전으로 붙어 있는가 — 서버만 갱신된 상태에서 "왜 나만 안 되나"를
+                    # 가리는 첫 단서다. 클라 버전은 workspace_metadata에 실려 온다(구버전
+                    # 확장은 필드가 없다 — 그것도 정보다).
+                    _log_client_version(payload, manifest)
 
                 elif mtype == MT.SESSION_RESET:
                     if run_task and not run_task.done():

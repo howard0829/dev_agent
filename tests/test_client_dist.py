@@ -139,3 +139,26 @@ def test_update_payload_adds_path_only(tmp_path):
     assert payload["download_path"] == client_dist.DOWNLOAD_PATH
     assert "://" not in payload["download_path"]
     assert payload["version"] == manifest["version"]
+
+
+# ── 접속 클라 버전 판정 (서버 로그의 INFO/WARNING을 가른다) ───────────────────
+
+@pytest.mark.parametrize("a,b,expected", [
+    ("1.0.3", "1.0.2", 1),
+    ("1.0.2", "1.0.3", -1),
+    ("1.0.2", "1.0.2", 0),
+    ("1.0.10", "1.0.9", 1),      # 문자열 비교였다면 뒤집힌다
+    ("1.2.0", "1.10.0", -1),
+])
+def test_compare_versions(a, b, expected):
+    assert client_dist.compare_versions(a, b) == expected
+
+
+@pytest.mark.parametrize("a,b", [("", "1.0.0"), ("1.0", "1.0.0"), ("v1.0.0", "1.0.0"),
+                                 ("1.0.0", "latest")])
+def test_compare_versions_suspends_judgement(a, b):
+    """형식이 아니면 **판단 보류(0)** — 모르는 것을 '낮다'로 단정하면 거짓 경고가 쏟아진다.
+
+    버전을 아예 보고하지 않는 구버전 확장이 실제로 있다(필드가 없던 시절의 vsix).
+    """
+    assert client_dist.compare_versions(a, b) == 0

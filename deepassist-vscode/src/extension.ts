@@ -307,6 +307,10 @@ export async function activate(context: vscode.ExtensionContext) {
             void (async () => {
                 try {
                     const meta = await buildWorkspaceMetadata();
+                    // 설치된 확장 버전을 함께 보고한다 — 서버 로그에서 구버전 접속을 가린다.
+                    // 여기서 붙이는 이유: buildWorkspaceMetadata는 실측 전용이라 확장
+                    // 컨텍스트를 모른다(그 함수에 context를 끌어들이지 않는다).
+                    meta.client_version = String(context.extension?.packageJSON?.version || '');
                     // 실측을 기다리는 동안 끊겼을 수 있다 — 죽은 소켓에 쏘지 않는다.
                     if (!wsClient.isConnected) return;
                     wsClient.sendWorkspaceMetadata(meta);

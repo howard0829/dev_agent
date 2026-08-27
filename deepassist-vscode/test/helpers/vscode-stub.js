@@ -30,6 +30,7 @@ const state = {
     clipboard: '',
     opened: [],             // openExternal 대상
     progress: [],           // 진행률 메시지
+    config: {},             // 설정값 {'gtas.autoUpdate': 'auto', ...}
 };
 
 function takePick() { return state.picks.length ? state.picks.shift() : undefined; }
@@ -50,7 +51,15 @@ const vscode = {
                 return out;
             },
         },
-        getConfiguration() { return { get: (_k, d) => d }; },
+        getConfiguration(section) {
+            return {
+                get(key, dflt) {
+                    const full = section ? `${section}.${key}` : key;
+                    return Object.prototype.hasOwnProperty.call(state.config, full)
+                        ? state.config[full] : dflt;
+                },
+            };
+        },
     },
     window: {
         async withProgress(_opts, task) {
@@ -96,6 +105,7 @@ vscode.__state = state;
 vscode.__reset = () => {
     state.calls = []; state.executeThrows = null; state.picks = [];
     state.messages = []; state.clipboard = ''; state.opened = []; state.progress = [];
+    state.config = {};
 };
 
 module.exports = vscode;

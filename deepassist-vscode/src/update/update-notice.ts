@@ -24,6 +24,18 @@ import {
 /** "이 버전은 건너뛴다"를 기억하는 globalState 키. 값은 건너뛴 버전 문자열. */
 const SKIP_KEY = 'deepassist.skippedUpdateVersion';
 
+/** `gtas.autoUpdate` — 새 버전이 게시됐을 때 무엇을 할 것인가. */
+export type UpdateMode = 'prompt' | 'auto' | 'off';
+
+/**
+ * 설정값을 **판정 시점에** 읽는다(생성자에 캐시하지 않는다) — 사용자가 설정을 바꾸면
+ * 창을 다시 열지 않아도 다음 접속부터 그대로 적용돼야 한다.
+ */
+function readMode(): UpdateMode {
+    const raw = String(vscode.workspace.getConfiguration('gtas').get('autoUpdate', 'prompt'));
+    return raw === 'auto' || raw === 'off' ? raw : 'prompt';
+}
+
 export class UpdateNotifier {
     private latest: ClientUpdateInfo | null = null;
     /** 이 창에서 이미 알린 버전 — 재연결마다 같은 알림이 다시 뜨는 것을 막는다. */
@@ -98,20 +110,40 @@ export class UpdateNotifier {
         // 서버가 요구하는 최소 버전보다 낮으면 "선택"이 아니라 "필요"다 — 문구를 달리한다.
         const stale = isValidVersion(info.min_version)
             && isNewerVersion(info.min_version as string, current);
+        // 수동 확인은 사용자가 지금 요청한 것이므로 모드를 따르지 않고 **항상 묻는다**.
+        const mode: UpdateMode = manual ? 'prompt' : readMode();
 
         if (!manual) {
             if (this.notified === info.version) return;   // 재연결마다 뜨지 않게
             const skipped = this.context.globalState.get<string>(SKIP_KEY, '');
+            // ⚠ `auto`에서도 건너뛰기를 존중한다. 사용자가 명시적으로 거른 버전을 자동으로
+            //   깔아 버리면 "설정을 무시당했다"가 된다.
             if (skipped === info.version && !stale) {
-                this.logger.log(`업데이트: v${info.version} — 사용자가 건너뛰기로 지정함`);
+                this.logger.log(
+                    `업데이트: v${info.version} — 사용자가 건너뛰기로 지정함 (mode=${mode})`);
+                return;
+            }
+            // `off`여도 **서버 최소 요구 미달이면 알린다** — 그대로 두면 사용자는 왜 안 되는지
+            // 알 방법이 없다. 그 밖에는 조용히 지나가되 근거는 남긴다.
+            if (mode === 'off' && !stale) {
+                this.logger.log(
+                    `업데이트: v${info.version} 사용 가능하지만 gtas.autoUpdate=off — 알리지 않음`);
                 return;
             }
             this.notified = info.version;
         }
 
         this.logger.log(
-            `업데이트: 새 버전 v${info.version} 사용 가능 (설치 v${current}`
+            `업데이트: 새 버전 v${info.version} 사용 가능 (설치 v${current} · mode=${mode}`
             + `${stale ? ' · 서버 최소 요구 v' + info.min_version : ''})`);
+
+        // auto — 묻지 않고 바로 설치한다. 리로드는 여전히 **제안만** 한다(턴 게이트 동일).
+        // ⚠ 실패는 auto에서도 알린다. 조용히 실패하면 사용자는 영원히 구버전으로 남는다.
+        if (mode === 'auto') {
+            this.logger.log(`업데이트: gtas.autoUpdate=auto — 확인 없이 설치를 시작합니다`);
+            await this.update(info);
+            return;
+        }
 
         const detail = info.notes ? ` — ${info.notes}` : '';
         const message = stale

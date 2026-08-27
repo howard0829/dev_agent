@@ -61,6 +61,11 @@ export interface WorkspaceMetadata {
     /** 실측된 인터프리터 경로. 하나도 못 찾았으면 null. */
     interpreters: InterpreterPaths | null;
     protocol_version: number;
+    /**
+     * 설치된 확장 버전(`package.json`). 서버가 "누가 몇 버전으로 붙어 있나"를 로그로
+     * 남기는 데 쓴다 — 구버전 확장은 이 필드가 없고, 서버는 그것도 정보로 취급한다.
+     */
+    client_version?: string;
 }
 
 export interface WSMessage {

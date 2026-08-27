@@ -16,7 +16,7 @@
     <span class="status accepted">채택됨</span>
     <span class="tag">기안일 <b>2026-08-27</b></span>
     <span class="tag">영역 <b>배포 · vscode-client</b></span>
-    <span class="tag">클라 <b>v1.0.2 → v1.0.3</b></span>
+    <span class="tag">클라 <b>v1.0.2 → v1.0.4</b></span>
   </div>
 </header>
 
@@ -87,6 +87,21 @@
   <b>턴 종료(<code>agent_complete</code>)와 재접속(<code>session_init</code>) 양쪽</b>에서 다시
   묻는다 — 턴 도중 끊기면 <code>agent_complete</code>가 영영 오지 않기 때문이다.</li>
 
+  <li><b>동작은 <code>gtas.autoUpdate</code> 하나로 고른다</b> — <code>prompt</code>(기본) ·
+  <code>auto</code>(묻지 않고 설치, 리로드만 제안) · <code>off</code>. 규칙 셋을 함께 고정한다:
+  <b>①</b> <code>off</code>여도 <b>서버 최소 요구 미달이면 알린다</b>(그대로 두면 사용자는 왜
+  안 되는지 알 방법이 없다 — <code>off</code>는 편의 설정이지 계약 무시가 아니다).
+  <b>②</b> <code>auto</code>여도 사용자가 <b>건너뛴 버전은 설치하지 않는다</b>(명시적 거절을
+  자동이 덮으면 설정을 무시당한 것이 된다). <b>③</b> 수동 확인
+  (<code>DeepAssist: Check for Update</code>)은 <b>모드와 무관하게 항상 묻는다</b> — 사용자가
+  지금 요청한 행동이기 때문이다. 값은 <b>판정 시점에</b> 읽어 창을 다시 열지 않아도 적용된다.</li>
+
+  <li><b>클라 버전은 클라가 보고한다</b> — <code>workspace_metadata.client_version</code>(가산
+  필드). 서버는 접속마다 한 줄 남기되 <b><code>min_version</code> 미달일 때만 WARNING</b>이다.
+  기본 로그 레벨이 WARNING이라 정상 접속까지 경고로 올리면 <b>진짜 경고가 묻힌다</b>. 버전을
+  아예 보고하지 않는 구버전 확장은 그 사실만 INFO로 남긴다 — 모르는 것을 "낮다"로 단정하지
+  않는다(<code>compare_versions</code>는 형식 위반에 판단을 보류한다).</li>
+
   <li><b><code>min_version</code>은 권고다.</b> 서버는 구버전 클라를 차단하지 않는다 — 와이어
   계약은 추가만 한다는 규칙과, "접속은 되는데 이유를 모르는 거부"가 더 나쁘다는 판단.
   클라는 이 값보다 낮을 때 알림 문구만 <b>경고</b>로 바꾸고 "건너뛰기"를 감춘다.</li>
@@ -103,7 +118,8 @@
       (끊기면 그 턴이 취소된다 — ADR-0007). 실패하면 받아 둔 파일을 남기고 수동 경로를 연다</td>
       <td><b>구현됨</b> (클라 v1.0.3)</td></tr>
   <tr><td>3</td><td><code>gtas.autoUpdate</code>(<code>prompt</code>/<code>auto</code>/<code>off</code>) ·
-      접속 클라 버전 서버 로깅</td><td>예정</td></tr>
+      접속 클라 버전 서버 로깅(<code>workspace_metadata.client_version</code>)</td>
+      <td><b>구현됨</b> (클라 v1.0.4)</td></tr>
 </table>
 
 <h2>결과</h2>
@@ -188,6 +204,13 @@
   <b>턴 실행 중 리로드 제안 금지 → 턴 종료 시 제안</b> · <b>턴 도중 끊김 → 재접속에서 재질의</b> ·
   설치 실패 시 수동 경로. <b>음성 대조 확인</b> — 턴 게이트·재접속 재시도·건너뛰기를 각각
   무력화하면 3건 실패.</li>
+  <li><code>tests/test_client_version_log.py</code>(신설, 6건) — 정상 접속은 INFO ·
+  <b>최소 요구 미달만 WARNING</b> · 경계값(같으면 경고 아님) · 버전 미보고 · 게시본 없음 ·
+  형식 위반. <b>음성 대조 확인</b> — 판정을 "항상 경고"로 바꾸면 4건 실패.
+  <code>compare_versions</code> 5+4건도 함께(문자열 비교로 되돌리면 6건 실패).</li>
+  <li><code>update-notice.test.js</code>에 모드 5건 추가 — <code>auto</code> 무질의 설치 ·
+  <code>auto</code>에서도 건너뛰기 존중 · <code>off</code> 침묵 · <b><code>off</code>여도 최소
+  요구 미달이면 경고</b> · <code>off</code>에서도 수동 확인 동작.</li>
   <li><b>미확인</b> — 실제 VSCode에서의 알림 표시·설치·리로드(확장 호스트 필요).
   특히 <code>workbench.extensions.installExtension</code>이 파일 <code>Uri</code>를 받는 동작은
   <b>공식 API 문서에 없는 내장 명령</b>에 대한 의존이다(코드에 그렇게 표시했다).</li>

@@ -2,7 +2,7 @@
   "name": "deepassist",
   "displayName": "DeepAssist",
   "description": "AI 코딩 에이전트/오케스트레이터의 VSCode 클라이언트. 서버(DeepAssist)에 WebSocket으로 연결해 파일·셸 도구를 내 PC에서 실행하고, 병렬 서브에이전트를 실시간으로 표시합니다.",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "publisher": "gtas",
   "author": {
     "name": "kdkim",
@@ -130,6 +130,16 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "WebSocket 압축(permessage-deflate) 사용 여부. 기본 켜짐.\n\n사내 프록시/L7 장비 중 일부가 압축 프레임을 잘못 다뤄 **연결이 턴 중간에 끊기는** 경우가 있습니다. 끊김이 잦다면 이 값을 꺼서 재현율이 달라지는지 확인하세요(원인 판별용 노브이며, 끄는 것이 정답이라는 뜻은 아닙니다). 변경 후 창을 다시 로드해야 적용됩니다."
+        },
+        "gtas.autoUpdate": {
+          "type": "string",
+          "enum": [
+            "prompt",
+            "auto",
+            "off"
+          ],
+          "default": "prompt",
+          "markdownDescription": "서버에 새 확장 버전이 게시됐을 때의 동작.\n\n- `prompt` (기본): 알림을 띄우고 사용자가 `지금 업데이트`를 누르면 설치합니다.\n- `auto`: 묻지 않고 내려받아 설치한 뒤 **창 리로드만** 제안합니다. (에이전트 턴이 도는 동안에는 리로드를 제안하지 않습니다.)\n- `off`: 자동으로 알리지 않습니다. 명령 `DeepAssist: Check for Update`로는 언제든 확인할 수 있고, **서버가 요구하는 최소 버전보다 낮으면 그때는 알립니다**(그대로 두면 왜 안 되는지 알 수 없기 때문).\n\n`이 버전 건너뛰기`로 건너뛴 버전은 `auto`에서도 설치하지 않습니다."
         },
         "gtas.defaultApp": {
           "type": "string",

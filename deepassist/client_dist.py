@@ -103,6 +103,20 @@ def read_manifest(dist_dir: str | Path) -> dict | None:
     return out
 
 
+def compare_versions(a: str, b: str) -> int:
+    """`N.N.N` 두 개를 숫자로 비교. a>b면 1, a<b면 -1, 같으면 0.
+
+    ⚠ 형식이 아닌 값은 **비교하지 않고 0**을 돌려준다(판단 보류). 모르는 것을 "낮다"로
+      단정하면 구버전 경고가 거짓으로 쏟아진다 — 버전을 아예 보고하지 않는 구버전 확장이
+      실제로 있다.
+    """
+    if not (_VERSION_RE.match(a.strip()) and _VERSION_RE.match(b.strip())):
+        return 0
+    pa = [int(x) for x in a.strip().split(".")]
+    pb = [int(x) for x in b.strip().split(".")]
+    return (pa > pb) - (pa < pb)
+
+
 def vsix_path(dist_dir: str | Path, manifest: dict) -> Path:
     """매니페스트가 가리키는 vsix의 절대 경로. `read_manifest`가 검증한 값만 넘길 것."""
     return Path(dist_dir) / manifest["filename"]

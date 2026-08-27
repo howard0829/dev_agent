@@ -190,6 +190,11 @@ curl -s http://localhost:8000/api/client/latest      # 게시 확인 (서버 재
   이미 끝난 상태이고, 턴이 끝나거나 재접속할 때 다시 묻는다.
 - 자동 설치가 실패하면 **받아 둔 파일을 남기고** 사유와 함께 수동 경로(`Install from VSIX...` ·
   설치 명령 복사)를 연다.
+- 동작은 클라 설정 **`gtas.autoUpdate`** 하나로 고른다 — `prompt`(기본, 묻고 설치) ·
+  `auto`(묻지 않고 설치, 리로드만 제안) · `off`. ⚠ `off`여도 **서버가 요구하는 최소 버전보다
+  낮으면 알린다**(`latest.json`의 `min_version`은 `PUBLISH_MIN_VERSION`으로 넣는다).
+- **누가 몇 버전으로 붙어 있나**는 서버 로그에 남는다(`workspace_metadata.client_version`).
+  전수 파악은 `DEEPASSIST_LOG_LEVEL=INFO`, 기본 레벨에서는 **최소 요구 미달만 WARNING**으로 뜬다.
 - ⚠ **`package.json`의 `version`을 올리지 않으면 아무에게도 알림이 가지 않는다.** VSCode도
   같은 버전 vsix를 업데이트로 보지 않는다.
 - 게시본이 없으면(`latest.json` 없음·깨짐·vsix 크기 불일치) 서버는 **아무 필드도 내려보내지

@@ -235,6 +235,14 @@ curl -s http://localhost:8000/api/client/latest      # 게시 확인 (서버 재
   창 리로드를 제안한다(턴이 도는 중이면 끝날 때까지 제안을 미룬다). 게시 위치는 <code>.env</code>의 <code>DEEPASSIST_CLIENT_DIST_DIR</code>(기본
   <code>dist/client</code>)이고, 빌드 머신이 서버와 다르면 <code>PUBLISH_DIR</code>로 맞춘다.
   결정·기각안은 <a href="../adr/0008-server-hosted-client-update.html">ADR-0008</a>.</p>
+  <p>사용자 쪽 동작은 설정 <code>gtas.autoUpdate</code>로 갈린다 — <code>prompt</code>(기본) ·
+  <code>auto</code>(묻지 않고 설치) · <code>off</code>. <b><code>off</code>여도 게시본의
+  <code>min_version</code>보다 낮으면 알린다</b>(<code>PUBLISH_MIN_VERSION=1.0.3
+  ./build_client.sh --publish</code>로 넣는다).</p>
+  <p><b>누가 구버전인가</b>는 서버 로그로 본다 — 확장이 접속할 때
+  <code>workspace_metadata.client_version</code>을 보고하고, 서버는 <b>최소 요구 미달일 때만
+  WARNING</b>으로 올린다(기본 레벨이 WARNING이라 정상 접속까지 경고로 올리면 진짜 경고가
+  묻힌다). 전수 파악이 필요하면 <code>DEEPASSIST_LOG_LEVEL=INFO</code>로 띄운다.</p>
   <div class="warn box">
     <p>⚠ <b><code>deepassist-vscode/package.json</code>의 <code>version</code>을 올리지 않으면
     아무에게도 알림이 가지 않는다.</b> VSCode도 같은 버전 vsix를 업데이트로 보지 않는다.</p>

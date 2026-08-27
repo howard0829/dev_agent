@@ -160,6 +160,67 @@ test('턴 도중 끊겨도 재접속(session_init)에서 리로드를 다시 묻
     } finally { await srv.close(); }
 });
 
+test('gtas.autoUpdate=auto — 묻지 않고 설치하고 리로드만 제안한다', async () => {
+    const srv = await serve();
+    const { notifier } = fixture(srv.wsUrl);
+    try {
+        vscode.__state.config['gtas.autoUpdate'] = 'auto';
+        vscode.__state.picks = ['나중에'];      // 리로드 제안에 대한 답
+        await notifier.handleSessionInit({ client_update: update() });
+
+        // 설치 여부를 묻는 알림은 없어야 한다.
+        assert.ok(!texts().some((t) => /새 버전/.test(t)), 'auto인데 설치를 물었다');
+        assert.strictEqual(
+            vscode.__state.calls.filter((c) => c.command === 'workbench.extensions.installExtension').length,
+            1, 'auto인데 설치하지 않았다');
+        assert.ok(texts().some((t) => /다시 로드하면 적용/.test(t)), '리로드 제안이 없다');
+    } finally { await srv.close(); }
+});
+
+test('gtas.autoUpdate=auto여도 건너뛴 버전은 설치하지 않는다', async () => {
+    const srv = await serve();
+    const { notifier, store } = fixture(srv.wsUrl);
+    try {
+        // 사용자가 명시적으로 거른 버전을 자동으로 깔면 설정을 무시당한 것이 된다.
+        store.set('deepassist.skippedUpdateVersion', '1.0.3');
+        vscode.__state.config['gtas.autoUpdate'] = 'auto';
+        await notifier.handleSessionInit({ client_update: update() });
+        assert.deepStrictEqual(vscode.__state.messages, []);
+        assert.deepStrictEqual(vscode.__state.calls, []);
+    } finally { await srv.close(); }
+});
+
+test('gtas.autoUpdate=off — 알리지도 설치하지도 않는다', async () => {
+    const { notifier } = fixture();
+    vscode.__state.config['gtas.autoUpdate'] = 'off';
+    await notifier.handleSessionInit({ client_update: update() });
+    assert.deepStrictEqual(vscode.__state.messages, []);
+    assert.deepStrictEqual(vscode.__state.calls, []);
+});
+
+test('off여도 서버 최소 요구 미달이면 알린다', async () => {
+    // 그대로 두면 사용자는 "왜 안 되는지"를 알 방법이 없다 — off는 편의 설정이지
+    // 서버와의 계약을 무시하겠다는 뜻이 아니다.
+    const { notifier } = fixture();
+    vscode.__state.config['gtas.autoUpdate'] = 'off';
+    vscode.__state.picks = ['나중에'];
+    await notifier.handleSessionInit({ client_update: update({ min_version: '1.0.3' }) });
+    assert.strictEqual(vscode.__state.messages.length, 1);
+    assert.strictEqual(vscode.__state.messages[0].kind, 'warn');
+});
+
+test('off여도 수동 확인(checkNow)은 동작한다', async () => {
+    // 사용자가 지금 요청한 것이므로 모드를 따르지 않는다.
+    const { notifier } = fixture();
+    vscode.__state.config['gtas.autoUpdate'] = 'off';
+    vscode.__state.picks = ['나중에'];
+    await notifier.handleSessionInit({ client_update: update() });
+    assert.deepStrictEqual(vscode.__state.messages, []);
+    await notifier.checkNow();
+    assert.strictEqual(vscode.__state.messages.length, 1);
+    assert.ok(vscode.__state.messages[0].items.includes('지금 업데이트'));
+});
+
 test('설치가 실패하면 사유를 드러내고 수동 경로를 준다', async () => {
     const srv = await serve();
     const { notifier } = fixture(srv.wsUrl);

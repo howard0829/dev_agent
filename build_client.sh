@@ -13,6 +13,13 @@
 #                          기본 위치 dist/client — 서버의 DEEPASSIST_CLIENT_DIST_DIR와 같아야
 #                          하고, PUBLISH_DIR로 덮어쓸 수 있다.
 #     --notes "<한 줄>"    게시 매니페스트에 표시할 변경 요약(PUBLISH_NOTES와 동일).
+#
+#   게시 관련 환경변수:
+#     PUBLISH_DIR          게시 위치(기본 dist/client). 서버의 DEEPASSIST_CLIENT_DIST_DIR와 맞춘다.
+#     PUBLISH_NOTES        --notes와 동일.
+#     PUBLISH_MIN_VERSION  서버가 요구하는 **최소 클라 버전**(권고값). 이보다 낮은 확장에는
+#                          업데이트 알림이 경고로 뜨고(자동 업데이트를 꺼 뒀어도 뜬다),
+#                          서버 접속 로그도 WARNING이 된다. 접속 차단은 하지 않는다.
 #   관련: docs/adr/0008-server-hosted-client-update.html
 # ──────────────────────────────────────────────────────────────
 set -e
