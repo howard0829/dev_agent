@@ -181,8 +181,40 @@ code --install-extension deepassist-vscode/<파일>.vsix
 curl -s http://localhost:8000/api/client/latest      # 게시 확인 (서버 재기동 불필요)
 ```
 
-- 게시 위치는 `.env`의 `DEEPASSIST_CLIENT_DIST_DIR`(기본 `dist/client`). 빌드 머신과 서버가
-  다르면 `PUBLISH_DIR=/서버/경로 ./build_client.sh --publish`로 맞춘다.
+#### vsix는 어디에 두나
+
+**손으로 복사하지 말 것** — `latest.json`(버전·sha256·크기)이 vsix와 정확히 맞지 않으면 서버가
+그 배포본을 **아예 무시한다**(무시한 이유는 서버 로그에 warning으로 남는다). 위 `--publish`가
+복사·매니페스트 생성·이전 vsix 정리를 한 번에 한다.
+
+```
+dist/client/                      ← 서버가 서빙하는 곳 (DEEPASSIST_CLIENT_DIST_DIR)
+├── deepassist-1.0.5.vsix         ← /api/client/download 가 내보내는 실체 (한 개만 둔다)
+└── latest.json                   ← 서버가 먼저 읽는 매니페스트
+
+deepassist-vscode/*.vsix          ← 패키징 원본. 서버는 보지 않는다(쌓이면 지워도 됨)
+```
+
+**빌드 머신과 서버가 다르면** 둘 중 하나로 맞춘다. `.env`가 있는 머신에서 빌드해야 서버 주소가
+구워지므로 보통은 서버에서 빌드한다.
+
+```bash
+# ① 게시 위치를 서버 경로로 지정 (마운트되어 있을 때)
+PUBLISH_DIR=/srv/deepassist/dist/client ./build_client.sh --publish
+
+# ② 두 파일을 함께 옮긴다 — vsix만 옮기면 매니페스트가 어긋나 무시된다
+scp dist/client/deepassist-1.0.5.vsix <서버>:/srv/deepassist/dist/client/   # vsix 먼저
+scp dist/client/latest.json           <서버>:/srv/deepassist/dist/client/   # 매니페스트 나중
+```
+
+②의 순서를 지킬 것 — 매니페스트가 먼저 도착하면 잠깐 동안 **없는 파일을 가리키고**, 그 사이
+접속한 사용자에게는 알림이 나가지 않는다(서버가 걸러낸다).
+
+게시 위치는 `.env`의 `DEEPASSIST_CLIENT_DIST_DIR`가 유일한 기준이고, 서버 재기동은 필요 없다
+(요청마다 읽는다). `curl`이 404면 **서버가 그 디렉토리를 못 읽고 있는 것**이다.
+
+#### 사용자 쪽 동작
+
 - 사용자는 **다음 접속(재연결) 때** 알림을 받는다 — `session_init`에 최신 버전이 실려 온다.
   `지금 업데이트`를 누르면 확장이 직접 내려받아 **sha256·크기를 검증하고 설치**한 뒤 창 리로드를
   제안한다. 클릭 두 번이면 끝이고, `code` CLI도 관리자 권한도 필요 없다.
@@ -197,8 +229,6 @@ curl -s http://localhost:8000/api/client/latest      # 게시 확인 (서버 재
   전수 파악은 `DEEPASSIST_LOG_LEVEL=INFO`, 기본 레벨에서는 **최소 요구 미달만 WARNING**으로 뜬다.
 - ⚠ **`package.json`의 `version`을 올리지 않으면 아무에게도 알림이 가지 않는다.** VSCode도
   같은 버전 vsix를 업데이트로 보지 않는다.
-- 게시본이 없으면(`latest.json` 없음·깨짐·vsix 크기 불일치) 서버는 **아무 필드도 내려보내지
-  않는다.** 이유는 서버 로그에 warning으로 남는다.
 
 ---
 
