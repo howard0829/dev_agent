@@ -153,7 +153,7 @@ VLLM_MODELS='["minimax-m2.5"]'
 ## 클라이언트(VSCode 확장) 설치
 
 ```bash
-./build_client.sh                                   # Node.js 20 LTS+ → deepassist-vscode/*.vsix
+./build_client.sh                                   # Node.js 20 LTS+ → vsix + dist/client 게시
 code --install-extension deepassist-vscode/<파일>.vsix
 ```
 
@@ -179,18 +179,21 @@ code --install-extension deepassist-vscode/<파일>.vsix
 [체크리스트](docs/ops/client-update-test.html)를 따른다(확장 호스트가 있어야 확인되는 부분).
 
 ```bash
-./build_client.sh --publish --notes "무엇이 바뀌었는지 한 줄"
+./build_client.sh --notes "무엇이 바뀌었는지 한 줄"   # 빌드 + 게시(기본 동작)
 curl -s http://localhost:8000/api/client/latest      # 게시 확인 (서버 재기동 불필요)
 ```
+
+**게시는 빌드의 일부다** — 옵션 없이 실행해도 자동 업데이트 구조가 만들어진다.
+⚠ 그 서버에 접속 중인 **전원**이 다음 접속 때 알림을 받으므로, 빌드만 하려면 `--no-publish`.
 
 #### vsix는 어디에 두나
 
 **손으로 복사하지 말 것** — `latest.json`(버전·sha256·크기)이 vsix와 정확히 맞지 않으면 서버가
-그 배포본을 **아예 무시한다**(무시한 이유는 서버 로그에 warning으로 남는다). 위 `--publish`가
+그 배포본을 **아예 무시한다**(무시한 이유는 서버 로그에 warning으로 남는다). `build_client.sh`가
 복사·매니페스트 생성·이전 vsix 정리를 한 번에 한다.
 
 ```
-dist/client/                      ← 서버가 서빙하는 곳 (DEEPASSIST_CLIENT_DIST_DIR)
+dist/client/                      ← build_client.sh가 만든다 (DEEPASSIST_CLIENT_DIST_DIR)
 ├── deepassist-1.0.5.vsix         ← /api/client/download 가 내보내는 실체 (한 개만 둔다)
 └── latest.json                   ← 서버가 먼저 읽는 매니페스트
 
@@ -202,7 +205,7 @@ deepassist-vscode/*.vsix          ← 패키징 원본. 서버는 보지 않는�
 
 ```bash
 # ① 게시 위치를 서버 경로로 지정 (마운트되어 있을 때)
-PUBLISH_DIR=/srv/deepassist/dist/client ./build_client.sh --publish
+PUBLISH_DIR=/srv/deepassist/dist/client ./build_client.sh
 
 # ② 두 파일을 함께 옮긴다 — vsix만 옮기면 매니페스트가 어긋나 무시된다
 scp dist/client/deepassist-1.0.5.vsix <서버>:/srv/deepassist/dist/client/   # vsix 먼저
@@ -261,8 +264,8 @@ curl http://localhost:8000/api/health
 python -m compileall -q deepassist rag              # 문법 검사 (하위 폴더 전부)
 bash -n start.sh build_client.sh                    # 스크립트 문법 검사
 pip install -r requirements-dev.txt && python -m pytest tests/ -q   # 테스트 (리포 루트에서)
-./build_client.sh                   # VSCode 확장 → .vsix (Node 20+)
-./build_client.sh --publish         # 빌드 + 서버 배포 디렉토리에 게시(사용자에게 업데이트 알림)
+./build_client.sh                   # VSCode 확장 → .vsix + dist/client 게시 (Node 20+)
+./build_client.sh --no-publish      # 게시 없이 vsix만 (배포 디렉토리를 건드리지 않는다)
 cd deepassist-vscode && npm test    # 클라 테스트 (node --test · jsdom)
 ```
 

@@ -8,10 +8,16 @@
 #     없으면 ../dev_agent_client/g-tas-vscode 로 폴백
 #     EXT_DIR 환경변수로 강제 지정 가능:  EXT_DIR=/path/to/ext ./build_client.sh
 #
+#   빌드하면 **게시까지 한다**(자동 업데이트용 구조 생성):
+#       dist/client/deepassist-<ver>.vsix   서버가 /api/client/download 로 내보내는 실체
+#       dist/client/latest.json             서버가 먼저 읽는 매니페스트(버전·sha256·크기)
+#     위치는 PUBLISH_DIR로 바꾼다 — 서버의 DEEPASSIST_CLIENT_DIST_DIR와 같아야 한다.
+#     ⚠ 게시하면 그 서버에 접속 중인 **전원**이 다음 접속 때 업데이트 알림을 받는다.
+#       빌드만 하려면 --no-publish.
+#
 #   옵션:
-#     --publish            빌드한 vsix를 서버 배포 디렉토리에 게시한다(확장 자동 업데이트).
-#                          기본 위치 dist/client — 서버의 DEEPASSIST_CLIENT_DIST_DIR와 같아야
-#                          하고, PUBLISH_DIR로 덮어쓸 수 있다.
+#     --no-publish         게시하지 않고 vsix만 만든다(배포 디렉토리를 건드리지 않는다).
+#     --publish            (기본 동작 · 호환용으로 남겨 둔 무동작 플래그)
 #     --notes "<한 줄>"    게시 매니페스트에 표시할 변경 요약(PUBLISH_NOTES와 동일).
 #
 #   게시 관련 환경변수:
@@ -27,10 +33,13 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 # ── 옵션 ──
-PUBLISH=0
+# 게시가 **기본값**이다 — 빌드 산출물이 서버가 읽는 구조(dist/client/vsix + latest.json)까지
+# 갖춰져야 "빌드했는데 아무에게도 안 나간다"가 없어진다. 빌드만 필요하면 --no-publish.
+PUBLISH=1
 while [ $# -gt 0 ]; do
     case "$1" in
-        --publish) PUBLISH=1 ;;
+        --publish) PUBLISH=1 ;;        # 기본값 — 예전 문서·스크립트 호환용
+        --no-publish) PUBLISH=0 ;;
         # ⚠ 값이 없으면 여기서 shift하지 않는다 — 인자가 바닥난 상태로 아래 shift가 돌면
         #   set -e가 **아무 메시지도 없이** 스크립트를 죽인다(오타 한 번에 원인 불명 종료).
         --notes)
@@ -38,7 +47,7 @@ while [ $# -gt 0 ]; do
             shift; PUBLISH_NOTES="$1" ;;
         --notes=*) PUBLISH_NOTES="${1#--notes=}" ;;
         -h|--help)
-            sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+            sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "알 수 없는 옵션: $1 (--help)"; exit 1 ;;
     esac
     shift
@@ -163,17 +172,30 @@ if [ -z "$VSIX_FILE" ]; then
 fi
 VSIX_PATH="$VSCODE_DIR/$(basename "$VSIX_FILE")"
 
-# ── 서버 배포 디렉토리에 게시 (--publish) ──
+# ── 서버 배포 디렉토리에 게시 (기본 동작 · --no-publish로 끈다) ──
 # 서버가 이 디렉토리를 /api/client/* 로 서빙하고, 확장은 session_init.client_update로
 # 새 버전을 알게 된다(ADR-0008). 버전·해시의 출처는 여기 하나다 — 서버는 계산하지 않는다.
 PUBLISHED_DIR=""
 if [ "$PUBLISH" = "1" ]; then
     DIST_DIR="${PUBLISH_DIR:-$SCRIPT_DIR/dist/client}"
     echo -e "\n${CYAN}🚚 서버 배포 디렉토리에 게시${NC}"
+    echo -e "${CYAN}   위치: ${DIST_DIR}${NC}"
     mkdir -p "$DIST_DIR"
+
     # 이전 vsix는 지운다 — 여러 개가 남으면 매니페스트가 가리키지 않는 파일이 섞여
     # "어느 것이 최신인가"를 사람이 판단해야 한다(서버는 매니페스트만 본다).
-    find "$DIST_DIR" -maxdepth 1 -name '*.vsix' -type f -delete
+    #
+    # ⚠ **남의 디렉토리를 비우지 않는다.** 게시가 기본 동작이 된 이상, PUBLISH_DIR을 잘못
+    #   가리키면(예: 홈 디렉토리) 그 안의 vsix를 통째로 지우게 된다. 그래서 **우리가 만든
+    #   배포 디렉토리임이 확실할 때만**(비어 있거나 latest.json이 있을 때) 정리한다.
+    STRAY=$(find "$DIST_DIR" -maxdepth 1 -name '*.vsix' -type f | wc -l | tr -d ' ')
+    if [ -f "$DIST_DIR/latest.json" ] || [ "$STRAY" = "0" ]; then
+        find "$DIST_DIR" -maxdepth 1 -name '*.vsix' -type f -delete
+    else
+        echo -e "${YELLOW}   ⚠️  latest.json이 없는데 vsix가 ${STRAY}개 있습니다 — 기존 파일을"
+        echo -e "      지우지 않고 그대로 둡니다. 배포 디렉토리가 맞는지 확인하세요."
+        echo -e "      (서버는 매니페스트만 보므로 남은 파일은 서빙되지 않습니다)${NC}"
+    fi
     cp "$VSIX_PATH" "$DIST_DIR/"
     VSIX_NAME=$(basename "$VSIX_PATH")
     SHA=$(sha256sum "$DIST_DIR/$VSIX_NAME" | cut -d' ' -f1)
@@ -197,8 +219,10 @@ if [ "$PUBLISH" = "1" ]; then
     ' > "$DIST_DIR/latest.json.tmp"
     mv -f "$DIST_DIR/latest.json.tmp" "$DIST_DIR/latest.json"
     PUBLISHED_DIR="$DIST_DIR"
-    echo -e "${GREEN}   ✅ ${DIST_DIR}/${VSIX_NAME}${NC}"
-    echo -e "${CYAN}      latest.json — v${CUR_VER} · ${SIZE} bytes · sha256 ${SHA:0:12}…${NC}"
+    echo -e "${GREEN}   ✅ 자동 업데이트 구조 생성 완료${NC}"
+    echo -e "${CYAN}      ${DIST_DIR}/"
+    echo -e "      ├── ${VSIX_NAME}   (${SIZE} bytes)"
+    echo -e "      └── latest.json    v${CUR_VER} · sha256 ${SHA:0:12}…${NC}"
 fi
 
 echo ""
@@ -216,7 +240,7 @@ if [ -n "$PUBLISHED_DIR" ]; then
     echo -e "         확인: curl -s http://localhost:8000/api/client/latest"
     echo -e "         기존 사용자에게는 다음 접속(재연결) 때 업데이트 알림이 뜹니다."
 else
-    echo -e "   ${YELLOW}배포:${NC} --publish 를 주면 서버 배포 디렉토리에 게시되어,"
-    echo -e "         기존 사용자 확장에 업데이트 알림이 뜹니다 (dist/client)."
+    echo -e "   ${YELLOW}배포:${NC} --no-publish 로 게시를 건너뛰었습니다 — 배포 디렉토리는 그대로입니다."
+    echo -e "         게시하려면 옵션 없이 다시 실행하세요."
 fi
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

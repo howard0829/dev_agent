@@ -343,9 +343,10 @@ URI가 아닌 값(`type="checkbox"`)이 그래서 지워졌다. 면제는 `ADD_U
 ## 빌드
 
 ```bash
-./build_client.sh          # deepassist-vscode/ → .vsix (Node 20 LTS+)
-./build_client.sh --publish  # 빌드 + 서버 게시 → 기존 사용자에게 업데이트 알림 (ADR-0008)
+./build_client.sh            # .vsix + dist/client 게시 → 기존 사용자에게 업데이트 알림 (ADR-0008)
+./build_client.sh --no-publish   # 게시 없이 vsix만
 ```
+⚠ **게시가 기본 동작이다** — 옵션 없이 빌드만 해도 그 서버 사용자 전원에게 알림이 나간다.
 빌드는 형제 리포로 폴백 가능(`EXT_DIR`로 대상 지정). 서버 계약 변경과 짝지어 검증할 것.
 
 ### ⚠ `package.json`의 `version`은 이제 **배포 조건**이다 (`src/update/`)

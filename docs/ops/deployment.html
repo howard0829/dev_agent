@@ -226,9 +226,11 @@ code --install-extension deepassist-vscode/deepassist-0.1.13.vsix
 </div>
 
 <div class="step">
-  <h3>4-1b. 기존 사용자에게 업데이트 알리기 (<code>--publish</code>)</h3>
-<pre><code>./build_client.sh --publish --notes "무엇이 바뀌었는지 한 줄"
+  <h3>4-1b. 기존 사용자에게 업데이트 알리기 (게시는 <b>기본 동작</b>)</h3>
+<pre><code>./build_client.sh --notes "무엇이 바뀌었는지 한 줄"   # 빌드 + 게시
 curl -s http://localhost:8000/api/client/latest      # 게시 확인 (서버 재기동 불필요)</code></pre>
+  <p><b>4-1의 빌드가 곧 게시다</b> — <code>dist/client/</code>에 vsix와
+  <code>latest.json</code>이 만들어진다. 빌드만 하려면 <code>--no-publish</code>.</p>
   <p>게시하면 사용자는 <strong>다음 접속(재연결) 때</strong> 알림을 받는다 —
   <code>session_init.client_update</code>로 최신 버전이 실려 오고, 지금 설치본보다 높을 때만
   뜬다. <code>지금 업데이트</code>를 누르면 확장이 직접 받아 <b>sha256·크기를 검증하고 설치</b>한 뒤

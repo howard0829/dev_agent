@@ -102,8 +102,9 @@
 </header>
 
 <div class="risk box">
-  <p><b>⚠ 운영 서버에 테스트 게시하지 말 것.</b> <code>--publish</code>는 그 서버에 접속 중인
-  <b>전원</b>에게 나간다. 테스트는 아래 §2처럼 <b>별도 배포 디렉토리 + 별도 포트</b>의 두 번째
+  <p><b>⚠ 운영 서버에 테스트 게시하지 말 것.</b> <b>게시는 <code>build_client.sh</code>의 기본
+  동작이다</b> — 옵션 없이 빌드만 해도 그 서버에 접속 중인 <b>전원</b>에게 나간다
+  (빌드만 하려면 <code>--no-publish</code>). 테스트는 아래 §2처럼 <b>별도 배포 디렉토리 + 별도 포트</b>의 두 번째
   인스턴스로 한다. 운영 <code>dist/client</code>는 건드리지 않는다.</p>
 </div>
 
@@ -165,7 +166,7 @@ git worktree remove /tmp/v103                 # 끝나면 정리</code></pre>
 <div class="step">
   <h3>2-1. 테스트 전용 배포 디렉토리에 게시</h3>
 <pre><code>mkdir -p /tmp/da-test/client
-PUBLISH_DIR=/tmp/da-test/client ./build_client.sh --publish --notes "테스트 게시"</code></pre>
+PUBLISH_DIR=/tmp/da-test/client ./build_client.sh --notes "테스트 게시"</code></pre>
 </div>
 
 <div class="step">
@@ -259,7 +260,7 @@ code --install-extension deepassist-vscode/deepassist-1.0.3.vsix
 <div class="step">
   <h3>4-1. 최소 요구 미달 경고 — <code>off</code>여도 떠야 한다</h3>
 <pre><code>PUBLISH_MIN_VERSION=&lt;게시할 버전&gt; PUBLISH_DIR=/tmp/da-test/client \
-  ./build_client.sh --publish</code></pre>
+  ./build_client.sh</code></pre>
   <ul class="chk">
     <li><code>autoUpdate=off</code>인 클라에도 <b>경고(노란) 알림</b>이 뜬다</li>
     <li>그 알림에는 <code>이 버전 건너뛰기</code>가 <b>없다</b></li>
@@ -335,7 +336,8 @@ P</code></pre>
   <li><b>이전 vsix 재설치</b> — <code>code --uninstall-extension gtas.deepassist</code> 후 설치
       (다운그레이드는 제거가 먼저다)</li>
   <li><b>버전을 올려 테스트 서버에만 재게시</b> — <code>package.json</code>의 <code>version</code>을
-      올리고 <code>PUBLISH_DIR=/tmp/da-test/client</code>로 게시</li>
+      올리고 <code>PUBLISH_DIR=/tmp/da-test/client ./build_client.sh</code>
+      (⚠ <code>PUBLISH_DIR</code>를 빼먹으면 <b>운영에 게시된다</b>)</li>
 </ul>
 
 <div class="warn box">
