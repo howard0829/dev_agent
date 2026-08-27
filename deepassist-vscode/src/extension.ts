@@ -49,6 +49,14 @@ export async function activate(context: vscode.ExtensionContext) {
     const bakedServerUrl = (typeof __DEFAULT_SERVER_URL__ === 'string'
         ? __DEFAULT_SERVER_URL__ : '').trim();
     const serverUrl = cfgServerUrl || envServerUrl || bakedServerUrl;
+    // ⚠ **어느 출처가 이겼는지**를 반드시 남긴다. 예전엔 세 경로 중 무엇이 쓰였는지 로그에도
+    //   UI에도 흔적이 없어, `.env`를 새 주소로 고쳐 재빌드해도 settings.json에 남은 옛 값이
+    //   계속 1순위로 이기는 상태를 아무도 판별하지 못했다(2026-08-27 실사고). 값만 찍으면
+    //   같은 일이 반복된다 — 출처가 있어야 "어디를 고쳐야 하는가"가 즉시 나온다.
+    const serverUrlSource = cfgServerUrl ? '설정 gtas.serverUrl'
+        : envServerUrl ? '환경변수 GTAS_SERVER_URL'
+            : bakedServerUrl ? '빌드 주입값(.env GTAS_SERVER_URL)'
+                : '없음';
 
     const auth = new AuthManager(context);
     const token = await auth.ensureAuthenticated(serverUrl);
@@ -93,6 +101,14 @@ export async function activate(context: vscode.ExtensionContext) {
     const logger = new OutputChannelLogger('DeepAssist');
     const statusBar = new GtasStatusBar();
     context.subscriptions.push(statusBar, logger);
+
+    // 실효 서버 주소를 로그와 상태바 툴팁 양쪽에 노출한다 — 출력 채널을 열지 않아도
+    // "지금 어디로 붙고 있는가"가 보여야 옛 주소로 붙는 상황을 사용자가 스스로 알아챈다.
+    logger.log(`서버 URL: ${wsUrl || '(미설정)'} — 출처: ${serverUrlSource}`);
+    statusBar.setServerInfo(wsUrl, serverUrlSource);
+    // 전송 실패·재전송처럼 **사용자가 알아야 하는** WS 사건을 출력 채널로 끌어낸다.
+    // 없으면 tool_result 유실이 console에만 남아 아무도 못 본다.
+    wsClient.setLogger(logger);
 
     // ⚠ 순서 주의: credentials.load()가 `gtas.llmProvider`를 근거로 구 단일 키를 그 프로바이더
     //    칸으로 이관한다. 프로바이더 값을 건드리는 마이그레이션보다 **먼저** 돌아야 한다.

@@ -2173,7 +2173,7 @@ export class ToolExecutor {
             else opts.signal.addEventListener('abort', onAbort, { once: true });
         }
         try {
-            const dispatcher = this._getProxyDispatcher();
+            const dispatcher = await this._getProxyDispatcher();
             const init: Parameters<typeof undiciFetch>[1] = {
                 method: 'GET',
                 redirect: 'follow',
@@ -2273,6 +2273,8 @@ export class ToolExecutor {
 
     // 세션 캐시 — 시스템 CA 추출은 프로세스 spawn이라 매 요청 재실행 금지(한 번만).
     private _caBundle: string[] | null = null;
+    /** 진행 중인 CA 조립(동시 진입 시 공유) — 무거운 시스템 저장소 조회를 1회로 묶는다. */
+    private _caBundlePending: Promise<string[]> | null = null;
 
     /**
      * 신뢰할 CA 풀 구성(세션 1회 캐시). undici(fetch)는 OS 시스템 인증서 저장소를 보지 않고 내장
@@ -2281,11 +2283,19 @@ export class ToolExecutor {
      * ⚠ connect.ca는 기본 저장소를 '대체'하므로 tls.rootCertificates를 반드시 포함한다(누락 시 프록시
      * 미경유 사이트의 공인 CA 신뢰가 깨짐). NODE_EXTRA_CA_CERTS는 undici가 무시하므로 직접 읽어 합친다.
      */
-    private _buildCaBundle(): string[] {
+    private async _buildCaBundle(): Promise<string[]> {
         if (this._caBundle) return this._caBundle;
+        // 비동기가 되면서 **동시 진입**이 가능해졌다 — 웹 도구 두 건이 겹치면 PowerShell을
+        // 두 번 띄운다. 진행 중인 조립을 공유해 실제 실행은 세션당 1회로 유지한다.
+        if (this._caBundlePending) return this._caBundlePending;
+        this._caBundlePending = this._collectCaBundle().finally(() => { this._caBundlePending = null; });
+        return this._caBundlePending;
+    }
+
+    private async _collectCaBundle(): Promise<string[]> {
         const pems: string[] = [];
         try { pems.push(...tls.rootCertificates); } catch { /* 공인 루트 — 대체 방지용 */ }
-        try { pems.push(...this._loadSystemCAs()); } catch { /* 시스템 저장소 실패 무시 */ }
+        try { pems.push(...await this._loadSystemCAs()); } catch { /* 시스템 저장소 실패 무시 */ }
         const extra = (process.env.NODE_EXTRA_CA_CERTS || '').trim();
         if (extra) { try { pems.push(readFileSync(extra, 'utf8')); } catch { /* 경로 오류 무시 */ } }
         // 확장 설정 — 자동 인식이 막히는 정책 환경의 확실한 명시 지정.
@@ -2301,22 +2311,30 @@ export class ToolExecutor {
     /**
      * OS 시스템 신뢰 저장소 → PEM 배열(best-effort, 실패 시 빈 배열). 멀티 OS: Windows(PowerShell)·
      * macOS(security)·Linux(배포판 통합 번들 — 사내 CA는 update-ca-certificates로 병합됨).
-     * curl/bash 합성 없이 execFileSync 직접 호출(멀티 OS 불변식 안전).
+     * curl/bash 합성 없이 execFile 직접 호출(멀티 OS 불변식 안전).
+     *
+     * ⚠ **동기 spawn 금지**(`shell-detector.ts`와 같은 이유). 확장 호스트는 단일 스레드라
+     *   `execFileSync`가 도는 동안 이벤트 루프가 통째로 멈춘다 — 그 사이 WS의 프로토콜 PONG이
+     *   나가지 못해 **서버(uvicorn)가 연결을 끊고**, 25초 도구 heartbeat와 앱 ping도 함께
+     *   멈춘다. 사내망에서는 이 경로가 실제로 무겁다(Windows는 PowerShell로 인증서 저장소를
+     *   전량 열거 — 콜드 스타트만 수 초). 로컬에서 드러나지 않던 끊김의 원인이었다(2026-08-27).
      */
-    private _loadSystemCAs(): string[] {
-        const run = (cmd: string, args: string[]) =>
-            cp.execFileSync(cmd, args, { encoding: 'utf8', timeout: 8000, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+    private async _loadSystemCAs(): Promise<string[]> {
+        const run = (cmd: string, args: string[]) => new Promise<string>((resolve, reject) => {
+            cp.execFile(cmd, args, { encoding: 'utf8', timeout: 8000, maxBuffer: 32 * 1024 * 1024, windowsHide: true },
+                (err, stdout) => (err ? reject(err) : resolve(stdout)));
+        });
         if (process.platform === 'win32') {
             // LocalMachine/CurrentUser의 Root·CA 저장소를 PEM(줄바꿈 포함 base64)으로 내보냄.
             const ps = "$o=@();foreach($s in 'Root','CA'){foreach($sc in 'LocalMachine','CurrentUser'){"
                 + "try{Get-ChildItem \"Cert:\\$sc\\$s\"|%{$b=[Convert]::ToBase64String($_.RawData,'InsertLineBreaks');"
                 + "$o+=\"-----BEGIN CERTIFICATE-----`n$b`n-----END CERTIFICATE-----\"}}catch{}}};$o -join \"`n\"";
-            return this._splitPems(run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps]));
+            return this._splitPems(await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps]));
         }
         if (process.platform === 'darwin') {
-            const sys = run('/usr/bin/security', ['find-certificate', '-a', '-p', '/System/Library/Keychains/SystemRootCertificates.keychain']);
+            const sys = await run('/usr/bin/security', ['find-certificate', '-a', '-p', '/System/Library/Keychains/SystemRootCertificates.keychain']);
             let admin = '';
-            try { admin = run('/usr/bin/security', ['find-certificate', '-a', '-p', '/Library/Keychains/System.keychain']); } catch { /* 관리자 키체인 없음 */ }
+            try { admin = await run('/usr/bin/security', ['find-certificate', '-a', '-p', '/Library/Keychains/System.keychain']); } catch { /* 관리자 키체인 없음 */ }
             return this._splitPems(sys + '\n' + admin);
         }
         for (const p of ['/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/ca-bundle.pem']) {
@@ -2335,8 +2353,8 @@ export class ToolExecutor {
      * 환경변수·확장 `deepassist.tls.rejectUnauthorized`를 존중. 사내 SSL 인터셉션 TLS 검증 실패를
      * 근본 해결하는 지점(undici가 시스템 CA를 안 봐서 나던 unable to verify the first certificate).
      */
-    private _getProxyDispatcher(): Dispatcher | undefined {
-        const ca = this._buildCaBundle();
+    private async _getProxyDispatcher(): Promise<Dispatcher | undefined> {
+        const ca = await this._buildCaBundle();
         const cfgBool = (section: string, key: string, dflt: boolean) => {
             try { return vscode.workspace.getConfiguration(section).get<boolean>(key, dflt); }
             catch { return dflt; }

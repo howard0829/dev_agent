@@ -93,6 +93,15 @@ VSCode API 계열)는 밀리초 단위로 끝나거나 취소 가능한 API가 �
 - 예외는 `text-encoding.systemLegacyEncoding()`의 `chcp.com` 하나다(동기 디코딩 경로에서 불리고,
   초소형 앱 + 세션 1회 + CP949를 실제로 만났을 때만). 그 파일에 근거를 적어 두었다 — 전제가
   깨지면 함께 비동기로 옮길 것.
+- ⚠ **이 불변식을 어기면 WS 연결이 끊긴다.** 확장 호스트가 막히면 `ws`가 서버(uvicorn)의
+  프로토콜 PING에 PONG을 못 보내고, uvicorn은 `ws_ping_timeout` 안에 PONG이 없으면 **스스로
+  연결을 끊는다** — 그 순간 서버는 실행 중이던 턴을 취소한다. 25초 도구 heartbeat와 앱 ping도
+  함께 멈춘다. 즉 "잠깐 버벅인다"가 아니라 **작업이 죽는다**.
+  실제 위반: `tool-executor._loadSystemCAs()`가 `execFileSync`로 OS 인증서 저장소를 열거했다
+  (Windows는 PowerShell 전량 열거). 사내망에서만 이 경로가 무거워 로컬에서는 드러나지 않았다
+  (2026-08-27). `execFile`로 전환 + 동시 진입 dedupe(`_caBundlePending`)로 해소.
+  실측: 200ms 작업 동안 이벤트 루프 tick **0회 → 18회**.
+  → 개념: [`docs/concepts/websocket-keepalive-layers.html`](../docs/concepts/websocket-keepalive-layers.html)
 
 ## ⚠ 불변식: 종료 코드 분류 (`executor/tool-executor.ts` `bash()`)
 
@@ -166,9 +175,31 @@ barren 판정이 **실패한 시도를 산출물 활동으로** 센다. 그래�
 4. **타이머 핸들을 덮어쓰지 않는다** — `scheduleReconnect()`는 `clearReconnectTimer()`로 시작.
    덮어쓰면 이전 타이머가 취소 불가 상태로 살아남아 재연결 체인이 병렬 증식한다.
 
+5. **송신 주기와 생존 판정 주기를 한 상수로 묶지 않는다** — `pingIntervalMs`(15s, 송신)와
+   `livenessTickMs`(5s, 검사)·`deadAfterMs`(45s, 판정)는 별개다. 예전엔 30초 타이머 하나가 둘을
+   겸해, 판정식이 65초여도 실제 감지는 tick 30/60/90 중 **90초**에 일어났다. 판정식만 읽고 감지
+   시각을 말하면 틀린다 — **검사 주기를 함께 봐야 한다**(현재 실측 50초).
+6. **소켓은 옵션 없이 열지 않는다** — `handshakeTimeout`이 없으면 업그레이드를 삼키는 프록시
+   뒤에서 영원히 대기하고(재연결 사이클에도 못 들어간다), `perMessageDeflate`는 `ws` 기본이
+   on이라 압축 프레임을 잘못 다루는 사내 L7 장비에서 끊김의 원인이 될 수 있다
+   (`gtas.ws.perMessageDeflate` 노브 — **원인 판별용**이지 끄는 것이 정답이라는 뜻이 아니다).
+
 heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다 — ping만 보내는 것은 감시가 아니다.
-UI 쪽 짝: 실행 중 상태(입력 잠금)를 푸는 `restoreIdleState()`는 `agent_complete`뿐 아니라
-**`session_init`(새 세션 = 이전 턴 소멸 확정)에서도** 불러야 입력창이 영구히 잠기지 않는다.
+그리고 이 앱 레벨 ping은 **세 keepalive 계층 중 하나일 뿐**이다(uvicorn 프로토콜 PING · 앱 ping ·
+도구 heartbeat). 하나만 조여도 증상은 안 사라진다 →
+[`docs/concepts/websocket-keepalive-layers.html`](../docs/concepts/websocket-keepalive-layers.html)
+
+**끊기면 그 턴은 죽는다 — UI가 그 사실을 확정해야 한다.** 서버는 WS가 끊기면 `ws/handler.py`의
+finally에서 실행 태스크를 취소하므로 `agent_complete`도 `tool_call_update`도 **영원히 오지 않는다**.
+- `webview/chat/main.js`의 `markTurnInterrupted()`가 도는 도구 카드를 실패로 마감하고, 진행·
+  서브에이전트 패널을 닫고, **대기 중 승인/확인 카드에 `resolved`를 붙여 카운트다운 tick까지
+  멈춘다**(버튼만 잠그면 "N초 뒤 자동 승인"이라는 일어나지 않을 일을 계속 약속한다).
+- 재연결의 `session_init`을 기다리는 것으로 대신하지 말 것 — 재연결이 몇 분 뒤일 수도, 영영
+  아닐 수도 있고 그동안 입력창이 잠긴 채 남는다. `restoreIdleState()`는 `agent_complete` ·
+  `session_init` · 새로고침 · `markTurnInterrupted()` 넷에서 불린다.
+- `send()`가 실패한 **`tool_result`는 버리지 않는다** — 보관 후 재연결 시 재전송한다(상한 20건 /
+  TTL 120초). ⚠ 이건 **완화이지 해결이 아니다**: 서버는 새 세션이라 부수효과만 흡수하고
+  (`session.absorb_late_result`) 중단된 턴은 되살아나지 않는다(ADR-0007).
 
 ## ⚠ 설정 패널은 프로바이더 이름을 모른다 (ADR-0003)
 
@@ -330,3 +361,13 @@ URI가 아닌 값(`type="checkbox"`)이 그래서 지워졌다. 면제는 `ADD_U
   그 vsix는 사용자가 `gtas.serverUrl`을 넣어야 연결되며, 미설정 시 `activate`가 설정 열기 버튼과
   함께 경고를 띄운다.
 - `/ws` 접미사는 `extension.ts`가 한 번만 정규화한다 — 값에 붙여도 빼도 같은 결과.
+- ⚠ **설정 패널(`settings-view.ts`·`webview/settings/`)은 서버 주소를 읽지도 쓰지도 않는다.**
+  예전엔 "main.js 호환용"으로 숨긴 빈 `#server-url` input이 저장 왕복에 실려 사용자가 손으로 넣은
+  `gtas.serverUrl`을 `""`로 지웠다(2026-08-27). 표시용으로도 되살리지 말 것 —
+  `test/settings-server-url.test.js`가 고정한다.
+- ⚠ **`gtas.serverUrl`에 값이 있으면 재빌드가 무력해진다.** 우선순위 1위라, `.env`를 새 주소로
+  고쳐 다시 구워도 그 값으로 계속 접속한다. 그래서 **실효 주소와 그 출처**를 `activate`가 출력
+  채널 첫 줄과 상태바 툴팁에 남긴다(`serverUrlSource`) — 없으면 어느 경로가 이겼는지 사후에도
+  알 수 없다.
+- ⚠ 빌드 시에는 **셸의 `GTAS_SERVER_URL`이 `.env`보다 우선**한다. `build_client.sh`가 값과 함께
+  **출처**를 찍으니 그 줄을 확인할 것(`unset GTAS_SERVER_URL` 후 재실행하면 `.env`가 쓰인다).

@@ -2,7 +2,7 @@
   "name": "deepassist",
   "displayName": "DeepAssist",
   "description": "AI 코딩 에이전트/오케스트레이터의 VSCode 클라이언트. 서버(DeepAssist)에 WebSocket으로 연결해 파일·셸 도구를 내 PC에서 실행하고, 병렬 서브에이전트를 실시간으로 표시합니다.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "gtas",
   "author": {
     "name": "kdkim",
@@ -120,7 +120,12 @@
         "gtas.serverUrl": {
           "type": "string",
           "default": "",
-          "description": "DeepAssist Server WebSocket URL (예: ws://192.168.1.100:8000)"
+          "markdownDescription": "DeepAssist Server WebSocket URL (예: `ws://192.168.1.100:8000`).\n\n**보통은 비워 둡니다** — 비어 있으면 vsix에 빌드 시점에 구워진 기본 주소로 연결합니다(빈칸이 정상이며, 미설정이라는 뜻이 아닙니다).\n\n⚠ 여기에 값을 넣으면 그 값이 **빌드 주입값보다 우선**하므로, 서버 주소가 바뀌어 새 vsix를 설치해도 계속 이 주소로 연결됩니다. 주소를 되돌리려면 값을 지우세요.\n\n현재 실효 주소와 그 출처는 상태바 툴팁, 또는 출력 채널 `DeepAssist` 첫 줄에서 확인할 수 있습니다."
+        },
+        "gtas.ws.perMessageDeflate": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "WebSocket 압축(permessage-deflate) 사용 여부. 기본 켜짐.\n\n사내 프록시/L7 장비 중 일부가 압축 프레임을 잘못 다뤄 **연결이 턴 중간에 끊기는** 경우가 있습니다. 끊김이 잦다면 이 값을 꺼서 재현율이 달라지는지 확인하세요(원인 판별용 노브이며, 끄는 것이 정답이라는 뜻은 아닙니다). 변경 후 창을 다시 로드해야 적용됩니다."
         },
         "gtas.defaultApp": {
           "type": "string",

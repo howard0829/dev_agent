@@ -9,14 +9,11 @@
     <link rel="stylesheet" href="{{STYLES_CSS}}">
 </head>
 <body>
-    <!-- 서버 URL은 VSCode 설정(gtas.serverUrl) 또는 환경변수 GTAS_SERVER_URL로 관리.
-         UI는 숨김 — 단일 사용자 운용에서 한 번 설정 후 변경할 일이 거의 없음.
-         input 엘리먼트는 main.js 호환을 위해 DOM에는 남기되 비가시화. -->
-    <div class="settings-section" style="display:none">
-        <div class="settings-row">
-            <input type="text" id="server-url" />
-        </div>
-    </div>
+    <!-- ⚠ 서버 URL 입력란을 되살리지 말 것. 주소의 출처는 `설정 gtas.serverUrl` >
+         `환경변수 GTAS_SERVER_URL` > `빌드 주입값` 세 경로뿐이고, 이 패널은 그 값을
+         소유하지 않는다. 예전엔 숨긴 빈 input을 "main.js 호환용"으로 남겨 뒀는데,
+         그 빈 값이 저장 왕복에 실려 사용자가 손으로 넣은 gtas.serverUrl을 ""로 지웠다
+         (2026-08-27). 실효 주소는 상태바 툴팁과 출력 채널 로그에서 확인한다. -->
 
     <!-- ⚠ 입력란의 표시 여부는 서버가 내려주는 capabilities가 결정한다(ADR-0003).
          프로바이더 이름으로 분기하지 말 것 — 새 프로바이더가 추가돼도 이 파일은

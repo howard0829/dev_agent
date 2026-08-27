@@ -72,21 +72,43 @@ echo -e "${GREEN}   ✅ 타입 체크 통과${NC}"
 # 배포 대상 서버 IP를 확장 소스에 하드코딩하지 않기 위한 것. 확장은 서버와 다른 머신에서
 # 돌아 .env를 런타임에 읽을 수 없으므로, .env가 있는 이 머신(=서버)에서 빌드할 때 굽는다.
 # 이미 환경에 GTAS_SERVER_URL이 있으면 그것을 존중한다(.env로 덮지 않는다).
-if [ -z "${GTAS_SERVER_URL:-}" ] && [ -f "$SCRIPT_DIR/.env" ]; then
+# ⚠ 값 자체보다 **출처**를 찍는 것이 중요하다. 셸에 GTAS_SERVER_URL이 export되어 있으면
+#   .env는 읽히지 않는데, 예전엔 로그가 값만 보여줘서 ".env를 고쳐 빌드했다"고 믿은 채
+#   옛 주소가 그대로 구워지는 일을 판별할 수 없었다(2026-08-27 실사고).
+URL_FROM_ENVVAR=0
+URL_SOURCE=""
+if [ -n "${GTAS_SERVER_URL:-}" ]; then
+    URL_FROM_ENVVAR=1
+    URL_SOURCE="셸 환경변수 GTAS_SERVER_URL"
+elif [ -f "$SCRIPT_DIR/.env" ]; then
     # .env 전체를 source하지 않는다 — 따옴표·특수문자·다른 키(API KEY 등)까지 셸에 풀리는
     # 것을 막기 위해 이 한 줄만 뽑는다.
     GTAS_SERVER_URL=$(grep -E '^[[:space:]]*GTAS_SERVER_URL[[:space:]]*=' "$SCRIPT_DIR/.env" \
         | tail -1 | cut -d= -f2- | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
         -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")
     export GTAS_SERVER_URL
+    URL_SOURCE="$SCRIPT_DIR/.env"
 fi
+
 if [ -n "${GTAS_SERVER_URL:-}" ]; then
     echo -e "${CYAN}   🌐 기본 서버 URL 주입: ${GTAS_SERVER_URL}${NC}"
+    echo -e "${CYAN}      출처: ${URL_SOURCE}${NC}"
+    if [ "$URL_FROM_ENVVAR" = "1" ] && [ -f "$SCRIPT_DIR/.env" ]; then
+        echo -e "${YELLOW}      ⚠️  .env가 있는데도 셸 환경변수가 우선해 .env는 읽지 않았습니다."
+        echo -e "         .env 값으로 구우려면 unset GTAS_SERVER_URL 후 다시 실행하세요.${NC}"
+    fi
 else
     echo -e "${YELLOW}   ⚠️  GTAS_SERVER_URL 없음 — 기본값 없이 빌드합니다."
+    if [ ! -f "$SCRIPT_DIR/.env" ]; then
+        echo -e "      ($SCRIPT_DIR/.env 파일이 없습니다 — .env.sample을 복사해 만드세요.)"
+    fi
     echo -e "      (.env에 GTAS_SERVER_URL=ws://<서버-IP>:8000 을 넣거나, 사용자가"
     echo -e "       VSCode 설정 gtas.serverUrl 에 직접 입력해야 연결됩니다.)${NC}"
 fi
+
+# ⚠ 사용자 설정(gtas.serverUrl)은 빌드 주입값보다 **언제나 우선**한다. 주소를 바꿔 재배포할
+#   때 이걸 모르면 "새로 구웠는데 옛 주소로 붙는다"가 된다 — 확장이 실효 주소와 출처를
+#   출력 채널/상태바 툴팁에 찍으니 설치 후 그것으로 확인할 것.
 
 echo -e "\n${CYAN}📦 esbuild 번들 (production)${NC}"
 node esbuild.js --production
@@ -116,5 +138,7 @@ echo -e "   파일: ${CYAN}${VSIX_PATH}${NC}   (크기: $(du -h "$VSIX_FILE" | c
 echo ""
 echo -e "   ${YELLOW}설치:${NC} code --install-extension ${VSIX_PATH}"
 echo -e "         또는 VSCode → Extensions → ··· → Install from VSIX..."
-echo -e "   ${YELLOW}설정:${NC} gtas.serverUrl = ws://<서버IP>:8000  (DeepAssist)"
+echo -e "   ${YELLOW}주소:${NC} 위 주입값으로 자동 연결됩니다 — VSCode 설정은 비워 두세요."
+echo -e "         (gtas.serverUrl에 값이 있으면 주입값보다 **우선**해, 재빌드해도 그 값으로 붙습니다."
+echo -e "          실효 주소·출처는 상태바 툴팁과 출력 채널 'DeepAssist'에서 확인)"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

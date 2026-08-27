@@ -40,6 +40,14 @@
   tools·ws가 공유. ⚠ `send_soon`은 **취소 경로 전용**(취소 중에는 `await send()`가 되튕긴다).
 - **RAG API** — `rag.search`의 `search_knowledge`. `tools/knowledge.py`가 이 이름으로 호출한다.
   (코드 RAG의 `lookup_symbol`·`get_file_outline`·`get_callgraph`는 폐기되어 더 이상 계약이 아니다.)
+- **연결 수명(keepalive)** — 계층이 **셋**이고 서로를 모른다. ① uvicorn 프로토콜 PING
+  (`config.WS_PING_INTERVAL/WS_PING_TIMEOUT` → `main.py`) ② 앱 레벨 ping(클라 `ws-client.ts`,
+  서버 `handler.py`의 `MT.PING → PONG`) ③ 도구 heartbeat(클라 25초 `tool_progress` →
+  `bridge.heartbeat` → `TOOL_TIMEOUT`/`TOOL_MAX_TIMEOUT`). **가장 촘촘한 계층이 연결을 끊고,
+  그 순간 `ws/handler.py`의 finally가 실행 태스크를 취소한다** — 즉 keepalive는 성능 문제가
+  아니라 **턴 생존 계약**이다. 하나만 조여도 증상이 안 사라지므로 셋을 함께 본다.
+  → [`concepts/websocket-keepalive-layers.html`](concepts/websocket-keepalive-layers.html) ·
+  분류법 [`observability/disconnect-triage.html`](observability/disconnect-triage.html)
 - **세션 상태** — `ws/session.py`의 `Session` 필드(`workspace`·`provider_config`·`sdk_session_id`·
   `modified_files`·`diffs`·`open_tool_calls`·`text`(발송기) 등). orchestration·tools가 읽고 쓴다.
   ⚠ 턴 경계(`begin_turn`)에서 **비우는 것과 비우면 안 되는 것**이 나뉜다 — 필드 주석이 근거다.

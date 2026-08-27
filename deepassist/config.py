@@ -57,6 +57,31 @@ def _model_list(name: str) -> list[str]:
 # ── 포트/호스트 ──
 DEEPASSIST_HOST = os.getenv("DEEPASSIST_HOST", "0.0.0.0")
 DEEPASSIST_PORT = int(os.getenv("DEEPASSIST_PORT", "8000"))
+
+# ── WebSocket keepalive (uvicorn) ──
+# ⚠ **기본값에 의존하지 말 것.** uvicorn은 websockets 백엔드에서 20초마다 **프로토콜 PING**을
+#   보내고 PONG이 `ws_ping_timeout`(uvicorn 기본 20초) 안에 오지 않으면 **스스로 연결을 끊는다.**
+#   이 계층은 클라의 앱 레벨 ping(`ws-client.ts`)과 완전히 별개이고 훨씬 촘촘해서, 프록시 지연이나
+#   클라 확장 호스트의 이벤트 루프 정체가 조금만 겹쳐도 **턴 중간에 연결이 죽는다**
+#   (2026-08-27 사내 HCP 환경 사고 — 로컬에서는 왕복이 즉시라 드러나지 않았다).
+#   기본값이 코드에 보이지 않으면 아무도 이 계층을 의심하지 못하므로 여기서 명시한다.
+#   PONG 응답 유예는 기본 60초로 넉넉히 둔다 — half-open은 어차피 이 계층이 아니라
+#   클라 liveness 검사와 도구 deadline이 걸러낸다.
+#   0이면 해당 계층을 끈다(**진단 전용** — 상시 사용하면 끊긴 소켓이 서버에 남는다).
+#   ⚠ 음수는 0으로 접는다 — websockets의 keepalive는 `await asyncio.sleep(interval)`이라
+#     음수를 주면 **즉시 깨어나는 바쁜 루프**가 되어 서버를 통째로 잡아먹는다. 오타 하나로
+#     그렇게 되는 노브를 남겨 두지 않는다.
+WS_PING_INTERVAL = max(0.0, float(os.getenv("DEEPASSIST_WS_PING_INTERVAL", "20")))
+WS_PING_TIMEOUT = max(0.0, float(os.getenv("DEEPASSIST_WS_PING_TIMEOUT", "60")))
+
+# ── 이벤트 루프 정체 감시 ──
+# 단일 프로세스·단일 루프에 여러 사용자 세션이 함께 탄다(리포 불변식). 루프가 막히면 내 세션이
+# 아니라 **모든 세션**의 위임 왕복·heartbeat·중지가 함께 멈추고, 우버콘 PONG 처리까지 밀려
+# 연결이 끊긴다. "막혔는가"는 추측이 아니라 실측으로만 알 수 있어 여기에 계측을 둔다.
+# 0이면 감시를 끈다.
+# ⚠ 여기도 음수는 0으로 접는다 — 감시 루프가 `sleep(interval)`이라 같은 바쁜 루프가 된다.
+LOOP_LAG_INTERVAL = max(0.0, float(os.getenv("DEEPASSIST_LOOP_LAG_INTERVAL", "1")))
+LOOP_LAG_WARN = max(0.0, float(os.getenv("DEEPASSIST_LOOP_LAG_WARN", "1.0")))
 # vLLM은 외부에서 서빙 중. 모델명은 /v1/models로 읽어 사용(dev_agent_client 방식).
 VLLM_BASE_URL = os.getenv("VLLM_BASE_URL", "http://localhost:8080").rstrip("/")
 # vLLM 선택 시 설정 패널이 **드롭다운으로 보여줄 모델 목록**. 예: VLLM_MODELS=["minimax-m2.5"]

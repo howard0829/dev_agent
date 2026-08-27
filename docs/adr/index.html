@@ -67,6 +67,14 @@
     <code>VLLM_MODELS</code> <strong>선언</strong>으로 바꾸면 그 전제가 사라진다. 첫 항목이
     기본값이고, UI 형태는 플래그가 아니라 <strong>목록이 비었는가</strong>로 갈린다.</p>
   </li>
+  <li>
+    <span class="status accepted">채택됨</span>
+    <a href="0007-interrupt-over-resume.html"><span class="num">ADR-0007</span>연결이 끊기면 턴을 재개하지 않고 즉시 중단으로 확정한다</a>
+    <p>서버는 WS가 끊기면 실행 태스크를 취소하므로 그 턴의 완료 통지는 <strong>영원히 오지
+    않는다</strong>. 클라가 그 자리에서 진행 중 UI를 마감한다(도구 카드·진행 패널·입력창·
+    승인 카드 카운트다운). 세션 재개는 <strong>기각</strong> — 부분 재개는 부분 취소보다 위험하다.
+    유실된 <code>tool_result</code>는 재전송하되 <strong>완화이지 해결이 아님을 명시</strong>한다.</p>
+  </li>
 </ul>
 
 <h2>진행을 막고 있는 검증</h2>

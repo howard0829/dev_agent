@@ -93,6 +93,10 @@ SDK 정리를 기다리지 않고 **먼저** 호출해 체감 지연을 0으로 
   실행)와 **vLLM에 키를 싣지 않는 누출 방지**가 여기 있으니,
   `tests/test_agent_env.py`의 대조 테스트를 약화시키지 말 것.
 - `main.py` — FastAPI 앱·`/ws`·health 진입점.
+  ⚠ `uvicorn.run`에 **`ws_ping_interval`·`ws_ping_timeout`을 명시**한다(기본값에 의존 금지 —
+  uvicorn 기본 20s/20s가 코드에 안 보여 끊김 원인으로 의심되지 못했다). `lifespan`은
+  `_loop_lag_monitor`를 띄우고 `finally`에서 반드시 회수한다 — 종료 통지를 막지 않을 것.
+  연결 수명 계약은 [`ws/CLAUDE.md`](ws/CLAUDE.md) "keepalive는 3계층".
 
 core/infra를 바꿔야 하면 단독 수정 금지 — 루트 CLAUDE.md 확산 표의 해당 행을 전개한다.
 

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -53,6 +54,35 @@ def _loop_exception_handler(loop, context) -> None:
     loop.default_exception_handler(context)
 
 
+async def _loop_lag_monitor(interval: float, warn: float) -> None:
+    """이벤트 루프 정체를 **실측**해 경고한다.
+
+    `asyncio.sleep(interval)`이 실제로 얼마나 늦게 깨어나는지가 곧 루프가 막힌 시간이다.
+    막히는 동안에는 *모든* 클라의 위임 왕복·heartbeat·중지 요청이 함께 멈추고, uvicorn이
+    프로토콜 PONG을 처리하지 못해 연결까지 끊긴다(`config.WS_PING_TIMEOUT` 참조).
+
+    ⚠ 이 태스크는 **원인을 고치지 않는다.** 다중 클라 문제는 단일 클라 테스트를 100%
+      통과하므로, 판별 수단이 없으면 다음 사고에서도 또 추측만 하게 된다 — 그걸 막는 계측이다.
+    """
+    loop = asyncio.get_running_loop()
+    worst = 0.0
+    while True:
+        t0 = loop.time()
+        await asyncio.sleep(interval)
+        lag = loop.time() - t0 - interval
+        if lag <= warn:
+            continue
+        # 최악값을 갱신할 때만 경고 수위를 올린다 — 같은 정체가 매 tick 반복돼도 시끄럽지 않게.
+        if lag > worst:
+            worst = lag
+            logger.warning(
+                "이벤트 루프 정체 %.2fs (임계 %.2fs, 최악 갱신) — 이 동안 모든 세션의 "
+                "위임 왕복·heartbeat·중지가 멈춘다. 동기 CPU/IO나 무거운 지연 import를 "
+                "asyncio.to_thread로 옮길 것.", lag, warn)
+        else:
+            logger.info("이벤트 루프 정체 %.2fs (임계 %.2fs)", lag, warn)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(
@@ -62,8 +92,19 @@ async def lifespan(app: FastAPI):
     # 기동 시점엔 살아있는 세션이 없으므로 남은 것은 전부 잔여물이다(단일 인스턴스 전제).
     prune_agent_cwd()
     asyncio.get_running_loop().set_exception_handler(_loop_exception_handler)
-    yield
-    logger.info("DeepAssist 종료")
+    lag_task: asyncio.Task | None = None
+    if config.LOOP_LAG_INTERVAL > 0 and config.LOOP_LAG_WARN > 0:
+        lag_task = asyncio.create_task(
+            _loop_lag_monitor(config.LOOP_LAG_INTERVAL, config.LOOP_LAG_WARN))
+    try:
+        yield
+    finally:
+        # ⚠ 감시 태스크가 종료를 막지 않게 확실히 회수한다 — 방치하면 GC가 트레이스백을 뱉는다.
+        if lag_task is not None:
+            lag_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await lag_task
+        logger.info("DeepAssist 종료")
 
 
 app = FastAPI(title="DeepAssist Server", version=__version__, lifespan=lifespan)
@@ -91,6 +132,9 @@ async def health():
         "anthropic_base_url": config.ANTHROPIC_BASE_URL,
         # 인증 모드는 진단에 유용하다(어느 경로로 나가는지). ⚠ 키 자체는 절대 노출하지 말 것.
         "auth_mode": config.AUTH_MODE,
+        # 끊김 진단용 — 어느 keepalive 계층이 무슨 값으로 도는지 서버에 붙지 않고도 확인한다.
+        "ws_ping_interval": config.WS_PING_INTERVAL,
+        "ws_ping_timeout": config.WS_PING_TIMEOUT,
     }
 
 
@@ -102,7 +146,16 @@ def main() -> None:
         level=getattr(logging, config.LOG_LEVEL, logging.WARNING),
         format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
     )
-    uvicorn.run(app, host=config.DEEPASSIST_HOST, port=config.DEEPASSIST_PORT)
+    # ⚠ ws_ping_* 를 **명시**한다. uvicorn 기본값(20s/20s)은 코드 어디에도 보이지 않아,
+    #   "턴 중간에 끊긴다"의 원인이 이 계층인지 아무도 의심하지 못했다(config 주석 참조).
+    #   0이면 None으로 넘겨 해당 계층을 끈다(진단 전용).
+    uvicorn.run(
+        app,
+        host=config.DEEPASSIST_HOST,
+        port=config.DEEPASSIST_PORT,
+        ws_ping_interval=config.WS_PING_INTERVAL or None,
+        ws_ping_timeout=config.WS_PING_TIMEOUT or None,
+    )
 
 
 if __name__ == "__main__":

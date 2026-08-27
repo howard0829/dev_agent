@@ -32,7 +32,6 @@
     // 서버 session_init이 채운다. 하드코딩 목록을 두지 않는다 — 도착 전에는 아무것도 못 그린다.
     let providers = [];
     let currentProvider = '';
-    let serverUrl = '';
     // 프로바이더별 값. configs[id] = { model }, keys[id] = apiKey.
     let configs = {};
     let keys = {};
@@ -46,7 +45,6 @@
         switch (msg.type) {
             case 'init': {
                 const config = payload.config || {};
-                serverUrl = config.serverUrl || '';
                 configs = normalizeConfigs(config.providerConfigs);
                 keys = Object.assign({}, config.apiKeys || {});
                 currentProvider = config.llmProvider || '';
@@ -156,7 +154,6 @@
     }
 
     function hydrate() {
-        $('server-url').value = serverUrl;
         if (!currentProvider) currentProvider = defaultProvider || '';
         // 저장된 provider가 목록에 없으면(예: 폐기된 Ollama) 첫 프로바이더로 보정.
         if (!findProvider(currentProvider)) {
@@ -248,7 +245,6 @@
     function collect() {
         const caps = capsOf(currentProvider);
         return {
-            serverUrl: $('server-url').value,
             llmProvider: currentProvider,
             providerConfigs: configs,
             apiKey: caps.needs_api_key ? $('api-key').value : undefined,
@@ -257,7 +253,6 @@
 
     function persistConfig() {
         captureCurrent();
-        serverUrl = $('server-url').value;
         vscode.postMessage({ type: 'persist_config', config: collect() });
     }
 
@@ -304,7 +299,7 @@
 
     // ⚠ 드롭다운(`model-select`)도 함께 건다 — 빠뜨리면 모델을 골라도 저장되지 않아,
     //   화면에는 고른 값이 보이는데 실행은 종전 값으로 나간다.
-    ['server-url', 'api-key', 'model-input', 'model-select'].forEach((id) => {
+    ['api-key', 'model-input', 'model-select'].forEach((id) => {
         $(id).addEventListener('input', persistSoon);
         $(id).addEventListener('change', persistNow);
     });

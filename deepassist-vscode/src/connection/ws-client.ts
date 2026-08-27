@@ -106,8 +106,28 @@ export class WSClient {
     private isPolling = false;
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private pingTimer: ReturnType<typeof setInterval> | null = null;
-    private readonly pingInterval = 30000;   // heartbeat 주기
+    // ⚠ **송신 주기와 판정 주기를 같은 값으로 묶지 말 것.** 예전엔 30초 타이머 하나가 ping
+    //   송신과 half-open 판정을 겸했는데, 판정식(65초)을 30초 tick에서만 검사하므로 실제
+    //   감지는 tick 30/60/90 중 **90초**에 일어났다("최대 65초"는 코드를 잘못 읽은 것).
+    //   tick을 잘게 쪼개 감지 지연을 판정식에 맞춘다.
+    private readonly pingIntervalMs = 15000;      // 앱 레벨 ping 송신 주기
+    private readonly livenessTickMs = 5000;       // 생존 판정 검사 주기
+    private readonly deadAfterMs = 45000;         // 이 시간 동안 아무 수신이 없으면 죽은 연결
     private lastPongAt = 0;                  // [R4] 마지막 pong 수신 시각 — half-open 감지용
+    private lastPingSentAt = 0;              // 마지막 ping 송신 시각(송신 주기 판정용)
+    /**
+     * 전송하지 못한 `tool_result` 대기열.
+     *
+     * ⚠ 예전엔 미연결/half-open 상태의 `send()`가 메시지를 **조용히 버렸다.** 도구는 사용자
+     *   PC에서 정상 완료했는데 서버는 영원히 받지 못하고, 도구 카드는 서버의 `tool_call_update`
+     *   로만 완료 표시되므로 스피너가 끝없이 돌았다(2026-08-27). 재연결 후 다시 보내면 서버가
+     *   `absorb_late_result`로 부수효과(파일 수정)만이라도 흡수한다.
+     * ⚠ **턴을 되살리지는 못한다** — 서버는 끊길 때 실행 태스크를 취소하므로 재연결은 새 세션이다.
+     *   이건 유실 은폐가 아니라 완화이고, 근본 해결은 "끊김을 견디는 턴 재개" 설계다(미구현).
+     */
+    private unsentToolResults: { at: number; message: WSMessage }[] = [];
+    private readonly maxUnsent = 20;              // 무한 증식 방지
+    private readonly unsentTtlMs = 120000;        // 이보다 오래된 결과는 보내도 의미가 없다
     private connectPromise: Promise<void> | null = null;  // [R3] 진행 중인 connect 시도(중복 방지)
     private connected = false;
     private lastError = '';
@@ -120,6 +140,8 @@ export class WSClient {
     // 설정 실효값의 단일 출처. 설정 패널(`settings-view.ts`)과 **같은 인스턴스**를 공유해야
     // 저장한 값과 조회하는 값이 갈리지 않는다.
     private settings: EffectiveSettings;
+    /** 출력 채널 로그 seam — 유실/재전송처럼 **사용자가 알아야 하는** 사건만 남긴다. */
+    private logger: { log(message: string): void } | null = null;
 
     constructor(url: string, token: string = '', credentials?: CredentialReader,
                 settings?: EffectiveSettings) {
@@ -196,9 +218,16 @@ export class WSClient {
                     : this.url;
 
                 // Node.js 환경 (VSCode extension)
-                const WebSocketImpl = require('ws') as typeof WebSocket;
+                const WebSocketImpl = require('ws') as any;
                 this.closeSocket();               // [R3] 이전 소켓을 남기지 않는다
-                const sock = new WebSocketImpl(wsUrl) as any;
+                // ⚠ 옵션 없이 열지 말 것. handshakeTimeout이 없으면 업그레이드를 삼키는
+                //   프록시 뒤에서 **영원히** 대기하고(재연결 사이클에도 못 들어간다),
+                //   permessage-deflate는 ws 기본값이 on이라 압축 프레임을 잘못 다루는 사내
+                //   L7 장비에서 끊김의 원인이 될 수 있다 — 원인 판별용 노브로 열어 둔다.
+                const sock = new WebSocketImpl(wsUrl, {
+                    handshakeTimeout: 15000,
+                    perMessageDeflate: this.settings.get<boolean>('ws.perMessageDeflate', true),
+                }) as any;
                 this.ws = sock;
 
                 // [R2] 모든 콜백은 **자기 소켓이 아직 현역인지** 먼저 확인한다.
@@ -220,6 +249,7 @@ export class WSClient {
                     this.lastError = '';
                     this.notifyState();
                     this.startPingPong();
+                    this.flushUnsent();
                     resolve();
                 };
 
@@ -279,23 +309,85 @@ export class WSClient {
      *   기존 호출 사이트는 반환값 무시해도 호환.
      */
     send(type: MessageType, id: string, payload: Record<string, any>): boolean {
-        if (!this.ws || !this.connected) {
-            console.warn('WebSocket 미연결 상태에서 전송 시도');
-            return false;
-        }
-
         const message: WSMessage = {
             type,
             payload: { ...payload, id },
         };
-
+        if (!this.ws || !this.connected) {
+            console.warn('WebSocket 미연결 상태에서 전송 시도');
+            this.holdIfCritical(type, message);
+            return false;
+        }
         try {
             this.ws.send(JSON.stringify(message));
             return true;
         } catch (e) {
             console.error('WebSocket 전송 실패:', e);
+            this.holdIfCritical(type, message);
             return false;
         }
+    }
+
+    /**
+     * 보내지 못한 메시지 중 **유실되면 안 되는 것만** 보관한다.
+     *
+     * 지금은 `tool_result` 하나다. 이건 사용자 PC에서 이미 일어난 일(파일 수정·명령 실행)의
+     * 보고서라, 버리면 서버는 그 부수효과를 영영 모른다. `ping`·`tool_progress` 같은 것은
+     * 다음 주기에 다시 나가므로 보관하지 않는다 — 큐에 넣으면 재연결 순간 낡은 하트비트가
+     * 쏟아진다.
+     */
+    private holdIfCritical(type: MessageType, message: WSMessage): void {
+        if (type !== 'tool_result') return;
+        const now = Date.now();
+        this.unsentToolResults = this.unsentToolResults
+            .filter((e) => now - e.at < this.unsentTtlMs);
+        if (this.unsentToolResults.length >= this.maxUnsent) {
+            const dropped = this.unsentToolResults.shift();
+            this.log(`⚠️ 미전송 tool_result 상한 초과 — 가장 오래된 1건 폐기 `
+                + `(id=${(dropped?.message.payload as any)?.id ?? '-'})`);
+        }
+        this.unsentToolResults.push({ at: now, message });
+        this.log(`⚠️ tool_result 전송 실패 — 재연결 후 재전송 대기 `
+            + `(id=${(message.payload as any)?.id ?? '-'}, 대기 ${this.unsentToolResults.length}건)`);
+    }
+
+    /**
+     * 재연결 직후 보관분을 다시 보낸다.
+     *
+     * ⚠ 서버는 끊길 때 실행 태스크를 취소하므로 이 결과가 **턴을 되살리지는 못한다.**
+     *   서버는 주인 없는 결과로 받아 부수효과만 흡수한다(`session.absorb_late_result`).
+     *   여기서 조용히 성공한 척하지 않도록, 보낸 사실을 반드시 로그로 남긴다.
+     */
+    private flushUnsent(): void {
+        if (this.unsentToolResults.length === 0) return;
+        const now = Date.now();
+        const pending = this.unsentToolResults;
+        this.unsentToolResults = [];
+        let sent = 0, expired = 0;
+        for (const entry of pending) {
+            if (now - entry.at >= this.unsentTtlMs) { expired++; continue; }
+            try {
+                this.ws?.send(JSON.stringify(entry.message));
+                sent++;
+            } catch (_e) {
+                // 재연결 직후 다시 실패 — 다음 기회에 보낸다(무한 루프는 TTL이 끊는다).
+                this.unsentToolResults.push(entry);
+            }
+        }
+        this.log(`재연결 — 보관하던 tool_result ${sent}건 재전송`
+            + `${expired ? `, ${expired}건은 유효기간 초과로 폐기` : ''}`
+            + `${this.unsentToolResults.length ? `, ${this.unsentToolResults.length}건 재실패` : ''}`
+            + ' (서버는 새 세션이라 부수효과 흡수용이다 — 중단된 턴은 되살아나지 않는다)');
+    }
+
+    /** 진단 로그 seam. 미설정이면 console로만 남는다. */
+    private log(line: string): void {
+        if (this.logger) this.logger.log(line);
+        else console.warn(line);
+    }
+
+    setLogger(logger: { log(message: string): void } | null): void {
+        this.logger = logger;
     }
 
     /**
@@ -544,10 +636,13 @@ export class WSClient {
      */
     private startPingPong(): void {
         this.stopPingPong();
-        this.lastPongAt = Date.now();
+        const now = Date.now();
+        this.lastPongAt = now;
+        this.lastPingSentAt = now;
         this.pingTimer = setInterval(() => {
             if (!this.connected) return;
-            if (Date.now() - this.lastPongAt > this.pingInterval * 2 + 5000) {
+            const t = Date.now();
+            if (t - this.lastPongAt > this.deadAfterMs) {
                 console.warn('pong 무응답 — half-open 연결로 판정, 강제 재연결');
                 this.lastError = '서버 응답 없음 (heartbeat 시간 초과)';
                 this.stopPingPong();
@@ -557,8 +652,12 @@ export class WSClient {
                 this.scheduleReconnect();
                 return;
             }
-            this.send('ping', '', {});
-        }, this.pingInterval);
+            // 송신은 판정보다 성기게 — tick마다 보내면 트래픽만 늘고 판정력은 그대로다.
+            if (t - this.lastPingSentAt >= this.pingIntervalMs) {
+                this.lastPingSentAt = t;
+                this.send('ping', '', {});
+            }
+        }, this.livenessTickMs);
     }
 
     private stopPingPong(): void {

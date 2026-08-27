@@ -29,6 +29,9 @@
 
     const $ = (id) => document.getElementById(id);
     const chatMessages = $('chat-messages');
+    // 이 턴이 아직 돌고 있는가. DOM 상태(입력창 disabled)로 유추하지 않는다 — 승인 카드 등
+    // 다른 이유로도 disabled가 걸려 "진행 중"을 오판한다.
+    let turnRunning = false;
     const progressContainer = $('progress-panel');
     const tracker = new ProgressTracker(progressContainer);
     // 실행 중 서브에이전트 라이브 패널(서버 agent_activity 관측 뷰).
@@ -313,6 +316,10 @@
         // 점 색상 토글
         dot.classList.toggle('connected', connected);
         btn.classList.toggle('connected', connected);
+
+        // 끊김이 확정되면 진행 중 UI를 여기서 마감한다. 기동 직후의 "아직 연결 전"에는
+        // turnRunning이 false라 아무 일도 하지 않는다(멱등·무해).
+        if (!connected && turnRunning) markTurnInterrupted('서버 연결이 끊겼습니다');
 
         // 진행 펄스: burst 시도 중일 때만
         const isBurst = !connected && (info?.reconnectAttempt || 0) > 0 && !info?.isPolling;
@@ -613,9 +620,56 @@
      * 멱등이므로 이미 유휴여도 무해하다.
      */
     function restoreIdleState() {
+        turnRunning = false;
         $('send-btn').classList.remove('hidden');
         $('stop-btn').classList.remove('active');
         $('prompt-input').disabled = false;
+    }
+
+    /**
+     * 연결이 끊겨 이 턴이 회수 불가로 확정됐음을 UI에 반영한다.
+     *
+     * ⚠ 서버는 WS가 끊기면 `handler.py`의 finally에서 실행 태스크를 **취소한다.** 즉 이 턴의
+     *   `agent_complete`도 `tool_call_update`도 **영원히 오지 않는다.** 예전에는 여기서 아무것도
+     *   하지 않아, 사용자 PC에서 이미 끝난 도구의 카드가 계속 돌고 진행 패널이 남았다 —
+     *   "도구 호출을 완료했는데도 핑이 도는 아이콘"의 정체다(2026-08-27 사내 HCP 환경).
+     * ⚠ 재연결의 `session_init`을 기다리지 말 것. 재연결이 몇 분 뒤일 수도, 영영 아닐 수도 있고
+     *   그동안 입력창이 잠긴 채 남는다.
+     */
+    function markTurnInterrupted(reason) {
+        let n = 0;
+        chatMessages.querySelectorAll('.tool-card.running').forEach((card) => {
+            n += 1;
+            card.classList.remove('running');
+            card.classList.add('failed');
+            const state = card.querySelector('.tc-state');
+            if (state) state.textContent = '중단됨 (연결 끊김)';
+            const spin = card.querySelector('.tc-spin');
+            if (spin) spin.textContent = '✕';
+        });
+        // 응답을 기다리던 승인·확인 카드도 함께 마감한다. 버튼이 살아 있으면 사용자는 죽은
+        // 턴에 대고 "승인"을 누르고, 그 응답은 아무 데도 도달하지 않는다(같은 종류의 거짓 UI다).
+        // ⚠ 버튼만 잠그면 부족하다 — 카운트다운이 계속 돌며 "N초 무응답 시 자동 승인"이라는
+        //   **일어나지 않을 일**을 약속한다. `resolved`를 붙여야 tick 루프도 멈춘다.
+        let pending = 0;
+        chatMessages.querySelectorAll('.approval-card, .clarification-card').forEach((card) => {
+            if (card.classList.contains('resolved')) return;
+            const btns = card.querySelectorAll(
+                '.approval-actions button, .clarification-actions button');
+            if (btns.length === 0) return;
+            pending += 1;
+            card.classList.add('resolved');            // 카운트다운 tick 종료 조건
+            btns.forEach((btn) => { btn.disabled = true; });
+            const cd = card.querySelector('.approval-countdown, .clarification-countdown');
+            if (cd) cd.textContent = '⏹ 연결이 끊겨 무효';
+        });
+        tracker.hide();
+        agentsTracker.hide();
+        restoreIdleState();
+        appendStatusLine(`⚠ ${reason} — 진행 중이던 턴이 중단되었습니다`
+            + `${n ? ` (실행 중이던 도구 ${n}건 포함)` : ''}`
+            + `${pending ? `, 대기 중이던 승인/확인 ${pending}건도 무효가 되었습니다` : ''}`
+            + `. 재연결된 뒤 다시 요청하세요.`);
     }
 
     // 답변 메시지 복사 (markdown 원본 + 렌더된 HTML 동시 클립보드 쓰기).
@@ -1296,6 +1350,7 @@
         });
         input.value = '';
         input.disabled = true;
+        turnRunning = true;
         $('send-btn').classList.add('hidden');
         $('stop-btn').classList.add('active');
         toolCallBuffer = [];

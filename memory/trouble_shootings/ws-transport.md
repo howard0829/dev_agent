@@ -5,6 +5,7 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-08-27 | [연결이 끊기면 턴이 죽는데 UI는 계속 돈다 — keepalive 계층이 셋인 줄 몰랐다](#연결이-끊기면-턴이-죽는데-ui는-계속-돈다--keepalive-계층이-셋인-줄-몰랐다) | 해결·클라 `1.0.1` · ⚠ 실제 HCP 망 미실측 |
 | 2026-08-16 | [취소 처리 중에는 `await send()`가 끝까지 가지 못한다 — 통지가 조용히 증발](#취소-처리-중에는-await-send가-끝까지-가지-못한다--통지가-조용히-증발) | 해결 (`send_soon` 공개) |
 | 2026-08-07 | 세션 부산물 절반만 회수 — `<세션id>/`(스풀) 무기한 누적 (본문: [tools.md](tools.md#cli가-서버에-spool한-도구-결과를-read하면-실패--서버-경로를-클라에-위임)) | 해결 (`Session.spool_dirs()`) |
 | 2026-07-29 | [세션별 cwd가 대화 트랜스크립트를 영구 누적시킴 (L-3 전제 오류)](#세션별-cwd가-대화-트랜스크립트를-영구-누적시킴-l-3-전제-오류) | 해결 |
@@ -20,6 +21,78 @@
 > `Session.absorb_late_result()`로의 지각 결과 부수효과 흡수(`handler.py`가 `resolve()` 실패 시 호출).
 > 이전 문구 *"타임아웃 후 지각 결과 또는 id 불일치"* 는 **취소를 타임아웃으로 오도**했다 —
 > 관측 문구도 원인 분류의 일부다.
+
+---
+
+## 연결이 끊기면 턴이 죽는데 UI는 계속 돈다 — keepalive 계층이 셋인 줄 몰랐다
+- **날짜** 2026-08-27 · **기준 커밋** `fa0d1a3+` · **상세 보고서** [`docs/rev_history/2026-08-27_…`](../../docs/rev_history/2026-08-27_hcp-disconnect-and-server-url.html) · **개념** [`docs/concepts/websocket-keepalive-layers.html`](../../docs/concepts/websocket-keepalive-layers.html) · **결정** [ADR-0007](../../docs/adr/0007-interrupt-over-resume.html) · **분류법** [`docs/observability/disconnect-triage.html`](../../docs/observability/disconnect-triage.html)
+
+### 증상
+사내 Hybrid Cloud Platform(HCP)으로 옮긴 뒤 두 가지가 함께 나왔다. ① 도구 호출이 **완료됐는데도**
+채팅의 도구 카드가 계속 도는 진행 아이콘으로 남는다. ② task 수행 중간에 연결이 끊긴다.
+**로컬 서버에서는 재현되지 않았다.**
+
+### 원인
+**틀린 진단부터 지웠다.** 선행 분석은 "half-open 감지 최대 65초"라고 했는데 **실제는 90초**다.
+판정식은 65초(`pingInterval*2+5000`)가 맞지만 그 검사가 **30초 tick에서만** 돌아, 30/60/90 중 90초
+tick에서야 감지된다. 가짜 시계 하네스로 수정 전 코드를 돌려 확인했다. 같은 분석의 "끊김 시 상태바를
+idle로 안 바꿈"도 틀렸다 — `setConnected(false)`가 `_render()`로 스피너를 지운다.
+**정체된 표면은 상태바가 아니라 채팅 webview였다.**
+
+진짜 원인은 넷이 겹쳤다.
+
+1. **uvicorn 프로토콜 PING 계층이 코드에 없었다.** `requirements.txt`가 `websockets>=12.0`을
+   요구하므로 uvicorn은 websockets 백엔드를 쓰고, 기본 `ws_ping_interval=20s`·`ws_ping_timeout=20s`가
+   그대로 적용된다 — **PONG이 20초 안에 안 오면 uvicorn이 스스로 끊는다.** 클라의 30초/90초 체계보다
+   훨씬 촘촘한데 `uvicorn.run(app, host, port)`만 있어 **원인 후보로조차 오르지 못했다.**
+2. **클라 확장 호스트의 동기 블로킹.** `tool-executor.ts`의 `_loadSystemCAs()`가 `execFileSync`로
+   OS 인증서 저장소를 열거했다(Windows는 PowerShell 전량 열거). 확장 호스트는 단일 스레드라 그동안
+   `ws`가 프로토콜 PONG을 못 보낸다. **사내망에서만 이 경로가 실제로 무겁다** — 로컬에서 안 나던
+   이유가 여기 있다. 리포 자신의 불변식("확장 호스트에서 동기 spawn 금지")을 어긴 잔존 지점이었다.
+3. **끊기면 턴이 죽는데 UI가 몰랐다.** `ws/handler.py`의 finally가 `run_task.cancel()`을 하므로 그 턴의
+   `agent_complete`·`tool_call_update`는 **영원히 오지 않는다.** 그런데 webview의
+   `applyConnectionInfo()`는 연결 점·라벨만 갱신했다 → 도구 카드는 계속 돌고 입력창은 잠긴 채 남았다.
+   재연결의 `session_init`이 입력창만 풀어 줘서 **카드는 끝까지 돌았다.**
+4. **`tool_result`가 조용히 유실됐다.** `send()`는 미연결이면 `console.warn` 후 버리고, half-open이면
+   `ws.send()`가 성공한 척 반환한다. 사용자 PC에서 끝난 작업의 보고가 사라진다.
+
+### 해결
+- `config.WS_PING_INTERVAL/WS_PING_TIMEOUT`(20/60) 신설 → `uvicorn.run`에 **명시**. `/api/health`에
+  실효값 노출. 음수는 `max(0.0, …)`로 접는다 — websockets가 `sleep(음수)`로 **바쁜 루프**가 되는 것을 막는다.
+- `_loop_lag_monitor` 신설(`DEEPASSIST_LOOP_LAG_*`) — 이벤트 루프 정체를 실측해 경고. 최악값 갱신 시
+  WARNING, 반복은 INFO. lifespan `finally`에서 확실히 회수(종료 통지를 막지 않음을 3경로로 확인).
+- `_loadSystemCAs()`를 `cp.execFile` 비동기로 전환 + 동시 진입 dedupe(`_caBundlePending`).
+- `ws-client.ts`: ping 송신(15s)과 생존 판정(5s tick / 45s 임계)을 **분리** → 감지 90초 → **50초**.
+  소켓 옵션 신설(`handshakeTimeout: 15s`, `perMessageDeflate`는 `gtas.ws.perMessageDeflate` 노브).
+  미전송 `tool_result` 보관 후 재연결 시 재전송(상한 20 / TTL 120s) + 출력 채널 로그.
+- `webview/chat/main.js`에 `markTurnInterrupted()` — 끊김이 확정되면 도는 도구 카드를 실패로 마감하고,
+  진행·서브에이전트 패널을 닫고, 입력창을 풀고, 대기 중 승인/확인 카드에 `resolved`를 붙여
+  **카운트다운 tick까지 멈춘다**. 유휴 상태에서는 아무것도 하지 않는다.
+
+**검증** — ws-client는 가짜 시계 하네스(수정 전 90초/30초 주기/옵션 없음 → 수정 후 50초/15초/옵션 있음),
+CA 로딩은 win32 강제 + 200ms 작업으로 **루프 tick 0회 → 18회**, 채팅 UI는 실물 webview를 jsdom에 띄워
+확인. `test/chat-disconnect.test.js` 5건 신설(**음성 대조**: 수정 전 3건 실패 + 카운트다운 tick 때문에
+테스트 프로세스가 종료되지 않음). uvicorn kwarg는 0.52.4를 설치해 `Config` 생성까지 실측
+(이름이 틀리면 **서버가 부팅되지 않는** 지점이라 추정으로 넘기지 않았다).
+
+**⚠ 남은 근본 원인(우회임을 명시).** `tool_result` 재전송은 **완화이지 해결이 아니다.** 서버는 끊길 때
+실행 태스크를 취소하므로 재연결은 새 세션이고, 재전송된 결과는 `session.absorb_late_result`가
+**부수효과만** 흡수한다 — 중단된 턴은 되살아나지 않는다. 재개(resume) 설계의 선행 조건과 기각 사유는
+[ADR-0007](../../docs/adr/0007-interrupt-over-resume.html).
+**⚠ 미확인**: 실제 HCP 망의 끊김 원인·재현율. 판별 수단만 갖췄고 현장 실측은 하지 않았다.
+
+### 교훈 (재발 방지)
+- **keepalive는 한 계층이 아니다.** 앱 레벨 ping만 보고 튜닝하면 프레임워크 기본값이 깔아 둔 더 촘촘한
+  계층에 계속 끊긴다. **동작에 영향을 주는 기본값은 같은 값으로라도 코드에 적는다** — 적혀 있지 않은
+  값은 의심되지 않고, 의심되지 않는 값은 원인에서 영원히 제외된다.
+- **"주기"와 "판정 임계"를 같은 상수로 묶으면 감지 시각이 조용히 배수로 늘어난다.** 판정식만 읽고
+  감지 시각을 말하면 틀린다 — **검사 주기를 함께 봐야 한다.**
+- **끊김은 예외가 아니라 상수다.** 경로에 프록시가 하나라도 끼면 반드시 끊긴다. 끊김을 UI가 확정하지
+  않으면 사용자는 "완료된 일이 아직 도는" 화면을 본다. 그리고 **버튼만 잠그는 것으로는 부족하다** —
+  카운트다운처럼 **스스로 도는 것**은 따로 멈춰야 한다.
+- **로컬에서만 멀쩡한 증상은 환경이 실제로 다른 코드 경로를 깨우는지부터 본다**(사내 CA·프록시).
+- 선행 분석을 검증 없이 받지 말 것. 이번엔 4개 중 1개만 사실이었고, 수치 하나(65초 vs 90초)가 틀리자
+  판별 방향 자체가 어긋났다.
 
 ---
 

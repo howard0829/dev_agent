@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2026-08-27 · HCP 끊김 대응 + 서버 주소 SSOT 정리</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480;
+    --ok:#1a7f37; --ok-bg:#E7F1E9;
+    --warn:#9a6700; --warn-bg:#FFF8C5;
+    --risk:#cf222e; --risk-bg:#FFEBE9;
+    --note:#1F6480; --note-bg:#DDF4FF;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:960px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA;
+      --ok:#68B584; --ok-bg:#153026;
+      --warn:#D8A54A; --warn-bg:#2E2611;
+      --risk:#E5726B; --risk-bg:#331A1A;
+      --note:#57B0CB; --note-bg:#12303B;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,2.8rem) clamp(1rem,4vw,2rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.3rem;margin-bottom:1.8rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.5rem,3.4vw,2.1rem);line-height:1.15;margin:.45rem 0 .5rem;
+    letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  .lede{color:var(--muted);max-width:70ch;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.26rem .6rem;
+    border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.2rem;margin:2.4rem 0 .8rem;padding-left:.6rem;
+    border-left:4px solid var(--accent);font-weight:700;scroll-margin-top:1rem}
+  h3{font-size:1rem;margin:1.6rem 0 .5rem;font-weight:650}
+  p,li{max-width:78ch}
+  .muted{color:var(--muted)}
+  code{background:var(--code-bg);padding:.1em .38em;border-radius:4px;
+    font-family:var(--font-mono);font-size:.88em}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
+    padding:.85rem 1rem;overflow-x:auto;font-size:.84rem;line-height:1.55}
+  pre code{background:none;padding:0;font-size:1em}
+  pre.diagram{line-height:1.35;font-size:.8rem}
+  table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  .box{border-left:4px solid;padding:.7rem .9rem;margin:1.1rem 0;border-radius:6px;font-size:.94rem}
+  .box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+  .box.note{background:var(--note-bg);border-color:var(--note)}
+  .box.warn{background:var(--warn-bg);border-color:var(--warn)}
+  .box.risk{background:var(--risk-bg);border-color:var(--risk)}
+  .box.ok{background:var(--ok-bg);border-color:var(--ok)}
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:.9rem 1.1rem;margin-bottom:2rem;box-shadow:var(--shadow)}
+  nav.toc ol{list-style:none;margin:.4rem 0 0;padding:0;display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem}
+  nav.toc li{font-size:.9rem;max-width:none}
+  nav.toc a{display:flex;gap:.5rem;text-decoration:none;color:var(--text);padding:.15rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.5em}
+  .card{background:var(--surface);border:1px solid var(--border);
+    border-radius:10px;padding:.9rem 1.1rem;margin:.9rem 0;box-shadow:var(--shadow)}
+  .card h3{margin-top:0}
+  .keyline{font-family:var(--font-mono);font-size:.86rem;color:var(--accent-strong);font-weight:650}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
+    color:var(--faint);font-size:.84rem}
+</style>
+</head><body>
+<div class="wrap">
+<header class="masthead">
+  <span class="kick">Revision History · 2026-08-27</span>
+  <h1>HCP 환경 끊김 대응 + 서버 주소 SSOT 정리</h1>
+  <p class="lede">사내 HCP로 옮긴 뒤 나온 두 신고 — <b>"재빌드했는데 이전 서버 주소로 붙는다"</b>와
+  <b>"도구가 끝났는데 진행 아이콘이 계속 돌고, 턴이 중간에 끊긴다"</b> — 를 조사해 고친 기록.
+  둘 다 <b>로컬에서는 재현되지 않던</b> 문제였고, 원인은 각각 <b>우선순위 체인의 무기록</b>과
+  <b>keepalive 계층의 무기록</b>이었다.</p>
+  <div class="meta">
+    <span class="tag">클라 <b>v1.0.0 → v1.0.1</b></span>
+    <span class="tag">영역 <b>ws-transport · vscode-client · core-infra</b></span>
+    <span class="tag">신규 문서 <b>ADR-0007 · 개념 · 관측</b></span>
+  </div>
+</header>
+
+<h2 id="a">A. 서버 주소 — "재빌드해도 이전 값으로 붙는다"</h2>
+<h3>증상과 오해</h3>
+<p><code>.env</code>의 <code>GTAS_SERVER_URL</code>을 새 주소로 바꿔 vsix를 다시 구웠는데
+Settings의 <code>Gtas: Server Url</code>에 이전 주소가 있고 실제 연결도 이전 주소로 나갔다.
+빌드 로그는 <code>기본 서버 URL: ws://…</code>를 정상 출력했다.</p>
+<p>먼저 <b>빌드 산출물은 정상</b>임을 확인했다 — vsix 안 <code>dist/extension.js</code>에 주입값이
+그대로 구워져 있었다. 문제는 다른 데 있었다.</p>
+
+<h3>원인 — 3중 잠금</h3>
+<ol>
+  <li><b>사용자 설정이 빌드 주입값을 언제나 이긴다.</b>
+  <code>cfgServerUrl || envServerUrl || bakedServerUrl</code> 순서라, 한 번 손으로 넣은
+  <code>gtas.serverUrl</code>은 재빌드를 영원히 무력화한다. 그런데 <b>빌드 주입값은
+  <code>settings.json</code>에 쓰이지 않으므로 Settings 화면은 항상 비어 보인다</b> — 그걸
+  "미설정"으로 오인해 손으로 넣은 것이 발단이었다.</li>
+  <li><b>설정 패널이 사용자 설정을 지웠다.</b> <code>index.html</code>에 "main.js 호환용"으로 숨겨 둔
+  빈 <code>#server-url</code> input이 <code>collect()</code> → <code>_persistConfig()</code>를 타고
+  Global에 <code>""</code>로 기록됐다.</li>
+  <li><b>빌드 시 셸 환경변수가 <code>.env</code>를 이긴다.</b>
+  <code>build_client.sh</code>는 <code>[ -z "${GTAS_SERVER_URL:-}" ]</code>일 때만 <code>.env</code>를
+  읽는데, 로그가 <b>값만</b> 찍어서 그 값이 어디서 왔는지 구분할 수 없었다.</li>
+</ol>
+
+<h3>고친 것</h3>
+<ul>
+  <li>설정 패널에서 serverUrl 왕복을 <b>완전히 제거</b>(숨은 input 삭제 · <code>collect()</code> ·
+  <code>_sendInit</code> · <code>_persistConfig</code>). 패널은 서버 주소를 소유하지 않는다.
+  ⚠ input을 지울 때 <code>['server-url', …].forEach($(id).addEventListener)</code> 목록에서도 빼야
+  한다 — 안 빼면 <code>$()</code>가 <code>null</code>이라 설정 webview 전체가 로드 시점에 죽는다.</li>
+  <li><code>extension.ts</code>가 실효 주소와 <b>출처</b>(<code>설정</code>/<code>환경변수</code>/
+  <code>빌드 주입값</code>/<code>없음</code>)를 출력 채널 첫 줄에 남기고, 같은 문구를 상태바 툴팁에
+  붙인다(<code>GtasStatusBar.setServerInfo</code>).</li>
+  <li><code>build_client.sh</code>가 주입값과 함께 <b>출처</b>를 찍고, 셸 환경변수가 <code>.env</code>를
+  이겼으면 <code>unset GTAS_SERVER_URL</code>을 안내한다. <code>.env</code> 부재도 명시한다.
+  마지막 안내에서 "<code>gtas.serverUrl</code>에 입력하라"를 빼고 <b>우선순위 함정</b>을 경고로 바꿨다.</li>
+  <li><code>package.json</code>의 <code>gtas.serverUrl</code>을 <code>markdownDescription</code>으로
+  교체 — "비워 두는 것이 정상, 값을 넣으면 빌드 주입값을 이긴다"를 UI에서 직접 읽게 했다.</li>
+</ul>
+
+<h2 id="b">B. HCP 끊김 — "도구가 끝났는데 계속 돈다"</h2>
+
+<h3>먼저 틀린 진단부터</h3>
+<p>선행 분석은 원인 4가지를 제시했다. 검증 결과:</p>
+<table>
+<thead><tr><th>주장</th><th>판정</th><th>실측</th></tr></thead>
+<tbody>
+<tr><td>핑 주기 30초가 프록시 idle보다 김</td><td>부분 사실, <b>초점이 틀림</b></td>
+    <td>더 촘촘한 계층(uvicorn 20초)이 따로 있었다</td></tr>
+<tr><td>half-open 감지 최대 <b>65초</b></td><td><b>틀림 — 90초</b></td>
+    <td>가짜 시계 하네스로 수정 전 코드 90초 확인</td></tr>
+<tr><td>끊김 시 상태바를 idle로 안 바꿈</td><td><b>틀림</b>(상태바는 바뀐다)</td>
+    <td>정체된 표면은 <b>채팅 webview</b>였다</td></tr>
+<tr><td>도구 heartbeat 25초</td><td>사실이나 <b>원인 아님</b></td>
+    <td>25 &lt; 30이라 오히려 더 촘촘. 연결을 끊지도 않는다</td></tr>
+</tbody>
+</table>
+
+<h3>실제 원인</h3>
+<ol>
+  <li><b>uvicorn 프로토콜 PING 계층이 코드에 없었다.</b> <code>requirements.txt</code>가
+  <code>websockets&gt;=12.0</code>을 요구하므로 uvicorn은 websockets 백엔드를 쓰고 기본
+  <code>ws_ping_interval=20s</code>·<code>ws_ping_timeout=20s</code>가 적용된다 —
+  <b>PONG이 20초 안에 없으면 uvicorn이 스스로 끊는다.</b>
+  (uvicorn 0.52.4로 <code>inspect.signature</code> 실측 확인)</li>
+  <li><b>확장 호스트의 동기 블로킹.</b> <code>_loadSystemCAs()</code>가 <code>execFileSync</code>로
+  OS 인증서 저장소를 열거했다(Windows는 PowerShell 전량 열거). 확장 호스트는 단일 스레드라
+  그동안 <code>ws</code>가 PONG을 못 보낸다. <b>사내망에서만 이 경로가 무겁다</b> — 로컬에서 안 나던
+  이유다. 리포 자신의 불변식("동기 spawn 금지")을 어긴 잔존 지점이었다.</li>
+  <li><b>끊기면 턴이 죽는데 UI가 몰랐다.</b> <code>ws/handler.py</code>의 finally가
+  <code>run_task.cancel()</code>을 하므로 완료 통지가 영원히 오지 않는다. 그런데
+  <code>applyConnectionInfo()</code>는 연결 점·라벨만 갱신했다.</li>
+  <li><b><code>tool_result</code>가 조용히 유실됐다.</b> 미연결이면 <code>console.warn</code> 후 버리고,
+  half-open이면 <code>ws.send()</code>가 성공한 척 반환한다.</li>
+</ol>
+
+<h3>고친 것</h3>
+<table>
+<thead><tr><th>영역</th><th>변경</th></tr></thead>
+<tbody>
+<tr><td>서버 keepalive</td><td><code>config.WS_PING_INTERVAL/WS_PING_TIMEOUT</code> 신설(20/60) →
+  <code>uvicorn.run</code>에 <b>명시</b>. <code>/api/health</code>에 실효값 노출. 음수는 0으로 접는다
+  (websockets가 <code>sleep(음수)</code>로 바쁜 루프가 되는 것을 막는다)</td></tr>
+<tr><td>서버 계측</td><td><code>_loop_lag_monitor</code> — 이벤트 루프 정체를 실측해 경고.
+  최악값 갱신 시 WARNING, 반복은 INFO. lifespan에서 확실히 회수</td></tr>
+<tr><td>클라 블로킹</td><td><code>_loadSystemCAs()</code>를 <code>execFile</code> 비동기로 전환 +
+  동시 진입 dedupe(<code>_caBundlePending</code>)</td></tr>
+<tr><td>클라 keepalive</td><td>ping 송신(15초)과 생존 판정(5초 tick / 45초 임계)을 <b>분리</b>.
+  소켓 옵션 신설(<code>handshakeTimeout: 15s</code>, <code>gtas.ws.perMessageDeflate</code> 노브)</td></tr>
+<tr><td>클라 유실</td><td>미전송 <code>tool_result</code> 보관 → 재연결 시 재전송(상한 20 / TTL 120초)
+  + 출력 채널 로그(<code>WSClient.setLogger</code>)</td></tr>
+<tr><td>클라 UI</td><td><code>markTurnInterrupted()</code> — 도구 카드 마감 · 패널 닫기 · 입력창 해제 ·
+  승인/확인 카드에 <code>resolved</code>를 붙여 <b>카운트다운 tick까지 정지</b> · 배너</td></tr>
+</tbody>
+</table>
+
+<h2 id="verify">C. 검증 — 전부 음성 대조와 함께</h2>
+<pre><code>ws-client (가짜 시계)          수정 전            수정 후
+  소켓 옵션                    undefined          {handshakeTimeout:15000, perMessageDeflate:true}
+  ping 46초 누적               1건(30초 주기)      3건(15초 주기)
+  half-open 감지               90초               50초
+
+CA 로딩 (win32 강제, 200ms 작업)
+  호출                         execFileSync 1회   execFile 1회 (동시 3진입 → dedupe)
+  그동안 이벤트 루프 tick       0회                18회
+
+채팅 UI (실물 webview + jsdom)
+  끊김 직후                    변화 없음·입력 잠김  카드 failed · 패널 hide · 입력 해제 · 배너
+  재연결 후                    여전히 running     failed 유지(멱등)</code></pre>
+<ul>
+  <li><b>uvicorn 실측</b> — 0.52.4를 설치해 <code>ws_ping_interval/timeout</code>의 존재와 기본값
+  (20.0/20.0)을 확인하고, 실제 <code>Config</code> 객체를 우리 값으로 생성해 통과시켰다.
+  kwarg 이름이 틀리면 <b>서버가 부팅되지 않는</b> 지점이라 추정으로 넘기지 않았다.</li>
+  <li><b>lifespan</b> — 감시 켜짐/꺼짐/본문 예외 3경로에서 태스크가 확실히 회수되고
+  "DeepAssist 종료" 통지가 막히지 않음을 확인.</li>
+  <li><b>테스트</b> — <code>chat-disconnect.test.js</code> 5건 · <code>settings-server-url.test.js</code>
+  3건 신설. 음성 대조에서 각각 3/5, 3/3 실패(+ 수정 전에는 카운트다운 tick 때문에 테스트
+  프로세스가 종료되지 않는다).</li>
+  <li>전체: <code>tsc --noEmit</code> 통과 · <code>npm test</code> 42 pass ·
+  <code>pytest tests/</code> 343 passed / 15 skipped · production 번들 + <code>activate</code> 스모크 통과.</li>
+</ul>
+
+<h2 id="left">D. 남긴 것 (미확인·우회)</h2>
+<ul>
+  <li><b>실제 HCP 망 검증은 안 했다.</b> 프록시 idle/최대 수명, 실제 PONG 왕복 지연, Windows
+  PowerShell 실측 시간은 현장에서만 잴 수 있다. 절차는
+  <a href="../observability/disconnect-triage.html">관측 문서 §5</a>.</li>
+  <li><b><code>tool_result</code> 재전송은 완화이지 해결이 아니다</b> — 서버는 새 세션이라 부수효과만
+  흡수하고 중단된 턴은 되살아나지 않는다. 근본 해결(세션 재개)의 선행 조건은
+  <a href="../adr/0007-interrupt-over-resume.html">ADR-0007 대안 A</a>.</li>
+  <li><code>text-encoding.ts</code>의 <code>spawnSync</code>(<code>chcp.com</code>)는 <b>남겼다</b> —
+  초소형 앱 + 세션 1회 + CP949를 실제로 만났을 때만이라는 근거가 유효하고, 비동기화하려면 동기
+  디코딩 경로 전체를 뒤집어야 한다.</li>
+  <li><code>gtas.ws.perMessageDeflate</code> 기본값은 <code>true</code> 유지 — <code>ws</code>의 자체
+  기본값과 같다. 증거 없이 기본 동작을 바꾸는 것은 원인 은폐가 된다.</li>
+</ul>
+
+<hr class="keyline">
+<footer>
+  <p class="muted"><b>함께 읽기</b> ·
+  <a href="../concepts/websocket-keepalive-layers.html">개념 — keepalive 3계층</a> ·
+  <a href="../observability/disconnect-triage.html">관측 — 끊김 분류</a> ·
+  <a href="../adr/0007-interrupt-over-resume.html">ADR-0007</a> ·
+  <a href="../../memory/trouble_shootings/ws-transport.md">트러블슈팅 ws-transport</a> ·
+  <a href="../../memory/trouble_shootings/vscode-client.md">트러블슈팅 vscode-client</a></p>
+</footer>
+</div>
+</body>
+</html>

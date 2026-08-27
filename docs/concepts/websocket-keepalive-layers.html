@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>개념 — 연결은 누가 끊는가 (WebSocket keepalive 3계층)</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480;
+    --ok:#1a7f37; --ok-bg:#E7F1E9;
+    --warn:#9a6700; --warn-bg:#FFF8C5;
+    --risk:#cf222e; --risk-bg:#FFEBE9;
+    --note:#1F6480; --note-bg:#DDF4FF;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:960px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA;
+      --ok:#68B584; --ok-bg:#153026;
+      --warn:#D8A54A; --warn-bg:#2E2611;
+      --risk:#E5726B; --risk-bg:#331A1A;
+      --note:#57B0CB; --note-bg:#12303B;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,2.8rem) clamp(1rem,4vw,2rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.3rem;margin-bottom:1.8rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.5rem,3.4vw,2.1rem);line-height:1.15;margin:.45rem 0 .5rem;
+    letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  .lede{color:var(--muted);max-width:70ch;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.26rem .6rem;
+    border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.2rem;margin:2.4rem 0 .8rem;padding-left:.6rem;
+    border-left:4px solid var(--accent);font-weight:700;scroll-margin-top:1rem}
+  h3{font-size:1rem;margin:1.6rem 0 .5rem;font-weight:650}
+  p,li{max-width:78ch}
+  .muted{color:var(--muted)}
+  code{background:var(--code-bg);padding:.1em .38em;border-radius:4px;
+    font-family:var(--font-mono);font-size:.88em}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
+    padding:.85rem 1rem;overflow-x:auto;font-size:.84rem;line-height:1.55}
+  pre code{background:none;padding:0;font-size:1em}
+  pre.diagram{line-height:1.35;font-size:.8rem}
+  table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  .box{border-left:4px solid;padding:.7rem .9rem;margin:1.1rem 0;border-radius:6px;font-size:.94rem}
+  .box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+  .box.note{background:var(--note-bg);border-color:var(--note)}
+  .box.warn{background:var(--warn-bg);border-color:var(--warn)}
+  .box.risk{background:var(--risk-bg);border-color:var(--risk)}
+  .box.ok{background:var(--ok-bg);border-color:var(--ok)}
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:.9rem 1.1rem;margin-bottom:2rem;box-shadow:var(--shadow)}
+  nav.toc ol{list-style:none;margin:.4rem 0 0;padding:0;display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem}
+  nav.toc li{font-size:.9rem;max-width:none}
+  nav.toc a{display:flex;gap:.5rem;text-decoration:none;color:var(--text);padding:.15rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.5em}
+  .card{background:var(--surface);border:1px solid var(--border);
+    border-radius:10px;padding:.9rem 1.1rem;margin:.9rem 0;box-shadow:var(--shadow)}
+  .card h3{margin-top:0}
+  .keyline{font-family:var(--font-mono);font-size:.86rem;color:var(--accent-strong);font-weight:650}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
+    color:var(--faint);font-size:.84rem}
+</style>
+</head><body>
+<div class="wrap">
+<header class="masthead">
+  <span class="kick">Concepts · 개념 설명</span>
+  <h1>연결은 누가 끊는가 — keepalive가 3계층이다</h1>
+  <p class="lede">"턴 중간에 끊긴다"를 조사할 때 사람들은 보통 <b>자기가 아는 한 계층</b>만
+  본다. 이 시스템에는 서로를 모르는 keepalive가 <b>셋</b> 있고, <strong>가장 촘촘한 것이
+  연결을 끊는다.</strong> 그리고 연결이 끊기는 순간 <b>서버는 실행 중이던 턴을 취소한다</b> —
+  즉 keepalive는 성능 문제가 아니라 <b>작업 생존 문제</b>다.</p>
+  <div class="meta">
+    <span class="tag">작성 <b>2026-08-27</b></span>
+    <span class="tag">대상 <b>WS·재연결·도구 타임아웃을 만지기 전</b></span>
+    <span class="tag">코드 <b>main.py · ws/handler.py · ws/bridge.py · ws-client.ts</b></span>
+  </div>
+</header>
+<div class="note box">
+  <p><b>한 문장 요약.</b> 앱이 보내는 ping은 <b>세 계층 중 하나일 뿐</b>이고, 프레임워크 기본값이
+  깔아 둔 <b>더 촘촘한 계층</b>(uvicorn 20초 PONG 데드라인)이 먼저 연결을 끊으므로,
+  <b>기본값에 의존하는 값은 코드에 명시</b>해야 비로소 의심의 대상이 된다.</p>
+</div>
+<nav class="toc">
+  <b>목차</b>
+  <ol>
+    <li><a href="#three"><span class="n">1</span>계층이 셋이다</a></li>
+    <li><a href="#invisible"><span class="n">2</span>왜 한 계층은 보이지 않았나</a></li>
+    <li><a href="#tick"><span class="n">3</span>주기와 임계는 다른 값이다</a></li>
+    <li><a href="#fatal"><span class="n">4</span>끊김은 턴을 죽인다</a></li>
+    <li><a href="#block"><span class="n">5</span>루프가 막히면 네트워크가 멀쩡해도 끊긴다</a></li>
+    <li><a href="#ui"><span class="n">6</span>UI는 끊김을 확정해야 한다</a></li>
+    <li><a href="#knobs"><span class="n">7</span>노브 색인</a></li>
+  </ol>
+</nav>
+
+<h2 id="three">1. 계층이 셋이다</h2>
+<pre class="diagram"><code>  클라이언트 (VSCode 확장, Node)                     서버 (uvicorn + FastAPI)
+ ┌──────────────────────────────┐                 ┌──────────────────────────────┐
+ │ ws (Node)                    │                 │ websockets 백엔드            │
+ │   프로토콜 PONG 자동 응답 ◀──┼── ① PING 20초 ──┤   PONG이 60초 안에 없으면    │
+ │                              │                 │   → 연결을 끊는다            │
+ │ ws-client.ts                 │                 │                              │
+ │   ② ping 15초 송신 ─────────┼────────────────▶│ handler.py: MT.PING → PONG   │
+ │   생존 판정 5초 tick / 45초  │◀────────────────┤                              │
+ │                              │                 │                              │
+ │ extension.ts                 │                 │ bridge.heartbeat             │
+ │   ③ tool_progress 25초 ─────┼────────────────▶│   deadline 연장              │
+ │   (장시간 도구 실행 중에만)  │                 │   TOOL_TIMEOUT 300s          │
+ └──────────────────────────────┘                 │   TOOL_MAX_TIMEOUT 1800s     │
+                                                  └──────────────────────────────┘</code></pre>
+<table>
+<thead><tr><th>계층</th><th>누가 보내나</th><th>끊는 주체</th><th>노브</th></tr></thead>
+<tbody>
+<tr><td>① 프로토콜 PING/PONG</td><td>uvicorn(websockets)</td>
+    <td><b>서버가 끊는다</b> — PONG 미도착 시</td>
+    <td><code>DEEPASSIST_WS_PING_INTERVAL/TIMEOUT</code></td></tr>
+<tr><td>② 앱 레벨 ping/pong</td><td>클라 <code>ws-client.ts</code></td>
+    <td><b>클라가 끊는다</b> — half-open 판정 시</td>
+    <td><code>pingIntervalMs</code>·<code>livenessTickMs</code>·<code>deadAfterMs</code>(코드 상수)</td></tr>
+<tr><td>③ 도구 heartbeat</td><td>클라 <code>extension.ts</code></td>
+    <td>끊지 않는다 — <b>도구 deadline만 연장</b></td>
+    <td><code>DEEPASSIST_TOOL_TIMEOUT</code>·<code>TOOL_MAX_TIMEOUT</code></td></tr>
+</tbody>
+</table>
+<p>③은 연결을 끊지 않는다는 점이 중요하다 — <b>"heartbeat가 도니까 연결은 괜찮다"는 추론은
+틀렸다.</b> ③이 흐르는 동안에도 ①이 연결을 끊을 수 있다.</p>
+<div class="note box">
+  <p>여기에 <b>네 번째 계층</b>이 얹힐 수 있다: 사내 프록시·L7 게이트웨이의 idle 타임아웃과
+  <b>최대 연결 수명</b>. 이건 우리가 볼 수 없는 값이라 노브가 아니라 <b>측정 대상</b>이다 —
+  끊김 시각의 분포로 추정한다(<a href="../observability/disconnect-triage.html">분류법</a>).</p>
+</div>
+
+<h2 id="invisible">2. 왜 한 계층은 보이지 않았나</h2>
+<p>①은 <b>코드 어디에도 없었다.</b> <code>uvicorn.run(app, host, port)</code>이 전부였고,
+<code>ws_ping_interval=20.0</code>·<code>ws_ping_timeout=20.0</code>은 uvicorn의 <b>기본값</b>이라
+리포를 아무리 읽어도 나오지 않는다. 그래서 "20초 안에 PONG이 없으면 서버가 끊는다"는 사실이
+끊김 조사에서 <b>후보로조차 오르지 못했다.</b></p>
+<div class="warn box">
+  <p><b>교훈.</b> 동작에 영향을 주는 프레임워크 기본값은 <b>같은 값으로라도 코드에 적는다.</b>
+  적혀 있지 않은 값은 의심되지 않고, 의심되지 않는 값은 원인에서 영원히 제외된다.
+  지금은 <code>config.WS_PING_INTERVAL/WS_PING_TIMEOUT</code>이 SSOT이고
+  <code>/api/health</code>가 실효값을 그대로 돌려준다.</p>
+</div>
+<p>참고로 <code>requirements.txt</code>가 <code>websockets&gt;=12.0</code>을 요구하기 때문에
+uvicorn은 <code>ws="auto"</code>에서 websockets 백엔드를 고른다 — 즉 이 계층은 <b>선택이 아니라
+항상 켜져 있다</b>(<code>0</code>으로 끄기 전까지).</p>
+
+<h2 id="tick">3. 주기와 임계는 다른 값이다</h2>
+<p>②에서 실제로 겪은 함정이다. 판정식은 이랬다.</p>
+<pre><code>setInterval(() =&gt; {
+  if (Date.now() - lastPongAt &gt; pingInterval * 2 + 5000) { /* 죽었다 */ }
+  send('ping');
+}, pingInterval);            // pingInterval = 30000</code></pre>
+<p>임계는 <b>65초</b>다. 그런데 <b>검사가 30초 tick에서만</b> 돈다. tick은 30·60·90초이고
+65초를 처음 넘기는 tick은 <b>90초</b>다. 판정식만 읽고 "최대 65초"라고 말하면 틀린다.</p>
+<pre><code>t=30s  Δ30 &gt; 65 ? 아니오
+t=60s  Δ60 &gt; 65 ? 아니오
+t=90s  Δ90 &gt; 65 ? 예   ← 실제 감지 시각</code></pre>
+<div class="ok box">
+  <p>지금은 <b>송신(15초)과 검사(5초 tick / 45초 임계)를 분리</b>했다. 가짜 시계 하네스 실측:
+  수정 전 <b>90초</b> → 수정 후 <b>50초</b>. <b>주기와 임계를 한 상수로 묶지 말 것</b> —
+  묶는 순간 감지 시각이 조용히 배수로 늘어난다.</p>
+</div>
+
+<h2 id="fatal">4. 끊김은 턴을 죽인다</h2>
+<p>이것이 keepalive를 "성능 튜닝"이 아니라 <b>계약</b>으로 만드는 지점이다.</p>
+<pre><code># ws/handler.py — 연결 수명이 끝나는 곳
+finally:
+    tasks = {t for t in ([run_task] if run_task else []) + retired}
+    for t in tasks:
+        if not t.done():
+            t.cancel()        # ← 진행 중이던 에이전트 턴이 여기서 죽는다
+    bridge.close()</code></pre>
+<p>WS가 한 번 끊기면 그 턴의 <code>agent_complete</code>도 <code>tool_call_update</code>도
+<b>영원히 오지 않는다.</b> 재연결하면 서버는 <b>새 세션</b>을 만든다. 끊김을 견디는 층은 없다 —
+그 결정과 기각한 대안(세션 재개)은 <a href="../adr/0007-interrupt-over-resume.html">ADR-0007</a>.</p>
+<p>여기서 파생되는 두 번째 사실: <b>도구 결과가 유실된다.</b> 클라가 도구를 다 끝내고
+<code>tool_result</code>를 보내는 순간 소켓이 이미 죽어 있으면(half-open이면 <code>send()</code>가
+성공한 것처럼 반환한다) 서버는 그 보고를 영영 못 받는다. 지금은 보관 후 재연결 시 재전송하지만,
+<b>턴을 되살리지는 못한다</b> — 서버는 새 세션이라 부수효과만 흡수한다
+(<code>session.absorb_late_result</code>).</p>
+
+<h2 id="block">5. 루프가 막히면 네트워크가 멀쩡해도 끊긴다</h2>
+<p>①의 PONG은 <b>이벤트 루프에서</b> 나간다. 그래서 <b>네트워크와 무관하게</b> 양쪽 어느 쪽이든
+루프가 막히면 연결이 죽는다.</p>
+<ul>
+  <li><b>클라 쪽</b> — 확장 호스트는 단일 스레드다. 동기 spawn/IO 하나가 <code>ws</code>의 PONG
+  응답을 막는다. 실제 위반: <code>_loadSystemCAs()</code>의 <code>execFileSync</code>
+  (Windows는 PowerShell로 인증서 저장소 전량 열거). <b>사내망에서만 이 경로가 무거워</b>
+  로컬에서는 드러나지 않았다. 실측: 200ms 작업 동안 루프 tick <b>0회 → 18회</b>(비동기 전환 후).</li>
+  <li><b>서버 쪽</b> — 단일 프로세스·단일 루프에 <b>여러 사용자 세션</b>이 함께 탄다. 루프가
+  막히면 내 세션이 아니라 <b>모든 세션</b>의 위임 왕복·heartbeat·중지가 멈추고, PONG 처리까지
+  밀려 연결이 끊긴다. 이건 추측으로 알 수 없어 <code>_loop_lag_monitor</code>가 실측해 경고한다
+  (<code>DEEPASSIST_LOOP_LAG_INTERVAL/WARN</code>).</li>
+</ul>
+<div class="risk box">
+  <p><b>다중 클라 문제는 단일 클라 테스트를 100% 통과한다.</b> 그래서 "고쳤다"의 근거는 테스트가
+  아니라 <b>루프 tick 실측</b>이어야 한다.</p>
+</div>
+
+<h2 id="ui">6. UI는 끊김을 확정해야 한다</h2>
+<p>서버가 턴을 취소했는데 webview가 아무 반응도 하지 않으면, 사용자는 <b>이미 끝난 도구의 카드가
+계속 도는 화면</b>을 본다. 서버가 보낼 완료 통지가 영원히 오지 않기 때문이다.</p>
+<p><code>webview/chat/main.js</code>의 <code>markTurnInterrupted()</code>가 그 마감을 담당한다.</p>
+<ul>
+  <li>도는 도구 카드 → <code>failed</code> + "중단됨 (연결 끊김)"</li>
+  <li>진행 패널·서브에이전트 패널 <code>hide()</code>, 입력창 해제</li>
+  <li>대기 중 승인/확인 카드 → <b><code>resolved</code>를 붙인다.</b> 버튼만 잠그면 카운트다운이
+  계속 돌며 <b>"N초 무응답 시 자동 승인"이라는 일어나지 않을 일</b>을 약속한다</li>
+</ul>
+<div class="warn box">
+  <p>재연결의 <code>session_init</code>을 기다리는 것으로 대신하지 말 것. 재연결은 몇 분 뒤일
+  수도, 영영 아닐 수도 있고 그동안 입력창이 잠긴 채 남는다. 반대로 <b>유휴 상태의 끊김에는
+  아무것도 하지 않아야</b> 한다(돌지도 않은 턴에 "중단됨"은 거짓 알림이다) —
+  <code>turnRunning</code>이 그 판별자이고 <code>test/chat-disconnect.test.js</code>가 고정한다.</p>
+</div>
+
+<h2 id="knobs">7. 노브 색인</h2>
+<table>
+<thead><tr><th>이름</th><th>기본</th><th>위치</th><th>비고</th></tr></thead>
+<tbody>
+<tr><td><code>DEEPASSIST_WS_PING_INTERVAL</code></td><td>20</td><td><code>config.py</code> → <code>main.py</code></td><td>0=끔(진단 전용). 음수는 0으로 접힘</td></tr>
+<tr><td><code>DEEPASSIST_WS_PING_TIMEOUT</code></td><td>60</td><td>동상</td><td>uvicorn 기본 20을 넉넉히 올린 값</td></tr>
+<tr><td><code>DEEPASSIST_LOOP_LAG_INTERVAL</code></td><td>1</td><td><code>main.py</code> lifespan</td><td>0=감시 끔</td></tr>
+<tr><td><code>DEEPASSIST_LOOP_LAG_WARN</code></td><td>1.0</td><td>동상</td><td>최악 갱신 시 WARNING, 그 외 INFO</td></tr>
+<tr><td><code>DEEPASSIST_TOOL_TIMEOUT</code></td><td>300</td><td><code>bridge.request</code></td><td>heartbeat로 연장 가능</td></tr>
+<tr><td><code>DEEPASSIST_TOOL_MAX_TIMEOUT</code></td><td>1800</td><td>동상</td><td>heartbeat로도 못 넘는 절대 상한</td></tr>
+<tr><td><code>gtas.ws.perMessageDeflate</code></td><td>true</td><td>클라 VSCode 설정</td><td><b>원인 판별용</b> — 끄는 게 정답이라는 뜻 아님</td></tr>
+</tbody>
+</table>
+<p class="muted">②의 세 값(<code>pingIntervalMs</code>·<code>livenessTickMs</code>·
+<code>deadAfterMs</code>)은 의도적으로 <b>env 노브가 아니다</b> — 사용자가 조절할 값이 아니라
+설계 상수이고, 노브로 열면 "튜닝으로 증상 가리기"의 입구가 된다.</p>
+
+<hr class="keyline">
+<footer>
+  <p class="muted"><b>함께 읽기</b> ·
+  <a href="../observability/disconnect-triage.html">관측 — 연결이 끊겼을 때 무엇부터 보는가</a>
+  (이 계층들을 로그로 가르는 법) ·
+  <a href="../adr/0007-interrupt-over-resume.html">ADR-0007 (재개 대신 즉시 중단 확정)</a> ·
+  <a href="async-bridge-roundtrip.html">개념 — AsyncBridge 왕복</a>(왕복이 안 끝날 때) ·
+  <a href="../../memory/trouble_shootings/ws-transport.md">트러블슈팅 — ws-transport</a></p>
+  <p>이 문서는 <b>개념 설명</b>이다. 실제 증상·경위는 트러블슈팅에, 결정과 기각안은 ADR에 있다.</p>
+</footer>
+</div>
+</body>
+</html>

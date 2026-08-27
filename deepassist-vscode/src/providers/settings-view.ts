@@ -214,7 +214,8 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                 // ⚠ 하드코딩 기본값을 넣지 말 것 — 저장값이 없으면 빈 문자열이어야 webview가
                 //   서버 .env(default_*)로 채운다. 여기에 값을 두면 .env가 영원히 무시된다.
                 config: {
-                    serverUrl: cfg.get<string>('serverUrl', ''),
+                    // ⚠ serverUrl은 내려주지 않는다 — 이 패널은 서버 주소를 소유하지 않는다.
+                    //    (내려주면 webview가 그 값을 되돌려 보내 저장 경로가 다시 생긴다.)
                     llmProvider,
                     // 프로바이더별 칸. 키는 settings.json이 아니라 키체인에서 온다.
                     providerConfigs: this._readProviderConfigs(),
@@ -305,8 +306,11 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         if (c.providerConfigs) {
             if (!await this._writeProviderConfigs(normalizeConfigs(c.providerConfigs))) ok = false;
         }
+        // ⚠ 여기에 serverUrl을 되살리지 말 것. 서버 주소의 출처는 `설정 gtas.serverUrl` >
+        //    `환경변수 GTAS_SERVER_URL` > `빌드 주입값`이고 패널은 그 셋 중 무엇도 쓰지 않는다.
+        //    예전엔 webview의 숨은 빈 입력란 값이 여기로 실려 와, 패널을 한 번 건드리면
+        //    사용자가 손으로 넣은 주소가 ""로 지워졌다(2026-08-27).
         for (const [key, value] of [
-            ['serverUrl', c.serverUrl],
             ['llmProvider', c.llmProvider],
         ] as [string, any][]) {
             if (value === undefined) continue;

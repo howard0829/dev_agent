@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>관측 — 연결이 끊겼을 때 무엇부터 보는가</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480;
+    --ok:#1a7f37; --ok-bg:#E7F1E9;
+    --warn:#9a6700; --warn-bg:#FFF8C5;
+    --risk:#cf222e; --risk-bg:#FFEBE9;
+    --note:#1F6480; --note-bg:#DDF4FF;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:960px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA;
+      --ok:#68B584; --ok-bg:#153026;
+      --warn:#D8A54A; --warn-bg:#2E2611;
+      --risk:#E5726B; --risk-bg:#331A1A;
+      --note:#57B0CB; --note-bg:#12303B;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,2.8rem) clamp(1rem,4vw,2rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.3rem;margin-bottom:1.8rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.5rem,3.4vw,2.1rem);line-height:1.15;margin:.45rem 0 .5rem;
+    letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  .lede{color:var(--muted);max-width:70ch;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.26rem .6rem;
+    border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.2rem;margin:2.4rem 0 .8rem;padding-left:.6rem;
+    border-left:4px solid var(--accent);font-weight:700;scroll-margin-top:1rem}
+  h3{font-size:1rem;margin:1.6rem 0 .5rem;font-weight:650}
+  p,li{max-width:78ch}
+  .muted{color:var(--muted)}
+  code{background:var(--code-bg);padding:.1em .38em;border-radius:4px;
+    font-family:var(--font-mono);font-size:.88em}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
+    padding:.85rem 1rem;overflow-x:auto;font-size:.84rem;line-height:1.55}
+  pre code{background:none;padding:0;font-size:1em}
+  pre.diagram{line-height:1.35;font-size:.8rem}
+  table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  .box{border-left:4px solid;padding:.7rem .9rem;margin:1.1rem 0;border-radius:6px;font-size:.94rem}
+  .box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+  .box.note{background:var(--note-bg);border-color:var(--note)}
+  .box.warn{background:var(--warn-bg);border-color:var(--warn)}
+  .box.risk{background:var(--risk-bg);border-color:var(--risk)}
+  .box.ok{background:var(--ok-bg);border-color:var(--ok)}
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:.9rem 1.1rem;margin-bottom:2rem;box-shadow:var(--shadow)}
+  nav.toc ol{list-style:none;margin:.4rem 0 0;padding:0;display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem}
+  nav.toc li{font-size:.9rem;max-width:none}
+  nav.toc a{display:flex;gap:.5rem;text-decoration:none;color:var(--text);padding:.15rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.5em}
+  .card{background:var(--surface);border:1px solid var(--border);
+    border-radius:10px;padding:.9rem 1.1rem;margin:.9rem 0;box-shadow:var(--shadow)}
+  .card h3{margin-top:0}
+  .keyline{font-family:var(--font-mono);font-size:.86rem;color:var(--accent-strong);font-weight:650}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
+    color:var(--faint);font-size:.84rem}
+</style>
+</head><body>
+<div class="wrap">
+<header class="masthead">
+  <span class="kick">Observability · 로그를 읽는 법</span>
+  <h1>연결이 끊겼을 때 무엇부터 보는가</h1>
+  <p class="lede">끊김의 후보는 최소 넷이다 — uvicorn PONG 데드라인 · 클라 half-open 판정 ·
+  프록시 idle/최대 수명 · 이벤트 루프 정체. <b>추측으로 고르지 않는다.</b> 이 문서는 각 후보가
+  남기는 <b>서로 다른 흔적</b>과, 그것으로 후보를 지워 나가는 순서를 적는다.</p>
+  <div class="meta">
+    <span class="tag">작성 <b>2026-08-27</b></span>
+    <span class="tag">읽는 때 <b>턴이 중간에 끊겼을 때 · 도구 카드가 안 멈출 때</b></span>
+    <span class="tag">살아있는 문서 <b>판정식·문구를 바꾸면 같은 커밋에서</b></span>
+  </div>
+</header>
+<div class="warn box">
+  <p><b>⚠ 이 문서는 살아있는 문서다.</b> 아래 로그 문구·임계값은 코드와 1:1로 대응한다.
+  <code>_loop_lag_monitor</code>·<code>ws-client.ts</code>의 상수·<code>markTurnInterrupted()</code>의
+  문구를 바꾸면 <b>같은 커밋에서</b> 여기도 고칠 것. 어긋나는 순간 이 문서는 사람을 잘못된
+  방향으로 보낸다.</p>
+</div>
+
+<h2 id="first">1. 먼저 물어야 할 것 — "무엇이 안 멈추는가"</h2>
+<table>
+<thead><tr><th>보이는 증상</th><th>실제 의미</th><th>다음에 볼 곳</th></tr></thead>
+<tbody>
+<tr><td>도구 카드가 계속 돌고 <b>입력창도 잠겨 있다</b></td>
+    <td>끊김 통지가 webview에 도달하지 못했거나, <code>markTurnInterrupted()</code>가 안 불렸다</td>
+    <td>확장 출력 채널 <code>DeepAssist</code> — 연결 상태 변화가 찍혔는가</td></tr>
+<tr><td>도구 카드가 <b>중단됨(연결 끊김)</b>으로 바뀌고 입력창이 풀렸다</td>
+    <td><b>정상 동작이다.</b> 연결이 끊겨 그 턴이 취소된 것</td>
+    <td>§2 — <b>누가</b> 끊었는지로 넘어간다</td></tr>
+<tr><td>연결은 "연결됨"인데 프롬프트가 안 나간다</td>
+    <td>half-open. ②계층이 아직 판정 전(최대 50초)</td>
+    <td>재연결 상태머신(클라 <code>CLAUDE.md</code>)</td></tr>
+<tr><td>도구가 끝났는데 서버 로그에 <code>tool_result</code>가 없다</td>
+    <td>보고가 유실됐다</td>
+    <td>§3 — 유실/재전송 로그</td></tr>
+</tbody>
+</table>
+
+<h2 id="who">2. 누가 끊었나 — 끊김 시각의 분포로 가른다</h2>
+<p>가장 값싼 판별자는 <b>접속 후 몇 초에 끊기는가</b>다. 여러 번 재보면 분포가 후보를 지운다.</p>
+<table>
+<thead><tr><th>분포</th><th>유력 후보</th><th>확인 방법</th></tr></thead>
+<tbody>
+<tr><td><b>20초의 배수</b>에 몰림</td><td>① uvicorn PONG 데드라인</td>
+    <td><code>curl .../api/health</code> → <code>ws_ping_interval/timeout</code>.
+        서버를 <code>DEEPASSIST_LOG_LEVEL=INFO</code>로 띄우면 uvicorn이 종료를 남긴다</td></tr>
+<tr><td><b>50초 근처</b></td><td>② 클라 half-open 판정</td>
+    <td>개발자 도구 콘솔에 <code>pong 무응답 — half-open 연결로 판정, 강제 재연결</code></td></tr>
+<tr><td><b>60·300초</b> 등 고정값, <b>활동과 무관</b></td><td>프록시 idle / 최대 연결 수명</td>
+    <td>HCP 인그레스 설정(nginx <code>proxy_read_timeout</code>, Envoy
+        <code>stream_idle_timeout</code>·<code>max_connection_duration</code>)</td></tr>
+<tr><td><b>특정 작업에서만</b>(웹 검색·대형 빌드 직후 등)</td><td>이벤트 루프 정체</td>
+    <td>§4</td></tr>
+<tr><td>여러 사용자가 <b>동시에</b> 끊김</td><td>서버 루프 정체 또는 서버 재시작</td>
+    <td>§4 — 서버 경고가 같은 시각에 있는가</td></tr>
+</tbody>
+</table>
+<div class="note box">
+  <p><b>먼저 배제할 것.</b> 메시지 크기 초과(uvicorn <code>ws_max_size</code> 16MB)는 원인이 아니다 —
+  Bash 출력은 10,000자, Read는 기본 500줄, Write는 10MB에서 거절로 캡이 걸려 있다.</p>
+</div>
+
+<h2 id="loss">3. 확장 출력 채널 <code>DeepAssist</code></h2>
+<pre><code>서버 URL: ws://10.x.x.x:8000/ws — 출처: 설정 gtas.serverUrl</code></pre>
+<p><b>매 기동 첫 줄.</b> 세 출처(<code>설정 gtas.serverUrl</code> / <code>환경변수 GTAS_SERVER_URL</code> /
+<code>빌드 주입값(.env GTAS_SERVER_URL)</code> / <code>없음</code>) 중 <b>어느 것이 이겼는지</b>를 말한다.
+<b>"재빌드했는데 옛 주소로 붙는다"의 유일한 판별자</b>다 — 출처가 <code>설정</code>이면 vsix를 몇 번
+다시 구워도 소용없다(우선순위 1위). 같은 내용이 상태바 툴팁에도 있다.</p>
+<pre><code>⚠️ tool_result 전송 실패 — 재연결 후 재전송 대기 (id=..., 대기 1건)
+재연결 — 보관하던 tool_result 1건 재전송 (서버는 새 세션이라 부수효과 흡수용이다 — 중단된 턴은 되살아나지 않는다)
+⚠️ 미전송 tool_result 상한 초과 — 가장 오래된 1건 폐기 (id=...)</code></pre>
+<p>이 줄이 있으면 <b>도구는 끝났는데 보고가 못 갔다</b>는 뜻이다. 즉 끊김이 <b>도구 실행 중</b>에
+일어났다는 강한 증거다. 재전송 로그가 이어진다고 해서 그 턴이 살아난 것은 <b>아니다</b> —
+서버는 새 세션이라 파일 수정 같은 부수효과만 흡수한다.</p>
+<pre><code>연결 끊김 — 실행 중이던 위임 도구 3건 중단</code></pre>
+<p>클라가 <b>스스로</b> 회수한 것이다(끊긴 뒤엔 서버가 <code>tool_cancel</code>을 보낼 수 없다).
+숫자가 크면 그 시점에 무거운 도구가 돌고 있었다는 뜻 — §4와 함께 본다.</p>
+
+<h2 id="lag">4. 서버 — 이벤트 루프 정체</h2>
+<pre><code>WARNING 이벤트 루프 정체 3.42s (임계 1.00s, 최악 갱신) — 이 동안 모든 세션의 위임 왕복·heartbeat·중지가 멈춘다. 동기 CPU/IO나 무거운 지연 import를 asyncio.to_thread로 옮길 것.</code></pre>
+<table>
+<thead><tr><th>읽는 법</th><th>의미</th></tr></thead>
+<tbody>
+<tr><td>이 줄이 <b>없다</b></td><td>서버 루프는 결백하다. ①②나 프록시로 후보를 좁힌다</td></tr>
+<tr><td>끊김 시각과 <b>같은 시각</b>에 있다</td><td>서버 루프 정체가 원인일 가능성이 높다.
+    정체 길이가 <code>WS_PING_TIMEOUT</code>에 근접하면 거의 확정</td></tr>
+<tr><td>WARNING 1회 뒤 INFO만 이어진다</td><td>정상이다 — <b>최악값을 갱신할 때만</b> WARNING이고
+    같은 정체 반복은 INFO로 내린다. INFO를 보려면 <code>DEEPASSIST_LOG_LEVEL=INFO</code></td></tr>
+<tr><td>기동 직후 1회만</td><td>대개 무해(초기화 부하). <code>prune_agent_cwd()</code>는 감시 시작
+    <b>전</b>에 돌므로 여기 안 잡힌다</td></tr>
+</tbody>
+</table>
+<div class="risk box">
+  <p><b>이 경고는 남의 세션 이야기다.</b> 정체 동안 멈추는 것은 내 턴이 아니라 <b>그 서버에 붙은
+  모든 클라이언트</b>의 위임 왕복·heartbeat·중지 요청이다. 단일 클라 테스트로는 절대 재현되지
+  않는다.</p>
+</div>
+<p>클라 쪽 정체는 이 경고에 안 잡힌다. 확장 호스트가 막혔는지는 <b>증상</b>으로 본다 —
+VSCode 타이핑·IntelliSense가 함께 멈췄는가. 알려진 위반 지점은 클라
+<code>CLAUDE.md</code>의 "동기 spawn 금지" 절에 있다.</p>
+
+<h2 id="order">5. 판별 순서 (권장)</h2>
+<ol>
+  <li><code>curl http://&lt;서버&gt;:8000/api/health</code> — <code>ws_ping_interval/timeout</code>이
+  의도한 값인가. <b>여기가 기본값(20/20)이면 ①이 1순위 용의자다.</b></li>
+  <li>확장 출력 채널 첫 줄 — 실효 서버 주소와 출처. 엉뚱한 주소로 붙고 있지 않은가.</li>
+  <li>끊김 시각을 <b>5회 이상</b> 기록해 분포를 본다(§2).</li>
+  <li>서버 <code>DEEPASSIST_LOG_LEVEL=INFO</code> — 루프 정체 경고가 같은 시각에 있는가(§4).</li>
+  <li>출력 채널에 <code>tool_result 전송 실패</code>가 있는가(§3) — 있으면 도구 실행 중 끊김.</li>
+  <li>그래도 안 갈리면 <code>gtas.ws.perMessageDeflate = false</code>로 <b>재현율을 비교</b>한다.
+  달라지면 압축 프레임을 다루는 중간 장비가 원인이다.</li>
+</ol>
+<div class="ok box">
+  <p><b>수치로 재라.</b> "가끔 끊긴다"는 경합의 지문이다. 5회 중 몇 회인지, 몇 초에 끊기는지를
+  적어 두면 후보가 즉시 좁혀진다 — 이 리포에서 반복적으로 효과가 입증된 방법이다.</p>
+</div>
+
+<hr class="keyline">
+<footer>
+  <p class="muted"><b>함께 읽기</b> ·
+  <a href="../concepts/websocket-keepalive-layers.html">개념 — keepalive 3계층</a>(왜 계층이 셋인가) ·
+  <a href="../adr/0007-interrupt-over-resume.html">ADR-0007</a>(왜 재개하지 않는가) ·
+  <a href="turn-summary-barren.html">관측 — 턴 요약이 비었을 때</a> ·
+  <a href="../../memory/trouble_shootings/ws-transport.md">트러블슈팅 — ws-transport</a></p>
+</footer>
+</div>
+</body>
+</html>

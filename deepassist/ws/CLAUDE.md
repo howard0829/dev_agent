@@ -77,6 +77,31 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
   살아있다고 본다** — 최악이 "하나 남김"이지 "남의 것 삭제"가 되지 않게 실패 방향을 고정.
   (Windows의 `os.kill(pid, 0)`은 대상을 **죽이므로** 확인 자체를 안 한다.)
 
+## ⚠ 불변식: keepalive는 3계층 — 가장 촘촘한 것이 끊고, 끊기면 턴이 죽는다
+
+`handle()`의 `finally`가 `run_task.cancel()`을 하므로 **연결이 끊기는 순간 그 턴은 회수 불가**다
+(`agent_complete`·`tool_call_update`가 영원히 안 나간다). 즉 keepalive는 성능 튜닝이 아니라
+**턴 생존 계약**이다. 그런데 계층이 셋이고 서로를 모른다 — **하나만 조여도 증상은 안 사라진다.**
+
+| | 보내는 쪽 | 끊는 주체 | 노브 |
+|---|---|---|---|
+| ① 프로토콜 PING | uvicorn(websockets) | **서버** — PONG 미도착 시 | `config.WS_PING_INTERVAL/TIMEOUT` |
+| ② 앱 ping/pong | 클라 `ws-client.ts` → `handler.py`의 `MT.PING` | **클라** — half-open 판정 시 | 클라 코드 상수 |
+| ③ 도구 heartbeat | 클라 25s `tool_progress` → `bridge.heartbeat` | 안 끊음 — deadline만 연장 | `TOOL_TIMEOUT`/`TOOL_MAX_TIMEOUT` |
+
+- ⚠ **①의 기본값(uvicorn 20s/20s)이 코드에 없어서** 끊김 원인 후보로조차 오르지 못했다(2026-08-27).
+  동작에 영향을 주는 프레임워크 기본값은 **같은 값으로라도 명시**한다 — 지금은 `main.py`의
+  `uvicorn.run(..., ws_ping_interval=, ws_ping_timeout=)`이고 `/api/health`가 실효값을 돌려준다.
+- ⚠ **③이 흐른다고 연결이 안전한 게 아니다.** ③은 끊지 않으므로, ③이 도는 동안에도 ①이 끊는다.
+- ⚠ **루프가 막히면 네트워크가 멀쩡해도 끊긴다.** ①의 PONG은 이벤트 루프에서 나간다 —
+  단일 루프에 여러 세션이 타므로 정체는 **모든 세션**을 함께 죽인다. 추측 금지, `_loop_lag_monitor`
+  (`DEEPASSIST_LOOP_LAG_*`)의 실측 경고로 판단한다.
+- 클라 쪽 짝(끊김 시 진행 UI 마감 · 미전송 `tool_result` 보관·재전송)은
+  [`deepassist-vscode/CLAUDE.md`](../../deepassist-vscode/CLAUDE.md) "재연결 상태머신".
+- 전체 그림 [`docs/concepts/websocket-keepalive-layers.html`](../../docs/concepts/websocket-keepalive-layers.html) ·
+  어느 계층이 끊었는지 가르는 법 [`docs/observability/disconnect-triage.html`](../../docs/observability/disconnect-triage.html) ·
+  재개를 기각한 근거 [ADR-0007](../../docs/adr/0007-interrupt-over-resume.html)
+
 ## ⚠ 불변식: SDK 세션 id는 **두 집합**이다 — 합치지 말 것
 
 `Session`은 목적이 다른 두 집합을 들고 있다. 하나로 합치면 양쪽이 동시에 깨진다.
@@ -98,6 +123,8 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
 
 - `..protocol.MessageType` — 라우팅 분기의 근거. 필드/타입명 변경은 tools·orchestration·확장까지 파급.
 - `..config.TOOL_TIMEOUT` / `TOOL_MAX_TIMEOUT` — `request()`의 deadline·절대 상한.
+- `..config.WS_PING_INTERVAL` / `WS_PING_TIMEOUT` — `main.py`가 uvicorn에 넘기는 keepalive.
+  여기서 읽지는 않지만 **연결 수명을 결정**하므로 위 불변식과 한 세트로 본다.
 - `AsyncBridge` 공개 API(`request/resolve/heartbeat/send/send_soon/pending_ids/last_activity/wait_settled`) —
   tools(`_delegate`)·orchestration(`_end_gate`·정산)이 의존.
 - `..orchestrator.Orchestrator.finish_turn()` — 턴 종료 통지의 **유일한** 창구(멱등). handler의
