@@ -45,6 +45,13 @@ export interface CaptureResult {
 /** `spawnCapture` 선택 인자. 없으면 부모 환경을 그대로 물려받는다. */
 export interface CaptureOptions {
     env?: NodeJS.ProcessEnv;
+    /**
+     * 셸을 거쳐 실행한다. **Windows의 `.cmd`/`.bat`에만 쓴다** — Node는 보안 변경(CVE-2024-27980)
+     * 이후 배치 파일을 셸 없이 spawn하면 거부한다.
+     * ⚠ 셸을 쓰면 Node가 인자를 **그대로 이어 붙이므로**, 공백이 든 경로는 **호출부가 따옴표로
+     *   감싸서** 넘겨야 한다(`installer.buildCliSpawn` 참조).
+     */
+    shell?: boolean;
 }
 
 /**
@@ -72,7 +79,9 @@ export function spawnCapture(
         };
         let child: cp.ChildProcess;
         try {
-            child = cp.spawn(exe, args, { windowsHide: true, env: opts?.env });
+            child = cp.spawn(exe, args, {
+                windowsHide: true, env: opts?.env, shell: opts?.shell,
+            });
         } catch (_) {
             finish(null);
             return;

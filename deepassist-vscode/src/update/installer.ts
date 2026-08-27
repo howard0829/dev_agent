@@ -119,13 +119,14 @@ export class UpdateInstaller {
      * 프롬프트 없이 덮어쓰게 하기 위함이다.
      */
     private async installViaCli(cli: string, vsixPath: string): Promise<{ ok: boolean; reason: string }> {
+        const spec = buildCliSpawn(process.platform, cli, vsixPath);
         // ⚠ 동기 spawn 금지(확장 호스트 단일 스레드) — 공용 비동기 헬퍼를 쓴다.
         //   타임아웃·SIGKILL·stderr 수집이 그 안에 있다.
         const res = await spawnCapture(
-            cli, ['--install-extension', vsixPath, '--force'], CLI_INSTALL_TIMEOUT_MS,
+            spec.exe, spec.args, CLI_INSTALL_TIMEOUT_MS,
             // ⚠ 미검증 노브 — 있으면 갤러리 기웃거림을 줄이고, 없어도 동작에 영향이 없어야 한다.
             //   여기에 기대지 말 것(판정은 종료 코드로 한다).
-            { env: { ...process.env, VSCODE_CLI_TEST_NO_GALLERY: '1' } });
+            { env: { ...process.env, VSCODE_CLI_TEST_NO_GALLERY: '1' }, shell: spec.shell });
 
         if (!res) {
             return { ok: false, reason: `실행 실패 또는 ${CLI_INSTALL_TIMEOUT_MS / 1000}초 초과` };
@@ -223,6 +224,32 @@ export class UpdateInstaller {
             this.logger.log(`업데이트: 이전 파일 정리 실패(무시) — ${err?.message || err}`);
         }
     }
+}
+
+/** 셸을 거칠 때만 필요한 최소 따옴표. 공백·셸 메타문자가 있으면 감싼다. */
+function shellQuote(s: string): string {
+    return /[\s&()[\]{}^=;!'+,`~]/.test(s) ? `"${s}"` : s;
+}
+
+/**
+ * 플랫폼별 CLI 실행 인자.
+ *
+ * ⚠ **Windows의 `code.cmd`는 셸 없이 spawn할 수 없다.** Node는 보안 변경(CVE-2024-27980,
+ *   18.20.2 / 20.12.2+)부터 `.cmd`·`.bat`를 `shell` 없이 실행하면 거부한다 — 최신 VSCode가
+ *   그 이상의 Node를 싣고 있으므로, 셸 없이 부르면 **Windows에서만** 폴백이 통째로 죽는다.
+ * ⚠ 셸을 쓰면 Node가 인자를 그대로 이어 붙인다 — 그래서 여기서 따옴표를 감싼다. 반대로
+ *   셸을 쓰지 않는 경로(Linux/macOS)에서는 **감싸면 안 된다**(따옴표가 경로의 일부가 된다).
+ *
+ * `export`인 이유: 이 판정은 Windows에서만 갈리는데 개발·CI 환경이 Linux라 실행으로 확인할
+ * 수 없다. 플랫폼을 인자로 받는 순수 함수로 떼어 **양쪽을 테스트로 고정**한다.
+ */
+export function buildCliSpawn(
+    platform: NodeJS.Platform, cli: string, vsixPath: string,
+): { exe: string; args: string[]; shell: boolean } {
+    const args = ['--install-extension', vsixPath, '--force'];
+    const isBatch = platform === 'win32' && /\.(cmd|bat)$/i.test(cli);
+    if (!isBatch) return { exe: cli, args, shell: false };
+    return { exe: shellQuote(cli), args: args.map(shellQuote), shell: true };
 }
 
 /**

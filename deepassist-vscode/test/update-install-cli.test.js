@@ -195,3 +195,37 @@ test('내장 명령이 응답하지 않으면 시간 상한이 잘라낸다', as
     await assert.rejects(
         () => mod.withTimeout(Promise.reject(new Error('원래 오류')), 1000, 'x'), /원래 오류/);
 });
+
+// ── 플랫폼별 실행 인자 (Windows에서만 갈리는데 CI는 Linux다 → 순수 함수로 고정) ──
+
+test('Windows의 code.cmd는 셸을 거치고 인자를 따옴표로 감싼다', () => {
+    // Node는 CVE-2024-27980 이후 .cmd/.bat를 셸 없이 spawn하면 거부한다 — 셸 없이 부르면
+    // **Windows에서만** 폴백이 통째로 죽는다(개발 환경이 Linux라 실행으로는 안 드러난다).
+    const { mod } = loadTs('update/installer.ts');
+    const cli = 'C:\\Program Files\\Microsoft VS Code\\bin\\code.cmd';
+    const vsix = 'C:\\Users\\First Last\\AppData\\Roaming\\Code\\deepassist-1.0.7.vsix';
+    const spec = mod.buildCliSpawn('win32', cli, vsix);
+
+    assert.strictEqual(spec.shell, true, '셸 없이 .cmd를 부르면 Windows에서 EINVAL이다');
+    assert.strictEqual(spec.exe, `"${cli}"`, '공백 있는 실행 경로를 감싸야 한다');
+    assert.deepStrictEqual(spec.args, ['--install-extension', `"${vsix}"`, '--force']);
+});
+
+test('Windows라도 .exe면 셸을 거치지 않는다', () => {
+    const { mod } = loadTs('update/installer.ts');
+    const spec = mod.buildCliSpawn('win32', 'C:\\vscode\\Code.exe', 'C:\\tmp\\a.vsix');
+    assert.strictEqual(spec.shell, false);
+    assert.strictEqual(spec.exe, 'C:\\vscode\\Code.exe');
+});
+
+test('Linux/macOS는 셸을 쓰지 않고 인자를 그대로 넘긴다', () => {
+    // ⚠ 여기서 따옴표를 감싸면 **따옴표가 경로의 일부**가 되어 파일을 못 찾는다.
+    const { mod } = loadTs('update/installer.ts');
+    for (const platform of ['linux', 'darwin']) {
+        const spec = mod.buildCliSpawn(platform, '/usr/share/code/bin/code', '/tmp/My Dir/a.vsix');
+        assert.strictEqual(spec.shell, false, platform);
+        assert.strictEqual(spec.exe, '/usr/share/code/bin/code', platform);
+        assert.deepStrictEqual(
+            spec.args, ['--install-extension', '/tmp/My Dir/a.vsix', '--force'], platform);
+    }
+});

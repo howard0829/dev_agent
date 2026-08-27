@@ -235,6 +235,10 @@ code --install-extension deepassist-vscode/deepassist-1.0.3.vsix
     찍히고 곧이어 <code>CLI 설치 완료</code>가 나오면 설계대로 동작한 것이다.</p>
     <p>CLI 폴백 자체를 확인하려면 <code>DEEPASSIST_UPDATE_DISABLE_CLI=1</code>로 VSCode를 띄워
     <b>꺼 본다</b> — 그러면 수동 경로(파일 보존 + 안내)로 떨어져야 한다.</p>
+    <p>⚠ <b>Windows에서 한 번은 반드시 돌릴 것.</b> Windows는 <code>code.cmd</code>라 셸을 거쳐
+    실행하는데(Node가 배치 파일의 셸 없는 spawn을 거부한다), 이 경로는 <b>Windows에서만</b>
+    갈린다 — 개발·CI가 Linux라 자동 테스트로는 판정까지만 덮인다. 사용자 폴더에 공백이 있는
+    계정(<code>C:\Users\First Last</code>)에서 확인하면 따옴표 처리까지 함께 검증된다.</p>
   </div>
 </div>
 

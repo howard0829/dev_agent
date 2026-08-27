@@ -16,7 +16,7 @@
     <span class="status accepted">채택됨</span>
     <span class="tag">기안일 <b>2026-08-27</b></span>
     <span class="tag">영역 <b>배포 · vscode-client</b></span>
-    <span class="tag">클라 <b>v1.0.2 → v1.0.6</b></span>
+    <span class="tag">클라 <b>v1.0.2 → v1.0.7</b></span>
   </div>
 </header>
 
@@ -261,6 +261,19 @@
   (<code>--install-extension &lt;vsix&gt; --force</code> · CLI 미탐지 · 양쪽 사유 병기 · 진단 노브 ·
   내장 성공 시 CLI 미호출 · 시간 상한 계약). <b>음성 대조</b> — 폴백을 걷어내면 5건 실패
   (= 사용자가 겪은 그 상태), 사유를 한쪽만 남기면 1건 실패.</li>
+  <li><b>검증 회차에서 추가로 고친 것</b>(클라 v1.0.7) — CLI 폴백을 <b>모킹 없이 진짜 프로세스로</b>
+  돌려보다 <b>Windows 전용 결함</b>을 찾았다: Node는 보안 변경(CVE-2024-27980, 18.20.2/20.12.2+)
+  이후 <code>.cmd</code>·<code>.bat</code>를 <code>shell</code> 없이 spawn하면 <b>거부</b>한다 —
+  <code>code.cmd</code>를 그대로 부르던 코드는 <b>Windows에서만 폴백이 통째로 죽는다</b>(개발·CI가
+  Linux라 실행으로는 드러나지 않는다). 플랫폼 판정을 순수 함수 <code>buildCliSpawn()</code>으로
+  떼어 Windows는 셸 경유 + 따옴표, 그 외는 셸 없이 원문 인자로 고정했다(양쪽 모두 테스트 +
+  음성 대조). ⚠ <b>Windows 실행 자체는 여전히 미확인</b>이다 — 판정만 고정했다.</li>
+  <li><b>실측(검증 회차)</b> — 모킹 없이 실제 프로세스로: 정상 설치(<code>via=cli</code>) ·
+  stderr로만 오는 실패 사유가 reason에 실림 · <b>공백이 든 경로</b>가 인자 하나로 온전히 전달 ·
+  CLI 탐지 순서 4종(데스크톱 <code>bin/code</code>가 PATH의 다른 <code>code</code>보다 우선 ·
+  원격 <code>bin/remote-cli/code</code> · PATH 폴백 · 아무데도 없으면 수동 경로).
+  <code>spawnCapture</code>에 <code>env</code>·<code>shell</code>을 가산한 뒤에도 기존 호출부
+  2곳(<code>opts</code> 미전달)이 종전대로 부모 환경을 물려받는 것을 실행으로 확인했다.</li>
   <li><b>미확인</b> — 실제 VSCode에서의 알림 표시·설치·리로드(확장 호스트 필요).
   <b>이 부분은 릴리스 전에 손으로 돈다</b> —
   <a href="../ops/client-update-test.html">점검 체크리스트</a>(단계별 vsix · 격리된 테스트 서버 ·
