@@ -38,6 +38,13 @@ export interface CaptureResult {
     /** 종료 코드. 시그널 종료면 null. */
     code: number | null;
     stdout: Buffer;
+    /** stderr. **실패 사유가 여기로만 오는 프로그램이 있다**(예: VSCode CLI). */
+    stderr: Buffer;
+}
+
+/** `spawnCapture` 선택 인자. 없으면 부모 환경을 그대로 물려받는다. */
+export interface CaptureOptions {
+    env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -47,11 +54,12 @@ export interface CaptureResult {
  *   사용자의 타이핑·IntelliSense·다른 확장이 **전부 멈춘다**. 감지용 spawn은 연결 직후에
  *   몰려서(기동 시점) 체감이 특히 크다 — PowerShell 콜드 스타트나 정지 상태의 WSL은
  *   초 단위다. 이 헬퍼가 존재하는 이유가 그것이다.
+ * `stderr`도 함께 모은다 — 실패 사유를 stderr로만 내보내는 프로그램이 있다.
  * ⚠ **종료 코드로 stdout을 버리지 않는다.** 판정은 호출부 몫이다 — 셸 스크립트는 마지막
  *   명령의 상태를 그대로 물려받아, 앞에서 정상 수집한 출력이 있어도 0이 아닐 수 있다.
  */
 export function spawnCapture(
-    exe: string, args: string[], timeoutMs: number,
+    exe: string, args: string[], timeoutMs: number, opts?: CaptureOptions,
 ): Promise<CaptureResult | null> {
     return new Promise((resolve) => {
         let settled = false;
@@ -64,7 +72,7 @@ export function spawnCapture(
         };
         let child: cp.ChildProcess;
         try {
-            child = cp.spawn(exe, args, { windowsHide: true });
+            child = cp.spawn(exe, args, { windowsHide: true, env: opts?.env });
         } catch (_) {
             finish(null);
             return;
@@ -74,9 +82,13 @@ export function spawnCapture(
             finish(null);
         }, timeoutMs);
         const chunks: Buffer[] = [];
+        const errChunks: Buffer[] = [];
         child.stdout?.on('data', (d: Buffer) => { chunks.push(d); });
+        child.stderr?.on('data', (d: Buffer) => { errChunks.push(d); });
         child.on('error', () => finish(null));
-        child.on('close', (code) => finish({ code, stdout: Buffer.concat(chunks) }));
+        child.on('close', (code) => finish({
+            code, stdout: Buffer.concat(chunks), stderr: Buffer.concat(errChunks),
+        }));
     });
 }
 

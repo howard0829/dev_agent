@@ -13,15 +13,26 @@ const esbuild = require('esbuild');
 
 const STUB = path.join(__dirname, 'vscode-stub.js');
 
-/** `src/` 아래 TS 파일 하나를 번들해 exports를 돌려준다. vscode 스텁도 함께 준다. */
-function loadTs(relPath) {
+/**
+ * `src/` 아래 TS 파일 하나를 번들해 exports를 돌려준다. vscode 스텁도 함께 준다.
+ *
+ * `mocks`로 node 내장 모듈을 갈아끼울 수 있다(예: `{'child_process': {spawn}}`) — 하위
+ * 프로세스를 진짜로 띄우지 않고 **무엇을 어떤 인자로 실행하려 했는지**를 고정하기 위한 것이다.
+ * ⚠ 모킹한 경로는 "우리가 시킨 것"까지만 검증한다 — CLI가 실제로 확장을 설치하는지는
+ *   여기서 확인되지 않는다(`docs/ops/client-update-test.html`이 그 몫이다).
+ */
+function loadTs(relPath, mocks = {}) {
     const built = esbuild.buildSync({
         entryPoints: [path.join(__dirname, '..', '..', 'src', relPath)],
         bundle: true, format: 'cjs', platform: 'node', write: false,
-        external: ['vscode'],
+        external: ['vscode', ...Object.keys(mocks)],
     });
     const mod = { exports: {} };
-    const req = (id) => (id === 'vscode' ? require(STUB) : require(id));
+    const req = (id) => {
+        if (id === 'vscode') return require(STUB);
+        if (Object.prototype.hasOwnProperty.call(mocks, id)) return mocks[id];
+        return require(id);
+    };
     new Function('module', 'exports', 'require', built.outputFiles[0].text)(mod, mod.exports, req);
     return { mod: mod.exports, vscode: require(STUB) };
 }

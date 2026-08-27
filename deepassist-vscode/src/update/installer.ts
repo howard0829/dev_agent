@@ -7,9 +7,13 @@
  * ⚠ **실패를 삼키지 않는다.** 어느 단계에서 왜 실패했는지 출력 채널과 에러 알림에 그대로
  *   내고, 내려받은 파일은 **지우지 않는다** — 수동 설치(Install from VSIX...)가 남은 경로다.
  *
- * ⚠ **런타임 미검증** — `workbench.extensions.installExtension`은 공식 API 문서에 없는 내장
- *   명령이다(파일 `Uri`를 받는 동작에 의존한다). 배포판·버전에 따라 실패할 수 있으므로
- *   실패 경로를 반드시 함께 노출한다. 여기를 고칠 때 그 경로를 지우지 말 것.
+ * ⚠ **내장 명령은 폐쇄망에서 실패한다 — 실측(2026-08-27).**
+ *   `workbench.extensions.installExtension`은 공식 API 문서에 없는 내장 명령이고, 파일 `Uri`를
+ *   줘도 **내부적으로 확장 갤러리(`extensionsGallery.serviceUrl`)에 붙는다.** 갤러리가 없는
+ *   폐쇄망에서는 `No Servers`로 거부돼 설치가 통째로 실패했다(사용자 신고).
+ *   → 그래서 **CLI 폴백**을 둔다: `code --install-extension <vsix> --force`는 vsix를 직접 풀어
+ *     설치하므로 갤러리가 필요 없다. 둘 다 실패할 때만 수동 경로를 연다.
+ *   경위·교훈: `memory/trouble_shootings/vscode-client.md`
  *
  * 설계: docs/adr/0008-server-hosted-client-update.html
  */
@@ -19,16 +23,29 @@ import * as crypto from 'crypto';
 import * as http from 'http';
 import * as https from 'https';
 import { URL } from 'url';
+import * as fsp from 'fs/promises';
+import * as path from 'path';
 import { OutputChannelLogger } from '../providers/output-channel';
+import { spawnCapture } from '../executor/shell-detector';
 import { ClientUpdateInfo } from './version';
 
 /** 응답이 시작되지 않거나 중간에 멎었을 때 포기하는 시간. */
 const IDLE_TIMEOUT_MS = 30_000;
 /** 리다이렉트 추적 상한. **같은 호스트로만** 따라간다(아래 참조). */
 const MAX_REDIRECTS = 3;
+/**
+ * 내장 설치 명령을 기다리는 상한. 갤러리에 붙으러 갔다가 **응답이 없으면** 사용자는 아무
+ * 표시도 없는 침묵을 본다(진행률 알림은 이미 닫힌 뒤다). 넘으면 CLI로 넘어간다.
+ */
+const BUILTIN_INSTALL_TIMEOUT_MS = 25_000;
+/** CLI 설치 상한. Windows의 콜드 스타트를 감안한 값. */
+const CLI_INSTALL_TIMEOUT_MS = 30_000;
+/** CLI 폴백을 끄는 진단용 노브(값이 `1`이면 끈다). 수동 경로를 확인할 때 쓴다. */
+const DISABLE_CLI_ENV = 'DEEPASSIST_UPDATE_DISABLE_CLI';
 
 export type InstallOutcome =
-    | { ok: true; path: string }
+    /** `via` — 어느 경로로 설치됐는가. 폐쇄망 진단에서 이 값이 첫 단서다. */
+    | { ok: true; path: string; via: 'command' | 'cli' }
     | { ok: false; reason: string; path?: string; cancelled?: boolean };
 
 export class UpdateInstaller {
@@ -55,19 +72,105 @@ export class UpdateInstaller {
             return { ok: false, reason };
         }
 
+        // ① 내장 명령 — 되는 환경에서는 이쪽이 매끄럽다(프로세스를 띄우지 않는다).
+        //    VSCode가 확장 폴더에 풀고 "다시 로드하면 교체" 상태로 표시하므로, 지금 실행 중인
+        //    확장을 덮어쓰지 않고 이 세션은 그대로 계속 돈다.
+        let builtinReason = '';
         try {
-            // VSCode가 확장 폴더에 풀고 "다시 로드하면 교체" 상태로 표시한다. 지금 실행 중인
-            // 확장을 덮어쓰지 않으므로 이 세션은 그대로 계속 돈다.
-            await vscode.commands.executeCommand(
-                'workbench.extensions.installExtension', saved);
+            await withTimeout(
+                vscode.commands.executeCommand('workbench.extensions.installExtension', saved),
+                BUILTIN_INSTALL_TIMEOUT_MS,
+                `내장 설치 명령이 ${BUILTIN_INSTALL_TIMEOUT_MS / 1000}초 안에 끝나지 않음`);
+            this.logger.log(`업데이트: v${info.version} 설치 완료 — 창을 다시 로드하면 적용됩니다`);
+            return { ok: true, path: saved.fsPath, via: 'command' };
         } catch (err: any) {
-            const reason = String(err?.message || err);
-            this.logger.log(`⚠️ 업데이트: 설치 명령 실패 — ${reason}`);
-            return { ok: false, reason, path: saved.fsPath };
+            builtinReason = String(err?.message || err);
+            this.logger.log(`업데이트: 내장 설치 명령 실패 — ${builtinReason} → CLI로 재시도`);
         }
 
-        this.logger.log(`업데이트: v${info.version} 설치 완료 — 창을 다시 로드하면 적용됩니다`);
-        return { ok: true, path: saved.fsPath };
+        // ② CLI 폴백 — 갤러리가 없는 폐쇄망의 정상 경로다.
+        //
+        // ⚠ **오류 문구로 갈라 태우지 않는다.** 폐쇄망 실패는 `No Servers`로 왔지만, 문구는
+        //   VSCode 버전에 따라 바뀌고 이 명령은 문서화되어 있지도 않다. 문자열 매칭은 조용히
+        //   낡는다 — 대신 **언제나 CLI를 시도**하고, CLI가 실패하면 **양쪽 사유를 함께** 낸다
+        //   (한쪽만 보이면 "CLI만 고치면 되겠네" 같은 오진을 부른다).
+        const cli = await this.resolveCodeCli();
+        if (!cli) {
+            const reason = `${builtinReason} · code CLI를 찾지 못해 폴백 불가`;
+            this.logger.log(`⚠️ 업데이트: ${reason}`);
+            return { ok: false, reason, path: saved.fsPath };
+        }
+        const viaCli = await this.installViaCli(cli, saved.fsPath);
+        if (viaCli.ok) {
+            this.logger.log(
+                `업데이트: v${info.version} CLI 설치 완료 — 창을 다시 로드하면 적용됩니다`);
+            return { ok: true, path: saved.fsPath, via: 'cli' };
+        }
+        const reason = `내장 명령: ${builtinReason} / CLI(${cli}): ${viaCli.reason}`;
+        this.logger.log(`⚠️ 업데이트: 설치 실패 — ${reason}`);
+        return { ok: false, reason, path: saved.fsPath };
+    }
+
+    /**
+     * `code --install-extension <vsix> --force` — CLI는 vsix를 **직접 풀어** 설치하므로
+     * 갤러리가 필요 없다. 폐쇄망에서 이 경로가 사실상의 정상 경로다.
+     *
+     * `--force`를 주는 이유: 같은 버전을 다시 깔거나(재시도) 확인된 배포본으로 되돌릴 때
+     * 프롬프트 없이 덮어쓰게 하기 위함이다.
+     */
+    private async installViaCli(cli: string, vsixPath: string): Promise<{ ok: boolean; reason: string }> {
+        // ⚠ 동기 spawn 금지(확장 호스트 단일 스레드) — 공용 비동기 헬퍼를 쓴다.
+        //   타임아웃·SIGKILL·stderr 수집이 그 안에 있다.
+        const res = await spawnCapture(
+            cli, ['--install-extension', vsixPath, '--force'], CLI_INSTALL_TIMEOUT_MS,
+            // ⚠ 미검증 노브 — 있으면 갤러리 기웃거림을 줄이고, 없어도 동작에 영향이 없어야 한다.
+            //   여기에 기대지 말 것(판정은 종료 코드로 한다).
+            { env: { ...process.env, VSCODE_CLI_TEST_NO_GALLERY: '1' } });
+
+        if (!res) {
+            return { ok: false, reason: `실행 실패 또는 ${CLI_INSTALL_TIMEOUT_MS / 1000}초 초과` };
+        }
+        const out = `${res.stdout.toString('utf8')}\n${res.stderr.toString('utf8')}`;
+        if (res.code === 0) return { ok: true, reason: '' };
+        const lastLine = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() || '';
+        return { ok: false, reason: `exit ${res.code}${lastLine ? ` — ${lastLine}` : ''}` };
+    }
+
+    /**
+     * `code` CLI의 절대 경로. 못 찾으면 `null`(그러면 수동 경로로 간다).
+     *
+     * 실행 중인 VSCode 자신의 CLI를 **먼저** 찾는다 — PATH의 `code`는 다른 설치본일 수 있고,
+     * 원격(Remote-SSH/WSL)에서는 확장 호스트가 도는 그쪽 CLI라야 한다.
+     */
+    private async resolveCodeCli(): Promise<string | null> {
+        if ((process.env[DISABLE_CLI_ENV] || '').trim() === '1') {
+            this.logger.log(`업데이트: ${DISABLE_CLI_ENV}=1 — CLI 폴백을 건너뜁니다`);
+            return null;
+        }
+        const win = process.platform === 'win32';
+        const exe = win ? 'code.cmd' : 'code';
+        const appRoot = vscode.env.appRoot || '';
+        const candidates: string[] = [];
+        if (appRoot) {
+            // 데스크톱: <설치경로>/resources/app → 두 단계 위의 bin/code
+            candidates.push(path.join(appRoot, '..', '..', 'bin', exe));
+            // 원격 서버(vscode-server): <server>/bin/remote-cli/code
+            candidates.push(path.join(appRoot, 'bin', 'remote-cli', exe));
+            candidates.push(path.join(appRoot, 'bin', exe));
+        }
+        for (const c of candidates) {
+            if (await isExecutable(c)) return path.normalize(c);
+        }
+        const onPath = await whichOnPath(exe);
+        if (onPath) return onPath;
+        // Windows는 확장자가 여러 개다 — PATHEXT 순서를 존중한다.
+        if (win) {
+            for (const ext of (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';')) {
+                const found = await whichOnPath(`code${ext.toLowerCase()}`);
+                if (found) return found;
+            }
+        }
+        return null;
     }
 
     /** 진행률을 보여주며 받아서 무결성을 확인하고 저장한다. 실패하면 던진다. */
@@ -120,6 +223,42 @@ export class UpdateInstaller {
             this.logger.log(`업데이트: 이전 파일 정리 실패(무시) — ${err?.message || err}`);
         }
     }
+}
+
+/**
+ * 약속에 시간 상한을 씌운다. 넘으면 `message`로 거절한다(원래 작업은 계속 돌 수 있다).
+ *
+ * `export`인 이유는 테스트가 이 계약을 직접 고정하기 위해서다 — 실제 상한값
+ * (`BUILTIN_INSTALL_TIMEOUT_MS`, 25초)으로 기다리는 테스트는 스위트를 25초 느리게 만든다.
+ */
+export function withTimeout<T>(p: Thenable<T>, ms: number, message: string): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(message)), ms);
+        Promise.resolve(p).then(
+            (v) => { clearTimeout(timer); resolve(v); },
+            (e) => { clearTimeout(timer); reject(e); });
+    });
+}
+
+/** 실행 가능한 파일인가. 없거나 접근 불가면 false(예외를 밖으로 내지 않는다). */
+async function isExecutable(p: string): Promise<boolean> {
+    try {
+        const st = await fsp.stat(p);
+        return st.isFile();
+    } catch (_) {
+        return false;
+    }
+}
+
+/** PATH에서 실행 파일을 찾는다. ⚠ 동기 fs를 쓰지 않는다(확장 호스트 단일 스레드). */
+async function whichOnPath(exe: string): Promise<string | null> {
+    const sep = process.platform === 'win32' ? ';' : ':';
+    for (const dir of (process.env.PATH || '').split(sep)) {
+        if (!dir) continue;
+        const full = path.join(dir, exe);
+        if (await isExecutable(full)) return full;
+    }
+    return null;
 }
 
 /**

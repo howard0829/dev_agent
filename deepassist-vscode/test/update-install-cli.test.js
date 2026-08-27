@@ -1,0 +1,197 @@
+/*
+ * 폐쇄망 설치 경로 — 내장 명령이 실패해도 **CLI로 설치가 끝나는가**.
+ *
+ * 배경(2026-08-27 실사고): `workbench.extensions.installExtension`은 파일 `Uri`를 줘도
+ * 내부적으로 확장 갤러리에 붙는다. 갤러리가 없는 폐쇄망에서 `No Servers`로 거부돼
+ * **자동 설치가 통째로 실패**했다(파일만 남고 적용은 안 됨).
+ *
+ * 여기서 막는 것 넷:
+ *   ① 내장 실패가 곧 설치 실패가 되는 것 — CLI 폴백이 돌아야 한다.
+ *   ② CLI에 잘못된 인자를 주는 것 — `--install-extension <vsix> --force`가 계약이다.
+ *   ③ 실패 사유가 한쪽만 보이는 것 — "CLI만 고치면 되겠네" 오진을 부른다.
+ *   ④ 내장 명령이 **응답하지 않을 때** 영원히 매달리는 것(폐쇄망에서 갤러리 접속이
+ *      블랙홀이면 진행률 알림도 이미 닫힌 뒤라 사용자는 침묵만 본다).
+ *
+ * `child_process`를 모킹하므로 **우리가 무엇을 실행하려 했는지**까지 검증한다 —
+ * CLI가 실제로 확장을 설치하는지는 `docs/ops/client-update-test.html`의 몫이다.
+ *
+ * 실행: npm test  (node --test)
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const http = require('node:http');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { EventEmitter } = require('node:events');
+const { loadTs } = require('./helpers/load-ts');
+
+const BODY = Buffer.from('가짜 vsix'.repeat(32), 'utf8');
+const SHA = crypto.createHash('sha256').update(BODY).digest('hex');
+const INFO = {
+    version: '1.0.6', filename: 'deepassist-1.0.6.vsix', sha256: SHA, size: BODY.length,
+};
+
+/** spawn 호출을 기록하고 정해진 결과를 돌려주는 가짜 child_process. */
+function fakeChildProcess(behavior) {
+    const calls = [];
+    return {
+        calls,
+        module: {
+            spawn(exe, args, opts) {
+                calls.push({ exe, args, env: opts && opts.env });
+                const child = new EventEmitter();
+                child.stdout = new EventEmitter();
+                child.stderr = new EventEmitter();
+                child.kill = () => { child.emit('close', null); };
+                setImmediate(() => {
+                    if (behavior.stdout) child.stdout.emit('data', Buffer.from(behavior.stdout));
+                    if (behavior.stderr) child.stderr.emit('data', Buffer.from(behavior.stderr));
+                    if (behavior.hang) return;          // 아무것도 안 보내고 매달린다
+                    child.emit('close', behavior.code);
+                });
+                return child;
+            },
+        },
+    };
+}
+
+async function serve() {
+    const server = http.createServer((_req, res) => { res.writeHead(200); res.end(BODY); });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address();
+    return {
+        url: `http://127.0.0.1:${port}/api/client/download`,
+        close: () => new Promise((r) => server.close(r)),
+    };
+}
+
+/** PATH에 가짜 `code`를 심는다 — resolveCodeCli가 실제로 찾아내는지까지 태우기 위함. */
+function fixture(behavior, { withCli = true, disableCli = false } = {}) {
+    const cp = fakeChildProcess(behavior);
+    const { mod, vscode } = loadTs('update/installer.ts', { child_process: cp.module });
+    vscode.__reset();
+    vscode.env.appRoot = '';                       // 설치본 유추는 끄고 PATH만 본다
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-'));
+    const binDir = path.join(dir, 'bin');
+    fs.mkdirSync(binDir);
+    const exe = process.platform === 'win32' ? 'code.cmd' : 'code';
+    if (withCli) fs.writeFileSync(path.join(binDir, exe), '#!/bin/sh\n', { mode: 0o755 });
+
+    const prevPath = process.env.PATH;
+    const prevKnob = process.env.DEEPASSIST_UPDATE_DISABLE_CLI;
+    process.env.PATH = binDir;                     // 오직 이 디렉토리만
+    if (disableCli) process.env.DEEPASSIST_UPDATE_DISABLE_CLI = '1';
+    else delete process.env.DEEPASSIST_UPDATE_DISABLE_CLI;
+
+    const logs = [];
+    const installer = new mod.UpdateInstaller(
+        { globalStorageUri: vscode.Uri.file(dir) }, { log: (m) => logs.push(m) });
+
+    return {
+        installer, vscode, cp, dir, logs, cliPath: path.join(binDir, exe),
+        restore() {
+            process.env.PATH = prevPath;
+            if (prevKnob === undefined) delete process.env.DEEPASSIST_UPDATE_DISABLE_CLI;
+            else process.env.DEEPASSIST_UPDATE_DISABLE_CLI = prevKnob;
+            fs.rmSync(dir, { recursive: true, force: true });
+        },
+    };
+}
+
+test('내장 명령이 갤러리 때문에 실패해도 CLI로 설치가 끝난다', async () => {
+    const f = fixture({ code: 0, stdout: 'Extension installed.' });
+    const srv = await serve();
+    try {
+        f.vscode.__state.executeThrows = 'No Servers';       // 폐쇄망 실사고 재현
+        const out = await f.installer.run(INFO, srv.url);
+
+        assert.strictEqual(out.ok, true, out.reason);
+        assert.strictEqual(out.via, 'cli', '어느 경로로 설치됐는지가 보여야 한다');
+        assert.strictEqual(f.cp.calls.length, 1);
+        const call = f.cp.calls[0];
+        assert.strictEqual(call.exe, f.cliPath, 'PATH에서 찾은 CLI를 절대경로로 실행해야 한다');
+        assert.deepStrictEqual(
+            call.args, ['--install-extension', path.join(f.dir, INFO.filename), '--force']);
+        assert.ok(f.logs.some((l) => /내장 설치 명령 실패.*CLI로 재시도/.test(l)));
+    } finally { await srv.close(); f.restore(); }
+});
+
+test('내장 명령이 성공하면 CLI를 부르지 않는다', async () => {
+    const f = fixture({ code: 0 });
+    const srv = await serve();
+    try {
+        const out = await f.installer.run(INFO, srv.url);
+        assert.strictEqual(out.ok, true);
+        assert.strictEqual(out.via, 'command');
+        assert.strictEqual(f.cp.calls.length, 0, '내장이 됐는데 프로세스를 띄웠다');
+    } finally { await srv.close(); f.restore(); }
+});
+
+test('CLI도 실패하면 **양쪽 사유**를 함께 낸다', async () => {
+    // 한쪽만 보이면 "CLI만 고치면 되겠네" 같은 오진을 부른다.
+    const f = fixture({ code: 1, stderr: 'Failed to install: corrupt zip' });
+    const srv = await serve();
+    try {
+        f.vscode.__state.executeThrows = 'No Servers';
+        const out = await f.installer.run(INFO, srv.url);
+        assert.strictEqual(out.ok, false);
+        assert.match(out.reason, /No Servers/);
+        assert.match(out.reason, /corrupt zip/);
+        assert.strictEqual(out.path, path.join(f.dir, INFO.filename), '수동 설치용 파일은 남는다');
+        assert.ok(fs.existsSync(out.path));
+    } finally { await srv.close(); f.restore(); }
+});
+
+test('CLI를 찾지 못하면 그 사실을 사유에 남기고 수동 경로로 간다', async () => {
+    const f = fixture({ code: 0 }, { withCli: false });
+    const srv = await serve();
+    try {
+        f.vscode.__state.executeThrows = 'No Servers';
+        const out = await f.installer.run(INFO, srv.url);
+        assert.strictEqual(out.ok, false);
+        assert.match(out.reason, /No Servers/);
+        assert.match(out.reason, /CLI를 찾지 못해/);
+        assert.strictEqual(f.cp.calls.length, 0);
+        assert.ok(fs.existsSync(out.path));
+    } finally { await srv.close(); f.restore(); }
+});
+
+test('진단 노브로 CLI 폴백을 끌 수 있다', async () => {
+    const f = fixture({ code: 0 }, { disableCli: true });
+    const srv = await serve();
+    try {
+        f.vscode.__state.executeThrows = 'No Servers';
+        const out = await f.installer.run(INFO, srv.url);
+        assert.strictEqual(out.ok, false);
+        assert.strictEqual(f.cp.calls.length, 0);
+        assert.ok(f.logs.some((l) => /DEEPASSIST_UPDATE_DISABLE_CLI=1/.test(l)));
+    } finally { await srv.close(); f.restore(); }
+});
+
+test('CLI 실행에 갤러리 차단 env를 함께 넘긴다', async () => {
+    const f = fixture({ code: 0 });
+    const srv = await serve();
+    try {
+        f.vscode.__state.executeThrows = 'No Servers';
+        await f.installer.run(INFO, srv.url);
+        assert.strictEqual(f.cp.calls[0].env.VSCODE_CLI_TEST_NO_GALLERY, '1');
+        assert.ok(f.cp.calls[0].env.PATH, '부모 환경을 통째로 물려줘야 CLI가 뜬다');
+    } finally { await srv.close(); f.restore(); }
+});
+
+test('내장 명령이 응답하지 않으면 시간 상한이 잘라낸다', async () => {
+    // 폐쇄망에서 갤러리 접속이 블랙홀이면 명령이 영영 안 끝날 수 있다. 그때 진행률 알림은
+    // 이미 닫힌 뒤라 사용자는 **침묵**만 본다 — 잘라내야 CLI 폴백으로 넘어갈 수 있다.
+    //
+    // ⚠ 여기서 고정하는 것은 상한의 **계약**이다. 실제 값(25초)으로 기다리는 테스트는
+    //   스위트를 25초 느리게 만든다 — 그 배선은 코드 검토와 실기능 체크리스트가 덮는다.
+    const { mod } = loadTs('update/installer.ts');
+    const never = new Promise(() => {});
+    await assert.rejects(() => mod.withTimeout(never, 20, '시간 초과'), /시간 초과/);
+    assert.strictEqual(await mod.withTimeout(Promise.resolve('ok'), 1000, 'x'), 'ok');
+    await assert.rejects(
+        () => mod.withTimeout(Promise.reject(new Error('원래 오류')), 1000, 'x'), /원래 오류/);
+});

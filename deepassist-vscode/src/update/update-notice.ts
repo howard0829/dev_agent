@@ -200,7 +200,7 @@ export class UpdateNotifier {
         const MANUAL = '브라우저로 다시 받기';
         const buttons = outcome.path ? [REVEAL, COPY] : [MANUAL];
         const pick = await vscode.window.showErrorMessage(
-            `DeepAssist 자동 업데이트 실패 (${outcome.reason}). `
+            `DeepAssist 자동 업데이트 실패 — 내장 명령과 code CLI 양쪽 모두 (${outcome.reason}). `
             + (outcome.path
                 ? '받아 둔 파일로 수동 설치하세요 — 확장 뷰 ··· → "Install from VSIX...".'
                 : '브라우저로 내려받아 수동 설치하세요.'),

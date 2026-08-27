@@ -223,7 +223,19 @@ code --install-extension deepassist-vscode/deepassist-1.0.3.vsix
     <li><b>턴 게이트</b> — 시간이 걸리는 작업(큰 저장소 grep 등)을 돌리는 중에 업데이트하면
         <b>리로드 제안이 뜨지 않고</b>, 작업이 끝나는 순간 뜬다</li>
     <li><b>끊김 경로</b> — 턴 도중 서버를 잠깐 내렸다 올려 재접속시키면, 그때 리로드를 다시 묻는다</li>
+    <li><b>어느 경로로 설치됐나</b> — 출력 채널에 <code>설치 완료</code>(내장) 또는
+        <code>CLI 설치 완료</code>가 찍힌다. <b>폐쇄망에서는 CLI가 정상</b>이다(아래 박스)</li>
   </ul>
+  <div class="warn box">
+    <p><b>⚠ 폐쇄망에서는 내장 명령이 실패한다 — 그게 정상이다.</b>
+    <code>workbench.extensions.installExtension</code>은 파일 <code>Uri</code>를 줘도 확장
+    갤러리에 붙어 <code>No Servers</code>로 거부된다(2026-08-27 실사고). 지금은
+    <code>code --install-extension … --force</code>로 자동 폴백하므로 <b>사용자에게는 그대로
+    성공으로 보여야 한다</b>. 출력 채널에 <code>내장 설치 명령 실패 … → CLI로 재시도</code>가
+    찍히고 곧이어 <code>CLI 설치 완료</code>가 나오면 설계대로 동작한 것이다.</p>
+    <p>CLI 폴백 자체를 확인하려면 <code>DEEPASSIST_UPDATE_DISABLE_CLI=1</code>로 VSCode를 띄워
+    <b>꺼 본다</b> — 그러면 수동 경로(파일 보존 + 안내)로 떨어져야 한다.</p>
+  </div>
 </div>
 
 <div class="step">
@@ -295,8 +307,15 @@ P</code></pre>
   <tr><td><code>gtas.autoUpdate=auto — 확인 없이 설치를 시작합니다</code></td><td>auto 경로 진입</td></tr>
   <tr><td><code>검증 통과 — &lt;경로&gt; (N bytes)</code></td><td>sha256·크기 대조 통과</td></tr>
   <tr><td><code>v… 설치 완료 — 턴 실행 중이라 리로드 제안을 미룹니다</code></td><td>턴 게이트가 동작</td></tr>
-  <tr><td><code>⚠️ … 다운로드/검증 실패 — …</code> · <code>⚠️ … 설치 명령 실패 — …</code></td>
-      <td>실패 사유. 뒤이어 수동 경로 알림이 뜬다</td></tr>
+  <tr><td><code>내장 설치 명령 실패 — … → CLI로 재시도</code></td>
+      <td><b>폐쇄망의 정상 경로.</b> 갤러리가 없어 내장이 거부됐고 CLI로 넘어갔다</td></tr>
+  <tr><td><code>v… CLI 설치 완료 — 창을 다시 로드하면 적용됩니다</code></td>
+      <td>CLI 폴백으로 설치 성공</td></tr>
+  <tr><td><code>DEEPASSIST_UPDATE_DISABLE_CLI=1 — CLI 폴백을 건너뜁니다</code></td>
+      <td>진단 노브가 켜져 있다</td></tr>
+  <tr><td><code>⚠️ … 다운로드/검증 실패 — …</code> ·
+      <code>⚠️ … 설치 실패 — 내장 명령: … / CLI(…): …</code></td>
+      <td>실패 사유(<b>양쪽</b>). 뒤이어 수동 경로 알림이 뜬다</td></tr>
 </table>
 
 <p>서버 쪽은 <code>deepassist.ws.handler</code> 로거를 본다.</p>
@@ -330,8 +349,10 @@ P</code></pre>
 <h2>왜 이 문서가 필요한가</h2>
 
 <p>자동 테스트는 <b>서버 계약</b>(매니페스트 검증 · 라우트 · 접속 로그 판정)과 <b>클라 순수 로직</b>
-(버전 비교 · 주소 파생 · 모드 · 리로드 시점 · 다운로드/검증/설치 호출)까지 덮는다. 덮지 <b>못하는</b>
-것은 하나다 — <b>VSCode가 실제로 확장을 교체하는가</b>. <code>installExtension</code>은 공식 API
+(버전 비교 · 주소 파생 · 모드 · 리로드 시점 · 다운로드/검증/설치 호출 · CLI 폴백 인자)까지 덮는다.
+덮지 <b>못하는</b> 것은 하나다 — <b>VSCode가 실제로 확장을 교체하는가</b>.
+<b>2026-08-27에 정확히 그 지점이 터졌다</b> — 내장 설치 명령이 폐쇄망에서 갤러리에 붙어
+<code>No Servers</code>로 거부됐고, 스텁 테스트로는 "명령을 이 인자로 부른다"까지만 보였다. <code>installExtension</code>은 공식 API
 문서에 없는 내장 명령이라(코드에 <code>⚠</code>로 표시) 배포판·버전에 따라 실패할 수 있고, 그때
 남는 길이 §4-2의 수동 경로다. <b>그 두 가지가 이 체크리스트의 존재 이유다.</b></p>
 

@@ -96,6 +96,8 @@ const vscode = {
         },
     },
     env: {
+        /** 설치본 경로 유추의 출발점. 테스트는 기본적으로 비워 PATH 탐색만 태운다. */
+        appRoot: '',
         clipboard: { async writeText(t) { state.clipboard = t; } },
         async openExternal(uri) { state.opened.push(String(uri)); return true; },
     },

@@ -366,8 +366,14 @@ URI가 아닌 값(`type="checkbox"`)이 그래서 지워졌다. 면제는 `ADD_U
 - ⚠ **턴 실행 중에는 리로드를 제안하지 않는다** — 리로드가 WS를 끊고, 끊기면 그 턴이 서버에서
   취소된다(ADR-0007). 미뤄 둔 제안은 **턴 종료와 재접속 양쪽**에서 다시 묻는다. 재접속 재시도를
   빼지 말 것 — 턴 도중 끊기면 `agent_complete`가 영영 오지 않아 제안이 영원히 미뤄진다.
-- ⚠ `workbench.extensions.installExtension`은 **공식 API 문서에 없는 내장 명령**이다(파일 `Uri`를
-  받는 동작에 의존). 실패 경로(파일 보존 + `Install from VSIX...` 안내 + 명령 복사)를 지우지 말 것.
+- ⚠ **`workbench.extensions.installExtension`은 폐쇄망에서 실패한다.** 파일 `Uri`를 줘도 내부적으로
+  확장 갤러리에 붙어 `No Servers`로 거부된다(2026-08-27 실사고). 그래서 설치는 **내장 → CLI
+  (`code --install-extension <vsix> --force`) → 수동** 세 경로다. 이 순서와 실패 경로(파일 보존 +
+  `Install from VSIX...` 안내 + 명령 복사)를 지우지 말 것.
+- ⚠ **오류 문구로 갈라 태우지 말 것.** `No Servers`는 VSCode 버전에 따라 바뀌고 그 명령은 문서화도
+  되어 있지 않다. 언제나 CLI를 시도하고, 실패하면 **양쪽 사유를 합쳐서** 낸다(한쪽만 보이면 오진).
+- 하위 프로세스는 **반드시 `shell-detector.spawnCapture()`**(비동기·타임아웃·SIGKILL·stderr). 새로
+  spawn 헬퍼를 만들지 말 것 — 동기 spawn 금지 불변식이 여기에도 걸린다.
 - 동작 노브는 `gtas.autoUpdate` **하나**다(`prompt`/`auto`/`off`). 새 플래그를 만들지 말 것.
   ⚠ `off`여도 **서버 최소 요구 미달이면 알린다**(그대로 두면 사용자는 왜 안 되는지 모른다),
   `auto`여도 **건너뛴 버전은 설치하지 않는다**(명시적 거절을 자동이 덮으면 안 된다),

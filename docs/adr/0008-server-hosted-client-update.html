@@ -16,7 +16,7 @@
     <span class="status accepted">채택됨</span>
     <span class="tag">기안일 <b>2026-08-27</b></span>
     <span class="tag">영역 <b>배포 · vscode-client</b></span>
-    <span class="tag">클라 <b>v1.0.2 → v1.0.5</b></span>
+    <span class="tag">클라 <b>v1.0.2 → v1.0.6</b></span>
   </div>
 </header>
 
@@ -74,6 +74,17 @@
   기존 규칙("클라 수정 시 <code>package.json</code> version 상향")이 여기서 관례가 아니라
   <b>기능 요건</b>이 된다.</li>
 
+  <li><b>설치는 두 경로로 시도한다 — 내장 명령 → CLI.</b> <b>실측(2026-08-27 실사고)</b>:
+  <code>workbench.extensions.installExtension</code>은 파일 <code>Uri</code>를 줘도
+  <b>내부적으로 확장 갤러리에 붙는다.</b> 갤러리가 없는 폐쇄망에서는 <code>No Servers</code>로
+  거부돼 설치가 통째로 실패했다 — <b>이 ADR이 사설 갤러리를 기각한 바로 그 이유(갤러리가 없다)가
+  설치 경로에서 되돌아온 것이다.</b> 그래서 실패하면
+  <code>code --install-extension &lt;vsix&gt; --force</code>로 폴백한다(CLI는 vsix를 직접 풀어
+  설치하므로 갤러리가 필요 없다). ⚠ <b>오류 문구로 갈라 태우지 않는다</b> — 문서화되지 않은
+  명령의 문구는 조용히 바뀐다. 언제나 CLI를 시도하고 실패 시 <b>양쪽 사유를 합쳐</b> 낸다.
+  내장 명령에는 25초 상한을 둔다(갤러리 접속이 블랙홀이면 사용자는 침묵만 본다).
+  경위·교훈: <a href="../../memory/trouble_shootings/vscode-client.md">트러블슈팅</a>.</li>
+
   <li><b>설치는 VSCode에 맡기되, 검증을 통과한 것만 넘긴다.</b> 확장이 받아서 sha256·크기를
   확인하고 <code>globalStorage</code>에 저장한 뒤에만
   <code>workbench.extensions.installExtension</code>에 파일 <code>Uri</code>를 넘긴다. 이 검증이
@@ -122,8 +133,9 @@
   <tr><td>2</td><td>확장이 직접 다운로드 → sha256·크기 검증 →
       <code>workbench.extensions.installExtension</code>(파일 <code>Uri</code>) → 리로드 제안.
       <b>턴 실행 중에는 리로드를 제안하지 않고</b> 턴 종료 또는 재접속에서 다시 묻는다
-      (끊기면 그 턴이 취소된다 — ADR-0007). 실패하면 받아 둔 파일을 남기고 수동 경로를 연다</td>
-      <td><b>구현됨</b> (클라 v1.0.3)</td></tr>
+      (끊기면 그 턴이 취소된다 — ADR-0007). 실패하면 <b>CLI로 폴백</b>하고, 그래도 안 되면
+      받아 둔 파일을 남기고 수동 경로를 연다</td>
+      <td><b>구현됨</b> (클라 v1.0.3 · CLI 폴백 v1.0.6)</td></tr>
   <tr><td>3</td><td><code>gtas.autoUpdate</code>(<code>prompt</code>/<code>auto</code>/<code>off</code>) ·
       접속 클라 버전 서버 로깅(<code>workspace_metadata.client_version</code>)</td>
       <td><b>구현됨</b> (클라 v1.0.4)</td></tr>
@@ -176,6 +188,14 @@
 <p><b>기각.</b> 프로토콜은 <b>필드 추가만</b> 한다는 규칙이 있어 구버전은 계속 동작해야 하고,
 무엇보다 <b>거부는 사용자에게 "연결 안 됨"으로만 보인다</b> — 업데이트하라는 안내가 도달하는
 경로가 바로 그 연결이다. <code>min_version</code>을 권고로만 둔 이유.</p>
+
+<h3>F. 내장 명령을 버리고 <code>code --install-extension</code> CLI만 쓴다</h3>
+<p><b>기각(폴백으로만 채택).</b> 폐쇄망만 보면 CLI가 정답이지만, CLI 전용으로 가면
+<b>CLI를 찾지 못하는 환경에서 아무것도 못 한다</b> — 경로 유추(데스크톱 <code>bin/code</code> ·
+원격 <code>bin/remote-cli/code</code> · PATH · Windows <code>PATHEXT</code>)는 그 자체가 추측의
+연쇄다. 내장 명령이 되는 환경에서는 프로세스를 띄우지 않는 그쪽이 더 매끄럽고 실패도 적다.
+그래서 <b>순서를 정하는 문제</b>로 바꿨다: 내장 → CLI → 수동. 세 경로가 각각 다른 이유로
+실패하므로, 실패 사유를 <b>합쳐서</b> 내는 것이 이 결정의 짝이다.</p>
 
 <h3>E. 확장이 자기 자신을 조용히 교체 (파일 복사)</h3>
 <p><b>기각.</b> <code>~/.vscode/extensions</code>를 직접 쓰는 것은 VSCode의 확장 레지스트리를
@@ -234,6 +254,13 @@
   <code>globalStorage</code>에 동시에 쓸 수 있다. 하네스로 5회 재현한 결과 <b>손상 0/5</b>
   (같은 버전이면 같은 바이트를 같은 경로에 쓴다). 비용은 대역폭이 창 수만큼 드는 것뿐이라
   그대로 둔다 — 가설을 세우고 재 봤고, 문제가 아니었다.</li>
+  <li><b>실환경 신고로 드러난 것(2026-08-27)</b> — 위 "미확인"이 그대로 터졌다: 알림·다운로드·
+  검증까지는 설계대로 돌았고 <b>설치만</b> <code>No Servers</code>로 실패했다. CLI 폴백으로
+  해소(클라 v1.0.6). <code>test/update-install-cli.test.js</code> 7건 신설 —
+  <code>child_process</code>를 모킹해 <b>무엇을 어떤 인자로 실행하려 했는지</b>까지 고정한다
+  (<code>--install-extension &lt;vsix&gt; --force</code> · CLI 미탐지 · 양쪽 사유 병기 · 진단 노브 ·
+  내장 성공 시 CLI 미호출 · 시간 상한 계약). <b>음성 대조</b> — 폴백을 걷어내면 5건 실패
+  (= 사용자가 겪은 그 상태), 사유를 한쪽만 남기면 1건 실패.</li>
   <li><b>미확인</b> — 실제 VSCode에서의 알림 표시·설치·리로드(확장 호스트 필요).
   <b>이 부분은 릴리스 전에 손으로 돈다</b> —
   <a href="../ops/client-update-test.html">점검 체크리스트</a>(단계별 vsix · 격리된 테스트 서버 ·
