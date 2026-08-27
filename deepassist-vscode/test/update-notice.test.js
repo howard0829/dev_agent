@@ -221,6 +221,26 @@ test('off여도 수동 확인(checkNow)은 동작한다', async () => {
     assert.ok(vscode.__state.messages[0].items.includes('지금 업데이트'));
 });
 
+// ── 서버 payload를 믿지 않는다 (서버가 이미 막지만, 여기가 마지막 방어선이다) ──
+
+test('파일명에 경로 성분이 있으면 통째로 무시한다', async () => {
+    // filename은 그대로 저장 경로가 된다 — 경로 성분이 섞이면 확장 저장소 밖에 파일을 쓴다.
+    for (const bad of ['../evil.vsix', 'sub/evil.vsix', '..\\evil.vsix', '.hidden.vsix']) {
+        const { notifier } = fixture();
+        await notifier.handleSessionInit({ client_update: update({ filename: bad }) });
+        assert.deepStrictEqual(vscode.__state.messages, [], `filename=${bad}`);
+        assert.deepStrictEqual(vscode.__state.calls, [], `filename=${bad}`);
+    }
+});
+
+test('해시·크기가 없으면 알리지 않는다 — 검증할 수 없는 설치는 하지 않는다', async () => {
+    for (const bad of [{ sha256: '' }, { sha256: 'deadbeef' }, { size: 0 }, { size: -1 }]) {
+        const { notifier } = fixture();
+        await notifier.handleSessionInit({ client_update: update(bad) });
+        assert.deepStrictEqual(vscode.__state.messages, [], JSON.stringify(bad));
+    }
+});
+
 test('설치가 실패하면 사유를 드러내고 수동 경로를 준다', async () => {
     const srv = await serve();
     const { notifier } = fixture(srv.wsUrl);

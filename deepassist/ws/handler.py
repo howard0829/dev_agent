@@ -61,6 +61,31 @@ async def _drain_retired(retired: list[asyncio.Task]) -> None:
                            _RETIRED_DRAIN_SECONDS)
 
 
+async def _read_manifest_safely() -> dict | None:
+    """배포 매니페스트를 읽되, **실패해도 핸드셰이크를 막지 않는다**.
+
+    이 기능은 부가 기능이다. 배포 디렉토리 하나 때문에 접속이 안 되면 안 된다.
+    - 파일 IO는 `to_thread`로 — 여기서 막으면 *모든* 세션의 루프가 함께 멈춘다.
+    - 응답하지 않는 경로(네트워크 마운트 등)는 `MANIFEST_READ_TIMEOUT`으로 끊는다.
+      ⚠ **우회가 아니다** — 원인(응답 없는 경로)은 WARNING으로 그대로 드러내고, 다만 그
+        영향이 "업데이트 알림이 이번엔 안 나간다"에 그치게 한다.
+      ⚠ 남은 한계: `to_thread`는 취소해도 **스레드는 계속 매달려 있다**. 경로가 영영 응답하지
+        않으면 스레드 풀이 서서히 잠식된다 — 그 상황의 진짜 해법은 배포 경로를 로컬로 두는 것이고,
+        여기서는 그 사실이 로그에 남는 것까지가 목표다.
+    - 예상 못 한 예외는 **트레이스백을 남기고**(exc_info) 미게시로 취급한다.
+    """
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(client_dist.read_manifest, config.CLIENT_DIST_DIR),
+            timeout=client_dist.MANIFEST_READ_TIMEOUT)
+    except asyncio.TimeoutError:
+        logger.warning("클라이언트 배포본 읽기가 %.0fs 내 끝나지 않음 — 이번 접속은 건너뜀 (경로: %s)",
+                       client_dist.MANIFEST_READ_TIMEOUT, config.CLIENT_DIST_DIR)
+    except Exception:
+        logger.warning("클라이언트 배포본 읽기 실패 — 이번 접속은 건너뜀", exc_info=True)
+    return None
+
+
 def _log_client_version(payload: dict, manifest: dict | None) -> None:
     """접속한 확장의 버전을 남긴다. **최소 요구 미달일 때만 WARNING**이다.
 
@@ -110,8 +135,7 @@ class WSHandler:
         # 확장 자동 업데이트 — 배포본이 있을 때만 **필드를 추가**한다(ADR-0008).
         # 구버전 확장은 모르는 필드를 무시하므로 종전대로 동작한다. 폴링 스케줄러를 클라에
         # 새로 만들지 않기 위해 이미 있는 핸드셰이크에 얹었다 — 접속·재접속마다 확인된다.
-        # ⚠ 파일 IO는 to_thread로 — 여기서 막으면 *모든* 세션의 루프가 함께 멈춘다.
-        manifest = await asyncio.to_thread(client_dist.read_manifest, config.CLIENT_DIST_DIR)   # 접속 시점 스냅샷(연결 단위 지역 변수)
+        manifest = await _read_manifest_safely()    # 접속 시점 스냅샷(연결 단위 지역 변수)
         if manifest:
             init_payload["client_update"] = client_dist.update_payload(manifest)
         await bridge.send(MT.SESSION_INIT, init_payload)

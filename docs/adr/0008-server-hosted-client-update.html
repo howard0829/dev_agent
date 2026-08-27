@@ -16,7 +16,7 @@
     <span class="status accepted">채택됨</span>
     <span class="tag">기안일 <b>2026-08-27</b></span>
     <span class="tag">영역 <b>배포 · vscode-client</b></span>
-    <span class="tag">클라 <b>v1.0.2 → v1.0.4</b></span>
+    <span class="tag">클라 <b>v1.0.2 → v1.0.5</b></span>
   </div>
 </header>
 
@@ -95,6 +95,13 @@
   자동이 덮으면 설정을 무시당한 것이 된다). <b>③</b> 수동 확인
   (<code>DeepAssist: Check for Update</code>)은 <b>모드와 무관하게 항상 묻는다</b> — 사용자가
   지금 요청한 행동이기 때문이다. 값은 <b>판정 시점에</b> 읽어 창을 다시 열지 않아도 적용된다.</li>
+
+  <li><b>이 기능은 접속을 볼모로 잡지 않는다.</b> 매니페스트 읽기는 <code>to_thread</code>에
+  올리고 <b>시간 상한</b>(<code>MANIFEST_READ_TIMEOUT</code>)을 둔다 — 배포 디렉토리를 응답하지
+  않는 경로(네트워크 마운트 등)로 잡아도 <code>session_init</code>이 함께 멈추면 안 된다.
+  <b>우회가 아니다</b>: 원인은 WARNING으로 드러내고(예상 못 한 예외는 트레이스백까지) 영향만
+  "이번 접속에는 업데이트 알림이 안 나간다"로 좁힌다. 남은 한계 — 취소해도 스레드는 매달려
+  있다(진짜 해법은 배포 경로를 로컬로 두는 것이고, 그 사실이 로그에 남는 것까지가 목표다).</li>
 
   <li><b>클라 버전은 클라가 보고한다</b> — <code>workspace_metadata.client_version</code>(가산
   필드). 서버는 접속마다 한 줄 남기되 <b><code>min_version</code> 미달일 때만 WARNING</b>이다.
@@ -189,9 +196,15 @@
   <li><b>게시 실측</b> — <code>./build_client.sh --publish</code>로 v1.0.2를 게시하고
   <code>read_manifest</code>가 그대로 읽는 것, <code>sha256sum</code>이 매니페스트와 일치하는 것을
   확인했다.</li>
-  <li><b>미확인</b> — HTTP 라우트(<code>/api/client/latest</code>·<code>/download</code>)와
-  <code>session_init</code> 전송은 <b>개발 환경에 fastapi가 없어 실행하지 못했다.</b> 서버에서
-  <code>curl -s http://localhost:8000/api/client/latest</code>로 확인할 것.</li>
+  <li><b>실측(2026-08-27 검증 회차)</b> — fastapi를 wheel로 설치해 <b>라우트와 핸드셰이크를
+  실제로 띄워</b> 확인했다: <code>/api/client/latest</code> 200 + <code>download_path</code>,
+  <code>/api/client/download</code> 200 <code>application/octet-stream</code> +
+  <b>받은 바이트의 sha256·크기가 매니페스트와 일치</b>, 미게시 시 둘 다 404,
+  <code>/api/health</code> 무변화. WS로는 ① 최신 클라 접속 ② 버전 미보고(구버전) ③
+  <code>min_version</code> 미달(WARNING) ④ 미게시 시 <b><code>client_update</code> 필드 자체가
+  없음</b>(구버전 서버와 같은 모양 = 하위호환)을 확인했다.
+  ⚠ 이 스모크는 커밋하지 않았다 — 개발 환경에 SDK가 없어 스텁이 필요하고, 그 상태의 통과를
+  테스트로 남기면 가짜 통과가 된다(리포의 부분 커버리지 방침).</li>
   <li><code>deepassist-vscode/test/update-install.test.js</code>(신설, 8건) — <b>실제 로컬 HTTP
   서버</b>로 바이트를 받아 설치 경로를 태운다: 정상 저장·설치 명령 인자 · sha256 불일치 ·
   크기 불일치(중간 절단) · 404 · 같은 호스트 리다이렉트 추적 · <b>다른 호스트 리다이렉트 거부</b> ·
@@ -211,6 +224,16 @@
   <li><code>update-notice.test.js</code>에 모드 5건 추가 — <code>auto</code> 무질의 설치 ·
   <code>auto</code>에서도 건너뛰기 존중 · <code>off</code> 침묵 · <b><code>off</code>여도 최소
   요구 미달이면 경고</b> · <code>off</code>에서도 수동 확인 동작.</li>
+  <li><b>검증 회차에서 고친 것</b>(2026-08-27) — ① <code>--notes</code>를 값 없이 주면
+  <code>set -e</code>가 <b>아무 메시지 없이</b> 스크립트를 죽였다. ② 매니페스트 읽기가
+  핸드셰이크를 볼모로 잡을 수 있었다(위 결정 항목). ③ <code>min_version</code>이 게시 버전보다
+  <b>높은 모순</b>을 통과시켜, 최신을 설치해도 경고가 계속 뜨는 상태를 만들 수 있었다.
+  ④ 클라 <code>normalize()</code>가 <b>경로 성분이 든 파일명</b>과 <b>해시·크기 없는 payload</b>를
+  통과시켰다(각각 저장소 밖 쓰기 · 검증할 수 없는 설치). 넷 다 테스트 + 음성 대조를 붙였다.</li>
+  <li><b>다중 창 동시 설치</b> — 창마다 확장 호스트가 따로 뜨므로 두 창이 같은
+  <code>globalStorage</code>에 동시에 쓸 수 있다. 하네스로 5회 재현한 결과 <b>손상 0/5</b>
+  (같은 버전이면 같은 바이트를 같은 경로에 쓴다). 비용은 대역폭이 창 수만큼 드는 것뿐이라
+  그대로 둔다 — 가설을 세우고 재 봤고, 문제가 아니었다.</li>
   <li><b>미확인</b> — 실제 VSCode에서의 알림 표시·설치·리로드(확장 호스트 필요).
   특히 <code>workbench.extensions.installExtension</code>이 파일 <code>Uri</code>를 받는 동작은
   <b>공식 API 문서에 없는 내장 명령</b>에 대한 의존이다(코드에 그렇게 표시했다).</li>

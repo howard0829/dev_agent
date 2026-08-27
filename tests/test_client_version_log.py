@@ -76,3 +76,50 @@ def test_unparseable_version_is_not_warning(caplog):
         handler._log_client_version({"client_version": "dev"}, manifest)
     (level, _), = _levels(caplog)
     assert level == logging.INFO
+
+
+# ── 매니페스트 읽기가 핸드셰이크를 볼모로 잡지 않는가 ────────────────────────
+
+import asyncio  # noqa: E402
+
+import pytest  # noqa: E402
+
+
+def test_slow_dist_dir_does_not_hang_handshake(monkeypatch, caplog):
+    """응답하지 않는 배포 경로(네트워크 마운트 등)가 접속을 막지 않는다.
+
+    ⚠ 이 테스트가 고정하는 것은 "타임아웃이 있다"가 아니라 **부가 기능이 접속을 볼모로
+      잡지 않는다**이다. 원인은 WARNING으로 그대로 드러난다(조용한 우회가 아니다).
+    """
+    def _never_returns(_dist_dir):
+        import time
+        # ⚠ 길게 자게 하지 말 것 — `asyncio.run`은 종료할 때 **기본 executor의 스레드를
+        #   기다린다**. 이 스레드가 곧 코드의 남은 한계(취소해도 스레드는 매달려 있다)이고,
+        #   테스트에서는 그만큼 그대로 대기 시간이 된다(처음엔 30초를 잡아 전체 스위트가
+        #   30초 느려졌다).
+        time.sleep(0.5)
+
+    monkeypatch.setattr(handler.client_dist, "read_manifest", _never_returns)
+    monkeypatch.setattr(handler.client_dist, "MANIFEST_READ_TIMEOUT", 0.05)
+
+    with caplog.at_level(logging.WARNING, logger=handler.logger.name):
+        result = asyncio.run(handler._read_manifest_safely())
+    assert result is None
+    assert any("끝나지 않음" in r.getMessage() for r in caplog.records)
+
+
+def test_unexpected_error_keeps_traceback_and_continues(monkeypatch, caplog):
+    """예상 못 한 예외는 **트레이스백을 남기고** 미게시로 취급한다(연결은 산다)."""
+    def _boom(_dist_dir):
+        raise OSError("mount gone")
+
+    monkeypatch.setattr(handler.client_dist, "read_manifest", _boom)
+    with caplog.at_level(logging.WARNING, logger=handler.logger.name):
+        assert asyncio.run(handler._read_manifest_safely()) is None
+    rec, = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert rec.exc_info is not None, "트레이스백이 없으면 원인을 삼킨 것이다"
+
+
+def test_normal_read_is_returned(monkeypatch):
+    monkeypatch.setattr(handler.client_dist, "read_manifest", lambda _d: {"version": "1.0.4"})
+    assert asyncio.run(handler._read_manifest_safely()) == {"version": "1.0.4"}

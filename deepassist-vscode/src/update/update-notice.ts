@@ -246,13 +246,17 @@ function normalize(raw: any): ClientUpdateInfo | null {
     if (!raw || typeof raw !== 'object') return null;
     const version = String(raw.version || '').trim();
     const filename = String(raw.filename || '').trim();
+    const sha256 = String(raw.sha256 || '').trim().toLowerCase();
+    const size = Number(raw.size) || 0;
     if (!isValidVersion(version) || !filename.endsWith('.vsix')) return null;
-    const info: ClientUpdateInfo = {
-        version,
-        filename,
-        sha256: String(raw.sha256 || '').trim(),
-        size: Number(raw.size) || 0,
-    };
+    // ⚠ 파일명은 그대로 저장 경로가 된다(`Uri.joinPath`) — 경로 성분이 섞이면 확장
+    //   저장소 **밖**에 파일을 쓴다. 서버가 이미 같은 검사를 하지만, 여기서도 막는다:
+    //   이 함수의 존재 이유가 "서버 payload를 신뢰하지 않는 것"이다.
+    if (/[\\/]/.test(filename) || filename.includes('..') || filename.startsWith('.')) return null;
+    // ⚠ 해시·크기가 없으면 **검증할 수 없는 설치**가 된다. 없느니만 못하므로 통째로 무시한다
+    //   (서버는 언제나 채워 보낸다 — 못 채우는 서버라면 그 배포본을 믿을 이유도 없다).
+    if (!/^[0-9a-f]{64}$/.test(sha256) || size <= 0) return null;
+    const info: ClientUpdateInfo = { version, filename, sha256, size };
     if (typeof raw.download_path === 'string') info.download_path = raw.download_path;
     if (typeof raw.notes === 'string' && raw.notes.trim()) info.notes = raw.notes.trim();
     if (isValidVersion(raw.min_version)) info.min_version = String(raw.min_version).trim();

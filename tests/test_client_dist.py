@@ -118,6 +118,23 @@ def test_optional_fields_pass_through(tmp_path):
     assert got["notes"] == "끊김 대응" and got["min_version"] == "1.0.0"
 
 
+def test_min_version_above_published_is_dropped(tmp_path):
+    """게시본보다 높은 최소 요구는 **아무도 만족할 수 없다** — 게시자의 오타다.
+
+    통과시키면 사용자는 최신 버전을 설치하고도 "업데이트가 필요합니다" 경고를 계속 본다
+    (그리고 자동 업데이트를 꺼 둔 사람에게도 뜬다). 배포본 자체는 유효하므로 요구만 버린다.
+    """
+    _publish(tmp_path, min_version="9.9.9")
+    got = client_dist.read_manifest(tmp_path)
+    assert got is not None and "min_version" not in got
+
+
+def test_min_version_equal_to_published_is_kept(tmp_path):
+    """같은 값은 정상이다 — "이 버전 이상"이라는 뜻이므로 경계에서 버리면 안 된다."""
+    _publish(tmp_path, min_version="1.0.2")
+    assert client_dist.read_manifest(tmp_path)["min_version"] == "1.0.2"
+
+
 def test_bad_min_version_drops_only_that_field(tmp_path):
     """나머지가 멀쩡하면 배포 자체를 버리지 않는다 — 권고 필드 하나만 떨어뜨린다."""
     _publish(tmp_path, min_version="latest")

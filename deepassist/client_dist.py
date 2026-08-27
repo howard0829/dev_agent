@@ -24,6 +24,10 @@ logger = logging.getLogger(__name__)
 MANIFEST_NAME = "latest.json"
 # 클라가 vsix를 받아 갈 경로. session_init payload에도 이 값이 실린다.
 DOWNLOAD_PATH = "/api/client/download"
+# 매니페스트 읽기에 허용하는 시간. 로컬 디스크에서는 1ms도 안 걸리지만, 배포 디렉토리를
+# 네트워크 마운트로 잡으면 **응답하지 않을 수 있다**. 그때 핸드셰이크가 함께 멈추면
+# 부가 기능 하나가 접속 자체를 막는다 — 그건 이 기능이 가져도 되는 권한이 아니다.
+MANIFEST_READ_TIMEOUT = 3.0
 
 _VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -95,11 +99,16 @@ def read_manifest(dist_dir: str | Path) -> dict | None:
     # 권고값 — 서버가 구버전 클라를 차단하지는 않는다(와이어 계약은 추가만).
     min_version = str(raw.get("min_version", "")).strip()
     if min_version:
-        if _VERSION_RE.match(min_version):
-            out["min_version"] = min_version
-        else:
+        if not _VERSION_RE.match(min_version):
             # 나머지가 멀쩡하면 배포 자체를 버릴 이유는 없다 — 이 필드만 떨어뜨린다.
             _reject("min_version 형식이 잘못됨 — 이 필드만 무시", min_version=min_version)
+        elif compare_versions(min_version, version) > 0:
+            # ⚠ 게시본보다 높은 최소 요구는 **아무도 만족할 수 없다** — 업데이트를 끝까지
+            #   설치해도 경고가 계속 뜬다. 게시자의 오타이므로 요구 쪽을 버린다(게시본은 유효).
+            _reject("min_version이 게시 버전보다 높음 — 이 필드만 무시",
+                    min_version=min_version, version=version)
+        else:
+            out["min_version"] = min_version
     return out
 
 

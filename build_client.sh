@@ -31,7 +31,11 @@ PUBLISH=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --publish) PUBLISH=1 ;;
-        --notes)   shift; PUBLISH_NOTES="${1:-}" ;;
+        # ⚠ 값이 없으면 여기서 shift하지 않는다 — 인자가 바닥난 상태로 아래 shift가 돌면
+        #   set -e가 **아무 메시지도 없이** 스크립트를 죽인다(오타 한 번에 원인 불명 종료).
+        --notes)
+            if [ $# -lt 2 ]; then echo "--notes 에 값이 필요합니다 (--help)"; exit 1; fi
+            shift; PUBLISH_NOTES="$1" ;;
         --notes=*) PUBLISH_NOTES="${1#--notes=}" ;;
         -h|--help)
             sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
