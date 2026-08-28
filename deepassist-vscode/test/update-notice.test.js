@@ -241,6 +241,35 @@ test('해시·크기가 없으면 알리지 않는다 — 검증할 수 없는 �
     }
 });
 
+test('수동 설치 명령은 찾아낸 CLI의 절대 경로를 쓴다', async () => {
+    // ⚠ `code …`를 복붙하게 하면 **PATH 미등록 환경에서 또 실패**한다(Windows 기본 설치).
+    //    자동 설치가 실패한 그 순간 사용자에게 남는 유일한 길이므로 절대 경로여야 한다.
+    const srv = await serve();
+    const { notifier } = fixture(srv.wsUrl);
+    // 실행 중인 VSCode 자신의 CLI를 흉내 내되, **실패**시켜 수동 경로까지 가게 한다.
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'notice-cli-'));
+    const cli = path.join(base, 'VSCode', 'bin', 'code');
+    fs.mkdirSync(path.dirname(cli), { recursive: true });
+    fs.writeFileSync(cli, '#!/bin/sh\necho "boom" 1>&2\nexit 1\n', { mode: 0o755 });
+    const prevExec = process.execPath;
+    process.execPath = path.join(base, 'VSCode', 'code');
+    try {
+        vscode.__state.executeThrows = 'No Servers';
+        vscode.__state.picks = ['지금 업데이트', '설치 명령 복사'];
+        await notifier.handleSessionInit({ client_update: update() });
+
+        assert.ok(vscode.__state.messages.some((m) => m.kind === 'error'), '실패를 알리지 않았다');
+        assert.ok(vscode.__state.clipboard.startsWith(`"${cli}" --install-extension `),
+            `절대 경로가 아니다: ${vscode.__state.clipboard}`);
+        assert.match(vscode.__state.clipboard, /--force$/);
+    } finally {
+        process.execPath = prevExec;
+        fs.rmSync(base, { recursive: true, force: true });
+        await srv.close();
+    }
+});
+
+
 test('설치가 실패하면 사유를 드러내고 수동 경로를 준다', async () => {
     const srv = await serve();
     const { notifier } = fixture(srv.wsUrl);

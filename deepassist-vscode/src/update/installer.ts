@@ -46,7 +46,11 @@ const DISABLE_CLI_ENV = 'DEEPASSIST_UPDATE_DISABLE_CLI';
 export type InstallOutcome =
     /** `via` — 어느 경로로 설치됐는가. 폐쇄망 진단에서 이 값이 첫 단서다. */
     | { ok: true; path: string; via: 'command' | 'cli' }
-    | { ok: false; reason: string; path?: string; cancelled?: boolean };
+    /**
+     * `cliPath` — 찾아낸 `code` CLI의 절대 경로. 수동 설치 안내에 **그대로** 넣기 위한 것이다:
+     * PATH에 등록되지 않은 환경(Windows 기본 설치가 그렇다)에서 `code …`를 복붙하면 또 실패한다.
+     */
+    | { ok: false; reason: string; path?: string; cliPath?: string; cancelled?: boolean };
 
 export class UpdateInstaller {
     constructor(
@@ -85,7 +89,10 @@ export class UpdateInstaller {
             return { ok: true, path: saved.fsPath, via: 'command' };
         } catch (err: any) {
             builtinReason = String(err?.message || err);
-            this.logger.log(`업데이트: 내장 설치 명령 실패 — ${builtinReason} → CLI로 재시도`);
+            // 분류는 **로그용 꼬리표**다(위 함수 주석 참조) — 분기는 하지 않는다.
+            const kind = classifyBuiltinFailure(builtinReason);
+            this.logger.log(
+                `업데이트: 내장 설치 명령 실패[${kind}] — ${builtinReason} → CLI로 재시도`);
         }
 
         // ② CLI 폴백 — 갤러리가 없는 폐쇄망의 정상 경로다.
@@ -100,6 +107,7 @@ export class UpdateInstaller {
             this.logger.log(`⚠️ 업데이트: ${reason}`);
             return { ok: false, reason, path: saved.fsPath };
         }
+        this.logger.log(`업데이트: CLI 사용 — ${cli}`);
         const viaCli = await this.installViaCli(cli, saved.fsPath);
         if (viaCli.ok) {
             this.logger.log(
@@ -108,7 +116,7 @@ export class UpdateInstaller {
         }
         const reason = `내장 명령: ${builtinReason} / CLI(${cli}): ${viaCli.reason}`;
         this.logger.log(`⚠️ 업데이트: 설치 실패 — ${reason}`);
-        return { ok: false, reason, path: saved.fsPath };
+        return { ok: false, reason, path: saved.fsPath, cliPath: cli };
     }
 
     /**
@@ -152,6 +160,18 @@ export class UpdateInstaller {
         const exe = win ? 'code.cmd' : 'code';
         const appRoot = vscode.env.appRoot || '';
         const candidates: string[] = [];
+        // ⓪ **지금 실행 중인 VSCode 자신의 위치**에서 파생 — 가장 확실한 출발점이다.
+        //    `process.execPath`는 확장 호스트를 띄운 실행 파일(Windows는 `<설치>\Code.exe`,
+        //    Linux는 `<설치>/code`)이고, CLI는 그 옆 `bin/`에 있다.
+        //    ⚠ 이 후보가 없으면 **Windows 기본 설치에서 폴백이 통째로 죽는다**(2026-08-28 실사고):
+        //      appRoot 유추는 원격·포터블·변형 설치에서 빗나가고, VSCode가 PATH에 넣는 것은
+        //      설치 루트라 `bin/` 안의 `code.cmd`를 `whichOnPath`가 잡지 못한다
+        //      (microsoft/vscode#309316). 두 경로가 함께 빗나가면 남는 길이 없었다.
+        const execDir = path.dirname(process.execPath || '');
+        if (execDir) {
+            candidates.push(path.join(execDir, 'bin', exe));
+            candidates.push(path.join(execDir, 'bin', 'remote-cli', exe));
+        }
         if (appRoot) {
             // 데스크톱: <설치경로>/resources/app → 두 단계 위의 bin/code
             candidates.push(path.join(appRoot, '..', '..', 'bin', exe));
@@ -224,6 +244,21 @@ export class UpdateInstaller {
             this.logger.log(`업데이트: 이전 파일 정리 실패(무시) — ${err?.message || err}`);
         }
     }
+}
+
+/**
+ * 내장 설치 명령이 **왜** 실패했는가 — **로그에만** 쓴다.
+ *
+ * ⚠ **분기 판정에 쓰지 말 것.** `No Servers` 같은 문구는 VSCode 버전에 따라 바뀌고 이 명령은
+ *   문서화되어 있지도 않다. 정책(폴백 여부)을 문구에 걸면 조용히 낡는다 — 폴백은 언제나
+ *   시도하고, 이 분류는 "신고 로그만 보고 원인을 좁히기 위한" 꼬리표다.
+ */
+export function classifyBuiltinFailure(message: string): 'gallery' | 'timeout' | 'command' | 'other' {
+    const m = (message || '').toLowerCase();
+    if (/no servers|gallery|marketplace|econnrefused|enotfound|getaddrinfo/.test(m)) return 'gallery';
+    if (/끝나지 않음|timed? ?out/.test(m)) return 'timeout';
+    if (/command .*not found|no such command|unknown command/.test(m)) return 'command';
+    return 'other';
 }
 
 /** 셸을 거칠 때만 필요한 최소 따옴표. 공백·셸 메타문자가 있으면 감싼다. */

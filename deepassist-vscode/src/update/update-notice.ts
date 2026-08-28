@@ -210,7 +210,11 @@ export class UpdateNotifier {
             await vscode.commands.executeCommand(
                 'revealFileInOS', vscode.Uri.file(outcome.path));
         } else if (pick === COPY && outcome.path) {
-            await vscode.env.clipboard.writeText(`code --install-extension "${outcome.path}"`);
+            // ⚠ `code`를 그대로 넣지 않는다 — PATH에 등록되지 않은 환경(Windows 기본 설치가
+            //   그렇다)에서는 복붙해도 또 실패한다. 찾아낸 CLI의 **절대 경로**를 준다.
+            const cli = outcome.cliPath ? `"${outcome.cliPath}"` : 'code';
+            await vscode.env.clipboard.writeText(
+                `${cli} --install-extension "${outcome.path}" --force`);
         } else if (pick === MANUAL) {
             await vscode.env.openExternal(vscode.Uri.parse(url));
         }

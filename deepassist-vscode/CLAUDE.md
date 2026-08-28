@@ -373,6 +373,10 @@ URI가 아닌 값(`type="checkbox"`)이 그래서 지워졌다. 면제는 `ADD_U
   `Install from VSIX...` 안내 + 명령 복사)를 지우지 말 것.
 - ⚠ **오류 문구로 갈라 태우지 말 것.** `No Servers`는 VSCode 버전에 따라 바뀌고 그 명령은 문서화도
   되어 있지 않다. 언제나 CLI를 시도하고, 실패하면 **양쪽 사유를 합쳐서** 낸다(한쪽만 보이면 오진).
+- ⚠ **CLI 탐색의 출발점은 `process.execPath`다**(= 지금 도는 VSCode 자신). appRoot 유추는 원격·
+  포터블 설치에서 빗나가고, **PATH에는 설치 루트만 들어가 `bin/code.cmd`를 못 찾는다**
+  (2026-08-28 Windows 실사고). 이 후보를 지우면 Windows 기본 설치에서 폴백이 통째로 죽는다.
+- 사용자에게 주는 **수동 설치 명령은 절대 경로**로 — `code …`는 PATH 미등록 환경에서 또 실패한다.
 - 하위 프로세스는 **반드시 `shell-detector.spawnCapture()`**(비동기·타임아웃·SIGKILL·stderr). 새로
   spawn 헬퍼를 만들지 말 것 — 동기 spawn 금지 불변식이 여기에도 걸린다.
 - 동작 노브는 `gtas.autoUpdate` **하나**다(`prompt`/`auto`/`off`). 새 플래그를 만들지 말 것.

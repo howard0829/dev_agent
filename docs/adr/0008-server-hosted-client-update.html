@@ -16,7 +16,7 @@
     <span class="status accepted">채택됨</span>
     <span class="tag">기안일 <b>2026-08-27</b></span>
     <span class="tag">영역 <b>배포 · vscode-client</b></span>
-    <span class="tag">클라 <b>v1.0.2 → v1.0.7</b></span>
+    <span class="tag">클라 <b>v1.0.2 → v1.0.8</b></span>
   </div>
 </header>
 
@@ -279,6 +279,15 @@
   원격 <code>bin/remote-cli/code</code> · PATH 폴백 · 아무데도 없으면 수동 경로).
   <code>spawnCapture</code>에 <code>env</code>·<code>shell</code>을 가산한 뒤에도 기존 호출부
   2곳(<code>opts</code> 미전달)이 종전대로 부모 환경을 물려받는 것을 실행으로 확인했다.</li>
+  <li><b>Windows 실환경 신고(2026-08-28)</b> — 폐쇄망 Windows에서 <b>CLI 폴백마저 실패</b>했다.
+  후보가 appRoot 유추와 PATH 둘뿐이었는데, appRoot는 변형 설치에서 빗나가고 <b>VSCode가 PATH에
+  넣는 것은 설치 루트라 <code>bin/</code> 안의 <code>code.cmd</code>를 찾지 못한다</b>
+  (microsoft/vscode#309316). 최우선 후보를
+  <code>path.dirname(process.execPath)/bin/&lt;exe&gt;</code>(= 지금 도는 VSCode 자신)로 바꿔 해소
+  (클라 v1.0.8). 함께: 내장 실패를 <code>classifyBuiltinFailure()</code>로 분류해 <b>로그에만</b>
+  남기고(분기 판정에는 쓰지 않는다), 수동 안내 명령을 <b>찾은 CLI의 절대 경로</b>로 바꿨다
+  (<code>code …</code>는 PATH 미등록 환경에서 복붙해도 또 실패한다).
+  테스트 4건 추가 · <b>음성 대조</b> 3건 · <b>Windows 실기능 확인 완료</b>(1.0.7 실패 → 1.0.8 성공).</li>
   <li><b>미확인</b> — 실제 VSCode에서의 알림 표시·설치·리로드(확장 호스트 필요).
   <b>이 부분은 릴리스 전에 손으로 돈다</b> —
   <a href="../ops/client-update-test.html">점검 체크리스트</a>(단계별 vsix · 격리된 테스트 서버 ·

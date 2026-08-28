@@ -229,3 +229,96 @@ test('Linux/macOS는 셸을 쓰지 않고 인자를 그대로 넘긴다', () => 
             spec.args, ['--install-extension', '/tmp/My Dir/a.vsix', '--force'], platform);
     }
 });
+
+// ── CLI 탐색 (2026-08-28 Windows 실사고) ─────────────────────────────────────
+//
+// 폐쇄망 + PATH 미등록 Windows에서 **1차(내장)도 2차(CLI)도** 실패했다. 원인은 후보가
+// appRoot 유추와 PATH 둘뿐이었던 것: appRoot는 원격·포터블·변형 설치에서 빗나가고,
+// VSCode가 PATH에 넣는 것은 설치 루트라 `bin/` 안의 `code.cmd`를 찾지 못한다
+// (microsoft/vscode#309316). 그래서 **실행 중인 VSCode 자신**(process.execPath)에서 파생한다.
+
+/** `<execDir>/bin/code`를 만들어 두고 그 경로를 돌려준다. */
+function fakeInstall(base, { withBin = true } = {}) {
+    const execDir = path.join(base, 'VSCode');
+    fs.mkdirSync(path.join(execDir, 'bin'), { recursive: true });
+    const cli = path.join(execDir, 'bin', 'code');
+    if (withBin) fs.writeFileSync(cli, '#!/bin/sh\necho "$0" > "$LOGFILE"\nexit 0\n', { mode: 0o755 });
+    return { execPath: path.join(execDir, 'code'), cli };
+}
+
+async function runWithExecPath(base, { pathDir, appRoot }) {
+    const cp = fakeChildProcess({ code: 0 });
+    const { mod, vscode } = loadTs('update/installer.ts', { child_process: cp.module });
+    vscode.__reset();
+    vscode.env.appRoot = appRoot || '';
+    vscode.__state.executeThrows = 'No Servers';
+    const store = path.join(base, 'gs');
+    fs.mkdirSync(store, { recursive: true });
+
+    const prevExec = process.execPath;
+    const prevPath = process.env.PATH;
+    process.execPath = path.join(base, 'VSCode', 'code');
+    process.env.PATH = pathDir || '/nonexistent';
+    const srv = await serve();
+    try {
+        const out = await new mod.UpdateInstaller(
+            { globalStorageUri: vscode.Uri.file(store) }, { log() {} }).run(INFO, srv.url);
+        return { out, calls: cp.calls };
+    } finally {
+        await srv.close();
+        process.execPath = prevExec;
+        process.env.PATH = prevPath;
+    }
+}
+
+test('실행 중인 VSCode 자신(execPath)에서 CLI를 찾는다 — PATH보다 우선', async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'exec-'));
+    try {
+        const { cli } = fakeInstall(base);
+        // PATH에도 다른 code가 있지만, 지금 도는 VSCode의 것이 이겨야 한다.
+        const other = path.join(base, 'other');
+        fs.mkdirSync(other);
+        fs.writeFileSync(path.join(other, 'code'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+        const { out, calls } = await runWithExecPath(base, { pathDir: other });
+        assert.strictEqual(out.ok, true, out.reason);
+        assert.strictEqual(calls[0].exe, cli, '실행 중인 설치본의 CLI를 써야 한다');
+    } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('PATH에 없고 appRoot도 빗나가도 설치가 끝난다 (Windows 실사고 재현)', async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'exec2-'));
+    try {
+        const { cli } = fakeInstall(base);
+        const { out, calls } = await runWithExecPath(base, {
+            pathDir: '/nonexistent',                        // PATH 미등록
+            appRoot: path.join(base, '어긋난', 'resources', 'app'),   // 빗나간 유추
+        });
+        assert.strictEqual(out.ok, true, out.reason);
+        assert.strictEqual(out.via, 'cli');
+        assert.strictEqual(calls[0].exe, cli);
+    } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('그마저도 없으면 수동 경로 — 사유에 CLI 미탐지를 남긴다', async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'exec3-'));
+    try {
+        fakeInstall(base, { withBin: false });
+        const { out, calls } = await runWithExecPath(base, { pathDir: '/nonexistent' });
+        assert.strictEqual(out.ok, false);
+        assert.match(out.reason, /CLI를 찾지 못해/);
+        assert.strictEqual(calls.length, 0);
+        assert.ok(fs.existsSync(out.path), '수동 설치용 파일은 남는다');
+    } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('내장 실패 분류는 로그용 꼬리표다 — 정책을 여기 걸지 않는다', () => {
+    // ⚠ 이 분류가 폴백 여부를 정하면 안 된다(문구는 VSCode 버전마다 바뀐다).
+    //    테스트도 "분류값"만 고정하고, 폴백은 위 테스트들이 문구와 무관하게 도는 것으로 고정한다.
+    const { mod } = loadTs('update/installer.ts');
+    assert.strictEqual(mod.classifyBuiltinFailure('No Servers'), 'gallery');
+    assert.strictEqual(mod.classifyBuiltinFailure('getaddrinfo ENOTFOUND marketplace'), 'gallery');
+    assert.strictEqual(mod.classifyBuiltinFailure('내장 설치 명령이 25초 안에 끝나지 않음'), 'timeout');
+    assert.strictEqual(mod.classifyBuiltinFailure("command 'x' not found"), 'command');
+    assert.strictEqual(mod.classifyBuiltinFailure('무언가 다른 실패'), 'other');
+});
