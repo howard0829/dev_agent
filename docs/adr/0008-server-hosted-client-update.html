@@ -16,7 +16,7 @@
     <span class="status accepted">채택됨</span>
     <span class="tag">기안일 <b>2026-08-27</b></span>
     <span class="tag">영역 <b>배포 · vscode-client</b></span>
-    <span class="tag">클라 <b>v1.0.2 → v1.0.8</b></span>
+    <span class="tag">클라 <b>v1.0.2 → v1.0.9</b></span>
   </div>
 </header>
 
@@ -288,6 +288,15 @@
   남기고(분기 판정에는 쓰지 않는다), 수동 안내 명령을 <b>찾은 CLI의 절대 경로</b>로 바꿨다
   (<code>code …</code>는 PATH 미등록 환경에서 복붙해도 또 실패한다).
   테스트 4건 추가 · <b>음성 대조</b> 3건 · <b>Windows 실기능 확인 완료</b>(1.0.7 실패 → 1.0.8 성공).</li>
+  <li><b>검증 회차에서 추가로 고친 것</b>(클라 v1.0.9) — <b>①</b> <code>process.execPath</code>가
+  절대 경로가 아니면 <code>path.dirname('')</code>이 <code>.</code>이 되어 후보가 상대 경로로
+  내려가고, <b>확장 호스트의 cwd(사용자 워크스페이스일 수 있다)에 있는 같은 이름의 스크립트를
+  실행</b>했다 — 하네스로 재현해 확인하고 절대 경로 가드를 <b>두 겹</b>(후보 생성·선택)으로 넣었다.
+  <b>②</b> CLI를 못 찾은 경우에도 "설치 명령 복사"를 권했는데, 그 환경에는 실행 가능한
+  <code>code</code>가 없으므로 붙여넣어도 또 실패한다 — 그때는 버튼을 주지 않는다.
+  <b>실측(모킹 없음)</b>: 후보 우선순위 5종(데스크톱 execPath 우선 · appRoot 폴백 · 원격
+  <code>remote-cli</code> · macOS <code>Resources/app/bin</code> · PATH)이 모두 설계대로 갈렸다.
+  <b>음성 대조</b> 각 1건.</li>
   <li><b>미확인</b> — 실제 VSCode에서의 알림 표시·설치·리로드(확장 호스트 필요).
   <b>이 부분은 릴리스 전에 손으로 돈다</b> —
   <a href="../ops/client-update-test.html">점검 체크리스트</a>(단계별 vsix · 격리된 테스트 서버 ·

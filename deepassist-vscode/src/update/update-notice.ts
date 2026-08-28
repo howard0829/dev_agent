@@ -198,7 +198,12 @@ export class UpdateNotifier {
         const REVEAL = '파일 위치 열기';
         const COPY = '설치 명령 복사';
         const MANUAL = '브라우저로 다시 받기';
-        const buttons = outcome.path ? [REVEAL, COPY] : [MANUAL];
+        // ⚠ CLI를 못 찾은 경우에는 **복사 버튼을 주지 않는다.** 그 환경에는 실행 가능한
+        //   `code`가 없다는 뜻이라(PATH 미등록 Windows가 그렇다) 명령을 복사해 줘 봐야
+        //   붙여넣고 또 실패한다 — 그때 남는 길은 확장 뷰의 `Install from VSIX...`뿐이다.
+        const buttons = outcome.path
+            ? (outcome.cliPath ? [REVEAL, COPY] : [REVEAL])
+            : [MANUAL];
         const pick = await vscode.window.showErrorMessage(
             `DeepAssist 자동 업데이트 실패 — 내장 명령과 code CLI 양쪽 모두 (${outcome.reason}). `
             + (outcome.path

@@ -167,7 +167,11 @@ export class UpdateInstaller {
         //      appRoot 유추는 원격·포터블·변형 설치에서 빗나가고, VSCode가 PATH에 넣는 것은
         //      설치 루트라 `bin/` 안의 `code.cmd`를 `whichOnPath`가 잡지 못한다
         //      (microsoft/vscode#309316). 두 경로가 함께 빗나가면 남는 길이 없었다.
-        const execDir = path.dirname(process.execPath || '');
+        //    ⚠ **절대 경로일 때만** 쓴다. `execPath`가 비면 `path.dirname('')`은 `.`이 되고,
+        //      후보가 상대 경로(`bin/code`)로 내려가 **확장 호스트의 cwd**(사용자 워크스페이스일
+        //      수 있다)에 있는 같은 이름의 스크립트를 실행하게 된다 — 실측으로 재현했다.
+        const execPath = process.execPath || '';
+        const execDir = path.isAbsolute(execPath) ? path.dirname(execPath) : '';
         if (execDir) {
             candidates.push(path.join(execDir, 'bin', exe));
             candidates.push(path.join(execDir, 'bin', 'remote-cli', exe));
@@ -180,7 +184,9 @@ export class UpdateInstaller {
             candidates.push(path.join(appRoot, 'bin', exe));
         }
         for (const c of candidates) {
-            if (await isExecutable(c)) return path.normalize(c);
+            // ⚠ 상대 경로는 여기서 한 번 더 막는다 — 후보를 만드는 쪽이 늘어나도(appRoot 등)
+            //   "cwd에 있는 같은 이름의 파일을 실행"이 되살아나지 않게.
+            if (path.isAbsolute(c) && await isExecutable(c)) return path.normalize(c);
         }
         const onPath = await whichOnPath(exe);
         if (onPath) return onPath;

@@ -241,6 +241,32 @@ test('해시·크기가 없으면 알리지 않는다 — 검증할 수 없는 �
     }
 });
 
+test('CLI를 못 찾았으면 설치 명령 복사 버튼을 주지 않는다', async () => {
+    // 그 환경에는 실행 가능한 `code`가 없다는 뜻이다(PATH 미등록 Windows). 명령을 복사해 줘 봐야
+    // 붙여넣고 또 실패한다 — 남는 길은 확장 뷰의 `Install from VSIX...`뿐이다.
+    const srv = await serve();
+    const { notifier } = fixture(srv.wsUrl);
+    const prevPath = process.env.PATH;
+    const prevExec = process.execPath;
+    try {
+        process.env.PATH = '/nonexistent';
+        process.execPath = '/nonexistent/Code.exe';     // 옆에 bin/code가 없다
+        vscode.__state.executeThrows = 'No Servers';
+        vscode.__state.picks = ['지금 업데이트'];
+        await notifier.handleSessionInit({ client_update: update() });
+
+        const err = vscode.__state.messages.find((m) => m.kind === 'error');
+        assert.ok(err, '실패를 알리지 않았다');
+        assert.ok(err.items.includes('파일 위치 열기'));
+        assert.ok(!err.items.includes('설치 명령 복사'),
+            '실행할 수 없는 명령을 복사하라고 권하고 있다');
+    } finally {
+        process.env.PATH = prevPath;
+        process.execPath = prevExec;
+        await srv.close();
+    }
+});
+
 test('수동 설치 명령은 찾아낸 CLI의 절대 경로를 쓴다', async () => {
     // ⚠ `code …`를 복붙하게 하면 **PATH 미등록 환경에서 또 실패**한다(Windows 기본 설치).
     //    자동 설치가 실패한 그 순간 사용자에게 남는 유일한 길이므로 절대 경로여야 한다.

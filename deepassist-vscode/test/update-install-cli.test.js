@@ -322,3 +322,43 @@ test('내장 실패 분류는 로그용 꼬리표다 — 정책을 여기 걸지
     assert.strictEqual(mod.classifyBuiltinFailure("command 'x' not found"), 'command');
     assert.strictEqual(mod.classifyBuiltinFailure('무언가 다른 실패'), 'other');
 });
+
+test('execPath가 절대 경로가 아니면 cwd의 파일을 실행하지 않는다', async () => {
+    // `path.dirname('')`은 `.`이라 후보가 상대 경로(`bin/code`)로 내려간다. 그러면 확장 호스트의
+    // cwd — **사용자 워크스페이스일 수 있다** — 에 있는 같은 이름의 스크립트를 실행하게 된다.
+    // 검증 회차에 실측으로 재현한 경로다.
+    const cp = fakeChildProcess({ code: 0 });
+    const { mod, vscode } = loadTs('update/installer.ts', { child_process: cp.module });
+    vscode.__reset();
+    vscode.env.appRoot = '';
+    vscode.__state.executeThrows = 'No Servers';
+
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'trap-'));
+    const ws = path.join(base, 'workspace');
+    fs.mkdirSync(path.join(ws, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(ws, 'bin', 'code'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const store = path.join(base, 'gs');
+    fs.mkdirSync(store);
+
+    const prevExec = process.execPath;
+    const prevCwd = process.cwd();
+    const prevPath = process.env.PATH;
+    const srv = await serve();
+    try {
+        process.execPath = '';
+        process.chdir(ws);
+        process.env.PATH = '/nonexistent';
+        const out = await new mod.UpdateInstaller(
+            { globalStorageUri: vscode.Uri.file(store) }, { log() {} }).run(INFO, srv.url);
+
+        assert.strictEqual(out.ok, false, 'cwd의 스크립트를 CLI로 오인해 설치에 성공했다');
+        assert.strictEqual(cp.calls.length, 0, '워크스페이스의 파일을 실행했다');
+        assert.match(out.reason, /CLI를 찾지 못해/);
+    } finally {
+        process.chdir(prevCwd);
+        process.execPath = prevExec;
+        process.env.PATH = prevPath;
+        await srv.close();
+        fs.rmSync(base, { recursive: true, force: true });
+    }
+});
