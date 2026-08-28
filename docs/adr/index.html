@@ -82,7 +82,9 @@
     <code>build_client.sh --publish</code>가 게시하고 서버가 <code>/api/client/*</code>로 서빙하며,
     새 버전 통지는 이미 있는 <code>session_init</code>에 필드로 얹는다(폴링 없음). 사설 갤러리는
     <strong>기각</strong> — 클라 <code>product.json</code>을 건드려야 하고 VSCode 업데이트마다
-    되돌아간다. 다운로드 호스트는 매니페스트가 아니라 <strong>접속 중인 서버</strong>에서 파생한다.</p>
+    되돌아간다. 다운로드 호스트는 매니페스트가 아니라 <strong>접속 중인 서버</strong>에서 파생한다.
+    <em>실환경에서 설치 단계가 세 번 다르게 실패했다(갤러리 의존 · Windows <code>.cmd</code> ·
+    CLI 경로 탐색) — 지금은 <strong>내장 → CLI → 수동</strong> 3경로다.</em></p>
   </li>
 </ul>
 

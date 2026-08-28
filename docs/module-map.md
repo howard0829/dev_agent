@@ -40,6 +40,13 @@
   tools·ws가 공유. ⚠ `send_soon`은 **취소 경로 전용**(취소 중에는 `await send()`가 되튕긴다).
 - **RAG API** — `rag.search`의 `search_knowledge`. `tools/knowledge.py`가 이 이름으로 호출한다.
   (코드 RAG의 `lookup_symbol`·`get_file_outline`·`get_callgraph`는 폐기되어 더 이상 계약이 아니다.)
+- **클라 배포본** — `client_dist.read_manifest`가 SSOT. `build_client.sh`가 게시
+  (`dist/client/{vsix,latest.json}` · 게시는 **빌드의 기본 동작**)하고, 서버는 **읽기만** 한다
+  (`/api/client/*` · `session_init.client_update`). 매니페스트는 **신뢰 경계 밖**으로 다룬다
+  (경로 순회·해시·크기·`min_version` 모순까지 검증). 클라 설치는 **내장 → CLI → 수동** 3경로 —
+  폐쇄망에서 내장 명령은 확장 갤러리에 붙어 실패한다.
+  → [`adr/0008-server-hosted-client-update.html`](adr/0008-server-hosted-client-update.html) ·
+  점검 [`ops/client-update-test.html`](ops/client-update-test.html)
 - **연결 수명(keepalive)** — 계층이 **셋**이고 서로를 모른다. ① uvicorn 프로토콜 PING
   (`config.WS_PING_INTERVAL/WS_PING_TIMEOUT` → `main.py`) ② 앱 레벨 ping(클라 `ws-client.ts`,
   서버 `handler.py`의 `MT.PING → PONG`) ③ 도구 heartbeat(클라 25초 `tool_progress` →

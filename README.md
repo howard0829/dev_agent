@@ -194,7 +194,7 @@ curl -s http://localhost:8000/api/client/latest      # 게시 확인 (서버 재
 
 ```
 dist/client/                      ← build_client.sh가 만든다 (DEEPASSIST_CLIENT_DIST_DIR)
-├── deepassist-1.0.5.vsix         ← /api/client/download 가 내보내는 실체 (한 개만 둔다)
+├── deepassist-<ver>.vsix         ← /api/client/download 가 내보내는 실체 (한 개만 둔다)
 └── latest.json                   ← 서버가 먼저 읽는 매니페스트
 
 deepassist-vscode/*.vsix          ← 패키징 원본. 서버는 보지 않는다(쌓이면 지워도 됨)
@@ -208,7 +208,7 @@ deepassist-vscode/*.vsix          ← 패키징 원본. 서버는 보지 않는�
 PUBLISH_DIR=/srv/deepassist/dist/client ./build_client.sh
 
 # ② 두 파일을 함께 옮긴다 — vsix만 옮기면 매니페스트가 어긋나 무시된다
-scp dist/client/deepassist-1.0.5.vsix <서버>:/srv/deepassist/dist/client/   # vsix 먼저
+scp dist/client/deepassist-<ver>.vsix  <서버>:/srv/deepassist/dist/client/   # vsix 먼저
 scp dist/client/latest.json           <서버>:/srv/deepassist/dist/client/   # 매니페스트 나중
 ```
 

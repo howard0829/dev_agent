@@ -72,6 +72,10 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 - **webview UI**: 기존 `chat/`, `settings/` 화면 그대로. 스트리밍 텍스트, 도구 호출 표시, diff 카드, 승인 카드.
 - **ws-client**: 서버와 WebSocket 통신. 기존 프로토콜 유지.
 - **tool-executor**: `tool_request` 수신 → 클라 OS/워크스페이스에서 파일·Bash native 실행 → `tool_result` 반환. `dangerous-commands`·`shell-detector`·변경전 콘텐츠 캐시·되돌리기(`user_reject_change`) 로직 재사용.
+- **update**(`src/update/`): 확장 **자동 업데이트**. 서버가 `session_init.client_update`로 알려온
+  최신 배포본이 설치본보다 높으면 알리고, 내려받아 sha256·크기를 검증한 뒤 설치한다.
+  설치는 **내장 명령 → `code` CLI → 수동** 3경로(폐쇄망에서는 내장 명령이 확장 갤러리에 붙어
+  실패한다 — ADR-0008). 폴링하지 않고 이미 있는 핸드셰이크에 얹는다.
 - 신규/변경: 없음에 가깝다. 서버가 보내는 메시지 종류가 Agent SDK 이벤트 기반으로 바뀌므로, 표시 계층에서 매핑만 조정(§7).
 
 ### 4.2 서버 (Python)
@@ -88,6 +92,12 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 **LiteLLM 프록시** — Anthropic 포맷 `/v1/messages`를 수신해 vLLM/OpenAI 백엔드로 변환. `cache_control`·`thinking`·`count_tokens` 등 Anthropic 고유 필드 처리 필요(§11 검증 항목 1).
 
 **RAG / MCP** — 기존 `g_tas_server/rag`, `g_tas_server/mcp` 자산을 **서버직접 MCP 도구** 또는 in-process 도구로 재활용. 무거운 인덱싱은 서버에 유지.
+
+**클라이언트 배포 채널**(`client_dist.py` + `/api/client/*`) — 폐쇄망에는 확장 마켓플레이스가
+없지만 **모든 클라이언트가 이미 이 서버에 붙어 있다.** 그래서 서버가 vsix 배포처를 겸한다:
+`build_client.sh`가 게시한 매니페스트를 검증해(`read_manifest`) `session_init`에 필드로 얹고,
+바이트는 `/api/client/download`로 내보낸다. ⚠ **부가 기능이 접속을 막지 않는다** — 매니페스트
+읽기는 `to_thread` + 시간 상한 + 예외 격리(`_read_manifest_safely`). 결정·기각안은 ADR-0008.
 
 ### 4.3 LLM 프로바이더
 
@@ -282,6 +292,9 @@ options = ClaudeAgentOptions(
 | | 세션 id가 실려 오는 키 이름(`sessionId`/`session_id`/`agentSessionId`/`agent_session_id`) | `_SID_KEYS` | 서브에이전트 트랜스크립트가 회수 대상에서 누락 | 후보 4종 전부 스캔(깊이 상한으로 폭주만 차단) |
 | **클라 계약** | `config.CLIENT_TOOL_NAME`의 값이 재사용 확장 `tool-executor`의 `case` 이름과 일치 | `config.py` | 도구가 통째로 실패 | `tools/registry.py` SSOT. 확장 수정 시 **version 상향 필수**(미상향 배포는 "알 수 없는 도구"로 나타난다) |
 | | Windows 영문 로케일의 실패 문구(`is not recognized as …`) | `tool-executor.ts` `EXIT1_FAILURE_SIGNATURES` | `exit 1` 분류 누락 | 매치 실패 시 **종전 동작(success) 유지** — 오분류보다 안전한 방향 |
+| | 확장 설치 CLI를 후보 3계열(`process.execPath` → `appRoot` 유추 → `PATH`)로 찾을 수 있다 | `update/installer.ts` `resolveCodeCli` | 자동 설치가 **수동 설치 안내로 떨어진다**(2026-08-28 Windows 실사고: appRoot·PATH 둘 다 빗나갔다 — PATH에는 설치 루트만 들어가고 CLI는 `bin/` 아래다) | 실행 중인 VSCode 자신(`execPath`)을 **최우선** 후보로. 후보는 **절대 경로만**(상대 경로는 cwd의 동명 파일을 실행한다). 못 찾으면 파일을 남기고 안내 |
+| | Windows의 `code.cmd`는 **셸을 거쳐야** spawn된다(Node CVE-2024-27980 이후) | `update/installer.ts` `buildCliSpawn` | **Windows에서만** CLI 폴백이 죽는다(개발·CI가 Linux라 실행으로 안 드러남) | 플랫폼을 인자로 받는 순수 함수로 떼어 **양쪽을 테스트로 고정** + 실기능은 `docs/ops/client-update-test.html` |
+| | `VSCODE_CLI_TEST_NO_GALLERY=1`이 CLI의 갤러리 접근을 줄인다 | `update/installer.ts` `installViaCli` | (있어도 없어도 동작해야 한다) | **판정은 종료 코드로만** — 이 노브에 기대지 않는다 |
 | **LiteLLM** | Anthropic 고유 필드(`cache_control`·`count_tokens`)를 vLLM/OpenAI로 정상 변환/패스스루 | 아래 §11.3-1 | 미확인 | 기본 `/v1/messages` 왕복은 실배포로 확인됨 |
 | | `byok`는 `forward_llm_provider_auth_headers: true`(LiteLLM v1.82+)를 전제로 한다 | `llm/env.py` · ADR-0002 | **"연결 테스트는 통과하는데 에이전트만 인증 실패"** — 키는 끝까지 갔는데 LiteLLM이 버려 양쪽 로그 어디에도 흔적이 없다 | ⚠ **연결 테스트로는 원리적으로 잡히지 않는다**(두 경로가 겹치지 않음). 복붙용 `litellm.config.sample.yaml` + README·`.env.sample` 링크 |
 | **모델 행동** | 위임 도구만 남겼을 때의 도구 선택 품질 (= §11.3-3) | `prompts.py` | 없는 경로 반복 시도 · 실패 후 포기 · 회수 누락 | 도구 결과 본문에 **서버 안내 주입**(경로 반복·Bash 실패 유형별) + 턴 종료 요약 경고 |
@@ -296,6 +309,11 @@ options = ClaudeAgentOptions(
 4. **모델 능력** — 🟡 **부분.** 도구 호출 자체는 동작한다. 장기 에이전트 스태미나는 **반복되는 실패 형태**로 드러났다: 서브에이전트를 스폰만 하고 회수하지 않음 · 도구 1회 실패 후 포기 · 존재하지 않는 경로 반복 시도 · `exit 127`을 같은 명령으로 재시도. 현재는 **서버측 안내 주입과 수집 안전망**으로 대응 중이며(§11.2 "모델 행동"), 모델 교체 시 전부 재평가할 것.
 
 ### 11.4 해소된 가정 (기록 — 되살리지 말 것)
+- **"내장 설치 명령(`workbench.extensions.installExtension`)은 파일 `Uri`를 주면 네트워크 없이
+  동작한다"** → **거짓으로 확인**(2026-08-27 폐쇄망 실사고). 파일을 줘도 내부적으로 확장
+  갤러리에 붙어 `No Servers`로 거부된다. ⚠ 이 저장소가 사설 갤러리를 기각한 이유(갤러리가
+  없다)가 **설치 경로에서 되돌아온** 사례다 — 폐쇄망 전제는 한 곳이 아니라 **모든 경로**에서
+  확인해야 한다. 대응은 CLI 폴백(ADR-0008 · `memory/trouble_shootings/vscode-client.md`).
 
 - **`AGENT_CWD`를 세션별로 쪼갤 필요가 있다**(`[L-3]`) → ❌ 틀렸다. SDK는 cwd에 **아무것도 쓰지 않는다**(spawn용 자리 표시자). 쪼개니 오히려 접속 1회당 `projects/` 디렉토리가 영구히 하나씩 생겼다 → 고정 경로로 복귀.
 - **cwd에는 아무것도 쌓이지 않는다**(`[L-4]` 정정) → 부분적으로 틀렸다. `projects/<슬러그>/<세션id>/tool-results/`에 CLI가 큰 도구 결과를 spool하고 **그 서버 경로를 모델에게 노출**한다 → `delegated._is_server_spool_path`가 그 경우만 위임을 우회해 서버에서 직접 읽고, `Session.spool_dirs()`가 회수한다.
