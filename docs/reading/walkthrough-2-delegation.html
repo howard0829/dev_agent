@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>위임 왕복 · DeepAssist</title>
+<link rel="stylesheet" href="reading.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav class="crumbs"><a href="index.html">코드 읽기 가이드</a> › 04 위임 왕복</nav>
+
+<header class="masthead">
+  <span class="kick">READING GUIDE · 04</span>
+  <h1>위임 왕복 — AI의 “파일 읽어줘”가 내 노트북까지 갔다 오는 길</h1>
+  <p class="lede">이 프로젝트의 <b>심장</b>이다. 서버에 있는 AI가 사용자 PC의 파일을 다루는 유일한 방법이고,
+  코드에서 가장 까다로운 부분(비동기·타임아웃·취소·재연결)이 전부 여기 모여 있다.
+  <b>한 번의 파일 읽기</b>를 처음부터 끝까지 따라간다.</p>
+  <div class="meta">
+    <span class="tag">서버 <b>delegated.py · bridge.py · handler.py</b></span>
+    <span class="tag">클라 <b>extension.ts · tool-executor.ts</b></span>
+    <span class="tag">선행 <b><a href="walkthrough-1-turn.html">03 턴 하나의 일생</a></b></span>
+  </div>
+</header>
+
+<h2>0. 왜 이런 게 필요한가 — 다시 한 번</h2>
+
+<div class="box why">
+  <b>AI는 서버에, 파일은 내 노트북에</b>
+  <p>AI SDK에는 원래 “파일 읽기” 도구가 들어 있다. 그런데 그건 <b>AI가 도는 컴퓨터</b>, 즉 회사 서버의 파일을 읽는다.
+  서버에는 내 프로젝트 파일이 없다. 그래서 그 도구를 <b>전부 꺼 버리고</b>(3편의 <code>disallowed_tools</code>),
+  이름과 역할은 똑같지만 <b>실제 실행은 내 노트북에 부탁하는</b> 가짜 도구를 만들어 넣는다.</p>
+  <p>AI 입장에서는 차이를 모른다. “파일을 읽어줘”라고 하면 파일 내용이 돌아오니까.
+  그 사이에 인터넷을 건너갔다 왔다는 사실은 이 프로젝트가 감춘다.</p>
+</div>
+
+<div class="box warn">
+  <b>왜 다른 방법으로는 안 되나</b>
+  <p>“AI가 도구를 쓰기 직전에 가로채서 우리가 대신 처리하면 되지 않나?”라는 접근(훅)은 <b>불가능하다.</b>
+  SDK 구조상 내장 도구는 <b>서버에서 이미 실행된 뒤에</b> 훅이 불리기 때문이다.
+  실행 자체를 다른 컴퓨터로 옮기려면 <b>도구를 통째로 갈아 끼우는 것</b>밖에 방법이 없다
+  (설계안 §5.2에 이 판단이 기록돼 있다).</p>
+</div>
+
+<h2>1. 전체 왕복 — 9단계</h2>
+
+<ul class="flow">
+  <li>AI가 “<code>read</code> 도구를 쓰겠다”고 결정한다 <span class="muted">(서버, SDK 안)</span></li>
+  <li>우리가 등록해 둔 함수 <code>_delegate</code>가 불린다 <span class="muted">(delegated.py)</span></li>
+  <li>화면에 “읽는 중” 카드를 세운다 <span class="muted">(tool_call_start)</span></li>
+  <li><b>빈 상자를 하나 만들고</b> 요청을 인터넷으로 보낸 뒤 <b>상자 앞에서 잠든다</b> <span class="muted">(bridge.request)</span></li>
+  <li>확장이 요청을 받아 실제로 파일을 읽는다 <span class="muted">(내 노트북)</span></li>
+  <li>결과를 서버로 돌려보낸다 <span class="muted">(tool_result)</span></li>
+  <li>수신 반복문이 그 결과를 <b>빈 상자에 담는다</b> <span class="muted">(bridge.resolve)</span></li>
+  <li>잠들어 있던 <code>_delegate</code>가 깨어나 결과를 받는다</li>
+  <li>부수효과(수정된 파일 등)를 반영하고, 카드를 완료로 바꾸고, AI에게 결과를 돌려준다</li>
+</ul>
+
+<h2>2. ② 우리가 등록한 “가짜 도구”는 어떻게 생겼나</h2>
+
+<p>먼저 도구 목록이 어디에 적혀 있는지부터. <b>한 곳에만</b> 적혀 있다.</p>
+
+<div class="step">
+  <span class="where">deepassist/tools/registry.py <span class="sym">· DELEGATED</span>(발췌)</span>
+<pre><code>@dataclass(frozen=True)
+class DelegatedTool:
+    mcp_name: str                        # AI에게 보이는 이름
+    client_name: str                     # 확장에게 보낼 이름
+    description: str                     # AI용 설명
+    params: dict                         # 인자 형식
+    shadows_builtin: str | None = None   # 이걸 켜면서 끌 내장 도구
+
+DELEGATED = [
+    DelegatedTool("read",  "Read",  "파일을 읽는다. …", {"file_path": str}, "Read"),
+    DelegatedTool("write", "Write", "파일을 생성/덮어쓴다.", {"file_path": str, "content": str}, "Write"),
+    DelegatedTool("bash",  "Bash",  "사용자 PC 셸에서 명령을 실행한다. …", {"command": str}, "Bash"),
+    …
+]</code></pre>
+  <div class="say">
+    <p><code>@dataclass(frozen=True)</code>는 <b>“값만 담는 상자를 만들어라, 단 만든 뒤 수정 금지”</b>다.
+    <code>__init__</code>을 손으로 안 써도 파이썬이 만들어 준다.</p>
+    <p>이름이 <b>두 개</b>인 것에 주목하라. <code>mcp_name</code>은 AI가 부르는 이름(소문자 <code>read</code>),
+    <code>client_name</code>은 확장이 알아듣는 이름(대문자 <code>Read</code>)이다.
+    이 둘이 어긋나면 <b>도구가 조용히 실패한다</b> — 그래서 매핑을 여기 한 곳에만 둔다.</p>
+    <p><code>shadows_builtin="Read"</code>는 “<b>이 도구를 켜면서 SDK 내장 <code>Read</code>는 끈다</b>”는 뜻이다.
+    끄는 목록이 저절로 만들어지므로 <b>깜빡할 수가 없다.</b></p>
+  </div>
+  <div class="box ok">
+    <b>SSOT — 단일 진실 공급원</b>
+    <p>이 저장소가 계속 쓰는 원칙이다. 같은 값을 여러 곳에 적어 두면 <b>언젠가 한 곳만 고치고 나머지는 어긋난다</b>(드리프트).
+    그래서 도구 이름은 이 파일 하나에만 있고, <code>config.py</code>·<code>delegated.py</code>·
+    <code>orchestrator.py</code>의 목록이 전부 <b>여기서 자동으로 파생</b>된다.</p>
+    <p>손으로 맞춰야 하는 곳은 딱 하나 — AI용 사용법 문구(<code>prompts.py</code>)뿐이고,
+    그 일치는 테스트가 감시한다.</p>
+  </div>
+</div>
+
+<h3>목록에서 실제 도구를 찍어내기</h3>
+
+<div class="step">
+  <span class="where">deepassist/tools/delegated.py <span class="sym">· _make_delegated_tool · build_delegated_server</span></span>
+<pre><code>def _make_delegated_tool(session, spec):
+    async def _handler(args, _name=spec.mcp_name):
+        return await _delegate(session, _name, args)
+    _handler.__name__ = spec.mcp_name          # 6개가 모두 '_handler'가 되지 않게
+    return tool(spec.mcp_name, spec.description, spec.params)(_handler)
+
+def build_delegated_server(session):
+    tools = [_make_delegated_tool(session, spec) for spec in registry.DELEGATED]
+    return create_sdk_mcp_server(name="deepassist", version="0.1.0", tools=tools)</code></pre>
+  <div class="say">
+    <p><b>함수 안에 함수가 있다.</b> 이걸 <b>클로저</b>라고 하는데, 개념은 간단하다 —
+    안쪽 함수가 <b>바깥 함수의 재료를 기억한 채로</b> 만들어진다.</p>
+    <p>여기서는 각 도구가 <code>session</code>(이 사용자의 연결)을 기억한 채 만들어진다.
+    그래서 나중에 AI가 그 도구를 부르면, <b>어느 사용자에게 부탁해야 하는지 자동으로 안다.</b></p>
+    <p><code>_handler.__name__ = spec.mcp_name</code>은 이름표 고쳐 달기다.
+    안 하면 위임 도구 전부가 <code>_handler</code>라는 같은 이름이 되어 로그에서 구분이 안 된다.</p>
+    <p class="muted">⚠ 인용한 주석의 “6개”는 <b>도구가 6개이던 시절의 숫자</b>다 — 지금은 8개다(<code>registry.DELEGATED</code>에 웹 도구 둘이 추가됐다). <b>코드 주석도 낡는다</b>는 것을 보여주는 예이고, 숫자가 걸리면 세어 보는 편이 빠르다.</p>
+    <p>마지막 <code>tool(...)(...)</code>은 데코레이터를 <b>손으로 적용한 것</b>이다.
+    보통 <code>@tool(...)</code>이라고 위에 붙이지만, 여기서는 목록을 돌면서 <b>동적으로</b> 만들어야 해서
+    함수처럼 직접 부른다. (<code>@A</code>를 붙이는 것과 <code>f = A(f)</code>는 완전히 같은 뜻이다.)</p>
+  </div>
+</div>
+
+<h2>3. ③④ 요청을 보내고 잠들기 — <code>_delegate</code></h2>
+
+<div class="step">
+  <span class="where">deepassist/tools/delegated.py <span class="sym">· _delegate</span>(핵심만)</span>
+<pre><code>async def _delegate(session, mcp_name, args):
+    client_tool = config.CLIENT_TOOL_NAME.get(mcp_name, mcp_name)   # "read" → "Read"
+    args = _normalize_path_args(args)                                # 백슬래시 → 슬래시
+
+    if mcp_name == "bash" and not args.get("timeout"):
+        args["timeout"] = int(config.TOOL_TIMEOUT)                   # 시간 상한을 함께 실어 보낸다
+
+    if session.turn_done:                                            # 턴이 이미 끝났으면
+        return _text("턴이 이미 종료되었습니다. …", is_error=True)     # 보내지 않고 여기서 끊는다
+
+    call_id = await _emit_tool_start(session, client_tool, args)     # 화면에 카드 세우기
+
+    try:
+        result = await session.bridge.request(
+            MT.TOOL_REQUEST,
+            {"tool_name": client_tool, "arguments": args},
+            timeout=config.TOOL_TIMEOUT,          # 기본 상한 300초
+            max_timeout=config.TOOL_MAX_TIMEOUT,  # 절대 상한 1800초
+        )
+    except (TimeoutError, ConnectionError) as e:
+        await _emit_tool_end(session, call_id, client_tool, args, ok=False, preview=f"❌ {e}")
+        return _text(f"도구 위임 실패: {e}", is_error=True)
+    except asyncio.CancelledError:
+        _emit_tool_end_cancelled(session, call_id, client_tool, args, preview="⏹ 중지되었습니다…")
+        raise
+
+    session.turn_tool_calls += 1
+    output = result.get("output", "") or ""
+    success = result.get("success", True)
+    await session.apply_side_effects(result.get("side_effects") or {}, op=client_tool)
+    await _emit_tool_end(session, call_id, client_tool, args, ok=bool(success), preview=output)
+    return _text(output, is_error=not success)</code></pre>
+  <div class="say">
+    <p>이 함수가 <b>왕복의 양 끝에 서 있다.</b> 카드를 세우는 것도, 결과를 받아 카드를 닫는 것도 여기다.
+    <b>같은 함수 안에 있어야 짝이 어긋나지 않는다</b>는 판단이다.</p>
+
+    <p><b>경로 정규화</b>(<code>_normalize_path_args</code>) — 윈도우 경로 <code>d:\a\b</code>의 역슬래시는
+    데이터를 글자로 바꿔 보낼 때 특수 문자로 오해받아 망가진다(<code>\t</code>가 탭이 되는 식).
+    슬래시(<code>d:/a/b</code>)로 바꿔 보내면 윈도우도 잘 알아듣는다.</p>
+
+    <p><b><code>args["timeout"]</code>을 실어 보내는 이유</b> — 옛날엔 서버는 300초까지 기다리는데
+    확장은 자기 기본값 120초에서 끊었다. <b>서버가 아직 3분을 더 기다려 줄 빌드가 클라이언트에서 먼저 죽었다.</b>
+    같은 숫자를 두 곳에 적으면 조용히 어긋난다 → <b>매번 실어 보내서 한 곳으로 통일.</b></p>
+
+    <p><b><code>if session.turn_done</code></b> — 턴이 끝났는데도 도구 요청이 오는 일이 실제로 있다
+    (SDK가 정리된 뒤에도 잠깐 살아 있는 경우). 그대로 보내면 <b>아무도 안 읽을 빌드가 사용자 PC에서 돌고,
+    그 결과가 다음 턴의 수정 목록에 섞인다.</b> 그래서 여기서 끊는다.</p>
+  </div>
+</div>
+
+<h2>4. ★ 핵심 부품 — “빈 상자”(Future)와 브리지</h2>
+
+<div class="box why">
+  <b>비유 — 택배 보관함</b>
+  <p><code>bridge.request()</code>가 하는 일은 이렇다.</p>
+  <ol>
+    <li>보관함 하나를 비워 두고 <b>번호표</b>를 붙인다 (=<code>Future</code>를 만들고 <code>id</code>를 부여)</li>
+    <li>“이 번호로 물건 넣어 주세요”라고 적어 요청을 보낸다 (=<code>tool_request</code> 전송)</li>
+    <li>보관함 앞에서 <b>잠든다</b>. 이 잠은 서버를 멈추지 않는다 (=<code>await</code>)</li>
+    <li>나중에 다른 사람(수신 반복문)이 물건을 넣으면 <b>알람이 울려 깨어난다</b> (=<code>resolve</code>)</li>
+  </ol>
+  <p>왜 이렇게 복잡하게 하냐면 — <b>요청을 보내는 사람과 결과를 받는 사람이 다르기 때문</b>이다.
+  요청은 도구 함수가 보내지만, 결과는 <b>모든 메시지를 받는 반복문 하나</b>(<code>handler.handle</code>)로 들어온다.
+  둘 사이를 잇는 것이 이 보관함이다.</p>
+</div>
+
+<div class="step">
+  <span class="where">deepassist/ws/bridge.py <span class="sym">· AsyncBridge.request</span>(핵심만)</span>
+<pre><code>async def request(self, msg_type, payload, timeout=300.0, max_timeout=None):
+    req_id = payload.get("id") or uuid.uuid4().hex     # ① 번호표
+    cur = asyncio.get_running_loop()
+    fut = cur.create_future()                          # ② 빈 상자
+    now = time.monotonic()
+    hard = now + (max_timeout if max_timeout and max_timeout &gt; timeout else timeout)
+
+    with self._lock:
+        self._pending[req_id] = {
+            "future": fut, "loop": cur,
+            "deadline": now + timeout, "initial": timeout,
+            "hard_deadline": hard,
+        }
+
+    await self.send(msg_type, {**payload, "id": req_id})   # ③ 요청 전송
+
+    try:
+        while True:                                         # ④ 기다린다(조각내서)
+            with self._lock:
+                entry = self._pending.get(req_id)
+                deadline = min(entry["deadline"], entry["hard_deadline"]) if entry else 0.0
+            remaining = deadline - time.monotonic()
+            if remaining &lt;= 0:
+                raise TimeoutError(f"클라이언트 응답 타임아웃 ({msg_type})")
+            try:
+                return await asyncio.wait_for(
+                    asyncio.shield(fut), timeout=min(remaining, _CHUNK_SECONDS))
+            except asyncio.TimeoutError:
+                continue                                     # 5초마다 마감시각 재확인
+    finally:
+        with self._lock:
+            self._pending.pop(req_id, None)                  # ⑤ 뒷정리
+        if not fut.done():
+            fut.cancel()</code></pre>
+  <div class="say">
+    <p><b>①</b> <code>uuid.uuid4().hex</code> = 세상에 하나뿐인 무작위 번호. 서로 다른 요청이 섞이지 않게.</p>
+    <p><b>②</b> <code>create_future()</code>가 빈 상자를 만든다. <b>이 상자가 어느 이벤트 루프 소속인지도 함께 기억</b>한다
+    (<code>"loop": cur</code>) — 왜 필요한지는 아래 “두 개의 이벤트 루프”에서.</p>
+    <p><b>④가 이 함수에서 가장 이상해 보이는 부분</b>이다. 그냥 “결과 올 때까지 기다려”가 아니라
+    <b>5초씩 끊어서</b> 기다리고, 깰 때마다 마감시각을 다시 본다. 이유는 다음 절.</p>
+    <p><b>⑤</b> <code>finally</code>이므로 성공하든 실패하든 취소되든 <b>보관함 목록에서 반드시 지운다.</b>
+    안 지우면 “아직 일하는 중”으로 오해받아 턴이 안 끝난다.</p>
+  </div>
+</div>
+
+<h3>왜 5초씩 끊어 기다리나 — 심장박동(heartbeat)</h3>
+
+<div class="box why">
+  <b>문제 상황</b>
+  <p>사용자가 대형 프로젝트 빌드를 시킨다. 10분이 걸린다. 서버 기본 상한은 300초(5분).
+  그냥 두면 <b>정상 작동 중인 빌드를 서버가 5분에 포기</b>한다.</p>
+  <p>해결: 확장이 25초마다 “아직 하고 있어요”(<code>tool_progress</code>)를 보낸다.
+  서버는 그때마다 마감시각을 <b>지금부터 다시 300초</b>로 미룬다.</p>
+  <p>그런데 이미 <code>await</code>로 잠든 코드는 “마감시각이 바뀌었다”는 걸 알 수 없다.
+  그래서 <b>5초마다 잠깐 깨어나 마감시각을 다시 확인</b>하는 것이다.</p>
+</div>
+
+<pre><code># 확장이 보낸 tool_progress를 받으면 (handler.py → bridge.heartbeat)
+def heartbeat(self, req_id):
+    with self._lock:
+        entry = self._pending.get(req_id)
+        if entry is not None:
+            entry["deadline"] = min(time.monotonic() + entry["initial"],
+                                    entry["hard_deadline"])   # ← 미루되 절대 상한은 못 넘는다</code></pre>
+
+<div class="box warn">
+  <b>절대 상한(<code>hard_deadline</code>)이 따로 있는 이유</b>
+  <p>심장박동만 믿으면 <b>영원히 연장</b>될 수 있다. 무한 루프에 빠진 명령이 “아직 하고 있어요”를
+  계속 보내면 그 턴은 영원히 안 끝난다. 그래서 <b>“무슨 일이 있어도 30분”</b>이라는 천장을 따로 둔다.</p>
+  <p><b>이것은 이 저장소가 반복해서 쓰는 패턴이다: 연장 가능하되, 연장의 천장이 있다.</b>
+  나중에 나올 “서브에이전트 결과 수집”도 똑같은 구조다.</p>
+</div>
+
+<h3>두 개의 이벤트 루프 — <code>call_soon_threadsafe</code>의 정체</h3>
+
+<div class="box risk">
+  <b>이 파일에서 가장 어려운 부분, 딱 한 문단으로</b>
+  <p>AI SDK가 우리 도구 함수를 <b>서버 본체와 다른 “작업 공간”에서</b> 부를 수 있다.
+  1편의 비유로 하면, <b>종업원이 두 명</b>이고 각자 자기 손님만 담당한다.</p>
+  <p>이때 종업원 A가 만든 보관함에 종업원 B가 물건을 넣으면 <b>A의 알람이 울리지 않는다.</b>
+  A는 자기 알람만 듣기 때문이다. 결과가 상자에 들어 있는데도 도구 함수는 영원히 잠들어 있게 된다.</p>
+  <p>그래서 브리지는 상자를 만들 때 <b>“이 상자는 A 소속”이라고 함께 적어 두고</b>(<code>"loop": cur</code>),
+  결과를 넣을 때 <b>A에게 “당신이 직접 넣으세요”라고 부탁한다.</b> 그 부탁이 <code>call_soon_threadsafe</code>다.</p>
+</div>
+
+<pre><code>def resolve(self, req_id, payload):
+    entry = self._pending.get(req_id)
+    if entry is None:
+        logger.warning("bridge.resolve: 대기 없음 id=%s …", req_id)
+        return False
+    fut = entry["future"]
+    entry["loop"].call_soon_threadsafe(_set_result_if_pending, fut, payload)
+    return True</code></pre>
+
+<p>같은 이유로 자물쇠도 <code>threading.Lock</code>(여러 작업 공간에서 안전한 것)을 쓴다.
+비동기 전용 자물쇠(<code>asyncio.Lock</code>)는 <b>작업 공간이 두 개가 되는 순간 깨진다.</b></p>
+
+<h2>5. ⑤⑥ 내 노트북에서 벌어지는 일</h2>
+
+<p>여기서부터는 타입스크립트다. 2편의 마지막에 봤던 그 코드다.</p>
+
+<div class="step">
+  <span class="where">deepassist-vscode/src/extension.ts <span class="sym">· tool_request 핸들러</span></span>
+<pre><code>wsClient.on('tool_request', async (msg) =&gt; {
+    const requestId: string = msg.payload.id;
+    const toolName: string = msg.payload.tool_name || '';
+
+    let heartbeatTimer: NodeJS.Timeout | undefined;
+    if (HEARTBEAT_TOOLS.has(toolName)) {
+        heartbeatTimer = setInterval(() =&gt; {
+            wsClient.sendToolProgress(requestId, elapsed);      // ← 25초마다 "아직 하는 중"
+        }, 25_000);
+    }
+
+    let result;
+    try {
+        result = await toolExecutor.execute(msg.payload as any);
+    } finally {
+        if (heartbeatTimer) clearInterval(heartbeatTimer);
+    }
+    wsClient.send('tool_result', requestId, result);            // ← 결과를 같은 번호로 돌려보냄
+
+    if (['Write', 'Edit'].includes(msg.payload.tool_name) && …) {
+        await openEditedFile(uri);                              // 수정된 파일을 에디터에 띄운다
+    }
+});</code></pre>
+  <div class="say">
+    <p><b>번호(<code>requestId</code>)를 그대로 돌려보내는 것</b>이 핵심이다.
+    이 번호가 서버의 보관함 번호표이고, 이게 맞아야 잠들어 있는 도구 함수가 깨어난다.</p>
+    <p>심장박동은 <b>오래 걸릴 수 있는 도구에만</b> 켠다(<code>Bash</code>·<code>Glob</code>·<code>Grep</code> 등).
+    파일 하나 읽기는 밀리초면 끝나므로 필요 없다.</p>
+  </div>
+</div>
+
+<div class="step">
+  <span class="where">deepassist-vscode/src/executor/tool-executor.ts <span class="sym">· execute → read</span></span>
+<pre><code>switch (req.tool_name) {
+    case 'Read':    result = await this.read(args); break;
+    case 'Bash':    result = await this.bash(args, abort.signal); break;
+    …
+}
+
+private async read(args: { file_path: string; … }) {
+    const fullPath = this.resolvePath(args.file_path);
+    try {
+        const stat = await fs.stat(fullPath);
+        sizeMB = stat.size / (1024 * 1024);
+    } catch (e: any) {
+        return { output: `❌ 파일을 찾을 수 없습니다: ${fullPath}`, success: false };
+    }
+    …
+}</code></pre>
+  <div class="say">
+    <p><code>fs.stat</code>·<code>fs.readFile</code>은 <b>진짜 파일 시스템</b>을 다루는 함수다.
+    이 코드는 사용자 노트북에서 돌므로, 여기서 읽는 것은 <b>진짜 그 사람의 파일</b>이다.</p>
+    <p>이 파일이 2,492줄로 이 프로젝트에서 가장 긴 이유가 여기 있다 — <b>현실의 파일 시스템은 지저분하다.</b>
+    한국어 윈도우의 CP949 인코딩, 200MB짜리 파일, 네트워크 드라이브, 심볼릭 링크,
+    윈도우와 리눅스의 경로 차이… 이 모든 것을 이 파일이 감당한다.</p>
+  </div>
+  <div class="box warn">
+    <b>실제로 데인 사례 — 인코딩</b>
+    <p>한국어 윈도우에서 만든 옛날 소스 파일은 UTF-8이 아니라 <b>CP949</b>인 경우가 많다.
+    이걸 UTF-8로 잘못 읽으면 한글이 전부 <code>�</code>가 되고, <b>그 상태로 저장하면 원본이 영구 손상된다</b>
+    (되돌리기로도 복구 불가).</p>
+    <p>그래서 이 저장소는 ① 인코딩을 판별해서 읽고, ② UTF-8이 아니면 <b>수정 자체를 거부</b>하고,
+    ③ 사용자에게 “VSCode에서 이렇게 변환하세요”라고 정확한 절차를 알려 준다.
+    <b>조용히 자동 변환하지 않는다</b> — 인코딩을 바꾸는 것은 사용자의 결정이기 때문이다.</p>
+  </div>
+</div>
+
+<h2>6. ⑦⑧⑨ 결과가 돌아와 상자에 담기고, 도구 함수가 깨어난다</h2>
+
+<div class="step">
+  <span class="where">deepassist/ws/handler.py <span class="sym">· tool_result 분기</span></span>
+<pre><code>elif mtype == MT.TOOL_RESULT:
+    rid = payload.get("id", "")
+    if not bridge.resolve(rid, payload):
+        await session.absorb_late_result(rid, payload)</code></pre>
+  <div class="say">
+    <p>단 세 줄인데 두 가지 경우를 처리한다.</p>
+    <p><b><code>resolve</code>가 성공하면</b> — 보관함에 결과가 담기고, 잠들어 있던 <code>_delegate</code>가 깨어난다.
+    정상 경로 끝.</p>
+    <p><b><code>resolve</code>가 실패하면</b>(그 번호의 보관함이 이미 없으면) —
+    “지각 결과”다. 서버가 이미 포기한 요청의 답이 뒤늦게 온 것.
+    그런데 <b>그냥 버리면 안 된다.</b></p>
+  </div>
+  <div class="box risk">
+    <b>지각 결과를 버리면 안 되는 이유</b>
+    <p>결과 <b>본문</b>은 이미 갈 곳(AI)이 사라졌으니 쓸모없다. 하지만
+    <b>확장이 사용자 PC에서 실제로 파일을 고쳤다는 사실은 사라지지 않는다.</b></p>
+    <p>이걸 버리면 <b>진짜로 수정된 파일이 화면의 “변경된 파일” 목록에서 통째로 누락된다.</b>
+    사용자는 자기 파일이 바뀐 줄 모른다.</p>
+    <p>그래서 <code>absorb_late_result</code>가 <b>부수효과만 흡수</b>한다.
+    “결과는 못 쓰더라도 실제로 일어난 일은 기록한다.”</p>
+  </div>
+</div>
+
+<h2>7. 왕복이 실패하는 세 가지 방식과 그 대비</h2>
+
+<table>
+<thead><tr><th>실패</th><th>서버가 하는 일</th><th>클라이언트가 하는 일</th></tr></thead>
+<tbody>
+<tr><td><b>시간 초과</b><br>(응답이 안 옴)</td>
+    <td><code>TimeoutError</code> → 카드를 실패로 마감 → AI에게 “위임 실패” 전달 →
+        <code>tool_cancel</code> 통지 발송</td>
+    <td><code>tool_cancel</code>을 받고 <b>실행 중이던 작업을 중단</b>(<code>AbortController</code>)</td></tr>
+<tr><td><b>사용자 중지</b><br>(중지 버튼)</td>
+    <td><code>CancelledError</code> → <b><code>await</code> 없는 전용 창구</b>로 카드 마감 → 그대로 다시 던짐</td>
+    <td>위와 같음</td></tr>
+<tr><td><b>연결 끊김</b></td>
+    <td>보관함 전부에 “연결 종료” 오류를 심는다(<code>bridge.close</code>) → 실행 태스크 취소</td>
+    <td>서버가 통지할 수 없으므로 <b>스스로</b> 전부 중단(<code>cancelAll</code>) +
+        보내지 못한 결과를 보관했다가 재연결 후 재전송</td></tr>
+</tbody>
+</table>
+
+<div class="box why">
+  <b>왜 서버는 굳이 “포기했다”고 알려 주나 (<code>tool_cancel</code>)</b>
+  <p>통지가 없던 시절, 서버가 포기한 뒤에도 <b>사용자 노트북은 아무도 읽지 않을 빌드를 끝까지 돌렸다.</b>
+  그리고 그 결과가 나중에 “주인 없는 결과”로 돌아와 로그에 경고를 남겼다.</p>
+  <p>지금은 서버가 포기하는 순간 <code>tool_cancel</code>을 보내고, 확장이 실행을 중단한다.
+  <b>다만 결과는 그래도 보낸다</b> — 위에서 본 “부수효과 흡수” 때문이다.
+  <b>중단하되, 이미 일어난 일은 보고한다.</b></p>
+</div>
+
+<h2>8. AI를 더 똑똑하게 만드는 장치 두 개</h2>
+
+<p>위임 함수에는 순수한 전달 외에 <b>“AI가 같은 실수를 반복하지 않게 하는”</b> 코드가 붙어 있다.
+둘 다 실제 사고에서 나왔다.</p>
+
+<h3>① 없는 경로를 반복해서 두드릴 때</h3>
+
+<div class="step">
+  <span class="where">deepassist/tools/delegated.py <span class="sym">· _track_missing_path</span></span>
+<pre><code>def _track_missing_path(session, mcp_name, args, output):
+    if not _looks_like_missing(output):      # "파일을 찾을 수 없습니다" 류인가?
+        return ""
+    key = _path_key(mcp_name, args)          # 어느 경로를 두드렸나
+    count = session.turn_failed_paths.get(key, 0) + 1
+    session.turn_failed_paths[key] = count
+    if count &lt; _MISSING_REPEAT_THRESHOLD:    # 1회는 정상적인 탐색이므로 그냥 둔다
+        return ""
+    return (f"\n\n⚠ [서버 안내] 이 경로는 이번 턴에 {count}회 실패했다: {key}\n"
+            "**같은 경로로 다시 시도하지 마라.** … glob으로 실제 위치를 찾아라 …")</code></pre>
+  <div class="say">
+    <p>2026-08-07에 실제로 있었던 일: AI가 <b>존재하지 않는 폴더 경로</b>를 사실로 믿고
+    <code>read</code>→<code>bash</code>→<code>bash</code>…를 4번 반복하며 턴 하나를 통째로 태웠다.
+    서버는 “실패했다”만 전달할 뿐 <b>“그 경로가 없다”는 사실은 알려주지 않았다.</b></p>
+    <p>그래서 <b>같은 경로를 두 번째로 두드릴 때</b> 결과 뒤에 안내문을 덧붙인다.
+    AI는 도구 결과를 반드시 읽으므로, <b>고칠 기회가 바로 그 자리에 생긴다.</b></p>
+    <p>1회는 개입하지 않는 것에 주목하라 — <b>한 번의 추측과 확인은 정상적인 탐색 과정</b>이기 때문이다.</p>
+  </div>
+</div>
+
+<h3>② Bash 실패 유형별 안내</h3>
+
+<pre><code>_BASH_HINTS = (
+    (("명령 타임아웃", "timed out"),        _bash_hint_timeout),
+    (("종료 코드: 127", "command not found"), _bash_hint_127),
+    (("종료 코드: 128",),                    _bash_hint_128),
+    (("종료 코드: null",),                   _bash_hint_signal),
+)   # 각 항목의 영문 표기 시그니처는 지면상 생략</code></pre>
+
+<p>예를 들어 <code>python3: command not found</code>(종료 코드 127)가 나오면
+“이 명령은 <b>대화형이 아닌 셸</b>에서 돌기 때문에 <code>.bashrc</code>로만 등록된 경로는 안 잡힌다 →
+<code>command -v</code>로 실제 위치를 먼저 확인하고 절대경로로 실행하라”는 안내를 결과에 붙인다.</p>
+
+<div class="box warn">
+  <b>중요한 선</b>
+  <p>주석에 이렇게 적혀 있다: <b>“이것은 안내 주입일 뿐 실패를 성공으로 바꾸지 않는다.”</b></p>
+  <p>성공/실패 판정은 손대지 않는다. 손대면 그건 <b>오류를 삼키는 것</b>이 되고,
+  이 저장소의 최우선 원칙(회피·은폐 금지)을 정면으로 어기는 일이 된다.
+  <b>정보는 더하되 사실은 바꾸지 않는다</b> — 이 선을 지키는지가 이런 코드의 판단 기준이다.</p>
+</div>
+
+<h2>9. 예외 하나 — 위임하지 않고 서버가 직접 읽는 경우</h2>
+
+<div class="box why">
+  <b>AI SDK가 만든 서버 파일을 AI가 다시 읽으려 할 때</b>
+  <p>도구 결과가 아주 크면 SDK는 그걸 <b>서버 디스크에 파일로 떨어뜨리고</b> 그 경로를 AI에게 알려 준다.
+  나중에 AI가 “아까 그 결과 다시 보자”며 그 경로를 <code>read</code>에 넘긴다.</p>
+  <p>그런데 그 파일은 <b>서버에만</b> 있다. 위임하면 윈도우 클라이언트가 리눅스 경로
+  <code>/home/…</code>를 <code>c:\home\…</code>로 오해하고 “파일 없음”으로 끝난다.</p>
+  <p>그래서 <code>_is_server_spool_path</code>가 “이건 서버 파일이다”를 알아보고, <b>위임을 건너뛰고 서버에서 직접 읽는다.</b></p>
+</div>
+
+<div class="box risk">
+  <b>여기에 붙은 보안 검사 — 남의 결과를 읽지 못하게</b>
+  <p>이 서버에는 <b>여러 사용자의 결과 파일이 같은 폴더에 함께</b> 쌓인다.
+  경로 모양만 보고 열어 주면 <b>남의 도구 결과를 읽어 주는 통로</b>가 된다.</p>
+  <p>그래서 <code>_is_server_spool_path</code>는 세 겹으로 막는다:</p>
+  <ul>
+    <li><code>os.path.realpath</code>로 <b>심볼릭 링크와 <code>..</code>를 먼저 펼친다</b> —
+        안 하면 <code>…/tool-results/../../../etc/passwd</code> 같은 경로가 그대로 통과한다</li>
+    <li>경로 구조가 <code>&lt;슬러그&gt;/&lt;세션id&gt;/tool-results/…</code> 형태인지 확인</li>
+    <li><b>그 세션 id가 “내 것”인지</b> 확인 — <code>session.sdk_session_ids</code>에 있어야만 허용</li>
+  </ul>
+  <p>글자로 시작하는지만 검사(<code>startswith</code>)하는 방식이 왜 위험한지 보여주는 좋은 예다.</p>
+</div>
+
+<h2>10. 이 편의 요약</h2>
+
+<table>
+<thead><tr><th>개념</th><th>한 줄</th></tr></thead>
+<tbody>
+<tr><td>위임</td><td>서버의 AI가 <b>사용자 PC에 부탁</b>해서 파일·명령을 다루는 방식. 이 프로젝트의 존재 이유</td></tr>
+<tr><td>레지스트리</td><td>도구 이름은 <b>한 파일에만</b>. 나머지는 전부 파생 (SSOT)</td></tr>
+<tr><td>Future(보관함)</td><td>보내는 사람과 받는 사람이 다르기 때문에 필요한 <b>번호표 달린 빈 상자</b></td></tr>
+<tr><td>heartbeat</td><td>오래 걸리는 작업을 위한 연장. <b>단, 절대 상한이라는 천장이 있다</b></td></tr>
+<tr><td>두 이벤트 루프</td><td>상자를 만든 쪽이 직접 담아야 알람이 울린다 → <code>call_soon_threadsafe</code></td></tr>
+<tr><td>지각 결과</td><td>결과는 못 써도 <b>실제 일어난 파일 수정은 반드시 흡수</b></td></tr>
+<tr><td>안내 주입</td><td>AI가 같은 실수를 반복하면 <b>결과에 안내를 덧붙인다</b>. 판정은 바꾸지 않는다</td></tr>
+</tbody>
+</table>
+
+<div class="box ok">
+  <b>다음</b>
+  <p>이 편에서 “연결이 끊기면”이라고 여러 번 나왔다.
+  <a href="walkthrough-3-connection.html">5편 · 연결의 수명</a>이 그 이야기다 —
+  왜 keepalive가 세 겹인지, 끊기면 정확히 무엇이 죽는지.</p>
+</div>
+
+<div class="pager">
+  <a href="walkthrough-1-turn.html">← 03 · 턴 하나의 일생</a>
+  <a href="walkthrough-3-connection.html">05 · 연결의 수명 →</a>
+</div>
+
+</div>
+</body>
+</html>

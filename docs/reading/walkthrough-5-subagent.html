@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>서브에이전트 · DeepAssist</title>
+<link rel="stylesheet" href="reading.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav class="crumbs"><a href="index.html">코드 읽기 가이드</a> › 07 서브에이전트</nav>
+
+<header class="masthead">
+  <span class="kick">READING GUIDE · 07</span>
+  <h1>서브에이전트 — AI가 부하 직원을 부릴 때 벌어지는 일</h1>
+  <p class="lede">AI는 큰 일을 만나면 <b>자기 복제본(보조 AI)을 여러 개 띄워</b> 나눠서 시킨다.
+  그런데 <b>띄우는 것과 결과를 받아오는 것은 완전히 다른 일</b>이고,
+  이 프로젝트에서 가장 오래 반복된 사고가 정확히 그 틈에서 났다.
+  “AI가 하겠다고만 하고 아무것도 안 했다”는 신고의 정체가 이 이야기다.</p>
+  <div class="meta">
+    <span class="tag">서버 <b>subagent.py · orchestrator.py · transcript.py · turn_summary.py</b></span>
+    <span class="tag">선행 <b><a href="walkthrough-1-turn.html">03 턴 하나의 일생</a></b></span>
+  </div>
+</header>
+
+<h2>0. 먼저 그림 — 서브에이전트가 뭔가</h2>
+
+<div class="box why">
+  <b>비유 — 팀장과 팀원</b>
+  <p>“이 프로젝트 전체를 검토해 줘”라는 큰 일이 오면, 메인 AI(팀장)는 혼자 다 읽지 않고
+  <b>팀원 6명을 뽑아</b> 폴더를 하나씩 맡긴다. 팀원 각자가 파일을 읽고 검토해서 보고서를 쓴다.</p>
+  <p>여기까지는 좋다. 문제는 <b>팀장이 보고서를 받아 읽어야 한다는 것</b>이다.
+  팀장이 “결과가 모이는 대로 정리하겠습니다”라고 말하고 <b>퇴근해 버리면</b>,
+  팀원 6명의 하루가 통째로 버려진다.</p>
+  <p><b>이 저장소에서 실제로 반복된 사고가 정확히 그것이다.</b></p>
+</div>
+
+<div class="box warn">
+  <b>중요한 원칙 — 이 프로젝트는 서브에이전트를 “만들지” 않는다</b>
+  <p>누구를 몇 명 뽑을지, 무엇을 시킬지는 <b>전부 AI SDK와 모델이 정한다.</b>
+  이 프로젝트가 하는 일은 딱 두 가지다.</p>
+  <ul>
+    <li><b>관측</b> — 지금 누가 돌고 있는지 보고 화면에 표시한다</li>
+    <li><b>흐름 제어</b> — 결과가 버려지지 않도록 안전망을 친다</li>
+  </ul>
+  <p><code>subagent.py</code> 주석에 이렇게 적혀 있다:
+  <b>“여기 있는 함수는 관측과 표시만 한다.”</b>
+  이건 루트 <code>CLAUDE.md</code>의 “SDK가 이미 하는 일을 재구현하지 말 것” 규칙을 지킨 결과다.</p>
+</div>
+
+<h2>1. ★ 핵심 함정 — “띄우기”와 “받아오기”는 다른 도구다</h2>
+
+<div class="step">
+  <span class="where">deepassist/subagent.py <span class="sym">· 도구 이름 목록</span></span>
+<pre><code># 팀원을 뽑는 도구
+_SUBAGENT_TOOL_NAMES = ("Agent", "Task")
+
+# 보고서를 받아오는 도구들
+_SUBAGENT_HARVEST_TOOLS = ("TaskList", "TaskOutput", "TaskGet", "TaskStop",
+                           "TaskCreate", "TaskUpdate", "SendMessage",
+                           "AgentOutput", "AgentList", "AgentStop")
+
+# 그중 **진짜로 보고서 내용을 읽는** 도구
+_SUBAGENT_READ_TOOLS = ("TaskOutput", "TaskGet", "AgentOutput")</code></pre>
+  <div class="say">
+    <p>목록이 세 개인 것이 이 파일의 요점이다. <b>세 개가 각각 다른 일</b>을 뜻하기 때문이다.</p>
+    <p><b>같은 이름이 두 개씩 있는 이유</b>(<code>Agent</code>와 <code>Task</code>,
+    <code>TaskOutput</code>과 <code>AgentOutput</code>)는 SDK 버전마다 이름이 다르기 때문이다.
+    <b>양쪽 다 승인해 두면</b> 어느 버전이 와도 동작하고, 존재하지 않는 이름은 무해하게 무시된다.
+    “버전을 확인해서 분기”하는 대신 <b>둘 다 허용</b>하는 쪽을 택했다.</p>
+  </div>
+  <div class="box risk">
+    <b>반복 재발한 사고 — 뽑기만 승인하고 받아오기를 막았다</b>
+    <p>3편에서 본 <code>_build_options</code>는 “AI가 쓸 수 있는 도구 목록”을 만든다.
+    거기에 <b>“팀원 뽑기”만 넣고 “보고서 받아오기”를 빼면</b> 어떻게 될까?</p>
+    <p>AI는 팀원을 6명 띄운다. 그리고 <b>보고서를 읽을 수단이 없다.</b>
+    그래서 “결과가 모이는 대로 정리하겠습니다”라고 말하고 턴을 끝낸다.
+    사용자에게는 <b>“하겠다고만 하고 아무것도 안 한 AI”</b>로 보인다.</p>
+    <p>그래서 지금 코드는 <b>반드시 둘을 함께 승인</b>한다.</p>
+    <pre><code>if config.ALLOW_SUBAGENTS:
+    allowed += list(_SUBAGENT_TOOL_NAMES) + list(_SUBAGENT_HARVEST_TOOLS)
+else:
+    disabled_builtins += list(_SUBAGENT_TOOL_NAMES) + list(_SUBAGENT_HARVEST_TOOLS)</code></pre>
+    <p>주석은 이렇게 못박는다: <b>“반드시 둘을 함께 승인한다.”</b>
+    <code>+</code>로 두 목록을 이어붙이는 이 한 줄이, 몇 번의 리비전에 걸쳐 재발한 사고의 결론이다.</p>
+  </div>
+</div>
+
+<div class="box warn">
+  <b>왜 <code>TaskList</code>가 특별히 중요한가</b>
+  <p>보고서를 받으려면 <b>“누구에게 시켰는지” 번호를 알아야</b> 한다. 그런데 팀원을 띄운 직후
+  그 번호를 받지 못하는 경우가 있었다. 번호를 모르면 보고서도 못 받는다.</p>
+  <p><code>TaskList</code>는 <b>번호를 몰라도 “내가 시킨 일 목록”을 통째로 보여 준다.</b>
+  그래서 주석이 <b>“<code>TaskList</code>가 핵심이다 — id를 몰라도 자기 작업을 열거할 수 있다”</b>, 그러므로 <b>“열거 경로를 반드시 열어둔다”</b>고 적었다.</p>
+</div>
+
+<h2>2. 관측 — 지금 누가 돌고 있나</h2>
+
+<p>서브에이전트의 시작·진행·종료는 3편에서 본 <code>_translate()</code>가 SDK 메시지에서 알아챈다.</p>
+
+<div class="step">
+  <span class="where">deepassist/subagent.py <span class="sym">· begin_subagent</span>(발췌)</span>
+<pre><code>async def begin_subagent(session, block):
+    aid = getattr(block, "id", None) or getattr(block, "tool_use_id", None)
+    if not aid:
+        return
+    if aid in session.active_agents:
+        return                                  # 멱등 — 같은 걸 두 번 세지 않는다
+    label = subagent_label(block)
+    session.active_agents[aid] = {"name": label, "start": time.monotonic(),
+                                  "tool_count": 0, "background": False, "acked": False}
+    session.turn_agents_spawned += 1
+    await session.send(MT.AGENT_ACTIVITY, {
+        "event": "start", "agent_id": aid, "name": label,
+        "status": "running", "detail": detail,
+    })</code></pre>
+  <div class="say">
+    <p><code>session.active_agents</code>가 <b>“지금 살아 있는 팀원 명부”</b>다.
+    번호(<code>aid</code>)를 열쇠로 이름·시작 시각·도구 사용 횟수를 기록한다.</p>
+    <p><code>AGENT_ACTIVITY</code> 메시지가 화면으로 나가서 “실행 중인 에이전트” 패널에 표시된다(8편).</p>
+  </div>
+  <div class="box gram">
+    <b><code>time.monotonic()</code>이 <code>time.time()</code>과 다른 점</b>
+    <p><code>time.time()</code>은 <b>벽시계</b>다 — 시스템 시각이 바뀌면(자동 시각 동기화 등)
+    <b>과거로 돌아갈 수도</b> 있다. <code>time.monotonic()</code>은 <b>초시계</b>다 — 오직 앞으로만 간다.</p>
+    <p>“얼마나 걸렸나”를 재는 데는 초시계를 써야 한다. 이 저장소는 두 개를 정확히 구분해 쓰는데,
+    딱 한 군데 <code>turn_started_at</code>만 벽시계다 — <b>파일의 수정 시각과 비교</b>해야 하기 때문이다.</p>
+  </div>
+</div>
+
+<h2>3. ★ 가장 미묘한 판정 — “다 했다”와 “띄웠다”를 구별하기</h2>
+
+<div class="box risk">
+  <b>1초 만에 돌아온 “성공”은 성공이 아니다</b>
+  <p>팀원을 띄우면 <b>즉시 “성공”이라는 응답이 돌아온다.</b> 그런데 그건
+  <b>“보고서를 다 썼다”가 아니라 “일을 시작했습니다”라는 접수증</b>이다(영어로 ack).</p>
+  <p>이걸 완료로 세면 명부가 비고, <b>턴이 끝나 버린다.</b> 그러면 모델이 보고서를 받을 기회를 잃는다.
+  로그에는 “서브에이전트 4개 완료”라고 찍히는데 답변은 예고문뿐인 <b>모순된 상황</b>이 된다.</p>
+</div>
+
+<div class="step">
+  <span class="where">deepassist/subagent.py <span class="sym">· 판정 기준과 end_subagent</span></span>
+<pre><code>_SUBAGENT_ACK_SECONDS = 1.0
+
+is_ack = (result_block is not None and not is_err and not incomplete
+          and dur &lt; _SUBAGENT_ACK_SECONDS)
+status = ("error" if is_err else "background-ack" if is_ack
+          else "incomplete" if incomplete else "done")</code></pre>
+  <div class="say">
+    <p>판정 기준이 <b>“걸린 시간”</b>이다. 진짜 검토는 최소 몇 초가 걸린다 —
+    <b>1초 안에 끝나는 것은 접수증뿐</b>이다.</p>
+    <p>상태가 네 가지로 갈린다: <code>error</code>(실패) · <code>background-ack</code>(접수증) ·
+    <code>incomplete</code>(끝내 못 받음) · <code>done</code>(진짜 완료).</p>
+  </div>
+  <div class="box risk">
+    <b>왜 “요청 인자”로 판정하면 안 되나 — 2026-07-29에 한 실수</b>
+    <p>“백그라운드로 돌려”라는 인자(<code>run_in_background</code>)를 보고 판정하려 했다.
+    그런데 <b>모델이 그 인자를 생략하면</b> SDK는 기본값(백그라운드)으로 띄우는데,
+    우리 코드는 “없으니까 False(동기)”로 읽었다. <b>접수증을 완료로 오인</b>했고,
+    그래서 같은 증상이 계속 재발했다.</p>
+    <p>지금은 <b>관측된 소요시간</b>으로 판정한다. 주석이 그 교훈을 남겼다:
+    <b>“요청 인자로 판정하면 안 된다 … 관측된 소요시간으로 판정한다.”</b></p>
+    <p><b>일반 교훈</b>: <b>“시켰다”가 아니라 “실제로 벌어진 것”을 근거로 판정하라.</b>
+    이 저장소가 여러 곳에서 반복하는 태도다.</p>
+  </div>
+</div>
+
+<div class="box gram">
+  <b>생략과 명시 False를 구분해서 로그에 남기는 이유</b>
+  <pre><code>requested_bg = inp.get("run_in_background", "(생략)") if isinstance(inp, dict) else "(?)"</code></pre>
+  <p><code>.get(키, 기본값)</code>의 기본값을 <code>False</code>가 아니라 문자열 <code>"(생략)"</code>으로 뒀다.</p>
+  <p>둘 다 “False”로 찍으면 <b>“모델이 False를 줬는데 SDK가 무시했다”</b>인지
+  <b>“모델이 인자를 안 줬다”</b>인지 알 수 없기 때문이다. 대응이 완전히 다르다.
+  <b>로그에서 두 경우를 가를 수 없으면 그 로그는 원인을 못 찾는다.</b></p>
+</div>
+
+<h2>4. 안전망 3중 — 산출물은 세 경로로 들어온다</h2>
+
+<p>모델이 보고서를 안 읽고 끝냈다면, 서버가 대신 모은다.
+그런데 <b>보고서가 도착하는 경로가 하나가 아니다</b> — 하나만 보면 나머지 형태에서 0건이 된다.</p>
+
+<table>
+<thead><tr><th></th><th>경로</th><th>어디에 담기나</th><th>언제 생기나</th></tr></thead>
+<tbody>
+<tr><td><b>①</b></td><td>최종 결과 뒤에 추가로 도착하는 결과 메시지</td><td><code>collected</code>(지역 변수)</td>
+    <td>백그라운드 팀원이 뒤늦게 끝날 때</td></tr>
+<tr><td><b>②</b></td><td>완료 보고에 실려 오는 본문</td><td><code>session.collected_outputs</code></td>
+    <td>팀원이 자연스럽게 완료할 때</td></tr>
+<tr><td><b>③</b></td><td><b>서버 디스크에 남은 대화 기록 파일</b></td><td><code>harvest_from_transcripts()</code></td>
+    <td>①②가 둘 다 비었을 때의 최후 수단</td></tr>
+</tbody>
+</table>
+
+<div class="box risk">
+  <b>②를 놓쳤던 시절 — 스폰 6개, 수집 0건</b>
+  <p>예전 코드는 팀원이 완료했을 때 <b>“완료했다”는 사실만 화면에 알리고 본문은 읽지 않았다.</b>
+  그리고 서버 수집 안전망은 ①만 보고 있었다. 그래서 <b>보고서 6개가 눈앞을 지나가는데
+  0건 수집</b>으로 끝났다.</p>
+  <pre><code>if status == "done":
+    body = _stringify_tool_result(getattr(result_block, "content", None))
+    if body:
+        session.collected_outputs.append(body)
+        logger.info("서브에이전트 산출물 확보: %s …", info["name"], …)
+    else:
+        logger.warning("서브에이전트가 완료했으나 ToolResult 본문이 비었다 …")</code></pre>
+  <p>주석의 별표가 그 교훈이다: <b>“★ 산출물 본문을 버리지 않는다.”</b></p>
+  <p>그리고 <code>done</code>일 때만 담는다 — 접수증·실패·미완은 <b>본문이 없거나 실패 메시지</b>라
+  답변에 실으면 안 되기 때문이다.</p>
+</div>
+
+<h3>어떤 모양으로 와도 터지지 않게</h3>
+
+<div class="step">
+  <span class="where">deepassist/subagent.py <span class="sym">· _stringify_tool_result</span></span>
+<pre><code>def _stringify_tool_result(content) -&gt; str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, (list, tuple)):
+        parts = [_stringify_tool_result(item) for item in content]   # ← 자기 자신을 부른다
+        return "\n".join(p for p in parts if p).strip()
+    if isinstance(content, dict):
+        …
+    if hasattr(content, "text"):
+        return str(getattr(content, "text") or "").strip()
+    if hasattr(content, "thinking"):
+        return ""                     # 사고 과정은 산출물이 아니다
+    return str(content).strip()</code></pre>
+  <div class="say">
+    <p><code>isinstance(x, str)</code>는 “x가 문자열인가?”를 묻는다. 이 함수는 <b>다섯 가지 모양</b>을
+    차례로 확인한다 — 문자열, 목록, 딕셔너리, 객체, 그 외.</p>
+    <p><b>목록일 때 자기 자신을 부르는 것</b>을 <b>재귀</b>라고 한다. 목록 안에 목록이 있어도
+    끝까지 펼쳐진다. 파이썬 문법이라기보다 <b>“모르는 모양을 다루는 방법”</b>이다.</p>
+    <p>독스트링에 이렇게 적혀 있다: <b>“어떤 형태가 와도 예외를 내지 않는다 —
+    여기서 터지면 산출물 회수 전체가 무너진다.”</b></p>
+  </div>
+  <div class="box warn">
+    <b>미묘한 버그 하나 — <code>hasattr</code>과 참/거짓의 차이</b>
+    <p>주석에 이런 경고가 있다: <b>“<code>getattr(..., None)</code>의 참/거짓으로 갈리면 안 된다.”</b></p>
+    <p>왜냐면 <b>내용이 빈 텍스트 블록</b>은 “거짓”으로 취급된다. 그러면 “이건 텍스트가 아니구나”라고
+    판단해 마지막 줄로 떨어지고, <code>&lt;TextBlock object at 0x7f…&gt;</code> 같은
+    <b>내부 표현이 사용자 답변에 그대로 실린다.</b></p>
+    <p>그래서 값의 <b>참/거짓</b>이 아니라 속성의 <b>존재</b>(<code>hasattr</code>)로 판정한다.
+    “빈 값”과 “없음”은 다르다 — 이 저장소가 계속 강조하는 구분이다.</p>
+  </div>
+</div>
+
+<h2>5. 수집 예산 — 기다리되, 무한정은 아니게</h2>
+
+<p>모델이 안 읽고 끝냈다는 것이 확인되면, 서버는 <b>수집 모드</b>로 들어간다.</p>
+
+<div class="step">
+  <span class="where">deepassist/orchestrator.py <span class="sym">· run</span>(수집 모드 진입)</span>
+<pre><code>if session.turn_agents_spawned and session.turn_harvests == 0:
+    collecting = True
+    now = time.monotonic()
+    collect_hard_deadline = now + _SUBAGENT_COLLECT_MAX_SECONDS      # 절대 상한 1시간
+    collect_deadline = min(now + _SUBAGENT_COLLECT_SECONDS, collect_hard_deadline)  # 30분
+    logger.warning("모델이 서브에이전트 %d개를 회수하지 않고 종료 — 서버가 산출물을 대신 수집한다 …")
+    await session.send(MT.STATUS_UPDATE, {
+        "message": f"서브에이전트 {session.turn_agents_spawned}개의 결과를 수집하는 중입니다…"})</code></pre>
+  <div class="say">
+    <p>조건이 <b>“띄웠는데(<code>spawned</code>) 한 번도 안 읽었다(<code>harvests == 0</code>)”</b>이다.
+    이 두 숫자는 3편에서 본 턴 카운터다.</p>
+    <p>사용자에게도 상태를 알린다 — 아무 설명 없이 몇 분을 기다리게 하지 않기 위해서다.</p>
+  </div>
+  <div class="box why">
+    <b>“활동 기반 연장” — 4편의 heartbeat와 같은 사상</b>
+    <pre><code>got = len(collected) + len(session.collected_outputs)
+if got &gt; collected_seen:                       # 새 산출물이 하나 들어왔다
+    collected_seen = got
+    collect_deadline = min(time.monotonic() + _SUBAGENT_COLLECT_SECONDS,
+                           collect_hard_deadline)   # ← 창을 다시 연다(단, 천장까지만)</code></pre>
+    <p>예산이 <b>고정</b>이던 시절, 팀원 6명이 <b>순차로</b> 끝나는 동안(각각 수 분)
+    첫 예산이 만료돼 <b>뒤쪽 작업이 통째로 버려졌다.</b></p>
+    <p>지금은 <b>보고서가 하나 들어올 때마다 시계를 다시 돌린다.</b> 대신 무한 연장을 막는
+    <b>절대 상한</b>(1시간)이 있다. 4편의 브리지 heartbeat와 <b>똑같은 구조</b>다 —
+    <b>연장은 하되 천장이 있다.</b></p>
+  </div>
+</div>
+
+<h2>6. 최후의 수단 — 디스크에서 건져내기</h2>
+
+<p>①②가 둘 다 비면 마지막 수단이 남는다. <b>AI SDK는 대화 기록을 서버 디스크에 파일로 남긴다</b>(5편).
+팀원들의 보고서도 거기 적혀 있다.</p>
+
+<div class="step">
+  <span class="where">deepassist/transcript.py <span class="sym">· harvest_from_transcripts</span>(개요)</span>
+<pre><code>main_sid = session.sdk_session_id or ""
+sub_sids = set(session.turn_sdk_session_ids) - {main_sid}   # 이번 턴 · 메인 제외
+
+def _read_all():
+    # ⓪ 스트림에서 못 본 팀원 번호를 메인 기록에서 긁어 보강
+    discovered |= _scan_transcript_session_ids(path)      # 파일마다 누적
+    # ① 팀원이 **자기 파일**을 갖는 경우
+    out.extend(_read_transcript_outputs(path))
+    # ② 팀원이 부모 파일에 섞이는 경우(①이 0건일 때만)
+    out.extend(_read_transcript_outputs(path, sidechain_only=True))
+
+results, discovered = await asyncio.to_thread(_read_all)     # 이벤트 루프를 막지 않는다</code></pre>
+  <div class="say">
+    <p><b>집합 뺄셈</b>이 눈에 띈다. <code>set(A) - {b}</code>는 “A에서 b를 뺀 것”이다.</p>
+    <p>왜 빼냐면 — <b>메인 대화 기록까지 읽으면 모델 자신의 예고문을
+    “팀원 보고서”로 되먹인다.</b> 그리고 <b>이번 턴 것만</b> 보는 이유는,
+    연결 전체를 쓰면 <b>지난 턴 산출물이 이번 답변에 섞이기</b> 때문이다.</p>
+    <p><b>레이아웃 두 가지를 모두 지원</b>하는 것도 특징이다. SDK가 팀원 기록을
+    별도 파일로 두는지 부모 파일 안에 섞는지 <b>확실히 모르기 때문</b>이고,
+    ②는 ①이 0건일 때만 본다(둘 다 읽으면 같은 보고서를 두 번 싣게 된다).</p>
+  </div>
+  <div class="box risk">
+    <b>여기서 절대 하면 안 되는 것 — 폴더를 훑어 최신 파일 줍기</b>
+    <p>“번호를 모르면 폴더에서 최근 파일을 가져오면 되지 않나?” — <b>절대 안 된다.</b></p>
+    <p>서버의 그 폴더에는 <b>다른 사용자들의 대화 기록이 함께</b> 쌓인다(3편의 공유 작업 디렉토리).
+    시간순으로 주우면 <b>남의 대화를 산출물이라며 사용자에게 보여주게 된다.</b></p>
+    <p>그래서 <b>우리 파일 안에서 참조된 번호만</b> 인정한다. 주석이 그 이유를 정확히 적었다:
+    <b>“우리 파일 안에서 참조된 id는 정의상 우리 세션(또는 그 서브에이전트)의 것이다.”</b></p>
+  </div>
+</div>
+
+<div class="box warn">
+  <b>파일 수정 시각으로 턴을 가른다</b>
+  <pre><code>cutoff = session.turn_started_at - _HARVEST_MTIME_SLACK_SECONDS
+if os.path.getmtime(p) &gt;= cutoff:
+    fresh.add(sid)</code></pre>
+  <p>보강해서 찾아낸 번호에는 <b>지난 턴의 팀원</b>도 섞여 있다. 그걸 거르는 기준이
+  <b>“이번 턴이 시작된 뒤에 갱신된 파일인가”</b>다.</p>
+  <p><code>_HARVEST_MTIME_SLACK_SECONDS = 5.0</code>이라는 여유를 두는 이유는
+  <b>파일 시스템의 시각 해상도와 시계 오차</b> 때문이다. 넉넉해도 안전한 이유는
+  지난 턴과는 <b>분 단위로 벌어져</b> 있기 때문이라고 주석이 설명한다.</p>
+</div>
+
+<h2>7. 건져낸 뒤 — 원문을 던지지 말고 정리시킨다</h2>
+
+<div class="step">
+  <span class="where">deepassist/orchestrator.py <span class="sym">· _synthesize</span>(개요)</span>
+<pre><code>prompt = (
+    "직전 턴에서 네가 띄운 서브에이전트들의 산출물이 아래에 있다. 너는 이것을 회수하지 "
+    "못한 채 답변을 마쳤다. 지금 이 내용을 **종합해 최종 답변을 완성하라.**\n"
+    "- 도구를 호출하지 말고 아래 내용과 직전 대화만으로 정리하라.\n"
+    "- 예고문('나중에 전달하겠습니다')은 절대 쓰지 마라. 지금이 마지막 기회다.\n\n" …)
+
+options = self._build_options(session)          # resume=sdk_session_id 포함
+text = await asyncio.wait_for(_run(), timeout=_SYNTHESIS_BUDGET_SECONDS)   # 3분 예산</code></pre>
+  <div class="say">
+    <p>서버가 건져낸 보고서 원문을 <b>모델에게 되돌려 주고 “정리해라”라고 시킨다.</b>
+    <code>resume</code>이 들어 있어 <b>직전 대화 맥락을 그대로 이어받는다</b>(3편).</p>
+    <p>실패하면 어떻게 되나? <b>원문을 그대로 이어붙여 전달한다.</b>
+    <b>“잠시만 기다려 주세요”만 받는 것보다는 낫다</b>는 판단이다.</p>
+  </div>
+  <div class="box ok">
+    <b>배치 규칙 하나가 재미있다</b>
+    <pre><code>if len(original) &gt;= _PLACEHOLDER_MAX_CHARS:      # 300자
+    merged = f"{original}\n\n---\n\n{block}"      # 실질 답변이면 머리에 두고 덧붙인다
+else:
+    merged = block                               # 예고문이면 버린다</code></pre>
+    <p>모델의 원래 답변이 <b>300자 이상이면 진짜 답변</b>으로 보고 위에 두고,
+    <b>그보다 짧으면 예고문</b>으로 보고 버린다.</p>
+    <p>이 300자는 감이 아니라 <b>실측</b>이다 — 주석에 “74자 예고문 / 7,923자 실답변 둘 다 존재”라고 적혀 있다.
+    그리고 이 상수는 아래 턴 요약 판정과 <b>같은 값을 공유</b>한다(두 곳에 따로 적지 않는다).</p>
+  </div>
+</div>
+
+<h2>8. 이 모든 게 잘 됐는지 어떻게 아나 — 턴 요약</h2>
+
+<p>3편 끝에서 “턴마다 요약 한 줄을 남긴다”고 했다. 그 판정식이
+<code>turn_summary.py</code>에 있고, 이 편의 내용이 전부 여기로 모인다.</p>
+
+<div class="step">
+  <span class="where">deepassist/turn_summary.py <span class="sym">· log_turn_summary</span>(barren 판정)</span>
+<pre><code>barren = (not substantive and not any_tool and not session.modified_files
+          and session.turn_harvests == 0
+          and not session.collected_outputs
+          and productive_agents &lt;= 0)</code></pre>
+  <div class="say">
+    <p><b>barren</b>은 “불모의”라는 뜻으로, <b>“이 턴은 아무 산출물도 남기지 않았다”</b>는 판정이다.
+    여섯 조건이 <b>전부</b> 참일 때만 성립한다(<code>and</code>로 이어져 있다).</p>
+    <p>이 로그가 중요한 이유: <b>사용자 화면에는 ‘완료’로 보이는 턴</b>이 실은 빈 턴이었음을
+    알 수 있는 <b>유일한 창구</b>이기 때문이다.</p>
+  </div>
+  <div class="box risk">
+    <b>이 판정식이 여러 번 고쳐진 이유 — “알리바이”를 없애는 과정</b>
+    <p>판정식의 각 조건은 <b>실제로 경고가 침묵했던 사고</b> 하나씩에 대응한다.</p>
+    <table>
+      <thead><tr><th>추가된 조건</th><th>그 전엔 무슨 일이</th></tr></thead>
+      <tbody>
+      <tr><td>서브에이전트 관리 도구는 <b>활동으로 안 센다</b></td>
+          <td>“팀원을 띄웠다”는 사실 자체가 알리바이가 됐다 — <b>경고가 자기를 무력화</b>했다</td></tr>
+      <tr><td><b>실패한</b> 도구는 활동으로 안 센다</td>
+          <td>웹 검색이 503으로 실패한 뒤 예고문만 남긴 턴이 “도구를 썼으니 정상”으로 분류됐다</td></tr>
+      <tr><td>모델 <b>답변 자체</b>도 산출물로 센다</td>
+          <td>도구 없이 대화로 답한 정상 턴에 경고가 도배됐다 —
+              <b>정상 동작에 경고가 묻히면 진짜 빈 턴을 놓친다</b></td></tr>
+      <tr><td><code>done</code>만 성과로 센다</td>
+          <td><code>background-ack</code>(접수증)를 세니 “띄우기만 한 턴”에서 되레 침묵했다</td></tr>
+      </tbody>
+    </table>
+    <p>주석에 규칙까지 적혀 있다: <b>“조건은 빼지 말고 더하기.”</b></p>
+  </div>
+</div>
+
+<div class="box ok">
+  <b>경고를 낼지 말지의 마지막 관문 — “일을 시작했는가”</b>
+  <pre><code>attempted = bool(session.turn_agents_spawned or session.turn_tool_uses)
+if barren and not stopped and attempted:
+    logger.warning(…)          # 뭔가 시작했는데 아무것도 안 남았다 → 문제
+elif barren and not stopped:
+    logger.info(…)             # 애초에 시작한 게 없다 → 인사·잡담이면 정상</code></pre>
+  <p>사용자가 “안녕”이라고만 쳤으면 <b>남길 것이 없는 게 정상</b>이다.
+  실측에서 <b>인사 응답 18자와 예고문 25자가 완전히 같은 경고</b>를 냈다 —
+  <b>길이로는 영영 못 가른다</b>(두 분포가 겹친다).</p>
+  <p>그래서 가르는 축을 <b>길이가 아니라 “모델이 일을 시작했는가”</b>로 바꿨다.</p>
+  <p>그리고 <b>기각한 대안까지 주석에 남겼다</b>: “답변 문구를 정규식으로 판별하는 안은 기각했다 —
+  말버릇과 언어(한/영)에 거는 판정은 모델이 바뀌면 <b>조용히 낡는다</b>.”
+  <b>텍스트 매칭 대신 구조 신호를 쓴다</b>는 원칙이다.</p>
+</div>
+
+<h2>9. 이 편의 요약</h2>
+
+<table>
+<thead><tr><th>주제</th><th>핵심</th></tr></thead>
+<tbody>
+<tr><td>스폰 ≠ 회수</td><td><b>띄우기와 받아오기는 다른 도구</b>. 반드시 한 세트로 승인한다</td></tr>
+<tr><td>ack 판정</td><td>1초 안에 온 “성공”은 <b>접수증</b>. <b>요청 인자가 아니라 관측된 시간</b>으로 판정</td></tr>
+<tr><td>3중 안전망</td><td>①추가 결과 ②완료 본문 ③디스크 기록 — <b>하나만 보면 0건이 된다</b></td></tr>
+<tr><td>수집 예산</td><td>산출물이 올 때마다 연장, <b>단 절대 상한이 있다</b>(heartbeat와 같은 구조)</td></tr>
+<tr><td>디스크 폴백</td><td><b>남의 기록을 절대 줍지 않는다</b> — 우리 파일이 참조한 번호만</td></tr>
+<tr><td>종합</td><td>원문을 던지지 않고 <b>모델에게 되먹여 정리</b>시킨다. 실패하면 원문 폴백</td></tr>
+<tr><td>턴 요약</td><td><b>알리바이를 하나씩 제거</b>해 온 판정식. 조건은 빼지 말고 더한다</td></tr>
+</tbody>
+</table>
+
+<div class="box ok">
+  <b>더 읽을 것</b>
+  <p><a href="../concepts/subagent-spawn-vs-harvest.html">개념 · 스폰과 회수</a> ·
+  <a href="../observability/turn-summary-barren.html">관측 · 턴 요약 barren 판정</a></p>
+</div>
+
+<div class="pager">
+  <a href="walkthrough-4-config.html">← 06 · 설정 한 줄의 여행</a>
+  <a href="walkthrough-6-webview.html">08 · 화면이 그려지는 과정 →</a>
+</div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>턴 하나의 일생 · DeepAssist</title>
+<link rel="stylesheet" href="reading.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav class="crumbs"><a href="index.html">코드 읽기 가이드</a> › 03 턴 하나의 일생</nav>
+
+<header class="masthead">
+  <span class="kick">READING GUIDE · 03</span>
+  <h1>턴 하나의 일생 — 엔터를 치면 서버에서 벌어지는 일</h1>
+  <p class="lede">사용자가 채팅창에 “이 파일 고쳐줘”라고 치고 엔터를 누른 순간부터,
+  답변이 화면에 다 뜨고 입력창이 되살아날 때까지. <b>서버 코드를 실행 순서대로</b> 따라간다.
+  이 프로젝트의 척추이고, 나머지 편은 전부 이 흐름의 어느 한 부분을 확대한 것이다.</p>
+  <div class="meta">
+    <span class="tag">지나는 파일 <b>handler.py · orchestrator.py · session.py · textstream.py</b></span>
+    <span class="tag">선행 <b><a href="syntax-python.html">01 파이썬 문법</a></b></span>
+  </div>
+</header>
+
+<h2>0. 먼저 용어 하나 — “턴”이란</h2>
+
+<div class="box why">
+  <b>턴(turn) = 사용자의 한 번의 요청과 그에 대한 완결된 응답</b>
+  <p>탁구를 생각하면 된다. 사용자가 공을 넘기면(질문) AI가 받아서 이것저것 하다가(파일 읽고 고치고)
+  다시 넘긴다(답변). 이 <b>한 왕복이 턴 하나</b>다.</p>
+  <p>턴이 중요한 이유: 화면의 입력창은 <b>턴이 끝났다는 신호를 받아야만 되살아난다.</b>
+  그래서 이 저장소에는 <b>“무슨 일이 있어도 턴 종료 신호는 정확히 한 번 나가야 한다”</b>는
+  강한 규칙이 있고, 그 규칙 때문에 존재하는 코드가 아주 많다.</p>
+</div>
+
+<h2>1. 전체 지도 — 8단계</h2>
+
+<ul class="flow">
+  <li><b>수신</b> — 확장이 보낸 <code>user_message</code>가 서버에 도착한다 <span class="muted">(ws/handler.py)</span></li>
+  <li><b>준비</b> — 이번 턴에 쓸 기억을 깨끗이 비운다 <span class="muted">(session.begin_turn)</span></li>
+  <li><b>조립</b> — AI에게 줄 “설정 꾸러미”를 만든다 <span class="muted">(orchestrator._build_options)</span></li>
+  <li><b>질문</b> — AI를 실행한다. 답이 조각조각 도착하기 시작한다 <span class="muted">(query)</span></li>
+  <li><b>번역</b> — 도착한 조각을 화면이 이해하는 형식으로 바꿔 보낸다 <span class="muted">(_translate)</span></li>
+  <li><b>도구</b> — 중간에 AI가 파일을 읽자고 하면 사용자 PC로 위임한다 <span class="muted">(4편에서 상세)</span></li>
+  <li><b>마무리 판정</b> — 정말 끝났는지, 아직 돌고 있는 게 있는지 확인한다 <span class="muted">(_end_gate)</span></li>
+  <li><b>종료 통지</b> — 최종 답변과 함께 “끝났다”를 보낸다 <span class="muted">(finish_turn)</span></li>
+</ul>
+
+<h2>2. ① 수신 — 메시지가 도착한다</h2>
+
+<p>서버는 접속한 사용자마다 <b>끝없이 도는 반복문 하나</b>를 갖고 있다. 그 반복문이 하는 일은
+“무슨 메시지가 왔는지 보고 알맞은 곳으로 넘기기” — 우체국 분류대다.</p>
+
+<div class="step">
+  <span class="where">deepassist/ws/handler.py <span class="sym">· WSHandler.handle</span></span>
+<pre><code>while True:
+    data = await self.ws.receive_json()
+    mtype, payload = decode(data)
+
+    if mtype == MT.USER_MESSAGE:
+        if run_task and not run_task.done():
+            await bridge.send(MT.ERROR, {"code": "busy", "message": "이미 실행 중입니다"})
+            continue
+        await _drain_retired(retired)
+        session.update_from_user_message(payload)
+        prompt = payload.get("prompt", "")
+        run_task = asyncio.create_task(orchestrator.run(session, prompt))
+
+    elif mtype == MT.TOOL_RESULT:
+        …
+    elif mtype == MT.STOP_REQUEST:
+        …</code></pre>
+  <div class="say">
+    <p><code>receive_json()</code> 앞에 <code>await</code>가 있다. <b>메시지가 올 때까지 여기서 잠들지만,
+    잠든 동안 서버는 다른 사용자를 처리한다.</b> (문법이 헷갈리면 <a href="syntax-python.html#async">1편 8장</a>)</p>
+    <p><code>decode(data)</code>는 받은 것을 <b>“종류”와 “내용”</b> 두 개로 쪼갠다.
+    모든 메시지는 <code>{"type": …, "payload": …}</code>라는 똑같은 봉투에 들어 있다(<code>protocol.py</code>).</p>
+    <p><b>“이미 실행 중입니다”</b> — 앞의 턴이 아직 도는데 또 보내면 거절한다.
+    한 세션에서 AI를 두 개 동시에 돌리면 대화 맥락이 뒤엉키기 때문이다.</p>
+    <p>마지막 줄이 이 편의 출발점이다. <code>create_task</code>는 <b>“이 일을 백그라운드로 띄우고 나는 계속 간다”</b>이다.</p>
+  </div>
+  <div class="box risk">
+    <b>여기서 <code>await orchestrator.run(...)</code>이라고 썼다면?</b>
+    <p>이 반복문이 AI가 끝날 때까지 멈춘다. 그러면 <b>사용자가 “중지”를 눌러도 그 메시지를 받을 수 없다.</b>
+    받는 곳이 멈춰 있으니까. 그래서 <b>반드시</b> 태스크로 띄우고 반복문은 계속 돌아야 한다.
+    <code>create_task</code> 한 단어에 “중지 버튼이 동작한다”가 걸려 있는 셈이다.</p>
+  </div>
+</div>
+
+<h2>3. ② 준비 — 이번 턴의 기억을 비운다</h2>
+
+<p><code>orchestrator.run()</code>의 첫 줄은 <code>session.begin_turn()</code>이다.
+세션(연결)은 오래 살지만 <b>턴은 짧다.</b> 지난 턴의 흔적이 남으면 이번 답변에 섞여 들어간다.</p>
+
+<div class="step">
+  <span class="where">deepassist/ws/session.py <span class="sym">· Session.begin_turn</span>(발췌)</span>
+<pre><code>def begin_turn(self) -&gt; None:
+    self.turn_started_at = time.time()
+    self.modified_files.clear()      # 이번 턴에 고친 파일 목록
+    self.diffs.clear()               # 그 변경 내용
+    self.turn_done = False           # 종료를 아직 안 알렸다
+    self.turn_tool_calls = 0         # 도구를 몇 번 썼나(진단용)
+    …
+    # ⚠ open_tool_calls는 **여기서 비우지 않는다**
+    self._text_block_seq = 0
+    self.text = AgentTextEmitter(self)</code></pre>
+  <div class="say">
+    <p><code>.clear()</code>는 “비운다”. <code>= False</code>, <code>= 0</code>은 초기값으로 되돌리기.</p>
+    <p>주목할 것은 <b>비우지 않는 것</b>이다. 주석에 “<code>open_tool_calls</code>는 여기서 비우지 않는다”고 적혀 있는데,
+    이건 실수를 막으려고 일부러 남긴 경고다.</p>
+  </div>
+  <div class="box warn">
+    <b>왜 그것만 안 비우나 — 실제로 있었던 문제</b>
+    <p><code>open_tool_calls</code>는 “지금 화면에서 뱅글뱅글 돌고 있는 도구 카드” 목록이다.
+    이걸 새 턴에서 그냥 비워 버리면, <b>목록에서만 사라지고 화면의 카드는 영원히 돈다.</b>
+    사라져야 하는 건 “목록”이 아니라 “화면의 카드”이기 때문이다.
+    그래서 지우는 일은 <code>finish_turn</code>이 <b>카드를 마감 처리하면서</b> 한다.</p>
+    <p>이 저장소를 읽다 보면 이런 주석이 계속 나온다 —
+    <b>“비우면 안 되는 이유”가 코드보다 길게 적혀 있는 곳은 대개 과거에 사고가 난 자리다.</b></p>
+  </div>
+</div>
+
+<h2>4. ③ 조립 — AI에게 줄 설정 꾸러미 만들기</h2>
+
+<p>이 프로젝트는 <b>AI의 두뇌를 직접 만들지 않는다.</b> Claude Agent SDK라는 완성된 부품을 쓴다.
+그럼 이 프로젝트가 하는 일이 뭐냐면 — <b>그 부품에 넘길 설정을 잘 조립하는 것</b>이다.
+이 함수가 이 프로젝트에서 가장 중요한 함수인 이유다.</p>
+
+<div class="step">
+  <span class="where">deepassist/orchestrator.py <span class="sym">· Orchestrator._build_options</span>(핵심만)</span>
+<pre><code>def _build_options(self, session):
+    from .tools.delegated import build_delegated_server        # ← 함수 안 import(지연)
+    from .tools.knowledge import build_knowledge_server
+
+    allowed = [f"{config.DELEGATED_PREFIX}{t}" for t in config.DELEGATED_TOOLS if t not in gated]
+    allowed += [f"mcp__knowledge__{t}" for t in config.KNOWLEDGE_TOOL_NAMES]
+
+    mcp_servers = {
+        "deepassist": build_delegated_server(session),
+        "knowledge": build_knowledge_server(session),
+    }
+
+    provider, target = _resolve_target(session)
+    agent_env = build_agent_env(provider, target, AgentEnvSpec.from_config())
+
+    opts = dict(
+        model=target.model,
+        system_prompt={"type": "preset", "preset": "claude_code", "append": guide},
+        disallowed_tools=disabled_builtins,     # 서버에서 도는 기본 도구를 끈다
+        allowed_tools=allowed,                  # 우리가 만든 위임 도구를 켠다
+        mcp_servers=mcp_servers,
+        permission_mode=config.PERMISSION_MODE,
+        setting_sources=[],
+        env=agent_env,
+    )
+    opts["cwd"] = session.ensure_agent_cwd()
+    if session.sdk_session_id:
+        opts["resume"] = session.sdk_session_id     # 지난 턴 대화 이어가기
+    return ClaudeAgentOptions(**opts)</code></pre>
+  <div class="say">
+    <p>여기서 결정되는 것이 <b>“AI가 무엇을 할 수 있고 무엇을 못 하는가”</b> 전부다. 하나씩 보자.</p>
+
+    <p><b><code>disallowed_tools</code> — 끄는 목록.</b> AI SDK에는 원래 파일 읽기·쓰기·명령 실행 도구가
+    내장돼 있다. 그런데 그건 <b>서버에서</b> 실행된다. 서버에는 사용자 파일이 없다. 그래서 <b>전부 끈다.</b></p>
+
+    <p><b><code>allowed_tools</code> + <code>mcp_servers</code> — 대신 켜는 것.</b>
+    똑같은 일(읽기·쓰기·검색)을 하지만 <b>사용자 PC에 부탁해서</b> 하는 대체 도구를 만들어 넣는다.
+    이게 <code>build_delegated_server(session)</code>이고, 4편의 주인공이다.</p>
+
+    <p><b><code>system_prompt</code> — AI에게 주는 사전 지침.</b> <code>"preset": "claude_code"</code>는
+    “기본 지침은 그대로 두고”, <code>"append": guide</code>는 “거기에 우리 지침을 <b>덧붙인다</b>”는 뜻이다.
+    <b>갈아치우지 않고 덧붙이는 것이 중요하다</b> — 갈아치우면 원래의 유능한 작업 지침이 통째로 사라진다.</p>
+
+    <p><b><code>env</code> — AI가 어느 서버로 접속할지, 어떤 열쇠를 쓸지.</b> 6편의 주제다.</p>
+
+    <p><b><code>resume</code> — 지난 턴의 대화 이어가기.</b> 이게 있어야 “아까 그 파일 말이야”가 통한다.</p>
+
+    <p>마지막 <code>ClaudeAgentOptions(**opts)</code>의 <code>**</code>는 “딕셔너리를 펼쳐서 인자로 넘긴다”는 뜻이다.</p>
+  </div>
+
+  <div class="box warn">
+    <b><code>setting_sources=[]</code> — 이 한 줄을 지우면 안 되는 이유</b>
+    <p>비어 있는 목록이라 아무 의미 없어 보이지만, 실제로는 <b>“설정 파일을 하나도 읽지 마라”</b>는 강한 지시다.</p>
+    <p>2026-08-01에 실제로 벌어진 일: 이 줄이 없으면 AI가 서버 계정의 개인 설정 파일을 읽는데,
+    그 안에 적힌 접속 주소가 <b>우리가 방금 조립한 설정을 덮어써서</b>, AI가 엉뚱한 곳으로 접속했다.
+    코드 주석에 그 사고 날짜가 적혀 있다.</p>
+    <p><b>교훈</b>: 비어 보이는 값이 “아무것도 안 함”이 아니라 <b>“하지 마라”</b>일 수 있다.
+    빈 값 옆에 긴 주석이 있으면 반드시 읽어야 한다.</p>
+  </div>
+</div>
+
+<h2>5. ④ 질문 — AI를 실행한다</h2>
+
+<div class="step">
+  <span class="where">deepassist/orchestrator.py <span class="sym">· Orchestrator.run</span>(핵심 골격)</span>
+<pre><code>session.begin_turn()
+options = self._build_options(session)
+full_prompt = self._augment_prompt(session, prompt)     # 첨부파일 정보를 질문에 덧붙임
+agen = query(prompt=full_prompt, options=options)       # ← AI 실행 시작
+ait = agen.__aiter__()
+
+while True:
+    …
+    msg = await ait.__anext__()                          # 다음 조각이 올 때까지 기다림
+    rp = await self._translate(session, msg)             # 조각을 화면 형식으로 번역
+    if rp is not None:                                   # 최종 결과 조각이면
+        result_payload, saw_result = rp, True</code></pre>
+  <div class="say">
+    <p><code>query(...)</code>는 AI에게 질문을 던지고 <b>답이 조각조각 나오는 통로</b>를 돌려준다.
+    한 번에 답이 완성되는 게 아니라 “생각 중”, “파일을 읽겠다”, “결과를 봤다”, “최종 답변” 같은
+    조각이 시간차를 두고 나온다.</p>
+    <p>보통은 이걸 <code>async for msg in agen:</code> 한 줄로 받는다. 그런데 이 코드는 굳이
+    <code>__aiter__()</code>·<code>__anext__()</code>라는 어려워 보이는 함수를 직접 부른다.
+    <b>이유는 “조각을 기다리는 도중에도 다른 판단을 하기 위해서”</b>다.
+    <code>async for</code>는 조각이 올 때까지 아무것도 못 하지만, 이렇게 쓰면
+    “0.5초 기다려 보고, 안 오면 상태를 점검하고, 다시 기다리기”가 가능해진다.</p>
+  </div>
+  <div class="box gram">
+    <b><code>async for</code>가 사실은 무엇인가</b>
+    <p><code>async for x in gen:</code>는 파이썬이 내부적으로 이렇게 푸는 것의 줄임말이다.</p>
+    <pre><code>it = gen.__aiter__()          # 통로를 연다
+while True:
+    try:
+        x = await it.__anext__()   # 다음 것을 하나 꺼낸다
+    except StopAsyncIteration:     # 더 없으면
+        break                      # 끝</code></pre>
+    <p>즉 이 코드는 <b>편한 문법을 포기하고 수동으로 푼 것</b>이다. 코드에도
+    “서브에이전트 흐름제어를 위해 <code>async for</code> 대신 <code>__anext__</code>을 쓴다”고 적혀 있다.</p>
+  </div>
+</div>
+
+<h2>6. ⑤ 번역 — SDK가 주는 조각을 화면 언어로</h2>
+
+<p><code>_translate()</code>는 200줄이 넘는 긴 함수(이 파일에서 <code>run()</code> 다음으로 길다)이고, 하는 일은 단순하다.
+<b>“이 조각이 무슨 종류인지 보고, 화면에 보낼 것만 골라 보낸다.”</b></p>
+
+<div class="step">
+  <span class="where">deepassist/orchestrator.py <span class="sym">· Orchestrator._translate</span>(뼈대)</span>
+<pre><code>async def _translate(self, session, msg):
+    name = type(msg).__name__                              # 이 조각의 종류를 "이름"으로 얻는다
+    parent = getattr(msg, "parent_tool_use_id", None)      # 서브에이전트가 낸 것인가?
+
+    sid = getattr(msg, "session_id", None)
+    if sid:
+        session.note_sdk_session(sid, resume_candidate=not parent)
+
+    if name in ("StreamEvent", "PartialAssistantMessage"):   # 글자 단위 조각
+        …
+        await session.text.stream_delta(index, delta.get("text") or "")
+        return None
+
+    if name == "AssistantMessage":                           # AI가 한 마디 완성했다
+        for block in blocks:
+            if bname == "ToolUseBlock":                      #   "도구를 쓰겠다"
+                logger.info("모델 도구 호출: %s", tool)
+                continue
+            if bname == "TextBlock":                         #   "이런 말을 하겠다"
+                await session.text.emit_block(…)
+                continue
+            if session.note_unclassified("block", bname):    #   모르는 종류면 기록만
+                logger.info("미분류 SDK 블록: %s …", bname)
+        return None
+
+    if name == "ResultMessage":                              # 최종 결과
+        return {"response": getattr(msg, "result", "") or "", "metrics": metrics}
+
+    …
+    return None</code></pre>
+  <div class="say">
+    <p><code>type(msg).__name__</code> — 조각의 <b>종류 이름을 문자열로</b> 얻는다.
+    보통은 <code>isinstance(msg, ResultMessage)</code>처럼 클래스를 직접 비교하는데,
+    이 저장소는 일부러 <b>이름 문자열로만</b> 비교한다.</p>
+    <p>이유는 <b>SDK를 완전히 믿지 않기 때문</b>이다. SDK가 업데이트되면서 클래스 이름이 바뀌거나
+    새 종류가 생길 수 있는데, 클래스를 직접 import해서 비교하면 그 순간 <b>서버가 켜지지도 않는다.</b>
+    이름으로 비교하면 최악의 경우 “모르는 종류”로 분류될 뿐 서버는 계속 돈다.</p>
+    <p>같은 이유로 <code>getattr(msg, "usage", None)</code>을 쓴다 —
+    “있으면 쓰고 없으면 <code>None</code>”. 이 방어적 태도가 <code>_translate</code> 전체에 깔려 있다.</p>
+  </div>
+
+  <div class="box ok">
+    <b>모르는 것을 만나면 이 저장소는 어떻게 하나</b>
+    <p><code>note_unclassified()</code>가 그 답이다. 처음 보는 조각 종류를 만나면
+    <b>버리지도 않고, 죽지도 않고, 로그를 한 번 남긴다.</b> (“턴당 한 번만” — 로그 폭주를 막으려고)</p>
+    <p>이게 왜 좋은 설계냐면: SDK가 업그레이드돼 새 조각이 생기면 <b>로그에 저절로 드러난다.</b>
+    “지금 이게 오는지 안 오는지” 알아보려고 따로 실험할 필요가 없다.
+    <b>모르는 것을 조용히 버리지 않고 관측 가능하게 만든다</b> — 이 저장소가 반복해서 쓰는 기법이다.</p>
+  </div>
+</div>
+
+<h3>글자가 화면에 흘러가는 방식</h3>
+
+<p>AI의 답변이 한 글자씩 타자 치듯 나타나는 것을 본 적이 있을 것이다. 그게 <code>StreamEvent</code> 조각이다.
+그런데 여기 함정이 있다.</p>
+
+<div class="box warn">
+  <b>같은 문장이 두 번 나가는 문제</b>
+  <p>텍스트는 <b>두 경로로 도착한다</b>: ① 글자 단위 조각(<code>StreamEvent</code>),
+  ② 나중에 오는 완성된 문장(<code>AssistantMessage</code>의 <code>TextBlock</code>).
+  둘 다 그냥 보내면 <b>같은 문장이 화면에 두 번</b> 나온다.</p>
+  <p>그래서 발송을 <code>textstream.py</code>의 <code>AgentTextEmitter</code> <b>한 곳으로 모으고</b>,
+  규칙 하나를 둔다: <b>“글자 조각으로 이미 내보낸 블록은 완성본에서 다시 보내지 않는다.”</b></p>
+  <pre><code>async def emit_block(self, text, seq):
+    if seq &lt; self._streamed_blocks:   # 이미 조각으로 나간 범위면
+        return                        # 건너뛴다</code></pre>
+  <p>이 규칙의 아름다운 점은 <b>스트리밍이 꺼져 있을 때도 자동으로 옳다</b>는 것이다.
+  꺼져 있으면 <code>_streamed_blocks</code>가 항상 0이라 조건이 절대 참이 되지 않고, 완성본이 그대로 나간다.</p>
+</div>
+
+<div class="box why">
+  <b>왜 글자마다 바로 안 보내고 모아서 보내나</b>
+  <p>글자 하나마다 네트워크 메시지를 보내면 서버가 메시지 만드느라 잡아먹힌다(여러 사람이 쓰는 서버다).
+  그렇다고 “0.04초마다 보내는 타이머”를 사용자마다 띄우면 그 타이머 자체가 부담이다.</p>
+  <p>그래서 <b>타이머 없이</b> 한다: 글자가 도착할 때마다 “쌓인 양이 400자를 넘었나?
+  아니면 마지막으로 보낸 지 0.04초가 지났나?”만 확인하고, 맞으면 그때 보낸다(<code>_maybe_flush</code>).
+  <b>손님이 올 때만 계산하는 방식</b>이라 아무도 없을 때는 비용이 0이다.</p>
+  <p>대신 “마지막 조각이 버퍼에 갇히는” 문제가 생기는데, 블록이 끝날 때·메시지가 끝날 때·턴이 끝날 때
+  각각 비워 주는 것으로 막는다(<code>block_stopped</code>, <code>message_done</code>, <code>finish</code>).</p>
+</div>
+
+<h2>7. ⑦ 마무리 판정 — “정말 끝난 게 맞나?”</h2>
+
+<p>AI가 “최종 답변”(<code>ResultMessage</code>)을 내놨다고 해서 바로 끝내면 안 된다.
+<b>그 순간에도 사용자 PC에서 파일 검색이 돌고 있을 수 있기 때문</b>이다.</p>
+
+<div class="step">
+  <span class="where">deepassist/orchestrator.py <span class="sym">· Orchestrator._end_gate</span></span>
+<pre><code>@staticmethod
+def _end_gate(session):
+    """턴을 끝내도 되는지 판정. None이면 종료 가능."""
+    if session.bridge.pending_ids:
+        return "pending"
+    return None</code></pre>
+  <div class="say">
+    <p>코드는 세 줄인데 <b>설명문(독스트링)이 그 몇 배</b>다. 이 저장소에서 그런 함수는
+    “여기서 판단을 잘못해 크게 데인 적이 있다”는 뜻이다.</p>
+    <p><code>pending_ids</code>는 “사용자 PC에 부탁해 놓고 아직 답을 못 받은 일”의 목록이다.
+    비어 있지 않다 = <b>사용자 PC가 아직 이 턴을 위해 일하고 있다</b> → 기다린다.</p>
+  </div>
+  <div class="box risk">
+    <b>여기서 지운 기능 하나 — “서브에이전트를 기다리기”</b>
+    <p>예전에는 “AI가 띄운 보조 AI(서브에이전트)가 끝날 때까지도 기다린다”는 규칙이 있었다.
+    그런데 실제 서버에서 관찰해 보니, 최종 답변이 나온 뒤에는 <b>보조 AI의 결과를 전달할 통로 자체가 닫힌다.</b>
+    5개를 3분 넘게 기다렸다가 전부 버린 사례가 있었다 — <b>사용자 대기 시간만 3분 늘고 얻은 건 없었다.</b></p>
+    <p>그래서 그 대기를 없앴다. 독스트링에 <b>“기다려도 돌아오지 않는다”</b>고 적혀 있는 것이 그 결론이다.</p>
+    <p><b>읽는 요령</b>: 이 저장소는 <b>지운 기능의 이유를 지우지 않는다.</b>
+    “예전엔 이랬는데 이래서 없앴다”는 주석이 있으면 그건 낡은 정보가 아니라
+    <b>“되살리지 마라”는 경고</b>다.</p>
+  </div>
+</div>
+
+<h2>8. ⑧ 종료 통지 — 반드시, 정확히 한 번</h2>
+
+<div class="step">
+  <span class="where">deepassist/orchestrator.py <span class="sym">· Orchestrator.finish_turn</span>(발췌)</span>
+<pre><code>async def finish_turn(self, session, result_payload=None, *, stopped=False):
+    if session.turn_done:
+        return                       # ← 이미 보냈으면 아무것도 안 한다(멱등)
+    session.turn_done = True
+
+    try:
+        await session.text.finish()          # 버퍼에 남은 글자를 먼저 내보낸다
+    except Exception:
+        logger.exception("잔여 텍스트 flush 실패 — agent_complete는 계속 진행한다")
+
+    log_turn_summary(session, result_payload, stopped=stopped)
+
+    try:
+        for call_id, info in list(session.open_tool_calls.items()):
+            …  # 아직 돌고 있는 도구 카드를 "미완"으로 마감
+    except Exception:
+        logger.exception("미완 pending 마감 실패 — agent_complete는 계속 진행한다")
+
+    await session.send(MT.AGENT_COMPLETE, {
+        "response": final.get("response", ""),
+        "modified_files": sorted(session.modified_files),
+        "diffs": session.diffs,
+        "stopped": stopped,
+    })</code></pre>
+  <div class="say">
+    <p><b>첫 두 줄이 이 함수의 핵심</b>이다. “이미 보냈으면 즉시 돌아간다”.
+    이런 성질을 <b>멱등(idempotent)</b>이라고 한다 — <b>몇 번을 불러도 결과가 한 번 부른 것과 같다.</b></p>
+    <p>왜 필요하냐면, 이 함수는 <b>여러 곳에서 불린다</b>: 정상 종료, 사용자가 중지를 누름,
+    오류 발생, 연결 끊김, AI SDK가 설치 안 됨… <b>모든 경로가 여기로 모이도록</b> 설계됐다.
+    같은 턴에 두 번 불릴 수 있으므로 한 번만 실제로 동작하게 만들어야 한다.</p>
+    <p><b><code>await session.text.finish()</code>가 먼저인 이유</b>: 버퍼에 남은 글자를
+    종료 신호 <b>뒤에</b> 보내면 화면은 이미 턴을 닫은 뒤라 그 글자를 버린다.
+    사용자에게는 “마지막 문장이 잘렸다”로 보인다. 순서 하나가 증상을 만든다.</p>
+  </div>
+  <div class="box risk">
+    <b><code>try</code>가 두 번 나오는 이유 — 정리 작업이 종료 통지를 막으면 안 된다</b>
+    <p>중간의 정리 작업(남은 글자 내보내기, 도구 카드 마감)에서 예상 못한 오류가 나면,
+    <b>맨 아래 <code>agent_complete</code>가 통째로 실행되지 않는다.</b>
+    그러면 사용자 화면은 입력창이 잠긴 채 “실행 중”에 영원히 머문다.</p>
+    <p>그래서 정리 작업마다 <code>try</code>로 감싸고, 실패해도 <b>로그만 남기고 계속 간다.</b>
+    주석에 “<code>agent_complete</code>는 계속 진행한다”고 적혀 있는 게 그 뜻이다.</p>
+    <p>이건 “오류 숨기기”가 아니다. <code>logger.exception</code>은 <b>오류 전문을 그대로 남긴다.</b>
+    <b>기록은 하되 더 중요한 일을 막지는 않는다</b> — 두 원칙을 함께 지키는 형태다.</p>
+  </div>
+</div>
+
+<h2>9. 턴이 끝난 뒤 남는 것 — 요약 한 줄</h2>
+
+<p>턴이 끝날 때마다 서버는 <b>이번 턴이 어땠는지 한 줄로 요약</b>해 로그에 남긴다
+(<code>turn_summary.py</code>의 <code>log_turn_summary</code>). 세션에 쌓아 둔 숫자들이 여기서 쓰인다.</p>
+
+<table>
+<thead><tr><th>세션이 세어 둔 것</th><th>무엇을 판별하는가</th></tr></thead>
+<tbody>
+<tr><td><code>turn_tool_calls</code></td><td>도구를 실제로 몇 번 썼나 — 0이면 AI가 아무것도 안 하고 말만 한 턴</td></tr>
+<tr><td><code>turn_failed_tool_ids</code></td><td>실패한 도구들 — <b>실패한 시도를 “활동”으로 세면 안 되므로</b> 따로 관리</td></tr>
+<tr><td><code>turn_agents_spawned</code> / <code>turn_harvests</code></td><td>보조 AI를 띄웠는데 결과를 <b>한 번도 안 읽었는지</b></td></tr>
+<tr><td><code>turn_failed_paths</code></td><td>없는 경로를 몇 번이나 반복해서 두드렸나</td></tr>
+</tbody>
+</table>
+
+<div class="box why">
+  <b>왜 이런 숫자를 세나 — “모델이 예고만 하고 끝났다”는 신고</b>
+  <p>사용자가 “AI가 하겠다고만 하고 아무것도 안 했다”고 신고하는 일이 반복됐다.
+  그런데 서버 로그로는 <b>AI가 실제로 무엇을 했는지 알 수 없었다.</b> 도구를 썼는지, 실패했는지, 왜 포기했는지.</p>
+  <p>그래서 턴마다 숫자를 세고 요약 한 줄로 남기게 했다. 이제 그 신고가 오면
+  <b>“도구를 6번 시도했는데 전부 실패했다”</b>인지 <b>“아예 시도조차 안 했다”</b>인지 즉시 갈린다.</p>
+  <p>이것이 루트 <code>CLAUDE.md</code>의 원칙 중 하나다:
+  <b>“같은 문제가 반복 재발하면, 다음에 고칠 것은 또 하나의 추측된 원인이 아니라 원인을 판별할 수단이다.”</b></p>
+</div>
+
+<h2>10. 이 편의 요약</h2>
+
+<table>
+<thead><tr><th>단계</th><th>어디서</th><th>핵심 한 줄</th></tr></thead>
+<tbody>
+<tr><td>수신</td><td><code>handler.handle</code></td><td>받는 반복문은 <b>절대 멈추면 안 된다</b> → 실행은 태스크로</td></tr>
+<tr><td>준비</td><td><code>session.begin_turn</code></td><td>턴의 기억을 비운다. <b>단, 화면 카드는 함부로 비우지 않는다</b></td></tr>
+<tr><td>조립</td><td><code>_build_options</code></td><td>내장 도구를 끄고 <b>위임 도구로 갈아 끼운다</b>. 이 프로젝트의 정체성</td></tr>
+<tr><td>번역</td><td><code>_translate</code></td><td>SDK를 믿지 않고 <b>이름과 <code>getattr</code>로 방어적으로</b> 읽는다</td></tr>
+<tr><td>글자</td><td><code>textstream</code></td><td>두 경로로 오는 텍스트를 <b>한 곳에서 중복 없이</b> 발송</td></tr>
+<tr><td>판정</td><td><code>_end_gate</code></td><td>사용자 PC가 아직 일하고 있으면 <b>기다린다</b></td></tr>
+<tr><td>종료</td><td><code>finish_turn</code></td><td><b>어떤 경로로 끝나든 정확히 한 번</b>. 정리 실패가 이걸 막으면 안 된다</td></tr>
+</tbody>
+</table>
+
+<div class="box ok">
+  <b>다음</b>
+  <p>이 편에서 “사용자 PC에 부탁한다”고만 하고 넘어간 부분이 있다.
+  <a href="walkthrough-2-delegation.html">4편 · 위임 왕복</a>이 바로 그 확대다 — 이 프로젝트의 심장이다.</p>
+</div>
+
+<div class="pager">
+  <a href="syntax-typescript.html">← 02 · 타입스크립트 문법</a>
+  <a href="walkthrough-2-delegation.html">04 · 위임 왕복 →</a>
+</div>
+
+</div>
+</body>
+</html>

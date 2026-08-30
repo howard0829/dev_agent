@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>코드 읽기 가이드 · DeepAssist</title>
+<link rel="stylesheet" href="reading.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">READING GUIDE · 00</span>
+  <h1>코드 읽기 가이드 — 문법을 모른다는 전제에서 시작한다</h1>
+  <p class="lede">이 프로젝트가 무엇을 하는 물건인지, 사용자가 채팅창에 한 줄을 치면
+  코드 어디를 어떤 순서로 지나가는지를 <b>고등학생이 읽을 수 있는 수준</b>으로 풀어 쓴 문서 묶음이다.
+  파이썬·타입스크립트를 배운 적이 없어도 끝까지 따라올 수 있게 문법은 나올 때마다 그 자리에서 설명한다.</p>
+  <div class="meta">
+    <span class="tag">대상 <b>서버 7,800줄 · 클라이언트 9,500줄</b></span>
+    <span class="tag">문서 <b>12편</b></span>
+    <span class="tag">전제지식 <b>없음</b></span>
+  </div>
+</header>
+
+<div class="box why">
+  <b>이 문서가 기존 문서와 다른 점</b>
+  <p>이 저장소에는 이미 좋은 문서가 많다. 다만 그 문서들은 <b>“왜 이렇게 만들었나”</b>(<code>docs/adr/</code>)와
+  <b>“큰 그림이 어떻게 생겼나”</b>(<code>docs/design/architecture.md</code>)를 설명하지, <b>“이 코드 한 줄이 무슨 뜻인가”</b>는
+  설명하지 않는다. 코드를 읽을 줄 안다는 전제 위에 쓰였기 때문이다.
+  이 <code>docs/reading/</code>은 그 전제를 없앤 층이다.</p>
+</div>
+
+<h2>1. 이 프로젝트는 한 문장으로 무엇인가</h2>
+
+<p><b>VSCode 안에서 쓰는 AI 코딩 비서다.</b> 사용자가 채팅창에 “이 폴더의 테스트를 고쳐줘”라고 적으면,
+AI가 파일을 읽고 고치고 명령을 실행해서 일을 처리한다.</p>
+
+<p>여기서 이 프로젝트만의 특이한 점이 하나 있고, <b>코드의 절반은 이 특이점 때문에 존재한다.</b></p>
+
+<div class="box warn">
+  <b>핵심 특이점 — AI는 서버에 있고, 파일은 사용자 PC에 있다</b>
+  <p>AI(정확히는 Claude Agent SDK)는 <b>회사 서버 한 대</b>에서 돈다. 그런데 사용자가 고치려는 파일은
+  <b>사용자의 노트북</b>에 있다. 서버에는 그 파일이 없다.</p>
+  <p>그래서 AI가 “이 파일을 읽어줘”라고 하면, 서버는 그걸 <b>직접 하지 않고</b> 인터넷 너머 사용자의
+  VSCode에게 “이 파일 좀 읽어서 보내줘”라고 부탁한다. 이것을 <b>위임(delegation)</b>이라고 부르고,
+  이 왕복이 이 프로젝트의 심장이다.</p>
+</div>
+
+<h3>비유로 한 번 더</h3>
+
+<p>서버에 있는 AI는 <b>전화로 상담해 주는 전문가</b>다. 전문가는 실력은 좋은데 당신 집에 와 있지 않다.
+당신 책상 위 서류를 볼 수 없고, 당신 컴퓨터를 만질 수도 없다. 그래서 이렇게 일한다.</p>
+
+<ul class="flow">
+  <li>당신(사용자)이 전화로 “세금 신고서 좀 봐 주세요”라고 말한다. → <b>user_message</b></li>
+  <li>전문가가 “책상 두 번째 서랍에 있는 파란 서류 좀 읽어서 불러주세요”라고 부탁한다. → <b>tool_request</b>(위임)</li>
+  <li>당신이 서랍을 열어 읽어 준다. 이 부분은 <b>당신 집에서만</b> 할 수 있는 일이다. → 클라이언트가 실제로 파일을 읽음</li>
+  <li>읽은 내용을 전화로 불러 준다. → <b>tool_result</b></li>
+  <li>전문가가 그걸 듣고 다음 지시를 하거나 결론을 말한다. → <b>agent_text</b> → <b>agent_complete</b></li>
+</ul>
+
+<p>이 다섯 단계가 이 프로젝트 전체의 뼈대다. 나머지는 전부 “전화가 끊기면 어떡하지”,
+“전문가가 딴짓하면 어떡하지”, “여러 사람이 동시에 전화하면 어떡하지” 같은 <b>현실 문제에 대한 대비</b>다.</p>
+
+<h2>2. 등장인물 — 코드가 사는 두 집</h2>
+
+<table>
+<thead><tr><th>이름</th><th>어디서 도는가</th><th>무슨 언어</th><th>맡은 일</th></tr></thead>
+<tbody>
+<tr><td><b>서버</b><br><code>deepassist/</code></td><td>회사 우분투 서버 1대<br>(여러 사람이 같이 씀)</td><td>Python<br>약 5,500줄</td>
+    <td>AI를 실행하고, AI가 시키는 일을 사용자 PC로 넘기고, 결과를 화면 형식으로 번역</td></tr>
+<tr><td><b>클라이언트</b><br><code>deepassist-vscode/</code></td><td>사용자 각자의 노트북<br>(Windows 또는 Linux)</td><td>TypeScript<br>약 7,000줄<br>+ 화면 JS 2,500줄</td>
+    <td>채팅 화면을 그리고, 서버가 부탁한 파일 읽기·수정·명령 실행을 <b>실제로</b> 수행</td></tr>
+<tr><td><b>지식 검색</b><br><code>rag/</code></td><td>서버 안</td><td>Python<br>약 2,300줄</td>
+    <td>사내 문서를 의미로 검색해 주는 자기완결 부품. AI에게는 검색 도구 하나로 노출된다</td></tr>
+</tbody>
+</table>
+
+<div class="box gram">
+  <b>용어</b>
+  <p><b>서버</b>는 “남을 위해 일해 주고 계속 켜져 있는 컴퓨터”, <b>클라이언트</b>는 “그 서버에 부탁하는 쪽”이다.
+  여기서는 VSCode 확장 프로그램이 클라이언트다. 둘은 <b>다른 기계</b>이고 인터넷으로 연결돼 있다 —
+  이 사실 하나가 코드의 수많은 이상해 보이는 부분을 설명한다.</p>
+</div>
+
+<h2>3. 읽는 순서</h2>
+
+<p>아래 순서대로 읽는 것을 권한다. 1·2편(문법)은 사전처럼 두고 필요할 때 되돌아와도 된다.<br><b>03~06이 척추</b>(턴·위임·연결·설정)이고 <b>07~10은 영역별 심화</b>다 — 심화는 관심 있는 것만 골라 읽어도 된다.</p>
+
+<div class="cards">
+  <a class="card" href="syntax-python.html">
+    <span class="num">01</span>
+    <b>파이썬 문법 — 서버 코드를 읽기 위한 최소한</b>
+    <span>들여쓰기·함수·클래스부터 <code>async</code>/<code>await</code>까지.
+    이 저장소에 <b>실제로 나오는 것만</b> 다룬다.</span>
+  </a>
+  <a class="card" href="syntax-typescript.html">
+    <span class="num">02</span>
+    <b>타입스크립트 문법 — 클라이언트 코드를 읽기 위한 최소한</b>
+    <span>타입 표기·화살표 함수·<code>Promise</code>·<code>?.</code> 같은 기호들과 VSCode 확장 특유의 관용구.</span>
+  </a>
+  <a class="card" href="walkthrough-1-turn.html">
+    <span class="num">03</span>
+    <b>턴 하나의 일생 — 서버 편</b>
+    <span>사용자가 엔터를 치면 서버에서 무슨 일이 벌어지는가. 이 프로젝트의 척추.</span>
+  </a>
+  <a class="card" href="walkthrough-2-delegation.html">
+    <span class="num">04</span>
+    <b>위임 왕복 — 서버와 내 PC를 오가는 길</b>
+    <span>AI의 “파일 읽어줘”가 어떻게 내 노트북에서 실행되고 돌아오는가. 심장부.</span>
+  </a>
+  <a class="card" href="walkthrough-3-connection.html">
+    <span class="num">05</span>
+    <b>연결의 수명 — 붙고, 유지하고, 끊기고, 되붙는다</b>
+    <span>왜 keepalive가 세 겹인지, 끊기면 무엇이 취소되는지.</span>
+  </a>
+  <a class="card" href="walkthrough-4-config.html">
+    <span class="num">06</span>
+    <b>설정 한 줄의 여행 — .env에서 AI까지</b>
+    <span>내가 적은 API 키가 어디를 지나 어디로 나가는가. 돈이 걸린 경로.</span>
+  </a>
+  <a class="card" href="walkthrough-5-subagent.html">
+    <span class="num">07</span>
+    <b>서브에이전트 — AI가 부하 직원을 부릴 때</b>
+    <span>“띄우기”와 “받아오기”는 다른 일이다. 가장 오래 반복된 사고의 정체.</span>
+  </a>
+  <a class="card" href="walkthrough-6-webview.html">
+    <span class="num">08</span>
+    <b>화면이 그려지는 과정</b>
+    <span>메시지가 말풍선이 되기까지. AI가 만든 HTML을 그대로 그리면 왜 위험한가.</span>
+  </a>
+  <a class="card" href="walkthrough-7-rag.html">
+    <span class="num">09</span>
+    <b>지식 검색(RAG) — 문서를 “의미”로 찾기</b>
+    <span>검색이 의미로 되는 원리, 그리고 남의 API 키로 검색이 나가지 않게 하는 법.</span>
+  </a>
+  <a class="card" href="walkthrough-8-update.html">
+    <span class="num">10</span>
+    <b>확장 자동 업데이트</b>
+    <span>마켓플레이스 없는 곳에서 새 버전 나눠 주기. 신뢰 경계·설치 실패·리로드 타이밍.</span>
+  </a>
+  <a class="card" href="review-checklist.html">
+    <span class="num">11</span>
+    <b>문법 없이 하는 코드 리뷰</b>
+    <span>문법을 몰라도 잡을 수 있는 문제들. 무엇을 질문하면 되는가.</span>
+  </a>
+</div>
+
+<h2>4. 목적별 빠른 진입</h2>
+
+<table>
+<thead><tr><th>알고 싶은 것</th><th>가는 길</th></tr></thead>
+<tbody>
+<tr><td>“채팅을 치면 대체 무슨 일이 벌어지나”</td><td>03편 → 04편</td></tr>
+<tr><td>“왜 자꾸 연결이 끊긴다는 얘기가 나오나”</td><td>05편 → <a href="../concepts/websocket-keepalive-layers.html">개념: keepalive 3계층</a></td></tr>
+<tr><td>“API 키를 넣었는데 인증이 안 된다”</td><td>06편 → <a href="../adr/0002-byok-auth-split.html">ADR-0002</a></td></tr>
+<tr><td>“이 파이썬/TS 문법이 무슨 뜻이지”</td><td>01편 / 02편의 문법 표</td></tr>
+<tr><td>“AI가 하겠다고만 하고 아무것도 안 했다”</td><td>07편(서브에이전트) → <a href="../observability/turn-summary-barren.html">관측 · 턴 요약</a></td></tr>
+<tr><td>“화면이 이상하게 그려진다”</td><td>08편(화면)</td></tr>
+<tr><td>“사내 문서 검색이 안 된다 / 정확도가 낮다”</td><td>09편(RAG)</td></tr>
+<tr><td>“확장 업데이트가 안 나간다”</td><td>10편(자동 업데이트) → <a href="../adr/0008-server-hosted-client-update.html">ADR-0008</a></td></tr>
+<tr><td>“구조를 통째로 알고 싶다”</td><td><a href="../design/architecture.md">설계안</a> · <a href="../module-map.md">모듈 지도</a></td></tr>
+<tr><td>“예전에 어떤 사고가 있었나”</td><td><a href="../../memory/trouble_shootings/">트러블슈팅 로그</a></td></tr>
+</tbody>
+</table>
+
+<h2>5. 이 문서를 읽는 요령 세 가지</h2>
+
+<ul class="flow">
+  <li><b>코드를 한 글자씩 해석하려 하지 마라.</b> 프로그래머도 그렇게 읽지 않는다.
+  “이 덩어리가 무슨 일을 하는가”를 먼저 잡고, 세부는 필요할 때 내려간다.</li>
+  <li><b>주석을 먼저 읽어라.</b> 이 저장소는 주석이 유난히 길고 한국어다. 대부분의 주석이
+  “왜 이렇게 했는가”와 “예전에 이래서 사고가 났다”를 적어 두었다 — 코드보다 주석이 더 많은 정보를 준다.</li>
+  <li><b>이해가 안 되면 그 함수 이름만 기억하고 넘어가라.</b> 이름을 기억해 두면 나중에 검색으로 다시 찾을 수 있다.
+  (이 저장소는 문서에 줄 번호를 쓰지 않고 <b>이름</b>으로 가리키는 규칙이다 — 코드가 바뀌어도 이름은 잘 안 바뀌기 때문.)</li>
+</ul>
+
+<div class="box ok">
+  <b>스스로 확인하는 법</b>
+  <p>한 편을 다 읽으면, 그 편에 나온 파일을 직접 열어 <b>함수 이름만 훑어보라.</b>
+  이름을 보고 “아, 이건 아까 그거” 하고 짚을 수 있으면 그 편은 소화된 것이다.
+  짚이지 않는 이름이 있으면 그게 다음에 읽을 곳이다.</p>
+</div>
+
+<footer>
+  <p>이 문서 묶음은 <b>살아있는 문서</b>다. 여기 인용된 코드의 흐름이 바뀌면 <b>같은 커밋에서</b> 이 문서도 고친다.
+  코드 발췌는 이해를 돕기 위해 <b>타입 표기·예외 처리 같은 곁가지를 덜어낸 것</b>이 있다(긴 생략은 <code>…</code>로 표시). 흐름을 바꾸는 생략은 하지 않았으며, <b>원본은 항상 저장소의 파일</b>이다 — 발췌마다 파일과 심볼 이름을 함께 적어 두었으니 원본과 대조할 수 있다.</p>
+</footer>
+
+</div>
+</body>
+</html>

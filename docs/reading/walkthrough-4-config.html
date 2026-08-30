@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>설정 한 줄의 여행 · DeepAssist</title>
+<link rel="stylesheet" href="reading.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav class="crumbs"><a href="index.html">코드 읽기 가이드</a> › 06 설정 한 줄의 여행</nav>
+
+<header class="masthead">
+  <span class="kick">READING GUIDE · 06</span>
+  <h1>설정 한 줄의 여행 — 내가 입력한 API 키는 어디로 가는가</h1>
+  <p class="lede">설정은 지루해 보이지만 이 프로젝트에서는 <b>돈과 보안이 걸린 경로</b>다.
+  잘못하면 <b>사내 서버로 외부 회사의 API 키가 새어 나가거나</b>, 모든 사용자가 <b>한 사람의 돈</b>을 쓴다.
+  키 한 개가 어디를 지나 어디로 나가는지 끝까지 따라간다.</p>
+  <div class="meta">
+    <span class="tag">서버 <b>config.py · llm/base.py · llm/env.py</b></span>
+    <span class="tag">클라 <b>settings-view.ts · credential-store.ts</b></span>
+  </div>
+</header>
+
+<h2>0. 등장인물 — LLM이 서버까지 오는 길</h2>
+
+<div class="box why">
+  <b>AI 모델은 이 저장소 밖에 있다</b>
+  <p>실제로 글을 생성하는 AI 모델은 이 프로젝트가 돌리지 않는다. 이렇게 <b>세 다리를 건넌다.</b></p>
+  <ul class="flow">
+    <li><b>AI SDK</b>(서버 안) — “이 문장을 이어서 써 줘”라는 요청을 만든다</li>
+    <li><b>LiteLLM</b>(포트 4000, <b>이 저장소 밖</b>에서 별도 실행) — 요청의 형식을 바꿔 주는 <b>통역사</b>.
+        SDK는 Anthropic 형식으로 말하고, 실제 모델은 OpenAI 형식을 알아듣는데 그 사이를 번역한다</li>
+    <li><b>실제 모델</b> — 사내 vLLM(포트 8080)이거나 외부 회사(OpenAI 등)</li>
+  </ul>
+  <p>그래서 <b>인증이 두 겹</b>이다. ① 통역사에게 “나 이 회사 사람이야”라고 증명하는 것과
+  ② 통역사가 실제 모델 회사에 “이 사용자 계정으로 청구해 주세요”라고 전달하는 것.
+  이 둘을 헷갈리면 정확히 <b>“설정 패널 연결 테스트는 통과하는데 AI만 인증 실패”</b>라는 증상이 나온다.</p>
+</div>
+
+<h2>1. 설정이 사는 곳 세 군데</h2>
+
+<table>
+<thead><tr><th>어디</th><th>무엇이</th><th>누가 고치나</th></tr></thead>
+<tbody>
+<tr><td><b>서버의 <code>.env</code> 파일</b></td><td>포트·엔드포인트 주소·모델 목록·기본값</td><td>서버 운영자</td></tr>
+<tr><td><b>확장의 설정 패널</b></td><td>어느 프로바이더를 쓸지, 모델 이름, <b>내 API 키</b></td><td>사용자 각자</td></tr>
+<tr><td><b>OS 키체인</b></td><td>API 키 <b>실물</b>(설정 파일이 아니라 여기)</td><td>확장이 자동으로</td></tr>
+</tbody>
+</table>
+
+<div class="box risk">
+  <b>왜 키를 설정 파일에 안 두나</b>
+  <p>VSCode의 <code>settings.json</code>은 <b>평범한 텍스트 파일</b>이다. 화면 공유를 하거나
+  설정 파일을 git에 올리면 키가 그대로 노출된다.</p>
+  <p>그래서 이 확장은 API 키를 <b>OS 키체인</b>(맥의 키체인, 윈도우의 자격 증명 관리자)에 넣는다
+  — <code>credential-store.ts</code>가 그 일을 한다. 설정 파일에는 <b>키가 있다는 사실조차 안 남는다.</b></p>
+</div>
+
+<h2>2. ① 서버의 <code>.env</code> → <code>config.py</code></h2>
+
+<p><code>config.py</code>는 <b>모든 환경변수의 유일한 출처(SSOT)</b>다. 다른 파일은 이 값을 참조만 하고
+직접 환경변수를 읽지 않는다.</p>
+
+<div class="step">
+  <span class="where">deepassist/config.py <span class="sym">· _model_list</span></span>
+<pre><code>def _model_list(name: str) -&gt; list[str]:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return []
+    for quote in ("'", '"'):            # 로더가 남긴 바깥 따옴표 한 겹을 벗긴다
+        if len(raw) &gt;= 2 and raw.startswith(quote) and raw.endswith(quote):
+            raw = raw[1:-1].strip()
+            break
+    if raw.startswith("[") and raw.endswith("]"):
+        raw = raw[1:-1]
+    out = []
+    for item in raw.split(","):
+        model = item.strip().strip('"').strip("'").strip()
+        if model and model not in out:
+            out.append(model)
+    return out</code></pre>
+  <div class="say">
+    <p>겨우 “목록 하나 읽기”인데 왜 이렇게 긴가. <b>두 가지 실제 사고 때문</b>이다.</p>
+    <p><b>사고 ①(2026-08-21)</b> — 서버 시작 스크립트가 <code>.env</code>를 <b>셸에게 실행시키는</b> 방식이라,
+    따옴표 없는 공백이 있으면 값이 잘렸다. 그 결과 목록이 통째로 비어
+    <b>설정 화면의 드롭다운이 소리 없이 사라졌다.</b> 그래서 <b>어느 경로로 읽혔든 같은 결과가 되도록</b>
+    여기서 따옴표를 한 겹 더 벗긴다.</p>
+    <p><b>사고 ②</b> — 원래 <code>json.loads</code>로 읽었는데, 사람이 흔히 적는 <b>마지막 쉼표 하나</b>
+    (<code>["a", "b",]</code>)에 오류가 나고 빈 목록으로 떨어졌다. 역시 드롭다운이 조용히 사라진다.</p>
+    <p>그래서 지금은 <b>관대하게 읽는다</b> — 대괄호·따옴표는 장식으로 보고 벗기고 쉼표로 자른다.
+    주석에 그 판단이 이렇게 적혀 있다: <b>“설정을 조용히 무시하는 대신 관대하게 읽는다.”</b></p>
+  </div>
+  <div class="box ok">
+    <b>여기서 배울 것</b>
+    <p>설정을 읽는 코드가 실패하면 <b>대개 오류가 안 나고 “아무 일도 안 일어난 것처럼”</b> 보인다.
+    그래서 <b>기능이 사라졌는데 아무도 이유를 모르는</b> 상황이 된다.
+    설정 파싱 코드가 유난히 방어적이면 그건 과잉이 아니라 <b>그런 사고를 겪은 흔적</b>이다.</p>
+  </div>
+</div>
+
+<h2>3. ② 사용자가 설정 패널에 입력한 값</h2>
+
+<p>사용자가 프롬프트를 보낼 때마다, 확장은 <b>지금 설정 패널의 값을 함께 실어 보낸다.</b></p>
+
+<div class="step">
+  <span class="where">deepassist-vscode/src/connection/ws-client.ts <span class="sym">· sendPrompt</span>(발췌)</span>
+<pre><code>const provider = cfg.get&lt;string&gt;('llmProvider', '') || '';
+const perProvider = cfg.get&lt;Record&lt;string, { model?: string }&gt;&gt;('providerConfigs', {}) || {};
+const providerConfig = {
+    provider,
+    model: (perProvider[provider] || {}).model || '',
+    api_key: this.credentials?.get(provider) || '',     // ← 키체인에서 읽는다
+};</code></pre>
+  <div class="say">
+    <p><code>perProvider[provider]</code>에 주목하라. 모델과 키가 <b>프로바이더별로 따로</b> 저장된다.</p>
+    <p>예전에는 칸 하나를 공유했다. 그래서 <b>vLLM에서 적은 모델이 OpenAI 요청에 실려 나가고,
+    OpenAI 키가 사내 vLLM으로 새어 나갔다.</b> “vLLM 값이 OpenAI에 남아 있다”는 신고의 원인이었다
+    (<a href="../adr/0005-provider-scoped-settings.html">ADR-0005</a>).</p>
+    <p>그리고 <b>엔드포인트 주소는 보내지 않는다.</b> 이것도 의도적이다 — 다음 절.</p>
+  </div>
+</div>
+
+<h2>4. ③ 두 출처를 합치는 규칙 — <code>resolve()</code></h2>
+
+<div class="step">
+  <span class="where">deepassist/llm/base.py <span class="sym">· LLMProvider.resolve</span></span>
+<pre><code>def resolve(self, cfg=None) -&gt; ResolvedTarget:
+    cfg = cfg or {}
+    client_key = (cfg.get("api_key") or "").strip()
+    env_key = self.env_api_key()
+    return ResolvedTarget(
+        provider=self.id,
+        base_url=normalize_base_url(self.env_base_url()),          # 언제나 서버 .env
+        api_key=client_key or env_key,                             # 클라 우선, 없으면 .env
+        model=(cfg.get("model") or "").strip() or self.env_model(), # 클라 우선, 없으면 .env
+        api_key_source="client" if client_key else ("env" if env_key else ""),
+    )</code></pre>
+  <div class="say">
+    <p><b>항목마다 규칙이 다르다</b>는 것이 이 함수의 요점이다.</p>
+    <table>
+      <thead><tr><th>항목</th><th>규칙</th><th>왜</th></tr></thead>
+      <tbody>
+      <tr><td>엔드포인트 주소</td><td><b>언제나 서버 <code>.env</code></b>. 클라가 보내도 무시</td>
+          <td>주소는 <b>서버 사내망의 사실</b>이다. 클라이언트가 알 이유도 바꿀 이유도 없다.
+              구버전 확장이 아직 보내지만 <b>여기서 조용히 버려진다 — 그게 의도한 동작이다</b></td></tr>
+      <tr><td>모델·API 키</td><td>클라가 값을 주면 그것, 비었으면 <code>.env</code></td>
+          <td>사용자마다 다른 값이라 사용자 입력이 우선</td></tr>
+      </tbody>
+    </table>
+    <p><b>주소를 무시하는 규칙이 왜 생겼나</b> — 예전엔 클라이언트가 보낸 주소를 썼는데,
+    설정 파일에 <b>낡은 주소가 남아 서버 <code>.env</code>를 이기는</b> 사고가 반복됐다.
+    “서버를 옮겼는데 옛 주소로만 붙는다”는 증상이다. <b>그 가능성 자체를 구조에서 제거</b>했다.</p>
+  </div>
+  <div class="box ok">
+    <b>이 함수가 <b>한 곳</b>인 것이 중요하다</b>
+    <p>설정 패널의 “연결 테스트”와 실제 AI 실행이 <b>같은 이 함수</b>를 지난다.
+    그래서 <b>“테스트는 통과하는데 실행은 다른 데로 나간다”가 구조적으로 불가능하다.</b></p>
+    <p><code>api_key_source</code>라는 진단용 항목도 있다. 키가 비어서 실패했을 때
+    <b>“사용자가 입력을 안 한 것”</b>과 <b>“입력했는데 서버까지 오지 못한 것”</b>을 구분하기 위한 것이다.
+    이 구분이 없어서 원인을 못 좁힌 적이 있었다.</p>
+  </div>
+</div>
+
+<h2>5. ★ 가장 위험한 지점 — AI에게 넘길 환경변수 조립</h2>
+
+<p>이제 합쳐진 값을 <b>AI SDK가 읽을 형태</b>로 바꿔야 한다. 이 함수가 결정하는 것은 딱 하나 —
+<b>“어떤 자격증명이 어느 백엔드로 나가는가.”</b></p>
+
+<div class="step">
+  <span class="where">deepassist/llm/env.py <span class="sym">· build_agent_env</span></span>
+<pre><code>def build_agent_env(provider, target, spec, base_env=None) -&gt; dict:
+    env = dict(os.environ if base_env is None else base_env)
+
+    needs_key = provider.capabilities.needs_api_key
+    if needs_key and not target.api_key:
+        raise MissingCredential(
+            f"{provider.label} API Key가 없습니다 "
+            f"(클라이언트가 보낸 값: 없음 / 서버 .env: 없음) — 설정 패널에 키를 입력하세요. …")
+
+    env["ANTHROPIC_BASE_URL"] = spec.base_url
+    env["ANTHROPIC_MODEL"] = target.model
+    env["ANTHROPIC_SMALL_FAST_MODEL"] = spec.small_model
+    env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = spec.disable_nonessential
+
+    if spec.mode == AUTH_MODE_BYOK:
+        env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"
+        env.pop("ANTHROPIC_AUTH_TOKEN", None)          # ← 상속된 값을 반드시 제거
+        if needs_key:
+            env["ANTHROPIC_API_KEY"] = target.api_key  # 사용자 키를 업스트림으로
+        else:
+            env.pop("ANTHROPIC_API_KEY", None)         # ★ 누출 방지의 핵심
+    else:
+        env["ANTHROPIC_AUTH_TOKEN"] = spec.litellm_key
+        env["ANTHROPIC_API_KEY"] = spec.litellm_key
+        env.pop("ANTHROPIC_CUSTOM_HEADERS", None)
+    return env</code></pre>
+  <div class="say">
+    <p><b>환경변수(environment variable)</b>란 프로그램을 시작할 때 넘겨 주는 이름표-값 목록이다.
+    AI SDK는 별도 프로그램으로 실행되므로, 이 목록이 <b>“어디로 접속해서 어떤 열쇠를 쓸지”</b>를 알려주는 유일한 통로다.</p>
+    <p><code>env = dict(os.environ)</code> — 먼저 <b>현재 환경을 통째로 복사</b>한다.
+    <code>PATH</code>나 <code>HOME</code> 같은 것도 필요하기 때문이다. 그리고 필요한 것만 덮어쓴다.</p>
+    <p><code>env.pop("X", None)</code>는 <b>“그 항목을 지운다, 없으면 그냥 넘어간다”</b>이다.
+    <b>이 줄들이 이 함수에서 가장 중요하다.</b></p>
+  </div>
+</div>
+
+<h3>두 가지 인증 모드</h3>
+
+<table>
+<thead><tr><th></th><th><code>legacy</code> (옛 방식)</th><th><code>byok</code> (현재 기본)</th></tr></thead>
+<tbody>
+<tr><td>뜻</td><td>서버 운영자의 공용 키로 전부 실행</td><td><b>B</b>ring <b>Y</b>our <b>O</b>wn <b>K</b>ey —
+    사용자가 <b>자기 키</b>로 실행해 각자 계정에 청구</td></tr>
+<tr><td>통역사 인증</td><td><code>ANTHROPIC_AUTH_TOKEN</code></td><td><b>커스텀 헤더</b>(<code>x-litellm-api-key</code>)로 옮김</td></tr>
+<tr><td>사용자 키</td><td>쓰지 않음</td><td><code>ANTHROPIC_API_KEY</code> → 통역사가 실제 모델 회사로 전달</td></tr>
+</tbody>
+</table>
+
+<div class="box why">
+  <b>왜 헤더를 옮겨야 했나</b>
+  <p>원래 인증에 쓰이는 자리(<code>Authorization</code>)는 <b>통역사가 자기가 쓰고 없애 버린다.</b>
+  거기에 사용자 키를 실으면 <b>실제 모델 회사까지 도달하지 못한다.</b></p>
+  <p>그래서 통역사 인증을 <b>다른 자리(커스텀 헤더)로 옮기고</b>, 원래 자리는 사용자 키에게 내준다.
+  자리를 바꾸는 것만으로 “각자 자기 돈으로 쓰기”가 가능해진다.</p>
+</div>
+
+<div class="box risk">
+  <b>★ <code>env.pop("ANTHROPIC_API_KEY", None)</code> — 이 한 줄이 막는 사고</b>
+  <p>사내 vLLM처럼 <b>키가 필요 없는 백엔드</b>에 키를 실어 보내면 어떻게 되나?</p>
+  <p>BYOK 전달이 켜진 상태에서는 그 키가 <b>사내 엔드포인트로 그대로 흘러간다.</b>
+  즉 <b>외부 회사(OpenAI 등)의 유료 API 키가 사내 서버 로그에 남는다.</b></p>
+  <p>그래서 “키가 필요 없는 프로바이더”면 <b>키를 명시적으로 지운다.</b>
+  파일 맨 위 주석에 이렇게 적혀 있다: <b>“여기서 실수하면 사내 vLLM 엔드포인트로 외부 벤더 키가 샌다.
+  <code>tests/test_llm_env.py</code>의 누출 방지 테스트를 지우거나 약화시키지 말 것.”</b></p>
+</div>
+
+<div class="box warn">
+  <b><code>env.pop("ANTHROPIC_AUTH_TOKEN", None)</code>도 마찬가지로 필수다</b>
+  <p><code>main.py</code>가 시작할 때 안전망으로 그 값을 심어 둔다. 그런데 <b>지우지 않고 두면</b>
+  통역사가 그 토큰으로 인증해 버려서, 우리가 애써 옮긴 커스텀 헤더 경로가 <b>무력화된다.</b></p>
+  <p>주석에 그 인과가 한 문장으로 적혀 있다. <b>“심어 둔 곳”과 “지우는 곳”이 다른 파일에 있을 때는
+  이런 주석이 유일한 연결고리다.</b></p>
+</div>
+
+<h3>왜 이 함수만 따로 떼어 놨나</h3>
+
+<div class="box ok">
+  <b>파일 첫머리 주석이 설명한다</b>
+  <p>이 조립을 원래 있던 곳(<code>orchestrator._build_options</code>)에 두면 <b>테스트할 수가 없다.</b>
+  그 함수는 AI SDK가 설치돼 있어야 실행되는데, 개발 환경의 SDK 버전이 달라 부를 수 없었기 때문이다.</p>
+  <p>그런데 <b>하필 여기서 결정되는 것이 가장 위험한 것</b>(어떤 키가 어디로 나가는가)이다.
+  그래서 <b>SDK를 전혀 모르는 순수한 함수로 떼어내</b> 테스트가 가능하게 만들었다.
+  <code>_build_options</code>는 이제 그 결과를 <b>받아서 넣기만</b> 한다.</p>
+  <p><b>“테스트할 수 없는 자리에 위험한 판단을 두지 않는다”</b> — 설계 판단 하나가 파일 구조를 만든 예다.</p>
+</div>
+
+<h2>6. 로그에는 무엇이 남는가</h2>
+
+<div class="step">
+  <span class="where">deepassist/llm/env.py <span class="sym">· redact_env</span></span>
+<pre><code>def redact_env(env: dict) -&gt; dict:
+    def mask(value): return f"***{value[-4:]}" if value else ""
+    headers = env.get("ANTHROPIC_CUSTOM_HEADERS", "")
+    return {
+        "base_url": env.get("ANTHROPIC_BASE_URL", ""),
+        "model": env.get("ANTHROPIC_MODEL", ""),
+        "auth_token": mask(env.get("ANTHROPIC_AUTH_TOKEN", "")),
+        "api_key": mask(env.get("ANTHROPIC_API_KEY", "")),
+        "custom_headers": headers.split(":")[0] if headers else "",   # 이름만, 값은 버린다
+    }</code></pre>
+  <div class="say">
+    <p>키는 <b>마지막 네 글자만</b> 남긴다(<code>***a1b2</code>). 이 정도면 “어떤 키가 쓰였나”는 구분되면서
+    키 자체는 노출되지 않는다.</p>
+    <p>헤더는 더 조심한다 — <b>값에 통역사 키가 들어 있으므로 이름만 남기고 값은 버린다.</b></p>
+    <p>그리고 이 요약은 <b>매 턴마다</b> 로그에 남는다:</p>
+    <pre><code>logger.info("query 시작 — %s, auth=%s, 서브에이전트=%s",
+            redact_env(getattr(options, "env", {}) or {}), config.AUTH_MODE, …)</code></pre>
+    <p>왜 매번 남기냐면, 주석에 이유가 있다: <b>“연결 테스트는 서버 프로세스가 하고 에이전트는 SDK 서브프로세스가
+    하므로, env 주입이 어긋나는 사고는 테스트로 잡히지 않는다 — 이 한 줄이
+    ‘에이전트가 어디로 나갔는가’의 유일한 관측 지점이다.”</b></p>
+  </div>
+</div>
+
+<h2>7. 모델 이름이라는 함정</h2>
+
+<div class="box warn">
+  <b>같은 모델에 이름이 여러 개다</b>
+  <p>사내 vLLM이 <code>my-model-v3</code>라는 이름으로 서빙하고, 통역사(LiteLLM) 설정에서
+  <code>our-gpt</code>라는 이름으로 등록했다고 하자. 사용자가 설정 패널에 뭘 적어야 하나?</p>
+  <p>답: <b>통역사의 이름(<code>our-gpt</code>)</b>이다. 요청이 통역사를 지나가기 때문이다.</p>
+  <p>그래서 <a href="../adr/0004-model-namespace.html">ADR-0004</a>가 규칙을 못박았다:
+  <b>“모델 이름의 네임스페이스는 LiteLLM의 <code>model_name</code> 하나다.”</b>
+  설정 패널의 목록도, 실행에 쓰는 이름도 전부 그 이름을 쓴다.</p>
+  <p>그리고 통역사 안쪽에서 그 이름이 진짜 vLLM 이름과 맞는지는 <b>이 저장소 밖의 설정 파일</b> 소관이라,
+  <b>“설정 화면 목록에 뜨는지”로만 확인된다.</b> 확산 표에 그 사실이 적혀 있다.</p>
+</div>
+
+<h3>모델 폴백 사슬</h3>
+
+<pre><code>def _resolve_target(session):
+    provider, target = llm_registry.resolve(session.provider_config)
+    if not target.model:
+        target = dataclasses.replace(target, model=config.DEEPASSIST_MODEL)   # 최종 폴백
+    return provider, target</code></pre>
+
+<p>사용자 입력 → 프로바이더별 <code>.env</code> → 마지막으로 <code>DEEPASSIST_MODEL</code>.
+<b>왜 마지막 폴백까지 두나?</b> 모델 이름이 비면 SDK가 <b>기본 Anthropic 모델 이름</b>을 요청하는데,
+통역사에 그런 이름이 없어 404가 난다. 사용자는 원인을 알 수 없다.</p>
+
+<div class="box gram">
+  <b><code>dataclasses.replace(target, model=…)</code></b>
+  <p><code>ResolvedTarget</code>은 <code>frozen=True</code>라 <b>수정할 수 없다.</b>
+  그래서 “모델만 바꾼 <b>새 물건</b>을 만든다”. 원본은 그대로 남는다.</p>
+  <p>왜 수정 불가로 만들었냐면 — <b>접속 정보가 코드 중간에 슬쩍 바뀌면 추적이 불가능</b>하기 때문이다.
+  바꾸려면 새로 만들어야 하니 변경 지점이 코드에 드러난다.</p>
+</div>
+
+<h2>8. 반대 방향 — 클라이언트가 서버 주소를 아는 법</h2>
+
+<div class="box why">
+  <b>닭과 달걀 문제</b>
+  <p>서버 설정은 서버의 <code>.env</code>에 있다. 그런데 <b>확장은 다른 컴퓨터에서 돌아
+  그 파일을 읽을 수 없다.</b> 그럼 확장은 서버 주소를 어떻게 아나?</p>
+  <p>답: <b>빌드할 때 구워 넣는다.</b></p>
+  <pre><code>.env의 GTAS_SERVER_URL
+   → build_client.sh 가 그 한 줄을 뽑아
+   → esbuild 가 코드 안 __DEFAULT_SERVER_URL__ 자리에 박아 넣고
+   → 그 결과물(vsix)을 사용자가 설치</code></pre>
+  <p>그래서 <b>서버를 옮기면 확장을 다시 빌드해 배포</b>해야 한다. 불편해 보이지만,
+  주소를 소스 코드에 직접 적어 두면 <b>주소가 두 곳으로 갈라져 한쪽만 고치게 된다.</b></p>
+</div>
+
+<div class="step">
+  <span class="where">deepassist-vscode/src/extension.ts <span class="sym">· activate</span>(발췌)</span>
+<pre><code>const cfgServerUrl = (config.get&lt;string&gt;('serverUrl', '') || '').trim();
+const envServerUrl = (process.env.GTAS_SERVER_URL || '').trim();
+const bakedServerUrl = (typeof __DEFAULT_SERVER_URL__ === 'string' ? __DEFAULT_SERVER_URL__ : '').trim();
+const serverUrl = cfgServerUrl || envServerUrl || bakedServerUrl;
+
+const serverUrlSource = cfgServerUrl ? '설정 gtas.serverUrl'
+    : envServerUrl ? '환경변수 GTAS_SERVER_URL'
+        : bakedServerUrl ? '빌드 주입값(.env GTAS_SERVER_URL)'
+            : '없음';
+…
+logger.log(`서버 URL: ${wsUrl || '(미설정)'} — 출처: ${serverUrlSource}`);
+statusBar.setServerInfo(wsUrl, serverUrlSource);</code></pre>
+  <div class="say">
+    <p>세 곳에서 주소를 찾고 <b>먼저 발견되는 것이 이긴다</b>(<code>A || B || C</code>).</p>
+    <p><b>진짜 배울 점은 <code>serverUrlSource</code>다.</b> 값만 기록하지 않고
+    <b>“어느 출처가 이겼는지”</b>를 함께 남긴다.</p>
+    <p>2026-08-27에 실제로 있었던 일: <code>.env</code>를 새 주소로 고쳐 재빌드했는데도
+    <b>설정 파일에 남아 있던 옛 주소가 계속 1순위로 이기고 있었다.</b>
+    로그에도 UI에도 “어디서 온 값인지”가 없어서 <b>아무도 판별하지 못했다.</b></p>
+    <p>주석에 그 결론이 적혀 있다: <b>“값만 찍으면 같은 일이 반복된다 — 출처가 있어야
+    ‘어디를 고쳐야 하는가’가 즉시 나온다.”</b></p>
+  </div>
+</div>
+
+<h2>9. 다시 짚는 두 개의 함정</h2>
+
+<div class="box risk">
+  <b>함정 ① — <code>.env</code>에 공용 키를 채워 두면</b>
+  <p><code>OPENAI_API_KEY</code>는 설정 패널의 <b>초기값으로 화면에 내려간다.</b>
+  여러 사람이 쓰는 서버에서 이걸 채워 두면 <b>접속한 모든 사람에게 운영자 키가 내려가고,
+  아무도 바꾸지 않으면 전원이 운영자 돈을 쓴다.</b></p>
+  <p>그래서 <code>config.py</code> 주석이 <b>“다중 사용자 서버에서는 반드시 비워 둘 것”</b>이라고 못박는다.</p>
+</div>
+
+<div class="box risk">
+  <b>함정 ② — 넣으면 안 되는 환경변수 <code>CLAUDE_CONFIG_DIR</code></b>
+  <p>이 값은 <b>어디에도 넣으면 안 된다.</b> 주는 순간 SDK의 설정 파일 위치가
+  <code>&lt;홈&gt;/.claude.json</code>에서 <code>&lt;홈&gt;/.claude/.claude.json</code>으로 <b>옮겨가
+  기존 설정과 단절된다.</b></p>
+  <p>얼마나 확실히 막느냐면, <code>config.py</code>가 <b>시작할 때 상속된 값을 아예 제거</b>한다
+  (<code>_pin_claude_config_dir</code>). “넣지 마세요”라고 문서에 쓰는 대신 <b>넣혀 있어도 빼 버리는</b> 방식이다.</p>
+</div>
+
+<h2>10. 이 편의 요약 — 키 한 개의 전체 여정</h2>
+
+<ul class="flow">
+  <li>사용자가 설정 패널에 키를 입력 → 확장이 <b>OS 키체인</b>에 저장 <span class="muted">(평문 파일 아님)</span></li>
+  <li>프롬프트를 보낼 때마다 <b>지금 고른 프로바이더의 칸</b>에서 키를 꺼내 함께 전송</li>
+  <li>서버 <code>resolve()</code>가 <b>클라 값 우선, 없으면 <code>.env</code></b>로 합침(주소는 항상 <code>.env</code>)</li>
+  <li><code>build_agent_env()</code>가 인증 모드에 따라 <b>어느 자리에 실을지</b> 결정하고,
+      <b>필요 없는 키는 삭제</b></li>
+  <li>SDK가 그 환경으로 실행되어 <b>통역사(LiteLLM)</b>에 요청</li>
+  <li>통역사가 사용자 키를 <b>실제 모델 회사</b>로 전달 → <b>그 사용자 계정에 청구</b></li>
+  <li>로그에는 <code>redact_env</code>가 마스킹한 요약만 남는다</li>
+</ul>
+
+<div class="box ok">
+  <b>더 읽을 것</b>
+  <p><a href="../adr/0002-byok-auth-split.html">ADR-0002 (인증 분리)</a> ·
+  <a href="../adr/0003-provider-abstraction.html">ADR-0003 (프로바이더 추상화)</a> ·
+  <a href="../adr/0004-model-namespace.html">ADR-0004 (모델 이름)</a> ·
+  <a href="../adr/0005-provider-scoped-settings.html">ADR-0005 (프로바이더별 설정)</a></p>
+</div>
+
+<div class="pager">
+  <a href="walkthrough-3-connection.html">← 05 · 연결의 수명</a>
+  <a href="walkthrough-5-subagent.html">07 · 서브에이전트 →</a>
+</div>
+
+</div>
+</body>
+</html>

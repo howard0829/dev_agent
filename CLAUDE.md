@@ -10,6 +10,7 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 
 ## 문서 지도
 
+- **[`docs/reading/`](docs/reading/index.html)** — **코드를 실행 순서대로 낭독**하는 입문 가이드 12편(문법 브리지 2 + 흐름 워크스루 8 + 리뷰 체크리스트). 파이썬·TS 문법을 모른다는 전제로 쓰였다 — 아래 문서들이 "왜/무엇"이라면 이쪽은 **"이 줄이 무슨 뜻인가"**. ⚠ 살아있는 문서(인용한 흐름이 바뀌면 같은 커밋에서).
 - **[`docs/design/architecture.md`](docs/design/architecture.md)** — 권위 있는 설계. 코드의 `§N`이 이 문서의 절.
 - **[`docs/adr/`](docs/adr/index.html)** — 결정의 **근거와 기각안**. 되돌리기 어려운 결정 전에 볼 것(뒤집힌 ADR은 지우지 말고 `대체됨` + 후속 링크).
 - **[`docs/concepts/`](docs/concepts/async-bridge-roundtrip.html)** — 흩어진 메커니즘 하나를 서사로("왜 이렇게 동작하나"). 그 영역을 **처음 만지기 전에**.

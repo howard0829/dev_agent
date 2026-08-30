@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>화면이 그려지는 과정 · DeepAssist</title>
+<link rel="stylesheet" href="reading.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav class="crumbs"><a href="index.html">코드 읽기 가이드</a> › 08 화면</nav>
+
+<header class="masthead">
+  <span class="kick">READING GUIDE · 08</span>
+  <h1>화면이 그려지는 과정 — 메시지가 말풍선이 되기까지</h1>
+  <p class="lede">지금까지는 전부 “보이지 않는 쪽” 이야기였다. 이 편은 <b>사용자가 실제로 보는 화면</b>이다.
+  VSCode 안의 채팅창은 사실 <b>작은 웹페이지</b>이고, 그래서 확장 본체와 <b>변수를 공유할 수 없다</b>.
+  그 제약이 코드 모양을 어떻게 바꾸는지, 그리고 <b>AI가 만든 HTML을 그대로 그리면 왜 위험한지</b>.</p>
+  <div class="meta">
+    <span class="tag">클라 <b>chat-controller.ts · webview-html.ts · webview/chat/*.js</b></span>
+    <span class="tag">선행 <b><a href="syntax-typescript.html">02 타입스크립트 문법</a></b></span>
+  </div>
+</header>
+
+<h2>0. 화면이 사는 곳 — 경계가 두 겹이다</h2>
+
+<div class="box why">
+  <b>세 개의 세계</b>
+  <ul class="flow">
+    <li><b>서버</b>(파이썬, 다른 컴퓨터) — WebSocket으로 메시지를 보낸다</li>
+    <li><b>확장 본체</b>(타입스크립트, 내 노트북) — 받아서 화면으로 넘긴다</li>
+    <li><b>화면</b>(HTML+자바스크립트, VSCode 안의 작은 웹페이지) — 실제로 그린다</li>
+  </ul>
+  <p>2·3번 사이에도 <b>벽이 있다.</b> 화면은 브라우저 같은 격리 환경에서 돌기 때문에
+  확장 본체의 변수를 읽을 수 없고, 파일도 못 읽고, VSCode API도 못 부른다.
+  주고받는 방법은 오직 <b>메시지 전달</b>(<code>postMessage</code>)뿐이다.</p>
+  <p>그래서 서버가 보낸 메시지는 이렇게 두 번 건너간다:</p>
+  <pre><code>서버 --WebSocket--&gt; 확장 본체 --postMessage--&gt; 화면</code></pre>
+</div>
+
+<div class="box gram">
+  <b>왜 격리해 두나</b>
+  <p>화면에 그려지는 내용에는 <b>AI가 생성한 글</b>과 <b>사용자 파일의 내용</b>이 섞인다.
+  둘 다 <b>믿을 수 없는 데이터</b>다. 만약 화면이 VSCode API를 자유롭게 부를 수 있다면,
+  AI 답변에 섞인 악의적인 코드 한 줄이 <b>사용자 파일을 지울 수도</b> 있다.</p>
+  <p>그래서 격리는 불편이 아니라 <b>안전장치</b>다.</p>
+</div>
+
+<h2>1. 확장 본체 쪽 — 중개인 <code>ChatController</code></h2>
+
+<p>화면은 하나가 아니다. <b>사이드바</b>에 있을 수도 있고 <b>에디터 탭</b>으로 옮길 수도 있으며,
+둘이 동시에 열려 있을 수도 있다. 그래서 중개인이 필요하다.</p>
+
+<div class="step">
+  <span class="where">deepassist-vscode/src/providers/chat-controller.ts <span class="sym">· attach · postMessage</span></span>
+<pre><code>export class ChatController {
+    private targets: Set&lt;vscode.Webview&gt; = new Set();
+    private pendingMessages: WSMessage[] = [];
+
+    attach(webview: vscode.Webview): vscode.Disposable {
+        this.targets.add(webview);
+        const sub = webview.onDidReceiveMessage(async (msg) =&gt; {
+            await this._handleWebviewMessage(msg, webview);
+        });
+        return new vscode.Disposable(() =&gt; {
+            this.targets.delete(webview);
+            sub.dispose();
+        });
+    }
+
+    postMessage(msg: WSMessage): void {
+        if (msg.type === 'session_init') this.lastSessionInit = msg;
+        if (this.targets.size === 0) {
+            this.pendingMessages.push(msg);      // 아직 화면이 없다 → 쌓아 둔다
+            return;
+        }
+        for (const w of this.targets) w.postMessage(msg);   // 모든 화면에 뿌린다
+    }
+}</code></pre>
+  <div class="say">
+    <p><code>Set</code>은 “중복 없는 목록”이다. 여기 담긴 것이 <b>지금 열려 있는 화면들</b>이고,
+    메시지가 오면 <b>전부에게 뿌린다</b>(broadcast). 그래서 사이드바와 에디터 탭이 항상 같은 내용을 보여준다.</p>
+
+    <p><b><code>pendingMessages</code>가 왜 필요한가</b> — VSCode는 확장을 켤 때 화면을 바로 만들지 않는다.
+    사용자가 아이콘을 눌러야 만든다. 그 사이에 서버 메시지가 오면 <b>받을 화면이 없다.</b>
+    그냥 버리면 사용자가 채팅창을 열었을 때 <b>이미 지나간 내용이 통째로 비어 있다.</b>
+    그래서 쌓아 뒀다가 화면이 준비되면 한꺼번에 흘려보낸다.</p>
+
+    <p><b><code>Disposable</code>이 뭔가</b> — VSCode의 관용구로,
+    <b>“치울 때 이걸 실행해 줘”라고 미리 적어 두는 쪽지</b>다.
+    화면이 닫히면 이 쪽지가 실행되어 목록에서 자신을 빼고 메시지 수신도 끊는다.
+    <b>치우는 코드를 만드는 자리 바로 옆에 두는 것</b>이 이 패턴의 핵심이다 — 멀리 떨어뜨리면 잊는다.</p>
+  </div>
+  <div class="box warn">
+    <b>“늦게 연 화면”도 정상 상태로 만들어야 한다</b>
+    <p>사용자가 대화 도중 에디터 탭으로 채팅을 하나 더 열면, 그 화면은 <b>아무것도 모르는 상태</b>로 태어난다.</p>
+    <p>그래서 화면은 준비되면 <code>webview_ready</code>를 보내고, 컨트롤러는 그때
+    <b>지금까지의 상태(첫 인사·첨부 목록·연결 상태)를 다시 보내 준다.</b>
+    코드 첫머리 주석이 그 의도를 적었다: <b>“늦게 attach한 panel도 즉시 정상 상태로 진입.”</b></p>
+  </div>
+</div>
+
+<h2>2. 화면 파일은 어떻게 만들어지나</h2>
+
+<div class="step">
+  <span class="where">deepassist-vscode/src/util/webview-html.ts <span class="sym">· loadWebviewHtml</span></span>
+<pre><code>export function loadWebviewHtml(opts: WebviewHtmlOptions): string {
+    const raw = fs.readFileSync(htmlPath.fsPath, 'utf8');
+    const nonce = generateNonce();
+
+    let html = raw;
+    for (const [token, segments] of Object.entries(resources)) {
+        const uri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, ...segments));
+        html = html.replace(new RegExp(`{{${token}}}`, 'g'), uri.toString());
+    }
+
+    const csp = [
+        `default-src 'none'`,
+        `img-src ${webview.cspSource} https: data:`,
+        `script-src ${webview.cspSource}`,
+        `style-src ${webview.cspSource} 'unsafe-inline'`,
+        `font-src ${webview.cspSource}`,
+    ].join('; ');
+    html = html.replace(/{{CSP}}/g, csp).replace(/{{NONCE}}/g, nonce);
+    return html;
+}</code></pre>
+  <div class="say">
+    <p>HTML 파일(<code>webview/chat/index.html</code>)을 읽어서 <b>{{중괄호 두 개}} 자리를 채운 뒤</b>
+    VSCode에 넘긴다. 왜 그냥 못 쓰냐면, 화면 안에서 CSS·JS 파일을 부르려면
+    <b>VSCode 전용 특수 주소</b>가 필요하기 때문이다(<code>asWebviewUri</code>가 그걸 만든다).</p>
+
+    <p><b><code>csp</code>가 이 함수의 안전장치</b>다. CSP(Content Security Policy)는
+    <b>“이 페이지는 여기서 온 것만 실행·로드할 수 있다”</b>는 규칙이다.</p>
+    <table>
+      <thead><tr><th>규칙</th><th>뜻</th></tr></thead>
+      <tbody>
+      <tr><td><code>default-src 'none'</code></td><td><b>기본은 전부 금지.</b> 아래에서 허용한 것만 예외</td></tr>
+      <tr><td><code>script-src ${webview.cspSource}</code></td><td>스크립트는 <b>이 확장이 담고 있는 파일만</b>.
+          인터넷에서 받아온 코드는 못 돈다</td></tr>
+      <tr><td><code>img-src … https: data:</code></td><td>이미지는 조금 더 허용</td></tr>
+      </tbody>
+    </table>
+    <p>즉 <b>AI 답변에 <code>&lt;script src="악성사이트"&gt;</code>가 섞여 있어도 브라우저가 실행을 거부한다.</b>
+    이게 방어의 첫 겹이다.</p>
+  </div>
+</div>
+
+<h2>3. ★ 두 번째 방어 — 마크다운을 안전한 HTML로</h2>
+
+<p>AI 답변은 <b>마크다운</b>(<code>**굵게**</code>, <code>- 목록</code>)으로 온다.
+이걸 예쁘게 보여주려면 HTML로 바꿔야 하는데, <b>바로 여기가 가장 위험한 지점</b>이다.</p>
+
+<div class="box risk">
+  <b>왜 위험한가 — LLM 응답은 신뢰 대상이 아니다</b>
+  <p>AI가 읽은 파일 안에 이런 내용이 들어 있었다고 하자:</p>
+  <pre><code>&lt;div&gt;세션이 만료되었습니다. API 키를 다시 입력하세요:
+&lt;input type="password"&gt; &lt;button&gt;전송&lt;/button&gt;&lt;/div&gt;</code></pre>
+  <p>AI가 그 내용을 답변에 인용하고, 화면이 그걸 <b>그대로 HTML로 그리면</b>
+  사용자에게는 <b>진짜 VSCode 화면의 일부처럼 보이는 가짜 입력창</b>이 뜬다.
+  이런 공격을 <b>프롬프트 인젝션</b>이라고 한다.</p>
+</div>
+
+<div class="step">
+  <span class="where">deepassist-vscode/webview/shared/markdown.js <span class="sym">· render</span></span>
+<pre><code>function render(text) {
+    let html = marked.parse(String(text));            // ① 마크다운 → HTML
+    return DOMPurify.sanitize(html, {                 // ② 위험한 것을 잘라낸다
+        ALLOWED_TAGS: [
+            'p', 'br', 'strong', 'em', 'del', 'ul', 'ol', 'li',
+            'blockquote', 'code', 'pre', 'a', 'h1', …, 'input',
+        ],
+        ALLOWED_ATTR: ['href', 'title', 'class', 'type', 'checked', 'disabled'],
+        ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|tel:|#)/i,
+    });
+}</code></pre>
+  <div class="say">
+    <p><b>허용 목록 방식</b>이다. “위험한 걸 지운다”가 아니라
+    <b>“여기 적힌 것만 남기고 나머지는 전부 지운다”</b> — 새로운 공격 수법이 나와도 자동으로 막힌다.</p>
+    <p><code>&lt;script&gt;</code>는 목록에 없으니 사라지고, <code>onclick="..."</code> 같은 속성도 사라진다.
+    링크 주소도 <code>http</code>/<code>mailto</code> 등으로 제한되어 <code>javascript:</code>로 시작하는 주소를 막는다.</p>
+  </div>
+  <div class="box ok">
+    <b><code>input</code>이 허용 목록에 있는 이유 — 그리고 그 예외를 다시 막는 코드</b>
+    <p>마크다운의 체크박스(<code>- [x] 완료</code>)가 <code>&lt;input type="checkbox"&gt;</code>로 변환되기 때문에
+    <code>input</code>을 넣을 수밖에 없었다. 그런데 그러면 <b>위의 가짜 비밀번호 입력창이 통과한다.</b></p>
+    <pre><code>DOMPurify.addHook('uponSanitizeElement', (node, data) =&gt; {
+    if (data.tagName !== 'input') return;
+    const type = (node.getAttribute('type') || '').trim().toLowerCase();
+    if (type !== 'checkbox') { node.remove(); return; }   // 체크박스가 아니면 삭제
+    node.setAttribute('disabled', '');                    // 체크박스도 항상 비활성
+});</code></pre>
+    <p>그래서 검사를 하나 더 붙였다: <b>체크박스가 아니면 제거하고, 체크박스는 항상 눌리지 않게 한다.</b>
+    주석이 정확히 그 이유를 적었다: <b>“그 밖의 입력칸은 답변에 있을 이유가 없고, 있으면
+    ‘여기에 키를 입력하라’는 식의 미끼가 된다.”</b></p>
+    <p><b>배울 점</b>: 허용 목록에 예외를 하나 뚫으면, <b>그 예외 안에서 다시 좁히는 코드</b>가 따라와야 한다.</p>
+  </div>
+</div>
+
+<h2>4. 글자가 말풍선에 쌓이는 방식</h2>
+
+<p>3편에서 서버가 텍스트를 <b>블록 단위</b>로 보낸다고 했다(서술 → 도구 → 서술).
+화면 쪽에서 이걸 잘못 다루면 <b>앞 내용이 사라진다.</b></p>
+
+<div class="step">
+  <span class="where">deepassist-vscode/webview/chat/main.js <span class="sym">· handleAgentText</span>(발췌)</span>
+<pre><code>function handleAgentText(payload) {
+    const el = ensureAgentBubble();
+    const timeline = ensureTimeline();
+    const text = payload.text || '';
+    if (!text) return;
+
+    const bid = (payload.block_id === undefined || payload.block_id === null)
+        ? `legacy-${timeline.childElementCount}`     // 구버전 서버 대응
+        : String(payload.block_id);
+    const isReasoning = payload.channel === 'reasoning';
+
+    let seg = timeline.querySelector(
+        `${isReasoning ? '.reasoning-seg' : '.agent-seg'}[data-block="${CSS.escape(bid)}"]`);
+    if (!seg) { … 새로 만들어 timeline에 붙인다 … }
+
+    seg.dataset.raw = payload.delta ? (seg.dataset.raw || '') + text : text;
+    mdInto(body, seg.dataset.raw);
+    …
+}</code></pre>
+  <div class="say">
+    <p><b>핵심은 <code>block_id</code>다.</b> 서버가 붙여 준 이 번호로 <b>어느 조각에 이어붙일지</b>를 찾는다.</p>
+    <p><code>payload.delta</code>가 참이면 <b>기존 내용 뒤에 이어붙이고</b>(<code>+ text</code>),
+    거짓이면 <b>통째로 교체</b>한다. 이 한 줄이 “한 글자씩 타자 치듯” 나타나는 효과의 전부다.</p>
+    <p>주석이 못박는다: <b>“덮어쓰지 않는다. 서버는 블록 단위로 보내므로(텍스트→도구→텍스트)
+    교체하면 앞 서술이 사라진다.”</b></p>
+    <p><code>seg.dataset.raw</code>에 <b>마크다운 원문</b>을 따로 보관하는 것도 눈여겨볼 점이다.
+    화면에는 HTML로 그리지만, 원문이 있어야 <b>다음 조각이 왔을 때 전체를 다시 그릴 수 있고</b>
+    사용자가 “복사” 버튼을 눌렀을 때 마크다운을 줄 수 있다.</p>
+  </div>
+</div>
+
+<div class="box why">
+  <b>“추론” 채널 — 지우지 않고 접는다</b>
+  <p>모델이 생각하는 과정(<code>&lt;think&gt;</code> 구간)은 서버가 <b>따로 갈라서</b> 보낸다
+  (<code>reasoning.py</code>). 화면은 그걸 <b>접힌 영역</b>에 쌓는다.</p>
+  <p>왜 지우지 않냐면 — <b>지우면 “모델이 뭘 하고 있었는지” 알 수 없다.</b>
+  그래서 진행 중에는 펼쳐 보여주고, <b>답변이 시작되거나 도구를 부르기 시작하면 자동으로 접는다</b>
+  (<code>collapseReasoning()</code>). 최종 화면은 “답변 + 접힌 추론”이 된다.</p>
+  <p>여기 작은 배려가 하나 더 있다:</p>
+  <pre><code>const nearBottom = isReasoning
+    && (body.scrollHeight - body.scrollTop - body.clientHeight) &lt; 32;
+…
+if (isReasoning) followReasoningTail(body, nearBottom);</code></pre>
+  <p>추론 내용은 계속 흘러 내려간다. 그런데 <b>사용자가 위로 스크롤해 읽고 있으면 따라가지 않는다.</b>
+  “바닥 근처에 있었나”를 <b>갱신하기 전에</b> 미리 재는 것이 요령이다 —
+  갱신 후에는 높이가 이미 늘어나 판정이 깨진다.</p>
+</div>
+
+<h2>5. 도구 카드 — 세우고, 채운다</h2>
+
+<p>4편에서 서버가 도구 실행의 <b>시작</b>과 <b>종료</b>를 따로 보낸다고 했다. 화면 쪽 짝이 이것이다.</p>
+
+<div class="step">
+  <span class="where">deepassist-vscode/webview/chat/main.js <span class="sym">· handleToolCallStart / handleToolCallEnd</span></span>
+<pre><code>function handleToolCallStart(payload) {
+    const callId = payload && payload.call_id;
+    if (!callId) return;                            // 번호 없는 발송은 무시
+    const card = document.createElement('details');
+    card.className = 'tool-card running';
+    card.dataset.callId = String(callId);           // ← 번호를 카드에 새겨 둔다
+    … summary에 도구 이름·인자·"실행 중…" …
+    timeline.appendChild(card);
+}
+
+function handleToolCallEnd(payload) {
+    const card = chatMessages.querySelector(
+        `.tool-card[data-call-id="${CSS.escape(String(payload.call_id))}"]`);
+    if (!card) return false;                        // 시작을 못 본 경우 → 구 경로로
+    const ok = payload.ok !== false;
+    card.classList.remove('running');
+    card.classList.add(ok ? 'ok' : 'failed');
+    … 상태 문구와 결과 미리보기를 채운다 …
+    return true;
+}</code></pre>
+  <div class="say">
+    <p>4편의 <code>call_id</code>가 여기서 쓰인다. <b>시작 때 카드에 번호를 새겨 두고,
+    종료 때 그 번호로 카드를 찾아 제자리에서 갱신한다.</b>
+    그래서 카드가 대화 흐름의 <b>원래 위치</b>에 그대로 있고, 상태만 바뀐다.</p>
+
+    <p><b><code>ok = payload.ok !== false</code></b>가 미묘하다. “<code>ok</code>가 참인가”가 아니라
+    <b>“<code>ok</code>가 명시적으로 <code>false</code>가 아닌가”</b>다.
+    구버전 서버가 <code>ok</code>를 아예 안 보내면 <code>undefined</code>인데, 이 방식이면
+    <b>성공으로 취급</b>되어 종전대로 동작한다. <b>모르는 값을 실패로 단정하지 않는 것</b>이다.</p>
+
+    <p><b><code>return false</code>의 의미</b>도 중요하다. 시작 카드를 못 찾으면
+    “내가 처리 못 했다”고 알리고, 부르는 쪽이 <b>구버전 경로</b>(나중에 목록으로 한꺼번에 표시)로 넘긴다.
+    <b>새 방식이 안 되는 상황에서도 화면이 비지 않는다.</b></p>
+  </div>
+  <div class="box gram">
+    <b><code>CSS.escape()</code>가 왜 붙어 있나</b>
+    <p><code>querySelector</code>는 <b>문자열로 조건을 적어</b> 요소를 찾는다.
+    그 문자열에 특수 문자가 섞이면 조건이 깨지거나 <b>엉뚱한 요소를 찾는다.</b>
+    <code>CSS.escape</code>가 그런 문자를 안전하게 처리한다.</p>
+    <p>4편에서 파이썬 쪽 <code>glob.escape(sid)</code>를 본 것과 <b>완전히 같은 종류의 방어</b>다 —
+    <b>“바깥에서 온 값을 조건 문자열에 그대로 끼워 넣지 않는다.”</b></p>
+  </div>
+</div>
+
+<h2>6. 턴이 끝날 때 — 무엇을 덮어쓰고 무엇을 덧붙이나</h2>
+
+<div class="step">
+  <span class="where">deepassist-vscode/webview/chat/main.js <span class="sym">· handleAgentComplete</span>(발췌)</span>
+<pre><code>const response = (payload.response || '').trim();
+if (response) {
+    const segs = el.querySelectorAll('.agent-seg');
+    const last = segs.length ? (segs[segs.length - 1].dataset.raw || '').trim() : '';
+    if (response !== last) {          // 마지막 조각과 다르면 새 조각으로 덧붙인다
+        … 새 세그먼트를 만들어 timeline에 append …
+    }
+}
+if (toolCallBuffer.length &gt; 0) el.appendChild(buildToolCallExpander(toolCallBuffer));
+if (payload.modified_files?.length &gt; 0) el.appendChild(buildModifiedFiles(…));
+collapseReasoning();
+el.removeAttribute('id');
+…
+restoreIdleState();                  // ← 입력창을 되살린다</code></pre>
+  <div class="say">
+    <p>서버가 보내는 <b>최종 답변</b>(<code>response</code>)을 어떻게 처리할지가 관건이다.
+    이미 조각조각 흘려 보낸 내용과 <b>같을 수도 있고 다를 수도</b> 있다
+    (7편에서 본 “서버가 종합한 답변”이면 다르다).</p>
+    <p>규칙: <b>마지막 조각과 같으면 무시, 다르면 덧붙인다.</b>
+    주석이 그 판단 기준을 적었다: <b>“불확실하면 append 쪽으로 실패한다(중복 표시가 누락보다 낫다).”</b></p>
+    <p>예전에는 <b>버블 전체를 최종 답변으로 덮어썼다.</b> 그러면 도구 사이사이의
+    중간 서술이 최종 화면에서 <b>통째로 사라졌다.</b></p>
+    <p>맨 마지막 <code>restoreIdleState()</code>가 <b>입력창을 되살리는 코드</b>다.
+    3편에서 “종료 통지는 반드시 한 번 나가야 한다”고 강조한 이유가 이 한 줄이다.
+    이게 안 불리면 <b>사용자는 다시 입력할 수 없다.</b></p>
+  </div>
+  <div class="box ok">
+    <b>유휴 상태로 되돌리는 곳이 딱 셋뿐인 이유</b>
+    <p>주석: <b>“호출처는 셋뿐이며 모두 ‘이 턴은 끝났다’가 확정된 시점이다”</b> —
+    정상 종료 · 새로고침 · 새 세션 시작.</p>
+    <p>“이 조건이면 대충 되살리자” 같은 추측을 넣지 않았다. <b>확정된 신호에만 반응한다.</b>
+    그리고 <b>멱등</b>이라 여러 번 불려도 안전하다(3편의 <code>finish_turn</code>과 같은 성질).</p>
+  </div>
+</div>
+
+<h2>7. 진행 상태 패널 — 깜빡임을 없앤 방법</h2>
+
+<div class="box risk">
+  <b>초당 10번 화면을 통째로 다시 그리면 생기는 일</b>
+  <p><code>progress.js</code>의 <code>ProgressTracker.render()</code>는 진행 패널의 내용을
+  <b>통째로 다시 만든다</b>(<code>innerHTML</code> 교체).</p>
+  <p>예전에는 글자 조각이 도착할 때마다 이걸 불렀다. 스트리밍 중에는 <b>초당 열 번쯤</b> 불린다.
+  그때마다 패널 전체가 새로 그려지니 <b>도구 타임라인이 눈에 띄게 깜빡였다.</b></p>
+  <pre><code>case 'agent_text':
+    handleAgentText(msg.payload);
+    // 스트리밍 청크는 진행 패널 render()를 트리거하지 않음.
+    if (msg.payload && msg.payload.is_final) tracker.onAgentText(msg.payload);
+    break;</code></pre>
+  <p>고친 방법: <b>최종 조각일 때만</b> 패널을 갱신한다. 말풍선은 매 조각 갱신하되,
+  <b>비싼 갱신은 경계에서 한 번</b>. 6·8편에 반복해 나오는 패턴이다
+  (서버의 텍스트 모아 보내기, 추론 접기 판정도 같은 사고방식이다).</p>
+</div>
+
+<h2>8. 실행 중 에이전트 패널</h2>
+
+<p>7편에서 서버가 보내는 <code>agent_activity</code>가 여기로 온다.</p>
+
+<pre><code>case 'agent_activity':
+    agentsTracker.onActivity(msg.payload);     // 라이브 패널(실행 중인 것만)
+    // 라이브 패널은 끝나면 항목을 지운다. 그러면 "무엇을 시켰고 얼마나 걸렸는지"가 …
+    …appendSubagentSummary(msg.payload);       // 대화에는 요약 줄로 남긴다
+    break;</code></pre>
+
+<div class="box why">
+  <b>한 메시지를 두 곳에 그리는 이유</b>
+  <p><b>라이브 패널</b>은 “지금 돌고 있는 것”만 보여주므로 끝나면 <b>지운다.</b>
+  그런데 그것만 있으면 대화가 끝난 뒤 <b>“무엇을 시켰고 얼마나 걸렸는지”가 아무 데도 안 남는다.</b></p>
+  <p>그래서 종료 시 <b>대화 흐름에 요약 한 줄</b>을 남긴다(<code>🤖 이름 · done · 도구 5회 · 12.3s</code>).
+  <b>사라지는 표시와 남는 기록을 나눈 것</b>이다.</p>
+</div>
+
+<h2>9. 화면이 겪는 특수한 문제 두 가지</h2>
+
+<div class="box warn">
+  <b>① 화면을 옮기면 대화가 사라진다</b>
+  <p>사용자가 채팅을 사이드바에서 에디터 영역으로 끌어다 놓으면, VSCode는 화면을 <b>잠시 숨김 상태</b>로 만든다.
+  기본 설정에서는 그때 <b>화면이 통째로 새로 만들어져</b> 대화 내용이 날아간다.</p>
+  <pre><code>vscode.window.registerWebviewViewProvider(
+    ChatViewProvider.viewType, chatViewProvider,
+    { webviewOptions: { retainContextWhenHidden: true } },   // ← 숨겨도 상태 유지
+),</code></pre>
+  <p>메모리를 조금 더 쓰지만, <b>“옮겼더니 대화가 사라졌다”가 훨씬 나쁘다.</b></p>
+</div>
+
+<div class="box warn">
+  <b>② 전역 CSS 초기화가 목록 들여쓰기를 지웠다</b>
+  <p>실제로 있었던 일이다. 테마 CSS의 전역 초기화(<code>* { padding: 0 }</code>) 때문에
+  목록의 <b>불렛과 번호가 말풍선 바깥</b>으로 튀어나갔다.</p>
+  <pre><code>function mdInto(el, text) {
+    el.classList.add('md-body');       // ← 이 클래스가 타이포그래피를 되살린다
+    el.innerHTML = mdRender(text);
+    return el;
+}</code></pre>
+  <p>그래서 마크다운 본문은 <b>반드시 이 함수로만</b> 넣게 하고, 주석에
+  “마크다운 본문은 반드시 이 함수(또는 템플릿의 <code>md-body</code> 클래스)로만 넣는다”고 못박았다.</p>
+  <p><b>배울 점</b>: <b>규칙을 문서에만 적지 말고 “그 규칙을 지키는 함수 하나”를 만들어 두면</b>
+  다음 사람이 자연스럽게 지키게 된다.</p>
+</div>
+
+<h2>10. 이 편의 요약</h2>
+
+<table>
+<thead><tr><th>주제</th><th>핵심</th></tr></thead>
+<tbody>
+<tr><td>경계 두 겹</td><td>서버→확장→화면. 화면은 <b>격리된 웹페이지</b>이고 그건 안전장치다</td></tr>
+<tr><td>중개인</td><td>여러 화면에 <b>뿌리고</b>, 화면이 없으면 <b>쌓아 두고</b>, 늦게 열린 화면은 <b>따라잡게</b> 한다</td></tr>
+<tr><td>방어 2겹</td><td>CSP(무엇을 실행할 수 있나) + 허용 목록 정화(무엇을 그릴 수 있나)</td></tr>
+<tr><td>글자 쌓기</td><td><code>block_id</code>로 조각을 찾아 <b>이어붙인다</b>. 덮어쓰면 앞 내용이 사라진다</td></tr>
+<tr><td>도구 카드</td><td><code>call_id</code>로 <b>세우고 채운다</b>. 모르는 값은 <b>실패로 단정하지 않는다</b></td></tr>
+<tr><td>성능</td><td>비싼 갱신은 <b>경계에서 한 번만</b> — 서버 텍스트 모아 보내기와 같은 사고방식</td></tr>
+<tr><td>표시 vs 기록</td><td><b>사라지는 라이브 패널</b>과 <b>대화에 남는 요약</b>을 나눈다</td></tr>
+</tbody>
+</table>
+
+<div class="box ok">
+  <b>더 읽을 것</b>
+  <p><a href="../concepts/webview-render-testing.html">개념 · webview 렌더 테스트</a> ·
+  <a href="../design/chat-surface-placement.html">설계 · 채팅 표면 배치</a></p>
+</div>
+
+<div class="pager">
+  <a href="walkthrough-5-subagent.html">← 07 · 서브에이전트</a>
+  <a href="walkthrough-7-rag.html">09 · 지식 검색(RAG) →</a>
+</div>
+
+</div>
+</body>
+</html>

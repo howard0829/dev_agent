@@ -1,0 +1,128 @@
+/* 코드 읽기 가이드(docs/reading/) 공용 스타일.
+ * ADR과 같은 팔레트(docs/adr/adr.css)를 따르되, 이 계열에만 필요한 것이 더 있다:
+ *   .step  — 코드 발췌 + 낭독을 한 카드로 묶는 단위
+ *   .gram  — 문법 설명(문법을 모른다는 전제의 각주)
+ *   .why   — 이 줄이 왜 필요한가(설계·사고 배경)
+ * 파일마다 CSS를 인라인하면 8편이 서로 드리프트한다 — 공용 파일 하나로 둔다.
+ */
+
+:root{
+  --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+  --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+  --accent:#2E7D95; --accent-strong:#1F6480;
+  --ok:#1a7f37; --ok-bg:#E7F1E9;
+  --warn:#9a6700; --warn-bg:#FFF8C5;
+  --risk:#cf222e; --risk-bg:#FFEBE9;
+  --note:#1F6480; --note-bg:#DDF4FF;
+  --gram:#6A3FA0; --gram-bg:#F3ECFB; --gram-border:#D9C7F0;
+  --code-bg:#EEF2F6;
+  --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+  --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+  --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+  --maxw:960px;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+    --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+    --accent:#57B0CB; --accent-strong:#7CC4DA;
+    --ok:#68B584; --ok-bg:#153026;
+    --warn:#D8A54A; --warn-bg:#2E2611;
+    --risk:#E5726B; --risk-bg:#331A1A;
+    --note:#57B0CB; --note-bg:#12303B;
+    --gram:#C3A6E8; --gram-bg:#20182E; --gram-border:#3B2D52;
+    --code-bg:#101821;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+  }
+}
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+  line-height:1.75;margin:0;-webkit-font-smoothing:antialiased}
+.wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,2.8rem) clamp(1rem,4vw,2rem)}
+a{color:var(--accent);text-underline-offset:2px}
+
+header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.3rem;margin-bottom:2rem}
+.kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;
+  text-transform:uppercase;color:var(--accent);font-weight:600}
+h1{font-size:clamp(1.5rem,3.4vw,2.1rem);line-height:1.2;margin:.45rem 0 .5rem;
+  letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+.lede{color:var(--muted);font-size:1.02rem;max-width:70ch}
+.meta{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.9rem}
+.tag{font-family:var(--font-mono);font-size:.72rem;padding:.26rem .6rem;
+  border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+.tag b{color:var(--text);font-weight:600}
+
+h2{font-size:1.2rem;margin:2.6rem 0 .9rem;padding-left:.6rem;
+  border-left:4px solid var(--accent);font-weight:700}
+h3{font-size:1.02rem;margin:1.8rem 0 .5rem;font-weight:650}
+h4{font-size:.94rem;margin:1.2rem 0 .4rem;font-weight:650;color:var(--muted)}
+p,li{max-width:76ch}
+.muted{color:var(--muted)}
+strong{font-weight:650}
+
+code{font-family:var(--font-mono);font-size:.87em;background:var(--code-bg);
+  padding:.1em .35em;border-radius:4px;border:1px solid var(--border)}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
+  padding:.9rem 1rem;overflow-x:auto;font-size:.83rem;line-height:1.6;margin:.6rem 0}
+pre code{background:none;border:none;padding:0;font-size:1em}
+
+/* ── 낭독 카드 ── */
+.step{background:var(--surface);border:1px solid var(--border);border-radius:10px;
+  padding:1rem 1.15rem 1.15rem;margin:1.4rem 0;box-shadow:var(--shadow)}
+.step > .where{display:block;font-family:var(--font-mono);font-size:.74rem;
+  color:var(--accent-strong);font-weight:600;margin-bottom:.5rem}
+.step > .where .sym{color:var(--muted);font-weight:400}
+.step h3{margin-top:0}
+.say{margin:.7rem 0 0}
+.say p{margin:.55rem 0}
+.stepnum{display:inline-block;font-family:var(--font-mono);font-size:.72rem;
+  background:var(--accent);color:#fff;border-radius:999px;padding:.12rem .55rem;
+  margin-right:.45rem;font-weight:700}
+
+/* ── 각주 상자들 ── */
+.box{border-radius:8px;padding:.75rem 1rem;margin:.9rem 0;border:1px solid var(--border)}
+.box p:first-child{margin-top:0} .box p:last-child{margin-bottom:0}
+.gram{background:var(--gram-bg);border-color:var(--gram-border)}
+.gram > b:first-child{color:var(--gram);font-family:var(--font-mono);font-size:.78rem;
+  letter-spacing:.04em;display:block;margin-bottom:.3rem}
+.why{background:var(--note-bg);border-color:var(--note)}
+.why > b:first-child{color:var(--note);display:block;margin-bottom:.3rem;font-size:.85rem}
+.warn{background:var(--warn-bg);border-color:var(--warn)}
+.warn > b:first-child{color:var(--warn);display:block;margin-bottom:.3rem;font-size:.85rem}
+.risk{background:var(--risk-bg);border-color:var(--risk)}
+.risk > b:first-child{color:var(--risk);display:block;margin-bottom:.3rem;font-size:.85rem}
+.ok{background:var(--ok-bg);border-color:var(--ok)}
+.ok > b:first-child{color:var(--ok);display:block;margin-bottom:.3rem;font-size:.85rem}
+
+/* ── 표 ── */
+table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem;display:block;overflow-x:auto}
+th,td{border:1px solid var(--border);padding:.5rem .7rem;text-align:left;vertical-align:top}
+th{background:var(--surface-2);font-weight:650}
+td code{white-space:nowrap}
+
+/* ── 카드 목록(인덱스) ── */
+.cards{display:grid;gap:.8rem;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));margin:1.2rem 0}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;
+  padding:.9rem 1rem;box-shadow:var(--shadow);text-decoration:none;color:inherit;display:block}
+.card:hover{border-color:var(--accent)}
+.card b{display:block;font-size:.98rem;margin-bottom:.25rem}
+.card span{color:var(--muted);font-size:.86rem;display:block;line-height:1.5}
+.card .num{font-family:var(--font-mono);font-size:.72rem;color:var(--accent);font-weight:700}
+
+/* ── 흐름도(순수 CSS) ── */
+.flow{margin:1.2rem 0;padding:0;list-style:none;counter-reset:flow}
+.flow li{position:relative;padding:.55rem 0 .55rem 2.3rem;border-left:2px solid var(--border);
+  margin-left:.7rem;max-width:76ch}
+.flow li::before{counter-increment:flow;content:counter(flow);position:absolute;left:-.85rem;top:.5rem;
+  width:1.7rem;height:1.7rem;border-radius:50%;background:var(--accent);color:#fff;
+  font-family:var(--font-mono);font-size:.75rem;font-weight:700;display:flex;
+  align-items:center;justify-content:center}
+.flow li:last-child{border-left-color:transparent}
+
+nav.crumbs{font-size:.85rem;color:var(--muted);margin-bottom:1.2rem}
+nav.crumbs a{color:var(--muted)}
+footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
+  color:var(--faint);font-size:.85rem}
+.pager{display:flex;justify-content:space-between;gap:1rem;margin-top:2.4rem;
+  padding-top:1.2rem;border-top:1px solid var(--border);font-size:.9rem}

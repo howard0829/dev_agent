@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>연결의 수명 · DeepAssist</title>
+<link rel="stylesheet" href="reading.css">
+</head>
+<body>
+<div class="wrap">
+
+<nav class="crumbs"><a href="index.html">코드 읽기 가이드</a> › 05 연결의 수명</nav>
+
+<header class="masthead">
+  <span class="kick">READING GUIDE · 05</span>
+  <h1>연결의 수명 — 붙고, 살아 있음을 확인하고, 끊기고, 되붙는다</h1>
+  <p class="lede">서버와 내 노트북은 <b>인터넷 너머</b>에 있다. 그 사이에는 회사 방화벽·프록시·게이트웨이가 끼어 있다.
+  이 편은 “끊김을 예외가 아니라 <b>상수</b>로 다루는” 코드를 읽는다.
+  왜 살아있음 확인 장치가 <b>세 겹</b>인지, 끊기면 정확히 무엇이 죽는지.</p>
+  <div class="meta">
+    <span class="tag">서버 <b>main.py · config.py · handler.py · bridge.py</b></span>
+    <span class="tag">클라 <b>ws-client.ts · extension.ts</b></span>
+  </div>
+</header>
+
+<h2>0. 먼저 — WebSocket이 뭔가</h2>
+
+<div class="box why">
+  <b>보통의 웹 통신과 다른 점</b>
+  <p>웹페이지를 열 때는 “요청 → 응답 → 끝”이다. 편지를 부치고 답장을 받는 것과 같다.</p>
+  <p>WebSocket은 <b>전화선을 깔아 두는 것</b>이다. 한 번 연결하면 그 통로가 계속 열려 있고,
+  <b>양쪽 다 아무 때나 먼저 말을 걸 수 있다.</b></p>
+  <p>이 프로젝트에는 이게 꼭 필요하다. 서버가 “파일 좀 읽어 주세요”라고
+  <b>먼저 말을 걸어야</b> 하기 때문이다(위임). 편지 방식으로는 불가능하다.</p>
+  <p>대신 대가가 있다: <b>전화선은 끊긴다.</b> 그리고 더 나쁜 것은 —
+  <b>끊겼는데 끊긴 줄 모르는 경우가 있다.</b></p>
+</div>
+
+<h2>1. ★ 왜 살아있음 확인이 세 겹인가</h2>
+
+<p>연결이 “살아 있다”는 것을 확인하는 장치가 <b>서로 다른 층에 셋</b> 있다.
+이걸 모르면 “왜 끊겼는지”를 영원히 못 찾는다 — 실제로 못 찾은 적이 있다.</p>
+
+<table>
+<thead><tr><th>층</th><th>누가</th><th>주기</th><th>안 오면</th><th>설정</th></tr></thead>
+<tbody>
+<tr><td><b>①<br>프로토콜 PING</b></td><td>웹서버(uvicorn)가 <b>자동으로</b></td><td>20초</td>
+    <td>60초 안에 응답 없으면 <b>서버가 연결을 끊는다</b></td>
+    <td><code>WS_PING_INTERVAL</code><br><code>WS_PING_TIMEOUT</code></td></tr>
+<tr><td><b>②<br>앱 ping</b></td><td>확장이 직접</td><td>15초(판정은 5초마다)</td>
+    <td>45초간 <b>아무 수신도 없으면</b> 확장이 스스로 끊고 재연결</td>
+    <td><code>ws-client.ts</code></td></tr>
+<tr><td><b>③<br>도구 heartbeat</b></td><td>확장이 <b>도구 실행 중에만</b></td><td>25초</td>
+    <td>서버가 그 도구 왕복을 포기(4편)</td>
+    <td><code>TOOL_TIMEOUT</code></td></tr>
+</tbody>
+</table>
+
+<div class="box risk">
+  <b>2026-08-27에 실제로 벌어진 일 — “코드에 안 보이는 값”이 범인이었다</b>
+  <p>사내 환경으로 옮긴 뒤 “도구는 끝났는데 아이콘이 계속 돈다”, “작업 중간에 끊긴다”는 신고가 쏟아졌다.
+  로컬에서는 재현되지 않았다.</p>
+  <p>범인은 <b>①번 층</b>이었다. 웹서버는 <b>아무도 설정하지 않아도</b> 20초마다 PING을 보내고
+  20초(기본값) 안에 답이 없으면 스스로 끊는다. 그런데 <b>그 값이 코드 어디에도 안 적혀 있어서</b>
+  아무도 이 층을 의심하지 못했다. 프록시가 조금만 느려도 이 층이 먼저 연결을 죽였던 것이다.</p>
+  <p>고친 방식이 이 저장소답다 — <b>기본값에 의존하지 않고 코드에 명시</b>했다.</p>
+  <pre><code># config.py
+WS_PING_INTERVAL = max(0.0, float(os.getenv("DEEPASSIST_WS_PING_INTERVAL", "20")))
+WS_PING_TIMEOUT  = max(0.0, float(os.getenv("DEEPASSIST_WS_PING_TIMEOUT", "60")))
+
+# main.py — uvicorn에 명시적으로 넘긴다
+uvicorn.run(app, …, ws_ping_interval=config.WS_PING_INTERVAL or None,
+                    ws_ping_timeout=config.WS_PING_TIMEOUT or None)</code></pre>
+  <p><b>교훈</b>: 문제를 못 찾는 이유가 “원인이 어렵다”가 아니라 <b>“원인이 보이지 않는 곳에 있다”</b>일 때가 있다.
+  그때 할 일은 또 다른 추측이 아니라 <b>보이게 만드는 것</b>이다.</p>
+</div>
+
+<div class="box gram">
+  <b><code>max(0.0, float(...))</code>와 <code>or None</code></b>
+  <p><code>max(0.0, x)</code>는 “음수면 0으로 만든다”. 왜? 웹서버의 대기 코드가
+  <code>await asyncio.sleep(간격)</code>인데 <b>음수를 주면 즉시 깨어나는 무한 루프</b>가 되어
+  서버를 통째로 잡아먹는다. <b>오타 하나로 서버가 죽는 설정은 남겨 두지 않는다.</b></p>
+  <p><code>config.WS_PING_INTERVAL or None</code>은 “0이면 <code>None</code>으로 바꿔 넘긴다”.
+  이 웹서버에서 <code>None</code>은 “이 기능을 꺼라”라는 뜻이라, <b>0을 “끄기”로 쓸 수 있게</b> 하는 변환이다.</p>
+</div>
+
+<h3>②번 층이 잡는 것 — “half-open”</h3>
+
+<div class="box why">
+  <b>끊겼는데 끊긴 줄 모르는 상태</b>
+  <p>전화기는 “통화 중”이라고 표시하는데 상대는 이미 없는 상태. 네트워크에서 실제로 일어난다
+  (중간 장비가 조용히 연결을 버렸을 때).</p>
+  <p>이때 <code>send()</code>는 <b>오류 없이 성공한다.</b> 보낸 데이터는 허공으로 사라진다.
+  UI는 계속 “연결됨”을 표시한다. 사용자는 왜 아무 반응이 없는지 모른다.</p>
+  <p>유일한 해결책은 <b>“일정 시간 아무것도 안 들어오면 죽은 것으로 간주한다”</b>이다.</p>
+</div>
+
+<div class="step">
+  <span class="where">deepassist-vscode/src/connection/ws-client.ts <span class="sym">· startPingPong</span></span>
+<pre><code>private readonly pingIntervalMs = 15000;      // ping을 보내는 주기
+private readonly livenessTickMs = 5000;       // 살아있나 검사하는 주기
+private readonly deadAfterMs = 45000;         // 이 시간 무수신이면 죽은 연결
+
+private startPingPong(): void {
+    this.pingTimer = setInterval(() =&gt; {
+        const t = Date.now();
+        if (t - this.lastPongAt &gt; this.deadAfterMs) {
+            console.warn('pong 무응답 — half-open 연결로 판정, 강제 재연결');
+            this.stopPingPong();
+            this.closeSocket();
+            this.connected = false;
+            this.notifyState();
+            this.scheduleReconnect();
+            return;
+        }
+        if (t - this.lastPingSentAt &gt;= this.pingIntervalMs) {
+            this.lastPingSentAt = t;
+            this.send('ping', '', {});
+        }
+    }, this.livenessTickMs);
+}</code></pre>
+  <div class="say">
+    <p><b>보내는 주기(15초)와 검사하는 주기(5초)가 다르다.</b> 이게 이 코드의 핵심이고,
+    주석에 “같은 값으로 묶지 말 것”이라고 경고까지 붙어 있다.</p>
+    <p>왜냐면 예전에는 30초 타이머 <b>하나</b>가 둘을 겸했다. 그러면 “45초 무응답”이라는 기준을
+    30초마다만 검사하므로 실제 감지는 30초·60초·<b>90초</b> 중 90초에 일어난다.
+    “최대 45초 안에 감지”라고 믿었지만 <b>코드는 그렇게 동작하지 않았다.</b></p>
+    <p>검사를 5초마다로 잘게 쪼개면 감지 지연이 기준값과 거의 같아진다.</p>
+  </div>
+  <div class="box ok">
+    <b>어떤 수신이든 생존 신호로 인정한다</b>
+    <pre><code>private handleMessage(msg: WSMessage): void {
+    if (msg.type === 'ping') { this.send('pong', '', {}); return; }
+    this.lastPongAt = Date.now();       // ← pong뿐 아니라 **모든** 수신이 생존 증거
+    …
+}</code></pre>
+    <p><code>pong</code>만 생존 신호로 치면, AI 답변이 활발히 흘러오는 도중에도
+    “pong이 안 왔다”고 끊어 버릴 수 있다. <b>글자가 흘러오고 있다는 것 자체가 살아있다는 증거</b>다.</p>
+  </div>
+</div>
+
+<h2>2. 붙는 순간 — 핸드셰이크</h2>
+
+<div class="step">
+  <span class="where">deepassist/ws/handler.py <span class="sym">· WSHandler.handle</span>(앞부분)</span>
+<pre><code>await self.ws.accept()
+bridge = AsyncBridge(self.ws)
+session = Session(bridge)
+orchestrator = Orchestrator()
+
+init_payload = {
+    "config": {
+        "model": config.DEEPASSIST_MODEL,
+        "permission_mode": config.PERMISSION_MODE,
+        "providers": config.llm_providers(),
+        "default_provider": config.DEFAULT_PROVIDER,
+    },
+}
+manifest = await _read_manifest_safely()          # 새 확장 버전이 올라와 있나?
+if manifest:
+    init_payload["client_update"] = client_dist.update_payload(manifest)
+await bridge.send(MT.SESSION_INIT, init_payload)</code></pre>
+  <div class="say">
+    <p>접속하는 사람마다 <b>브리지 하나, 세션 하나</b>가 새로 만들어진다.
+    (전역 변수가 아니라 여기서 만들어진다는 점이 중요하다 — 3편의 “상태는 세션이 소유한다”.)</p>
+    <p>그리고 <b>첫 인사</b>(<code>session_init</code>)를 보낸다. 여기에 서버 설정과
+    “새 확장 버전이 있다”는 소식이 함께 실린다.</p>
+  </div>
+  <div class="box why">
+    <b>업데이트 확인을 왜 여기에 끼워 넣었나</b>
+    <p>폐쇄망이라 확장 마켓플레이스가 없다. 그래서 서버가 직접 새 버전을 나눠 준다.
+    그런데 <b>“몇 분마다 확인하기” 같은 장치를 새로 만들지 않았다.</b>
+    이미 접속·재접속마다 오는 이 인사에 <b>항목 하나를 얹은 것</b>이다.</p>
+    <p>구버전 확장은 모르는 항목을 그냥 무시하므로 아무 문제가 없다.
+    이것이 이 저장소의 통신 규칙이다: <b>“항목은 추가만 한다, 바꾸거나 지우지 않는다.”</b></p>
+  </div>
+  <div class="box warn">
+    <b><code>_read_manifest_safely</code> — 부가 기능이 접속을 막으면 안 된다</b>
+    <pre><code>async def _read_manifest_safely():
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(client_dist.read_manifest, config.CLIENT_DIST_DIR),
+            timeout=client_dist.MANIFEST_READ_TIMEOUT)
+    except asyncio.TimeoutError:
+        logger.warning("클라이언트 배포본 읽기가 %.0fs 내 끝나지 않음 — 이번 접속은 건너뜀 …")
+    except Exception:
+        logger.warning("클라이언트 배포본 읽기 실패 — 이번 접속은 건너뜀", exc_info=True)
+    return None</code></pre>
+    <p>세 겹의 방어가 한 함수에 있다.
+    ① <code>to_thread</code> — 파일 읽기로 <b>모든 사용자</b>의 서버가 멈추지 않게.
+    ② <code>wait_for</code> — 응답 없는 네트워크 드라이브에 걸려도 시간 안에 포기.
+    ③ <code>except Exception</code> + <code>exc_info=True</code> — 무슨 일이 나도 접속은 되게,
+    <b>단 오류 전문은 로그에 남긴다</b>.</p>
+    <p>주석에 <b>“이것은 우회가 아니다”</b>라고 명시돼 있고, 심지어 <b>남은 한계</b>까지 적혀 있다
+    (“<code>to_thread</code>는 취소해도 <b>스레드는 계속 매달려 있다</b>”). <b>덮은 게 아니라 영향 범위를 좁힌 것이고,
+    그 사실을 숨기지 않았다</b>는 뜻이다.</p>
+  </div>
+</div>
+
+<h2>3. 끊기는 순간 — 서버가 하는 정리</h2>
+
+<p>연결이 끊기면 서버의 수신 반복문이 예외로 빠져나오고, <code>finally</code>가 실행된다.
+<b>여기가 이 프로젝트에서 가장 조심스럽게 쓰인 코드 중 하나</b>다.</p>
+
+<div class="step">
+  <span class="where">deepassist/ws/handler.py <span class="sym">· handle의 finally</span></span>
+<pre><code>finally:
+    tasks = {t for t in ([run_task] if run_task is not None else []) + retired}
+    for t in tasks:
+        if not t.done():
+            t.cancel()                       # ① 실행 중인 턴을 취소한다
+    bridge.close()                           # ② 대기 중인 위임 보관함을 전부 오류로 채운다
+    settled = True
+    if tasks:
+        done, alive = await asyncio.wait(tasks, timeout=_RUN_TASK_CLEANUP_SECONDS)
+        for t in done:
+            with contextlib.suppress(BaseException):
+                t.result()                   # ③ 예외를 "회수"한다
+        if alive:
+            settled = False
+            logger.warning("실행 태스크 %d개가 %.0fs 내 정리되지 않아 백그라운드로 남김", …)
+            for t in alive:
+                t.add_done_callback(_swallow_result)
+    if settled:
+        session.release()                    # ④ 서버에 남은 대화 기록을 지운다
+    else:
+        logger.warning("실행 태스크 정리 미완 — 세션 트랜스크립트 회수 보류 …")</code></pre>
+  <div class="say">
+    <p><b>①</b> 끊기면 그 턴은 <b>취소</b>된다. 이어서 하지 않는다 — 이건 의도적 결정이다(아래 상자).</p>
+    <p><b>②</b> 도구 결과를 기다리며 잠들어 있는 코드들에게 “연결이 끊겼다”는 오류를 넣어 깨운다.
+    안 깨우면 <b>영원히 잠든 채</b> 남는다.</p>
+    <p><b>③</b> <code>t.result()</code>가 이상해 보인다 — 결과를 받아서 아무것도 안 한다.
+    이건 <b>“예외를 회수한다”</b>는 파이썬 특유의 작업이다. 취소된 작업의 예외를 아무도 확인하지 않으면,
+    나중에 파이썬이 <b>“이 예외를 아무도 안 봤다”며 터미널에 긴 오류 문구를 뱉는다.</b>
+    정상 종료인데 오류처럼 보여서 진짜 버그와 구분이 안 된다. 그래서 미리 “봤다”고 표시하는 것.</p>
+    <p><b>④</b> 대화 기록 삭제. <b>단, ③에서 다 안 끝났으면 지우지 않는다.</b>
+    아직 살아 있는 AI가 기록 중인 파일을 빼앗으면 그쪽에서 오류가 난다.
+    <b>“파일 하나 남기는 편이 안전하다”</b>는 판단이다.</p>
+  </div>
+  <div class="box why">
+    <b>왜 대화 기록을 지우나</b>
+    <p>AI SDK는 대화 전문을 서버 디스크에 파일로 남긴다. 연결이 끝나면 그 기록은 <b>기능적으로 쓸모가 없다</b>
+    (다음 접속은 새 세션이라 이어받지 못한다). 그런데 안 지우면 <b>접속할 때마다 모든 사용자의 대화 전문과
+    파일 내용이 서버에 무기한 쌓인다.</b> 실측으로 세션 하나가 49MB를 남긴 사례가 있다.</p>
+    <p>삭제 코드(<code>session.release</code>)를 보면 얼마나 조심하는지 알 수 있다 —
+    지울 대상 이름이 <b>정확히 UUID 형식인지</b> 확인하고, <b>심볼릭 링크는 제외</b>하고,
+    <b>진짜 경로가 그 폴더 안인지 다시 확인</b>한다. 애매하면 <b>지우지 않는다.</b>
+    <b>실패 방향을 한쪽으로 고정</b>하는 것이다 — 최악이 “하나 남김”이지 “남의 것 삭제”가 되지 않게.</p>
+  </div>
+</div>
+
+<div class="box risk">
+  <b>결정: 끊기면 턴을 되살리지 않는다 (ADR-0007)</b>
+  <p>“재연결하면 하던 작업을 이어서 하면 되지 않나?”라는 생각이 자연스럽다. 그런데 이 저장소는
+  <b>일부러 그렇게 하지 않기로 결정</b>했고, 그 이유를 <a href="../adr/0007-interrupt-over-resume.html">ADR-0007</a>에 남겼다.</p>
+  <p>핵심은 <b>“애매한 상태를 만들지 않는다”</b>이다. 끊긴 사이에 AI가 무엇을 했는지, 파일이 어디까지 고쳐졌는지
+  서버도 모른다. 그 상태에서 이어붙이면 <b>사용자는 무슨 일이 일어났는지 영영 알 수 없다.</b>
+  차라리 <b>“끊겼다, 이 턴은 취소됐다”라고 분명히 말하는 것</b>이 낫다는 판단이다.</p>
+</div>
+
+<h2>4. 되붙는 순간 — 클라이언트의 재연결</h2>
+
+<div class="step">
+  <span class="where">deepassist-vscode/src/connection/ws-client.ts <span class="sym">· scheduleReconnect</span></span>
+<pre><code>private scheduleReconnect(): void {
+    this.clearReconnectTimer();                       // [R1] 기존 예약을 반드시 취소
+    let delay: number;
+    if (this.reconnectAttempts &lt; this.maxBurstAttempts) {
+        delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), this.burstMaxDelay);
+        this.reconnectAttempts++;                     // 1s,2s,4s,8s,16s,30s,30s…
+    } else {
+        delay = this.idlePollDelay;                   // 60초 간격 무한 재시도
+        this.isPolling = true;
+        if (!this.notifiedPollingOnce) { … 알림 한 번만 … }
+    }
+    this.reconnectTimer = setTimeout(async () =&gt; { await this.connect(); }, delay);
+}</code></pre>
+  <div class="say">
+    <p><b>지수 백오프</b>라는 흔한 기법이다. 실패할수록 <b>기다리는 시간을 2배씩 늘린다.</b>
+    서버가 잠깐 재시작 중이면 1초 뒤에 붙지만, 정말 죽었으면 계속 두드려 봐야 소용없으니 간격을 벌린다.</p>
+    <p>10번 실패하면 <b>60초 간격 무한 재시도</b>로 넘어간다. 포기하지는 않는다 —
+    점심 먹고 왔더니 저절로 붙어 있는 것이 사용자에게 낫기 때문이다.
+    대신 <b>알림은 한 번만</b> 띄운다(<code>notifiedPollingOnce</code>).</p>
+  </div>
+  <div class="box risk">
+    <b>[R1] 주석이 알려주는 사고 — 재연결이 “증식”했다</b>
+    <p>예전에는 <code>clearReconnectTimer()</code>를 안 부르고 타이머 핸들을 그냥 덮어썼다.
+    그러면 <b>이전 타이머가 취소되지 않은 채 살아 있다.</b> 그게 또 재연결을 걸고, 그게 또…</p>
+    <p>결과: 재연결 체인이 <b>병렬로 증식</b>하고, 시도 횟수가 배로 빨리 올라 백오프가 폭주하고,
+    <b>소켓이 여러 개 동시에 열려 서버에 한 사람의 세션이 2~3개씩</b> 생겼다.</p>
+    <p>이 파일의 주석에는 <code>[R1]</code>~<code>[R4]</code> 번호가 붙어 있는데, <b>전부 이런 실제 사고의 기록</b>이다.</p>
+  </div>
+</div>
+
+<h3>같은 종류의 함정 — “낡은 소켓”</h3>
+
+<pre><code>const isCurrent = () =&gt; this.ws === sock;
+
+sock.onclose = () =&gt; {
+    if (!isCurrent()) { reject(new Error('연결 시도가 대체됨')); return; }
+    this.connected = false;
+    this.scheduleReconnect();
+};</code></pre>
+
+<div class="box warn">
+  <b>[R2] 버려진 소켓이 살아있는 연결을 죽인다</b>
+  <p>재연결하면 새 소켓이 생기고 옛 소켓은 버려진다. 그런데 <b>버려진 소켓이 뒤늦게 “나 닫혔어!”</b>라고 알린다.
+  그 알림을 그대로 처리하면 <b>방금 성공한 새 연결을 <code>connected=false</code>로 뒤집고</b>
+  ping도 끄고 재연결까지 건다. 결과는 “연결됐다고 표시되는데 아무것도 전송이 안 되는” 기묘한 상태.</p>
+  <p>그래서 <b>모든 콜백의 첫 줄이 “내가 아직 현역인가?”</b>다. 2편에서 본 그 <code>isCurrent()</code>다.</p>
+</div>
+
+<h2>5. 끊김 때문에 잃을 뻔한 것 — 도구 결과 보관</h2>
+
+<div class="box risk">
+  <b>2026-08-27 사고 — 스피너가 영원히 도는 이유</b>
+  <p>도구가 사용자 PC에서 <b>정상적으로 완료</b>됐는데, 그 순간 연결이 끊겨 있었다.
+  예전 코드는 <code>send()</code>가 실패하면 <b>메시지를 조용히 버렸다.</b>
+  서버는 결과를 영원히 못 받고, 화면의 도구 카드는 <b>끝없이 돌았다.</b></p>
+</div>
+
+<div class="step">
+  <span class="where">deepassist-vscode/src/connection/ws-client.ts <span class="sym">· holdIfCritical · flushUnsent</span></span>
+<pre><code>private holdIfCritical(type: MessageType, message: WSMessage): void {
+    if (type !== 'tool_result') return;              // ← 보관하는 것은 이것 하나뿐
+    …
+    this.unsentToolResults.push({ at: now, message });
+    this.log(`⚠️ tool_result 전송 실패 — 재연결 후 재전송 대기 …`);
+}
+
+private flushUnsent(): void {                        // 재연결 직후 onopen에서 호출
+    …
+    this.log(`재연결 — 보관하던 tool_result ${sent}건 재전송`
+        + ' (서버는 새 세션이라 부수효과 흡수용이다 — 중단된 턴은 되살아나지 않는다)');
+}</code></pre>
+  <div class="say">
+    <p><b>보관하는 것이 <code>tool_result</code> 하나뿐</b>인 게 핵심이다.
+    이것만이 <b>“사용자 PC에서 이미 일어난 일”의 보고서</b>이기 때문이다. 버리면 서버는 그 파일 수정을 영영 모른다.</p>
+    <p>반대로 <code>ping</code>이나 <code>tool_progress</code>는 <b>보관하지 않는다.</b>
+    다음 주기에 어차피 다시 나가고, 큐에 넣으면 재연결 순간 <b>낡은 하트비트가 쏟아진다.</b></p>
+    <p><code>maxUnsent = 20</code>(개수 상한)과 <code>unsentTtlMs = 120000</code>(2분 유효기간)도 있다.
+    무한히 쌓이거나 의미 없이 오래된 것을 보내지 않기 위해서다.</p>
+  </div>
+  <div class="box ok">
+    <b>이 코드가 정직한 지점</b>
+    <p>로그 문구를 보라: <b>“서버는 새 세션이라 부수효과 흡수용이다 — 중단된 턴은 되살아나지 않는다.”</b></p>
+    <p>재전송해도 <b>턴은 복구되지 않는다.</b> 서버는 그 결과를 “주인 없는 결과”로 받아
+    파일 수정 사실만 흡수할 뿐이다(4편). 코드 주석에도 <b>“이건 유실 은폐가 아니라 완화이고,
+    근본 해결은 끊김을 견디는 턴 재개 설계다(미구현)”</b>라고 적혀 있다.</p>
+    <p><b>부분적인 해결을 완전한 해결처럼 말하지 않는 것</b> — 이 저장소가 지키는 규율이다.</p>
+  </div>
+</div>
+
+<h2>6. 재연결 직후 다시 해야 하는 일들</h2>
+
+<pre><code>wsClient.onConnectionChange((info) =&gt; {
+    statusBar.setConnected(info.connected);
+    chatController.notifyConnection(info);
+
+    if (!info.connected) {
+        const n = toolExecutor.cancelAll();          // ① 끊기면 내 PC의 작업을 스스로 중단
+        if (n &gt; 0) logger.log(`연결 끊김 — 실행 중이던 위임 도구 ${n}건 중단`);
+    }
+
+    if (info.connected) {
+        void (async () =&gt; {                          // ② 붙으면 환경 정보를 다시 보낸다
+            const meta = await buildWorkspaceMetadata();
+            meta.client_version = String(context.extension?.packageJSON?.version || '');
+            if (!wsClient.isConnected) return;        // 실측하는 동안 또 끊겼을 수 있다
+            wsClient.sendWorkspaceMetadata(meta);
+        })();
+    }
+});</code></pre>
+
+<div class="box why">
+  <b>① 끊기면 왜 클라이언트가 스스로 중단하나</b>
+  <p>4편에서 서버가 <code>tool_cancel</code>로 “포기했다”고 알려 준다고 했다.
+  그런데 <b>끊긴 뒤에는 그 통지를 보낼 통로가 없다.</b>
+  클라이언트가 스스로 정리하지 않으면, <b>결과를 받을 사람이 아무도 없는 빌드가 사용자 PC에서 계속 돈다.</b></p>
+</div>
+
+<div class="box why">
+  <b>② 왜 <code>void (async () =&gt; {…})()</code>라는 이상한 모양인가</b>
+  <p>이 콜백은 <code>async</code>가 아니다(그렇게 만들면 부르는 쪽이 결과를 버려서 오류가 새어 나간다).
+  그런데 안에서 <code>await</code>를 써야 한다. 그래서 <b>즉석에서 async 함수를 만들어 바로 호출</b>하고
+  앞에 <code>void</code>를 붙여 “기다리지 않고 던져두는 게 의도적이다”라고 표시한 것이다.</p>
+  <p>그리고 환경 정보 수집(<code>buildWorkspaceMetadata</code>)이 왜 비동기냐면 —
+  셸 종류와 파이썬 위치를 <b>실제로 실행해서 확인</b>하기 때문이다.
+  동기로 하면 그동안 <b>VSCode 전체가 멈춘다</b>(타이핑·자동완성·다른 확장까지).
+  주석이 그 이유를 정확히 적어 두었다.</p>
+</div>
+
+<h2>7. 서버가 자기 건강을 스스로 재는 장치</h2>
+
+<div class="step">
+  <span class="where">deepassist/main.py <span class="sym">· _loop_lag_monitor</span></span>
+<pre><code>async def _loop_lag_monitor(interval, warn):
+    loop = asyncio.get_running_loop()
+    worst = 0.0
+    while True:
+        t0 = loop.time()
+        await asyncio.sleep(interval)          # 1초 자라고 했는데
+        lag = loop.time() - t0 - interval      # 실제로는 몇 초 잤나?
+        if lag &lt;= warn:
+            continue
+        if lag &gt; worst:
+            worst = lag
+            logger.warning("이벤트 루프 정체 %.2fs … 이 동안 모든 세션의 위임 왕복·"
+                           "heartbeat·중지가 멈춘다. 동기 CPU/IO나 무거운 지연 import를 "
+                           "asyncio.to_thread로 옮길 것.", lag, warn)</code></pre>
+  <div class="say">
+    <p>아이디어가 단순하고 훌륭하다. <b>“1초 자겠다”고 했는데 3초 만에 깨어났다면, 그 2초 동안 서버가 막혀 있었던 것</b>이다.
+    그 지연을 그대로 측정한다.</p>
+    <p>왜 필요하냐면, 서버가 막히면 <b>내 세션이 아니라 모든 사람</b>의 도구 왕복·심장박동·중지 버튼이 함께 멈추고,
+    ①번 층의 PONG 처리까지 밀려 <b>연결이 끊긴다.</b>
+    즉 “서버가 잠깐 막혔다”가 “아무 이유 없이 끊겼다”로 나타난다.</p>
+    <p><code>if lag &gt; worst</code> — <b>최악 기록을 갱신할 때만</b> 경고를 올린다.
+    같은 정체가 매초 반복돼도 로그가 시끄러워지지 않게.</p>
+  </div>
+  <div class="box ok">
+    <b>주석의 마지막 문장이 이 저장소의 태도다</b>
+    <p><b>“이 태스크는 원인을 고치지 않는다. 다중 클라 문제는 단일 클라 테스트를 100% 통과하므로,
+    판별 수단이 없으면 다음 사고에서도 또 추측만 하게 된다 — 그걸 막는 계측이다.”</b></p>
+    <p>고치는 코드가 아니라 <b>보이게 하는 코드</b>를 일부러 넣었다는 선언이다.</p>
+  </div>
+</div>
+
+<h2>8. 이 편의 요약</h2>
+
+<table>
+<thead><tr><th>주제</th><th>핵심</th></tr></thead>
+<tbody>
+<tr><td>keepalive 3계층</td><td>웹서버(20s/60s) · 앱 ping(15s, 45s 무수신) · 도구 heartbeat(25s).
+  <b>어느 층이 끊었는지 모르면 원인을 못 찾는다</b></td></tr>
+<tr><td>기본값 명시</td><td>코드에 안 보이는 기본값이 범인일 수 있다 → <b>명시하고 로그로 노출</b></td></tr>
+<tr><td>half-open</td><td>끊겼는데 <code>send()</code>가 성공하는 상태. <b>무수신 시간</b>으로만 잡을 수 있다</td></tr>
+<tr><td>끊김 처리</td><td>턴은 <b>취소</b>(되살리지 않음, ADR-0007). 보관함은 오류로 깨우고, 기록은 <b>다 끝난 뒤에만</b> 지운다</td></tr>
+<tr><td>재연결</td><td>지수 백오프 → 무한 폴링. <b>낡은 타이머·낡은 소켓</b>이 최대의 함정</td></tr>
+<tr><td>결과 보관</td><td><code>tool_result</code>만 보관·재전송. <b>턴은 안 살아난다고 정직하게 로그에 적는다</b></td></tr>
+<tr><td>자가 계측</td><td>서버가 자기 정체 시간을 실측한다 — <b>고치는 코드가 아니라 보이게 하는 코드</b></td></tr>
+</tbody>
+</table>
+
+<div class="box ok">
+  <b>더 읽을 것</b>
+  <p><a href="../concepts/websocket-keepalive-layers.html">개념 · keepalive 3계층</a> ·
+  <a href="../observability/disconnect-triage.html">관측 · 끊김 진단</a> ·
+  <a href="../adr/0007-interrupt-over-resume.html">ADR-0007</a></p>
+</div>
+
+<div class="pager">
+  <a href="walkthrough-2-delegation.html">← 04 · 위임 왕복</a>
+  <a href="walkthrough-4-config.html">06 · 설정 한 줄의 여행 →</a>
+</div>
+
+</div>
+</body>
+</html>
