@@ -27,7 +27,7 @@ import { ToolExecutor } from './executor/tool-executor';
 import { resolveWorkspace } from './util/workspace-default';
 import { buildWorkspaceMetadata } from './util/workspace-metadata';
 import { UpdateNotifier } from './update/update-notice';
-import { showFile, showDiff, focusFileColumn } from './util/editor-target';
+import { openEditedFile, showFile, showDiff, focusFileColumn } from './util/editor-target';
 
 /**
  * 빌드 시점에 주입되는 기본 서버 URL. `esbuild.js`가 리포 `.env`의 `GTAS_SERVER_URL`을
@@ -198,9 +198,9 @@ export async function activate(context: vscode.ExtensionContext) {
                 const uri = vscode.Uri.file(
                     path.resolve(workspace, msg.payload.arguments.file_path)
                 );
-                // 채팅이 에디터에 있으면 그 그룹을 피해 연다(가림 방지). 턴 진행 중이므로
-                // 포커스는 뺏지 않는다 — 사용자가 채팅에 입력하던 커서를 잃지 않게.
-                await showFile(uri, { preview: true, preserveFocus: true });
+                // 채팅이 에디터에 있으면 그 그룹을 피해 열고, 그 경우에만 포커스를 뺏지
+                // 않는다(턴 중 커서 유지). 사이드바 모드는 종전과 동일 — openEditedFile 주석.
+                await openEditedFile(uri);
             } catch (_) { /* 무시 */ }
         }
     });

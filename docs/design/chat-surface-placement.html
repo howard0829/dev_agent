@@ -271,7 +271,7 @@
           </tr>
           <tr>
             <td><b>D8</b></td>
-            <td>포커스 정책을 나눈다 — <b>자동 열기</b>(Write/Edit 직후)는 <code>preserveFocus: true</code>, <b>사용자가 카드를 클릭</b>한 열기는 <code>false</code></td>
+            <td>포커스 정책을 나눈다 — <b>자동 열기</b>(Write/Edit 직후)는 <code>preserveFocus: true</code>, <b>사용자가 카드를 클릭</b>한 열기는 <code>false</code>. ⚠ 단 <b>채팅이 에디터에 있을 때만</b> 적용한다(구현: <code>openEditedFile</code>)</td>
             <td>턴 진행 중에 포커스를 뺏으면 사용자가 채팅에 입력하던 중 커서를 잃는다. 명시적 클릭은 의도가 분명하므로 포커스를 준다.</td>
           </tr>
         </tbody>
@@ -321,15 +321,18 @@ chatColumns() = tabGroups.all
 <span class="c">// 파일을 열 컬럼. undefined = 채팅이 에디터에 없음 → 호출부는 옵션을 얹지 않는다(= 종전 동작).</span>
 fileColumn():
   chat = chatColumns();  <span class="k">if</span> (chat.length === 0) <span class="k">return</span> <span class="s">undefined</span>
+  active = tabGroups.activeTabGroup
+  <span class="k">if</span> (!chat.includes(active.viewColumn)) <span class="k">return</span> active.viewColumn      <span class="c">// 가릴 일 없으면 배치를 안 바꾼다</span>
   free = tabGroups.all.map(g =&gt; g.viewColumn).find(c =&gt; !chat.includes(c))  <span class="c">// 기존 그룹 재사용</span>
   <span class="k">return</span> free ?? (chat.includes(One) ? Two : One)                        <span class="c">// 유일 그룹이면 새 그룹</span>
 </pre>
     <ul class="plain">
       <li><b><code>undefined</code> 반환이 회귀 방지선이다.</b> 사이드바 모드에서는 <code>showTextDocument</code>에 넘기는 옵션 객체가 <b>수정 전과 완전히 동일</b>해진다.</li>
-      <li>공개 API는 넷 — <code>fileColumn()</code> · <code>showFile()</code>(<code>TextEditor</code>를 반환한다: <code>vscode_diff</code>의 임시 before 문서를 <code>editor.edit</code>로 채워야 한다) · <code>showDiff()</code> · <code>focusFileColumn()</code>.</li>
+      <li>공개 API는 다섯 — <code>fileColumn()</code> · <code>openEditedFile()</code>(자동 열기 전용) · <code>showFile()</code>(<code>TextEditor</code>를 반환한다: <code>vscode_diff</code>의 임시 before 문서를 <code>editor.edit</code>로 채워야 한다) · <code>showDiff()</code> · <code>focusFileColumn()</code>.</li>
       <li><code>vscode.diff</code>는 <b>4번째 인자로 <code>TextDocumentShowOptions</code></b>를 받으므로 diff 경로도 같은 규칙을 탄다(<code>showDiff</code>).</li>
       <li>⚠ <b><code>git.openChange</code>는 컬럼 인자가 없다</b> — 활성 그룹에 연다. 사용자가 채팅 안의 버튼을 눌렀으면 그 그룹이 활성이라 하필 이 경로가 가장 잘 덮인다. 그래서 호출 직전에 <code>focusFileColumn()</code>으로 <b>활성 그룹을 목표 컬럼으로 먼저 옮긴다</b>(<code>workbench.action.focus{First…Fourth}EditorGroup</code>). 사용자가 클릭한 경로이므로 포커스 이동이 자연스럽다.</li>
-      <li>포커스 정책(D8)은 그대로 — 자동 열기 <code>preserveFocus: true</code>, 카드 클릭 <code>false</code>. <code>preview: true</code>도 유지해 연속 편집에서 탭이 쌓이지 않는다.</li>
+      <li>포커스 정책(D8) — 자동 열기 <code>preserveFocus: true</code>, 카드 클릭 <code>false</code>. <code>preview: true</code>는 유지해 연속 편집에서 탭이 쌓이지 않는다.</li>
+      <li>⚠ <b>“종전 동작 그대로”는 옵션 객체까지 동일하다는 뜻이다.</b> 초판 구현은 <code>preserveFocus</code>를 무조건 걸어 <b>사이드바 사용자의 포커스 동작까지 바꿨다</b>(요청 범위 밖). 자동 열기를 <code>openEditedFile()</code>로 분리해 채팅이 에디터에 있을 때만 걸도록 고쳤고, <code>showDiff()</code>도 사이드바 모드에서는 빈 옵션 객체 대신 <b>인자 없이</b> 부른다. 같은 함정이 다음에도 생긴다 — 새 호출부를 추가할 때 <b>사이드바 모드에서 인자가 종전과 같은지</b>를 확인할 것.</li>
     </ul>
     <h3>그룹 잠금은 Phase 1.5로 미룸</h3>
     <p>D7(<code>lockEditorGroup</code>)은 <b>우리 코드가 열지 않는 파일</b>(LSP Go to Definition · 다른 확장 · Ctrl+클릭)을 위한 보완재다. 이번 요구(“수정된 파일이 active될 때”)는 헬퍼만으로 덮이고, 잠금은 <code>chat-panel.ts</code> 수정 + <code>unlockEditorGroup</code> 생명주기 + “잠금이 남아 파일이 안 열린다”는 새 실패 모드를 함께 들여온다. <b>넣지 않았다.</b> 도입 시 주의는 그대로 유효하다:</p>

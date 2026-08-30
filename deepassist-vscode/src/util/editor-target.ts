@@ -53,6 +53,11 @@ export function fileColumn(): vscode.ViewColumn | undefined {
     const chat = chatColumns();
     if (chat.length === 0) return undefined;
 
+    // 활성 그룹이 채팅 그룹이 아니면 **그대로 쓴다** — 가릴 일이 없으므로 배치를 바꾸지 않는다.
+    // (이게 없으면 3분할에서 사용자가 보던 그룹이 아니라 늘 첫 그룹으로 파일이 튄다.)
+    const active = vscode.window.tabGroups.activeTabGroup;
+    if (active && !chat.includes(active.viewColumn)) return active.viewColumn;
+
     // 채팅이 없는 기존 그룹을 우선 재사용한다 — 새 그룹을 남발하지 않는다.
     const free = vscode.window.tabGroups.all
         .map((group) => group.viewColumn)
@@ -81,6 +86,22 @@ export async function showFile(
     return vscode.window.showTextDocument(target, o);
 }
 
+/**
+ * 위임 도구(Write/Edit)가 고친 파일의 **자동 열기** 전용 진입점.
+ *
+ * ⚠ `preserveFocus`를 **채팅이 에디터에 있을 때만** 건다. 자동 열기가 포커스를 뺏지 않아야 하는
+ * 이유는 “파일이 채팅 옆 다른 그룹에 열리는데 커서까지 끌려간다”이므로, 사이드바 모드에는
+ * 해당하지 않는다. 무조건 걸면 **요청 범위 밖(사이드바 사용자)의 동작까지 바뀐다** —
+ * 사이드바 모드는 옵션 객체까지 수정 전과 동일하게 유지하는 것이 이 변경의 회귀 방지선이다.
+ */
+export async function openEditedFile(uri: vscode.Uri): Promise<vscode.TextEditor> {
+    const viewColumn = fileColumn();
+    if (viewColumn === undefined) {
+        return vscode.window.showTextDocument(uri, { preview: true });
+    }
+    return vscode.window.showTextDocument(uri, { preview: true, preserveFocus: true, viewColumn });
+}
+
 /** `vscode.diff`는 4번째 인자로 `TextDocumentShowOptions`를 받는다 — 같은 규칙을 태운다. */
 export async function showDiff(
     left: vscode.Uri,
@@ -89,7 +110,10 @@ export async function showDiff(
     opts: vscode.TextDocumentShowOptions = {},
 ): Promise<void> {
     const viewColumn = fileColumn();
-    const o = viewColumn === undefined ? opts : { ...opts, viewColumn };
+    // 사이드바 모드에서는 종전처럼 **옵션 인자 없이** 부른다(빈 객체를 새로 넘기지 않는다).
+    const o = viewColumn === undefined
+        ? (Object.keys(opts).length > 0 ? opts : undefined)
+        : { ...opts, viewColumn };
     await vscode.commands.executeCommand('vscode.diff', left, right, title, o);
 }
 
