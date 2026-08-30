@@ -157,7 +157,7 @@
       <span class="tag"><b>범위</b> · deepassist-vscode 단독</span>
       <span class="tag"><b>서버</b> · 변경 없음</span>
       <span class="tag"><b>배포</b> · package.json version 상향 필수</span>
-      <span class="tag"><b>Status</b> · 제안 · 2026-08-30</span>
+      <span class="tag"><b>Status</b> · Phase 1 <b>구현됨</b>(2026-08-30) · Phase 2 제안</span>
     </div>
   </header>
 
@@ -307,26 +307,36 @@
   <!-- 06 -->
   <section id="s6">
     <span class="kick">06 · Column</span>
-    <h2><a href="#s6" class="anchor">파일 열기 컬럼 규칙</a></h2>
-    <p>단일 헬퍼 <code>openBesideChat(uri, {preview, preserveFocus})</code>의 판정:</p>
-<pre class="code"><span class="c">// 1) 패널 없음 → 종전 동작(활성 그룹). 사이드바 모드는 가려질 일이 없다.</span>
-<span class="k">if</span> (!chatColumn) <span class="k">return</span> showTextDocument(uri, opts)
+    <h2><a href="#s6" class="anchor">파일 열기 컬럼 규칙 <span class="chip server">구현됨</span></a></h2>
+    <p>구현 SSOT는 <b><code>src/util/editor-target.ts</code></b>다. 초안은 <code>ChatPanelProvider</code>가 캐시한 <code>panel.viewColumn</code>을 헬퍼에 주입할 생각이었으나, 구현하면서 <b><code>vscode.window.tabGroups</code>를 직접 훑는 쪽</b>으로 바꿨다.</p>
+    <div class="callout">
+      <p class="ct">왜 provider가 아니라 tabGroups인가</p>
+      <p>채팅이 에디터 영역에 오는 경로는 <b>둘</b>이다 — <code>gtas.openChatInEditor</code>가 만든 panel(<code>gtas.chatPanel</code>)과, 사용자가 사이드바 뷰를 “Move DeepAssist into Editor Area”로 <b>끌어다 놓은 view</b>(<code>gtas.chatView</code>). 후자는 <code>ChatPanelProvider</code>가 존재조차 모르므로 provider에게 물으면 놓친다. 탭을 직접 훑으면 둘이 한 규칙으로 덮이고, 모듈이 자기완결이 되어 <b><code>handleModifiedFileAction</code>에 인자를 꿰지 않아도 된다</b>(그 함수는 모듈 레벨이고 <code>chatPanelProvider</code>는 <code>chatController</code>보다 나중에 생성된다). <b><code>panel.viewColumn</code>이 숨김 상태에서 <code>undefined</code>가 되는 함정도 함께 사라진다</b> — 컬럼 캐시가 불필요해졌다.</p>
+    </div>
+<pre class="code"><span class="c">// 채팅 webview가 떠 있는 컬럼들. 사이드바 모드면 빈 배열.</span>
+chatColumns() = tabGroups.all
+  .filter(g =&gt; g.tabs.some(t =&gt; t.input?.viewType 가 'gtas.chatPanel' | 'gtas.chatView' 를 포함))
+  .map(g =&gt; g.viewColumn)
 
-<span class="c">// 2) 패널이 컬럼 C에 있음 → C를 피한다</span>
-target = tabGroups.all.find(g =&gt; g.viewColumn !== C)?.viewColumn
-      ?? (C === ViewColumn.One ? ViewColumn.Two : ViewColumn.One)  <span class="c">// 채팅이 유일한 그룹이면 새 그룹</span>
-showTextDocument(uri, { ...opts, viewColumn: target })
+<span class="c">// 파일을 열 컬럼. undefined = 채팅이 에디터에 없음 → 호출부는 옵션을 얹지 않는다(= 종전 동작).</span>
+fileColumn():
+  chat = chatColumns();  <span class="k">if</span> (chat.length === 0) <span class="k">return</span> <span class="s">undefined</span>
+  free = tabGroups.all.map(g =&gt; g.viewColumn).find(c =&gt; !chat.includes(c))  <span class="c">// 기존 그룹 재사용</span>
+  <span class="k">return</span> free ?? (chat.includes(One) ? Two : One)                        <span class="c">// 유일 그룹이면 새 그룹</span>
 </pre>
     <ul class="plain">
-      <li>⚠ <code>panel.viewColumn</code>은 <b>패널이 숨겨지면 <code>undefined</code></b>가 된다. <code>onDidChangeViewState</code>에서 마지막 값을 캐시해 그걸 쓴다.</li>
-      <li><code>vscode.diff</code>는 <b>4번째 인자로 <code>TextDocumentShowOptions</code></b>를 받는다 — 같은 <code>target</code>을 넘겨 diff 경로도 동일 규칙을 태운다. <code>git.openChange</code>는 옵션을 못 받으므로 <b>D7의 그룹 잠금에 의존</b>한다.</li>
-      <li><code>vscode_diff</code> 경로가 <code>untitled:&lt;path&gt;.before</code>를 미리 띄우는 임시 문서도 같은 컬럼 규칙을 따른다(이미 <code>preserveFocus: true</code>다).</li>
+      <li><b><code>undefined</code> 반환이 회귀 방지선이다.</b> 사이드바 모드에서는 <code>showTextDocument</code>에 넘기는 옵션 객체가 <b>수정 전과 완전히 동일</b>해진다.</li>
+      <li>공개 API는 넷 — <code>fileColumn()</code> · <code>showFile()</code>(<code>TextEditor</code>를 반환한다: <code>vscode_diff</code>의 임시 before 문서를 <code>editor.edit</code>로 채워야 한다) · <code>showDiff()</code> · <code>focusFileColumn()</code>.</li>
+      <li><code>vscode.diff</code>는 <b>4번째 인자로 <code>TextDocumentShowOptions</code></b>를 받으므로 diff 경로도 같은 규칙을 탄다(<code>showDiff</code>).</li>
+      <li>⚠ <b><code>git.openChange</code>는 컬럼 인자가 없다</b> — 활성 그룹에 연다. 사용자가 채팅 안의 버튼을 눌렀으면 그 그룹이 활성이라 하필 이 경로가 가장 잘 덮인다. 그래서 호출 직전에 <code>focusFileColumn()</code>으로 <b>활성 그룹을 목표 컬럼으로 먼저 옮긴다</b>(<code>workbench.action.focus{First…Fourth}EditorGroup</code>). 사용자가 클릭한 경로이므로 포커스 이동이 자연스럽다.</li>
+      <li>포커스 정책(D8)은 그대로 — 자동 열기 <code>preserveFocus: true</code>, 카드 클릭 <code>false</code>. <code>preview: true</code>도 유지해 연속 편집에서 탭이 쌓이지 않는다.</li>
     </ul>
-    <h3>그룹 잠금 주의</h3>
+    <h3>그룹 잠금은 Phase 1.5로 미룸</h3>
+    <p>D7(<code>lockEditorGroup</code>)은 <b>우리 코드가 열지 않는 파일</b>(LSP Go to Definition · 다른 확장 · Ctrl+클릭)을 위한 보완재다. 이번 요구(“수정된 파일이 active될 때”)는 헬퍼만으로 덮이고, 잠금은 <code>chat-panel.ts</code> 수정 + <code>unlockEditorGroup</code> 생명주기 + “잠금이 남아 파일이 안 열린다”는 새 실패 모드를 함께 들여온다. <b>넣지 않았다.</b> 도입 시 주의는 그대로 유효하다:</p>
     <ul class="plain">
-      <li>명령이 <b>활성 그룹</b>에 작용한다 — 패널 reveal → 잠금 → 필요 시 포커스 복귀 순서를 지킨다.</li>
-      <li>잠긴 그룹이라도 <b><code>viewColumn</code>으로 명시 타깃하면 열린다</b>. 그래서 D6이 그 컬럼을 고르지 않는 것이 여전히 필요하다.</li>
-      <li><code>onDidDispose</code>에서 <code>workbench.action.unlockEditorGroup</code>. 안 하면 채팅을 닫은 뒤에도 그 그룹이 잠긴 채 남아 “왜 여기엔 파일이 안 열리지”가 된다.</li>
+      <li>명령이 <b>활성 그룹</b>에 작용한다 — 패널 reveal → 잠금 → 필요 시 포커스 복귀 순서.</li>
+      <li>잠긴 그룹이라도 <b><code>viewColumn</code>으로 명시 타깃하면 열린다</b> — 그래서 <code>fileColumn()</code>이 그 컬럼을 고르지 않는 것이 여전히 필요하다.</li>
+      <li><code>onDidDispose</code>에서 <code>unlockEditorGroup</code>. 안 하면 채팅을 닫은 뒤에도 그룹이 잠긴 채 남는다.</li>
     </ul>
   </section>
 
@@ -338,13 +348,14 @@ showTextDocument(uri, { ...opts, viewColumn: target })
       <table>
         <thead><tr><th>파일</th><th>변경</th><th>단계</th></tr></thead>
         <tbody>
-          <tr><td><code>src/util/editor-target.ts</code> <span class="chip new">신규</span></td><td><code>openBesideChat()</code> — 컬럼 산정 + 포커스 정책</td><td>P1</td></tr>
-          <tr><td><code>src/extension.ts</code></td><td><code>tool_request</code>의 Write/Edit 후속 열기 · <code>handleModifiedFileAction</code>(open·diff·vscode_diff)를 헬퍼 경유로. 뒤에 <code>revealChat</code>→<code>surface.reveal()</code>, 명령 2종 등록</td><td>P1·P2</td></tr>
-          <tr><td><code>src/providers/chat-panel.ts</code></td><td>컬럼 캐시(<code>onDidChangeViewState</code>) · 그룹 lock/unlock · <code>onDidDispose</code>에서 모드 복귀 통지</td><td>P1·P2</td></tr>
+          <tr><td><code>src/util/editor-target.ts</code> <span class="chip new">신규</span></td><td><code>fileColumn()</code>·<code>showFile()</code>·<code>showDiff()</code>·<code>focusFileColumn()</code> — tabGroups 스캔으로 채팅 컬럼 회피. 약 113줄</td><td><b>P1 · 완료</b></td></tr>
+          <tr><td><code>src/extension.ts</code></td><td>import 1줄 + 호출 6곳 치환 — <code>tool_request</code>의 Write/Edit 후속 열기, <code>vscode_diff</code>의 임시 문서·diff 명령, 공통 열기 2곳, <code>git.openChange</code> 앞 <code>focusFileColumn()</code>. <b>시그니처·배선 변경 없음</b></td><td><b>P1 · 완료</b></td></tr>
+          <tr><td><code>package.json</code></td><td><code>version</code> <code>1.0.10</code> → <code>1.0.11</code></td><td><b>P1 · 완료</b></td></tr>
+          <tr><td><code>src/providers/chat-panel.ts</code></td><td>그룹 lock/unlock(D7) · <code>onDidDispose</code>에서 모드 복귀 통지(D4)</td><td>P1.5 · P2</td></tr>
           <tr><td><code>src/providers/chat-surface.ts</code> <span class="chip new">신규</span></td><td>모드 SSOT · <code>workspaceState</code> 영속 · <code>setContext</code> · <code>reveal()</code>/<code>moveToEditor()</code>/<code>moveToSidebar()</code></td><td>P2</td></tr>
           <tr><td><code>src/providers/chat-controller.ts</code></td><td>렌더 기여 메시지 링버퍼 + 새 webview에 <code>replay</code> 재전송</td><td>P2</td></tr>
           <tr><td><code>webview/chat/main.js</code></td><td><code>replay</code> 분기 — 승인·질문 카드는 종료 형태로만, 토스트·사운드 억제, 진행 패널은 최종 상태만</td><td>P2</td></tr>
-          <tr><td><code>package.json</code></td><td><code>views</code>에 <code>when</code> 절 · <code>gtas.moveChatToSidebar</code> 명령/메뉴 · <span class="chip drop">⚠</span> <b><code>version</code> 상향</b></td><td>P1·P2</td></tr>
+          <tr><td><code>package.json</code>(2차)</td><td><code>views</code>에 <code>when</code> 절 · <code>gtas.moveChatToSidebar</code> 명령/메뉴 · <span class="chip drop">⚠</span> <b><code>version</code> 재상향</b></td><td>P2</td></tr>
         </tbody>
       </table>
     </div>
@@ -359,7 +370,8 @@ showTextDocument(uri, { ...opts, viewColumn: target })
     <span class="kick">08 · Rollout</span>
     <h2><a href="#s8" class="anchor">단계별 도입</a></h2>
     <ol class="steps">
-      <li><b>Phase 1 — 가림 해결 (R2)</b><span class="sub">D6·D7·D8. 패널이 있을 때만 분기하므로 회귀 표면이 좁고, 사용자가 체감하는 불편의 큰 쪽이다. <b>단독 커밋 가능</b> — 이동 기능과 독립적이다.</span></li>
+      <li><b>Phase 1 — 가림 해결 (R2)</b> <span class="chip server">완료 · 2026-08-30 · v1.0.11</span><span class="sub">D6·D8을 구현했다. 채팅이 에디터에 있을 때만 분기하므로 회귀 표면이 좁고, 이동 기능(P2)과 완전히 독립이라 단독 커밋으로 끝났다. D7(그룹 잠금)은 P1.5로 분리.</span></li>
+      <li><b>Phase 1.5 — 그룹 잠금 (선택)</b><span class="sub">D7. 우리 코드가 열지 않는 파일(LSP·타 확장·Ctrl+클릭)까지 막는다. <code>git.openChange</code>의 focus 선행 조치가 실측에서 부족할 때도 여기로 온다.</span></li>
       <li><b>Phase 2 — 이동 (R1)</b><span class="sub">D1~D5를 <b>한 세트로</b>. ⚠ D1(뷰 숨김)을 D5(리플레이) 없이 먼저 내면 “대화가 사라진다”는 새 회귀가 된다 — 나눠 배포하지 말 것.</span></li>
       <li><b>대안 경로 — 일정이 급할 때</b><span class="sub">P2를 <code>workbench.action.closeSidebar</code>로 먼저 낸다(사이드바가 <code>retainContextWhenHidden</code>으로 살아 있어 transcript 안전). 단 <b>이동이 아니라 닫기</b>이므로 액티비티바 아이콘을 누르면 다시 두 개가 된다. 채택 시 <b>코드 주석과 트러블슈팅에 우회임을 명시</b>한다 — 조용한 우회는 금지.</span></li>
     </ol>
@@ -373,6 +385,12 @@ showTextDocument(uri, { ...opts, viewColumn: target })
     <ul class="plain">
       <li>아이콘 클릭 → 사이드바와 에디터에 채팅이 <b>둘 다</b> 남는가.</li>
       <li>패널이 활성 그룹인 상태에서 파일 수정을 시키면 <b>채팅 탭이 덮이는가</b>. 재현되지 않는 조건(예: 이미 2분할)도 함께 기록한다.</li>
+    </ul>
+    <h3>Phase 1 검증 현황 (2026-08-30)</h3>
+    <ul class="plain">
+      <li><b>통과</b> — <code>npm run check-types</code>(tsc 오류 0) · <code>npm run compile</code>(esbuild 번들) · <code>npm test</code>(93건 전원 통과).</li>
+      <li>⚠ <b>판별력 없음</b>: 위 테스트 스위트는 이 경로를 <b>덮지 않는다</b>(확장 호스트·에디터 그룹이 필요). “통과”를 동작 확인으로 읽지 말 것 — 아래 표가 실제 검증이며 <b>아직 미실시</b>다.</li>
+      <li>⚠ <b>음성 대조 미실시</b> · <code>focusFileColumn()</code>의 그룹 생성 여부와 <code>viewType</code> 부분일치 가정도 <b>실측 미완</b>(코드에 <code>⚠ 검증(§11)</code>로 표기).</li>
     </ul>
     <h3>실기능 확인 — 확장 호스트가 있어야 잡히는 것들</h3>
     <div class="tablewrap">
@@ -408,6 +426,8 @@ showTextDocument(uri, { ...opts, viewColumn: target })
           <tr><td><b>링버퍼 상한</b>(메시지 수 · 바이트)</td><td><b>미정</b>. 초안 300건/2MB + 초과 시 “이전 대화 생략” 마커. 긴 턴의 실측 후 확정.</td></tr>
           <tr><td><b>자동 열기 자체의 노브</b> — <code>gtas.autoOpenEditedFiles</code>(<code>always</code>/<code>lastOnly</code>/<code>off</code>)</td><td><b>보류</b>. 지금은 Write/Edit <b>하나마다</b> 문서를 강제로 연다 — 서브에이전트가 20개 파일을 고치면 화면이 계속 요동친다(<code>preview:true</code>라 탭은 안 쌓인다). 이번 스코프 밖이지만 같은 코드를 만지는 김에 결정할 값.</td></tr>
           <tr><td><b>Phase 2 착수 조건</b></td><td>D5(리플레이) 범위 확정. 그 전에는 §08 대안 경로만 배포 가능.</td></tr>
+          <tr><td><b>P1 실측</b> — <code>focusFileColumn()</code>이 <b>없는 그룹</b>으로 focus할 때 그룹이 생기는가</td><td><b>미확인</b>. 안 생기면 채팅이 유일 그룹일 때 <code>git.openChange</code>(SCM 비교 버튼)만 여전히 덮인다 → Phase 1.5(그룹 잠금)로 처리.</td></tr>
+          <tr><td><b>P1 실측</b> — 에디터로 <b>드래그한 사이드바 뷰</b>의 <code>viewType</code>에 <code>gtas.chatView</code>가 포함되는가</td><td><b>미확인</b>. 포함되지 않으면 그 배치에서만 회피가 동작하지 않는다(panel 경로는 무관).</td></tr>
         </tbody>
       </table>
     </div>

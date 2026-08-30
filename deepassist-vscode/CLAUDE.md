@@ -15,6 +15,11 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
 - `src/executor/` — `tool-executor.ts`(위임 도구를 **자기 OS에서 native 실행**), `shell-detector.ts`,
   `dangerous-commands.ts`(위험 명령 차단은 **클라 책임** — 서버는 POSIX 셸 가정 안 함).
 - `src/providers/` — chat/settings/status UI. `webview/` — 프론트(`chat/main.js` 등, 순수 JS + 로컬 lib).
+- `src/util/editor-target.ts` — **에디터에 파일을 여는 유일한 경로**. 채팅 webview가 있는 그룹을
+  피해 컬럼을 고른다(`showFile`·`showDiff`·`focusFileColumn`). ⚠ `vscode.window.showTextDocument`를
+  직접 부르지 말 것 — 채팅을 에디터에 띄운 사용자에게 수정 파일이 채팅 탭을 덮는다.
+  채팅이 사이드바에 있으면 `fileColumn()`이 `undefined`를 돌려 **종전 동작 그대로**다.
+  설계·미결: [`docs/design/chat-surface-placement.html`](../docs/design/chat-surface-placement.html).
 
 ## ⚠ 불변식: 중단 시 클라 리소스 회수
 

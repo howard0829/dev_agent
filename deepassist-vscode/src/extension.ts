@@ -27,6 +27,7 @@ import { ToolExecutor } from './executor/tool-executor';
 import { resolveWorkspace } from './util/workspace-default';
 import { buildWorkspaceMetadata } from './util/workspace-metadata';
 import { UpdateNotifier } from './update/update-notice';
+import { showFile, showDiff, focusFileColumn } from './util/editor-target';
 
 /**
  * 빌드 시점에 주입되는 기본 서버 URL. `esbuild.js`가 리포 `.env`의 `GTAS_SERVER_URL`을
@@ -197,7 +198,9 @@ export async function activate(context: vscode.ExtensionContext) {
                 const uri = vscode.Uri.file(
                     path.resolve(workspace, msg.payload.arguments.file_path)
                 );
-                await vscode.window.showTextDocument(uri, { preview: true });
+                // 채팅이 에디터에 있으면 그 그룹을 피해 연다(가림 방지). 턴 진행 중이므로
+                // 포커스는 뺏지 않는다 — 사용자가 채팅에 입력하던 커서를 잃지 않게.
+                await showFile(uri, { preview: true, preserveFocus: true });
             } catch (_) { /* 무시 */ }
         }
     });
@@ -548,33 +551,37 @@ async function handleModifiedFileAction(
                 try {
                     const beforeUri = vscode.Uri.parse(`untitled:${absPath}.before`);
                     const doc = await vscode.workspace.openTextDocument(beforeUri);
-                    const editor = await vscode.window.showTextDocument(doc, { preview: true, preserveFocus: true });
+                    const editor = await showFile(doc, { preview: true, preserveFocus: true });
                     if (doc.getText() !== before) {
                         await editor.edit((eb) => {
                             eb.replace(new vscode.Range(0, 0, doc.lineCount, 0), before);
                         });
                     }
                     const title = `${path.basename(absPath)} (변경 전 ↔ 변경 후)`;
-                    await vscode.commands.executeCommand('vscode.diff', beforeUri, uri, title);
+                    await showDiff(beforeUri, uri, title);
                     return;
                 } catch (e: any) {
                     // diff 명령 실패 시 일반 열기로 fallback
                 }
             }
             // before-content 없으면 일반 열기
-            await vscode.window.showTextDocument(uri, { preview: false });
+            await showFile(uri, { preview: false });
             return;
         }
         if (action === 'diff') {
             // git.openChange는 파일이 SCM에서 추적될 때 동작
             try {
+                // git.openChange는 컬럼 인자가 없어 **활성 그룹**에 연다 — 사용자가 채팅
+                // 안의 버튼을 눌렀으면 그 그룹이 활성이라 채팅을 덮는다. 그래서 부르기 전에
+                // 활성 그룹을 목표 컬럼으로 옮긴다(사이드바 모드면 focusFileColumn이 무동작).
+                await focusFileColumn();
                 await vscode.commands.executeCommand('git.openChange', uri);
                 return;
             } catch (_) {
                 // git이 없거나 staging이 아니면 일반 열기로 fallback
             }
         }
-        await vscode.window.showTextDocument(uri, { preview: false });
+        await showFile(uri, { preview: false });
     } catch (e: any) {
         vscode.window.showErrorMessage(`파일 열기 실패: ${e.message}`);
     }
