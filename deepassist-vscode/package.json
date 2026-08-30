@@ -181,7 +181,7 @@
     "check-types": "tsc --noEmit -p ./",
     "lint": "eslint src --ext ts",
     "package": "vsce package",
-    "test": "node --test test/"
+    "test": "node --test \"test/*.test.js\""
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
