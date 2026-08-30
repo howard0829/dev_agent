@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>채팅 표면 배치 설계안 — 사이드바 ↔ 에디터</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480; --accent-2:#B27C22;
+    --delegate:#2E7D95; --delegate-bg:#E4F0F4;
+    --server:#3E7A54; --server-bg:#E7F1E9;
+    --off:#9AA6B2; --off-bg:#ECEFF2;
+    --paper:#F3F6F8; --paper-line:#DAE3EA; --paper-ink:#16202B;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:1080px; --prose:70ch;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+      --delegate:#57B0CB; --delegate-bg:#12303B;
+      --server:#68B584; --server-bg:#153026;
+      --off:#5E6E7C; --off-bg:#1B2530;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="light"]{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480; --accent-2:#B27C22;
+    --delegate:#2E7D95; --delegate-bg:#E4F0F4;
+    --server:#3E7A54; --server-bg:#E7F1E9;
+    --off:#9AA6B2; --off-bg:#ECEFF2; --code-bg:#EEF2F6;
+  }
+  :root[data-theme="dark"]{
+    --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+    --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+    --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+    --delegate:#57B0CB; --delegate-bg:#12303B;
+    --server:#68B584; --server-bg:#153026;
+    --off:#5E6E7C; --off-bg:#1B2530; --code-bg:#101821;
+  }
+
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.6;-webkit-font-smoothing:antialiased;margin:0}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,3rem) clamp(1rem,4vw,2.4rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  ::selection{background:var(--accent);color:var(--surface)}
+
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.6rem;margin-bottom:2.4rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.9rem,4.4vw,2.9rem);line-height:1.08;margin:.5rem 0 .4rem;letter-spacing:-.01em;text-wrap:balance;font-weight:700}
+  .lede{color:var(--muted);max-width:64ch;font-size:1.02rem;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.03em;padding:.28rem .6rem;border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1rem 1.2rem;margin-bottom:2.6rem;box-shadow:var(--shadow)}
+  nav.toc .kick{margin-bottom:.6rem;display:block}
+  nav.toc ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.35rem .9rem}
+  nav.toc li{font-size:.9rem}
+  nav.toc a{display:flex;gap:.55rem;text-decoration:none;color:var(--text);padding:.2rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.4em}
+
+  section{margin:0 0 3rem;scroll-margin-top:1.2rem}
+  section>.kick{display:block;margin-bottom:.35rem}
+  h2{font-size:clamp(1.3rem,2.6vw,1.7rem);margin:.1rem 0 1rem;letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  h3{font-size:1.02rem;margin:1.4rem 0 .5rem;font-weight:650}
+  p{max-width:var(--prose)}
+  .muted{color:var(--muted)}
+  strong{font-weight:650}
+  code{font-family:var(--font-mono);font-size:.86em;background:var(--code-bg);border:1px solid var(--border);border-radius:5px;padding:.06em .38em}
+
+  .tablewrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;margin:1.1rem 0;box-shadow:var(--shadow)}
+  table{border-collapse:collapse;width:100%;font-size:.9rem;background:var(--surface);min-width:560px}
+  th,td{text-align:left;padding:.65rem .85rem;border-bottom:1px solid var(--border);vertical-align:top}
+  thead th{background:var(--surface-2);font-family:var(--font-mono);font-size:.72rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;white-space:nowrap}
+  tbody tr:last-child td{border-bottom:none}
+  td code{white-space:nowrap}
+
+  .chip{display:inline-flex;align-items:center;gap:.35rem;font-family:var(--font-mono);font-size:.72rem;letter-spacing:.02em;padding:.16rem .5rem;border-radius:999px;font-weight:600;white-space:nowrap;border:1px solid transparent}
+  .chip::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:currentColor;opacity:.9}
+  .chip.delegate{color:var(--delegate);background:var(--delegate-bg);border-color:color-mix(in srgb,var(--delegate) 30%,transparent)}
+  .chip.server{color:var(--server);background:var(--server-bg);border-color:color-mix(in srgb,var(--server) 30%,transparent)}
+  .chip.off{color:var(--off);background:var(--off-bg);border-color:color-mix(in srgb,var(--off) 34%,transparent)}
+  .chip.drop{color:var(--accent-2);background:color-mix(in srgb,var(--accent-2) 14%,transparent);border-color:color-mix(in srgb,var(--accent-2) 32%,transparent)}
+  .chip.new{color:var(--accent);background:var(--delegate-bg);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
+
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:1rem;margin:1.2rem 0}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1.1rem 1.15rem;box-shadow:var(--shadow)}
+  .card .lbl{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  .card h3{margin:.35rem 0 .5rem;font-size:1.05rem}
+  .card p{font-size:.88rem;color:var(--muted);margin:0}
+  .card ul{margin:.5rem 0 0;padding-left:1.05rem;font-size:.86rem;color:var(--muted)}
+  .card li{margin:.2rem 0}
+
+  .steps{list-style:none;counter-reset:s;margin:1.2rem 0;padding:0;display:grid;gap:.7rem}
+  .steps li{counter-increment:s;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:.85rem 1rem .85rem 3.2rem;position:relative;box-shadow:var(--shadow);font-size:.92rem}
+  .steps li::before{content:counter(s,decimal-leading-zero);position:absolute;left:1rem;top:.85rem;font-family:var(--font-mono);font-size:.82rem;font-weight:700;color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);border-radius:7px;width:1.7rem;height:1.7rem;display:grid;place-items:center;background:var(--delegate-bg)}
+  .steps b{font-weight:650}
+  .steps .sub{display:block;color:var(--muted);font-size:.84rem;margin-top:.2rem}
+
+  .callout{border:1px solid var(--border);border-left:3px solid var(--accent);background:var(--surface);border-radius:0 12px 12px 0;padding:.9rem 1.1rem;margin:1rem 0;box-shadow:var(--shadow)}
+  .callout.warn{border-left-color:var(--accent-2)}
+  .callout .ct{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:700;margin:0 0 .3rem}
+  .callout.warn .ct{color:var(--accent-2)}
+  .callout p{margin:0;font-size:.9rem;color:var(--text);max-width:none}
+
+  pre.code{background:var(--code-bg);border:1px solid var(--border);border-radius:12px;padding:1rem 1.1rem;overflow-x:auto;font-family:var(--font-mono);font-size:.82rem;line-height:1.55;margin:1.1rem 0;box-shadow:var(--shadow)}
+  pre.code .c{color:var(--faint)}
+  pre.code .k{color:var(--accent-2)}
+  pre.code .s{color:var(--accent)}
+
+  ul.plain{padding-left:1.15rem}
+  ul.plain li{margin:.3rem 0;max-width:var(--prose)}
+
+  /* flow diagram (offline, no mermaid) */
+  .flow{border:1px solid var(--border);border-radius:14px;background:var(--paper);
+    background-image:linear-gradient(var(--paper-line) 1px,transparent 1px),linear-gradient(90deg,var(--paper-line) 1px,transparent 1px);
+    background-size:22px 22px;background-position:-1px -1px;
+    padding:1.3rem 1.1rem;margin:1.2rem 0;overflow-x:auto;box-shadow:var(--shadow)}
+  .flow .row{display:flex;align-items:stretch;gap:.5rem;min-width:640px;flex-wrap:nowrap}
+  .flow .node{flex:1;background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:.7rem .8rem;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:.25rem}
+  .flow .node .who{font-family:var(--font-mono);font-size:.66rem;letter-spacing:.06em;text-transform:uppercase;font-weight:700}
+  .flow .node .what{font-size:.82rem;color:var(--text)}
+  .flow .node small{color:var(--muted);font-size:.74rem}
+  .flow .node.srv{border-top:3px solid var(--server)} .flow .node.srv .who{color:var(--server)}
+  .flow .node.cli{border-top:3px solid var(--delegate)} .flow .node.cli .who{color:var(--delegate)}
+  .flow .node.net{border-top:3px solid var(--accent-2)} .flow .node.net .who{color:var(--accent-2)}
+  .flow .arrow{align-self:center;font-family:var(--font-mono);color:var(--faint);font-size:1.1rem;padding:0 .1rem;flex:0 0 auto}
+  .cap{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.04em;color:var(--faint);text-transform:uppercase;margin:.4rem 0 0}
+
+  footer{border-top:1px solid var(--border);margin-top:2rem;padding-top:1.3rem;color:var(--faint);font-size:.82rem;font-family:var(--font-mono)}
+  a.anchor{color:inherit;text-decoration:none}
+  a.anchor:hover{color:var(--accent)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+  @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <span class="kick">Feature Design · Draft</span>
+    <h1>채팅 표면 배치 설계안</h1>
+    <p class="lede">DeepAssist 채팅을 사이드바에서 에디터로 <strong>복사가 아니라 이동</strong>시키고, 에이전트가 수정한 파일이 열릴 때 <strong>채팅 탭을 덮지 않게</strong> 한다. 클라이언트 전용 변경 — 서버 프로토콜(<code>protocol.py</code>·<code>CLIENT_TOOL_NAME</code>) 계약은 건드리지 않는다.</p>
+    <div class="meta">
+      <span class="tag"><b>범위</b> · deepassist-vscode 단독</span>
+      <span class="tag"><b>서버</b> · 변경 없음</span>
+      <span class="tag"><b>배포</b> · package.json version 상향 필수</span>
+      <span class="tag"><b>Status</b> · 제안 · 2026-08-30</span>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="목차">
+    <span class="kick">Contents</span>
+    <ol>
+      <li><a href="#s1"><span class="n">01</span> 요구사항 · 현상</a></li>
+      <li><a href="#s2"><span class="n">02</span> 원인 (코드 근거)</a></li>
+      <li><a href="#s3"><span class="n">03</span> 숨은 제약 · transcript</a></li>
+      <li><a href="#s4"><span class="n">04</span> 결정 · 기각안</a></li>
+      <li><a href="#s5"><span class="n">05</span> 표면 상태기계</a></li>
+      <li><a href="#s6"><span class="n">06</span> 파일 열기 컬럼 규칙</a></li>
+      <li><a href="#s7"><span class="n">07</span> 변경 파일 세트</a></li>
+      <li><a href="#s8"><span class="n">08</span> 단계별 도입</a></li>
+      <li><a href="#s9"><span class="n">09</span> 검증 · 회귀 점검</a></li>
+      <li><a href="#s10"><span class="n">10</span> 리스크 · 미결</a></li>
+    </ol>
+  </nav>
+
+  <!-- 01 -->
+  <section id="s1">
+    <span class="kick">01 · Overview</span>
+    <h2><a href="#s1" class="anchor">요구사항 · 현상</a></h2>
+    <p>요구는 둘이고, 서로 독립적이지만 <strong>같은 화면 배치 문제</strong>의 앞뒤다. R2는 R1 없이도 발생하고(사용자가 이미 채팅을 에디터에 띄운 상태), R1은 R2를 악화시킨다(채팅이 에디터 그룹에 들어오므로 덮일 표면이 생긴다).</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>요구</th><th>지금 일어나는 일</th></tr></thead>
+        <tbody>
+          <tr><td>R1</td><td>사이드바 타이틀의 아이콘을 누르면 채팅이 <b>에디터로 이동</b></td><td><b>복사</b>된다 — 사이드바 뷰가 그대로 남고 에디터에 두 번째 webview가 생긴다</td></tr>
+          <tr><td>R2</td><td>수정된 파일이 활성화될 때 <b>DeepAssist를 가리지 않음</b></td><td>Write/Edit 직후 파일이 <b>활성 그룹</b>에 열려, 채팅 패널과 같은 그룹이면 채팅 탭을 덮는다</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted">R1의 현재 동작은 버그가 아니라 <b>원래 의도</b>였다 — <code>chat-panel.ts</code> 헤더 주석에 “두 webview가 동시에 열려 있어도 서버 메시지가 양쪽에 broadcast된다. 사용자는 편한 위치를 선택”이라고 적혀 있다. 즉 이 문서는 <b>설계 의도의 변경</b>이며, 그 전제였던 “동시 표시”가 사라지면서 새 제약(§03)이 드러난다.</p>
+  </section>
+
+  <!-- 02 -->
+  <section id="s2">
+    <span class="kick">02 · Root cause</span>
+    <h2><a href="#s2" class="anchor">원인 (코드 근거)</a></h2>
+
+    <h3>R1 — 이동 경로가 아예 없다</h3>
+    <p>사이드바 타이틀 아이콘(<code>$(layout-panel-off)</code>)은 <code>package.json</code>의 <code>view/title</code> 메뉴에서 <code>gtas.openChatInEditor</code>에 묶여 있고, 그 핸들러는 <code>ChatPanelProvider.revealOrCreate(ViewColumn.Beside)</code> 하나만 부른다. <code>ChatViewProvider</code>에는 아무 일도 일어나지 않으므로 두 webview가 <code>ChatController.targets</code>에 함께 남아 broadcast를 동시에 받는다.</p>
+
+    <h3>R2 — 열기 호출에 컬럼·포커스 지정이 없다</h3>
+    <p><code>extension.ts</code>의 <code>tool_request</code> 핸들러는 Write/Edit 결과를 보낸 뒤 <code>showTextDocument(uri, {preview:true})</code>를 부른다. <code>viewColumn</code>도 <code>preserveFocus</code>도 주지 않으므로 VSCode는 <b>활성 에디터 그룹</b>에 연다 — 채팅 패널이 그 그룹에 있으면 같은 그룹의 탭이 되어 채팅을 덮는다. <code>handleModifiedFileAction</code>의 <code>open</code>·<code>diff</code>·<code>vscode_diff</code> 경로도 모두 같다.</p>
+    <div class="callout">
+      <p class="ct">범위 한정</p>
+      <p>R2 로직은 <b>채팅 패널이 존재할 때만</b> 분기한다. 사이드바 모드에서는 애초에 가려질 일이 없으므로 종전 동작을 그대로 둔다 — 회귀 표면을 최소화하는 핵심 장치다.</p>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section id="s3">
+    <span class="kick">03 · Hidden constraint</span>
+    <h2><a href="#s3" class="anchor">숨은 제약 — transcript는 webview DOM에만 있다</a></h2>
+    <p>이 작업의 실제 난이도는 “뷰를 숨기는 법”이 아니라 여기에 있다.</p>
+    <ul class="plain">
+      <li><code>ChatController</code>가 새 webview에 재동기화하는 것은 <b>스냅샷뿐</b>이다 — <code>_syncSnapshotTo</code>가 보내는 apps 카드·첨부 컨텍스트·연결 상태·<code>lastSessionInit</code>.</li>
+      <li>지난 <code>agent_text</code>·<code>tool_call_start/update</code>·<code>progress_update</code>·<code>modified_files</code>는 <b>어디에도 보관되지 않는다</b>. <code>pendingMessages</code>는 첫 <code>webview_ready</code>에서 flush된 뒤 <code>firstFlushDone</code>으로 잠긴다.</li>
+      <li>즉 <b>대화 본문은 webview DOM이 유일한 사본</b>이다. 지금은 사이드바가 계속 살아 있어(복사 구조) 이 사실이 드러나지 않을 뿐이다.</li>
+    </ul>
+    <div class="callout warn">
+      <p class="ct">⚠ 이동으로 바꾸면 대화가 사라진다</p>
+      <p><code>when</code> 절로 사이드바 뷰를 숨기면 그 webview는 <b>dispose된다</b>. 새로 뜬 패널은 빈 화면으로 시작하고, 반대로 패널을 닫아 사이드바로 돌아올 때도 똑같이 빈 화면이 된다 — <b>양방향 모두</b>. 그러므로 “이동”과 “transcript 복원”은 <b>한 세트로만</b> 배포해야 한다(§08 Phase 2).</p>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section id="s4">
+    <span class="kick">04 · Decisions</span>
+    <h2><a href="#s4" class="anchor">결정 · 기각안</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>결정</th><th>근거 · 기각안</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><b>D1</b></td>
+            <td>사이드바 숨김은 <b>컨텍스트 키</b>로 — <code>views.gtas[chatView]</code>에 <code>"when": "!gtas.chatInEditor"</code> + 명령에서 <code>setContext</code></td>
+            <td>공개 계약(<code>package.json</code> <code>when</code> 절)만 쓴다. <b>기각</b>: <code>workbench.action.moveViews</code> — 공개 계약이 아니고 인자 형식이 버전마다 다르다. 폐쇄망에서 재현이 어려운 실패를 만든다.</td>
+          </tr>
+          <tr>
+            <td><b>D2</b></td>
+            <td>표면 상태의 SSOT는 <b><code>providers/chat-surface.ts</code>(신규)</b> — <code>'sidebar' | 'editor'</code>를 <code>workspaceState</code>에 영속</td>
+            <td>노출 호출부가 이미 넷(<code>gtas.sendPrompt</code>·<code>revealChat</code>×3 경로·<code>gtas.openChatInEditor</code>)이라 모드 분기를 흩뿌리면 곧 어긋난다. <b>기각</b>: 각 호출부에서 <code>if</code>로 판단 — 하나만 빠져도 조용한 무동작이 된다.</td>
+          </tr>
+          <tr>
+            <td><b>D3</b></td>
+            <td>기동 시 <code>setContext</code>를 <b><code>activate()</code> 최상단</b>(뷰 provider 등록 전)에서 복원</td>
+            <td>윈도우 리로드 시 <code>WebviewPanelSerializer</code>가 패널을 복원하는데 사이드바 뷰까지 살아나면 <b>다시 복사 상태</b>가 된다.</td>
+          </tr>
+          <tr>
+            <td><b>D4</b></td>
+            <td>복귀는 <b>양쪽 모두</b> — 패널 타이틀의 <code>gtas.moveChatToSidebar</code>(<code>editor/title</code>, <code>when: activeWebviewPanelId == gtas.chatPanel</code>) <b>+ <code>panel.onDidDispose</code>에서 자동 복귀</b></td>
+            <td>⚠ 자동 복귀가 없으면 사용자가 패널을 X로 닫는 순간 <b>패널 없음 + 뷰 숨김</b>이 되어 채팅이 어디에도 없고 복구 방법도 보이지 않는다. 이 안의 최대 위험.</td>
+          </tr>
+          <tr>
+            <td><b>D5</b></td>
+            <td>transcript는 <b><code>ChatController</code>의 상한 있는 링버퍼 리플레이</b>로 복원. 리플레이 메시지에는 <code>replay: true</code>를 실어 webview가 부작용을 억제</td>
+            <td>이미 있는 <code>pendingMessages</code>와 같은 계열이라 구조가 자연스럽고, 이동·복귀·리로드·늦은 attach가 <b>한 경로</b>로 해결된다. <b>기각</b>: webview→webview <code>export_transcript</code> 직접 인계 — 저장 포맷이 DOM 구조에 묶여 UI 개편마다 깨지고 리로드 경로를 못 살린다.</td>
+          </tr>
+          <tr>
+            <td><b>D6</b></td>
+            <td>파일 열기는 <b><code>util/editor-target.ts</code>(신규)의 단일 헬퍼</b>를 통과. 패널이 없으면 종전 동작 그대로</td>
+            <td>열기 지점이 넷이라(자동 열기 + 카드 액션 3종) 각자 고치면 하나가 남는다. “패널 없으면 그대로”가 회귀 방지선.</td>
+          </tr>
+          <tr>
+            <td><b>D7</b></td>
+            <td>채팅 그룹을 <b><code>workbench.action.lockEditorGroup</code>으로 잠근다</b> (D6의 보완재)</td>
+            <td>D6은 <b>우리 코드</b>만 덮는다. <code>git.openChange</code>·LSP Go to Definition·다른 확장·사용자의 Ctrl+클릭은 잠금으로만 막힌다. 둘은 중복이 아니라 담당이 다르다.</td>
+          </tr>
+          <tr>
+            <td><b>D8</b></td>
+            <td>포커스 정책을 나눈다 — <b>자동 열기</b>(Write/Edit 직후)는 <code>preserveFocus: true</code>, <b>사용자가 카드를 클릭</b>한 열기는 <code>false</code></td>
+            <td>턴 진행 중에 포커스를 뺏으면 사용자가 채팅에 입력하던 중 커서를 잃는다. 명시적 클릭은 의도가 분명하므로 포커스를 준다.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section id="s5">
+    <span class="kick">05 · State</span>
+    <h2><a href="#s5" class="anchor">표면 상태기계</a></h2>
+    <p><code>ChatSurface</code>가 소유하는 상태는 <code>mode</code> 하나다. 두 표면은 <b>배타적</b>(sidebar XOR editor)이며, 이 불변식이 깨지는 유일한 경로는 “패널이 dispose됐는데 컨텍스트 키가 남는 것”이므로 D4가 그것을 막는다.</p>
+    <div class="flow">
+      <div class="row">
+        <div class="node cli"><span class="who">sidebar</span><span class="what">mode = 'sidebar'</span><small>chatView 표시 · 패널 없음</small></div>
+        <div class="arrow">→</div>
+        <div class="node net"><span class="who">move</span><span class="what">setContext(true) → workspaceState 저장</span><small>패널 생성 · 그룹 잠금 · transcript 리플레이</small></div>
+        <div class="arrow">→</div>
+        <div class="node cli"><span class="who">editor</span><span class="what">mode = 'editor'</span><small>chatPanel만 존재 · chatView는 when으로 숨김</small></div>
+        <div class="arrow">←</div>
+        <div class="node net"><span class="who">back</span><span class="what">타이틀 버튼 · 또는 onDidDispose</span><small>unlock → setContext(false) → chatView.focus → 리플레이</small></div>
+      </div>
+      <p class="cap">두 표면은 배타적 — 어느 쪽이든 새로 뜬 webview는 같은 리플레이 경로로 대화를 복원한다</p>
+    </div>
+    <h3>노출 호출부의 단일화</h3>
+    <p><code>revealChat()</code>과 <code>gtas.sendPrompt</code>는 <code>surface.reveal()</code>만 부른다.</p>
+    <div class="callout warn">
+      <p class="ct">⚠ 이걸 빠뜨리면 “컨텍스트에 추가”가 조용히 무동작</p>
+      <p><code>revealChat()</code>은 <code>gtas.chatView.focus</code>를 부르는데, 이동 후 그 뷰는 숨겨져 있어 focus 명령이 <b>무동작</b>이다(주석에도 “등록되어 있으면 활성화, 아니면 무동작”). 첨부는 됐는데 UI는 안 뜨는 상태 — 리포 최우선 원칙이 금지하는 “조용한 실패”에 정확히 해당한다.</p>
+    </div>
+  </section>
+
+  <!-- 06 -->
+  <section id="s6">
+    <span class="kick">06 · Column</span>
+    <h2><a href="#s6" class="anchor">파일 열기 컬럼 규칙</a></h2>
+    <p>단일 헬퍼 <code>openBesideChat(uri, {preview, preserveFocus})</code>의 판정:</p>
+<pre class="code"><span class="c">// 1) 패널 없음 → 종전 동작(활성 그룹). 사이드바 모드는 가려질 일이 없다.</span>
+<span class="k">if</span> (!chatColumn) <span class="k">return</span> showTextDocument(uri, opts)
+
+<span class="c">// 2) 패널이 컬럼 C에 있음 → C를 피한다</span>
+target = tabGroups.all.find(g =&gt; g.viewColumn !== C)?.viewColumn
+      ?? (C === ViewColumn.One ? ViewColumn.Two : ViewColumn.One)  <span class="c">// 채팅이 유일한 그룹이면 새 그룹</span>
+showTextDocument(uri, { ...opts, viewColumn: target })
+</pre>
+    <ul class="plain">
+      <li>⚠ <code>panel.viewColumn</code>은 <b>패널이 숨겨지면 <code>undefined</code></b>가 된다. <code>onDidChangeViewState</code>에서 마지막 값을 캐시해 그걸 쓴다.</li>
+      <li><code>vscode.diff</code>는 <b>4번째 인자로 <code>TextDocumentShowOptions</code></b>를 받는다 — 같은 <code>target</code>을 넘겨 diff 경로도 동일 규칙을 태운다. <code>git.openChange</code>는 옵션을 못 받으므로 <b>D7의 그룹 잠금에 의존</b>한다.</li>
+      <li><code>vscode_diff</code> 경로가 <code>untitled:&lt;path&gt;.before</code>를 미리 띄우는 임시 문서도 같은 컬럼 규칙을 따른다(이미 <code>preserveFocus: true</code>다).</li>
+    </ul>
+    <h3>그룹 잠금 주의</h3>
+    <ul class="plain">
+      <li>명령이 <b>활성 그룹</b>에 작용한다 — 패널 reveal → 잠금 → 필요 시 포커스 복귀 순서를 지킨다.</li>
+      <li>잠긴 그룹이라도 <b><code>viewColumn</code>으로 명시 타깃하면 열린다</b>. 그래서 D6이 그 컬럼을 고르지 않는 것이 여전히 필요하다.</li>
+      <li><code>onDidDispose</code>에서 <code>workbench.action.unlockEditorGroup</code>. 안 하면 채팅을 닫은 뒤에도 그 그룹이 잠긴 채 남아 “왜 여기엔 파일이 안 열리지”가 된다.</li>
+    </ul>
+  </section>
+
+  <!-- 07 -->
+  <section id="s7">
+    <span class="kick">07 · Files</span>
+    <h2><a href="#s7" class="anchor">변경 파일 세트</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>파일</th><th>변경</th><th>단계</th></tr></thead>
+        <tbody>
+          <tr><td><code>src/util/editor-target.ts</code> <span class="chip new">신규</span></td><td><code>openBesideChat()</code> — 컬럼 산정 + 포커스 정책</td><td>P1</td></tr>
+          <tr><td><code>src/extension.ts</code></td><td><code>tool_request</code>의 Write/Edit 후속 열기 · <code>handleModifiedFileAction</code>(open·diff·vscode_diff)를 헬퍼 경유로. 뒤에 <code>revealChat</code>→<code>surface.reveal()</code>, 명령 2종 등록</td><td>P1·P2</td></tr>
+          <tr><td><code>src/providers/chat-panel.ts</code></td><td>컬럼 캐시(<code>onDidChangeViewState</code>) · 그룹 lock/unlock · <code>onDidDispose</code>에서 모드 복귀 통지</td><td>P1·P2</td></tr>
+          <tr><td><code>src/providers/chat-surface.ts</code> <span class="chip new">신규</span></td><td>모드 SSOT · <code>workspaceState</code> 영속 · <code>setContext</code> · <code>reveal()</code>/<code>moveToEditor()</code>/<code>moveToSidebar()</code></td><td>P2</td></tr>
+          <tr><td><code>src/providers/chat-controller.ts</code></td><td>렌더 기여 메시지 링버퍼 + 새 webview에 <code>replay</code> 재전송</td><td>P2</td></tr>
+          <tr><td><code>webview/chat/main.js</code></td><td><code>replay</code> 분기 — 승인·질문 카드는 종료 형태로만, 토스트·사운드 억제, 진행 패널은 최종 상태만</td><td>P2</td></tr>
+          <tr><td><code>package.json</code></td><td><code>views</code>에 <code>when</code> 절 · <code>gtas.moveChatToSidebar</code> 명령/메뉴 · <span class="chip drop">⚠</span> <b><code>version</code> 상향</b></td><td>P1·P2</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout warn">
+      <p class="ct">⚠ version을 올리지 않으면 아무에게도 안 나간다</p>
+      <p><code>session_init.client_update</code> 통지는 <code>deepassist-vscode/package.json</code>의 <code>version</code>으로 판정하고, VSCode도 같은 버전 vsix를 업데이트로 보지 않는다. 게시는 <code>build_client.sh</code>(기본 동작). 서버 코드 변경은 없다.</p>
+    </div>
+  </section>
+
+  <!-- 08 -->
+  <section id="s8">
+    <span class="kick">08 · Rollout</span>
+    <h2><a href="#s8" class="anchor">단계별 도입</a></h2>
+    <ol class="steps">
+      <li><b>Phase 1 — 가림 해결 (R2)</b><span class="sub">D6·D7·D8. 패널이 있을 때만 분기하므로 회귀 표면이 좁고, 사용자가 체감하는 불편의 큰 쪽이다. <b>단독 커밋 가능</b> — 이동 기능과 독립적이다.</span></li>
+      <li><b>Phase 2 — 이동 (R1)</b><span class="sub">D1~D5를 <b>한 세트로</b>. ⚠ D1(뷰 숨김)을 D5(리플레이) 없이 먼저 내면 “대화가 사라진다”는 새 회귀가 된다 — 나눠 배포하지 말 것.</span></li>
+      <li><b>대안 경로 — 일정이 급할 때</b><span class="sub">P2를 <code>workbench.action.closeSidebar</code>로 먼저 낸다(사이드바가 <code>retainContextWhenHidden</code>으로 살아 있어 transcript 안전). 단 <b>이동이 아니라 닫기</b>이므로 액티비티바 아이콘을 누르면 다시 두 개가 된다. 채택 시 <b>코드 주석과 트러블슈팅에 우회임을 명시</b>한다 — 조용한 우회는 금지.</span></li>
+    </ol>
+  </section>
+
+  <!-- 09 -->
+  <section id="s9">
+    <span class="kick">09 · Verification</span>
+    <h2><a href="#s9" class="anchor">검증 · 회귀 점검</a></h2>
+    <h3>음성 대조 (수정 전 코드에서 재현되는가)</h3>
+    <ul class="plain">
+      <li>아이콘 클릭 → 사이드바와 에디터에 채팅이 <b>둘 다</b> 남는가.</li>
+      <li>패널이 활성 그룹인 상태에서 파일 수정을 시키면 <b>채팅 탭이 덮이는가</b>. 재현되지 않는 조건(예: 이미 2분할)도 함께 기록한다.</li>
+    </ul>
+    <h3>실기능 확인 — 확장 호스트가 있어야 잡히는 것들</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>시나리오</th><th>기대</th></tr></thead>
+        <tbody>
+          <tr><td>패널을 X로 닫음</td><td>사이드바가 돌아오고 <b>대화가 보인다</b> (D4+D5)</td></tr>
+          <tr><td>윈도우 리로드</td><td>패널 복원 + 사이드바 중복 없음 (D3)</td></tr>
+          <tr><td>이동 상태에서 탐색기 우클릭 “컨텍스트에 추가”</td><td>패널이 뜨고 첨부 칩이 보인다 (§05 경고)</td></tr>
+          <tr><td>채팅이 유일한 에디터 그룹일 때 파일 수정</td><td>새 그룹이 생기고 채팅은 그대로</td></tr>
+          <tr><td>승인 대기 중에 이동</td><td>승인 카드가 중복 생성되거나 사라지지 않는다 — <b>리플레이 부작용의 핵심 케이스</b></td></tr>
+          <tr><td>사이드바 모드에서 파일 수정</td><td>종전과 동일(활성 그룹, preview) — 회귀 없음</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>확산(ripple)</h3>
+    <ul class="plain">
+      <li><b>서버 무관</b> — <code>protocol.py</code>·<code>CLIENT_TOOL_NAME</code> 변경 없음, 서버 재배포 불필요.</li>
+      <li><b>재사용 코드</b> — 형제 리포 <code>../dev_agent_client/g-tas-vscode</code>에 반영할지 결정한다(이 확장은 그쪽의 재사용본).</li>
+      <li>구현 확정 후 <code>deepassist-vscode/CLAUDE.md</code>에 불변식 2줄을 추가: “채팅 표면은 <b>배타적</b>(sidebar XOR editor)이고 상태 SSOT는 <code>ChatSurface</code>”, “transcript는 <b>컨트롤러 리플레이로만</b> 복원된다 — webview DOM은 사본이 아니다”.</li>
+    </ul>
+  </section>
+
+  <!-- 10 -->
+  <section id="s10">
+    <span class="kick">10 · Open</span>
+    <h2><a href="#s10" class="anchor">리스크 · 미결</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>항목</th><th>상태</th></tr></thead>
+        <tbody>
+          <tr><td><b>리플레이 부작용</b> — 승인 카드 재출현·자동 스크롤·토스트·상태머신 재전이</td><td><b>미해결</b>. <code>replay</code> 플래그 분기의 범위를 <code>main.js</code>에서 실측으로 확정해야 한다. 실제 작업량의 대부분.</td></tr>
+          <tr><td><b>링버퍼 상한</b>(메시지 수 · 바이트)</td><td><b>미정</b>. 초안 300건/2MB + 초과 시 “이전 대화 생략” 마커. 긴 턴의 실측 후 확정.</td></tr>
+          <tr><td><b>자동 열기 자체의 노브</b> — <code>gtas.autoOpenEditedFiles</code>(<code>always</code>/<code>lastOnly</code>/<code>off</code>)</td><td><b>보류</b>. 지금은 Write/Edit <b>하나마다</b> 문서를 강제로 연다 — 서브에이전트가 20개 파일을 고치면 화면이 계속 요동친다(<code>preview:true</code>라 탭은 안 쌓인다). 이번 스코프 밖이지만 같은 코드를 만지는 김에 결정할 값.</td></tr>
+          <tr><td><b>Phase 2 착수 조건</b></td><td>D5(리플레이) 범위 확정. 그 전에는 §08 대안 경로만 배포 가능.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    DeepAssist · docs/design/chat-surface-placement.html · Feature Design Draft · 2026-08-30<br>
+    관련: deepassist-vscode/CLAUDE.md · docs/concepts/webview-render-testing.html(리플레이 분기 검증) · 루트 CLAUDE.md(변경 시 확산 표)
+  </footer>
+
+</div>
+</body>
+</html>
