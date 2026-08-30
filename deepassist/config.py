@@ -199,8 +199,13 @@ AGENT_CWD = os.path.expanduser(os.getenv("DEEPASSIST_AGENT_CWD", "~/.deepassist/
 # `build_client.sh --publish`가 vsix와 latest.json을 여기에 놓고, 서버가 /api/client/* 로
 # 서빙한다. 확장은 접속할 때마다 session_init.client_update로 새 버전을 알게 된다.
 # ⚠ 이 디렉토리는 **읽기 전용 자원**이다 — 서버가 쓰지 않는다(빌드 스크립트만 쓴다).
+# ⚠ `.env`가 `DEEPASSIST_CLIENT_DIST_DIR=`(빈 값)로 나가고 start.sh가 그것을 export하므로
+#   os.getenv의 default 인자로는 폴백이 걸리지 않는다(변수가 **없을 때만** 쓰인다).
+#   빈 값도 "미설정"으로 다뤄야 한다 — 안 그러면 상대경로 './latest.json'을 보게 되어
+#   게시본이 있어도 서버가 영영 '배포본 없음'이 된다. 다른 빈 노브와 같은 관용구.
 CLIENT_DIST_DIR = os.path.expanduser(
-    os.getenv("DEEPASSIST_CLIENT_DIST_DIR", str(Path(__file__).resolve().parent.parent / "dist" / "client")))
+    os.getenv("DEEPASSIST_CLIENT_DIST_DIR", "").strip()
+    or str(Path(__file__).resolve().parent.parent / "dist" / "client"))
 # Claude Code(SDK)의 설정/기록 디렉토리. 대화 트랜스크립트가
 # <여기>/projects/<cwd 슬러그>/<세션id>.jsonl 로 쌓이며, 연결 종료 시 회수 대상이다.
 #

@@ -6,10 +6,55 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-08-30 | [`.env`가 빈 값으로 내보낸 노브가 기본값으로 안 떨어짐 — 자동 업데이트 전체 무동작](#env가-빈-값으로-내보낸-노브가-기본값으로-안-떨어짐--자동-업데이트-전체-무동작) | 해결(`.strip() or` + 검증 테스트) |
 | 2026-08-21 | [`.env`의 공백 든 값이 셸에서 잘려 변수가 통째로 빔 — `command not found`](#env의-공백-든-값이-셸에서-잘려-변수가-통째로-빔--command-not-found) | 해결(따옴표 + 검증 테스트) |
 | 2026-08-03 | [연결 테스트는 통과하는데 에이전트만 인증 실패 — LiteLLM `config.yaml` BYOK 미설정](#연결-테스트는-통과하는데-에이전트만-인증-실패--litellm-configyaml-byok-미설정) | 해결(리포 밖 설정) |
 | 2026-08-01 | [`skills` 옵션 때문에 `~/.claude/settings.json`이 로드돼 LLM 접속이 가로채짐](#skills-옵션-때문에-claudesettingsjson이-로드돼-llm-접속이-가로채짐) | 해결(`setting_sources=[]`) |
 | 2026-07-30 | [`CLAUDE_CONFIG_DIR` 틸드가 CLI 서브프로세스로 새어 설정 파일 유실](#claude_config_dir-틸드가-cli-서브프로세스로-새어-설정-파일-유실) | 해결(env 노브 제거) |
+
+## `.env`가 빈 값으로 내보낸 노브가 기본값으로 안 떨어짐 — 자동 업데이트 전체 무동작
+- **날짜** 2026-08-30 · **기준 커밋** `3d7265c` · 코드 리뷰에서 발견(사용자 신고 전)
+- 관련: [`docs/adr/0008-server-hosted-client-update.html`](../../docs/adr/0008-server-hosted-client-update.html) ·
+  `tests/test_config_blank_env.py`
+
+### 증상
+`build_client.sh`가 `dist/client/`에 vsix와 `latest.json`을 정상 게시했는데도, 서버는
+`session_init.client_update`를 내보내지 않고 `/api/client/latest`는 404를 낸다. 확장은
+"업데이트 없음"으로만 보이고, ADR-0008 기능 전체가 **아무 오류 없이** 무동작이다.
+
+### 원인
+`config.CLIENT_DIST_DIR`가 `os.getenv("DEEPASSIST_CLIENT_DIST_DIR", <기본값>)` 형태였다.
+**`os.getenv`의 default는 변수가 *없을 때만* 쓰인다** — 빈 문자열로 존재하면 그 빈 값이 이긴다.
+
+`.env.sample`은 이 노브를 `DEEPASSIST_CLIENT_DIST_DIR=`(빈 값)으로 내보내면서 주석에
+"비워 두면 기본값이 쓰이고"라고 적어 두었고, `start.sh`는 `set -a; source ./.env`로 그것을
+**export**한다. 그래서 `.env`를 복사해 `./start.sh`로 띄운 모든 설치본에서 값이 `""`가 되고,
+`read_manifest(Path(""))`가 서버 CWD 기준 상대경로 `./latest.json`을 보게 된다.
+
+**기동 방식에 따라 갈린다** — `python -m deepassist.main`으로 직접 띄우면 셸이 export하지
+않으므로 변수가 진짜로 없고 기본값이 걸린다. 즉 개발 중에는 정상으로 보인다.
+
+`.env.sample`이 빈 값으로 내보내는 다른 노브 4개(`DEEPASSIST_SMALL_MODEL`·`OPENAI_API_KEY`·
+`DEEPASSIST_APPROVAL_TOOLS`·`DEEPASSIST_MCP_SERVERS`)는 모두 이미
+`os.getenv(K, "").strip() or <기본값>` 관용구를 쓰고 있었다 — 이 한 곳만 관용구에서 벗어났다.
+
+### 해결
+`config.py`의 `CLIENT_DIST_DIR`를 같은 관용구로 맞췄다(빈 값·공백만도 미설정으로 처리).
+
+**검증** — 미설정 / `""` / `"   "` / 명시값 네 경우를 실측: 앞 셋은 리포의 `dist/client`,
+마지막은 준 값 그대로. 음성 대조로 수정 전 코드에서 신규 테스트 3건이 실패하는 것을 확인했다
+(`tests/test_config_blank_env.py`). ⚠ 실제 게시→알림 왕복은 확장 호스트가 필요해 미확인
+(`docs/ops/client-update-test.html` 체크리스트 소관).
+
+### 교훈 (재발 방지)
+- **`os.getenv(K, <기본값>)`은 `.env`를 export하는 저장소에서 폴백이 아니다.** "비워 두면
+  기본값"이라고 문서에 쓸 생각이면 코드는 반드시 `os.getenv(K, "").strip() or <기본값>`이어야
+  한다. 문서의 약속과 코드의 동작이 갈리는 전형적인 지점.
+- **관용구에서 벗어난 한 줄을 찾는 테스트를 둔다.** 개별 노브마다 테스트를 쓰는 대신,
+  `.env.sample`이 빈 값으로 내보내는 키 전부를 훑어 getenv default 의존을 금지했다 —
+  다음에 추가되는 노브도 자동으로 덮인다.
+- **증상이 "조용한 무동작"인 기능은 기동 방식을 바꿔 재현해 본다.** 여기서는
+  `./start.sh`(셸 export)와 `python -m`(export 없음)이 정반대 결과를 냈다.
 
 ## `.env`의 공백 든 값이 셸에서 잘려 변수가 통째로 빔 — `command not found`
 - **날짜** 2026-08-21 · **기준 커밋** `490b776`(모델 드롭다운 도입 직후) · 사용자 신고
