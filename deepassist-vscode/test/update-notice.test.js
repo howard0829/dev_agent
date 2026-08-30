@@ -23,6 +23,10 @@ const { loadTs } = require('./helpers/load-ts');
 
 const { mod, vscode } = loadTs('update/update-notice.ts');
 const { UpdateNotifier } = mod;
+// ⚠ 턴 상태(`isTurnRunning`)의 실제 소유자는 상태바다. 재접속 재질의를 검증하려면 스텁이
+//   아니라 **이것**을 태워야 한다 — 스텁을 손으로 풀면 실제 코드가 하지 않는 일을 대신해
+//   주게 되어, 결함이 있어도 통과한다(2026-08-30까지 실제로 그랬다).
+const { GtasStatusBar } = loadTs('providers/status-bar.ts').mod;
 
 const BODY = Buffer.from('가짜 vsix'.repeat(32), 'utf8');
 const SHA = crypto.createHash('sha256').update(BODY).digest('hex');
@@ -36,7 +40,7 @@ async function serve() {
 }
 
 /** 알림기 1개 + 조작 가능한 상태. `turnRunning`을 바꾸면 리로드 제안 시점이 갈린다. */
-function fixture(wsUrl = 'ws://127.0.0.1:1/ws') {
+function fixture(wsUrl = 'ws://127.0.0.1:1/ws', isTurnRunning = null) {
     vscode.__reset();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deepassist-notice-'));
     const store = new Map();
@@ -50,7 +54,7 @@ function fixture(wsUrl = 'ws://127.0.0.1:1/ws') {
     };
     const box = { turnRunning: false };
     const notifier = new UpdateNotifier(
-        context, { log() {} }, wsUrl, () => box.turnRunning);
+        context, { log() {} }, wsUrl, isTurnRunning || (() => box.turnRunning));
     return { notifier, box, store, dir };
 }
 
@@ -143,17 +147,25 @@ test('턴이 도는 동안에는 리로드를 제안하지 않고, 끝나면 제
 });
 
 test('턴 도중 끊겨도 재접속(session_init)에서 리로드를 다시 묻는다', async () => {
-    // 끊김만으로는 실행 중 표시가 풀리지 않는다(onConnectionChange는 setIdle을 부르지 않는다).
-    // 재접속의 session_init = 이전 턴 소멸 확정(ADR-0007)이 유일하게 확실한 재시도 지점이다.
+    // 턴 도중 끊기면 `agent_complete`가 영영 오지 않는다 — 그 턴은 서버에서 취소됐다
+    // (ADR-0007). 그래서 재접속의 session_init이 미뤄 둔 제안의 재시도 지점이다.
+    //
+    // ⚠ 여기서 턴 상태를 **손으로 풀지 않는다.** 진짜 상태바를 태우고 끊김/재연결만
+    //   통지한다 — 손으로 풀면 `setConnected(false)`가 플래그를 푸는지를 검증하지 못해,
+    //   재질의가 영원히 발동하지 않는 결함이 있어도 통과한다(2026-08-30 실사고).
     const srv = await serve();
-    const { notifier, box } = fixture(srv.wsUrl);
+    let bar = null;
+    const { notifier } = fixture(srv.wsUrl, () => bar.isRunning());
+    bar = new GtasStatusBar();
+    bar.setConnected(true);
+    bar.setRunning('Implementation', 3, 37);
     try {
-        box.turnRunning = true;
         vscode.__state.picks = ['지금 업데이트'];
         await notifier.handleSessionInit({ client_update: update() });
-        assert.ok(!texts().some((t) => /다시 로드/.test(t)));
+        assert.ok(!texts().some((t) => /다시 로드/.test(t)), '턴 실행 중에 리로드를 제안했다');
 
-        box.turnRunning = false;
+        bar.setConnected(false);                 // 끊김 — agent_complete는 오지 않는다
+        bar.setConnected(true);                  // 재연결
         vscode.__state.picks = ['나중에'];
         await notifier.handleSessionInit({ client_update: update() });
         assert.ok(texts().some((t) => /다시 로드하면 적용/.test(t)), '재접속에서 다시 묻지 않았다');

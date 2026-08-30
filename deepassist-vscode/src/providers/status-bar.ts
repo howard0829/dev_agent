@@ -44,6 +44,12 @@ export class GtasStatusBar {
 
     setConnected(connected: boolean): void {
         this.connected = connected;
+        // 끊김은 **턴의 죽음**이다 — 서버는 WS가 끊기면 그 턴의 실행 태스크를 취소하고
+        // `agent_complete`는 영영 오지 않는다(ADR-0007). 그래서 `running`을 여기서 푼다.
+        // ⚠ 호출부에 흩지 말 것. "끊김 ⇒ 실행 중 아님"은 이 클래스가 지켜야 할 불변식이고,
+        //   풀어 주는 책임을 밖에 두면 다음 호출부에서 또 빠진다(실제로 그랬다 —
+        //   미뤄 둔 리로드 제안이 재접속에서도 영영 발동하지 않았다).
+        if (!connected) this.running = false;
         this._render();
     }
 
@@ -67,8 +73,9 @@ export class GtasStatusBar {
      * 지금 턴이 도는가. 자동 업데이트가 **리로드를 제안해도 되는 시점**을 가리는 데 쓴다
      * (리로드는 WS를 끊고, 끊기면 그 턴이 서버에서 취소된다 — ADR-0007).
      *
-     * ⚠ 끊김만으로는 이 값이 풀리지 않는다(`onConnectionChange`는 `setIdle`을 부르지 않는다).
-     *   그래서 호출부는 `session_init`에서도 한 번 더 재시도한다 — 재연결 = 이전 턴 소멸 확정.
+     * 풀리는 경로는 둘이다: `agent_complete`(정상 종료) · `setConnected(false)`(끊김 = 턴 소멸).
+     * 둘 다 있어야 한다 — 끊기면 `agent_complete`가 오지 않고, 끊기지 않으면 정상 종료뿐이다.
+     * 호출부는 그 두 시점에 각각 재질의한다(`agent_complete` · 재접속 `session_init`).
      */
     isRunning(): boolean {
         return this.running;

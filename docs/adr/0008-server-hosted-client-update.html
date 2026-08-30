@@ -101,7 +101,12 @@
   끊기면 그 턴이 서버에서 취소된다(ADR-0007) — 사용자가 시킨 작업이 업데이트 때문에 사라지는
   것은 받아들일 수 없다. 설치는 이미 끝났으므로 미뤄도 잃는 것이 없다. 미뤄 둔 제안은
   <b>턴 종료(<code>agent_complete</code>)와 재접속(<code>session_init</code>) 양쪽</b>에서 다시
-  묻는다 — 턴 도중 끊기면 <code>agent_complete</code>가 영영 오지 않기 때문이다.</li>
+  묻는다 — 턴 도중 끊기면 <code>agent_complete</code>가 영영 오지 않기 때문이다.
+  <br>⚠ <b>이 재질의는 턴 상태 플래그가 끊김에서 풀려야 성립한다</b>(2026-08-30 정정).
+  게이트인 <code>GtasStatusBar.isRunning()</code>이 <code>agent_complete</code>로만 풀리던
+  동안에는, 재접속해도 게이트가 그대로라 제안이 <b>또 미뤄졌다</b> — 재시도 지점을 둔 것만으로는
+  부족하고 <b>게이트를 푸는 경로</b>가 함께 있어야 한다. 지금은 <code>setConnected(false)</code>가
+  같은 클래스 안에서 푼다("끊김 ⇒ 실행 중 아님"을 그 클래스의 불변식으로 둔다).</li>
 
   <li><b>동작은 <code>gtas.autoUpdate</code> 하나로 고른다</b> — <code>prompt</code>(기본) ·
   <code>auto</code>(묻지 않고 설치, 리로드만 제안) · <code>off</code>. 규칙 셋을 함께 고정한다:

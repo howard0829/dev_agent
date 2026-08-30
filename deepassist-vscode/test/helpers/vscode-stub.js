@@ -101,6 +101,8 @@ const vscode = {
         clipboard: { async writeText(t) { state.clipboard = t; } },
         async openExternal(uri) { state.opened.push(String(uri)); return true; },
     },
+    /** 상태바 정렬 상수. 값은 실물과 같다(Left=1 · Right=2). */
+    StatusBarAlignment: { Left: 1, Right: 2 },
 };
 
 vscode.__state = state;
