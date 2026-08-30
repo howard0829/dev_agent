@@ -111,3 +111,91 @@ test('대기 중이던 승인 카드도 함께 잠긴다', () => {
     assert.match(h.$('.approval-countdown').textContent, /무효/);
     assert.deepEqual(h.errors, [], `webview 예외: ${h.errors.join(' | ')}`);
 });
+
+/*
+ * ── 끊김 시점에 **이미 예약돼 있던** 카운트다운 tick ────────────────────────────
+ *
+ * 위 두 테스트는 끊김 직후를 동기적으로 본다. 그런데 tick은 1초 간격으로 예약돼 있으므로
+ * 끊긴 뒤에도 **한 번 더 발화**한다. 그 한 번이 무엇을 쓰는지가 실제 사용자가 보는 화면이다.
+ *
+ * main.js는 jsdom window 컨텍스트에서 평가되고 `setTimeout`을 호출 시점에 window에서
+ * 찾으므로, 카드를 만들기 **전에** 갈아끼우면 예약을 통째로 붙잡아 테스트가 직접 발화시킬 수
+ * 있다(실제 1초를 기다리지 않으므로 흔들리지 않고, 발화하지 않은 tick이 프로세스를 붙잡지도
+ * 않는다).
+ */
+function captureTimers(h) {
+    const real = h.window.setTimeout;
+    const queued = [];
+    h.window.setTimeout = (fn) => { queued.push(fn); return queued.length; };
+    return {
+        /** 지금까지 예약된 콜백을 전부 발화한다(그 안에서 새로 예약된 것은 다음 회차로 남는다). */
+        flush() { queued.splice(0).forEach((fn) => fn()); },
+        /** 아직 발화하지 않고 남은 예약 수 — 재예약이 멎었는지 보는 데 쓴다. */
+        pending() { return queued.length; },
+        restore() { h.window.setTimeout = real; },
+    };
+}
+
+test('끊긴 뒤 발화하는 승인 카운트다운 tick이 "무효"를 덮지 않는다', () => {
+    // 덮으면 화면은 "N초 무응답 시 자동 승인"으로 되돌아간다 — 죽은 연결에서 절대 일어나지
+    // 않을 일을, 버튼은 비활성인 채로 영구히 약속하게 된다.
+    const h = loadChat();
+    startTurnWithTool(h);
+    const timers = captureTimers(h);
+    try {
+        h.send('approval_request', {
+            request_id: 'a1', title: 'Implementation 진입 승인', summary: '빌드 정리',
+            plan: ['clean'], estimated_files: ['a.ts'], timeout_seconds: 120,
+        });
+        assert.ok(timers.pending() > 0, '전제: 카운트다운 tick이 예약돼 있어야 한다');
+
+        h.send('connection_state', { connected: false });
+        assert.match(h.$('.approval-countdown').textContent, /무효/, '전제: 끊김 직후 문구');
+
+        timers.flush();                 // ← 끊김 시점에 이미 예약돼 있던 tick 1회
+        assert.match(h.$('.approval-countdown').textContent, /무효/,
+            '예약돼 있던 tick이 "무효"를 덮고 자동 승인을 다시 약속했다');
+        assert.equal(timers.pending(), 0, '잠긴 카드가 tick을 다시 예약했다');
+        assert.deepEqual(h.errors, [], `webview 예외: ${h.errors.join(' | ')}`);
+    } finally { timers.restore(); }
+});
+
+test('끊긴 뒤 발화하는 질문 카운트다운 tick도 "무효"를 덮지 않는다', () => {
+    // 승인 카드와 질문 카드는 tick이 각각 따로 있다 — 한쪽만 고치면 다른 쪽이 그대로 남는다.
+    const h = loadChat();
+    startTurnWithTool(h);
+    const timers = captureTimers(h);
+    try {
+        h.send('clarification_request', {
+            request_id: 'q1', question: '어느 브랜치에 올릴까요?', timeout_seconds: 180,
+        });
+        assert.ok(timers.pending() > 0, '전제: 카운트다운 tick이 예약돼 있어야 한다');
+
+        h.send('connection_state', { connected: false });
+        assert.match(h.$('.clarification-countdown').textContent, /무효/, '전제: 끊김 직후 문구');
+
+        timers.flush();
+        assert.match(h.$('.clarification-countdown').textContent, /무효/,
+            '예약돼 있던 tick이 "무효"를 덮고 가정 후 진행을 다시 약속했다');
+        assert.equal(timers.pending(), 0, '잠긴 카드가 tick을 다시 예약했다');
+        assert.deepEqual(h.errors, [], `webview 예외: ${h.errors.join(' | ')}`);
+    } finally { timers.restore(); }
+});
+
+test('연결이 살아 있으면 카운트다운은 종전대로 갱신되고 계속 예약된다', () => {
+    // 반대 방향 오탐 — 종료 조건을 앞으로 옮긴 것이 정상 카운트다운까지 멈추면 안 된다.
+    const h = loadChat();
+    startTurnWithTool(h);
+    const timers = captureTimers(h);
+    try {
+        h.send('approval_request', {
+            request_id: 'a2', title: '승인', summary: '요약',
+            plan: ['x'], estimated_files: [], timeout_seconds: 120,
+        });
+        timers.flush();
+        assert.match(h.$('.approval-countdown').textContent, /무응답 시 자동 승인/,
+            '살아 있는 카드의 카운트다운이 갱신되지 않았다');
+        assert.equal(timers.pending(), 1, '다음 tick이 다시 예약되지 않았다');
+        assert.deepEqual(h.errors, [], `webview 예외: ${h.errors.join(' | ')}`);
+    } finally { timers.restore(); }
+});

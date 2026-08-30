@@ -953,9 +953,14 @@
         const countdownEl = card.querySelector('.approval-countdown');
         const deadline = parseInt(countdownEl.dataset.deadline, 10);
         const tick = () => {
+            // ⚠ 종료 조건을 **문구를 쓰기 전에** 본다. 이미 예약된 tick은 카드가 잠긴 뒤에도
+            //   한 번 더 발화하는데, 순서가 뒤바뀌면 그 한 번이 markTurnInterrupted가 써 둔
+            //   '⏹ 연결이 끊겨 무효'를 덮어 **일어날 수 없는 자동 처리를 영구히 약속**한다.
+            //   `resolved`는 끊김뿐 아니라 사용자가 답한 경우에도 붙으므로 두 경로를 함께 막는다.
+            if (card.classList.contains('resolved')) return;
             const remain = Math.max(0, Math.round((deadline - Date.now()) / 1000));
             countdownEl.textContent = `⏱ ${remain}초 무응답 시 자동 승인`;
-            if (remain > 0 && card.classList.contains('resolved') === false) {
+            if (remain > 0) {
                 setTimeout(tick, 1000);
             }
         };
@@ -1114,9 +1119,14 @@
         const countdownEl = card.querySelector('.clarification-countdown');
         const deadline = parseInt(countdownEl.dataset.deadline, 10);
         const tick = () => {
+            // ⚠ 종료 조건을 **문구를 쓰기 전에** 본다. 이미 예약된 tick은 카드가 잠긴 뒤에도
+            //   한 번 더 발화하는데, 순서가 뒤바뀌면 그 한 번이 markTurnInterrupted가 써 둔
+            //   '⏹ 연결이 끊겨 무효'를 덮어 **일어날 수 없는 자동 처리를 영구히 약속**한다.
+            //   `resolved`는 끊김뿐 아니라 사용자가 답한 경우에도 붙으므로 두 경로를 함께 막는다.
+            if (card.classList.contains('resolved')) return;
             const remain = Math.max(0, Math.round((deadline - Date.now()) / 1000));
             countdownEl.textContent = `⏱ ${remain}초 무응답 시 가정 후 진행`;
-            if (remain > 0 && card.classList.contains('resolved') === false) {
+            if (remain > 0) {
                 setTimeout(tick, 1000);
             }
         };

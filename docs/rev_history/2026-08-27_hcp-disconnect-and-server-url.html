@@ -195,6 +195,25 @@ Settings의 <code>Gtas: Server Url</code>에 이전 주소가 있고 실제 연�
 </tbody>
 </table>
 
+<div class="box warn">
+  <p><b>정정 (2026-08-30)</b> — 위 표의 "<b>카운트다운 tick까지 정지</b>"는 <b>절반만 맞았다.</b>
+  <code>resolved</code>는 <b>다음 예약</b>을 막을 뿐, 끊김 시점에 <b>이미 예약돼 있던 tick 1회</b>는
+  그대로 발화한다. 그 한 번이 <code>markTurnInterrupted()</code>가 써 둔
+  <code>⏹ 연결이 끊겨 무효</code>를 <code>⏱ N초 무응답 시 자동 승인</code>으로 덮어,
+  <b>죽은 연결에서 일어날 수 없는 자동 처리를 영구히 약속</b>했다(승인·질문 카드 둘 다).
+  원인은 <code>tick()</code>이 종료 조건보다 <b>문구를 먼저 썼다</b>는 것 — 조건은 이미 DOM에
+  있었고 읽는 순서가 틀렸다. 클라 <code>v1.0.10</code>에서 검사를 <code>tick()</code> 맨 위로
+  올려 해소했다.</p>
+  <p>아래 §C의 <code>chat-disconnect.test.js</code> 5건이 이것을 못 잡은 이유는
+  <b>타이머를 발화시키지 않았기</b> 때문이다 — 끊김 직후를 동기적으로 확인하고 끝나서 그
+  시점엔 아직 "무효"가 맞았다. 지금은 예약을 가로채 직접 발화시킨다(기법:
+  <a href="../concepts/webview-render-testing.html#howto">jsdom 렌더 테스트 §8</a>,
+  경위: <a href="../../memory/trouble_shootings/vscode-client.md">트러블슈팅 · vscode-client</a>).</p>
+  <p>같은 맥락의 부수 정정 — 아래 "<code>npm test</code> 42 pass"는 <b>당시 머신(Node 20)에서만</b>
+  성립했다. <code>package.json</code>의 러너 인자가 <code>node --test test/</code>로 바뀌어 있어
+  Node 21+에서는 <b>0건 실행</b>되고 화면에는 "1건 실패"로 보인다(2026-08-30 복원).</p>
+</div>
+
 <h2 id="verify">C. 검증 — 전부 음성 대조와 함께</h2>
 <pre><code>ws-client (가짜 시계)          수정 전            수정 후
   소켓 옵션                    undefined          {handshakeTimeout:15000, perMessageDeflate:true}

@@ -316,6 +316,7 @@ assert.ok(h.$('.tool-calls-expander'));</code></pre>
     <tr><td>VSCode API 실동작</td><td><code>acquireVsCodeApi</code>가 스텁</td><td>확장 통합 테스트(미도입)</td></tr>
     <tr><td>marked·DOMPurify 실제 출력</td><td>이 하네스에서는 의도적으로 스텁</td><td><code>test/markdown-sanitize.test.js</code> <span class="muted">(실물 둘을 그대로 돌린다 — 2026-08-21 추가)</span></td></tr>
     <tr><td>WS 연결·재연결</td><td>webview 밖(<code>ws-client.ts</code>)</td><td>실측 <span class="muted">(여전히 미덮음)</span></td></tr>
+    <tr><td>실제 <b>경과 시간</b>(1초 뒤 정말 이 화면인가)</td><td>테스트가 시간을 기다리지 않는다 — 기다리면 느리고 부하에 흔들린다</td><td><b>예약을 가로채 직접 발화</b>한다(§8). "몇 초 뒤"가 아니라 <b>"예약된 콜백이 돌면"</b>을 고정하는 것이라, 간격이 틀린 것은 여전히 못 잡는다</td></tr>
   </tbody>
 </table>
 
@@ -333,6 +334,29 @@ assert.ok(h.$('.tool-calls-expander'));</code></pre>
   <li><b>구버전 조합을 하나 넣는다.</b> 서버·클라가 따로 배포되므로 "새 필드가 없을 때"가 실제 시나리오다.</li>
 </ol>
 
+<div class="box">
+  <p><b>지연 효과(타이머)가 있으면 예약을 가로챈다.</b> 동기 단언만으로는 "1초 뒤 화면"을 볼 수
+  없다 — 그래서 <b>이미 예약돼 있던 콜백이 한 번 더 발화할 때 무엇을 쓰는가</b>가 통째로
+  미검증으로 남는다. 2026-08-30에 실제로 그랬다: 끊긴 카드의 <code>⏹ 연결이 끊겨 무효</code>가
+  예약돼 있던 카운트다운 tick에 덮여 <b>일어날 수 없는 자동 승인을 영구히 약속</b>했는데,
+  끊김 직후를 동기적으로 보던 테스트는 통과했다.</p>
+  <p><code>main.js</code>는 jsdom window 컨텍스트에서 평가되고 <code>setTimeout</code>을
+  <b>호출 시점에</b> window에서 찾는다. 그래서 <b>카드를 만들기 전에</b>
+  <code>window.setTimeout</code>을 갈아끼우면 예약을 통째로 붙잡아 테스트가 직접 돌릴 수 있다
+  — 실제 1초를 기다리지 않으므로 흔들리지 않고, 발화하지 않은 tick이 테스트 프로세스를
+  붙잡지도 않는다(그 증상도 실제로 겪었다).</p>
+  <pre><code>const queued = [];
+h.window.setTimeout = (fn) =&gt; { queued.push(fn); return queued.length; };
+h.send('approval_request', { ... });          // ← 여기서 tick이 예약된다
+h.send('connection_state', { connected: false });
+queued.splice(0).forEach((fn) =&gt; fn());       // ← 끊김 시점에 남아 있던 예약을 발화
+assert.match(countdown.textContent, /무효/);  // 덮이지 않았는가
+assert.equal(queued.length, 0);               // 잠긴 카드가 다시 예약하지 않았는가</code></pre>
+  <p>⚠ <b>반대 방향도 함께 고정한다</b> — 살아 있는 카드에서 <b>정상 갱신되고 다시 예약되는지</b>를
+  같이 단언해야, 종료 조건을 앞으로 옮긴 것이 카운트다운을 통째로 죽이는 과잉 수정과 구분된다.
+  실제로 그 과잉 수정을 만들어 이 테스트가 실패하는 것까지 확인했다(§6).</p>
+</div>
+
 <div class="ok box">
   <p><b>렌더를 바꿀 때의 순서</b> — 먼저 <code>npm test</code>로 기존 계약이 통과하는지 보고, 바꾼 뒤
   다시 돌리고, <b>새로 만든 계약은 음성 대조까지</b> 한다. 0.6초면 끝난다.</p>
@@ -347,7 +371,8 @@ assert.ok(h.$('.tool-calls-expander'));</code></pre>
     <tr><td>렌더 계약 10건</td><td><code>deepassist-vscode/test/chat-render.test.js</code></td></tr>
     <tr><td>마크다운 본문 스타일 계약 9건</td><td><code>deepassist-vscode/test/markdown-surface.test.js</code></td></tr>
     <tr><td>sanitize 계약 5건</td><td><code>deepassist-vscode/test/markdown-sanitize.test.js</code></td></tr>
-    <tr><td>실행</td><td><code>npm test</code> → <code>node --test test/</code></td></tr>
+    <tr><td>끊김 계약 8건</td><td><code>deepassist-vscode/test/chat-disconnect.test.js</code> <span class="muted">(예약된 타이머를 직접 발화 — §8)</span></td></tr>
+    <tr><td>실행</td><td><code>npm test</code> → <code>node --test "test/*.test.js"</code> <span class="muted">(따옴표 필수 — 셸이 먼저 확장하면 Node가 glob을 못 본다. 디렉토리를 넘기면 Node 21+에서 <b>0건 실행</b>되고 화면에는 "1건 실패"로 보인다)</span></td></tr>
     <tr><td>검증 대상 실물</td><td><code>webview/chat/index.html</code> · <code>webview/chat/main.js</code></td></tr>
     <tr><td>모듈 규칙</td><td><code>deepassist-vscode/CLAUDE.md</code> "검증"</td></tr>
     <tr><td>설계 배경</td><td><a href="../design/progress-streaming.html">진행 표시 · 스트리밍 설계안</a></td></tr>
