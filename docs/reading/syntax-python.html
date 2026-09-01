@@ -198,7 +198,7 @@ text.startswith("/")                         # "/"로 시작하나?
 
     def open_tool_call(self, tool):
         self._tool_call_seq += 1
-        call_id = f"tc{self._tool_call_seq}"
+        call_id = f"tc-{self.id}-{self._tool_call_seq}"
         self.open_tool_calls[call_id] = {"tool": tool, "start": time.monotonic()}
         return call_id</code></pre>
   <div class="say">
@@ -211,6 +211,10 @@ text.startswith("/")                         # "/"로 시작하나?
     클래스 안의 함수는 첫 인자로 항상 <code>self</code>를 받는데, 부를 때는 적지 않는다
     (<code>session.open_tool_call("Read")</code>라고 쓰면 파이썬이 알아서 <code>self</code>에 <code>session</code>을 넣어 준다).</p>
     <p>클래스 안의 함수를 <b>메서드</b>라고 부른다. 그냥 함수인데 <code>self</code>를 통해 자기 물건의 기억에 접근할 수 있다는 점만 다르다.</p>
+    <p><code>f"tc-{self.id}-{self._tool_call_seq}"</code>에서 <b>연결 고유 번호를 앞에 붙이는 이유</b>가 바로 “물건이 여럿”이기 때문이다.
+    <code>Session</code>은 <b>접속할 때마다 새로 만들어지므로</b> <code>_tool_call_seq</code>는 재접속하면 1부터 다시 센다.
+    번호만 쓰면 재접속 뒤에 발급한 <code>tc1</code>이 접속 전의 <code>tc1</code>과 겹쳐, 화면에서 <b>엉뚱한 카드가 갱신</b>된다
+    (실제로 그랬다 — 2026-09-01). <code>self.id</code>를 앞에 붙이면 연결마다 번호 공간이 갈린다.</p>
   </div>
 </div>
 

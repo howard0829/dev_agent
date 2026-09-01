@@ -118,7 +118,10 @@ def prune_agent_cwd() -> int:
 class Session:
     def __init__(self, bridge: AsyncBridge):
         self.bridge = bridge
-        self.id = uuid.uuid4().hex        # 연결 단위 고유 id — SDK cwd 세션별 격리에 사용(L-3)
+        # 연결 단위 고유 id. **UI 진행 표시의 call_id 네임스페이스**다 —
+        # `open_tool_call` 주석 참조. (예전엔 SDK cwd를 세션별로 쪼개는 데 썼으나
+        # 그 전제가 틀린 것이 확인돼 폐기됐다 — `agent_cwd` [L-3] 참조.)
+        self.id = uuid.uuid4().hex
         self.workspace: str = ""
         self.os: str = ""                          # 클라이언트 OS (user_message.os)
         self.workspace_meta: dict = {}
@@ -182,8 +185,9 @@ class Session:
         # `tool_call_start`를 보낸 뒤 완료 이벤트를 보낼 때까지 남는다. 턴이 끝날 때
         # 남아 있으면 **고아 pending**(UI에 영원히 도는 카드)이므로 finish_turn이 마감한다.
         self.open_tool_calls: dict[str, dict] = {}
-        # call_id 발급기. **턴 경계에서 초기화하지 않는다** — 지각 결과(absorb_late_result)가
+        # call_id 일련번호. **턴 경계에서 초기화하지 않는다** — 지각 결과(absorb_late_result)가
         # 다음 턴에 도착할 수 있어, 번호를 재사용하면 남의 카드를 갱신한다.
+        # (연결 경계에서는 어차피 세션이 새로 만들어지므로, 유일성은 `self.id`가 책임진다.)
         self._tool_call_seq: int = 0
         # agent_text 블록 식별자 발급기(턴 단위). 클라가 세그먼트를 **덮어쓰지 않고 이어붙이는**
         # 근거이며, 토큰 델타를 켜면 같은 id의 연속 델타를 한 세그먼트로 모으는 키가 된다.
@@ -214,9 +218,18 @@ class Session:
         **양끝**에 서 있어 시작·완료를 같은 곳에서 짝지을 수 있다. SDK 스트림(`ToolUseBlock`)을
         쓰면 모든 도구를 덮는 대신 `tool_use_id` 전달 여부·블록 순서라는 **미검증 가정 두 개**를
         새로 떠안는다 — 그래서 여기다.
+
+        ⚠ **연결 uuid를 반드시 앞에 붙인다.** 예전 형식은 세션 지역 일련번호뿐(`tc1`,`tc2`…)
+          이었는데, `Session`은 **WS 연결마다 새로 만들어지므로** 재접속하면 번호가 1부터 다시
+          나왔다. 반면 webview는 재접속(`session_init`)에서 타임라인을 지우지 않는다
+          (`clearMessages`는 사용자가 '새로고침'을 눌렀을 때만). 그래서 같은 `call_id` 카드가
+          DOM에 둘 생기고, 완료 통지를 받은 `querySelector`가 **먼저 있는 옛 카드**를 집었다 —
+          옛 카드에 남의 결과가 찍히고 **새 카드는 영원히 "실행 중…"으로 돌았다**(2026-09-01 재현).
+          네임스페이스를 연결 단위로 넓히는 것이 근본 해결이다. 값은 클라에 **불투명 문자열**로
+          가므로 구버전 확장도 종전대로 동작한다(형식을 파싱하는 곳이 없다).
         """
         self._tool_call_seq += 1
-        call_id = f"tc{self._tool_call_seq}"
+        call_id = f"tc-{self.id}-{self._tool_call_seq}"
         self.open_tool_calls[call_id] = {"tool": tool, "start": time.monotonic()}
         return call_id
 

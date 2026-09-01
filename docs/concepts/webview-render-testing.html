@@ -181,6 +181,19 @@
    send(type, payload)  ─▶ MessageEvent 디스패치 ─▶ main.js의 message 핸들러
    $('.agent-seg')      ─▶ 결과 DOM 단언</code></pre>
 
+<div class="box">
+  <b>두 번째 하네스 — <code>progress.js</code>를 실물로 띄운다</b> <span class="muted">(2026-09-01 추가)</span>
+  <p>위 <code>loadChat()</code>은 <code>GtasProgress</code>를 <b>스텁</b>으로 대체한다(검증 대상이
+  <code>main.js</code>의 렌더 계약이기 때문). 그래서 트래커 자신의 결함은 이 하네스로 잡히지 않았다 —
+  실제로 <b>1초 타이머가 매번 <code>innerHTML</code>을 통째로 갈아치워 스피너 애니메이션이 매초
+  0초부터 다시 시작하던 버그</b>가 여기 사각지대에 있었다.</p>
+  <p><code>test/progress-render.test.js</code>는 같은 방식(jsdom + 실물 파일)이되 <b>패널 두 개만</b>
+  띄우고 <code>progress.js</code>를 실물로 <code>eval</code>한다. 핵심 단언은 값이 아니라
+  <b>노드 동일성</b>이다 — <code>assert.strictEqual(h.$('.ag-spinner'), spinner)</code>.
+  “화면은 같아 보이지만 노드가 바뀌었다”가 곧 애니메이션·포커스·선택이 리셋된다는 뜻이므로,
+  <b>DOM 동일성이 관찰 가능한 계약</b>이 된다.</p>
+</div>
+
 <h3>왜 <code>index.html</code>을 실물로 읽는가</h3>
 
 <p>DOM을 손으로 만들면 <b>"main.js가 참조하는 id가 index.html에 없다"는 부류의 회귀를 영원히 놓친다.</b>
@@ -315,6 +328,8 @@ assert.ok(h.$('.tool-calls-expander'));</code></pre>
     <tr><td>오버플로의 <b>정도</b>(몇 px 나갔나 · 마커 좌표)</td><td>같은 이유. 캐스케이드로 <b>원인 조건</b>은 물을 수 있어도 결과 좌표는 못 잰다</td><td>헤드리스 브라우저 하네스 <span class="muted">(1회성으로 씀 — 2026-08-21 불렛 사고. <code>::marker</code>는 rect가 없어 <code>list-style-position:inside</code>로 바꿔 잰 텍스트 시작점 차이로 마커 폭을 역산했다)</span></td></tr>
     <tr><td>VSCode API 실동작</td><td><code>acquireVsCodeApi</code>가 스텁</td><td>확장 통합 테스트(미도입)</td></tr>
     <tr><td>marked·DOMPurify 실제 출력</td><td>이 하네스에서는 의도적으로 스텁</td><td><code>test/markdown-sanitize.test.js</code> <span class="muted">(실물 둘을 그대로 돌린다 — 2026-08-21 추가)</span></td></tr>
+    <tr><td><code>progress.js</code>의 트래커 렌더</td><td>이 하네스에서는 <code>GtasProgress</code>가 스텁(호출만 기록)</td><td><code>test/progress-render.test.js</code> <span class="muted">(진행·서브에이전트 패널만 별도로 띄운다 — 2026-09-01 추가)</span></td></tr>
+    <tr><td><code>prefers-reduced-motion</code>·애니메이션</td><td>jsdom은 미디어 쿼리를 <b>계산 스타일에 반영하지 않고</b>(확인함) 애니메이션도 돌리지 않는다</td><td><b>스타일시트 규칙 자체</b>를 CSSOM으로 읽어 계약을 고정 + 실기기 확인 <span class="muted">(2026-09-01)</span></td></tr>
     <tr><td>WS 연결·재연결</td><td>webview 밖(<code>ws-client.ts</code>)</td><td>실측 <span class="muted">(여전히 미덮음)</span></td></tr>
     <tr><td>실제 <b>경과 시간</b>(1초 뒤 정말 이 화면인가)</td><td>테스트가 시간을 기다리지 않는다 — 기다리면 느리고 부하에 흔들린다</td><td><b>예약을 가로채 직접 발화</b>한다(§8). "몇 초 뒤"가 아니라 <b>"예약된 콜백이 돌면"</b>을 고정하는 것이라, 간격이 틀린 것은 여전히 못 잡는다</td></tr>
   </tbody>
@@ -372,6 +387,7 @@ assert.equal(queued.length, 0);               // 잠긴 카드가 다시 예약�
     <tr><td>마크다운 본문 스타일 계약 9건</td><td><code>deepassist-vscode/test/markdown-surface.test.js</code></td></tr>
     <tr><td>sanitize 계약 5건</td><td><code>deepassist-vscode/test/markdown-sanitize.test.js</code></td></tr>
     <tr><td>끊김 계약 8건</td><td><code>deepassist-vscode/test/chat-disconnect.test.js</code> <span class="muted">(예약된 타이머를 직접 발화 — §8)</span></td></tr>
+    <tr><td>진행 표시 애니메이션 계약 5건</td><td><code>deepassist-vscode/test/progress-render.test.js</code> <span class="muted">(<code>progress.js</code>를 실물로 띄우는 <b>별도 하네스</b> — 아래 참조)</span></td></tr>
     <tr><td>실행</td><td><code>npm test</code> → <code>node --test "test/*.test.js"</code> <span class="muted">(따옴표 필수 — 셸이 먼저 확장하면 Node가 glob을 못 본다. 디렉토리를 넘기면 Node 21+에서 <b>0건 실행</b>되고 화면에는 "1건 실패"로 보인다)</span></td></tr>
     <tr><td>검증 대상 실물</td><td><code>webview/chat/index.html</code> · <code>webview/chat/main.js</code></td></tr>
     <tr><td>모듈 규칙</td><td><code>deepassist-vscode/CLAUDE.md</code> "검증"</td></tr>

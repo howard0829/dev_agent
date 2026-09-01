@@ -85,8 +85,28 @@
             const section = document.getElementById('progress-section');
             if (section) section.classList.add('visible');
             if (this.timerHandle) clearInterval(this.timerHandle);
-            this.timerHandle = setInterval(() => this.render(), 1000);
+            // ⚠ 여기서 render()를 부르지 말 것 — tick()이어야 한다(tick 주석 참조).
+            this.timerHandle = setInterval(() => this.tick(), 1000);
             this.render();
+        }
+
+        /**
+         * 1초 타이머가 부르는 갱신 — **경과 시간 숫자만** 고쳐 쓴다.
+         *
+         * ⚠ 예전엔 타이머가 `render()`를 불렀다. render()는 컨테이너 `innerHTML`을 통째로
+         *   다시 쓰므로 **매초 DOM 노드가 새로 만들어지고, 그 안의 CSS 애니메이션도 0초부터
+         *   다시 시작한다.** 그래서 아바타 pulseGlow(2s)는 절반만 반복하고 '생각 중' 점
+         *   (bounceDot 1.2s)은 매초 튀었다 — 사용자에게는 "애니메이션이 멈춰 있다"로 보인다
+         *   (2026-09-01 재현: render() 전후로 노드 동일성 false).
+         *   상태가 실제로 바뀔 때(onStatus/onProgress/onToolCall…)만 render()가 돈다.
+         */
+        tick() {
+            const el = this.container.querySelector('[data-role="elapsed"]');
+            if (!el) {            // 아직 한 번도 그리지 않았다 — 이때만 전체 렌더
+                this.render();
+                return;
+            }
+            el.textContent = this._elapsedText();
         }
 
         stop() {
@@ -264,12 +284,17 @@
             `;
         }
 
-        _renderMetricsAndRing() {
+        /** 경과 시간 표시 문자열. render()와 tick()이 **같은 규칙**을 쓰도록 여기 하나에 둔다. */
+        _elapsedText() {
             const elapsed = this.state.startTime
                 ? Math.floor((Date.now() - this.state.startTime) / 1000)
                 : 0;
             const mins = Math.floor(elapsed / 60);
             const secs = elapsed % 60;
+            return `${mins}:${String(secs).padStart(2, '0')}`;
+        }
+
+        _renderMetricsAndRing() {
             const cur = this.state.currentTurn;
             const max = this.state.maxTurns;
             const pct = max > 0 ? Math.min(Math.floor((cur / max) * 100), 100) : 0;
@@ -277,7 +302,7 @@
             return `
                 <div class="metrics-row">
                     <div class="metric-card">
-                        <div class="m-value">${mins}:${String(secs).padStart(2, '0')}</div>
+                        <div class="m-value" data-role="elapsed">${this._elapsedText()}</div>
                         <div class="m-label">경과</div>
                     </div>
                     <div class="metric-card">
@@ -462,6 +487,9 @@
         reset() {
             // 삽입 순서 보존 위해 Map 사용. 실행 중 항목만 보관 — value: {name,detail,toolCount,startTime}
             this.agents = new Map();
+            // agent_id → 그 항목의 DOM 행. **행을 재사용하기 위한 캐시**다(render 주석 참조).
+            this.rows = new Map();
+            if (this.container) this.container.innerHTML = '';
             if (this.timerHandle) { clearInterval(this.timerHandle); this.timerHandle = null; }
         }
 
@@ -546,30 +574,68 @@
             return m > 0 ? `${m}:${String(s).padStart(2, '0')}` : `${secs.toFixed(secs < 10 ? 1 : 0)}s`;
         }
 
+        /**
+         * 로스터를 DOM에 반영한다 — **행 단위 증분 갱신**(전면 교체 금지).
+         *
+         * ⚠ 예전엔 `container.innerHTML = rows`로 매번 통째로 다시 그렸다. 이 패널은 1초
+         *   타이머로 경과초를 갱신하므로 **매초 `.ag-spinner` 노드가 새로 만들어졌고, 회전
+         *   애니메이션(agSpin 0.8s)이 그때마다 0초부터 다시 시작했다** — 0.8초짜리 회전이
+         *   1초마다 리셋되니 사용자에게는 "돌다가 처음으로 튀는" 고장 난 스피너로 보인다
+         *   (2026-09-01 재현: render() 전후 노드 동일성 false).
+         *   그래서 살아 있는 행은 **텍스트만** 고쳐 쓰고 노드는 그대로 둔다.
+         *
+         * 순서: 새 항목은 append, 사라진 항목은 remove뿐이라 DOM 순서가 로스터(Map) 삽입
+         * 순서와 저절로 일치한다 — 별도 정렬이 필요 없다.
+         */
         render() {
             if (!this.container) return;
-            const items = Array.from(this.agents.values());
+            if (!this.rows) this.rows = new Map();
             if (this.countEl) {
-                this.countEl.textContent = items.length ? `(${items.length} 실행 중)` : '';
+                const n = this.agents.size;
+                this.countEl.textContent = n ? `(${n} 실행 중)` : '';
             }
-            if (!items.length) { this.container.innerHTML = ''; return; }
+            // 사라진 항목 제거
+            for (const [id, row] of Array.from(this.rows.entries())) {
+                if (this.agents.has(id)) continue;
+                if (row.parentNode) row.parentNode.removeChild(row);
+                this.rows.delete(id);
+            }
+            // 남아 있는/새로 들어온 항목 갱신
+            for (const [id, a] of this.agents.entries()) {
+                let row = this.rows.get(id);
+                if (!row) {
+                    row = this._createRow();
+                    this.rows.set(id, row);
+                    this.container.appendChild(row);
+                }
+                this._updateRow(row, a);
+            }
+        }
 
-            const rows = items.map((a) => {
-                const detail = a.detail ? `<div class="ag-detail">${escapeHtml(a.detail)}</div>` : '';
-                const tools = a.toolCount ? `<span class="ag-tools">🔧 ${a.toolCount}</span>` : '';
-                return `
-                    <div class="ag-entry ag-running">
-                        <div class="ag-head">
-                            <span class="ag-status"><span class="ag-spinner"></span></span>
-                            <span class="ag-name">${escapeHtml(a.name)}</span>
-                            ${tools}
-                            <span class="ag-time">${this._elapsedStr(a)}</span>
-                        </div>
-                        ${detail}
-                    </div>
-                `;
-            }).join('');
-            this.container.innerHTML = rows;
+        /** 실행 중 항목 한 줄의 뼈대. 스피너 노드는 여기서 **한 번만** 만든다. */
+        _createRow() {
+            const row = document.createElement('div');
+            row.className = 'ag-entry ag-running';
+            row.innerHTML = '<div class="ag-head">'
+                + '<span class="ag-status"><span class="ag-spinner"></span></span>'
+                + '<span class="ag-name"></span>'
+                + '<span class="ag-tools"></span>'
+                + '<span class="ag-time"></span>'
+                + '</div>'
+                + '<div class="ag-detail"></div>';
+            return row;
+        }
+
+        /** 값만 고쳐 쓴다 — textContent라 이스케이프가 필요 없다(escapeHtml 불필요). */
+        _updateRow(row, a) {
+            row.querySelector('.ag-name').textContent = a.name || '';
+            const tools = row.querySelector('.ag-tools');
+            tools.textContent = a.toolCount ? `🔧 ${a.toolCount}` : '';
+            tools.hidden = !a.toolCount;
+            row.querySelector('.ag-time').textContent = this._elapsedStr(a);
+            const detail = row.querySelector('.ag-detail');
+            detail.textContent = a.detail || '';
+            detail.hidden = !a.detail;
         }
     }
 

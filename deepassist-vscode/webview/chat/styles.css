@@ -561,7 +561,18 @@ body {
     white-space: pre-wrap;
     word-break: break-all;
 }
-@media (prefers-reduced-motion: reduce) { .tool-card .tc-spin { animation: none; } }
+/* 동작 줄이기(OS 설정)에서는 회전을 끈다. ⚠ **애니메이션만 끄면 안 된다** — .tc-spin은
+   "위쪽 테두리가 투명한 링"이라, 멈추면 각도가 고정된 반쪽 링이 남아 **고장 난 스피너로
+   보인다**("도구 실행 중인데 스피너가 안 돈다"는 신고의 정체, 2026-09-01). 링을 채운 점으로
+   바꿔 정지 상태로도 "실행 중"이 읽히게 한다(옆의 '실행 중…' 문구와 한 쌍).
+   완료·실패는 위 .ok/.failed 규칙이 기호(✓/✕)로 덮으므로 여기서 건드리지 않는다. */
+@media (prefers-reduced-motion: reduce) {
+    .tool-card.running .tc-spin {
+        animation: none;
+        border: none;
+        background: var(--vscode-progressBar-background, #3794ff);
+    }
+}
 
 /* 추론 채널 — 지우지 않고 접어서 보여준다(서버가 answer/reasoning으로 분리해 보낸다). */
 .reasoning-seg {

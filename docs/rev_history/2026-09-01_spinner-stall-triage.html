@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2026-09-01 · "도구 쓰면 멈춘다" — 스피너 정체 3종 분리와 제거</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480;
+    --ok:#1a7f37; --ok-bg:#E7F1E9;
+    --warn:#9a6700; --warn-bg:#FFF8C5;
+    --risk:#cf222e; --risk-bg:#FFEBE9;
+    --note:#1F6480; --note-bg:#DDF4FF;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:960px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA;
+      --ok:#68B584; --ok-bg:#153026;
+      --warn:#D8A54A; --warn-bg:#2E2611;
+      --risk:#E5726B; --risk-bg:#331A1A;
+      --note:#57B0CB; --note-bg:#12303B;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,2.8rem) clamp(1rem,4vw,2rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.3rem;margin-bottom:1.8rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.5rem,3.4vw,2.1rem);line-height:1.15;margin:.45rem 0 .5rem;
+    letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  .lede{color:var(--muted);max-width:70ch;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.26rem .6rem;
+    border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.2rem;margin:2.4rem 0 .8rem;padding-left:.6rem;
+    border-left:4px solid var(--accent);font-weight:700;scroll-margin-top:1rem}
+  h3{font-size:1rem;margin:1.6rem 0 .5rem;font-weight:650}
+  p,li{max-width:78ch}
+  .muted{color:var(--muted)}
+  code{background:var(--code-bg);padding:.1em .38em;border-radius:4px;
+    font-family:var(--font-mono);font-size:.88em}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
+    padding:.85rem 1rem;overflow-x:auto;font-size:.84rem;line-height:1.55}
+  pre code{background:none;padding:0;font-size:1em}
+  pre.diagram{line-height:1.35;font-size:.8rem}
+  table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  .box{border-left:4px solid;padding:.7rem .9rem;margin:1.1rem 0;border-radius:6px;font-size:.94rem}
+  .box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+  .box.note{background:var(--note-bg);border-color:var(--note)}
+  .box.warn{background:var(--warn-bg);border-color:var(--warn)}
+  .box.risk{background:var(--risk-bg);border-color:var(--risk)}
+  .box.ok{background:var(--ok-bg);border-color:var(--ok)}
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:.9rem 1.1rem;margin-bottom:2rem;box-shadow:var(--shadow)}
+  nav.toc ol{list-style:none;margin:.4rem 0 0;padding:0;display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem}
+  nav.toc li{font-size:.9rem;max-width:none}
+  nav.toc a{display:flex;gap:.5rem;text-decoration:none;color:var(--text);padding:.15rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.5em}
+  .card{background:var(--surface);border:1px solid var(--border);
+    border-radius:10px;padding:.9rem 1.1rem;margin:.9rem 0;box-shadow:var(--shadow)}
+  .card h3{margin-top:0}
+  .keyline{font-family:var(--font-mono);font-size:.86rem;color:var(--accent-strong);font-weight:650}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
+    color:var(--faint);font-size:.84rem}
+</style>
+</head><body>
+<div class="wrap">
+<header class="masthead">
+  <span class="kick">Revision History · 2026-09-01</span>
+  <h1>“도구를 쓰면 멈춘다” — 스피너 정체 3종을 갈라 제거</h1>
+  <p class="lede">사용자 신고는 한 문장이었다 — <b>“Agent 진행 중에 Grep·Glob를 쓰고 나면
+  ‘실행 중’ + 스피너가 멈춰 있다. 접속자가 많을 때 더 잦은 것 같다.”</b>
+  조사해 보니 <b>서로 다른 결함 셋</b>이 같은 화면을 만들고 있었고, 의심받던
+  <b>다중 클라이언트는 원인이 아니었다</b>(실측으로 지웠다).</p>
+  <div class="meta">
+    <span class="tag">클라 <b>v1.0.11 → v1.0.12</b></span>
+    <span class="tag">영역 <b>vscode-client · orchestration</b></span>
+    <span class="tag">신규 테스트 <b>서버 3 · 클라 5</b></span>
+    <span class="tag">기준 커밋 <b>c89f75d</b></span>
+  </div>
+</header>
+
+<nav class="toc">
+  <b>차례</b>
+  <ol>
+    <li><a href="#s1"><span class="n">1</span> 재현 하네스부터</a></li>
+    <li><a href="#s2"><span class="n">2</span> 원인 ① call_id가 연결마다 1부터</a></li>
+    <li><a href="#s3"><span class="n">3</span> 원인 ② 멈춘 반쪽 링</a></li>
+    <li><a href="#s4"><span class="n">4</span> 원인 ③ 1초마다 다시 태어나는 DOM</a></li>
+    <li><a href="#s5"><span class="n">5</span> 원인이 아니었던 것 — 다중 클라</a></li>
+    <li><a href="#s6"><span class="n">6</span> 검증 · 음성 대조</a></li>
+    <li><a href="#s7"><span class="n">7</span> 고치지 않은 것</a></li>
+    <li><a href="#s8"><span class="n">8</span> 변경 파일</a></li>
+  </ol>
+</nav>
+
+<h2 id="s1">1. 재현 하네스부터 — 추측을 지우는 순서</h2>
+<p>“멈춰 보인다”는 <b>증상이지 원인이 아니다.</b> 서버·클라 어느 쪽인지조차 몰랐으므로,
+먼저 <b>SDK 없이 서버 전 구간을 실제로 도는</b> 하네스를 만들었다.</p>
+<pre class="diagram"><code>가짜 claude_agent_sdk (PYTHONPATH 주입)
+   └ query()가 위임 MCP handler를 실제로 호출
+        │
+   실제 deepassist.main (uvicorn · 실제 WS)
+        │  orchestrator → _build_options → delegated._delegate → bridge
+        │
+   가짜 VSCode 클라 N대 (websockets)
+        └ tool_request 수신 → 지연 후 tool_result · Grep/Glob엔 25s tool_progress
+           기록: tool_call_start / tool_call_update 도착 시각 · 고아 카드 · 턴 완료</code></pre>
+<div class="box note">
+  <b>왜 SDK를 가짜로 두었나</b>
+  <p>검증 대상은 <b>DeepAssist의 흐름 제어</b>(위임 왕복·진행 이벤트·턴 종료)지 SDK 계약이 아니다(§11).
+  가짜 SDK는 “SDK가 도구 handler를 부른다”만 흉내 내고, 그 아래 <b>bridge·WS·orchestrator는 전부 실물</b>이다.
+  SDK가 다른 루프/스레드에서 handler를 부르는 경우도 모드로 재현해 확인했다(<code>FAKESDK_HANDLER_MODE=thread</code>).</p>
+</div>
+
+<h2 id="s2">2. 원인 ① — <code>call_id</code>가 연결마다 1부터 다시 나온다</h2>
+<p><b>카드가 “실행 중…”에 갇히는</b> 쪽의 진짜 원인. 코드 사실 셋이 겹쳤다.</p>
+<table>
+  <thead><tr><th>사실</th><th>위치</th></tr></thead>
+  <tbody>
+    <tr><td>연결마다 <code>Session</code>을 새로 만든다 → 일련번호가 0부터 재시작</td><td><code>ws/handler.WSHandler.handle</code> · <code>ws/session.open_tool_call</code></td></tr>
+    <tr><td>재접속(<code>session_init</code>)에서 타임라인을 <b>지우지 않는다</b></td><td><code>webview/chat/main.js</code>의 <code>handleSessionInit</code></td></tr>
+    <tr><td>카드 조회가 <code>querySelector</code> — 중복이면 <b>문서 순서상 첫 카드</b></td><td>같은 파일 <code>handleToolCallEnd</code></td></tr>
+  </tbody>
+</table>
+<pre><code>1턴(접속 A) tc1 카드 …… 완료            ← DOM에 남는다
+재접속 → 서버는 새 Session → tc1 재발급
+2턴(접속 B) tc1 카드 생성 → DOM에 tc1이 둘
+      tool_call_update(tc1) → <b>옛 카드</b>가 잡힌다
+      → 옛 카드에 남의 결과가 찍히고, 새 카드는 영원히 "실행 중…"</code></pre>
+<p>실서버 확인(두 번 접속): <code class="keyline">1회차 ['tc1(Grep)','tc2(Glob)'] / 2회차 ['tc1(Grep)','tc2(Glob)']</code><br>
+jsdom 재현에서는 옛 <b>Grep</b> 카드에 새 <b>Glob</b>의 결과(<code>완료 · 0.4s</code>)가 찍히고
+새 카드가 <code>running</code>으로 남았다. 재접속 <b>1회면 그 뒤 모든 도구 카드</b>가 같은 운명이다.</p>
+
+<h3>고친 것 — 네임스페이스를 연결 단위로</h3>
+<pre><code>- call_id = f"tc{self._tool_call_seq}"
++ call_id = f"tc-{self.id}-{self._tool_call_seq}"      # self.id = 연결 uuid4</code></pre>
+<p><code>Session.id</code>는 L-3에서 SDK cwd 분리 용도가 폐기된 뒤 <b>쓰이지 않던 필드</b>라
+새 SSOT를 만들지 않고 그대로 재활용했다(주석을 새 용도로 고쳤다).</p>
+<div class="box warn">
+  <b>하류 방어를 일부러 넣지 않았다</b>
+  <p>webview가 “마지막 매치를 집도록” 고치면 증상은 사라지지만 <b>계약이 흐려진다</b> —
+  다음 사람은 서버가 유일한 id를 주는 게 맞는지, 클라가 중복을 견디는 게 맞는지 알 수 없다.
+  상류 하나만 고치고, 유일성은 서버 테스트로 고정했다.</p>
+</div>
+<p><b>호환</b> — 값은 클라에 <b>불투명 문자열</b>로 간다(dict 키 · <code>dataset</code> ·
+<code>CSS.escape</code> 조회뿐, 파싱하는 곳이 전 코드에 없다). 신 서버 + 구 클라(1.0.11)는 종전대로 돈다.</p>
+
+<h2 id="s3">3. 원인 ② — 회전을 끄니 <b>멈춘 반쪽 링</b>이 남았다</h2>
+<pre><code>@media (prefers-reduced-motion: reduce) { .tool-card .tc-spin { animation: none; } }</code></pre>
+<p><code>.tc-spin</code>은 <b>위쪽 테두리가 투명한 링</b>이라, 회전만 끄면 사라지지 않고
+<b>각도가 고정된 반쪽 링</b>으로 남는다 — 화면상 “고장 난 스피너”다. 게다가 이 파일의
+<b>유일한 reduced-motion 가드</b>여서 다른 애니메이션은 계속 돌았다 → <b>도구 카드만</b> 멈춰 보인다.
+완료되면 <code>✓</code>로 바뀌므로 <b>“실행 중일 때만”</b> 멈춰 보이는 것도 신고와 정확히 일치했다.</p>
+<pre><code>@media (prefers-reduced-motion: reduce) {
+    .tool-card.running .tc-spin {
+        animation: none;
+        border: none;                                        /* 반쪽 링을 남기지 않는다 */
+        background: var(--vscode-progressBar-background, #3794ff);   /* 채운 점 */
+    }
+}</code></pre>
+<div class="box risk">
+  <b>자기 검증에서 잡은 결함</b>
+  <p>처음 작성은 폴백이 <code>var(--vscode-progressBar-background, var(--vscode-textLink-foreground))</code>였다.
+  <b>둘 다 VSCode 주입값</b>이라 없으면 <code>background</code>가 invalid-at-computed-value-time →
+  투명이 되고, <code>border</code>도 없앤 뒤라 <b>표시가 통째로 사라진다.</b>
+  같은 파일의 다른 두 곳 관례대로 리터럴 색 폴백으로 바꿨다.</p>
+</div>
+
+<h2 id="s4">4. 원인 ③ — 1초마다 다시 태어나는 DOM</h2>
+<p><code>ProgressTracker</code>·<code>AgentsTracker</code>가 <b>1초 타이머로 컨테이너
+<code>innerHTML</code>을 통째로</b> 다시 썼다. 노드가 매초 새로 생기니
+<b>CSS 애니메이션도 0초부터 다시 시작</b>한다 — <code>agSpin</code> 0.8s가 1초마다 리셋돼
+“돌다가 처음으로 튀는” 모습이 되고, <code>pulseGlow</code> 2s는 절반만 반복한다.</p>
+<table>
+  <thead><tr><th>render() 전후 노드 동일성</th><th>수정 전</th><th>수정 후</th></tr></thead>
+  <tbody>
+    <tr><td><code>.ag-spinner</code> <span class="muted">(agSpin 0.8s)</span></td><td>false</td><td><b>true</b></td></tr>
+    <tr><td><code>.agent-avatar</code> <span class="muted">(pulseGlow 2s)</span></td><td>false</td><td><b>true</b></td></tr>
+    <tr><td><code>.thinking-dots span</code> <span class="muted">(bounceDot 1.2s)</span></td><td>false</td><td><b>true</b></td></tr>
+  </tbody>
+</table>
+<ul>
+  <li><b><code>ProgressTracker</code></b> — 타이머가 <code>render()</code> 대신 <code>tick()</code>을 부른다.
+  <code>tick()</code>은 <code>[data-role="elapsed"]</code> 텍스트만 고쳐 쓴다(아직 그린 적 없으면 전체 렌더로 폴백).
+  경과 문자열 규칙은 <code>_elapsedText()</code> 하나로 모아 두 경로가 갈리지 않게 했다.</li>
+  <li><b><code>AgentsTracker</code></b> — <code>agent_id → 행</code> 캐시 기반 <b>증분 갱신</b>.
+  추가는 append, 종료는 remove, 나머지는 <code>textContent</code>만 갱신 → 스피너 노드가 살아남는다.
+  <code>textContent</code>라 <code>escapeHtml</code>도 필요 없어졌다(XSS 회귀를 테스트로 고정).</li>
+</ul>
+<p><b>순서</b>는 따로 정렬하지 않는다 — 새 항목은 append, 사라진 항목은 remove뿐이라
+DOM 순서가 로스터(<code>Map</code>) 삽입 순서와 저절로 일치한다.</p>
+
+<h2 id="s5">5. 원인이 아니었던 것 — 다중 클라이언트</h2>
+<p>“사람이 많을 때 더 잦다”는 인상을 <b>측정으로 지웠다.</b></p>
+<table>
+  <thead><tr><th>시나리오</th><th>고아 카드</th><th>결과전송 → 카드마감 p50</th><th>루프 정체</th></tr></thead>
+  <tbody>
+    <tr><td>1대</td><td>0</td><td>0.009s</td><td>—</td></tr>
+    <tr><td>20대</td><td>0</td><td>0.123s</td><td>—</td></tr>
+    <tr><td>50대 (도구 0.5s)</td><td>0</td><td>0.519s</td><td>최대 0.39s</td></tr>
+    <tr><td>50대 + 300KB 도구 출력</td><td>0</td><td>0.489s</td><td>0.39s</td></tr>
+    <tr><td>30대 × 도구 8회 × 2s</td><td>0</td><td>0.009s</td><td>없음</td></tr>
+  </tbody>
+</table>
+<p>동시 접속만으로는 카드가 고아가 되지 않는다. 다만 <b>재접속을 잦게 만들어 ①의 발동 빈도를
+올리는 2차 효과</b>는 있다 — 그래서 인상 자체는 틀리지 않았다.</p>
+<div class="box note">
+  <b>같은 조사에서 나온 별건 둘</b>
+  <ul>
+    <li><b>도구 완료 후 침묵.</b> 모델의 다음 출력까지 서버가 프레임을 <b>하나도</b> 보내지 않는다
+    (30초 stall을 주입해 확인 — 그 사이 프레임 0건). 턴 중 <code>status_update</code>를 보내는 곳은
+    서브에이전트 수집·중지 두 곳뿐이다. LLM leg이 느리면 <b>버그 없이도 같은 화면</b>이 된다.</li>
+    <li><b><code>rag_search</code>는 카드가 없고 전역 직렬화된다.</b>
+    <code>_emit_tool_start</code>는 <code>delegated.py</code>에만 있고,
+    <code>tools/knowledge.py</code>의 <code>_rag_lock</code>이 모든 세션을 1건씩 줄 세운다
+    (1초 검색 8건 동시 → <b>8.03초</b>). 무표시 구간이 접속자 수에 비례해 길어진다.</li>
+  </ul>
+</div>
+
+<h2 id="s6">6. 검증 · 음성 대조</h2>
+<p>서버 <b>397 pass</b> · 클라 <b>102 pass</b>. 수정 전 코드에서 실패하는지를 전부 확인했다.</p>
+<table>
+  <thead><tr><th>되돌린 것</th><th>실패</th></tr></thead>
+  <tbody>
+    <tr><td><code>call_id</code>를 <code>f"tc{seq}"</code>로</td><td>서버 2건 + e2e(10대 × 2회 접속 → <code>tc1</code>,<code>tc2</code> 중복)</td></tr>
+    <tr><td>reduced-motion 옛 한 줄 규칙</td><td>클라 1건</td></tr>
+    <tr><td>타이머가 <code>render()</code> 호출</td><td>클라 1건</td></tr>
+    <tr><td><code>AgentsTracker</code>가 <code>innerHTML</code> 전면 교체</td><td>클라 2건</td></tr>
+  </tbody>
+</table>
+<p><b>의도 검증(e2e)</b> — 10대가 각 2회 접속해 돌린 <b>160건의 call_id 전부 고유, 중복 0</b>.
+최초 재현 시나리오를 실제 서버 형식으로 다시 돌리면 카드 2개가 각자 자기 결과를 받고 도는 카드는 0이다.</p>
+<div class="box warn">
+  <b>⚠ 실제 VSCode 확장 호스트에서는 미확인</b>
+  <p>jsdom에는 레이아웃도 애니메이션도 없고, <code>prefers-reduced-motion</code>을
+  계산 스타일에 반영하지도 않는다(확인함). 그래서 ②는 <b>스타일시트 규칙 자체</b>를 CSSOM으로 읽어 고정했다.
+  실기기에서 눈으로 볼 것: ⓐ 동작 줄이기 ON에서 실행 중 점이 보이는가 ⓑ 도구 카드 스피너가 끊김 없이 도는가
+  ⓒ 서브에이전트 패널 스피너가 1초마다 튀지 않는가.</p>
+</div>
+
+<h2 id="s7">7. 고치지 않은 것 — 명시</h2>
+<ul>
+  <li><b><code>.ag-spinner</code>에는 reduced-motion 가드가 없다</b> — 동작 줄이기 사용자에게 이 스피너만 계속 돈다.
+  요청이 “안 도는 것을 돌게”였으므로 일부러 넓히지 않았다. a11y 일관성은 별건.</li>
+  <li><b><code>ProgressTracker.render()</code>는 이벤트 시점에 여전히 전면 교체한다.</b>
+  1초마다 → 이벤트마다로 빈도가 크게 줄었을 뿐이라, 도구가 연달아 끝나면 아바타 pulseGlow가 그때마다 리셋된다.
+  완전 제거하려면 패널 전체를 증분 렌더로 바꿔야 한다.</li>
+  <li>위 §5의 <b>별건 둘</b>(도구 후 침묵 · <code>rag_search</code> 무표시+직렬화)은 원인과 범위가 달라 남겨 두었다.</li>
+  <li><b>vsix 재빌드·게시 필요</b> — <code>package.json</code>만 <code>1.0.12</code>로 올렸다.</li>
+</ul>
+
+<h2 id="s8">8. 변경 파일</h2>
+<table>
+  <thead><tr><th>파일</th><th>내용</th></tr></thead>
+  <tbody>
+    <tr><td><code>deepassist/ws/session.py</code></td><td>① <code>call_id</code>에 연결 uuid 접두 · <code>Session.id</code> 용도 주석 갱신</td></tr>
+    <tr><td><code>deepassist-vscode/webview/chat/styles.css</code></td><td>② reduced-motion에서 링 → 채운 점</td></tr>
+    <tr><td><code>deepassist-vscode/webview/chat/progress.js</code></td><td>③ <code>tick()</code> 신설 · <code>AgentsTracker</code> 증분 렌더</td></tr>
+    <tr><td><code>deepassist-vscode/package.json</code></td><td>v1.0.11 → v1.0.12</td></tr>
+    <tr><td><code>tests/test_tool_call_events.py</code></td><td><code>TestCallIdNamespace</code> 3건</td></tr>
+    <tr><td><code>deepassist-vscode/test/progress-render.test.js</code></td><td>신규 5건(reduced-motion 규칙 · 노드 동일성 · 로스터 일치)</td></tr>
+    <tr><td><code>memory/trouble_shootings/vscode-client.md</code></td><td>증상·원인 셋·해결·교훈 + “원인이 아니었던 것”</td></tr>
+    <tr><td><code>docs/design/progress-streaming.html</code></td><td>프로토콜 계약에 <code>call_id</code> 유일성 범위 명시</td></tr>
+    <tr><td><code>docs/concepts/webview-render-testing.html</code></td><td>두 번째 하네스 · 사각지대였던 <code>progress.js</code> · 코드 색인</td></tr>
+    <tr><td><code>docs/reading/syntax-python.html</code> · <code>walkthrough-6-webview.html</code></td><td>인용 코드·설명 갱신(살아있는 문서)</td></tr>
+  </tbody>
+</table>
+
+<footer>
+  DeepAssist · Revision History · 2026-09-01 —
+  본문: <a href="../../memory/trouble_shootings/vscode-client.md">trouble_shootings/vscode-client.md</a> ·
+  설계: <a href="../design/progress-streaming.html">progress-streaming</a>
+</footer>
+</div>
+</body></html>

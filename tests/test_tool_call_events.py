@@ -77,6 +77,9 @@ class FakeSession:
         return self._text_seq
 
     # ── 진행 표시 식별자(실제 Session과 같은 계약) ──
+    # ⚠ 여기 형식은 **읽기 편하라고 짧게 둔 것**이다. 실제 발급 규칙(연결 uuid + 일련번호)은
+    #   `ws/session.Session.open_tool_call`이고 `TestCallIdNamespace`가 그쪽을 고정한다 —
+    #   이 가짜가 검증하는 것은 형식이 아니라 **시작·완료가 같은 id로 짝지어지는가**다.
     def open_tool_call(self, tool: str) -> str:
         self._seq += 1
         call_id = f"tc{self._seq}"
@@ -190,6 +193,43 @@ class TestToolCallEvents:
         _run(session, "bash", command="ls")
         sent_args = session.bridge.requests[0][1]["arguments"]
         assert sent_args["timeout"] == int(config.TOOL_TIMEOUT)
+
+
+class TestCallIdNamespace:
+    """`call_id`는 **연결 단위로 유일**해야 한다 — 재접속해도 겹치지 않는다.
+
+    `Session`은 WS 연결마다 새로 만들어지므로 세션 지역 일련번호만 쓰면(`tc1`,`tc2`…)
+    재접속 후 번호가 1부터 다시 나온다. 그런데 webview는 재접속(`session_init`)에서
+    타임라인을 지우지 않아 같은 id의 카드가 DOM에 둘 생기고, 완료 통지를 받은
+    `querySelector`가 **먼저 있는 옛 카드**를 집는다 — 옛 카드에 남의 결과가 찍히고
+    새 카드는 영원히 "실행 중…"으로 돈다(2026-09-01 재현).
+
+    음성 대조: `open_tool_call`을 옛 형식 `f"tc{seq}"`로 되돌리면
+    `test_ids_do_not_collide_across_connections`가 실패한다.
+    """
+
+    @staticmethod
+    def _session():
+        from deepassist.ws.session import Session
+        return Session(bridge=None)          # __init__은 bridge를 보관만 한다
+
+    def test_ids_do_not_collide_across_connections(self):
+        first, second = self._session(), self._session()
+        a = [first.open_tool_call("Grep") for _ in range(3)]
+        b = [second.open_tool_call("Grep") for _ in range(3)]
+        assert len(set(a + b)) == 6, (
+            "재접속(=새 Session)이 같은 call_id를 다시 발급한다 — UI 카드가 겹친다")
+
+    def test_ids_are_unique_within_one_connection(self):
+        session = self._session()
+        ids = [session.open_tool_call("Read") for _ in range(5)]
+        assert len(set(ids)) == 5
+        assert set(ids) == set(session.open_tool_calls), "발급한 id가 그대로 추적에 들어간다"
+
+    def test_id_carries_the_connection_id(self):
+        # 형식을 못박는 것이 목적이 아니라, **유일성의 근거가 연결 id**임을 고정한다.
+        session = self._session()
+        assert session.id in session.open_tool_call("Bash")
 
 
 class TestPayloadBuilder:

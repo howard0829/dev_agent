@@ -388,7 +388,7 @@
           <tr>
             <td><code>tool_call_start</code></td>
             <td><span class="chip new">신설</span></td>
-            <td><code>{call_id, tool_name, arguments}</code> — 발송 주체는 <code>tools/delegated.py</code>(D1). <code>tool_name</code>은 클라 표기(<code>Read</code>/<code>Bash</code>)를 그대로 쓴다</td>
+            <td><code>{call_id, tool_name, arguments}</code> — 발송 주체는 <code>tools/delegated.py</code>(D1). <code>tool_name</code>은 클라 표기(<code>Read</code>/<code>Bash</code>)를 그대로 쓴다.<br><b>⚠ <code>call_id</code>는 <u>연결 단위</u>로 유일해야 한다</b> — <code>tc-&lt;연결uuid&gt;-&lt;일련번호&gt;</code>(<code>ws/session.Session.open_tool_call</code>). 처음엔 세션 지역 일련번호(<code>tc1</code>,<code>tc2</code>…)였는데, <code>Session</code>은 WS 연결마다 새로 만들어지고 <b>webview는 재접속에서 타임라인을 지우지 않아</b> 같은 id의 카드가 DOM에 둘 생겼다 → 완료 통지가 <b>옛 카드</b>를 갱신하고 새 카드는 영원히 “실행 중…”으로 돌았다(2026-09-01 재현·수정). 클라에는 <b>불투명 문자열</b>로 간다 — 형식을 파싱하는 곳이 없다</td>
             <td>무시 → 종전 동작</td>
           </tr>
           <tr>
