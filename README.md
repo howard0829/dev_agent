@@ -94,7 +94,7 @@ cp .env.sample .env
 | `DEEPASSIST_AUTH_MODE` | `byok`(기본, 사용자 키로 실행·각자 과금) \| `legacy`(서버 키로 실행, 롤백용) |
 | `DEEPASSIST_MODEL` | **LiteLLM `model_name`과 동일해야 함**(클라가 모델을 보내지 않을 때의 폴백) |
 | `OPENAI_BASE_URL` · `OPENAI_MODEL` · `OPENAI_API_KEY` | 설정 패널 **초기 채움값**으로 내려간다. ⚠ Key는 아래 "키 운영" |
-| `OPENAI_MODELS` · `VLLM_MODELS` | 설정 패널 "LLM 모델"의 **드롭다운 선택지**(예: `'["GLM-5.2", "Kimi-K2.6"]'` — ⚠ `.env`는 셸이 `source`하므로 **홑따옴표 필수**). **첫 항목이 기본값**, 비우면 텍스트 입력 → [ADR-0006](docs/adr/0006-env-declared-model-choices.html) |
+| `OPENAI_MODELS` · `VLLM_MODELS` | 설정 패널 "LLM 모델"의 **드롭다운 선택지**(예: `'["GLM-5.2", "Kimi-K2.6", "GLM-5.3-Flash"]'` — ⚠ `.env`는 셸이 `source`하므로 **홑따옴표 필수**). **첫 항목이 기본값**, 비우면 텍스트 입력 → [ADR-0006](docs/adr/0006-env-declared-model-choices.html) |
 | `VLLM_BASE_URL` | vLLM 주소 — 모델 목록 조회·연결 테스트 전용(실행 경로 아님) |
 | `DEEPASSIST_HOST` · `DEEPASSIST_PORT` | 기본 `0.0.0.0:8000`. 외부 접속을 받으려면 `0.0.0.0` 유지 |
 | `DEEPASSIST_LOG_LEVEL` | 기본 `WARNING`. 진단 시 `INFO` / `DEBUG` |
@@ -128,7 +128,7 @@ Key가 항상 우선**하고, **엔드포인트는 클라가 바꿀 수 없다**
 → [ADR-0006](docs/adr/0006-env-declared-model-choices.html).
 
 ```bash
-OPENAI_MODELS='["GLM-5.2", "Kimi-K2.6"]'
+OPENAI_MODELS='["GLM-5.2", "Kimi-K2.6", "GLM-5.3-Flash"]'
 VLLM_MODELS='["minimax-m2.5"]'
 ```
 
