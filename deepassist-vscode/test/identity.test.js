@@ -186,3 +186,78 @@ test('설정도 빌드 주입값도 없으면 빈 URL이다 — 조회를 건너
     const { resolveDirectoryUrl } = load();
     assert.strictEqual(resolveDirectoryUrl().url, '');
 });
+
+// ── 캐시 ───────────────────────────────────────────────────────────────────
+//
+// 캐시의 목적은 폴링 억제다 — 재연결이 실패하면 60초 간격 무한 폴링으로 들어가는데, 캐시가
+// 없으면 그 주기마다 사내 디렉토리를 두드린다. 그런데 **성공과 실패에 같은 수명을 주면**
+// URL 설정을 고치는 동안 갇힌다(오타 → 실패 캐시 → 고쳐도 12시간 동안 조회가 안 나감).
+// 아래 넷이 그 균형을 고정한다.
+
+/** globalState 최소 대역 — 실제 저장/조회 semantics만. */
+function fakeContext() {
+    const store = new Map();
+    return { globalState: { get: (k) => store.get(k), update: async (k, v) => void store.set(k, v) } };
+}
+
+const CACHE_KEY = 'deepassist.identity.v1';
+
+/** URL이 설정된 상태로 로드한다 — 캐시 테스트는 전부 조회가 도는 상태를 전제한다. */
+function loadWithUrl() {
+    const loaded = load();
+    loaded.vscode.__state.config['gtas.directoryUrl'] = DIR_URL;
+    return loaded;
+}
+
+test('성공은 캐시로 답한다 — 재연결 폴링마다 조회하지 않는다', async () => {
+    const { resolveIdentity, undici } = loadWithUrl();
+    undici.state.respond = reply(okBody());
+    const ctx = fakeContext();
+    assert.strictEqual((await resolveIdentity(ctx)).userName, '홍길동');
+    assert.strictEqual((await resolveIdentity(ctx)).userName, '홍길동');
+    assert.strictEqual(undici.state.urls.length, 1, '두 번째 호출이 네트워크를 다시 탔다');
+});
+
+test('실패는 10분 뒤 다시 조회한다 — 12시간 갇히지 않는다', async () => {
+    const { resolveIdentity, undici } = loadWithUrl();
+    undici.state.respond = reply('nope', { ok: false, status: 404 });
+    const ctx = fakeContext();
+    await resolveIdentity(ctx);
+    // 11분 전에 실패한 것으로 시계를 되돌린다(성공 TTL 12시간이면 여기서 재조회가 없어야 한다).
+    const entry = ctx.globalState.get(CACHE_KEY);
+    await ctx.globalState.update(CACHE_KEY, { ...entry, at: Date.now() - 11 * 60 * 1000 });
+    undici.state.respond = reply(okBody());
+    assert.strictEqual((await resolveIdentity(ctx)).userName, '홍길동');
+    assert.strictEqual(undici.state.urls.length, 2, '실패 캐시가 만료되지 않았다');
+});
+
+test('실패 캐시가 아직 유효하면 사유를 로그에 남긴다 — 캐시인지 URL인지 갈리게', async () => {
+    const { resolveIdentity, undici } = loadWithUrl();
+    undici.state.respond = reply('nope', { ok: false, status: 404 });
+    const ctx = fakeContext();
+    await resolveIdentity(ctx);
+    const lines = [];
+    await resolveIdentity(ctx, { log: (l) => lines.push(l) });
+    assert.ok(lines.some((l) => l.includes('캐시된 실패')), `단서가 없다: ${lines.join(' | ')}`);
+});
+
+test('URL이 바뀌면 캐시는 무효다 — 옛 URL의 결과를 계속 쓰지 않는다', async () => {
+    const { resolveIdentity, undici, vscode } = loadWithUrl();
+    undici.state.respond = reply(okBody());
+    const ctx = fakeContext();
+    await resolveIdentity(ctx);
+    vscode.__state.config['gtas.directoryUrl'] = 'https://other.example/api';
+    await resolveIdentity(ctx);
+    assert.strictEqual(undici.state.urls.length, 2, 'URL을 바꿨는데 옛 캐시가 답했다');
+    assert.strictEqual(undici.state.urls[1], 'https://other.example/api/12345');
+});
+
+test('URL이 없으면 캐시를 쓰지도 남기지도 않는다 — 설정 즉시 반영되게', async () => {
+    const { resolveIdentity, undici } = load();     // ⚠ URL 미설정 상태 그대로
+    const ctx = fakeContext();
+    const got = await resolveIdentity(ctx);
+    assert.strictEqual(got.status, 'no-url');
+    assert.strictEqual(got.employeeNo, '12345');
+    assert.strictEqual(ctx.globalState.get(CACHE_KEY), undefined, 'no-url을 캐시했다');
+    assert.strictEqual(undici.state.urls.length, 0);
+});

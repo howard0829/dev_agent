@@ -53,11 +53,33 @@ const LOOKUP_TIMEOUT_MS = 3000;
  *   필요해지면 `tool-executor`의 `_readCappedBytes`를 함께 끌어올릴 것.
  */
 const LOOKUP_MAX_BYTES = 256 * 1024;
-/** 캐시 수명. 사번→이름/부서는 잘 안 바뀌고, 재연결 폴링(60초 간격 무한)마다 조회하면 안 된다. */
+/**
+ * 성공 결과의 캐시 수명. 사번→이름/부서는 잘 안 바뀌고, 재연결 폴링(60초 간격 무한)마다
+ * 사내 디렉토리를 두드려서는 안 된다.
+ */
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+/**
+ * **실패 결과의 캐시 수명 — 성공보다 훨씬 짧다.**
+ *
+ * ⚠ 둘을 같은 값으로 되돌리지 말 것. 실패를 12시간 캐시하면 URL 설정을 고치는 동안 갇힌다:
+ *   오타 있는 URL로 한 번 실패 → 오타를 고치고 리로드 → **조회가 아예 나가지 않고** 캐시된
+ *   실패가 답한다 → 로그만 보면 URL이 틀린 것인지 캐시인지 구분되지 않는다.
+ *   캐시의 목적은 폴링 억제이고 그건 이 길이로도 충분히 달성된다.
+ */
+const CACHE_FAIL_TTL_MS = 10 * 60 * 1000;
 const CACHE_KEY = 'deepassist.identity.v1';
 
-interface CacheEntry { at: number; identity: ClientIdentity; }
+/**
+ * ⚠ `url`을 함께 저장한다 — 유효성 판정에 URL이 빠지면 **URL을 바꿔도 옛 URL로 얻은 결과가
+ *   계속 유효**로 남는다(캐시 키가 사번뿐이던 시절의 결함). 구버전 항목은 `url`이 없어
+ *   자동으로 무효가 되므로 키를 올릴 필요가 없다.
+ */
+interface CacheEntry { at: number; url: string; identity: ClientIdentity; }
+
+/** 이 결과를 얼마나 믿을 것인가 — 성공만 길게 잡는다. */
+function cacheTtl(status: string): number {
+    return status === 'ok' ? CACHE_TTL_MS : CACHE_FAIL_TTL_MS;
+}
 
 type Logger = { log(message: string): void };
 
@@ -181,9 +203,13 @@ export async function lookupDirectory(
 }
 
 /**
- * 신원을 해석한다(캐시 우선). 최초 1회만 조회 왕복이 있고 이후 12시간은 캐시가 답한다.
+ * 신원을 해석한다(캐시 우선). 성공하면 12시간, 실패하면 10분간 캐시가 답한다.
  *
- * 캐시 키에 사번을 넣는다 — 같은 PC에서 다른 계정으로 로그인하면 다시 조회해야 한다.
+ * 캐시 유효성은 **사번 + URL + 상태별 수명** 셋으로 판정한다 — 계정이 바뀌거나 URL이 바뀌거나
+ * 실패가 오래되면 다시 조회한다.
+ *
+ * ⚠ URL 해석을 캐시 조회보다 **먼저** 한다(순서가 의미 있다): URL이 유효성 판정에 들어가므로
+ *   그것 없이는 캐시를 볼 수 없고, URL이 아예 없으면 캐시를 읽을 이유도 쓸 이유도 없다.
  */
 export async function resolveIdentity(
     context: vscode.ExtensionContext, logger?: Logger,
@@ -194,23 +220,35 @@ export async function resolveIdentity(
         return { employeeNo: '', userName: '', department: '', status: 'no-account' };
     }
 
-    const cached = context.globalState.get<CacheEntry>(CACHE_KEY);
-    if (cached && cached.identity?.employeeNo === employeeNo
-        && Date.now() - cached.at < CACHE_TTL_MS) {
-        return cached.identity;
-    }
-
     const { url, source } = resolveDirectoryUrl();
     if (!url) {
         // 기능 off — 사번만 보고한다. 경고가 아니다(URL을 안 넣은 배포가 정상 상태다).
+        // ⚠ 캐시하지 않는다. 설정을 넣는 순간 다음 리로드부터 바로 조회가 나가야 한다.
         logger?.log(`신원: 사번 ${employeeNo} · 디렉토리 URL 미설정 — 이름/부서는 보고하지 않습니다`);
         return { employeeNo, userName: '', department: '', status: 'no-url' };
     }
 
+    const cached = context.globalState.get<CacheEntry>(CACHE_KEY);
+    if (cached && cached.url === url && cached.identity?.employeeNo === employeeNo) {
+        const age = Date.now() - cached.at;
+        if (age < cacheTtl(cached.identity.status)) {
+            // ⚠ **실패를 캐시로 답할 때는 그 사실을 남긴다.** 안 남기면 "URL을 고쳤는데 왜
+            //   그대로냐"에서 원인이 URL인지 캐시인지 로그로 구분할 수 없다.
+            if (cached.identity.status !== 'ok') {
+                const left = Math.ceil((cacheTtl(cached.identity.status) - age) / 60000);
+                logger?.log(`신원: 캐시된 실패를 사용 [${cached.identity.status}]`
+                    + ` — ${left}분 뒤 재시도합니다(즉시 다시 시도하려면 창을 리로드하지 말고`
+                    + ` URL을 바꾸세요 — URL이 바뀌면 캐시가 무효가 됩니다)`);
+            }
+            return cached.identity;
+        }
+    }
+
     const found = await lookupDirectory(url, employeeNo, logger);
     const identity: ClientIdentity = { employeeNo, ...found };
-    // 실패도 캐시한다 — 안 하면 60초 재연결 폴링마다 사내 URL을 두드린다. 12시간 뒤 다시 시도한다.
-    await context.globalState.update(CACHE_KEY, { at: Date.now(), identity } satisfies CacheEntry);
+    // 실패도 캐시한다 — 안 하면 60초 재연결 폴링마다 사내 URL을 두드린다. 다만 수명이 짧다.
+    await context.globalState.update(
+        CACHE_KEY, { at: Date.now(), url, identity } satisfies CacheEntry);
     logger?.log(`신원: 사번 ${employeeNo} · ${found.userName || '이름?'} · ${found.department || '부서?'}`
         + ` [${found.status}] (URL 출처: ${source})`);
     return identity;
