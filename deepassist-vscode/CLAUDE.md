@@ -301,6 +301,8 @@ finally에서 실행 태스크를 취소하므로 `agent_complete`도 `tool_call
 
 - 확장을 바꾸면 **`package.json`의 version을 직접 올려야** VSCode가 업데이트로 인식(같은 버전 vsix는
   갱신 안 됨). `build_client.sh`는 기록된 버전 그대로 빌드한다(자동 증가·`NO_BUMP` 없음).
+  ⚠ **올렸으면 같은 커밋에서 서버 `deepassist/__init__.py`의 `__version__`도 같은 번호로** —
+  아래 "두 version은 한 세트" 참조.
 - 설치 후 webview 캐시로 **Reload Window**가 필요할 수 있다.
 
 ## 검증
@@ -362,6 +364,13 @@ URI가 아닌 값(`type="checkbox"`)이 그래서 지워졌다. 면제는 `ADD_U
 
 - 판정부(`update/version.ts`)에 **`vscode`를 import하지 말 것.** 순수하기 때문에
   `test/update-version.test.js`가 esbuild로 번들해 그대로 돌린다(확장 호스트 스텁 불필요).
+- ⚠ **두 version은 한 세트다 — `package.json`을 올리면 서버 `deepassist/__init__.py`의
+  `__version__`도 같은 번호로 올린다.** 서버 값은 `/api/health`의 `version`으로 나가는,
+  *붙어 있는 서버가 어느 릴리스인가*를 확인하는 유일한 표면이다. **version을 올릴 계기는 늘
+  클라 쪽에 있고**(배포 조건) 서버 값은 아무 증상도 내지 않으므로, 짝지어 올리지 않으면
+  서버만 조용히 뒤처진다 — 2026-09-03에 실제로 그랬다(클라 1.0.11·1.0.12 두 번 동안 서버는
+  `1.0.10`에 정지. 그중 `1.0.12` 커밋은 `deepassist/ws/session.py`까지 함께 고쳤다).
+  `tests/test_version_alignment.py`가 이 일치를 고정한다.
 - **다운로드 호스트는 매니페스트가 정하지 않는다** — 지금 붙어 있는 서버 주소에서만 파생하고,
   `download_path`에 절대 URL이 오면 무시한다. 서버 파일 한 줄로 클라를 임의 호스트에 붙일 수
   있는 결합은 만들지 않는다.

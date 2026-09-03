@@ -92,6 +92,12 @@ SDK 정리를 기다리지 않고 **먼저** 호출해 체감 지연을 0으로 
   떼어냈다. 인증 모드(`legacy`/`byok` — Bring Your Own Key, 사용자가 가져온 자기 벤더 키로
   실행)와 **vLLM에 키를 싣지 않는 누출 방지**가 여기 있으니,
   `tests/test_agent_env.py`의 대조 테스트를 약화시키지 말 것.
+- `__init__.py` — `__version__` **하나만 있는 파일**. `/api/health`의 `version`으로 그대로 나가
+  *붙어 있는 서버가 어느 릴리스인가*를 알려주는 유일한 표면이다.
+  ⚠ **클라 `deepassist-vscode/package.json`의 version과 항상 같은 번호**로 유지한다 — 올릴 계기는
+  늘 클라 쪽에 있고(확장 version 상향은 배포 조건), 서버 값이 뒤처져도 **아무 증상이 없어**
+  리뷰로 잡히지 않는다(2026-09-03: 클라가 두 번 오르는 동안 서버는 `1.0.10`에 정지).
+  `tests/test_version_alignment.py`가 고정 — 클라를 올렸는데 이 테스트가 실패하면 여기를 올릴 차례다.
 - `main.py` — FastAPI 앱·`/ws`·health 진입점.
   ⚠ `uvicorn.run`에 **`ws_ping_interval`·`ws_ping_timeout`을 명시**한다(기본값에 의존 금지 —
   uvicorn 기본 20s/20s가 코드에 안 보여 끊김 원인으로 의심되지 못했다). `lifespan`은
