@@ -92,9 +92,9 @@ cp .env.sample .env
 | `ANTHROPIC_BASE_URL` | 외부 LiteLLM 접속 URL (예: `http://localhost:4000`) |
 | `DEEPASSIST_LITELLM_KEY` | LiteLLM 프록시 인증 키. master_key 미사용이면 `dummy` |
 | `DEEPASSIST_AUTH_MODE` | `byok`(기본, 사용자 키로 실행·각자 과금) \| `legacy`(서버 키로 실행, 롤백용) |
-| `DEEPASSIST_MODEL` | **LiteLLM `model_name`과 동일해야 함**(클라가 모델을 보내지 않을 때의 폴백) |
+| `DEEPASSIST_MODEL` | **LiteLLM `model_name`과 동일해야 함**(클라가 모델을 보내지 않을 때의 폴백). ⚠ 하드코딩 기본값 없음 — 비우면 빈 값이 그대로 실행까지 가고 LiteLLM에서 404(로그에 "실행 모델이 비었다" 경고) |
 | `OPENAI_BASE_URL` · `OPENAI_MODEL` · `OPENAI_API_KEY` | 설정 패널 **초기 채움값**으로 내려간다. ⚠ Key는 아래 "키 운영" |
-| `OPENAI_MODELS` · `VLLM_MODELS` | 설정 패널 "LLM 모델"의 **드롭다운 선택지**(예: `'["GLM-5.2", "Kimi-K2.6", "GLM-5.3-Flash"]'` — ⚠ `.env`는 셸이 `source`하므로 **홑따옴표 필수**). **첫 항목이 기본값**, 비우면 텍스트 입력 → [ADR-0006](docs/adr/0006-env-declared-model-choices.html) |
+| `OPENAI_MODELS` · `VLLM_MODELS` | 설정 패널 "LLM 모델"의 **드롭다운 선택지**(형식: `'["<model_name>", "<model_name>"]'` — ⚠ `.env`는 셸이 `source`하므로 **홑따옴표 필수**). **첫 항목이 기본값**, 비우면 텍스트 입력 → [ADR-0006](docs/adr/0006-env-declared-model-choices.html) |
 | `VLLM_BASE_URL` | vLLM 주소 — 모델 목록 조회·연결 테스트 전용(실행 경로 아님) |
 | `DEEPASSIST_HOST` · `DEEPASSIST_PORT` | 기본 `0.0.0.0:8000`. 외부 접속을 받으려면 `0.0.0.0` 유지 |
 | `DEEPASSIST_LOG_LEVEL` | 기본 `WARNING`. 진단 시 `INFO` / `DEBUG` |
@@ -128,12 +128,14 @@ Key가 항상 우선**하고, **엔드포인트는 클라가 바꿀 수 없다**
 → [ADR-0006](docs/adr/0006-env-declared-model-choices.html).
 
 ```bash
-OPENAI_MODELS='["GLM-5.2", "Kimi-K2.6", "GLM-5.3-Flash"]'
-VLLM_MODELS='["minimax-m2.5"]'
+# 이름은 LiteLLM `model_name` 그대로 적는다(리포 밖 config.yaml이 SSOT).
+# 배포에 실제로 서빙 중인 이름은 `.env.sample`과 `curl $LITELLM/v1/models`로 확인할 것.
+OPENAI_MODELS='["<model_name>", "<model_name>"]'
+VLLM_MODELS='["<model_name>"]'
 ```
 
 > ⚠ **값 전체를 홑따옴표로 감쌀 것.** `start.sh`는 `.env`를 `source`한다 — 따옴표 없는 공백은
-> 셸이 단어로 갈라 `Kimi-K2.6]: command not found`를 내고 **변수가 통째로 비어** 드롭다운이
+> 셸이 단어로 갈라 `<마지막-이름>]: command not found`를 내고 **변수가 통째로 비어** 드롭다운이
 > 사라진다. `python -m deepassist.main`(dotenv 직접 로드)에서는 이 증상이 안 나타나
 > 기동 방식에 따라 갈린다 → [트러블슈팅](memory/trouble_shootings/core-infra.md).
 

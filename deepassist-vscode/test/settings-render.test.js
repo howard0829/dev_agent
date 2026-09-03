@@ -28,13 +28,13 @@ function init(h, providers, config = {}) {
 }
 
 const OPENAI = providerMeta('OpenAI', {
-    default_model: 'GLM-5.2',
-    models: ['GLM-5.2', 'Kimi-K2.6'],
+    default_model: 'model-a',
+    models: ['model-a', 'model-b'],
     capabilities: { needs_api_key: true, exposes_endpoint: true },
 });
 const VLLM = providerMeta('vLLM', {
-    default_model: 'minimax-m2.5',
-    models: ['minimax-m2.5'],
+    default_model: 'model-c',
+    models: ['model-c'],
 });
 
 test('목록이 오면 드롭다운으로 그리고, 첫 항목(= default_model)이 선택된다', () => {
@@ -43,9 +43,9 @@ test('목록이 오면 드롭다운으로 그리고, 첫 항목(= default_model)
 
     assert.ok(h.shown('model-select'), '목록이 있으면 드롭다운이 보여야 한다');
     assert.ok(!h.shown('model-input'), '텍스트 입력은 숨어야 한다');
-    assert.deepStrictEqual(h.options('model-select'), ['GLM-5.2', 'Kimi-K2.6'],
+    assert.deepStrictEqual(h.options('model-select'), ['model-a', 'model-b'],
         '선택지는 서버 목록 그대로여야 한다');
-    assert.strictEqual(h.$('model-select').value, 'GLM-5.2');
+    assert.strictEqual(h.$('model-select').value, 'model-a');
     assert.deepStrictEqual(h.errors, []);
 });
 
@@ -77,21 +77,21 @@ test('구버전 서버(models 필드 자체가 없음)에서도 종전대로 동
 test('드롭다운에서 고른 값이 그대로 저장 요청에 실린다', () => {
     const h = loadSettings();
     init(h, [OPENAI]);
-    h.setValue('model-select', 'Kimi-K2.6');
+    h.setValue('model-select', 'model-b');
 
     const persisted = h.posted.filter((m) => m.type === 'persist_config').pop();
     assert.ok(persisted, '고르면 저장 요청이 나가야 한다(리스너 누락 회귀 방어)');
-    assert.strictEqual(persisted.config.providerConfigs.OpenAI.model, 'Kimi-K2.6');
+    assert.strictEqual(persisted.config.providerConfigs.OpenAI.model, 'model-b');
 });
 
 test('연결 테스트는 드롭다운에서 고른 모델을 보낸다', () => {
     const h = loadSettings();
     init(h, [OPENAI]);
-    h.setValue('model-select', 'Kimi-K2.6');
+    h.setValue('model-select', 'model-b');
     h.$('connection-test-btn').click();
 
     const req = h.posted.filter((m) => m.type === 'test_connection').pop();
-    assert.strictEqual(req.model, 'Kimi-K2.6',
+    assert.strictEqual(req.model, 'model-b',
         '텍스트 입력만 읽으면 테스트한 값과 실행할 값이 갈린다');
 });
 
@@ -106,7 +106,7 @@ test('프로바이더마다 칸의 형태와 값이 따로 유지된다', () => 
     h.setValue('model-input', 'gpt-4o');
 
     h.clickProvider('vLLM');
-    assert.strictEqual(h.$('model-select').value, 'minimax-m2.5');
+    assert.strictEqual(h.$('model-select').value, 'model-c');
     h.clickProvider('OpenAI');
     assert.strictEqual(h.$('model-input').value, 'gpt-4o',
         '떠날 때 담아 둔 값이 돌아왔을 때 남아 있어야 한다(ADR-0005)');
@@ -117,11 +117,11 @@ test('목록 밖의 저장값은 첫 항목으로 보정된다', () => {
     // 손편집·구버전 잔재로 목록에 없는 이름이 남아 있는 상태.
     init(h, [OPENAI], { providerConfigs: { OpenAI: { model: '없어진-모델' } } });
 
-    assert.strictEqual(h.$('model-select').value, 'GLM-5.2',
+    assert.strictEqual(h.$('model-select').value, 'model-a',
         'select가 표시할 수 없는 값을 두면 빈칸으로 보이는데 실행은 그 값으로 나간다');
     h.$('connection-test-btn').click();
     const req = h.posted.filter((m) => m.type === 'test_connection').pop();
-    assert.strictEqual(req.model, 'GLM-5.2', '보이는 값과 보내는 값이 같아야 한다');
+    assert.strictEqual(req.model, 'model-a', '보이는 값과 보내는 값이 같아야 한다');
 });
 
 test('재연결(session_config)로 목록이 바뀌면 칸의 형태도 따라 바뀐다', () => {
@@ -133,8 +133,8 @@ test('재연결(session_config)로 목록이 바뀌면 칸의 형태도 따라 �
     h.send('session_config', {
         providers: [OPENAI],
         default_provider: 'OpenAI',
-        provider_configs: { OpenAI: { model: 'GLM-5.2' } },
+        provider_configs: { OpenAI: { model: 'model-a' } },
     });
     assert.ok(h.shown('model-select'), '목록이 생기면 드롭다운으로 전환되어야 한다');
-    assert.deepStrictEqual(h.options('model-select'), ['GLM-5.2', 'Kimi-K2.6']);
+    assert.deepStrictEqual(h.options('model-select'), ['model-a', 'model-b']);
 });

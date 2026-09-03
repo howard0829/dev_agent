@@ -250,20 +250,57 @@ def test_redact_env_reports_routing_fields():
 # ── orchestrator 배선 헬퍼 (SDK 없이 호출 가능한 부분) ─────────────
 
 def test_resolve_target_falls_back_to_deepassist_model(monkeypatch):
+    # ⚠ `OPENAI_MODELS`(선택지 목록)도 비운다 — 첫 항목이 곧 `env_model()`이라, 개발자가
+    #   `.env`를 source한 셸에서 테스트를 돌리면 그 값이 이겨 **폴백 경로를 타지 않는다**
+    #   (실제로 그렇게 오탐이 났다). 판정력이 주변 환경에 좌우되면 안 된다.
     from deepassist.orchestrator import _resolve_target
-    monkeypatch.setattr(config, "DEEPASSIST_MODEL", "minimax-m2.5")
+    monkeypatch.setattr(config, "DEEPASSIST_MODEL", "env-fallback-model")
     monkeypatch.setattr(config, "OPENAI_MODEL", "")
+    monkeypatch.setattr(config, "OPENAI_MODELS", [])
     session = SimpleNamespace(provider_config={"provider": "OpenAI"})
     _, resolved = _resolve_target(session)
-    assert resolved.model == "minimax-m2.5"
+    assert resolved.model == "env-fallback-model"
 
 
 def test_resolve_target_prefers_client_model(monkeypatch):
     from deepassist.orchestrator import _resolve_target
-    monkeypatch.setattr(config, "DEEPASSIST_MODEL", "minimax-m2.5")
+    monkeypatch.setattr(config, "DEEPASSIST_MODEL", "env-fallback-model")
     session = SimpleNamespace(provider_config={"provider": "vLLM", "model": "picked"})
     provider, resolved = _resolve_target(session)
     assert provider.id == "vLLM" and resolved.model == "picked"
+
+
+def test_resolve_target_keeps_empty_model_and_warns(monkeypatch, caplog):
+    """셋 다 비면 **빈 값이 그대로 나간다** — 임의의 모델명을 지어내지 않는다.
+
+    예전엔 `config.DEEPASSIST_MODEL`에 특정 배포의 이름이 하드코딩돼
+    있어서, 아무것도 설정하지 않아도 "설정한 적 없는 모델"로 요청이 나갔다. 그 이름을
+    서빙하지 않는 LiteLLM에서는 404가 나는데, 어디서 온 이름인지 `.env`를 봐도 알 수
+    없어 원인 추적이 소스까지 내려가야 했다. 지금은 빈 값이 빈 값으로 남고 **경고가
+    사실을 알린다** — 오설정이 즉시 드러나는 편이 낫다.
+    """
+    import logging
+    from deepassist.orchestrator import _resolve_target
+    monkeypatch.setattr(config, "DEEPASSIST_MODEL", "")
+    monkeypatch.setattr(config, "OPENAI_MODEL", "")
+    monkeypatch.setattr(config, "OPENAI_MODELS", [])
+    session = SimpleNamespace(provider_config={"provider": "OpenAI"})
+    with caplog.at_level(logging.WARNING, logger="deepassist.orchestrator"):
+        _, resolved = _resolve_target(session)
+    assert resolved.model == ""
+    assert any("실행 모델이 비었다" in r.getMessage() for r in caplog.records)
+
+
+def test_empty_model_reaches_agent_env_unchanged(monkeypatch):
+    """빈 모델은 `ANTHROPIC_MODEL=""`로 **그대로** 나간다(상속된 값이 이기지 않게).
+
+    부모 환경에 남아 있는 `ANTHROPIC_MODEL`을 물려받으면 "비웠는데 뭔가로 돈다"가 되고,
+    그건 하드코딩 폴백을 지운 의미를 없앤다.
+    """
+    env = build_agent_env(VllmProvider(), target("vLLM", model=""),
+                          spec(AUTH_MODE_LEGACY),
+                          base_env={**BASE_ENV, "ANTHROPIC_MODEL": "stale-inherited"})
+    assert env["ANTHROPIC_MODEL"] == ""
 
 
 @pytest.mark.parametrize("text,expected_code", [

@@ -58,7 +58,7 @@ def group_by_provider(models: list[str], provider_ids: list[str]) -> dict[str, l
     `vllm/qwen3-32b` → vLLM, `openai/gpt-4o-mini` → OpenAI (대소문자 무시).
 
     **접두사가 없는 이름은 모든 그룹에 넣는다.** LiteLLM `config.yaml`의 명명 규칙을 이 리포가
-    강제할 수 없기 때문이다 — 기존 배포의 `minimax-m2.5` 같은 이름이 어느 프로바이더를 골라도
+    강제할 수 없기 때문이다 — 접두사 없는 기존 배포 이름이 어느 프로바이더를 골라도
     사라지지 않아야 한다(규칙을 도입하면 자연스럽게 그룹이 갈린다).
     """
     lowered = {pid.lower(): pid for pid in provider_ids}

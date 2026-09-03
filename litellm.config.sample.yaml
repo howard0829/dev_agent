@@ -58,11 +58,11 @@ model_list:
   #   (수정 계획 없음). 그래서 vLLM 모델은 여기에 키를 둬야 한다.
   #   DeepAssist도 같은 전제로 동작한다: vLLM은 `needs_api_key=False`라 실행 env에
   #   ANTHROPIC_API_KEY를 **싣지 않는다**(사내 엔드포인트로의 외부 키 누출 방지).
-  - model_name: minimax-m2.5
+  - model_name: vllm-glm-5.3-flash
     litellm_params:
       # `model:`의 접미사는 **vLLM의 --served-model-name과 같아야** 한다.
       # 이 일치는 리포 밖 소관이라, 설정 패널 목록/연결 테스트로만 확인된다.
-      model: openai/minimax-m2.5
+      model: openai/vllm-glm-5.3-flash
       api_base: http://vllm-host:8080/v1
       api_key: dummy        # vLLM이 인증을 요구하지 않으면 아무 값
 

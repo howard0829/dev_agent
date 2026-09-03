@@ -266,10 +266,10 @@ def test_ui_meta_blank_when_env_unset(env):
 # 정하므로, 여기서 고정하는 것이 곧 UI 계약이다.
 
 @pytest.mark.parametrize("raw,expected", [
-    ('["GLM-5.2", "Kimi-K2.6"]', ["GLM-5.2", "Kimi-K2.6"]),
-    ('["GLM-5.2", "Kimi-K2.6",]', ["GLM-5.2", "Kimi-K2.6"]),   # 사람이 흔히 적는 뒤 콤마
-    ("GLM-5.2, Kimi-K2.6", ["GLM-5.2", "Kimi-K2.6"]),          # 대괄호·따옴표 없이
-    ("['minimax-m2.5']", ["minimax-m2.5"]),                    # 홑따옴표
+    ('["model-a", "model-b"]', ["model-a", "model-b"]),
+    ('["model-a", "model-b",]', ["model-a", "model-b"]),        # 사람이 흔히 적는 뒤 콤마
+    ("model-a, model-b", ["model-a", "model-b"]),              # 대괄호·따옴표 없이
+    ("['model-a']", ["model-a"]),                              # 홑따옴표
     ('["a", "", "a", "b"]', ["a", "b"]),                       # 빈 항목·중복 제거
     # ⚠ `.env`에는 홑따옴표로 적는다(셸이 source하므로) — 셸·dotenv 모두 바깥 따옴표를
     #   벗기지만, 벗기지 않는 경로를 지나와도 같은 결과가 되어야 한다. 안 벗기면 첫 항목이
@@ -290,12 +290,12 @@ def test_model_list_parsing_is_lenient(reload_config, raw, expected):
 
 def test_ui_meta_carries_model_list_and_first_is_default(env):
     """요구사항 그대로 — 목록을 내려보내고 **첫 항목이 기본**이다."""
-    env(OPENAI_MODELS=["GLM-5.2", "Kimi-K2.6"], VLLM_MODELS=["minimax-m2.5"])
+    env(OPENAI_MODELS=["model-a", "model-b"], VLLM_MODELS=["model-c"])
     meta = {m["id"]: m for m in registry.ui_meta()}
-    assert meta["OpenAI"]["models"] == ["GLM-5.2", "Kimi-K2.6"]
-    assert meta["OpenAI"]["default_model"] == "GLM-5.2"
-    assert meta["vLLM"]["models"] == ["minimax-m2.5"]
-    assert meta["vLLM"]["default_model"] == "minimax-m2.5"
+    assert meta["OpenAI"]["models"] == ["model-a", "model-b"]
+    assert meta["OpenAI"]["default_model"] == "model-a"
+    assert meta["vLLM"]["models"] == ["model-c"]
+    assert meta["vLLM"]["default_model"] == "model-c"
 
 
 def test_default_model_is_always_in_the_list(env):
@@ -304,10 +304,10 @@ def test_default_model_is_always_in_the_list(env):
     = "UI가 보여주는 모델"과 "실행 모델"이 갈리는 상태. 구형 단일 노브가 목록을
     이기지 못하게 하는 것이 그 보장이다.
     """
-    env(OPENAI_MODEL="목록에-없는-모델", OPENAI_MODELS=["GLM-5.2", "Kimi-K2.6"])
+    env(OPENAI_MODEL="목록에-없는-모델", OPENAI_MODELS=["model-a", "model-b"])
     meta = {m["id"]: m for m in registry.ui_meta()}["OpenAI"]
     assert meta["default_model"] in meta["models"]
-    assert meta["default_model"] == "GLM-5.2"
+    assert meta["default_model"] == "model-a"
 
 
 def test_single_model_knob_still_works_without_list(env):
@@ -333,10 +333,10 @@ def test_client_model_still_wins_over_list(env):
     서버가 목록 밖 모델을 거부하게 만들지 말 것 — 구버전 vsix·수동 설정이 즉시 막히고,
     유효성 확인은 여전히 "연결 테스트" 하나가 담당한다.
     """
-    env(OPENAI_BASE_URL="https://env/v1", OPENAI_MODELS=["GLM-5.2", "Kimi-K2.6"])
-    assert OpenAIProvider().resolve({"model": "Kimi-K2.6"}).model == "Kimi-K2.6"
+    env(OPENAI_BASE_URL="https://env/v1", OPENAI_MODELS=["model-a", "model-b"])
+    assert OpenAIProvider().resolve({"model": "model-b"}).model == "model-b"
     assert OpenAIProvider().resolve({"model": "목록-밖"}).model == "목록-밖"
-    assert OpenAIProvider().resolve({}).model == "GLM-5.2"
+    assert OpenAIProvider().resolve({}).model == "model-a"
 
 
 def test_ui_meta_carries_capabilities():
@@ -378,9 +378,14 @@ def test_env_values_are_read_and_trimmed(reload_config):
 
 
 def test_default_model_and_provider(reload_config):
-    """요구 2·3 — 미설정 시의 기본값을 고정한다."""
+    """요구 2·3 — 미설정 시의 기본값을 고정한다.
+
+    ⚠ 모델에는 **하드코딩 기본값이 없다.** 예전엔 특정 배포의 이름이
+    박혀 있어서, 그 이름을 서빙하지 않는 LiteLLM에 붙으면 "설정한 적 없는 모델"로 404가
+    났고 원인 추적이 `.env`가 아니라 소스까지 내려가야 했다. 빈 값은 빈 값으로 둔다.
+    """
     cfg = reload_config()
-    assert cfg.DEEPASSIST_MODEL == "minimax-m2.5"
+    assert cfg.DEEPASSIST_MODEL == ""
     assert cfg.DEFAULT_PROVIDER == "OpenAI"
 
 

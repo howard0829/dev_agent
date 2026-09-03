@@ -23,7 +23,7 @@
 <div class="note box">
   <p><b>요구</b> — "설정 → LLM 프로바이더에서 OpenAI를 고르면 모델을 <strong>드롭다운으로</strong>
   고르게 하고 싶다. <code>.env</code>에 <code>["GLM-5.2", "Kimi-K2.6"]</code>처럼 선언하면 그
-  모델들이 선택지가 되게. vLLM도 같은 방식(<code>["minimax-m2.5"]</code>).
+  모델들이 선택지가 되게. vLLM도 같은 방식(<code>["&lt;model_name&gt;"]</code>).
   <strong>기본값은 목록 제일 앞</strong>."</p>
 </div>
 
@@ -57,7 +57,7 @@
 <h3>1. 선택지의 출처는 서버 <code>.env</code> 하나다</h3>
 
 <pre><code>OPENAI_MODELS='["GLM-5.2", "Kimi-K2.6"]'
-VLLM_MODELS='["minimax-m2.5"]'</code></pre>
+VLLM_MODELS='["&lt;model_name&gt;"]'</code></pre>
 
 <div class="warn box">
   <p><b>값 전체를 홑따옴표로 감싼다.</b> <code>start.sh</code>가 <code>set -a; source ./.env</code>로

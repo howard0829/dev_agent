@@ -61,12 +61,12 @@ def test_group_prefix_is_case_insensitive():
 def test_unprefixed_model_appears_in_every_group():
     """`config.yaml`의 명명 규칙을 이 리포가 강제할 수 없다.
 
-    기존 배포의 `minimax-m2.5` 같은 이름이 어느 프로바이더를 골라도 사라지면 안 된다.
+    접두사 없는 기존 배포 이름이 어느 프로바이더를 골라도 사라지면 안 된다.
     """
     grouped = litellm_gateway.group_by_provider(
-        ["minimax-m2.5", "openai/gpt-4o-mini"], ["vLLM", "OpenAI"])
-    assert grouped["vLLM"] == ["minimax-m2.5"]
-    assert grouped["OpenAI"] == ["minimax-m2.5", "openai/gpt-4o-mini"]
+        ["bare-name", "openai/prefixed"], ["vLLM", "OpenAI"])
+    assert grouped["vLLM"] == ["bare-name"]
+    assert grouped["OpenAI"] == ["bare-name", "openai/prefixed"]
 
 
 def test_unknown_prefix_is_treated_as_plain_name():

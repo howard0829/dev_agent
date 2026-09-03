@@ -117,12 +117,22 @@ def _resolve_target(session: Session):
     오탐이 구조적으로 생길 수 없다(ADR-0003).
 
     모델만 마지막 폴백이 하나 더 있다: 클라도 프로바이더 `.env`도 비었으면
-    `DEEPASSIST_MODEL`(LiteLLM `model_name`)을 쓴다. 모델이 비면 SDK가 기본 Anthropic
-    모델명을 요청해 LiteLLM에서 404가 나기 때문이다.
+    `DEEPASSIST_MODEL`(LiteLLM `model_name`)을 쓴다.
+
+    ⚠ **그 최종 폴백도 비어 있을 수 있다** — `config.DEEPASSIST_MODEL`에는 하드코딩
+      기본값이 없다(빈 값은 빈 값으로 둔다). 그때 `ANTHROPIC_MODEL=""`이 SDK로 나가고
+      CLI가 자기 기본 Anthropic 모델명을 요청해 **LiteLLM에서 404**가 난다. 여기서
+      임의의 모델명을 채워 넣지 말 것 — 그건 오설정을 "모르는 모델로 도는" 상태로
+      바꿔 감추는 것이다. 대신 사실을 경고로 남겨 `.env`/설정 패널을 보게 만든다.
     """
     provider, target = llm_registry.resolve(session.provider_config)
     if not target.model:
         target = dataclasses.replace(target, model=config.DEEPASSIST_MODEL)
+    if not target.model:
+        logger.warning("실행 모델이 비었다 — 클라 설정·프로바이더 .env·DEEPASSIST_MODEL이 "
+                       "모두 비어 있다(provider=%s). SDK가 기본 Anthropic 모델명을 요청해 "
+                       "LiteLLM에서 404가 날 것이다 — 설정 패널의 모델 또는 .env를 채울 것",
+                       provider.id)
     return provider, target
 
 

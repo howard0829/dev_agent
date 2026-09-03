@@ -84,7 +84,7 @@ LOOP_LAG_INTERVAL = max(0.0, float(os.getenv("DEEPASSIST_LOOP_LAG_INTERVAL", "1"
 LOOP_LAG_WARN = max(0.0, float(os.getenv("DEEPASSIST_LOOP_LAG_WARN", "1.0")))
 # vLLM은 외부에서 서빙 중. 모델명은 /v1/models로 읽어 사용(dev_agent_client 방식).
 VLLM_BASE_URL = os.getenv("VLLM_BASE_URL", "http://localhost:8080").rstrip("/")
-# vLLM 선택 시 설정 패널이 **드롭다운으로 보여줄 모델 목록**. 예: VLLM_MODELS=["minimax-m2.5"]
+# vLLM 선택 시 설정 패널이 **드롭다운으로 보여줄 모델 목록**. 예: VLLM_MODELS=["<model_name>"]
 # 비우면 종전대로 텍스트 입력이 뜬다(목록이 UI를 만드는 유일한 근거 — 별도 스위치 없음).
 # ⚠ 이름은 LiteLLM `model_name` 네임스페이스다(ADR-0004) — vLLM이 서빙하는 id가 아니다.
 VLLM_MODELS = _model_list("VLLM_MODELS")
@@ -99,7 +99,7 @@ DEFAULT_PROVIDER = os.getenv("DEEPASSIST_DEFAULT_PROVIDER", "OpenAI").strip() or
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "").strip()
 # 단일 모델 노브(구형). 아래 목록이 비었을 때만 쓰인다 — 목록이 있으면 그 첫 항목이 기본이다.
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "").strip()
-# OpenAI 선택 시 설정 패널이 **드롭다운으로 보여줄 모델 목록**. 예: OPENAI_MODELS=["GLM-5.2", "Kimi-K2.6"]
+# OpenAI 선택 시 설정 패널이 **드롭다운으로 보여줄 모델 목록**. 예: OPENAI_MODELS=["<model_name>", ...]
 # 목록의 **첫 항목이 기본 모델**이 된다(= `default_model`). 비우면 OPENAI_MODEL 한 값으로
 # 종전처럼 텍스트 입력이 뜬다. 파생 규칙은 `llm/providers.py`의 `env_models()` 한 곳.
 OPENAI_MODELS = _model_list("OPENAI_MODELS")
@@ -141,7 +141,13 @@ def _auth_mode() -> str:
 
 AUTH_MODE = _auth_mode()
 # Agent SDK가 요청할 모델명 = 외부 LiteLLM의 model_name 과 반드시 일치해야 한다.
-DEEPASSIST_MODEL = os.getenv("DEEPASSIST_MODEL", "minimax-m2.5")
+# ⚠ **하드코딩 기본값을 두지 않는다 — 비면 빈 문자열이 그대로 실행까지 간다.**
+#   예전엔 특정 배포의 모델명이 기본값으로 박혀 있었다. 그 이름을 서빙하지
+#   않는 LiteLLM에 붙으면 "설정한 적 없는 모델"로 404가 나는데, 어디서 온 이름인지 알 수
+#   없어 원인 추적이 `.env`가 아니라 소스 코드까지 내려가야 했다. 빈 값은 빈 값으로 두는
+#   편이 **오설정이 즉시 드러나서** 낫다(`OPENAI_*`가 이미 같은 규칙이다).
+#   비어 있을 때 실제로 무슨 일이 일어나는지는 `orchestrator._resolve_target` 참조.
+DEEPASSIST_MODEL = os.getenv("DEEPASSIST_MODEL", "").strip()
 # Claude Code는 백그라운드 작업에 small/fast 모델을 별도로 호출한다. 로컬 모델 환경에선
 # 이것도 같은 LiteLLM 모델로 지정하지 않으면 기본 Haiku 모델명으로 호출해 실패한다.
 SMALL_MODEL = os.getenv("DEEPASSIST_SMALL_MODEL", "").strip() or DEEPASSIST_MODEL
