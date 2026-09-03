@@ -282,10 +282,20 @@ export async function activate(context: vscode.ExtensionContext) {
     //    입력하고 유효성은 연결 테스트가 확인한다(ADR-0005 §3 갱신). 서버는 구버전 vsix를
     //    위해 두 메시지를 계속 처리하므로 protocol에는 남아 있다 — 여기서 되살리지 말 것.
 
+    // ⚠ **오류는 채팅에도 남긴다 — 토스트만으로 끝내지 말 것.**
+    //    예전엔 여기서 `showErrorMessage`만 띄웠고 webview에는 `case 'error'` 자체가 없어서,
+    //    턴이 오류로 끝나면 대화에 아무 흔적이 남지 않았다. 2026-09-03 실사고: SDK↔CLI 스트림이
+    //    1MB 프레임 상한에 걸려 턴이 통째로 죽었는데, 사용자에게는 "리뷰가 쓰다 말고 조용히
+    //    멈춤"으로 보였다(토스트는 놓치면 끝이고, 스크롤을 올려도 이유가 없다).
+    //    서버는 종료 통지(agent_complete)를 반드시 보내지만 그것만으로는 **왜**가 전달되지 않는다.
     wsClient.on('error', (msg) => {
-        const m = msg.payload.message || '알 수 없는 에러';
-        logger.log(`❌ ${m}`);
-        vscode.window.showErrorMessage(`DeepAssist: ${m}`);
+        const p = msg.payload || {};
+        const m = p.message || '알 수 없는 에러';
+        logger.log(`❌ ${m}${p.code ? ` (code=${p.code})` : ''}`);
+        chatController.postMessage(msg);
+        // 토스트는 **조치가 필요한 오류만**. `busy`는 채팅 줄로 충분하고, 사용자가 응답이
+        // 없다고 연타하는 상황에서 토스트가 쌓이면 그것 자체가 방해가 된다.
+        if (p.code !== 'busy') vscode.window.showErrorMessage(`DeepAssist: ${m}`);
     });
 
     wsClient.onConnectionChange((info) => {

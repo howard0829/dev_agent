@@ -291,6 +291,7 @@ WS 경로·확장 호스트 동작은 덮지 않는다.
 | 증상 | 확인 |
 |---|---|
 | 응답 없음 / 모델 오류 | **먼저 `DEEPASSIST_LOG_LEVEL=INFO`.** 매 턴 남는 `query 시작 —` 줄이 "에이전트가 실제로 어디로 나갔는가"의 유일한 관측 지점이다(자격증명은 마스킹) |
+| 턴이 쓰다 말고 멈추고 이후 입력이 무반응 | 로그에서 `maximum buffer size`(=`sdk_stream_broken`) 또는 `실행 중 세션에 새 요청이 들어옴 — … N초째`를 찾는다. 전자는 SDK↔CLI **스트림 파손**(그 턴은 회복 불가 — **새 대화**로 시작), 후자는 앞 턴이 멈춰 다음 입력을 막고 있다는 뜻. 판정 절차: [`docs/observability/sdk-stream-broken.html`](docs/observability/sdk-stream-broken.html) |
 | 위임 도구 실패 | `DEEPASSIST_BRIDGE_DIAG=1` **+ `DEEPASSIST_LOG_LEVEL=INFO`**(진단 로그가 INFO라 기본 WARNING에서는 켜도 안 보인다) |
 | `알 수 없는 도구`로 도구 실패 | 코드가 아니라 **배포 불일치** — 설치된 확장이 구버전이다. `./build_client.sh` 후 재설치 |
 | 설정 패널 값이 반영 안 됨 / 키를 넣어도 `API Key가 없습니다` | VSCode는 **문법 오류가 있는 `settings.json`에 쓰기를 전부 거부**한다(실제 사례 2026-08-11). 경위·판별 순서: [`memory/trouble_shootings/vscode-client.md`](memory/trouble_shootings/vscode-client.md) |

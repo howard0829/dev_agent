@@ -15,7 +15,7 @@ from typing import Any
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
-from . import registry
+from . import note_tool_output_size, registry
 from .. import config
 from ..protocol import MessageType as MT, tool_call_start, tool_call_update
 from ..ws.session import Session
@@ -147,6 +147,7 @@ async def _read_server_spool(session: Session, real_path: str, call_id: str) -> 
     note = f"\n\n… (본문이 길어 {_SPOOL_MAX_CHARS}자에서 잘림)" if truncated else ""
     output = text + note
     logger.info("도구 완료 ← Read (서버 스풀 직접 읽기, %d자%s)", len(text), " · 잘림" if truncated else "")
+    note_tool_output_size("Read(스풀)", len(output), real_path)
     await _emit_tool_end(session, call_id, "Read", args, ok=True, preview=output)
     return _text(output)
 
@@ -420,7 +421,10 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
     # 넘기면 JSON 이스케이프 손상 재발. glob 출력은 순수 경로 목록이므로 슬래시로 정규화.
     if mcp_name == "glob" and "\\" in output:
         output = output.replace("\\", "/")
-    logger.info("도구 완료 ← %s (success=%s)", client_tool, success)
+    # ⚠ 크기를 함께 남긴다 — 도구 결과는 CLI stdout 프레임으로 되돌아오고, 그 프레임이
+    #   SDK 누적 상한을 넘으면 턴 전체가 죽는다(2026-09-03). 예외에는 "어느 도구였나"가
+    #   실려 오지 않으므로, 이 줄이 사후에 용의자를 지목하는 유일한 근거다.
+    logger.info("도구 완료 ← %s (success=%s, 출력 %d자)", client_tool, success, len(output))
     # 실패 시 원인 진단용 — 클라 tool-executor가 돌려준 에러 본문을 서버 로그에 노출.
     # (평시엔 success/실패 플래그만 남아 "폴더 리뷰 Read 실패" 같은 근본 원인을 못 봤다.)
     if not success:
@@ -442,6 +446,9 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
     await _emit_tool_end(session, call_id, client_tool, args,
                          ok=bool(success), preview=output,
                          duration=result.get("duration", 0.0))
+    # 안내 문구까지 덧붙인 **최종** 길이로 관측한다 — SDK로 나가는 것이 이 문자열이다.
+    note_tool_output_size(client_tool, len(output),
+                          str({k: args[k] for k in ("file_path", "path", "pattern") if k in args}))
     return _text(output, is_error=not success)
 
 

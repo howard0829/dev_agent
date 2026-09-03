@@ -164,6 +164,32 @@ TOOL_TIMEOUT = float(os.getenv("DEEPASSIST_TOOL_TIMEOUT", "300"))
 # 행(hang) 걸린 클라 도구가 heartbeat만 계속 보내면 서버가 무한 대기한다 → 절대 상한으로 차단.
 # 이 시간을 넘으면 heartbeat가 와도 강제 타임아웃. 대형 빌드 여유를 위해 기본 30분.
 TOOL_MAX_TIMEOUT = float(os.getenv("DEEPASSIST_TOOL_MAX_TIMEOUT", "1800"))
+
+# ── SDK stdout 프레임 상한 · 스트림 파손 관측 (2026-09-03 사고) ──
+# SDK는 CLI 서브프로세스의 stdout NDJSON을 누적해 파싱하고, 누적분이 상한을 넘으면
+# **리더 태스크가 죽는다 — 재동기화가 없어 그 턴의 스트림 전체가 끝난다**
+# (`claude_agent_sdk/_internal/transport/subprocess_cli.py`의 `_DEFAULT_MAX_BUFFER_SIZE`, 1MB).
+# 실제로 대규모 코드 리뷰 도중 여기에 걸려 턴이 통째로 죽었다:
+#   `Exception: Failed to decode JSON: JSON message exceeded maximum buffer size of 1048576 bytes…`
+#
+# ⚠ **이 노브는 완화이지 수정이 아니다.** 남은 근본 원인이 둘이고 어느 쪽인지는 로그로만 갈린다
+#   → `docs/observability/sdk-stream-broken.html`
+#     ① 프레임 하나가 정말로 크다(도구 출력 · 서브에이전트 결과 · 첨부가 큰 프롬프트)
+#     ② 0.1.6x 파서의 누적 desync — 파싱 불가 줄 하나 뒤로 모든 메시지가 한 버퍼에 쌓인다
+#   그래서 상한을 올리는 것과 **함께** 출력 크기를 계측한다(아래 TOOL_OUTPUT_WARN_CHARS).
+# ⚠ 검증(§11): `ClaudeAgentOptions.max_buffer_size`는 지원 하한(0.1.60)과 최신(0.2.x) SDK
+#   소스 양쪽에 존재함을 확인했다. 이름이 사라지면 `_build_options`가 TypeError로 즉시 드러난다
+#   (조용히 무시되지 않는다 — dataclass 생성자라 오탈자가 곧바로 터진다).
+SDK_MAX_BUFFER_BYTES = max(
+    1024 * 1024,        # SDK 기본값 아래로는 내리지 않는다 — 내리면 더 자주 끊긴다
+    int(os.getenv("DEEPASSIST_SDK_MAX_BUFFER_BYTES", str(8 * 1024 * 1024))))
+# 위임 도구 출력이 이 길이를 넘으면 WARNING으로 남긴다 — "어느 프레임이 상한을 넘겼나"의 단서.
+# ⚠ **자르지 않는다.** 여기서 하는 것은 관측뿐이다(자르기는 별건 — 자르면 모델이 못 본 것을
+#   모른 채 답하므로, 자를 때는 잘렸다는 사실을 본문에 함께 실어야 한다).
+TOOL_OUTPUT_WARN_CHARS = int(os.getenv("DEEPASSIST_TOOL_OUTPUT_WARN_CHARS", "262144"))
+# CLI 서브프로세스 stderr의 마지막 N줄을 세션이 들고 있다가, 턴이 오류로 끝날 때 함께 남긴다.
+# 지금까지 CLI stderr는 통째로 버려졌다 — 스트림이 끊긴 턴에서 CLI측 단서가 0줄이었다.
+CLI_STDERR_TAIL_LINES = int(os.getenv("DEEPASSIST_CLI_STDERR_TAIL_LINES", "40"))
 # 토큰 단위 스트리밍(SDK `include_partial_messages`). 켜면 답변이 타이핑되듯 흐르고
 # 도구 사이 무음 구간이 사라진다.
 #

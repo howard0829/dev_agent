@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>관측 — SDK 스트림 파손 (sdk_stream_broken) · 턴이 조용히 죽을 때</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480;
+    --ok:#1a7f37; --ok-bg:#E7F1E9;
+    --warn:#9a6700; --warn-bg:#FFF8C5;
+    --risk:#cf222e; --risk-bg:#FFEBE9;
+    --note:#1F6480; --note-bg:#DDF4FF;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:960px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA;
+      --ok:#68B584; --ok-bg:#153026;
+      --warn:#D8A54A; --warn-bg:#2E2611;
+      --risk:#E5726B; --risk-bg:#331A1A;
+      --note:#57B0CB; --note-bg:#12303B;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,2.8rem) clamp(1rem,4vw,2rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.3rem;margin-bottom:1.8rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.5rem,3.4vw,2.1rem);line-height:1.15;margin:.45rem 0 .5rem;
+    letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  .lede{color:var(--muted);max-width:70ch;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.26rem .6rem;
+    border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.2rem;margin:2.4rem 0 .8rem;padding-left:.6rem;
+    border-left:4px solid var(--accent);font-weight:700;scroll-margin-top:1rem}
+  h3{font-size:1rem;margin:1.6rem 0 .5rem;font-weight:650}
+  p,li{max-width:78ch}
+  .muted{color:var(--muted)}
+  code{background:var(--code-bg);padding:.1em .38em;border-radius:4px;
+    font-family:var(--font-mono);font-size:.88em}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
+    padding:.85rem 1rem;overflow-x:auto;font-size:.84rem;line-height:1.55}
+  pre code{background:none;padding:0;font-size:1em}
+  pre.diagram{line-height:1.35;font-size:.8rem}
+  table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  .box{border-left:4px solid;padding:.7rem .9rem;margin:1.1rem 0;border-radius:6px;font-size:.94rem}
+  .box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+  .box.note{background:var(--note-bg);border-color:var(--note)}
+  .box.warn{background:var(--warn-bg);border-color:var(--warn)}
+  .box.risk{background:var(--risk-bg);border-color:var(--risk)}
+  .box.ok{background:var(--ok-bg);border-color:var(--ok)}
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:.9rem 1.1rem;margin-bottom:2rem;box-shadow:var(--shadow)}
+  nav.toc ol{list-style:none;margin:.4rem 0 0;padding:0;display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem}
+  nav.toc li{font-size:.9rem;max-width:none}
+  nav.toc a{display:flex;gap:.5rem;text-decoration:none;color:var(--text);padding:.15rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.5em}
+  .card{background:var(--surface);border:1px solid var(--border);
+    border-radius:10px;padding:.9rem 1.1rem;margin:.9rem 0;box-shadow:var(--shadow)}
+  .card h3{margin-top:0;display:flex;align-items:baseline;gap:.5rem;flex-wrap:wrap}
+  .card h3 .cond{font-family:var(--font-mono);font-size:.86rem;color:var(--accent-strong)}
+  .card h3 .idx{font-family:var(--font-mono);font-size:.72rem;color:var(--faint);
+    border:1px solid var(--border);border-radius:999px;padding:.1rem .5rem}
+  .keyline{font-family:var(--font-mono);font-size:.86rem;color:var(--accent-strong);font-weight:650}
+  .yes{color:var(--ok);font-weight:650}
+  .no{color:var(--risk);font-weight:650}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
+    color:var(--faint);font-size:.84rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">Observability · 서버 로그 진단</span>
+  <h1>SDK 스트림이 끊겼을 때 — <code>sdk_stream_broken</code></h1>
+  <p class="lede">턴이 <b>답도 오류도 없이</b> 중간에서 멈추고, 그 뒤 무엇을 입력해도 반응이
+  없어 보이는 증상의 진단서다. 원인은 대개 하나다 — <b>SDK가 CLI 서브프로세스의 stdout NDJSON을
+  누적하다 상한을 넘겨 리더 태스크가 죽은 것</b>. 재동기화가 없으므로 그 턴의 스트림 전체가
+  거기서 끝난다. 이 문서는 그때 서버 로그에서 <b>무엇을 어떤 순서로 보고, 두 갈래 원인을 어떻게
+  가르는지</b>를 적는다.</p>
+  <div class="meta">
+    <span class="tag">작성 <b>2026-09-03</b></span>
+    <span class="tag">대상 <b><code>_classify_error_text</code> · <code>note_tool_output_size</code> · <code>_log_cli_stderr_tail</code></b></span>
+    <span class="tag">성격 <b>관측 · 분류 — 흐름제어 아님</b></span>
+    <span class="tag">회귀방어 <b><code>tests/test_stream_broken.py</code></b></span>
+  </div>
+</header>
+
+<div class="risk box">
+  <p><b>한 문장 요약.</b> CLI stdout의 <b>NDJSON 한 프레임</b>이 SDK 전송 계층의 누적 상한
+  (<code>config.SDK_MAX_BUFFER_BYTES</code>, SDK 기본 1MB)을 넘으면 <b>그 턴은 회복 불가</b>다.
+  상한을 올리는 것은 <b>완화이지 수정이 아니다</b> — 남은 근본 원인이 둘이고, 어느 쪽인지는
+  아래 §4의 로그 세 줄로만 갈린다.</p>
+</div>
+
+<nav class="toc">
+  <b>목차</b>
+  <ol>
+    <li><a href="#symptom"><span class="n">1</span>사용자가 보는 증상</a></li>
+    <li><a href="#mechanism"><span class="n">2</span>무엇이 끊는가</a></li>
+    <li><a href="#silence"><span class="n">3</span>왜 조용했나 — 세 구멍</a></li>
+    <li><a href="#triage"><span class="n">4</span>진단 순서 — 로그 세 줄</a></li>
+    <li><a href="#split"><span class="n">5</span>두 원인 가르기</a></li>
+    <li><a href="#after"><span class="n">6</span>그 뒤 "무응답"의 정체</a></li>
+    <li><a href="#action"><span class="n">7</span>조치 · 사용자 안내</a></li>
+    <li><a href="#code"><span class="n">8</span>코드 색인 · 손댈 때 규칙</a></li>
+  </ol>
+</nav>
+
+<h2 id="symptom">1. 사용자가 보는 증상</h2>
+
+<p>2026-09-03 실사고의 신고 문장은 이랬다 — <b>"대규모 코드 리뷰 중에 결과를 받지도, 왜 그런지도
+모른 채 조용히 종료됐고, 이후에 쿼리를 날려도 무응답"</b>. 채팅에는 리뷰가 <b>쓰다 만 채로</b>
+남아 있고 오류 표시는 없다. 서버 로그에만 이 줄이 있었다:</p>
+
+<pre><code>Exception: Failed to decode JSON: JSON message exceeded maximum buffer size of 1048576 bytes...</code></pre>
+
+<div class="warn box">
+  <p><b>맨 <code>Exception:</code>은 우리가 붙인 것이다.</b> SDK 0.1.6x는 리더 태스크의 예외를
+  <b>문자열로만</b> 스트림에 실어 보내고(<code>{"type":"error","error": str(e)}</code>),
+  <code>receive_messages</code>가 그것을 맨 <code>Exception</code>으로 다시 던진다. 우리
+  <code>run()</code>의 <code>except</code>가 <code>f"{type(exc).__name__}: {exc}"</code>로 조립하므로
+  이 모양이 된다 — 즉 <b>예외는 우리 코드까지 정상적으로 올라왔다.</b> (0.2.x는 타입을 보존해
+  <code>CLIJSONDecodeError</code>로 온다.)</p>
+</div>
+
+<h2 id="mechanism">2. 무엇이 끊는가</h2>
+
+<p>도구 결과·모델 응답·서브에이전트 결과는 모두 <b>CLI stdout의 NDJSON 한 줄</b>로 되돌아온다.
+SDK 전송 계층은 그것을 파싱될 때까지 누적하고, 누적분이 상한을 넘으면 그 자리에서 예외를 던진다.</p>
+
+<pre class="diagram"><code>위임 도구 결과 ──stdin(control_response)──▶ CLI ──stdout NDJSON──▶ SDK 전송 계층
+                                                                    │
+                                                      누적 &gt; 상한 ──┤ SDKJSONDecodeError
+                                                                    ▼
+                                              리더 태스크 사망 · 재동기화 없음
+                                                                    ▼
+                                              query() 제너레이터가 예외를 던짐 → 턴 종료</code></pre>
+
+<div class="risk box">
+  <p><b>이 가드는 메모리 상한이지 복구 장치가 아니다.</b> 넘긴 버퍼는 그 자리에서 <b>버려지고</b>
+  길이만 예외에 실린다. 그래서 예외만 봐서는 <b>"어느 도구의 결과였는지" 알 수 없다</b> —
+  §4의 계측이 존재하는 이유다.</p>
+</div>
+
+<h2 id="silence">3. 왜 조용했나 — 세 구멍</h2>
+
+<table>
+  <tr><th>구멍</th><th>당시 상태</th><th>지금</th></tr>
+  <tr>
+    <td><b>① 분류 없음</b></td>
+    <td><code>_ERROR_HINTS</code>에 이 부류가 없어 <code>code=agent_error</code> · 안내 문구 빈 값.
+        사용자는 영문 예외 원문만 봤다.</td>
+    <td><code>sdk_stream_broken</code> 항목이 <b>맨 앞</b>에 있다(문구가 다른 분류와 겹치지 않는다).</td>
+  </tr>
+  <tr>
+    <td><b>② 표면 없음</b></td>
+    <td>확장이 <code>error</code> 프레임을 <b>VSCode 토스트로만</b> 띄웠고 webview에는
+        <code>case 'error'</code> 자체가 없었다 — 대화에 흔적 0.</td>
+    <td>webview <code>appendErrorCard</code>가 <b>채팅에 남긴다</b>(code 배지 포함). 토스트는
+        조치가 필요한 오류만.</td>
+  </tr>
+  <tr>
+    <td><b>③ 단서 없음</b></td>
+    <td>도구 결과 크기를 아무도 남기지 않았고, CLI stderr 콜백이 없어 CLI측 로그가 0줄이었다.</td>
+    <td><code>note_tool_output_size</code>(임계 초과 WARNING) + <code>stderr</code> 콜백 →
+        세션 링버퍼 → 오류 경로에서 <code>_log_cli_stderr_tail</code>.</td>
+  </tr>
+</table>
+
+<h2 id="triage">4. 진단 순서 — 로그 세 줄</h2>
+
+<p><code>DEEPASSIST_LOG_LEVEL</code>이 기본값(WARNING)이어도 아래 셋은 모두 보인다. 위에서부터 본다.</p>
+
+<div class="card">
+  <h3><span class="idx">1</span>도구 출력이 크다 <span class="cond">WARNING</span></h3>
+  <pre><code>도구 출력이 크다 ← Grep {'pattern': '...'}: 1843221자 — SDK stdout 프레임 상한(8388608바이트)에 …</code></pre>
+  <p class="muted">사망 직전에 이 줄이 있으면 <b>원인 ①(큰 프레임)</b>이 유력하다. 어떤 도구가,
+  어떤 인자로, 몇 자를 돌려줬는지가 그대로 남는다. 임계는
+  <code>DEEPASSIST_TOOL_OUTPUT_WARN_CHARS</code>(기본 262144자).</p>
+</div>
+
+<div class="card">
+  <h3><span class="idx">2</span>CLI stderr 마지막 N줄 <span class="cond">WARNING</span></h3>
+  <pre><code>CLI stderr 마지막 12줄 (원인=Exception):
+  …</code></pre>
+  <p class="muted">CLI가 죽기 직전에 무엇을 하고 있었는지 보여주는 유일한 창이다.
+  <b>"CLI stderr 없음"</b>이 찍혔다면 CLI가 조용히 죽었거나 SDK가 콜백을 부르지 않은 것이다
+  (후자면 §11 미검증 항목 — SDK 버전을 확인할 것). 줄 수는
+  <code>DEEPASSIST_CLI_STDERR_TAIL_LINES</code>.</p>
+</div>
+
+<div class="card">
+  <h3><span class="idx">3</span>턴 종료 요약 <span class="cond">INFO/WARNING</span></h3>
+  <p class="muted"><code>log_turn_summary</code>의 한 줄에서 <b>도구 호출 수·서브에이전트 수·토큰</b>을
+  본다. 도구를 거의 안 썼는데 죽었다면 큰 프레임의 후보는 도구 결과가 아니라 <b>첨부가 큰 최초
+  프롬프트</b>나 <b>서브에이전트 결과</b>다. 판정식은
+  <a href="turn-summary-barren.html">barren 판정 문서</a>.</p>
+</div>
+
+<h2 id="split">5. 두 원인 가르기</h2>
+
+<table>
+  <tr><th></th><th>① 프레임 하나가 크다</th><th>② 파서 누적 desync</th></tr>
+  <tr><td><b>무슨 일</b></td>
+      <td>도구 결과·서브에이전트 결과·첨부 큰 프롬프트 중 하나가 정말로 상한을 넘었다.</td>
+      <td>0.1.6x 파서는 <b>파싱에 성공해야만</b> 버퍼를 비운다. <code>{</code>로 시작하지만 JSON이
+          아닌 줄이 한 번 섞이면 <b>그 뒤 모든 메시지가 한 버퍼에 쌓여</b> 결국 상한을 넘는다.</td></tr>
+  <tr><td><b>로그 지문</b></td>
+      <td>사망 직전에 <b>"도구 출력이 크다"</b> WARNING이 있다. 크기가 상한과 같은 자릿수다.</td>
+      <td>큰 출력 경고가 <b>하나도 없는데</b> 죽었다. 메시지 수가 많은 긴 턴에서 발생한다.</td></tr>
+  <tr><td><b>재현</b></td>
+      <td>같은 파일/패턴으로 그 도구를 다시 부르면 재현된다(결정적).</td>
+      <td>재현이 어렵다 — 어긋나는 지점이 타이밍에 좌우된다(비결정적 = 경합의 지문).</td></tr>
+  <tr><td><b>조치</b></td>
+      <td>그 도구의 범위를 좁히는 것이 1차. 반복되면 <b>바이트 상한</b>을 서버/클라 도구 경로에
+          도입한다(줄·건수 상한은 바이트를 막지 못한다).</td>
+      <td>SDK 0.2.x는 이 파서를 줄 단위 framer로 재작성해 구조적으로 없앴다 —
+          업그레이드 검토가 정답이다(옵션 kwarg·메시지 클래스는 §11 미검증이라 스모크 선행).</td></tr>
+</table>
+
+<div class="warn box">
+  <p><b>상한을 올리는 것으로 "고쳤다"고 하지 말 것.</b> <code>DEEPASSIST_SDK_MAX_BUFFER_BYTES</code>는
+  같은 사고의 재발률을 낮출 뿐이고, ①이면 더 큰 결과가 언젠가 다시 넘고 ②면 누적이 그만큼 더 오래
+  이어질 뿐이다. 올렸다면 <b>왜 올렸고 무엇이 남았는지</b>를 커밋과 트러블슈팅에 함께 적는다.</p>
+</div>
+
+<h2 id="after">6. 그 뒤 "무응답"의 정체</h2>
+
+<p>사고 신고의 후반부 — <b>"이후에 쿼리를 날려도 무응답"</b> — 은 별개의 세 원인이 겹친 것이다.
+스트림 파손을 고쳐도 이 셋은 각각 남아 있으니 따로 본다.</p>
+
+<ol>
+  <li><b>오류가 대화에 안 남았다</b> — §3-②. 지금은 남는다.</li>
+  <li><b>진행 중인 턴이 다음 입력을 막는다.</b> <code>handler.py</code>는 실행 중이면
+      <code>busy</code>로 거절한다. 예전 문구는 <b>"이미 실행 중입니다"</b>뿐이라 토스트를 놓치면
+      아무 일도 안 일어난 것처럼 보였다. 지금은 <b>경과 시간과 다음 수(중지)</b>를 함께 싣고,
+      서버는 <b>"실행 중 세션에 새 요청이 들어옴 — 진행 중인 턴이 N초째다"</b> WARNING을 남긴다.
+      <span class="keyline">이 줄의 N이 크면 그 턴이 멈춘 것이다.</span></li>
+  <li><b>같은 대화를 계속 <code>resume</code>한다.</b> 스트림을 끊은 그 내용은 이미 CLI 트랜스크립트에
+      들어가 있고, <code>_build_options</code>는 <code>session.sdk_session_id</code>로 매 턴
+      resume한다. 즉 <b>이후 모든 턴이 그 히스토리를 다시 모델로 보낸다</b> — 컨텍스트를 넘기거나
+      게이트웨이 재시도로 길게 매달린다. <b>새 대화(<code>session_reset</code>)나 재접속만이 이
+      고리를 끊는다.</b> 그래서 안내 문구가 "새 대화로 시작하세요"로 끝난다.</li>
+</ol>
+
+<div class="note box">
+  <p><b>아직 없는 것 — 스톨 워치독.</b> 첫 SDK 메시지까지의 타임아웃이 없어
+  (<code>await ait.__anext__()</code>는 무한 대기), CLI가 멈추면 그 턴은 영원히 살아 있고 이후 모든
+  입력이 <code>busy</code>로 막힌다. 지금 잡을 수 있는 것은 <b>위 2번의 WARNING뿐</b>이다 —
+  "확인 못 했다"와 "문제없다"는 다르므로 여기에 적어 둔다.</p>
+</div>
+
+<h2 id="action">7. 조치 · 사용자 안내</h2>
+
+<p>사용자에게 나가는 문구는 <code>_ERROR_HINTS</code>의 <code>sdk_stream_broken</code> 항목 하나가
+SSOT다(채팅 카드와 토스트가 같은 문자열을 쓴다). 조치는 셋:</p>
+
+<ul>
+  <li><b>범위 축소</b> — <code>read</code>는 파일 일부만, <code>grep</code>은 <code>include</code>로
+      대상 축소, <code>glob</code>은 하위 폴더로.</li>
+  <li><b>새 대화</b> — 오염된 히스토리를 이어가지 않는다(§6-3).</li>
+  <li><b>재발 시 계측 상향</b> — <code>DEEPASSIST_LOG_LEVEL=INFO</code>로 도구 완료 줄
+      (<code>도구 완료 ← Read (success=True, 출력 12345자)</code>)까지 보고, 어느 도구가 상한 근처를
+      오가는지 분포를 본다.</li>
+</ul>
+
+<h2 id="code">8. 코드 색인 · 손댈 때 규칙</h2>
+
+<table>
+  <tr><th>심볼</th><th>파일</th><th>역할</th></tr>
+  <tr><td><code>SDK_MAX_BUFFER_BYTES</code> · <code>TOOL_OUTPUT_WARN_CHARS</code> · <code>CLI_STDERR_TAIL_LINES</code></td>
+      <td><code>deepassist/config.py</code></td><td>노브 SSOT(주석이 근거의 SSOT)</td></tr>
+  <tr><td><code>_build_options</code>의 <code>max_buffer_size</code> · <code>stderr</code></td>
+      <td><code>deepassist/orchestrator.py</code></td><td>SDK 배선</td></tr>
+  <tr><td><code>_ERROR_HINTS</code> · <code>_classify_error_text</code></td>
+      <td><code>deepassist/orchestrator.py</code></td><td>분류 → <code>code</code> + 안내 문구</td></tr>
+  <tr><td><code>_log_cli_stderr_tail</code></td>
+      <td><code>deepassist/orchestrator.py</code></td><td>오류 경로에서 CLI stderr 꼬리</td></tr>
+  <tr><td><code>note_tool_output_size</code></td>
+      <td><code>deepassist/tools/__init__.py</code></td><td>도구 결과 크기 관측(모든 도구가 지나는 한 곳)</td></tr>
+  <tr><td><code>Session.note_cli_stderr</code> · <code>cli_stderr_tail</code></td>
+      <td><code>deepassist/ws/session.py</code></td><td>턴 단위 stderr 링버퍼</td></tr>
+  <tr><td><code>appendErrorCard</code></td>
+      <td><code>deepassist-vscode/webview/chat/main.js</code></td><td>오류를 대화에 남기는 표면</td></tr>
+</table>
+
+<div class="warn box">
+  <p><b>이 문서는 살아있는 문서다.</b> 판정에 쓰는 <b>로그 문구·임계·분류 문자열</b>을 바꾸면
+  <b>같은 커밋에서</b> 여기를 고친다 — 안 고치면 다음 사람이 존재하지 않는 줄을 찾는다.
+  ⚠ 줄번호를 쓰지 말고 <b>심볼 이름</b>으로 가리킬 것(리팩터링 한 번에 전부 어긋난다).</p>
+</div>
+
+<footer>
+  DeepAssist · 관측 문서 · 관련: <a href="turn-summary-barren.html">barren 판정</a> ·
+  <a href="disconnect-triage.html">끊김 진단</a> ·
+  <a href="../../memory/trouble_shootings/orchestration.md">트러블슈팅(orchestration)</a>
+</footer>
+
+</div>
+</body>
+</html>

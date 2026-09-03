@@ -67,6 +67,27 @@ tick 지연을 재고(`asyncio.sleep(0.01)` 반복 + 실제 경과 시간 비교
   `❌ 명령 타임아웃 (…초 초과)`). 클라 포맷을 바꾸면 **같은 커밋에서** 여기도 고칠 것 —
   어긋나면 안내가 조용히 사라진다.
 
+## ⚠ 불변식: 도구 결과의 **크기**를 관측한다 (돌려주기 직전에)
+
+도구 결과는 SDK stdin → CLI → **CLI stdout의 NDJSON 한 프레임**으로 되돌아온다. 그 프레임이 SDK
+전송 계층의 누적 상한(`config.SDK_MAX_BUFFER_BYTES`, SDK 기본 1MB)을 넘으면 **리더 태스크가 죽고
+재동기화 없이 그 턴 전체가 끝난다.** 2026-09-03 대규모 코드 리뷰에서 실제로 그랬는데, 예외에는
+길이만 실려 오고 **어느 도구의 결과였는지가 남지 않아** 원인을 확정할 수 없었다(상한을 넘긴
+버퍼는 SDK가 그 자리에서 버린다).
+
+- **결과를 반환하기 직전에 `note_tool_output_size(도구, len(출력), 인자요약)`을 부른다.**
+  `tools/__init__.py`에 있고 임계(`config.TOOL_OUTPUT_WARN_CHARS`) 초과만 WARNING을 낸다 —
+  새 도구를 추가하면 이 호출도 함께 넣을 것(빠지면 그 도구만 사후 추적 불가가 된다).
+- **관측이지 절단이 아니다.** 여기서 자르지 않는다. 자를 거면 **잘렸다는 사실을 결과 본문에
+  함께 실어야 한다**(`_read_server_spool`의 `_SPOOL_MAX_CHARS` 방식) — 조용한 절단은 모델이
+  못 본 것을 모른 채 답하게 만들어 더 나쁘다.
+- **현재 바이트 상한은 어디에도 없다.** 서버 `_delegate`는 클라 출력을 그대로 돌려주고, 클라
+  `tool-executor`의 상한은 전부 **줄·건수 기준**이다(`read` 500줄 · `grep` 200~2000매치 ·
+  `glob` 최대 50000경로) — 한 줄이 몇 MB인 minified·lock·생성 파일에는 무력하다. 유일하게 도는
+  방벽은 CLI 자체의 `MAX_MCP_OUTPUT_TOKENS`(기본 25,000토큰) 절단뿐이고 그것도 **MCP 도구
+  결과에만** 적용된다. 바이트 상한을 도입한다면 서버·클라 **양쪽**을 한 세트로 본다.
+- 진단 절차: [`docs/observability/sdk-stream-broken.html`](../../docs/observability/sdk-stream-broken.html)
+
 ## 넘으면 안 되는 계약 (읽기만)
 
 - `..config.CLIENT_TOOL_NAME` — 위임 시 클라 tool-executor가 기대하는 도구명 매핑. 불일치 시 도구 실패.

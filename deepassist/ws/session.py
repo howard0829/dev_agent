@@ -6,6 +6,7 @@ session_id), 그리고 이번 턴의 수정 파일/diff 누적을 보관한다.
 
 from __future__ import annotations
 
+import collections
 import glob
 import logging
 import os
@@ -206,6 +207,12 @@ class Session:
         # 파일"만 회수 대상으로 삼는 데 쓴다 — monotonic이 아니라 time인 이유는 파일 mtime과
         # 비교해야 하기 때문. 지난 턴 산출물이 이번 답변에 섞이는 것을 막는 경계선이다.
         self.turn_started_at: float = time.time()
+        # CLI 서브프로세스 stderr의 **마지막 N줄**(턴 단위). SDK `stderr` 콜백이 채운다.
+        # 스트림이 끊긴 턴(§SDK stdout 프레임 상한)에서 CLI측 단서는 이것뿐이다 — 예전엔
+        # 콜백을 걸지 않아 stderr가 통째로 버려졌고, 서버 로그에는 예외 한 줄만 남았다.
+        # ⚠ 연결 단위 상태다(모듈 전역 금지). deque(maxlen)이라 무한 증가하지 않는다.
+        self.cli_stderr: collections.deque[str] = collections.deque(
+            maxlen=max(1, config.CLI_STDERR_TAIL_LINES))
 
     async def send(self, msg_type: str, payload: dict) -> None:
         await self.bridge.send(msg_type, payload)
@@ -241,6 +248,23 @@ class Session:
         """`agent_text` 세그먼트 식별자(턴 단위 단조 증가)."""
         self._text_block_seq += 1
         return self._text_block_seq
+
+    def note_cli_stderr(self, line: str) -> None:
+        """SDK `stderr` 콜백 — CLI 한 줄을 링버퍼에 담는다.
+
+        ⚠ **이 함수는 SDK의 stderr 읽기 태스크(같은 이벤트 루프)에서 동기로 불린다.**
+        무거운 일을 하면 *모든* 세션의 수신 루프가 함께 멈춘다 — deque append 이상을
+        여기서 하지 말 것(로그도 DEBUG 한 줄까지).
+        """
+        line = (line or "").rstrip()
+        if not line:
+            return
+        self.cli_stderr.append(line)
+        logger.debug("CLI stderr: %s", line[:500])
+
+    def cli_stderr_tail(self) -> list[str]:
+        """이번 턴에 관측한 CLI stderr 마지막 N줄(오래된 것부터)."""
+        return list(self.cli_stderr)
 
     def note_unclassified(self, kind: str, name: str) -> bool:
         """분류하지 못한 SDK 블록/메시지 타입을 **턴당 1회만** 로깅하도록 판정한다.
@@ -346,6 +370,8 @@ class Session:
         self._text_block_seq = 0
         self.text = AgentTextEmitter(self)
         self.turn_seen_unclassified = set()
+        # 이번 턴의 CLI stderr만 남긴다 — 지난 턴의 잡음이 이번 진단에 섞이면 오진한다.
+        self.cli_stderr.clear()
 
     def reset(self) -> None:
         self.sdk_session_id = None

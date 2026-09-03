@@ -143,6 +143,17 @@ def _resolve_target(session: Session):
 #   여기서 하는 것은 UI 안내를 덧붙이는 것뿐이고 SDK가 받는 응답 본문은 건드리지 않는다.
 #   그리고 예외 원문은 **지우지 않는다** — 분류가 틀렸을 때 유일한 진단 수단이다.
 _ERROR_HINTS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    # ⚠ **맨 앞에 둔다.** 이건 LLM 응답 오류가 아니라 **SDK↔CLI 스트림 자체가 끊긴 것**이라
+    #   아래 항목들과 성격이 다르고, 문구도 겹치지 않는다(예산·컨텍스트·401/404 어디에도
+    #   걸리지 않는다). 2026-09-03 대규모 코드 리뷰 중 실제로 발생했고, 그때는 이 항목이
+    #   없어 code=agent_error·안내 문구 없음으로 나갔다 — 사용자는 영문 예외 원문만 봤다.
+    #   판정·조치는 `docs/observability/sdk-stream-broken.html`.
+    ("sdk_stream_broken",
+     ("maximum buffer size", "failed to decode json", "jsondecodeerror"),
+     "에이전트 스트림이 끊겨 턴이 중단됐습니다 — 한 번에 오간 출력이 너무 컸거나(SDK stdout "
+     "프레임 상한) 스트림이 깨진 경우입니다. 읽는 범위를 좁혀 다시 시도하고"
+     "(read는 파일 일부만 · grep은 include로 범위 축소 · glob은 하위 폴더로), "
+     "**새 대화로 시작하세요** — 같은 대화를 이어가면 직전 히스토리를 매 턴 다시 보냅니다."),
     ("llm_budget_exceeded",
      ("insufficient_quota", "exceeded your current quota", "billing", "budget"),
      "예산·쿼터가 소진되었습니다 — 사용 중인 API Key의 잔액/한도를 확인하세요."),
@@ -191,6 +202,30 @@ def _classify_error_text(text: str) -> tuple[str, str]:
         if any(hint in lowered for hint in hints):
             return code, message
     return "agent_error", ""
+
+
+def _log_cli_stderr_tail(session: Session, reason: str) -> None:
+    """턴이 오류로 끝났을 때 **CLI 서브프로세스 stderr의 꼬리**를 남긴다.
+
+    SDK 예외 문구만으로는 원인이 갈리지 않는다. 특히 stdout 프레임 상한(1MB) 초과는
+    "누가 그렇게 큰 프레임을 만들었나"가 예외에 실려 오지 않는다 — 상한을 넘긴 버퍼는
+    SDK가 그 자리에서 버리고 길이만 알려주기 때문이다. CLI가 stderr로 흘린 마지막 줄들이
+    그 시점 CLI가 무엇을 하고 있었는지 보여주는 유일한 창이다.
+
+    ⚠ **진단이 예외를 내면 안 된다** — 여기서 새면 아래 finish_turn(종료 통지 1회)이 통째로
+    날아가고 UI가 '실행 중'에 잠긴다. 그래서 통째로 감싼다.
+    """
+    try:
+        tail = session.cli_stderr_tail()
+        if not tail:
+            logger.warning("CLI stderr 없음 (원인=%s) — 콜백이 이번 턴에 한 줄도 받지 못했다. "
+                           "SDK가 stderr 콜백을 지원하지 않거나 CLI가 조용히 죽은 경우다(§11)",
+                           reason)
+            return
+        logger.warning("CLI stderr 마지막 %d줄 (원인=%s):\n%s",
+                       len(tail), reason, "\n".join(tail))
+    except Exception:                           # noqa: BLE001 — 진단이 종료 통지를 막지 않는다
+        logger.exception("CLI stderr 꼬리 로깅 실패 — 오류 통지는 계속 진행한다")
 
 
 def _classify_agent_error(exc: BaseException) -> tuple[str, str]:
@@ -287,6 +322,15 @@ class Orchestrator:
             # — 값·이유의 SSOT는 config.STREAM_PARTIAL 주석. 켜면 _translate이 받는 메시지
             # 종류가 늘어나므로 방어 패턴(클래스명+getattr)을 그대로 유지한 채 확장했다.
             include_partial_messages=config.STREAM_PARTIAL,
+            # ── SDK stdout 프레임 상한(2026-09-03 사고) ──
+            # 기본 1MB를 넘는 프레임 하나가 리더 태스크를 죽여 턴 전체가 끝난다(재동기화 없음).
+            # 값·근거·남은 근본 원인은 config.SDK_MAX_BUFFER_BYTES 주석이 SSOT.
+            # ⚠ 이건 완화다 — 함께 들어간 계측(도구 출력 크기 · CLI stderr 꼬리)이 본체다.
+            max_buffer_size=config.SDK_MAX_BUFFER_BYTES,
+            # CLI 서브프로세스의 stderr. 예전엔 콜백이 없어 통째로 버려졌고, 스트림이 끊긴
+            # 턴에서 CLI측 단서가 0줄이었다. 세션 링버퍼에 담아 두었다가 오류 경로에서 남긴다.
+            # ⚠ 콜백은 이벤트 루프에서 동기로 불린다 — Session.note_cli_stderr 주석 참조.
+            stderr=session.note_cli_stderr,
             # ⚠ CLI settings 파일을 하나도 로드하지 않는다 — **지우지 말 것.**
             # SDK(0.1.70+)는 위 `skills`가 지정되면 setting_sources를 ["user","project"]로
             # **자동 설정**한다(스킬 탐색용). 그러면 CLI가 `~/.claude/settings.json`을 읽는데,
@@ -622,6 +666,9 @@ class Orchestrator:
             raise
         except Exception as e:  # noqa: BLE001
             logger.exception("에이전트 실행 오류")
+            # CLI측 단서를 함께 남긴다 — 예외 한 줄만으로는 "어느 프레임이 스트림을 끊었나"를
+            # 가릴 수 없다(2026-09-03). 이 두 줄이 다음 재발 때의 유일한 판별 수단이다.
+            _log_cli_stderr_tail(session, type(e).__name__)
             # 확정 가능한 원인만 사람 말로 덧붙인다. 예외 원문(타입명 포함)은 **지우지 않는다** —
             # 분류가 틀렸거나 미분류일 때 유일한 진단 단서다.
             code, hint = _classify_agent_error(e)

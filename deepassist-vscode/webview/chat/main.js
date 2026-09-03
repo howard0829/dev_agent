@@ -73,6 +73,11 @@
             case 'connection_state':
                 applyConnectionInfo(msg.payload);
                 break;
+            case 'error':
+                // 서버 오류를 **대화에 남긴다.** 예전엔 이 분기가 없어서(extension이 토스트만
+                // 띄웠다) 턴이 오류로 끝나면 채팅에 아무 흔적이 없었다 — appendErrorCard 주석 참조.
+                appendErrorCard(msg.payload || {});
+                break;
             case 'status_update':
                 // 서버 정책: ✅/📊로 시작하는 메시지만 UI 라인으로 노출(`ui_visible=true`).
                 // 그 외는 ~/.gtas/debug_logs/<session>.jsonl에만 기록되고 UI에서는 숨김.
@@ -1231,6 +1236,35 @@
         div.className = 'message status';
         div.textContent = text;
         chatMessages.appendChild(div);
+        scrollToBottom();
+    }
+
+    /**
+     * 서버 오류를 타임라인에 남긴다.
+     *
+     * ⚠ **토스트만으로 끝내지 말 것.** 2026-09-03 실사고: 대규모 코드 리뷰 도중 SDK↔CLI
+     *   스트림이 프레임 상한(1MB)에 걸려 턴이 통째로 죽었는데, 서버가 보낸 error 프레임을
+     *   확장이 `showErrorMessage`로만 띄우고 webview에는 이 분기 자체가 없었다. 사용자에게는
+     *   "리뷰가 쓰다 말고 조용히 멈춤"으로 보였고, 스크롤을 올려도 이유가 남아 있지 않았다.
+     *   토스트는 **놓치면 끝**이고 대화 기록에 남지 않는다 — 오류는 대화의 일부다.
+     *
+     * `code`를 함께 보여 주는 이유: 서버 로그와 대조할 수 있는 유일한 키다(`sdk_stream_broken`
+     * 처럼 문구는 바뀌어도 코드는 남는다).
+     * 본문은 마크다운으로 렌더한다 — 서버 안내 문구가 **강조**를 쓴다(그대로 두면 별표가 보인다).
+     */
+    function appendErrorCard(payload) {
+        const text = (payload && payload.message) || '알 수 없는 에러';
+        const code = (payload && payload.code) || '';
+        const card = document.createElement('div');
+        card.className = 'message error';
+        const head = document.createElement('div');
+        head.className = 'error-head';
+        head.textContent = code ? `⚠️ 오류 (${code})` : '⚠️ 오류';
+        card.appendChild(head);
+        const body = document.createElement('div');
+        mdInto(body, text);
+        card.appendChild(body);
+        chatMessages.appendChild(card);
         scrollToBottom();
     }
 

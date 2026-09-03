@@ -63,6 +63,30 @@ VSCode API 계열)는 밀리초 단위로 끝나거나 취소 가능한 API가 �
   "목록에 없으면 없다"만 말하면 모델이 일반화해 `git`·`npm`처럼 **실측한 적도 없는 명령까지
   회피**한다 — 추측을 없애려던 지시가 반대편 과잉을 만든다.
 
+## ⚠ 불변식: 오류는 대화에 남긴다 — 토스트만으로 끝내지 말 것 (`extension.ts` · `webview/chat/`)
+
+**서버 `error` 프레임은 채팅 타임라인에 렌더한다.** `vscode.window.showErrorMessage`만으로 끝내면
+사용자는 **왜 멈췄는지 알 수 없다** — 토스트는 놓치면 끝이고, 스크롤을 올려도 대화 기록에 남지
+않는다.
+
+2026-09-03 실사고: 대규모 코드 리뷰 도중 서버측 SDK↔CLI 스트림이 프레임 상한에 걸려 턴이 통째로
+죽었다. 서버는 원인을 담은 `error`와 종료 통지(`agent_complete`)를 모두 보냈지만, 확장이 토스트만
+띄우고 webview에는 `case 'error'` 분기 **자체가 없어서** 사용자에게는 *"리뷰가 쓰다 말고 조용히
+멈춤"* 으로 보였다. 이어서 보낸 입력은 서버가 `busy`로 거절했는데 그것도 토스트뿐이라
+**"무응답"** 이 됐다.
+
+- 경로는 둘 다 탄다: `extension.ts`가 `logger.log` + `chatController.postMessage(msg)`,
+  webview가 `case 'error'` → `appendErrorCard()`.
+- **토스트는 조치가 필요한 오류만.** `code === 'busy'`는 채팅 줄로 충분하다 — 응답이 없다고
+  느낀 사용자가 연타하면 토스트가 쌓여 그 자체가 방해가 된다.
+- **`code`를 함께 보여 준다.** 문구는 바뀌어도 코드(`sdk_stream_broken`·`busy`·
+  `llm_context_length_exceeded`…)는 남는다 — 사용자가 서버 로그와 대조할 수 있는 유일한 키다.
+- 본문은 `mdInto()`로 넣는다(서버 안내 문구가 **강조**를 쓴다 — 평문으로 넣으면 별표가 보인다).
+- 색은 **테마 변수만**(`--vscode-inputValidation-error*`) — 고정 색은 라이트 테마에서 읽히지 않는다.
+- 서버측 계약(무엇을 분류하고 어떤 문구로 내보내는가)은
+  [`deepassist/CLAUDE.md`](../deepassist/CLAUDE.md) "오류는 사용자에게 도달해야 한다" ·
+  판정 절차는 [`docs/observability/sdk-stream-broken.html`](../docs/observability/sdk-stream-broken.html).
+
 ## ⚠ 불변식: 마크다운 본문은 `md-body`로만 넣는다 (`webview/chat/`)
 
 `theme.css`의 전역 리셋 `* { padding: 0 }`이 `ul/ol` 들여쓰기를 지우므로, 본문 타이포그래피

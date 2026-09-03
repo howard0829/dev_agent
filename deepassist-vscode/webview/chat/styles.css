@@ -449,6 +449,23 @@ body {
     background: var(--vscode-editor-background);
     border: 1px solid var(--vscode-panel-border);
 }
+/* 서버 오류 카드 — 토스트가 아니라 **대화에 남는** 표면(main.js `appendErrorCard`).
+   테마 변수만 쓴다: 고정 색을 박으면 라이트 테마에서 읽히지 않는다. */
+.message.error {
+    background: var(--vscode-inputValidation-errorBackground,
+                    var(--vscode-editor-background));
+    border: 1px solid var(--vscode-inputValidation-errorBorder,
+                        var(--vscode-errorForeground, #f85149));
+    color: var(--vscode-foreground);
+    font-size: 0.86rem;
+    /* 오류 본문에는 경로·예외 원문이 그대로 실린다(줄바꿈 없는 긴 문자열). */
+    overflow-wrap: anywhere;
+}
+.message.error .error-head {
+    font-weight: 600;
+    color: var(--vscode-errorForeground, #f85149);
+    margin-bottom: 4px;
+}
 .message.status {
     font-size: 0.8rem;
     color: var(--vscode-descriptionForeground);

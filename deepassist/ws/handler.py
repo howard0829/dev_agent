@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -147,8 +148,21 @@ class WSHandler:
 
                 if mtype == MT.USER_MESSAGE:
                     if run_task and not run_task.done():
+                        # ⚠ **이 거절은 "무응답"으로 체감된다.** 진행 중인 턴이 멈춰 있으면
+                        #   사용자는 계속 입력하는데 매번 여기서 막히고, 예전엔 클라가 이
+                        #   프레임을 토스트로만 띄워 채팅에는 아무것도 남지 않았다
+                        #   (2026-09-03 사고의 후반부). 그래서 ① 얼마나 오래 물려 있는지를
+                        #   문구에 싣고 ② 다음 수(중지)를 알려준다. 클라는 이 프레임을
+                        #   채팅 줄로도 남긴다(vsix 1.0.14+).
+                        elapsed = max(0.0, time.time() - session.turn_started_at)
+                        # 진짜 멈춘 턴을 로그에서 가리는 신호 — 기본 레벨(WARNING)에서 보여야 한다.
+                        logger.warning("실행 중 세션에 새 요청이 들어옴 — 진행 중인 턴이 %.0f초째다 "
+                                       "(사용자가 다시 보냈다). 오래 물려 있으면 그 턴이 멈춘 것을 "
+                                       "의심할 것", elapsed)
                         await bridge.send(MT.ERROR, {
-                            "code": "busy", "message": "이미 실행 중입니다"})
+                            "code": "busy",
+                            "message": f"이미 실행 중입니다 ({elapsed:.0f}초 경과) — "
+                                       f"중지 버튼을 누른 뒤 다시 보내세요."})
                         continue
                     # 직전에 중지된 실행이 아직 정리 중이면(SDK aclose 등) 잠깐 기다린다.
                     # 중지 응답 자체는 이미 즉시 나갔으므로 사용자가 체감하는 지연은 없고,

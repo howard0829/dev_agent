@@ -21,7 +21,7 @@ from typing import Any
 
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
-from . import registry
+from . import note_tool_output_size, registry
 from ..llm import registry as llm_registry
 
 logger = logging.getLogger(__name__)
@@ -75,10 +75,18 @@ def _call_sync(fn_name: str, **kwargs) -> dict:
         return _text(f"[knowledge] rag.search.{fn_name} 없음")
     try:
         with _rag_lock:                     # ← 전역 캐시/모델을 만지는 구간만 직렬화
-            return _text(fn(**kwargs))
+            output = fn(**kwargs)
     except Exception as e:  # noqa: BLE001
         logger.warning("knowledge.%s 오류: %s", fn_name, e)
         return _text(f"[knowledge] {fn_name} 오류: {e}")
+    # 결과 크기를 관측한다 — 위임 도구와 **같은 규칙**이다(`tools/CLAUDE.md` "도구 결과의
+    # 크기를 관측한다"). 이 도구는 서버직접이라 클라를 거치지 않을 뿐, 결과가 CLI stdout의
+    # NDJSON 한 프레임으로 되돌아가는 것은 똑같다. 문서 청크 길이 × top_k라 상한에 닿을
+    # 가능성은 낮지만, 빠뜨리면 **이 도구만 사후 추적이 불가능**해진다(스트림이 끊겼을 때
+    # 용의자에서 조용히 빠진다). 규칙에서 예외를 두지 않는 이유다.
+    # ⚠ 락 **밖**에서 잰다 — 로깅까지 직렬화 구간에 넣을 이유가 없다(다른 검색이 줄선다).
+    note_tool_output_size(f"rag.{fn_name}", len(output), str(kwargs.get("query", ""))[:80])
+    return _text(output)
 
 
 async def _call(fn_name: str, **kwargs) -> dict:
