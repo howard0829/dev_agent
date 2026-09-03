@@ -6,6 +6,11 @@
  *   A. `@media (prefers-reduced-motion: reduce)`가 `.tc-spin`의 animation만 껐다.
  *      .tc-spin은 "위쪽 테두리가 투명한 링"이라 멈추면 **각도가 고정된 반쪽 링**이 남아
  *      고장 난 스피너로 보였다.
+ *      ⚠ 2026-09-03에 **가드 자체를 없앴다** — 실행 중 표시는 reduce에서도 회전한다.
+ *        (가드가 이 파일의 무한 애니메이션 넷 중 하나에만 있어 도구 카드만 정지 표시가
+ *         되는 어중간한 상태였다. 결정 근거는 styles.css의 해당 주석.)
+ *        아래 테스트는 **가드가 없음**을 고정하되, 되돌릴 때를 위해 위 반쪽 링 교훈도
+ *        함께 고정한다 — 다시 넣는다면 `animation: none`만으로는 안 된다.
  *   B. 진행/서브에이전트 패널이 1초 타이머로 컨테이너 `innerHTML`을 통째로 다시 썼다.
  *      매초 DOM 노드가 새로 생기니 **CSS 애니메이션이 0초부터 다시 시작**했다 —
  *      0.8초짜리 회전이 1초마다 리셋돼 "돌다가 처음으로 튀는" 모습이 된다.
@@ -43,21 +48,21 @@ function loadProgress() {
     };
 }
 
-// ── A. 동작 줄이기에서도 "실행 중"이 정지된 반쪽 링으로 보이지 않는다 ──
+// ── A. 실행 중 스피너는 reduce 환경에서도 회전한다 ──
 
-test('reduced-motion 규칙은 회전을 끄면서 링도 함께 없앤다', () => {
+test('실행 중 스피너의 회전을 끄는 reduced-motion 가드가 없다', () => {
     const dom = new JSDOM(`<style>${fs.readFileSync(path.join(CHAT, 'styles.css'), 'utf8')}</style>`);
     const sheet = dom.window.document.styleSheets[0];
     const media = Array.from(sheet.cssRules).filter(
         (r) => r.conditionText && r.conditionText.includes('prefers-reduced-motion'));
-    assert.ok(media.length > 0, 'reduced-motion 가드가 사라졌다');
 
     const spinRules = media.flatMap((m) => Array.from(m.cssRules))
         .filter((r) => r.selectorText && r.selectorText.includes('.tc-spin'));
-    assert.ok(spinRules.length > 0, '.tc-spin에 대한 reduced-motion 규칙이 없다');
 
     for (const r of spinRules) {
-        assert.equal(r.style.animation, 'none', '회전은 꺼야 한다');
+        // 되돌리는 것 자체는 막지 않는다 — 다만 **반쪽 링으로 굳는 방식**만은 막는다.
+        // (2026-09-01 신고의 정체. 링을 그대로 두고 회전만 끄면 고장 난 스피너로 보인다.)
+        if (r.style.animation !== 'none') continue;
         // ⚠ `border: none`은 cssstyle이 longhand로 풀어 놓아 shorthand getter가 'medium'을
         //   돌려준다 — border-style로 확인한다.
         assert.equal(r.style.borderStyle, 'none',
@@ -67,6 +72,35 @@ test('reduced-motion 규칙은 회전을 끄면서 링도 함께 없앤다', () 
         assert.ok(r.selectorText.includes('.running'),
             '완료·실패 카드(✓/✕)까지 건드리면 기호가 사라진다 — .running에만 적용할 것');
     }
+
+    // 현재 정책: 가드 없음 — 실행 중은 언제나 회전한다.
+    const stopped = spinRules.filter((r) => r.style.animation === 'none');
+    assert.equal(stopped.length, 0,
+        '실행 중 스피너의 회전을 끄는 reduced-motion 규칙이 생겼다. '
+        + '이 파일의 무한 애니메이션 넷(tc-spin·agSpin·pulseDot·pulseGlow) 중 하나에만 가드를 '
+        + '두면 reduce 환경에서 도구 카드만 정지 표시가 된다 — 넣으려면 넷 모두에 넣을 것.');
+});
+
+test('무한 애니메이션 넷 중 어느 것도 reduced-motion 가드를 갖지 않는다 (정책 일관성)', () => {
+    const css = fs.readFileSync(path.join(CHAT, 'styles.css'), 'utf8');
+    const dom = new JSDOM(`<style>${css}</style>`);
+    const sheet = dom.window.document.styleSheets[0];
+
+    // 전제 — 넷이 실제로 이 파일에 살아 있는가(이름이 바뀌면 이 테스트가 헛돈다).
+    for (const name of ['tc-spin', 'agSpin', 'pulseDot', 'pulseGlow']) {
+        assert.ok(css.includes(`@keyframes ${name}`) || css.includes(`animation: ${name}`),
+            `전제 실패: ${name} 애니메이션을 찾지 못했다`);
+    }
+
+    const guarded = Array.from(sheet.cssRules)
+        .filter((r) => r.conditionText && r.conditionText.includes('prefers-reduced-motion'))
+        .flatMap((m) => Array.from(m.cssRules))
+        .filter((r) => r.style && r.style.animation === 'none')
+        .map((r) => r.selectorText);
+
+    assert.deepEqual(guarded, [],
+        '동작 줄이기 정책은 넷 전부에 적용하거나 전부 적용하지 않는다 — '
+        + `일부에만 걸려 있다: ${guarded.join(', ')}`);
 });
 
 // ── B. 1초 갱신이 애니메이션 노드를 다시 만들지 않는다 ──
