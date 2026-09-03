@@ -1,0 +1,135 @@
+/**
+ * 사내망 HTTPS를 통과하는 undici dispatcher — **클라이언트의 모든 egress가 공유하는 SSOT**.
+ *
+ * 원래 `executor/tool-executor.ts`의 private 메서드였다. 웹 도구(WebSearch/WebFetch) 말고도
+ * 사용자 신원 조회(`util/identity.ts`)가 같은 사내망을 지나야 해서 모듈로 끌어올렸다.
+ * **복제하지 말 것** — CA 조립이 두 벌이 되면 한쪽만 고쳤을 때 다른 쪽이 조용히 죽고,
+ * 증상이 예외가 아니라 "조회 실패"라는 한 줄로만 나타나 원인을 짚을 수 없다.
+ *
+ * undici(fetch)가 사내망에서 그냥 실패하는 이유가 넷이다:
+ *   1. OS 시스템 인증서 저장소를 보지 않는다(내장 Mozilla 번들만 신뢰)
+ *   2. `NODE_EXTRA_CA_CERTS`를 무시한다
+ *   3. `HTTP_PROXY`를 자동으로 타지 않는다(VSCode `http.proxy`도 마찬가지)
+ *   4. `connect.ca`는 기본 저장소를 **대체**한다
+ * 이 파일이 그 넷을 한꺼번에 해소한다.
+ */
+
+import * as vscode from 'vscode';
+import { readFileSync } from 'fs';
+import * as cp from 'child_process';
+import * as tls from 'tls';
+import { ProxyAgent, Agent, type Dispatcher } from 'undici';
+
+// 세션 캐시 — 시스템 CA 추출은 프로세스 spawn이라 매 요청 재실행 금지(한 번만).
+// ⚠ 모듈 레벨인 것이 의도다. 예전 인스턴스 필드였을 때는 이 코드를 쓰는 주체가 하나뿐이었지만,
+//   이제 도구 실행기와 신원 조회가 함께 쓴다 — 인스턴스별로 두면 Windows에서 PowerShell
+//   인증서 전량 열거가 **접속 경로에서 두 번** 돈다(아래 _loadSystemCAs의 2026-08-27 사고).
+let _caBundle: string[] | null = null;
+/** 진행 중인 CA 조립(동시 진입 시 공유) — 무거운 시스템 저장소 조회를 1회로 묶는다. */
+let _caBundlePending: Promise<string[]> | null = null;
+
+/**
+ * 신뢰할 CA 풀 구성(세션 1회 캐시). undici(fetch)는 OS 시스템 인증서 저장소를 보지 않고 내장
+ * Mozilla 번들만 신뢰한다 → 사내 SSL 인터셉션 프록시가 재서명한 인증서의 사내 CA를 모른다.
+ * [기본 공인 루트 + OS 시스템 저장소 + NODE_EXTRA_CA_CERTS + 확장 설정]을 병합해 Agent에 주입한다.
+ * ⚠ connect.ca는 기본 저장소를 '대체'하므로 tls.rootCertificates를 반드시 포함한다(누락 시 프록시
+ * 미경유 사이트의 공인 CA 신뢰가 깨짐). NODE_EXTRA_CA_CERTS는 undici가 무시하므로 직접 읽어 합친다.
+ */
+async function buildCaBundle(): Promise<string[]> {
+    if (_caBundle) return _caBundle;
+    // 비동기가 되면서 **동시 진입**이 가능해졌다 — 웹 도구 두 건이 겹치면 PowerShell을
+    // 두 번 띄운다. 진행 중인 조립을 공유해 실제 실행은 세션당 1회로 유지한다.
+    if (_caBundlePending) return _caBundlePending;
+    _caBundlePending = collectCaBundle().finally(() => { _caBundlePending = null; });
+    return _caBundlePending;
+}
+
+async function collectCaBundle(): Promise<string[]> {
+    const pems: string[] = [];
+    try { pems.push(...tls.rootCertificates); } catch { /* 공인 루트 — 대체 방지용 */ }
+    try { pems.push(...await loadSystemCAs()); } catch { /* 시스템 저장소 실패 무시 */ }
+    const extra = (process.env.NODE_EXTRA_CA_CERTS || '').trim();
+    if (extra) { try { pems.push(readFileSync(extra, 'utf8')); } catch { /* 경로 오류 무시 */ } }
+    // 확장 설정 — 자동 인식이 막히는 정책 환경의 확실한 명시 지정.
+    const cfg = vscode.workspace.getConfiguration('deepassist.tls');
+    const caPem = (cfg.get<string>('caPem') || '').trim();
+    if (caPem) pems.push(caPem);
+    const caFile = (cfg.get<string>('caFile') || '').trim();
+    if (caFile) { try { pems.push(readFileSync(caFile, 'utf8')); } catch { /* 경로 오류 무시 */ } }
+    _caBundle = [...new Set(pems.map((s) => s.trim()).filter(Boolean))];
+    return _caBundle;
+}
+
+/**
+ * OS 시스템 신뢰 저장소 → PEM 배열(best-effort, 실패 시 빈 배열). 멀티 OS: Windows(PowerShell)·
+ * macOS(security)·Linux(배포판 통합 번들 — 사내 CA는 update-ca-certificates로 병합됨).
+ * curl/bash 합성 없이 execFile 직접 호출(멀티 OS 불변식 안전).
+ *
+ * ⚠ **동기 spawn 금지**(`shell-detector.ts`와 같은 이유). 확장 호스트는 단일 스레드라
+ *   `execFileSync`가 도는 동안 이벤트 루프가 통째로 멈춘다 — 그 사이 WS의 프로토콜 PONG이
+ *   나가지 못해 **서버(uvicorn)가 연결을 끊고**, 25초 도구 heartbeat와 앱 ping도 함께
+ *   멈춘다. 사내망에서는 이 경로가 실제로 무겁다(Windows는 PowerShell로 인증서 저장소를
+ *   전량 열거 — 콜드 스타트만 수 초). 로컬에서 드러나지 않던 끊김의 원인이었다(2026-08-27).
+ */
+async function loadSystemCAs(): Promise<string[]> {
+    const run = (cmd: string, args: string[]) => new Promise<string>((resolve, reject) => {
+        cp.execFile(cmd, args, { encoding: 'utf8', timeout: 8000, maxBuffer: 32 * 1024 * 1024, windowsHide: true },
+            (err, stdout) => (err ? reject(err) : resolve(stdout)));
+    });
+    if (process.platform === 'win32') {
+        // LocalMachine/CurrentUser의 Root·CA 저장소를 PEM(줄바꿈 포함 base64)으로 내보냄.
+        const ps = "$o=@();foreach($s in 'Root','CA'){foreach($sc in 'LocalMachine','CurrentUser'){"
+            + "try{Get-ChildItem \"Cert:\\$sc\\$s\"|%{$b=[Convert]::ToBase64String($_.RawData,'InsertLineBreaks');"
+            + "$o+=\"-----BEGIN CERTIFICATE-----`n$b`n-----END CERTIFICATE-----\"}}catch{}}};$o -join \"`n\"";
+        return splitPems(await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps]));
+    }
+    if (process.platform === 'darwin') {
+        const sys = await run('/usr/bin/security', ['find-certificate', '-a', '-p', '/System/Library/Keychains/SystemRootCertificates.keychain']);
+        let admin = '';
+        try { admin = await run('/usr/bin/security', ['find-certificate', '-a', '-p', '/Library/Keychains/System.keychain']); } catch { /* 관리자 키체인 없음 */ }
+        return splitPems(sys + '\n' + admin);
+    }
+    for (const p of ['/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/ca-bundle.pem']) {
+        try { return splitPems(readFileSync(p, 'utf8')); } catch { /* 다음 후보 */ }
+    }
+    return [];
+}
+
+function splitPems(s: string): string[] {
+    return (s || '').match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
+}
+
+/**
+ * undici dispatcher — 신뢰 CA 풀(buildCaBundle)을 connect.ca로 주입한다. 프록시가 없어도 CA를
+ * 실어야 하므로 항상 Agent를 반환(직접 접속). VSCode `http.proxy`/`http.proxyStrictSSL`·프록시
+ * 환경변수·확장 `deepassist.tls.rejectUnauthorized`를 존중. 사내 SSL 인터셉션 TLS 검증 실패를
+ * 근본 해결하는 지점(undici가 시스템 CA를 안 봐서 나던 unable to verify the first certificate).
+ */
+export async function getProxyDispatcher(): Promise<Dispatcher | undefined> {
+    const ca = await buildCaBundle();
+    const cfgBool = (section: string, key: string, dflt: boolean) => {
+        try { return vscode.workspace.getConfiguration(section).get<boolean>(key, dflt); }
+        catch { return dflt; }
+    };
+    // 기본 검증 유지. 확장 설정 또는 VSCode http.proxyStrictSSL 중 하나라도 false면 검증 생략.
+    const strict = cfgBool('deepassist.tls', 'rejectUnauthorized', true)
+        && cfgBool('http', 'proxyStrictSSL', true);
+    const connect: any = { ca };
+    if (!strict) connect.rejectUnauthorized = false;
+
+    let proxy = '';
+    try { proxy = (vscode.workspace.getConfiguration('http').get<string>('proxy') || '').trim(); }
+    catch { /* 설정 접근 실패 시 환경변수로 폴백 */ }
+    if (!proxy) {
+        proxy = (process.env.HTTPS_PROXY || process.env.https_proxy
+            || process.env.HTTP_PROXY || process.env.http_proxy || '').trim();
+    }
+    try {
+        // 프록시가 있으면 ProxyAgent(단일 옵션 객체) — requestTls는 터널 통과 후 origin TLS,
+        // proxyTls는 프록시 자신과의 TLS. 둘 다 같은 CA 풀을 실어 인터셉션 인증서를 검증한다.
+        // 프록시가 없으면(투명 인터셉션 포함) Agent에 connect.ca로 직접 주입.
+        return proxy
+            ? new ProxyAgent({ uri: proxy, requestTls: connect, proxyTls: connect })
+            : new Agent({ connect });
+    } catch { return undefined; }   // 잘못된 프록시 URL 등이면 undefined(undici 기본 Agent)
+}

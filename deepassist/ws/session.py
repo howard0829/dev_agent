@@ -126,6 +126,13 @@ class Session:
         self.workspace: str = ""
         self.os: str = ""                          # 클라이언트 OS (user_message.os)
         self.workspace_meta: dict = {}
+        # 접속 사용자 신원 — WS 업그레이드 헤더에서 읽은 {emp_no, name, dept, status}.
+        # ⚠ **관측용 라벨이지 인증이 아니다.** 클라가 만들어 보내는 값이므로 인가 판단에 쓰지
+        #   말 것(`docs/design/auth-and-analytics.md` §2.2(e)). 지금 용도는 접속 로그 한 줄이고,
+        #   나중에 감사 로그(`bridge.request`)·per-user 동시실행 제한이 이 축을 쓴다.
+        # ⚠ 연결 수명 동안 불변이다 — 헤더는 소켓을 열 때 한 번 정해진다. `reset()`에서
+        #   비우지 않는다(세션 초기화는 대화를 지우는 것이지 접속자가 바뀌는 것이 아니다).
+        self.identity: dict = {}
         self.provider_config: dict = {}
         # UI 첨부 컨텍스트 (user_message마다 갱신).
         self.attached_paths: list[str] = []        # 클라 절대경로 (위임 도구로 열람)

@@ -147,6 +147,27 @@ else
     echo -e "       VSCode 설정 gtas.serverUrl 에 직접 입력해야 연결됩니다.)${NC}"
 fi
 
+# ── 사용자 디렉토리(사번→이름·부서) 조회 URL 주입 ──
+# 서버 URL과 같은 이유·같은 방식이다(사내 URL을 확장 소스에 하드코딩하지 않는다).
+# 비어 있으면 신원 조회를 건너뛰고 사번만 서버에 보고한다 — 그것이 정상 상태다.
+if [ -n "${GTAS_DIRECTORY_URL:-}" ]; then
+    DIR_URL_SOURCE="셸 환경변수 GTAS_DIRECTORY_URL"
+elif [ -f "$SCRIPT_DIR/.env" ]; then
+    # .env 전체를 source하지 않는다 — 이 한 줄만 뽑는다(GTAS_SERVER_URL과 같은 이유).
+    GTAS_DIRECTORY_URL=$(grep -E '^[[:space:]]*GTAS_DIRECTORY_URL[[:space:]]*=' "$SCRIPT_DIR/.env" \
+        | tail -1 | cut -d= -f2- | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+        -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")
+    export GTAS_DIRECTORY_URL
+    DIR_URL_SOURCE="$SCRIPT_DIR/.env"
+fi
+
+if [ -n "${GTAS_DIRECTORY_URL:-}" ]; then
+    echo -e "${CYAN}   👤 신원 조회 URL 주입: ${GTAS_DIRECTORY_URL}${NC}"
+    echo -e "${CYAN}      출처: ${DIR_URL_SOURCE}${NC}"
+else
+    echo -e "${CYAN}   👤 신원 조회 URL 없음 — 서버 접속 로그에 사번만 남습니다.${NC}"
+fi
+
 # ⚠ 사용자 설정(gtas.serverUrl)은 빌드 주입값보다 **언제나 우선**한다. 주소를 바꿔 재배포할
 #   때 이걸 모르면 "새로 구웠는데 옛 주소로 붙는다"가 된다 — 확장이 실효 주소와 출처를
 #   출력 채널/상태바 툴팁에 찍으니 설치 후 그것으로 확인할 것.

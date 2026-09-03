@@ -126,9 +126,12 @@ VSCode API 계열)는 밀리초 단위로 끝나거나 취소 가능한 API가 �
   프로토콜 PING에 PONG을 못 보내고, uvicorn은 `ws_ping_timeout` 안에 PONG이 없으면 **스스로
   연결을 끊는다** — 그 순간 서버는 실행 중이던 턴을 취소한다. 25초 도구 heartbeat와 앱 ping도
   함께 멈춘다. 즉 "잠깐 버벅인다"가 아니라 **작업이 죽는다**.
-  실제 위반: `tool-executor._loadSystemCAs()`가 `execFileSync`로 OS 인증서 저장소를 열거했다
+  실제 위반: `loadSystemCAs()`가 `execFileSync`로 OS 인증서 저장소를 열거했다
   (Windows는 PowerShell 전량 열거). 사내망에서만 이 경로가 무거워 로컬에서는 드러나지 않았다
   (2026-08-27). `execFile`로 전환 + 동시 진입 dedupe(`_caBundlePending`)로 해소.
+  ⚠ 이 코드는 이제 `util/http-dispatcher.ts`에 있고 **캐시가 모듈 레벨**이다 — 웹 도구와
+  신원 조회(`util/identity.ts`)가 공유하므로, 인스턴스 필드로 되돌리면 같은 열거가
+  **접속 경로에서 두 번** 돈다(= 위 위반의 재발).
   실측: 200ms 작업 동안 이벤트 루프 tick **0회 → 18회**.
   → 개념: [`docs/concepts/websocket-keepalive-layers.html`](../docs/concepts/websocket-keepalive-layers.html)
 

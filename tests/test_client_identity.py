@@ -1,0 +1,165 @@
+"""접속 사용자 신원 — 헤더 읽기·정리·로그 문구.
+
+## 왜 테스트인가
+
+이 값은 **클라이언트가 만들어 보내고 그대로 로그 줄이 된다.** 두 가지가 조용히 깨질 수 있다:
+
+1. **percent-decoding** — 이름·부서가 한글인데 HTTP 헤더 값은 latin-1 범위여야 한다. 클라가
+   `encodeURIComponent`로 싣고 서버가 `unquote`로 되돌리는데, 한쪽만 바뀌면 로그에는
+   `%ED%99%8D...`가 그대로 남거나 값이 통째로 사라진다.
+2. **로그 인젝션** — 클라가 헤더에 개행을 넣으면 **가짜 로그 줄**을 만들 수 있다. 이건 실패가
+   아니라 위조라서, 깨져도 아무 오류가 나지 않고 로그를 읽는 사람만 속는다.
+
+그리고 문구가 세 상태(정상 / 이름·부서 없음 / 미보고)를 **구분해야** 원인을 짚을 수 있다 —
+"안 왔다"와 "조회가 실패했다"를 합치면 다음 사고에서 또 추측만 하게 된다.
+
+⚠ 여기서 덮는 것은 **읽기·정리·문구**뿐이다. WS 핸드셰이크가 이 함수를 실제로 부르는지는
+  fastapi/WS가 필요해 덮지 않는다(부분 커버리지 방침).
+"""
+
+from __future__ import annotations
+
+import logging
+from urllib.parse import quote
+
+from deepassist.ws import handler
+
+
+class _Headers(dict):
+    """Starlette `Headers`의 최소 대역 — 소문자 키 조회만 쓴다."""
+
+    def get(self, key, default=""):        # noqa: D102
+        return super().get(key.lower(), default)
+
+
+def _headers(**kwargs) -> _Headers:
+    """클라가 보내는 형태 그대로 만든다 — 값은 percent-encoding 되어 있다."""
+    name_map = {
+        "emp_no": "x-gtas-employee-no",
+        "name": "x-gtas-user-name",
+        "dept": "x-gtas-department",
+        "status": "x-gtas-identity-status",
+    }
+    return _Headers({name_map[k]: quote(v, safe="") for k, v in kwargs.items()})
+
+
+# ── 읽기 ────────────────────────────────────────────────────────────────────
+
+def test_korean_values_survive_the_round_trip():
+    """한글 이름·부서가 헤더를 왕복해도 그대로여야 한다(이 계약이 깨지면 로그가 못 읽힌다)."""
+    got = handler.read_client_identity(
+        _headers(emp_no="12345", name="홍길동", dept="개발1팀", status="ok"))
+    assert got == {"emp_no": "12345", "name": "홍길동", "dept": "개발1팀", "status": "ok"}
+
+
+def test_missing_headers_are_absent_not_empty():
+    """구버전 확장은 헤더가 없다 — 빈 문자열을 채워 '보고했다'로 만들지 않는다."""
+    assert handler.read_client_identity(_Headers()) == {}
+
+
+def test_employee_no_only_is_a_valid_state():
+    """디렉토리 URL이 없으면 사번만 온다 — 그것도 정상 보고다."""
+    got = handler.read_client_identity(_headers(emp_no="12345", status="no-url"))
+    assert got == {"emp_no": "12345", "status": "no-url"}
+
+
+def test_blank_value_is_treated_as_absent():
+    """공백만 있는 헤더를 값으로 취급하면 로그에 빈 자리가 생긴다."""
+    assert handler.read_client_identity(_Headers({"x-gtas-user-name": "%20%20"})) == {}
+
+
+# ── 정리(로그 인젝션·길이) ──────────────────────────────────────────────────
+
+def test_newline_injection_is_stripped():
+    """⚠ 개행이 통과하면 클라가 **가짜 로그 줄**을 만들 수 있다."""
+    forged = quote("홍길동\n2026-09-03 [deepassist] WARNING: 위조된 줄", safe="")
+    got = handler.read_client_identity(_Headers({"x-gtas-user-name": forged}))
+    assert "\n" not in got["name"]
+    assert "\r" not in got["name"]
+    assert got["name"].startswith("홍길동")
+
+
+def test_control_characters_are_stripped():
+    """탭·NUL·복귀도 같은 부류다 — 개행만 막으면 반쪽 방어가 된다."""
+    got = handler.read_client_identity(_Headers({"x-gtas-department": quote("개발\t1\x00팀", safe="")}))
+    assert got["dept"] == "개발1팀"
+
+
+def test_long_value_is_capped():
+    """길이 자체가 방어 대상이다 — 로그 한 줄을 통째로 밀어내지 못하게."""
+    got = handler.read_client_identity(_Headers({"x-gtas-user-name": "가" * 500}))
+    assert len(got["name"]) == handler._IDENTITY_MAX_LEN
+
+
+def test_malformed_encoding_does_not_raise():
+    """잘못된 percent-encoding이 접속 경로에서 예외가 되면 안 된다."""
+    got = handler.read_client_identity(_Headers({"x-gtas-employee-no": "%E0%A4%A"}))
+    assert isinstance(got, dict)          # 값이 무엇이든 예외가 없어야 한다
+
+
+# ── 로그 문구 ───────────────────────────────────────────────────────────────
+
+def test_line_shows_who_when_complete():
+    line = handler.format_identity_line(
+        {"emp_no": "12345", "name": "홍길동", "dept": "개발1팀", "status": "ok"}, "10.0.0.9")
+    assert "12345" in line and "홍길동" in line and "개발1팀" in line and "10.0.0.9" in line
+    assert "[ok]" not in line, "정상 상태를 굳이 붙이면 줄이 시끄러워진다"
+
+
+def test_line_surfaces_non_ok_status():
+    """`empno-mismatch`처럼 **남의 신원일 수 있다**는 신호는 묻히면 안 된다."""
+    line = handler.format_identity_line(
+        {"emp_no": "12345", "name": "김철수", "dept": "총무팀", "status": "empno-mismatch"}, "")
+    assert "empno-mismatch" in line
+
+
+def test_line_distinguishes_lookup_failure_from_no_report():
+    """세 상태가 문구에서 갈려야 원인을 짚을 수 있다."""
+    failed = handler.format_identity_line(
+        {"emp_no": "12345", "status": "lookup-failed"}, "10.0.0.9")
+    silent = handler.format_identity_line({}, "10.0.0.9")
+    assert "12345" in failed and "lookup-failed" in failed
+    assert "미보고" in silent and "12345" not in silent
+    assert failed != silent
+
+
+def test_line_does_not_invent_missing_half():
+    """이름만 왔으면 이름만 보인다 — 빈 부서를 그럴듯한 값으로 채우지 않는다."""
+    line = handler.format_identity_line({"emp_no": "12345", "name": "홍길동", "status": "ok"}, "")
+    assert "홍길동" in line
+    assert "None" not in line and "?" not in line
+
+
+# ── 세션 보관 + 로거 ────────────────────────────────────────────────────────
+
+class _FakeWS:
+    def __init__(self, headers, host="10.0.0.9"):
+        self.headers = headers
+        self.client = type("C", (), {"host": host})()
+
+
+class _FakeSession:
+    identity: dict = {}
+
+
+def test_identity_is_stored_on_session_and_logged(caplog):
+    ws = _FakeWS(_headers(emp_no="12345", name="홍길동", dept="개발1팀", status="ok"))
+    session = _FakeSession()
+    with caplog.at_level(logging.INFO, logger=handler.access_logger.name):
+        handler._log_connection_identity(ws, session)
+    assert session.identity["emp_no"] == "12345"
+    (rec,) = [r for r in caplog.records if r.name == handler.access_logger.name]
+    assert "홍길동" in rec.getMessage()
+
+
+def test_broken_websocket_object_does_not_block_connection(caplog):
+    """관측용 부가 기능이 접속을 막으면 안 된다 — 원인은 WARNING으로 드러낸다."""
+    class _Broken:
+        @property
+        def headers(self):
+            raise RuntimeError("no headers here")
+
+    session = _FakeSession()
+    with caplog.at_level(logging.WARNING, logger=handler.logger.name):
+        handler._log_connection_identity(_Broken(), session)   # 예외가 새면 실패다
+    assert any("신원 로깅 실패" in r.getMessage() for r in caplog.records)

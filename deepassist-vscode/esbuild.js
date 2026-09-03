@@ -32,9 +32,24 @@ if (rawDefaultUrl && !defaultServerUrl) {
     console.log(`[esbuild] 기본 서버 URL: ${defaultServerUrl || '(없음 — 사용자가 설정해야 함)'}`);
 }
 
+// ── 사용자 디렉토리(사번→이름·부서) 조회 URL 주입 ──
+// 서버 URL과 **같은 이유·같은 경로**다: 사내 URL을 확장 소스에 하드코딩하면 값이 코드와
+// `.env` 두 곳으로 갈라진다. 값은 리포 루트 `.env(.sample)`의 GTAS_DIRECTORY_URL 하나로
+// 관리하고 build_client.sh가 export한 것을 여기서 굽는다.
+// ⚠ 비워 두면 신원 조회를 **건너뛴다**(사번만 서버에 보고 — 기능 off가 정상 상태다).
+const rawDirectoryUrl = (process.env.GTAS_DIRECTORY_URL || '').trim();
+const defaultDirectoryUrl = /[<>]/.test(rawDirectoryUrl) ? '' : rawDirectoryUrl;
+if (rawDirectoryUrl && !defaultDirectoryUrl) {
+    console.warn(`[esbuild] ⚠ GTAS_DIRECTORY_URL이 자리표시자입니다("${rawDirectoryUrl}") — `
+        + '신원 조회 없이 빌드합니다.');
+} else {
+    console.log(`[esbuild] 사용자 디렉토리 URL: ${defaultDirectoryUrl || '(없음 — 신원 조회 생략)'}`);
+}
+
 const buildOptions = {
     define: {
         __DEFAULT_SERVER_URL__: JSON.stringify(defaultServerUrl),
+        __DEFAULT_DIRECTORY_URL__: JSON.stringify(defaultDirectoryUrl),
     },
     entryPoints: ['src/extension.ts'],
     bundle: true,

@@ -147,6 +147,14 @@ export class WSClient {
     private settings: EffectiveSettings;
     /** 출력 채널 로그 seam — 유실/재전송처럼 **사용자가 알아야 하는** 사건만 남긴다. */
     private logger: { log(message: string): void } | null = null;
+    /**
+     * 접속 사용자 신원 — **업그레이드 요청 헤더**로 실어 보낸다(`util/identity.ts`).
+     *
+     * ⚠ `workspace_metadata`가 아니라 헤더인 이유: 서버가 `connection open` **직후에** 로그를
+     *   찍어야 하는데, 메타는 셸 감지·인터프리터 실측을 기다려 1~2초 뒤에 도착한다.
+     * ⚠ 값이 늦게 채워지면 다음 접속부터 실린다 — 소켓 헤더는 열 때 한 번 정해진다.
+     */
+    private identityHeaders: Record<string, string> = {};
 
     constructor(url: string, token: string = '', credentials?: CredentialReader,
                 settings?: EffectiveSettings) {
@@ -232,6 +240,10 @@ export class WSClient {
                 const sock = new WebSocketImpl(wsUrl, {
                     handshakeTimeout: 15000,
                     perMessageDeflate: this.settings.get<boolean>('ws.perMessageDeflate', true),
+                    // 신원은 업그레이드 요청에 실린다 — 서버가 accept 직후에 로그를 찍기 위함.
+                    // ⚠ 쿼리스트링(`?emp=`)이 아닌 이유: uvicorn/nginx access log에 PII가
+                    //   중복 축적된다. 값은 이미 percent-encoding 되어 있다(아래 setIdentity).
+                    headers: { ...this.identityHeaders },
                 }) as any;
                 this.ws = sock;
 
@@ -393,6 +405,27 @@ export class WSClient {
 
     setLogger(logger: { log(message: string): void } | null): void {
         this.logger = logger;
+    }
+
+    /**
+     * 접속 사용자 신원을 업그레이드 헤더로 등록한다. 다음 `connect()`부터 실린다.
+     *
+     * ⚠ **`encodeURIComponent`가 필수다.** 이름·부서는 한글이고, HTTP 헤더 값은 latin-1
+     *   범위여야 한다(서버 Starlette도 latin-1로 디코드한다) — 그냥 넣으면 `ws`가 던지거나
+     *   서버에서 깨진다. 서버 `ws/handler.py`가 `unquote`로 되돌린다.
+     * ⚠ 빈 값은 헤더 자체를 만들지 않는다 — 서버는 "헤더 없음"을 **미보고**로 읽는다.
+     */
+    setIdentity(identity: { employeeNo: string; userName: string; department: string; status: string }): void {
+        const h: Record<string, string> = {};
+        const put = (key: string, value: string) => {
+            const v = (value || '').trim();
+            if (v) h[key] = encodeURIComponent(v);
+        };
+        put('x-gtas-employee-no', identity.employeeNo);
+        put('x-gtas-user-name', identity.userName);
+        put('x-gtas-department', identity.department);
+        put('x-gtas-identity-status', identity.status);
+        this.identityHeaders = h;
     }
 
     /**

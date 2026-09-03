@@ -26,6 +26,7 @@ import { GtasStatusBar } from './providers/status-bar';
 import { ToolExecutor } from './executor/tool-executor';
 import { resolveWorkspace } from './util/workspace-default';
 import { buildWorkspaceMetadata } from './util/workspace-metadata';
+import { resolveIdentity } from './util/identity';
 import { UpdateNotifier } from './update/update-notice';
 import { openEditedFile, showFile, showDiff, focusFileColumn } from './util/editor-target';
 
@@ -462,6 +463,16 @@ export async function activate(context: vscode.ExtensionContext) {
             }
         }),
     );
+
+    // ── 접속 사용자 신원 ──
+    // ⚠ **`connect()` 전에** 끝내야 첫 접속부터 헤더에 실린다(소켓 헤더는 열 때 한 번 정해진다).
+    //   사번은 `os.userInfo()`라 스폰이 없고, 디렉토리 조회는 캐시가 있으면 즉시다 — 최초 설치
+    //   직후 한 번만 왕복(상한 3s)이 있다. 실패해도 그대로 접속한다(관측용 부가 기능이다).
+    try {
+        wsClient.setIdentity(await resolveIdentity(context, logger));
+    } catch (e: any) {
+        logger.log(`⚠️ 신원 해석 실패 — 신원 미보고로 접속합니다: ${e?.message || e}`);
+    }
 
     // ── 서버 연결 ──
     try {

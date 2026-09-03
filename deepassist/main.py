@@ -174,6 +174,14 @@ def main() -> None:
         level=getattr(logging, config.LOG_LEVEL, logging.WARNING),
         format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
     )
+    # 접속 한 줄(누가 붙었나)만 기본 레벨과 무관하게 보이게 한다.
+    # ⚠ 이 한 줄이 없으면 **아무것도 안 보인다**: 기본 LOG_LEVEL이 WARNING이라 `deepassist.*`의
+    #   INFO는 억제되는데, uvicorn은 자기 log_config로 INFO를 켜 두기 때문에 `connection open`만
+    #   보인다. 전체를 INFO로 올리지 않는 이유는 그러면 진짜 경고가 묻히기 때문이다
+    #   (`ws/handler.py`의 `_log_client_version` 주석과 같은 판단).
+    # ⚠ 접속 로그를 끄고 싶으면 이 레벨을 올리는 것이 아니라 클라가 헤더를 안 보내게 해야 한다
+    #   (`.env`의 `GTAS_DIRECTORY_URL`을 비우면 이름·부서 없이 사번만 남는다).
+    logging.getLogger("deepassist.ws.access").setLevel(logging.INFO)
     # ⚠ ws_ping_* 를 **명시**한다. uvicorn 기본값(20s/20s)은 코드 어디에도 보이지 않아,
     #   "턴 중간에 끊긴다"의 원인이 이 계층인지 아무도 의심하지 못했다(config 주석 참조).
     #   0이면 None으로 넘겨 해당 계층을 끈다(진단 전용).

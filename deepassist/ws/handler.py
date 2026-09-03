@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import logging
 import time
+from urllib.parse import unquote
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -26,6 +27,12 @@ from .bridge import AsyncBridge, is_disconnect
 from .session import Session
 
 logger = logging.getLogger(__name__)
+
+# 접속 한 줄(누가 붙었나) 전용 로거. **`main.py`가 이것만 INFO로 고정한다** —
+# 기본 `DEEPASSIST_LOG_LEVEL`이 WARNING이라 그냥 두면 uvicorn의 `connection open`만 보이고
+# 이 줄은 안 보인다. 레벨을 이 한 줄에만 주는 이유는, 전체를 INFO로 올리면 진짜 경고가
+# 묻히기 때문이다(`_log_client_version` 주석과 같은 판단).
+access_logger = logging.getLogger("deepassist.ws.access")
 
 # 연결 종료 후 실행 태스크(orchestrator.run)가 정리될 때까지 기다릴 시간(초).
 # SDK 제너레이터 aclose(서브프로세스 종료)까지 포함해 여유를 둔다.
@@ -87,6 +94,88 @@ async def _read_manifest_safely() -> dict | None:
     return None
 
 
+# 접속 사용자 신원이 실려 오는 업그레이드 요청 헤더. **클라 `ws-client.ts`의 setIdentity와
+# 한 세트다** — 이름이 1글자만 달라도 조용히 미보고가 된다.
+_IDENTITY_HEADERS = {
+    "emp_no": "x-gtas-employee-no",
+    "name": "x-gtas-user-name",
+    "dept": "x-gtas-department",
+    "status": "x-gtas-identity-status",
+}
+
+# 로그 한 줄에 넣을 값의 상한. 넘치면 잘라 낸다 — 길이 자체가 방어 대상이다.
+_IDENTITY_MAX_LEN = 64
+
+
+def _clean_identity_value(raw: str) -> str:
+    """헤더 값을 로그에 넣을 수 있게 정리한다.
+
+    ⚠ **이 값은 클라이언트가 만든 것이고, 그대로 로그 줄이 된다.** 개행·제어문자를 지우지
+      않으면 클라가 헤더에 `\\n`을 넣어 **가짜 로그 줄을 만들 수 있다**(로그 인젝션).
+      percent-decoding을 먼저 하기 때문에 인코딩 뒤에 숨은 개행도 여기서 걸러야 한다.
+    """
+    try:
+        decoded = unquote(raw or "")
+    except Exception:            # noqa: BLE001 — 잘못된 인코딩은 값이 없는 것으로 취급
+        return ""
+    # 제어문자 전부 제거(개행·복귀·탭·NUL 포함). 인쇄 가능한 문자만 남긴다.
+    cleaned = "".join(ch for ch in decoded if ch.isprintable())
+    return cleaned.strip()[:_IDENTITY_MAX_LEN]
+
+
+def read_client_identity(headers) -> dict:
+    """업그레이드 헤더에서 접속 사용자 신원을 읽는다(I/O 없음).
+
+    조회·파싱은 **클라이언트가 이미 끝냈다** — 서버는 받아서 정리하고 로그에 남길 뿐이다.
+    구버전 확장은 이 헤더가 없고, 그것도 정보다(미보고).
+    """
+    out: dict = {}
+    for key, header in _IDENTITY_HEADERS.items():
+        try:
+            value = _clean_identity_value(headers.get(header, ""))
+        except Exception:        # noqa: BLE001 — 헤더 접근 실패가 접속을 막으면 안 된다
+            value = ""
+        if value:
+            out[key] = value
+    return out
+
+
+def format_identity_line(identity: dict, peer: str) -> str:
+    """접속 로그 한 줄. uvicorn의 `connection open` **바로 다음**에 찍힌다."""
+    where = f" ({peer})" if peer else ""
+    emp_no = identity.get("emp_no", "")
+    if not emp_no:
+        return f"접속 — 신원 미보고(구버전 확장 또는 조회 불가){where}"
+    name, dept, status = (identity.get("name", ""), identity.get("dept", ""),
+                         identity.get("status", ""))
+    if name or dept:
+        # 한쪽만 온 경우도 그대로 보인다 — 빈 자리를 그럴듯한 값으로 채우지 않는다.
+        who = " · ".join(x for x in (name, dept) if x)
+        # status가 ok가 아니면 함께 남긴다(`empno-mismatch` 같은 경고는 묻히면 안 된다).
+        note = f" [{status}]" if status and status != "ok" else ""
+        return f"접속 — {emp_no} · {who}{note}{where}"
+    reason = status or "사유 미보고"
+    return f"접속 — {emp_no} · 이름/부서 없음({reason}){where}"
+
+
+def _log_connection_identity(ws, session) -> None:
+    """신원을 세션에 보관하고 접속 로그를 남긴다.
+
+    ⚠ **접속을 막지 않는다.** 관측용 부가 기능이므로 어떤 예외도 핸드셰이크로 번지지 않게
+      한다(`_read_manifest_safely`와 같은 취급).
+    """
+    try:
+        identity = read_client_identity(ws.headers)
+        peer = ""
+        client = getattr(ws, "client", None)
+        if client is not None:
+            peer = str(getattr(client, "host", "") or "")
+        session.identity = identity
+        access_logger.info("%s", format_identity_line(identity, peer))
+    except Exception:            # noqa: BLE001
+        logger.warning("접속 신원 로깅 실패 — 접속은 계속한다", exc_info=True)
+
+
 def _log_client_version(payload: dict, manifest: dict | None) -> None:
     """접속한 확장의 버전을 남긴다. **최소 요구 미달일 때만 WARNING**이다.
 
@@ -140,6 +229,12 @@ class WSHandler:
         if manifest:
             init_payload["client_update"] = client_dist.update_payload(manifest)
         await bridge.send(MT.SESSION_INIT, init_payload)
+
+        # 누가 붙었는가 — uvicorn의 `connection open` 바로 다음 줄. 조회·파싱은 클라가 이미
+        # 끝냈으므로 여기엔 I/O가 없다(헤더 읽기 + 정리뿐).
+        # ⚠ `session_init` **뒤**에 두는 것이 의도다. accept 직후에 두면 이 줄이 핸드셰이크
+        #   응답보다 앞서게 되는데, 부가 기능이 클라의 UI 준비를 앞지를 이유가 없다.
+        _log_connection_identity(self.ws, session)
 
         try:
             while True:
