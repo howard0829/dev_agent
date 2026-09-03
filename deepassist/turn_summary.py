@@ -27,6 +27,56 @@ logger = logging.getLogger(__name__)
 # 산출물로 최종 답변을 구성할 때 **머리에 두지 않는다**(실측 사례: 74자 예고문).
 _PLACEHOLDER_MAX_CHARS = 300
 
+# ── 컨텍스트 점유 관측 (SDK usage) ──
+# ⚠ 여기 있는 것은 **판정이 아니라 관측**이다. 임계 경고(예: "창의 90%")를 달지 않은 이유는
+#   서버가 모델의 **실제 컨텍스트 창을 모르기 때문**이다. CLI는 `claude-`로 시작하지 않는
+#   모델명(우리는 전부 그렇다)을 "모르는 모델"로 보고 기본 200,000토큰을 가정한다
+#   (claude cli 2.1.251 실측 — 창 결정 함수의 폴백 상수가 200000, 그 위 우선순위 노브가
+#   CLAUDE_CODE_MAX_CONTEXT_TOKENS). 실제 vLLM --max-model-len이 그보다 작으면 SDK의 자동
+#   압축이 걸리기 **전에** 업스트림 400이 먼저 터진다. 실제 창을 서버가 알게 된 뒤에야
+#   임계를 붙일 수 있다 — 그 전까지는 숫자만 남긴다.
+#
+# ⚠ **이 값이 "마지막 요청의 입력"인지 "턴 전체 누적"인지는 아직 확정되지 않았다**(§11 미검증).
+#   둘은 해석이 정반대다(누적이면 창 점유를 과대평가한다). 판별법: 도구 왕복이 많은 턴에서
+#   num_turns에 비례해 부풀면 누적이다. 임계 경고는 이것이 확정된 뒤에 붙일 것.
+_USAGE_FIELDS = ("input_tokens", "output_tokens",
+                 "cache_read_input_tokens", "cache_creation_input_tokens")
+
+
+def _usage_get(usage: object, key: str) -> int:
+    """dict·객체 어느 형태로 와도 정수 하나를 꺼낸다 (§11 미검증 — 형태 방어)."""
+    value = usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
+    try:
+        return max(0, int(value))          # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0
+
+
+def format_usage(usage: object) -> str:
+    """`ResultMessage.usage` → 요약 로그 조각. 값이 없으면 **빈 문자열**(요약 문구 무변경).
+
+    `입력합`은 세 값(`input_tokens` + 캐시 read + 캐시 write)의 합이다. 캐시 히트분을 빼면
+    안 되는 이유: 캐시된 토큰은 `input_tokens`에서 빠지지만 **모델의 컨텍스트 창은 그대로
+    차지한다**. read/write를 빼고 보면 40k짜리 대화가 1k로 보여서, 그 숫자로는 한도 초과를
+    영영 예측할 수 없다. (LiteLLM→vLLM 경로에서는 캐시 필드가 아예 오지 않을 수 있다 —
+    그때는 입력합 == input_tokens다.)
+    """
+    if not usage:
+        return ""
+    vals = {k: _usage_get(usage, k) for k in _USAGE_FIELDS}
+    if not any(vals.values()):
+        # 형태가 예상과 다르면 **조용히 사라지지 않게** 사실을 남긴다 — 이 관측이 통째로
+        # 0이 되는 회귀(필드명 변경)를 요약 한 줄에서 바로 알아채기 위함이다.
+        return " · 토큰 usage 해석 실패(필드명 변경? §11)"
+    cache = vals["cache_read_input_tokens"] + vals["cache_creation_input_tokens"]
+    total_in = vals["input_tokens"] + cache
+    part = (f" · 토큰 in={vals['input_tokens']:,} out={vals['output_tokens']:,}")
+    if cache:
+        part += (f" 캐시(read {vals['cache_read_input_tokens']:,}"
+                 f"/write {vals['cache_creation_input_tokens']:,})")
+    return part + f" 입력합={total_in:,}"
+
+
 def log_turn_summary(session: Session, result_payload: dict | None,
                       *, stopped: bool) -> None:
     """턴이 **실제로 무엇을 했는지** 한 줄로 남긴다 — 이 로그가 없어 원인을 못 갈랐다.
@@ -81,16 +131,18 @@ def log_turn_summary(session: Session, result_payload: dict | None,
     # 트랜스크립트 회수·산출물 디스크 폴백이 둘 다 무력화된다. 요약에 상시 노출한다.
     n_sub_sids = len(set(session.turn_sdk_session_ids) - {session.sdk_session_id or ""})
     n_collected = len(session.collected_outputs)
-    num_turns = ((result_payload or {}).get("metrics") or {}).get("num_turns")
+    metrics = (result_payload or {}).get("metrics") or {}
+    num_turns = metrics.get("num_turns")
     summary = ("턴 종료 요약 — 위임도구 %d회(도구 실패 %d건) · 서브에이전트 %d개 스폰%s · "
                "산출물 회수 %d회(상태조회 %d회, 서버수집 %d건, 서브세션id %d개) · "
-               "수정파일 %d개 · 응답 %d자 · num_turns=%s%s")
+               "수정파일 %d개 · 응답 %d자 · num_turns=%s%s%s")
     args = (session.turn_tool_calls, len(failed_ids), n_spawned,
             f"({', '.join(f'{k}={v}' for k, v in sorted(agents.items()))})" if agents else "",
             session.turn_harvests, session.turn_polls,
             n_collected, n_sub_sids,
             len(session.modified_files), len(response),
             num_turns if num_turns is not None else "?",
+            format_usage(metrics.get("usage")),
             " · 중지됨" if stopped else "")
     if n_spawned and session.turn_harvests == 0 and not stopped:
         # ⚠ 경고의 강도는 **산출물이 실제로 살았는지**로 가른다. 안전망이 전부 건져낸 턴까지

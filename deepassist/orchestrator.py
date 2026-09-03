@@ -136,6 +136,20 @@ _ERROR_HINTS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("llm_budget_exceeded",
      ("insufficient_quota", "exceeded your current quota", "billing", "budget"),
      "예산·쿼터가 소진되었습니다 — 사용 중인 API Key의 잔액/한도를 확인하세요."),
+    # ⚠ **auth보다 앞에 둔다.** 아래 auth 항목은 맨 substring "401"에 걸리는데, 컨텍스트 초과
+    #   메시지에는 토큰 수가 그대로 실린다("… resulted in 140100 tokens …") — 뒤에 두면 숫자에
+    #   401이 우연히 섞인 순간 "API Key를 확인하세요"라는 **완전히 틀린 안내**가 나간다.
+    # 문구가 백엔드마다 다르므로 관측된 형태를 모두 싣는다: Anthropic 포맷("prompt is too
+    # long")·OpenAI/vLLM("maximum context length"·"context_length_exceeded")·LiteLLM
+    # (ContextWindowExceededError)·CLI 자체 판정("context window"·"input is too long for
+    # requested model" — claude cli 2.1.251의 판별 함수와 같은 문자열).
+    ("llm_context_length_exceeded",
+     ("prompt is too long", "input is too long for requested model", "context window",
+      "context length", "context_length_exceeded", "contextwindowexceeded",
+      "maximum context", "too many tokens", "reduce the length of the messages"),
+     "대화가 길어져 모델의 컨텍스트 한도를 넘었습니다 — 채팅 새로고침(새 대화)으로 히스토리를 "
+     "비우고 다시 시도하세요. 같은 요청에서 반복되면 한 번에 읽는 범위를 좁히세요"
+     "(read의 start_line/end_line · grep의 max_matches · glob의 limit)."),
     ("llm_auth_failed",
      ("401", "unauthorized", "invalid api key", "invalid_api_key", "authentication_error"),
      "LLM 인증에 실패했습니다 — 설정 패널의 API Key를 확인하세요."),
@@ -148,13 +162,30 @@ _ERROR_HINTS: tuple[tuple[str, tuple[str, ...], str], ...] = (
 )
 
 
-def _classify_agent_error(exc: BaseException) -> tuple[str, str]:
-    """(에러 코드, 안내 문구). 확정할 수 없으면 ("agent_error", "")."""
-    text = f"{type(exc).__name__}: {exc}".lower()
+# 오류가 **예외로 올라오지 않고** 터미널 ResultMessage로 오는 경로의 문구. subtype만으로는
+# 사용자가 무엇을 해야 할지 알 수 없다("error_during_execution"을 보여줘 봐야 소용없다).
+_RESULT_ERROR_HINTS = {
+    "error_max_turns": "턴 한도에 도달해 중단됐습니다 — 요청을 더 작게 나눠 다시 시도하세요.",
+    "error_during_execution": "에이전트 실행 중 오류로 턴이 끝났습니다.",
+}
+
+
+def _classify_error_text(text: str) -> tuple[str, str]:
+    """(에러 코드, 안내 문구). 확정할 수 없으면 ("agent_error", "").
+
+    예외 경로와 터미널 ResultMessage 경로가 **같은 표를 공유**한다 — 갈라 두면 한쪽에만
+    분류를 추가하는 드리프트가 난다(컨텍스트 초과가 실제로 두 경로 모두로 온다).
+    """
+    lowered = text.lower()
     for code, hints, message in _ERROR_HINTS:
-        if any(hint in text for hint in hints):
+        if any(hint in lowered for hint in hints):
             return code, message
     return "agent_error", ""
+
+
+def _classify_agent_error(exc: BaseException) -> tuple[str, str]:
+    """(에러 코드, 안내 문구). 예외 타입명까지 포함해 판정한다."""
+    return _classify_error_text(f"{type(exc).__name__}: {exc}")
 
 
 class Orchestrator:
@@ -906,6 +937,33 @@ class Orchestrator:
                 # 이 줄이 반복되면 그때 max_turns 상향(옵션)을 검토할 것. 지금은 SDK 기본값이다.
                 logger.warning("턴 한도(max_turns) 도달로 중단 — num_turns=%s. 모델이 회수 절차를 "
                                "끝내지 못했을 수 있다(서버 수집 안전망이 이어받는다)", num_turns)
+            # ── 오류로 끝난 터미널 결과를 **사용자에게 알린다** ──
+            # 예전엔 error_during_execution도 _TERMINAL_RESULT_SUBTYPES에 들어 있어 정상 종료로
+            # 처리했는데, 그 경우 `result`가 대개 비어 있어 **오류 표시 없이 빈 답변**이 나갔다
+            # (사용자에게는 '완료'로 보인다). 컨텍스트 한도 초과가 이 경로로 오면 원인을 알
+            # 방법이 아예 없었다 — 서버 로그에도 subtype 한 줄만 INFO로 남는다.
+            # ⚠ 조건에서 `subtype is None`을 제외한다: 필드명이 바뀌면(§11) subtype이 None이
+            #   되는데, 그때 오류 프레임을 쏘면 **정상 턴 전부**에 오류 토스트가 뜬다. 그 회귀는
+            #   위의 "subtype 예상 밖" 경고가 이미 잡는다.
+            # ⚠ 분류표는 예외 경로(run()의 except)와 **공유**하고, 원문(`result`)은 지우지 않는다.
+            is_error = bool(getattr(msg, "is_error", False))
+            if is_error or (subtype is not None and subtype != "success"):
+                raw = str(getattr(msg, "result", "") or "")
+                code, hint = _classify_error_text(f"{subtype} {raw}")
+                if not hint:
+                    hint = _RESULT_ERROR_HINTS.get(str(subtype), "")
+                detail = f"ResultMessage(subtype={subtype}): {raw[:500] or '(본문 없음)'}"
+                logger.warning("오류로 끝난 턴 — code=%s subtype=%s is_error=%s: %s",
+                               code, subtype, is_error, raw[:200] or "(본문 없음)")
+                try:
+                    await session.send(MT.ERROR, {
+                        "code": code,
+                        "message": f"{hint}\n({detail})" if hint else detail})
+                except Exception:       # noqa: BLE001 — 안내가 결과 반환을 막으면 안 된다
+                    # ⚠ 여기서 예외가 새면 이 payload가 run()의 except로 흘러 **모델의 답변이
+                    #   통째로 사라진다**(부가 안내가 본체를 잡아먹는 형태). 사실은 남기되
+                    #   (트레이스백 유지) 턴 종료 경로는 그대로 진행시킨다.
+                    logger.exception("오류 안내 전송 실패 — 턴 결과 반환은 계속 진행한다")
             session.lock_sdk_session()   # 이후 서브에이전트 id가 resume 대상을 덮지 않게
             metrics: dict = {}
             if usage:
