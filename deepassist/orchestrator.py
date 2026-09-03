@@ -1064,7 +1064,7 @@ class Orchestrator:
                         # **어떤 도구가** 실패했는지 함께 남긴다(위 turn_tool_uses 매핑).
                         failed = session.turn_tool_uses.get(str(tuid or ""), "(이름 미상)")
                         # 턴 요약의 barren 판정이 이 집합을 빼고 센다 — 실패한 도구 시도가
-                        # "활동"으로 위장해 빈 턴 경고를 침묵시키던 구멍(_log_turn_summary).
+                        # "활동"으로 위장해 빈 턴 경고를 침묵시키던 구멍(turn_summary.log_turn_summary).
                         if tuid:
                             session.turn_failed_tool_ids.add(str(tuid))
                         detail = str(getattr(block, "content", ""))[:300] or "(내용 없음)"

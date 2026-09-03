@@ -524,9 +524,9 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:   session.turn_polls += 1      # 상태 �
   <tr><td>회수/폴링 계수</td><td><code>deepassist/orchestrator.py</code> <code>_translate()</code></td></tr>
   <tr><td>수집 모드 진입·연장</td><td><code>deepassist/orchestrator.py</code> (run 루프)</td></tr>
   <tr><td>3단 정산</td><td><code>deepassist/orchestrator.py</code> (harvested 분기)</td></tr>
-  <tr><td>디스크 폴백</td><td><code>deepassist/orchestrator.py</code> <code>_harvest_from_transcripts()</code></td></tr>
+  <tr><td>디스크 폴백</td><td><code>deepassist/transcript.py</code> <code>harvest_from_transcripts()</code></td></tr>
   <tr><td>종합</td><td><code>deepassist/orchestrator.py</code> <code>_synthesize()</code> (resume)</td></tr>
-  <tr><td>턴 요약 판정</td><td><code>deepassist/orchestrator.py</code> <code>_log_turn_summary()</code></td></tr>
+  <tr><td>턴 요약 판정</td><td><code>deepassist/turn_summary.py</code> <code>log_turn_summary()</code></td></tr>
   <tr><td>턴 종료 게이트</td><td><code>deepassist/orchestrator.py</code> <code>_end_gate()</code></td></tr>
   <tr><td>모델 지시</td><td><code>deepassist/prompts.py</code> "[병렬 서브에이전트]" · "[회수 절차]"</td></tr>
   <tr><td>세션 계수</td><td><code>deepassist/ws/session.py</code> <code>turn_harvests</code> ·

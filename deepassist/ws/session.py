@@ -171,7 +171,7 @@ class Session:
         self.turn_tool_uses: dict[str, str] = {}
         # 그중 **실패한**(ToolResultBlock.is_error) 메인 세션 도구의 tool_use id.
         # 실패한 도구 시도를 활동으로 세면 "도구가 전부 실패해서 포기한 턴"이 정상 턴으로
-        # 위장한다 — orchestrator._log_turn_summary의 barren 판정이 이 집합을 빼고 세고,
+        # 위장한다 — turn_summary.log_turn_summary의 barren 판정이 이 집합을 빼고 세고,
         # 경고 문구가 실패한 도구명을 지목하는 근거로도 쓴다.
         self.turn_failed_tool_ids: set[str] = set()
         # 이번 턴에 **없는 경로**로 실패한 횟수 — {정규화된 경로: 실패 수}.

@@ -95,12 +95,12 @@
   <span class="kick">Observability · 서버 로그 진단</span>
   <h1>턴이 비었다는 판정 — <code>barren</code></h1>
   <p class="lede">사용자 눈에는 <b>정상 완료</b>로 보이는 턴이 실제로는 아무것도 남기지 않았을 때,
-  서버 로그가 그것을 알리는 유일한 창구가 <code>_log_turn_summary()</code>의
+  서버 로그가 그것을 알리는 유일한 창구가 <code>log_turn_summary()</code>의
   <b>"산출물 없이 종료"</b> WARNING이다. 이 문서는 그 판정식의 <b>여섯 조건이 각각 무엇을 보고,
   언제 성립하며, 왜 하필 그렇게 정의됐는지</b>를 조건 단위로 설명한다.</p>
   <div class="meta">
     <span class="tag">작성 <b>2026-08-05</b></span>
-    <span class="tag">대상 <b><code>orchestrator._log_turn_summary()</code></b></span>
+    <span class="tag">대상 <b><code>turn_summary.log_turn_summary()</code></b></span>
     <span class="tag">성격 <b>관측 전용 · 흐름제어 아님</b></span>
     <span class="tag">회귀방어 <b><code>tests/test_turn_summary.py</code></b></span>
   </div>
@@ -123,6 +123,7 @@
     <li><a href="#and"><span class="n">5</span>왜 AND인가 — 실패 방향의 비대칭</a></li>
     <li><a href="#stopped"><span class="n">6</span>경고 게이트 — <code>stopped</code>·<code>attempted</code></a></li>
     <li><a href="#output"><span class="n">7</span>판정 결과 — 로그 두 갈래</a></li>
+    <li><a href="#tokens"><span class="n">7-b</span>토큰 조각 읽는 법</a></li>
     <li><a href="#matrix"><span class="n">8</span>시나리오 판정표</a></li>
     <li><a href="#incident"><span class="n">9</span>판별력 0이었던 시절</a></li>
     <li><a href="#triage"><span class="n">10</span>경고를 봤을 때의 진단 순서</a></li>
@@ -162,7 +163,7 @@
    │        └─ 여기서 collected_outputs / response 가 확정된다
    │
    └─ finish_turn()
-        ├─ _log_turn_summary(session, result_payload, stopped=…)   ← ★ barren 판정 (관측)
+        ├─ log_turn_summary(session, result_payload, stopped=…)   ← ★ barren 판정 (관측)
         │      · 세션 카운터 + 최종 payload 를 읽기만 한다
         │      · INFO 또는 WARNING 한 줄
         └─ agent_complete 전송 (멱등 · 1회)</code></pre>
@@ -498,10 +499,14 @@ else:
 
 <pre><code>턴 종료 요약 — 위임도구 %d회(도구 실패 %d건) · 서브에이전트 %d개 스폰(done=2, error=1) ·
 산출물 회수 %d회(상태조회 %d회, 서버수집 %d건, 서브세션id %d개) ·
-수정파일 %d개 · 응답 %d자 · num_turns=%s[ · 중지됨]</code></pre>
+수정파일 %d개 · 응답 %d자 · num_turns=%s[ · 토큰 …][ · 중지됨]</code></pre>
+
+<p><code>· 토큰 …</code>은 <b>있을 때만 붙는 조각</b>이다(<code>usage</code>가 비면 문구가 늘지 않는다 —
+기존 로그 파싱·눈대중을 깨지 않기 위함). 읽는 법은 <a href="#tokens">§7-b</a>.</p>
 
 <table>
   <tr><th>판정</th><th>레벨</th><th>꼬리말</th></tr>
+  <tr><td><code>format_usage()</code> · <code>_usage_get()</code> · <code>_USAGE_FIELDS</code></td><td><code>deepassist/turn_summary.py</code></td><td>요약 줄의 <code>· 토큰 …</code> 조각(<a href="#tokens">§7-b</a>). ⚠ <b>판정이 아니라 관측</b>이다 — 임계 경고를 붙이려면 실제 컨텍스트 창을 먼저 알아야 한다. ⚠ 이 값을 <code>agent_complete</code>로 내보내지 말 것(<code>finish_turn</code>의 <code>wire_metrics</code>가 열거해서 막는다)</td></tr>
   <tr><td><code>barren</code> · 실패한 도구 <b>있음</b></td><td><b>WARNING</b></td>
       <td>← <b>산출물 없이 종료</b> (도구 실패 N건 후 포기: <i>도구명</i>). 도구/네트워크 원인이다 —
           위 '모델 도구 실패(메인)' 상세를 먼저 보라(§11)</td></tr>
@@ -516,6 +521,62 @@ else:
 <p><b>왜 문구를 가르나.</b> 두 경우의 <b>대응이 반대</b>이기 때문이다 — 전자는 도구·네트워크를
 고쳐야 하고(예: DuckDuckGo 503 → 클라 재시도), 후자는 프롬프트·모델 행동 문제다. 한 문구에 묻으면
 경고를 보고도 어느 쪽인지 알 수 없어, 원인을 가르려고 만든 경고가 그 일을 못 한다.</p>
+
+<h2 id="tokens">7-b. 토큰 조각 읽는 법 (<code>· 토큰 …</code>)</h2>
+
+<p><b>2026-09-03 추가</b>(<code>4f1de46</code>). 컨텍스트 한도 초과가 <b>원인 표시 없이 빈 답변</b>으로
+끝나던 것을 잡기 위한 <b>계측</b>이다 — 초과가 터지기 <b>전의 곡선</b>을 보려고 요약 줄에 붙였다.
+출처는 SDK <code>ResultMessage.usage</code>이고, 조립은 <code>turn_summary.format_usage()</code>다.</p>
+
+<pre><code>· 토큰 in=190,000 out=300 캐시(read 12,000/write 500) 입력합=202,500</code></pre>
+
+<table>
+  <tr><th>조각</th><th>출처 필드</th><th>읽는 법</th></tr>
+  <tr><td><code>in</code></td><td><code>input_tokens</code></td>
+      <td>이번 요청의 입력 중 <b>캐시되지 않은</b> 부분</td></tr>
+  <tr><td><code>out</code></td><td><code>output_tokens</code></td><td>생성한 토큰</td></tr>
+  <tr><td><code>캐시(read/write)</code></td>
+      <td><code>cache_read_input_tokens</code> · <code>cache_creation_input_tokens</code></td>
+      <td>LiteLLM→vLLM 경로에서는 <b>아예 오지 않을 수 있다</b>. 그때는 <code>입력합 == in</code></td></tr>
+  <tr><td><b><code>입력합</code></b></td><td>위 셋의 합</td>
+      <td><b>이 줄에서 볼 숫자는 이것이다.</b> 캐시 히트분을 빼면 안 된다 — 캐시된 토큰은
+      <code>input_tokens</code>에서 빠지지만 <b>모델의 컨텍스트 창은 그대로 차지</b>한다.
+      빼고 보면 40k 대화가 1k로 보여 한도 초과를 영영 예측할 수 없다</td></tr>
+</table>
+
+<h3>⚠ 기본 설정에서는 이 줄이 보이지 않는다</h3>
+
+<p><code>DEEPASSIST_LOG_LEVEL</code> 기본값이 <b>WARNING</b>인데 정상 턴의 요약은 <b>INFO</b>다
+(위 §7 표). 즉 <b>지금은 barren 경고로 승격된 턴에서만 우연히 보인다.</b> 곡선을 보려면
+<code>.env</code>에 <code>DEEPASSIST_LOG_LEVEL=INFO</code>를 넣어야 한다. 이 계측의 목적이
+"터지기 전을 보는 것"이므로, <b>켜 두지 않으면 목적을 달성하지 못한다.</b></p>
+
+<h3>임계 경고가 없는 이유 — 서버는 실제 창을 모른다</h3>
+
+<p>숫자만 남기고 <b>판정하지 않는다</b>. CLI는 <code>claude-</code>로 시작하지 않는 모델명(우리는
+전부 그렇다)을 "모르는 모델"로 보고 창을 <b>200,000</b>으로 가정한다(claude cli 2.1.251 실측 —
+창 결정 함수의 폴백 상수). 실제 vLLM <code>--max-model-len</code>이 그보다 작으면 SDK의 자동 압축이
+걸리기 <b>전에</b> 업스트림 400이 먼저 터진다. <b>실제 창을 서버가 알게 된 뒤에야</b> 임계를 붙일 수
+있다(노브는 <code>CLAUDE_CODE_MAX_CONTEXT_TOKENS</code> — 주입 지점은 <code>llm/env.py</code>의
+<code>build_agent_env()</code>, 현재 <b>미구현·보류</b>).</p>
+
+<h3>⚠ 미확정 — 이 값이 "마지막 요청"인지 "턴 누적"인지 (§11)</h3>
+
+<p><b>둘은 해석이 정반대다</b> — 누적이면 창 점유를 과대평가한다. <b>판별법</b>: 도구 왕복이 많은 턴에서
+<code>num_turns</code>에 비례해 부풀면 누적이다. <code>LOG_LEVEL=INFO</code>로 켜 두면 며칠 안에
+판별된다. <b>임계 경고는 이것이 확정된 뒤에 붙일 것.</b></p>
+
+<h3>형태가 바뀌면 조용히 사라지지 않는다</h3>
+
+<p>네 필드를 하나도 못 읽으면 <code>· 토큰 usage 해석 실패(필드명 변경? §11)</code>를 남긴다.
+관측이 통째로 0이 되는 회귀(SDK 필드명 변경)를 <b>요약 한 줄에서</b> 알아채기 위함이다.
+<code>_usage_get()</code>은 <code>usage</code>가 dict든 객체든 값을 꺼낸다(형태 미검증 방어).</p>
+
+<p class="muted">⚠ <b>이 값을 클라로 보내지 않는다.</b> <code>agent_complete</code>의
+<code>metrics</code>는 <b>열거해서</b> 만들고 <code>usage</code>는 제외한다 — SDK가 준 값이라 형태를
+보장할 수 없고 클라 어디에서도 읽지 않는다. 로그가 먼저·전송이 나중이라 <b>전송 경계에서만</b>
+걸러야 이 계측이 산다. 경위: <a href="../../memory/trouble_shootings/orchestration.md">트러블슈팅
+— agent_complete가 SDK usage를 통째로 실어 보낸다</a>.</p>
 
 <h3>혼동 주의 — 이것과 다른 경고가 하나 더 있다</h3>
 
