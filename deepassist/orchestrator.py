@@ -198,6 +198,25 @@ def _classify_agent_error(exc: BaseException) -> tuple[str, str]:
     return _classify_error_text(f"{type(exc).__name__}: {exc}")
 
 
+def _unserializable_keys(payload: dict) -> list[str]:
+    """페이로드에서 **JSON으로 나갈 수 없는 최상위 키**를 골라낸다(진단 전용).
+
+    실패했을 때 "무엇이 문제였나"를 로그 한 줄로 끝내기 위한 것이다. 이것이 없으면 다음
+    사람은 `TypeError: Object of type X is not JSON serializable`만 보고 페이로드 전체를
+    뒤져야 한다. ⚠ 서버 직렬화와 **같은 조건**으로 검사한다: Starlette `WebSocket.send_json`은
+    `json.dumps(data, separators=..., ensure_ascii=False)`이고 `allow_nan`을 끄지 않는다 —
+    즉 NaN/Infinity는 여기서 통과하지만 클라 `JSON.parse`가 거부한다. 그 경우도 잡히도록
+    `allow_nan=False`로 **더 좁게** 본다(진단이므로 과검출이 미검출보다 낫다).
+    """
+    bad = []
+    for key, value in (payload or {}).items():
+        try:
+            json.dumps(value, ensure_ascii=False, allow_nan=False)
+        except Exception:                       # noqa: BLE001 — 진단이 예외를 내면 안 된다
+            bad.append(key)
+    return bad
+
+
 class Orchestrator:
     def _build_options(self, session: Session):
         # SDK 의존 모듈은 지연 import — SDK 미설치 시 서버 import가 깨지지 않게.
@@ -787,13 +806,51 @@ class Orchestrator:
         except Exception:                       # noqa: BLE001 — 종료 통지를 막지 않는다
             logger.exception("미완 pending 마감 실패 — agent_complete는 계속 진행한다")
         final = result_payload or {}
-        await session.send(MT.AGENT_COMPLETE, {
+        # ⚠ **와이어로 나가는 metrics는 열거해서 만든다 — `final["metrics"]`를 그대로 넘기지 말 것.**
+        #   그 dict에는 `usage`(SDK ResultMessage가 준 값)가 들어 있는데, 형태를 보장할 수 없고
+        #   (§11 미검증 — `turn_summary._usage_get`이 이미 dict/객체 양쪽을 방어한다) **클라
+        #   어디에서도 읽지 않는다**(webview는 response·modified_files·diffs만 본다). 나갔다가
+        #   직렬화에 실패하면 아래 안전망이 받아내지만, 애초에 싣지 않는 것이 옳다.
+        #   ⚠ **소스(`_translate`)에서 빼면 안 된다** — 바로 위 `log_turn_summary`가 같은 dict의
+        #   `usage`로 토큰 계측을 찍는다(컨텍스트 초과 곡선 관측). 로그가 먼저, 전송이 나중이라
+        #   여기서만 걸러내면 관측은 그대로 살아 있다.
+        #   ⚠ 화이트리스트인 이유: `usage`만 지우면 `metrics`에 다음 값을 넣을 때 같은 일이
+        #   반복된다. **나가는 것을 열거**하면 그 부류가 닫힌다.
+        src_metrics = final.get("metrics") or {}
+        wire_metrics = {"num_turns": src_metrics["num_turns"]} if "num_turns" in src_metrics else {}
+        payload = {
             "response": final.get("response", ""),
             "modified_files": sorted(session.modified_files),
             "diffs": session.diffs,
-            "metrics": final.get("metrics", {}),
+            "metrics": wire_metrics,
             "stopped": stopped,
-        })
+        }
+        # ⚠ **이 전송이 실패해도 agent_complete는 나가야 한다.** 여기서 예외가 새면 세 가지가
+        #   겹쳐 완벽한 무음이 된다: ① `turn_done`은 이 메서드 맨 위에서 이미 True라 재시도가
+        #   멱등 가드에 막히고, ② run()의 마지막 finish_turn 호출은 try 블록 **밖**이라 예외가
+        #   태스크로 탈출하며, ③ 그 태스크 예외는 handler가 `contextlib.suppress`로 회수한다
+        #   (GC 트레이스백 소음 제거 목적). 결과: 서버 로그 0줄 + UI는 재접속 전까지 '실행 중'.
+        #   직전 턴 요약이 정상으로 찍히기 때문에 오진까지 유발한다.
+        #   그래서 여기서 **잡고, 남기고, 최소 페이로드로 한 번 더 시도**한다. (끊긴 연결은
+        #   bridge._send_on_owner가 이미 흡수하므로 여기 오는 예외는 그것이 아니다.)
+        try:
+            await session.send(MT.AGENT_COMPLETE, payload)
+        except Exception:                       # noqa: BLE001 — 종료 통지 1회 불변식이 우선
+            bad = _unserializable_keys(payload)
+            logger.exception("agent_complete 전송 실패 — 직렬화 불가 필드=%s. "
+                             "최소 페이로드로 재시도한다(UI 잠금 해제 우선)",
+                             bad or "(직렬화 외 원인)")
+            try:
+                await session.send(MT.AGENT_COMPLETE, {
+                    "response": str(final.get("response", "") or ""),
+                    "modified_files": [], "diffs": {}, "metrics": {},
+                    "stopped": stopped,
+                })
+            except Exception:                   # noqa: BLE001
+                # 여기까지 실패하면 UI는 잠긴 채 남는다. **조용히 넘기지 않는다** —
+                # 이 트레이스백이 유일한 단서다(위 ①~③ 때문에 상류엔 아무것도 안 남는다).
+                logger.exception("agent_complete 최소 페이로드 재시도도 실패 — "
+                                 "UI가 '실행 중'에 잠긴 채 남는다(재접속으로만 해제)")
 
     @staticmethod
     def _end_gate(session: Session) -> str | None:
