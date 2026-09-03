@@ -101,13 +101,20 @@ _IDENTITY_HEADERS = {
     "name": "x-gtas-user-name",
     "dept": "x-gtas-department",
     "status": "x-gtas-identity-status",
+    # 실패의 구체적 사유(`http-401`·`timeout`·`Failed to parse URL @<url>` 등).
+    # ⚠ **이 필드를 빼지 말 것.** 없으면 서버 로그에 `lookup-failed`만 남아 401인지
+    #   타임아웃인지 URL 오타인지 갈리지 않고, 사용자에게 클라 출력 채널을 열어 읽어 달라고
+    #   부탁해야 한다 — 그러면 서버 로그에 남기는 이 기능의 의미가 없어진다.
+    "detail": "x-gtas-identity-detail",
 }
 
 # 로그 한 줄에 넣을 값의 상한. 넘치면 잘라 낸다 — 길이 자체가 방어 대상이다.
 _IDENTITY_MAX_LEN = 64
+# 사유는 URL·응답 본문 조각을 담아 조금 길다. 그래도 상한은 둔다(한 줄을 밀어내지 못하게).
+_IDENTITY_DETAIL_MAX_LEN = 120
 
 
-def _clean_identity_value(raw: str) -> str:
+def _clean_identity_value(raw: str, max_len: int = _IDENTITY_MAX_LEN) -> str:
     """헤더 값을 로그에 넣을 수 있게 정리한다.
 
     ⚠ **이 값은 클라이언트가 만든 것이고, 그대로 로그 줄이 된다.** 개행·제어문자를 지우지
@@ -120,7 +127,7 @@ def _clean_identity_value(raw: str) -> str:
         return ""
     # 제어문자 전부 제거(개행·복귀·탭·NUL 포함). 인쇄 가능한 문자만 남긴다.
     cleaned = "".join(ch for ch in decoded if ch.isprintable())
-    return cleaned.strip()[:_IDENTITY_MAX_LEN]
+    return cleaned.strip()[:max_len]
 
 
 def read_client_identity(headers) -> dict:
@@ -131,8 +138,9 @@ def read_client_identity(headers) -> dict:
     """
     out: dict = {}
     for key, header in _IDENTITY_HEADERS.items():
+        cap = _IDENTITY_DETAIL_MAX_LEN if key == "detail" else _IDENTITY_MAX_LEN
         try:
-            value = _clean_identity_value(headers.get(header, ""))
+            value = _clean_identity_value(headers.get(header, ""), cap)
         except Exception:        # noqa: BLE001 — 헤더 접근 실패가 접속을 막으면 안 된다
             value = ""
         if value:
@@ -146,16 +154,18 @@ def format_identity_line(identity: dict, peer: str) -> str:
     emp_no = identity.get("emp_no", "")
     if not emp_no:
         return f"접속 — 신원 미보고(구버전 확장 또는 조회 불가){where}"
-    name, dept, status = (identity.get("name", ""), identity.get("dept", ""),
-                         identity.get("status", ""))
+    name, dept, status, detail = (identity.get("name", ""), identity.get("dept", ""),
+                                  identity.get("status", ""), identity.get("detail", ""))
+    # ⚠ 사유는 status가 ok가 아닐 때 **항상** 붙인다 — 이것이 "왜 실패했나"의 유일한 단서이고,
+    #   없으면 클라 출력 채널을 열어 물어봐야 한다(그러면 서버 로그의 의미가 없다).
+    why = f" [{status}{': ' + detail if detail else ''}]" if status and status != "ok" else ""
     if name or dept:
         # 한쪽만 온 경우도 그대로 보인다 — 빈 자리를 그럴듯한 값으로 채우지 않는다.
         who = " · ".join(x for x in (name, dept) if x)
-        # status가 ok가 아니면 함께 남긴다(`empno-mismatch` 같은 경고는 묻히면 안 된다).
-        note = f" [{status}]" if status and status != "ok" else ""
-        return f"접속 — {emp_no} · {who}{note}{where}"
-    reason = status or "사유 미보고"
-    return f"접속 — {emp_no} · 이름/부서 없음({reason}){where}"
+        return f"접속 — {emp_no} · {who}{why}{where}"
+    if not status:
+        return f"접속 — {emp_no} · 이름/부서 없음(사유 미보고){where}"
+    return f"접속 — {emp_no} · 이름/부서 없음{why}{where}"
 
 
 def _log_connection_identity(ws, session) -> None:

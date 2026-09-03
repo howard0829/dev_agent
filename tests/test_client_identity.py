@@ -39,6 +39,7 @@ def _headers(**kwargs) -> _Headers:
         "name": "x-gtas-user-name",
         "dept": "x-gtas-department",
         "status": "x-gtas-identity-status",
+        "detail": "x-gtas-identity-detail",
     }
     return _Headers({name_map[k]: quote(v, safe="") for k, v in kwargs.items()})
 
@@ -111,6 +112,51 @@ def test_line_surfaces_non_ok_status():
     line = handler.format_identity_line(
         {"emp_no": "12345", "name": "김철수", "dept": "총무팀", "status": "empno-mismatch"}, "")
     assert "empno-mismatch" in line
+
+
+def test_line_carries_the_failure_reason():
+    """⚠ **이 기능의 목적이 서버 로그로 파악하는 것이다.**
+
+    사유(detail)가 줄에 없으면 `lookup-failed`만 남아 401인지 타임아웃인지 URL 오타인지
+    갈리지 않고, 사용자에게 클라 출력 채널을 열어 읽어 달라고 부탁해야 한다 — 실제로 그렇게
+    막혔다. 부류(status)와 갈래(detail)는 **둘 다** 줄에 있어야 한다.
+    """
+    line = handler.format_identity_line(
+        {"emp_no": "12345", "status": "lookup-failed",
+         "detail": "http-401 @https://hr.example/api/12345"}, "10.0.0.9")
+    assert "lookup-failed" in line
+    assert "http-401" in line
+    assert "hr.example" in line, "조립된 URL이 없으면 URL 오타를 판별할 수 없다"
+
+
+def test_detail_is_omitted_when_status_is_ok():
+    """정상 접속에 진단 문구를 달면 줄이 시끄러워진다."""
+    line = handler.format_identity_line(
+        {"emp_no": "12345", "name": "홍길동", "dept": "개발1팀",
+         "status": "ok", "detail": "should not appear"}, "")
+    assert "should not appear" not in line
+
+
+def test_detail_survives_on_partial_success():
+    """이름은 왔지만 사번이 어긋난 경우 — 값도 사유도 함께 보여야 한다."""
+    line = handler.format_identity_line(
+        {"emp_no": "12345", "name": "김철수", "dept": "총무팀",
+         "status": "empno-mismatch", "detail": "응답 EMP_NO=99999"}, "")
+    assert "김철수" in line and "empno-mismatch" in line and "99999" in line
+
+
+def test_detail_has_a_longer_cap_but_still_capped():
+    """사유는 URL·본문 조각을 담아 길지만, 로그 한 줄을 밀어내지는 못한다."""
+    got = handler.read_client_identity(_Headers({"x-gtas-identity-detail": "가" * 500}))
+    assert len(got["detail"]) == handler._IDENTITY_DETAIL_MAX_LEN
+    assert handler._IDENTITY_DETAIL_MAX_LEN > handler._IDENTITY_MAX_LEN
+
+
+def test_detail_is_sanitized_like_every_other_value():
+    """사유도 클라가 만든 문자열이다 — 개행 주입 방어에서 빠지면 반쪽이 된다."""
+    forged = quote("http-401\n2026-09-03 [deepassist] WARNING: 위조", safe="")
+    got = handler.read_client_identity(_Headers({"x-gtas-identity-detail": forged}))
+    assert "\n" not in got["detail"] and "\r" not in got["detail"]
 
 
 def test_line_distinguishes_lookup_failure_from_no_report():

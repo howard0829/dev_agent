@@ -415,7 +415,9 @@ export class WSClient {
      *   서버에서 깨진다. 서버 `ws/handler.py`가 `unquote`로 되돌린다.
      * ⚠ 빈 값은 헤더 자체를 만들지 않는다 — 서버는 "헤더 없음"을 **미보고**로 읽는다.
      */
-    setIdentity(identity: { employeeNo: string; userName: string; department: string; status: string }): void {
+    setIdentity(identity: {
+        employeeNo: string; userName: string; department: string; status: string; detail?: string;
+    }): void {
         const h: Record<string, string> = {};
         const put = (key: string, value: string) => {
             const v = (value || '').trim();
@@ -425,6 +427,10 @@ export class WSClient {
         put('x-gtas-user-name', identity.userName);
         put('x-gtas-department', identity.department);
         put('x-gtas-identity-status', identity.status);
+        // ⚠ **실패 사유를 함께 보낸다.** 이 기능의 목적은 서버 로그로 파악하는 것인데, 사유가
+        //   클라 출력 채널에만 남으면 서버 쪽 사람은 `lookup-failed`만 보고 401인지 타임아웃인지
+        //   URL 오타인지 알 수 없어 사용자에게 로그를 물어봐야 한다(실제로 그랬다).
+        put('x-gtas-identity-detail', identity.detail || '');
         this.identityHeaders = h;
     }
 

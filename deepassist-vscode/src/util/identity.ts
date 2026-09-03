@@ -40,6 +40,24 @@ export interface ClientIdentity {
     userName: string;
     department: string;
     status: string;
+    /**
+     * 실패의 **구체적 사유**(성공이면 빈 문자열). `status`가 부류라면 이쪽은 그 안의 갈래다:
+     * `http-401` · `timeout` · `Failed to parse URL` · `data 키: EMP_NO,NAME_ENG` 등.
+     *
+     * ⚠ **이 필드가 있는 이유가 이 기능의 목적이다.** 서버 로그로 "누가 붙었나"를 보는 사람이
+     *   `lookup-failed`만 받으면 401인지 타임아웃인지 URL 오타인지 알 수 없고, 결국 사용자에게
+     *   "출력 채널을 열어 읽어 달라"고 부탁해야 한다 — 그러면 서버 로그에 남기는 의미가 없다.
+     *   클라에만 남기고 끝내지 말 것.
+     */
+    detail: string;
+}
+
+/** 조립된 URL을 사유에 붙인다 — 서버 로그에서 "URL 자체가 틀렸다"가 즉시 갈린다. */
+const MAX_DETAIL_LEN = 60;
+
+function detailOf(reason: string, url?: string): string {
+    const where = url ? ` @${url}` : '';
+    return `${reason}${where}`.slice(0, MAX_DETAIL_LEN);
 }
 
 const WHOAMI_TIMEOUT_MS = 3000;
@@ -144,7 +162,7 @@ function lastSegment(raw: string): string {
  */
 export async function lookupDirectory(
     baseUrl: string, employeeNo: string, logger?: Logger,
-): Promise<{ userName: string; department: string; status: string }> {
+): Promise<{ userName: string; department: string; status: string; detail: string }> {
     const empty = { userName: '', department: '' };
     const url = `${baseUrl.replace(/\/+$/, '')}/${encodeURIComponent(employeeNo)}`;
     const controller = new AbortController();
@@ -164,11 +182,15 @@ export async function lookupDirectory(
         body = buf.toString('utf8');
         if (!res.ok) {
             logger?.log(`⚠️ 신원 조회 HTTP ${res.status} — ${url}`);
-            return { ...empty, status: 'lookup-failed' };
+            return { ...empty, status: 'lookup-failed', detail: detailOf(`http-${res.status}`, url) };
         }
     } catch (e: any) {
-        logger?.log(`⚠️ 신원 조회 실패(${e?.name === 'AbortError' ? '타임아웃' : e?.message || e}) — ${url}`);
-        return { ...empty, status: 'lookup-failed' };
+        // ⚠ 사유를 **분류하지 않고 원문을 남긴다.** `Failed to parse URL`(스킴 누락)·
+        //   `unable to verify the first certificate`(사내 CA)·`ENOTFOUND`(DNS)가 전부 여기로
+        //   오는데, 이들을 하나로 뭉치면 서버 로그에서 갈리지 않는다.
+        const reason = e?.name === 'AbortError' ? 'timeout' : String(e?.message || e);
+        logger?.log(`⚠️ 신원 조회 실패(${reason}) — ${url}`);
+        return { ...empty, status: 'lookup-failed', detail: detailOf(reason, url) };
     } finally {
         clearTimeout(timer);
     }
@@ -178,8 +200,10 @@ export async function lookupDirectory(
         parsed = JSON.parse(body);
     } catch {
         // 본문 앞부분을 남긴다 — 로그인 리다이렉트·차단 페이지가 가장 흔한 실패 형태다.
-        logger?.log(`⚠️ 신원 조회 응답이 JSON이 아님 — 앞 200자: ${body.slice(0, 200).replace(/\s+/g, ' ')}`);
-        return { ...empty, status: 'not-json' };
+        const head = body.slice(0, 200).replace(/\s+/g, ' ').trim();
+        logger?.log(`⚠️ 신원 조회 응답이 JSON이 아님 — 앞 200자: ${head}`);
+        // 서버 로그에는 본문 앞부분을 짧게라도 보낸다 — 로그인 페이지인지 빈 응답인지 갈린다.
+        return { ...empty, status: 'not-json', detail: detailOf(head || '(빈 응답)') };
     }
 
     const d = parsed?.data;
@@ -189,7 +213,7 @@ export async function lookupDirectory(
         // 스키마가 바뀌었을 때 진단이 한 줄로 끝나야 한다 — 실제 키 목록을 남긴다.
         const keys = d && typeof d === 'object' ? Object.keys(d).join(',') : `(data 없음: ${typeof parsed})`;
         logger?.log(`⚠️ 신원 조회 응답에 NAME_KOR/DEPT_NAME_KOR 없음 — data 키: ${keys}`);
-        return { ...empty, status: 'fields-missing' };
+        return { ...empty, status: 'fields-missing', detail: detailOf(keys) };
     }
 
     // 되돌아온 EMP_NO를 조회에 쓴 사번과 대조한다 — 공짜로 얻는 sanity check이고, 리다이렉트나
@@ -197,9 +221,9 @@ export async function lookupDirectory(
     const echo = String(d?.EMP_NO ?? '').trim();
     if (echo && echo !== employeeNo) {
         logger?.log(`⚠️ 신원 조회 사번 불일치 — 요청 ${employeeNo} / 응답 ${echo}`);
-        return { userName, department, status: 'empno-mismatch' };
+        return { userName, department, status: 'empno-mismatch', detail: detailOf(`응답 EMP_NO=${echo}`) };
     }
-    return { userName, department, status: 'ok' };
+    return { userName, department, status: 'ok', detail: '' };
 }
 
 /**
@@ -217,7 +241,7 @@ export async function resolveIdentity(
     const employeeNo = await resolveEmployeeNo(logger);
     if (!employeeNo) {
         logger?.log('⚠️ OS 계정명을 확인하지 못했습니다 — 신원 미보고로 접속합니다');
-        return { employeeNo: '', userName: '', department: '', status: 'no-account' };
+        return { employeeNo: '', userName: '', department: '', status: 'no-account', detail: '' };
     }
 
     const { url, source } = resolveDirectoryUrl();
@@ -225,7 +249,7 @@ export async function resolveIdentity(
         // 기능 off — 사번만 보고한다. 경고가 아니다(URL을 안 넣은 배포가 정상 상태다).
         // ⚠ 캐시하지 않는다. 설정을 넣는 순간 다음 리로드부터 바로 조회가 나가야 한다.
         logger?.log(`신원: 사번 ${employeeNo} · 디렉토리 URL 미설정 — 이름/부서는 보고하지 않습니다`);
-        return { employeeNo, userName: '', department: '', status: 'no-url' };
+        return { employeeNo, userName: '', department: '', status: 'no-url', detail: '' };
     }
 
     const cached = context.globalState.get<CacheEntry>(CACHE_KEY);

@@ -105,7 +105,58 @@ test('data 아래 한 겹에서 이름·부서를 읽는다', async () => {
     const { lookupDirectory, undici } = load();
     undici.state.respond = reply(okBody());
     const got = await lookupDirectory(DIR_URL, '12345');
-    assert.deepStrictEqual(got, { userName: '홍길동', department: '개발1팀', status: 'ok' });
+    assert.deepStrictEqual(got, { userName: '홍길동', department: '개발1팀', status: 'ok', detail: '' });
+});
+
+// ── 실패 사유가 서버까지 갈 수 있는가 ──────────────────────────────────────
+//
+// status는 부류(`lookup-failed`)이고 detail은 그 안의 갈래다. detail이 비면 서버 로그를 보는
+// 사람은 401인지 타임아웃인지 URL 오타인지 알 수 없어 사용자에게 출력 채널을 물어봐야 한다 —
+// 실제로 그렇게 막혔다. 그래서 **실패 경로마다 detail이 비지 않는지**를 고정한다.
+
+test('HTTP 상태가 detail에 담긴다', async () => {
+    const { lookupDirectory, undici } = load();
+    undici.state.respond = reply('nope', { ok: false, status: 401 });
+    const got = await lookupDirectory(DIR_URL, '12345');
+    assert.match(got.detail, /http-401/);
+});
+
+test('조립된 URL이 detail에 담긴다 — URL 자체가 틀린 경우가 갈리게', async () => {
+    const { lookupDirectory, undici } = load();
+    undici.state.respond = reply('nope', { ok: false, status: 404 });
+    const got = await lookupDirectory(DIR_URL, '12345');
+    assert.match(got.detail, /12345/);
+});
+
+test('네트워크 예외는 원문을 detail에 남긴다 — 부류로 뭉개지 않는다', async () => {
+    const { lookupDirectory, undici } = load();
+    undici.state.respond = () => { throw new Error('Failed to parse URL'); };
+    const got = await lookupDirectory(DIR_URL, '12345');
+    assert.match(got.detail, /Failed to parse URL/);
+});
+
+test('필드 누락은 실제 키 목록을 detail에 담는다', async () => {
+    const { lookupDirectory, undici } = load();
+    undici.state.respond = reply(JSON.stringify({ data: { EMP_NO: '12345', NAME_ENG: 'Hong' } }));
+    const got = await lookupDirectory(DIR_URL, '12345');
+    assert.match(got.detail, /NAME_ENG/);
+});
+
+test('모든 실패 경로가 비어 있지 않은 detail을 준다', async () => {
+    const cases = [
+        ['http', reply('x', { ok: false, status: 500 })],
+        ['throw', () => { throw new Error('ENOTFOUND'); }],
+        ['not-json', reply('<html>login</html>')],
+        ['fields', reply(JSON.stringify({ data: { X: 1 } }))],
+        ['mismatch', reply(okBody({ EMP_NO: '99999' }))],
+    ];
+    for (const [label, respond] of cases) {
+        const { lookupDirectory, undici } = load();
+        undici.state.respond = respond;
+        const got = await lookupDirectory(DIR_URL, '12345');
+        assert.notStrictEqual(got.status, 'ok', `${label}: 성공으로 분류됐다`);
+        assert.ok(got.detail, `${label}: detail이 비었다 — 서버 로그에서 원인을 알 수 없다`);
+    }
 });
 
 test('최상위에만 필드가 있으면 fields-missing이다 — 스키마를 추측하지 않는다', async () => {
