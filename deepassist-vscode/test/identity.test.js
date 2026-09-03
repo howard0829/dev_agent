@@ -42,7 +42,38 @@ const reply = (body, { ok = true, status = 200 } = {}) => () => ({
     arrayBuffer: async () => Buffer.from(body, 'utf8'),
 });
 
-function load({ username = 'CORP\\12345' } = {}) {
+/**
+ * `dgram` 최소 대역 — **UDP 패킷은 나가지 않는다**(실제 코드도 그렇다: connect는 커널
+ * 라우팅 조회일 뿐이다). 여기서 고정하려는 것은 "어디로 조회했고 무엇을 답으로 썼는가"다.
+ */
+function fakeDgram({ localAddress = '', fail = false } = {}) {
+    const state = { connects: [] };
+    return {
+        state,
+        mod: {
+            createSocket: (type) => {
+                const handlers = {};
+                return {
+                    on: (ev, cb) => { handlers[ev] = cb; },
+                    connect: (port, host, cb) => {
+                        state.connects.push({ type, port, host });
+                        setImmediate(() => {
+                            if (fail || !localAddress) {
+                                handlers.error?.(new Error('ENETUNREACH'));
+                                return;
+                            }
+                            cb();
+                        });
+                    },
+                    address: () => ({ address: localAddress }),
+                    close: () => { },
+                };
+            },
+        },
+    };
+}
+
+function load({ username = 'CORP\\12345', nets = {}, dgram = fakeDgram() } = {}) {
     const undici = makeUndici();
     // ⚠ `tls`·`child_process`·`fs`도 모킹한다. 번들에 함께 들어오는 `http-dispatcher`가 CA 풀을
     //   조립하려고 **OS 인증서 저장소를 실제로 읽기** 때문이다 — Windows에서는 PowerShell로
@@ -50,13 +81,14 @@ function load({ username = 'CORP\\12345' } = {}) {
     //   대상은 사번 추출과 응답 파싱이고, CA 조립은 그 대상이 아니다.
     const { mod, vscode } = loadTs('util/identity.ts', {
         undici: undici.mod,
-        os: { userInfo: () => ({ username }) },
+        os: { userInfo: () => ({ username }), networkInterfaces: () => nets },
+        dgram: dgram.mod,
         tls: { rootCertificates: [] },
         child_process: { execFile: (_c, _a, _o, cb) => cb(new Error('mocked')) },
         fs: { readFileSync: () => { throw new Error('mocked'); } },
     });
     vscode.__reset();
-    return { ...mod, undici, vscode };
+    return { ...mod, undici, vscode, dgram };
 }
 
 const DIR_URL = 'https://hr.corp.example/api/emp';
@@ -311,4 +343,88 @@ test('URL이 없으면 캐시를 쓰지도 남기지도 않는다 — 설정 즉
     assert.strictEqual(got.employeeNo, '12345');
     assert.strictEqual(ctx.globalState.get(CACHE_KEY), undefined, 'no-url을 캐시했다');
     assert.strictEqual(undici.state.urls.length, 0);
+});
+
+
+// ── 내부(사설) IP ───────────────────────────────────────────────────────────
+//
+// 서버 로그의 peer 주소는 NAT·프록시·VPN을 지나면 게이트웨이 주소라 "어느 자리에서 붙었나"를
+// 잃는다. 그래서 클라가 자기 내부 IP를 함께 보고한다. 여기서 막는 것 셋:
+//   ① **추측으로 고르는 것.** 인터페이스가 여럿인 PC(WSL·Docker·VPN)에서 어느 것이 실제
+//      경로인지는 목록만 봐서는 알 수 없다 — 서버로 나가는 경로를 커널에 직접 묻는다.
+//   ② **폴백이 가상 어댑터를 고르는 것.** 라우팅 조회가 안 될 때 `172.17.0.1`(도커)이
+//      "이 사람의 자리"로 로그에 남으면 조용히 틀린 단서가 된다.
+//   ③ **IP가 캐시에 굳는 것.** 사번·이름·부서와 달리 접속마다 바뀌는 값이다.
+
+const DOCKER_NETS = {
+    'docker0': [{ address: '172.17.0.1', family: 'IPv4', internal: false }],
+    '이더넷': [{ address: '10.20.30.40', family: 'IPv4', internal: false }],
+    'lo': [{ address: '127.0.0.1', family: 'IPv4', internal: true }],
+};
+
+test('내부 IP는 서버로 나가는 경로를 커널에 물어 정한다 — 목록에서 추측하지 않는다', async () => {
+    const { resolveIdentity, dgram } = load({
+        nets: DOCKER_NETS,                                   // ⚠ 목록에는 도커가 먼저 있다
+        dgram: fakeDgram({ localAddress: '10.20.30.40' }),
+    });
+    const got = await resolveIdentity(fakeContext(), null, 'ws://192.0.2.10:8000/ws');
+    assert.strictEqual(got.localIp, '10.20.30.40');
+    assert.deepStrictEqual(
+        dgram.state.connects.map((c) => c.host), ['192.0.2.10'],
+        '서버 호스트가 아닌 곳으로 라우팅을 물었다');
+});
+
+test('라우팅 조회가 실패하면 인터페이스 목록으로 폴백한다 — 가상 어댑터는 후순위', async () => {
+    const { resolveIdentity } = load({ nets: DOCKER_NETS, dgram: fakeDgram({ fail: true }) });
+    const got = await resolveIdentity(fakeContext(), null, 'ws://192.0.2.10:8000/ws');
+    assert.strictEqual(got.localIp, '10.20.30.40', '도커 브리지를 사람의 자리로 골랐다');
+});
+
+test('링크로컬(169.254)과 루프백은 후보가 아니다 — 주소를 못 받은 상태다', async () => {
+    const { resolveIdentity } = load({
+        nets: {
+            'Wi-Fi': [{ address: '169.254.10.1', family: 'IPv4', internal: false }],
+            'lo': [{ address: '127.0.0.1', family: 'IPv4', internal: true }],
+        },
+        dgram: fakeDgram({ fail: true }),
+    });
+    const got = await resolveIdentity(fakeContext(), null, 'ws://192.0.2.10:8000/ws');
+    assert.strictEqual(got.localIp, '', 'APIPA/루프백을 내부 IP로 보고했다');
+});
+
+test('⚠ 내부 IP는 캐시되지 않는다 — 어제 자리의 주소가 오늘 로그에 찍히면 안 된다', async () => {
+    const first = loadWithUrl();
+    first.undici.state.respond = reply(okBody());
+    const ctx = fakeContext();
+    // 1) 라우팅 조회가 안 되는 상태로 한 번 — 캐시가 만들어진다.
+    const a = await first.resolveIdentity(ctx, null, 'ws://192.0.2.10:8000/ws');
+    assert.strictEqual(a.localIp, '');
+
+    // 2) 자리를 옮겼다(IP가 생겼다). 이름·부서는 캐시가 답하지만 IP는 새 값이어야 한다.
+    const moved = load({ dgram: fakeDgram({ localAddress: '10.99.99.99' }) });
+    moved.vscode.__state.config['gtas.directoryUrl'] = DIR_URL;
+    moved.undici.state.respond = reply(okBody());
+    const b = await moved.resolveIdentity(ctx, null, 'ws://192.0.2.10:8000/ws');
+    assert.strictEqual(b.userName, '홍길동');
+    assert.strictEqual(b.localIp, '10.99.99.99', '캐시된(빈) IP가 새 주소를 덮었다');
+    assert.strictEqual(
+        ctx.globalState.get(CACHE_KEY).identity.localIp, '',
+        'IP가 globalState에 굳었다 — 다음 접속이 옛 주소를 들고 나간다');
+});
+
+test('사번을 못 얻어도 내부 IP는 보고한다 — 한 조각이라도 자리를 짚게', async () => {
+    const { resolveIdentity } = load({
+        username: '', dgram: fakeDgram({ localAddress: '10.20.30.40' }),
+    });
+    const got = await resolveIdentity(fakeContext(), null, 'ws://192.0.2.10:8000/ws');
+    assert.strictEqual(got.status, 'no-account');
+    assert.strictEqual(got.localIp, '10.20.30.40');
+});
+
+test('서버 URL 파싱 — 스킴·포트·경로를 떼고 호스트만 남긴다', () => {
+    const { hostOfUrl } = load();
+    assert.strictEqual(hostOfUrl('ws://10.1.2.3:8000/ws'), '10.1.2.3');
+    assert.strictEqual(hostOfUrl('https://gtas.corp.example/ws'), 'gtas.corp.example');
+    assert.strictEqual(hostOfUrl('10.1.2.3:8000'), '10.1.2.3');
+    assert.strictEqual(hostOfUrl(''), '');
 });

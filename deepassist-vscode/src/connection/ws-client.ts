@@ -416,7 +416,8 @@ export class WSClient {
      * ⚠ 빈 값은 헤더 자체를 만들지 않는다 — 서버는 "헤더 없음"을 **미보고**로 읽는다.
      */
     setIdentity(identity: {
-        employeeNo: string; userName: string; department: string; status: string; detail?: string;
+        employeeNo: string; userName: string; department: string; status: string;
+        detail?: string; localIp?: string;
     }): void {
         const h: Record<string, string> = {};
         const put = (key: string, value: string) => {
@@ -431,6 +432,10 @@ export class WSClient {
         //   클라 출력 채널에만 남으면 서버 쪽 사람은 `lookup-failed`만 보고 401인지 타임아웃인지
         //   URL 오타인지 알 수 없어 사용자에게 로그를 물어봐야 한다(실제로 그랬다).
         put('x-gtas-identity-detail', identity.detail || '');
+        // ⚠ **내부(사설) IP를 함께 보낸다.** 서버가 소켓에서 읽는 peer 주소는 NAT·프록시·VPN을
+        //   지나면 게이트웨이 주소가 되어 "어느 자리에서 붙었나"를 잃는다 — 사번 옆에 남길
+        //   주소는 클라가 직접 보고한 이 값이다(서버는 둘을 나란히 찍어 대조할 수 있다).
+        put('x-gtas-client-ip', identity.localIp || '');
         this.identityHeaders = h;
     }
 

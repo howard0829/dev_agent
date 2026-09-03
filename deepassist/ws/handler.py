@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import time
 from urllib.parse import unquote
 
@@ -106,12 +107,25 @@ _IDENTITY_HEADERS = {
     #   타임아웃인지 URL 오타인지 갈리지 않고, 사용자에게 클라 출력 채널을 열어 읽어 달라고
     #   부탁해야 한다 — 그러면 서버 로그에 남기는 이 기능의 의미가 없어진다.
     "detail": "x-gtas-identity-detail",
+    # 클라 PC의 **내부(사설) IP**. 소켓에서 보이는 peer 주소와 **다른 값이다** —
+    # NAT·프록시·VPN을 지나면 peer는 게이트웨이 주소라 "누가 어느 자리에서 붙었나"를 잃는다.
+    # 둘을 나란히 찍어 대조할 수 있게 클라가 보고한 값을 그대로 받는다.
+    "client_ip": "x-gtas-client-ip",
 }
 
 # 로그 한 줄에 넣을 값의 상한. 넘치면 잘라 낸다 — 길이 자체가 방어 대상이다.
 _IDENTITY_MAX_LEN = 64
 # 사유는 URL·응답 본문 조각을 담아 조금 길다. 그래도 상한은 둔다(한 줄을 밀어내지 못하게).
 _IDENTITY_DETAIL_MAX_LEN = 120
+# IPv6 최대 표기 길이(45자) + zone id 여유. 이름표가 `내부IP`인 자리에 문장이 들어오지 못하게.
+_IDENTITY_IP_MAX_LEN = 48
+# ⚠ **IP 자리에는 IP 모양만 넣는다.** 값은 클라가 만든 문자열이라, 제어문자를 지워도
+#   `내부IP 아무말이나`처럼 이름표를 단 임의 텍스트가 로그 줄에 들어올 수 있다. 정확한
+#   IP 검증(주소 파싱)까지 하지 않는 것은 의도다 — 여기서 하려는 일은 **인증이 아니라
+#   로그 줄의 형태 보전**이고, zone id(`%eth0`)나 미래 표기를 서버가 앞질러 거절하면
+#   관측 자체가 사라진다. 주소부는 문자 집합만 좁히고, `%` 뒤 zone id는 인터페이스
+#   이름이라 임의 낱말을 허용한다(공백이 없다는 것만으로 로그 줄은 지켜진다).
+_IDENTITY_IP_RE = re.compile(r"^[0-9A-Fa-f.:]+(?:%[A-Za-z0-9_.-]+)?$")
 
 
 def _clean_identity_value(raw: str, max_len: int = _IDENTITY_MAX_LEN) -> str:
@@ -136,21 +150,41 @@ def read_client_identity(headers) -> dict:
     조회·파싱은 **클라이언트가 이미 끝냈다** — 서버는 받아서 정리하고 로그에 남길 뿐이다.
     구버전 확장은 이 헤더가 없고, 그것도 정보다(미보고).
     """
+    caps = {"detail": _IDENTITY_DETAIL_MAX_LEN, "client_ip": _IDENTITY_IP_MAX_LEN}
     out: dict = {}
     for key, header in _IDENTITY_HEADERS.items():
-        cap = _IDENTITY_DETAIL_MAX_LEN if key == "detail" else _IDENTITY_MAX_LEN
         try:
-            value = _clean_identity_value(headers.get(header, ""), cap)
+            value = _clean_identity_value(headers.get(header, ""), caps.get(key, _IDENTITY_MAX_LEN))
         except Exception:        # noqa: BLE001 — 헤더 접근 실패가 접속을 막으면 안 된다
+            value = ""
+        if key == "client_ip" and value and not _IDENTITY_IP_RE.match(value):
+            # 버리되 조용히 버리지 않는다 — 클라가 이상한 값을 보내고 있다는 사실이 정보다.
+            logger.warning("접속 신원: 내부 IP 헤더가 IP 모양이 아니어서 버림 — %r", value[:32])
             value = ""
         if value:
             out[key] = value
     return out
 
 
+def _format_where(identity: dict, peer: str) -> str:
+    """접속 위치 꼬리표 — 클라가 보고한 **내부 IP**와 소켓에서 본 **peer**를 나란히 찍는다.
+
+    ⚠ **둘이 같아 보여도 합치지 않는다.** 값이 같다는 것은 "사이에 NAT이 없다"는 정보이고,
+      다르면 "프록시/VPN을 지났다"는 정보다 — 한쪽만 남기면 그 구분이 사라진다. 이름표를
+      붙이는 이유도 같다: IP 두 개가 라벨 없이 나란히 있으면 어느 쪽이 무엇인지 갈리지 않는다.
+    """
+    parts = []
+    client_ip = identity.get("client_ip", "")
+    if client_ip:
+        parts.append(f"내부IP {client_ip}")
+    if peer:
+        parts.append(f"peer {peer}")
+    return f" ({' · '.join(parts)})" if parts else ""
+
+
 def format_identity_line(identity: dict, peer: str) -> str:
     """접속 로그 한 줄. uvicorn의 `connection open` **바로 다음**에 찍힌다."""
-    where = f" ({peer})" if peer else ""
+    where = _format_where(identity, peer)
     emp_no = identity.get("emp_no", "")
     if not emp_no:
         return f"접속 — 신원 미보고(구버전 확장 또는 조회 불가){where}"

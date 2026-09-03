@@ -469,7 +469,9 @@ export async function activate(context: vscode.ExtensionContext) {
     //   사번은 `os.userInfo()`라 스폰이 없고, 디렉토리 조회는 캐시가 있으면 즉시다 — 최초 설치
     //   직후 한 번만 왕복(상한 3s)이 있다. 실패해도 그대로 접속한다(관측용 부가 기능이다).
     try {
-        wsClient.setIdentity(await resolveIdentity(context, logger));
+        // ⚠ `wsUrl`을 넘기는 이유: 내부 IP를 **서버로 나가는 경로의 출발지 주소**로 정한다
+        //   (인터페이스 목록에서 추측하지 않는다 — `util/identity.ts` `probeLocalIp`).
+        wsClient.setIdentity(await resolveIdentity(context, logger, wsUrl || serverUrl));
     } catch (e: any) {
         logger.log(`⚠️ 신원 해석 실패 — 신원 미보고로 접속합니다: ${e?.message || e}`);
     }

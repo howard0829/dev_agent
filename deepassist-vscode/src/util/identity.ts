@@ -13,6 +13,7 @@
  *   원인을 짚을 수 있다(`util/workspace-metadata.ts`의 `null` vs `{}` 구분과 같은 이유).
  */
 
+import * as dgram from 'dgram';
 import * as os from 'os';
 import * as vscode from 'vscode';
 import { fetch as undiciFetch } from 'undici';
@@ -50,6 +51,15 @@ export interface ClientIdentity {
      *   클라에만 남기고 끝내지 말 것.
      */
     detail: string;
+    /**
+     * 이 PC의 **내부(사설) IP**. 서버가 소켓에서 보는 주소(peer)와 다를 수 있어 따로 보고한다 —
+     * NAT·프록시·VPN을 지나면 peer는 게이트웨이 주소가 되어 "어느 자리에서 붙었나"를 잃는다.
+     *
+     * ⚠ 값은 **캐시하지 않는다**(사번·이름·부서와 다른 점). Wi-Fi↔유선 전환·VPN 접속으로
+     *   접속마다 바뀌는 살아 있는 사실이라, 12시간 전 주소를 로그에 찍으면 오히려 틀린 단서가
+     *   된다. I/O도 사실상 없으므로 매번 다시 구한다 — `resolveIdentity`가 캐시 위에 덮어쓴다.
+     */
+    localIp: string;
 }
 
 /** 조립된 URL을 사유에 붙인다 — 서버 로그에서 "URL 자체가 틀렸다"가 즉시 갈린다. */
@@ -226,6 +236,139 @@ export async function lookupDirectory(
     return { userName, department, status: 'ok', detail: '' };
 }
 
+// ── 내부(사설) IP ───────────────────────────────────────────────────────────
+
+/**
+ * 라우팅 조회 상한. UDP `connect()`는 **패킷을 보내지 않고** 커널 라우팅 테이블만 참조하므로
+ * 호스트가 IP 리터럴이면 즉시 끝난다. 상한이 필요한 경우는 호스트가 이름이라 DNS를 타는 때뿐.
+ */
+const LOCAL_IP_PROBE_TIMEOUT_MS = 1000;
+
+/**
+ * 가상 어댑터 이름 패턴. **폴백 경로에서만** 쓰는 후순위 힌트다 — WSL·Docker·VirtualBox가
+ * 깔린 개발 PC는 사설 대역 주소를 여러 개 갖고 있어, 이름을 안 보면 `172.17.0.1`(도커 브리지)
+ * 같은 값이 "이 사람의 자리"로 로그에 남는다. ⚠ 배제가 아니라 정렬이다 — 이 패턴만 남는
+ * 환경도 있고, 그때는 그 값이라도 있는 편이 낫다.
+ */
+const VIRTUAL_ADAPTER_RE = /vEthernet|Virtual|VMware|VMnet|Docker|WSL|Hyper-?V|Loopback|utun|^tun\d|^tap\d|^br-|^veth|^docker/i;
+
+/** RFC1918 사설 대역인가. 로그의 이름표가 `내부IP`라서, 이 판정이 정렬 1순위다. */
+export function isPrivateIPv4(ip: string): boolean {
+    const p = (ip || '').split('.');
+    if (p.length !== 4) return false;
+    if (!p.every((x) => /^\d{1,3}$/.test(x))) return false;
+    const n = p.map(Number);
+    if (n.some((x) => x > 255)) return false;
+    if (n[0] === 10) return true;
+    if (n[0] === 172 && n[1] >= 16 && n[1] <= 31) return true;
+    if (n[0] === 192 && n[1] === 168) return true;
+    return false;
+}
+
+/** `ws://10.1.2.3:8000/ws` → `10.1.2.3`. 파싱 실패는 빈 문자열(폴백으로 넘어간다). */
+export function hostOfUrl(raw: string): string {
+    const s = (raw || '').trim();
+    if (!s) return '';
+    try {
+        return new URL(s).hostname.replace(/^\[|\]$/g, '');
+    } catch { /* 스킴 없는 값 등 — 정규식으로 한 번 더 */ }
+    const m = s.match(/^(?:[a-z][a-z0-9+.-]*:\/\/)?(\[[^\]]+\]|[^/:?#]+)/i);
+    return m ? (m[1] || '').replace(/^\[|\]$/g, '') : '';
+}
+
+/**
+ * **서버로 나갈 때 커널이 고르는 출발지 주소**를 그대로 얻는다.
+ *
+ * UDP 소켓을 서버 호스트로 `connect()`하면 커널이 라우팅 테이블을 조회해 출발지 주소를
+ * 확정하지만 **패킷은 한 바이트도 나가지 않는다**(연결 없는 프로토콜이다). 즉 네트워크에
+ * 아무 흔적 없이 "이 서버에 붙을 때 내 주소는 무엇인가"의 정답을 얻는다.
+ *
+ * ⚠ **이 경로가 1순위인 이유는 추측이 없기 때문이다.** 인터페이스 목록에서 고르는 방식은
+ *   Wi-Fi·유선·VPN·도커 브리지가 함께 있는 PC에서 어느 것이 실제 경로인지 알 수 없고,
+ *   어댑터 이름 패턴 같은 휴리스틱으로 메우게 된다(그건 폴백 `pickInterfaceIp`의 일이다).
+ *
+ * ⚠ **미확인 항목(정직하게 남긴다):** `connect()`는 소켓을 임의 포트에 암시적으로 bind한다.
+ *   사내 Windows에서 방화벽/EDR이 그 bind에 반응할 가능성은 실기로 확인하지 못했다 — 만약
+ *   막히면 `error`로 떨어져 폴백이 답하므로 **기능이 죽지는 않는다**. 배포 후 클라 출력
+ *   채널에 "인터페이스 목록에서 선택"이 광범위하게 찍히면 이 전제부터 의심할 것.
+ */
+export async function probeLocalIp(serverUrl: string, logger?: Logger): Promise<string> {
+    const host = hostOfUrl(serverUrl);
+    if (!host) return '';
+    return await new Promise<string>((resolve) => {
+        let sock: dgram.Socket | undefined;
+        let settled = false;
+        const finish = (value: string) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            try { sock?.close(); } catch { /* 이미 닫힘 */ }
+            resolve(value);
+        };
+        const timer = setTimeout(() => finish(''), LOCAL_IP_PROBE_TIMEOUT_MS);
+        try {
+            sock = dgram.createSocket(host.includes(':') ? 'udp6' : 'udp4');
+            // ⚠ 에러를 삼키지 않고 폴백으로 넘긴다 — DNS 실패·경로 없음이 전부 여기로 온다.
+            sock.on('error', (e: any) => {
+                logger?.log(`신원: 라우팅 기반 내부 IP 조회 실패(${e?.message || e}) — 인터페이스 목록으로 폴백합니다`);
+                finish('');
+            });
+            // 포트 53은 임의값이다. 연결하지 않으므로 무엇이 떠 있든 상관없다.
+            sock.connect(53, host, () => {
+                try { finish(String(sock!.address().address || '')); } catch { finish(''); }
+            });
+        } catch (e: any) {
+            logger?.log(`신원: 라우팅 기반 내부 IP 조회 불가(${e?.message || e}) — 인터페이스 목록으로 폴백합니다`);
+            finish('');
+        }
+    });
+}
+
+/**
+ * 폴백 — 인터페이스 목록에서 고른다. **라우팅 조회가 실패했을 때만** 쓴다.
+ *
+ * 순서는 ① 사설 대역 ② 가상 어댑터가 아닌 것. 링크로컬(169.254.x)은 "주소를 못 받았다"는
+ * 뜻이라 제외한다. 후보를 함께 돌려주는 것은 **로그에 전부 남기기 위해서다** — 고른 값이
+ * 엉뚱할 때 무엇을 두고 골랐는지가 없으면 원인을 짚을 수 없다.
+ */
+export function pickInterfaceIp(): { ip: string; candidates: string[] } {
+    const found: { name: string; ip: string }[] = [];
+    let nets: ReturnType<typeof os.networkInterfaces> = {};
+    try { nets = os.networkInterfaces(); } catch { return { ip: '', candidates: [] }; }
+    for (const [name, addrs] of Object.entries(nets || {})) {
+        for (const a of addrs || []) {
+            // Node 18+는 family가 숫자 4/6일 수 있다(그 전엔 문자열) — 둘 다 받는다.
+            const fam = typeof (a as any).family === 'string' ? (a as any).family : ((a as any).family === 4 ? 'IPv4' : 'IPv6');
+            if (fam !== 'IPv4' || a.internal) continue;
+            if (a.address.startsWith('169.254.')) continue;   // APIPA — 주소 획득 실패 상태다
+            found.push({ name, ip: a.address });
+        }
+    }
+    const rank = (c: { name: string; ip: string }) =>
+        (isPrivateIPv4(c.ip) ? 0 : 2) + (VIRTUAL_ADAPTER_RE.test(c.name) ? 1 : 0);
+    found.sort((a, b) => rank(a) - rank(b));
+    return { ip: found[0]?.ip || '', candidates: found.map((c) => `${c.name}=${c.ip}`) };
+}
+
+/**
+ * 이 PC의 내부 IP. 라우팅 조회를 먼저 하고, 안 되면 인터페이스 목록에서 고른다.
+ *
+ * ⚠ **어느 경로가 답했는지 로그에 남긴다.** `os.userInfo()` vs `whoami`와 같은 이유 —
+ *   나중에 "IP가 이상하다"는 신고가 왔을 때 정답(라우팅)인지 추측(휴리스틱)인지가 갈려야 한다.
+ */
+export async function resolveLocalIp(serverUrl: string, logger?: Logger): Promise<string> {
+    const routed = await probeLocalIp(serverUrl, logger);
+    if (routed) return routed;
+    const { ip, candidates } = pickInterfaceIp();
+    if (!ip) {
+        logger?.log('⚠️ 내부 IP를 확인하지 못했습니다 — IP 미보고로 접속합니다');
+        return '';
+    }
+    logger?.log(`신원: 내부 IP ${ip}(인터페이스 목록에서 선택) — 후보: ${candidates.join(', ') || '(없음)'}`);
+    return ip;
+}
+
+
 /**
  * 신원을 해석한다(캐시 우선). 성공하면 12시간, 실패하면 10분간 캐시가 답한다.
  *
@@ -236,20 +379,26 @@ export async function lookupDirectory(
  *   그것 없이는 캐시를 볼 수 없고, URL이 아예 없으면 캐시를 읽을 이유도 쓸 이유도 없다.
  */
 export async function resolveIdentity(
-    context: vscode.ExtensionContext, logger?: Logger,
+    context: vscode.ExtensionContext, logger?: Logger, serverUrl: string = '',
 ): Promise<ClientIdentity> {
+    // ⚠ **캐시보다 먼저, 그리고 캐시와 무관하게 구한다.** 내부 IP는 접속 순간의 사실이고
+    //   사번·이름·부서와 수명이 다르다 — 캐시에서 꺼내 쓰면 어제 자리의 주소가 오늘 로그에
+    //   찍힌다. 모든 return 경로가 이 값을 실어야 하므로 위치도 여기다.
+    const localIp = await resolveLocalIp(serverUrl, logger);
+
     const employeeNo = await resolveEmployeeNo(logger);
     if (!employeeNo) {
         logger?.log('⚠️ OS 계정명을 확인하지 못했습니다 — 신원 미보고로 접속합니다');
-        return { employeeNo: '', userName: '', department: '', status: 'no-account', detail: '' };
+        return { employeeNo: '', userName: '', department: '', status: 'no-account', detail: '', localIp };
     }
 
     const { url, source } = resolveDirectoryUrl();
     if (!url) {
         // 기능 off — 사번만 보고한다. 경고가 아니다(URL을 안 넣은 배포가 정상 상태다).
         // ⚠ 캐시하지 않는다. 설정을 넣는 순간 다음 리로드부터 바로 조회가 나가야 한다.
-        logger?.log(`신원: 사번 ${employeeNo} · 디렉토리 URL 미설정 — 이름/부서는 보고하지 않습니다`);
-        return { employeeNo, userName: '', department: '', status: 'no-url', detail: '' };
+        logger?.log(`신원: 사번 ${employeeNo} · 내부 IP ${localIp || '미확인'}`
+            + ` · 디렉토리 URL 미설정 — 이름/부서는 보고하지 않습니다`);
+        return { employeeNo, userName: '', department: '', status: 'no-url', detail: '', localIp };
     }
 
     const cached = context.globalState.get<CacheEntry>(CACHE_KEY);
@@ -264,16 +413,20 @@ export async function resolveIdentity(
                     + ` — ${left}분 뒤 재시도합니다(즉시 다시 시도하려면 창을 리로드하지 말고`
                     + ` URL을 바꾸세요 — URL이 바뀌면 캐시가 무효가 됩니다)`);
             }
-            return cached.identity;
+            // ⚠ 캐시된 IP를 쓰지 않는다 — 지금 구한 값으로 덮는다(위 주석 참조).
+            return { ...cached.identity, localIp };
         }
     }
 
     const found = await lookupDirectory(url, employeeNo, logger);
-    const identity: ClientIdentity = { employeeNo, ...found };
+    const identity: ClientIdentity = { employeeNo, ...found, localIp };
     // 실패도 캐시한다 — 안 하면 60초 재연결 폴링마다 사내 URL을 두드린다. 다만 수명이 짧다.
+    // ⚠ IP는 **빈 값으로** 저장한다. 캐시에 굳으면 다음 접속이 옛 주소를 들고 나갈 위험이
+    //   있고(읽는 쪽에서 덮어쓰지만, 저장부터 안 하는 편이 계약이 분명하다), 이 값은 캐시의
+    //   목적(사내 디렉토리 폴링 억제)과 아무 관계가 없다.
     await context.globalState.update(
-        CACHE_KEY, { at: Date.now(), url, identity } satisfies CacheEntry);
+        CACHE_KEY, { at: Date.now(), url, identity: { ...identity, localIp: '' } } satisfies CacheEntry);
     logger?.log(`신원: 사번 ${employeeNo} · ${found.userName || '이름?'} · ${found.department || '부서?'}`
-        + ` [${found.status}] (URL 출처: ${source})`);
+        + ` · 내부 IP ${localIp || '미확인'} [${found.status}] (URL 출처: ${source})`);
     return identity;
 }

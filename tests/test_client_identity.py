@@ -40,6 +40,7 @@ def _headers(**kwargs) -> _Headers:
         "dept": "x-gtas-department",
         "status": "x-gtas-identity-status",
         "detail": "x-gtas-identity-detail",
+        "client_ip": "x-gtas-client-ip",
     }
     return _Headers({name_map[k]: quote(v, safe="") for k, v in kwargs.items()})
 
@@ -174,6 +175,71 @@ def test_line_does_not_invent_missing_half():
     line = handler.format_identity_line({"emp_no": "12345", "name": "홍길동", "status": "ok"}, "")
     assert "홍길동" in line
     assert "None" not in line and "?" not in line
+
+
+# ── 내부(사설) IP ───────────────────────────────────────────────────────────
+
+def test_client_ip_is_read_alongside_the_person():
+    """사번·이름·부서와 **같은 왕복**으로 온다 — 따로 오면 로그 한 줄에 못 합친다."""
+    got = handler.read_client_identity(
+        _headers(emp_no="12345", name="홍길동", dept="개발1팀", status="ok",
+                 client_ip="10.20.30.40"))
+    assert got["client_ip"] == "10.20.30.40"
+
+
+def test_non_ip_shaped_value_is_rejected():
+    """⚠ 이름표가 `내부IP`인 자리에 임의 문장이 들어오면 로그를 읽는 사람이 속는다.
+
+    제어문자 제거만으로는 못 막는다(공백·한글은 인쇄 가능 문자다) — 문자 집합을 좁혀야 한다.
+    """
+    got = handler.read_client_identity(
+        _Headers({"x-gtas-client-ip": quote("우리팀 최고 10.0.0.1", safe="")}))
+    assert "client_ip" not in got
+
+
+def test_ipv6_with_zone_id_survives():
+    """IPv6·zone id를 서버가 앞질러 거절하면 관측 자체가 사라진다."""
+    got = handler.read_client_identity(
+        _Headers({"x-gtas-client-ip": quote("fe80::1%eth0", safe="")}))
+    assert got["client_ip"] == "fe80::1%eth0"
+
+
+def test_line_shows_internal_ip_next_to_the_person():
+    """사용자가 요구한 것 — 사번·이름·부서 옆에 내부 IP가 함께 보여야 한다."""
+    line = handler.format_identity_line(
+        {"emp_no": "12345", "name": "홍길동", "dept": "개발1팀", "status": "ok",
+         "client_ip": "10.20.30.40"}, "203.0.113.5")
+    assert "12345" in line and "홍길동" in line and "개발1팀" in line
+    assert "10.20.30.40" in line
+
+
+def test_line_keeps_internal_ip_and_peer_distinguishable():
+    """⚠ 라벨이 없으면 IP 두 개 중 어느 쪽이 클라 보고인지 갈리지 않는다."""
+    line = handler.format_identity_line(
+        {"emp_no": "12345", "status": "ok", "client_ip": "10.20.30.40"}, "203.0.113.5")
+    assert "내부IP 10.20.30.40" in line
+    assert "peer 203.0.113.5" in line
+
+
+def test_same_internal_ip_and_peer_are_still_both_shown():
+    """같다는 것도 정보다(사이에 NAT이 없다) — 중복이라고 한쪽을 지우지 않는다."""
+    line = handler.format_identity_line(
+        {"emp_no": "12345", "status": "ok", "client_ip": "10.0.0.9"}, "10.0.0.9")
+    assert "내부IP 10.0.0.9" in line and "peer 10.0.0.9" in line
+
+
+def test_old_client_without_ip_header_still_logs_peer():
+    """⚠ 구버전 확장은 이 헤더가 없다 — 그때 꼬리표가 통째로 사라지면 회귀다."""
+    line = handler.format_identity_line(
+        {"emp_no": "12345", "name": "홍길동", "status": "ok"}, "10.0.0.9")
+    assert "peer 10.0.0.9" in line
+    assert "내부IP" not in line
+
+
+def test_unreported_identity_still_carries_the_ip():
+    """사번이 없어도 IP는 보고될 수 있다 — 그 한 조각이라도 남아야 자리를 짚는다."""
+    line = handler.format_identity_line({"client_ip": "10.20.30.40"}, "10.0.0.9")
+    assert "미보고" in line and "내부IP 10.20.30.40" in line
 
 
 # ── 세션 보관 + 로거 ────────────────────────────────────────────────────────
