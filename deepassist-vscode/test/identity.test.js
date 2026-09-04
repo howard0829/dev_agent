@@ -46,6 +46,36 @@ function makeUndici() {
     };
 }
 
+/**
+ * `child_process.spawn` 최소 대역 — curl 폴백용. 실제 프로세스는 뜨지 않는다.
+ *
+ * `scenario`가 `'missing'`이면 spawn이 `error`를 낸다(= curl 미설치). 그 밖엔
+ * `{ stdout, stderr, code }`를 그대로 흘려보낸다. `calls`에 인자를 남겨 **무엇으로 불렀는지**
+ * 까지 검사한다 — 폴백이 프록시를 몰래 타거나 `-k`로 검증을 끄면 여기서 걸린다.
+ */
+function fakeSpawn(scenario = { stdout: '', code: 0 }) {
+    const { EventEmitter } = require('node:events');
+    const calls = [];
+    const spawn = (exe, args) => {
+        calls.push({ exe, args });
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        child.kill = () => { };
+        if (scenario === 'missing') {
+            setImmediate(() => child.emit('error', new Error('ENOENT')));
+            return child;
+        }
+        setImmediate(() => {
+            if (scenario.stdout) child.stdout.emit('data', Buffer.from(scenario.stdout, 'utf8'));
+            if (scenario.stderr) child.stderr.emit('data', Buffer.from(scenario.stderr, 'utf8'));
+            child.emit('close', scenario.code ?? 0);
+        });
+        return child;
+    };
+    return { calls, spawn };
+}
+
 /** 응답 헬퍼 — undici Response의 우리가 쓰는 부분만. */
 const reply = (body, { ok = true, status = 200 } = {}) => () => ({
     ok, status,
@@ -83,7 +113,7 @@ function fakeDgram({ localAddress = '', fail = false } = {}) {
     };
 }
 
-function load({ username = 'CORP\\12345', nets = {}, dgram = fakeDgram() } = {}) {
+function load({ username = 'CORP\\12345', nets = {}, dgram = fakeDgram(), curl = fakeSpawn() } = {}) {
     const undici = makeUndici();
     // CA 풀 조립이 **실제로 일어났는지**를 센다. 실기기에서 이 접근은 OS 인증서 저장소
     // 전량 열거(Windows PowerShell, 최대 8초)라, 쓰지도 않을 때 도는지가 곧 접속 지연이다.
@@ -97,11 +127,11 @@ function load({ username = 'CORP\\12345', nets = {}, dgram = fakeDgram() } = {})
         os: { userInfo: () => ({ username }), networkInterfaces: () => nets },
         dgram: dgram.mod,
         tls: { get rootCertificates() { caProbe.reads += 1; return []; } },
-        child_process: { execFile: (_c, _a, _o, cb) => cb(new Error('mocked')) },
+        child_process: { execFile: (_c, _a, _o, cb) => cb(new Error('mocked')), spawn: curl.spawn },
         fs: { readFileSync: () => { throw new Error('mocked'); } },
     });
     vscode.__reset();
-    return { ...mod, undici, vscode, dgram, caProbe };
+    return { ...mod, undici, vscode, dgram, caProbe, curl };
 }
 
 const DIR_URL = 'https://hr.corp.example/api/emp';
@@ -703,7 +733,9 @@ test('표식은 URL보다 앞이라 detail이 잘려도 살아남는다', async 
         };
         const got = await lookupDirectory(longUrl, '12345');
         assert.ok(got.detail.length <= 120, `상한을 넘었다(${got.detail.length}자)`);
-        assert.match(got.detail, /^timeout direct\(proxy-off\) /, `잘림에 표식이 먼저 희생됐다: ${got.detail}`);
+        // 사유·경로 표식이 모두 URL 앞에 있어야 한다 — 잘리는 쪽은 언제나 뒤(URL)다.
+        assert.ok(got.detail.startsWith('timeout '), `원래 사유가 밀려났다: ${got.detail}`);
+        assert.match(got.detail, /direct\(proxy-off\).*@/, `경로 표식이 희생됐다: ${got.detail}`);
         assert.match(got.detail, /…$/, '잘렸는데 표식(…)이 없다');
     });
 });
@@ -735,4 +767,93 @@ test('https:// 디렉토리면 CA는 계속 싣는다 — 프록시 미사용과
     assert.strictEqual(got.status, 'ok');
     assert.ok(caProbe.reads > 0, '사내 CA 없이 나갔다 — 사내 인증서 검증이 깨진다');
     assert.ok(undici.state.dispatchers[0], 'https인데 dispatcher가 없다');
+});
+
+// ── curl 폴백 (사용자 요청, 2026-09-04) ──────────────────────────────────────
+//
+// `fetch`(undici)와 curl은 **다른 스택**이다 — curl은 OS 인증서 저장소와 OS 네트워크 설정을
+// 그대로 쓴다. "cmd에서 curl은 즉시 되는데 확장만 timeout"이 여러 번 신고됐으므로, 정상
+// 경로가 **전송 단계에서** 실패하면 curl로 한 번 더 시도한다.
+// ⚠ 이것은 우회다 — 성공해도 그 사실을 남긴다(`detail: 'via-curl'`). 조용히 성공시키면
+//   배포가 외부 바이너리에 의존하게 된 사실이 아무 데도 보이지 않는다.
+
+/** 전송 단계에서 죽는 fetch(= 폴백이 도는 조건). */
+const abortingFetch = () => {
+    const err = new Error('This operation was aborted');
+    err.name = 'AbortError';
+    throw err;
+};
+
+test('fetch가 전송 단계에서 죽으면 curl 폴백이 답을 가져온다', async () => {
+    const { lookupDirectory, undici } = load({ curl: fakeSpawn({ stdout: `${okBody()}\n200`, code: 0 }) });
+    undici.state.respond = abortingFetch;
+    const got = await lookupDirectory(DIR_URL, '12345');
+    assert.strictEqual(got.status, 'ok', `폴백이 안 돌았다: ${got.detail}`);
+    assert.strictEqual(got.userName, '홍길동');
+    assert.strictEqual(got.department, '개발1팀');
+});
+
+test('폴백으로 성공한 사실은 detail에 남는다 — 서버 로그에서 보이게', async () => {
+    // ⚠ 정상 경로가 막혀 있다는 뜻이다. 조용히 넘기면 그 의존이 아무 데도 보이지 않는다.
+    const { lookupDirectory, undici } = load({ curl: fakeSpawn({ stdout: `${okBody()}\n200`, code: 0 }) });
+    undici.state.respond = abortingFetch;
+    const got = await lookupDirectory(DIR_URL, '12345');
+    assert.strictEqual(got.detail, 'via-curl');
+});
+
+test('정상 경로로 성공하면 아무것도 붙지 않는다 — 조용함이 기본', async () => {
+    const { lookupDirectory, undici, curl } = load();
+    undici.state.respond = reply(okBody());
+    const got = await lookupDirectory(DIR_URL, '12345');
+    assert.strictEqual(got.detail, '');
+    assert.strictEqual(curl.calls.length, 0, '성공했는데 curl을 불렀다');
+});
+
+test('폴백은 프록시를 타지 않고 검증도 끄지 않는다 — 인자로 고정', async () => {
+    // ⚠ 폴백이 몰래 다른 정책으로 돌면 두 경로가 갈린다. `-k`는 **닿는 방법**이 아니라
+    //   검증 포기라 절대 들어가면 안 된다.
+    const { lookupDirectory, undici, curl } = load({ curl: fakeSpawn({ stdout: `${okBody()}\n200`, code: 0 }) });
+    undici.state.respond = abortingFetch;
+    await lookupDirectory(DIR_URL, '12345');
+    assert.strictEqual(curl.calls.length, 1);
+    const { exe, args } = curl.calls[0];
+    assert.strictEqual(exe, 'curl');
+    assert.ok(args.includes('--noproxy') && args[args.indexOf('--noproxy') + 1] === '*',
+        `프록시 우회가 빠졌다: ${args.join(' ')}`);
+    assert.ok(!args.includes('-k') && !args.includes('--insecure'), '인증서 검증을 껐다');
+    assert.strictEqual(args[args.length - 1], `${DIR_URL}/12345`, 'URL이 마지막 인자가 아니다');
+});
+
+test('HTTP 상태 실패에는 폴백하지 않는다 — 서버가 준 답이다', async () => {
+    // curl로 다시 물어도 같은 401이 온다. 3초를 더 쓰고 같은 결과를 얻을 뿐이다.
+    const { lookupDirectory, undici, curl } = load({ curl: fakeSpawn({ stdout: `${okBody()}\n200`, code: 0 }) });
+    undici.state.respond = reply('nope', { ok: false, status: 401 });
+    const got = await lookupDirectory(DIR_URL, '12345');
+    assert.match(got.detail, /http-401/);
+    assert.strictEqual(curl.calls.length, 0, '서버 응답에까지 폴백했다');
+});
+
+test('JSON이 아닌 본문에도 폴백하지 않는다 — 로그인 페이지도 서버가 준 답이다', async () => {
+    const { lookupDirectory, undici, curl } = load({ curl: fakeSpawn({ stdout: `${okBody()}\n200`, code: 0 }) });
+    undici.state.respond = reply('<html>login</html>');
+    const got = await lookupDirectory(DIR_URL, '12345');
+    assert.strictEqual(got.status, 'not-json');
+    assert.strictEqual(curl.calls.length, 0);
+});
+
+test('둘 다 실패하면 사유를 둘 다 남긴다 — 어느 스택이 어디서 막혔는지', async () => {
+    const { lookupDirectory, undici } = load({ curl: fakeSpawn({ stdout: '\n000', stderr: 'timed out', code: 28 }) });
+    undici.state.respond = abortingFetch;
+    const got = await lookupDirectory(DIR_URL, '12345');
+    assert.match(got.detail, /timeout/, `원래 사유가 사라졌다: ${got.detail}`);
+    assert.match(got.detail, /curl:exit-28/, `폴백 사유가 없다: ${got.detail}`);
+});
+
+test('curl이 없으면 단정하지 않고 구분 못 한다고 적는다', async () => {
+    // ⚠ spawnCapture의 null은 "미설치"와 "상한초과"를 구분하지 못한다. 하나로 단정하면
+    //   다음 사람이 없는 curl을 찾아 헤매거나, 있는 curl을 없다고 믿는다.
+    const { lookupDirectory, undici } = load({ curl: fakeSpawn('missing') });
+    undici.state.respond = abortingFetch;
+    const got = await lookupDirectory(DIR_URL, '12345');
+    assert.match(got.detail, /curl:no-exec\?/, `폴백 실패 사유가 없다: ${got.detail}`);
 });

@@ -238,6 +238,77 @@ function lastSegment(raw: string): string {
     return (parts[parts.length - 1] || '').trim();
 }
 
+/** curl 자신의 상한(초). fetch 예산(3초)보다 넉넉하다 — 폴백은 마지막 수단이라 서두를 이유가 없다. */
+const CURL_MAX_TIME_S = 5;
+/**
+ * curl 프로세스 자체의 상한. **`--max-time`보다 길어야 한다** — 짧으면 curl이 자기 사유를
+ * 남기기 전에 우리가 죽여, 진단이 `exit-28`(타임아웃)에서 `실행불가`로 뭉개진다.
+ */
+const CURL_SPAWN_TIMEOUT_MS = 8000;
+
+/**
+ * **폴백 — OS의 `curl`로 한 번 더 조회한다.**
+ *
+ * 왜 있나: `fetch`(undici)와 curl은 **다른 스택**이다. curl은 OS 인증서 저장소(Windows는
+ * Schannel)와 OS 네트워크 설정을 그대로 쓰므로, 우리 클라이언트가 못 넘는 사내망 특성을
+ * 넘는 경우가 있다. 실제로 "cmd에서 curl은 즉시 되는데 확장만 `timeout`"이 여러 번 신고됐다.
+ *
+ * ⚠ **이것은 우회다.** 폴백이 성공한다는 것은 정상 경로에 아직 원인이 남아 있다는 뜻이고,
+ *   그래서 성공해도 `detail: 'via-curl'`로 **서버 로그에 남긴다**. 조용히 성공시키면
+ *   배포가 외부 바이너리에 의존하게 된 사실이 아무 데도 보이지 않는다.
+ * ⚠ 실패 사유도 원본 사유와 **함께** 싣는다(`timeout curl:exit-28`) — 어느 스택이 어디서
+ *   막혔는지가 갈려야 다음 진단이 추론이 아니다.
+ * ⚠ 프록시는 여기서도 쓰지 않는다(`--noproxy *`) — 사내 조회는 직접 접속이라는 고정을
+ *   폴백이 몰래 뒤집으면, 두 경로가 서로 다른 정책으로 도는 셈이 된다.
+ * ⚠ `-k`(인증서 검증 생략)를 넣지 말 것 — 폴백은 **닿는 방법**을 바꾸는 것이지 검증을
+ *   포기하는 것이 아니다. 사내 CA는 curl이 OS 저장소에서 알아서 찾는다.
+ */
+async function fetchViaCurl(
+    url: string, logger?: Logger,
+): Promise<{ ok: boolean; body: string; reason: string }> {
+    logger?.log(`신원: 조회가 실패해 OS curl로 한 번 더 시도합니다 — ${url}`);
+    const args = [
+        '-sS',                                      // 진행률은 끄고 오류는 stderr로
+        '-L',                                       // 리다이렉트 추종 — fetch와 같은 조건
+        '--noproxy', '*',                           // 사내 조회는 직접 접속(위 고정과 같게)
+        '--max-time', String(CURL_MAX_TIME_S),
+        '-H', 'Accept: application/json, */*;q=0.8',
+        '-w', '\n%{http_code}',                     // 본문 뒤에 상태코드를 한 줄 덧붙인다
+        url,
+    ];
+    // ⚠ **셸을 거치지 않는다** — `spawnCapture`는 인자 배열을 그대로 spawn한다. 셸 문자열로
+    //   합성하면 URL의 `&`·`|`가 명령을 쪼개는 주입 경로가 된다. 동기 spawn 금지 규칙도
+    //   그대로 적용된다(확장 호스트는 단일 스레드 — 막으면 WS PONG이 멈춘다).
+    const res = await spawnCapture('curl', args, CURL_SPAWN_TIMEOUT_MS);
+    if (!res) {
+        // ⚠ `null`은 "curl이 없다"와 "상한 안에 못 끝냈다"를 **구분하지 못한다**(spawnCapture의
+        //   계약). 둘 중 하나로 단정하지 말고 구분 못 한다는 사실을 그대로 적는다.
+        // ⚠ 사유 표식은 **짧게** 둔다 — detail은 120자에서 잘리고 길어질수록 URL이 먼저
+        //   희생된다. 사람이 읽을 설명은 바로 위 로그 줄이 진다.
+        logger?.log('⚠️ 신원: curl 폴백 실행 실패 — curl이 없거나(미설치) 상한을 넘겼습니다'
+            + '(spawn 결과로는 둘을 구분할 수 없습니다)');
+        return { ok: false, body: '', reason: 'no-exec?' };
+    }
+    // ⚠ 청크를 모아 **한 번** 디코딩한다(한글이 청크 경계에 걸리면 깨진다). UTF-8을 먼저
+    //   시도하므로 서버가 주는 UTF-8 JSON은 그대로, 한국어 Windows의 CP949 오류문도 산다.
+    const out = decodeProcessOutput([res.stdout]).text;
+    const nl = out.lastIndexOf('\n');
+    const httpCode = (nl >= 0 ? out.slice(nl + 1) : out).trim();
+    const body = (nl >= 0 ? out.slice(0, nl) : '').slice(0, LOOKUP_MAX_BYTES);
+    if (res.code !== 0) {
+        // curl 종료 코드는 그 자체로 진단이다(6 DNS · 7 연결 · 28 타임아웃 · 60 CA).
+        const err = decodeProcessOutput([res.stderr]).text.replace(/\s+/g, ' ').trim();
+        logger?.log(`⚠️ 신원: curl 폴백 실패(exit ${res.code}) — ${err.slice(0, 200)}`);
+        return { ok: false, body: '', reason: `exit-${res.code}` };
+    }
+    if (!/^2\d\d$/.test(httpCode)) {
+        logger?.log(`⚠️ 신원: curl 폴백 HTTP ${httpCode || '(코드 없음)'}`);
+        return { ok: false, body: '', reason: `http-${httpCode || '?'}` };
+    }
+    logger?.log(`신원: curl 폴백이 응답을 받았습니다(HTTP ${httpCode}) — 정상 경로는 여전히 막혀 있습니다`);
+    return { ok: true, body, reason: '' };
+}
+
 /**
  * `(URL)/(사번)`을 조회해 이름·부서를 얻는다. 응답 형태:
  *   `{ "data": { …, "EMP_NO": …, "NAME_KOR": …, "DEPT_NAME_KOR": …, … } }`
@@ -261,6 +332,10 @@ export async function lookupDirectory(
      *   넣은 이유(경로를 가린다)가 그대로 사라진다.
      */
     let via: ProxyDecision | undefined;
+    /** fetch가 **전송 단계에서** 실패한 사유. `null`이면 응답을 받았다는 뜻. */
+    let failure: string | null = null;
+    /** 본문을 curl 폴백으로 얻었는가 — 성공해도 이 사실은 남긴다(아래 detail). */
+    let usedCurl = false;
     try {
         // ⚠ **신원 조회는 프록시를 타지 않는다(고정).**
         //   사내 디렉토리는 인트라넷 호스트다. 프록시는 밖으로 나갈 때 쓰는 것이라 여기엔
@@ -316,11 +391,27 @@ export async function lookupDirectory(
         // ⚠ 사유를 **분류하지 않고 원문을 남긴다.** `Failed to parse URL`(스킴 누락)·
         //   `unable to verify the first certificate`(사내 CA)·`ENOTFOUND`(DNS)가 전부 여기로
         //   오는데, 이들을 하나로 뭉치면 서버 로그에서 갈리지 않는다.
-        const reason = e?.name === 'AbortError' ? 'timeout' : String(e?.message || e);
-        logger?.log(`⚠️ 신원 조회 실패(${reason}) — ${url} [경로: ${via ? (via.proxy || '직접') : '판정 전'}]`);
-        return { ...empty, status: 'lookup-failed', detail: detailOf(routed(reason, via), url) };
+        failure = e?.name === 'AbortError' ? 'timeout' : String(e?.message || e);
+        logger?.log(`⚠️ 신원 조회 실패(${failure}) — ${url} [경로: ${via ? (via.proxy || '직접') : '판정 전'}]`);
     } finally {
+        // ⚠ 폴백(curl)을 부르기 **전에** 끈다. 안 끄면 이미 끝난 요청의 타이머가 폴백이 도는
+        //   동안 뒤늦게 `abort()`를 때린다 — 지금은 무해하지만 남겨 둘 이유가 없다.
         if (timer) clearTimeout(timer);
+    }
+
+    if (failure !== null) {
+        // ⚠ **전송 실패에만 폴백한다.** HTTP 상태나 JSON이 아닌 본문은 *서버가 준 답*이라
+        //   curl로 다시 물어도 같은 답이 온다 — 3초를 더 쓰고 같은 결과를 얻을 뿐이다.
+        //   여기로 오는 것은 DNS·TLS·연결·타임아웃처럼 **우리 스택이 못 넘은** 경우뿐이고,
+        //   curl은 OS 인증서 저장소(Windows는 Schannel)와 OS 네트워크 설정을 그대로 쓰는
+        //   **다른 스택**이라 넘는 경우가 있다.
+        const fb = await fetchViaCurl(url, logger);
+        if (!fb.ok) {
+            return { ...empty, status: 'lookup-failed',
+                detail: detailOf(routed(`${failure} curl:${fb.reason}`, via), url) };
+        }
+        body = fb.body;
+        usedCurl = true;
     }
 
     let parsed: any;
@@ -351,7 +442,10 @@ export async function lookupDirectory(
         logger?.log(`⚠️ 신원 조회 사번 불일치 — 요청 ${employeeNo} / 응답 ${echo}`);
         return { userName, department, status: 'empno-mismatch', detail: detailOf(`응답 EMP_NO=${echo}`) };
     }
-    return { userName, department, status: 'ok', detail: '' };
+    // ⚠ **폴백으로 성공했다는 사실은 남긴다.** 정상 경로로는 못 닿고 외부 바이너리로만
+    //   닿는다는 것은 배포의 상태이지 사소한 잡음이 아니다 — 안 남기면 그 의존이 아무 데도
+    //   보이지 않는다. 반대로 정상 성공에는 아무것도 붙이지 않는다(줄이 시끄러워진다).
+    return { userName, department, status: 'ok', detail: usedCurl ? 'via-curl' : '' };
 }
 
 // ── 내부(사설) IP ───────────────────────────────────────────────────────────

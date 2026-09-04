@@ -158,12 +158,26 @@ def test_statuses_that_need_no_reason_stay_quiet(status):
     assert "사유 미보고" not in line
 
 
-def test_detail_is_omitted_when_status_is_ok():
-    """정상 접속에 진단 문구를 달면 줄이 시끄러워진다."""
+def test_ok_without_detail_stays_quiet():
+    """정상 접속에는 아무 문구도 붙지 않는다 — 조용함이 기본이다."""
     line = handler.format_identity_line(
         {"emp_no": "12345", "name": "홍길동", "dept": "개발1팀",
-         "status": "ok", "detail": "should not appear"}, "")
-    assert "should not appear" not in line
+         "status": "ok", "detail": ""}, "")
+    assert "[" not in line
+
+
+def test_ok_with_detail_is_surfaced():
+    """`ok`인데 사유가 붙었다면 **정상적이지 않은 방법으로 성공한 것**이라 반드시 보여야 한다.
+
+    ⚠ 예전 규칙은 "ok면 detail을 버린다"였다(줄이 시끄러워진다는 이유). 그런데 클라가
+      내장 클라이언트로 못 닿아 OS curl로 우회하면 `ok` + `via-curl`이 온다 — 버리면
+      **배포가 외부 바이너리에 의존하게 된 사실이 서버 로그 어디에도 남지 않는다.**
+      정상 성공에는 클라가 사유를 붙이지 않으므로(위 테스트) 조용함은 그대로다.
+    """
+    line = handler.format_identity_line(
+        {"emp_no": "12345", "name": "홍길동", "dept": "개발1팀",
+         "status": "ok", "detail": "via-curl"}, "")
+    assert "via-curl" in line
 
 
 def test_detail_survives_on_partial_success():
