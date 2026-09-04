@@ -49,8 +49,13 @@ export type InstallOutcome =
     /**
      * `cliPath` — 찾아낸 `code` CLI의 절대 경로. 수동 설치 안내에 **그대로** 넣기 위한 것이다:
      * PATH에 등록되지 않은 환경(Windows 기본 설치가 그렇다)에서 `code …`를 복붙하면 또 실패한다.
+     *
+     * `stage` — **어디서** 실패했는가. `download`면 설치는 시도조차 하지 않았다.
+     * ⚠ 이 구분이 없으면 호출부가 모든 실패를 "내장 명령과 code CLI 양쪽 모두"로 알리게 되어,
+     *   받다가 실패한 것을 보고도 설치 경로를 파게 된다(2026-09-04 실사고).
      */
-    | { ok: false; reason: string; path?: string; cliPath?: string; cancelled?: boolean };
+    | { ok: false; stage: 'download' | 'install'; reason: string;
+        path?: string; cliPath?: string; cancelled?: boolean };
 
 export class UpdateInstaller {
     constructor(
@@ -69,11 +74,11 @@ export class UpdateInstaller {
         } catch (err: any) {
             if (err?.__cancelled) {
                 this.logger.log('업데이트: 사용자가 다운로드를 취소했습니다');
-                return { ok: false, reason: '취소됨', cancelled: true };
+                return { ok: false, stage: 'download', reason: '취소됨', cancelled: true };
             }
             const reason = String(err?.message || err);
             this.logger.log(`⚠️ 업데이트: 다운로드/검증 실패 — ${reason}`);
-            return { ok: false, reason };
+            return { ok: false, stage: 'download', reason };
         }
 
         // ① 내장 명령 — 되는 환경에서는 이쪽이 매끄럽다(프로세스를 띄우지 않는다).
@@ -105,7 +110,7 @@ export class UpdateInstaller {
         if (!cli) {
             const reason = `${builtinReason} · code CLI를 찾지 못해 폴백 불가`;
             this.logger.log(`⚠️ 업데이트: ${reason}`);
-            return { ok: false, reason, path: saved.fsPath };
+            return { ok: false, stage: 'install', reason, path: saved.fsPath };
         }
         this.logger.log(`업데이트: CLI 사용 — ${cli}`);
         const viaCli = await this.installViaCli(cli, saved.fsPath);
@@ -116,7 +121,7 @@ export class UpdateInstaller {
         }
         const reason = `내장 명령: ${builtinReason} / CLI(${cli}): ${viaCli.reason}`;
         this.logger.log(`⚠️ 업데이트: 설치 실패 — ${reason}`);
-        return { ok: false, reason, path: saved.fsPath, cliPath: cli };
+        return { ok: false, stage: 'install', reason, path: saved.fsPath, cliPath: cli };
     }
 
     /**
@@ -327,6 +332,64 @@ async function whichOnPath(exe: string): Promise<string | null> {
         if (await isExecutable(full)) return full;
     }
     return null;
+}
+
+/**
+ * 매니페스트를 **다시** 읽는다(`/api/client/latest`). 실패하면 던진다.
+ *
+ * 내려받기 직전에 부르는 것이 요점이다 — 기대값(size·sha256)과 실제 바이트가 **같은 세대**에서
+ * 와야 한다. 접속 시점 값을 그대로 쓰면 그 사이 재게시에 걸려 무결성 검증이 실패한다
+ * (2026-09-04 실사고). 프록시를 타지 않는 이유는 아래 `fetchBinary`와 같다.
+ *
+ * ⚠ 응답 크기에 상한을 둔다 — 이 주소가 vsix를 돌려주는 서버로 잘못 향해도 메모리를 채우지
+ *   않게. 매니페스트는 수백 바이트다.
+ */
+const MANIFEST_MAX_BYTES = 64 * 1024;
+const MANIFEST_TIMEOUT_MS = 10_000;
+
+export function fetchManifestJson(url: string): Promise<any> {
+    return new Promise((resolve, reject) => {
+        let target: URL;
+        try {
+            target = new URL(url);
+        } catch {
+            reject(new Error(`잘못된 매니페스트 주소: ${url}`));
+            return;
+        }
+        const client = target.protocol === 'https:' ? https : http;
+        const req = client.get(target, (res) => {
+            const status = res.statusCode || 0;
+            if (status !== 200) {
+                res.resume();
+                reject(new Error(status === 404
+                    ? '서버에 배포본이 없습니다 (404)'
+                    : `서버 응답 ${status}`));
+                return;
+            }
+            const chunks: Buffer[] = [];
+            let received = 0;
+            res.on('data', (c: Buffer) => {
+                received += c.length;
+                if (received > MANIFEST_MAX_BYTES) {
+                    req.destroy(new Error('매니페스트 응답이 비정상적으로 큽니다'));
+                    return;
+                }
+                chunks.push(c);
+            });
+            res.on('end', () => {
+                try {
+                    resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+                } catch (err: any) {
+                    reject(new Error(`매니페스트를 해석할 수 없습니다: ${err?.message || err}`));
+                }
+            });
+            res.on('error', reject);
+        });
+        req.setTimeout(MANIFEST_TIMEOUT_MS, () => {
+            req.destroy(new Error(`매니페스트 응답이 ${MANIFEST_TIMEOUT_MS / 1000}초 동안 없습니다`));
+        });
+        req.on('error', reject);
+    });
 }
 
 /**

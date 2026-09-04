@@ -24,6 +24,11 @@ logger = logging.getLogger(__name__)
 MANIFEST_NAME = "latest.json"
 # 클라가 vsix를 받아 갈 경로. session_init payload에도 이 값이 실린다.
 DOWNLOAD_PATH = "/api/client/download"
+# 클라가 **내려받기 직전에** 매니페스트를 다시 읽어 갈 경로. `session_init`으로 준 size·sha256은
+# 접속 시점의 값이라, 그 사이 재게시가 있으면 옛 기대값과 새 바이트가 만나 무결성 검증이
+# 실패한다(2026-09-04 실사고). 기대값과 바이트를 같은 세대에서 얻게 하는 것이 이 경로다.
+# ⚠ `main.py`의 라우트와 같은 문자열이어야 한다.
+MANIFEST_PATH = "/api/client/latest"
 # 매니페스트 읽기에 허용하는 시간. 로컬 디스크에서는 1ms도 안 걸리지만, 배포 디렉토리를
 # 네트워크 마운트로 잡으면 **응답하지 않을 수 있다**. 그때 핸드셰이크가 함께 멈추면
 # 부가 기능 하나가 접속 자체를 막는다 — 그건 이 기능이 가져도 되는 권한이 아니다.
@@ -136,5 +141,11 @@ def update_payload(manifest: dict) -> dict:
 
     경로만 주고 **호스트는 주지 않는다.** 클라는 자기가 이미 붙어 있는 서버 주소에서
     파생해 받는다 — 매니페스트가 임의 호스트로 유도할 수 없게 하기 위함이다.
+
+    `manifest_path`는 **가산 필드**다(구버전 클라는 무시하고 기본 경로로 떨어진다).
     """
-    return {**manifest, "download_path": DOWNLOAD_PATH}
+    return {
+        **manifest,
+        "download_path": DOWNLOAD_PATH,
+        "manifest_path": MANIFEST_PATH,
+    }

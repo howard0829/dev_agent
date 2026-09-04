@@ -75,3 +75,43 @@ test('다운로드 주소는 서버 호스트에서만 파생한다', () => {
         'http://10.0.0.1:8000/api/client/download?v=2');
     assert.strictEqual(V.downloadUrlFrom('', { download_path: '/x' }), '');
 });
+
+
+test('매니페스트 재확인 주소도 서버 호스트에서만 파생한다', () => {
+    // ⚠ 다운로드 주소와 **같은 성질**이다 — 서버가 준 값이 절대 URL이면 클라를 임의 호스트로
+    //   보낼 수 있다. 경로를 하나 더 받게 되었으니 같은 방어를 여기서도 고정한다.
+    const base = 'ws://10.0.0.1:8000/ws';
+    assert.strictEqual(
+        V.latestUrlFrom(base, { version: '1.0.2', filename: 'a.vsix', sha256: '', size: 1 }),
+        'http://10.0.0.1:8000/api/client/latest', '기본 경로가 아니다');
+    for (const evil of ['http://evil.example/x', '//evil.example/x', 'https://evil/x']) {
+        assert.strictEqual(
+            V.latestUrlFrom(base, { manifest_path: evil }),
+            'http://10.0.0.1:8000/api/client/latest', `막지 못했다: ${evil}`);
+    }
+    // 경로 형태는 그대로 존중한다(서버가 라우트를 옮길 수 있어야 한다).
+    assert.strictEqual(
+        V.latestUrlFrom(base, { manifest_path: 'api/client/latest' }),
+        'http://10.0.0.1:8000/api/client/latest');
+    assert.strictEqual(V.latestUrlFrom('', { manifest_path: '/x' }), '');
+});
+
+test('형태에 맞지 않는 payload는 통째로 무시한다 — 재확인 응답도 같은 검사를 거친다', () => {
+    // `session_init`으로 오든 `/api/client/latest`를 다시 읽어 오든 신뢰 경계는 하나다.
+    const ok = {
+        version: '1.0.3', filename: 'deepassist-1.0.3.vsix',
+        sha256: 'a'.repeat(64), size: 10,
+    };
+    assert.ok(V.normalizeUpdateInfo(ok));
+    assert.strictEqual(V.normalizeUpdateInfo(null), null);
+    assert.strictEqual(V.normalizeUpdateInfo({ ...ok, filename: '../evil.vsix' }), null);
+    assert.strictEqual(V.normalizeUpdateInfo({ ...ok, sha256: 'deadbeef' }), null);
+    assert.strictEqual(V.normalizeUpdateInfo({ ...ok, size: 0 }), null);
+    assert.strictEqual(V.normalizeUpdateInfo({ ...ok, version: 'latest' }), null);
+    // 가산 필드는 형태가 맞을 때만 실린다.
+    assert.strictEqual(
+        V.normalizeUpdateInfo({ ...ok, manifest_path: '/api/client/latest' }).manifest_path,
+        '/api/client/latest');
+    assert.strictEqual(
+        V.normalizeUpdateInfo({ ...ok, manifest_path: 42 }).manifest_path, undefined);
+});

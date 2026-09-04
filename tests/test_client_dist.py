@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -156,6 +157,36 @@ def test_update_payload_adds_path_only(tmp_path):
     assert payload["download_path"] == client_dist.DOWNLOAD_PATH
     assert "://" not in payload["download_path"]
     assert payload["version"] == manifest["version"]
+
+
+def test_update_payload_carries_manifest_path(tmp_path):
+    """매니페스트를 **다시 읽을** 경로도 함께 준다.
+
+    ⚠ 이 필드가 없으면 클라는 접속 시점의 size·sha256에 갇힌다. 그 사이 재게시가 있으면
+      "크기 불일치 — 기대 346706, 실제 346735"로 업데이트가 죽는다(2026-09-04 실사고).
+      기대값과 바이트가 **같은 세대**에서 오게 하는 것이 이 경로의 존재 이유다.
+    """
+    _publish(tmp_path)
+    payload = client_dist.update_payload(client_dist.read_manifest(tmp_path))
+    assert payload["manifest_path"] == client_dist.MANIFEST_PATH
+    # 호스트는 주지 않는다 — download_path와 같은 이유(임의 호스트 유도 차단).
+    assert "://" not in payload["manifest_path"]
+
+
+def test_paths_match_actual_routes():
+    """`MANIFEST_PATH`·`DOWNLOAD_PATH`가 실제 라우트와 같은가 — 한쪽만 바꾸면 조용히 어긋난다.
+
+    클라는 이 문자열을 그대로 GET한다. 라우트를 옮기고 상수를 두면 재확인이 404가 되고,
+    그때 클라는 **옛 기대값으로 진행**해 원래 증상으로 되돌아간다(조용한 회귀).
+
+    ⚠ `deepassist.main`을 import하지 않고 **소스 텍스트**로 확인한다 — fastapi가 필요한
+      import는 이 스위트의 전제(네트워크·무거운 의존 없이 도는 순수 계약)를 깨기 때문이다.
+    """
+    src = (Path(__file__).resolve().parents[1] / "deepassist" / "main.py").read_text("utf-8")
+    for path in (client_dist.MANIFEST_PATH, client_dist.DOWNLOAD_PATH):
+        # ⚠ `in src`를 그대로 assert하면 실패 출력에 main.py 전문이 실린다 — 판정만 남긴다.
+        declared = f'@app.get("{path}")' in src
+        assert declared, f"main.py에 {path} 라우트가 없다"
 
 
 # ── 접속 클라 버전 판정 (서버 로그의 INFO/WARNING을 가른다) ───────────────────

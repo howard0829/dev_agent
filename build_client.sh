@@ -196,29 +196,45 @@ VSIX_PATH="$VSCODE_DIR/$(basename "$VSIX_FILE")"
 # ── 서버 배포 디렉토리에 게시 (기본 동작 · --no-publish로 끈다) ──
 # 서버가 이 디렉토리를 /api/client/* 로 서빙하고, 확장은 session_init.client_update로
 # 새 버전을 알게 된다(ADR-0008). 버전·해시의 출처는 여기 하나다 — 서버는 계산하지 않는다.
+#
+# ⚠ 아래 `PUBLISH-BEGIN`~`PUBLISH-END` 사이는 `tests/test_client_publish.py`가 **잘라내 그대로
+#   실행**한다(빌드 없이 게시 순서·원자성만 검증하기 위해). 마커를 지우거나 이 블록이 빌드
+#   산출물 외의 것에 의존하게 되면 그 테스트가 죽는다 — 필요한 입력은 `VSIX_PATH`·`CUR_VER`·
+#   `PUBLISH_DIR`뿐으로 유지할 것.
 PUBLISHED_DIR=""
+# >>> PUBLISH-BEGIN
 if [ "$PUBLISH" = "1" ]; then
     DIST_DIR="${PUBLISH_DIR:-$SCRIPT_DIR/dist/client}"
     echo -e "\n${CYAN}🚚 서버 배포 디렉토리에 게시${NC}"
     echo -e "${CYAN}   위치: ${DIST_DIR}${NC}"
     mkdir -p "$DIST_DIR"
 
-    # 이전 vsix는 지운다 — 여러 개가 남으면 매니페스트가 가리키지 않는 파일이 섞여
-    # "어느 것이 최신인가"를 사람이 판단해야 한다(서버는 매니페스트만 본다).
-    #
     # ⚠ **남의 디렉토리를 비우지 않는다.** 게시가 기본 동작이 된 이상, PUBLISH_DIR을 잘못
     #   가리키면(예: 홈 디렉토리) 그 안의 vsix를 통째로 지우게 된다. 그래서 **우리가 만든
     #   배포 디렉토리임이 확실할 때만**(비어 있거나 latest.json이 있을 때) 정리한다.
     STRAY=$(find "$DIST_DIR" -maxdepth 1 -name '*.vsix' -type f | wc -l | tr -d ' ')
+    MAY_PRUNE=0
     if [ -f "$DIST_DIR/latest.json" ] || [ "$STRAY" = "0" ]; then
-        find "$DIST_DIR" -maxdepth 1 -name '*.vsix' -type f -delete
+        MAY_PRUNE=1
     else
         echo -e "${YELLOW}   ⚠️  latest.json이 없는데 vsix가 ${STRAY}개 있습니다 — 기존 파일을"
         echo -e "      지우지 않고 그대로 둡니다. 배포 디렉토리가 맞는지 확인하세요."
         echo -e "      (서버는 매니페스트만 보므로 남은 파일은 서빙되지 않습니다)${NC}"
     fi
-    cp "$VSIX_PATH" "$DIST_DIR/"
+
     VSIX_NAME=$(basename "$VSIX_PATH")
+
+    # ── 순서와 원자성이 계약이다 ──
+    # ⚠ **vsix를 먼저 제자리에 놓고, 그 다음 매니페스트를 바꾼다.** 반대로 하거나 중간에
+    #   지우는 순간이 있으면, 그 사이에 읽은 클라는 매니페스트가 가리키는 파일을 못 찾거나
+    #   (404) 반쯤 쓰인 파일을 받는다(크기·해시 불일치).
+    # ⚠ **`cp`로 제자리에 덮어쓰지 않는다.** 같은 버전으로 다시 게시하면 파일명이 같아
+    #   `cp`가 **내려받는 중인 파일을 그 자리에서** 잘라 다시 쓴다. 임시 이름에 쓰고
+    #   `mv`(rename)로 바꾸면 이미 열린 fd는 옛 inode를 끝까지 읽으므로 진행 중인 다운로드가
+    #   깨지지 않는다. (2026-09-04 실사고 — "크기 불일치 — 기대 346706, 실제 346735")
+    # ⚠ 임시 이름은 `*.vsix`에 걸리지 않아야 한다(아래 정리 find와 서버의 눈에 띄지 않게).
+    cp "$VSIX_PATH" "$DIST_DIR/$VSIX_NAME.part"
+    mv -f "$DIST_DIR/$VSIX_NAME.part" "$DIST_DIR/$VSIX_NAME"
     SHA=$(sha256sum "$DIST_DIR/$VSIX_NAME" | cut -d' ' -f1)
     SIZE=$(wc -c < "$DIST_DIR/$VSIX_NAME" | tr -d ' ')
 
@@ -239,12 +255,21 @@ if [ "$PUBLISH" = "1" ]; then
         process.stdout.write(JSON.stringify(m, null, 2) + "\n");
     ' > "$DIST_DIR/latest.json.tmp"
     mv -f "$DIST_DIR/latest.json.tmp" "$DIST_DIR/latest.json"
+
+    # 이제서야 예전 vsix를 지운다 — 새 매니페스트가 가리키지 않는 파일들이다. 여러 개가
+    # 남으면 "어느 것이 최신인가"를 사람이 판단해야 한다(서버는 매니페스트만 본다).
+    # ⚠ 매니페스트 교체 **뒤에** 지운다. 먼저 지우면 그 사이 접속한 클라가 옛 매니페스트를
+    #   보고 이미 없는 파일을 받으러 간다(404).
+    if [ "$MAY_PRUNE" = "1" ]; then
+        find "$DIST_DIR" -maxdepth 1 -name '*.vsix' -type f ! -name "$VSIX_NAME" -delete
+    fi
     PUBLISHED_DIR="$DIST_DIR"
     echo -e "${GREEN}   ✅ 자동 업데이트 구조 생성 완료${NC}"
     echo -e "${CYAN}      ${DIST_DIR}/"
     echo -e "      ├── ${VSIX_NAME}   (${SIZE} bytes)"
     echo -e "      └── latest.json    v${CUR_VER} · sha256 ${SHA:0:12}…${NC}"
 fi
+# <<< PUBLISH-END
 
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

@@ -16,9 +16,10 @@
 
 import * as vscode from 'vscode';
 import { OutputChannelLogger } from '../providers/output-channel';
-import { UpdateInstaller } from './installer';
+import { UpdateInstaller, fetchManifestJson } from './installer';
 import {
-    ClientUpdateInfo, downloadUrlFrom, isNewerVersion, isValidVersion,
+    ClientUpdateInfo, downloadUrlFrom, isNewerVersion, isValidVersion, latestUrlFrom,
+    normalizeUpdateInfo,
 } from './version';
 
 /** "이 버전은 건너뛴다"를 기억하는 globalState 키. 값은 건너뛴 버전 문자열. */
@@ -68,7 +69,7 @@ export class UpdateNotifier {
      *   왕복이 끝난 시점을 알 수 있게** 하기 위한 것이다(타이머로 기다리면 흔들린다).
      */
     async handleSessionInit(payload: any): Promise<void> {
-        const info = normalize(payload?.client_update);
+        const info = normalizeUpdateInfo(payload?.client_update);
         if (!info) {
             // 서버가 안 알려준 것과 "최신"은 다르다. 조용히 지나가되 근거는 남긴다.
             this.logger.log('업데이트: 서버가 배포본을 알리지 않음 (미게시 또는 구버전 서버)');
@@ -171,8 +172,46 @@ export class UpdateNotifier {
         if (this.pendingReload) await this.promptReload();
     }
 
+    /**
+     * 내려받기 **직전에** 매니페스트를 다시 읽어 기대값을 새로 얻는다.
+     *
+     * ⚠ 이것이 없으면 무결성 기대값(size·sha256)은 **접속 시점**의 것이고 바이트는 **클릭
+     *   시점**의 것이라, 그 사이 재게시가 있으면 "크기 불일치 — 기대 346706, 실제 346735"로
+     *   죽는다(2026-09-04 실사고). 같은 버전으로 다시 게시하면 `notified` 억제 때문에 새
+     *   알림도 뜨지 않아 그 창은 **영원히** 옛 기대값에 갇힌다.
+     * ⚠ 재시도로 가리는 것이 아니다 — 기대값의 **출처를 바꾸는** 것이다. 실패하면 여기서
+     *   멈추지 않고 원래 값으로 진행한다(그 경우의 검증 실패는 종전과 같이 드러난다).
+     */
+    private async refreshed(info: ClientUpdateInfo): Promise<ClientUpdateInfo> {
+        const url = latestUrlFrom(this.serverUrl, info);
+        if (!url) return info;
+        let fresh: ClientUpdateInfo | null = null;
+        try {
+            fresh = normalizeUpdateInfo(await fetchManifestJson(url));
+        } catch (err: any) {
+            this.logger.log(
+                `업데이트: 매니페스트 재확인 실패(옛 값으로 진행) — ${err?.message || err}`);
+            return info;
+        }
+        if (!fresh) {
+            this.logger.log('업데이트: 매니페스트 재확인 결과가 형태에 맞지 않음 — 옛 값으로 진행');
+            return info;
+        }
+        if (fresh.version !== info.version || fresh.sha256 !== info.sha256
+                || fresh.size !== info.size) {
+            // 조용히 갈아치우지 않는다 — "왜 다른 것이 깔렸나"를 로그로 답할 수 있어야 한다.
+            this.logger.log(
+                `업데이트: 배포본이 그새 바뀌었습니다 — 알림 당시 v${info.version}`
+                + `(${info.size}B · ${info.sha256.slice(0, 12)}…) → 지금 v${fresh.version}`
+                + `(${fresh.size}B · ${fresh.sha256.slice(0, 12)}…). 지금 것을 받습니다.`);
+            this.latest = fresh;
+        }
+        return fresh;
+    }
+
     /** 내려받아 검증·설치하고, 되면 리로드를 제안한다. 실패는 드러내고 수동 경로를 준다. */
-    private async update(info: ClientUpdateInfo): Promise<void> {
+    private async update(offered: ClientUpdateInfo): Promise<void> {
+        const info = await this.refreshed(offered);
         const url = downloadUrlFrom(this.serverUrl, info);
         if (!url) {
             // 주소를 못 만들면 원인을 그대로 노출한다. 조용히 넘어가면 사용자는 버튼이
@@ -192,36 +231,51 @@ export class UpdateNotifier {
         }
         if (outcome.cancelled) return;      // 사용자가 취소한 것은 실패가 아니다
 
-        // ── 실패 — 원인을 그대로 보여주고 수동 경로를 연다 ──
+        // ── 받다가 실패 — 설치는 **시도조차 하지 않았다** ──
+        // ⚠ 이것을 "내장 명령과 code CLI 양쪽 모두"로 알리면 보는 사람이 설치 경로를 파게 된다
+        //   (2026-09-04 실사고: 실제 원인은 배포본 교체였는데 신고 문구는 설치 실패였다).
+        //   받아 둔 파일도 없으므로 수동 설치를 권할 수도 없다 — 남는 길은 다시 시도뿐이다.
+        if (outcome.stage === 'download') {
+            const RETRY = '다시 시도';
+            const pickDl = await vscode.window.showErrorMessage(
+                `DeepAssist 업데이트 내려받기 실패 — ${outcome.reason}. `
+                + '서버의 배포본이 교체됐거나 연결이 끊겼을 수 있습니다.',
+                RETRY, '브라우저로 열기');
+            if (pickDl === RETRY) {
+                // 재확인이 다시 돌아 **지금** 배포본을 받는다.
+                await this.update(info);
+            } else if (pickDl === '브라우저로 열기') {
+                await vscode.env.openExternal(vscode.Uri.parse(url));
+            }
+            return;
+        }
+
+        // ── 설치 실패 — 원인을 그대로 보여주고 수동 경로를 연다 ──
         // ⚠ 내려받은 파일은 지우지 않는다. `installExtension`은 문서가 얕은 내장 명령이라
         //   여기로 떨어질 수 있고, 그때 남은 길이 "받아 둔 vsix를 손으로 설치"다.
+        // ⚠ 여기 오면 **받아 둔 파일은 반드시 있다**(`stage: 'install'`은 다운로드를 통과한
+        //   뒤에만 나온다) — 그래서 "브라우저로 다시 받기"를 주지 않는다. 다시 받아 봐야
+        //   같은 파일이고, 막힌 곳은 설치다.
         const REVEAL = '파일 위치 열기';
         const COPY = '설치 명령 복사';
-        const MANUAL = '브라우저로 다시 받기';
+        const saved = outcome.path as string;
         // ⚠ CLI를 못 찾은 경우에는 **복사 버튼을 주지 않는다.** 그 환경에는 실행 가능한
         //   `code`가 없다는 뜻이라(PATH 미등록 Windows가 그렇다) 명령을 복사해 줘 봐야
         //   붙여넣고 또 실패한다 — 그때 남는 길은 확장 뷰의 `Install from VSIX...`뿐이다.
-        const buttons = outcome.path
-            ? (outcome.cliPath ? [REVEAL, COPY] : [REVEAL])
-            : [MANUAL];
+        const buttons = outcome.cliPath ? [REVEAL, COPY] : [REVEAL];
         const pick = await vscode.window.showErrorMessage(
             `DeepAssist 자동 업데이트 실패 — 내장 명령과 code CLI 양쪽 모두 (${outcome.reason}). `
-            + (outcome.path
-                ? '받아 둔 파일로 수동 설치하세요 — 확장 뷰 ··· → "Install from VSIX...".'
-                : '브라우저로 내려받아 수동 설치하세요.'),
+            + '받아 둔 파일로 수동 설치하세요 — 확장 뷰 ··· → "Install from VSIX...".',
             ...buttons);
 
-        if (pick === REVEAL && outcome.path) {
-            await vscode.commands.executeCommand(
-                'revealFileInOS', vscode.Uri.file(outcome.path));
-        } else if (pick === COPY && outcome.path) {
+        if (pick === REVEAL) {
+            await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(saved));
+        } else if (pick === COPY) {
             // ⚠ `code`를 그대로 넣지 않는다 — PATH에 등록되지 않은 환경(Windows 기본 설치가
             //   그렇다)에서는 복붙해도 또 실패한다. 찾아낸 CLI의 **절대 경로**를 준다.
             const cli = outcome.cliPath ? `"${outcome.cliPath}"` : 'code';
             await vscode.env.clipboard.writeText(
-                `${cli} --install-extension "${outcome.path}" --force`);
-        } else if (pick === MANUAL) {
-            await vscode.env.openExternal(vscode.Uri.parse(url));
+                `${cli} --install-extension "${saved}" --force`);
         }
     }
 
@@ -250,24 +304,6 @@ export class UpdateNotifier {
     }
 }
 
-/** 서버 payload를 신뢰하지 않고 형태를 확인한다 — 하나라도 어긋나면 통째로 무시. */
-function normalize(raw: any): ClientUpdateInfo | null {
-    if (!raw || typeof raw !== 'object') return null;
-    const version = String(raw.version || '').trim();
-    const filename = String(raw.filename || '').trim();
-    const sha256 = String(raw.sha256 || '').trim().toLowerCase();
-    const size = Number(raw.size) || 0;
-    if (!isValidVersion(version) || !filename.endsWith('.vsix')) return null;
-    // ⚠ 파일명은 그대로 저장 경로가 된다(`Uri.joinPath`) — 경로 성분이 섞이면 확장
-    //   저장소 **밖**에 파일을 쓴다. 서버가 이미 같은 검사를 하지만, 여기서도 막는다:
-    //   이 함수의 존재 이유가 "서버 payload를 신뢰하지 않는 것"이다.
-    if (/[\\/]/.test(filename) || filename.includes('..') || filename.startsWith('.')) return null;
-    // ⚠ 해시·크기가 없으면 **검증할 수 없는 설치**가 된다. 없느니만 못하므로 통째로 무시한다
-    //   (서버는 언제나 채워 보낸다 — 못 채우는 서버라면 그 배포본을 믿을 이유도 없다).
-    if (!/^[0-9a-f]{64}$/.test(sha256) || size <= 0) return null;
-    const info: ClientUpdateInfo = { version, filename, sha256, size };
-    if (typeof raw.download_path === 'string') info.download_path = raw.download_path;
-    if (typeof raw.notes === 'string' && raw.notes.trim()) info.notes = raw.notes.trim();
-    if (isValidVersion(raw.min_version)) info.min_version = String(raw.min_version).trim();
-    return info;
-}
+// ⚠ payload 형태 검사(`normalizeUpdateInfo`)는 `version.ts`에 있다 — vscode에 의존하지 않는
+//   계약의 일부이고, `session_init`으로 오는 것과 `/api/client/latest`를 다시 읽어 오는 것이
+//   **같은 검사**를 거쳐야 하기 때문이다.

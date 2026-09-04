@@ -321,3 +321,101 @@ test('설치가 실패하면 사유를 드러내고 수동 경로를 준다', as
         assert.match(vscode.__state.clipboard, /code --install-extension/);
     } finally { await srv.close(); }
 });
+
+
+// ── 기대값의 시점 (2026-09-04 실사고) ────────────────────────────────────────
+// 무결성 기대값(size·sha256)은 **접속 시점**의 매니페스트에서 오고, 실제 바이트는 **클릭
+// 시점**의 배포본에서 온다. 그 사이에 재게시가 있으면 두 시점이 어긋나 "크기 불일치 — 기대
+// 346706, 실제 346735"로 실패한다. 같은 버전으로 다시 게시하면 `notified` 억제 때문에
+// 새 알림도 뜨지 않아 그 창은 **영원히** 옛 기대값에 갇힌다.
+
+/** `/api/client/latest`와 `/api/client/download`를 흉내 내는 서버. `gen`을 갈면 재게시다. */
+async function servePublisher(initial) {
+    const gen = Object.assign({}, initial);
+    const server = http.createServer((req, res) => {
+        const url = (req.url || '').split('?')[0];
+        if (url === '/api/client/latest') {
+            if (!gen.body) { res.writeHead(404); res.end('{}'); return; }
+            const shown = gen.manifestBody || gen.body;
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({
+                version: gen.version,
+                filename: `deepassist-${gen.version}.vsix`,
+                sha256: crypto.createHash('sha256').update(shown).digest('hex'),
+                size: shown.length,
+                download_path: '/api/client/download',
+                manifest_path: '/api/client/latest',
+            }));
+            return;
+        }
+        if (url === '/api/client/download' && gen.body) {
+            res.writeHead(200); res.end(gen.body); return;
+        }
+        res.writeHead(404); res.end('nope');
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address();
+    return {
+        wsUrl: `ws://127.0.0.1:${port}/ws`, gen,
+        close: () => new Promise((r) => server.close(r)),
+    };
+}
+
+const manifestOf = (body, version = '1.0.3') => ({
+    version,
+    filename: `deepassist-${version}.vsix`,
+    sha256: crypto.createHash('sha256').update(body).digest('hex'),
+    size: body.length,
+    download_path: '/api/client/download',
+    manifest_path: '/api/client/latest',
+});
+
+test('알림 뒤 같은 버전으로 다시 게시돼도 지금 배포본을 받는다', async () => {
+    // 접속 시점(gen1)에 알림을 띄우고, 사용자가 누르기 전에 서버가 gen2로 갈아치운 상황.
+    // 옛 기대값으로 검증하면 "크기 불일치"로 죽는다 — 받아야 할 것은 **지금** 게시본이다.
+    const OLD = Buffer.from('old body', 'utf8');
+    const NEW = Buffer.from('new body, a good deal longer than the old one', 'utf8');
+    assert.notStrictEqual(OLD.length, NEW.length);
+    const srv = await servePublisher({ version: '1.0.3', body: OLD });
+    const { notifier } = fixture(srv.wsUrl);
+    try {
+        vscode.__state.picks = ['나중에'];
+        await notifier.handleSessionInit({ client_update: manifestOf(OLD) });
+        assert.strictEqual(vscode.__state.messages.length, 1, '알림이 뜨지 않았다');
+
+        srv.gen.body = NEW;                     // ← 재게시(같은 버전, 다른 바이트)
+
+        vscode.__state.picks = ['지금 업데이트', '나중에'];
+        await notifier.checkNow();
+
+        const err = vscode.__state.messages.find((m) => m.kind === 'error');
+        assert.ok(!err, `설치가 실패했다: ${err && err.text}`);
+        assert.strictEqual(
+            vscode.__state.calls.filter(
+                (c) => c.command === 'workbench.extensions.installExtension').length,
+            1, '설치되지 않았다');
+    } finally { await srv.close(); }
+});
+
+test('다운로드 검증 실패를 "설치 실패"로 보고하지 않는다', async () => {
+    // 매니페스트와 실물이 어긋난 서버(게시 도중 등) — 설치는 **시도조차 하지 않았다**.
+    // 그런데 "내장 명령과 code CLI 양쪽 모두"라고 알리면 보는 사람이 설치 경로를 파게 된다.
+    const OLD = Buffer.from('old body', 'utf8');
+    const NEW = Buffer.from('mismatching body', 'utf8');
+    const srv = await servePublisher({ version: '1.0.3', body: NEW, manifestBody: OLD });
+    const { notifier } = fixture(srv.wsUrl);
+    try {
+        vscode.__state.picks = ['지금 업데이트', '나중에'];
+        await notifier.handleSessionInit({ client_update: manifestOf(OLD) });
+
+        const err = vscode.__state.messages.find((m) => m.kind === 'error');
+        assert.ok(err, '실패를 알리지 않았다');
+        assert.ok(!/code CLI|내장 명령/.test(err.text),
+            `설치 실패로 오인하게 알린다: ${err.text}`);
+        assert.match(err.text, /배포본/);
+        assert.deepStrictEqual(
+            vscode.__state.calls.filter(
+                (c) => c.command === 'workbench.extensions.installExtension'),
+            [], '검증에 실패했는데 설치를 시도했다');
+    } finally { await srv.close(); }
+});

@@ -73,7 +73,9 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 - **ws-client**: 서버와 WebSocket 통신. 기존 프로토콜 유지.
 - **tool-executor**: `tool_request` 수신 → 클라 OS/워크스페이스에서 파일·Bash native 실행 → `tool_result` 반환. `dangerous-commands`·`shell-detector`·변경전 콘텐츠 캐시·되돌리기(`user_reject_change`) 로직 재사용.
 - **update**(`src/update/`): 확장 **자동 업데이트**. 서버가 `session_init.client_update`로 알려온
-  최신 배포본이 설치본보다 높으면 알리고, 내려받아 sha256·크기를 검증한 뒤 설치한다.
+  최신 배포본이 설치본보다 높으면 알리고, **내려받기 직전에 매니페스트를 다시 읽어**
+  (`manifest_path`) 그 값으로 sha256·크기를 검증한 뒤 설치한다 — 기대값과 바이트가 다른
+  시점에서 오면 그 사이 재게시가 곧 "크기 불일치"가 된다(2026-09-04).
   설치는 **내장 명령 → `code` CLI → 수동** 3경로(폐쇄망에서는 내장 명령이 확장 갤러리에 붙어
   실패한다 — ADR-0008). 폴링하지 않고 이미 있는 핸드셰이크에 얹는다.
 - 신규/변경: 없음에 가깝다. 서버가 보내는 메시지 종류가 Agent SDK 이벤트 기반으로 바뀌므로, 표시 계층에서 매핑만 조정(§7).

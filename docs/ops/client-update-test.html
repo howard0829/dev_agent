@@ -281,14 +281,34 @@ p = pathlib.Path('/tmp/da-test/client/latest.json'); m = json.loads(p.read_text(
 m['sha256'] = 'b' * 64; p.write_text(json.dumps(m))
 P</code></pre>
   <ul class="chk">
-    <li>알림: <code>자동 업데이트 실패 (sha256 불일치 …)</code> — <b>사유가 보인다</b></li>
-    <li>확장 버전이 <b>바뀌지 않는다</b>(설치를 시도하지 않았다)</li>
-    <li>받아 둔 파일이 남아 있고 <code>파일 위치 열기</code>·<code>설치 명령 복사</code>가 동작한다</li>
+    <li>알림: <code>업데이트 내려받기 실패 — sha256 불일치 …</code> — <b>사유가 보인다</b></li>
+    <li>문구에 <code>내장 명령</code>·<code>code CLI</code>가 <b>없다</b> — 설치는 시도조차 하지
+      않았다. 이것이 설치 실패로 보이면 신고가 엉뚱한 곳을 가리킨다(2026-09-04 실사고)</li>
+    <li>확장 버전이 <b>바뀌지 않는다</b></li>
+    <li>버튼은 <code>다시 시도</code>·<code>브라우저로 열기</code> — <b>받아 둔 파일은 없다</b>
+      (검증을 통과한 뒤에야 저장한다). 그래서 여기서는 수동 설치를 권하지 않는다</li>
   </ul>
 </div>
 
 <div class="step">
-  <h3>4-3. 미게시 · 깨진 매니페스트</h3>
+  <h3>4-3. 알림을 띄워 둔 채 <b>다시 게시</b> — 옛 기대값에 갇히지 않는가</h3>
+  <p>실사고 재현(2026-09-04). 알림이 뜬 상태에서 같은 버전을 다시 게시한 뒤 <b>그 알림을</b>
+  누른다 — 기대값을 접속 시점에 고정하면 <code>크기 불일치 — 기대 …, 실제 …</code>로 죽는다.</p>
+<pre><code># ① 클라에 알림이 뜬 것을 확인한 뒤(누르지 말 것),
+# ② 같은 버전으로 내용만 다른 vsix를 다시 게시한다
+printf 'x' &gt;&gt; /tmp/da-test/client/deepassist-1.0.3.vsix   # ← 이렇게 하지 말 것(매니페스트가 어긋난다)
+# 올바른 재현: 확장 소스를 한 줄 고쳐 version 그대로 ./build_client.sh (PUBLISH_DIR=/tmp/da-test/client)
+# ③ 그런 다음 아까 띄워 둔 알림의 [지금 업데이트]를 누른다</code></pre>
+  <ul class="chk">
+    <li>출력 채널에 <code>배포본이 그새 바뀌었습니다 — 알림 당시 v… → 지금 v…</code></li>
+    <li>설치가 <b>성공</b>하고, 깔린 것은 <b>나중 게시본</b>이다(sha256을 로그와 대조)</li>
+    <li>②를 <b>다운로드 중</b>에 하면 — 받던 파일이 잘리지 않는다(게시가 rename이라 열린 fd는
+      옛 세대를 끝까지 읽는다). <code>tests/test_client_publish.py</code>가 같은 성질을 고정한다</li>
+  </ul>
+</div>
+
+<div class="step">
+  <h3>4-4. 미게시 · 깨진 매니페스트</h3>
 <pre><code>rm /tmp/da-test/client/latest.json          # 미게시
 # 또는: echo '{ 깨진' &gt; /tmp/da-test/client/latest.json</code></pre>
   <ul class="chk">
@@ -314,6 +334,11 @@ P</code></pre>
   <tr><td><code>… 사용자가 건너뛰기로 지정함 (mode=…)</code></td><td>건너뛰기 기록 때문</td></tr>
   <tr><td><code>… gtas.autoUpdate=off — 알리지 않음</code></td><td>설정 때문</td></tr>
   <tr><td><code>gtas.autoUpdate=auto — 확인 없이 설치를 시작합니다</code></td><td>auto 경로 진입</td></tr>
+  <tr><td><code>배포본이 그새 바뀌었습니다 — 알림 당시 v…(…B · …) → 지금 v…(…B · …)</code></td>
+      <td>알림 이후 재게시가 있었고 <b>지금 것</b>을 받는다. 이 줄이 없으면 재확인이 아예 돌지
+        않은 것이다(구버전 서버·주소 파생 실패)</td></tr>
+  <tr><td><code>매니페스트 재확인 실패(옛 값으로 진행) — …</code></td>
+      <td>재확인이 실패해 접속 시점 값으로 진행. 뒤이어 크기·sha 불일치가 나면 <b>이 줄이 원인</b></td></tr>
   <tr><td><code>검증 통과 — &lt;경로&gt; (N bytes)</code></td><td>sha256·크기 대조 통과</td></tr>
   <tr><td><code>v… 설치 완료 — 턴 실행 중이라 리로드 제안을 미룹니다</code></td><td>턴 게이트가 동작</td></tr>
   <tr><td><code>내장 설치 명령 실패 — … → CLI로 재시도</code></td>
@@ -322,9 +347,10 @@ P</code></pre>
       <td>CLI 폴백으로 설치 성공</td></tr>
   <tr><td><code>DEEPASSIST_UPDATE_DISABLE_CLI=1 — CLI 폴백을 건너뜁니다</code></td>
       <td>진단 노브가 켜져 있다</td></tr>
-  <tr><td><code>⚠️ … 다운로드/검증 실패 — …</code> ·
-      <code>⚠️ … 설치 실패 — 내장 명령: … / CLI(…): …</code></td>
-      <td>실패 사유(<b>양쪽</b>). 뒤이어 수동 경로 알림이 뜬다</td></tr>
+  <tr><td><code>⚠️ … 다운로드/검증 실패 — …</code></td>
+      <td><b>설치 전</b>에 끝났다. 사용자에게는 "내려받기 실패 + 다시 시도"로 보인다</td></tr>
+  <tr><td><code>⚠️ … 설치 실패 — 내장 명령: … / CLI(…): …</code></td>
+      <td>받기는 됐고 설치가 막혔다(<b>양쪽 사유</b>). 뒤이어 수동 경로 알림이 뜬다</td></tr>
 </table>
 
 <p>서버 쪽은 <code>deepassist.ws.handler</code> 로거를 본다.</p>

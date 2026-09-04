@@ -159,21 +159,39 @@ await bridge.send(MT.SESSION_INIT, init_payload)</code></pre>
     <b>다운로드 주소는 서버가 정하지 않는다</b>
     <pre><code>def update_payload(manifest: dict) -&gt; dict:
     """경로만 주고 **호스트는 주지 않는다.**"""
-    return {**manifest, "download_path": DOWNLOAD_PATH}</code></pre>
+    return {
+        **manifest,
+        "download_path": DOWNLOAD_PATH,     # vsix 바이트
+        "manifest_path": MANIFEST_PATH,     # 내려받기 직전 **다시 읽을** 곳
+    }</code></pre>
     <p>매니페스트가 <b>전체 주소</b>를 실을 수 있게 하면, <b>서버 파일 한 줄로 사용자 확장을
     임의의 사이트에 접속시킬 수 있다.</b> 그래서 <b>경로만</b> 주고,
     <b>호스트는 확장이 “지금 자기가 붙어 있는 서버”에서 파생</b>한다.</p>
     <pre><code>// version.ts — 클라이언트 쪽 짝
+function joinPath(base: string, raw: string | undefined, fallback: string): string {
+    const v = (raw || fallback).trim();
+    const path = /^[a-z][a-z0-9+.-]*:/i.test(v) || v.startsWith('//')
+        ? fallback                      // 절대 URL이면 **거부**하고 기본값으로
+        : v.startsWith('/') ? v : `/${v}`;
+    return `${base}${path}`;
+}
+
 export function downloadUrlFrom(serverUrl: string, info: ClientUpdateInfo): string {
     const base = httpBaseFrom(serverUrl);
-    const raw = (info.download_path || '/api/client/download').trim();
-    const path = /^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith('//')
-        ? '/api/client/download'        // 절대 URL이면 **거부**하고 기본값으로
-        : raw.startsWith('/') ? raw : `/${raw}`;
-    return `${base}${path}`;
+    if (!base) return '';
+    return joinPath(base, info.download_path, '/api/client/download');
+}
+
+export function latestUrlFrom(serverUrl: string, info: ClientUpdateInfo): string {
+    const base = httpBaseFrom(serverUrl);
+    if (!base) return '';
+    return joinPath(base, info.manifest_path, '/api/client/latest');
 }</code></pre>
     <p>클라이언트도 <b>같은 검사를 다시 한다.</b> 절대 주소가 오면 무시하고 기본 경로를 쓴다.
     <b>양쪽이 각자 검사하는 것</b>이 이 저장소의 신뢰 경계 처리 방식이다.</p>
+    <p>경로가 <b>둘</b>인 이유는 다음 절에 나온다 — 바이트를 받기 직전에 <b>기대값을 한 번 더
+    읽기</b> 때문이다. 검사 규칙을 <code>joinPath</code> 하나로 모아 둔 것은,
+    <b>경로가 늘 때 방어가 한쪽에만 붙는 일</b>을 막기 위해서다.</p>
   </div>
 </div>
 
@@ -204,6 +222,31 @@ export function downloadUrlFrom(serverUrl: string, info: ClientUpdateInfo): stri
 
 <h2>5. ④ 내려받기와 검증</h2>
 
+<div class="box risk">
+  <b>사고 — “기대 346706, 실제 346735” (2026-09-04)</b>
+  <p>검증은 <b>기대값</b>과 <b>실제 바이트</b>를 대조한다. 그런데 이 둘이 <b>다른 시각</b>에서
+  왔다면? 기대값(<code>size</code>·<code>sha256</code>)은 <b>접속할 때</b> 받은 인사말에 들어
+  있었고, 바이트는 사용자가 <b>알림을 누른 순간</b> 서버에 있던 파일이다. 그 사이 개발자가
+  다시 게시하면 — <b>아무도 잘못하지 않았는데</b> 검증이 실패한다.</p>
+  <p>게다가 <b>같은 버전</b>으로 다시 게시하면 “이미 알린 버전”이라 새 알림도 뜨지 않는다.
+  그 창은 <b>다시 로드할 때까지 영원히</b> 낡은 기대값을 들고 있게 된다.</p>
+  <pre><code>// update-notice.ts — 내려받기 **직전에** 기대값을 새로 얻는다
+private async refreshed(info: ClientUpdateInfo): Promise&lt;ClientUpdateInfo&gt; {
+    const url = latestUrlFrom(this.serverUrl, info);
+    …
+    fresh = normalizeUpdateInfo(await fetchManifestJson(url));   // 같은 형태 검사를 거친다
+    …
+    return fresh;      // 이제 기대값과 바이트가 **같은 세대**에서 온다
+}</code></pre>
+  <p><b>배울 점</b>: 이것은 “실패하면 다시 해 보기”가 <b>아니다.</b> 재시도는 증상의 빈도만
+  낮춘다. 여기서 바꾼 것은 <b>기대값이 어디서 오는가</b> — 원인 자체다.
+  저장소 규칙(“회피·은폐 금지”)이 말하는 <b>근본 원인 제거</b>가 이런 모양이다.</p>
+  <p>게시하는 쪽도 함께 고쳤다: vsix를 <code>cp</code>로 <b>제자리에 덮어쓰면</b> 그때 내려받고
+  있던 사람의 파일이 <b>읽는 도중에 잘린다.</b> 임시 이름에 쓰고 <code>mv</code>(rename)로
+  바꾸면 이미 열려 있는 파일은 <b>옛 내용을 끝까지</b> 읽는다
+  (<code>tests/test_client_publish.py</code>가 이 성질을 고정한다).</p>
+</div>
+
 <pre><code>if (info.sha256) {
     const digest = crypto.createHash('sha256').update(bytes).digest('hex');
     if (digest !== info.sha256.toLowerCase()) {
@@ -218,6 +261,9 @@ export function downloadUrlFrom(serverUrl: string, info: ClientUpdateInfo): stri
   수동 설치(Install from VSIX...)가 남은 경로다.”</b></p>
   <p><b>자동이 실패해도 사람이 이어받을 수 있게</b> 남겨 두는 것이다.
   깔끔하게 치우는 것보다 <b>사용자가 스스로 해결할 수 있는 상태</b>가 낫다는 판단이다.</p>
+  <p>단, <b>이 말이 적용되는 것은 “설치가 실패했을 때”뿐이다.</b> 검증에서 걸린 파일은 애초에
+  저장되지 않는다(검증을 통과한 뒤에야 쓴다) — 그래서 그때는 “받아 둔 파일로 수동 설치하라”가
+  아니라 <b>“다시 시도”</b>를 준다. 없는 파일을 가리키는 안내는 안내가 아니다.</p>
 </div>
 
 <h2>6. ⑤ ★ 설치 — 실제로 데인 두 사고</h2>
@@ -250,11 +296,17 @@ const execPath = process.execPath || '';</code></pre>
   <b>결과적으로 설치 경로가 셋 — 그리고 어느 길로 갔는지 기록한다</b>
   <pre><code>export type InstallOutcome =
     | { ok: true; path: string; via: 'command' | 'cli' }
-    | { ok: false; reason: string; path?: string; cliPath?: string; cancelled?: boolean };</code></pre>
+    | { ok: false; stage: 'download' | 'install'; reason: string;
+        path?: string; cliPath?: string; cancelled?: boolean };</code></pre>
   <p><code>via</code>는 “어느 경로로 설치됐는가”다. 주석: <b>“폐쇄망 진단에서 이 값이 첫 단서다.”</b></p>
   <p>실패했을 때 <code>cliPath</code>(찾아낸 <code>code</code> 명령의 <b>절대 경로</b>)를 담는 것도 세심하다.
   주석의 이유: <b>“PATH에 등록되지 않은 환경에서 <code>code …</code>를 복붙하면 또 실패한다.”</b>
   <b>수동 안내에 그대로 붙여넣을 수 있는 명령</b>을 주는 것이다.</p>
+  <p><code>stage</code>는 <b>어디서</b> 실패했는가다. 이것이 없던 시절에는 <b>받다가</b> 실패한
+  것까지 “내장 명령과 code CLI 양쪽 모두 실패”라고 알렸다 — 설치는 시도조차 하지 않았는데도.
+  2026-09-04에 그 문구를 그대로 신고받은 사람이 <b>설치 경로부터 뒤졌다.</b>
+  <b>배울 점</b>: 실패 메시지는 <b>사실과 같아야</b> 한다. 안 그러면 그 메시지가
+  <b>다음 사람의 조사 방향을 틀어 놓는다.</b></p>
 </div>
 
 <h2>7. ⑥ ★ 리로드 타이밍 — 가장 미묘한 판단</h2>
