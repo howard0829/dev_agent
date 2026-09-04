@@ -173,3 +173,43 @@ test('프록시가 없으면 NO_PROXY와 무관하게 직접 연결 + CA', async
     assert.strictEqual(d.kind, 'Agent');
     assert.ok((d.o.connect.ca || []).length > 0);
 });
+
+
+// ── 조용한 미탐 (검증에서 발견) ─────────────────────────────────────────────
+//
+// 둘 다 "규칙을 적었는데 안 걸린다"는 형태다. 걸리지 않으면 사내 호스트가 프록시로 나가
+// **매달리다 timeout**으로 끝나고, 사용자는 설정을 넣었는데 왜 안 되는지 알 수 없다.
+// (미탐 방향이라 정책 누수 위험은 없다 — 반대 방향인 과잉 우회가 더 위험하다.)
+
+test('끝의 점은 표기 차이다 — FQDN 형태도 같은 호스트로 본다', () => {
+    // `https://hr.corp.example./a`는 같은 호스트의 FQDN 표기다. 브라우저·curl도 같게 본다.
+    assert.strictEqual(bypassesProxy('https://hr.corp.example./a', 'corp.example'), true);
+    assert.strictEqual(bypassesProxy('https://hr.corp.example/a', 'corp.example.'), true);
+    assert.strictEqual(bypassesProxy('https://hr.corp.example./a', '.corp.example.'), true);
+    // 그래도 남의 도메인에는 여전히 안 걸린다(과잉 우회 방지는 그대로).
+    assert.strictEqual(bypassesProxy('https://evilcorp.example./a', 'corp.example'), false);
+});
+
+test('`http.noProxy`를 문자열로 적어도 받는다 — 조용히 무시하지 않는다', async () => {
+    // 스키마는 배열이지만 `"http.noProxy": "corp.example"`은 흔한 오타다. 배열만 받으면
+    // 그 설정이 아무 말 없이 사라져 원인 없는 timeout이 된다.
+    const { mod, vscode } = loadWithFakeUndici();
+    vscode.__state.config['http.proxy'] = PROXY;
+    vscode.__state.config['http.noProxy'] = 'corp.example';
+    const d = await mod.getProxyDispatcher('https://hr.corp.example/api/1');
+    assert.strictEqual(d.kind, 'Agent', '문자열 설정이 무시돼 프록시로 나간다');
+});
+
+test('설정이 이상한 값이어도 죽지 않고 환경변수로 넘어간다', async () => {
+    const { mod, vscode } = loadWithFakeUndici();
+    vscode.__state.config['http.proxy'] = PROXY;
+    vscode.__state.config['http.noProxy'] = 42;          // 배열도 문자열도 아님
+    const prev = process.env.NO_PROXY;
+    process.env.NO_PROXY = 'corp.example';
+    try {
+        const d = await mod.getProxyDispatcher('https://hr.corp.example/api/1');
+        assert.strictEqual(d.kind, 'Agent');
+    } finally {
+        if (prev === undefined) delete process.env.NO_PROXY; else process.env.NO_PROXY = prev;
+    }
+});

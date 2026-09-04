@@ -129,7 +129,9 @@ export function bypassesProxy(targetUrl: string, noProxy: string): boolean {
     try {
         const u = new URL(targetUrl);
         // IPv6는 `[::1]` 형태로 오므로 대괄호를 벗긴다.
-        host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        // ⚠ 끝의 점도 벗긴다 — `hr.corp.example.`은 FQDN 표기일 뿐 **같은 호스트**다.
+        //   안 벗기면 규칙에 안 걸려 사내 호스트가 프록시로 나가고, 증상은 또 `timeout`이다.
+        host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
         port = u.port || (u.protocol === 'https:' ? '443' : u.protocol === 'http:' ? '80' : '');
     } catch {
         // 주소를 못 읽으면 **우회하지 않는다** — 판단 불가를 우회로 바꾸면 프록시 정책이 조용히 샌다.
@@ -156,18 +158,27 @@ export function bypassesProxy(targetUrl: string, noProxy: string): boolean {
             [ruleHost, rulePort] = [m[1], m[2] || ''];
         }
         if (rulePort && rulePort !== port) continue;
-        ruleHost = ruleHost.replace(/^\.+/, '');
+        // 앞뒤의 점은 표기 차이일 뿐이다(`.corp.example` · `corp.example.` 모두 같은 뜻).
+        ruleHost = ruleHost.replace(/^\.+/, '').replace(/\.+$/, '');
         if (!ruleHost) continue;
         if (host === ruleHost || host.endsWith(`.${ruleHost}`)) return true;
     }
     return false;
 }
 
-/** `NO_PROXY` 실효값 — VSCode `http.noProxy`(배열) 우선, 없으면 환경변수. `http.proxy`와 같은 규칙. */
+/**
+ * `NO_PROXY` 실효값 — VSCode `http.noProxy`(배열) 우선, 없으면 환경변수. `http.proxy`와 같은 규칙.
+ *
+ * ⚠ **문자열로 적힌 설정도 받는다.** 스키마는 배열이지만 `"http.noProxy": "corp.example"`은
+ *   흔한 오타이고, 배열만 받으면 그 설정이 **조용히 무시돼** 사내 호스트가 프록시로 나간다 —
+ *   증상은 원인 없는 `timeout`이라 사용자는 설정을 넣었는데 왜 안 되는지 알 수 없다.
+ *   받아 주는 쪽이 미탐을 줄이고, 과잉 우회는 사용자가 적은 것 이상으로 넓어지지 않는다.
+ */
 function resolveNoProxy(): string {
     try {
-        const list = vscode.workspace.getConfiguration('http').get<string[]>('noProxy') || [];
-        if (Array.isArray(list) && list.length) return list.join(',');
+        const raw = vscode.workspace.getConfiguration('http').get<string[] | string>('noProxy');
+        if (typeof raw === 'string' && raw.trim()) return raw;
+        if (Array.isArray(raw) && raw.length) return raw.join(',');
     } catch { /* 설정 접근 실패 시 환경변수로 폴백 */ }
     return (process.env.NO_PROXY || process.env.no_proxy || '').trim();
 }
@@ -181,6 +192,13 @@ function resolveNoProxy(): string {
  *
  * @param targetUrl 요청 대상. `NO_PROXY` 판정에 쓴다. ⚠ **주지 않으면 우회 판정을 못 한다** —
  *   호출부는 요청 주소를 넘길 것(생략 시 종전대로 프록시를 그대로 탄다).
+ *
+ * ⚠ **남은 한계(우회임을 명시): dispatcher는 요청당 한 번 고른다.** 호출부가 `redirect: 'follow'`
+ *   이므로, 리다이렉트가 **다른 호스트**로 가면 그 홉도 처음 결정을 그대로 쓴다 — curl은 홉마다
+ *   `NO_PROXY`를 다시 본다. 사내→외부 리다이렉트면 외부 요청이 프록시를 우회하고(정책 누수),
+ *   외부→사내면 사내 요청이 프록시로 나가 매달린다. undici가 홉별 dispatcher 교체를 주지 않아
+ *   지금은 닫지 못한다. 닫으려면 리다이렉트를 직접 따라가며(`redirect: 'manual'`) 홉마다
+ *   dispatcher를 다시 고르는 수밖에 없다 — 그 비용이 정당해지면 그때 한다.
  */
 export async function getProxyDispatcher(targetUrl?: string): Promise<Dispatcher | undefined> {
     const ca = await buildCaBundle();
