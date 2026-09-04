@@ -19,7 +19,7 @@ import * as vscode from 'vscode';
 import { fetch as undiciFetch } from 'undici';
 import { spawnCapture } from '../executor/shell-detector';
 import { decodeProcessOutput } from '../executor/text-encoding';
-import { getProxyDispatcher } from './http-dispatcher';
+import { getProxyDispatcher, resolveProxy, type ProxyDecision } from './http-dispatcher';
 
 /** 빌드 시점에 리포 루트 `.env`의 `GTAS_DIRECTORY_URL`이 구워진다(esbuild define). */
 declare const __DEFAULT_DIRECTORY_URL__: string;
@@ -81,6 +81,20 @@ const MAX_DETAIL_LEN = 120;
  */
 function capped(text: string, max: number): string {
     return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+/**
+ * 실패 사유에 **경로 표식**을 붙인다(`timeout via-proxy`).
+ *
+ * ⚠ URL보다 **앞**에 둔다 — detail은 120자에서 잘리고 잘리는 쪽은 언제나 뒤(URL)다.
+ *   뒤에 붙이면 정작 원인을 가르는 이 한 단어가 먼저 사라진다.
+ * ⚠ 서버 로그에 남기는 것이 목적이다. 클라 출력 채널에만 있으면 사용자에게 채널을 열어
+ *   읽어 달라고 부탁해야 하고, 그러면 신원 로그 기능의 목적 자체가 없어진다.
+ */
+function routed(reason: string, via?: { proxy: string; bypassed: boolean }): string {
+    // ⚠ 판정 전에 실패했으면 `route?` — `direct`로 찍으면 없는 사실을 만들어 낸다.
+    if (!via) return `${reason} route?`;
+    return `${reason} ${via.proxy ? 'via-proxy' : via.bypassed ? 'direct(no_proxy)' : 'direct'}`;
 }
 
 function detailOf(reason: string, url?: string): string {
@@ -237,6 +251,13 @@ export async function lookupDirectory(
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let body = '';
+    /**
+     * 이 조회가 실제로 나간 경로 — 실패 사유에 함께 실어 서버 로그에서 갈리게 한다.
+     * ⚠ **`undefined`(아직 안 정함)를 `direct`로 뭉개지 않는다.** 판정 전에 던지면 "직접
+     *   나갔다"가 아니라 "경로를 모른다"가 사실이고, 둘을 같은 글자로 찍으면 이 계측을
+     *   넣은 이유(경로를 가린다)가 그대로 사라진다.
+     */
+    let via: ProxyDecision | undefined;
     try {
         // ⚠ **CA 조립은 요청 예산 밖이다 — 타이머는 그 뒤에 건다.**
         //   `getProxyDispatcher()`는 세션 첫 호출에서 OS 인증서 저장소를 훑는다(Windows는
@@ -246,6 +267,15 @@ export async function lookupDirectory(
         //   ⚠ 상한을 올리는 것은 완화다 — 조립 시간은 애초에 요청 시간이 아니다.
         //   ⚠ 이 조회는 `activate()`에서 도는 **세션 최초 호출자**라 언제나 가장 차갑다
         //     (웹 도구는 한참 뒤에 돌아 데워진 캐시를 쓴다).
+        // ⚠ **경로를 남긴다 — `timeout`의 원인을 가르는 유일한 단서다.** 프록시를 탔는지
+        //   직접 나갔는지가 안 남으면 "curl은 되는데 확장만 실패"에서 원인을 좁힐 수 없다
+        //   (사내 전용 호스트로 가는 프록시 요청은 거부가 아니라 조용히 매달린다).
+        //   ⚠ dispatcher와 **같은 함수**를 쓰지만 평가는 두 번이다(주는 값이 같아 결과가
+        //   갈리지 않는다). 판정을 넘겨받는 구조로 바꾸면 `getProxyDispatcher`의 시그니처가
+        //   웹 도구까지 번져서, 지금은 함수 공유로 둔다 — 어긋나면 그때 넘길 것.
+        via = resolveProxy(url);
+        logger?.log(`신원: 조회 경로 ${via.proxy ? `프록시 ${via.proxy}` : '직접 접속'}`
+            + ` (출처: ${via.source})`);
         const caStarted = Date.now();
         const dispatcher = await getProxyDispatcher(url);
         const caMs = Date.now() - caStarted;
@@ -266,15 +296,15 @@ export async function lookupDirectory(
         body = buf.toString('utf8');
         if (!res.ok) {
             logger?.log(`⚠️ 신원 조회 HTTP ${res.status} — ${url}`);
-            return { ...empty, status: 'lookup-failed', detail: detailOf(`http-${res.status}`, url) };
+            return { ...empty, status: 'lookup-failed', detail: detailOf(routed(`http-${res.status}`, via), url) };
         }
     } catch (e: any) {
         // ⚠ 사유를 **분류하지 않고 원문을 남긴다.** `Failed to parse URL`(스킴 누락)·
         //   `unable to verify the first certificate`(사내 CA)·`ENOTFOUND`(DNS)가 전부 여기로
         //   오는데, 이들을 하나로 뭉치면 서버 로그에서 갈리지 않는다.
         const reason = e?.name === 'AbortError' ? 'timeout' : String(e?.message || e);
-        logger?.log(`⚠️ 신원 조회 실패(${reason}) — ${url}`);
-        return { ...empty, status: 'lookup-failed', detail: detailOf(reason, url) };
+        logger?.log(`⚠️ 신원 조회 실패(${reason}) — ${url} [경로: ${via ? (via.proxy || '직접') : '판정 전'}]`);
+        return { ...empty, status: 'lookup-failed', detail: detailOf(routed(reason, via), url) };
     } finally {
         if (timer) clearTimeout(timer);
     }

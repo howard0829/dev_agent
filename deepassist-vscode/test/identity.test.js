@@ -601,6 +601,9 @@ function loadWithSlowCa(delayMs) {
                 await new Promise((r) => setTimeout(r, delayMs));
                 return undefined;
             },
+            // ⚠ 조회는 dispatcher와 **같은 판정 함수**로 경로를 로그에 남긴다 — 스텁에서
+            //   빠지면 조회 자체가 죽는다(모듈 목은 실제 export를 다 덮어야 한다).
+            resolveProxy: () => ({ proxy: '', source: '없음(직접 접속)', bypassed: false }),
         },
     });
     vscode.__reset();
@@ -626,4 +629,76 @@ test('CA 조립이 오래 걸리면 그 사실을 로그에 남긴다 — 접속
     await resolveIdentity(fakeContext(), { log: (l) => lines.push(l) });
     assert.ok(lines.some((l) => /CA 번들 조립에 \d+ms/.test(l)),
         `느린 조립이 로그에 없다: ${lines.join(' | ')}`);
+});
+
+// ── 실패 사유의 **경로 표식** (2026-09-04, 세 번째 timeout 원인) ─────────────
+//
+// `timeout` 한 줄로는 프록시를 탔는지 직접 나갔는지 가릴 수 없었다 — 같은 증상을 세 번 쫓은
+// 이유가 그것이다. 이제 사유에 `via-proxy`/`direct`가 실려 **서버 로그까지** 간다.
+// ⚠ 여기서 고정하는 것은 값이 아니라 **관측 가능성**이다. 표식이 사라지면 다음 신고에서
+//   또 코드를 읽어 추론해야 한다.
+
+/** 프록시 환경변수를 비운 상태에서 `overrides`만 켠다(주변 환경에 흔들리지 않게). */
+async function withProxyEnv(overrides, fn) {
+    const names = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy',
+        'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy'];
+    const prev = {};
+    for (const n of names) { prev[n] = process.env[n]; delete process.env[n]; }
+    Object.assign(process.env, overrides);
+    try { return await fn(); } finally {
+        for (const n of names) {
+            if (prev[n] === undefined) delete process.env[n]; else process.env[n] = prev[n];
+        }
+    }
+}
+
+test('직접 나간 조회는 실패 사유에 direct가 실린다', async () => {
+    await withProxyEnv({}, async () => {
+        const { lookupDirectory, undici } = load();
+        undici.state.respond = () => { throw new Error('ENOTFOUND'); };
+        const got = await lookupDirectory(DIR_URL, '12345');
+        assert.match(got.detail, /direct/, `경로 표식이 없다: ${got.detail}`);
+    });
+});
+
+test('프록시를 탄 조회는 실패 사유에 via-proxy가 실린다 — timeout의 원인이 갈리게', async () => {
+    await withProxyEnv({ HTTPS_PROXY: 'http://proxy.corp.example:3128' }, async () => {
+        const { lookupDirectory, undici } = load();
+        undici.state.respond = () => {
+            const err = new Error('This operation was aborted');
+            err.name = 'AbortError';
+            throw err;
+        };
+        const got = await lookupDirectory(DIR_URL, '12345');
+        assert.match(got.detail, /timeout via-proxy/,
+            `프록시를 탔는데 그 사실이 사유에 없다: ${got.detail}`);
+    });
+});
+
+test('NO_PROXY로 우회했으면 direct(no_proxy)로 갈린다 — 설정이 먹었는지가 보이게', async () => {
+    await withProxyEnv({ HTTPS_PROXY: 'http://proxy.corp.example:3128', NO_PROXY: 'corp.example' },
+        async () => {
+            const { lookupDirectory, undici } = load();
+            undici.state.respond = () => { throw new Error('ENOTFOUND'); };
+            const got = await lookupDirectory(DIR_URL, '12345');
+            assert.match(got.detail, /direct\(no_proxy\)/, `우회 사실이 사유에 없다: ${got.detail}`);
+        });
+});
+
+test('표식은 URL보다 앞이라 detail이 잘려도 살아남는다', async () => {
+    // ⚠ detail은 120자에서 **뒤부터** 잘린다. 표식을 URL 뒤에 두면 정작 원인을 가르는 그
+    //   한 단어가 먼저 사라진다 — 긴 사내 URL에서 실제로 그렇게 된다.
+    const longUrl = `https://very-long-internal-directory-host.corp.example/api/v2/employee/lookup/${'x'.repeat(80)}`;
+    await withProxyEnv({ HTTPS_PROXY: 'http://proxy.corp.example:3128' }, async () => {
+        const { lookupDirectory, undici } = load();
+        undici.state.respond = () => {
+            const err = new Error('This operation was aborted');
+            err.name = 'AbortError';
+            throw err;
+        };
+        const got = await lookupDirectory(longUrl, '12345');
+        assert.ok(got.detail.length <= 120, `상한을 넘었다(${got.detail.length}자)`);
+        assert.match(got.detail, /^timeout via-proxy /, `잘림에 표식이 먼저 희생됐다: ${got.detail}`);
+        assert.match(got.detail, /…$/, '잘렸는데 표식(…)이 없다');
+    });
 });

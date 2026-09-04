@@ -118,11 +118,14 @@ function loadWithFakeUndici() {
 }
 
 test('프록시가 있고 NO_PROXY에 안 걸리면 ProxyAgent를 쓴다', async () => {
-    const { mod, vscode } = loadWithFakeUndici();
-    vscode.__state.config['http.proxy'] = PROXY;
-    const d = await mod.getProxyDispatcher('https://hr.corp.example/api/1');
-    assert.strictEqual(d.kind, 'ProxyAgent');
-    assert.strictEqual(d.o.uri, PROXY);
+    // ⚠ 주변 `NO_PROXY`를 비우고 돈다 — 개발자 PC에 `NO_PROXY=*`가 잡혀 있으면 실패한다.
+    await withProxyEnv({}, async () => {
+        const { mod, vscode } = loadWithFakeUndici();
+        vscode.__state.config['http.proxy'] = PROXY;
+        const d = await mod.getProxyDispatcher('https://hr.corp.example/api/1');
+        assert.strictEqual(d.kind, 'ProxyAgent');
+        assert.strictEqual(d.o.uri, PROXY);
+    });
 });
 
 test('NO_PROXY에 걸리면 프록시를 건너뛴다 — 그래도 CA는 계속 싣는다', async () => {
@@ -168,10 +171,14 @@ test('주소를 넘기지 않으면 종전대로 프록시를 탄다 — 하위 
 });
 
 test('프록시가 없으면 NO_PROXY와 무관하게 직접 연결 + CA', async () => {
-    const { mod } = loadWithFakeUndici();
-    const d = await mod.getProxyDispatcher('https://hr.corp.example/api/1');
-    assert.strictEqual(d.kind, 'Agent');
-    assert.ok((d.o.connect.ca || []).length > 0);
+    // ⚠ 프록시 env를 비우고 돈다. 안 그러면 **개발자 PC의 환경변수**에 따라 결과가 갈린다 —
+    //   사내 PC에서 `HTTPS_PROXY`가 잡혀 있으면 이 테스트가 실패한다(실측으로 확인).
+    await withProxyEnv({}, async () => {
+        const { mod } = loadWithFakeUndici();
+        const d = await mod.getProxyDispatcher('https://hr.corp.example/api/1');
+        assert.strictEqual(d.kind, 'Agent');
+        assert.ok((d.o.connect.ca || []).length > 0);
+    });
 });
 
 
@@ -212,4 +219,113 @@ test('설정이 이상한 값이어도 죽지 않고 환경변수로 넘어간�
     } finally {
         if (prev === undefined) delete process.env.NO_PROXY; else process.env.NO_PROXY = prev;
     }
+});
+
+// ── 프록시 **선택이 대상 스킴을 따르는가** ────────────────────────────────
+//
+// "curl은 되는데 확장만 timeout"의 세 번째 정체. 예전 코드는 스킴과 무관하게 `HTTPS_PROXY`를
+// 최우선으로 집었다 — `http://` 사내 주소가 HTTPS용 외부 프록시로 나가 조용히 매달렸고, 같은
+// 주소를 curl은 (`http_proxy`가 없으므로) 직접 보내 즉시 성공했다. `NO_PROXY`는 이 결함을
+// 가려 주지 않는다 — 그 호스트가 목록에 없으면 우회 판정은 할 일이 없다.
+//
+// ⚠ 음성 대조: 아래 첫 테스트는 수정 전 코드에서 ProxyAgent가 나와 **실패한다**.
+
+/** 프록시 관련 환경변수를 비운 상태에서 `overrides`만 켜고 fn을 돈다(테스트 간 누수 차단). */
+async function withProxyEnv(overrides, fn) {
+    const names = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy',
+        'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy'];
+    const prev = {};
+    for (const n of names) { prev[n] = process.env[n]; delete process.env[n]; }
+    Object.assign(process.env, overrides);
+    try { return await fn(); } finally {
+        for (const n of names) {
+            if (prev[n] === undefined) delete process.env[n]; else process.env[n] = prev[n];
+        }
+    }
+}
+
+test('http:// 대상에 HTTPS_PROXY만 있으면 직접 나간다 — curl과 같은 규칙', async () => {
+    const { mod } = loadWithFakeUndici();
+    await withProxyEnv({ HTTPS_PROXY: PROXY }, async () => {
+        const d = await mod.getProxyDispatcher('http://hr.corp.example/api/emp/12345');
+        assert.strictEqual(d.kind, 'Agent',
+            'http:// 요청이 HTTPS용 프록시로 나갔다 — 사내 주소면 매달리다 timeout이 된다');
+    });
+});
+
+test('https:// 대상은 HTTPS_PROXY를 그대로 탄다 — 외부 egress 정책이 새지 않게', async () => {
+    const { mod } = loadWithFakeUndici();
+    await withProxyEnv({ HTTPS_PROXY: PROXY }, async () => {
+        const d = await mod.getProxyDispatcher('https://outside.example/x');
+        assert.strictEqual(d.kind, 'ProxyAgent');
+        assert.strictEqual(d.o.uri, PROXY);
+    });
+});
+
+test('http:// 대상은 http_proxy를 탄다 — 스킴이 맞으면 종전대로', async () => {
+    const { mod } = loadWithFakeUndici();
+    await withProxyEnv({ http_proxy: PROXY }, async () => {
+        const d = await mod.getProxyDispatcher('http://outside.example/x');
+        assert.strictEqual(d.kind, 'ProxyAgent');
+    });
+});
+
+test('대문자 HTTP_PROXY도 계속 받는다 — 떨어뜨리면 외부 egress가 조용히 직접 접속이 된다', async () => {
+    const { mod } = loadWithFakeUndici();
+    await withProxyEnv({ HTTP_PROXY: PROXY }, async () => {
+        const d = await mod.getProxyDispatcher('http://outside.example/x');
+        assert.strictEqual(d.kind, 'ProxyAgent');
+    });
+});
+
+test('resolveProxy는 어디서 집었는지를 보고한다 — timeout의 원인을 가르는 단서', async () => {
+    // ⚠ 이 문자열이 로그와 서버 detail에 실린다. 값이 아니라 **관측 가능성**이 계약이다.
+    const { mod } = loadWithFakeUndici();
+    await withProxyEnv({ HTTPS_PROXY: PROXY }, async () => {
+        const direct = mod.resolveProxy('http://hr.corp.example/api/1');
+        assert.strictEqual(direct.proxy, '');
+        assert.match(direct.source, /없음/);
+
+        const viaProxy = mod.resolveProxy('https://outside.example/x');
+        assert.strictEqual(viaProxy.proxy, PROXY);
+        assert.match(viaProxy.source, /HTTPS_PROXY/);
+    });
+    await withProxyEnv({ HTTPS_PROXY: PROXY, NO_PROXY: 'outside.example' }, async () => {
+        const bypassed = mod.resolveProxy('https://outside.example/x');
+        assert.strictEqual(bypassed.proxy, '');
+        assert.strictEqual(bypassed.bypassed, true);
+        assert.match(bypassed.source, /NO_PROXY/);
+    });
+});
+
+test('ALL_PROXY는 보지 않는다 — 새로 읽으면 직접 나가던 트래픽이 프록시를 탄다', async () => {
+    // ⚠ curl은 `ALL_PROXY`를 본다. 그래도 여기서 읽지 않는 것은 **범위** 때문이다: 새로 읽는
+    //   순간 예전에 직접 나가던 요청이 프록시를 타고, 사내 호스트가 `NO_PROXY`에 없으면 그게
+    //   곧 방금 닫은 그 증상(조용히 매달리다 timeout)이다. 실측으로 확인한 뒤 되돌렸다.
+    //   되돌린 사실을 테스트로 남긴다 — 안 그러면 "curl과 맞추자"며 다시 들어온다.
+    const { mod } = loadWithFakeUndici();
+    await withProxyEnv({ ALL_PROXY: PROXY }, async () => {
+        const d = await mod.getProxyDispatcher('https://outside.example/x');
+        assert.strictEqual(d.kind, 'Agent', 'ALL_PROXY를 읽기 시작했다 — 범위 밖 동작 변경');
+    });
+});
+
+test('스킴별 교차 폴백은 사라졌다 — https 대상은 HTTP_PROXY를 타지 않는다', async () => {
+    // ⚠ **의도한 동작 변경**이다(우회 아님). 이 폴백이 곧 결함의 정체였다 — 남겨 두면
+    //   `http://` 사내 주소가 `HTTPS_PROXY`로 나가던 그 경로를 반대 방향으로 그대로 남긴다.
+    //   대가: `HTTP_PROXY`만 설정한 환경에서 외부 https egress가 직접 나간다(폐쇄망이면
+    //   실패). curl도 같으므로 해법도 같다 — `https_proxy`를 함께 설정한다.
+    const { mod } = loadWithFakeUndici();
+    await withProxyEnv({ HTTP_PROXY: PROXY }, async () => {
+        const d = await mod.getProxyDispatcher('https://outside.example/x');
+        assert.strictEqual(d.kind, 'Agent');
+    });
+});
+
+test('주소를 안 넘기면 스킴을 모르므로 종전 순서를 쓴다 — 하위 호환', async () => {
+    const { mod } = loadWithFakeUndici();
+    await withProxyEnv({ HTTPS_PROXY: PROXY }, async () => {
+        const d = await mod.getProxyDispatcher();
+        assert.strictEqual(d.kind, 'ProxyAgent', '주소 없는 호출의 종전 동작이 바뀌었다');
+    });
 });

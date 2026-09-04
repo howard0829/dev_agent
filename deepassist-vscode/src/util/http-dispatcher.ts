@@ -183,6 +183,80 @@ function resolveNoProxy(): string {
     return (process.env.NO_PROXY || process.env.no_proxy || '').trim();
 }
 
+/** 프록시 결정 — 무엇을 어디서 집었고 우회했는가. `source`는 로그·서버 detail용이다. */
+export interface ProxyDecision {
+    /** 실제로 쓸 프록시. 빈 문자열이면 직접 접속. */
+    proxy: string;
+    /** 어디서 왔는가(`설정 http.proxy` · `env HTTPS_PROXY` · `없음`). */
+    source: string;
+    /** 프록시를 찾았지만 `NO_PROXY`로 우회했는가. */
+    bypassed: boolean;
+}
+
+function schemeOf(targetUrl?: string): string {
+    try { return targetUrl ? new URL(targetUrl).protocol : ''; } catch { return ''; }
+}
+
+/**
+ * 이 요청이 **프록시를 타는가, 직접 나가는가**를 정하는 한 곳.
+ *
+ * ⚠ **대상 스킴에 맞는 환경변수부터 본다(curl과 같은 순서).** 예전에는 스킴과 무관하게
+ *   `HTTPS_PROXY`를 최우선으로 집었다 — 그래서 `http://` 사내 주소가 **HTTPS용 외부 프록시로**
+ *   나갔다. curl은 `http://`에 `http_proxy`만 쓰므로 같은 주소가 직접 나가 즉시 성공한다:
+ *   사내 PC에 `HTTPS_PROXY`만 설정된 흔한 구성에서 이것이 **"curl은 되는데 확장만 timeout"**
+ *   의 정체였다(사내 전용 호스트로 가는 프록시 요청은 거부가 아니라 조용히 매달린다).
+ *   ⚠ `NO_PROXY`가 이 결함을 가려 주지 않는다 — 그 호스트가 목록에 없으면 우회 판정은 할 일이
+ *   없다. 스킴을 맞추는 것이 근본이고 `NO_PROXY`는 그 위의 정책이다.
+ *
+ * ⚠ 대문자 `HTTP_PROXY`도 계속 받는다. curl은 CGI 오염 때문에 무시하지만 확장 호스트는 CGI가
+ *   아니고, 여기서 떨어뜨리면 그 변수로 외부 egress를 내보내던 웹 도구가 조용히 직접 접속으로
+ *   바뀐다(정책 누수).
+ *
+ * ⚠ **`ALL_PROXY`는 일부러 보지 않는다.** curl은 보지만, 여기서 새로 읽기 시작하면 **예전에
+ *   직접 나가던 트래픽이 프록시를 타게 된다** — 사내 호스트가 `NO_PROXY`에 없으면 그게 곧
+ *   방금 닫은 그 증상(조용히 매달리다 `timeout`)이다. 실측으로 확인했다: `ALL_PROXY`만 설정한
+ *   환경에서 기존 테스트의 판정이 뒤집힌다. 이 수정에 필요하지도 않아 범위 밖으로 둔다.
+ *   필요해지면 그때 `NO_PROXY` 안내와 함께 넣을 것.
+ *
+ * ⚠ **의도한 동작 변경(우회 아님, 명시해 둔다)**: 스킴별로 **교차 폴백이 사라진다.**
+ *   `HTTPS_PROXY`만 설정된 환경에서 `http://` **외부** 주소는 이제 프록시를 타지 않는다
+ *   (`WebFetch`가 폐쇄망에서 그 주소를 못 가져올 수 있다 — curl도 같으므로 해법도 같다:
+ *   `http_proxy`를 함께 설정한다). 반대 방향도 같다. 이 폴백이 곧 결함의 정체였으므로
+ *   남겨 둘 수 없다 — 대신 사라졌다는 사실을 여기에 적어 둔다.
+ *
+ * `export`인 이유: **결정을 보이게 하기 위해서다.** 호출부(`util/identity.ts`)가 같은 함수로
+ * 경로를 로그·서버 detail에 남긴다. 프록시를 탔는지 아닌지가 안 남으면 `timeout` 한 줄에서
+ * 원인을 영영 못 가른다 — 이 증상이 세 번 재발한 이유가 그것이었다.
+ */
+export function resolveProxy(targetUrl?: string): ProxyDecision {
+    let proxy = '';
+    let source = '';
+    try {
+        const cfg = (vscode.workspace.getConfiguration('http').get<string>('proxy') || '').trim();
+        if (cfg) { proxy = cfg; source = '설정 http.proxy'; }
+    } catch { /* 설정 접근 실패 시 환경변수로 폴백 */ }
+    if (!proxy) {
+        const scheme = schemeOf(targetUrl);
+        // 스킴을 모를 때(호출부가 주소를 안 넘긴 경우)만 종전 순서를 쓴다.
+        const names = scheme === 'http:'
+            ? ['http_proxy', 'HTTP_PROXY']
+            : scheme === 'https:'
+                ? ['HTTPS_PROXY', 'https_proxy']
+                : ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy'];
+        for (const name of names) {
+            const v = (process.env[name] || '').trim();
+            if (v) { proxy = v; source = `env ${name}`; break; }
+        }
+    }
+    if (!proxy) return { proxy: '', source: '없음(직접 접속)', bypassed: false };
+    // ⚠ 프록시를 **찾은 뒤에** 우회 여부를 본다 — 사내 전용 호스트를 외부 프록시로 보내면
+    //   거부가 아니라 조용히 매달려 `timeout`으로 끝나고, 원인은 네트워크 쪽을 가리킨다.
+    if (targetUrl && bypassesProxy(targetUrl, resolveNoProxy())) {
+        return { proxy: '', source: `${source} → NO_PROXY 우회`, bypassed: true };
+    }
+    return { proxy, source, bypassed: false };
+}
+
 /**
  * undici dispatcher — 신뢰 CA 풀(buildCaBundle)을 connect.ca로 주입한다. 프록시가 없어도 CA를
  * 실어야 하므로 항상 Agent를 반환(직접 접속). VSCode `http.proxy`/`http.noProxy`/
@@ -212,16 +286,7 @@ export async function getProxyDispatcher(targetUrl?: string): Promise<Dispatcher
     const connect: any = { ca };
     if (!strict) connect.rejectUnauthorized = false;
 
-    let proxy = '';
-    try { proxy = (vscode.workspace.getConfiguration('http').get<string>('proxy') || '').trim(); }
-    catch { /* 설정 접근 실패 시 환경변수로 폴백 */ }
-    if (!proxy) {
-        proxy = (process.env.HTTPS_PROXY || process.env.https_proxy
-            || process.env.HTTP_PROXY || process.env.http_proxy || '').trim();
-    }
-    // ⚠ 프록시를 **찾은 뒤에** 우회 여부를 본다 — 사내 전용 호스트를 외부 프록시로 보내면
-    //   거부가 아니라 조용히 매달려 `timeout`으로 끝나고, 원인은 네트워크 쪽을 가리킨다.
-    if (proxy && targetUrl && bypassesProxy(targetUrl, resolveNoProxy())) proxy = '';
+    const { proxy } = resolveProxy(targetUrl);
     try {
         // 프록시가 있으면 ProxyAgent(단일 옵션 객체) — requestTls는 터널 통과 후 origin TLS,
         // proxyTls는 프록시 자신과의 TLS. 둘 다 같은 CA 풀을 실어 인터셉션 인증서를 검증한다.
