@@ -19,7 +19,7 @@ import * as vscode from 'vscode';
 import { fetch as undiciFetch } from 'undici';
 import { spawnCapture } from '../executor/shell-detector';
 import { decodeProcessOutput } from '../executor/text-encoding';
-import { getProxyDispatcher, resolveProxy, type ProxyDecision } from './http-dispatcher';
+import { getDirectDispatcher, resolveProxy, type ProxyDecision } from './http-dispatcher';
 
 /** 빌드 시점에 리포 루트 `.env`의 `GTAS_DIRECTORY_URL`이 구워진다(esbuild define). */
 declare const __DEFAULT_DIRECTORY_URL__: string;
@@ -91,11 +91,14 @@ function capped(text: string, max: number): string {
  * ⚠ 서버 로그에 남기는 것이 목적이다. 클라 출력 채널에만 있으면 사용자에게 채널을 열어
  *   읽어 달라고 부탁해야 하고, 그러면 신원 로그 기능의 목적 자체가 없어진다.
  */
-function routed(reason: string, via?: { proxy: string; bypassed: boolean }): string {
+function routed(reason: string, via?: { proxy: string }): string {
     // ⚠ 판정 전에 실패했으면 `route?` — `direct`로 찍으면 없는 사실을 만들어 낸다.
     if (!via) return `${reason} route?`;
-    return `${reason} ${via.proxy ? 'via-proxy' : via.bypassed ? 'direct(no_proxy)' : 'direct'}`;
+    // 신원 조회는 **언제나 직접 접속**이다(위 고정). 그래도 "프록시가 잡혀 있었다"는 사실은
+    // 갈라 적는다 — 프록시 환경이라는 것 자체가 다음 진단의 배경이 된다.
+    return `${reason} ${via.proxy ? 'direct(proxy-off)' : 'direct'}`;
 }
+
 
 function detailOf(reason: string, url?: string): string {
     const where = url ? ` @${url}` : '';
@@ -259,25 +262,36 @@ export async function lookupDirectory(
      */
     let via: ProxyDecision | undefined;
     try {
+        // ⚠ **신원 조회는 프록시를 타지 않는다(고정).**
+        //   사내 디렉토리는 인트라넷 호스트다. 프록시는 밖으로 나갈 때 쓰는 것이라 여기엔
+        //   볼일이 없는데, 웹 도구(폐쇄망 → 인터넷)용 `getProxyDispatcher`를 그대로 재사용한
+        //   탓에 판정이 딸려 들어왔다. 그 결과 잘못 잡힌 프록시가 사내 요청을 삼켜 **거부가
+        //   아니라 조용히 매달리다 `timeout`** 이 됐다 — timeout 사고 원인 셋 중 **둘**이
+        //   이 경로에서만 생길 수 있는 것이었다(2026-09-04). 경로를 없애 원인을 없앤다.
+        //   ⚠ 되돌리지 말 것. 디렉토리가 프록시 뒤에 있는 배포가 생기면 그때는 조용히
+        //     매달리는 대신 `ECONNREFUSED`로 **크게** 실패하므로, 그걸 보고 노브를 넣는다.
+        //
+        // ⚠ **설정된 프록시가 있으면 그 사실은 남긴다.** "프록시가 있는데 우리가 안 탔다"가
+        //   다음 진단의 출발점이다 — 안 남기면 이 고정 자체가 보이지 않는 전제가 된다.
+        via = resolveProxy(url);
+        if (via.proxy) {
+            logger?.log(`신원: 프록시 ${via.proxy}가 설정돼 있으나 사내 조회라 직접 접속합니다`
+                + ` (출처: ${via.source})`);
+        }
         // ⚠ **CA 조립은 요청 예산 밖이다 — 타이머는 그 뒤에 건다.**
-        //   `getProxyDispatcher()`는 세션 첫 호출에서 OS 인증서 저장소를 훑는다(Windows는
+        //   dispatcher 조립은 세션 첫 호출에서 OS 인증서 저장소를 훑는다(Windows는
         //   PowerShell 전량 열거, 자체 상한만 8초 — 바깥 예산 3초보다 크다). 타이머를 먼저
         //   걸면 소켓 하나 열리기 전에 abort가 걸리고 사유가 `timeout`으로 기록돼, **curl은
         //   되는데 확장만 실패**하는 모양이 된다(2026-09-04 실사고).
         //   ⚠ 상한을 올리는 것은 완화다 — 조립 시간은 애초에 요청 시간이 아니다.
         //   ⚠ 이 조회는 `activate()`에서 도는 **세션 최초 호출자**라 언제나 가장 차갑다
         //     (웹 도구는 한참 뒤에 돌아 데워진 캐시를 쓴다).
-        // ⚠ **경로를 남긴다 — `timeout`의 원인을 가르는 유일한 단서다.** 프록시를 탔는지
-        //   직접 나갔는지가 안 남으면 "curl은 되는데 확장만 실패"에서 원인을 좁힐 수 없다
-        //   (사내 전용 호스트로 가는 프록시 요청은 거부가 아니라 조용히 매달린다).
-        //   ⚠ dispatcher와 **같은 함수**를 쓰지만 평가는 두 번이다(주는 값이 같아 결과가
-        //   갈리지 않는다). 판정을 넘겨받는 구조로 바꾸면 `getProxyDispatcher`의 시그니처가
-        //   웹 도구까지 번져서, 지금은 함수 공유로 둔다 — 어긋나면 그때 넘길 것.
-        via = resolveProxy(url);
-        logger?.log(`신원: 조회 경로 ${via.proxy ? `프록시 ${via.proxy}` : '직접 접속'}`
-            + ` (출처: ${via.source})`);
+        //   ⚠ **`http:`면 CA를 조립하지 않는다**(dispatcher는 그래도 만든다 — 안 주면 남의
+        //     확장이 깔아 둔 전역 dispatcher를 타게 된다. `getDirectDispatcher` 주석 참조).
+        //     TLS가 없으니 CA가 쓰일 데가 없는데 예전에는 무조건 조립해 `activate()`에서
+        //     쓰지도 않을 인증서 전량 열거를 물고 있었다. 스킴을 못 읽으면 **싣는 쪽**이다.
         const caStarted = Date.now();
-        const dispatcher = await getProxyDispatcher(url);
+        const dispatcher = await getDirectDispatcher(url);
         const caMs = Date.now() - caStarted;
         if (caMs >= CA_SLOW_WARN_MS) {
             // 느린 CA 저장소는 접속 지연의 원인이 된다 — 보이지 않으면 또 네트워크를 의심한다.

@@ -274,7 +274,7 @@ export function resolveProxy(targetUrl?: string): ProxyDecision {
  *   지금은 닫지 못한다. 닫으려면 리다이렉트를 직접 따라가며(`redirect: 'manual'`) 홉마다
  *   dispatcher를 다시 고르는 수밖에 없다 — 그 비용이 정당해지면 그때 한다.
  */
-export async function getProxyDispatcher(targetUrl?: string): Promise<Dispatcher | undefined> {
+async function buildConnectOptions(): Promise<any> {
     const ca = await buildCaBundle();
     const cfgBool = (section: string, key: string, dflt: boolean) => {
         try { return vscode.workspace.getConfiguration(section).get<boolean>(key, dflt); }
@@ -285,7 +285,37 @@ export async function getProxyDispatcher(targetUrl?: string): Promise<Dispatcher
         && cfgBool('http', 'proxyStrictSSL', true);
     const connect: any = { ca };
     if (!strict) connect.rejectUnauthorized = false;
+    return connect;
+}
 
+/**
+ * **프록시를 타지 않는** dispatcher — 사내 인트라넷 호스트로 가는 호출용.
+ *
+ * 프록시는 *밖으로 나갈 때* 쓰는 것이고 사내 주소에는 볼일이 없다 — 그런데도 프록시 판정을
+ * 태우면 잘못 잡힌 프록시가 사내 요청을 삼켜 **거부가 아니라 조용히 매달리다 `timeout`** 이
+ * 된다. 신원 조회 timeout 사고 원인 셋 중 둘이 정확히 그 경로에서 나왔다(2026-09-04).
+ *
+ * ⚠ `https:`면 CA를 싣는다 — 프록시를 안 타는 것과 TLS를 대충 하는 것은 다르다.
+ *   사내 https 호스트는 사내 CA로 서명돼 있고 undici는 OS 저장소를 보지 않는다.
+ * ⚠ `http:`면 CA를 **조립하지 않는다.** TLS가 없어 쓸 데가 없는데, 실기기에서 이 조립은
+ *   OS 인증서 저장소 전량 열거다(Windows PowerShell, 자체 상한 8초).
+ *
+ * ⚠ **그래도 `undefined`를 돌려주지 않는다 — 반드시 Agent를 준다.** dispatcher를 안 주면
+ *   undici는 **전역 dispatcher**를 쓰는데, 그 자리는
+ *   `globalThis[Symbol.for('undici.globalDispatcher.1')]`이다. VSCode 확장 호스트는 **모든
+ *   확장이 한 프로세스를 공유**하므로 남의 확장이 `setGlobalDispatcher`로 사내 프록시를
+ *   깔아 두면 우리 사내 조회가 **그 프록시를 탄다** — 방금 없앤 경로가 뒷문으로 돌아오고,
+ *   증상은 또 원인 없는 `timeout`이다. 명시적으로 주는 것이 곧 이 고정의 실효다.
+ */
+export async function getDirectDispatcher(targetUrl?: string): Promise<Dispatcher | undefined> {
+    const plainHttp = schemeOf(targetUrl) === 'http:';
+    try {
+        return new Agent(plainHttp ? {} : { connect: await buildConnectOptions() });
+    } catch { return undefined; }
+}
+
+export async function getProxyDispatcher(targetUrl?: string): Promise<Dispatcher | undefined> {
+    const connect = await buildConnectOptions();
     const { proxy } = resolveProxy(targetUrl);
     try {
         // 프록시가 있으면 ProxyAgent(단일 옵션 객체) — requestTls는 터널 통과 후 origin TLS,

@@ -21,7 +21,7 @@ const { loadTs } = require('./helpers/load-ts');
 
 /** undici 모킹 — fetch는 시나리오별로 갈아끼우고, Agent 계열은 형태만 채운다. */
 function makeUndici() {
-    const state = { urls: [], respond: null };
+    const state = { urls: [], respond: null, dispatchers: [] };
     return {
         state,
         mod: {
@@ -35,6 +35,8 @@ function makeUndici() {
                     throw err;
                 }
                 state.urls.push(String(url));
+                // 어떤 dispatcher로 나갔는가(없으면 undefined) — 프록시 미사용 고정을 여기서 본다.
+                state.dispatchers.push(init?.dispatcher);
                 return state.respond();
             },
             // http-dispatcher가 `new Agent({connect})`를 부른다 — 던지지만 않으면 된다.
@@ -83,6 +85,9 @@ function fakeDgram({ localAddress = '', fail = false } = {}) {
 
 function load({ username = 'CORP\\12345', nets = {}, dgram = fakeDgram() } = {}) {
     const undici = makeUndici();
+    // CA 풀 조립이 **실제로 일어났는지**를 센다. 실기기에서 이 접근은 OS 인증서 저장소
+    // 전량 열거(Windows PowerShell, 최대 8초)라, 쓰지도 않을 때 도는지가 곧 접속 지연이다.
+    const caProbe = { reads: 0 };
     // ⚠ `tls`·`child_process`·`fs`도 모킹한다. 번들에 함께 들어오는 `http-dispatcher`가 CA 풀을
     //   조립하려고 **OS 인증서 저장소를 실제로 읽기** 때문이다 — Windows에서는 PowerShell로
     //   전량 열거해(테스트당 최대 8초) `npm test`가 OS에 따라 몇 분씩 갈린다. 여기서 검증할
@@ -91,12 +96,12 @@ function load({ username = 'CORP\\12345', nets = {}, dgram = fakeDgram() } = {})
         undici: undici.mod,
         os: { userInfo: () => ({ username }), networkInterfaces: () => nets },
         dgram: dgram.mod,
-        tls: { rootCertificates: [] },
+        tls: { get rootCertificates() { caProbe.reads += 1; return []; } },
         child_process: { execFile: (_c, _a, _o, cb) => cb(new Error('mocked')) },
         fs: { readFileSync: () => { throw new Error('mocked'); } },
     });
     vscode.__reset();
-    return { ...mod, undici, vscode, dgram };
+    return { ...mod, undici, vscode, dgram, caProbe };
 }
 
 const DIR_URL = 'https://hr.corp.example/api/emp';
@@ -597,12 +602,12 @@ function loadWithSlowCa(delayMs) {
         dgram: fakeDgram().mod,
         // 실제 CA 조립 대신 지연만 흉내 낸다 — 재는 것은 "예산이 언제 시작되는가"다.
         './http-dispatcher': {
-            getProxyDispatcher: async () => {
+            // ⚠ 신원 조회는 **프록시를 타지 않는다** — `getDirectDispatcher`를 쓴다.
+            getDirectDispatcher: async () => {
                 await new Promise((r) => setTimeout(r, delayMs));
                 return undefined;
             },
-            // ⚠ 조회는 dispatcher와 **같은 판정 함수**로 경로를 로그에 남긴다 — 스텁에서
-            //   빠지면 조회 자체가 죽는다(모듈 목은 실제 export를 다 덮어야 한다).
+            // ⚠ 모듈 목은 실제 export를 다 덮어야 한다 — 빠지면 조회 자체가 죽는다.
             resolveProxy: () => ({ proxy: '', source: '없음(직접 접속)', bypassed: false }),
         },
     });
@@ -661,28 +666,28 @@ test('직접 나간 조회는 실패 사유에 direct가 실린다', async () =>
     });
 });
 
-test('프록시를 탄 조회는 실패 사유에 via-proxy가 실린다 — timeout의 원인이 갈리게', async () => {
+test('프록시가 잡혀 있어도 신원 조회는 프록시로 나가지 않는다 — 사내 호스트라 고정', async () => {
+    // ⚠ 계약이 뒤집힌 자리다. 예전에는 여기서 ProxyAgent가 나왔고, 잘못 잡힌 프록시가 사내
+    //   요청을 삼켜 조용히 매달리다 `timeout`이 됐다(원인 셋 중 둘이 이 경로였다).
     await withProxyEnv({ HTTPS_PROXY: 'http://proxy.corp.example:3128' }, async () => {
         const { lookupDirectory, undici } = load();
-        undici.state.respond = () => {
-            const err = new Error('This operation was aborted');
-            err.name = 'AbortError';
-            throw err;
-        };
+        undici.state.respond = reply(okBody());
         const got = await lookupDirectory(DIR_URL, '12345');
-        assert.match(got.detail, /timeout via-proxy/,
-            `프록시를 탔는데 그 사실이 사유에 없다: ${got.detail}`);
+        assert.strictEqual(got.status, 'ok');
+        const d = undici.state.dispatchers[0];
+        assert.notStrictEqual(d?.constructor?.name, 'ProxyAgent',
+            '프록시로 나갔다 — 사내 조회에 프록시가 다시 끼어들었다');
     });
 });
 
-test('NO_PROXY로 우회했으면 direct(no_proxy)로 갈린다 — 설정이 먹었는지가 보이게', async () => {
-    await withProxyEnv({ HTTPS_PROXY: 'http://proxy.corp.example:3128', NO_PROXY: 'corp.example' },
-        async () => {
-            const { lookupDirectory, undici } = load();
-            undici.state.respond = () => { throw new Error('ENOTFOUND'); };
-            const got = await lookupDirectory(DIR_URL, '12345');
-            assert.match(got.detail, /direct\(no_proxy\)/, `우회 사실이 사유에 없다: ${got.detail}`);
-        });
+test('프록시가 설정돼 있었다는 사실은 사유에 남는다 — direct(proxy-off)', async () => {
+    // 프록시를 안 타는 것과, 프록시가 아예 없는 환경인 것은 다르다. 다음 진단의 배경이 된다.
+    await withProxyEnv({ HTTPS_PROXY: 'http://proxy.corp.example:3128' }, async () => {
+        const { lookupDirectory, undici } = load();
+        undici.state.respond = () => { throw new Error('ENOTFOUND'); };
+        const got = await lookupDirectory(DIR_URL, '12345');
+        assert.match(got.detail, /direct\(proxy-off\)/, `프록시 환경이 사유에 없다: ${got.detail}`);
+    });
 });
 
 test('표식은 URL보다 앞이라 detail이 잘려도 살아남는다', async () => {
@@ -698,7 +703,36 @@ test('표식은 URL보다 앞이라 detail이 잘려도 살아남는다', async 
         };
         const got = await lookupDirectory(longUrl, '12345');
         assert.ok(got.detail.length <= 120, `상한을 넘었다(${got.detail.length}자)`);
-        assert.match(got.detail, /^timeout via-proxy /, `잘림에 표식이 먼저 희생됐다: ${got.detail}`);
+        assert.match(got.detail, /^timeout direct\(proxy-off\) /, `잘림에 표식이 먼저 희생됐다: ${got.detail}`);
         assert.match(got.detail, /…$/, '잘렸는데 표식(…)이 없다');
     });
+});
+
+// ── `http:`면 dispatcher 자체가 필요 없다 ────────────────────────────────────
+//
+// CA 번들 조립은 실기기에서 OS 인증서 저장소 전량 열거다(Windows PowerShell, 자체 상한 8초).
+// 예전에는 스킴과 무관하게 무조건 조립해, 평문 http 디렉토리에서도 `activate()`가 **쓰지도
+// 않을** 인증서를 훑느라 접속이 늦어졌다. TLS가 없으면 CA도 dispatcher도 만들지 않는다.
+
+test('http:// 디렉토리면 CA를 조립하지 않는다 — 쓰지도 않을 인증서 전량 열거를 물지 않게', async () => {
+    const { lookupDirectory, undici, caProbe } = load();
+    undici.state.respond = reply(okBody());
+    const got = await lookupDirectory('http://hr.corp.example/api/emp', '12345');
+    assert.strictEqual(got.status, 'ok');
+    assert.strictEqual(caProbe.reads, 0, 'TLS가 없는데 OS 인증서 저장소를 훑었다');
+    // ⚠ CA를 안 싣는 것과 dispatcher를 안 주는 것은 다르다. 안 주면 undici가 **전역
+    //   dispatcher**를 쓰고, 확장 호스트는 모든 확장이 한 프로세스라 남이 깔아 둔 프록시를
+    //   타게 된다 — 방금 없앤 경로가 뒷문으로 돌아온다.
+    assert.ok(undici.state.dispatchers[0], 'dispatcher가 없다 — 전역 dispatcher를 타게 된다');
+});
+
+test('https:// 디렉토리면 CA는 계속 싣는다 — 프록시 미사용과 TLS 대충은 다르다', async () => {
+    // ⚠ 사내 https 호스트는 사내 CA로 서명돼 있고 undici는 OS 저장소를 보지 않는다.
+    //   프록시를 끊었다고 CA까지 빠지면 `unable to verify the first certificate`로 되돌아간다.
+    const { lookupDirectory, undici, caProbe } = load();
+    undici.state.respond = reply(okBody());
+    const got = await lookupDirectory(DIR_URL, '12345');
+    assert.strictEqual(got.status, 'ok');
+    assert.ok(caProbe.reads > 0, '사내 CA 없이 나갔다 — 사내 인증서 검증이 깨진다');
+    assert.ok(undici.state.dispatchers[0], 'https인데 dispatcher가 없다');
 });

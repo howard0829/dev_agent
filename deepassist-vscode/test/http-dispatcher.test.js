@@ -329,3 +329,33 @@ test('주소를 안 넘기면 스킴을 모르므로 종전 순서를 쓴다 —
         assert.strictEqual(d.kind, 'ProxyAgent', '주소 없는 호출의 종전 동작이 바뀌었다');
     });
 });
+
+test('getDirectDispatcher는 프록시가 있어도 직접 연결 + CA를 준다', async () => {
+    // 사내 인트라넷 호출용(신원 조회). 프록시 판정을 아예 태우지 않는 것이 계약이다 —
+    // 잘못 잡힌 프록시가 사내 요청을 삼켜 조용히 매달리던 경로를 없앤다.
+    const { mod, vscode } = loadWithFakeUndici();
+    vscode.__state.config['http.proxy'] = PROXY;
+    await withProxyEnv({ HTTPS_PROXY: PROXY }, async () => {
+        const d = await mod.getDirectDispatcher();
+        assert.strictEqual(d.kind, 'Agent', '사내 조회가 프록시를 탔다');
+        assert.ok((d.o.connect.ca || []).length > 0, '직접 연결이라고 CA까지 잃었다');
+    });
+});
+
+test('getDirectDispatcher는 http:// 대상에 CA를 조립하지 않는다 — 쓸 데가 없다', async () => {
+    const { mod } = loadWithFakeUndici();
+    const d = await mod.getDirectDispatcher('http://hr.corp.example/api/1');
+    assert.strictEqual(d.kind, 'Agent');
+    assert.strictEqual(d.o?.connect, undefined, 'TLS가 없는데 CA를 조립했다');
+});
+
+test('getDirectDispatcher는 절대 undefined를 주지 않는다 — 전역 dispatcher로 새지 않게', async () => {
+    // ⚠ undici는 dispatcher가 없으면 `globalThis[Symbol.for('undici.globalDispatcher.1')]`를
+    //   쓴다. VSCode 확장 호스트는 **모든 확장이 한 프로세스**라, 남의 확장이
+    //   `setGlobalDispatcher`로 사내 프록시를 깔아 두면 우리 사내 조회가 그 프록시를 탄다.
+    //   "프록시를 안 탄다"는 고정은 **명시적으로 줄 때만** 실효가 있다.
+    const { mod } = loadWithFakeUndici();
+    for (const u of ['http://hr.corp.example/a', 'https://hr.corp.example/a', undefined]) {
+        assert.ok(await mod.getDirectDispatcher(u), `dispatcher가 없다: ${u}`);
+    }
+});
