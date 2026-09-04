@@ -119,6 +119,13 @@ _IDENTITY_MAX_LEN = 64
 _IDENTITY_DETAIL_MAX_LEN = 120
 # IPv6 최대 표기 길이(45자) + zone id 여유. 이름표가 `내부IP`인 자리에 문장이 들어오지 못하게.
 _IDENTITY_IP_MAX_LEN = 48
+# **사유(detail) 없이 그 자체로 완결되는 상태.** 이 둘은 status가 곧 전부라 detail이 비는 것이
+# 정상이다(디렉토리 URL 미설정 · OS 계정명 미확인). 그 밖의 실패 상태에서 detail이 비어 있으면
+# 그것은 "사유가 없다"가 아니라 **클라가 사유를 보내지 않았다**는 뜻이므로 줄에 그렇게 적는다.
+# ⚠ 이 구분이 없으면 2026-09-04처럼 `[lookup-failed]` 한 줄을 보고 "원래 사유가 없나 보다"로
+#   읽게 된다 — 실제로는 구버전 캐시 때문에 헤더가 통째로 빠진 것이었고, 그것을 가리는 수단이
+#   로그에 없어 클라 코드를 프로브로 태워 보고서야 알았다.
+_STATUS_WITHOUT_DETAIL = frozenset({"no-url", "no-account"})
 # ⚠ **IP 자리에는 IP 모양만 넣는다.** 값은 클라가 만든 문자열이라, 제어문자를 지워도
 #   `내부IP 아무말이나`처럼 이름표를 단 임의 텍스트가 로그 줄에 들어올 수 있다. 정확한
 #   IP 검증(주소 파싱)까지 하지 않는 것은 의도다 — 여기서 하려는 일은 **인증이 아니라
@@ -192,7 +199,17 @@ def format_identity_line(identity: dict, peer: str) -> str:
                                   identity.get("status", ""), identity.get("detail", ""))
     # ⚠ 사유는 status가 ok가 아닐 때 **항상** 붙인다 — 이것이 "왜 실패했나"의 유일한 단서이고,
     #   없으면 클라 출력 채널을 열어 물어봐야 한다(그러면 서버 로그의 의미가 없다).
-    why = f" [{status}{': ' + detail if detail else ''}]" if status and status != "ok" else ""
+    #   ⚠ **비어 있으면 비어 있다고 적는다.** 사유가 올 자리인데 안 왔다는 사실 자체가 단서다
+    #     (구버전 확장 · 헤더 누락). 아무 표시 없이 넘기면 "원래 사유가 없다"로 읽힌다.
+    if status and status != "ok":
+        if detail:
+            why = f" [{status}: {detail}]"
+        elif status in _STATUS_WITHOUT_DETAIL:
+            why = f" [{status}]"
+        else:
+            why = f" [{status} · 사유 미보고(구버전 확장 또는 헤더 누락)]"
+    else:
+        why = ""
     if name or dept:
         # 한쪽만 온 경우도 그대로 보인다 — 빈 자리를 그럴듯한 값으로 채우지 않는다.
         who = " · ".join(x for x in (name, dept) if x)

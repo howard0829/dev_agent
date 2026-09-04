@@ -22,6 +22,8 @@ from __future__ import annotations
 import logging
 from urllib.parse import quote
 
+import pytest
+
 from deepassist.ws import handler
 
 
@@ -128,6 +130,30 @@ def test_line_carries_the_failure_reason():
     assert "lookup-failed" in line
     assert "http-401" in line
     assert "hr.example" in line, "조립된 URL이 없으면 URL 오타를 판별할 수 없다"
+
+
+def test_missing_reason_is_named_as_missing():
+    """⚠ 사유가 **올 자리인데 안 온 것**과 "사유가 없는 상태"는 다르다.
+
+    2026-09-04에 `[lookup-failed]` 한 줄만 보고 "원래 사유가 없나 보다"로 읽었다. 실제로는
+    구버전 확장이 남긴 캐시 때문에 detail 헤더가 통째로 빠진 것이었고, 그 사실을 로그에서
+    가릴 수단이 없어 클라 코드를 따로 태워 보고서야 알았다. 그 줄이 스스로 말하게 한다.
+    """
+    line = handler.format_identity_line(
+        {"emp_no": "12345", "status": "lookup-failed"}, "10.0.0.9")
+    assert "lookup-failed" in line
+    assert "사유 미보고" in line, "사유가 빠졌다는 사실이 줄에 없다"
+
+
+@pytest.mark.parametrize("status", sorted(handler._STATUS_WITHOUT_DETAIL))
+def test_statuses_that_need_no_reason_stay_quiet(status):
+    """`no-url`·`no-account`는 status가 곧 전부다 — 여기에 "사유 미보고"를 붙이면 거짓말이다.
+
+    (디렉토리 URL을 안 넣은 배포는 정상 상태다 — 그걸 결함처럼 찍으면 진짜 결함이 묻힌다.)
+    """
+    line = handler.format_identity_line({"emp_no": "12345", "status": status}, "")
+    assert f"[{status}]" in line
+    assert "사유 미보고" not in line
 
 
 def test_detail_is_omitted_when_status_is_ok():

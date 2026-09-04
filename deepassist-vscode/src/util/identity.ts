@@ -104,6 +104,41 @@ const CACHE_KEY = 'deepassist.identity.v1';
  */
 interface CacheEntry { at: number; url: string; identity: ClientIdentity; }
 
+/**
+ * 저장된 항목이 **지금 코드가 기대하는 모양**인가. 아니면 캐시가 없는 것으로 친다.
+ *
+ * ⚠ **이것이 없어서 실제로 데였다(2026-09-04).** `detail`을 추가했을 때 캐시 키를 그대로 뒀고,
+ *   `detail`이 없던 구버전(1.0.15)이 남긴 항목이 새 코드에서 그대로 되살아났다. 결과는
+ *   `{...cached.identity}`에 `detail`이 `undefined`인 신원 — 헤더가 통째로 빠져 서버 로그에는
+ *   `[lookup-failed]`만 남았다. 사유를 서버 로그로 보겠다는 이 기능의 목적이 그대로 사라진다.
+ *   게다가 `resolveIdentity`는 activate에서 **한 번만** 돌기 때문에, 한 번 오염되면 그 창이
+ *   살아 있는 내내 detail 없는 헤더로 접속한다(캐시 수명 10분보다 훨씬 길다).
+ *
+ * ⚠ **키를 올리는 것(v1→v2)으로 때우지 않는다.** 그건 이번 필드 하나만 고치고 다음 필드
+ *   추가에서 똑같이 재발한다 — 위 `url` 주석의 "키를 올릴 필요가 없다"는 판단이 정확히 그렇게
+ *   다음 변경에 상속됐다. 모양을 확인하면 **그 부류가 닫힌다**: 새 필드를 넣는 순간 옛 항목은
+ *   자동으로 무효가 되고, 다음 사람이 캐시 키를 기억할 필요가 없어진다.
+ *
+ * `localIp`는 요구하지 않는다 — 저장할 때 일부러 비우고 읽는 쪽이 매번 덮어쓴다.
+ */
+function usableCacheEntry(raw: unknown, logger?: Logger): CacheEntry | null {
+    const e = raw as CacheEntry | undefined;
+    if (!e || typeof e !== 'object') return null;
+    if (typeof e.at !== 'number' || typeof e.url !== 'string') return null;
+    const id = e.identity as ClientIdentity | undefined;
+    if (!id || typeof id !== 'object') return null;
+    // 헤더로 나가는 필드 전부 — 하나라도 빠지면 그 필드가 조용히 미보고된다.
+    const missing = (['employeeNo', 'userName', 'department', 'status', 'detail'] as const)
+        .filter((k) => typeof id[k] !== 'string');
+    if (missing.length) {
+        // 조용히 버리지 않는다 — "왜 갑자기 다시 조회하지?"의 답이 로그에 있어야 한다.
+        logger?.log(`신원: 저장된 캐시가 지금 형식과 달라 무시합니다(누락: ${missing.join(',')})`
+            + ' — 구버전 확장이 남긴 항목입니다. 다시 조회합니다');
+        return null;
+    }
+    return e;
+}
+
 /** 이 결과를 얼마나 믿을 것인가 — 성공만 길게 잡는다. */
 function cacheTtl(status: string): number {
     return status === 'ok' ? CACHE_TTL_MS : CACHE_FAIL_TTL_MS;
@@ -401,8 +436,8 @@ export async function resolveIdentity(
         return { employeeNo, userName: '', department: '', status: 'no-url', detail: '', localIp };
     }
 
-    const cached = context.globalState.get<CacheEntry>(CACHE_KEY);
-    if (cached && cached.url === url && cached.identity?.employeeNo === employeeNo) {
+    const cached = usableCacheEntry(context.globalState.get<CacheEntry>(CACHE_KEY), logger);
+    if (cached && cached.url === url && cached.identity.employeeNo === employeeNo) {
         const age = Date.now() - cached.at;
         if (age < cacheTtl(cached.identity.status)) {
             // ⚠ **실패를 캐시로 답할 때는 그 사실을 남긴다.** 안 남기면 "URL을 고쳤는데 왜

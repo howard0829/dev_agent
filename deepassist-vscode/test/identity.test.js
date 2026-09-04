@@ -428,3 +428,98 @@ test('서버 URL 파싱 — 스킴·포트·경로를 떼고 호스트만 남긴
     assert.strictEqual(hostOfUrl('10.1.2.3:8000'), '10.1.2.3');
     assert.strictEqual(hostOfUrl(''), '');
 });
+
+
+// ── 저장된 캐시의 **모양** (2026-09-04 실사고) ───────────────────────────────
+//
+// `detail`을 추가했을 때 캐시 키를 그대로 뒀더니, `detail`이 없던 구버전(1.0.15)이 남긴 항목이
+// 새 코드에서 되살아나 `detail: undefined`인 신원이 됐다 → 헤더가 통째로 빠지고 서버 로그에는
+// `[lookup-failed]`만 남는다(사유를 서버에서 보겠다는 이 기능의 목적이 사라진다).
+// ⚠ `resolveIdentity`는 activate에서 **한 번만** 돈다 — 한 번 오염되면 캐시 수명(10분)이 아니라
+//   **그 창이 살아 있는 내내** detail 없이 접속한다.
+
+test('구버전이 남긴 캐시(필드 누락)는 쓰지 않고 다시 조회한다', async () => {
+    const { resolveIdentity, undici } = loadWithUrl();
+    undici.state.respond = reply('nope', { ok: false, status: 401 });
+    const ctx = fakeContext();
+
+    const first = await resolveIdentity(ctx);
+    assert.ok(first.detail, '최초 조회부터 detail이 비었다');
+
+    // 구버전이 남긴 모양 — `detail` 키 자체가 없다.
+    const entry = ctx.globalState.get(CACHE_KEY);
+    const legacy = { ...entry, identity: { ...entry.identity } };
+    delete legacy.identity.detail;
+    await ctx.globalState.update(CACHE_KEY, legacy);
+
+    const again = await resolveIdentity(ctx);
+    assert.ok(again.detail, '구버전 캐시가 그대로 되살아나 detail이 사라졌다');
+    assert.strictEqual(undici.state.urls.length, 2, '모양이 다른 캐시를 그대로 썼다');
+});
+
+test('모양이 다른 캐시를 버릴 때는 근거를 남긴다 — 재조회 이유를 알 수 있게', async () => {
+    const { resolveIdentity, undici } = loadWithUrl();
+    undici.state.respond = reply(okBody());
+    const ctx = fakeContext();
+    await resolveIdentity(ctx);
+    const entry = ctx.globalState.get(CACHE_KEY);
+    const legacy = { ...entry, identity: { ...entry.identity } };
+    delete legacy.identity.detail;
+    await ctx.globalState.update(CACHE_KEY, legacy);
+
+    const lines = [];
+    await resolveIdentity(ctx, { log: (l) => lines.push(l) });
+    assert.ok(lines.some((l) => l.includes('지금 형식과 달라')),
+        `버린 근거가 없다: ${lines.join(' | ')}`);
+});
+
+test('망가진 캐시가 접속을 막지 않는다 — 없는 것으로 치고 조회한다', async () => {
+    // globalState는 밖에서도 망가질 수 있다(다른 확장·수동 편집·중단된 쓰기).
+    const { resolveIdentity, undici } = loadWithUrl();
+    undici.state.respond = reply(okBody());
+    for (const junk of [null, 42, 'string', {}, { at: 'x', url: DIR_URL, identity: {} },
+                        { at: Date.now(), url: DIR_URL, identity: null }]) {
+        const ctx = fakeContext();
+        await ctx.globalState.update(CACHE_KEY, junk);
+        const got = await resolveIdentity(ctx);
+        assert.strictEqual(got.userName, '홍길동', `망가진 캐시에 걸렸다: ${JSON.stringify(junk)}`);
+    }
+    assert.ok(undici.state.urls.length >= 6);
+});
+
+// ── 신원 → 헤더 (아무도 덮지 않던 구간) ──────────────────────────────────────
+//
+// `lookupDirectory`가 detail을 만드는 것과 서버가 detail을 읽는 것은 각각 고정돼 있었는데,
+// **그 사이**(resolveIdentity → setIdentity → 실제 헤더)는 비어 있었다. 2026-09-04 사고는
+// 정확히 그 틈에서 났다 — 양쪽 끝이 다 통과하는데 값이 중간에서 사라졌다.
+
+/** `WSClient`의 setIdentity만 태워 실제로 만들어지는 헤더를 본다(소켓은 열지 않는다). */
+function headersFor(identity) {
+    const { WSClient } = loadTs('connection/ws-client.ts').mod;
+    const c = Object.create(WSClient.prototype);
+    c.identityHeaders = {};
+    WSClient.prototype.setIdentity.call(c, identity);
+    return c.identityHeaders;
+}
+
+test('실패한 신원은 detail 헤더를 싣고 나간다 — 캐시 경로에서도', async () => {
+    const { resolveIdentity, undici } = loadWithUrl();
+    undici.state.respond = reply('nope', { ok: false, status: 401 });
+    const ctx = fakeContext();
+
+    for (const label of ['최초', '캐시']) {
+        const identity = await resolveIdentity(ctx);
+        const h = headersFor(identity);
+        assert.ok(h['x-gtas-identity-detail'], `${label}: detail 헤더가 없다`);
+        assert.match(decodeURIComponent(h['x-gtas-identity-detail']), /http-401/, label);
+        assert.strictEqual(h['x-gtas-identity-status'], 'lookup-failed', label);
+    }
+});
+
+test('성공한 신원에는 detail 헤더가 붙지 않는다 — 빈 값을 보내지 않는다', async () => {
+    const { resolveIdentity, undici } = loadWithUrl();
+    undici.state.respond = reply(okBody());
+    const h = headersFor(await resolveIdentity(fakeContext()));
+    assert.strictEqual(h['x-gtas-identity-detail'], undefined);
+    assert.strictEqual(decodeURIComponent(h['x-gtas-user-name']), '홍길동');
+});
