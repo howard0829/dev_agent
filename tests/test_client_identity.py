@@ -340,3 +340,28 @@ def test_broken_websocket_object_does_not_block_connection(caplog):
     with caplog.at_level(logging.WARNING, logger=handler.logger.name):
         handler._log_connection_identity(_Broken(), session)   # 예외가 새면 실패다
     assert any("신원 로깅 실패" in r.getMessage() for r in caplog.records)
+
+
+def test_ip_cap_fits_a_real_ipv6_with_zone():
+    """⚠ 상한이 **정상적인 주소를 버리는 값**이면 안 된다.
+
+    말줄임표를 도입한 뒤로는 상한을 넘긴 값에 `…`가 붙고, 그러면 `_IDENTITY_IP_RE`에 걸려
+    **통째로 버려진다**. 48자이던 시절에는 IPv6 최대 표기(45자) 뒤에 zone id 여유가 3자뿐이라
+    (`%enp0s31f6`만 해도 10자) 링크로컬 주소가 로그에서 사라질 수 있었다.
+    """
+    ipv6_zone = "fe80:0000:0000:0000:0202:b3ff:fe1e:8329%enp0s31f6"
+    assert len(ipv6_zone) <= handler._IDENTITY_IP_MAX_LEN, (
+        f"상한 {handler._IDENTITY_IP_MAX_LEN}자가 정상 주소 {len(ipv6_zone)}자를 못 담는다")
+    got = handler.read_client_identity(_Headers({"x-gtas-client-ip": ipv6_zone}))
+    assert got.get("client_ip") == ipv6_zone
+
+
+def test_overlong_ip_is_dropped_not_silently_truncated():
+    """⚠ 잘린 IP는 **틀린 IP**다 — 통과시키면 로그가 거짓 단서를 준다.
+
+    말줄임표 도입 전에는 과하게 긴 IP 모양 값이 잘린 채 정규식을 통과해 그대로 찍혔다.
+    지금은 `…`가 붙어 걸러지고, 버렸다는 사실이 WARNING으로 남는다.
+    """
+    absurd = "1234:" * 40
+    got = handler.read_client_identity(_Headers({"x-gtas-client-ip": absurd}))
+    assert "client_ip" not in got, f"잘린 가짜 IP가 통과했다: {got.get('client_ip')!r}"

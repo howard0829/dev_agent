@@ -30,6 +30,7 @@ const state = {
     clipboard: '',
     opened: [],             // openExternal 대상
     progress: [],           // 진행률 메시지
+    progressTitles: [],     // withProgress로 뜬 알림 제목(무표시 구간 검증용)
     config: {},             // 설정값 {'gtas.autoUpdate': 'auto', ...}
 };
 
@@ -62,7 +63,10 @@ const vscode = {
         },
     },
     window: {
-        async withProgress(_opts, task) {
+        async withProgress(opts, task) {
+            // ⚠ **옵션(title)도 기록한다.** "버튼을 눌렀는데 아무 표시가 없다"를 검증하려면
+            //   report된 진행률만으로는 부족하다 — 알림이 **떴는지**가 곧 그 검증이다.
+            state.progressTitles.push((opts && opts.title) || '');
             const progress = { report: (r) => state.progress.push(r) };
             const token = {
                 isCancellationRequested: false,
@@ -109,6 +113,9 @@ vscode.__state = state;
 vscode.__reset = () => {
     state.calls = []; state.executeThrows = null; state.picks = [];
     state.messages = []; state.clipboard = ''; state.opened = []; state.progress = [];
+    // ⚠ 새 기록장을 추가하면 여기도 함께 비울 것 — 안 비우면 앞 테스트의 흔적이 다음
+    //   테스트를 통과시켜, 결함이 있어도 초록으로 보인다.
+    state.progressTitles = [];
     state.config = {};
 };
 

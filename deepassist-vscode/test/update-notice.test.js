@@ -419,3 +419,74 @@ test('다운로드 검증 실패를 "설치 실패"로 보고하지 않는다', 
             [], '검증에 실패했는데 설치를 시도했다');
     } finally { await srv.close(); }
 });
+
+
+// ── 재확인이 만든 새 경로 (2026-09-04 검증에서 발견) ─────────────────────────
+//
+// 내려받기 직전에 매니페스트를 다시 읽게 되면서, 알림 당시와 **다른 배포본**을 설치할 수 있게
+// 됐다. 그 자체가 목적이지만, 서버가 **롤백**하면 사용자는 "새 버전이 있습니다"를 보고 눌렀는데
+// 더 낮은 버전이 깔린다 — 동의한 적 없는 다운그레이드다. 재확인 전에는 알림이 isNewerVersion
+// 게이트를 통과해야만 떴으므로 구조적으로 불가능했다.
+
+test('알림 뒤 설치본보다 낮은 버전으로 롤백되면 설치하지 않는다', async () => {
+    const OLD = Buffer.from('offered build');
+    const ROLLED = Buffer.from('rolled back build');
+    const srv = await servePublisher({ version: '1.0.9', body: OLD });
+    const { notifier } = fixture(srv.wsUrl);        // 설치본은 CURRENT(1.0.2)
+    try {
+        vscode.__state.picks = ['나중에'];
+        await notifier.handleSessionInit({ client_update: manifestOf(OLD, '1.0.9') });
+
+        // 사고 대응으로 롤백 — 설치본(1.0.2)보다 낮은 1.0.1을 게시했다.
+        srv.gen.version = '1.0.1';
+        srv.gen.body = ROLLED;
+
+        vscode.__state.picks = ['지금 업데이트', '나중에'];
+        await notifier.checkNow();
+
+        assert.deepStrictEqual(
+            vscode.__state.calls.filter(
+                (c) => c.command === 'workbench.extensions.installExtension'),
+            [], '동의한 적 없는 다운그레이드가 설치됐다');
+        assert.ok(texts().some((t) => /내려갔습니다/.test(t)),
+            `왜 아무 일도 없었는지 알리지 않았다: ${texts().join(' | ')}`);
+    } finally { await srv.close(); }
+});
+
+test('롤백이어도 설치본보다 높으면 그대로 설치한다 — 과잉 차단 금지', async () => {
+    // 알림은 1.0.9였는데 지금은 1.0.5 — 그래도 설치본(1.0.2)보다 높으니 받을 것이 맞다.
+    const OLD = Buffer.from('offered build');
+    const MID = Buffer.from('slightly older but still newer');
+    const srv = await servePublisher({ version: '1.0.9', body: OLD });
+    const { notifier } = fixture(srv.wsUrl);
+    try {
+        vscode.__state.picks = ['나중에'];
+        await notifier.handleSessionInit({ client_update: manifestOf(OLD, '1.0.9') });
+        srv.gen.version = '1.0.5';
+        srv.gen.body = MID;
+        vscode.__state.picks = ['지금 업데이트', '나중에'];
+        await notifier.checkNow();
+        assert.strictEqual(
+            vscode.__state.calls.filter(
+                (c) => c.command === 'workbench.extensions.installExtension').length,
+            1, '받아도 되는 것을 막았다');
+    } finally { await srv.close(); }
+});
+
+test('재확인 구간에도 표시가 있다 — 버튼을 눌렀는데 무반응으로 보이지 않게', async () => {
+    // ⚠ 진행률 알림은 **내려받기 시작**에야 뜬다. 그 앞의 재확인 HTTP는 최대 10초 걸릴 수
+    //   있어, 덮지 않으면 클릭 후 그 시간만큼 화면이 조용하다("먹통" 신고의 전형).
+    const BODY = Buffer.from('body');
+    const srv = await servePublisher({ version: '1.0.3', body: BODY });
+    const { notifier } = fixture(srv.wsUrl);
+    try {
+        vscode.__state.picks = ['지금 업데이트', '나중에'];
+        await notifier.handleSessionInit({ client_update: manifestOf(BODY) });
+        const titles = vscode.__state.progressTitles;
+        assert.ok(titles.some((t) => /확인 중/.test(t)),
+            `재확인 구간이 표시되지 않는다: ${JSON.stringify(titles)}`);
+        // 내려받기 표시도 그대로 있어야 한다(앞 구간을 덮느라 뒤를 잃지 않게).
+        assert.ok(titles.some((t) => /내려받는 중/.test(t)),
+            `내려받기 표시가 사라졌다: ${JSON.stringify(titles)}`);
+    } finally { await srv.close(); }
+});

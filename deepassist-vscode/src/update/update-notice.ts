@@ -181,13 +181,23 @@ export class UpdateNotifier {
      *   알림도 뜨지 않아 그 창은 **영원히** 옛 기대값에 갇힌다.
      * ⚠ 재시도로 가리는 것이 아니다 — 기대값의 **출처를 바꾸는** 것이다. 실패하면 여기서
      *   멈추지 않고 원래 값으로 진행한다(그 경우의 검증 실패는 종전과 같이 드러난다).
+     *
+     * ⚠ **지금 배포본이 설치본보다 높지 않으면 `null`을 돌려 중단한다.** 재확인은 "지금 것을
+     *   받는다"는 뜻이지 "무엇이든 받는다"가 아니다 — 알림 뒤 서버가 롤백하면(사고 대응 때
+     *   실제로 한다) 사용자는 "새 버전이 있습니다"를 보고 눌렀는데 **더 낮은 버전이 깔린다.**
+     *   설치가 끝난 뒤 문구에서야 드러나므로 동의한 적 없는 다운그레이드가 된다.
      */
-    private async refreshed(info: ClientUpdateInfo): Promise<ClientUpdateInfo> {
+    private async refreshed(info: ClientUpdateInfo): Promise<ClientUpdateInfo | null> {
         const url = latestUrlFrom(this.serverUrl, info);
         if (!url) return info;
         let fresh: ClientUpdateInfo | null = null;
         try {
-            fresh = normalizeUpdateInfo(await fetchManifestJson(url));
+            // ⚠ 버튼을 눌렀는데 **아무 표시 없이** 최대 10초가 흐르면 "먹통"으로 느낀다.
+            //   진행률 알림은 내려받기 시작에야 뜨므로, 그 앞 구간을 여기서 덮는다.
+            fresh = await vscode.window.withProgress({
+                location: vscode.ProgressLocation.Notification,
+                title: 'DeepAssist 최신 배포본 확인 중',
+            }, async () => normalizeUpdateInfo(await fetchManifestJson(url)));
         } catch (err: any) {
             this.logger.log(
                 `업데이트: 매니페스트 재확인 실패(옛 값으로 진행) — ${err?.message || err}`);
@@ -203,8 +213,16 @@ export class UpdateNotifier {
             this.logger.log(
                 `업데이트: 배포본이 그새 바뀌었습니다 — 알림 당시 v${info.version}`
                 + `(${info.size}B · ${info.sha256.slice(0, 12)}…) → 지금 v${fresh.version}`
-                + `(${fresh.size}B · ${fresh.sha256.slice(0, 12)}…). 지금 것을 받습니다.`);
+                + `(${fresh.size}B · ${fresh.sha256.slice(0, 12)}…)`);
             this.latest = fresh;
+        }
+        if (!isNewerVersion(fresh.version, this.current)) {
+            // 롤백됐다 — 받을 것이 없다. 조용히 넘어가면 사용자는 버튼이 먹통이라고 느낀다.
+            const m = `서버의 배포본이 v${fresh.version}으로 내려갔습니다`
+                + ` (설치본 v${this.current}) — 업데이트할 것이 없습니다`;
+            this.logger.log(`업데이트: ${m}`);
+            void vscode.window.showInformationMessage(`DeepAssist: ${m}`);
+            return null;
         }
         return fresh;
     }
@@ -212,6 +230,7 @@ export class UpdateNotifier {
     /** 내려받아 검증·설치하고, 되면 리로드를 제안한다. 실패는 드러내고 수동 경로를 준다. */
     private async update(offered: ClientUpdateInfo): Promise<void> {
         const info = await this.refreshed(offered);
+        if (!info) return;              // 롤백 등 — 받을 것이 없다(사유는 refreshed가 알렸다)
         const url = downloadUrlFrom(this.serverUrl, info);
         if (!url) {
             // 주소를 못 만들면 원인을 그대로 노출한다. 조용히 넘어가면 사용자는 버튼이
