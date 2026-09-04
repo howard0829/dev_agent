@@ -20,6 +20,8 @@
 from __future__ import annotations
 
 import logging
+import re
+from pathlib import Path
 from urllib.parse import quote
 
 import pytest
@@ -177,6 +179,43 @@ def test_detail_has_a_longer_cap_but_still_capped():
     got = handler.read_client_identity(_Headers({"x-gtas-identity-detail": "가" * 500}))
     assert len(got["detail"]) == handler._IDENTITY_DETAIL_MAX_LEN
     assert handler._IDENTITY_DETAIL_MAX_LEN > handler._IDENTITY_MAX_LEN
+
+
+def test_truncation_is_visible():
+    """⚠ 잘랐으면 **잘랐다고 표시한다.**
+
+    말없이 자르면 `…/emp/12`로 끝나는 사유를 보고 그것이 원래 주소인지 잘린 것인지 갈리지
+    않는다 — 보는 사람은 "URL이 저렇게 생겼구나"로 읽고 엉뚱한 곳을 판다. 사유에 URL을 붙인
+    목적(URL 오타 판별)이 정확히 그 지점에서 무너진다.
+    """
+    long_detail = "http-401 @https://hr.example/" + "seg/" * 60
+    got = handler.read_client_identity(_Headers({"x-gtas-identity-detail": long_detail}))
+    assert got["detail"].endswith("…"), "잘렸는데 표시가 없다"
+    # 상한의 목적은 로그 줄 보전이다 — 말줄임표를 포함해서도 넘지 않는다.
+    assert len(got["detail"]) <= handler._IDENTITY_DETAIL_MAX_LEN
+
+
+def test_short_values_are_not_marked():
+    """잘리지 않은 값에 말줄임표를 붙이면 그것이 거짓 단서가 된다."""
+    got = handler.read_client_identity(
+        _Headers({"x-gtas-identity-detail": "http-401 @https://hr.example/api/12345"}))
+    assert not got["detail"].endswith("…")
+    assert got["detail"] == "http-401 @https://hr.example/api/12345"
+
+
+def test_client_and_server_caps_are_a_pair():
+    """⚠ 클라 상한(`MAX_DETAIL_LEN`)이 서버보다 좁으면 서버가 넉넉해도 소용이 없다.
+
+    클라가 먼저 버린 정보는 영영 오지 않는다. 60자이던 시절에 실제 사내 URL이 그 경계에
+    걸려 잘렸다(2026-09-04). 두 값은 한 세트이므로 여기서 대조해 드리프트를 막는다.
+    """
+    src = (Path(__file__).resolve().parent.parent / "deepassist-vscode" / "src" / "util"
+           / "identity.ts").read_text(encoding="utf-8")
+    m = re.search(r"const MAX_DETAIL_LEN = (\d+);", src)
+    assert m, "클라 상한 상수를 찾지 못했다 — 이름이 바뀌었으면 이 대조도 함께 고칠 것"
+    assert int(m.group(1)) == handler._IDENTITY_DETAIL_MAX_LEN, (
+        f"클라 {m.group(1)}자 vs 서버 {handler._IDENTITY_DETAIL_MAX_LEN}자 — "
+        "좁은 쪽이 실효 상한이 된다")
 
 
 def test_detail_is_sanitized_like_every_other_value():

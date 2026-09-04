@@ -147,8 +147,13 @@ def _clean_identity_value(raw: str, max_len: int = _IDENTITY_MAX_LEN) -> str:
     except Exception:            # noqa: BLE001 — 잘못된 인코딩은 값이 없는 것으로 취급
         return ""
     # 제어문자 전부 제거(개행·복귀·탭·NUL 포함). 인쇄 가능한 문자만 남긴다.
-    cleaned = "".join(ch for ch in decoded if ch.isprintable())
-    return cleaned.strip()[:max_len]
+    cleaned = "".join(ch for ch in decoded if ch.isprintable()).strip()
+    if len(cleaned) <= max_len:
+        return cleaned
+    # ⚠ **잘랐으면 잘랐다고 표시한다.** 말없이 자르면 `…/emp/12`로 끝나는 URL을 보고 그것이
+    #   원래 주소인지 잘린 것인지 갈리지 않아, 보는 사람이 엉뚱한 곳을 판다. 길이 상한은
+    #   유지한다(말줄임표를 포함해 `max_len`을 넘지 않는다) — 상한의 목적은 로그 줄 보전이다.
+    return cleaned[:max_len - 1] + "…"
 
 
 def read_client_identity(headers) -> dict:

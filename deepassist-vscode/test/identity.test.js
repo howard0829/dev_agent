@@ -523,3 +523,48 @@ test('성공한 신원에는 detail 헤더가 붙지 않는다 — 빈 값을 �
     assert.strictEqual(h['x-gtas-identity-detail'], undefined);
     assert.strictEqual(decodeURIComponent(h['x-gtas-user-name']), '홍길동');
 });
+
+
+// ── 사유 길이 (2026-09-04) ──────────────────────────────────────────────────
+//
+// URL을 사유에 붙이는 목적은 "URL 자체가 틀렸는가"를 서버 로그에서 즉시 가리는 것이다.
+// 상한이 60자이던 시절에는 실제 사내 URL이 딱 그 경계에 걸려
+// (`http-401 @https://gtas.company.co.kr/api/v1/directory/emp/12`) 목적이 그대로 무너졌다.
+// 게다가 말없이 잘려서, 보는 사람은 그것이 원래 주소인 줄 안다.
+
+/** 실제 사내 주소 길이의 URL — 60자 상한에서는 반드시 잘리던 모양. */
+const LONG_URL = 'https://gtas.company.co.kr/api/v1/directory/employee';
+
+test('긴 사내 URL이 사유에 통째로 담긴다 — 잘리면 URL 오타를 못 가린다', async () => {
+    const { resolveIdentity, undici, vscode } = load();
+    vscode.__state.config['gtas.directoryUrl'] = LONG_URL;
+    undici.state.respond = reply('nope', { ok: false, status: 401 });
+
+    const got = await resolveIdentity(fakeContext());
+    assert.ok(got.detail.includes(`${LONG_URL}/12345`),
+        `URL이 잘렸다 — 오타를 판별할 수 없다: ${got.detail}`);
+    assert.ok(!got.detail.includes('…'), `잘리지 않아야 하는데 잘렸다: ${got.detail}`);
+});
+
+test('그래도 상한을 넘으면 잘렸다는 것이 보인다 — 말없이 자르지 않는다', async () => {
+    const { resolveIdentity, undici, vscode } = load();
+    // 상한(120)을 확실히 넘기는 주소.
+    vscode.__state.config['gtas.directoryUrl'] = `https://hr.example/${'seg/'.repeat(40)}api`;
+    undici.state.respond = reply('nope', { ok: false, status: 401 });
+
+    const got = await resolveIdentity(fakeContext());
+    assert.ok(got.detail.endsWith('…'), `잘렸는데 표시가 없다: ${got.detail}`);
+    assert.ok(got.detail.length <= 120, `상한을 넘었다: ${got.detail.length}자`);
+});
+
+test('긴 URL이 헤더까지 살아서 간다 — 클라 상한이 서버 상한보다 좁으면 안 된다', async () => {
+    // ⚠ 클라가 먼저 버리면 서버가 아무리 넉넉해도 그 정보는 영영 오지 않는다.
+    //   두 상한은 한 세트다(서버 `_IDENTITY_DETAIL_MAX_LEN` = 120).
+    const { resolveIdentity, undici, vscode } = load();
+    vscode.__state.config['gtas.directoryUrl'] = LONG_URL;
+    undici.state.respond = reply('nope', { ok: false, status: 401 });
+
+    const h = headersFor(await resolveIdentity(fakeContext()));
+    const sent = decodeURIComponent(h['x-gtas-identity-detail']);
+    assert.ok(sent.includes(`${LONG_URL}/12345`), `헤더에서 URL이 잘렸다: ${sent}`);
+});

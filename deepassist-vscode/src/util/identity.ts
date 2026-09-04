@@ -62,12 +62,30 @@ export interface ClientIdentity {
     localIp: string;
 }
 
-/** 조립된 URL을 사유에 붙인다 — 서버 로그에서 "URL 자체가 틀렸다"가 즉시 갈린다. */
-const MAX_DETAIL_LEN = 60;
+/**
+ * 조립된 URL을 사유에 붙인다 — 서버 로그에서 "URL 자체가 틀렸다"가 즉시 갈린다.
+ *
+ * ⚠ **서버 상한(`_IDENTITY_DETAIL_MAX_LEN`, 120)과 같은 값으로 둔다.** 여기서 더 조이면
+ *   서버가 받아들일 수 있는 정보를 클라가 **미리 버린다.** 60자이던 시절에는 사내 URL이
+ *   딱 그 경계에 걸려(`http-401 @https://gtas.company.co.kr/api/v1/directory/emp/12`)
+ *   URL을 붙인 목적 — "URL 자체가 틀렸는지"를 가리는 것 — 이 그대로 무너졌다(2026-09-04).
+ */
+const MAX_DETAIL_LEN = 120;
+
+/**
+ * 상한을 넘으면 **잘렸다는 것이 보이게** 자른다.
+ *
+ * ⚠ 말없는 `slice()`를 쓰지 말 것. `…/emp/12`로 끝나는 사유를 보고 그게 원래 URL인지 잘린
+ *   것인지 로그만으로 갈리지 않으면, 보는 사람은 "URL이 저렇게 생겼구나"로 읽고 엉뚱한 곳을
+ *   판다. 정보를 조용히 잃는 것이 이 기능에서 반복된 실패 방식이다.
+ */
+function capped(text: string, max: number): string {
+    return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
 
 function detailOf(reason: string, url?: string): string {
     const where = url ? ` @${url}` : '';
-    return `${reason}${where}`.slice(0, MAX_DETAIL_LEN);
+    return capped(`${reason}${where}`, MAX_DETAIL_LEN);
 }
 
 const WHOAMI_TIMEOUT_MS = 3000;
