@@ -25,7 +25,15 @@ function makeUndici() {
     return {
         state,
         mod: {
-            fetch: async (url) => {
+            fetch: async (url, init) => {
+                // ⚠ **`signal`을 존중해야 한다.** 무시하면 이미 abort된 요청도 성공으로 답해
+                //   타임아웃 계약 테스트가 **무조건 통과**한다(가짜 통과). 실제 undici는
+                //   aborted 신호를 받으면 즉시 AbortError로 거절한다 — 그 계약만 흉내 낸다.
+                if (init?.signal?.aborted) {
+                    const err = new Error('This operation was aborted');
+                    err.name = 'AbortError';
+                    throw err;
+                }
                 state.urls.push(String(url));
                 return state.respond();
             },
@@ -567,4 +575,55 @@ test('긴 URL이 헤더까지 살아서 간다 — 클라 상한이 서버 상�
     const h = headersFor(await resolveIdentity(fakeContext()));
     const sent = decodeURIComponent(h['x-gtas-identity-detail']);
     assert.ok(sent.includes(`${LONG_URL}/12345`), `헤더에서 URL이 잘렸다: ${sent}`);
+});
+
+
+// ── CA 조립은 요청 예산 밖 (2026-09-04 실사고) ───────────────────────────────
+//
+// `getProxyDispatcher()`는 세션 첫 호출에서 OS 인증서 저장소를 훑는다(Windows는 PowerShell
+// 전량 열거 — 자체 상한만 8초로, 조회 예산 3초보다 크다). 이걸 예산 **안**에 두면 소켓 하나
+// 열리기 전에 abort가 걸리고 사유가 `timeout`으로 기록돼, **curl은 되는데 확장만 실패**하는
+// 모양이 된다. 신고된 증상이 정확히 그것이었다.
+//
+// ⚠ 첫 테스트는 실제로 3초 넘게 기다린다. 예산(LOOKUP_TIMEOUT_MS)이 코드 상수라 그보다 긴
+//   조립을 흉내 내야 판별이 되기 때문이다 — 짧게 줄이면 수정 전 코드에서도 통과한다.
+
+/** dispatcher 조립만 느린 환경. 조회 자체는 즉시 응답한다(예산의 시작 시점만 본다). */
+function loadWithSlowCa(delayMs) {
+    const undici = makeUndici();
+    const { mod, vscode } = loadTs('util/identity.ts', {
+        undici: undici.mod,
+        os: { userInfo: () => ({ username: 'CORP\\12345' }), networkInterfaces: () => ({}) },
+        dgram: fakeDgram().mod,
+        // 실제 CA 조립 대신 지연만 흉내 낸다 — 재는 것은 "예산이 언제 시작되는가"다.
+        './http-dispatcher': {
+            getProxyDispatcher: async () => {
+                await new Promise((r) => setTimeout(r, delayMs));
+                return undefined;
+            },
+        },
+    });
+    vscode.__reset();
+    vscode.__state.config['gtas.directoryUrl'] = DIR_URL;
+    return { ...mod, undici, vscode };
+}
+
+test('느린 CA 조립이 조회 예산을 먹지 않는다 — 요청은 그 뒤에 시작된다', async () => {
+    const { resolveIdentity, undici } = loadWithSlowCa(3200);   // 예산(3초)보다 길게
+    undici.state.respond = reply(okBody());
+
+    const got = await resolveIdentity(fakeContext());
+    assert.strictEqual(got.status, 'ok',
+        `CA 조립 시간이 예산을 먹어 조회가 죽었다: [${got.status}] ${got.detail}`);
+    assert.strictEqual(got.userName, '홍길동');
+    assert.strictEqual(undici.state.urls.length, 1, '요청이 나가지 않았다');
+});
+
+test('CA 조립이 오래 걸리면 그 사실을 로그에 남긴다 — 접속 지연 원인이 보이게', async () => {
+    const { resolveIdentity, undici } = loadWithSlowCa(2100);   // CA_SLOW_WARN_MS 초과
+    undici.state.respond = reply(okBody());
+    const lines = [];
+    await resolveIdentity(fakeContext(), { log: (l) => lines.push(l) });
+    assert.ok(lines.some((l) => /CA 번들 조립에 \d+ms/.test(l)),
+        `느린 조립이 로그에 없다: ${lines.join(' | ')}`);
 });

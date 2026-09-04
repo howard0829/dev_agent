@@ -132,6 +132,12 @@ VSCode API 계열)는 밀리초 단위로 끝나거나 취소 가능한 API가 �
   ⚠ 이 코드는 이제 `util/http-dispatcher.ts`에 있고 **캐시가 모듈 레벨**이다 — 웹 도구와
   신원 조회(`util/identity.ts`)가 공유하므로, 인스턴스 필드로 되돌리면 같은 열거가
   **접속 경로에서 두 번** 돈다(= 위 위반의 재발).
+  ⚠ **`getProxyDispatcher()`를 요청 타임아웃 안에서 부르지 말 것.** 세션 첫 호출은 위 열거를
+  그대로 무는데(자체 상한 8초), 타이머를 먼저 걸면 그 시간이 요청 예산을 먹어 **패킷 한 장
+  나가기 전에** abort가 걸리고 사유가 `timeout`으로 기록된다 — *curl은 되는데 확장만 실패*가
+  되고 원인은 네트워크 쪽을 가리킨다(2026-09-04 실사고, 신원 조회 예산 3초 < 열거 상한 8초).
+  타이머는 dispatcher를 받은 **뒤에** 건다. `AbortController`와 `tool_cancel` 배선은 앞에 두어
+  조립 중에도 취소가 먹게 한다. **상한을 올리는 것은 완화다** — 조립은 애초에 요청 시간이 아니다.
   실측: 200ms 작업 동안 이벤트 루프 tick **0회 → 18회**.
   → 개념: [`docs/concepts/websocket-keepalive-layers.html`](../docs/concepts/websocket-keepalive-layers.html)
 

@@ -2167,15 +2167,22 @@ export class ToolExecutor {
         kind?: 'http' | 'network' | 'timeout' | 'abort' | 'tls';
     }> {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
         // [P1] 서버 tool_cancel → 진행 중인 HTTP 요청도 함께 중단.
+        // ⚠ 취소 배선은 **dispatcher 조립 전에** 건다 — CA 조립이 도는 동안에도 취소가 먹어야 한다.
         const onAbort = () => controller.abort();
         if (opts.signal) {
             if (opts.signal.aborted) controller.abort();
             else opts.signal.addEventListener('abort', onAbort, { once: true });
         }
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
+            // ⚠ **CA 조립은 요청 예산 밖이다.** `getProxyDispatcher()`는 세션 첫 호출에서 OS
+            //   인증서 저장소를 훑는다(Windows는 PowerShell 전량 열거 — 자체 상한만 8초).
+            //   타이머를 이보다 먼저 걸면 그 시간이 요청 예산을 먹어, 패킷 한 장 나가기 전에
+            //   abort가 걸리고 사유는 `요청 타임아웃`으로 기록된다 — 네트워크 문제와 구분되지
+            //   않는다(2026-09-04 신원 조회에서 실제로 그랬다). 예산은 **실제 요청**에만 쓴다.
             const dispatcher = await getProxyDispatcher();
+            timer = setTimeout(() => controller.abort(), opts.timeoutMs);
             const init: Parameters<typeof undiciFetch>[1] = {
                 method: 'GET',
                 redirect: 'follow',
@@ -2234,7 +2241,7 @@ export class ToolExecutor {
             const msg = e?.cause?.message || e?.message || String(e);
             return { ok: false, kind: 'network', error: `❌ 요청 실패: ${msg} — ${url}` };
         } finally {
-            clearTimeout(timer);
+            if (timer) clearTimeout(timer);
             opts.signal?.removeEventListener('abort', onAbort);
         }
     }

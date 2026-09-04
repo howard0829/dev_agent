@@ -89,7 +89,13 @@ function detailOf(reason: string, url?: string): string {
 }
 
 const WHOAMI_TIMEOUT_MS = 3000;
+/**
+ * 조회 예산. ⚠ **실제 HTTP 요청에만 쓴다** — dispatcher(사내 CA 번들) 조립은 이 밖이다.
+ * 조립을 안에 두면 그 시간이 예산을 먹어 요청이 나가기도 전에 `timeout`이 된다.
+ */
 const LOOKUP_TIMEOUT_MS = 3000;
+/** CA 조립이 이보다 오래 걸리면 로그로 남긴다 — 접속 지연의 원인이 보이게. */
+const CA_SLOW_WARN_MS = 2000;
 /**
  * 응답 본문에서 **보관·파싱할** 상한.
  *
@@ -229,10 +235,25 @@ export async function lookupDirectory(
     const empty = { userName: '', department: '' };
     const url = `${baseUrl.replace(/\/+$/, '')}/${encodeURIComponent(employeeNo)}`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), LOOKUP_TIMEOUT_MS);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let body = '';
     try {
+        // ⚠ **CA 조립은 요청 예산 밖이다 — 타이머는 그 뒤에 건다.**
+        //   `getProxyDispatcher()`는 세션 첫 호출에서 OS 인증서 저장소를 훑는다(Windows는
+        //   PowerShell 전량 열거, 자체 상한만 8초 — 바깥 예산 3초보다 크다). 타이머를 먼저
+        //   걸면 소켓 하나 열리기 전에 abort가 걸리고 사유가 `timeout`으로 기록돼, **curl은
+        //   되는데 확장만 실패**하는 모양이 된다(2026-09-04 실사고).
+        //   ⚠ 상한을 올리는 것은 완화다 — 조립 시간은 애초에 요청 시간이 아니다.
+        //   ⚠ 이 조회는 `activate()`에서 도는 **세션 최초 호출자**라 언제나 가장 차갑다
+        //     (웹 도구는 한참 뒤에 돌아 데워진 캐시를 쓴다).
+        const caStarted = Date.now();
         const dispatcher = await getProxyDispatcher();
+        const caMs = Date.now() - caStarted;
+        if (caMs >= CA_SLOW_WARN_MS) {
+            // 느린 CA 저장소는 접속 지연의 원인이 된다 — 보이지 않으면 또 네트워크를 의심한다.
+            logger?.log(`신원: 사내 CA 번들 조립에 ${caMs}ms 걸렸습니다(세션 1회) — 조회 예산과는 별개`);
+        }
+        timer = setTimeout(() => controller.abort(), LOOKUP_TIMEOUT_MS);
         const init: Parameters<typeof undiciFetch>[1] = {
             method: 'GET',
             redirect: 'follow',
@@ -255,7 +276,7 @@ export async function lookupDirectory(
         logger?.log(`⚠️ 신원 조회 실패(${reason}) — ${url}`);
         return { ...empty, status: 'lookup-failed', detail: detailOf(reason, url) };
     } finally {
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
     }
 
     let parsed: any;
