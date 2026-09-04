@@ -9,7 +9,7 @@
  * undici(fetch)가 사내망에서 그냥 실패하는 이유가 넷이다:
  *   1. OS 시스템 인증서 저장소를 보지 않는다(내장 Mozilla 번들만 신뢰)
  *   2. `NODE_EXTRA_CA_CERTS`를 무시한다
- *   3. `HTTP_PROXY`를 자동으로 타지 않는다(VSCode `http.proxy`도 마찬가지)
+ *   3. `HTTP_PROXY`·`NO_PROXY`를 자동으로 타지 않는다(VSCode `http.proxy`도 마찬가지)
  *   4. `connect.ca`는 기본 저장소를 **대체**한다
  * 이 파일이 그 넷을 한꺼번에 해소한다.
  */
@@ -100,12 +100,89 @@ function splitPems(s: string): string[] {
 }
 
 /**
- * undici dispatcher — 신뢰 CA 풀(buildCaBundle)을 connect.ca로 주입한다. 프록시가 없어도 CA를
- * 실어야 하므로 항상 Agent를 반환(직접 접속). VSCode `http.proxy`/`http.proxyStrictSSL`·프록시
- * 환경변수·확장 `deepassist.tls.rejectUnauthorized`를 존중. 사내 SSL 인터셉션 TLS 검증 실패를
- * 근본 해결하는 지점(undici가 시스템 CA를 안 봐서 나던 unable to verify the first certificate).
+ * `NO_PROXY` 규칙에 따라 이 주소가 **프록시를 우회해야 하는가**.
+ *
+ * ⚠ **이 판정이 없으면 사내 전용 호스트를 외부 프록시로 보낸다.** 그런 요청은 대개 거부(RST)가
+ *   아니라 **조용히 매달리다** 타임아웃으로 끝나, 로그에는 `timeout`만 남고 원인이 네트워크
+ *   쪽을 가리킨다 — curl은 `NO_PROXY`를 존중하므로 "curl은 되는데 확장만 실패"가 된다.
+ *
+ * 사실상의 표준(curl·Go·Python)을 따른다:
+ *   - 쉼표/공백으로 구분, 대소문자 무시
+ *   - `*` 하나면 **전부 우회**
+ *   - `example.com`은 `example.com`과 그 하위 도메인(`a.example.com`)에 걸린다.
+ *     앞의 점(`.example.com`)은 같은 뜻으로 취급한다
+ *   - `example.com:8080`처럼 포트를 붙이면 **그 포트일 때만** 걸린다(기본 포트는 스킴에서 유추)
+ *   - IP는 문자열로 그대로 비교한다. ⚠ **CIDR(`10.0.0.0/8`)은 지원하지 않는다** — curl도 안 한다.
+ *     대역으로 우회해야 하면 호스트를 나열하거나 `http.proxy`를 비울 것.
+ *
+ * `export`인 이유: 이 판정이 곧 계약이고 vscode에 의존하지 않는 순수 함수라, 확장 호스트 없이
+ * 테스트로 고정한다(`test/http-dispatcher.test.js`). 판정을 dispatcher 조립 안에 묻어 두면
+ * "왜 프록시를 탔는가"를 실행해 보지 않고는 알 수 없다.
  */
-export async function getProxyDispatcher(): Promise<Dispatcher | undefined> {
+export function bypassesProxy(targetUrl: string, noProxy: string): boolean {
+    const rules = (noProxy || '').split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+    if (!rules.length) return false;
+    if (rules.includes('*')) return true;
+
+    let host = '';
+    let port = '';
+    try {
+        const u = new URL(targetUrl);
+        // IPv6는 `[::1]` 형태로 오므로 대괄호를 벗긴다.
+        host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        port = u.port || (u.protocol === 'https:' ? '443' : u.protocol === 'http:' ? '80' : '');
+    } catch {
+        // 주소를 못 읽으면 **우회하지 않는다** — 판단 불가를 우회로 바꾸면 프록시 정책이 조용히 샌다.
+        return false;
+    }
+    if (!host) return false;
+
+    for (const rule of rules) {
+        // 규칙 파싱은 셋으로 갈린다 — 포트가 붙은 규칙만 포트를 따진다.
+        //   `[::1]` / `[::1]:8080` — 대괄호 IPv6
+        //   `::1`                  — 대괄호 없는 IPv6(콜론이 둘 이상이면 포트가 아니라 주소다)
+        //   `host` / `host:8080`   — 그 밖
+        let ruleHost = '';
+        let rulePort = '';
+        if (rule.startsWith('[')) {
+            const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(rule);
+            if (!m) continue;
+            [ruleHost, rulePort] = [m[1], m[2] || ''];
+        } else if ((rule.match(/:/g) || []).length >= 2) {
+            ruleHost = rule;
+        } else {
+            const m = /^([^:]+)(?::(\d+))?$/.exec(rule);
+            if (!m) continue;
+            [ruleHost, rulePort] = [m[1], m[2] || ''];
+        }
+        if (rulePort && rulePort !== port) continue;
+        ruleHost = ruleHost.replace(/^\.+/, '');
+        if (!ruleHost) continue;
+        if (host === ruleHost || host.endsWith(`.${ruleHost}`)) return true;
+    }
+    return false;
+}
+
+/** `NO_PROXY` 실효값 — VSCode `http.noProxy`(배열) 우선, 없으면 환경변수. `http.proxy`와 같은 규칙. */
+function resolveNoProxy(): string {
+    try {
+        const list = vscode.workspace.getConfiguration('http').get<string[]>('noProxy') || [];
+        if (Array.isArray(list) && list.length) return list.join(',');
+    } catch { /* 설정 접근 실패 시 환경변수로 폴백 */ }
+    return (process.env.NO_PROXY || process.env.no_proxy || '').trim();
+}
+
+/**
+ * undici dispatcher — 신뢰 CA 풀(buildCaBundle)을 connect.ca로 주입한다. 프록시가 없어도 CA를
+ * 실어야 하므로 항상 Agent를 반환(직접 접속). VSCode `http.proxy`/`http.noProxy`/
+ * `http.proxyStrictSSL`·프록시 환경변수·확장 `deepassist.tls.rejectUnauthorized`를 존중.
+ * 사내 SSL 인터셉션 TLS 검증 실패를 근본 해결하는 지점(undici가 시스템 CA를 안 봐서 나던
+ * unable to verify the first certificate).
+ *
+ * @param targetUrl 요청 대상. `NO_PROXY` 판정에 쓴다. ⚠ **주지 않으면 우회 판정을 못 한다** —
+ *   호출부는 요청 주소를 넘길 것(생략 시 종전대로 프록시를 그대로 탄다).
+ */
+export async function getProxyDispatcher(targetUrl?: string): Promise<Dispatcher | undefined> {
     const ca = await buildCaBundle();
     const cfgBool = (section: string, key: string, dflt: boolean) => {
         try { return vscode.workspace.getConfiguration(section).get<boolean>(key, dflt); }
@@ -124,6 +201,9 @@ export async function getProxyDispatcher(): Promise<Dispatcher | undefined> {
         proxy = (process.env.HTTPS_PROXY || process.env.https_proxy
             || process.env.HTTP_PROXY || process.env.http_proxy || '').trim();
     }
+    // ⚠ 프록시를 **찾은 뒤에** 우회 여부를 본다 — 사내 전용 호스트를 외부 프록시로 보내면
+    //   거부가 아니라 조용히 매달려 `timeout`으로 끝나고, 원인은 네트워크 쪽을 가리킨다.
+    if (proxy && targetUrl && bypassesProxy(targetUrl, resolveNoProxy())) proxy = '';
     try {
         // 프록시가 있으면 ProxyAgent(단일 옵션 객체) — requestTls는 터널 통과 후 origin TLS,
         // proxyTls는 프록시 자신과의 TLS. 둘 다 같은 CA 풀을 실어 인터셉션 인증서를 검증한다.

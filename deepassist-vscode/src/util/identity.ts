@@ -247,7 +247,7 @@ export async function lookupDirectory(
         //   ⚠ 이 조회는 `activate()`에서 도는 **세션 최초 호출자**라 언제나 가장 차갑다
         //     (웹 도구는 한참 뒤에 돌아 데워진 캐시를 쓴다).
         const caStarted = Date.now();
-        const dispatcher = await getProxyDispatcher();
+        const dispatcher = await getProxyDispatcher(url);
         const caMs = Date.now() - caStarted;
         if (caMs >= CA_SLOW_WARN_MS) {
             // 느린 CA 저장소는 접속 지연의 원인이 된다 — 보이지 않으면 또 네트워크를 의심한다.

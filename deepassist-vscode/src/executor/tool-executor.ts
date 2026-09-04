@@ -2181,7 +2181,7 @@ export class ToolExecutor {
             //   타이머를 이보다 먼저 걸면 그 시간이 요청 예산을 먹어, 패킷 한 장 나가기 전에
             //   abort가 걸리고 사유는 `요청 타임아웃`으로 기록된다 — 네트워크 문제와 구분되지
             //   않는다(2026-09-04 신원 조회에서 실제로 그랬다). 예산은 **실제 요청**에만 쓴다.
-            const dispatcher = await getProxyDispatcher();
+            const dispatcher = await getProxyDispatcher(url);
             timer = setTimeout(() => controller.abort(), opts.timeoutMs);
             const init: Parameters<typeof undiciFetch>[1] = {
                 method: 'GET',

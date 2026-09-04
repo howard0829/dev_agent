@@ -138,6 +138,11 @@ VSCode API 계열)는 밀리초 단위로 끝나거나 취소 가능한 API가 �
   되고 원인은 네트워크 쪽을 가리킨다(2026-09-04 실사고, 신원 조회 예산 3초 < 열거 상한 8초).
   타이머는 dispatcher를 받은 **뒤에** 건다. `AbortController`와 `tool_cancel` 배선은 앞에 두어
   조립 중에도 취소가 먹게 한다. **상한을 올리는 것은 완화다** — 조립은 애초에 요청 시간이 아니다.
+  ⚠ **`getProxyDispatcher()`에 요청 주소를 넘길 것.** `NO_PROXY` 판정이 호스트별이라, URL이
+  없으면 우회가 조용히 꺼져 사내 전용 호스트가 외부 프록시로 나가고 **거부가 아니라 매달리다
+  `timeout`** 이 된다(= 위와 똑같은 증상, 다른 원인). 판정은 순수 함수 `bypassesProxy`가 하고
+  `test/http-dispatcher.test.js`가 고정한다 — ⚠ 규칙을 넓히지 말 것: `corp.example`이
+  `evilcorp.example`에 걸리면 외부 트래픽이 프록시를 우회해 **정책이 조용히 샌다**.
   실측: 200ms 작업 동안 이벤트 루프 tick **0회 → 18회**.
   → 개념: [`docs/concepts/websocket-keepalive-layers.html`](../docs/concepts/websocket-keepalive-layers.html)
 
