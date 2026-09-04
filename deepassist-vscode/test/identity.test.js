@@ -329,8 +329,8 @@ function fakeContext() {
 const CACHE_KEY = 'deepassist.identity.v1';
 
 /** URL이 설정된 상태로 로드한다 — 캐시 테스트는 전부 조회가 도는 상태를 전제한다. */
-function loadWithUrl() {
-    const loaded = load();
+function loadWithUrl(opts = {}) {
+    const loaded = load(opts);
     loaded.vscode.__state.config['gtas.directoryUrl'] = DIR_URL;
     return loaded;
 }
@@ -856,4 +856,40 @@ test('curl이 없으면 단정하지 않고 구분 못 한다고 적는다', asy
     undici.state.respond = abortingFetch;
     const got = await lookupDirectory(DIR_URL, '12345');
     assert.match(got.detail, /curl:no-exec\?/, `폴백 실패 사유가 없다: ${got.detail}`);
+});
+
+// ── 폴백으로 얻은 값이 **끝까지 적용되는가** ────────────────────────────────
+//
+// `lookupDirectory`가 값을 만드는 것과 서버가 헤더를 읽는 것은 각각 고정돼 있어도, 그 사이
+// (resolveIdentity → 캐시 → setIdentity → 실제 헤더)에서 값이 사라진 전례가 있다(2026-09-04).
+// 폴백 경로는 그 구간을 새로 지나므로 여기서 끝단까지 고정한다.
+
+test('폴백으로 얻은 이름·부서가 헤더까지 그대로 나간다', async () => {
+    const { resolveIdentity, undici } = loadWithUrl({
+        curl: fakeSpawn({ stdout: `${okBody()}\n200`, code: 0 }),
+    });
+    undici.state.respond = abortingFetch;
+    const identity = await resolveIdentity(fakeContext());
+    assert.strictEqual(identity.userName, '홍길동', '폴백 값이 resolveIdentity에서 사라졌다');
+    assert.strictEqual(identity.department, '개발1팀');
+
+    const h = headersFor(identity);
+    assert.strictEqual(decodeURIComponent(h['x-gtas-user-name'] || ''), '홍길동',
+        '헤더 구간에서 이름이 사라졌다 — 서버 로그에는 사번만 남는다');
+    assert.strictEqual(decodeURIComponent(h['x-gtas-department'] || ''), '개발1팀');
+    assert.strictEqual(h['x-gtas-identity-status'], 'ok');
+    assert.strictEqual(decodeURIComponent(h['x-gtas-identity-detail'] || ''), 'via-curl',
+        '폴백이었다는 사실이 헤더에서 사라졌다 — 서버 로그에 안 남는다');
+});
+
+test('폴백 성공도 캐시된다 — 재연결 폴링마다 curl을 띄우지 않는다', async () => {
+    // ⚠ 폴백은 프로세스를 띄운다. 성공을 캐시하지 않으면 60초 재연결 폴링마다 curl이 뜬다.
+    const { resolveIdentity, undici, curl } = loadWithUrl({
+        curl: fakeSpawn({ stdout: `${okBody()}\n200`, code: 0 }),
+    });
+    undici.state.respond = abortingFetch;
+    const ctx = fakeContext();
+    assert.strictEqual((await resolveIdentity(ctx)).userName, '홍길동');
+    assert.strictEqual((await resolveIdentity(ctx)).userName, '홍길동', '두 번째가 캐시로 안 답했다');
+    assert.strictEqual(curl.calls.length, 1, `curl이 ${curl.calls.length}번 떴다 — 캐시가 안 먹었다`);
 });
