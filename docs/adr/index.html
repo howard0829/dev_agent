@@ -86,6 +86,31 @@
     <em>실환경에서 설치 단계가 세 번 다르게 실패했다(갤러리 의존 · Windows <code>.cmd</code> ·
     CLI 경로 탐색) — 지금은 <strong>내장 → CLI → 수동</strong> 3경로다.</em></p>
   </li>
+  <li>
+    <span class="status proposed">제안됨</span>
+    <a href="0009-context-window-knob.html"><span class="num">ADR-0009</span>컨텍스트 창을 엔드포인트에서 파생하고 <code>.env</code>가 이긴다</a>
+    <p>모델은 1M인데 <strong>CLI는 창을 200,000으로 가정</strong>해 180k에서 압축한다(창의 18%만 사용).
+    압축을 건드릴 표면은 <code>setting_sources=[]</code> 때문에 <strong>env 하나뿐</strong>이고,
+    주입 지점은 <code>build_agent_env()</code>다. 값은 모델 스펙이 아니라 <strong>vLLM이 실제로 서빙하는
+    <code>max_model_len</code></strong>에서 파생한다 — 그 값은 이미 <code>list_models</code>에 도착해
+    <code>id</code>만 남기고 버려지고 있었다. 손으로 관리하는 모델→창 맵과 모델명
+    <code>[1m]</code> 접미사는 <strong>기각</strong>. ⚠ <strong>이 노브는 잠금해제가 아니라 다이얼이다</strong> —
+    창을 열면 입력 토큰이 제곱으로 늘어 계기가 된 917:1을 더 키운다.
+    <em>구현은 서빙 길이 실측 뒤.</em></p>
+  </li>
+  <li>
+    <span class="status proposed">제안됨</span>
+    <a href="0010-delegated-tool-range-args.html"><span class="num">ADR-0010</span>위임 도구의 범위 인자를 선언하되 기본값은 그대로 둔다</a>
+    <p><code>read</code>가 <strong>어떤 파일이든 첫 500줄만</strong> 돌려주는데 나머지를 요청할
+    수단이 없다 — 클라는 <code>start_line</code>/<code>end_line</code>/<code>limit</code>/
+    <code>max_matches</code>를 전부 지원하지만 <code>registry.py</code>가 선언하지 않아 도달 불가.
+    그래서 긴 파일의 <code>edit</code>가 구조적으로 실패하고, <code>_ERROR_HINTS</code>의 복구
+    안내는 <strong>존재하지 않는 인자</strong>를 가리킨다. <code>bash</code>의 <code>timeout</code>만
+    이미 <code>_delegate</code>가 실어 보내 해결돼 있었다. ⚠ 인자를 열되 <strong>실효 기본값은
+    지금 그대로</strong> 두고 <strong>상한 clamp를 함께</strong> 넣는다(<code>max_lines</code>에는
+    클라측 상한이 없다) — 그냥 올리는 것은 ADR-0009와 충돌한다.
+    <em>클라 변경 없음 = version 상향·재배포 불필요.</em></p>
+  </li>
 </ul>
 
 <h2>진행을 막고 있는 검증</h2>

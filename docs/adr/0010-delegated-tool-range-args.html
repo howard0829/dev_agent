@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR-0010 · 위임 도구의 범위 인자를 선언하되 기본값은 그대로 둔다</title>
+<link rel="stylesheet" href="adr.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">ADR-0010</span>
+  <h1>위임 도구의 <strong>범위 인자를 선언</strong>하되 <strong>기본값은 그대로</strong> 둔다</h1>
+  <div class="meta">
+    <span class="status proposed">제안됨</span>
+    <span class="tag">기안일 <b>2026-09-08</b></span>
+    <span class="tag">영역 <b>tools · orchestration</b></span>
+    <span class="tag">구현 <b>착수 전</b></span>
+  </div>
+</header>
+
+<div class="note box">
+  <p><b>계기</b> — 토큰 비대칭(ADR-0009)을 조사하다 발견한 <b>기능 결함</b>.
+  <code>mcp__deepassist__read</code>는 어떤 파일이든 <b>첫 500줄만</b> 돌려주는데,
+  모델에게는 <b>나머지를 요청할 수단이 없다.</b> 클라이언트는 범위 읽기를 완전히 지원하지만
+  서버가 그 인자를 스키마에 선언하지 않아 도달할 수 없다.</p>
+</div>
+
+<h2>맥락 — 능력은 있는데 선언이 없다</h2>
+
+<p><code>tools/delegated.py</code>의 <code>_make_delegated_tool</code>은
+<code>tool(spec.mcp_name, spec.description, spec.params)</code>로 <b><code>params</code>를 그대로 MCP
+스키마</b>로 쓴다. 그래서 <code>registry.py</code>에 없는 인자는 모델이 <b>존재 자체를 알 수 없고
+보낼 수도 없다.</b> 서버 어디에도 이 값들을 주입하는 코드는 없다
+(<code>extra_kwargs</code>는 <code>rag_search</code>의 <code>top_k</code> 전용이다).</p>
+
+<table>
+  <thead><tr><th>도구</th><th>클라가 받는 인자</th><th>서버가 선언한 것</th><th>그래서 실제 동작</th></tr></thead>
+  <tbody>
+  <tr><td><code>read</code></td>
+      <td><code>file_path</code>, <b><code>start_line</code></b>, <b><code>end_line</code></b>, <b><code>max_lines</code></b></td>
+      <td><code>file_path</code></td>
+      <td><b>항상 1~500줄.</b> 501줄 이후는 영원히 볼 수 없다</td></tr>
+  <tr><td><code>glob</code></td>
+      <td><code>pattern</code>, <code>path</code>, <b><code>limit</code></b></td>
+      <td><code>pattern</code>, <code>path</code></td>
+      <td>200개 수집 → <b>100개만 노출</b>(<code>showAll</code>이 <code>limit</code> 유무로 갈린다)</td></tr>
+  <tr><td><code>grep</code></td>
+      <td><code>pattern</code>, <code>path</code>, <b><code>include</code></b>, <b><code>max_matches</code></b></td>
+      <td><code>pattern</code>, <code>path</code></td>
+      <td><b>200건</b>에서 절단, <code>include</code>는 항상 <code>**/*</code></td></tr>
+  <tr><td><code>bash</code></td>
+      <td><code>command</code>, <code>timeout</code></td>
+      <td><code>command</code></td>
+      <td>서버가 <code>_delegate</code>에서 <b>실어 보낸다</b> — 이 도구만 이미 해결돼 있다</td></tr>
+  <tr><td><code>web_search</code></td>
+      <td><code>query</code>, <code>max_results</code></td>
+      <td><code>query</code></td>
+      <td>개수 조절 불가</td></tr>
+  </tbody>
+</table>
+
+<p><b><code>bash</code>가 유일한 예외인 것이 근거다.</b> 2026-08의 사고(클라가 서버보다 먼저 끊어
+빌드가 죽음)를 고치면서 <code>_delegate</code>가 <code>args.timeout</code>을 매 요청에 실어 보내게
+했다. <b>같은 함정이 나머지 도구에 그대로 남아 있었을 뿐</b>이다.</p>
+
+<h3>결과 ① — 긴 파일에서 에이전트가 틀린 답을 한다</h3>
+<p>모델은 헤더 <code>📄 … (줄 1-500/3000)</code>로 <b>잘렸다는 것을 안다.</b> 그런데 더 달라고 할
+인자가 없다. <code>edit</code>는 지침상 <code>read</code>로 <code>old_string</code>을 먼저 확인해야
+하는데 500줄 밖은 확인이 불가능하므로, <b>긴 파일의 편집이 구조적으로 실패한다.</b>
+남은 우회로는 <code>bash</code>(<code>sed -n '501,1000p'</code>)뿐인데
+도구 지침이 "가능하면 read/glob/grep으로 대체하라"로 그 길을 막고 있다.</p>
+
+<h3>결과 ② — 복구 안내가 존재하지 않는 인자를 가리킨다</h3>
+<p><code>orchestrator._ERROR_HINTS</code>는 컨텍스트가 터지거나 스트림이 끊긴 <b>바로 그 순간</b>
+이렇게 안내한다:</p>
+<ul>
+  <li><code>llm_context_length_exceeded</code> → "<b>read의 start_line/end_line</b> ·
+  <b>grep의 max_matches</b> · <b>glob의 limit</b>"</li>
+  <li><code>sdk_stream_broken</code> → "<b>grep은 include로</b> 범위 축소…"</li>
+</ul>
+<p><b>다섯 개 모두 선언되어 있지 않다.</b> 사용자와 모델 양쪽에 실행 불가능한 지시가 나간다.
+<code>prompts.py</code>의 <code>DEEPASSIST_TOOL_GUIDE</code>도 같은 모순을 안고 있다 —
+"파일이 많으면 <b>glob의 limit 인자를 키워라</b>"(없는 인자)면서, 같은 문단이
+"glob <code>**/*</code> → <b>각 파일을 read</b>"로 <b>전량 읽기를 지시</b>한다.</p>
+
+<h2>결정</h2>
+
+<ol>
+  <li><b>인자를 <code>registry.py</code>의 <code>params</code>에 선언한다.</b> 그곳이 SSOT이고
+  스키마·<code>allowed_tools</code>·<code>CLIENT_TOOL_NAME</code>이 전부 파생된다.
+  선언 대상: <code>read</code>의 <code>start_line</code>/<code>end_line</code>/<code>max_lines</code>,
+  <code>glob</code>의 <code>limit</code>, <code>grep</code>의 <code>include</code>/<code>max_matches</code>,
+  <code>web_search</code>의 <code>max_results</code>.</li>
+
+  <li><b>⚠ 실효 기본값은 지금과 똑같이 유지한다</b>(read 500 · glob 100 노출 · grep 200).
+  지금의 캡은 <b>컨텍스트 폭증을 막는 유일한 방어</b>이기도 하다 — 그냥 열면 ADR-0009가 다루는
+  문제를 악화시킨다. <b>모델이 명시할 때만 넓어진다.</b></li>
+
+  <li><b>상한(clamp)의 SSOT는 서버로 둔다.</b> <code>bash</code>의 <code>timeout</code>이 이미 그
+  패턴이다(<code>_delegate</code>가 <code>config.TOOL_TIMEOUT</code>을 실어 보내고 클라가 clamp).
+  ⚠ <b><code>read</code>의 <code>max_lines</code>에는 클라측 상한이 없다</b> —
+  <code>cap = args.max_lines &gt; 0 ? args.max_lines : 500</code>이 전부라, 모델이
+  <code>max_lines: 999999</code>를 넣으면 파일 전체가 올라온다. 그러면 MCP 결과 절단(25,000토큰)과
+  SDK stdout 프레임 상한을 차례로 건드린다. <b>인자를 여는 변경에는 상한이 반드시 함께 간다.</b></li>
+
+  <li><b><code>prompts.py</code>와 <code>_ERROR_HINTS</code>를 사실과 맞춘다.</b> 확산 표가
+  "손으로 맞출 곳은 <code>prompts.py</code> 도구 지침뿐"이라 명시한 지점이고, 오류 안내는
+  실제 인자 이름을 가리켜야 한다.</li>
+
+  <li><b>클라이언트는 건드리지 않는다.</b> 이미 전부 지원하므로 <b>version 상향도 재빌드도
+  재배포도 필요 없다</b> — 서버만 고치면 즉시 살아난다.</li>
+</ol>
+
+<h2>기각안</h2>
+
+<table>
+  <thead><tr><th>대안</th><th>기각 이유</th></tr></thead>
+  <tbody>
+  <tr><td><b>캡을 그냥 올린다</b>(read 500→5000 등)</td>
+      <td>모델의 의도와 무관하게 <b>모든 호출</b>이 커진다. ADR-0009가 다루는 컨텍스트 폭증과
+      정면으로 충돌하고, 계기가 된 토큰 비대칭을 악화시킨다. 문제는 캡의 크기가 아니라
+      <b>조절할 수 없다는 것</b>이다.</td></tr>
+  <tr><td><b>캡을 없앤다</b></td>
+      <td>MCP 결과는 어차피 25,000토큰에서 잘리고(모델에게 <code>[OUTPUT TRUNCATED]</code>가
+      간다), 그 위로는 SDK stdout 프레임 상한이 기다린다. 없애면 <b>어디서 잘렸는지만
+      불투명해진다.</b></td></tr>
+  <tr><td><b><code>bash</code>로 페이징하게 둔다</b></td>
+      <td>지금의 사실상 유일한 우회로지만, 도구 지침이 막고 있고 OS 종속이며(<code>sed</code> vs
+      PowerShell) 위험 명령 차단 경로를 매번 지난다. <b>읽기를 셸로 하는 것은 위임 도구를 둔
+      이유를 무너뜨린다.</b></td></tr>
+  <tr><td><b>서버가 "의도별"로 기본값을 주입한다</b></td>
+      <td>클라 주석이 가리키는 전신 리포의 review 파이프라인 방식이다. DeepAssist에는 의도
+      분류기가 없고, 만드는 것은 <b>SDK 중복 제어 금지</b>에 걸린다(무엇을 얼마나 읽을지는
+      모델의 판단이다).</td></tr>
+  <tr><td><b><code>MultiEdit</code>·<code>GetOutline</code> 등 미선언 도구까지 함께 연다</b></td>
+      <td>클라에 핸들러는 있지만 <b>범위가 다른 결정</b>이다(도구를 늘리는 것 vs 있는 도구의
+      인자를 되살리는 것). 이 변경의 판별력을 흐린다 — 별건으로 다룬다.</td></tr>
+  </tbody>
+</table>
+
+<h2>대가 · 위험</h2>
+<ul>
+  <li><b>스키마가 커진다</b> — 매 요청에 실리는 도구 정의가 약간 늘어난다(수백 토큰 규모).
+  고정 프리픽스 반복 비용(ADR-0009 참조)에 더해지지만, 페이징이 없어서 생기는 재시도보다 작다.</li>
+  <li><b>왕복이 늘 수 있다</b> — 모델이 파일을 나눠 읽으면 스텝 수가 는다. 이는 <b>정상 동작</b>
+  이지만 턴당 도구 호출 수가 변하므로, 도입 전후로 <code>turn_tool_calls</code> 분포를 비교해
+  둘 것.</li>
+  <li><b>상한을 빠뜨리면 즉시 악화된다</b> — 결정 3이 이 변경의 안전장치다. 인자만 열고 clamp를
+  빠뜨린 중간 상태로 커밋하지 말 것.</li>
+</ul>
+
+<h2>검증</h2>
+<ul>
+  <li><b>음성 대조 필수</b> — 새 테스트가 <b>수정 전 스키마에서 실패</b>해야 한다.
+  이 리포에는 판별력 없는 테스트가 통과한 전례가 있다.</li>
+  <li><code>tests/test_tool_schema.py</code>가 이미 <code>required</code> 목록을 값으로 고정한다 —
+  <b>선택 인자를 추가해도 <code>required</code>가 늘지 않는지</b>를 함께 고정할 것
+  (단순 dict를 주면 SDK가 <b>모든 키를 required로</b> 펼치는 함정이 이미 한 번 사고를 냈다).</li>
+  <li>상한 clamp는 <b>값으로</b> 고정한다(경계값 테스트).</li>
+  <li><b>실기능</b> — 500줄이 넘는 파일 하나로 확인한다. 이것은 테스트로 안 잡힌다:
+  모델이 잘림을 인지하고 <code>start_line</code>으로 이어 읽는지, 그리고 <code>bash</code> 우회가
+  사라지는지.</li>
+</ul>
+
+<h2>확산</h2>
+<ul>
+  <li><code>deepassist/tools/registry.py</code> — <b>SSOT</b>. 여기만 바꾸면 스키마가 파생된다</li>
+  <li><code>deepassist/tools/delegated.py</code> — 상한 clamp(결정 3)</li>
+  <li><code>deepassist/prompts.py</code> — 도구 지침(확산 표가 지정한 유일한 수동 동기화 지점)</li>
+  <li><code>deepassist/orchestrator.py</code> — <code>_ERROR_HINTS</code> 두 항목의 복구 안내</li>
+  <li><code>tests/</code> — 스키마·clamp·음성 대조</li>
+  <li><b>클라이언트 없음</b> — version 상향·재빌드·재배포 불필요</li>
+</ul>
+
+<h2>되돌리기</h2>
+<p><code>registry.py</code>의 <code>params</code>에서 추가한 키를 빼면 끝이다. 클라는 인자가 없으면
+종전 기본값으로 돌아가므로 동작이 정확히 지금으로 복귀한다.</p>
+
+</div>
+</body>
+</html>
