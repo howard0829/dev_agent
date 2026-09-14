@@ -239,7 +239,7 @@ bridge를 갖고, 각 발신 지점은 자기 채널로만 보낸다.</p>
 
   <rect class="ok" x="30" y="146" width="298" height="104" rx="8"/>
   <text x="44" y="168" class="t-title">컴패니언 데몬 — 실행 계층 (무-UI, 상시)</text>
-  <text x="44" y="186" class="t-muted">tool-executor 공용 core · shell-detector · text-encoding</text>
+  <text x="44" y="186" class="t-muted">tool-executor core · shell-detector · text-encoding</text>
   <text x="44" y="202" class="t-muted">identity(OS 계정 → 사번) · http-dispatcher(사내 CA)</text>
   <rect class="box" x="44" y="212" width="270" height="28" rx="6"/>
   <text x="56" y="231" class="t-mono">📁 워크폴더 (열린 폴더 밖은 거부)</text>
@@ -261,11 +261,11 @@ bridge를 갖고, 각 발신 지점은 자기 채널로만 보낸다.</p>
   <rect class="box" x="536" y="52" width="314" height="190" rx="8"/>
   <text x="550" y="74" class="t-title">Session #N (사번 12345)</text>
   <rect class="accent" x="550" y="86" width="286" height="30" rx="6"/>
-  <text x="562" y="105" class="t-mono">UI 채널 bridge  ← user_message / → agent_text…</text>
+  <text x="562" y="105" class="t-mono">UI 채널 · user_message ↔ agent_text</text>
   <rect class="ok" x="550" y="124" width="286" height="30" rx="6"/>
-  <text x="562" y="143" class="t-mono">도구 채널 bridge → tool_request / ← tool_result</text>
+  <text x="562" y="143" class="t-mono">도구 채널 · tool_request ↔ tool_result</text>
   <rect class="box" x="550" y="162" width="286" height="66" rx="6"/>
-  <text x="562" y="181" class="t-mono">Orchestrator · query() · 위임 MCP(delegated.py)</text>
+  <text x="562" y="181" class="t-mono">Orchestrator · query() · 위임 MCP</text>
   <text x="562" y="197" class="t-muted">handler → bridge.request() = Future 대기 (불변)</text>
   <text x="562" y="215" class="t-muted">위임은 항상 도구 채널, 표시는 항상 UI 채널</text>
 
@@ -279,7 +279,7 @@ bridge를 갖고, 각 발신 지점은 자기 채널로만 보낸다.</p>
   <text x="550" y="382" class="t-muted">status≠ok → accept 후 close(4401, 사유) · 재접속 중단</text>
 
   <rect class="box" x="536" y="408" width="314" height="34" rx="8"/>
-  <text x="550" y="430" class="t-mono">/  정적 웹 UI 서빙 · /api/client/* (vsix·데몬 배포)</text>
+  <text x="550" y="430" class="t-mono">/ 웹 UI 서빙 · /api/client/* (vsix·데몬)</text>
 
   <!-- 사내 디렉토리 — 조회 주체는 데몬(현 identity.ts), 서버가 아니다 -->
   <rect class="box" x="372" y="206" width="124" height="48" rx="8"/>
@@ -293,11 +293,11 @@ bridge를 갖고, 각 발신 지점은 자기 채널로만 보낸다.</p>
   <path class="arrow" d="M328,182 C420,182 460,139 550,139"/>
   <text x="352" y="172" class="t-mono">wss · 도구 채널 (헤더 신원)</text>
   <!-- VSIX → 서버 (한 소켓) -->
-  <path class="arrow dim" d="M328,382 C360,382 380,120 550,120"/>
-  <text x="384" y="322" class="t-mono t-muted">wss · 한 소켓에 두 채널</text>
+  <path class="arrow dim" d="M328,382 L515,382 L515,200 L550,200"/>
+  <text x="360" y="374" class="t-mono t-muted">wss · 한 소켓에 두 채널</text>
   <!-- 데몬 → 디렉토리 (사번 → 이름·부서) -->
   <path class="arrow" d="M328,230 L372,230"/>
-  <text x="330" y="262" class="t-mono t-muted">사번→이름·부서</text>
+  <text x="372" y="270" class="t-mono t-muted">사번 → 이름·부서</text>
   <!-- 페어링 -->
   <path class="arrow" d="M693,242 L693,256"/>
   <text x="702" y="252" class="t-mono t-muted">코드 일치 시 결합</text>
@@ -502,22 +502,57 @@ glob)와 변경 감지 하나만으로 성립한다. 다음 둘은 <b>가능하�
 
 <h3>턴 하나의 흐름 (변하지 않는 것을 확인하기 위해)</h3>
 
-<pre><code>브라우저(UI 채널)     서버 Session #N                         데몬(도구 채널)
-   │ user_message ──▶ │
-   │                  │ orchestrator.run() → query()
-   │                  │ SDK: "Edit 하자"
-   │ ◀ tool_call_start│
-   │                  │ ── tool_request{Edit} ────────────────▶ │  경계 검사 → 파일 수정
-   │                  │    bridge.request() = Future 대기       │
-   │                  │ ◀── tool_result{ok, diff} ───────────── │
-   │ ◀ tool_call_update · modified_file_diff                    │
-   │                  │ SDK: "pytest 돌리자"
-   │                  │ ── tool_request{Bash "pytest"} ───────▶ │  cwd=루트, 셸 실행
-   │                  │ ◀── tool_progress (heartbeat) ───────── │  deadline 연장
-   │                  │ ◀── tool_result{테스트 출력} ────────── │
-   │                  │ SDK가 결과를 보고 재수정 …
-   │ ◀ agent_text ····│
-   │ ◀ agent_complete │</code></pre>
+<svg class="diag" viewBox="0 0 880 420" role="img" aria-label="턴 하나의 시퀀스: 브라우저가 user_message를 보내면 서버 Session이 SDK를 돌리고, Edit·Bash 위임은 데몬 채널로, 진행 표시와 답변은 UI 채널로 나간다.">
+  <defs>
+    <marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker>
+  </defs>
+  <g>
+    <rect class="accent" x="40" y="12" width="170" height="32" rx="7"/>
+    <text x="125" y="33" text-anchor="middle" class="t-title">브라우저 (UI 채널)</text>
+    <rect class="box" x="330" y="12" width="170" height="32" rx="7"/>
+    <text x="415" y="33" text-anchor="middle" class="t-title">서버 Session #N</text>
+    <rect class="ok" x="620" y="12" width="170" height="32" rx="7"/>
+    <text x="705" y="33" text-anchor="middle" class="t-title">데몬 (도구 채널)</text>
+  </g>
+  <line class="life" x1="125" y1="44" x2="125" y2="412"/>
+  <line class="life" x1="415" y1="44" x2="415" y2="412"/>
+  <line class="life" x1="705" y1="44" x2="705" y2="412"/>
+
+  <path d="M125,70 L415,70" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#ah3)"/>
+  <text x="140" y="63" class="t-mono">user_message</text>
+  <rect class="box" x="290" y="80" width="280" height="30" rx="6"/>
+  <text x="302" y="99" class="t-muted">orchestrator.run() → query() · SDK: "Edit 하자"</text>
+
+  <path d="M415,128 L125,128" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#ah3)"/>
+  <text x="140" y="121" class="t-mono">tool_call_start (진행 카드)</text>
+  <path d="M415,152 L705,152" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#ah3)"/>
+  <text x="430" y="145" class="t-mono">tool_request{Edit}</text>
+  <text x="716" y="156" class="t-muted">경계 검사 → 파일 수정</text>
+  <text x="430" y="170" class="t-muted">bridge.request() = Future 대기</text>
+  <path d="M705,198 L415,198" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#ah3)"/>
+  <text x="430" y="192" class="t-mono">tool_result{ok, diff}</text>
+  <path d="M415,222 L125,222" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#ah3)"/>
+  <text x="140" y="215" class="t-mono">tool_call_update · modified_file_diff</text>
+
+  <rect class="box" x="300" y="230" width="230" height="28" rx="6"/>
+  <text x="312" y="248" class="t-muted">SDK: "pytest 돌리자"</text>
+  <path d="M415,272 L705,272" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#ah3)"/>
+  <text x="430" y="265" class="t-mono">tool_request{Bash "pytest"}</text>
+  <text x="716" y="276" class="t-muted">cwd=루트 · 셸 실행</text>
+  <path d="M705,298 L415,298" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#ah3)"/>
+  <text x="430" y="292" class="t-mono">tool_progress (heartbeat)</text>
+  <text x="716" y="302" class="t-muted">deadline 연장</text>
+  <path d="M705,324 L415,324" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#ah3)"/>
+  <text x="430" y="318" class="t-mono">tool_result{테스트 출력}</text>
+  <rect class="box" x="300" y="334" width="230" height="30" rx="6"/>
+  <text x="312" y="353" class="t-muted">SDK가 결과를 보고 재수정 …</text>
+
+  <path d="M415,384 L125,384" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#ah3)"/>
+  <text x="140" y="377" class="t-mono">agent_text (스트리밍)</text>
+  <path d="M415,406 L125,406" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#ah3)"/>
+  <text x="140" y="400" class="t-mono">agent_complete</text>
+</svg>
 
 <p>위임 왕복의 원리(<code>bridge.request</code> → <code>resolve</code> → <code>heartbeat</code> →
 <code>tool_cancel</code>)는 <b>한 글자도 바뀌지 않는다.</b> 바뀌는 것은 메시지가 나가는 소켓이 타입별로
