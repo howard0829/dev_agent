@@ -19,6 +19,10 @@
 #     --no-publish         게시하지 않고 vsix만 만든다(배포 디렉토리를 건드리지 않는다).
 #     --publish            (기본 동작 · 호환용으로 남겨 둔 무동작 플래그)
 #     --notes "<한 줄>"    게시 매니페스트에 표시할 변경 요약(PUBLISH_NOTES와 동일).
+#     --allow-no-url       GTAS_SERVER_URL 없이도 **게시를 강행**한다. 기본은 거부다 —
+#                          주소가 안 구워진 vsix는 받는 사람이 설정을 직접 넣기 전까지
+#                          아무 서버에도 붙지 못하는데, 빌드는 멀쩡히 성공하기 때문이다.
+#                          사용자가 gtas.serverUrl을 직접 넣는 배포에서만 쓸 것.
 #
 #   게시 관련 환경변수:
 #     PUBLISH_DIR          게시 위치(기본 dist/client). 서버의 DEEPASSIST_CLIENT_DIST_DIR와 맞춘다.
@@ -36,10 +40,12 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # 게시가 **기본값**이다 — 빌드 산출물이 서버가 읽는 구조(dist/client/vsix + latest.json)까지
 # 갖춰져야 "빌드했는데 아무에게도 안 나간다"가 없어진다. 빌드만 필요하면 --no-publish.
 PUBLISH=1
+ALLOW_NO_URL=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --publish) PUBLISH=1 ;;        # 기본값 — 예전 문서·스크립트 호환용
         --no-publish) PUBLISH=0 ;;
+        --allow-no-url) ALLOW_NO_URL=1 ;;
         # ⚠ 값이 없으면 여기서 shift하지 않는다 — 인자가 바닥난 상태로 아래 shift가 돌면
         #   set -e가 **아무 메시지도 없이** 스크립트를 죽인다(오타 한 번에 원인 불명 종료).
         --notes)
@@ -47,7 +53,7 @@ while [ $# -gt 0 ]; do
             shift; PUBLISH_NOTES="$1" ;;
         --notes=*) PUBLISH_NOTES="${1#--notes=}" ;;
         -h|--help)
-            sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+            sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "알 수 없는 옵션: $1 (--help)"; exit 1 ;;
     esac
     shift
@@ -145,6 +151,34 @@ else
     fi
     echo -e "      (.env에 GTAS_SERVER_URL=ws://<서버-IP>:8000 을 넣거나, 사용자가"
     echo -e "       VSCode 설정 gtas.serverUrl 에 직접 입력해야 연결됩니다.)${NC}"
+
+    # ── 주소 없는 vsix는 **게시하지 않는다** ──
+    # 빌드는 성공하고 vsix도 멀쩡히 나오지만, 그것을 받은 사람은 gtas.serverUrl을 손으로
+    # 넣기 전까지 **아무 서버에도 붙지 못한다**. 게시는 그 vsix를 전원에게 업데이트로
+    # 내보내는 동작이라, 여기서 막지 않으면 빌드한 사람은 정상으로 보이는데 남의 PC에서만
+    # 증상이 난다 — 2026-09-14에 실제로 .env 없는 머신에서 이 vsix가 게시됐다.
+    # ⚠ 빌드 자체는 막지 않는다(--no-publish는 종전대로 통과). 막는 것은 **게시**뿐이다.
+    # ⚠ 아래 `URLGUARD-BEGIN`~`URLGUARD-END` 사이는 `tests/test_client_url_guard.py`가
+    #   **잘라내 그대로 실행**한다(npm·vsce 없이 판정만 검증하기 위해). 마커를 지우거나
+    #   이 블록이 빌드 산출물에 의존하게 되면 그 테스트가 죽는다 — 필요한 입력은
+    #   `PUBLISH`·`ALLOW_NO_URL`·`SCRIPT_DIR`뿐으로 유지할 것.
+    # >>> URLGUARD-BEGIN
+    if [ "$PUBLISH" = "1" ] && [ "$ALLOW_NO_URL" = "0" ]; then
+        echo -e "\n${RED}   ❌ 게시를 중단합니다 — 접속 주소가 구워지지 않은 vsix입니다.${NC}"
+        echo -e "${YELLOW}      이대로 게시하면 이 서버에 붙어 있는 전원이 '설정을 직접 넣기 전까지"
+        echo -e "      연결되지 않는' 빌드를 업데이트로 받습니다."
+        echo -e ""
+        echo -e "      다음 중 하나를 고르세요:"
+        echo -e "        ① $SCRIPT_DIR/.env 에 GTAS_SERVER_URL=ws://<서버-IP>:8000 을 넣고 다시 실행"
+        echo -e "        ② vsix만 만들고 배포 디렉토리는 건드리지 않기   ./build_client.sh --no-publish"
+        echo -e "        ③ 사용자가 주소를 직접 넣는 배포임이 확실하다면  ./build_client.sh --allow-no-url${NC}"
+        exit 1
+    fi
+    if [ "$ALLOW_NO_URL" = "1" ] && [ "$PUBLISH" = "1" ]; then
+        echo -e "${YELLOW}   ⚠️  --allow-no-url — 주소 없는 빌드를 그대로 게시합니다."
+        echo -e "      받는 사람은 gtas.serverUrl을 직접 입력해야 합니다.${NC}"
+    fi
+    # <<< URLGUARD-END
 fi
 
 # ── 사용자 디렉토리(사번→이름·부서) 조회 URL 주입 ──
