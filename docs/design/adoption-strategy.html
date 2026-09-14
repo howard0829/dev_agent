@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>사내 확산 전략 — 조사 결과 및 권고</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-2:#B27C22; --good:#3E7A54; --good-bg:#E7F1E9;
+    --bad:#A2503C; --bad-bg:#F6E9E5; --tint:#E4F0F4;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:1080px; --prose:70ch;
+  }
+  @media (prefers-color-scheme:dark){
+    :root:not([data-theme="light"]){
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-2:#D8A54A; --good:#68B584; --good-bg:#153026;
+      --bad:#D08C77; --bad-bg:#2E1C17; --tint:#12303B;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+    --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+    --accent:#57B0CB; --accent-2:#D8A54A; --good:#68B584; --good-bg:#153026;
+    --bad:#D08C77; --bad-bg:#2E1C17; --tint:#12303B; --code-bg:#101821;
+  }
+
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.65;-webkit-font-smoothing:antialiased;margin:0}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,3rem) clamp(1rem,4vw,2.4rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  ::selection{background:var(--accent);color:var(--surface)}
+
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.6rem;margin-bottom:2.4rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.9rem,4.4vw,2.9rem);line-height:1.08;margin:.5rem 0 .5rem;letter-spacing:-.01em;text-wrap:balance;font-weight:700}
+  .lede{color:var(--muted);max-width:66ch;font-size:1.02rem;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.28rem .6rem;border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1rem 1.2rem;margin-bottom:2.6rem;box-shadow:var(--shadow)}
+  nav.toc .kick{margin-bottom:.6rem;display:block}
+  nav.toc ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:.35rem .9rem}
+  nav.toc li{font-size:.9rem}
+  nav.toc a{display:flex;gap:.55rem;text-decoration:none;color:var(--text);padding:.2rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.4em}
+
+  section{margin:0 0 3rem;scroll-margin-top:1.2rem}
+  section>.kick{display:block;margin-bottom:.35rem}
+  h2{font-size:clamp(1.3rem,2.6vw,1.7rem);margin:.1rem 0 1rem;letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  h3{font-size:1.02rem;margin:1.6rem 0 .5rem;font-weight:650}
+  p{max-width:var(--prose)}
+  .muted{color:var(--muted)}
+  strong{font-weight:650}
+  code{font-family:var(--font-mono);font-size:.86em;background:var(--code-bg);border:1px solid var(--border);border-radius:5px;padding:.06em .38em}
+
+  .tablewrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;margin:1.1rem 0;box-shadow:var(--shadow)}
+  table{border-collapse:collapse;width:100%;font-size:.9rem;background:var(--surface);min-width:560px}
+  th,td{text-align:left;padding:.65rem .85rem;border-bottom:1px solid var(--border);vertical-align:top}
+  thead th{background:var(--surface-2);font-family:var(--font-mono);font-size:.72rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;white-space:nowrap}
+  tbody tr:last-child td{border-bottom:none}
+  td code{white-space:nowrap}
+  .y{color:var(--good);font-weight:650} .n{color:var(--bad);font-weight:650}
+
+  pre.code{background:var(--code-bg);border:1px solid var(--border);border-radius:12px;padding:.9rem 1.1rem;overflow-x:auto;font-family:var(--font-mono);font-size:.82rem;line-height:1.55;margin:1.1rem 0}
+  pre.code .c{color:var(--faint)}
+
+  .callout{border:1px solid var(--border);border-left:3px solid var(--accent);background:var(--surface);border-radius:0 12px 12px 0;padding:.9rem 1.1rem;margin:1.1rem 0;box-shadow:var(--shadow)}
+  .callout.warn{border-left-color:var(--accent-2)}
+  .callout.done{border-left-color:var(--good)}
+  .callout .ct{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:700;margin:0 0 .35rem}
+  .callout.warn .ct{color:var(--accent-2)}
+  .callout.done .ct{color:var(--good)}
+  .callout p{margin:.25rem 0 0;font-size:.92rem;max-width:none}
+  .callout p:first-of-type{margin-top:0}
+
+  .layers{display:grid;gap:.7rem;margin:1.2rem 0;padding:0;list-style:none}
+  .layers li{background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:0 12px 12px 0;padding:.85rem 1.05rem;box-shadow:var(--shadow)}
+  .layers .hd{font-weight:650;font-size:.95rem}
+  .layers .hd .num{font-family:var(--font-mono);color:var(--accent);margin-right:.45rem}
+  .layers p{margin:.3rem 0 0;font-size:.88rem;color:var(--muted);max-width:none}
+
+  ul.plain{padding-left:1.15rem}
+  ul.plain li{margin:.35rem 0;max-width:var(--prose)}
+  ol.plain{padding-left:1.3rem}
+  ol.plain li{margin:.35rem 0;max-width:var(--prose)}
+
+  .src{font-size:.85rem;color:var(--muted)}
+  .src li{margin:.3rem 0;max-width:none}
+
+  footer{border-top:1px solid var(--border);margin-top:2.5rem;padding-top:1.3rem;color:var(--faint);font-size:.82rem;font-family:var(--font-mono)}
+  a.anchor{color:inherit;text-decoration:none}
+  a.anchor:hover{color:var(--accent)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">Strategy · 조사 결과 및 권고</span>
+  <h1>사내 확산 전략</h1>
+  <p class="lede">개발자는 기능에 만족하는데 업무 적용까지는 가지 못한다 — 그 간극이 어디에 있는지 코드와 외부 사례로 확인한 기록. 인증·통계의 구현 순서는 <a href="auth-and-analytics.md">auth-and-analytics.md</a>가 이미 다루므로, 여기서는 <b>그 앞에 놓인 확산 문제</b>만 본다.</p>
+  <div class="meta">
+    <span class="tag"><b>작성</b> · 2026-09-14</span>
+    <span class="tag"><b>범위</b> · 제품이 아니라 도입</span>
+    <span class="tag"><b>상태</b> · 권고(미결정)</span>
+    <span class="tag"><b>구현됨</b> · §3의 1-C · 3-A</span>
+  </div>
+</header>
+
+<nav class="toc" aria-label="목차">
+  <span class="kick">Contents</span>
+  <ol>
+    <li><a href="#s1"><span class="n">01</span> 문제를 어떻게 나눴나</a></li>
+    <li><a href="#s2"><span class="n">02</span> 다른 프로젝트와의 좌표</a></li>
+    <li><a href="#s3"><span class="n">03</span> 코드에서 확인한 것</a></li>
+    <li><a href="#s4"><span class="n">04</span> 외부 데이터가 말하는 것</a></li>
+    <li><a href="#s5"><span class="n">05</span> 층별 권고</a></li>
+    <li><a href="#s6"><span class="n">06</span> 하지 말 것</a></li>
+    <li><a href="#s7"><span class="n">07</span> 남은 결정</a></li>
+    <li><a href="#s8"><span class="n">08</span> 출처</a></li>
+  </ol>
+</nav>
+
+<!-- ───────────────────────────────────────────────────────────── -->
+<section id="s1">
+  <span class="kick">01</span>
+  <h2><a class="anchor" href="#s1">문제를 어떻게 나눴나</a></h2>
+
+  <p>"진입장벽이 있다"를 한 덩어리로 두면 대응이 흩어진다. 사용자가 실제로 넘어야 하는 순서대로 셋으로 갈랐다.</p>
+
+  <ul class="layers">
+    <li>
+      <div class="hd"><span class="num">1층</span>물리적 진입 — 설치하고 접속하기</div>
+      <p>vsix 수동 설치가 첫 관문이다. 두 번째부터는 서버가 알아서 업데이트를 내보내므로(ADR-0008), <b>벽은 첫 1회뿐</b>이다.</p>
+    </li>
+    <li>
+      <div class="hd"><span class="num">2층</span>첫 성공 — "내 일에 쓸 수 있겠다"</div>
+      <p>정의된 진입 시나리오가 없다. 사내 지식은 마크다운 RAG 하나뿐이고, 팀의 코딩 규약은 에이전트에게 전달되지 않는다(§3).</p>
+    </li>
+    <li>
+      <div class="hd"><span class="num">3층</span>업무 편입 — 결재·보안·리뷰에 얹히기</div>
+      <p>인증이 골격만 있고 전송이 <code>ws://</code> 평문이다. 개발자 만족과 <b>무관하게</b> 조직 도입이 막히는 층이다.</p>
+    </li>
+  </ul>
+
+  <p>개발자가 기능에 만족한다는 건 에이전트의 능력은 이미 검증됐다는 뜻이다. 그러니 앞으로의 투자는 기능이 아니라 이 세 층에 가야 한다.</p>
+</section>
+
+<!-- ───────────────────────────────────────────────────────────── -->
+<section id="s2">
+  <span class="kick">02</span>
+  <h2><a class="anchor" href="#s2">다른 프로젝트와의 좌표</a></h2>
+
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th></th><th>Tabby</th><th>Continue.dev</th><th>Copilot Enterprise</th><th>DeepAssist</th></tr></thead>
+    <tbody>
+      <tr><td><b>토폴로지</b></td><td>팀 서버 1대 + GPU</td><td>IDE 플러그인(백엔드 BYO)</td><td>SaaS</td><td>팀 서버 1대 + 클라 위임 실행</td></tr>
+      <tr><td><b>에이전트</b></td><td class="n">✗ 완성·채팅만</td><td class="y">✓</td><td class="y">✓</td><td class="y">✓</td></tr>
+      <tr><td><b>폐쇄망</b></td><td class="y">✓</td><td class="y">✓</td><td class="n">✗</td><td class="y">✓</td></tr>
+      <tr><td><b>인증·SSO</b></td><td>EE 전용 라이선스</td><td class="n">온프렘은 로그인 비활성</td><td class="y">✓</td><td class="n">✗ 골격만</td></tr>
+      <tr><td><b>사용 통계</b></td><td>제한적</td><td class="n">✗ 내장 없음</td><td class="y">✓ 대시보드</td><td class="n">✗ 미저장</td></tr>
+      <tr><td><b>배포 채널</b></td><td>—</td><td>마켓플레이스</td><td>마켓플레이스</td><td>자체 서버(ADR-0008)</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <p>표에서 두 가지가 나온다.</p>
+
+  <p><b>제품 포지션은 이미 독보적이다.</b> "에이전트 + 폐쇄망 + 중앙 서버 + 클라 네이티브 실행" 조합을 가진 OSS는 사실상 없다. Tabby는 같은 토폴로지지만 에이전트가 아니고, Continue는 에이전트지만 개인용 플러그인이라 중앙 관리가 없다. 여기서 기능을 더 늘릴 이유는 당분간 없다.</p>
+
+  <p><b>막힌 곳은 상용 제품이 기본으로 주는 운영 표면이다.</b> 인증·통계·배포 채널 셋 모두 DeepAssist에 비어 있고, 셋 모두 위 표에서 상용/EE가 채우는 칸이다. 병목은 기능 격차가 아니라 <b>운영 격차</b>다.</p>
+</section>
+
+<!-- ───────────────────────────────────────────────────────────── -->
+<section id="s3">
+  <span class="kick">03</span>
+  <h2><a class="anchor" href="#s3">코드에서 확인한 것</a></h2>
+
+  <h3>1층 — 온보딩 화면이 아예 없다</h3>
+  <pre class="code">deepassist-vscode/package.json
+  contributes: viewsContainers, views, commands, menus, keybindings, configuration
+  <span class="c">walkthroughs: 0</span></pre>
+  <p>VSCode는 설치 직후 자동으로 뜨는 체크리스트형 온보딩(<code>contributes.walkthroughs</code>)을 표준으로 제공한다. 지금은 그게 없어 사용자가 사이드바를 스스로 찾아야 한다. 각 단계에서 기존 명령(<code>gtas.configure</code>·<code>gtas.openSettingsView</code>·<code>gtas.sendPrompt</code>)을 그대로 부르면 되므로 서버 변경도 필요 없다.</p>
+  <p>덧붙여, <code>VllmProvider</code>는 <code>needs_api_key=False</code>다 — 사내 vLLM만 쓰면 <b>설정 0개로 첫 질문까지 간다</b>. 이 사실이 지금 어디에도 안내돼 있지 않다.</p>
+
+  <h3>2층 — 팀의 코딩 규약이 에이전트에게 닿지 않는다</h3>
+  <pre class="code">$ grep -rn "AGENTS.md" deepassist/            <span class="c">→ 0건</span>
+$ grep -rn "CLAUDE.md" deepassist/prompts.py  <span class="c">→ 0건</span>
+orchestrator._build_options:  <span class="c">setting_sources=[]</span></pre>
+  <p>세 가지가 겹친다. SDK는 서버에서 도는데 사용자 워크스페이스는 클라이언트에 있어 규약 파일이 물리적으로 없고, <code>setting_sources=[]</code>라 SDK의 자동 탐색도 꺼져 있으며, 프롬프트가 모델에게 그 파일을 읽으라고 지시하지도 않는다.</p>
+  <p>그래서 에이전트는 매 턴 <b>사내 규약을 모르는 상태로 시작</b>한다. 문법은 맞지만 팀 컨벤션·금지 패턴·사내 프레임워크 사용법을 벗어난 코드가 나오고, 그건 리뷰에서 되돌아온다. "기능은 좋은데 업무에 적용이 안 된다"의 가장 그럴듯한 기술적 원인이다.</p>
+
+  <h3>3층 — 상한도, 부하 가시성도 없었다</h3>
+  <p>워크스테이션 1대·단일 이벤트 루프에 제한 없이 접속을 받는다. 그리고 한 세션이 루프를 막으면 전원의 왕복이 함께 멈추므로, 장애는 "느려짐"이 아니라 <b>전면 정지</b>로 나타난다. 확산 캠페인이 성공하는 날이 곧 장애일이 될 수 있다.</p>
+
+  <div class="callout done">
+    <p class="ct">2026-09-14 구현됨 — 3-A</p>
+    <p><code>/api/health</code>에 <code>load</code>를 추가했다. 현재 동시 접속·동시 턴과 기동 이후 <b>최고치</b>를 함께 돌려준다(<code>deepassist/serverload.py</code>). 최고치가 핵심이다 — health를 찌른 순간이 마침 한가했을 뿐인 경우를 걸러야 "몇 명까지 초대해도 되는가"에 답할 수 있다.</p>
+    <p><b>관측만 하고 막지는 않는다.</b> 동시 실행 상한과 사용자별 쿼터는 이 값을 실측한 뒤에 정할 일이지, 숫자를 추측해 먼저 걸 일이 아니다. 쿼터는 인증의 <code>user_id</code>도 필요하므로 순서상 뒤다.</p>
+  </div>
+
+  <div class="callout done">
+    <p class="ct">2026-09-14 구현됨 — 1-C</p>
+    <p><code>build_client.sh</code>가 <code>GTAS_SERVER_URL</code> 없이 <b>게시하는 것을 거부</b>한다. 주소가 안 구워진 vsix는 빌드가 멀쩡히 성공하는데, 그걸 받은 사람은 설정을 손으로 넣기 전까지 아무 서버에도 붙지 못한다 — 증상이 빌드한 사람이 아니라 <b>남의 PC에서만</b> 난다. 같은 날 실제로 그런 vsix가 나왔다.</p>
+    <p>빌드 자체는 종전대로다(<code>--no-publish</code>는 통과). 사용자가 주소를 직접 넣는 배포라면 <code>--allow-no-url</code>로 강행하되, 그때도 로그에 남는다.</p>
+  </div>
+</section>
+
+<!-- ───────────────────────────────────────────────────────────── -->
+<section id="s4">
+  <span class="kick">04</span>
+  <h2><a class="anchor" href="#s4">외부 데이터가 말하는 것</a></h2>
+
+  <h3>확산은 공지가 아니라 동료를 타고 간다</h3>
+  <p>Microsoft가 2026년 초 사내에 CLI 코딩 에이전트를 배포한 연구에서, 최초 사용을 가장 강하게 예측한 변수는 <b>동료 노출</b>이었다. 스킵레벨 동료가 쓰면 시도 확률이 216%, 직속 매니저가 쓰면 82% 올랐다. 반대로 주니어(레벨 2~3)는 시도 확률이 13~14% 낮았다 — 가장 도움이 필요한 층이 가장 안 온다.</p>
+  <p>더 중요한 건 <b>최초 사용과 지속 사용의 드라이버가 달랐다</b>는 점이다. 기존 IDE Copilot 사용자는 오히려 CLI 에이전트 유지율이 12~15% 낮았다(돌아갈 익숙한 대안이 있어서). 즉 "누가 안 쓰나"를 추측으로 좁히면 틀린다.</p>
+
+  <h3>플랫폼은 넓혀서가 아니라 좁혀서 산다</h3>
+  <p>사내 개발자 플랫폼의 약 70%가 의미 있는 채택에 실패하고, 공통 원인은 모든 것을 카탈로그화하는 것이다. 권고는 일관된다 — <b>80%를 커버하는 경로 하나를 탁월하게 만들어 내보내고, 측정하고, 그 다음에 넓혀라.</b></p>
+
+  <h3>컨텍스트 파일은 많을수록 좋은 게 아니다</h3>
+  <p>최근 연구는 LLM이 자동 생성한 <code>AGENTS.md</code>류가 오히려 작업 성공률을 떨어뜨리고 추론 비용을 20% 넘게 올린다고 보고한다. 넓은 아키텍처 개요가 모델을 탐색으로 유인하기 때문이다. 권고는 "사람이 쓴, 추론 불가능한 정보만" — 빌드 명령, 금지 패턴, 사내 라이브러리 호출법처럼 <b>코드를 봐도 알 수 없는 것</b>이다.</p>
+
+  <h3>확산에 성공하면 병목은 리뷰로 옮겨간다</h3>
+  <p>2026년 조사에서 개발자의 96%가 AI 생성 코드의 기능적 정확성을 완전히 신뢰하지 않았고, 신뢰도는 2024년 40%에서 29%로 떨어졌다. 코드 리뷰 시간 중앙값은 441% 늘었고, AI 보조 PR은 2.5배 크고 리뷰 대기가 5배 길다. 470개 PR 분석에서 AI 작성 코드는 PR당 1.7배 많은 이슈와 2.74배의 보안 취약점을 냈다.</p>
+  <p><a href="auth-and-analytics.md">auth-and-analytics.md</a> §3.6이 이미 <b>"속도 지표 1개 : 불안정성 지표 1개 쌍으로만 배포"</b>를 규칙으로 박아 둔 건 이 때문이다. 확산 캠페인 <b>전에</b> 이 짝을 세워야, 첫 품질 사고에서 프로젝트가 통째로 되돌려지지 않는다.</p>
+</section>
+
+<!-- ───────────────────────────────────────────────────────────── -->
+<section id="s5">
+  <span class="kick">05</span>
+  <h2><a class="anchor" href="#s5">층별 권고</a></h2>
+
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>층</th><th>할 일</th><th>비고</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>0층</b><br>근거</td>
+        <td><b>티어 0 계측을 먼저 켠다</b> — LiteLLM <code>prometheus</code> 콜백, 모델 단가, <code>session_id</code> 확인</td>
+        <td>0.5~1인일, 코드 변경 없음. 이후 모든 결정의 근거가 여기서 나온다</td>
+      </tr>
+      <tr>
+        <td><b>1층</b><br>진입</td>
+        <td>Getting Started 워크스루 4단계를 vsix에 넣는다 — 연결 확인 → 프로바이더 선택 → <b>예제 질문 1개 실행</b> → 파일 첨부</td>
+        <td>vLLM은 키가 필요 없으므로 "설정 0개로 시작"을 공식 경로로 고정</td>
+      </tr>
+      <tr>
+        <td></td>
+        <td>첫 배포를 사내 표준 경로(파일서버·위키 원클릭)에 둔다</td>
+        <td>게시 가드는 §3에서 처리됨</td>
+      </tr>
+      <tr>
+        <td><b>2층</b><br>첫 성공</td>
+        <td><b>워크스페이스 규약 파일을 턴 시작 시 읽게 한다</b></td>
+        <td>아래 표 참조. 서버만 고치면 되므로 재기동으로 전원 반영</td>
+      </tr>
+      <tr>
+        <td></td>
+        <td>골든 패스 <b>하나</b>를 서버 스킬팩으로 배포</td>
+        <td><code>.env</code> 한 줄 + 재기동으로 전원이 즉시 받는다 — 각자 설정해야 하는 상용 제품 대비 이점</td>
+      </tr>
+      <tr>
+        <td><b>3층</b><br>편입</td>
+        <td>티어 1 인증(PAT + <code>Authorization</code> 헤더 + SecretStorage) + wss</td>
+        <td>~2인일. 자원이 아니라 <b>착수 결정</b>의 문제</td>
+      </tr>
+      <tr>
+        <td></td>
+        <td>보안 검토 패키지 작성(코드 변경 0) · 프라이버시 공지 · "AI 작성 PR" 표식</td>
+        <td>표식은 소급이 안 된다 — 파일럿 첫날부터</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>골든 패스는 "레거시 코드 설명"을 권한다</h3>
+  <p>후보는 여럿이다 — 레거시 코드 설명, 단위 테스트 생성, 사내 프레임워크 보일러플레이트, 로그·장애 분석. 그중 레거시 코드 설명이 첫 번째여야 하는 이유는 <b>쓰기가 없어서</b>다. 3층(보안·리뷰) 승인 없이도 지금 당장 확산할 수 있는 유일한 경로이고, 검증이 쉽고(사람이 바로 판단한다), 틀려도 피해가 없으며, 주니어 접근이라는 별도 과제까지 같이 푼다.</p>
+
+  <h3>규약 읽기 — 두 방식의 트레이드오프</h3>
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th></th><th>프롬프트 지시</th><th><code>workspace_metadata</code> 적재</th></tr></thead>
+    <tbody>
+      <tr><td><b>방법</b></td><td><code>prompts.py</code>에 "작업 전 규약 파일을 위임 read로 확인" 추가</td><td>클라가 접속 시 파일 내용을 실어 보냄</td></tr>
+      <tr><td><b>공수</b></td><td>프롬프트 몇 줄 — 서버만</td><td>클라 변경 + version 상향 + 프로토콜 필드</td></tr>
+      <tr><td><b>비용</b></td><td>매 턴 도구 왕복 1~2회</td><td>접속 1회</td></tr>
+      <tr><td><b>위험</b></td><td>모델이 건너뛸 수 있음</td><td>큰 파일이 매 턴 컨텍스트를 먹음</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>먼저 프롬프트 방식으로 검증하고, RAG miss rate와 rework 지표가 개선되면 메타데이터 방식으로 승격하는 순서를 권한다.</p>
+
+  <div class="callout warn">
+    <p class="ct">함께 지킬 것</p>
+    <p>"팀마다 <code>AGENTS.md</code>를 AI로 만들어 두세요" 캠페인은 <b>하면 안 된다</b>(§4). 사람이 직접 쓴 10~20줄 — 빌드 명령·금지 패턴·사내 라이브러리 호출법 — 으로 좁힐 것.</p>
+  </div>
+
+  <h3>순서</h3>
+  <ol class="plain">
+    <li><b>티어 0 계측</b> — 효과를 잴 수단이 먼저다.</li>
+    <li><b>규약 읽기(2층)</b> — 가장 싸고, "업무 적용이 안 된다"에 가장 직접적으로 답한다.</li>
+    <li><b>티어 1 인증 + wss(3층)</b> — 이것 없이는 파일럿이 영원히 비공식으로 남는다.</li>
+    <li><b>워크스루 + 골든 패스 + 챔피언</b> — 확산은 마지막이다. 용량 근거(§3)가 생긴 뒤에.</li>
+  </ol>
+  <p>1·2를 먼저 두는 이유는 단순하다. 계측 없이 확산하면 실패 원인을 모르고, 확산 없이 계측하면 볼 데이터가 없다 — 그래서 근거를 먼저 켜고, 가장 싼 개선을 붙여 그 데이터로 다음을 정한다.</p>
+</section>
+
+<!-- ───────────────────────────────────────────────────────────── -->
+<section id="s6">
+  <span class="kick">06</span>
+  <h2><a class="anchor" href="#s6">하지 말 것</a></h2>
+  <ul class="plain">
+    <li><b>기능 추가로 대응하기.</b> 개발자는 이미 기능에 만족한다. 여기서 기능을 늘리면 세 층은 그대로인 채 유지보수 부담만 는다.</li>
+    <li><b>컨텍스트 파일 자동 생성 캠페인.</b> 연구가 정반대 결과를 보고한다(§4).</li>
+    <li><b>전사 일괄 공지.</b> 용량 근거가 쌓이기 전에는 성공이 곧 장애다.</li>
+    <li><b>acceptance rate 지표.</b> DeepAssist는 제안이 아니라 파일을 직접 편집하므로 회계 모델 자체가 성립하지 않는다(auth-and-analytics.md §3.6).</li>
+    <li><b>자체 산출 "절감 시간" 공식.</b> 검증 불가한 숫자는 첫 경영 보고에서 무너진다.</li>
+  </ul>
+</section>
+
+<!-- ───────────────────────────────────────────────────────────── -->
+<section id="s7">
+  <span class="kick">07</span>
+  <h2><a class="anchor" href="#s7">남은 결정</a></h2>
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>#</th><th>결정할 것</th><th>권고</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>티어 1(인증 + wss) 착수 시점</td><td><b>즉시.</b> 3층의 유일한 경로이고 ~2인일이다</td></tr>
+      <tr><td>2</td><td>골든 패스 1개 선정</td><td><b>레거시 코드 설명.</b> 보안 승인 전에도 확산 가능한 유일한 경로</td></tr>
+      <tr><td>3</td><td>동시 실행 상한을 언제 걸까</td><td>health <code>load</code>를 2~4주 관찰한 뒤. 값은 <code>*_peak</code>에서 나온다</td></tr>
+      <tr><td>4</td><td>규약 읽기를 프롬프트로 갈까, 메타데이터로 갈까</td><td>프롬프트로 먼저 — 서버만 고치면 되고 되돌리기도 싸다</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="callout">
+    <p class="ct">전제 확인</p>
+    <p>"업무 적용이 어렵다"는 피드백이 <b>어느 층</b>을 가리키는지에 따라 1순위가 갈린다. 1층이면 배포 경로 정비로 대부분 끝나고, 2층이면 규약 읽기와 골든 패스가, 3층이면 인증·보안이 먼저다. 원문에 가까운 표현이 남아 있다면 그게 가장 정확한 단서다.</p>
+  </div>
+</section>
+
+<!-- ───────────────────────────────────────────────────────────── -->
+<section id="s8">
+  <span class="kick">08</span>
+  <h2><a class="anchor" href="#s8">출처</a></h2>
+  <p class="muted">인용한 수치의 강도는 제각각이다. 학술 연구(Microsoft 사내 배포)와 벤더 설문·블로그를 같은 무게로 읽지 말 것 — 후자는 방향만 참고했다.</p>
+  <ul class="plain src">
+    <li><a href="https://arxiv.org/html/2607.01418v1">Adoption and Impact of Command-Line AI Coding Agents — Microsoft 2026 초 배포 연구</a> · 동료 노출·유지율·PR 증가</li>
+    <li><a href="https://docs.github.com/copilot/rolling-out-github-copilot-at-scale/enabling-developers/driving-copilot-adoption-in-your-company">Driving GitHub Copilot adoption — GitHub Docs</a> · <a href="https://www.faros.ai/blog/increase-github-copilot-adoption-and-usage-best-practices">Faros AI</a> · 챔피언·미사용자 인터뷰</li>
+    <li><a href="https://hackernoon.com/internal-developer-platforms-are-booming-but-adoption-is-failing">IDP 채택 실패율</a> · <a href="https://tasrieit.com/blog/golden-paths-platform-engineering-guide-2026">골든 패스 가이드</a></li>
+    <li><a href="https://coder.com/blog/inside-ai-adoption-lessons-from-enterprise-software-development-teams">Coder — 엔터프라이즈 도입 교훈</a> · 유출·파괴적 동작이라는 두 우려</li>
+    <li><a href="https://dev.to/jovan_chan_9500711396d4e6/tabby-vs-continuedev-vs-cline-2026-self-hosted-code-ai">Tabby vs Continue.dev vs Cline 2026</a> · <a href="https://openalternative.co/compare/continue/vs/tabby">Continue vs Tabby 비교</a></li>
+    <li><a href="https://www.sonarsource.com/state-of-code-developer-survey-report.pdf">Sonar 2026 State of Code</a> · <a href="https://www.flowverify.co/blog/ai-code-review-bottleneck-2026-data">리뷰 병목 수치</a> · <a href="https://uvik.net/blog/ai-coding-assistant-statistics/">신뢰도 추이</a></li>
+    <li><a href="https://www.infoq.com/news/2026/03/agents-context-file-value-review/">AGENTS.md 가치 재평가 — InfoQ</a> · <a href="https://thehackernews.com/expert-insights/2026/08/the-missing-context-layer-for-ai-agents.html">엔터프라이즈 코드베이스의 컨텍스트 계층</a></li>
+  </ul>
+</section>
+
+<footer>
+  docs/design/adoption-strategy.html · 2026-09-14 · 구현 순서는 auth-and-analytics.md §4, 결정 배경은 docs/adr/
+</footer>
+
+</div>
+</body>
+</html>

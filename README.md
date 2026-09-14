@@ -4,10 +4,13 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전�
 **Claude Agent SDK를 core agent로 감싸며**, 서버는 `query()` 옵션 조립과 클라이언트 흐름 제어만 담당한다.
 파일·셸·웹 도구는 서버가 아니라 **사용자 PC의 VSCode 확장이 native 실행**한다(위임).
 
+- 처음 읽는다면: [`docs/reading/`](docs/reading/index.html) — 코드를 실행 순서대로 낭독하는 입문 12편
 - 설계 상세: [`docs/design/architecture.md`](docs/design/architecture.md) · 결정 배경: [`docs/adr/`](docs/adr/index.html)
 - 기여 규칙·도메인 경계: [`CLAUDE.md`](CLAUDE.md) · [`docs/module-map.md`](docs/module-map.md)
 - 구조 온보딩·릴리스 현황: [`memory/onboarding.html`](memory/onboarding.html)
 - 문제·원인·교훈 누적: [`memory/trouble_shootings/`](memory/trouble_shootings/)
+- 사내 도입·확산: [`docs/design/adoption-strategy.html`](docs/design/adoption-strategy.html) ·
+  인증/통계 로드맵: [`docs/design/auth-and-analytics.md`](docs/design/auth-and-analytics.md)
 
 ---
 
@@ -261,13 +264,16 @@ scp dist/client/latest.json           <서버>:/srv/deepassist/dist/client/   # 
 cp .env.sample .env                 # 최초 1회
 pip install -r requirements.txt
 ./start.sh                          # DeepAssist(8000)만 기동/정리
-curl http://localhost:8000/api/health
+curl http://localhost:8000/api/health   # 설정값 + load(현재/최고 동시 접속·턴)
 
 python -m compileall -q deepassist rag              # 문법 검사 (하위 폴더 전부)
 bash -n start.sh build_client.sh                    # 스크립트 문법 검사
 pip install -r requirements-dev.txt && python -m pytest tests/ -q   # 테스트 (리포 루트에서)
 ./build_client.sh                   # VSCode 확장 → .vsix + dist/client 게시 (Node 20+)
 ./build_client.sh --no-publish      # 게시 없이 vsix만 (배포 디렉토리를 건드리지 않는다)
+# ⚠ .env에 GTAS_SERVER_URL이 없으면 게시를 거부한다 — 주소가 안 구워진 vsix는 받는 사람이
+#   설정을 직접 넣기 전까지 아무 서버에도 붙지 못하는데, 빌드는 멀쩡히 성공하기 때문이다.
+#   사용자가 주소를 직접 넣는 배포라면 --allow-no-url 로 강행한다.
 cd deepassist-vscode && npm test    # 클라 테스트 (node --test · jsdom)
 ```
 
@@ -297,5 +303,6 @@ WS 경로·확장 호스트 동작은 덮지 않는다.
 | 설정 패널 값이 반영 안 됨 / 키를 넣어도 `API Key가 없습니다` | VSCode는 **문법 오류가 있는 `settings.json`에 쓰기를 전부 거부**한다(실제 사례 2026-08-11). 경위·판별 순서: [`memory/trouble_shootings/vscode-client.md`](memory/trouble_shootings/vscode-client.md) |
 | 연결 테스트는 통과하는데 에이전트만 인증 실패 | LiteLLM 설정 문제일 확률이 높다(위 §1의 경고) |
 | 도구 타임아웃 | `DEEPASSIST_TOOL_TIMEOUT`(기본 300s, heartbeat로 연장) / `DEEPASSIST_TOOL_MAX_TIMEOUT`(절대 상한 1800s) |
-| RAG 도구가 안내 메시지만 반환 | RAG 의존성 미설치 또는 `KNOWLEDGE_BASE_DIR` 비어 있음. 임베딩 단계 실패는 Ollama 엔드포인트 확인 |
+| 여러 명이 붙으면 전체가 느려지거나 함께 멈춘다 | 서버는 **워크스테이션 1대·단일 이벤트 루프**라 한 세션이 루프를 막으면 전원이 멈춘다. `curl .../api/health`의 `load`로 현재/최고 동시 접속·턴을 본다(⚠ **관측만 한다 — 동시 실행 상한은 아직 없다**). 루프 정체는 `이벤트 루프 정체` 경고로도 남는다 |
+| RAG 도구가 안내 메시지만 반환 | RAG 의존성 미설치 · `KNOWLEDGE_BASE_DIR` 비어 있음 · **설정 패널에 API Key 미입력**(`.env` 폴백이 없다). 임베딩 단계 실패는 `EMBEDDING_URL` 도달 여부 확인 |
 | 문서 DB가 목록에 안 보임 | 코드 RAG로 구축된 DB는 폐기되어 제외된다. 마크다운으로 재구축 필요 |

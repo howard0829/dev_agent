@@ -24,6 +24,9 @@
   대로 정리하겠다"로 끝난다(2026-07-26~30 다섯 번 재발). 왜 그런지·무엇이 조용히 사라지는지는 개념
   문서 [`docs/concepts/subagent-spawn-vs-harvest.html`](../docs/concepts/subagent-spawn-vs-harvest.html)
   — 서브에이전트 관련 상수·프롬프트를 건드리기 전에 읽을 것.
+  ⚠ 노브를 만지면 **`.env(.sample)` → `config.py` → `subagent.py`의 `_SUBAGENT_TOOL_NAMES`와
+  `_SUBAGENT_HARVEST_TOOLS`를 한 세트로 → `orchestrator._build_options` + `prompts.py`(회수 지시)**
+  까지 함께 간다. 스폰만 승인하면 모델이 결과를 못 읽어 "결과가 모이는 대로 정리하겠다"로 끝난다.
 - `subagent.py` · `turn_summary.py` · `transcript.py` · `env_notes.py` — orchestrator에서 떼어낸
   네 덩어리. 서브에이전트(상수 + 라이프사이클 관측) / 턴 종료 요약과 barren 판정 /
   트랜스크립트 jsonl 폴백 회수 / 모델에게 줄 환경 안내 문구.
@@ -64,6 +67,11 @@ SDK `mcp_servers`에 병합한다. 두 형태를 받는다:
 만드는 순간 세션 간에 조용히 새어 나가고, 단일 클라 테스트는 100% 통과한다. 피할 수 없는 재사용 코드의
 전역 상태(`rag/`의 락 없는 캐시)는 **호출측에서 직렬화**한다([`tools/CLAUDE.md`](tools/CLAUDE.md)).
 
+⚠ **예외처럼 보이는 것 하나** — `serverload.ServerLoad`(동시 접속·동시 턴 게이지)는 세션 하나의
+값이 아니라 **모든 세션의 합**이라 세션이 소유할 수 없다. 그래서도 모듈에 두지 않는다: 인스턴스는
+`main.py`의 `app.state`가 소유하고 `WSHandler`가 **생성자로 받는다**. 새로 생기는 프로세스 단위
+수치도 같은 방식으로 — 모듈 최상위에 `_LOAD = ...`를 만들지 말 것(`tests/test_server_load.py`가 고정).
+
 ### ⚠ 턴 종료 통지는 `finish_turn()` 하나로 (불변식)
 
 **`agent_complete`는 어떤 종료 경로에서든 정확히 1회 나가야 한다 — 정상·중지·오류·연결종료.**
@@ -101,7 +109,16 @@ SDK 정리를 기다리지 않고 **먼저** 호출해 체감 지연을 0으로 
 SDK 전송 계층이 그것을 누적하다 상한(`config.SDK_MAX_BUFFER_BYTES`, SDK 기본 1MB)을 넘기면
 **리더 태스크가 죽고 재동기화 없이 그 턴이 끝난다.** 새 기능이 큰 텍스트를 SDK로 되돌리게
 된다면(스풀 본문·대용량 도구 결과·서브에이전트 산출물 종합) 이 한계를 먼저 계산할 것.
-⚠ 상한을 올리는 것은 **완화이지 수정이 아니다** — 올릴 땐 남은 근본 원인을 함께 적는다.
+⚠ 상한을 올리는 것은 **완화이지 수정이 아니다** — 원인이 둘(큰 프레임 / 파서 누적 desync)이고
+**로그로만 갈린다.** 올릴 땐 남은 근본 원인을 함께 적는다.
+
+노브 셋은 `.env(.sample)` → `config.py`(값·근거 SSOT)에서 파생한다 —
+`DEEPASSIST_SDK_MAX_BUFFER_BYTES`(`_build_options`의 `max_buffer_size`) ·
+`DEEPASSIST_TOOL_OUTPUT_WARN_CHARS`(`tools/__init__.py`의 `note_tool_output_size` — **모든 도구
+결과가 지나는 한 곳**) · `DEEPASSIST_CLI_STDERR_TAIL_LINES`(`ws/session.py`가 턴마다 비우고
+오류 경로에서 꼬리를 남긴다). 판정 절차는
+[`docs/observability/sdk-stream-broken.html`](../docs/observability/sdk-stream-broken.html),
+고정은 `tests/test_stream_broken.py`.
 
 ### ⚠ 와이어 페이로드에 SDK 값을 **그대로** 싣지 않는다
 
@@ -126,6 +143,11 @@ SDK 전송 계층이 그것을 누적하다 상한(`config.SDK_MAX_BUFFER_BYTES`
 
 - `config.py` — **모든 환경변수의 SSOT.** 포트·타임아웃·모델명·도구 목록·`CLIENT_TOOL_NAME`. 값을
   다른 곳에 복제하지 말 것.
+  ⚠ **`CLAUDE_CONFIG_DIR`는 env 노브가 아니다 — `.env`·`main.py`·`options.env` 어디에도 넣지 말 것.**
+  주는 순간 CLI 설정 파일이 `<home>/.claude.json` → `<home>/.claude/.claude.json`로 옮겨가 기존
+  설정과 단절된다(트랜스크립트 위치는 그대로). `_pin_claude_config_dir()`가 import 시점에 상속값을
+  제거하고 같은 절대경로를 `config.CLAUDE_CONFIG_DIR`로 계산해 **회수에만** 쓴다.
+  경위: `memory/trouble_shootings/core-infra.md`.
 - `protocol.py` — 와이어 계약(`MessageType`). 재사용 확장의 `shared/protocol.py`와 **필드명 완전 일치**.
 - `llm/` — **LLM 프로바이더 추상화**(ADR-0003). `registry.py`가 프로바이더 SSOT이고
   `config.llm_providers()`가 여기서 파생한다. `base.py`의 `resolve()`를 연결 테스트와 실행이
@@ -147,11 +169,55 @@ SDK 전송 계층이 그것을 누적하다 상한(`config.SDK_MAX_BUFFER_BYTES`
   늘 클라 쪽에 있고(확장 version 상향은 배포 조건), 서버 값이 뒤처져도 **아무 증상이 없어**
   리뷰로 잡히지 않는다(2026-09-03: 클라가 두 번 오르는 동안 서버는 `1.0.10`에 정지).
   `tests/test_version_alignment.py`가 고정 — 클라를 올렸는데 이 테스트가 실패하면 여기를 올릴 차례다.
-- `main.py` — FastAPI 앱·`/ws`·health 진입점.
+- `main.py` — FastAPI 앱·`/ws`·health 진입점. health는 설정값(`model`·`anthropic_base_url`·
+  keepalive)에 더해 **실측 부하**(`load`)를 함께 돌려준다 — 워크스테이션 1대에 모든 사용자가
+  타므로 "몇 명까지 초대해도 되는가"의 근거가 여기서 나온다(`serverload.py`).
+  ⚠ **관측일 뿐 상한이 아니다** — 동시성 제한·사용자별 쿼터는 이 값을 실측한 뒤에 정한다.
   ⚠ `uvicorn.run`에 **`ws_ping_interval`·`ws_ping_timeout`을 명시**한다(기본값에 의존 금지 —
   uvicorn 기본 20s/20s가 코드에 안 보여 끊김 원인으로 의심되지 못했다). `lifespan`은
   `_loop_lag_monitor`를 띄우고 `finally`에서 반드시 회수한다 — 종료 통지를 막지 않을 것.
   연결 수명 계약은 [`ws/CLAUDE.md`](ws/CLAUDE.md) "keepalive는 3계층".
+
+### 모델·엔드포인트·키가 정해지는 경로 (llm 4종 노브)
+
+루트 확산 표의 llm 관련 항목은 전부 이 절로 모인다. **네 개가 서로 다른 규칙을 따르므로
+한 덩어리로 기억하지 말 것.**
+
+**① 프로바이더 목록** (`DEEPASSIST_DEFAULT_PROVIDER`·`OPENAI_*`·`VLLM_BASE_URL`)
+`.env` → `config.py` → **`llm/registry.py`(SSOT: 목록·capabilities·`ui_meta`)** →
+`config.llm_providers()` → `ws/handler.py`(session_init `providers`) → 클라 설정 패널.
+프로바이더 추가는 클래스 1개 + registry 1줄이면 되고, UI는 서버가 내려주는 `capabilities`로
+그려지므로 **vsix 재배포가 필요 없다**(ADR-0003).
+⚠ **`OPENAI_API_KEY`는 설정 패널 초기값으로 webview에 내려간다** — 다중 사용자 서버에서는
+`.env`를 비울 것(채워 두면 전원이 소유자 예산을 쓰고, 고갈되는 순간 전원이 멈춘다).
+
+**② 값 해석** — **`llm/base.py`의 `resolve()` 한 곳**을 연결 테스트와 실행이 공유한다.
+그래서 "테스트는 통과하는데 실행은 다른 데로 나간다"가 구조적으로 생길 수 없다.
+규칙은 항목마다 다르다(ADR-0005): **모델·키는 클라 입력 > `.env`, 엔드포인트는 언제나 `.env`.**
+⚠ 클라가 보낸 `base_url`·`vllm_url`을 다시 읽지 말 것 — 구버전 vsix가 아직 보내지만 **무시하는
+것이 의도다**(stale 주소가 서버 `.env`를 이기던 반복 사고의 제거).
+
+**③ 모델 선택지 목록** (`OPENAI_MODELS`·`VLLM_MODELS`)
+`.env` → `config.py` → **`llm/providers.py`의 `env_models()`가 파생 규칙 SSOT** → `ui_meta()`의
+`models`·`default_model` → session_init → 클라 설정 패널.
+**목록이 비었는가 하나로 드롭다운/텍스트 입력이 갈린다 — capability 플래그를 새로 만들지 말 것**
+(ADR-0006). ⚠ `default_model`은 **언제나 목록 안**이어야 한다(밖이면 드롭다운이 표시하지 못해
+*보이는 모델 ≠ 도는 모델*이 된다). ⚠ 값 전체를 홑따옴표로 감쌀 것 — `start.sh`가 `.env`를
+`source`하므로 따옴표 없는 공백은 변수를 통째로 비운다(기동 방식에 따라 증상이 갈린다).
+
+**④ 이름 네임스페이스** — **LiteLLM `model_name` 하나다**(ADR-0004). 설정 패널 목록도 실행 모델
+(`ANTHROPIC_MODEL`)도 이 이름을 쓰고, `llm/litellm_gateway.py`가 `/v1/models`로 조회한다.
+LiteLLM 안쪽에서 `litellm_params.model` == 실제 vLLM `--served-model-name`이어야 하는데
+**그 일치는 리포 밖 `config.yaml` 소관이라 UI 목록에 뜨는지로만 확인된다.**
+`.env`의 `DEEPASSIST_MODEL`은 클라·프로바이더가 모두 빈 경우의 최종 폴백이고,
+실행 모델 폴백은 `orchestrator._resolve_target`.
+
+**⑤ 자격증명 조립** (`ANTHROPIC_BASE_URL`·`DEEPASSIST_LITELLM_KEY`·`DEEPASSIST_AUTH_MODE`)
+위 B절 `llm/env.py` 참조 — `build_agent_env()`가 유일한 출처다.
+⚠ `byok`(기본값)는 **리포 밖 LiteLLM `config.yaml`을 전제로 한다**(샘플
+`litellm.config.sample.yaml`). 전제가 깨지면 증상이 **"설정 패널 연결 테스트는 통과하는데
+에이전트만 인증 실패"** 로 나온다 — 테스트는 프로바이더 엔드포인트를 **직접** 찌르고 실행만
+LiteLLM을 지나기 때문에 **두 경로가 겹치지 않는다**(`memory/trouble_shootings/core-infra.md`).
 
 core/infra를 바꿔야 하면 단독 수정 금지 — 루트 CLAUDE.md 확산 표의 해당 행을 전개한다.
 

@@ -96,13 +96,28 @@ tick 지연을 재고(`asyncio.sleep(0.01)` 반복 + 실제 경과 시간 비교
   (knowledge.py가 이 이름으로 호출 — rag 도메인과의 seam).
 - `..ws.bridge.AsyncBridge.request` 시그니처 · `..protocol.MessageType`.
 
-## ⚠ 도구 추가/삭제는 "한 세트"
+## ⚠ 도구 추가/삭제 — `registry.py`가 SSOT, 손으로 맞출 곳은 하나뿐
 
-워크스페이스 도구를 하나 추가/삭제하면 **아래 4~5곳을 함께** 고친다(하나만 고치면 조용히 깨짐):
-1. `config.DELEGATED_TOOLS` (+ 내장 대체면 `DISABLED_BUILTINS`, `CLIENT_TOOL_NAME`)
-2. `tools/delegated.py` `build_delegated_server`의 `@tool` 정의
-3. `orchestrator._build_options`의 `allowed_tools`
-4. `prompts.py`의 도구 지침(모델이 쓰는 법)
+**`tools/registry.py`의 `DELEGATED`에 항목을 하나 넣으면 나머지는 전부 파생된다** —
+`config.DELEGATED_TOOLS`·`DISABLED_BUILTINS`·`CLIENT_TOOL_NAME`·`KNOWLEDGE_TOOL_NAMES`,
+`delegated.build_delegated_server`의 `@tool` 정의, `orchestrator._build_options`의
+`allowed_tools`까지. 예전에는 이 넷을 손으로 맞췄고 **실제로 드리프트했다**(`config.py`의
+"도구 분류" 주석에 경위가 있다) — 그래서 목록을 되살리지 말 것.
+
+**손으로 맞출 곳은 `prompts.py`의 도구 지침 하나다**(모델이 쓰는 법은 파생될 수 없다).
+
+- ⚠ `CLIENT_TOOL_NAME`은 클라 `tool-executor`가 기대하는 이름과 **정확히** 일치해야 한다 —
+  어긋나면 도구 실행이 실패한다(§11 미검증 구간).
+
+## ⚠ 웹 도구(`web_search`·`web_fetch`) — egress는 서버가 아니라 클라에서 난다
+
+`registry.py`에 `shadows_builtin="WebSearch"/"WebFetch"`로 선언하면 내장 웹 도구를 끄고
+같은 이름의 위임 도구로 대체한다. **모든 웹 요청은 폐쇄망 서버가 아니라 사용자 PC에서 나간다** —
+프록시 처리·인터스티셜 감지·SSRF 거부는 전부 **클라 책임**이다(`tool-executor.ts`의
+`case 'WebSearch'/'WebFetch'`, egress 규칙은 `deepassist-vscode/CLAUDE.md`).
+
+- 근거 우선순위(무엇을 먼저 믿을지)는 `prompts.py`가 정한다 — 도구를 늘리면 여기도 함께.
+- 클라를 고치므로 **`package.json` version 상향 필수**. 설계: `docs/design/web-search.html`
 
 ## 검증
 

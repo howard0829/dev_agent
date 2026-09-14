@@ -326,6 +326,84 @@ finally에서 실행 태스크를 취소하므로 `agent_complete`도 `tool_call
   마이그레이션보다 먼저** 돌아야 한다.
 - 다른 창의 변경은 `secrets.onDidChange`로 캐시에 반영된다.
 
+## ⚠ 불변식: egress HTTP는 한 곳에서 만든다 (`util/http-dispatcher.ts`)
+
+사내 CA 조립(`buildConnectOptions`)을 웹 도구(`tool-executor._httpGet`)와 신원 조회
+(`util/identity.ts`)가 **공유**한다. undici는 OS 인증서 저장소도 `NODE_EXTRA_CA_CERTS`도
+`HTTP_PROXY`/`NO_PROXY`도 보지 않고 `connect.ca`가 기본 저장소를 **대체**한다 — 그 넷을 이
+파일 하나가 해소한다. **복제하지 말 것**: 두 벌이 되면 한쪽만 고쳐도 오류 없이 "조회 실패"
+한 줄로만 나타난다.
+
+- ⚠ **프록시는 공유하지 않는다.** 웹 도구는 인터넷으로 나가므로 `getProxyDispatcher()`,
+  신원 조회는 사내 인트라넷이라 `getDirectDispatcher()`(프록시 미사용 고정). 잘못 잡힌
+  프록시는 거부가 아니라 **조용히 매달린다** — timeout 사고 원인 셋 중 둘이 이 경로에서만
+  생길 수 있는 것이었다(2026-09-04). 되돌리지 말 것: 디렉토리가 프록시 뒤에 있는 배포가
+  생기면 그때는 `ECONNREFUSED`로 **크게** 실패하므로 그걸 보고 노브를 넣는다.
+- ⚠ **프록시를 안 타는 것과 TLS를 대충 하는 것은 다르다** — 직접 연결에도 사내 CA는 싣는다.
+  우회할 때도 마찬가지다(투명 인터셉션은 프록시 설정과 무관하다).
+- ⚠ **`undefined`를 돌려주지 말 것.** dispatcher가 없으면 undici가 전역 dispatcher를 쓰는데,
+  확장 호스트는 **모든 확장이 한 프로세스**라 남의 확장이 깔아 둔 프록시를 우리 사내 조회가
+  탄다 — 프록시를 없앤 고정이 뒷문으로 무효가 된다.
+- ⚠ **프록시 선택은 대상 스킴을 따른다**(`resolveProxy(targetUrl)`가 SSOT). 스킴을 안 보고
+  `HTTPS_PROXY`를 집던 시절 `http://` 사내 주소가 외부 프록시로 나가 매달렸고, **`NO_PROXY`는
+  이것을 가려 주지 않는다**(목록에 없는 호스트는 우회 판정 자체가 없다, 2026-09-04).
+  대문자 `HTTP_PROXY`는 curl과 달리 **계속 받는다**(떨어뜨리면 웹 도구 egress가 조용히
+  직접 접속이 된다 — 정책 누수).
+- ⚠ **`NO_PROXY` 판정에는 대상 주소가 필요하다** — `getProxyDispatcher(targetUrl)`에 URL을
+  넘기지 않으면 우회가 조용히 꺼진다. 판정부는 순수 함수 `bypassesProxy`이고
+  `test/http-dispatcher.test.js`가 고정한다(접미사만 같은 남의 도메인은 안 걸린다 —
+  **과잉 우회는 정책이 새는 것**이라 더 위험하다). CIDR은 미지원(curl도 안 한다).
+- ⚠ **`resolveProxy`의 `source`를 지우지 말 것.** 프록시를 탔는지가 어디에도 안 남아 서버
+  로그의 `timeout` 한 줄로 경로를 못 가린 것이, 이 증상을 **세 번** 쫓게 만든 이유다.
+- ⚠ **dispatcher 획득을 요청 타임아웃 안에 두지 말 것.** 세션 첫 호출은 OS 인증서 저장소를
+  훑고(Windows는 PowerShell 전량 열거, 자체 상한 8초) 그 시간이 예산을 먹으면 **패킷 한 장
+  나가기 전에** abort가 걸려 `timeout`으로 기록된다(= "curl은 되는데 확장만 실패").
+  타이머는 dispatcher를 받은 **뒤에** 건다. 상한을 올리는 것은 완화다.
+- `http:`면 CA를 조립하지 않는다(TLS가 없어 쓸 데가 없다). 세션 캐시 `_caBundle`이 모듈
+  레벨인 것도 의도다 — 인스턴스별이면 인증서 전량 열거가 접속 경로에서 두 번 돈다.
+
+## ⚠ 불변식: 신원은 클라가 만들고 서버는 받아 적기만 한다 (`util/identity.ts`)
+
+사번·이름·부서·내부IP를 **조회·파싱까지 전부 클라가** 하고, 서버는 업그레이드 헤더 6개를
+받아 접속 로그에 남긴다. `ws-client.ts`의 `setIdentity`와 서버 `ws/handler.py`의
+`_IDENTITY_HEADERS`가 **한 세트이고 1글자만 달라도 조용히 미보고**가 된다.
+⚠ **관측용 라벨이지 인증이 아니다** — 인가에 쓰지 말 것(`docs/design/auth-and-analytics.md` §2.2(e)).
+
+- ⚠ `workspace_metadata`가 아니라 **헤더**인 이유: 서버가 `connection open` 직후에 찍어야
+  하는데 메타는 셸 감지·인터프리터 실측을 기다려 1~2초 뒤에 온다.
+- ⚠ **실패 사유(`-identity-detail`)를 빼지 말 것.** `status`는 부류고 `detail`이 갈래다
+  (`http-401`·`timeout`·`data 키: …`). 없으면 서버 로그를 보는 사람이 원인을 못 가려
+  사용자에게 클라 출력 채널을 열어 달라 부탁해야 하고, **서버 로그에 남기는 목적 자체가
+  없어진다**(2026-09-03). 사유가 올 자리인데 안 오면 빈칸이 아니라 `사유 미보고`로 찍는다 —
+  빈칸이면 "사유가 없음"과 "사유를 못 받음"이 갈리지 않는다(2026-09-04).
+- ⚠ **길이 상한은 클라 `MAX_DETAIL_LEN`과 서버 `_IDENTITY_DETAIL_MAX_LEN`이 한 세트**(둘 다
+  120). 좁은 쪽이 실효 상한이라 클라가 먼저 버린 정보는 서버가 넉넉해도 오지 않는다(60자이던
+  시절 실제 사내 URL이 잘렸다). 자를 땐 `…`를 붙여 **잘렸다는 것을 보이게** 한다.
+  `tests/test_client_identity.py::test_client_and_server_caps_are_a_pair`가 소스를 읽어 대조.
+- ⚠ **신원 구조체에 필드를 더하면 `usableCacheEntry`의 필수 필드 목록에도 넣을 것.** 구버전이
+  남긴 캐시 항목에는 그 필드가 없는데 캐시 경로가 그대로 되돌려줘 새 필드만 조용히 미보고가
+  된다(2026-09-04에 `detail`이 그랬다). **캐시 키를 v2로 올려 때우지 말 것** — 이번 필드만
+  고치고 다음 추가에서 재발한다.
+- ⚠ **성공 12시간 / 실패 10분을 같은 값으로 되돌리지 말 것.** 실패를 길게 캐시하면 URL 오타를
+  고쳐도 조회가 나가지 않아 설정 단계가 갇힌다. `no-url`은 아예 캐시하지 않는다.
+  `resolveIdentity`는 `activate()`에서 **한 번만** 돌아, 오염되면 그 창이 사는 내내 그 헤더다.
+- ⚠ **내부 IP는 인터페이스 목록에서 고르지 않는다.** `probeLocalIp`가 서버 호스트로 UDP 소켓을
+  `connect`해(패킷은 나가지 않는다 — 커널 라우팅 조회) "이 서버로 나갈 때 내 출발지 주소"를
+  얻는다. 그래서 `extension.ts`가 `resolveIdentity`에 **`wsUrl`을 넘긴다**(빼면 조용히 폴백).
+  **IP는 캐시하지 않는다** — Wi-Fi↔유선·VPN으로 접속마다 바뀐다(`test/identity.test.js`가 고정).
+  ⚠ 소켓 peer 주소와 **별개다** — 서버가 둘 다 찍는다(같으면 NAT 없음, 다르면 프록시/VPN).
+- ⚠ **전송 단계 실패에만 OS `curl`로 한 번 더 시도한다**(`fetchViaCurl`). HTTP 상태·JSON 아닌
+  본문은 *서버가 준 답*이라 다시 물어도 같다. 폴백도 `--noproxy *`이고 **`-k`를 넣지 말 것**
+  (닿는 방법을 바꾸는 것이지 검증을 포기하는 게 아니다). 셸을 거치지 않는다(인자 배열 —
+  문자열 합성은 URL의 `&`가 명령을 쪼개는 주입 경로다).
+  ⚠ **우회이므로 성공해도 남긴다**: `status: ok` + `detail: 'via-curl'`. 그래서 서버가 ok에도
+  detail이 있으면 찍는다 — 안 그러면 배포가 외부 바이너리에 의존하게 된 사실이 어디에도
+  안 남는다. 표식은 **짧게**(`curl:exit-28`) — 길면 detail 120자에서 URL이 먼저 잘린다.
+- 값은 `encodeURIComponent`↔`unquote`(한글인데 헤더는 latin-1). 서버는 제어문자를 제거하고
+  길이를 자른다 — 클라가 개행을 넣으면 **가짜 로그 줄**을 만들 수 있다.
+- URL 노브는 `GTAS_SERVER_URL`과 같은 경로(`.env` → `build_client.sh` → esbuild define
+  `__DEFAULT_DIRECTORY_URL__`). ⚠ 빌드 주입이라 **URL을 바꾸면 재빌드·재배포**가 필요하다.
+
 ## 넘으면 안 되는 계약 (서버와의 seam)
 
 - **와이어 필드명** — 서버 `deepassist/protocol.py`의 `MessageType`/payload 필드와 **완전 일치**.
