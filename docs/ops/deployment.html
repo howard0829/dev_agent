@@ -154,7 +154,9 @@
 
 <h2 id="pre">2. 사전 확인</h2>
 
-<pre><code># 현재 서버가 무엇을 보고 있는지
+<pre><code># 현재 서버가 무엇을 보고 있는지 + 지금 얼마나 물려 있는지
+#   load.sessions / turns_active = 지금,  *_peak = 기동 이후 최고치.
+#   ⚠ 배포(재기동)는 붙어 있는 사람의 턴을 끊는다 — peak이 아니라 **지금** 값을 보고 고른다.
 curl -s http://localhost:8000/api/health
 
 # LiteLLM에 등록된 model_name 목록 — 배포 후 설정 패널이 이 목록을 보여준다

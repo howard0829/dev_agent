@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from . import __version__, client_dist, config
+from .serverload import ServerLoad
 from .ws.handler import WSHandler
 from .ws.session import prune_agent_cwd
 
@@ -92,6 +93,9 @@ async def lifespan(app: FastAPI):
     # 이전 실행이 비정상 종료했거나 회수를 보류한 세션 작업 디렉토리 정리.
     # 기동 시점엔 살아있는 세션이 없으므로 남은 것은 전부 잔여물이다(단일 인스턴스 전제).
     prune_agent_cwd()
+    # 부하 게이지는 **프로세스 1개당 1개**이고 app.state가 소유한다 — 모듈 수준 가변 상태를
+    # 만들지 않기 위함(`deepassist/CLAUDE.md`). WSHandler는 생성자로 받아 쓴다.
+    app.state.load = ServerLoad()
     asyncio.get_running_loop().set_exception_handler(_loop_exception_handler)
     lag_task: asyncio.Task | None = None
     if config.LOOP_LAG_INTERVAL > 0 and config.LOOP_LAG_WARN > 0:
@@ -120,7 +124,7 @@ app.add_middleware(
 
 @app.websocket("/ws")
 async def ws_endpoint(websocket: WebSocket):
-    await WSHandler(websocket).handle()
+    await WSHandler(websocket, websocket.app.state.load).handle()
 
 
 @app.get("/api/health")
@@ -136,6 +140,10 @@ async def health():
         # 끊김 진단용 — 어느 keepalive 계층이 무슨 값으로 도는지 서버에 붙지 않고도 확인한다.
         "ws_ping_interval": config.WS_PING_INTERVAL,
         "ws_ping_timeout": config.WS_PING_TIMEOUT,
+        # 부하 — 위 값들이 **설정**이라면 이쪽은 **실측**이다. 워크스테이션 1대에 모든
+        # 사용자가 타므로 "몇 명까지 초대해도 되는가"의 근거가 여기서 나온다.
+        # ⚠ 재기동하면 0으로 돌아간다. 영속 통계는 auth-and-analytics.md 티어 1 소관.
+        "load": app.state.load.snapshot(),
     }
 
 

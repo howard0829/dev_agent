@@ -25,6 +25,7 @@ from ..orchestrator import Orchestrator
 from ..protocol import MessageType as MT
 from ..protocol import decode
 from .bridge import AsyncBridge, is_disconnect
+from ..serverload import ServerLoad
 from .session import Session
 
 logger = logging.getLogger(__name__)
@@ -279,8 +280,11 @@ def _log_client_version(payload: dict, manifest: dict | None) -> None:
 
 
 class WSHandler:
-    def __init__(self, websocket: WebSocket):
+    def __init__(self, websocket: WebSocket, load: ServerLoad):
         self.ws = websocket
+        # 부하 게이지는 app.state가 소유한다 — 여기서 만들지도, 전역에서 꺼내 오지도 않는다.
+        # 폴백을 두지 않는 것이 의도다: 주입이 빠지면 부팅 직후 첫 접속에서 즉시 드러난다.
+        self.load = load
 
     async def handle(self) -> None:
         await self.ws.accept()
@@ -313,6 +317,9 @@ class WSHandler:
         #   응답보다 앞서게 되는데, 부가 기능이 클라의 UI 준비를 앞지를 이유가 없다.
         _log_connection_identity(self.ws, session)
 
+        # ⚠ 증가는 **try 바로 앞**이다. accept~여기 사이에서 던지면 애초에 세지 않으므로
+        #   증감 짝이 맞고, 여기를 지났다면 아래 finally가 반드시 내린다.
+        self.load.session_opened()
         try:
             while True:
                 data = await self.ws.receive_json()
@@ -344,6 +351,10 @@ class WSHandler:
                     prompt = payload.get("prompt", "")
                     run_task = asyncio.create_task(
                         orchestrator.run(session, prompt))
+                    # 턴 계수는 **태스크 수명에 맞춘다**. done 콜백은 정상 종료·예외·취소
+                    # 어느 쪽에서도 발화하므로, 끊김이나 중지로 끝난 턴이 게이지에 남지 않는다.
+                    self.load.turn_started()
+                    run_task.add_done_callback(lambda _t: self.load.turn_ended())
 
                 elif mtype == MT.TOOL_RESULT:
                     rid = payload.get("id", "")
@@ -436,6 +447,7 @@ class WSHandler:
             else:
                 logger.exception("WS 핸들러 오류: %s", e)
         finally:
+            self.load.session_closed()
             # 현재 실행 + 중지되어 정리 중인 것들을 **한 예산으로 함께** 기다린다.
             # (예전엔 retired에 1s씩만 줘서, 중지 직후 끊으면 SDK aclose가 못 끝나
             #  settled=False가 되고 트랜스크립트가 영영 회수되지 않았다.)
