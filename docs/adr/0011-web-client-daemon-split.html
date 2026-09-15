@@ -628,6 +628,8 @@ glob)와 변경 감지 하나만으로 성립한다. 다음 둘은 <b>가능하�
 </table>
 
 <h3>이행 순서 — 기존 사용자를 끊지 않는다</h3>
+<p class="muted">단계별 작업·심볼·검증·완료 기준은
+<a href="../design/web-client-implementation-plan.md"><code>docs/design/web-client-implementation-plan.md</code></a>에 있다.</p>
 <ol>
   <li><b>서버</b>: 채널 분리·페어링·사번 게이트 추가. VSIX는 한 소켓=두 채널로 등록되어 <b>무영향</b>
       (사번 게이트만 새로 체감). 여기서 다중 클라 실측.</li>
@@ -780,6 +782,12 @@ WebContainers는 상용 프로덕션 라이선스가 필요하며 Node 생태계
   <tr><td>10</td><td><b>데몬 자동 업데이트.</b> ADR-0008을 데몬으로 확장해야 한다</td>
       <td>UI 없는 조용한 자체 재시작. 턴 중에는 재시작하지 않는다(ADR-0007과 같은 이유)</td>
       <td>구현 시 ADR-0008 갱신(데몬 배포본 매니페스트·원자적 교체 <code>PUBLISH-BEGIN~END</code> 재사용)</td></tr>
+  <tr><td>11</td><td><b>웹의 BYOK API 키는 브라우저에 저장된다.</b> VSIX의 OS 키체인(ADR-0005)보다 약하다 —
+      같은 PC의 다른 계정·XSS에 노출</td>
+      <td>사용자가 설정 패널에서 직접 입력(VSIX와 같은 UX), <code>localStorage</code>에 프로바이더별로.
+          HTTPS 필수 + CSP <code>default-src 'none'</code> + "이 PC에서 키 지우기" 버튼</td>
+      <td>공용 PC 사용이 확인되거나 키 유출 사고 → 데몬 측 키체인 경유(도구 채널에 키 조회 메시지) 또는
+          진짜 인증 위의 서버측 per-user 저장(유의점 1과 묶임)</td></tr>
   </tbody>
 </table>
 
