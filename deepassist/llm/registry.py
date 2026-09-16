@@ -11,8 +11,10 @@
 ⚠ Ollama는 LLM 프로바이더로 폐기됐다 — 여기 등록하지 말 것. RAG 임베딩 백엔드로 쓰이던
   Ollama도 폐기됐다(`rag/`는 이제 OpenAI 호환 `EMBEDDING_URL`을 쓴다).
 
-⚠ `resolve()`가 돌려주는 API Key는 **LLM 실행에만 쓰이는 것이 아니다** — `tools/knowledge.py`가
-  같은 함수로 rag 임베딩·리랭커 키를 얻는다. 키 해석 규칙을 바꾸면 문서 검색도 함께 영향받는다.
+⚠ `resolve()`가 돌려주는 API Key는 **LLM 실행(BYOK 업스트림 전달)에만** 쓰인다. 예전에는
+  `tools/knowledge.py`가 같은 함수로 rag 임베딩·리랭커 키를 얻었는데, vLLM(`needs_api_key=False`)을
+  고르면 키가 채워질 경로가 없어 문서 검색이 죽었다 — 지금은 게이트웨이 키를 쓴다(ADR-0012).
+  **사용자 프로바이더 키를 rag로 다시 끌어가지 말 것.**
 """
 
 from __future__ import annotations

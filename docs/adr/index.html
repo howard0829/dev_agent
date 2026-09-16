@@ -127,6 +127,17 @@
     <code>_ESCAPE_PATTERNS</code> 복원은 <strong>기각</strong>, 서버 재조회·터미널·LSP는 <strong>보류</strong>
     (유의점 10건에 "다시 여는 신호"와 함께 기록). <em>착수 전 검증: TLS · 게이트 음성 대조.</em></p>
   </li>
+  <li>
+    <span class="status accepted">채택됨</span>
+    <a href="0012-rag-gateway-credential.html"><span class="num">ADR-0012</span>문서 RAG의 자격증명은 사용자 프로바이더 키가 아니라 게이트웨이 키다</a>
+    <p>vLLM을 고르면 문서 검색이 “설정 패널에서 API Key를 입력하세요”만 돌려주는데 <strong>그 입력란이
+    없었다.</strong> 임베딩·리랭커는 <em>사내 게이트웨이</em>를 부르는데 키를 <em>사용자 벤더 키</em>
+    (<code>resolve().api_key</code>)에서 가져와, <code>needs_api_key=False</code>인 프로바이더에서는 채워질
+    경로가 없었다. → 키 = <code>DEEPASSIST_LITELLM_KEY</code>(LLM 실행이 같은 게이트웨이를 인증하는 값),
+    <code>build_knowledge_server()</code>는 세션을 받지 않는다. <code>rag/</code> 내부 폴백 금지는 유지
+    (정책은 호출자 한 곳). 부수로 OpenAI 사용자 키가 사내 게이트웨이로 나가던 경로도 닫힘.
+    <em>클라 변경 없음.</em></p>
+  </li>
 </ul>
 
 <h2>진행을 막고 있는 검증</h2>

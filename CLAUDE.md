@@ -68,7 +68,7 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 > ⚠ 전제: `.claude/settings.json`의 `worktree.bgIsolation: "none"` — 지우면 백그라운드 세션이 워크트리 브랜치를 만든다.
 
 - 커밋 메시지: 제목 `[FIX]/[DIAG]/docs` 등 + 본문 `증상/원인/수정/검증`, 마지막 줄
-  `Co-Authored-By: Claude Fable 5 (1M context) <noreply@anthropic.com>`.
+  `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`.
   ⚠ 모델명은 **실제로 작성한 모델**을 쓴다 — 이 줄은 귀속(attribution)이지 고정 문자열이 아니다.
   다른 모델로 작업했으면 그 이름으로 바꾸고, 이 템플릿도 함께 갱신할 것.
 - 커밋 제외(.gitignore): `.env`·`__pycache__`·`*.pyc`·`deepassist-vscode/node_modules`·`dist`·`*.vsix`.
@@ -163,7 +163,7 @@ LiteLLM이 vLLM/OpenAI로 변환한다(설정은 리포 밖). SDK가 native 서�
 | **모델 이름 체인** | **네임스페이스는 LiteLLM `model_name` 하나다**(ADR-0004). ⚠ LiteLLM 안쪽의 `litellm_params.model` == vLLM `--served-model-name` 일치는 **리포 밖 `config.yaml` 소관**이라 UI 목록에 뜨는지로만 확인된다. 상세: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) "모델·엔드포인트·키가 정해지는 경로" ④ |
 | **외부 LiteLLM 접속**(`ANTHROPIC_BASE_URL`·`DEEPASSIST_LITELLM_KEY`·`DEEPASSIST_AUTH_MODE`) | **조립은 `llm/env.py`의 `build_agent_env()` 한 곳**(`main.py`의 `os.environ.setdefault`는 안전망일 뿐 — **값 규칙을 복제하지 말 것**). ⚠ `byok`(기본값)는 리포 밖 LiteLLM `config.yaml`을 전제로 하고, 깨지면 **"연결 테스트는 통과하는데 에이전트만 인증 실패"**로 나온다. 상세: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) "모델·엔드포인트·키가 정해지는 경로" ⑤ |
 | **RAG `top_k`** | **SSOT는 `rag/config.py`의 `DEFAULT_TOP_K`.** ⚠ **`deepassist/tools/registry.py`의 `rag_search` `extra_kwargs`에만 리터럴로 복제**돼 있다(모듈 정의 시점에 값이 필요한데 거기서 rag를 import하면 부팅이 langchain에 묶인다) — **둘 다** 고칠 것(`tests/test_rag_config.py`가 고정). 상세: [`rag/CLAUDE.md`](rag/CLAUDE.md) "top_k · 후보 수" |
-| **RAG 임베딩·리랭커**(`EMBEDDING_URL`·`EMBEDDING_MODEL`·`RERANKER_URL`·`RERANKER_MODEL`) | **SSOT는 `rag/config.py`**(deepassist/config.py 아님 — `rag/`는 자기완결 재사용 패키지) → `rag/base.py` → `rag/search.py` → `tools/knowledge.py`. ⚠ **API Key는 `.env`에 두지 않는다**(호출 단위 주입). ⚠ **임베딩 모델을 바꾸면 벡터 DB 재구축 필수.** 상세: [`rag/CLAUDE.md`](rag/CLAUDE.md) "임베딩·리랭커" |
+| **RAG 임베딩·리랭커**(`EMBEDDING_URL`·`EMBEDDING_MODEL`·`RERANKER_URL`·`RERANKER_MODEL`) | **SSOT는 `rag/config.py`**(deepassist/config.py 아님 — `rag/`는 자기완결 재사용 패키지) → `rag/base.py` → `rag/search.py` → `tools/knowledge.py`. ⚠ **API Key 노브는 따로 없다 — 게이트웨이 키 `DEEPASSIST_LITELLM_KEY`를 `tools/knowledge.py`의 `_rag_api_key()`가 호출 단위로 주입한다**(ADR-0012). 사용자 프로바이더 키를 쓰지 말 것 — vLLM 패널엔 키 입력란이 없어 문서 검색이 죽는다(2026-09-16). ⚠ **임베딩 모델을 바꾸면 벡터 DB 재구축 필수.** 상세: [`rag/CLAUDE.md`](rag/CLAUDE.md) "임베딩·리랭커" |
 | **`CLAUDE_CONFIG_DIR`**(SDK 설정/기록 디렉토리) | **env 노브 없음 — `.env`·`main.py`·`options.env` 어디에도 넣지 말 것.** 주면 CLI 설정 파일이 옮겨가 기존 설정과 단절된다. `config._pin_claude_config_dir()`가 import 시점에 상속값을 제거한다. 경위: `memory/trouble_shootings/core-infra.md` · [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) `config.py` 항목 |
 | **LLM 프로바이더**(`DEEPASSIST_DEFAULT_PROVIDER`·`OPENAI_*`·`VLLM_BASE_URL`) | **`llm/registry.py`가 SSOT** → session_init → 클라 설정 패널(`capabilities`로 그려지므로 **vsix 재배포 불필요**). **값 해석은 `llm/base.py`의 `resolve()` 한 곳.** ⚠ **`OPENAI_API_KEY`는 webview로 내려간다** — 다중 사용자 서버에서는 `.env`를 비울 것. 상세: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) "모델·엔드포인트·키가 정해지는 경로" ①② |
 | **클라 LLM 설정 저장소**(프로바이더별) | **칸을 프로바이더끼리 공유하지 말 것**(ADR-0005 — 공유가 "vLLM 값이 OpenAI에 남는" 신고의 원인이었다). 모델 `gtas.providerConfigs` · 키 `deepassist.apiKeys`(키체인). `package.json` 설정 스키마 변경이므로 **version 상향 필수**. 상세: [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "LLM 설정은 프로바이더 단위다" |
@@ -195,8 +195,9 @@ LiteLLM이 vLLM/OpenAI로 변환한다(설정은 리포 밖). SDK가 native 서�
 - **문서 RAG(서버직접)**: `rag/`(재사용·자기완결)를 `tools/knowledge.py`가 위임 없이 호출,
   `mcp__knowledge__rag_search` 하나로 노출. **마크다운 문서 전용 — 코드 RAG는 폐기됐다**(소스코드는
   위임 도구 glob/grep/read로 클라 워크스페이스에서 확인).
-  임베딩·리랭커는 **OpenAI 호환 원격 엔드포인트**이고, API Key는 **세션(설정 패널) 값을 호출 단위로**
-  주입한다 — 캐시된 인스턴스에 키를 굽지 말 것(위 확산 표 참조).
+  임베딩·리랭커는 **OpenAI 호환 원격 엔드포인트**(기본 구성은 LiteLLM 게이트웨이)이고, API Key는
+  **게이트웨이 키(`DEEPASSIST_LITELLM_KEY`)를 호출 단위로** 주입한다(ADR-0012) — 사용자 프로바이더
+  키가 아니고, 캐시된 인스턴스에 키를 굽지도 말 것(위 확산 표 참조).
   → [`rag/CLAUDE.md`](rag/CLAUDE.md) · [`deepassist/tools/CLAUDE.md`](deepassist/tools/CLAUDE.md)
 - **외부 MCP**: `.env`의 `DEEPASSIST_MCP_SERVERS`(JSON)를 orchestrator가 SDK `mcp_servers`에 병합.
   → [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md)

@@ -33,9 +33,12 @@ DeepAssist는 **단일 이벤트 루프에 다수 클라이언트**를 태운다
   동시에 캐시 미스를 내면 같은 인덱스를 중복 로드하고 딕셔너리를 동시에 갱신한다. `rag/`는 재사용
   코드라 손대지 않고 `knowledge._rag_lock`으로 **호출을 직렬화**해 막는다. 검색은 큐잉되지만
   이벤트 루프는 계속 돈다.
-  ⚠ **이 캐시에 자격증명은 없다.** 사용자마다 다른 API Key는 캐시된 인스턴스가 아니라 호출 시점의
-  활성 Config에서 온다(`rag/base.py`의 `_RuntimeEmbeddings`) — 그래서 캐시를 공유해도 키가 섞이지
-  않는다. 세션 키는 `_session_api_key()`가 `llm_registry.resolve()`로 얻는다(ADR-0005).
+  ⚠ **이 캐시에 자격증명은 없다.** API Key는 캐시된 인스턴스가 아니라 호출 시점의 활성 Config에서
+  온다(`rag/base.py`의 `_RuntimeEmbeddings`) — 그래서 캐시를 공유해도 키가 섞이지 않는다.
+  키는 `_rag_api_key()`가 **게이트웨이 키**(`config.LITELLM_PROXY_KEY`)를 돌려준다(ADR-0012) —
+  세션의 LLM 프로바이더 키가 **아니다**. 예전엔 `llm_registry.resolve()`로 세션 키를 썼는데
+  vLLM(`needs_api_key=False`)은 패널에 키 입력란이 없어 문서 검색이 죽었다(2026-09-16).
+  `build_knowledge_server()`가 세션을 받지 않는 것이 그 계약이다(`tests/test_knowledge_api_key.py`).
   ⚠ 락 범위는 **rag 호출 구간만**이다. 지연 import는 락 **밖**에 둔다 — 파이썬 import 락으로
   이미 스레드 안전한데 우리 락까지 씌우면 첫 호출이 끝날 때까지 뒤 요청이 불필요하게 줄선다.
 - 동기화 객체는 **`threading.Lock`**을 쓴다(`asyncio.Semaphore` 아님). SDK가 in-process MCP handler를

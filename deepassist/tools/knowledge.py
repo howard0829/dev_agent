@@ -7,9 +7,10 @@
 rag 의존성(langchain·faiss·langchain-openai 등) 미설치 시에도 서버가
 죽지 않도록 지연 import + graceful 메시지로 처리한다.
 
-임베딩·리랭커는 **OpenAI 호환 원격 엔드포인트**를 쓰고, 그 API Key는 세션의 설정 패널
-입력값이다(`_session_api_key`). rag는 폴백 키를 두지 않으므로 키가 없으면 검색 대신
-안내 문자열이 돌아온다.
+임베딩·리랭커는 **OpenAI 호환 원격 엔드포인트**(LiteLLM 게이트웨이)를 쓰고, 그 API Key는
+**게이트웨이 키**(`config.LITELLM_PROXY_KEY`)다(`_rag_api_key`, ADR-0012). 사용자의 LLM
+프로바이더 키와는 무관하다 — vLLM처럼 키 없는 프로바이더를 골라도 문서 검색이 동작해야 한다.
+rag 자체는 폴백 키를 두지 않으므로(키의 출처는 호출자가 정한다) 키가 비면 안내 문자열이 돌아온다.
 """
 
 from __future__ import annotations
@@ -22,7 +23,6 @@ from typing import Any
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
 from . import note_tool_output_size, registry
-from ..llm import registry as llm_registry
 
 logger = logging.getLogger(__name__)
 
@@ -37,8 +37,9 @@ logger = logging.getLogger(__name__)
 # (검색은 큐잉되지만 이벤트 루프는 계속 돈다.)
 #
 # ⚠ 자격증명은 이 캐시에 **들어 있지 않다** — 임베딩 프록시가 호출 시점의 활성 Config에서
-#   키를 얻는다(`rag/base.py`의 `_RuntimeEmbeddings`). 그래서 캐시를 공유해도 사용자별
-#   키가 섞이지 않는다.
+#   키를 얻는다(`rag/base.py`의 `_RuntimeEmbeddings`). 지금은 모든 세션이 같은 게이트웨이
+#   키를 쓰지만, `rag/`는 재사용 패키지라 호출 단위 격리를 그대로 유지한다(사용자별 키를
+#   넘기는 호출자가 다시 생겨도 캐시가 키를 섞지 않는다).
 #
 # 직렬화는 **스레드 락**으로 한다(asyncio.Semaphore 아님) — SDK가 in-process MCP handler를
 # WSHandler와 **다른 이벤트 루프/스레드**에서 호출할 수 있기 때문(ws/bridge.py 참조).
@@ -97,41 +98,52 @@ async def _call(fn_name: str, **kwargs) -> dict:
     return await asyncio.to_thread(_call_sync, fn_name, **kwargs)
 
 
-def _session_api_key(session) -> str:
-    """이 세션이 rag 임베딩·리랭커에 쓸 API Key.
+def _rag_api_key() -> str:
+    """rag 임베딩·리랭커에 쓸 API Key = **LiteLLM 게이트웨이 키**(`config.LITELLM_PROXY_KEY`).
 
-    **호출 시점에** 읽는다(도구 생성 시점이 아니라) — 사용자가 턴 중간에 설정 패널에서
-    키를 바꾸면 다음 검색부터 새 키가 쓰여야 하기 때문이다. `session.provider_config`는
-    `user_message`마다 갱신된다.
+    ## 왜 사용자 프로바이더 키가 아닌가 (ADR-0012)
 
-    해석은 `llm/base.py`의 `resolve()`를 지난다 — "클라 입력 > 서버 `.env`" 규칙이
-    거기 한 곳에만 있어야 실행과 연결 테스트가 갈리지 않는다(ADR-0005). rag 전용
-    폴백 키(`RAG_API_KEY` 같은 것)는 **두지 않는다**: 다중 사용자 서버에서 공용 키를
-    깔아두면 전원이 소유자 예산을 쓴다. 키가 없으면 rag가 안내 문자열을 돌려준다.
+    예전에는 `llm_registry.resolve(session.provider_config).api_key` — 사용자가 설정 패널에
+    넣은 **LLM 프로바이더 키**를 그대로 썼다. 그런데 임베딩·리랭커가 부르는 곳은 사용자 벤더가
+    아니라 `EMBEDDING_URL`·`RERANKER_URL`의 **사내 게이트웨이**이고, LLM 실행이 그 게이트웨이를
+    인증하는 키는 `.env`의 `DEEPASSIST_LITELLM_KEY`다(`llm/env.py` `build_agent_env`).
+    두 자원의 자격증명을 한 값으로 묶은 결과, `needs_api_key=False`인 vLLM을 고르면 설정 패널이
+    키 입력란 자체를 숨겨 **문서 검색이 동작할 경로가 없었다**("설정 패널에서 키를 입력하세요"인데
+    그 입력란이 없다). 재현: `tests/test_knowledge_api_key.py`.
+
+    - 사용자 벤더 키(OpenAI)는 **여기로 오지 않는다.** LLM 실행이 vLLM에 벤더 키를 싣지 않는
+      것과 같은 누출 방지 — 외부 자격증명을 사내 엔드포인트로 보내지 않는다.
+    - 임베딩 비용은 사용자 계정이 아니라 게이트웨이(서버)에 귀속된다. 임베딩 게이트웨이가
+      LiteLLM과 다른 호스트·다른 키를 쓰게 되면 그때 전용 노브를 `deepassist/config.py`에
+      추가하고 이 함수만 바꾼다 — rag/에는 폴백 키를 두지 않는다(출처 결정은 호출자 몫).
+    - 함수로 둔 이유: 호출 시점에 읽어 테스트에서 `config`를 monkeypatch할 수 있고, 키의
+      출처가 바뀌어도 handler는 그대로다.
     """
-    if session is None:
-        return ""
-    _provider, target = llm_registry.resolve(getattr(session, "provider_config", None))
-    return target.api_key
+    from .. import config
+    return config.LITELLM_PROXY_KEY
 
 
-def _make_knowledge_tool(spec: registry.KnowledgeTool, session=None):
+def _make_knowledge_tool(spec: registry.KnowledgeTool):
     """레지스트리 스펙 하나를 서버직접 @tool 로 만든다.
 
     도구는 단일 인자를 받아 그 값을 rag.search의 해당 함수에 같은 이름으로 전달한다
-    (rag_search만 top_k=6 등 extra_kwargs 추가). 여기에 세션의 API Key를 얹는다.
+    (rag_search만 top_k 등 extra_kwargs 추가). 여기에 게이트웨이 API Key를 얹는다 —
+    **호출 시점에** 읽는다(도구 생성 시점이 아니라).
     """
     param = next(iter(spec.params))   # 단일 인자명 (query/symbol/file_path/function_name)
 
     async def _handler(args: dict[str, Any], _spec: registry.KnowledgeTool = spec,
-                       _param: str = param, _session=session) -> dict:
-        return await _call(_spec.rag_fn, api_key=_session_api_key(_session),
+                       _param: str = param) -> dict:
+        return await _call(_spec.rag_fn, api_key=_rag_api_key(),
                            **{_param: args.get(_param, ""), **_spec.extra_kwargs})
     _handler.__name__ = spec.name
     return tool(spec.name, spec.description, spec.params)(_handler)
 
 
-def build_knowledge_server(session=None):
-    """지식(RAG) 도구 목록은 tools/registry.KNOWLEDGE(SSOT)에서 파생한다."""
-    tools = [_make_knowledge_tool(spec, session) for spec in registry.KNOWLEDGE]
+def build_knowledge_server():
+    """지식(RAG) 도구 목록은 tools/registry.KNOWLEDGE(SSOT)에서 파생한다.
+
+    세션을 받지 않는다 — 문서 검색 자격증명은 세션이 아니라 서버 게이트웨이 키라서(ADR-0012).
+    """
+    tools = [_make_knowledge_tool(spec) for spec in registry.KNOWLEDGE]
     return create_sdk_mcp_server(name="knowledge", version="0.1.0", tools=tools)

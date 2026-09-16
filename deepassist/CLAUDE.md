@@ -214,6 +214,8 @@ LiteLLM 안쪽에서 `litellm_params.model` == 실제 vLLM `--served-model-name`
 
 **⑤ 자격증명 조립** (`ANTHROPIC_BASE_URL`·`DEEPASSIST_LITELLM_KEY`·`DEEPASSIST_AUTH_MODE`)
 위 B절 `llm/env.py` 참조 — `build_agent_env()`가 유일한 출처다.
+⚠ `DEEPASSIST_LITELLM_KEY`는 **문서 RAG의 임베딩·리랭커도 쓴다**(`tools/knowledge.py`
+`_rag_api_key`, ADR-0012) — 사용자 프로바이더 키(②의 `resolve().api_key`)는 rag로 가지 않는다.
 ⚠ `byok`(기본값)는 **리포 밖 LiteLLM `config.yaml`을 전제로 한다**(샘플
 `litellm.config.sample.yaml`). 전제가 깨지면 증상이 **"설정 패널 연결 테스트는 통과하는데
 에이전트만 인증 실패"** 로 나온다 — 테스트는 프로바이더 엔드포인트를 **직접** 찌르고 실행만

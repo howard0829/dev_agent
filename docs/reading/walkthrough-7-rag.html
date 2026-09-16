@@ -16,7 +16,7 @@
   <h1>지식 검색(RAG) — 사내 문서를 “의미”로 찾아 주는 부품</h1>
   <p class="lede">AI는 우리 회사 내부 문서를 모른다. 그래서 <b>문서를 미리 검색 가능한 형태로 만들어 두고</b>,
   AI가 필요할 때 찾아보게 한다. 이 편은 <b>검색이 어떻게 “의미”로 되는지</b>를 원리부터 설명하고,
-  <b>여러 사람이 함께 쓰는 서버에서 남의 API 키로 검색이 나가지 않게 하는 방법</b>을 본다.</p>
+  <b>여러 사람이 함께 쓰는 서버에서 검색의 API 키가 어디서 오고 어떻게 격리되는지</b>를 본다.</p>
   <div class="meta">
     <span class="tag">서버 <b>rag/config.py · rag/base.py · rag/markdown.py · rag/search.py</b></span>
     <span class="tag">연결 <b>deepassist/tools/knowledge.py</b></span>
@@ -235,30 +235,34 @@ def use_config(cfg: Config):
   </div>
 </div>
 
-<h3>키는 어디서 오나 — 폴백이 없다</h3>
+<h3>키는 어디서 오나 — 게이트웨이 키, 사용자 키가 아니다</h3>
 
 <div class="step">
-  <span class="where">deepassist/tools/knowledge.py <span class="sym">· _session_api_key</span></span>
-<pre><code>def _session_api_key(session) -&gt; str:
-    if session is None:
-        return ""
-    _provider, target = llm_registry.resolve(getattr(session, "provider_config", None))
-    return target.api_key</code></pre>
+  <span class="where">deepassist/tools/knowledge.py <span class="sym">· _rag_api_key</span></span>
+<pre><code>def _rag_api_key() -&gt; str:
+    from .. import config
+    return config.LITELLM_PROXY_KEY      # .env DEEPASSIST_LITELLM_KEY</code></pre>
   <div class="say">
-    <p>6편에서 본 <code>resolve()</code>를 <b>그대로 재사용</b>한다. 규칙이 한 곳에만 있어야
-    실행과 연결 테스트가 갈리지 않기 때문이다.</p>
-    <p><b>호출 시점에</b> 읽는 것도 의도적이다 — 사용자가 대화 도중 설정 패널에서 키를 바꾸면
-    <b>다음 검색부터 새 키</b>가 쓰인다.</p>
-    <p>그리고 <b>RAG 전용 폴백 키를 두지 않는다.</b> 주석이 이유를 밝힌다:
-    <b>“다중 사용자 서버에서 공용 키를 깔아두면 전원이 소유자 예산을 쓴다.”</b>
-    6편의 <code>.env</code> 공용 키 함정과 <b>완전히 같은 논리</b>다.</p>
+    <p>임베딩·리랭커가 부르는 곳은 사용자의 벤더(OpenAI)가 아니라 <b>사내 게이트웨이</b>
+    (<code>EMBEDDING_URL</code> — 기본 구성은 6편의 LiteLLM과 같은 4000번)다. 그 게이트웨이를
+    LLM 실행이 인증하는 키가 <code>DEEPASSIST_LITELLM_KEY</code>이므로, 문서 검색도 <b>같은 키</b>를 쓴다
+    (ADR-0012).</p>
+    <p><b>예전에는 달랐다.</b> 6편의 <code>resolve()</code>를 재사용해 <b>사용자가 설정 패널에 넣은
+    LLM 프로바이더 키</b>를 그대로 썼다. 그런데 vLLM은 키가 필요 없는 프로바이더라
+    (<code>needs_api_key=False</code>) 설정 패널이 <b>키 입력란 자체를 숨긴다</b> — 그래서 vLLM을 고른
+    사용자는 문서 검색이 “설정 패널에서 API Key를 입력하세요”로만 끝났고, <b>그 입력란은 없었다.</b>
+    두 자원(사용자 벤더 · 사내 게이트웨이)의 자격증명을 한 값으로 묶은 것이 원인이었다.</p>
+    <p><b>호출 시점에</b> 읽는 것은 그대로다 — 테스트가 <code>config</code>를 바꿔 끼울 수 있고,
+    키의 출처가 또 바뀌어도 도구 코드는 그대로다.</p>
+    <p>그리고 <b><code>rag/</code> 안에는 폴백 키를 두지 않는다.</b> “어떤 키를 어디로 보내는가”는
+    배포 정책이고, 그 결정은 호출자(서버) 한 곳에 있어야 한다.</p>
   </div>
   <div class="box ok">
     <b>키가 없으면 어떻게 되나 — 예외가 아니라 안내문</b>
     <pre><code>cfg = load_config(api_key)
 problem = cfg.problem()
 if problem:
-    return f"❌ {problem}"       # "API Key가 설정되지 않았습니다 — 설정 패널에서 …"</code></pre>
+    return f"❌ {problem}"       # "임베딩·리랭커 API Key가 비어 있습니다 — 호출자가 …"</code></pre>
     <p>프로그램을 죽이지 않고 <b>사람이 읽을 수 있는 문장</b>을 돌려준다.
     독스트링이 그 이유를 적었다: <b>“이 문자열은 모델이 그대로 사용자에게 전달할 수 있지만,
     트레이스백은 원인을 모른 채 재시도하게 만든다.”</b></p>
@@ -353,8 +357,9 @@ RERANKER_URL  — 우리가 직접 POST하는 **전체 경로**        (예: htt
 <tr><td>하이브리드</td><td>의미 검색(FAISS) + 단어 검색(BM25). 정확한 코드명은 <b>따로 고정</b>한다</td></tr>
 <tr><td>재정렬</td><td>넓게 뽑고 정밀하게 고른다. <b>꺼져도 오류가 안 나므로</b> 기동 시 경고한다</td></tr>
 <tr><td>키 격리</td><td>키를 <b>캐시된 객체에 굽지 않고</b> 호출 단위 <code>ContextVar</code>로.
-    안 그러면 <b>남의 계정으로 과금</b>된다</td></tr>
-<tr><td>폴백 금지</td><td>공용 키를 두지 않는다. 없으면 <b>사람이 읽을 안내문</b>을 돌려준다</td></tr>
+    사용자별 키를 넘기는 호출자가 생기면 <b>남의 계정으로 과금</b>되기 때문</td></tr>
+<tr><td>키의 출처</td><td>서버는 <b>게이트웨이 키</b>(<code>DEEPASSIST_LITELLM_KEY</code>)를 넘긴다 —
+    사용자 프로바이더 키를 쓰면 <b>vLLM에서 검색이 죽는다</b>(입력란이 없다). <code>rag/</code>엔 폴백 없음</td></tr>
 <tr><td>서버 결합</td><td><code>to_thread</code>로 루프 보호 + <code>threading.Lock</code>으로 전역 캐시 보호,
     <b>락 범위는 좁게</b></td></tr>
 <tr><td>죽은 설정</td><td>동작하지 않는 설정 항목은 <b>지운다</b> — 없느니만 못하다</td></tr>

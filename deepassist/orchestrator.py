@@ -268,7 +268,7 @@ class Orchestrator:
         # in-process MCP(위임·knowledge) + .env로 등록한 외부 MCP 병합.
         mcp_servers = {
             "deepassist": build_delegated_server(session),
-            "knowledge": build_knowledge_server(session),
+            "knowledge": build_knowledge_server(),
         }
         mcp_servers.update(config.MCP_SERVERS)   # 외부 MCP (.env DEEPASSIST_MCP_SERVERS)
         # [H-2] .env로 등록한 외부 MCP 서버의 도구를 사전승인한다. 서버명만 알고 도구 목록은
