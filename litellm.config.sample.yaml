@@ -66,6 +66,27 @@ model_list:
       api_base: http://vllm-host:8080/v1
       api_key: dummy        # vLLM이 인증을 요구하지 않으면 아무 값
 
+  # ═══ 문서 RAG 임베딩·리랭커 (ADR-0012) ════════════════════════════════════
+  # DeepAssist `.env`의 EMBEDDING_URL / RERANKER_URL 기본값이 **이 LiteLLM**을 가리키고,
+  # 인증은 위 master_key(= DEEPASSIST_LITELLM_KEY)를 `Authorization: Bearer`로 보낸다.
+  # 사용자 설정 패널의 키는 쓰지 않는다 — vLLM 사용자도 문서 검색이 동작해야 하기 때문.
+  # ⚠ model_name은 `.env`의 EMBEDDING_MODEL / RERANKER_MODEL과 **같아야** 한다.
+  #   여기 항목이 없으면 문서 검색이 "❌ 문서 검색 중 오류: 404 …"로 끝난다.
+  - model_name: bge-m3
+    litellm_params:
+      model: openai/bge-m3                          # 임베딩 서버(TEI·vLLM·infinity 등)의 서빙 이름
+      api_base: http://<embedding-host>:<port>/v1
+      api_key: dummy
+    model_info:
+      mode: embedding
+  - model_name: bge-reranker-v2-m3
+    litellm_params:
+      model: cohere/bge-reranker-v2-m3              # /v1/rerank 호환 백엔드에 맞춰 조정
+      api_base: http://<reranker-host>:<port>
+      api_key: dummy
+    model_info:
+      mode: rerank
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 검증 — **설정을 바꿨으면 반드시 이 두 가지를 돌린다.**
 # DeepAssist의 "🔌 연결 테스트"는 위에서 설명한 이유로 이 계열 오류를 잡지 못한다.
@@ -85,6 +106,13 @@ model_list:
 #
 #      → 200이 떠도 절반만 확인된 것이다. **OpenAI 대시보드에서 그 호출이 사용자 계정에
 #        찍혔는지**까지 봐야 한다. 서버 소유자 계정에 찍혔다면 config의 api_key가 이긴 것이다.
+#
+#   ③ 문서 RAG 자격증명 — DeepAssist 서버가 임베딩을 부르는 **동일한 헤더**(ADR-0012)
+#      curl -s $L/v1/embeddings -H "Authorization: Bearer $PROXY_KEY" \
+#        -H "Content-Type: application/json" \
+#        -d '{"model":"bge-m3","input":"ping"}'
+#      → 401이면 master_key ≠ DEEPASSIST_LITELLM_KEY, 404면 위 model_name 불일치.
+#        이건 설정 패널 어디에서도 드러나지 않는다(vLLM 연결 테스트는 키를 검사하지 않는다).
 #
 # 되돌리기: 위 전제를 갖출 수 없으면 DeepAssist `.env`에 DEEPASSIST_AUTH_MODE=legacy를
 #          명시하고 재기동한다(그게 전부다). 모든 호출이 서버 소유 키로 나간다.

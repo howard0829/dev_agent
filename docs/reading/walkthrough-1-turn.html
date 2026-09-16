@@ -138,7 +138,7 @@
 
     mcp_servers = {
         "deepassist": build_delegated_server(session),
-        "knowledge": build_knowledge_server(session),
+        "knowledge": build_knowledge_server(),          # 세션 불필요 — RAG 키는 서버 게이트웨이 키(ADR-0012)
     }
 
     provider, target = _resolve_target(session)

@@ -14,8 +14,8 @@ Agent SDK MCP 도구 정의. **두 종류**를 구분한다:
   **실패 결과에는 안내를 덧붙인다** — 같은 경로 반복(`_track_missing_path`)과 Bash 실패 유형
   (`_maybe_bash_hint`: 127·타임아웃·128·시그널 종료). 아래 불변식 참조.
 - `knowledge.py` — **서버직접**. 위임하지 않고 서버에서 `rag/` 모듈을 직접 호출(문서 RAG 의미 검색).
-  rag 의존성 미설치 시 graceful 메시지(지연 import). `build_knowledge_server(session)` —
-  세션을 받는 이유는 **rag 임베딩·리랭커에 쓸 API Key**를 호출 시점에 읽기 위해서다.
+  rag 의존성 미설치 시 graceful 메시지(지연 import). `build_knowledge_server()`는 **세션을 받지
+  않는다** — rag 임베딩·리랭커 키는 세션이 아니라 서버 게이트웨이 키(`_rag_api_key`, ADR-0012).
   코드 RAG(심볼·아웃라인·콜그래프)는 폐기 — 소스코드는 위임 도구(glob/grep/read)로 본다.
 
 ## ⚠ 불변식: 서버직접 도구는 이벤트 루프를 막지 마라
