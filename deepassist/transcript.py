@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import glob
 import json
 import logging
 import os
@@ -263,6 +264,27 @@ async def harvest_from_transcripts(session: Session) -> list[str]:
             except OSError as e:
                 logger.warning("트랜스크립트 읽기 실패: %s (%s)", path, e)
         logger.info("트랜스크립트 폴백 ②sidechain — 파일 %d개 / 산출물 %d건", len(mains), len(out))
+        if out:
+            return out, discovered
+        # ③ 현행 CLI(2.1.27x 실측) 레이아웃 — 서브에이전트 기록이 **메인 세션 디렉토리 아래**
+        #    `<메인sid>/subagents/agent-<taskId>.jsonl`에 있고 레코드는 `isSidechain: true`다.
+        #    이 파일들은 자기 session_id가 없어 ①의 대상 산정(세션 id)으로는 영영 닿지 않는다.
+        #    `tasks/<taskId>.output`는 이 파일로의 심링크라 따로 읽지 않는다.
+        #    ①②와 같은 이유로 **이번 턴에 갱신된 파일만** 본다(mtime 경계).
+        sub_paths: list[str] = []
+        for d in session.spool_dirs({main_sid}):
+            for path in sorted(glob.glob(os.path.join(glob.escape(d), "subagents", "agent-*.jsonl"))):
+                try:
+                    if os.path.getmtime(path) >= cutoff:
+                        sub_paths.append(path)
+                except OSError:
+                    continue
+        for path in sub_paths[:_HARVEST_MAX_FILES]:
+            try:
+                out.extend(_read_transcript_outputs(path, sidechain_only=True))
+            except OSError as e:
+                logger.warning("트랜스크립트 읽기 실패: %s (%s)", path, e)
+        logger.info("트랜스크립트 폴백 ③subagents/ — 파일 %d개 / 산출물 %d건", len(sub_paths), len(out))
         return out, discovered
 
     try:

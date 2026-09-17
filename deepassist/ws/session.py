@@ -210,6 +210,21 @@ class Session:
         # 자연 완료한 서브에이전트의 Agent ToolResult 본문이 여기 쌓인다 — 예전엔 이 본문을
         # 로깅만 하고 **버렸다**. 모델이 회수했으면(turn_harvests>0) orchestrator가 무시한다.
         self.collected_outputs: list[str] = []
+        # ── 백그라운드 서브에이전트 완료 알림 관측(subagent.note_task_* / orchestrator 종료 게이트) ──
+        # 이번 턴에 받은 완료 알림(task_notification) 수. 현행 CLI에서 모델의 "회수"는 TaskOutput이
+        # 아니라 이 알림에 깨어나 후속 답변을 쓰는 것이다 — turn_harvests와 함께 요약에 쓴다.
+        self.turn_notifications: int = 0
+        # 마지막 완료 알림 / 마지막 메인 ResultMessage 시각(monotonic). 뒤 것이 앞 것보다 늦으면
+        # 모델이 알림을 본 뒤 답을 다시 썼다는 뜻이라 서버 수집분을 덧붙이지 않는다(중복 방지).
+        self.last_notification_at: float = 0.0
+        self.last_result_at: float = 0.0
+        # `background_tasks_changed`가 마지막으로 알려준 살아있는 task_id 집합. None이면 아직
+        # 그 이벤트를 못 봤다(옛 CLI) — 그때는 대조를 하지 않는다.
+        self.bg_live_tasks: set[str] | None = None
+        # 이번 턴에 메인 세션 AssistantMessage를 하나라도 봤는가. resume 프리앰블의 빈 ResultMessage
+        # (num_turns=0 — 지난 세션의 미완 에이전트 통지 직후 CLI가 먼저 내놓는다, 실측 2026-09-16)를
+        # 모델의 답변으로 오인해 턴을 0자 응답으로 끝내지 않기 위한 근거.
+        self.turn_saw_assistant: bool = False
         # 이번 턴이 시작된 **벽시계** 시각(time.time). 트랜스크립트 폴백이 "이번 턴에 갱신된
         # 파일"만 회수 대상으로 삼는 데 쓴다 — monotonic이 아니라 time인 이유는 파일 mtime과
         # 비교해야 하기 때문. 지난 턴 산출물이 이번 답변에 섞이는 것을 막는 경계선이다.
@@ -372,6 +387,11 @@ class Session:
         self.turn_failed_paths = {}
         self.turn_sdk_session_ids = set()
         self.collected_outputs = []
+        self.turn_notifications = 0
+        self.last_notification_at = 0.0
+        self.last_result_at = 0.0
+        self.bg_live_tasks = None
+        self.turn_saw_assistant = False
         # ⚠ open_tool_calls는 **여기서 비우지 않는다** — 비우면 이전 턴의 pending이 마감되지
         #   않은 채 추적에서만 사라져 UI 카드가 영원히 돈다. 마감은 finish_turn이 담당한다.
         self._text_block_seq = 0

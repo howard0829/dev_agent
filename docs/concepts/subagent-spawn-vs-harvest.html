@@ -99,10 +99,39 @@
   </div>
 </header>
 
+<div class="risk box" style="border-left:6px solid #b45309;background:#fffbeb">
+  <p><b>⚠ 2026-09-16 정정 — 아래 본문의 "회수" 서사는 옛 CLI 전제다.</b> 현행 CLI(2.1.272 실측)에서
+  백그라운드 <code>Agent</code>의 산출물은 <b><code>TaskOutput</code>으로 회수하는 것이 아니라</b>
+  <b>완료 알림(<code>task_notification</code>)</b>으로 돌아온다. 그 알림은 <b>같은 CLI 프로세스
+  안에서 모델을 다시 깨워</b> 후속 답변(→ 또 하나의 <code>ResultMessage</code>)을 만든다.</p>
+  <ul>
+    <li><b><code>TaskList</code>/<code>TaskOutput</code>/<code>TaskGet</code>은 서브에이전트를 보지 못한다</b>
+      — 실측 결과 <code>No tasks found</code>. 작업 보드용 도구라 에이전트 태스크와 무관하다.</li>
+    <li><b>첫 <code>ResultMessage</code>에서 프로세스를 닫으면 알림 경로가 사라진다.</b> 그러면 다음 턴의
+      <code>resume</code> 프로세스는 그 에이전트를 <code>stopped "didn't finish before the previous
+      session ended"</code>로만 알고, 모델은 "아직 실행 중, 알림을 기다린다"를 <b>영원히 반복</b>한다
+      (사용자 신고의 직접 원인).</li>
+    <li>그래서 <code>_end_gate</code>는 이제 <b>진행 중인 서브에이전트도 기다린다</b>(<code>agents</code>) —
+      옛 "터미널 뒤엔 결과가 올 경로가 없다, 기다리지 않는다"(아래 §5)는 <b>첫 result에서 stdin을 닫던
+      옛 SDK</b> 동작이었다. 지금 SDK는 in-flight 태스크가 없을 때까지 stdin을 연다(claude-agent-sdk #1088).</li>
+    <li>완료 알림에 깨어난 후속 <code>ResultMessage</code>는 "서브에이전트 산출물"이 아니라
+      <b>모델이 종합한 최종 답변</b>이다 — <code>run()</code>이 그것으로 최종 답변을 <b>갱신</b>한다
+      (아래 §6의 "터미널 이후 ResultMessage를 collected로 모은다"를 대체).</li>
+  </ul>
+  <p>서버 흐름제어 요약(현행): <code>task_started</code>로 tool_use↔task_id를 묶고 →
+  <code>task_progress</code>를 진행 신호로 노출 → <code>task_notification</code>이 진짜 종료(그
+  <code>summary</code>가 최종 발화) → 알림을 놓친 항목은 <code>background_tasks_changed</code> 대조로
+  유예 뒤 <code>incomplete</code> 마감. 서버 수집분은 <b>모델이 알림 뒤 답을 갱신하지 못한 경우</b>
+  (drain 예산 초과·스트림 파손)의 폴백으로만 쓴다. 코드: <code>deepassist/subagent.py</code>의
+  <code>note_task_*</code>/<code>reconcile_missing_agents</code>, <code>orchestrator._end_gate</code>.
+  실측 근거: <code>memory/trouble_shootings/orchestration.md</code> 2026-09-16 엔트리.</p>
+</div>
+
 <div class="risk box">
-  <p><b>한 문장 요약.</b> SDK <code>Agent</code>는 <b>백그라운드로</b> 뜨고 그 ToolResult는 검토
-  결과가 아니라 <code>"started in background"</code> ack(<b>0.0초</b>)다 — 실제 산출물은
-  <b>모델이 회수 도구로 직접 읽어야 하고</b>, 읽지 못한 작업은 <b>턴이 끝나는 순간 버려진다.</b></p>
+  <p><b>한 문장 요약(정정).</b> SDK <code>Agent</code>는 <b>백그라운드로</b> 뜨고 그 ToolResult는
+  <code>"started in background"</code> ack다. 실제 산출물은 <b>완료 알림으로 돌아와 모델을 다시
+  깨우며</b>, 서버가 그 알림까지 <b>턴을 열어 두어야</b> 사용자에게 전달된다 — 프로세스를 먼저
+  닫으면 그 작업은 버려진다.</p>
 </div>
 
 <nav class="toc">

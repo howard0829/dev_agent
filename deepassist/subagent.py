@@ -67,18 +67,38 @@ _SUBAGENT_QUIET_SECONDS = 180.0
 #   P0-C가 바로 이 실수를 했고, 그래서 같은 증상이 계속 재발했다. **관측된 소요시간**으로 판정한다.
 _SUBAGENT_ACK_SECONDS = 1.0
 
-# 모델이 서브에이전트를 띄우고 **회수하지 않은 채** 턴을 끝냈을 때, 서버가 대신 산출물을 모으는
-# 최대 시간(초). 근거: 서브에이전트 결과는 터미널 ResultMessage 이후에도 스트림으로 도착한다
-# (실측 192초 뒤 5개 도착, §13). 모델은 기다리지 않지만 **DeepAssist는 받을 수 있다** —
-# 프롬프트로 세 번 유도해 세 번 실패했으므로, 모델 행동에 의존하지 않는 경로를 둔다.
-#
-# ⚠ 이 값은 "마지막 활동 이후" 창이지 총 예산이 아니다 — 산출물이 하나 들어올 때마다 아래
-#   연장 로직이 다시 이만큼 늘린다. 300s 고정이던 시절, 서브에이전트 6개가 순차로 끝나는
-#   동안 첫 예산이 만료돼 **뒤쪽 작업이 통째로 버려졌다.** 대형 병렬 작업 여유로 30분.
+# (폐기 2026-09-16) 옛 "서버 수집 모드"의 무활동 창. 터미널 ResultMessage 뒤에 오는 ResultMessage를
+# "서브에이전트 산출물"로 보고 모으던 경로였는데, 실측(CLI 2.1.272)으로 그것은 **완료 알림에 깨어난
+# 메인 모델의 후속 답변**임이 확인돼 수집 모드를 없앴다(`docs/concepts/subagent-spawn-vs-harvest.html`
+# 정정 절). 값은 이력·문서 참조 보존용으로만 남긴다 — 코드에서 읽지 않는다.
 _SUBAGENT_COLLECT_SECONDS = 1800.0
-# 연장의 절대 상한(초). 활동이 계속되면 무한정 늘어나 턴이 영영 안 끝나는 것을 막는다 —
+# 터미널 ResultMessage 이후 서브에이전트 완료를 기다리는 **절대 상한**(초). 진행 신호가 계속 오면
+# orchestrator가 drain 예산(`_DRAIN_BUDGET_SECONDS`, 무활동 창)을 연장하되 이 값으로 클램프한다 —
 # `AsyncBridge`의 `hard_deadline`과 같은 사상(연장은 하되 상한으로 클램프).
 _SUBAGENT_COLLECT_MAX_SECONDS = 3600.0
+
+# ── 백그라운드 태스크 라이프사이클(CLI `system` 서브타입) ──
+# 실측(2026-09-16, CLI 2.1.272): 백그라운드 `Agent`의 완료는 **Agent ToolResult로 오지 않는다.**
+# ToolResult는 0.1s ack("Async agent launched successfully… You will be notified")이고, 완료는
+#   `task_started`(tool_use_id↔task_id 매핑) → `task_progress` → `task_updated{status}` +
+#   `task_notification{status, summary}` → `background_tasks_changed{tasks}`
+# 로 온다. `summary`가 서브에이전트의 **최종 발화**다. 이 알림은 CLI 프로세스 안에서 모델을 다시
+# 깨워 후속 턴(→ 또 하나의 ResultMessage)을 만들며, 프로세스를 닫으면 경로가 통째로 사라진다 —
+# 그래서 orchestrator는 진행 중인 서브에이전트가 남아 있는 동안 `aclose()`를 미룬다(`_end_gate`).
+# 알림 status → 우리 종료 status. 모르는 값은 `incomplete`(결과를 알 수 없음)로 둔다.
+_BG_TASK_TERMINAL = {"completed": "done", "failed": "error", "stopped": "stopped", "killed": "stopped"}
+# 관심 태스크 종류. 메인 모델이 띄운 에이전트만 본다 — `local_bash`(내장 Bash는 꺼져 있다)와
+# `owned_by_subagent`(서브에이전트 자신의 백그라운드 작업)는 CLI가 서브에이전트 종료 시점에 정리한다.
+_AGENT_TASK_TYPES = ("local_agent", "remote_agent")
+# `background_tasks_changed`의 live 목록에서 사라졌는데 종료 알림이 오지 않은 서브에이전트를
+# `incomplete`로 마감하기 전 유예(초). 실측 순서는 changed → updated → notification(0.1s 간격)이라
+# changed 시점에 바로 마감하면 알림에 실린 summary(산출물)를 놓친다.
+_BG_RECONCILE_GRACE_SECONDS = 5.0
+# 완료 알림 뒤 모델의 **후속 턴**(알림을 읽고 쓰는 답변 → ResultMessage)을 기다리는 무활동 상한(초).
+# 마지막 서브에이전트가 끝난 직후 게이트를 열면 그 후속 답변이 오기 **전에** 프로세스를 닫아
+# 사용자는 예고문만 받는다(첫 구현의 테스트가 정확히 이렇게 실패했다). 메인 스트림에 메시지가
+# 오는 동안은 계속 연장되므로 이 값은 "깨어났는데 아무 말도 없는" 병리 케이스의 상한이다.
+_NOTIFICATION_FOLLOWUP_SECONDS = 180.0
 
 
 # ── 라이프사이클 (흐름제어 관측 — 정의·통제는 SDK 몫) ──
@@ -150,7 +170,8 @@ async def begin_subagent(session: Session, block) -> None:
     # "모델이 False를 줬는데 SDK가 무시했다"인지 "모델이 인자를 안 줬다"인지 알 수 없다.
     requested_bg = inp.get("run_in_background", "(생략)") if isinstance(inp, dict) else "(?)"
     session.active_agents[aid] = {"name": label, "start": time.monotonic(),
-                                  "tool_count": 0, "background": False, "acked": False}
+                                  "tool_count": 0, "background": False, "acked": False,
+                                  "task_id": None, "missing_since": None}
     detail = ""
     if isinstance(inp, dict):
         detail = str(inp.get("description") or inp.get("prompt") or "").strip().replace("\n", " ")[:120]
@@ -177,8 +198,14 @@ async def note_background_ack(session: Session, aid: str) -> None:
     })
 
 async def end_subagent(session: Session, aid: str, result_block=None,
-                        incomplete: bool = False) -> None:
-    """Agent ToolResult(또는 턴 종료 flush) → 서브에이전트 종료로 기록·노출."""
+                        incomplete: bool = False, *, notified: str | None = None,
+                        summary: str = "", reason: str = "") -> None:
+    """서브에이전트 종료로 기록·노출.
+
+    종료 신호는 셋이다 — ① Agent ToolResult(동기 실행·옛 CLI의 자연 완료), ② 백그라운드 태스크
+    완료 알림(`notified`=CLI status, `summary`=최종 발화; 현행 CLI의 정상 경로),
+    ③ 턴 종료 flush(`incomplete=True`; 예산 초과·중지·목록에서 사라짐 등 결과를 알 수 없는 경우).
+    """
     info = session.active_agents.pop(aid, None)
     if info is None:
         return
@@ -187,18 +214,23 @@ async def end_subagent(session: Session, aid: str, result_block=None,
     # 즉시 돌아온 성공 결과 = 완료가 아니라 **백그라운드 스폰 ack**다. 이걸 done으로 세면
     # "서브에이전트 4개(done=4)인데 응답은 예고문"이라는 모순된 로그가 나오고, 실제로는
     # 검토 결과가 모델 컨텍스트에 들어오지 않은 채 턴이 끝난다.
-    is_ack = (result_block is not None and not is_err and not incomplete
+    is_ack = (result_block is not None and not is_err and not incomplete and notified is None
               and dur < _SUBAGENT_ACK_SECONDS)
-    status = ("error" if is_err else "background-ack" if is_ack
-              else "incomplete" if incomplete else "done")
+    if notified is not None:
+        status = _BG_TASK_TERMINAL.get(str(notified), "incomplete")
+        session.turn_notifications += 1
+        session.last_notification_at = time.monotonic()
+    else:
+        status = ("error" if is_err else "background-ack" if is_ack
+                  else "incomplete" if incomplete else "done")
     session.turn_agents[status] = session.turn_agents.get(status, 0) + 1
     if status == "done":
-        # ★ 산출물 본문을 **버리지 않는다.** 서브에이전트가 자연 완료하면 SDK가 산출물을
-        #   메인 스트림의 ToolResult.content로 실어 보낸다. 예전 코드는 이 본문을 읽지 않고
-        #   activity 이벤트만 냈고, 서버 수집 안전망은 ResultMessage.response만 보고 있어
-        #   이 형태를 통째로 놓쳤다(스폰 6개 → 수집 0건). ack/에러/incomplete는 제외 —
-        #   본문이 없거나 실패 메시지라 답변에 실으면 안 된다.
-        body = _stringify_tool_result(getattr(result_block, "content", None))
+        # ★ 산출물 본문을 **버리지 않는다.** 완료 알림의 `summary`(서브에이전트 최종 발화) 또는
+        #   동기 실행 ToolResult의 content가 산출물이다. 모델은 같은 알림으로 깨어나 스스로
+        #   종합하지만, 그 후속 턴이 오지 않은 경우(예산 초과·스트림 파손)의 폴백으로 담아 둔다.
+        #   ack/에러/incomplete는 제외 — 본문이 없거나 실패 메시지라 답변에 실으면 안 된다.
+        body = (summary or "").strip() if notified is not None \
+            else _stringify_tool_result(getattr(result_block, "content", None))
         if body:
             session.collected_outputs.append(body)
             logger.info("서브에이전트 산출물 확보: %s (id=%s, %d자) — 서버 수집분 %d건",
@@ -206,16 +238,23 @@ async def end_subagent(session: Session, aid: str, result_block=None,
         else:
             logger.warning("서브에이전트가 완료했으나 ToolResult 본문이 비었다: %s (id=%s) — "
                            "산출물은 트랜스크립트 폴백으로만 회수 가능(§11)", info["name"], aid)
-    if is_err:
+    if notified is not None and status != "done":
+        # 실패·중단은 INFO에 묻히면 안 된다 — 그 작업의 결과가 없다는 유일한 단서다.
+        logger.warning("서브에이전트 %s (알림 status=%s): %s (id=%s, task=%s, %.1fs) — %s",
+                       status, notified, info["name"], aid, info.get("task_id"), dur,
+                       (summary or "").strip()[:300] or "(요약 없음)")
+    elif is_err:
         # 실패는 INFO에 묻히면 안 된다 — 서브에이전트가 전부 실패하고 모델이 "결과가 모이면
         # 정리하겠다"로 끝내는 사고의 **유일한 단서**가 이 줄이다. 실패 본문까지 남긴다.
         detail = getattr(result_block, "content", "") if result_block is not None else ""
         logger.warning("서브에이전트 실패: %s (id=%s, %.1fs) — %s",
                        info["name"], aid, dur, str(detail)[:300] or "(내용 없음)")
+    elif incomplete:
+        logger.warning("서브에이전트 미완 마감: %s (id=%s, task=%s, %.1fs) — %s",
+                       info["name"], aid, info.get("task_id"), dur, reason or "턴 종료 flush")
     elif is_ack:
         logger.warning("서브에이전트가 %.1fs만에 '성공' 반환 — 완료가 아니라 백그라운드 스폰 "
-                       "ack다: %s (id=%s). 검토 결과는 이 턴에 오지 않는다 "
-                       "(DEEPASSIST_ALLOW_SUBAGENTS 참조)", dur, info["name"], aid)
+                       "ack다: %s (id=%s). 완료는 task_notification으로 온다", dur, info["name"], aid)
     else:
         logger.info("서브에이전트 종료: %s (id=%s, %.1fs, status=%s)", info["name"], aid, dur, status)
     await session.send(MT.AGENT_ACTIVITY, {
@@ -246,3 +285,149 @@ async def emit_subagent_progress(session: Session, parent_id: str, blocks) -> No
         "event": "progress", "agent_id": parent_id, "name": info["name"],
         "status": "running", "detail": detail, "tool_count": info.get("tool_count", 0),
     })
+
+
+# ── 백그라운드 태스크 이벤트(CLI system 서브타입) 관측 ──
+
+def _find_agent(session: Session, *, tool_use_id=None, task_id=None) -> str | None:
+    """tool_use_id 또는 task_id로 살아있는 서브에이전트 키(Agent tool_use id)를 찾는다."""
+    if tool_use_id and tool_use_id in session.active_agents:
+        return str(tool_use_id)
+    if task_id:
+        for aid, info in session.active_agents.items():
+            if info.get("task_id") == task_id:
+                return aid
+    return None
+
+
+async def note_task_started(session: Session, data: dict) -> None:
+    """`task_started` — 백그라운드 태스크가 떴다. tool_use_id↔task_id를 묶는다.
+
+    스폰 도구(`Agent`)의 tool_use_id면 기존 항목에 task_id를 붙이고, **모르는 tool_use_id**면
+    새 항목을 만든다 — 모델이 `SendMessage`로 지난 턴의 에이전트를 재개시킨 경우가 그렇다
+    (실측: 그때 task_started의 tool_use_id는 SendMessage 호출의 id다). 이걸 만들지 않으면
+    `_end_gate`가 그 에이전트를 모르고 턴을 닫아 **재개한 에이전트가 다시 죽는다.**
+    """
+    if not isinstance(data, dict):
+        return
+    if data.get("owned_by_subagent"):
+        return                                    # 서브에이전트 자신의 백그라운드 작업 — CLI 소관
+    task_type = str(data.get("task_type") or "")
+    tuid = data.get("tool_use_id")
+    task_id = data.get("task_id")
+    aid = _find_agent(session, tool_use_id=tuid)
+    if aid is None and task_type not in _AGENT_TASK_TYPES:
+        return                                    # 에이전트가 아닌 태스크(예: local_bash)
+    if aid is None:
+        if not tuid:
+            logger.debug("task_started에 tool_use_id 없음 — 추적 생략(§11): %s", task_id)
+            return
+        aid = str(tuid)
+        label = str(data.get("description") or data.get("subagent_type") or "subagent") \
+            .strip().splitlines()[0][:60]
+        session.active_agents[aid] = {"name": label, "start": time.monotonic(), "tool_count": 0,
+                                      "background": True, "acked": True, "task_id": task_id,
+                                      "missing_since": None}
+        session.turn_agents_spawned += 1
+        logger.info("서브에이전트 시작(task_started, 스폰 호출 미관측 — 재개/외부 스폰): %s "
+                    "(id=%s, task=%s, type=%s)", label, aid, task_id, task_type)
+        await session.send(MT.AGENT_ACTIVITY, {
+            "event": "start", "agent_id": aid, "name": label, "status": "running",
+            "detail": str(data.get("prompt") or "").strip().replace("\n", " ")[:120],
+        })
+    info = session.active_agents[aid]
+    info["task_id"] = task_id or info.get("task_id")
+    info["background"] = bool(data.get("is_backgrounded", True))
+    info["missing_since"] = None
+    if not info.get("acked"):
+        await note_background_ack(session, aid)
+    else:
+        logger.info("서브에이전트 백그라운드 태스크 확인: %s (id=%s, task=%s)",
+                    info["name"], aid, task_id)
+
+
+async def note_task_progress(session: Session, data: dict) -> None:
+    """`task_progress` — CLI가 요약한 진행 상황(description)을 UI 진행 신호로 노출."""
+    if not isinstance(data, dict):
+        return
+    aid = _find_agent(session, tool_use_id=data.get("tool_use_id"), task_id=data.get("task_id"))
+    if aid is None:
+        return
+    info = session.active_agents[aid]
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    tools = usage.get("tool_uses")
+    if isinstance(tools, int) and tools > info.get("tool_count", 0):
+        info["tool_count"] = tools
+    detail = str(data.get("description") or "").strip().replace("\n", " ")[:80]
+    if not detail:
+        return
+    await session.send(MT.AGENT_ACTIVITY, {
+        "event": "progress", "agent_id": aid, "name": info["name"],
+        "status": "running", "detail": detail, "tool_count": info.get("tool_count", 0),
+        "background": True,
+    })
+
+
+async def note_task_terminal(session: Session, data: dict, *, source: str) -> None:
+    """`task_notification` / 터미널 `task_updated` — 서브에이전트가 끝났다.
+
+    둘 다 오면(실측: updated 직후 notification) 먼저 온 쪽이 마감하고 뒤는 무시된다(pop 멱등).
+    ⚠ `task_updated`는 summary가 없다 — notification이 뒤따르는 것이 정상 순서이므로, updated는
+       **status가 터미널이어도 마감하지 않고** notification을 기다린다. notification이 끝내 오지
+       않는 경우는 `background_tasks_changed` 대조(`reconcile_missing_agents`)가 받는다.
+    """
+    if not isinstance(data, dict):
+        return
+    if source == "task_updated":
+        return                                    # 위 docstring — notification이 산출물을 든다
+    status = data.get("status")
+    aid = _find_agent(session, tool_use_id=data.get("tool_use_id"), task_id=data.get("task_id"))
+    if aid is None:
+        # 우리가 추적하지 않는 태스크(서브에이전트 소유 bash 등) 또는 지난 턴 에이전트의
+        # 사후 통지(resume 시 CLI가 "didn't finish before the previous session ended"로 알린다).
+        logger.info("추적 밖 태스크 종료 알림: task=%s status=%s — %s",
+                    data.get("task_id"), status, str(data.get("summary") or "")[:160])
+        return
+    await end_subagent(session, aid, notified=str(status or ""),
+                       summary=str(data.get("summary") or ""))
+
+
+def note_background_tasks(session: Session, data: dict) -> None:
+    """`background_tasks_changed` — 살아있는 태스크의 **전체 집합**(level 신호).
+
+    종료 알림을 놓친 서브에이전트를 가려내는 대조 자료다. 여기서 바로 마감하지 않는다 —
+    실측 순서가 changed → notification이라 summary를 잃는다. `missing_since`만 찍고
+    `reconcile_missing_agents`가 유예 뒤 마감한다.
+    """
+    if not isinstance(data, dict):
+        return
+    tasks = data.get("tasks")
+    if not isinstance(tasks, list):
+        return
+    live = {t.get("task_id") for t in tasks if isinstance(t, dict) and t.get("task_id")}
+    session.bg_live_tasks = live
+    now = time.monotonic()
+    for info in session.active_agents.values():
+        tid = info.get("task_id")
+        if tid is None:
+            continue                              # task_started를 못 본 항목 — 판단 근거 없음
+        if tid in live:
+            info["missing_since"] = None
+        elif info.get("missing_since") is None:
+            info["missing_since"] = now
+
+
+async def reconcile_missing_agents(session: Session) -> int:
+    """live 목록에서 유예 시간 넘게 빠져 있는데 알림이 안 온 서브에이전트를 `incomplete`로 마감.
+
+    `_end_gate` 폴링에서 부른다. 반환값은 마감한 수(로그·테스트용).
+    """
+    now = time.monotonic()
+    ended = 0
+    for aid, info in list(session.active_agents.items()):
+        ms = info.get("missing_since")
+        if ms is not None and now - ms >= _BG_RECONCILE_GRACE_SECONDS:
+            await end_subagent(session, aid, incomplete=True,
+                               reason="background_tasks_changed 목록에서 사라졌으나 종료 알림 없음")
+            ended += 1
+    return ended

@@ -134,17 +134,27 @@ def log_turn_summary(session: Session, result_payload: dict | None,
     metrics = (result_payload or {}).get("metrics") or {}
     num_turns = metrics.get("num_turns")
     summary = ("턴 종료 요약 — 위임도구 %d회(도구 실패 %d건) · 서브에이전트 %d개 스폰%s · "
-               "산출물 회수 %d회(상태조회 %d회, 서버수집 %d건, 서브세션id %d개) · "
+               "완료알림 %d건 · 산출물 회수 %d회(상태조회 %d회, 서버수집 %d건, 서브세션id %d개) · "
                "수정파일 %d개 · 응답 %d자 · num_turns=%s%s%s")
     args = (session.turn_tool_calls, len(failed_ids), n_spawned,
             f"({', '.join(f'{k}={v}' for k, v in sorted(agents.items()))})" if agents else "",
-            session.turn_harvests, session.turn_polls,
+            session.turn_notifications, session.turn_harvests, session.turn_polls,
             n_collected, n_sub_sids,
             len(session.modified_files), len(response),
             num_turns if num_turns is not None else "?",
             format_usage(metrics.get("usage")),
             " · 중지됨" if stopped else "")
-    if n_spawned and session.turn_harvests == 0 and not stopped:
+    if n_spawned and session.turn_notifications and not stopped:
+        # 현행 CLI의 정상 회수 경로 — 완료 알림이 모델을 깨워 후속 답변을 쓴다(TaskOutput이 아니다).
+        # 모델이 마지막 알림 뒤에 답을 갱신했는지가 성패다(orchestrator 정산과 같은 판정식).
+        integrated = session.last_result_at >= session.last_notification_at
+        (logger.info if integrated else logger.warning)(
+            "서브에이전트 %d개 · 완료 알림 %d건 — 모델이 알림 뒤 답변을 %s(서버수집 %d건%s)",
+            n_spawned, session.turn_notifications,
+            "갱신했다" if integrated else "**갱신하지 못했다**(예산 초과·스트림 파손 의심, 루프 종료 사유 확인)",
+            n_collected, ", 답변에 보강" if (n_collected and not integrated) else "")
+    elif n_spawned and session.turn_harvests == 0 and not stopped:
+        # 알림이 한 건도 없이 끝난 턴 — 옛 CLI(동기 실행·ToolResult 완료) 또는 알림 전에 끊긴 턴.
         # ⚠ 경고의 강도는 **산출물이 실제로 살았는지**로 가른다. 안전망이 전부 건져낸 턴까지
         #   WARNING으로 찍으면 정상 동작에 경고가 묻혀 진짜 회귀(0건)를 놓친다.
         #   모델이 회수하지 않았다는 사실 자체는 어느 쪽이든 남긴다(회귀 감시 유지).
@@ -155,13 +165,13 @@ def log_turn_summary(session: Session, result_payload: dict | None,
                         n_spawned, session.turn_polls, n_collected)
         elif session.turn_polls:
             # 가장 흔한 실패 형태: TaskList로 "아직 실행 중"만 확인하고 기다리지 않고 끝낸다.
-            logger.warning("서브에이전트 %d개 스폰 · 상태조회 %d회 — 그런데 **산출물을 한 번도 "
-                           "읽지 않고 종료**했고 서버 수집도 0건이다. 모델이 '아직 실행 중'을 "
-                           "보고 기다리지 않은 것이다. 그 작업은 전부 버려진다"
-                           "(§11 prompts 폴링 지시 확인)", n_spawned, session.turn_polls)
+            logger.warning("서브에이전트 %d개 스폰 · 상태조회 %d회 — 완료 알림도 산출물 읽기도 "
+                           "없이 종료했고 서버 수집도 0건이다(TaskList는 에이전트를 보지 못한다). "
+                           "그 작업은 버려졌다 — 루프 종료 사유(drain_budget/스트림 파손)를 확인하라",
+                           n_spawned, session.turn_polls)
         else:
-            logger.warning("서브에이전트 %d개를 띄웠으나 **회수를 시도조차 하지 않았고** 서버 "
-                           "수집도 0건이다 — 그 작업은 버려진다. 회수 도구 승인/사용을 "
+            logger.warning("서브에이전트 %d개를 띄웠으나 완료 알림이 한 건도 오지 않았고 서버 "
+                           "수집도 0건이다 — 그 작업은 버려졌다. 루프 종료 사유·CLI stderr를 "
                            "확인하라(§11)", n_spawned)
     # ── 경고 게이트: **산출물을 기대받은 턴만** 비난할 수 있다 ──
     # barren은 "이 턴이 남긴 게 없다"는 사실일 뿐 그 자체로 사고가 아니다. 사용자가 "hi"라고

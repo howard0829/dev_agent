@@ -6,6 +6,7 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-09-16 | [백그라운드 서브에이전트가 다 끝나도 메인이 완료 알림을 영원히 기다림 — 종료 게이트가 첫 ResultMessage에서 프로세스를 닫았다](#백그라운드-서브에이전트가-다-끝나도-메인이-완료-알림을-영원히-기다림--종료-게이트가-첫-resultmessage에서-프로세스를-닫았다) | 해결 (알림 기반 종료 + 게이트 대기) |
 | 2026-09-03 | [SDK stdout 프레임 1MB 상한에 걸려 턴이 통째로 사망 — 그리고 아무도 그 사실을 말하지 않았다](#sdk-stdout-프레임-1mb-상한에-걸려-턴이-통째로-사망--그리고-아무도-그-사실을-말하지-않았다) | 부분 해결 (분류·표면·계측) · ⚠ **완화 포함 — 근본 상한은 남아 있다** |
 | 2026-09-03 | [`agent_complete`가 SDK `usage`를 통째로 실어 보낸다 — 직렬화 실패 시 완전 무음](#agent_complete가-sdk-usage를-통째로-실어-보낸다--직렬화-실패-시-완전-무음) | 해결 (와이어 화이트리스트 + 전송 안전망) · **잠재 결함 — 실사고 아님** |
 | 2026-08-16 | [리팩터링 중 임포트 누락을 테스트 279건이 통과 — "테스트가 지나지 않는 경로"](#리팩터링-중-임포트-누락을-테스트-279건이-통과--테스트가-지나지-않는-경로) | 해결·`5d031eb` · 회귀 테스트 9건 신설 |
@@ -34,6 +35,84 @@
 | 2026-07-26 | [모델 조기 `success` 종료 (GLM-5.2)](#모델-조기-success-종료-glm-52) | ⚠ **재해석 필요** — “모델 행동”으로 종결했으나 서브에이전트 ack 오인이 원인이었을 수 있다 |
 
 ---
+
+## 백그라운드 서브에이전트가 다 끝나도 메인이 완료 알림을 영원히 기다림 — 종료 게이트가 첫 ResultMessage에서 프로세스를 닫았다
+- **날짜** 2026-09-16 · **회귀 테스트** `tests/test_subagent_notifications.py`(27건) · **재현/실측** 세션 스크래치 `repro/`
+
+### 증상
+큰 파일 검토를 병렬 서브에이전트로 돌렸다. UI에는 **모든 에이전트가 상황 보고를 마치고 최종 완료
+보고까지 했는데**, 메인은 계속 "에이전트 완료 알림을 기다리는 중"에 머물렀다. 여러 번 기다리고
+확인한 끝에 사용자가 **직접** 에이전트 완료를 확인해야 했다(입력창이 실질적으로 잠긴 셈).
+
+### 재현 (CLI 2.1.272, print+stream-json — SDK가 띄우는 것과 동일)
+- **A**: 백그라운드 `Agent` 2개 스폰 후 "완료 알림을 기다리겠습니다"로 턴 종료 → Agent ToolResult는
+  0.1s ack, 첫 `ResultMessage`는 **stash되어 30초 뒤** 도착, 알림마다 **후속 `ResultMessage`가 하나씩 더**.
+- **C**: A와 같되 그 발화 직후 CLI에 SIGTERM(=orchestrator의 `aclose`) → 서브에이전트 작업 중 사망.
+- **B1**: C 세션을 `--resume`해 "다 끝났어?" → CLI가 두 에이전트를 `stopped "didn't finish before the
+  previous session ended"`로 통지, 모델 첫 답 **"아직 끝나지 않았습니다 … 완료 알림이 오면 정리하겠습니다"**
+  (= 사용자가 본 문장).
+- **B2**: A 세션 resume해 회수 도구 호출 → `TaskList`=`No tasks found`, `TaskOutput(agentId)`=`No task
+  found`, `TaskGet`=`Task not found`. **완료한 에이전트도 목록에 없다.**
+
+### 원인 (한 문장)
+백그라운드 서브에이전트의 완료는 **같은 CLI 프로세스 안에서** `task_notification`으로 모델을 다시
+깨우는 방식으로만 돌아오는데, `orchestrator._end_gate`가 **첫 `ResultMessage`에서 서브에이전트를
+기다리지 않고** `aclose()`로 프로세스를 닫아 그 알림 경로를 없앴다. 그 근거였던 "터미널 이후엔 CLI가
+도구 결과를 못 받는다"는 **첫 result에서 stdin을 닫던 옛 SDK** 전제였고, 현행 SDK(0.2.x)는 in-flight
+태스크가 없을 때까지 stdin을 연다(claude-agent-sdk #1088). 겹친 하류 결함들:
+- **완료 신호를 못 봄** — `_translate`가 `task_notification`(SDK `TaskNotificationMessage`/`system`
+  서브타입)을 버렸다. 종료를 Agent ToolResult로만 기다리니 모든 에이전트가 `incomplete`로 마감됐다.
+- **회수 절차가 이 CLI에서 성립 안 함** — `prompts.py`의 `TaskList→TaskOutput` 지시는 작업 보드용이라
+  에이전트를 못 본다(B2). 하네스 Agent 도구 설명("you'll be notified … say it's still running")이
+  프롬프트의 "턴을 넘어 재개되지 않는다"와 정면 충돌해 모델이 도구 설명을 따랐다.
+- **후속 ResultMessage 오인** — 알림에 깨어난 메인 모델의 후속 답변을 "서브에이전트 산출물"로 보고
+  `_synthesize`에 되먹였다(실제로는 이미 종합된 최종 답변).
+
+### 수정 (근본 원인 제거 — 회피 아님)
+- **A. 알림 기반 라이프사이클**(`subagent.py`) — `note_task_started`(tool_use↔task_id, 모르는
+  id면 SendMessage 재개로 보고 새 항목 생성) · `note_task_progress`(진행 신호) ·
+  `note_task_terminal`(status 매핑 `completed→done`/`failed→error`/`stopped·killed→stopped`,
+  `summary`=최종 발화 보존) · `note_background_tasks`+`reconcile_missing_agents`(알림을 놓친 항목을
+  live 목록 대조로 유예 뒤 `incomplete` 마감 — 무한 대기 방지). `_translate`가 **subtype으로 분기**해
+  `SystemMessage`/전용 클래스 두 형태를 모두 받는다(§11).
+- **B. 종료 게이트가 서브에이전트·후속 답변을 기다린다**(`orchestrator._end_gate`) — 진행 중인
+  서브에이전트면 `agents`, 마지막 알림보다 늦은 ResultMessage가 아직 없으면 `followup`을 반환해
+  턴을 연다. 무활동 창(`_DRAIN_BUDGET_SECONDS`)·절대 상한(`_SUBAGENT_COLLECT_MAX_SECONDS`)·후속
+  대기 상한(`_NOTIFICATION_FOLLOWUP_SECONDS`)으로 클램프.
+- **C. 후속 ResultMessage = 최종 답변 갱신** — 옛 "collected로 모아 _synthesize" 경로 대신, 터미널
+  이후 ResultMessage로 `result_payload`를 갱신한다. 서버 수집분은 **모델이 알림 뒤 답을 갱신하지
+  못한 경우**(drain 예산 초과·스트림 파손)의 폴백으로만 쓴다. 알림이 없던 **옛 CLI 동기 경로**는
+  `turn_harvests==0`이면 서버 수집을 살리는 종전 안전망을 그대로 보존.
+- **D. 프롬프트 정정**(`prompts.py`) — TaskList/TaskOutput 조회를 **금지**하고("No tasks found만
+  돌려준다"), 결과는 완료 알림으로 오며 서버가 모든 에이전트 완료까지 턴을 열어 둔다고 명시.
+- **E. resume 프리앰블 무시** — resume 직후 CLI가 미완 에이전트 통지 뒤 내놓는 **빈
+  `ResultMessage`(num_turns=0, 본문 없음, 모델 발화 전)**를 터미널로 보지 않는다. 실패·실제 빈 답변은 종전대로.
+- **F. 디스크 폴백 ③** — 현행 레이아웃 `<메인sid>/subagents/agent-<taskId>.jsonl`(자기 session_id가
+  없어 ①로는 못 닿는다)을 mtime 경계로 읽는다.
+
+### 검증
+- **음성 대조**: 실측 B1 스트림을 옛 게이트(위임 왕복만 대기)로 재생하면 **예고문으로 종료**(=신고
+  증상), 새 게이트로는 서브에이전트 완료까지 대기. 단위 테스트 `test_negative_control_old_gate_ends_with_placeholder`가
+  이를 고정 — 이 테스트가 실패하면(옛 게이트로도 정상 종료) 다른 테스트의 판별력이 없다는 뜻.
+- **in-order 재생**: 손으로 만든 진짜 wire 순서 스트림(spawn→예고문 result→알림→후속 result)에서
+  최종 답변이 **알림 뒤 후속 답변**이고 종료 통지 1회(`test_final_answer_is_the_post_notification_result`).
+- **회귀 방어**: 짧아도 모델이 종합한 답은 서버 dump로 안 덮음 · 옛 CLI 동기 경로 안전망 보존 ·
+  서브에이전트 없는 평범한 턴은 종전처럼 첫 result에서 즉시 종료(<5s) · 알림 없는 병리 케이스는
+  reconcile로 유한 종료. 신규 27건 + 전체 스위트 **524 passed, 15 skipped**.
+- **미확인(§11 명시)**: ① 서버 설치 SDK/CLI 버전(요구 `>=0.1.60`) — 실측은 이 박스의 2.1.272다.
+  실서버가 더 낮으면 `task_notification`이 다른 형태일 수 있다. ② 실서버 end-to-end(VSCode 클라 연결).
+  ③ 캡처 파일(A/B1)은 stream-json이 `result`를 파일 끝에 몰아 써서 **파일 순서 재생으로는 result/알림
+  interleaving을 재현 못 한다** — 그래서 순서 검증은 in-order 단위 테스트가 담당한다.
+
+### 교훈 (재발 방지)
+- **"기다릴 경로가 없다"는 SDK 버전에 종속된 판정이다.** 2026-07-30에 서브에이전트 대기를 폐지한
+  근거가 그새 뒤집혔는데(SDK가 stdin을 열게 됨) 그 전제가 코드에 굳어 있었다. **완료가 어느 채널로
+  오는지**를 SDK 버전마다 실측으로 재확인한다.
+- **하네스가 모델에게 주는 지시(도구 설명)가 우리 프롬프트를 이긴다.** "TaskOutput으로 회수하라"는
+  실행 불가능한 지시였고, 하네스는 "알림을 기다리라"고 정반대로 안내했다. 프롬프트는 하네스 실제
+  동작과 **일치**시켜야지 맞서면 진다.
+- **비결정 증상은 경합의 지문**이라 했지만, 이번은 반대로 **결정적 재현**(클릭=항상 실패)이었다 —
+  그럴 땐 로그 추측 말고 CLI를 직접 돌려 스트림을 떠서 본다.
 
 ## SDK stdout 프레임 1MB 상한에 걸려 턴이 통째로 사망 — 그리고 아무도 그 사실을 말하지 않았다
 - **날짜** 2026-09-03 · **기준 커밋** `2d0d974` · **판정 절차** `docs/observability/sdk-stream-broken.html`
