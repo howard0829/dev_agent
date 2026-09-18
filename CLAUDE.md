@@ -16,6 +16,7 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 - **[`docs/concepts/`](docs/concepts/async-bridge-roundtrip.html)** — 흩어진 메커니즘 하나를 서사로("왜 이렇게 동작하나"). 그 영역을 **처음 만지기 전에**.
 - **[`docs/observability/`](docs/observability/turn-summary-barren.html)** — **로그를 어떻게 읽는가**(경고를 본 뒤). 턴이 비었다는 판정(barren) · 끊김 진단 · [**턴이 조용히 죽을 때**](docs/observability/sdk-stream-broken.html)(`sdk_stream_broken` — 답도 오류도 없이 멈추고 이후 무응답으로 보이는 증상). ⚠ 살아있는 문서 — 판정식·문구를 바꾸면 **같은 커밋에서**.
 - **[`docs/module-map.md`](docs/module-map.md)** — 6개 도메인 경계와 계약 카탈로그. 도메인 폴더를 작업 디렉토리로 잡으면 그 스코프 `CLAUDE.md`만 얹힌다.
+- **[`docs/reports/`](docs/reports/)** — **개발 실적 보고서** 2종(md·html 쌍): 상세판 `2026-09-17_annual-dev-report`(GitHub 개발 계보 4개 리포 커밋 기준 — 세대별 설계 전환 · 월별 · 최종 형태의 Client/Server feature 전수, 커밋 해시 포함) · 보고용 `2026-09-17_dev-report-executive`(코드·커밋 표기 없이 구조도 + 영역별 기능의 "왜/무엇"). 회고·실적 정리용이며 설계 근거 문서가 아니다.
 - **[`memory/onboarding.html`](memory/onboarding.html)** — 구조·개발환경·query 라이프사이클. ⚠ 살아있는 문서(그 문서 §11 규칙대로 갱신).
 - **[`memory/trouble_shootings/`](memory/trouble_shootings/)** — 도메인별 증상·원인·해결·**교훈**. 한 도메인 작업 전 훑을 것([양식](memory/trouble_shootings/README.md)).
 
