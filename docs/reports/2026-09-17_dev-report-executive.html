@@ -107,135 +107,141 @@ mark{background:var(--mark);color:inherit;padding:0 .15em}
 <p class="why">에이전트 루프는 SDK → 자체 → SDK로 한 바퀴 돌았지만, 자체 루프 기간에 확립된 "서버는 사용자 파일을 만지지 않는다 · 경로는 해석하지 않고 그대로 전달한다 · 클라이언트 계약이 바뀌면 배포 버전을 올린다" 같은 원칙과 도구 위임·통신 브리지·VSCode 확장·문서 RAG가 현행 제품의 뼈대다.</p>
 
 <h2>2. 최종 구조</h2>
-<figure class="diagram"><svg viewBox="0 0 1120 640" role="img" aria-label="최종 구조: 여러 사용자 PC의 VSCode 확장이 WebSocket으로 서버 1대의 DeepAssist에 접속하고, 서버는 Claude Agent SDK를 감싸 LiteLLM 게이트웨이로 LLM을 호출한다. 확장은 17개, 서버는 16개 기능 영역으로 나뉜다." style="max-width:100%;height:auto;font-family:inherit">
+<figure class="diagram"><svg viewBox="0 0 1200 690" role="img" aria-label="최종 구조: 여러 사용자 PC의 VSCode 확장이 WebSocket으로 서버 1대의 DeepAssist에 접속하고, 서버는 Claude Agent SDK를 감싸 LiteLLM 게이트웨이로 LLM을 호출한다. 확장은 17개, 서버는 16개 기능 영역으로 나뉜다." style="max-width:100%;height:auto;font-family:inherit">
 <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
-<rect x="46" y="54" width="430" height="470" rx="10" fill="var(--surface)" stroke="var(--line)"/>
-<rect x="38" y="62" width="430" height="470" rx="10" fill="var(--surface)" stroke="var(--line)"/>
-<rect x="30" y="70" width="430" height="470" rx="10" fill="var(--surface)" stroke="currentColor" stroke-width="1.4"/>
-<text x="46" y="98" font-size="15" font-weight="700" fill="currentColor">사용자 PC · VSCode 확장</text>
-<text x="46" y="118" font-size="11.5" fill="var(--ink2)">Windows / Linux · 파일·셸·웹 접근은 전부 여기서 native 실행 · 여러 사용자가 동시에</text>
-<rect x="46" y="132" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="54" y="146.0" font-size="11" font-weight="600" fill="var(--accent)">C1</text>
-<text x="80" y="146.0" font-size="11" fill="currentColor">서버 연결·자동 재연결</text>
-<rect x="250" y="132" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="258" y="146.0" font-size="11" font-weight="600" fill="var(--accent)">C2</text>
-<text x="284" y="146.0" font-size="11" fill="currentColor">접속 사용자 식별</text>
-<rect x="46" y="158" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="54" y="172.0" font-size="11" font-weight="600" fill="var(--accent)">C3</text>
-<text x="80" y="172.0" font-size="11" fill="currentColor">채팅 화면·문서 표시</text>
-<rect x="250" y="158" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="258" y="172.0" font-size="11" font-weight="600" fill="var(--accent)">C4</text>
-<text x="284" y="172.0" font-size="11" fill="currentColor">컨텍스트 첨부</text>
-<rect x="46" y="184" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="54" y="198.0" font-size="11" font-weight="600" fill="var(--accent)">C5</text>
-<text x="80" y="198.0" font-size="11" fill="currentColor">진행 상황 표시</text>
-<rect x="250" y="184" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="258" y="198.0" font-size="11" font-weight="600" fill="var(--accent)">C6</text>
-<text x="284" y="198.0" font-size="11" fill="currentColor">오류·연결 상태 안내</text>
-<rect x="46" y="210" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="54" y="224.0" font-size="11" font-weight="600" fill="var(--accent)">C7</text>
-<text x="80" y="224.0" font-size="11" fill="currentColor">승인·질문·중지 처리</text>
-<rect x="250" y="210" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="258" y="224.0" font-size="11" font-weight="600" fill="var(--accent)">C8</text>
-<text x="284" y="224.0" font-size="11" fill="currentColor">파일 도구 실행</text>
-<rect x="46" y="236" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="54" y="250.0" font-size="11" font-weight="600" fill="var(--accent)">C9</text>
-<text x="80" y="250.0" font-size="11" fill="currentColor">검색·셸 도구 실행</text>
-<rect x="250" y="236" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="258" y="250.0" font-size="11" font-weight="600" fill="var(--accent)">C10</text>
-<text x="284" y="250.0" font-size="11" fill="currentColor">VSCode 연동 도구</text>
-<rect x="46" y="262" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="54" y="276.0" font-size="11" font-weight="600" fill="var(--accent)">C11</text>
-<text x="80" y="276.0" font-size="11" fill="currentColor">웹 검색·인터넷 접근</text>
-<rect x="250" y="262" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="258" y="276.0" font-size="11" font-weight="600" fill="var(--accent)">C12</text>
-<text x="284" y="276.0" font-size="11" fill="currentColor">인코딩·OS 환경 적응</text>
-<rect x="46" y="288" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="54" y="302.0" font-size="11" font-weight="600" fill="var(--accent)">C13</text>
-<text x="80" y="302.0" font-size="11" fill="currentColor">수정 파일 확인·되돌리기</text>
-<rect x="250" y="288" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="258" y="302.0" font-size="11" font-weight="600" fill="var(--accent)">C14</text>
-<text x="284" y="302.0" font-size="11" fill="currentColor">설정 패널·모델·API 키</text>
-<rect x="46" y="314" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="54" y="328.0" font-size="11" font-weight="600" fill="var(--accent)">C15</text>
-<text x="80" y="328.0" font-size="11" fill="currentColor">자동 업데이트·설치</text>
-<rect x="250" y="314" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="258" y="328.0" font-size="11" font-weight="600" fill="var(--accent)">C16</text>
-<text x="284" y="328.0" font-size="11" fill="currentColor">명령·단축키·기동</text>
-<rect x="46" y="340" width="194" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="54" y="354.0" font-size="11" font-weight="600" fill="var(--accent)">C17</text>
-<text x="80" y="354.0" font-size="11" fill="currentColor">빌드·배포·테스트</text>
-<text x="46" y="526" font-size="11.5" fill="var(--ink2)">17개 영역 · 202개 기능</text>
-<rect x="640" y="70" width="450" height="470" rx="10" fill="var(--surface)" stroke="currentColor" stroke-width="1.4"/>
-<text x="656" y="98" font-size="15" font-weight="700" fill="currentColor">서버 1대 · DeepAssist</text>
-<text x="656" y="118" font-size="11.5" fill="var(--ink2)">Ubuntu · 사용자 파일은 없다 · Claude Agent SDK의 실행 옵션을 조립하고 흐름을 제어</text>
-<rect x="656" y="132" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="664" y="146.0" font-size="11" font-weight="600" fill="var(--accent)">S1</text>
-<text x="690" y="146.0" font-size="11" fill="currentColor">서버 기동·진입점·상태 점검</text>
-<rect x="870" y="132" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="878" y="146.0" font-size="11" font-weight="600" fill="var(--accent)">S2</text>
-<text x="904" y="146.0" font-size="11" fill="currentColor">설정 단일 출처·값 파싱 …</text>
-<rect x="656" y="158" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="664" y="172.0" font-size="11" font-weight="600" fill="var(--accent)">S3</text>
-<text x="690" y="172.0" font-size="11" fill="currentColor">접속·세션 관리</text>
-<rect x="870" y="158" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="878" y="172.0" font-size="11" font-weight="600" fill="var(--accent)">S4</text>
-<text x="904" y="172.0" font-size="11" fill="currentColor">위임 브리지</text>
-<rect x="656" y="184" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="664" y="198.0" font-size="11" font-weight="600" fill="var(--accent)">S5</text>
-<text x="690" y="198.0" font-size="11" fill="currentColor">워크스페이스 도구 위임</text>
-<rect x="870" y="184" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="878" y="198.0" font-size="11" font-weight="600" fill="var(--accent)">S6</text>
-<text x="904" y="198.0" font-size="11" fill="currentColor">웹 도구</text>
-<rect x="656" y="210" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="664" y="224.0" font-size="11" font-weight="600" fill="var(--accent)">S7</text>
-<text x="690" y="224.0" font-size="11" fill="currentColor">문서 RAG</text>
-<rect x="870" y="210" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="878" y="224.0" font-size="11" font-weight="600" fill="var(--accent)">S8</text>
-<text x="904" y="224.0" font-size="11" fill="currentColor">에이전트 오케스트레이션</text>
-<rect x="656" y="236" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="664" y="250.0" font-size="11" font-weight="600" fill="var(--accent)">S9</text>
-<text x="690" y="250.0" font-size="11" fill="currentColor">스트리밍·진행 표시</text>
-<rect x="870" y="236" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="878" y="250.0" font-size="11" font-weight="600" fill="var(--accent)">S10</text>
-<text x="904" y="250.0" font-size="11" fill="currentColor">서브에이전트 관측·산출물 …</text>
-<rect x="656" y="262" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="664" y="276.0" font-size="11" font-weight="600" fill="var(--accent)">S11</text>
-<text x="690" y="276.0" font-size="11" fill="currentColor">턴 종료·오류 처리·턴 요약</text>
-<rect x="870" y="262" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="878" y="276.0" font-size="11" font-weight="600" fill="var(--accent)">S12</text>
-<text x="904" y="276.0" font-size="11" fill="currentColor">keepalive·끊김·자…</text>
-<rect x="656" y="288" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="664" y="302.0" font-size="11" font-weight="600" fill="var(--accent)">S13</text>
-<text x="690" y="302.0" font-size="11" fill="currentColor">LLM 프로바이더·인증·모…</text>
-<rect x="870" y="288" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="878" y="302.0" font-size="11" font-weight="600" fill="var(--accent)">S14</text>
-<text x="904" y="302.0" font-size="11" fill="currentColor">클라이언트 배포·자동 업데…</text>
-<rect x="656" y="314" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="664" y="328.0" font-size="11" font-weight="600" fill="var(--accent)">S15</text>
-<text x="690" y="328.0" font-size="11" fill="currentColor">서버 부하·관측·진단 로그</text>
-<rect x="870" y="314" width="204" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
-<text x="878" y="328.0" font-size="11" font-weight="600" fill="var(--accent)">S16</text>
-<text x="904" y="328.0" font-size="11" fill="currentColor">품질 보증·계약 고정 테스트</text>
-<rect x="656" y="346" width="418" height="30" rx="5" fill="var(--accent-soft)" stroke="var(--accent)"/>
-<text x="865.0" y="365" font-size="12" font-weight="700" text-anchor="middle" fill="var(--accent)">Claude Agent SDK — 에이전트 루프 · 도구 실행 결정 · 서브에이전트</text>
-<text x="656" y="526" font-size="11.5" fill="var(--ink2)">16개 영역 · 202개 기능</text>
-<line x1="466" y1="278" x2="634" y2="278" stroke="var(--accent)" stroke-width="2" marker-start="url(#ah)"/>
-<line x1="466" y1="322" x2="634" y2="322" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
-<text x="550.0" y="270" font-size="11.5" text-anchor="middle" fill="currentColor">도구 위임 요청 · 진행 이벤트 · 응답 스트림</text>
-<text x="550.0" y="338" font-size="11.5" text-anchor="middle" fill="currentColor">사용자 요청 · 도구 실행 결과 · 승인/중지</text>
-<rect x="498.0" y="289" width="104" height="22" rx="11" fill="var(--accent)"/>
-<text x="550.0" y="304" font-size="11.5" font-weight="700" text-anchor="middle" fill="var(--surface)">WebSocket</text>
-<text x="550.0" y="372" font-size="10.5" text-anchor="middle" fill="var(--ink2)">keepalive 3계층 · 끊기면 즉시 중단 · 접속 신원 헤더</text>
-<line x1="865.0" y1="540" x2="865.0" y2="575" stroke="currentColor" stroke-width="1.4" marker-end="url(#ah)"/>
-<text x="873.0" y="562" font-size="10.5" fill="var(--ink2)">Anthropic 포맷 API 호출 · 사용자별 키(BYOK)</text>
-<rect x="680" y="575" width="370" height="44" rx="8" fill="none" stroke="currentColor" stroke-dasharray="5 4"/>
-<text x="865.0" y="594" font-size="12" font-weight="700" text-anchor="middle" fill="currentColor">LiteLLM 게이트웨이 (리포지토리 밖) → vLLM / OpenAI</text>
-<text x="865.0" y="610" font-size="10.5" text-anchor="middle" fill="var(--ink2)">사내 로컬 모델과 상용 모델을 같은 형식으로 번역 · 과금 분리</text>
-<rect x="480" y="575" width="140" height="44" rx="8" fill="none" stroke="currentColor" stroke-dasharray="5 4"/>
-<text x="550" y="594" font-size="12" font-weight="700" text-anchor="middle" fill="currentColor">문서 지식 베이스</text>
-<text x="550" y="610" font-size="10.5" text-anchor="middle" fill="var(--ink2)">규격·매뉴얼 RAG</text>
-<line x1="640" y1="500" x2="550" y2="575" stroke="currentColor" stroke-width="1.2" marker-end="url(#ah)"/>
+<rect x="40" y="54" width="400" height="470" rx="10" fill="var(--surface)" stroke="var(--line)"/>
+<rect x="32" y="62" width="400" height="470" rx="10" fill="var(--surface)" stroke="var(--line)"/>
+<rect x="24" y="70" width="400" height="470" rx="10" fill="var(--surface)" stroke="currentColor" stroke-width="1.4"/>
+<text x="40" y="98" font-size="15" font-weight="700" fill="currentColor">사용자 PC · VSCode 확장</text>
+<text x="40" y="117" font-size="11" fill="var(--ink2)">Windows / Linux · 여러 사용자가 동시에 접속</text>
+<text x="40" y="133" font-size="11" fill="var(--ink2)">파일·셸·웹 접근은 전부 이 PC에서 native 실행</text>
+<rect x="40" y="148" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="48" y="162.0" font-size="10.5" font-weight="700" fill="var(--accent)">C1</text>
+<text x="76" y="162.0" font-size="10.5" fill="currentColor">연결·자동 재연결</text>
+<rect x="230" y="148" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="238" y="162.0" font-size="10.5" font-weight="700" fill="var(--accent)">C2</text>
+<text x="266" y="162.0" font-size="10.5" fill="currentColor">접속 사용자 식별</text>
+<rect x="40" y="174" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="48" y="188.0" font-size="10.5" font-weight="700" fill="var(--accent)">C3</text>
+<text x="76" y="188.0" font-size="10.5" fill="currentColor">채팅 화면·렌더링</text>
+<rect x="230" y="174" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="238" y="188.0" font-size="10.5" font-weight="700" fill="var(--accent)">C4</text>
+<text x="266" y="188.0" font-size="10.5" fill="currentColor">컨텍스트 첨부</text>
+<rect x="40" y="200" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="48" y="214.0" font-size="10.5" font-weight="700" fill="var(--accent)">C5</text>
+<text x="76" y="214.0" font-size="10.5" fill="currentColor">진행 상황 표시</text>
+<rect x="230" y="200" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="238" y="214.0" font-size="10.5" font-weight="700" fill="var(--accent)">C6</text>
+<text x="266" y="214.0" font-size="10.5" fill="currentColor">오류·연결 상태 안내</text>
+<rect x="40" y="226" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="48" y="240.0" font-size="10.5" font-weight="700" fill="var(--accent)">C7</text>
+<text x="76" y="240.0" font-size="10.5" fill="currentColor">승인·질문·중지 처리</text>
+<rect x="230" y="226" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="238" y="240.0" font-size="10.5" font-weight="700" fill="var(--accent)">C8</text>
+<text x="266" y="240.0" font-size="10.5" fill="currentColor">파일 도구 실행</text>
+<rect x="40" y="252" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="48" y="266.0" font-size="10.5" font-weight="700" fill="var(--accent)">C9</text>
+<text x="76" y="266.0" font-size="10.5" fill="currentColor">검색·셸 도구 실행</text>
+<rect x="230" y="252" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="238" y="266.0" font-size="10.5" font-weight="700" fill="var(--accent)">C10</text>
+<text x="266" y="266.0" font-size="10.5" fill="currentColor">VSCode 연동 도구</text>
+<rect x="40" y="278" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="48" y="292.0" font-size="10.5" font-weight="700" fill="var(--accent)">C11</text>
+<text x="76" y="292.0" font-size="10.5" fill="currentColor">웹 검색·인터넷 접근</text>
+<rect x="230" y="278" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="238" y="292.0" font-size="10.5" font-weight="700" fill="var(--accent)">C12</text>
+<text x="266" y="292.0" font-size="10.5" fill="currentColor">인코딩·OS 적응</text>
+<rect x="40" y="304" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="48" y="318.0" font-size="10.5" font-weight="700" fill="var(--accent)">C13</text>
+<text x="76" y="318.0" font-size="10.5" fill="currentColor">수정 확인·되돌리기</text>
+<rect x="230" y="304" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="238" y="318.0" font-size="10.5" font-weight="700" fill="var(--accent)">C14</text>
+<text x="266" y="318.0" font-size="10.5" fill="currentColor">설정·모델·API 키</text>
+<rect x="40" y="330" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="48" y="344.0" font-size="10.5" font-weight="700" fill="var(--accent)">C15</text>
+<text x="76" y="344.0" font-size="10.5" fill="currentColor">자동 업데이트·설치</text>
+<rect x="230" y="330" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="238" y="344.0" font-size="10.5" font-weight="700" fill="var(--accent)">C16</text>
+<text x="266" y="344.0" font-size="10.5" fill="currentColor">명령·단축키·기동</text>
+<rect x="40" y="356" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="48" y="370.0" font-size="10.5" font-weight="700" fill="var(--accent)">C17</text>
+<text x="76" y="370.0" font-size="10.5" fill="currentColor">빌드·배포·테스트</text>
+<text x="40" y="526" font-size="11" fill="var(--ink2)">17개 영역 · 202개 기능</text>
+<rect x="776" y="70" width="400" height="470" rx="10" fill="var(--surface)" stroke="currentColor" stroke-width="1.4"/>
+<text x="792" y="98" font-size="15" font-weight="700" fill="currentColor">서버 1대 · DeepAssist</text>
+<text x="792" y="117" font-size="11" fill="var(--ink2)">Ubuntu · 사용자 파일은 여기에 없다</text>
+<text x="792" y="133" font-size="11" fill="var(--ink2)">SDK 실행 옵션을 조립하고 클라이언트 흐름을 제어</text>
+<rect x="792" y="148" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="800" y="162.0" font-size="10.5" font-weight="700" fill="var(--accent)">S1</text>
+<text x="828" y="162.0" font-size="10.5" fill="currentColor">서버 기동·상태 점검</text>
+<rect x="982" y="148" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="990" y="162.0" font-size="10.5" font-weight="700" fill="var(--accent)">S2</text>
+<text x="1018" y="162.0" font-size="10.5" fill="currentColor">설정 단일 출처</text>
+<rect x="792" y="174" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="800" y="188.0" font-size="10.5" font-weight="700" fill="var(--accent)">S3</text>
+<text x="828" y="188.0" font-size="10.5" fill="currentColor">접속·세션 관리</text>
+<rect x="982" y="174" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="990" y="188.0" font-size="10.5" font-weight="700" fill="var(--accent)">S4</text>
+<text x="1018" y="188.0" font-size="10.5" fill="currentColor">위임 브리지</text>
+<rect x="792" y="200" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="800" y="214.0" font-size="10.5" font-weight="700" fill="var(--accent)">S5</text>
+<text x="828" y="214.0" font-size="10.5" fill="currentColor">도구 위임(파일·셸)</text>
+<rect x="982" y="200" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="990" y="214.0" font-size="10.5" font-weight="700" fill="var(--accent)">S6</text>
+<text x="1018" y="214.0" font-size="10.5" fill="currentColor">웹 도구</text>
+<rect x="792" y="226" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="800" y="240.0" font-size="10.5" font-weight="700" fill="var(--accent)">S7</text>
+<text x="828" y="240.0" font-size="10.5" fill="currentColor">문서 RAG</text>
+<rect x="982" y="226" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="990" y="240.0" font-size="10.5" font-weight="700" fill="var(--accent)">S8</text>
+<text x="1018" y="240.0" font-size="10.5" fill="currentColor">오케스트레이션</text>
+<rect x="792" y="252" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="800" y="266.0" font-size="10.5" font-weight="700" fill="var(--accent)">S9</text>
+<text x="828" y="266.0" font-size="10.5" fill="currentColor">스트리밍·진행 표시</text>
+<rect x="982" y="252" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="990" y="266.0" font-size="10.5" font-weight="700" fill="var(--accent)">S10</text>
+<text x="1018" y="266.0" font-size="10.5" fill="currentColor">서브에이전트 회수</text>
+<rect x="792" y="278" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="800" y="292.0" font-size="10.5" font-weight="700" fill="var(--accent)">S11</text>
+<text x="828" y="292.0" font-size="10.5" fill="currentColor">턴 종료·오류·요약</text>
+<rect x="982" y="278" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="990" y="292.0" font-size="10.5" font-weight="700" fill="var(--accent)">S12</text>
+<text x="1018" y="292.0" font-size="10.5" fill="currentColor">keepalive·자원 회수</text>
+<rect x="792" y="304" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="800" y="318.0" font-size="10.5" font-weight="700" fill="var(--accent)">S13</text>
+<text x="828" y="318.0" font-size="10.5" fill="currentColor">LLM 프로바이더·인증</text>
+<rect x="982" y="304" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="990" y="318.0" font-size="10.5" font-weight="700" fill="var(--accent)">S14</text>
+<text x="1018" y="318.0" font-size="10.5" fill="currentColor">배포·자동 업데이트</text>
+<rect x="792" y="330" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="800" y="344.0" font-size="10.5" font-weight="700" fill="var(--accent)">S15</text>
+<text x="828" y="344.0" font-size="10.5" fill="currentColor">부하·관측·진단 로그</text>
+<rect x="982" y="330" width="180" height="20" rx="4" fill="var(--tint)" stroke="var(--line)"/>
+<text x="990" y="344.0" font-size="10.5" font-weight="700" fill="var(--accent)">S16</text>
+<text x="1018" y="344.0" font-size="10.5" fill="currentColor">계약 고정 테스트</text>
+<rect x="792" y="364" width="368" height="30" rx="5" fill="var(--accent-soft)" stroke="var(--accent)"/>
+<text x="976.0" y="383" font-size="12" font-weight="700" text-anchor="middle" fill="var(--accent)">Claude Agent SDK — 에이전트 루프 · 서브에이전트</text>
+<text x="792" y="526" font-size="11" fill="var(--ink2)">16개 영역 · 202개 기능</text>
+<line x1="430" y1="276" x2="770" y2="276" stroke="var(--accent)" stroke-width="2" marker-start="url(#ah)"/>
+<line x1="430" y1="324" x2="770" y2="324" stroke="var(--accent)" stroke-width="2" marker-end="url(#ah)"/>
+<text x="600.0" y="252" font-size="11" text-anchor="middle" fill="currentColor">도구 위임 요청 · 진행 이벤트</text>
+<text x="600.0" y="267" font-size="11" text-anchor="middle" fill="currentColor">응답 스트림 · 업데이트 알림</text>
+<text x="600.0" y="344" font-size="11" text-anchor="middle" fill="currentColor">사용자 요청 · 도구 실행 결과</text>
+<text x="600.0" y="359" font-size="11" text-anchor="middle" fill="currentColor">승인 · 중지 · 하트비트</text>
+<rect x="548.0" y="289" width="104" height="22" rx="11" fill="var(--accent)"/>
+<text x="600.0" y="304" font-size="11.5" font-weight="700" text-anchor="middle" fill="var(--surface)">WebSocket</text>
+<text x="600.0" y="392" font-size="10.5" text-anchor="middle" fill="var(--ink2)">keepalive 3계층 · 끊기면 즉시 중단</text>
+<text x="600.0" y="407" font-size="10.5" text-anchor="middle" fill="var(--ink2)">접속 신원 헤더(사번·부서·IP)</text>
+<line x1="976.0" y1="540" x2="976.0" y2="600" stroke="currentColor" stroke-width="1.4" marker-end="url(#ah)"/>
+<text x="986.0" y="564" font-size="10.5" fill="var(--ink2)">Anthropic 포맷 호출</text>
+<text x="986.0" y="579" font-size="10.5" fill="var(--ink2)">사용자별 키(BYOK)</text>
+<rect x="796" y="600" width="360" height="50" rx="8" fill="none" stroke="currentColor" stroke-dasharray="5 4"/>
+<text x="976.0" y="620" font-size="12" font-weight="700" text-anchor="middle" fill="currentColor">LiteLLM 게이트웨이 (리포지토리 밖)</text>
+<text x="976.0" y="638" font-size="10.5" text-anchor="middle" fill="var(--ink2)">vLLM 로컬 모델 · OpenAI로 번역 · 과금 분리</text>
+<rect x="560" y="600" width="170" height="50" rx="8" fill="none" stroke="currentColor" stroke-dasharray="5 4"/>
+<text x="645.0" y="620" font-size="12" font-weight="700" text-anchor="middle" fill="currentColor">문서 지식 베이스</text>
+<text x="645.0" y="638" font-size="10.5" text-anchor="middle" fill="var(--ink2)">규격·매뉴얼 RAG (서버 직접)</text>
+<line x1="816" y1="540" x2="665.0" y2="600" stroke="currentColor" stroke-width="1.2" marker-end="url(#ah)"/>
 </svg>
 <figcaption>사용자 PC의 VSCode 확장(C1–C17)과 서버의 DeepAssist(S1–S16)가 WebSocket으로 대화한다. 서버에는 사용자 파일이 없으므로 파일·셸·웹 접근은 모두 사용자 PC에서 실행되고, 서버는 Claude Agent SDK의 실행 옵션을 조립해 LiteLLM 게이트웨이로 LLM을 호출한다. 여러 사용자가 서버 1대에 동시에 붙는다. 아래 §3·§4의 번호가 이 그림의 영역 번호다.</figcaption></figure>
 
