@@ -16,7 +16,7 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 - **[`docs/concepts/`](docs/concepts/async-bridge-roundtrip.html)** — 흩어진 메커니즘 하나를 서사로("왜 이렇게 동작하나"). 그 영역을 **처음 만지기 전에**.
 - **[`docs/observability/`](docs/observability/turn-summary-barren.html)** — **로그를 어떻게 읽는가**(경고를 본 뒤). 턴이 비었다는 판정(barren) · 끊김 진단 · [**턴이 조용히 죽을 때**](docs/observability/sdk-stream-broken.html)(`sdk_stream_broken` — 답도 오류도 없이 멈추고 이후 무응답으로 보이는 증상). ⚠ 살아있는 문서 — 판정식·문구를 바꾸면 **같은 커밋에서**.
 - **[`docs/module-map.md`](docs/module-map.md)** — 6개 도메인 경계와 계약 카탈로그. 도메인 폴더를 작업 디렉토리로 잡으면 그 스코프 `CLAUDE.md`만 얹힌다.
-- **[`docs/reports/`](docs/reports/)** — **개발 실적 보고서** 2종(md·html 쌍): 상세판 `2026-09-17_annual-dev-report`(GitHub 개발 계보 4개 리포 커밋 기준 — 세대별 설계 전환 · 월별 · 최종 형태의 Client/Server feature 전수, 커밋 해시 포함) · 보고용 `2026-09-17_dev-report-executive`(코드·커밋 표기 없이 구조도 + 영역별 기능의 "왜/무엇"). 회고·실적 정리용이며 설계 근거 문서가 아니다.
+- **[`docs/reports/`](docs/reports/)** — **개발 실적 보고서**(md·html 쌍): 보고용 `2026-09-17_dev-report-executive`(코드·커밋 표기 없이 구조도 + 영역별 기능의 필요성·구현 내용, 논문체 · 기술 용어는 영어 원어 표기). 커밋 해시까지 담은 상세판은 삭제됐다 — 필요하면 git 이력(`1e60fdd`)에서 복구. 회고·실적 정리용이며 설계 근거 문서가 아니다.
 - **[`memory/onboarding.html`](memory/onboarding.html)** — 구조·개발환경·query 라이프사이클. ⚠ 살아있는 문서(그 문서 §11 규칙대로 갱신).
 - **[`memory/trouble_shootings/`](memory/trouble_shootings/)** — 도메인별 증상·원인·해결·**교훈**. 한 도메인 작업 전 훑을 것([양식](memory/trouble_shootings/README.md)).
 
@@ -69,7 +69,7 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 > ⚠ 전제: `.claude/settings.json`의 `worktree.bgIsolation: "none"` — 지우면 백그라운드 세션이 워크트리 브랜치를 만든다.
 
 - 커밋 메시지: 제목 `[FIX]/[DIAG]/docs` 등 + 본문 `증상/원인/수정/검증`, 마지막 줄
-  `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`.
+  `Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>`.
   ⚠ 모델명은 **실제로 작성한 모델**을 쓴다 — 이 줄은 귀속(attribution)이지 고정 문자열이 아니다.
   다른 모델로 작업했으면 그 이름으로 바꾸고, 이 템플릿도 함께 갱신할 것.
 - 커밋 제외(.gitignore): `.env`·`__pycache__`·`*.pyc`·`deepassist-vscode/node_modules`·`dist`·`*.vsix`.
