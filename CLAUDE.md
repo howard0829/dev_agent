@@ -16,8 +16,6 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 - **[`docs/concepts/`](docs/concepts/async-bridge-roundtrip.html)** — 흩어진 메커니즘 하나를 서사로("왜 이렇게 동작하나"). 그 영역을 **처음 만지기 전에**.
 - **[`docs/observability/`](docs/observability/turn-summary-barren.html)** — **로그를 어떻게 읽는가**(경고를 본 뒤). 턴이 비었다는 판정(barren) · 끊김 진단 · [**턴이 조용히 죽을 때**](docs/observability/sdk-stream-broken.html)(`sdk_stream_broken` — 답도 오류도 없이 멈추고 이후 무응답으로 보이는 증상). ⚠ 살아있는 문서 — 판정식·문구를 바꾸면 **같은 커밋에서**.
 - **[`docs/module-map.md`](docs/module-map.md)** — 6개 도메인 경계와 계약 카탈로그. 도메인 폴더를 작업 디렉토리로 잡으면 그 스코프 `CLAUDE.md`만 얹힌다.
-- **[`docs/reports/`](docs/reports/)** — **개발 실적 보고서**(md·html·xlsx 한 벌): 보고용 `2026-09-17_dev-report-executive`(코드·커밋 표기 없이 구조도 + 영역별 기능의 필요성·구현 내용, 논문체 · 기술 용어는 영어 원어 표기 · xlsx에 간트 2종). 커밋 해시까지 담은 상세판은 삭제됐다 — 필요하면 git 이력(`1e60fdd`)에서 복구. 회고·실적 정리용이며 설계 근거 문서가 아니다.
-  ⚠ **일정 표기는 git 이력과 다르다** — 보고 대상 과제 기간에 맞춰 **2026-01~08(확장 release 09 초)로 배치한 대외용 일정**이고, 실제 커밋은 2026-04-01~09-17이다. 세대·작업의 순서와 상대 길이만 유지했다. 실적 수치(커밋 683 · 기능 404 · 세대별 커밋)는 실측 그대로이므로 **날짜만 재배치된 것으로 읽을 것.** 에이전트 엔진은 교체 가능한 구성 요소이므로 보고서에서는 제품명 대신 **`Agent engine`**으로 표기한다(세대 ③④도 제품명이 아닌 기능 명칭).
 - **[`memory/onboarding.html`](memory/onboarding.html)** — 구조·개발환경·query 라이프사이클. ⚠ 살아있는 문서(그 문서 §11 규칙대로 갱신).
 - **[`memory/trouble_shootings/`](memory/trouble_shootings/)** — 도메인별 증상·원인·해결·**교훈**. 한 도메인 작업 전 훑을 것([양식](memory/trouble_shootings/README.md)).
 
