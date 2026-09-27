@@ -60,12 +60,16 @@
 
     if mtype == MT.USER_MESSAGE:
         if run_task and not run_task.done():
-            await bridge.send(MT.ERROR, {"code": "busy", "message": "이미 실행 중입니다"})
+            elapsed = max(0.0, time.time() - session.turn_started_at)
+            await bridge.send(MT.ERROR, {"code": "busy",
+                "message": f"이미 실행 중입니다 ({elapsed:.0f}초 경과) — 중지 버튼을 누른 뒤 다시 보내세요."})
             continue
         await _drain_retired(retired)
         session.update_from_user_message(payload)
         prompt = payload.get("prompt", "")
         run_task = asyncio.create_task(orchestrator.run(session, prompt))
+        self.load.turn_started()                                   # 부하 게이지(5편)
+        run_task.add_done_callback(lambda _t: self.load.turn_ended())
 
     elif mtype == MT.TOOL_RESULT:
         …
@@ -77,7 +81,12 @@
     <p><code>decode(data)</code>는 받은 것을 <b>“종류”와 “내용”</b> 두 개로 쪼갠다.
     모든 메시지는 <code>{"type": …, "payload": …}</code>라는 똑같은 봉투에 들어 있다(<code>protocol.py</code>).</p>
     <p><b>“이미 실행 중입니다”</b> — 앞의 턴이 아직 도는데 또 보내면 거절한다.
-    한 세션에서 AI를 두 개 동시에 돌리면 대화 맥락이 뒤엉키기 때문이다.</p>
+    한 세션에서 AI를 두 개 동시에 돌리면 대화 맥락이 뒤엉키기 때문이다.
+    문구에 <b>몇 초째인지</b>와 <b>다음 수(중지)</b>를 싣는 이유가 있다 — 진행 중인 턴이 멈춰 있으면 사용자는
+    계속 입력하는데 매번 여기서 막히고, 예전엔 이 거절이 토스트로만 떠서 채팅에 아무것도 남지 않았다(2026-09-03).
+    지금은 확장이 이 프레임을 채팅 줄로도 남긴다(8편). 서버 로그에도 WARNING으로 찍힌다 — 오래 물려 있는 턴은 멈춘 턴을 의심하라는 신호다.</p>
+    <p>마지막 두 줄은 <b>부하 게이지</b>다. 태스크가 끝나면(정상·오류·취소 어느 쪽이든) 콜백이 게이지를 내린다 —
+    태스크 수명에 맞춰야 끊김·중지로 끝난 턴이 게이지에 남지 않는다(5편 7절).</p>
     <p>마지막 줄이 이 편의 출발점이다. <code>create_task</code>는 <b>“이 일을 백그라운드로 띄우고 나는 계속 간다”</b>이다.</p>
   </div>
   <div class="box risk">
@@ -201,10 +210,18 @@ agen = query(prompt=full_prompt, options=options)       # ← AI 실행 시작
 ait = agen.__aiter__()
 
 while True:
-    …
+    if saw_result:                                       # 최종 결과를 이미 봤다면
+        gate = await self._end_gate(session, idle_seconds=…)   # 남은 일이 있나? (7절)
+        if gate is None:
+            break                                        # 없으면 여기서 끝
+        if time.monotonic() &gt;= drain_deadline:
+            break                                        # 무활동 예산 초과 — 포기(WARNING)
     msg = await ait.__anext__()                          # 다음 조각이 올 때까지 기다림
     rp = await self._translate(session, msg)             # 조각을 화면 형식으로 번역
     if rp is not None:                                   # 최종 결과 조각이면
+        if saw_result:
+            result_payload = rp                          # 두 번째 이후 = 알림에 깨어난 AI의 후속 답변
+            continue
         result_payload, saw_result = rp, True</code></pre>
   <div class="say">
     <p><code>query(...)</code>는 AI에게 질문을 던지고 <b>답이 조각조각 나오는 통로</b>를 돌려준다.
@@ -215,6 +232,9 @@ while True:
     <b>이유는 “조각을 기다리는 도중에도 다른 판단을 하기 위해서”</b>다.
     <code>async for</code>는 조각이 올 때까지 아무것도 못 하지만, 이렇게 쓰면
     “0.5초 기다려 보고, 안 오면 상태를 점검하고, 다시 기다리기”가 가능해진다.</p>
+    <p>그래서 <b>최종 답변이 나와도 반복문은 바로 끝나지 않는다.</b> 매 바퀴 머리에서 “남은 일이 있나”(<code>_end_gate</code>, 7절)를 묻고,
+    남아 있으면 계속 조각을 기다린다. 그 사이 <code>ResultMessage</code>가 <b>하나 더</b> 오면(보조 AI의 완료 알림에 깨어난 AI가 답을 이어 쓴 것)
+    그것이 최종 답변이 된다 — 7편 5절.</p>
   </div>
   <div class="box gram">
     <b><code>async for</code>가 사실은 무엇인가</b>
@@ -321,31 +341,48 @@ while True:
 <h2>7. ⑦ 마무리 판정 — “정말 끝난 게 맞나?”</h2>
 
 <p>AI가 “최종 답변”(<code>ResultMessage</code>)을 내놨다고 해서 바로 끝내면 안 된다.
-<b>그 순간에도 사용자 PC에서 파일 검색이 돌고 있을 수 있기 때문</b>이다.</p>
+<b>그 순간에도 사용자 PC에서 파일 검색이 돌고 있을 수 있고</b>, <b>AI가 띄운 보조 AI(서브에이전트)가 아직 일하고 있을 수도</b> 있기 때문이다.</p>
 
 <div class="step">
   <span class="where">deepassist/orchestrator.py <span class="sym">· Orchestrator._end_gate</span></span>
 <pre><code>@staticmethod
-def _end_gate(session):
-    """턴을 끝내도 되는지 판정. None이면 종료 가능."""
+async def _end_gate(session, *, idle_seconds=0.0):
+    """터미널 ResultMessage 이후 턴을 끝내도 되는지 판정. None이면 종료 가능."""
     if session.bridge.pending_ids:
-        return "pending"
+        return "pending"                         # ① 사용자 PC가 아직 일하고 있다
+    if session.active_agents:
+        await reconcile_missing_agents(session)  #    (알림을 놓친 보조 AI는 유예 뒤 정리)
+        if session.active_agents:
+            return "agents"                      # ② 보조 AI가 아직 일하고 있다
+    if (session.last_notification_at &gt; session.last_result_at
+            and idle_seconds &lt; _NOTIFICATION_FOLLOWUP_SECONDS):
+        return "followup"                        # ③ 완료 알림을 받은 AI가 답을 다시 쓰는 중
     return None</code></pre>
   <div class="say">
-    <p>코드는 세 줄인데 <b>설명문(독스트링)이 그 몇 배</b>다. 이 저장소에서 그런 함수는
-    “여기서 판단을 잘못해 크게 데인 적이 있다”는 뜻이다.</p>
-    <p><code>pending_ids</code>는 “사용자 PC에 부탁해 놓고 아직 답을 못 받은 일”의 목록이다.
+    <p>코드는 열 줄인데 <b>설명문(독스트링)이 그 몇 배</b>다. 이 저장소에서 그런 함수는
+    “여기서 판단을 잘못해 크게 데인 적이 있다”는 뜻이다 — 실제로 <b>두 번, 정반대 방향으로</b> 데였다.</p>
+    <p><b>①</b> <code>pending_ids</code>는 “사용자 PC에 부탁해 놓고 아직 답을 못 받은 일”의 목록이다(4편).
     비어 있지 않다 = <b>사용자 PC가 아직 이 턴을 위해 일하고 있다</b> → 기다린다.</p>
+    <p><b>②</b> <code>active_agents</code>는 “아직 살아 있는 보조 AI” 명부다(7편). 보조 AI의 완료 통지는
+    <b>이 SDK 프로세스 안에서만</b> AI에게 닿는다. 여기서 닫아 버리면 그 통지가 갈 곳이 사라진다.</p>
+    <p><b>③</b> 완료 통지가 온 뒤 AI는 <b>같은 대화 안에서 다시 깨어나 답을 이어 쓴다</b>(그래서 <code>ResultMessage</code>가 하나 더 온다).
+    “마지막 통지보다 늦은 최종 답변이 아직 없다” = 그 답이 오는 중이라는 뜻이라 기다린다.
+    다만 <code>idle_seconds</code>(마지막 SDK 메시지 이후 경과)가 3분을 넘으면 후속 답변이 없는 것으로 보고 놓아준다.</p>
+    <p>이 판정은 <b>0.5초마다 다시</b> 한다(5절의 수동 반복이 그 이유다). 무한정은 아니다 — 메인 스트림에
+    <b>아무 메시지도 없는 시간</b>이 30분을 넘거나(<code>_DRAIN_BUDGET_SECONDS</code>), 무슨 일이 있어도 1시간을 넘으면
+    (<code>_SUBAGENT_COLLECT_MAX_SECONDS</code>) 포기하고 끝낸다. 4편 브리지의 “연장은 하되 천장이 있다”와 같은 구조다.</p>
   </div>
   <div class="box risk">
-    <b>여기서 지운 기능 하나 — “서브에이전트를 기다리기”</b>
-    <p>예전에는 “AI가 띄운 보조 AI(서브에이전트)가 끝날 때까지도 기다린다”는 규칙이 있었다.
-    그런데 실제 서버에서 관찰해 보니, 최종 답변이 나온 뒤에는 <b>보조 AI의 결과를 전달할 통로 자체가 닫힌다.</b>
-    5개를 3분 넘게 기다렸다가 전부 버린 사례가 있었다 — <b>사용자 대기 시간만 3분 늘고 얻은 건 없었다.</b></p>
-    <p>그래서 그 대기를 없앴다. 독스트링에 <b>“기다려도 돌아오지 않는다”</b>고 적혀 있는 것이 그 결론이다.</p>
-    <p><b>읽는 요령</b>: 이 저장소는 <b>지운 기능의 이유를 지우지 않는다.</b>
-    “예전엔 이랬는데 이래서 없앴다”는 주석이 있으면 그건 낡은 정보가 아니라
-    <b>“되살리지 마라”는 경고</b>다.</p>
+    <b>지웠다가 되살린 기능 — “보조 AI를 기다리기”(2026-07-30 폐지 → 2026-09-16 부활)</b>
+    <p>2026-07-30에는 이 게이트가 보조 AI를 <b>기다리지 않았다.</b> 그때의 실측으로는 최종 답변이 나온 뒤엔 보조 AI의 결과를
+    전달할 통로가 닫혔고, 5개를 3분 넘게 기다렸다가 전부 버린 사례가 있었다 — 그래서 “기다려도 돌아오지 않는다”고 결론 내고 대기를 없앴다.</p>
+    <p>그런데 2026-09-16, <b>정반대 사고</b>가 났다. 보조 AI들이 전부 끝났는데 메인 AI는 “완료 알림을 기다리는 중”만 반복했다.
+    CLI를 직접 돌려 스트림을 떠 보니 — 보조 AI의 완료는 <b>같은 프로세스 안에서 <code>task_notification</code>으로 AI를 다시 깨우는 방식</b>으로만
+    돌아오는데, 첫 최종 답변에서 프로세스를 닫아 <b>그 경로를 우리가 없애고 있었다.</b> 옛 결론의 근거(“통로가 닫힌다”)는
+    <b>첫 결과에서 입력을 닫던 옛 SDK</b>의 동작이었고, 지금 SDK는 진행 중인 작업이 없을 때까지 입력을 열어 둔다.</p>
+    <p><b>읽는 요령</b>: 이 저장소는 <b>지운 기능의 이유를 지우지 않는다</b> — 그리고 <b>되살린 이유도 그 옆에 적는다.</b>
+    “기다릴 경로가 없다”처럼 SDK 버전에 종속된 판정은 버전이 바뀌면 뒤집힐 수 있다. 독스트링이 옛 판정과 새 근거를 나란히 적어 둔 것이
+    그 흔적이다. 자세한 이야기는 <a href="walkthrough-5-subagent.html">7편</a>.</p>
   </div>
 </div>
 
@@ -365,16 +402,21 @@ def _end_gate(session):
 
     log_turn_summary(session, result_payload, stopped=stopped)
 
+    for aid in list(session.active_agents.keys()):        # 남은 보조 AI 카드를 "미완"으로 마감(7편)
+        await end_subagent(session, aid, incomplete=True)
+
     try:
         for call_id, info in list(session.open_tool_calls.items()):
             …  # 아직 돌고 있는 도구 카드를 "미완"으로 마감
     except Exception:
         logger.exception("미완 pending 마감 실패 — agent_complete는 계속 진행한다")
 
+    wire_metrics = {"num_turns": src_metrics["num_turns"]} if "num_turns" in src_metrics else {}
     await session.send(MT.AGENT_COMPLETE, {
         "response": final.get("response", ""),
         "modified_files": sorted(session.modified_files),
         "diffs": session.diffs,
+        "metrics": wire_metrics,                # ← 나가는 것을 열거한다(아래 상자)
         "stopped": stopped,
     })</code></pre>
   <div class="say">
@@ -397,6 +439,16 @@ def _end_gate(session):
     <p>이건 “오류 숨기기”가 아니다. <code>logger.exception</code>은 <b>오류 전문을 그대로 남긴다.</b>
     <b>기록은 하되 더 중요한 일을 막지는 않는다</b> — 두 원칙을 함께 지키는 형태다.</p>
   </div>
+  <div class="box warn">
+    <b>와이어로 나가는 <code>metrics</code>는 <b>열거해서</b> 만든다 (2026-09-03)</b>
+    <p><code>final["metrics"]</code>에는 SDK가 준 <code>usage</code>가 통째로 들어 있다. 형태를 보장할 수 없고, 화면은 그 값을
+    <b>어디에서도 읽지 않는다.</b> 그런데 그대로 실었다가 직렬화에 실패하면 어떻게 되나 — 이 함수 맨 위에서 이미
+    <code>turn_done = True</code>라 재시도가 멱등 가드에 막히고, 예외는 태스크 밖으로 새어 조용히 회수된다.
+    결과: <b>서버 로그 0줄 + 화면은 재접속 전까지 “실행 중”</b>. 완벽한 무음이다.</p>
+    <p>그래서 <b>나가는 것만 골라 담고</b>(<code>num_turns</code> 하나), 그래도 전송이 실패하면 <b>잡아서 남기고 최소 페이로드로 한 번 더</b> 보낸다.
+    “<code>usage</code>만 지우면” 되지 않냐면 — 다음에 <code>metrics</code>에 값을 하나 더 넣을 때 같은 일이 반복된다.
+    <b>나가는 것을 열거하면 그 부류가 닫힌다.</b> 로그용 계측은 그대로다 — <code>log_turn_summary</code>가 전송보다 먼저 같은 dict의 <code>usage</code>를 읽는다.</p>
+  </div>
 </div>
 
 <h2>9. 턴이 끝난 뒤 남는 것 — 요약 한 줄</h2>
@@ -411,6 +463,8 @@ def _end_gate(session):
 <tr><td><code>turn_failed_tool_ids</code></td><td>실패한 도구들 — <b>실패한 시도를 “활동”으로 세면 안 되므로</b> 따로 관리</td></tr>
 <tr><td><code>turn_agents_spawned</code> / <code>turn_harvests</code></td><td>보조 AI를 띄웠는데 결과를 <b>한 번도 안 읽었는지</b></td></tr>
 <tr><td><code>turn_failed_paths</code></td><td>없는 경로를 몇 번이나 반복해서 두드렸나</td></tr>
+<tr><td><code>turn_notifications</code> / <code>last_notification_at</code></td><td>보조 AI의 완료 알림이 몇 건 왔고, AI가 <b>그 뒤에</b> 답을 다시 썼는지
+    (<code>last_result_at</code>과 비교 — 7편)</td></tr>
 </tbody>
 </table>
 
@@ -434,7 +488,7 @@ def _end_gate(session):
 <tr><td>조립</td><td><code>_build_options</code></td><td>내장 도구를 끄고 <b>위임 도구로 갈아 끼운다</b>. 이 프로젝트의 정체성</td></tr>
 <tr><td>번역</td><td><code>_translate</code></td><td>SDK를 믿지 않고 <b>이름과 <code>getattr</code>로 방어적으로</b> 읽는다</td></tr>
 <tr><td>글자</td><td><code>textstream</code></td><td>두 경로로 오는 텍스트를 <b>한 곳에서 중복 없이</b> 발송</td></tr>
-<tr><td>판정</td><td><code>_end_gate</code></td><td>사용자 PC가 아직 일하고 있으면 <b>기다린다</b></td></tr>
+<tr><td>판정</td><td><code>_end_gate</code></td><td>사용자 PC·보조 AI·후속 답변 중 하나라도 남아 있으면 <b>기다린다</b>(무활동 30분·절대 1시간 상한)</td></tr>
 <tr><td>종료</td><td><code>finish_turn</code></td><td><b>어떤 경로로 끝나든 정확히 한 번</b>. 정리 실패가 이걸 막으면 안 된다</td></tr>
 </tbody>
 </table>

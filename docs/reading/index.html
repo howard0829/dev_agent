@@ -16,7 +16,7 @@
   코드 어디를 어떤 순서로 지나가는지를 <b>고등학생이 읽을 수 있는 수준</b>으로 풀어 쓴 문서 묶음이다.
   파이썬·타입스크립트를 배운 적이 없어도 끝까지 따라올 수 있게 문법은 나올 때마다 그 자리에서 설명한다.</p>
   <div class="meta">
-    <span class="tag">대상 <b>서버 7,800줄 · 클라이언트 9,500줄</b></span>
+    <span class="tag">대상 <b>서버 8,800줄 · 클라이언트 10,800줄</b></span>
     <span class="tag">문서 <b>12편</b></span>
     <span class="tag">전제지식 <b>없음</b></span>
   </div>
@@ -67,9 +67,9 @@ AI가 파일을 읽고 고치고 명령을 실행해서 일을 처리한다.</p>
 <table>
 <thead><tr><th>이름</th><th>어디서 도는가</th><th>무슨 언어</th><th>맡은 일</th></tr></thead>
 <tbody>
-<tr><td><b>서버</b><br><code>deepassist/</code></td><td>회사 우분투 서버 1대<br>(여러 사람이 같이 씀)</td><td>Python<br>약 5,500줄</td>
+<tr><td><b>서버</b><br><code>deepassist/</code></td><td>회사 우분투 서버 1대<br>(여러 사람이 같이 씀)</td><td>Python<br>약 6,500줄</td>
     <td>AI를 실행하고, AI가 시키는 일을 사용자 PC로 넘기고, 결과를 화면 형식으로 번역</td></tr>
-<tr><td><b>클라이언트</b><br><code>deepassist-vscode/</code></td><td>사용자 각자의 노트북<br>(Windows 또는 Linux)</td><td>TypeScript<br>약 7,000줄<br>+ 화면 JS 2,500줄</td>
+<tr><td><b>클라이언트</b><br><code>deepassist-vscode/</code></td><td>사용자 각자의 노트북<br>(Windows 또는 Linux)</td><td>TypeScript<br>약 8,100줄<br>+ 화면 JS 2,700줄</td>
     <td>채팅 화면을 그리고, 서버가 부탁한 파일 읽기·수정·명령 실행을 <b>실제로</b> 수행</td></tr>
 <tr><td><b>지식 검색</b><br><code>rag/</code></td><td>서버 안</td><td>Python<br>약 2,300줄</td>
     <td>사내 문서를 의미로 검색해 주는 자기완결 부품. AI에게는 검색 도구 하나로 노출된다</td></tr>
@@ -122,7 +122,7 @@ AI가 파일을 읽고 고치고 명령을 실행해서 일을 처리한다.</p>
   <a class="card" href="walkthrough-5-subagent.html">
     <span class="num">07</span>
     <b>서브에이전트 — AI가 부하 직원을 부릴 때</b>
-    <span>“띄우기”와 “받아오기”는 다른 일이다. 가장 오래 반복된 사고의 정체.</span>
+    <span>띄우기·완료 알림·기다리기는 다른 일이다. 가장 오래 반복된 사고 — 그리고 정반대로 한 번 더 난 사고의 정체.</span>
   </a>
   <a class="card" href="walkthrough-6-webview.html">
     <span class="num">08</span>

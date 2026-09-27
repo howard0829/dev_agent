@@ -266,6 +266,7 @@ const providerConfig = {
     return {
         "base_url": env.get("ANTHROPIC_BASE_URL", ""),
         "model": env.get("ANTHROPIC_MODEL", ""),
+        "small_model": env.get("ANTHROPIC_SMALL_FAST_MODEL", ""),
         "auth_token": mask(env.get("ANTHROPIC_AUTH_TOKEN", "")),
         "api_key": mask(env.get("ANTHROPIC_API_KEY", "")),
         "custom_headers": headers.split(":")[0] if headers else "",   # 이름만, 값은 버린다
@@ -303,11 +304,23 @@ const providerConfig = {
     provider, target = llm_registry.resolve(session.provider_config)
     if not target.model:
         target = dataclasses.replace(target, model=config.DEEPASSIST_MODEL)   # 최종 폴백
+    if not target.model:
+        logger.warning("실행 모델이 비었다 — 클라 설정·프로바이더 .env·DEEPASSIST_MODEL이 모두 비어 있다 …")
     return provider, target</code></pre>
 
 <p>사용자 입력 → 프로바이더별 <code>.env</code> → 마지막으로 <code>DEEPASSIST_MODEL</code>.
 <b>왜 마지막 폴백까지 두나?</b> 모델 이름이 비면 SDK가 <b>기본 Anthropic 모델 이름</b>을 요청하는데,
 통역사에 그런 이름이 없어 404가 난다. 사용자는 원인을 알 수 없다.</p>
+
+<div class="box warn">
+  <b>그런데 그 최종 폴백에도 하드코딩 기본값은 없다 (2026-09-03)</b>
+  <p>예전엔 <code>DEEPASSIST_MODEL</code>에 특정 배포의 모델명이 <b>코드에</b> 기본값으로 박혀 있었다. 그 이름을 서빙하지 않는
+  통역사에 붙으면 “설정한 적 없는 모델”로 404가 나는데, <b>그 이름이 어디서 왔는지</b>를 <code>.env</code>가 아니라 소스 코드까지
+  내려가야 찾을 수 있었다.</p>
+  <p>지금은 비면 <b>빈 값 그대로</b> 나가되 위 경고를 남겨 <code>.env</code>/설정 패널을 보게 만든다. 주석의 판단:
+  “여기서 임의의 모델명을 채워 넣지 말 것 — 그건 오설정을 <b>‘모르는 모델로 도는’ 상태로 바꿔 감추는 것</b>이다.”
+  <code>OPENAI_*</code>가 이미 같은 규칙이다 — <b>“<code>.env</code>가 비면 UI도 빈칸”</b>이 성립해야 오설정이 즉시 드러난다.</p>
+</div>
 
 <div class="box gram">
   <b><code>dataclasses.replace(target, model=…)</code></b>
@@ -330,6 +343,15 @@ const providerConfig = {
    → 그 결과물(vsix)을 사용자가 설치</code></pre>
   <p>그래서 <b>서버를 옮기면 확장을 다시 빌드해 배포</b>해야 한다. 불편해 보이지만,
   주소를 소스 코드에 직접 적어 두면 <b>주소가 두 곳으로 갈라져 한쪽만 고치게 된다.</b></p>
+</div>
+
+<div class="box warn">
+  <b>주소가 비면 게시를 거부한다 (2026-09-14)</b>
+  <p><code>.env</code>의 <code>GTAS_SERVER_URL</code>이 비어 있어도 <b>빌드는 성공한다</b> — 그리고 그 vsix를 받은 사람의 PC에서만
+  “서버 주소 없음”이 난다. 실제로 그렇게 게시된 적이 있어, 지금 <code>build_client.sh</code>는 <b>주소가 안 구워진 vsix의 게시를 거부</b>한다
+  (빌드만은 <code>--no-publish</code>로, 강행은 <code>--allow-no-url</code>로만). 막는 것은 게시뿐이고 빌드 자체는 막지 않는다.</p>
+  <p>판정 구간(<code>URLGUARD-BEGIN~END</code>)은 <code>tests/test_client_url_guard.py</code>가 <b>잘라내 그대로 실행</b>하므로 마커를 지우면 안 된다.
+  10편의 게시 절차(<code>PUBLISH-BEGIN~END</code>)와 같은 방식이다 — 셸 스크립트의 판단을 파이썬 테스트가 감시한다.</p>
 </div>
 
 <div class="step">

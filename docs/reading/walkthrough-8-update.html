@@ -67,6 +67,9 @@ mv -f "$DIST_DIR/latest.json.tmp" "$DIST_DIR/latest.json"</code></pre>
     <p>그리고 <b>게시가 기본 동작</b>이다(끄려면 <code>--no-publish</code>).
     주석의 이유: <b>“빌드했는데 아무에게도 안 나간다”가 없어지도록.</b>
     <b>가장 흔한 실수를 기본값으로 막은 것</b>이다.</p>
+    <p>같은 이유로 <b>주소가 안 구워진 vsix는 게시를 거부</b>한다(2026-09-14). <code>.env</code>의 <code>GTAS_SERVER_URL</code>이 비면
+    빌드는 성공하지만 증상은 받은 사람 PC에서만 난다 — 그래서 게시 단계에서 막고, 강행은 <code>--allow-no-url</code>로만 한다.
+    판정 구간은 <code>tests/test_client_url_guard.py</code>가 감시한다(6편 8절).</p>
   </div>
 </div>
 

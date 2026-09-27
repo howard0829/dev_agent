@@ -126,3 +126,4 @@ footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
   color:var(--faint);font-size:.85rem}
 .pager{display:flex;justify-content:space-between;gap:1rem;margin-top:2.4rem;
   padding-top:1.2rem;border-top:1px solid var(--border);font-size:.9rem}
+pre.diagram{line-height:1.35;font-size:.8rem}

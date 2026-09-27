@@ -15,9 +15,9 @@
   <span class="kick">READING GUIDE · 07</span>
   <h1>서브에이전트 — AI가 부하 직원을 부릴 때 벌어지는 일</h1>
   <p class="lede">AI는 큰 일을 만나면 <b>자기 복제본(보조 AI)을 여러 개 띄워</b> 나눠서 시킨다.
-  그런데 <b>띄우는 것과 결과를 받아오는 것은 완전히 다른 일</b>이고,
-  이 프로젝트에서 가장 오래 반복된 사고가 정확히 그 틈에서 났다.
-  “AI가 하겠다고만 하고 아무것도 안 했다”는 신고의 정체가 이 이야기다.</p>
+  그런데 <b>띄우는 것·완료를 알아채는 것·결과를 받는 것은 전부 다른 일</b>이고,
+  이 프로젝트에서 가장 오래 반복된 사고가 정확히 그 틈에서 났다 — 그리고 2026-09-16에는
+  <b>정반대 방향</b>으로 한 번 더 났다. “AI가 하겠다고만 하고 아무것도 안 했다”는 신고의 정체가 이 이야기다.</p>
   <div class="meta">
     <span class="tag">서버 <b>subagent.py · orchestrator.py · transcript.py · turn_summary.py</b></span>
     <span class="tag">선행 <b><a href="walkthrough-1-turn.html">03 턴 하나의 일생</a></b></span>
@@ -33,7 +33,9 @@
   <p>여기까지는 좋다. 문제는 <b>팀장이 보고서를 받아 읽어야 한다는 것</b>이다.
   팀장이 “결과가 모이는 대로 정리하겠습니다”라고 말하고 <b>퇴근해 버리면</b>,
   팀원 6명의 하루가 통째로 버려진다.</p>
-  <p><b>이 저장소에서 실제로 반복된 사고가 정확히 그것이다.</b></p>
+  <p>그런데 반대 사고도 있다. <b>팀원들은 다 끝났는데 보고서가 팀장 책상에 오지 않는다.</b>
+  팀장은 “아직 기다리는 중입니다”만 반복한다 — 보고서를 전달하는 통로를 <b>우리가 닫아 버렸기</b> 때문이다.</p>
+  <p><b>이 저장소에서 실제로 반복된 사고가 정확히 이 둘이다.</b></p>
 </div>
 
 <div class="box warn">
@@ -42,14 +44,14 @@
   이 프로젝트가 하는 일은 딱 두 가지다.</p>
   <ul>
     <li><b>관측</b> — 지금 누가 돌고 있는지 보고 화면에 표시한다</li>
-    <li><b>흐름 제어</b> — 결과가 버려지지 않도록 안전망을 친다</li>
+    <li><b>흐름 제어</b> — 결과가 버려지지 않도록 <b>턴 종료를 미룬다</b></li>
   </ul>
   <p><code>subagent.py</code> 주석에 이렇게 적혀 있다:
   <b>“여기 있는 함수는 관측과 표시만 한다.”</b>
   이건 루트 <code>CLAUDE.md</code>의 “SDK가 이미 하는 일을 재구현하지 말 것” 규칙을 지킨 결과다.</p>
 </div>
 
-<h2>1. ★ 핵심 함정 — “띄우기”와 “받아오기”는 다른 도구다</h2>
+<h2>1. ★ 첫 번째 함정 — “띄우기”와 “받아오기”는 다른 도구다</h2>
 
 <div class="step">
   <span class="where">deepassist/subagent.py <span class="sym">· 도구 이름 목록</span></span>
@@ -71,7 +73,7 @@ _SUBAGENT_READ_TOOLS = ("TaskOutput", "TaskGet", "AgentOutput")</code></pre>
     “버전을 확인해서 분기”하는 대신 <b>둘 다 허용</b>하는 쪽을 택했다.</p>
   </div>
   <div class="box risk">
-    <b>반복 재발한 사고 — 뽑기만 승인하고 받아오기를 막았다</b>
+    <b>반복 재발한 사고 — 뽑기만 승인하고 받아오기를 막았다 (2026-07-26 ~ 07-30)</b>
     <p>3편에서 본 <code>_build_options</code>는 “AI가 쓸 수 있는 도구 목록”을 만든다.
     거기에 <b>“팀원 뽑기”만 넣고 “보고서 받아오기”를 빼면</b> 어떻게 될까?</p>
     <p>AI는 팀원을 6명 띄운다. 그리고 <b>보고서를 읽을 수단이 없다.</b>
@@ -88,11 +90,16 @@ else:
 </div>
 
 <div class="box warn">
-  <b>왜 <code>TaskList</code>가 특별히 중요한가</b>
-  <p>보고서를 받으려면 <b>“누구에게 시켰는지” 번호를 알아야</b> 한다. 그런데 팀원을 띄운 직후
-  그 번호를 받지 못하는 경우가 있었다. 번호를 모르면 보고서도 못 받는다.</p>
-  <p><code>TaskList</code>는 <b>번호를 몰라도 “내가 시킨 일 목록”을 통째로 보여 준다.</b>
-  그래서 주석이 <b>“<code>TaskList</code>가 핵심이다 — id를 몰라도 자기 작업을 열거할 수 있다”</b>, 그러므로 <b>“열거 경로를 반드시 열어둔다”</b>고 적었다.</p>
+  <b>정정(2026-09-16) — 회수 도구는 승인해 두지만, 현행 CLI에서 산출물은 그 도구로 오지 않는다</b>
+  <p>위 목록의 <code>TaskList</code>·<code>TaskOutput</code>은 한때 “번호를 몰라도 내 작업을 열거하고 읽는”
+  회수 경로의 핵심이었다(2026-07-30). 그런데 현행 CLI(2.1.272 실측)에서 이 도구들은 <b>작업 보드용</b>이라
+  서브에이전트를 보지 못한다 — 완료한 팀원을 물어도 <code>No tasks found</code>다.</p>
+  <p>산출물은 <b>완료 알림</b>(<code>task_notification</code>)으로 돌아온다(3절). 그래서 AI에게 주는 지침(<code>prompts.py</code>)은
+  이제 <b>“<code>TaskList</code>·<code>TaskOutput</code>으로 조회하려 하지 마라”</b>고 정반대로 적혀 있고,
+  승인 목록은 <b>옛 CLI(동기 실행)와 이름 변형에 대비해</b> 그대로 둔다 — 존재하지 않는 이름은 무해하다.</p>
+  <p><b>교훈</b>: 하네스가 모델에게 주는 도구 설명(“완료되면 알림이 온다”)이 우리 프롬프트(“<code>TaskOutput</code>으로 회수하라”)와
+  <b>맞서면 진다.</b> 프롬프트는 하네스의 실제 동작과 일치시켜야 한다.
+  <code>subagent.py</code>의 “<code>TaskList</code>가 핵심이다”라는 주석은 그 시절의 기록이다 — <b>코드 주석도 낡는다</b>(4편에서 본 “6개” 주석과 같은 부류).</p>
 </div>
 
 <h2>2. 관측 — 지금 누가 돌고 있나</h2>
@@ -109,7 +116,8 @@ else:
         return                                  # 멱등 — 같은 걸 두 번 세지 않는다
     label = subagent_label(block)
     session.active_agents[aid] = {"name": label, "start": time.monotonic(),
-                                  "tool_count": 0, "background": False, "acked": False}
+                                  "tool_count": 0, "background": False, "acked": False,
+                                  "task_id": None, "missing_since": None}
     session.turn_agents_spawned += 1
     await session.send(MT.AGENT_ACTIVITY, {
         "event": "start", "agent_id": aid, "name": label,
@@ -117,7 +125,9 @@ else:
     })</code></pre>
   <div class="say">
     <p><code>session.active_agents</code>가 <b>“지금 살아 있는 팀원 명부”</b>다.
-    번호(<code>aid</code>)를 열쇠로 이름·시작 시각·도구 사용 횟수를 기록한다.</p>
+    <b>도구 호출 번호</b>(<code>aid</code>)를 열쇠로 이름·시작 시각·도구 사용 횟수를 기록한다.</p>
+    <p>비어 있는 칸 둘이 3절의 복선이다. <code>task_id</code>에는 나중에 CLI가 알려 주는 <b>작업 번호</b>가 묶이고,
+    <code>missing_since</code>는 “살아있는 작업 목록에서 언제부터 사라졌나” — 알림을 놓친 팀원을 정리하는 근거다.</p>
     <p><code>AGENT_ACTIVITY</code> 메시지가 화면으로 나가서 “실행 중인 에이전트” 패널에 표시된다(8편).</p>
   </div>
   <div class="box gram">
@@ -129,29 +139,149 @@ else:
   </div>
 </div>
 
-<h2>3. ★ 가장 미묘한 판정 — “다 했다”와 “띄웠다”를 구별하기</h2>
+<h2>3. ★ 완료는 어떻게 오나 — 알림 기반 라이프사이클</h2>
+
+<p>팀원을 띄우면 <b>즉시 “성공”이라는 응답</b>이 돌아온다(4절의 접수증). 그럼 진짜 완료는 어디로 오나?
+2026-09-16에 CLI를 직접 돌려 스트림을 떠 본 결과가 이것이다.</p>
+
+<pre class="diagram"><code>Agent 도구 호출 ─▶ ToolResult "Async agent launched… You will be notified"  (0.1s — 접수증)
+                     │
+                     ├─ task_started             { tool_use_id ↔ task_id }        ← 번호를 묶는다
+                     ├─ task_progress            { description, usage }          ← 진행 신호(여러 번)
+                     ├─ task_updated             { status }                       ← 요약이 없다 — 무시
+                     ├─ task_notification        { status, summary }              ← ★ 진짜 종료. summary = 최종 발화
+                     └─ background_tasks_changed { tasks: [살아있는 것 전부] }    ← 대조용 목록
+                     │
+                     ▼
+        알림이 **같은 CLI 프로세스 안에서** 메인 AI를 다시 깨운다
+        → AI가 알림을 읽고 답을 이어 쓴다 → ResultMessage가 **하나 더** 온다</code></pre>
+
+<div class="box risk">
+  <b>이 그림이 뒤집은 것 — 프로세스를 먼저 닫으면 알림이 갈 곳이 없다</b>
+  <p>알림은 <b>같은 프로세스 안에서만</b> AI에게 닿는다. 첫 최종 답변(<code>ResultMessage</code>)을 받자마자 SDK를 닫으면
+  그 경로가 통째로 사라진다. 다음 턴에 대화를 이어 붙여도(<code>resume</code>) CLI는 그 팀원을
+  “이전 세션이 끝나기 전에 못 마쳤음(<code>stopped</code>)”으로만 알고, AI는 “아직 실행 중이라 알림을 기다리겠습니다”를
+  <b>영원히 반복</b>한다 — 사용자 신고의 문장 그대로다.</p>
+  <p>이 저장소는 2026-07-30에 “최종 답변 뒤에는 결과가 올 통로가 없다”고 결론 내고 팀원 대기를 없앴었다.
+  그 근거는 <b>첫 결과에서 입력을 닫던 옛 SDK</b>의 동작이었고, 지금 SDK는 진행 중인 작업이 없을 때까지 입력을 열어 둔다.
+  <b>“기다릴 경로가 없다”는 SDK 버전에 종속된 판정</b>이었다.</p>
+</div>
+
+<div class="step">
+  <span class="where">deepassist/orchestrator.py <span class="sym">· _translate</span>(태스크 이벤트 분기)</span>
+<pre><code>_TASK_EVENT_SUBTYPES = frozenset((
+    "task_started", "task_progress", "task_notification", "task_updated",
+    "background_tasks_changed"))
+
+subtype = getattr(msg, "subtype", None)
+if subtype in _TASK_EVENT_SUBTYPES:
+    data = getattr(msg, "data", None)
+    if not isinstance(data, dict):                 # 전용 클래스가 data를 안 주는 SDK 대비
+        data = {k: getattr(msg, k, None) for k in ("task_id", "tool_use_id", "status", "summary", …)}
+    if subtype == "task_started":
+        await note_task_started(session, data)
+    elif subtype == "task_progress":
+        await note_task_progress(session, data)
+    elif subtype in ("task_notification", "task_updated"):
+        await note_task_terminal(session, data, source=subtype)
+    elif subtype == "background_tasks_changed":
+        note_background_tasks(session, data)
+    return None</code></pre>
+  <div class="say">
+    <p>3편에서 본 <code>_translate</code>의 방어 패턴이 그대로다 — <b>클래스 이름이 아니라 <code>subtype</code>으로</b> 분기한다.
+    같은 이벤트가 SDK 버전에 따라 <code>SystemMessage</code>로도, 전용 클래스(<code>TaskNotificationMessage</code>)로도 오기 때문이다.
+    두 형태를 <b>모두 실측</b>했고, 어느 쪽이 와도 같은 함수로 간다.</p>
+    <p>예전 코드는 이 서브타입들을 <b>“미분류 메시지”로 흘려보냈다.</b> 종료를 <code>Agent</code> 도구 결과로만 기다리니
+    팀원이 다 끝나도 명부가 비지 않았고, 턴이 끝날 때 전부 “미완”으로 마감됐다.</p>
+  </div>
+</div>
+
+<div class="step">
+  <span class="where">deepassist/subagent.py <span class="sym">· note_task_started · note_task_terminal</span>(개요)</span>
+<pre><code>_BG_TASK_TERMINAL = {"completed": "done", "failed": "error", "stopped": "stopped", "killed": "stopped"}
+
+async def note_task_started(session, data):
+    aid = _find_agent(session, tool_use_id=data.get("tool_use_id"))
+    if aid is None:                                     # 스폰을 못 본 번호 = SendMessage로 재개한 팀원
+        …  session.active_agents[aid] = {…, "task_id": task_id, "background": True, …}
+    info["task_id"] = data.get("task_id")               # 도구 호출 번호 ↔ 작업 번호
+
+async def note_task_terminal(session, data, *, source):
+    if source == "task_updated":
+        return                                          # 요약이 없다 — notification이 산출물을 든다
+    aid = _find_agent(session, tool_use_id=…, task_id=…)
+    if aid is None:
+        logger.info("추적 밖 태스크 종료 알림: …")           # 지난 턴 팀원의 사후 통지 등
+        return
+    await end_subagent(session, aid, notified=str(data.get("status")),
+                       summary=str(data.get("summary") or ""))</code></pre>
+  <div class="say">
+    <p><b>번호가 두 개</b>다. 우리가 명부의 열쇠로 쓰는 <b>도구 호출 번호</b>(<code>tool_use_id</code>)와 CLI가 붙이는
+    <b>작업 번호</b>(<code>task_id</code>). <code>task_started</code>가 둘을 묶어 주고, 이후 알림은 어느 번호로 와도
+    <code>_find_agent</code>가 찾는다.</p>
+    <p><b>모르는 번호로 <code>task_started</code>가 오면 새 팀원으로 등록</b>한다. AI가 <code>SendMessage</code>로 지난 턴의 팀원을
+    다시 깨운 경우가 그렇다 — 등록하지 않으면 종료 게이트(5절)가 그 팀원을 모르고 턴을 닫아 <b>다시 깨운 팀원이 또 죽는다.</b></p>
+    <p><code>task_updated</code>는 <b>일부러 무시</b>한다. 상태만 있고 요약이 없는데, 실측 순서가 <code>updated → notification</code>(0.1초 간격)이라
+    여기서 마감하면 <b>바로 뒤에 오는 산출물을 버린다.</b></p>
+  </div>
+</div>
+
+<div class="box warn">
+  <b>알림을 놓친 팀원 — 목록 대조로 유예 뒤 정리한다</b>
+  <pre><code>_BG_RECONCILE_GRACE_SECONDS = 5.0
+
+def note_background_tasks(session, data):          # background_tasks_changed
+    live = {t["task_id"] for t in data["tasks"]}
+    for info in session.active_agents.values():
+        if info["task_id"] in live:
+            info["missing_since"] = None
+        elif info["missing_since"] is None:
+            info["missing_since"] = time.monotonic()      # 사라진 시각만 적어 둔다
+
+async def reconcile_missing_agents(session):        # _end_gate가 폴링마다 부른다
+    for aid, info in list(session.active_agents.items()):
+        if info["missing_since"] and now - info["missing_since"] &gt;= _BG_RECONCILE_GRACE_SECONDS:
+            await end_subagent(session, aid, incomplete=True,
+                               reason="background_tasks_changed 목록에서 사라졌으나 종료 알림 없음")</code></pre>
+  <p><code>background_tasks_changed</code>는 “지금 살아 있는 작업 <b>전부</b>”를 실어 온다(개별 사건이 아니라 <b>수위</b> 신호다).
+  명부에는 있는데 이 목록에서 사라졌다면 알림을 놓친 것이다. 다만 <b>바로 마감하지 않는다</b> — 실측 순서가
+  <code>changed → notification</code>이라 즉시 마감하면 알림에 실린 요약(산출물)을 놓친다. 그래서 사라진 시각만 적어 두고
+  <b>5초 유예</b> 뒤에 미완으로 정리한다. 이것이 없으면 “알림이 영영 안 오는 병리적 경우”에 턴이 무한정 열린다.</p>
+</div>
+
+<h2>4. “접수증”을 완료로 세지 않기 — 종료 신호는 셋이다</h2>
 
 <div class="box risk">
   <b>1초 만에 돌아온 “성공”은 성공이 아니다</b>
   <p>팀원을 띄우면 <b>즉시 “성공”이라는 응답이 돌아온다.</b> 그런데 그건
   <b>“보고서를 다 썼다”가 아니라 “일을 시작했습니다”라는 접수증</b>이다(영어로 ack).</p>
-  <p>이걸 완료로 세면 명부가 비고, <b>턴이 끝나 버린다.</b> 그러면 모델이 보고서를 받을 기회를 잃는다.
+  <p>이걸 완료로 세면 명부가 비고, <b>턴이 끝나 버린다.</b> 그러면 알림이 갈 곳이 사라진다(3절).
   로그에는 “서브에이전트 4개 완료”라고 찍히는데 답변은 예고문뿐인 <b>모순된 상황</b>이 된다.</p>
 </div>
 
 <div class="step">
-  <span class="where">deepassist/subagent.py <span class="sym">· 판정 기준과 end_subagent</span></span>
+  <span class="where">deepassist/subagent.py <span class="sym">· end_subagent</span>(판정 부분)</span>
 <pre><code>_SUBAGENT_ACK_SECONDS = 1.0
 
-is_ack = (result_block is not None and not is_err and not incomplete
+is_ack = (result_block is not None and not is_err and not incomplete and notified is None
           and dur &lt; _SUBAGENT_ACK_SECONDS)
-status = ("error" if is_err else "background-ack" if is_ack
-          else "incomplete" if incomplete else "done")</code></pre>
+if notified is not None:                                  # ② 완료 알림으로 끝났다
+    status = _BG_TASK_TERMINAL.get(str(notified), "incomplete")
+    session.turn_notifications += 1
+    session.last_notification_at = time.monotonic()
+else:                                                     # ① 도구 결과 / ③ 턴 종료 flush
+    status = ("error" if is_err else "background-ack" if is_ack
+              else "incomplete" if incomplete else "done")</code></pre>
   <div class="say">
-    <p>판정 기준이 <b>“걸린 시간”</b>이다. 진짜 검토는 최소 몇 초가 걸린다 —
-    <b>1초 안에 끝나는 것은 접수증뿐</b>이다.</p>
-    <p>상태가 네 가지로 갈린다: <code>error</code>(실패) · <code>background-ack</code>(접수증) ·
-    <code>incomplete</code>(끝내 못 받음) · <code>done</code>(진짜 완료).</p>
+    <p>독스트링이 종료 신호를 셋으로 정리한다. <b>①</b> <code>Agent</code> 도구 결과 — 동기 실행이거나 옛 CLI의 자연 완료.
+    <b>②</b> 완료 알림 — 현행 CLI의 정상 경로(<code>notified</code>=CLI 상태, <code>summary</code>=최종 발화).
+    <b>③</b> 턴 종료 flush(<code>incomplete=True</code>) — 예산 초과·중지·목록에서 사라짐처럼 결과를 알 수 없는 경우.</p>
+    <p>①에서 접수증을 가르는 기준은 <b>“걸린 시간”</b>이다. 진짜 검토는 최소 몇 초가 걸린다 —
+    <b>1초 안에 끝나는 것은 접수증뿐</b>이다. <code>_translate</code>는 1초 미만의 성공 결과를 만나면
+    <code>end_subagent</code>를 부르지 않고 <code>note_background_ack</code>로 “띄웠다”만 표시해 명부에 살려 둔다.</p>
+    <p>상태는 <code>error</code>(실패) · <code>background-ack</code>(접수증) · <code>incomplete</code>(끝내 못 받음) ·
+    <code>done</code>(진짜 완료) · <code>stopped</code>(알림이 중단을 알림)로 갈린다.
+    <b>모르는 알림 상태는 <code>incomplete</code></b>로 둔다 — 결과를 알 수 없는 것을 완료로 단정하지 않는다.</p>
   </div>
   <div class="box risk">
     <b>왜 “요청 인자”로 판정하면 안 되나 — 2026-07-29에 한 실수</b>
@@ -175,36 +305,143 @@ status = ("error" if is_err else "background-ack" if is_ack
   <b>로그에서 두 경우를 가를 수 없으면 그 로그는 원인을 못 찾는다.</b></p>
 </div>
 
-<h2>4. 안전망 3중 — 산출물은 세 경로로 들어온다</h2>
+<h2>5. ★ 종료 게이트 — 알림이 올 때까지 턴을 열어 둔다</h2>
 
-<p>모델이 보고서를 안 읽고 끝냈다면, 서버가 대신 모은다.
-그런데 <b>보고서가 도착하는 경로가 하나가 아니다</b> — 하나만 보면 나머지 형태에서 0건이 된다.</p>
+<p>3편 7절의 <code>_end_gate</code>가 여기서 완성된다. 최종 답변을 봤어도 <b>세 가지 중 하나라도 남아 있으면</b> 턴을 끝내지 않는다.</p>
+
+<div class="step">
+  <span class="where">deepassist/orchestrator.py <span class="sym">· _end_gate · run</span>(drain 부분)</span>
+<pre><code>_DRAIN_BUDGET_SECONDS = 1800.0            # 터미널 뒤 **무활동** 허용 — 메인 스트림에 메시지가 올 때마다 연장
+_SUBAGENT_COLLECT_MAX_SECONDS = 3600.0    # 연장의 절대 상한
+_NOTIFICATION_FOLLOWUP_SECONDS = 180.0    # 알림 뒤 후속 답변을 기다리는 무활동 상한
+
+async def _end_gate(session, *, idle_seconds=0.0):
+    if session.bridge.pending_ids:
+        return "pending"                                         # ① 위임 왕복 진행 중(4편)
+    if session.active_agents:
+        await reconcile_missing_agents(session)
+        if session.active_agents:
+            return "agents"                                      # ② 서브에이전트 진행 중
+    if (session.last_notification_at &gt; session.last_result_at
+            and idle_seconds &lt; _NOTIFICATION_FOLLOWUP_SECONDS):
+        return "followup"                                        # ③ 알림 뒤 후속 답변이 오는 중
+    return None
+
+# run() — ResultMessage payload를 받았을 때
+if rp is not None:
+    if saw_result:
+        result_payload = rp                  # ★ 두 번째 이후 ResultMessage = 알림에 깨어난 AI의 후속 답변
+        continue                             #    → 이것이 최종 답변이 된다
+    result_payload, saw_result = rp, True
+    drain_hard_deadline = time.monotonic() + _SUBAGENT_COLLECT_MAX_SECONDS
+    _extend_drain()                          # drain_deadline = min(now + 1800, hard)
+    if session.active_agents or session.bridge.pending_ids:
+        await session.send(MT.STATUS_UPDATE,
+                           {"message": f"서브에이전트 {n}개의 완료를 기다리는 중입니다…"})</code></pre>
+  <div class="say">
+    <p>순서가 곧 우선순위다. <b>①</b> 사용자 PC의 도구 왕복 → <b>②</b> 팀원 → <b>③</b> 팀원이 다 끝난 뒤 AI가 알림을 읽고 쓰는 <b>후속 답변</b>.</p>
+    <p>③이 왜 따로 있나 — <b>첫 구현의 테스트가 정확히 여기서 실패했다.</b> 마지막 팀원이 끝난 직후 게이트를 열면
+    AI가 알림을 읽고 답을 다시 쓰기 <b>전에</b> 프로세스가 닫혀, 사용자는 예고문만 받는다.
+    “마지막 알림보다 늦은 최종 답변이 아직 없다”가 그 답이 오는 중이라는 신호다.
+    다만 알림 뒤 3분 동안 아무 메시지도 없으면 후속 답변이 없는 것으로 보고 놓아준다.</p>
+    <p><b>후속 <code>ResultMessage</code>를 최종 답변으로 갈아 끼우는 것</b>이 두 번째 요점이다. 옛 코드는 이것을
+    “뒤늦게 도착한 팀원 산출물”로 오인해 따로 모았다 — 실제로는 <b>AI가 산출물을 이미 종합한 답변</b>이다.
+    텍스트는 이미 화면에 흘러갔고, 화면은 <code>agent_complete.response</code>가 마지막 발화와 같으면 중복 표시하지 않는다(8편).</p>
+    <p>사용자에게도 상태를 알린다 — 아무 설명 없이 몇 분을 기다리게 하지 않기 위해서다.</p>
+  </div>
+  <div class="box why">
+    <b>“무활동 연장” — 4편의 heartbeat와 같은 사상</b>
+    <pre><code>rp = await self._translate(session, msg)
+if saw_result:
+    _extend_drain()          # 무엇이든 도착했다 = CLI·서브에이전트가 살아 있다 → 창을 다시 연다(천장까지만)</code></pre>
+    <p>예산이 <b>고정</b>이던 시절, 팀원 6명이 <b>순차로</b> 끝나는 동안(각각 수 분)
+    첫 예산이 만료돼 <b>뒤쪽 작업이 통째로 버려졌다.</b></p>
+    <p>지금은 <b>메인 스트림에 메시지가 하나 올 때마다 시계를 다시 돌린다.</b> 대신 무한 연장을 막는
+    <b>절대 상한</b>(1시간)이 있다. 4편의 브리지 heartbeat와 <b>똑같은 구조</b>다 —
+    <b>연장은 하되 천장이 있다.</b> 이 두 상수는 진행 신호가 영영 안 오는 병리적 경우에만 발동하는 안전망이다.</p>
+  </div>
+  <div class="box gram">
+    <b>왜 <code>wait_for</code>가 아니라 <code>asyncio.wait</code>인가</b>
+    <pre><code>if anext_task is None:
+    anext_task = asyncio.ensure_future(ait.__anext__())
+done, _ = await asyncio.wait({anext_task}, timeout=_DRAIN_POLL_SECONDS)   # 0.5초
+if not done:
+    continue                                  # 게이트 재평가 — 스트림은 무손상</code></pre>
+    <p>게이트를 0.5초마다 재평가하려면 “다음 조각 기다리기”에 시간 상한을 걸어야 한다. 그런데 <code>asyncio.wait_for</code>는
+    시간이 지나면 <b>기다리던 작업을 취소</b>해 버리고, async generator는 취소된 <code>__anext__</code> 뒤로 <b>다시 들어갈 수 없다.</b>
+    그래서 <code>__anext__</code>를 Task로 감싸 <code>asyncio.wait</code>로 <b>폴링</b>한다 — 시간이 지나도 Task는 살아 있어 다음 폴에서 이어 기다린다.</p>
+  </div>
+  <div class="box ok">
+    <b>루프가 어떻게 끝났는지 한 줄로 남긴다</b>
+    <pre><code>_LOOP_EXIT_LABELS = {"stream_end": "SDK 스트림 자연 종료",
+                     "gate_clear": "남은 일 없음(즉시 종료)",
+                     "drain_budget": "drain 예산 초과"}      # ← 이것만 WARNING</code></pre>
+    <p>예전엔 “drain 대기” 진입 로그만 있고 <b>어떻게 끝났는지</b>가 없어, 산출물을 다 받고 정상 종료한 턴과
+    예산이 끊어 뒤쪽 작업을 버린 턴을 사후에 구분할 수 없었다. <b>예산이 끊은 종료만</b> WARNING이다 —
+    작업을 버렸을 수 있다는 뜻이기 때문이다.</p>
+  </div>
+  <div class="box gram">
+    <b>읽지 않는 상수가 남아 있는 이유 — <code>_SUBAGENT_COLLECT_SECONDS</code>·<code>_SUBAGENT_QUIET_SECONDS</code></b>
+    <p><code>subagent.py</code>에는 “(폐기)”라고 적힌 상수가 둘 있다. 코드는 읽지 않지만 <b>지우지 않았다</b> —
+    확산 표·트러블슈팅·리비전 기록이 그 이름을 <b>키로 참조</b>하기 때문이다. 지우면 그 기록들이 가리키는 것이 사라지고,
+    이름을 바꾸면 “그 시점의 이름”을 적은 기록이 미묘하게 틀려진다. 주석이 “이력 보존용으로만 남긴다 — 코드에서 읽지 않는다”고 못박는다.
+    <b>낡은 상수를 만나면 먼저 주석을 읽어라</b> — 지워야 할 것인지 남겨 둔 것인지가 거기 적혀 있다.</p>
+  </div>
+</div>
+
+<h2>6. 안전망 — 모델이 알림을 못 본 채 끝났을 때</h2>
+
+<p>정상 경로(알림 → 후속 답변)에서는 서버가 할 일이 없다. 안전망이 필요한 것은 <b>AI가 알림을 보지 못한 채 루프가 끝난 경우</b>뿐이다 —
+drain 예산 초과·스트림 파손·첫 결과에서 입력을 닫는 옛 SDK.</p>
+
+<div class="step">
+  <span class="where">deepassist/orchestrator.py <span class="sym">· run</span>(정산 부분)</span>
+<pre><code>if session.turn_notifications:
+    model_integrated = session.last_result_at &gt;= session.last_notification_at   # 알림 뒤에 답을 다시 썼나
+else:
+    model_integrated = session.turn_harvests &gt; 0                                # 옛 CLI: 회수 도구를 불렀나
+
+harvested = []
+if session.turn_agents_spawned and not model_integrated:
+    harvested = _dedupe_outputs(session.collected_outputs)          # ① 알림 summary / 동기 ToolResult 본문
+    if not harvested:
+        harvested = await harvest_from_transcripts(session)          # ② 디스크 트랜스크립트
+        session.collected_outputs.extend(harvested)
+elif session.collected_outputs:
+    logger.info("서버 수집분 %d건은 사용하지 않는다 — 모델이 완료 알림 %d건을 본 뒤 답변을 갱신했다", …)</code></pre>
+  <div class="say">
+    <p>판정이 <b>CLI 경로에 따라 둘</b>이다. 알림이 한 건이라도 왔다면 “마지막 알림보다 <b>늦게</b> 답을 썼는가”,
+    알림이 없던 옛 CLI·동기 실행이면 “회수 도구를 <b>실제로 불렀는가</b>”. 이 분기가 옛 안전망(띄웠는데 회수 0회면
+    서버가 대신 건짐)을 그대로 보존한다.</p>
+    <p>AI가 이미 반영했으면 서버 수집분은 <b>쓰지 않는다</b> — 덧붙이면 중복이다.
+    “SDK가 core agent다, 중복 제어 금지”가 여기서도 적용된다.</p>
+  </div>
+</div>
 
 <table>
 <thead><tr><th></th><th>경로</th><th>어디에 담기나</th><th>언제 생기나</th></tr></thead>
 <tbody>
-<tr><td><b>①</b></td><td>최종 결과 뒤에 추가로 도착하는 결과 메시지</td><td><code>collected</code>(지역 변수)</td>
-    <td>백그라운드 팀원이 뒤늦게 끝날 때</td></tr>
-<tr><td><b>②</b></td><td>완료 보고에 실려 오는 본문</td><td><code>session.collected_outputs</code></td>
-    <td>팀원이 자연스럽게 완료할 때</td></tr>
-<tr><td><b>③</b></td><td><b>서버 디스크에 남은 대화 기록 파일</b></td><td><code>harvest_from_transcripts()</code></td>
-    <td>①②가 둘 다 비었을 때의 최후 수단</td></tr>
+<tr><td><b>①</b></td><td>완료 알림의 <code>summary</code> · 동기 실행 ToolResult 본문</td><td><code>session.collected_outputs</code></td>
+    <td><code>end_subagent</code>가 <code>done</code>으로 마감할 때마다</td></tr>
+<tr><td><b>②</b></td><td><b>서버 디스크에 남은 대화 기록 파일</b></td><td><code>harvest_from_transcripts()</code></td>
+    <td>①이 비었을 때의 최후 수단</td></tr>
 </tbody>
 </table>
 
 <div class="box risk">
-  <b>②를 놓쳤던 시절 — 스폰 6개, 수집 0건</b>
+  <b>①을 놓쳤던 시절 — 스폰 6개, 수집 0건</b>
   <p>예전 코드는 팀원이 완료했을 때 <b>“완료했다”는 사실만 화면에 알리고 본문은 읽지 않았다.</b>
-  그리고 서버 수집 안전망은 ①만 보고 있었다. 그래서 <b>보고서 6개가 눈앞을 지나가는데
-  0건 수집</b>으로 끝났다.</p>
+  그래서 <b>보고서 6개가 눈앞을 지나가는데 0건 수집</b>으로 끝났다.</p>
   <pre><code>if status == "done":
-    body = _stringify_tool_result(getattr(result_block, "content", None))
+    body = (summary or "").strip() if notified is not None \
+        else _stringify_tool_result(getattr(result_block, "content", None))
     if body:
         session.collected_outputs.append(body)
         logger.info("서브에이전트 산출물 확보: %s …", info["name"], …)
     else:
         logger.warning("서브에이전트가 완료했으나 ToolResult 본문이 비었다 …")</code></pre>
-  <p>주석의 별표가 그 교훈이다: <b>“★ 산출물 본문을 버리지 않는다.”</b></p>
+  <p>주석의 별표가 그 교훈이다: <b>“★ 산출물 본문을 버리지 않는다.”</b> 알림으로 끝났으면 <code>summary</code>(팀원의 최종 발화),
+  도구 결과로 끝났으면 그 본문이 산출물이다.</p>
   <p>그리고 <code>done</code>일 때만 담는다 — 접수증·실패·미완은 <b>본문이 없거나 실패 메시지</b>라
   답변에 실으면 안 되기 때문이다.</p>
 </div>
@@ -247,43 +484,9 @@ status = ("error" if is_err else "background-ack" if is_ack
   </div>
 </div>
 
-<h2>5. 수집 예산 — 기다리되, 무한정은 아니게</h2>
+<h3>최후의 수단 — 디스크에서 건져내기</h3>
 
-<p>모델이 안 읽고 끝냈다는 것이 확인되면, 서버는 <b>수집 모드</b>로 들어간다.</p>
-
-<div class="step">
-  <span class="where">deepassist/orchestrator.py <span class="sym">· run</span>(수집 모드 진입)</span>
-<pre><code>if session.turn_agents_spawned and session.turn_harvests == 0:
-    collecting = True
-    now = time.monotonic()
-    collect_hard_deadline = now + _SUBAGENT_COLLECT_MAX_SECONDS      # 절대 상한 1시간
-    collect_deadline = min(now + _SUBAGENT_COLLECT_SECONDS, collect_hard_deadline)  # 30분
-    logger.warning("모델이 서브에이전트 %d개를 회수하지 않고 종료 — 서버가 산출물을 대신 수집한다 …")
-    await session.send(MT.STATUS_UPDATE, {
-        "message": f"서브에이전트 {session.turn_agents_spawned}개의 결과를 수집하는 중입니다…"})</code></pre>
-  <div class="say">
-    <p>조건이 <b>“띄웠는데(<code>spawned</code>) 한 번도 안 읽었다(<code>harvests == 0</code>)”</b>이다.
-    이 두 숫자는 3편에서 본 턴 카운터다.</p>
-    <p>사용자에게도 상태를 알린다 — 아무 설명 없이 몇 분을 기다리게 하지 않기 위해서다.</p>
-  </div>
-  <div class="box why">
-    <b>“활동 기반 연장” — 4편의 heartbeat와 같은 사상</b>
-    <pre><code>got = len(collected) + len(session.collected_outputs)
-if got &gt; collected_seen:                       # 새 산출물이 하나 들어왔다
-    collected_seen = got
-    collect_deadline = min(time.monotonic() + _SUBAGENT_COLLECT_SECONDS,
-                           collect_hard_deadline)   # ← 창을 다시 연다(단, 천장까지만)</code></pre>
-    <p>예산이 <b>고정</b>이던 시절, 팀원 6명이 <b>순차로</b> 끝나는 동안(각각 수 분)
-    첫 예산이 만료돼 <b>뒤쪽 작업이 통째로 버려졌다.</b></p>
-    <p>지금은 <b>보고서가 하나 들어올 때마다 시계를 다시 돌린다.</b> 대신 무한 연장을 막는
-    <b>절대 상한</b>(1시간)이 있다. 4편의 브리지 heartbeat와 <b>똑같은 구조</b>다 —
-    <b>연장은 하되 천장이 있다.</b></p>
-  </div>
-</div>
-
-<h2>6. 최후의 수단 — 디스크에서 건져내기</h2>
-
-<p>①②가 둘 다 비면 마지막 수단이 남는다. <b>AI SDK는 대화 기록을 서버 디스크에 파일로 남긴다</b>(5편).
+<p>①이 비면 마지막 수단이 남는다. <b>AI SDK는 대화 기록을 서버 디스크에 파일로 남긴다</b>(5편).
 팀원들의 보고서도 거기 적혀 있다.</p>
 
 <div class="step">
@@ -298,6 +501,10 @@ def _read_all():
     out.extend(_read_transcript_outputs(path))
     # ② 팀원이 부모 파일에 섞이는 경우(①이 0건일 때만)
     out.extend(_read_transcript_outputs(path, sidechain_only=True))
+    # ③ 현행 CLI — 메인 세션 디렉토리 아래 subagents/agent-&lt;taskId&gt;.jsonl (②도 0건일 때만)
+    for path in glob(…/subagents/agent-*.jsonl):
+        if os.path.getmtime(path) &gt;= cutoff:
+            out.extend(_read_transcript_outputs(path, sidechain_only=True))
 
 results, discovered = await asyncio.to_thread(_read_all)     # 이벤트 루프를 막지 않는다</code></pre>
   <div class="say">
@@ -305,16 +512,17 @@ results, discovered = await asyncio.to_thread(_read_all)     # 이벤트 루프�
     <p>왜 빼냐면 — <b>메인 대화 기록까지 읽으면 모델 자신의 예고문을
     “팀원 보고서”로 되먹인다.</b> 그리고 <b>이번 턴 것만</b> 보는 이유는,
     연결 전체를 쓰면 <b>지난 턴 산출물이 이번 답변에 섞이기</b> 때문이다.</p>
-    <p><b>레이아웃 두 가지를 모두 지원</b>하는 것도 특징이다. SDK가 팀원 기록을
-    별도 파일로 두는지 부모 파일 안에 섞는지 <b>확실히 모르기 때문</b>이고,
-    ②는 ①이 0건일 때만 본다(둘 다 읽으면 같은 보고서를 두 번 싣게 된다).</p>
+    <p><b>레이아웃 세 가지를 모두 지원</b>한다. SDK가 팀원 기록을 별도 파일로 두는지(①), 부모 파일 안에 섞는지(②),
+    메인 세션 디렉토리 아래 <code>subagents/</code>에 두는지(③ — 현행 CLI 실측)가 <b>버전마다 달라서</b>다.
+    ③의 파일은 <b>자기 세션 번호가 없어</b> ①의 대상 산정으로는 영영 닿지 않는다 — 그래서 경로와 수정 시각으로만 찾는다.
+    뒤 단계는 앞 단계가 0건일 때만 본다(둘 다 읽으면 같은 보고서를 두 번 싣는다).</p>
   </div>
   <div class="box risk">
     <b>여기서 절대 하면 안 되는 것 — 폴더를 훑어 최신 파일 줍기</b>
     <p>“번호를 모르면 폴더에서 최근 파일을 가져오면 되지 않나?” — <b>절대 안 된다.</b></p>
     <p>서버의 그 폴더에는 <b>다른 사용자들의 대화 기록이 함께</b> 쌓인다(3편의 공유 작업 디렉토리).
     시간순으로 주우면 <b>남의 대화를 산출물이라며 사용자에게 보여주게 된다.</b></p>
-    <p>그래서 <b>우리 파일 안에서 참조된 번호만</b> 인정한다. 주석이 그 이유를 정확히 적었다:
+    <p>그래서 <b>우리 파일 안에서 참조된 번호만</b>(그리고 <b>우리 세션 디렉토리 아래</b>만) 인정한다. 주석이 그 이유를 정확히 적었다:
     <b>“우리 파일 안에서 참조된 id는 정의상 우리 세션(또는 그 서브에이전트)의 것이다.”</b></p>
   </div>
 </div>
@@ -324,7 +532,7 @@ results, discovered = await asyncio.to_thread(_read_all)     # 이벤트 루프�
   <pre><code>cutoff = session.turn_started_at - _HARVEST_MTIME_SLACK_SECONDS
 if os.path.getmtime(p) &gt;= cutoff:
     fresh.add(sid)</code></pre>
-  <p>보강해서 찾아낸 번호에는 <b>지난 턴의 팀원</b>도 섞여 있다. 그걸 거르는 기준이
+  <p>보강해서 찾아낸 번호에는 <b>지난 턴의 팀원</b>도 섞여 있다(③의 파일도 마찬가지다). 그걸 거르는 기준이
   <b>“이번 턴이 시작된 뒤에 갱신된 파일인가”</b>다.</p>
   <p><code>_HARVEST_MTIME_SLACK_SECONDS = 5.0</code>이라는 여유를 두는 이유는
   <b>파일 시스템의 시각 해상도와 시계 오차</b> 때문이다. 넉넉해도 안전한 이유는
@@ -336,8 +544,8 @@ if os.path.getmtime(p) &gt;= cutoff:
 <div class="step">
   <span class="where">deepassist/orchestrator.py <span class="sym">· _synthesize</span>(개요)</span>
 <pre><code>prompt = (
-    "직전 턴에서 네가 띄운 서브에이전트들의 산출물이 아래에 있다. 너는 이것을 회수하지 "
-    "못한 채 답변을 마쳤다. 지금 이 내용을 **종합해 최종 답변을 완성하라.**\n"
+    "직전 턴에서 네가 띄운 서브에이전트들의 산출물이 아래에 있다. 완료 알림이 네게 닿기 전에 "
+    "턴이 끝나 서버가 대신 받았다. 지금 이 내용을 **종합해 최종 답변을 완성하라.**\n"
     "- 도구를 호출하지 말고 아래 내용과 직전 대화만으로 정리하라.\n"
     "- 예고문('나중에 전달하겠습니다')은 절대 쓰지 마라. 지금이 마지막 기회다.\n\n" …)
 
@@ -400,6 +608,22 @@ else:
   </div>
 </div>
 
+<div class="box warn">
+  <b>서브에이전트 턴의 성패는 “알림 뒤에 답을 다시 썼는가”</b>
+  <pre><code>if n_spawned and session.turn_notifications and not stopped:
+    integrated = session.last_result_at &gt;= session.last_notification_at
+    (logger.info if integrated else logger.warning)(
+        "서브에이전트 %d개 · 완료 알림 %d건 — 모델이 알림 뒤 답변을 %s(서버수집 %d건%s)", …)
+elif n_spawned and session.turn_harvests == 0 and not stopped:
+    …   # 알림이 한 건도 없이 끝난 턴 — 옛 CLI(동기 실행) 또는 알림 전에 끊긴 턴</code></pre>
+  <p>현행 CLI의 정상 회수는 <code>TaskOutput</code>이 아니라 <b>알림에 깨어나 후속 답변을 쓰는 것</b>이라,
+  요약 로그도 그 판정식(6절의 <code>model_integrated</code>와 동일)을 쓴다. “갱신하지 못했다”가 찍히면
+  5절의 <b>루프 종료 사유</b>(drain 예산 초과·스트림 파손)를 먼저 본다.</p>
+  <p>알림이 한 건도 없이 끝난 턴은 종전 분기(상태조회만 P회·수집 0건 등)로 내려간다 —
+  <b>경고의 강도는 산출물이 실제로 살았는지로 가른다.</b> 안전망이 전부 건져낸 턴까지 WARNING으로 찍으면
+  정상 동작에 경고가 묻혀 진짜 회귀(0건)를 놓친다.</p>
+</div>
+
 <div class="box ok">
   <b>경고를 낼지 말지의 마지막 관문 — “일을 시작했는가”</b>
   <pre><code>attempted = bool(session.turn_agents_spawned or session.turn_tool_uses)
@@ -421,20 +645,25 @@ elif barren and not stopped:
 <table>
 <thead><tr><th>주제</th><th>핵심</th></tr></thead>
 <tbody>
-<tr><td>스폰 ≠ 회수</td><td><b>띄우기와 받아오기는 다른 도구</b>. 반드시 한 세트로 승인한다</td></tr>
+<tr><td>스폰 ≠ 회수</td><td><b>띄우기와 받아오기는 다른 일</b>. 회수 도구는 한 세트로 승인하되, 현행 CLI의 산출물은 <b>완료 알림</b>으로 온다</td></tr>
+<tr><td>알림 라이프사이클</td><td><code>task_started</code>(번호 묶기) → <code>task_progress</code> → <code>task_notification</code>(진짜 종료, <code>summary</code>).
+    놓친 것은 <code>background_tasks_changed</code> 대조로 <b>유예 뒤</b> 정리</td></tr>
 <tr><td>ack 판정</td><td>1초 안에 온 “성공”은 <b>접수증</b>. <b>요청 인자가 아니라 관측된 시간</b>으로 판정</td></tr>
-<tr><td>3중 안전망</td><td>①추가 결과 ②완료 본문 ③디스크 기록 — <b>하나만 보면 0건이 된다</b></td></tr>
-<tr><td>수집 예산</td><td>산출물이 올 때마다 연장, <b>단 절대 상한이 있다</b>(heartbeat와 같은 구조)</td></tr>
-<tr><td>디스크 폴백</td><td><b>남의 기록을 절대 줍지 않는다</b> — 우리 파일이 참조한 번호만</td></tr>
+<tr><td>종료 게이트</td><td>위임 왕복·서브에이전트·<b>후속 답변</b> 셋을 기다린다(무활동 30분·절대 1시간 상한) —
+    <b>프로세스를 먼저 닫으면 알림이 갈 곳이 없다</b></td></tr>
+<tr><td>후속 ResultMessage</td><td>팀원 산출물이 아니라 <b>AI가 종합한 최종 답변</b> — 그것으로 답변을 갱신한다</td></tr>
+<tr><td>안전망</td><td>AI가 알림을 못 본 경우에만: ①알림 요약/도구 본문 ②디스크 기록(레이아웃 셋). <b>남의 기록은 절대 줍지 않는다</b></td></tr>
 <tr><td>종합</td><td>원문을 던지지 않고 <b>모델에게 되먹여 정리</b>시킨다. 실패하면 원문 폴백</td></tr>
-<tr><td>턴 요약</td><td><b>알리바이를 하나씩 제거</b>해 온 판정식. 조건은 빼지 말고 더한다</td></tr>
+<tr><td>턴 요약</td><td><b>알리바이를 하나씩 제거</b>해 온 판정식. 성패는 “알림 뒤에 답을 다시 썼는가”</td></tr>
+<tr><td>뒤집힌 판정</td><td>“기다릴 경로가 없다”는 <b>SDK 버전에 종속</b>된 결론이었다 — 완료가 어느 채널로 오는지는 버전마다 실측한다</td></tr>
 </tbody>
 </table>
 
 <div class="box ok">
   <b>더 읽을 것</b>
-  <p><a href="../concepts/subagent-spawn-vs-harvest.html">개념 · 스폰과 회수</a> ·
-  <a href="../observability/turn-summary-barren.html">관측 · 턴 요약 barren 판정</a></p>
+  <p><a href="../concepts/subagent-spawn-vs-harvest.html">개념 · 스폰과 회수</a>(정정 절 포함) ·
+  <a href="../observability/turn-summary-barren.html">관측 · 턴 요약 barren 판정</a> ·
+  <a href="../../memory/trouble_shootings/orchestration.md">트러블슈팅 · 2026-09-16 엔트리</a>(재현·음성 대조·교훈)</p>
 </div>
 
 <div class="pager">

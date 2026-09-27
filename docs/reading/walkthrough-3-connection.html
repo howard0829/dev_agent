@@ -159,7 +159,10 @@ init_payload = {
 manifest = await _read_manifest_safely()          # 새 확장 버전이 올라와 있나?
 if manifest:
     init_payload["client_update"] = client_dist.update_payload(manifest)
-await bridge.send(MT.SESSION_INIT, init_payload)</code></pre>
+await bridge.send(MT.SESSION_INIT, init_payload)
+
+_log_connection_identity(self.ws, session)        # 누가 붙었나 — 접속 로그 한 줄
+self.load.session_opened()                        # 부하 게이지: 동시 접속 +1</code></pre>
   <div class="say">
     <p>접속하는 사람마다 <b>브리지 하나, 세션 하나</b>가 새로 만들어진다.
     (전역 변수가 아니라 여기서 만들어진다는 점이 중요하다 — 3편의 “상태는 세션이 소유한다”.)</p>
@@ -173,6 +176,16 @@ await bridge.send(MT.SESSION_INIT, init_payload)</code></pre>
     이미 접속·재접속마다 오는 이 인사에 <b>항목 하나를 얹은 것</b>이다.</p>
     <p>구버전 확장은 모르는 항목을 그냥 무시하므로 아무 문제가 없다.
     이것이 이 저장소의 통신 규칙이다: <b>“항목은 추가만 한다, 바꾸거나 지우지 않는다.”</b></p>
+  </div>
+  <div class="box why">
+    <b>인사 뒤에 붙는 두 줄 — 누가 붙었나, 몇 명이 붙어 있나</b>
+    <p><code>_log_connection_identity</code>는 확장이 <b>업그레이드 요청 헤더</b>에 실어 보낸 사번·이름·부서·내부 IP를 읽어
+    <b>접속 로그 한 줄</b>을 남긴다(2026-09-03~04). 조회·파싱은 전부 클라가 했고 서버는 I/O 없이 정리만 한다 —
+    그리고 <b>관측용 라벨이지 인증이 아니다.</b> 헤더 값은 클라가 만든 문자열이라 <b>개행·제어문자를 지우고 길이를 자른다</b>
+    (안 지우면 헤더에 줄바꿈을 넣어 <b>가짜 로그 줄</b>을 만들 수 있다). 잘랐으면 <code>…</code>를 붙여 잘랐다고 표시하고,
+    IP 자리에는 IP 모양만 넣는다. 그리고 <b>부가 기능이 접속을 막지 않게</b> 통째로 감싼다(위 매니페스트 읽기와 같은 취급).</p>
+    <p><code>self.load</code>는 서버 전체의 <b>동시 접속·동시 턴 게이지</b>(<code>serverload.py</code>, 2026-09-14)다.
+    증가는 <code>try</code> 바로 앞, 감소는 <code>finally</code> 첫 줄 — 그래야 증감 짝이 맞는다. 7절에서 다시 본다.</p>
   </div>
   <div class="box warn">
     <b><code>_read_manifest_safely</code> — 부가 기능이 접속을 막으면 안 된다</b>
@@ -205,6 +218,7 @@ await bridge.send(MT.SESSION_INIT, init_payload)</code></pre>
 <div class="step">
   <span class="where">deepassist/ws/handler.py <span class="sym">· handle의 finally</span></span>
 <pre><code>finally:
+    self.load.session_closed()               # 게이지: 동시 접속 -1 (증가는 try 바로 앞)
     tasks = {t for t in ([run_task] if run_task is not None else []) + retired}
     for t in tasks:
         if not t.done():
@@ -423,6 +437,15 @@ private flushUnsent(): void {                        // 재연결 직후 onopen�
     판별 수단이 없으면 다음 사고에서도 또 추측만 하게 된다 — 그걸 막는 계측이다.”</b></p>
     <p>고치는 코드가 아니라 <b>보이게 하는 코드</b>를 일부러 넣었다는 선언이다.</p>
   </div>
+  <div class="box ok">
+    <b>설정값이 아니라 실측값 — <code>/api/health</code>의 <code>load</code></b>
+    <p>health 응답은 그동안 모델·주소·keepalive 같은 <b>설정값</b>만 돌려줬다. 2026-09-14부터
+    <code>app.state.load.snapshot()</code>이 <b>지금 몇 명이 붙어 있고 몇 턴이 도는지</b>(현재값과 기동 이후 최고값,
+    시작된 턴 누계)를 함께 준다. “몇 명까지 초대해도 되는가”의 근거가 여기서 나온다.</p>
+    <p>이 게이지는 <b>막지 않는다</b> — 동시 실행 상한은 이 수치를 <b>실측한 뒤에</b> 정한다는 판단이다(추측으로 먼저 걸지 않는다).
+    상태는 모듈 전역이 아니라 <code>app.state</code>가 소유하고 핸들러는 <b>생성자로 받아</b> 쓴다 — “모듈 수준 가변 상태 금지” 규칙과
+    어긋나지 않게. 자물쇠는 <code>threading.Lock</code>이다(4편의 “두 개의 이벤트 루프”).</p>
+  </div>
 </div>
 
 <h2>8. 이 편의 요약</h2>
@@ -437,7 +460,8 @@ private flushUnsent(): void {                        // 재연결 직후 onopen�
 <tr><td>끊김 처리</td><td>턴은 <b>취소</b>(되살리지 않음, ADR-0007). 보관함은 오류로 깨우고, 기록은 <b>다 끝난 뒤에만</b> 지운다</td></tr>
 <tr><td>재연결</td><td>지수 백오프 → 무한 폴링. <b>낡은 타이머·낡은 소켓</b>이 최대의 함정</td></tr>
 <tr><td>결과 보관</td><td><code>tool_result</code>만 보관·재전송. <b>턴은 안 살아난다고 정직하게 로그에 적는다</b></td></tr>
-<tr><td>자가 계측</td><td>서버가 자기 정체 시간을 실측한다 — <b>고치는 코드가 아니라 보이게 하는 코드</b></td></tr>
+<tr><td>자가 계측</td><td>서버가 자기 정체 시간과 <b>동시 접속·턴 수</b>를 실측한다 — <b>고치는 코드가 아니라 보이게 하는 코드</b></td></tr>
+<tr><td>접속 신원</td><td>클라가 헤더로 보낸 사번·이름·부서·내부 IP를 <b>로그 한 줄</b>로. 인증이 아니라 라벨이고, 값은 <b>정리해서</b> 넣는다</td></tr>
 </tbody>
 </table>
 
