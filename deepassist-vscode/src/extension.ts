@@ -2,10 +2,9 @@
  * DeepAssist VSCode 확장 — 진입점.
  *
  * - WSClient: 서버 통신
- * - ChatController: 채팅 상태 + webview 메시지 라우팅 (사이드바 view + editor panel 공유)
- * - ChatViewProvider: 사이드바 webview view (Activity Bar의 DeepAssist 컨테이너)
- * - ChatPanelProvider: editor 영역 WebviewPanel — gtas.openChatInEditor 명령으로 호출
- * - SettingsViewProvider: 설정 webview (사이드바)
+ * - ChatController: 채팅 상태 + 대화 사본 + webview 메시지 라우팅
+ * - ChatPanelProvider: editor 영역 WebviewPanel — **채팅 표면은 이것 하나다**
+ * - SettingsViewProvider: 설정 webview (사이드바 — Activity Bar의 DeepAssist 컨테이너)
  * - OutputChannelLogger: 상태 로그 누적 + 파일 저장
  * - GtasStatusBar: 상태바
  * - ToolExecutor: 위임 도구 실행 (LLM 호출은 서버 측 직접 — chat·agent 모드 모두)
@@ -16,7 +15,6 @@ import * as path from 'path';
 import { WSClient } from './connection/ws-client';
 import { AuthManager } from './connection/auth';
 import { ChatController } from './providers/chat-controller';
-import { ChatViewProvider } from './providers/chat-view';
 import { ChatPanelProvider } from './providers/chat-panel';
 import { SettingsViewProvider } from './providers/settings-view';
 import { EffectiveSettings } from './util/effective-settings';
@@ -28,7 +26,12 @@ import { resolveWorkspace } from './util/workspace-default';
 import { buildWorkspaceMetadata } from './util/workspace-metadata';
 import { resolveIdentity } from './util/identity';
 import { UpdateNotifier } from './update/update-notice';
-import { openEditedFile, showFile, showDiff, focusFileColumn } from './util/editor-target';
+import {
+    openEditedFile, showFile, showDiff, focusFileColumn, hasChatTab,
+} from './util/editor-target';
+
+/** 첫 활성화 자동 열기를 이미 했는가(`globalState`). 머신마다 한 번이다. */
+const CHAT_AUTO_OPENED_FLAG = 'deepassist.chatAutoOpened';
 
 /**
  * 빌드 시점에 주입되는 기본 서버 URL. `esbuild.js`가 리포 `.env`의 `GTAS_SERVER_URL`을
@@ -127,8 +130,7 @@ export async function activate(context: vscode.ExtensionContext) {
     await migrateLegacySettings(context, logger);
     await migrateToProviderScopedSettings(context, logger);
 
-    // ── 채팅 컨트롤러 + view + panel ──
-    // 사이드바 view와 editor panel이 동일 controller를 공유 → 메시지 broadcast.
+    // ── 채팅 컨트롤러 + panel ──
     const chatController = new ChatController(
         wsClient,
         () => statusBar.setRunning('실행 중'),
@@ -142,23 +144,19 @@ export async function activate(context: vscode.ExtensionContext) {
             wsClient.manualReconnect();
         },
         () => vscode.commands.executeCommand('gtas.openSettingsView'),
+        // 사용자 응답이 필요한 요청이 왔는데 채팅 탭이 닫혀 있다 — 열지 않으면 요청이 아무에게도
+        // 보이지 않은 채 서버 타임아웃까지 매달린다. 사용자가 시킨 것이 아니므로 포커스는 두고 연다.
+        () => { void chatPanelProvider.reveal({ preserveFocus: true }); },
+        (m) => logger.log(m),
     );
 
-    const chatViewProvider = new ChatViewProvider(context, chatController);
     const chatPanelProvider = new ChatPanelProvider(context, chatController);
     const settingsProvider = new SettingsViewProvider(context, wsClient, credentials, effectiveSettings);
 
-    // webviewOptions.retainContextWhenHidden — 사이드바 view를 사용자가 "Move DeepAssist
-    // into Editor Area"로 옮기거나 다른 위치(panel, secondary sidebar)로 끌어다 놓을 때
-    // webview의 DOM/JS 상태(채팅 히스토리, 진행 패널, 발견사항)를 유지. VSCode는 view를
-    // 옮길 때 일시적으로 hidden 상태를 거치는데, 이 옵션이 없으면 매번 webview가 재생성되어
-    // 사용 중이던 대화가 사라진 것처럼 보임.
+    // webviewOptions.retainContextWhenHidden — 사용자가 Settings 뷰를 다른 위치(panel,
+    // secondary sidebar)로 끌어다 놓을 때 webview의 DOM/JS 상태를 유지한다. VSCode는 view를
+    // 옮길 때 일시적으로 hidden 상태를 거치는데, 이 옵션이 없으면 매번 webview가 재생성된다.
     context.subscriptions.push(
-        vscode.window.registerWebviewViewProvider(
-            ChatViewProvider.viewType,
-            chatViewProvider,
-            { webviewOptions: { retainContextWhenHidden: true } },
-        ),
         vscode.window.registerWebviewViewProvider(
             SettingsViewProvider.viewType,
             settingsProvider,
@@ -199,8 +197,8 @@ export async function activate(context: vscode.ExtensionContext) {
                 const uri = vscode.Uri.file(
                     path.resolve(workspace, msg.payload.arguments.file_path)
                 );
-                // 채팅이 에디터에 있으면 그 그룹을 피해 열고, 그 경우에만 포커스를 뺏지
-                // 않는다(턴 중 커서 유지). 사이드바 모드는 종전과 동일 — openEditedFile 주석.
+                // 채팅 탭이 열려 있으면 그 그룹을 피해 열고, 그 경우에만 포커스를 뺏지
+                // 않는다(턴 중 커서 유지). 탭이 없으면 종전과 동일 — openEditedFile 주석.
                 await openEditedFile(uri);
             } catch (_) { /* 무시 */ }
         }
@@ -339,13 +337,14 @@ export async function activate(context: vscode.ExtensionContext) {
 
     // ── 명령 등록 ──
     context.subscriptions.push(
-        vscode.commands.registerCommand('gtas.sendPrompt', () => {
-            chatViewProvider.show();
+        // ⚠ 채팅을 여는 경로는 **전부 `chatPanelProvider.reveal()`**이다(이 둘 + 컨텍스트
+        //   첨부 + 첫 활성화 + 응답 요청). 다른 방법으로 열지 말 것 — 사이드바 뷰 시절의
+        //   focus 명령은 뷰가 없으면 **조용히 무동작**이라 하나만 남아도 화면이 안 뜬다.
+        vscode.commands.registerCommand('gtas.sendPrompt', async () => {
+            await chatPanelProvider.reveal();
             chatController.focusInput();
         }),
-        vscode.commands.registerCommand('gtas.openChatInEditor', () => {
-            chatPanelProvider.revealOrCreate(vscode.ViewColumn.Beside);
-        }),
+        vscode.commands.registerCommand('gtas.openChatInEditor', () => chatPanelProvider.reveal()),
         vscode.commands.registerCommand('gtas.stop', () => {
             wsClient.send('stop_request', '', {});
         }),
@@ -389,7 +388,7 @@ export async function activate(context: vscode.ExtensionContext) {
                         .map((u) => u.fsPath);
                     if (paths.length > 0) {
                         chatController.attachPaths(paths);
-                        revealChat(chatViewProvider);
+                        void chatPanelProvider.reveal();
                         return;
                     }
                 }
@@ -413,13 +412,13 @@ export async function activate(context: vscode.ExtensionContext) {
                         end_line: sel.end.line + 1,
                         text,
                     });
-                    revealChat(chatViewProvider);
+                    void chatPanelProvider.reveal();
                     return;
                 }
 
                 // 4) 선택 없음 — 단순 path 첨부 (기존 동작)
                 chatController.attachPaths([targetUri.fsPath]);
-                revealChat(chatViewProvider);
+                void chatPanelProvider.reveal();
             },
         ),
     );
@@ -464,6 +463,21 @@ export async function activate(context: vscode.ExtensionContext) {
         }),
     );
 
+    // ── 첫 활성화: 채팅을 한 번 열어 준다 ──
+    // 채팅은 에디터 탭에만 있다. 새로 설치한 사용자도, 사이드바에 채팅이 있던 버전에서 올라온
+    // 사용자도 **어디서 여는지 모른다** — 한 번 열어 위치를 알려 준다. 닫으면 다시 열지 않는다
+    // (매번 열면 탭을 닫은 사용자의 결정을 덮는다). 다시 여는 길은 Settings 뷰 타이틀 버튼 ·
+    // 상태바 · 단축키다.
+    //
+    // ⚠ 판정은 **탭 목록**으로 한다(`hasChatTab`). 윈도우 리로드로 복원되는 탭은 provider가
+    //   넘겨받기 전에도 목록에 있어, provider에게 물으면 패널이 하나 더 만들어진다.
+    // ⚠ 접속 **전에** 한다 — 아래 신원 조회와 접속은 초 단위로 걸릴 수 있고, 그동안 화면에
+    //   아무것도 없으면 설치가 된 것인지 알 수 없다.
+    if (!context.globalState.get<boolean>(CHAT_AUTO_OPENED_FLAG)) {
+        if (!hasChatTab()) void chatPanelProvider.reveal({ preserveFocus: true });
+        void context.globalState.update(CHAT_AUTO_OPENED_FLAG, true);
+    }
+
     // ── 접속 사용자 신원 ──
     // ⚠ **`connect()` 전에** 끝내야 첫 접속부터 헤더에 실린다(소켓 헤더는 열 때 한 번 정해진다).
     //   사번은 `os.userInfo()`라 스폰이 없고, 디렉토리 조회는 캐시가 있으면 즉시다 — 최초 설치
@@ -486,16 +500,6 @@ export async function activate(context: vscode.ExtensionContext) {
             `DeepAssist 서버 연결 실패. Settings에서 서버 주소를 확인하세요. (${e.message})`,
         );
     }
-}
-
-/**
- * 컨텍스트 첨부 후 채팅 UI를 노출. 사이드바를 우선하되, 사이드바가 닫혀 있고
- * 패널이 열려 있는 경우에도 사용자에게 위치 변경 없이 진행되도록 단순히 view focus 명령을 실행.
- * (focus 명령은 view가 등록되어 있으면 활성화되고 그렇지 않으면 무동작)
- */
-function revealChat(chatViewProvider: ChatViewProvider): void {
-    chatViewProvider.show();
-    vscode.commands.executeCommand('gtas.chatView.focus');
 }
 
 /**
@@ -596,7 +600,7 @@ async function handleModifiedFileAction(
             try {
                 // git.openChange는 컬럼 인자가 없어 **활성 그룹**에 연다 — 사용자가 채팅
                 // 안의 버튼을 눌렀으면 그 그룹이 활성이라 채팅을 덮는다. 그래서 부르기 전에
-                // 활성 그룹을 목표 컬럼으로 옮긴다(사이드바 모드면 focusFileColumn이 무동작).
+                // 활성 그룹을 목표 컬럼으로 옮긴다(채팅 탭이 없으면 focusFileColumn이 무동작).
                 await focusFileColumn();
                 await vscode.commands.executeCommand('git.openChange', uri);
                 return;

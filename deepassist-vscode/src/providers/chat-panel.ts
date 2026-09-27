@@ -1,18 +1,24 @@
 /**
- * DeepAssist 채팅 패널 — main editor 영역에 표시되는 WebviewPanel 싱글턴.
+ * DeepAssist 채팅 패널 — 에디터 영역의 WebviewPanel 싱글턴. **채팅 표면은 이것 하나다.**
  *
- * 사이드바 ChatViewProvider와 동일한 ChatController를 공유 — 두 webview가 동시에
- * 열려 있어도 서버 메시지가 양쪽에 broadcast된다. 사용자는 편한 위치를 선택.
+ * 사이드바에는 Settings만 있다. 채팅을 여는 경로는 전부 `reveal()`로 모인다(상태바 클릭 ·
+ * 단축키 · 컨텍스트 첨부 · Settings 뷰 타이틀 버튼 · 첫 활성화) — 호출부마다 따로 열면
+ * 하나가 빠졌을 때 "첨부는 됐는데 화면은 안 뜬다"가 된다.
  *
- * - revealOrCreate(): 패널이 이미 있으면 reveal, 없으면 createWebviewPanel.
- * - retainContextWhenHidden:true — 다른 탭으로 이동해도 webview JS 상태(채팅 히스토리,
- *   진행 패널) 유지. 메모리 비용은 단일 사용자 환경에서 허용 가능.
+ * - reveal(): 패널이 있으면 **그 자리에서** 앞으로 가져오고, 없으면 만든다.
+ * - retainContextWhenHidden:true — 다른 탭 뒤로 가도 webview JS 상태(대화·진행 패널) 유지.
  * - WebviewPanelSerializer 구현 — 윈도우 reload 후 패널 자동 복원.
+ *
+ * ⚠ 탭을 X로 닫으면 webview는 dispose된다. 대화는 `ChatController`의 버퍼가 들고 있다가
+ *   다시 열린 webview에 돌려준다 — 이 클래스는 대화를 모른다.
+ *
+ * 설계: `docs/design/chat-surface-placement.html` §04.
  */
 
 import * as vscode from 'vscode';
 import { ChatController } from './chat-controller';
 import { loadWebviewHtml } from '../util/webview-html';
+import { chatTabs } from '../util/editor-target';
 
 export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
     public static readonly viewType = 'gtas.chatPanel';
@@ -25,17 +31,52 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
         private controller: ChatController,
     ) {}
 
-    /** 패널이 이미 있으면 reveal, 없으면 새로 생성. column 미지정 시 Active 옆(Beside). */
-    revealOrCreate(column?: vscode.ViewColumn): void {
-        const target = column ?? vscode.ViewColumn.Beside;
+    /**
+     * 채팅을 연다.
+     *
+     * ⚠ 패널이 이미 있으면 **위치를 바꾸지 않는다**(`reveal()`에 컬럼을 넘기지 않는다).
+     *   예전엔 부를 때마다 옆 컬럼으로 옮겼다. 이제 상태바 클릭·단축키·첨부가 모두 이
+     *   경로라, 옮기면 채팅을 쓸 때마다 화면 배치가 요동친다.
+     *
+     * @param opts.preserveFocus 포커스를 가져가지 않는다 — 사용자가 시키지 않았는데 여는
+     *   경우(첫 활성화 · 응답 요청 도착)에 쓴다.
+     */
+    reveal(opts: { preserveFocus?: boolean } = {}): Promise<void> {
+        const preserveFocus = !!opts.preserveFocus;
         if (this.panel) {
-            this.panel.reveal(target);
-            return;
+            this.panel.reveal(undefined, preserveFocus);
+            return Promise.resolve();
+        }
+        return this._open(preserveFocus);
+    }
+
+    /**
+     * 패널을 만든다.
+     *
+     * ⚠ **복원된 탭이 남아 있으면 그것부터 닫는다.** VSCode는 창을 다시 열 때 webview 탭을
+     *   복원하지만 provider에는 **처음 보일 때** 넘긴다(`deserializeWebviewPanel`). 채팅 탭이
+     *   다른 탭 뒤에 있으면 탭은 있는데 `this.panel`은 비어 있어, 그냥 만들면 채팅 탭이
+     *   둘이 된다(실제 VSCode에서 재현). 그 탭을 앞으로 가져올 공개 API가 없으므로 닫고
+     *   **같은 자리에** 새로 만든다 — 대화는 컨트롤러의 버퍼에 있어 잃는 것이 없다.
+     */
+    private async _open(preserveFocus: boolean): Promise<void> {
+        let viewColumn: vscode.ViewColumn = vscode.ViewColumn.Beside;
+        const stale = chatTabs();
+        if (stale.length > 0) {
+            viewColumn = stale[0].column;
+            await vscode.window.tabGroups.close(stale.map((s) => s.tab), true);
+            // ⚠ 기다리는 사이에 패널이 생겼을 수 있다 — 상태바 클릭과 컨텍스트 첨부처럼
+            //   **연달아** 불리면 앞의 호출이 먼저 만든다(복원이 끝나 넘겨받은 경우도 같다).
+            //   여기서 다시 보지 않으면 채팅 탭이 둘이 된다.
+            if (this.panel) {
+                this.panel.reveal(undefined, preserveFocus);
+                return;
+            }
         }
         const panel = vscode.window.createWebviewPanel(
             ChatPanelProvider.viewType,
             'DeepAssist Chat',
-            target,
+            { viewColumn, preserveFocus },
             this._panelOptions(),
         );
         this._adopt(panel);

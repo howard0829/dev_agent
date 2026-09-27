@@ -77,9 +77,19 @@
             this.timerHandle = null;
         }
 
-        start() {
+        /**
+         * 턴 시작.
+         *
+         * `at`은 **이 턴이 실제로 시작한 시각**(epoch ms)이다. 턴 도중에 탭을 다시 열면
+         * 확장이 기록해 둔 시각을 넘긴다 — 안 넘기면 10분째 도는 턴이 0초부터 다시 센다.
+         * live 호출부는 넘기지 않는다(= 지금).
+         *
+         * ⚠ 시각을 **포착하는 곳**에만 `at`을 받는다. 표시하는 곳(`_elapsedText`)은 언제나
+         *   실제 시계에서 시작 시각을 뺀다 — 그쪽까지 기록 시각을 읽게 하면 타이머가 멈춘다.
+         */
+        start(at) {
             this.reset();
-            this.state.startTime = Date.now();
+            this.state.startTime = typeof at === 'number' ? at : Date.now();
             this.container.classList.add('visible');
             // collapsible wrapper의 visible도 같이 토글 (헤더+본문 표시)
             const section = document.getElementById('progress-section');
@@ -121,6 +131,24 @@
             this.container.classList.remove('visible');
             const section = document.getElementById('progress-section');
             if (section) section.classList.remove('visible');
+        }
+
+        /**
+         * 렌더를 잠시 미룬다 — `releaseRender()`가 한 번에 그린다.
+         *
+         * `render()`는 컨테이너를 통째로 다시 쓴다. 다시 연 탭에 열린 턴을 재생할 때는 기록된
+         * 메시지 수만큼 상태가 바뀌는데, 그때마다 그리면 버려질 DOM을 그만큼 만든다.
+         */
+        holdRender() {
+            this._renderHeld = true;
+            this._renderDirty = false;
+        }
+
+        releaseRender() {
+            const dirty = this._renderDirty;
+            this._renderHeld = false;
+            this._renderDirty = false;
+            if (dirty) this.render();
         }
 
         /** status_update 메시지 처리 */
@@ -170,15 +198,15 @@
             this.render();
         }
 
-        /** tool_call_update 메시지 처리 — 타임라인 + diff */
-        onToolCall(payload) {
+        /** tool_call_update 메시지 처리 — 타임라인 + diff. `at`은 start()와 같은 뜻이다. */
+        onToolCall(payload, at) {
             const { tool_name, arguments: args = {}, duration = 0 } = payload || {};
             const summary = this._toolSummary(tool_name, args);
             this.state.toolEntries.push({
                 tool: tool_name,
                 summary,
                 duration,
-                timestamp: Date.now(),
+                timestamp: typeof at === 'number' ? at : Date.now(),
             });
             this.state.toolCallCount += 1;
             this.state.isThinking = false;
@@ -250,6 +278,10 @@
         }
 
         render() {
+            if (this._renderHeld) {
+                this._renderDirty = true;
+                return;
+            }
             const html = [];
             html.push(this._renderAvatar());
             html.push(this._renderMetricsAndRing());
@@ -538,7 +570,11 @@
             }
         }
 
-        onActivity(payload) {
+        /**
+         * `at`은 **이 이벤트가 실제로 도착한 시각**이다(`ProgressTracker.start` 주석 참조).
+         * 새 항목의 시작 시각으로만 쓰인다 — 이미 있는 항목의 시작 시각은 바꾸지 않는다.
+         */
+        onActivity(payload, at) {
             const p = payload || {};
             const id = p.agent_id;
             if (!id) return;
@@ -559,7 +595,7 @@
                         name: p.name || 'subagent',
                         detail: p.detail || '',
                         toolCount: p.tool_count || 0,
-                        startTime: Date.now(),
+                        startTime: typeof at === 'number' ? at : Date.now(),
                     });
                 }
             }

@@ -1,21 +1,34 @@
 /**
  * DeepAssist 채팅 컨트롤러.
  *
- * 사이드바 view와 editor 영역 panel이 같은 채팅 세션을 공유할 수 있도록
- * 상태(apps, 첨부, 활성 파일, 연결 정보)와 webview ↔ ws-client 메시지 라우팅을
- * 한 인스턴스에 집중시킨다.
+ * 채팅 상태(apps, 첨부, 연결 정보, 대화 사본)와 webview ↔ ws-client 메시지 라우팅을
+ * 한 인스턴스에 둔다. **webview는 닫혔다 열릴 수 있고 이 인스턴스는 그 사이에도 산다** —
+ * 그래서 대화의 사본을 여기(`TranscriptBuffer`)가 들고, 새로 열린 webview에 다시 보낸다.
  *
- * - attach(webview): WebviewView 또는 WebviewPanel의 webview를 등록.
- *   반환된 Disposable로 dispose 시 자동 분리.
- * - postMessage(msg): 모든 attached webview에 broadcast. attached가 없으면 pending에 큐잉.
- * - webview_ready 수신 시: 첫 attach면 pending flush, 이후엔 송신 webview에 스냅샷 sync
- *   (apps 카드 + 컨텍스트 + 연결 상태). 늦게 attach한 panel도 즉시 정상 상태로 진입.
+ * - attach(webview): webview의 메시지를 받기 시작한다. 반환된 Disposable로 분리.
+ * - postMessage(msg): **기록하고**, ready인 webview에 전달한다.
+ * - webview_ready 수신 시: 스냅샷 → 대화 리플레이 → 예약된 포커스 순으로 보낸 뒤 그 webview를
+ *   live 대상으로 등록한다(`_onWebviewReady`).
+ *
+ * ⚠ **attach ≠ ready.** webview는 `webview_ready`를 보낸 뒤에만 live 대상이다. 그 전에 온
+ *   메시지는 기록만 되고 ready 시점의 리플레이로 전달된다. 경계를 ready 하나로 두어야
+ *   "스크립트가 뜨기 전에 간 메시지"가 유실되지도 두 번 그려지지도 않는다.
+ *
+ * 설계: `docs/design/chat-surface-placement.html` §05 · §06.
  */
 
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import { WSClient, WSMessage, ConnectionInfo } from '../connection/ws-client';
 import { resolveWorkspace } from '../util/workspace-default';
+import { TranscriptBuffer, requestIdOf } from './transcript-buffer';
+
+/** webview의 `applyConnectionInfo`가 끊김을 알릴 때 쓰는 문구와 같아야 한다 — 같은 끊김이
+ *  열려 있던 탭과 다시 연 탭에서 다르게 읽히면 안 된다(`test/chat-replay.test.js`가 고정). */
+const DISCONNECT_REASON = '서버 연결이 끊겼습니다';
+
+/** 사용자 응답을 기다리는 요청. 아무 webview도 없을 때 오면 채팅을 열어야 한다. */
+const REQUEST_TYPES = new Set(['approval_request', 'clarification_request']);
 
 /** editor에서 선택한 코드 영역. user_message.attached_snippets로 서버 전달. */
 export interface SnippetAttachment {
@@ -26,12 +39,18 @@ export interface SnippetAttachment {
 }
 
 export class ChatController {
-    private targets: Set<vscode.Webview> = new Set();
-    private firstFlushDone = false;
-    private pendingMessages: WSMessage[] = [];
+    /** live 대상 — `webview_ready`를 보낸 webview만 든다. */
+    private ready: Set<vscode.Webview> = new Set();
+    private buffer: TranscriptBuffer;
+    /** ready webview가 없을 때 받은 포커스 요청. 다음 ready에서 보낸다. */
+    private pendingFocus = false;
 
     private apps: any[] = [];
     private currentApp: string = 'deep_assist';
+    /** 사용자가 앱을 **고른 적이 있는가.** 없으면 새 webview가 스스로 기본값을 정하게 둔다. */
+    private appChosen = false;
+    /** 사용자가 고른 모드. 모르면 null — 새 webview의 기본값을 덮지 않는다. */
+    private currentMode: 'agent' | 'chat' | null = null;
     private attachedPaths: string[] = [];
     private attachedSnippets: SnippetAttachment[] = [];
     private lastConnectionInfo: ConnectionInfo | null = null;
@@ -43,42 +62,57 @@ export class ChatController {
         private onModifiedFileAction?: (action: string, path: string, extra?: { reason?: string | null }) => void,
         private onResetChat?: () => void,
         private onOpenSettings?: () => void,
-    ) {}
+        /**
+         * 채팅을 **열어 달라.** 사용자 응답이 필요한 요청이 왔는데 볼 수 있는 webview가 없을
+         * 때 부른다 — 탭이 닫혀 있으면 요청이 아무에게도 보이지 않은 채 서버 타임아웃까지
+         * 매달린다. 패널 provider가 이 컨트롤러보다 나중에 만들어지므로 콜백으로 받는다.
+         */
+        private onNeedSurface?: () => void,
+        log?: (message: string) => void,
+    ) {
+        this.buffer = new TranscriptBuffer({ log });
+    }
 
     /**
-     * webview를 등록. WebviewView/WebviewPanel 양쪽 모두 호출자가
-     * 자체 dispose 훅에서 반환 Disposable을 dispose해야 함.
+     * webview의 메시지를 받기 시작한다. 호출자가 자체 dispose 훅에서 반환 Disposable을
+     * dispose해야 함. ⚠ 여기서는 live 대상으로 등록하지 **않는다** — `webview_ready`가 한다.
      */
     attach(webview: vscode.Webview): vscode.Disposable {
-        this.targets.add(webview);
         const sub = webview.onDidReceiveMessage(async (msg) => {
             await this._handleWebviewMessage(msg, webview);
         });
         return new vscode.Disposable(() => {
-            this.targets.delete(webview);
+            this.ready.delete(webview);
             sub.dispose();
         });
     }
 
-    /** Extension → 모든 webview 메시지 broadcast. attached가 없으면 pending에 누적. */
+    /** Extension → webview. **기록하고**, ready인 webview에 전달한다. */
     postMessage(msg: WSMessage): void {
-        if (msg.type === 'session_init') this.lastSessionInit = msg;
-        if (this.targets.size === 0) {
-            this.pendingMessages.push(msg);
-            return;
+        if (msg.type === 'session_init') {
+            this.lastSessionInit = msg;
+            // 새 세션이면 이전 세션의 턴은 끝나지 않는다 — 열려 있으면 여기서 닫는다.
+            this.buffer.noteSessionInit();
         }
-        for (const w of this.targets) w.postMessage(msg);
+        this.buffer.record(msg);
+        if (this.ready.size === 0 && REQUEST_TYPES.has(String(msg.type))) {
+            this.onNeedSurface?.();
+        }
+        // ⚠ 받은 그대로 보낸다 — 기록을 위해 메시지를 고치면 열어 둔 탭의 동작이 바뀐다.
+        this._broadcast(msg);
     }
 
-    /** 연결 상태 변경 — ConnectionInfo 전체를 broadcast (단, session_init과 분리) */
+    /** 연결 상태 변경 — ConnectionInfo 전체를 전달 (단, session_init과 분리) */
     notifyConnection(info: ConnectionInfo): void {
         this.lastConnectionInfo = info;
-        const msg: WSMessage = { type: 'connection_state' as any, payload: info as any };
-        if (this.targets.size === 0) {
-            this.pendingMessages.push(msg);
-            return;
-        }
-        for (const w of this.targets) w.postMessage(msg);
+        // 끊기면 서버가 그 턴을 취소한다 — `agent_complete`는 오지 않는다. 열려 있던 webview는
+        // 이 메시지를 받고 스스로 마감하고, 버퍼는 **다음에 열릴 탭**을 위해 표식을 남긴다.
+        if (!info.connected) this.buffer.noteDisconnected(DISCONNECT_REASON);
+        this._broadcast({ type: 'connection_state' as any, payload: info as any });
+    }
+
+    private _broadcast(msg: WSMessage): void {
+        for (const w of this.ready) w.postMessage(msg);
     }
 
     getApps(): any[] { return this.apps; }
@@ -87,15 +121,25 @@ export class ChatController {
 
     switchApp(appId: string): void {
         this.currentApp = appId;
+        this.appChosen = true;
         this.postMessage({
             type: 'app_switched' as any,
             payload: { app: appId },
         });
     }
 
-    /** 현재 등록된 모든 webview에 input 포커스 요청 — 사이드바 view는 호출자가 별도 show() */
+    /**
+     * 입력창에 포커스. 채팅을 여는 것은 호출자 몫이다(`ChatPanelProvider.reveal()`).
+     *
+     * 방금 만든 패널은 아직 스크립트가 뜨지 않았다 — 그때는 **예약**해 두고 ready 절차가
+     * 보낸다. 예약하지 않으면 "단축키로 열었는데 커서가 안 간다"가 된다.
+     */
     focusInput(): void {
-        this.postMessage({ type: 'focus_input' as any, payload: {} });
+        if (this.ready.size === 0) {
+            this.pendingFocus = true;
+            return;
+        }
+        this._broadcast({ type: 'focus_input' as any, payload: {} });
     }
 
     /**
@@ -161,8 +205,8 @@ export class ChatController {
     }
 
     /**
-     * webview 단일 인스턴스 동기화. 늦게 attach된 panel이 현재 세션 상태를 즉시
-     * 반영할 수 있도록 apps(session_init) + 컨텍스트 + 연결 정보를 그 webview에만 보냄.
+     * **지금 값**을 그 webview에만 보낸다 — apps(session_init) · 컨텍스트 · 사용자가 고른
+     * 앱과 모드. 대화 본문은 여기가 아니라 리플레이가, 연결 상태는 리플레이 **뒤에** 보낸다.
      */
     private _syncSnapshotTo(webview: vscode.Webview): void {
         if (this.lastSessionInit) {
@@ -172,27 +216,55 @@ export class ChatController {
             type: 'context_update' as any,
             payload: this._buildContextPayload(),
         });
+        // 앱·모드는 webview의 로컬 상태라 탭과 함께 사라진다. 사용자가 **고른 적이 있을 때만**
+        // 되돌린다 — 모르는 값을 보내면 새 webview가 스스로 정한 기본값을 덮는다.
+        if (this.appChosen) {
+            webview.postMessage({ type: 'app_switched', payload: { app: this.currentApp } });
+        }
+        if (this.currentMode) {
+            webview.postMessage({ type: 'mode_sync', payload: { mode: this.currentMode } });
+        }
+    }
+
+    /**
+     * 새로 뜬 webview를 현재 상태로 맞추고 live 대상으로 등록한다.
+     *
+     * ⚠ **순서가 계약이다.** 스냅샷의 `session_init`은 입력창을 풀고, 리플레이는 턴이 열려
+     *   있으면 다시 잠근다 — 뒤집으면 실행 중인데 입력창이 열린다.
+     * ⚠ **연결 상태는 리플레이 뒤에 보낸다.** 리플레이는 화면을 비우고 시작한다(같은
+     *   webview가 ready를 두 번 보내도 대화가 두 번 그려지지 않게). 연결 상태가 그리는
+     *   "서버에 연결할 수 없습니다" 안내가 그 앞에 있으면 함께 지워진다.
+     * ⚠ **중간에 `await`를 넣지 말 것.** 이 함수가 동기로 끝나기 때문에 그 사이에 live
+     *   메시지가 끼지 못한다. `postMessage`는 부르는 순간의 내용을 복사해 보내므로, 그
+     *   순간까지가 리플레이이고 등록 뒤가 live다 — 경계가 하나라 겹침도 빠짐도 없다.
+     */
+    private _onWebviewReady(webview: vscode.Webview): void {
+        // 내용만 다시 로드된 webview는 같은 객체로 ready를 또 보낸다 — 준비가 끝날 때까지
+        // live 대상에서 뺀다(아래는 동기로 끝나므로 그 사이에 빠지는 메시지는 없다).
+        this.ready.delete(webview);
+        this._syncSnapshotTo(webview);
+        webview.postMessage({ type: 'transcript_replay', payload: this.buffer.snapshot() });
         if (this.lastConnectionInfo) {
             webview.postMessage({
                 type: 'connection_state' as any,
                 payload: this.lastConnectionInfo,
             });
         }
+        if (this.pendingFocus) {
+            this.pendingFocus = false;
+            webview.postMessage({ type: 'focus_input', payload: {} });
+        }
+        this.ready.add(webview);
     }
 
     private async _handleWebviewMessage(msg: any, source: vscode.Webview): Promise<void> {
         switch (msg.type) {
             case 'webview_ready':
-                if (!this.firstFlushDone) {
-                    this.firstFlushDone = true;
-                    // 첫 webview ready — 누적된 pending을 모든 attached에 flush
-                    for (const t of this.targets) {
-                        for (const m of this.pendingMessages) t.postMessage(m);
-                    }
-                    this.pendingMessages = [];
-                }
-                // 송신 webview에 현재 스냅샷 sync (panel 늦게 합류 시에도 정상 진입)
-                this._syncSnapshotTo(source);
+                this._onWebviewReady(source);
+                break;
+
+            case 'mode_changed':
+                this.currentMode = msg.mode === 'chat' ? 'chat' : 'agent';
                 break;
 
             case 'manual_reconnect':
@@ -205,6 +277,10 @@ export class ChatController {
                 const os = process.platform === 'win32' ? 'windows'
                     : process.platform === 'darwin' ? 'macos' : 'linux';
                 const mode = msg.mode === 'chat' ? 'chat' : 'agent';
+                this.currentMode = mode;
+                // 보내기 **전에** 기록한다 — 서버의 첫 응답이 턴보다 먼저 버퍼에 닿으면 그
+                // 응답은 턴 밖의 항목이 된다.
+                this.buffer.recordUser(String(msg.prompt || ''), mode);
                 // 활성 파일 자동 첨부 폐지 — active_file은 항상 null(명시 직접 추가만 유지).
                 this.wsClient.sendPrompt(
                     msg.prompt,
@@ -248,6 +324,7 @@ export class ChatController {
 
             case 'switch_app':
                 this.currentApp = msg.app;
+                this.appChosen = true;
                 break;
 
             case 'modified_file_action':
@@ -291,6 +368,14 @@ export class ChatController {
                     decision: ap.decision || 'approve',
                     feedback: ap.feedback ?? null,
                 });
+                // 서버에 **닿았을 때만** 답한 것으로 기록한다. 실패했으면 사용자가 다시
+                // 누를 수 있어야 하므로 대기 목록에 남긴다.
+                if (ok) {
+                    this.buffer.resolveRequest(requestIdOf({ id: requestId }), {
+                        decision: ap.decision || 'approve',
+                        feedback: ap.feedback ?? null,
+                    });
+                }
                 source.postMessage({
                     type: 'approval_ack',
                     payload: {
@@ -310,6 +395,11 @@ export class ChatController {
                 const ok = this.wsClient.send('clarification_response', requestId, {
                     answer: cl.answer ?? null,
                 });
+                if (ok) {
+                    this.buffer.resolveRequest(requestIdOf({ id: requestId }), {
+                        answer: cl.answer ?? null,
+                    });
+                }
                 source.postMessage({
                     type: 'clarification_ack',
                     payload: {
@@ -323,8 +413,7 @@ export class ChatController {
 
             case 'reset_chat':
                 // 새로고침 = 처음부터 모두 새로 시작. 첨부 path/스니펫 모두 비우고
-                // broadcast로 다른 webview(사이드바/패널)에도 반영. 활성 파일은
-                // 자동 추적이라 비우지 않음.
+                // 대화 사본도 비운다(postMessage가 `reset_chat`을 보고 버퍼를 비운다).
                 this.attachedPaths = [];
                 this.attachedSnippets = [];
                 this._broadcastContextUpdate();

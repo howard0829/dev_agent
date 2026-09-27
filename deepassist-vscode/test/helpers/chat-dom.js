@@ -16,7 +16,12 @@ const ROOT = path.resolve(__dirname, '..', '..');
 const CHAT = path.join(ROOT, 'webview', 'chat');
 const SHARED = path.join(ROOT, 'webview', 'shared');
 
-function loadChat() {
+/**
+ * @param opts.realProgress 진행 패널을 스텁 대신 **실물 `progress.js`**로 띄운다. 패널의
+ *   상태(경과 시간·호출 수·실행 중 로스터)까지 비교해야 하는 테스트가 쓴다 — 스텁은 호출만
+ *   기록하므로 "다시 연 탭의 패널이 처음부터 열려 있던 탭과 같은가"를 물을 수 없다.
+ */
+function loadChat(opts = {}) {
     // ⚠ CSS도 **실물을 그대로** 인라인한다. jsdom에는 레이아웃이 없지만 캐스케이드는 있어서
     //   `getComputedStyle`로 "규칙이 이 요소에 실제로 적용되는가"를 물을 수 있다 —
     //   본문 컨테이너가 바뀌었는데 스타일 선택자가 따라오지 못한 회귀(v0.1.36의 불렛
@@ -62,6 +67,7 @@ function loadChat() {
         start() { trackerCalls.push('start'); }
         stop() {}
         hide() { trackerCalls.push('hide'); }
+        holdRender() {} releaseRender() {}
         onStatus() {} onPhaseEnter() {} onPhaseExit() {} onProgress() {}
         onToolCall(p) { trackerCalls.push(['onToolCall', p]); }
         onAgentText(p) { trackerCalls.push(['onAgentText', p]); }
@@ -79,7 +85,15 @@ function loadChat() {
         onActivity(p) { trackerCalls.push(['onActivity', p]); }
         render() {}
     }
-    window.GtasProgress = { ProgressTracker: StubTracker, AgentsTracker: StubAgents };
+    if (opts.realProgress) {
+        // ⚠ 타이머는 돌리지 않는다 — 실물 트래커는 1초 interval을 거는데, 그대로 두면 테스트
+        //   프로세스가 끝나지 않는다. 경과 시간은 렌더 시점의 계산이라 타이머 없이도 보인다.
+        window.setInterval = () => 0;
+        window.clearInterval = () => {};
+        window.eval(fs.readFileSync(path.join(CHAT, 'progress.js'), 'utf8'));
+    } else {
+        window.GtasProgress = { ProgressTracker: StubTracker, AgentsTracker: StubAgents };
+    }
     window.GtasDiff = { render: () => '' };
 
     // ⚠ jsdom에는 `CSS.escape`가 없다(실제 webview는 Chromium이라 있다). 환경 격차일 뿐

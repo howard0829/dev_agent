@@ -68,7 +68,7 @@ SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket�
 > ⚠ 전제: `.claude/settings.json`의 `worktree.bgIsolation: "none"` — 지우면 백그라운드 세션이 워크트리 브랜치를 만든다.
 
 - 커밋 메시지: 제목 `[FIX]/[DIAG]/docs` 등 + 본문 `증상/원인/수정/검증`, 마지막 줄
-  `Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>`.
+  `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`.
   ⚠ 모델명은 **실제로 작성한 모델**을 쓴다 — 이 줄은 귀속(attribution)이지 고정 문자열이 아니다.
   다른 모델로 작업했으면 그 이름으로 바꾸고, 이 템플릿도 함께 갱신할 것.
 - 커밋 제외(.gitignore): `.env`·`__pycache__`·`*.pyc`·`deepassist-vscode/node_modules`·`dist`·`*.vsix`.
@@ -155,6 +155,7 @@ LiteLLM이 vLLM/OpenAI로 변환한다(설정은 리포 밖). SDK가 native 서�
 | **SDK stdout 프레임 상한 · 스트림 파손 관측** | `.env(.sample)` → `config.py`(값·근거 SSOT) → `orchestrator` · `ws/session.py` · `tools/__init__.py`. ⚠ **상한을 올리는 것은 완화이지 수정이 아니다.** 노브 셋·판정 절차: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) "SDK stdout 프레임에는 상한이 있다" |
 | **오류를 사용자에게 보이는 방식**(`MT.ERROR`) | `orchestrator._ERROR_HINTS`(**순서가 곧 우선순위**) → `MT.ERROR` → 클라 `extension.ts` → webview 오류 카드. ⚠ **토스트만으로 끝내지 말 것**(2026-09-03: 턴이 죽었는데 대화에 흔적이 0). 클라 변경이므로 version 상향 필수. 규칙: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) "오류는 **사용자에게 도달**해야 한다" · [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "오류는 대화에 남긴다" |
 | **WS keepalive · 끊김 처리** | 계층이 셋(uvicorn PING · 앱 ping · 도구 heartbeat)이고 **끊기면 그 턴이 취소된다** — 상세는 [`deepassist/ws/CLAUDE.md`](deepassist/ws/CLAUDE.md) "keepalive는 3계층" · [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "재연결 상태머신" |
+| **채팅으로 가는 메시지 종류**(서버→확장→webview) | 확장 `transcript-buffer.ts`의 **분류표** + `webview/chat/main.js`의 `dispatch()`. ⚠ 분류표에 없으면 live로는 보이는데 **탭을 닫았다 열면 안 보인다**(버퍼가 종류마다 한 번 경고). 타임라인에 남는지·라이브 패널만 갱신하는지를 정해야 한다. 클라 변경이므로 version 상향 필수. 규칙: [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "채팅 표면은 하나, 대화의 사본은 버퍼" |
 | **WS 메시지 필드**(`protocol.py`) | 재사용 확장 `../dev_agent_client/shared/protocol.py` + 확장 src. **1글자만 달라도 조용히 무시/오동작** |
 | **워크스페이스 도구 추가/삭제** | **`tools/registry.py`가 SSOT — 항목 추가만으로 `config.DELEGATED_TOOLS`·`DISABLED_BUILTINS`·`CLIENT_TOOL_NAME`·`delegated.py`·`allowed_tools`가 파생된다.** 손으로 맞출 곳은 `prompts.py` 도구 지침뿐. ⚠ `CLIENT_TOOL_NAME`은 클라 `tool-executor`가 기대하는 이름과 일치해야 한다. 상세: [`deepassist/tools/CLAUDE.md`](deepassist/tools/CLAUDE.md) "도구 추가/삭제" |
 | **웹 도구**(`web_search`·`web_fetch`) | `registry.py`(`shadows_builtin`) + `prompts.py`(근거 우선순위) + **클라 `tool-executor.ts`**. ⚠ **모든 웹 egress는 폐쇄망 서버가 아니라 클라 PC에서** — 프록시·SSRF 거부는 클라 책임. 클라 변경이므로 version 상향 필수. 상세: [`deepassist/tools/CLAUDE.md`](deepassist/tools/CLAUDE.md) "웹 도구" · [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "egress HTTP는 한 곳에서" |

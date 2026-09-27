@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>채팅 표면 배치 설계안 — 사이드바 ↔ 에디터</title>
+<title>채팅 표면 배치 설계안 — 에디터 전용</title>
 <style>
   :root{
     --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
@@ -150,175 +150,604 @@
 <div class="wrap">
 
   <header class="masthead">
-    <span class="kick">Feature Design · Draft</span>
+    <span class="kick">Feature Design · Draft · 개정 2026-09-27</span>
     <h1>채팅 표면 배치 설계안</h1>
-    <p class="lede">DeepAssist 채팅을 사이드바에서 에디터로 <strong>복사가 아니라 이동</strong>시키고, 에이전트가 수정한 파일이 열릴 때 <strong>채팅 탭을 덮지 않게</strong> 한다. 클라이언트 전용 변경 — 서버 프로토콜(<code>protocol.py</code>·<code>CLIENT_TOOL_NAME</code>) 계약은 건드리지 않는다.</p>
+    <p class="lede">DeepAssist 채팅을 <strong>에디터 탭 전용</strong>으로 만든다. 사이드바에는 Settings만 남기고, 탭을 닫았다 다시 열어도 <strong>대화가 남고 진행 중인 턴은 이어서 스트리밍되도록</strong> transcript를 확장 쪽에 보관한다. 클라이언트 전용 변경 — 서버 프로토콜(<code>protocol.py</code>·<code>CLIENT_TOOL_NAME</code>) 계약은 건드리지 않는다.</p>
     <div class="meta">
       <span class="tag"><b>범위</b> · deepassist-vscode 단독</span>
-      <span class="tag"><b>서버</b> · 변경 없음</span>
-      <span class="tag"><b>배포</b> · package.json version 상향 필수</span>
-      <span class="tag"><b>Status</b> · Phase 1 <b>구현됨</b>(2026-08-30) · Phase 2 제안</span>
+      <span class="tag"><b>서버</b> · 변경 없음(<code>__version__</code>만 동반 상향)</span>
+      <span class="tag"><b>배포</b> · version 1.0.27 → 1.0.28</span>
+      <span class="tag"><b>Status</b> · Phase 1 <b>구현됨</b>(2026-08-30) · Phase 2 <b>구현됨</b>(2026-09-27 · v1.0.28) · 실제 VSCode 1.122 실측 <b>완료</b> · 게시 전</span>
     </div>
   </header>
 
   <nav class="toc" aria-label="목차">
     <span class="kick">Contents</span>
     <ol>
-      <li><a href="#s1"><span class="n">01</span> 요구사항 · 현상</a></li>
-      <li><a href="#s2"><span class="n">02</span> 원인 (코드 근거)</a></li>
-      <li><a href="#s3"><span class="n">03</span> 숨은 제약 · transcript</a></li>
-      <li><a href="#s4"><span class="n">04</span> 결정 · 기각안</a></li>
-      <li><a href="#s5"><span class="n">05</span> 표면 상태기계</a></li>
-      <li><a href="#s6"><span class="n">06</span> 파일 열기 컬럼 규칙</a></li>
-      <li><a href="#s7"><span class="n">07</span> 변경 파일 세트</a></li>
-      <li><a href="#s8"><span class="n">08</span> 단계별 도입</a></li>
-      <li><a href="#s9"><span class="n">09</span> 검증 · 회귀 점검</a></li>
-      <li><a href="#s10"><span class="n">10</span> 리스크 · 미결</a></li>
+      <li><a href="#s1"><span class="n">01</span> 요구사항 · 개정 요약</a></li>
+      <li><a href="#s2"><span class="n">02</span> 현재 구조 (코드 근거)</a></li>
+      <li><a href="#s3"><span class="n">03</span> 결정 · 기각안</a></li>
+      <li><a href="#s4"><span class="n">04</span> 표면 · 진입점</a></li>
+      <li><a href="#s5"><span class="n">05</span> Transcript 버퍼</a></li>
+      <li><a href="#s6"><span class="n">06</span> 리플레이 · 진행 중 턴</a></li>
+      <li><a href="#s7"><span class="n">07</span> 부작용 · 회귀 대응표</a></li>
+      <li><a href="#s8"><span class="n">08</span> 파일 열기 컬럼 규칙</a></li>
+      <li><a href="#s9"><span class="n">09</span> 변경 파일 세트</a></li>
+      <li><a href="#s10"><span class="n">10</span> 단계별 도입</a></li>
+      <li><a href="#s11"><span class="n">11</span> 검증 · 회귀 점검</a></li>
+      <li><a href="#s12"><span class="n">12</span> 리스크 · 미결</a></li>
     </ol>
   </nav>
 
   <!-- 01 -->
   <section id="s1">
     <span class="kick">01 · Overview</span>
-    <h2><a href="#s1" class="anchor">요구사항 · 현상</a></h2>
-    <p>요구는 둘이고, 서로 독립적이지만 <strong>같은 화면 배치 문제</strong>의 앞뒤다. R2는 R1 없이도 발생하고(사용자가 이미 채팅을 에디터에 띄운 상태), R1은 R2를 악화시킨다(채팅이 에디터 그룹에 들어오므로 덮일 표면이 생긴다).</p>
+    <h2><a href="#s1" class="anchor">요구사항 · 개정 요약</a></h2>
     <div class="tablewrap">
       <table>
-        <thead><tr><th>#</th><th>요구</th><th>지금 일어나는 일</th></tr></thead>
+        <thead><tr><th>#</th><th>요구</th><th>상태</th></tr></thead>
         <tbody>
-          <tr><td>R1</td><td>사이드바 타이틀의 아이콘을 누르면 채팅이 <b>에디터로 이동</b></td><td><b>복사</b>된다 — 사이드바 뷰가 그대로 남고 에디터에 두 번째 webview가 생긴다</td></tr>
-          <tr><td>R2</td><td>수정된 파일이 활성화될 때 <b>DeepAssist를 가리지 않음</b></td><td>Write/Edit 직후 파일이 <b>활성 그룹</b>에 열려, 채팅 패널과 같은 그룹이면 채팅 탭을 덮는다</td></tr>
+          <tr><td>R1</td><td>사이드바에는 <b>Settings만</b> 보이고, 채팅은 <b>에디터 탭에서만</b> 쓴다</td><td>이번 개정 (초판의 “이동”을 대체)</td></tr>
+          <tr><td>R2</td><td>수정된 파일이 활성화될 때 <b>채팅 탭을 가리지 않음</b></td><td><span class="chip server">구현됨 · v1.0.11</span> §08</td></tr>
+          <tr><td>R3</td><td>채팅 탭을 닫았다 열어도 <b>대화가 남는다.</b> 턴 도중에 다시 열면 <b>그때까지의 내용을 보여 주고 이어서 스트리밍한다</b></td><td>이번 개정 (신규)</td></tr>
+          <tr><td>R4</td><td>채팅을 여는 버튼은 <b>Settings 뷰 타이틀</b>에 두고, <b>첫 활성화 때 패널을 자동으로</b> 연다</td><td>이번 개정 (신규)</td></tr>
+          <tr><td>R5</td><td>R1·R3이 <b>새 부작용·회귀를 만들지 않는다</b></td><td>이번 개정 — 대응은 §07</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="muted">R1의 현재 동작은 버그가 아니라 <b>원래 의도</b>였다 — <code>chat-panel.ts</code> 헤더 주석에 “두 webview가 동시에 열려 있어도 서버 메시지가 양쪽에 broadcast된다. 사용자는 편한 위치를 선택”이라고 적혀 있다. 즉 이 문서는 <b>설계 의도의 변경</b>이며, 그 전제였던 “동시 표시”가 사라지면서 새 제약(§03)이 드러난다.</p>
+
+    <h3>초판 대비 달라진 것</h3>
+    <p>초판(2026-08-30)의 Phase 2는 채팅을 사이드바와 에디터 <b>사이에서 이동</b>시키는 안이었다. 개정안은 표면을 <b>에디터 하나로 고정</b>한다. 표면이 하나면 이동이 없고, 이동이 없으면 초판의 상태기계(모드 SSOT · 컨텍스트 키 · 기동 시 복원 · 자동 복귀)가 통째로 필요 없다.</p>
+    <p>대신 초판이 “실제 작업량의 대부분”이라 적고 미해결로 남긴 <b>transcript 복원</b>이 이번 개정의 중심이 된다. 사이드바 뷰는 닫을 수 없는 표면이었지만 에디터 탭은 X 한 번에 dispose되기 때문이다.</p>
+    <div class="callout">
+      <p class="ct">탭을 열어 둔 사용자에게는 아무것도 바뀌지 않는다</p>
+      <p>스트리밍·도구 카드·진행 패널은 지금과 같은 코드가 같은 순서로 그린다. 버퍼가 관여하는 것은 <b>탭이 새로 열릴 때 한 번</b>이다 — 끝난 턴을 재생하고, 열린 턴이 있으면 그때까지의 내용을 재생한 뒤 <b>그 자리에서 live로 잇는다.</b></p>
+    </div>
+    <div class="callout warn">
+      <p class="ct">⚠ 끝난 턴과 열린 턴은 다르게 재생한다</p>
+      <p>끝난 턴은 화면에 남는 것만 그리면 된다. 열린 턴은 거기에 더해 <b>“지금 실행 중”이라는 상태</b>를 넘겨받아야 한다 — 입력 잠금 · 진행 패널과 그 시작 시각 · 실행 중인 서브에이전트 · 응답을 기다리는 요청. 이것들은 메시지로 오지 않거나 수신 시각에 묶여 있어서(§02), 단순 재전송으로는 화면이 사실과 어긋난다. 설계의 대부분이 이 넘겨받기다(§06).</p>
+    </div>
   </section>
 
   <!-- 02 -->
   <section id="s2">
-    <span class="kick">02 · Root cause</span>
-    <h2><a href="#s2" class="anchor">원인 (코드 근거)</a></h2>
+    <span class="kick">02 · Current state</span>
+    <h2><a href="#s2" class="anchor">현재 구조 (코드 근거)</a></h2>
+    <p>설계가 기대는 사실들이다. 전부 v1.0.27 소스에서 확인했다.</p>
 
-    <h3>R1 — 이동 경로가 아예 없다</h3>
-    <p>사이드바 타이틀 아이콘(<code>$(layout-panel-off)</code>)은 <code>package.json</code>의 <code>view/title</code> 메뉴에서 <code>gtas.openChatInEditor</code>에 묶여 있고, 그 핸들러는 <code>ChatPanelProvider.revealOrCreate(ViewColumn.Beside)</code> 하나만 부른다. <code>ChatViewProvider</code>에는 아무 일도 일어나지 않으므로 두 webview가 <code>ChatController.targets</code>에 함께 남아 broadcast를 동시에 받는다.</p>
+    <h3>표면과 진입점</h3>
+    <ul class="plain">
+      <li>채팅 표면이 <b>둘</b>이다 — 사이드바 뷰 <code>gtas.chatView</code>(<code>ChatViewProvider</code>)와 에디터 패널 <code>gtas.chatPanel</code>(<code>ChatPanelProvider</code>). 둘이 <code>ChatController</code> 하나를 공유하고 서버 메시지는 양쪽에 broadcast된다.</li>
+      <li>채팅을 여는 호출부가 <b>다섯</b>이다 — <code>gtas.sendPrompt</code>(상태바 클릭과 <code>Ctrl+Shift+G</code>가 이 명령) · <code>revealChat()</code> 3곳(<code>gtas.attachToContext</code>의 세 분기) · <code>gtas.openChatInEditor</code>. 앞의 넷은 <b>사이드바 뷰</b>를 열고 마지막 하나만 패널을 연다.</li>
+      <li>에디터로 여는 버튼은 <code>package.json</code>의 <code>view/title</code> 메뉴에 <code>"when": "view == gtas.chatView"</code>로 묶여 있다 — <b>Chat 뷰가 없어지면 버튼도 함께 없어진다.</b></li>
+      <li><code>ChatPanelProvider.revealOrCreate()</code>는 패널이 이미 있어도 <code>panel.reveal(ViewColumn.Beside)</code>를 부른다 — 부를 때마다 패널이 <b>옆 컬럼으로 옮겨진다.</b></li>
+    </ul>
 
-    <h3>R2 — 열기 호출에 컬럼·포커스 지정이 없다</h3>
-    <p><code>extension.ts</code>의 <code>tool_request</code> 핸들러는 Write/Edit 결과를 보낸 뒤 <code>showTextDocument(uri, {preview:true})</code>를 부른다. <code>viewColumn</code>도 <code>preserveFocus</code>도 주지 않으므로 VSCode는 <b>활성 에디터 그룹</b>에 연다 — 채팅 패널이 그 그룹에 있으면 같은 그룹의 탭이 되어 채팅을 덮는다. <code>handleModifiedFileAction</code>의 <code>open</code>·<code>diff</code>·<code>vscode_diff</code> 경로도 모두 같다.</p>
-    <div class="callout">
-      <p class="ct">범위 한정</p>
-      <p>R2 로직은 <b>채팅 패널이 존재할 때만</b> 분기한다. 사이드바 모드에서는 애초에 가려질 일이 없으므로 종전 동작을 그대로 둔다 — 회귀 표면을 최소화하는 핵심 장치다.</p>
+    <h3>대화 본문은 webview DOM이 유일한 사본이다</h3>
+    <ul class="plain">
+      <li><code>ChatController._syncSnapshotTo</code>가 새 webview에 보내는 것은 <code>lastSessionInit</code> · 첨부 컨텍스트 · 연결 상태뿐이다. 지난 <code>agent_text</code>·도구 카드·수정 파일 카드는 어디에도 보관되지 않는다.</li>
+      <li><code>pendingMessages</code>는 <b>첫 <code>webview_ready</code>에서 한 번만</b> flush된다(<code>firstFlushDone</code>). 그 뒤 webview가 하나도 없을 때 온 메시지는 큐에 쌓이기만 하고 <b>전달되지 않는다</b> — 오류 카드도 포함이다.</li>
+    </ul>
+
+    <h3>메시지로 오지 않는 상태 — 리플레이가 단순 재전송이 될 수 없는 이유</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>상태</th><th>지금 누가 만드는가</th></tr></thead>
+        <tbody>
+          <tr><td>사용자 말풍선</td><td>webview의 <code>send()</code>가 <code>appendUserMessage()</code>로 <b>직접</b> 그린다. 컨트롤러는 <code>user_message</code>를 서버로 넘길 뿐 되돌려 보내지 않는다.</td></tr>
+          <tr><td>실행 중 UI(입력 잠금·중지 버튼)</td><td>같은 <code>send()</code>가 <code>turnRunning = true</code>와 함께 설정한다. 푸는 쪽은 <code>restoreIdleState()</code>이며 <code>handleSessionInit()</code>이 <b>무조건</b> 부른다.</td></tr>
+          <tr><td>끊긴 턴의 마감</td><td><code>applyConnectionInfo()</code>가 <code>!connected &amp;&amp; turnRunning</code>일 때 <code>markTurnInterrupted()</code>를 부른다 — <b>DOM을 고치는 동작</b>이고 메시지가 아니다.</td></tr>
+          <tr><td>진행 패널 경과 시간</td><td><code>ProgressTracker</code>·<code>AgentsTracker</code>가 시작 시각을 <b>수신 순간의 <code>Date.now()</code></b>로 잡는다.</td></tr>
+          <tr><td>승인 카드 마감 시각</td><td><code>handleApprovalRequest()</code>가 <b>카드를 그리는 순간</b> <code>Date.now() + timeout</code>으로 계산한다.</td></tr>
+          <tr><td>모드(agent/chat) · 선택한 앱</td><td>webview 로컬 변수. 모드는 <code>vscode.setState</code>에 저장되지만 패널이 dispose되면 함께 사라진다.</td></tr>
+        </tbody>
+      </table>
     </div>
+
+    <h3>조사 중 확인한 기존 결함</h3>
+    <p><code>markTurnInterrupted()</code>가 끊긴 턴의 말풍선에서 <code>agent-current</code>를 떼지 않았다. 다음 턴의 답변이 <b>끊긴 턴의 말풍선에</b> 들어가, 새 질문보다 위에 그려지고 <code>block_id</code>가 겹치면 끊긴 턴의 글을 덮어썼다(<code>block_id</code>는 턴마다 1부터다). 리플레이는 live와 같은 코드를 돌므로 이 결함을 그대로 재현한다 — 이번에 함께 고쳤다(<code>test/chat-replay.test.js</code> “끊긴 턴 다음의 답변은 새 말풍선에 들어간다”).</p>
+
+    <h3>서버가 실제로 보내는 대화형 요청</h3>
+    <p>현 서버가 보내는 것은 <code>approval_request</code> 하나이고, 그것도 <code>config.APPROVAL_TOOLS</code>가 비어 있으면(기본값) 보내지 않는다. <code>clarification_request</code>·<code>approval_resolved</code>는 <code>deepassist/</code>에 해당 문자열이 없다 — 재사용 확장에 남은 분기다. 버퍼 규칙은 셋을 같게 다루되(§05), 실측 검증은 승인 게이트를 켠 뒤에만 가능하다.</p>
   </section>
 
   <!-- 03 -->
   <section id="s3">
-    <span class="kick">03 · Hidden constraint</span>
-    <h2><a href="#s3" class="anchor">숨은 제약 — transcript는 webview DOM에만 있다</a></h2>
-    <p>이 작업의 실제 난이도는 “뷰를 숨기는 법”이 아니라 여기에 있다.</p>
-    <ul class="plain">
-      <li><code>ChatController</code>가 새 webview에 재동기화하는 것은 <b>스냅샷뿐</b>이다 — <code>_syncSnapshotTo</code>가 보내는 apps 카드·첨부 컨텍스트·연결 상태·<code>lastSessionInit</code>.</li>
-      <li>지난 <code>agent_text</code>·<code>tool_call_start/update</code>·<code>progress_update</code>·<code>modified_files</code>는 <b>어디에도 보관되지 않는다</b>. <code>pendingMessages</code>는 첫 <code>webview_ready</code>에서 flush된 뒤 <code>firstFlushDone</code>으로 잠긴다.</li>
-      <li>즉 <b>대화 본문은 webview DOM이 유일한 사본</b>이다. 지금은 사이드바가 계속 살아 있어(복사 구조) 이 사실이 드러나지 않을 뿐이다.</li>
-    </ul>
-    <div class="callout warn">
-      <p class="ct">⚠ 이동으로 바꾸면 대화가 사라진다</p>
-      <p><code>when</code> 절로 사이드바 뷰를 숨기면 그 webview는 <b>dispose된다</b>. 새로 뜬 패널은 빈 화면으로 시작하고, 반대로 패널을 닫아 사이드바로 돌아올 때도 똑같이 빈 화면이 된다 — <b>양방향 모두</b>. 그러므로 “이동”과 “transcript 복원”은 <b>한 세트로만</b> 배포해야 한다(§08 Phase 2).</p>
-    </div>
-  </section>
+    <span class="kick">03 · Decisions</span>
+    <h2><a href="#s3" class="anchor">결정 · 기각안</a></h2>
 
-  <!-- 04 -->
-  <section id="s4">
-    <span class="kick">04 · Decisions</span>
-    <h2><a href="#s4" class="anchor">결정 · 기각안</a></h2>
+    <h3>이번 개정의 결정</h3>
     <div class="tablewrap">
       <table>
         <thead><tr><th>#</th><th>결정</th><th>근거 · 기각안</th></tr></thead>
         <tbody>
           <tr>
-            <td><b>D1</b></td>
-            <td>사이드바 숨김은 <b>컨텍스트 키</b>로 — <code>views.gtas[chatView]</code>에 <code>"when": "!gtas.chatInEditor"</code> + 명령에서 <code>setContext</code></td>
-            <td>공개 계약(<code>package.json</code> <code>when</code> 절)만 쓴다. <b>기각</b>: <code>workbench.action.moveViews</code> — 공개 계약이 아니고 인자 형식이 버전마다 다르다. 폐쇄망에서 재현이 어려운 실패를 만든다.</td>
+            <td><b>E1</b></td>
+            <td>채팅 표면은 <b>에디터 패널 하나</b>. <code>package.json</code>의 <code>views.gtas</code>에서 <code>gtas.chatView</code>를 빼고 <code>ChatViewProvider</code>를 삭제한다</td>
+            <td>표면이 하나면 모드 분기와 상태기계가 없다. <b>기각</b>: <code>when</code> 절로 숨기고 설정값으로 되살리기 — 두 표면을 계속 유지보수하고 호출부마다 분기가 남는다. <b>기각</b>: 사용자가 직접 뷰 숨기기 — 배포는 없지만 사람마다 해야 하고 진입 버튼이 함께 사라진다.</td>
           </tr>
           <tr>
-            <td><b>D2</b></td>
-            <td>표면 상태의 SSOT는 <b><code>providers/chat-surface.ts</code>(신규)</b> — <code>'sidebar' | 'editor'</code>를 <code>workspaceState</code>에 영속</td>
-            <td>노출 호출부가 이미 넷(<code>gtas.sendPrompt</code>·<code>revealChat</code>×3 경로·<code>gtas.openChatInEditor</code>)이라 모드 분기를 흩뿌리면 곧 어긋난다. <b>기각</b>: 각 호출부에서 <code>if</code>로 판단 — 하나만 빠져도 조용한 무동작이 된다.</td>
+            <td><b>E2</b></td>
+            <td>채팅을 여는 경로는 <b><code>ChatPanelProvider.reveal()</code> 하나</b>. 다섯 호출부가 모두 이것만 부른다</td>
+            <td><code>revealChat()</code>이 부르는 <code>gtas.chatView.focus</code>는 뷰가 없으면 <b>무동작</b>이다 — 하나라도 남으면 “첨부는 됐는데 화면은 안 뜬다”가 된다(조용한 실패).</td>
           </tr>
           <tr>
-            <td><b>D3</b></td>
-            <td>기동 시 <code>setContext</code>를 <b><code>activate()</code> 최상단</b>(뷰 provider 등록 전)에서 복원</td>
-            <td>윈도우 리로드 시 <code>WebviewPanelSerializer</code>가 패널을 복원하는데 사이드바 뷰까지 살아나면 <b>다시 복사 상태</b>가 된다.</td>
+            <td><b>E3</b></td>
+            <td><code>reveal()</code>은 패널이 <b>이미 있으면 위치를 바꾸지 않는다</b>(<code>panel.reveal()</code>을 컬럼 인자 없이). 없을 때만 <code>ViewColumn.Beside</code>에 만든다</td>
+            <td>지금은 부를 때마다 옆 컬럼으로 옮겨진다. 사이드바 시절에는 드물게 불렸지만 이제 상태바 클릭·단축키·첨부가 모두 이 경로라 <b>화면이 매번 요동친다.</b></td>
           </tr>
           <tr>
-            <td><b>D4</b></td>
-            <td>복귀는 <b>양쪽 모두</b> — 패널 타이틀의 <code>gtas.moveChatToSidebar</code>(<code>editor/title</code>, <code>when: activeWebviewPanelId == gtas.chatPanel</code>) <b>+ <code>panel.onDidDispose</code>에서 자동 복귀</b></td>
-            <td>⚠ 자동 복귀가 없으면 사용자가 패널을 X로 닫는 순간 <b>패널 없음 + 뷰 숨김</b>이 되어 채팅이 어디에도 없고 복구 방법도 보이지 않는다. 이 안의 최대 위험.</td>
+            <td><b>E4</b></td>
+            <td>진입 버튼을 <b>Settings 뷰 타이틀</b>로 옮긴다 — <code>view/title</code>의 <code>when</code>을 <code>view == gtas.settingsView</code>로. 명령 ID <code>gtas.openChatInEditor</code>는 유지</td>
+            <td>명령 ID를 바꾸면 사용자가 걸어 둔 키 바인딩이 끊긴다. 상태바 클릭·<code>Ctrl+Shift+G</code>·명령 팔레트는 E2로 자동으로 패널을 연다.</td>
           </tr>
           <tr>
-            <td><b>D5</b></td>
-            <td>transcript는 <b><code>ChatController</code>의 상한 있는 링버퍼 리플레이</b>로 복원. 리플레이 메시지에는 <code>replay: true</code>를 실어 webview가 부작용을 억제</td>
-            <td>이미 있는 <code>pendingMessages</code>와 같은 계열이라 구조가 자연스럽고, 이동·복귀·리로드·늦은 attach가 <b>한 경로</b>로 해결된다. <b>기각</b>: webview→webview <code>export_transcript</code> 직접 인계 — 저장 포맷이 DOM 구조에 묶여 UI 개편마다 깨지고 리로드 경로를 못 살린다.</td>
+            <td><b>E5</b></td>
+            <td><b>첫 활성화 때 1회</b> 패널을 자동으로 연다. 판정은 <code>globalState</code> 플래그 <code>deepassist.chatAutoOpened</code> + <b>채팅 탭이 아직 없음</b>. 포커스는 뺏지 않는다(<code>preserveFocus: true</code>)</td>
+            <td>새로 설치한 사용자와 <b>사이드바 버전에서 올라온 사용자</b> 모두 채팅이 어디로 갔는지 알게 된다. ⚠ 같은 판정이 <code>reveal()</code>에도 필요했다 — 아래 E18. <b>기각</b>: 기동마다 열기 — 탭을 닫은 사용자의 결정을 매번 덮는다. <b>기각</b>: <code>workspaceState</code>(워크스페이스마다 1회) — 요구가 “첫 활성화”다. 필요해지면 저장소만 바꾸면 된다.</td>
           </tr>
           <tr>
-            <td><b>D6</b></td>
-            <td>파일 열기는 <b><code>util/editor-target.ts</code>(신규)의 단일 헬퍼</b>를 통과. 패널이 없으면 종전 동작 그대로</td>
-            <td>열기 지점이 넷이라(자동 열기 + 카드 액션 3종) 각자 고치면 하나가 남는다. “패널 없으면 그대로”가 회귀 방지선.</td>
+            <td><b>E6</b></td>
+            <td>transcript의 SSOT는 확장의 <b><code>TranscriptBuffer</code></b>(신규, <code>vscode</code> import 없는 순수 모듈). <code>pendingMessages</code>·<code>firstFlushDone</code>을 <b>대체</b>한다</td>
+            <td>순수 모듈이라 <code>test/helpers/load-ts.js</code>로 확장 호스트 없이 테스트된다(<code>update/version.ts</code>와 같은 방식). <b>기각</b>: webview가 <code>vscode.setState</code>로 자기 DOM을 저장 — 패널 상태는 패널과 함께 사라지고, 저장 포맷이 DOM 구조에 묶인다. <b>기각</b>: 디스크 영속 — 대화 본문이 파일로 남는다. 범위 밖.</td>
           </tr>
           <tr>
-            <td><b>D7</b></td>
-            <td>채팅 그룹을 <b><code>workbench.action.lockEditorGroup</code>으로 잠근다</b> (D6의 보완재)</td>
-            <td>D6은 <b>우리 코드</b>만 덮는다. <code>git.openChange</code>·LSP Go to Definition·다른 확장·사용자의 Ctrl+클릭은 잠금으로만 막힌다. 둘은 중복이 아니라 담당이 다르다.</td>
+            <td><b>E7</b></td>
+            <td>끝난 턴은 <b><code>history</code></b>로, 열린 턴은 <b><code>resume</code></b>으로 재생한 뒤 <b>live로 잇는다.</b> 재생이 끝난 webview는 처음부터 열려 있던 webview와 <b>같은 상태</b>다</td>
+            <td>같은 상태이므로 그 뒤의 스트리밍·끊김 처리·턴 종료가 <b>live 경로 그대로</b> 돈다 — webview에 “중간에 합류했다”는 별도 상태를 두지 않는다. <b>기각</b>: 끝난 턴만 재생하고 열린 턴은 안내만 표시 — 구현은 작지만 긴 턴 도중에 탭을 닫았다 열면 <b>끝날 때까지 아무것도 보이지 않는다</b>(2026-09-27 검토에서 기각).</td>
           </tr>
           <tr>
-            <td><b>D8</b></td>
-            <td>포커스 정책을 나눈다 — <b>자동 열기</b>(Write/Edit 직후)는 <code>preserveFocus: true</code>, <b>사용자가 카드를 클릭</b>한 열기는 <code>false</code>. ⚠ 단 <b>채팅이 에디터에 있을 때만</b> 적용한다(구현: <code>openEditedFile</code>)</td>
-            <td>턴 진행 중에 포커스를 뺏으면 사용자가 채팅에 입력하던 중 커서를 잃는다. 명시적 클릭은 의도가 분명하므로 포커스를 준다.</td>
+            <td><b>E8</b></td>
+            <td><b>attach ≠ ready.</b> webview는 <code>webview_ready</code>를 보낸 뒤에만 live 대상이 된다. 그 전에 온 메시지는 기록만 되고 ready 시점의 리플레이로 전달된다</td>
+            <td>지금은 attach 즉시 broadcast 대상이라 “스크립트가 뜨기 전에 간 메시지”의 운명이 VSCode 구현에 달려 있다. ready를 경계로 삼으면 <b>유실도 중복도 구조적으로 없다.</b></td>
           </tr>
+          <tr>
+            <td><b>E9</b></td>
+            <td>리플레이는 <b>한 메시지</b>(<code>transcript_replay</code>)로 묶어 보내고, webview는 live와 <b>같은 <code>dispatch()</code></b>를 재생 모드(<code>history</code>·<code>resume</code>)를 켠 채 돈다</td>
+            <td>렌더 경로가 하나라 live와 리플레이의 화면이 <b>구성상 같다.</b> 묶음이라 live 메시지가 사이에 끼지 못하고, webview가 시작과 끝을 안다(스크롤 1회). <b>기각</b>: 메시지마다 <code>replay: true</code>를 실어 N번 전송 — 끝을 알 수 없고 사이에 live가 낄 수 있다.</td>
+          </tr>
+          <tr>
+            <td><b>E10</b></td>
+            <td>끊김 마감은 버퍼에 <b><code>turn_interrupted</code> 표식</b>으로 남긴다. 리플레이는 표식을 만나면 live와 같은 <code>markTurnInterrupted()</code>를 부른다</td>
+            <td>표식이 없으면 끊긴 턴의 도구 카드가 리플레이에서 <b>다시 “실행 중”으로 살아난다</b> — 2026-08-27에 고친 “핑이 도는 아이콘”의 재발이다.</td>
+          </tr>
+          <tr>
+            <td><b>E11</b></td>
+            <td>스트리밍 델타는 <b><code>block_id</code>가 있을 때만</b> 한 항목으로 병합한다. 없으면 받은 그대로 기록한다</td>
+            <td>webview가 같은 <code>block_id</code>의 델타를 누적하고 완결본으로 교체하므로 병합 결과가 같다. <code>block_id</code>가 없으면(구버전 서버) webview가 <code>legacy-N</code>으로 매번 새 세그먼트를 만든다 — 병합하면 화면이 달라진다.</td>
+          </tr>
+          <tr>
+            <td><b>E12</b></td>
+            <td><code>modified_file_diff</code>는 <b>webview가 실제로 쓰는 것만</b> 남긴다 — 규칙은 §05</td>
+            <td>같은 diff가 <code>modified_file_diff</code>와 <code>agent_complete.diffs</code>로 두 번 온다. 큰 파일 몇 개가 버퍼 상한을 다 쓴다.</td>
+          </tr>
+          <tr>
+            <td><b>E13</b></td>
+            <td>상한을 넘으면 <b>가장 오래된 턴을 통째로</b> 버리고 맨 앞에 생략 표식을 둔다. 가장 최근에 끝난 턴은 버리지 않는다</td>
+            <td>메시지 단위로 자르면 <code>tool_call_start</code> 없는 <code>tool_call_update</code>처럼 턴이 중간에 끊긴다.</td>
+          </tr>
+          <tr>
+            <td><b>E14</b></td>
+            <td>사용자 응답이 필요한 요청이 왔는데 <b>ready webview가 없으면 패널을 연다.</b> 새로 열린 탭은 <code>resume</code> 재생으로 그 요청을 <b>원래 마감 시각과 함께</b> 받는다</td>
+            <td>사이드바 뷰는 숨겨져도 살아 있어 카드가 그려졌지만, 탭이 닫혀 있으면 요청이 <b>아무에게도 보이지 않은 채</b> 서버 타임아웃까지 매달린다.</td>
+          </tr>
+          <tr>
+            <td><b>E15</b></td>
+            <td>스냅샷에 <b>현재 앱과 모드</b>를 더한다. 모드는 webview가 바꿀 때 <code>mode_changed</code>로 컨트롤러에 알린다</td>
+            <td>탭을 다시 열면 모드가 <code>agent</code>로 되돌아간다. chat 모드로 쓰던 사용자가 <b>모르는 채 agent 모드로 보내면 도구가 실행된다.</b></td>
+          </tr>
+          <tr>
+            <td><b>E16</b></td>
+            <td>트래커가 <b>시각을 포착하는 세 지점</b>에 기록 시각을 넘길 수 있게 한다 — <code>ProgressTracker.start(at)</code> · <code>onToolCall(payload, at)</code> · <code>AgentsTracker.onActivity(payload, at)</code>. 인자가 없으면 지금처럼 <code>Date.now()</code></td>
+            <td>표시 쪽(<code>_elapsedText</code>·<code>_elapsedStr</code>)은 실제 시계에서 시작 시각을 뺀다. 포착만 바로잡으면 <b>10분째 도는 턴이 10분으로 보인다.</b> live 호출부는 인자를 넘기지 않으므로 동작이 같다. <b>기각</b>: 전역 시계를 재생 중에만 바꿔 끼우기 — 표시 쪽까지 기록 시각을 읽게 되고, 되돌리기를 빠뜨리면 타이머가 멈춘다.</td>
+          </tr>
+          <tr>
+            <td><b>E17</b></td>
+            <td><b>패널 전용 메시지</b>는 열린 턴 동안만 보관하고 턴이 닫힐 때 버린다. 보관 중에도 병합한다 — 규칙은 §05</td>
+            <td><code>resume</code>이 진행 패널과 서브에이전트 패널을 되살리려면 필요하다. 끝난 턴에는 패널이 숨겨지므로 남길 이유가 없다. <b>기각</b>: 컨트롤러가 패널 상태를 직접 계산해 넘기기 — 트래커의 누적 규칙을 확장 쪽에 복제하게 되어 한쪽만 고치면 어긋난다.</td>
+          </tr>
+          <tr>
+            <td><b>E18</b></td>
+            <td><code>reveal()</code>은 패널을 만들기 전에 <b>복원됐지만 아직 넘겨받지 못한 채팅 탭</b>을 닫고, 그 자리에 만든다</td>
+            <td>VSCode는 복원한 webview 탭을 <b>처음 보일 때</b> provider에 넘긴다. 채팅 탭이 다른 탭 뒤에 있으면 탭은 있는데 패널은 없어, 그냥 만들면 채팅 탭이 <b>둘</b>이 된다(실제 VSCode에서 재현 — §11). 그 탭을 앞으로 가져올 공개 API가 없다. 대화는 버퍼에 있으므로 닫아도 잃는 것이 없다.</td>
+          </tr>
+          <tr>
+            <td><b>E19</b></td>
+            <td>시각은 webview로 보내지 않는다 — <b>나이</b>(<code>age</code>, ms)를 보낸다. live 메시지는 <b>받은 그대로</b> 전달한다</td>
+            <td>초안은 확장이 찍은 시각(<code>at</code>·<code>received_at</code>)을 그대로 보냈다. Remote-SSH·WSL·컨테이너에서는 확장 호스트와 webview가 <b>다른 머신</b>이라 시계가 어긋난다 — 검토에서 경과 시간 <code>-2:-30</code>, 120초짜리 요청에 남은 시간 210초가 재현됐다. 요청에 <code>received_at</code>을 얹던 것은 <b>탭을 열어 둔 사용자의 카운트다운까지</b> 바꿨다. 나이는 한 시계 안에서 뺀 값이라 어긋남을 타지 않는다.</td>
+          </tr>
+          <tr>
+            <td><b>E20</b></td>
+            <td>리플레이는 <b>화면을 비우고</b> 시작하고, 항목 하나의 실패로 <b>멈추지 않는다</b></td>
+            <td>webview의 내용만 다시 로드되면(Reload Webviews · 다른 창으로 옮기기) 같은 webview가 ready를 또 보내고, 그 사이의 live 메시지가 먼저 그려져 있을 수 있다 — 얹으면 대화가 두 번 보인다. 실패 격리는 live와 같은 성질이다(메시지마다 핸들러가 따로 돈다). 실패한 건수는 화면에 알린다.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>유지되는 결정 (Phase 1)</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>결정</th><th>상태</th></tr></thead>
+        <tbody>
+          <tr><td><b>D6</b></td><td>파일 열기는 <code>util/editor-target.ts</code>의 단일 헬퍼를 통과한다</td><td><span class="chip server">구현됨</span> §08</td></tr>
+          <tr><td><b>D7</b></td><td>채팅 그룹을 <code>workbench.action.lockEditorGroup</code>으로 잠근다</td><td>미구현 — <b>우선순위 상향</b>(§12)</td></tr>
+          <tr><td><b>D8</b></td><td>자동 열기는 <code>preserveFocus: true</code>, 카드 클릭은 <code>false</code>. 채팅 탭이 열려 있을 때만 적용</td><td><span class="chip server">구현됨</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>대체된 결정 (초판 Phase 2)</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>초판의 결정</th><th>대체 사유</th></tr></thead>
+        <tbody>
+          <tr><td><b>D1</b></td><td>컨텍스트 키 + <code>when</code> 절로 사이드바 뷰 숨김</td><td>E1 — 뷰 자체를 제거하므로 숨길 대상이 없다</td></tr>
+          <tr><td><b>D2</b></td><td><code>chat-surface.ts</code>가 <code>'sidebar' | 'editor'</code> 모드를 소유</td><td>E1·E2 — 모드가 하나다</td></tr>
+          <tr><td><b>D3</b></td><td><code>activate()</code> 최상단에서 <code>setContext</code> 복원</td><td>E1 — 복원할 컨텍스트 키가 없다</td></tr>
+          <tr><td><b>D4</b></td><td>패널을 닫으면 사이드바로 자동 복귀</td><td>E1 — 돌아갈 표면이 없다. 닫힌 탭은 E2의 진입점으로 다시 연다</td></tr>
+          <tr><td><b>D5</b></td><td>링버퍼 리플레이 + 메시지마다 <code>replay: true</code></td><td>E6~E13·E16·E17로 구체화. 전송 형태는 E9(묶음), 범위는 E7(끝난 턴 + 열린 턴)</td></tr>
         </tbody>
       </table>
     </div>
   </section>
 
+  <!-- 04 -->
+  <section id="s4">
+    <span class="kick">04 · Surface</span>
+    <h2><a href="#s4" class="anchor">표면 · 진입점</a></h2>
+
+    <h3>package.json</h3>
+<pre class="code"><span class="c">// contributes.views — Chat 뷰 제거, Settings만 남긴다</span>
+"views": { "gtas": [ { "type": "webview", "id": "gtas.settingsView", "name": "Settings" } ] }
+
+<span class="c">// contributes.menus — 진입 버튼을 Settings 뷰 타이틀로</span>
+"view/title": [ { "command": "gtas.openChatInEditor",
+                  "when": <span class="s">"view == gtas.settingsView"</span>, "group": "navigation" } ]
+
+<span class="c">// version — 서버 deepassist/__init__.py 의 __version__ 과 같은 커밋에서 같은 번호로</span>
+"version": "1.0.28"
+</pre>
+    <ul class="plain">
+      <li>명령 아이콘 <code>$(layout-panel-off)</code>는 “패널로 옮긴다”는 뜻이라 의미가 어긋난다. <code>$(comment-discussion)</code>으로 바꾼다. 명령 ID와 제목은 그대로 둔다.</li>
+      <li>Activity Bar 컨테이너(<code>gtas</code>)와 제목 <code>DeepAssist</code>는 그대로다. 아이콘을 누르면 Settings 뷰가 열리고 그 타이틀에 채팅 버튼이 있다.</li>
+      <li>예전에 Chat 뷰를 다른 위치로 끌어 옮긴 사용자의 배치 기록은 VSCode 쪽에 남지만, 뷰 ID가 없으면 참조되지 않는다.</li>
+    </ul>
+
+    <h3>여는 경로의 단일화 (E2 · E3)</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>호출부</th><th>지금</th><th>개정 후</th></tr></thead>
+        <tbody>
+          <tr><td><code>gtas.sendPrompt</code> (상태바 · <code>Ctrl+Shift+G</code>)</td><td><code>chatViewProvider.show()</code> + <code>focusInput()</code></td><td><code>chatPanelProvider.reveal()</code> + <code>focusInput()</code></td></tr>
+          <tr><td><code>revealChat()</code> × 3 (<code>gtas.attachToContext</code>)</td><td><code>show()</code> + <code>gtas.chatView.focus</code></td><td><code>chatPanelProvider.reveal()</code></td></tr>
+          <tr><td><code>gtas.openChatInEditor</code> (Settings 타이틀 버튼)</td><td><code>revealOrCreate(Beside)</code></td><td><code>chatPanelProvider.reveal()</code></td></tr>
+          <tr><td>응답 요청 도착 · ready webview 없음 (E14)</td><td>—</td><td><code>reveal({ preserveFocus: true })</code></td></tr>
+          <tr><td>첫 활성화 (E5)</td><td>—</td><td><code>reveal({ preserveFocus: true })</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ul class="plain">
+      <li><code>focusInput()</code>은 <b>ready webview가 없으면 예약</b>한다(<code>pendingFocus</code>). 새로 만든 패널은 아직 스크립트가 뜨지 않았으므로, ready 절차의 마지막 단계가 예약된 포커스를 보낸다(§06).</li>
+      <li>컨트롤러는 패널 provider보다 <b>먼저</b> 만들어진다. E14의 “패널을 열어 달라”는 요청은 컨트롤러 생성자의 콜백으로 받는다 — 지금 있는 <code>onUserMessageHandler</code>·<code>onResetChat</code>과 같은 방식이다.</li>
+    </ul>
+
+    <h3>첫 활성화 자동 열기 (E5)</h3>
+<pre class="code"><span class="c">// activate() 안, provider·serializer 등록이 끝난 뒤</span>
+<span class="k">if</span> (!globalState.get(<span class="s">'deepassist.chatAutoOpened'</span>)) {
+  <span class="k">if</span> (!hasChatTab()) chatPanelProvider.reveal({ preserveFocus: <span class="k">true</span> })
+  globalState.update(<span class="s">'deepassist.chatAutoOpened'</span>, <span class="k">true</span>)
+}
+</pre>
+    <ul class="plain">
+      <li><b><code>hasChatTab()</code>은 <code>vscode.window.tabGroups</code>를 본다</b> — <code>editor-target.ts</code>의 <code>chatColumns()</code>를 export해 재사용한다. 패널 provider에게 묻지 않는 이유: 윈도우 리로드로 복원되는 탭은 <code>deserializeWebviewPanel</code>이 불리기 <b>전에도</b> 탭 목록에 있다. provider에게 물으면 “없다”고 답해 패널이 하나 더 만들어지고, 뒤이어 복원된 패널이 <code>_adopt()</code>의 싱글턴 가드로 앞의 것을 dispose한다(깜빡임).</li>
+      <li>플래그는 탭이 이미 있어서 열지 않은 경우에도 <b>세운다.</b> 그 사용자는 이미 채팅 위치를 안다.</li>
+      <li><code>globalState</code>는 Settings Sync 대상이 아니다(<code>setKeysForSync</code>를 부르지 않는다) — 머신마다 한 번이다.</li>
+    </ul>
+  </section>
+
   <!-- 05 -->
   <section id="s5">
-    <span class="kick">05 · State</span>
-    <h2><a href="#s5" class="anchor">표면 상태기계</a></h2>
-    <p><code>ChatSurface</code>가 소유하는 상태는 <code>mode</code> 하나다. 두 표면은 <b>배타적</b>(sidebar XOR editor)이며, 이 불변식이 깨지는 유일한 경로는 “패널이 dispose됐는데 컨텍스트 키가 남는 것”이므로 D4가 그것을 막는다.</p>
-    <div class="flow">
-      <div class="row">
-        <div class="node cli"><span class="who">sidebar</span><span class="what">mode = 'sidebar'</span><small>chatView 표시 · 패널 없음</small></div>
-        <div class="arrow">→</div>
-        <div class="node net"><span class="who">move</span><span class="what">setContext(true) → workspaceState 저장</span><small>패널 생성 · 그룹 잠금 · transcript 리플레이</small></div>
-        <div class="arrow">→</div>
-        <div class="node cli"><span class="who">editor</span><span class="what">mode = 'editor'</span><small>chatPanel만 존재 · chatView는 when으로 숨김</small></div>
-        <div class="arrow">←</div>
-        <div class="node net"><span class="who">back</span><span class="what">타이틀 버튼 · 또는 onDidDispose</span><small>unlock → setContext(false) → chatView.focus → 리플레이</small></div>
-      </div>
-      <p class="cap">두 표면은 배타적 — 어느 쪽이든 새로 뜬 webview는 같은 리플레이 경로로 대화를 복원한다</p>
+    <span class="kick">05 · Buffer</span>
+    <h2><a href="#s5" class="anchor">Transcript 버퍼</a></h2>
+    <p><code>src/providers/transcript-buffer.ts</code>(신규). <code>vscode</code>를 import하지 않는다. 메모리에만 있고, 수명은 확장 호스트와 같다.</p>
+
+<pre class="code"><span class="c">// 도착 순서대로 쌓이는 평면 목록. 턴 경계는 항목으로 표시한다.</span>
+<span class="c">// at = 확장이 그 메시지를 받은 시각(epoch ms, 확장 호스트의 시계). 버퍼 안에서만 쓴다.</span>
+<span class="c">// turn = 그 항목이 속한 턴의 번호. 상한을 넘으면 같은 번호끼리 통째로 버린다(E13).</span>
+Entry =
+  | { kind: <span class="s">'user'</span>,  turn, at, text, mode }             <span class="c">// 사용자가 보낸 프롬프트</span>
+  | { kind: <span class="s">'msg'</span>,   turn, at, type, payload, panelOnly? } <span class="c">// 서버 메시지(기록 대상만)</span>
+  | { kind: <span class="s">'turn_interrupted'</span>, turn, at, reason }      <span class="c">// E10</span>
+  | { kind: <span class="s">'request_outcome'</span>, turn, at, id, outcome }   <span class="c">// 승인·질문에 대한 사용자 응답</span>
+
+<span class="c">// webview로 나가는 묶음. 앞부분을 버렸는지는 항목이 아니라 truncated로 알린다.</span>
+<span class="c">// ⚠ at은 나가지 않는다 — 스냅샷 시점 기준의 나이(age, ms)로 바뀌어 나간다(E19).</span>
+snapshot() = { history: Aged[], open: { started_age, entries: Aged[], pending } | <span class="k">null</span>, truncated }
+Aged = Entry에서 at을 빼고 age를 더한 것
+</pre>
+    <p class="muted">분류표에 없는 메시지는 기록하지 않고 <b>종류마다 한 번 경고</b>한다 — live로는 전달되지만 다시 연 탭에서는 재생되지 않기 때문이다. 채팅으로 가는 메시지 종류를 새로 만들면 <code>transcript-buffer.ts</code>의 분류표에 함께 올린다.</p>
+
+    <h3>무엇을 기록하는가</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>분류</th><th>메시지</th><th>보관</th></tr></thead>
+        <tbody>
+          <tr><td><b>타임라인</b></td><td><code>agent_text</code> · <code>tool_call_start</code> · <code>tool_call_update</code> · <code>finding_added</code> · <code>error</code> · <code>agent_complete</code> · <code>modified_file_diff</code> · <code>modified_file_reverted</code> · <code>modified_file_unreverted</code><br><code>status_update</code> 중 <code>ui_visible !== false</code> · <code>agent_activity</code> 중 <code>event === 'end'</code></td><td>상한(E13)까지</td></tr>
+          <tr><td><b>패널 전용</b> (E17)</td><td><code>progress_update</code> · <code>phase_enter</code> · <code>phase_exit</code><br><code>status_update</code> 중 <code>ui_visible === false</code> · <code>agent_activity</code> 중 <code>start</code>·<code>progress</code></td><td><b>열린 턴 동안만.</b> 턴이 닫히면 버린다</td></tr>
+          <tr><td><b>응답 요청</b></td><td><code>approval_request</code> · <code>clarification_request</code> · <code>approval_resolved</code></td><td>상한까지 — 재생 형태는 §06</td></tr>
+          <tr><td><b>기록 안 함</b></td><td><code>session_init</code> · <code>connection_state</code> · <code>context_update</code> · <code>app_switched</code></td><td>스냅샷이 현재 값을 보낸다. 기록하면 옛 값이 재생된다</td></tr>
+          <tr><td><b>기록 안 함</b></td><td><code>focus_input</code> · <code>input_result</code> · <code>approval_ack</code> · <code>clarification_ack</code></td><td>특정 webview에 대한 일회성 회신</td></tr>
+          <tr><td><b>버퍼 비움</b></td><td><code>reset_chat</code></td><td>새 대화</td></tr>
+        </tbody>
+      </table>
     </div>
-    <h3>노출 호출부의 단일화</h3>
-    <p><code>revealChat()</code>과 <code>gtas.sendPrompt</code>는 <code>surface.reveal()</code>만 부른다.</p>
-    <div class="callout warn">
-      <p class="ct">⚠ 이걸 빠뜨리면 “컨텍스트에 추가”가 조용히 무동작</p>
-      <p><code>revealChat()</code>은 <code>gtas.chatView.focus</code>를 부르는데, 이동 후 그 뷰는 숨겨져 있어 focus 명령이 <b>무동작</b>이다(주석에도 “등록되어 있으면 활성화, 아니면 무동작”). 첨부는 됐는데 UI는 안 뜨는 상태 — 리포 최우선 원칙이 금지하는 “조용한 실패”에 정확히 해당한다.</p>
+    <p class="muted">타임라인 메시지 가운데 <code>tool_call_update</code> · 최종 <code>agent_text</code> · 보이는 <code>status_update</code>는 진행 패널도 함께 갱신한다. 분류는 “어디에 남는가”이지 “무엇을 부르는가”가 아니다.</p>
+
+    <h3>턴 경계</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>사건</th><th>버퍼 동작</th></tr></thead>
+        <tbody>
+          <tr><td>webview가 <code>user_message</code>를 보냄</td><td><code>user</code> 항목을 기록하고, 열린 턴이 없으면 <b>턴을 연다.</b> 이미 열려 있으면(서버가 <code>busy</code>로 거절할 입력) 그 턴 안의 항목으로만 남긴다</td></tr>
+          <tr><td><code>agent_complete</code> 수신</td><td>기록하고 <b>턴을 닫는다</b></td></tr>
+          <tr><td>연결 끊김 · 턴이 열려 있음</td><td><code>turn_interrupted</code>를 기록하고 <b>닫는다</b></td></tr>
+          <tr><td><code>session_init</code> 수신 · 턴이 열려 있음</td><td><b>표식 없이</b> 닫는다. 끊기면 언제나 끊김 통지가 먼저 오므로, 여기까지 턴이 열린 채 오는 것은 <b>끊긴 상태에서 보낸 입력</b>뿐이다(서버로 나간 적이 없다). 열려 있던 탭은 이때 입력창만 풀고 안내하지 않는다 — 표식을 남기면 다시 연 탭에만 중단 안내가 뜬다</td></tr>
+          <tr><td><code>reset_chat</code></td><td>전부 비운다</td></tr>
+          <tr><td>열린 턴이 없을 때 온 기록 대상 메시지</td><td>턴에 속하지 않는 항목으로 기록한다(접속 실패 오류 · 끝난 카드의 되돌리기 등)</td></tr>
+        </tbody>
+      </table>
     </div>
+    <p><b>턴이 닫힐 때</b> 버퍼는 순서대로 셋을 한다 — 패널 전용 항목을 버린다 → diff 규칙을 적용한다 → 상한을 검사한다.</p>
+    <div class="callout">
+      <p class="ct">턴 실행 여부의 출처가 둘이 된다</p>
+      <p>상태바의 <code>statusBar.isRunning()</code>(업데이트 리로드 제안이 본다)과 버퍼의 <code>openTurn</code>이다. 둘 다 같은 세 사건(<code>user_message</code> · <code>agent_complete</code> · 끊김)에서 갈린다. 하나로 합치는 것은 이번 범위 밖이고, 여기서는 <b>버퍼가 상태바를 읽지도 쓰지도 않는다</b>는 것만 정한다 — 섞으면 표시용 값이 기록 경계를 흔든다.</p>
+    </div>
+
+    <h3>델타 병합 (E11)</h3>
+    <ul class="plain">
+      <li>키는 <code>(channel, block_id)</code>, 범위는 <b>열린 턴 안</b>이다. 같은 키의 첫 메시지가 항목을 만들고 그 <b>자리를 지킨다</b> — 사이에 도구 카드가 끼어도 뒤따르는 델타는 앞의 항목을 갱신한다. webview가 세그먼트를 제자리에서 갱신하는 것과 같다.</li>
+      <li><code>delta: true</code>면 텍스트를 이어 붙이고, 아니면 교체한다. 저장되는 항목은 언제나 <code>delta: false</code>다. 나머지 필드는 마지막 메시지의 것을 쓴다.</li>
+      <li><code>block_id</code>가 <code>undefined</code>·<code>null</code>이면 병합하지 않는다.</li>
+      <li><b>본문이 빈 메시지는 자리를 선점하지 않는다.</b> webview는 빈 본문에 말풍선만 세우고 세그먼트를 만들지 않는다 — 버퍼가 여기서 항목을 잡으면 뒤에 온 본문이 도구 카드 <b>앞</b>으로 끌려간다.</li>
+      <li><b><code>is_final</code>인 델타가 오면 그 블록은 병합을 멈춘다.</b> 진행 패널은 <code>is_final</code> 메시지의 <b>그 조각</b>을 요약으로 읽는다. 합치면 패널이 받는 글이 달라진다. (현 서버는 <code>is_final</code>을 언제나 <code>false</code>로 보낸다.)</li>
+      <li>열린 턴의 병합 항목은 <b>계속 자란다.</b> 리플레이 메시지는 전송 시점의 복사본이므로, 그 뒤에 온 델타는 복사본에 없고 live로 간다 — 겹치지도 빠지지도 않는다(§06).</li>
+    </ul>
+
+    <h3>패널 전용 항목의 병합 (E17)</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>메시지</th><th>보관 규칙</th><th>근거 — 트래커가 하는 일</th></tr></thead>
+        <tbody>
+          <tr><td><code>progress_update</code></td><td><b>최신 1건</b>만</td><td><code>onProgress()</code>가 상태를 통째로 덮어쓴다</td></tr>
+          <tr><td><code>agent_activity</code> <code>start</code>·<code>progress</code></td><td>받은 그대로</td><td><code>onActivity()</code>는 값이 있는 필드만 덮어쓴다 — 합치려면 그 규칙을 버퍼에 복제해야 한다</td></tr>
+          <tr><td><code>agent_activity</code> <code>end</code></td><td>그 <code>agent_id</code>의 위 항목을 <b>버리고</b> <code>end</code>는 타임라인 항목으로 남긴다</td><td>재생해도 곧바로 이 <code>end</code>가 지울 항목이다. ⚠ <b>크기</b>를 위한 정리다 — 남겨 두어도 화면은 같다</td></tr>
+          <tr><td><code>status_update</code>(숨김) · <code>phase_enter</code> · <code>phase_exit</code></td><td>받은 그대로</td><td><code>onStatus()</code>는 호출 횟수로 LLM 호출 수를 센다 — 합치면 숫자가 틀린다</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>diff 중복 제거 (E12)</h3>
+    <p>webview는 <code>modified_file_diff</code>를 파일별 마지막 하나만 <code>pendingDiffs</code>에 두고, <code>agent_complete</code>에서 <code>payload.diffs</code>가 비어 있을 때만 그것을 쓴 뒤 <b>통째로 비운다.</b> 버퍼는 그 동작을 그대로 따른다.</p>
+    <ul class="plain">
+      <li><b>기록할 때</b> — 직전 <code>agent_complete</code>(또는 <code>reset_chat</code>) 이후에 같은 <code>file_path</code>의 항목이 있으면 <b>앞의 것을 빼고 지금 자리에 새로 넣는다.</b> 구간 안에는 파일당 하나만 남는다. ⚠ 제자리에서 고치지 말 것 — 앞의 항목이 끊긴 턴의 것이면 옛 턴 번호를 단 채 남아, 그 턴이 축출될 때 지금 턴의 diff가 함께 버려진다.</li>
+      <li><b><code>agent_complete</code>가 올 때</b> — <code>diffs</code>가 비어 있지 않으면 구간의 <code>modified_file_diff</code> 항목을 <b>모두</b> 버린다. 비어 있으면 그대로 둔다.</li>
+      <li>⚠ 구간의 기준이 “이 턴”이 아니라 “직전 <code>agent_complete</code> 이후”인 이유: webview는 끊긴 턴에서 <code>pendingDiffs</code>를 비우지 않는다. 기준을 턴으로 잡으면 live와 리플레이의 화면이 갈린다(§12).</li>
+    </ul>
+
+    <h3>상한 (E13)</h3>
+    <ul class="plain">
+      <li>초안은 <b>닫힌 항목 합계 2MB 또는 100턴</b> 중 먼저 닿는 쪽. 크기는 직렬화 길이로 어림한다. 수치는 실측 후 확정한다(§12).</li>
+      <li>검사는 <b>턴이 닫힐 때</b> 한다. 열린 턴은 버리지 않는다 — 자르면 이어 보기가 깨진다.</li>
+      <li>버리는 단위는 <code>user</code> 항목부터 다음 <code>user</code> 항목 직전까지다. 턴에 속하지 않는 뒤따른 항목도 함께 간다.</li>
+      <li>버려진 카드를 가리키는 <code>modified_file_reverted</code>가 남아도 무해하다 — <code>handleModifiedFileReverted()</code>는 경로로 카드를 찾고 없으면 아무것도 하지 않는다.</li>
+    </ul>
   </section>
 
   <!-- 06 -->
   <section id="s6">
-    <span class="kick">06 · Column</span>
-    <h2><a href="#s6" class="anchor">파일 열기 컬럼 규칙 <span class="chip server">구현됨</span></a></h2>
+    <span class="kick">06 · Replay</span>
+    <h2><a href="#s6" class="anchor">리플레이 · 진행 중 턴</a></h2>
+    <p>아래 메시지 둘은 <b>확장과 webview 사이에서만</b> 쓰인다. 서버 와이어 계약이 아니며 <code>protocol.py</code>에 넣지 않는다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>메시지</th><th>방향</th><th>내용</th></tr></thead>
+        <tbody>
+          <tr><td><code>transcript_replay</code></td><td>확장 → webview</td><td><code>{ history: Aged[], open: { started_age, entries: Aged[], pending: id[] } | null, truncated }</code></td></tr>
+          <tr><td><code>mode_changed</code></td><td>webview → 확장</td><td><code>{ mode }</code> (E15) — 사용자가 <b>고를 때만</b> 보낸다. <code>session_init</code>이 모드를 다시 적용할 때도 보내면 새 탭의 기본값이 확장의 기억을 덮는다</td></tr>
+          <tr><td><code>mode_sync</code></td><td>확장 → webview</td><td><code>{ mode }</code> (E15) — 스냅샷의 일부. 확장이 모드를 모르면 보내지 않는다</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>ready 절차</h3>
+    <p><code>webview_ready</code>를 받으면 컨트롤러가 <b>한 함수 안에서 동기적으로</b> 아래를 순서대로 보낸다. 확장 호스트는 단일 스레드이므로 이 사이에 live 메시지가 끼지 못한다. <code>postMessage</code>는 부르는 순간의 내용을 복사해 보내므로, <b>그 순간까지가 리플레이이고 그 뒤가 live다</b> — 경계가 하나뿐이라 겹침도 빠짐도 없다.</p>
+    <div class="flow">
+      <div class="row">
+        <div class="node cli"><span class="who">1 · snapshot</span><span class="what">session_init · 첨부 · 앱 · 모드</span><small>session_init이 입력창을 푼다</small></div>
+        <div class="arrow">→</div>
+        <div class="node cli"><span class="who">2 · history</span><span class="what">끝난 턴 재생</span><small>화면에 남는 것만</small></div>
+        <div class="arrow">→</div>
+        <div class="node net"><span class="who">3 · resume</span><span class="what">열린 턴 재생</span><small>있을 때만 · 실행 중 상태까지</small></div>
+        <div class="arrow">→</div>
+        <div class="node cli"><span class="who">4 · 연결 · focus</span><span class="what">connection_state · 예약된 focus_input</span><small>연결 상태는 리플레이 뒤</small></div>
+        <div class="arrow">→</div>
+        <div class="node srv"><span class="who">5 · live</span><span class="what">ready 집합에 등록</span><small>이후 메시지는 실시간</small></div>
+      </div>
+      <p class="cap">2와 3은 transcript_replay 한 메시지다 — 순서가 계약이다: 1이 푼 입력창을 3이 다시 잠근다</p>
+    </div>
+    <div class="callout">
+      <p class="ct">리플레이는 화면을 비우고 시작한다 (E20)</p>
+      <p>그래서 <b>연결 상태가 리플레이 뒤</b>에 온다 — 연결 상태가 그리는 “서버에 연결할 수 없습니다” 안내가 앞에 있으면 함께 지워진다. 같은 webview가 ready를 또 보내면 컨트롤러는 그 webview를 live 대상에서 <b>잠시 빼고</b> 같은 절차를 다시 돈다.</p>
+    </div>
+
+    <h3>재생 모드</h3>
+    <p>메시지 수신부의 <code>switch</code>를 <code>dispatch(msg)</code>로 뽑고, <code>send()</code>에서 화면 쪽 동작을 <code>beginTurn(text, mode)</code>로 떼어 낸다. 리플레이는 모드를 켠 채 <b>같은 두 함수</b>를 돈다. 모드가 가르는 곳은 아래가 <b>전부</b>다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>지점</th><th>live</th><th><code>history</code></th><th><code>resume</code></th></tr></thead>
+        <tbody>
+          <tr><td><code>user</code> 항목 → <code>beginTurn()</code></td><td>말풍선 · <code>toolCallBuffer</code> 초기화 · 실행 중 UI · 트래커 시작 · <b>서버로 전송</b></td><td>말풍선 · <code>toolCallBuffer</code> 초기화</td><td>live와 같되 <b>전송하지 않고</b>, 트래커는 <code>started_age</code>에서 만든 시각으로 시작. 같은 턴의 둘째 <code>user</code> 항목부터는 말풍선만</td></tr>
+          <tr><td>패널에 <b>먹이는</b> 호출(<code>feedPanel</code>) — <code>tracker.on*</code> · <code>agentsTracker.onActivity</code></td><td>호출</td><td><b>건너뛴다</b></td><td>호출 — 항목의 <code>at</code>을 넘긴다(E16). 렌더는 보류했다가 끝에 1회</td></tr>
+          <tr><td><code>scrollToBottom()</code></td><td>호출</td><td colspan="2">건너뛰고 <b>재생 끝에 1회</b></td></tr>
+          <tr><td><code>handleAgentComplete()</code>의 입력창 포커스</td><td>호출</td><td>건너뛴다</td><td>— (열린 턴에는 <code>agent_complete</code>가 없다)</td></tr>
+          <tr><td>승인·질문 카드</td><td>활성 · 마감은 지금 기준</td><td colspan="2">재생 중에는 live와 같이 그린다(마감은 항목의 나이 기준). <b>재생이 끝난 뒤 한 번</b>, 답을 받지 못했고 <code>pending</code>에도 없는 카드를 종료 형태로 닫는다</td></tr>
+          <tr><td><code>turn_interrupted</code> 항목</td><td>— (live는 <code>connection_state</code>가 처리)</td><td><code>markTurnInterrupted(reason)</code></td><td>— (열린 턴에는 없다)</td></tr>
+          <tr><td><code>truncated</code> 표시</td><td>—</td><td>맨 위에 “이전 대화 생략” 줄</td><td>—</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout warn">
+      <p class="ct">⚠ 이 표를 늘릴 때</p>
+      <p>표에 없는 지점은 세 모드가 <b>같은 코드를 돈다</b> — 그것이 화면이 같다는 보장의 근거다. 패널을 <b>숨기는</b> 호출(<code>hide()</code>)도 표에 없다: 멱등이라 끝난 턴에서 불려도 무해하다. 새 분기를 더하면 §11의 동치 테스트가 그 차이를 덮는지 함께 확인한다.</p>
+    </div>
+
+    <h3>이어 붙는 자리</h3>
+    <p><code>resume</code>이 끝난 webview는 처음부터 열려 있던 webview와 같은 상태여야 한다. 아래가 그 상태의 전부이고, 각각 <b>live 코드가 이미 쓰는 키</b>로 이어진다 — 이어 붙이기 위한 새 코드는 없다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>대상</th><th>재생이 남기는 것</th><th>live가 잇는 방식</th></tr></thead>
+        <tbody>
+          <tr><td>스트리밍 중인 답변 블록</td><td>그때까지의 누적 텍스트를 가진 세그먼트</td><td>다음 델타가 같은 <code>block_id</code>의 세그먼트를 찾아 이어 붙인다</td></tr>
+          <tr><td>흐르는 중인 추론</td><td>펼쳐진 추론 세그먼트</td><td>답변이나 도구가 시작되면 <code>collapseReasoning()</code>이 접는다</td></tr>
+          <tr><td>실행 중인 도구</td><td>“실행 중” 카드</td><td><code>tool_call_update</code>가 <code>call_id</code>로 그 카드를 찾아 제자리에서 마감한다</td></tr>
+          <tr><td><code>call_id</code> 없는 도구 결과(구 경로)</td><td><code>toolCallBuffer</code>의 누적분</td><td><code>agent_complete</code>가 expander로 만든다</td></tr>
+          <tr><td>수정 파일 diff</td><td><code>pendingDiffs</code>의 파일별 최신</td><td><code>agent_complete</code>가 카드에 쓴다</td></tr>
+          <tr><td>진행 패널</td><td>실제 시작 시각 · LLM/도구 호출 수 · 마지막 상태</td><td>1초 타이머와 이후 메시지가 갱신한다</td></tr>
+          <tr><td>서브에이전트 패널</td><td>실행 중 로스터와 각자의 시작 시각</td><td><code>progress</code>가 갱신하고 <code>end</code>가 뺀다</td></tr>
+          <tr><td>입력 잠금 · 중지 버튼</td><td><code>beginTurn()</code>이 설정</td><td><code>agent_complete</code> 또는 끊김이 푼다</td></tr>
+          <tr><td>응답을 기다리는 요청</td><td>활성 카드 · 남은 시간은 요청 시각 기준</td><td>사용자 응답 또는 턴 종료</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ul class="plain">
+      <li><b>webview의 상태는 하나다.</b> “중간에 합류했다”는 플래그를 두지 않는다. 그래서 <code>resume</code> 뒤에 연결이 끊기면 <code>applyConnectionInfo()</code>가 지금과 같은 조건으로 <code>markTurnInterrupted()</code>를 부른다 — 끊김 처리 코드는 <b>건드리지 않는다.</b></li>
+      <li>버퍼는 끊김을 <code>turn_interrupted</code>로 기록만 하고 ready webview에는 보내지 않는다. 표식은 <b>다음에 열리는 탭</b>의 <code>history</code>를 위한 것이다.</li>
+    </ul>
+
+    <h3>트래커의 시각 (E16)</h3>
+<pre class="code"><span class="c">// 포착 — 기록 시각을 받을 수 있게 한다. 인자가 없으면 종전과 같다.</span>
+ProgressTracker.start(at)            state.startTime = at ?? Date.now()
+ProgressTracker.onToolCall(p, at)    entry.timestamp = at ?? Date.now()
+AgentsTracker.onActivity(p, at)      새 항목의 startTime = at ?? Date.now()
+
+<span class="c">// 표시 — 바꾸지 않는다. 실제 시계에서 시작 시각을 뺀다.</span>
+_elapsedText() · _elapsedStr()       Date.now() - startTime
+</pre>
+    <ul class="plain">
+      <li>webview는 받은 나이를 <b>자기 시계의 시각</b>으로 바꿔 쓴다 — <code>Date.now() - age</code>. <code>start()</code>에는 <code>open.started_age</code>에서, 나머지에는 각 항목의 <code>age</code>에서 만든 값을 넘긴다.</li>
+      <li>⚠ 확장이 찍은 시각을 webview가 그대로 읽지 말 것(E19). 둘은 다른 머신일 수 있다.</li>
+      <li><code>ProgressTracker.render()</code>는 컨테이너를 통째로 다시 쓴다. <code>resume</code>이 항목 수만큼 부르면 그만큼 다시 쓰므로, 재생 동안은 렌더를 보류하고 끝에 한 번 그린다. 타이머는 <code>start()</code>가 평소대로 건다 — 실제로 도는 턴이다.</li>
+    </ul>
+
+    <h3>응답 요청 (E14)</h3>
+    <ul class="plain">
+      <li>요청이 온 시각은 버퍼 항목의 <code>at</code>이 든다. <b>payload에는 아무것도 얹지 않는다</b> — live로 나가는 요청은 받은 그대로이고, 열어 둔 탭의 카운트다운은 종전대로 그 화면이 받은 순간부터 센다. 다시 연 탭은 항목의 나이로 마감을 계산한다.</li>
+      <li>카드의 <b>첫 문구부터</b> 남은 시간을 쓴다. 전체 시간을 쓰면 다시 연 탭이 첫 1초 동안 “120초”를 보인다.</li>
+      <li>열린 턴의 <code>pendingRequests</code>가 미응답 요청을 든다. 사용자의 응답을 서버로 <b>보내는 데 성공하면</b>(<code>wsClient.send</code>가 <code>true</code>) 빼고 <code>request_outcome</code>을 기록한다. 턴이 닫히면 남은 것을 모두 뺀다.</li>
+      <li><b>ready webview가 없을 때</b> 요청이 오면 패널을 연다(<code>preserveFocus: true</code>). 열린 탭은 ready 절차의 <code>resume</code>으로 그 요청을 받는다.</li>
+      <li><b>종료 형태</b> — 재생이 <b>전부 끝난 뒤에</b> <code>resolved</code>를 붙이고 버튼을 잠근다. ⚠ 끝난 턴의 재생 직후에 닫으면 안 된다: 사용자가 그 카드에 <b>나중에</b> 답한 경우 답은 뒤의 항목으로 기록돼 있어, 이미 닫힌 카드에는 반영되지 않는다. 카운트다운 루프는 첫 tick에서 <code>resolved</code>를 보고 멈춘다(<code>markTurnInterrupted()</code>가 이미 기대는 성질이다). 문구는 <code>request_outcome</code>이 있으면 그 결과, 없으면 “응답 없이 종료”.</li>
+    </ul>
+  </section>
+
+  <!-- 07 -->
+  <section id="s7">
+    <span class="kick">07 · Side effects</span>
+    <h2><a href="#s7" class="anchor">부작용 · 회귀 대응표</a></h2>
+    <p>검토에서 나온 항목 전부와 처리 방식이다. <b>해소</b>는 설계가 막는 것, <b>수용</b>은 알고 받아들이는 변화, <b>미결</b>은 §12로 넘긴 것이다.</p>
+
+    <h3>화면이 사실과 달라지는 것</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>부작용</th><th>대응</th><th>판정</th></tr></thead>
+        <tbody>
+          <tr><td>끊긴 턴의 도구 카드가 리플레이에서 “실행 중”으로 되살아남</td><td>E10 — <code>turn_interrupted</code> 표식</td><td><b>해소</b></td></tr>
+          <tr><td>턴 도중 탭을 열면 스냅샷의 <code>session_init</code>이 입력창을 풂</td><td>ready 절차의 순서 — <code>resume</code>의 <code>beginTurn()</code>이 뒤에서 잠근다</td><td><b>해소</b></td></tr>
+          <tr><td>진행 패널·서브에이전트 패널의 경과 시간이 0초부터 다시 시작</td><td>E16 — 포착 지점에 기록 시각을 넘긴다</td><td><b>해소</b></td></tr>
+          <tr><td>진행 패널의 호출 수·상태가 비어 있음</td><td>E17 — 패널 전용 메시지를 열린 턴 동안 보관한다</td><td><b>해소</b></td></tr>
+          <tr><td>끊긴 턴 다음의 답변이 끊긴 턴의 말풍선을 덮음 (기존 결함 — §02)</td><td><code>markTurnInterrupted()</code>가 말풍선을 마감한다</td><td><b>해소</b></td></tr>
+          <tr><td>이어 붙는 자리에서 글자가 겹치거나 빠짐</td><td>E8·E9 — 경계가 ready 절차 하나뿐이다</td><td><b>해소</b> — 분할 동치로 고정</td></tr>
+          <tr><td>실행 중이던 도구가 끝나면 카드가 하나 더 생김</td><td>재생한 카드가 <code>call_id</code>를 가지므로 live가 제자리에서 마감한다</td><td><b>해소</b> — 분할 동치로 고정</td></tr>
+          <tr><td>승인·질문 카드 카운트다운 재시작 · 끝난 카드의 버튼이 살아남</td><td>끝난 요청은 종료 형태 · 대기 중 요청은 항목의 나이</td><td><b>해소</b></td></tr>
+          <tr><td>확장 호스트와 화면의 시계가 달라 경과 시간·남은 시간이 틀어짐 (Remote-SSH)</td><td>E19 — 시각 대신 나이</td><td><b>해소</b> — 검토에서 발견</td></tr>
+          <tr><td>같은 webview가 ready를 두 번 보내면 대화가 두 번 그려짐</td><td>E20 — 화면을 비우고 시작</td><td><b>해소</b> — 검토에서 발견</td></tr>
+          <tr><td>항목 하나가 실패하면 그 뒤가 전부 복원되지 않음 (실행 중 상태 포함)</td><td>E20 — 항목마다 격리 · 실패 건수를 알림</td><td><b>해소</b> — 검토에서 발견</td></tr>
+          <tr><td>끝난 턴의 카드에 나중에 답한 경우 재생 화면에는 “응답 없이 종료”</td><td>카드는 재생이 끝난 뒤 한 번 닫는다</td><td><b>해소</b> — 검토에서 발견</td></tr>
+          <tr><td>끊긴 상태에서 보낸 입력: 다시 연 탭에만 중단 안내가 뜸</td><td><code>session_init</code>은 표식 없이 닫는다</td><td><b>해소</b> — 검토에서 발견</td></tr>
+          <tr><td>사용자 말풍선이 리플레이에 없음</td><td><code>user</code> 항목</td><td><b>해소</b></td></tr>
+          <tr><td>탭을 다시 열면 모드·앱이 기본값으로 돌아감</td><td>E15 — 스냅샷 확장</td><td><b>해소</b></td></tr>
+          <tr><td>탭이 닫힌 동안 온 응답 요청이 보이지 않음</td><td>E14 — 패널을 연다</td><td><b>해소</b></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>성능 · 메모리</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>부작용</th><th>대응</th><th>판정</th></tr></thead>
+        <tbody>
+          <tr><td>diff가 두 번 저장됨</td><td>E12</td><td><b>해소</b></td></tr>
+          <tr><td>스트리밍 델타가 버퍼를 채움</td><td>E11</td><td><b>해소</b></td></tr>
+          <tr><td>패널 전용 메시지가 버퍼를 채움</td><td>E17 — <code>progress_update</code>는 최신 1건 · 끝난 서브에이전트의 항목은 버림 · 턴이 닫히면 전부 버림</td><td><b>해소</b></td></tr>
+          <tr><td>탭을 열 때 렌더 지연</td><td>E13 상한 · E9 묶음 전송 · 스크롤 1회 · <code>history</code>는 트래커 생략 · <code>resume</code>은 트래커 렌더 1회</td><td><b>완화</b> — 수치는 미결</td></tr>
+          <tr><td>확장 호스트 메모리 점유</td><td>E13 상한 · <code>reset_chat</code>이 비움</td><td><b>수용</b> (상한 안에서)</td></tr>
+          <tr><td>열린 턴은 상한 밖</td><td>닫힐 때 검사한다. 단독으로 넘으면 로그로 남긴다</td><td><b>수용</b> — §12</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>동작 변화</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>변화</th><th>대응</th><th>판정</th></tr></thead>
+        <tbody>
+          <tr><td>탭을 닫아도 대화가 남는다 — 지우려면 새로고침</td><td>R3이 요구하는 동작이다. 릴리스 노트(<code>latest.json</code>의 <code>notes</code>)에 적는다</td><td><b>수용</b></td></tr>
+          <tr><td>윈도우를 리로드하면 대화가 사라진다</td><td>지금도 같다 — 확장 호스트가 다시 뜨면 webview도 새로 만들어진다</td><td><b>변화 없음</b></td></tr>
+          <tr><td>다시 열면 스크롤이 맨 아래</td><td>—</td><td><b>수용</b></td></tr>
+          <tr><td>입력하던 초안 · 헤더 접힘 상태가 탭과 함께 사라짐</td><td>—</td><td><b>수용</b></td></tr>
+          <tr><td>열려 있는 패널이 더는 옆 컬럼으로 옮겨지지 않음</td><td>E3 — 의도한 변화</td><td><b>수용</b></td></tr>
+          <tr><td>탐색기에서 연 파일이 채팅 탭을 덮음</td><td>에디터 전용이 되면 <b>모든 사용자</b>가 만난다. D7(그룹 잠금)</td><td><b>미결</b></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>회귀 위험</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>위험</th><th>대응</th><th>판정</th></tr></thead>
+        <tbody>
+          <tr><td>탭을 열어 둔 사용자의 스트리밍·렌더가 달라짐</td><td><code>dispatch()</code>·<code>beginTurn()</code> 추출은 동작을 바꾸지 않는다. 기존 <code>npm test</code> 전체가 <b>수정 없이</b> 통과해야 한다</td><td><b>해소</b> — 테스트로 고정</td></tr>
+          <tr><td>트래커의 live 동작이 달라짐</td><td><code>at</code>은 선택 인자이고 live 호출부는 넘기지 않는다. <code>test/progress-render.test.js</code>의 기존 항목이 그대로 통과해야 한다</td><td><b>해소</b> — 테스트로 고정</td></tr>
+          <tr><td>구버전 서버(<code>block_id</code> 없음)에서 병합하면 화면이 달라짐</td><td>E11 — 없으면 병합하지 않는다</td><td><b>해소</b></td></tr>
+          <tr><td>webview가 뜨기 전에 온 오류가 사라짐 (“오류는 대화에 남긴다” 불변식)</td><td>E6·E8 — 버퍼가 <code>pendingMessages</code>를 대체하고 ready 리플레이로 전달</td><td><b>해소</b> — 테스트로 고정</td></tr>
+          <tr><td>탭이 닫힌 동안 메시지가 전달되지 않고 쌓이기만 함 (현재 결함)</td><td>같다</td><td><b>해소</b></td></tr>
+          <tr><td><code>gtas.chatView.focus</code>가 남아 조용히 무동작</td><td>E2 + 소스에 그 문자열이 없음을 테스트로 고정</td><td><b>해소</b></td></tr>
+          <tr><td>복원되는 패널과 자동 열기가 겹쳐 패널이 둘</td><td>E5 — 탭 목록으로 판정</td><td><b>해소</b> — 실측 확인</td></tr>
+          <tr><td>복원된 채팅 탭이 다른 탭 뒤에 있을 때 채팅을 열면 탭이 둘</td><td>E18 — 복원된 탭을 닫고 그 자리에 만든다</td><td><b>해소</b> — 검토에서 발견 · 실측으로 재현·확인</td></tr>
+          <tr><td>열어 둔 탭의 승인 카운트다운이 확장의 시계를 따름 (초안의 회귀)</td><td>E19 — live 메시지는 받은 그대로</td><td><b>해소</b> — 검토에서 발견</td></tr>
+          <tr><td>끊긴 턴의 diff를 갱신한 뒤 그 턴이 축출되면 새 diff까지 버려짐</td><td>E12 — 제자리에서 고치지 않는다</td><td><b>해소</b> — 검토에서 발견</td></tr>
+          <tr><td>타이머·레이아웃은 jsdom으로 잡히지 않음</td><td>§11 수동 검증표</td><td><b>수동 검증</b></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted">오류 토스트는 부작용이 아니다 — webview가 아니라 <code>extension.ts</code>가 수신 시점에 띄우므로 리플레이로 다시 뜨지 않는다. 서브에이전트 요약의 소요 시간도 서버가 준 <code>duration</code>을 쓰므로 틀어지지 않는다.</p>
+  </section>
+
+  <!-- 08 -->
+  <section id="s8">
+    <span class="kick">08 · Column</span>
+    <h2><a href="#s8" class="anchor">파일 열기 컬럼 규칙 <span class="chip server">구현됨</span></a></h2>
     <p>구현 SSOT는 <b><code>src/util/editor-target.ts</code></b>다. 초안은 <code>ChatPanelProvider</code>가 캐시한 <code>panel.viewColumn</code>을 헬퍼에 주입할 생각이었으나, 구현하면서 <b><code>vscode.window.tabGroups</code>를 직접 훑는 쪽</b>으로 바꿨다.</p>
     <div class="callout">
       <p class="ct">왜 provider가 아니라 tabGroups인가</p>
-      <p>채팅이 에디터 영역에 오는 경로는 <b>둘</b>이다 — <code>gtas.openChatInEditor</code>가 만든 panel(<code>gtas.chatPanel</code>)과, 사용자가 사이드바 뷰를 “Move DeepAssist into Editor Area”로 <b>끌어다 놓은 view</b>(<code>gtas.chatView</code>). 후자는 <code>ChatPanelProvider</code>가 존재조차 모르므로 provider에게 물으면 놓친다. 탭을 직접 훑으면 둘이 한 규칙으로 덮이고, 모듈이 자기완결이 되어 <b><code>handleModifiedFileAction</code>에 인자를 꿰지 않아도 된다</b>(그 함수는 모듈 레벨이고 <code>chatPanelProvider</code>는 <code>chatController</code>보다 나중에 생성된다). <b><code>panel.viewColumn</code>이 숨김 상태에서 <code>undefined</code>가 되는 함정도 함께 사라진다</b> — 컬럼 캐시가 불필요해졌다.</p>
+      <p>모듈이 자기완결이 되어 <b><code>handleModifiedFileAction</code>에 인자를 꿰지 않아도 된다</b>(그 함수는 모듈 레벨이고 <code>chatPanelProvider</code>는 <code>chatController</code>보다 나중에 생성된다). <b><code>panel.viewColumn</code>이 숨김 상태에서 <code>undefined</code>가 되는 함정도 함께 사라진다.</b> 개정안의 E5가 같은 판정을 재사용한다 — 복원 중인 탭을 provider보다 먼저 볼 수 있다.</p>
     </div>
-<pre class="code"><span class="c">// 채팅 webview가 떠 있는 컬럼들. 사이드바 모드면 빈 배열.</span>
+<pre class="code"><span class="c">// 채팅 webview가 떠 있는 컬럼들. 채팅 탭이 없으면 빈 배열.</span>
 chatColumns() = tabGroups.all
-  .filter(g =&gt; g.tabs.some(t =&gt; t.input?.viewType 가 'gtas.chatPanel' | 'gtas.chatView' 를 포함))
+  .filter(g =&gt; g.tabs.some(t =&gt; t.input?.viewType 가 'gtas.chatPanel' 을 포함))
   .map(g =&gt; g.viewColumn)
 
-<span class="c">// 파일을 열 컬럼. undefined = 채팅이 에디터에 없음 → 호출부는 옵션을 얹지 않는다(= 종전 동작).</span>
+<span class="c">// 파일을 열 컬럼. undefined = 채팅 탭이 없음 → 호출부는 옵션을 얹지 않는다.</span>
 fileColumn():
   chat = chatColumns();  <span class="k">if</span> (chat.length === 0) <span class="k">return</span> <span class="s">undefined</span>
   active = tabGroups.activeTabGroup
@@ -327,118 +756,182 @@ fileColumn():
   <span class="k">return</span> free ?? (chat.includes(One) ? Two : One)                        <span class="c">// 유일 그룹이면 새 그룹</span>
 </pre>
     <ul class="plain">
-      <li><b><code>undefined</code> 반환이 회귀 방지선이다.</b> 사이드바 모드에서는 <code>showTextDocument</code>에 넘기는 옵션 객체가 <b>수정 전과 완전히 동일</b>해진다.</li>
-      <li>공개 API는 다섯 — <code>fileColumn()</code> · <code>openEditedFile()</code>(자동 열기 전용) · <code>showFile()</code>(<code>TextEditor</code>를 반환한다: <code>vscode_diff</code>의 임시 before 문서를 <code>editor.edit</code>로 채워야 한다) · <code>showDiff()</code> · <code>focusFileColumn()</code>.</li>
+      <li><b>개정에 따른 변경은 둘이다.</b> <code>CHAT_VIEW_TYPES</code>에서 <code>gtas.chatView</code>를 뺀다(E1로 죽은 갈래가 된다). <code>chatColumns()</code>를 export한다(E5).</li>
+      <li><b><code>undefined</code> 반환의 뜻이 바뀐다.</b> 초판에서는 “사이드바 모드”였고 개정 후에는 “채팅 탭이 닫혀 있음”이다. 동작은 같다 — <code>showTextDocument</code>에 넘기는 옵션 객체가 헬퍼 도입 전과 동일하다.</li>
+      <li>공개 API — <code>fileColumn()</code> · <code>openEditedFile()</code>(자동 열기 전용) · <code>showFile()</code>(<code>TextEditor</code>를 반환한다: <code>vscode_diff</code>의 임시 before 문서를 <code>editor.edit</code>로 채워야 한다) · <code>showDiff()</code> · <code>focusFileColumn()</code>.</li>
       <li><code>vscode.diff</code>는 <b>4번째 인자로 <code>TextDocumentShowOptions</code></b>를 받으므로 diff 경로도 같은 규칙을 탄다(<code>showDiff</code>).</li>
-      <li>⚠ <b><code>git.openChange</code>는 컬럼 인자가 없다</b> — 활성 그룹에 연다. 사용자가 채팅 안의 버튼을 눌렀으면 그 그룹이 활성이라 하필 이 경로가 가장 잘 덮인다. 그래서 호출 직전에 <code>focusFileColumn()</code>으로 <b>활성 그룹을 목표 컬럼으로 먼저 옮긴다</b>(<code>workbench.action.focus{First…Fourth}EditorGroup</code>). 사용자가 클릭한 경로이므로 포커스 이동이 자연스럽다.</li>
+      <li>⚠ <b><code>git.openChange</code>는 컬럼 인자가 없다</b> — 활성 그룹에 연다. 사용자가 채팅 안의 버튼을 눌렀으면 그 그룹이 활성이라 하필 이 경로가 가장 잘 덮인다. 그래서 호출 직전에 <code>focusFileColumn()</code>으로 <b>활성 그룹을 목표 컬럼으로 먼저 옮긴다</b>(<code>workbench.action.focus{First…Fourth}EditorGroup</code>).</li>
       <li>포커스 정책(D8) — 자동 열기 <code>preserveFocus: true</code>, 카드 클릭 <code>false</code>. <code>preview: true</code>는 유지해 연속 편집에서 탭이 쌓이지 않는다.</li>
-      <li>⚠ <b>“종전 동작 그대로”는 옵션 객체까지 동일하다는 뜻이다.</b> 초판 구현은 <code>preserveFocus</code>를 무조건 걸어 <b>사이드바 사용자의 포커스 동작까지 바꿨다</b>(요청 범위 밖). 자동 열기를 <code>openEditedFile()</code>로 분리해 채팅이 에디터에 있을 때만 걸도록 고쳤고, <code>showDiff()</code>도 사이드바 모드에서는 빈 옵션 객체 대신 <b>인자 없이</b> 부른다. 같은 함정이 다음에도 생긴다 — 새 호출부를 추가할 때 <b>사이드바 모드에서 인자가 종전과 같은지</b>를 확인할 것.</li>
+      <li>⚠ <b>“종전 동작 그대로”는 옵션 객체까지 동일하다는 뜻이다.</b> 초판 구현은 <code>preserveFocus</code>를 무조건 걸어 채팅 탭이 없는 사용자의 포커스 동작까지 바꿨다(요청 범위 밖). 자동 열기를 <code>openEditedFile()</code>로 분리해 고쳤고, <code>showDiff()</code>도 채팅 탭이 없으면 빈 옵션 객체 대신 <b>인자 없이</b> 부른다. 새 호출부를 추가할 때 같은 것을 확인할 것.</li>
     </ul>
-    <h3>그룹 잠금은 Phase 1.5로 미룸</h3>
-    <p>D7(<code>lockEditorGroup</code>)은 <b>우리 코드가 열지 않는 파일</b>(LSP Go to Definition · 다른 확장 · Ctrl+클릭)을 위한 보완재다. 이번 요구(“수정된 파일이 active될 때”)는 헬퍼만으로 덮이고, 잠금은 <code>chat-panel.ts</code> 수정 + <code>unlockEditorGroup</code> 생명주기 + “잠금이 남아 파일이 안 열린다”는 새 실패 모드를 함께 들여온다. <b>넣지 않았다.</b> 도입 시 주의는 그대로 유효하다:</p>
+    <h3>그룹 잠금 (D7) — 미구현</h3>
+    <p>D7은 <b>우리 코드가 열지 않는 파일</b>(탐색기 클릭 · LSP Go to Definition · 다른 확장 · Ctrl+클릭)을 위한 보완재다. Phase 1에서는 넣지 않았다 — <code>chat-panel.ts</code> 수정 + <code>unlockEditorGroup</code> 생명주기 + “잠금이 남아 파일이 안 열린다”는 새 실패 모드를 함께 들여오기 때문이다. 개정 후에는 모든 사용자의 채팅이 에디터에 있으므로 <b>필요성이 커진다</b>(§12). 도입 시 주의는 그대로 유효하다:</p>
     <ul class="plain">
-      <li>명령이 <b>활성 그룹</b>에 작용한다 — 패널 reveal → 잠금 → 필요 시 포커스 복귀 순서.</li>
+      <li>명령이 <b>활성 그룹</b>에 작용한다 — 패널 reveal → 잠금 → 필요 시 포커스 복귀 순서. ⚠ E5·E14는 <code>preserveFocus: true</code>로 열기 때문에 그 시점의 활성 그룹은 채팅 그룹이 <b>아니다.</b></li>
       <li>잠긴 그룹이라도 <b><code>viewColumn</code>으로 명시 타깃하면 열린다</b> — 그래서 <code>fileColumn()</code>이 그 컬럼을 고르지 않는 것이 여전히 필요하다.</li>
       <li><code>onDidDispose</code>에서 <code>unlockEditorGroup</code>. 안 하면 채팅을 닫은 뒤에도 그룹이 잠긴 채 남는다.</li>
     </ul>
   </section>
 
-  <!-- 07 -->
-  <section id="s7">
-    <span class="kick">07 · Files</span>
-    <h2><a href="#s7" class="anchor">변경 파일 세트</a></h2>
+  <!-- 09 -->
+  <section id="s9">
+    <span class="kick">09 · Files</span>
+    <h2><a href="#s9" class="anchor">변경 파일 세트</a></h2>
     <div class="tablewrap">
       <table>
         <thead><tr><th>파일</th><th>변경</th><th>단계</th></tr></thead>
         <tbody>
-          <tr><td><code>src/util/editor-target.ts</code> <span class="chip new">신규</span></td><td><code>fileColumn()</code>·<code>showFile()</code>·<code>showDiff()</code>·<code>focusFileColumn()</code> — tabGroups 스캔으로 채팅 컬럼 회피. 약 113줄</td><td><b>P1 · 완료</b></td></tr>
-          <tr><td><code>src/extension.ts</code></td><td>import 1줄 + 호출 6곳 치환 — <code>tool_request</code>의 Write/Edit 후속 열기, <code>vscode_diff</code>의 임시 문서·diff 명령, 공통 열기 2곳, <code>git.openChange</code> 앞 <code>focusFileColumn()</code>. <b>시그니처·배선 변경 없음</b></td><td><b>P1 · 완료</b></td></tr>
-          <tr><td><code>package.json</code></td><td><code>version</code> <code>1.0.10</code> → <code>1.0.11</code></td><td><b>P1 · 완료</b></td></tr>
-          <tr><td><code>src/providers/chat-panel.ts</code></td><td>그룹 lock/unlock(D7) · <code>onDidDispose</code>에서 모드 복귀 통지(D4)</td><td>P1.5 · P2</td></tr>
-          <tr><td><code>src/providers/chat-surface.ts</code> <span class="chip new">신규</span></td><td>모드 SSOT · <code>workspaceState</code> 영속 · <code>setContext</code> · <code>reveal()</code>/<code>moveToEditor()</code>/<code>moveToSidebar()</code></td><td>P2</td></tr>
-          <tr><td><code>src/providers/chat-controller.ts</code></td><td>렌더 기여 메시지 링버퍼 + 새 webview에 <code>replay</code> 재전송</td><td>P2</td></tr>
-          <tr><td><code>webview/chat/main.js</code></td><td><code>replay</code> 분기 — 승인·질문 카드는 종료 형태로만, 토스트·사운드 억제, 진행 패널은 최종 상태만</td><td>P2</td></tr>
-          <tr><td><code>package.json</code>(2차)</td><td><code>views</code>에 <code>when</code> 절 · <code>gtas.moveChatToSidebar</code> 명령/메뉴 · <span class="chip drop">⚠</span> <b><code>version</code> 재상향</b></td><td>P2</td></tr>
+          <tr><td><code>src/util/editor-target.ts</code></td><td>Phase 1 헬퍼 일체</td><td><b>P1 · 완료</b></td></tr>
+          <tr><td><code>src/extension.ts</code></td><td>Phase 1 — 파일 열기 호출 6곳 치환</td><td><b>P1 · 완료</b></td></tr>
+          <tr><td><code>src/providers/transcript-buffer.ts</code> <span class="chip new">신규</span></td><td>항목 모델 · 턴 경계 · 델타 병합 · diff 중복 제거 · 상한 (§05)</td><td>P2-a</td></tr>
+          <tr><td><code>test/transcript-buffer.test.js</code> <span class="chip new">신규</span></td><td>버퍼 단위 계약</td><td>P2-a</td></tr>
+          <tr><td><code>webview/chat/main.js</code></td><td><code>dispatch()</code> 추출 · <code>send()</code>에서 <code>beginTurn()</code> 분리 · 재생 모드 분기(§06 표) · <code>transcript_replay</code> 처리(화면 비우기 · 항목별 격리 · 나이 → 시각) · <code>mode_changed</code> 송신 · <code>mode_sync</code> 수신 · 끊긴 턴의 말풍선 마감(§02)</td><td>P2-b</td></tr>
+          <tr><td><code>webview/chat/progress.js</code></td><td>시각 포착 세 지점에 선택 인자 <code>at</code>(E16) · 재생 동안 렌더 보류 후 1회</td><td>P2-b</td></tr>
+          <tr><td><code>test/chat-replay.test.js</code> <span class="chip new">신규</span></td><td>끝난 턴의 동치 · 열린 턴의 <b>분할 동치</b> · 재생 모드 표</td><td>P2-b</td></tr>
+          <tr><td><code>test/progress-render.test.js</code></td><td>기록 시각으로 시작한 트래커의 경과 시간 · 인자 없는 호출은 종전과 같음</td><td>P2-b</td></tr>
+          <tr><td><code>test/helpers/chat-dom.js</code></td><td>실물 <code>progress.js</code>를 싣는 선택지 — 분할 동치가 패널 상태까지 비교한다</td><td>P2-b</td></tr>
+          <tr><td><code>src/providers/chat-controller.ts</code></td><td>버퍼 배선 · ready 집합(E8) · ready 절차 · <code>pendingMessages</code>/<code>firstFlushDone</code> 삭제 · <code>pendingFocus</code> · 모드 보관 · 패널 열기 콜백</td><td>P2-c</td></tr>
+          <tr><td><code>test/chat-controller.test.js</code> <span class="chip new">신규</span></td><td>attach ≠ ready · ready 절차의 순서 · 닫힌 동안의 메시지 · 응답 요청</td><td>P2-c</td></tr>
+          <tr><td><code>test/helpers/vscode-stub.js</code></td><td><code>Disposable</code> 추가</td><td>P2-c</td></tr>
+          <tr><td><code>src/providers/chat-panel.ts</code></td><td><code>reveal(opts)</code> — 있으면 위치 유지(E3) · 복원된 탭 정리(E18) · 헤더 주석 갱신</td><td>P2-d</td></tr>
+          <tr><td><code>src/providers/chat-view.ts</code> <span class="chip drop">삭제</span></td><td>E1</td><td>P2-d</td></tr>
+          <tr><td><code>src/extension.ts</code></td><td><code>ChatViewProvider</code> 등록 제거 · 호출부 다섯을 <code>reveal()</code>로 · 첫 활성화 자동 열기 · 헤더 주석 갱신</td><td>P2-d</td></tr>
+          <tr><td><code>src/util/editor-target.ts</code></td><td><code>CHAT_VIEW_TYPES</code>에서 <code>gtas.chatView</code> 제거 · <code>chatTabs()</code>·<code>hasChatTab()</code> export</td><td>P2-d</td></tr>
+          <tr><td><code>package.json</code></td><td><code>views</code> · <code>view/title</code> · 명령 아이콘 · <span class="chip drop">⚠</span> <b><code>version</code> 1.0.28</b></td><td>P2-d</td></tr>
+          <tr><td><code>deepassist/__init__.py</code></td><td><code>__version__</code> 1.0.28 — <code>tests/test_version_alignment.py</code>가 일치를 고정한다</td><td>P2-d</td></tr>
+          <tr><td><code>test/chat-surface.test.js</code> <span class="chip new">신규</span></td><td><code>package.json</code>에 <code>gtas.chatView</code>가 없음 · 진입 버튼의 <code>when</code> · 소스에 <code>gtas.chatView.focus</code>가 없음</td><td>P2-d</td></tr>
+          <tr><td><code>deepassist-vscode/CLAUDE.md</code></td><td>“책임” 절의 <code>editor-target.ts</code> 문단 · 불변식 추가(§11 확산)</td><td>P2-d</td></tr>
+          <tr><td><code>docs/reading/walkthrough-6-webview.html</code></td><td><code>pendingMessages</code>·<code>ChatViewProvider</code>를 인용한 대목 — 살아있는 문서라 <b>같은 커밋에서</b></td><td>P2-c · P2-d</td></tr>
+          <tr><td><code>memory/trouble_shootings/vscode-client.md</code></td><td>끊긴 턴의 말풍선 결함 · 큐가 한 번만 flush되던 결함</td><td>P2-d</td></tr>
+          <tr><td>루트 <code>CLAUDE.md</code></td><td>확산 표에 “채팅으로 가는 메시지 종류” 행</td><td>P2-d</td></tr>
         </tbody>
       </table>
     </div>
     <div class="callout warn">
       <p class="ct">⚠ version을 올리지 않으면 아무에게도 안 나간다</p>
-      <p><code>session_init.client_update</code> 통지는 <code>deepassist-vscode/package.json</code>의 <code>version</code>으로 판정하고, VSCode도 같은 버전 vsix를 업데이트로 보지 않는다. 게시는 <code>build_client.sh</code>(기본 동작). 서버 코드 변경은 없다.</p>
+      <p><code>session_init.client_update</code> 통지는 <code>deepassist-vscode/package.json</code>의 <code>version</code>으로 판정하고, VSCode도 같은 버전 vsix를 업데이트로 보지 않는다. 반대로 <code>build_client.sh</code>는 <b>게시가 기본 동작</b>이다 — P2-a~c를 작업하는 동안에는 <code>--no-publish</code>로 빌드한다.</p>
     </div>
-  </section>
-
-  <!-- 08 -->
-  <section id="s8">
-    <span class="kick">08 · Rollout</span>
-    <h2><a href="#s8" class="anchor">단계별 도입</a></h2>
-    <ol class="steps">
-      <li><b>Phase 1 — 가림 해결 (R2)</b> <span class="chip server">완료 · 2026-08-30 · v1.0.11</span><span class="sub">D6·D8을 구현했다. 채팅이 에디터에 있을 때만 분기하므로 회귀 표면이 좁고, 이동 기능(P2)과 완전히 독립이라 단독 커밋으로 끝났다. D7(그룹 잠금)은 P1.5로 분리.</span></li>
-      <li><b>Phase 1.5 — 그룹 잠금 (선택)</b><span class="sub">D7. 우리 코드가 열지 않는 파일(LSP·타 확장·Ctrl+클릭)까지 막는다. <code>git.openChange</code>의 focus 선행 조치가 실측에서 부족할 때도 여기로 온다.</span></li>
-      <li><b>Phase 2 — 이동 (R1)</b><span class="sub">D1~D5를 <b>한 세트로</b>. ⚠ D1(뷰 숨김)을 D5(리플레이) 없이 먼저 내면 “대화가 사라진다”는 새 회귀가 된다 — 나눠 배포하지 말 것.</span></li>
-      <li><b>대안 경로 — 일정이 급할 때</b><span class="sub">P2를 <code>workbench.action.closeSidebar</code>로 먼저 낸다(사이드바가 <code>retainContextWhenHidden</code>으로 살아 있어 transcript 안전). 단 <b>이동이 아니라 닫기</b>이므로 액티비티바 아이콘을 누르면 다시 두 개가 된다. 채택 시 <b>코드 주석과 트러블슈팅에 우회임을 명시</b>한다 — 조용한 우회는 금지.</span></li>
-    </ol>
-  </section>
-
-  <!-- 09 -->
-  <section id="s9">
-    <span class="kick">09 · Verification</span>
-    <h2><a href="#s9" class="anchor">검증 · 회귀 점검</a></h2>
-    <h3>음성 대조 (수정 전 코드에서 재현되는가)</h3>
-    <ul class="plain">
-      <li>아이콘 클릭 → 사이드바와 에디터에 채팅이 <b>둘 다</b> 남는가.</li>
-      <li>패널이 활성 그룹인 상태에서 파일 수정을 시키면 <b>채팅 탭이 덮이는가</b>. 재현되지 않는 조건(예: 이미 2분할)도 함께 기록한다.</li>
-    </ul>
-    <h3>Phase 1 검증 현황 (2026-08-30)</h3>
-    <ul class="plain">
-      <li><b>통과</b> — <code>npm run check-types</code>(tsc 오류 0) · <code>npm run compile</code>(esbuild 번들) · <code>npm test</code>(93건 전원 통과).</li>
-      <li>⚠ <b>판별력 없음</b>: 위 테스트 스위트는 이 경로를 <b>덮지 않는다</b>(확장 호스트·에디터 그룹이 필요). “통과”를 동작 확인으로 읽지 말 것 — 아래 표가 실제 검증이며 <b>아직 미실시</b>다.</li>
-      <li>⚠ <b>음성 대조 미실시</b> · <code>focusFileColumn()</code>의 그룹 생성 여부와 <code>viewType</code> 부분일치 가정도 <b>실측 미완</b>(코드에 <code>⚠ 검증(§11)</code>로 표기).</li>
-    </ul>
-    <h3>실기능 확인 — 확장 호스트가 있어야 잡히는 것들</h3>
-    <div class="tablewrap">
-      <table>
-        <thead><tr><th>시나리오</th><th>기대</th></tr></thead>
-        <tbody>
-          <tr><td>패널을 X로 닫음</td><td>사이드바가 돌아오고 <b>대화가 보인다</b> (D4+D5)</td></tr>
-          <tr><td>윈도우 리로드</td><td>패널 복원 + 사이드바 중복 없음 (D3)</td></tr>
-          <tr><td>이동 상태에서 탐색기 우클릭 “컨텍스트에 추가”</td><td>패널이 뜨고 첨부 칩이 보인다 (§05 경고)</td></tr>
-          <tr><td>채팅이 유일한 에디터 그룹일 때 파일 수정</td><td>새 그룹이 생기고 채팅은 그대로</td></tr>
-          <tr><td>승인 대기 중에 이동</td><td>승인 카드가 중복 생성되거나 사라지지 않는다 — <b>리플레이 부작용의 핵심 케이스</b></td></tr>
-          <tr><td>사이드바 모드에서 파일 수정</td><td>종전과 동일(활성 그룹, preview) — 회귀 없음</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <h3>확산(ripple)</h3>
-    <ul class="plain">
-      <li><b>서버 무관</b> — <code>protocol.py</code>·<code>CLIENT_TOOL_NAME</code> 변경 없음, 서버 재배포 불필요.</li>
-      <li><b>재사용 코드</b> — 형제 리포 <code>../dev_agent_client/g-tas-vscode</code>에 반영할지 결정한다(이 확장은 그쪽의 재사용본).</li>
-      <li>구현 확정 후 <code>deepassist-vscode/CLAUDE.md</code>에 불변식 2줄을 추가: “채팅 표면은 <b>배타적</b>(sidebar XOR editor)이고 상태 SSOT는 <code>ChatSurface</code>”, “transcript는 <b>컨트롤러 리플레이로만</b> 복원된다 — webview DOM은 사본이 아니다”.</li>
-    </ul>
   </section>
 
   <!-- 10 -->
   <section id="s10">
-    <span class="kick">10 · Open</span>
-    <h2><a href="#s10" class="anchor">리스크 · 미결</a></h2>
+    <span class="kick">10 · Rollout</span>
+    <h2><a href="#s10" class="anchor">단계별 도입</a></h2>
+    <ol class="steps">
+      <li><b>Phase 1 — 가림 해결 (R2)</b> <span class="chip server">완료 · 2026-08-30 · v1.0.11</span><span class="sub">D6·D8. 채팅 탭이 있을 때만 분기한다.</span></li>
+      <li><b>P2-a — 버퍼 모듈</b> <span class="chip server">완료</span><span class="sub">순수 모듈과 단위 테스트만. 아무 데도 배선하지 않는다 — 동작 변화 없음.</span></li>
+      <li><b>P2-b — webview 리플레이 수신부</b> <span class="chip server">완료</span><span class="sub"><code>dispatch()</code>·<code>beginTurn()</code> 추출, 트래커의 <code>at</code> 인자, 새 메시지 처리. 확장이 아직 보내지 않으므로 동작 변화 없음. <b>기존 <code>npm test</code> 전체가 수정 없이 통과</b>해야 한다 — 통과하지 않으면 추출이 live 동작을 바꾼 것이다.</span></li>
+      <li><b>P2-c — 컨트롤러 배선</b> <span class="chip server">완료</span><span class="sub">버퍼가 <code>pendingMessages</code>를 대체한다. ⚠ 계획은 이 단계에서 확장 호스트 실측을 하는 것이었으나 <b>하지 못했다</b>(§11).</span></li>
+      <li><b>P2-d — 표면 단일화</b> <span class="chip server">완료 · v1.0.28</span> · <b>게시</b> <span class="chip drop">미실시</span><span class="sub">E1~E5 + version 상향까지 했다. <code>build_client.sh</code> 게시는 하지 않았다 — 게시하면 그 서버 사용자 전원에게 알림이 나간다. §11의 실측은 끝났다.</span></li>
+      <li><b>P2.5 — 그룹 잠금 (D7)</b><span class="sub">§12의 실측 결과에 따라. P2-d 직후에 이어서 하는 것을 권한다.</span></li>
+    </ol>
+    <p class="muted">네 단계를 한 작업으로 구현했다. 사용자가 받는 릴리스는 v1.0.28 하나다.</p>
+  </section>
+
+  <!-- 11 -->
+  <section id="s11">
+    <span class="kick">11 · Verification</span>
+    <h2><a href="#s11" class="anchor">검증 · 회귀 점검</a></h2>
+
+    <h3>자동 테스트</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>파일</th><th>고정하는 계약</th></tr></thead>
+        <tbody>
+          <tr><td><code>test/transcript-buffer.test.js</code></td><td>턴 경계(열기 · <code>agent_complete</code> · 끊김 · <code>session_init</code> · reset) · 열린 턴 중의 <code>user_message</code> · 델타 병합과 자리 유지 · <code>block_id</code> 없는 메시지는 그대로 · diff 규칙 둘 · 상한(턴 단위 · 최근 턴 보존 · 생략 표식) · 기록 대상 분류표</td></tr>
+          <tr><td><code>test/chat-replay.test.js</code></td><td><b>끝난 턴의 동치</b> — 같은 메시지 열을 한 webview에는 live로, 다른 webview에는 버퍼를 거친 <code>history</code> 재생으로 넣었을 때 채팅 타임라인의 DOM이 같다(마감 시각 등 휘발 속성 제외). 시나리오: 텍스트→도구→텍스트 · 델타 스트림 · 추론 채널 · 끊긴 턴 · 수정 파일 카드와 되돌리기 · 오류 카드 · 구버전 서버 메시지</td></tr>
+          <tr><td>같은 파일</td><td><b>열린 턴의 분할 동치</b> — 메시지 열 S를 <b>모든 지점 k</b>에서 자른다. A는 S 전체를 live로 받고, B는 앞 k개를 버퍼를 거친 <code>resume</code> 재생으로 받은 뒤 나머지를 live로 받는다. 끝에서 타임라인 DOM · 입력창/중지 버튼 상태 · 진행 패널 상태 · 서브에이전트 로스터가 같다. 델타 한가운데 · 도구 실행 중 · 추론 도중 · 서브에이전트 실행 중에서 자른 경우가 모두 포함된다</td></tr>
+          <tr><td>같은 파일</td><td><code>history</code> 재생 중 <code>trackerCalls</code>가 비어 있다 · 끝난 승인 카드에 활성 버튼이 없다 · <code>resume</code> 뒤 입력창이 잠기고 중지 버튼이 살아 있다 · <code>resume</code> 뒤에 끊기면 중단 안내가 <b>한 줄</b>이다 · 대기 중인 승인 카드의 마감이 요청이 온 시각 기준이다 · 확장의 시계가 어긋나도(±90초 · ±150초) 경과 시간과 남은 시간이 같다 · 리플레이를 두 번 받아도 한 번만 그려진다 · 항목 하나가 실패해도 나머지가 복원된다</td></tr>
+          <tr><td><code>test/progress-render.test.js</code></td><td>10분 전 시각으로 시작한 트래커가 <code>10:00</code>을 보인다 · 서브에이전트 행도 같다 · 인자 없이 부르면 종전과 같다</td></tr>
+          <tr><td><code>test/chat-surface.test.js</code></td><td><code>package.json</code>과 소스를 읽어 대조(§09)</td></tr>
+          <tr><td>기존 테스트 전체</td><td>수정 없이 통과 — 탭을 열어 둔 사용자의 live 동작이 그대로라는 증거</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout warn">
+      <p class="ct">⚠ 음성 대조</p>
+      <p>새 테스트마다 <b>되돌린 코드에서 실패하는지</b> 확인한다. 동치 테스트는 특히 그렇다 — 버퍼가 아무것도 기록하지 않아도 “두 화면이 같다(둘 다 비었다)”로 통과할 수 있다. 시나리오마다 <b>기대 요소가 실제로 있는지</b>를 먼저 단언한 뒤 비교한다. 분할 동치는 <code>at</code> 인자를 빼면(E16) 경과 시간 비교에서, 패널 전용 메시지를 기록하지 않으면(E17) 패널 상태 비교에서 실패해야 한다.</p>
+    </div>
+
+    <h3>검증 현황 (2026-09-27)</h3>
+    <ul class="plain">
+      <li><b>통과</b> — <code>npm run check-types</code>(tsc 오류 0) · <code>npm run compile</code>(esbuild 번들) · 파이썬 스위트 524건.</li>
+      <li><b><code>npm test</code> 289건 중 287건 통과.</b> 새로 쓴 것은 94건(버퍼 41 · 리플레이 25 · 컨트롤러 16 · 표면 12)이고 전부 통과한다. 기존 테스트는 <b>수정 없이</b> 통과한다.</li>
+      <li>⚠ <b>실패 2건은 이번 변경과 무관하다</b> — <code>test/update-install.test.js</code> · <code>test/update-notice.test.js</code>의 “설치 실패” 항목. 변경 전 코드에서도 같은 머신에서 똑같이 실패한다(§12).</li>
+      <li><b>음성 대조 40건 — 전부 실패를 확인했다.</b> 결정마다 코드를 일부러 되돌리고 그 결함을 겨냥한 테스트가 실패하는지 봤다. 도중에 통과한 것이 셋 있었다: 테스트가 경과 시간만 봐서 판별력이 없던 것(호출 수 단언을 더했다), <b>설계의 주장이 틀렸던 것</b>(끝난 서브에이전트의 항목을 버리지 않아도 화면은 같다 — §05를 고쳤다), <b>필요 없는 코드였던 것</b>(겹친 호출을 막는 가드 — 닫은 뒤의 재확인이 이미 막고 있어 지웠다).</li>
+      <li><b>변경 전후 차등 비교 — 72단계 중 차이 1건.</b> 변경 전(HEAD) webview와 변경 후 webview에 같은 live 메시지를 넣고 단계마다 화면·포커스·타이머 수·내보낸 메시지를 비교했다. 차이는 끊긴 턴의 말풍선 마감(§02의 의도한 수정) 하나다.</li>
+      <li><b>독립 검토 2건</b>(확장 쪽 · webview 쪽). 높은 심각도는 없었고, 중간 3건·낮음 다수를 받아 §07의 “검토에서 발견” 항목으로 고쳤다. 검토자의 무작위 분할 비교(각 480회 · 564회)에서 현실적인 흐름의 차이는 0건이었다.</li>
+    </ul>
+
+    <h3>실제 VSCode에서 확인한 것 <span class="chip server">45건 통과 · VSCode 1.122 · macOS</span></h3>
+    <p>격리한 프로필과 로컬 가짜 서버로 실제 VSCode를 띄웠다. 확장 쪽은 <code>vscode</code> API로, 화면 쪽은 Chrome DevTools Protocol로 webview 안의 DOM을 읽고 눌렀다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>묶음</th><th>확인한 것</th><th>결과</th></tr></thead>
+        <tbody>
+          <tr><td>첫 활성화 · 진입점</td><td>채팅 탭 자동 열림 · 탭의 <code>viewType</code>이 <code>mainThreadWebview-gtas.chatPanel</code> · <code>gtas.chatView.focus</code> 명령 없음 · 다시 열어도 탭 하나·컬럼 그대로 · “Add to Context”와 <code>gtas.sendPrompt</code>가 닫힌 채팅을 열고 첨부 칩·포커스가 간다</td><td>11 / 11</td></tr>
+          <tr><td>스트리밍 · 이어 보기</td><td>스트리밍 도중 탭을 닫고 3초 뒤 다시 연다 — 닫힌 동안 온 글 포함 · 입력 잠금·중지 버튼·진행 패널 복원 · 경과 시간 <code>0:03</code> · 이어서 스트리밍(겹침·빠짐 없음) · 실행 중이던 도구 카드가 제자리에서 마감 · 끝난 대화 복원 · Reload Webviews 뒤 한 번만 그려짐 · 닫힌 동안 끊긴 턴은 중단으로 표시</td><td>14 / 14</td></tr>
+          <tr><td>재기동 · 복원</td><td>플래그가 디스크에 저장됨 · 닫아 둔 채팅은 재기동해도 열리지 않음 · 상태바로 열림 · 열어 둔 탭은 하나로 복원 · 플래그 없음 + 열려 있던 탭(이전 버전에서 올라온 상황)에서도 탭 하나</td><td>11 / 11</td></tr>
+          <tr><td>뒤에 있는 복원 탭 (E18)</td><td>채팅 탭이 파일 탭 뒤에 있는 채로 재기동 → 상태바로 채팅을 연다 → 채팅 탭 하나. <b>수정 전에는 둘이었다</b></td><td>4 / 4</td></tr>
+          <tr><td>Settings 타이틀 버튼</td><td>사이드바 제목이 <code>DeepAssist: Settings</code> · Chat 뷰 없음 · 타이틀에 채팅 열기 버튼 · 누르면 채팅 탭이 열린다</td><td>5 / 5</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout warn">
+      <p class="ct">⚠ 재기동은 테스트 모드로 검증할 수 없다</p>
+      <p><code>--extensionTestsPath</code>로 띄우면 VSCode가 상태 저장소를 <b>메모리에만</b> 둔다(<code>state.vscdb</code>가 만들어지지 않는다). <code>globalState</code>도 탭 복원도 다음 실행에 이어지지 않는데, 그 방식으로 돌린 “복원” 검사는 자동 열기가 다시 일어나 <b>통과한 것처럼 보였다.</b> 재기동 묶음은 테스트 모드 없이 일반 실행으로 띄워 확인했다.</p>
+    </div>
+
+    <h3>확인하지 못한 것</h3>
+    <ul class="plain">
+      <li><b>Windows · Linux.</b> 실측은 macOS 한 곳이다.</li>
+      <li><b>Remote-SSH · WSL · 컨테이너.</b> 시계가 어긋난 경우는 jsdom에서 시계를 따로 돌려 확인했다(±90초 · ±150초). 실제 원격 환경에서는 띄우지 않았다.</li>
+      <li><b>다른 창으로 탭 옮기기.</b> webview 내용이 다시 로드되는 또 하나의 경로다. Reload Webviews로 같은 경로를 확인했지만 그 조작 자체는 하지 않았다.</li>
+      <li><b>승인 게이트.</b> 서버 쪽 식별자 불일치(§12) 때문에 실서버로는 카드가 뜨지 않는다. 가짜 서버가 <code>request_id</code>를 실어 보내는 통합 시나리오로만 확인했다.</li>
+      <li><b>실서버.</b> 전부 가짜 서버다. 실제 DeepAssist 서버와의 왕복은 하지 않았다.</li>
+      <li><b>긴 대화의 열기 지연</b>(100턴). 상한 수치는 여전히 초안이다(§12).</li>
+    </ul>
+
+    <h3>확산(ripple)</h3>
+    <ul class="plain">
+      <li><b>서버 무관</b> — <code>protocol.py</code>·<code>CLIENT_TOOL_NAME</code> 변경 없음. <code>__version__</code>만 짝지어 올린다.</li>
+      <li><b>재사용 코드</b> — 형제 리포 <code>../dev_agent_client/g-tas-vscode</code>에 반영할지 결정한다.</li>
+      <li>구현 확정 후 <code>deepassist-vscode/CLAUDE.md</code>에 불변식을 추가한다: “채팅 표면은 <b>에디터 패널 하나</b>이고 여는 경로는 <code>ChatPanelProvider.reveal()</code>뿐이다”, “transcript의 사본은 <code>TranscriptBuffer</code>다 — webview DOM은 그 렌더일 뿐이다”, “live와 리플레이는 <b>같은 <code>dispatch()</code></b>를 돈다 — 재생 모드 표 밖에서 갈라지면 안 된다”, “재생이 끝난 webview는 처음부터 열려 있던 webview와 <b>같은 상태</b>다 — 합류 여부를 기억하는 플래그를 두지 않는다”.</li>
+    </ul>
+  </section>
+
+  <!-- 12 -->
+  <section id="s12">
+    <span class="kick">12 · Open</span>
+    <h2><a href="#s12" class="anchor">리스크 · 미결</a></h2>
     <div class="tablewrap">
       <table>
         <thead><tr><th>항목</th><th>상태</th></tr></thead>
         <tbody>
-          <tr><td><b>리플레이 부작용</b> — 승인 카드 재출현·자동 스크롤·토스트·상태머신 재전이</td><td><b>미해결</b>. <code>replay</code> 플래그 분기의 범위를 <code>main.js</code>에서 실측으로 확정해야 한다. 실제 작업량의 대부분.</td></tr>
-          <tr><td><b>링버퍼 상한</b>(메시지 수 · 바이트)</td><td><b>미정</b>. 초안 300건/2MB + 초과 시 “이전 대화 생략” 마커. 긴 턴의 실측 후 확정.</td></tr>
-          <tr><td><b>자동 열기 자체의 노브</b> — <code>gtas.autoOpenEditedFiles</code>(<code>always</code>/<code>lastOnly</code>/<code>off</code>)</td><td><b>보류</b>. 지금은 Write/Edit <b>하나마다</b> 문서를 강제로 연다 — 서브에이전트가 20개 파일을 고치면 화면이 계속 요동친다(<code>preview:true</code>라 탭은 안 쌓인다). 이번 스코프 밖이지만 같은 코드를 만지는 김에 결정할 값.</td></tr>
-          <tr><td><b>Phase 2 착수 조건</b></td><td>D5(리플레이) 범위 확정. 그 전에는 §08 대안 경로만 배포 가능.</td></tr>
-          <tr><td><b>P1 실측</b> — <code>focusFileColumn()</code>이 <b>없는 그룹</b>으로 focus할 때 그룹이 생기는가</td><td><b>미확인</b>. 안 생기면 채팅이 유일 그룹일 때 <code>git.openChange</code>(SCM 비교 버튼)만 여전히 덮인다 → Phase 1.5(그룹 잠금)로 처리.</td></tr>
-          <tr><td><b>P1 실측</b> — 에디터로 <b>드래그한 사이드바 뷰</b>의 <code>viewType</code>에 <code>gtas.chatView</code>가 포함되는가</td><td><b>미확인</b>. 포함되지 않으면 그 배치에서만 회피가 동작하지 않는다(panel 경로는 무관).</td></tr>
+          <tr><td><b>탐색기·LSP로 연 파일이 채팅 탭을 덮는다</b></td><td><b>미결 — 이 안의 가장 큰 알려진 한계.</b> 사용자가 채팅에 입력하던 중이면 채팅 그룹이 활성이라, 탐색기에서 연 파일이 그 그룹에 들어온다. Phase 1 헬퍼는 우리 코드가 여는 파일만 막는다. 해법은 D7(그룹 잠금)이고 <code>preserveFocus</code>로 연 패널을 어떻게 잠글지가 실측 대상이다.</td></tr>
+          <tr><td><b>버퍼 상한</b> · <b>열 때 지연</b></td><td><b>미정.</b> 초안 2MB / 100턴. §11의 100턴 시나리오로 재고, 체감 지연이 있으면 상한을 낮춘다. <code>postMessage</code> 한 번에 2MB를 보내는 비용도 함께 잰다.</td></tr>
+          <tr><td><b>열린 턴은 상한 밖이다</b></td><td><b>수용 · 관측 필요.</b> 열린 턴을 자르면 이어 보기가 깨지므로 상한은 닫힐 때만 본다. 병합(E11·E12·E17)으로 크기는 “세그먼트 수 + 도구 호출 수”에 비례하지만, 아주 긴 턴 하나가 상한을 넘을 수 있다. 닫힐 때 그 턴이 단독으로 상한을 넘으면 로그로 남겨 실측 자료로 쓴다.</td></tr>
+          <tr><td><b>서버가 보내지 않는 메시지의 재생</b></td><td><b>검증 한계.</b> 현 서버는 <code>progress_update</code>·<code>phase_enter</code>·<code>phase_exit</code>·<code>finding_added</code>·<code>clarification_request</code>·<code>approval_resolved</code>를 보내지 않는다(재사용 확장의 분기). 버퍼 규칙과 jsdom 테스트는 이들을 덮지만 <b>확장 호스트 실측은 할 수 없다.</b></td></tr>
+          <tr><td><b>끊긴 상태에서 보낸 입력이 화면을 잠근다</b> (기존 동작)</td><td><b>관측만 — 범위 밖.</b> 끊긴 채 전송하면 <code>sendPrompt</code>는 토스트만 띄우고 보내지 않는데, 화면은 실행 중 상태로 들어간다. 다음 끊김 통지나 <code>session_init</code>이 풀어 준다. 그 사이 진행 패널은 떠 있다. 버퍼는 이 경로를 표식 없이 닫아 live와 같은 화면을 낸다(§05). 고치려면 “보내지 못했다”를 화면에 돌려줘야 한다.</td></tr>
+          <tr><td><b>응답 요청이 왔는데 채팅 탭이 다른 탭 뒤에 있다</b></td><td><b>관측만.</b> E14는 ready webview가 <b>없을 때만</b> 채팅을 연다. 탭이 있지만 가려져 있으면 요청이 보이지 않는다. 회귀는 아니다(접힌 사이드바도 같았다). 요청이 올 때마다 앞으로 가져오면 해결되지만, 작업 중인 탭을 가리는 새 동작이 된다.</td></tr>
+          <tr><td><b>승인 요청이 오면 빈 탭이 열린다</b></td><td><b>관측만.</b> 아래 식별자 불일치 때문에 실서버의 승인 요청은 카드를 그리지 못하는데, E14는 탭을 연다. <code>DEEPASSIST_APPROVAL_TOOLS</code>를 켰을 때만 생긴다(기본은 꺼짐).</td></tr>
+          <tr><td><b>끊긴 턴이 <code>pendingDiffs</code>를 비우지 않는다</b> (기존 동작)</td><td><b>관측만.</b> <code>markTurnInterrupted()</code>는 <code>pendingDiffs</code>를 비우지 않아, 다음 턴의 <code>agent_complete.diffs</code>가 비어 있으면 끊긴 턴의 diff가 그 카드에 쓰인다. 버퍼는 동치를 위해 <b>이 동작을 그대로 따른다</b>(E12). 고치려면 webview와 버퍼 규칙을 같은 커밋에서.</td></tr>
+          <tr><td><b>업데이트 설치 테스트가 실제 <code>code</code> CLI를 실행한다</b> (기존 동작)</td><td><b>관측만 — 범위 밖.</b> <code>test/update-install.test.js</code>의 CLI 폴백 경로는 <code>child_process</code>를 모킹하지 않은 항목에서 PATH의 <code>code</code>를 찾아 실행한다. VSCode Server의 <code>remote-cli/code</code>는 가짜 vsix에도 종료 코드 0을 돌려줘 “설치 실패” 테스트 2건이 실패한다. 설치된 확장 목록에는 흔적이 없었다. 테스트가 개발 머신의 VSCode를 건드리지 않게 고쳐야 한다.</td></tr>
+          <tr><td><b>승인 요청의 식별자 필드가 서버와 webview에서 다르다</b> (기존 동작)</td><td><b>관측만 — 범위 밖.</b> 서버 브리지는 payload에 <code>id</code>를 싣고, webview의 <code>handleApprovalRequest()</code>는 <code>request_id</code>가 없으면 카드를 그리지 않는다. 승인 게이트를 켜도 카드가 뜨지 않을 것으로 보인다(실측하지 않았다). 버퍼는 둘 다 읽는다(<code>requestIdOf</code>).</td></tr>
+          <tr><td><b>승인 카드 문구와 서버 동작의 불일치</b> (기존 동작)</td><td><b>관측만 — 범위 밖.</b> 카드는 “N초 무응답 시 자동 승인”을 말하고 <code>timeout_seconds</code>가 없으면 120초를 센다. 서버 <code>_make_can_use_tool</code>은 <code>timeout_seconds</code>를 보내지 않고, <code>config.TOOL_MAX_TIMEOUT</code> 뒤에 <b>거부</b>한다. 승인 게이트를 실사용으로 켜기 전에 맞춰야 한다.</td></tr>
+          <tr><td><b>복원되는 탭의 <code>viewType</code>에 <code>gtas.chatPanel</code>이 포함되는가</b></td><td><b>확인</b>(VSCode 1.122). 값은 <code>mainThreadWebview-gtas.chatPanel</code>이다. Phase 1의 파일 열기 컬럼 회피도 같은 가정에 기대고 있었다.</td></tr>
+          <tr><td><b>턴 실행 여부의 출처가 둘</b></td><td><b>수용.</b> §05. 어긋남이 관측되면 상태바가 버퍼를 읽는 쪽으로 합친다.</td></tr>
+          <tr><td><b>형제 리포 반영</b></td><td><b>미정.</b> 이 작업 환경에는 <code>../dev_agent_client/g-tas-vscode</code>가 없어 대조하지 못했다.</td></tr>
+          <tr><td><b>자동 열기 자체의 노브</b> — <code>gtas.autoOpenEditedFiles</code></td><td><b>보류</b>(초판에서 이월). Write/Edit <b>하나마다</b> 문서를 연다 — 서브에이전트가 20개 파일을 고치면 화면이 계속 요동친다.</td></tr>
+          <tr><td><b>P1 실측</b> — <code>focusFileColumn()</code>이 <b>없는 그룹</b>으로 focus할 때 그룹이 생기는가</td><td><b>미확인</b>(초판에서 이월). 안 생기면 채팅이 유일 그룹일 때 <code>git.openChange</code>만 여전히 덮인다 → D7로 처리.</td></tr>
         </tbody>
       </table>
     </div>
   </section>
 
   <footer>
-    DeepAssist · docs/design/chat-surface-placement.html · Feature Design Draft · 2026-08-30<br>
-    관련: deepassist-vscode/CLAUDE.md · docs/concepts/webview-render-testing.html(리플레이 분기 검증) · 루트 CLAUDE.md(변경 시 확산 표)
+    DeepAssist · docs/design/chat-surface-placement.html · Feature Design Draft · 초판 2026-08-30 · 개정 2026-09-27(에디터 전용 · transcript 버퍼 · 턴 이어 보기 · 구현 · 실측·검토 반영)<br>
+    관련: deepassist-vscode/CLAUDE.md · docs/concepts/webview-render-testing.html(동치 테스트 방식) · docs/reading/walkthrough-6-webview.html · 루트 CLAUDE.md(변경 시 확산 표)
   </footer>
 
 </div>

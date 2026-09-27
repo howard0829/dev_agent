@@ -4,20 +4,20 @@
  * **문제.** 위임 도구가 파일을 고친 뒤 `showTextDocument`를 컬럼 지정 없이 부르면 VSCode는
  * **활성 에디터 그룹**에 연다. 채팅이 에디터 영역에 있으면 같은 그룹의 탭이 되어 채팅을 덮는다.
  *
- * **판정을 provider가 아니라 `tabGroups`로 하는 이유.** 채팅이 에디터에 오는 경로는 둘이다 —
- * `gtas.openChatInEditor`가 만든 panel(`gtas.chatPanel`)과, 사용자가 사이드바 뷰를 "Move
- * DeepAssist into Editor Area"로 끌어다 놓은 view(`gtas.chatView`). 후자는 `ChatPanelProvider`가
- * 모르므로 provider에게 물어보면 놓친다. 탭을 직접 훑으면 둘이 한 규칙으로 덮이고, 이 모듈이
- * 자기완결이 되어 호출부에 provider를 꿰지 않아도 된다.
+ * **판정을 provider가 아니라 `tabGroups`로 하는 이유.** 이 모듈이 자기완결이 되어 호출부에
+ * provider를 꿰지 않아도 된다. 그리고 윈도우 리로드로 **복원되는 탭**은 provider가 넘겨받기
+ * (`deserializeWebviewPanel`) 전에도 탭 목록에 있다 — provider에게 물으면 "없다"고 답하는
+ * 구간이 생긴다(`hasChatTab` 참조).
  *
- * ⚠ **채팅이 에디터에 없으면 `undefined`를 돌려준다** — 호출부는 옵션을 얹지 않아 사이드바
- * 모드의 동작이 종전과 완전히 같아진다. 회귀 표면을 여기서 닫는다.
+ * ⚠ **채팅 탭이 없으면 `undefined`를 돌려준다** — 호출부는 옵션을 얹지 않아, 채팅을 닫아 둔
+ * 사용자의 동작이 이 모듈 도입 전과 완전히 같다. 회귀 표면을 여기서 닫는다.
  */
 
 import * as vscode from 'vscode';
 
-/** 채팅 webview의 식별자. 탭의 viewType에 이 문자열이 포함되면 채팅으로 본다. */
-const CHAT_VIEW_TYPES = ['gtas.chatPanel', 'gtas.chatView'];
+/** 채팅 webview의 식별자. 탭의 viewType에 이 문자열이 포함되면 채팅으로 본다.
+ *  (`ChatPanelProvider.viewType`과 같은 값이다 — 여기서 import하지 않는 이유는 위 주석.) */
+const CHAT_VIEW_TYPES = ['gtas.chatPanel'];
 
 /** 컬럼 인자를 받지 못하는 명령(git.openChange 등)을 위해 활성 그룹을 옮길 때 쓴다. */
 const FOCUS_COMMANDS = [
@@ -27,27 +27,47 @@ const FOCUS_COMMANDS = [
     'workbench.action.focusFourthEditorGroup',
 ];
 
-/** 채팅 webview가 떠 있는 컬럼들. 사이드바 모드면 빈 배열. */
-function chatColumns(): vscode.ViewColumn[] {
-    const cols: vscode.ViewColumn[] = [];
+/**
+ * 탭 목록에 있는 채팅 탭들 — **아직 복원 중인 것도** 포함한다.
+ *
+ * TabInputWebview.viewType은 `mainThreadWebview-gtas.chatPanel`처럼 접두사가 붙어 온다
+ * (실제 VSCode 1.122에서 확인). 그래서 완전일치가 아니라 부분일치로 본다. as로 모양만
+ * 알려주고 실제 값은 typeof로 다시 확인한다(단언만 믿지 않는다).
+ */
+export function chatTabs(): { tab: vscode.Tab; column: vscode.ViewColumn }[] {
+    const found: { tab: vscode.Tab; column: vscode.ViewColumn }[] = [];
     for (const group of vscode.window.tabGroups.all) {
-        const hasChat = group.tabs.some((tab) => {
-            // ⚠ 검증(§11): TabInputWebview.viewType은 'mainThreadWebview-<id>'처럼 접두사가
-            //   붙어 관측되므로 완전일치가 아니라 부분일치로 본다. as로 모양만 알려주고
-            //   실제 값은 typeof로 다시 확인한다(단언만 믿지 않는다).
+        for (const tab of group.tabs) {
             const input = tab.input as { viewType?: string } | undefined;
             const viewType = input?.viewType;
-            return typeof viewType === 'string'
-                && CHAT_VIEW_TYPES.some((id) => viewType.includes(id));
-        });
-        if (hasChat) cols.push(group.viewColumn);
+            if (typeof viewType === 'string'
+                    && CHAT_VIEW_TYPES.some((id) => viewType.includes(id))) {
+                found.push({ tab, column: group.viewColumn });
+            }
+        }
     }
-    return cols;
+    return found;
+}
+
+/** 채팅 webview가 떠 있는 컬럼들. 채팅 탭이 없으면 빈 배열. */
+function chatColumns(): vscode.ViewColumn[] {
+    return Array.from(new Set(chatTabs().map((t) => t.column)));
+}
+
+/**
+ * 채팅 탭이 **탭 목록에** 있는가 — 아직 복원 중이어도 true다.
+ *
+ * 첫 활성화 자동 열기가 쓴다. provider에게 물으면 복원이 끝나기 전에는 "없다"고 답한다 —
+ * VSCode는 복원된 webview 탭을 **처음 보일 때** provider에 넘기므로, 다른 탭 뒤에 있는
+ * 채팅 탭은 창이 뜬 뒤에도 계속 그 상태다.
+ */
+export function hasChatTab(): boolean {
+    return chatColumns().length > 0;
 }
 
 /**
  * 파일을 열 컬럼.
- * `undefined` = 채팅이 에디터에 없다 → 호출부는 옵션을 얹지 않는다(= 종전 동작).
+ * `undefined` = 채팅 탭이 없다 → 호출부는 옵션을 얹지 않는다(= 종전 동작).
  */
 export function fileColumn(): vscode.ViewColumn | undefined {
     const chat = chatColumns();
@@ -71,7 +91,7 @@ export function fileColumn(): vscode.ViewColumn | undefined {
 }
 
 /**
- * `showTextDocument` 래퍼. 채팅이 사이드바에 있으면 `opts`를 **그대로** 넘겨 동작이 바뀌지 않는다.
+ * `showTextDocument` 래퍼. 채팅 탭이 없으면 `opts`를 **그대로** 넘겨 동작이 바뀌지 않는다.
  * 반환값(`TextEditor`)이 필요한 호출부가 있어(임시 diff 문서 채우기) 그대로 돌려준다.
  */
 export async function showFile(
@@ -89,10 +109,10 @@ export async function showFile(
 /**
  * 위임 도구(Write/Edit)가 고친 파일의 **자동 열기** 전용 진입점.
  *
- * ⚠ `preserveFocus`를 **채팅이 에디터에 있을 때만** 건다. 자동 열기가 포커스를 뺏지 않아야 하는
- * 이유는 “파일이 채팅 옆 다른 그룹에 열리는데 커서까지 끌려간다”이므로, 사이드바 모드에는
- * 해당하지 않는다. 무조건 걸면 **요청 범위 밖(사이드바 사용자)의 동작까지 바뀐다** —
- * 사이드바 모드는 옵션 객체까지 수정 전과 동일하게 유지하는 것이 이 변경의 회귀 방지선이다.
+ * ⚠ `preserveFocus`를 **채팅 탭이 열려 있을 때만** 건다. 자동 열기가 포커스를 뺏지 않아야 하는
+ * 이유는 “파일이 채팅 옆 다른 그룹에 열리는데 커서까지 끌려간다”이므로, 채팅을 닫아 둔
+ * 경우에는 해당하지 않는다. 무조건 걸면 **요청 범위 밖의 동작까지 바뀐다**(초판 구현이 실제로
+ * 그랬다) — 채팅 탭이 없을 때는 옵션 객체까지 수정 전과 동일하게 유지한다.
  */
 export async function openEditedFile(uri: vscode.Uri): Promise<vscode.TextEditor> {
     const viewColumn = fileColumn();
@@ -110,7 +130,7 @@ export async function showDiff(
     opts: vscode.TextDocumentShowOptions = {},
 ): Promise<void> {
     const viewColumn = fileColumn();
-    // 사이드바 모드에서는 종전처럼 **옵션 인자 없이** 부른다(빈 객체를 새로 넘기지 않는다).
+    // 채팅 탭이 없으면 종전처럼 **옵션 인자 없이** 부른다(빈 객체를 새로 넘기지 않는다).
     const o = viewColumn === undefined
         ? (Object.keys(opts).length > 0 ? opts : undefined)
         : { ...opts, viewColumn };
@@ -125,7 +145,7 @@ export async function showDiff(
  * 채팅이 유일한 그룹일 때 이 경로만 여전히 덮일 수 있다 — 그때는 그룹 잠금
  * (`workbench.action.lockEditorGroup`)을 후속으로 넣는다.
  *
- * @returns 포커스를 옮겼으면 true. 사이드바 모드거나 대상 명령이 없으면 false(무동작).
+ * @returns 포커스를 옮겼으면 true. 채팅 탭이 없거나 대상 명령이 없으면 false(무동작).
  */
 export async function focusFileColumn(): Promise<boolean> {
     const col = fileColumn();

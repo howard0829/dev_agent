@@ -15,11 +15,74 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
 - `src/executor/` — `tool-executor.ts`(위임 도구를 **자기 OS에서 native 실행**), `shell-detector.ts`,
   `dangerous-commands.ts`(위험 명령 차단은 **클라 책임** — 서버는 POSIX 셸 가정 안 함).
 - `src/providers/` — chat/settings/status UI. `webview/` — 프론트(`chat/main.js` 등, 순수 JS + 로컬 lib).
+  **채팅은 에디터 탭(`chat-panel.ts`) 하나이고 사이드바에는 Settings만 있다** — 아래
+  "채팅 표면은 하나, 대화의 사본은 버퍼" 참조.
 - `src/util/editor-target.ts` — **에디터에 파일을 여는 유일한 경로**. 채팅 webview가 있는 그룹을
   피해 컬럼을 고른다(`showFile`·`showDiff`·`focusFileColumn`). ⚠ `vscode.window.showTextDocument`를
-  직접 부르지 말 것 — 채팅을 에디터에 띄운 사용자에게 수정 파일이 채팅 탭을 덮는다.
-  채팅이 사이드바에 있으면 `fileColumn()`이 `undefined`를 돌려 **종전 동작 그대로**다.
+  직접 부르지 말 것 — 수정 파일이 채팅 탭을 덮는다.
+  채팅 탭이 닫혀 있으면 `fileColumn()`이 `undefined`를 돌려 **헬퍼 도입 전과 같은 동작**이다.
   설계·미결: [`docs/design/chat-surface-placement.html`](../docs/design/chat-surface-placement.html).
+
+## ⚠ 불변식: 채팅 표면은 하나, 대화의 사본은 버퍼 (`providers/`)
+
+채팅은 **에디터 탭 하나**다(`ChatPanelProvider`). 에디터 탭은 X 한 번에 dispose되므로,
+대화의 사본은 webview가 아니라 확장의 `TranscriptBuffer`가 든다. 탭이 다시 열리면
+`ChatController`가 사본을 보내고(`transcript_replay`), 턴이 도는 중이었으면 그때까지의
+내용을 재생한 뒤 **그 자리에서 live로 잇는다.**
+설계·결정 근거: [`docs/design/chat-surface-placement.html`](../docs/design/chat-surface-placement.html).
+
+- **채팅을 여는 경로는 `ChatPanelProvider.reveal()` 하나다.** 상태바 클릭·단축키·컨텍스트
+  첨부·Settings 뷰 타이틀 버튼·첫 활성화·응답 요청이 모두 이것을 부른다. 다른 방법으로 열지
+  말 것 — 사이드바 뷰 시절의 `gtas.chatView.focus`는 뷰가 없으면 **조용히 무동작**이라,
+  하나만 남아도 "첨부는 됐는데 화면은 안 뜬다"가 된다(`test/chat-surface.test.js`가 고정).
+- ⚠ **`reveal()`에 컬럼을 넘기지 말 것.** 이미 열린 패널이 부를 때마다 그 컬럼으로 옮겨진다.
+- ⚠ **패널을 만들기 전에 탭 목록을 본다**(`editor-target.chatTabs()`). VSCode는 복원한
+  webview 탭을 **처음 보일 때** provider에 넘긴다 — 채팅 탭이 다른 탭 뒤에 있으면 탭은
+  있는데 `this.panel`은 비어 있다. 그냥 만들면 채팅 탭이 **둘**이 된다(실제 VSCode에서
+  재현, 2026-09-27). 그 탭을 닫고 같은 자리에 만든다. 닫기를 기다린 **뒤에 패널을 다시
+  확인**할 것 — 연달아 불린 앞의 호출이 먼저 만들었을 수 있다.
+- ⚠ **attach ≠ ready.** webview는 `webview_ready`를 보낸 뒤에만 live 대상이다. 그 전에 온
+  메시지는 기록만 되고 ready 시점의 리플레이로 간다. ready 절차(`_onWebviewReady`)는
+  **스냅샷 → 리플레이 → 포커스 → 등록** 순이고 **중간에 `await`를 넣으면 안 된다** —
+  동기로 끝나야 그 사이에 live 메시지가 끼지 못한다(끼면 글자가 겹치거나 빠진다).
+  연결 상태는 리플레이 **뒤에** 보낸다 — 리플레이가 화면을 비우고 시작하기 때문이다.
+- ⚠ **리플레이는 화면을 비우고 시작한다**(`handleTranscriptReplay`). webview의 내용만 다시
+  로드되면(Reload Webviews · 다른 창으로 옮기기) 같은 webview가 ready를 또 보낸다. 이미
+  그려진 것 위에 얹으면 대화가 두 번 보이고, 같은 `call_id`의 도구 카드 하나가 영영 돈다.
+- ⚠ **재생은 항목 하나의 실패로 멈추지 않는다.** live는 메시지마다 핸들러가 따로 돌아 하나만
+  잃는다. 재생이 멈추면 그 뒤가 전부 사라지고(실행 중 상태·대기 중인 요청 포함) 탭을 열
+  때마다 되풀이된다. 실패 건수는 화면에 알린다 — 조용히 넘기지 말 것.
+- ⚠ **기록을 위해 live 메시지를 고치지 말 것.** `postMessage`는 받은 그대로 전달한다.
+  초안은 승인 요청에 수신 시각을 얹었고, 그 때문에 **탭을 열어 둔 사용자**의 카운트다운이
+  확장의 시계를 따르게 됐다.
+- ⚠ **live와 리플레이는 같은 `dispatch()`·`beginTurn()`을 돈다.** `webview/chat/main.js`의
+  `replayMode`가 가르는 곳은 설계 §06의 표가 전부다. 표 밖에서 갈라지면 다시 연 탭의 화면이
+  열려 있던 탭과 달라진다 — 분기를 더할 땐 `test/chat-replay.test.js`의 **분할 동치**
+  (메시지 열을 모든 지점에서 잘라 비교)가 그 차이를 덮는지 확인할 것.
+- ⚠ **재생이 끝난 webview는 처음부터 열려 있던 webview와 같은 상태다.** "중간에 합류했다"를
+  기억하는 플래그를 두지 말 것 — 두는 순간 끊김 처리·턴 종료가 두 갈래가 된다.
+- ⚠ **채팅으로 가는 메시지 종류를 새로 만들면 `transcript-buffer.ts`의 분류표에 올린다.**
+  안 올리면 live로는 보이는데 **다시 연 탭에서만 안 보인다**(버퍼가 종류마다 한 번
+  경고한다). 타임라인에 남는지 · 라이브 패널만 갱신하는지 · 스냅샷이 보내는지를 정해야 한다.
+- ⚠ **버퍼의 병합 규칙은 webview의 렌더 규칙을 따른다.** 델타 병합(`block_id`)·diff 중복
+  제거(`pendingDiffs`)는 webview가 하는 일을 그대로 옮긴 것이다. 한쪽만 고치면 화면이 갈린다.
+- ⚠ **시각을 webview로 보내지 말 것 — 나이(`age`, ms)를 보낸다.** 확장 호스트와 webview는
+  다른 머신에서 돌 수 있다(Remote-SSH·WSL·컨테이너). 확장이 찍은 시각을 화면의 시계와
+  맞대면 어긋난 만큼 틀어진다(경과 시간 `-2:-30`, 120초짜리 요청에 남은 시간 210초).
+  webview는 `Date.now() - age`로 **자기 시계의 시각**을 만든다.
+- ⚠ **시각을 포착하는 곳에만 `at`을 넘긴다**(`ProgressTracker.start`·`onToolCall`·
+  `AgentsTracker.onActivity`). 표시하는 곳은 실제 시계에서 시작 시각을 뺀다 — 그쪽까지
+  기록 시각을 읽게 하면 타이머가 멈춘다.
+- ⚠ **답을 받지 못한 요청 카드는 재생이 전부 끝난 뒤에 닫는다.** 끝난 턴의 재생 직후에
+  닫으면, 사용자가 그 카드에 나중에 답한 경우(답은 뒤의 항목이다) 반영되지 않는다.
+- 버퍼는 메모리에만 있다. **윈도우를 리로드하면 대화가 사라진다**(확장 호스트가 다시 뜬다).
+  디스크에 쓰지 말 것 — 대화 본문이 파일로 남는다.
+- ⚠ **재기동·복원은 `--extensionTestsPath`로 검증할 수 없다.** 그 모드에서 VSCode는 상태
+  저장소를 메모리에만 둔다 — `globalState`도 탭 복원도 다음 실행에 이어지지 않는데, 자동
+  열기가 다시 일어나 "복원됐다"처럼 **통과해 보인다.** 일반 실행으로 띄워 확인할 것
+  (실측 방법: 설계 §11).
+- ⚠ **알려진 한계:** 탐색기·LSP로 연 파일은 채팅 그룹이 활성일 때 채팅 탭을 덮는다.
+  `editor-target.ts`는 **우리 코드가 여는 파일만** 막는다(설계 §12 — 그룹 잠금은 미구현).
 
 ## ⚠ 불변식: 중단 시 클라 리소스 회수
 
@@ -100,7 +163,7 @@ VSCode API 계열)는 밀리초 단위로 끝나거나 취소 가능한 API가 �
   개편마다 바뀐다 — 실제로 `0.1.36`에서 `.message-content` → `.agent-seg`로 옮겨가며
   규칙이 따라오지 못해 불렛·번호가 창 가장자리로 튀어나갔다(`0.1.39`에서 수정).
   클래스를 **렌더 지점에서** 찍는 지금 구조라야 새 표면이 생겨도 잊을 수가 없다.
-- **좁은 폭 + 공백 없는 긴 토큰이 기본 시나리오다.** 사이드바는 200px까지 줄고 답변에는
+- **좁은 폭 + 공백 없는 긴 토큰이 기본 시나리오다.** 채팅 탭은 옆 그룹에 좁게 놓이고 답변에는
   URL·Windows 경로가 늘 섞인다. 새 표면을 추가하면 줄바꿈(또는 말줄임)을 함께 준다 —
   `.chat-messages`가 `overflow-y: auto`라 `overflow-x`도 auto로 계산돼, 넘친 글자는
   **가로 스크롤해야만** 보인다.

@@ -49,43 +49,50 @@
 
 <h2>1. 확장 본체 쪽 — 중개인 <code>ChatController</code></h2>
 
-<p>화면은 하나가 아니다. <b>사이드바</b>에 있을 수도 있고 <b>에디터 탭</b>으로 옮길 수도 있으며,
-둘이 동시에 열려 있을 수도 있다. 그래서 중개인이 필요하다.</p>
+<p>채팅 화면은 <b>에디터 탭 하나</b>다. 그런데 탭은 <b>닫혔다가 다시 열릴 수 있다.</b>
+닫히면 화면은 통째로 사라지지만 서버와의 대화는 계속된다. 그래서 화면보다 오래 사는 중개인이 필요하다.</p>
 
 <div class="step">
-  <span class="where">deepassist-vscode/src/providers/chat-controller.ts <span class="sym">· attach · postMessage</span></span>
+  <span class="where">deepassist-vscode/src/providers/chat-controller.ts <span class="sym">· attach · postMessage · _onWebviewReady</span></span>
 <pre><code>export class ChatController {
-    private targets: Set&lt;vscode.Webview&gt; = new Set();
-    private pendingMessages: WSMessage[] = [];
+    private ready: Set&lt;vscode.Webview&gt; = new Set();   // 메시지를 받을 준비가 된 화면
+    private buffer: TranscriptBuffer;                  // 대화의 사본
 
     attach(webview: vscode.Webview): vscode.Disposable {
-        this.targets.add(webview);
         const sub = webview.onDidReceiveMessage(async (msg) =&gt; {
             await this._handleWebviewMessage(msg, webview);
         });
         return new vscode.Disposable(() =&gt; {
-            this.targets.delete(webview);
+            this.ready.delete(webview);
             sub.dispose();
         });
     }
 
     postMessage(msg: WSMessage): void {
-        if (msg.type === 'session_init') this.lastSessionInit = msg;
-        if (this.targets.size === 0) {
-            this.pendingMessages.push(msg);      // 아직 화면이 없다 → 쌓아 둔다
-            return;
-        }
-        for (const w of this.targets) w.postMessage(msg);   // 모든 화면에 뿌린다
+        this.buffer.record(msg);                       // ① 먼저 적어 둔다
+        this._broadcast(msg);                          // ② 준비된 화면에 보낸다(없으면 아무 일도 없다)
+    }
+
+    private _onWebviewReady(webview: vscode.Webview): void {
+        this._syncSnapshotTo(webview);                 // 지금 상태(첫 인사·첨부)
+        webview.postMessage({ type: 'transcript_replay', payload: this.buffer.snapshot() });
+        webview.postMessage({ type: 'connection_state', payload: this.lastConnectionInfo });
+        this.ready.add(webview);                       // 여기서부터 실시간
     }
 }</code></pre>
   <div class="say">
-    <p><code>Set</code>은 “중복 없는 목록”이다. 여기 담긴 것이 <b>지금 열려 있는 화면들</b>이고,
-    메시지가 오면 <b>전부에게 뿌린다</b>(broadcast). 그래서 사이드바와 에디터 탭이 항상 같은 내용을 보여준다.</p>
+    <p><b>적는 것이 먼저다.</b> 메시지가 오면 화면이 있든 없든 <b>일단 사본에 적는다.</b>
+    그다음 준비된 화면이 있으면 보낸다. 탭이 닫혀 있으면 보낼 곳이 없을 뿐, <b>잃는 것은 없다.</b></p>
 
-    <p><b><code>pendingMessages</code>가 왜 필요한가</b> — VSCode는 확장을 켤 때 화면을 바로 만들지 않는다.
-    사용자가 아이콘을 눌러야 만든다. 그 사이에 서버 메시지가 오면 <b>받을 화면이 없다.</b>
-    그냥 버리면 사용자가 채팅창을 열었을 때 <b>이미 지나간 내용이 통째로 비어 있다.</b>
-    그래서 쌓아 뒀다가 화면이 준비되면 한꺼번에 흘려보낸다.</p>
+    <p><b>화면이 다시 열리면</b> 화면은 준비를 마치고 <code>webview_ready</code>를 보낸다.
+    중개인은 그때 <b>사본을 통째로 보내 주고</b>(<code>transcript_replay</code>), 그 화면을 목록에 올린다.
+    화면은 받은 사본을 처음부터 다시 그린다 — 닫기 전의 대화가 돌아온다.</p>
+
+    <p><b>붙는 것과 준비되는 것은 다르다</b> — <code>attach</code>는 “이 화면의 말을 듣기 시작한다”일 뿐이고,
+    메시지를 <b>보내는</b> 것은 <code>webview_ready</code>를 받은 뒤부터다.
+    방금 만든 화면은 아직 자기 코드를 읽는 중이라, 그때 보낸 메시지는 <b>받았는지 알 수 없다.</b>
+    그래서 “준비됐다”는 신호를 경계로 삼는다: 그 전의 것은 전부 사본으로, 그 뒤의 것은 실시간으로.
+    <b>경계가 하나뿐이라 같은 글이 두 번 그려지거나 빠지는 일이 없다.</b></p>
 
     <p><b><code>Disposable</code>이 뭔가</b> — VSCode의 관용구로,
     <b>“치울 때 이걸 실행해 줘”라고 미리 적어 두는 쪽지</b>다.
@@ -93,11 +100,25 @@
     <b>치우는 코드를 만드는 자리 바로 옆에 두는 것</b>이 이 패턴의 핵심이다 — 멀리 떨어뜨리면 잊는다.</p>
   </div>
   <div class="box warn">
-    <b>“늦게 연 화면”도 정상 상태로 만들어야 한다</b>
-    <p>사용자가 대화 도중 에디터 탭으로 채팅을 하나 더 열면, 그 화면은 <b>아무것도 모르는 상태</b>로 태어난다.</p>
-    <p>그래서 화면은 준비되면 <code>webview_ready</code>를 보내고, 컨트롤러는 그때
-    <b>지금까지의 상태(첫 인사·첨부 목록·연결 상태)를 다시 보내 준다.</b>
-    코드 첫머리 주석이 그 의도를 적었다: <b>“늦게 attach한 panel도 즉시 정상 상태로 진입.”</b></p>
+    <b>답변이 흐르는 도중에 탭을 다시 열면</b>
+    <p>사본에는 <b>끝난 대화</b>와 <b>지금 도는 대화</b>가 나뉘어 있다. 끝난 대화는 그리기만 하면 된다.
+    도는 대화는 거기에 더해 <b>“지금 실행 중”이라는 상태</b>까지 되살려야 한다 — 입력창 잠금,
+    진행 패널, 그리고 <b>몇 분째 돌고 있는지</b>.</p>
+    <p>그래서 사본의 항목마다 <b>받은 지 얼마나 됐는지</b>가 적혀 있다. 다시 열린 화면은
+    “지금 시작했다”가 아니라 <b>“5분 전에 시작했다”</b>로 센다. 5분째 도는 작업이 0초로 보이면
+    화면이 거짓말을 하는 것이다.</p>
+    <p><b>왜 시각이 아니라 “얼마나 됐는지”인가</b> — 확장 본체와 화면은 <b>다른 컴퓨터</b>에서 돌 수 있다
+    (원격 서버에 접속해 작업하는 경우). 두 컴퓨터의 시계는 조금씩 다르다. “10시 3분에 시작했다”를
+    보내면 받는 쪽 시계로는 그게 몇 분 전인지 틀리게 계산된다. “5분 됐다”는 어느 시계로 봐도 5분이다.</p>
+  </div>
+  <div class="box risk">
+    <b>예전에는 쌓아 둔 메시지를 한 번만 흘려보냈다 (2026-09-27, 클라 v1.0.28에서 교체)</b>
+    <p>예전 코드는 화면이 없을 때 온 메시지를 <code>pendingMessages</code>라는 목록에 쌓았다가,
+    <b>첫 화면이 준비됐을 때 한 번</b> 흘려보냈다. 그 뒤로는 화면이 없을 때 온 메시지가
+    <b>쌓이기만 하고 전달되지 않았다.</b></p>
+    <p>드러나지 않았던 이유는 채팅이 사이드바에 있었기 때문이다. 사이드바 화면은 숨겨도 살아 있어서
+    “화면이 없는 순간”이 기동 직후 한 번뿐이었다. 채팅을 에디터 탭으로 옮기자 탭을 닫을 때마다
+    그 순간이 생겼다 — <b>전제가 바뀌면 숨어 있던 결함이 드러난다.</b></p>
   </div>
 </div>
 
@@ -387,14 +408,17 @@ restoreIdleState();                  // ← 입력창을 되살린다</code></pr
 <h2>9. 화면이 겪는 특수한 문제 두 가지</h2>
 
 <div class="box warn">
-  <b>① 화면을 옮기면 대화가 사라진다</b>
-  <p>사용자가 채팅을 사이드바에서 에디터 영역으로 끌어다 놓으면, VSCode는 화면을 <b>잠시 숨김 상태</b>로 만든다.
-  기본 설정에서는 그때 <b>화면이 통째로 새로 만들어져</b> 대화 내용이 날아간다.</p>
-  <pre><code>vscode.window.registerWebviewViewProvider(
-    ChatViewProvider.viewType, chatViewProvider,
-    { webviewOptions: { retainContextWhenHidden: true } },   // ← 숨겨도 상태 유지
-),</code></pre>
-  <p>메모리를 조금 더 쓰지만, <b>“옮겼더니 대화가 사라졌다”가 훨씬 나쁘다.</b></p>
+  <b>① 화면이 사라지면 대화도 사라진다</b>
+  <p>대화 내용은 원래 <b>화면 안에만</b> 있었다. 화면이 새로 만들어지면 대화가 날아간다.
+  화면이 사라지는 경우는 둘이고, 막는 방법이 다르다.</p>
+  <p><b>다른 탭 뒤로 숨을 때</b> — 기본 설정에서는 VSCode가 숨은 화면을 <b>버리고</b>, 다시 보일 때 새로 만든다.
+  숨겨도 상태를 유지하라고 알려 준다.</p>
+  <pre><code>vscode.window.createWebviewPanel(viewType, title, showOptions, {
+    retainContextWhenHidden: true,   // ← 숨겨도 상태 유지
+});</code></pre>
+  <p><b>탭을 X로 닫을 때</b> — 이건 막을 수 없다. 화면은 정말로 없어진다.
+  그래서 대화의 사본을 <b>화면 밖(확장 본체)</b>에 두고, 다시 열린 화면에 돌려준다(1절).</p>
+  <p>메모리를 조금 더 쓰지만, <b>“닫았더니 대화가 사라졌다”가 훨씬 나쁘다.</b></p>
 </div>
 
 <div class="box warn">
@@ -418,7 +442,7 @@ restoreIdleState();                  // ← 입력창을 되살린다</code></pr
 <thead><tr><th>주제</th><th>핵심</th></tr></thead>
 <tbody>
 <tr><td>경계 두 겹</td><td>서버→확장→화면. 화면은 <b>격리된 웹페이지</b>이고 그건 안전장치다</td></tr>
-<tr><td>중개인</td><td>여러 화면에 <b>뿌리고</b>, 화면이 없으면 <b>쌓아 두고</b>, 늦게 열린 화면은 <b>따라잡게</b> 한다</td></tr>
+<tr><td>중개인</td><td>메시지를 <b>먼저 적고</b> 준비된 화면에 보낸다. 다시 열린 화면에는 <b>사본을 돌려준다</b></td></tr>
 <tr><td>방어 2겹</td><td>CSP(무엇을 실행할 수 있나) + 허용 목록 정화(무엇을 그릴 수 있나)</td></tr>
 <tr><td>글자 쌓기</td><td><code>block_id</code>로 조각을 찾아 <b>이어붙인다</b>. 덮어쓰면 앞 내용이 사라진다</td></tr>
 <tr><td>도구 카드</td><td><code>call_id</code>로 <b>세우고 채운다</b>. 모르는 값은 <b>실패로 단정하지 않는다</b></td></tr>

@@ -18,6 +18,12 @@ class Uri {
     toString() { return this.fsPath; }
 }
 
+/** 실물과 같이 `dispose()`를 부르면 넘겨받은 함수를 실행한다. */
+class Disposable {
+    constructor(fn) { this._fn = fn; }
+    dispose() { if (this._fn) { const fn = this._fn; this._fn = null; fn(); } }
+}
+
 const FileType = { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 };
 const ProgressLocation = { SourceControl: 1, Window: 10, Notification: 15 };
 
@@ -37,7 +43,7 @@ const state = {
 function takePick() { return state.picks.length ? state.picks.shift() : undefined; }
 
 const vscode = {
-    Uri, FileType, ProgressLocation,
+    Uri, FileType, ProgressLocation, Disposable,
     workspace: {
         fs: {
             async createDirectory(uri) { await fs.promises.mkdir(uri.fsPath, { recursive: true }); },

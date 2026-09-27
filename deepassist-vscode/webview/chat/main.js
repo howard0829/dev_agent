@@ -63,12 +63,50 @@
         currentMode = savedState.mode;
     }
 
+    // ── 리플레이 상태 ──
+    // 탭을 닫았다 열면 확장이 기록해 둔 대화를 다시 보낸다(`transcript_replay`). 그 재생은
+    // **live와 같은 `dispatch()`·`beginTurn()`을 돈다** — 렌더 경로가 하나라야 두 화면이 같다.
+    // 아래 두 값이 가르는 곳만 다르고, 그 목록은 설계 문서 §06의 표가 전부다
+    // (docs/design/chat-surface-placement.html). 늘릴 땐 `test/chat-replay.test.js`의 동치
+    // 테스트가 그 차이를 덮는지 함께 확인할 것.
+    /** null = live · 'history' = 끝난 턴 재생 · 'resume' = 열린 턴 재생(끝나면 live로 잇는다). */
+    let replayMode = null;
+    /**
+     * 재생 중인 항목이 **실제로 도착했던 시각** — 이 화면의 시계로 환산한 값.
+     * live에서는 undefined(= 지금).
+     *
+     * ⚠ 확장이 보내는 것은 시각이 아니라 **나이**(`age`, ms)다. 확장 호스트와 webview는
+     *   다른 머신에서 돌 수 있어(Remote-SSH·WSL·컨테이너) 시계를 맞댈 수 없다. 나이를 받아
+     *   `Date.now() - age`로 이 화면의 시각을 만든다.
+     */
+    let replayAt;
+
+    /**
+     * 라이브 패널(진행 · 실행 중 에이전트)에 먹이는 호출.
+     *
+     * 끝난 턴에는 패널이 없으므로 `history`에서는 건너뛴다. `resume`에서는 기록된 시각을
+     * 넘겨, 패널이 "지금 시작했다"가 아니라 "그때 시작했다"로 센다.
+     */
+    function feedPanel(fn) {
+        if (replayMode === 'history') return;
+        fn(replayAt);
+    }
+
     // ── Extension → Webview 메시지 수신 ──
-    window.addEventListener('message', (event) => {
-        const msg = event.data;
+    window.addEventListener('message', (event) => dispatch(event.data));
+
+    function dispatch(msg) {
         switch (msg.type) {
             case 'session_init':
                 handleSessionInit(msg.payload);
+                break;
+            case 'transcript_replay':
+                handleTranscriptReplay(msg.payload || {});
+                break;
+            case 'mode_sync':
+                // 탭을 다시 열면 모드가 기본값(agent)으로 돌아간다. chat 모드로 쓰던 사용자가
+                // 모르는 채 보내면 도구가 실행되므로, 확장이 기억한 모드를 되돌려 준다.
+                if (msg.payload && msg.payload.mode) applyMode(msg.payload.mode);
                 break;
             case 'connection_state':
                 applyConnectionInfo(msg.payload);
@@ -85,24 +123,24 @@
                 if (msg.payload.ui_visible !== false) {
                     appendStatusLine(msg.payload.message);
                 }
-                tracker.onStatus(msg.payload);
+                feedPanel(() => tracker.onStatus(msg.payload));
                 break;
             case 'phase_enter':
                 // phase 진입 명시 메시지. 정규식 매칭 의존 없이 정확.
-                tracker.onPhaseEnter(msg.payload);
+                feedPanel(() => tracker.onPhaseEnter(msg.payload));
                 break;
             case 'phase_exit':
-                tracker.onPhaseExit(msg.payload);
+                feedPanel(() => tracker.onPhaseExit(msg.payload));
                 break;
             case 'progress_update':
-                tracker.onProgress(msg.payload);
+                feedPanel(() => tracker.onProgress(msg.payload));
                 break;
             case 'tool_call_start':
                 // 도구가 **돌기 시작한** 시점. 인자와 함께 pending 카드를 타임라인에 세운다.
                 handleToolCallStart(msg.payload);
                 break;
             case 'tool_call_update':
-                tracker.onToolCall(msg.payload);
+                feedPanel((at) => tracker.onToolCall(msg.payload, at));
                 // call_id가 있으면 위에서 세운 카드를 제자리에서 갱신한다(신 경로).
                 // 없으면 구 경로 — 종전대로 버퍼에 모았다가 agent_complete에서 expander로.
                 if (!handleToolCallEnd(msg.payload)) {
@@ -117,11 +155,13 @@
                 // 스트리밍 청크(is_final=false)는 진행 패널 render()를 트리거하지 않음.
                 // 과거엔 청크마다(초당 ~10회) onAgentText→render()로 패널 전체 innerHTML이
                 // 재생성되어 도구 타임라인이 깜빡였다. 최종(is_final)만 패널 요약 1회 갱신.
-                if (msg.payload && msg.payload.is_final) tracker.onAgentText(msg.payload);
+                if (msg.payload && msg.payload.is_final) {
+                    feedPanel(() => tracker.onAgentText(msg.payload));
+                }
                 break;
             case 'agent_activity':
                 // 서브에이전트 라이프사이클 — 실행 중인 것만 라이브 패널에 표시(종료 시 제거).
-                agentsTracker.onActivity(msg.payload);
+                feedPanel((at) => agentsTracker.onActivity(msg.payload, at));
                 // 라이브 패널은 끝나면 항목을 지운다. 그러면 "무엇을 시켰고 얼마나 걸렸는지"가
                 // 대화에 전혀 남지 않아, 스크롤을 올려도 그 구간이 비어 보였다.
                 // 종료 1건당 타임라인에 요약 한 줄을 남긴다.
@@ -188,7 +228,141 @@
                 renderContextBar();
                 break;
         }
-    });
+    }
+
+    // ── Transcript 리플레이 ──
+
+    /**
+     * 확장이 보낸 대화 사본을 재생한다 — 탭이 새로 열릴 때 **한 번** 온다.
+     *
+     * 끝난 턴(`history`)은 화면에 남는 것만 그린다. 열린 턴(`open`)은 거기에 더해 "지금 실행
+     * 중"이라는 상태까지 되살린다 — 입력 잠금·진행 패널과 그 시작 시각·실행 중인 서브에이전트·
+     * 응답을 기다리는 요청. 재생이 끝난 이 webview는 **처음부터 열려 있던 webview와 같은
+     * 상태**여야 한다. 그래야 뒤따르는 스트리밍·끊김 처리·턴 종료가 live 코드 그대로 돈다
+     * ("중간에 합류했다"는 플래그를 두지 않는 이유다).
+     */
+    function handleTranscriptReplay(payload) {
+        const history = payload.history || [];
+        const open = payload.open || null;
+
+        // ⚠ **화면을 비우고 시작한다.** 리플레이는 "지금까지의 전부"다 — 이미 그려진 것 위에
+        //   얹으면 같은 대화가 두 번 보인다. 그런 일은 실제로 생긴다: webview의 내용만 다시
+        //   로드되면(Reload Webviews · 다른 창으로 옮기기) 같은 webview가 ready를 또 보내고,
+        //   그 사이에 live로 도착한 메시지가 리플레이보다 먼저 그려져 있을 수 있다.
+        clearMessages();
+
+        const failed = [];
+        replayMode = 'history';
+        try {
+            if (payload.truncated) {
+                appendStatusLine('… 이전 대화는 보관 한도를 넘어 생략되었습니다');
+            }
+            const ctx = { begun: false };
+            history.forEach((entry) => replayEntry(entry, ctx, failed));
+        } finally {
+            replayMode = null;
+            replayAt = undefined;
+        }
+
+        if (open) {
+            replayMode = 'resume';
+            // 패널은 항목마다 상태가 바뀐다 — 그때마다 그리지 않고 끝에 한 번 그린다.
+            tracker.holdRender();
+            try {
+                const ctx = { begun: false, startedAt: Date.now() - (open.started_age || 0) };
+                (open.entries || []).forEach((entry) => replayEntry(entry, ctx, failed));
+            } finally {
+                replayMode = null;
+                replayAt = undefined;
+                tracker.releaseRender();
+            }
+        }
+
+        // ⚠ 답을 받지 못한 카드는 **맨 끝에 한 번** 닫는다. 끝난 턴의 재생 직후에 닫으면,
+        //   사용자가 그 카드에 **나중에** 답한 경우(답은 그 뒤의 항목으로 기록돼 있다)
+        //   이미 닫힌 카드라 답이 반영되지 않는다.
+        closeUnansweredRequests(open ? new Set(open.pending || []) : null);
+
+        if (failed.length > 0) {
+            // 조용히 넘기지 않는다 — 화면에 빠진 것이 있다는 사실은 사용자가 알아야 한다.
+            appendStatusLine(`⚠ 대화 일부를 복원하지 못했습니다 (${failed.length}건)`);
+        }
+        scrollToBottom();
+    }
+
+    /**
+     * 항목 하나를 재생한다. 실패해도 **다음 항목으로 넘어간다** — live에서는 메시지마다
+     * 핸들러가 따로 돌아 하나가 터져도 그 하나만 잃는다. 재생이 한 번의 실패로 멈추면
+     * 그 뒤가 전부 사라지고(실행 중 상태 복원 포함), 탭을 열 때마다 되풀이된다.
+     */
+    function replayEntry(entry, ctx, failed) {
+        try {
+            replayOne(entry, ctx);
+        } catch (e) {
+            failed.push(entry);
+            console.error('[DeepAssist] 리플레이 항목 복원 실패:', entry && (entry.type || entry.kind), e);
+        }
+    }
+
+    function replayOne(entry, ctx) {
+        replayAt = typeof entry.age === 'number' ? Date.now() - entry.age : undefined;
+        switch (entry.kind) {
+            case 'user':
+                if (replayMode === 'resume' && ctx.begun) {
+                    // 같은 턴의 둘째 입력(서버가 busy로 거절한 것) — 턴을 다시 시작하지 않는다.
+                    appendUserMessage(entry.text);
+                } else {
+                    beginTurn(entry.text, entry.mode,
+                        typeof ctx.startedAt === 'number' ? ctx.startedAt : replayAt);
+                }
+                ctx.begun = true;
+                break;
+            case 'msg':
+                dispatch({ type: entry.type, payload: entry.payload || {} });
+                break;
+            case 'turn_interrupted':
+                markTurnInterrupted(entry.reason);
+                break;
+            case 'request_outcome':
+                applyRequestOutcome(entry);
+                break;
+        }
+    }
+
+    /** 사용자가 이미 답한 요청 — 카드를 답한 상태로 마감한다(live의 ack 경로와 같은 표시). */
+    function applyRequestOutcome(entry) {
+        const out = entry.outcome || {};
+        const approval = activeApprovalCards[entry.id];
+        if (approval && !approval.classList.contains('resolved')) {
+            approval.querySelectorAll('.approval-actions button').forEach((b) => (b.disabled = true));
+            _markApprovalResolved(approval, out.decision || 'approve', out.feedback || null);
+            return;
+        }
+        const clar = activeClarificationCards[entry.id];
+        if (clar && !clar.classList.contains('resolved')) {
+            clar.querySelectorAll('.clarification-actions button').forEach((b) => (b.disabled = true));
+            _markClarificationResolved(clar, out.answer || '');
+        }
+    }
+
+    /**
+     * 답을 받지 못한 채 끝난 요청 카드를 닫는다. `pending`에 든 것은 **아직 기다리는 중**이므로
+     * 그대로 둔다(열린 턴에서만 있다).
+     *
+     * ⚠ 버튼만 잠그면 부족하다 — 끝난 턴의 카드가 "N초 뒤 자동 승인"을 계속 약속한다.
+     *   `resolved`를 붙여야 카운트다운 tick도 멈춘다(`markTurnInterrupted`와 같은 이유).
+     */
+    function closeUnansweredRequests(pending) {
+        chatMessages.querySelectorAll('.approval-card, .clarification-card').forEach((card) => {
+            if (card.classList.contains('resolved')) return;
+            if (pending && pending.has(card.dataset.requestId)) return;
+            card.classList.add('resolved');
+            card.querySelectorAll('.approval-actions button, .clarification-actions button')
+                .forEach((btn) => { btn.disabled = true; });
+            const cd = card.querySelector('.approval-countdown, .clarification-countdown');
+            if (cd) cd.textContent = '⏹ 응답 없이 종료';
+        });
+    }
 
     // ── 컨텍스트 바 렌더 ──
     function basename(p) {
@@ -305,7 +479,12 @@
     document.querySelectorAll('.mode-btn').forEach((el) => {
         el.addEventListener('click', () => {
             const mode = el.dataset.mode;
-            if (mode && mode !== currentMode) applyMode(mode);
+            if (mode && mode !== currentMode) {
+                applyMode(mode);
+                // 확장이 기억해 둔다 — 탭을 닫았다 열면 `mode_sync`로 되돌려 받는다.
+                // 사용자가 **고른** 경우에만 알린다(기본값까지 알리면 확장의 기억을 덮는다).
+                vscode.postMessage({ type: 'mode_changed', mode });
+            }
         });
     });
 
@@ -615,7 +794,8 @@
         tracker.hide();
         agentsTracker.hide();   // 턴 종료 — 남은 서브에이전트 표시 정리(서버가 end로 flush 후 도착).
         restoreIdleState();
-        $('prompt-input').focus();
+        // 재생 중에는 포커스를 가져가지 않는다 — 끝난 턴 수만큼 뺏게 된다.
+        if (!replayMode) $('prompt-input').focus();
     }
 
     /**
@@ -668,6 +848,11 @@
             const cd = card.querySelector('.approval-countdown, .clarification-countdown');
             if (cd) cd.textContent = '⏹ 연결이 끊겨 무효';
         });
+        // 이 턴의 말풍선을 마감한다(정상 종료에서는 handleAgentComplete가 한다).
+        // ⚠ `agent-current`를 남기면 **다음 턴의 답변이 이 말풍선에 들어간다** — 새 질문보다
+        //   위에 그려지고, block_id가 겹치면 끊긴 턴의 글을 덮어쓴다(block_id는 턴마다 1부터다).
+        const bubble = document.getElementById('agent-current');
+        if (bubble) bubble.removeAttribute('id');
         tracker.hide();
         agentsTracker.hide();
         restoreIdleState();
@@ -890,6 +1075,23 @@
         return wrap;
     }
 
+    /**
+     * 응답 요청의 마감 시각(epoch ms, 이 화면의 시계).
+     *
+     * 기준은 **요청이 도착한 시각**이다. live에서는 지금이고, 재생에서는 `replayAt`이다.
+     * 카드를 그리는 시각을 기준으로 잡으면, 요청이 온 뒤에 열린 탭에서 카운트다운이 처음부터
+     * 다시 돈다 — 서버는 이미 기다린 만큼 덜 기다려 주므로 화면이 거짓말을 하게 된다.
+     */
+    function requestDeadline(payload, defaultSeconds) {
+        const base = typeof replayAt === 'number' ? replayAt : Date.now();
+        return base + (payload.timeout_seconds || defaultSeconds) * 1000;
+    }
+
+    /** 마감까지 남은 초 — 카드의 첫 문구와 카운트다운 tick이 같은 계산을 쓴다. */
+    function secondsLeft(deadline) {
+        return Math.max(0, Math.round((deadline - Date.now()) / 1000));
+    }
+
     // Plan Mode Approval Card
     function handleApprovalRequest(payload) {
         const requestId = payload.request_id;
@@ -901,6 +1103,7 @@
         card.className = 'approval-card';
         card.dataset.requestId = requestId;
 
+        const approvalDeadline = requestDeadline(payload, 120);
         const planItems = (payload.plan || []).slice(0, 20);
         const filesPreview = (payload.estimated_files || []).slice(0, 8);
         const filesText = filesPreview.length > 0
@@ -917,8 +1120,8 @@
                 <button data-decision="modify" class="btn-modify">수정 요청…</button>
                 <button data-decision="reject" class="btn-reject">중단 ⏹</button>
             </div>
-            <div class="approval-countdown" data-deadline="${Date.now() + (payload.timeout_seconds || 120) * 1000}">
-                ⏱ ${payload.timeout_seconds || 120}초 무응답 시 자동 승인
+            <div class="approval-countdown" data-deadline="${approvalDeadline}">
+                ⏱ ${secondsLeft(approvalDeadline)}초 무응답 시 자동 승인
             </div>
         `;
         card.querySelectorAll('.approval-actions button').forEach((btn) => {
@@ -1090,7 +1293,7 @@
         const card = document.createElement('div');
         card.className = 'clarification-card';
         card.dataset.requestId = requestId;
-        const timeoutSec = payload.timeout_seconds || 180;
+        const clarificationDeadline = requestDeadline(payload, 180);
 
         card.innerHTML = `
             <div class="clarification-title">🤔 에이전트의 질문</div>
@@ -1098,8 +1301,8 @@
             <div class="clarification-actions">
                 <button data-action="answer">답변 입력…</button>
             </div>
-            <div class="clarification-countdown" data-deadline="${Date.now() + timeoutSec * 1000}">
-                ⏱ ${timeoutSec}초 무응답 시 가정 후 진행
+            <div class="clarification-countdown" data-deadline="${clarificationDeadline}">
+                ⏱ ${secondsLeft(clarificationDeadline)}초 무응답 시 가정 후 진행
             </div>
         `;
         card.querySelector('.clarification-actions button').addEventListener('click', () => {
@@ -1377,15 +1580,45 @@
     }
 
     function scrollToBottom() {
+        // 재생 중에는 항목마다 내리지 않는다 — 끝에 한 번 내린다(handleTranscriptReplay).
+        if (replayMode) return;
         chatMessages.scrollTop = chatMessages.scrollHeight;
     }
 
     // ── 입력 처리 ──
+
+    /**
+     * 턴 시작의 **화면 쪽** 절반 — 말풍선을 세우고 실행 중 상태로 들어간다.
+     *
+     * `send()`에서 떼어 낸 이유: 다시 연 탭도 같은 일을 해야 한다(서버로 보내는 것만 빼고).
+     * 끝난 턴을 재생할 때(`history`)는 말풍선만 남긴다 — 그 턴은 이미 끝났다.
+     *
+     * @param mode 그 턴을 **보낼 때의** 모드. 지금 선택된 모드가 아니다.
+     * @param at   턴이 실제로 시작한 시각. live에서는 넘기지 않는다(= 지금).
+     */
+    function beginTurn(prompt, mode, at) {
+        appendUserMessage(prompt);
+        toolCallBuffer = [];
+        if (replayMode === 'history') return;
+        $('prompt-input').disabled = true;
+        turnRunning = true;
+        $('send-btn').classList.add('hidden');
+        $('stop-btn').classList.add('active');
+        // 채팅 모드는 도구/Phase 없이 단순 대화 — Progress 패널 숨김
+        if (mode === 'agent') {
+            tracker.start(at);
+            agentsTracker.start();   // 새 턴 — 이전 서브에이전트 표시 초기화(첫 start 도착 시 노출)
+        } else {
+            tracker.hide();
+            agentsTracker.hide();
+        }
+    }
+
     function send() {
         const input = $('prompt-input');
         const prompt = input.value.trim();
         if (!prompt) return;
-        appendUserMessage(prompt);
+        beginTurn(prompt, currentMode);
         vscode.postMessage({
             type: 'user_message',
             prompt,
@@ -1393,19 +1626,6 @@
             mode: currentMode,
         });
         input.value = '';
-        input.disabled = true;
-        turnRunning = true;
-        $('send-btn').classList.add('hidden');
-        $('stop-btn').classList.add('active');
-        toolCallBuffer = [];
-        // 채팅 모드는 도구/Phase 없이 단순 대화 — Progress 패널 숨김
-        if (currentMode === 'agent') {
-            tracker.start();
-            agentsTracker.start();   // 새 턴 — 이전 서브에이전트 표시 초기화(첫 start 도착 시 노출)
-        } else {
-            tracker.hide();
-            agentsTracker.hide();
-        }
     }
 
     $('send-btn').addEventListener('click', send);
