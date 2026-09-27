@@ -9,45 +9,45 @@
 <body>
 <div class="wrap">
 
-<nav class="crumbs"><a href="index.html">코드 읽기 가이드</a> › 10 자동 업데이트</nav>
+<nav class="crumbs"><a href="index.html">코드 읽기 가이드</a> › 10 확장 자동 업데이트</nav>
 
 <header class="masthead">
   <span class="kick">READING GUIDE · 10</span>
-  <h1>확장 자동 업데이트 — 마켓플레이스가 없는 곳에서 새 버전을 나눠 주기</h1>
-  <p class="lede">폐쇄망이라 VSCode 확장 마켓플레이스에 접속할 수 없다. 그래서 <b>서버가 직접 배포처가 된다.</b>
-  단순해 보이지만 <b>신뢰 경계·설치 실패·리로드 타이밍</b> 세 가지 함정이 있고,
-  전부 실제 사고를 겪고 고친 것이다. <b>“기능을 붙이는 데 필요한 판단”</b>이 잘 드러나는 편이다.</p>
+  <h1>확장 자동 업데이트: Marketplace가 없는 환경에서의 버전 배포</h1>
+  <p class="lede">본 시스템은 폐쇄망에서 운용되므로 VSCode 확장 Marketplace에 접속할 수 없다. 따라서 서버가 직접 배포 채널의 역할을 수행한다.
+  구조는 단순하나 신뢰 경계, 설치 실패, reload 시점의 세 가지 문제가 존재하며,
+  이들은 모두 실제 장애를 겪은 뒤 수정된 것이다. 본 편은 기능을 추가할 때 요구되는 설계 판단을 구체적으로 보여 준다.</p>
   <div class="meta">
     <span class="tag">서버 <b>client_dist.py · main.py · build_client.sh</b></span>
-    <span class="tag">클라 <b>update/version.ts · update-notice.ts · installer.ts</b></span>
+    <span class="tag">클라이언트 <b>update/version.ts · update-notice.ts · installer.ts</b></span>
   </div>
 </header>
 
-<h2>0. 왜 이런 게 필요한가</h2>
+<h2>0. 자동 업데이트 기능의 필요성</h2>
 
 <div class="box why">
-  <b>보통은 이럴 필요가 없다</b>
-  <p>일반적인 VSCode 확장은 마켓플레이스에 올리면 VSCode가 알아서 업데이트해 준다.
-  그런데 이 프로젝트는 <b>인터넷이 안 되는 사내망</b>에서 돈다. 마켓플레이스가 없다.</p>
-  <p>그럼 새 버전이 나올 때마다 <b>사용자 전원에게 파일을 보내고 설치를 부탁</b>해야 하나?
-  실제로 그렇게 하면 <b>절반은 구버전으로 남는다.</b> 그리고 서버와 클라이언트의
-  통신 약속이 어긋나면 <b>“나만 안 되는” 상황</b>이 생긴다.</p>
-  <p>그래서 이 결론이 나왔다(<a href="../adr/0008-server-hosted-client-update.html">ADR-0008</a>):
-  <b>“확장은 이미 이 서버에 붙어 있다. 배포 채널을 서버 자신으로 두면 주소 노브(<code>GTAS_SERVER_URL</code>) 하나를 그대로 재사용할 수 있다.”</b></p>
+  <b>일반적인 확장 배포 방식과의 차이</b>
+  <p>일반적인 VSCode 확장은 Marketplace에 등록하면 VSCode가 자동으로 업데이트한다.
+  그러나 본 프로젝트는 인터넷에 연결되지 않은 사내망에서 동작하므로 Marketplace를 이용할 수 없다.</p>
+  <p>새 버전이 나올 때마다 사용자 전원에게 파일을 전달하고 설치를 요청하는 방식을 택하면,
+  실제로는 절반이 구버전으로 남는다. 또한 서버와 클라이언트의
+  통신 contract가 어긋나면 일부 사용자에게서만 기능이 동작하지 않는 상황이 발생한다.</p>
+  <p>이에 따라 다음과 같은 결론이 도출되었다(<a href="../adr/0008-server-hosted-client-update.html">ADR-0008</a>).
+  확장은 이미 본 서버에 연결되어 있으므로, 배포 채널을 서버 자신으로 두면 주소 knob(<code>GTAS_SERVER_URL</code>) 하나를 그대로 재사용할 수 있다.</p>
 </div>
 
-<h2>1. 전체 그림 — 6단계</h2>
+<h2>1. 전체 구성: 6단계</h2>
 
 <ul class="flow">
-  <li>개발자가 <code>build_client.sh</code>를 실행 → <b>확장 파일(vsix)과 매니페스트</b>가 배포 폴더에 놓인다</li>
-  <li>사용자가 접속 → 서버가 <b>첫 인사(<code>session_init</code>)에 “최신 버전 정보”를 얹어</b> 보낸다</li>
-  <li>확장이 <b>지금 설치본과 비교</b> → 더 새로우면 알린다</li>
-  <li>사용자가 수락 → <b>내려받고 무결성을 검증</b>한다</li>
-  <li><b>설치</b> — 내장 명령 → CLI → 수동 안내, 세 경로를 차례로 시도</li>
-  <li><b>턴이 끝난 뒤에</b> 창 새로고침을 제안한다</li>
+  <li>개발자가 <code>build_client.sh</code>를 실행하면 확장 파일(vsix)과 매니페스트가 배포 폴더에 배치된다</li>
+  <li>사용자가 접속하면 서버는 handshake 메시지(<code>session_init</code>)에 최신 버전 정보를 포함하여 전송한다</li>
+  <li>확장은 이를 현재 설치본과 비교하여, 더 새로운 버전이면 사용자에게 알린다</li>
+  <li>사용자가 수락하면 파일을 다운로드하고 무결성을 검증한다</li>
+  <li><b>설치</b>: 내장 명령 → CLI → 수동 안내의 세 경로를 순서대로 시도한다</li>
+  <li>turn이 종료된 뒤에 창 reload를 제안한다</li>
 </ul>
 
-<h2>2. ① 게시 — 빌드가 곧 배포다</h2>
+<h2>2. ① 게시: 빌드와 배포의 결합</h2>
 
 <div class="step">
   <span class="where">build_client.sh <span class="sym">· 게시 부분</span>(개요)</span>
@@ -55,30 +55,30 @@
 … latest.json.tmp 를 만든 뒤 …
 mv -f "$DIST_DIR/latest.json.tmp" "$DIST_DIR/latest.json"</code></pre>
   <div class="say">
-    <p><b><code>sha256</code>이 뭔가</b> — 파일 내용을 <b>64자리 지문</b>으로 요약한 값이다.
-    내용이 1바이트만 달라도 지문이 완전히 달라진다. 나중에 확장이 이 지문으로
-    <b>“내려받은 파일이 온전한가”</b>를 확인한다.</p>
+    <p><b><code>sha256</code></b>은 파일 내용을 64자리로 요약한 해시값이며, 파일의 지문에 비유할 수 있다.
+    내용이 1바이트만 달라도 해시값은 완전히 달라진다. 확장은 이후 이 해시값을 이용하여
+    다운로드한 파일의 무결성을 확인한다.</p>
 
-    <p><b><code>.tmp</code>로 만든 뒤 <code>mv</code>로 옮기는 이유</b>가 중요하다.
-    파일에 직접 쓰면 <b>쓰는 도중에 누가 읽을 수 있다</b> — 반쯤 쓰인 매니페스트를 읽으면
-    깨진 JSON을 만난다. <code>mv</code>는 <b>한 순간에 갈아치우는(원자적)</b> 동작이라
-    읽는 쪽은 <b>옛 버전 아니면 새 버전</b>만 본다. 중간 상태가 없다.</p>
+    <p><b><code>.tmp</code>로 생성한 뒤 <code>mv</code>로 교체하는 이유</b>는 다음과 같다.
+    파일에 직접 기록하면 기록 도중에 다른 주체가 그 파일을 읽을 수 있으며, 기록이 완료되지 않은 매니페스트를 읽으면
+    손상된 JSON을 얻게 된다. <code>mv</code>는 한 시점에 교체가 완료되는 원자적(atomic) 동작이므로
+    읽는 측은 이전 버전 또는 새 버전만을 보게 되며, 중간 상태는 존재하지 않는다.</p>
 
-    <p>그리고 <b>게시가 기본 동작</b>이다(끄려면 <code>--no-publish</code>).
-    주석의 이유: <b>“빌드했는데 아무에게도 안 나간다”가 없어지도록.</b>
-    <b>가장 흔한 실수를 기본값으로 막은 것</b>이다.</p>
-    <p>같은 이유로 <b>주소가 안 구워진 vsix는 게시를 거부</b>한다(2026-09-14). <code>.env</code>의 <code>GTAS_SERVER_URL</code>이 비면
-    빌드는 성공하지만 증상은 받은 사람 PC에서만 난다 — 그래서 게시 단계에서 막고, 강행은 <code>--allow-no-url</code>로만 한다.
-    판정 구간은 <code>tests/test_client_url_guard.py</code>가 감시한다(6편 8절).</p>
+    <p>또한 게시는 기본 동작이다(비활성화하려면 <code>--no-publish</code>를 지정한다).
+    주석에 기재된 이유는 “빌드했는데 아무에게도 안 나간다”는 상황을 없애기 위함이다.
+    즉 가장 빈번한 실수를 기본값으로 방지한 것이다.</p>
+    <p>같은 이유로 서버 주소가 빌드 시점에 주입되지 않은 vsix는 게시가 거부된다(2026-09-14). <code>.env</code>의 <code>GTAS_SERVER_URL</code>이 비어 있으면
+    빌드는 성공하지만 증상은 해당 vsix를 받은 사용자의 PC에서만 나타난다. 따라서 게시 단계에서 이를 차단하며, 강행은 <code>--allow-no-url</code>로만 가능하다.
+    판정 구간은 <code>tests/test_client_url_guard.py</code>가 검사한다(6편 8절).</p>
   </div>
 </div>
 
-<h2>3. ② 서버는 “읽기만” 한다 — 그리고 의심한다</h2>
+<h2>3. ② 서버의 역할: 매니페스트의 읽기와 검증</h2>
 
 <div class="box why">
-  <b>왜 서버가 버전이나 해시를 직접 계산하지 않나</b>
-  <p><code>client_dist.py</code> 첫머리: <b>“버전은 <code>package.json</code>, 해시는 빌드 시점의 산출물이다.”</b>
-  서버가 다시 계산하면 <b>SSOT가 둘</b>이 된다. 그래서 서버는 만들어진 것을 <b>읽기만</b> 한다.</p>
+  <b>서버가 버전과 해시를 직접 계산하지 않는 이유</b>
+  <p><code>client_dist.py</code>의 첫머리에는 “버전은 <code>package.json</code>, 해시는 빌드 시점의 산출물이다.”라고 기재되어 있다.
+  서버가 이를 다시 계산하면 SSOT가 둘이 된다. 따라서 서버는 생성된 산출물을 읽기만 한다.</p>
 </div>
 
 <div class="step">
@@ -103,63 +103,63 @@ actual = vsix.stat().st_size
 if actual != size:
     _reject("vsix 크기가 매니페스트와 다름", expected=size, actual=actual); return None</code></pre>
   <div class="say">
-    <p class="muted">지면상 <code>_reject(…)</code>와 <code>return None</code> 두 줄을 한 줄로 붙여 적었다(원본은 각각 별도 줄).</p>
-    <p>검증이 여섯 겹이다. 매니페스트는 <b>사람이 손으로 고칠 수 있는 파일</b>이므로
-    <b>신뢰 경계 밖</b>으로 취급한다.</p>
+    <p class="muted">지면 관계상 <code>_reject(…)</code>와 <code>return None</code>의 두 줄을 한 줄로 합쳐 표기하였다(원본에서는 각각 별도의 줄이다).</p>
+    <p>검증은 여섯 단계로 구성된다. 매니페스트는 사람이 직접 수정할 수 있는 파일이므로
+    신뢰 경계 밖에 있는 것으로 취급한다.</p>
 
-    <p><b>가장 중요한 검사는 파일명</b>이다. <code>filename != Path(filename).name</code>은
-    <b>“경로 성분이 섞여 있지 않은가”</b>를 본다. 이걸 안 하면
-    <code>../../../etc/passwd</code> 같은 값이 그대로 <b>파일 열기에 쓰인다.</b>
-    (4편의 서버 스풀 검사와 <b>같은 종류의 방어</b>다.)</p>
+    <p>가장 중요한 검사는 파일명 검사이다. <code>filename != Path(filename).name</code>은
+    파일명에 경로 성분이 포함되어 있는지를 확인한다. 이 검사가 없으면
+    <code>../../../etc/passwd</code>와 같은 값이 그대로 파일 열기에 사용된다.
+    (4편의 서버 spool 경로 검사와 같은 유형의 방어이다.)</p>
 
-    <p><b><code>isinstance(size, bool)</code>을 왜 확인하나</b> — 파이썬에서 <code>True</code>는
-    <b>정수 1로도 취급된다.</b> 그래서 <code>size: true</code>라고 적힌 매니페스트가
-    “양의 정수”를 통과해 버린다. <b>언어의 함정을 알고 막은 것</b>이다.</p>
+    <p><b><code>isinstance(size, bool)</code>을 확인하는 이유</b>는 다음과 같다. Python에서 <code>True</code>는
+    정수 1로도 취급된다. 따라서 이 검사가 없으면 <code>size: true</code>로 기재된 매니페스트가
+    “양의 정수” 검사를 통과한다. 이는 언어의 특성에서 비롯되는 오류를 사전에 차단한 것이다.</p>
 
-    <p><b>크기까지 확인하는 이유</b>: 크기가 다르면 지문도 틀렸다는 뜻이고,
-    그러면 <b>확장이 내려받아 검증에 실패한다.</b> 사용자를 헛걸음시키느니
-    <b>여기서 먼저 막는다.</b></p>
+    <p><b>크기까지 확인하는 이유</b>는 다음과 같다. 크기가 다르면 해시값도 일치하지 않으며,
+    이 경우 확장은 파일을 다운로드한 뒤 검증에 실패한다. 사용자가 불필요한 다운로드를 수행하지 않도록
+    서버 측에서 먼저 차단한다.</p>
   </div>
   <div class="box ok">
-    <b>“없음”과 “잘못됨”을 구분해서 로그한다</b>
+    <b>“없음”과 “잘못됨”을 구분한 로그 기록</b>
     <pre><code>if not path.is_file():
     logger.debug("클라이언트 배포본 없음 — %s", path)     # 정상 상태
     return None
 …
 def _reject(reason, **kv):
     logger.warning("클라이언트 배포본 무시 — %s%s", reason, …)   # 조치가 필요한 상태</code></pre>
-    <p>“아직 배포하지 않음”은 <b>정상</b>이라 조용히 넘어가고, 깨진 매니페스트는 <b>경고</b>다.
-    5편에서 본 “미달일 때만 경고” 원칙과 같다 — <b>정상 상태에 경고를 내면 진짜 경고가 묻힌다.</b></p>
+    <p>“아직 배포하지 않음”은 정상 상태이므로 경고 없이 넘어가고, 손상된 매니페스트는 경고로 기록한다.
+    이는 5편에서 다룬, 기준 미달 시에만 경고하는 원칙과 같다. 정상 상태에 경고를 출력하면 실제 경고가 식별되지 않기 때문이다.</p>
   </div>
 </div>
 
 <div class="box warn">
-  <b>스스로를 부정하는 설정도 걸러낸다</b>
+  <b>자기 모순적인 설정의 배제</b>
   <pre><code>elif compare_versions(min_version, version) &gt; 0:
     _reject("min_version이 게시 버전보다 높음 — 이 필드만 무시",
             min_version=min_version, version=version)</code></pre>
-  <p><code>min_version</code>은 “이보다 낮으면 곤란하다”는 권고값이다. 그런데 게시자가 실수로
-  <b>게시본보다 높게</b> 적으면? <b>아무도 만족할 수 없다</b> — 업데이트를 끝까지 설치해도 경고가 계속 뜬다.</p>
-  <p>그래서 그 필드만 버린다. <b>배포 전체를 버리지는 않는다</b>(나머지는 멀쩡하니까).
-  <b>어디까지 버릴지를 정확히 정하는 것</b>도 판단이다.</p>
+  <p><code>min_version</code>은 이보다 낮은 버전에서는 문제가 발생할 수 있음을 나타내는 권고값이다. 게시자가 실수로
+  이 값을 게시본의 버전보다 높게 기재하면 어떠한 설치본도 조건을 충족할 수 없으며, 업데이트를 끝까지 설치하더라도 경고가 계속 표시된다.</p>
+  <p>따라서 해당 필드만 무시하며, 나머지 항목은 정상이므로 배포 전체를 무시하지는 않는다.
+  무시할 범위를 정확히 정하는 것도 설계 판단에 해당한다.</p>
 </div>
 
-<h2>4. ③ 알림 — 폴링하지 않는다</h2>
+<h2>4. ③ 알림: polling을 사용하지 않는 통지</h2>
 
 <div class="step">
-  <span class="where">deepassist/ws/handler.py <span class="sym">· 핸드셰이크</span>(5편에서 본 코드)</span>
+  <span class="where">deepassist/ws/handler.py <span class="sym">· handshake</span>(5편에서 다룬 코드)</span>
 <pre><code>manifest = await _read_manifest_safely()
 if manifest:
     init_payload["client_update"] = client_dist.update_payload(manifest)
 await bridge.send(MT.SESSION_INIT, init_payload)</code></pre>
   <div class="say">
-    <p>“몇 분마다 새 버전이 있나 확인하기” 같은 장치를 <b>만들지 않았다.</b>
-    <b>이미 있는 첫 인사에 항목 하나를 얹었다.</b></p>
-    <p>접속·재접속마다 이 인사가 오므로 <b>그것으로 충분하다.</b>
-    새 부품을 만들지 않았으니 관리할 것도, 고장 날 것도 늘지 않는다.</p>
+    <p>새 버전의 존재 여부를 수 분 간격으로 확인하는 별도의 장치는 구현하지 않았다.
+    대신 이미 존재하는 handshake 메시지에 항목 하나를 추가하였다.</p>
+    <p>이 메시지는 접속 및 재접속 시마다 전송되므로 그것으로 충분하다.
+    새로운 구성 요소를 추가하지 않았으므로 관리 대상과 장애 요인이 늘어나지 않는다.</p>
   </div>
   <div class="box risk">
-    <b>다운로드 주소는 서버가 정하지 않는다</b>
+    <b>다운로드 주소를 서버가 결정하지 않는 구조</b>
     <pre><code>def update_payload(manifest: dict) -&gt; dict:
     """경로만 주고 **호스트는 주지 않는다.**"""
     return {
@@ -167,9 +167,9 @@ await bridge.send(MT.SESSION_INIT, init_payload)</code></pre>
         "download_path": DOWNLOAD_PATH,     # vsix 바이트
         "manifest_path": MANIFEST_PATH,     # 내려받기 직전 **다시 읽을** 곳
     }</code></pre>
-    <p>매니페스트가 <b>전체 주소</b>를 실을 수 있게 하면, <b>서버 파일 한 줄로 사용자 확장을
-    임의의 사이트에 접속시킬 수 있다.</b> 그래서 <b>경로만</b> 주고,
-    <b>호스트는 확장이 “지금 자기가 붙어 있는 서버”에서 파생</b>한다.</p>
+    <p>매니페스트에 전체 주소를 기재할 수 있도록 허용하면, 서버 파일의 한 줄만으로 사용자의 확장을
+    임의의 사이트에 접속시킬 수 있게 된다. 따라서 서버는 경로만 전달하고,
+    호스트는 확장이 현재 연결되어 있는 서버에서 파생한다.</p>
     <pre><code>// version.ts — 클라이언트 쪽 짝
 function joinPath(base: string, raw: string | undefined, fallback: string): string {
     const v = (raw || fallback).trim();
@@ -190,15 +190,15 @@ export function latestUrlFrom(serverUrl: string, info: ClientUpdateInfo): string
     if (!base) return '';
     return joinPath(base, info.manifest_path, '/api/client/latest');
 }</code></pre>
-    <p>클라이언트도 <b>같은 검사를 다시 한다.</b> 절대 주소가 오면 무시하고 기본 경로를 쓴다.
-    <b>양쪽이 각자 검사하는 것</b>이 이 저장소의 신뢰 경계 처리 방식이다.</p>
-    <p>경로가 <b>둘</b>인 이유는 다음 절에 나온다 — 바이트를 받기 직전에 <b>기대값을 한 번 더
-    읽기</b> 때문이다. 검사 규칙을 <code>joinPath</code> 하나로 모아 둔 것은,
-    <b>경로가 늘 때 방어가 한쪽에만 붙는 일</b>을 막기 위해서다.</p>
+    <p>클라이언트도 같은 검사를 다시 수행한다. 절대 주소가 전달되면 이를 무시하고 기본 경로를 사용한다.
+    양측이 각각 검사를 수행하는 것이 본 저장소의 신뢰 경계 처리 방식이다.</p>
+    <p>경로가 둘인 이유는 다음 절에서 설명하는 바와 같이, 바이트를 수신하기 직전에 기대값을 한 번 더
+    읽기 때문이다. 검사 규칙을 <code>joinPath</code> 하나로 통합한 것은
+    경로가 추가될 때 방어가 한쪽 경로에만 적용되는 일을 방지하기 위함이다.</p>
   </div>
 </div>
 
-<h3>“모르면 판단하지 않는다”</h3>
+<h3>판단 보류 원칙: 형식이 유효하지 않은 버전의 처리</h3>
 
 <div class="step">
   <span class="where">deepassist-vscode/src/update/version.ts <span class="sym">· compareVersions</span></span>
@@ -207,32 +207,32 @@ export function latestUrlFrom(serverUrl: string, info: ClientUpdateInfo): string
     …
 }</code></pre>
   <div class="say">
-    <p>형식이 이상한 버전 문자열을 만나면 <b>0(같음)</b>을 돌려준다.</p>
-    <p>왜 “낮다”로 치지 않냐면 — 그러면 <b>업데이트 알림이 거짓으로 계속 뜬다.</b>
-    반대로 서버 쪽 <code>compare_versions</code>도 같은 이유로 0을 돌려준다:
-    <b>“모르는 것을 ‘낮다’로 단정하면 구버전 경고가 거짓으로 쏟아진다.”</b></p>
-    <p><b>모호할 때 어느 쪽으로 실패할지를 정하는 것</b> — 5편의 파일 삭제 판정과 같은 사고방식이다.</p>
+    <p>형식이 유효하지 않은 버전 문자열이 입력되면 0(같음)을 반환한다.</p>
+    <p>이를 “낮다”로 처리하지 않는 이유는, 그렇게 처리하면 업데이트 알림이 사실과 다르게 반복하여 표시되기 때문이다.
+    서버 측의 <code>compare_versions</code>도 같은 이유로 0을 반환하며, 그 근거는 주석에 다음과 같이 기재되어 있다.
+    “모르는 것을 ‘낮다’로 단정하면 구버전 경고가 거짓으로 쏟아진다.”</p>
+    <p>이는 모호한 경우에 어느 방향으로 실패할 것인지를 미리 정하는 것으로, 5편의 파일 삭제 판정과 같은 접근이다.</p>
   </div>
   <div class="box gram">
-    <b>이 파일에 <code>vscode</code>를 import하지 않는 이유</b>
-    <p>파일 첫머리: <b>“여기에 vscode를 import하지 말 것. 이 파일이 순수하기 때문에
-    <code>test/update-version.test.js</code>가 esbuild로 번들해 그대로 돌릴 수 있다(확장 호스트 스텁 없이).”</b></p>
-    <p>6편에서 본 <code>llm/env.py</code>와 <b>완전히 같은 설계</b>다 —
-    <b>중요한 판단을 “테스트할 수 있는 순수 함수”로 떼어낸다.</b>
-    알림·설치처럼 VSCode가 필요한 것은 다른 파일(<code>update-notice.ts</code>)에 둔다.</p>
+    <b>본 파일에서 <code>vscode</code>를 import하지 않는 이유</b>
+    <p>파일 첫머리에는 다음과 같이 기재되어 있다. “여기에 vscode를 import하지 말 것. 이 파일이 순수하기 때문에
+    <code>test/update-version.test.js</code>가 esbuild로 번들해 그대로 돌릴 수 있다(확장 호스트 스텁 없이).”</p>
+    <p>이는 6편에서 다룬 <code>llm/env.py</code>와 동일한 설계로서,
+    중요한 판정을 테스트 가능한 순수 함수로 분리한 것이다.
+    알림과 설치처럼 VSCode가 필요한 부분은 다른 파일(<code>update-notice.ts</code>)에 둔다.</p>
   </div>
 </div>
 
-<h2>5. ④ 내려받기와 검증</h2>
+<h2>5. ④ 다운로드와 검증</h2>
 
 <div class="box risk">
-  <b>사고 — “기대 346706, 실제 346735” (2026-09-04)</b>
-  <p>검증은 <b>기대값</b>과 <b>실제 바이트</b>를 대조한다. 그런데 이 둘이 <b>다른 시각</b>에서
-  왔다면? 기대값(<code>size</code>·<code>sha256</code>)은 <b>접속할 때</b> 받은 인사말에 들어
-  있었고, 바이트는 사용자가 <b>알림을 누른 순간</b> 서버에 있던 파일이다. 그 사이 개발자가
-  다시 게시하면 — <b>아무도 잘못하지 않았는데</b> 검증이 실패한다.</p>
-  <p>게다가 <b>같은 버전</b>으로 다시 게시하면 “이미 알린 버전”이라 새 알림도 뜨지 않는다.
-  그 창은 <b>다시 로드할 때까지 영원히</b> 낡은 기대값을 들고 있게 된다.</p>
+  <b>장애 사례: “기대 346706, 실제 346735” (2026-09-04)</b>
+  <p>검증은 기대값과 실제 바이트를 대조한다. 그러나 두 값의 취득 시점이 서로 다르면
+  문제가 발생한다. 기대값(<code>size</code>·<code>sha256</code>)은 접속 시점에 수신한 handshake 메시지에 포함되어
+  있었고, 바이트는 사용자가 알림을 누른 시점에 서버에 존재하던 파일이다. 그 사이에 개발자가
+  다시 게시하면 어느 쪽에도 오류가 없는데도 검증이 실패한다.</p>
+  <p>또한 같은 버전으로 다시 게시하면 “이미 알린 버전”에 해당하여 새 알림도 표시되지 않는다.
+  그 결과 해당 창은 reload될 때까지 이전 기대값을 계속 보유한다.</p>
   <pre><code>// update-notice.ts — 내려받기 **직전에** 기대값을 새로 얻는다
 private async refreshed(info: ClientUpdateInfo): Promise&lt;ClientUpdateInfo&gt; {
     const url = latestUrlFrom(this.serverUrl, info);
@@ -241,13 +241,13 @@ private async refreshed(info: ClientUpdateInfo): Promise&lt;ClientUpdateInfo&gt;
     …
     return fresh;      // 이제 기대값과 바이트가 **같은 세대**에서 온다
 }</code></pre>
-  <p><b>배울 점</b>: 이것은 “실패하면 다시 해 보기”가 <b>아니다.</b> 재시도는 증상의 빈도만
-  낮춘다. 여기서 바꾼 것은 <b>기대값이 어디서 오는가</b> — 원인 자체다.
-  저장소 규칙(“회피·은폐 금지”)이 말하는 <b>근본 원인 제거</b>가 이런 모양이다.</p>
-  <p>게시하는 쪽도 함께 고쳤다: vsix를 <code>cp</code>로 <b>제자리에 덮어쓰면</b> 그때 내려받고
-  있던 사람의 파일이 <b>읽는 도중에 잘린다.</b> 임시 이름에 쓰고 <code>mv</code>(rename)로
-  바꾸면 이미 열려 있는 파일은 <b>옛 내용을 끝까지</b> 읽는다
-  (<code>tests/test_client_publish.py</code>가 이 성질을 고정한다).</p>
+  <p>시사점은 다음과 같다. 이 수정은 실패 시의 재시도에 해당하지 않는다. 재시도는 증상의 빈도를
+  낮출 뿐이다. 여기에서 변경한 것은 기대값의 출처, 즉 원인 자체이다.
+  저장소 규칙(“회피·은폐 금지”)이 요구하는 근본 원인의 제거는 이와 같은 형태를 취한다.</p>
+  <p>게시 측도 함께 수정하였다. vsix를 <code>cp</code>로 같은 위치에 덮어쓰면 그 시점에 다운로드 중이던
+  사용자의 파일이 읽는 도중에 잘린다. 임시 이름으로 기록한 뒤 <code>mv</code>(rename)로
+  교체하면 이미 열려 있는 파일은 이전 내용을 끝까지 읽는다
+  (<code>tests/test_client_publish.py</code>가 이 성질을 검증한다).</p>
 </div>
 
 <pre><code>if (info.sha256) {
@@ -258,68 +258,68 @@ private async refreshed(info: ClientUpdateInfo): Promise&lt;ClientUpdateInfo&gt;
 }</code></pre>
 
 <div class="box ok">
-  <b>실패해도 파일을 지우지 않는다</b>
-  <p><code>installer.ts</code> 첫머리: <b>“실패를 삼키지 않는다. 어느 단계에서 왜 실패했는지
-  출력 채널과 에러 알림에 그대로 내고, 내려받은 파일은 지우지 않는다 —
-  수동 설치(Install from VSIX...)가 남은 경로다.”</b></p>
-  <p><b>자동이 실패해도 사람이 이어받을 수 있게</b> 남겨 두는 것이다.
-  깔끔하게 치우는 것보다 <b>사용자가 스스로 해결할 수 있는 상태</b>가 낫다는 판단이다.</p>
-  <p>단, <b>이 말이 적용되는 것은 “설치가 실패했을 때”뿐이다.</b> 검증에서 걸린 파일은 애초에
-  저장되지 않는다(검증을 통과한 뒤에야 쓴다) — 그래서 그때는 “받아 둔 파일로 수동 설치하라”가
-  아니라 <b>“다시 시도”</b>를 준다. 없는 파일을 가리키는 안내는 안내가 아니다.</p>
+  <b>실패 시 다운로드 파일의 보존</b>
+  <p><code>installer.ts</code>의 첫머리에는
+  “실패를 삼키지 않는다. 어느 단계에서 왜 실패했는지 출력 채널과 에러 알림에 그대로 내고, 내려받은 파일은 지우지 않는다”라고 기재되어 있으며,
+  그 이유로 “수동 설치(Install from VSIX...)가 남은 경로다.”가 제시되어 있다.</p>
+  <p>이는 자동 설치가 실패하더라도 사용자가 수동으로 이어서 설치할 수 있도록 파일을 남겨 두는 것이다.
+  파일을 정리하는 것보다 사용자가 직접 해결할 수 있는 상태를 유지하는 것이 낫다는 판단이다.</p>
+  <p>다만 이 원칙은 설치가 실패한 경우에만 적용된다. 검증에 실패한 파일은 처음부터
+  저장되지 않는다(검증을 통과한 뒤에야 기록한다). 따라서 이 경우에는 다운로드한 파일로 수동 설치할 것을 안내하지 않고
+  “다시 시도”를 제시한다. 존재하지 않는 파일을 가리키는 안내는 유효하지 않기 때문이다.</p>
 </div>
 
-<h2>6. ⑤ ★ 설치 — 실제로 데인 두 사고</h2>
+<h2>6. ⑤ 설치: 두 건의 실제 장애 사례</h2>
 
 <div class="box risk">
-  <b>사고 ① 폐쇄망인데 갤러리에 접속하러 갔다 (2026-08-27)</b>
-  <p>VSCode에는 확장을 설치하는 내장 명령이 있다. 파일 주소를 주면 될 것 같다.</p>
+  <b>장애 사례 ① 폐쇄망에서의 확장 갤러리 접속 시도 (2026-08-27)</b>
+  <p>VSCode에는 확장을 설치하는 내장 명령이 있으며, 이 명령에 파일 주소를 전달하면 설치될 것으로 예상되었다.</p>
   <pre><code>vscode.commands.executeCommand('workbench.extensions.installExtension', saved)</code></pre>
-  <p>그런데 이 명령은 파일을 줘도 <b>내부적으로 확장 갤러리에 접속한다.</b>
-  갤러리가 없는 폐쇄망에서는 <code>No Servers</code>로 거부되어 <b>설치가 통째로 실패</b>했다.</p>
-  <p>해법: <b>CLI 폴백.</b></p>
+  <p>그러나 이 명령은 파일을 전달하더라도 내부적으로 확장 갤러리에 접속한다.
+  갤러리가 없는 폐쇄망에서는 <code>No Servers</code>로 거부되어 설치 전체가 실패하였다.</p>
+  <p>해결책은 CLI fallback의 도입이다.</p>
   <pre><code>const args = ['--install-extension', vsixPath, '--force'];</code></pre>
-  <p><code>code --install-extension</code>은 <b>파일을 직접 풀어서 설치</b>하므로 갤러리가 필요 없다.
-  주석에 <b>“CLI 폴백을 지우지 말 것”</b>이 명시돼 있다.</p>
+  <p><code>code --install-extension</code>은 파일을 직접 풀어 설치하므로 갤러리를 필요로 하지 않는다.
+  코드 주석은 이 CLI fallback을 “갤러리가 없는 폐쇄망의 정상 경로다.”라고 기재하고 있다.</p>
 </div>
 
 <div class="box risk">
-  <b>사고 ② <code>code</code> 명령을 못 찾았다 (2026-08-28)</b>
-  <p>CLI 폴백을 넣었더니 이번엔 <b><code>code</code> 명령을 어디서 찾을지</b>가 문제였다.
-  Windows에서는 PATH에 등록돼 있지 않은 경우가 흔하고, 설치 폴더에서 유추하는 방법도 빗나갔다.</p>
-  <p>답은 의외로 가까이 있었다:</p>
+  <b>장애 사례 ② <code>code</code> 명령의 탐색 실패 (2026-08-28)</b>
+  <p>CLI fallback을 도입한 뒤에는 <code>code</code> 명령의 위치를 어떻게 찾을 것인지가 문제가 되었다.
+  Windows에서는 PATH에 등록되어 있지 않은 경우가 흔하며, 설치 폴더로부터 위치를 유추하는 방법도 정확하지 않았다.</p>
+  <p>해결의 단서는 실행 환경 자체에 있었다.</p>
   <pre><code>//    `process.execPath`는 확장 호스트를 띄운 실행 파일(Windows는 `&lt;설치&gt;\Code.exe`, …)
 const execPath = process.execPath || '';</code></pre>
-  <p><b>지금 이 코드를 실행하고 있는 VSCode 자신</b>이 가장 확실한 단서다.
-  그래서 이것을 <b>최우선 후보</b>로 삼는다.</p>
-  <p><b>배울 점</b>: “어디에 있을까?”를 추측하기 전에 <b>“지금 내가 어디서 돌고 있나”</b>를 먼저 보라.</p>
+  <p>현재 이 코드를 실행하고 있는 VSCode 자신이 가장 확실한 단서이다.
+  따라서 이를 최우선 후보로 사용한다.</p>
+  <p>시사점은 다음과 같다. 대상의 위치를 추측하기에 앞서, 현재 코드가 실행되고 있는 위치를 먼저 확인하여야 한다.</p>
 </div>
 
 <div class="box ok">
-  <b>결과적으로 설치 경로가 셋 — 그리고 어느 길로 갔는지 기록한다</b>
+  <b>세 가지 설치 경로와 사용 경로의 기록</b>
   <pre><code>export type InstallOutcome =
     | { ok: true; path: string; via: 'command' | 'cli' }
     | { ok: false; stage: 'download' | 'install'; reason: string;
         path?: string; cliPath?: string; cancelled?: boolean };</code></pre>
-  <p><code>via</code>는 “어느 경로로 설치됐는가”다. 주석: <b>“폐쇄망 진단에서 이 값이 첫 단서다.”</b></p>
-  <p>실패했을 때 <code>cliPath</code>(찾아낸 <code>code</code> 명령의 <b>절대 경로</b>)를 담는 것도 세심하다.
-  주석의 이유: <b>“PATH에 등록되지 않은 환경에서 <code>code …</code>를 복붙하면 또 실패한다.”</b>
-  <b>수동 안내에 그대로 붙여넣을 수 있는 명령</b>을 주는 것이다.</p>
-  <p><code>stage</code>는 <b>어디서</b> 실패했는가다. 이것이 없던 시절에는 <b>받다가</b> 실패한
-  것까지 “내장 명령과 code CLI 양쪽 모두 실패”라고 알렸다 — 설치는 시도조차 하지 않았는데도.
-  2026-09-04에 그 문구를 그대로 신고받은 사람이 <b>설치 경로부터 뒤졌다.</b>
-  <b>배울 점</b>: 실패 메시지는 <b>사실과 같아야</b> 한다. 안 그러면 그 메시지가
-  <b>다음 사람의 조사 방향을 틀어 놓는다.</b></p>
+  <p><code>via</code>는 어느 경로로 설치되었는지를 나타낸다. 주석에는 “폐쇄망 진단에서 이 값이 첫 단서다.”라고 기재되어 있다.</p>
+  <p>실패 시 <code>cliPath</code>(탐색된 <code>code</code> 명령의 절대 경로)를 함께 담는 것은 수동 조치를 고려한 설계이다.
+  주석에 기재된 이유는 다음과 같다. “PATH에 등록되지 않은 환경에서 <code>code …</code>를 복붙하면 또 실패한다.”
+  즉 수동 안내에 그대로 붙여 넣어 실행할 수 있는 명령을 제공한다.</p>
+  <p><code>stage</code>는 실패가 발생한 단계를 나타낸다. 이 필드가 없던 시기에는 다운로드 중에 실패한
+  경우까지 “내장 명령과 code CLI 양쪽 모두 실패”로 알렸으며, 이때 설치는 시도조차 되지 않은 상태였다.
+  2026-09-04에 그 문구를 그대로 신고받은 담당자는 설치 경로부터 조사하였다.
+  시사점은 다음과 같다. 실패 메시지는 사실과 일치하여야 한다. 그렇지 않으면 해당 메시지가
+  후속 조사자의 조사 방향을 그릇되게 한다.</p>
 </div>
 
-<h2>7. ⑥ ★ 리로드 타이밍 — 가장 미묘한 판단</h2>
+<h2>7. ⑥ reload 시점: 제안 보류의 판정</h2>
 
 <div class="box risk">
-  <b>설치를 끝내고 “창을 새로 고칠까요?”라고 물으면 안 되는 순간이 있다</b>
-  <p>새 버전을 적용하려면 창을 새로고침해야 한다. 그런데 새로고침은 <b>WebSocket을 끊는다.</b>
-  그리고 5편에서 봤듯 <b>끊기면 그 턴이 서버에서 취소된다</b>(ADR-0007).</p>
-  <p>즉 사용자가 <b>10분짜리 작업을 돌리는 도중</b>에 “새로고침할까요?”를 눌렀다가는
-  <b>그 작업이 통째로 날아간다.</b></p>
+  <b>설치 완료 직후의 reload 제안이 부적절한 경우</b>
+  <p>새 버전을 적용하려면 창을 reload하여야 한다. 그런데 reload는 WebSocket 연결을 단절시킨다.
+  또한 5편에서 다룬 바와 같이 연결이 단절되면 해당 turn은 서버에서 취소된다(ADR-0007).</p>
+  <p>즉 사용자가 10분이 소요되는 작업을 실행하는 도중에 reload 제안을 수락하면
+  그 작업 전체가 취소된다.</p>
 </div>
 
 <div class="step">
@@ -333,103 +333,103 @@ const execPath = process.execPath || '';</code></pre>
 
 private pendingReload = '';   // 설치는 끝났고 리로드만 남은 상태</code></pre>
   <div class="say">
-    <p>생성자의 네 번째 인자가 <b>“지금 턴이 도는가?”를 묻는 함수</b>다.
-    돌고 있으면 <b>제안을 미뤄 두고</b>(<code>pendingReload</code>) 나중에 다시 묻는다.</p>
-    <p>주석: <b>“설치는 이미 끝났으므로 급할 이유가 없다.”</b></p>
+    <p>생성자의 네 번째 인자는 현재 turn이 실행 중인지를 반환하는 함수이다.
+    실행 중이면 제안을 보류하고(<code>pendingReload</code>) 이후에 다시 제안한다.</p>
+    <p>주석에는 “설치는 이미 끝났으므로 급할 이유가 없다.”라고 기재되어 있다.</p>
   </div>
   <div class="box warn">
-    <b>미뤄 둔 제안은 두 곳에서 되살아난다 — 한 곳만 두면 영원히 미뤄진다</b>
-    <p>턴이 끝나면 제안하면 되니까 <code>agent_complete</code>에서 다시 물으면 될 것 같다.</p>
+    <b>보류된 제안의 재개 지점 두 곳과 그 필요성</b>
+    <p>turn이 종료된 뒤에 제안하면 되므로 <code>agent_complete</code>에서 다시 제안하는 것으로 충분하다고 예상할 수 있다.</p>
     <pre><code>wsClient.on('agent_complete', (msg) =&gt; {
     …
     void updateNotifier.notifyTurnIdle();       // ① 턴 종료
 });</code></pre>
-    <p>그런데 <b>턴 도중에 연결이 끊기면 그 신호가 영영 오지 않는다.</b>
-    그러면 설치는 끝났는데 <b>제안이 영원히 미뤄진다.</b></p>
+    <p>그러나 turn 도중에 연결이 단절되면 그 신호는 도착하지 않는다.
+    이 경우 설치는 완료되었으나 제안은 무기한 보류된다.</p>
     <pre><code>async handleSessionInit(payload: any): Promise&lt;void&gt; {
     …
     // 새 session_init = 이전 턴 소멸 확정(ADR-0007) — 미뤄 둔 제안을 여기서 재시도한다.
     await this.notifyTurnIdle();                // ② 재접속
     await this.maybeNotify(false);
 }</code></pre>
-    <p>그래서 <b>재접속 시점에도</b> 재시도한다. 주석이 명시한다:
-    <b>“이 재시도가 없으면 … 설치는 끝났는데 제안이 영원히 미뤄진다.”</b></p>
-    <p><b>배울 점</b>: “나중에 하기”를 구현할 때는 <b>그 “나중”이 영영 오지 않는 경로</b>를
-    반드시 함께 생각해야 한다. 5편의 “끊기면 통지가 안 온다”와 같은 종류의 함정이다.</p>
+    <p>따라서 재접속 시점에도 재시도한다. 주석은 이를 다음과 같이 명시한다.
+    “이 재시도가 없으면 … 설치는 끝났는데 제안이 영원히 미뤄진다.”</p>
+    <p>시사점은 다음과 같다. 작업을 이후 시점으로 미루는 동작을 구현할 때에는 그 시점이 도래하지 않는 경로를
+    반드시 함께 검토하여야 한다. 이는 5편에서 다룬, 연결이 단절되면 통지가 도착하지 않는 문제와 같은 유형이다.</p>
   </div>
 </div>
 
-<h2>8. 사용자의 뜻을 존중하는 방식</h2>
+<h2>8. 사용자 의사의 반영 방식</h2>
 
 <table>
 <thead><tr><th>설정 <code>gtas.autoUpdate</code></th><th>동작</th></tr></thead>
 <tbody>
-<tr><td><code>prompt</code>(기본)</td><td>새 버전이 있으면 <b>묻는다</b></td></tr>
-<tr><td><code>auto</code></td><td>묻지 않고 설치. <b>단, 사용자가 건너뛴 버전은 존중한다</b></td></tr>
-<tr><td><code>off</code></td><td>알리지 않는다. <b>단, 최소 요구 버전 미달이면 알린다</b></td></tr>
+<tr><td><code>prompt</code>(기본)</td><td>새 버전이 있으면 사용자에게 설치 여부를 묻는다</td></tr>
+<tr><td><code>auto</code></td><td>묻지 않고 설치한다. 다만 사용자가 건너뛴 버전은 설치하지 않는다</td></tr>
+<tr><td><code>off</code></td><td>알리지 않는다. 다만 최소 요구 버전에 미달하면 알린다</td></tr>
 </tbody>
 </table>
 
 <div class="box ok">
-  <b>두 개의 예외가 이 설계의 품질을 보여준다</b>
-  <p><b><code>auto</code>인데 건너뛰기를 존중하는 이유</b> — 주석:
-  <b>“사용자가 명시적으로 거른 버전을 자동으로 깔아 버리면 ‘설정을 무시당했다’가 된다.”</b>
-  <b>더 구체적인 의사표시가 이긴다</b>는 원칙이다.</p>
-  <p><b><code>off</code>인데 미달이면 알리는 이유</b> — 그 버전으로는 <b>서버와 대화가 안 될 수 있기</b> 때문이다.
-  이건 취향이 아니라 <b>고장</b>이므로 알려야 한다. 문구도 “선택”이 아니라 “필요”로 바뀐다.</p>
+  <b>두 가지 예외와 그 근거</b>
+  <p><b><code>auto</code>에서 건너뛰기를 존중하는 이유</b>는 주석에 다음과 같이 기재되어 있다.
+  “사용자가 명시적으로 거른 버전을 자동으로 깔아 버리면 ‘설정을 무시당했다’가 된다.”
+  즉 더 구체적인 의사 표시가 우선한다는 원칙이다.</p>
+  <p><b><code>off</code>에서 버전 미달을 알리는 이유</b>는 해당 버전으로는 서버와의 통신이 이루어지지 않을 수 있기 때문이다.
+  이는 선호의 문제가 아니라 기능 장애에 해당하므로 알려야 한다. 알림 문구도 “선택”이 아닌 “필요”로 바뀐다.</p>
 </div>
 
 <div class="box warn">
-  <b>중복 알림 방지 — 재연결마다 뜨지 않게</b>
+  <b>중복 알림 방지: 재연결 시의 반복 표시 억제</b>
   <pre><code>private notified = '';       // 이 창에서 이미 알린 버전
 …
 if (this.notified === info.version) return;</code></pre>
-  <p>이 인사는 <b>접속·재접속마다</b> 온다. 네트워크가 불안정해 재연결이 잦으면
-  <b>같은 알림이 계속 뜬다.</b> 그래서 “이 창에서 이미 알린 버전”을 기억한다.</p>
-  <p>단 <b>사용자가 직접 “업데이트 확인” 명령을 실행하면</b> 이 억제를 무시하고 항상 답한다 —
-  <b>사용자가 지금 물어본 것</b>이기 때문이다.</p>
+  <p>handshake 메시지는 접속 및 재접속 시마다 전송된다. 네트워크가 불안정하여 재연결이 잦으면
+  같은 알림이 반복하여 표시된다. 따라서 “이 창에서 이미 알린 버전”을 기억한다.</p>
+  <p>다만 사용자가 직접 “업데이트 확인” 명령을 실행한 경우에는 이 억제를 적용하지 않고 항상 응답한다.
+  사용자가 그 시점에 명시적으로 요청한 것이기 때문이다.</p>
 </div>
 
-<h2>9. 이 기능이 조용히 실패하지 않게 하는 장치</h2>
+<h2>9. silent failure 방지 장치</h2>
 
 <div class="box ok">
-  <b>모든 판단을 로그에 남긴다</b>
+  <b>모든 판정의 로그 기록</b>
   <pre><code>this.logger.log('업데이트: 서버가 배포본을 알리지 않음 (미게시 또는 구버전 서버)');
 this.logger.log(`업데이트: 최신 (설치 v${current} · 서버 v${info.version})`);</code></pre>
-  <p>파일 첫머리의 설계 원칙 넷 중 마지막:
-  <b>“결정은 전부 출력 채널에 남긴다. ‘알림이 안 뜬다’의 원인이 버전인지 건너뛰기인지
-  서버 미게시인지 로그만 보고 갈릴 수 있어야 한다.”</b></p>
-  <p><b>“아무 일도 일어나지 않았다”가 가장 진단하기 어려운 상태</b>라는 것을 알고,
-  <b>일어나지 않은 이유를 기록</b>한 것이다. 6편의 “서버 주소 출처를 남긴다”와 같은 태도다.</p>
+  <p>파일 첫머리의 설계 원칙 네 가지 중 마지막은 다음과 같다.
+  “결정은 전부 출력 채널에 남긴다. ‘알림이 안 뜬다’의 원인이 버전인지 건너뛰기인지
+  서버 미게시인지 로그만 보고 갈릴 수 있어야 한다.”</p>
+  <p>이는 아무 동작도 발생하지 않은 상태가 가장 진단하기 어렵다는 점을 고려하여,
+  동작이 발생하지 않은 이유를 기록하도록 한 것이다. 6편에서 다룬 서버 주소 출처의 기록과 같은 접근이다.</p>
 </div>
 
 <div class="box risk">
-  <b>가장 흔한 실수 — 버전을 안 올리는 것</b>
-  <p><code>CLAUDE.md</code>에 이렇게 적혀 있다:
-  <b>“<code>deepassist-vscode/package.json</code>의 version을 올리지 않으면 아무에게도 알림이 가지 않는다
-  (VSCode도 같은 버전을 업데이트로 보지 않는다).”</b></p>
-  <p>코드를 고치고 빌드하고 게시까지 다 했는데 <b>버전 한 줄을 안 올려서</b> 아무 일도 안 일어난다.
-  <b>이것이 7편에서 본 리뷰 체크리스트에 “클라이언트를 고쳤으면 버전을 올렸나요?”가 들어 있는 이유</b>다.</p>
+  <b>가장 빈번한 실수: 버전 미상향</b>
+  <p><code>CLAUDE.md</code>에는 다음과 같이 기재되어 있다.
+  “<code>deepassist-vscode/package.json</code>의 version을 올리지 않으면 아무에게도 알림이 가지 않는다
+  (VSCode도 같은 버전을 업데이트로 보지 않는다).”</p>
+  <p>코드를 수정하고 빌드와 게시까지 완료하였더라도 버전 한 줄을 올리지 않으면 어떠한 동작도 발생하지 않는다.
+  7편에서 다룬 리뷰 체크리스트에 클라이언트 수정 시의 버전 상향 여부를 확인하는 항목이 포함되어 있는 이유가 이것이다.</p>
 </div>
 
-<h2>10. 이 편의 요약</h2>
+<h2>10. 본 편의 요약</h2>
 
 <table>
-<thead><tr><th>주제</th><th>핵심</th></tr></thead>
+<thead><tr><th>주제</th><th>요지</th></tr></thead>
 <tbody>
-<tr><td>배포 채널</td><td>새 부품을 만들지 않고 <b>이미 붙어 있는 서버와 이미 있는 인사</b>를 재사용</td></tr>
-<tr><td>신뢰 경계</td><td>매니페스트는 <b>손으로 고칠 수 있는 파일</b> — 경로 성분·형식·크기까지 검증</td></tr>
-<tr><td>호스트 파생</td><td>다운로드 주소는 <b>지금 붙어 있는 서버</b>에서만. 양쪽이 각자 검사한다</td></tr>
-<tr><td>판단 보류</td><td>형식이 이상하면 <b>“모른다”로 두고</b> 거짓 알림을 내지 않는다</td></tr>
-<tr><td>설치 3경로</td><td>내장 → CLI → 수동. <b>어느 길로 갔는지 기록</b>하고, 실패해도 파일을 남긴다</td></tr>
-<tr><td>리로드 시점</td><td><b>턴이 도는 동안은 제안하지 않는다.</b> 미뤄 둔 제안은 <b>두 곳</b>에서 되살아난다</td></tr>
-<tr><td>사용자 의사</td><td>더 <b>구체적인 의사표시가 이긴다</b>. 단 고장(버전 미달)은 알린다</td></tr>
-<tr><td>진단</td><td><b>“일어나지 않은 이유”</b>를 로그에 남긴다</td></tr>
+<tr><td>배포 채널</td><td>새로운 구성 요소를 추가하지 않고, 이미 연결되어 있는 서버와 기존 handshake 메시지를 재사용한다</td></tr>
+<tr><td>신뢰 경계</td><td>매니페스트는 사람이 직접 수정할 수 있는 파일이므로 경로 성분, 형식, 크기까지 검증한다</td></tr>
+<tr><td>호스트 파생</td><td>다운로드 주소는 현재 연결되어 있는 서버에서만 파생하며, 양측이 각각 검사한다</td></tr>
+<tr><td>판단 보류</td><td>형식이 유효하지 않으면 판단을 보류하여 사실과 다른 알림을 표시하지 않는다</td></tr>
+<tr><td>설치 3경로</td><td>내장 → CLI → 수동. 사용된 경로를 기록하고, 실패하더라도 파일을 보존한다</td></tr>
+<tr><td>reload 시점</td><td>turn이 실행되는 동안에는 제안하지 않는다. 보류된 제안은 두 지점에서 재개된다</td></tr>
+<tr><td>사용자 의사</td><td>더 구체적인 의사 표시가 우선한다. 다만 기능 장애(버전 미달)는 알린다</td></tr>
+<tr><td>진단</td><td>동작이 발생하지 않은 이유를 로그에 기록한다</td></tr>
 </tbody>
 </table>
 
 <div class="box ok">
-  <b>더 읽을 것</b>
+  <b>추가 참고 문서</b>
   <p><a href="../adr/0008-server-hosted-client-update.html">ADR-0008 · 서버 호스팅 클라이언트 업데이트</a> ·
   <a href="../ops/client-update-test.html">릴리스 전 실기능 점검</a> ·
   <a href="../../memory/trouble_shootings/vscode-client.md">클라이언트 트러블슈팅 기록</a></p>
@@ -437,7 +437,7 @@ this.logger.log(`업데이트: 최신 (설치 v${current} · 서버 v${info.vers
 
 <div class="pager">
   <a href="walkthrough-7-rag.html">← 09 · 지식 검색(RAG)</a>
-  <a href="review-checklist.html">11 · 문법 없이 하는 코드 리뷰 →</a>
+  <a href="review-checklist.html">11 · 문법 지식 없이 수행하는 코드 리뷰 →</a>
 </div>
 
 </div>
