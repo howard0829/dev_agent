@@ -13,6 +13,8 @@ Agent SDK MCP 도구 정의. **두 종류**를 구분한다:
   정규화(Windows JSON 이스케이프 방어). `build_delegated_server(session)`이 세션 bridge에 바인딩.
   **실패 결과에는 안내를 덧붙인다** — 같은 경로 반복(`_track_missing_path`)과 Bash 실패 유형
   (`_maybe_bash_hint`: 127·타임아웃·128·시그널 종료). 아래 불변식 참조.
+  **범위 인자는 정리하고 상한으로 줄여 보낸다**(`_clamp_range_args`), `read`가 파일의 일부만
+  돌려줬으면 **이어 읽는 법을 결과에 붙인다**(`_read_continuation_hint`). 아래 "범위 인자" 참조.
 - `knowledge.py` — **서버직접**. 위임하지 않고 서버에서 `rag/` 모듈을 직접 호출(문서 RAG 의미 검색).
   rag 의존성 미설치 시 graceful 메시지(지연 import). `build_knowledge_server()`는 **세션을 받지
   않는다** — rag 임베딩·리랭커 키는 세션이 아니라 서버 게이트웨이 키(`_rag_api_key`, ADR-0012).
@@ -91,6 +93,43 @@ tick 지연을 재고(`asyncio.sleep(0.01)` 반복 + 실제 경과 시간 비교
   결과에만** 적용된다. 바이트 상한을 도입한다면 서버·클라 **양쪽**을 한 세트로 본다.
 - 진단 절차: [`docs/observability/sdk-stream-broken.html`](../../docs/observability/sdk-stream-broken.html)
 
+## ⚠ 불변식: 범위 인자는 **선언 · 상한 · 지침**이 한 세트다 (ADR-0010)
+
+모델이 부를 수 있는 것은 **스키마에 선언된 인자뿐**이다. 클라 `tool-executor`가 지원해도
+`registry.py`에 없으면 모델은 그 인자의 존재를 모른다 — `read`가 첫 500줄만 돌려주는데 나머지를
+요청할 수단이 없던 것이 그 상태였다(2026-09-27까지).
+
+| 도구 | 범위 인자 | 생략하면 | 상한(`config`) |
+|---|---|---|---|
+| `read` | `start_line` · `end_line` · `max_lines` | 1줄부터 `READ_MAX_LINES`줄 | `READ_MAX_LINES`(500) |
+| `grep` | `include` · `max_matches` | 모든 파일 · 클라 기본 200건 | `GREP_MAX_MATCHES`(500) |
+| `glob` | `limit` | 클라 기본(앞의 100개만 노출) | `GLOB_MAX_LIMIT`(1000) |
+
+- ⚠ **인자를 열 때는 상한이 함께 간다.** `read`의 `max_lines`는 클라측 상한이 없다 — 상한 없이
+  열면 `max_lines: 999999` 한 번에 파일 전체가 올라와 컨텍스트 한도와 stdout 프레임 상한을 차례로
+  건드린다. 인자만 열고 상한을 빠뜨린 중간 상태로 커밋하지 말 것.
+- ⚠ **선택 인자가 있는 도구는 JSON Schema로 쓴다.** 단순 dict(`{"file_path": str, "start_line": int}`)는
+  SDK가 **모든 키를 required로** 펼쳐, `file_path`만 넘기는 평범한 호출이 전부 거부된다
+  (`tests/test_tool_schema.py`).
+- ⚠ **`read`만 `max_lines`를 언제나 실어 보낸다**(bash `timeout`과 같은 패턴). `grep`·`glob`은
+  명시했을 때만 줄인다 — `glob`은 `limit`이 **있으면 결과 전부를, 없으면 앞의 100개만** 보여 주므로
+  생략을 값으로 채우면 동작이 바뀐다.
+- ⚠ **상한을 올려 읽는 양을 늘리지 말 것.** 긴 파일을 보는 방법은 나눠 읽기다. 상한은 도구 결과
+  하나의 크기이고, 그것이 곧 컨텍스트에 한 번에 들어오는 양이다.
+- ⚠ **이어 읽기 안내의 매칭 시그니처는 클라가 만드는 헤더다** — `📄 <경로> (줄 1-500/3000)`.
+  클라 포맷을 바꾸면 **같은 커밋에서** `_READ_RANGE`도 고칠 것(어긋나면 안내가 조용히 사라진다).
+  다 읽은 파일에는 붙이지 않는다 — 배경 소음이 되면 필요한 자리에서 안 읽힌다.
+  ⚠ **클라는 줄 수를 `split('\n')`으로 센다** — 개행으로 끝나는 파일은 끝에 빈 줄 하나가 더
+  세어져 500줄 파일이 `(줄 1-500/501)`로 온다. 남은 것이 1줄이면 안내는 그 사실을 말한다.
+- `start_line`이 `end_line`보다 크면 **끝을 버리고 시작부터 읽는다** — 그대로 보내면 클라가 본문
+  없는 헤더만 돌려준다. 읽을 수 없는 값(음수·문자·bool)을 인자째 버리는 것과 같은 취급이다.
+- **지침이 가리키는 인자는 테스트가 스키마와 대조한다**(`tests/test_tool_range_args.py`) —
+  `prompts.py`와 `orchestrator._ERROR_HINTS`가 선언 없는 인자를 가리키면 실패한다.
+- ⚠ **서브에이전트가 시스템 프롬프트의 도구 지침을 받는지는 확인하지 못했다**(§11 미검증).
+  받지 못해도 닿아야 하는 사용법은 도구 설명(`registry.py`)과 도구 결과에도 둔다 — 이 둘은
+  도구를 부른 쪽이 누구든 읽는다.
+- 남은 것: `web_search`의 `max_results`는 아직 선언하지 않았다(ADR-0010의 나머지).
+
 ## 넘으면 안 되는 계약 (읽기만)
 
 - `..config.CLIENT_TOOL_NAME` — 위임 시 클라 tool-executor가 기대하는 도구명 매핑. 불일치 시 도구 실패.
@@ -108,6 +147,7 @@ tick 지연을 재고(`asyncio.sleep(0.01)` 반복 + 실제 경과 시간 비교
 "도구 분류" 주석에 경위가 있다) — 그래서 목록을 되살리지 말 것.
 
 **손으로 맞출 곳은 `prompts.py`의 도구 지침 하나다**(모델이 쓰는 법은 파생될 수 없다).
+인자를 더하거나 빼면 지침과 `orchestrator._ERROR_HINTS`의 복구 안내도 함께 본다 — 위 "범위 인자".
 
 - ⚠ `CLIENT_TOOL_NAME`은 클라 `tool-executor`가 기대하는 이름과 **정확히** 일치해야 한다 —
   어긋나면 도구 실행이 실패한다(§11 미검증 구간).

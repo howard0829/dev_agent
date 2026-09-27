@@ -13,12 +13,37 @@
   <span class="kick">ADR-0010</span>
   <h1>위임 도구의 <strong>범위 인자를 선언</strong>하되 <strong>기본값은 그대로</strong> 둔다</h1>
   <div class="meta">
-    <span class="status proposed">제안됨</span>
+    <span class="status accepted">채택됨</span>
     <span class="tag">기안일 <b>2026-09-08</b></span>
     <span class="tag">영역 <b>tools · orchestration</b></span>
-    <span class="tag">구현 <b>착수 전</b></span>
+    <span class="tag">구현 <b>2026-09-27 · <code>web_search</code> 제외</b></span>
   </div>
 </header>
+
+<div class="note box">
+  <p><b>구현 기록 (2026-09-27)</b> — 컨텍스트 한도 초과가 반복돼 "큰 파일은 나눠 읽어라"를 도구
+  지침에 넣으려 했는데, 그 지시는 이 ADR이 구현되기 전에는 <b>실행할 수 없었다.</b> 그래서 함께
+  구현했다. 아래 본문은 기안 당시의 서술이라 "지금"이 가리키는 것은 구현 전 상태다.</p>
+  <p><b>결정대로 한 것</b> — <code>registry.py</code>에 <code>read</code>의
+  <code>start_line</code>/<code>end_line</code>/<code>max_lines</code>, <code>grep</code>의
+  <code>include</code>/<code>max_matches</code>, <code>glob</code>의 <code>limit</code> 선언 ·
+  실효 기본값 유지 · 상한은 서버(<code>delegated._clamp_range_args</code>, 값은
+  <code>config.READ_MAX_LINES</code> 500 · <code>GREP_MAX_MATCHES</code> 500 ·
+  <code>GLOB_MAX_LIMIT</code> 1000) · <code>prompts.py</code> 정정 · 클라 무변경.</p>
+  <p><b>결정과 다르게 한 것</b> — ① <code>read</code>는 <code>max_lines</code>를 생략해도 서버가
+  실어 보낸다(<code>bash</code>의 <code>timeout</code>과 같은 패턴). 값이 클라 기본과 같은 500이라
+  실효 기본값은 같다. ② <code>_ERROR_HINTS</code>는 고치지 않았다 — 가리키던 인자가 선언되면서
+  문구가 사실이 됐다. ③ <code>read</code>가 파일의 일부만 돌려주면 이어 읽는 법을 결과 본문에
+  붙인다(<code>_read_continuation_hint</code>) — 이 ADR에는 없던 것이다.</p>
+  <p><b>확인한 것</b> — 확장의 실제 <code>ToolExecutor</code>에 서버가 만든 인자를 실행시켰다.
+  인자를 생략한 호출은 구현 전 요청과 결과가 같고(실효 기본값 불변), 안내가 준
+  <code>start_line</code>만 따라가면 1,730줄 파일과 7MB 파일이 빈틈·중복 없이 모인다.</p>
+  <p><b>하지 않은 것</b> — <code>web_search</code>의 <code>max_results</code>. 그리고 검증 절의
+  <b>실기능 확인</b>(500줄 넘는 파일에서 <b>모델이</b> <code>start_line</code>으로 이어 읽는지)과
+  도입 전후 <code>turn_tool_calls</code> 비교는 <b>아직 하지 않았다.</b></p>
+  <p>경위: <code>memory/trouble_shootings/orchestration.md</code> · 테스트:
+  <code>tests/test_tool_range_args.py</code></p>
+</div>
 
 <div class="note box">
   <p><b>계기</b> — 토큰 비대칭(ADR-0009)을 조사하다 발견한 <b>기능 결함</b>.

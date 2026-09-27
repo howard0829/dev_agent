@@ -72,7 +72,7 @@ class DelegatedTool:
     shadows_builtin: str | None = None   # 이걸 켜면서 끌 내장 도구
 
 DELEGATED = [
-    DelegatedTool("read",  "Read",  "파일을 읽는다. …", {"file_path": str}, "Read"),
+    DelegatedTool("read",  "Read",  "파일을 읽는다. …", _READ_SCHEMA, "Read"),   # file_path만 필수
     DelegatedTool("write", "Write", "파일을 생성/덮어쓴다.", {"file_path": str, "content": str}, "Write"),
     DelegatedTool("bash",  "Bash",  "사용자 PC 셸에서 명령을 실행한다. …", {"command": str}, "Bash"),
     …
@@ -85,6 +85,11 @@ DELEGATED = [
     두 이름의 대응이 어긋나면 도구는 별도의 오류 표시 없이 실패한다(silent failure). 따라서 대응 관계는 이 한 곳에만 정의한다.</p>
     <p><code>shadows_builtin="Read"</code>는 해당 도구를 활성화하면서 SDK 내장 <code>Read</code>를 비활성화한다는 의미이다.
     비활성화 목록이 자동으로 생성되므로 누락이 발생하지 않는다.</p>
+    <p><code>params</code>의 형식은 두 가지이다. <code>{"file_path": str, "content": str}</code>과 같은 단순 dict는
+    SDK가 <b>모든 키를 필수 인자</b>로 해석한다. 선택 인자가 있는 도구는 <code>_READ_SCHEMA</code>와 같이
+    JSON Schema 형식으로 작성하고 <code>required</code>에 필수 인자만을 기재한다.
+    <code>read</code>는 <code>file_path</code>만 필수이며, <code>start_line</code>·<code>end_line</code>·<code>max_lines</code>는
+    파일을 구간별로 나누어 읽기 위한 선택 인자이다. 에이전트가 호출할 수 있는 인자는 여기에 선언된 것에 한정된다.</p>
   </div>
   <div class="box ok">
     <b>SSOT(single source of truth)</b>
@@ -130,6 +135,7 @@ def build_delegated_server(session):
 <pre><code>async def _delegate(session, mcp_name, args):
     client_tool = config.CLIENT_TOOL_NAME.get(mcp_name, mcp_name)   # "read" → "Read"
     args = _normalize_path_args(args)                                # 백슬래시 → 슬래시
+    args = _clamp_range_args(mcp_name, args)                         # 범위 인자 정리 + 서버 상한
 
     if mcp_name == "bash" and not args.get("timeout"):
         args["timeout"] = int(config.TOOL_TIMEOUT)                   # 시간 상한을 함께 실어 보낸다
@@ -156,6 +162,8 @@ def build_delegated_server(session):
     session.turn_tool_calls += 1
     output = result.get("output", "") or ""
     success = result.get("success", True)
+    if success and mcp_name == "read":
+        output += _read_continuation_hint(output)                    # 일부만 읽혔으면 이어 읽는 법
     await session.apply_side_effects(result.get("side_effects") or {}, op=client_tool)
     await _emit_tool_end(session, call_id, client_tool, args, ok=bool(success), preview=output)
     return _text(output, is_error=not success)</code></pre>
@@ -170,6 +178,16 @@ def build_delegated_server(session):
     <p><b><code>args["timeout"]</code>을 함께 전송하는 이유</b>: 과거에는 서버가 300초까지 대기하는 반면
     확장은 자체 기본값인 120초에 실행을 중단하였다. 그 결과 서버가 3분을 더 대기할 수 있었던 빌드가 클라이언트에서 먼저 중단되었다.
     동일한 수치를 두 곳에 기재하면 별도의 오류 표시 없이 불일치가 발생하므로, 요청마다 값을 함께 전송하여 기준을 한 곳으로 통일하였다.</p>
+
+    <p><b>범위 인자의 상한</b>(<code>_clamp_range_args</code>): 에이전트는 <code>read</code>의 <code>max_lines</code>,
+    <code>grep</code>의 <code>max_matches</code>, <code>glob</code>의 <code>limit</code>으로 결과의 분량을 지정할 수 있다.
+    과도하게 큰 값이 지정되면 도구 결과 하나가 에이전트의 context 한도를 초과하므로, 서버가 <code>config</code>의 상한으로 값을 축소한다.
+    <code>timeout</code>과 동일하게 기준을 서버 한 곳에 둔 것이다.</p>
+
+    <p><b>이어 읽기 안내</b>(<code>_read_continuation_hint</code>): <code>read</code>는 1회에 최대 500줄을 반환한다.
+    확장이 생성한 결과의 첫 줄 <code>(줄 1-500/3000)</code>에서 파일의 일부만 반환되었음이 확인되면,
+    서버는 결과 끝에 <code>start_line=501</code>로 다시 호출하라는 안내를 추가한다.
+    안내를 system prompt가 아니라 도구 결과에 두는 이유는, 에이전트가 결과를 수신한 바로 그 시점에 이를 읽기 때문이다.</p>
 
     <p><b><code>if session.turn_done</code></b>: turn이 종료된 이후에도 도구 요청이 도착하는 경우가 실제로 존재한다
     (SDK가 cleanup된 이후에도 일시적으로 동작하는 경우). 이를 그대로 전송하면 결과를 읽을 주체가 없는 빌드가 사용자 PC에서 실행되고,

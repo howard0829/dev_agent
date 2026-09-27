@@ -221,6 +221,12 @@ VSCode API 계열)는 밀리초 단위로 끝나거나 취소 가능한 API가 �
   `❌ 명령 타임아웃 (…초 초과)`를 서버 `tools/delegated._maybe_bash_hint`가 보고 실패 유형별
   안내를 결과 본문에 덧붙인다. **문구를 바꾸면 그쪽 시그니처도 같은 커밋에서** 고칠 것 —
   어긋나면 안내가 조용히 사라진다(`tests/test_bash_hint.py`).
+- ⚠ **`read()`의 헤더도 같은 계약이다.** `📄 <경로> (줄 1-500/3000)`과 대용량 파일의
+  `(줄 1-500, 대용량 …`을 서버 `tools/delegated._read_continuation_hint`가 읽어, 파일의 일부만
+  돌려줬을 때 이어 읽는 법(`start_line=<다음 줄>`)을 결과에 붙인다. **헤더 형식을 바꾸면 그쪽
+  `_READ_RANGE`도 같은 커밋에서** 고칠 것(`tests/test_tool_range_args.py`).
+  범위 인자(`start_line`·`end_line`·`max_lines`·`include`·`max_matches`·`limit`)는 이제 서버가
+  스키마에 선언해 모델이 실제로 보낸다 — 이름을 바꾸면 서버 `tools/registry.py`와 한 세트다.
 
 **`spawn EPERM`은 명령의 실패가 아니라 OS의 일시 거부다**(`0.1.33`). AV/EDR·그룹 정책이 자식
 프로세스 생성을 잠깐 막는다 — `bash()`의 `attachChild()`가 `SPAWN_RETRYABLE`

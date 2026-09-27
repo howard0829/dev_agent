@@ -35,8 +35,19 @@ def test_path_is_optional(name):
     assert params["properties"]["path"]["type"] == "string"
 
 
+def test_read_requires_only_file_path():
+    """`read`는 범위 인자를 얻으면서 JSON Schema가 됐다(ADR-0010) — **필수는 여전히 하나**다.
+
+    단순 dict에 `start_line`을 더하면 SDK가 그것까지 required로 펼쳐, 모델이 `file_path`만
+    넘기는 평범한 호출이 전부 거부된다(glob의 `path`가 그랬던 것과 같은 함정).
+    """
+    params = spec("read").params
+    assert params["type"] == "object"
+    assert params["required"] == ["file_path"]
+    assert params["properties"]["file_path"]["type"] == "string"
+
+
 @pytest.mark.parametrize("name,keys", [
-    ("read", {"file_path"}),
     ("write", {"file_path", "content"}),
     ("edit", {"file_path", "old_string", "new_string"}),
     ("bash", {"command"}),

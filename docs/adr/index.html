@@ -99,7 +99,7 @@
     <em>구현은 서빙 길이 실측 뒤.</em></p>
   </li>
   <li>
-    <span class="status proposed">제안됨</span>
+    <span class="status accepted">채택됨</span>
     <a href="0010-delegated-tool-range-args.html"><span class="num">ADR-0010</span>위임 도구의 범위 인자를 선언하되 기본값은 그대로 둔다</a>
     <p><code>read</code>가 <strong>어떤 파일이든 첫 500줄만</strong> 돌려주는데 나머지를 요청할
     수단이 없다 — 클라는 <code>start_line</code>/<code>end_line</code>/<code>limit</code>/
@@ -109,7 +109,9 @@
     이미 <code>_delegate</code>가 실어 보내 해결돼 있었다. ⚠ 인자를 열되 <strong>실효 기본값은
     지금 그대로</strong> 두고 <strong>상한 clamp를 함께</strong> 넣는다(<code>max_lines</code>에는
     클라측 상한이 없다) — 그냥 올리는 것은 ADR-0009와 충돌한다.
-    <em>클라 변경 없음 = version 상향·재배포 불필요.</em></p>
+    <em>클라 변경 없음 = version 상향·재배포 불필요.</em>
+    <strong>2026-09-27 구현</strong>(<code>web_search</code>의 <code>max_results</code> 제외 ·
+    실기능 확인은 아직).</p>
   </li>
   <li>
     <span class="status proposed">제안됨</span>

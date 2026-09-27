@@ -354,10 +354,129 @@ def _maybe_bash_hint(output: str) -> str:
     return ""
 
 
+# ── 범위 인자 (ADR-0010) ──────────────────────────────────────────────────────
+# 모델이 범위 인자를 줄 수 있게 되면서(`registry._READ_SCHEMA` 등) 상한이 함께 필요해졌다.
+# 클라의 상한은 도구마다 다르고(`grep` 2000 · `glob` 50000) `read`의 `max_lines`에는 **아예 없다** —
+# 모델이 큰 값을 넣으면 파일 전체가 올라와 컨텍스트 한도와 SDK stdout 프레임 상한을 차례로 건드린다.
+_RANGE_INT_ARGS: dict[str, tuple[str, ...]] = {
+    "read": ("start_line", "end_line", "max_lines"),
+    "grep": ("max_matches",),
+    "glob": ("limit",),
+}
+
+
+def _as_positive_int(value: Any) -> int | None:
+    """모델이 준 값을 양의 정수로 읽는다. 읽을 수 없으면 None(그 인자는 버린다).
+
+    로컬 모델은 숫자를 문자열(`"500"`)이나 실수(`500.0`)로 보내기도 한다. 그런 값을 그대로
+    클라로 넘기면 클라의 `typeof === 'number'` 검사에 걸려 **조용히 기본값으로** 돈다.
+    """
+    if isinstance(value, bool):          # bool은 int의 하위형이다 — True를 1줄로 읽지 않는다
+        return None
+    try:
+        number = int(float(value)) if isinstance(value, str) else int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number >= 1 else None
+
+
+def _clamp_range_args(mcp_name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """범위 인자를 정수로 정리하고 서버 상한(`config`)으로 줄인다. 새 dict를 돌려준다.
+
+    - 읽을 수 없는 값(음수·문자·bool)은 **인자째 버린다** — 클라 기본값이 걸린다.
+    - `read`는 `max_lines`를 **언제나 실어 보낸다**(bash `timeout`과 같은 패턴). 생략하면
+      `config.READ_MAX_LINES`, 명시하면 그 값과 상한 중 작은 쪽. 한 번에 읽는 줄 수의 출처를
+      서버 하나로 둔다.
+    - `grep`·`glob`은 **명시했을 때만** 줄인다. 생략을 값으로 채우면 동작이 바뀐다
+      (`glob`은 `limit`이 있으면 결과 전부를, 없으면 앞의 100개만 보여 준다).
+    """
+    names = _RANGE_INT_ARGS.get(mcp_name)
+    if not names:
+        return args
+    out = dict(args)
+    for name in names:
+        if name not in out:
+            continue
+        number = _as_positive_int(out[name])
+        if number is None:
+            logger.info("범위 인자 무시 ← %s.%s=%r (양의 정수가 아님)", mcp_name, name, out[name])
+            del out[name]
+        else:
+            out[name] = number
+    caps = {"max_lines": config.READ_MAX_LINES, "max_matches": config.GREP_MAX_MATCHES,
+            "limit": config.GLOB_MAX_LIMIT}
+    for name in names:
+        cap = caps.get(name)
+        if cap is not None and name in out and out[name] > cap:
+            logger.info("범위 인자 상한 적용 ← %s.%s %d → %d", mcp_name, name, out[name], cap)
+            out[name] = cap
+    if mcp_name == "read":
+        out.setdefault("max_lines", config.READ_MAX_LINES)
+        # 끝이 시작보다 앞이면 읽을 구간이 없다. 그대로 보내면 클라는 본문 없는 헤더
+        # (`줄 900-800/…`)만 돌려준다 — 끝을 버리고 시작부터 읽게 한다. 실제로 읽힌 구간은
+        # 결과 헤더에 그대로 나오므로 모델이 자기가 받은 것을 안다.
+        if "start_line" in out and "end_line" in out and out["end_line"] < out["start_line"]:
+            logger.info("범위 인자 무시 ← read.end_line=%d (start_line=%d보다 앞)",
+                        out["end_line"], out["start_line"])
+            del out["end_line"]
+    return out
+
+
+# `read` 결과 첫 줄 — **클라 tool-executor가 만드는 형태**다(`read()`의 `header`):
+#   `📄 <경로> (줄 1-500/3000)`                       ≤5MB — 전체 줄 수를 안다
+#   `📄 <경로> (줄 1-500, 대용량 ~12.3MB — …)`         >5MB — 전체 줄 수를 모른다
+# ⚠ 클라가 이 포맷을 바꾸면 **같은 커밋에서** 여기도 고칠 것 — 어긋나면 안내가 조용히 사라진다
+#   (`_BASH_HINTS`의 시그니처와 같은 처지다).
+_READ_RANGE = re.compile(r"\(줄 (\d+)-(\d+)/(\d+)\)")
+_READ_RANGE_LARGE = re.compile(r"\(줄 (\d+)-(\d+), 대용량")
+
+
+def _read_continuation_hint(output: str) -> str:
+    """`read`가 파일의 **일부만** 돌려줬을 때 이어 읽는 법을 결과에 덧붙인다. 아니면 빈 문자열.
+
+    시스템 프롬프트에도 같은 지침이 있지만 턴 시작에 한 번 읽힐 뿐이고, 서브에이전트가 그것을
+    받는지는 확인하지 못했다(§11 미검증). 도구 결과는 누가 불렀든 잘린 바로 그 순간에 읽힌다(`deepassist/tools/CLAUDE.md`
+    "안내는 주입하되 판정은 뒤집지 않는다").
+    ⚠ 헤더가 **첫 줄**에 있을 때만 본다 — 파일 본문에 같은 문구가 있어도 걸리지 않게.
+    """
+    first = (output or "").split("\n", 1)[0]
+    m = _READ_RANGE.search(first)
+    if m:
+        start, end, total = (int(g) for g in m.groups())
+        if end >= total or end < start:       # 다 읽었거나, 읽힌 구간이 없다(뒤집힌 구간)
+            return ""
+        if total - end == 1:
+            # 클라는 줄 수를 `split('\n')`으로 센다 — 개행으로 끝나는 파일은 **끝에 빈 줄 하나가
+            # 더 세어진다.** 정확히 500줄인 파일이 `(줄 1-500/501)`로 오는 이유다(실측 2026-09-27).
+            # 남은 1줄이 진짜 내용인지는 서버가 알 수 없으므로 사실대로만 말한다.
+            return (
+                f"\n\n⚠ {_BASH_HINT_MARKER} 이 결과는 전체 {total}줄 중 {start}-{end}줄이다. "
+                f"남은 것은 마지막 1줄뿐이고, 파일이 개행으로 끝나면 그 줄은 비어 있다. "
+                f"꼭 확인해야 할 때만 `start_line={end + 1}`로 읽어라."
+            )
+        head = (f"이 결과는 전체 {total}줄 중 {start}-{end}줄이다. "
+                f"아직 {total - end}줄을 읽지 않았다.")
+    else:
+        m = _READ_RANGE_LARGE.search(first)
+        if not m:
+            return ""
+        end = int(m.group(2))
+        head = (f"이 결과는 큰 파일의 {m.group(1)}-{end}줄이다. 뒤에 내용이 더 있을 수 있다"
+                "(전체 줄 수는 알 수 없다).")
+    return (
+        f"\n\n⚠ {_BASH_HINT_MARKER} {head}\n"
+        f"- 이어 읽으려면 같은 file_path에 `start_line={end + 1}`을 주어 다시 read하라.\n"
+        "- 찾는 것이 정해져 있으면 나머지를 전부 읽지 말고, grep으로 줄 번호를 찾아 그 주변만"
+        "(`start_line`/`end_line`) 읽어라 — 읽은 내용은 전부 컨텍스트에 쌓인다.\n"
+        "- 읽지 않은 부분의 내용을 추측해 답하지 마라."
+    )
+
+
 async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> dict:
     """위임 공통 처리 — tool_request 전송 → tool_result 대기 → 부수효과 반영."""
     client_tool = config.CLIENT_TOOL_NAME.get(mcp_name, mcp_name)
     args = _normalize_path_args(args)      # 백슬래시 경로 → 슬래시 (Windows 방어)
+    args = _clamp_range_args(mcp_name, args)   # 범위 인자 정리 + 서버 상한(ADR-0010)
     if mcp_name == "bash" and not args.get("timeout"):
         # 명령 실행 상한의 SSOT는 **서버 config**다. 클라 tool-executor는 `args.timeout`이
         # 없으면 자기 기본값으로 끊는데, 그 값이 서버 상한보다 짧던 시절(120s vs 300s)
@@ -440,6 +559,9 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
             if hint:
                 logger.info("Bash 실패 안내 주입 ← %s (%s)", client_tool, output[:80].replace("\n", " "))
                 output += hint
+    elif mcp_name == "read":
+        # 파일의 일부만 읽혔으면 이어 읽는 법을 그 자리에 붙인다. 성공/실패 판정은 바꾸지 않는다.
+        output += _read_continuation_hint(output)
     # 부수효과 누적 + 수정 파일 diff 즉시 발송 (지각 결과 흡수와 같은 경로 — session이 SSOT)
     await session.apply_side_effects(result.get("side_effects") or {}, op=client_tool)
 

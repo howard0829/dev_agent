@@ -22,6 +22,21 @@ def _bool(name: str, default: bool) -> bool:
     return os.getenv(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _positive_int(name: str, default: int) -> int:
+    """양의 정수 노브. **비었거나 숫자가 아니거나 1 미만이면 기본값**으로 떨어진다.
+
+    `os.getenv(name, default)`의 default는 변수가 *없을 때만* 쓰인다 — `start.sh`가 `.env`를
+    `source`하면 `KEY=`는 빈 문자열로 존재하고 `int("")`가 부팅을 깨뜨린다
+    (`tests/test_config_blank_env.py`의 전례).
+    """
+    raw = (os.getenv(name) or "").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value >= 1 else default
+
+
 def _model_list(name: str) -> list[str]:
     """모델 목록 노브 → 순서를 지킨 문자열 리스트. 비었으면 빈 리스트.
 
@@ -189,6 +204,19 @@ SDK_MAX_BUFFER_BYTES = max(
 # ⚠ **자르지 않는다.** 여기서 하는 것은 관측뿐이다(자르기는 별건 — 자르면 모델이 못 본 것을
 #   모른 채 답하므로, 자를 때는 잘렸다는 사실을 본문에 함께 실어야 한다).
 TOOL_OUTPUT_WARN_CHARS = int(os.getenv("DEEPASSIST_TOOL_OUTPUT_WARN_CHARS", "262144"))
+# ── 위임 도구 범위 인자의 **상한** (ADR-0010) ──
+# 모델이 범위 인자를 명시했을 때 넘을 수 없는 값이다.
+# - `grep`·`glob`은 **기본값이 아니다** — 인자를 생략하면 클라 기본값(grep 200건 · glob 100개
+#   노출)이 그대로 걸린다.
+# - `read`만 다르다: `READ_MAX_LINES`는 **한 번에 읽는 줄 수 그 자체**다. 생략해도 서버가 이 값을
+#   실어 보내므로 기본값이자 상한이다(클라 기본과 같은 500이라 실효 동작은 종전과 같다).
+# 상한의 SSOT를 서버에 두는 이유는 bash `timeout`과 같다(`delegated._delegate`): 클라에만 두면
+# 두 곳의 상수가 조용히 어긋나고, `read`의 `max_lines`는 **클라측 상한이 아예 없다.**
+# ⚠ 올리면 한 번의 도구 결과가 커진다 — 컨텍스트 한도 초과와 SDK stdout 프레임 상한
+#   (`SDK_MAX_BUFFER_BYTES`)을 함께 건드린다. 읽는 양을 늘리는 방법은 상한이 아니라 **나눠 읽기**다.
+READ_MAX_LINES = _positive_int("DEEPASSIST_READ_MAX_LINES", 500)
+GREP_MAX_MATCHES = _positive_int("DEEPASSIST_GREP_MAX_MATCHES", 500)
+GLOB_MAX_LIMIT = _positive_int("DEEPASSIST_GLOB_MAX_LIMIT", 1000)
 # CLI 서브프로세스 stderr의 마지막 N줄을 세션이 들고 있다가, 턴이 오류로 끝날 때 함께 남긴다.
 # 지금까지 CLI stderr는 통째로 버려졌다 — 스트림이 끊긴 턴에서 CLI측 단서가 0줄이었다.
 CLI_STDERR_TAIL_LINES = int(os.getenv("DEEPASSIST_CLI_STDERR_TAIL_LINES", "40"))
