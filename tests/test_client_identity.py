@@ -27,6 +27,7 @@ from urllib.parse import quote
 import pytest
 
 from deepassist.ws import handler
+from deepassist.ws.access_log import RepeatSuppressor
 
 
 class _Headers(dict):
@@ -337,7 +338,7 @@ def test_identity_is_stored_on_session_and_logged(caplog):
     ws = _FakeWS(_headers(emp_no="12345", name="홍길동", dept="개발1팀", status="ok"))
     session = _FakeSession()
     with caplog.at_level(logging.INFO, logger=handler.access_logger.name):
-        handler._log_connection_identity(ws, session)
+        handler._log_connection_identity(ws, session, RepeatSuppressor())
     assert session.identity["emp_no"] == "12345"
     (rec,) = [r for r in caplog.records if r.name == handler.access_logger.name]
     assert "홍길동" in rec.getMessage()
@@ -352,7 +353,7 @@ def test_broken_websocket_object_does_not_block_connection(caplog):
 
     session = _FakeSession()
     with caplog.at_level(logging.WARNING, logger=handler.logger.name):
-        handler._log_connection_identity(_Broken(), session)   # 예외가 새면 실패다
+        handler._log_connection_identity(_Broken(), session, RepeatSuppressor())   # 예외가 새면 실패다
     assert any("신원 로깅 실패" in r.getMessage() for r in caplog.records)
 
 

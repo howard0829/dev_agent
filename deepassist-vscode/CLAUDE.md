@@ -295,6 +295,12 @@ barren 판정이 **실패한 시도를 산출물 활동으로** 센다. 그래�
    뒤에서 영원히 대기하고(재연결 사이클에도 못 들어간다), `perMessageDeflate`는 `ws` 기본이
    on이라 압축 프레임을 잘못 다루는 사내 L7 장비에서 끊김의 원인이 될 수 있다
    (`gtas.ws.perMessageDeflate` 노브 — **원인 판별용**이지 끄는 것이 정답이라는 뜻이 아니다).
+7. **자동 재연결은 3회 연속 실패에서 멈춘다**(`maxAutoAttempts`) — 그 뒤엔 타이머를 걸지 않고
+   `autoReconnectHalted`로 UI에 알린다. 다시 시작시키는 경로는 `manualReconnect()`뿐(채팅 연결
+   상태 클릭 · 알림의 "재연결" 버튼). ⚠ 60초 무한 폴링으로 되돌리지 말 것 — 주소가 틀리거나
+   서버가 오래 죽은 클라가 영원히 두드려 서버 접속 로그를 도배했다(2026-09-28). 카운터는
+   **성공(`onopen`)과 수동 재연결에서만** 0이 된다 — 다른 곳에서 초기화하면 "연속"이 깨진다.
+   `test/ws-reconnect.test.js`가 고정한다.
 
 heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다 — ping만 보내는 것은 감시가 아니다.
 그리고 이 앱 레벨 ping은 **세 keepalive 계층 중 하나일 뿐**이다(uvicorn 프로토콜 PING · 앱 ping ·

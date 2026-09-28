@@ -1,0 +1,128 @@
+/*
+ * 자동 재연결은 **3회 연속 실패하면 멈춘다** — 회귀 고정.
+ *
+ * 예전 정책은 10회 백오프 뒤 60초 간격 **무한 폴링**이었다. 서버가 오래 죽어 있거나 주소가
+ * 틀린 클라가 영원히 두드려, 서버 로그에 같은 접속 줄이 도배됐다(2026-09-28). 이제 자동
+ * 시도는 3회에서 멈추고, 다시 붙는 것은 사용자의 "재연결"(manualReconnect)뿐이다.
+ *
+ * 고정하는 것 셋:
+ *   1. 실패 3회 뒤에는 **타이머가 없다** — 시간이 아무리 지나도 소켓을 새로 열지 않는다.
+ *   2. 멈췄다는 사실이 UI에 닿는다(`autoReconnectHalted`) — 도는 척하는 펄스가 남으면 안 된다.
+ *   3. `manualReconnect()`가 멈춤을 풀고 카운터를 0으로 되돌린다 — 그 뒤 또 3회 실패하면 또 멈춘다.
+ *
+ * `ws`는 항상 실패하는 가짜로 갈아끼운다(핸들러가 붙은 **다음** 틱에 error → close).
+ * 타이머는 node:test의 mock timers로 돌린다 — 1s·2s·4s를 실제로 기다리지 않는다.
+ *
+ * 실행: npm test  (node --test)
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const { loadTs } = require('./helpers/load-ts');
+
+/** 항상 실패하는 WebSocket. 생성 횟수가 곧 "서버를 두드린 횟수"다. */
+function failingWs() {
+    const made = [];
+    class FakeWS {
+        constructor(url, opts) {
+            made.push({ url, opts });
+            // 핸들러는 생성자 **뒤에** 붙는다 — 한 틱 미뤄서 실패를 알린다.
+            setImmediate(() => {
+                this.onerror?.({ error: { code: 'ECONNREFUSED', message: 'connect ECONNREFUSED' } });
+                this.onclose?.();
+            });
+        }
+        close() {}
+        terminate() {}
+        send() {}
+    }
+    return { FakeWS, made };
+}
+
+const flush = () => new Promise((r) => setImmediate(r));
+
+async function setup(t, relPath = 'connection/ws-client.ts') {
+    // ⚠ ws-client는 시도마다 console.log를 찍는다. node:test는 자식 프로세스의 stdout에
+    //   결과 프로토콜을 싣는데, 그 사이에 평문이 끼면 러너가 "Unable to deserialize cloned
+    //   data"로 죽는다(간헐 — 실측 6회 중 5회). 테스트 안에서는 조용히 시킨다.
+    t.mock.method(console, 'log', () => {});
+    const { FakeWS, made } = failingWs();
+    const { mod, vscode } = loadTs(relPath, { ws: FakeWS });
+    vscode.__reset();
+    const client = new mod.WSClient('ws://127.0.0.1:1');
+    const states = [];
+    client.onConnectionChange((info) => states.push(info));
+    return { client, made, states, vscode };
+}
+
+/** 예약된 재연결 타이머를 하나 실행시키고 그 결과(실패)까지 흘려보낸다. */
+async function fireNext(t, ms) {
+    t.mock.timers.tick(ms);
+    await flush(); await flush();
+}
+
+test('자동 재연결은 3회 연속 실패하면 멈춘다 — 그 뒤엔 시간이 지나도 소켓을 열지 않는다', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    const { client, made, states, vscode } = await setup(t);
+
+    await client.connect().catch(() => {});
+    await flush();
+    assert.equal(made.length, 1, '전제: 첫 접속 1회');
+
+    await fireNext(t, 1000);   // 자동 1회 (1s)
+    await fireNext(t, 2000);   // 자동 2회 (2s)
+    await fireNext(t, 4000);   // 자동 3회 (4s)
+    assert.equal(made.length, 4, '첫 접속 + 자동 3회');
+
+    const last = states[states.length - 1];
+    assert.equal(last.autoReconnectHalted, true, '멈췄다는 사실이 UI에 닿아야 한다');
+    assert.equal(last.reconnectAttempt, 3);
+    assert.equal(last.maxAutoAttempts, 3);
+
+    // 여기가 핵심 — 예전 정책이면 60초 뒤 또 두드린다.
+    t.mock.timers.tick(10 * 60 * 1000);
+    await flush(); await flush();
+    assert.equal(made.length, 4, '멈춘 뒤에는 서버를 두드리지 않아야 한다');
+
+    const warns = vscode.__state.messages.filter((m) => m.kind === 'warn');
+    assert.equal(warns.length, 1, '멈췄다는 알림 한 번');
+    assert.ok(warns[0].items.includes('재연결'), '알림에 "재연결" 버튼이 있어야 한다');
+});
+
+test('수동 재연결이 멈춤을 풀고 카운터를 0으로 되돌린다 — 다시 3회 실패하면 다시 멈춘다', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    const { client, made, states, vscode } = await setup(t);
+
+    await client.connect().catch(() => {});
+    await flush();
+    await fireNext(t, 1000); await fireNext(t, 2000); await fireNext(t, 4000);
+    assert.equal(states[states.length - 1].autoReconnectHalted, true, '전제: 멈춘 상태');
+
+    await client.manualReconnect();
+    await flush();
+    assert.equal(made.length, 5, '수동 재연결이 소켓을 열었다');
+    const afterManual = states.find((s, i) => i > 0 && s.autoReconnectHalted === false
+        && states[i - 1].autoReconnectHalted === true);
+    assert.ok(afterManual, '수동 재연결이 멈춤을 풀어야 한다');
+
+    // 카운터가 0이므로 자동 3회가 다시 돈다 — 그 뒤 다시 멈춘다.
+    await fireNext(t, 1000); await fireNext(t, 2000); await fireNext(t, 4000);
+    assert.equal(made.length, 8);
+    assert.equal(states[states.length - 1].autoReconnectHalted, true);
+    t.mock.timers.tick(10 * 60 * 1000);
+    await flush();
+    assert.equal(made.length, 8);
+    assert.equal(vscode.__state.messages.filter((m) => m.kind === 'warn').length, 2,
+        '두 번째 멈춤도 알린다 — 사용자가 다시 시킨 뒤의 새 실패다');
+});
+
+test('멈춤 알림의 "재연결" 버튼이 수동 재연결을 실행한다', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    const { client, made, vscode } = await setup(t);
+    vscode.__state.picks.push('재연결');   // 사용자가 버튼을 누른다
+
+    await client.connect().catch(() => {});
+    await flush();
+    await fireNext(t, 1000); await fireNext(t, 2000); await fireNext(t, 4000);
+    await flush(); await flush();
+    assert.equal(made.length, 5, '버튼 클릭 = manualReconnect → 소켓 1개 더');
+});

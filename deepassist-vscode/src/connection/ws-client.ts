@@ -2,7 +2,7 @@
  * DeepAssist Server WebSocket 클라이언트
  *
  * 기능:
- *   - 자동 재연결 (지수 백오프)
+ *   - 자동 재연결 (지수 백오프 · **3회 연속 실패하면 중단**, 이후는 사용자의 "재연결"만)
  *   - 메시지 타입별 이벤트 핸들러
  *   - 요청-응답 매칭 (request_id)
  *   - Ping/Pong 하트비트
@@ -83,9 +83,9 @@ export interface WSRequest {
 export interface ConnectionInfo {
     connected: boolean;
     lastError: string;          // 마지막 연결 실패 사유 (사람-읽기 형태)
-    reconnectAttempt: number;   // 현재까지 시도한 횟수 (burst 단계에서만 의미; polling 단계에선 maxBurstAttempts에 고정)
-    maxBurstAttempts: number;   // burst exp-backoff 한도 (이후 idle polling)
-    isPolling: boolean;         // burst 한도 초과 후 long-interval polling 단계인지
+    reconnectAttempt: number;   // 이번 끊김 이후 **자동으로** 시도한 횟수 (성공·수동 재연결에서 0으로)
+    maxAutoAttempts: number;    // 자동 재연결 상한 — 이만큼 연속 실패하면 멈춘다
+    autoReconnectHalted: boolean; // 상한에 닿아 자동 재연결을 멈췄는지 (사용자의 "재연결"만 풀 수 있다)
     hasEverConnected: boolean;  // 세션 중 한 번이라도 성공한 적 있는지 (첫 실패 안내용)
 }
 
@@ -105,10 +105,16 @@ export class WSClient {
     private token: string;
     private handlers: Map<string, MessageHandler[]> = new Map();
     private reconnectAttempts = 0;
-    private readonly maxBurstAttempts = 10;
-    private readonly burstMaxDelay = 30000;  // burst 단계 최대 지연 30s
-    private readonly idlePollDelay = 60000;  // burst 후 무한 폴링 60s 간격
-    private isPolling = false;
+    /**
+     * 자동 재연결 상한. 이만큼 **연속** 실패하면 멈추고 사용자의 "재연결"을 기다린다.
+     *
+     * ⚠ 예전엔 10회 백오프 뒤 **60초 간격 무한 폴링**이었다. 서버가 오래 죽어 있거나 주소가
+     *   틀린 클라가 영원히 두드려, 서버 로그에 같은 접속 줄이 도배됐다(2026-09-28). 자리를
+     *   비운 사이의 자동 복구보다 "서버를 두드리지 않는 것"을 택했다 — 다시 붙는 것은
+     *   사용자가 채팅의 연결 상태를 클릭하거나 알림의 "재연결" 버튼을 눌러 결정한다.
+     */
+    private readonly maxAutoAttempts = 3;
+    private autoReconnectHalted = false;
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private pingTimer: ReturnType<typeof setInterval> | null = null;
     // ⚠ **송신 주기와 판정 주기를 같은 값으로 묶지 말 것.** 예전엔 30초 타이머 하나가 ping
@@ -137,7 +143,6 @@ export class WSClient {
     private connected = false;
     private lastError = '';
     private hasEverConnected = false;
-    private notifiedPollingOnce = false;
     private _onConnectionChange: ((info: ConnectionInfo) => void) | null = null;
     // API Key는 settings.json이 아니라 OS 키체인에 있다(CredentialStore). sendPrompt가
     // 동기 경로라 동기 get()만 쓴다 — 값은 activate에서 미리 로드해 캐시돼 있다.
@@ -169,8 +174,8 @@ export class WSClient {
             connected: this.connected,
             lastError: this.lastError,
             reconnectAttempt: this.reconnectAttempts,
-            maxBurstAttempts: this.maxBurstAttempts,
-            isPolling: this.isPolling,
+            maxAutoAttempts: this.maxAutoAttempts,
+            autoReconnectHalted: this.autoReconnectHalted,
             hasEverConnected: this.hasEverConnected,
         };
     }
@@ -261,8 +266,7 @@ export class WSClient {
                     this.connected = true;
                     this.hasEverConnected = true;
                     this.reconnectAttempts = 0;
-                    this.isPolling = false;
-                    this.notifiedPollingOnce = false;
+                    this.autoReconnectHalted = false;
                     this.lastError = '';
                     this.notifyState();
                     this.startPingPong();
@@ -570,13 +574,12 @@ export class WSClient {
 
     /**
      * 사용자가 명시적으로 재연결 요청.
-     * burst 카운터를 리셋하고 즉시 시도 — 이미 polling 중이거나 한도 초과 상태여도 재시작.
+     * 자동 시도 카운터를 리셋하고 즉시 시도 — 자동 재연결이 멈춘 상태를 푸는 **유일한** 경로다.
      */
     async manualReconnect(): Promise<void> {
         this.clearReconnectTimer();
         this.reconnectAttempts = 0;
-        this.isPolling = false;
-        this.notifiedPollingOnce = false;
+        this.autoReconnectHalted = false;
         this.stopPingPong();
         // [R3] 진행 중인 시도까지 확실히 버리고 새로 시작한다. 버린 시도의 프라미스는
         // 곧 reject되지만, connectPromise를 먼저 비워야 아래 connect()가 새 소켓을 만든다.
@@ -642,25 +645,31 @@ export class WSClient {
         // reconnectAttempts가 배로 빨리 올라 백오프가 30s→60s 폴링까지 폭주하고,
         // 동시에 여러 소켓이 열려 서버에 세션이 중복 생성됐다.
         this.clearReconnectTimer();
-        let delay: number;
-        if (this.reconnectAttempts < this.maxBurstAttempts) {
-            // Burst 단계: 지수 백오프 1s,2s,4s,8s,16s,30s,30s,30s,30s,30s
-            delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), this.burstMaxDelay);
-            this.reconnectAttempts++;
-            this.isPolling = false;
-            console.log(`재연결 시도 ${this.reconnectAttempts}/${this.maxBurstAttempts} (${delay}ms 후)`);
-        } else {
-            // Polling 단계: 한도 초과 후 60s 간격 무한 시도
-            delay = this.idlePollDelay;
-            this.isPolling = true;
-            if (!this.notifiedPollingOnce) {
-                this.notifiedPollingOnce = true;
-                vscode.window.showWarningMessage(
-                    'DeepAssist 서버 재연결 실패. 60초 간격으로 자동 재시도 — 상태 표시줄을 클릭하면 즉시 재시도.'
-                );
-            }
-            console.log(`재연결 폴링 (${delay}ms 후)`);
+        if (this.reconnectAttempts >= this.maxAutoAttempts) {
+            // 상한에 닿았다 — 타이머를 걸지 않는다. 여기서 멈추면 사용자의 "재연결"(manualReconnect)
+            // 만이 다시 시작시킨다. 성공(onopen)·수동 재연결에서 카운터가 0으로 돌아가므로
+            // "연속" 실패만 센다.
+            // ⚠ 한 번 멈춘 뒤 다시 여기 오는 경로는 없다(타이머가 없으니 onclose도 없다) —
+            //   그래서 알림을 "한 번만" 따로 막지 않아도 된다. 재진입은 manualReconnect가 상태를
+            //   푼 뒤의 새 실패이므로 그때는 다시 알리는 것이 맞다.
+            this.autoReconnectHalted = true;
+            this.logger?.log(`⚠️ 자동 재연결 ${this.maxAutoAttempts}회 연속 실패 — 중단. `
+                + `다시 붙으려면 "재연결"을 누르세요. 마지막 오류: ${this.lastError || '알 수 없음'}`);
+            this.notifyState();
+            void vscode.window.showWarningMessage(
+                `DeepAssist 서버에 ${this.maxAutoAttempts}회 연속 연결하지 못해 자동 재연결을 멈췄습니다. `
+                + '서버 주소를 확인한 뒤 재연결하세요.',
+                '재연결',
+            ).then((choice) => {
+                if (choice === '재연결') void this.manualReconnect();
+            });
+            return;
         }
+        // 지수 백오프 1s, 2s, 4s — 상한이 3이라 여기서 끝난다.
+        const delay = 1000 * Math.pow(2, this.reconnectAttempts);
+        this.reconnectAttempts++;
+        this.autoReconnectHalted = false;
+        console.log(`재연결 시도 ${this.reconnectAttempts}/${this.maxAutoAttempts} (${delay}ms 후)`);
 
         this.notifyState();
 

@@ -505,8 +505,9 @@
         // turnRunning이 false라 아무 일도 하지 않는다(멱등·무해).
         if (!connected && turnRunning) markTurnInterrupted('서버 연결이 끊겼습니다');
 
-        // 진행 펄스: burst 시도 중일 때만
-        const isBurst = !connected && (info?.reconnectAttempt || 0) > 0 && !info?.isPolling;
+        // 진행 펄스: 자동 재연결이 도는 동안만 (멈추면 펄스도 멈춘다 — 도는 척하지 않는다)
+        const halted = !connected && !!info?.autoReconnectHalted;
+        const isBurst = !connected && (info?.reconnectAttempt || 0) > 0 && !halted;
         btn.classList.toggle('attempting', isBurst);
 
         // 텍스트
@@ -515,12 +516,12 @@
         if (connected) {
             label = '연결됨';
             title = '연결됨';
-        } else if (info?.isPolling) {
-            label = '재연결 대기 중 — 클릭하여 즉시 시도';
-            title = `60초 간격으로 자동 재시도 중\n클릭하면 즉시 재시도\n\n마지막 오류: ${info.lastError || '알 수 없음'}`;
+        } else if (halted) {
+            label = '자동 재연결 중단 — 클릭하여 재시도';
+            title = `${info.maxAutoAttempts}회 연속 실패해 자동 재연결을 멈췄습니다\n클릭하면 다시 시도\n\n마지막 오류: ${info.lastError || '알 수 없음'}`;
         } else if (isBurst) {
             const n = info.reconnectAttempt;
-            const max = info.maxBurstAttempts;
+            const max = info.maxAutoAttempts;
             label = `재연결 시도 중 (${n}/${max})`;
             title = `재연결 시도 중\n클릭하면 즉시 재시도\n\n마지막 오류: ${info.lastError || '알 수 없음'}`;
         } else {
@@ -535,8 +536,8 @@
                 && !firstFailureNoticeShown) {
             firstFailureNoticeShown = true;
             appendSystemNotice(
-                'DeepAssist 서버에 연결할 수 없습니다.\n터미널에서 `python -m deepassist.main` 실행 여부를 확인하세요. '
-                + '서버가 켜지면 자동으로 연결됩니다.'
+                'DeepAssist 서버에 연결할 수 없습니다.\n서버 주소(Settings)와 서버 실행 여부를 확인하세요. '
+                + '자동 재연결은 3회까지만 시도하고, 그 뒤에는 연결 상태 표시를 클릭해 다시 시도하세요.'
             );
         }
     }

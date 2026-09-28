@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse
 
 from . import __version__, client_dist, config
 from .serverload import ServerLoad
+from .ws.access_log import RepeatSuppressor
 from .ws.handler import WSHandler
 from .ws.session import prune_agent_cwd
 
@@ -96,6 +97,8 @@ async def lifespan(app: FastAPI):
     # 부하 게이지는 **프로세스 1개당 1개**이고 app.state가 소유한다 — 모듈 수준 가변 상태를
     # 만들지 않기 위함(`deepassist/CLAUDE.md`). WSHandler는 생성자로 받아 쓴다.
     app.state.load = ServerLoad()
+    # 접속 로그 반복 억제기도 같은 취급 — 접속을 가로질러 세므로 세션에 둘 수 없다.
+    app.state.access_log = RepeatSuppressor()
     asyncio.get_running_loop().set_exception_handler(_loop_exception_handler)
     lag_task: asyncio.Task | None = None
     if config.LOOP_LAG_INTERVAL > 0 and config.LOOP_LAG_WARN > 0:
@@ -124,7 +127,8 @@ app.add_middleware(
 
 @app.websocket("/ws")
 async def ws_endpoint(websocket: WebSocket):
-    await WSHandler(websocket, websocket.app.state.load).handle()
+    await WSHandler(websocket, websocket.app.state.load,
+                    websocket.app.state.access_log).handle()
 
 
 @app.get("/api/health")

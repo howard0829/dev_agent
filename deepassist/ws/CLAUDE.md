@@ -170,6 +170,9 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
 - 새 클라 메시지 타입 처리 → `handler.py` 분기 추가 + `protocol.MessageType` 상수(계약: 확장과 일치).
 - 위임 왕복 타임아웃/heartbeat 로직 → `bridge.py`. 예외는 **반드시 재전파**(취소·타임아웃 semantics).
 - 관측성/진단 → 로그는 `debug` 기본, 비정상 경로만 `warning`. 완료 후 지각 progress는 정상(스팸 금지).
+- 접속 로그(`deepassist.ws.access`) → **신원 미보고** 접속만 같은 출처에서 30분에 한 줄(`access_log.py`
+  `RepeatSuppressor` — `app.state`가 소유, handler 생성자로 주입). 생략 횟수는 다음 줄에 붙는다.
+  ⚠ 사번 있는 접속에 억제를 넓히지 말 것 — 그 줄이 "누가 언제 붙었나"의 기록이다.
 - **중단(stop/reset/연결종료) 경로 수정 → 위 "불변식: 사용자의 중단 조작" 3항목을 모두 재확인.**
   세션 리소스를 새로 만들면(디렉토리·임시파일·외부 핸들) `Session.release()`에 회수를 추가한다.
 

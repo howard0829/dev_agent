@@ -26,6 +26,7 @@ from ..protocol import MessageType as MT
 from ..protocol import decode
 from .bridge import AsyncBridge, is_disconnect
 from ..serverload import ServerLoad
+from .access_log import RepeatSuppressor
 from .session import Session
 
 logger = logging.getLogger(__name__)
@@ -236,11 +237,27 @@ def format_identity_line(identity: dict, peer: str) -> str:
     return f"접속 — {emp_no} · 이름/부서 없음{why}{where}"
 
 
-def _log_connection_identity(ws, session) -> None:
+def _unreported_identity_key(identity: dict, peer: str) -> tuple:
+    """신원 미보고 접속의 **출처** 키 — 반복 억제의 단위. 사번이 없으니 남는 단서는 주소뿐이다.
+
+    peer와 내부 IP를 **함께** 쓴다: NAT 뒤에서는 peer가 게이트웨이 하나로 뭉치므로 peer만으로는
+    서로 다른 PC가 한 출처로 묶이고, 내부 IP만으로는 구버전 확장(헤더 자체가 없다)이 전부 빈
+    키 하나로 뭉친다.
+    """
+    return (peer, identity.get("client_ip", ""))
+
+
+def _log_connection_identity(ws, session, suppressor: RepeatSuppressor) -> None:
     """신원을 세션에 보관하고 접속 로그를 남긴다.
 
     ⚠ **접속을 막지 않는다.** 관측용 부가 기능이므로 어떤 예외도 핸드셰이크로 번지지 않게
-      한다(`_read_manifest_safely`와 같은 취급).
+      한다(`_read_manifest_safely`와 같은 취급). 사번이 없어도 마찬가지다 — 신원은 인증이
+      아니다(루트 `CLAUDE.md`). 차단 설계(`docs/design/auth-and-analytics.md` §2.2(a))는 미구현.
+
+    **신원 미보고 접속만** 같은 출처에 대해 창(`suppressor.interval`, 기본 30분)당 한 줄로
+    줄인다. 그런 클라가 재접속을 반복하면 누구인지도 모를 같은 줄이 로그를 도배해 다른
+    사용자의 줄을 밀어냈다(2026-09-28). 사번이 있는 접속은 종전대로 매번 남긴다 — 그 줄이
+    "누가 언제 붙었나"의 기록이고, 재접속 빈도 자체가 그 사용자의 문제를 가리키는 단서다.
     """
     try:
         identity = read_client_identity(ws.headers)
@@ -249,7 +266,16 @@ def _log_connection_identity(ws, session) -> None:
         if client is not None:
             peer = str(getattr(client, "host", "") or "")
         session.identity = identity
-        access_logger.info("%s", format_identity_line(identity, peer))
+        line = format_identity_line(identity, peer)
+        if not identity.get("emp_no"):
+            admitted, skipped = suppressor.admit(_unreported_identity_key(identity, peer))
+            if not admitted:
+                return
+            if skipped:
+                # 생략한 횟수를 잃지 않는다 — "얼마나 자주 오는가"가 조치의 근거다.
+                line += (f" · 같은 출처에서 지난 {int(suppressor.interval // 60)}분간 "
+                         f"{skipped}회 더 접속(로그 생략)")
+        access_logger.info("%s", line)
     except Exception:            # noqa: BLE001
         logger.warning("접속 신원 로깅 실패 — 접속은 계속한다", exc_info=True)
 
@@ -280,11 +306,13 @@ def _log_client_version(payload: dict, manifest: dict | None) -> None:
 
 
 class WSHandler:
-    def __init__(self, websocket: WebSocket, load: ServerLoad):
+    def __init__(self, websocket: WebSocket, load: ServerLoad, access_log: RepeatSuppressor):
         self.ws = websocket
-        # 부하 게이지는 app.state가 소유한다 — 여기서 만들지도, 전역에서 꺼내 오지도 않는다.
-        # 폴백을 두지 않는 것이 의도다: 주입이 빠지면 부팅 직후 첫 접속에서 즉시 드러난다.
+        # 부하 게이지·접속 로그 억제기는 app.state가 소유한다 — 여기서 만들지도, 전역에서 꺼내
+        # 오지도 않는다. 폴백을 두지 않는 것이 의도다: 주입이 빠지면 부팅 직후 첫 접속에서
+        # 즉시 드러난다.
         self.load = load
+        self.access_log = access_log
 
     async def handle(self) -> None:
         await self.ws.accept()
@@ -315,7 +343,7 @@ class WSHandler:
         # 끝냈으므로 여기엔 I/O가 없다(헤더 읽기 + 정리뿐).
         # ⚠ `session_init` **뒤**에 두는 것이 의도다. accept 직후에 두면 이 줄이 핸드셰이크
         #   응답보다 앞서게 되는데, 부가 기능이 클라의 UI 준비를 앞지를 이유가 없다.
-        _log_connection_identity(self.ws, session)
+        _log_connection_identity(self.ws, session, self.access_log)
 
         # ⚠ 증가는 **try 바로 앞**이다. accept~여기 사이에서 던지면 애초에 세지 않으므로
         #   증감 짝이 맞고, 여기를 지났다면 아래 finally가 반드시 내린다.

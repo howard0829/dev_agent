@@ -32,7 +32,7 @@
 | `auth.ts:22,33` | 토큰을 `context.globalState`(디스크 평문 JSON)에 저장. VSCode 권장은 `SecretStorage` |
 | `ws-client.ts:126-132` | 토큰이 있으면 `${url}?token=${token}`. **`encodeURIComponent` 누락** — base64/JWT의 `+`·`=`가 깨진다 |
 | `ws-client.ts` (deps) | `require('ws')` = **Node WebSocket → 커스텀 헤더 사용 가능**. 브라우저 제약을 받지 않는다 |
-| `ws-client.ts:79-81` | 재연결 = burst 10회(최대 30s 백오프) → 이후 **60초 간격 무한 폴링** |
+| `ws-client.ts` `scheduleReconnect` | 재연결 = 자동 3회(1s·2s·4s) 후 **중단** — 이후는 사용자의 "재연결"만 (2026-09-28 이전엔 burst 10회 → 60초 간격 무한 폴링) |
 | `deepassist-vscode/src/executor/tool-executor.ts:1628-1696` | 공인 루트 + OS 저장소 + `NODE_EXTRA_CA_CERTS` + 확장 설정을 병합해 undici에 주입하는 **CA 병합 로직이 이미 검증되어 있다**(커밋 96b06ea). `wss` 전환 시 재사용 대상 |
 
 ### 1.2 통계 — 데이터는 흐르지만 아무데도 저장되지 않음
@@ -142,9 +142,15 @@ fastapi-users가 주는 등록/이메일 인증/비번 재설정/OAuth 라우터
 
 **(a) accept 전 403 거절은 클라이언트를 무한 재시도 루프에 빠뜨린다.**
 `accept()` 전 `WebSocketException`은 HTTP 403으로 나가고 Node `ws`는 `Unexpected server response: 403`만
-받는다. `ws-client.ts:79-81`의 정책상 미로그인 클라가 **60초 간격으로 서버를 영원히 두드린다.**
+받는다. 2026-09-28 이전의 정책(`ws-client.ts` `scheduleReconnect`: 60초 간격 무한 폴링)에서는 미로그인
+클라가 **서버를 영원히 두드렸다** — 지금은 자동 재연결이 3회 연속 실패에서 멈추므로 폭주는 없지만,
+403은 클라에게 "왜"를 주지 못한다는 문제는 그대로다.
 → 인증 실패는 **accept 후 `close(4401, 'unauthorized')`** 로 신호하고,
-클라는 4401 수신 시 **재연결 루프를 중단하고 로그인 UI를 띄운다.**
+클라는 4401 수신 시 **재연결을 예약하지 않고 로그인 UI를 띄운다.**
+
+> ⚠ **현재 서버는 사번이 없는 접속을 차단하지 않는다.** `_log_connection_identity`는 관측용이고
+> (§2.2(e)), 신원 미보고 접속은 로그만 같은 출처에서 30분에 한 줄로 줄인다(`ws/access_log.py`).
+> 차단은 이 문서의 로드맵이지 구현이 아니다 — 헤더는 클라가 만드는 값이라 인증 근거가 될 수 없다.
 
 **(b) 토큰 만료로 소켓을 끊으면 대화가 소실되고, 최악의 경우 bridge가 영구 대기한다.**
 `Session`/`Orchestrator`가 연결마다 생성되므로(`handler.py:35-37`) 재연결 = `sdk_session_id`·

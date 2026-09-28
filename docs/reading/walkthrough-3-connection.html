@@ -184,6 +184,11 @@ self.load.session_opened()                        # 부하 게이지: 동시 접
     이 정보는 관측용 라벨이며 인증 수단이 아니다. 헤더 값은 클라이언트가 생성한 문자열이므로 개행과 제어 문자를 제거하고 길이를 제한한다
     (제거하지 않으면 헤더에 줄바꿈을 삽입하여 위조된 로그 줄을 만들 수 있다). 값을 절단한 경우에는 <code>…</code>를 덧붙여 절단 사실을 표시하고,
     IP 항목에는 IP 형식의 값만 기록한다. 또한 부가 기능이 접속을 방해하지 않도록 처리 전체를 감싼다(위의 매니페스트 읽기와 동일한 처리).</p>
+    <p>사번이 없는 접속(<code>신원 미보고</code>)도 <b>그대로 받는다</b> — 차단은 설계 문서에만 있고 구현되지 않았다. 다만 그런
+    접속은 누구인지 가릴 수 없어 같은 줄이 로그를 도배하기 쉬우므로, 같은 출처(peer + 내부 IP)에서는 30분에 한 줄만 남기고
+    나머지는 세어 두었다가 다음 줄에 "N회 더 접속(로그 생략)"으로 붙인다(<code>ws/access_log.py</code>의
+    <code>RepeatSuppressor</code>, 2026-09-28). 이 억제기는 접속을 가로질러 세므로 <code>ServerLoad</code>처럼
+    <code>app.state</code>가 소유하고 handler가 생성자로 받는다.</p>
     <p><code>self.load</code>는 서버 전체의 동시 접속 수와 동시 turn 수를 집계하는 load gauge(<code>serverload.py</code>, 2026-09-14)이다.
     증가는 <code>try</code> 직전에, 감소는 <code>finally</code>의 첫 줄에 배치되어 있으며, 이렇게 하여야 증가와 감소가 정확히 대응한다. 이 장치는 7절에서 다시 다룬다.</p>
   </div>
@@ -278,23 +283,26 @@ self.load.session_opened()                        # 부하 게이지: 동시 접
   <span class="where">deepassist-vscode/src/connection/ws-client.ts <span class="sym">· scheduleReconnect</span></span>
 <pre><code>private scheduleReconnect(): void {
     this.clearReconnectTimer();                       // [R1] 기존 예약을 반드시 취소
-    let delay: number;
-    if (this.reconnectAttempts &lt; this.maxBurstAttempts) {
-        delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), this.burstMaxDelay);
-        this.reconnectAttempts++;                     // 1s,2s,4s,8s,16s,30s,30s…
-    } else {
-        delay = this.idlePollDelay;                   // 60초 간격 무한 재시도
-        this.isPolling = true;
-        if (!this.notifiedPollingOnce) { … 알림 한 번만 … }
+    if (this.reconnectAttempts &gt;= this.maxAutoAttempts) {   // 3회 연속 실패 — 멈춘다
+        this.autoReconnectHalted = true;              // 타이머를 걸지 않는다
+        this.notifyState();                           // UI: "자동 재연결 중단 — 클릭하여 재시도"
+        … showWarningMessage(…, '재연결') → manualReconnect() …
+        return;
     }
+    const delay = 1000 * Math.pow(2, this.reconnectAttempts);   // 1s, 2s, 4s
+    this.reconnectAttempts++;
     this.reconnectTimer = setTimeout(async () =&gt; { await this.connect(); }, delay);
 }</code></pre>
   <div class="say">
     <p>이는 exponential backoff라는 일반적인 기법으로, 실패가 거듭될수록 대기 시간을 2배씩 늘린다.
-    서버가 일시적으로 재시작 중이면 1초 뒤에 연결이 수립되지만, 서버가 실제로 중단된 경우에는 재시도를 반복하여도 효과가 없으므로 간격을 넓힌다.</p>
-    <p>10회 실패하면 60초 간격의 무기한 재시도로 전환한다. 재시도를 중단하지 않는 이유는
-    사용자가 자리를 비운 사이에 연결이 자동으로 복구되는 편이 사용자에게 유리하기 때문이다.
-    다만 알림은 한 번만 표시한다(<code>notifiedPollingOnce</code>).</p>
+    서버가 일시적으로 재시작 중이면 1초 뒤에 연결이 수립된다.</p>
+    <p>자동 시도는 <b>3회 연속 실패에서 멈춘다</b>(2026-09-28). 그 뒤에는 타이머가 없으므로 시간이 아무리 지나도
+    소켓을 새로 열지 않으며, 사용자가 채팅의 연결 상태나 알림의 "재연결" 버튼을 눌러
+    <code>manualReconnect()</code>를 호출하는 것만이 다시 시작시킨다. 성공(<code>onopen</code>)과 수동 재연결이
+    카운터를 0으로 되돌리므로 "연속" 실패만 센다.</p>
+    <p>이전 정책은 10회 backoff 뒤 60초 간격의 무기한 재시도였다. 자리를 비운 사이 자동으로 복구되는 이점은 있었지만,
+    서버가 오래 중단되었거나 주소가 틀린 클라이언트가 영원히 서버를 두드려 서버의 접속 로그에 같은 줄이
+    도배되었다. 그래서 "서버를 두드리지 않는 것"을 택했다.</p>
   </div>
   <div class="box risk">
     <b>[R1] 주석에 기록된 장애 사례: 재연결 시도의 중복 증가</b>
