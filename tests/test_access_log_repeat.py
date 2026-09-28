@@ -19,7 +19,13 @@ import logging
 from types import SimpleNamespace
 
 from deepassist.ws.access_log import RepeatSuppressor
-from deepassist.ws.handler import _log_connection_identity
+from deepassist.ws.handler import _log_identity_line, _read_identity
+
+
+def _log_connection_identity(ws, session, suppressor):
+    identity, peer = _read_identity(ws)
+    session.identity = identity
+    _log_identity_line(identity, peer, suppressor)
 
 
 # ── 억제기 자체 ───────────────────────────────────────────────────────────────

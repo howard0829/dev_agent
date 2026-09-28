@@ -300,7 +300,9 @@ barren 판정이 **실패한 시도를 산출물 활동으로** 센다. 그래�
    상태 클릭 · 알림의 "재연결" 버튼). ⚠ 60초 무한 폴링으로 되돌리지 말 것 — 주소가 틀리거나
    서버가 오래 죽은 클라가 영원히 두드려 서버 접속 로그를 도배했다(2026-09-28). 카운터는
    **성공(`onopen`)과 수동 재연결에서만** 0이 된다 — 다른 곳에서 초기화하면 "연속"이 깨진다.
-   `test/ws-reconnect.test.js`가 고정한다.
+   **서버의 거절(close `IDENTITY_REQUIRED_CLOSE_CODE`=4401, 사번 없음)은 실패가 아니라 답이다** —
+   `onclose`에서 코드를 보고 `rejected`만 세우고 재연결을 예약하지 않는다(시도 횟수도 안 센다).
+   코드는 서버 `ws/handler.py`와 한 세트(`tests/test_identity_gate.py`). `test/ws-reconnect.test.js`가 고정한다.
 
 heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다 — ping만 보내는 것은 감시가 아니다.
 그리고 이 앱 레벨 ping은 **세 keepalive 계층 중 하나일 뿐**이다(uvicorn 프로토콜 PING · 앱 ping ·

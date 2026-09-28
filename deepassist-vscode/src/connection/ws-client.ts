@@ -73,6 +73,16 @@ export interface WSMessage {
     payload: Record<string, any>;
 }
 
+/**
+ * 서버가 **사번 없는 접속을 거절**할 때의 close 코드. **서버 `ws/handler.py`의
+ * `IDENTITY_REQUIRED_CLOSE_CODE`와 한 세트**(`tests/test_identity_gate.py`가 대조).
+ *
+ * 이 코드로 닫히면 재연결을 예약하지 않는다 — 같은 헤더로 다시 붙어 봐야 같은 답이고, 서버
+ * 로그만 도배한다. 거절 이유는 close 직전의 `error` 프레임(code=identity_required)이 채팅·
+ * 토스트로 나른다. 다시 붙는 것은 사용자의 "재연결"(확장 업데이트·PC 확인 뒤)뿐이다.
+ */
+export const IDENTITY_REQUIRED_CLOSE_CODE = 4401;
+
 export interface WSRequest {
     type: MessageType;
     id: string;
@@ -86,6 +96,7 @@ export interface ConnectionInfo {
     reconnectAttempt: number;   // 이번 끊김 이후 **자동으로** 시도한 횟수 (성공·수동 재연결에서 0으로)
     maxAutoAttempts: number;    // 자동 재연결 상한 — 이만큼 연속 실패하면 멈춘다
     autoReconnectHalted: boolean; // 상한에 닿아 자동 재연결을 멈췄는지 (사용자의 "재연결"만 풀 수 있다)
+    rejected: boolean;          // 서버가 접속을 거절했는지(close 4401 — 사번 없음). 자동 재연결하지 않는다
     hasEverConnected: boolean;  // 세션 중 한 번이라도 성공한 적 있는지 (첫 실패 안내용)
 }
 
@@ -115,6 +126,7 @@ export class WSClient {
      */
     private readonly maxAutoAttempts = 3;
     private autoReconnectHalted = false;
+    private rejected = false;
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private pingTimer: ReturnType<typeof setInterval> | null = null;
     // ⚠ **송신 주기와 판정 주기를 같은 값으로 묶지 말 것.** 예전엔 30초 타이머 하나가 ping
@@ -176,6 +188,7 @@ export class WSClient {
             reconnectAttempt: this.reconnectAttempts,
             maxAutoAttempts: this.maxAutoAttempts,
             autoReconnectHalted: this.autoReconnectHalted,
+            rejected: this.rejected,
             hasEverConnected: this.hasEverConnected,
         };
     }
@@ -267,6 +280,7 @@ export class WSClient {
                     this.hasEverConnected = true;
                     this.reconnectAttempts = 0;
                     this.autoReconnectHalted = false;
+                    this.rejected = false;
                     this.lastError = '';
                     this.notifyState();
                     this.startPingPong();
@@ -286,7 +300,7 @@ export class WSClient {
                     }
                 };
 
-                sock.onclose = () => {
+                sock.onclose = (ev: any) => {
                     if (!isCurrent()) {
                         // 대체된 시도 — 프라미스를 반드시 정리한다(안 하면 connectPromise가
                         // 영원히 남아 이후 connect()가 모두 무응답이 된다).
@@ -294,8 +308,18 @@ export class WSClient {
                         return;
                     }
                     this.connected = false;
-                    this.notifyState();
                     this.stopPingPong();
+                    if (ev?.code === IDENTITY_REQUIRED_CLOSE_CODE) {
+                        // 서버의 거절이다 — 실패가 아니라 답이다. 재연결을 예약하지 않는다.
+                        // 이유(error 프레임)는 이미 채팅·토스트로 갔고, 여기서는 상태만 남긴다.
+                        this.rejected = true;
+                        this.lastError = '서버가 접속을 거절함 — 사번을 확인할 수 없음';
+                        this.logger?.log(`⛔ ${this.lastError} (close ${ev.code}${ev.reason ? ` ${ev.reason}` : ''})`);
+                        this.notifyState();
+                        // accept 뒤 거절이라 onopen이 먼저 resolve했다 — 여기서 reject할 프라미스는 없다.
+                        return;
+                    }
+                    this.notifyState();
                     this.scheduleReconnect();
                 };
 
@@ -580,6 +604,7 @@ export class WSClient {
         this.clearReconnectTimer();
         this.reconnectAttempts = 0;
         this.autoReconnectHalted = false;
+        this.rejected = false;
         this.stopPingPong();
         // [R3] 진행 중인 시도까지 확실히 버리고 새로 시작한다. 버린 시도의 프라미스는
         // 곧 reject되지만, connectPromise를 먼저 비워야 아래 connect()가 새 소켓을 만든다.

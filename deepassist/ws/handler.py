@@ -23,7 +23,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from .. import client_dist, config
 from ..orchestrator import Orchestrator
 from ..protocol import MessageType as MT
-from ..protocol import decode
+from ..protocol import decode, encode
 from .bridge import AsyncBridge, is_disconnect
 from ..serverload import ServerLoad
 from .access_log import RepeatSuppressor
@@ -131,6 +131,11 @@ _IDENTITY_IP_MAX_LEN = 64
 #   읽게 된다 — 실제로는 구버전 캐시 때문에 헤더가 통째로 빠진 것이었고, 그것을 가리는 수단이
 #   로그에 없어 클라 코드를 프로브로 태워 보고서야 알았다.
 _STATUS_WITHOUT_DETAIL = frozenset({"no-url", "no-account"})
+# 사번 없는 접속을 거절할 때의 close 코드·오류 코드. **클라 `ws-client.ts`의
+# `IDENTITY_REQUIRED_CLOSE_CODE`와 한 세트** — 클라는 이 코드를 보고 자동 재연결을 멈춘다.
+# 4000~4999는 애플리케이션 전용 대역(RFC 6455 §7.4.2). 4401 = "HTTP 401에 해당".
+IDENTITY_REQUIRED_CLOSE_CODE = 4401
+IDENTITY_REQUIRED_ERROR_CODE = "identity_required"
 # ⚠ **IP 자리에는 IP 모양만 넣는다.** 값은 클라가 만든 문자열이라, 제어문자를 지워도
 #   `내부IP 아무말이나`처럼 이름표를 단 임의 텍스트가 로그 줄에 들어올 수 있다. 정확한
 #   IP 검증(주소 파싱)까지 하지 않는 것은 의도다 — 여기서 하려는 일은 **인증이 아니라
@@ -199,12 +204,21 @@ def _format_where(identity: dict, peer: str) -> str:
     return f" ({' · '.join(parts)})" if parts else ""
 
 
-def format_identity_line(identity: dict, peer: str) -> str:
-    """접속 로그 한 줄. uvicorn의 `connection open` **바로 다음**에 찍힌다."""
+def format_identity_line(identity: dict, peer: str, *, rejected: bool = False) -> str:
+    """접속 로그 한 줄. uvicorn의 `connection open` **바로 다음**에 찍힌다.
+
+    `rejected`는 사번이 없어 거절한 접속 — 머리말이 `접속 거부`로 바뀐다. 받은 것과 거절한 것이
+    같은 줄로 보이면 "그 사용자가 쓰고 있다"로 오독한다.
+    """
     where = _format_where(identity, peer)
     emp_no = identity.get("emp_no", "")
     if not emp_no:
-        return f"접속 — 신원 미보고(구버전 확장 또는 조회 불가){where}"
+        head = "접속 거부" if rejected else "접속"
+        status = identity.get("status", "")
+        # 사번이 없는 이유는 둘이다 — 헤더 자체가 없거나(구버전 확장) 클라가 계정명을 못 알아냈거나
+        # (`no-account`). 거절 줄에서 이 둘이 갈려야 조치(업데이트 vs PC 확인)가 정해진다.
+        why = f"[{status}]" if status else "(구버전 확장 또는 헤더 누락)"
+        return f"{head} — 신원 미보고{why}{where}"
     name, dept, status, detail = (identity.get("name", ""), identity.get("dept", ""),
                                   identity.get("status", ""), identity.get("detail", ""))
     # ⚠ 사유는 status가 ok가 아닐 때 **항상** 붙인다 — 이것이 "왜 실패했나"의 유일한 단서이고,
@@ -247,17 +261,12 @@ def _unreported_identity_key(identity: dict, peer: str) -> tuple:
     return (peer, identity.get("client_ip", ""))
 
 
-def _log_connection_identity(ws, session, suppressor: RepeatSuppressor) -> None:
-    """신원을 세션에 보관하고 접속 로그를 남긴다.
+def _read_identity(ws) -> tuple[dict, str]:
+    """업그레이드 헤더의 신원과 소켓 peer. 읽기가 깨지면 **빈 신원**으로 돌려준다(경고 남김).
 
-    ⚠ **접속을 막지 않는다.** 관측용 부가 기능이므로 어떤 예외도 핸드셰이크로 번지지 않게
-      한다(`_read_manifest_safely`와 같은 취급). 사번이 없어도 마찬가지다 — 신원은 인증이
-      아니다(루트 `CLAUDE.md`). 차단 설계(`docs/design/auth-and-analytics.md` §2.2(a))는 미구현.
-
-    **신원 미보고 접속만** 같은 출처에 대해 창(`suppressor.interval`, 기본 30분)당 한 줄로
-    줄인다. 그런 클라가 재접속을 반복하면 누구인지도 모를 같은 줄이 로그를 도배해 다른
-    사용자의 줄을 밀어냈다(2026-09-28). 사번이 있는 접속은 종전대로 매번 남긴다 — 그 줄이
-    "누가 언제 붙었나"의 기록이고, 재접속 빈도 자체가 그 사용자의 문제를 가리키는 단서다.
+    ⚠ 빈 신원은 게이트(`identity_rejection`)에서 거절로 이어진다 — 즉 읽기 실패는 **닫힌 쪽으로**
+      떨어진다. 열린 쪽으로 떨어뜨리면 서버측 결함 하나가 게이트를 통째로 여는 구멍이 된다.
+      대신 트레이스백을 남겨 그 결함이 보이게 한다.
     """
     try:
         identity = read_client_identity(ws.headers)
@@ -265,8 +274,43 @@ def _log_connection_identity(ws, session, suppressor: RepeatSuppressor) -> None:
         client = getattr(ws, "client", None)
         if client is not None:
             peer = str(getattr(client, "host", "") or "")
-        session.identity = identity
-        line = format_identity_line(identity, peer)
+        return identity, peer
+    except Exception:            # noqa: BLE001
+        logger.warning("접속 신원 읽기 실패 — 신원 미보고로 취급한다", exc_info=True)
+        return {}, ""
+
+
+def identity_rejection(identity: dict, required: bool = True) -> str | None:
+    """접속 게이트. 거절이면 **사용자에게 보낼 문구**를, 통과면 None을 돌려준다.
+
+    기준은 하나 — **사번(`emp_no`)이 있는가.** 이름·부서·조회 상태는 보지 않는다: 디렉토리 조회는
+    실제 사원에게도 자주 실패하고(`timeout`·`http-401`·`no-url`), 그것으로 거절하면 관측 실패가
+    곧 장애가 된다. 사번은 클라가 OS 계정명에서 만들므로 없는 경우는 둘뿐이다 — 구버전 확장
+    (헤더 없음) · 계정명 미확인 PC(`no-account`). 문구는 그 둘을 갈라 다음 수를 알려준다.
+
+    ⚠ 이것은 **인증이 아니다.** 헤더는 클라가 만드는 값이라 위조를 막지 못한다
+      (`config.REQUIRE_IDENTITY` 주석 · `docs/design/auth-and-analytics.md` §2.2(e)).
+    """
+    if not required or identity.get("emp_no"):
+        return None
+    if identity.get("status") == "no-account":
+        return ("접속이 거부되었습니다 — 이 PC의 OS 계정명(사번)을 확인할 수 없습니다. "
+                "사번 계정으로 로그인된 PC에서 다시 연결하세요.")
+    return ("접속이 거부되었습니다 — 사번이 확인되지 않는 확장입니다. "
+            "DeepAssist 확장을 최신 버전으로 업데이트한 뒤 다시 연결하세요.")
+
+
+def _log_identity_line(identity: dict, peer: str, suppressor: RepeatSuppressor,
+                       *, rejected: bool = False) -> None:
+    """접속 로그 한 줄. 어떤 예외도 핸드셰이크로 번지지 않게 한다(`_read_manifest_safely`와 같은 취급).
+
+    **신원 미보고 접속만** 같은 출처에 대해 창(`suppressor.interval`, 기본 30분)당 한 줄로
+    줄인다. 그런 클라가 재접속을 반복하면 누구인지도 모를 같은 줄이 로그를 도배해 다른
+    사용자의 줄을 밀어냈다(2026-09-28). 사번이 있는 접속은 종전대로 매번 남긴다 — 그 줄이
+    "누가 언제 붙었나"의 기록이고, 재접속 빈도 자체가 그 사용자의 문제를 가리키는 단서다.
+    """
+    try:
+        line = format_identity_line(identity, peer, rejected=rejected)
         if not identity.get("emp_no"):
             admitted, skipped = suppressor.admit(_unreported_identity_key(identity, peer))
             if not admitted:
@@ -314,8 +358,32 @@ class WSHandler:
         self.load = load
         self.access_log = access_log
 
+    async def _reject(self, message: str) -> None:
+        """거절 통지 + 종료. 프레임이 안 나가도 close는 반드시 한다 — 게이트가 열리면 안 된다."""
+        try:
+            await self.ws.send_json(encode(MT.ERROR, {
+                "code": IDENTITY_REQUIRED_ERROR_CODE,
+                "message": message,
+            }))
+        except Exception:            # noqa: BLE001 — 이미 끊긴 소켓이면 통지는 포기, 종료는 진행
+            logger.debug("접속 거부 통지 실패(이미 끊김?)", exc_info=True)
+        with contextlib.suppress(Exception):
+            await self.ws.close(code=IDENTITY_REQUIRED_CLOSE_CODE, reason=IDENTITY_REQUIRED_ERROR_CODE)
+
     async def handle(self) -> None:
         await self.ws.accept()
+        # ── 접속 게이트: 사번 없는 접속은 여기서 끝난다 ──
+        # accept **뒤**에 거절하는 이유: accept 전 403은 클라에 "왜"를 주지 못하고(Node `ws`는
+        # `Unexpected server response: 403`뿐), 그러면 클라는 그냥 실패로 보고 재연결을 돈다.
+        # accept 후 `error` 프레임 + close(4401)이면 이유가 채팅·토스트에 닿고, 클라는 4401을
+        # 보고 자동 재연결을 예약하지 않는다(`docs/design/auth-and-analytics.md` §2.2(a)).
+        # 세션·부하 게이지·SDK 어느 것도 아직 만들지 않았으므로 회수할 것도 없다.
+        identity, peer = _read_identity(self.ws)
+        rejection = identity_rejection(identity, config.REQUIRE_IDENTITY)
+        if rejection is not None:
+            _log_identity_line(identity, peer, self.access_log, rejected=True)
+            await self._reject(rejection)
+            return
         bridge = AsyncBridge(self.ws)
         session = Session(bridge)
         orchestrator = Orchestrator()
@@ -343,7 +411,8 @@ class WSHandler:
         # 끝냈으므로 여기엔 I/O가 없다(헤더 읽기 + 정리뿐).
         # ⚠ `session_init` **뒤**에 두는 것이 의도다. accept 직후에 두면 이 줄이 핸드셰이크
         #   응답보다 앞서게 되는데, 부가 기능이 클라의 UI 준비를 앞지를 이유가 없다.
-        _log_connection_identity(self.ws, session, self.access_log)
+        session.identity = identity
+        _log_identity_line(identity, peer, self.access_log)
 
         # ⚠ 증가는 **try 바로 앞**이다. accept~여기 사이에서 던지면 애초에 세지 않으므로
         #   증감 짝이 맞고, 여기를 지났다면 아래 finally가 반드시 내린다.

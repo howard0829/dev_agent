@@ -338,23 +338,29 @@ def test_identity_is_stored_on_session_and_logged(caplog):
     ws = _FakeWS(_headers(emp_no="12345", name="홍길동", dept="개발1팀", status="ok"))
     session = _FakeSession()
     with caplog.at_level(logging.INFO, logger=handler.access_logger.name):
-        handler._log_connection_identity(ws, session, RepeatSuppressor())
+        identity, peer = handler._read_identity(ws)
+        session.identity = identity
+        handler._log_identity_line(identity, peer, RepeatSuppressor())
     assert session.identity["emp_no"] == "12345"
     (rec,) = [r for r in caplog.records if r.name == handler.access_logger.name]
     assert "홍길동" in rec.getMessage()
 
 
-def test_broken_websocket_object_does_not_block_connection(caplog):
-    """관측용 부가 기능이 접속을 막으면 안 된다 — 원인은 WARNING으로 드러낸다."""
+def test_broken_websocket_object_does_not_raise(caplog):
+    """읽기가 깨져도 예외가 핸드셰이크로 새면 안 된다 — 원인은 WARNING으로 드러낸다.
+
+    ⚠ 게이트가 켜져 있으면 빈 신원은 **거절**로 떨어진다(닫힌 쪽 — `tests/test_identity_gate.py`).
+      여기서 고정하는 것은 "막지 않는다"가 아니라 "던지지 않고 경고를 남긴다"다.
+    """
     class _Broken:
         @property
         def headers(self):
             raise RuntimeError("no headers here")
 
-    session = _FakeSession()
     with caplog.at_level(logging.WARNING, logger=handler.logger.name):
-        handler._log_connection_identity(_Broken(), session, RepeatSuppressor())   # 예외가 새면 실패다
-    assert any("신원 로깅 실패" in r.getMessage() for r in caplog.records)
+        identity, peer = handler._read_identity(_Broken())   # 예외가 새면 실패다
+    assert (identity, peer) == ({}, "")
+    assert any("신원 읽기 실패" in r.getMessage() for r in caplog.records)
 
 
 def test_ip_cap_fits_a_real_ipv6_with_zone():

@@ -126,3 +126,72 @@ test('멈춤 알림의 "재연결" 버튼이 수동 재연결을 실행한다', 
     await flush(); await flush();
     assert.equal(made.length, 5, '버튼 클릭 = manualReconnect → 소켓 1개 더');
 });
+
+// ── 서버의 거절(close 4401) ──────────────────────────────────────────────────
+//
+// 사번 없는 접속은 서버가 accept 뒤 error(identity_required)+close(4401)로 거절한다(2026-09-28).
+// 거절은 실패가 아니라 답이다 — 같은 헤더로 다시 붙어 봐야 같은 답이라 재연결을 예약하지
+// 않는다. 다시 붙는 것은 사용자의 "재연결"뿐이다.
+
+/** 열리자마자 4401로 닫히는 WebSocket — 서버 게이트의 거절을 흉내 낸다. */
+function rejectingWs(code = 4401) {
+    const made = [];
+    class FakeWS {
+        constructor(url, opts) {
+            made.push({ url, opts });
+            setImmediate(() => {
+                this.onopen?.();
+                this.onclose?.({ code, reason: 'identity_required' });
+            });
+        }
+        close() {}
+        terminate() {}
+        send() {}
+    }
+    return { FakeWS, made };
+}
+
+test('서버가 4401로 거절하면 재연결을 예약하지 않고 rejected를 UI에 알린다', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    t.mock.method(console, 'log', () => {});
+    const { FakeWS, made } = rejectingWs();
+    const { mod, vscode } = loadTs('connection/ws-client.ts', { ws: FakeWS });
+    vscode.__reset();
+    assert.equal(mod.IDENTITY_REQUIRED_CLOSE_CODE, 4401, '서버 handler.py와 한 세트');
+    const client = new mod.WSClient('ws://127.0.0.1:1');
+    const states = [];
+    client.onConnectionChange((info) => states.push(info));
+
+    await client.connect().catch(() => {});
+    await flush(); await flush();
+    const last = states[states.length - 1];
+    assert.equal(last.connected, false);
+    assert.equal(last.rejected, true, '거절됐다는 사실이 UI에 닿아야 한다');
+    assert.equal(last.reconnectAttempt, 0, '자동 시도를 세지도 않는다 — 실패가 아니다');
+
+    t.mock.timers.tick(10 * 60 * 1000);
+    await flush(); await flush();
+    assert.equal(made.length, 1, '거절 뒤에는 서버를 다시 두드리지 않아야 한다');
+
+    await client.manualReconnect();
+    await flush(); await flush();
+    assert.equal(made.length, 2, '수동 재연결만이 다시 시도한다');
+    assert.equal(states[states.length - 1].rejected, true, '또 거절되면 또 그렇게 보인다');
+});
+
+test('다른 코드로 닫히면 종전대로 자동 재연결한다 — 4401만 거절이다', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    t.mock.method(console, 'log', () => {});
+    const { FakeWS, made } = rejectingWs(1006);
+    const { mod, vscode } = loadTs('connection/ws-client.ts', { ws: FakeWS });
+    vscode.__reset();
+    const client = new mod.WSClient('ws://127.0.0.1:1');
+    const states = [];
+    client.onConnectionChange((info) => states.push(info));
+    await client.connect().catch(() => {});
+    await flush(); await flush();
+    assert.equal(states[states.length - 1].rejected, false);
+    t.mock.timers.tick(1000);
+    await flush(); await flush();
+    assert.equal(made.length, 2, '1초 뒤 자동 재연결 1회');
+});

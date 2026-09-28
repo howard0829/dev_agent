@@ -481,7 +481,9 @@ export async function activate(context: vscode.ExtensionContext) {
     // ── 접속 사용자 신원 ──
     // ⚠ **`connect()` 전에** 끝내야 첫 접속부터 헤더에 실린다(소켓 헤더는 열 때 한 번 정해진다).
     //   사번은 `os.userInfo()`라 스폰이 없고, 디렉토리 조회는 캐시가 있으면 즉시다 — 최초 설치
-    //   직후 한 번만 왕복(상한 3s)이 있다. 실패해도 그대로 접속한다(관측용 부가 기능이다).
+    //   직후 한 번만 왕복(상한 3s)이 있다. 조회(이름·부서)가 실패해도 그대로 접속한다 — 다만
+    //   **사번(OS 계정명)이 없으면 서버가 accept 뒤 close(4401)로 거절**하고 자동 재연결도
+    //   멈춘다(`ws-client.ts` IDENTITY_REQUIRED_CLOSE_CODE · 서버 DEEPASSIST_REQUIRE_IDENTITY).
     try {
         // ⚠ `wsUrl`을 넘기는 이유: 내부 IP를 **서버로 나가는 경로의 출발지 주소**로 정한다
         //   (인터페이스 목록에서 추측하지 않는다 — `util/identity.ts` `probeLocalIp`).

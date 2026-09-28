@@ -506,8 +506,9 @@
         if (!connected && turnRunning) markTurnInterrupted('서버 연결이 끊겼습니다');
 
         // 진행 펄스: 자동 재연결이 도는 동안만 (멈추면 펄스도 멈춘다 — 도는 척하지 않는다)
+        const rejected = !connected && !!info?.rejected;
         const halted = !connected && !!info?.autoReconnectHalted;
-        const isBurst = !connected && (info?.reconnectAttempt || 0) > 0 && !halted;
+        const isBurst = !connected && (info?.reconnectAttempt || 0) > 0 && !halted && !rejected;
         btn.classList.toggle('attempting', isBurst);
 
         // 텍스트
@@ -516,6 +517,9 @@
         if (connected) {
             label = '연결됨';
             title = '연결됨';
+        } else if (rejected) {
+            label = '접속 거부 — 사번 확인 필요 (클릭하여 재시도)';
+            title = `서버가 접속을 거절했습니다 — 사번을 확인할 수 없습니다\n확장을 업데이트하거나 사번 계정 PC인지 확인한 뒤 클릭하면 다시 시도\n\n${info.lastError || ''}`;
         } else if (halted) {
             label = '자동 재연결 중단 — 클릭하여 재시도';
             title = `${info.maxAutoAttempts}회 연속 실패해 자동 재연결을 멈췄습니다\n클릭하면 다시 시도\n\n마지막 오류: ${info.lastError || '알 수 없음'}`;

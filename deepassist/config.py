@@ -248,6 +248,14 @@ CORS_ORIGINS = [o.strip() for o in os.getenv("DEEPASSIST_CORS_ORIGINS", "*").spl
 #   기본값에서도 보인다. 새 진단 신호를 INFO로 넣으면 기본 배포에서 보이지 않는다는 뜻이니,
 #   "문제를 알리는" 로그는 WARNING으로 둘 것.
 LOG_LEVEL = os.getenv("DEEPASSIST_LOG_LEVEL", "WARNING").upper()
+
+# 접속 게이트 — **사번(`x-gtas-employee-no`)이 없는 접속을 거부한다**(2026-09-28 결정).
+# accept 후 `error` 프레임(code=identity_required) + close(4401)로 거절하고, 클라는 4401을 받으면
+# 자동 재연결을 예약하지 않는다(`docs/design/auth-and-analytics.md` §2.2(a)).
+# ⚠ 사번은 클라가 OS 계정명에서 만든 헤더라 **인증이 아니라 출입 통제**다 — 구버전 확장·계정명 미확인
+#   PC를 걸러내는 용도이지 위조를 막지 못한다. 위조까지 막으려면 같은 문서 §4 티어 0(토큰)이 필요하다.
+# 0이면 종전대로 사번 없는 접속도 받는다(로컬 개발·진단용).
+REQUIRE_IDENTITY = _bool("DEEPASSIST_REQUIRE_IDENTITY", True)
 # 위임 브리지 왕복 진단 로그. 켜면 request 진입·tool_result 수신을 INFO로 노출(왕복 추적),
 # 끄면 debug로 낮춰 볼륨을 억제한다(위임 호출마다 1줄이라 폴더 리뷰 시 과다). 기본 off.
 # 전체 DEBUG(LOG_LEVEL) 없이도 브리지 경로만 관측하고 싶을 때 사용.
