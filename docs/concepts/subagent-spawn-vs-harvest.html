@@ -113,7 +113,11 @@
       (사용자 신고의 직접 원인).</li>
     <li>그래서 <code>_end_gate</code>는 이제 <b>진행 중인 서브에이전트도 기다린다</b>(<code>agents</code>) —
       옛 "터미널 뒤엔 결과가 올 경로가 없다, 기다리지 않는다"(아래 §5)는 <b>첫 result에서 stdin을 닫던
-      옛 SDK</b> 동작이었다. 지금 SDK는 in-flight 태스크가 없을 때까지 stdin을 연다(claude-agent-sdk #1088).</li>
+      옛 SDK</b> 동작이었다. 지금 SDK는 in-flight 태스크가 없을 때까지 stdin을 연다(claude-agent-sdk #1088).
+      ⚠ <b>이것은 SDK 0.2.127부터다</b>(0.2.160에서 "결과 직전에 끝난 서브에이전트" 경합 보강). 그 아래 설치본은
+      위임 MCP 서버가 있으면 첫 result에서 stdin을 닫아 이 절의 수정이 통째로 무효가 된다 — 그래서
+      <code>requirements.txt</code> 하한을 0.2.160으로 올리고 기동 로그·<code>/api/health</code>의
+      <code>sdk_version</code>으로 설치본을 확인한다(2026-10-05).</li>
     <li>완료 알림에 깨어난 후속 <code>ResultMessage</code>는 "서브에이전트 산출물"이 아니라
       <b>모델이 종합한 최종 답변</b>이다 — <code>run()</code>이 그것으로 최종 답변을 <b>갱신</b>한다
       (아래 §6의 "터미널 이후 ResultMessage를 collected로 모은다"를 대체).</li>

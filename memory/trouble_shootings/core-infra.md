@@ -168,7 +168,9 @@ settings보다 우선해 살아남아, **"우리 모델명으로 남의 엔드�
 
 ### 해결
 - `orchestrator._build_options`에 **`setting_sources=[]`** 명시 — settings 파일을 하나도 로드하지 않는다.
-- `requirements.txt` 하한 `>=0.1.60`(`skills` 옵션이 있는 최소 계열).
+- `requirements.txt` 하한 `>=0.1.60`(`skills` 옵션이 있는 최소 계열). → 2026-10-05에 `>=0.2.160`으로
+  상향 — 백그라운드 서브에이전트 완료 알림 경로의 전제(첫 result 뒤 stdin 유지, 0.2.127+). 경위는
+  [orchestration.md](orchestration.md#서브에이전트-완료-인식-재검증--sdk-하한이-전제를-보장하지-않았고-ack-판정과-task_updated-처리에-구멍이-있었다).
 - 대가: `~/.claude/skills`·프로젝트 스킬은 탐색되지 않는다(내장 스킬만 사용).
 
 **검증**(SDK 0.2.128 + 가짜 `HOME`의 settings.json으로 프로브 서버 2대에 실측):

@@ -194,8 +194,8 @@ TOOL_MAX_TIMEOUT = float(os.getenv("DEEPASSIST_TOOL_MAX_TIMEOUT", "1800"))
 #     ① 프레임 하나가 정말로 크다(도구 출력 · 서브에이전트 결과 · 첨부가 큰 프롬프트)
 #     ② 0.1.6x 파서의 누적 desync — 파싱 불가 줄 하나 뒤로 모든 메시지가 한 버퍼에 쌓인다
 #   그래서 상한을 올리는 것과 **함께** 출력 크기를 계측한다(아래 TOOL_OUTPUT_WARN_CHARS).
-# ⚠ 검증(§11): `ClaudeAgentOptions.max_buffer_size`는 지원 하한(0.1.60)과 최신(0.2.x) SDK
-#   소스 양쪽에 존재함을 확인했다. 이름이 사라지면 `_build_options`가 TypeError로 즉시 드러난다
+# ⚠ 검증(§11): `ClaudeAgentOptions.max_buffer_size`는 옛 하한(0.1.60)·현 하한(0.2.160,
+#   2026-10-05 상향 — `requirements.txt`)·최신(0.2.163) SDK 소스 모두에 존재함을 확인했다. 이름이 사라지면 `_build_options`가 TypeError로 즉시 드러난다
 #   (조용히 무시되지 않는다 — dataclass 생성자라 오탈자가 곧바로 터진다).
 SDK_MAX_BUFFER_BYTES = max(
     1024 * 1024,        # SDK 기본값 아래로는 내리지 않는다 — 내리면 더 자주 끊긴다

@@ -15,7 +15,6 @@ import contextlib
 import dataclasses
 import json
 import logging
-import os
 import re
 import time
 
@@ -25,10 +24,10 @@ from .llm.env import AgentEnvSpec, MissingCredential, build_agent_env, redact_en
 from . import env_notes
 from .env_notes import session_context_note
 from .subagent import (
-    _SUBAGENT_ACK_SECONDS, _SUBAGENT_COLLECT_MAX_SECONDS,
+    _SUBAGENT_COLLECT_MAX_SECONDS,
     _SUBAGENT_HARVEST_TOOLS, _SUBAGENT_READ_TOOLS, _SUBAGENT_TOOL_NAMES,
     _NOTIFICATION_FOLLOWUP_SECONDS,
-    begin_subagent, emit_subagent_progress, end_subagent, note_background_ack,
+    begin_subagent, emit_subagent_progress, end_subagent, is_background_ack, note_background_ack,
     note_background_tasks, note_task_progress, note_task_started, note_task_terminal,
     reconcile_missing_agents,
 )
@@ -1164,13 +1163,13 @@ class Orchestrator:
                             logger.warning("모델 도구 실패(메인): %s — %s", failed, detail)
                     if not (tuid and tuid in session.active_agents):
                         continue
-                    # 즉시(<_SUBAGENT_ACK_SECONDS) 돌아온 성공은 완료가 아니라 백그라운드 스폰
-                    # ack다. 종료로 세면 active_agents가 비어 턴이 끝나고, 모델이 결과를 회수할
-                    # 기회를 잃는다 → 살려두어 _end_gate가 턴을 붙잡게 한다.
+                    # 백그라운드 스폰 ack는 완료가 아니다. 종료로 세면 active_agents가 비어 턴이
+                    # 끝나고(aclose로 에이전트가 죽는다), 모델이 결과를 회수할 기회를 잃는다
+                    # → 살려두어 _end_gate가 턴을 붙잡게 한다. 판정은 소요시간 하나가 아니라
+                    # task_started 바인딩·ack 문구·소요시간 셋이다(`subagent.is_background_ack`).
                     info = session.active_agents[tuid]
                     dur = time.monotonic() - info["start"]
-                    is_err = bool(getattr(block, "is_error", False))
-                    if not is_err and dur < _SUBAGENT_ACK_SECONDS:
+                    if is_background_ack(info, block, dur):
                         await note_background_ack(session, tuid)
                         continue
                     await end_subagent(session, tuid, result_block=block)

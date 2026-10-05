@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from . import __version__, client_dist, config
+from .subagent import installed_sdk_version, sdk_version_warning
 from .serverload import ServerLoad
 from .ws.access_log import RepeatSuppressor
 from .ws.handler import WSHandler
@@ -91,6 +92,16 @@ async def lifespan(app: FastAPI):
     logger.info(
         f"DeepAssist 시작 (port={config.DEEPASSIST_PORT}, model={config.DEEPASSIST_MODEL}, "
         f"base_url={config.ANTHROPIC_BASE_URL})")
+    # 설치된 SDK 버전은 **백그라운드 서브에이전트 완료 경로의 전제**다(`subagent.py` "SDK 버전 전제").
+    # 코드가 맞아도 설치본이 0.2.127 미만이면 2026-09-16 증상이 그대로 재발하므로, 기동 때 한 번
+    # 남기고 전제 미달이면 WARNING으로 올린다. 값은 app.state에 두어 /api/health가 그대로 돌려준다
+    # (SDK를 import하지 않고 배포판 메타데이터만 읽는다 — 미설치여도 부팅은 계속된다).
+    app.state.sdk_version = installed_sdk_version()
+    sdk_warning = sdk_version_warning(app.state.sdk_version)
+    if sdk_warning:
+        logger.warning("%s", sdk_warning)
+    else:
+        logger.info("claude-agent-sdk %s (서브에이전트 완료 알림 경로 전제 충족)", app.state.sdk_version)
     # 이전 실행이 비정상 종료했거나 회수를 보류한 세션 작업 디렉토리 정리.
     # 기동 시점엔 살아있는 세션이 없으므로 남은 것은 전부 잔여물이다(단일 인스턴스 전제).
     prune_agent_cwd()
@@ -137,6 +148,9 @@ async def health():
         "status": "ok",
         "service": "DeepAssist",
         "version": __version__,
+        # 설치 SDK 버전 — 서브에이전트 완료 알림 경로의 전제(0.2.127+)를 서버에 붙지 않고 확인한다.
+        # 미설치면 빈 문자열. ⚠ 필드 추가만(구버전 클라는 모르는 필드를 무시한다).
+        "sdk_version": getattr(app.state, "sdk_version", ""),
         "model": config.DEEPASSIST_MODEL,
         "anthropic_base_url": config.ANTHROPIC_BASE_URL,
         # 인증 모드는 진단에 유용하다(어느 경로로 나가는지). ⚠ 키 자체는 절대 노출하지 말 것.

@@ -6,6 +6,7 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-10-05 | [서브에이전트 완료 인식 재검증 — SDK 하한이 전제를 보장하지 않았고, ack 판정과 task_updated 처리에 구멍이 있었다](#서브에이전트-완료-인식-재검증--sdk-하한이-전제를-보장하지-않았고-ack-판정과-task_updated-처리에-구멍이-있었다) | 해결 (하한 0.2.160 + 기동 로그/health · `is_background_ack` · 터미널 updated 유예 마감) · ⚠ 실서버 SDK 버전 확인 필요 |
 | 2026-09-27 | [컨텍스트 한도 초과가 반복 — 지침은 전량 읽기를 시켰고 나눠 읽을 인자는 선언돼 있지 않았다](#컨텍스트-한도-초과가-반복--지침은-전량-읽기를-시켰고-나눠-읽을-인자는-선언돼-있지-않았다) | **완화** (지침 + 범위 인자 선언 + 이어 읽기 안내) · ⚠ **근본 원인(창 불일치, ADR-0009)은 남아 있다** |
 | 2026-09-16 | [백그라운드 서브에이전트가 다 끝나도 메인이 완료 알림을 영원히 기다림 — 종료 게이트가 첫 ResultMessage에서 프로세스를 닫았다](#백그라운드-서브에이전트가-다-끝나도-메인이-완료-알림을-영원히-기다림--종료-게이트가-첫-resultmessage에서-프로세스를-닫았다) | 해결 (알림 기반 종료 + 게이트 대기) |
 | 2026-09-03 | [SDK stdout 프레임 1MB 상한에 걸려 턴이 통째로 사망 — 그리고 아무도 그 사실을 말하지 않았다](#sdk-stdout-프레임-1mb-상한에-걸려-턴이-통째로-사망--그리고-아무도-그-사실을-말하지-않았다) | 부분 해결 (분류·표면·계측) · ⚠ **완화 포함 — 근본 상한은 남아 있다** |
@@ -34,6 +35,68 @@
 | 2026-07-29 | [백그라운드 서브에이전트 오인 + 위임 왕복 강제 취소(CancelledError)](#백그라운드-서브에이전트-오인--위임-왕복-강제-취소cancellederror) | P0-B/P1/P2 해결 · ⚠ **P0-A·P0-C는 오답**(위 항목에서 정정) |
 | 2026-07-28 | [서브에이전트를 스폰하고 턴이 조기 종료됨](#서브에이전트를-스폰하고-턴이-조기-종료됨) | 해결·커밋 `b0c50a9` |
 | 2026-07-26 | [모델 조기 `success` 종료 (GLM-5.2)](#모델-조기-success-종료-glm-52) | ⚠ **재해석 필요** — “모델 행동”으로 종결했으나 서브에이전트 ack 오인이 원인이었을 수 있다 |
+
+---
+
+## 서브에이전트 완료 인식 재검증 — SDK 하한이 전제를 보장하지 않았고, ack 판정과 task_updated 처리에 구멍이 있었다
+- **날짜** 2026-10-05 · **기준 커밋** `106ad6f+` · **선행** 2026-09-16 항목(아래) · 테스트
+  `tests/test_sdk_version_gate.py` · `tests/test_subagent_ack_detection.py` · `tests/test_subagent_task_updated.py`
+
+### 증상 (검증 요청)
+"완료된 서브에이전트를 인식하지 못하거나 결과를 잃어버리는 현상"의 2026-09-16 수정이 다양한 관점에서
+충분한지 재검증을 요청받았다. 신고된 재발은 없었고, 코드 읽기·SDK 소스/CHANGELOG 대조·가짜 세션 재현으로
+구멍 셋을 찾았다. 셋 다 **원래 증상(에이전트가 돌고 있는데 턴이 닫혀 aclose로 죽는다 / 턴이 끝나지
+않는다)**으로 이어진다.
+
+### 원인
+1. **SDK 버전 하한이 수정의 전제를 보장하지 않았다.** 수정의 전제 "첫 ResultMessage 뒤에도 SDK가 stdin을
+   열어 둔다"는 **0.2.127**부터다(SDK CHANGELOG: "no longer closes stdin on the first result frame when
+   background tasks are in flight"; 0.2.160이 "서브에이전트가 결과 직전에 끝난 경우"를 보강). 리포 하한은
+   `>=0.1.60`이었다. 0.1.50 설치본의 `wait_for_result_and_end_input`이 위임 MCP 서버가 있으면 첫 result
+   에서 `end_input()`하는 것을 소스로 확인했다 — 그 범위 설치본에서는 코드가 맞아도 증상이 그대로다.
+   서버는 설치 버전을 로그에 남기지 않았고 09-16 항목도 "서버 SDK 버전 미확인"으로 남겨 두었다.
+2. **스폰 ack를 소요시간 1.0s 하나로 판정했다.** ack ToolResult가 1.2s 뒤 도착하는 상황을 재현하자
+   `turn_agents={'done':1}`, `collected_outputs=['Async agent launched successfully…']`, `_end_gate → None`.
+   에이전트가 돌고 있는데 턴이 닫히고, 뒤에 온 진짜 알림은 "추적 밖"으로 버려졌다. `task_started`가 이미
+   task_id를 묶어 둔 사실을 판정에 쓰지 않았다. 서버 이벤트 루프 지연·다중 사용자 부하·CLI 지연이면
+   1.0s는 쉽게 넘는다.
+3. **터미널 `task_updated`만 오면 최대 1800s 기다렸다.** updated는 알림이 뒤따를 것을 전제로 무시했고,
+   알림 누락은 `background_tasks_changed` 대조에만 의존했다. 둘 다 없으면 게이트가 `agents`를 유지해
+   drain 무활동 예산까지 턴이 열려 있었다(재현). SDK CHANGELOG 0.2.101이 "알림 없이 task_updated로 끝나는
+   경우"를 명시한다 — 가정 밖이 아니라 알려진 경로다.
+
+### 해결
+1. `requirements.txt` 하한 **`>=0.2.160`**. `subagent.py`에 `_SDK_MIN_FOR_BG_NOTIFICATIONS=(0,2,127)`·
+   `_SDK_RECOMMENDED=(0,2,160)`·`installed_sdk_version()`(배포판 메타데이터만, SDK import 없음)·
+   `sdk_version_warning()`. `main.py` lifespan이 기동 때 버전을 남기고 전제 미달이면 WARNING,
+   `/api/health`에 `sdk_version` 필드 추가(추가만). 테스트가 requirements 하한 ≥ 코드 권고를 대조한다.
+2. `subagent.is_background_ack(info, result_block, dur)` — ① task_started가 **백그라운드**로 묶었다
+   (`task_id`+`background`; 포그라운드 `is_backgrounded=False`는 제외 — 동기 완료를 ack로 보면 영원히
+   산다) ② 본문이 **짧고**(≤400자) CLI 고유 스폰 확인 문구(`_BG_ACK_HINTS`: "async agent launched"·"you
+   will be notified"·"started in background") ③ 소요시간 < 1.0s. `_translate`·`end_subagent`가 같은 함수를
+   쓴다. ⚠ 첫 구현의 시그니처는 "launched successfully"·"running in the background" 같은 **일반 어구**였고
+   재검증에서 "Server launched successfully…"라는 동기 에이전트의 진짜 보고를 ack로 오판함을 재현했다
+   (그 에이전트는 영원히 살아 게이트가 안 풀린다) — CLI 고유 표현 + 길이 상한으로 좁혔다.
+3. `note_task_terminal`: 터미널 updated는 `terminal_seen_at`·`terminal_status`를 찍고,
+   `reconcile_missing_agents`가 유예(5s) 뒤 알림이 없으면 `incomplete`로 마감(사유에 status 명시).
+   `missing_since`와 독립 신호 — live 목록이 다시 보여도 되돌아가지 않는다. 알림이 유예 안에 오면 종전과
+   같다(done + summary).
+
+### 검증
+- 음성 대조: 수정 전 `subagent.py`·`orchestrator.py`·`requirements.txt`로 새 테스트 3파일을 돌려 실패 확인
+  (ack 늦은 도착 → done으로 셈 · 터미널 updated → 유예 뒤에도 `agents` · 하한 0.1.60 < 권고).
+- 기존 `test_subagent_notifications.py`(27)·`test_subagent_lifecycle.py` 전부 통과 — ack 즉시 판정·
+  updated 즉시 미마감·live 목록 대조 등 종전 계약 유지.
+- ⚠ **미확인**: 실서버 설치 SDK 버전(기동 로그 `claude-agent-sdk x.y.z` 또는 `/api/health`의 `sdk_version`
+  으로 확인할 것). 하한 상향 뒤 옵션 kwarg 호환(§11)은 SDK 스모크로 재확인 필요. ack 문구는 CLI 2.1.272
+  실측 형태이고 바뀌면 ①③이 받는다.
+
+### 교훈 (재발 방지)
+- **"수정했다"의 전제가 외부 버전에 있으면 그 버전을 하한으로 못 박고 기동 때 확인한다.** 09-16 수정은
+  SDK 동작 변경 위에 서 있었는데 하한은 다른 이유(skills 옵션)로 정해진 옛 값이었다.
+- **단일 임계값 판정은 부하에서 깨진다.** 관측 가능한 독립 근거가 둘 이상 있으면 함께 쓴다(시간 + 바인딩 + 문구).
+- **"X가 뒤따른다"는 가정에는 상한을 둔다.** updated → notification이 정상 순서여도, 안 오는 경우의 종료
+  시각이 1800s면 그것은 안전망이 아니라 멈춤이다.
 
 ---
 

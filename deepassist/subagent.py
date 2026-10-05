@@ -13,14 +13,70 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
 import logging
+import re
 import time
 
 from .protocol import MessageType as MT
 from .ws.session import Session
 
 logger = logging.getLogger(__name__)
+
+# ── SDK 버전 전제 ─────────────────────────────────────────────────────────────
+# 백그라운드 서브에이전트의 완료는 **같은 CLI 프로세스 안에서** `task_notification`으로 돌아온다.
+# 그 전제는 "SDK가 첫 ResultMessage 뒤에도 stdin을 열어 둔다"인데, 이것은 SDK **0.2.127**부터다
+# (CHANGELOG: "no longer closes stdin on the first result frame when background tasks are in
+# flight"). 0.2.160이 "서브에이전트가 결과 직전에 끝난 경우"를 한 번 더 보강했다. 그 아래 버전
+# (0.1.50 실측 `wait_for_result_and_end_input`: 첫 result에서 `end_input()`)은 위임 MCP 서버가
+# 있으면 첫 결과에서 stdin을 닫고, CLI는 턴이 끝나면 종료되어 **에이전트가 죽고 알림은 영영 오지
+# 않는다** — 2026-09-16에 고친 증상이 코드가 맞아도 서버 설치본 하나로 통째로 재발한다.
+# 그래서 하한을 `requirements.txt`에 두고(`tests/test_sdk_version_gate.py`가 대조), 기동 시 설치
+# 버전을 로그와 `/api/health`에 남긴다 — "붙어 있는 서버가 그 전제를 만족하는가"를 보기 위함.
+_SDK_DIST_NAME = "claude-agent-sdk"
+_SDK_MIN_FOR_BG_NOTIFICATIONS = (0, 2, 127)
+_SDK_RECOMMENDED = (0, 2, 160)
+_VERSION_RE = re.compile(r"^\s*v?(\d+)\.(\d+)(?:\.(\d+))?")
+
+
+def installed_sdk_version() -> str:
+    """설치된 SDK 배포판 버전 문자열. 미설치·판정 불가면 빈 문자열(SDK를 import하지 않는다)."""
+    try:
+        return importlib.metadata.version(_SDK_DIST_NAME)
+    except Exception:  # noqa: BLE001 — 미설치(PackageNotFoundError) 포함, 부팅을 막지 않는다
+        return ""
+
+
+def parse_version(text: str | None) -> tuple[int, int, int] | None:
+    """`0.2.127` → (0, 2, 127). 해석 불가면 None."""
+    m = _VERSION_RE.match(text or "")
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+
+
+def sdk_version_warning(version: str | None) -> str:
+    """설치 SDK가 완료 알림 경로의 전제를 만족하지 않으면 경고 문구, 만족하면 빈 문자열.
+
+    - 미설치/해석 불가 → 경고(전제를 확인할 수 없다 — "없다"와 "모른다"는 다르지만 둘 다 알린다).
+    - `_SDK_MIN_FOR_BG_NOTIFICATIONS` 미만 → 경고(증상 재발 확정).
+    - 그 이상 `_SDK_RECOMMENDED` 미만 → 경고(권고 미만 — 결과 직전 종료 경합이 남아 있다).
+    """
+    parsed = parse_version(version)
+    if parsed is None:
+        return (f"⚠ claude-agent-sdk 버전을 확인할 수 없다(설치 '{version or '없음'}'). 백그라운드 "
+                f"서브에이전트 완료 알림은 SDK {'.'.join(map(str, _SDK_MIN_FOR_BG_NOTIFICATIONS))}+ 를 "
+                "전제로 한다 — `pip install -r requirements.txt`로 맞출 것.")
+    if parsed < _SDK_MIN_FOR_BG_NOTIFICATIONS:
+        return (f"⚠ claude-agent-sdk {version}는 첫 ResultMessage에서 stdin을 닫는다 — 백그라운드 "
+                f"서브에이전트가 턴 종료와 함께 죽고 완료 알림이 오지 않는다(2026-09-16 증상 재발). "
+                f"{'.'.join(map(str, _SDK_RECOMMENDED))}+ 로 올릴 것(`pip install -r requirements.txt`).")
+    if parsed < _SDK_RECOMMENDED:
+        return (f"⚠ claude-agent-sdk {version}는 완료 알림 경로는 되지만 권고 "
+                f"{'.'.join(map(str, _SDK_RECOMMENDED))} 미만이다 — 서브에이전트가 결과 직전에 끝나면 "
+                "후속 턴이 'Stream closed'로 실패할 수 있다(SDK CHANGELOG 0.2.160).")
+    return ""
 
 # 서브에이전트 스폰 도구명. v2.1.63에서 Task → Agent로 개명됐다(§11 미검증) — 두 이름을
 # 모두 사전승인·감시해 SDK 버전에 관계없이 동작하게 한다.
@@ -66,6 +122,21 @@ _SUBAGENT_QUIET_SECONDS = 180.0
 #   (백그라운드)로 뜨는데 우리는 False(동기)로 읽어 ack를 완료로 오인한다 — 2026-07-29
 #   P0-C가 바로 이 실수를 했고, 그래서 같은 증상이 계속 재발했다. **관측된 소요시간**으로 판정한다.
 _SUBAGENT_ACK_SECONDS = 1.0
+# ⚠ 소요시간 **하나로만** 판정하지 않는다(2026-10-05 검증에서 재현). ack ToolResult가 1.0s를 넘겨
+#   도착하면(서버 이벤트 루프 지연·다중 사용자 부하·CLI 지연) 그것이 "완료"로 세어져 ack 문구가
+#   산출물로 저장되고 게이트가 풀린다 — 에이전트가 돌고 있는데 턴이 닫히고 aclose로 죽는, 바로 그
+#   원래 증상이다. 그래서 `is_background_ack`는 셋을 본다: ① `task_started`가 이미 이 호출을
+#   백그라운드 태스크로 묶었는가 ② 본문이 CLI의 스폰 확인 문구인가 ③ 소요시간. 하나라도 맞으면 ack.
+# CLI가 백그라운드 스폰 ToolResult에 싣는 문구(실측 2026-09-16 "Async agent launched successfully…
+# You will be notified when it completes"; 옛 형태 "Agent … started in background"). ⚠ 검증(§11) —
+# 문구가 바뀌면 ①③이 받는다.
+# ⚠ **CLI 고유 표현만** 넣는다. "launched successfully"·"running in the background" 같은 일반 어구는
+#   서버를 띄우라고 맡긴 동기 서브에이전트의 **진짜 보고**("Server launched successfully")에도 나온다 —
+#   그걸 ack로 보면 그 에이전트가 영원히 살아 게이트가 안 풀린다(검증 중 발견, 2026-10-05). 같은 이유로
+#   본문 길이 상한을 둔다: ack는 한두 문장이고 실제 보고는 길다.
+_BG_ACK_HINTS = ("async agent launched", "agent launched successfully",
+                 "you will be notified", "started in background")
+_BG_ACK_MAX_CHARS = 400
 
 # (폐기 2026-09-16) 옛 "서버 수집 모드"의 무활동 창. 터미널 ResultMessage 뒤에 오는 ResultMessage를
 # "서브에이전트 산출물"로 보고 모으던 경로였는데, 실측(CLI 2.1.272)으로 그것은 **완료 알림에 깨어난
@@ -137,6 +208,28 @@ def _stringify_tool_result(content) -> str:
     return str(content).strip()
 
 
+def is_background_ack(info: dict, result_block, dur: float) -> bool:
+    """이 Agent ToolResult가 **완료가 아니라 백그라운드 스폰 ack**인가.
+
+    셋 중 하나면 ack다(위 `_BG_ACK_HINTS` 주석):
+    ① `task_started`가 이 호출을 **백그라운드** 태스크로 묶어 두었다(`task_id`·`background`) —
+       완료는 그 태스크의 알림으로 온다. ⚠ `background=False`(포그라운드 태스크)는 제외한다 —
+       동기 실행의 진짜 완료 ToolResult를 ack로 오판하면 그 에이전트가 영원히 살아 있게 된다.
+    ② 본문이 **짧고**(`_BG_ACK_MAX_CHARS`) CLI의 스폰 확인 문구(`_BG_ACK_HINTS`)를 담았다 — 긴 본문은
+       일반 어구가 우연히 섞인 진짜 보고일 수 있어 보지 않는다.
+    ③ 소요시간이 `_SUBAGENT_ACK_SECONDS` 미만이다(종전 판정 — ①②가 없는 옛 CLI용 폴백).
+    실패(is_error)는 어느 경우에도 ack가 아니다.
+    """
+    if result_block is None or bool(getattr(result_block, "is_error", False)):
+        return False
+    if info.get("task_id") and info.get("background"):
+        return True
+    text = _stringify_tool_result(getattr(result_block, "content", None)).lower()
+    if text and len(text) <= _BG_ACK_MAX_CHARS and any(h in text for h in _BG_ACK_HINTS):
+        return True
+    return dur < _SUBAGENT_ACK_SECONDS
+
+
 # ── 서브에이전트 라이프사이클 (흐름제어 관측 — 정의·통제는 SDK 몫) ──
 def subagent_label(block) -> str:
     """Agent ToolUseBlock에서 표시용 이름을 뽑는다(§11: input 스키마 미검증 → 방어적)."""
@@ -171,7 +264,8 @@ async def begin_subagent(session: Session, block) -> None:
     requested_bg = inp.get("run_in_background", "(생략)") if isinstance(inp, dict) else "(?)"
     session.active_agents[aid] = {"name": label, "start": time.monotonic(),
                                   "tool_count": 0, "background": False, "acked": False,
-                                  "task_id": None, "missing_since": None}
+                                  "task_id": None, "missing_since": None,
+                                  "terminal_seen_at": None, "terminal_status": None}
     detail = ""
     if isinstance(inp, dict):
         detail = str(inp.get("description") or inp.get("prompt") or "").strip().replace("\n", " ")[:120]
@@ -214,8 +308,8 @@ async def end_subagent(session: Session, aid: str, result_block=None,
     # 즉시 돌아온 성공 결과 = 완료가 아니라 **백그라운드 스폰 ack**다. 이걸 done으로 세면
     # "서브에이전트 4개(done=4)인데 응답은 예고문"이라는 모순된 로그가 나오고, 실제로는
     # 검토 결과가 모델 컨텍스트에 들어오지 않은 채 턴이 끝난다.
-    is_ack = (result_block is not None and not is_err and not incomplete and notified is None
-              and dur < _SUBAGENT_ACK_SECONDS)
+    is_ack = (result_block is not None and not incomplete and notified is None
+              and is_background_ack(info, result_block, dur))
     if notified is not None:
         status = _BG_TASK_TERMINAL.get(str(notified), "incomplete")
         session.turn_notifications += 1
@@ -327,7 +421,8 @@ async def note_task_started(session: Session, data: dict) -> None:
             .strip().splitlines()[0][:60]
         session.active_agents[aid] = {"name": label, "start": time.monotonic(), "tool_count": 0,
                                       "background": True, "acked": True, "task_id": task_id,
-                                      "missing_since": None}
+                                      "missing_since": None,
+                                      "terminal_seen_at": None, "terminal_status": None}
         session.turn_agents_spawned += 1
         logger.info("서브에이전트 시작(task_started, 스폰 호출 미관측 — 재개/외부 스폰): %s "
                     "(id=%s, task=%s, type=%s)", label, aid, task_id, task_type)
@@ -373,13 +468,30 @@ async def note_task_terminal(session: Session, data: dict, *, source: str) -> No
 
     둘 다 오면(실측: updated 직후 notification) 먼저 온 쪽이 마감하고 뒤는 무시된다(pop 멱등).
     ⚠ `task_updated`는 summary가 없다 — notification이 뒤따르는 것이 정상 순서이므로, updated는
-       **status가 터미널이어도 마감하지 않고** notification을 기다린다. notification이 끝내 오지
-       않는 경우는 `background_tasks_changed` 대조(`reconcile_missing_agents`)가 받는다.
+       **status가 터미널이어도 즉시 마감하지 않고** notification을 기다린다. 다만 **영원히는
+       아니다**: `terminal_seen_at`을 찍어 `reconcile_missing_agents`가 유예(`_BG_RECONCILE_GRACE_SECONDS`)
+       뒤 `incomplete`로 마감한다. 예전엔 `background_tasks_changed` 대조에만 의존해, 둘 다 오지 않으면
+       drain 무활동 예산(1800s)까지 턴이 열려 있었다(2026-10-05 검증에서 재현). SDK CHANGELOG 0.2.101이
+       "알림 없이 task_updated로 끝나는 경우"를 명시한다 — 가정 밖이 아니라 알려진 경로다.
     """
     if not isinstance(data, dict):
         return
     if source == "task_updated":
-        return                                    # 위 docstring — notification이 산출물을 든다
+        patch = data.get("patch") if isinstance(data.get("patch"), dict) else {}
+        status = data.get("status") or patch.get("status")
+        if str(status) not in _BG_TASK_TERMINAL:
+            return                                # 진행 중 상태 변경 — 관심 없음
+        aid = _find_agent(session, tool_use_id=data.get("tool_use_id"), task_id=data.get("task_id"))
+        if aid is None:
+            return
+        info = session.active_agents[aid]
+        if info.get("terminal_seen_at") is None:
+            info["terminal_seen_at"] = time.monotonic()
+            info["terminal_status"] = str(status)
+            logger.info("서브에이전트 task_updated 터미널(status=%s): %s (id=%s, task=%s) — 완료 알림을 "
+                        "%.0fs 기다린 뒤 없으면 미완 마감", status, info["name"], aid,
+                        info.get("task_id"), _BG_RECONCILE_GRACE_SECONDS)
+        return                                    # notification이 산출물(summary)을 든다
     status = data.get("status")
     aid = _find_agent(session, tool_use_id=data.get("tool_use_id"), task_id=data.get("task_id"))
     if aid is None:
@@ -418,16 +530,26 @@ def note_background_tasks(session: Session, data: dict) -> None:
 
 
 async def reconcile_missing_agents(session: Session) -> int:
-    """live 목록에서 유예 시간 넘게 빠져 있는데 알림이 안 온 서브에이전트를 `incomplete`로 마감.
+    """알림이 안 온 서브에이전트를 유예 뒤 `incomplete`로 마감. 근거는 둘 중 하나다.
 
+    - live 목록(`background_tasks_changed`)에서 유예 시간 넘게 빠져 있다(`missing_since`).
+    - 터미널 `task_updated`를 봤는데 유예 시간 안에 `task_notification`이 오지 않았다
+      (`terminal_seen_at`). 둘은 독립 신호다 — live 목록이 다시 그 태스크를 보여 `missing_since`가
+      지워져도 터미널 updated는 되돌아가지 않는다.
     `_end_gate` 폴링에서 부른다. 반환값은 마감한 수(로그·테스트용).
     """
     now = time.monotonic()
     ended = 0
     for aid, info in list(session.active_agents.items()):
         ms = info.get("missing_since")
+        ts = info.get("terminal_seen_at")
         if ms is not None and now - ms >= _BG_RECONCILE_GRACE_SECONDS:
-            await end_subagent(session, aid, incomplete=True,
-                               reason="background_tasks_changed 목록에서 사라졌으나 종료 알림 없음")
-            ended += 1
+            reason = "background_tasks_changed 목록에서 사라졌으나 종료 알림 없음"
+        elif ts is not None and now - ts >= _BG_RECONCILE_GRACE_SECONDS:
+            reason = (f"task_updated(status={info.get('terminal_status')}) 뒤 "
+                      f"{_BG_RECONCILE_GRACE_SECONDS:.0f}s 안에 완료 알림 없음")
+        else:
+            continue
+        await end_subagent(session, aid, incomplete=True, reason=reason)
+        ended += 1
     return ended

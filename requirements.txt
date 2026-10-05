@@ -18,11 +18,19 @@ python-dotenv>=1.0
 # ── Core agent ──
 # Claude Code를 라이브러리로 감싼 SDK. 내부에 native 바이너리 동봉.
 # 미설치 시에도 서버는 부팅되고 user_message에서만 sdk_missing을 반환한다(지연 import).
-# ⚠ 하한 0.1.60 — `skills` 옵션이 있는 최소 계열(0.1.50에는 없어 _build_options가 TypeError).
-# 그리고 0.1.70+ 는 `skills`를 주면 `setting_sources`를 **["user","project"]로 자동 설정**한다
-# (스킬 탐색용). 그 부작용으로 ~/.claude/settings.json 의 env가 LLM 접속을 덮으므로,
-# _build_options가 `setting_sources=[]`를 명시해 끈다 — 둘은 한 세트다.
-claude-agent-sdk>=0.1.60
+# ⚠ 하한 0.2.160 — **백그라운드 서브에이전트 완료 경로의 전제**다(2026-10-05 상향, 종전 0.1.60).
+#   완료는 같은 CLI 프로세스 안의 task_notification으로만 돌아오는데, SDK가 첫 ResultMessage 뒤에도
+#   stdin을 열어 두는 것은 0.2.127부터고(CHANGELOG "no longer closes stdin on the first result frame
+#   when background tasks are in flight"), 0.2.160이 "서브에이전트가 결과 직전에 끝난 경우"를 보강했다.
+#   그 아래(0.1.50 실측)는 위임 MCP 서버가 있으면 첫 결과에서 stdin을 닫아 에이전트가 죽고 알림이
+#   오지 않는다 — 2026-09-16에 고친 증상이 설치본 하나로 재발한다. 기동 로그·/api/health의
+#   `sdk_version`으로 확인하고, 상수는 `deepassist/subagent.py` `_SDK_MIN_FOR_BG_NOTIFICATIONS`·
+#   `_SDK_RECOMMENDED`가 들고 있다(`tests/test_sdk_version_gate.py`가 이 줄과 대조).
+# 종전 하한의 근거도 유지된다: 0.1.60은 `skills` 옵션이 있는 최소 계열(0.1.50에는 없어
+#   _build_options가 TypeError). 0.1.70+ 는 `skills`를 주면 `setting_sources`를 **["user","project"]로
+#   자동 설정**한다(스킬 탐색용). 그 부작용으로 ~/.claude/settings.json 의 env가 LLM 접속을 덮으므로,
+#   _build_options가 `setting_sources=[]`를 명시해 끈다 — 둘은 한 세트다.
+claude-agent-sdk>=0.2.160
 
 # ══════════════════════════════════════════════════════════════════
 # 이하 문서 RAG(리포 루트 rag/ — 서버직접 지식 도구) 전용.

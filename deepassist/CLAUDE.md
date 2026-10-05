@@ -27,6 +27,13 @@
   ⚠ 노브를 만지면 **`.env(.sample)` → `config.py` → `subagent.py`의 `_SUBAGENT_TOOL_NAMES`와
   `_SUBAGENT_HARVEST_TOOLS`를 한 세트로 → `orchestrator._build_options` + `prompts.py`(회수 지시)**
   까지 함께 간다. 스폰만 승인하면 모델이 결과를 못 읽어 "결과가 모이는 대로 정리하겠다"로 끝난다.
+  ⚠ **완료 알림 경로는 SDK 버전이 전제다** — 첫 ResultMessage 뒤에도 stdin을 열어 두는 것은
+  claude-agent-sdk 0.2.127+(권고 0.2.160). 그 아래 설치본은 위임 MCP 서버가 있으면 첫 결과에서 stdin을
+  닫아 **코드가 맞아도 에이전트가 턴과 함께 죽는다**(2026-10-05 검증, 0.1.50 소스로 확인). 하한은
+  `requirements.txt`, 상수는 `subagent.py` "SDK 버전 전제", 설치본은 기동 로그·`/api/health`의
+  `sdk_version`. 하한을 바꾸면 `tests/test_sdk_version_gate.py`가 대조한다.
+  ⚠ **스폰 ack 판정은 `subagent.is_background_ack` 한 곳** — task_started 바인딩·CLI 문구·소요시간
+  셋 중 하나. 시간 임계(1.0s)만 보던 시절엔 부하로 ack가 늦게 오면 완료로 세어 게이트가 풀렸다.
 - `subagent.py` · `turn_summary.py` · `transcript.py` · `env_notes.py` — orchestrator에서 떼어낸
   네 덩어리. 서브에이전트(상수 + 라이프사이클 관측) / 턴 종료 요약과 barren 판정 /
   트랜스크립트 jsonl 폴백 회수 / 모델에게 줄 환경 안내 문구.
