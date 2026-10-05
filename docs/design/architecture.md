@@ -338,5 +338,5 @@ options = ClaudeAgentOptions(
 
 - Plan Mode·리뷰 파이프라인(`finding_added` 등) 재도입 여부.
 - subagents 활용 범위.
-- skills 레지스트리 위치(서버 디렉토리 vs 원격 배포).
+- skills 레지스트리 위치(서버 디렉토리 vs 원격 배포). → 설계안 [`skills-ui.html`](skills-ui.html)(plugins 경로 · 사용자 스킬은 PC 원본+세션 사본 · 입력창 앞 칩, 2026-10-05 개정 3 · 코드 대조·부작용 점검 완료 · 실측 전).
 - 멀티유저 동시성·vLLM 큐잉 정책.
