@@ -153,11 +153,13 @@
   <b>리랭커 비활성 시의 동작: 오류 없는 정밀도 저하</b>
   <p><code>rerank_documents</code>는 리랭커가 설정되어 있지 않거나 호출이 실패하면
   원본 순서의 상위 8개를 그대로 반환한다. 검색은 계속 동작하며 정밀도만 저하된다.</p>
-  <p>이러한 유형의 실패는 오류가 발생하지 않아 인지되지 않으므로 가장 위험하다.
-  따라서 <code>rag/config.py</code>는 서버 기동 시 다음과 같이 경고한다.</p>
-  <pre><code>"⚠️ 리랭커가 꺼져 있습니다(RERANKER_URL·RERANKER_MODEL 중 빈 값). 검색은 동작하지만
- Ensemble 순서 그대로 상위 top_k를 쓰므로 정밀도가 떨어집니다 — .env를 확인하세요."</code></pre>
-  <p>주석은 그 의도를 다음과 같이 밝히고 있다. “이 리포에서 반복된 ‘조용히 성능만 나빠지는’ 부류의 사고를 막기 위함.”</p>
+  <p>리랭커는 2026-10-05부터 <b>기본 비활성</b>이다(운영 결정 — <code>.env.sample</code>의 <code>RERANKER_URL</code>·<code>RERANKER_MODEL</code>이 빈 값).
+  종전에는 켜 두는 것이 기본이어서 꺼진 상태를 WARNING으로 경고하였으나, 이제 비활성은 기본 상태이므로
+  기동 로그에 어떠한 고지도 남기지 않는다(<code>_startup_warnings()</code>에는 옛 로컬 모델 경로 경고만 남아 있다).</p>
+  <p><code>.env</code>를 비웠는데도 리랭커가 호출되고 실패한다는 보고가 있었다. <code>start.sh</code>는 <code>.env</code>를 <code>source</code>로 export하므로
+  줄을 지우거나 주석 처리하면 셸에 남은 옛 값이 그대로 살아남고, python-dotenv도 이미 있는 환경변수를 덮지 않는다.
+  끄려면 값을 비운 줄을 남겨 두어야 한다. 프로세스가 실제로 어떤 값으로 기동되었는지 확인해야 하면
+  <code>rag.config.RERANKER_URL</code>을 직접 본다.</p>
 </div>
 
 <div class="box risk">

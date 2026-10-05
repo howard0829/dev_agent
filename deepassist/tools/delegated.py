@@ -8,6 +8,7 @@ tool_request를 위임하고 tool_result를 기다린 뒤 결과를 SDK 루프�
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -365,6 +366,142 @@ _RANGE_INT_ARGS: dict[str, tuple[str, ...]] = {
 }
 
 
+# ── 내장 도구 인자명 별칭 ─────────────────────────────────────────────────────
+# 실측(2026-10-05): 모델이 Claude Code **내장 Read의 인자명** `offset`/`limit`으로 위임 read를
+# 불렀다. 스키마에 없는 인자인데 MCP 입력 검증은 `additionalProperties`를 막지 않아 그대로
+# 통과했고(실제 SDK 0.1.50 + mcp 1.26으로 재현), 서버의 `_clamp_range_args`도 클라
+# `tool-executor.read()`도 그 이름을 몰라 **매번 1~500줄**을 돌려줬다. 오류도 로그도 없었다 —
+# 위임 로그는 `file_path`만 찍었다. 모델은 내장 도구의 인자명으로 학습돼 있으므로 "선언된 이름만
+# 쓰라"는 지침은 지켜지지 않는다. 같은 뜻의 이름은 여기서 **정식 이름으로 접는다.**
+#
+# 의미 보존 확인:
+#   read.offset  — 내장 Read의 "읽기 시작할 줄 번호"(1 기준, 0은 1로 취급) == start_line.
+#                  0은 `_as_positive_int`가 버려 처음부터 읽는다 — 내장 동작과 같다.
+#   read.limit   — 내장 Read의 "읽을 줄 수" == max_lines(서버 상한은 그대로 적용).
+#   grep.glob    — 내장 Grep의 파일 필터 glob == include.
+#   grep.head_limit — 내장 Grep의 결과 상한 == max_matches.
+# ⚠ 뜻이 **같을 때만** 등재한다. 내장 Grep의 `-i`(대소문자 무시)·`output_mode`·`-A/-B/-C`는
+#   클라 grep에 대응이 없어 접을 곳이 없다 — `_drop_unknown_args`가 버리고 **결과에 알린다**
+#   (조용히 버리면 모델은 "대소문자 무시로 검색했는데 없다"고 믿는다).
+_BUILTIN_ARG_ALIASES: dict[str, dict[str, str]] = {
+    "read": {"offset": "start_line", "limit": "max_lines"},
+    "grep": {"glob": "include", "head_limit": "max_matches"},
+}
+
+# 버려도 모델에게 알릴 필요가 없는 인자 — 내장 Bash의 `description`(UI 표시용 설명)처럼
+# 실행 의미가 없는 것. 그 밖의 미선언 인자는 의미 손실일 수 있어 결과에 알린다.
+_SILENT_EXTRA_ARGS: frozenset[str] = frozenset({"description"})
+
+# 스키마에 선언돼 있지 않지만 **클라 tool-executor가 받는** 인자 — 버리면 안 된다(종전엔 그대로
+# 클라에 닿아 동작했다 — 여기서 빠지면 **조용한 회귀**다. 출처는 `tool-executor.ts`의 각 handler
+# 시그니처·`args.*` 읽기; 클라에 인자를 추가하면 여기도 같은 커밋에서).
+#   bash.timeout       — 서버가 매 요청에 실어 보내고(`_delegate`), 모델이 명시한 값은 존중한다
+#                        (`tests/test_missing_path_tracking.py::test_bash_keeps_explicit_timeout`).
+#                        ⚠ 미확인 위험: 내장 Bash의 `timeout`은 **밀리초**다. 모델이 그 단위로 보내면
+#                        클라가 1800초로 clamp한다. 실측 전이라 바꾸지 않는다 — 로그의 `timeout` 값으로
+#                        관측되면 그때 단위를 정한다.
+#   edit.replace_all   — 내장 Edit과 같은 뜻, 클라 `edit()`이 `args.replace_all`로 전체 치환한다.
+#   web_search.max_results — 클라 `webSearch()`가 1~20으로 clamp해 쓴다(ADR-0010 "아직 선언하지 않았다").
+_CLIENT_EXTRA_ARGS: dict[str, frozenset[str]] = {
+    "bash": frozenset({"timeout"}),
+    "edit": frozenset({"replace_all"}),
+    "web_search": frozenset({"max_results"}),
+}
+
+
+def _short(value: Any, limit: int = 80) -> str:
+    """로그용 값 요약. 모델이 엉뚱한 이름으로 큰 본문을 보내면(`write`의 `text=<10KB>`) 그 값을
+    `%r`로 통째 찍는 한 줄이 로그를 밀어낸다 — 길면 자른다."""
+    text = repr(value)
+    return text if len(text) <= limit else text[:limit] + f"…(+{len(text) - limit}자)"
+
+
+def _declared_args(mcp_name: str) -> frozenset[str]:
+    """레지스트리 스키마가 선언한 인자 이름. 단순 dict(`{"command": str}`)와 JSON Schema 모두."""
+    spec = next((t for t in registry.DELEGATED if t.mcp_name == mcp_name), None)
+    if spec is None:
+        return frozenset()
+    params = spec.params
+    return frozenset(params.get("properties", params).keys())
+
+
+def _fold_builtin_aliases(mcp_name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """내장 도구 인자명을 정식 이름으로 접는다. 새 dict를 돌려준다.
+
+    정식 이름이 **함께** 왔으면 그쪽이 이긴다(별칭은 버린다) — 둘이 다를 때 어느 쪽이 모델의
+    의도인지 알 수 없고, 선언된 이름이 더 신뢰할 수 있다.
+    """
+    aliases = _BUILTIN_ARG_ALIASES.get(mcp_name)
+    if not aliases:
+        return args
+    out = dict(args)
+    for alias, canonical in aliases.items():
+        if alias not in out:
+            continue
+        value = out.pop(alias)
+        if canonical in out:
+            logger.info("내장 인자명 무시 ← %s.%s=%s (정식 인자 %s가 함께 옴)",
+                        mcp_name, alias, _short(value), canonical)
+            continue
+        logger.info("내장 인자명 접음 ← %s.%s=%s → %s", mcp_name, alias, _short(value), canonical)
+        out[canonical] = value
+    return out
+
+
+def _drop_unknown_args(mcp_name: str, args: dict[str, Any],
+                       seen: set[str] | None = None) -> tuple[dict[str, Any], list[str]]:
+    """스키마에 없는 인자를 버리고 (새 dict, 알려야 할 인자 이름들)을 돌려준다.
+
+    클라 tool-executor는 모르는 인자를 어차피 무시한다 — 여기서 버리는 것은 동작을 바꾸지
+    않고 **보이게** 만들 뿐이다: 서버 로그에 남고, `_SILENT_EXTRA_ARGS`가 아니면 호출부가
+    결과 본문에 "이 인자는 무시됐다"를 덧붙여 모델이 의미 손실을 안다.
+    스키마엔 없지만 클라가 받는 인자(`_CLIENT_EXTRA_ARGS`)는 그대로 둔다.
+
+    로그 수위: 같은 (도구, 인자)는 **세션당 첫 번째만 WARNING**, 이후는 INFO(`seen`이 그 기억 —
+    `Session.seen_unknown_args`, 연결 단위). 모델이 습관적으로 `output_mode`를 실어 보내면 사용자마다
+    grep 호출 수만큼 같은 줄이 찍힌다 — 한 번은 보여야 하고(기본 로그 레벨이 WARNING이다), 반복은
+    소음이다(`ws/access_log.py`의 억제와 같은 이유).
+    """
+    declared = _declared_args(mcp_name)
+    if not declared:
+        return args, []
+    declared = declared | _CLIENT_EXTRA_ARGS.get(mcp_name, frozenset())
+    out = dict(args)
+    noisy: list[str] = []
+    for name in list(out):
+        if name in declared:
+            continue
+        value = out.pop(name)
+        if name in _SILENT_EXTRA_ARGS:
+            logger.info("미선언 인자 버림 ← %s.%s=%s", mcp_name, name, _short(value))
+            continue
+        key = f"{mcp_name}.{name}"
+        first = seen is None or key not in seen
+        if seen is not None:
+            seen.add(key)
+        (logger.warning if first else logger.info)(
+            "⚠ 미선언 인자 버림 ← %s.%s=%s — 클라 도구에 대응 인자가 없다(의미 손실 가능)%s",
+            mcp_name, name, _short(value), "" if first else " · 이 세션에서 반복")
+        noisy.append(name)
+    return out, noisy
+
+
+def _unknown_args_hint(mcp_name: str, dropped: list[str]) -> str:
+    """버린 미선언 인자를 모델에게 알리는 문구. 받는 인자 목록을 함께 준다 — 다음 수가 되게."""
+    if not dropped:
+        return ""
+    accepted = ", ".join(sorted(_declared_args(mcp_name)))
+    note = ""
+    if mcp_name == "grep" and "-i" in dropped:
+        note = (" 이 grep은 **대소문자를 구분한다** — 무시하려면 패턴에서 `[Ff]oo`처럼 "
+                "직접 표현하라.")
+    return (
+        f"\n\n⚠ {_BASH_HINT_MARKER} 이 도구에 없는 인자를 무시했다: {', '.join(dropped)}. "
+        f"결과는 그 인자 **없이** 실행된 것이다.{note}\n"
+        f"이 도구가 받는 인자: {accepted}."
+    )
+
+
 def _as_positive_int(value: Any) -> int | None:
     """모델이 준 값을 양의 정수로 읽는다. 읽을 수 없으면 None(그 인자는 버린다).
 
@@ -472,17 +609,105 @@ def _read_continuation_hint(output: str) -> str:
     )
 
 
+# ── 같은 검색 반복 · 빈 검색 연속 감지 ───────────────────────────────────────
+# 실사용 신고(2026-10-05): 모델이 grep을 패턴만 조금씩 바꾸며(또는 같은 인자로) 거듭 부르다 턴이
+# 중단됐다. 서버에는 이를 보는 장치가 없었다 — 반복 감지는 "없는 경로"(`_track_missing_path`)와
+# Bash 실패 유형(`_maybe_bash_hint`)뿐이고, grep은 결과가 0건이어도 `success=True`라 아무 안내도
+# 붙지 않았다. 성공한 grep은 pattern조차 로그에 남지 않아(`_LOG_KEYS` 참조) 사후에 무엇을 반복
+# 했는지도 볼 수 없었다. 같은 근거로(도구 결과는 그 순간에 읽힌다) 결과 본문에 안내를 붙인다.
+# ⚠ 턴을 끊지 않는다 — 판단은 모델 몫이고, 끊으면 그것이 또 하나의 "조용한 중단"이 된다.
+_SEARCH_TOOLS: frozenset[str] = frozenset({"grep", "glob"})
+# 워크스페이스를 바꿀 수 있는 도구 — 이 뒤의 같은 검색은 **반복이 아니다**(결과가 달라질 수 있다).
+_MUTATING_TOOLS: frozenset[str] = frozenset({"write", "edit", "bash"})
+# 서버가 채워 넣는 인자 — 동일 호출 판정에서 뺀다(모델이 보낸 것이 아니다).
+_SERVER_OWNED_ARGS: frozenset[str] = frozenset({"max_lines", "timeout"})
+# 몇 번째 **동일 호출**부터 안내할 것인가. 2회째 = 첫 반복.
+_REPEAT_CALL_THRESHOLD = 2
+# 결과 없는 검색이 **연속** 몇 회면 안내할 것인가. 2~3회의 빈 검색은 정상적인 탐색이다.
+_EMPTY_SEARCH_THRESHOLD = 3
+# ⚠ 클라 tool-executor가 실제로 만드는 문구다(`grep()`·`globFiles()`의 0건 반환). 클라 포맷을
+#   바꾸면 **같은 커밋에서** 여기도 고칠 것 — 어긋나면 빈 검색 감지가 조용히 사라진다.
+_EMPTY_SEARCH_HINTS = ("일치하는 결과가 없습니다", "일치하는 파일이 없습니다")
+
+
+def _call_key(mcp_name: str, args: dict[str, Any]) -> str:
+    """동일 호출 판정 키 — 도구명 + 모델이 보낸 인자(정렬·정규화 뒤). 별칭은 이미 접혀 있다."""
+    sent = {k: v for k, v in args.items() if k not in _SERVER_OWNED_ARGS}
+    return f"{mcp_name}:{json.dumps(sent, sort_keys=True, ensure_ascii=False, default=str)}"
+
+
+def _looks_like_empty_search(output: str) -> bool:
+    first = (output or "").split("\n", 1)[0]
+    return any(h in first for h in _EMPTY_SEARCH_HINTS)
+
+
+def _track_search_repeat(session: Session, mcp_name: str, args: dict[str, Any],
+                         output: str) -> str:
+    """성공한 검색(grep/glob)의 반복·빈 결과 연속을 세고, 임계를 넘으면 안내 문구를 돌려준다.
+
+    안내는 **하나만** 붙인다 — 동일 호출 반복이 더 구체적이므로 먼저 본다.
+    """
+    key = _call_key(mcp_name, args)
+    repeats = session.turn_repeat_calls.get(key, 0) + 1
+    session.turn_repeat_calls[key] = repeats
+    empty = _looks_like_empty_search(output)
+    session.turn_empty_searches = session.turn_empty_searches + 1 if empty else 0
+    shown = {k: args[k] for k in ("pattern", "include", "path") if k in args}
+
+    if repeats >= _REPEAT_CALL_THRESHOLD:
+        logger.warning("⚠ 동일 검색 반복 %d회 — %s %s. 결과에 반복 중단 안내를 주입한다.",
+                       repeats, mcp_name, shown)
+        what = "비어 있다" if empty else "위에 있다"
+        # ⚠ 계수는 **턴 단위·세션 공유**다 — 병렬 서브에이전트가 같은 검색을 하면 서로의 호출이
+        #   반복으로 센다(MCP handler는 어느 에이전트가 불렀는지 모른다). 그래서 "네가 이미 받았다"고
+        #   단정하지 않고 "이 결과를 쓰라"로 쓴다 — 어느 에이전트에게든 맞는 말이다.
+        return (
+            f"\n\n⚠ {_BASH_HINT_MARKER} 이번 턴에 **같은 인자의 검색이 {repeats}번째**다"
+            f"(병렬 서브에이전트의 호출을 포함한다). 그 사이 파일을 바꾸지 않았으므로 결과는 같다 — "
+            f"지금 받은 이 결과가 그것이다({what}). **같은 호출을 다시 하지 마라.**\n"
+            "1) 결과가 비었으면 패턴을 바꾸지 말고 **전제를 바꿔라**: 그 이름이 정말 있는지 "
+            "glob으로 파일부터 찾거나, 더 짧은 부분 문자열로 한 번만 검색하라.\n"
+            "2) 결과가 있었으면 그것으로 다음 단계(read·edit·답변)로 넘어가라.\n"
+            "3) 찾는 것이 없다는 결론에 이르렀으면 그 사실을 사용자에게 알려라 — 더 두드리는 것은 "
+            "답이 아니다."
+        )
+    if empty and session.turn_empty_searches >= _EMPTY_SEARCH_THRESHOLD:
+        logger.warning("⚠ 빈 검색 연속 %d회 — %s %s. 결과에 탐색 전환 안내를 주입한다.",
+                       session.turn_empty_searches, mcp_name, shown)
+        return (
+            f"\n\n⚠ {_BASH_HINT_MARKER} 결과 없는 검색이 **연속 {session.turn_empty_searches}회**다. "
+            "패턴을 조금씩 바꿔 계속 두드리지 마라.\n"
+            "1) 이 grep은 **대소문자를 구분**하고 정규식이다 — 괄호·점·대괄호는 이스케이프해야 "
+            "글자 그대로 맞는다. 가장 짧은 확실한 부분 문자열로 **한 번만** 더 검색하라.\n"
+            "2) 대상 파일이 있는지부터 확인하라: mcp__deepassist__glob(pattern=\"**/<이름 일부>*\").\n"
+            "3) 그래도 없으면 **존재하지 않는다는 것이 결론**이다 — 추측으로 채우지 말고 사용자에게 "
+            "알리고 필요한 정보를 물어라."
+        )
+    return ""
+
+
+# 위임 로그에 남길 인자 — 경로만 찍던 시절엔 grep/glob이 **무엇을** 검색했는지, read가 **어느
+# 구간**을 요청했는지 사후에 볼 수 없었다(2026-10-05 신고 두 건 모두 로그로는 보이지 않았다).
+_LOG_KEYS = ("file_path", "path", "pattern", "include", "start_line", "end_line")
+
+
+def _log_args(args: dict[str, Any]) -> dict[str, Any]:
+    return {k: args[k] for k in _LOG_KEYS if k in args}
+
+
 async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> dict:
     """위임 공통 처리 — tool_request 전송 → tool_result 대기 → 부수효과 반영."""
     client_tool = config.CLIENT_TOOL_NAME.get(mcp_name, mcp_name)
     args = _normalize_path_args(args)      # 백슬래시 경로 → 슬래시 (Windows 방어)
+    args = _fold_builtin_aliases(mcp_name, args)        # offset→start_line 등 내장 인자명 접기
+    args, dropped_args = _drop_unknown_args(mcp_name, args, session.seen_unknown_args)  # 미선언 인자는 버리고 알린다
     args = _clamp_range_args(mcp_name, args)   # 범위 인자 정리 + 서버 상한(ADR-0010)
     if mcp_name == "bash" and not args.get("timeout"):
         # 명령 실행 상한의 SSOT는 **서버 config**다. 클라 tool-executor는 `args.timeout`이
         # 없으면 자기 기본값으로 끊는데, 그 값이 서버 상한보다 짧던 시절(120s vs 300s)
         # **서버가 아직 180초를 더 기다려 줄 빌드·테스트가 클라 쪽에서 먼저 죽었다.**
         # 두 곳에 상수를 따로 적어 두면 조용히 어긋나므로 매 요청에 실어 보낸다
-        # (클라는 받은 값을 1~1800s로 clamp한다).
+        # (클라는 받은 값을 1~1800s로 clamp한다). 모델이 명시한 값은 존중한다(`_CLIENT_EXTRA_ARGS`).
         args["timeout"] = int(config.TOOL_TIMEOUT)
     if session.turn_done:
         # 턴이 끝난 뒤(agent_complete 발송 후)에도 위임 요청이 온다 = SDK가 aclose 이후에도
@@ -491,8 +716,7 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
         # 파일 탐색·빌드가 계속 돌고**, 그 부수효과가 다음 턴의 수정 목록에 섞여 들어간다.
         # → 클라로 보내지 않고 여기서 끊는다. 에이전트는 오류를 받고 멈춘다.
         logger.warning("⚠ 턴 종료 후 위임 도구 호출 차단 — %s %s "
-                       "(SDK가 aclose 후에도 살아있음, §11)",
-                       client_tool, {k: args[k] for k in ("file_path", "path") if k in args})
+                       "(SDK가 aclose 후에도 살아있음, §11)", client_tool, _log_args(args))
         return _text("턴이 이미 종료되었습니다. 이 요청은 실행되지 않았습니다 "
                      "(사용자에게 전달되지 않는 작업).", is_error=True)
     if mcp_name == "read":
@@ -503,7 +727,7 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
             logger.info("도구 위임 우회 → Read (서버 스풀): %s", spool)
             spool_call = await _emit_tool_start(session, "Read", {"file_path": spool})
             return await _read_server_spool(session, spool, spool_call)
-    logger.info("도구 위임 → %s %s", client_tool, {k: args[k] for k in ("file_path", "path") if k in args})
+    logger.info("도구 위임 → %s %s", client_tool, _log_args(args))
     # 도구별 "{tool} 실행" status_update는 보내지 않는다 — 확장이 이 메시지를 Output 채널에
     # 매번 logger.log 하고 채팅에도 라인으로 렌더해 중복 출력됐다. 도구 호출 기록은
     # 아래 tool_call_update가 이미 담당한다.
@@ -527,7 +751,7 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
         # 재전파**해야 취소 semantics가 보존된다(ws-transport 교훈). 클라 통지(tool_cancel)와
         # 지각 결과 흡수는 bridge/handler가 담당하므로 여기선 원인만 남긴다.
         logger.warning("도구 위임 취소 ← %s (턴 종료/중지로 handler 취소) %s",
-                       client_tool, {k: args[k] for k in ("file_path", "path") if k in args})
+                       client_tool, _log_args(args))
         # 카드를 pending으로 남기지 않는다. ⚠ 여기서 await를 쓰면 통지가 나가지 못한다.
         _emit_tool_end_cancelled(session, call_id, client_tool, args,
                                  preview="⏹ 중지되었습니다(도구 실행 취소).")
@@ -548,9 +772,7 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
     # (평시엔 success/실패 플래그만 남아 "폴더 리뷰 Read 실패" 같은 근본 원인을 못 봤다.)
     if not success:
         logger.warning("도구 실패 상세 ← %s %s: %s",
-                       client_tool,
-                       {k: args[k] for k in ("file_path", "path", "pattern") if k in args},
-                       output[:500] or "(빈 응답)")
+                       client_tool, _log_args(args), output[:500] or "(빈 응답)")
         # 같은 경로를 반복해서 두드리는 중이면 결과에 안내를 덧붙인다(위 _track_missing_path).
         output += _track_missing_path(session, mcp_name, args, output)
         if mcp_name == "bash":
@@ -562,6 +784,16 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
     elif mcp_name == "read":
         # 파일의 일부만 읽혔으면 이어 읽는 법을 그 자리에 붙인다. 성공/실패 판정은 바꾸지 않는다.
         output += _read_continuation_hint(output)
+    elif mcp_name in _SEARCH_TOOLS:
+        # 같은 검색의 반복·빈 검색의 연속을 세어 임계를 넘으면 안내를 붙인다(위 _track_search_repeat).
+        output += _track_search_repeat(session, mcp_name, args, output)
+    if mcp_name in _MUTATING_TOOLS:
+        # 워크스페이스가 바뀌었을 수 있다 — 이 뒤의 같은 검색은 반복이 아니다. **성공·실패 무관**:
+        # exit≠0으로 끝난 bash(테스트 실패 등)도 파일을 바꾼 뒤일 수 있다. 오탐 쪽이 손해다.
+        session.turn_repeat_calls.clear()
+        session.turn_empty_searches = 0
+    # 모델이 보낸 미선언 인자를 버렸으면 알린다 — 성공·실패 무관(실패 원인이 그 인자일 수 있다).
+    output += _unknown_args_hint(mcp_name, dropped_args)
     # 부수효과 누적 + 수정 파일 diff 즉시 발송 (지각 결과 흡수와 같은 경로 — session이 SSOT)
     await session.apply_side_effects(result.get("side_effects") or {}, op=client_tool)
 

@@ -188,6 +188,16 @@ class Session:
         # 사실을 알려주지 않아 모델이 같은 경로를 계속 두드렸다. 반복을 세어
         # tools/delegated._track_missing_path가 결과에 안내를 붙인다(턴 단위 초기화).
         self.turn_failed_paths: dict[str, int] = {}
+        # 이번 턴의 **같은 검색(grep/glob) 반복** 수 — {도구+인자 키: 호출 수} — 와 **결과 없는
+        # 검색의 연속** 수. 실사용 신고(2026-10-05): 모델이 grep을 패턴만 바꾸며 거듭 부르다 턴이
+        # 중단됐는데 서버는 이를 볼 장치가 없었다(0건도 success라 아무 안내가 없었다).
+        # tools/delegated._track_search_repeat가 세고 임계부터 결과에 안내를 붙인다. write/edit/bash
+        # 뒤에는 비운다(워크스페이스가 바뀌면 같은 검색도 반복이 아니다). 턴 단위 초기화.
+        self.turn_repeat_calls: dict[str, int] = {}
+        self.turn_empty_searches: int = 0
+        # 이 연결에서 한 번이라도 버린 미선언 도구 인자 — {"grep.-i", …}. 같은 것은 세션당 한 번만
+        # WARNING으로 남기기 위한 기억이라 **턴이 바뀌어도 비우지 않는다**(`_drop_unknown_args`).
+        self.seen_unknown_args: set[str] = set()
         # ── 진행 표시(설계안 progress-streaming.html Phase 1) ──
         # 실행 중인 위임 도구 — {call_id: {"tool": 도구명, "start": monotonic}}.
         # `tool_call_start`를 보낸 뒤 완료 이벤트를 보낼 때까지 남는다. 턴이 끝날 때
@@ -385,6 +395,8 @@ class Session:
         self.turn_tool_uses = {}
         self.turn_failed_tool_ids = set()
         self.turn_failed_paths = {}
+        self.turn_repeat_calls = {}
+        self.turn_empty_searches = 0
         self.turn_sdk_session_ids = set()
         self.collected_outputs = []
         self.turn_notifications = 0

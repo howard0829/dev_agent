@@ -66,6 +66,9 @@ class FakeSession:
         self.turn_done = False
         self.turn_tool_calls = 0
         self.turn_failed_paths: dict[str, int] = {}
+        self.turn_repeat_calls: dict[str, int] = {}
+        self.turn_empty_searches = 0
+        self.seen_unknown_args: set[str] = set()
         self.sdk_session_ids: set[str] = set()
         self.open_tool_calls: dict[str, dict] = {}
         self._seq = 0

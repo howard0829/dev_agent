@@ -29,9 +29,14 @@ knowledge 도구가 깨진다:**
 **둘 다 HTTP로 나간다.** 임베딩은 `langchain_openai.OpenAIEmbeddings`(`.env EMBEDDING_URL`·
 `EMBEDDING_MODEL`), 리랭커는 `.env RERANKER_URL`·`RERANKER_MODEL`에 `requests`로 직접 POST한다.
 ⚠ **Ollama 임베딩과 로컬 sentence-transformers CrossEncoder는 폐기됐다 — 되살리지 말 것.**
-**리랭커는 켜 두는 것이 기본이다.** `.env`가 비면 리랭킹만 건너뛰고 검색은 그대로 돌지만
-정밀도가 떨어지므로, 그 상태를 기동 로그에서 알린다(`config._startup_warnings()`) — 오류 없이
-성능만 나빠지는 상태를 조용히 두지 않기 위함.
+**리랭커는 기본 비활성이다**(2026-10-05 운영 결정 — `.env.sample`의 `RERANKER_URL`·`RERANKER_MODEL`이
+빈 값). 둘 다 채우면 켜진다. 꺼져 있으면 리랭킹만 건너뛰고 Ensemble 순서 상위 top_k를 쓴다.
+**꺼져 있다는 사실은 기동 로그에 남기지 않는다**(사용자 결정 — 종전엔 "켜 두는 것이 기본"이라 WARNING
+이었다; `tests/test_rag_config.py::test_disabled_reranker_is_silent`가 고정). 프로세스가 실제로 어떤
+값으로 떴는지 확인해야 하면 `rag.config.RERANKER_URL`을 직접 본다.
+⚠ **끄려면 빈 값으로 두되 줄을 지우거나 주석 처리하지 말 것** — `start.sh`가 `.env`를 `source`로
+export하므로 줄이 없으면 셸에 남은 옛 값이 살아남고, python-dotenv도 이미 있는 환경변수를 덮지 않는다.
+"비웠는데 리랭커가 호출되고 실패한다"는 신고의 유력 후보가 이것이다(`memory/trouble_shootings/rag.md`).
 
 - ⚠ **두 URL은 모양이 다르다.** `EMBEDDING_URL`은 base URL(라이브러리가 `/embeddings`를 붙인다),
   `RERANKER_URL`은 우리가 POST하는 전체 경로. 섞으면 404.

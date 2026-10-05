@@ -135,6 +135,8 @@ def build_delegated_server(session):
 <pre><code>async def _delegate(session, mcp_name, args):
     client_tool = config.CLIENT_TOOL_NAME.get(mcp_name, mcp_name)   # "read" → "Read"
     args = _normalize_path_args(args)                                # 백슬래시 → 슬래시
+    args = _fold_builtin_aliases(mcp_name, args)                     # offset→start_line 등 내장 인자명 접기
+    args, dropped_args = _drop_unknown_args(mcp_name, args, session.seen_unknown_args)  # 스키마에 없는 인자는 버리고 알린다
     args = _clamp_range_args(mcp_name, args)                         # 범위 인자 정리 + 서버 상한
 
     if mcp_name == "bash" and not args.get("timeout"):
@@ -164,6 +166,11 @@ def build_delegated_server(session):
     success = result.get("success", True)
     if success and mcp_name == "read":
         output += _read_continuation_hint(output)                    # 일부만 읽혔으면 이어 읽는 법
+    elif success and mcp_name in _SEARCH_TOOLS:                      # grep/glob
+        output += _track_search_repeat(session, mcp_name, args, output)  # 같은 검색 반복·빈 검색 연속
+    if mcp_name in _MUTATING_TOOLS:                                  # write/edit/bash — 성공·실패 무관
+        session.turn_repeat_calls.clear(); session.turn_empty_searches = 0
+    output += _unknown_args_hint(mcp_name, dropped_args)             # 버린 인자가 있으면 알린다
     await session.apply_side_effects(result.get("side_effects") or {}, op=client_tool)
     await _emit_tool_end(session, call_id, client_tool, args, ok=bool(success), preview=output)
     return _text(output, is_error=not success)</code></pre>
@@ -178,6 +185,15 @@ def build_delegated_server(session):
     <p><b><code>args["timeout"]</code>을 함께 전송하는 이유</b>: 과거에는 서버가 300초까지 대기하는 반면
     확장은 자체 기본값인 120초에 실행을 중단하였다. 그 결과 서버가 3분을 더 대기할 수 있었던 빌드가 클라이언트에서 먼저 중단되었다.
     동일한 수치를 두 곳에 기재하면 별도의 오류 표시 없이 불일치가 발생하므로, 요청마다 값을 함께 전송하여 기준을 한 곳으로 통일하였다.</p>
+
+    <p><b>내장 도구 인자명의 수용</b>(<code>_fold_builtin_aliases</code> · <code>_drop_unknown_args</code>):
+    에이전트는 Claude Code 내장 Read의 인자명인 <code>offset</code>/<code>limit</code>으로 위임 <code>read</code>를 호출하는 경우가 있다
+    (2026-10-05 실사용에서 관측). 스키마에 없는 인자이지만 MCP의 입력 검증은 선언되지 않은 인자를 거부하지 않으므로 그대로 통과하고,
+    서버와 확장 모두 그 이름을 알지 못하여 매번 1~500줄만 반환되었다. 오류도 로그도 발생하지 않았다.
+    따라서 의미가 동일한 이름은 정식 이름으로 변환하고(<code>offset</code>→<code>start_line</code>, <code>limit</code>→<code>max_lines</code>,
+    grep의 <code>glob</code>→<code>include</code>, <code>head_limit</code>→<code>max_matches</code>),
+    대응 인자가 없는 것(내장 Grep의 <code>-i</code> 등)은 버리되 결과 끝에 “이 인자는 무시되었다”와 수용 가능한 인자 목록을 부가한다.
+    조용히 버리면 에이전트는 자신이 요청한 조건으로 검색되었다고 믿기 때문이다.</p>
 
     <p><b>범위 인자의 상한</b>(<code>_clamp_range_args</code>): 에이전트는 <code>read</code>의 <code>max_lines</code>,
     <code>grep</code>의 <code>max_matches</code>, <code>glob</code>의 <code>limit</code>으로 결과의 분량을 지정할 수 있다.
@@ -438,10 +454,10 @@ private async read(args: { file_path: string; … }) {
   즉 실행은 중단하되 이미 발생한 변경은 보고한다.</p>
 </div>
 
-<h2>8. 에이전트의 반복 오류를 억제하는 두 가지 장치</h2>
+<h2>8. 에이전트의 반복 오류를 억제하는 세 가지 장치</h2>
 
 <p>위임 함수에는 단순한 전달 이외에 에이전트가 동일한 오류를 반복하지 않도록 하는 코드가 포함되어 있다.
-두 장치 모두 실제 장애 사례에서 도출되었다.</p>
+세 장치 모두 실제 장애 사례에서 도출되었다.</p>
 
 <h3>① 존재하지 않는 경로에 대한 반복 접근</h3>
 
@@ -479,6 +495,36 @@ private async read(args: { file_path: string; … }) {
 <p>예를 들어 <code>python3: command not found</code>(종료 코드 127)가 발생하면,
 해당 명령은 비대화형 셸에서 실행되므로 <code>.bashrc</code>에만 등록된 경로는 인식되지 않으며
 <code>command -v</code>로 실제 위치를 먼저 확인한 뒤 절대 경로로 실행하여야 한다는 안내를 결과에 부가한다.</p>
+
+<h3>③ 동일한 검색의 반복과 결과 없는 검색의 연속</h3>
+
+<div class="step">
+  <span class="where">deepassist/tools/delegated.py <span class="sym">· _track_search_repeat</span></span>
+<pre><code>def _track_search_repeat(session, mcp_name, args, output):
+    key = _call_key(mcp_name, args)                     # 도구명 + 에이전트가 보낸 인자(정렬)
+    repeats = session.turn_repeat_calls.get(key, 0) + 1
+    session.turn_repeat_calls[key] = repeats
+    empty = _looks_like_empty_search(output)            # "일치하는 결과가 없습니다" 류인가?
+    session.turn_empty_searches = session.turn_empty_searches + 1 if empty else 0
+
+    if repeats &gt;= _REPEAT_CALL_THRESHOLD:               # 2회째 = 첫 반복
+        return "\n\n⚠ [서버 안내] 이 호출은 이번 턴에 **같은 인자로 {repeats}번째**다. … **같은 호출을 다시 하지 마라.** …"
+    if empty and session.turn_empty_searches &gt;= _EMPTY_SEARCH_THRESHOLD:   # 연속 3회
+        return "\n\n⚠ [서버 안내] 결과 없는 검색이 **연속 {n}회**다. 패턴을 조금씩 바꿔 계속 두드리지 마라. …"
+    return ""</code></pre>
+  <div class="say">
+    <p>2026-10-05 실사용에서 에이전트가 <code>grep</code>을 패턴만 조금씩 바꾸어 거듭 호출하다가 turn이 중단되는 사례가 보고되었다.
+    당시 서버에는 이를 인지하는 장치가 없었다. <code>grep</code>은 결과가 0건이어도 성공으로 분류되므로 어떠한 안내도 부가되지 않았고,
+    성공한 <code>grep</code>은 검색 패턴조차 로그에 기록되지 않아 사후에 무엇이 반복되었는지 확인할 수 없었다.</p>
+    <p>두 가지 신호를 센다. 하나는 <b>동일한 인자의 반복</b>이다. 파일이 변경되지 않았다면 결과는 동일하므로 두 번째 호출부터 안내를 부가한다.
+    다른 하나는 <b>결과 없는 검색의 연속</b>이다. 두세 차례의 빈 검색은 정상적인 탐색이므로 세 번째부터 개입하되,
+    패턴을 변형하는 대신 전제를 바꾸도록(파일의 존재를 <code>glob</code>으로 먼저 확인, 없으면 그 사실을 결론으로 삼아 사용자에게 보고) 안내한다.</p>
+    <p><code>write</code>·<code>edit</code>·<code>bash</code>가 실행되면 두 계수를 모두 초기화한다. 작업 공간이 변경된 이후의 동일한 검색은 반복이 아니기 때문이다.
+    <code>read</code>의 반복은 세지 않는다. 동일 구간을 다시 읽는 것은 이어 읽기와 수정 후 확인에서 흔히 발생하는 정상 동작이다.</p>
+    <p>turn은 중단하지 않는다. 판단은 에이전트의 몫이며, 서버가 중단하면 그것이 또 하나의 “조용한 중단”이 된다.
+    아울러 위임 로그가 <code>pattern</code>·<code>include</code>·<code>start_line</code>을 함께 기록하도록 변경하였다(<code>_LOG_KEYS</code>).</p>
+  </div>
+</div>
 
 <div class="box warn">
   <b>준수하여야 할 경계</b>

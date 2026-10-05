@@ -109,19 +109,19 @@ def test_reranker_enabled_requires_url_model_and_key(env, monkeypatch):
     assert env.reranker_enabled(env.load_config("sk-x")) is False
 
 
-def test_disabled_reranker_is_announced_at_startup(env, monkeypatch):
-    """리랭커가 꺼져 있으면 **기동 시 말한다.**
+def test_disabled_reranker_is_silent(env, monkeypatch):
+    """리랭커 비활성은 **기본 상태**다(2026-10-05) — 기동 로그에 아무 말도 남기지 않는다.
 
-    켜져 있는 것이 기본 운영 상태다. 꺼져도 오류가 없고 결과가 조금 나빠질 뿐이라
-    아무도 알아채지 못한다 — 이 리포에서 반복된 "조용히 성능만 나빠지는" 사고의 모양이다.
+    종전엔 "켜 두는 것이 기본"이라 꺼진 상태를 WARNING으로 알렸다. 운영 결정으로 기본을 뒤집고
+    고지 자체를 없앴다 — 이 테스트는 그 결정이 되돌아가지 않게 고정한다.
     """
     monkeypatch.setattr(cfgmod, "RERANKER_URL", "")
-    warnings = env._startup_warnings()
-    assert any("리랭커가 꺼져 있습니다" in w for w in warnings), warnings
+    assert env._startup_warnings() == []
+    assert not hasattr(env, "_startup_notice")
 
 
 def test_enabled_reranker_is_silent(env):
-    """정상 설정에서는 아무 말도 하지 않는다 — 배경 소음이 되면 정작 필요할 때 안 읽힌다."""
+    """정상 설정(켜짐)에서도 아무 말도 하지 않는다."""
     assert env._startup_warnings() == []
 
 

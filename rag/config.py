@@ -67,11 +67,7 @@ RAG_HTTP_TIMEOUT: float = float(os.getenv("RAG_HTTP_TIMEOUT", "30"))
 """임베딩·리랭커 HTTP 타임아웃(초)."""
 
 def _startup_warnings() -> list:
-    """기동 시 한 번 알릴 설정 문제 목록.
-
-    **리랭커는 켜져 있는 것이 기본 운영 상태다.** 꺼져도 검색은 돌지만 정밀도가 떨어지고,
-    그 사실이 아무 데도 드러나지 않는다(결과가 조금 나빠질 뿐 오류가 없다). 그래서 기동
-    시점에 말한다 — 이 리포에서 반복된 "조용히 성능만 나빠지는" 부류의 사고를 막기 위함.
+    """기동 시 한 번 알릴 **설정 문제** 목록(WARNING).
 
     테스트 가능하도록 함수로 분리했다(모듈 상수를 바꿔 놓고 호출하면 된다).
     """
@@ -85,13 +81,12 @@ def _startup_warnings() -> list:
         out.append(
             f"⚠️ RERANKER_MODEL이 경로처럼 보입니다({RERANKER_MODEL}). 이제 이 값은 로컬 모델 "
             "경로가 아니라 리랭커 게이트웨이에 보낼 **모델 이름**입니다 — .env를 확인하세요.")
-    elif not (RERANKER_URL and RERANKER_MODEL):
-        out.append(
-            "⚠️ 리랭커가 꺼져 있습니다(RERANKER_URL·RERANKER_MODEL 중 빈 값). 검색은 동작하지만 "
-            "Ensemble 순서 그대로 상위 top_k를 쓰므로 정밀도가 떨어집니다 — .env를 확인하세요.")
     return out
 
 
+# 리랭커가 꺼져 있다는 사실은 **로그에 남기지 않는다**(2026-10-05 운영 결정 — 기본 비활성이고
+# 사용자가 고지 자체를 원하지 않았다). 종전엔 "켜 두는 것이 기본"이라 WARNING으로 알렸다.
+# 실제로 어떤 값으로 떴는지가 필요하면 `rag.config.RERANKER_URL`을 직접 확인한다.
 for _msg in _startup_warnings():
     logger.warning("%s", _msg)
 
