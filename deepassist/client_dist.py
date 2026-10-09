@@ -1,6 +1,6 @@
 """클라이언트 vsix 배포본 — 매니페스트 읽기·검증.
 
-`build_client.sh --publish`가 vsix와 `latest.json`을 배포 디렉토리
+`build_client.sh`(게시가 기본 동작)가 vsix와 `latest.json`을 배포 디렉토리
 (`config.CLIENT_DIST_DIR`)에 놓고, 서버는 그것을 **읽기만** 한다.
 버전·해시를 서버가 계산하지 않는 이유는 SSOT가 하나여야 하기 때문이다 —
 버전은 `deepassist-vscode/package.json`, 해시는 빌드 시점의 산출물이다.

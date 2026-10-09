@@ -1,13 +1,14 @@
 """Agent SDK 서브프로세스에 주입할 환경변수 조립 — 순수 함수 (ADR-0002 / Phase 2).
 
 **왜 orchestrator가 아니라 여기인가.** `_build_options()`는 `ClaudeAgentOptions(**opts)`를
-만들므로 claude-agent-sdk가 있어야 호출된다. 개발 환경의 SDK는 0.1.50이라 `skills` 필드가 없어
-(리포 하한 0.1.60) **테스트에서 부를 수 없다.** 그런데 여기서 결정하는 것이 하필 가장 위험한
-것이다 — *어떤 자격증명이 어느 백엔드로 나가는가*. 그래서 SDK를 모르는 순수 함수로 분리해
-테스트 가능하게 만들었다. `_build_options()`는 이 결과를 `env=`에 넣기만 한다.
+만들므로 claude-agent-sdk가 있어야 호출된다. 테스트는 SDK 없이 돈다(`tests/conftest.py`가
+스텁을 넣는다 — 분리 당시에는 개발 환경 SDK가 `skills` 필드조차 없는 구버전이었다). 그런데
+여기서 결정하는 것이 하필 가장 위험한 것이다 — *어떤 자격증명이 어느 백엔드로 나가는가*.
+그래서 SDK를 모르는 순수 함수로 분리해 테스트 가능하게 만들었다. `_build_options()`는 이
+결과를 `env=`에 넣기만 한다.
 
-⚠ 여기서 실수하면 사내 vLLM 엔드포인트로 외부 벤더 키가 샌다. `tests/test_llm_env.py`의
-  누출 방지 테스트를 지우거나 약화시키지 말 것.
+⚠ 여기서 실수하면 사내 vLLM 엔드포인트로 외부 벤더 키가 샌다. `tests/test_agent_env.py`의
+  누출 방지 테스트(`test_byok_never_injects_key_for_vllm` 등)를 지우거나 약화시키지 말 것.
 """
 
 from __future__ import annotations

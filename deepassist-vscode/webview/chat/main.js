@@ -805,8 +805,9 @@
 
     /**
      * 실행 중 UI(전송버튼 숨김 · 중지버튼 활성 · 입력창 잠금)를 유휴 상태로 되돌린다.
-     * 호출처는 셋뿐이며 **모두 "이 턴은 끝났다"가 확정된 시점**이다:
-     *   agent_complete(정상 종료) · 새로고침(세션 리셋) · session_init(새 세션 = 이전 턴 소멸).
+     * 호출처는 넷뿐이며 **모두 "이 턴은 끝났다"가 확정된 시점**이다:
+     *   agent_complete(정상 종료) · clearMessages(세션 리셋·재생 시작) ·
+     *   session_init(새 세션 = 이전 턴 소멸) · markTurnInterrupted(연결 끊김, 2026-08-27).
      * 멱등이므로 이미 유휴여도 무해하다.
      */
     function restoreIdleState() {

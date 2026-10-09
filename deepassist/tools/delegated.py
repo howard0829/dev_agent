@@ -810,7 +810,7 @@ def _make_delegated_tool(session: Session, spec: registry.DelegatedTool):
     """레지스트리 스펙 하나를 위임형 @tool 로 만든다(spec별 클로저 바인딩)."""
     async def _handler(args: dict[str, Any], _name: str = spec.mcp_name) -> dict:
         return await _delegate(session, _name, args)
-    _handler.__name__ = spec.mcp_name   # 6개가 모두 '_handler'가 되지 않게
+    _handler.__name__ = spec.mcp_name   # 전부 '_handler'라는 같은 이름이 되지 않게
     return tool(spec.mcp_name, spec.description, spec.params)(_handler)
 
 

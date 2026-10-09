@@ -14,9 +14,9 @@
 <header class="masthead">
   <span class="kick">READING GUIDE · 04</span>
   <h1>도구 위임 round trip: 서버와 사용자 PC 간의 요청·응답 경로</h1>
-  <p class="lede">도구 위임은 본 프로젝트의 핵심 경로이다. 서버의 에이전트가 사용자 PC의 파일을 다루는 유일한 방법이며,
-  코드에서 난도가 가장 높은 부분(비동기, timeout, 취소, 재연결)이 모두 이 경로에 집중되어 있다.
-  본 편에서는 파일 읽기 1회의 처리 과정을 처음부터 끝까지 추적한다.</p>
+  <p class="lede">도구 위임은 DeepAssist의 중심 경로이다. 서버의 에이전트가 사용자 PC의 파일을 다루는 유일한 방법이고,
+  난도가 높은 부분(비동기, timeout, 취소, 재연결)이 모두 이 경로에 모여 있다.
+  이 글은 파일 읽기 1회의 처리 과정을 처음부터 끝까지 추적한다.</p>
   <div class="meta">
     <span class="tag">서버 <b>delegated.py · bridge.py · handler.py</b></span>
     <span class="tag">클라이언트 <b>extension.ts · tool-executor.ts</b></span>
@@ -28,38 +28,39 @@
 
 <div class="box why">
   <b>에이전트와 파일의 위치 불일치</b>
-  <p>Agent SDK에는 본래 “파일 읽기” 도구가 내장되어 있다. 그러나 이 도구는 에이전트가 실행되는 컴퓨터, 즉 회사 서버의 파일을 읽는다.
-  서버에는 사용자의 프로젝트 파일이 존재하지 않는다. 따라서 본 시스템은 내장 도구를 모두 비활성화하고(3편의 <code>disallowed_tools</code>),
-  이름과 역할은 동일하나 실제 실행은 사용자 PC에 위임하는 대체 도구(이하 위임 도구)를 등록한다.</p>
-  <p>에이전트는 두 도구의 차이를 인지하지 못한다. “파일을 읽어줘”라고 요청하면 파일 내용이 반환되기 때문이다.
-  그 과정에서 요청이 네트워크를 경유하였다는 사실은 본 시스템이 에이전트에 노출하지 않는다.</p>
+  <p>Agent SDK에는 파일 읽기 도구가 내장되어 있다. 그러나 이 도구는 에이전트가 실행되는 컴퓨터, 즉 회사 서버의 파일을 읽는다.
+  서버에는 사용자의 프로젝트 파일이 없다. DeepAssist는 내장 워크스페이스 도구 8종(<code>config.DISABLED_BUILTINS</code>, 3편의 <code>disallowed_tools</code>)을 끄고,
+  이름과 역할은 같되 실행은 사용자 PC에 맡기는 대체 도구를 등록한다. 이 글에서는 이를 위임 도구라 부른다.
+  서브에이전트 도구(<code>Agent</code>·<code>Task*</code>)는 이 목록에 들어 있지 않으며, <code>ALLOW_SUBAGENTS</code>가 켜져 있으면 그대로 허용된다(7편).</p>
+  <p>에이전트는 두 도구의 차이를 모른다. 파일을 읽어 달라고 요청하면 파일 내용이 돌아오기 때문이다.
+  요청이 네트워크를 경유했다는 사실은 에이전트에 노출되지 않는다.</p>
 </div>
 
 <div class="box warn">
-  <b>대안(hook)을 적용할 수 없는 이유</b>
-  <p>에이전트가 도구를 사용하기 직전에 호출을 가로채 본 시스템이 대신 처리하는 접근(hook)은 적용할 수 없다.
-  SDK의 구조상 hook은 내장 도구가 서버에서 이미 실행된 이후에 호출되기 때문이다.
-  실행 자체를 다른 컴퓨터로 이전하려면 도구 전체를 대체하는 방법 이외에는 없다
-  (이 판단은 설계안 §5.2에 기록되어 있다).</p>
+  <b>hook으로 가로채지 못하는 이유</b>
+  <p>에이전트가 도구를 쓰기 직전에 호출을 hook으로 가로채 DeepAssist가 대신 처리하는 방식은 쓸 수 없다.
+  SDK의 hook은 내장 도구가 서버에서 이미 실행된 뒤에 불리기 때문이다.
+  실행 자체를 다른 컴퓨터로 옮기려면 도구 전체를 대체하는 수밖에 없다(설계안 §5.2).</p>
 </div>
 
 <h2>1. round trip 전체 과정: 9단계</h2>
 
 <ul class="flow">
   <li>에이전트가 <code>read</code> 도구의 사용을 결정한다 <span class="muted">(서버, SDK 내부)</span></li>
-  <li>본 시스템이 등록한 함수 <code>_delegate</code>가 호출된다 <span class="muted">(delegated.py)</span></li>
-  <li>화면에 “읽는 중” 카드를 생성한다 <span class="muted">(tool_call_start)</span></li>
-  <li>Future를 하나 생성하고 요청을 네트워크로 전송한 뒤 해당 Future의 완료를 대기한다. Future는 결과가 채워지기 전의 빈 상자에 비유할 수 있다 <span class="muted">(bridge.request)</span></li>
-  <li>확장이 요청을 수신하여 실제로 파일을 읽는다 <span class="muted">(사용자 PC)</span></li>
-  <li>결과를 서버로 반환한다 <span class="muted">(tool_result)</span></li>
-  <li>수신 반복문이 해당 결과를 Future에 설정한다 <span class="muted">(bridge.resolve)</span></li>
-  <li>대기 중이던 <code>_delegate</code>가 실행을 재개하여 결과를 수신한다</li>
-  <li>side effect(수정된 파일 등)를 반영하고, 카드를 완료 상태로 변경한 뒤, 에이전트에 결과를 반환한다</li>
+  <li>DeepAssist가 등록한 함수 <code>_delegate</code>가 불린다 <span class="muted">(delegated.py)</span>.
+      읽을 대상이 SDK가 서버 디스크에 남긴 결과 파일이면 여기서 갈라져 위임 없이 서버가 직접 읽는다(9절)</li>
+  <li>화면에 “읽는 중” 카드를 세운다 <span class="muted">(tool_call_start)</span></li>
+  <li>Future를 하나 만들고 요청을 네트워크로 보낸 뒤 그 Future의 완료를 기다린다. Future는 결과가 채워지기 전의 빈 상자이다 <span class="muted">(bridge.request)</span></li>
+  <li>확장이 요청을 받아 파일을 읽는다 <span class="muted">(사용자 PC)</span></li>
+  <li>결과를 서버로 돌려보낸다 <span class="muted">(tool_result)</span></li>
+  <li>수신 loop가 그 결과를 Future에 설정한다 <span class="muted">(bridge.resolve)</span></li>
+  <li>기다리던 <code>_delegate</code>가 깨어나 결과를 받는다</li>
+  <li>side effect(수정된 파일 등)를 반영하고, 카드를 완료로 바꾼 뒤, 에이전트에 결과를 돌려준다</li>
 </ul>
 
 <h2>2. ② 등록된 위임 도구의 구조</h2>
 
-<p>먼저 도구 목록의 정의 위치를 확인한다. 도구 목록은 한 곳에만 정의되어 있다.</p>
+<p>도구 목록은 한 곳에만 정의되어 있다.</p>
 
 <div class="step">
   <span class="where">deepassist/tools/registry.py <span class="sym">· DELEGATED</span>(발췌)</span>
@@ -71,33 +72,39 @@ class DelegatedTool:
     params: dict                         # 인자 형식
     shadows_builtin: str | None = None   # 이걸 켜면서 끌 내장 도구
 
+# ── 위임 도구 (순서 = create_sdk_mcp_server tools 순서 유지) ──
 DELEGATED = [
+    DelegatedTool("bash",  "Bash",  "사용자 PC 셸에서 명령을 실행한다. …", {"command": str}, "Bash"),
     DelegatedTool("read",  "Read",  "파일을 읽는다. …", _READ_SCHEMA, "Read"),   # file_path만 필수
     DelegatedTool("write", "Write", "파일을 생성/덮어쓴다.", {"file_path": str, "content": str}, "Write"),
-    DelegatedTool("bash",  "Bash",  "사용자 PC 셸에서 명령을 실행한다. …", {"command": str}, "Bash"),
-    …
+    DelegatedTool("edit",  "Edit",  …), DelegatedTool("glob", "Glob", …), DelegatedTool("grep", "Grep", …),
+    DelegatedTool("web_search", "WebSearch", …), DelegatedTool("web_fetch", "WebFetch", …),
 ]</code></pre>
   <div class="say">
-    <p><code>@dataclass(frozen=True)</code>는 값만을 담는 클래스를 생성하되 생성 이후의 수정을 금지한다는 의미이다.
-    <code>__init__</code>을 직접 작성하지 않아도 Python이 자동으로 생성한다.</p>
-    <p>이름이 두 개라는 점에 유의하여야 한다. <code>mcp_name</code>은 에이전트가 호출하는 이름(소문자 <code>read</code>)이고,
-    <code>client_name</code>은 확장이 인식하는 이름(대문자 <code>Read</code>)이다.
-    두 이름의 대응이 어긋나면 도구는 별도의 오류 표시 없이 실패한다(silent failure). 따라서 대응 관계는 이 한 곳에만 정의한다.</p>
-    <p><code>shadows_builtin="Read"</code>는 해당 도구를 활성화하면서 SDK 내장 <code>Read</code>를 비활성화한다는 의미이다.
-    비활성화 목록이 자동으로 생성되므로 누락이 발생하지 않는다.</p>
-    <p><code>params</code>의 형식은 두 가지이다. <code>{"file_path": str, "content": str}</code>과 같은 단순 dict는
-    SDK가 <b>모든 키를 필수 인자</b>로 해석한다. 선택 인자가 있는 도구는 <code>_READ_SCHEMA</code>와 같이
-    JSON Schema 형식으로 작성하고 <code>required</code>에 필수 인자만을 기재한다.
-    <code>read</code>는 <code>file_path</code>만 필수이며, <code>start_line</code>·<code>end_line</code>·<code>max_lines</code>는
-    파일을 구간별로 나누어 읽기 위한 선택 인자이다. 에이전트가 호출할 수 있는 인자는 여기에 선언된 것에 한정된다.</p>
+    <p><code>@dataclass(frozen=True)</code>는 값만 담는 클래스를 만들되 생성 뒤의 수정을 금지한다.
+    <code>__init__</code>을 쓰지 않아도 Python이 만들어 준다.</p>
+    <p>이름이 둘이다. <code>mcp_name</code>은 에이전트가 부르는 이름(소문자 <code>read</code>)이고,
+    <code>client_name</code>은 확장이 아는 이름(대문자 <code>Read</code>)이다.
+    두 이름의 대응이 어긋나면 오류 없이 실패한다(silent failure). 대응은 이 한 곳에만 둔다.</p>
+    <p><code>shadows_builtin="Read"</code>는 이 도구를 켜면서 SDK 내장 <code>Read</code>를 끈다는 뜻이다.
+    끌 목록이 여기서 파생되므로 누락이 생기지 않는다.</p>
+    <p><code>params</code>의 형식은 두 가지이다. <code>{"file_path": str, "content": str}</code> 같은 단순 dict는
+    SDK가 <b>모든 키를 필수 인자</b>로 해석한다. 선택 인자가 있는 도구는 <code>_READ_SCHEMA</code>처럼
+    JSON Schema로 쓰고 <code>required</code>에 필수 인자만 적는다.
+    <code>read</code>는 <code>file_path</code>만 필수이고, <code>start_line</code>·<code>end_line</code>·<code>max_lines</code>는
+    파일을 구간으로 나누어 읽기 위한 선택 인자이다.</p>
+    <p>이 선언이 에이전트의 호출을 제한하지는 않는다. MCP의 입력 검증은 선언되지 않은 인자를 거부하지 않는다.
+    제한은 서버의 <code>_drop_unknown_args</code>가 한다. 선언에는 없지만 확장이 받는 인자(<code>_CLIENT_EXTRA_ARGS</code>:
+    <code>bash.timeout</code>·<code>edit.replace_all</code>·<code>web_search.max_results</code>)는 남기고,
+    실행 의미가 없는 <code>description</code>(<code>_SILENT_EXTRA_ARGS</code>)은 알리지 않고 버리며, 그 밖의 인자는 버린 뒤 결과에 알린다(3절).</p>
   </div>
   <div class="box ok">
     <b>SSOT(single source of truth)</b>
-    <p>SSOT는 본 저장소가 일관되게 적용하는 원칙이다. 동일한 값을 여러 곳에 기재하면 이후 한 곳만 수정되어 나머지와 불일치하는 현상(drift)이 발생한다.
-    따라서 도구 이름은 이 파일 하나에만 정의하며, <code>config.py</code>·<code>delegated.py</code>·
-    <code>orchestrator.py</code>의 목록은 모두 이 파일에서 자동으로 파생된다.</p>
-    <p>수작업으로 일치시켜야 하는 곳은 에이전트용 사용법 문구(<code>prompts.py</code>) 한 곳뿐이며,
-    그 일치 여부는 테스트가 검증한다.</p>
+    <p>같은 값을 여러 곳에 적으면 한 곳만 고쳐져 나머지와 어긋나는 drift가 생긴다.
+    도구 이름은 이 파일에만 정의하고, <code>config.py</code>·<code>delegated.py</code>·
+    <code>orchestrator.py</code>의 목록은 모두 여기서 파생한다.</p>
+    <p>손으로 맞추는 곳은 에이전트용 사용법 문구(<code>prompts.py</code>) 하나이며,
+    그 일치는 테스트가 확인한다.</p>
   </div>
 </div>
 
@@ -108,23 +115,22 @@ DELEGATED = [
 <pre><code>def _make_delegated_tool(session, spec):
     async def _handler(args, _name=spec.mcp_name):
         return await _delegate(session, _name, args)
-    _handler.__name__ = spec.mcp_name          # 6개가 모두 '_handler'가 되지 않게
+    _handler.__name__ = spec.mcp_name          # 전부 '_handler'라는 같은 이름이 되지 않게
     return tool(spec.mcp_name, spec.description, spec.params)(_handler)
 
 def build_delegated_server(session):
     tools = [_make_delegated_tool(session, spec) for spec in registry.DELEGATED]
     return create_sdk_mcp_server(name="deepassist", version="0.1.0", tools=tools)</code></pre>
   <div class="say">
-    <p>함수 내부에 함수가 정의되어 있다. 이를 <b>closure</b>라고 하며,
-    내부 함수가 외부 함수의 변수를 보존한 상태로 생성되는 구조를 말한다.</p>
-    <p>여기서는 각 도구가 <code>session</code>(해당 사용자의 연결)을 보존한 상태로 생성된다.
-    따라서 이후 에이전트가 해당 도구를 호출하면 요청을 전달할 사용자가 자동으로 결정된다.</p>
-    <p><code>_handler.__name__ = spec.mcp_name</code>은 함수의 이름을 다시 지정하는 구문이다.
-    이를 생략하면 위임 도구 전체가 <code>_handler</code>라는 동일한 이름을 갖게 되어 로그에서 구분할 수 없다.</p>
-    <p class="muted">참고: 인용한 주석의 “6개”는 도구가 6개이던 시점의 수치이며, 현재는 8개이다(<code>registry.DELEGATED</code>에 웹 도구 2종이 추가되었다). 이는 코드 주석도 시간이 지나면 실제와 달라진다는 점을 보여 주는 사례이며, 수치가 의심스러운 경우에는 직접 세어 확인하는 것이 효율적이다.</p>
+    <p>함수 안에 함수가 정의되어 있다. 이것이 <b>closure</b>이며, 안쪽 함수가 바깥 함수의 변수를 붙든 채 만들어지는 구조이다.</p>
+    <p>여기서는 각 도구가 <code>session</code>(그 사용자의 연결)을 붙든 채 만들어진다.
+    이후 에이전트가 도구를 부르면 요청을 보낼 사용자가 자동으로 정해진다.</p>
+    <p><code>_handler.__name__ = spec.mcp_name</code>은 함수 이름을 다시 붙이는 구문이다.
+    생략하면 위임 도구 전체가 <code>_handler</code>라는 같은 이름을 가져 로그에서 구분되지 않는다.</p>
+    <p class="muted">이 주석은 2026-10-09까지 “6개가 모두”라고 적혀 있었다. 도구가 6개이던 시점의 수치이고, 웹 도구 2종이 더해져 현재는 8개이다(<code>registry.DELEGATED</code>). 코드 주석도 시간이 지나면 실제와 어긋나므로 수치가 의심스러우면 직접 센다.</p>
     <p>마지막 줄의 <code>tool(...)(...)</code>은 decorator를 직접 적용한 형태이다.
-    일반적으로는 함수 위에 <code>@tool(...)</code>을 표기하지만, 여기서는 목록을 순회하면서 동적으로 생성하여야 하므로
-    함수처럼 직접 호출한다. (<code>@A</code>를 표기하는 것과 <code>f = A(f)</code>는 동일한 의미이다.)</p>
+    보통은 함수 위에 <code>@tool(...)</code>을 쓰지만, 여기서는 목록을 돌며 동적으로 만들어야 하므로
+    함수처럼 부른다. <code>@A</code>와 <code>f = A(f)</code>는 같은 뜻이다.</p>
   </div>
 </div>
 
@@ -134,80 +140,101 @@ def build_delegated_server(session):
   <span class="where">deepassist/tools/delegated.py <span class="sym">· _delegate</span>(핵심부 발췌)</span>
 <pre><code>async def _delegate(session, mcp_name, args):
     client_tool = config.CLIENT_TOOL_NAME.get(mcp_name, mcp_name)   # "read" → "Read"
-    args = _normalize_path_args(args)                                # 백슬래시 → 슬래시
-    args = _fold_builtin_aliases(mcp_name, args)                     # offset→start_line 등 내장 인자명 접기
-    args, dropped_args = _drop_unknown_args(mcp_name, args, session.seen_unknown_args)  # 스키마에 없는 인자는 버리고 알린다
-    args = _clamp_range_args(mcp_name, args)                         # 범위 인자 정리 + 서버 상한
-
+    args = _normalize_path_args(args)      # 백슬래시 경로 → 슬래시 (Windows 방어)
+    args = _fold_builtin_aliases(mcp_name, args)        # offset→start_line 등 내장 인자명 접기
+    args, dropped_args = _drop_unknown_args(mcp_name, args, session.seen_unknown_args)  # 미선언 인자는 버리고 알린다
+    args = _clamp_range_args(mcp_name, args)   # 범위 인자 정리 + 서버 상한(ADR-0010)
     if mcp_name == "bash" and not args.get("timeout"):
         args["timeout"] = int(config.TOOL_TIMEOUT)                   # 시간 상한을 함께 실어 보낸다
 
     if session.turn_done:                                            # 턴이 이미 끝났으면
         return _text("턴이 이미 종료되었습니다. …", is_error=True)     # 보내지 않고 여기서 끊는다
 
-    call_id = await _emit_tool_start(session, client_tool, args)     # 화면에 카드 세우기
+    if mcp_name == "read":
+        spool = _is_server_spool_path(args.get("file_path"), session)   # SDK가 서버에 남긴 결과 파일인가(9절)
+        if spool:
+            spool_call = await _emit_tool_start(session, "Read", {"file_path": spool})
+            return await _read_server_spool(session, spool, spool_call)  # 위임하지 않고 서버가 읽는다
 
+    call_id = await _emit_tool_start(session, client_tool, args)     # 화면에 카드 세우기
     try:
         result = await session.bridge.request(
             MT.TOOL_REQUEST,
             {"tool_name": client_tool, "arguments": args},
-            timeout=config.TOOL_TIMEOUT,          # 기본 상한 300초
-            max_timeout=config.TOOL_MAX_TIMEOUT,  # 절대 상한 1800초
+            timeout=config.TOOL_TIMEOUT,
+            max_timeout=config.TOOL_MAX_TIMEOUT,   # heartbeat 무한 연장 방어(절대 상한)
         )
     except (TimeoutError, ConnectionError) as e:
-        await _emit_tool_end(session, call_id, client_tool, args, ok=False, preview=f"❌ {e}")
-        return _text(f"도구 위임 실패: {e}", is_error=True)
+        msg = f"도구 위임 실패: {e}"
+        await _emit_tool_end(session, call_id, client_tool, args, ok=False, preview=f"❌ {msg}")
+        return _text(msg, is_error=True)
     except asyncio.CancelledError:
-        _emit_tool_end_cancelled(session, call_id, client_tool, args, preview="⏹ 중지되었습니다…")
+        _emit_tool_end_cancelled(session, call_id, client_tool, args,
+                                 preview="⏹ 중지되었습니다(도구 실행 취소).")
         raise
 
-    session.turn_tool_calls += 1
+    session.turn_tool_calls += 1        # 턴 활동 계수(진단) — finish_turn 요약에 쓰인다
     output = result.get("output", "") or ""
     success = result.get("success", True)
-    if success and mcp_name == "read":
+    if mcp_name == "glob" and "\\" in output:
+        output = output.replace("\\", "/")                           # Windows glob 결과도 슬래시로
+    if not success:
+        output += _track_missing_path(session, mcp_name, args, output)   # 없는 경로 반복(8절 ①)
+        if mcp_name == "bash":
+            hint = _maybe_bash_hint(output)                          # 실패 유형별 안내(8절 ②)
+            if hint:
+                output += hint
+    elif mcp_name == "read":
         output += _read_continuation_hint(output)                    # 일부만 읽혔으면 이어 읽는 법
-    elif success and mcp_name in _SEARCH_TOOLS:                      # grep/glob
-        output += _track_search_repeat(session, mcp_name, args, output)  # 같은 검색 반복·빈 검색 연속
+    elif mcp_name in _SEARCH_TOOLS:
+        output += _track_search_repeat(session, mcp_name, args, output)  # 같은 검색 반복·빈 검색 연속(8절 ③)
     if mcp_name in _MUTATING_TOOLS:                                  # write/edit/bash — 성공·실패 무관
-        session.turn_repeat_calls.clear(); session.turn_empty_searches = 0
+        session.turn_repeat_calls.clear()
+        session.turn_empty_searches = 0
     output += _unknown_args_hint(mcp_name, dropped_args)             # 버린 인자가 있으면 알린다
     await session.apply_side_effects(result.get("side_effects") or {}, op=client_tool)
-    await _emit_tool_end(session, call_id, client_tool, args, ok=bool(success), preview=output)
+
+    await _emit_tool_end(session, call_id, client_tool, args,
+                         ok=bool(success), preview=output,
+                         duration=result.get("duration", 0.0))
+    note_tool_output_size(client_tool, len(output), …)              # SDK로 나가는 최종 길이를 관측
     return _text(output, is_error=not success)</code></pre>
   <div class="say">
-    <p>이 함수는 round trip의 시작과 종료를 모두 담당한다. 카드의 생성과, 결과 수신 후 카드의 종료가 모두 이 함수에서 이루어진다.
-    두 동작이 동일한 함수 안에 있어야 시작과 종료의 대응이 어긋나지 않는다는 판단에 따른 것이다.</p>
+    <p>이 함수가 round trip의 시작과 끝을 모두 맡는다. 카드를 세우는 일과 결과를 받은 뒤 카드를 닫는 일이 한 함수 안에 있어야 시작과 끝의 짝이 어긋나지 않는다.</p>
 
-    <p><b>경로 정규화</b>(<code>_normalize_path_args</code>): Windows 경로 <code>d:\a\b</code>의 역슬래시는
-    데이터를 문자열로 변환하여 전송할 때 특수 문자로 해석되어 손상된다(예: <code>\t</code>가 탭 문자로 변환된다).
-    슬래시(<code>d:/a/b</code>)로 변환하여 전송하여도 Windows는 이를 정상적으로 인식한다.</p>
+    <p><b>경로 정규화</b>(<code>_normalize_path_args</code>): Windows 경로 <code>d:\a\b</code>의 backslash는
+    문자열로 직렬화해 보낼 때 특수 문자로 읽혀 손상된다(<code>\t</code>가 탭 문자가 된다).
+    slash(<code>d:/a/b</code>)로 바꾸어 보내도 Windows는 정상적으로 인식한다. 같은 이유로 <code>glob</code> 결과의 경로 목록도 slash로 바꾼다.
+    에이전트가 그 결과를 그대로 <code>read</code>에 넘기기 때문이다.</p>
 
-    <p><b><code>args["timeout"]</code>을 함께 전송하는 이유</b>: 과거에는 서버가 300초까지 대기하는 반면
-    확장은 자체 기본값인 120초에 실행을 중단하였다. 그 결과 서버가 3분을 더 대기할 수 있었던 빌드가 클라이언트에서 먼저 중단되었다.
-    동일한 수치를 두 곳에 기재하면 별도의 오류 표시 없이 불일치가 발생하므로, 요청마다 값을 함께 전송하여 기준을 한 곳으로 통일하였다.</p>
+    <p><b><code>args["timeout"]</code>을 함께 보내는 이유</b>: 과거에는 서버가 300초까지 기다리는 동안
+    확장은 자체 기본값인 120초에 실행을 끊었다. 서버가 3분을 더 기다려 줄 빌드가 클라이언트에서 먼저 죽었다.
+    같은 수치를 두 곳에 적으면 오류 없이 어긋나므로, 요청마다 값을 실어 기준을 서버 한 곳에 둔다.</p>
 
     <p><b>내장 도구 인자명의 수용</b>(<code>_fold_builtin_aliases</code> · <code>_drop_unknown_args</code>):
-    에이전트는 Claude Code 내장 Read의 인자명인 <code>offset</code>/<code>limit</code>으로 위임 <code>read</code>를 호출하는 경우가 있다
-    (2026-10-05 실사용에서 관측). 스키마에 없는 인자이지만 MCP의 입력 검증은 선언되지 않은 인자를 거부하지 않으므로 그대로 통과하고,
-    서버와 확장 모두 그 이름을 알지 못하여 매번 1~500줄만 반환되었다. 오류도 로그도 발생하지 않았다.
-    따라서 의미가 동일한 이름은 정식 이름으로 변환하고(<code>offset</code>→<code>start_line</code>, <code>limit</code>→<code>max_lines</code>,
+    에이전트는 Claude Code 내장 Read의 인자명인 <code>offset</code>/<code>limit</code>으로 위임 <code>read</code>를 부르기도 한다
+    (2026-10-05 실사용에서 관측). MCP의 입력 검증은 선언되지 않은 인자를 거부하지 않으므로 그대로 통과했고,
+    서버와 확장 모두 그 이름을 몰라 매번 1~500줄만 돌아왔다. 오류도 로그도 없었다.
+    뜻이 같은 이름은 정식 이름으로 접고(<code>offset</code>→<code>start_line</code>, <code>limit</code>→<code>max_lines</code>,
     grep의 <code>glob</code>→<code>include</code>, <code>head_limit</code>→<code>max_matches</code>),
-    대응 인자가 없는 것(내장 Grep의 <code>-i</code> 등)은 버리되 결과 끝에 “이 인자는 무시되었다”와 수용 가능한 인자 목록을 부가한다.
-    조용히 버리면 에이전트는 자신이 요청한 조건으로 검색되었다고 믿기 때문이다.</p>
+    대응 인자가 없는 것(내장 Grep의 <code>-i</code> 등)은 버리되 결과 끝에 “이 인자는 무시되었다”와 받을 수 있는 인자 목록을 붙인다.
+    조용히 버리면 에이전트는 자신이 요청한 조건으로 검색되었다고 믿는다.</p>
 
     <p><b>범위 인자의 상한</b>(<code>_clamp_range_args</code>): 에이전트는 <code>read</code>의 <code>max_lines</code>,
-    <code>grep</code>의 <code>max_matches</code>, <code>glob</code>의 <code>limit</code>으로 결과의 분량을 지정할 수 있다.
-    과도하게 큰 값이 지정되면 도구 결과 하나가 에이전트의 context 한도를 초과하므로, 서버가 <code>config</code>의 상한으로 값을 축소한다.
-    <code>timeout</code>과 동일하게 기준을 서버 한 곳에 둔 것이다.</p>
+    <code>grep</code>의 <code>max_matches</code>, <code>glob</code>의 <code>limit</code>으로 결과의 분량을 정한다.
+    값이 지나치게 크면 도구 결과 하나가 에이전트의 context 한도를 넘으므로 서버가 <code>config</code>의 상한으로 줄인다.
+    <code>read</code>의 <code>max_lines</code>는 생략해도 서버가 <code>config.READ_MAX_LINES</code>를 채워 언제나 실어 보낸다.
+    bash <code>timeout</code>과 같은 패턴으로, 한 번에 읽는 줄 수의 출처를 서버 하나로 두기 위함이다.
+    <code>end_line</code>이 <code>start_line</code>보다 앞이면 읽을 구간이 없으므로 <code>end_line</code>을 버린다.</p>
 
-    <p><b>이어 읽기 안내</b>(<code>_read_continuation_hint</code>): <code>read</code>는 1회에 최대 500줄을 반환한다.
-    확장이 생성한 결과의 첫 줄 <code>(줄 1-500/3000)</code>에서 파일의 일부만 반환되었음이 확인되면,
-    서버는 결과 끝에 <code>start_line=501</code>로 다시 호출하라는 안내를 추가한다.
-    안내를 system prompt가 아니라 도구 결과에 두는 이유는, 에이전트가 결과를 수신한 바로 그 시점에 이를 읽기 때문이다.</p>
+    <p><b>이어 읽기 안내</b>(<code>_read_continuation_hint</code>): <code>read</code>는 1회에 최대 500줄을 돌려준다.
+    확장이 만든 결과의 첫 줄 <code>(줄 1-500/3000)</code>에서 일부만 읽혔음이 확인되면
+    서버는 결과 끝에 <code>start_line=501</code>로 다시 부르라는 안내를 붙인다.
+    안내를 system prompt가 아니라 도구 결과에 두는 이유는 에이전트가 결과를 받은 바로 그 시점에 읽기 때문이다.</p>
 
-    <p><b><code>if session.turn_done</code></b>: turn이 종료된 이후에도 도구 요청이 도착하는 경우가 실제로 존재한다
-    (SDK가 cleanup된 이후에도 일시적으로 동작하는 경우). 이를 그대로 전송하면 결과를 읽을 주체가 없는 빌드가 사용자 PC에서 실행되고,
-    그 결과가 다음 turn의 수정 목록에 혼입된다. 따라서 이 지점에서 요청을 차단한다.</p>
+    <p><b><code>if session.turn_done</code></b>: turn이 끝난 뒤에도 도구 요청이 오는 경우가 있다
+    (SDK가 cleanup된 뒤에도 잠시 동작한다). 그대로 보내면 결과를 읽을 주체가 없는 빌드가 사용자 PC에서 돌고,
+    그 결과가 다음 turn의 수정 목록에 섞인다. 이 지점에서 요청을 막는다.</p>
   </div>
 </div>
 
@@ -215,16 +242,16 @@ def build_delegated_server(session):
 
 <div class="box why">
   <b>택배 보관함 비유</b>
-  <p><code>bridge.request()</code>의 동작은 택배 보관함의 이용 절차에 비유할 수 있으며, 그 순서는 다음과 같다.</p>
+  <p><code>bridge.request()</code>는 택배 보관함의 이용 절차와 같다.</p>
   <ol>
-    <li>보관함 하나를 비워 두고 번호표를 부착한다 (=<code>Future</code>를 생성하고 <code>id</code>를 부여)</li>
-    <li>해당 번호의 보관함에 물건을 넣어 달라는 요청을 보낸다 (=<code>tool_request</code> 전송)</li>
-    <li>보관함 앞에서 대기한다. 이 대기는 서버를 정지시키지 않는다 (=<code>await</code>)</li>
-    <li>이후 다른 주체(수신 반복문)가 물건을 넣으면 통지를 받아 실행을 재개한다 (=<code>resolve</code>)</li>
+    <li>보관함 하나를 비워 두고 번호표를 붙인다 (=<code>Future</code>를 만들고 <code>id</code>를 부여)</li>
+    <li>그 번호의 보관함에 물건을 넣어 달라고 요청한다 (=<code>tool_request</code> 전송)</li>
+    <li>보관함 앞에서 기다린다. 이 대기는 서버를 멈추지 않는다 (=<code>await</code>)</li>
+    <li>다른 주체(수신 loop)가 물건을 넣으면 깨어난다 (=<code>resolve</code>)</li>
   </ol>
-  <p>이러한 구조가 필요한 이유는 요청을 전송하는 주체와 결과를 수신하는 주체가 서로 다르기 때문이다.
-  요청은 도구 함수가 전송하지만, 결과는 모든 메시지를 수신하는 단일 반복문(<code>handler.handle</code>)으로 도착한다.
-  보관함, 즉 Future는 이 두 주체를 연결하는 역할을 한다.</p>
+  <p>이 구조가 필요한 이유는 요청을 보내는 주체와 결과를 받는 주체가 다르기 때문이다.
+  요청은 도구 함수가 보내지만, 결과는 모든 메시지를 받는 단일 loop(<code>handler.handle</code>)로 도착한다.
+  보관함, 즉 Future가 두 주체를 잇는다.</p>
 </div>
 
 <div class="step">
@@ -246,44 +273,60 @@ def build_delegated_server(session):
     await self.send(msg_type, {**payload, "id": req_id})   # ③ 요청 전송
 
     try:
-        while True:                                         # ④ 기다린다(조각내서)
+        while True:                                         # ④ 기다린다(chunk로 나누어)
             with self._lock:
                 entry = self._pending.get(req_id)
                 deadline = min(entry["deadline"], entry["hard_deadline"]) if entry else 0.0
+                hard = entry["hard_deadline"] if entry else 0.0
+            if entry is None:
+                raise ConnectionError("요청이 정리되었습니다")   # close()가 먼저 비웠다
             remaining = deadline - time.monotonic()
             if remaining &lt;= 0:
-                raise TimeoutError(f"클라이언트 응답 타임아웃 ({msg_type})")
+                capped = time.monotonic() &gt;= hard   # heartbeat가 와도 못 넘은 절대 상한 초과
+                raise TimeoutError(
+                    f"클라이언트 응답 타임아웃 ({msg_type}"
+                    f"{', 절대 상한 초과' if capped else ''})")
             try:
                 return await asyncio.wait_for(
                     asyncio.shield(fut), timeout=min(remaining, _CHUNK_SECONDS))
             except asyncio.TimeoutError:
-                continue                                     # 5초마다 마감시각 재확인
+                continue  # deadline 재확인 (heartbeat 갱신 가능)
+    except BaseException as exc:                            # ⑤ 종료 원인 로깅 후 반드시 재전파
+        if isinstance(exc, (asyncio.CancelledError, TimeoutError, asyncio.TimeoutError)):
+            self._mark_cancelled(req_id)                    # 지각 결과를 구분하기 위해 id를 기억
+            self.send_soon(MT.TOOL_CANCEL, {
+                "id": req_id, "reason": type(exc).__name__})   # 클라에 "그만두라"고 알린다(7절)
+        raise
     finally:
         with self._lock:
-            self._pending.pop(req_id, None)                  # ⑤ 뒷정리
+            self._pending.pop(req_id, None)                  # ⑥ cleanup
         if not fut.done():
             fut.cancel()</code></pre>
   <div class="say">
-    <p><b>①</b> <code>uuid.uuid4().hex</code>는 전역적으로 고유한 무작위 식별자를 생성한다. 이는 서로 다른 요청이 혼동되지 않도록 하기 위한 것이다.</p>
-    <p><b>②</b> <code>create_future()</code>는 Future를 생성하며, 코드 주석의 “빈 상자”는 이 Future를 가리킨다. 이때 해당 Future가 속한 event loop도 함께 기록한다
-    (<code>"loop": cur</code>). 그 필요성은 아래 “두 개의 event loop” 절에서 설명한다.</p>
-    <p><b>④</b>는 이 함수에서 가장 이례적으로 보이는 부분이다. 결과가 도착할 때까지 단순히 대기하는 것이 아니라
-    5초 단위로 나누어 대기하며, 대기가 끝날 때마다 deadline을 다시 확인한다. 그 이유는 다음 절에서 설명한다.</p>
-    <p><b>⑤</b> <code>finally</code> 블록이므로 성공, 실패, 취소의 어느 경우에도 대기 목록에서 해당 항목을 반드시 제거한다.
-    제거하지 않으면 작업이 진행 중인 것으로 오인되어 turn이 종료되지 않는다.</p>
+    <p><b>①</b> <code>uuid.uuid4().hex</code>는 전역적으로 고유한 무작위 식별자를 만든다. 서로 다른 요청이 섞이지 않게 하기 위한 것이다.</p>
+    <p><b>②</b> <code>create_future()</code>가 Future를 만든다. 주석의 “빈 상자”가 이것이다. 이때 그 Future가 속한 event loop도 함께 적어 둔다
+    (<code>"loop": cur</code>). 이유는 아래 “두 개의 event loop” 절에서 다룬다.</p>
+    <p><b>④</b>는 이 함수에서 가장 이례적으로 보이는 부분이다. 결과가 올 때까지 한 번에 기다리지 않고
+    5초 chunk로 나누어 기다리며, chunk가 끝날 때마다 deadline을 다시 본다. 이유는 다음 절에서 다룬다.
+    대기 중 항목이 <code>_pending</code>에서 사라져 있으면(<code>close()</code>가 먼저 정리한 경우) timeout이 아니라 <code>ConnectionError</code>로 끝낸다.</p>
+    <p><b>⑤</b> timeout이나 취소로 대기를 포기할 때 <code>tool_cancel</code>을 보내는 지점이 여기이다. 예외가 <code>_delegate</code>에 닿기 전,
+    카드를 닫기 전에 fire-and-forget(<code>send_soon</code>)으로 나간다. 포기한 요청의 id는 <code>_mark_cancelled</code>로 잠시 기억해 두어,
+    뒤늦게 도착한 결과를 “취소된 요청의 지각 결과”로 구분한다(6절).</p>
+    <p><b>⑥</b> <code>finally</code>이므로 성공, 실패, 취소 어느 경우에도 대기 목록에서 항목을 뺀다.
+    빼지 않으면 작업이 진행 중인 것으로 오인되어 turn이 끝나지 않는다.</p>
   </div>
 </div>
 
-<h3>5초 단위 분할 대기의 이유: heartbeat</h3>
+<h3>5초 chunk로 나누어 기다리는 이유: heartbeat</h3>
 
 <div class="box why">
   <b>문제 상황</b>
-  <p>사용자가 대형 프로젝트의 빌드를 요청하고, 빌드에 10분이 소요되는 경우를 가정한다. 서버의 기본 상한은 300초(5분)이다.
-  별도의 조치가 없으면 서버는 정상적으로 진행 중인 빌드에 대한 대기를 5분 시점에 중단한다.</p>
-  <p>해결 방법은 다음과 같다. 확장이 25초마다 작업이 진행 중임을 알리는 메시지(<code>tool_progress</code>)를 전송하고,
-  서버는 이를 수신할 때마다 deadline을 현재 시각으로부터 300초 후로 재설정한다.</p>
-  <p>그러나 이미 <code>await</code>로 대기 중인 코드는 deadline이 변경되었다는 사실을 인지할 수 없다.
-  따라서 5초마다 대기를 일시적으로 해제하여 deadline을 다시 확인한다.</p>
+  <p>사용자가 대형 프로젝트의 빌드를 요청하고 빌드에 10분이 걸린다고 하자. 서버의 기본 상한은 300초(5분)이다.
+  별도의 조치가 없으면 서버는 정상적으로 진행 중인 빌드를 5분 시점에 포기한다.</p>
+  <p>해결은 heartbeat이다. 확장이 25초마다 진행 중임을 알리는 <code>tool_progress</code>를 보내고,
+  서버는 받을 때마다 deadline을 현재 시각으로부터 300초 뒤로 다시 잡는다.</p>
+  <p>그러나 이미 <code>await</code>로 기다리는 코드는 deadline이 바뀐 사실을 모른다.
+  그래서 5초마다 대기를 풀고 deadline을 다시 본다.</p>
 </div>
 
 <pre><code># 확장이 보낸 tool_progress를 받으면 (handler.py → bridge.heartbeat)
@@ -295,40 +338,51 @@ def heartbeat(self, req_id):
                                     entry["hard_deadline"])   # ← 미루되 절대 상한은 못 넘는다</code></pre>
 
 <div class="box warn">
-  <b>절대 상한(<code>hard_deadline</code>)을 별도로 두는 이유</b>
-  <p>heartbeat에만 의존하면 deadline이 무기한 연장될 수 있다. 무한 루프에 빠진 명령이 진행 중임을 알리는 메시지를
-  계속 전송하면 해당 turn은 종료되지 않는다. 따라서 어떠한 경우에도 30분을 초과할 수 없도록 하는 상한을 별도로 둔다.</p>
-  <p>연장은 허용하되 연장에 상한을 두는 이 구조는 본 저장소에서 반복적으로 사용되는 패턴이다.
-  이후에 다루는 “서브에이전트 결과 수집”도 동일한 구조를 갖는다.</p>
+  <b>절대 상한(<code>hard_deadline</code>)을 따로 두는 이유</b>
+  <p>heartbeat에만 기대면 deadline이 무한히 늘어난다. 무한 루프에 빠진 명령이 진행 중이라는 메시지를
+  계속 보내면 그 turn은 끝나지 않는다. 어떤 경우에도 30분을 넘지 못하는 상한을 따로 둔다.</p>
+  <p>연장은 허용하되 연장에 상한을 두는 이 구조는 이 저장소에서 되풀이되는 패턴이다.
+  뒤에서 다루는 서브에이전트 결과 drain도 같은 구조이다.</p>
 </div>
 
 <h3>두 개의 event loop: <code>call_soon_threadsafe</code>의 역할</h3>
 
 <div class="box risk">
-  <b>본 파일에서 난도가 가장 높은 부분의 요약</b>
-  <p>Agent SDK는 본 시스템의 도구 함수를 서버 본체와 다른 event loop에서 호출할 수 있다.
-  1편의 비유를 적용하면, 종업원이 두 명이고 각 종업원이 자신의 손님만 담당하는 상황에 해당한다.</p>
-  <p>이때 종업원 A가 생성한 보관함에 종업원 B가 물건을 넣으면 A에게는 통지가 전달되지 않는다.
-  A는 자신에게 온 통지만 확인하기 때문이다. 그 결과 Future에 결과가 설정되어 있음에도 도구 함수는 무기한 대기 상태에 머문다.</p>
-  <p>따라서 브리지는 Future를 생성할 때 해당 Future가 A의 소유임을 함께 기록하고(<code>"loop": cur</code>),
-  결과를 설정할 때에는 A가 직접 설정하도록 요청한다. 이 요청이 <code>call_soon_threadsafe</code>이다.</p>
+  <b>이 파일에서 난도가 가장 높은 부분의 요약</b>
+  <p>Agent SDK는 DeepAssist의 도구 함수를 서버 본체와 다른 event loop에서 부를 수 있다.
+  1편의 비유로는, 종업원이 두 명이고 각자 자기 손님만 담당하는 상황이다.</p>
+  <p>종업원 A가 만든 보관함에 종업원 B가 물건을 넣으면 A에게는 통지가 가지 않는다.
+  A는 자기에게 온 통지만 보기 때문이다. Future에 결과가 들어 있어도 도구 함수는 무기한 기다린다.</p>
+  <p>그래서 브리지는 Future를 만들 때 그것이 A의 소유임을 적어 두고(<code>"loop": cur</code>),
+  결과를 넣을 때는 A가 직접 넣도록 부탁한다. 이 부탁이 <code>call_soon_threadsafe</code>이다.</p>
 </div>
 
 <pre><code>def resolve(self, req_id, payload):
-    entry = self._pending.get(req_id)
+    with self._lock:
+        entry = self._pending.get(req_id)
+        pending_keys = list(self._pending.keys())
+        cancelled_at = self._cancelled.pop(req_id, None)   # 서버가 포기했던 요청인가
     if entry is None:
-        logger.warning("bridge.resolve: 대기 없음 id=%s …", req_id)
+        if cancelled_at is not None:
+            logger.warning("bridge.resolve: 취소된 요청의 지각 결과 id=%s (%.1fs 전 취소) "
+                           "— 부수효과만 흡수한다", req_id, time.monotonic() - cancelled_at)
+        else:
+            logger.warning("bridge.resolve: 대기 없음 id=%s pending=%s "
+                           "(지각 결과 또는 id 불일치)", req_id, pending_keys)
         return False
     fut = entry["future"]
+    if fut.done():
+        return False
     entry["loop"].call_soon_threadsafe(_set_result_if_pending, fut, payload)
     return True</code></pre>
 
-<p>같은 이유로 lock도 <code>threading.Lock</code>(여러 event loop에서 안전하게 사용할 수 있는 lock)을 사용한다.
-비동기 전용 lock(<code>asyncio.Lock</code>)은 event loop가 두 개가 되면 정상적으로 동작하지 않는다.</p>
+<p>같은 이유로 lock도 <code>threading.Lock</code>을 쓴다. 비동기 전용 lock(<code>asyncio.Lock</code>)은 event loop가 둘이 되면 동작하지 않는다.
+대기 항목이 없을 때 경고를 둘로 가르는 이유는, 서버가 스스로 포기한 요청의 지각 결과와 진짜 id 불일치(계약 버그)를 로그에서 구분하기 위함이다.
+예전 문구는 취소를 timeout으로 오도했다.</p>
 
 <h2>5. ⑤⑥ 사용자 PC에서의 처리</h2>
 
-<p>이 단계부터는 TypeScript 코드이다. 2편의 마지막 부분에서 다룬 코드와 동일하다.</p>
+<p>이 단계부터는 TypeScript 코드이다. 2편의 마지막에서 다룬 코드와 같다.</p>
 
 <div class="step">
   <span class="where">deepassist-vscode/src/extension.ts <span class="sym">· tool_request handler</span></span>
@@ -356,10 +410,10 @@ def heartbeat(self, req_id):
     }
 });</code></pre>
   <div class="say">
-    <p>요청 번호(<code>requestId</code>)를 변경 없이 반환하는 것이 핵심이다.
-    이 번호는 서버 측 보관함의 번호표에 해당하며, 번호가 일치하여야 대기 중인 도구 함수가 실행을 재개한다.</p>
-    <p>heartbeat는 실행 시간이 길어질 수 있는 도구에만 적용한다(<code>Bash</code>·<code>Glob</code>·<code>Grep</code> 등).
-    파일 하나를 읽는 작업은 밀리초 단위로 완료되므로 heartbeat가 필요하지 않다.</p>
+    <p>요청 번호(<code>requestId</code>)를 바꾸지 않고 돌려보내는 것이 요점이다.
+    이 번호가 서버 측 보관함의 번호표이고, 번호가 맞아야 기다리던 도구 함수가 깨어난다.</p>
+    <p>heartbeat는 오래 걸릴 수 있는 도구에만 붙인다(<code>Bash</code>·<code>Glob</code>·<code>Grep</code> 등).
+    파일 하나를 읽는 작업은 밀리초에 끝나므로 heartbeat가 필요 없다.</p>
   </div>
 </div>
 
@@ -382,24 +436,24 @@ private async read(args: { file_path: string; … }) {
     …
 }</code></pre>
   <div class="say">
-    <p><code>fs.stat</code>·<code>fs.readFile</code>은 실제 파일 시스템을 다루는 함수이다.
-    이 코드는 사용자 PC에서 실행되므로, 여기서 읽는 대상은 해당 사용자의 실제 파일이다.</p>
-    <p>이 파일은 2,400줄에 가까운 분량으로 본 프로젝트에서 가장 길며, 그 이유는 실제 파일 시스템 환경이 다양한 예외 상황을 포함하기 때문이다.
+    <p><code>fs.stat</code>·<code>fs.readFile</code>은 파일 시스템을 직접 다루는 함수이다.
+    이 코드는 사용자 PC에서 돌므로 여기서 읽는 것은 그 사용자의 실제 파일이다.</p>
+    <p>이 파일은 2,400줄에 가까운 분량으로 DeepAssist에서 가장 길다. 실제 파일 시스템 환경에 예외 상황이 많기 때문이다.
     한국어 Windows의 CP949 인코딩, 200MB 크기의 파일, 네트워크 드라이브, 심볼릭 링크,
-    Windows와 Linux의 경로 차이 등을 모두 이 파일이 처리한다.</p>
+    Windows와 Linux의 경로 차이를 모두 이 파일이 처리한다.</p>
   </div>
   <div class="box warn">
     <b>실제 장애 사례: 인코딩</b>
     <p>한국어 Windows에서 작성된 오래된 소스 파일은 UTF-8이 아니라 CP949인 경우가 많다.
-    이를 UTF-8로 잘못 읽으면 한글이 모두 <code>�</code>로 표시되며, 그 상태로 저장하면 원본이 영구적으로 손상된다
-    (되돌리기 기능으로도 복구할 수 없다).</p>
-    <p>따라서 본 저장소는 ① 인코딩을 판별하여 읽고, ② UTF-8이 아닌 경우 수정 자체를 거부하며,
-    ③ 사용자에게 VSCode에서의 변환 절차를 정확히 안내한다.
-    사용자에게 알리지 않는 자동 변환은 수행하지 않는데, 인코딩의 변경은 사용자가 결정할 사항이기 때문이다.</p>
+    이를 UTF-8로 잘못 읽으면 한글이 모두 <code>�</code>로 보이고, 그 상태로 저장하면 원본이 영구히 손상된다
+    (실행 취소로도 복구되지 않는다).</p>
+    <p>그래서 ① 인코딩을 판별해 읽고, ② UTF-8이 아니면 수정 자체를 거부하며,
+    ③ 사용자에게 VSCode에서의 변환 절차를 안내한다.
+    사용자 모르게 자동 변환하지는 않는다. 인코딩의 변경은 사용자가 결정할 사항이다.</p>
   </div>
 </div>
 
-<h2>6. ⑦⑧⑨ 결과 수신, Future 완료, 도구 함수의 실행 재개</h2>
+<h2>6. ⑦⑧⑨ 결과 수신, Future 완료, 도구 함수의 재개</h2>
 
 <div class="step">
   <span class="where">deepassist/ws/handler.py <span class="sym">· tool_result 분기</span></span>
@@ -408,21 +462,21 @@ private async read(args: { file_path: string; … }) {
     if not bridge.resolve(rid, payload):
         await session.absorb_late_result(rid, payload)</code></pre>
   <div class="say">
-    <p>코드는 세 줄에 불과하나 두 가지 경우를 처리한다.</p>
-    <p><b><code>resolve</code>가 성공한 경우</b>: Future에 결과가 설정되고, 대기 중이던 <code>_delegate</code>가 실행을 재개한다.
-    정상 경로는 여기서 종료된다.</p>
-    <p><b><code>resolve</code>가 실패한 경우</b>(해당 번호의 대기 항목이 이미 존재하지 않는 경우):
-    이는 “지각 결과”에 해당한다. 즉 서버가 이미 대기를 중단한 요청에 대한 응답이 뒤늦게 도착한 것이다.
-    그러나 이 결과를 단순히 폐기해서는 안 된다.</p>
+    <p>코드는 세 줄이지만 두 경우를 처리한다.</p>
+    <p><b><code>resolve</code>가 성공한 경우</b>: Future에 결과가 설정되고 기다리던 <code>_delegate</code>가 깨어난다.
+    정상 경로는 여기서 끝난다.</p>
+    <p><b><code>resolve</code>가 실패한 경우</b>(그 번호의 대기 항목이 이미 없는 경우):
+    서버가 이미 대기를 포기한 요청의 응답이 뒤늦게 도착한 지각 결과이다.
+    그러나 이 결과를 그냥 버려서는 안 된다.</p>
   </div>
   <div class="box risk">
-    <b>지각 결과를 폐기해서는 안 되는 이유</b>
-    <p>결과의 본문은 전달 대상(에이전트)이 이미 존재하지 않으므로 활용할 수 없다. 그러나
-    확장이 사용자 PC에서 실제로 파일을 수정하였다는 사실은 없어지지 않는다.</p>
-    <p>이를 폐기하면 실제로 수정된 파일이 화면의 “변경된 파일” 목록에서 전부 누락되며,
-    사용자는 자신의 파일이 변경되었다는 사실을 알 수 없다.</p>
-    <p>따라서 <code>absorb_late_result</code>는 side effect만을 반영한다.
-    즉 결과 본문은 사용하지 못하더라도 실제로 발생한 변경은 기록한다.</p>
+    <b>지각 결과를 버려서는 안 되는 이유</b>
+    <p>결과의 본문은 전달 대상(에이전트)이 이미 없으므로 쓸 수 없다. 그러나
+    확장이 사용자 PC에서 파일을 수정했다는 사실은 사라지지 않는다.</p>
+    <p>버리면 실제로 수정된 파일이 화면의 “변경된 파일” 목록에서 모두 빠지고,
+    사용자는 자기 파일이 바뀐 사실을 모른다.</p>
+    <p><code>absorb_late_result</code>는 그래서 side effect만 반영한다.
+    본문은 쓰지 못해도 실제로 일어난 변경은 기록한다.</p>
   </div>
 </div>
 
@@ -432,34 +486,34 @@ private async read(args: { file_path: string; … }) {
 <thead><tr><th>실패 유형</th><th>서버의 처리</th><th>클라이언트의 처리</th></tr></thead>
 <tbody>
 <tr><td><b>timeout</b><br>(응답 미도착)</td>
-    <td><code>TimeoutError</code> → 카드를 실패로 종료 → 에이전트에 “위임 실패” 전달 →
-        <code>tool_cancel</code> 통지 전송</td>
-    <td><code>tool_cancel</code>을 수신하여 실행 중인 작업을 중단(<code>AbortController</code>)</td></tr>
+    <td><code>bridge.request</code>가 <code>tool_cancel</code>을 예약(<code>send_soon</code>)하고 <code>TimeoutError</code>를 올림 →
+        <code>_delegate</code>가 카드를 실패로 닫음 → 에이전트에 “위임 실패” 전달</td>
+    <td><code>tool_cancel</code>을 받아 실행 중인 작업을 중단(<code>AbortController</code>)</td></tr>
 <tr><td><b>사용자 중지</b><br>(중지 버튼)</td>
-    <td><code>CancelledError</code> → <code>await</code>를 사용하지 않는 전용 경로로 카드를 종료 → 예외를 그대로 다시 발생시킴</td>
-    <td>위와 동일</td></tr>
-<tr><td><b>연결 단절</b></td>
+    <td><code>CancelledError</code> → 같은 자리에서 <code>tool_cancel</code> 예약 → <code>await</code> 없는 전용 경로로 카드를 닫음 → 예외를 그대로 다시 올림</td>
+    <td>위와 같음</td></tr>
+<tr><td><b>연결 끊김</b></td>
     <td>대기 중인 Future 전체에 “연결 종료” 오류를 설정(<code>bridge.close</code>) → 실행 task 취소</td>
-    <td>서버가 통지할 수 없으므로 클라이언트가 자체적으로 전체 작업을 중단(<code>cancelAll</code>)하고,
-        전송하지 못한 결과를 보관하였다가 재연결 후 재전송</td></tr>
+    <td>서버가 알릴 수 없으므로 클라이언트가 스스로 전체 작업을 중단(<code>cancelAll</code>)하고,
+        보내지 못한 결과를 보관했다가 재연결 뒤 다시 보냄</td></tr>
 </tbody>
 </table>
 
 <div class="box why">
-  <b>서버가 대기 중단을 통지하는 이유(<code>tool_cancel</code>)</b>
-  <p>통지가 없던 시기에는 서버가 대기를 중단한 이후에도 사용자 PC는 결과를 읽을 주체가 없는 빌드를 끝까지 실행하였다.
-  그리고 그 결과는 이후 대응하는 요청이 없는 결과로 도착하여 로그에 경고를 남겼다.</p>
-  <p>현재는 서버가 대기를 중단하는 시점에 <code>tool_cancel</code>을 전송하고, 확장이 실행을 중단한다.
-  다만 이 경우에도 결과는 전송하는데, 이는 앞에서 설명한 side effect 반영 때문이다.
-  즉 실행은 중단하되 이미 발생한 변경은 보고한다.</p>
+  <b>서버가 대기 포기를 알리는 이유(<code>tool_cancel</code>)</b>
+  <p>이 통지가 없던 시기에는 서버가 포기한 뒤에도 사용자 PC는 읽을 주체가 없는 빌드를 끝까지 돌렸다.
+  그 결과는 대응하는 요청이 없는 채로 도착해 로그에 경고를 남겼다.</p>
+  <p>현재는 서버가 포기하는 시점에 <code>tool_cancel</code>을 보내고 확장이 실행을 멈춘다.
+  이 경우에도 결과는 보낸다. 앞에서 본 side effect 반영 때문이다.
+  실행은 멈추되 이미 일어난 변경은 보고한다.</p>
 </div>
 
 <h2>8. 에이전트의 반복 오류를 억제하는 세 가지 장치</h2>
 
-<p>위임 함수에는 단순한 전달 이외에 에이전트가 동일한 오류를 반복하지 않도록 하는 코드가 포함되어 있다.
-세 장치 모두 실제 장애 사례에서 도출되었다.</p>
+<p>위임 함수에는 단순 전달 외에 에이전트가 같은 오류를 되풀이하지 않게 하는 코드가 있다.
+세 장치 모두 실제 장애 사례에서 나왔다.</p>
 
-<h3>① 존재하지 않는 경로에 대한 반복 접근</h3>
+<h3>① 없는 경로에 대한 반복 접근</h3>
 
 <div class="step">
   <span class="where">deepassist/tools/delegated.py <span class="sym">· _track_missing_path</span></span>
@@ -474,29 +528,42 @@ private async read(args: { file_path: string; … }) {
     return (f"\n\n⚠ [서버 안내] 이 경로는 이번 턴에 {count}회 실패했다: {key}\n"
             "**같은 경로로 다시 시도하지 마라.** … glob으로 실제 위치를 찾아라 …")</code></pre>
   <div class="say">
-    <p>2026-08-07에 실제 장애가 발생하였다. 에이전트가 존재하지 않는 폴더 경로를 사실로 간주하고
-    <code>read</code>→<code>bash</code>→<code>bash</code>…를 4회 반복하여 turn 하나를 전부 소모하였다.
-    당시 서버는 실패하였다는 사실만 전달하였을 뿐, 해당 경로가 존재하지 않는다는 사실은 전달하지 않았다.</p>
-    <p>따라서 동일한 경로에 두 번째로 접근하는 시점에 결과 뒤에 안내문을 부가한다.
-    에이전트는 도구 결과를 반드시 읽으므로, 오류를 수정할 기회가 해당 시점에 제공된다.</p>
-    <p>1회째에는 개입하지 않는다는 점에 유의하여야 한다. 한 차례의 추측과 확인은 정상적인 탐색 과정이기 때문이다.</p>
+    <p>2026-08-07의 장애이다. 에이전트가 없는 폴더 경로를 사실로 믿고
+    <code>read</code>→<code>bash</code>→<code>bash</code>…를 4회 되풀이해 turn 하나를 다 썼다.
+    당시 서버는 실패했다는 사실만 전달했고, 그 경로가 없다는 사실은 전달하지 않았다.</p>
+    <p>같은 경로에 두 번째로 접근하는 시점에 결과 뒤에 안내를 붙인다.
+    에이전트는 도구 결과를 반드시 읽으므로 오류를 고칠 기회가 그 시점에 생긴다.</p>
+    <p>1회째에는 개입하지 않는다. 한 차례의 추측과 확인은 정상적인 탐색이다.</p>
   </div>
 </div>
 
 <h3>② Bash 실패 유형별 안내</h3>
 
-<pre><code>_BASH_HINTS = (
-    (("명령 타임아웃", "timed out"),        _bash_hint_timeout),
-    (("종료 코드: 127", "command not found"), _bash_hint_127),
-    (("종료 코드: 128",),                    _bash_hint_128),
-    (("종료 코드: null",),                   _bash_hint_signal),
-)   # 각 항목의 영문 표기 시그니처는 지면상 생략</code></pre>
+<pre><code># 판정 순서 = 등록 순서. 위에서 걸리면 아래는 보지 않는다(안내는 **하나만** 붙인다).
+# ⚠ 타임아웃을 127보다 먼저 본다 — 타임아웃 본문에는 잘린 명령이 실려 `command not found`가
+#   우연히 섞일 수 있는데, 이 결과의 원인은 타임아웃이기 때문이다.
+_BASH_HINTS = (
+    (("명령 타임아웃", "timed out", "timeout exceeded"), _bash_hint_timeout),
+    (("종료 코드: 127", "exit code 127", "command not found"), _bash_hint_127),
+    (("종료 코드: 128", "exit code 128"), _bash_hint_128),
+    (("종료 코드: null", "exit code null"), _bash_hint_signal),
+)
 
-<p>예를 들어 <code>python3: command not found</code>(종료 코드 127)가 발생하면,
-해당 명령은 비대화형 셸에서 실행되므로 <code>.bashrc</code>에만 등록된 경로는 인식되지 않으며
-<code>command -v</code>로 실제 위치를 먼저 확인한 뒤 절대 경로로 실행하여야 한다는 안내를 결과에 부가한다.</p>
+def _maybe_bash_hint(output):
+    if _BASH_HINT_MARKER in output:       # 이미 "[서버 안내]"가 붙은 결과 — 중복 주입 금지
+        return ""
+    low = output.lower()
+    for needles, build in _BASH_HINTS:
+        if any(n.lower() in low for n in needles):
+            return build(output)
+    return ""</code></pre>
 
-<h3>③ 동일한 검색의 반복과 결과 없는 검색의 연속</h3>
+<p>예를 들어 <code>python3: command not found</code>(종료 코드 127)가 나면,
+그 명령은 비대화형 셸에서 돌므로 <code>.bashrc</code>에만 등록된 경로는 보이지 않으며
+<code>command -v</code>로 실제 위치를 먼저 확인한 뒤 절대 경로로 실행하라는 안내를 결과에 붙인다.
+안내는 하나만 붙이고, timeout을 127보다 먼저 본다. timeout 본문에 잘린 명령이 실려 <code>command not found</code>가 섞여도 원인은 timeout이기 때문이다.</p>
+
+<h3>③ 같은 검색의 반복과 빈 검색의 연속</h3>
 
 <div class="step">
   <span class="where">deepassist/tools/delegated.py <span class="sym">· _track_search_repeat</span></span>
@@ -508,77 +575,91 @@ private async read(args: { file_path: string; … }) {
     session.turn_empty_searches = session.turn_empty_searches + 1 if empty else 0
 
     if repeats &gt;= _REPEAT_CALL_THRESHOLD:               # 2회째 = 첫 반복
-        return "\n\n⚠ [서버 안내] 이 호출은 이번 턴에 **같은 인자로 {repeats}번째**다. … **같은 호출을 다시 하지 마라.** …"
+        what = "비어 있다" if empty else "위에 있다"
+        # ⚠ 계수는 **턴 단위·세션 공유**다 — 병렬 서브에이전트가 같은 검색을 하면 서로의 호출이
+        #   반복으로 센다(MCP handler는 어느 에이전트가 불렀는지 모른다). 그래서 "네가 이미 받았다"고
+        #   단정하지 않고 "이 결과를 쓰라"로 쓴다 — 어느 에이전트에게든 맞는 말이다.
+        return (
+            f"\n\n⚠ {_BASH_HINT_MARKER} 이번 턴에 **같은 인자의 검색이 {repeats}번째**다"
+            f"(병렬 서브에이전트의 호출을 포함한다). 그 사이 파일을 바꾸지 않았으므로 결과는 같다 — "
+            f"지금 받은 이 결과가 그것이다({what}). **같은 호출을 다시 하지 마라.**\n"
+            "1) 결과가 비었으면 패턴을 바꾸지 말고 **전제를 바꿔라**: … glob으로 파일부터 찾거나 …\n"
+            "2) 결과가 있었으면 그것으로 다음 단계(read·edit·답변)로 넘어가라.\n"
+            "3) 찾는 것이 없다는 결론에 이르렀으면 그 사실을 사용자에게 알려라 — …"
+        )
     if empty and session.turn_empty_searches &gt;= _EMPTY_SEARCH_THRESHOLD:   # 연속 3회
-        return "\n\n⚠ [서버 안내] 결과 없는 검색이 **연속 {n}회**다. 패턴을 조금씩 바꿔 계속 두드리지 마라. …"
+        return (f"\n\n⚠ {_BASH_HINT_MARKER} 결과 없는 검색이 **연속 {session.turn_empty_searches}회**다. "
+                "패턴을 조금씩 바꿔 계속 두드리지 마라.\n" … )
     return ""</code></pre>
   <div class="say">
-    <p>2026-10-05 실사용에서 에이전트가 <code>grep</code>을 패턴만 조금씩 바꾸어 거듭 호출하다가 turn이 중단되는 사례가 보고되었다.
-    당시 서버에는 이를 인지하는 장치가 없었다. <code>grep</code>은 결과가 0건이어도 성공으로 분류되므로 어떠한 안내도 부가되지 않았고,
-    성공한 <code>grep</code>은 검색 패턴조차 로그에 기록되지 않아 사후에 무엇이 반복되었는지 확인할 수 없었다.</p>
-    <p>두 가지 신호를 센다. 하나는 <b>동일한 인자의 반복</b>이다. 파일이 변경되지 않았다면 결과는 동일하므로 두 번째 호출부터 안내를 부가한다.
-    다른 하나는 <b>결과 없는 검색의 연속</b>이다. 두세 차례의 빈 검색은 정상적인 탐색이므로 세 번째부터 개입하되,
+    <p>2026-10-05 실사용에서 에이전트가 <code>grep</code>을 패턴만 조금씩 바꾸어 거듭 부르다 turn이 끊긴 사례가 보고되었다.
+    당시 서버에는 이를 보는 장치가 없었다. <code>grep</code>은 0건이어도 성공이므로 아무 안내도 붙지 않았고,
+    성공한 <code>grep</code>은 패턴조차 로그에 남지 않아 사후에 무엇이 반복되었는지 볼 수 없었다.</p>
+    <p>두 신호를 센다. 하나는 <b>같은 인자의 반복</b>이다. 그 사이 파일을 바꾸지 않았으면 결과는 같으므로 두 번째 호출부터 안내를 붙인다.
+    다른 하나는 <b>빈 검색의 연속</b>이다. 두세 차례의 빈 검색은 정상적인 탐색이므로 세 번째부터 개입하되,
     패턴을 변형하는 대신 전제를 바꾸도록(파일의 존재를 <code>glob</code>으로 먼저 확인, 없으면 그 사실을 결론으로 삼아 사용자에게 보고) 안내한다.</p>
-    <p><code>write</code>·<code>edit</code>·<code>bash</code>가 실행되면 두 계수를 모두 초기화한다. 작업 공간이 변경된 이후의 동일한 검색은 반복이 아니기 때문이다.
-    <code>read</code>의 반복은 세지 않는다. 동일 구간을 다시 읽는 것은 이어 읽기와 수정 후 확인에서 흔히 발생하는 정상 동작이다.</p>
-    <p>turn은 중단하지 않는다. 판단은 에이전트의 몫이며, 서버가 중단하면 그것이 또 하나의 “조용한 중단”이 된다.
-    아울러 위임 로그가 <code>pattern</code>·<code>include</code>·<code>start_line</code>을 함께 기록하도록 변경하였다(<code>_LOG_KEYS</code>).</p>
+    <p>계수는 turn 단위이되 세션이 공유한다. MCP handler는 어느 에이전트가 불렀는지 모르므로, 병렬 서브에이전트 둘이 같은 검색을 한 번씩 하면 2회 반복으로 센다.
+    그래서 문구는 “네가 이미 받았다”가 아니라 “지금 받은 이 결과를 쓰라”이다. 어느 에이전트에게든 맞는 말이기 때문이다(루트 CLAUDE.md의 멀티 에이전트 불변식).</p>
+    <p><code>write</code>·<code>edit</code>·<code>bash</code>가 실행되면 두 계수를 모두 비운다. 작업 공간이 바뀐 뒤의 같은 검색은 반복이 아니다.
+    <code>read</code>의 반복은 세지 않는다. 같은 구간을 다시 읽는 것은 이어 읽기와 수정 후 확인에서 흔한 정상 동작이다.</p>
+    <p>turn은 끊지 않는다. 판단은 에이전트의 몫이고, 서버가 끊으면 그것이 또 하나의 “조용한 중단”이 된다.
+    위임 로그도 <code>pattern</code>·<code>include</code>·<code>start_line</code>을 함께 남기도록 바꾸었다(<code>_LOG_KEYS</code>).</p>
   </div>
 </div>
 
 <div class="box warn">
-  <b>준수하여야 할 경계</b>
-  <p>주석에는 다음과 같이 기재되어 있다. “이것은 안내 주입일 뿐 실패를 성공으로 바꾸지 않는다.”</p>
-  <p>성공·실패의 판정은 변경하지 않는다. 판정을 변경하면 오류를 은폐하는 것이 되며,
-  이는 본 저장소의 최우선 원칙(회피·은폐 금지)에 정면으로 위배된다.
-  정보는 추가하되 사실은 변경하지 않는다는 경계의 준수 여부가 이러한 코드의 판단 기준이다.</p>
+  <b>지켜야 할 경계</b>
+  <p>주석은 이렇게 적는다. “이것은 안내 주입일 뿐 실패를 성공으로 바꾸지 않는다.”</p>
+  <p>성공·실패 판정은 바꾸지 않는다. 판정을 바꾸면 오류를 숨기는 것이 되며,
+  이 저장소의 최우선 원칙(회피·은폐 금지)에 정면으로 어긋난다.
+  정보는 더하되 사실은 바꾸지 않는다는 경계가 이런 코드의 판단 기준이다.</p>
 </div>
 
 <h2>9. 예외: 위임 없이 서버가 직접 읽는 경우</h2>
 
 <div class="box why">
-  <b>Agent SDK가 생성한 서버 파일을 에이전트가 다시 읽는 경우</b>
-  <p>도구 결과의 크기가 매우 큰 경우 SDK는 이를 서버 디스크에 파일로 저장하고 그 경로를 에이전트에 전달한다.
-  이후 에이전트가 해당 결과를 다시 확인하기 위하여 그 경로를 <code>read</code>에 전달한다.</p>
-  <p>그러나 해당 파일은 서버에만 존재한다. 이를 위임하면 Windows 클라이언트가 Linux 경로
-  <code>/home/…</code>를 <code>c:\home\…</code>로 잘못 해석하여 “파일 없음”으로 종료된다.</p>
-  <p>따라서 <code>_is_server_spool_path</code>가 해당 경로가 서버 파일임을 판별하고, 위임을 생략한 채 서버에서 직접 읽는다.</p>
+  <b>Agent SDK가 만든 서버 파일을 에이전트가 다시 읽는 경우</b>
+  <p>도구 결과가 아주 크면 SDK는 이를 서버 디스크에 파일로 저장하고 그 경로를 에이전트에 준다.
+  에이전트는 그 결과를 다시 보려고 그 경로를 <code>read</code>에 넘긴다.</p>
+  <p>그 파일은 서버에만 있다. 위임하면 Windows 클라이언트가 Linux 경로
+  <code>/home/…</code>를 <code>c:\home\…</code>로 잘못 해석해 “파일 없음”으로 끝난다.</p>
+  <p><code>_is_server_spool_path</code>가 서버 파일임을 판별하면, 카드를 세우고 round trip에 들어가기 전에 갈라져 <code>_read_server_spool</code>이 서버에서 직접 읽는다(3절 발췌).</p>
 </div>
 
 <div class="box risk">
-  <b>보안 검사: 타 사용자 결과의 열람 방지</b>
-  <p>본 서버에는 여러 사용자의 결과 파일이 동일한 폴더에 함께 저장된다.
-  경로의 형태만을 확인하고 파일을 열면 다른 사용자의 도구 결과를 열람할 수 있는 경로가 된다.</p>
-  <p>따라서 <code>_is_server_spool_path</code>는 다음의 세 단계로 검사한다.</p>
+  <b>보안 검사: 다른 사용자 결과의 열람 방지</b>
+  <p>서버에는 여러 사용자의 결과 파일이 같은 폴더에 함께 저장된다.
+  경로의 모양만 보고 파일을 열면 다른 사용자의 도구 결과를 열람하는 경로가 된다.</p>
+  <p><code>_is_server_spool_path</code>는 세 단계로 검사한다.</p>
   <ul>
-    <li><code>os.path.realpath</code>로 심볼릭 링크와 <code>..</code>를 먼저 해석한다.
-        이를 생략하면 <code>…/tool-results/../../../etc/passwd</code>와 같은 경로가 그대로 통과한다</li>
-    <li>경로 구조가 <code>&lt;슬러그&gt;/&lt;세션id&gt;/tool-results/…</code> 형태인지 확인한다</li>
-    <li>해당 세션 id가 현재 세션의 것인지 확인한다. <code>session.sdk_session_ids</code>에 포함된 경우에만 허용한다</li>
+    <li><code>os.path.realpath</code>로 심볼릭 링크와 <code>..</code>를 먼저 푼다.
+        생략하면 <code>…/tool-results/../../../etc/passwd</code> 같은 경로가 그대로 통과한다</li>
+    <li>경로 구조가 <code>&lt;슬러그&gt;/&lt;세션id&gt;/tool-results/…</code> 형태인지 본다</li>
+    <li>그 세션 id가 현재 세션의 것인지 본다. <code>session.sdk_session_ids</code>에 있을 때만 허용한다</li>
   </ul>
-  <p>이는 문자열의 앞부분만을 검사(<code>startswith</code>)하는 방식이 위험한 이유를 보여 주는 사례이다.</p>
+  <p>문자열의 앞부분만 보는 검사(<code>startswith</code>)가 위험한 이유를 보여 주는 사례이다.</p>
 </div>
 
-<h2>10. 본 편의 요약</h2>
+<h2>10. 요약</h2>
 
 <table>
 <thead><tr><th>개념</th><th>요지</th></tr></thead>
 <tbody>
-<tr><td>위임</td><td>서버의 에이전트가 사용자 PC에 요청하여 파일과 명령을 다루는 방식. 본 프로젝트의 존재 이유</td></tr>
+<tr><td>위임</td><td>서버의 에이전트가 사용자 PC에 요청해 파일과 명령을 다루는 방식. DeepAssist의 존재 이유</td></tr>
 <tr><td>레지스트리</td><td>도구 이름은 한 파일에만 정의하고 나머지는 모두 파생 (SSOT)</td></tr>
-<tr><td>Future</td><td>요청 주체와 수신 주체가 서로 다르기 때문에 필요한 구성 요소. 번호표가 부착된 보관함에 비유 가능</td></tr>
-<tr><td>heartbeat</td><td>장시간 작업을 위한 deadline 연장. 단, 절대 상한이 존재</td></tr>
-<tr><td>두 event loop</td><td>Future를 생성한 event loop가 직접 결과를 설정하여야 대기가 해제됨 → <code>call_soon_threadsafe</code></td></tr>
-<tr><td>지각 결과</td><td>결과 본문은 사용하지 못하더라도 실제로 발생한 파일 수정은 반드시 반영</td></tr>
-<tr><td>안내 주입</td><td>에이전트가 동일한 오류를 반복하면 결과에 안내를 부가. 판정은 변경하지 않음</td></tr>
+<tr><td>Future</td><td>요청 주체와 수신 주체가 다르기 때문에 필요한 구성 요소. 번호표 붙은 보관함</td></tr>
+<tr><td>heartbeat</td><td>장시간 작업을 위한 deadline 연장. 단, 절대 상한이 있다</td></tr>
+<tr><td>두 event loop</td><td>Future를 만든 event loop가 직접 결과를 넣어야 대기가 풀린다 → <code>call_soon_threadsafe</code></td></tr>
+<tr><td>tool_cancel</td><td>서버가 대기를 포기하는 순간 <code>bridge.request</code>가 클라에 알린다. 지각 결과는 side effect만 반영</td></tr>
+<tr><td>안내 주입</td><td>에이전트가 같은 오류를 되풀이하면 결과에 안내를 붙인다. 판정은 바꾸지 않는다</td></tr>
 </tbody>
 </table>
 
 <div class="box ok">
   <b>다음 편</b>
-  <p>본 편에서는 연결 단절의 경우가 여러 차례 언급되었다.
+  <p>이 글에서 연결 끊김이 여러 번 언급되었다.
   <a href="walkthrough-3-connection.html">5편 · 연결 lifecycle</a>에서는
-  keepalive가 3계층으로 구성된 이유와, 연결이 단절될 때 중단되는 대상을 구체적으로 다룬다.</p>
+  keepalive가 3계층인 이유와, 연결이 끊길 때 중단되는 대상을 다룬다.</p>
 </div>
 
 <div class="pager">
