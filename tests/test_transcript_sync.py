@@ -1,0 +1,326 @@
+"""세션 기록 동기화(Phase 1) — `deepassist/transcript_sync.py`.
+
+설계: docs/design/client-owned-transcript.html §06(오프셋 규칙) · §07 · §15.
+
+가짜 클라(`FakeClient`)가 설계 §06의 오프셋 규칙대로 응답하고 받은 줄을 바이트로 모은다.
+판정의 핵심은 **클라가 가진 바이트 == 서버 파일 바이트**다(Phase 1 완료 기준).
+네트워크·SDK 없이 돈다 — 브리지가 동기화에 요구하는 것은 `send()`와 `is_closed` 둘뿐이다.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+
+from deepassist import config
+from deepassist.protocol import MessageType as MT
+from deepassist.transcript_sync import TranscriptSync, client_supports, handshake_fields
+from deepassist.ws.session import Session
+
+SID = "4eea7587-12ec-4773-b17c-c5abfb1844a1"
+OLD = "cdfa9654-f894-4a54-b9fe-292ce1f7ab54"
+SLUG = "-root-deepassist-agent"
+
+
+class FakeClient:
+    """설계 §06 오프셋 규칙. `drop`이면 확인응답을 보내지 않는다(half-open)."""
+
+    def __init__(self):
+        self.files: dict[tuple[str, str], bytearray] = {}
+        self.ends: dict[tuple[str, str], int] = {}
+        self.drop = False
+        self.force_gap_once: tuple[str, str] | None = None
+
+    def on_append(self, p: dict) -> dict | None:
+        if self.drop:
+            return None
+        key = (p["session_id"], p.get("subpath", ""))
+        if p.get("replace"):
+            self.files[key] = bytearray()
+            self.ends[key] = 0
+        end = self.ends.get(key, 0)
+        if self.force_gap_once == key:                 # 클라가 뒤처진 상황을 흉내 낸다
+            self.force_gap_once = None
+            end = self.ends[key] = 0
+            self.files[key] = bytearray()
+            return {"id": p["id"], "ok": False, "synced_offset": 0, "reason": "gap"}
+        if p["offset"] < end:
+            return {"id": p["id"], "ok": True, "synced_offset": end, "reason": ""}
+        if p["offset"] > end:
+            return {"id": p["id"], "ok": False, "synced_offset": end, "reason": "gap"}
+        body = "".join(line + "\n" for line in p["lines"]).encode("utf-8")
+        assert len(body) == p["next_offset"] - p["offset"], "조각의 바이트 수가 오프셋 차이와 같아야 한다"
+        self.files.setdefault(key, bytearray()).extend(body)
+        self.ends[key] = p["next_offset"]
+        return {"id": p["id"], "ok": True, "synced_offset": p["next_offset"], "reason": ""}
+
+
+class FakeBridge:
+    def __init__(self, client: FakeClient):
+        self.client = client
+        self.sent: list[tuple[str, dict]] = []
+        self.is_closed = False
+        self.sync: TranscriptSync | None = None
+
+    async def send(self, msg_type, payload):
+        if self.is_closed:
+            return
+        self.sent.append((msg_type, json.loads(json.dumps(payload))))   # 와이어 직렬화를 거친다
+        if msg_type == MT.SDK_TRANSCRIPT_APPEND:
+            ack = self.client.on_append(payload)
+            if ack is not None:
+                asyncio.get_running_loop().call_soon(self.sync.resolve, ack)
+
+    async def request(self, *a, **k):                   # D5 — 쓰이면 안 된다
+        raise AssertionError("동기화는 bridge.request()를 쓰지 않는다(전용 대기표)")
+
+    def of(self, t):
+        return [p for (mt, p) in self.sent if mt == t]
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    root = tmp_path / ".claude"
+    proj = root / "projects" / SLUG
+    proj.mkdir(parents=True)
+    monkeypatch.setattr(config, "CLAUDE_CONFIG_DIR", str(root))
+    monkeypatch.setattr(config, "TRANSCRIPT_SYNC", True)
+    monkeypatch.setattr(config, "TRANSCRIPT_ACK_TIMEOUT", 0.3)
+    monkeypatch.setattr(config, "TRANSCRIPT_CHUNK_BYTES", 64)
+    monkeypatch.setattr(config, "TRANSCRIPT_MAX_LINE_BYTES", 400)
+    monkeypatch.setattr(config, "TRANSCRIPT_LIVE_INTERVAL", 0.05)
+    client = FakeClient()
+    bridge = FakeBridge(client)
+    s = Session(bridge)           # type: ignore[arg-type]
+    s.sdk_session_id = SID
+    s.sdk_session_ids = {SID}
+    bridge.sync = s.transcript_sync
+    s.transcript_sync.note_client_capabilities({"transcript": {"sync": 1}})
+    return s, bridge, client, proj
+
+
+def line(i: int, pad: int = 10) -> bytes:
+    return json.dumps({"type": "user", "i": i, "pad": "x" * pad, "n": 1.0e5}).encode() + b"\n"
+
+
+async def settle(sync: TranscriptSync):
+    while sync._task is not None and not sync._task.done():
+        await asyncio.wait({sync._task})
+
+
+def run_turn_end(s, turn=1):
+    async def go():
+        s.transcript_sync.schedule(turn)
+        await settle(s.transcript_sync)
+    asyncio.run(go())
+
+
+# ── 핸드셰이크 ──
+
+def test_handshake_absent_when_knob_off(monkeypatch):
+    monkeypatch.setattr(config, "TRANSCRIPT_SYNC", False)
+    assert handshake_fields() is None
+
+
+def test_client_must_advertise():
+    assert client_supports({"transcript": {"sync": 1}})
+    for meta in ({}, {"transcript": {}}, {"transcript": {"sync": True}}, {"transcript": {"sync": "1"}}, None):
+        assert not client_supports(meta), meta
+
+
+def test_nothing_sent_without_client_advertisement(env):
+    s, bridge, client, proj = env
+    (proj / f"{SID}.jsonl").write_bytes(line(1))
+    s.transcript_sync.note_client_capabilities({})           # 구버전 확장
+    run_turn_end(s)
+    assert bridge.sent == []
+
+
+# ── 바이트 동일성 · 줄 경계 ──
+
+def test_client_bytes_equal_server_file_across_turns(env):
+    s, bridge, client, proj = env
+    f = proj / f"{SID}.jsonl"
+    f.write_bytes(b"".join(line(i) for i in range(5)))
+    run_turn_end(s, 1)
+    with f.open("ab") as fh:
+        fh.write(b"".join(line(i) for i in range(5, 9)))
+    run_turn_end(s, 2)
+    assert bytes(client.files[(SID, "")]) == f.read_bytes()
+    commits = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)
+    assert [c["client_turn"] for c in commits] == [1, 2]
+    assert commits[-1]["complete"] and commits[-1]["files"] == [
+        {"session_id": SID, "subpath": "", "size": f.stat().st_size}]
+
+
+def test_partial_tail_is_not_sent_until_newline(env):
+    s, bridge, client, proj = env
+    f = proj / f"{SID}.jsonl"
+    f.write_bytes(line(1) + line(2) + b'{"type":"assist')         # CLI가 아직 쓰는 중
+    run_turn_end(s)
+    assert bytes(client.files[(SID, "")]) == line(1) + line(2)
+    with f.open("ab") as fh:
+        fh.write(b'ant"}\n')
+    run_turn_end(s, 2)
+    assert bytes(client.files[(SID, "")]) == f.read_bytes()
+
+
+def test_chunks_respect_size_and_a_big_line_travels_alone(env):
+    s, bridge, client, proj = env
+    f = proj / f"{SID}.jsonl"
+    f.write_bytes(line(1) + line(2, pad=200) + line(3))
+    run_turn_end(s)
+    appends = bridge.of(MT.SDK_TRANSCRIPT_APPEND)
+    assert len(appends) == 3, "64바이트 조각 — 큰 줄은 혼자 간다"
+    assert all(a["next_offset"] - a["offset"] <= 64 or len(a["lines"]) == 1 for a in appends)
+    assert bytes(client.files[(SID, "")]) == f.read_bytes()
+
+
+def test_line_over_limit_stops_that_file_without_skipping(env):
+    s, bridge, client, proj = env
+    f = proj / f"{SID}.jsonl"
+    f.write_bytes(line(1) + line(2, pad=500) + line(3))
+    run_turn_end(s)
+    assert bytes(client.files[(SID, "")]) == line(1), "큰 줄 뒤를 건너뛰어 보내면 안 된다"
+    commit = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]
+    assert not commit["complete"] and commit["reason"] == "line_too_large"
+
+
+def test_invalid_utf8_is_read_error_not_skipped(env):
+    s, bridge, client, proj = env
+    (proj / f"{SID}.jsonl").write_bytes(line(1) + b'{"bad":"\xff"}\n' + line(3))
+    run_turn_end(s)
+    assert bytes(client.files[(SID, "")]) == line(1)
+    assert bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]["reason"] == "read_error"
+
+
+# ── 확인응답 · 빈틈 · 축소 ──
+
+def test_ack_timeout_keeps_offset_and_next_sync_resumes_there(env):
+    s, bridge, client, proj = env
+    f = proj / f"{SID}.jsonl"
+    f.write_bytes(line(1) + line(2))
+    client.drop = True
+    run_turn_end(s, 1)
+    assert s.transcript_sync.offsets.get((SID, ""), 0) == 0
+    c = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]
+    assert not c["complete"] and c["reason"] == "ack_timeout"
+    client.drop = False
+    run_turn_end(s, 2)
+    assert bytes(client.files[(SID, "")]) == f.read_bytes()
+    assert bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]["complete"]
+
+
+def test_gap_resends_from_client_end(env):
+    s, bridge, client, proj = env
+    f = proj / f"{SID}.jsonl"
+    f.write_bytes(line(1) + line(2))
+    run_turn_end(s, 1)
+    with f.open("ab") as fh:
+        fh.write(line(3))
+    client.force_gap_once = (SID, "")        # 클라가 파일을 잃었다
+    run_turn_end(s, 2)
+    assert bytes(client.files[(SID, "")]) == f.read_bytes()
+
+
+def test_shrunk_file_is_resent_with_replace(env):
+    s, bridge, client, proj = env
+    f = proj / f"{SID}.jsonl"
+    f.write_bytes(line(1) + line(2) + line(3))
+    run_turn_end(s, 1)
+    f.write_bytes(line(9))                    # 다시 쓰였다
+    run_turn_end(s, 2)
+    last = bridge.of(MT.SDK_TRANSCRIPT_APPEND)[-1]
+    assert last["replace"] and last["offset"] == 0
+    assert bytes(client.files[(SID, "")]) == f.read_bytes()
+
+
+# ── 턴 도중 · 서브에이전트 · 범위 ──
+
+def test_live_sync_sends_lines_but_no_commit(env):
+    s, bridge, client, proj = env
+    f = proj / f"{SID}.jsonl"
+
+    async def go():
+        sync = s.transcript_sync
+        sync.start_live()
+        f.write_bytes(line(1))
+        await asyncio.sleep(0.15)
+        with f.open("ab") as fh:
+            fh.write(line(2))
+        await asyncio.sleep(0.15)
+        assert bridge.of(MT.SDK_TRANSCRIPT_COMMIT) == [], "턴 도중엔 commit이 없다"
+        assert bytes(client.files[(SID, "")]) == f.read_bytes()
+        sync.on_turn_done(4, sync.epoch)
+        await settle(sync)
+        assert sync._live_task is None
+    asyncio.run(go())
+    assert [c["client_turn"] for c in bridge.of(MT.SDK_TRANSCRIPT_COMMIT)] == [4]
+
+
+def test_subagent_spool_files_carry_subpath(env):
+    s, bridge, client, proj = env
+    (proj / f"{SID}.jsonl").write_bytes(line(1))
+    sub = proj / SID / "subagents"
+    sub.mkdir(parents=True)
+    (sub / "agent-a1.jsonl").write_bytes(line(7))
+    (proj / SID / "tool-results").mkdir()
+    (proj / SID / "tool-results" / "big.txt").write_text("스풀은 복제하지 않는다")
+    run_turn_end(s)
+    keys = {(p["session_id"], p.get("subpath", "")) for p in bridge.of(MT.SDK_TRANSCRIPT_APPEND)}
+    assert keys == {(SID, ""), (SID, "subagents/agent-a1")}
+    first = bridge.of(MT.SDK_TRANSCRIPT_APPEND)[0]
+    assert first.get("subpath") is None, "메인 기록을 먼저 보낸다"
+
+
+def test_reset_stops_old_conversation_and_old_turn_callback(env):
+    s, bridge, client, proj = env
+    (proj / f"{SID}.jsonl").write_bytes(line(1))
+    ep = s.transcript_sync.epoch
+
+    async def go():
+        s.transcript_sync.reset()            # 새로고침 — 옛 대화
+        s.sdk_session_id = None
+        s.transcript_sync.on_turn_done(1, ep) # 옛 턴의 완료 콜백이 늦게 온다
+        await settle(s.transcript_sync)
+        s.transcript_sync.schedule(1)          # 새 대화의 첫 턴 — 옛 파일은 범위 밖
+        await settle(s.transcript_sync)
+    asyncio.run(go())
+    assert bridge.of(MT.SDK_TRANSCRIPT_APPEND) == []
+    assert [c["files"] for c in bridge.of(MT.SDK_TRANSCRIPT_COMMIT)] == [[]]
+
+
+def test_closed_bridge_sends_nothing(env):
+    s, bridge, client, proj = env
+    (proj / f"{SID}.jsonl").write_bytes(line(1))
+    bridge.is_closed = True
+    run_turn_end(s)
+    assert bridge.sent == []
+
+
+def test_close_cancels_inflight_and_later_callbacks(env):
+    s, bridge, client, proj = env
+    (proj / f"{SID}.jsonl").write_bytes(line(1))
+    client.drop = True                         # 확인응답을 기다리는 동안 연결이 끝난다
+
+    async def go():
+        sync = s.transcript_sync
+        ep = sync.epoch
+        sync.schedule(1)
+        await asyncio.sleep(0.05)
+        sync.close()
+        sync.on_turn_done(2, ep)
+        await asyncio.sleep(0.05)
+        assert sync._task is None and not sync._waiters
+    asyncio.run(go())
+    assert bridge.of(MT.SDK_TRANSCRIPT_COMMIT) == []
+
+
+def test_restorable_false_over_restore_cap(env, monkeypatch):
+    s, bridge, client, proj = env
+    monkeypatch.setattr(config, "TRANSCRIPT_RESTORE_MAX_BYTES", 50)
+    (proj / f"{SID}.jsonl").write_bytes(line(1) + line(2))
+    run_turn_end(s)
+    c = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]
+    assert c["restorable"] is False and c["reason"] == "too_large"

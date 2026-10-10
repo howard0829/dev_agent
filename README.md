@@ -102,6 +102,8 @@ cp .env.sample .env
 | `VLLM_BASE_URL` | vLLM 주소 — 모델 목록 조회·연결 테스트 전용(실행 경로 아님) |
 | `DEEPASSIST_HOST` · `DEEPASSIST_PORT` | 기본 `0.0.0.0:8000`. 외부 접속을 받으려면 `0.0.0.0` 유지 |
 | `DEEPASSIST_LOG_LEVEL` | 기본 `WARNING`. 진단 시 `INFO` / `DEBUG` |
+| `DEEPASSIST_TRANSCRIPT_SYNC` · `DEEPASSIST_TRANSCRIPT_LIVE_INTERVAL` · `…_CHUNK_BYTES` · `…_MAX_LINE_BYTES` · `…_RESTORE_MAX_BYTES` · `…_ACK_TIMEOUT` | 세션 기록을 클라 PC로 복제(기본 **꺼짐**, 클라 v1.0.32+). 턴 도중 간격(초, 0이면 턴 종료 때만)·조각·줄·복원 상한 · 확인응답 대기 — [설계](docs/design/client-owned-transcript.html) |
+| `DEEPASSIST_WS_MAX_SIZE` | WS 수신 프레임 상한(바이트). uvicorn 기본값 16MB를 명시만 한다 |
 | `GTAS_SERVER_URL` | 서버 런타임은 쓰지 않는다 — 확장 빌드에 구워 넣을 기본 접속 주소(아래 "클라이언트 설치") |
 | `KNOWLEDGE_BASE_DIR` · `EMBEDDING_URL` · `EMBEDDING_MODEL` · `RERANKER_URL` · `RERANKER_MODEL` · `RAG_HTTP_TIMEOUT` | RAG 전용(SSOT는 `rag/config.py`). 임베딩·리랭커는 OpenAI 호환 엔드포인트, **API Key는 `DEEPASSIST_LITELLM_KEY`(게이트웨이 키)** — 별도 노브 없음(ADR-0012) |
 

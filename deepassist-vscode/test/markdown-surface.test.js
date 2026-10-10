@@ -32,6 +32,7 @@ const LIST_MD = '<ul><li>항목</li></ul><ol><li>항목</li></ol>';
 
 /** 마크다운이 흐르는 표면이 **모두** 한 화면에 있도록 한 턴을 재현한다. */
 const h = loadChat();
+h.send('connection_state', { connected: true });     // 실제 확장은 준비 직후 연결 상태를 먼저 보낸다
 h.window.document.getElementById('prompt-input').value = LIST_MD;
 h.window.document.getElementById('send-btn').click();                       // 사용자 메시지
 h.send('agent_text', { text: LIST_MD, block_id: 0, delta: false, channel: 'reasoning' });

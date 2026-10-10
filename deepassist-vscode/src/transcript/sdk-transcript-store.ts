@@ -1,0 +1,309 @@
+/**
+ * 세션 기록(트랜스크립트) 디스크 저장소 — 서버가 복제해 보낸 SDK 세션 기록의 **보존본**.
+ *
+ * 설계: docs/design/client-owned-transcript.html §08 (D3·D4·D11·D16).
+ *
+ * 레이아웃: `<root>/<conversation_id>/meta.json` · `<session_id>.jsonl` ·
+ *           `<session_id>/<subpath>.jsonl`(서브에이전트 기록)
+ *
+ * ⚠ `vscode`를 import하지 않는다 — 확장 호스트 없이 테스트한다(`transcript-buffer.ts`와 같은 이유).
+ * ⚠ 줄은 **불투명 문자열**이다(D3). 받은 문자열에 개행을 붙여 그대로 쓴다 — `JSON.parse` 후 다시
+ *   직렬화하면 큰 정수·부동소수 표기가 바뀌어 서버 파일과 바이트가 달라진다.
+ * ⚠ "내 끝"은 파일 크기가 아니라 **서버가 알려준 `next_offset`을 기록한 값**이다(설계 §06).
+ * ⚠ `meta.json`은 확인응답을 보내기 **전에** 갱신한다 — 확인응답이 나간 오프셋은 디스크에 있어야 한다.
+ * ⚠ 동기 fs를 쓰지 않는다 — 확장 호스트가 막히면 앱 ping이 멈춰 연결이 끊긴다.
+ * ⚠ 호출자가 한 줄로 세워 부른다(`sdk-transcript-sync.ts`의 큐). 이 클래스는 동시 호출을 막지 않는다.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import { randomUUID } from 'crypto';
+
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SUBPATH_PART = /^[A-Za-z0-9._-]+$/;
+const SUBPATH_MAX_DEPTH = 4;
+const DAY_MS = 86_400_000;
+const META = 'meta.json';
+
+export interface FileState { synced_offset: number; committed_offset: number }
+
+export interface ConversationMeta {
+    conversation_id: string;
+    server_url: string;
+    workspace: string;
+    client_version: string;
+    created_at: number;
+    updated_at: number;
+    state: 'active' | 'closed';
+    closed_reason: string;
+    turns_sent: number;
+    committed_turn: number;
+    resume_session_id: string;
+    restorable: boolean;
+    reason: string;
+    files: Record<string, FileState>;
+}
+
+export interface AppendPayload {
+    id?: string;
+    session_id: string;
+    subpath?: string;
+    offset: number;
+    next_offset: number;
+    replace?: boolean;
+    lines: string[];
+}
+
+export interface CommitPayload {
+    client_turn?: number | null;
+    resume_session_id?: string;
+    complete?: boolean;
+    restorable?: boolean;
+    reason?: string;
+    files?: { session_id: string; subpath?: string; size: number }[];
+}
+
+export type AckReason = '' | 'gap' | 'io_error' | 'invalid' | 'disabled';
+export interface AckPayload { ok: boolean; synced_offset: number; reason: AckReason }
+
+const isOffset = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
+
+/** 서버가 준 경로 성분을 검사한다(설계 §08·§10). 맞지 않으면 null. */
+export function fileKey(sessionId: unknown, subpath: unknown): string | null {
+    if (typeof sessionId !== 'string' || !UUID_RE.test(sessionId)) return null;
+    if (subpath === undefined || subpath === null || subpath === '') return sessionId;
+    if (typeof subpath !== 'string') return null;
+    const parts = subpath.split('/');
+    if (parts.length > SUBPATH_MAX_DEPTH) return null;
+    if (parts.some((p) => p === '.' || p === '..' || !SUBPATH_PART.test(p))) return null;
+    return `${sessionId}/${subpath}`;
+}
+
+export class SdkTranscriptStore {
+    constructor(
+        private readonly root: string,
+        private readonly now: () => number = Date.now,
+    ) {}
+
+    // ── 경로 ──
+    private convDir(id: string): string {
+        if (!UUID_RE.test(id)) throw new Error(`대화 id 형식이 아님: ${id}`);
+        return path.join(this.root, id);
+    }
+
+    private filePath(id: string, key: string): string {
+        const [sid, ...rest] = key.split('/');
+        return rest.length
+            ? path.join(this.convDir(id), sid, ...rest) + '.jsonl'
+            : path.join(this.convDir(id), `${sid}.jsonl`);
+    }
+
+    // ── 대화 ──
+    async create(serverUrl: string, workspace: string, clientVersion: string): Promise<ConversationMeta> {
+        const id = randomUUID();
+        await fs.promises.mkdir(this.root, { recursive: true, mode: 0o700 });
+        await fs.promises.mkdir(this.convDir(id), { recursive: true, mode: 0o700 });
+        const t = this.now();
+        const meta: ConversationMeta = {
+            conversation_id: id, server_url: serverUrl, workspace, client_version: clientVersion,
+            created_at: t, updated_at: t, state: 'active', closed_reason: '',
+            turns_sent: 0, committed_turn: 0, resume_session_id: '', restorable: false, reason: '',
+            files: {},
+        };
+        await this.writeMeta(meta);
+        return meta;
+    }
+
+    async read(id: string): Promise<ConversationMeta | null> {
+        try {
+            const raw = await fs.promises.readFile(path.join(this.convDir(id), META), 'utf8');
+            const m = JSON.parse(raw);
+            return m && typeof m === 'object' && m.conversation_id === id ? m as ConversationMeta : null;
+        } catch {
+            return null;
+        }
+    }
+
+    /** meta의 일부를 고친다(updated_at 갱신 포함). 대화가 없으면 null. */
+    async update(id: string, patch: Partial<ConversationMeta>): Promise<ConversationMeta | null> {
+        const meta = await this.read(id);
+        if (!meta) return null;
+        Object.assign(meta, patch, { updated_at: this.now() });
+        await this.writeMeta(meta);
+        return meta;
+    }
+
+    async remove(id: string): Promise<void> {
+        await fs.promises.rm(this.convDir(id), { recursive: true, force: true });
+    }
+
+    /** `transcripts/` 바로 아래의 **uuid 이름 디렉토리만** 지운다. 지운 수를 돌려준다. */
+    async removeAll(): Promise<number> {
+        let n = 0;
+        for (const id of await this.listIds()) {
+            await this.remove(id);
+            n++;
+        }
+        return n;
+    }
+
+    // ── 동기화 ──
+    /** 설계 §06 오프셋 규칙. 확인응답을 돌려주기 전에 meta를 디스크에 쓴다. */
+    async append(id: string, p: AppendPayload): Promise<AckPayload> {
+        const meta = await this.read(id);
+        if (!meta) return { ok: false, synced_offset: 0, reason: 'disabled' };
+        const key = fileKey(p?.session_id, p?.subpath);
+        if (!key || !isOffset(p.offset) || !isOffset(p.next_offset) || !Array.isArray(p.lines)
+                || p.lines.some((l) => typeof l !== 'string' || l.includes('\n'))) {
+            return { ok: false, synced_offset: 0, reason: 'invalid' };
+        }
+        const st: FileState = meta.files[key] || { synced_offset: 0, committed_offset: 0 };
+        let end = st.synced_offset;
+        const file = this.filePath(id, key);
+        try {
+            await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+            if (p.replace) {
+                await fs.promises.writeFile(file, '', { mode: 0o600 });
+                end = 0;
+                st.committed_offset = 0;
+            }
+            if (p.offset < end) return { ok: true, synced_offset: end, reason: '' };
+            if (p.offset > end) return { ok: false, synced_offset: end, reason: 'gap' };
+            const body = Buffer.from(p.lines.map((l) => l + '\n').join(''), 'utf8');
+            if (body.length !== p.next_offset - p.offset) {
+                return { ok: false, synced_offset: end, reason: 'invalid' };
+            }
+            // 크래시로 append 뒤 meta가 갱신되지 못했으면 파일이 기록보다 길다 — 확인응답을 보내지
+            // 않은 바이트이므로 잘라낸다. 짧으면 기록을 잃은 것이다 — 실제 끝을 알려 그 지점부터 받는다.
+            const size = await fileSize(file);
+            if (size > end) {
+                await fs.promises.truncate(file, end);
+            } else if (size < end) {
+                st.synced_offset = size;
+                st.committed_offset = Math.min(st.committed_offset, size);
+                meta.files[key] = st;
+                await this.writeMeta(meta);
+                return { ok: false, synced_offset: st.synced_offset, reason: 'gap' };
+            }
+            await fs.promises.appendFile(file, body, { mode: 0o600 });
+            st.synced_offset = p.next_offset;
+            meta.files[key] = st;
+            meta.updated_at = this.now();
+            await this.writeMeta(meta);
+            return { ok: true, synced_offset: p.next_offset, reason: '' };
+        } catch {
+            return { ok: false, synced_offset: end, reason: 'io_error' };
+        }
+    }
+
+    /** 턴 경계. 확인한 크기까지만 committed로 올린다. */
+    async commit(id: string, p: CommitPayload): Promise<ConversationMeta | null> {
+        const meta = await this.read(id);
+        if (!meta) return null;
+        if (Number.isInteger(p.client_turn)) meta.committed_turn = p.client_turn as number;
+        meta.resume_session_id = String(p.resume_session_id || '');
+        meta.restorable = !!p.restorable;
+        meta.reason = String(p.reason || '');
+        for (const f of p.files || []) {
+            const key = fileKey(f?.session_id, f?.subpath);
+            const st = key ? meta.files[key] : undefined;
+            if (st && isOffset(f.size)) st.committed_offset = Math.min(f.size, st.synced_offset);
+        }
+        meta.updated_at = this.now();
+        await this.writeMeta(meta);
+        return meta;
+    }
+
+    // ── 보존 정책 (D16) ──
+    /**
+     * 마지막 갱신(`updated_at`)으로부터 `retentionDays`가 지난 대화를 지운다 — active·closed 구분 없이.
+     * 그다음 총량이 `maxTotalMb`를 넘으면 오래된 closed부터 지운다(active는 총량 때문에 지우지 않는다).
+     * @returns 지운 대화 id
+     */
+    async prune(retentionDays: number, maxTotalMb: number): Promise<string[]> {
+        const removed: string[] = [];
+        const now = this.now();
+        const alive: { id: string; meta: ConversationMeta | null; size: number; at: number }[] = [];
+        for (const id of await this.listIds()) {
+            const meta = await this.read(id);
+            const at = meta ? meta.updated_at : await mtime(this.convDir(id));
+            if (retentionDays > 0 && now - at > retentionDays * DAY_MS) {
+                await this.remove(id);
+                removed.push(id);
+                continue;
+            }
+            alive.push({ id, meta, size: await dirSize(this.convDir(id)), at });
+        }
+        let total = alive.reduce((s, c) => s + c.size, 0);
+        const cap = maxTotalMb * 1024 * 1024;
+        if (maxTotalMb > 0 && total > cap) {
+            const closed = alive.filter((c) => !c.meta || c.meta.state === 'closed')
+                .sort((a, b) => a.at - b.at);
+            for (const c of closed) {
+                if (total <= cap) break;
+                await this.remove(c.id);
+                removed.push(c.id);
+                total -= c.size;
+            }
+        }
+        return removed;
+    }
+
+    // ── 내부 ──
+    private async listIds(): Promise<string[]> {
+        let names: string[];
+        try {
+            names = await fs.promises.readdir(this.root);
+        } catch {
+            return [];
+        }
+        const out: string[] = [];
+        for (const n of names) {
+            if (!UUID_RE.test(n)) continue;
+            try {
+                const st = await fs.promises.lstat(path.join(this.root, n));
+                if (st.isDirectory() && !st.isSymbolicLink()) out.push(n);
+            } catch { /* 사라졌으면 건너뛴다 */ }
+        }
+        return out;
+    }
+
+    /** 임시 파일에 쓰고 이름을 바꿔 교체한다 — 반쯤 쓰인 meta가 남지 않게. */
+    private async writeMeta(meta: ConversationMeta): Promise<void> {
+        const dir = this.convDir(meta.conversation_id);
+        const tmp = path.join(dir, `${META}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
+        await fs.promises.writeFile(tmp, JSON.stringify(meta), { mode: 0o600 });
+        await fs.promises.rename(tmp, path.join(dir, META));
+    }
+}
+
+async function fileSize(p: string): Promise<number> {
+    try {
+        return (await fs.promises.stat(p)).size;
+    } catch {
+        return 0;
+    }
+}
+
+async function mtime(p: string): Promise<number> {
+    try {
+        return (await fs.promises.stat(p)).mtimeMs;
+    } catch {
+        return 0;
+    }
+}
+
+async function dirSize(dir: string): Promise<number> {
+    let total = 0;
+    let entries: fs.Dirent[];
+    try {
+        entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    } catch {
+        return 0;
+    }
+    for (const e of entries) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) total += await dirSize(p);
+        else if (e.isFile()) total += await fileSize(p);
+    }
+    return total;
+}

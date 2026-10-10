@@ -37,6 +37,16 @@ def _positive_int(name: str, default: int) -> int:
     return value if value >= 1 else default
 
 
+def _nonneg_float(name: str, default: float) -> float:
+    """0 이상의 실수 노브. 비었거나 숫자가 아니거나 음수면 기본값(`_positive_int`와 같은 이유)."""
+    raw = (os.getenv(name) or "").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value >= 0 else default
+
+
 def _model_list(name: str) -> list[str]:
     """모델 목록 노브 → 순서를 지킨 문자열 리스트. 비었으면 빈 리스트.
 
@@ -239,6 +249,26 @@ STREAM_PARTIAL = _bool("DEEPASSIST_STREAM_PARTIAL", True)
 # 델타 병합 창(초). 토큰 하나마다 WS 프레임을 보내지 않고 이 시간만큼 모아 보낸다.
 # 0이면 병합하지 않는다(디버깅용). 메시지 경계·턴 종료에서는 창과 무관하게 flush한다.
 STREAM_COALESCE_SEC = float(os.getenv("DEEPASSIST_STREAM_COALESCE_SEC", "0.04"))
+# ── 세션 기록(트랜스크립트)의 클라 동기화 ── docs/design/client-owned-transcript.html (Phase 1)
+# 세션 기록의 보존본을 사용자 PC로 옮긴다. 서버 파일은 지금처럼 연결 종료 시 지워지고(release),
+# 클라가 턴 도중·턴 종료마다 늘어난 줄을 받아 둔다. 복원(Phase 2)은 아직 없다.
+# ⚠ 기본 꺼짐 — 운영 서버 실측(설계 §12)과 다중 클라 루프 지연 확인(S9) 뒤에 켠다. 꺼져 있으면
+#   session_init에 `transcript`가 실리지 않고 동작은 종전과 같다(G4).
+TRANSCRIPT_SYNC = _bool("DEEPASSIST_TRANSCRIPT_SYNC", False)
+# 조각 목표 크기(바이트). 한 줄이 이보다 크면 그 줄 하나가 한 조각이다.
+TRANSCRIPT_CHUNK_BYTES = _positive_int("DEEPASSIST_TRANSCRIPT_CHUNK_BYTES", 512 * 1024)
+# 한 줄 상한. 넘으면 그 파일의 동기화를 멈춘다(줄을 건너뛰지 않는다 — 기록의 줄은 서로를 가리킨다).
+# WS_MAX_SIZE보다 충분히 작아야 한다(JSON 이스케이프로 늘어나는 몫).
+TRANSCRIPT_MAX_LINE_BYTES = _positive_int("DEEPASSIST_TRANSCRIPT_MAX_LINE_BYTES", 4 * 1024 * 1024)
+# 복원 상한(바이트). Phase 1에서는 commit의 `restorable` 판정에만 쓴다.
+TRANSCRIPT_RESTORE_MAX_BYTES = _positive_int("DEEPASSIST_TRANSCRIPT_RESTORE_MAX_BYTES", 32 * 1024 * 1024)
+# 조각 하나의 확인응답 대기(초). 넘기면 오프셋을 두고 이번 동기화를 끝낸다 — 다음 동기화가 같은 자리에서.
+TRANSCRIPT_ACK_TIMEOUT = _nonneg_float("DEEPASSIST_TRANSCRIPT_ACK_TIMEOUT", 10.0) or 10.0
+# 턴 도중 동기화 간격(초, D13). 0이면 턴 종료 때만 보낸다. 실측(S12): CLI는 턴 도중 메시지 단위로 쓴다.
+TRANSCRIPT_LIVE_INTERVAL = _nonneg_float("DEEPASSIST_TRANSCRIPT_LIVE_INTERVAL", 5.0)
+# WS 수신 프레임 상한(바이트) — uvicorn(websockets) 기본값 16MB를 **명시만** 한다. 동작에 영향을
+# 주는 프레임워크 기본값은 코드에 보여야 한다(keepalive 기본값을 못 봐 원인 후보에서 빠졌던 전례).
+WS_MAX_SIZE = _positive_int("DEEPASSIST_WS_MAX_SIZE", 16 * 1024 * 1024)
 CORS_ORIGINS = [o.strip() for o in os.getenv("DEEPASSIST_CORS_ORIGINS", "*").split(",")]
 # 로그 레벨. 기본 WARNING — **다중 사용자 서버의 로그는 전원의 것이 한 스트림에 섞인다.**
 # INFO로 두면 턴마다 수십 줄이 교차해 정작 봐야 할 경고가 묻힌다.

@@ -295,3 +295,32 @@ test('응답이 서버에 닿았을 때만 답한 것으로 기록한다', async
     assert.deepStrictEqual(r.open.pending, []);
     assert.deepStrictEqual(kinds(r.open.entries), ['user', 'approval_request', 'request_outcome']);
 });
+
+// ── 세션 기록 동기화의 턴 번호 (docs/design/client-owned-transcript.html §06 · D15) ──
+
+test('전송에 성공한 메시지에만 턴 번호를 확정하고 user_message에 싣는다', async () => {
+    const { ctl, ws } = setup();
+    const confirmed = [];
+    ctl.setTurnCounter({ nextTurn: () => 7, confirmSent: (t) => confirmed.push(t) });
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '질문', mode: 'agent' });
+    assert.strictEqual(ws.prompts[0].at(-1), 7, 'sendPrompt의 마지막 인자가 client_turn이다');
+    assert.deepStrictEqual(confirmed, [7]);
+});
+
+test('전송이 실패하면 번호를 쓰지 않고, 열린 턴을 끊김으로 닫는다', async () => {
+    const { ctl, ws } = setup();
+    ws.sendPrompt = (...args) => { ws.prompts.push(args); return false; };
+    const confirmed = [];
+    ctl.setTurnCounter({ nextTurn: () => 1, confirmSent: (t) => confirmed.push(t) });
+    ctl.notifyConnection(UP);
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '질문', mode: 'agent' });
+    assert.deepStrictEqual(confirmed, [], '서버가 모르는 메시지에 번호를 쓰면 commit과 영구히 어긋난다');
+    assert.strictEqual(tab.last('connection_state').payload.connected, false,
+        'webview가 실행 중 화면을 스스로 마감하게 한다');
+    const again = await openTab(ctl);
+    const snap = replay(again);
+    assert.strictEqual(snap.open, null, '다시 연 탭에서 그 턴이 영원히 실행 중으로 남으면 안 된다');
+    assert.deepStrictEqual(kinds(snap.history).slice(-2), ['user', 'turn_interrupted']);
+});

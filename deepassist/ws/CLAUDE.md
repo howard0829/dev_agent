@@ -49,6 +49,7 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
 | **종료** | 턴 상태(`turn_done`·부수효과 보고) | `finish_turn()` 1회 |
 | **재연결** | 클라 PC에서 도는 도구 | **클라가 스스로** `toolExecutor.cancelAll()` — 소켓이 없어 서버는 통지 불가 |
 | **재연결** | 대화 트랜스크립트 `<CLAUDE_CONFIG_DIR>/projects/*/<세션id>.jsonl` | `Session.release()` (안 지우면 모든 사용자 대화가 서버에 무기한 누적) |
+| **재연결** | 세션 기록 동기화(턴 도중 태스크·확인응답 대기) | `session.transcript_sync.close()` — `finally`에서 `release()` **전에**(읽는 파일을 먼저 지우지 않게). 동기 함수다 — 종료 경로에 await를 늘리지 않는다 |
 | **재연결** | 부산물 디렉토리 `<CLAUDE_CONFIG_DIR>/projects/*/<세션id>/` (도구 결과 스풀 `tool-results/`·`subagents/`·`workflows/`) | `Session.release()` — 트랜스크립트와 **한 쌍**이다. 파일만 지우고 같은 이름의 디렉토리를 남기면 같은 성격의 데이터를 절반만 회수하게 된다(실측: 세션 1개 49MB) |
 
 회수의 경계 — 넘지도 모자라지도 말 것:
@@ -121,6 +122,19 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
   판정 절차: [`docs/observability/sdk-stream-broken.html`](../../docs/observability/sdk-stream-broken.html)
 - 오류 프레임(`MT.ERROR`)이 사용자에게 **어떻게 보이는가**는 클라 계약이다 —
   [`deepassist-vscode/CLAUDE.md`](../../deepassist-vscode/CLAUDE.md) "오류는 대화에 남긴다".
+
+## ⚠ 세션 기록 동기화의 배선 (`transcript_sync.py`, Phase 1)
+
+handler가 동기화를 거는 곳은 셋이고, 각각 이유가 있다 — 옮기지 말 것.
+- **예약은 `run_task` 완료 콜백**이다(`run()` 안이 아니다). 중지·예외·취소 어느 경로든 aclose와 종합
+  쿼리까지 **실제로 끝난 뒤** 한 번 발화한다 — `finish_turn()`에 걸면 CLI가 아직 쓰는 파일을 읽는다.
+  콜백에 담긴 세대(`epoch`)가 다르면(새로고침·연결 종료 뒤) 무시된다.
+- **새로고침(`session_reset`)은 `transcript_sync.reset()`** — 그 시점의 세션 id를 제외 목록에 넣는다.
+  `sdk_session_ids`는 회수용이라 비우지 않으므로(아래 "두 집합"), 동기화 범위를 따로 끊어야 옛 대화가
+  새 대화로 새어 나가지 않는다.
+- **busy 거절은 `client_turn`을 되돌려 준다**(있을 때만 — 구버전 클라에는 필드를 더하지 않는다).
+서버는 `workspace_metadata.transcript.sync`(클라 광고)를 본 뒤에만 조각을 보낸다. 고정:
+`tests/test_transcript_handler.py`(가짜 WS가 클라 역할 · 배선 다섯 곳 음성 대조).
 
 ## ⚠ 불변식: SDK 세션 id는 **두 집합**이다 — 합치지 말 것
 

@@ -157,7 +157,7 @@
       <span class="tag"><b>계약</b> · <code>sdk_transcript_*</code> 7종 신설</span>
       <span class="tag"><b>하위호환</b> · 구버전 vsix·구버전 서버 무변경 동작</span>
       <span class="tag"><b>제외</b> · 취소된 query 자체의 재개(ADR-0007 대안 A) — 이어가기는 복원된 기록 위의 새 턴</span>
-      <span class="tag"><b>Status</b> · 설계 초안 · 구현 전 · 2026-09-27 · <b>개정 1</b> 2026-10-05(코드 대조·회귀·2차 검토 반영, §18) · <b>개정 2</b> 2026-10-10(스킬 설계 비의존 · 끊김 복구 목적 검증 · 보존 정책 결정, §19) · <b>개정 3</b> 2026-10-10(복원 직후 자동 이어가기 · 열린 결정 모두 결정, §20) · <b>0단계 로컬 실측</b> 2026-10-10(§12 결과 — 관문 S4·S6·S12 참, 운영 재측정 남음)</span>
+      <span class="tag"><b>Status</b> · 설계 초안 · 구현 전 · 2026-09-27 · <b>개정 1</b> 2026-10-05(코드 대조·회귀·2차 검토 반영, §18) · <b>개정 2</b> 2026-10-10(스킬 설계 비의존 · 끊김 복구 목적 검증 · 보존 정책 결정, §19) · <b>개정 3</b> 2026-10-10(복원 직후 자동 이어가기 · 열린 결정 모두 결정, §20) · <b>0단계 로컬 실측</b> 2026-10-10(§12 결과 — 관문 S4·S6·S12 참, 운영 재측정 남음) · <b>1단계 동기화 구현</b> 2026-10-10(v1.0.32, 서버 노브 기본 꺼짐, §21)</span>
     </div>
   </header>
 
@@ -185,6 +185,7 @@
       <li><a href="#s18"><span class="n">18</span> 검증 반영 기록 (개정 1)</a></li>
       <li><a href="#s19"><span class="n">19</span> 개정 2 기록 · 목적 검증</a></li>
       <li><a href="#s20"><span class="n">20</span> 개정 3 기록 · 자동 이어가기</a></li>
+      <li><a href="#s21"><span class="n">21</span> 1단계 구현 기록</a></li>
     </ol>
   </nav>
 
@@ -910,6 +911,8 @@
           <tr><td><b>S8</b></td><td>부분</td><td>첫 턴 70KB(한 줄이 59KB), 이후 턴당 4~20KB, 5턴 114KB. 가장 긴 줄 59KB</td><td>줄 상한 4MB·복원 상한 32MB에 여유가 크다. 실사용 20턴 크기는 운영에서 잰다</td></tr>
           <tr><td><b>S12</b></td><td><span class="chip new">참 · 관문</span></td><td>도구 3번을 부르는 15초 턴 동안 파일이 8번 늘었다(메시지 단위). 0.5초 간격 표본에서 개행 없는 꼬리는 한 번도 보이지 않았다</td><td>턴 도중 동기화(D13) 성립. <code>LIVE_INTERVAL</code> 5초면 끊김 시 잃는 진행분은 대략 마지막 한두 메시지다</td></tr>
           <tr><td><b>S13</b></td><td>참고치</td><td>비멱등 도구(장부 덧붙이기)의 결과를 끊김으로 잃게 한 뒤 복원·이어가기, 조건별 5회. 안내 있음·없음 <b>모두</b> 중복 0/5, 완료 5/5, 이어가기 턴의 첫 도구가 상태 확인 5/5</td><td>Claude(haiku)에서는 자동 이어가기가 안전했다. 다만 안내 없이도 같은 결과라 <b>안내의 효과는 이 시나리오로 가려지지 않는다</b>(상태 확인 도구가 있고 장부가 작아 쉬운 과제다). 관문은 <b>운영 모델</b>로 다시 잰다 — 거기서 중복이 나오면 D17 ⑤ 서버 노브 기본값을 0으로</td></tr>
+          <tr><td><b>S9</b></td><td><span class="chip new">참</span>(로컬)</td><td>하네스 <code>tools/harness/transcript_load.py</code> — 실제 서버(가짜 실행 엔진) + 클라 8대 × 3턴, 턴당 32KB 줄 30개(≈1MB, 실측 세션의 수십 배). 서버 루프 지연 p95: 동기화 끔 2.44ms · 켬(5초) 2.43ms · 켬(0.5초) 2.44ms. 최대 4.4 · 16.9 · 6.8ms. 앱 ping 왕복 p95 1.35 · 1.21 · 1.33ms. 루프 정체 경고 0건. 동기화 23.6MB · commit 24건(8×3)</td><td>동기화는 다른 세션의 루프를 막지 않는다. 운영 서버(Ubuntu, 실제 망)에서 같은 하네스로 다시 확인한다</td></tr>
+          <tr><td><b>S11</b></td><td><span class="chip new">참</span>(로컬)</td><td>같은 실행에서 빈 작업의 <code>to_thread</code> 왕복 p95 0.26 · 0.27 · 0.36ms, 최대 4.2 · 28.2 · 4.5ms</td><td>기본 executor 경합은 드물게 수십 ms. 조각 단위 읽기 유지</td></tr>
           <tr><td>—</td><td>추가 관측</td><td colspan="2">이번 구성(내장 도구 끔)에서 config 디렉토리 아래 이름에 세션 id가 들어간 항목은 <code>projects/&lt;키&gt;/&lt;sid&gt;.jsonl</code>과 <code>&lt;sid&gt;/</code>뿐이었다 — 서버 <code>release()</code>의 회수 범위와 같다</td></tr>
         </tbody>
       </table>
@@ -933,7 +936,7 @@
         <thead><tr><th>단계</th><th>내용</th><th>끝났다는 기준</th></tr></thead>
         <tbody>
           <tr><td><b>0 · 실측</b></td><td>S1–S8과 S12를 하네스 스크립트(<code>tools/harness/transcript_phase0.py</code>)로 잰다. 코드 변경 없음. <b>로컬 실측 완료(2026-10-10, §12 결과)</b> — 운영 서버 재측정이 남았다. 결과를 이 문서 §12에 적고 ADR을 기안한다(번호는 기안 시점의 다음 빈 번호 — 지금은 0013).</td><td>S4·S6·S12의 참·거짓이 확인됨. 상한 기본값 확정</td></tr>
-          <tr><td><b>1 · 동기화</b></td><td>서버 <code>TranscriptSync</code>(턴 도중 동기화 포함, D13), 클라 저장소, 보존 정책(D16), 핸드셰이크 필드, <code>client_turn</code>과 <code>sendPrompt</code> 반환값. 끊긴 동안 전송 차단(D15). 기능 미지원 경우의 어긋남 안내. <code>ws_max_size</code> 명시.</td><td>턴마다 클라 파일이 서버 파일과 바이트 단위로 같다. 턴 도중 끊어도 클라 파일이 서버 파일의 앞부분과 같다. S9 통과. <code>SYNC=0</code>에서 기존과 동작이 같다</td></tr>
+          <tr><td><b>1 · 동기화</b></td><td>서버 <code>TranscriptSync</code>(턴 도중 동기화 포함, D13), 클라 저장소, 보존 정책(D16), 핸드셰이크 필드, <code>client_turn</code>과 <code>sendPrompt</code> 반환값. 끊긴 동안 전송 차단(D15). 기능 미지원 경우의 어긋남 안내. <code>ws_max_size</code> 명시. <b>구현 완료(2026-10-10, v1.0.32, §21)</b> — 서버 노브는 운영 확인 전까지 꺼 둔다.</td><td>턴마다 클라 파일이 서버 파일과 바이트 단위로 같다. 턴 도중 끊어도 클라 파일이 서버 파일의 앞부분과 같다. S9 통과. <code>SYNC=0</code>에서 기존과 동작이 같다</td></tr>
           <tr><td><b>2 · 복원</b></td><td><code>SessionRegistry</code>, 복원 상태 기계, 클라 자동 복원 절차와 복원 중 전송 차단, 중단 안내와 자동 이어가기·안전장치·제안(D14·D17), 4409, resume 실패 처리, 만료 스풀 안내.</td><td><b>목적 수용 기준</b>: 파일을 고치는 턴 도중 네트워크를 끊고 다시 붙이면 <b>사용자 조작 없이</b> 복원되고 자동으로 이어가며, 모델이 같은 수정을 반복하지 않고 작업을 마친다(S13). 안전장치 ①~⑦이 각각 자동 실행을 막는다. 두 대 동시 접속에서 서로의 파일이 지워지지 않는다</td></tr>
           <tr><td><b>3 · 재시작 후 이어가기</b></td><td>화면 사본을 디스크에 저장하고 기동 시 되살린다. 활성 대화를 <code>workspaceState</code>에 둔다.</td><td>VSCode를 닫았다 열어 화면과 맥락이 함께 돌아온다. ⚠ 착수 조건: 같은 워크스페이스를 연 두 창이 같은 활성 대화를 쥐지 않도록 창 간 잠금(lease)을 먼저 설계한다 — 없으면 서로를 4409로 퇴거하는 순환이 된다(§18 P10)</td></tr>
           <tr><td><b>4 · 목록 UI</b> (선택)</td><td>저장된 대화 목록에서 골라 이어가기.</td><td>—</td></tr>
@@ -1166,6 +1169,30 @@
       <li>S13을 자동 이어가기의 관문으로 승격(§12) · 수용 기준·테스트·리스크·롤백 갱신(§13, §15, §16)</li>
       <li>열린 결정 O4·O5·O7~O11을 권장값대로 결정(§17) — Phase 3 분리 · 기동 시 정리 · 10분 · 2회 · 유예 없음 · ADR-0007 일부 대체 · 입력이 있으면 제안만. O5 결정에 맞춰 §07 기동 시 정리 행, §09 서버 재시작 행, §14 <code>.env.sample</code> 전제를 고쳤다</li>
     </ul>
+  </section>
+
+  <!-- ─────────────────────────────────────────────── 21 -->
+  <section id="s21">
+    <span class="kick">21 · Phase 1</span>
+    <h2><a href="#s21" class="anchor">1단계 구현 기록 (2026-10-10 · v1.0.32)</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>영역</th><th>구현</th></tr></thead>
+        <tbody>
+          <tr><td>서버</td><td><code>deepassist/transcript_sync.py</code>(신설) · <code>ws/session.py</code>(소유·<code>client_turn</code>) · <code>ws/handler.py</code>(핸드셰이크 · 광고 확인 · 완료 콜백 예약 · 확인응답 라우팅 · 새로고침 <code>reset()</code> · <code>finally</code>의 <code>close()</code> · busy 에코) · <code>protocol.py</code>(3종) · <code>config.py</code>·<code>.env.sample</code>(노브 7개) · <code>main.py</code>(<code>ws_max_size</code>)</td></tr>
+          <tr><td>클라</td><td><code>src/transcript/sdk-transcript-store.ts</code>·<code>sdk-transcript-sync.ts</code>(신설) · <code>ws-client.ts</code>(타입 · <code>sendPrompt</code> 반환값·<code>client_turn</code>) · <code>chat-controller.ts</code>(턴 번호, 전송 실패 시 열린 턴 마감) · <code>extension.ts</code>(배선 · 정리 타이머 · 삭제 명령) · <code>webview/chat/main.js</code>(끊긴 동안 전송 차단) · <code>package.json</code>(설정 3개 · 명령 · 1.0.32)</td></tr>
+          <tr><td>테스트</td><td>서버 <code>test_transcript_sync.py</code> 17건 · <code>test_transcript_handler.py</code> 5건(가짜 WS가 클라 역할, 턴 도중 조각 → 종료 통지 → commit 순서와 바이트 동일성). 클라 저장소 15건 · 동기화 12건 · 컨트롤러 2건 · webview 1건. 방어마다 음성 대조(서버 11종 · 클라 8종)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p><b>테스트가 잡은 결함</b> — ① 한 조각을 읽다 상한을 넘는 줄을 만나면 그 앞의 정상 줄까지 버렸다(멈춘 지점이 실제보다 앞당겨진다). ② 대화 생성이 큐에 있는 동안 확정된 첫 턴의 보낸 턴 수가 디스크에 기록되지 않았다. ③ 생성보다 재접속이 빠르면 대화를 통째로 지웠다(닫아서 보존 기간에 맡겨야 한다). 셋 다 고친 뒤 같은 테스트로 고정했다.</p>
+    <p><b>설계와 달라진 점</b></p>
+    <ul class="plain">
+      <li>commit의 <code>restorable</code> 판정 때문에 복원 상한 노브(<code>DEEPASSIST_TRANSCRIPT_RESTORE_MAX_BYTES</code>)를 1단계에서 넣었다.</li>
+      <li>D15의 "연결됨" 판단에 <code>session_init</code>도 쓴다 — 서버와 연결된 뒤에만 오는 메시지이고, 다시 연 탭의 스냅샷 재생에서는 같은 동기 절차 안에서 실제 <code>connection_state</code>가 곧바로 바로잡는다.</li>
+      <li>확장과 webview 사이의 경합으로 전송이 실패하면 턴 번호를 쓰지 않고, 버퍼의 열린 턴을 끊김으로 닫고 webview에 연결 끊김을 알린다(서버가 모르는 턴이 영원히 실행 중으로 남지 않게).</li>
+    </ul>
+    <p><b>남은 것</b> — 운영 서버에서 S9 재측정과 0단계 남은 항목(S1 서버 경로·S8·S13) · 그 뒤 서버 노브를 켠다. 형제 리포 <code>../dev_agent_client/shared/protocol.py</code>와의 필드명 대조는 이 환경에 그 리포가 없어 하지 못했다. 동기화 로그 읽는 법(<code>docs/observability/</code>)은 2단계 복원과 함께 쓴다.</p>
   </section>
 
   <footer>

@@ -99,6 +99,34 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
   정책 고정은 `test/chat-group-lock.test.js`. 단위 테스트는 **우리가 무엇을 부르는가**까지다 —
   잠금이 실제로 파일을 다른 그룹으로 보내는지는 실제 VSCode에서만 확인된다(설계 §08 통합 실측).
 
+## ⚠ 불변식: 세션 기록은 클라가 보존한다 (`src/transcript/`)
+
+서버가 복제해 보내는 SDK 세션 기록(`sdk_transcript_append`·`commit`)을 **확장 전역 저장소**
+(`globalStorageUri/transcripts/`)에 둔다 — 워크스페이스에 두면 사용자의 git 작업 트리를 오염시킨다.
+설계: [`docs/design/client-owned-transcript.html`](../docs/design/client-owned-transcript.html)(Phase 1 동기화 · 복원은 Phase 2).
+
+- ⚠ **줄은 불투명 문자열이다.** 받은 문자열에 개행을 붙여 그대로 쓴다. `JSON.parse` 후 다시 직렬화하면
+  큰 정수·부동소수 표기가 바뀌어 서버 파일과 바이트가 달라진다(복원 시 서버가 거절한다).
+- ⚠ **"내 끝"은 파일 크기가 아니라 서버가 준 `next_offset`의 기록이다.** 조각의 바이트 수가 오프셋
+  차이와 다르면 쓰지 않는다(`invalid`). 확인응답 전에 `meta.json`을 원자 교체로 먼저 쓴다.
+- ⚠ **저장소 작업은 큐 하나로 세운다**(`SdkTranscriptSync.enqueue`) — 대화 생성이 큐에 있는 동안
+  온 턴 확정·commit·닫기·삭제는 **id를 큐 안에서 읽는다.** 큐 밖에서 읽으면 첫 턴의 기록이 빠지고,
+  재접속이 생성보다 빠르면 대화를 통째로 지운다(두 결함 모두 테스트가 실제로 잡았다).
+- ⚠ **턴 번호(`client_turn`)는 실제로 전송된 메시지에만 확정한다** — `WSClient.sendPrompt`가 성공
+  여부를 돌려준다. `busy` 거절은 서버가 돌려준 번호를 무효로 한다.
+- **보존 정책(D16)**: 기본 켬(`gtas.transcript.enabled`) · 클라가 마지막으로 갱신한 때부터 **3일**
+  (`retentionDays`, active·closed 구분 없이) · 총량 500MB 넘으면 오래된 closed부터 · 새로고침한
+  대화는 **즉시 삭제**(`onRefresh` 정책 하나로 모았다 — 목록 UI가 생기면 바꾼다) · 명령
+  `gtas.deleteTranscripts`. 지울 때는 `transcripts/` 바로 아래의 **uuid 이름 디렉토리만**.
+- **재접속하면 맥락이 초기화됐다고 채팅에 남긴다**(`context_reset` 오류 카드). 복원이 없는 지금은
+  새 서버 세션이 이전 대화를 모른다 — 보낸 턴이 있던 대화일 때 **대화당 한 번**. 기능이 꺼져 있어도
+  띄운다(지금도 일어나는 일을 드러내는 것이다).
+- ⚠ **끊긴 동안 webview는 전송을 막고 입력을 보존한다**(D15, `main.js` `send()`의 `serverConnected`).
+  예전엔 말풍선만 그리고 글을 지운 뒤 확장에서 버려졌다. `session_init`도 연결됨으로 본다 — 서버와
+  연결된 뒤에만 오고, 다시 연 탭의 스냅샷에서는 곧바로 실제 `connection_state`가 바로잡는다.
+- 고정: `test/sdk-transcript-store.test.js` · `test/sdk-transcript-sync.test.js` ·
+  `test/chat-controller.test.js`(턴 번호) · `test/chat-disconnect.test.js`(전송 차단).
+
 ## ⚠ 불변식: 중단 시 클라 리소스 회수
 
 사용자가 **"종료"/"재연결"** 을 누르면 사용자 PC에서 돌던 위임 도구도 함께 멈춰야 한다 —

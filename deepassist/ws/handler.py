@@ -26,6 +26,7 @@ from ..protocol import MessageType as MT
 from ..protocol import decode, encode
 from .bridge import AsyncBridge, is_disconnect
 from ..serverload import ServerLoad
+from ..transcript_sync import handshake_fields as transcript_handshake_fields
 from .access_log import RepeatSuppressor
 from .session import Session
 
@@ -405,6 +406,10 @@ class WSHandler:
         manifest = await _read_manifest_safely()    # 접속 시점 스냅샷(연결 단위 지역 변수)
         if manifest:
             init_payload["client_update"] = client_dist.update_payload(manifest)
+        # 세션 기록 동기화 — 노브가 켜져 있을 때만 **필드를 추가**한다(설계 D9).
+        transcript_caps = transcript_handshake_fields()
+        if transcript_caps:
+            init_payload["transcript"] = transcript_caps
         await bridge.send(MT.SESSION_INIT, init_payload)
 
         # 누가 붙었는가 — uvicorn의 `connection open` 바로 다음 줄. 조회·파싱은 클라가 이미
@@ -435,10 +440,15 @@ class WSHandler:
                         logger.warning("실행 중 세션에 새 요청이 들어옴 — 진행 중인 턴이 %.0f초째다 "
                                        "(사용자가 다시 보냈다). 오래 물려 있으면 그 턴이 멈춘 것을 "
                                        "의심할 것", elapsed)
-                        await bridge.send(MT.ERROR, {
+                        busy = {
                             "code": "busy",
                             "message": f"이미 실행 중입니다 ({elapsed:.0f}초 경과) — "
-                                       f"중지 버튼을 누른 뒤 다시 보내세요."})
+                                       f"중지 버튼을 누른 뒤 다시 보내세요."}
+                        # 거절한 메시지의 턴 번호를 되돌려 클라가 그 번호를 무효로 한다 —
+                        # 안 그러면 보낸 턴 수와 commit된 턴 수가 영구히 어긋난다(설계 §18 L2).
+                        if "client_turn" in payload:
+                            busy["client_turn"] = payload.get("client_turn")
+                        await bridge.send(MT.ERROR, busy)
                         continue
                     # 직전에 중지된 실행이 아직 정리 중이면(SDK aclose 등) 잠깐 기다린다.
                     # 중지 응답 자체는 이미 즉시 나갔으므로 사용자가 체감하는 지연은 없고,
@@ -452,6 +462,13 @@ class WSHandler:
                     # 어느 쪽에서도 발화하므로, 끊김이나 중지로 끝난 턴이 게이지에 남지 않는다.
                     self.load.turn_started()
                     run_task.add_done_callback(lambda _t: self.load.turn_ended())
+                    # 세션 기록 동기화(설계 §07) — 턴 도중엔 간격마다, 끝나면 commit까지.
+                    # ⚠ 예약 지점은 이 완료 콜백이다(run() 안이 아니다): 중지·예외·취소 어느
+                    #   경로든 aclose·종합 쿼리까지 **실제로 끝난 뒤** 정확히 한 번 발화한다.
+                    sync = session.transcript_sync
+                    sync.start_live()
+                    run_task.add_done_callback(
+                        lambda _t, ct=session.client_turn, ep=sync.epoch: sync.on_turn_done(ct, ep))
 
                 elif mtype == MT.TOOL_RESULT:
                     rid = payload.get("id", "")
@@ -467,6 +484,9 @@ class WSHandler:
                     rid = payload.get("id", "")
                     logger.debug("WS 수신 tool_progress id=%s pending=%s", rid, bridge.pending_ids)
                     bridge.heartbeat(rid)
+
+                elif mtype == MT.SDK_TRANSCRIPT_ACK:
+                    session.transcript_sync.resolve(payload)
 
                 elif mtype == MT.APPROVAL_RESPONSE:
                     bridge.resolve(payload.get("id", ""), payload)
@@ -513,6 +533,7 @@ class WSHandler:
 
                 elif mtype == MT.WORKSPACE_METADATA:
                     session.workspace_meta = payload
+                    session.transcript_sync.note_client_capabilities(payload)
                     # 누가 몇 버전으로 붙어 있는가 — 서버만 갱신된 상태에서 "왜 나만 안 되나"를
                     # 가리는 첫 단서다. 클라 버전은 workspace_metadata에 실려 온다(구버전
                     # 확장은 필드가 없다 — 그것도 정보다).
@@ -524,6 +545,8 @@ class WSHandler:
                         retired.append(run_task)
                         await orchestrator.finish_turn(session, stopped=True)
                     run_task = None
+                    # 새로고침 이전 대화의 기록은 더 보내지 않는다(클라는 그 대화를 지웠다).
+                    session.transcript_sync.reset()
                     session.reset()
 
                 elif mtype == MT.PING:
@@ -553,6 +576,10 @@ class WSHandler:
                 if not t.done():
                     t.cancel()
             bridge.close()
+            # 세션 기록 동기화를 멈춘다 — `release()`가 파일을 지우기 **전에**(설계 §07 정리 순서).
+            # 동기 함수다: 종료 경로의 await는 재취소에 끊길 수 있다. 취소된 실행 태스크의 완료
+            # 콜백은 세대가 바뀌어 더 예약하지 않는다.
+            session.transcript_sync.close()
             settled = True                   # 모든 실행 태스크가 실제로 끝났는가
             if tasks:
                 # 취소한 태스크의 결과를 **의도적으로 회수**한다. 방치하면 GC 시점에

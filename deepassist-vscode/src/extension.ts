@@ -26,6 +26,8 @@ import { resolveWorkspace } from './util/workspace-default';
 import { buildWorkspaceMetadata } from './util/workspace-metadata';
 import { resolveIdentity } from './util/identity';
 import { UpdateNotifier } from './update/update-notice';
+import { SdkTranscriptStore } from './transcript/sdk-transcript-store';
+import { SdkTranscriptSync } from './transcript/sdk-transcript-sync';
 import {
     openEditedFile, showFile, showDiff, focusFileColumn, hasChatTab,
 } from './util/editor-target';
@@ -130,6 +132,33 @@ export async function activate(context: vscode.ExtensionContext) {
     await migrateLegacySettings(context, logger);
     await migrateToProviderScopedSettings(context, logger);
 
+    // ── 세션 기록(트랜스크립트) 클라 보존 — docs/design/client-owned-transcript.html (Phase 1) ──
+    // 서버가 복제해 보내는 SDK 세션 기록을 확장 전역 저장소에 둔다(D11 — 워크스페이스에 두면 git
+    // 작업 트리를 오염시킨다). 복원(Phase 2)은 아직 없다 — 재접속하면 맥락이 초기화됐다고 알린다.
+    const transcriptSync = new SdkTranscriptSync({
+        store: new SdkTranscriptStore(path.join(context.globalStorageUri.fsPath, 'transcripts')),
+        sendAck: (id, ack) => { wsClient.send('sdk_transcript_ack', id, ack as any); },
+        postToChat: (m) => chatController.postMessage(m as any),
+        log: (m) => logger.log(m),
+        settings: () => {
+            const c = vscode.workspace.getConfiguration('gtas.transcript');
+            return {
+                enabled: c.get<boolean>('enabled', true) !== false,
+                retentionDays: Math.max(0, Number(c.get<number>('retentionDays', 3)) || 0),
+                maxTotalMb: Math.max(0, Number(c.get<number>('maxTotalMb', 500)) || 0),
+            };
+        },
+        serverUrl: wsUrl || serverUrl,
+        workspace: () => resolveWorkspace(),
+        clientVersion: String(context.extension?.packageJSON?.version || ''),
+    });
+    wsClient.on('sdk_transcript_append', (msg) => transcriptSync.onAppend(msg.payload as any));
+    wsClient.on('sdk_transcript_commit', (msg) => transcriptSync.onCommit(msg.payload as any));
+    // 보존 정책(마지막 갱신 후 3일 · 총량) — 기동 시와 6시간마다.
+    void transcriptSync.prune();
+    const transcriptPruneTimer = setInterval(() => { void transcriptSync.prune(); }, 6 * 3600 * 1000);
+    context.subscriptions.push({ dispose: () => clearInterval(transcriptPruneTimer) });
+
     // ── 채팅 컨트롤러 + panel ──
     const chatController = new ChatController(
         wsClient,
@@ -140,6 +169,7 @@ export async function activate(context: vscode.ExtensionContext) {
             // WebSocket 재연결. 리셋 메시지가 close 전에 서버에 도달하지 못해도 새 연결은
             // 새 session_id를 발급받으므로 안전 (구 세션은 서버 TTL로 정리).
             logger.log('새로고침 — UI 초기화 + 서버 세션 리셋 + 재연결');
+            transcriptSync.onRefresh();      // 비운 대화의 기록은 지운다(D16)
             wsClient.sendSessionReset();
             wsClient.manualReconnect();
         },
@@ -150,6 +180,7 @@ export async function activate(context: vscode.ExtensionContext) {
         (m) => logger.log(m),
     );
 
+    chatController.setTurnCounter(transcriptSync);
     const chatPanelProvider = new ChatPanelProvider(context, chatController, (m) => logger.log(m));
     const settingsProvider = new SettingsViewProvider(context, wsClient, credentials, effectiveSettings);
 
@@ -259,6 +290,8 @@ export async function activate(context: vscode.ExtensionContext) {
     wsClient.on('session_init', (msg) => {
         chatController.setApps(msg.payload.apps || []);
         chatController.postMessage(msg);
+        // 새 서버 세션 — 복원이 없는 지금은 이전 대화의 맥락이 사라졌다고 채팅에 남긴다(설계 §08).
+        transcriptSync.onSessionInit(msg.payload);
         // 확장 자동 업데이트 — 서버가 게시한 vsix가 지금 설치본보다 새로우면 알린다.
         // 폴링하지 않는 이유: 접속·재접속마다 이 핸드셰이크가 오므로 그것으로 충분하다(ADR-0008).
         void updateNotifier.handleSessionInit(msg.payload);
@@ -292,6 +325,7 @@ export async function activate(context: vscode.ExtensionContext) {
         const m = p.message || '알 수 없는 에러';
         logger.log(`❌ ${m}${p.code ? ` (code=${p.code})` : ''}`);
         chatController.postMessage(msg);
+        transcriptSync.onError(p);           // busy 거절이면 그 턴 번호를 되돌린다
         // 토스트는 **조치가 필요한 오류만**. `busy`는 채팅 줄로 충분하고, 사용자가 응답이
         // 없다고 연타하는 상황에서 토스트가 쌓이면 그것 자체가 방해가 된다.
         if (p.code !== 'busy') vscode.window.showErrorMessage(`DeepAssist: ${m}`);
@@ -323,6 +357,8 @@ export async function activate(context: vscode.ExtensionContext) {
                     // 여기서 붙이는 이유: buildWorkspaceMetadata는 실측 전용이라 확장
                     // 컨텍스트를 모른다(그 함수에 context를 끌어들이지 않는다).
                     meta.client_version = String(context.extension?.packageJSON?.version || '');
+                    // 세션 기록 동기화 지원 광고 — 서버는 이 키를 본 뒤에만 조각을 보낸다(설계 §18 P1).
+                    meta.transcript = transcriptSync.metadataFields();
                     // 실측을 기다리는 동안 끊겼을 수 있다 — 죽은 소켓에 쏘지 않는다.
                     if (!wsClient.isConnected) return;
                     wsClient.sendWorkspaceMetadata(meta);
@@ -337,6 +373,15 @@ export async function activate(context: vscode.ExtensionContext) {
 
     // ── 명령 등록 ──
     context.subscriptions.push(
+        // 사용자 PC에 보존한 세션 기록(대화 본문·명령 출력이 평문으로 남는다)을 모두 지운다.
+        vscode.commands.registerCommand('gtas.deleteTranscripts', async () => {
+            const ok = await vscode.window.showWarningMessage(
+                'DeepAssist가 이 PC에 저장한 대화 기록을 모두 삭제할까요? 되돌릴 수 없습니다.',
+                { modal: true }, '삭제');
+            if (ok !== '삭제') return;
+            const n = await transcriptSync.deleteAll();
+            vscode.window.showInformationMessage(`DeepAssist: 저장된 대화 기록 ${n ?? 0}개를 삭제했습니다.`);
+        }),
         // ⚠ 채팅을 여는 경로는 **전부 `chatPanelProvider.reveal()`**이다(이 둘 + 컨텍스트
         //   첨부 + 첫 활성화 + 응답 요청). 다른 방법으로 열지 말 것 — 사이드바 뷰 시절의
         //   focus 명령은 뷰가 없으면 **조용히 무동작**이라 하나만 남아도 화면이 안 뜬다.

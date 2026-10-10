@@ -41,6 +41,15 @@
   SDK/모델이 정한다(중복 제어 금지).
   ⚠ `subagent.py`의 식별자는 **밑줄 접두사를 유지**한다 — 문서·`.env.sample`·트러블슈팅이 그 이름을
   키로 참조하므로 리네임은 동작을 안 바꾸면서 문서 6곳을 건드린다(그 파일 docstring에 근거).
+- `transcript_sync.py` — **세션 기록을 클라 PC로 복제한다**(Phase 1, 노브 `DEEPASSIST_TRANSCRIPT_SYNC` 기본
+  꺼짐). `Session`이 하나씩 소유한다. SDK 스트림이 아니라 **파일을 읽는다** — 실행 중인 턴의 경로에
+  아무것도 끼우지 않으므로 턴 종료가 늦어지지 않는다(설계 D1). 되돌리면 안 되는 것:
+  ⚠ 확인응답 대기표는 **브리지와 따로**다 — `bridge.request()`에 태우면 `_end_gate`가 진행 중인 위임
+  왕복으로 오인하고 타임아웃에 `tool_cancel`이 나간다(D5).
+  ⚠ 개행으로 끝난 줄만 보내고 줄을 **건너뛰지 않는다**(큰 줄·깨진 UTF-8은 그 파일을 멈춘다) —
+  기록의 줄은 서로를 가리킨다. 문제 줄 **앞의 정상 줄은 먼저 보낸다**(테스트가 실제로 잡은 결함).
+  ⚠ 로그에 줄 본문을 남기지 않는다. 고정: `tests/test_transcript_sync.py` · `tests/test_transcript_handler.py`.
+  설계: [`docs/design/client-owned-transcript.html`](../docs/design/client-owned-transcript.html)
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_IDENTITY` + `DEEPASSIST_TOOL_GUIDE`). 제품 정체성
   각인 / 위임 도구 사용법·슬래시 경로·RAG 근거 규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에
   덧붙인다. ⚠ 정체성은 **preset `claude_code` + append**로만 덮는다 — preset을 교체하면 프리셋의

@@ -54,6 +54,8 @@ export class ChatController {
     private attachedPaths: string[] = [];
     private attachedSnippets: SnippetAttachment[] = [];
     private lastConnectionInfo: ConnectionInfo | null = null;
+    /** 세션 기록 동기화의 턴 번호(설계 §06). 확장이 `setTurnCounter`로 넣는다 — 없으면 번호를 싣지 않는다. */
+    private turnCounter?: { nextTurn(): number; confirmSent(turn: number): void };
     private lastSessionInit: WSMessage | null = null;
 
     constructor(
@@ -113,6 +115,10 @@ export class ChatController {
 
     private _broadcast(msg: WSMessage): void {
         for (const w of this.ready) w.postMessage(msg);
+    }
+
+    setTurnCounter(counter: { nextTurn(): number; confirmSent(turn: number): void }): void {
+        this.turnCounter = counter;
     }
 
     getApps(): any[] { return this.apps; }
@@ -281,8 +287,10 @@ export class ChatController {
                 // 보내기 **전에** 기록한다 — 서버의 첫 응답이 턴보다 먼저 버퍼에 닿으면 그
                 // 응답은 턴 밖의 항목이 된다.
                 this.buffer.recordUser(String(msg.prompt || ''), mode);
+                // 세션 기록 동기화의 턴 번호 — **실제로 전송된 메시지에만** 확정한다(설계 §06).
+                const turn = this.turnCounter?.nextTurn();
                 // 활성 파일 자동 첨부 폐지 — active_file은 항상 null(명시 직접 추가만 유지).
-                this.wsClient.sendPrompt(
+                const sent = this.wsClient.sendPrompt(
                     msg.prompt,
                     msg.app || this.currentApp,
                     workspace,
@@ -291,7 +299,16 @@ export class ChatController {
                     [...this.attachedPaths],
                     null,
                     this.attachedSnippets.map((s) => ({ ...s })),
-                );
+                    turn,
+                ) !== false;                       // 반환값이 없던 구현(테스트 스텁)은 성공으로 본다
+                if (sent && turn !== undefined) this.turnCounter?.confirmSent(turn);
+                if (!sent) {
+                    // webview는 연결이 끊긴 동안 전송을 막는다(D15). 여기는 그 사이의 경합이다 —
+                    // 서버는 이 메시지를 모르므로 열린 턴을 끊김으로 닫는다(agent_complete가 오지 않는다).
+                    this.buffer.noteDisconnected(DISCONNECT_REASON);
+                    this._broadcast({ type: 'connection_state' as any,
+                        payload: { ...(this.lastConnectionInfo || {}), connected: false } as any });
+                }
                 // 전송 후 명시 첨부·스니펫 비움 — 다음 턴에 의도치 않게 따라가지 않도록.
                 this.attachedPaths = [];
                 this.attachedSnippets = [];

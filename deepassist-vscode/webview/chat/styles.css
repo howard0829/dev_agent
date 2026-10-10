@@ -43,6 +43,21 @@ body {
     border-color: var(--vscode-panel-border);
 }
 .connection-status.connected { cursor: default; }
+/* 끊긴 동안 보내려 했을 때 — 왜 안 보내졌는지를 연결 표시로 알린다(세션 기록 설계 D15). */
+.connection-status.nudge {
+    outline: 1px solid var(--vscode-inputValidation-warningBorder, #b89500);
+    animation: nudgeShake 0.4s ease-in-out 2;
+}
+.connection-status.nudge::after {
+    content: attr(data-hint);
+    margin-left: 6px;
+    color: var(--vscode-inputValidation-warningForeground, var(--vscode-foreground));
+}
+@keyframes nudgeShake {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-2px); }
+    75% { transform: translateX(2px); }
+}
 .connection-status.connected:hover {
     background: transparent;
     border-color: transparent;

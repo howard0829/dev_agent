@@ -1,0 +1,388 @@
+"""세션 기록(트랜스크립트)을 클라 PC로 복제한다 — Phase 1 동기화.
+
+설계: docs/design/client-owned-transcript.html §05·§06·§07 (D1·D3·D4·D5·D12·D13).
+
+세션 기록의 **보존본은 클라에 둔다.** 서버 파일은 연결 동안의 작업 사본이고 연결이 끝나면
+`Session.release()`가 지금처럼 지운다. 이 모듈은 그 사이에 늘어난 줄을 클라로 옮긴다.
+
+- **파일에서 읽는다(D1).** SDK 스트림을 가로채지 않는다 — 실행 중인 턴의 경로에 아무것도
+  끼우지 않으므로 턴 종료가 늦어지지 않고, SDK stdout 프레임 상한을 두 번 지나지도 않는다.
+- **바이트 오프셋으로 이어 붙인다(D4).** 조각마다 서버 파일의 시작 위치를 싣고, 클라는 자기
+  끝과 같을 때만 적용한다. 중복은 무시되고 빈틈은 클라가 알려 그 지점부터 다시 보낸다.
+- **줄은 불투명 문자열이다(D3).** 개행으로 끝난 줄만 UTF-8로 풀어 그대로 싣는다 — 클라가 그
+  문자열에 개행을 붙여 쓰면 서버 파일과 바이트 단위로 같다. 파싱하지 않는다.
+- **확인응답 대기표는 브리지와 따로다(D5).** `bridge.request()`에 태우면 `_end_gate`가 "진행
+  중인 위임 왕복"으로 오인하고 타임아웃 시 `tool_cancel`이 나간다. 전송만 `bridge.send()`.
+- **턴 도중에도 일정 간격으로 보낸다(D13).** 끊김은 대부분 턴 도중에 일어나고, 끊기면 그 뒤로는
+  아무것도 보낼 수 없다. CLI는 턴 도중 메시지 단위로 파일에 덧붙인다(실측 S12). 턴 도중에는
+  commit을 보내지 않는다 — 턴 경계는 종료 동기화만 정한다.
+- **턴 종료 통지를 기다리게 하지 않는다(D12).** handler의 `run_task` 완료 콜백에서 예약만 하고
+  별도 태스크로 돈다. 예외는 밖으로 내지 않는다 — 실패는 다음 동기화가 같은 자리에서 다시 한다.
+
+⚠ 로그에 줄 본문을 남기지 않는다(설계 §10 P4) — 세션 id·오프셋·바이트 수·사유만.
+⚠ 모듈 수준 가변 상태 없음 — `Session`이 하나씩 소유한다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import glob
+import logging
+import os
+import re
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from . import config
+from .protocol import MessageType as MT
+
+if TYPE_CHECKING:
+    from .ws.session import Session
+
+logger = logging.getLogger(__name__)
+
+PROTOCOL_VERSION = 1
+# 클라가 경로 성분으로 쓰므로 서버가 보낼 때도 같은 규칙으로 거른다(클라도 다시 검사한다, 설계 §08).
+_SUBPATH_PART = re.compile(r"^[A-Za-z0-9._-]+$")
+_SUBPATH_MAX_DEPTH = 4
+# gap 응답을 받고 같은 파일을 다시 맞추는 횟수 상한(한 번의 동기화 안에서).
+_GAP_RETRIES = 3
+
+
+def handshake_fields() -> dict | None:
+    """`session_init.transcript` — 노브가 꺼져 있으면 키 자체를 넣지 않는다(D9)."""
+    if not config.TRANSCRIPT_SYNC:
+        return None
+    return {
+        "sync": PROTOCOL_VERSION,
+        "chunk_bytes": config.TRANSCRIPT_CHUNK_BYTES,
+        "max_line_bytes": config.TRANSCRIPT_MAX_LINE_BYTES,
+        "max_restore_bytes": config.TRANSCRIPT_RESTORE_MAX_BYTES,
+        "live_interval": config.TRANSCRIPT_LIVE_INTERVAL,
+    }
+
+
+def client_supports(meta: dict | None) -> bool:
+    """`workspace_metadata.transcript.sync`가 1 이상인가. 없으면 구버전이거나 사용자가 껐다."""
+    t = (meta or {}).get("transcript")
+    if not isinstance(t, dict):
+        return False
+    v = t.get("sync")
+    return isinstance(v, int) and not isinstance(v, bool) and v >= PROTOCOL_VERSION
+
+
+@dataclass(frozen=True)
+class _File:
+    sid: str
+    subpath: str          # 메인 기록·별도 세션 파일이면 "" · 스풀 아래 서브에이전트면 "subagents/agent-x"
+    path: str
+    size: int             # 발견 시점의 크기 — 이번 동기화는 여기까지만 읽는다
+
+
+class _AckTimeout(Exception):
+    pass
+
+
+class _Closed(Exception):
+    pass
+
+
+def _discover(session: "Session", sids: set[str]) -> list[_File]:
+    """동기화 대상 파일과 크기 스냅샷. ⚠ 블로킹 IO — `to_thread`에서 부른다."""
+    files: list[_File] = []
+    for path in session.transcript_paths(sids):
+        if not path.endswith(".jsonl"):        # transcript_paths는 .json도 돌려준다(설계 §18 L5)
+            continue
+        try:
+            files.append(_File(os.path.basename(path)[:-len(".jsonl")], "", path,
+                               os.path.getsize(path)))
+        except OSError:
+            continue
+    for spool in session.spool_dirs(sids):
+        sid = os.path.basename(spool)
+        for path in glob.glob(os.path.join(glob.escape(spool), "subagents", "**", "*.jsonl"),
+                              recursive=True):
+            if os.path.islink(path):
+                continue
+            rel = os.path.relpath(path, spool)[:-len(".jsonl")].replace(os.sep, "/")
+            parts = rel.split("/")
+            if (len(parts) > _SUBPATH_MAX_DEPTH
+                    or any(p in (".", "..") or not _SUBPATH_PART.match(p) for p in parts)):
+                logger.warning("세션 기록 동기화 — 경로 형식이 맞지 않아 건너뜀: %s", rel)
+                continue
+            try:
+                files.append(_File(sid, rel, path, os.path.getsize(path)))
+            except OSError:
+                continue
+    return files
+
+
+def _read_chunk(path: str, start: int, end: int, chunk_bytes: int,
+                max_line: int) -> tuple[list[str], int, str]:
+    """`start`부터 `end`(스냅샷)까지 **개행으로 끝난 줄만** 읽어 한 조각을 만든다.
+
+    반환: (줄들, 다음 오프셋, 오류). 오류는 "" · "line_too_large" · "read_error".
+    오류 줄 앞에 모은 정상 줄이 있으면 **그것을 먼저 돌려준다** — 오류는 다음 호출이 그 줄에서
+    시작할 때 보고된다(앞의 정상 줄까지 버리면 멈춘 지점이 실제보다 앞당겨진다).
+    ⚠ 블로킹 IO — `to_thread`에서 부른다.
+    """
+    lines: list[str] = []
+    pos = start
+    total = 0
+    with open(path, "rb") as fh:
+        fh.seek(start)
+        while pos < end:
+            raw = fh.readline(max_line + 2)
+            if not raw:
+                break
+            if pos + len(raw) > end:            # 스냅샷 뒤에서 끝나는 줄 — 다음 동기화 몫
+                break
+            if not raw.endswith(b"\n"):
+                if len(raw) > max_line:
+                    return (lines, pos, "") if lines else ([], pos, "line_too_large")
+                break                            # 아직 쓰는 중인 꼬리
+            body = raw[:-1]
+            if len(body) > max_line:
+                return (lines, pos, "") if lines else ([], pos, "line_too_large")
+            if lines and total + len(raw) > chunk_bytes:
+                break                            # 이 줄은 다음 조각으로
+            try:
+                text = body.decode("utf-8")
+            except UnicodeDecodeError:           # 줄을 건너뛰지 않는다(설계 §18 P3)
+                return (lines, pos, "") if lines else ([], pos, "read_error")
+            lines.append(text)
+            pos += len(raw)
+            total += len(raw)
+            if total >= chunk_bytes:
+                break
+    return lines, pos, ""
+
+
+class TranscriptSync:
+    """한 연결의 세션 기록 동기화. `Session`이 소유하고, 수신 루프와 같은 루프에서만 쓴다."""
+
+    def __init__(self, session: "Session"):
+        self.session = session
+        self.offsets: dict[tuple[str, str], int] = {}      # 클라가 확인한 바이트 위치
+        self._stopped: dict[tuple[str, str], str] = {}     # 동기화를 멈춘 파일 → 사유
+        self._excluded: set[str] = set()                   # 새로고침 이전 대화의 세션 id
+        self._waiters: dict[str, asyncio.Future] = {}
+        self._task: asyncio.Task | None = None
+        self._live_task: asyncio.Task | None = None
+        self._rerun = False
+        self._pending_commit: tuple[int | None] | None = None
+        self._client_ok = False
+        self._seq = 0
+        self.epoch = 0                                     # 새로고침·연결 종료마다 오른다
+
+    # ── 상태 ──
+    def note_client_capabilities(self, meta: dict | None) -> None:
+        self._client_ok = client_supports(meta)
+
+    @property
+    def active(self) -> bool:
+        bridge = self.session.bridge
+        return (config.TRANSCRIPT_SYNC and self._client_ok
+                and bridge is not None and not bridge.is_closed)
+
+    # ── 예약 (모두 동기 — 기다리지 않는다) ──
+    def start_live(self) -> None:
+        """턴 시작. `LIVE_INTERVAL`마다 늘어난 줄만 보낸다(commit 없음, D13)."""
+        self.stop_live()
+        if not self.active or config.TRANSCRIPT_LIVE_INTERVAL <= 0:
+            return
+        self._live_task = asyncio.get_running_loop().create_task(self._live_loop())
+
+    def stop_live(self) -> None:
+        if self._live_task is not None:
+            self._live_task.cancel()
+            self._live_task = None
+
+    def on_turn_done(self, client_turn: int | None, epoch: int) -> None:
+        """handler `run_task`의 완료 콜백 — 정상·예외·취소·중지 어느 경로든 정확히 한 번.
+
+        태스크가 **실제로 끝난 뒤**(aclose·종합 쿼리 완료 후)라 파일이 완결돼 있다. 새로고침이나
+        연결 종료 뒤에 온 옛 턴의 콜백은 세대가 달라 무시한다.
+        """
+        self.stop_live()
+        if epoch != self.epoch:
+            return
+        self.schedule(client_turn)
+
+    def schedule(self, client_turn: int | None) -> None:
+        """턴 종료 동기화 + commit 예약. 턴이 거절돼 파일이 그대로여도 commit은 나간다."""
+        if not self.active:
+            return
+        self._pending_commit = (client_turn,)
+        self._kick()
+
+    def _kick(self) -> None:
+        if self._task is not None and not self._task.done():
+            self._rerun = True                 # 도는 중이면 끝난 뒤 한 번 더
+            return
+        self._task = asyncio.get_running_loop().create_task(self._drain())
+
+    async def _live_loop(self) -> None:
+        while True:
+            await asyncio.sleep(config.TRANSCRIPT_LIVE_INTERVAL)
+            if not self.active:
+                return
+            self._kick()
+
+    # ── 수신 ──
+    def resolve(self, payload: dict) -> bool:
+        """handler가 `sdk_transcript_ack`에서 부른다. 짝이 없으면(지각·중복) 거짓."""
+        fut = self._waiters.get(str((payload or {}).get("id", "")))
+        if fut is None or fut.done():
+            return False
+        fut.set_result(payload)
+        return True
+
+    # ── 정리 (동기 — 종료 경로에 await를 늘리지 않는다) ──
+    def reset(self) -> None:
+        """새로고침. 이전 대화의 파일은 더 보내지 않는다(회수 집합은 `release()`가 따로 쓴다)."""
+        self._cancel_all()
+        self._excluded |= set(self.session.sdk_session_ids)
+        self.offsets.clear()
+        self._stopped.clear()
+
+    def close(self) -> None:
+        """연결 종료 — handler `finally`에서 `release()` **전에** 부른다."""
+        self._cancel_all()
+
+    def _cancel_all(self) -> None:
+        self.epoch += 1
+        self.stop_live()
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+        self._task = None
+        self._rerun = False
+        self._pending_commit = None
+        for fut in self._waiters.values():
+            if not fut.done():
+                fut.cancel()
+        self._waiters.clear()
+
+    # ── 본체 ──
+    async def _drain(self) -> None:
+        while True:
+            self._rerun = False
+            commit, self._pending_commit = self._pending_commit, None
+            try:
+                await self._pass(commit)
+            except asyncio.CancelledError:
+                raise
+            except _Closed:
+                return
+            except Exception:  # noqa: BLE001 — 턴의 동작을 바꾸지 않는다(G4). 원인은 남긴다
+                logger.exception("세션 기록 동기화 실패 — 다음 동기화가 같은 자리에서 다시 한다")
+            if not self._rerun and self._pending_commit is None:
+                return
+
+    async def _pass(self, commit: tuple[int | None] | None) -> None:
+        sids = set(self.session.sdk_session_ids) - self._excluded    # 루프에서 복사한다
+        main = self.session.sdk_session_id
+        files = await asyncio.to_thread(_discover, self.session, sids)
+        files.sort(key=lambda f: (f.sid != main, f.subpath != "", f.subpath))
+        reason = ""
+        sent = 0
+        for f in files:
+            key = (f.sid, f.subpath)
+            if key in self._stopped:
+                reason = reason or self._stopped[key]
+                continue
+            try:
+                n, why = await self._sync_file(f)
+            except _AckTimeout:
+                reason = "ack_timeout"
+                logger.warning("세션 기록 동기화 — 확인응답 없음(%.0fs). 오프셋을 두고 다음 동기화로 "
+                               "미룬다 (세션 %s)", config.TRANSCRIPT_ACK_TIMEOUT, f.sid)
+                break
+            sent += n
+            if why:
+                reason = reason or why
+        if sent:
+            logger.info("세션 기록 동기화 — %d바이트 전송 (파일 %d개, %s)",
+                        sent, len(files), "턴 종료" if commit else "턴 도중")
+        if commit is None or not self.active:
+            return
+        main_size = self.offsets.get((main, ""), 0) if main else 0
+        too_large = bool(main) and main_size > config.TRANSCRIPT_RESTORE_MAX_BYTES
+        await self.session.bridge.send(MT.SDK_TRANSCRIPT_COMMIT, {
+            "client_turn": commit[0],
+            "resume_session_id": main or "",
+            "complete": not reason,
+            "restorable": bool(main) and not too_large,
+            "reason": reason or ("too_large" if too_large else ""),
+            "files": [{"session_id": sid, "subpath": sp, "size": off}
+                      for (sid, sp), off in self.offsets.items() if sid not in self._excluded],
+        })
+
+    async def _sync_file(self, f: _File) -> tuple[int, str]:
+        """한 파일을 스냅샷 크기까지 보낸다. 반환: (보낸 바이트, 멈춘 사유)."""
+        key = (f.sid, f.subpath)
+        off = self.offsets.get(key, 0)
+        replace = False
+        if f.size < off:
+            # 기록이 다시 쓰였다(줄었다) — 처음부터 다시 보낸다.
+            logger.info("세션 기록이 줄었다 — 처음부터 다시 보낸다 (세션 %s, %d → %d바이트)",
+                        f.sid, off, f.size)
+            off, replace = 0, True
+        sent = 0
+        gaps = 0
+        while off < f.size:
+            lines, nxt, err = await asyncio.to_thread(
+                _read_chunk, f.path, off, f.size,
+                config.TRANSCRIPT_CHUNK_BYTES, config.TRANSCRIPT_MAX_LINE_BYTES)
+            if err:
+                return sent, self._stop(key, err)
+            if not lines:
+                break                            # 개행 없는 꼬리만 남았다 — 다음 동기화 몫
+            ack = await self._send_append(f, off, nxt, replace, lines)
+            synced = ack.get("synced_offset")
+            synced = synced if isinstance(synced, int) and not isinstance(synced, bool) else None
+            if ack.get("ok"):
+                sent += nxt - off
+                off = synced if synced is not None else nxt
+                self.offsets[key] = off
+                replace = False
+                continue
+            why = str(ack.get("reason") or "invalid")
+            if why == "gap" and synced is not None and 0 <= synced <= f.size and gaps < _GAP_RETRIES:
+                gaps += 1
+                off = synced                     # 클라가 가진 끝부터 다시
+                self.offsets[key] = off
+                continue
+            return sent, self._stop(key, why)
+        return sent, ""
+
+    async def _send_append(self, f: _File, off: int, nxt: int, replace: bool,
+                           lines: list[str]) -> dict:
+        bridge = self.session.bridge
+        if bridge is None or bridge.is_closed:
+            raise _Closed
+        self._seq += 1
+        rid = f"ts-{self.session.id}-{self._seq}"
+        fut = asyncio.get_running_loop().create_future()
+        self._waiters[rid] = fut
+        payload = {"id": rid, "session_id": f.sid, "offset": off, "next_offset": nxt,
+                   "replace": replace, "lines": lines}
+        if f.subpath:
+            payload["subpath"] = f.subpath
+        try:
+            await bridge.send(MT.SDK_TRANSCRIPT_APPEND, payload)
+            if bridge.is_closed:
+                raise _Closed
+            try:
+                return await asyncio.wait_for(fut, config.TRANSCRIPT_ACK_TIMEOUT)
+            except asyncio.TimeoutError:
+                raise _AckTimeout from None
+        finally:
+            self._waiters.pop(rid, None)
+
+    def _stop(self, key: tuple[str, str], why: str) -> str:
+        if key not in self._stopped:
+            self._stopped[key] = why
+            logger.warning("세션 기록 동기화를 이 파일에서 멈춘다 — 사유 %s (세션 %s%s)",
+                           why, key[0], f", {key[1]}" if key[1] else "")
+        return why

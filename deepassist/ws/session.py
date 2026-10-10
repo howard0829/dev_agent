@@ -17,6 +17,7 @@ import uuid
 
 from .. import config
 from ..protocol import MessageType as MT
+from ..transcript_sync import TranscriptSync
 from ..textstream import AgentTextEmitter
 from .bridge import AsyncBridge
 
@@ -141,6 +142,10 @@ class Session:
         self.sdk_session_id: str | None = None
         # 이 연결에서 본 SDK 세션 id 전부 — 연결 종료 시 트랜스크립트 회수 대상(release).
         self.sdk_session_ids: set[str] = set()
+        # 세션 기록을 클라 PC로 복제한다(docs/design/client-owned-transcript.html Phase 1).
+        # 노브가 꺼져 있거나 클라가 지원을 알리지 않으면 아무것도 하지 않는다.
+        self.client_turn: int | None = None
+        self.transcript_sync = TranscriptSync(self)
         # 이번 턴에 본 id만(begin_turn에서 초기화). 트랜스크립트 폴백 회수는 **이번 턴 것만**
         # 대상으로 삼아야 한다 — 연결 전체(sdk_session_ids)를 쓰면 지난 턴의 서브에이전트
         # 산출물이 이번 답변에 섞여 들어온다.
@@ -350,6 +355,10 @@ class Session:
         self.provider_config = payload.get("provider_config", self.provider_config)
         self.attached_paths = payload.get("attached_paths", []) or []
         self.attached_snippets = payload.get("attached_snippets", []) or []
+        # 클라가 대화 안에서 매기는 턴 번호(세션 기록 동기화 설계 §06). 해석하지 않고 그 턴의
+        # commit에 되돌려 줄 뿐이다. 없으면(구버전·기능 꺼짐) None.
+        ct = payload.get("client_turn")
+        self.client_turn = ct if isinstance(ct, int) and not isinstance(ct, bool) and ct >= 0 else None
 
     def client_os(self) -> str:
         """클라이언트 OS 자동 인식: 명시값(client_os/os) → 경로 형식 추론.

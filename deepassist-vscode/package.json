@@ -2,7 +2,7 @@
   "name": "deepassist",
   "displayName": "DeepAssist",
   "description": "AI 코딩 에이전트/오케스트레이터의 VSCode 클라이언트. 서버(DeepAssist)에 WebSocket으로 연결해 파일·셸 도구를 내 PC에서 실행하고, 병렬 서브에이전트를 실시간으로 표시합니다.",
-  "version": "1.0.31",
+  "version": "1.0.32",
   "publisher": "gtas",
   "author": {
     "name": "kdkim",
@@ -67,6 +67,10 @@
       {
         "command": "gtas.showLogs",
         "title": "DeepAssist: Show Logs"
+      },
+      {
+        "command": "gtas.deleteTranscripts",
+        "title": "DeepAssist: 저장된 대화 기록 모두 삭제"
       },
       {
         "command": "gtas.attachToContext",
@@ -156,6 +160,23 @@
           "type": "object",
           "default": {},
           "description": "프로바이더별 설정. { \"vLLM\": { \"model\": \"...\" }, \"OpenAI\": { \"model\": \"...\" } } — 설정 패널이 관리한다. API Key는 여기 저장하지 않는다(OS 키체인). Base URL도 없다(서버 .env가 유일한 출처)."
+        },
+        "gtas.transcript.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "대화의 세션 기록을 이 PC에 보존합니다(서버가 지원할 때). 연결이 끊긴 뒤 이전 대화를 복원하는 데 쓰입니다. 대화 본문과 명령 출력이 사용자 프로필 아래에 평문으로 남습니다."
+        },
+        "gtas.transcript.retentionDays": {
+          "type": "number",
+          "default": 3,
+          "minimum": 0,
+          "description": "보존한 대화 기록을 마지막으로 갱신한 때부터 며칠 뒤에 지울지. 0이면 기간으로 지우지 않습니다."
+        },
+        "gtas.transcript.maxTotalMb": {
+          "type": "number",
+          "default": 500,
+          "minimum": 0,
+          "description": "보존한 대화 기록의 총량 상한(MB). 넘으면 오래된 닫힌 대화부터 지웁니다. 0이면 상한 없음."
         },
         "deepassist.tls.caFile": {
           "type": "string",

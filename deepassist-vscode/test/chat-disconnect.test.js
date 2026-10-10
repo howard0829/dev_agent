@@ -199,3 +199,22 @@ test('연결이 살아 있으면 카운트다운은 종전대로 갱신되고 �
         assert.deepEqual(h.errors, [], `webview 예외: ${h.errors.join(' | ')}`);
     } finally { timers.restore(); }
 });
+
+// ── 끊긴 동안의 입력 (세션 기록 설계 D15) ──
+// 예전엔 끊긴 동안 보낸 메시지가 말풍선만 그리고 입력창을 비운 뒤 확장에서 "연결 안 됨"으로
+// 버려졌다 — 화면은 실행 중으로 잠기고 글은 사라졌다. 이어가기 목적에서는 작업 유실이다.
+test('끊긴 동안에는 보내지 않고 입력을 보존한다 — 연결되면 그대로 보낸다', () => {
+    const h = loadChat();
+    h.send('session_init', { apps: [] });
+    h.send('connection_state', { connected: false, hasEverConnected: true, reconnectAttempt: 1 });
+    h.$('#prompt-input').value = '이어서 해 줘';
+    h.$('#send-btn').click();
+    assert.ok(!h.posted.some((m) => m.type === 'user_message'), '서버가 모를 메시지를 내보내지 않는다');
+    assert.equal(h.$('#prompt-input').value, '이어서 해 줘', '쓴 글을 지우지 않는다');
+    assert.equal(h.$$('.message.user').length, 0, '말풍선을 그리지 않는다 — 실행 중으로 잠기지 않는다');
+    assert.ok(h.$('#connection-status').classList.contains('nudge'), '왜 안 보내졌는지 연결 표시로 알린다');
+
+    h.send('connection_state', { connected: true });
+    h.$('#send-btn').click();
+    assert.ok(h.posted.some((m) => m.type === 'user_message' && m.prompt === '이어서 해 줘'));
+});

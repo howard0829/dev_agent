@@ -22,6 +22,7 @@ export type MessageType =
     | 'user_reject_change'                                         // 사용자가 파일 변경 거부·되돌림
     | 'test_llm_connection'                                        // 설정 패널 연결 테스트 (서버 경유)
     | 'fetch_models'                                               // 모델 목록 조회 (서버 경유, 출처=LiteLLM)
+    | 'sdk_transcript_ack'                                         // 세션 기록 조각 확인응답
     // Server → Client
     | 'tool_request' | 'status_update' | 'progress_update'
     | 'tool_cancel'                                                // 서버가 위임 왕복을 포기 → 실행 중단
@@ -36,6 +37,7 @@ export type MessageType =
     | 'test_llm_connection_result'                                 // 설정 패널 연결 테스트 응답
     | 'fetch_models_result'                                        // 모델 목록 응답
     | 'fetch_vllm_models_result'                                   // 〃 (구 이름, 서버 호환용)
+    | 'sdk_transcript_append' | 'sdk_transcript_commit'            // 세션 기록 복제(조각 · 턴 경계)
     // 양방향
     | 'ping' | 'pong';
 
@@ -66,6 +68,8 @@ export interface WorkspaceMetadata {
      * 남기는 데 쓴다 — 구버전 확장은 이 필드가 없고, 서버는 그것도 정보로 취급한다.
      */
     client_version?: string;
+    /** 세션 기록 동기화 지원(docs/design/client-owned-transcript.html §06). 사용자가 껐으면 없음. */
+    transcript?: { sync: number };
 }
 
 export interface WSMessage {
@@ -473,6 +477,8 @@ export class WSClient {
      * @param attachedPaths    사용자가 명시 첨부한 파일/폴더 절대 경로
      * @param activeFile       (폐지됨) 활성 파일 자동 첨부 제거 — 항상 null. 와이어 계약(active_file) 유지용 잔여 파라미터
      * @param attachedSnippets editor에서 선택한 코드 영역 본문 — 서버가 prompt에 직접 임베드
+     * @param clientTurn       대화 안의 턴 번호(세션 기록 동기화). 없으면 필드를 싣지 않는다.
+     * @returns 실제로 소켓에 썼는가. 거짓이면 서버는 이 메시지를 모른다 — 턴 번호를 쓰지 말 것.
      */
     sendPrompt(
         prompt: string,
@@ -483,10 +489,11 @@ export class WSClient {
         attachedPaths: string[] = [],
         activeFile: string | null = null,
         attachedSnippets: { file: string; start_line: number; end_line: number; text: string }[] = [],
-    ): void {
+        clientTurn?: number,
+    ): boolean {
         if (!this.ws || !this.connected) {
             vscode.window.showErrorMessage('DeepAssist 서버에 연결되어 있지 않습니다.');
-            return;
+            return false;
         }
 
         // Settings 패널의 프로바이더·모델·엔드포인트·키를 매 요청마다 동봉한다.
@@ -531,10 +538,17 @@ export class WSClient {
                 attached_paths: attachedPaths,
                 active_file: activeFile,
                 attached_snippets: attachedSnippets,
+                ...(typeof clientTurn === 'number' ? { client_turn: clientTurn } : {}),
             },
         };
 
-        this.ws.send(JSON.stringify(message));
+        try {
+            this.ws.send(JSON.stringify(message));
+            return true;
+        } catch (e) {
+            console.error('user_message 전송 실패:', e);
+            return false;
+        }
     }
 
     /**

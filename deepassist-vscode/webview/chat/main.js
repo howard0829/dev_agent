@@ -449,6 +449,10 @@
         // "연결됨"인데 쿼리를 보낼 수 없는 상태가 된다(새로고침 외에는 복구 불가였다).
         // 첫 연결에서는 이미 정상 상태라 멱등하게 무해하다.
         restoreIdleState();
+        // session_init은 서버와 연결된 뒤에만 온다 — 연결됐다는 사실 자체다(D15의 전송 판단).
+        // 다시 연 탭의 스냅샷 재생에서는 같은 동기 절차 안에서 곧바로 실제 connection_state가
+        // 뒤따라 바로잡는다(chat-controller `_onWebviewReady`의 순서).
+        serverConnected = true;
 
         apps = (payload && payload.apps) || [];
         renderAppSwitcher();
@@ -490,12 +494,15 @@
 
     // 첫 연결 실패 안내를 세션 당 1회만 표시하기 위한 플래그
     let firstFailureNoticeShown = false;
+    // 서버에 연결돼 있는가 — `send()`가 본다(세션 기록 설계 D15). 첫 `connection_state` 전에는 거짓이다.
+    let serverConnected = false;
 
     function applyConnectionInfo(info) {
         const dot = $('status-dot');
         const txt = $('status-text');
         const btn = $('connection-status');
         const connected = !!(info && info.connected);
+        serverConnected = connected;
 
         // 점 색상 토글
         dot.classList.toggle('connected', connected);
@@ -1461,6 +1468,17 @@
      * 처럼 문구는 바뀌어도 코드는 남는다).
      * 본문은 마크다운으로 렌더한다 — 서버 안내 문구가 **강조**를 쓴다(그대로 두면 별표가 보인다).
      */
+    /** 끊긴 동안 보내려 했다 — 연결 표시를 잠깐 강조한다(글은 지우지 않는다). */
+    function nudgeConnection() {
+        const btn = $('connection-status');
+        if (!btn) return;
+        btn.classList.remove('nudge');
+        void btn.offsetWidth;            // 애니메이션을 처음부터 다시
+        btn.classList.add('nudge');
+        btn.setAttribute('data-hint', '서버에 연결되면 다시 보내세요 — 입력한 글은 그대로 있습니다');
+        setTimeout(() => btn.classList.remove('nudge'), 1600);
+    }
+
     function appendErrorCard(payload) {
         const text = (payload && payload.message) || '알 수 없는 에러';
         const code = (payload && payload.code) || '';
@@ -1624,6 +1642,12 @@
         const input = $('prompt-input');
         const prompt = input.value.trim();
         if (!prompt) return;
+        // 연결이 끊긴 동안에는 보내지 않는다 — 보내면 서버는 모르는데 화면만 실행 중으로 잠기고
+        // 글은 지워져 사라졌다(세션 기록 설계 D15). 글은 입력창에 그대로 두고 연결 표시로 이유를 알린다.
+        if (!serverConnected) {
+            nudgeConnection();
+            return;
+        }
         beginTurn(prompt, currentMode);
         vscode.postMessage({
             type: 'user_message',

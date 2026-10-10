@@ -217,6 +217,8 @@ def main() -> None:
         port=config.DEEPASSIST_PORT,
         ws_ping_interval=config.WS_PING_INTERVAL or None,
         ws_ping_timeout=config.WS_PING_TIMEOUT or None,
+        # 수신 프레임 상한 — 프레임워크 기본값(16MB)을 명시만 한다(세션 기록 동기화 설계 §07).
+        ws_max_size=config.WS_MAX_SIZE,
     )
 
 

@@ -16,7 +16,7 @@
 | 도메인 | 경로 (owner) | 책임 | 넘으면 안 되는 계약 (읽기만) |
 |---|---|---|---|
 | **ws-transport** | `deepassist/ws/` | 연결 수명주기·메시지 라우팅·위임 왕복 브리지 | `protocol.MessageType`, `AsyncBridge` API, `config.TOOL_*` |
-| **orchestration** | `deepassist/orchestrator.py`, `prompts.py`, `textstream.py`, `reasoning.py`, `subagent.py`, `turn_summary.py`, `transcript.py`, `env_notes.py` | SDK `query()` 옵션 조립·메시지 번역(`_translate`)·시스템 프롬프트·`agent_text` 발송·서브에이전트 라이프사이클·턴 요약 판정·트랜스크립트 폴백·환경 안내 문구 | `protocol.MessageType`, `Session` 상태, `config`, 도구 allow 목록 |
+| **orchestration** | `deepassist/orchestrator.py`, `prompts.py`, `textstream.py`, `reasoning.py`, `subagent.py`, `turn_summary.py`, `transcript.py`, `transcript_sync.py`, `env_notes.py` | SDK `query()` 옵션 조립·메시지 번역(`_translate`)·시스템 프롬프트·`agent_text` 발송·서브에이전트 라이프사이클·턴 요약 판정·트랜스크립트 폴백·세션 기록의 클라 복제·환경 안내 문구 | `protocol.MessageType`, `Session` 상태, `config`, 도구 allow 목록 |
 | **tools** | `deepassist/tools/` | 위임 MCP(`delegated`) + knowledge MCP(`knowledge`), 도구 목록 SSOT(`registry`) | `config.CLIENT_TOOL_NAME`·`DELEGATED_TOOLS`, `rag.search` API, `AsyncBridge.request` |
 | **rag** | `rag/` | 자기완결 지식/벡터 서브시스템(마크다운 청킹·임베딩·검색). 코드 RAG는 폐기 | `rag.search`의 public 함수 시그니처 |
 | **vscode-client** | `deepassist-vscode/` | connection·executor·providers·webview (클라 도구 native 실행) | `protocol` 필드명, `CLIENT_TOOL_NAME`이 기대하는 도구명 |
