@@ -466,3 +466,19 @@ test('전송 자체가 실패했는데 실제로는 연결돼 있으면 곧바�
     assert.strictEqual(tab.last('connection_state').payload.connected, true,
         '다음 상태 변화까지 webview가 "끊김"으로 남았다');
 });
+
+
+test('대화 전환 중에는 전송을 막고, 새 session_init이 풀어 준다', async () => {
+    const { ctl } = setup();
+    ctl.notifyConnection(UP);
+    ctl.postMessage(INIT);
+    const tab = await openTab(ctl);
+    ctl.setSwitching(true);
+    assert.strictEqual(tab.last('connection_state').payload.restoring, true,
+        '그 사이 메시지가 이전 대화의 턴으로 나갔다가 재연결에 죽는다');
+    ctl.notifyConnection(DOWN);
+    ctl.notifyConnection(UP);
+    ctl.postMessage(INIT);
+    const again = await openTab(ctl);
+    assert.strictEqual(again.last('connection_state').payload.restoring, false);
+});

@@ -27,7 +27,9 @@ import { buildWorkspaceMetadata } from './util/workspace-metadata';
 import { resolveIdentity } from './util/identity';
 import { UpdateNotifier } from './update/update-notice';
 import { LEASE_RENEW_MS, SdkTranscriptStore } from './transcript/sdk-transcript-store';
-import { RESTART_INTERRUPTED_REASON, SdkTranscriptSync } from './transcript/sdk-transcript-sync';
+import {
+    ConversationItem, RESTART_INTERRUPTED_REASON, SWITCHED_INTERRUPTED_REASON, SdkTranscriptSync,
+} from './transcript/sdk-transcript-sync';
 import { ScreenPersister } from './transcript/screen-persister';
 
 /** 이 워크스페이스의 활성 대화 id(Phase 3) — `workspaceState` 키. */
@@ -142,6 +144,8 @@ export async function activate(context: vscode.ExtensionContext) {
     // 서버가 복제해 보내는 SDK 세션 기록을 확장 전역 저장소에 둔다(D11 — 워크스페이스에 두면 git
     // 작업 트리를 오염시킨다). 재접속하면 그 기록을 올려 이전 대화를 복원하고(Phase 2), 중단된
     // 턴이면 안전장치(D17)를 통과할 때 이어가기 메시지를 스스로 보낸다(D14).
+    const refreshPolicy = (): 'keep' | 'delete' => vscode.workspace.getConfiguration('gtas.transcript')
+        .get<string>('onRefresh', 'delete') === 'keep' ? 'keep' : 'delete';
     const transcriptSync = new SdkTranscriptSync({
         store: new SdkTranscriptStore(path.join(context.globalStorageUri.fsPath, 'transcripts')),
         sendAck: (id, ack) => { wsClient.send('sdk_transcript_ack', id, ack as any); },
@@ -170,6 +174,10 @@ export async function activate(context: vscode.ExtensionContext) {
         },
         // 다른 창이 이 대화를 가져갔다 — 서버 세션을 새로 시작해 "새 대화로 처리"를 사실로 만든다.
         onLeaseLost: () => { wsClient.manualReconnect(); },
+        // 새로고침한 대화를 지울지 남길지(D16 · Phase 4). 기본은 삭제다.
+        refreshPolicy: () => refreshPolicy(),
+        // 새 대화의 화면 사본이 어디서부터인지 — 맥락을 잃기 전 대화의 턴을 그 대화의 화면으로 남기지 않게.
+        screenTurn: () => chatController.currentTurnId(),
     });
     /**
      * 세션 기록 호출은 기존 단계보다 **앞에** 놓인 곳이 있다(session_init 전달 · 상태 표시줄 · 도구 회수 앞).
@@ -212,6 +220,109 @@ export async function activate(context: vscode.ExtensionContext) {
     );
 
     chatController.setTurnCounter(transcriptSync);
+    chatController.onShowConversations(() => { void vscode.commands.executeCommand('gtas.showConversations'); });
+    // 보관 정책의 새로고침 — 버퍼를 비우기 직전의 화면을 그 대화에 남긴다(Phase 4).
+    chatController.onBeforeReset((screen) => {
+        if (refreshPolicy() === 'keep') transcriptSync.archiveScreen(screen());
+    });
+
+    /**
+     * 대화 목록(Phase 4, 설계 §27). 고른 대화로 바꾸거나 지금 대화를 남긴 채 새로 시작한다.
+     * ⚠ 턴이 도는 중·복원 중에는 열지 않는다 — 전환은 서버 세션을 새로 맺으므로(재연결) 도는 턴이 죽는다.
+     * ⚠ 전환·새 대화 모두 **서버 세션을 새로 맺는다**(세션 리셋 + 재연결 — 새로고침과 같은 길). 그래야 새 session_init이
+     *   고른 대화를 Phase 2 복원으로 되살리고, 새 대화는 이전 맥락을 갖지 않는다.
+     */
+    async function showConversationList(): Promise<void> {
+        if (statusBar.isRunning() || transcriptSync.isRestoring()) {
+            vscode.window.showInformationMessage('DeepAssist: 실행 중인 작업이나 복원이 끝난 뒤에 대화 목록을 여세요.');
+            return;
+        }
+        type Pick = vscode.QuickPickItem & { item?: ConversationItem; fresh?: boolean };
+        const trash = { iconPath: new vscode.ThemeIcon('trash'), tooltip: '이 대화의 기록 삭제' };
+        const ago = (t: number) => {
+            const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+            return m < 1 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`;
+        };
+        const build = async (): Promise<Pick[]> => {
+            const items = await transcriptSync.listConversations();
+            return [
+                {
+                    label: '$(add) 새 대화 시작', fresh: true,
+                    // 저장된 대화가 없으면(보존 꺼짐·서버가 동기화를 알리지 않음) 남길 것도 없다 — 사실대로 적는다.
+                    description: transcriptSync.activeConversationId()
+                        ? '지금 대화는 목록에 남깁니다' : '지금 대화는 저장돼 있지 않아 목록에 남지 않습니다',
+                },
+                ...items.map((it): Pick => ({
+                    label: `${it.current ? '$(circle-filled) ' : ''}${it.title}`,
+                    description: `${it.turns}턴 · ${ago(it.updatedAt)}`,
+                    detail: it.resumable ? undefined : it.why,
+                    buttons: it.current || it.heldByOther ? [] : [trash],
+                    item: it,
+                })),
+            ];
+        };
+        const qp = vscode.window.createQuickPick<Pick>();
+        qp.ignoreFocusOut = true;                   // 삭제 확인 창이 떠도 목록을 닫지 않는다
+        qp.title = 'DeepAssist: 대화 목록';
+        qp.placeholder = '이어갈 대화를 고르세요 — 지금 대화는 지우지 않고 남깁니다';
+        qp.matchOnDescription = true;
+        qp.items = await build();
+        qp.onDidTriggerItemButton(async (e) => {
+            const it = e.item.item;
+            if (!it) return;
+            const ok = await vscode.window.showWarningMessage(
+                `"${it.title}" 대화의 기록을 삭제할까요? 되돌릴 수 없습니다.`, { modal: true }, '삭제');
+            if (ok !== '삭제') return;
+            const r = await transcriptSync.deleteConversation(it.id);
+            if (r.error) vscode.window.showWarningMessage(`DeepAssist: ${r.error}`);
+            qp.items = await build();
+        });
+        const picked = await new Promise<Pick | undefined>((resolve) => {
+            qp.onDidAccept(() => resolve(qp.selectedItems[0]));
+            qp.onDidHide(() => resolve(undefined));
+            qp.show();
+        });
+        qp.dispose();
+        if (!picked) return;
+        if (picked.item?.current) return;                                     // 지금 대화 — 할 일이 없다
+        if (statusBar.isRunning() || transcriptSync.isRestoring()) {          // 목록을 보는 사이 시작했다
+            vscode.window.showInformationMessage('DeepAssist: 실행 중인 작업이 있어 대화를 바꾸지 않았습니다.');
+            return;
+        }
+        if (picked.item && !picked.item.resumable) {
+            vscode.window.showInformationMessage(`DeepAssist: 이 대화는 이어갈 수 없습니다 — ${picked.item.why}`);
+            return;
+        }
+        // 여기서부터 새 session_init까지 전송을 막는다 — 그 사이 메시지는 이전 대화의 턴으로 나갔다가 재연결에 죽는다.
+        chatController.setSwitching(true);
+        // 지금 대화의 화면 사본을 마저 쓰고, 서버가 보낼 마지막 commit을 잠깐 기다린다(세션 리셋이 그 정리를 끊는다).
+        await screenPersister.flush();
+        await transcriptSync.waitForCommit(3000);
+        if (picked.fresh) {
+            logger.log('대화 목록 — 새 대화 시작(지금 대화는 보관)');
+            transcriptSync.onRefresh('keep');
+            chatController.replaceScreen(null, '');
+        } else {
+            const it = picked.item!;
+            const r = await transcriptSync.switchTo(it.id);
+            if ('error' in r) {
+                chatController.setSwitching(false);
+                vscode.window.showWarningMessage(`DeepAssist: 대화를 바꾸지 못했습니다 — ${r.error}`);
+                return;
+            }
+            logger.log(`대화 목록 — "${it.title}"(으)로 전환`);
+            try {
+                chatController.replaceScreen(r.screen, SWITCHED_INTERRUPTED_REASON);
+            } catch (e: any) {
+                logger.log(`대화 목록 — 화면 사본을 되살리지 못했다(빈 화면으로): ${e?.message || e}`);
+                chatController.replaceScreen(null, '');
+            }
+            void chatPanelProvider.reveal();
+        }
+        // 서버 세션을 새로 맺는다 — 새로고침과 같은 길.
+        wsClient.sendSessionReset();
+        wsClient.manualReconnect();
+    }
 
     // ── 재시작 후 이어가기 (Phase 3, 설계 client-owned-transcript §24) ──
     // ⚠ 채팅 패널(serializer)을 등록하기 **전에** — 복원된 탭이 ready로 리플레이를 받기 전에 버퍼가 차 있어야
@@ -445,6 +556,7 @@ export async function activate(context: vscode.ExtensionContext) {
     // ── 명령 등록 ──
     context.subscriptions.push(
         // 사용자 PC에 보존한 세션 기록(대화 본문·명령 출력이 평문으로 남는다)을 모두 지운다.
+        vscode.commands.registerCommand('gtas.showConversations', () => showConversationList()),
         vscode.commands.registerCommand('gtas.deleteTranscripts', async () => {
             const ok = await vscode.window.showWarningMessage(
                 'DeepAssist가 이 PC에 저장한 대화 기록을 모두 삭제할까요? 되돌릴 수 없습니다.',

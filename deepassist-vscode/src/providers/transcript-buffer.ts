@@ -413,6 +413,11 @@ export class TranscriptBuffer {
         this.diffWindow.clear();
     }
 
+    /** 지금 열린 턴의 번호(없으면 0) — 새 대화가 시작될 때 그 대화의 화면이 어디서부터인지(Phase 4). */
+    openTurnId(): number {
+        return this.open ? this.open.id : 0;
+    }
+
     /** 마지막 사용자 메시지의 모드 — 되살린 화면의 모드를 맞출 때. 없으면 null. */
     lastUserMode(): string | null {
         const all = this.open ? this.closed.concat(this.open.entries) : this.closed;

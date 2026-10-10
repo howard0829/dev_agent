@@ -2,7 +2,7 @@
   "name": "deepassist",
   "displayName": "DeepAssist",
   "description": "AI 코딩 에이전트/오케스트레이터의 VSCode 클라이언트. 서버(DeepAssist)에 WebSocket으로 연결해 파일·셸 도구를 내 PC에서 실행하고, 병렬 서브에이전트를 실시간으로 표시합니다.",
-  "version": "1.0.35",
+  "version": "1.0.36",
   "publisher": "gtas",
   "author": {
     "name": "kdkim",
@@ -71,6 +71,10 @@
       {
         "command": "gtas.deleteTranscripts",
         "title": "DeepAssist: 저장된 대화 기록 모두 삭제"
+      },
+      {
+        "command": "gtas.showConversations",
+        "title": "DeepAssist: 대화 목록"
       },
       {
         "command": "gtas.attachToContext",
@@ -182,6 +186,13 @@
           "type": "boolean",
           "default": true,
           "description": "연결이 끊겨 중단된 작업을, 재접속해 이전 대화를 복원한 직후 자동으로 이어서 실행합니다. 끊긴 지 10분 이내 · 같은 작업 연속 2회까지 · 입력창이 비었을 때만 동작하고, 그 밖에는 이어가기 제안만 띄웁니다."
+        },
+        "gtas.transcript.onRefresh": {
+          "type": "string",
+          "enum": ["delete", "keep"],
+          "enumDescriptions": ["새로고침한 대화의 기록을 바로 지웁니다", "새로고침한 대화를 대화 목록에 남깁니다(보존 기간이 지나면 지웁니다)"],
+          "default": "delete",
+          "description": "채팅의 새로고침 버튼을 눌렀을 때 그 대화의 기록을 어떻게 할지. 대화 목록의 \"새 대화 시작\"은 이 설정과 무관하게 지금 대화를 남깁니다."
         },
         "deepassist.tls.caFile": {
           "type": "string",

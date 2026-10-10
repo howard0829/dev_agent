@@ -460,14 +460,16 @@ def test_release_removes_restore_part_by_connection_id(proj):
     assert not part.exists()
 
 
-def test_instance_lock_is_exclusive(proj):
+def test_instance_lock_is_exclusive(proj, tmp_path, monkeypatch):
+    """잠금은 SDK 없이 정해지는 AGENT_CWD 안이다 — 노브·SDK와 무관하게 모든 인스턴스가 쥔다."""
+    monkeypatch.setattr(config, "AGENT_CWD", str(tmp_path / "agent"))
     a = tr.acquire_instance_lock()
     try:
         assert a is not None
         import subprocess, sys
         code = ("import fcntl,sys;f=open(sys.argv[1],'a+');"
                 "\ntry:\n fcntl.flock(f.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB);print('got')\nexcept OSError:\n print('busy')")
-        out = subprocess.run([sys.executable, "-c", code, str(proj / tr._LOCK_NAME)],
+        out = subprocess.run([sys.executable, "-c", code, str(tmp_path / "agent" / tr._LOCK_NAME)],
                              capture_output=True, text=True).stdout.strip()
         assert out == "busy", "다른 프로세스는 잠금을 얻지 못해 기동 정리를 건너뛴다"
     finally:
@@ -792,3 +794,34 @@ def test_failed_restore_releases_its_reservation(wired):
             ws.inbox.put_nowait(None)
             await asyncio.wait_for(t, 5)
     asyncio.run(go())
+
+
+def test_startup_always_takes_lock_and_sweeps_only_when_held_and_restore_on(tmp_path, monkeypatch):
+    """기동 배선 — 노브·SDK와 무관하게 잠금을 쥐고, 정리는 잠금을 쥐고 복원이 켜졌을 때만. 복원을 끈 인스턴스가
+    잠금을 쥐지 않으면 복원을 켠 인스턴스의 정리가 그쪽의 살아 있는 기록을 지웠다."""
+    monkeypatch.setattr(config, "AGENT_CWD", str(tmp_path / "agent"))
+    swept = []
+    monkeypatch.setattr(tr, "sweep_orphans", lambda age: swept.append(age) or 0)
+
+    def run(sync, restore, available):
+        monkeypatch.setattr(config, "TRANSCRIPT_SYNC", sync)
+        monkeypatch.setattr(config, "TRANSCRIPT_RESTORE", restore)
+        monkeypatch.setattr(tr, "restore_available", lambda: available)
+        lock = asyncio.run(tr.prepare_at_startup("x"))
+        held = lock is not None
+        if lock:
+            lock.close()
+        return held
+
+    assert run(False, False, False) is True, "복원을 꺼도 잠금은 쥔다"
+    assert swept == []
+    assert run(True, True, False) is True
+    assert swept == [], "SDK가 하한 미만이면 정리하지 않는다"
+    assert run(True, True, True) is True
+    assert swept == [0], "잠금을 쥐면 나이 조건 없이 정리한다"
+    other = tr.acquire_instance_lock()             # 다른 인스턴스가 쥐고 있다
+    try:
+        assert run(True, True, True) is False
+    finally:
+        other.close()
+    assert swept == [0], "잠금을 못 얻으면 남의 기록을 지울 수 있다 — 정리하지 않는다"

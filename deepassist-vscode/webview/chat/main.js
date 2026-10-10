@@ -1756,6 +1756,9 @@
         applyContinueOffer(null);
         vscode.postMessage({ type: 'reset_chat' });
     });
+    $('conversations-btn').addEventListener('click', () => {
+        vscode.postMessage({ type: 'show_conversations' });
+    });
     $('open-settings-btn').addEventListener('click', () => {
         vscode.postMessage({ type: 'open_settings' });
     });

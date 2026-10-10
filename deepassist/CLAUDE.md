@@ -42,7 +42,7 @@
   ⚠ `subagent.py`의 식별자는 **밑줄 접두사를 유지**한다 — 문서·`.env.sample`·트러블슈팅이 그 이름을
   키로 참조하므로 리네임은 동작을 안 바꾸면서 문서 6곳을 건드린다(그 파일 docstring에 근거).
 - `transcript_sync.py` — **세션 기록을 클라 PC로 복제한다**(Phase 1, 노브 `DEEPASSIST_TRANSCRIPT_SYNC` 기본
-  꺼짐). `Session`이 하나씩 소유한다. SDK 스트림이 아니라 **파일을 읽는다** — 실행 중인 턴의 경로에
+  켬 — 2026-10-11, `0`이 롤백). `Session`이 하나씩 소유한다. SDK 스트림이 아니라 **파일을 읽는다** — 실행 중인 턴의 경로에
   아무것도 끼우지 않으므로 턴 종료가 늦어지지 않는다(설계 D1). 되돌리면 안 되는 것:
   ⚠ 확인응답 대기표는 **브리지와 따로**다 — `bridge.request()`에 태우면 `_end_gate`가 진행 중인 위임
   왕복으로 오인하고 타임아웃에 `tool_cancel`이 나간다(D5).
@@ -56,7 +56,7 @@
   ⚠ 턴 도중 동기화는 **소유 턴**을 기억한다(`start_live(turn)`) — 중지한 옛 턴의 완료 콜백이 다음 턴의
   동기화를 멈추고 옛 번호로 commit하던 결함이 있었다. 루프는 클라 광고 전에도 시작하고 주기마다 광고를 본다.
   설계: [`docs/design/client-owned-transcript.html`](../docs/design/client-owned-transcript.html)
-- `transcript_restore.py` — **세션 기록 복원**(Phase 2, 노브 `DEEPASSIST_TRANSCRIPT_RESTORE` 기본 꺼짐).
+- `transcript_restore.py` — **세션 기록 복원**(Phase 2, 노브 `DEEPASSIST_TRANSCRIPT_RESTORE` 기본 켬 — 2026-10-11).
   클라가 올린 줄을 검증해 표준 위치에 다시 쓰고 기존 resume 경로를 탄다(D2). 블로킹 IO라 handler가
   `to_thread`로 부른다. 되돌리면 안 되는 것:
   ⚠ **경로는 서버가 계산한다**(SDK `project_key_for_directory(AGENT_CWD)`, D7) — 클라 값을 쓰지 않는다.
@@ -65,8 +65,10 @@
   ⚠ 복원 가능 판정은 **설치 버전**으로 한다(`_SDK_MIN_FOR_RESTORE` = `requirements.txt` 하한). 패키지
   존재만 보면 0.1.50 같은 옛 설치본이 광고한 뒤 import에서 터져 그 연결의 수신 루프가 죽는다.
   ⚠ **기동 정리(`sweep_orphans`)는 인스턴스 잠금(`acquire_instance_lock`, `flock`)을 쥔 인스턴스만** 한다 —
-  같은 `AGENT_CWD`의 다른 인스턴스(개발·스테이징)의 살아 있는 기록을 지울 수 있었다. 잠금은 `app.state`가 쥔다.
-  이 버전 미만 인스턴스와의 공유는 여전히 .env.sample의 전제다. SYNC·RESTORE를 모두 켰을 때만 돈다.
+  같은 `AGENT_CWD`의 다른 인스턴스(개발·스테이징)의 살아 있는 기록을 지울 수 있었다. ⚠ **잠금은 노브·SDK와 무관하게
+  모든 인스턴스가 기동 때 쥔다**(`prepare_at_startup` — 잠금 파일은 SDK 없이 정해지는 `AGENT_CWD` 안). 복원을 켠
+  인스턴스만 쥐면 복원을 끈 인스턴스의 기록을 지웠다(2026-10-11 검증). 잠금은 `app.state`가 쥔다. 정리는 SYNC·RESTORE를
+  모두 켜고 잠금을 쥐었을 때만, 나이 조건 없이 돈다. v1.0.36 미만 인스턴스와의 공유는 여전히 .env.sample의 전제다.
   ⚠ commit의 `restorable`은 **메인 기록의 동기화가 멈췄으면 거짓**이다(`transcript_sync`) — 클라 사본이 그 앞까지라
   복원하면 이후 턴이 조용히 빠진다.
   ⚠ 복원 뒤 첫 턴의 중단 안내(`INTERRUPTED_TURN_NOTE`)에서 "상태를 먼저 확인하라"를 빼지 말 것 —

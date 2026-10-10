@@ -28,7 +28,7 @@ import type { ContinueOffer } from '../transcript/sdk-transcript-sync';
 export interface TurnCounter {
     nextTurn(): number;
     confirmSent(turn: number): void;
-    noteUserMessage?(auto: boolean, mode: string): void;
+    noteUserMessage?(auto: boolean, mode: string, prompt?: string): void;
     noteStopRequested?(): void;
 }
 
@@ -73,12 +73,19 @@ export class ChatController {
      * `connection_state.session_ready`가 참일 때만 보낸다.
      */
     private sessionReady = false;
+    /**
+     * 대화 전환 중(Phase 4) — 고르고 나서 새 session_init까지 전송을 막는다(`restoring`과 같은 표시로 실린다). 그 사이에
+     * 보낸 메시지는 이전 대화의 턴으로 나갔다가 재연결에 죽고, 끊김 표시가 새 대화의 meta에 적혔다(2026-10-11 검증).
+     */
+    private switching = false;
+    private beforeReset?: (screen: () => { history: unknown; open: unknown }) => void;
     /** 떠 있는 이어가기 제안(D14). 다시 연 탭에도 보낸다 — 언제나 `auto: false`로 저장한다. */
     private continueOffer: ContinueOffer | null = null;
     /** webview가 판단할 자동 이어가기 — 입력창은 webview만 안다(D17 ④). 그 응답 1건만 auto로 받는다. */
     private pendingAuto: ContinueOffer | null = null;
     private log?: (message: string) => void;
     private transcriptListener?: () => void;
+    private showConversations?: () => void;
     private lastSessionInit: WSMessage | null = null;
 
     constructor(
@@ -118,6 +125,7 @@ export class ChatController {
         if (msg.type === 'session_init') {
             this.lastSessionInit = msg;
             this.sessionReady = true;
+            this.switching = false;                 // 새 세션 — 전환이 끝났다
             // 새 세션이면 이전 세션의 턴은 끝나지 않는다 — 열려 있으면 여기서 닫는다.
             this.buffer.noteSessionInit();
         }
@@ -145,7 +153,7 @@ export class ChatController {
         const info = this.lastConnectionInfo;
         return {
             ...(info || {}),
-            restoring: !!info?.connected && this.restoring,
+            restoring: !!info?.connected && (this.restoring || this.switching),
             session_ready: !!info?.connected && this.sessionReady,
         };
     }
@@ -207,6 +215,51 @@ export class ChatController {
 
     private _broadcast(msg: WSMessage): void {
         for (const w of this.ready) w.postMessage(msg);
+    }
+
+    /** 대화 전환 중 표시(Phase 4) — 켜면 webview가 전송을 막는다. 다음 session_init이 끈다. */
+    setSwitching(on: boolean): void {
+        if (this.switching === on) return;
+        this.switching = on;
+        if (this.lastConnectionInfo) {
+            this._broadcast({ type: 'connection_state' as any, payload: this._connectionPayload() });
+        }
+    }
+
+    /** 새로고침이 화면 사본을 비우기 **직전**(Phase 4 — 보관 정책이면 그 화면을 대화에 남긴다). 화면은 부를 때 만든다. */
+    onBeforeReset(handler: (screen: () => { history: unknown; open: unknown }) => void): void {
+        this.beforeReset = handler;
+    }
+
+    /** 지금 화면 사본의 열린 턴 번호(세션 기록이 새 대화의 화면 시작점을 남긴다). */
+    currentTurnId(): number {
+        return this.buffer.openTurnId();
+    }
+
+    /** 채팅 헤더의 "대화 목록" 버튼(Phase 4). */
+    onShowConversations(handler: () => void): void {
+        this.showConversations = handler;
+    }
+
+    /**
+     * 화면 사본을 통째로 바꾼다 — 목록에서 다른 대화를 골랐거나 새 대화를 시작했다(Phase 4). `state`가 null이면 비운다.
+     * 열린 탭에는 ready 절차를 다시 돌려 바뀐 사본을 리플레이한다(리플레이는 화면을 비우고 시작한다 — 같은 webview가
+     * ready를 다시 보내는 경우와 같은 길이다). 떠 있던 제안은 내린다.
+     */
+    replaceScreen(state: unknown | null, interruptedReason: string): void {
+        // 다른 대화다 — 이전 대화를 위해 붙여 둔 첨부가 따라가지 않게 비운다(새로고침과 같다).
+        this.attachedPaths = [];
+        this.attachedSnippets = [];
+        this._broadcastContextUpdate();
+        if (state) {
+            if (!this.buffer.importState(state as BufferState, interruptedReason)) this.buffer.reset();
+        } else {
+            this.buffer.reset();
+        }
+        const mode = this.buffer.lastUserMode();
+        if (mode === 'agent' || mode === 'chat') this.currentMode = mode;
+        this.setContinueOffer(null);
+        for (const w of Array.from(this.ready)) this._onWebviewReady(w);
     }
 
     /** 화면 사본이 바뀔 때마다(Phase 3 저장). */
@@ -423,7 +476,7 @@ export class ChatController {
         ) !== false;                       // 반환값이 없던 구현(테스트 스텁)은 성공으로 본다
         if (sent) {
             if (turn !== undefined) this.turnCounter?.confirmSent(turn);
-            this.turnCounter?.noteUserMessage?.(auto, mode);
+            this.turnCounter?.noteUserMessage?.(auto, mode, prompt);
             this.setContinueOffer(null);
         } else if (direct && this.buffer.retractUser()) {
             // 확장이 스스로 보내려다 못 보냈다 — 아무 화면에도 그리지 않은 항목이다. 남기면 나중에 연
@@ -602,12 +655,18 @@ export class ChatController {
                 this.attachedPaths = [];
                 this.attachedSnippets = [];
                 this._broadcastContextUpdate();
+                // 비우기 전에 — 보관 정책이면 이 화면을 대화에 남긴다(화면 저장은 스로틀이라 아직 디스크에 없을 수 있다).
+                this.beforeReset?.(() => ({ history: this.buffer.exportHistory(), open: this.buffer.exportOpen() }));
                 this.postMessage({ type: 'reset_chat' as any, payload: {} });
                 this.onResetChat?.();
                 break;
 
             case 'open_settings':
                 this.onOpenSettings?.();
+                break;
+
+            case 'show_conversations':
+                this.showConversations?.();
                 break;
         }
     }

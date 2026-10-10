@@ -126,3 +126,9 @@ test('소켓이 열렸어도 세션이 맺어지기 전에는 보내지 않는�
     h.$('#send-btn').click();
     assert.equal(userMessages(h).length, 1);
 });
+
+test('헤더의 대화 목록 버튼은 확장에 목록을 열어 달라고 한다', () => {
+    const h = loadChat();
+    h.$('#conversations-btn').click();
+    assert.ok(h.posted.some((m) => m.type === 'show_conversations'));
+});

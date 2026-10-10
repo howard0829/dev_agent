@@ -45,8 +45,9 @@ function openWindow(shared, opts = {}) {
     const lost = { n: 0 };
     const ws = { prompts: [], sendPrompt(...a) { ws.prompts.push(a); return true; }, send() { return true; },
         manualReconnect() {} };
-    const ctl = new ctlMod.ChatController(ws, () => {}, () => {}, () => {}, () => {}, () => {}, () => {});
-    const sync = new syncMod.SdkTranscriptSync({
+    let sync;
+    const ctl = new ctlMod.ChatController(ws, () => {}, () => {}, () => sync.onRefresh(), () => {}, () => {}, () => {});
+    sync = new syncMod.SdkTranscriptSync({
         store: new storeMod.SdkTranscriptStore(shared.root),
         sendAck: () => {},
         send: (type, id, payload) => {
@@ -59,12 +60,16 @@ function openWindow(shared, opts = {}) {
         offerContinue: (o) => { offers.push(o); ctl.setContinueOffer(o); },
         log: () => {},
         settings: () => ({ enabled: true, retentionDays: 3, maxTotalMb: 500, autoContinue: true }),
-        serverUrl: 'ws://srv/ws', workspace: () => '/w', clientVersion: '1.0.34',
+        serverUrl: opts.serverUrl || 'ws://srv/ws', workspace: () => opts.workspace || '/w', clientVersion: '1.0.36',
         pointer: { get: () => shared.ptr, set: (v) => { shared.ptr = v; } },
         restoreWaitMs: opts.restoreWaitMs ?? 500,
         onLeaseLost: () => { lost.n += 1; },
+        refreshPolicy: opts.refreshPolicy,
+        screenTurn: () => ctl.currentTurnId(),
     });
     ctl.setTurnCounter(sync);
+    // extension.ts와 같은 배선 — 보관 정책의 새로고침은 비우기 직전의 화면을 남긴다.
+    ctl.onBeforeReset((screen) => { if (opts.refreshPolicy && opts.refreshPolicy() === 'keep') sync.archiveScreen(screen()); });
     const persister = new persistMod.ScreenPersister({
         source: ctl.screenSource(), canSave: () => sync.canSaveScreen(), save: (s) => sync.saveScreen(s),
         log: () => {}, historyDelayMs: 5, openDelayMs: 5,
@@ -349,4 +354,312 @@ test('다른 창이 쥔 대화에는 meta도 화면 사본도 쓰지 않는다(�
     const meta = JSON.parse(fs.readFileSync(path.join(shared.root, id, 'meta.json')));
     assert.strictEqual(meta.interrupted_by, '', 'B의 대화에 A의 "끊김으로 중단"이 적혔다');
     assert.strictEqual(fs.readFileSync(screen, 'utf8'), before, 'B의 화면 사본을 덮었다');
+});
+
+
+// ── Phase 4 — 대화 목록 (설계 §27) ──
+
+/** 지금 창에서 턴 하나를 끝낸다(제목·commit 포함). */
+async function finishTurn(w, prompt, offset) {
+    const t = await w.tab();
+    await t.fire({ type: 'user_message', prompt, mode: 'agent' });
+    w.sync.onAppend({ id: `a${offset}`, session_id: SID, offset: offset * LB, next_offset: (offset + 1) * LB, lines: [LINE] });
+    w.ctl.postMessage({ type: 'agent_text', payload: { text: `${prompt}의 답`, block_id: offset, channel: 'answer' } });
+    w.ctl.postMessage({ type: 'agent_complete', payload: { response: '' } });
+    w.sync.onTurnCompleted();
+    w.sync.onCommit({ client_turn: 1, resume_session_id: SID, restorable: true,
+        files: [{ session_id: SID, subpath: '', size: (offset + 1) * LB }] });
+    await w.sync.whenIdle();
+    await w.persister.flush();
+}
+
+test('목록 — 첫 메시지가 제목이고, "새 대화"는 지금 대화를 남기며, 고르면 그 대화의 화면과 맥락이 돌아온다', async () => {
+    const shared = sharedPc();
+    const w = openWindow(shared);
+    w.connect();
+    await finishTurn(w, '첫 대화의 질문\n둘째 줄', 0);
+    const firstId = w.sync.activeConversationId();
+
+    // 새 대화 시작(지금 대화는 보관) — 확장의 명령과 같은 순서
+    w.sync.onRefresh('keep');
+    w.ctl.replaceScreen(null, '');
+    w.connect();
+    await finishTurn(w, '두 번째 대화', 0);
+    let list = await w.sync.listConversations();
+    assert.deepStrictEqual(list.map((i) => i.title), ['두 번째 대화', '첫 대화의 질문'], '최근 순 · 첫 줄만');
+    const [cur, old] = list;
+    assert.strictEqual(cur.current, true);
+    assert.strictEqual(old.resumable, true, old.why);
+
+    const tab = await w.tab();
+    const r = await w.sync.switchTo(firstId);
+    assert.ok(!('error' in r), r.error);
+    w.ctl.replaceScreen(r.screen, syncMod.SWITCHED_INTERRUPTED_REASON);
+    const replay = tab.last('transcript_replay').payload.history;
+    assert.deepStrictEqual(replay.filter((e) => e.kind === 'user').map((e) => e.text), ['첫 대화의 질문\n둘째 줄'],
+        '열린 탭이 고른 대화의 화면을 다시 받는다');
+    assert.strictEqual(shared.ptr, firstId, '이 워크스페이스의 활성 대화가 바뀐다');
+    list = await w.sync.listConversations();
+    const second = list.find((i) => i.title === '두 번째 대화');
+    assert.strictEqual(second.state, 'closed', '지금 대화는 지우지 않고 닫아 남긴다');
+    assert.strictEqual(second.resumable, true, '남긴 대화는 다시 고를 수 있다');
+
+    w.connect();                                             // 서버 세션을 새로 맺는다 → 복원
+    await w.sync.whenIdle();
+    const begin = w.sent.filter((m) => m.type === 'sdk_transcript_restore_begin').at(-1);
+    assert.ok(begin, '고른 대화의 맥락을 Phase 2 복원으로 되살린다');
+    assert.strictEqual(begin.payload.total_bytes, LB);
+});
+
+test('목록 — 이어갈 수 없는 대화는 이유를 단다(다른 창 · 다른 서버 · 다른 워크스페이스 · 복원 불가)', async () => {
+    const shared = sharedPc();
+    await workThenClose(shared);                              // 대화 X (화면·턴 있음)
+    const held = openWindow(shared);
+    await held.sync.adopt();                                   // 다른 창이 X를 쥐고 있다
+    const other = sharedPc();
+    other.root = shared.root;                                  // 같은 PC 저장소, 다른 워크스페이스 포인터
+    const w = openWindow(other, { workspace: '/w' });
+    w.connect();
+    let it = (await w.sync.listConversations())[0];
+    assert.match(it.why, /다른 창/);
+    assert.ok(!('screen' in await w.sync.switchTo(it.id)));
+    await held.shutdown();
+    const ws2 = openWindow(other, { workspace: '/other' });
+    ws2.connect();
+    assert.match((await ws2.sync.listConversations())[0].why, /다른 워크스페이스/);
+    const sv2 = openWindow(other, { serverUrl: 'ws://elsewhere/ws' });
+    sv2.connect();
+    assert.match((await sv2.sync.listConversations())[0].why, /다른 서버/);
+    const id = (await w.sync.listConversations())[0].id;
+    const meta = path.join(shared.root, id, 'meta.json');
+    const m = JSON.parse(fs.readFileSync(meta));
+    fs.writeFileSync(meta, JSON.stringify({ ...m, restorable: false, reason: 'too_large' }));
+    it = (await w.sync.listConversations())[0];
+    assert.match(it.why, /복원할 수 없습니다 — 기록이 복원 상한보다 큽니다/);
+});
+
+test('목록 — 지울 수 있는 것만 지운다(지금 대화 · 다른 창의 대화는 안 된다)', async () => {
+    const shared = sharedPc();
+    await workThenClose(shared);
+    const w = openWindow(shared);
+    await w.sync.adopt();
+    const id = shared.ptr;
+    assert.match((await w.sync.deleteConversation(id)).error, /지금 대화/);
+    w.sync.onRefresh('keep');
+    await w.sync.whenIdle();
+    const h = openWindow(shared);
+    h.connect();
+    const r = await h.sync.switchTo(id);
+    assert.ok(!('error' in r), r.error);
+    assert.match((await w.sync.deleteConversation(id)).error, /다른 창/);
+    await h.shutdown();
+    assert.deepStrictEqual(await w.sync.deleteConversation(id), {});
+    assert.ok(!fs.existsSync(path.join(shared.root, id)));
+    assert.strictEqual(shared.ptr, undefined, '지운 대화를 가리키는 포인터를 거둔다');
+});
+
+test('새로고침 정책 — 기본은 지우고(D16), 설정이 keep이면 목록에 남긴다', async () => {
+    for (const [policy, kept] of [[undefined, false], [() => 'keep', true]]) {
+        const shared = sharedPc();
+        const w = openWindow(shared, { refreshPolicy: policy });
+        w.connect();
+        await finishTurn(w, 'q', 0);
+        const id = w.sync.activeConversationId();
+        w.sync.onRefresh();
+        await w.sync.whenIdle();
+        assert.strictEqual(fs.existsSync(path.join(shared.root, id)), kept);
+    }
+});
+
+test('목록에서 고른 대화의 중단된 턴은 자동으로 이어가지 않는다 — 고른 것은 사용자다(D17 ①)', async () => {
+    const shared = sharedPc();
+    await workThenClose(shared);                              // 둘째 턴 도중에 닫혔다
+    const w = openWindow(shared);
+    w.connect();
+    const id = (await w.sync.listConversations())[0].id;
+    const r = await w.sync.switchTo(id);
+    assert.ok(!('error' in r), r.error);
+    w.ctl.replaceScreen(r.screen, syncMod.SWITCHED_INTERRUPTED_REASON);
+    w.connect();
+    await w.sync.whenIdle();
+    const offer = w.offers.filter(Boolean).at(-1);
+    assert.strictEqual(offer.auto, false);
+    assert.match(offer.reason, /목록에서 고른/);
+});
+
+
+// ── 4단계 사후 검증(2026-10-11)이 찾은 결함 ──
+
+const SID_B = '0b0b0b0b-0000-4000-8000-000000000000';
+
+test('전환 뒤 늦게 온 이전 대화의 조각·commit은 이전 대화로 간다 — 고른 대화에 섞이지 않는다', async () => {
+    const shared = sharedPc();
+    const w = openWindow(shared);
+    w.connect();
+    await finishTurn(w, 'A의 질문', 0);
+    const aId = w.sync.activeConversationId();
+    w.sync.onRefresh('keep');
+    w.ctl.replaceScreen(null, '');
+    w.connect();
+    // B 대화 — 다른 SDK 세션
+    const t = await w.tab();
+    await t.fire({ type: 'user_message', prompt: 'B의 질문', mode: 'agent' });
+    const bLine = '{"type":"user","conv":"B"}';
+    const bLB = Buffer.byteLength(bLine + '\n');
+    w.sync.onAppend({ id: 'b0', session_id: SID_B, offset: 0, next_offset: bLB, lines: [bLine] });
+    w.sync.onCommit({ client_turn: 1, resume_session_id: SID_B, restorable: true, files: [{ session_id: SID_B, subpath: '', size: bLB }] });
+    w.sync.onTurnCompleted();
+    await w.sync.whenIdle();
+    // A로 전환 — 소켓은 아직 B의 서버 세션이다. B의 마지막 조각이 늦게 온다.
+    const r = await w.sync.switchTo(aId);
+    assert.ok(!('error' in r), r.error);
+    // 서버는 gap 응답을 받으면 처음부터 다시 보내고(재전송), 이어 commit을 보낸다 — 모두 B의 것이다.
+    const late = '{"type":"assistant","conv":"B"}';
+    const all = [bLine, late];
+    const allLB = Buffer.byteLength(all.map((l) => l + '\n').join(''));
+    w.sync.onAppend({ id: 'b1', session_id: SID_B, offset: 0, next_offset: allLB, lines: all });
+    w.sync.onCommit({ client_turn: 1, resume_session_id: SID_B, restorable: true, files: [{ session_id: SID_B, subpath: '', size: allLB }] });
+    await w.sync.whenIdle();
+    const metaA = JSON.parse(fs.readFileSync(path.join(shared.root, aId, 'meta.json')));
+    assert.strictEqual(metaA.main_session_id, SID, '늦은 조각이 고른 대화의 복원 대상을 바꿨다');
+    assert.ok(!fs.existsSync(path.join(shared.root, aId, `${SID_B}.jsonl`)), '이전 대화의 기록이 고른 대화에 섞였다');
+    w.connect();
+    await w.sync.whenIdle();
+    const begin = w.sent.filter((m) => m.type === 'sdk_transcript_restore_begin').at(-1);
+    assert.strictEqual(begin.payload.session_id, SID, '고른 대화의 맥락을 올린다');
+});
+
+test('보관 정책의 새로고침은 비우기 직전의 화면을 남긴다 — 다시 고르면 끝난 턴이 그대로 보인다', async () => {
+    const shared = sharedPc();
+    const w = openWindow(shared, { refreshPolicy: () => 'keep' });
+    w.connect();
+    const t = await w.tab();
+    await t.fire({ type: 'user_message', prompt: '하나뿐인 질문', mode: 'agent' });
+    w.sync.onAppend({ id: 'a0', session_id: SID, offset: 0, next_offset: LB, lines: [LINE] });
+    w.ctl.postMessage({ type: 'agent_text', payload: { text: '답', block_id: 1, channel: 'answer' } });
+    w.ctl.postMessage({ type: 'agent_complete', payload: { response: '답' } });
+    w.sync.onCommit({ client_turn: 1, resume_session_id: SID, restorable: true, files: [{ session_id: SID, subpath: '', size: LB }] });
+    const id = w.sync.activeConversationId() || (await w.sync.whenIdle(), w.sync.activeConversationId());
+    await t.fire({ type: 'reset_chat' });                    // 답 직후 새로고침 — 화면 저장(스로틀)이 아직이다
+    await w.sync.whenIdle();
+    const w2 = openWindow(shared, { refreshPolicy: () => 'keep' });
+    w2.connect();
+    const r = await w2.sync.switchTo(id);
+    assert.ok(!('error' in r), r.error);
+    w2.ctl.replaceScreen(r.screen, syncMod.SWITCHED_INTERRUPTED_REASON);
+    const tab2 = await w2.tab();
+    const kinds = tab2.last('transcript_replay').payload.history.map((e) => (e.kind === 'msg' ? e.type : e.kind));
+    assert.deepStrictEqual(kinds, ['user', 'agent_text', 'agent_complete'], '빈 화면이거나 끝난 턴이 "중단"으로 보였다');
+});
+
+test('다른 PC가 이어받아 닫힌 대화는 목록에서 이어갈 수 없다 — 올리면 서로 4409로 쫓아낸다', async () => {
+    const shared = sharedPc();
+    await workThenClose(shared);
+    const id = shared.ptr;
+    const meta = path.join(shared.root, id, 'meta.json');
+    fs.writeFileSync(meta, JSON.stringify({ ...JSON.parse(fs.readFileSync(meta)), state: 'closed', closed_reason: 'evicted' }));
+    const w = openWindow(shared);
+    w.connect();
+    const it = (await w.sync.listConversations()).find((i) => i.id === id);
+    assert.strictEqual(it.resumable, false);
+    assert.match(it.why, /다른 PC/);
+});
+
+test('퇴거(4409) 직후 다른 대화를 골라도 그 대화를 닫지 않는다 — 남은 퇴거 표시를 지운다', async () => {
+    const shared = sharedPc();
+    await workThenClose(shared);
+    const target = shared.ptr;
+    const w = openWindow(shared);
+    w.connect();
+    await finishTurn(w, '지금 대화', 0);
+    w.sync.onConnection({ connected: false, evicted: true }, false);    // 4409
+    const r = await w.sync.switchTo(target);
+    assert.ok(!('error' in r), r.error);
+    w.connect();
+    await w.sync.whenIdle();
+    assert.ok(w.sent.some((m) => m.type === 'sdk_transcript_restore_begin'), '고른 대화를 퇴거로 닫았다');
+    assert.strictEqual(w.sync.activeConversationId(), target);
+});
+
+test('목록 전환은 살아 있는 다른 창의 포인터를 덮지 않는다', async () => {
+    const shared = sharedPc();
+    await workThenClose(shared);
+    const z = shared.ptr;
+    const a = openWindow(shared);
+    a.connect();
+    await finishTurn(a, 'X', 0);                             // a가 X를 쥐고 포인터를 쥔다
+    const x = shared.ptr;
+    assert.notStrictEqual(x, z);
+    const b = openWindow(shared);
+    b.connect();
+    const r = await b.sync.switchTo(z);
+    assert.ok(!('error' in r), r.error);
+    assert.strictEqual(shared.ptr, x, '살아 있는 창의 대화를 재시작 뒤 잃는다');
+});
+
+test('디스크에 남은 빈 대화(보낸 메시지 없음)는 목록에 싣지 않는다', async () => {
+    const shared = sharedPc();
+    await new storeMod.SdkTranscriptStore(shared.root).create('ws://srv/ws', '/w', '1.0.35');   // 이전 버전이 남긴 빈 대화
+    const w = openWindow(shared);
+    w.connect();
+    assert.deepStrictEqual(await w.sync.listConversations(), []);
+});
+
+test('보낸 메시지가 없는 대화는 보관하지도 목록에 싣지도 않는다', async () => {
+    const shared = sharedPc();
+    const w = openWindow(shared);
+    w.connect();
+    w.sync.nextTurn();                                       // 대화는 만들어졌지만 보내지 못했다
+    await w.sync.whenIdle();
+    const id = w.sync.activeConversationId();
+    w.sync.onRefresh('keep');
+    await w.sync.whenIdle();
+    assert.ok(!fs.existsSync(path.join(shared.root, id)));
+    assert.deepStrictEqual(await w.sync.listConversations(), []);
+});
+
+test('맥락을 잃은 뒤 시작한 대화의 화면 사본에는 이전 대화의 턴이 들어가지 않는다', async () => {
+    const shared = sharedPc();
+    const w = openWindow(shared);
+    w.connect();
+    await finishTurn(w, '잃어버린 대화', 0);
+    // 맥락을 잃었다(복원 불가 서버로 재접속) — 화면에는 이전 턴과 카드가 남는다
+    w.sync.onConnection({ connected: false }, false);
+    w.sync.onConnection({ connected: true }, false);
+    w.sync.onSessionInit({ transcript: { sync: 1 } });
+    w.ctl.postMessage({ type: 'session_init', payload: { transcript: { sync: 1 } } });
+    await w.sync.whenIdle();
+    await finishTurn(w, '새로 시작한 대화', 0);
+    const id = w.sync.activeConversationId();
+    const screen = await (new storeMod.SdkTranscriptStore(shared.root)).readScreen(id);
+    const w2 = openWindow(shared);
+    w2.connect();
+    const meta = JSON.parse(fs.readFileSync(path.join(shared.root, id, 'meta.json')));
+    assert.ok(meta.screen_from_turn > 1);
+    // 목록에서 고르면 그 대화의 몫만 보인다
+    w.sync.onRefresh('keep');
+    await w.sync.whenIdle();
+    const r = await w2.sync.switchTo(id);
+    assert.ok(!('error' in r), r.error);
+    w2.ctl.replaceScreen(r.screen, syncMod.SWITCHED_INTERRUPTED_REASON);
+    const users = (await w2.tab()).last('transcript_replay').payload.history.filter((e) => e.kind === 'user').map((e) => e.text);
+    assert.deepStrictEqual(users, ['새로 시작한 대화'], '모델이 모르는 턴이 보였다');
+    assert.ok(screen, 'sanity');
+});
+
+test('전환 전 마지막 commit을 기다린다 — 오면 곧바로, 안 오면 상한까지만', async () => {
+    const shared = sharedPc();
+    const w = openWindow(shared);
+    w.connect();
+    const t = await w.tab();
+    await t.fire({ type: 'user_message', prompt: 'q', mode: 'agent' });
+    await w.sync.whenIdle();
+    let t0 = Date.now();
+    await w.sync.waitForCommit(300);
+    assert.ok(Date.now() - t0 >= 250, '아직 commit 전인데 기다리지 않았다');
+    w.sync.onCommit({ client_turn: 1, resume_session_id: SID, restorable: true, files: [] });
+    await w.sync.whenIdle();
+    t0 = Date.now();
+    await w.sync.waitForCommit(3000);
+    assert.ok(Date.now() - t0 < 300);
 });

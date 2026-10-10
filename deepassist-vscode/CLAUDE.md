@@ -81,7 +81,7 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
   대화가 있을 때 `ScreenPersister`가 그 대화 디렉토리의 `screen.json`(끝난 턴)·`screen-open.json`(열린 턴)에
   쓴다(v1.0.34~, 아래 "세션 기록" 절). 보존 기간·새로고침 삭제·전부 삭제가 대화와 함께 적용된다. ⚠ 다른 곳에
   따로 쓰지 말 것 — 그 정책 밖에 대화 본문이 남는다. 활성 대화는 **서버가 동기화를 알릴 때만**(노브
-  `DEEPASSIST_TRANSCRIPT_SYNC`, 기본 꺼짐) 생기므로, 기능을 끄거나 서버가 끄고 있으면 예전처럼 **윈도우를
+  `DEEPASSIST_TRANSCRIPT_SYNC`, 2026-10-11부터 기본 켬) 생기므로, 기능을 끄거나 서버가 끄고 있으면 예전처럼 **윈도우를
   리로드하면 대화가 사라진다**.
 - ⚠ **재기동·복원은 `--extensionTestsPath`로 검증할 수 없다.** 그 모드에서 VSCode는 상태
   저장소를 메모리에만 둔다 — `globalState`도 탭 복원도 다음 실행에 이어지지 않는데, 자동
@@ -120,7 +120,8 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
   여부를 돌려준다. `busy` 거절은 서버가 돌려준 번호를 무효로 한다.
 - **보존 정책(D16)**: 기본 켬(`gtas.transcript.enabled`) · 클라가 마지막으로 갱신한 때부터 **3일**
   (`retentionDays`, active·closed 구분 없이) · 총량 500MB 넘으면 오래된 closed부터 · 새로고침한
-  대화는 **즉시 삭제**(`onRefresh` 정책 하나로 모았다 — 목록 UI가 생기면 바꾼다) · 명령
+  대화는 **기본 즉시 삭제**(`onRefresh` 정책 하나로 모았다 — 설정 `gtas.transcript.onRefresh`=`keep`이면 목록에 남긴다,
+  Phase 4) · 명령
   `gtas.deleteTranscripts`. 지울 때는 `transcripts/` 바로 아래의 **uuid 이름 디렉토리만**.
 - **재접속하면 사용자 조작 없이 복원한다**(v1.0.33). 서버가 `session_init.transcript.restore`를 알리면
   보존한 메인 기록을 `sdk_transcript_restore_*`로 올리고, 그동안 `connection_state.restoring`으로 전송을
@@ -172,6 +173,22 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
   하지 않는다(기능 꺼짐의 CPU 비용 0). 화면 사본은 디스크에서 온 데이터다 — 되살리기는 항목을 검사하고
   `activate`에서 감싼다(손상된 한 줄이 기동 전체를 죽였다). 기동은 보존 정리를 기다리지 않는다(되찾기가 먼저).
   종료 시 `deactivate`가 **복원 대기를 먼저 끝내고**(`stopWaiting`) 마저 쓰고 잠금을 푼다(상한 4초).
+- **저장된 대화 목록**(Phase 4, v1.0.36, 설계 §27) — 명령 `gtas.showConversations` · 채팅 헤더 🗂. ⚠ **전환은 재시작 후
+  이어가기와 같은 길이다**(`switchTo` → `replaceScreen` → 세션 리셋 + 재연결 → Phase 2 복원) — 서버 계약을 늘리지 말 것.
+  지금 대화는 지우지 않고 닫아 남긴다. 화면 사본은 전환 전에 `flush`한다(저장이 스로틀이다). 턴·복원 중에는 열지 않는다.
+  같은 워크스페이스의 대화만 이어간다(다른 프로젝트의 경로를 가리킨다). 고른 대화의 중단된 턴은 제안만(D17 ①).
+  새로고침 버튼의 기본은 **삭제 그대로**(D16) — `gtas.transcript.onRefresh`=`keep`이면 남긴다. 고정: `test/transcript-restart.test.js`.
+  ⚠ 되돌리면 안 되는 것(2026-10-11 검증):
+  · **전환·보관한 새로고침 뒤 다음 session_init 전에 온 조각·commit은 이전 대화의 것이다**(`draining`) — 서버 세션은
+    아직 이전 대화다. 지금 대화로 보내면 이전 대화의 기록이 고른 대화에 섞이고 그 복원이 이전 대화의 맥락을 올렸다.
+    전환 전 `waitForCommit`(상한 3초)으로 마지막 commit을 기다린다.
+  · **전환 중에는 전송을 막는다**(`ChatController.setSwitching` → 다음 session_init이 푼다).
+  · **보관 정책의 새로고침은 비우기 직전의 화면을 남긴다**(`onBeforeReset` → `archiveScreen`) — 새로고침은 버퍼를 먼저
+    비운다. 안 남기면 빈 화면이나 반쯤인 마지막 턴이 남았다.
+  · 전환은 남은 퇴거 표시를 지우고, 포인터는 `claimPointer`로만(살아 있는 창의 포인터를 덮지 않는다). 다른 PC가
+    이어받아 닫힌(`evicted`) 대화는 이어갈 수 없다 — 올리면 서로 4409로 쫓아낸다.
+  · **화면 사본은 대화마다 범위가 있다**(`screen_from_turn`) — 맥락을 잃은 뒤 시작한 대화의 화면에 이전 대화의 턴이
+    섞여, 고르면 모델이 모르는 턴이 보였다.
 - 고정: `test/sdk-transcript-store.test.js` · `test/sdk-transcript-sync.test.js`(복원·안전장치) ·
   `test/transcript-restart.test.js`(재시작 — 두 창 · 잠금 잃음 · 되찾지 않는 경우) · `test/screen-persister.test.js` ·
   `test/chat-controller.test.js`(턴 번호·자동 이어가기) · `test/chat-disconnect.test.js`(전송 차단) ·

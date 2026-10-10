@@ -249,12 +249,13 @@ STREAM_PARTIAL = _bool("DEEPASSIST_STREAM_PARTIAL", True)
 # 델타 병합 창(초). 토큰 하나마다 WS 프레임을 보내지 않고 이 시간만큼 모아 보낸다.
 # 0이면 병합하지 않는다(디버깅용). 메시지 경계·턴 종료에서는 창과 무관하게 flush한다.
 STREAM_COALESCE_SEC = float(os.getenv("DEEPASSIST_STREAM_COALESCE_SEC", "0.04"))
-# ── 세션 기록(트랜스크립트)의 클라 동기화 ── docs/design/client-owned-transcript.html (Phase 1)
+# ── 세션 기록(트랜스크립트)의 클라 동기화 ── docs/design/client-owned-transcript.html (Phase 1~4)
 # 세션 기록의 보존본을 사용자 PC로 옮긴다. 서버 파일은 지금처럼 연결 종료 시 지워지고(release),
-# 클라가 턴 도중·턴 종료마다 늘어난 줄을 받아 둔다. 복원(Phase 2)은 아직 없다.
-# ⚠ 기본 꺼짐 — 운영 서버 실측(설계 §12)과 다중 클라 루프 지연 확인(S9) 뒤에 켠다. 꺼져 있으면
-#   session_init에 `transcript`가 실리지 않고 동작은 종전과 같다(G4).
-TRANSCRIPT_SYNC = _bool("DEEPASSIST_TRANSCRIPT_SYNC", False)
+# 클라가 턴 도중·턴 종료마다 늘어난 줄을 받아 둔다.
+# 기본 켬(2026-10-11, 운영자 결정 — 설계 §27). 0이면 session_init에 `transcript`가 실리지 않고 서버 동작은 Phase 0
+# 이전과 같다(G4) — 끄는 것이 곧 롤백이다(재시작 필요). 클라 쪽 변화(재접속 카드·전송 차단)는 남는다.
+# ⚠ 운영 실측(설계 §12 S1·S8·S13, S9~S11 운영 재측정)은 켠 채로 관찰한다 — 자동 이어가기도 함께 켜진다.
+TRANSCRIPT_SYNC = _bool("DEEPASSIST_TRANSCRIPT_SYNC", True)
 # 조각 목표 크기(바이트). 한 줄이 이보다 크면 그 줄 하나가 한 조각이다.
 TRANSCRIPT_CHUNK_BYTES = _positive_int("DEEPASSIST_TRANSCRIPT_CHUNK_BYTES", 512 * 1024)
 # 한 줄 상한. 넘으면 그 파일의 동기화를 멈춘다(줄을 건너뛰지 않는다 — 기록의 줄은 서로를 가리킨다).
@@ -267,8 +268,11 @@ TRANSCRIPT_ACK_TIMEOUT = _nonneg_float("DEEPASSIST_TRANSCRIPT_ACK_TIMEOUT", 10.0
 # 턴 도중 동기화 간격(초, D13). 0이면 턴 종료 때만 보낸다. 실측(S12): CLI는 턴 도중 메시지 단위로 쓴다.
 TRANSCRIPT_LIVE_INTERVAL = _nonneg_float("DEEPASSIST_TRANSCRIPT_LIVE_INTERVAL", 5.0)
 # 복원(Phase 2) — 재접속한 클라가 올린 보존본으로 서버 파일을 다시 만들고 resume한다.
-# ⚠ 기본 꺼짐. SYNC=0이면 의미 없다(클라가 보존본을 갖지 못한다).
-TRANSCRIPT_RESTORE = _bool("DEEPASSIST_TRANSCRIPT_RESTORE", False)
+# 기본 켬(2026-10-11, 설계 §27). SYNC=0이면 의미 없다(클라가 보존본을 갖지 못한다). SDK가 하한(0.2.160) 미만이면
+# 광고하지 않는다(`transcript_restore.restore_available`). 켜져 있으면 기동 시 이 AGENT_CWD의 고아 세션 파일을
+# 정리한다 — 같은 AGENT_CWD를 쓰는 인스턴스는 하나라는 전제(v1.0.36 이상은 노브와 무관하게 잠금을 쥐고 잠금을 쥔
+# 인스턴스만 정리한다 — `transcript_restore.prepare_at_startup`).
+TRANSCRIPT_RESTORE = _bool("DEEPASSIST_TRANSCRIPT_RESTORE", True)
 # 같은 세션 id를 쥔 옛 연결(대개 half-open)을 닫고 정리가 끝나기를 기다리는 상한(초).
 # _RUN_TASK_CLEANUP_SECONDS(10) + release 시간보다 커야 한다(설계 §18 L4). 퇴거가 옛 핸들러를 직접 취소하므로
 # close 핸드셰이크 대기는 경로에 없다(2026-10-11 실측 — 얼어붙은 클라 0.5초). 실제 SDK aclose는 운영에서 미측정.

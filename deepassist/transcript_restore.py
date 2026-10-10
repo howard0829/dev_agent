@@ -262,20 +262,21 @@ _LOCK_NAME = ".deepassist-instance.lock"
 
 
 def acquire_instance_lock():
-    """AGENT_CWD의 프로젝트 디렉토리에 대한 **인스턴스 잠금**. 얻으면 열린 파일 객체, 못 얻으면 None.
+    """`AGENT_CWD`에 대한 **인스턴스 잠금**. 얻으면 열린 파일 객체, 못 얻으면 None.
 
-    기동 정리(`sweep_orphans`)는 이 디렉토리를 쓰는 인스턴스가 하나라는 전제 위에서만 안전하다 —
-    같은 호스트의 다른 인스턴스(개발·스테이징)가 같은 `AGENT_CWD`를 쓰면 그쪽의 살아 있는 세션
-    기록을 지운다(2026-10-10 검증). 이 잠금이 그 전제를 **이 버전 이상의 인스턴스끼리** 강제한다:
-    잠금을 쥔 인스턴스만 정리한다. 반환값은 프로세스 수명 동안 쥐고 있어야 한다(`app.state`).
-    ⚠ 이 버전 미만의 인스턴스는 잠그지 않는다 — 그쪽과의 공유는 여전히 .env.sample의 전제다.
-    ⚠ 블로킹 IO·SDK import — `to_thread`에서 부른다.
+    기동 정리(`sweep_orphans`)는 이 디렉토리를 쓰는 인스턴스가 하나라는 전제 위에서만 안전하다 — 같은 호스트의
+    다른 인스턴스(개발·스테이징)가 같은 `AGENT_CWD`를 쓰면 그쪽의 살아 있는 세션 기록을 지운다.
+    ⚠ **노브와 SDK에 상관없이 모든 인스턴스가 기동 때 쥔다**(`main.lifespan`). 복원을 켠 인스턴스만 쥐면, 복원을
+    끈 인스턴스·하한 미만 SDK 인스턴스의 기록을 복원을 켠 인스턴스가 지웠다(2026-10-11 검증). 그래서 잠금 파일은
+    SDK 없이 정해지는 `AGENT_CWD` 안에 둔다. 잠금을 쥔 인스턴스만 정리한다. 반환값은 프로세스 수명 동안 쥔다.
+    ⚠ v1.0.36 미만 인스턴스는 이 잠금을 쥐지 않는다 — 그쪽과의 공유는 여전히 .env.sample의 전제다.
+    ⚠ 블로킹 IO — `to_thread`에서 부른다.
     """
     try:
         import fcntl
     except ImportError:                       # POSIX가 아니다 — 확인할 수 없으면 정리하지 않는다
         return None
-    d = project_dir()
+    d = config.AGENT_CWD
     os.makedirs(d, mode=0o700, exist_ok=True)
     fh = open(os.path.join(d, _LOCK_NAME), "a+")
     try:
@@ -288,3 +289,36 @@ def acquire_instance_lock():
     fh.write(f"{os.getpid()}\n")
     fh.flush()
     return fh
+
+
+async def prepare_at_startup(sdk_version: str):
+    """기동 — 인스턴스 잠금을 쥐고(노브·SDK와 무관하게 **모든 인스턴스가**), 잠금을 쥐었고 복원이 켜졌으면 고아 세션
+    파일을 정리한다. 반환: 잠금(프로세스 수명 동안 쥔다 — `app.state`) 또는 None. 기동을 막지 않는다.
+
+    ⚠ 복원을 켠 인스턴스만 잠금을 쥐면, 복원을 끈 인스턴스·하한 미만 SDK 인스턴스의 살아 있는 기록을 복원을 켠
+      인스턴스의 정리가 지웠다(2026-10-11 검증). 정리는 나이 조건 없이 돈다 — 잠금을 쥐었다 = 이 AGENT_CWD의 유일한
+      인스턴스이므로 남은 파일은 죽은 이전 인스턴스의 것이다(나이 조건이 있으면 재시작 직전 턴 도중이던 세션의 파일이
+      남아 몇 초 뒤 재접속한 클라의 복원이 `exists`로 실패했다).
+    """
+    import asyncio
+    lock = None
+    try:
+        lock = await asyncio.to_thread(acquire_instance_lock)
+    except Exception:  # noqa: BLE001 — 잠금은 정리를 위한 것이다. 기동을 막지 않는다
+        logger.exception("인스턴스 잠금을 만들지 못했다 — 기동 시 세션 기록 정리를 건너뛴다")
+    if not (config.TRANSCRIPT_SYNC and config.TRANSCRIPT_RESTORE):
+        return lock
+    if not restore_available():
+        logger.warning("세션 기록 복원이 켜져 있지만(DEEPASSIST_TRANSCRIPT_RESTORE, 기본 켬) claude-agent-sdk가 %s "
+                       "미만이라 복원을 광고하지 않는다(설치본 %s) — requirements.txt 하한으로 올릴 것. 동기화만 돈다",
+                       ".".join(map(str, _SDK_MIN_FOR_RESTORE)), sdk_version)
+        return lock
+    if lock is None:
+        logger.warning("인스턴스 잠금을 얻지 못해(같은 AGENT_CWD의 다른 DeepAssist가 쥐었거나 파일 시스템이 잠금을 "
+                       "지원하지 않는다) 기동 시 세션 기록 정리를 건너뛴다 — 인스턴스마다 DEEPASSIST_AGENT_CWD를 따로 둘 것")
+        return None
+    try:
+        await asyncio.to_thread(sweep_orphans, 0)
+    except Exception:  # noqa: BLE001 — 정리는 부가 기능이다. 기동을 막지 않는다
+        logger.exception("기동 시 세션 기록 정리 실패")
+    return lock

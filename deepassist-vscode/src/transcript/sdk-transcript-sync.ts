@@ -14,7 +14,9 @@
  *   표시줄로 낮춘다(§18 R3 — 지금도 일어나는 일이라 끊김이 잦은 망에서 쌓인다).
  * - 복원 결과를 기다리는 중에 끊기면 대화를 닫지 않는다 — 다음 재접속이 같은 기록으로 다시 복원한다.
  * - 다른 연결이 이 대화를 이어받으면(close 4409) 복원하지 않고 닫는다.
- * - 새로고침한 대화는 즉시 지운다(D16, `onRefresh` 정책 하나로 모았다).
+ * - 새로고침한 대화는 즉시 지운다(D16, `onRefresh` 정책 하나로 모았다 — 설정으로 보관할 수 있다, Phase 4).
+ * - **저장된 대화 목록에서 골라 이어간다**(Phase 4, 설계 §27). 전환은 재시작 후 이어가기와 같은 길이다 — 고른 대화를
+ *   활성 대화로 쥐고(잠금·포인터) 화면 사본을 바꾼 뒤, 서버 세션을 새로 맺어 Phase 2 복원으로 맥락을 되살린다.
  * - **VSCode를 다시 열어도 이어간다**(Phase 3, 설계 §24). 활성 대화를 워크스페이스 포인터로 기억하고 기동 때
  *   되찾는다(`adopt`) — 화면 사본도 함께. 같은 대화를 두 창이 쥐지 않게 창 간 잠금(lease)을 쥐고 갱신한다.
  *   재시작으로 끊긴 턴은 자동으로 이어가지 않는다(사용자가 창을 닫은 것이다 — D17 ①).
@@ -42,6 +44,24 @@ export const LEASE_LOST_MESSAGE =
     '다른 창이 이 대화를 이어받았습니다. 이 창은 서버에 다시 연결해 이 메시지부터 새 대화로 처리합니다.';
 const DAY_MS = 86_400_000;
 export const RESTART_INTERRUPTED_REASON = 'VSCode를 다시 열어 이 턴은 중단되었습니다';
+/** 고른 대화에 끝나지 않은 턴이 남아 있었다 — 그 대화가 마지막으로 쓰일 때 끊긴 턴이다(이번 전환 때문이 아니다). */
+export const SWITCHED_INTERRUPTED_REASON = '이전에 끝나지 않은 턴입니다';
+const RESUMED_RESTART = 'VSCode를 다시 시작했습니다';
+const RESUMED_SWITCH = '목록에서 고른 대화입니다';
+const TITLE_MAX = 80;
+
+/** 목록 UI의 항목(Phase 4). `resumable`이 거짓이면 `why`가 이유다. */
+export interface ConversationItem {
+    id: string;
+    title: string;
+    updatedAt: number;
+    turns: number;
+    state: 'active' | 'closed';
+    current: boolean;
+    heldByOther: boolean;
+    resumable: boolean;
+    why: string;
+}
 export const CONTINUE_PROMPT = '연결이 끊겨 중단된 작업을 이어서 진행해 줘.';
 /** 자동 이어가기 안전장치(D17 ②·③, 결정 O7·O8). */
 export const AUTO_CONTINUE_MAX_GAP_MS = 10 * 60 * 1000;
@@ -121,12 +141,20 @@ export interface TranscriptSyncDeps {
     workspace(): string;
     clientVersion: string;
     onRefresh?: RefreshPolicy;
+    /** 새로고침 정책을 그때그때 읽는다(설정 `gtas.transcript.onRefresh`). 있으면 `onRefresh`보다 먼저다. */
+    refreshPolicy?: () => RefreshPolicy;
     now?: () => number;
     restoreWaitMs?: number;
     /** 이 워크스페이스의 활성 대화 id(`workspaceState`). 없으면 재시작 후 이어가기를 하지 않는다. */
     pointer?: { get(): string | undefined; set(id: string | undefined): void };
     /** 창 간 잠금의 주인 id. 확장 호스트 기동마다 새로 만든다. */
     leaseOwner?: string;
+    /**
+     * 지금 화면 사본의 열린 턴 번호 — 새 대화가 시작될 때 그 대화의 화면이 어디서부터인지 남긴다(Phase 4). 맥락을
+     * 잃은 뒤 새로 시작한 대화의 화면 사본에는 이전 대화의 턴이 함께 들어 있어, 목록에서 고르면 모델이 모르는 턴이
+     * 보였다(2026-10-11 검증).
+     */
+    screenTurn?: () => number;
     /**
      * 잠금을 다른 창에 빼앗겼다 — 이 창의 서버 세션을 새로 시작한다(재연결). 그래야 "새 대화로 처리합니다"가
      * 사실이 된다(같은 연결이면 서버 세션은 그 대화를 계속 기억한다). 없으면 카드만 띄운다.
@@ -140,8 +168,11 @@ interface Conversation {
     turnsSent: number;
     /** 같은 원래 요청에 대한 연속 자동 이어가기 횟수(D17 ③). 복원 때 meta에서 읽는다. */
     autoCount: number;
-    /** VSCode 재시작 뒤 디스크에서 되찾은 대화 — 첫 복원에서 자동 이어가기를 하지 않는다(설계 §24). */
-    resumed?: boolean;
+    /**
+     * 디스크에서 되찾은 대화 — 재시작(설계 §24)·목록 전환(§27). 첫 복원에서 자동 이어가기를 하지 않고 이 사유로
+     * 제안만 띄운다. 사용자가 창을 닫거나 다른 대화를 고른 것이지 연결이 끊긴 것이 아니다(D17 ①).
+     */
+    resumedReason?: string;
 }
 
 interface ServerCaps {
@@ -170,6 +201,12 @@ export class SdkTranscriptSync {
     private stopRequested = false;
 
     private readonly leaseOwner: string;
+    /**
+     * 화면·활성 대화를 바꿨지만 서버 세션은 아직 이전 대화의 것이다(전환·보관한 새로고침 뒤, 다음 session_init 전).
+     * 그 사이 도착한 조각·commit은 이전 대화의 것이다 — 새 대화로 보내면 이전 대화의 기록이 새 대화에 섞이고
+     * 새 대화의 복원이 이전 대화의 맥락을 올렸다(2026-10-11 검증).
+     */
+    private draining: Conversation | null = null;
 
     constructor(private readonly deps: TranscriptSyncDeps) {
         this.leaseOwner = deps.leaseOwner || randomUUID();
@@ -218,10 +255,10 @@ export class SdkTranscriptSync {
                 return null;
             }
             this.conv = {
-                id, turnsSent: meta.turns_sent, autoCount: meta.auto_continue_count || 0, resumed: true,
+                id, turnsSent: meta.turns_sent, autoCount: meta.auto_continue_count || 0, resumedReason: RESUMED_RESTART,
             };
             this.deps.log(`세션 기록 — 이전 창의 대화를 되찾음(${meta.turns_sent}턴) — 연결되면 복원한다`);
-            return { screen: await this.deps.store.readScreen(id) };
+            return { screen: scopeScreen(await this.deps.store.readScreen(id), meta.screen_from_turn) };
         }).then((r) => r || null);
     }
 
@@ -364,6 +401,7 @@ export class SdkTranscriptSync {
             maxRestoreBytes: (sync && Number.isInteger(t.max_restore_bytes) && t.max_restore_bytes > 0)
                 ? t.max_restore_bytes : DEFAULT_MAX_RESTORE_BYTES,
         };
+        this.draining = null;                    // 새 서버 세션 — 이제 오는 조각은 지금 대화의 것이다
         const prev = this.conv;
         const evicted = this.evicted;
         this.evicted = false;
@@ -419,14 +457,22 @@ export class SdkTranscriptSync {
      * 실제로 전송된 메시지. 제안은 내리고, 사용자가 직접 보냈으면 자동 이어가기 횟수를 0으로(D17 ③) —
      * 횟수는 "같은 원래 요청"에 대한 연속 자동 이어가기다. 새 턴이 시작됐으니 중단 표시도 지운다.
      */
-    noteUserMessage(auto: boolean, mode: string): void {
+    noteUserMessage(auto: boolean, mode: string, prompt = ''): void {
         this.deps.offerContinue?.(null);
         this.stopRequested = false;
         const c = this.conv;
         if (!c) return;
         // 자동 이어가기는 **실제로 나간 것만** 센다 — 입력창·첨부 때문에 제안으로 내려가면 여기 오지 않는다.
         c.autoCount = auto ? c.autoCount + 1 : 0;
-        this.persist(c, { last_mode: mode, interrupted_by: '', interrupted_at: 0, auto_continue_count: c.autoCount });
+        const patch: Partial<ConversationMeta> = {
+            last_mode: mode, interrupted_by: '', interrupted_at: 0, auto_continue_count: c.autoCount,
+        };
+        // 대화의 첫 메시지가 목록의 제목이다(Phase 4) — 첫 줄만, 길면 자른다.
+        if (c.turnsSent === 1 && !auto && prompt.trim()) {
+            const first = prompt.trim().split(/\r?\n/)[0];
+            patch.title = first.length > TITLE_MAX ? first.slice(0, TITLE_MAX - 1) + '…' : first;
+        }
+        this.persist(c, patch);
     }
 
     /** 사용자가 중지를 눌렀다 — 그 턴이 끝나기 전에 끊겨도 자동 이어가기 대상이 아니다(D17 ①). */
@@ -456,7 +502,7 @@ export class SdkTranscriptSync {
     // ── 서버 → 클라 ──
     onAppend(payload: AppendPayload): void {
         const id = String((payload && payload.id) || '');
-        const c = this.conv;
+        const c = this.draining || this.conv;
         this.enqueue(async () => {
             let ack: AckPayload;
             if (!c || !c.id || !this.deps.settings().enabled) {
@@ -473,7 +519,7 @@ export class SdkTranscriptSync {
     }
 
     onCommit(payload: CommitPayload): void {
-        const c = this.conv;
+        const c = this.draining || this.conv;
         if (!c) return;
         // id는 큐 안에서 읽는다 — 대화 생성이 아직 큐에 있을 수 있다.
         this.enqueue(async () => { if (c.id) await this.deps.store.commit(c.id, payload); });
@@ -481,13 +527,18 @@ export class SdkTranscriptSync {
 
     // ── 사용자 조작 · 정리 ──
     /** 새로고침 — 대화와 화면을 비웠다. 기본 정책은 즉시 삭제(D16). */
-    onRefresh(): void {
+    onRefresh(override?: RefreshPolicy): void {
         const c = this.conv;
         this.conv = null;
         this.resetCardShown = false;            // 화면 사본이 비었다 — 다음 맥락 초기화는 다시 카드로
         this.deps.offerContinue?.(null);
         if (!c) return;
-        const policy = this.deps.onRefresh || 'delete';
+        // "새 대화(지금 대화는 보관)"는 설정과 무관하게 보관한다(Phase 4). 버튼의 새로고침은 설정을 따른다(기본 삭제, D16).
+        // 보낸 메시지가 없는 대화는 보관할 것이 없다 — 목록을 빈 항목으로 채우지 않는다.
+        const policy = c.turnsSent <= 0 ? 'delete'
+            : override || this.deps.refreshPolicy?.() || this.deps.onRefresh || 'delete';
+        const reason = override === 'keep' ? 'archived' : 'refreshed';
+        if (policy === 'keep') this.draining = c;      // 서버 세션이 바뀌기 전에 오는 조각은 이 대화의 것이다
         // id는 큐 안에서 읽는다 — 대화 생성이 아직 큐에 있을 수 있다.
         this.enqueue(async () => {
             if (!c.id) return;
@@ -495,10 +546,137 @@ export class SdkTranscriptSync {
             if (policy === 'delete') {
                 await this.deps.store.remove(c.id);
             } else {
-                await this.deps.store.update(c.id, { state: 'closed', closed_reason: 'refreshed' });
+                await this.deps.store.update(c.id, { state: 'closed', closed_reason: reason });
                 await this.deps.store.releaseLease(c.id, this.leaseOwner);
             }
         });
+    }
+
+    // ── 대화 목록 (Phase 4, 설계 §27) ──
+    /** 복원 중인가 — 목록 전환은 복원이 끝난 뒤에만 한다(두 복원이 겹치면 세대가 하나를 버린다). */
+    isRestoring(): boolean {
+        return this.restoringShown;
+    }
+
+    /**
+     * 새로고침 직전의 화면 사본을 지금 대화에 남긴다(보관 정책일 때 — 새로고침은 버퍼를 먼저 비운다). 화면 저장은
+     * 스로틀이라, 남기지 않으면 마지막 턴이 반쯤이거나 화면 사본이 아예 없었다(2026-10-11 검증).
+     */
+    archiveScreen(part: { history?: unknown; open?: unknown | null }): void {
+        const c = this.conv;
+        if (!c || !this.deps.settings().enabled) return;
+        this.enqueue(async () => {
+            if (!c.id || await this.deps.store.leaseHeldByOther(c.id, this.leaseOwner)) return;
+            if (part.history !== undefined) await this.deps.store.writeScreen(c.id, part.history);
+            if (part.open !== undefined) await this.deps.store.writeScreenOpen(c.id, part.open);
+        });
+    }
+
+    /**
+     * 전환 직전 — 지금 대화의 마지막 commit을 잠깐 기다린다. 서버는 턴 종료 통지 **뒤에** 마지막 조각과 commit을
+     * 보내는데, 전환은 곧이어 세션을 리셋해 그 정리를 끊는다. 끝까지 오지 않을 수도 있다(끊긴 턴) — 상한까지만.
+     */
+    async waitForCommit(timeoutMs: number): Promise<void> {
+        const c = this.conv;
+        if (!c?.id) return;
+        const end = this.now() + timeoutMs;
+        while (this.now() < end && this.conv === c && c.id) {
+            const meta = await this.deps.store.read(c.id);
+            if (!meta || meta.committed_turn >= c.turnsSent) return;
+            await new Promise((r) => setTimeout(r, 100));
+        }
+    }
+
+    /** 저장된 대화와 각 항목을 이어갈 수 있는지(아니면 그 이유). */
+    listConversations(): Promise<ConversationItem[]> {
+        return this.enqueue(async () => {
+            const metas = await this.deps.store.listAll();
+            const ws = this.deps.workspace();
+            const items: ConversationItem[] = [];
+            for (const m of metas) {
+                if (m.turns_sent <= 0) continue;          // 보낸 메시지가 없는 대화는 목록에 없다
+                const current = !!this.conv?.id && this.conv.id === m.conversation_id;
+                const heldByOther = !current && await this.deps.store.leaseHeldByOther(m.conversation_id, this.leaseOwner);
+                const why = current ? '지금 대화입니다'
+                    : heldByOther ? '다른 창에서 쓰고 있습니다'
+                    : this.blockedReason(m, ws);
+                items.push({
+                    id: m.conversation_id, title: m.title || '(제목 없음)', updatedAt: m.updated_at,
+                    turns: m.turns_sent, state: m.state, current, heldByOther, resumable: !why, why,
+                });
+            }
+            return items;
+        }).then((r) => r || []);
+    }
+
+    /** 목록에서 이어갈 수 없는 이유(없으면 ''). 잠금·지금 대화 여부는 호출자가 본다. */
+    private blockedReason(m: ConversationMeta, workspace: string): string {
+        if (m.server_url !== this.deps.serverUrl) return '다른 서버의 대화입니다';
+        // 다른 PC가 이어받아 닫힌 대화 — 이 PC의 사본은 낡았다. 올리면 그 PC를 4409로 쫓아낸다(서로 쫓아내기).
+        if (m.state === 'closed' && m.closed_reason === 'evicted') return '다른 PC가 이어받은 대화입니다';
+        if (m.workspace !== workspace) return '다른 워크스페이스의 대화입니다';
+        if (m.turns_sent <= 0) return '보낸 메시지가 없습니다';
+        if (!m.restorable && (m.committed_turn > 0 || m.reason)) {
+            return `복원할 수 없습니다 — ${reasonText(m.reason || 'not_restorable')}`;
+        }
+        if (!this.caps.restore) return '서버가 복원을 지원하지 않습니다';
+        if (!this.deps.settings().enabled) return '세션 기록 보존이 꺼져 있습니다';
+        return '';
+    }
+
+    /**
+     * 목록에서 고른 대화로 전환한다 — 고른 대화를 활성 대화로 쥐고(잠금·포인터) 화면 사본을 돌려준다. 지금 대화는
+     * 지우지 않고 닫아 목록에 남긴다. 호출자는 화면을 바꾸고 **서버 세션을 새로 맺는다**(재연결) — 새 session_init이
+     * 고른 대화를 Phase 2 복원으로 되살린다. 턴이 도는 중·복원 중에는 부르지 않는다(호출자가 막는다).
+     */
+    switchTo(id: string): Promise<{ screen: unknown | null } | { error: string }> {
+        return this.enqueue(async (): Promise<{ screen: unknown | null } | { error: string }> => {
+            if (!UUID_RE.test(id)) return { error: '대화 id 형식이 아닙니다' };
+            if (this.conv?.id === id) return { error: '지금 대화입니다' };
+            const meta = await this.deps.store.read(id);
+            if (!meta) return { error: '기록이 없습니다' };
+            const why = this.blockedReason(meta, this.deps.workspace());
+            if (why) return { error: why };
+            if (!await this.deps.store.acquireLease(id, this.leaseOwner)) return { error: '다른 창에서 쓰고 있습니다' };
+            let screen: unknown | null;
+            try {
+                screen = scopeScreen(await this.deps.store.readScreen(id), meta.screen_from_turn);
+                // 지금 대화는 보관한다 — 닫고 잠금을 푼다(목록에서 다시 고를 수 있다).
+                const prev = this.conv;
+                if (prev?.id) {
+                    if (!await this.deps.store.leaseHeldByOther(prev.id, this.leaseOwner)) {
+                        await this.deps.store.update(prev.id, { state: 'closed', closed_reason: 'switched' });
+                    }
+                    await this.deps.store.releaseLease(prev.id, this.leaseOwner);
+                }
+                await this.deps.store.update(id, { state: 'active', closed_reason: '' });
+                this.draining = prev?.id ? prev : null;  // 서버 세션이 바뀌기 전에 오는 조각은 이전 대화의 것이다
+            } catch (e) {
+                await this.deps.store.releaseLease(id, this.leaseOwner).catch(() => undefined);
+                throw e;                                 // 잠금을 남기면 다른 창이 그 대화를 못 쓴다
+            }
+            this.conv = {
+                id, turnsSent: meta.turns_sent, autoCount: meta.auto_continue_count || 0, resumedReason: RESUMED_SWITCH,
+            };
+            this.evicted = false;                        // 고른 대화는 퇴거당한 대화가 아니다
+            this.resetCardShown = false;                 // 화면 사본이 바뀐다
+            this.deps.offerContinue?.(null);
+            await this.claimPointer(id);                 // 살아 있는 다른 창의 포인터는 덮지 않는다
+            this.deps.log(`세션 기록 — 목록에서 대화를 골랐다(${meta.turns_sent}턴) — 재연결 뒤 복원한다`);
+            return { screen };
+        }).then((r) => r || { error: '저장소 오류' });
+    }
+
+    /** 목록에서 대화 하나를 지운다. 지금 대화·다른 창이 쓰는 대화는 지우지 않는다. */
+    deleteConversation(id: string): Promise<{ error?: string }> {
+        return this.enqueue(async (): Promise<{ error?: string }> => {
+            if (!UUID_RE.test(id)) return { error: '대화 id 형식이 아닙니다' };
+            if (this.conv?.id === id) return { error: '지금 대화는 새로고침으로 지웁니다' };
+            if (await this.deps.store.leaseHeldByOther(id, this.leaseOwner)) return { error: '다른 창에서 쓰고 있습니다' };
+            await this.deps.store.remove(id);
+            this.forget(id);
+            return {};
+        }).then((r) => r || { error: '저장소 오류' });
     }
 
     /** 보존 정책 실행(확장 기동 시와 주기적으로). 지금 쓰는 대화가 지워졌으면 메모리만 남긴다. */
@@ -643,8 +821,8 @@ export class SdkTranscriptSync {
         const updated = await this.deps.store.update(conv.id, {
             state: 'active', closed_reason: '', covered_turn: meta.turns_sent, covered_offset: src.totalBytes,
         }) || meta;
-        const resumed = !!conv.resumed;
-        conv.resumed = false;                     // 재시작 표시는 첫 복원 한 번만
+        const resumedReason = conv.resumedReason || '';
+        conv.resumedReason = '';                  // 재시작·전환 표시는 첫 복원 한 번만
         conv.autoCount = updated.auto_continue_count || 0;
         // 기록이 없는 턴(설계 §08 "일부만 복원") — 저장소가 commit과 직전 복원 중 나중 것을 기준으로 센다.
         const missing = src.missingTurns;
@@ -663,7 +841,7 @@ export class SdkTranscriptSync {
             this.deps.status?.(`DeepAssist: 이전 대화 ${missing ? '일부 ' : ''}복원됨 · ${updated.turns_sent}턴`);
             return;
         }
-        this.offerContinuation(conv, updated, resumed);
+        this.offerContinuation(conv, updated, resumedReason);
     }
 
     /** 기다리는 복원 결과를 끝낸다(결과 도착 · 시간 초과 · 끊김 · 전송 실패). */
@@ -675,7 +853,7 @@ export class SdkTranscriptSync {
     }
 
     /** 중단된 턴을 포함한 복원 — 안전장치(D17)를 확인해 자동 이어가기 또는 제안. */
-    private offerContinuation(conv: Conversation, meta: ConversationMeta, resumed = false): void {
+    private offerContinuation(conv: Conversation, meta: ConversationMeta, resumedReason = ''): void {
         const reasons: string[] = [];
         if (meta.interrupted_by !== 'disconnect') reasons.push('중단 원인이 연결 끊김으로 기록되지 않았습니다');
         else if (this.now() - (meta.interrupted_at || 0) > AUTO_CONTINUE_MAX_GAP_MS) {
@@ -684,7 +862,7 @@ export class SdkTranscriptSync {
         if (conv.autoCount >= AUTO_CONTINUE_MAX) {
             reasons.push(`자동 이어가기를 이미 연속 ${AUTO_CONTINUE_MAX}번 했습니다`);
         }
-        if (resumed) reasons.push('VSCode를 다시 시작했습니다');
+        if (resumedReason) reasons.push(resumedReason);
         if (this.deps.settings().autoContinue === false) reasons.push('자동 이어가기 설정이 꺼져 있습니다');
         if (!this.caps.autoContinue) reasons.push('서버에서 자동 이어가기가 꺼져 있습니다');
         const eligible = reasons.length === 0;
@@ -718,11 +896,13 @@ export class SdkTranscriptSync {
     // ── 내부 ──
     private startConversation(): Conversation {
         const conv: Conversation = { id: null, turnsSent: 0, autoCount: 0 };
+        const from = this.deps.screenTurn?.() || 0;     // 이 대화의 화면은 이 턴부터다
         if (this.deps.settings().enabled && this.caps.sync) {
             // 생성은 큐에 넣는다 — 서버의 첫 append는 이 뒤에 처리된다(같은 큐).
             this.enqueue(async () => {
                 const meta = await this.deps.store.create(
                     this.deps.serverUrl, this.deps.workspace(), this.deps.clientVersion);
+                if (from > 0) await this.deps.store.update(meta.conversation_id, { screen_from_turn: from });
                 // 그사이 닫혔어도 id는 붙인다 — 뒤따라 큐에 들어간 닫기·삭제가 이 id로 처리한다.
                 conv.id = meta.conversation_id;
                 if (this.conv === conv) {
@@ -770,4 +950,17 @@ export class SdkTranscriptSync {
         this.queue = next;
         return next;
     }
+}
+
+
+/**
+ * 화면 사본에서 이 대화의 몫만 남긴다 — `fromTurn` 앞의 턴은 이전 대화(맥락을 잃기 전)의 것이다. 모델이 모르는 턴을
+ * 보이면 사용자는 모델이 그것을 기억한다고 여긴다.
+ */
+function scopeScreen(screen: unknown, fromTurn: number | undefined): unknown {
+    if (!fromTurn || !screen || typeof screen !== 'object') return screen;
+    const st = screen as { closed?: any[]; open?: { id?: number } | null };
+    const closed = Array.isArray(st.closed) ? st.closed.filter((e) => !(Number.isInteger(e?.turn) && e.turn < fromTurn)) : st.closed;
+    const open = st.open && Number.isInteger(st.open.id) && (st.open.id as number) < fromTurn ? null : st.open;
+    return { ...st, closed, open };
 }

@@ -97,6 +97,10 @@ export interface ConversationMeta {
     /** 직전 복원이 덮은 턴 수와 바이트 — 그 뒤의 복원은 여기부터 빠진 턴을 센다(기록 없는 턴을 두 번 세지 않게). */
     covered_turn?: number;
     covered_offset?: number;
+    /** 첫 사용자 메시지에서 딴 제목(목록 UI, Phase 4). */
+    title?: string;
+    /** 이 대화의 화면 사본이 시작하는 턴 — 그 앞은 이전 대화(맥락을 잃기 전)의 화면이다(Phase 4). */
+    screen_from_turn?: number;
     files: Record<string, FileState>;
 }
 
@@ -204,6 +208,16 @@ export class SdkTranscriptStore {
 
     async remove(id: string): Promise<void> {
         await fs.promises.rm(this.convDir(id), { recursive: true, force: true });
+    }
+
+    /** 저장된 대화 전부의 meta — 최근 갱신 순(목록 UI, Phase 4). 읽을 수 없는 디렉토리는 뺀다. */
+    async listAll(): Promise<ConversationMeta[]> {
+        const out: ConversationMeta[] = [];
+        for (const id of await this.listIds()) {
+            const m = await this.read(id);
+            if (m) out.push(m);
+        }
+        return out.sort((a, b) => b.updated_at - a.updated_at);
     }
 
     /** `transcripts/` 바로 아래의 **uuid 이름 디렉토리만** 지운다. 지운 수를 돌려준다. */
