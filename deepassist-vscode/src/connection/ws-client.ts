@@ -23,6 +23,7 @@ export type MessageType =
     | 'test_llm_connection'                                        // 설정 패널 연결 테스트 (서버 경유)
     | 'fetch_models'                                               // 모델 목록 조회 (서버 경유, 출처=LiteLLM)
     | 'sdk_transcript_ack'                                         // 세션 기록 조각 확인응답
+    | 'sdk_transcript_restore_begin' | 'sdk_transcript_restore_chunk' | 'sdk_transcript_restore_end'  // 복원 업로드
     // Server → Client
     | 'tool_request' | 'status_update' | 'progress_update'
     | 'tool_cancel'                                                // 서버가 위임 왕복을 포기 → 실행 중단
@@ -38,6 +39,7 @@ export type MessageType =
     | 'fetch_models_result'                                        // 모델 목록 응답
     | 'fetch_vllm_models_result'                                   // 〃 (구 이름, 서버 호환용)
     | 'sdk_transcript_append' | 'sdk_transcript_commit'            // 세션 기록 복제(조각 · 턴 경계)
+    | 'sdk_transcript_restore_result'                              // 복원 결과
     // 양방향
     | 'ping' | 'pong';
 
@@ -86,6 +88,14 @@ export interface WSMessage {
  * 토스트로 나른다. 다시 붙는 것은 사용자의 "재연결"(확장 업데이트·PC 확인 뒤)뿐이다.
  */
 export const IDENTITY_REQUIRED_CLOSE_CODE = 4401;
+/**
+ * 다른 연결(다른 창·다른 PC, 같은 사번)이 이 대화를 복원하며 서버가 이 연결을 닫았다.
+ * 서버 `deepassist/ws/registry.py`의 `EVICT_CLOSE_CODE`와 **한 세트**다.
+ * 재연결은 평소처럼 하되 **그 대화를 다시 복원하지 않는다** — 두 창이 같은 대화를 번갈아 빼앗는
+ * 순환을 막는다(세션 기록 설계 §06 · §18 L3). 같은 클라의 재접속에서는 퇴거되는 소켓이 이미 버린
+ * 소켓이라 [R2] 가드가 이 코드를 무시한다 — 그것이 정상이다.
+ */
+export const EVICTED_CLOSE_CODE = 4409;
 
 export interface WSRequest {
     type: MessageType;
@@ -101,6 +111,7 @@ export interface ConnectionInfo {
     maxAutoAttempts: number;    // 자동 재연결 상한 — 이만큼 연속 실패하면 멈춘다
     autoReconnectHalted: boolean; // 상한에 닿아 자동 재연결을 멈췄는지 (사용자의 "재연결"만 풀 수 있다)
     rejected: boolean;          // 서버가 접속을 거절했는지(close 4401 — 사번 없음). 자동 재연결하지 않는다
+    evicted: boolean;           // 다른 연결이 이 대화를 이어받아 서버가 닫았는지(close 4409). 다음 접속까지만 참
     hasEverConnected: boolean;  // 세션 중 한 번이라도 성공한 적 있는지 (첫 실패 안내용)
 }
 
@@ -131,6 +142,7 @@ export class WSClient {
     private readonly maxAutoAttempts = 3;
     private autoReconnectHalted = false;
     private rejected = false;
+    private evicted = false;
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private pingTimer: ReturnType<typeof setInterval> | null = null;
     // ⚠ **송신 주기와 판정 주기를 같은 값으로 묶지 말 것.** 예전엔 30초 타이머 하나가 ping
@@ -193,6 +205,7 @@ export class WSClient {
             maxAutoAttempts: this.maxAutoAttempts,
             autoReconnectHalted: this.autoReconnectHalted,
             rejected: this.rejected,
+            evicted: this.evicted,
             hasEverConnected: this.hasEverConnected,
         };
     }
@@ -285,6 +298,7 @@ export class WSClient {
                     this.reconnectAttempts = 0;
                     this.autoReconnectHalted = false;
                     this.rejected = false;
+                    this.evicted = false;
                     this.lastError = '';
                     this.notifyState();
                     this.startPingPong();
@@ -322,6 +336,12 @@ export class WSClient {
                         this.notifyState();
                         // accept 뒤 거절이라 onopen이 먼저 resolve했다 — 여기서 reject할 프라미스는 없다.
                         return;
+                    }
+                    if (ev?.code === EVICTED_CLOSE_CODE) {
+                        // 다른 연결이 이 대화를 이어받았다 — 재연결은 하되 복원하지 않는다(세션 기록 동기화가
+                        // 이 표시를 보고 대화를 닫는다). 실패가 아니므로 오류로 남기지 않는다.
+                        this.evicted = true;
+                        this.logger?.log('↪ 다른 연결이 이 대화를 이어받아 서버가 연결을 닫음(close 4409) — 다시 접속한다');
                     }
                     this.notifyState();
                     this.scheduleReconnect();
@@ -478,6 +498,7 @@ export class WSClient {
      * @param activeFile       (폐지됨) 활성 파일 자동 첨부 제거 — 항상 null. 와이어 계약(active_file) 유지용 잔여 파라미터
      * @param attachedSnippets editor에서 선택한 코드 영역 본문 — 서버가 prompt에 직접 임베드
      * @param clientTurn       대화 안의 턴 번호(세션 기록 동기화). 없으면 필드를 싣지 않는다.
+     * @param auto             복원 직후 자동 이어가기 메시지인가(서버는 로그에만 쓴다).
      * @returns 실제로 소켓에 썼는가. 거짓이면 서버는 이 메시지를 모른다 — 턴 번호를 쓰지 말 것.
      */
     sendPrompt(
@@ -490,9 +511,12 @@ export class WSClient {
         activeFile: string | null = null,
         attachedSnippets: { file: string; start_line: number; end_line: number; text: string }[] = [],
         clientTurn?: number,
+        auto: boolean = false,
     ): boolean {
         if (!this.ws || !this.connected) {
-            vscode.window.showErrorMessage('DeepAssist 서버에 연결되어 있지 않습니다.');
+            // 자동 이어가기는 사용자가 누른 것이 아니다 — 토스트로 "연결 안 됨"을 알리면 무엇이 실패했는지
+            // 모른다. 호출자가 제안으로 내린다.
+            if (!auto) vscode.window.showErrorMessage('DeepAssist 서버에 연결되어 있지 않습니다.');
             return false;
         }
 
@@ -539,6 +563,7 @@ export class WSClient {
                 active_file: activeFile,
                 attached_snippets: attachedSnippets,
                 ...(typeof clientTurn === 'number' ? { client_turn: clientTurn } : {}),
+                ...(auto ? { auto: true } : {}),
             },
         };
 

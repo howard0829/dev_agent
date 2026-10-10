@@ -28,7 +28,7 @@
  *   나간다 — 나이는 한 시계 안에서 뺀 값이라 어긋남을 타지 않는다.
  */
 export type BufferEntry =
-    | { kind: 'user'; turn: number; at: number; text: string; mode: string }
+    | { kind: 'user'; turn: number; at: number; text: string; mode: string; auto?: true }
     | {
         kind: 'msg'; turn: number; at: number; type: string; payload: Record<string, any>;
         /** 라이브 패널만 갱신하는 메시지. 열린 턴 동안만 보관하고 닫힐 때 버린다. */
@@ -66,6 +66,7 @@ export interface TranscriptBufferOptions {
 /** 스냅샷이 현재 값을 보내는 메시지 — 기록하면 옛 값이 재생된다. */
 const SNAPSHOT_TYPES = new Set([
     'session_init', 'connection_state', 'context_update', 'app_switched', 'mode_sync',
+    'continue_offer',   // 이어가기 제안(D14) — ChatController가 들고 ready 때 보낸다
 ]);
 /** 특정 webview에 대한 일회성 회신. */
 const ONE_SHOT_TYPES = new Set([
@@ -152,7 +153,7 @@ export class TranscriptBuffer {
      * 이미 열려 있으면 그 턴 안의 항목으로만 남긴다 — 서버가 `busy`로 거절할 입력이고,
      * 새 턴으로 세면 진행 중인 턴의 나머지가 남의 턴에 붙는다.
      */
-    recordUser(text: string, mode: string): void {
+    recordUser(text: string, mode: string, auto = false): void {
         const at = this.now();
         if (!this.open) {
             this.turnSeq += 1;
@@ -161,7 +162,22 @@ export class TranscriptBuffer {
                 blocks: new Map(), frozenBlocks: new Set(), progress: null, pending: new Set(),
             };
         }
-        this.open.entries.push({ kind: 'user', turn: this.open.id, at, text, mode });
+        // 자동 이어가기(D14)만 표시를 싣는다 — 다시 연 탭이 그 말풍선에 같은 표시를 붙인다.
+        this.open.entries.push(auto
+            ? { kind: 'user', turn: this.open.id, at, text, mode, auto: true }
+            : { kind: 'user', turn: this.open.id, at, text, mode });
+    }
+
+    /**
+     * 방금 연 턴을 거둔다 — 확장이 스스로 보내려다 못 보낸 메시지(자동 이어가기). 그 턴에 사용자 항목
+     * 하나뿐일 때만 거둔다(이미 다른 것이 붙었으면 그 턴은 실제로 일어난 일이다).
+     */
+    retractUser(): boolean {
+        const t = this.open;
+        if (!t || t.entries.length !== 1 || t.entries[0].kind !== 'user') return false;
+        this.open = null;
+        this.turnSeq -= 1;
+        return true;
     }
 
     /**

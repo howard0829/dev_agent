@@ -304,7 +304,8 @@ test('전송에 성공한 메시지에만 턴 번호를 확정하고 user_messag
     ctl.setTurnCounter({ nextTurn: () => 7, confirmSent: (t) => confirmed.push(t) });
     const tab = await openTab(ctl);
     await tab.fire({ type: 'user_message', prompt: '질문', mode: 'agent' });
-    assert.strictEqual(ws.prompts[0].at(-1), 7, 'sendPrompt의 마지막 인자가 client_turn이다');
+    assert.strictEqual(ws.prompts[0][8], 7, 'sendPrompt의 아홉째 인자가 client_turn이다');
+    assert.strictEqual(ws.prompts[0][9], false, '사용자가 보낸 메시지는 auto가 아니다');
     assert.deepStrictEqual(confirmed, [7]);
 });
 
@@ -323,4 +324,118 @@ test('전송이 실패하면 번호를 쓰지 않고, 열린 턴을 끊김으로
     const snap = replay(again);
     assert.strictEqual(snap.open, null, '다시 연 탭에서 그 턴이 영원히 실행 중으로 남으면 안 된다');
     assert.deepStrictEqual(kinds(snap.history).slice(-2), ['user', 'turn_interrupted']);
+});
+
+// ── 세션 기록 Phase 2 — 복원 중 표시 · 이어가기 (설계 docs/design/client-owned-transcript.html D14·D15·D17) ──
+
+const OFFER = { active: true, auto: true, prompt: '연결이 끊겨 중단된 작업을 이어서 진행해 줘.', mode: 'chat', reason: '' };
+
+test('보내지 못한 메시지에는 실행 중 표시를 켜지 않는다 — agent_complete가 오지 않아 영영 남는다', async () => {
+    const { ctl, ws, calls } = setup();
+    ws.sendPrompt = (...args) => { ws.prompts.push(args); return false; };
+    ctl.notifyConnection(UP);
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '질문', mode: 'agent' });
+    assert.strictEqual(calls.userMessage, 0);
+    ws.sendPrompt = (...args) => { ws.prompts.push(args); return true; };
+    await tab.fire({ type: 'user_message', prompt: '다시', mode: 'agent' });
+    assert.strictEqual(calls.userMessage, 1, '보낸 메시지는 종전대로 실행 중이다');
+});
+
+test('복원 중 표시는 connection_state에 실리고, 다시 연 탭에도 간다 — 끊기면 내려간다', async () => {
+    const { ctl } = setup();
+    ctl.notifyConnection(UP);
+    const tab = await openTab(ctl);
+    ctl.setRestoring(true);
+    assert.strictEqual(tab.last('connection_state').payload.restoring, true);
+    const again = await openTab(ctl);
+    assert.strictEqual(again.last('connection_state').payload.restoring, true, '다시 연 탭도 전송을 막아야 한다');
+    ctl.notifyConnection(DOWN);
+    assert.strictEqual(tab.last('connection_state').payload.restoring, false, '끊김이 먼저 보여야 한다');
+    ctl.notifyConnection(UP);
+    ctl.setRestoring(false);
+    assert.strictEqual(tab.last('connection_state').payload.restoring, false);
+});
+
+test('자동 이어가기 — 열린 탭이 있으면 webview가 판단하도록 auto 제안을 보낸다(확장은 보내지 않는다)', async () => {
+    const { ctl, ws } = setup();
+    ctl.notifyConnection(UP);
+    const tab = await openTab(ctl);
+    ctl.setContinueOffer(OFFER);
+    assert.strictEqual(ws.prompts.length, 0, '입력창은 webview만 안다 — 확장이 보내면 타이핑과 경합한다');
+    assert.strictEqual(tab.last('continue_offer').payload.auto, true);
+    const again = await openTab(ctl);
+    assert.strictEqual(again.last('continue_offer').payload.auto, false,
+        '다시 연 탭은 제안을 스냅샷으로 받는다 — 자동 전송이 되풀이되면 안 된다');
+});
+
+test('webview가 보낸 자동 이어가기는 auto로 나가고 횟수를 0으로 되돌리지 않는다 — 다시 연 탭에 표시가 남는다', async () => {
+    const { ctl, ws, calls } = setup();
+    const noted = [];
+    ctl.setTurnCounter({ nextTurn: () => 3, confirmSent() {}, noteUserMessage: (a, m) => noted.push([a, m]) });
+    ctl.notifyConnection(UP);
+    const tab = await openTab(ctl);
+    ctl.setContinueOffer(OFFER);
+    await tab.fire({ type: 'user_message', prompt: OFFER.prompt, mode: 'chat', auto: true });
+    assert.strictEqual(ws.prompts[0][9], true, 'user_message.auto');
+    assert.strictEqual(ws.prompts[0][4], 'chat');
+    assert.deepStrictEqual(noted, [[true, 'chat']]);
+    assert.strictEqual(calls.userMessage, 1);
+    assert.strictEqual(tab.last('continue_offer').payload.active, false, '보냈으면 제안을 내린다');
+    const user = replay(await openTab(ctl)).open.entries.find((e) => e.kind === 'user');
+    assert.strictEqual(user.auto, true);
+    // 같은 제안에 대한 두 번째 auto(다른 webview · 늦은 응답)는 일반 메시지다 — 두 번 세지 않는다.
+    await tab.fire({ type: 'user_message', prompt: OFFER.prompt, mode: 'chat', auto: true });
+    assert.strictEqual(ws.prompts[1][9], false);
+});
+
+test('webview가 자동 이어가기를 하지 않으면(입력창에 글) 그 이유가 다시 연 탭의 제안에 남는다', async () => {
+    const { ctl, ws } = setup();
+    ctl.notifyConnection(UP);
+    const tab = await openTab(ctl);
+    ctl.setContinueOffer(OFFER);
+    await tab.fire({ type: 'continue_declined', reason: '입력창에 작성 중인 글이 있습니다' });
+    const again = await openTab(ctl);
+    assert.match(again.last('continue_offer').payload.reason, /입력창/);
+    await tab.fire({ type: 'user_message', prompt: OFFER.prompt, mode: 'chat', auto: true });
+    assert.strictEqual(ws.prompts[0][9], false, '거절한 뒤의 auto는 받지 않는다');
+});
+
+test('자동 이어가기 — 첨부가 남아 있으면 보내지 않고 이유와 함께 제안만', async () => {
+    const { ctl, ws } = setup();
+    ctl.notifyConnection(UP);
+    const tab = await openTab(ctl);
+    ctl.attachSnippet({ file: 'a.ts', start_line: 1, end_line: 2, text: 'x' });
+    ctl.setContinueOffer(OFFER);
+    const offer = tab.last('continue_offer').payload;
+    assert.strictEqual(offer.auto, false);
+    assert.match(offer.reason, /첨부/);
+    assert.strictEqual(ws.prompts.length, 0);
+});
+
+test('탭이 닫혀 있으면 확장이 보낸다 — 못 보내면 버퍼에 흔적을 남기지 않고 제안으로 내린다', async () => {
+    const { ctl, ws } = setup();
+    ctl.notifyConnection(UP);
+    ctl.setContinueOffer(OFFER);
+    assert.strictEqual(ws.prompts.length, 1);
+    assert.strictEqual(ws.prompts[0][9], true);
+
+    const b = setup();
+    b.ws.sendPrompt = (...args) => { b.ws.prompts.push(args); return false; };   // 끊김과 경합
+    b.ctl.notifyConnection(UP);
+    b.ctl.setContinueOffer(OFFER);
+    const tab = await openTab(b.ctl);
+    const snap = replay(tab);
+    assert.strictEqual(snap.open, null);
+    assert.deepStrictEqual(snap.history, [], '보낸 적 없는 "자동 이어가기" 말풍선·중단 표시가 남으면 안 된다');
+    assert.strictEqual(tab.last('continue_offer').payload.auto, false);
+});
+
+test('중지를 누르면 동기화에 알린다 — 그 뒤의 끊김은 자동 이어가기 대상이 아니다', async () => {
+    const { ctl } = setup();
+    let stops = 0;
+    ctl.setTurnCounter({ nextTurn: () => 1, confirmSent() {}, noteStopRequested: () => { stops += 1; } });
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'stop_request' });
+    assert.strictEqual(stops, 1);
 });

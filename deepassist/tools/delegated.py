@@ -135,7 +135,11 @@ async def _read_server_spool(session: Session, real_path: str, call_id: str) -> 
         text, truncated = await asyncio.to_thread(_read_spool_file, real_path)
     except FileNotFoundError:
         logger.warning("서버 스풀 파일 없음: %s", real_path)
-        msg = f"❌ 파일을 찾을 수 없습니다(서버 스풀): {real_path}"
+        # 복원한 대화(세션 기록 설계 Phase 2)는 스풀을 복원하지 않는다 — 이전 연결의 스풀 경로는
+        # 이미 회수됐다. 모델이 같은 경로를 다시 두드리지 않고 원래 도구로 내용을 다시 얻게 한다.
+        msg = (f"❌ 파일을 찾을 수 없습니다(서버 스풀): {real_path}\n"
+               "이전 연결의 도구 결과 스풀이라 만료됐을 수 있다 — 같은 경로를 다시 읽지 말고, "
+               "원래 도구(read·grep·bash 등)를 다시 실행해 내용을 다시 얻어라.")
         await _emit_tool_end(session, call_id, "Read", args, ok=False, preview=msg)
         return _text(msg, is_error=True)
     except OSError as e:

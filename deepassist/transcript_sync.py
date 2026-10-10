@@ -53,13 +53,19 @@ def handshake_fields() -> dict | None:
     """`session_init.transcript` — 노브가 꺼져 있으면 키 자체를 넣지 않는다(D9)."""
     if not config.TRANSCRIPT_SYNC:
         return None
-    return {
+    fields = {
         "sync": PROTOCOL_VERSION,
         "chunk_bytes": config.TRANSCRIPT_CHUNK_BYTES,
         "max_line_bytes": config.TRANSCRIPT_MAX_LINE_BYTES,
         "max_restore_bytes": config.TRANSCRIPT_RESTORE_MAX_BYTES,
         "live_interval": config.TRANSCRIPT_LIVE_INTERVAL,
     }
+    # 복원(Phase 2) — 노브가 켜져 있고 SDK가 설치돼 있을 때만 알린다(프로젝트 키를 SDK가 계산한다, D7).
+    from .transcript_restore import restore_available
+    if config.TRANSCRIPT_RESTORE and restore_available():
+        fields["restore"] = PROTOCOL_VERSION
+        fields["auto_continue"] = bool(config.TRANSCRIPT_AUTO_CONTINUE)
+    return fields
 
 
 def client_supports(meta: dict | None) -> bool:
@@ -169,6 +175,9 @@ class TranscriptSync:
         self._waiters: dict[str, asyncio.Future] = {}
         self._task: asyncio.Task | None = None
         self._live_task: asyncio.Task | None = None
+        # 지금 도는 턴의 토큰(handler의 run_task). 늦게 끝난 옛 턴의 완료 콜백이 **새 턴의** 턴 도중
+        # 동기화를 멈추거나 옛 번호로 commit하지 않게 구분한다.
+        self._turn: object | None = None
         self._rerun = False
         self._pending_commit: tuple[int | None] | None = None
         self._client_ok = False
@@ -186,10 +195,18 @@ class TranscriptSync:
                 and bridge is not None and not bridge.is_closed)
 
     # ── 예약 (모두 동기 — 기다리지 않는다) ──
-    def start_live(self) -> None:
-        """턴 시작. `LIVE_INTERVAL`마다 늘어난 줄만 보낸다(commit 없음, D13)."""
+    def start_live(self, turn: object = None) -> None:
+        """턴 시작. `LIVE_INTERVAL`마다 늘어난 줄만 보낸다(commit 없음, D13).
+
+        ⚠ 클라 광고(`_client_ok`)는 여기서 보지 않는다 — `workspace_metadata`는 접속 1~2초 뒤에
+          오는데, 재접속 직후 곧바로 보낸 턴(끊김 직후 = D13이 가장 필요한 순간)이 그 사이에
+          시작하면 턴 도중 동기화가 끝까지 없게 된다. 광고는 tick마다 본다.
+        """
+        self._turn = turn
         self.stop_live()
-        if not self.active or config.TRANSCRIPT_LIVE_INTERVAL <= 0:
+        bridge = self.session.bridge
+        if (not config.TRANSCRIPT_SYNC or config.TRANSCRIPT_LIVE_INTERVAL <= 0
+                or bridge is None or bridge.is_closed):
             return
         self._live_task = asyncio.get_running_loop().create_task(self._live_loop())
 
@@ -198,15 +215,25 @@ class TranscriptSync:
             self._live_task.cancel()
             self._live_task = None
 
-    def on_turn_done(self, client_turn: int | None, epoch: int) -> None:
+    def on_turn_done(self, client_turn: int | None, epoch: int, turn: object = None) -> None:
         """handler `run_task`의 완료 콜백 — 정상·예외·취소·중지 어느 경로든 정확히 한 번.
 
-        태스크가 **실제로 끝난 뒤**(aclose·종합 쿼리 완료 후)라 파일이 완결돼 있다. 새로고침이나
-        연결 종료 뒤에 온 옛 턴의 콜백은 세대가 달라 무시한다.
+        태스크가 **실제로 끝난 뒤**(aclose·종합 쿼리 완료 후)라 파일이 완결돼 있다.
+        - 새로고침·연결 종료 뒤에 온 옛 턴의 콜백은 세대가 달라 **아무것도 하지 않는다** — 세대를
+          먼저 본다(턴 도중 동기화를 멈추는 것도 세대 검사 뒤다).
+        - 중지된 턴의 정리가 늦어 **다음 턴이 이미 시작했으면**(handler `_drain_retired`의 상한 초과)
+          그 턴의 동기화를 멈추지 않고, 옛 번호의 commit도 보내지 않는다 — 그 commit은 다음 턴의
+          진행분까지 committed로 올려 "commit 뒤의 바이트 = 중단된 턴"(복원 D14)을 깨뜨린다.
+          그 구간은 다음 턴의 commit이 덮는다.
         """
-        self.stop_live()
         if epoch != self.epoch:
             return
+        # 소유 턴이 아니면 무시한다 — 다음 턴이 이미 끝나 `_turn`이 비었어도 마찬가지다(옛 번호의 commit은
+        # 클라의 committed_turn을 뒤로 돌린다, 2026-10-10 검증).
+        if turn is not None and turn is not self._turn:
+            return
+        self.stop_live()
+        self._turn = None
         self.schedule(client_turn)
 
     def schedule(self, client_turn: int | None) -> None:
@@ -225,9 +252,11 @@ class TranscriptSync:
     async def _live_loop(self) -> None:
         while True:
             await asyncio.sleep(config.TRANSCRIPT_LIVE_INTERVAL)
-            if not self.active:
+            bridge = self.session.bridge
+            if bridge is None or bridge.is_closed:
                 return
-            self._kick()
+            if self.active:                    # 클라 광고가 늦게 와도 다음 tick부터 보낸다
+                self._kick()
 
     # ── 수신 ──
     def resolve(self, payload: dict) -> bool:
@@ -237,6 +266,11 @@ class TranscriptSync:
             return False
         fut.set_result(payload)
         return True
+
+    def seed(self, sid: str, size: int) -> None:
+        """복원 직후 — 클라가 이미 가진 바이트까지를 확인된 오프셋으로 둔다(이어서 덧붙인다)."""
+        self.offsets[(sid, "")] = size
+        self._stopped.pop((sid, ""), None)
 
     # ── 정리 (동기 — 종료 경로에 await를 늘리지 않는다) ──
     def reset(self) -> None:
@@ -308,12 +342,15 @@ class TranscriptSync:
             return
         main_size = self.offsets.get((main, ""), 0) if main else 0
         too_large = bool(main) and main_size > config.TRANSCRIPT_RESTORE_MAX_BYTES
+        # 메인 기록의 동기화를 멈췄으면(큰 줄 · 깨진 UTF-8 · 클라 쓰기 실패) 클라 사본은 그 앞까지다 —
+        # 그것으로 복원하면 이후 턴이 조용히 빠진다. 복원 불가로 알린다(설계 §09). 서브에이전트 파일은 무관(D8).
+        main_stopped = self._stopped.get((main, "")) if main else None
         await self.session.bridge.send(MT.SDK_TRANSCRIPT_COMMIT, {
             "client_turn": commit[0],
             "resume_session_id": main or "",
             "complete": not reason,
-            "restorable": bool(main) and not too_large,
-            "reason": reason or ("too_large" if too_large else ""),
+            "restorable": bool(main) and not too_large and not main_stopped,
+            "reason": main_stopped or reason or ("too_large" if too_large else ""),
             "files": [{"session_id": sid, "subpath": sp, "size": off}
                       for (sid, sp), off in self.offsets.items() if sid not in self._excluded],
         })

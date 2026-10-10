@@ -49,7 +49,24 @@
   ⚠ 개행으로 끝난 줄만 보내고 줄을 **건너뛰지 않는다**(큰 줄·깨진 UTF-8은 그 파일을 멈춘다) —
   기록의 줄은 서로를 가리킨다. 문제 줄 **앞의 정상 줄은 먼저 보낸다**(테스트가 실제로 잡은 결함).
   ⚠ 로그에 줄 본문을 남기지 않는다. 고정: `tests/test_transcript_sync.py` · `tests/test_transcript_handler.py`.
+  ⚠ 턴 도중 동기화는 **소유 턴**을 기억한다(`start_live(turn)`) — 중지한 옛 턴의 완료 콜백이 다음 턴의
+  동기화를 멈추고 옛 번호로 commit하던 결함이 있었다. 루프는 클라 광고 전에도 시작하고 주기마다 광고를 본다.
   설계: [`docs/design/client-owned-transcript.html`](../docs/design/client-owned-transcript.html)
+- `transcript_restore.py` — **세션 기록 복원**(Phase 2, 노브 `DEEPASSIST_TRANSCRIPT_RESTORE` 기본 꺼짐).
+  클라가 올린 줄을 검증해 표준 위치에 다시 쓰고 기존 resume 경로를 탄다(D2). 블로킹 IO라 handler가
+  `to_thread`로 부른다. 되돌리면 안 되는 것:
+  ⚠ **경로는 서버가 계산한다**(SDK `project_key_for_directory(AGENT_CWD)`, D7) — 클라 값을 쓰지 않는다.
+  2026-10-10 라이브 확인(SDK 0.2.165)으로 실제 CLI 위치와 같음을 확인했다.
+  ⚠ 대상이 이미 있으면 **덮어쓰지 않는다**(`exists`) — 주인을 확인할 수 없다. 붙이기는 배타적이다.
+  ⚠ 복원 가능 판정은 **설치 버전**으로 한다(`_SDK_MIN_FOR_RESTORE` = `requirements.txt` 하한). 패키지
+  존재만 보면 0.1.50 같은 옛 설치본이 광고한 뒤 import에서 터져 그 연결의 수신 루프가 죽는다.
+  ⚠ **기동 정리(`sweep_orphans`)는 인스턴스 잠금(`acquire_instance_lock`, `flock`)을 쥔 인스턴스만** 한다 —
+  같은 `AGENT_CWD`의 다른 인스턴스(개발·스테이징)의 살아 있는 기록을 지울 수 있었다. 잠금은 `app.state`가 쥔다.
+  이 버전 미만 인스턴스와의 공유는 여전히 .env.sample의 전제다. SYNC·RESTORE를 모두 켰을 때만 돈다.
+  ⚠ commit의 `restorable`은 **메인 기록의 동기화가 멈췄으면 거짓**이다(`transcript_sync`) — 클라 사본이 그 앞까지라
+  복원하면 이후 턴이 조용히 빠진다.
+  ⚠ 복원 뒤 첫 턴의 중단 안내(`INTERRUPTED_TURN_NOTE`)에서 "상태를 먼저 확인하라"를 빼지 말 것 —
+  위임 도구는 멱등하지 않다(ADR-0007). 고정: `tests/test_transcript_restore.py`.
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_IDENTITY` + `DEEPASSIST_TOOL_GUIDE`). 제품 정체성
   각인 / 위임 도구 사용법·슬래시 경로·RAG 근거 규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에
   덧붙인다. ⚠ 정체성은 **preset `claude_code` + append**로만 덮는다 — preset을 교체하면 프리셋의

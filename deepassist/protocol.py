@@ -22,6 +22,10 @@ class MessageType:
     # 세션 기록 동기화의 확인응답(docs/design/client-owned-transcript.html §06). 서버가 보낸
     # `sdk_transcript_append`의 id로 짝을 맞춘다. 위임 왕복(bridge.request)과 대기표가 따로다(D5).
     SDK_TRANSCRIPT_ACK = "sdk_transcript_ack"
+    # 세션 기록 복원(Phase 2) — 재접속한 클라가 보존본을 올린다: begin → chunk×N → end.
+    SDK_TRANSCRIPT_RESTORE_BEGIN = "sdk_transcript_restore_begin"
+    SDK_TRANSCRIPT_RESTORE_CHUNK = "sdk_transcript_restore_chunk"
+    SDK_TRANSCRIPT_RESTORE_END = "sdk_transcript_restore_end"
     # 설정 패널 모델 목록. 출처는 LiteLLM(`model_name`)이며 payload.provider로 그룹을 고른다.
     FETCH_MODELS = "fetch_models"
     # 구 이름 — 프로바이더별 직접 조회 시절의 잔재. 구버전 vsix 호환을 위해 계속 처리한다.
@@ -60,6 +64,7 @@ class MessageType:
     # 무시하지만, 확인응답을 기다리며 시간을 허비하지 않도록 광고를 확인한다 — 설계 §18 P1).
     SDK_TRANSCRIPT_APPEND = "sdk_transcript_append"
     SDK_TRANSCRIPT_COMMIT = "sdk_transcript_commit"
+    SDK_TRANSCRIPT_RESTORE_RESULT = "sdk_transcript_restore_result"
 
 
 # ── payload 빌더 ───────────────────────────────────────────────────────────────

@@ -23,6 +23,7 @@ from .llm import registry as llm_registry
 from .llm.env import AgentEnvSpec, MissingCredential, build_agent_env, redact_env
 from . import env_notes
 from .env_notes import session_context_note
+from .transcript_restore import INTERRUPTED_TURN_NOTE
 from .subagent import (
     _SUBAGENT_COLLECT_MAX_SECONDS,
     _SUBAGENT_HARVEST_TOOLS, _SUBAGENT_READ_TOOLS, _SUBAGENT_TOOL_NAMES,
@@ -167,6 +168,13 @@ _ERROR_HINTS: tuple[tuple[str, tuple[str, ...], str], ...] = (
      "프레임 상한) 스트림이 깨진 경우입니다. 읽는 범위를 좁혀 다시 시도하고"
      "(read는 파일 일부만 · grep은 include로 범위 축소 · glob은 하위 폴더로), "
      "**새 대화로 시작하세요** — 같은 대화를 이어가면 직전 히스토리를 매 턴 다시 보냅니다."),
+    # 복원(Phase 2)·연결 간 resume에서 서버에 그 세션 기록이 없다 — CLI가 resume을 거절한다.
+    # 실측 원문(설계 §12 S4 음성 대조, CLI 2.1.294): "No conversation found with session ID: <sid>".
+    # run()이 이 코드를 보면 resume 대상을 비워 다음 메시지가 새 대화로 시작한다.
+    ("resume_not_found",
+     ("no conversation found",),
+     "이전 대화 기록을 서버에서 찾지 못해 이어가지 못했습니다 — 이 메시지부터 새 대화로 처리합니다. "
+     "같은 요청을 다시 보내 주세요."),
     ("llm_budget_exceeded",
      ("insufficient_quota", "exceeded your current quota", "billing", "budget"),
      "예산·쿼터가 소진되었습니다 — 사용 중인 API Key의 잔액/한도를 확인하세요."),
@@ -462,6 +470,13 @@ class Orchestrator:
                          "찾아라(path 생략 시 워크스페이스 루트에서 검색). 찾지 못하면 다른 경로를 "
                          "추측하지 말고 존재하지 않는다는 사실을 사용자에게 알려라.")
 
+        # 복원한 기록이 중단된 턴을 포함한다 — 복원 뒤 첫 턴에 **한 번** 알린다(설계 D14).
+        # 자동 이어가기든 사용자가 직접 보낸 메시지든 같다. 모델이 상태를 확인하지 않고 같은
+        # 수정을 다시 적용하는 것을 막는 유일한 장치다(위임 도구는 멱등하지 않다 — ADR-0007).
+        if session.restored_interrupted:
+            parts.insert(0, INTERRUPTED_TURN_NOTE)
+            session.restored_interrupted = False
+
         parts.append(prompt)
         return "\n\n".join(p for p in parts if p)
 
@@ -650,6 +665,10 @@ class Orchestrator:
             # 확정 가능한 원인만 사람 말로 덧붙인다. 예외 원문(타입명 포함)은 **지우지 않는다** —
             # 분류가 틀렸거나 미분류일 때 유일한 진단 단서다.
             code, hint = _classify_agent_error(e)
+            if code == "resume_not_found":
+                # 그 세션 id로는 다시 이어갈 수 없다 — 다음 메시지는 새 대화로(설계 §07).
+                session.sdk_session_id = None
+                session.restored_interrupted = False
             detail = f"{type(e).__name__}: {e}"
             await session.send(MT.ERROR, {
                 "code": code,
@@ -1077,7 +1096,16 @@ class Orchestrator:
             is_error = bool(getattr(msg, "is_error", False))
             if is_error or (subtype is not None and subtype != "success"):
                 raw = str(getattr(msg, "result", "") or "")
+                # CLI는 실행 오류 원문을 `result`가 아니라 `errors` 배열에 싣기도 한다(CLI 2.1.283 실측:
+                # resume 실패 "No conversation found…"). 둘 다 읽어야 resume_not_found가 갈린다.
+                errors = getattr(msg, "errors", None)
+                if isinstance(errors, (list, tuple)) and errors:
+                    extra = " | ".join(str(x) for x in errors[:5])
+                    raw = f"{raw} | {extra}" if raw else extra
                 code, hint = _classify_error_text(f"{subtype} {raw}")
+                if code == "resume_not_found":        # 예외 경로와 같은 처리 — 다음 메시지는 새 대화로
+                    session.sdk_session_id = None
+                    session.restored_interrupted = False
                 if not hint:
                     hint = _RESULT_ERROR_HINTS.get(str(subtype), "")
                 detail = f"ResultMessage(subtype={subtype}): {raw[:500] or '(본문 없음)'}"

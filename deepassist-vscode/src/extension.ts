@@ -132,13 +132,18 @@ export async function activate(context: vscode.ExtensionContext) {
     await migrateLegacySettings(context, logger);
     await migrateToProviderScopedSettings(context, logger);
 
-    // ── 세션 기록(트랜스크립트) 클라 보존 — docs/design/client-owned-transcript.html (Phase 1) ──
+    // ── 세션 기록(트랜스크립트) 클라 보존 — docs/design/client-owned-transcript.html ──
     // 서버가 복제해 보내는 SDK 세션 기록을 확장 전역 저장소에 둔다(D11 — 워크스페이스에 두면 git
-    // 작업 트리를 오염시킨다). 복원(Phase 2)은 아직 없다 — 재접속하면 맥락이 초기화됐다고 알린다.
+    // 작업 트리를 오염시킨다). 재접속하면 그 기록을 올려 이전 대화를 복원하고(Phase 2), 중단된
+    // 턴이면 안전장치(D17)를 통과할 때 이어가기 메시지를 스스로 보낸다(D14).
     const transcriptSync = new SdkTranscriptSync({
         store: new SdkTranscriptStore(path.join(context.globalStorageUri.fsPath, 'transcripts')),
         sendAck: (id, ack) => { wsClient.send('sdk_transcript_ack', id, ack as any); },
+        send: (type, id, payload) => wsClient.send(type as any, id, payload),
         postToChat: (m) => chatController.postMessage(m as any),
+        setRestoring: (on) => chatController.setRestoring(on),
+        offerContinue: (offer) => chatController.setContinueOffer(offer),
+        status: (text) => { vscode.window.setStatusBarMessage(text, 8000); },
         log: (m) => logger.log(m),
         settings: () => {
             const c = vscode.workspace.getConfiguration('gtas.transcript');
@@ -146,6 +151,7 @@ export async function activate(context: vscode.ExtensionContext) {
                 enabled: c.get<boolean>('enabled', true) !== false,
                 retentionDays: Math.max(0, Number(c.get<number>('retentionDays', 3)) || 0),
                 maxTotalMb: Math.max(0, Number(c.get<number>('maxTotalMb', 500)) || 0),
+                autoContinue: c.get<boolean>('autoContinue', true) !== false,
             };
         },
         serverUrl: wsUrl || serverUrl,
@@ -154,6 +160,7 @@ export async function activate(context: vscode.ExtensionContext) {
     });
     wsClient.on('sdk_transcript_append', (msg) => transcriptSync.onAppend(msg.payload as any));
     wsClient.on('sdk_transcript_commit', (msg) => transcriptSync.onCommit(msg.payload as any));
+    wsClient.on('sdk_transcript_restore_result', (msg) => transcriptSync.onRestoreResult(msg.payload));
     // 보존 정책(마지막 갱신 후 3일 · 총량) — 기동 시와 6시간마다.
     void transcriptSync.prune();
     const transcriptPruneTimer = setInterval(() => { void transcriptSync.prune(); }, 6 * 3600 * 1000);
@@ -278,6 +285,8 @@ export async function activate(context: vscode.ExtensionContext) {
     wsClient.on('agent_complete', (msg) => {
         chatController.postMessage(msg);
         statusBar.setIdle();
+        // 끊김 없이 끝났다(정상·중지·오류) — 중단 표시와 자동 이어가기 횟수를 지운다(D17 ①·③).
+        transcriptSync.onTurnCompleted();
         // 턴이 끝났다 — 설치는 끝났는데 미뤄 둔 리로드 제안이 있으면 지금 한다.
         void updateNotifier.notifyTurnIdle();
         // git.refresh는 호출하지 않음 — git 저장소 없는 워크스페이스에서 VSCode Git
@@ -289,9 +298,12 @@ export async function activate(context: vscode.ExtensionContext) {
 
     wsClient.on('session_init', (msg) => {
         chatController.setApps(msg.payload.apps || []);
-        chatController.postMessage(msg);
-        // 새 서버 세션 — 복원이 없는 지금은 이전 대화의 맥락이 사라졌다고 채팅에 남긴다(설계 §08).
+        // 새 서버 세션 — 이전 대화를 복원하거나(Phase 2), 할 수 없으면 맥락이 초기화됐다고 남긴다.
+        // ⚠ `session_init`을 webview에 보내기 **전에** 부른다. 복원이면 여기서 `restoring`을 세우는데,
+        //   webview는 `session_init`을 받는 순간 전송을 허용하므로 순서가 뒤집히면 그 사이에 보낸
+        //   메시지가 복원보다 먼저 나간다(서버가 late로 복원을 거절한다).
         transcriptSync.onSessionInit(msg.payload);
+        chatController.postMessage(msg);
         // 확장 자동 업데이트 — 서버가 게시한 vsix가 지금 설치본보다 새로우면 알린다.
         // 폴링하지 않는 이유: 접속·재접속마다 이 핸드셰이크가 오므로 그것으로 충분하다(ADR-0008).
         void updateNotifier.handleSessionInit(msg.payload);
@@ -332,6 +344,9 @@ export async function activate(context: vscode.ExtensionContext) {
     });
 
     wsClient.onConnectionChange((info) => {
+        // ⚠ statusBar보다 먼저 — 끊기면 statusBar가 실행 중을 푼다. 실행 중에 끊긴 턴은 세션 기록에
+        //   "끊김으로 중단됨"으로 적어야 자동 이어가기 대상이 된다(D17 ①).
+        transcriptSync.onConnection(info, statusBar.isRunning());
         statusBar.setConnected(info.connected);
         chatController.notifyConnection(info);
         // 연결이 끊기면(재연결·서버 종료) 이 세션이 시키던 위임 도구를 전부 중단한다.

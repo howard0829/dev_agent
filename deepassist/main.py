@@ -15,11 +15,12 @@ from fastapi import FastAPI, HTTPException, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from . import __version__, client_dist, config
+from . import __version__, client_dist, config, transcript_restore
 from .subagent import installed_sdk_version, sdk_version_warning
 from .serverload import ServerLoad
 from .ws.access_log import RepeatSuppressor
 from .ws.handler import WSHandler
+from .ws.registry import SessionRegistry
 from .ws.session import prune_agent_cwd
 
 logger = logging.getLogger(__name__)
@@ -110,6 +111,30 @@ async def lifespan(app: FastAPI):
     app.state.load = ServerLoad()
     # 접속 로그 반복 억제기도 같은 취급 — 접속을 가로질러 세므로 세션에 둘 수 없다.
     app.state.access_log = RepeatSuppressor()
+    # 세션 id의 소유 연결 — 복원이 옛 연결을 퇴거하고 정리를 기다리는 근거(세션 기록 설계 D6).
+    app.state.registry = SessionRegistry()
+    # 비정상 종료로 남은 세션 기록·복원 임시 파일 정리(설계 O5). 복원이 켜진 배포에서만 —
+    # 같은 AGENT_CWD를 쓰는 인스턴스는 하나라는 전제를 .env.sample에 적었다. SDK import가 있어 스레드에서.
+    app.state.instance_lock = None
+    restore_on = config.TRANSCRIPT_SYNC and config.TRANSCRIPT_RESTORE
+    if restore_on and not transcript_restore.restore_available():
+        # 켰는데 SDK가 하한 미만이면 광고하지 않는다 — 운영자가 왜 안 되는지 알 수 있게 남긴다.
+        logger.warning("DEEPASSIST_TRANSCRIPT_RESTORE=1이지만 claude-agent-sdk가 %s 미만이라 복원을 "
+                       "광고하지 않는다(설치본 %s) — requirements.txt 하한으로 올릴 것",
+                       ".".join(map(str, transcript_restore._SDK_MIN_FOR_RESTORE)),
+                       installed_sdk_version() or "없음")
+    elif restore_on:
+        # 기동 정리는 이 디렉토리의 **유일한** 인스턴스일 때만 — 잠금을 못 얻으면 다른 인스턴스의 살아
+        # 있는 세션 기록을 지울 수 있다(2026-10-10 검증). 정리를 건너뛸 뿐 복원은 그대로 동작한다.
+        try:
+            app.state.instance_lock = await asyncio.to_thread(transcript_restore.acquire_instance_lock)
+            if app.state.instance_lock is None:
+                logger.warning("같은 AGENT_CWD를 쓰는 다른 DeepAssist 인스턴스가 잠금을 쥐고 있어 기동 시 "
+                               "세션 기록 정리를 건너뛴다 — 인스턴스마다 DEEPASSIST_AGENT_CWD를 따로 둘 것")
+            else:
+                await asyncio.to_thread(transcript_restore.sweep_orphans, config.TRANSCRIPT_EVICT_TIMEOUT)
+        except Exception:  # noqa: BLE001 — 정리는 부가 기능이다. 기동을 막지 않는다
+            logger.exception("기동 시 세션 기록 정리 실패")
     asyncio.get_running_loop().set_exception_handler(_loop_exception_handler)
     lag_task: asyncio.Task | None = None
     if config.LOOP_LAG_INTERVAL > 0 and config.LOOP_LAG_WARN > 0:
@@ -123,6 +148,9 @@ async def lifespan(app: FastAPI):
             lag_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await lag_task
+        if app.state.instance_lock is not None:      # 프로세스 종료로도 풀리지만 명시적으로 놓는다
+            with contextlib.suppress(OSError):
+                app.state.instance_lock.close()
         logger.info("DeepAssist 종료")
 
 
@@ -139,7 +167,7 @@ app.add_middleware(
 @app.websocket("/ws")
 async def ws_endpoint(websocket: WebSocket):
     await WSHandler(websocket, websocket.app.state.load,
-                    websocket.app.state.access_log).handle()
+                    websocket.app.state.access_log, websocket.app.state.registry).handle()
 
 
 @app.get("/api/health")

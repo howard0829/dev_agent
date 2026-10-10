@@ -27,6 +27,9 @@ from ..protocol import decode, encode
 from .bridge import AsyncBridge, is_disconnect
 from ..serverload import ServerLoad
 from ..transcript_sync import handshake_fields as transcript_handshake_fields
+from .. import transcript_restore
+from ..transcript_restore import RestoreError, Upload
+from .registry import EVICT_CLOSE_CODE, SessionRegistry
 from .access_log import RepeatSuppressor
 from .session import Session
 
@@ -350,14 +353,166 @@ def _log_client_version(payload: dict, manifest: dict | None) -> None:
                 f" (게시본 v{latest})" if latest else "")
 
 
+def _restore_queue_cap() -> int:
+    """퇴거 대기 중 메모리에 쌓을 수 있는 복원 프레임 수 — 복원 상한을 조각 크기로 나눈 값의 두 배(+끝 1)."""
+    return 2 * max(1, config.TRANSCRIPT_RESTORE_MAX_BYTES // max(1, config.TRANSCRIPT_CHUNK_BYTES)) + 1
+
+
+class _RestoreJob:
+    """연결 하나의 진행 중인 복원 1건. `handle()`의 지역 변수가 소유한다(연결 단위 상태)."""
+
+    def __init__(self, rid: str, sid: str) -> None:
+        self.rid = rid
+        self.sid = sid
+        self.frames: asyncio.Queue = asyncio.Queue()   # 조각·끝 — 상한은 복원 최대 바이트(클라가 지킨다)
+        self.task: asyncio.Task | None = None
+        self.up: Upload | None = None
+        self.finishing = False
+
+
 class WSHandler:
-    def __init__(self, websocket: WebSocket, load: ServerLoad, access_log: RepeatSuppressor):
+    def __init__(self, websocket: WebSocket, load: ServerLoad, access_log: RepeatSuppressor,
+                 registry: SessionRegistry):
         self.ws = websocket
-        # 부하 게이지·접속 로그 억제기는 app.state가 소유한다 — 여기서 만들지도, 전역에서 꺼내
-        # 오지도 않는다. 폴백을 두지 않는 것이 의도다: 주입이 빠지면 부팅 직후 첫 접속에서
-        # 즉시 드러난다.
+        # 부하 게이지·접속 로그 억제기·세션 등록부는 app.state가 소유한다 — 여기서 만들지도,
+        # 전역에서 꺼내 오지도 않는다. 폴백을 두지 않는 것이 의도다: 주입이 빠지면 부팅 직후 첫
+        # 접속에서 즉시 드러난다.
         self.load = load
         self.access_log = access_log
+        self.registry = registry
+
+    async def _close_quietly(self, code: int, reason: str) -> None:
+        with contextlib.suppress(Exception):
+            await self.ws.close(code=code, reason=reason)
+
+    # ── 세션 기록 복원 (설계 docs/design/client-owned-transcript.html §07 복원 상태 기계) ──
+    async def _restore_result(self, bridge: AsyncBridge, rid: str, ok: bool, reason: str = "",
+                              sid: str = "", size: int = 0) -> None:
+        if not ok:
+            logger.warning("세션 기록 복원 거절 — 사유 %s (세션 %s)", reason, sid or "-")
+        await bridge.send(MT.SDK_TRANSCRIPT_RESTORE_RESULT, {
+            "id": rid, "ok": ok, "resume_session_id": sid if ok else "", "size": size,
+            "reason": reason})
+
+    async def _restore_begin(self, session: Session, payload: dict,
+                             busy: bool) -> Upload | None:
+        rid = str(payload.get("id", ""))
+        sid = str(payload.get("session_id", ""))
+        bridge = session.bridge
+        if not (config.TRANSCRIPT_SYNC and config.TRANSCRIPT_RESTORE
+                and transcript_restore.restore_available()):
+            await self._restore_result(bridge, rid, False, "disabled", sid)
+            return None
+        if busy or session.sdk_session_id:
+            # 이 연결에서 이미 턴이 돌았거나 resume 대상이 있다 — 새 대화를 덮지 않는다.
+            await self._restore_result(bridge, rid, False, "late", sid)
+            return None
+        try:
+            # 순수 전제(형식·합계·상한)는 퇴거 **전에** 본다 — 잘못된 요청 하나로 살아 있는 옛 연결을
+            # 닫으면 안 된다(설계 §07 순서, 2026-10-10 검증에서 발견).
+            transcript_restore.validate_begin(sid, payload.get("total_bytes"), payload.get("total_lines"))
+        except RestoreError as e:
+            await self._restore_result(bridge, rid, False, e.reason, sid)
+            return None
+        why = await self.registry.evict(sid, session.id, config.TRANSCRIPT_EVICT_TIMEOUT)
+        if why:
+            await self._restore_result(bridge, rid, False, why, sid)
+            return None
+        try:
+            up = await asyncio.to_thread(
+                transcript_restore.open_upload, rid, sid, payload.get("total_bytes"),
+                payload.get("total_lines"), bool(payload.get("partial")), session.id)
+        except RestoreError as e:
+            await self._restore_result(bridge, rid, False, e.reason, sid)
+            return None
+        except OSError as e:
+            logger.warning("복원 임시 파일을 열지 못했다: %s", e)
+            await self._restore_result(bridge, rid, False, "io_error", sid)
+            return None
+        logger.info("세션 기록 복원 시작 — 세션 %s · %s바이트 · %s줄%s", sid, up.total_bytes,
+                    up.total_lines, " · 중단된 턴 포함" if up.partial else "")
+        return up
+
+    async def _restore_abort(self, session: Session, up: Upload, reason: str) -> None:
+        await asyncio.to_thread(transcript_restore.abort_upload, up)
+        await self._restore_result(session.bridge, up.rid, False, reason, up.sid)
+
+    async def _restore_chunk(self, session: Session, payload: dict, up: Upload | None) -> Upload | None:
+        if up is None or str(payload.get("id", "")) != up.rid:
+            return up                      # 이미 거절된 복원의 늦은 조각 — 무시
+        try:
+            await asyncio.to_thread(transcript_restore.write_chunk, up,
+                                    payload.get("seq"), payload.get("lines"))
+            return up
+        except RestoreError as e:
+            await self._restore_abort(session, up, e.reason)
+        except OSError as e:
+            logger.warning("복원 조각을 쓰지 못했다: %s", e)
+            await self._restore_abort(session, up, "io_error")
+        return None
+
+    async def _restore_end(self, session: Session, payload: dict, up: Upload | None) -> None:
+        if up is None or str(payload.get("id", "")) != up.rid:
+            return
+        try:
+            size = await asyncio.to_thread(transcript_restore.finish_upload, up, payload.get("chunks"))
+        except RestoreError as e:
+            await self._restore_result(session.bridge, up.rid, False, e.reason, up.sid)
+            return
+        except OSError as e:
+            logger.warning("복원 파일을 붙이지 못했다: %s", e)
+            await self._restore_result(session.bridge, up.rid, False, "io_error", up.sid)
+            return
+        # 이후는 지금의 resume 경로 그대로다(D2) — resume 대상 · 회수 대상 · 등록부 소유 · 동기화 시작점.
+        session.note_sdk_session(up.sid)
+        session.transcript_sync.seed(up.sid, size)
+        session.restored_interrupted = up.partial
+        logger.info("세션 기록 복원 완료 — 세션 %s · %d바이트", up.sid, size)
+        await self._restore_result(session.bridge, up.rid, True, "", up.sid, size)
+
+    async def _run_restore(self, session: Session, job: "_RestoreJob", begin: dict, busy: bool) -> None:
+        """복원 1건을 수신 루프 **밖에서** 처리한다. 퇴거 대기(최대 `TRANSCRIPT_EVICT_TIMEOUT`) 동안에도
+        수신 루프는 ping·중지·조각을 계속 받는다 — 루프가 여기서 멈추면 앱 ping이 막혀 클라가 연결을
+        죽은 것으로 보고, 조각 프레임이 쌓여 프로토콜 pong까지 밀린다(2026-10-10 검증)."""
+        try:
+            up = await self._restore_begin(session, begin, busy)
+            job.up = up
+            while up is not None:
+                mtype, payload = await job.frames.get()
+                if mtype == MT.SDK_TRANSCRIPT_RESTORE_CHUNK:
+                    up = await self._restore_chunk(session, payload, up)
+                    job.up = up
+                else:
+                    job.finishing = True       # 붙이기는 취소하지 않는다 — 아래 `_restore_stop`
+                    await self._restore_end(session, payload, up)
+                    job.up = None
+                    return
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — 분류되지 않은 실패. 트레이스백을 남기고 클라에 알린다
+            logger.exception("세션 기록 복원 처리 오류 (세션 %s)", job.sid or "-")
+            if job.up is not None:
+                await asyncio.to_thread(transcript_restore.abort_upload, job.up)
+                job.up = None
+            await self._restore_result(session.bridge, job.rid, False, "server_error", job.sid)
+
+    async def _restore_stop(self, session: Session, job: "_RestoreJob | None", reason: str) -> None:
+        """진행 중인 복원을 멈춘다(새 메시지 · 새 복원 · 새로고침).
+
+        붙이기 단계(`finishing`)면 **끝나기를 기다린다** — 취소하면 스레드의 `os.link`가 뒤늦게 대상을
+        만들고 등록(`note_sdk_session`)은 빠져 그 파일이 회수되지 않는다. 그 복원은 성공으로 남는다.
+        """
+        if job is None or job.task.done():
+            return
+        if job.finishing:
+            await asyncio.wait({job.task})
+            return
+        job.task.cancel()
+        await asyncio.wait({job.task})     # 예외를 올리지 않는다 — 이 코루틴의 취소는 그대로 전파된다
+        if job.up is not None:
+            await asyncio.to_thread(transcript_restore.abort_upload, job.up)
+            job.up = None
+        await self._restore_result(session.bridge, job.rid, False, reason, job.sid)
 
     async def _reject(self, message: str) -> None:
         """거절 통지 + 종료. 프레임이 안 나가도 close는 반드시 한다 — 게이트가 열리면 안 된다."""
@@ -390,6 +545,27 @@ class WSHandler:
         orchestrator = Orchestrator()
         run_task: asyncio.Task | None = None
         retired: list[asyncio.Task] = []    # 중지되어 뒤에서 정리 중인 실행 태스크
+        restore_job: _RestoreJob | None = None    # 진행 중인 세션 기록 복원(Phase 2) — 연결 단위
+
+        handler_task = asyncio.current_task()
+        in_loop = False                     # 수신 루프 안인가 — finally에 들어간 뒤에는 취소하지 않는다
+        evicted = False
+
+        def _evict() -> None:
+            # 같은 세션 id를 다른 연결(같은 사번)이 복원한다. 실행 태스크를 **먼저** 취소해 정리를
+            # 병행시키고 소켓을 닫는다(설계 §18 L4). 등록부가 이 연결의 detach를 기다린다.
+            nonlocal evicted
+            evicted = True
+            if run_task is not None and not run_task.done():
+                run_task.cancel()
+            asyncio.get_running_loop().create_task(
+                self._close_quietly(EVICT_CLOSE_CODE, "evicted"))
+            # ⚠ 닫기만으로는 수신 루프가 깨어나지 않는다 — 닫기 핸드셰이크는 상대가 응답해야 끝나고,
+            #   half-open이면 ping 시간 초과(수십 초)까지 기다린다. 그동안 detach가 없어 복원은 busy로
+            #   실패한다(2026-10-10 실측: SIGSTOP한 옛 클라 → 10s 뒤 busy). 이 연결의 핸들러를 직접
+            #   취소해 곧바로 정리(finally)로 보낸다.
+            if in_loop and handler_task is not None and not handler_task.done():
+                handler_task.cancel()
 
         init_payload: dict = {
             "config": {
@@ -422,7 +598,12 @@ class WSHandler:
         # ⚠ 증가는 **try 바로 앞**이다. accept~여기 사이에서 던지면 애초에 세지 않으므로
         #   증감 짝이 맞고, 여기를 지났다면 아래 finally가 반드시 내린다.
         self.load.session_opened()
+        # 등록부 등록도 **try 바로 앞** — 사이에 await가 있으면 거기서 던질 때 finally의 detach가
+        # 돌지 않아 항목이 남는다(그 클로저가 세션·소켓을 붙든다).
+        session.registry = self.registry
+        self.registry.attach(session.id, _evict, identity.get("emp_no", ""))
         try:
+            in_loop = True
             while True:
                 data = await self.ws.receive_json()
                 mtype, payload = decode(data)
@@ -453,8 +634,14 @@ class WSHandler:
                     # 직전에 중지된 실행이 아직 정리 중이면(SDK aclose 등) 잠깐 기다린다.
                     # 중지 응답 자체는 이미 즉시 나갔으므로 사용자가 체감하는 지연은 없고,
                     # 같은 세션에 SDK query가 겹치는 것만 피한다.
+                    # 복원 도중 메시지 — 복원을 버리고 새 대화로 시작한다(설계 §07). 붙이기 단계면
+                    # 끝나기를 기다리고, 그 복원은 성공으로 남는다(이 메시지가 복원된 대화를 잇는다).
+                    await self._restore_stop(session, restore_job, "interrupted")
                     await _drain_retired(retired)
                     session.update_from_user_message(payload)
+                    if payload.get("auto"):
+                        logger.info("자동 이어가기 턴 — 복원된 대화의 중단된 작업 (세션 %s)",
+                                    session.sdk_session_id or "-")
                     prompt = payload.get("prompt", "")
                     run_task = asyncio.create_task(
                         orchestrator.run(session, prompt))
@@ -466,9 +653,9 @@ class WSHandler:
                     # ⚠ 예약 지점은 이 완료 콜백이다(run() 안이 아니다): 중지·예외·취소 어느
                     #   경로든 aclose·종합 쿼리까지 **실제로 끝난 뒤** 정확히 한 번 발화한다.
                     sync = session.transcript_sync
-                    sync.start_live()
+                    sync.start_live(run_task)
                     run_task.add_done_callback(
-                        lambda _t, ct=session.client_turn, ep=sync.epoch: sync.on_turn_done(ct, ep))
+                        lambda t, ct=session.client_turn, ep=sync.epoch: sync.on_turn_done(ct, ep, t))
 
                 elif mtype == MT.TOOL_RESULT:
                     rid = payload.get("id", "")
@@ -487,6 +674,22 @@ class WSHandler:
 
                 elif mtype == MT.SDK_TRANSCRIPT_ACK:
                     session.transcript_sync.resolve(payload)
+
+                elif mtype == MT.SDK_TRANSCRIPT_RESTORE_BEGIN:
+                    await self._restore_stop(session, restore_job, "late")
+                    restore_job = _RestoreJob(str(payload.get("id", "")), str(payload.get("session_id", "")))
+                    restore_job.task = asyncio.create_task(self._run_restore(
+                        session, restore_job, payload, busy=bool(run_task and not run_task.done())))
+
+                elif mtype in (MT.SDK_TRANSCRIPT_RESTORE_CHUNK, MT.SDK_TRANSCRIPT_RESTORE_END):
+                    # 복원 id로 가른다 — 끝났거나 거절된 복원의 늦은 프레임은 버린다.
+                    if (restore_job is not None and not restore_job.task.done()
+                            and str(payload.get("id", "")) == restore_job.rid):
+                        if restore_job.frames.qsize() >= _restore_queue_cap():
+                            # 퇴거 대기 중 쌓이는 조각의 상한 — 정상 클라는 상한 바이트를 넘겨 보내지 않는다.
+                            await self._restore_stop(session, restore_job, "too_large")
+                        else:
+                            restore_job.frames.put_nowait((mtype, payload))
 
                 elif mtype == MT.APPROVAL_RESPONSE:
                     bridge.resolve(payload.get("id", ""), payload)
@@ -540,6 +743,7 @@ class WSHandler:
                     _log_client_version(payload, manifest)
 
                 elif mtype == MT.SESSION_RESET:
+                    await self._restore_stop(session, restore_job, "interrupted")
                     if run_task and not run_task.done():
                         run_task.cancel()
                         retired.append(run_task)
@@ -555,8 +759,13 @@ class WSHandler:
         except WebSocketDisconnect:
             logger.info("클라이언트 연결 종료")
         except asyncio.CancelledError:
-            logger.info("WS 핸들러 취소됨 (서버 종료) — 정리 후 전파")
-            raise
+            if not evicted:
+                logger.info("WS 핸들러 취소됨 (서버 종료) — 정리 후 전파")
+                raise
+            # 퇴거가 건 취소다 — 전파하지 않고 정리로 간다(이 연결은 이미 닫혔다).
+            logger.info("다른 연결이 이 대화를 이어받아 연결을 정리한다(close %d)", EVICT_CLOSE_CODE)
+            if hasattr(handler_task, "uncancel"):      # 3.11+: 취소 계수를 되돌려 아래 대기가 정상 동작
+                handler_task.uncancel()
         except Exception as e:  # noqa: BLE001
             # 사용자가 재연결/창닫기를 하면 백엔드에 따라 WebSocketDisconnect가 아니라
             # ConnectionResetError나 starlette 상태 RuntimeError로 올라온다. 이걸
@@ -567,6 +776,7 @@ class WSHandler:
             else:
                 logger.exception("WS 핸들러 오류: %s", e)
         finally:
+            in_loop = False
             self.load.session_closed()
             # 현재 실행 + 중지되어 정리 중인 것들을 **한 예산으로 함께** 기다린다.
             # (예전엔 retired에 1s씩만 줘서, 중지 직후 끊으면 SDK aclose가 못 끝나
@@ -575,6 +785,12 @@ class WSHandler:
             for t in tasks:
                 if not t.done():
                     t.cancel()
+            if restore_job is not None and not restore_job.task.done():
+                # 붙이기 단계는 취소하지 않고 끝나기를 기다린다(`_restore_stop`과 같은 이유). 나머지는
+                # 취소 — 임시 파일은 release()가 연결 id로 찾아 지운다.
+                if not restore_job.finishing:
+                    restore_job.task.cancel()
+                tasks.add(restore_job.task)
             bridge.close()
             # 세션 기록 동기화를 멈춘다 — `release()`가 파일을 지우기 **전에**(설계 §07 정리 순서).
             # 동기 함수다: 종료 경로의 await는 재취소에 끊길 수 있다. 취소된 실행 태스크의 완료
@@ -604,3 +820,6 @@ class WSHandler:
             else:
                 logger.warning("실행 태스크 정리 미완 — 세션 트랜스크립트 회수 보류 (세션 %s)",
                                session.sdk_session_id or "-")
+            # 등록부에서 뺀다 — **release() 뒤에**. 이 연결의 퇴거를 기다리던 복원이 여기서 깨어나
+            # 파일을 쓴다(설계 D6). 정리가 안 끝났으면 파일이 남아 그 복원은 `exists`로 거절된다.
+            self.registry.detach(session.id)

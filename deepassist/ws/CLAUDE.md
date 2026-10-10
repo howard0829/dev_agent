@@ -50,6 +50,8 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
 | **재연결** | 클라 PC에서 도는 도구 | **클라가 스스로** `toolExecutor.cancelAll()` — 소켓이 없어 서버는 통지 불가 |
 | **재연결** | 대화 트랜스크립트 `<CLAUDE_CONFIG_DIR>/projects/*/<세션id>.jsonl` | `Session.release()` (안 지우면 모든 사용자 대화가 서버에 무기한 누적) |
 | **재연결** | 세션 기록 동기화(턴 도중 태스크·확인응답 대기) | `session.transcript_sync.close()` — `finally`에서 `release()` **전에**(읽는 파일을 먼저 지우지 않게). 동기 함수다 — 종료 경로에 await를 늘리지 않는다 |
+| **재연결** | 복원 임시 파일 `.restore-<연결id>.part` | `Session.release()`(`restore_part`) — 복원 도중 끊긴 연결의 것. 비정상 종료로 남은 것은 기동 정리(`sweep_orphans`)가 지운다 |
+| **재연결** | 세션 id 소유 등록(`SessionRegistry`) | `registry.detach()` — `finally`의 **맨 끝**, `release()` 뒤. 퇴거를 기다리는 새 연결은 이것을 보고 복원을 시작한다. 앞당기면 새 연결이 막 복원한 파일을 옛 연결의 `release()`가 지운다 |
 | **재연결** | 부산물 디렉토리 `<CLAUDE_CONFIG_DIR>/projects/*/<세션id>/` (도구 결과 스풀 `tool-results/`·`subagents/`·`workflows/`) | `Session.release()` — 트랜스크립트와 **한 쌍**이다. 파일만 지우고 같은 이름의 디렉토리를 남기면 같은 성격의 데이터를 절반만 회수하게 된다(실측: 세션 1개 49MB) |
 
 회수의 경계 — 넘지도 모자라지도 말 것:
@@ -123,7 +125,7 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
 - 오류 프레임(`MT.ERROR`)이 사용자에게 **어떻게 보이는가**는 클라 계약이다 —
   [`deepassist-vscode/CLAUDE.md`](../../deepassist-vscode/CLAUDE.md) "오류는 대화에 남긴다".
 
-## ⚠ 세션 기록 동기화의 배선 (`transcript_sync.py`, Phase 1)
+## ⚠ 세션 기록 동기화·복원의 배선 (`transcript_sync.py` · `transcript_restore.py` · `registry.py`)
 
 handler가 동기화를 거는 곳은 셋이고, 각각 이유가 있다 — 옮기지 말 것.
 - **예약은 `run_task` 완료 콜백**이다(`run()` 안이 아니다). 중지·예외·취소 어느 경로든 aclose와 종합
@@ -133,8 +135,36 @@ handler가 동기화를 거는 곳은 셋이고, 각각 이유가 있다 — 옮
   `sdk_session_ids`는 회수용이라 비우지 않으므로(아래 "두 집합"), 동기화 범위를 따로 끊어야 옛 대화가
   새 대화로 새어 나가지 않는다.
 - **busy 거절은 `client_turn`을 되돌려 준다**(있을 때만 — 구버전 클라에는 필드를 더하지 않는다).
+- **턴 도중 동기화는 그 턴의 `run_task`를 소유자로 기억한다**(`start_live(run_task)`, 완료 콜백도 태스크를
+  넘긴다). 세대(`epoch`)는 새로고침·연결 종료만 가린다 — 중지한 턴의 콜백이 다음 턴이 시작된 뒤에 오면
+  그 턴의 동기화를 멈추고 옛 번호로 commit했다(2026-10-10 검증에서 발견).
 서버는 `workspace_metadata.transcript.sync`(클라 광고)를 본 뒤에만 조각을 보낸다. 고정:
 `tests/test_transcript_handler.py`(가짜 WS가 클라 역할 · 배선 다섯 곳 음성 대조).
+
+**복원(Phase 2)** — `sdk_transcript_restore_begin/chunk/end`를 handler가 받는다. 되돌리면 안 되는 것:
+- ⚠ **복원은 수신 루프 밖의 연결 단위 작업이다**(`_RestoreJob`, `handle()`의 지역 변수). 수신 루프는 조각·끝을
+  복원 id로 골라 그 큐에 넣기만 한다. 루프 안에서 퇴거를 기다리면 그동안 앱 ping·중지를 못 받고, 쌓인 조각
+  프레임이 프로토콜 pong까지 밀어 클라가 연결을 죽은 것으로 본다(2026-10-11 검증). 큐 상한은 복원 상한의 두 배.
+- 복원 중에 `user_message`·`session_reset`이 오면 복원을 버리고 `interrupted`로 답한다 — 사용자 입력이 이긴다.
+  ⚠ 단 **붙이기 단계(`finishing`)는 취소하지 않고 기다린다** — 스레드의 `os.link`가 뒤늦게 대상을 만들고 등록은
+  빠져 회수되지 않는다. 이미 턴이 돌았거나 resume 대상이 있으면 `late`로 거절한다(새 대화를 덮지 않는다).
+- **형식·상한 검사(`validate_begin`)는 퇴거보다 먼저** — 잘못된 요청 하나로 살아 있는 창을 닫으면 안 된다.
+  줄 검사는 계약상 잘못된 입력을 **모두** `invalid`로 분류한다(홀로 선 surrogate·깊은 중첩이 다른 예외로 새어
+  수신 루프를 죽였다). 분류되지 않은 예외는 트레이스백을 남기고 `server_error`로 답한다.
+- **퇴거는 `SessionRegistry.evict()`를 거친다.** 같은 세션 id를 쥔 옛 연결이 있으면 그 실행 태스크를
+  취소하고 4409로 닫은 뒤 **`detach()`까지 기다린다**(`TRANSCRIPT_EVICT_TIMEOUT`, 넘으면 `busy`). 사번이
+  다르거나 어느 한쪽이 없으면 `foreign` — 사번은 인증이 아니지만 세션 id 하나로 남의 턴을 끊지 않게 한다.
+  ⚠ **퇴거 콜백은 그 연결의 핸들러 태스크를 직접 취소한다**(수신 루프 안일 때만 — `finally`에 들어간 뒤에는
+  아니다). 닫기만 하면 수신 루프는 닫기 핸드셰이크가 끝나야 깨어나는데 half-open 상대는 응답하지 않는다 —
+  실측(SIGSTOP 클라) 10초 뒤 `busy` → 직접 취소 뒤 0.5초. 그 취소는 `evicted` 표시로 가려 전파하지 않는다.
+- **등록부 등록(`attach`)은 try 바로 앞**(`load.session_opened()` 옆) — 사이에 await가 있으면 거기서 던질 때
+  `detach`가 돌지 않는다. 복원 임시 파일은 이름이 연결 id로 정해져 있어 `release()`가 찾아 지운다.
+- **`release()`는 다른 연결이 claim한 id를 건너뛴다**(`owned_by_other`). 소유자가 없는 id(서브에이전트
+  기록)는 종전대로 지운다 — "내 것만 지운다"로 쓰면 서브에이전트 기록이 서버에 남는다.
+- 성공하면 `note_sdk_session` · `transcript_sync.seed(sid, size)` · `restored_interrupted`(중단 안내 1회) —
+  그 뒤는 기존 resume 경로 그대로다. resume이 "No conversation found"로 실패하면 orchestrator가
+  `resume_not_found`로 분류하고 resume 대상을 비운다(다음 메시지는 새 대화).
+고정: `tests/test_transcript_restore.py`(가짜 WS 두 개로 재접속·퇴거·거절).
 
 ## ⚠ 불변식: SDK 세션 id는 **두 집합**이다 — 합치지 말 것
 

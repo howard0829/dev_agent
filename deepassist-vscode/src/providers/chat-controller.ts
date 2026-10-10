@@ -22,6 +22,15 @@ import * as fs from 'fs';
 import { WSClient, WSMessage, ConnectionInfo } from '../connection/ws-client';
 import { resolveWorkspace } from '../util/workspace-default';
 import { TranscriptBuffer, requestIdOf } from './transcript-buffer';
+import type { ContinueOffer } from '../transcript/sdk-transcript-sync';
+
+/** 세션 기록 동기화가 보는 턴 경계(`SdkTranscriptSync`). 테스트 스텁은 일부만 구현해도 된다. */
+export interface TurnCounter {
+    nextTurn(): number;
+    confirmSent(turn: number): void;
+    noteUserMessage?(auto: boolean, mode: string): void;
+    noteStopRequested?(): void;
+}
 
 /** webview의 `applyConnectionInfo`가 끊김을 알릴 때 쓰는 문구와 같아야 한다 — 같은 끊김이
  *  열려 있던 탭과 다시 연 탭에서 다르게 읽히면 안 된다(`test/chat-replay.test.js`가 고정). */
@@ -55,7 +64,14 @@ export class ChatController {
     private attachedSnippets: SnippetAttachment[] = [];
     private lastConnectionInfo: ConnectionInfo | null = null;
     /** 세션 기록 동기화의 턴 번호(설계 §06). 확장이 `setTurnCounter`로 넣는다 — 없으면 번호를 싣지 않는다. */
-    private turnCounter?: { nextTurn(): number; confirmSent(turn: number): void };
+    private turnCounter?: TurnCounter;
+    /** 이전 대화 복원 중(D15) — `connection_state.restoring`으로 webview의 전송을 막는다. */
+    private restoring = false;
+    /** 떠 있는 이어가기 제안(D14). 다시 연 탭에도 보낸다 — 언제나 `auto: false`로 저장한다. */
+    private continueOffer: ContinueOffer | null = null;
+    /** webview가 판단할 자동 이어가기 — 입력창은 webview만 안다(D17 ④). 그 응답 1건만 auto로 받는다. */
+    private pendingAuto: ContinueOffer | null = null;
+    private log?: (message: string) => void;
     private lastSessionInit: WSMessage | null = null;
 
     constructor(
@@ -72,6 +88,7 @@ export class ChatController {
         private onNeedSurface?: () => void,
         log?: (message: string) => void,
     ) {
+        this.log = log;
         this.buffer = new TranscriptBuffer({ log });
     }
 
@@ -110,14 +127,75 @@ export class ChatController {
         // 끊기면 서버가 그 턴을 취소한다 — `agent_complete`는 오지 않는다. 열려 있던 webview는
         // 이 메시지를 받고 스스로 마감하고, 버퍼는 **다음에 열릴 탭**을 위해 표식을 남긴다.
         if (!info.connected) this.buffer.noteDisconnected(DISCONNECT_REASON);
-        this._broadcast({ type: 'connection_state' as any, payload: info as any });
+        this._broadcast({ type: 'connection_state' as any, payload: this._connectionPayload() });
+    }
+
+    /** 연결 상태 + 복원 중 표시. 끊긴 동안에는 복원 중이 아니다(끊김이 먼저 보여야 한다). */
+    private _connectionPayload(): any {
+        const info = this.lastConnectionInfo;
+        return { ...(info || {}), restoring: !!info?.connected && this.restoring };
+    }
+
+    /** 이전 대화 복원 중 표시(D15) — 켜져 있는 동안 webview는 전송을 막고 입력을 보존한다. */
+    setRestoring(on: boolean): void {
+        if (this.restoring === on) return;
+        this.restoring = on;
+        if (this.lastConnectionInfo) {
+            this._broadcast({ type: 'connection_state' as any, payload: this._connectionPayload() });
+        }
+    }
+
+    /**
+     * 이어가기 제안(D14).
+     *
+     * `auto`(D17 ①②③⑤⑥⑦ 통과)이면 남은 ④ — 입력창·첨부 — 를 본 뒤 보낸다.
+     * - **열린 webview가 있으면 webview가 판단해 보낸다.** 입력창은 webview 스레드의 상태라, 확장이
+     *   보고를 받아 판단하면 그 왕복 사이의 타이핑과 경합한다(2026-10-10 검증). webview는 비었으면
+     *   `user_message{auto}`로 보내고, 아니면 이유를 단 제안으로 내린다.
+     * - **열린 webview가 없으면 확장이 보낸다** — 쓰던 글도 없다(탭이 닫히면 입력창도 사라진다).
+     * 첨부가 남아 있으면 어느 쪽이든 제안만 띄운다 — 자동 메시지가 그 첨부를 싣고 나가면 안 된다.
+     */
+    setContinueOffer(offer: ContinueOffer | null): void {
+        this.pendingAuto = null;
+        if (!offer) {
+            if (!this.continueOffer) return;
+            this.continueOffer = null;
+            this._broadcast({ type: 'continue_offer' as any, payload: { active: false } });
+            return;
+        }
+        if (offer.auto) {
+            const attached = this.attachedPaths.length > 0 || this.attachedSnippets.length > 0;
+            if (attached) {
+                offer = { ...offer, auto: false, reason: '첨부한 파일이 있습니다' };
+            } else if (this.ready.size > 0) {
+                this.pendingAuto = offer;
+                // 저장본은 제안이다 — 다시 연 탭이 자동 전송을 되풀이하면 안 된다. 이유는 webview가
+                // 거절하면 `continue_declined`로 채운다.
+                this.continueOffer = { ...offer, auto: false, reason: '' };
+                this._broadcast({ type: 'continue_offer' as any, payload: offer as any });
+                return;
+            } else if (this._startAutoTurn(offer)) {
+                return;
+            } else {
+                offer = { ...offer, auto: false, reason: '자동 이어가기 메시지를 보내지 못했습니다' };
+            }
+        }
+        this.continueOffer = offer;
+        this._broadcast({ type: 'continue_offer' as any, payload: offer as any });
+    }
+
+    /** 열린 webview가 없을 때 — 확장이 보낸다. 다시 열린 탭은 버퍼의 사용자 항목(auto)으로 그린다. */
+    private _startAutoTurn(offer: ContinueOffer): boolean {
+        if (!this.lastConnectionInfo?.connected || this.restoring) return false;
+        const mode = offer.mode === 'chat' || offer.mode === 'agent' ? offer.mode : (this.currentMode || 'agent');
+        return this._sendUserPrompt(offer.prompt, mode, this.currentApp, true, true);
     }
 
     private _broadcast(msg: WSMessage): void {
         for (const w of this.ready) w.postMessage(msg);
     }
 
-    setTurnCounter(counter: { nextTurn(): number; confirmSent(turn: number): void }): void {
+    setTurnCounter(counter: TurnCounter): void {
         this.turnCounter = counter;
     }
 
@@ -253,14 +331,71 @@ export class ChatController {
         if (this.lastConnectionInfo) {
             webview.postMessage({
                 type: 'connection_state' as any,
-                payload: this.lastConnectionInfo,
+                payload: this._connectionPayload(),
             });
+        }
+        if (this.continueOffer) {
+            webview.postMessage({ type: 'continue_offer' as any, payload: this.continueOffer as any });
         }
         if (this.pendingFocus) {
             this.pendingFocus = false;
             webview.postMessage({ type: 'focus_input', payload: {} });
         }
         this.ready.add(webview);
+    }
+
+    /**
+     * 사용자 메시지 전송 — webview의 `user_message`와 자동 이어가기(`auto`)가 같은 경로를 탄다.
+     * @returns 실제로 전송됐는가
+     */
+    private _sendUserPrompt(prompt: string, mode: 'agent' | 'chat', app: string, auto: boolean,
+                            direct = false): boolean {
+        // 워크스페이스 폴더 없으면 ~/gtas_workspace 폴백 (자동 생성)
+        const workspace = resolveWorkspace();
+        const os = process.platform === 'win32' ? 'windows'
+            : process.platform === 'darwin' ? 'macos' : 'linux';
+        this.currentMode = mode;
+        // 보내기 **전에** 기록한다 — 서버의 첫 응답이 턴보다 먼저 버퍼에 닿으면 그
+        // 응답은 턴 밖의 항목이 된다.
+        this.buffer.recordUser(prompt, mode, auto);
+        // 세션 기록 동기화의 턴 번호 — **실제로 전송된 메시지에만** 확정한다(설계 §06).
+        const turn = this.turnCounter?.nextTurn();
+        // 활성 파일 자동 첨부 폐지 — active_file은 항상 null(명시 직접 추가만 유지).
+        const sent = this.wsClient.sendPrompt(
+            prompt,
+            app,
+            workspace,
+            os,
+            mode,
+            [...this.attachedPaths],
+            null,
+            this.attachedSnippets.map((s) => ({ ...s })),
+            turn,
+            auto,
+        ) !== false;                       // 반환값이 없던 구현(테스트 스텁)은 성공으로 본다
+        if (sent) {
+            if (turn !== undefined) this.turnCounter?.confirmSent(turn);
+            this.turnCounter?.noteUserMessage?.(auto, mode);
+            this.setContinueOffer(null);
+        } else if (direct && this.buffer.retractUser()) {
+            // 확장이 스스로 보내려다 못 보냈다 — 아무 화면에도 그리지 않은 항목이다. 남기면 나중에 연
+            // 탭에 보낸 적 없는 "자동 이어가기" 말풍선과 중단 표시가 뜬다(2026-10-10 검증).
+            return false;
+        } else {
+            // webview는 연결이 끊긴 동안 전송을 막는다(D15). 여기는 그 사이의 경합이다 —
+            // 서버는 이 메시지를 모르므로 열린 턴을 끊김으로 닫는다(agent_complete가 오지 않는다).
+            this.buffer.noteDisconnected(DISCONNECT_REASON);
+            this._broadcast({ type: 'connection_state' as any,
+                payload: { ...this._connectionPayload(), connected: false, restoring: false } });
+        }
+        // 전송 후 명시 첨부·스니펫 비움 — 다음 턴에 의도치 않게 따라가지 않도록.
+        this.attachedPaths = [];
+        this.attachedSnippets = [];
+        this._broadcastContextUpdate();
+        // 실행 중 표시는 **보낸 턴에만** — 못 보냈는데 켜면 agent_complete가 오지 않아 영영
+        // 실행 중으로 남는다(리로드 제안·상태바가 그것을 믿는다).
+        if (sent) this.onUserMessageHandler?.();
+        return sent;
     }
 
     private async _handleWebviewMessage(msg: any, source: vscode.Webview): Promise<void> {
@@ -278,42 +413,12 @@ export class ChatController {
                 break;
 
             case 'user_message': {
-                // 워크스페이스 폴더 없으면 ~/gtas_workspace 폴백 (자동 생성)
-                const workspace = resolveWorkspace();
-                const os = process.platform === 'win32' ? 'windows'
-                    : process.platform === 'darwin' ? 'macos' : 'linux';
                 const mode = msg.mode === 'chat' ? 'chat' : 'agent';
-                this.currentMode = mode;
-                // 보내기 **전에** 기록한다 — 서버의 첫 응답이 턴보다 먼저 버퍼에 닿으면 그
-                // 응답은 턴 밖의 항목이 된다.
-                this.buffer.recordUser(String(msg.prompt || ''), mode);
-                // 세션 기록 동기화의 턴 번호 — **실제로 전송된 메시지에만** 확정한다(설계 §06).
-                const turn = this.turnCounter?.nextTurn();
-                // 활성 파일 자동 첨부 폐지 — active_file은 항상 null(명시 직접 추가만 유지).
-                const sent = this.wsClient.sendPrompt(
-                    msg.prompt,
-                    msg.app || this.currentApp,
-                    workspace,
-                    os,
-                    mode,
-                    [...this.attachedPaths],
-                    null,
-                    this.attachedSnippets.map((s) => ({ ...s })),
-                    turn,
-                ) !== false;                       // 반환값이 없던 구현(테스트 스텁)은 성공으로 본다
-                if (sent && turn !== undefined) this.turnCounter?.confirmSent(turn);
-                if (!sent) {
-                    // webview는 연결이 끊긴 동안 전송을 막는다(D15). 여기는 그 사이의 경합이다 —
-                    // 서버는 이 메시지를 모르므로 열린 턴을 끊김으로 닫는다(agent_complete가 오지 않는다).
-                    this.buffer.noteDisconnected(DISCONNECT_REASON);
-                    this._broadcast({ type: 'connection_state' as any,
-                        payload: { ...(this.lastConnectionInfo || {}), connected: false } as any });
-                }
-                // 전송 후 명시 첨부·스니펫 비움 — 다음 턴에 의도치 않게 따라가지 않도록.
-                this.attachedPaths = [];
-                this.attachedSnippets = [];
-                this._broadcastContextUpdate();
-                this.onUserMessageHandler?.();
+                // auto는 **이 확장이 요청한 자동 이어가기의 응답 1건만** 받는다. 그 밖의 auto(늦은 응답 ·
+                // 다른 webview)는 일반 메시지로 보낸다 — 이미 화면에 말풍선을 그렸으므로 버리지 않는다.
+                const auto = msg.auto === true && this.pendingAuto !== null;
+                if (msg.auto === true && !auto) this.log?.('자동 이어가기 응답이 늦게 왔다 — 일반 메시지로 보낸다');
+                this._sendUserPrompt(String(msg.prompt || ''), mode, msg.app || this.currentApp, auto);
                 break;
             }
 
@@ -335,7 +440,17 @@ export class ChatController {
                 this._broadcastContextUpdate();
                 break;
 
+            case 'continue_declined':
+                // webview가 자동 이어가기를 하지 않았다(입력창에 글 등) — 저장한 제안에 그 이유를 남긴다.
+                if (this.pendingAuto && this.continueOffer) {
+                    this.pendingAuto = null;
+                    this.continueOffer = { ...this.continueOffer, reason: String(msg.reason || '') };
+                    this.log?.(`자동 이어가기 보류 — ${this.continueOffer.reason}`);
+                }
+                break;
+
             case 'stop_request':
+                this.turnCounter?.noteStopRequested?.();     // 그 뒤의 끊김은 "끊김으로 중단"이 아니다(D17 ①)
                 this.wsClient.send('stop_request', '', {});
                 break;
 

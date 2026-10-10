@@ -38,9 +38,27 @@ export interface ConversationMeta {
     turns_sent: number;
     committed_turn: number;
     resume_session_id: string;
+    /** 메인 기록의 세션 id — 첫 메인 조각에서 정하고 commit의 `resume_session_id`가 덮는다(복원 대상, D8). */
+    main_session_id: string;
     restorable: boolean;
     reason: string;
+    /** 진행 중이던 턴이 어떻게 끝났나(D17 ①). 'disconnect'만 자동 이어가기 대상이다. */
+    interrupted_by: '' | 'disconnect';
+    interrupted_at: number;
+    /** 같은 원래 요청에 대한 연속 자동 이어가기 횟수(D17 ③). */
+    auto_continue_count: number;
+    last_mode: string;
     files: Record<string, FileState>;
+}
+
+/** 복원에 올릴 메인 기록(설계 §08 복원 판단). */
+export interface RestoreSource {
+    sessionId: string;
+    totalBytes: number;
+    totalLines: number;
+    /** 마지막 commit 뒤의 바이트가 있다 = 중단된 턴의 일부를 포함한다(D14). */
+    partial: boolean;
+    chunks: string[][];
 }
 
 export interface AppendPayload {
@@ -106,8 +124,9 @@ export class SdkTranscriptStore {
         const meta: ConversationMeta = {
             conversation_id: id, server_url: serverUrl, workspace, client_version: clientVersion,
             created_at: t, updated_at: t, state: 'active', closed_reason: '',
-            turns_sent: 0, committed_turn: 0, resume_session_id: '', restorable: false, reason: '',
-            files: {},
+            turns_sent: 0, committed_turn: 0, resume_session_id: '', main_session_id: '',
+            restorable: false, reason: '', interrupted_by: '', interrupted_at: 0,
+            auto_continue_count: 0, last_mode: 'agent', files: {},
         };
         await this.writeMeta(meta);
         return meta;
@@ -187,10 +206,21 @@ export class SdkTranscriptStore {
             await fs.promises.appendFile(file, body, { mode: 0o600 });
             st.synced_offset = p.next_offset;
             meta.files[key] = st;
+            // 서버는 메인 기록을 먼저 보낸다 — 대화의 첫 메인 조각이 곧 복원 대상이다(commit이 덮는다).
+            if (!meta.main_session_id && key === p.session_id) meta.main_session_id = p.session_id;
             meta.updated_at = this.now();
             await this.writeMeta(meta);
             return { ok: true, synced_offset: p.next_offset, reason: '' };
         } catch {
+            // 메인 기록에 쓰지 못했다 — 서버는 그 파일의 동기화를 멈춘다. 이 대화는 복원할 수 없다(설계 §09).
+            // 서버 commit도 restorable: false로 오지만, 첫 commit 전에 끊기면 그것을 받지 못한다.
+            if (key === (meta.main_session_id || p.session_id)) {
+                try {
+                    meta.restorable = false;
+                    meta.reason = 'client_io_error';
+                    await this.writeMeta(meta);
+                } catch { /* 같은 디스크 문제 — 서버 commit의 restorable이 남는 근거다 */ }
+            }
             return { ok: false, synced_offset: end, reason: 'io_error' };
         }
     }
@@ -201,6 +231,7 @@ export class SdkTranscriptStore {
         if (!meta) return null;
         if (Number.isInteger(p.client_turn)) meta.committed_turn = p.client_turn as number;
         meta.resume_session_id = String(p.resume_session_id || '');
+        if (meta.resume_session_id) meta.main_session_id = meta.resume_session_id;
         meta.restorable = !!p.restorable;
         meta.reason = String(p.reason || '');
         for (const f of p.files || []) {
@@ -211,6 +242,47 @@ export class SdkTranscriptStore {
         meta.updated_at = this.now();
         await this.writeMeta(meta);
         return meta;
+    }
+
+    // ── 복원 ──
+    /**
+     * 복원에 올릴 메인 기록을 준비한다. 정합 검사(설계 §18 P2): 파일이 기록된 끝보다 길면 확인응답을
+     * 보내지 않은 꼬리이므로 잘라내고, 짧으면 기록을 잃은 것이라 복원하지 않는다.
+     * @returns 올릴 것이 없거나 복원할 수 없으면 `{ reason }`.
+     */
+    async restoreSource(id: string, chunkBytes: number, maxBytes: number):
+            Promise<RestoreSource | { reason: string }> {
+        const meta = await this.read(id);
+        if (!meta) return { reason: 'missing' };
+        const sid = meta.main_session_id;
+        const st = sid ? meta.files[sid] : undefined;
+        if (!sid || !st || st.synced_offset <= 0) return { reason: 'empty' };
+        if (st.synced_offset > maxBytes) return { reason: 'too_large' };
+        const file = this.filePath(id, sid);
+        const size = await fileSize(file);
+        if (size < st.synced_offset) return { reason: 'damaged' };
+        if (size > st.synced_offset) await fs.promises.truncate(file, st.synced_offset);
+        const text = await fs.promises.readFile(file, 'utf8');
+        if (!text.endsWith('\n')) return { reason: 'damaged' };
+        const lines = text.slice(0, -1).split('\n');
+        const chunks: string[][] = [];
+        let cur: string[] = [];
+        let curBytes = 0;
+        for (const line of lines) {
+            const n = Buffer.byteLength(line, 'utf8') + 1;
+            if (cur.length && curBytes + n > chunkBytes) {
+                chunks.push(cur);
+                cur = [];
+                curBytes = 0;
+            }
+            cur.push(line);
+            curBytes += n;
+        }
+        if (cur.length) chunks.push(cur);
+        return {
+            sessionId: sid, totalBytes: st.synced_offset, totalLines: lines.length,
+            partial: st.synced_offset > st.committed_offset, chunks,
+        };
     }
 
     // ── 보존 정책 (D16) ──

@@ -18,6 +18,7 @@ from deepassist.protocol import MessageType as MT
 from deepassist.serverload import ServerLoad
 from deepassist.ws import handler
 from deepassist.ws.access_log import RepeatSuppressor
+from deepassist.ws.registry import SessionRegistry
 
 from test_transcript_sync import FakeClient, line
 
@@ -97,8 +98,9 @@ def wired(tmp_path, monkeypatch):
     return FakeOrchestrator.path
 
 
-async def _drive(ws: FakeWS, script):
-    task = asyncio.create_task(handler.WSHandler(ws, ServerLoad(), RepeatSuppressor()).handle())
+async def _drive(ws: FakeWS, script, registry: SessionRegistry | None = None):
+    task = asyncio.create_task(handler.WSHandler(ws, ServerLoad(), RepeatSuppressor(),
+                                                 registry or SessionRegistry()).handle())
     await script(ws)
     ws.inbox.put_nowait(None)                 # 연결 종료
     await asyncio.wait_for(task, 5)

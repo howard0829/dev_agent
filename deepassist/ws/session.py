@@ -146,6 +146,10 @@ class Session:
         # 노브가 꺼져 있거나 클라가 지원을 알리지 않으면 아무것도 하지 않는다.
         self.client_turn: int | None = None
         self.transcript_sync = TranscriptSync(self)
+        # 세션 id 소유 등록부(프로세스 단위, handler가 넣는다). 없으면(테스트) claim하지 않는다.
+        self.registry = None
+        # 복원(Phase 2): 진행 중인 임시 파일 · 복원한 기록이 중단된 턴을 포함하는가(첫 턴에 안내 1회).
+        self.restored_interrupted: bool = False
         # 이번 턴에 본 id만(begin_turn에서 초기화). 트랜스크립트 폴백 회수는 **이번 턴 것만**
         # 대상으로 삼아야 한다 — 연결 전체(sdk_session_ids)를 쓰면 지난 턴의 서브에이전트
         # 산출물이 이번 답변에 섞여 들어온다.
@@ -423,6 +427,7 @@ class Session:
 
     def reset(self) -> None:
         self.sdk_session_id = None
+        self.restored_interrupted = False
         # sdk_session_ids는 일부러 비우지 않는다 — 리셋 이전 턴이 남긴 트랜스크립트도
         # 연결 종료 시 함께 회수해야 한다.
         self.begin_turn()
@@ -480,10 +485,20 @@ class Session:
                              sid, self.sdk_session_id)
             return
         self.sdk_session_id = sid
+        # resume 주인을 등록부에 적는다 — 다른 연결이 같은 id를 복원하려 하면 이 연결을 퇴거한다.
+        # 서브에이전트 id(위에서 return)는 claim하지 않는다(설계 §18 R1).
+        if self.registry is not None:
+            self.registry.claim(sid, self.id)
 
     def lock_sdk_session(self) -> None:
         """터미널 ResultMessage를 본 시점에 호출 — 이후 id 갱신을 막는다."""
         self._sid_locked = True
+
+    def _restore_parts(self) -> list[str]:
+        if not config.CLAUDE_CONFIG_DIR or not os.path.isabs(config.CLAUDE_CONFIG_DIR):
+            return []
+        # self.id는 uuid4().hex(32자 hex) — glob 메타문자가 없다.
+        return glob.glob(os.path.join(config.CLAUDE_CONFIG_DIR, "projects", "*", f".restore-{self.id}.part"))
 
     def transcript_paths(self, sids: set[str] | None = None) -> list[str]:
         """이 세션이 서버에 남긴 대화 트랜스크립트 경로들(`sids` 미지정 시 본 것 전부).
@@ -566,15 +581,28 @@ class Session:
         ⚠ SDK 서브프로세스가 완전히 종료된 뒤에 부를 것(handler가 실행 태스크를 회수한 후).
           아직 기록 중인 트랜스크립트/스풀을 지우면 그쪽에서 오류가 난다.
         """
+        # 다른 연결이 claim한 세션 id는 건너뛴다 — 그 연결이 복원한 작업 사본이다(설계 §07, D6).
+        # 소유자가 없는 id(서브에이전트)는 종전대로 지운다(§18 R1 — "자기 것만"이 아니라 "남의 것만 빼고").
+        mine = {s for s in self.sdk_session_ids
+                if self.registry is None or not self.registry.owned_by_other(s, self.id)}
+        # 이 연결의 복원 임시 파일 — 이름이 연결 id로 정해져 있어 **찾아서** 지운다. 복원 단계가 취소돼
+        # 경로를 기록하지 못했어도(스레드에서 막 만든 경우) 남지 않는다.
+        for part in self._restore_parts():
+            try:
+                os.remove(part)
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                logger.warning("복원 임시 파일 회수 실패: %s (%s)", part, e)
         removed = 0
-        for path in self.transcript_paths():
+        for path in self.transcript_paths(mine):
             try:
                 os.remove(path)
                 removed += 1
             except OSError as e:
                 logger.warning("세션 트랜스크립트 회수 실패: %s (%s)", path, e)
         removed_dirs = 0
-        for path in self.spool_dirs():
+        for path in self.spool_dirs(mine):
             try:
                 shutil.rmtree(path)
                 removed_dirs += 1

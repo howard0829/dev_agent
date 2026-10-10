@@ -195,3 +195,46 @@ test('다른 코드로 닫히면 종전대로 자동 재연결한다 — 4401만
     await flush(); await flush();
     assert.equal(made.length, 2, '1초 뒤 자동 재연결 1회');
 });
+
+// ── 퇴거(close 4409) — 세션 기록 복원 ─────────────────────────────────────────
+// 다른 창·PC가 같은 대화를 복원하면 서버가 옛 연결을 4409로 닫는다(서버 ws/registry.py와 한 세트).
+// 거절이 아니라 재연결은 하되, 그 사실을 다음 접속까지 알려 이 창이 복원으로 되찾지 않게 한다.
+
+test('4409로 닫히면 evicted를 알리고 종전대로 재연결한다 — 다음 접속에서 표시는 내려간다', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    t.mock.method(console, 'log', () => {});
+    let first = true;
+    const made = [];
+    class FakeWS {
+        constructor(url, opts) {
+            made.push({ url, opts });
+            const evict = first;
+            first = false;
+            setImmediate(() => {
+                this.onopen?.();
+                if (evict) this.onclose?.({ code: 4409, reason: 'evicted' });
+            });
+        }
+        close() {}
+        terminate() {}
+        send() {}
+    }
+    const { mod, vscode } = loadTs('connection/ws-client.ts', { ws: FakeWS });
+    vscode.__reset();
+    assert.equal(mod.EVICTED_CLOSE_CODE, 4409, '서버 registry.py EVICT_CLOSE_CODE와 한 세트');
+    const client = new mod.WSClient('ws://127.0.0.1:1');
+    const states = [];
+    client.onConnectionChange((info) => states.push(info));
+    await client.connect().catch(() => {});
+    await flush(); await flush();
+    const down = states[states.length - 1];
+    assert.equal(down.connected, false);
+    assert.equal(down.evicted, true);
+    assert.equal(down.rejected, false, '거절이 아니다');
+    t.mock.timers.tick(60 * 1000);
+    await flush(); await flush();
+    assert.equal(made.length, 2, '재연결은 한다');
+    const up = states[states.length - 1];
+    assert.equal(up.connected, true);
+    assert.equal(up.evicted, false);
+});

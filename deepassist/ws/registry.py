@@ -1,0 +1,101 @@
+"""세션 id의 소유 연결 — 프로세스 단위 등록부(설계 docs/design/client-owned-transcript.html D6 · §07).
+
+세션 id의 소유는 **모든 연결에 걸친 사실**이라 연결이 가질 수 없다. `main.py`가 하나 만들어
+`app.state`에 두고 `WSHandler`가 생성자로 받는다(`ServerLoad`와 같은 방식 — 모듈 수준 상태 금지).
+
+왜 필요한가: 재접속은 옛 연결의 정리보다 빠르다. 중재가 없으면 옛 연결의 `release()`가 새 연결이
+막 복원한 작업 사본을 지운다(회수가 세션 id로 찾기 때문). 그래서 세션 id를 제시한 새 연결이 오면
+옛 연결을 닫고(4409) **정리가 끝난 뒤에** 복원한다.
+
+- ⚠ 퇴거는 **같은 사번**의 연결끼리만 한다(설계 §18 R2). 사번은 인증이 아니지만, 세션 id 하나로 남의
+  턴을 끊는 실수·오작동을 막는다. 사번이 없는 쪽이 있으면 거절(`foreign`).
+- 표를 지키는 잠금은 `threading.Lock`(리포 규칙). 대기(`detached`)는 수신 루프와 같은 루프의 이벤트다.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+from dataclasses import dataclass, field
+from typing import Callable
+
+logger = logging.getLogger(__name__)
+
+EVICT_CLOSE_CODE = 4409          # 클라 ws-client.ts `EVICTED_CLOSE_CODE`와 한 세트
+
+
+@dataclass
+class _Conn:
+    close_cb: Callable[[], None]
+    emp_no: str
+    detached: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+class SessionRegistry:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._owner: dict[str, str] = {}       # 세션 id → 연결 id
+        self._conns: dict[str, _Conn] = {}     # 연결 id → 퇴거 콜백·사번·종료 이벤트
+
+    def attach(self, conn_id: str, close_cb: Callable[[], None], emp_no: str = "") -> None:
+        """연결 시작. `close_cb`는 그 연결의 실행 태스크를 먼저 취소하고 소켓을 닫는다."""
+        with self._lock:
+            self._conns[conn_id] = _Conn(close_cb, (emp_no or "").strip())
+
+    def claim(self, sid: str, conn_id: str) -> None:
+        """이 연결이 그 세션 id의 resume 주인이다(`note_sdk_session` · 복원 성공)."""
+        with self._lock:
+            self._owner[sid] = conn_id
+
+    def owner_of(self, sid: str) -> str | None:
+        with self._lock:
+            return self._owner.get(sid)
+
+    def owned_by_other(self, sid: str, conn_id: str) -> bool:
+        """`release()`가 지우기 전에 확인한다 — **다른 연결이 claim한 것만** 건너뛴다.
+
+        소유자가 없는 id(서브에이전트 id는 claim하지 않는다)는 종전대로 자기 것으로 보고 지운다 —
+        "자기 소유인 것만"으로 쓰면 서브에이전트 기록이 서버에 남는다(설계 §18 R1).
+        """
+        with self._lock:
+            owner = self._owner.get(sid)
+        return owner is not None and owner != conn_id
+
+    async def evict(self, sid: str, requester: str, timeout: float) -> str:
+        """그 세션 id를 쥔 다른 연결을 닫고 정리가 끝날 때까지 기다린다.
+
+        반환: "" 성공(또는 주인 없음) · "foreign" 사번이 다르다 · "busy" 제한 시간 안에 끝나지 않았다.
+        """
+        with self._lock:
+            owner = self._owner.get(sid)
+            if owner is None or owner == requester:
+                return ""
+            victim = self._conns.get(owner)
+            asker = self._conns.get(requester)
+            if victim is None:                 # 연결은 이미 끝났는데 표가 남았다 — 정리한다
+                self._owner.pop(sid, None)
+                return ""
+            if not asker or not asker.emp_no or asker.emp_no != victim.emp_no:
+                return "foreign"
+        logger.info("세션 %s를 쥔 옛 연결을 닫는다(4409) — 새 연결의 복원을 위해", sid)
+        try:
+            victim.close_cb()
+        except Exception:  # noqa: BLE001 — 닫기 실패는 아래 대기 시간 초과로 드러난다
+            logger.exception("옛 연결 닫기 실패")
+        try:
+            await asyncio.wait_for(victim.detached.wait(), timeout)
+        except asyncio.TimeoutError:
+            logger.warning("옛 연결 정리가 %.0fs 안에 끝나지 않았다 — 복원 거절(busy) (세션 %s)",
+                           timeout, sid)
+            return "busy"
+        return ""
+
+    def detach(self, conn_id: str) -> None:
+        """연결의 `finally` 맨 끝 — `release()`가 끝난 뒤. 대기 중인 퇴거를 깨운다."""
+        with self._lock:
+            conn = self._conns.pop(conn_id, None)
+            for sid in [s for s, c in self._owner.items() if c == conn_id]:
+                self._owner.pop(sid, None)
+        if conn is not None:
+            conn.detached.set()

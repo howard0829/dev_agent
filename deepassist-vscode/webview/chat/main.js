@@ -111,6 +111,11 @@
             case 'connection_state':
                 applyConnectionInfo(msg.payload);
                 break;
+            case 'continue_offer':
+                // 이어가기 제안(D14). auto면 여기서 판단해 곧바로 보낸다(아래 handleContinueOffer).
+                // 스냅샷으로 다시 연 탭에 오는 것은 언제나 auto가 아니다.
+                handleContinueOffer(msg.payload);
+                break;
             case 'error':
                 // 서버 오류를 **대화에 남긴다.** 예전엔 이 분기가 없어서(extension이 토스트만
                 // 띄웠다) 턴이 오류로 끝나면 채팅에 아무 흔적이 없었다 — appendErrorCard 주석 참조.
@@ -313,7 +318,7 @@
                     appendUserMessage(entry.text);
                 } else {
                     beginTurn(entry.text, entry.mode,
-                        typeof ctx.startedAt === 'number' ? ctx.startedAt : replayAt);
+                        typeof ctx.startedAt === 'number' ? ctx.startedAt : replayAt, !!entry.auto);
                 }
                 ctx.begun = true;
                 break;
@@ -496,6 +501,9 @@
     let firstFailureNoticeShown = false;
     // 서버에 연결돼 있는가 — `send()`가 본다(세션 기록 설계 D15). 첫 `connection_state` 전에는 거짓이다.
     let serverConnected = false;
+    // 이전 대화 복원 중인가(D15) — 끝날 때까지 `send()`를 막는다. 복원 결과보다 사용자 메시지가 먼저
+    // 나가면 서버가 복원을 거절한다(late).
+    let restoring = false;
 
     function applyConnectionInfo(info) {
         const dot = $('status-dot');
@@ -503,6 +511,7 @@
         const btn = $('connection-status');
         const connected = !!(info && info.connected);
         serverConnected = connected;
+        restoring = connected && !!(info && info.restoring);
 
         // 점 색상 토글
         dot.classList.toggle('connected', connected);
@@ -521,7 +530,10 @@
         // 텍스트
         let label;
         let title;
-        if (connected) {
+        if (connected && restoring) {
+            label = '이전 대화 복원 중…';
+            title = '재접속해 이전 대화를 복원하는 중입니다 — 끝나면 보낼 수 있습니다';
+        } else if (connected) {
             label = '연결됨';
             title = '연결됨';
         } else if (rejected) {
@@ -620,11 +632,18 @@
     }
 
     // ── 메시지 렌더링 ──
-    function appendUserMessage(text) {
+    function appendUserMessage(text, auto) {
         const div = document.createElement('div');
         div.className = 'message user';
         const content = document.createElement('div');
         content.className = 'message-content';
+        if (auto) {
+            // 사용자가 쓴 글이 아니다 — 재접속 뒤 확장이 스스로 보낸 이어가기 메시지(D14).
+            const badge = document.createElement('div');
+            badge.className = 'user-auto-badge';
+            badge.textContent = '자동 이어가기';
+            div.appendChild(badge);
+        }
         mdInto(content, text);
         div.appendChild(content);
         chatMessages.appendChild(div);
@@ -1475,7 +1494,9 @@
         btn.classList.remove('nudge');
         void btn.offsetWidth;            // 애니메이션을 처음부터 다시
         btn.classList.add('nudge');
-        btn.setAttribute('data-hint', '서버에 연결되면 다시 보내세요 — 입력한 글은 그대로 있습니다');
+        btn.setAttribute('data-hint', restoring
+            ? '이전 대화 복원이 끝나면 다시 보내세요 — 입력한 글은 그대로 있습니다'
+            : '서버에 연결되면 다시 보내세요 — 입력한 글은 그대로 있습니다');
         setTimeout(() => btn.classList.remove('nudge'), 1600);
     }
 
@@ -1620,8 +1641,8 @@
      * @param mode 그 턴을 **보낼 때의** 모드. 지금 선택된 모드가 아니다.
      * @param at   턴이 실제로 시작한 시각. live에서는 넘기지 않는다(= 지금).
      */
-    function beginTurn(prompt, mode, at) {
-        appendUserMessage(prompt);
+    function beginTurn(prompt, mode, at, auto) {
+        appendUserMessage(prompt, auto);
         toolCallBuffer = [];
         if (replayMode === 'history') return;
         $('prompt-input').disabled = true;
@@ -1638,24 +1659,70 @@
         }
     }
 
+    /**
+     * 메시지 하나를 보낸다 — 입력창(`send`)과 이어가기 제안 버튼이 같은 경로를 탄다.
+     * @returns 보냈는가
+     */
+    function submitPrompt(prompt, mode, auto) {
+        // 연결이 끊긴 동안·복원 중에는 보내지 않는다 — 보내면 서버는 모르는데 화면만 실행 중으로
+        // 잠기고 글은 지워져 사라졌다(세션 기록 설계 D15). 글은 입력창에 그대로 두고 연결 표시로 알린다.
+        if (!serverConnected || restoring) {
+            if (!auto) nudgeConnection();
+            return false;
+        }
+        if (mode !== currentMode) {
+            // 이어가기는 중단된 턴의 모드로 보낸다 — 선택된 모드도 그쪽으로 맞춰 화면과 실행이 갈리지 않게.
+            applyMode(mode);
+            vscode.postMessage({ type: 'mode_changed', mode });
+        }
+        applyContinueOffer(null);
+        beginTurn(prompt, mode, undefined, !!auto);
+        const msg = { type: 'user_message', prompt, app: currentApp, mode };
+        if (auto) msg.auto = true;
+        vscode.postMessage(msg);
+        return true;
+    }
+
     function send() {
         const input = $('prompt-input');
         const prompt = input.value.trim();
         if (!prompt) return;
-        // 연결이 끊긴 동안에는 보내지 않는다 — 보내면 서버는 모르는데 화면만 실행 중으로 잠기고
-        // 글은 지워져 사라졌다(세션 기록 설계 D15). 글은 입력창에 그대로 두고 연결 표시로 이유를 알린다.
-        if (!serverConnected) {
-            nudgeConnection();
-            return;
-        }
-        beginTurn(prompt, currentMode);
-        vscode.postMessage({
-            type: 'user_message',
-            prompt,
-            app: currentApp,
-            mode: currentMode,
-        });
+        if (!submitPrompt(prompt, currentMode)) return;
         input.value = '';
+    }
+
+    // ── 이어가기 제안 (세션 기록 설계 D14) ──
+    let continueOffer = null;
+    function applyContinueOffer(offer) {
+        continueOffer = offer && offer.active ? offer : null;
+        const box = $('continue-offer');
+        if (!box) return;
+        box.hidden = !continueOffer;
+        $('continue-offer-reason').textContent = continueOffer && continueOffer.reason
+            ? `자동으로 이어가지 않은 이유: ${continueOffer.reason}` : '';
+    }
+    $('continue-offer-btn').addEventListener('click', () => {
+        if (!continueOffer || turnRunning) return;
+        // 누르면 같은 고정 문구를 **일반 메시지로** 보낸다 — 사용자가 고른 것이다.
+        submitPrompt(continueOffer.prompt, continueOffer.mode || currentMode);
+    });
+
+    /**
+     * 확장이 보낸 제안. auto면 **여기서** 안전장치 ④를 본다 — 입력창은 이 스레드의 상태라, 확장이
+     * 보고를 받아 판단하면 그 왕복 사이의 타이핑과 경합한다. 비었고 보낼 수 있으면 곧바로 보내고,
+     * 아니면 이유를 단 제안으로 내린다.
+     */
+    function handleContinueOffer(offer) {
+        if (offer && offer.active && offer.auto) {
+            const typing = !!$('prompt-input').value.trim();
+            if (!typing && !turnRunning
+                    && submitPrompt(offer.prompt, offer.mode || currentMode, true)) return;
+            offer = { ...offer, auto: false,
+                reason: typing ? '입력창에 작성 중인 글이 있습니다' : '지금은 보낼 수 없습니다' };
+            // 확장이 저장한 제안(다시 연 탭용)에 실제 이유를 남긴다.
+            vscode.postMessage({ type: 'continue_declined', reason: offer.reason });
+        }
+        applyContinueOffer(offer);
     }
 
     $('send-btn').addEventListener('click', send);
@@ -1680,6 +1747,7 @@
     // 헤더 액션
     $('reset-chat-btn').addEventListener('click', () => {
         clearMessages();
+        applyContinueOffer(null);
         vscode.postMessage({ type: 'reset_chat' });
     });
     $('open-settings-btn').addEventListener('click', () => {

@@ -1354,3 +1354,31 @@ body {
     animation: agSpin 0.8s linear infinite;
 }
 @keyframes agSpin { to { transform: rotate(360deg); } }
+
+/* 이어가기 제안(세션 기록 설계 D14) — 자동 이어가기 안전장치에 걸렸을 때만 뜬다. */
+.continue-offer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+    padding: 6px 8px;
+    border: 1px solid var(--vscode-inputValidation-infoBorder, var(--vscode-focusBorder));
+    background: var(--vscode-inputValidation-infoBackground, transparent);
+    border-radius: 4px;
+    font-size: 12px;
+}
+.continue-offer[hidden] { display: none; }
+.continue-offer-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.continue-offer-reason { opacity: 0.8; overflow-wrap: anywhere; }
+.continue-offer-reason:empty { display: none; }
+.continue-offer-btn { flex: none; }
+/* 확장이 보낸 자동 이어가기 메시지(D14) — 사용자가 쓴 글이 아니라는 표시. */
+.user-auto-badge {
+    display: inline-block;
+    margin-bottom: 4px;
+    padding: 0 6px;
+    border-radius: 8px;
+    font-size: 11px;
+    background: var(--vscode-badge-background);
+    color: var(--vscode-badge-foreground);
+}

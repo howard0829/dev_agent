@@ -1,26 +1,68 @@
 /**
- * 세션 기록 동기화의 클라 쪽 — 대화의 생애주기·확인응답·맥락 초기화 안내.
+ * 세션 기록의 클라 쪽 — 대화의 생애주기 · 확인응답 · 복원 · 자동 이어가기 · 어긋남 안내.
  *
- * 설계: docs/design/client-owned-transcript.html §08 (Phase 1: 동기화. 복원은 Phase 2).
+ * 설계: docs/design/client-owned-transcript.html §08 (Phase 1 동기화 · Phase 2 복원 · D14·D15·D16·D17).
  *
  * - 서버가 보낸 `sdk_transcript_append`를 저장소에 쓰고 확인응답을 돌려준다.
  * - `user_message`에 실을 턴 번호(`client_turn`)를 매긴다 — **실제로 전송된 메시지에만**.
  *   `busy`로 거절되면 서버가 번호를 되돌려 주고, 그 번호를 무효로 한다(설계 §18 L2).
- * - 재접속(`session_init`)은 새 서버 세션이다. 복원이 없는 지금은 모델이 이전 대화를 모른다 —
- *   보낸 턴이 있던 대화였으면 **채팅에 그 사실을 남긴다**(설계 §08 어긋남 안내 셋째 경우). 대화당
- *   한 번이다: 그 대화를 닫으므로 다음 재접속에서는 다시 띄우지 않는다.
- * - 새로고침한 대화는 즉시 지운다(D16, `onRefresh` 정책 하나로 모았다 — 목록 UI가 생기면 바꾼다).
+ * - **재접속하면 사용자 조작 없이 복원한다**(G2). 복원하는 동안 webview는 전송을 막는다(D15).
+ *   복원한 기록이 중단된 턴을 포함하고 안전장치(D17)를 모두 통과하면 이어가기 메시지를 **자동으로**
+ *   보낸다(D14). 하나라도 걸리면 이유와 함께 제안만 띄운다.
+ * - 복원할 수 없으면 이전 대화를 닫고 **채팅에 그 사실을 남긴다**(설계 §08 어긋남 안내). 복원 실패·일부만
+ *   복원·퇴거는 언제나 카드다. 기능 미지원(구버전 서버·꺼짐)만 같은 화면 사본에 카드 한 번, 그 뒤는 상태
+ *   표시줄로 낮춘다(§18 R3 — 지금도 일어나는 일이라 끊김이 잦은 망에서 쌓인다).
+ * - 복원 결과를 기다리는 중에 끊기면 대화를 닫지 않는다 — 다음 재접속이 같은 기록으로 다시 복원한다.
+ * - 다른 연결이 이 대화를 이어받으면(close 4409) 복원하지 않고 닫는다.
+ * - 새로고침한 대화는 즉시 지운다(D16, `onRefresh` 정책 하나로 모았다).
  *
  * ⚠ `vscode`를 import하지 않는다 — 의존을 주입받아 확장 호스트 없이 테스트한다.
- * ⚠ 저장소 작업은 **큐 하나로 세운다.** 확인응답 순서·대화 생성·정리가 서로 앞지르지 않게.
+ * ⚠ 저장소 작업은 **큐 하나로 세운다.** 확인응답 순서·대화 생성·복원·정리가 서로 앞지르지 않게.
  */
-import { AckPayload, AppendPayload, CommitPayload, SdkTranscriptStore } from './sdk-transcript-store';
+import { randomUUID } from 'crypto';
+import {
+    AckPayload, AppendPayload, CommitPayload, ConversationMeta, SdkTranscriptStore,
+} from './sdk-transcript-store';
 
 export const TRANSCRIPT_PROTOCOL_VERSION = 1;
 export const CONTEXT_RESET_CODE = 'context_reset';
+export const RESTORE_FAILED_CODE = 'context_restore_failed';
+export const PARTIAL_RESTORE_CODE = 'context_partial_restore';
 export const CONTEXT_RESET_MESSAGE =
     '연결이 새로 맺어져 이전 대화의 맥락이 초기화됐습니다. 모델은 이 메시지부터 새 대화로 처리합니다 — '
     + '이어서 하려면 필요한 내용을 다시 알려 주세요.';
+export const EVICTED_MESSAGE =
+    '다른 창 또는 PC가 이 대화를 이어받았습니다. 이 창에서는 이 메시지부터 새 대화로 처리합니다.';
+export const CONTINUE_PROMPT = '연결이 끊겨 중단된 작업을 이어서 진행해 줘.';
+/** 자동 이어가기 안전장치(D17 ②·③, 결정 O7·O8). */
+export const AUTO_CONTINUE_MAX_GAP_MS = 10 * 60 * 1000;
+export const AUTO_CONTINUE_MAX = 2;
+/** 복원 결과 대기. 서버가 옛 연결 정리를 최대 `TRANSCRIPT_EVICT_TIMEOUT`(25s) 기다린 뒤 파일을 쓴다. */
+const RESTORE_WAIT_MS = 60_000;
+
+const RESTORE_REASON: Record<string, string> = {
+    disabled: '서버에서 복원이 꺼져 있습니다',
+    late: '이 연결에서 이미 새 대화가 시작됐습니다',
+    invalid: '기록 형식이 맞지 않습니다',
+    too_large: '기록이 복원 상한보다 큽니다',
+    busy: '이전 연결의 정리가 제한 시간 안에 끝나지 않았습니다',
+    exists: '서버에 같은 대화의 기록이 남아 있어 주인을 확인할 수 없습니다',
+    interrupted: '복원 도중 새 메시지가 보내졌습니다',
+    io_error: '서버에서 기록을 쓰지 못했습니다',
+    foreign: '다른 사용자의 연결이 이 대화를 쥐고 있습니다',
+    timeout: '서버가 제한 시간 안에 응답하지 않았습니다',
+    not_sent: '복원 요청을 보내지 못했습니다',
+    damaged: '이 PC에 저장된 기록이 손상됐습니다',
+    missing: '이 PC에 저장된 기록이 없습니다',
+    empty: '서버에서 받아 둔 기록이 아직 없습니다',
+    server_changed: '다른 서버에 접속했습니다',
+    not_restorable: '서버가 이 대화를 복원할 수 없다고 알렸습니다',
+    client_io_error: '이 PC에 기록을 쓰지 못한 적이 있습니다',
+    client_error: '이 PC에서 기록을 읽지 못했습니다',
+    server_error: '서버에서 복원을 처리하다 오류가 났습니다',
+};
+/** 서버가 알려 주지 않았을 때의 복원 상한 — 서버 `TRANSCRIPT_RESTORE_MAX_BYTES` 기본값과 같다. */
+const DEFAULT_MAX_RESTORE_BYTES = 32 * 1024 * 1024;
 
 /** 새로고침한 대화를 어떻게 할 것인가(D16). 목록 UI(Phase 4)가 생기면 'keep'을 연다. */
 export type RefreshPolicy = 'delete' | 'keep';
@@ -29,61 +71,156 @@ export interface TranscriptSettings {
     enabled: boolean;
     retentionDays: number;
     maxTotalMb: number;
+    /** 복원 직후 중단된 작업의 자동 이어가기(D17 ⑤). 없으면 켬. */
+    autoContinue?: boolean;
+}
+
+/** 이어가기 제안(D14). `auto`면 webview가 입력창이 비었을 때 곧바로 보낸다(D17 ④). */
+export interface ContinueOffer {
+    active: true;
+    auto: boolean;
+    prompt: string;
+    mode: string;
+    reason: string;
 }
 
 export interface TranscriptSyncDeps {
     store: SdkTranscriptStore;
     /** `sdk_transcript_ack` 전송. 실패해도 예외를 내지 않는다(서버가 시간 초과로 다시 보낸다). */
     sendAck(id: string, ack: AckPayload): void;
+    /** 복원 메시지 전송(`sdk_transcript_restore_*`). 실제로 썼으면 true. 없으면 복원하지 않는다. */
+    send?(type: string, id: string, payload: Record<string, unknown>): boolean;
     /** 채팅(버퍼 + webview)에 메시지를 넣는다 — 어긋남 안내용. */
     postToChat(msg: { type: string; payload: Record<string, unknown> }): void;
+    /** 복원 중 표시 — webview가 전송을 막는다(D15). */
+    setRestoring?(on: boolean): void;
+    /** 이어가기 제안. null이면 내린다. 자동 이어가기의 실제 전송 여부는 `noteUserMessage(auto)`로 돌아온다. */
+    offerContinue?(offer: ContinueOffer | null): void;
+    /** 잠깐 보이는 상태 문구(상태 표시줄). */
+    status?(text: string): void;
     log(message: string): void;
     settings(): TranscriptSettings;
     serverUrl: string;
     workspace(): string;
     clientVersion: string;
     onRefresh?: RefreshPolicy;
+    now?: () => number;
+    restoreWaitMs?: number;
 }
 
 interface Conversation {
     /** 디스크 대화 id. null이면 메모리에서만 센다(기능 꺼짐·서버 미지원) — 안내 판단에는 쓴다. */
     id: string | null;
     turnsSent: number;
+    /** 같은 원래 요청에 대한 연속 자동 이어가기 횟수(D17 ③). 복원 때 meta에서 읽는다. */
+    autoCount: number;
 }
+
+interface ServerCaps {
+    sync: boolean;
+    restore: boolean;
+    autoContinue: boolean;
+    chunkBytes: number;
+    maxRestoreBytes: number;
+}
+
+const NO_CAPS: ServerCaps = { sync: false, restore: false, autoContinue: false, chunkBytes: 0, maxRestoreBytes: 0 };
 
 export class SdkTranscriptSync {
     private conv: Conversation | null = null;
-    private serverSync = false;
+    private caps: ServerCaps = NO_CAPS;
     private queue: Promise<unknown> = Promise.resolve();
+    private wasConnected = false;
+    private evicted = false;
+    /** 지금 화면 사본에 맥락 초기화 카드를 이미 넣었는가 — 새로고침에서 풀린다(§18 R3). */
+    private resetCardShown = false;
+    private pendingRestore: { rid: string; resolve: (p: any) => void } | null = null;
+    private restoringShown = false;
+    /** 복원 세대 — 뒤에 온 재접속이 앞의 복원을 대신한다(앞의 것이 늦게 돌아 새 대화를 닫지 않게). */
+    private restoreGen = 0;
+    /** 지금 턴을 사용자가 중지했다 — 그 뒤의 끊김은 "끊김으로 중단"이 아니다(D17 ①). */
+    private stopRequested = false;
 
     constructor(private readonly deps: TranscriptSyncDeps) {}
 
+    private now(): number { return (this.deps.now || Date.now)(); }
+
     /** `workspace_metadata.transcript` — 사용자가 껐으면 키를 넣지 않는다(서버는 광고를 본 뒤에만 보낸다). */
-    metadataFields(): { sync: number } | undefined {
-        return this.deps.settings().enabled ? { sync: TRANSCRIPT_PROTOCOL_VERSION } : undefined;
+    metadataFields(): { sync: number; restore?: number } | undefined {
+        if (!this.deps.settings().enabled) return undefined;
+        return this.deps.send
+            ? { sync: TRANSCRIPT_PROTOCOL_VERSION, restore: TRANSCRIPT_PROTOCOL_VERSION }
+            : { sync: TRANSCRIPT_PROTOCOL_VERSION };
     }
 
-    /** 대기 중인 저장소 작업이 모두 끝날 때까지(테스트·종료용). */
-    whenIdle(): Promise<unknown> {
-        return this.queue;
+    /** 대기 중인 저장소 작업이 모두 끝날 때까지(테스트·종료용). 작업 안에서 이어 넣은 것까지 기다린다. */
+    async whenIdle(): Promise<void> {
+        let q: Promise<unknown>;
+        do {
+            q = this.queue;
+            await q;
+        } while (q !== this.queue);
+    }
+
+    // ── 연결 ──
+    /**
+     * 연결 상태 변화. 턴이 도는 중에 끊기면 그 턴을 "끊김으로 중단됨"으로 적는다(D17 ①) —
+     * 서버는 끊기면 턴을 취소하므로 그 턴의 `agent_complete`는 오지 않는다.
+     */
+    onConnection(info: { connected: boolean; evicted?: boolean }, turnRunning: boolean): void {
+        if (!info.connected) {
+            if (info.evicted) this.evicted = true;
+            const c = this.conv;
+            if (this.wasConnected && c && turnRunning && !this.stopRequested) {
+                this.persist(c, { interrupted_by: 'disconnect', interrupted_at: this.now() });
+            }
+            this.stopRequested = false;           // 그 턴은 끝났다
+            // 복원을 기다리던 중에 끊겼다 — 결과는 오지 않는다. 대화는 다음 재접속이 다시 복원한다.
+            this.settleRestore({ ok: false, reason: 'disconnected' });
+        }
+        this.wasConnected = info.connected;
     }
 
     // ── 핸드셰이크 · 재접속 ──
     onSessionInit(payload: any): void {
-        const caps = payload && payload.transcript;
-        this.serverSync = !!caps && Number.isInteger(caps.sync) && caps.sync >= TRANSCRIPT_PROTOCOL_VERSION;
+        const t = payload && payload.transcript;
+        const ver = (v: unknown) => Number.isInteger(v) && (v as number) >= TRANSCRIPT_PROTOCOL_VERSION;
+        const sync = !!t && ver(t.sync);
+        this.caps = {
+            sync,
+            restore: sync && ver(t.restore),
+            autoContinue: sync && t.auto_continue === true,
+            chunkBytes: (sync && Number.isInteger(t.chunk_bytes) && t.chunk_bytes > 0) ? t.chunk_bytes : 512 * 1024,
+            maxRestoreBytes: (sync && Number.isInteger(t.max_restore_bytes) && t.max_restore_bytes > 0)
+                ? t.max_restore_bytes : DEFAULT_MAX_RESTORE_BYTES,
+        };
         const prev = this.conv;
+        const evicted = this.evicted;
+        this.evicted = false;
         if (!prev) return;
-        // 새 서버 세션은 이전 대화를 모른다(Phase 1 — 복원 없음). 그 대화는 여기서 닫는다.
+        // 새 서버 세션 — 떠 있던 제안은 옛 맥락의 것이다. 복원이 성공하면 다시 띄운다.
+        this.deps.offerContinue?.(null);
+        if (evicted) {
+            // 다른 연결이 이 대화를 이어받았다 — 이쪽에서 복원하면 그쪽을 다시 쫓아낸다.
+            this.conv = null;
+            this.closeOnDisk(prev, 'evicted');
+            this.notifyLost(prev, EVICTED_MESSAGE, CONTEXT_RESET_CODE, false);
+            return;
+        }
+        if (prev.turnsSent > 0 && this.caps.restore && this.deps.settings().enabled && this.deps.send) {
+            this.startRestore(prev);
+            return;
+        }
+        // 복원할 수 없다(구버전 서버·꺼짐) — 새 서버 세션은 이전 대화를 모른다. 여기서 닫는다.
         this.conv = null;
         this.closeOnDisk(prev, 'reconnected');
-        if (prev.turnsSent > 0) {
-            this.deps.postToChat({
-                type: 'error',
-                payload: { code: CONTEXT_RESET_CODE, message: CONTEXT_RESET_MESSAGE },
-            });
-            this.deps.log(`세션 기록 — 재접속으로 이전 대화(${prev.turnsSent}턴)의 맥락이 초기화됨`);
-        }
+        if (prev.turnsSent > 0) this.notifyLost(prev, CONTEXT_RESET_MESSAGE, CONTEXT_RESET_CODE, true);
+    }
+
+    /** 서버 `sdk_transcript_restore_result`. */
+    onRestoreResult(payload: any): void {
+        const p = this.pendingRestore;
+        if (p && payload && payload.id === p.rid) this.settleRestore(payload);
     }
 
     // ── 턴 번호 ──
@@ -98,6 +235,34 @@ export class SdkTranscriptSync {
         if (!c || turn !== c.turnsSent + 1) return;
         c.turnsSent = turn;
         this.persist(c, { turns_sent: turn });
+    }
+
+    /**
+     * 실제로 전송된 메시지. 제안은 내리고, 사용자가 직접 보냈으면 자동 이어가기 횟수를 0으로(D17 ③) —
+     * 횟수는 "같은 원래 요청"에 대한 연속 자동 이어가기다. 새 턴이 시작됐으니 중단 표시도 지운다.
+     */
+    noteUserMessage(auto: boolean, mode: string): void {
+        this.deps.offerContinue?.(null);
+        this.stopRequested = false;
+        const c = this.conv;
+        if (!c) return;
+        // 자동 이어가기는 **실제로 나간 것만** 센다 — 입력창·첨부 때문에 제안으로 내려가면 여기 오지 않는다.
+        c.autoCount = auto ? c.autoCount + 1 : 0;
+        this.persist(c, { last_mode: mode, interrupted_by: '', interrupted_at: 0, auto_continue_count: c.autoCount });
+    }
+
+    /** 사용자가 중지를 눌렀다 — 그 턴이 끝나기 전에 끊겨도 자동 이어가기 대상이 아니다(D17 ①). */
+    noteStopRequested(): void {
+        this.stopRequested = true;
+    }
+
+    /** 턴이 끊김 없이 끝났다(`agent_complete`) — 중단 표시와 자동 이어가기 횟수를 지운다. */
+    onTurnCompleted(): void {
+        this.stopRequested = false;
+        const c = this.conv;
+        if (!c) return;
+        c.autoCount = 0;
+        this.persist(c, { interrupted_by: '', interrupted_at: 0, auto_continue_count: 0 });
     }
 
     /** 서버 `error`. `busy` 거절은 그 턴 번호를 되돌린다(설계 §18 L2). */
@@ -119,6 +284,7 @@ export class SdkTranscriptSync {
             if (!c || !c.id || !this.deps.settings().enabled) {
                 ack = { ok: false, synced_offset: 0, reason: 'disabled' };
             } else {
+                // 디스크 쓰기 실패면 저장소가 그 대화를 복원 불가로 적는다(설계 §09).
                 ack = await this.deps.store.append(c.id, payload);
                 if (!ack.ok && ack.reason !== 'gap') {
                     this.deps.log(`세션 기록 — 저장 거절(${ack.reason}) 세션 ${payload?.session_id || '-'}`);
@@ -136,10 +302,12 @@ export class SdkTranscriptSync {
     }
 
     // ── 사용자 조작 · 정리 ──
-    /** 새로고침 — 대화를 비웠다. 기본 정책은 즉시 삭제(D16). */
+    /** 새로고침 — 대화와 화면을 비웠다. 기본 정책은 즉시 삭제(D16). */
     onRefresh(): void {
         const c = this.conv;
         this.conv = null;
+        this.resetCardShown = false;            // 화면 사본이 비었다 — 다음 맥락 초기화는 다시 카드로
+        this.deps.offerContinue?.(null);
         if (!c) return;
         const policy = this.deps.onRefresh || 'delete';
         // id는 큐 안에서 읽는다 — 대화 생성이 아직 큐에 있을 수 있다.
@@ -169,10 +337,170 @@ export class SdkTranscriptSync {
         return p as Promise<number>;
     }
 
+    // ── 복원 (Phase 2) ──
+    private setRestoring(on: boolean): void {
+        if (this.restoringShown === on) return;
+        this.restoringShown = on;
+        this.deps.setRestoring?.(on);
+    }
+
+    private startRestore(conv: Conversation): void {
+        const gen = ++this.restoreGen;
+        // 막는 표시는 지금 동기로 — 큐가 밀려 있어도 그사이 전송이 끼지 못하게(D15).
+        this.setRestoring(true);
+        this.deps.status?.('DeepAssist: 이전 대화 복원 중…');
+        this.enqueue(async () => {
+            try {
+                if (this.superseded(conv, gen)) return;
+                await this.restore(conv, gen);
+            } catch (e: any) {
+                // 저장소 읽기·자르기 실패. 삼키지 않는다 — 대화를 닫고 사유를 남긴다(서버는 맥락을 모른다).
+                this.deps.log(`세션 기록 — 복원 중 오류: ${e?.message || e}`);
+                this.failRestore(conv, gen, 'client_error');
+            } finally {
+                if (gen === this.restoreGen) this.setRestoring(false);
+            }
+        });
+    }
+
+    /** 이 복원이 더는 유효하지 않은가 — 뒤에 온 재접속이 대신하거나 새로고침으로 대화가 비었다. */
+    private superseded(conv: Conversation, gen: number): boolean {
+        return gen !== this.restoreGen || this.conv !== conv;
+    }
+
+    private failRestore(conv: Conversation, gen: number, reason: string): void {
+        if (this.superseded(conv, gen)) {
+            // 새로고침한 화면에 옛 대화의 실패 카드를 넣지 않는다 · 뒤의 복원이 결과를 낸다.
+            this.deps.log(`세션 기록 — 복원 결과(${reason}) 무시: 새로고침 또는 다음 재접속이 대신한다`);
+            return;
+        }
+        if (reason === 'disconnected') {
+            // 결과를 기다리던 연결이 끊겼다 — 기록은 그대로 있다. 다음 session_init이 다시 복원한다.
+            this.deps.log('세션 기록 — 복원 대기 중 연결 끊김. 다음 재접속에서 다시 복원한다');
+            return;
+        }
+        this.conv = null;
+        this.closeOnDisk(conv, `restore_failed:${reason}`);
+        const why = RESTORE_REASON[reason] || reason;
+        this.deps.log(`세션 기록 — 복원 실패(${reason})`);
+        this.notifyLost(conv,
+            `이전 대화의 맥락을 복원하지 못했습니다(${why}). 모델은 이 메시지부터 새 대화로 처리합니다 — `
+            + '이어서 하려면 필요한 내용을 다시 알려 주세요.', RESTORE_FAILED_CODE, false);
+    }
+
+    private async restore(conv: Conversation, gen: number): Promise<void> {
+        const fail = (reason: string) => this.failRestore(conv, gen, reason);
+        if (!conv.id) return fail('missing');
+        const meta = await this.deps.store.read(conv.id);
+        if (!meta) return fail('missing');
+        if (meta.server_url !== this.deps.serverUrl) return fail('server_changed');
+        // 서버가 복원할 수 없다고 알렸다(commit) · 이 PC에 쓰지 못한 조각이 있다. commit 전(첫 턴 도중)에는
+        // restorable이 아직 거짓이므로 사유가 있을 때만 막는다(설계 §08 "할 수 있는가").
+        if (!meta.restorable && (meta.committed_turn > 0 || meta.reason)) {
+            return fail(meta.reason || 'not_restorable');
+        }
+        const src = await this.deps.store.restoreSource(conv.id, this.caps.chunkBytes, this.caps.maxRestoreBytes);
+        if ('reason' in src) return fail(src.reason);
+        if (this.superseded(conv, gen)) return;
+
+        const rid = `rs-${randomUUID()}`;
+        const result = new Promise<any>((resolve) => {
+            const timer = setTimeout(() => this.settleRestore({ ok: false, reason: 'timeout' }),
+                this.deps.restoreWaitMs ?? RESTORE_WAIT_MS);
+            this.pendingRestore = { rid, resolve: (p) => { clearTimeout(timer); resolve(p); } };
+        });
+        const send = this.deps.send as NonNullable<TranscriptSyncDeps['send']>;
+        let sent = send('sdk_transcript_restore_begin', rid, {
+            session_id: src.sessionId, total_bytes: src.totalBytes, total_lines: src.totalLines,
+            partial: src.partial,
+        });
+        for (let seq = 0; sent && seq < src.chunks.length; seq++) {
+            sent = send('sdk_transcript_restore_chunk', rid, { seq, lines: src.chunks[seq] });
+        }
+        sent = sent && send('sdk_transcript_restore_end', rid, { chunks: src.chunks.length });
+        if (!sent) {
+            this.settleRestore(null);
+            return fail('not_sent');
+        }
+        const r = await result;
+        if (!r || !r.ok) return fail(String((r && r.reason) || 'invalid'));
+        if (this.superseded(conv, gen)) return;    // 그사이 새로고침 · 다음 재접속 — 결과는 버린다
+
+        // 성공 — 같은 대화를 이어간다. 서버는 받은 크기부터 이어서 복제한다(seed).
+        const updated = await this.deps.store.update(conv.id, { state: 'active', closed_reason: '' }) || meta;
+        conv.autoCount = updated.auto_continue_count || 0;
+        // 기록이 없는 턴(설계 §08 "일부만 복원") — 마지막 commit 뒤의 턴 하나는 partial이 덮는다.
+        const missing = Math.max(0, updated.turns_sent - updated.committed_turn - (src.partial ? 1 : 0));
+        this.deps.log(`세션 기록 — 이전 대화 복원됨(${updated.turns_sent}턴`
+            + `${src.partial ? ', 중단된 턴 포함' : ''}${missing ? `, 기록 없는 턴 ${missing}개` : ''})`);
+        // 전송 차단을 먼저 푼다 — 자동 이어가기는 연결된·복원이 끝난 상태에서 나가야 한다.
+        this.setRestoring(false);
+        if (missing > 0) {
+            this.deps.postToChat({ type: 'error', payload: {
+                code: PARTIAL_RESTORE_CODE,
+                message: `이전 대화를 복원했지만 마지막 ${missing}개 턴은 복원되지 않았습니다. `
+                    + '그 턴에서 한 작업은 모델이 기억하지 못합니다.',
+            } });
+        }
+        if (!src.partial) {
+            this.deps.status?.(`DeepAssist: 이전 대화 ${missing ? '일부 ' : ''}복원됨 · ${updated.turns_sent}턴`);
+            return;
+        }
+        this.offerContinuation(conv, updated);
+    }
+
+    /** 기다리는 복원 결과를 끝낸다(결과 도착 · 시간 초과 · 끊김 · 전송 실패). */
+    private settleRestore(payload: any): void {
+        const p = this.pendingRestore;
+        if (!p) return;
+        this.pendingRestore = null;
+        p.resolve(payload);
+    }
+
+    /** 중단된 턴을 포함한 복원 — 안전장치(D17)를 확인해 자동 이어가기 또는 제안. */
+    private offerContinuation(conv: Conversation, meta: ConversationMeta): void {
+        const reasons: string[] = [];
+        if (meta.interrupted_by !== 'disconnect') reasons.push('중단 원인이 연결 끊김으로 기록되지 않았습니다');
+        else if (this.now() - (meta.interrupted_at || 0) > AUTO_CONTINUE_MAX_GAP_MS) {
+            reasons.push('끊긴 지 10분이 지났습니다');
+        }
+        if (conv.autoCount >= AUTO_CONTINUE_MAX) {
+            reasons.push(`자동 이어가기를 이미 연속 ${AUTO_CONTINUE_MAX}번 했습니다`);
+        }
+        if (this.deps.settings().autoContinue === false) reasons.push('자동 이어가기 설정이 꺼져 있습니다');
+        if (!this.caps.autoContinue) reasons.push('서버에서 자동 이어가기가 꺼져 있습니다');
+        const eligible = reasons.length === 0;
+        // ④(입력창·첨부)는 받는 쪽이 본다. 실제로 나가면 `noteUserMessage(true)`가 센다.
+        this.deps.offerContinue?.({
+            active: true, auto: eligible, prompt: CONTINUE_PROMPT, mode: meta.last_mode || '',
+            reason: reasons.join(' · '),
+        });
+        this.deps.log(`세션 기록 — 중단된 턴 ${eligible ? '자동 이어가기 요청' : `이어가기 제안(${reasons.join(' · ')})`}`);
+        this.deps.status?.(eligible ? 'DeepAssist: 이전 대화 복원됨 · 중단된 작업을 이어갑니다'
+            : 'DeepAssist: 이전 대화 복원됨 · 중단된 턴이 있습니다');
+    }
+
+    /**
+     * 이전 대화를 잃었다 — 채팅에 카드를 넣는다. `oncePerScreen`(기능 미지원)만 같은 화면 사본에 카드
+     * 한 번, 그 뒤는 상태 표시줄(§18 R3). 복원 실패·퇴거는 사유가 매번 다르므로 언제나 카드다.
+     */
+    private notifyLost(c: Conversation, message: string, code: string, oncePerScreen: boolean): void {
+        this.deps.log(`세션 기록 — 이전 대화(${c.turnsSent}턴)의 맥락이 초기화됨 (${code})`);
+        if (c.turnsSent <= 0) return;
+        if (!oncePerScreen) {
+            this.deps.postToChat({ type: 'error', payload: { code, message } });
+        } else if (!this.resetCardShown) {
+            this.resetCardShown = true;
+            this.deps.postToChat({ type: 'error', payload: { code, message } });
+        } else {
+            this.deps.status?.('DeepAssist: 재접속으로 이전 대화의 맥락이 초기화됐습니다');
+        }
+    }
+
     // ── 내부 ──
     private startConversation(): Conversation {
-        const conv: Conversation = { id: null, turnsSent: 0 };
-        if (this.deps.settings().enabled && this.serverSync) {
+        const conv: Conversation = { id: null, turnsSent: 0, autoCount: 0 };
+        if (this.deps.settings().enabled && this.caps.sync) {
             // 생성은 큐에 넣는다 — 서버의 첫 append는 이 뒤에 처리된다(같은 큐).
             this.enqueue(async () => {
                 const meta = await this.deps.store.create(
@@ -185,15 +513,12 @@ export class SdkTranscriptSync {
     }
 
     /** meta 갱신. 대화 생성이 큐에 남아 있을 수 있으므로 id를 큐 안에서 읽는다. */
-    private persist(c: Conversation, patch: Record<string, unknown>): void {
-        this.enqueue(async () => { if (c.id) await this.deps.store.update(c.id, patch as any); });
+    private persist(c: Conversation, patch: Partial<ConversationMeta>): void {
+        this.enqueue(async () => { if (c.id) await this.deps.store.update(c.id, patch); });
     }
 
     private closeOnDisk(c: Conversation, reason: string): void {
-        // id는 큐 안에서 정해질 수 있으므로 큐 안에서 읽는다.
-        this.enqueue(async () => {
-            if (c.id) await this.deps.store.update(c.id, { state: 'closed', closed_reason: reason });
-        });
+        this.persist(c, { state: 'closed', closed_reason: reason });
     }
 
     private enqueue<T>(fn: () => Promise<T>): Promise<T | undefined> {

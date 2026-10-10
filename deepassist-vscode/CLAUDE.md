@@ -103,7 +103,7 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
 
 서버가 복제해 보내는 SDK 세션 기록(`sdk_transcript_append`·`commit`)을 **확장 전역 저장소**
 (`globalStorageUri/transcripts/`)에 둔다 — 워크스페이스에 두면 사용자의 git 작업 트리를 오염시킨다.
-설계: [`docs/design/client-owned-transcript.html`](../docs/design/client-owned-transcript.html)(Phase 1 동기화 · 복원은 Phase 2).
+설계: [`docs/design/client-owned-transcript.html`](../docs/design/client-owned-transcript.html)(Phase 1 동기화 · Phase 2 복원·자동 이어가기).
 
 - ⚠ **줄은 불투명 문자열이다.** 받은 문자열에 개행을 붙여 그대로 쓴다. `JSON.parse` 후 다시 직렬화하면
   큰 정수·부동소수 표기가 바뀌어 서버 파일과 바이트가 달라진다(복원 시 서버가 거절한다).
@@ -118,14 +118,38 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
   (`retentionDays`, active·closed 구분 없이) · 총량 500MB 넘으면 오래된 closed부터 · 새로고침한
   대화는 **즉시 삭제**(`onRefresh` 정책 하나로 모았다 — 목록 UI가 생기면 바꾼다) · 명령
   `gtas.deleteTranscripts`. 지울 때는 `transcripts/` 바로 아래의 **uuid 이름 디렉토리만**.
-- **재접속하면 맥락이 초기화됐다고 채팅에 남긴다**(`context_reset` 오류 카드). 복원이 없는 지금은
-  새 서버 세션이 이전 대화를 모른다 — 보낸 턴이 있던 대화일 때 **대화당 한 번**. 기능이 꺼져 있어도
-  띄운다(지금도 일어나는 일을 드러내는 것이다).
+- **재접속하면 사용자 조작 없이 복원한다**(v1.0.33). 서버가 `session_init.transcript.restore`를 알리면
+  보존한 메인 기록을 `sdk_transcript_restore_*`로 올리고, 그동안 `connection_state.restoring`으로 전송을
+  막는다. ⚠ `extension.ts`는 **`session_init`을 webview에 보내기 전에** `onSessionInit`을 부른다 — webview는
+  `session_init`을 받는 순간 전송을 허용하므로, 뒤집히면 그 사이 메시지가 복원보다 먼저 나가 `late`로 거절된다.
+  ⚠ **`onConnection`은 상태 표시줄보다 먼저** 부른다 — 상태 표시줄이 끊김에서 실행 중을 풀기 때문에,
+  늦게 부르면 "실행 중에 끊겼다"(D17 ①)를 기록하지 못해 자동 이어가기가 영영 걸리지 않는다.
+- **중단된 턴의 자동 이어가기**(D14·D17) — 복원한 기록이 마지막 commit 뒤를 포함하고 ①끊김으로 중단(사용자가
+  **중지한** 턴은 아니다 — `noteStopRequested`) ②10분 이내 ③연속 2회 미만 ⑤클라 설정
+  `gtas.transcript.autoContinue`·서버 노브 모두 켬이면 `continue_offer{auto}`를 낸다. ④(입력창·첨부)는 받는 쪽이 본다:
+  ⚠ **열린 webview가 있으면 webview가 판단해 보낸다**(`user_message.auto`). 입력창은 webview 스레드의 상태라
+  확장이 보고를 받아 판단하면 그 왕복 사이의 타이핑과 경합한다(2026-10-11 — `draft_state`·`external_turn`을
+  이 이유로 폐기했다). 열린 webview가 없으면 확장이 보내고, 못 보내면 버퍼에서 거둔다(`retractUser` — 남기면
+  다시 연 탭에 보낸 적 없는 말풍선이 뜬다). 첨부가 남아 있으면 어느 쪽이든 보내지 않는다. 걸리면 이유를 단
+  제안만 띄운다(webview가 거절하면 `continue_declined`로 이유를 저장본에 남긴다). 횟수는 **실제로 나간 것만**
+  센다(`noteUserMessage(auto)`). 제안의 저장본은 언제나 `auto: false`다 — 다시 연 탭이 자동 전송을 반복하면 안 된다.
+  ⚠ **새 서버 세션마다 떠 있던 제안을 내린다** — 맥락을 잃은 뒤 누르면 새 대화의 첫 메시지가 "이어서 진행해 줘"가 된다.
+- **복원할 수 없으면 채팅에 남긴다**(설계 §08 어긋남 안내 표). 복원 실패(`context_restore_failed`+사유)·일부만
+  복원(`context_partial_restore` — 기록 없는 턴 수)·퇴거는 **언제나 카드**다. 기능 미지원(`context_reset`)만 같은
+  화면 사본에 카드 한 번, 그 뒤는 상태 표시줄(§18 R3 — 새로고침에서 풀린다). 서버가 `restorable: false`를 알렸거나
+  이 PC에 메인 기록을 쓰지 못했으면(`client_io_error`) 올리지 않는다.
+- ⚠ **복원 세대**(`restoreGen`) — 뒤에 온 재접속·새로고침이 앞의 복원을 대신한다. 대신된 복원은 결과를 버린다
+  (안 그러면 늦게 돈 앞의 복원이 `late`로 실패해 방금 복원한 대화를 닫고, 새로고침한 화면에 옛 실패 카드가 뜬다).
+  복원 결과를 기다리던 중 **끊기면 대화를 닫지 않는다** — 다음 재접속이 같은 기록으로 다시 복원한다.
+- **close 4409는 퇴거다**(다른 창·PC가 같은 대화를 복원했다). 재연결은 하되 복원하지 않는다 — 되찾으면
+  그쪽을 다시 쫓아낸다. 서버 `ws/registry.EVICT_CLOSE_CODE`와 `EVICTED_CLOSE_CODE`가 한 세트.
 - ⚠ **끊긴 동안 webview는 전송을 막고 입력을 보존한다**(D15, `main.js` `send()`의 `serverConnected`).
   예전엔 말풍선만 그리고 글을 지운 뒤 확장에서 버려졌다. `session_init`도 연결됨으로 본다 — 서버와
   연결된 뒤에만 오고, 다시 연 탭의 스냅샷에서는 곧바로 실제 `connection_state`가 바로잡는다.
-- 고정: `test/sdk-transcript-store.test.js` · `test/sdk-transcript-sync.test.js` ·
-  `test/chat-controller.test.js`(턴 번호) · `test/chat-disconnect.test.js`(전송 차단).
+- 고정: `test/sdk-transcript-store.test.js` · `test/sdk-transcript-sync.test.js`(복원·안전장치) ·
+  `test/chat-controller.test.js`(턴 번호·자동 이어가기) · `test/chat-disconnect.test.js`(전송 차단) ·
+  `test/chat-continue.test.js`(복원 중 차단·제안·자동 이어가기 표시) · `test/ws-reconnect.test.js`(4409).
+  ⚠ `extension.ts`의 배선 순서 둘(위)은 단위 테스트가 덮지 않는다 — 확장 호스트에서 확인할 것.
 
 ## ⚠ 불변식: 중단 시 클라 리소스 회수
 

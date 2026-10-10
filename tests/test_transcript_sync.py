@@ -324,3 +324,79 @@ def test_restorable_false_over_restore_cap(env, monkeypatch):
     run_turn_end(s)
     c = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]
     assert c["restorable"] is False and c["reason"] == "too_large"
+
+
+# ── 리뷰가 찾은 결함의 회귀 고정 (1단계 사후 검증) ──
+
+def test_late_callback_of_stopped_turn_does_not_touch_next_turn(env):
+    """중지된 턴 A의 정리가 늦어 턴 B가 먼저 시작했다 — A의 완료 콜백은 B의 턴 도중 동기화를
+    멈추지도, 옛 번호로 commit하지도 않는다(그 commit은 B의 진행분을 committed로 올린다)."""
+    s, bridge, client, proj = env
+    (proj / f"{SID}.jsonl").write_bytes(line(1))
+
+    async def go():
+        sync = s.transcript_sync
+        a, b = object(), object()
+        sync.start_live(a)
+        ep = sync.epoch
+        sync.start_live(b)                      # A가 아직 정리 중인데 B 시작
+        live_b = sync._live_task
+        sync.on_turn_done(1, ep, a)             # A의 늦은 완료 콜백
+        await asyncio.sleep(0.12)
+        assert sync._live_task is live_b and not live_b.done(), "B의 턴 도중 동기화가 살아 있어야 한다"
+        assert bridge.of(MT.SDK_TRANSCRIPT_COMMIT) == [], "옛 번호의 commit을 보내면 안 된다"
+        sync.on_turn_done(2, ep, b)
+        await settle(sync)
+    asyncio.run(go())
+    assert [c["client_turn"] for c in bridge.of(MT.SDK_TRANSCRIPT_COMMIT)] == [2]
+
+
+def test_live_sync_starts_even_if_client_advertises_after_turn_start(env):
+    """재접속 직후 곧바로 보낸 턴 — 클라 광고(workspace_metadata)가 턴 시작보다 늦게 온다."""
+    s, bridge, client, proj = env
+    f = proj / f"{SID}.jsonl"
+    s.transcript_sync.note_client_capabilities({})          # 아직 광고 전
+
+    async def go():
+        sync = s.transcript_sync
+        sync.start_live(object())
+        f.write_bytes(line(1))
+        await asyncio.sleep(0.08)
+        sync.note_client_capabilities({"transcript": {"sync": 1}})
+        await asyncio.sleep(0.15)
+        assert bridge.of(MT.SDK_TRANSCRIPT_APPEND), "광고가 온 뒤 다음 tick부터 턴 도중 조각이 나가야 한다"
+        assert bridge.of(MT.SDK_TRANSCRIPT_COMMIT) == []
+        sync.stop_live()
+    asyncio.run(go())
+
+
+# ── 2단계 사후 검증이 찾은 결함 ──
+
+def test_main_file_stopped_makes_commit_not_restorable(env):
+    """메인 기록의 동기화를 멈췄으면 클라 사본은 그 앞까지다 — 그것으로 복원하면 이후 턴이 조용히 빠진다."""
+    s, bridge, client, proj = env
+    (proj / f"{SID}.jsonl").write_bytes(line(1) + line(2, pad=500) + line(3))   # 상한 넘는 줄에서 멈춘다
+    run_turn_end(s)
+    c = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]
+    assert c["restorable"] is False
+    assert c["reason"] == "line_too_large", c
+
+
+def test_stale_callback_after_next_turn_finished_is_ignored(env):
+    """턴 B가 이미 끝나 소유 턴이 비었을 때 온 옛 턴 A의 콜백 — 옛 번호로 commit하면 클라의
+    committed_turn이 뒤로 간다."""
+    s, bridge, client, proj = env
+    (proj / f"{SID}.jsonl").write_bytes(line(1))
+
+    async def go():
+        sync = s.transcript_sync
+        a, b = object(), object()
+        sync.start_live(a)
+        ep = sync.epoch
+        sync.start_live(b)
+        sync.on_turn_done(2, ep, b)            # B가 먼저 끝났다
+        await settle(sync)
+        sync.on_turn_done(1, ep, a)            # A의 늦은 콜백
+        await settle(sync)
+    asyncio.run(go())
+    assert [c["client_turn"] for c in bridge.of(MT.SDK_TRANSCRIPT_COMMIT)] == [2]

@@ -2,7 +2,7 @@
   "name": "deepassist",
   "displayName": "DeepAssist",
   "description": "AI 코딩 에이전트/오케스트레이터의 VSCode 클라이언트. 서버(DeepAssist)에 WebSocket으로 연결해 파일·셸 도구를 내 PC에서 실행하고, 병렬 서브에이전트를 실시간으로 표시합니다.",
-  "version": "1.0.32",
+  "version": "1.0.33",
   "publisher": "gtas",
   "author": {
     "name": "kdkim",
@@ -177,6 +177,11 @@
           "default": 500,
           "minimum": 0,
           "description": "보존한 대화 기록의 총량 상한(MB). 넘으면 오래된 닫힌 대화부터 지웁니다. 0이면 상한 없음."
+        },
+        "gtas.transcript.autoContinue": {
+          "type": "boolean",
+          "default": true,
+          "description": "연결이 끊겨 중단된 작업을, 재접속해 이전 대화를 복원한 직후 자동으로 이어서 실행합니다. 끊긴 지 10분 이내 · 같은 작업 연속 2회까지 · 입력창이 비었을 때만 동작하고, 그 밖에는 이어가기 제안만 띄웁니다."
         },
         "deepassist.tls.caFile": {
           "type": "string",

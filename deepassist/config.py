@@ -266,6 +266,15 @@ TRANSCRIPT_RESTORE_MAX_BYTES = _positive_int("DEEPASSIST_TRANSCRIPT_RESTORE_MAX_
 TRANSCRIPT_ACK_TIMEOUT = _nonneg_float("DEEPASSIST_TRANSCRIPT_ACK_TIMEOUT", 10.0) or 10.0
 # 턴 도중 동기화 간격(초, D13). 0이면 턴 종료 때만 보낸다. 실측(S12): CLI는 턴 도중 메시지 단위로 쓴다.
 TRANSCRIPT_LIVE_INTERVAL = _nonneg_float("DEEPASSIST_TRANSCRIPT_LIVE_INTERVAL", 5.0)
+# 복원(Phase 2) — 재접속한 클라가 올린 보존본으로 서버 파일을 다시 만들고 resume한다.
+# ⚠ 기본 꺼짐. SYNC=0이면 의미 없다(클라가 보존본을 갖지 못한다).
+TRANSCRIPT_RESTORE = _bool("DEEPASSIST_TRANSCRIPT_RESTORE", False)
+# 같은 세션 id를 쥔 옛 연결(대개 half-open)을 닫고 정리가 끝나기를 기다리는 상한(초).
+# _RUN_TASK_CLEANUP_SECONDS(10) + release 시간보다 커야 한다(설계 §18 L4). 퇴거가 옛 핸들러를 직접 취소하므로
+# close 핸드셰이크 대기는 경로에 없다(2026-10-11 실측 — 얼어붙은 클라 0.5초). 실제 SDK aclose는 운영에서 미측정.
+TRANSCRIPT_EVICT_TIMEOUT = _nonneg_float("DEEPASSIST_TRANSCRIPT_EVICT_TIMEOUT", 25.0) or 25.0
+# 복원 직후 중단된 작업의 자동 이어가기 — 운영자 스위치(설계 D17 ⑤). 0이면 전원이 제안만 받는다.
+TRANSCRIPT_AUTO_CONTINUE = _bool("DEEPASSIST_TRANSCRIPT_AUTO_CONTINUE", True)
 # WS 수신 프레임 상한(바이트) — uvicorn(websockets) 기본값 16MB를 **명시만** 한다. 동작에 영향을
 # 주는 프레임워크 기본값은 코드에 보여야 한다(keepalive 기본값을 못 봐 원인 후보에서 빠졌던 전례).
 WS_MAX_SIZE = _positive_int("DEEPASSIST_WS_MAX_SIZE", 16 * 1024 * 1024)
