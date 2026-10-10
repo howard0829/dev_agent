@@ -167,7 +167,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 |---|---|---|
 | `AssistantMessage` text 블록 | `agent_text` | **현재 경로** — 블록 하나당 1건(`is_final=False`) |
 | `StreamEvent` content_block_delta(text_delta) | `agent_text`(토큰 델타 · `delta=true`) | **기본 on** — `DEEPASSIST_STREAM_PARTIAL=1`. 발송은 `textstream.AgentTextEmitter`가 단독 담당(델타로 나간 블록은 완결본에서 **재전송하지 않는다**). ⚠ 다중 클라 부하 실측은 미완 — 되돌리기·완화 경로는 [설계안](progress-streaming.html) §10 |
-| `AssistantMessage` tool_use 블록 | (직접 발송 없음 — 로깅·서브에이전트 감지) | `tool_call_update`는 **도구 완료 후** `tools/delegated.py`가 발송한다. 호출 시점 노출은 설계안 Phase 1 |
+| `AssistantMessage` tool_use 블록 | (직접 발송 없음 — 로깅·서브에이전트 감지) | 도구 카드는 `tools/delegated.py`가 위임 왕복 양끝에서 보낸다 — 호출 시점 `tool_call_start`, 완료 시 `tool_call_update`(`call_id`·`ok`). [설계안](progress-streaming.html) Phase 1, 구현 완료 |
 | 위임 MCP handler 내부 | `tool_request` → `tool_result` | 실제 위임 왕복 |
 | 파일 수정 감지(side_effects) | `modified_file_diff` | 도구 결과 직후 즉시 |
 | `canUseTool` 콜백(위험 작업) | `approval_request` ↔ `approval_response` | Plan/승인 게이트 |
@@ -263,7 +263,7 @@ options = ClaudeAgentOptions(
 
 이 절은 **"문서로 확정할 수 없고 실제로 돌려봐야 아는 것"** 의 목록이다. 대상은 **우리가 소유하지 않은 계약** — Claude Agent SDK의 메시지 클래스·옵션 kwarg·`@tool` 스키마, Claude Code CLI의 파일 배치 규칙, LiteLLM의 헤더 처리, 재사용 확장 `tool-executor.ts`의 실패 문구다. 우리 코드 안의 계약(`protocol.py` 필드명, `registry.py` 도구 목록)은 여기 해당하지 않는다 — 그건 SSOT를 고치면 끝나는 문제다.
 
-코드에는 `⚠ 검증(§11)` / `§11 미검증`으로 표시한다(2026-08-14 기준 리포 전체 48곳, 대부분 `orchestrator.py`). ⚠ **`§11`은 아래 번호 매겨진 항목을 가리키는 포인터가 아니라 "이건 외부 계약 가정이다"라는 분류 라벨로 쓰인다.** 실제 인벤토리는 §11.2다.
+코드에는 `⚠ 검증(§11)` / `§11 미검증`으로 표시한다(2026-10-10 기준 소스·테스트 28줄, 가장 많은 곳은 `transcript.py`). 개수는 문서에 고정하지 말고 `grep -rnE '⚠ 검증\(§11\)|§11 미검증' deepassist deepassist-vscode/src rag tests`로 확인한다. ⚠ **`§11`은 아래 번호 매겨진 항목을 가리키는 포인터가 아니라 "이건 외부 계약 가정이다"라는 분류 라벨로 쓰인다.** 실제 인벤토리는 §11.2다.
 
 ### 11.1 §11 항목을 다루는 규칙
 
@@ -277,14 +277,13 @@ options = ClaudeAgentOptions(
 
 | 분류 | 가정 | 마커 | 틀리면 나타나는 증상 | 현재 안전망 |
 |---|---|---|---|---|
-| **SDK 메시지** | `ResultMessage`에는 `parent_tool_use_id`가 **없다**(Assistant/UserMessage와 달리) | `orchestrator.py` `_translate` `[P3]` | 서브에이전트발 결과를 메인 턴 종료로 오인 → 조기 종료 | `_end_gate`(위임 왕복만 대기) + 첫 터미널 결과 유지, 후속은 `collected`에 덧붙임 |
+| **SDK 메시지** | `ResultMessage`에는 `parent_tool_use_id`가 **없다**(Assistant/UserMessage와 달리) | `orchestrator.py` `_translate` `[P3]` | 서브에이전트발 결과를 메인 턴 종료로 오인 → 조기 종료 | `_end_gate`(위임 왕복 · 서브에이전트 · 알림 뒤 후속 턴 대기) + 첫 터미널 결과 유지, 후속은 `collected`에 덧붙임 |
 | | 종결 `subtype` = `success`/`error_max_turns`/`error_during_execution` | `_TERMINAL_RESULT_SUBTYPES` `[L-1]` | 종료 판정이 흔들림 | 예상 밖 값은 **WARNING만** 남기고 break 유지 |
 | | `session_id` 필드명 | `_translate` 상단 | 트랜스크립트 회수·`resume` 실패 | 메시지 종류와 무관하게 상단에서 1회 수집, 미관측 시 WARNING |
 | | `ToolResult.content` 형태가 SDK 버전마다 다름 | `_stringify_tool_result` | 도구 결과 직렬화 실패 | 문자열/리스트/객체 다형 처리 |
 | | 토큰 스트리밍(`include_partial_messages=True`) 시 늘어나는 메시지 종류 | `_build_options` · `_translate`의 `StreamEvent` 분기 | 델타가 화면에 안 뜨거나 완결본과 겹쳐 두 번 보임 | **미분류 이벤트·델타 종류를 턴당 1회 INFO로 관측**(설계안 D7) + 되돌리기 노브(`DEEPASSIST_STREAM_PARTIAL=0`). 중복은 "델타로 나간 블록은 완결본에서 재전송 안 함" 규칙이 흡수한다 |
 | **서브에이전트** | 스폰/회수 도구명이 `Task*`·`Agent*` **두 계열**(v2.1.63 개명) | `subagent.py`의 `_SUBAGENT_TOOL_NAMES` · `_SUBAGENT_HARVEST_TOOLS` | 회수 도구 미승인 → 모델이 결과를 못 읽고 예고문으로 턴 종료 | **양쪽 이름을 모두 등재**(없는 이름은 무해). 스폰·조회·수확·중단을 **한 세트로** 승인 |
-| | 백그라운드 스폰은 완료를 ToolResult로 보고하지 않는다(ack만 0.0s) | `subagent.py` `_SUBAGENT_ACK_SECONDS` · `orchestrator._end_subagent` | 종료 신호를 기다릴 수 없음 | 유한 예산 drain + 서버측 산출물 수집(활동 기반 연장 + 절대 상한) |
-| | 터미널 `ResultMessage` 이후 CLI가 도구 결과를 쓸 수 없다(`ProcessTransport is not ready for writing`) | `_end_gate` · §13 판정 | 기다려도 산출물이 오지 않음(5개를 239초 기다렸다 전부 버린 사례) | 서브에이전트 대기 **폐지** — 회수는 턴 안에서만. 못 했으면 그 작업은 이미 잃은 것 |
+| | 백그라운드 스폰은 완료를 ToolResult로 보고하지 않는다(ack만 0.0s) | `subagent.py` `is_background_ack` · `_SUBAGENT_ACK_SECONDS` | ack를 완료로 세어 에이전트가 턴과 함께 죽음 | ack 판정은 task_started 바인딩·CLI 문구·소요시간을 함께 본다. 완료는 `task_notification`으로 받고(`note_task_terminal`), 놓친 항목은 `reconcile_missing_agents`가 유예 뒤 마감. drain 예산(무활동 창·절대 상한) |
 | | SDK가 `aclose()` 이후에도 살아 도구를 부를 수 있다 | `tools/delegated.py` `turn_done` 가드 | 사용자 PC에서 아무도 읽지 않을 작업이 계속 돎 | 턴 종료 후 위임 요청은 클라로 보내지 않고 서버에서 차단 |
 | **`@tool` 스키마** | 단순 dict 스키마를 SDK가 **모든 키 required**로 펼친다(`_build_schema`) | `tools/registry.py` `_optional_path_schema` | 선택 인자를 생략한 정상 호출이 `'path' is a required property`로 거부(실측 2026-08-07) | JSON Schema를 직접 기술 + `tests/test_tool_schema.py`가 **required 목록을 값으로 고정** |
 | **승인 게이트**<br>(미완 골격) | `can_use_tool` 콜백 시그니처·반환 타입, 그리고 동작 3조건(스트리밍 입력 + `PreToolUse` keep-alive 훅 + 대상 도구를 `allowed_tools`에서 제외) | `_make_can_use_tool` · `_keepalive_hook` · `_as_user_stream` | 게이트 무동작 또는 턴 전체 실패 | **기본 비활성** — `DEEPASSIST_APPROVAL_TOOLS`가 비면 콜백·훅 미부착으로 경로 전체를 건너뛴다. **활성 전 SDK 스모크 테스트 필수** |
@@ -311,6 +310,14 @@ options = ClaudeAgentOptions(
 4. **모델 능력** — 🟡 **부분.** 도구 호출 자체는 동작한다. 장기 에이전트 스태미나는 **반복되는 실패 형태**로 드러났다: 서브에이전트를 스폰만 하고 회수하지 않음 · 도구 1회 실패 후 포기 · 존재하지 않는 경로 반복 시도 · `exit 127`을 같은 명령으로 재시도. 현재는 **서버측 안내 주입과 수집 안전망**으로 대응 중이며(§11.2 "모델 행동"), 모델 교체 시 전부 재평가할 것.
 
 ### 11.4 해소된 가정 (기록 — 되살리지 말 것)
+- **"터미널 `ResultMessage` 이후 CLI는 도구 결과를 쓸 수 없다 — 서브에이전트를 기다리지 않는다"** → 옛 SDK
+  동작이었다. 옛 SDK는 첫 result에서 stdin을 닫아 `ProcessTransport is not ready for writing`이 났다(5개를 239초
+  기다렸다 전부 버린 사례). 지금 SDK는 in-flight 태스크가 없을 때까지 stdin을 열어 두고(claude-agent-sdk #1088),
+  서브에이전트 완료는 `task_notification`으로 모델을 다시 깨운다(실측 2026-09-16, CLI 2.1.272). 그래서 `_end_gate`가
+  서브에이전트(`agents`)와 알림 뒤 후속 턴(`followup`)을 기다린다. ⚠ 이 경로는 SDK 0.2.127+가 전제다 —
+  `requirements.txt` 하한과 `subagent._SDK_MIN_FOR_BG_NOTIFICATIONS`가 한 세트(`tests/test_sdk_version_gate.py`).
+  첫 ResultMessage에서 프로세스를 닫는 방향으로 되돌리면 "완료 알림을 영원히 기다림"이 재발한다.
+
 - **"내장 설치 명령(`workbench.extensions.installExtension`)은 파일 `Uri`를 주면 네트워크 없이
   동작한다"** → **거짓으로 확인**(2026-08-27 폐쇄망 실사고). 파일을 줘도 내부적으로 확장
   갤러리에 붙어 `No Servers`로 거부된다. ⚠ 이 저장소가 사설 갤러리를 기각한 이유(갤러리가
@@ -327,8 +334,8 @@ options = ClaudeAgentOptions(
   ⚠ 이름 충돌 주의 — 온보딩 문서의 **§11은 "유지보수 규칙"**이라 이 절과 무관하다. 코드 주석의 `§11`은 언제나 **이 문서**를 가리킨다.
 - `memory/trouble_shootings/<도메인>.md` — 각 가정이 실제로 깨졌을 때의 증상·원인·교훈.
 - `docs/adr/` — 되돌리기 어려운 결정의 배경과 기각안.
-- [`docs/design/progress-streaming.html`](progress-streaming.html) — **제안 단계**(2026-08-14). UI 진행 표시를
-  append-only 타임라인으로 바꾸는 설계안. 이 절과의 접점: **새 가정을 만들지 않는 방향으로 설계했다** —
+- [`docs/design/progress-streaming.html`](progress-streaming.html) — **Phase 0–4 구현 완료**(2026-08-15) · 다중 클라
+  부하 실측만 미완. UI 진행 표시를 append-only 타임라인으로 바꾼 설계안. 이 절과의 접점: **새 가정을 만들지 않는 방향으로 설계했다** —
   도구 이벤트는 우리가 소유한 `_delegate` 양끝에서 보내고(가정 0), 완결본 중복·최종 응답 관계는
   *어느 결과가 나와도 옳은* 방어 규칙으로 대체했다. 남은 두 가지(`include_partial_messages=True`의
   메시지 구조 · `ThinkingBlock` 수신 여부)는 **착수를 막는 스파이크가 아니라** `_translate`의

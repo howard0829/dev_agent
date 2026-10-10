@@ -549,18 +549,19 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:   session.turn_polls += 1      # 상태 �
 <table>
   <tr><th>단계</th><th>파일</th></tr>
   <tr><td><b>도구 집합 (SSOT)</b></td>
-      <td><code>deepassist/orchestrator.py</code> <code>_SUBAGENT_TOOL_NAMES</code> <code>_SUBAGENT_HARVEST_TOOLS</code> <code>_SUBAGENT_READ_TOOLS</code></td></tr>
+      <td><code>deepassist/subagent.py</code> <code>_SUBAGENT_TOOL_NAMES</code> <code>_SUBAGENT_HARVEST_TOOLS</code> <code>_SUBAGENT_READ_TOOLS</code></td></tr>
   <tr><td>한 세트 승인</td><td><code>deepassist/orchestrator.py</code> <code>_build_options</code></td></tr>
-  <tr><td>ack 판정</td><td><code>deepassist/orchestrator.py</code> <code>_SUBAGENT_ACK_SECONDS</code></td></tr>
-  <tr><td>스폰 관측</td><td><code>deepassist/orchestrator.py</code> <code>_begin_subagent()</code></td></tr>
-  <tr><td>종료·본문 수집</td><td><code>deepassist/orchestrator.py</code> <code>_end_subagent()</code></td></tr>
+  <tr><td>ack 판정</td><td><code>deepassist/subagent.py</code> <code>is_background_ack()</code> · <code>_SUBAGENT_ACK_SECONDS</code></td></tr>
+  <tr><td>스폰 관측</td><td><code>deepassist/subagent.py</code> <code>begin_subagent()</code></td></tr>
+  <tr><td>종료·본문 수집</td><td><code>deepassist/subagent.py</code> <code>end_subagent()</code></td></tr>
+  <tr><td>완료 알림·누락 마감</td><td><code>deepassist/subagent.py</code> <code>note_task_*()</code> · <code>reconcile_missing_agents()</code></td></tr>
   <tr><td>회수/폴링 계수</td><td><code>deepassist/orchestrator.py</code> <code>_translate()</code></td></tr>
-  <tr><td>수집 모드 진입·연장</td><td><code>deepassist/orchestrator.py</code> (run 루프)</td></tr>
-  <tr><td>3단 정산</td><td><code>deepassist/orchestrator.py</code> (harvested 분기)</td></tr>
+  <tr><td>drain 예산</td><td><code>deepassist/orchestrator.py</code> (run 루프) <code>_DRAIN_BUDGET_SECONDS</code> — 옛 수집 모드는 2026-09-16 폐기</td></tr>
+  <tr><td>폴백 정산</td><td><code>deepassist/orchestrator.py</code> (harvested 분기)</td></tr>
   <tr><td>디스크 폴백</td><td><code>deepassist/transcript.py</code> <code>harvest_from_transcripts()</code></td></tr>
   <tr><td>종합</td><td><code>deepassist/orchestrator.py</code> <code>_synthesize()</code> (resume)</td></tr>
   <tr><td>턴 요약 판정</td><td><code>deepassist/turn_summary.py</code> <code>log_turn_summary()</code></td></tr>
-  <tr><td>턴 종료 게이트</td><td><code>deepassist/orchestrator.py</code> <code>_end_gate()</code></td></tr>
+  <tr><td>턴 종료 게이트</td><td><code>deepassist/orchestrator.py</code> <code>_end_gate()</code> — <code>pending</code> · <code>agents</code> · <code>followup</code></td></tr>
   <tr><td>모델 지시</td><td><code>deepassist/prompts.py</code> "[병렬 서브에이전트]" · "[회수 절차]"</td></tr>
   <tr><td>세션 계수</td><td><code>deepassist/ws/session.py</code> <code>turn_harvests</code> ·
       <code>turn_polls</code> · <code>turn_agents_spawned</code> · <code>collected_outputs</code></td></tr>

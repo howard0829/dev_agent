@@ -120,7 +120,7 @@ def log_turn_summary(session: Session, result_payload: dict | None,
         name not in _NON_PRODUCTIVE_TOOLS
         for tuid, name in session.turn_tool_uses.items() if tuid not in failed_ids)
     # 산출물로 인정되는 서브에이전트는 `done`뿐이다. `incomplete`(버려짐)·
-    # `background-ack`(띄우기만 함)는 _end_subagent 주석대로 **완료가 아니다** — 이것들을
+    # `background-ack`(띄우기만 함)는 subagent.end_subagent 주석대로 **완료가 아니다** — 이것들을
     # 세면 이 경고가 원래 잡으려던 사고(스폰만 하고 끝난 턴)에서 되레 침묵한다.
     productive_agents = agents.get("done", 0)
     barren = (not substantive and not any_tool and not session.modified_files

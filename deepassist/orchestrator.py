@@ -331,7 +331,7 @@ class Orchestrator:
             mcp_servers=mcp_servers,
             permission_mode=config.PERMISSION_MODE,
             skills=config.skills_option(),
-            # 토큰 델타 구독. 기본 off이며 **실측(다중 클라 tick 지연) 후 기본 on으로 승격**한다
+            # 토큰 델타 구독. 기본 on(2026-08-15 운영자 결정으로 승격). ⚠ 다중 클라 tick 지연 실측은 아직 미완
             # — 값·이유의 SSOT는 config.STREAM_PARTIAL 주석. 켜면 _translate이 받는 메시지
             # 종류가 늘어나므로 방어 패턴(클래스명+getattr)을 그대로 유지한 채 확장했다.
             include_partial_messages=config.STREAM_PARTIAL,

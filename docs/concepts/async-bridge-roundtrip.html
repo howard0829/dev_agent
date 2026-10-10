@@ -407,9 +407,10 @@ def pending_ids(self):
   <tr><th>쓰이는 곳</th><th>하는 일</th></tr>
   <tr><td><code>_end_gate()</code></td>
       <td>터미널 <code>ResultMessage</code>가 와도 <code>pending_ids</code>가 있으면 턴을 끝내지
-          않는다. <b>서브에이전트는 더 이상 기다리지 않는다 — 유일하게 기다릴 것이 진행 중인
-          위임 왕복이다</b>(P0-B). 서브에이전트를 왜 기다리지 않는지는
-          <a href="subagent-spawn-vs-harvest.html#window">개념 — 스폰 vs 회수 §5</a></td></tr>
+          않는다(P0-B). 게이트가 기다리는 것은 셋이다 — 진행 중인 위임 왕복(<code>pending</code>),
+          진행 중인 서브에이전트(<code>agents</code>), 완료 알림 뒤 모델의 후속 답변(<code>followup</code>).
+          <b>[2026-09-16 정정]</b> 옛 판정 “서브에이전트는 기다리지 않는다”는 첫 result에서 stdin을
+          닫던 옛 SDK 동작이었다 — <a href="subagent-spawn-vs-harvest.html">개념 — 스폰 vs 회수</a> 정정 절</td></tr>
   <tr><td><code>wait_settled(grace)</code></td>
       <td><code>aclose()</code>는 SDK task group을 무너뜨려 실행 중인 handler를 통째로 취소한다.
           그래서 <b>닫기 전에</b> 60초(<code>_SETTLE_GRACE_SECONDS</code>) 정산 유예를 준다.
