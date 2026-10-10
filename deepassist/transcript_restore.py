@@ -33,8 +33,9 @@ from . import config
 
 logger = logging.getLogger(__name__)
 
-_SID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
-_PART = re.compile(r"^\.restore-[0-9a-f]{32}\.part$")
+# ⚠ fullmatch로만 쓴다 — `$`는 끝의 개행 앞에서도 맞아 "<uuid>\n" 같은 이름을 통과시켰다(2026-10-11 검증).
+_SID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+_PART = re.compile(r"\.restore-[0-9a-f]{32}\.part")
 
 # 복원 뒤 첫 턴의 프롬프트 앞에 **한 번** 붙이는 안내(설계 D14). 실측(S13)은 안내가 없어도 Claude가
 # 상태를 먼저 확인했지만 운영 모델에서는 아직 재지 않았다 — 상태 확인 지시를 빼지 말 것.
@@ -101,7 +102,7 @@ def _nonneg_int(v) -> bool:
 def validate_begin(sid: str, total_bytes, total_lines) -> None:
     """복원 시작의 **순수** 전제(IO 없음) — 퇴거보다 먼저 본다(설계 §07). 잘못된 요청 하나로
     살아 있는 옛 연결을 닫으면 안 된다."""
-    if not _SID.match(sid or ""):
+    if not isinstance(sid, str) or not _SID.fullmatch(sid):
         raise RestoreError("invalid", "세션 id 형식이 아니다")
     if not _nonneg_int(total_bytes) or not _nonneg_int(total_lines) or total_lines == 0:
         raise RestoreError("invalid", "합계가 정수가 아니거나 비었다")
@@ -130,6 +131,16 @@ def open_upload(rid: str, sid: str, total_bytes, total_lines, partial: bool,
         pass
     os.chmod(part, 0o600)
     return Upload(rid, sid, total_bytes, total_lines, bool(partial), part, target)
+
+
+def line_ok(text: str) -> bool:
+    """복원할 수 있는 줄인가 — JSON 객체이고 `type`이 문자열이다(설계 §10). 동기화(`transcript_sync`)도 같은
+    검사로 멈춘다 — 동기화는 통과시키고 복원만 거절하면 "복원 가능"이라 알린 기록이 복원에서 실패한다."""
+    try:
+        obj = json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(obj, dict) and isinstance(obj.get("type"), str)
 
 
 def _check_line(line) -> bytes:
@@ -230,8 +241,8 @@ def sweep_orphans(min_age: float) -> int:
         if os.path.islink(path):
             continue
         stem = name[:-len(".jsonl")] if name.endswith(".jsonl") else name
-        is_part = bool(_PART.match(name))
-        is_session = bool(_SID.match(stem)) and (name.endswith(".jsonl") or os.path.isdir(path))
+        is_part = bool(_PART.fullmatch(name))
+        is_session = bool(_SID.fullmatch(stem)) and (name.endswith(".jsonl") or os.path.isdir(path))
         if not (is_part or is_session) or now - st.st_mtime < min_age:
             continue
         try:

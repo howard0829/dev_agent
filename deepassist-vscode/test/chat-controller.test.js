@@ -318,7 +318,7 @@ test('전송이 실패하면 번호를 쓰지 않고, 열린 턴을 끊김으로
     const tab = await openTab(ctl);
     await tab.fire({ type: 'user_message', prompt: '질문', mode: 'agent' });
     assert.deepStrictEqual(confirmed, [], '서버가 모르는 메시지에 번호를 쓰면 commit과 영구히 어긋난다');
-    assert.strictEqual(tab.last('connection_state').payload.connected, false,
+    assert.ok(tab.posted.some((m) => m.type === 'connection_state' && m.payload.connected === false),
         'webview가 실행 중 화면을 스스로 마감하게 한다');
     const again = await openTab(ctl);
     const snap = replay(again);
@@ -416,6 +416,7 @@ test('자동 이어가기 — 첨부가 남아 있으면 보내지 않고 이유
 test('탭이 닫혀 있으면 확장이 보낸다 — 못 보내면 버퍼에 흔적을 남기지 않고 제안으로 내린다', async () => {
     const { ctl, ws } = setup();
     ctl.notifyConnection(UP);
+    ctl.postMessage(INIT);
     ctl.setContinueOffer(OFFER);
     assert.strictEqual(ws.prompts.length, 1);
     assert.strictEqual(ws.prompts[0][9], true);
@@ -423,6 +424,7 @@ test('탭이 닫혀 있으면 확장이 보낸다 — 못 보내면 버퍼에 �
     const b = setup();
     b.ws.sendPrompt = (...args) => { b.ws.prompts.push(args); return false; };   // 끊김과 경합
     b.ctl.notifyConnection(UP);
+    b.ctl.postMessage(INIT);
     b.ctl.setContinueOffer(OFFER);
     const tab = await openTab(b.ctl);
     const snap = replay(tab);
@@ -438,4 +440,29 @@ test('중지를 누르면 동기화에 알린다 — 그 뒤의 끊김은 자동
     const tab = await openTab(ctl);
     await tab.fire({ type: 'stop_request' });
     assert.strictEqual(stops, 1);
+});
+
+test('session_init 전에는 세션이 준비되지 않았다고 알린다 — 소켓이 열린 틈에 보낸 메시지가 복원을 앞지른다', async () => {
+    const { ctl } = setup();
+    const tab = await openTab(ctl);
+    ctl.notifyConnection(UP);
+    assert.strictEqual(tab.last('connection_state').payload.session_ready, false);
+    ctl.postMessage(INIT);
+    const again = await openTab(ctl);
+    assert.strictEqual(again.last('connection_state').payload.session_ready, true, '다시 연 탭은 준비됨을 받는다');
+    ctl.notifyConnection(DOWN);
+    ctl.notifyConnection(UP);
+    assert.strictEqual(tab.last('connection_state').payload.session_ready, false, '재연결은 새 세션이다');
+    assert.strictEqual(ctl.setContinueOffer(OFFER), undefined);
+});
+
+test('전송 자체가 실패했는데 실제로는 연결돼 있으면 곧바로 실제 상태로 되돌린다', async () => {
+    const { ctl, ws } = setup();
+    ws.sendPrompt = (...args) => { ws.prompts.push(args); return false; };
+    ctl.notifyConnection(UP);
+    ctl.postMessage(INIT);
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '질문', mode: 'agent' });
+    assert.strictEqual(tab.last('connection_state').payload.connected, true,
+        '다음 상태 변화까지 webview가 "끊김"으로 남았다');
 });

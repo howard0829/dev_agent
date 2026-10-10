@@ -212,7 +212,7 @@ test('화면 사본은 대화 디렉토리에 원자적으로 쓰고, 대화가 
     const { store } = fresh();
     const m = await store.create('ws://s', '/w', '1');
     assert.strictEqual(await store.writeScreen(m.conversation_id, { version: 1, a: [1] }), true);
-    assert.deepStrictEqual(await store.readScreen(m.conversation_id), { version: 1, a: [1] });
+    assert.deepStrictEqual(await store.readScreen(m.conversation_id), { version: 1, a: [1], open: null });
     await store.remove(m.conversation_id);
     assert.strictEqual(await store.writeScreen(m.conversation_id, { version: 1 }), false,
         '새로고침으로 지운 대화를 화면 사본이 되살리면 안 된다');
@@ -237,4 +237,78 @@ test('잠금 — 살아 있는 다른 주인이면 못 쥔다 · 주인이 죽�
     assert.strictEqual(await store.acquireLease(id, 'C'), true, '오래 갱신이 없으면 묵은 잠금이다(pid 재사용 대비)');
     await store.releaseLease(id, 'C');
     assert.strictEqual(await store.readLease(id), null);
+});
+
+
+// ── 3단계 사후 검증이 찾은 결함 ──
+
+test('잠금은 배타적이다 — 두 창이 동시에 쥐어도 하나만 이긴다(빈 잠금 · 묵은 잠금)', async () => {
+    const clock = { t: 1_000_000 };
+    const { store, root } = fresh(() => clock.t);
+    let doubles = 0;
+    for (let i = 0; i < 100; i++) {
+        const { conversation_id: id } = await store.create('ws://s', '/w', '1');
+        if (i % 2) fs.writeFileSync(path.join(root, id, 'lease.json'),
+            JSON.stringify({ owner: 'dead', pid: deadPid(), renewed_at: clock.t }));
+        const r = await Promise.all([store.acquireLease(id, 'A'), store.acquireLease(id, 'B')]);
+        if (r[0] && r[1]) doubles++;
+        assert.ok(r[0] || r[1], '하나는 쥔다');
+        const l = await store.readLease(id);
+        assert.strictEqual(l.owner, r[0] ? 'A' : 'B', '이긴 쪽이 파일의 주인이다');
+    }
+    assert.strictEqual(doubles, 0, '둘 다 쥐면 서로를 4409로 쫓아내는 순환이 된다');
+});
+
+test('갱신 결과를 가른다 — 남이 쥠(taken) · 잠금이나 대화 없음(gone)', async () => {
+    const { store, root } = fresh();
+    const { conversation_id: id } = await store.create('ws://s', '/w', '1');
+    await store.acquireLease(id, 'A');
+    assert.strictEqual(await store.renewLeaseState(id, 'A'), 'ok');
+    assert.strictEqual(await store.renewLeaseState(id, 'B'), 'taken');
+    fs.rmSync(path.join(root, id, 'lease.json'));
+    assert.strictEqual(await store.renewLeaseState(id, 'A'), 'gone');
+    await store.remove(id);
+    assert.strictEqual(await store.renewLeaseState(id, 'A'), 'gone');
+});
+
+test('재부팅했거나 다른 프로세스가 같은 pid를 받았으면 묵은 잠금이다', async () => {
+    const { store, root } = fresh();
+    const { conversation_id: id } = await store.create('ws://s', '/w', '1');
+    const file = path.join(root, id, 'lease.json');
+    const base = { owner: 'X', pid: process.pid, renewed_at: Date.now() };
+    fs.writeFileSync(file, JSON.stringify({ ...base, boot_at: mod.bootAt() - 3_600_000 }));
+    assert.strictEqual(await store.acquireLease(id, 'B'), true, '부팅 시각이 다르면 그 pid의 주인은 이미 없다');
+    if (process.platform === 'linux') {
+        fs.writeFileSync(file, JSON.stringify({ ...base, boot_at: mod.bootAt(), proc_start: '1' }));
+        assert.strictEqual(await store.acquireLease(id, 'C'), true, '시작 표식이 다르면 다른 프로세스다');
+    }
+    fs.writeFileSync(file, JSON.stringify({ ...base, boot_at: mod.bootAt(), proc_start: mod.procStart(process.pid) }));
+    assert.strictEqual(await store.acquireLease(id, 'D'), false, '같은 부팅·같은 프로세스면 살아 있는 주인이다');
+});
+
+test('열린 턴 파일이 이미 끝난 턴이면 버린다 — 두 파일 쓰기 사이에서 끊겨도 같은 턴이 두 번 보이지 않는다', async () => {
+    const { store } = fresh();
+    const { conversation_id: id } = await store.create('ws://s', '/w', '1');
+    await store.writeScreen(id, { version: 1, turn_seq: 2, truncated: false, closed: [{ kind: 'user', turn: 2, at: 1, text: 'q', mode: 'agent' }] });
+    await store.writeScreenOpen(id, { id: 2, started_at: 1, entries: [] });
+    assert.strictEqual((await store.readScreen(id)).open, null);
+    await store.writeScreenOpen(id, { id: 3, started_at: 1, entries: [] });
+    assert.strictEqual((await store.readScreen(id)).open.id, 3);
+    await store.writeScreenOpen(id, null);
+    assert.strictEqual((await store.readScreen(id)).open, null);
+});
+
+test('묵은 잠금을 옮겨 냈는데 그사이 남이 새로 쥔 것이면 되돌리고 진다', async () => {
+    const { store, root } = fresh();
+    const { conversation_id: id } = await store.create('ws://s', '/w', '1');
+    const stale = { owner: 'dead', pid: deadPid(), renewed_at: Date.now() };
+    fs.writeFileSync(path.join(root, id, 'lease.json'), JSON.stringify(stale));
+    assert.strictEqual(await store.acquireLease(id, 'A'), true);          // A가 먼저 묵은 잠금을 가져갔다
+    // B는 그 전에 묵은 잠금을 읽었다(읽기와 옮기기 사이에 A가 끼었다)
+    const real = store.readLease.bind(store);
+    let first = true;
+    store.readLease = async (x) => { if (first) { first = false; return stale; } return real(x); };
+    assert.strictEqual(await store.acquireLease(id, 'B'), false);
+    store.readLease = real;
+    assert.strictEqual((await store.readLease(id)).owner, 'A', '남의 새 잠금을 지우면 둘 다 쥔 것이 된다');
 });

@@ -587,3 +587,11 @@ test('형식이 맞지 않는 상태는 무시하고 버퍼를 바꾸지 않는�
     buf.reset();
     assert.strictEqual(n, 3);
 });
+
+
+test('reset_chat 기록은 한 번만 알린다', () => {
+    let n = 0;
+    const { buf } = make({ onChange: () => { n += 1; } });
+    buf.record({ type: 'reset_chat', payload: {} });
+    assert.strictEqual(n, 1);
+});

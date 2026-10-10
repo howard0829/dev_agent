@@ -368,6 +368,7 @@ class _RestoreJob:
         self.task: asyncio.Task | None = None
         self.up: Upload | None = None
         self.finishing = False
+        self.ok = False                                # 성공했는가 — 클라가 포기(abort)하면 되돌린다
 
 
 class WSHandler:
@@ -451,24 +452,26 @@ class WSHandler:
             await self._restore_abort(session, up, "io_error")
         return None
 
-    async def _restore_end(self, session: Session, payload: dict, up: Upload | None) -> None:
+    async def _restore_end(self, session: Session, payload: dict, up: Upload | None) -> bool:
+        """반환: 복원이 성공했는가."""
         if up is None or str(payload.get("id", "")) != up.rid:
-            return
+            return False
         try:
             size = await asyncio.to_thread(transcript_restore.finish_upload, up, payload.get("chunks"))
         except RestoreError as e:
             await self._restore_result(session.bridge, up.rid, False, e.reason, up.sid)
-            return
+            return False
         except OSError as e:
             logger.warning("복원 파일을 붙이지 못했다: %s", e)
             await self._restore_result(session.bridge, up.rid, False, "io_error", up.sid)
-            return
+            return False
         # 이후는 지금의 resume 경로 그대로다(D2) — resume 대상 · 회수 대상 · 등록부 소유 · 동기화 시작점.
         session.note_sdk_session(up.sid)
         session.transcript_sync.seed(up.sid, size)
         session.restored_interrupted = up.partial
         logger.info("세션 기록 복원 완료 — 세션 %s · %d바이트", up.sid, size)
         await self._restore_result(session.bridge, up.rid, True, "", up.sid, size)
+        return True
 
     async def _run_restore(self, session: Session, job: "_RestoreJob", begin: dict, busy: bool) -> None:
         """복원 1건을 수신 루프 **밖에서** 처리한다. 퇴거 대기(최대 `TRANSCRIPT_EVICT_TIMEOUT`) 동안에도
@@ -484,7 +487,7 @@ class WSHandler:
                     job.up = up
                 else:
                     job.finishing = True       # 붙이기는 취소하지 않는다 — 아래 `_restore_stop`
-                    await self._restore_end(session, payload, up)
+                    job.ok = await self._restore_end(session, payload, up)
                     job.up = None
                     return
         except asyncio.CancelledError:
@@ -495,6 +498,9 @@ class WSHandler:
                 await asyncio.to_thread(transcript_restore.abort_upload, job.up)
                 job.up = None
             await self._restore_result(session.bridge, job.rid, False, "server_error", job.sid)
+        finally:
+            # 복원 예약을 푼다(성공이면 claim이 이미 풀었다) — 실패·취소·중단 어느 경로든.
+            self.registry.release_pending(job.sid, session.id)
 
     async def _restore_stop(self, session: Session, job: "_RestoreJob | None", reason: str) -> None:
         """진행 중인 복원을 멈춘다(새 메시지 · 새 복원 · 새로고침).
@@ -690,6 +696,18 @@ class WSHandler:
                             await self._restore_stop(session, restore_job, "too_large")
                         else:
                             restore_job.frames.put_nowait((mtype, payload))
+
+                elif mtype == MT.SDK_TRANSCRIPT_RESTORE_ABORT:
+                    # 클라가 결과를 기다리다 포기했다 — 클라는 이미 "새 대화"라고 알렸다. 진행 중이면 멈추고, 이미
+                    # 성공했으면 되돌린다(아니면 다음 메시지가 클라가 버린 맥락을 이어간다, 2026-10-11 검증).
+                    if restore_job is not None and str(payload.get("id", "")) == restore_job.rid:
+                        await self._restore_stop(session, restore_job, "aborted")
+                        if (restore_job.ok and not (run_task and not run_task.done())
+                                and session.sdk_session_id == restore_job.sid):
+                            logger.info("복원을 되돌린다 — 클라가 결과를 기다리다 포기했다 (세션 %s)", restore_job.sid)
+                            session.transcript_sync.reset()
+                            session.reset()
+                            restore_job.ok = False
 
                 elif mtype == MT.APPROVAL_RESPONSE:
                     bridge.resolve(payload.get("id", ""), payload)

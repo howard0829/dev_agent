@@ -510,7 +510,10 @@
         const txt = $('status-text');
         const btn = $('connection-status');
         const connected = !!(info && info.connected);
-        serverConnected = connected;
+        // 세션이 맺어진 뒤에만 보낸다 — 소켓이 열린 뒤 session_init까지의 틈은 아직 "연결 중"이다(D15). 구버전
+        // 확장 호스트가 이 필드를 싣지 않으면 종전대로 연결됨으로 본다.
+        const sessionReady = connected && !(info && info.session_ready === false);
+        serverConnected = sessionReady;
         restoring = connected && !!(info && info.restoring);
 
         // 점 색상 토글
@@ -530,7 +533,10 @@
         // 텍스트
         let label;
         let title;
-        if (connected && restoring) {
+        if (connected && !sessionReady) {
+            label = '연결 중…';
+            title = '서버와 세션을 맺는 중입니다 — 끝나면 보낼 수 있습니다';
+        } else if (connected && restoring) {
             label = '이전 대화 복원 중…';
             title = '재접속해 이전 대화를 복원하는 중입니다 — 끝나면 보낼 수 있습니다';
         } else if (connected) {

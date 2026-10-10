@@ -26,6 +26,8 @@ class MessageType:
     SDK_TRANSCRIPT_RESTORE_BEGIN = "sdk_transcript_restore_begin"
     SDK_TRANSCRIPT_RESTORE_CHUNK = "sdk_transcript_restore_chunk"
     SDK_TRANSCRIPT_RESTORE_END = "sdk_transcript_restore_end"
+    # 클라가 복원 결과를 기다리다 포기했다 — 진행 중이면 멈추고, 이미 끝났으면 되돌린다(클라는 "새 대화"라고 알렸다).
+    SDK_TRANSCRIPT_RESTORE_ABORT = "sdk_transcript_restore_abort"
     # 설정 패널 모델 목록. 출처는 LiteLLM(`model_name`)이며 payload.provider로 그룹을 고른다.
     FETCH_MODELS = "fetch_models"
     # 구 이름 — 프로바이더별 직접 조회 시절의 잔재. 구버전 vsix 호환을 위해 계속 처리한다.

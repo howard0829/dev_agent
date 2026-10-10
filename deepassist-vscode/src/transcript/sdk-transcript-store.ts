@@ -5,7 +5,7 @@
  *
  * 레이아웃: `<root>/<conversation_id>/meta.json` · `<session_id>.jsonl` ·
  *           `<session_id>/<subpath>.jsonl`(서브에이전트 기록) ·
- *           `screen.json`(화면 사본, Phase 3) · `lease.json`(창 간 잠금, Phase 3)
+ *           `screen.json`(화면 사본의 끝난 턴) · `screen-open.json`(열린 턴) · `lease.json`(창 간 잠금) — Phase 3
  * 화면 사본과 잠금은 대화 디렉토리 안에 둔다 — 보존 기간·새로고침 삭제·전부 삭제가 그대로 적용된다.
  *
  * ⚠ `vscode`를 import하지 않는다 — 확장 호스트 없이 테스트한다(`transcript-buffer.ts`와 같은 이유).
@@ -17,17 +17,23 @@
  * ⚠ 호출자가 한 줄로 세워 부른다(`sdk-transcript-sync.ts`의 큐). 이 클래스는 동시 호출을 막지 않는다.
  */
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 
 const SCREEN = 'screen.json';
+const SCREEN_OPEN = 'screen-open.json';
 const LEASE = 'lease.json';
 /** 잠금 갱신 주기와 묵은 잠금 판정(설계 §24). 갱신은 잠든 PC에서 멈출 수 있어 판정은 넉넉하게 둔다. */
 export const LEASE_RENEW_MS = 30_000;
 export const LEASE_STALE_MS = 10 * 60_000;
 
-/** 창 간 잠금(Phase 3) — 같은 대화를 두 창이 쥐면 서로를 4409로 퇴거하는 순환이 된다(§18 P10). */
-export interface Lease { owner: string; pid: number; renewed_at: number }
+/**
+ * 창 간 잠금(Phase 3) — 같은 대화를 두 창이 쥐면 서로를 4409로 퇴거하는 순환이 된다(§18 P10).
+ * `boot_at`·`proc_start`는 pid 재사용을 가린다 — 재부팅 뒤나(모든 OS) 다른 프로세스가 같은 pid를 받았으면
+ * (Linux `/proc`) 그 잠금의 주인은 이미 없다.
+ */
+export interface Lease { owner: string; pid: number; renewed_at: number; boot_at?: number; proc_start?: string }
 
 /** 그 pid의 프로세스가 살아 있는가. 판정할 수 없으면 살아 있다고 본다(남의 잠금을 빼앗지 않는 쪽). */
 export function pidAlive(pid: number): boolean {
@@ -37,6 +43,22 @@ export function pidAlive(pid: number): boolean {
         return true;
     } catch (e: any) {
         return e?.code === 'EPERM';
+    }
+}
+
+/** 이 PC가 부팅한 시각(ms). 분 단위로 내린다 — uptime 계산의 오차가 판정을 흔들지 않게. */
+export function bootAt(): number {
+    return Math.floor((Date.now() - os.uptime() * 1000) / 60_000) * 60_000;
+}
+
+/** 프로세스 시작 표식(Linux `/proc/<pid>/stat`의 starttime). 다른 OS·읽기 실패는 ''(판정에 쓰지 않는다). */
+export function procStart(pid: number): string {
+    try {
+        const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');      // 기동·판정 때 한 번 — 작은 파일
+        const rest = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+        return rest[19] || '';
+    } catch {
+        return '';
     }
 }
 
@@ -70,6 +92,11 @@ export interface ConversationMeta {
     /** 같은 원래 요청에 대한 연속 자동 이어가기 횟수(D17 ③). */
     auto_continue_count: number;
     last_mode: string;
+    /** 끊김 없이 끝난(`agent_complete`) 마지막 턴 번호. 그 턴의 commit이 끊김에 묻혀도 "중단된 턴"이 아니다. */
+    completed_turn?: number;
+    /** 직전 복원이 덮은 턴 수와 바이트 — 그 뒤의 복원은 여기부터 빠진 턴을 센다(기록 없는 턴을 두 번 세지 않게). */
+    covered_turn?: number;
+    covered_offset?: number;
     files: Record<string, FileState>;
 }
 
@@ -78,8 +105,10 @@ export interface RestoreSource {
     sessionId: string;
     totalBytes: number;
     totalLines: number;
-    /** 마지막 commit 뒤의 바이트가 있다 = 중단된 턴의 일부를 포함한다(D14). */
+    /** 마지막 commit 뒤의 바이트가 있고 그 턴이 끝나지 않았다 = 중단된 턴의 일부를 포함한다(D14). */
     partial: boolean;
+    /** 보낸 턴인데 이 기록에 바이트가 없는 턴 수(설계 §08 "일부만 복원"). */
+    missingTurns: number;
     chunks: string[][];
 }
 
@@ -200,18 +229,48 @@ export class SdkTranscriptStore {
         return true;
     }
 
-    async readScreen(id: string): Promise<unknown | null> {
+    /** 열린 턴. null이면 파일을 지운다(턴이 닫혔다). */
+    async writeScreenOpen(id: string, open: unknown | null): Promise<boolean> {
+        const dir = this.convDir(id);
         try {
-            return JSON.parse(await fs.promises.readFile(path.join(this.convDir(id), SCREEN), 'utf8'));
+            await fs.promises.access(path.join(dir, META));
         } catch {
-            return null;
+            return false;
         }
+        if (open === null) await fs.promises.rm(path.join(dir, SCREEN_OPEN), { force: true });
+        else await this.writeAtomic(dir, SCREEN_OPEN, JSON.stringify(open));
+        return true;
+    }
+
+    /**
+     * 끝난 턴과 열린 턴을 합쳐 돌려준다. 열린 턴 파일이 이미 끝난 턴에 들어간 턴이면(두 파일 쓰기 사이에서
+     * 끊겼다) 버린다 — 같은 턴이 두 번 보이지 않게. 읽을 수 없으면 null.
+     */
+    async readScreen(id: string): Promise<unknown | null> {
+        const read = async (name: string) => {
+            try {
+                return JSON.parse(await fs.promises.readFile(path.join(this.convDir(id), name), 'utf8'));
+            } catch {
+                return null;
+            }
+        };
+        const history = await read(SCREEN);
+        let open = await read(SCREEN_OPEN);
+        if (!history || typeof history !== 'object') return null;
+        if (open === null && history.open !== undefined) open = history.open;      // 한 파일 형식(v1.0.34 초기)
+        const closed: any[] = Array.isArray(history.closed) ? history.closed : [];
+        const maxTurn = closed.reduce((m, e) => (Number.isInteger(e?.turn) && e.turn > m ? e.turn : m), 0);
+        if (open && (!Number.isInteger(open.id) || open.id <= maxTurn)) open = null;
+        return { ...history, open: open || null };
     }
 
     // ── 창 간 잠금 (Phase 3, 설계 §24) ──
     /**
-     * 잠금을 쥔다. 없거나 묵었거나(주인 프로세스 없음 · `LEASE_STALE_MS` 넘게 갱신 없음) 이미 내 것이면 쥔다.
-     * 쓴 뒤 다시 읽어 확인한다 — 두 창이 동시에 묵은 잠금을 빼앗으면 나중에 쓴 쪽만 남는다.
+     * 잠금을 쥔다 — **배타적으로**. 내용을 임시 파일에 다 쓴 뒤 `link`로 제자리에 놓는다(대상이 있으면
+     * 실패한다). "쓰고 다시 읽어 확인"은 배타가 아니다 — 두 창이 동시에 쓰면 둘 다 자기 것으로 읽었다
+     * (2026-10-11 검증, 300회 중 299회).
+     * 묵은 잠금은 고유 이름으로 **옮겨 낸 뒤**(rename은 한 쪽만 성공한다) 다시 만든다. 옮겨 낸 것이 방금 본
+     * 묵은 잠금이 아니면(그사이 다른 창이 새로 쥐었다) 제자리에 되돌리고 진다.
      */
     async acquireLease(id: string, owner: string): Promise<boolean> {
         const dir = this.convDir(id);
@@ -220,39 +279,112 @@ export class SdkTranscriptStore {
         } catch {
             return false;
         }
-        const cur = await this.readLease(id);
-        if (cur && cur.owner !== owner && !this.leaseStale(cur)) return false;
-        await this.writeAtomic(dir, LEASE, JSON.stringify({ owner, pid: process.pid, renewed_at: this.now() }));
-        const after = await this.readLease(id);
-        return !!after && after.owner === owner;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            if (await this.placeLease(dir, owner)) return true;
+            const cur = await this.readLease(id);
+            if (!cur) continue;                          // 그사이 풀렸다 — 다시 놓아 본다
+            if (cur.owner === owner) return this.renewLease(id, owner);
+            if (!this.leaseStale(cur)) return false;
+            const taken = await this.takeLease(dir);
+            if (!taken) continue;                        // 다른 창이 먼저 옮겨 냈다
+            if (taken.owner !== cur.owner || taken.renewed_at !== cur.renewed_at) {
+                await this.putBackLease(dir, taken.tomb);  // 묵은 것이 아니었다 — 남의 새 잠금이다
+                return false;
+            }
+            await fs.promises.rm(taken.tomb, { force: true });
+        }
+        return false;
     }
 
-    /** 갱신. 내 것이 아니게 됐으면(다른 창이 묵은 잠금을 가져갔다) false. 대화가 없어도 false. */
+    /**
+     * 갱신. `'ok'` 내 잠금을 갱신했다 · `'taken'` 다른 주인이 쥐고 있다 · `'gone'` 잠금이나 대화가 없다.
+     * 제자리에서 원자 교체한다 — 옮겨 냈다 되놓으면 그 사이 빈자리에 다른 창이 새 잠금을 놓아 **살아 있는**
+     * 잠금을 빼앗길 수 있다. 남는 겹침은 하나뿐이다: 10분 넘게 잠들어 묵은 이 잠금을 다른 창이 가져가는
+     * 바로 그 순간에 이 창이 깨어나 갱신하는 경우(설계 §25).
+     */
+    async renewLeaseState(id: string, owner: string): Promise<'ok' | 'taken' | 'gone'> {
+        const cur = await this.readLease(id);
+        if (!cur) return 'gone';
+        if (cur.owner !== owner) return 'taken';
+        const lease: Lease = {
+            owner, pid: process.pid, renewed_at: this.now(), boot_at: bootAt(), proc_start: procStart(process.pid),
+        };
+        await this.writeAtomic(this.convDir(id), LEASE, JSON.stringify(lease));
+        return 'ok';
+    }
+
     async renewLease(id: string, owner: string): Promise<boolean> {
-        const cur = await this.readLease(id);
-        if (!cur || cur.owner !== owner) return false;
-        await this.writeAtomic(this.convDir(id), LEASE, JSON.stringify({ ...cur, renewed_at: this.now() }));
-        return true;
+        return (await this.renewLeaseState(id, owner)) === 'ok';
     }
 
-    /** 내 잠금이면 푼다. 남의 것은 건드리지 않는다. */
+    /** 내 잠금이면 푼다. 남의 것은 건드리지 않는다(옮겨 내 확인하고, 남의 것이면 되돌린다). */
     async releaseLease(id: string, owner: string): Promise<void> {
-        const cur = await this.readLease(id);
-        if (!cur || cur.owner !== owner) return;
-        await fs.promises.rm(path.join(this.convDir(id), LEASE), { force: true });
+        const dir = this.convDir(id);
+        const taken = await this.takeLease(dir);
+        if (!taken) return;
+        if (taken.owner !== owner) await this.putBackLease(dir, taken.tomb);
+        else await fs.promises.rm(taken.tomb, { force: true });
     }
 
     async readLease(id: string): Promise<Lease | null> {
-        try {
-            const v = JSON.parse(await fs.promises.readFile(path.join(this.convDir(id), LEASE), 'utf8'));
-            return v && typeof v.owner === 'string' ? v as Lease : null;
-        } catch {
-            return null;
-        }
+        return readLeaseFile(path.join(this.convDir(id), LEASE));
+    }
+
+    /** 다른 주인이 **살아서** 쥐고 있는가(포인터를 넘겨받을지 판단할 때). */
+    async leaseHeldByOther(id: string, owner: string): Promise<boolean> {
+        const cur = await this.readLease(id);
+        return !!cur && cur.owner !== owner && !this.leaseStale(cur);
     }
 
     private leaseStale(l: Lease): boolean {
-        return !pidAlive(l.pid) || this.now() - (l.renewed_at || 0) > LEASE_STALE_MS;
+        if (this.now() - (l.renewed_at || 0) > LEASE_STALE_MS) return true;
+        if (!pidAlive(l.pid)) return true;
+        // 같은 pid가 살아 있어도 재부팅했거나(부팅 시각이 다르다) 다른 프로세스면(시작 표식이 다르다) 주인은 없다.
+        if (l.boot_at && Math.abs(l.boot_at - bootAt()) > 2 * 60_000) return true;
+        if (l.proc_start) {
+            const now = procStart(l.pid);
+            if (now && now !== l.proc_start) return true;
+        }
+        return false;
+    }
+
+    /** 내용을 다 쓴 임시 파일을 `link`로 놓는다 — 이미 있으면 false. */
+    private async placeLease(dir: string, owner: string): Promise<boolean> {
+        const lease: Lease = {
+            owner, pid: process.pid, renewed_at: this.now(), boot_at: bootAt(), proc_start: procStart(process.pid),
+        };
+        const tmp = path.join(dir, `${LEASE}.${randomUUID()}.tmp`);
+        await fs.promises.writeFile(tmp, JSON.stringify(lease), { mode: 0o600 });
+        try {
+            await fs.promises.link(tmp, path.join(dir, LEASE));
+            return true;
+        } catch (e: any) {
+            if (e?.code === 'EEXIST') return false;
+            throw e;
+        } finally {
+            await fs.promises.rm(tmp, { force: true });
+        }
+    }
+
+    /** 지금의 잠금을 고유 이름으로 옮겨 낸다 — 한 쪽만 성공한다. 없으면 null. */
+    private async takeLease(dir: string): Promise<(Lease & { tomb: string }) | null> {
+        const tomb = path.join(dir, `${LEASE}.${randomUUID()}.taken`);
+        try {
+            await fs.promises.rename(path.join(dir, LEASE), tomb);
+        } catch (e: any) {
+            if (e?.code === 'ENOENT') return null;
+            throw e;
+        }
+        const l = await readLeaseFile(tomb);
+        return l ? { ...l, tomb } : { owner: '', pid: 0, renewed_at: 0, tomb };
+    }
+
+    /** 옮겨 낸 남의 잠금을 되돌린다 — 그사이 누가 새로 놓았으면 그쪽이 이긴다. */
+    private async putBackLease(dir: string, tomb: string): Promise<void> {
+        try {
+            await fs.promises.link(tomb, path.join(dir, LEASE));
+        } catch { /* 이미 새 잠금이 있다 */ }
+        await fs.promises.rm(tomb, { force: true });
     }
 
     // ── 동기화 ──
@@ -369,9 +501,19 @@ export class SdkTranscriptStore {
             curBytes += n;
         }
         if (cur.length) chunks.push(cur);
+        // 중단된 턴 — commit 뒤의 바이트가 있고 그 턴이 끝나지 않았다. 끝났는데 commit만 끊김에 묻힌 턴을
+        // 중단으로 올리면 서버가 모델에게 "직전 턴은 중단됐다"고 거짓 안내를 붙인다(2026-10-11 검증).
+        const unfinished = (meta.completed_turn || 0) < meta.turns_sent;
+        // 기록 없는 턴 — 기준은 commit과 직전 복원 중 나중 것이다. 그 뒤에 바이트가 있으면 마지막 턴 하나는 있다.
+        const coveredTurn = meta.covered_turn || 0;
+        const fromCommit = meta.committed_turn >= coveredTurn;
+        const baseTurn = fromCommit ? meta.committed_turn : coveredTurn;
+        const baseOff = fromCommit ? st.committed_offset : (meta.covered_offset || 0);
+        const tail = st.synced_offset > baseOff ? 1 : 0;
         return {
             sessionId: sid, totalBytes: st.synced_offset, totalLines: lines.length,
-            partial: st.synced_offset > st.committed_offset, chunks,
+            partial: st.synced_offset > st.committed_offset && unfinished, chunks,
+            missingTurns: Math.max(0, meta.turns_sent - baseTurn - tail),
         };
     }
 
@@ -438,6 +580,15 @@ export class SdkTranscriptStore {
         const tmp = path.join(dir, `${name}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
         await fs.promises.writeFile(tmp, body, { mode: 0o600 });
         await fs.promises.rename(tmp, path.join(dir, name));
+    }
+}
+
+async function readLeaseFile(p: string): Promise<Lease | null> {
+    try {
+        const v = JSON.parse(await fs.promises.readFile(p, 'utf8'));
+        return v && typeof v.owner === 'string' ? v as Lease : null;
+    } catch {
+        return null;
     }
 }
 

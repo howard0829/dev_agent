@@ -168,12 +168,25 @@ export async function activate(context: vscode.ExtensionContext) {
             get: () => context.workspaceState.get<string>(ACTIVE_CONVERSATION_KEY),
             set: (id) => { void context.workspaceState.update(ACTIVE_CONVERSATION_KEY, id); },
         },
+        // 다른 창이 이 대화를 가져갔다 — 서버 세션을 새로 시작해 "새 대화로 처리"를 사실로 만든다.
+        onLeaseLost: () => { wsClient.manualReconnect(); },
     });
+    /**
+     * 세션 기록 호출은 기존 단계보다 **앞에** 놓인 곳이 있다(session_init 전달 · 상태 표시줄 · 도구 회수 앞).
+     * 지금은 던지지 않지만, 던지면 뒤의 기존 단계(입력창 풀기 · 끊김 시 도구 회수)가 건너뛰어진다 — 부가 기능의
+     * 실패가 본 기능을 막지 않게 여기서 가둔다. 실패는 로그에 남긴다(삼키지 않는다).
+     */
+    function safeTranscript(what: string, fn: () => void): void {
+        try {
+            fn();
+        } catch (e: any) {
+            logger.log(`세션 기록 — ${what} 실패(기존 동작은 계속): ${e?.stack || e}`);
+        }
+    }
     wsClient.on('sdk_transcript_append', (msg) => transcriptSync.onAppend(msg.payload as any));
     wsClient.on('sdk_transcript_commit', (msg) => transcriptSync.onCommit(msg.payload as any));
     wsClient.on('sdk_transcript_restore_result', (msg) => transcriptSync.onRestoreResult(msg.payload));
-    // 보존 정책(마지막 갱신 후 3일 · 총량) — 기동 시와 6시간마다.
-    void transcriptSync.prune();
+    // 보존 정책(마지막 갱신 후 3일 · 총량) — 기동 시(아래 되찾기 뒤)와 6시간마다.
     const transcriptPruneTimer = setInterval(() => { void transcriptSync.prune(); }, 6 * 3600 * 1000);
     context.subscriptions.push({ dispose: () => clearInterval(transcriptPruneTimer) });
 
@@ -204,16 +217,30 @@ export async function activate(context: vscode.ExtensionContext) {
     // ⚠ 채팅 패널(serializer)을 등록하기 **전에** — 복원된 탭이 ready로 리플레이를 받기 전에 버퍼가 차 있어야
     //   한다. 되찾은 대화의 맥락은 연결 뒤 session_init에서 Phase 2 복원이 되살린다.
     const screenPersister = new ScreenPersister({
-        exportState: () => chatController.exportScreen(),
-        save: (st) => transcriptSync.saveScreen(st),
+        source: chatController.screenSource(),
+        canSave: () => transcriptSync.canSaveScreen(),
+        save: (part) => transcriptSync.saveScreen(part),
         log: (m) => logger.log(m),
     });
     chatController.onTranscriptChange(() => screenPersister.schedule());
+    // 되찾기를 정리보다 **먼저** — 기동이 보존 정리(디렉토리 순회)를 기다리지 않는다. 되찾기가 보존 기간을 직접 본다.
     const adopted = await transcriptSync.adopt();
-    if (adopted?.screen) chatController.restoreScreen(adopted.screen, RESTART_INTERRUPTED_REASON);
+    void transcriptSync.prune();
+    if (adopted?.screen) {
+        // ⚠ 화면 사본은 디스크에서 온 데이터다 — 되살리기가 던지면 activate 전체(명령·패널·연결)가 죽는다.
+        try {
+            chatController.restoreScreen(adopted.screen, RESTART_INTERRUPTED_REASON);
+            const savedAt = Number((adopted.screen as any)?.saved_at) || 0;
+            if (savedAt) logger.log(`세션 기록 — 화면 사본 복원(${Math.round((Date.now() - savedAt) / 60000)}분 전 저장)`);
+        } catch (e: any) {
+            logger.log(`세션 기록 — 화면 사본을 되살리지 못했다(새 화면으로 시작): ${e?.message || e}`);
+        }
+    }
     const leaseTimer = setInterval(() => { void transcriptSync.renewLease(); }, LEASE_RENEW_MS);
     context.subscriptions.push({ dispose: () => clearInterval(leaseTimer) });
     shutdownTranscript = async () => {
+        clearInterval(leaseTimer);                  // 푼 잠금을 갱신 타이머가 다시 쓰지 않게
+        transcriptSync.stopWaiting();               // 화면 저장이 복원 대기(최대 60초) 뒤에 줄 서지 않게
         await screenPersister.dispose();
         await transcriptSync.dispose();
     };
@@ -315,7 +342,7 @@ export async function activate(context: vscode.ExtensionContext) {
         chatController.postMessage(msg);
         statusBar.setIdle();
         // 끊김 없이 끝났다(정상·중지·오류) — 중단 표시와 자동 이어가기 횟수를 지운다(D17 ①·③).
-        transcriptSync.onTurnCompleted();
+        safeTranscript('onTurnCompleted', () => transcriptSync.onTurnCompleted());
         // 턴이 끝났다 — 설치는 끝났는데 미뤄 둔 리로드 제안이 있으면 지금 한다.
         void updateNotifier.notifyTurnIdle();
         // git.refresh는 호출하지 않음 — git 저장소 없는 워크스페이스에서 VSCode Git
@@ -331,7 +358,7 @@ export async function activate(context: vscode.ExtensionContext) {
         // ⚠ `session_init`을 webview에 보내기 **전에** 부른다. 복원이면 여기서 `restoring`을 세우는데,
         //   webview는 `session_init`을 받는 순간 전송을 허용하므로 순서가 뒤집히면 그 사이에 보낸
         //   메시지가 복원보다 먼저 나간다(서버가 late로 복원을 거절한다).
-        transcriptSync.onSessionInit(msg.payload);
+        safeTranscript('onSessionInit', () => transcriptSync.onSessionInit(msg.payload));
         chatController.postMessage(msg);
         // 확장 자동 업데이트 — 서버가 게시한 vsix가 지금 설치본보다 새로우면 알린다.
         // 폴링하지 않는 이유: 접속·재접속마다 이 핸드셰이크가 오므로 그것으로 충분하다(ADR-0008).
@@ -366,7 +393,7 @@ export async function activate(context: vscode.ExtensionContext) {
         const m = p.message || '알 수 없는 에러';
         logger.log(`❌ ${m}${p.code ? ` (code=${p.code})` : ''}`);
         chatController.postMessage(msg);
-        transcriptSync.onError(p);           // busy 거절이면 그 턴 번호를 되돌린다
+        safeTranscript('onError', () => transcriptSync.onError(p));   // busy 거절이면 그 턴 번호를 되돌린다
         // 토스트는 **조치가 필요한 오류만**. `busy`는 채팅 줄로 충분하고, 사용자가 응답이
         // 없다고 연타하는 상황에서 토스트가 쌓이면 그것 자체가 방해가 된다.
         if (p.code !== 'busy') vscode.window.showErrorMessage(`DeepAssist: ${m}`);
@@ -375,7 +402,7 @@ export async function activate(context: vscode.ExtensionContext) {
     wsClient.onConnectionChange((info) => {
         // ⚠ statusBar보다 먼저 — 끊기면 statusBar가 실행 중을 푼다. 실행 중에 끊긴 턴은 세션 기록에
         //   "끊김으로 중단됨"으로 적어야 자동 이어가기 대상이 된다(D17 ①).
-        transcriptSync.onConnection(info, statusBar.isRunning());
+        safeTranscript('onConnection', () => transcriptSync.onConnection(info, statusBar.isRunning()));
         statusBar.setConnected(info.connected);
         chatController.notifyConnection(info);
         // 연결이 끊기면(재연결·서버 종료) 이 세션이 시키던 위임 도구를 전부 중단한다.
@@ -435,6 +462,8 @@ export async function activate(context: vscode.ExtensionContext) {
         }),
         vscode.commands.registerCommand('gtas.openChatInEditor', () => chatPanelProvider.reveal()),
         vscode.commands.registerCommand('gtas.stop', () => {
+            // webview의 중지 버튼과 같은 기록 — 멈춘 턴이 끊김으로 이어지면 자동 이어가기 대상이 되지 않게(D17 ①).
+            safeTranscript('noteStopRequested', () => transcriptSync.noteStopRequested());
             wsClient.send('stop_request', '', {});
         }),
         vscode.commands.registerCommand('gtas.switchApp', async () => {
@@ -815,5 +844,9 @@ async function migrateToProviderScopedSettings(
 
 /** 종료 — 화면 사본을 마저 쓰고 창 간 잠금을 푼다(Phase 3). VSCode가 이 프라미스를 잠시 기다린다. */
 export function deactivate(): Promise<void> | undefined {
-    return shutdownTranscript?.().catch(() => { /* 종료 경로 — 다음 기동의 묵은 잠금 판정이 받아낸다 */ });
+    if (!shutdownTranscript) return undefined;
+    // 상한을 둔다 — 종료를 붙잡지 않는다. 못 마치면 마지막 몇 초의 화면만 빠지고(맥락은 서버 복원이 되살린다),
+    // 남은 잠금은 다음 기동의 묵은 잠금 판정(주인 프로세스 없음)이 받아낸다.
+    const done = shutdownTranscript().catch(() => { /* 종료 경로 */ });
+    return Promise.race([done, new Promise<void>((r) => setTimeout(r, 4000))]);
 }

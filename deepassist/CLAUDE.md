@@ -49,6 +49,10 @@
   ⚠ 개행으로 끝난 줄만 보내고 줄을 **건너뛰지 않는다**(큰 줄·깨진 UTF-8은 그 파일을 멈춘다) —
   기록의 줄은 서로를 가리킨다. 문제 줄 **앞의 정상 줄은 먼저 보낸다**(테스트가 실제로 잡은 결함).
   ⚠ 로그에 줄 본문을 남기지 않는다. 고정: `tests/test_transcript_sync.py` · `tests/test_transcript_handler.py`.
+  ⚠ 클라의 `disabled` 확인응답은 **일시 정지**다(다음 턴에 풀린다) — 영구 정지로 되돌리면 그 연결의 나머지 대화가
+  복원 불가가 된다. 클라 사유(`io_error`·`invalid`)는 `client_*`로 적는다. 복원이 거절할 줄(`transcript_restore.line_ok`)
+  에서 동기화도 멈춘다(`line_invalid`) — 검사를 둘로 나누면 "복원 가능"이 거짓이 된다.
+  ⚠ 조각·한 줄 상한은 `config._fit_restore_frames`가 WS 수신 상한의 절반 아래로 맞춘다(복원 프레임은 이스케이프로 2배).
   ⚠ 턴 도중 동기화는 **소유 턴**을 기억한다(`start_live(turn)`) — 중지한 옛 턴의 완료 콜백이 다음 턴의
   동기화를 멈추고 옛 번호로 commit하던 결함이 있었다. 루프는 클라 광고 전에도 시작하고 주기마다 광고를 본다.
   설계: [`docs/design/client-owned-transcript.html`](../docs/design/client-owned-transcript.html)

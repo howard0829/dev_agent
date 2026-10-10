@@ -278,6 +278,27 @@ TRANSCRIPT_AUTO_CONTINUE = _bool("DEEPASSIST_TRANSCRIPT_AUTO_CONTINUE", True)
 # WS 수신 프레임 상한(바이트) — uvicorn(websockets) 기본값 16MB를 **명시만** 한다. 동작에 영향을
 # 주는 프레임워크 기본값은 코드에 보여야 한다(keepalive 기본값을 못 봐 원인 후보에서 빠졌던 전례).
 WS_MAX_SIZE = _positive_int("DEEPASSIST_WS_MAX_SIZE", 16 * 1024 * 1024)
+
+
+def _fit_restore_frames(chunk: int, max_line: int, ws_max: int) -> tuple[int, int]:
+    """복원 조각 프레임이 WS 수신 상한 안에 드는가. 줄은 JSON 문자열로 다시 이스케이프되어 실려 최대 2배가 된다
+    (따옴표·역슬래시 — 원시 제어 문자는 복원 검사가 이미 거절한다). 클라의 조각은 `max(조각, 한 줄)`까지 커진다.
+    넘으면 uvicorn이 1009로 연결을 닫고, 클라는 그것을 끊김으로 보고 재접속마다 같은 복원을 다시 올려 **끝없이
+    반복한다**(2026-10-11 검증). 그래서 둘을 상한에 맞춰 낮추고 크게 알린다 — 조용히 고치지 않는다.
+    """
+    margin = 64 * 1024
+    limit = max(1, (ws_max - margin) // 2)
+    if max(chunk, max_line) <= limit:
+        return chunk, max_line
+    logging.getLogger(__name__).error(
+        "세션 기록 조각(%d)·한 줄 상한(%d)이 WS 수신 상한(%d)의 절반을 넘어 복원 프레임이 거절된다 — 둘을 %d로 낮춘다. "
+        "DEEPASSIST_TRANSCRIPT_CHUNK_BYTES·MAX_LINE_BYTES 또는 DEEPASSIST_WS_MAX_SIZE를 고칠 것",
+        chunk, max_line, ws_max, limit)
+    return min(chunk, limit), min(max_line, limit)
+
+
+TRANSCRIPT_CHUNK_BYTES, TRANSCRIPT_MAX_LINE_BYTES = _fit_restore_frames(
+    TRANSCRIPT_CHUNK_BYTES, TRANSCRIPT_MAX_LINE_BYTES, WS_MAX_SIZE)
 CORS_ORIGINS = [o.strip() for o in os.getenv("DEEPASSIST_CORS_ORIGINS", "*").split(",")]
 # 로그 레벨. 기본 WARNING — **다중 사용자 서버의 로그는 전원의 것이 한 스트림에 섞인다.**
 # INFO로 두면 턴마다 수십 줄이 교차해 정작 봐야 할 경고가 묻힌다.

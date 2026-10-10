@@ -67,6 +67,12 @@ export class ChatController {
     private turnCounter?: TurnCounter;
     /** 이전 대화 복원 중(D15) — `connection_state.restoring`으로 webview의 전송을 막는다. */
     private restoring = false;
+    /**
+     * 지금 연결에서 `session_init`을 받았는가. 소켓이 열린 뒤 `session_init`까지의 틈에 보낸 메시지는 복원보다 먼저
+     * 서버에 닿아 복원을 `late`로 지게 하고, 첫 연결이면 대화가 아예 저장되지 않았다(2026-10-11 검증). webview는
+     * `connection_state.session_ready`가 참일 때만 보낸다.
+     */
+    private sessionReady = false;
     /** 떠 있는 이어가기 제안(D14). 다시 연 탭에도 보낸다 — 언제나 `auto: false`로 저장한다. */
     private continueOffer: ContinueOffer | null = null;
     /** webview가 판단할 자동 이어가기 — 입력창은 webview만 안다(D17 ④). 그 응답 1건만 auto로 받는다. */
@@ -111,6 +117,7 @@ export class ChatController {
     postMessage(msg: WSMessage): void {
         if (msg.type === 'session_init') {
             this.lastSessionInit = msg;
+            this.sessionReady = true;
             // 새 세션이면 이전 세션의 턴은 끝나지 않는다 — 열려 있으면 여기서 닫는다.
             this.buffer.noteSessionInit();
         }
@@ -124,6 +131,8 @@ export class ChatController {
 
     /** 연결 상태 변경 — ConnectionInfo 전체를 전달 (단, session_init과 분리) */
     notifyConnection(info: ConnectionInfo): void {
+        // 끊겼거나 새로 붙었다 — 이 연결의 session_init을 아직 받지 못했다.
+        if (!info.connected || !this.lastConnectionInfo?.connected) this.sessionReady = false;
         this.lastConnectionInfo = info;
         // 끊기면 서버가 그 턴을 취소한다 — `agent_complete`는 오지 않는다. 열려 있던 webview는
         // 이 메시지를 받고 스스로 마감하고, 버퍼는 **다음에 열릴 탭**을 위해 표식을 남긴다.
@@ -134,7 +143,11 @@ export class ChatController {
     /** 연결 상태 + 복원 중 표시. 끊긴 동안에는 복원 중이 아니다(끊김이 먼저 보여야 한다). */
     private _connectionPayload(): any {
         const info = this.lastConnectionInfo;
-        return { ...(info || {}), restoring: !!info?.connected && this.restoring };
+        return {
+            ...(info || {}),
+            restoring: !!info?.connected && this.restoring,
+            session_ready: !!info?.connected && this.sessionReady,
+        };
     }
 
     /** 이전 대화 복원 중 표시(D15) — 켜져 있는 동안 webview는 전송을 막고 입력을 보존한다. */
@@ -187,7 +200,7 @@ export class ChatController {
 
     /** 열린 webview가 없을 때 — 확장이 보낸다. 다시 열린 탭은 버퍼의 사용자 항목(auto)으로 그린다. */
     private _startAutoTurn(offer: ContinueOffer): boolean {
-        if (!this.lastConnectionInfo?.connected || this.restoring) return false;
+        if (!this.lastConnectionInfo?.connected || !this.sessionReady || this.restoring) return false;
         const mode = offer.mode === 'chat' || offer.mode === 'agent' ? offer.mode : (this.currentMode || 'agent');
         return this._sendUserPrompt(offer.prompt, mode, this.currentApp, true, true);
     }
@@ -199,6 +212,15 @@ export class ChatController {
     /** 화면 사본이 바뀔 때마다(Phase 3 저장). */
     onTranscriptChange(listener: () => void): void {
         this.transcriptListener = listener;
+    }
+
+    /** 화면 사본 저장 쪽이 읽는 면(판번호 · 끝난 턴 · 열린 턴). */
+    screenSource(): { revisions(): { history: number; open: number }; exportHistory(): unknown; exportOpen(): unknown } {
+        return {
+            revisions: () => this.buffer.revisions(),
+            exportHistory: () => this.buffer.exportHistory(),
+            exportOpen: () => this.buffer.exportOpen(),
+        };
     }
 
     exportScreen(): BufferState {
@@ -214,7 +236,11 @@ export class ChatController {
             this.log?.('화면 사본 복원 생략 — 이미 열린 채팅이 있다');
             return false;
         }
-        return this.buffer.importState(state as BufferState, interruptedReason);
+        const ok = this.buffer.importState(state as BufferState, interruptedReason);
+        // 모드도 되살린 화면에 맞춘다 — 다시 연 탭은 `mode_sync`로 받는다(마지막으로 보낸 메시지의 모드).
+        const mode = ok ? this.buffer.lastUserMode() : null;
+        if (mode === 'agent' || mode === 'chat') this.currentMode = mode;
+        return ok;
     }
 
     setTurnCounter(counter: TurnCounter): void {
@@ -409,6 +435,11 @@ export class ChatController {
             this.buffer.noteDisconnected(DISCONNECT_REASON);
             this._broadcast({ type: 'connection_state' as any,
                 payload: { ...this._connectionPayload(), connected: false, restoring: false } });
+            // 실제로는 연결돼 있었다면(전송 자체의 예외) 곧바로 실제 상태로 되돌린다 — 그대로 두면 다음 상태 변화까지
+            // webview가 "끊김"으로 남는다. 앞의 거짓 끊김은 webview가 열린 턴을 마감하게 하는 용도다.
+            if (this.lastConnectionInfo?.connected) {
+                this._broadcast({ type: 'connection_state' as any, payload: this._connectionPayload() });
+            }
         }
         // 전송 후 명시 첨부·스니펫 비움 — 다음 턴에 의도치 않게 따라가지 않도록.
         this.attachedPaths = [];

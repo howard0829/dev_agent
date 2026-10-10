@@ -1096,13 +1096,18 @@ class Orchestrator:
             is_error = bool(getattr(msg, "is_error", False))
             if is_error or (subtype is not None and subtype != "success"):
                 raw = str(getattr(msg, "result", "") or "")
+                code, hint = _classify_error_text(f"{subtype} {raw}")
                 # CLI는 실행 오류 원문을 `result`가 아니라 `errors` 배열에 싣기도 한다(CLI 2.1.283 실측:
-                # resume 실패 "No conversation found…"). 둘 다 읽어야 resume_not_found가 갈린다.
+                # resume 실패 "No conversation found…"). ⚠ 그 배열은 **resume 실패를 가리는 데만** 쓴다 — 표 전체에
+                # 대면 도구·MCP 오류 문구의 "404"·"401"이 모델·인증 실패로 오분류된다(2026-10-11 검증). 원문은 detail에 남긴다.
                 errors = getattr(msg, "errors", None)
                 if isinstance(errors, (list, tuple)) and errors:
                     extra = " | ".join(str(x) for x in errors[:5])
+                    if code == "agent_error":
+                        rcode, rhint = _classify_error_text(extra)
+                        if rcode == "resume_not_found":
+                            code, hint = rcode, rhint
                     raw = f"{raw} | {extra}" if raw else extra
-                code, hint = _classify_error_text(f"{subtype} {raw}")
                 if code == "resume_not_found":        # 예외 경로와 같은 처리 — 다음 메시지는 새 대화로
                     session.sdk_session_id = None
                     session.restored_interrupted = False

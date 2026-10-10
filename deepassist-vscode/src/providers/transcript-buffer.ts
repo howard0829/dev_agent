@@ -148,6 +148,11 @@ export class TranscriptBuffer {
     private readonly now: () => number;
     private readonly log: (message: string) => void;
     private readonly onChange: () => void;
+    private historyRev = 0;
+    private openRev = 0;
+    private seenClosed: BufferEntry[] | null = null;
+    private seenLen = 0;
+    private seenTrunc = false;
 
     constructor(opts: TranscriptBufferOptions = {}) {
         this.maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
@@ -155,26 +160,50 @@ export class TranscriptBuffer {
         this.now = opts.now ?? (() => Date.now());
         this.log = opts.log ?? (() => { /* 기록할 곳이 없으면 버린다 */ });
         const cb = opts.onChange;
-        this.onChange = cb ? () => {
+        this.onChange = () => {
+            // 끝난 턴(closed)이 바뀌었는가 — 저장 쪽이 큰 기록을 바뀔 때만 다시 쓰게 한다. closed는 push(길이)·
+            // filter(새 배열)·reset(새 배열)로만 바뀌고 제자리 수정은 열린 턴 안에서만 일어난다.
+            if (this.closed !== this.seenClosed || this.closed.length !== this.seenLen
+                    || this.truncated !== this.seenTrunc) {
+                this.seenClosed = this.closed;
+                this.seenLen = this.closed.length;
+                this.seenTrunc = this.truncated;
+                this.historyRev += 1;
+            }
+            this.openRev += 1;
+            if (!cb) return;
             try { cb(); } catch (e: any) { this.log(`transcript 버퍼: 변경 통지 실패 — ${e?.message || e}`); }
-        } : () => { /* 듣는 쪽이 없다 */ };
+        };
     }
 
-    /** 디스크에 남길 상태(Phase 3). 패널 전용 항목은 빼고 깊은 복사로 내준다. */
-    exportState(): BufferState {
-        const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+    /** 변경 판번호 — 저장 쪽이 무엇을 다시 쓸지 고른다(끝난 턴은 바뀔 때만, 열린 턴은 주기마다). */
+    revisions(): { history: number; open: number } {
+        return { history: this.historyRev, open: this.openRev };
+    }
+
+    /** 끝난 턴(디스크 `screen.json`). */
+    exportHistory(): Omit<BufferState, 'open'> {
         return {
             version: 1,
             saved_at: this.now(),
             turn_seq: this.turnSeq,
             truncated: this.truncated,
-            closed: clone(this.closed),
-            open: this.open ? {
-                id: this.open.id,
-                started_at: this.open.startedAt,
-                entries: clone(this.open.entries.filter((e) => !(e.kind === 'msg' && e.panelOnly))),
-            } : null,
+            closed: JSON.parse(JSON.stringify(this.closed)),
         };
+    }
+
+    /** 열린 턴(디스크 `screen-open.json`). 패널 전용 항목은 뺀다. 없으면 null. */
+    exportOpen(): BufferState['open'] {
+        return this.open ? {
+            id: this.open.id,
+            started_at: this.open.startedAt,
+            entries: JSON.parse(JSON.stringify(this.open.entries.filter((e) => !(e.kind === 'msg' && e.panelOnly)))),
+        } : null;
+    }
+
+    /** 디스크에 남길 상태(Phase 3). 패널 전용 항목은 빼고 깊은 복사로 내준다. */
+    exportState(): BufferState {
+        return { ...this.exportHistory(), open: this.exportOpen() };
     }
 
     /**
@@ -188,24 +217,28 @@ export class TranscriptBuffer {
      */
     importState(state: BufferState | null | undefined, interruptedReason: string): boolean {
         if (!state || state.version !== 1 || !Array.isArray(state.closed)) return false;
-        this.closed = state.closed.filter((e) => e && typeof e === 'object' && typeof e.kind === 'string');
+        // 항목 하나하나 형식을 본다 — 손상된 파일 한 줄이 확장 기동 전체를 막으면 안 된다(2026-10-11 검증:
+        // 열린 턴의 null 항목 하나로 activate가 던졌다). 맞지 않는 항목은 버리고, 모두 계산한 뒤에 바꾼다.
+        const closed = state.closed.filter(isEntry);
+        let turnSeq = Number.isInteger(state.turn_seq) ? state.turn_seq : 0;
+        const open = state.open;
+        if (open && typeof open === 'object' && Array.isArray(open.entries)) {
+            const id = Number.isInteger(open.id) ? open.id : turnSeq;
+            closed.push(...open.entries.filter(isEntry),
+                { kind: 'turn_interrupted', turn: id, at: this.now(), reason: interruptedReason });
+            turnSeq = Math.max(turnSeq, id);
+        }
+        const diffs = new Map<string, MsgEntry>();
+        for (const e of closed) {
+            if (e.kind !== 'msg') continue;
+            if (e.type === 'agent_complete') diffs.clear();
+            else if (e.type === 'modified_file_diff' && e.payload?.file_path) diffs.set(String(e.payload.file_path), e);
+        }
+        this.closed = closed;
         this.open = null;
         this.truncated = !!state.truncated;
-        this.turnSeq = Number.isInteger(state.turn_seq) ? state.turn_seq : 0;
-        if (state.open && Array.isArray(state.open.entries)) {
-            const id = Number.isInteger(state.open.id) ? state.open.id : this.turnSeq;
-            this.closed.push(...state.open.entries,
-                { kind: 'turn_interrupted', turn: id, at: this.now(), reason: interruptedReason });
-            this.turnSeq = Math.max(this.turnSeq, id);
-        }
-        this.diffWindow.clear();
-        for (const e of this.closed) {
-            if (e.kind !== 'msg') continue;
-            if (e.type === 'agent_complete') this.diffWindow.clear();
-            else if (e.type === 'modified_file_diff' && e.payload?.file_path) {
-                this.diffWindow.set(String(e.payload.file_path), e);
-            }
-        }
+        this.turnSeq = turnSeq;
+        this.diffWindow = diffs;
         this.evict();
         this.onChange();
         return true;
@@ -275,7 +308,7 @@ export class TranscriptBuffer {
         const payload = msg.payload || {};
 
         if (type === 'reset_chat') {
-            this.reset();
+            this.clear();                       // 통지는 record()가 한 번 한다
             return;
         }
         if (SNAPSHOT_TYPES.has(type) || ONE_SHOT_TYPES.has(type)) return;
@@ -369,11 +402,25 @@ export class TranscriptBuffer {
     }
 
     reset(): void {
+        this.clear();
+        this.onChange();
+    }
+
+    private clear(): void {
         this.closed = [];
         this.open = null;
         this.truncated = false;
         this.diffWindow.clear();
-        this.onChange();
+    }
+
+    /** 마지막 사용자 메시지의 모드 — 되살린 화면의 모드를 맞출 때. 없으면 null. */
+    lastUserMode(): string | null {
+        const all = this.open ? this.closed.concat(this.open.entries) : this.closed;
+        for (let i = all.length - 1; i >= 0; i--) {
+            const e = all[i];
+            if (e.kind === 'user') return e.mode;
+        }
+        return null;
     }
 
     /** 지금 시점의 복사본. 돌려준 뒤에 버퍼가 바뀌어도 이 값은 바뀌지 않는다. */
@@ -567,6 +614,20 @@ export class TranscriptBuffer {
         for (const [key, entry] of Array.from(this.diffWindow.entries())) {
             if (drop.has(entry.turn)) this.diffWindow.delete(key);
         }
+    }
+}
+
+const ENTRY_KINDS = new Set(['user', 'msg', 'turn_interrupted', 'request_outcome']);
+
+/** 디스크에서 읽은 항목이 버퍼 항목의 형식인가(되살리기 전용). */
+function isEntry(e: any): e is BufferEntry {
+    if (!e || typeof e !== 'object' || !ENTRY_KINDS.has(e.kind)) return false;
+    if (!Number.isInteger(e.turn) || typeof e.at !== 'number') return false;
+    switch (e.kind) {
+        case 'user': return typeof e.text === 'string' && typeof e.mode === 'string';
+        case 'msg': return typeof e.type === 'string' && !!e.payload && typeof e.payload === 'object';
+        case 'turn_interrupted': return typeof e.reason === 'string';
+        default: return typeof e.id === 'string' && !!e.outcome && typeof e.outcome === 'object';
     }
 }
 

@@ -24,6 +24,7 @@ export type MessageType =
     | 'fetch_models'                                               // 모델 목록 조회 (서버 경유, 출처=LiteLLM)
     | 'sdk_transcript_ack'                                         // 세션 기록 조각 확인응답
     | 'sdk_transcript_restore_begin' | 'sdk_transcript_restore_chunk' | 'sdk_transcript_restore_end'  // 복원 업로드
+    | 'sdk_transcript_restore_abort'                               // 복원 결과를 기다리다 포기
     // Server → Client
     | 'tool_request' | 'status_update' | 'progress_update'
     | 'tool_cancel'                                                // 서버가 위임 왕복을 포기 → 실행 중단

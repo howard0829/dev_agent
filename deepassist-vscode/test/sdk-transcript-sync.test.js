@@ -580,3 +580,97 @@ test('서버가 복원 상한을 알리지 않으면 기본 상한을 쓴다 —
     assert.strictEqual(r.sent.length, 3);
     assert.deepStrictEqual(r.chat, []);
 });
+
+// ── 전체 검증(2026-10-11)이 찾은 결함 ──
+
+const appendAt = (n) => ({
+    id: `ts-x-${n}`, session_id: SID, offset: n * LINE_BYTES, next_offset: (n + 1) * LINE_BYTES, lines: [LINE],
+});
+const reconnect = async (r) => {
+    r.sync.onConnection({ connected: true }, false);
+    r.sync.onSessionInit(RESTORE_CAPS());
+    await r.sync.whenIdle();
+};
+
+test('복원 뒤 두 번째 끊김에 "기록 없는 턴" 카드를 거짓으로 띄우지 않는다 — 끊길 때마다 늘지도 않는다', async () => {
+    const r = setupP2();
+    await oneTurn(r, { commit: true });                     // 1턴 끝남
+    await reconnect(r);
+    for (let n = 1; n <= 3; n++) {                           // 이어간 턴이 조금 동기화되고 또 끊긴다
+        r.sync.confirmSent(r.sync.nextTurn());
+        r.sync.noteUserMessage(n > 1, 'chat');
+        r.sync.onAppend(appendAt(n));
+        r.sync.onConnection({ connected: false }, true);
+        await r.sync.whenIdle();
+        await reconnect(r);
+    }
+    assert.deepStrictEqual(r.chat.filter((m) => m.payload.code === mod.PARTIAL_RESTORE_CODE), [],
+        '복원이 덮은 턴을 다음 복원이 다시 빠진 턴으로 셌다');
+});
+
+test('끝난 턴인데 마지막 확정(commit)이 끊김에 묻혔으면 "중단된 턴"으로 올리지 않는다', async () => {
+    const r = setupP2();
+    r.sync.onConnection({ connected: true }, false);
+    r.sync.onSessionInit(RESTORE_CAPS());
+    r.sync.confirmSent(r.sync.nextTurn());
+    r.sync.noteUserMessage(false, 'chat');
+    r.sync.onAppend(appendPayload(0));
+    r.sync.onTurnCompleted();                                // agent_complete — commit은 아직
+    r.sync.onConnection({ connected: false }, false);
+    await r.sync.whenIdle();
+    await reconnect(r);
+    const begin = r.sent.find((m) => m.type === 'sdk_transcript_restore_begin');
+    assert.strictEqual(begin.payload.partial, false, '서버가 모델에게 "직전 턴은 중단됐다"고 거짓 안내를 붙인다');
+    assert.deepStrictEqual(offersOnly(r), []);
+});
+
+test('복원을 준비하는 동안 끊겨 보내지 못했으면 대화를 지킨다 — 다음 재접속이 다시 복원한다', async () => {
+    const r = setupP2({ sendOk: false });
+    await oneTurn(r, { commit: true });
+    r.sync.onConnection({ connected: true }, false);
+    r.sync.onSessionInit(RESTORE_CAPS());
+    r.sync.onConnection({ connected: false }, false);        // 준비(파일 읽기) 중 끊김
+    await r.sync.whenIdle();
+    assert.deepStrictEqual(r.chat, []);
+    assert.strictEqual(r.meta().state, 'active');
+});
+
+test('복원 실패 카드는 클라의 사정을 서버 탓으로 읽지 않고, 모르는 코드는 그렇다고 말한다', async () => {
+    for (const [reason, re] of [['client_io_error', /이 PC/], ['line_too_large', /큰 줄/], ['line_invalid', /형식/],
+        ['ack_timeout', /확인응답/], ['weird_code', /알 수 없는 사유: weird_code/]]) {
+        const r = setupP2();
+        await oneTurn(r, { commit: true });
+        r.sync.onCommit({ client_turn: 1, resume_session_id: SID, restorable: false, reason,
+            files: [{ session_id: SID, subpath: '', size: LINE_BYTES }] });
+        await reconnect(r);
+        assert.match(r.chat[0].payload.message, re, reason);
+    }
+});
+
+test('결과를 기다리다 포기하면 서버에 알린다(abort) — 서버가 뒤늦게 복원을 마쳐도 되돌리게', async () => {
+    const r = setupP2({ answer: () => null, waitMs: 30 });
+    await oneTurn(r, { commit: true });
+    await reconnect(r);
+    const abort = r.sent.find((m) => m.type === 'sdk_transcript_restore_abort');
+    assert.ok(abort, '포기를 알리지 않으면 "새 대화" 뒤의 메시지가 버린 맥락을 이어간다');
+    assert.strictEqual(abort.id, r.sent[0].id);
+});
+
+test('"모두 삭제"는 복원 대기 뒤에 줄 서지 않는다', async () => {
+    const r = setupP2({ answer: () => null, waitMs: 60_000 });
+    await oneTurn(r, { commit: true });
+    r.sync.onConnection({ connected: true }, false);
+    r.sync.onSessionInit(RESTORE_CAPS());
+    while (!r.sent.length) await new Promise((res) => setImmediate(res));
+    const t0 = Date.now();
+    await r.sync.deleteAll();
+    assert.ok(Date.now() - t0 < 500, `${Date.now() - t0}ms`);
+});
+
+test('디스크 대화가 없으면(생성 전·지워짐) 화면 사본을 쓸 곳이 없다', async () => {
+    const r = setupP2();
+    r.sync.onConnection({ connected: true }, false);
+    r.sync.onSessionInit({});                                // 서버가 동기화를 알리지 않는다 — 메모리 대화
+    r.sync.nextTurn();
+    assert.strictEqual(r.sync.canSaveScreen(), false, '쓸 곳도 없는데 버퍼를 깊은 복사했다');
+});

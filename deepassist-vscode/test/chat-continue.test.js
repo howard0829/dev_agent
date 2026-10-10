@@ -113,3 +113,16 @@ test('다시 연 탭은 자동 이어가기 말풍선을 표시와 함께 재생
     assert.doesNotMatch(bubbles[0].textContent, /자동 이어가기/);
     assert.match(bubbles[1].textContent, /자동 이어가기/);
 });
+
+test('소켓이 열렸어도 세션이 맺어지기 전에는 보내지 않는다 — session_init이 오면 보낸다', () => {
+    const h = loadChat();
+    h.send('connection_state', { connected: true, session_ready: false });
+    assert.match(h.$('#status-text').textContent, /연결 중/);
+    h.$('#prompt-input').value = '바로 보낸 글';
+    h.$('#send-btn').click();
+    assert.deepEqual(userMessages(h), [], '복원 결과보다 먼저 나가면 서버가 복원을 거절하고 대화가 복원 불가가 된다');
+    assert.equal(h.$('#prompt-input').value, '바로 보낸 글');
+    h.send('session_init', { apps: [] });
+    h.$('#send-btn').click();
+    assert.equal(userMessages(h).length, 1);
+});

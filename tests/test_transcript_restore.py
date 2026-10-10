@@ -656,3 +656,139 @@ def test_evict_close_code_pairs_with_client():
            / "deepassist-vscode" / "src" / "connection" / "ws-client.ts").read_text()
     m = re.search(r"EVICTED_CLOSE_CODE\s*=\s*(\d+)", src)
     assert m and int(m.group(1)) == EVICT_CLOSE_CODE
+
+
+# ── 전체 검증(2026-10-11)이 찾은 결함 ──
+
+def test_session_id_with_trailing_newline_is_invalid(proj):
+    with pytest.raises(tr.RestoreError) as e:
+        tr.validate_begin(SID + "\n", 10, 1)
+    assert e.value.reason == "invalid"
+
+
+def test_newer_restore_of_same_session_evicts_the_older_waiting_one():
+    """같은 세션을 복원하려는 연결이 둘이면 나중 것이 이긴다 — 둘 다 옛 연결의 퇴거를 기다리다 함께 진행하면
+    나중 쪽이 `exists`로 졌다(살아 있는 연결이 10번 중 6번 짐)."""
+    async def go():
+        reg = SessionRegistry()
+        closed = []
+        reg.attach("c0", lambda: closed.append("c0"), "E1")
+        reg.attach("c1", lambda: closed.append("c1"), "E1")
+        reg.attach("c2", lambda: closed.append("c2"), "E1")
+        reg.claim(SID, "c0")
+        t1 = asyncio.create_task(reg.evict(SID, "c1", 2.0))
+        await asyncio.sleep(0.05)
+        t2 = asyncio.create_task(reg.evict(SID, "c2", 2.0))
+        await asyncio.sleep(0.05)
+        assert "c1" in closed, "먼저 기다리던 복원도 닫는다"
+        reg.detach("c0")
+        reg.detach("c1")
+        assert await t2 == ""
+        assert await t1 == "busy"
+        reg.claim(SID, "c2")
+        assert reg.owner_of(SID) == "c2"
+    asyncio.run(go())
+
+
+def test_pending_reservation_is_released_on_failure_and_detach():
+    async def go():
+        reg = SessionRegistry()
+        reg.attach("c1", lambda: None, "E1")
+        assert await reg.evict(SID, "c1", 1.0) == ""
+        reg.release_pending(SID, "c1")
+        reg.attach("c2", lambda: None, "E1")
+        assert await reg.evict(SID, "c2", 1.0) == "", "풀린 예약은 다음 요청을 막지 않는다"
+        reg.detach("c2")
+        assert reg._pending == {}
+    asyncio.run(go())
+
+
+def test_abort_after_success_undoes_the_restore(wired):
+    """클라가 결과를 기다리다 포기했다 — 서버가 이미 복원했으면 되돌린다. 안 그러면 "새 대화"라고 알린 뒤의
+    메시지가 클라가 버린 맥락을 이어간다."""
+    async def go():
+        reg = SessionRegistry()
+        ws = WS()
+        task = start(ws, reg)
+        restore_msgs(ws, "rs-a", [L(1), L(2)], partial=True)
+        await until(lambda: ws.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT))
+        ws.put(MT.SDK_TRANSCRIPT_RESTORE_ABORT, {"id": "rs-a"})
+        ws.put(MT.USER_MESSAGE, {"prompt": "새 대화"})
+        await until(lambda: ws.of(MT.AGENT_COMPLETE))
+        assert Orch.seen_resume == [None], "버린 복원을 resume하면 안 된다"
+        ws.inbox.put_nowait(None)
+        await asyncio.wait_for(task, 5)
+    asyncio.run(go())
+
+
+def test_abort_during_eviction_wait_stops_the_job(wired, monkeypatch):
+    monkeypatch.setattr(handler, "Orchestrator", SlowCancelOrch)
+
+    async def go():
+        reg = SessionRegistry()
+        old = WS("E1")
+        t_old = start(old, reg)
+        old.put(MT.USER_MESSAGE, {"prompt": "hi"})
+        await until(lambda: reg.owner_of(SID) is not None)
+        new = WS("E1")
+        t_new = start(new, reg)
+        restore_msgs(new, "rs-b", [L(1)])
+        await until(lambda: old.closed)
+        new.put(MT.SDK_TRANSCRIPT_RESTORE_ABORT, {"id": "rs-b"})
+        await until(lambda: new.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT), timeout=3)
+        assert new.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT)[0]["reason"] == "aborted"
+        await asyncio.wait_for(t_old, 5)
+        new.inbox.put_nowait(None)
+        await asyncio.wait_for(t_new, 5)
+    asyncio.run(go())
+
+
+def test_errors_array_does_not_reclassify_generic_failures():
+    """`errors`의 "404"·"401"을 표 전체에 대면 도구 오류가 모델·인증 실패로 오분류된다."""
+    from deepassist.orchestrator import Orchestrator
+    from deepassist.ws.session import Session
+
+    class B:
+        def __init__(self): self.sent = []
+        async def send(self, t, p): self.sent.append((t, p))
+    b = B()
+    s = Session.__new__(Session)
+    Session.__init__(s, bridge=b)
+    s.sdk_session_id = SID
+    msg = type("ResultMessage", (), {})()
+    for k, v in dict(subtype="error_during_execution", result="", is_error=True, usage={}, num_turns=0,
+                     errors=["Request failed with status 404 (tool)"]).items():
+        setattr(msg, k, v)
+    asyncio.run(Orchestrator()._translate(s, msg))
+    err = [p for t, p in b.sent if t == MT.ERROR][0]
+    assert err["code"] == "agent_error"
+    assert "404" in err["message"], "원문은 detail에 남긴다"
+    assert s.sdk_session_id == SID
+
+
+def test_restore_frames_fit_ws_max_size():
+    assert config._fit_restore_frames(512 * 1024, 4 * 1024 * 1024, 16 * 1024 * 1024) == (512 * 1024, 4 * 1024 * 1024)
+    c, m = config._fit_restore_frames(8 * 1024 * 1024, 9 * 1024 * 1024, 16 * 1024 * 1024)
+    assert 2 * max(c, m) + 64 * 1024 <= 16 * 1024 * 1024, "넘으면 1009로 닫히고 재접속마다 같은 복원이 반복된다"
+
+
+def test_failed_restore_releases_its_reservation(wired):
+    """복원이 실패하면 그 연결의 예약을 푼다 — 남기면 다음 복원이 실패한 연결까지 4409로 닫는다."""
+    async def go():
+        reg = SessionRegistry()
+        a = WS("E1")
+        ta = start(a, reg)
+        a.put(MT.SDK_TRANSCRIPT_RESTORE_BEGIN, {"id": "rs-f", "session_id": SID, "total_bytes": 100, "total_lines": 1})
+        a.put(MT.SDK_TRANSCRIPT_RESTORE_CHUNK, {"id": "rs-f", "seq": 0, "lines": ["not json"]})
+        await until(lambda: a.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT))
+        assert a.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT)[0]["reason"] == "invalid"
+        b = WS("E1")
+        tb = start(b, reg)
+        restore_msgs(b, "rs-g", [L(1)])
+        await until(lambda: b.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT))
+        assert b.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT)[0]["ok"] is True
+        assert a.closed == [], "실패한 복원의 예약이 남아 그 연결을 닫았다"
+        for ws, t in ((a, ta), (b, tb)):
+            ws.inbox.put_nowait(None)
+            await asyncio.wait_for(t, 5)
+    asyncio.run(go())

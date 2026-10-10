@@ -31,10 +31,14 @@ class FakeClient:
         self.ends: dict[tuple[str, str], int] = {}
         self.drop = False
         self.force_gap_once: tuple[str, str] | None = None
+        self.refuse: str = ""                          # "disabled" · "io_error" — 클라가 거절한다
 
     def on_append(self, p: dict) -> dict | None:
         if self.drop:
             return None
+        if self.refuse:
+            key = (p["session_id"], p.get("subpath", ""))
+            return {"id": p["id"], "ok": False, "synced_offset": self.ends.get(key, 0), "reason": self.refuse}
         key = (p["session_id"], p.get("subpath", ""))
         if p.get("replace"):
             self.files[key] = bytearray()
@@ -400,3 +404,72 @@ def test_stale_callback_after_next_turn_finished_is_ignored(env):
         await settle(sync)
     asyncio.run(go())
     assert [c["client_turn"] for c in bridge.of(MT.SDK_TRANSCRIPT_COMMIT)] == [2]
+
+
+# ── 전체 검증(2026-10-11)이 찾은 결함 ──
+
+def test_disabled_ack_pauses_until_next_turn_instead_of_stopping(env):
+    """클라가 그 순간 대화를 저장하지 않는다(`disabled`)는 일시적이다 — 영구 정지하면 그 연결의 나머지 대화가
+    통째로 복원 불가가 됐다(재접속 직후 틈에 보낸 메시지 → 복원 late → 진행 중 턴의 조각이 disabled)."""
+    s, bridge, client, proj = env
+    f = proj / f"{SID}.jsonl"
+    f.write_bytes(line(1) + line(2))
+    client.refuse = "disabled"
+    run_turn_end(s)
+    c = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]
+    assert c["restorable"] is True and c["reason"] == "", c
+    assert (SID, "") not in s.transcript_sync._stopped
+    client.refuse = ""                                   # 클라가 다음 메시지에서 대화를 만들었다
+
+    async def go():
+        sync = s.transcript_sync
+        sync.start_live(object())
+        sync.stop_live()
+        sync.schedule(2)
+        await settle(sync)
+    asyncio.run(go())
+    assert bytes(client.files[(SID, "")]) == f.read_bytes(), "다음 턴에 처음부터 다시 받는다"
+
+
+def test_client_side_ack_reasons_are_namespaced(env):
+    s, bridge, client, proj = env
+    (proj / f"{SID}.jsonl").write_bytes(line(1))
+    client.refuse = "io_error"
+    run_turn_end(s)
+    c = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]
+    assert c["restorable"] is False and c["reason"] == "client_io_error", \
+        "클라의 디스크 실패를 서버 실패로 읽으면 사용자에게 틀린 사유가 간다"
+
+
+def test_line_that_restore_would_reject_stops_sync(env):
+    """동기화는 통과시키고 복원만 거절하면 "복원 가능"이라 알린 기록이 복원에서 실패한다."""
+    s, bridge, client, proj = env
+    (proj / f"{SID}.jsonl").write_bytes(line(1) + b"\n" + line(2))   # 빈 줄
+    run_turn_end(s)
+    c = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]
+    assert c["restorable"] is False and c["reason"] == "line_invalid", c
+    assert bytes(client.files[(SID, "")]) == line(1), "앞의 정상 줄은 보낸다"
+
+
+def test_commit_reason_names_the_cause_of_not_restorable_first(env, monkeypatch):
+    s, bridge, client, proj = env
+    monkeypatch.setattr(config, "TRANSCRIPT_RESTORE_MAX_BYTES", 50)
+    (proj / f"{SID}.jsonl").write_bytes(line(1) + line(2))
+    sub = proj / SID / "subagents"
+    sub.mkdir(parents=True)
+    (sub / "a.jsonl").write_bytes(line(9))
+    s.transcript_sync._stopped[(SID, "subagents/a")] = "ack_timeout"     # 다른(실재하는) 파일의 사유
+    run_turn_end(s)
+    c = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]
+    assert c["restorable"] is False and c["reason"] == "too_large", c
+
+
+def test_subpath_with_trailing_newline_is_not_synced(env):
+    """`$`는 끝 개행 앞에서도 맞는다 — 이름에 개행이 든 파일을 경로 성분으로 통과시키면 안 된다."""
+    s, bridge, client, proj = env
+    (proj / f"{SID}.jsonl").write_bytes(line(1))
+    sub = proj / SID / "subagents"
+    sub.mkdir(parents=True)
+    (sub / "agent-1\n.jsonl").write_bytes(line(2))
+    run_turn_end(s)
+    assert [k for k in client.files if k[1]] == [], client.files.keys()
