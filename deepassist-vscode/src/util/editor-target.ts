@@ -38,15 +38,18 @@ export function chatTabs(): { tab: vscode.Tab; column: vscode.ViewColumn }[] {
     const found: { tab: vscode.Tab; column: vscode.ViewColumn }[] = [];
     for (const group of vscode.window.tabGroups.all) {
         for (const tab of group.tabs) {
-            const input = tab.input as { viewType?: string } | undefined;
-            const viewType = input?.viewType;
-            if (typeof viewType === 'string'
-                    && CHAT_VIEW_TYPES.some((id) => viewType.includes(id))) {
-                found.push({ tab, column: group.viewColumn });
-            }
+            if (isChatTab(tab)) found.push({ tab, column: group.viewColumn });
         }
     }
     return found;
+}
+
+/** 이 탭이 채팅 탭인가. 판정 규칙은 `chatTabs()`와 같다(viewType 부분일치). */
+export function isChatTab(tab: vscode.Tab | undefined): boolean {
+    const input = tab?.input as { viewType?: string } | undefined;
+    const viewType = input?.viewType;
+    return typeof viewType === 'string'
+        && CHAT_VIEW_TYPES.some((id) => viewType.includes(id));
 }
 
 /** 채팅 webview가 떠 있는 컬럼들. 채팅 탭이 없으면 빈 배열. */
@@ -141,15 +144,23 @@ export async function showDiff(
  * 컬럼 인자를 받지 않는 명령(`git.openChange`)을 위한 사전 조치 — 그런 명령은 **활성 그룹**에
  * 열므로, 부르기 전에 활성 그룹을 목표 컬럼으로 옮긴다.
  *
- * ⚠ 검증(§11): 아직 없는 그룹으로의 focus 명령이 그룹을 새로 만드는지는 실측 미완이다.
- * 채팅이 유일한 그룹일 때 이 경로만 여전히 덮일 수 있다 — 그때는 그룹 잠금
- * (`workbench.action.lockEditorGroup`)을 후속으로 넣는다.
+ * 아직 없는 그룹으로 focus하면 VSCode가 그룹을 **새로 만든다**(실측 2026-10-10, VSCode 1.137 —
+ * 그룹 하나에서 `focusSecondEditorGroup` → 그룹 둘). 그래서 채팅이 유일한 그룹이어도 이 경로는
+ * 채팅을 덮지 않는다. 우리 코드가 열지 않는 파일은 그룹 잠금이 맡는다(`chat-group-lock.ts`).
  *
  * @returns 포커스를 옮겼으면 true. 채팅 탭이 없거나 대상 명령이 없으면 false(무동작).
  */
 export async function focusFileColumn(): Promise<boolean> {
     const col = fileColumn();
     if (col === undefined) return false;
+    return focusColumn(col);
+}
+
+/**
+ * 해당 컬럼의 그룹을 활성 그룹으로 만든다. 1~4번 컬럼만 가능하다(VSCode가 명령을 그만큼만 둔다).
+ * @returns 명령을 실행했으면 true.
+ */
+export async function focusColumn(col: vscode.ViewColumn): Promise<boolean> {
     const cmd = FOCUS_COMMANDS[col - 1];   // ViewColumn.One === 1
     if (!cmd) return false;
     await vscode.commands.executeCommand(cmd);

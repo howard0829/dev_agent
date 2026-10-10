@@ -98,8 +98,12 @@ function loadPanel() {
     const log = { created: [], revealed: [], closedTabs: [] };
     /** 탭 목록. 테스트가 복원된 탭을 여기에 넣는다. */
     const groups = [];
+    const noEvent = () => ({ dispose() {} });
     stub.window.tabGroups = {
         get all() { return groups; },
+        get activeTabGroup() { return groups[0]; },
+        onDidChangeTabs: noEvent,
+        onDidChangeTabGroups: noEvent,
         async close(tabs) {
             await Promise.resolve();                 // 실물처럼 **나중에** 닫힌다
             for (const t of tabs) {
@@ -117,7 +121,13 @@ function loadPanel() {
                 postMessage() {}, onDidReceiveMessage: () => ({ dispose() {} }),
             },
             reveal: (column, preserveFocus) => log.revealed.push({ column, preserveFocus }),
-            onDidDispose: (fn) => { panel.close = fn; },
+            onDidChangeViewState: () => ({ dispose() {} }),
+            // 구독자가 여럿이다(provider · 그룹 잠금) — close()는 실물처럼 전부 부른다.
+            onDidDispose: (fn) => {
+                (panel.disposeFns = panel.disposeFns || []).push(fn);
+                panel.close = () => panel.disposeFns.forEach((f) => f());
+                return { dispose() {} };
+            },
         };
         log.created.push({ viewType, showOptions });
         return panel;

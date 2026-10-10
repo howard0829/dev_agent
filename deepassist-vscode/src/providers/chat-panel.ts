@@ -8,6 +8,8 @@
  * - reveal(): 패널이 있으면 **그 자리에서** 앞으로 가져오고, 없으면 만든다.
  * - retainContextWhenHidden:true — 다른 탭 뒤로 가도 webview JS 상태(대화·진행 패널) 유지.
  * - WebviewPanelSerializer 구현 — 윈도우 reload 후 패널 자동 복원.
+ * - 채팅 그룹 잠금(`util/chat-group-lock.ts`) — 탐색기·LSP 등 우리 코드가 열지 않는 파일이
+ *   채팅 탭을 덮지 않게, 채팅이 활성화되면 그 에디터 그룹을 잠그고 닫히면 푼다.
  *
  * ⚠ 탭을 X로 닫으면 webview는 dispose된다. 대화는 `ChatController`의 버퍼가 들고 있다가
  *   다시 열린 webview에 돌려준다 — 이 클래스는 대화를 모른다.
@@ -19,17 +21,23 @@ import * as vscode from 'vscode';
 import { ChatController } from './chat-controller';
 import { loadWebviewHtml } from '../util/webview-html';
 import { chatTabs } from '../util/editor-target';
+import { ChatGroupLock } from '../util/chat-group-lock';
 
 export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
     public static readonly viewType = 'gtas.chatPanel';
 
     private panel?: vscode.WebviewPanel;
     private attachSub?: vscode.Disposable;
+    /** 패널이 바뀌어도 하나다 — 옛 패널의 그룹을 풀고 새 패널의 그룹을 잠그는 순서를 한 줄로 세운다. */
+    private readonly groupLock: ChatGroupLock;
 
     constructor(
         private context: vscode.ExtensionContext,
         private controller: ChatController,
-    ) {}
+        log?: (message: string) => void,
+    ) {
+        this.groupLock = new ChatGroupLock(log);
+    }
 
     /**
      * 채팅을 연다.
@@ -101,6 +109,7 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
         );
         panel.webview.html = this._getHtml(panel.webview);
         this.attachSub = this.controller.attach(panel.webview);
+        this.groupLock.attach(panel);
         panel.onDidDispose(() => {
             this.attachSub?.dispose();
             this.attachSub = undefined;

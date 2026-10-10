@@ -150,7 +150,7 @@ export async function activate(context: vscode.ExtensionContext) {
         (m) => logger.log(m),
     );
 
-    const chatPanelProvider = new ChatPanelProvider(context, chatController);
+    const chatPanelProvider = new ChatPanelProvider(context, chatController, (m) => logger.log(m));
     const settingsProvider = new SettingsViewProvider(context, wsClient, credentials, effectiveSettings);
 
     // webviewOptions.retainContextWhenHidden — 사용자가 Settings 뷰를 다른 위치(panel,

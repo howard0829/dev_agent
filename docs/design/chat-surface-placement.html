@@ -157,7 +157,7 @@
       <span class="tag"><b>범위</b> · deepassist-vscode 단독</span>
       <span class="tag"><b>서버</b> · 변경 없음(<code>__version__</code>만 동반 상향)</span>
       <span class="tag"><b>배포</b> · version 1.0.27 → 1.0.28</span>
-      <span class="tag"><b>Status</b> · Phase 1 <b>구현됨</b>(2026-08-30) · Phase 2 <b>구현됨</b>(2026-09-27 · v1.0.28) · 실제 VSCode 1.122 실측 <b>완료</b> · 게시 전</span>
+      <span class="tag"><b>Status</b> · Phase 1 <b>구현됨</b>(2026-08-30) · Phase 2 <b>구현됨</b>(2026-09-27 · v1.0.28) · 그룹 잠금(D7) <b>구현됨</b>(2026-10-10 · v1.0.31) · 실제 VSCode 실측 <b>완료</b>(1.122 · 잠금은 1.137) · 게시 전</span>
     </div>
   </header>
 
@@ -371,7 +371,7 @@
         <thead><tr><th>#</th><th>결정</th><th>상태</th></tr></thead>
         <tbody>
           <tr><td><b>D6</b></td><td>파일 열기는 <code>util/editor-target.ts</code>의 단일 헬퍼를 통과한다</td><td><span class="chip server">구현됨</span> §08</td></tr>
-          <tr><td><b>D7</b></td><td>채팅 그룹을 <code>workbench.action.lockEditorGroup</code>으로 잠근다</td><td>미구현 — <b>우선순위 상향</b>(§12)</td></tr>
+          <tr><td><b>D7</b></td><td>채팅 그룹을 <code>workbench.action.lockEditorGroup</code>으로 잠근다</td><td><span class="chip server">구현됨 · v1.0.31</span> §08</td></tr>
           <tr><td><b>D8</b></td><td>자동 열기는 <code>preserveFocus: true</code>, 카드 클릭은 <code>false</code>. 채팅 탭이 열려 있을 때만 적용</td><td><span class="chip server">구현됨</span></td></tr>
         </tbody>
       </table>
@@ -706,7 +706,7 @@ _elapsedText() · _elapsedStr()       Date.now() - startTime
           <tr><td>다시 열면 스크롤이 맨 아래</td><td>—</td><td><b>수용</b></td></tr>
           <tr><td>입력하던 초안 · 헤더 접힘 상태가 탭과 함께 사라짐</td><td>—</td><td><b>수용</b></td></tr>
           <tr><td>열려 있는 패널이 더는 옆 컬럼으로 옮겨지지 않음</td><td>E3 — 의도한 변화</td><td><b>수용</b></td></tr>
-          <tr><td>탐색기에서 연 파일이 채팅 탭을 덮음</td><td>에디터 전용이 되면 <b>모든 사용자</b>가 만난다. D7(그룹 잠금)</td><td><b>미결</b></td></tr>
+          <tr><td>탐색기에서 연 파일이 채팅 탭을 덮음</td><td>에디터 전용이 되면 <b>모든 사용자</b>가 만난다. D7(그룹 잠금, v1.0.31)</td><td>해소</td></tr>
         </tbody>
       </table>
     </div>
@@ -764,12 +764,51 @@ fileColumn():
       <li>포커스 정책(D8) — 자동 열기 <code>preserveFocus: true</code>, 카드 클릭 <code>false</code>. <code>preview: true</code>는 유지해 연속 편집에서 탭이 쌓이지 않는다.</li>
       <li>⚠ <b>“종전 동작 그대로”는 옵션 객체까지 동일하다는 뜻이다.</b> 초판 구현은 <code>preserveFocus</code>를 무조건 걸어 채팅 탭이 없는 사용자의 포커스 동작까지 바꿨다(요청 범위 밖). 자동 열기를 <code>openEditedFile()</code>로 분리해 고쳤고, <code>showDiff()</code>도 채팅 탭이 없으면 빈 옵션 객체 대신 <b>인자 없이</b> 부른다. 새 호출부를 추가할 때 같은 것을 확인할 것.</li>
     </ul>
-    <h3>그룹 잠금 (D7) — 미구현</h3>
-    <p>D7은 <b>우리 코드가 열지 않는 파일</b>(탐색기 클릭 · LSP Go to Definition · 다른 확장 · Ctrl+클릭)을 위한 보완재다. Phase 1에서는 넣지 않았다 — <code>chat-panel.ts</code> 수정 + <code>unlockEditorGroup</code> 생명주기 + “잠금이 남아 파일이 안 열린다”는 새 실패 모드를 함께 들여오기 때문이다. 개정 후에는 모든 사용자의 채팅이 에디터에 있으므로 <b>필요성이 커진다</b>(§12). 도입 시 주의는 그대로 유효하다:</p>
+    <h3>그룹 잠금 (D7) <span class="chip server">구현됨 · 2026-10-10 · v1.0.31</span></h3>
+    <p>D7은 <b>우리 코드가 열지 않는 파일</b>(탐색기 클릭 · LSP Go to Definition · 다른 확장 · Ctrl+클릭)을 위한 보완재다. 이런 파일은 컬럼을 지정하지 않으므로 VSCode가 <b>활성 그룹</b>에 연다 — 사용자가 채팅에 입력하던 중이면 그게 채팅 그룹이다. 구현은 <code>src/util/chat-group-lock.ts</code>의 <code>ChatGroupLock</code>이고 <code>ChatPanelProvider._adopt()</code>가 패널마다 붙인다(생성·창 복원 양쪽). Phase 1에서 미뤘던 이유(해제 생명주기 · “잠금이 남아 파일이 안 열린다”는 새 실패 모드)는 아래 실측으로 설계를 정한 뒤 다뤘다.</p>
+    <p><b>실측</b> — VSCode 1.137 · macOS · 격리 user-data-dir · <code>--extensionTestsPath</code>로 띄운 측정용 확장. 정책의 모든 분기가 여기에 기댄다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>관측한 사실</th><th>설계에 미친 영향</th></tr></thead>
+        <tbody>
+          <tr><td>잠금 명령은 인자가 없으면 <b>활성 그룹</b>에 작용한다. <b>파일 URI</b>를 넘기면 그 파일이 열린 그룹에 작용하고 <b>포커스를 옮기지 않는다</b>(본체의 <code>resolveCommandsContext</code>가 URI로 편집기를 찾는다)</td><td>해제는 남은 파일 탭의 URI로 한다. 그룹 id는 확장 API에 없어 다른 방법으로는 비활성 그룹을 가리킬 수 없다</td></tr>
+          <tr><td><code>preserveFocus</code>로 만든 패널은 직후 <code>panel.active</code>가 <b>true</b>인데 활성 그룹은 다른 그룹이다. 사용자가 채팅을 누르면 <code>active: true</code> 이벤트가 오고 그 시점의 활성 그룹이 채팅 그룹이다</td><td><code>panel.active</code>를 믿지 않고 “활성 그룹의 활성 탭이 채팅인가”로 판정한다. 잠금은 그 순간에 건다 — 위 주의 1(E5·E14의 <code>preserveFocus</code>)이 이렇게 풀렸다. 채팅 그룹이 활성이 아닌 동안에는 덮일 일도 없다</td></tr>
+          <tr><td>채팅을 닫아도 그룹이 남으면 <b>잠금이 남는다</b>(그 그룹에 다시 파일이 열리지 않는다)</td><td>닫을 때 푼다(주의 3)</td></tr>
+          <tr><td><code>onDidDispose</code> 시점의 확장 쪽 탭 목록은 <b>옛 상태</b>다. 채팅만 있던 그룹은 <b>탭이 먼저 빠지고 그룹 제거는 나중에</b> 온다. 그 사이의 빈 그룹에 focus를 보내면 같은 번호의 그룹이 <b>새로 생긴다</b></td><td>채팅 탭이 목록에서 빠질 때까지 기다린 뒤 판단한다. 빈 그룹은 <code>workbench.editor.closeEmptyGroups</code>와 그룹 수로 “곧 닫힐 그룹”인지 가린다. ⚠ 통합 실측 1차가 이 결함(빈 그룹이 하나 남음)을 잡았다 — 단위 테스트만으로는 보이지 않았다</td></tr>
+          <tr><td>그룹이 하나뿐일 때 잠그면 새 파일은 <b>새 그룹</b>에 열린다</td><td>그룹이 하나뿐이면 빈 그룹도 닫히지 않으므로 푼다</td></tr>
+          <tr><td>아직 없는 그룹으로 focus하면 그룹이 <b>생긴다</b></td><td><code>focusFileColumn()</code> 경로(<code>git.openChange</code>)는 채팅이 유일 그룹이어도 덮지 않는다 — §12의 P1 실측 항목 해소</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p><b>정책</b></p>
     <ul class="plain">
-      <li>명령이 <b>활성 그룹</b>에 작용한다 — 패널 reveal → 잠금 → 필요 시 포커스 복귀 순서. ⚠ E5·E14는 <code>preserveFocus: true</code>로 열기 때문에 그 시점의 활성 그룹은 채팅 그룹이 <b>아니다.</b></li>
-      <li>잠긴 그룹이라도 <b><code>viewColumn</code>으로 명시 타깃하면 열린다</b> — 그래서 <code>fileColumn()</code>이 그 컬럼을 고르지 않는 것이 여전히 필요하다.</li>
-      <li><code>onDidDispose</code>에서 <code>unlockEditorGroup</code>. 안 하면 채팅을 닫은 뒤에도 그룹이 잠긴 채 남는다.</li>
+      <li><b>잠금</b> — 채팅 탭이 활성 그룹의 활성 탭이 되는 순간 인자 없이 건다. viewState 이벤트와 탭 목록 변화 <b>양쪽에서</b> 확인한다(만든 직후 목록이 늦게 따라와도 놓치지 않게).</li>
+      <li>같은 그룹은 <b>패널 수명 동안 한 번만</b> 잠근다 — 사용자가 탭 줄의 자물쇠로 푼 것을 존중한다.</li>
+      <li><b>해제</b> — 패널을 닫을 때, 다른 그룹으로 옮겼을 때 옛 그룹을. <b>다른 그룹에 없는</b> 파일 탭의 URI로 푼다(같은 파일이 다른 그룹에도 있으면 그쪽이 풀릴 수 있다). 그런 탭이 없으면 포커스를 잠시 옮겨 인자 없이 풀고 되돌린다.</li>
+      <li>목록이 끝내 따라잡지 않으면(안전 상한 2초) 풀지 않고 출력 채널에 자물쇠 아이콘 안내를 남긴다 — 옛 목록으로 포커스를 옮기면 엉뚱한 그룹을 건드린다.</li>
+      <li>잠금·해제는 <b>한 줄로 직렬화</b>한다(옮김 = 옛 그룹 해제 → 새 그룹 잠금). 교체된 옛 패널의 dispose는 무시한다.</li>
+      <li>잠긴 그룹이라도 <b><code>viewColumn</code>으로 명시 타깃하면 열린다</b> — <code>fileColumn()</code>이 채팅 컬럼을 고르지 않는 규칙은 여전히 필요하다.</li>
+    </ul>
+    <p><b>통합 실측</b> — 실제 모듈을 번들해 같은 방식으로 띄웠고, 잠금을 붙이지 않은 실행을 음성 대조로 함께 돌렸다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>장면</th><th>잠금 없음(대조)</th><th>잠금 있음</th></tr></thead>
+        <tbody>
+          <tr><td>포커스 없이 연 채팅을 사용자가 누른 뒤 컬럼 없이 파일 열기</td><td>채팅 그룹을 덮음</td><td>다른 그룹에 열림</td></tr>
+          <tr><td>파일 탭이 남은 그룹에서 채팅 닫기(다른 그룹에 포커스)</td><td>—</td><td>URI로 해제 · 포커스 무변경</td></tr>
+          <tr><td>채팅만 있던 그룹 닫기</td><td>그룹 사라짐</td><td>그룹 사라짐 · 빈 그룹 안 남음</td></tr>
+          <tr><td>채팅을 다른 그룹으로 옮김</td><td>새 그룹에서 채팅이 덮임</td><td>옛 그룹 해제 · 새 그룹 잠금</td></tr>
+          <tr><td>다른 webview만 남은 그룹에서 채팅 닫기</td><td>—</td><td>포커스 우회로 해제 · 포커스 복귀</td></tr>
+          <tr><td>그룹이 하나뿐일 때 채팅 닫기</td><td>—</td><td>해제됨(다음 파일이 같은 그룹에 열림)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p><b>남은 한계</b></p>
+    <ul class="plain">
+      <li>잠금 명령의 확장 호스트→본체 왕복 사이에 사용자가 다른 그룹으로 포커스를 옮기면 그 그룹에 걸린다(ms 단위 창). 그룹 id가 API에 없어 명시적으로 가리킬 수 없다.</li>
+      <li>사용자가 <b>직접</b> 잠근 그룹에 채팅이 있었다면 채팅을 닫을 때 그 잠금도 풀린다 — 누가 잠갔는지 구분할 수단이 없다.</li>
+      <li>창 다시 열기·탭 복원 경로는 미실측이다. <code>--extensionTestsPath</code>에서는 상태 저장소가 메모리에만 있어 이 경로를 검증할 수 없다(아래 §11 · 클라 <code>CLAUDE.md</code>). 그룹 잠금은 레이아웃과 함께 저장되므로, 복원된 채팅 그룹은 잠긴 채로 돌아오고 채팅이 활성화되면 추적을 다시 시작한다는 것이 코드상의 기대다.</li>
+      <li>Windows·Linux·Remote-SSH에서는 실측하지 않았다(이 기능은 확장 호스트의 위치와 무관한 본체 명령만 쓴다).</li>
     </ul>
   </section>
 
@@ -798,6 +837,11 @@ fileColumn():
           <tr><td><code>src/extension.ts</code></td><td><code>ChatViewProvider</code> 등록 제거 · 호출부 다섯을 <code>reveal()</code>로 · 첫 활성화 자동 열기 · 헤더 주석 갱신</td><td>P2-d</td></tr>
           <tr><td><code>src/util/editor-target.ts</code></td><td><code>CHAT_VIEW_TYPES</code>에서 <code>gtas.chatView</code> 제거 · <code>chatTabs()</code>·<code>hasChatTab()</code> export</td><td>P2-d</td></tr>
           <tr><td><code>package.json</code></td><td><code>views</code> · <code>view/title</code> · 명령 아이콘 · <span class="chip drop">⚠</span> <b><code>version</code> 1.0.28</b></td><td>P2-d</td></tr>
+          <tr><td><code>src/util/chat-group-lock.ts</code> <span class="chip new">신규</span></td><td>그룹 잠금 정책 일체(§08)</td><td>P2.5</td></tr>
+          <tr><td><code>src/providers/chat-panel.ts</code> · <code>src/extension.ts</code></td><td><code>_adopt()</code>에서 잠금을 붙인다 · 출력 채널 로거 전달</td><td>P2.5</td></tr>
+          <tr><td><code>src/util/editor-target.ts</code></td><td><code>isChatTab()</code>·<code>focusColumn()</code> export · <code>focusFileColumn()</code>의 미확인 주석을 실측으로 교체</td><td>P2.5</td></tr>
+          <tr><td><code>test/chat-group-lock.test.js</code> <span class="chip new">신규</span> · <code>test/chat-surface.test.js</code></td><td>잠금 정책 16건 · 가짜 패널에 viewState·dispose 다중 구독</td><td>P2.5</td></tr>
+          <tr><td><code>package.json</code> · 서버 <code>deepassist/__init__.py</code></td><td><b><code>version</code> 1.0.31</b></td><td>P2.5</td></tr>
           <tr><td><code>deepassist/__init__.py</code></td><td><code>__version__</code> 1.0.28 — <code>tests/test_version_alignment.py</code>가 일치를 고정한다</td><td>P2-d</td></tr>
           <tr><td><code>test/chat-surface.test.js</code> <span class="chip new">신규</span></td><td><code>package.json</code>에 <code>gtas.chatView</code>가 없음 · 진입 버튼의 <code>when</code> · 소스에 <code>gtas.chatView.focus</code>가 없음</td><td>P2-d</td></tr>
           <tr><td><code>deepassist-vscode/CLAUDE.md</code></td><td>“책임” 절의 <code>editor-target.ts</code> 문단 · 불변식 추가(§11 확산)</td><td>P2-d</td></tr>
@@ -823,7 +867,7 @@ fileColumn():
       <li><b>P2-b — webview 리플레이 수신부</b> <span class="chip server">완료</span><span class="sub"><code>dispatch()</code>·<code>beginTurn()</code> 추출, 트래커의 <code>at</code> 인자, 새 메시지 처리. 확장이 아직 보내지 않으므로 동작 변화 없음. <b>기존 <code>npm test</code> 전체가 수정 없이 통과</b>해야 한다 — 통과하지 않으면 추출이 live 동작을 바꾼 것이다.</span></li>
       <li><b>P2-c — 컨트롤러 배선</b> <span class="chip server">완료</span><span class="sub">버퍼가 <code>pendingMessages</code>를 대체한다. ⚠ 계획은 이 단계에서 확장 호스트 실측을 하는 것이었으나 <b>하지 못했다</b>(§11).</span></li>
       <li><b>P2-d — 표면 단일화</b> <span class="chip server">완료 · v1.0.28</span> · <b>게시</b> <span class="chip drop">미실시</span><span class="sub">E1~E5 + version 상향까지 했다. <code>build_client.sh</code> 게시는 하지 않았다 — 게시하면 그 서버 사용자 전원에게 알림이 나간다. §11의 실측은 끝났다.</span></li>
-      <li><b>P2.5 — 그룹 잠금 (D7)</b><span class="sub">§12의 실측 결과에 따라. P2-d 직후에 이어서 하는 것을 권한다.</span></li>
+      <li><b>P2.5 — 그룹 잠금 (D7)</b> <span class="chip server">완료 · 2026-10-10 · v1.0.31</span><span class="sub">실측으로 잠금 시점·해제 방법을 정한 뒤 구현했다(§08). 게시는 하지 않았다.</span></li>
     </ol>
     <p class="muted">네 단계를 한 작업으로 구현했다. 사용자가 받는 릴리스는 v1.0.28 하나다.</p>
   </section>
@@ -844,6 +888,7 @@ fileColumn():
           <tr><td>같은 파일</td><td><code>history</code> 재생 중 <code>trackerCalls</code>가 비어 있다 · 끝난 승인 카드에 활성 버튼이 없다 · <code>resume</code> 뒤 입력창이 잠기고 중지 버튼이 살아 있다 · <code>resume</code> 뒤에 끊기면 중단 안내가 <b>한 줄</b>이다 · 대기 중인 승인 카드의 마감이 요청이 온 시각 기준이다 · 확장의 시계가 어긋나도(±90초 · ±150초) 경과 시간과 남은 시간이 같다 · 리플레이를 두 번 받아도 한 번만 그려진다 · 항목 하나가 실패해도 나머지가 복원된다</td></tr>
           <tr><td><code>test/progress-render.test.js</code></td><td>10분 전 시각으로 시작한 트래커가 <code>10:00</code>을 보인다 · 서브에이전트 행도 같다 · 인자 없이 부르면 종전과 같다</td></tr>
           <tr><td><code>test/chat-surface.test.js</code></td><td><code>package.json</code>과 소스를 읽어 대조(§09)</td></tr>
+          <tr><td><code>test/chat-group-lock.test.js</code></td><td>그룹 잠금 정책(§08) — 활성일 때만 잠금 · <code>panel.active</code> 불신 · 한 번만 잠금 · URI 해제와 포커스 무변경 · 옛 목록으로 판단하지 않음 · 곧 닫힐 빈 그룹은 건드리지 않음 · 옮김 · 교체된 패널 · 명령 실패 격리 · 상한. 변이 9종 음성 대조로 판별력 확인</td></tr>
           <tr><td>기존 테스트 전체</td><td>수정 없이 통과 — 탭을 열어 둔 사용자의 live 동작이 그대로라는 증거</td></tr>
         </tbody>
       </table>
@@ -908,7 +953,7 @@ fileColumn():
       <table>
         <thead><tr><th>항목</th><th>상태</th></tr></thead>
         <tbody>
-          <tr><td><b>탐색기·LSP로 연 파일이 채팅 탭을 덮는다</b></td><td><b>미결 — 이 안의 가장 큰 알려진 한계.</b> 사용자가 채팅에 입력하던 중이면 채팅 그룹이 활성이라, 탐색기에서 연 파일이 그 그룹에 들어온다. Phase 1 헬퍼는 우리 코드가 여는 파일만 막는다. 해법은 D7(그룹 잠금)이고 <code>preserveFocus</code>로 연 패널을 어떻게 잠글지가 실측 대상이다.</td></tr>
+          <tr><td><b>탐색기·LSP로 연 파일이 채팅 탭을 덮는다</b></td><td><b>해소(v1.0.31) — D7 그룹 잠금.</b> <code>preserveFocus</code>로 연 패널은 사용자가 채팅을 누르는 순간 잠근다(§08 실측). 남은 한계는 §08 “남은 한계”.</td></tr>
           <tr><td><b>버퍼 상한</b> · <b>열 때 지연</b></td><td><b>미정.</b> 초안 2MB / 100턴. §11의 100턴 시나리오로 재고, 체감 지연이 있으면 상한을 낮춘다. <code>postMessage</code> 한 번에 2MB를 보내는 비용도 함께 잰다.</td></tr>
           <tr><td><b>열린 턴은 상한 밖이다</b></td><td><b>수용 · 관측 필요.</b> 열린 턴을 자르면 이어 보기가 깨지므로 상한은 닫힐 때만 본다. 병합(E11·E12·E17)으로 크기는 “세그먼트 수 + 도구 호출 수”에 비례하지만, 아주 긴 턴 하나가 상한을 넘을 수 있다. 닫힐 때 그 턴이 단독으로 상한을 넘으면 로그로 남겨 실측 자료로 쓴다.</td></tr>
           <tr><td><b>서버가 보내지 않는 메시지의 재생</b></td><td><b>검증 한계.</b> 현 서버는 <code>progress_update</code>·<code>phase_enter</code>·<code>phase_exit</code>·<code>finding_added</code>·<code>clarification_request</code>·<code>approval_resolved</code>를 보내지 않는다(재사용 확장의 분기). 버퍼 규칙과 jsdom 테스트는 이들을 덮지만 <b>확장 호스트 실측은 할 수 없다.</b></td></tr>
@@ -923,7 +968,7 @@ fileColumn():
           <tr><td><b>턴 실행 여부의 출처가 둘</b></td><td><b>수용.</b> §05. 어긋남이 관측되면 상태바가 버퍼를 읽는 쪽으로 합친다.</td></tr>
           <tr><td><b>형제 리포 반영</b></td><td><b>미정.</b> 이 작업 환경에는 <code>../dev_agent_client/g-tas-vscode</code>가 없어 대조하지 못했다.</td></tr>
           <tr><td><b>자동 열기 자체의 노브</b> — <code>gtas.autoOpenEditedFiles</code></td><td><b>보류</b>(초판에서 이월). Write/Edit <b>하나마다</b> 문서를 연다 — 서브에이전트가 20개 파일을 고치면 화면이 계속 요동친다.</td></tr>
-          <tr><td><b>P1 실측</b> — <code>focusFileColumn()</code>이 <b>없는 그룹</b>으로 focus할 때 그룹이 생기는가</td><td><b>미확인</b>(초판에서 이월). 안 생기면 채팅이 유일 그룹일 때 <code>git.openChange</code>만 여전히 덮인다 → D7로 처리.</td></tr>
+          <tr><td><b>P1 실측</b> — <code>focusFileColumn()</code>이 <b>없는 그룹</b>으로 focus할 때 그룹이 생기는가</td><td><b>해소</b>(2026-10-10 실측, VSCode 1.137) — 그룹이 생긴다. 채팅이 유일 그룹이어도 <code>git.openChange</code>는 채팅을 덮지 않는다.</td></tr>
         </tbody>
       </table>
     </div>
