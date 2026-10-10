@@ -4,7 +4,9 @@
  * 설계: docs/design/client-owned-transcript.html §08 (D3·D4·D11·D16).
  *
  * 레이아웃: `<root>/<conversation_id>/meta.json` · `<session_id>.jsonl` ·
- *           `<session_id>/<subpath>.jsonl`(서브에이전트 기록)
+ *           `<session_id>/<subpath>.jsonl`(서브에이전트 기록) ·
+ *           `screen.json`(화면 사본, Phase 3) · `lease.json`(창 간 잠금, Phase 3)
+ * 화면 사본과 잠금은 대화 디렉토리 안에 둔다 — 보존 기간·새로고침 삭제·전부 삭제가 그대로 적용된다.
  *
  * ⚠ `vscode`를 import하지 않는다 — 확장 호스트 없이 테스트한다(`transcript-buffer.ts`와 같은 이유).
  * ⚠ 줄은 **불투명 문자열**이다(D3). 받은 문자열에 개행을 붙여 그대로 쓴다 — `JSON.parse` 후 다시
@@ -17,6 +19,26 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
+
+const SCREEN = 'screen.json';
+const LEASE = 'lease.json';
+/** 잠금 갱신 주기와 묵은 잠금 판정(설계 §24). 갱신은 잠든 PC에서 멈출 수 있어 판정은 넉넉하게 둔다. */
+export const LEASE_RENEW_MS = 30_000;
+export const LEASE_STALE_MS = 10 * 60_000;
+
+/** 창 간 잠금(Phase 3) — 같은 대화를 두 창이 쥐면 서로를 4409로 퇴거하는 순환이 된다(§18 P10). */
+export interface Lease { owner: string; pid: number; renewed_at: number }
+
+/** 그 pid의 프로세스가 살아 있는가. 판정할 수 없으면 살아 있다고 본다(남의 잠금을 빼앗지 않는 쪽). */
+export function pidAlive(pid: number): boolean {
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (e: any) {
+        return e?.code === 'EPERM';
+    }
+}
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SUBPATH_PART = /^[A-Za-z0-9._-]+$/;
@@ -163,6 +185,74 @@ export class SdkTranscriptStore {
             n++;
         }
         return n;
+    }
+
+    // ── 화면 사본 (Phase 3) ──
+    /** 원자 교체로 쓴다. 대화 디렉토리가 없으면(지워졌다) 쓰지 않는다. */
+    async writeScreen(id: string, state: unknown): Promise<boolean> {
+        const dir = this.convDir(id);
+        try {
+            await fs.promises.access(path.join(dir, META));
+        } catch {
+            return false;
+        }
+        await this.writeAtomic(dir, SCREEN, JSON.stringify(state));
+        return true;
+    }
+
+    async readScreen(id: string): Promise<unknown | null> {
+        try {
+            return JSON.parse(await fs.promises.readFile(path.join(this.convDir(id), SCREEN), 'utf8'));
+        } catch {
+            return null;
+        }
+    }
+
+    // ── 창 간 잠금 (Phase 3, 설계 §24) ──
+    /**
+     * 잠금을 쥔다. 없거나 묵었거나(주인 프로세스 없음 · `LEASE_STALE_MS` 넘게 갱신 없음) 이미 내 것이면 쥔다.
+     * 쓴 뒤 다시 읽어 확인한다 — 두 창이 동시에 묵은 잠금을 빼앗으면 나중에 쓴 쪽만 남는다.
+     */
+    async acquireLease(id: string, owner: string): Promise<boolean> {
+        const dir = this.convDir(id);
+        try {
+            await fs.promises.access(path.join(dir, META));
+        } catch {
+            return false;
+        }
+        const cur = await this.readLease(id);
+        if (cur && cur.owner !== owner && !this.leaseStale(cur)) return false;
+        await this.writeAtomic(dir, LEASE, JSON.stringify({ owner, pid: process.pid, renewed_at: this.now() }));
+        const after = await this.readLease(id);
+        return !!after && after.owner === owner;
+    }
+
+    /** 갱신. 내 것이 아니게 됐으면(다른 창이 묵은 잠금을 가져갔다) false. 대화가 없어도 false. */
+    async renewLease(id: string, owner: string): Promise<boolean> {
+        const cur = await this.readLease(id);
+        if (!cur || cur.owner !== owner) return false;
+        await this.writeAtomic(this.convDir(id), LEASE, JSON.stringify({ ...cur, renewed_at: this.now() }));
+        return true;
+    }
+
+    /** 내 잠금이면 푼다. 남의 것은 건드리지 않는다. */
+    async releaseLease(id: string, owner: string): Promise<void> {
+        const cur = await this.readLease(id);
+        if (!cur || cur.owner !== owner) return;
+        await fs.promises.rm(path.join(this.convDir(id), LEASE), { force: true });
+    }
+
+    async readLease(id: string): Promise<Lease | null> {
+        try {
+            const v = JSON.parse(await fs.promises.readFile(path.join(this.convDir(id), LEASE), 'utf8'));
+            return v && typeof v.owner === 'string' ? v as Lease : null;
+        } catch {
+            return null;
+        }
+    }
+
+    private leaseStale(l: Lease): boolean {
+        return !pidAlive(l.pid) || this.now() - (l.renewed_at || 0) > LEASE_STALE_MS;
     }
 
     // ── 동기화 ──
@@ -341,10 +431,13 @@ export class SdkTranscriptStore {
 
     /** 임시 파일에 쓰고 이름을 바꿔 교체한다 — 반쯤 쓰인 meta가 남지 않게. */
     private async writeMeta(meta: ConversationMeta): Promise<void> {
-        const dir = this.convDir(meta.conversation_id);
-        const tmp = path.join(dir, `${META}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
-        await fs.promises.writeFile(tmp, JSON.stringify(meta), { mode: 0o600 });
-        await fs.promises.rename(tmp, path.join(dir, META));
+        await this.writeAtomic(this.convDir(meta.conversation_id), META, JSON.stringify(meta));
+    }
+
+    private async writeAtomic(dir: string, name: string, body: string): Promise<void> {
+        const tmp = path.join(dir, `${name}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
+        await fs.promises.writeFile(tmp, body, { mode: 0o600 });
+        await fs.promises.rename(tmp, path.join(dir, name));
     }
 }
 

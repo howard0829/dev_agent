@@ -26,8 +26,14 @@ import { resolveWorkspace } from './util/workspace-default';
 import { buildWorkspaceMetadata } from './util/workspace-metadata';
 import { resolveIdentity } from './util/identity';
 import { UpdateNotifier } from './update/update-notice';
-import { SdkTranscriptStore } from './transcript/sdk-transcript-store';
-import { SdkTranscriptSync } from './transcript/sdk-transcript-sync';
+import { LEASE_RENEW_MS, SdkTranscriptStore } from './transcript/sdk-transcript-store';
+import { RESTART_INTERRUPTED_REASON, SdkTranscriptSync } from './transcript/sdk-transcript-sync';
+import { ScreenPersister } from './transcript/screen-persister';
+
+/** 이 워크스페이스의 활성 대화 id(Phase 3) — `workspaceState` 키. */
+const ACTIVE_CONVERSATION_KEY = 'gtas.transcript.activeConversation';
+/** 확장 종료 시 화면 사본 저장·잠금 해제(Phase 3). `deactivate`가 기다린다. */
+let shutdownTranscript: (() => Promise<void>) | undefined;
 import {
     openEditedFile, showFile, showDiff, focusFileColumn, hasChatTab,
 } from './util/editor-target';
@@ -157,6 +163,11 @@ export async function activate(context: vscode.ExtensionContext) {
         serverUrl: wsUrl || serverUrl,
         workspace: () => resolveWorkspace(),
         clientVersion: String(context.extension?.packageJSON?.version || ''),
+        // VSCode를 다시 열어도 이어가기(Phase 3) — 이 워크스페이스의 활성 대화를 기억한다.
+        pointer: {
+            get: () => context.workspaceState.get<string>(ACTIVE_CONVERSATION_KEY),
+            set: (id) => { void context.workspaceState.update(ACTIVE_CONVERSATION_KEY, id); },
+        },
     });
     wsClient.on('sdk_transcript_append', (msg) => transcriptSync.onAppend(msg.payload as any));
     wsClient.on('sdk_transcript_commit', (msg) => transcriptSync.onCommit(msg.payload as any));
@@ -188,6 +199,24 @@ export async function activate(context: vscode.ExtensionContext) {
     );
 
     chatController.setTurnCounter(transcriptSync);
+
+    // ── 재시작 후 이어가기 (Phase 3, 설계 client-owned-transcript §24) ──
+    // ⚠ 채팅 패널(serializer)을 등록하기 **전에** — 복원된 탭이 ready로 리플레이를 받기 전에 버퍼가 차 있어야
+    //   한다. 되찾은 대화의 맥락은 연결 뒤 session_init에서 Phase 2 복원이 되살린다.
+    const screenPersister = new ScreenPersister({
+        exportState: () => chatController.exportScreen(),
+        save: (st) => transcriptSync.saveScreen(st),
+        log: (m) => logger.log(m),
+    });
+    chatController.onTranscriptChange(() => screenPersister.schedule());
+    const adopted = await transcriptSync.adopt();
+    if (adopted?.screen) chatController.restoreScreen(adopted.screen, RESTART_INTERRUPTED_REASON);
+    const leaseTimer = setInterval(() => { void transcriptSync.renewLease(); }, LEASE_RENEW_MS);
+    context.subscriptions.push({ dispose: () => clearInterval(leaseTimer) });
+    shutdownTranscript = async () => {
+        await screenPersister.dispose();
+        await transcriptSync.dispose();
+    };
     const chatPanelProvider = new ChatPanelProvider(context, chatController, (m) => logger.log(m));
     const settingsProvider = new SettingsViewProvider(context, wsClient, credentials, effectiveSettings);
 
@@ -784,4 +813,7 @@ async function migrateToProviderScopedSettings(
     logger.log(`⚙ 프로바이더별 설정으로 이관 완료: ${notes.join(', ')}`);
 }
 
-export function deactivate() {}
+/** 종료 — 화면 사본을 마저 쓰고 창 간 잠금을 푼다(Phase 3). VSCode가 이 프라미스를 잠시 기다린다. */
+export function deactivate(): Promise<void> | undefined {
+    return shutdownTranscript?.().catch(() => { /* 종료 경로 — 다음 기동의 묵은 잠금 판정이 받아낸다 */ });
+}

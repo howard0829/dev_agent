@@ -21,7 +21,7 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import { WSClient, WSMessage, ConnectionInfo } from '../connection/ws-client';
 import { resolveWorkspace } from '../util/workspace-default';
-import { TranscriptBuffer, requestIdOf } from './transcript-buffer';
+import { BufferState, TranscriptBuffer, requestIdOf } from './transcript-buffer';
 import type { ContinueOffer } from '../transcript/sdk-transcript-sync';
 
 /** 세션 기록 동기화가 보는 턴 경계(`SdkTranscriptSync`). 테스트 스텁은 일부만 구현해도 된다. */
@@ -72,6 +72,7 @@ export class ChatController {
     /** webview가 판단할 자동 이어가기 — 입력창은 webview만 안다(D17 ④). 그 응답 1건만 auto로 받는다. */
     private pendingAuto: ContinueOffer | null = null;
     private log?: (message: string) => void;
+    private transcriptListener?: () => void;
     private lastSessionInit: WSMessage | null = null;
 
     constructor(
@@ -89,7 +90,7 @@ export class ChatController {
         log?: (message: string) => void,
     ) {
         this.log = log;
-        this.buffer = new TranscriptBuffer({ log });
+        this.buffer = new TranscriptBuffer({ log, onChange: () => this.transcriptListener?.() });
     }
 
     /**
@@ -193,6 +194,27 @@ export class ChatController {
 
     private _broadcast(msg: WSMessage): void {
         for (const w of this.ready) w.postMessage(msg);
+    }
+
+    /** 화면 사본이 바뀔 때마다(Phase 3 저장). */
+    onTranscriptChange(listener: () => void): void {
+        this.transcriptListener = listener;
+    }
+
+    exportScreen(): BufferState {
+        return this.buffer.exportState();
+    }
+
+    /**
+     * 디스크의 화면 사본을 되살린다(Phase 3). ⚠ 확장 기동 직후, **webview가 붙기 전에만** — 붙은 뒤에
+     * 버퍼를 바꾸면 열려 있는 탭은 그것을 모른다(리플레이는 ready 때 한 번이다).
+     */
+    restoreScreen(state: unknown, interruptedReason: string): boolean {
+        if (this.ready.size > 0) {
+            this.log?.('화면 사본 복원 생략 — 이미 열린 채팅이 있다');
+            return false;
+        }
+        return this.buffer.importState(state as BufferState, interruptedReason);
     }
 
     setTurnCounter(counter: TurnCounter): void {

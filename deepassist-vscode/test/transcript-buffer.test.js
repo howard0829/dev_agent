@@ -526,3 +526,64 @@ test('reset은 생략 표시도 되돌린다', () => {
     buf.reset();
     assert.strictEqual(buf.snapshot().truncated, false);
 });
+
+// ── 화면 사본 저장·복원 (Phase 3, 설계 client-owned-transcript §24) ──
+
+test('내보낸 상태를 새 버퍼가 되살리면 끝난 턴의 화면이 같다 — 턴 번호도 이어진다', () => {
+    const a = make();
+    a.buf.recordUser('질문', 'agent');
+    a.buf.record(text(1, '답'));
+    a.buf.record({ type: 'agent_complete', payload: { response: '답' } });
+    const state = JSON.parse(JSON.stringify(a.buf.exportState()));
+    const b = make();
+    b.clock.t = a.clock.t;
+    assert.strictEqual(b.buf.importState(state, '재시작'), true);
+    assert.deepStrictEqual(b.buf.snapshot(), a.buf.snapshot());
+    b.buf.recordUser('다음', 'agent');
+    assert.strictEqual(b.buf.snapshot().open.entries[0].turn, 2, '턴 번호가 1부터 다시 시작하면 축출이 엉킨다');
+});
+
+test('저장 시점에 열려 있던 턴은 중단된 턴으로 닫힌다 — 패널 전용 항목은 남기지 않는다', () => {
+    const a = make();
+    a.buf.recordUser('긴 작업', 'agent');
+    a.buf.record({ type: 'progress_update', payload: { phase: 'x' } });
+    a.buf.record({ type: 'tool_call_start', payload: { call_id: 'c1', tool_name: 'Bash' } });
+    const b = make();
+    b.buf.importState(a.buf.exportState(), '재시작으로 중단');
+    const snap = b.buf.snapshot();
+    assert.strictEqual(snap.open, null, '열린 채로 두면 다시 연 탭이 영원히 실행 중으로 남는다');
+    assert.deepStrictEqual(types(snap.history), ['user', 'tool_call_start', 'turn_interrupted']);
+    assert.strictEqual(snap.history.at(-1).reason, '재시작으로 중단');
+});
+
+test('diff 누적 구간을 다시 세운다 — 되살린 뒤 같은 파일의 diff는 앞의 것을 대신한다', () => {
+    const a = make();
+    a.buf.recordUser('고쳐', 'agent');
+    a.buf.record({ type: 'modified_file_diff', payload: { file_path: '/a.ts', diff: 'v1' } });
+    a.buf.record({ type: 'agent_complete', payload: { response: '', modified_files: ['/a.ts'] } });
+    a.buf.recordUser('또', 'agent');
+    a.buf.record({ type: 'modified_file_diff', payload: { file_path: '/a.ts', diff: 'v2' } });
+    a.buf.record({ type: 'agent_complete', payload: { response: '', modified_files: ['/a.ts'], diffs: { x: 1 } } });
+    a.buf.recordUser('셋째', 'agent');
+    a.buf.record({ type: 'modified_file_diff', payload: { file_path: '/b.ts', diff: 'b1' } });
+    const b = make();
+    b.buf.importState(a.buf.exportState(), 'x');
+    b.buf.recordUser('넷째', 'agent');
+    b.buf.record({ type: 'modified_file_diff', payload: { file_path: '/b.ts', diff: 'b2' } });
+    const diffs = b.buf.snapshot().history.concat(b.buf.snapshot().open.entries)
+        .filter((e) => e.type === 'modified_file_diff').map((e) => e.payload.diff);
+    assert.deepStrictEqual(diffs, ['v1', 'b2'], '마지막 agent_complete 뒤의 diff만 누적 구간이다');
+});
+
+test('형식이 맞지 않는 상태는 무시하고 버퍼를 바꾸지 않는다 · 변경마다 알린다', () => {
+    let n = 0;
+    const { buf } = make({ onChange: () => { n += 1; } });
+    buf.recordUser('q', 'agent');
+    buf.record(text(1, 'a'));
+    assert.strictEqual(n, 2);
+    assert.strictEqual(buf.importState({ version: 9 }, 'x'), false);
+    assert.strictEqual(buf.importState(null, 'x'), false);
+    assert.strictEqual(buf.hasOpenTurn(), true);
+    buf.reset();
+    assert.strictEqual(n, 3);
+});

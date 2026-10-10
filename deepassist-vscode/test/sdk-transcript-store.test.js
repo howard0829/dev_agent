@@ -199,3 +199,42 @@ test('전부 삭제는 uuid 이름 디렉토리만 지운다', async () => {
     assert.strictEqual(await store.removeAll(), 1);
     assert.deepStrictEqual(fs.readdirSync(root), ['not-a-conversation']);
 });
+
+// ── 화면 사본 · 창 간 잠금 (Phase 3) ──
+
+const { spawnSync } = require('node:child_process');
+function deadPid() {
+    const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))']);
+    return Number(r.stdout.toString());
+}
+
+test('화면 사본은 대화 디렉토리에 원자적으로 쓰고, 대화가 지워졌으면 쓰지 않는다', async () => {
+    const { store } = fresh();
+    const m = await store.create('ws://s', '/w', '1');
+    assert.strictEqual(await store.writeScreen(m.conversation_id, { version: 1, a: [1] }), true);
+    assert.deepStrictEqual(await store.readScreen(m.conversation_id), { version: 1, a: [1] });
+    await store.remove(m.conversation_id);
+    assert.strictEqual(await store.writeScreen(m.conversation_id, { version: 1 }), false,
+        '새로고침으로 지운 대화를 화면 사본이 되살리면 안 된다');
+});
+
+test('잠금 — 살아 있는 다른 주인이면 못 쥔다 · 주인이 죽었거나 오래 갱신이 없으면 쥔다 · 남의 잠금은 풀지 않는다', async () => {
+    const clock = { t: 1_000_000 };
+    const { store, root } = fresh(() => clock.t);
+    const { conversation_id: id } = await store.create('ws://s', '/w', '1');
+    assert.strictEqual(await store.acquireLease(id, 'A'), true);
+    assert.strictEqual(await store.acquireLease(id, 'B'), false, '같은 PC의 살아 있는 창(이 프로세스)이 쥐고 있다');
+    await store.releaseLease(id, 'B');
+    assert.strictEqual((await store.readLease(id)).owner, 'A', '남의 잠금을 풀면 안 된다');
+    assert.strictEqual(await store.renewLease(id, 'A'), true);
+
+    const file = path.join(root, id, 'lease.json');
+    fs.writeFileSync(file, JSON.stringify({ owner: 'A', pid: deadPid(), renewed_at: clock.t }));
+    assert.strictEqual(await store.acquireLease(id, 'B'), true, '주인 프로세스가 없으면 묵은 잠금이다');
+    assert.strictEqual(await store.renewLease(id, 'A'), false, '잃은 쪽은 갱신에서 안다');
+
+    clock.t += mod.LEASE_STALE_MS + 1;
+    assert.strictEqual(await store.acquireLease(id, 'C'), true, '오래 갱신이 없으면 묵은 잠금이다(pid 재사용 대비)');
+    await store.releaseLease(id, 'C');
+    assert.strictEqual(await store.readLease(id), null);
+});

@@ -53,6 +53,21 @@ export interface ReplaySnapshot {
     truncated: boolean;
 }
 
+/**
+ * 디스크에 남기는 화면 사본(설계 client-owned-transcript §24, Phase 3). `at`은 확장 호스트 시계의
+ * 절대 시각 그대로다 — 같은 PC의 다음 기동에서 읽으므로 나이로 바꾸지 않는다(밖으로는 여전히
+ * `snapshot()`의 나이만 나간다).
+ */
+export interface BufferState {
+    version: 1;
+    saved_at: number;
+    turn_seq: number;
+    truncated: boolean;
+    closed: BufferEntry[];
+    /** 저장 시점에 열려 있던 턴 — 다음 기동에서는 중단된 턴으로 닫힌다. */
+    open: { id: number; started_at: number; entries: BufferEntry[] } | null;
+}
+
 export interface TranscriptBufferOptions {
     /** 닫힌 항목의 직렬화 길이 합계 상한. 초안값 — 실측 후 확정한다(설계 §12). */
     maxBytes?: number;
@@ -61,6 +76,8 @@ export interface TranscriptBufferOptions {
     /** 시계. 테스트가 갈아끼운다. */
     now?: () => number;
     log?: (message: string) => void;
+    /** 기록이 바뀔 때마다 — 화면 사본 저장(Phase 3)이 디바운스해 디스크에 쓴다. 동기로 부르므로 가볍게. */
+    onChange?: () => void;
 }
 
 /** 스냅샷이 현재 값을 보내는 메시지 — 기록하면 옛 값이 재생된다. */
@@ -130,12 +147,68 @@ export class TranscriptBuffer {
     private readonly maxTurns: number;
     private readonly now: () => number;
     private readonly log: (message: string) => void;
+    private readonly onChange: () => void;
 
     constructor(opts: TranscriptBufferOptions = {}) {
         this.maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
         this.maxTurns = opts.maxTurns ?? DEFAULT_MAX_TURNS;
         this.now = opts.now ?? (() => Date.now());
         this.log = opts.log ?? (() => { /* 기록할 곳이 없으면 버린다 */ });
+        const cb = opts.onChange;
+        this.onChange = cb ? () => {
+            try { cb(); } catch (e: any) { this.log(`transcript 버퍼: 변경 통지 실패 — ${e?.message || e}`); }
+        } : () => { /* 듣는 쪽이 없다 */ };
+    }
+
+    /** 디스크에 남길 상태(Phase 3). 패널 전용 항목은 빼고 깊은 복사로 내준다. */
+    exportState(): BufferState {
+        const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+        return {
+            version: 1,
+            saved_at: this.now(),
+            turn_seq: this.turnSeq,
+            truncated: this.truncated,
+            closed: clone(this.closed),
+            open: this.open ? {
+                id: this.open.id,
+                started_at: this.open.startedAt,
+                entries: clone(this.open.entries.filter((e) => !(e.kind === 'msg' && e.panelOnly))),
+            } : null,
+        };
+    }
+
+    /**
+     * 디스크의 화면 사본을 되살린다 — 확장 기동 직후, 어떤 webview도 붙기 전에만 부른다.
+     *
+     * 저장 시점에 열려 있던 턴은 **중단된 턴으로 닫는다**. 그 턴을 돌리던 서버 세션은 VSCode와
+     * 함께 끝났다 — 열린 채로 두면 다시 연 탭이 영원히 실행 중으로 남는다(live의 끊김과 같은 처리).
+     * diff 누적 구간은 마지막 `agent_complete` 뒤의 diff로 다시 세운다 — webview가 재생하며
+     * `pendingDiffs`를 세우는 규칙과 같아야 다음 턴의 수정 파일 카드가 갈리지 않는다.
+     * @returns 되살렸는가(형식이 맞지 않으면 아무것도 바꾸지 않는다)
+     */
+    importState(state: BufferState | null | undefined, interruptedReason: string): boolean {
+        if (!state || state.version !== 1 || !Array.isArray(state.closed)) return false;
+        this.closed = state.closed.filter((e) => e && typeof e === 'object' && typeof e.kind === 'string');
+        this.open = null;
+        this.truncated = !!state.truncated;
+        this.turnSeq = Number.isInteger(state.turn_seq) ? state.turn_seq : 0;
+        if (state.open && Array.isArray(state.open.entries)) {
+            const id = Number.isInteger(state.open.id) ? state.open.id : this.turnSeq;
+            this.closed.push(...state.open.entries,
+                { kind: 'turn_interrupted', turn: id, at: this.now(), reason: interruptedReason });
+            this.turnSeq = Math.max(this.turnSeq, id);
+        }
+        this.diffWindow.clear();
+        for (const e of this.closed) {
+            if (e.kind !== 'msg') continue;
+            if (e.type === 'agent_complete') this.diffWindow.clear();
+            else if (e.type === 'modified_file_diff' && e.payload?.file_path) {
+                this.diffWindow.set(String(e.payload.file_path), e);
+            }
+        }
+        this.evict();
+        this.onChange();
+        return true;
     }
 
     hasOpenTurn(): boolean {
@@ -154,6 +227,11 @@ export class TranscriptBuffer {
      * 새 턴으로 세면 진행 중인 턴의 나머지가 남의 턴에 붙는다.
      */
     recordUser(text: string, mode: string, auto = false): void {
+        this.recordUserInner(text, mode, auto);
+        this.onChange();
+    }
+
+    private recordUserInner(text: string, mode: string, auto: boolean): void {
         const at = this.now();
         if (!this.open) {
             this.turnSeq += 1;
@@ -177,6 +255,7 @@ export class TranscriptBuffer {
         if (!t || t.entries.length !== 1 || t.entries[0].kind !== 'user') return false;
         this.open = null;
         this.turnSeq -= 1;
+        this.onChange();
         return true;
     }
 
@@ -187,6 +266,11 @@ export class TranscriptBuffer {
      *   무언가를 얹으면 탭을 열어 둔 사용자의 동작이 바뀐다.
      */
     record(msg: { type: string; payload?: Record<string, any> }): void {
+        this.recordInner(msg);
+        this.onChange();
+    }
+
+    private recordInner(msg: { type: string; payload?: Record<string, any> }): void {
         const type = String(msg.type);
         const payload = msg.payload || {};
 
@@ -262,11 +346,13 @@ export class TranscriptBuffer {
         } else {
             this.closed.push(entry);
         }
+        this.onChange();
     }
 
     /** 연결이 끊겼다 — 열린 턴이 있으면 회수 불가가 확정이다(서버가 그 턴을 취소한다). */
     noteDisconnected(reason: string): void {
         this.interrupt(reason);
+        this.onChange();
     }
 
     /**
@@ -279,6 +365,7 @@ export class TranscriptBuffer {
      */
     noteSessionInit(): void {
         this.closeTurn();
+        this.onChange();
     }
 
     reset(): void {
@@ -286,6 +373,7 @@ export class TranscriptBuffer {
         this.open = null;
         this.truncated = false;
         this.diffWindow.clear();
+        this.onChange();
     }
 
     /** 지금 시점의 복사본. 돌려준 뒤에 버퍼가 바뀌어도 이 값은 바뀌지 않는다. */

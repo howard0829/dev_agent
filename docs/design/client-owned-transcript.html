@@ -157,7 +157,7 @@
       <span class="tag"><b>계약</b> · <code>sdk_transcript_*</code> 7종 신설</span>
       <span class="tag"><b>하위호환</b> · 구버전 vsix·구버전 서버 무변경 동작</span>
       <span class="tag"><b>제외</b> · 취소된 query 자체의 재개(ADR-0007 대안 A) — 이어가기는 복원된 기록 위의 새 턴</span>
-      <span class="tag"><b>Status</b> · 설계 · 2026-09-27 · <b>개정 1</b> 2026-10-05(코드 대조·회귀·2차 검토 반영, §18) · <b>개정 2</b> 2026-10-10(스킬 설계 비의존 · 끊김 복구 목적 검증 · 보존 정책 결정, §19) · <b>개정 3</b> 2026-10-10(복원 직후 자동 이어가기 · 열린 결정 모두 결정, §20) · <b>0단계 로컬 실측</b> 2026-10-10(§12 결과 — 관문 S4·S6·S12 참, 운영 재측정 남음) · <b>1단계 동기화 구현</b> 2026-10-10(v1.0.32, 서버 노브 기본 꺼짐, §21) · <b>2단계 복원·자동 이어가기 구현</b> 2026-10-10(v1.0.33, 서버 노브 기본 꺼짐, §22) · <b>2단계 사후 검증·수정</b> 2026-10-11(§23)</span>
+      <span class="tag"><b>Status</b> · 설계 · 2026-09-27 · <b>개정 1</b> 2026-10-05(코드 대조·회귀·2차 검토 반영, §18) · <b>개정 2</b> 2026-10-10(스킬 설계 비의존 · 끊김 복구 목적 검증 · 보존 정책 결정, §19) · <b>개정 3</b> 2026-10-10(복원 직후 자동 이어가기 · 열린 결정 모두 결정, §20) · <b>0단계 로컬 실측</b> 2026-10-10(§12 결과 — 관문 S4·S6·S12 참, 운영 재측정 남음) · <b>1단계 동기화 구현</b> 2026-10-10(v1.0.32, 서버 노브 기본 꺼짐, §21) · <b>2단계 복원·자동 이어가기 구현</b> 2026-10-10(v1.0.33, 서버 노브 기본 꺼짐, §22) · <b>2단계 사후 검증·수정</b> 2026-10-11(§23) · <b>3단계 재시작 후 이어가기 설계·구현</b> 2026-10-11(v1.0.34, §24)</span>
     </div>
   </header>
 
@@ -188,6 +188,7 @@
       <li><a href="#s21"><span class="n">21</span> 1단계 구현 기록</a></li>
       <li><a href="#s22"><span class="n">22</span> 1단계 검증 · 2단계 구현 기록</a></li>
       <li><a href="#s23"><span class="n">23</span> 2단계 사후 검증 기록</a></li>
+      <li><a href="#s24"><span class="n">24</span> 3단계 재시작 후 이어가기</a></li>
     </ol>
   </nav>
 
@@ -732,7 +733,7 @@
       <table>
         <thead><tr><th>사건</th><th>동작</th></tr></thead>
         <tbody>
-          <tr><td>활성 대화 없이 첫 <code>user_message</code></td><td>대화를 만든다(<code>conversation_id</code> 발급). 활성 대화는 확장 호스트 메모리에 둔다(Phase 3에서 <code>workspaceState</code>로).</td></tr>
+          <tr><td>활성 대화 없이 첫 <code>user_message</code></td><td>대화를 만든다(<code>conversation_id</code> 발급). 활성 대화는 확장 호스트 메모리에 두고, 그 id를 <code>workspaceState</code>에 남기며 창 간 잠금을 쥔다(Phase 3, §24).</td></tr>
           <tr><td><code>user_message</code> 전송</td><td><code>sendPrompt</code>가 성공했을 때만 <code>turns_sent</code>를 올리고 그 값을 <code>client_turn</code>으로 싣는다.</td></tr>
           <tr><td>턴 도중 <code>append</code></td><td><code>synced_offset</code>만 갱신한다. <code>committed_offset</code>은 그대로다 — 그 차이가 진행 중이던 턴의 몫이다.</td></tr>
           <tr><td><code>sdk_transcript_commit</code></td><td><code>committed_turn</code>·<code>committed_offset</code>·<code>resume_session_id</code>·<code>restorable</code>을 갱신한다.</td></tr>
@@ -940,7 +941,7 @@
           <tr><td><b>0 · 실측</b></td><td>S1–S8과 S12를 하네스 스크립트(<code>tools/harness/transcript_phase0.py</code>)로 잰다. 코드 변경 없음. <b>로컬 실측 완료(2026-10-10, §12 결과)</b> — 운영 서버 재측정이 남았다. 결과를 이 문서 §12에 적고 ADR을 기안한다(번호는 기안 시점의 다음 빈 번호 — 지금은 0013).</td><td>S4·S6·S12의 참·거짓이 확인됨. 상한 기본값 확정</td></tr>
           <tr><td><b>1 · 동기화</b></td><td>서버 <code>TranscriptSync</code>(턴 도중 동기화 포함, D13), 클라 저장소, 보존 정책(D16), 핸드셰이크 필드, <code>client_turn</code>과 <code>sendPrompt</code> 반환값. 끊긴 동안 전송 차단(D15). 기능 미지원 경우의 어긋남 안내. <code>ws_max_size</code> 명시. <b>구현 완료(2026-10-10, v1.0.32, §21)</b> — 서버 노브는 운영 확인 전까지 꺼 둔다.</td><td>턴마다 클라 파일이 서버 파일과 바이트 단위로 같다. 턴 도중 끊어도 클라 파일이 서버 파일의 앞부분과 같다. S9 통과. <code>SYNC=0</code>에서 기존과 동작이 같다</td></tr>
           <tr><td><b>2 · 복원</b></td><td><code>SessionRegistry</code>, 복원 상태 기계, 클라 자동 복원 절차와 복원 중 전송 차단, 중단 안내와 자동 이어가기·안전장치·제안(D14·D17), 4409, resume 실패 처리, 만료 스풀 안내.</td><td><b>목적 수용 기준</b>: 파일을 고치는 턴 도중 네트워크를 끊고 다시 붙이면 <b>사용자 조작 없이</b> 복원되고 자동으로 이어가며, 모델이 같은 수정을 반복하지 않고 작업을 마친다(S13). 안전장치 ①~⑦이 각각 자동 실행을 막는다. 두 대 동시 접속에서 서로의 파일이 지워지지 않는다</td></tr>
-          <tr><td><b>3 · 재시작 후 이어가기</b></td><td>화면 사본을 디스크에 저장하고 기동 시 되살린다. 활성 대화를 <code>workspaceState</code>에 둔다.</td><td>VSCode를 닫았다 열어 화면과 맥락이 함께 돌아온다. ⚠ 착수 조건: 같은 워크스페이스를 연 두 창이 같은 활성 대화를 쥐지 않도록 창 간 잠금(lease)을 먼저 설계한다 — 없으면 서로를 4409로 퇴거하는 순환이 된다(§18 P10)</td></tr>
+          <tr><td><b>3 · 재시작 후 이어가기</b></td><td>화면 사본을 디스크에 저장하고 기동 시 되살린다. 활성 대화를 <code>workspaceState</code>에 둔다.</td><td>VSCode를 닫았다 열어 화면과 맥락이 함께 돌아온다. ⚠ 착수 조건: 같은 워크스페이스를 연 두 창이 같은 활성 대화를 쥐지 않도록 창 간 잠금(lease)을 먼저 설계한다 — 없으면 서로를 4409로 퇴거하는 순환이 된다(§18 P10). <b>설계·구현 완료(2026-10-11, v1.0.34, §24)</b> — 실제 VSCode 재기동 확인은 남았다</td></tr>
           <tr><td><b>4 · 목록 UI</b> (선택)</td><td>저장된 대화 목록에서 골라 이어가기.</td><td>—</td></tr>
         </tbody>
       </table>
@@ -1258,6 +1259,49 @@
     </div>
     <p><b>실측(로컬, 실행 엔진만 가짜)</b> — 8명이 24MB씩 동시에 복원해도 루프 지연 최대 2.2ms · 앱 ping 왕복 최대 3.4ms. 같은 사번 퇴거 · 다른 사번/사번 없음 거절 · 턴 뒤 복원 거절 · 연결 종료 뒤 회수 모두 통과. S10(퇴거→detach): 얼어붙은 옛 클라 0.5초(수정 전 10초 <code>busy</code>), 그동안 ping 정상.</p>
     <p><b>남은 것</b> — 실제 SDK <code>aclose</code>를 낀 퇴거 시간과 운영망 S9·S10은 운영 서버에서 재야 한다. 이 버전 미만의 인스턴스와 <code>AGENT_CWD</code>를 공유하면 인스턴스 잠금이 그쪽을 보호하지 못한다(.env.sample 전제). 확장 호스트에서의 수동 확인과 형제 리포 <code>shared/protocol.py</code> 대조는 §22 그대로 남아 있다.</p>
+  </section>
+
+  <section id="s24">
+    <span class="kick">24 · Phase 3</span>
+    <h2><a href="#s24" class="anchor">3단계 재시작 후 이어가기 — 설계와 구현 기록 (2026-10-11 · v1.0.34)</a></h2>
+    <p>VSCode를 닫았다 다시 열면 채팅 화면과 모델의 맥락이 함께 돌아온다. 맥락은 Phase 2의 복원이 그대로 되살린다 — 이 단계가 더하는 것은 <b>재시작을 건너 대화를 되찾는 일</b>(무엇을 · 어느 창이)과 <b>화면 사본의 영속화</b>다. 서버는 바뀌지 않는다.</p>
+
+    <h3>결정</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>결정</th><th>근거 · 기각안</th></tr></thead>
+        <tbody>
+          <tr><td>P3-1</td><td><b>화면 사본은 그 대화 디렉토리의 <code>screen.json</code></b>에 둔다. <code>TranscriptBuffer.exportState()</code>(절대 시각 <code>at</code> 그대로 · 패널 전용 항목 제외)를 원자 교체로 쓴다. 세션 기록 보존이 켜져 있고 활성 대화가 있을 때만 쓴다.</td><td>보존 기간 · 새로고침 즉시 삭제 · 전부 삭제가 대화와 함께 적용된다(D16). 기각: <code>workspaceState</code>/<code>globalState</code>에 넣기 — 수 MB가 VSCode 상태 DB에 들어가고, 보존 정책 밖에 대화 본문이 남는다.</td></tr>
+          <tr><td>P3-2</td><td>저장은 <b>스로틀</b>(첫 변경 뒤 3초에 한 번)이고, 세션 기록 큐를 탄다. 종료 시 <code>deactivate</code>가 마저 쓴다.</td><td>디바운스면 스트리밍이 이어지는 긴 답변 동안 한 번도 쓰지 않는다. 큐를 타야 새로고침의 삭제와 순서가 지켜진다(지운 대화를 되살리지 않는다 — 대화 디렉토리가 없으면 쓰지 않는다).</td></tr>
+          <tr><td>P3-3</td><td><b>활성 대화 id를 <code>workspaceState</code></b>(<code>gtas.transcript.activeConversation</code>)에 둔다. 만들 때 남기고, 닫거나(어긋남·퇴거·서버 변경) 지우거나(새로고침·전부 삭제·보존 기간) 하면 거둔다.</td><td>워크스페이스마다 "이어갈 대화"는 하나다. 대화 목록에서 고르는 일은 Phase 4다.</td></tr>
+          <tr><td>P3-4</td><td><b>창 간 잠금</b> — 대화 디렉토리의 <code>lease.json</code>(<code>owner</code>=확장 호스트 기동마다 새 uuid · <code>pid</code> · <code>renewed_at</code>). 만들 때·되찾을 때 쥐고 30초마다 갱신한다. <b>묵은 잠금</b> = 주인 프로세스가 없음 <b>또는</b> 10분 넘게 갱신이 없음. 쓴 뒤 다시 읽어 주인을 확인한다. 종료 시 푼다.</td><td>같은 워크스페이스를 연 두 창이 같은 대화를 되찾으면 서로를 4409로 쫓아내는 순환이 된다(§18 P10). pid만 보면 재부팅 뒤 pid 재사용으로 영원히 못 되찾을 수 있고, 시간만 보면 잠든 PC의 창이 깨어나기 전에 빼앗긴다 — 둘을 합쳤다. 기각: OS 파일 잠금(<code>flock</code>) — 확장 호스트가 Windows·원격에서 돌고 Node에 이식 가능한 API가 없다.</td></tr>
+          <tr><td>P3-5</td><td><b>되찾는 조건</b>: 기능 켬 · 포인터의 대화가 <code>active</code> · 같은 서버 주소 · 보낸 턴이 있음 · 잠금을 쥠. 다른 창이 살아서 쥐고 있으면 되찾지 않고 그 포인터도 건드리지 않는다(그 창의 것이다). 서버 주소가 바뀌었으면 그 대화를 닫는다(§08).</td><td>—</td></tr>
+          <tr><td>P3-6</td><td>되살린 화면에서 저장 시점에 열려 있던 턴은 <b>중단된 턴으로 닫는다</b>("VSCode를 다시 열어 이 턴은 중단되었습니다"). 되살리기는 <b>채팅 패널 serializer 등록 전</b>에 끝낸다.</td><td>열린 채로 두면 다시 연 탭이 영원히 실행 중으로 남는다. 복원된 탭은 ready 리플레이를 한 번 받는다 — 그 뒤에 버퍼를 채우면 탭이 모른다.</td></tr>
+          <tr><td>P3-7</td><td>재시작으로 끊긴 턴은 <b>자동으로 이어가지 않는다</b> — 첫 복원의 이어가기에 "VSCode를 다시 시작했습니다"를 사유로 붙여 제안만 띄운다.</td><td>D17 ①의 취지: 자동 이어가기는 <b>연결 끊김</b>으로 중단된 턴만이다. 창을 닫은 것은 사용자의 조작이다.</td></tr>
+          <tr><td>P3-8</td><td>잠금을 <b>잃은</b> 창(갱신 실패)은 그 대화를 놓고 채팅에 알린다. 닫지 않는다.</td><td>다른 창이 쓰고 있는 대화다. 이 창의 다음 메시지는 새 대화다.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>기동 순서</h3>
+    <ol class="steps">
+      <li>보존 정책 정리(<code>prune</code>)가 큐에 먼저 든다 — 보존 기간이 지난 대화는 되찾을 수 없다.</li>
+      <li><code>adopt()</code> — 위 조건으로 대화를 되찾고 잠금을 쥔다. 화면 사본을 읽어 <code>ChatController.restoreScreen()</code>.</li>
+      <li>채팅 패널 serializer 등록 — 복원된 탭이 ready에서 되살린 화면을 받는다.</li>
+      <li>연결 → <code>session_init</code> → Phase 2 복원(보낸 턴이 있는 활성 대화). 성공하면 맥락이 돌아오고, 끊긴 턴이 있으면 제안(P3-7). 실패하면 §08 어긋남 안내 — 화면에는 이전 대화가 남아 있으므로 카드가 그 사실을 알린다.</li>
+    </ol>
+
+    <h3>구현 · 검증</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>영역</th><th>내용</th></tr></thead>
+        <tbody>
+          <tr><td>클라</td><td><code>transcript-buffer.ts</code>(<code>exportState</code>·<code>importState</code>·변경 통지) · <code>sdk-transcript-store.ts</code>(<code>writeScreen</code>·<code>readScreen</code>·잠금 넷) · <code>sdk-transcript-sync.ts</code>(<code>adopt</code>·<code>saveScreen</code>·<code>renewLease</code>·<code>dispose</code>·포인터) · <code>screen-persister.ts</code>(신설) · <code>chat-controller.ts</code>(<code>exportScreen</code>·<code>restoreScreen</code>) · <code>extension.ts</code>(배선 · <code>deactivate</code>). 서버 무변경(버전 번호만 짝 맞춤)</td></tr>
+          <tr><td>테스트</td><td><code>transcript-restart.test.js</code>(신설 — 실물 저장소·동기화·컨트롤러로 "일하다 닫힌 창 → 새 창": 화면·맥락 복원 · 두 창 · 잠금 잃음 · 되찾지 않는 경우 · ready 가드) · 버퍼 4건 · 저장소 2건 · 저장 박자 2건. 음성 대조 15종 — 모두 해당 테스트가 실패했다</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p><b>남은 것</b> — <b>실제 VSCode 재기동 확인</b>(<code>--extensionTestsPath</code>는 상태를 메모리에만 두어 판별할 수 없다 — 일반 실행으로: 턴 도중 창 닫기 → 다시 열기 → 화면·중단 표시·복원 상태 표시·제안, 같은 폴더를 두 창으로 열기). <code>deactivate</code>에 주어지는 시간 안에 저장이 끝나는지도 실제로 재야 한다(못 끝나면 마지막 3초의 변화가 빠진다 — 맥락은 서버 복원이 되살리므로 화면만 그만큼 뒤처진다).</p>
   </section>
 
   <footer>

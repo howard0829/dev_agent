@@ -77,8 +77,10 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
   기록 시각을 읽게 하면 타이머가 멈춘다.
 - ⚠ **답을 받지 못한 요청 카드는 재생이 전부 끝난 뒤에 닫는다.** 끝난 턴의 재생 직후에
   닫으면, 사용자가 그 카드에 나중에 답한 경우(답은 뒤의 항목이다) 반영되지 않는다.
-- 버퍼는 메모리에만 있다. **윈도우를 리로드하면 대화가 사라진다**(확장 호스트가 다시 뜬다).
-  디스크에 쓰지 말 것 — 대화 본문이 파일로 남는다.
+- 버퍼를 디스크에 쓰는 경로는 **하나뿐이다** — 세션 기록 보존(`gtas.transcript.enabled`)이 켜져 있고 활성
+  대화가 있을 때 `ScreenPersister`가 그 대화 디렉토리의 `screen.json`에 쓴다(v1.0.34, 아래 "세션 기록" 절).
+  보존 기간·새로고침 삭제·전부 삭제가 대화와 함께 적용된다. ⚠ 다른 곳에 따로 쓰지 말 것 — 그 정책 밖에
+  대화 본문이 남는다. 기능을 끄면 예전처럼 **윈도우를 리로드하면 대화가 사라진다**.
 - ⚠ **재기동·복원은 `--extensionTestsPath`로 검증할 수 없다.** 그 모드에서 VSCode는 상태
   저장소를 메모리에만 둔다 — `globalState`도 탭 복원도 다음 실행에 이어지지 않는데, 자동
   열기가 다시 일어나 "복원됐다"처럼 **통과해 보인다.** 일반 실행으로 띄워 확인할 것
@@ -103,7 +105,7 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
 
 서버가 복제해 보내는 SDK 세션 기록(`sdk_transcript_append`·`commit`)을 **확장 전역 저장소**
 (`globalStorageUri/transcripts/`)에 둔다 — 워크스페이스에 두면 사용자의 git 작업 트리를 오염시킨다.
-설계: [`docs/design/client-owned-transcript.html`](../docs/design/client-owned-transcript.html)(Phase 1 동기화 · Phase 2 복원·자동 이어가기).
+설계: [`docs/design/client-owned-transcript.html`](../docs/design/client-owned-transcript.html)(Phase 1 동기화 · Phase 2 복원·자동 이어가기 · Phase 3 재시작 후 이어가기).
 
 - ⚠ **줄은 불투명 문자열이다.** 받은 문자열에 개행을 붙여 그대로 쓴다. `JSON.parse` 후 다시 직렬화하면
   큰 정수·부동소수 표기가 바뀌어 서버 파일과 바이트가 달라진다(복원 시 서버가 거절한다).
@@ -146,7 +148,18 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
 - ⚠ **끊긴 동안 webview는 전송을 막고 입력을 보존한다**(D15, `main.js` `send()`의 `serverConnected`).
   예전엔 말풍선만 그리고 글을 지운 뒤 확장에서 버려졌다. `session_init`도 연결됨으로 본다 — 서버와
   연결된 뒤에만 오고, 다시 연 탭의 스냅샷에서는 곧바로 실제 `connection_state`가 바로잡는다.
+- **VSCode를 다시 열어도 이어간다**(Phase 3, v1.0.34, 설계 §24). 활성 대화 id를 `workspaceState`
+  (`gtas.transcript.activeConversation`)에 두고, 기동 때 `SdkTranscriptSync.adopt()`가 되찾아 화면 사본을
+  `ChatController.restoreScreen()`으로 되살린다. 맥락은 연결 뒤 Phase 2 복원이 되살린다.
+  ⚠ **채팅 패널 serializer 등록보다 먼저** 되살린다 — 복원된 탭의 ready 리플레이가 빈 버퍼를 받으면 안 된다.
+  ⚠ **창 간 잠금(`lease.json`)을 쥔 창만** 그 대화를 쓴다. 같은 워크스페이스를 연 두 창이 같은 대화를
+  되찾으면 서로를 4409로 쫓아내는 순환이 된다(§18 P10). 30초마다 갱신하고, 주인 프로세스가 없거나 10분
+  넘게 갱신이 없으면 묵은 잠금이다(잠든 PC가 깨어나 갱신에 실패하면 그 창은 대화를 놓고 채팅에 알린다).
+  ⚠ 재시작으로 끊긴 턴은 **자동으로 이어가지 않는다** — 창을 닫은 것은 사용자다(D17 ①). 제안만 띄운다.
+  ⚠ 화면 사본 저장은 **스로틀**이다(디바운스면 긴 스트리밍 동안 한 번도 쓰지 않는다). 종료 시
+  `deactivate`가 마저 쓰고 잠금을 푼다 — 종료가 잘려도 다음 기동의 묵은 잠금 판정이 받아낸다.
 - 고정: `test/sdk-transcript-store.test.js` · `test/sdk-transcript-sync.test.js`(복원·안전장치) ·
+  `test/transcript-restart.test.js`(재시작 — 두 창 · 잠금 잃음 · 되찾지 않는 경우) · `test/screen-persister.test.js` ·
   `test/chat-controller.test.js`(턴 번호·자동 이어가기) · `test/chat-disconnect.test.js`(전송 차단) ·
   `test/chat-continue.test.js`(복원 중 차단·제안·자동 이어가기 표시) · `test/ws-reconnect.test.js`(4409).
   ⚠ `extension.ts`의 배선 순서 둘(위)은 단위 테스트가 덮지 않는다 — 확장 호스트에서 확인할 것.
