@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR-0015 · 실행 중 추가 지시는 CLI 명령 큐에 맡기고, 서버는 입력 스트림 수명·게이트·상태 중계만 맡는다</title>
+<link rel="stylesheet" href="adr.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">ADR-0015</span>
+  <h1>실행 중 추가 지시는 <strong>CLI 명령 큐</strong>에 맡기고, 서버는 <strong>입력 스트림 수명 · 게이트 · 상태 중계</strong>만 맡는다</h1>
+  <div class="meta">
+    <span class="status accepted">채택됨</span>
+    <span class="tag">기안일 <b>2026-10-11</b></span>
+    <span class="tag">영역 <b>orchestration · ws-transport · vscode-client</b></span>
+    <span class="tag">구현 <b>1단계(서버 · 노브 꺼짐) · 2단계(클라) 예정</b></span>
+  </div>
+</header>
+
+<h2>맥락 — 턴이 도는 동안 사용자는 아무것도 보낼 수 없었다</h2>
+<p>webview는 턴이 시작되면 입력창을 잠그고(<code>beginTurn</code>), 잠금을 우회해 보낸 <code>user_message</code>는 handler가
+<code>busy</code>로 거절한다. 긴 리뷰 도중 "보안 이슈만 추려 줘"처럼 방향을 바꾸려면 중지하고 다시 보내는 수밖에 없는데,
+진행 중인 위임 도구는 멱등하지 않고(ADR-0007) 서브에이전트도 함께 죽는다.</p>
+<p>조사 결과 Claude Code CLI에는 이미 그 기구가 있다. 실행 중에 stdin으로 들어온 사용자 메시지를 명령 큐에 넣었다가 다음 API
+요청에 "The user sent a new message while you were working: …" 틀로 끼워 넣고(도구 결과와 함께), 도구 없이 최종 답을 쓰는
+중이었다면 첫 result 뒤 같은 프로세스에서 새 모델 턴으로 처리한다. 상태는 <code>command_lifecycle</code>(queued → started → completed)
+프레임으로 알린다. 설계: <a href="../design/mid-turn-steering.html">docs/design/mid-turn-steering.html</a>.</p>
+
+<h2>결정</h2>
+<ol>
+  <li><b>전달은 CLI 큐가 한다.</b> 서버는 끼워 넣을 시점도 문구도 정하지 않는다(루트 CLAUDE.md "중복 제어 금지"). 메시지는
+  <code>uuid</code> · <code>priority: "next"</code> · <code>origin: {kind: "human"}</code>을 실어 stdin으로 넘긴다 — origin이 없으면
+  사용자 발화가 아니라 <code>role: system</code> 메시지로 들어간다(0단계 실측 F13).</li>
+  <li><b>SDK 입력은 턴 수명 동안 열린 스트림이다</b>(<code>SteerChannel.stream()</code>). 닫는 시점은 서버가 정한다 — 게이트가
+  빈 바로 그 동기 구간에서 <code>close("turn_ending")</code>. 판정과 닫기 사이에 <code>await</code>가 없어야 그 사이의 메시지가
+  <code>aclose</code>와 함께 사라지지 않는다.</li>
+  <li><b>종료 게이트에 사유 <code>steer</code>를 더한다.</b> 받았지만 종결되지 않은 추가 지시가 있으면 턴을 닫지 않는다. 상한은
+  서브에이전트 drain 예산(30/60분)이 아니라 별도(180s · accepted→queued 10s)다.</li>
+  <li><b>lifecycle은 SDK 파서 앞에서 받는다.</b> 프레임이 최상위 <code>type: "command_lifecycle"</code>이라 Python SDK 파서가
+  버린다(실측). <code>SubprocessCLITransport</code>를 상속한 <code>LifecycleTapTransport</code>를 <code>query(transport=)</code>로 넘겨
+  <code>read_messages()</code>에서 먼저 본다. <code>parse_message</code> 몽키패치는 프로세스 전역이라 기각(하네스 계측에만 쓴다).</li>
+  <li><b>새 와이어 타입 둘</b>(<code>user_steer</code> · <code>steer_status</code>)과 광고 키(<code>session_init.config.steer</code>).
+  <code>user_message</code>에 플래그를 얹지 않는다 — 구버전 서버가 그것을 새 턴·busy로 해석한다. <code>busy</code> 경로는 구버전
+  클라를 위해 그대로 둔다.</li>
+  <li><b>채널은 실행 태스크가 소유한다.</b> <code>Session.active_steer</code>는 참조이고 <code>begin_turn</code>이 비우지 않는다.
+  중지·리셋은 handler가 <code>_cancel_once</code> 직후 동기로 닫는다 — 취소는 <code>finish_turn</code>의 첫 await에서야 처리된다.</li>
+  <li><b>노브 <code>DEEPASSIST_STEER</code>는 기본 꺼짐.</b> 꺼져 있으면 SDK 옵션·와이어 payload·<code>run()</code> 호출 형태까지
+  종전과 같다. 설치 SDK가 0단계를 통과한 하한(<code>steer._SDK_MIN_FOR_STEER</code>) 미만이면 광고하지 않는다.</li>
+</ol>
+
+<h2>기각안</h2>
+<ul>
+  <li><b>PostToolUse 훅 <code>additionalContext</code> 주입</b> — CLI 큐의 재구현이고, 훅은 서브에이전트의 도구 호출에서도 발화해
+  누구에게 붙을지 정할 수 없으며, 도구 없는 답에는 붙을 자리가 없다.</li>
+  <li><b>중지 후 합친 프롬프트로 새 턴</b> — 위임 도구는 멱등하지 않다(ADR-0007). 이 동작은 지금도 "중지 → 보내기"로 할 수 있다.</li>
+  <li><b>클라 대기열(턴 종료 후 자동 전송)</b> — 실시간이 아니다. 닫힌 창에 늦게 온 메시지의 폴백으로만 쓴다(클라 2단계).</li>
+  <li><b><code>ClaudeSDKClient</code>로 전환</b> — 철회(<code>cancel_async_message</code>)에 필요하지만 <code>run()</code>의 drain·정산·aclose
+  경로 전면 재검증이 따른다. 철회 요구가 확인될 때 다시 본다.</li>
+</ul>
+
+<h2>결과</h2>
+<ul>
+  <li>서버 1단계: <code>deepassist/steer.py</code>(채널 · tap transport · 버전 게이트) · handler 광고/수신/중지 · orchestrator 입력
+  스트림/게이트/후속 결과 보호(오류·빈 #2가 #1을 덮지 않음)/<code>finish_turn.steers</code> · <code>hooks.py</code> 1회 발화(큐의 추가
+  지시가 UserPromptSubmit을 다시 울린다) · 턴 요약 집계.</li>
+  <li>범위 밖(1차): <code>priority: "now"</code> 끼어들기 · 철회 · 첨부/스킬 싣기 · 서브에이전트 직접 전달.</li>
+  <li>남은 위험: CLI <code>@internal</code> 프레임과 SDK 내부 클래스(<code>SubprocessCLITransport</code>)에 기댄다 — 버전 하한과
+  0단계 재실측을 운용 규칙으로 둔다(설계 K1·K11). 운영 SDK 0.2.165 · CLI 2.1.294 재실측은 미완.</li>
+</ul>
+
+<h2>검증</h2>
+<ul>
+  <li>0단계 하네스 <code>tools/harness/steer_phase0.py</code>(가짜 API · 실제 SDK 0.2.160 + 번들 CLI 2.1.283): 도구 중 전달 3/3 ·
+  경우 B · 기록/resume · 고아 0 · lifecycle은 파서가 버림(FAIL → 결정 4) · origin 역할 차이 · 훅 재발화.</li>
+  <li>1단계 끝단: 실제 <code>Orchestrator.run(steer=)</code> + 실제 SDK·CLI + 가짜 API로 경우 A·B·중지 — 상태 중계·<code>steers</code>·
+  고아 0(스크래치 스크립트, 커밋 본문에 결과).</li>
+  <li>테스트: <code>test_steer_channel</code> · <code>test_steer_handler</code>(가짜 WS · 실제 finish_turn) · <code>test_sdk_hooks</code> ·
+  <code>test_agent_complete_wire</code> · <code>test_sdk_version_gate</code> — 각각 변이로 음성 대조.</li>
+  <li>실 서버 종단 — 실제 서버 + 실제 WS 클라 + 실제 CLI + 가짜 API로 변경 전 코드·노브 꺼짐·노브 켬 세 구성을 같은 8개 시나리오로
+  대조(설계 §13 "1단계 실 서버 검증"): 꺼짐은 WS 열·종료 payload 키·첫 LLM 요청 본문이 변경 전과 동일, 켬은 경우 A·B·중지·resume·두 클라 동시 모두 의도대로.</li>
+  <li>⚠ 미확인: orchestrator 게이트의 SDK 없는 단위 테스트(경우 A·B·C의 가짜 스트림) — 끝단·실 서버 검증으로 대신했다. 운영 SDK 0.2.165 · CLI 2.1.294 재실측.</li>
+</ul>
+
+<h2>확산</h2>
+<p>루트 CLAUDE.md 확산 표 "실행 중 추가 지시" 행 · <code>deepassist/CLAUDE.md</code> <code>steer.py</code> · <code>deepassist/ws/CLAUDE.md</code>
+busy 절 · <code>docs/module-map.md</code> · <code>.env.sample</code>. 클라(2단계)는 <code>ws-client.ts</code> · <code>chat-controller.ts</code> ·
+<code>transcript-buffer.ts</code> 분류표 · <code>webview/chat</code> — version 상향.</p>
+
+<h2>되돌리기</h2>
+<p>운영 <code>.env</code>의 <code>DEEPASSIST_STEER=0</code> 한 줄. 광고가 사라지면 클라는 종전처럼 입력을 잠그고, 서버는
+문자열 프롬프트·transport 미지정으로 <code>query()</code>를 부른다. 코드를 되돌리면 <code>user_steer</code>는 모르는 타입으로 버려진다.</p>
+
+</div>
+</body>
+</html>

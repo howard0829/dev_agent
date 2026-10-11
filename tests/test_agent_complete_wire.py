@@ -166,3 +166,42 @@ def test_unserializable_keys_names_the_culprit():
 def test_unserializable_keys_never_raises():
     """진단이 예외를 내면 원인 로그 자체가 사라진다."""
     assert _unserializable_keys({"weird": {1, 2, 3}}) == ["weird"]
+
+
+class _FakeChannel:
+    def __init__(self, items=None, boom=False):
+        self._items, self._boom = items or [], boom
+
+    def summary(self):
+        if self._boom:
+            raise RuntimeError("summary 폭발")
+        return list(self._items)
+
+
+def test_steers_are_listed_only_when_present():
+    """실행 중 추가 지시 요약(설계 §06 `agent_complete.steers`) — 항목이 있을 때만 키가 생긴다."""
+    bridge = _WireBridge()
+    session = Session.__new__(Session)
+    Session.__init__(session, bridge=bridge)
+    session.active_steer = _FakeChannel([{"id": "a", "state": "completed"}])
+    asyncio.run(Orchestrator().finish_turn(session, {"response": "ok"}))
+    assert _complete(bridge)["steers"] == [{"id": "a", "state": "completed"}]
+    bridge2 = _WireBridge()
+    session2 = Session.__new__(Session)
+    Session.__init__(session2, bridge=bridge2)
+    session2.active_steer = _FakeChannel([])
+    asyncio.run(Orchestrator().finish_turn(session2, {"response": "ok"}))
+    assert "steers" not in _complete(bridge2)
+
+
+def test_steers_summary_failure_does_not_block_agent_complete(caplog):
+    """요약 조립은 payload 리터럴 **앞**에서 받는다 — 예외가 turn_done=True 뒤로 새면 종료 통지가 통째로 빠진다."""
+    bridge = _WireBridge()
+    session = Session.__new__(Session)
+    Session.__init__(session, bridge=bridge)
+    session.active_steer = _FakeChannel(boom=True)
+    with caplog.at_level(logging.ERROR):
+        asyncio.run(Orchestrator().finish_turn(session, {"response": "ok"}))
+    got = _complete(bridge)
+    assert "steers" not in got and got["response"] == "ok"
+    assert any("추가 지시 요약 실패" in r.getMessage() for r in caplog.records)

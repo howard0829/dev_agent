@@ -26,6 +26,7 @@ from . import env_notes
 from .env_notes import session_context_note
 from .transcript_restore import INTERRUPTED_TURN_NOTE
 from .hooks import build_hooks
+from .steer import STEER_IDLE_SECONDS, build_tap_transport
 from . import skills as _skills
 from .subagent import (
     _SUBAGENT_COLLECT_MAX_SECONDS,
@@ -629,7 +630,9 @@ class Orchestrator:
             return f"/{session.turn_skill} {text}" if text else f"/{session.turn_skill}"
         return text
 
-    async def run(self, session: Session, prompt: str) -> None:
+    async def run(self, session: Session, prompt: str, steer=None) -> None:
+        """턴 하나. `steer`(steer.SteerChannel)가 있으면 SDK 입력을 턴 수명 동안 열어 두고 추가 지시를 흘린다
+        (docs/design/mid-turn-steering.html) — 없으면 종전과 같다."""
         if not _SDK_OK:
             await session.send(MT.ERROR, {
                 "code": "sdk_missing",
@@ -667,10 +670,17 @@ class Orchestrator:
             full_prompt = self._augment_prompt(session, prompt)
             # 승인 게이트 활성 시 can_use_tool 콜백이 동작하려면 스트리밍 입력이 필요하다(§11-미검증).
             # 비활성(기본)이면 종전처럼 문자열 프롬프트 → 기본 경로 무변경.
-            prompt_arg = self._as_user_stream(full_prompt) if config.APPROVAL_TOOLS else full_prompt
+            query_kw: dict = {}
+            if steer is not None:
+                # 실행 중 추가 지시(D2·D15) — 턴 수명 동안 열린 입력 스트림 + lifecycle을 파서 앞에서 받는 transport.
+                # 승인 게이트의 스트리밍 요건도 이 스트림이 충족한다. 종합 쿼리(_synthesize)는 이 경로가 아니다.
+                prompt_arg = steer.stream(steer.first_message(full_prompt))
+                query_kw["transport"] = build_tap_transport(prompt_arg, options, steer.on_lifecycle)
+            else:
+                prompt_arg = self._as_user_stream(full_prompt) if config.APPROVAL_TOOLS else full_prompt
             # query()는 async generator. 아래 finally에서 aclose()로 명시적으로 닫아
             # SDK 서브프로세스를 확실히 종료한다(미종료 시 keepalive tool_progress 누수).
-            agen = query(prompt=prompt_arg, options=options)
+            agen = query(prompt=prompt_arg, options=options, **query_kw)
             # async for와 동일 의미로 이터레이터를 확보(직접 __anext__ 호출 위함). 대다수 async
             # generator는 __aiter__가 self라 agen 그대로지만, 방어적으로 해석한다.
             ait = agen.__aiter__() if hasattr(agen, "__aiter__") else agen
@@ -697,8 +707,23 @@ class Orchestrator:
                     if saw_result:
                         gate = await self._end_gate(session,
                                                     idle_seconds=time.monotonic() - last_msg_at)
+                        # ── 추가 지시 게이트(D6·D7) — `_end_gate`(await 포함) **뒤**, 아래 close와 같은 동기 구간 ──
+                        # 받았지만 종결되지 않은 추가 지시가 있으면 닫지 않는다(최종 답을 쓰던 중 들어온 것은 첫 result 뒤
+                        # 새 모델 턴으로 처리된다 — 경우 B). 판정과 창 닫기 사이에 await가 없어야 그 사이에 수신 루프가
+                        # 끼어들어 넣은 메시지가 aclose와 함께 사라지지 않는다.
+                        if gate is None and steer is not None and steer.has_unfinished():
+                            gate = "steer"
                         if gate is None:
+                            if steer is not None:
+                                steer.close("turn_ending")        # await 없음 — 이후 도착분은 rejected: turn_ending
                             exit_reason = "gate_clear"
+                            break
+                        if (gate == "steer" and time.monotonic() - last_msg_at >= STEER_IDLE_SECONDS):
+                            # 추가 지시만 붙드는 게이트의 별도 상한(D12 ②) — 서브에이전트 예산(30/60분)을 쓰지 않는다.
+                            logger.warning("추가 지시 대기 무활동 %.0fs 초과 — 미종결 %d건을 유실로 마감하고 턴을 끝낸다",
+                                           STEER_IDLE_SECONDS,
+                                           sum(1 for i in steer.items.values() if not i.terminal))
+                            exit_reason = "drain_budget"
                             break
                         if time.monotonic() >= drain_deadline:
                             logger.warning("drain 예산 초과(무활동 %.0fs%s, 사유=%s) — 서브에이전트 %d개 / "
@@ -731,6 +756,12 @@ class Orchestrator:
                         break                                 # 제너레이터 자연 종료
                     logger.debug("SDK 메시지 수신: %s", type(msg).__name__)
                     last_msg_at = time.monotonic()
+                    if (steer is not None and not steer.first_started and not steer.unsupported
+                            and type(msg).__name__ == "AssistantMessage"
+                            and not getattr(msg, "parent_tool_use_id", None)):
+                        # D11 감시선 — 첫 메시지의 lifecycle `started`는 첫 AssistantMessage보다 먼저 온다(0단계 실측).
+                        # 안 왔으면 lifecycle 경로가 죽은 것이다: 추정으로 게이트를 돌리지 않고 이 턴의 추가 지시를 끈다.
+                        steer.mark_unsupported("첫 메시지의 lifecycle started가 첫 AssistantMessage까지 오지 않음")
                     rp = await self._translate(session, msg)
                     if saw_result:
                         _extend_drain()          # 무엇이든 도착했다 = CLI·서브에이전트가 살아 있다
@@ -745,6 +776,11 @@ class Orchestrator:
                             # 텍스트는 AssistantMessage 경로로 이미 UI에 스트리밍됐고, 클라는
                             # agent_complete.response가 마지막 발화와 같으면 중복 표시하지 않는다.
                             prev = len((result_payload or {}).get("response", "") or "")
+                            if rp.get("failed") or not (rp.get("response") or "").strip():
+                                # D13 — 오류·빈 후속 결과는 직전 답을 덮지 않는다(오류 안내는 _translate가 이미 보냈다).
+                                logger.info("후속 ResultMessage %d번째가 오류·빈 응답 — 직전 답변(%d자) 유지",
+                                            n_results, prev)
+                                continue
                             result_payload = rp
                             logger.info("후속 ResultMessage %d번째 — 최종 답변 갱신(%d자 → %d자), "
                                         "완료 알림 누적 %d건, 서브에이전트 잔여 %d개",
@@ -755,6 +791,11 @@ class Orchestrator:
                         drain_hard_deadline = time.monotonic() + _SUBAGENT_COLLECT_MAX_SECONDS
                         _extend_drain()
                         pending = session.bridge.pending_ids
+                        n_steer = sum(1 for i in steer.items.values() if not i.terminal) if steer is not None else 0
+                        if n_steer:
+                            # 추가 지시만 붙드는 경우 B — 서브에이전트·위임 조건 밖이라 따로 남긴다(개정 1 대조 항목).
+                            logger.info("터미널 ResultMessage 수신 — 미종결 추가 지시 %d건, 큐의 후속 턴을 기다린다(상한 %.0fs)",
+                                        n_steer, STEER_IDLE_SECONDS)
                         if session.active_agents or pending:
                             # SDK가 서브에이전트를 백그라운드로 돌려 최종 ResultMessage가 먼저 나온 경우 —
                             # DeepAssist는 서브에이전트를 통제하지 않고, 남은 것들이 끝날 때까지 턴 종료만
@@ -786,6 +827,10 @@ class Orchestrator:
                 # 돌고 있는 작업의 결과를 살린다. 유예를 넘긴 것은 bridge가 tool_cancel로 통지.
                 # (정산 → __anext__ 정리 → aclose 순서: SDK를 최대한 살려둔 채 정산한다.)
                 # 단 사용자가 중지를 눌렀다면 기다리지 않는다 — 중지는 즉시 반응해야 한다.
+                if steer is not None:
+                    # 창 닫기 — 정상 경로에선 위 게이트의 close와 중복(멱등)이고, 예산 초과·스트림 종료·예외·취소를 덮는다.
+                    # 동기 호출이라 취소 처리 중에도 안전하다. SDK 쪽도 aclose가 stream_input 태스크를 취소한다(F11).
+                    steer.close("stopped" if stopping else exit_reason)
                 grace = 0.0 if stopping else _SETTLE_GRACE_SECONDS
                 leftover = await session.bridge.wait_settled(grace)
                 if leftover:
@@ -1036,6 +1081,16 @@ class Orchestrator:
         #   반복된다. **나가는 것을 열거**하면 그 부류가 닫힌다.
         src_metrics = final.get("metrics") or {}
         wire_metrics = {"num_turns": src_metrics["num_turns"]} if "num_turns" in src_metrics else {}
+        # 추가 지시 요약(§06 `steers`) — **리터럴 앞에서** 받는다. 리터럴 안에서 예외가 나면 `turn_done=True` 뒤 try 밖으로
+        # 새어 agent_complete가 통째로 빠진다(개정 1 대조). 항목이 있을 때만 싣고, 최소 payload 재시도에는 싣지 않는다.
+        steers = None
+        channel = getattr(session, "active_steer", None)
+        if channel is not None:
+            try:
+                steers = channel.summary() or None
+            except Exception:                   # noqa: BLE001 — 종료 통지를 막지 않는다
+                logger.exception("추가 지시 요약 실패 — agent_complete는 steers 없이 나간다")
+                steers = None
         payload = {
             "response": final.get("response", ""),
             "modified_files": sorted(session.modified_files),
@@ -1043,6 +1098,8 @@ class Orchestrator:
             "metrics": wire_metrics,
             "stopped": stopped,
         }
+        if steers:
+            payload["steers"] = steers
         # ⚠ **이 전송이 실패해도 agent_complete는 나가야 한다.** 여기서 예외가 새면 세 가지가
         #   겹쳐 완벽한 무음이 된다: ① `turn_done`은 이 메서드 맨 위에서 이미 True라 재시도가
         #   멱등 가드에 막히고, ② run()의 마지막 finish_turn 호출은 try 블록 **밖**이라 예외가
@@ -1296,6 +1353,9 @@ class Orchestrator:
             return {
                 "response": getattr(msg, "result", "") or "",
                 "metrics": metrics,
+                # 오류로 끝난 결과인가 — 후속 ResultMessage가 직전 답을 덮을지 run()이 가린다(D13). 와이어엔 나가지 않는다
+                # (finish_turn이 키를 열거한다).
+                "failed": bool(is_error or (subtype is not None and subtype != "success")),
             }
 
         # ── 백그라운드 태스크 라이프사이클(`system` 서브타입 / SDK 0.2.x 전용 클래스) ──
@@ -1334,6 +1394,10 @@ class Orchestrator:
                     logger.warning("고른 스킬 %s를 CLI가 로드하지 않았다 — 슬래시가 평문으로 갈 수 있다 "
                                    "(플러그인 %s · CLI 스킬 %d개)", session.turn_skill,
                                    session.turn_skill_plugin, len(loaded))
+            elif subtype != "init" and session.note_unclassified("system", str(subtype)):
+                # 예전엔 init 외 subtype을 조용히 버려 어떤 프레임이 오는지조차 로그로 알 수 없었다(설계 D11 선행 조건).
+                # ⚠ 최상위 type이 다른 프레임(`command_lifecycle`)은 SDK 파서가 버려 여기까지 오지 않는다 — steer.py의 tap.
+                logger.info("미처리 SystemMessage subtype: %s — §11 관측", subtype)
             return None                         # 세션 id는 상단에서 이미 기록했다
 
         if name == "UserMessage":

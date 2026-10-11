@@ -151,6 +151,10 @@ class Session:
         # 노브가 꺼져 있거나 클라가 지원을 알리지 않으면 아무것도 하지 않는다.
         self.client_turn: int | None = None
         self.transcript_sync = TranscriptSync(self)
+        # 실행 중인 턴의 추가 지시 채널(steer.SteerChannel) — **참조일 뿐**이다. 소유자는 실행 태스크이고(설계 D10)
+        # handler가 run_task와 함께 만들어 넣고 완료 콜백이 **자기 것일 때만** 비운다. `begin_turn`·`reset`은 건드리지
+        # 않는다 — 턴 상태로 두면 중지된 턴이 정리되는 동안 시작된 다음 턴이 덮어쓴다(UserSkills.pin과 같은 이유).
+        self.active_steer = None
         # 세션 id 소유 등록부(프로세스 단위, handler가 넣는다). 없으면(테스트) claim하지 않는다.
         self.registry = None
         # 복원(Phase 2): 진행 중인 임시 파일 · 복원한 기록이 중단된 턴을 포함하는가(첫 턴에 안내 1회).
@@ -318,6 +322,11 @@ class Session:
     def cli_stderr_tail(self) -> list[str]:
         """이번 턴에 관측한 CLI stderr 마지막 N줄(오래된 것부터)."""
         return list(self.cli_stderr)
+
+    def clear_steer(self, channel) -> None:
+        """실행 태스크의 완료 콜백 — 그 태스크의 채널일 때만 참조를 비운다(다음 턴의 채널을 지우지 않게)."""
+        if self.active_steer is channel:
+            self.active_steer = None
 
     def note_unclassified(self, kind: str, name: str) -> bool:
         """분류하지 못한 SDK 블록/메시지 타입을 **턴당 1회만** 로깅하도록 판정한다.

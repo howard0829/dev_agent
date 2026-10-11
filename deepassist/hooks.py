@@ -30,8 +30,19 @@ async def keepalive_pre_tool_use(input_data, tool_use_id, context) -> dict:
 
 
 def prompt_context_hook(text: str) -> HookFn:
-    """이번 턴의 사용자 메시지에 `text`를 덧붙이는 UserPromptSubmit 훅."""
+    """이번 턴의 사용자 메시지에 `text`를 덧붙이는 UserPromptSubmit 훅 — **첫 발화 1회만**.
+
+    ⚠ 실행 중 추가 지시(mid-turn steering, D16)가 큐에서 꺼내질 때 CLI는 UserPromptSubmit을 **다시** 울린다(0단계 실측
+    P0-13 — 안내가 1회 → 2회). 매번 돌려주면 복원 뒤 중단 안내가 추가 지시에도 붙는다. 지금의 턴은 이 이벤트가 1회뿐이라
+    기존 동작은 바뀌지 않는다(`tests/test_sdk_hooks.py` 2회 호출 대조).
+    """
+    fired = False
+
     async def _hook(input_data, tool_use_id, context) -> dict:
+        nonlocal fired
+        if fired:
+            return {}
+        fired = True
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
     return _hook
 

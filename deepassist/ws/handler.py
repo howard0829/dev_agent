@@ -2,6 +2,7 @@
 
 수신 루프가 클라 메시지를 분기한다:
   - user_message      → 오케스트레이터 실행 태스크 시작
+  - user_steer        → 실행 중인 턴의 추가 지시 채널에 넣는다(steer.SteerChannel · 광고한 연결만)
   - tool_result       → bridge.resolve (위임 왕복 완료)
   - tool_progress     → bridge.heartbeat (timeout 연장)
   - approval_response → bridge.resolve (승인 게이트 해소)
@@ -23,7 +24,8 @@ from fastapi import WebSocket, WebSocketDisconnect
 from .. import client_dist, config
 from ..orchestrator import Orchestrator
 from ..protocol import MessageType as MT
-from ..protocol import decode, encode
+from ..protocol import decode, encode, steer_status
+from .. import steer as _steer
 from .bridge import AsyncBridge, is_disconnect
 from ..serverload import ServerLoad
 from ..skills import SkillCatalog
@@ -632,6 +634,12 @@ class WSHandler:
         if session.user_skills is not None:
             init_payload["config"]["user_skill_limits"] = {
                 "max_bytes": session.user_skills.max_bytes, "max_count": session.user_skills.max_count}
+        # 실행 중 추가 지시(mid-turn-steering.html D4) — 노브가 켜져 있고 SDK가 하한 이상일 때만 **키를 더한다**.
+        # 광고와 수신(`user_steer` 분기)이 같은 판정값(`steer_on`)을 쓴다 — 광고 없이 받는 경로를 만들지 않는다.
+        steer_on = _steer.steer_supported()
+        if steer_on:
+            init_payload["config"]["steer"] = True
+            init_payload["config"]["steer_limits"] = _steer.steer_limits()
         await bridge.send(MT.SESSION_INIT, init_payload)
 
         # 누가 붙었는가 — uvicorn의 `connection open` 바로 다음 줄. 조회·파싱은 클라가 이미
@@ -689,8 +697,21 @@ class WSHandler:
                         logger.info("자동 이어가기 턴 — 복원된 대화의 중단된 작업 (세션 %s)",
                                     session.sdk_session_id or "-")
                     prompt = payload.get("prompt", "")
+                    # 추가 지시 채널 — 실행 태스크가 소유한다(D10). session.active_steer는 참조이고 완료 콜백이 자기 것일
+                    # 때만 비운다. 상태 통지는 send_soon(취소 처리 중에도 안전한 fire-and-forget 창구).
+                    channel = None
+                    if steer_on:
+                        channel = _steer.SteerChannel(
+                            _steer.new_id(), max_chars=config.STEER_MAX_CHARS,
+                            max_per_turn=config.STEER_MAX_PER_TURN, queue_timeout=config.STEER_QUEUE_TIMEOUT,
+                            on_status=lambda sid, state, reason: bridge.send_soon(
+                                MT.STEER_STATUS, steer_status(sid, state, reason)))
+                    # 노브가 꺼져 있으면 호출 형태까지 종전과 같다(가짜 오케스트레이터를 쓰는 테스트·롤백 모두).
                     run_task = asyncio.create_task(
-                        orchestrator.run(session, prompt))
+                        orchestrator.run(session, prompt, steer=channel) if channel is not None
+                        else orchestrator.run(session, prompt))
+                    session.active_steer = channel
+                    run_task.add_done_callback(lambda _t, ch=channel: session.clear_steer(ch))
                     # 턴 계수는 **태스크 수명에 맞춘다**. done 콜백은 정상 종료·예외·취소
                     # 어느 쪽에서도 발화하므로, 끊김이나 중지로 끝난 턴이 게이지에 남지 않는다.
                     self.load.turn_started()
@@ -702,6 +723,24 @@ class WSHandler:
                     sync.start_live(run_task)
                     run_task.add_done_callback(
                         lambda t, ct=session.client_turn, ep=sync.epoch: sync.on_turn_done(ct, ep, t))
+
+                elif mtype == MT.USER_STEER:
+                    # 실행 중 추가 지시(mid-turn-steering.html §07). 전달은 CLI 큐가 한다 — 여기선 채널에 넣고 수락/거절만
+                    # 알린다. ⚠ `accepted`는 "반영됨"이 아니다(§06) — 모델에 닿은 시점은 lifecycle `started`다.
+                    sid = str(payload.get("id", ""))
+                    ch = session.active_steer if (run_task and not run_task.done()) else None
+                    if not steer_on:
+                        reason = "unsupported"
+                        logger.warning("광고하지 않은 연결에서 user_steer 수신 — 거절 (클라 버전 확인)")
+                    elif ch is None:
+                        reason = "not_running"
+                    else:
+                        reason = ch.submit(sid, payload.get("prompt"))
+                    if reason is None:
+                        await bridge.send(MT.STEER_STATUS, steer_status(sid, "accepted"))
+                    else:
+                        logger.info("추가 지시 거절 — id=%s 사유=%s", sid, reason)
+                        await bridge.send(MT.STEER_STATUS, steer_status(sid, "rejected", reason))
 
                 elif mtype == MT.TOOL_RESULT:
                     rid = payload.get("id", "")
@@ -760,6 +799,10 @@ class WSHandler:
                     # 않은 턴에 대해 "중지됨" + agent_complete가 가짜로 나간다.
                     if run_task and not run_task.done():
                         _cancel_once(run_task)
+                        # 추가 지시 창은 **지금** 동기로 닫는다(D14) — cancel()은 예약일 뿐이고 취소는 아래 finish_turn의
+                        # 첫 await에서야 처리되므로, run()의 finally에만 맡기면 요약이 열린 채널을 읽는다.
+                        if session.active_steer is not None:
+                            session.active_steer.close("stopped")
                         retired.append(run_task)
                         run_task = None
                         await orchestrator.finish_turn(session, stopped=True)
@@ -804,6 +847,8 @@ class WSHandler:
                     await self._restore_stop(session, restore_job, "interrupted")
                     if run_task and not run_task.done():
                         _cancel_once(run_task)
+                        if session.active_steer is not None:    # D14 — stop_request와 같은 이유
+                            session.active_steer.close("stopped")
                         retired.append(run_task)
                         await orchestrator.finish_turn(session, stopped=True)
                     run_task = None

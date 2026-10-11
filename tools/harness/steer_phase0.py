@@ -134,7 +134,9 @@ class FakeAPI:
                 model = body.get("model", MODEL)
                 if body.get("stream"):
                     return self._sse(model, spec)
-                return self._json({"id": "msg_probe", "type": "message", "role": "assistant", "model": model,
+                # ⚠ 메시지 id는 응답마다 달라야 한다 — 같으면 CLI가 최종 답변을 앞의 tool_use 메시지와 합쳐 기록해
+                #   다음 턴(resume)의 프롬프트가 이전 턴의 마지막 사용자 메시지에 붙는다(2026-10-11 실 서버 검증에서 발견).
+                return self._json({"id": f"msg_{uuid.uuid4().hex[:12]}", "type": "message", "role": "assistant", "model": model,
                                    "content": spec["blocks"], "stop_reason": spec["stop_reason"],
                                    "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}})
 
@@ -155,7 +157,7 @@ class FakeAPI:
                 self.send_header("content-type", "text/event-stream")
                 self.end_headers()
                 self._ev("message_start", {"type": "message_start", "message": {
-                    "id": "msg_probe", "type": "message", "role": "assistant", "model": model, "content": [],
+                    "id": f"msg_{uuid.uuid4().hex[:12]}", "type": "message", "role": "assistant", "model": model, "content": [],
                     "stop_reason": None, "stop_sequence": None,
                     "usage": {"input_tokens": 10, "output_tokens": 1}}})
                 for i, blk in enumerate(spec["blocks"]):

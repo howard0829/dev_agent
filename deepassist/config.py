@@ -449,6 +449,17 @@ DISABLED_BUILTINS = _registry.DISABLED_BUILTINS
 # → 회수 도구를 함께 승인해 근본 원인을 제거했다(orchestrator._SUBAGENT_HARVEST_TOOLS).
 # 이 스위치는 문제 격리용 kill switch로만 남긴다(0으로 끄면 모델이 메인 루프에서 순차 처리).
 ALLOW_SUBAGENTS = _bool("DEEPASSIST_ALLOW_SUBAGENTS", True)
+
+# ── 실행 중 추가 지시(mid-turn steering, docs/design/mid-turn-steering.html) ──
+# 기본 꺼짐(1단계). 켜고 설치 SDK가 `steer._SDK_MIN_FOR_STEER` 이상일 때만 `session_init.config.steer`를 광고하고
+# `user_steer`를 받는다. 꺼져 있으면 SDK 옵션·와이어 payload가 종전과 같다(`0`이 롤백).
+STEER = _bool("DEEPASSIST_STEER", False)
+# 추가 지시 1건의 글자 상한. WS 수신 상한(WS_MAX_SIZE)과 자릿수가 달라 실제로 걸릴 일은 없다.
+STEER_MAX_CHARS = _positive_int("DEEPASSIST_STEER_MAX_CHARS", 8000)
+# 한 턴의 추가 지시 수. drain 상한 재무장 횟수도 이 값으로 제한된다.
+STEER_MAX_PER_TURN = _positive_int("DEEPASSIST_STEER_MAX_PER_TURN", 10)
+# accepted → queued(CLI lifecycle) 대기 상한(초, D12 ①). 넘기면 그 턴의 추가 지시를 `unsupported`로 닫는다.
+STEER_QUEUE_TIMEOUT = _nonneg_float("DEEPASSIST_STEER_QUEUE_TIMEOUT", 10.0)
 # 위임 시 tool_request.tool_name 으로 보낼 클라이언트측 도구명 매핑.
 # ⚠ 검증(§11): 재사용하는 VSCode tool-executor가 기대하는 이름과 일치해야 한다.
 CLIENT_TOOL_NAME = _registry.CLIENT_TOOL_NAME

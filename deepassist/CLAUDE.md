@@ -99,7 +99,25 @@
   (`UserPromptSubmit` `additionalContext` — 지금은 복원 뒤 첫 스킬 턴의 중단 안내)을 `build_hooks` 하나가 조립한다. 오케스트레이터에서
   훅을 직접 만들지 말 것(`hooks`는 이벤트 이름이 키인 dict라 두 곳에서 만들면 덮는다 — `tests/test_sdk_hooks.py`가 `HookMatcher` 위치까지 고정).
   ⚠ **턴마다 달라야 하는 글을 `system_prompt.append`에 두지 말 것** — 이어가는 세션에서는 첫 턴의 것만 모델에 닿는다.
+  ⚠ `prompt_context_hook`은 **1회만 발화**한다 — 실행 중 추가 지시가 큐에서 꺼내질 때 CLI가 UserPromptSubmit을 다시 울린다(0단계 실측 P0-13, D16).
   (환경 안내 `session_context_note`도 같은 제약을 받는다 — 세션 첫 턴의 값으로 고정된다.)
+- `steer.py` — **실행 중 추가 지시**(mid-turn steering, 1단계 서버 · 노브 `DEEPASSIST_STEER` 기본 꺼짐 — 2026-10-11).
+  설계 [`docs/design/mid-turn-steering.html`](../docs/design/mid-turn-steering.html) · ADR-0015 · 0단계 실측 `tools/harness/steer_phase0.py`.
+  전달은 **CLI 명령 큐**가 한다(끼워 넣을 시점·문구를 서버가 정하지 않는다 — 중복 제어 금지). 서버는 ① `SteerChannel.stream()`으로
+  SDK 입력을 턴 수명 동안 열어 두고 ② CLI `command_lifecycle`을 `steer_status`로 중계하며 ③ 미종결 추가 지시가 있으면 `_end_gate`
+  뒤 **같은 동기 구간**에서 게이트 사유 `steer`를 세우고, 비면 `close("turn_ending")`하고 루프를 나간다. 되돌리면 안 되는 것:
+  ⚠ lifecycle 프레임은 최상위 `type: "command_lifecycle"`이라 **SDK 파서가 버린다**(0단계 실측) — `_translate`의 SystemMessage
+  분기로는 받을 수 없고 `build_tap_transport`(`query(transport=)`, `SubprocessCLITransport` 상속)가 파서 앞에서 받는다(D15·K11).
+  ⚠ 채널은 **실행 태스크 소유**(`Session.active_steer`는 참조 · 완료 콜백이 자기 것일 때만 비움 · `begin_turn`은 건드리지 않음, D10).
+  ⚠ 중지·리셋은 handler가 `_cancel_once` 직후 **동기로** `close("stopped")` — 취소는 `finish_turn`의 첫 await에서야 처리되므로
+  `run()`의 finally에만 맡기면 요약이 열린 채널을 읽는다(D14, `tests/test_steer_handler.py`).
+  ⚠ `finish_turn`의 `steers`는 payload 리터럴 **앞**에서 try로 받는다 — 리터럴 안의 예외는 종료 통지를 통째로 삼킨다.
+  ⚠ 추가 지시 메시지의 `origin: {kind: "human"}`은 필수(없으면 `role: system`으로 들어간다, F13) · `priority: "next"` 명시.
+  ⚠ 추가 지시만 붙드는 게이트의 상한은 `STEER_IDLE_SECONDS`(180s)이고 accepted→queued는 `STEER_QUEUE_TIMEOUT`(10s) — 서브에이전트
+  drain 예산(30/60분)을 쓰지 않는다(D12). 감시선 D11: 첫 메시지의 lifecycle `started`가 첫 AssistantMessage까지 없으면 WARNING + `unsupported`.
+  ⚠ 노브가 꺼진 연결은 `run(session, prompt)` 호출 형태까지 종전과 같다(`0`이 롤백). 고정: `tests/test_steer_channel.py` ·
+  `test_steer_handler.py` · `test_sdk_hooks.py`(1회 발화) · `test_agent_complete_wire.py`(steers) · `test_sdk_version_gate.py`.
+  ⚠ 미확인: 운영 SDK 0.2.165 · CLI 2.1.294에서의 0단계 재실행 · 2단계 클라 미구현(광고가 없으면 클라는 종전처럼 잠긴다).
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_IDENTITY` + `DEEPASSIST_TOOL_GUIDE`). 제품 정체성
   각인 / 위임 도구 사용법·슬래시 경로·RAG 근거 규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에
   덧붙인다. ⚠ 정체성은 **preset `claude_code` + append**로만 덮는다 — preset을 교체하면 프리셋의

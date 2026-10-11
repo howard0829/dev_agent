@@ -50,3 +50,15 @@ def test_hooks_are_built_only_in_hooks_module():
         if p.name == "hooks.py":
             continue
         assert "HookMatcher" not in p.read_text(encoding="utf-8"), f"{p}: 훅은 deepassist/hooks.py에서만 만든다"
+
+
+def test_prompt_context_fires_once_per_hook():
+    """D16 — 큐에서 꺼낸 추가 지시가 UserPromptSubmit을 다시 울려도(0단계 P0-13) 안내는 첫 발화에만 붙는다.
+    음성 대조: `fired` 가드를 지우면 둘째 호출도 additionalContext를 돌려준다."""
+    h = build_hooks(approval_gate=False, prompt_context="안내")
+    m = h["UserPromptSubmit"][0]
+    first, second = _call(m, {"prompt": "a"}), _call(m, {"prompt": "b"})
+    assert first["hookSpecificOutput"]["additionalContext"] == "안내"
+    assert second == {}
+    fresh = build_hooks(approval_gate=False, prompt_context="안내")   # 턴마다 새로 조립 — 다음 턴에는 다시 1회
+    assert _call(fresh["UserPromptSubmit"][0], {})["hookSpecificOutput"]["additionalContext"] == "안내"

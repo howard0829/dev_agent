@@ -161,6 +161,15 @@
     <code>setting_sources</code> 재개방·전용 <code>CLAUDE_CONFIG_DIR</code>는 기각. 복원 뒤 첫 스킬 턴의 중단 안내는 <code>UserPromptSubmit</code> 훅으로 싣는다(system prompt는 이어가는 세션에서 버려진다 — 2026-10-11 정정).
     <em>1단계(기본 스킬) 클라 v1.0.38 · 2단계(내 스킬 — PC 원본 · 연결 단위 세션 사본) v1.1.0.</em></p>
   </li>
+  <li>
+    <span class="status accepted">채택됨</span>
+    <a href="0015-mid-turn-steering-cli-queue.html"><span class="num">ADR-0015</span>실행 중 추가 지시는 CLI 명령 큐에 맡기고, 서버는 입력 스트림 수명·게이트·상태 중계만 맡는다</a>
+    <p>턴이 도는 동안 입력창이 잠기고 보내도 <code>busy</code>였다. → 전달은 CLI 큐가 하고(끼워 넣을 시점·문구를 서버가 정하지 않는다),
+    서버는 SDK 입력을 턴 수명 동안 열린 스트림으로 넘기고, 미종결 추가 지시가 있으면 게이트를 붙들며(별도 상한 180s),
+    lifecycle은 <strong>SDK 파서 앞의 transport</strong>에서 받는다(프레임이 최상위 type이라 파서가 버림 — 0단계 실측).
+    PostToolUse 훅 주입·중지 후 재시작·클라 대기열·<code>ClaudeSDKClient</code> 전환은 기각/보류.
+    <em>1단계 서버(노브 <code>DEEPASSIST_STEER</code> 기본 꺼짐) 2026-10-11 · 2단계 클라 예정 · 운영 SDK 재실측 미완.</em></p>
+  </li>
 </ul>
 
 <h2>진행을 막고 있는 검증</h2>

@@ -35,6 +35,10 @@ class MessageType:
     # 내 스킬 동기화(skills-ui.html §08) — PC 폴더의 SKILL.md 전체 집합 {seq, skills:[{name, content}]}.
     # ⚠ 신규 타입이다 — 클라는 `session_init.config.user_skills`가 참일 때만 보낸다(구 서버는 모르는 타입을 버린다).
     SKILLS_SYNC = "skills_sync"
+    # 실행 중 추가 지시 {id, prompt} — 진행 중인 턴에 전달한다(docs/design/mid-turn-steering.html §06).
+    # ⚠ 신규 타입이다 — 클라는 `session_init.config.steer`가 참일 때만 보낸다. `user_message`에 플래그를 얹지 않는다(D3):
+    #   구버전 서버가 그것을 새 턴·busy로 해석한다. `client_turn`을 소비하지 않는다.
+    USER_STEER = "user_steer"
     PING = "ping"
 
     # Server → Client
@@ -72,6 +76,14 @@ class MessageType:
     SDK_TRANSCRIPT_RESTORE_RESULT = "sdk_transcript_restore_result"
     # 내 스킬 동기화 결과 {seq, ok, skills(기본 + 내 스킬 카탈로그), errors:[{name, reason}]}.
     SKILLS_SYNC_RESULT = "skills_sync_result"
+    # 추가 지시의 상태 {id, state, reason?} — accepted · queued · started · completed · dropped · rejected(§09).
+    # ⚠ `accepted`는 "반영됨"이 아니다 — 모델 맥락에 들어간 시점은 `started`다. 신규 타입(구버전 클라는 버린다).
+    STEER_STATUS = "steer_status"
+
+
+# 추가 지시 거절·유실 사유(§06). 클라 문구의 키다 — 바꾸면 webview와 한 세트.
+STEER_REASONS = frozenset(("not_running", "turn_ending", "too_long", "too_many", "bad_id", "unsupported",
+                           "cancelled", "discarded", "refused", "stopped", "disconnected"))
 
 
 # ── payload 빌더 ───────────────────────────────────────────────────────────────
@@ -102,6 +114,16 @@ def tool_call_update(call_id: str, tool_name: str, arguments: dict, *,
         "duration": duration,
         "ok": ok,
     }
+
+
+def steer_status(sid: str, state: str, reason: str | None = None, message: str | None = None) -> dict:
+    """추가 지시 상태 payload. 발송 지점이 둘(handler의 수락/거절 · 채널의 lifecycle 전이)이라 여기 하나로 모은다."""
+    d: dict = {"id": sid, "state": state}
+    if reason:
+        d["reason"] = reason
+    if message:
+        d["message"] = message
+    return d
 
 
 def encode(msg_type: str, payload: Any) -> dict:

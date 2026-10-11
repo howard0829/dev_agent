@@ -89,3 +89,13 @@ def test_installed_version_lookup_does_not_import_the_sdk(monkeypatch):
         raise md.PackageNotFoundError(name)
     monkeypatch.setattr(md, "version", boom)
     assert subagent.installed_sdk_version() == ""
+
+
+def test_requirements_floor_meets_steer_constant():
+    """실행 중 추가 지시의 하한(`steer._SDK_MIN_FOR_STEER`)도 requirements.txt 하한과 한 세트다 — 0단계를 통과한
+    버전 미만 설치본에서는 lifecycle 프레임·입력 스트림 수명을 보장할 수 없다."""
+    from deepassist import steer
+    text = (_ROOT / "requirements.txt").read_text(encoding="utf-8")
+    m = re.search(r"^claude-agent-sdk>=(\d+\.\d+\.\d+)", text, re.M)
+    assert m, "requirements.txt에 claude-agent-sdk 하한이 없다"
+    assert subagent.parse_version(m.group(1)) >= steer._SDK_MIN_FOR_STEER

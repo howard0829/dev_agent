@@ -170,7 +170,7 @@
       <span class="tag"><b>대조 기준</b> · <code>main</code> 9487dc6 (클라 v1.1.0)</span>
       <span class="tag"><b>SDK·CLI 근거</b> · 0단계 실측 완료(claude-agent-sdk 0.2.160 + 번들 CLI 2.1.283, <code>tools/harness/steer_phase0.py</code>) · 운영(0.2.165 / 2.1.294)에서 재실행 필요</span>
       <span class="tag"><b>노브</b> · <code>DEEPASSIST_STEER</code> (1단계 기본 꺼짐)</span>
-      <span class="tag"><b>Status</b> · 설계 · 미구현 · 0단계 실측 반영(§13 결과 표 · D15·D16)</span>
+      <span class="tag"><b>Status</b> · 0단계 실측 반영(§13) · <b>1단계 서버 구현 완료</b>(2026-10-11 · 노브 기본 꺼짐 · ADR-0015) · 2단계 클라 미구현</span>
     </div>
   </header>
 
@@ -366,6 +366,12 @@ CLI: 큐에서 꺼내 새 모델 턴  ──▶ started ──▶ 응답 스트�
           <tr><td>C→S</td><td><code>user_message</code></td><td><b>변경 없음.</b> 실행 중 <code>busy</code> 거절도 그대로다(구버전 클라 경로)</td></tr>
         </tbody>
       </table>
+    </div>
+    <div class="callout">
+      <p class="ct"><code>agent_complete.steers</code>가 최종이다 — <code>steer_status</code>는 그 뒤에 올 수 있다</p>
+      <p>중지 경로의 <code>dropped/stopped</code>는 handler가 채널을 동기로 닫을 때 <code>send_soon</code>으로 예약되므로, 즉시 나가는 <code>agent_complete</code>보다
+      <b>뒤에</b> 도착한다(실 서버 검증 2026-10-11: <code>…agent_complete, steer_status(dropped), tool_cancel…</code>). 클라는 <code>agent_complete.steers</code>로
+      칩을 확정하고, 닫힌 턴에 늦게 온 <code>steer_status</code>는 상태가 앞으로 가는 것일 때만 반영한다(§09 — 같은 상태의 재통지는 무해).</p>
     </div>
     <div class="callout warn">
       <p class="ct">⚠ <code>accepted</code>는 "반영됨"이 아니다</p>
@@ -674,6 +680,19 @@ CLI: 큐에서 꺼내 새 모델 턴  ──▶ started ──▶ 응답 스트�
       </table>
     </div>
     <p class="muted">첫 실행에서 하네스 자체의 결함 둘을 고쳤다 — 추가 지시가 같은 턴에서 소화되면 result가 1개뿐이라 "result 2개"를 기다리던 스트림 닫기(턴마다 120s 타임아웃) · user 역할만 보던 본문 판독(출처 없는 추가 지시와 훅 안내는 <code>role:"system"</code> 메시지로 온다). 운영 CLI 2.1.294 재실행은 미완.</p>
+
+    <h3>1단계 실 서버 검증 (2026-10-11 · 실제 <code>deepassist.main</code> + 실제 WS 클라 + SDK 0.2.160·번들 CLI + 가짜 API)</h3>
+    <p>변경 전 코드(HEAD 7abc53c) · 새 코드 노브 꺼짐 · 새 코드 노브 켬 세 서버를 같은 시나리오(S1 일반 턴 · S2 도구 중 추가 지시 · S3 긴 답 중 ·
+    S4 중지 · S5 busy · S6 유휴 · S7 두 클라 동시 · S8 resume)로 돌려 대조했다.</p>
+    <ul class="plain">
+      <li><b>부작용 없음(노브 꺼짐 = 변경 전):</b> S1의 WS 메시지 열·<code>agent_complete</code> 키·첫 LLM 요청 본문(messages·system·tools·model)이 세 구성 모두 동일.
+      S4·S5의 WS 열도 <code>steer_status</code> 프레임을 빼면 동일. busy 거절(<code>client_turn</code> 에코)·중지 지연 0.0s·<code>tool_cancel</code>·다음 턴 모두 종전과 같다.
+      서버 WARNING 집합은 변경 전과 같고, 노브 꺼짐에서 더해진 것은 드라이버가 일부러 보낸 <code>user_steer</code>에 대한 "광고하지 않은 연결" 경고뿐이다.</li>
+      <li><b>의도한 동작(노브 켬):</b> 광고 <code>steer=true</code>+<code>steer_limits</code> · 유휴 <code>not_running</code> · S2 <code>accepted→queued→started→completed</code>,
+      추가 지시가 요청 #1(도구 결과와 함께)에 실림, <code>steers=[completed]</code> · S3 result #2가 최종 답(<code>DONE-2</code>) · S8 다음 턴의 resume 맥락에 이전 추가 지시 포함(K11 해소) ·
+      S4 중지 → <code>dropped/stopped</code>, 지연 0.0s · S7 두 클라 동시 — 상대 클라에 <code>steer_status</code> 0건 · CLI 고아 0.</li>
+      <li>가짜 API 결함 하나를 고쳤다 — 응답 메시지 id가 같으면 CLI가 최종 답을 앞의 <code>tool_use</code>와 합쳐 기록해 다음 턴 프롬프트가 이전 턴 사용자 메시지에 붙는다(하네스 <code>FakeAPI</code>는 id를 응답마다 새로 만든다).</li>
+    </ul>
 
     <h3>단위·계약 테스트 (네트워크·SDK 없이)</h3>
     <ul class="plain">

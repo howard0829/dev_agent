@@ -1,0 +1,185 @@
+"""실행 중 추가 지시 — handler 배선(설계 docs/design/mid-turn-steering.html §06·§07 handler 절 · D4·D10·D14).
+
+가짜 WebSocket(test_transcript_handler의 FakeWS)이 클라 역할을 하고, 가짜 오케스트레이터가 CLI처럼 채널의 lifecycle을
+올린다. 종료 통지는 **실제** `Orchestrator.finish_turn`을 거쳐 `agent_complete.steers`가 와이어에 실리는지 본다.
+
+고정하는 계약
+  · 광고(`session_init.config.steer`·`steer_limits`)와 수신 분기는 같은 판정값 — 광고 없는 연결의 `user_steer`는 `unsupported`.
+  · 유휴면 `not_running`, 실행 중이면 `accepted` → lifecycle 전이가 `steer_status`로 중계된다.
+  · 중지(`stop_request`)는 채널을 **동기로** 닫는다 — 즉시 나가는 `agent_complete.steers`에 미종결이 `dropped/stopped`로 적힌다(D14).
+  · 노브가 꺼진 연결은 `run(session, prompt)` 호출 형태까지 종전과 같다.
+
+음성 대조(2026-10-11): stop_request 분기의 동기 `close("stopped")`를 지우면 `test_stop_closes_channel_before_notice`가
+실패한다(요약이 열린 채널을 읽어 사유가 비거나 상태가 남는다).
+"""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from deepassist import config
+from deepassist.orchestrator import Orchestrator
+from deepassist.protocol import MessageType as MT
+from deepassist.ws import handler
+
+from test_transcript_handler import FakeClient, FakeWS, _drive
+
+
+class SteerOrchestrator:
+    """CLI처럼 행동하는 실행: 추가 지시가 들어오면 lifecycle을 올리고, `hold`초 뒤에 턴을 끝낸다."""
+    hold = 0.3
+    calls: list[dict] = []
+
+    async def run(self, session, prompt, steer=None):
+        SteerOrchestrator.calls.append({"prompt": prompt, "steer": steer})
+        session.begin_turn()
+        try:
+            t0 = asyncio.get_running_loop().time()
+            while asyncio.get_running_loop().time() - t0 < self.hold:
+                await asyncio.sleep(0.02)
+                if steer is not None:
+                    for item in list(steer.items.values()):
+                        if item.state == "accepted":
+                            steer.on_lifecycle(item.id, "queued")
+                            steer.on_lifecycle(item.id, "started")
+        except asyncio.CancelledError:
+            if steer is not None:
+                steer.close("stopped")
+            raise
+        if steer is not None:
+            for item in steer.items.values():
+                steer.on_lifecycle(item.id, "completed")
+            steer.close("turn_ending")
+        await Orchestrator.finish_turn(Orchestrator(), session, {"response": "ok"})
+
+    async def finish_turn(self, session, result_payload=None, *, stopped=False):
+        await Orchestrator.finish_turn(Orchestrator(), session, result_payload, stopped=stopped)
+
+
+@pytest.fixture
+def wired(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CLAUDE_CONFIG_DIR", str(tmp_path / ".claude"))
+    monkeypatch.setattr(config, "REQUIRE_IDENTITY", False)
+    monkeypatch.setattr(config, "TRANSCRIPT_SYNC", False)
+    monkeypatch.setattr(config, "STEER_MAX_CHARS", 50)
+    monkeypatch.setattr(handler, "Orchestrator", SteerOrchestrator)
+    SteerOrchestrator.calls = []
+    SteerOrchestrator.hold = 0.3
+    return monkeypatch
+
+
+def _steer_on(monkeypatch, on: bool):
+    monkeypatch.setattr(handler._steer, "steer_supported", lambda: on)
+
+
+def _statuses(ws, sid):
+    return [(p["state"], p.get("reason")) for p in ws.of(MT.STEER_STATUS) if p["id"] == sid]
+
+
+async def _settle(ws, msg_type, n=1, timeout=3.0):
+    for _ in range(int(timeout / 0.02)):
+        if len(ws.of(msg_type)) >= n:
+            return
+        await asyncio.sleep(0.02)
+
+
+def test_advertised_only_when_supported(wired):
+    for on in (True, False):
+        _steer_on(wired, on)
+        ws = FakeWS(FakeClient())
+
+        async def script(ws):
+            await asyncio.sleep(0.05)
+        asyncio.run(_drive(ws, script))
+        cfg = ws.of(MT.SESSION_INIT)[0]["config"]
+        if on:
+            assert cfg["steer"] is True
+            assert cfg["steer_limits"] == {"max_chars": 50, "max_per_turn": config.STEER_MAX_PER_TURN}
+        else:
+            assert "steer" not in cfg and "steer_limits" not in cfg, "꺼져 있으면 키 자체를 넣지 않는다"
+
+
+def test_off_connection_rejects_steer_and_calls_run_like_before(wired):
+    _steer_on(wired, False)
+    ws = FakeWS(FakeClient())
+
+    async def script(ws):
+        ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "a"}})
+        await asyncio.sleep(0.05)
+        ws.inbox.put_nowait({"type": MT.USER_STEER, "payload": {"id": "s1s1s1s1", "prompt": "x"}})
+        await _settle(ws, MT.AGENT_COMPLETE)
+    asyncio.run(_drive(ws, script))
+    assert _statuses(ws, "s1s1s1s1") == [("rejected", "unsupported")]
+    assert SteerOrchestrator.calls[0]["steer"] is None
+    assert "steers" not in ws.of(MT.AGENT_COMPLETE)[0]
+
+
+def test_idle_rejects_not_running(wired):
+    _steer_on(wired, True)
+    ws = FakeWS(FakeClient())
+
+    async def script(ws):
+        ws.inbox.put_nowait({"type": MT.USER_STEER, "payload": {"id": "s1s1s1s1", "prompt": "x"}})
+        await _settle(ws, MT.STEER_STATUS)
+    asyncio.run(_drive(ws, script))
+    assert _statuses(ws, "s1s1s1s1") == [("rejected", "not_running")]
+
+
+def test_accepted_then_lifecycle_relayed_and_summarized(wired):
+    _steer_on(wired, True)
+    ws = FakeWS(FakeClient())
+
+    async def script(ws):
+        ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "a"}})
+        await asyncio.sleep(0.05)
+        ws.inbox.put_nowait({"type": MT.USER_STEER, "payload": {"id": "s1s1s1s1", "prompt": "보안만"}})
+        ws.inbox.put_nowait({"type": MT.USER_STEER, "payload": {"id": "s2s2s2s2", "prompt": "x" * 51}})
+        await _settle(ws, MT.AGENT_COMPLETE)
+        await asyncio.sleep(0.05)
+    asyncio.run(_drive(ws, script))
+    assert _statuses(ws, "s1s1s1s1") == [("accepted", None), ("queued", None), ("started", None), ("completed", None)]
+    assert _statuses(ws, "s2s2s2s2") == [("rejected", "too_long")]
+    done = ws.of(MT.AGENT_COMPLETE)[0]
+    assert done["steers"] == [{"id": "s1s1s1s1", "state": "completed"}]
+    ch = SteerOrchestrator.calls[0]["steer"]
+    assert ch is not None and ch.closed_reason == "turn_ending"
+
+
+def test_stop_closes_channel_before_notice(wired):
+    """D14 — stop_request의 agent_complete는 run()의 finally보다 먼저 나간다. 그때 채널은 이미 닫혀 있어야 한다."""
+    _steer_on(wired, True)
+    SteerOrchestrator.hold = 5.0
+    ws = FakeWS(FakeClient())
+
+    async def script(ws):
+        ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "a"}})
+        await asyncio.sleep(0.05)
+        ws.inbox.put_nowait({"type": MT.USER_STEER, "payload": {"id": "s1s1s1s1", "prompt": "보안만"}})
+        await _settle(ws, MT.STEER_STATUS, 3)          # accepted · queued · started
+        ws.inbox.put_nowait({"type": MT.STOP_REQUEST, "payload": {}})
+        await _settle(ws, MT.AGENT_COMPLETE)
+        ws.inbox.put_nowait({"type": MT.USER_STEER, "payload": {"id": "s3s3s3s3", "prompt": "late"}})
+        await _settle(ws, MT.STEER_STATUS, 5)
+    asyncio.run(_drive(ws, script))
+    done = ws.of(MT.AGENT_COMPLETE)[0]
+    assert done["stopped"] is True
+    assert done["steers"] == [{"id": "s1s1s1s1", "state": "dropped", "reason": "stopped"}]
+    assert _statuses(ws, "s1s1s1s1")[-1] == ("dropped", "stopped")
+    assert _statuses(ws, "s3s3s3s3") == [("rejected", "not_running")]
+
+
+def test_second_user_message_still_busy(wired):
+    """추가 지시가 생겨도 `user_message`의 busy 거절은 그대로다(구버전 클라 경로 · D3)."""
+    _steer_on(wired, True)
+    SteerOrchestrator.hold = 0.4
+    ws = FakeWS(FakeClient())
+
+    async def script(ws):
+        ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "a", "client_turn": 1}})
+        await asyncio.sleep(0.05)
+        ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "b", "client_turn": 2}})
+        await _settle(ws, MT.AGENT_COMPLETE)
+    asyncio.run(_drive(ws, script))
+    errs = ws.of(MT.ERROR)
+    assert errs and errs[0]["code"] == "busy" and errs[0]["client_turn"] == 2

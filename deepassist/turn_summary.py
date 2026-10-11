@@ -77,6 +77,24 @@ def format_usage(usage: object) -> str:
     return part + f" 입력합={total_in:,}"
 
 
+def steer_note(session: Session) -> str:
+    """실행 중 추가 지시 집계 — 받은 것이 있을 때만 요약 줄에 붙는다. "왜 반영되지 않았나"를 사후에 가리는 유일한 수단이다.
+
+    중지 경로에서도 닫힌 채널을 읽는다 — handler가 `_cancel_once` 직후 동기로 닫는다(설계 D14).
+    """
+    ch = getattr(session, "active_steer", None)
+    if ch is None:
+        return ""
+    try:
+        accepted, started, dropped = ch.counts()
+    except Exception:  # noqa: BLE001 — 요약이 종료 통지를 막으면 안 된다
+        logger.exception("추가 지시 집계 실패 — 요약 줄에서 뺀다")
+        return ""
+    if not accepted:
+        return ""
+    return f" · 추가지시 {accepted}건(전달 {started} · 유실 {dropped})"
+
+
 def log_turn_summary(session: Session, result_payload: dict | None,
                       *, stopped: bool) -> None:
     """턴이 **실제로 무엇을 했는지** 한 줄로 남긴다 — 이 로그가 없어 원인을 못 갈랐다.
@@ -135,7 +153,7 @@ def log_turn_summary(session: Session, result_payload: dict | None,
     num_turns = metrics.get("num_turns")
     summary = ("턴 종료 요약 — 위임도구 %d회(도구 실패 %d건) · 서브에이전트 %d개 스폰%s · "
                "완료알림 %d건 · 산출물 회수 %d회(상태조회 %d회, 서버수집 %d건, 서브세션id %d개) · "
-               "수정파일 %d개 · 응답 %d자 · num_turns=%s%s%s")
+               "수정파일 %d개 · 응답 %d자 · num_turns=%s%s%s%s")
     args = (session.turn_tool_calls, len(failed_ids), n_spawned,
             f"({', '.join(f'{k}={v}' for k, v in sorted(agents.items()))})" if agents else "",
             session.turn_notifications, session.turn_harvests, session.turn_polls,
@@ -143,6 +161,7 @@ def log_turn_summary(session: Session, result_payload: dict | None,
             len(session.modified_files), len(response),
             num_turns if num_turns is not None else "?",
             format_usage(metrics.get("usage")),
+            steer_note(session),
             " · 중지됨" if stopped else "")
     if n_spawned and session.turn_notifications and not stopped:
         # 현행 CLI의 정상 회수 경로 — 완료 알림이 모델을 깨워 후속 답변을 쓴다(TaskOutput이 아니다).

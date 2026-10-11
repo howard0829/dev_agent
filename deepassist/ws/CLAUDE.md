@@ -132,6 +132,9 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
   무한 대기) CLI가 멈추면 그 턴은 영원히 살아 있다. 지금 남는 신호는 위 WARNING뿐이다 —
   "확인 못 했다"와 "문제없다"는 다르므로 여기 적어 둔다.
   판정 절차: [`docs/observability/sdk-stream-broken.html`](../../docs/observability/sdk-stream-broken.html)
+- **실행 중 추가 지시**(`user_steer`, 노브 `DEEPASSIST_STEER`)를 광고한 연결에서는 `busy`가 **구버전 클라 경로**로만 남는다 —
+  신버전 클라는 실행 중 입력을 `user_steer`로 보내고 handler가 `session.active_steer`(실행 태스크 소유)에 넣는다. 광고와 수신은
+  같은 판정값(`steer_supported()`)이고, 중지·리셋은 `_cancel_once` 직후 **동기로** 채널을 닫는다(D14). 배선: [`../CLAUDE.md`](../CLAUDE.md) `steer.py`.
 - 오류 프레임(`MT.ERROR`)이 사용자에게 **어떻게 보이는가**는 클라 계약이다 —
   [`deepassist-vscode/CLAUDE.md`](../../deepassist-vscode/CLAUDE.md) "오류는 대화에 남긴다".
 
