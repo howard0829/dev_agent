@@ -417,3 +417,14 @@ def test_blank_or_invalid_knob_falls_back(monkeypatch, raw, expected):
     """`.env`가 `KEY=`로 내보내면 변수는 **빈 문자열로 존재**한다 — `int("")`가 부팅을 깨면 안 된다."""
     monkeypatch.setenv("DEEPASSIST_READ_MAX_LINES", raw)
     assert config._positive_int("DEEPASSIST_READ_MAX_LINES", 500) == expected
+
+
+def test_guide_does_not_ask_whether_to_continue():
+    """에이전트는 묻지 않고 진행한다 — 확인은 지시가 모순되거나 되돌릴 수 없는 변경일 때뿐(2026-10-11 사용자 지시).
+    예전 지침은 한 턴에 못 끝낼 규모면 "이어서 진행할지 사용자에게 물어라"였다 — 변경 전 prompts.py에서 실패한다."""
+    guide = prompts.DEEPASSIST_TOOL_GUIDE
+    assert "진행할지 사용자에게 물어" not in guide
+    assert "진행 여부를 묻지 마라" in guide
+    assert "서로 모순되거나" in guide and "되돌릴 수 없는 변경" in guide
+    assert "사용자가 명시하지 않은" in guide          # 사용자가 직접 시킨 삭제를 다시 묻지 않는다
+    assert "남은 범위부터 이어간다" in guide

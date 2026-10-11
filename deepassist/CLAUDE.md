@@ -104,6 +104,9 @@
   각인 / 위임 도구 사용법·슬래시 경로·RAG 근거 규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에
   덧붙인다. ⚠ 정체성은 **preset `claude_code` + append**로만 덮는다 — preset을 교체하면 프리셋의
   작업 지침이 통째로 사라진다(성능 저하).
+  ⚠ **에이전트가 진행 여부를 묻게 하지 말 것** — 확인은 지시가 서로 모순되거나 되돌릴 수 없는 변경일 때뿐이다
+  (2026-10-11 사용자 지시 · `[컨텍스트 한도]` "작업 나누기" · `tests/test_tool_range_args.py`). 한 턴에 못 끝내면 끝낸·남은 범위를
+  밝히고 다음 메시지에서 이어간다. 승인 게이트(`DEEPASSIST_APPROVAL_TOOLS`)도 같은 이유로 기본 꺼짐이다.
 
 ### 외부 MCP 서버 등록 (`DEEPASSIST_MCP_SERVERS`)
 
