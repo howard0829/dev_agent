@@ -127,6 +127,8 @@ class Session:
         # 운영자 기본 스킬 카탈로그(skills.SkillCatalog) — handler가 app.state의 것을 넣는다(연결 단위 복사 아님).
         # None이면 스킬 기능이 없는 것으로 본다(테스트·구 경로).
         self.skill_catalog = None
+        # 내 스킬(ws/skills_sync.UserSkills) — 서버가 내 스킬을 받을 때만 handler가 만든다. None = 내 스킬 없음.
+        self.user_skills = None
         self.workspace: str = ""
         self.os: str = ""                          # 클라이언트 OS (user_message.os)
         self.workspace_meta: dict = {}

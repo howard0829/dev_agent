@@ -32,6 +32,9 @@ class MessageType:
     # 구 이름 — 프로바이더별 직접 조회 시절의 잔재. 구버전 vsix 호환을 위해 계속 처리한다.
     FETCH_VLLM_MODELS = "fetch_vllm_models"
     TEST_LLM_CONNECTION = "test_llm_connection"  # 설정 패널 — 연결 테스트
+    # 내 스킬 동기화(skills-ui.html §08) — PC 폴더의 SKILL.md 전체 집합 {seq, skills:[{name, content}]}.
+    # ⚠ 신규 타입이다 — 클라는 `session_init.config.user_skills`가 참일 때만 보낸다(구 서버는 모르는 타입을 버린다).
+    SKILLS_SYNC = "skills_sync"
     PING = "ping"
 
     # Server → Client
@@ -66,6 +69,8 @@ class MessageType:
     SDK_TRANSCRIPT_APPEND = "sdk_transcript_append"
     SDK_TRANSCRIPT_COMMIT = "sdk_transcript_commit"
     SDK_TRANSCRIPT_RESTORE_RESULT = "sdk_transcript_restore_result"
+    # 내 스킬 동기화 결과 {seq, ok, skills(기본 + 내 스킬 카탈로그), errors:[{name, reason}]}.
+    SKILLS_SYNC_RESULT = "skills_sync_result"
 
 
 # ── payload 빌더 ───────────────────────────────────────────────────────────────

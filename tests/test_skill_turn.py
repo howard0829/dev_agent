@@ -80,7 +80,7 @@ def test_turn_skill_is_read_per_message_and_overwritten(catalog):
     ("code-review", "형식이 맞지 않습니다"),                # CLI 내장 스킬 — D14
     ("deepassist:Review", "형식이 맞지 않습니다"),
     ("deepassist:nope", "서버에 없는 스킬"),
-    ("mine:review", "아직 내 스킬을 받지 않습니다"),
+    ("mine:review", "이 서버는 내 스킬을 받지 않습니다"),           # 내 스킬을 받지 않는 연결
 ])
 def test_rejection_reasons(catalog, sid, expect):
     s = session_with(catalog, {"skill": sid})

@@ -71,8 +71,10 @@
     postMessage(msg: WSMessage): void {
         if (msg.type === 'session_init') {
             this.lastSessionInit = msg;
+            this.lastSkillsResult = null;              // 이전 연결의 내 스킬 동기화 결과는 버린다
             this.buffer.noteSessionInit();             // 새 세션 = 이전 턴은 여기서 닫힌다
         }
+        if (msg.type === 'skills_sync_result') this.lastSkillsResult = msg;
         this.buffer.record(msg);                       // ① 먼저 적어 둔다
         this._broadcast(msg);                          // ② 준비된 화면에 보낸다(없으면 아무 일도 없다)
     }
@@ -87,6 +89,11 @@
   <div class="say">
     <p>기록이 전송에 앞선다. 메시지가 도착하면 webview의 유무와 무관하게 먼저 대화 기록(transcript)의 사본에 적고,
     그다음 준비된 webview가 있으면 보낸다. 탭이 닫혀 있으면 보낼 곳이 없을 뿐이고 메시지는 남는다.</p>
+
+    <p><code>session_init</code>과 내 스킬 동기화 결과(<code>skills_sync_result</code>)는 대화 기록이 아니라 “지금 상태”라
+    따로 들고 있다가 다시 열린 탭에 그 순서로 보낸다. 동기화 결과는 <code>session_init</code>에서 비운다 — 탭을 닫은 채
+    재접속했다가 열면, 비우지 않은 결과가 새 연결의 <code>session_init</code> 뒤에 가서 아직 동기화되지 않은 내 스킬 칩을
+    쓸 수 있는 것처럼 보이게 한다.</p>
 
     <p>webview가 다시 열리면 준비를 마친 뒤 <code>webview_ready</code>를 보낸다.
     중개 계층은 이 시점에 transcript 사본 전체를 보내고(<code>transcript_replay</code>) 그 webview를 목록에 넣는다.

@@ -879,6 +879,13 @@ body {
 }
 .skill-opt-desc { font-size: 0.85em; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .skill-opt.empty { cursor: default; opacity: 0.75; }
+.skill-opt.syncing { font-style: italic; }
+.skill-new {
+    padding: 4px 8px; cursor: pointer;
+    border-top: 1px solid var(--vscode-editorSuggestWidget-border, var(--vscode-widget-border, transparent));
+    color: var(--vscode-textLink-foreground, inherit);
+}
+.skill-new:hover { background: var(--vscode-list-hoverBackground, transparent); }
 .skill-popup-foot {
     padding: 3px 8px; font-size: 0.75em; opacity: 0.7;
     border-top: 1px solid var(--vscode-editorSuggestWidget-border, var(--vscode-panel-border));

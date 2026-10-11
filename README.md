@@ -103,7 +103,7 @@ cp .env.sample .env
 | `DEEPASSIST_HOST` · `DEEPASSIST_PORT` | 기본 `0.0.0.0:8000`. 외부 접속을 받으려면 `0.0.0.0` 유지 |
 | `DEEPASSIST_LOG_LEVEL` | 기본 `WARNING`. 진단 시 `INFO` / `DEBUG` |
 | `DEEPASSIST_TRANSCRIPT_SYNC` · `DEEPASSIST_TRANSCRIPT_LIVE_INTERVAL` · `…_CHUNK_BYTES` · `…_MAX_LINE_BYTES` · `…_RESTORE_MAX_BYTES` · `…_ACK_TIMEOUT` | 세션 기록을 클라 PC로 복제(기본 **켬** — 2026-10-11, `0`이 롤백, 클라 v1.0.32+). 턴 도중 간격(초, 0이면 턴 종료 때만)·조각·줄·복원 상한 · 확인응답 대기 — [설계](docs/design/client-owned-transcript.html) |
-| `DEEPASSIST_TRANSCRIPT_RESTORE` · `…_EVICT_TIMEOUT` · `…_AUTO_CONTINUE` | 재접속한 클라가 보존본을 올려 이전 대화를 복원(기본 **켬**, `SYNC`도 켜야 함, 클라 v1.0.33+, SDK 0.2.160+). 대화 목록(클라 v1.0.36+)도 이것으로 이어간다. 옛 연결 정리 대기(초) · 중단된 턴의 자동 이어가기 허용(운영자 스위치, 기본 켬). ⚠ 같은 `AGENT_CWD`를 쓰는 서버는 하나 |
+| `DEEPASSIST_TRANSCRIPT_RESTORE` · `…_EVICT_TIMEOUT` · `…_AUTO_CONTINUE` | 재접속한 클라가 보존본을 올려 이전 대화를 복원(기본 **켬**, `SYNC`도 켜야 함, 클라 v1.0.33+, SDK 0.2.160+). 대화 목록(클라 v1.0.36+)도 이것으로 이어간다(v1.0.39부터 UI 진입점은 꺼 두었다). 옛 연결 정리 대기(초) · 중단된 턴의 자동 이어가기 허용(운영자 스위치, 기본 켬). ⚠ 같은 `AGENT_CWD`를 쓰는 서버는 하나 |
 | `DEEPASSIST_WS_MAX_SIZE` | WS 수신 프레임 상한(바이트). uvicorn 기본값 16MB를 명시만 한다 |
 | `GTAS_SERVER_URL` | 서버 런타임은 쓰지 않는다 — 확장 빌드에 구워 넣을 기본 접속 주소(아래 "클라이언트 설치") |
 | `KNOWLEDGE_BASE_DIR` · `EMBEDDING_URL` · `EMBEDDING_MODEL` · `RERANKER_URL` · `RERANKER_MODEL` · `RAG_HTTP_TIMEOUT` | RAG 전용(SSOT는 `rag/config.py`). 임베딩·리랭커는 OpenAI 호환 엔드포인트, **API Key는 `DEEPASSIST_LITELLM_KEY`(게이트웨이 키)** — 별도 노브 없음(ADR-0012) |

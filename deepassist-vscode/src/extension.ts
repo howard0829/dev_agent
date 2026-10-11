@@ -17,6 +17,9 @@ import { AuthManager } from './connection/auth';
 import { ChatController } from './providers/chat-controller';
 import { ChatPanelProvider } from './providers/chat-panel';
 import { SettingsViewProvider } from './providers/settings-view';
+import { SkillsState } from './skills/skill-sync';
+import { SkillActions, skillsDir } from './skills/skill-commands';
+import { skillsDirProblem } from './skills/skill-folder';
 import { EffectiveSettings } from './util/effective-settings';
 import { CredentialStore } from './util/credential-store';
 import { OutputChannelLogger } from './providers/output-channel';
@@ -31,6 +34,7 @@ import {
     ConversationItem, RESTART_INTERRUPTED_REASON, SWITCHED_INTERRUPTED_REASON, SdkTranscriptSync,
 } from './transcript/sdk-transcript-sync';
 import { ScreenPersister } from './transcript/screen-persister';
+import { CONVERSATION_LIST_ENABLED } from './features';
 
 /** 이 워크스페이스의 활성 대화 id(Phase 3) — `workspaceState` 키. */
 const ACTIVE_CONVERSATION_KEY = 'gtas.transcript.activeConversation';
@@ -231,6 +235,8 @@ export async function activate(context: vscode.ExtensionContext) {
 
     chatController.setTurnCounter(transcriptSync);
     chatController.onShowConversations(() => { void vscode.commands.executeCommand('gtas.showConversations'); });
+    // 팔레트 노출은 package.json menus.commandPalette의 when 절이 이 키를 본다.
+    void vscode.commands.executeCommand('setContext', 'gtas.conversationListEnabled', CONVERSATION_LIST_ENABLED);
     // 보관 정책의 새로고침 — 버퍼를 비우기 직전의 화면을 그 대화에 남긴다(Phase 4).
     chatController.onBeforeReset((screen) => {
         if (refreshPolicy() === 'keep') transcriptSync.archiveScreen(screen());
@@ -243,6 +249,7 @@ export async function activate(context: vscode.ExtensionContext) {
      *   고른 대화를 Phase 2 복원으로 되살리고, 새 대화는 이전 맥락을 갖지 않는다.
      */
     async function showConversationList(): Promise<void> {
+        if (!CONVERSATION_LIST_ENABLED) return;                              // UI 진입점 꺼짐(features.ts) — 기능 코드는 그대로
         if (statusBar.isRunning() || transcriptSync.isRestoring()) {
             vscode.window.showInformationMessage('DeepAssist: 실행 중인 작업이나 복원이 끝난 뒤에 대화 목록을 여세요.');
             return;
@@ -380,6 +387,54 @@ export async function activate(context: vscode.ExtensionContext) {
         vscode.window.registerWebviewPanelSerializer(ChatPanelProvider.viewType, chatPanelProvider),
     );
 
+    // ── 내 스킬(skills-ui.html §06 · §10) — PC 폴더 원본 → 서버 세션 사본 ──
+    // 상태는 SkillsState 하나가 소유하고(연결 단위 광고 · seq · 이 연결의 결과), 설정 패널에 알린다. 채팅 webview는
+    // 서버 결과를 그대로 받는다. 서버가 광고하지 않으면(구 서버 · 내 스킬 꺼짐) 아무것도 보내지 않는다.
+    const skillsState = new SkillsState(wsClient, skillsDir, (m) => logger.log(m));
+    const skillActions = new SkillActions(skillsState, (m) => logger.log(m));
+    skillsState.onChange((v) => settingsProvider.setUserSkills(v));
+    const runSkillAction = (action: string, name?: string) => {
+        const job = action === 'new' ? skillActions.newSkill()
+            : action === 'import' ? skillActions.importSkill()
+            : action === 'open_folder' ? skillActions.openFolder()
+            : action === 'edit' && name ? skillActions.editSkill(name)
+            : action === 'delete' && name ? skillActions.removeSkill(name)
+            : Promise.resolve();
+        job.catch((e) => {
+            const m = e instanceof Error ? e.message : String(e);
+            logger.log(`내 스킬 동작(${action}) 실패: ${m}`);
+            void vscode.window.showErrorMessage(`DeepAssist: ${m}`);
+        });
+    };
+    settingsProvider.setSkillAction(runSkillAction);
+    chatController.setSkillAction((a) => { if (a === 'new') runSkillAction('new'); });
+    // 쓰지 않은 설정값은 로그에 남긴다 — 원격 창에는 로컬 PC의 값이 새어 들어올 수 있다(resolveSkillsDir 주석).
+    const noteSkillsDir = () => {
+        const why = skillsDirProblem(vscode.workspace.getConfiguration('gtas').get<string>('skillsDir', ''));
+        logger.log(why ? `⚠ ${why}` : `내 스킬 폴더: ${skillsDir()}`);
+    };
+    noteSkillsDir();
+    void skillActions.watch();
+    context.subscriptions.push(
+        skillActions,
+        { dispose: () => skillsState.dispose() },
+        vscode.workspace.onDidSaveTextDocument((d) => skillActions.onSaved(d)),
+        vscode.workspace.onDidChangeConfiguration((e) => {
+            if (e.affectsConfiguration('gtas.skillsDir')) {
+                noteSkillsDir();
+                void skillActions.watch();
+                void skillsState.syncNow();
+            }
+        }),
+        vscode.commands.registerCommand('gtas.newSkill', () => runSkillAction('new')),
+        vscode.commands.registerCommand('gtas.importSkill', () => runSkillAction('import')),
+        vscode.commands.registerCommand('gtas.openSkillsFolder', () => runSkillAction('open_folder')),
+    );
+    // 서버 결과 — 오래된 것(마지막으로 보낸 seq보다 작은 것)은 SkillsState가 버리고, 받아들인 것만 채팅에 전달한다.
+    wsClient.on('skills_sync_result', (msg) => {
+        if (skillsState.onSyncResult(msg.payload || {})) chatController.postMessage(msg);
+    });
+
     // ── 서버 → 클라이언트 핸들러 ──
 
     wsClient.on('tool_request', async (msg) => {
@@ -487,6 +542,9 @@ export async function activate(context: vscode.ExtensionContext) {
         // 설정 패널의 스킬 목록 — providers 게이트 **밖**에서(구 서버 판정은 skills 키의 부재). 던져도 아래를 막지 않는다.
         try { settingsProvider.setSkillsFromServer(msg.payload || {}); }
         catch (e) { logger.log(`설정 패널 스킬 반영 실패: ${e instanceof Error ? e.message : String(e)}`); }
+        // 내 스킬 — 광고를 세우고(받으면) 전체 집합을 보낸다. 같은 예외 격리(던져도 아래를 막지 않는다).
+        try { skillsState.onSessionInit(msg.payload || {}); }
+        catch (e) { logger.log(`내 스킬 동기화 시작 실패: ${e instanceof Error ? e.message : String(e)}`); }
         // session_init.config의 LLM_PROVIDERS + 기본 활성 프로바이더를 설정 webview에 전달
         const cfg = msg.payload.config || {};
         if (cfg.providers || cfg.LLM_PROVIDERS) {
@@ -530,6 +588,8 @@ export async function activate(context: vscode.ExtensionContext) {
         statusBar.setConnected(info.connected);
         chatController.notifyConnection(info);
         settingsProvider.setSkillsConnection(info.connected);
+        // ⚠ onConnectionChange는 콜백을 하나만 받는다 — 내 스킬도 여기서 알린다(끊기면 광고를 내린다).
+        skillsState.onConnection(info.connected);
         // 연결이 끊기면(재연결·서버 종료) 이 세션이 시키던 위임 도구를 전부 중단한다.
         // 끊긴 뒤엔 서버가 tool_cancel을 보낼 수 없으므로 클라가 스스로 회수해야 한다 —
         // 안 하면 결과를 받을 사람이 없는 빌드/검색이 사용자 PC에서 계속 돈다.

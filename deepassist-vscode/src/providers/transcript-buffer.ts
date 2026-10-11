@@ -85,6 +85,7 @@ export interface TranscriptBufferOptions {
 const SNAPSHOT_TYPES = new Set([
     'session_init', 'connection_state', 'context_update', 'app_switched', 'mode_sync',
     'continue_offer',   // 이어가기 제안(D14) — ChatController가 들고 ready 때 보낸다
+    'skills_sync_result',   // 내 스킬 동기화 결과 — 이 연결의 마지막 것을 ChatController가 들고 ready 때 보낸다
 ]);
 /** 특정 webview에 대한 일회성 회신. */
 const ONE_SHOT_TYPES = new Set([

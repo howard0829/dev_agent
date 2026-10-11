@@ -38,3 +38,14 @@ test('스킬 전송 — skill 필드가 붙고 나머지는 같다', () => {
     c.sendPrompt('x', '', '/ws', 'linux', 'agent', [], null, [], undefined, false, '');
     assert.ok(!('skill' in sent[1].payload), '빈 문자열은 싣지 않는다');
 });
+
+// ── 내 스킬 동기화 송신(2단계) — 전용 프레임, id를 끼우지 않고, 미연결이면 보류 없이 false ──
+// 음성 대조(2026-10-11): 구현 전 ws-client에는 sendSkillsSync가 없어 실패한다.
+test('sendSkillsSync — {seq, skills}만 싣고, 미연결이면 보내지 않는다', () => {
+    const { c, sent } = client();
+    assert.strictEqual(c.sendSkillsSync(4, [{ name: 'pr', content: '---\n---\n' }]), true);
+    assert.deepStrictEqual(sent[0], { type: 'skills_sync', payload: { seq: 4, skills: [{ name: 'pr', content: '---\n---\n' }] } });
+    c.connected = false;
+    assert.strictEqual(c.sendSkillsSync(5, []), false);
+    assert.strictEqual(sent.length, 1);
+});

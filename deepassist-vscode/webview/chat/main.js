@@ -112,6 +112,9 @@
             case 'session_init':
                 handleSessionInit(msg.payload);
                 break;
+            case 'skills_sync_result':
+                handleSkillsSyncResult(msg.payload);
+                break;
             case 'transcript_replay':
                 handleTranscriptReplay(msg.payload || {});
                 break;
@@ -1832,6 +1835,25 @@
         return (skillCatalog || []).filter(isSkillItem);
     }
 
+    /**
+     * 내 스킬 동기화 결과(skills-ui.html §08) — 카탈로그를 기본 + 내 스킬로 바꾸고 칩을 다시 판정한다. 이 연결의 결과만 온다
+     * (확장이 오래된 seq를 버리고, 다시 연 탭에는 session_init 뒤로 보낸다). 광고가 없는 연결이면 무시한다.
+     */
+    function handleSkillsSyncResult(p) {
+        if (!userSkillsAccepted || !p || typeof p !== 'object') return;
+        skillSyncResult = { ok: p.ok === true, errors: Array.isArray(p.errors) ? p.errors : [] };
+        if (Array.isArray(p.skills)) skillCatalog = p.skills.filter(isSkillItem);
+        refreshChipState();
+        updatePlaceholder();
+        if (popup.open) updatePopup();
+    }
+
+    /** `/` 팝업 바닥의 "＋ 새 스킬 만들기" — 확장이 gtas.newSkill을 실행한다(이름·설명 입력 → 템플릿 → 에디터). */
+    function requestNewSkill() {
+        closePopup();
+        vscode.postMessage({ type: 'skill_action', action: 'new' });
+    }
+
     function closePopup() {
         if (!popup.open) return;
         popup.open = false;
@@ -1889,7 +1911,8 @@
     function renderPopup() {
         const box = $('skill-popup');
         box.textContent = '';
-        if (!popup.items.length) {
+        const syncing = userSkillsAccepted && !skillSyncResult;
+        if (!popup.items.length && !syncing) {
             const empty = document.createElement('div');
             empty.className = 'skill-opt empty';
             empty.textContent = '사용 가능한 스킬이 없습니다';
@@ -1929,9 +1952,25 @@
             row.addEventListener('mousemove', () => { if (popup.active !== i) { popup.active = i; renderPopup(); } });
             box.appendChild(row);
         });
+        if (syncing) {
+            // 내 스킬이 아직 오지 않았다 — 고를 수 없는 흐린 행(§07 "내 스킬 동기화 중")
+            const wait = document.createElement('div');
+            wait.className = 'skill-opt empty syncing';
+            wait.textContent = '내 스킬 동기화 중…';
+            box.appendChild(wait);
+        }
+        if (userSkillsAccepted) {
+            // 서버가 내 스킬을 받을 때만 — 받지 않는 서버에서 만들라고 권하지 않는다.
+            const add = document.createElement('div');
+            add.className = 'skill-new';
+            add.textContent = '＋ 새 스킬 만들기';
+            add.addEventListener('mousedown', (e) => { e.preventDefault(); requestNewSkill(); });
+            box.appendChild(add);
+        }
         const foot = document.createElement('div');
         foot.className = 'skill-popup-foot';
-        foot.textContent = popup.items.length ? '↑↓ 이동 · Enter 선택 · Esc 닫기' : 'Esc 닫기';
+        foot.textContent = popup.items.length ? '↑↓ 이동 · Enter 선택 · Esc 닫기'
+            : (userSkillsAccepted ? 'Tab 새 스킬 · Esc 닫기' : 'Esc 닫기');
         box.appendChild(foot);
         box.hidden = false;
         const ta = $('prompt-input');
@@ -2000,6 +2039,11 @@
                     selectSkill(popup.active);
                     return true;
                 }
+            } else if (e.key === 'Tab' && userSkillsAccepted) {
+                // 고를 행이 없을 때 "새 스킬 만들기"는 Tab·클릭으로만 — Enter는 가로채지 않는다(§07 빈 카탈로그)
+                e.preventDefault();
+                requestNewSkill();
+                return true;
             }
             return false;
         }

@@ -1,0 +1,137 @@
+{
+ "_comment": "내 스킬 규칙 말뭉치 — 서버 deepassist/skills.validate_user_skill(SSOT)과 클라 src/skills/skill-rules.ts가 같은 사유를 내는지 양쪽 테스트가 함께 읽는다(tests/test_skill_rules_pair.py · test/skill-rules.test.js). 규칙·문구를 바꾸면 이 파일도 같은 커밋에서.",
+ "cases": [
+  {
+   "why": "정상",
+   "name": "pr-summary",
+   "content": "---\nname: pr-summary\ndescription: 설명\nargument-hint: [범위]\ndisable-model-invocation: true\n---\n본문 $ARGUMENTS\n",
+   "max_bytes": 65536,
+   "expect": null,
+   "description": "설명"
+  },
+  {
+   "why": "BOM·CRLF·탭 허용(Windows)",
+   "name": "win",
+   "content": "﻿---\r\nname: win\r\ndescription: 설명\r\n---\r\n본문 $ARGUMENTS\r\n\t탭\r\n",
+   "max_bytes": 65536,
+   "expect": null,
+   "description": "설명"
+  },
+  {
+   "why": "name 생략은 폴더 이름",
+   "name": "noname",
+   "content": "---\ndescription: d\n---\n",
+   "max_bytes": 65536,
+   "expect": null,
+   "description": "d"
+  },
+  {
+   "why": "따옴표·줄 끝 주석",
+   "name": "q",
+   "content": "---\nname: \"q\"\ndescription: 설명  # 주석\n---\n",
+   "max_bytes": 65536,
+   "expect": null,
+   "description": "설명"
+  },
+  {
+   "why": "줄 끝 주석이 붙은 name",
+   "name": "r",
+   "content": "---\nname: r   # 리뷰\n---\n",
+   "max_bytes": 65536,
+   "expect": null,
+   "description": ""
+  },
+  {
+   "why": "대문자 이름",
+   "name": "Upper",
+   "content": "---\nname: Upper\ndescription: 설명\n---\n본문 $ARGUMENTS\n",
+   "max_bytes": 65536,
+   "expect": "이름은 소문자·숫자·하이픈만 쓸 수 있습니다(첫 글자는 소문자나 숫자, 48자 이내)."
+  },
+  {
+   "why": "49자 이름",
+   "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "content": "---\nname: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ndescription: 설명\n---\n본문 $ARGUMENTS\n",
+   "max_bytes": 65536,
+   "expect": "이름은 소문자·숫자·하이픈만 쓸 수 있습니다(첫 글자는 소문자나 숫자, 48자 이내)."
+  },
+  {
+   "why": "하이픈 시작",
+   "name": "-x",
+   "content": "---\nname: -x\ndescription: 설명\n---\n본문 $ARGUMENTS\n",
+   "max_bytes": 65536,
+   "expect": "이름은 소문자·숫자·하이픈만 쓸 수 있습니다(첫 글자는 소문자나 숫자, 48자 이내)."
+  },
+  {
+   "why": "model 키",
+   "name": "m",
+   "content": "---\nname: m\ndescription: 설명\nmodel: x\n---\n본문 $ARGUMENTS\n",
+   "max_bytes": 65536,
+   "expect": "허용되지 않는 frontmatter 키: model"
+  },
+  {
+   "why": "키 둘 — 정렬된 목록",
+   "name": "k",
+   "content": "---\nname: k\ndescription: 설명\ncontext: fork\nallowed-tools: Bash\n---\n본문 $ARGUMENTS\n",
+   "max_bytes": 65536,
+   "expect": "허용되지 않는 frontmatter 키: allowed-tools, context"
+  },
+  {
+   "why": "제어 문자",
+   "name": "c",
+   "content": "---\nname: c\ndescription: 설명\n---\n본문 $ARGUMENTS\n\u0007",
+   "max_bytes": 65536,
+   "expect": "SKILL.md에 제어 문자(U+0007)가 있습니다."
+  },
+  {
+   "why": "ESC 제어 문자",
+   "name": "e",
+   "content": "---\nname: e\ndescription: 설명\n---\n본문 $ARGUMENTS\n\u001b[0m",
+   "max_bytes": 65536,
+   "expect": "SKILL.md에 제어 문자(U+001B)가 있습니다."
+  },
+  {
+   "why": "frontmatter 없음",
+   "name": "n",
+   "content": "본문만",
+   "max_bytes": 65536,
+   "expect": "frontmatter(--- … ---)를 읽지 못했습니다."
+  },
+  {
+   "why": "닫는 --- 없음",
+   "name": "n2",
+   "content": "---\nname: n2\n",
+   "max_bytes": 65536,
+   "expect": "frontmatter(--- … ---)를 읽지 못했습니다."
+  },
+  {
+   "why": "중첩 YAML",
+   "name": "n3",
+   "content": "---\nname: n3\n  sub: x\n---\n",
+   "max_bytes": 65536,
+   "expect": "frontmatter(--- … ---)를 읽지 못했습니다."
+  },
+  {
+   "why": "이름 불일치",
+   "name": "a",
+   "content": "---\nname: b\ndescription: 설명\n---\n본문 $ARGUMENTS\n",
+   "max_bytes": 65536,
+   "expect": "frontmatter name(b)이 폴더 이름(a)과 다릅니다."
+  },
+  {
+   "why": "크기 초과(UTF-8 바이트)",
+   "name": "big",
+   "content": "---\nname: big\ndescription: 설명\n---\n본문 $ARGUMENTS\n가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+   "max_bytes": 1000,
+   "expect": "SKILL.md가 너무 큽니다(1,256B > 1,000B)."
+  },
+  {
+   "why": "크기 경계(같으면 통과)",
+   "name": "edge",
+   "content": "---\nname: edge\n---\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "max_bytes": 119,
+   "expect": null,
+   "description": ""
+  }
+ ]
+}

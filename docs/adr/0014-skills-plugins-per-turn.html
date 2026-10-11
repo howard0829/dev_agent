@@ -16,7 +16,7 @@
     <span class="status accepted">채택됨</span>
     <span class="tag">기안일 <b>2026-10-11</b></span>
     <span class="tag">영역 <b>orchestration · ws · vscode-client</b></span>
-    <span class="tag">구현 <b>1단계(운영자 기본 스킬) · 클라 v1.0.38</b></span>
+    <span class="tag">구현 <b>1단계(운영자 기본 스킬) · 클라 v1.0.38 · 2단계(내 스킬) · 클라 v1.0.39</b></span>
   </div>
 </header>
 
@@ -87,7 +87,26 @@
   <li>배포만으로는 아무에게도 변화가 없다(출고 폴더가 비어 있다). 스킬이 0개면 입력창 동작·placeholder가 종전과 같다.</li>
   <li>모델의 자동 스킬 호출은 지원하지 않는다(우리 스킬은 스킬 턴에만 로드된다). 필요해지면 토큰 증가량 실측과 별도 ADR로 연다.</li>
   <li>기본 스킬 본문은 세션 기록 동기화로 사용자 PC에 남는다 — 비밀을 적지 않는다(운영 규칙).</li>
-  <li>남은 일: 2단계(사용자 PC의 내 스킬 · 동기화 · 추가 UI)는 같은 설계의 연장이다.</li>
+  <li>2단계(내 스킬)는 같은 설계의 연장으로 구현했다 — 아래 절.</li>
+</ul>
+
+<h2>2단계 — 내 스킬: PC 원본 · 연결 단위 세션 사본 (2026-10-11 · 클라 v1.0.39)</h2>
+<ul>
+  <li><b>원본은 사용자 PC</b>(확장 호스트가 도는 머신의 <code>gtas.skillsDir</code>, 기본 <code>~/.deepassist/skills</code>, machine 범위).
+  서버는 운영자가 <code>DEEPASSIST_SESSION_SKILLS_ROOT</code>를 채웠을 때만 받는다(<code>session_init.config.user_skills</code> — 기본 꺼짐).</li>
+  <li>클라가 접속마다·폴더가 바뀔 때마다 <b>전체 집합</b>을 <code>skills_sync</code>로 보내고, 서버는 <code>&lt;root&gt;/&lt;연결 id&gt;/v&lt;n&gt;/</code>에
+  새 버전으로 쓴다(<code>.part</code> → <code>os.replace</code> — 집합 단위로 원자적). 플러그인 이름은 <code>mine</code>이라 기본 스킬과 id가 겹치지 않는다.</li>
+  <li>사용자 frontmatter는 <b>allowlist</b>(name · description · argument-hint · disable-model-invocation · user-invocable) — 그 밖의 키가
+  있으면 그 스킬을 거부하고 사유를 돌려준다. 클라는 같은 규칙의 사본으로 미리 검사한다(공용 말뭉치로 대조).</li>
+  <li>내 스킬 턴은 그 순간의 버전을 <b>실행 태스크 수명 동안</b> 고정한다 — 턴 도중 동기화가 와도 그 턴은 옛 버전으로 끝나고 회전이 지우지 않는다.</li>
+  <li>연결이 끝나면 그 연결의 사본을 지운다. 동기화 태스크는 취소하지 않고 기다리며(<code>to_thread</code>는 취소돼도 쓴다), 회수 판정은 트랜스크립트
+  회수와 따로 한다. 비정상 종료 잔여물은 다음 기동의 sweep이 치운다 — 루트 자체의 잠금을 쥔 인스턴스만.</li>
+  <li>기각: 서버의 사번별 보관(원본이 PC라는 요구와 다르고 사번은 인증이 아니다) · 워크스페이스 <code>.claude/skills</code> 동기화(클라 OS 경로가
+  서버로 온다) · 한 디렉토리 제자리 교체(파일 단위로만 원자적 — SDK 스폰과 겹치면 반쪽 집합) · 끊김 때 동기화 태스크 취소(지운 디렉토리가 되살아난다).</li>
+  <li>검증(Ubuntu 22.04 · Python 3.10 실서버 + 실CLI + 가짜 LLM): 세션 사본을 CLI가 <code>mine:*</code>로 로드·디스패치(BOM·CRLF 포함) ·
+  내 스킬을 켜고 동기화한 상태에서도 스킬 없는 턴의 LLM 요청이 1단계 서버와 같음 · 턴 도중 동기화에서 그 턴은 옛 버전 · 50개×64KB(3.27MB) 동기화
+  30ms, 그동안 다른 접속의 ping 왕복 최대 6.5ms · 두 번째 인스턴스가 첫 인스턴스의 사본을 지우지 않음 · 실제 확장 모듈로 재연결·서버 재시작 경로.
+  ⚠ 미확인: 실제 VSCode에서의 입력 상자·파일 대화상자·워크스페이스 밖 폴더 와처(Windows·Linux).</li>
 </ul>
 
 <h2>검증</h2>
@@ -110,6 +129,11 @@
   <li>클라: <code>ws-client.ts</code> · <code>chat-controller.ts</code> · <code>transcript-buffer.ts</code> ·
   <code>sdk-transcript-sync.ts</code> · <code>settings-view.ts</code> · <code>extension.ts</code> · <code>webview/chat</code> ·
   <code>webview/settings</code> · version 1.0.38(서버 <code>__version__</code> 동반)</li>
+  <li>2단계: 서버 <code>skills.py</code>(사용자 스킬 규칙·세션 사본) · <code>config.py</code>(<code>SESSION_SKILLS_ROOT</code>·<code>USER_SKILL_MAX_*</code>) ·
+  <code>protocol.py</code>(<code>skills_sync</code>·<code>skills_sync_result</code>) · <code>ws/skills_sync.py</code>(신설) · <code>ws/handler.py</code> ·
+  <code>orchestrator.py</code> / 클라 <code>src/skills/</code>(신설) · <code>ws-client.ts</code> · <code>chat-controller.ts</code> ·
+  <code>transcript-buffer.ts</code> · <code>settings-view.ts</code> · <code>extension.ts</code> · <code>package.json</code>(<code>gtas.skillsDir</code>·명령 3개) ·
+  version 1.0.39</li>
   <li>문서: 루트·스코프 <code>CLAUDE.md</code> 확산 표 · <code>docs/reading/</code> · <code>memory/onboarding.html</code> ·
   <code>architecture.md</code> §8·§12</li>
 </ul>
@@ -117,7 +141,8 @@
 <h2>되돌리기</h2>
 <p>기본 스킬 폴더를 비우면 사용자에게는 스킬이 0개다(입력창은 종전과 같다). <code>DEEPASSIST_SKILLS=</code>(빈 값)이면
 스킬 턴 자체를 거절한다 — 단 이 값은 CLI 내장 스킬의 노출도 바꾼다. 코드를 되돌리면 <code>plugins</code> 키가 사라지고
-<code>user_message.skill</code>은 서버가 무시하던 필드로 돌아간다.</p>
+<code>user_message.skill</code>은 서버가 무시하던 필드로 돌아간다. 내 스킬만 끄려면 <code>DEEPASSIST_SESSION_SKILLS_ROOT</code>를
+비우고 재기동한다 — 클라는 광고가 없으면 동기화를 보내지 않고 PC 폴더는 그대로 남는다.</p>
 
 </div>
 </body>

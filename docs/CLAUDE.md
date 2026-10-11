@@ -18,7 +18,7 @@
 | `adr/` | 결정 기록 `NNNN-<주제>.html`(근거·기각안). 목록은 `adr/index.html` |
 | `concepts/` | 메커니즘 하나를 서사로 — 브리지 왕복 · 브리지 계약 테스트 · BYOK 인증 · 서브에이전트 스폰과 회수 · keepalive 3계층 · webview 렌더 테스트 |
 | `observability/` | 로그 읽는 법 — 끊김 진단 · SDK 스트림 파손 · 빈 턴(barren) 판정 |
-| `ops/` | 운영 — 배포 런북 · 자동 업데이트 점검표 · 기본 스킬 운영 가이드 |
+| `ops/` | 운영 — 배포 런북 · 자동 업데이트 점검표 · 스킬 운영 가이드(기본 스킬 · 내 스킬 켜기) |
 | `reading/` | 코드 낭독 가이드 — 문법 브리지 2편 · 흐름 워크스루 8편 · 리뷰 체크리스트(`index.html`부터) |
 | `rev_history/` | 변경 기록 `YYYY-MM-DD_<주제>.html` |
 | `reports/` | 보고서 |

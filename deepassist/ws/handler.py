@@ -33,6 +33,7 @@ from ..transcript_restore import RestoreError, Upload
 from .registry import EVICT_CLOSE_CODE, SessionRegistry
 from .access_log import RepeatSuppressor
 from .session import Session
+from .skills_sync import UserSkills
 
 logger = logging.getLogger(__name__)
 
@@ -567,6 +568,8 @@ class WSHandler:
         bridge = AsyncBridge(self.ws)
         session = Session(bridge)
         session.skill_catalog = self.skills
+        if self.skills.user_skills:
+            session.user_skills = UserSkills(session.id, bridge, self.skills)
         orchestrator = Orchestrator()
         run_task: asyncio.Task | None = None
         retired: list[asyncio.Task] = []    # 중지되어 뒤에서 정리 중인 실행 태스크
@@ -623,9 +626,12 @@ class WSHandler:
             init_payload["transcript"] = transcript_caps
         # 스킬 카탈로그(skills-ui.html §08) — ⚠ 기능이 꺼져 있어도 `skills: []`로 **언제나** 싣는다. "꺼지면 키가
         #   없다"(client_update·transcript)의 의도적 예외다: 클라는 키의 **부재**로 구 서버를 알아본다(칩 상태 판정).
-        #   내 스킬(2단계)은 아직 받지 않는다 — `config.user_skills`가 그 광고다.
+        #   내 스킬은 `config.user_skills`가 광고다 — 참일 때만 클라가 `skills_sync`를 보낸다. 상한은 클라 미리 검사가 쓴다.
         init_payload["skills"] = [m.wire() for m in self.skills.snapshot()]
-        init_payload["config"]["user_skills"] = False
+        init_payload["config"]["user_skills"] = session.user_skills is not None
+        if session.user_skills is not None:
+            init_payload["config"]["user_skill_limits"] = {
+                "max_bytes": session.user_skills.max_bytes, "max_count": session.user_skills.max_count}
         await bridge.send(MT.SESSION_INIT, init_payload)
 
         # 누가 붙었는가 — uvicorn의 `connection open` 바로 다음 줄. 조회·파싱은 클라가 이미
@@ -807,6 +813,14 @@ class WSHandler:
                     session.transcript_sync.reset()
                     session.reset()
 
+                elif mtype == MT.SKILLS_SYNC:
+                    # 내 스킬 동기화 — 연결의 동기화 태스크로 넘기고 곧바로 다음 프레임(S16). 복원을 끊지 않는다(S9 —
+                    # `_restore_stop`을 부르지 않는다).
+                    if session.user_skills is not None:
+                        session.user_skills.submit(payload)
+                    else:
+                        logger.warning("내 스킬을 광고하지 않은 연결에서 skills_sync 수신 — 무시 (클라 버전 확인)")
+
                 elif mtype == MT.PING:
                     await bridge.send(MT.PONG, {})
 
@@ -844,12 +858,18 @@ class WSHandler:
                 if not restore_job.finishing:
                     restore_job.task.cancel()
                 tasks.add(restore_job.task)
+            # 내 스킬 동기화 태스크는 **취소하지 않고** 같은 대기에 더한다(S7) — `to_thread`는 취소돼도 스레드가 계속 써서
+            # 회수가 지운 디렉토리가 되살아난다. 아래 `bridge.close()`를 보고 태스크가 새 버전을 쓰지 않는다.
+            sync_task = session.user_skills.task if session.user_skills is not None else None
+            if sync_task is not None and not sync_task.done():
+                tasks.add(sync_task)
             bridge.close()
             # 세션 기록 동기화를 멈춘다 — `release()`가 파일을 지우기 **전에**(설계 §07 정리 순서).
             # 동기 함수다: 종료 경로의 await는 재취소에 끊길 수 있다. 취소된 실행 태스크의 완료
             # 콜백은 세대가 바뀌어 더 예약하지 않는다.
             session.transcript_sync.close()
             settled = True                   # 모든 실행 태스크가 실제로 끝났는가
+            skills_settled = True            # 내 스킬 동기화가 끝났는가 — 따로 판정한다(아래)
             if tasks:
                 # 취소한 태스크의 결과를 **의도적으로 회수**한다. 방치하면 GC 시점에
                 # asyncio가 "Task exception was never retrieved" 트레이스백을 뱉는다.
@@ -858,12 +878,16 @@ class WSHandler:
                 for t in done:
                     with contextlib.suppress(BaseException):
                         t.result()
-                if alive:
+                # ⚠ 판정을 둘로 나눈다 — 하나로 묶으면 늦은 스킬 동기화가 트랜스크립트 회수까지 보류시키고, 이 연결을
+                #   퇴거시키며 복원하던 새 연결이 `exists`로 실패한다(설계 S7).
+                skills_settled = sync_task not in alive
+                run_alive = alive - {sync_task}
+                if run_alive:
                     settled = False
                     logger.warning("실행 태스크 %d개가 %.0fs 내 정리되지 않아 백그라운드로 남김",
-                                   len(alive), _RUN_TASK_CLEANUP_SECONDS)
-                    for t in alive:          # 늦게 끝나도 예외가 방치되지 않게 미리 회수 예약
-                        t.add_done_callback(_swallow_result)
+                                   len(run_alive), _RUN_TASK_CLEANUP_SECONDS)
+                for t in alive:              # 늦게 끝나도 예외가 방치되지 않게 미리 회수 예약
+                    t.add_done_callback(_swallow_result)
             # 세션 리소스 회수 — SDK 서브프로세스가 끝난 **뒤에만** 대화 트랜스크립트를 지운다.
             # (안 지우면 접속할 때마다 모든 사용자의 대화 전문이 서버에 무기한 누적된다)
             # ⚠ 정리가 안 끝났으면 지우지 않는다 — 아직 살아있는 SDK가 기록 중인 파일을
@@ -873,6 +897,9 @@ class WSHandler:
             else:
                 logger.warning("실행 태스크 정리 미완 — 세션 트랜스크립트 회수 보류 (세션 %s)",
                                session.sdk_session_id or "-")
+            # 내 스킬 세션 사본 회수 — 동기화가 끝났고 고정한 턴이 없을 때만(`UserSkills.release`).
+            if session.user_skills is not None:
+                session.user_skills.release(skills_settled)
             # 등록부에서 뺀다 — **release() 뒤에**. 이 연결의 퇴거를 기다리던 복원이 여기서 깨어나
             # 파일을 쓴다(설계 D6). 정리가 안 끝났으면 파일이 남아 그 복원은 `exists`로 거절된다.
             self.registry.detach(session.id)

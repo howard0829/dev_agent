@@ -22,6 +22,7 @@ import { ChatController } from './chat-controller';
 import { loadWebviewHtml } from '../util/webview-html';
 import { chatTabs } from '../util/editor-target';
 import { ChatGroupLock } from '../util/chat-group-lock';
+import { CONVERSATION_LIST_ENABLED } from '../features';
 
 export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
     public static readonly viewType = 'gtas.chatPanel';
@@ -134,6 +135,10 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
     }
 
     private _getHtml(webview: vscode.Webview): string {
+        return conversationsButton(this._loadHtml(webview), CONVERSATION_LIST_ENABLED);
+    }
+
+    private _loadHtml(webview: vscode.Webview): string {
         const extUri = this.context.extensionUri;
         return loadWebviewHtml({
             htmlPath: vscode.Uri.joinPath(extUri, 'webview', 'chat', 'index.html'),
@@ -151,4 +156,9 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
             },
         });
     }
+}
+
+/** 대화 목록 버튼은 index.html에서 기본 숨김이다 — 기능이 켜져 있을 때만 드러낸다(features.CONVERSATION_LIST_ENABLED). */
+export function conversationsButton(html: string, enabled: boolean): string {
+    return enabled ? html.replace(/(id="conversations-btn")\s+hidden/, '$1') : html;
 }

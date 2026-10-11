@@ -170,6 +170,76 @@
             list.appendChild(li);
         }
         group.hidden = !skills.length;
+        renderMySkills(state.mine);
+    }
+
+    // 내 스킬 항목의 상태 표시 — 거부 사유는 서버 결과(또는 같은 규칙의 미리 검사)와 같은 문구다.
+    const MINE_TAG = { synced: '✓ 동기화됨', rejected: '거부', invalid: '거부', pending: '동기화 대기', local: '' };
+
+    /** 내 스킬(PC 폴더 · 항목별 동기화 상태). 상태 문구는 운영자가 볼 것이 달라 갈라 쓴다(§06). */
+    function renderMySkills(mine) {
+        const group = document.getElementById('skills-mine-group');
+        if (!group) return;
+        if (!mine || typeof mine !== 'object') { group.hidden = true; return; }
+        group.hidden = false;
+        document.getElementById('skills-mine-dir').textContent = mine.dir || '';
+        const items = Array.isArray(mine.items) ? mine.items : [];
+        let text = '';
+        if (!mine.connected) text = '서버에 연결되면 동기화합니다. 만들기·가져오기·편집·삭제는 지금도 됩니다.';
+        else if (mine.server === 'unsupported') text = '';        // 위 상태 줄이 "서버 버전이 스킬을 지원하지 않습니다"를 보인다
+        else if (mine.server === 'ok' && !mine.accepted) text = '이 서버는 사용자 스킬을 받지 않습니다.';
+        else if (mine.syncing) text = '동기화 중…';
+        if (!items.length) text = (text ? text + ' ' : '') + '내 스킬이 없습니다 — ＋ 새 스킬로 만들거나 SKILL.md를 가져옵니다.';
+        const status = document.getElementById('skills-mine-status');
+        status.textContent = text;
+        status.hidden = !text;
+        const list = document.getElementById('skills-mine');
+        list.textContent = '';
+        for (const it of items) {
+            if (!it || typeof it.name !== 'string') continue;
+            const li = document.createElement('li');
+            li.className = 'skills-item';
+            const head = document.createElement('div');
+            head.className = 'skills-item-head';
+            const name = document.createElement('span');
+            name.className = 'skills-item-name';
+            name.textContent = '/' + it.name;
+            const badge = document.createElement('span');
+            badge.className = 'skills-badge';
+            badge.textContent = '내 스킬';
+            head.append(name, badge);
+            const tagText = MINE_TAG[it.status] || '';
+            if (tagText) {
+                const tag = document.createElement('span');
+                tag.className = 'skills-tag ' + it.status;
+                tag.textContent = tagText;
+                head.appendChild(tag);
+            }
+            const tools = document.createElement('span');
+            tools.className = 'skills-tools';
+            for (const [label, type] of [['편집', 'skill_edit'], ['삭제', 'skill_delete']]) {
+                const b = document.createElement('button');
+                b.className = 'link-btn';
+                b.textContent = label;
+                b.addEventListener('click', () => vscode.postMessage({ type, name: it.name }));
+                tools.appendChild(b);
+            }
+            head.appendChild(tools);
+            li.appendChild(head);
+            if (it.reason) {
+                const r = document.createElement('div');
+                r.className = 'skills-item-reason';
+                r.textContent = it.reason;
+                li.appendChild(r);
+            }
+            if (it.description) {
+                const d = document.createElement('div');
+                d.className = 'skills-item-desc';
+                d.textContent = it.description;
+                li.appendChild(d);
+            }
+            list.appendChild(li);
+        }
     }
 
     function escapeHtml(s) {
@@ -355,6 +425,11 @@
         $(id).addEventListener('input', persistSoon);
         $(id).addEventListener('change', persistNow);
     });
+
+    // 내 스킬 버튼 — 동작은 확장이 한다(입력 상자·파일 대화상자·에디터는 webview 밖이다).
+    $('skill-new-btn').addEventListener('click', () => vscode.postMessage({ type: 'skill_new' }));
+    $('skill-import-btn').addEventListener('click', () => vscode.postMessage({ type: 'skill_import' }));
+    $('skills-folder-btn').addEventListener('click', () => vscode.postMessage({ type: 'skills_open_folder' }));
 
     $('connection-test-btn').addEventListener('click', () => {
         showPending();

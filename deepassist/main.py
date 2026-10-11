@@ -137,6 +137,7 @@ async def lifespan(app: FastAPI):
         if app.state.instance_lock is not None:      # 프로세스 종료로도 풀리지만 명시적으로 놓는다
             with contextlib.suppress(OSError):
                 app.state.instance_lock.close()
+        app.state.skill_catalog.close()              # 내 스킬 루트 잠금
         logger.info("DeepAssist 종료")
 
 

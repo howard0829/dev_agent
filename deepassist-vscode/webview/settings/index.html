@@ -61,13 +61,24 @@
     </div>
 
     <!-- 스킬(skills-ui.html §06) — 관리·보기용이다. 여기서 스킬을 고르지 않는다(채팅 입력창의 / 가 유일한 진입점, D3).
-         기본 스킬은 서버 운영자가 둔 것이라 읽기 전용이다. 내 스킬 영역은 2단계에서 더한다. -->
+         기본 스킬은 서버 운영자가 둔 것이라 읽기 전용이다. 내 스킬은 이 PC의 폴더가 원본이고, 버튼은 그 폴더를 다룬다
+         (서버 연결 없이도 동작 — 연결되면 동기화된다, D8). 이름·설명·사유는 사용자 파일에서 온다 — textContent로만 그린다. -->
     <div class="settings-section" id="skills-section">
         <h3>🧩 Skills</h3>
         <div class="field-hint" id="skills-status"></div>
         <div class="skills-group" id="skills-default-group" hidden>
             <div class="skills-group-label">기본 스킬 <span class="field-hint">서버 운영자 제공 · 읽기 전용</span></div>
             <ul class="skills-list" id="skills-default"></ul>
+        </div>
+        <div class="skills-group" id="skills-mine-group" hidden>
+            <div class="skills-group-label">내 스킬 <span class="field-hint" id="skills-mine-dir"></span></div>
+            <div class="field-hint" id="skills-mine-status"></div>
+            <ul class="skills-list" id="skills-mine"></ul>
+            <div class="skills-actions">
+                <button class="action-btn" id="skill-new-btn">＋ 새 스킬</button>
+                <button class="action-btn secondary" id="skill-import-btn">가져오기…</button>
+                <button class="action-btn secondary" id="skills-folder-btn">폴더 열기</button>
+            </div>
         </div>
         <div class="field-hint" id="skills-howto">채팅 입력창에서 <code>/</code> 를 입력해 고릅니다.</div>
     </div>

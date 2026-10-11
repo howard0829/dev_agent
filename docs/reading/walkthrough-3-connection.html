@@ -164,7 +164,9 @@ manifest, _ = await asyncio.gather(_read_manifest_safely(), _refresh_skills_safe
 if manifest:
     init_payload["client_update"] = client_dist.update_payload(manifest)
 init_payload["skills"] = [m.wire() for m in self.skills.snapshot()]   # / 팝업의 기본 스킬 목록
-init_payload["config"]["user_skills"] = False
+init_payload["config"]["user_skills"] = session.user_skills is not None  # 내 스킬을 받는가(운영자가 켰을 때만)
+if session.user_skills is not None:
+    init_payload["config"]["user_skill_limits"] = {…}                     # 크기·개수 상한(클라 미리 검사용)
 await bridge.send(MT.SESSION_INIT, init_payload)
 
 session.identity = identity
@@ -177,7 +179,10 @@ self.load.session_opened()                        # 부하 게이지: 동시 접
     <p>이어서 첫 메시지 <code>session_init</code>을 보낸다. 서버 설정과 새 확장 버전의 유무, 그리고 채팅 입력창의
     <code>/</code> 팝업에 보일 기본 스킬 목록이 함께 실린다. 스킬 목록은 운영자가 폴더를 바꿨을 수 있어 접속마다 다시
     훑는데, 매니페스트 읽기와 <b>동시에</b> 돌려 핸드셰이크가 늦어지지 않게 한다. <code>skills</code>는 기능이 꺼져 있어도
-    빈 목록으로 언제나 싣는다 — 클라는 이 키가 <b>없으면</b> 구 서버로 본다.</p>
+    빈 목록으로 언제나 싣는다 — 클라는 이 키가 <b>없으면</b> 구 서버로 본다.
+    <code>config.user_skills</code>는 이 서버가 사용자 PC의 스킬(내 스킬)을 받는가를 알린다. 참일 때만 클라가
+    <code>skills_sync</code>로 SKILL.md 전체 집합을 보낸다 — 광고를 보고 보내는 것은 구 서버가 모르는 타입을 조용히 버리기
+    때문이다(보내고 결과를 기다리는 일이 생기지 않게).</p>
   </div>
   <div class="box why">
     <b>업데이트 확인을 handshake에 넣은 이유</b>
@@ -242,22 +247,28 @@ DeepAssist에서 가장 신중하게 쓰인 코드 가운데 하나이다.</p>
     for t in tasks:
         if not t.done():
             t.cancel()                       # ① 실행 중인 턴을 취소한다
+    sync_task = session.user_skills.task if session.user_skills is not None else None
+    if sync_task is not None and not sync_task.done():
+        tasks.add(sync_task)                 # ⑤ 내 스킬 동기화는 취소하지 않고 같이 기다린다
     bridge.close()                           # ② 대기 중인 위임 보관함을 전부 오류로 채운다
-    settled = True
+    settled = skills_settled = True
     if tasks:
         done, alive = await asyncio.wait(tasks, timeout=_RUN_TASK_CLEANUP_SECONDS)
         for t in done:
             with contextlib.suppress(BaseException):
                 t.result()                   # ③ 예외를 "회수"한다
-        if alive:
+        skills_settled = sync_task not in alive
+        if alive - {sync_task}:              # 판정은 둘로 나눈다(⑤)
             settled = False
             logger.warning("실행 태스크 %d개가 %.0fs 내 정리되지 않아 백그라운드로 남김", …)
-            for t in alive:
-                t.add_done_callback(_swallow_result)
+        for t in alive:
+            t.add_done_callback(_swallow_result)
     if settled:
         session.release()                    # ④ 이 세션의 트랜스크립트와 스풀 디렉토리를 지운다
     else:
-        logger.warning("실행 태스크 정리 미완 — 세션 트랜스크립트 회수 보류 …")</code></pre>
+        logger.warning("실행 태스크 정리 미완 — 세션 트랜스크립트 회수 보류 …")
+    if session.user_skills is not None:
+        session.user_skills.release(skills_settled)   # ⑤ 이 연결의 내 스킬 사본을 지운다</code></pre>
   <div class="say">
     <p><b>①</b> 연결이 끊기면 그 turn은 취소되고 이어서 실행되지 않는다. 의도된 결정이다(아래 상자).</p>
     <p><b>②</b> 도구 결과를 기다리는 코드에 disconnect 오류를 넣어 대기를 푼다.
@@ -269,6 +280,10 @@ DeepAssist에서 가장 신중하게 쓰인 코드 가운데 하나이다.</p>
     <p><b>④</b> 이 세션의 산출물을 지운다. 다만 ③에서 task가 모두 끝나지 않았으면 지우지 않는다.
     아직 실행 중인 에이전트가 쓰고 있는 파일을 지우면 그쪽에서 오류가 난다.
     파일 하나를 남기는 편이 안전하다는 판단이다.</p>
+    <p><b>⑤</b> 내 스킬 사본(<code>&lt;SESSION_SKILLS_ROOT&gt;/&lt;연결 id&gt;/</code>)은 동기화 태스크가 스레드에서 쓴다.
+    <code>to_thread</code>는 태스크를 취소해도 스레드가 계속 돌아, 취소한 뒤 지우면 지운 디렉토리가 되살아난다. 그래서 취소하지
+    않고 기다린다(<code>bridge.close()</code>를 보고 새 버전은 더 쓰지 않는다). 판정을 실행 쪽과 나눈 이유는, 하나로 묶으면 늦은
+    스킬 동기화 하나가 트랜스크립트 회수까지 보류시키기 때문이다. 스킬 쪽이 보류되면 다음 기동의 sweep이 치운다.</p>
   </div>
   <div class="box why">
     <b>세션 산출물을 지우는 이유와 방법</b>

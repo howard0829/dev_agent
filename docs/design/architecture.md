@@ -208,7 +208,8 @@ options = ClaudeAgentOptions(
     permission_mode="default",                   # canUseTool로 위험작업 승인 게이트
     agents={...},                                # subagents (선택)
     skills="all" 또는 ["..."],                    # 로드된 스킬 중 허용 범위(필터 — 로드하는 옵션이 아니다)
-    plugins=[{"type": "local", "path": SKILLS_DIR}],  # 스킬을 고른 턴에만(ADR-0014) — 운영자 기본 스킬
+    plugins=[{"type": "local", "path": SKILLS_DIR}],  # 스킬을 고른 턴에만(ADR-0014) — 기본 스킬이면 SKILLS_DIR,
+                                                      #   내 스킬이면 그 연결의 세션 사본 버전 디렉토리
     include_partial_messages=config.STREAM_PARTIAL,  # 기본 on (§11.2 · 부하 실측 미완)
     cwd=config.AGENT_CWD,                        # 전 세션 공유 **고정** 경로 — 클라 경로 아님
     env={"ANTHROPIC_BASE_URL": litellm_url,
@@ -347,5 +348,5 @@ options = ClaudeAgentOptions(
 
 - Plan Mode·리뷰 파이프라인(`finding_added` 등) 재도입 여부.
 - subagents 활용 범위.
-- ~~skills 레지스트리 위치(서버 디렉토리 vs 원격 배포).~~ → **해소(2026-10-11, ADR-0014)**: 운영자 기본 스킬은 서버 폴더(`DEEPASSIST_SKILLS_DIR`) · `plugins`로 스킬 턴에만 · 진입점은 채팅의 `/` 하나. 1단계 구현(클라 v1.0.38). 사용자 PC의 내 스킬(2단계)은 설계안 [`skills-ui.html`](skills-ui.html) §06·§10.
+- ~~skills 레지스트리 위치(서버 디렉토리 vs 원격 배포).~~ → **해소(2026-10-11, ADR-0014)**: 운영자 기본 스킬은 서버 폴더(`DEEPASSIST_SKILLS_DIR`) · `plugins`로 스킬 턴에만 · 진입점은 채팅의 `/` 하나. 1단계 구현(클라 v1.0.38). 사용자 PC의 내 스킬(2단계 — PC 원본 · 접속마다 `skills_sync` · 연결 단위 세션 사본 `DEEPASSIST_SESSION_SKILLS_ROOT`)은 클라 v1.0.39에서 구현([`skills-ui.html`](skills-ui.html) §06·§10·§12).
 - 멀티유저 동시성·vLLM 큐잉 정책.

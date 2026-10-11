@@ -96,6 +96,7 @@
     <span class="tag"><b>서버</b> v1.0.38+</span>
     <span class="tag"><b>SDK</b> claude-agent-sdk 0.2.160+ (<code>plugins</code> 필드)</span>
     <span class="tag"><b>재기동</b> 폴더 경로를 바꿀 때만</span>
+    <span class="tag"><b>내 스킬</b> v1.0.39+ · 기본 꺼짐(§7)</span>
   </div>
 </header>
 
@@ -115,8 +116,8 @@ skills/
 name: code-review
 # description: / 목록에 한 줄로 보인다(200자에서 자른다)
 description: 변경 파일을 사내 리뷰 체크리스트로 점검한다
-# argument-hint: 칩을 고른 뒤 입력창 placeholder에 보인다
-argument-hint: [파일 또는 범위]
+# argument-hint: 칩을 고른 뒤 입력창 placeholder에 보인다. 따옴표로 감싼다 — 맨 […]은 YAML 배열이라 VSCode가 오류로 표시한다
+argument-hint: "[파일 또는 범위]"
 # 권장 — 아래 표 참고
 disable-model-invocation: true
 ---
@@ -179,6 +180,30 @@ python -m deepassist.skills check /path/to/skills</code></pre>
 <h2>6. 끄기</h2>
 <p>폴더의 스킬을 지우면 사용자에게는 0개다(입력창은 종전과 같다). <code>DEEPASSIST_SKILLS=</code>(빈 값)는 스킬 턴 자체를
 거절하지만 CLI 내장 스킬의 노출도 바꾸므로 권하지 않는다.</p>
+
+<h2>7. 내 스킬(사용자 PC의 스킬) 켜기 — 서버 v1.0.39+</h2>
+<p>사용자는 설정 패널의 Skills 섹션(또는 명령 팔레트 “DeepAssist: 새 스킬 만들기”)에서 자기 PC의 폴더
+(<code>~/.deepassist/skills/&lt;이름&gt;/SKILL.md</code>)에 스킬을 만든다. 서버가 받기로 했을 때만, 접속할 때와 파일이 바뀔 때마다
+그 집합이 서버로 동기화되고 <code>/</code> 목록에 <b>내 스킬</b>로 보인다. 원본은 PC에 남고, 서버는 연결 동안만 사본을 둔다.</p>
+<table>
+  <thead><tr><th>할 일</th><th>방법</th><th>비고</th></tr></thead>
+  <tbody>
+    <tr><td>켜기</td><td><code>.env</code>의 <code>DEEPASSIST_SESSION_SKILLS_ROOT</code>에 <b>전용 빈 폴더</b>(예: <code>~/.deepassist/session-skills</code>) → 재기동</td>
+      <td>비면 꺼짐(기본). 홈·<code>AGENT_CWD</code>·기본 스킬 폴더·<code>~/.claude</code>·<code>/</code>나 그 상위를 가리키면 기동 때 WARNING과 함께 꺼진다 — 연결이 끝날 때 그 아래를 지우기 때문이다</td></tr>
+    <tr><td>상한</td><td><code>DEEPASSIST_USER_SKILL_MAX_BYTES</code>(기본 65536) · <code>_MAX_COUNT</code>(50)</td>
+      <td>넘는 스킬은 거부되고 사유가 사용자 패널에 보인다. 개수 × 크기가 WS 수신 상한을 넘으면 기동 때 ERROR와 함께 크기 상한을 낮춘다</td></tr>
+    <tr><td>확인</td><td>기동 로그 <code>… · 내 스킬 켬 (경로)</code> · <code>/api/health</code>의 <code>skills.user_skills</code> · <code>user_root</code></td>
+      <td>동기화마다 INFO <code>내 스킬 동기화 v&lt;n&gt; — 통과 N · 거부 M (세션 …)</code></td></tr>
+    <tr><td>정리</td><td>자동 — 연결이 끝나면 그 연결의 사본을 지운다. 비정상 종료로 남은 것은 다음 기동이 지운다</td>
+      <td>같은 루트를 두 인스턴스가 쓰면 잠금을 쥔 쪽만 정리한다(다른 쪽은 WARNING) — 인스턴스마다 루트를 따로 둘 것</td></tr>
+  </tbody>
+</table>
+<div class="box warn">
+  <p><b>사용자 스킬이 할 수 없는 것</b> — frontmatter는 <code>name</code> · <code>description</code> · <code>argument-hint</code> ·
+  <code>disable-model-invocation</code> · <code>user-invocable</code>만 허용한다. <code>model</code> · <code>context: fork</code> ·
+  <code>allowed-tools</code> 같은 키가 있으면 그 스킬은 거부된다(사용자 파일 한 줄로 모델 전환·서브에이전트·도구 사전 승인이 열리지
+  않게). 같은 폴더의 다른 파일은 서버로 가지 않는다 — SKILL.md 하나만 동기화된다.</p>
+</div>
 
 </div>
 </body>

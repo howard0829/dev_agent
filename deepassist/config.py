@@ -311,6 +311,37 @@ def _fit_restore_frames(chunk: int, max_line: int, ws_max: int) -> tuple[int, in
 
 TRANSCRIPT_CHUNK_BYTES, TRANSCRIPT_MAX_LINE_BYTES = _fit_restore_frames(
     TRANSCRIPT_CHUNK_BYTES, TRANSCRIPT_MAX_LINE_BYTES, WS_MAX_SIZE)
+
+# ── 내 스킬(사용자 PC 원본의 세션 사본, 설계 skills-ui.html §06·§09) ──
+# 세션 사본 루트. `<root>/<연결 id>/v<n>/`에 클라가 보낸 SKILL.md를 플러그인 레이아웃으로 쓰고 연결이 끝나면 지운다.
+# **비면 내 스킬 꺼짐**(기본) — `session_init.config.user_skills=false`. 켜는 것은 운영자의 명시적 선택이다.
+# ⚠ SKILLS_DIR·AGENT_CWD·HOME·~/.claude·`/`와 같거나 그 조상이면 기동 때 WARNING과 함께 끈다(회수·sweep이
+#   그 아래를 지운다 — `skills.user_root_problem`).
+SESSION_SKILLS_ROOT = os.path.expanduser(os.getenv("DEEPASSIST_SESSION_SKILLS_ROOT", "").strip())
+# 동기화 상한 — 한 스킬의 SKILL.md 크기(UTF-8 바이트)와 개수. 넘는 항목은 거부 사유와 함께 돌려준다(자르지 않는다).
+USER_SKILL_MAX_BYTES = _positive_int("DEEPASSIST_USER_SKILL_MAX_BYTES", 64 * 1024)
+USER_SKILL_MAX_COUNT = _positive_int("DEEPASSIST_USER_SKILL_MAX_COUNT", 50)
+
+
+def _fit_user_skill_frame(max_bytes: int, max_count: int, ws_max: int) -> int:
+    """`skills_sync` 한 프레임(개수 × 크기 × 이스케이프 2배 + 여유)이 WS 수신 상한 안에 드는가. 넘으면 크기 상한을 낮춘다.
+
+    제어 문자(탭·CR·LF 밖)는 서버·클라 모두 거부하므로 JSON 이스케이프는 최대 2배다(따옴표·역슬래시·줄바꿈).
+    넘으면 uvicorn이 1009로 닫고, 클라는 재접속마다 같은 동기화를 다시 보내 **끝없이 반복한다**
+    (`_fit_restore_frames`와 같은 교훈). 값은 `session_init.config.user_skill_limits`로 클라에 알린다.
+    """
+    margin = 64 * 1024
+    if max_count * max_bytes * 2 + margin <= ws_max:
+        return max_bytes
+    fitted = max(1, (ws_max - margin) // (2 * max_count))
+    logging.getLogger(__name__).error(
+        "내 스킬 동기화 상한(%d개 × %dB)이 WS 수신 상한(%d)을 넘어 프레임이 거절된다 — 크기 상한을 %dB로 낮춘다. "
+        "DEEPASSIST_USER_SKILL_MAX_BYTES·MAX_COUNT 또는 DEEPASSIST_WS_MAX_SIZE를 고칠 것",
+        max_count, max_bytes, ws_max, fitted)
+    return fitted
+
+
+USER_SKILL_MAX_BYTES = _fit_user_skill_frame(USER_SKILL_MAX_BYTES, USER_SKILL_MAX_COUNT, WS_MAX_SIZE)
 CORS_ORIGINS = [o.strip() for o in os.getenv("DEEPASSIST_CORS_ORIGINS", "*").split(",")]
 # 로그 레벨. 기본 WARNING — **다중 사용자 서버의 로그는 전원의 것이 한 스트림에 섞인다.**
 # INFO로 두면 턴마다 수십 줄이 교차해 정작 봐야 할 경고가 묻힌다.

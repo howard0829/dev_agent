@@ -87,6 +87,14 @@ export class ChatController {
     private transcriptListener?: () => void;
     private showConversations?: () => void;
     private lastSessionInit: WSMessage | null = null;
+    /**
+     * 이 연결의 마지막 내 스킬 동기화 결과 — 다시 연 탭에 session_init 뒤로 보낸다. ⚠ session_init마다 비운다: 안 비우면
+     * 탭을 닫은 채 재접속한 뒤 탭을 열 때 새 session_init 다음에 이전 연결의 결과가 가서 `mine:*` 칩이 잘못 살아난다
+     * (webview는 보낸 seq를 모른다 — skills-ui.html S18 · V18).
+     */
+    private lastSkillsResult: WSMessage | null = null;
+    /** `/` 팝업 바닥의 "＋ 새 스킬 만들기" 같은 내 스킬 동작 — 확장이 `setSkillAction`으로 넣는다. */
+    private skillAction?: (action: string) => void;
 
     constructor(
         private wsClient: WSClient,
@@ -124,11 +132,13 @@ export class ChatController {
     postMessage(msg: WSMessage): void {
         if (msg.type === 'session_init') {
             this.lastSessionInit = msg;
+            this.lastSkillsResult = null;           // 이전 연결의 동기화 결과를 재생하지 않는다(S18)
             this.sessionReady = true;
             this.switching = false;                 // 새 세션 — 전환이 끝났다
             // 새 세션이면 이전 세션의 턴은 끝나지 않는다 — 열려 있으면 여기서 닫는다.
             this.buffer.noteSessionInit();
         }
+        if (msg.type === 'skills_sync_result') this.lastSkillsResult = msg;
         this.buffer.record(msg);
         if (this.ready.size === 0 && REQUEST_TYPES.has(String(msg.type))) {
             this.onNeedSurface?.();
@@ -305,6 +315,10 @@ export class ChatController {
         this.turnCounter = counter;
     }
 
+    setSkillAction(fn: (action: string) => void): void {
+        this.skillAction = fn;
+    }
+
     getApps(): any[] { return this.apps; }
     getCurrentApp(): any { return this.apps.find((a) => a.id === this.currentApp); }
     setApps(apps: any[]): void { this.apps = apps; }
@@ -401,6 +415,10 @@ export class ChatController {
     private _syncSnapshotTo(webview: vscode.Webview): void {
         if (this.lastSessionInit) {
             webview.postMessage(this.lastSessionInit);
+        }
+        // 내 스킬 동기화 결과는 session_init **뒤에** — webview의 session_init 처리가 결과를 비운다.
+        if (this.lastSkillsResult) {
+            webview.postMessage(this.lastSkillsResult);
         }
         webview.postMessage({
             type: 'context_update' as any,
@@ -678,6 +696,11 @@ export class ChatController {
 
             case 'show_conversations':
                 this.showConversations?.();
+                break;
+
+            case 'skill_action':
+                // webview `/` 팝업의 "＋ 새 스킬 만들기"(skills-ui.html §06). 동작 이름만 받는다 — 해석은 확장이 한다.
+                if (typeof msg.action === 'string') this.skillAction?.(msg.action);
                 break;
         }
     }

@@ -52,6 +52,7 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
 | **재연결** | 세션 기록 동기화(턴 도중 태스크·확인응답 대기) | `session.transcript_sync.close()` — `finally`에서 `release()` **전에**(읽는 파일을 먼저 지우지 않게). 동기 함수다 — 종료 경로에 await를 늘리지 않는다 |
 | **재연결** | 복원 임시 파일 `.restore-<연결id>.part` | `Session.release()`(`restore_part`) — 복원 도중 끊긴 연결의 것. 비정상 종료로 남은 것은 기동 정리(`sweep_orphans`)가 지운다 |
 | **재연결** | 세션 id 소유 등록(`SessionRegistry`) | `registry.detach()` — `finally`의 **맨 끝**, `release()` 뒤. 퇴거를 기다리는 새 연결은 이것을 보고 복원을 시작한다. 앞당기면 새 연결이 막 복원한 파일을 옛 연결의 `release()`가 지운다 |
+| **재연결** | 내 스킬 세션 사본 `<SESSION_SKILLS_ROOT>/<연결id>/` | `UserSkills.release(skills_settled)` — `release()` 다음. ⚠ 동기화 태스크는 **취소하지 않고** `_cancel_once` 루프 뒤에 같은 `asyncio.wait`에 더한다(`to_thread`는 취소돼도 써서, 취소 후 지우면 디렉토리가 되살아난다). 판정은 실행 쪽(`settled`)과 **따로** — 묶으면 늦은 동기화가 트랜스크립트 회수까지 보류시킨다. 고정한 턴이 남아 있으면 보류(WARNING) — 다음 기동 sweep이 치운다 |
 | **재연결** | 부산물 디렉토리 `<CLAUDE_CONFIG_DIR>/projects/*/<세션id>/` (도구 결과 스풀 `tool-results/`·`subagents/`·`workflows/`) | `Session.release()` — 트랜스크립트와 **한 쌍**이다. 파일만 지우고 같은 이름의 디렉토리를 남기면 같은 성격의 데이터를 절반만 회수하게 된다(실측: 세션 1개 49MB) |
 
 ⚠ **실행 태스크는 한 번만 취소한다**(`handle()`의 `_cancel_once` — 중지·새로고침·퇴거·`finally`가 모두 거친다).
@@ -203,6 +204,9 @@ handler가 동기화를 거는 곳은 셋이고, 각각 이유가 있다 — 옮
   판정한다(skills-ui.html §08). 기본 스킬 재스캔(`_refresh_skills_safely`)은 매니페스트 읽기와 **동시에**(`asyncio.gather`) —
   직렬이면 핸드셰이크가 두 상한의 합만큼 늦어진다. 신원 게이트 뒤에서만 돈다. 카탈로그는 `WSHandler(…, skills)`로 주입된다
   (핸들러가 만들지 않는다 — `tests/test_server_load.py`가 고정).
+  내 스킬은 `config.user_skills`(+ `user_skill_limits`)로 광고한다 — 참일 때만 클라가 `skills_sync`를 보낸다. `skills_sync`는
+  연결의 동기화 태스크(`ws/skills_sync.UserSkills`)로 넘기고 곧바로 다음 프레임으로 간다(inline이면 그 접속의 `tool_result`·heartbeat가
+  밀린다). **`_restore_stop`을 부르지 않는다** — 복원을 끊는 것은 `user_message`·`session_reset`·복원 제어 프레임뿐이다.
 - **필드 추가만 한다.** 배포본이 없으면 키 자체를 넣지 않는다 — 구버전 확장은 모르는 필드를
   무시하므로 종전대로 동작하고, 새 확장은 "미게시"와 "구버전 서버"를 같은 모양으로 본다.
 - **읽기는 `_read_manifest_safely()`로.** 파일 IO는 `to_thread`, 시간 상한

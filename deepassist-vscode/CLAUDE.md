@@ -102,7 +102,7 @@
   정책 고정은 `test/chat-group-lock.test.js`. 단위 테스트는 **우리가 무엇을 부르는가**까지다 —
   잠금이 실제로 파일을 다른 그룹으로 보내는지는 실제 VSCode에서만 확인된다(설계 §08 통합 실측).
 
-## ⚠ 불변식: 스킬 — `/` 팝업 · 입력창 앞 칩 (`webview/chat/` · ADR-0014)
+## ⚠ 불변식: 스킬 — `/` 팝업 · 입력창 앞 칩 · 내 스킬 (`webview/chat/` · `src/skills/` · ADR-0014)
 
 진입점은 채팅 입력창의 `/` **하나**다(드롭다운 기각). 설계: [`docs/design/skills-ui.html`](../docs/design/skills-ui.html) §07·§10.
 - ⚠ **팝업은 서버 카탈로그(`session_init.skills`)만 그린다** — 그리고 id 접두가 `deepassist:`·`mine:`인 것만. CLI 내장 스킬은
@@ -117,6 +117,31 @@
 - 확장: `user_message.skill`은 **있을 때만**(`ws-client.sendPrompt`의 마지막 인자) · **원본 `auto`면 버린다**(자동 이어가기가 스킬을
   다시 돌리면 위임 도구 부수효과가 반복된다) · 버퍼 사용자 항목에 `skill?` · 설정 패널은 `skills_state`(보기 전용 — 여기서 고르지 않는다).
 - ⚠ 스킬 id 형식(`SKILL_ID_RE`)은 서버와 **복제**다 — `tests/test_skill_id_pair.py`가 대조한다.
+
+### 내 스킬 — PC 폴더 원본 → 서버 세션 사본 (`src/skills/`)
+
+원본은 확장 호스트가 도는 머신의 `gtas.skillsDir`(기본 `~/.deepassist/skills`, **`scope: machine`** — 리포의 `.vscode/settings.json`이
+리포 안 폴더를 가리키게 두면 그 파일이 서버로 가고 삭제가 리포 안에서 돈다)의 `<이름>/SKILL.md`다. 원격 개발이면 원격 홈이다.
+- ⚠ **원격 창에는 로컬 PC의 `gtas.skillsDir`가 새어 들어온다**(VSCode 1.137 실측 — 로컬 사용자 설정을 원격 확장의 스키마 등록 전에 읽어
+  `machine` 범위로 거르지 못한다). 그래서 `resolveSkillsDir`는 **이 호스트의 절대 경로가 아닌 값**을 버리고 기본 폴더로 가며 출력 채널에
+  남긴다(`skillsDirProblem`). 같은 계열 OS의 절대 경로는 구분할 수 없다 — 경위: [트러블슈팅](../memory/trouble_shootings/vscode-client.md).
+- ⚠ **서버가 광고할 때만 보낸다**(`session_init.config.user_skills === true` — 연결 단위). 끊기면 광고를 내리고 다음 `session_init`까지
+  보내지 않는다(`SkillsState.onConnection` — `onConnectionChange`는 콜백이 하나뿐이라 `extension.ts`의 기존 콜백에서 부른다).
+- ⚠ **가장 최근 읽기만 보낸다**(`SkillsState.gen`). 먼저 시작해 늦게 끝난 폴더 읽기가 더 큰 seq로 보내면 서버가 옛 집합을 최신으로
+  받는다(2026-10-11 구현 중 발견 — `test/skill-sync.test.js`). 결과는 마지막으로 보낸 seq보다 작으면 버린다.
+- ⚠ 컨트롤러가 들고 있는 마지막 결과(`lastSkillsResult`)는 **`session_init`에서 비운다** — 안 비우면 탭을 닫은 채 재접속한 뒤 이전
+  연결의 결과가 새 탭에 가서 `mine:*` 칩이 잘못 살아난다(V18). 다시 연 탭에는 `session_init` **뒤에** 보낸다.
+- ⚠ 사용자 스킬 규칙(`skill-rules.ts`)은 서버 `deepassist/skills.py`의 **사본**이다 — 바꾸면 서버와 공용 말뭉치
+  (`test/fixtures/skill-rules-corpus.json`)를 같은 커밋에서(`tests/test_skill_rules_pair.py` · `test/skill-rules.test.js`).
+- ⚠ 새 스킬·편집은 `editor-target.showFile(uri, { preview: false })`로만 연다 — `showTextDocument` 직접 호출은 채팅 탭을 덮는다.
+  삭제는 모달 확인 + 안전장치(직접 자식 · 이름 규칙 · 링크 아님 · SKILL.md 있음, `skill-folder.deleteSkill`)를 모두 통과할 때만.
+- 입구는 셋이다(같은 `SkillActions`): 명령 팔레트(`gtas.newSkill`·`gtas.importSkill`·`gtas.openSkillsFolder`) · 설정 패널 버튼 · `/` 팝업
+  바닥의 "＋ 새 스킬 만들기"(서버가 내 스킬을 받을 때만 보인다 — `skill_action`).
+- 와처(`RelativePattern(Uri, '**')`) + VSCode 저장 이벤트(`onDidSaveTextDocument`)로 동기화를 건다. 워크스페이스 밖 폴더 와처는 macOS
+  데스크톱과 Linux(Remote-SSH 확장 호스트)에서 실제로 발화했다(2026-10-11, 0.75초 안팎) — **Windows는 미확인**이라 저장 이벤트를 보강으로
+  둔다. ⚠ 저장 판정은 `isInsideDir`(`path.relative`)로 — 문자열 접두 비교는 Windows에서 `Uri.fsPath`의 소문자 드라이브 문자에 어긋나
+  보강이 한 번도 발화하지 않았다. 어느 쪽이든 다음 `session_init`이 전체를 다시 보낸다.
+- 템플릿의 `argument-hint` 값은 따옴표로 감싼다 — 맨 `[…]`은 YAML 배열이라 VSCode가 SKILL.md를 오류로 표시한다.
 
 ## ⚠ 불변식: 세션 기록은 클라가 보존한다 (`src/transcript/`)
 
@@ -188,7 +213,10 @@
   하지 않는다(기능 꺼짐의 CPU 비용 0). 화면 사본은 디스크에서 온 데이터다 — 되살리기는 항목을 검사하고
   `activate`에서 감싼다(손상된 한 줄이 기동 전체를 죽였다). 기동은 보존 정리를 기다리지 않는다(되찾기가 먼저).
   종료 시 `deactivate`가 **복원 대기를 먼저 끝내고**(`stopWaiting`) 마저 쓰고 잠금을 푼다(상한 4초).
-- **저장된 대화 목록**(Phase 4, v1.0.36, 설계 §27) — 명령 `gtas.showConversations` · 채팅 헤더 🗂. ⚠ **전환은 재시작 후
+- **저장된 대화 목록**(Phase 4, v1.0.36, 설계 §27) — 명령 `gtas.showConversations` · 채팅 헤더 🗂.
+  ⚠ **UI 진입점은 지금 꺼져 있다**(2026-10-11 사용자 요청 · 추후 재사용) — `src/features.ts`의 `CONVERSATION_LIST_ENABLED` 하나가
+  헤더 버튼(`index.html` 기본 `hidden` → `chat-panel.conversationsButton`) · 팔레트 노출(context key `gtas.conversationListEnabled`) ·
+  명령 가드를 함께 정한다. 기능 코드·저장소·서버 계약은 그대로다 — 다시 켤 때는 이 값과 `test/conversation-list-flag.test.js`의 기대값만. ⚠ **전환은 재시작 후
   이어가기와 같은 길이다**(`switchTo` → `replaceScreen` → 세션 리셋 + 재연결 → Phase 2 복원) — 서버 계약을 늘리지 말 것.
   지금 대화는 지우지 않고 닫아 남긴다. 화면 사본은 전환 전에 `flush`한다(저장이 스로틀이다). 턴·복원 중에는 열지 않는다.
   같은 워크스페이스의 대화만 이어간다(다른 프로젝트의 경로를 가리킨다). 고른 대화의 중단된 턴은 제안만(D17 ①).

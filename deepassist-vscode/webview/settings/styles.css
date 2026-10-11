@@ -184,3 +184,18 @@ body {
 #skills-status[hidden] { display: none; }
 .skills-group-label .field-hint { font-weight: 400; margin-left: 4px; display: inline; }
 #skills-howto { margin-top: 6px; }
+/* 내 스킬 — 상태 태그 · 편집/삭제 링크 · 버튼 줄. 좁은 사이드바에서 줄바꿈된다. */
+.skills-tag { font-size: 0.8em; white-space: nowrap; }
+.skills-tag.synced { color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); }
+.skills-tag.rejected, .skills-tag.invalid { color: var(--vscode-errorForeground); }
+.skills-tag.pending { opacity: 0.75; }
+.skills-tools { margin-left: auto; display: inline-flex; gap: 6px; flex: none; }
+.link-btn {
+    background: none; border: none; padding: 0; cursor: pointer; font-size: 0.85em;
+    color: var(--vscode-textLink-foreground);
+}
+.link-btn:hover { text-decoration: underline; }
+.skills-item-reason { color: var(--vscode-errorForeground); font-size: 0.85em; overflow-wrap: anywhere; }
+.skills-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.skills-actions .action-btn { width: auto; flex: 1 1 auto; margin-top: 0; }
+#skills-mine-status[hidden] { display: none; }

@@ -220,7 +220,7 @@ DeepAssist의 몫은 SDK에 넘길 옵션의 조립이며, 그 조립이 이 함
   <span class="where">deepassist/orchestrator.py <span class="sym">· Orchestrator.run</span>(핵심 골격)</span>
 <pre><code>session.begin_turn()
 if session.turn_skill is not None:                       # 사용자가 스킬을 골랐다면
-    reason = _skill_rejection(session)                   # 형식·목록 검사 — 통과하면 플러그인 경로를 정한다
+    reason = _skill_rejection(session)                   # 형식·목록 검사 — 통과하면 플러그인 경로를 정한다(내 스킬은 그 순간의 사본 버전을 이 턴에 고정)
     if reason is not None:
         await session.send(MT.ERROR, {"code": "skill_unknown", "message": reason})
         await self.finish_turn(session, result_payload)  # 빈 턴을 한 번 닫는다(입력창이 풀린다)

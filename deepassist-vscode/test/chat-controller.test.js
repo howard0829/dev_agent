@@ -529,3 +529,37 @@ test('턴 계수기에 스킬을 넘긴다 — 대화 제목이 /이름으로 �
     await tab.fire({ type: 'user_message', prompt: '본문', mode: 'agent', skill: 'deepassist:review' });
     assert.deepStrictEqual(noted[0], [false, 'agent', '본문', 'deepassist:review']);
 });
+
+// ── 내 스킬 동기화 결과(skills-ui.html S18 · V18) ──
+// 음성 대조(2026-10-11): session_init에서 저장된 결과를 비우지 않는 변이 → 둘째 테스트에서 이전 연결의 결과가 새 탭으로 간다.
+
+test('내 스킬 결과 — 다시 연 탭에 session_init 뒤로 보낸다', async () => {
+    const { ctl } = setup();
+    ctl.postMessage(INIT);
+    const RES = { type: 'skills_sync_result', payload: { seq: 1, ok: true, skills: [{ id: 'mine:pr' }], errors: [] } };
+    ctl.postMessage(RES);
+    const w = await openTab(ctl);
+    const t = w.types();
+    assert.ok(t.indexOf('session_init') < t.indexOf('skills_sync_result'), t.join(','));
+    assert.deepStrictEqual(w.last('skills_sync_result').payload, RES.payload);
+    assert.ok(!kinds(replay(w).history).includes('skills_sync_result'), '타임라인에 남기지 않는다(스냅샷 종류)');
+});
+
+test('내 스킬 결과 — 새 session_init 뒤에는 이전 연결의 결과를 보내지 않는다(V18)', async () => {
+    const { ctl } = setup();
+    ctl.postMessage(INIT);
+    ctl.postMessage({ type: 'skills_sync_result', payload: { seq: 1, ok: true, skills: [{ id: 'mine:pr' }], errors: [] } });
+    ctl.postMessage(INIT);                                   // 탭이 닫힌 채 재접속했다
+    const w = await openTab(ctl);
+    assert.ok(!w.types().includes('skills_sync_result'));
+});
+
+test('skill_action — 동작 이름을 확장에 넘긴다', async () => {
+    const { ctl } = setup();
+    const got = [];
+    ctl.setSkillAction((a) => got.push(a));
+    const w = await openTab(ctl);
+    await w.fire({ type: 'skill_action', action: 'new' });
+    await w.fire({ type: 'skill_action', action: 5 });
+    assert.deepStrictEqual(got, ['new']);
+});

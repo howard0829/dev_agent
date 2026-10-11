@@ -345,7 +345,18 @@ def _skill_rejection(session) -> str | None:
     if catalog is None or not catalog.enabled:
         return "이 서버에서는 스킬 기능이 꺼져 있습니다."
     if sid.startswith("mine:"):
-        return "이 서버는 아직 내 스킬을 받지 않습니다."
+        # 내 스킬 — 이 연결의 세션 사본(ws/skills_sync.UserSkills)만 본다. 통과하면 그 순간의 버전을 이 턴에 고정한다
+        # (턴 도중 동기화가 와도 이 턴은 옛 버전으로 끝나고, 회전이 그 버전을 지우지 않는다 — V12).
+        us = getattr(session, "user_skills", None)
+        if us is None:
+            return "이 서버는 내 스킬을 받지 않습니다."
+        if us.dir is None:
+            return "내 스킬 동기화가 아직 끝나지 않았습니다 — 잠시 뒤 다시 보내세요."
+        if not us.has(sid):
+            return (f"내 스킬에 없는 스킬입니다: /{shown} — 폴더에서 지웠거나 서버가 거부했습니다"
+                    f"(설정 패널의 내 스킬 목록 참조).")
+        session.turn_skill_plugin = us.pin()
+        return None
     path = catalog.plugin_path()
     if not catalog.has(sid) or path is None:
         return (f"서버에 없는 스킬입니다: /{shown} — 운영자가 바꿨을 수 있습니다. "

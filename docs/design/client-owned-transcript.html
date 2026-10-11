@@ -1373,6 +1373,8 @@
     <span class="kick">27 · Phase 4</span>
     <h2><a href="#s27" class="anchor">4단계 대화 목록 · 서버 노브 기본 켬 (2026-10-11 · v1.0.36)</a></h2>
     <p>저장된 대화를 골라 이어간다. 새 길을 만들지 않았다 — <b>전환은 재시작 후 이어가기(§24)와 같은 길</b>이다. 고른 대화를 활성 대화로 쥐고(잠금·포인터) 화면 사본을 바꾼 뒤 서버 세션을 새로 맺으면, 새 <code>session_init</code>이 Phase 2 복원으로 맥락을 되살린다. 서버는 바뀌지 않았다.</p>
+    <p><b>2026-10-11 · v1.0.39 — UI 진입점을 껐다</b>(사용자 요청, 추후 재사용). 채팅 헤더 🗂 버튼과 팔레트의 “DeepAssist: 대화 목록”을 숨기고 명령은 무동작으로 둔다.
+    기능 코드·대화 보존·재접속 복원·재시작 후 이어가기는 그대로다. 켜고 끄는 곳은 클라 <code>src/features.ts</code>의 <code>CONVERSATION_LIST_ENABLED</code> 하나다.</p>
     <h3>결정</h3>
     <div class="tablewrap">
       <table>

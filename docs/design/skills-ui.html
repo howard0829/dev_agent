@@ -169,9 +169,9 @@
     <div class="meta">
       <span class="tag"><b>범위</b> · 서버(<code>deepassist/</code>) + 클라(<code>deepassist-vscode/</code>)</span>
       <span class="tag"><b>SDK 전제</b> · claude-agent-sdk ≥ 0.2.160 + <code>ClaudeAgentOptions.plugins</code> 존재(기동 시 확인)</span>
-      <span class="tag"><b>배포</b> · 클라 version 1.0.37 → 1.0.38(서버 <code>__version__</code> 동반)</span>
+      <span class="tag"><b>배포</b> · 클라 version 1.0.37 → 1.0.38(1단계) → 1.0.39(2단계) · 서버 <code>__version__</code> 동반</span>
       <span class="tag"><b>대조 기준</b> · <code>main</code> 9a11e57 (클라 v1.0.37 · 세션 기록 Phase 0~4 반영)</span>
-      <span class="tag"><b>Status</b> · 0단계·<b>1단계 구현 완료</b>(클라 v1.0.38) · 2단계(내 스킬) 미착수</span>
+      <span class="tag"><b>Status</b> · 0단계·1단계(클라 v1.0.38)·<b>2단계 구현 완료</b>(클라 v1.0.39)</span>
     </div>
   </header>
 
@@ -320,7 +320,7 @@
           <tr><td>D4</td><td><b>선택한 스킬은 입력창 안 맨 앞의 칩.</b> textarea에 <code>text-indent</code>를 칩 너비만큼 주어 <b>첫 줄만</b> 비운다. 칩은 textarea 스크롤을 따라 움직이고(<code>scrollTop</code> 동기화 + 래퍼가 잘라냄) 이름은 말줄임 — 고정하면 120px을 넘겨 스크롤될 때 다른 줄을 덮는다(§10). 칩 아래 한 줄로 설명·인자 힌트. 본문은 인자.</td><td><em>기각: <code>/name </code> 텍스트로 남김.</em> 지워지거나 밀리고, 첨부가 앞에 붙는 서버 구조와 충돌하며, 사본에 구조적으로 남지 않는다. <em>기각: <code>padding-left</code>.</em> 모든 줄이 밀린다. <em>예비안: 입력창 위 별도 줄.</em> 겹침 문제가 없지만 “입력 줄 앞”이 아니다 — 스크롤 동기화가 실제 VSCode에서 불안정하면 이쪽으로 내린다.</td></tr>
           <tr><td>D5</td><td><b>칩의 수명은 메시지 하나이고, 입력 본문과 같은 규칙을 따른다.</b> webview <code>submitPrompt()</code>가 <code>true</code>일 때(기존 D15 게이트 통과)만 본문과 칩을 함께 비운다. 게이트에 막히면 둘 다 남는다. 확장에서 보내기가 실패하는 경합은 기존 <code>noteDisconnected</code> 경로가 그 턴을 끊김으로 닫는다 — 본문과 마찬가지로 칩은 복원하지 않는다.</td><td><em>기각(개정 3): <code>send_ack</code> 신설.</em> 이미 webview가 연결·복원·<code>session_ready</code>로 전송을 막고, 남은 경합은 기존 경로가 닫는다. 확인 메시지를 더하면 상태가 하나 늘 뿐 본문과 칩의 규칙이 갈린다. <em>기각: sticky.</em> 전환을 잊고 다른 질문을 스킬로 보낸다.</td></tr>
           <tr><td>D6</td><td><b>기본 스킬은 운영자가 서버의 전용 폴더 하나에 둔다.</b> <code>DEEPASSIST_SKILLS_DIR</code>(플러그인 레이아웃, 네임스페이스 <code>deepassist</code>). 출고 상태는 <code>plugin.json</code>만 있는 빈 폴더(= 기본 스킬 0개, 동작 변화 없음). 점검 명령·기동 로그·health로 확인하고, 접속 시 mtime 재스캔으로 <b>재기동 없이</b> 반영한다. UI는 <b>기본 · 읽기 전용</b>.</td><td><em>기각: UI에서 기본 스킬 편집.</em> 한 사람의 편집이 모든 사용자에게 가는 공유 자원 변경이고, 인증 없는 서버에 쓰기 API를 연다. <em>기각: 리포에 예제 스킬 동봉.</em> 출고 즉시 전원의 <code>/</code> 목록이 바뀐다.</td></tr>
-          <tr><td>D7</td><td><b>사용자 스킬의 원본은 PC, 서버는 세션 사본(버전 디렉토리).</b> 클라 폴더 <code>gtas.skillsDir</code>(기본 <code>~/.deepassist/skills</code>)의 <code>&lt;이름&gt;/SKILL.md</code>. 클라가 <code>session_init</code> 직후와 변경 시 <code>skills_sync</code>로 전체 집합을 보내고, 서버는 <code>&lt;ROOT&gt;/&lt;session.id&gt;/v&lt;seq&gt;/</code>에 새 버전으로 쓴다. <code>run()</code>이 시작 때 <code>turn_skills_dir</code>를 고정하고, 옛 버전은 동기화 태스크 끝에서 지운다(새 버전 + 진행 중인 턴의 버전만 남김). 연결이 끝나면 세션 디렉토리 전체 회수.</td><td><em>기각: 서버의 사번별 디렉토리.</em> 원본이 PC라는 요구와 다르고, 사번은 인증이 아니다. <em>기각: 워크스페이스 <code>.claude/skills</code> 동기화.</em> 워크스페이스마다 스킬이 달라지고 클라 OS 경로가 서버로 들어온다. <em>기각: 한 디렉토리 제자리 교체.</em> 파일 단위로만 원자적이라 SDK 스폰과 겹치면 반쪽 집합이 된다.</td></tr>
+          <tr><td>D7</td><td><b>사용자 스킬의 원본은 PC, 서버는 세션 사본(버전 디렉토리).</b> 클라 폴더 <code>gtas.skillsDir</code>(기본 <code>~/.deepassist/skills</code>)의 <code>&lt;이름&gt;/SKILL.md</code>. 클라가 <code>session_init</code> 직후와 변경 시 <code>skills_sync</code>로 전체 집합을 보내고, 서버는 <code>&lt;ROOT&gt;/&lt;session.id&gt;/v&lt;n&gt;/</code>에 새 버전으로 쓴다. <code>run()</code>이 시작 때 <code>turn_skills_dir</code>를 고정하고, 옛 버전은 동기화 태스크 끝에서 지운다(새 버전 + 진행 중인 턴의 버전만 남김). 연결이 끝나면 세션 디렉토리 전체 회수.</td><td><em>기각: 서버의 사번별 디렉토리.</em> 원본이 PC라는 요구와 다르고, 사번은 인증이 아니다. <em>기각: 워크스페이스 <code>.claude/skills</code> 동기화.</em> 워크스페이스마다 스킬이 달라지고 클라 OS 경로가 서버로 들어온다. <em>기각: 한 디렉토리 제자리 교체.</em> 파일 단위로만 원자적이라 SDK 스폰과 겹치면 반쪽 집합이 된다.</td></tr>
           <tr><td>D8</td><td><b>사용자 스킬 추가·편집은 파일 + VSCode 에디터.</b> 설정 패널의 <b>새 스킬</b>은 이름·설명을 입력받아 템플릿을 만들고 <code>editor-target.showFile</code>로 연다. <b>가져오기</b>는 고른 SKILL.md/폴더를 미리 검사한 뒤 복사한다. 저장 = 파일 저장, 와처가 동기화를 건다. 서버 연결 없이도 만들 수 있다(다음 접속에 동기화).</td><td><em>기각: 패널 안 폼 편집기.</em> 원본이 파일인데 편집 경로가 둘이 된다. <em>기각: <code>vscode.window.showTextDocument</code> 직접 호출.</em> 채팅 탭을 덮는다(클라 CLAUDE.md).</td></tr>
           <tr><td>D9</td><td><b>와이어는 추가만, <code>user_message.skill</code>은 값이 있을 때만 싣는다.</b> 스킬 없는 전송의 payload는 바이트 단위로 종전과 같다. 서버는 <code>payload.get("skill")</code>로 읽으므로 생략과 <code>null</code>을 같게 본다.</td><td><em>기각(개정 3): 항상 <code>skill: null</code>.</em> 동작은 같지만 “스킬 없는 턴은 오늘과 같다”를 검증할 때 예외가 하나 생긴다.</td></tr>
           <tr><td>D10</td><td><b>모르는 스킬 id는 <code>run()</code> 안에서 거절하고 빈 턴을 한 번 닫는다.</b> <code>begin_turn()</code> → <code>error(code=skill_unknown)</code> → <code>finish_turn()</code>, 바깥 <code>try</code> <b>안</b>에서(<code>MissingCredential</code> 분기와 같은 모양 — <code>try</code> 밖이면 조회 예외가 종료 통지 없이 태스크를 죽인다). 카탈로그는 캐시만 본다. 부하 게이지 짝·세션 기록 완료 콜백도 그대로 돈다. (<code>sdk_missing</code>은 error → <code>begin_turn</code> 순이지만 결과는 같다.)</td><td><em>기각: 턴을 열지 않는다.</em> 클라는 전송 전에 턴을 연다 — <code>agent_complete</code> 없이는 입력창이 잠긴다. <em>기각: 그냥 보냄.</em> SDK가 일반 메시지로 삼켜 턴을 태운다.</td></tr>
@@ -346,7 +346,7 @@
         <span class="arrow">→</span>
         <div class="node cli"><span class="who">확장</span><span class="what">PC 폴더 읽기 → <code>skills_sync</code></span><small>플래그 없으면 구 서버 — 보내지 않음</small></div>
         <span class="arrow">→</span>
-        <div class="node srv"><span class="who">서버</span><span class="what">allowlist → <code>v&lt;seq&gt;</code> 구체화 → <code>skills_sync_result</code></span><small>세션 태스크 · to_thread</small></div>
+        <div class="node srv"><span class="who">서버</span><span class="what">allowlist → <code>v&lt;n&gt;</code> 구체화 → <code>skills_sync_result</code></span><small>세션 태스크 · to_thread</small></div>
         <span class="arrow">→</span>
         <div class="node cli"><span class="who">webview</span><span class="what">카탈로그 보관 → <code>/</code> 팝업</span><small>기본 · 내 스킬 배지</small></div>
       </div>
@@ -372,7 +372,7 @@
       <li><b>서버 기동.</b> <code>lifespan</code>에서 ① <code>skills.sdk_supports_plugins()</code>(없으면 WARNING + <code>skills_enabled=False</code>) ② <code>SESSION_SKILLS_ROOT</code> sweep(안전장치 §09) ③ 기본 스킬 스캔 → <code>app.state.skill_catalog</code>. 기동 로그 한 줄: “기본 스킬 N개 (경로) · 경고 W · 오류 E”.<span class="sub">스캔 실패는 기동을 막지 않는다 — 카탈로그 0개 + WARNING.</span></li>
       <li><b>접속.</b> handler가 <code>session_init</code>을 만들 때 카탈로그 객체에 mtime 재스캔을 요청한다(<code>to_thread</code> · 시간 상한 · 예외 격리 — <code>_read_manifest_safely()</code>와 같은 방식). <code>skills</code>에 기본 목록, <code>config.user_skills</code>에 동기화 수락 여부.<span class="sub">재스캔이 늦거나 실패하면 직전 캐시로 <code>session_init</code>을 먼저 보낸다.</span></li>
       <li><b>확장 — 동기화.</b> <code>config.user_skills === true</code>일 때만 <code>gtas.skillsDir</code>의 <code>*/SKILL.md</code>를 읽어 <code>skills_sync {seq, skills}</code>. 폴더 와처(500ms 디바운스)가 변경마다 전체 집합을 다시 보낸다. 결과의 <code>seq</code>가 마지막으로 보낸 것보다 작으면 버린다.</li>
-      <li><b>서버 — 구체화.</b> handler는 <code>skills_sync</code>를 inline으로 처리하지 않고 세션의 동기화 태스크로 넘긴다(한 번에 하나, 대기 중인 요청은 최신 하나만). 태스크가 <code>to_thread</code>에서 검사 → <code>v&lt;seq&gt;.part</code>에 쓰기 → <code>os.replace</code> → 파싱 → <code>Session.user_skills_dir</code> 교체 → 옛 버전 회전 → <code>skills_sync_result</code>.</li>
+      <li><b>서버 — 구체화.</b> handler는 <code>skills_sync</code>를 inline으로 처리하지 않고 세션의 동기화 태스크로 넘긴다(한 번에 하나, 대기 중인 요청은 최신 하나만). 태스크가 <code>to_thread</code>에서 검사 → <code>v&lt;n&gt;.part</code>에 쓰기 → <code>os.replace</code> → 파싱 → <code>Session.user_skills_dir</code> 교체 → 옛 버전 회전 → <code>skills_sync_result</code>.</li>
       <li><b>webview — 선택.</b> 첫 글자 <code>/</code>에서 팝업(§07). 고르면 <code>/토큰</code>이 지워지고 칩이 앉는다. 본문은 인자다.</li>
       <li><b>전송.</b> <code>send()</code> 가드가 “본문도 칩도 없으면 return”으로 바뀐다. <code>submitPrompt(prompt, mode, false, skill)</code> → <code>beginTurn(…, skill)</code> → <code>user_message{…, skill}</code>. 게이트가 <code>true</code>를 돌려줄 때만 본문과 칩을 비운다(D5).</li>
       <li><b>run().</b> <code>update_from_user_message</code>가 <code>turn_skill</code>을 payload로 덮어쓴다(매 턴 갱신 — <code>begin_turn</code>에서 비울 상태가 아니다). <code>begin_turn()</code> 직후 카탈로그 캐시(기본 + 이 세션의 <code>mine</code> — 재스캔하지 않는다)를 보고, 바깥 <code>try</code> 안에서 없으면 <code>error(skill_unknown)</code> → <code>finish_turn()</code>(D10). 있으면 <code>turn_skills_dir</code>를 고정한다.</li>
@@ -400,7 +400,7 @@ skills/
 <pre class="code"><span class="k">---</span>
 name: code-review
 description: 변경 파일을 사내 리뷰 체크리스트로 점검한다
-argument-hint: [파일 또는 범위]
+argument-hint: "[파일 또는 범위]"
 disable-model-invocation: true      <span class="c"># 권장 — 같은 플러그인의 다른 스킬 턴에 설명이 실리지 않는다</span>
 <span class="k">---</span>
 <span class="c"># 본문. $ARGUMENTS 에 칩 뒤의 입력(첨부 블록 포함)이 들어온다.</span>
@@ -474,7 +474,7 @@ disable-model-invocation: true      <span class="c"># 권장 — 같은 플러�
 <pre class="code"><span class="k">---</span>
 name: &lt;이름&gt;
 description: &lt;입력한 설명 — / 목록에 한 줄로 보인다&gt;
-argument-hint: [인자 설명]
+argument-hint: "[인자 설명]"      <span class="c"># 따옴표 — 맨 […]은 YAML 배열이라 VSCode가 오류로 표시한다</span>
 disable-model-invocation: true
 <span class="k">---</span>
 <span class="c"># 이 스킬이 할 일을 적는다. 칩 뒤에 입력한 내용은 $ARGUMENTS 로 들어온다.</span>
@@ -537,7 +537,7 @@ disable-model-invocation: true
         <tbody>
           <tr><td><code>session_init</code></td><td>S→C</td><td><code>skills: [항목]</code> · <code>config.user_skills: bool</code> · <code>config.user_skill_limits: {max_bytes, max_count}</code></td><td>필드 추가. 항목 = <code>id</code> · <code>name</code> · <code>description</code> · <code>argument_hint</code> · <code>source</code>(<code>"default"</code>). 접속 시점엔 기본만. 스킬 기능이 꺼져 있으면(<code>plugins</code> 미지원·폴더 미설정) <code>skills: []</code>. <b><code>skills</code> 키의 부재가 구 서버의 신호</b>다 — 그래서 꺼져 있어도 키를 싣는다(“꺼지면 키 없음” 관례의 의도적 예외). 상한은 클라 미리 검사가 쓴다(노브와 클라 사본이 갈리지 않게 — <code>transcript.handshake_fields</code>와 같은 방식)</td></tr>
           <tr><td><code>skills_sync</code></td><td>C→S</td><td><code>seq</code> · <code>skills: [{name, content}]</code></td><td>신규. 전체 집합. <code>content</code>는 UTF-8(CRLF·BOM 허용). 빈 배열 = 내 스킬 전부 제거. 총량 ≤ 50 × 64KB(UTF-8 바이트). <code>\t\r\n</code> 밖의 제어 문자를 거부하므로 이스케이프는 최대 2배 — <code>WS_MAX_SIZE</code> 16MB 안(서버 import 시점 검사). 클라는 직렬화 크기를 보내기 전에 본다. <code>config.user_skills === true</code>일 때만, 전용 <code>sendSkillsSync()</code>로 보낸다(<code>send()</code>는 payload에 <code>id</code>를 끼운다)</td></tr>
-          <tr><td><code>skills_sync_result</code></td><td>S→C</td><td><code>seq</code> · <code>ok</code> · <code>skills</code>(합친 카탈로그) · <code>errors: [{name, reason}]</code></td><td>신규. 항목에 <code>source:"default"|"user"</code>. 클라는 마지막 <code>seq</code>보다 작은 결과를 버린다. 디스크 실패는 <code>ok:false</code> + 기본만</td></tr>
+          <tr><td><code>skills_sync_result</code></td><td>S→C</td><td><code>seq</code> · <code>ok</code> · <code>skills</code>(합친 카탈로그) · <code>errors: [{name, reason}]</code></td><td>신규. 항목에 <code>source:"default"|"user"</code>. 클라는 마지막 <code>seq</code>보다 작은 결과를 버린다. 디스크 실패는 <code>ok:false</code> + 직전 버전 그대로(구현 정정 — §12 2단계 ③)</td></tr>
           <tr><td><code>user_message</code></td><td>C→S</td><td><code>skill?: string</code></td><td>필드 추가, <b>값이 있을 때만</b>(D9). 본문 <code>prompt</code>가 인자(빈 문자열 허용). <code>auto</code> 메시지에는 싣지 않는다(D13)</td></tr>
           <tr><td><code>error</code></td><td>S→C</td><td><code>code: "skill_unknown"</code></td><td>기존 타입. <code>busy</code>처럼 코드를 명시해 직접 보낸다 — <code>_ERROR_HINTS</code>(SDK 오류 문구 분류)에는 넣지 않는다. 뒤따라 <code>agent_complete</code>가 반드시 온다</td></tr>
         </tbody>
@@ -557,7 +557,7 @@ disable-model-invocation: true
         <thead><tr><th>env</th><th>기본</th><th>뜻</th></tr></thead>
         <tbody>
           <tr><td><code>DEEPASSIST_SKILLS_DIR</code></td><td>리포 <code>skills/</code></td><td>기본 스킬 폴더(§05). 출고 폴더에는 <code>plugin.json</code>만 둔다(= 0개). ⚠ <b>빈 값은 “미설정”</b>이다 — <code>start.sh</code>가 빈 줄도 export하는 리포 관용구(<code>CLIENT_DIST_DIR</code>와 같다, 1단계 구현 때 정정). 기본 스킬을 없애려면 폴더의 스킬을 지운다</td></tr>
-          <tr><td><code>DEEPASSIST_SESSION_SKILLS_ROOT</code></td><td>빈값(= 내 스킬 꺼짐)</td><td>세션 사본 루트. <code>&lt;root&gt;/&lt;session.id&gt;/v&lt;seq&gt;/</code>. 비면 <code>config.user_skills=false</code>. 안전장치: <code>SKILLS_DIR</code>·<code>AGENT_CWD</code>·<code>HOME</code>·<code>CLAUDE_CONFIG_DIR</code>·<code>/</code>와 같거나 그 조상이면 기동 시 WARNING + 내 스킬 꺼짐(기동은 계속)</td></tr>
+          <tr><td><code>DEEPASSIST_SESSION_SKILLS_ROOT</code></td><td>빈값(= 내 스킬 꺼짐)</td><td>세션 사본 루트. <code>&lt;root&gt;/&lt;session.id&gt;/v&lt;n&gt;/</code>. 비면 <code>config.user_skills=false</code>. 안전장치: <code>SKILLS_DIR</code>·<code>AGENT_CWD</code>·<code>HOME</code>·<code>CLAUDE_CONFIG_DIR</code>·<code>/</code>와 같거나 그 조상이면 기동 시 WARNING + 내 스킬 꺼짐(기동은 계속)</td></tr>
           <tr><td><code>DEEPASSIST_USER_SKILL_MAX_BYTES</code> · <code>_MAX_COUNT</code></td><td>64KB · 50</td><td>동기화 상한(<b>UTF-8 바이트</b>). 넘는 항목은 <code>errors</code>로 거부(조용히 자르지 않는다). import 시점에 <code>max_count × max_bytes × 2 + 여유</code>가 <code>WS_MAX_SIZE</code> 안인지 검사하고, 넘으면 ERROR와 함께 낮춘다(<code>_fit_restore_frames</code>와 같은 방식 — 프레임 1009 거절은 재접속마다 같은 동기화를 다시 보내는 무한 반복이 된다). 값은 <code>session_init</code>으로 클라에 알린다(§08)</td></tr>
           <tr><td><code>DEEPASSIST_SKILLS</code></td><td><code>all</code></td><td>의미 유지 — 로드된 스킬 중 허용 범위. <b>빈값이면 스킬 기능 전체를 끈다</b>(카탈로그 0개 — <code>skills_option()</code>이 <code>[]</code>를 넘기는 상태에서 스킬 턴을 열지 않는다). 목록형(<code>a,b</code>)이면 기본 카탈로그도 같은 목록으로 거른다. 실측: 목록은 <code>deepassist:a</code>·<code>a</code> 모두 받아들여지고 사용자 디스패치(<code>mine:*</code> 포함)를 거르지 않는다. ⚠ 목록형·빈값은 내장 스킬의 노출·호출도 바꾼다(목록형이면 내장 목록 system-reminder가 사라진다) — 기본 <code>all</code>을 유지해 내장 스킬을 현상 유지한다(D14). 바꾸는 것은 운영자의 명시적 선택이다. <code>.env.sample</code> 주석을 “발견 경로는 <code>plugins</code>, 스킬 턴에만”으로 고친다</td></tr>
         </tbody>
@@ -570,8 +570,8 @@ disable-model-invocation: true
       <li><code>scan_plugin(path, namespace) -&gt; ScanResult(metas, warnings, errors)</code>: 디렉토리 나열 + 파싱 + §05 점검 규칙. 실패 항목은 제외하고 사유를 남긴다.</li>
       <li><code>class SkillCatalog</code>(<code>app.state</code> 소유 — 모듈 전역 금지): 기본 스킬 스냅샷(<b>불변 객체를 통째로 교체</b> — 루프가 읽는 동안 스레드가 갱신한다). <code>refresh()</code>는 <code>to_thread</code>에서 mtime 재스캔하고, 동시 재스캔은 <code>threading.Lock.acquire(blocking=False)</code>로 막아 실패하면 캐시를 쓴다(시간 초과된 <code>to_thread</code>가 기본 스레드 풀을 막힌 스레드로 채우지 않게). <code>has(id)</code>·<code>snapshot()</code>·<code>health()</code>는 <b>IO 없이 캐시만</b> 본다.</li>
       <li><code>validate_user_skill(name, content) -&gt; reason | None</code>: 이름 <code>^[a-z0-9][a-z0-9-]{0,47}$</code>(소문자만 — Windows 대소문자 무시 충돌 방지) · UTF-8 바이트 크기 · <b><code>\t\r\n</code> 밖의 C0 제어 문자 거부</b>(JSON에서 6배로 이스케이프돼 프레임 상한 계산이 깨진다) · allowlist(D12).</li>
-      <li><code>materialize(root, session_id, seq, skills) -&gt; (dir, metas, errors)</code>: <code>v&lt;seq&gt;.part</code>에 <code>skills/&lt;name&gt;/SKILL.md</code> + <code>.claude-plugin/plugin.json</code>(<code>name: "mine"</code>) + 서버 표식을 쓴 뒤 <code>os.replace</code>로 <code>v&lt;seq&gt;</code> — 집합 단위로 원자적. <code>session_id</code> 세그먼트 검사.</li>
-      <li><code>rotate(session_dir, keep)</code> · <code>remove_session(root, session_id)</code> · <code>sweep(root)</code>: sweep은 이름이 32자리 hex이고 서버 표식이 있는 자식만 지우며, <b>인스턴스 잠금(<code>app.state.instance_lock</code>)을 쥔 인스턴스만</b> 돈다 — 같은 <code>.env</code>로 뜬 다른 인스턴스(개발·스테이징)의 살아 있는 세션 디렉토리를 지우지 않게(2026-10-11 <code>transcript_restore.prepare_at_startup</code>과 같은 교훈).</li>
+      <li><code>materialize(root, session_id, version, accepted) -&gt; dir</code>(검사는 <code>validate_sync</code>가 먼저 — 버전 번호는 서버가 매긴다, §12 2단계 ②): <code>v&lt;n&gt;.part</code>에 <code>skills/&lt;name&gt;/SKILL.md</code> + <code>.claude-plugin/plugin.json</code>(<code>name: "mine"</code>) + 서버 표식을 쓴 뒤 <code>os.replace</code>로 <code>v&lt;n&gt;</code> — 집합 단위로 원자적. <code>session_id</code> 세그먼트 검사.</li>
+      <li><code>rotate(session_dir, keep)</code> · <code>remove_session(root, session_id)</code> · <code>sweep(root)</code>: sweep은 이름이 32자리 hex이고 서버 표식이 있는 자식만 지우며, <b>루트 잠금(루트 자체의 <code>.deepassist-instance.lock</code> — 구현 정정, §12 2단계 ①)을 쥔 인스턴스만</b> 돈다 — 같은 <code>.env</code>로 뜬 다른 인스턴스(개발·스테이징)의 살아 있는 세션 디렉토리를 지우지 않게(2026-10-11 <code>transcript_restore.prepare_at_startup</code>과 같은 교훈).</li>
       <li><code>sdk_supports_plugins() -&gt; bool</code>: <code>ClaudeAgentOptions.__dataclass_fields__</code>에 <code>plugins</code>가 있는가. SDK 지연 import는 함수 안, <code>ImportError</code>·<code>AttributeError</code>는 <code>False</code>(테스트 <code>conftest.py</code>의 SDK 스텁에는 <code>ClaudeAgentOptions</code>가 없다). 참고: 로컬 0.1.50에도 <code>plugins</code> 필드가 있어(<code>skills</code> 필드는 없다) 하한 0.2.160에서는 사실상 항상 참이다 — 확인은 무해한 안전장치로 남긴다.</li>
       <li><code>main()</code>: <code>python -m deepassist.skills check [DIR]</code>. SDK 없이 돈다.</li>
     </ul>
@@ -769,7 +769,8 @@ disable-model-invocation: true
       <li><b>0단계 — 판별 수단.</b> <span class="chip server">구현됨 2026-10-11</span> ① <code>_translate</code>가 <code>init</code>의 스킬 이름 · 슬래시 명령 수 · 플러그인 이름을 INFO 한 줄로 턴당 1회 남긴다(<code>orchestrator._log_cli_skills</code>, 턴 플래그 <code>Session.turn_logged_cli_skills</code> — <code>begin_turn</code>이 내린다 · <code>tests/test_cli_skills_log.py</code>, 음성 대조 4/4 실패). ② 판별 하네스 <code>tools/harness/skills_phase0.py</code> — 리포의 하네스 관례(<code>tools/harness/</code>)를 따라 설계의 <code>tools/probe_settings_leak.sh</code> 대신 이 이름으로 두었다. 실제 <code>_build_options()</code> + 프로세스 안 가짜 API + 가짜 HOME의 미끼 settings로 V0·V1·V2(음성 대조 포함)·V3·D2·D10·S22를 판정하고, 종료 코드 0/1/2(통과/실패/판별 불가)를 낸다. SDK·CLI를 올릴 때마다 다시 돌린다. 서버 변경만 — 클라 무변경.<span class="sub">관문 결과(2026-10-11): ① 로컬 macOS(SDK 0.2.165 · CLI 2.1.294) 전부 통과. ② <b>운영 서버 유사 환경</b> — Ubuntu 22.04.5 · x86_64(colima VM + Rosetta) · Python 3.10.12 · <code>requirements.txt</code> 설치(SDK 0.2.165 · Linux CLI 2.1.294) · 비root 사용자: 하네스 전부 통과(V2 음성 대조 포함, 종료 코드 0), 서버 테스트 810 passed(SDK 의존 테스트 포함, Node 설치 시 — 없으면 클라 게시 테스트 7건만 <code>node</code> 부재로 실패). <b>1단계 진행 가능.</b> 운영 서버 설치본에서의 재실행은 서버에 접근할 수 있을 때 같은 명령으로 한다 — 판정이 다르면 1단계 배포를 멈춘다.</span></li>
       <li><b>1단계 — 운영자 기본 스킬 + <code>/</code> 팝업 + 칩.</b> <code>skills.py</code>(점검 명령 포함) · 기동 확인 · <code>_plugins_option</code> · <code>session_init.skills</code> · <code>run()</code> 거절 경로 · <code>user_message.skill</code> · 팝업 · 칩 · 말풍선 배지 · placeholder 조립 · 설정 패널의 기본 스킬 목록 · 운영 문서. 출고 폴더는 비어 있으므로 배포만으로는 아무에게도 변화가 없다 — 운영자가 스킬을 넣는 순간부터 보인다.<span class="sub">V1 · V3 · V5 · V7 · V9 · V10 · V14 · V15 실측. 사용자 스킬 없음(<code>SESSION_SKILLS_ROOT</code> 빈값).</span>
       <span class="sub"><span class="chip server">구현됨 2026-10-11 · 클라 v1.0.38</span> 1-1~1-7 순서대로, 스텝마다 실동작 검증과 부작용 점검을 거쳤다 — 아래 “1단계 구현 기록”.</span></li>
-      <li><b>2단계 — 내 스킬(PC 원본 + 동기화 + 추가 UI).</b> <code>src/skills/</code> · <code>skills_sync</code> · 서버 구체화·회전·회수·sweep · allowlist · 설정 패널 내 스킬 영역(새 스킬·가져오기·편집·삭제) · 명령 3개 · 재접속 칩 대조. 운영자가 <code>SESSION_SKILLS_ROOT</code>를 채워 켠다.<span class="sub">V4 · V6 · V8 · V11 · V12 · V13 · V16 · V17 · V18 실측.</span></li>
+      <li><b>2단계 — 내 스킬(PC 원본 + 동기화 + 추가 UI).</b> <code>src/skills/</code> · <code>skills_sync</code> · 서버 구체화·회전·회수·sweep · allowlist · 설정 패널 내 스킬 영역(새 스킬·가져오기·편집·삭제) · 명령 3개 · 재접속 칩 대조. 운영자가 <code>SESSION_SKILLS_ROOT</code>를 채워 켠다.<span class="sub">V4 · V6 · V8 · V11 · V12 · V13 · V16 · V17 · V18 실측.</span>
+      <span class="sub"><span class="chip server">구현됨 2026-10-11 · 클라 v1.0.39</span> 2-1~2-7 순서대로, 스텝마다 실동작 검증과 부작용 점검을 거쳤다 — 아래 “2단계 구현 기록”.</span></li>
     </ol>
 
     <h3>1단계 작업 순서 (커밋 단위)</h3>
@@ -807,6 +808,70 @@ disable-model-invocation: true
     </div>
     <p><b>구현하며 설계와 달라진 것</b>: ① 빈 <code>DEEPASSIST_SKILLS_DIR</code>는 “꺼짐”이 아니라 리포 기본 폴더(리포 관용구). ② 기동 로직은 <code>main.py</code>가 아니라 <code>skills.build_catalog()</code> — 테스트 환경의 fastapi 스텁에서 <code>main</code>을 import할 수 없다. ③ <code>/</code> 팝업 바닥의 “＋ 새 스킬 만들기”는 내 스킬과 함께 2단계로 미뤘다. ④ frontmatter의 <code>␠#</code> 줄 끝 주석을 YAML처럼 버린다 — 운영 가이드 예시를 쓰다 발견했다(CLI는 진짜 YAML로 읽어 이름 대조가 갈릴 뻔했다). ⑤ 스킬 id 형식이 서버·채팅 webview·설정 패널 세 곳에 복제돼 대조 테스트(<code>tests/test_skill_id_pair.py</code>)를 더했다.</p>
     <p><b>미확인</b>: 운영 서버 설치본에서의 하네스 재실행 · 실제 VSCode 확장 호스트에서의 칩·팝업(CSP 포함 — 헤드리스 Chrome으로 실물 레이아웃만 확인) · 실제 LLM이 스킬 본문을 따르는지.</p>
+
+    <h3>2단계 구현 기록 (2026-10-11 · 클라 v1.0.39)</h3>
+    <p>서버를 먼저 끝까지 넣고 클라를 붙였다. 서버만 배포돼도 노브(<code>DEEPASSIST_SESSION_SKILLS_ROOT</code>)가 비어 있으면 <code>session_init</code>이
+    1단계와 같고, 켜도 클라가 광고를 볼 때까지 아무것도 오지 않는다. 검증 환경은 1단계와 같다(Ubuntu 22.04 · x86_64 · Python 3.10 컨테이너의
+    실제 서버·CLI + 가짜 LLM, 맥의 실제 확장 모듈 번들, 헤드리스 Chrome).</p>
+    <div class="tablewrap">
+      <table class="k1">
+        <thead><tr><th>스텝</th><th>범위</th><th>실동작 검증</th><th>부작용 점검</th></tr></thead>
+        <tbody>
+          <tr><td>2-1 서버 기반</td><td>노브 3종 · 프레임 상한 맞춤(<code>_fit_user_skill_frame</code>) · <code>validate_user_skill</code>/<code>validate_sync</code> · <code>materialize</code> · <code>rotate</code> · <code>remove_session</code> · <code>sweep</code> · <code>user_root_problem</code> · 루트 잠금 · <code>build_catalog</code>의 루트 준비</td>
+            <td>세션 사본을 실제 CLI에 넘겨 <code>mine:*</code>로 로드·디스패치(여러 줄 인자 · BOM·CRLF) · allowlist 거부 스킬은 사본에 없음 · 회전 뒤 새 본문 · 회수 뒤 디렉토리 없음 · 미끼 settings 요청 0건(V8 · V17 일부)</td>
+            <td>배선 없음 — 서버 테스트 877 통과. 신규 30건은 규칙별 변이 5종에서 각각 실패</td></tr>
+          <tr><td>2-2 서버 배선</td><td><code>skills_sync</code>/<code>skills_sync_result</code> · <code>ws/skills_sync.UserSkills</code>(연결 단위) · 핸드셰이크 광고 · 수신 분기 · finally 회수 판정 분리</td>
+            <td>실서버+실제 WS: 노브를 비우면 <code>session_init</code>이 1단계 서버와 같음 · 켜면 <code>user_skills</code>·<code>user_skill_limits</code>만 더해짐 · 50개×64KB(3.27MB, 한글 위주) 동기화 30ms, 그동안 다른 접속의 ping 왕복 최대 6.5ms(중앙 0.7ms) · A를 끊으면 A의 사본만 사라짐 · 같은 루트의 두 번째 인스턴스가 B의 사본을 지우지 않음(WARNING) · SIGTERM 회수 · kill -9 잔여물을 재기동 sweep이 치움(V6 · V13 ①③④ · V17)</td>
+            <td>가짜 WS 테스트 8건(끊김 도중 동기화 뒤 디렉토리 부재 · 늦은 동기화가 트랜스크립트 회수를 막지 않음 · 복원 비간섭) — 취소 방식·판정 하나로 묶기·광고 끔 변이에서 각각 실패. 서버 885 통과</td></tr>
+          <tr><td>2-3 서버 턴</td><td><code>_skill_rejection</code>의 <code>mine:*</code>(받지 않음 · 동기화 전 · 목록에 없음) · 버전 고정(<code>UserSkills.pin</code> — 실행 태스크 완료 콜백이 푼다)</td>
+            <td>실서버+실CLI: 내 스킬 턴 디스패치 · 다음 일반 턴 resume(기록에 스킬 본문) · 동기화 뒤 새 버전 본문 · 없는 내 스킬 거절(LLM 요청 0, <code>agent_complete</code> 1회) · 느린 턴 도중 동기화: 그 턴은 v2로 끝나고 그동안 v2·v3 공존, 다음 동기화 뒤 v4만(V4 · V12)</td>
+            <td><b>내 스킬을 켜고 동기화한 상태에서도 스킬 없는 턴의 LLM 요청(system·tools·user)이 1단계 서버와 같음</b> · 그 턴의 CLI init 스킬 수 16개 그대로. 서버 895 통과</td></tr>
+          <tr><td>2-4 확장</td><td><code>src/skills/</code>(<code>skill-rules</code> · <code>skill-folder</code> · <code>skill-sync</code> · <code>skill-commands</code>) · <code>sendSkillsSync</code> · 결과 보관/비움 · 분류표 · 명령 3개 · <code>gtas.skillsDir</code>(machine) · v1.0.39</td>
+            <td>실제 확장 모듈(WSClient·SkillsState·폴더 모듈 번들 + 실제 <code>ws</code>)을 세 서버에 접속: 새 서버 — 통과 2·거부 1(미리 검사) · 편집·추가·삭제가 다음 결과에 반영 · 재연결마다 1회 재전송 · <b>서버 재시작</b> 때 광고가 내려가고 끊긴 동안의 편집은 보내지 않다가 재접속 후 반영. 1단계 서버·스킬 이전 서버에는 0회 전송(후자는 “지원하지 않음”)(V7 · V16 ①)</td>
+            <td>스킬 없는 전송·기존 컨트롤러 테스트 그대로 · 서버·클라 규칙 공용 말뭉치 대조 · <b>V18</b>(이전 연결 결과 재생 금지) — 비우지 않는 변이에서 실패. 클라 497 통과</td></tr>
+          <tr><td>2-5 채팅 화면</td><td><code>skills_sync_result</code> 반영 · “내 스킬 동기화 중…” 행 · “＋ 새 스킬 만들기”(서버가 받을 때만 · 클릭 · 고를 행이 없을 때 Tab)</td>
+            <td>헤드리스 Chrome 실물 webview: 동기화 전 · 결과 뒤 “내 스킬” 배지 · 거부된 칩(흐림 + 사유 줄)</td>
+            <td>1단계 <code>main.js</code>로 음성 대조 — 새 동작 4건 실패, 바뀌면 안 되는 2건(받지 않는 연결 · 고를 행이 있을 때 Tab=선택) 통과. 클라 508 통과</td></tr>
+          <tr><td>2-6 설정 패널</td><td>내 스킬 영역 — 항목별 상태(✓ 동기화됨 · 거부 · 동기화 대기) · 거부 사유 · 편집/삭제 · 새 스킬 · 가져오기 · 폴더 열기 · 상태 문구 넷</td>
+            <td>헤드리스 Chrome 실물 패널(300px — 긴 이름 줄바꿈) · 명령은 스텁으로 호출 계약과 디스크 결과 고정(<code>showFile(preview:false)</code> · 덮어쓰기·삭제 모달 확인 · 원격이면 새 창)</td>
+            <td>1단계 패널로 음성 대조 — 새 3건 실패, 기존 5건 통과. 클라 516 통과 · 타입 검사 · 번들 빌드</td></tr>
+          <tr><td>2-7 문서</td><td>—</td><td>—</td>
+            <td>ADR-0014 2단계 절 · 운영 가이드 §7 · 루트·스코프 CLAUDE.md · 살아있는 문서(<code>docs/reading/</code> 3편 · onboarding v1.47) · architecture.md §8·§12 · module-map · 트러블슈팅</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p><b>최종 회귀</b>: 서버 macOS 916 통과(16 스킵) · Ubuntu/Python 3.10 932 통과 · 0단계 판별 스크립트 전 항목 PASS · 클라 516 통과 · 타입 검사 · 번들 빌드.</p>
+    <p><b>구현하며 설계와 달라진 것</b>: ① 루트 sweep의 잠금은 <code>app.state.instance_lock</code>(AGENT_CWD 기준)이 아니라 <b>루트 자체의 잠금</b>이다 —
+    AGENT_CWD는 다르고 이 루트만 같은 두 인스턴스를 가리지 못한다. ② 버전 디렉토리 이름은 클라 seq가 아니라 <b>서버가 매기는 번호</b>(<code>v&lt;n&gt;</code>) —
+    클라 입력이 경로를 정하지 않게. seq는 결과에 에코만 한다. ③ 디스크 쓰기 실패는 “기본만”이 아니라 <b>직전 버전을 유지</b>하고 <code>ok:false</code>와
+    그때 실제로 쓸 수 있는 카탈로그를 돌려준다(칩이 “폴더에 없음”으로 잘못 보이지 않게). ④ 버전 고정 해제는 <code>run()</code>의 <code>finally</code>가 아니라
+    <b>실행 태스크의 완료 콜백</b> — <code>run()</code>을 감싸지 않고, 중지된 턴의 정리와 다음 턴이 서로의 고정을 덮지 않는다. ⑤ 클라는 <b>가장 최근 폴더 읽기만</b>
+    보낸다(읽기 세대) — 변이 대조 중 발견한 겹친 읽기의 순서 역전(트러블슈팅 vscode-client 2026-10-11). ⑥ “＋ 새 스킬 만들기”는 서버가 내 스킬을 받을 때만 보인다.
+    ⑦ 클라에 <code>skill-commands.ts</code>(vscode 접착 — 명령·와처)를 따로 두어 규칙·폴더·상태 모듈은 vscode 없이 테스트한다. ⑧ 와처 보강으로 VSCode 저장 이벤트도
+    동기화를 건다(V11 미확인 대비). ⑨ 버전은 1.0.39(1.0.38은 1단계가 썼다).</p>
+    <p><b>실제 VSCode 검증(2026-10-11)</b>: VSCode 1.137(macOS, 격리 프로필)을 CDP로 조작해 실제 서버·실제 CLI·가짜 LLM(Ubuntu 22.04 컨테이너)에
+    붙였다. 원격 개발은 같은 컨테이너에 sshd를 두고 Remote-SSH로 열어 vsix를 원격에 설치했다 — 확장 호스트가 Linux에서 돌므로 Linux 와처도 이것으로 본다.</p>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>항목</th><th>결과</th></tr></thead>
+        <tbody>
+          <tr><td>새 스킬(팔레트 · 팝업 바닥 행)</td><td>입력 상자 2단 · 이름 검증 문구 · 템플릿이 채팅이 아닌 그룹에 열림 · 동기화</td></tr>
+          <tr><td>워크스페이스 밖 폴더 와처(V11)</td><td>VSCode 밖에서 고치기·만들기·지우기 → 0.75초 안팎에 동기화(macOS 데스크톱 · Linux 원격 확장 호스트). <b>Windows 미확인</b></td></tr>
+          <tr><td>에디터 저장</td><td>저장 0.85초 뒤 동기화 · 서버 사본에 반영</td></tr>
+          <tr><td>스킬 턴</td><td>내 스킬 · 기본 스킬 · 일반 턴 — CLI가 최신 본문과 인자로 디스패치, 일반 턴은 평문</td></tr>
+          <tr><td>설정 패널</td><td>항목별 상태(✓ 동기화됨 · 거부+사유) · 삭제 모달(취소는 보존) · 가져오기(파일 대화상자) · 같은 이름은 덮어쓰기 확인</td></tr>
+          <tr><td>서버 재시작 · 탭 다시 열기</td><td>끊긴 동안의 수정이 재접속 전체 전송에 반영 · 다시 연 탭의 팝업에 내 스킬</td></tr>
+          <tr><td>원격 개발</td><td>원격 홈의 폴더 · 원격 와처 · “폴더 열기” = 원격 폴더의 새 창 · 원격 본문으로 스킬 턴</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>이 검증에서 드러나 고친 것 — ⑩ Windows에서 저장 보강이 발화하지 않았다(<code>Uri.fsPath</code>의 소문자 드라이브 문자 — <code>isInsideDir</code>로 판정).
+    ⑪ 템플릿의 <code>argument-hint: [..]</code>가 YAML 배열이라 VSCode가 새 스킬마다 오류를 띄웠다(따옴표로 감쌈). ⑫ 원격 창에 로컬 PC의
+    <code>gtas.skillsDir</code>가 들어왔다 — VSCode가 원격 확장의 스키마 등록 전에 로컬 설정을 읽어 <code>machine</code> 범위로 거르지 못한다. 이 호스트의
+    절대 경로가 아닌 값은 버리고 기본 폴더로 간다(같은 계열 OS의 절대 경로는 남는 한계). 경위는 트러블슈팅 vscode-client 2026-10-11.</p>
+    <p><b>미확인</b>: Windows VSCode(와처 발화 · 실제 입력 상자 — 경로 판정은 <code>path.win32</code>·<code>vscode-uri</code>로만 확인) · 로컬 “폴더 열기”가
+    Finder를 띄우는지(macOS 권한으로 관측 불가 — 명령 호출과 오류 없음까지) · 운영 서버 설치본에서의 재실행 · 실제 LLM이 스킬 본문을 따르는지(가짜 LLM으로
+    본문·인자가 요청에 실리는 것까지).</p>
   </section>
 
   <!-- 13 -->
@@ -946,6 +1011,8 @@ disable-model-invocation: true
           <tr><td>개정 6 (2026-10-11)</td><td>내장 스킬 처리 결정</td><td>D14 신설(내장 스킬 현상 유지 · <code>/</code> 비노출 · 칩 경로 실행 불가) · <code>turn_skill</code> 형식 위반은 거절 · <code>DEEPASSIST_SKILLS</code> 기본 <code>all</code> 유지 명시 · 실측 하네스 삭제</td></tr>
           <tr><td>0단계 구현 (2026-10-11)</td><td><code>init</code> 스킬 로그(턴당 1회) · 판별 하네스 <code>tools/harness/skills_phase0.py</code></td><td>§12 0단계 상태 갱신 · 프로브 이름 변경(<code>.sh</code> → 리포 하네스 관례)</td></tr>
           <tr><td>1단계 구현 (2026-10-11)</td><td>운영자 기본 스킬 · <code>/</code> 팝업 · 칩 · 배지 · 설정 패널 목록 · 클라 v1.0.38</td><td>§09 빈 <code>SKILLS_DIR</code> 정정 · §12 구현 기록 · ADR-0014</td></tr>
+          <tr><td>2단계 구현 (2026-10-11)</td><td>내 스킬 — PC 원본 · <code>skills_sync</code> · 연결 단위 세션 사본 · allowlist · 설정 패널 내 스킬 영역 · 명령 3개 · 클라 v1.0.39</td><td>§12 2단계 구현 기록(설계와 달라진 것 ①~⑨) · ADR-0014 2단계 절 · 운영 가이드 §7</td></tr>
+          <tr><td>2단계 실제 VSCode 검증 (2026-10-11)</td><td>VSCode 1.137 · Remote-SSH 실측 — 결함 셋 수정(⑩ Windows 저장 보강 · ⑪ 템플릿 YAML · ⑫ 원격 설정 누수)</td><td>§12 2단계 구현 기록 · §06 템플릿 · 운영 가이드 §2 예시</td></tr>
         </tbody>
       </table>
     </div>

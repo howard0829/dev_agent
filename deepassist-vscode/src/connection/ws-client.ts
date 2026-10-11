@@ -25,6 +25,7 @@ export type MessageType =
     | 'sdk_transcript_ack'                                         // 세션 기록 조각 확인응답
     | 'sdk_transcript_restore_begin' | 'sdk_transcript_restore_chunk' | 'sdk_transcript_restore_end'  // 복원 업로드
     | 'sdk_transcript_restore_abort'                               // 복원 결과를 기다리다 포기
+    | 'skills_sync'                                                // 내 스킬 전체 집합(서버가 광고할 때만)
     // Server → Client
     | 'tool_request' | 'status_update' | 'progress_update'
     | 'tool_cancel'                                                // 서버가 위임 왕복을 포기 → 실행 중단
@@ -41,6 +42,7 @@ export type MessageType =
     | 'fetch_vllm_models_result'                                   // 〃 (구 이름, 서버 호환용)
     | 'sdk_transcript_append' | 'sdk_transcript_commit'            // 세션 기록 복제(조각 · 턴 경계)
     | 'sdk_transcript_restore_result'                              // 복원 결과
+    | 'skills_sync_result'                                         // 내 스킬 동기화 결과(합친 카탈로그 · 거부 사유)
     // 양방향
     | 'ping' | 'pong';
 
@@ -588,6 +590,22 @@ export class WSClient {
         if (!this.ws || !this.connected) return;  // 재연결 직후 onopen에서 호출되므로 미연결 시 silent
         const message: WSMessage = { type: 'workspace_metadata', payload: { ...meta } };
         this.ws.send(JSON.stringify(message));
+    }
+
+    /**
+     * 내 스킬 동기화(skills-ui.html §08) — PC 폴더의 SKILL.md **전체 집합**. 전용 송신이다: 범용 `send()`는 payload에
+     * id를 끼우고 끊긴 동안 보류 큐에 넣을 수 있는데, 동기화는 다음 session_init이 어차피 새로 보낸다.
+     * @returns 보냈으면 true. 미연결이면 false(보류하지 않는다).
+     */
+    sendSkillsSync(seq: number, skills: { name: string; content: string }[]): boolean {
+        if (!this.ws || !this.connected) return false;
+        try {
+            this.ws.send(JSON.stringify({ type: 'skills_sync', payload: { seq, skills } } as WSMessage));
+            return true;
+        } catch (e) {
+            console.error('내 스킬 동기화 전송 실패:', e);
+            return false;
+        }
     }
 
     /**

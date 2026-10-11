@@ -18,6 +18,8 @@ import { loadWebviewHtml } from '../util/webview-html';
 import { WSClient } from '../connection/ws-client';
 import { CredentialStore } from '../util/credential-store';
 import { EffectiveSettings } from '../util/effective-settings';
+import type { UserSkillsView } from '../skills/skill-sync';
+import { NAME_RE as SKILL_NAME_RE } from '../skills/skill-rules';
 
 interface PendingTest {
     resolve: (result: { ok: boolean; message: string }) => void;
@@ -88,7 +90,12 @@ interface SkillsPanelState {
     connected: boolean;
     skills: { id: string; name: string; description: string; argument_hint: string }[];
     userSkills: boolean;
+    /** 내 스킬(PC 폴더 · 항목별 동기화 상태) — `SkillsState`가 채운다. 없으면 패널이 내 스킬 영역을 그리지 않는다. */
+    mine?: UserSkillsView;
 }
+
+/** 설정 패널에서 오는 내 스킬 동작(§08 확장 ↔ 설정 패널 내부 메시지). */
+export type SkillPanelAction = 'new' | 'import' | 'open_folder' | 'edit' | 'delete';
 
 export class SettingsViewProvider implements vscode.WebviewViewProvider {
     public static readonly viewType = 'gtas.settingsView';
@@ -99,6 +106,7 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
      * `_sendInit`에도 싣는다. status: unknown = 아직 session_init 없음 · unsupported = skills 키 없는 구 서버.
      */
     private skillsState: SkillsPanelState = { status: 'unknown', connected: false, skills: [], userSkills: false };
+    private skillAction?: (action: SkillPanelAction, name?: string) => void;
     private providers: ProviderMeta[] = [...DEFAULT_PROVIDERS];
     private defaultProvider = '';   // 서버 .env(DEEPASSIST_DEFAULT_PROVIDER) — 미선택 시 기본
     private pendingTests: Map<string, PendingTest> = new Map();
@@ -139,6 +147,18 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
 
                 case 'test_connection':
                     await this._testConnection(msg);
+                    break;
+
+                // 내 스킬 — 새 스킬 · 가져오기 · 폴더 열기 · 편집 · 삭제(skills-ui.html §06). 이름은 패널 목록에서 온 값이라
+                // 형식만 보고 넘긴다 — 삭제의 안전장치는 skill-folder.deleteSkill이 다시 본다.
+                case 'skill_new': this.skillAction?.('new'); break;
+                case 'skill_import': this.skillAction?.('import'); break;
+                case 'skills_open_folder': this.skillAction?.('open_folder'); break;
+                case 'skill_edit':
+                case 'skill_delete':
+                    if (typeof msg.name === 'string' && SKILL_NAME_RE.test(msg.name)) {
+                        this.skillAction?.(msg.type === 'skill_edit' ? 'edit' : 'delete', msg.name);
+                    }
                     break;
             }
         });
@@ -228,8 +248,19 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                 .map((x: any) => ({ id: x.id, name: String(x.name || ''), description: String(x.description || ''),
                     argument_hint: String(x.argument_hint || '') })),
             userSkills: payload.config?.user_skills === true,
+            mine: this.skillsState.mine,
         };
         this._postSkills();
+    }
+
+    /** 내 스킬 상태(폴더 · 항목별 동기화 상태) — `SkillsState.onChange`가 부른다. */
+    setUserSkills(view: UserSkillsView): void {
+        this.skillsState = { ...this.skillsState, mine: view };
+        this._postSkills();
+    }
+
+    setSkillAction(fn: (action: SkillPanelAction, name?: string) => void): void {
+        this.skillAction = fn;
     }
 
     /** 연결 상태 — 끊기면 "연결되면 불러온다"를 보인다(목록은 마지막 것을 둔다). */
