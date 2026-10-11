@@ -139,6 +139,10 @@
   <li>“SDK가 주는 데이터의 내부 구조에 직접 접근하지 않았습니까? <code>getattr</code>와 이름 비교로 방어했습니까?”(3편)</li>
   <li>“SDK가 이미 하는 일을 다시 구현한 것은 아닙니까?” DeepAssist의 역할은 옵션 조립과 흐름 제어 둘뿐이다</li>
   <li>“턴 단위로 세거나 안내를 주입하는 코드라면, 서브에이전트의 병렬 호출이 섞여도 맞습니까?”(2절의 공유 상태 box)</li>
+  <li>“turn마다 달라지는 글을 <code>system_prompt</code>의 <code>append</code>에 넣지 않았습니까?” CLI는 이어가는 세션에서
+      첫 turn의 시스템 프롬프트를 다시 쓰므로 그 글은 모델에 닿지 않는다. turn 단위 맥락은 UserPromptSubmit 훅으로 싣는다(3편 4절)</li>
+  <li>“SDK 훅을 <code>deepassist/hooks.py</code>의 <code>build_hooks</code> 밖에서 만들지 않았습니까?” <code>hooks</code>는 이벤트 이름이 키인 dict라,
+      같은 이벤트의 훅을 두 곳에서 조립하면 한쪽이 다른 쪽을 덮는다</li>
 </ul>
 
 <h3>도구 추가·변경 (<code>tools/</code>)</h3>

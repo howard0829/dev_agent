@@ -94,6 +94,7 @@
   구분이 왜 존재하는지, 놓치면 무엇이 조용히 사라지는지를 설명한다.</p>
   <div class="meta">
     <span class="tag">작성 <b>2026-08-14</b></span>
+    <span class="tag">갱신 <b>2026-10-11 · d328a50+</b></span>
     <span class="tag">대상 <b>이 리포를 처음 읽는 사람</b></span>
     <span class="tag">코드 <b>deepassist/orchestrator.py</b></span>
   </div>
@@ -201,7 +202,7 @@ mcp__deepassist__read(...)                Agent(prompt="…리뷰해라")
 이걸 완료로 세면 <code>서브에이전트 4개(done=4)인데 응답은 예고문</code>이라는 <b>모순된 로그</b>가
 나오고, 실제로는 검토 결과가 모델 컨텍스트에 들어오지 않은 채 턴이 끝난다.</p>
 
-<pre><code># orchestrator.py — 판정 기준은 **관측된 소요시간**이다
+<pre><code># subagent.py — 2026-10-05 전의 판정: **관측된 소요시간** 하나
 _SUBAGENT_ACK_SECONDS = 1.0
 
 is_ack = (result_block is not None and not is_err and not incomplete
@@ -213,8 +214,9 @@ status = ("error" if is_err else "background-ack" if is_ack
 <table>
   <tr><th>status</th><th>뜻</th><th>산출물 본문을 모으나?</th></tr>
   <tr><td><code>done</code></td><td>자연 완료 — ToolResult에 본문이 실려 온다</td><td><b>✅ 모은다</b></td></tr>
-  <tr><td><code>background-ack</code></td><td>1초 미만 성공 = 띄우기만 함</td><td>❌ 본문이 없다</td></tr>
-  <tr><td><code>error</code></td><td>실패</td><td>❌ 실패 메시지다</td></tr>
+  <tr><td><code>background-ack</code></td><td><code>is_background_ack()</code> 참 = 띄우기만 함</td><td>❌ 본문이 없다</td></tr>
+  <tr><td><code>error</code></td><td>실패(완료 알림 <code>failed</code> 포함)</td><td>❌ 실패 메시지다</td></tr>
+  <tr><td><code>stopped</code></td><td>완료 알림 <code>stopped</code>/<code>killed</code></td><td>❌ 중단됨</td></tr>
   <tr><td><code>incomplete</code></td><td>턴 종료 시점에 아직 살아 있던 것 = <b>버려짐</b></td><td>❌</td></tr>
 </table>
 
@@ -228,6 +230,15 @@ status = ("error" if is_err else "background-ack" if is_ack
   <pre><code>Error: Agent tool does not accept parameter 'run_in_background'</code></pre>
   <p>무시되고 넘어간 것이 아니라 <b>Agent 호출이 통째로 실패</b>했고 모델은 재시도하다 포기했다.
   <b>미검증 가정 위에 강제를 쌓지 마라</b> — 방어는 하되 강요는 하지 않는다(설계문서 §11.1-5).</p>
+</div>
+
+<div class="warn box">
+  <p><b>2026-10-05 정정 — 소요시간 하나로 판정하지 않는다.</b> ack ToolResult가 부하(서버 루프 지연·다중
+  사용자·CLI 지연)로 1.0초를 넘겨 도착하면 완료로 세어지고, 게이트가 풀려 에이전트가 턴과 함께 죽는다.
+  지금은 <code>subagent.is_background_ack()</code>가 셋 중 하나면 ack로 본다 — ① <code>task_started</code>가
+  이미 이 호출을 백그라운드 태스크로 묶었다 ② 본문이 CLI의 스폰 확인 문구다(<code>_BG_ACK_HINTS</code>,
+  길이 상한 <code>_BG_ACK_MAX_CHARS</code>) ③ 소요시간이 <code>_SUBAGENT_ACK_SECONDS</code> 미만이다(옛 CLI용 폴백).
+  고정: <code>tests/test_subagent_ack_detection.py</code>.</p>
 </div>
 
 <p>지금은 요청 인자를 <b>판정에 쓰지 않되 로그에는 남긴다.</b> 그것도 <b>생략과 명시 False를
@@ -328,7 +339,12 @@ SendMessage</code></pre>
   "도구 없음")을 끝냈다. 번들 grep·문서 추측보다 정확하고 10초면 된다.</p>
 </div>
 
-<p>그리고 프롬프트(<code>prompts.py</code>)는 <b>실행 불가능해질 때의 대안 경로</b>를 함께 준다 —
+<p class="muted"><b>[2026-09-16 정정]</b> 이 절의 회수 경로(<code>TaskList</code> → <code>TaskOutput</code>)는
+옛 CLI 전제다. 현행 CLI에서 이 도구들은 에이전트를 보지 못하고, 현행 <code>prompts.py</code>
+(<code>[결과가 돌아오는 방식 — 정확히 알고 있어야 한다]</code>·<code>[스폰 뒤에 할 일]</code>)는 오히려
+이 도구로 조회하지 말고 완료 알림을 기다리라고 지시한다. 아래 프롬프트 인용도 당시의 것이다.</p>
+
+<p>그리고 당시 프롬프트(<code>prompts.py</code>)는 <b>실행 불가능해질 때의 대안 경로</b>를 함께 줬다 —
 "회수가 안 되면 직접 위임 도구로 확인하고 결론을 내라". <b>지시가 실행 불가능할 때 대안이 없으면
 모델은 말로 도피한다.</b></p>
 
@@ -350,14 +366,24 @@ SendMessage</code></pre>
 </div>
 
 <p>이것을 몰랐던 시절 <code>_end_gate</code>가 서브에이전트를 기다렸다 — <b>5개를 210~239초
-기다렸다가 전부 <code>incomplete</code>로 버렸고</b>, 사용자 대기 시간만 3분 늘었다. 지금은
-기다리지 않는다.</p>
+기다렸다가 전부 <code>incomplete</code>로 버렸고</b>, 사용자 대기 시간만 3분 늘었다. 그래서 한동안
+기다리지 않았다(아래는 2026-08 당시 코드).</p>
 
-<pre><code># orchestrator._end_gate — 지금 기다리는 것은 하나뿐이다
+<pre><code># orchestrator._end_gate — 2026-08 ~ 2026-09-16의 판정
 if session.bridge.pending_ids:
     return "pending"      # 진행 중인 **위임 왕복**만 기다린다 (P0-B)
 return None               # 서브에이전트는 기다리지 않는다
 </code></pre>
+
+<div class="risk box">
+  <p><b>2026-09-16 정정.</b> 위 "경로가 없다"는 첫 result에서 stdin을 닫던 옛 SDK 동작이었다. 현행 SDK
+  (0.2.127+, 권고 0.2.160)는 in-flight 태스크가 없을 때까지 stdin을 열어 두고, 완료 알림이 같은 프로세스
+  안에서 모델을 다시 깨운다. 지금 <code>_end_gate</code>는 셋을 기다린다 — <code>pending</code>(위임 왕복) ·
+  <code>agents</code>(진행 중인 서브에이전트, 알림을 놓친 항목은 <code>reconcile_missing_agents</code>가 마감) ·
+  <code>followup</code>(마지막 알림 뒤 모델의 후속 답변, <code>_NOTIFICATION_FOLLOWUP_SECONDS</code>).
+  대기 예산은 <code>run()</code>의 drain 무활동 창(<code>_DRAIN_BUDGET_SECONDS</code>)이고
+  <code>_SUBAGENT_COLLECT_MAX_SECONDS</code>로 클램프한다.</p>
+</div>
 
 <p>진행 중인 위임 왕복을 기다리는 이유는 다르다 — 사용자 PC에서 <b>이미 실행 중인</b>
 read/write/bash의 결과와 부수효과(수정 파일·diff)를 잃지 않기 위해서다. 자세한 것은
@@ -401,6 +427,10 @@ read/write/bash의 결과와 부수효과(수정 파일·diff)를 잃지 않기 
 <pre><code>_SUBAGENT_COLLECT_SECONDS     = 1800.0   # 마지막 활동 이후 창 — 하나 들어올 때마다 다시 연다
 _SUBAGENT_COLLECT_MAX_SECONDS = 3600.0   # 연장의 절대 상한 (턴이 영영 안 끝나는 것 방지)
 </code></pre>
+
+<p class="muted"><b>[2026-09-16]</b> 수집 모드는 폐기됐다. <code>_SUBAGENT_COLLECT_SECONDS</code>는 이력 보존용으로만
+남아 코드에서 읽지 않는다. 같은 사상(무활동 창 + 절대 상한)은 지금 <code>orchestrator._DRAIN_BUDGET_SECONDS</code>
+(1800s, SDK 메시지마다 연장)와 <code>_SUBAGENT_COLLECT_MAX_SECONDS</code>(3600s)가 잇는다.</p>
 
 <div class="warn box">
   <p>300초 <b>고정</b>이던 시절, 서브에이전트 6개가 <b>순차로</b> 끝나는 동안 첫 예산이 만료돼
@@ -494,8 +524,8 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:   session.turn_polls += 1      # 상태 �
 <div class="card">
   <h3>"ToolResult가 성공으로 왔는데 왜 완료가 아닌가?"</h3>
   <p>성공한 것은 <b>스폰</b>이다 — "백그라운드에 띄웠다"가 성공적으로 보고된 것. 검토는 이제 막
-  시작됐다. 판정은 <b>내용이 아니라 소요시간</b>으로 한다: 실제 검토는 최소 수 초가 걸리므로
-  <b>1초 미만으로 끝나는 성공은 ack뿐</b>이다.</p>
+  시작됐다. 판정은 <b>요청 인자가 아니라 관측</b>으로 한다 — <code>task_started</code> 바인딩, CLI의 스폰
+  확인 문구, 소요시간(1초 미만 성공은 ack뿐) 중 하나면 ack다(§2 정정).</p>
 </div>
 
 <div class="card">
@@ -534,8 +564,9 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:   session.turn_polls += 1      # 상태 �
       <td>띄우고 예고만 한 턴이 <b>스스로 알리바이를 만들어</b> 경고가 침묵</td></tr>
   <tr><td><code>TaskList</code>(폴링)를 회수로 셈</td>
       <td>"회수했다"는 <b>거짓 로그</b> — 실제로는 상태만 보고 끝났다</td></tr>
-  <tr><td>터미널 이후 서브에이전트를 기다림</td>
-      <td>5개를 239초 기다렸다 <b>전부 버림</b> — 결과가 오는 경로가 애초에 없다</td></tr>
+  <tr><td>터미널 이후 서브에이전트를 기다림 <span class="muted">(옛 SDK)</span></td>
+      <td>5개를 239초 기다렸다 <b>전부 버림</b> — 옛 SDK에서는 결과가 오는 경로가 없었다.
+          <b>현행 SDK에서는 반대로 기다리지 않는 것이 사고다</b>(정정 절)</td></tr>
   <tr><td>서브에이전트 <code>session_id</code>를 기록 안 함</td>
       <td>트랜스크립트 폴백이 <b>읽을 파일을 못 찾고</b>, 회수 대상에서도 빠져 서버에 무기한 남는다</td></tr>
   <tr><td>수집 예산을 <b>고정</b>으로 둠</td>
@@ -551,7 +582,7 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:   session.turn_polls += 1      # 상태 �
   <tr><td><b>도구 집합 (SSOT)</b></td>
       <td><code>deepassist/subagent.py</code> <code>_SUBAGENT_TOOL_NAMES</code> <code>_SUBAGENT_HARVEST_TOOLS</code> <code>_SUBAGENT_READ_TOOLS</code></td></tr>
   <tr><td>한 세트 승인</td><td><code>deepassist/orchestrator.py</code> <code>_build_options</code></td></tr>
-  <tr><td>ack 판정</td><td><code>deepassist/subagent.py</code> <code>is_background_ack()</code> · <code>_SUBAGENT_ACK_SECONDS</code></td></tr>
+  <tr><td>ack 판정</td><td><code>deepassist/subagent.py</code> <code>is_background_ack()</code> · <code>_BG_ACK_HINTS</code> · <code>_SUBAGENT_ACK_SECONDS</code></td></tr>
   <tr><td>스폰 관측</td><td><code>deepassist/subagent.py</code> <code>begin_subagent()</code></td></tr>
   <tr><td>종료·본문 수집</td><td><code>deepassist/subagent.py</code> <code>end_subagent()</code></td></tr>
   <tr><td>완료 알림·누락 마감</td><td><code>deepassist/subagent.py</code> <code>note_task_*()</code> · <code>reconcile_missing_agents()</code></td></tr>
@@ -562,14 +593,15 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:   session.turn_polls += 1      # 상태 �
   <tr><td>종합</td><td><code>deepassist/orchestrator.py</code> <code>_synthesize()</code> (resume)</td></tr>
   <tr><td>턴 요약 판정</td><td><code>deepassist/turn_summary.py</code> <code>log_turn_summary()</code></td></tr>
   <tr><td>턴 종료 게이트</td><td><code>deepassist/orchestrator.py</code> <code>_end_gate()</code> — <code>pending</code> · <code>agents</code> · <code>followup</code></td></tr>
-  <tr><td>모델 지시</td><td><code>deepassist/prompts.py</code> "[병렬 서브에이전트]" · "[회수 절차]"</td></tr>
+  <tr><td>모델 지시</td><td><code>deepassist/prompts.py</code> "[병렬 서브에이전트]" · "[결과가 돌아오는 방식 — 정확히 알고 있어야 한다]" · "[스폰 뒤에 할 일]"</td></tr>
   <tr><td>세션 계수</td><td><code>deepassist/ws/session.py</code> <code>turn_harvests</code> ·
       <code>turn_polls</code> · <code>turn_agents_spawned</code> · <code>collected_outputs</code></td></tr>
   <tr><td>회귀 방어</td><td><code>tests/test_turn_summary.py</code> — barren 판정 고정</td></tr>
 </table>
 
 <div class="warn box">
-  <p><b>검증 상태.</b> A/B 하네스(<code>harvest.py</code>)로 판별력을 확인했다 —
+  <p><b>검증 상태.</b> 당시 A/B 하네스(<code>harvest.py</code> — 리포에 남아 있지 않다. 기록은
+  <a href="../rev_history/2026-07-29_turn-lifecycle-and-multiclient.html">리비전 2026-07-29</a>)로 판별력을 확인했다 —
   <b>A(회수 도구 없음)</b> = 신고 증상 재현(<code>4개 스폰 · 회수 0회</code> + 예고문) ·
   <b>B(회수 도구 승인)</b> = <code>4개 스폰 · 회수 4회</code> + 실제 종합 리뷰. 이것이 리포 규칙의
   <b>음성 대조</b>다 — 판별력이 입증되지 않은 테스트의 통과는 무의미하다.</p>

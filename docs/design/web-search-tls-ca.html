@@ -158,6 +158,7 @@
       <span class="tag"><b>범위</b> · 클라 전용 · 서버 무변경</span>
       <span class="tag"><b>OS</b> · Windows·macOS·Linux</span>
       <span class="tag"><b>Status</b> · 구현 완료 · 2026-07-28 · vsix 0.1.5 · CA 조립은 이후 <code>util/http-dispatcher.ts</code>로 이동</span>
+      <span class="tag"><b>최종 갱신</b> · 2026-10-11 · 기준 <code>d328a50</code>+ (현재 구현 대조)</span>
     </div>
   </header>
 
@@ -263,6 +264,10 @@
     <span class="kick">05 · Client</span>
     <h2><a href="#s5" class="anchor">클라 구현 (<code>tool-executor.ts</code>)</a></h2>
     <p>기존 <code>_getProxyDispatcher()</code>를 확장한다. 프록시가 없어도 CA를 실어야 하므로 항상 <code>Agent</code>를 반환한다. 시스템 CA 추출은 프로세스 spawn이라 <strong>세션 1회만</strong> 캐시한다.</p>
+    <div class="callout">
+      <p class="ct">현재 구현 (2026-10-11 기준)</p>
+      <p>아래 코드는 2026-07-28 구현 당시의 <code>tool-executor.ts</code> private 메서드 기록이다. 이후 신원 조회(<code>util/identity.ts</code>)도 같은 사내망을 지나야 해서 로직 전체가 <strong><code>deepassist-vscode/src/util/http-dispatcher.ts</code></strong> 모듈로 이동했고, 웹 도구와 신원 조회가 이를 공유한다(복제 금지 — 루트 <code>CLAUDE.md</code> 확산 표 "클라 egress HTTP"). 이름 대응: <code>_buildCaBundle</code> → <code>buildCaBundle</code>/<code>collectCaBundle</code>(비동기, 동시 진입 시 진행 중인 조립을 공유), <code>_loadSystemCAs</code> → <code>loadSystemCAs</code>(<code>execFileSync</code> 대신 비동기 <code>cp.execFile</code> — 동기 spawn이 확장 호스트 이벤트 루프를 막아 WS 끊김을 일으켰다, 2026-08-27), <code>_splitPems</code> → <code>splitPems</code>, <code>_getProxyDispatcher()</code> → <code>getProxyDispatcher(targetUrl)</code>(TLS 옵션은 <code>buildConnectOptions</code>), <code>readProxy</code> → <code>resolveProxy(targetUrl)</code>(대상 스킴별 프록시 환경변수 + <code>NO_PROXY</code> 우회 판정 <code>bypassesProxy</code>). 프록시가 있으면 <code>new ProxyAgent({ uri, requestTls, proxyTls })</code>로 두 TLS 구간에 같은 CA 풀을 싣는다. 사내 호스트용으로 프록시를 타지 않는 <code>getDirectDispatcher</code>가 추가됐고, <code>tool-executor.ts</code>의 <code>_httpGet</code>은 <code>getProxyDispatcher(url)</code>만 호출한다.</p>
+    </div>
     <pre class="code"><span class="k">import</span> * <span class="k">as</span> tls <span class="k">from</span> <span class="s">'tls'</span>;
 <span class="k">import</span> { readFileSync } <span class="k">from</span> <span class="s">'fs'</span>;
 
@@ -353,14 +358,14 @@ private _getProxyDispatcher(): Dispatcher | undefined {
     <h2><a href="#s8" class="anchor">변경 파일 · 확산</a></h2>
     <ol class="steps">
       <li><b><code>deepassist-vscode/src/executor/tool-executor.ts</code></b> — <code>_getProxyDispatcher</code> 재작성 + <code>_buildCaBundle</code>·<code>_loadSystemCAs</code>·<code>_splitPems</code> + <code>_httpGet</code> catch 개선. undici import에 <code>Agent</code> 추가.
-        <span class="sub">웹 도구 2종은 모두 이 dispatcher를 타므로 한 곳 수정으로 둘 다 정상화.</span></li>
+        <span class="sub">웹 도구 2종은 모두 이 dispatcher를 타므로 한 곳 수정으로 둘 다 정상화. (현재 구현: dispatcher·CA 조립은 <code>src/util/http-dispatcher.ts</code>로 이동 — §05 참조. <code>_httpGet</code>의 TLS 오류 안내는 <code>tool-executor.ts</code>에 남아 있다.)</span></li>
       <li><b><code>deepassist-vscode/package.json</code></b> — <code>deepassist.tls.*</code> 설정 3개 + <strong>version <code>0.1.4 → 0.1.5</code></strong>(클라 변경 규칙, 재설치 인식).</li>
       <li><b>서버 <span class="chip off">무변경</span></b> — TLS·egress는 클라 책임. <code>protocol</code>·<code>prompts</code>·<code>registry</code> 손대지 않음(기존 설계 원칙 유지).</li>
       <li><b>문서</b> — <code>memory/trouble_shootings/vscode-client.md</code>에 "undici 시스템 CA 미인식" 항목 누적 + 루트 <code>CLAUDE.md</code> 확산표(선택).</li>
     </ol>
     <div class="callout">
       <p class="ct">멀티 OS 불변식</p>
-      <p>Windows(PowerShell)·macOS(security)·Linux(번들 파일)를 클라에서 분기 처리한다. <code>execFileSync</code> 직접 호출이라 <code>curl</code>/<code>bash</code> 합성 없음 — 서버는 클라 OS를 가정하지 않는다.</p>
+      <p>Windows(PowerShell)·macOS(security)·Linux(번들 파일)를 클라에서 분기 처리한다. <code>execFile</code> 직접 호출이라(현재 구현은 비동기 <code>cp.execFile</code>, 당초안은 <code>execFileSync</code>) <code>curl</code>/<code>bash</code> 합성 없음 — 서버는 클라 OS를 가정하지 않는다.</p>
     </div>
   </section>
 

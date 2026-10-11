@@ -104,6 +104,20 @@
   </div>
 </header>
 
+<div class="note box">
+  <p><b>이 문서는 2026-08-02 배포(확장 0.1.13)의 런북이다.</b> 이후 바뀐 것이 있으므로 현재 설치·설정은
+  <a href="../../README.md">README</a> "서버 설치·실행"과 <code>.env.sample</code>을 기준으로 한다(2026-10-11, 제품 버전 1.1.0).</p>
+  <ul>
+    <li><b>Base URL 입력란은 폐기됐다</b> — 엔드포인트의 출처는 서버 <code>.env</code> 하나이고, 클라 설정은 프로바이더별로
+    나뉜다(모델 <code>gtas.providerConfigs</code> · 키 <code>deepassist.apiKeys</code>, <a href="../adr/0005-provider-scoped-settings.html">ADR-0005</a>).
+    부록 A의 <code>gtas.baseUrl</code>은 지금 존재하지 않는다.</li>
+    <li><b>모델 선택지</b>는 <code>OPENAI_MODELS</code>·<code>VLLM_MODELS</code> 선언으로 정한다(<a href="../adr/0006-env-declared-model-choices.html">ADR-0006</a>).
+    선언이 있으면 드롭다운, 없으면 텍스트 입력이다 — §5의 "목록 = LiteLLM 조회 결과" 확인 항목은 지금 형태와 다르다.</li>
+    <li>이후 추가된 운영 항목: 확장 자동 업데이트(§4-1b, ADR-0008) · 세션 기록 클라 보존·복원(기본 켬,
+    <a href="../design/client-owned-transcript.html">설계</a>) · 스킬(<a href="default-skills.html">운영 가이드</a>).</li>
+  </ul>
+</div>
+
 <nav class="toc">
   <span class="kick">목차</span>
   <ol>
@@ -431,7 +445,7 @@ curl -s http://localhost:8000/api/health   # "auth_mode":"byok"</code></pre>
 <table>
   <tr><th>구</th><th>신</th></tr>
   <tr><td><code>gtas.vllmUrl</code> · <code>gtas.openaiBaseUrl</code> · <code>gtas.ollamaUrl</code></td>
-      <td><code>gtas.baseUrl</code> (통합)</td></tr>
+      <td><code>gtas.baseUrl</code> (통합) <span class="muted">— 이후 ADR-0005에서 폐기</span></td></tr>
   <tr><td><code>gtas.apiKey</code> <span class="muted">(settings.json 평문)</span></td>
       <td><strong>OS 키체인</strong> <span class="muted">(설정 항목 삭제)</span></td></tr>
 </table>

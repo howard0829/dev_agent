@@ -16,7 +16,7 @@
   코드의 어느 부분이 어떤 순서로 실행되는지를 해설한다. 독자는 Python과 TypeScript를 모른다고 전제하며,
   문법은 등장하는 자리에서 함께 설명한다.</p>
   <div class="meta">
-    <span class="tag">대상 <b>서버 약 9,600줄 · 클라이언트 약 11,600줄</b></span>
+    <span class="tag">대상 <b>서버 약 12,100줄 · 클라이언트 약 15,700줄</b></span>
     <span class="tag">문서 <b>12편</b></span>
     <span class="tag">전제지식 <b>없음</b></span>
   </div>
@@ -67,9 +67,9 @@
 <table>
 <thead><tr><th>이름</th><th>실행 위치</th><th>구현 언어</th><th>역할</th></tr></thead>
 <tbody>
-<tr><td><b>서버</b><br><code>deepassist/</code></td><td>사내 Ubuntu 서버 1대<br>(여러 사용자가 공유)</td><td>Python<br>약 7,300줄</td>
+<tr><td><b>서버</b><br><code>deepassist/</code></td><td>사내 Ubuntu 서버 1대<br>(여러 사용자가 공유)</td><td>Python<br>약 9,800줄</td>
     <td>에이전트를 실행하고, 에이전트가 요청한 작업을 사용자 PC에 위임하며, 그 결과를 화면 표시 형식으로 변환한다</td></tr>
-<tr><td><b>클라이언트</b><br><code>deepassist-vscode/</code></td><td>각 사용자의 노트북<br>(Windows 또는 Linux)</td><td>TypeScript<br>약 8,700줄<br>+ webview JS 약 2,900줄</td>
+<tr><td><b>클라이언트</b><br><code>deepassist-vscode/</code></td><td>각 사용자의 노트북<br>(Windows 또는 Linux)</td><td>TypeScript<br>약 12,200줄<br>+ webview JS 약 3,500줄</td>
     <td>채팅 화면을 그리고, 서버가 요청한 파일 읽기·수정·명령 실행을 수행한다</td></tr>
 <tr><td><b>지식 검색</b><br><code>rag/</code></td><td>서버 내부</td><td>Python<br>약 2,300줄</td>
     <td>사내 문서를 의미 기반으로 검색하는 자기완결 package. 에이전트에는 검색 도구 1개로 노출된다</td></tr>

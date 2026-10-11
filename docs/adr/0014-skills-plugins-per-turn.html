@@ -16,7 +16,7 @@
     <span class="status accepted">채택됨</span>
     <span class="tag">기안일 <b>2026-10-11</b></span>
     <span class="tag">영역 <b>orchestration · ws · vscode-client</b></span>
-    <span class="tag">구현 <b>1단계(운영자 기본 스킬) · 클라 v1.0.38 · 2단계(내 스킬) · 클라 v1.0.39</b></span>
+    <span class="tag">구현 <b>1단계(운영자 기본 스킬) · 클라 v1.0.38 · 2단계(내 스킬) · 클라 v1.1.0</b></span>
   </div>
 </header>
 
@@ -59,7 +59,9 @@
   칩 없이 친 <code>/code-review</code>는 오늘처럼 CLI가 처리한다.</li>
   <li><b>검증은 서버가 먼저 한다.</b> 형식·목록에 없으면 <code>run()</code>의 바깥 <code>try</code> 안에서
   <code>error(skill_unknown)</code> + 빈 턴을 한 번 닫는다. 통과하면 프롬프트 0번 위치에 <code>/{id} </code>를 붙인다.
-  복원 뒤 첫 턴이 스킬 턴이면 중단 안내는 system prompt에 둔다.</li>
+  복원 뒤 첫 턴이 스킬 턴이면 중단 안내는 <code>UserPromptSubmit</code> 훅으로 그 턴의 메시지에 싣는다(<code>deepassist/hooks.py</code>).
+  <b>정정(2026-10-11 실검증)</b>: 처음엔 system prompt에 두었으나, CLI(2.1.294)는 이어가는 세션에서 첫 턴의 시스템 프롬프트를
+  기록 파일에서 다시 써 바뀐 <code>append</code>를 버린다 — 복원된 대화는 언제나 이어가는 세션이라 안내가 모델에 닿지 않았다.</li>
   <li><b>진입점은 채팅 입력창의 <code>/</code> 하나.</b> 고른 스킬은 입력창 첫 줄 앞의 칩이고 메시지 하나에만 적용된다
   (본문과 같은 규칙으로 비워진다). <code>user_message.skill</code>은 값이 있을 때만 싣는다.</li>
 </ol>
@@ -90,7 +92,7 @@
   <li>2단계(내 스킬)는 같은 설계의 연장으로 구현했다 — 아래 절.</li>
 </ul>
 
-<h2>2단계 — 내 스킬: PC 원본 · 연결 단위 세션 사본 (2026-10-11 · 클라 v1.0.39)</h2>
+<h2>2단계 — 내 스킬: PC 원본 · 연결 단위 세션 사본 (2026-10-11 · 클라 v1.1.0)</h2>
 <ul>
   <li><b>원본은 사용자 PC</b>(확장 호스트가 도는 머신의 <code>gtas.skillsDir</code>, 기본 <code>~/.deepassist/skills</code>, machine 범위).
   서버는 운영자가 <code>DEEPASSIST_SESSION_SKILLS_ROOT</code>를 채웠을 때만 받는다(<code>session_init.config.user_skills</code> — 기본 꺼짐).</li>
@@ -133,7 +135,7 @@
   <code>protocol.py</code>(<code>skills_sync</code>·<code>skills_sync_result</code>) · <code>ws/skills_sync.py</code>(신설) · <code>ws/handler.py</code> ·
   <code>orchestrator.py</code> / 클라 <code>src/skills/</code>(신설) · <code>ws-client.ts</code> · <code>chat-controller.ts</code> ·
   <code>transcript-buffer.ts</code> · <code>settings-view.ts</code> · <code>extension.ts</code> · <code>package.json</code>(<code>gtas.skillsDir</code>·명령 3개) ·
-  version 1.0.39</li>
+  version 1.1.0(개발 중 1.0.39)</li>
   <li>문서: 루트·스코프 <code>CLAUDE.md</code> 확산 표 · <code>docs/reading/</code> · <code>memory/onboarding.html</code> ·
   <code>architecture.md</code> §8·§12</li>
 </ul>

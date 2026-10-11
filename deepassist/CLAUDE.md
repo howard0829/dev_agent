@@ -81,7 +81,8 @@
   ⚠ 카탈로그는 **서버 스캔으로만** 만든다 — CLI `init.skills`로 만들면 내장 스킬이 섞인다. 스킬 id는 `<네임스페이스>:<디렉토리 이름>`
   (CLI 규칙 실측), frontmatter `name`이 다르면 오류로 뺀다. frontmatter의 ` #` 줄 끝 주석은 YAML처럼 버린다(CLI와 같게 읽기).
   ⚠ 검증은 `run()`의 **바깥 `try` 안**(`_skill_rejection`) — 밖이면 조회 예외가 종료 통지 없이 턴을 죽인다. 캐시만 본다(루프 IO 금지).
-  ⚠ 슬래시는 프롬프트 **0번 위치**여야 디스패치된다 — 복원 뒤 첫 스킬 턴의 중단 안내는 system prompt로 옮긴다(`_build_options`).
+  ⚠ 슬래시는 프롬프트 **0번 위치**여야 디스패치된다 — 복원 뒤 첫 스킬 턴의 중단 안내는 `UserPromptSubmit` 훅으로 싣는다(`hooks.py`).
+  system prompt로 되돌리지 말 것 — CLI는 이어가는 세션에서 첫 턴의 시스템 프롬프트를 다시 써 바뀐 `append`를 버린다(2026-10-11 실검증).
   **내 스킬**(사용자 PC 원본 → 연결 단위 세션 사본, `DEEPASSIST_SESSION_SKILLS_ROOT` — 빈 값 = 꺼짐)도 이 모듈이 SSOT다:
   `validate_user_skill`/`validate_sync`(allowlist · 제어 문자 · UTF-8 바이트 상한) · `materialize`(`.part` → `os.replace`, 집합 단위
   원자적) · `rotate` · `remove_session` · `sweep` · `user_root_problem` · `acquire_root_lock`. 연결 쪽 상태는 `ws/skills_sync.UserSkills`.
@@ -94,6 +95,11 @@
   값)에 두면 중지된 턴이 정리되는 동안 다음 턴이 덮어 회전이 쓰는 중인 버전을 지운다.
   고정: `tests/test_skills_catalog.py` · `test_skill_turn.py` · `test_skills_handshake.py` · `test_skill_id_pair.py` ·
   `test_user_skills.py` · `test_user_skill_turn.py` · `test_skills_sync_handler.py` · `test_skill_rules_pair.py`.
+- `hooks.py` — **SDK 훅 SSOT**(`ClaudeAgentOptions(hooks=...)`). 승인 게이트의 `PreToolUse` keep-alive와 이번 턴의 추가 맥락
+  (`UserPromptSubmit` `additionalContext` — 지금은 복원 뒤 첫 스킬 턴의 중단 안내)을 `build_hooks` 하나가 조립한다. 오케스트레이터에서
+  훅을 직접 만들지 말 것(`hooks`는 이벤트 이름이 키인 dict라 두 곳에서 만들면 덮는다 — `tests/test_sdk_hooks.py`가 `HookMatcher` 위치까지 고정).
+  ⚠ **턴마다 달라야 하는 글을 `system_prompt.append`에 두지 말 것** — 이어가는 세션에서는 첫 턴의 것만 모델에 닿는다.
+  (환경 안내 `session_context_note`도 같은 제약을 받는다 — 세션 첫 턴의 값으로 고정된다.)
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_IDENTITY` + `DEEPASSIST_TOOL_GUIDE`). 제품 정체성
   각인 / 위임 도구 사용법·슬래시 경로·RAG 근거 규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에
   덧붙인다. ⚠ 정체성은 **preset `claude_code` + append**로만 덮는다 — preset을 교체하면 프리셋의
@@ -304,7 +310,7 @@ core/infra를 바꿔야 하면 단독 수정 금지 — 루트 CLAUDE.md 확산 
   실측 방법·기준은 `docs/design/progress-streaming.html` §10. 방어 패턴
   (`type(msg).__name__`+`getattr`)은 새 분기에도 그대로 유지할 것.
 - **승인 게이트** — `canUseTool` → `approval_request`. SDK가 콜백을 부르려면 **세 조건이 함께** 필요하다:
-  ① 스트리밍 입력(`run()`의 `_as_user_stream`) ② `PreToolUse` keep-alive 훅 ③ 대상 도구를
+  ① 스트리밍 입력(`run()`의 `_as_user_stream`) ② `PreToolUse` keep-alive 훅(`hooks.py`) ③ 대상 도구를
   `allowed_tools`에서 제외. `config.APPROVAL_TOOLS`가 비면(기본) 이 경로 전체를 건너뛰므로 기본 동작은
   무변경이다. 실사용 전 SDK 스모크 테스트로 검증할 것.
 

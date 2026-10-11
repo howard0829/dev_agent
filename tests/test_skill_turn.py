@@ -156,13 +156,29 @@ def test_build_options_has_no_plugins_key_without_skill(catalog, opts_of):
 
 
 def test_build_options_skill_turn_and_interrupted_note(catalog, opts_of):
+    # 복원 뒤 첫 스킬 턴의 중단 안내는 UserPromptSubmit 훅으로 — 시스템 프롬프트는 이어가는 세션에서 CLI가 버린다
+    # (2.1.294 실측, deepassist/hooks.py 머리말). 예전 기대(append 끝에 안내)는 단위로는 통과했지만 모델에 닿지 않았다.
     s = session_with(catalog, {"skill": "deepassist:review"})
     _skill_rejection(s)
     s.restored_interrupted = True
     opts = opts_of(s)
     assert opts["plugins"] == [{"type": "local", "path": catalog.path}]
-    assert opts["system_prompt"]["append"].endswith(INTERRUPTED_TURN_NOTE)
+    assert INTERRUPTED_TURN_NOTE not in opts["system_prompt"]["append"]
+    (matcher,) = opts["hooks"]["UserPromptSubmit"]
+    out = asyncio.run(matcher.hooks[0]({"prompt": "/deepassist:review"}, None, None))
+    assert out["hookSpecificOutput"]["additionalContext"] == INTERRUPTED_TURN_NOTE
+    assert set(opts["hooks"]) == {"UserPromptSubmit"}       # 승인 게이트가 꺼져 있으면 keep-alive는 없다
     assert opts["setting_sources"] == []                    # 함께 바뀌면 안 되는 것
+
+
+def test_build_options_hooks_only_when_needed(catalog, opts_of):
+    # 스킬 턴이어도 복원 직후가 아니면 · 복원 직후여도 일반 턴이면(안내는 본문 앞) hooks 키가 없다 — opts가 종전과 같다.
+    sk = session_with(catalog, {"skill": "deepassist:review"})
+    _skill_rejection(sk)
+    assert "hooks" not in opts_of(sk)
+    plain = session_with(catalog, {})
+    plain.restored_interrupted = True
+    assert "hooks" not in opts_of(plain)
 
 
 # ── run(): 거절은 빈 턴을 한 번 닫는다 · 통과하면 SDK가 슬래시를 받는다 ──

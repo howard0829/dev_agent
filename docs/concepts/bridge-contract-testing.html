@@ -95,6 +95,7 @@
   그 전제는 틀렸다.</p>
   <div class="meta">
     <span class="tag">작성 <b>2026-08-16</b></span>
+    <span class="tag">갱신 <b>2026-10-11 · d328a50+</b></span>
     <span class="tag">대상 <b>ws-transport를 고치려는 사람</b></span>
     <span class="tag">코드 <b>tests/test_bridge_roundtrip.py</b></span>
     <span class="tag">실행 <b>python -m pytest tests -q</b></span>
@@ -337,7 +338,7 @@ t=0.30  heartbeat → now+0.4 = 0.70   (hard = 0.6)   → 클램프 없으면 0.
 <table>
   <thead><tr><th>영역</th><th>왜 못 덮나</th><th>대신 무엇으로</th></tr></thead>
   <tbody>
-    <tr><td>WS 수신 루프·재연결 상태머신</td><td><code>ws/handler.py</code>·클라 <code>ws-client.ts</code> 소관</td><td>실측 <span class="muted">(여전히 미덮음)</span></td></tr>
+    <tr><td>WS 수신 루프·재연결 상태머신</td><td><code>ws/handler.py</code>·클라 <code>ws-client.ts</code> 소관</td><td>실측. 일부는 이후 가짜 WS로 덮였다 — 서버 handler의 세션 기록·복원·중지 배선(<code>tests/test_transcript_handler.py</code>·<code>test_transcript_restore.py</code>·<code>test_handler_cancel_once.py</code>), 클라 재연결 정책(<code>deepassist-vscode/test/ws-reconnect.test.js</code>). <span class="muted">위임 결과 라우팅과 half-open 판정은 여전히 미덮음</span></td></tr>
     <tr><td>다중 클라 이벤트 루프 포화</td><td>부하 특성이라 단위 테스트로 재현 안 됨</td><td>tick 지연 실측(<a href="../design/progress-streaming.html">설계안 §10</a>)</td></tr>
     <tr><td>실제 starlette/uvicorn 예외 형태</td><td><code>is_disconnect</code>는 <b>이름·문구</b>로 판정</td><td>새 형태를 만나면 시그니처 추가 + 음성 대조</td></tr>
     <tr><td>SDK가 handler를 부르는 실제 방식</td><td>§11 미검증 영역</td><td>다른 루프를 <b>가정</b>한 방어(그 가정 자체가 이 테스트의 대상)</td></tr>

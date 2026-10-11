@@ -226,7 +226,7 @@ text.startswith("/")                         # "/"로 시작하나?
 <h3>@ 기호: decorator</h3>
 
 <p>함수나 클래스 위에 붙은 <code>@</code>가 decorator이다. 아래 대상을 포장지로 한 겹 감싸 기능을 더한다.
-이 저장소에서 주로 쓰이는 것은 다음 넷이고, 그 밖에 <code>@abstractmethod</code>·<code>@classmethod</code>·<code>@asynccontextmanager</code>가 한두 곳씩 있다.</p>
+이 저장소에서 주로 쓰이는 것은 다음 넷이고, 그 밖에 <code>@abstractmethod</code>·<code>@classmethod</code>·<code>@asynccontextmanager</code>·<code>@functools.lru_cache</code>가 한두 곳씩 있다.</p>
 
 <table>
 <thead><tr><th>표기</th><th>의미</th><th>사용 위치</th></tr></thead>
@@ -363,7 +363,7 @@ while True:
   <p>그래서 그런 작업은 별도의 스레드에 맡긴다.</p>
   <pre><code>text, truncated = await asyncio.to_thread(_read_spool_file, real_path)</code></pre>
   <p><code>asyncio.to_thread(함수, 인자)</code>는 작업을 별도 스레드에 맡기고, 호출 측은 끝날 때까지 실행권을 양보한다.
-  코드에 <code>to_thread</code>가 7곳 있으며 모두 이 이유이다.
+  코드에 <code>to_thread</code> 호출이 20곳 남짓 있으며(위임 결과 스풀 읽기, 매니페스트 읽기, 스킬 폴더 스캔, 세션 기록 복원 등) 모두 이 이유이다.
   서버는 자기 event loop가 멈춘 시간을 직접 재는 감시 장치(<code>main.py</code>의
   <code>_loop_lag_monitor</code>)도 갖추고 있다.</p>
 </div>

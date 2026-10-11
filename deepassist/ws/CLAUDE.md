@@ -17,6 +17,9 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
   이 파일을 고치기 전에 읽을 것.
 - `session.py` — `Session`. 연결 상태(워크스페이스·provider_config·`sdk_session_id`·`modified_files`·
   `diffs`·`turn_done`)와 클라 OS 자동 인식(`client_os()`), 세션 리소스(`agent_cwd`/`release()`).
+- `registry.py` — `SessionRegistry`(`app.state` 소유). SDK 세션 id 소유 등록과 복원 시 퇴거(close 4409). 아래 "세션 기록 동기화·복원의 배선".
+- `skills_sync.py` — `UserSkills`. 연결 단위 내 스킬 사본(동기화 태스크 · 버전 고정 · 회수). 아래 회수 표의 "내 스킬 세션 사본".
+- `access_log.py` — 접속 로그와 `RepeatSuppressor`(신원 미보고 줄 30분 억제, `app.state` 소유).
 
 ## ⚠ 불변식: 사용자의 중단 조작 (반드시 지킬 것)
 
@@ -50,7 +53,7 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
 | **재연결** | 클라 PC에서 도는 도구 | **클라가 스스로** `toolExecutor.cancelAll()` — 소켓이 없어 서버는 통지 불가 |
 | **재연결** | 대화 트랜스크립트 `<CLAUDE_CONFIG_DIR>/projects/*/<세션id>.jsonl` | `Session.release()` (안 지우면 모든 사용자 대화가 서버에 무기한 누적) |
 | **재연결** | 세션 기록 동기화(턴 도중 태스크·확인응답 대기) | `session.transcript_sync.close()` — `finally`에서 `release()` **전에**(읽는 파일을 먼저 지우지 않게). 동기 함수다 — 종료 경로에 await를 늘리지 않는다 |
-| **재연결** | 복원 임시 파일 `.restore-<연결id>.part` | `Session.release()`(`restore_part`) — 복원 도중 끊긴 연결의 것. 비정상 종료로 남은 것은 기동 정리(`sweep_orphans`)가 지운다 |
+| **재연결** | 복원 임시 파일 `.restore-<연결id>.part` | `Session.release()`(`_restore_parts`) — 복원 도중 끊긴 연결의 것. 비정상 종료로 남은 것은 기동 정리(`sweep_orphans`)가 지운다 |
 | **재연결** | 세션 id 소유 등록(`SessionRegistry`) | `registry.detach()` — `finally`의 **맨 끝**, `release()` 뒤. 퇴거를 기다리는 새 연결은 이것을 보고 복원을 시작한다. 앞당기면 새 연결이 막 복원한 파일을 옛 연결의 `release()`가 지운다 |
 | **재연결** | 내 스킬 세션 사본 `<SESSION_SKILLS_ROOT>/<연결id>/` | `UserSkills.release(skills_settled)` — `release()` 다음. ⚠ 동기화 태스크는 **취소하지 않고** `_cancel_once` 루프 뒤에 같은 `asyncio.wait`에 더한다(`to_thread`는 취소돼도 써서, 취소 후 지우면 디렉토리가 되살아난다). 판정은 실행 쪽(`settled`)과 **따로** — 묶으면 늦은 동기화가 트랜스크립트 회수까지 보류시킨다. 고정한 턴이 남아 있으면 보류(WARNING) — 다음 기동 sweep이 치운다 |
 | **재연결** | 부산물 디렉토리 `<CLAUDE_CONFIG_DIR>/projects/*/<세션id>/` (도구 결과 스풀 `tool-results/`·`subagents/`·`workflows/`) | `Session.release()` — 트랜스크립트와 **한 쌍**이다. 파일만 지우고 같은 이름의 디렉토리를 남기면 같은 성격의 데이터를 절반만 회수하게 된다(실측: 세션 1개 49MB) |
@@ -158,7 +161,7 @@ handler가 동기화를 거는 곳은 셋이고, 각각 이유가 있다 — 옮
 - ⚠ **같은 세션을 복원하려는 연결이 둘이면 나중 것이 이긴다** — 등록부가 복원 예약(`_pending`)을 쥐고, 나중 요청이
   앞의 요청도 퇴거한다. 소유는 파일을 붙인 뒤에야 생기므로 예약이 없으면 둘 다 옛 연결의 퇴거를 기다리다 함께 진행해
   나중 쪽(대개 살아 있는 쪽)이 `exists`로 졌다. 복원 작업은 `finally`에서 예약을 푼다.
-- **클라가 결과를 기다리다 포기하면(`restore_abort`) 진행 중이면 멈추고, 이미 성공했으면 되돌린다**(`transcript_sync.reset()`
+- **클라가 결과를 기다리다 포기하면(`sdk_transcript_restore_abort`) 진행 중이면 멈추고, 이미 성공했으면 되돌린다**(`transcript_sync.reset()`
   + `session.reset()`) — 클라는 이미 "새 대화"라고 알렸다.
 - **형식·상한 검사(`validate_begin`)는 퇴거보다 먼저** — 잘못된 요청 하나로 살아 있는 창을 닫으면 안 된다.
   줄 검사는 계약상 잘못된 입력을 **모두** `invalid`로 분류한다(홀로 선 surrogate·깊은 중첩이 다른 예외로 새어
@@ -258,4 +261,4 @@ close 시 대기자 깨우기 · `is_disconnect` 분류(정상 5 / 진짜 버그
 [`docs/concepts/bridge-contract-testing.html`](../../docs/concepts/bridge-contract-testing.html).
 
 ⚠ **WS 수신 루프·재연결 상태머신은 여전히 실측 영역**이다(참고:
-`memory/2026-07-26_ws-bridge-observability.md`).
+[`docs/rev_history/2026-07-26_ws-bridge-observability.html`](../../docs/rev_history/2026-07-26_ws-bridge-observability.html)).

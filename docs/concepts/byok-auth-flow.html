@@ -94,6 +94,7 @@
   이 문서의 중심이다.</p>
   <div class="meta">
     <span class="tag">작성 <b>2026-08-02</b></span>
+    <span class="tag">갱신 <b>2026-10-11 · d328a50+</b></span>
     <span class="tag">대상 <b>이 리포를 처음 읽는 사람</b></span>
     <span class="tag">관련 <b>ADR-0002</b></span>
   </div>
@@ -101,8 +102,9 @@
 
 <div class="note box">
   <p><b>한 문장 요약.</b> LiteLLM은 <code>Authorization</code> 헤더를 <b>자기 인증에 소비하고
-  업스트림에 넘기지 않기</b> 때문에, 프록시 인증을 <code>x-litellm-api-key</code>로 옮겨 그 자리를
-  비우고, 사용자 키를 <code>x-api-key</code>에 실어 벤더까지 도달시킨다.</p>
+  업스트림에 넘기지 않기</b> 때문에, 프록시 인증을 <code>x-litellm-api-key</code>로 옮기고
+  (<code>Authorization</code>에는 같은 게이트웨이 키만 남는다), 사용자 키를 <code>x-api-key</code>에 실어
+  벤더까지 도달시킨다.</p>
 </div>
 
 <nav class="toc">
@@ -203,11 +205,21 @@ Claude Code CLI (별도 프로세스)   ← 실제로 HTTP를 쏘는 주체
 <pre><code># llm/env.py        (byok 분기)
 if spec.mode == AUTH_MODE_BYOK:
     env["ANTHROPIC_CUSTOM_HEADERS"] = f"x-litellm-api-key: {spec.litellm_key}"
-    env.pop("ANTHROPIC_AUTH_TOKEN", None)     # ⚠ 반드시 제거
+    env["ANTHROPIC_AUTH_TOKEN"] = spec.litellm_key     # ⚠ 지울 수 없다 — 게이트웨이 키로 명시
     if needs_key:
         env["ANTHROPIC_API_KEY"] = target.api_key      # 사용자 키
     else:
-        env.pop("ANTHROPIC_API_KEY", None)             # vLLM 누출 방지</code></pre>
+        env["ANTHROPIC_API_KEY"] = spec.litellm_key    # vLLM — 사용자 키 대신 게이트웨이 키</code></pre>
+
+<div class="risk box">
+  <p><b>2026-10-11 정정 — 두 키는 지우지 않고 값을 정한다.</b> 예전 코드는
+  <code>ANTHROPIC_AUTH_TOKEN</code>(byok)과 vLLM의 <code>ANTHROPIC_API_KEY</code>를 <code>pop</code>했다.
+  그러나 SDK는 자식 env를 <code>{**os.environ, **options.env}</code>로 합치므로, <code>pop</code>한 키는
+  <code>main.py</code>가 <code>os.environ.setdefault</code>로 심은 게이트웨이 키로 되살아났다 — 실제로는
+  언제나 그 값이 실렸다. 둘 다 비우면 CLI가 <code>Not logged in</code>으로 요청을 거절한다(CLI 2.1.x ·
+  SDK 0.2.165 실측). 그래서 운영에서 실제로 나가던 값을 명시한다. <code>Authorization</code>과
+  <code>x-litellm-api-key</code>가 같은 게이트웨이 키라 프록시 인증이 갈리지 않는다.</p>
+</div>
 
 <div class="warn box">
   <p><b>이 매핑은 CLI의 동작이라 이 리포에서 런타임 검증이 되지 않았다</b>(코드의
@@ -284,7 +296,7 @@ Authorization: Bearer sk-OWNER-KEY     ← config.yaml에 적힌 소유자 키</
 POST /v1/messages
 x-litellm-api-key: sk-proxy-abc        ← 프록시 인증 (여기로 옮겼다)
 x-api-key: sk-USER-홍길동               ← 홍길동 개인 키
-#  ⚠ Authorization 없음 — 일부러 지웠다
+Authorization: Bearer sk-proxy-abc     ← 같은 게이트웨이 키(지울 수 없다 — §3 정정)
 
 # ② LiteLLM → OpenAI
 Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔다</code></pre>
@@ -304,10 +316,11 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
 </div>
 
 <div class="card">
-  <h3>"vLLM에는 왜 키를 안 보내나?"</h3>
+  <h3>"vLLM에는 왜 사용자 키를 안 보내나?"</h3>
   <p>단순화가 아니라 <b>누출 방지</b>다. 전달 옵션이 켜진 상태에서 vLLM 요청에 OpenAI 키를 실으면,
   <b>사내 폐쇄망 엔드포인트로 외부 벤더 자격증명이 흘러간다.</b> vLLM은 사용자별 예산 개념도 없어
-  실을 이유 자체가 없다.</p>
+  실을 이유 자체가 없다. 다만 <code>ANTHROPIC_API_KEY</code> 자리는 비울 수 없어(§3 정정) 서버 소유
+  게이트웨이 키로 채운다 — 벤더 자격증명이 아니다.</p>
   <p>판단 근거는 <code>Capabilities.needs_api_key</code> <b>하나</b>이며, 같은 값이 설정 패널의
   API Key 입력란 표시 여부도 결정한다(ADR-0003). 두 판단이 갈라지면 그것이 곧 사고다.</p>
 </div>
@@ -319,14 +332,14 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
 │  설정 패널 webview   #api-key 입력                                        │
 │        │ postMessage                                                     │
 │        ▼                                                                 │
-│  providers/settings-view.ts:165   await this.credentials.set(apiKey)     │
+│  providers/settings-view.ts  _persistConfig → credentials.set(…)         │
 │        │    ⚠ settings.json에 넣지 않는다 — 평문 저장 금지                 │
 │        ▼                                                                 │
 │  util/credential-store.ts      OS 키체인(SecretStorage) + 메모리 캐시      │
 │        │    activate에서 1회 load → 동기 get() 제공                       │
 │        ▼                                                                 │
-│  connection/ws-client.ts:317   매 user_message에 동봉                     │
-│        provider_config = { provider, model, base_url, api_key }          │
+│  connection/ws-client.ts  sendPrompt — 매 user_message에 동봉             │
+│        provider_config = { provider, model, api_key }  (URL은 보내지 않음) │
 └────────────────────────────────┬─────────────────────────────────────────┘
                                  │  WebSocket  (⚠ ws:// 평문)
 ┌────────────────────────────────▼─── DeepAssist 서버 (Ubuntu) ────────────┐
@@ -349,11 +362,12 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
    Claude Code CLI — env를 헤더로 변환
      ANTHROPIC_CUSTOM_HEADERS → x-litellm-api-key: &lt;프록시 키&gt;
      ANTHROPIC_API_KEY        → x-api-key: &lt;사용자 키&gt;
-     ANTHROPIC_AUTH_TOKEN     → (byok에선 존재하지 않음)
+     ANTHROPIC_AUTH_TOKEN     → Authorization: Bearer &lt;프록시 키&gt; (같은 값)
                                  │  POST {ANTHROPIC_BASE_URL}/v1/messages
                                  ▼
 ┌─ LiteLLM :4000 (리포 밖에서 별도 실행) ──────────────────────────────────┐
 │   x-litellm-api-key  →  프록시 인증에 소비            ❌ 업스트림 미전달   │
+│   Authorization      →  (같은 게이트웨이 키) 소비     ❌ 업스트림 미전달   │
 │   x-api-key          →  forward_llm_provider_auth_headers: true 이면     │
 │                         업스트림 인증으로 전달        ✅                  │
 │   config.yaml의 api_key는 폴백 — 클라이언트 헤더가 우선                   │
@@ -369,12 +383,12 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
   <tr><td>LiteLLM에 <code>forward_llm_provider_auth_headers</code>가 없음</td>
       <td>사용자 키가 무시되고 <code>config.yaml</code> 폴백 키로 나간다(= 조용히 legacy처럼 동작).
           폴백 키도 없으면 <b>401 실패</b></td></tr>
-  <tr><td><code>ANTHROPIC_AUTH_TOKEN</code>을 지우지 않음</td>
-      <td><code>Authorization</code>이 남아 LiteLLM이 그것으로 인증해
-          <code>x-litellm-api-key</code> 경로가 무력화된다 → <code>env.py</code>에서
-          <b>명시적으로 제거</b>하는 이유</td></tr>
-  <tr><td>vLLM인데 <code>ANTHROPIC_API_KEY</code>를 지우지 않음</td>
-      <td>사내 폐쇄망 엔드포인트로 <b>외부 벤더 키 유출</b></td></tr>
+  <tr><td><code>ANTHROPIC_AUTH_TOKEN</code>·<code>ANTHROPIC_API_KEY</code>를 <code>pop</code>으로 지움</td>
+      <td>부모 <code>os.environ</code> 값으로 되살아나 <b>코드가 말하는 것과 다른 값</b>이 실린다.
+          둘 다 비면 CLI가 <code>Not logged in</code>으로 거절한다 → <code>env.py</code>가 지우지 않고
+          <b>값을 명시</b>하는 이유(2026-10-11)</td></tr>
+  <tr><td>vLLM인데 <code>ANTHROPIC_API_KEY</code>에 사용자 키를 실음</td>
+      <td>사내 폐쇄망 엔드포인트로 <b>외부 벤더 키 유출</b> — 그 자리는 게이트웨이 키로 채운다</td></tr>
   <tr><td>사용자가 설정 패널에 키를 입력하지 않음</td>
       <td><code>MissingCredential</code> — 턴 시작 전 거부.
           <span class="muted">조용한 공용 키 폴백보다 낫다</span></td></tr>
@@ -388,7 +402,7 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
 <table>
   <tr><th>단계</th><th>파일</th></tr>
   <tr><td>키 저장(OS 키체인)</td><td><code>deepassist-vscode/src/util/credential-store.ts</code></td></tr>
-  <tr><td>키 전송</td><td><code>deepassist-vscode/src/connection/ws-client.ts:317</code></td></tr>
+  <tr><td>키 전송</td><td><code>deepassist-vscode/src/connection/ws-client.ts</code> <code>sendPrompt()</code></td></tr>
   <tr><td>세션 보관</td><td><code>deepassist/ws/session.py</code></td></tr>
   <tr><td>폴백 해석 <b>(SSOT)</b></td><td><code>deepassist/llm/base.py</code> <code>resolve()</code></td></tr>
   <tr><td>헤더 확정 <b>(SSOT)</b></td><td><code>deepassist/llm/env.py</code> <code>build_agent_env()</code></td></tr>

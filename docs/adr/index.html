@@ -158,7 +158,8 @@
     <code>setting_sources=[]</code>는 두고 운영자 기본 스킬 폴더를 <code>plugins</code>로, <strong>스킬을 고른 턴에만</strong>
     넘긴다(스킬 없는 턴의 옵션·LLM 요청은 종전과 같음을 실서버로 대조). 카탈로그는 서버 스캔으로만 만들고 CLI 내장 스킬은
     현상 유지·<code>/</code> 비노출. 진입점은 채팅 입력창의 <code>/</code> 하나(드롭다운 기각). 매 턴 상시 탑재·
-    <code>setting_sources</code> 재개방·전용 <code>CLAUDE_CONFIG_DIR</code>는 기각. <em>클라 v1.0.38.</em></p>
+    <code>setting_sources</code> 재개방·전용 <code>CLAUDE_CONFIG_DIR</code>는 기각. 복원 뒤 첫 스킬 턴의 중단 안내는 <code>UserPromptSubmit</code> 훅으로 싣는다(system prompt는 이어가는 세션에서 버려진다 — 2026-10-11 정정).
+    <em>1단계(기본 스킬) 클라 v1.0.38 · 2단계(내 스킬 — PC 원본 · 연결 단위 세션 사본) v1.1.0.</em></p>
   </li>
 </ul>
 

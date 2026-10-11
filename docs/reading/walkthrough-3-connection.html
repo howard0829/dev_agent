@@ -149,6 +149,9 @@ if rejection is not None:                          # 사번이 없다 — 여기
     return
 bridge = AsyncBridge(self.ws)
 session = Session(bridge)
+session.skill_catalog = self.skills               # 운영자 기본 스킬 카탈로그(app.state 소유 — 복사가 아니다)
+if self.skills.user_skills:                        # 운영자가 내 스킬을 켰을 때만
+    session.user_skills = UserSkills(session.id, bridge, self.skills)
 orchestrator = Orchestrator()
 
 init_payload = {
@@ -163,6 +166,9 @@ init_payload = {
 manifest, _ = await asyncio.gather(_read_manifest_safely(), _refresh_skills_safely(self.skills))
 if manifest:
     init_payload["client_update"] = client_dist.update_payload(manifest)
+transcript_caps = transcript_handshake_fields()   # 세션 기록 동기화·복원을 켰을 때만 값이 있다
+if transcript_caps:
+    init_payload["transcript"] = transcript_caps
 init_payload["skills"] = [m.wire() for m in self.skills.snapshot()]   # / 팝업의 기본 스킬 목록
 init_payload["config"]["user_skills"] = session.user_skills is not None  # 내 스킬을 받는가(운영자가 켰을 때만)
 if session.user_skills is not None:
@@ -171,7 +177,8 @@ await bridge.send(MT.SESSION_INIT, init_payload)
 
 session.identity = identity
 _log_identity_line(identity, peer, self.access_log)   # 누가 붙었나 — 접속 로그 한 줄
-self.load.session_opened()                        # 부하 게이지: 동시 접속 +1</code></pre>
+self.load.session_opened()                        # 부하 게이지: 동시 접속 +1
+self.registry.attach(session.id, _evict, identity.get("emp_no", ""))   # 세션 등록부(퇴거용)</code></pre>
   <div class="say">
     <p>접속한 사용자마다 bridge 하나와 Session 하나가 새로 만들어진다.
     전역 변수가 아니라 이 지점에서 만든다는 점이 요지이다. 가변 상태는 연결 단위로만 둔다는
@@ -182,7 +189,11 @@ self.load.session_opened()                        # 부하 게이지: 동시 접
     빈 목록으로 언제나 싣는다 — 클라는 이 키가 <b>없으면</b> 구 서버로 본다.
     <code>config.user_skills</code>는 이 서버가 사용자 PC의 스킬(내 스킬)을 받는가를 알린다. 참일 때만 클라가
     <code>skills_sync</code>로 SKILL.md 전체 집합을 보낸다 — 광고를 보고 보내는 것은 구 서버가 모르는 타입을 조용히 버리기
-    때문이다(보내고 결과를 기다리는 일이 생기지 않게).</p>
+    때문이다(보내고 결과를 기다리는 일이 생기지 않게).
+    <code>transcript</code>는 세션 기록을 클라이언트 PC에 보존하는 기능(동기화·복원)의 광고이다. 노브가 꺼져 있으면 키 자체가 없다.</p>
+    <p>마지막 줄의 <code>registry</code>(<code>ws/registry.py</code>의 <code>SessionRegistry</code>, <code>app.state</code> 소유)는
+    대화 복원을 위한 세션 등록부이다. 다른 연결이 이 연결의 대화를 복원해 이어받으면 서버는 이 연결을 <code>close(4409)</code>로
+    닫는다(퇴거). 퇴거는 같은 사번의 연결끼리만 일어난다. 설계: <code>docs/design/client-owned-transcript.html</code>.</p>
   </div>
   <div class="box why">
     <b>업데이트 확인을 handshake에 넣은 이유</b>
@@ -245,12 +256,16 @@ DeepAssist에서 가장 신중하게 쓰인 코드 가운데 하나이다.</p>
     self.load.session_closed()               # 게이지: 동시 접속 -1 (증가는 try 바로 앞)
     tasks = {t for t in ([run_task] if run_task is not None else []) + retired}
     for t in tasks:
-        if not t.done():
-            t.cancel()                       # ① 실행 중인 턴을 취소한다
+        _cancel_once(t)                      # ① 실행 중인 턴을 취소한다(이미 취소한 것은 두 번 취소하지 않는다)
+    if restore_job is not None and not restore_job.task.done():
+        if not restore_job.finishing:
+            restore_job.task.cancel()        #    진행 중인 대화 복원도 취소한다(붙이기 단계면 기다린다)
+        tasks.add(restore_job.task)
     sync_task = session.user_skills.task if session.user_skills is not None else None
     if sync_task is not None and not sync_task.done():
         tasks.add(sync_task)                 # ⑤ 내 스킬 동기화는 취소하지 않고 같이 기다린다
     bridge.close()                           # ② 대기 중인 위임 보관함을 전부 오류로 채운다
+    session.transcript_sync.close()          # ⑥ 세션 기록 동기화를 멈춘다 — release() 전에
     settled = skills_settled = True
     if tasks:
         done, alive = await asyncio.wait(tasks, timeout=_RUN_TASK_CLEANUP_SECONDS)
@@ -268,7 +283,8 @@ DeepAssist에서 가장 신중하게 쓰인 코드 가운데 하나이다.</p>
     else:
         logger.warning("실행 태스크 정리 미완 — 세션 트랜스크립트 회수 보류 …")
     if session.user_skills is not None:
-        session.user_skills.release(skills_settled)   # ⑤ 이 연결의 내 스킬 사본을 지운다</code></pre>
+        session.user_skills.release(skills_settled)   # ⑤ 이 연결의 내 스킬 사본을 지운다
+    self.registry.detach(session.id)         # ⑦ 등록부에서 뺀다 — release() 뒤에</code></pre>
   <div class="say">
     <p><b>①</b> 연결이 끊기면 그 turn은 취소되고 이어서 실행되지 않는다. 의도된 결정이다(아래 상자).</p>
     <p><b>②</b> 도구 결과를 기다리는 코드에 disconnect 오류를 넣어 대기를 푼다.
@@ -284,12 +300,17 @@ DeepAssist에서 가장 신중하게 쓰인 코드 가운데 하나이다.</p>
     <code>to_thread</code>는 태스크를 취소해도 스레드가 계속 돌아, 취소한 뒤 지우면 지운 디렉토리가 되살아난다. 그래서 취소하지
     않고 기다린다(<code>bridge.close()</code>를 보고 새 버전은 더 쓰지 않는다). 판정을 실행 쪽과 나눈 이유는, 하나로 묶으면 늦은
     스킬 동기화 하나가 트랜스크립트 회수까지 보류시키기 때문이다. 스킬 쪽이 보류되면 다음 기동의 sweep이 치운다.</p>
+    <p><b>⑥</b> 세션 기록 동기화(<code>transcript_sync</code>)는 서버의 트랜스크립트 파일을 읽어 클라이언트로 보낸다.
+    ④가 그 파일을 지우기 전에 멈춰야 한다. 동기 함수로 둔 것은 종료 경로의 <code>await</code>가 재취소에 끊길 수 있기 때문이다.</p>
+    <p><b>⑦</b> 등록부 해제는 ④ 뒤에 한다. 이 연결의 퇴거를 기다리던 복원이 여기서 깨어나 같은 위치에 파일을 쓰므로,
+    순서가 바뀌면 지우기 전의 파일과 부딪친다.</p>
   </div>
   <div class="box why">
     <b>세션 산출물을 지우는 이유와 방법</b>
     <p>CLI는 세션 하나당 대화 트랜스크립트 파일(<code>projects/*/&lt;세션id&gt;.jsonl</code>)과 부산물 디렉토리
     (<code>projects/*/&lt;세션id&gt;/</code>, 큰 도구 결과 스풀 <code>tool-results/</code>·<code>subagents/</code>·<code>workflows/</code>)를
-    서버 디스크에 남긴다. 연결이 끝나면 둘 다 쓰이지 않는다(다음 접속은 새 세션이라 이어받지 못한다). 지우지 않으면
+    서버 디스크에 남긴다. 연결이 끝나면 서버의 사본은 쓰이지 않는다. 다음 접속에서 대화를 이어 가는 경로는
+    클라이언트가 보존한 사본을 다시 올려 쓰는 복원(<code>transcript_restore.py</code>)이며, 서버 사본을 남겨 두는 방식이 아니다. 지우지 않으면
     접속할 때마다 모든 사용자의 대화 전문과 파일 내용이 서버에 무기한 쌓인다. 스풀 디렉토리 하나가 49MB를 남긴 사례가 있다.
     한동안 파일만 지우고 디렉토리는 남겨 두었는데, <code>Session.release</code>는 이제 둘 다 회수한다.</p>
     <p>트랜스크립트는 <code>transcript_paths()</code>가 세션 id로 찾는다. id는 SDK가 준 외부 문자열이므로
@@ -308,6 +329,11 @@ DeepAssist에서 가장 신중하게 쓰인 코드 가운데 하나이다.</p>
   <p>요지는 불명확한 상태를 만들지 않는 것이다. 끊긴 동안 에이전트가 무엇을 했고 파일을 어디까지 고쳤는지는
   서버도 모른다. 그 상태로 이어 가면 사용자는 일어난 일을 확인할 길이 없다.
   끊겨서 그 turn이 취소되었음을 분명히 알리는 편이 낫다.</p>
+  <p>이 결정은 2026-10-11에 <a href="../adr/0013-client-owned-transcript.html">ADR-0013</a>으로 일부 대체되었다.
+  끊기기 직전까지의 세션 기록을 클라이언트가 보존해 두었다가 재접속 때 복원하고, 안전장치를 통과하면 클라이언트가
+  이어가기 메시지를 스스로 보낸다(<code>user_message.auto</code>). 중단된 turn을 서버가 그 자리에서 이어 실행하지 않는다는 점은
+  그대로이다. 복원 뒤 첫 turn에는 직전 turn이 중단되었으니 파일을 다시 고치기 전에 현재 상태를 먼저 확인하라는 안내
+  (<code>INTERRUPTED_TURN_NOTE</code>)를 한 번 붙인다(3편 4절).</p>
 </div>
 
 <h2>4. 재연결: 클라이언트의 절차</h2>
@@ -335,7 +361,8 @@ DeepAssist에서 가장 신중하게 쓰인 코드 가운데 하나이다.</p>
     카운터를 0으로 되돌리므로 "연속" 실패만 센다.</p>
     <p>예외가 하나 있다. 서버가 <code>close(4401)</code>로 닫으면(사번 없음, 2절) 그것은 실패가 아니라 답이므로
     <code>onclose</code>는 <code>rejected</code>만 세우고 <code>scheduleReconnect()</code>를 부르지 않는다. 같은 헤더로
-    다시 붙어도 같은 답이다.</p>
+    다시 붙어도 같은 답이다. 퇴거(<code>close(4409)</code>, 2절)는 다르다. 실패가 아니므로 오류로 남기지 않되 재연결은 하며,
+    <code>evicted</code> 표시를 본 세션 기록 동기화가 이전 대화를 닫는다(아래 발췌).</p>
     <p>이전 정책은 10회 backoff 뒤 60초 간격의 무기한 재시도였다. 자리를 비운 사이 저절로 복구되는 이점은 있었지만,
     서버가 오래 꺼져 있거나 주소가 틀린 클라이언트가 영원히 서버를 두드려 접속 로그에 같은 줄이 도배되었다.
     서버를 두드리지 않는 쪽을 택했다.</p>
@@ -363,6 +390,10 @@ sock.onclose = (ev: any) =&gt; {
         this.rejected = true;
         …
         return;
+    }
+    if (ev?.code === EVICTED_CLOSE_CODE) {
+        this.evicted = true;    // 다른 연결이 이 대화를 이어받았다(4409) — 재연결은 하되 복원하지 않는다
+        …
     }
     this.notifyState();
     this.scheduleReconnect();
@@ -420,8 +451,11 @@ private flushUnsent(): void {                        // 재연결 직후 onopen�
 <h2>6. 재연결 직후 다시 하는 일</h2>
 
 <pre><code>wsClient.onConnectionChange((info) =&gt; {
-    statusBar.setConnected(info.connected);
+    safeTranscript('onConnection', () =&gt; transcriptSync.onConnection(info, statusBar.isRunning()));
+    statusBar.setConnected(info.connected);           // ↑ statusBar보다 먼저 — 실행 중에 끊긴 턴을 기록에 남긴다
     chatController.notifyConnection(info);
+    settingsProvider.setSkillsConnection(info.connected);
+    skillsState.onConnection(info.connected);         // 내 스킬 — 끊기면 광고를 내린다
 
     if (!info.connected) {
         const n = toolExecutor.cancelAll();          // ① 끊기면 내 PC의 작업을 스스로 중단
@@ -432,6 +466,7 @@ private flushUnsent(): void {                        // 재연결 직후 onopen�
         void (async () =&gt; {                          // ② 붙으면 환경 정보를 다시 보낸다
             const meta = await buildWorkspaceMetadata();
             meta.client_version = String(context.extension?.packageJSON?.version || '');
+            meta.transcript = transcriptSync.metadataFields();   // 세션 기록 동기화 지원 광고
             if (!wsClient.isConnected) return;        // 실측하는 동안 또 끊겼을 수 있다
             wsClient.sendWorkspaceMetadata(meta);
         })();
@@ -508,7 +543,7 @@ private flushUnsent(): void {                        // 재연결 직후 onopen�
   어느 계층이 닫았는지 모르면 원인을 특정할 수 없다</td></tr>
 <tr><td>기본값 명시</td><td>코드에 없는 기본값이 원인일 수 있다. 값을 적고 로그로 드러낸다</td></tr>
 <tr><td>half-open connection</td><td>끊겼으나 <code>send()</code>는 성공하는 상태. 무수신 시간으로만 감지한다</td></tr>
-<tr><td>끊김 처리</td><td>turn은 취소한다(복구하지 않음, ADR-0007). 대기 중인 위임 Future는 오류로 완료시키고, 트랜스크립트와 스풀 디렉토리는 task가 모두 끝난 뒤에만 지운다</td></tr>
+<tr><td>끊김 처리</td><td>turn은 취소한다(ADR-0007). 대화는 클라이언트가 보존한 기록으로 복원할 수 있다(ADR-0013). 대기 중인 위임 Future는 오류로 완료시키고, 트랜스크립트와 스풀 디렉토리는 task가 모두 끝난 뒤에만 지운다</td></tr>
 <tr><td>재연결</td><td>exponential backoff 3회 뒤 자동 재연결을 멈추고 사용자의 "재연결"만 받는다(2026-09-28). 4401은 재연결하지 않는다. 취소되지 않은 이전 타이머와 stale socket이 주된 장애 요인이었다</td></tr>
 <tr><td>결과 보관</td><td><code>tool_result</code>만 보관하고 재전송한다. turn이 복구되지 않는다는 사실을 로그에 적는다</td></tr>
 <tr><td>자가 계측</td><td>서버가 자신의 정체 시간과 동시 접속·turn 수를 실측한다. 고치는 코드가 아니라 관측하는 코드이다</td></tr>

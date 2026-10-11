@@ -95,6 +95,7 @@
   즉 keepalive는 성능 문제가 아니라 <b>작업 생존 문제</b>다.</p>
   <div class="meta">
     <span class="tag">작성 <b>2026-08-27</b></span>
+    <span class="tag">갱신 <b>2026-10-11 · d328a50+</b></span>
     <span class="tag">대상 <b>WS·재연결·도구 타임아웃을 만지기 전</b></span>
     <span class="tag">코드 <b>main.py · ws/handler.py · ws/bridge.py · ws-client.ts</b></span>
   </div>
@@ -153,6 +154,13 @@
   <b>최대 연결 수명</b>. 이건 우리가 볼 수 없는 값이라 노브가 아니라 <b>측정 대상</b>이다 —
   끊김 시각의 분포로 추정한다(<a href="../observability/disconnect-triage.html">분류법</a>).</p>
 </div>
+<div class="note box">
+  <p><b>keepalive와 무관한 끊김 둘.</b> 서버가 <b>의도적으로</b> 닫는 close 코드가 있다 —
+  <code>4401</code>(사번 없는 접속 거절, <code>handler.identity_rejection</code> · 클라는 자동 재연결하지 않는다)과
+  <code>4409</code>(같은 사번의 다른 연결이 이 대화를 복원해 옛 연결을 퇴거, <code>ws/registry.EVICT_CLOSE_CODE</code>).
+  둘 다 클라 <code>ws-client.ts</code>의 상수(<code>IDENTITY_REQUIRED_CLOSE_CODE</code>·<code>EVICTED_CLOSE_CODE</code>)와
+  한 세트이고, 출력 채널에 close 코드가 찍힌다.</p>
+</div>
 
 <h2 id="invisible">2. 왜 한 계층은 보이지 않았나</h2>
 <p>①은 <b>코드 어디에도 없었다.</b> <code>uvicorn.run(app, host, port)</code>이 전부였고,
@@ -190,14 +198,19 @@ t=90s  Δ90 &gt; 65 ? 예   ← 실제 감지 시각</code></pre>
 <p>이것이 keepalive를 "성능 튜닝"이 아니라 <b>계약</b>으로 만드는 지점이다.</p>
 <pre><code># ws/handler.py — 연결 수명이 끝나는 곳
 finally:
-    tasks = {t for t in ([run_task] if run_task else []) + retired}
+    tasks = {t for t in ([run_task] if run_task is not None else []) + retired}
     for t in tasks:
-        if not t.done():
-            t.cancel()        # ← 진행 중이던 에이전트 턴이 여기서 죽는다
+        _cancel_once(t)       # ← 진행 중이던 에이전트 턴이 여기서 죽는다
+                              #   (중지·퇴거로 이미 취소한 태스크는 다시 끊지 않는다)
+    ...
     bridge.close()</code></pre>
 <p>WS가 한 번 끊기면 그 턴의 <code>agent_complete</code>도 <code>tool_call_update</code>도
-<b>영원히 오지 않는다.</b> 재연결하면 서버는 <b>새 세션</b>을 만든다. 끊김을 견디는 층은 없다 —
-그 결정과 기각한 대안(세션 재개)은 <a href="../adr/0007-interrupt-over-resume.html">ADR-0007</a>.</p>
+<b>영원히 오지 않는다.</b> 재연결하면 서버는 <b>새 세션</b>을 만든다. 끊긴 턴을 그 자리에서 재개하는
+층은 없다 — 그 결정과 기각한 대안(세션 재개)은 <a href="../adr/0007-interrupt-over-resume.html">ADR-0007</a>.
+다만 2026-10-11부터 세션 기록의 클라 보존·복원이 기본 켬이다. 재접속하면 클라가 보관한 기록으로 대화
+맥락을 복원하고, 안전장치가 허용하면 끊긴 턴을 <b>복원된 기록 위의 새 턴</b>으로 자동 이어간다
+(<a href="../adr/0013-client-owned-transcript.html">ADR-0013</a> — ADR-0007을 일부 대체). 취소된 턴 자체가
+되살아나는 것은 아니다.</p>
 <p>여기서 파생되는 두 번째 사실: <b>도구 결과가 유실된다.</b> 클라가 도구를 다 끝내고
 <code>tool_result</code>를 보내는 순간 소켓이 이미 죽어 있으면(half-open이면 <code>send()</code>가
 성공한 것처럼 반환한다) 서버는 그 보고를 영영 못 받는다. 지금은 보관 후 재연결 시 재전송하지만,
@@ -209,7 +222,8 @@ finally:
 루프가 막히면 연결이 죽는다.</p>
 <ul>
   <li><b>클라 쪽</b> — 확장 호스트는 단일 스레드다. 동기 spawn/IO 하나가 <code>ws</code>의 PONG
-  응답을 막는다. 실제 위반: <code>_loadSystemCAs()</code>의 <code>execFileSync</code>
+  응답을 막는다. 실제 위반: 당시 <code>_loadSystemCAs()</code>의 <code>execFileSync</code>
+  (지금은 <code>util/http-dispatcher.ts</code>의 비동기 <code>loadSystemCAs()</code> — <code>execFile</code>)
   (Windows는 PowerShell로 인증서 저장소 전량 열거). <b>사내망에서만 이 경로가 무거워</b>
   로컬에서는 드러나지 않았다. 실측: 200ms 작업 동안 루프 tick <b>0회 → 18회</b>(비동기 전환 후).</li>
   <li><b>서버 쪽</b> — 단일 프로세스·단일 루프에 <b>여러 사용자 세션</b>이 함께 탄다. 루프가

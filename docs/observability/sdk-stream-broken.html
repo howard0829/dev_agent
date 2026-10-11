@@ -101,6 +101,7 @@
   가르는지</b>를 적는다.</p>
   <div class="meta">
     <span class="tag">작성 <b>2026-09-03</b></span>
+    <span class="tag">갱신 <b>2026-10-11 · d328a50+</b></span>
     <span class="tag">대상 <b><code>_classify_error_text</code> · <code>note_tool_output_size</code> · <code>_log_cli_stderr_tail</code></b></span>
     <span class="tag">성격 <b>관측 · 분류 — 흐름제어 아님</b></span>
     <span class="tag">회귀방어 <b><code>tests/test_stream_broken.py</code></b></span>
@@ -142,7 +143,9 @@
   <code>receive_messages</code>가 그것을 맨 <code>Exception</code>으로 다시 던진다. 우리
   <code>run()</code>의 <code>except</code>가 <code>f"{type(exc).__name__}: {exc}"</code>로 조립하므로
   이 모양이 된다 — 즉 <b>예외는 우리 코드까지 정상적으로 올라왔다.</b> (0.2.x는 타입을 보존해
-  <code>CLIJSONDecodeError</code>로 온다.)</p>
+  <code>CLIJSONDecodeError</code>로 온다.) 2026-10-05부터 <code>requirements.txt</code> 하한이
+  <code>claude-agent-sdk&gt;=0.2.160</code>이므로 0.1.6x 모양은 하한을 지키지 않은 설치본에서만 나온다 —
+  설치본은 기동 로그·<code>/api/health</code>의 <code>sdk_version</code>으로 확인한다.</p>
 </div>
 
 <h2 id="mechanism">2. 무엇이 끊는가</h2>
@@ -237,7 +240,8 @@ SDK 전송 계층은 그것을 파싱될 때까지 누적하고, 누적분이 �
       <td>그 도구의 범위를 좁히는 것이 1차. 반복되면 <b>바이트 상한</b>을 서버/클라 도구 경로에
           도입한다(줄·건수 상한은 바이트를 막지 못한다).</td>
       <td>SDK 0.2.x는 이 파서를 줄 단위 framer로 재작성해 구조적으로 없앴다 —
-          업그레이드 검토가 정답이다(옵션 kwarg·메시지 클래스는 §11 미검증이라 스모크 선행).</td></tr>
+          업그레이드가 정답이다. 2026-10-05에 하한을 0.2.160으로 올렸으므로 지금 ②가 의심되면
+          먼저 설치본이 하한 미만인지 확인한다.</td></tr>
 </table>
 
 <div class="warn box">
@@ -261,8 +265,11 @@ SDK 전송 계층은 그것을 파싱될 때까지 누적하고, 누적분이 �
   <li><b>같은 대화를 계속 <code>resume</code>한다.</b> 스트림을 끊은 그 내용은 이미 CLI 트랜스크립트에
       들어가 있고, <code>_build_options</code>는 <code>session.sdk_session_id</code>로 매 턴
       resume한다. 즉 <b>이후 모든 턴이 그 히스토리를 다시 모델로 보낸다</b> — 컨텍스트를 넘기거나
-      게이트웨이 재시도로 길게 매달린다. <b>새 대화(<code>session_reset</code>)나 재접속만이 이
-      고리를 끊는다.</b> 그래서 안내 문구가 "새 대화로 시작하세요"로 끝난다.</li>
+      게이트웨이 재시도로 길게 매달린다. <b>새 대화(<code>session_reset</code>)만이 이 고리를 확실히
+      끊는다.</b> 그래서 안내 문구가 "새 대화로 시작하세요"로 끝난다. ⚠ 예전엔 재접속도 고리를 끊었지만,
+      2026-10-11부터 세션 기록 복원이 기본 켬이라 재접속하면 <b>같은 대화가 복원돼 이어질 수 있다</b>
+      (그 대화의 기록 동기화가 멈추지 않았다면 — 큰 줄은 동기화를 멈추고 복원 불가로 표시한다,
+      <a href="../adr/0013-client-owned-transcript.html">ADR-0013</a>).</li>
 </ol>
 
 <div class="note box">

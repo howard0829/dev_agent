@@ -94,6 +94,7 @@
   남기는 <b>서로 다른 흔적</b>과, 그것으로 후보를 지워 나가는 순서를 적는다.</p>
   <div class="meta">
     <span class="tag">작성 <b>2026-08-27</b></span>
+    <span class="tag">갱신 <b>2026-10-11 · d328a50+</b></span>
     <span class="tag">읽는 때 <b>턴이 중간에 끊겼을 때 · 도구 카드가 안 멈출 때</b></span>
     <span class="tag">살아있는 문서 <b>판정식·문구를 바꾸면 같은 커밋에서</b></span>
   </div>
@@ -121,6 +122,14 @@
 <tr><td>도구가 끝났는데 서버 로그에 <code>tool_result</code>가 없다</td>
     <td>보고가 유실됐다</td>
     <td>§3 — 유실/재전송 로그</td></tr>
+<tr><td>끊긴 뒤 <b>다시 붙지 않는다</b>(상태바가 연결 안 됨으로 멈춤)</td>
+    <td>자동 재연결은 <b>3회 연속 실패</b>(1s·2s·4s 백오프)에서 멈춘다. 또는 서버가 <code>4401</code>로
+        거절했다 — 이때는 처음부터 재연결하지 않는다</td>
+    <td>§3 — 출력 채널의 <code>자동 재연결 3회 연속 실패</code> / <code>close 4401</code> 줄</td></tr>
+<tr><td>잘 쓰던 창이 끊기고 대화가 새로 시작됐다</td>
+    <td>같은 사번의 <b>다른 창·PC가 이 대화를 이어받아</b> 서버가 옛 연결을 닫았다(<code>4409</code> 퇴거).
+        keepalive와 무관하다</td>
+    <td>§3 — <code>close 4409</code> 줄</td></tr>
 </tbody>
 </table>
 
@@ -144,7 +153,8 @@
 </tbody>
 </table>
 <div class="note box">
-  <p><b>먼저 배제할 것.</b> 메시지 크기 초과(uvicorn <code>ws_max_size</code> 16MB)는 원인이 아니다 —
+  <p><b>먼저 배제할 것.</b> 메시지 크기 초과(uvicorn <code>ws_max_size</code> ← <code>config.WS_MAX_SIZE</code>,
+  <code>DEEPASSIST_WS_MAX_SIZE</code> 기본 16MB)는 원인이 아니다 —
   Bash 출력은 10,000자, Read는 기본 500줄, Write는 10MB에서 거절로 캡이 걸려 있다.</p>
 </div>
 
@@ -159,10 +169,20 @@
 ⚠️ 미전송 tool_result 상한 초과 — 가장 오래된 1건 폐기 (id=...)</code></pre>
 <p>이 줄이 있으면 <b>도구는 끝났는데 보고가 못 갔다</b>는 뜻이다. 즉 끊김이 <b>도구 실행 중</b>에
 일어났다는 강한 증거다. 재전송 로그가 이어진다고 해서 그 턴이 살아난 것은 <b>아니다</b> —
-서버는 새 세션이라 파일 수정 같은 부수효과만 흡수한다.</p>
+서버는 새 세션이라 파일 수정 같은 부수효과만 흡수한다. 대화 맥락은 별도 경로로 이어진다 —
+2026-10-11부터 기본 켬인 세션 기록 복원이 재접속 때 대화를 되살리고, 안전장치가 허용하면 끊긴 턴을
+<b>복원된 기록 위의 새 턴</b>으로 자동 이어간다(<a href="../adr/0013-client-owned-transcript.html">ADR-0013</a>).</p>
 <pre><code>연결 끊김 — 실행 중이던 위임 도구 3건 중단</code></pre>
 <p>클라가 <b>스스로</b> 회수한 것이다(끊긴 뒤엔 서버가 <code>tool_cancel</code>을 보낼 수 없다).
 숫자가 크면 그 시점에 무거운 도구가 돌고 있었다는 뜻 — §4와 함께 본다.</p>
+<pre><code>⛔ 서버가 접속을 거절함 — 사번을 확인할 수 없음 (close 4401 ...)
+↪ 다른 연결이 이 대화를 이어받아 서버가 연결을 닫음(close 4409) — 다시 접속한다
+⚠️ 자동 재연결 3회 연속 실패 — 중단. 다시 붙으려면 "재연결"을 누르세요. 마지막 오류: ...</code></pre>
+<p><b>서버가 의도적으로 닫은 끊김과 재연결 중단.</b> <code>4401</code>은 신원 게이트의 거절이고
+(<code>DEEPASSIST_REQUIRE_IDENTITY</code>) 클라는 자동 재연결을 예약하지 않는다. <code>4409</code>는 같은
+사번의 다른 연결이 이 대화를 복원하면서 옛 연결을 퇴거한 것이다 — 클라는 다시 접속하되 그 대화를
+복원하지 않는다. 마지막 줄은 연속 실패 상한(<code>ws-client.ts</code> <code>maxAutoAttempts</code> = 3)에 닿은
+것으로, 사용자의 "재연결"만이 다시 시작시킨다. 셋 다 keepalive 계층의 판정이 아니다.</p>
 
 <h2 id="lag">4. 서버 — 이벤트 루프 정체</h2>
 <pre><code>WARNING 이벤트 루프 정체 3.42s (임계 1.00s, 최악 갱신) — 이 동안 모든 세션의 위임 왕복·heartbeat·중지가 멈춘다. 동기 CPU/IO나 무거운 지연 import를 asyncio.to_thread로 옮길 것.</code></pre>

@@ -42,7 +42,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
                      approval_*   ▲   ▼ approval_response  │  agent_complete …
 ┌─────────────────────────────────────────────────────────┼─────────────────────┐
 │  원격 공유 서버 (Python)                                  ▼                     │
-│  ┌───────────── ws/handler · bridge · session_pool ──────────────┐             │
+│  ┌───────────── ws/handler · bridge · session ───────────────────┐             │
 │  │                    (세션별 위임 브리지)                          │             │
 │  └───────────────┬───────────────────────────────┬───────────────┘             │
 │                  │                               │                             │
@@ -78,6 +78,12 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
   시점에서 오면 그 사이 재게시가 곧 "크기 불일치"가 된다(2026-09-04).
   설치는 **내장 명령 → `code` CLI → 수동** 3경로(폐쇄망에서는 내장 명령이 확장 갤러리에 붙어
   실패한다 — ADR-0008). 폴링하지 않고 이미 있는 핸드셰이크에 얹는다.
+- **transcript**(`src/transcript/`): 서버가 복제해 보내는 세션 기록을 PC에 보존하고, 재접속·재시작 때 올려
+  이전 대화를 이어간다(Phase 1–3). 저장된 대화 목록(Phase 4)은 구현돼 있으나 UI 진입점을 `src/features.ts`의
+  `CONVERSATION_LIST_ENABLED = false`로 꺼 두었다(v1.1.0) — 보존·복원·이어가기는 그대로 돈다.
+  설계: [`client-owned-transcript.html`](client-owned-transcript.html).
+- **skills**(`src/skills/`): 사용자 PC의 내 스킬 폴더를 관리하고 접속·변경 때 서버로 `skills_sync`한다.
+  채팅의 `/` 팝업이 서버 카탈로그(기본 스킬 + 내 스킬)를 보여 준다(ADR-0014).
 - 신규/변경: 없음에 가깝다. 서버가 보내는 메시지 종류가 Agent SDK 이벤트 기반으로 바뀌므로, 표시 계층에서 매핑만 조정(§7).
 
 ### 4.2 서버 (Python)
@@ -86,20 +92,32 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 1. 세션별로 Agent SDK `query()`의 `ClaudeAgentOptions`를 조립(§8).
 2. **위임형 SDK MCP 도구**를 세션의 bridge에 바인딩하여 등록.
 3. **서버직접 MCP 도구**(RAG/knowledge 등)를 등록.
-4. skills 디렉토리·subagents·시스템 프롬프트·permission 정책 주입.
+4. skills(스킬을 고른 턴에만 `plugins`로 — ADR-0014)·subagents·시스템 프롬프트·permission 정책·SDK 훅(`hooks.build_hooks`) 주입.
 5. Agent SDK가 yield하는 메시지를 UI 프로토콜 메시지로 번역(§7).
 
 **Claude Agent SDK** — 에이전트 루프·컨텍스트 관리·도구 호출을 담당. 서버 프로세스에서 구동. `ANTHROPIC_BASE_URL`을 로컬 LiteLLM으로 지정.
 
 **LiteLLM 프록시** — Anthropic 포맷 `/v1/messages`를 수신해 vLLM/OpenAI 백엔드로 변환. `cache_control`·`thinking`·`count_tokens` 등 Anthropic 고유 필드 처리 필요(§11 검증 항목 1).
 
-**RAG / MCP** — 기존 `g_tas_server/rag`, `g_tas_server/mcp` 자산을 **서버직접 MCP 도구** 또는 in-process 도구로 재활용. 무거운 인덱싱은 서버에 유지.
+**RAG / MCP** — 전신의 `g_tas_server/rag` 자산은 리포의 자기완결 패키지 `rag/`로 옮겼고, `tools/knowledge.py`가 위임 없이 호출해 **서버직접 MCP 도구** `mcp__knowledge__rag_search` 하나로 노출한다. **마크다운 문서 전용 — 코드 RAG는 폐기됐다**(소스코드는 위임 도구로 클라 워크스페이스에서 확인). 외부 MCP 서버는 `DEEPASSIST_MCP_SERVERS`(JSON)로 `mcp_servers`에 병합한다.
 
 **클라이언트 배포 채널**(`client_dist.py` + `/api/client/*`) — 폐쇄망에는 확장 마켓플레이스가
 없지만 **모든 클라이언트가 이미 이 서버에 붙어 있다.** 그래서 서버가 vsix 배포처를 겸한다:
 `build_client.sh`가 게시한 매니페스트를 검증해(`read_manifest`) `session_init`에 필드로 얹고,
 바이트는 `/api/client/download`로 내보낸다. ⚠ **부가 기능이 접속을 막지 않는다** — 매니페스트
 읽기는 `to_thread` + 시간 상한 + 예외 격리(`_read_manifest_safely`). 결정·기각안은 ADR-0008.
+
+**세션 기록의 클라 보존**(`transcript_sync.py` · `transcript_restore.py` · `ws/registry.py`) — CLI 기록 파일
+(`projects/<슬러그>/<세션id>.jsonl`)을 턴 종료 때와 턴 도중 일정 간격(`DEEPASSIST_TRANSCRIPT_LIVE_INTERVAL`)마다 클라로
+복제하고(`TranscriptSync`, 줄은 불투명 문자열),
+재접속한 클라가 올린 보존본을 서버가 계산한 경로에 다시 써서 `resume`으로 이어간다. 같은 사번의 옛 연결은
+`SessionRegistry`가 퇴거시킨다(close 4409). 노브(`DEEPASSIST_TRANSCRIPT_SYNC`·`…_RESTORE`)는 2026-10-11부터
+기본 켬이고, 서버는 클라 광고를 본 뒤에만 보낸다. 설계: [`client-owned-transcript.html`](client-owned-transcript.html).
+
+**스킬**(`skills.py` · `ws/skills_sync.py`) — 운영자 기본 스킬(`DEEPASSIST_SKILLS_DIR`)을 기동 때 카탈로그로
+만들고(`build_catalog`), 사용자 PC의 내 스킬은 `skills_sync`로 받아 연결 단위 세션 사본
+(`DEEPASSIST_SESSION_SKILLS_ROOT` 아래, 빈 값 = 꺼짐)으로 둔다(`UserSkills`). 스킬을 고른 턴에만 그 디렉토리를
+`plugins`로 싣고 프롬프트를 `/<스킬>`로 시작한다 — `setting_sources=[]`는 유지한다(ADR-0014 · [`skills-ui.html`](skills-ui.html)).
 
 ### 4.3 LLM 프로바이더
 
@@ -117,7 +135,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 | 분류 | 도구 | 실행 위치 | 구현 |
 |---|---|---|---|
 | **클라 위임** | bash, read, write, edit, glob, grep, **web_search, web_fetch** | 클라 워크스페이스 | handler가 `bridge.request(tool_request)`로 위임 |
-| **서버 직접** | RAG/knowledge 검색, scratch, 거대파일 변환, ask_user 등 | 서버 | handler가 서버 리소스 직접 호출 |
+| **서버 직접** | RAG 문서 검색(`mcp__knowledge__rag_search`) — 설계 시점에 함께 꼽은 scratch·거대파일 변환·ask_user는 구현하지 않았다 | 서버 | handler가 서버 리소스 직접 호출 |
 | **비활성화** | Agent SDK 내장 Bash/Read/Write/Edit/Glob/Grep **+ WebSearch/WebFetch**(8종) | — | `disallowed_tools`로 제거(서버 FS 오염 방지 · 웹 egress는 클라에서) |
 | **제외** | LSP 계열 | — | 이번 범위 밖 |
 
@@ -136,7 +154,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
   ← handler가 결과 content 반환 → SDK 루프 계속
 ```
 
-- handler는 **세션의 bridge를 클로저로 캡처**한다(bridge는 `session_pool`에서 세션별). DeepAssist가 세션마다 MCP 서버를 구성하며 주입.
+- handler는 **세션의 bridge를 클로저로 캡처**한다(bridge는 연결마다 `ws/handler.py`가 만들어 `Session`이 소유한다). DeepAssist가 세션마다 MCP 서버를 구성하며 주입.
 - 장시간 도구는 클라가 `tool_progress` heartbeat 발송 → bridge timeout 연장(기존 로직 재사용).
 
 ---
@@ -145,15 +163,15 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 
 ```
 1. 사용자 프롬프트        클라 → 서버 : user_message(prompt, workspace, provider_config …)
-2. 세션 준비              DeepAssist: ClaudeAgentOptions 조립(위임 MCP + RAG MCP + skills + system_prompt)
+2. 세션 준비              DeepAssist: ClaudeAgentOptions 조립(위임 MCP + RAG MCP + system_prompt + 스킬 턴이면 plugins + hooks)
 3. 에이전트 실행          for msg in query(prompt, options):
      - StreamEvent(text_delta)      → agent_text{delta:true}  (기본 경로 · STREAM_PARTIAL)
      - AssistantMessage(text 블록)  → agent_text  (델타로 이미 나간 블록은 재전송 안 함)
      - AssistantMessage(tool_use)   → 도구 로깅 · 서브에이전트 스폰 감지
        └─ (위임 도구면) handler가 tool_request↔tool_result 왕복 수행
           └─ 완료 후 tool_call_update, 파일 수정 시 modified_file_diff 즉시 emit
-     - canUseTool(위험 작업)        → approval_request ↔ approval_response
-     - SystemMessage(init)          → session_init 보강
+     - canUseTool(위험 작업)        → approval_request ↔ approval_response  (승인 게이트 — 기본 비활성, §11.2)
+     - SystemMessage(init)          → 발송 없음(고른 스킬을 CLI가 로드했는지 대조 로그)
 4. 완료                   ResultMessage → agent_complete(response, modified_files, diffs, metrics)
 ```
 
@@ -170,9 +188,9 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 | `AssistantMessage` tool_use 블록 | (직접 발송 없음 — 로깅·서브에이전트 감지) | 도구 카드는 `tools/delegated.py`가 위임 왕복 양끝에서 보낸다 — 호출 시점 `tool_call_start`, 완료 시 `tool_call_update`(`call_id`·`ok`). [설계안](progress-streaming.html) Phase 1, 구현 완료 |
 | 위임 MCP handler 내부 | `tool_request` → `tool_result` | 실제 위임 왕복 |
 | 파일 수정 감지(side_effects) | `modified_file_diff` | 도구 결과 직후 즉시 |
-| `canUseTool` 콜백(위험 작업) | `approval_request` ↔ `approval_response` | Plan/승인 게이트 |
-| ask_user 도구 | `clarification_request` ↔ `clarification_response` | 서버직접 도구 |
-| `SystemMessage`(subtype=init) | `session_init` 보강 | 도구/ MCP 상태 |
+| `canUseTool` 콜백(위험 작업) | `approval_request` ↔ `approval_response` | 승인 게이트 — **기본 비활성**(`DEEPASSIST_APPROVAL_TOOLS`가 비면 미부착, §11.2) |
+| (ask_user 도구 — **미구현**) | `clarification_request` ↔ `clarification_response` | 설계 시점 항목. 서버에 도구가 없고 `protocol.py`에도 없다(클라에 수신 경로만 남아 있다) |
+| `SystemMessage`(subtype=init) | (직접 발송 없음) | 고른 스킬이 CLI 로드 목록에 있는지 대조해 없으면 WARNING. `session_init`은 연결 직후 `ws/handler.py`가 보낸다 |
 | `ResultMessage` | `agent_complete` | 최종 응답·수정 파일·메트릭 |
 
 > `PhaseEnter/PhaseExit`, `finding_added` 등 리뷰/Phase 전용 메시지는 초기 범위에서 선택적. 필요 시 DeepAssist가 상태에 맞춰 발송.
@@ -217,7 +235,7 @@ options = ClaudeAgentOptions(
 )
 ```
 
-> `bash_tool` 등은 `@tool` 데코레이터로 정의하고, handler가 세션 bridge를 캡처해 `tool_request`를 위임한다.
+> `bash_tool` 등은 설명용 이름이다 — 실제로는 `tools/delegated.py`가 `tools/registry.py`의 항목마다 `@tool`을 만들고, handler가 세션 bridge를 캡처해 `tool_request`를 위임한다.
 
 > ⚠ **이 블록은 설계 시점 개략이다 — 권위 있는 조립은 `orchestrator._build_options()`** 하나뿐이다.
 > 값을 여기에 복제하지 말 것. 현재 실제와 다른 점: `permission_mode` 기본값은 `acceptEdits`
@@ -227,6 +245,10 @@ options = ClaudeAgentOptions(
 > (`skills` 지정 시 SDK가 자동으로 `["user","project"]`로 켜서 `~/.claude/settings.json`의 `env`가
 > `options.env`를 덮어쓴다, 실측 2026-08-01). 스킬은 그 대신 `plugins`로 넘기고 **스킬을 고른 턴에만** 싣는다 —
 > 스킬 없는 턴은 opts에 `plugins` 키가 없다(ADR-0014 · `orchestrator._plugins_option`).
+> `hooks`는 `hooks.build_hooks` 한 곳에서 조립하고 실을 것이 없으면 키를 넣지 않는다 — 승인 게이트의
+> `PreToolUse` keep-alive, 복원 뒤 첫 턴이 스킬 턴일 때의 중단 안내(`UserPromptSubmit`의 `additionalContext`).
+> ⚠ `system_prompt.append`는 **세션 첫 턴의 것만** 모델에 닿는다 — CLI는 이어가는 세션(`resume`)에서 첫 턴의
+> 시스템 프롬프트를 기록에서 다시 쓴다(CLI 2.1.294 실측). 턴마다 달라야 하는 글은 append에 두지 말 것.
 
 ---
 
@@ -253,8 +275,8 @@ options = ClaudeAgentOptions(
 | webview UI | `g-tas-vscode/webview` | **재사용** |
 | 클라 도구 실행 | `tool-executor.ts` 등 | **재사용** (LSP 제외) |
 | WebSocket 프로토콜 | `shared/protocol.py` | **재사용** |
-| ws handler/bridge/session_pool | `g_tas_server/ws` | **재사용** (위임 왕복 그대로) |
-| RAG / MCP | `g_tas_server/rag`, `mcp` | **재사용**(서버직접 MCP 도구로 래핑) |
+| ws handler/bridge/session_pool | `g_tas_server/ws` | **재구성** — 위임 왕복 구도는 계승, 브리지는 `asyncio.Future` 기반 `AsyncBridge`로 새로 썼고(§11.3-2) 세션은 연결 단위 `Session`이 소유 |
+| RAG / MCP | `g_tas_server/rag`, `mcp` | **이전** — 리포 `rag/`(마크다운 문서 전용, 코드 RAG 폐기)를 서버직접 MCP 도구로 래핑 · 외부 MCP는 `DEEPASSIST_MCP_SERVERS` |
 | 에이전트 엔진 | `agent/deepassist_agent.py`, `pipelines/` | **폐기 → Claude Agent SDK** |
 | 도구 레지스트리 | `tools/_ALL_TOOLS` | **재구성**: 위임/서버직접 SDK MCP 도구로 |
 | 오케스트레이션 | (에이전트 내부) | **신규 DeepAssist 계층** |
@@ -266,7 +288,7 @@ options = ClaudeAgentOptions(
 
 이 절은 **"문서로 확정할 수 없고 실제로 돌려봐야 아는 것"** 의 목록이다. 대상은 **우리가 소유하지 않은 계약** — Claude Agent SDK의 메시지 클래스·옵션 kwarg·`@tool` 스키마, Claude Code CLI의 파일 배치 규칙, LiteLLM의 헤더 처리, 재사용 확장 `tool-executor.ts`의 실패 문구다. 우리 코드 안의 계약(`protocol.py` 필드명, `registry.py` 도구 목록)은 여기 해당하지 않는다 — 그건 SSOT를 고치면 끝나는 문제다.
 
-코드에는 `⚠ 검증(§11)` / `§11 미검증`으로 표시한다(2026-10-10 기준 소스·테스트 27줄, 가장 많은 곳은 `transcript.py`). 개수는 문서에 고정하지 말고 `grep -rnE '⚠ 검증\(§11\)|§11 미검증' deepassist deepassist-vscode/src rag tests`로 확인한다. ⚠ **`§11`은 아래 번호 매겨진 항목을 가리키는 포인터가 아니라 "이건 외부 계약 가정이다"라는 분류 라벨로 쓰인다.** 실제 인벤토리는 §11.2다.
+코드에는 `⚠ 검증(§11)` / `§11 미검증`으로 표시한다(2026-10-11 기준 소스·테스트·스코프 문서 35줄, 가장 많은 곳은 `orchestrator.py`·`transcript.py`). 개수는 문서에 고정하지 말고 `grep -rnE '⚠ 검증\(§11\)|§11 미검증' deepassist deepassist-vscode/src rag tests`로 확인한다. ⚠ **`§11`은 아래 번호 매겨진 항목을 가리키는 포인터가 아니라 "이건 외부 계약 가정이다"라는 분류 라벨로 쓰인다.** 실제 인벤토리는 §11.2다.
 
 ### 11.1 §11 항목을 다루는 규칙
 
@@ -289,7 +311,9 @@ options = ClaudeAgentOptions(
 | | 백그라운드 스폰은 완료를 ToolResult로 보고하지 않는다(ack만 0.0s) | `subagent.py` `is_background_ack` · `_SUBAGENT_ACK_SECONDS` | ack를 완료로 세어 에이전트가 턴과 함께 죽음 | ack 판정은 task_started 바인딩·CLI 문구·소요시간을 함께 본다. 완료는 `task_notification`으로 받고(`note_task_terminal`), 놓친 항목은 `reconcile_missing_agents`가 유예 뒤 마감. drain 예산(무활동 창·절대 상한) |
 | | SDK가 `aclose()` 이후에도 살아 도구를 부를 수 있다 | `tools/delegated.py` `turn_done` 가드 | 사용자 PC에서 아무도 읽지 않을 작업이 계속 돎 | 턴 종료 후 위임 요청은 클라로 보내지 않고 서버에서 차단 |
 | **`@tool` 스키마** | 단순 dict 스키마를 SDK가 **모든 키 required**로 펼친다(`_build_schema`) | `tools/registry.py` `_optional_path_schema` | 선택 인자를 생략한 정상 호출이 `'path' is a required property`로 거부(실측 2026-08-07) | JSON Schema를 직접 기술 + `tests/test_tool_schema.py`가 **required 목록을 값으로 고정** |
-| **승인 게이트**<br>(미완 골격) | `can_use_tool` 콜백 시그니처·반환 타입, 그리고 동작 3조건(스트리밍 입력 + `PreToolUse` keep-alive 훅 + 대상 도구를 `allowed_tools`에서 제외) | `_make_can_use_tool` · `_keepalive_hook` · `_as_user_stream` | 게이트 무동작 또는 턴 전체 실패 | **기본 비활성** — `DEEPASSIST_APPROVAL_TOOLS`가 비면 콜백·훅 미부착으로 경로 전체를 건너뛴다. **활성 전 SDK 스모크 테스트 필수** |
+| **승인 게이트**<br>(미완 골격) | `can_use_tool` 콜백 시그니처·반환 타입, 그리고 동작 3조건(스트리밍 입력 + `PreToolUse` keep-alive 훅 + 대상 도구를 `allowed_tools`에서 제외) | `_make_can_use_tool` · `hooks.keepalive_pre_tool_use` · `_as_user_stream` | 게이트 무동작 또는 턴 전체 실패 | **기본 비활성** — `DEEPASSIST_APPROVAL_TOOLS`가 비면 콜백·훅 미부착으로 경로 전체를 건너뛴다. **활성 전 SDK 스모크 테스트 필수** |
+| **SDK 훅** | 훅 콜백 시그니처 `(input_data, tool_use_id, context)`와 반환 형태 · `UserPromptSubmit`의 `additionalContext`는 슬래시 디스패치를 깨지 않고 그 턴의 메시지에 실린다 · CLI는 이어가는 세션에서 첫 턴의 시스템 프롬프트를 기록에서 다시 쓴다 | `hooks.py` 머리말 · `_build_options` | 복원 뒤 중단 안내가 모델에 닿지 않아, 모델이 상태 확인 없이 같은 수정을 다시 적용 | SDK 0.2.165 · CLI 2.1.294 실측(새 세션 · resume · 스트리밍 입력). 조립 형태는 `tests/test_sdk_hooks.py`가 고정 · 실을 것이 없으면 `hooks` 키 자체를 넣지 않는다 |
+| **스킬 `plugins`** | `plugins` kwarg와 `{"type": "local", "path"}` 형태(CLI `--plugin-dir`) | `_build_options` · `skills.py`의 필드 존재 확인 | 스킬 턴이 플러그인 없이 나가 슬래시가 평문으로 모델에 간다(오류 없음) | SDK 0.2.165 실측. 기동 때 `ClaudeAgentOptions`에 필드가 없으면 스킬 기능을 끈다(`build_catalog`) · `SystemMessage(init)`의 로드 목록과 대조해 WARNING |
 | **CLI 파일 배치** | 설정 디렉토리 기본값 = `join(homedir(), ".claude")` | `config.CLAUDE_CONFIG_DIR` | 트랜스크립트·스풀 회수가 조용히 빗나감 | **회수 0건이 이어지면 여기부터 의심.** `CLAUDE_CONFIG_DIR`는 노브를 두지 않고 import 시점에 상속값을 제거 |
 | | `projects/<cwd 슬러그>` 슬러그 생성 규칙 | `deepassist/ws/CLAUDE.md` | 경로 재구성이 빗나감 | 슬러그를 **재구성하지 않는다** — 세션 id(uuid)로 찾아 지운다 |
 | | 트랜스크립트 jsonl의 서브에이전트 레이아웃 2종(자기 세션 파일 / 부모 파일에 `isSidechain: true` 혼재) | `_read_transcript_outputs` | 산출물 디스크 폴백이 0건 | **두 레이아웃 모두 지원** + 0건이면 WARNING |
@@ -348,5 +372,5 @@ options = ClaudeAgentOptions(
 
 - Plan Mode·리뷰 파이프라인(`finding_added` 등) 재도입 여부.
 - subagents 활용 범위.
-- ~~skills 레지스트리 위치(서버 디렉토리 vs 원격 배포).~~ → **해소(2026-10-11, ADR-0014)**: 운영자 기본 스킬은 서버 폴더(`DEEPASSIST_SKILLS_DIR`) · `plugins`로 스킬 턴에만 · 진입점은 채팅의 `/` 하나. 1단계 구현(클라 v1.0.38). 사용자 PC의 내 스킬(2단계 — PC 원본 · 접속마다 `skills_sync` · 연결 단위 세션 사본 `DEEPASSIST_SESSION_SKILLS_ROOT`)은 클라 v1.0.39에서 구현([`skills-ui.html`](skills-ui.html) §06·§10·§12).
+- ~~skills 레지스트리 위치(서버 디렉토리 vs 원격 배포).~~ → **해소(2026-10-11, ADR-0014)**: 운영자 기본 스킬은 서버 폴더(`DEEPASSIST_SKILLS_DIR`) · `plugins`로 스킬 턴에만 · 진입점은 채팅의 `/` 하나. 1단계 구현(클라 v1.0.38). 사용자 PC의 내 스킬(2단계 — PC 원본 · 접속마다 `skills_sync` · 연결 단위 세션 사본 `DEEPASSIST_SESSION_SKILLS_ROOT`)은 클라 v1.1.0에서 구현([`skills-ui.html`](skills-ui.html) §06·§10·§12).
 - 멀티유저 동시성·vLLM 큐잉 정책.

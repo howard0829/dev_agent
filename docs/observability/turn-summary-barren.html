@@ -100,6 +100,7 @@
   언제 성립하며, 왜 하필 그렇게 정의됐는지</b>를 조건 단위로 설명한다.</p>
   <div class="meta">
     <span class="tag">작성 <b>2026-08-05</b></span>
+    <span class="tag">갱신 <b>2026-10-11 · d328a50+</b></span>
     <span class="tag">대상 <b><code>turn_summary.log_turn_summary()</code></b></span>
     <span class="tag">성격 <b>관측 전용 · 흐름제어 아님</b></span>
     <span class="tag">회귀방어 <b><code>tests/test_turn_summary.py</code></b></span>
@@ -181,7 +182,7 @@
 
 failed_ids = session.turn_failed_tool_ids                              # 실패한 시도는 제외
 failed_delegated = sum(1 for i in failed_ids
-                       if session.turn_tool_uses.get(i, "").startswith(_DELEGATED_PREFIX))
+                       if session.turn_tool_uses.get(i, "").startswith(config.DELEGATED_PREFIX))
 successful_tool_calls = max(0, session.turn_tool_calls - failed_delegated)
 
 any_tool = bool(successful_tool_calls) or any(                         # ② 생산적 도구
@@ -237,7 +238,7 @@ barren = (not substantive and not any_tool and not session.modified_files   # �
   <div class="box note">
     <p><b>이 상수는 <code>_synthesize()</code>와 공유한다.</b> 같은 300자 기준이 "서버가 수집한
     산출물로 최종 답변을 구성할 때 메인 응답을 머리에 둘지"를 정하는 데도 쓰인다
-    (<code>orchestrator.py</code>·<code>975</code>). <b>두 곳이 다른 값을 쓰면</b> 합성이 예고문으로
+    (<code>orchestrator.py</code>의 서브에이전트 산출물 정산 · <code>_synthesize</code>). <b>두 곳이 다른 값을 쓰면</b> 합성이 예고문으로
     본 응답을 판정은 실질 답변으로 세는 모순이 생긴다 — 반드시 상수를 공유할 것.</p>
   </div>
 
@@ -362,10 +363,12 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:  # TaskList · TaskStop · TaskCreate …
   <code>turn_tool_uses</code> 매핑 덕에 <b>도구 실패 로그로 따로 드러난다</b>(그 매핑을 만든 이유가
   바로 이 케이스다 — 실패 ToolResult에는 도구 이름이 실려 오지 않는다).</p>
 
-  <p><b>흐름 제어와의 연결.</b> <code>turn_harvests &gt; 0</code>이면 <code>run()</code>이 서버 수집분을
-  <b>전량 폐기</b>한다 — 모델이 이미 제대로 읽었으므로 중복 주입하지 않는다
-  (<code>orchestrator.py</code>). 판정식에서 이 조건이 독립적으로 필요한 이유이기도 하다:
-  그 경로에서는 <code>collected_outputs</code>가 비게 되므로 조건 ⑤만으로는 못 잡는다.</p>
+  <p><b>흐름 제어와의 연결.</b> 완료 알림이 없던 턴(옛 CLI·동기 실행)에서 <code>turn_harvests &gt; 0</code>이면
+  <code>run()</code>은 모델이 산출물을 반영한 것으로 보고 서버 수집분을 <b>답변에 쓰지 않는다</b> — 중복 주입하지
+  않는다. 완료 알림이 온 턴은 같은 판단을 <b>마지막 알림 뒤 모델이 답을 갱신했는가</b>
+  (<code>last_result_at ≥ last_notification_at</code>)로 한다(<code>orchestrator.py</code> 산출물 정산).
+  판정식에서 이 조건이 독립적으로 필요한 이유이기도 하다: 모델이 읽은 경로에서는 서버 수집분이 답변에 쓰이지
+  않으므로 조건 ⑤만으로는 모델의 회수를 구분하지 못한다.</p>
 </div>
 
 <div class="card">
@@ -374,7 +377,7 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:  # TaskList · TaskStop · TaskCreate …
   <p><b>무엇을 보나.</b> <b>모델의 회수와 무관하게</b> 서버가 스트림에서 직접 건져낸 서브에이전트
   산출물 본문의 리스트. <code>end_subagent()</code>가 <code>status == "done"</code>인 에이전트의 본문을
   담는다 — 완료 알림의 <code>summary</code>(현행 CLI) 또는 동기 실행 <code>ToolResult.content</code>(<code>subagent.py</code>).
-  비었으면 턴 끝에 디스크 트랜스크립트 폴백이 건진 것도 여기 합류한다.</p>
+  비었고 모델이 산출물을 반영하지 못한 턴이면 턴 끝에 디스크 트랜스크립트 폴백이 건진 것도 여기 합류한다.</p>
 
   <p><b>왜 이것도 산출물인가.</b> 모델이 회수하지 않았어도 <b>그 내용이 최종 답변에 실렸다면</b>
   사용자는 결과를 받은 것이다. 데이터 유실이 없는 턴을 "산출물 없이 종료"라고 부르면 틀린 진단이다.
@@ -515,12 +518,11 @@ else:
 
 <table>
   <tr><th>판정</th><th>레벨</th><th>꼬리말</th></tr>
-  <tr><td><code>format_usage()</code> · <code>_usage_get()</code> · <code>_USAGE_FIELDS</code></td><td><code>deepassist/turn_summary.py</code></td><td>요약 줄의 <code>· 토큰 …</code> 조각(<a href="#tokens">§7-b</a>). ⚠ <b>판정이 아니라 관측</b>이다 — 임계 경고를 붙이려면 실제 컨텍스트 창을 먼저 알아야 한다. ⚠ 이 값을 <code>agent_complete</code>로 내보내지 말 것(<code>finish_turn</code>의 <code>wire_metrics</code>가 열거해서 막는다)</td></tr>
   <tr><td><code>barren</code> · 실패한 도구 <b>있음</b></td><td><b>WARNING</b></td>
       <td>← <b>산출물 없이 종료</b> (도구 실패 N건 후 포기: <i>도구명</i>). 도구/네트워크 원인이다 —
           위 '모델 도구 실패(메인)' 상세를 먼저 보라(§11)</td></tr>
   <tr><td><code>barren</code> · 실패한 도구 <b>없음</b></td><td><b>WARNING</b></td>
-      <td>← <b>산출물 없이 종료</b>. 실패한 도구가 하나도 없으므로 모델이 예고만 하고 끝낸 것이다 —
+      <td>← <b>산출물 없이 종료</b>. 실패한 도구가 하나도 없으므로 모델이 시작만 하고 끝낸 것이다 —
           프롬프트/모델 행동을 보라(§11)</td></tr>
   <tr><td><code>barren</code> · <b>시작한 작업 없음</b>(<code>attempted=False</code>)</td><td>INFO</td>
       <td>← 산출물 없음 <b>(대화 턴 — 시작한 작업 없음)</b> · 인사·잡담이 여기 온다</td></tr>
@@ -589,18 +591,22 @@ else:
 
 <h3>혼동 주의 — 이것과 다른 경고가 하나 더 있다</h3>
 
-<p>바로 위 블록(<code>turn_summary.py</code>)에 <b>서브에이전트 회수 실패 경고</b>가 따로 있다.
-조건은 <code>n_spawned and turn_harvests == 0 and not stopped</code>로 <b>barren과 독립</b>이며,
-안전망이 건졌으면 INFO로 낮춘다.</p>
+<p>바로 위 블록(<code>turn_summary.py</code>)에 <b>서브에이전트 회수 경고</b>가 따로 있다. <b>barren과
+독립</b>이며(중지된 턴은 제외), 완료 알림이 온 턴과 오지 않은 턴을 먼저 가른다. 알림이 없는 쪽은
+<code>n_spawned and turn_harvests == 0</code>일 때만 돌고, 안전망이 건졌으면 INFO로 낮춘다.</p>
 
 <table>
   <tr><th>상황</th><th>레벨</th><th>의미</th></tr>
-  <tr><td>스폰 O · 회수 X · <b>서버 수집 O</b></td><td>INFO</td>
+  <tr><td>스폰 O · <b>완료 알림 O</b> · 마지막 알림 뒤 답변 갱신 O</td><td>INFO</td>
+      <td>현행 CLI의 정상 경로 — "모델이 알림 뒤 답변을 갱신했다"</td></tr>
+  <tr><td>스폰 O · <b>완료 알림 O</b> · 답변 갱신 X</td><td>WARNING</td>
+      <td>"<b>갱신하지 못했다</b>" — drain 예산 초과·스트림 파손 의심. 루프 종료 사유를 본다(서버 수집분이 있으면 답변에 보강)</td></tr>
+  <tr><td>알림 X · 회수 X · <b>서버 수집 O</b></td><td>INFO</td>
       <td>데이터 유실 없음. 다만 <b>모델 회수 경로는 여전히 실패 중</b>(회귀 감시용으로 계속 남긴다)</td></tr>
-  <tr><td>스폰 O · 회수 X · 수집 X · <b>조회는 함</b></td><td>WARNING</td>
-      <td>"아직 실행 중"만 보고 기다리지 않았다 — 그 작업은 전부 버려진다</td></tr>
-  <tr><td>스폰 O · <b>회수 시도조차 없음</b></td><td>WARNING</td>
-      <td>회수 도구 승인/사용을 확인하라</td></tr>
+  <tr><td>알림 X · 회수 X · 수집 X · <b>조회는 함</b></td><td>WARNING</td>
+      <td>완료 알림도 산출물 읽기도 없이 끝났다(<code>TaskList</code>는 에이전트를 보지 못한다) — 그 작업은 버려졌다. 루프 종료 사유를 본다</td></tr>
+  <tr><td>알림 X · 회수 X · 조회 X · 수집 X</td><td>WARNING</td>
+      <td>완료 알림이 한 건도 오지 않았다 — 루프 종료 사유·CLI stderr를 확인하라</td></tr>
 </table>
 
 <div class="box note">
@@ -720,9 +726,10 @@ else:
   </li>
   <li><b>위로 스크롤해 <code>서브에이전트 실패:</code> WARNING이 있는지 본다.</b>
     있으면 도구/인자 문제(승인 누락·스키마 오류)다. 실패 본문 300자가 함께 찍힌다.</li>
-  <li><b><code>모델 도구 호출:</code> INFO 줄로 실제 호출 이름을 확인한다.</b>
-    <code>TaskList</code>만 있고 <code>TaskOutput</code>이 없으면 <b>폴링만 하고 안 기다린 것</b>
-    (§7 두 번째 행의 WARNING이 함께 떠 있어야 한다).</li>
+  <li><b>요약의 <code>완료알림 N건</code>과 <code>메시지 루프 종료 — 사유=…</code> 줄을 본다.</b>
+    스폰이 있는데 완료알림이 0이거나 사유가 <code>drain_budget</code>이면 알림이 오기 전에 턴이 끝난 것이다.
+    <code>모델 도구 호출:</code> INFO 줄에 <code>TaskList</code>만 있으면 현행 CLI에서는 에이전트를 보지
+    못하는 조회를 한 것이다(<a href="#output">§7-b 아래 표</a>의 WARNING이 함께 떠 있어야 한다).</li>
   <li><b><code>서버수집 N건</code>과 <code>서브세션id N개</code>를 본다.</b>
     서브세션id가 <b>0이면 회귀</b>다 — 세션 id가 기록되지 않으면 트랜스크립트 회수와 산출물 디스크
     폴백이 <b>둘 다 동시에</b> 무력화된다. 그래서 이 값은 요약에 상시 노출한다.</li>
@@ -747,13 +754,14 @@ else:
   <tr><td>② 제외 도구 집합</td><td><code>subagent.py</code> <code>_NON_PRODUCTIVE_TOOLS</code></td></tr>
   <tr><td>② 위임 왕복 계수 <b>(유일 지점)</b></td><td><code>deepassist/tools/delegated.py</code></td></tr>
   <tr><td>② 도구 시도 기록</td><td><code>orchestrator.py</code> <code>_translate</code> ToolUseBlock</td></tr>
-  <tr><td>③ 부수효과 반영</td><td><code>deepassist/ws/session.py</code> <code>apply_side_effects()</code> · <code>264</code> <code>absorb_late_result()</code></td></tr>
+  <tr><td>③ 부수효과 반영</td><td><code>deepassist/ws/session.py</code> <code>apply_side_effects()</code> · <code>absorb_late_result()</code></td></tr>
   <tr><td>④ 회수/조회 분류</td><td><code>orchestrator.py</code> · 목록 <code>subagent.py</code></td></tr>
   <tr><td>⑤ 서버 수집</td><td><code>subagent.py</code> <code>end_subagent()</code> · 폴백 <code>transcript.py</code> <code>harvest_from_transcripts()</code></td></tr>
   <tr><td>⑥ 상태 어휘</td><td><code>subagent.py</code> <code>end_subagent()</code> · ack 판정 <code>is_background_ack()</code></td></tr>
   <tr><td>카운터 정의·턴 리셋</td><td><code>ws/session.py</code> · <code>begin_turn()</code></td></tr>
   <tr><td>별도 회수 경고</td><td><code>turn_summary.py</code></td></tr>
-  <tr><td><b>회귀 방어 테스트</b></td><td><code>tests/test_turn_summary.py</code> — 정상 8 + 사고 3 + 회귀 2 + 도구실패 2 + 대화 턴 7</td></tr>
+  <tr><td>토큰 조각</td><td><code>turn_summary.py</code> <code>format_usage()</code> · <code>_usage_get()</code> · <code>_USAGE_FIELDS</code> — <a href="#tokens">§7-b</a>. ⚠ <b>판정이 아니라 관측</b>이다 — 임계 경고를 붙이려면 실제 컨텍스트 창을 먼저 알아야 한다. ⚠ 이 값을 <code>agent_complete</code>로 내보내지 말 것(<code>finish_turn</code>의 <code>wire_metrics</code>가 열거해서 막는다)</td></tr>
+  <tr><td><b>회귀 방어 테스트</b></td><td><code>tests/test_turn_summary.py</code> — 21건(시나리오 표 파라미터 포함, 2026-10-11 기준)</td></tr>
 </table>
 
 <div class="box warn">

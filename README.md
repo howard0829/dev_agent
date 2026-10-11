@@ -103,7 +103,9 @@ cp .env.sample .env
 | `DEEPASSIST_HOST` · `DEEPASSIST_PORT` | 기본 `0.0.0.0:8000`. 외부 접속을 받으려면 `0.0.0.0` 유지 |
 | `DEEPASSIST_LOG_LEVEL` | 기본 `WARNING`. 진단 시 `INFO` / `DEBUG` |
 | `DEEPASSIST_TRANSCRIPT_SYNC` · `DEEPASSIST_TRANSCRIPT_LIVE_INTERVAL` · `…_CHUNK_BYTES` · `…_MAX_LINE_BYTES` · `…_RESTORE_MAX_BYTES` · `…_ACK_TIMEOUT` | 세션 기록을 클라 PC로 복제(기본 **켬** — 2026-10-11, `0`이 롤백, 클라 v1.0.32+). 턴 도중 간격(초, 0이면 턴 종료 때만)·조각·줄·복원 상한 · 확인응답 대기 — [설계](docs/design/client-owned-transcript.html) |
-| `DEEPASSIST_TRANSCRIPT_RESTORE` · `…_EVICT_TIMEOUT` · `…_AUTO_CONTINUE` | 재접속한 클라가 보존본을 올려 이전 대화를 복원(기본 **켬**, `SYNC`도 켜야 함, 클라 v1.0.33+, SDK 0.2.160+). 대화 목록(클라 v1.0.36+)도 이것으로 이어간다(v1.0.39부터 UI 진입점은 꺼 두었다). 옛 연결 정리 대기(초) · 중단된 턴의 자동 이어가기 허용(운영자 스위치, 기본 켬). ⚠ 같은 `AGENT_CWD`를 쓰는 서버는 하나 |
+| `DEEPASSIST_TRANSCRIPT_RESTORE` · `…_EVICT_TIMEOUT` · `…_AUTO_CONTINUE` | 재접속한 클라가 보존본을 올려 이전 대화를 복원(기본 **켬**, `SYNC`도 켜야 함, 클라 v1.0.33+, SDK 0.2.160+). 대화 목록(클라 v1.0.36+)도 이것으로 이어간다(v1.1.0부터 UI 진입점은 꺼 두었다). 옛 연결 정리 대기(초) · 중단된 턴의 자동 이어가기 허용(운영자 스위치, 기본 켬). ⚠ 같은 `AGENT_CWD`를 쓰는 서버는 하나 |
+| `DEEPASSIST_SKILLS_DIR` · `DEEPASSIST_SKILLS` | 운영자 기본 스킬 폴더(빈 값 = 리포 `skills/`, 출고 0개) · 허용 범위(기본 `all` — 목록형·빈 값은 CLI 내장 스킬 노출도 바꾼다). 스킬은 채팅 `/`로 고른 턴에만 `plugins`로 싣는다(ADR-0014, 클라 v1.0.38+) — [운영 가이드](docs/ops/default-skills.html) |
+| `DEEPASSIST_SESSION_SKILLS_ROOT` · `DEEPASSIST_USER_SKILL_MAX_BYTES` · `…_MAX_COUNT` | 내 스킬(사용자 PC의 `SKILL.md`를 접속마다 동기화)의 연결 단위 세션 사본 폴더 — **비면 꺼짐(기본)** · SKILL.md 하나의 크기·개수 상한(WS 프레임 안으로 자동 조정). 클라·서버 v1.1.0+ |
 | `DEEPASSIST_WS_MAX_SIZE` | WS 수신 프레임 상한(바이트). uvicorn 기본값 16MB를 명시만 한다 |
 | `GTAS_SERVER_URL` | 서버 런타임은 쓰지 않는다 — 확장 빌드에 구워 넣을 기본 접속 주소(아래 "클라이언트 설치") |
 | `KNOWLEDGE_BASE_DIR` · `EMBEDDING_URL` · `EMBEDDING_MODEL` · `RERANKER_URL` · `RERANKER_MODEL` · `RAG_HTTP_TIMEOUT` | RAG 전용(SSOT는 `rag/config.py`). 임베딩·리랭커는 OpenAI 호환 엔드포인트, **API Key는 `DEEPASSIST_LITELLM_KEY`(게이트웨이 키)** — 별도 노브 없음(ADR-0012) |
@@ -256,6 +258,8 @@ scp dist/client/latest.json           <서버>:/srv/deepassist/dist/client/   # 
 | 워크스페이스 도구 | **클라이언트 PC** | `bash` `read` `write` `edit` `glob` `grep` — SDK 내장 동종 도구는 끄고(`disallowed_tools`) 위임 MCP로 대체 |
 | 웹 도구 | **클라이언트 PC** | `web_search` `web_fetch` — 모든 웹 egress는 서버(폐쇄망)가 아닌 클라에서 |
 | 지식(문서 RAG) | 서버 | `mcp__knowledge__rag_search` — 마크다운 벡터 DB를 서버가 직접 검색. 코드 RAG는 폐기 |
+| 스킬 | 서버 | 채팅 `/`로 고른 턴에만 SDK `plugins`로 싣는다(ADR-0014). 운영자 기본 스킬(서버 폴더) + 내 스킬(PC 원본 → 연결 단위 서버 사본) |
+| 세션 기록 | 서버 → **클라이언트 PC** | CLI 기록을 클라로 복제·보존하고 재접속·재시작 때 복원해 이어간다(기본 켬) — [설계](docs/design/client-owned-transcript.html) |
 
 첨부 파일·폴더의 실제 내용도 **클라이언트에만 존재**한다. 서버는 경로를 불투명 라벨로만 들고 있으므로,
 에이전트는 첨부 경로를 서버 로컬로 열지 않고 반드시 위임 도구로 읽고 편집한다.

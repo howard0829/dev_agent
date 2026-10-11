@@ -41,6 +41,8 @@
   <p>에이전트가 도구를 쓰기 직전에 호출을 hook으로 가로채 DeepAssist가 대신 처리하는 방식은 쓸 수 없다.
   SDK의 hook은 내장 도구가 서버에서 이미 실행된 뒤에 불리기 때문이다.
   실행 자체를 다른 컴퓨터로 옮기려면 도구 전체를 대체하는 수밖에 없다(설계안 §5.2).</p>
+  <p>DeepAssist가 현재 싣는 훅(<code>deepassist/hooks.py</code>의 <code>build_hooks</code>)은 승인 게이트의 keep-alive와
+  turn 단위 맥락 주입 둘뿐이며, 도구 실행을 대신하지 않는다(3편 4절).</p>
 </div>
 
 <h2>1. round trip 전체 과정: 9단계</h2>

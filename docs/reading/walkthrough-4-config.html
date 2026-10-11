@@ -185,23 +185,24 @@ const providerConfig = {
 
     if spec.mode == AUTH_MODE_BYOK:
         env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"
-        env.pop("ANTHROPIC_AUTH_TOKEN", None)          # ← 상속된 값을 반드시 제거
+        env["ANTHROPIC_AUTH_TOKEN"] = spec.litellm_key     # ← 지우지 않고 게이트웨이 키로 정한다
         if needs_key:
-            env["ANTHROPIC_API_KEY"] = target.api_key  # 사용자 키를 업스트림으로
+            env["ANTHROPIC_API_KEY"] = target.api_key      # 사용자 키를 업스트림으로
         else:
-            env.pop("ANTHROPIC_API_KEY", None)         # ★ 누출 방지의 핵심
+            env["ANTHROPIC_API_KEY"] = spec.litellm_key    # ★ 누출 방지의 핵심 — 사용자 키 대신 게이트웨이 키
     else:
         env["ANTHROPIC_AUTH_TOKEN"] = spec.litellm_key
         env["ANTHROPIC_API_KEY"] = spec.litellm_key
-        env.pop("ANTHROPIC_CUSTOM_HEADERS", None)
+        env["ANTHROPIC_CUSTOM_HEADERS"] = ""               # 지우지 않고 비운다
     return env</code></pre>
   <div class="say">
     <p><b>환경변수</b>는 프로그램을 시작할 때 넘기는 이름과 값의 쌍 목록이다.
     Agent SDK는 별도 프로세스로 실행되므로, 이 목록이 접속 대상과 API 키를 SDK에 알리는 유일한 수단이다.</p>
     <p><code>env = dict(os.environ)</code>은 먼저 현재 환경 전체를 복사한다.
     <code>PATH</code>, <code>HOME</code> 같은 항목도 필요하기 때문이다. 그 다음 필요한 항목만 덮어쓴다.</p>
-    <p><code>env.pop("X", None)</code>는 항목을 삭제하되 없으면 아무 일도 하지 않는다.
-    이 함수에서 가장 중요한 줄은 이 호출이 있는 줄들이다.</p>
+    <p>이 함수에는 항목을 삭제하는 <code>env.pop(...)</code>이 없다. 예전에는 있었으나 실제로는 동작하지 않았다(아래 두 상자).
+    지금은 모든 자격증명 항목을 명시적으로 정한다. 이 함수에서 가장 중요한 줄은 <code>ANTHROPIC_API_KEY</code>와
+    <code>ANTHROPIC_AUTH_TOKEN</code>을 정하는 줄들이다.</p>
   </div>
 </div>
 
@@ -212,36 +213,44 @@ const providerConfig = {
 <tbody>
 <tr><td>의미</td><td>서버 운영자의 공용 키로 모든 요청을 실행</td><td><b>B</b>ring <b>Y</b>our <b>O</b>wn <b>K</b>ey의 약어.
     사용자가 자기 키로 실행하며 비용은 각 사용자의 계정에 청구</td></tr>
-<tr><td>게이트웨이 인증</td><td>게이트웨이 키를 <code>ANTHROPIC_AUTH_TOKEN</code>과 <code>ANTHROPIC_API_KEY</code> 양쪽에 설정</td><td>사용자 정의 헤더(<code>x-litellm-api-key</code>)로 이전</td></tr>
-<tr><td>사용자 키</td><td>사용하지 않음</td><td><code>ANTHROPIC_API_KEY</code>에 설정하며, 게이트웨이가 모델 벤더로 전달</td></tr>
+<tr><td>게이트웨이 인증</td><td>게이트웨이 키를 <code>ANTHROPIC_AUTH_TOKEN</code>과 <code>ANTHROPIC_API_KEY</code> 양쪽에 설정</td><td>사용자 정의 헤더(<code>x-litellm-api-key</code>)로 이전. <code>ANTHROPIC_AUTH_TOKEN</code>에도 같은 게이트웨이 키를 둔다</td></tr>
+<tr><td>사용자 키</td><td>사용하지 않음</td><td>키가 필요한 프로바이더(OpenAI 등)에서만 <code>ANTHROPIC_API_KEY</code>에 설정하며, 게이트웨이가 모델 벤더로 전달.
+    vLLM이면 그 자리에 게이트웨이 키를 둔다</td></tr>
 </tbody>
 </table>
 
 <div class="box why">
   <b>게이트웨이 인증을 다른 헤더로 옮긴 이유</b>
-  <p>본래의 인증 헤더(<code>Authorization</code>)는 LiteLLM 게이트웨이가 자체 인증에 쓴 뒤 제거한다.
+  <p>본래의 인증 헤더(<code>Authorization</code>, <code>ANTHROPIC_AUTH_TOKEN</code>)는 LiteLLM 게이트웨이가 자체 인증에 쓴 뒤 제거한다.
   이 헤더에 사용자 키를 담으면 그 키는 모델 벤더까지 도달하지 못한다.</p>
-  <p>게이트웨이 인증을 사용자 정의 헤더로 옮기고, 본래의 헤더는 사용자 키에 할당한다.
-  헤더의 자리를 바꾸는 것만으로 사용자별 과금이 가능해진다.</p>
+  <p>그래서 게이트웨이 인증은 사용자 정의 헤더로 옮기고, 사용자 키는 <code>ANTHROPIC_API_KEY</code>(<code>x-api-key</code> 헤더)에 싣는다.
+  게이트웨이는 이 헤더를 업스트림으로 넘긴다(ADR-0002). <code>Authorization</code>에는 같은 게이트웨이 키를 두므로 두 경로의 게이트웨이 인증이 갈리지 않는다.
+  헤더의 자리를 나누는 것만으로 사용자별 과금이 가능해진다.</p>
 </div>
 
 <div class="box risk">
-  <b><code>env.pop("ANTHROPIC_API_KEY", None)</code>: 이 한 줄이 막는 장애</b>
-  <p>사내 vLLM처럼 키가 필요 없는 백엔드에 키를 실어 보내는 경우를 가정한다.</p>
+  <b>vLLM에서 <code>ANTHROPIC_API_KEY</code>를 게이트웨이 키로 덮는 줄: 이 한 줄이 막는 장애</b>
+  <p>사내 vLLM처럼 키가 필요 없는 백엔드에 사용자의 키를 실어 보내는 경우를 가정한다.
+  세션에는 사용자가 다른 프로바이더에서 입력한 OpenAI 키가 남아 있을 수 있다.</p>
   <p>BYOK 전달이 켜진 상태에서는 그 키가 사내 endpoint로 그대로 전달된다.
   외부 벤더(OpenAI 등)의 유료 API 키가 사내 서버의 로그에 남는다.</p>
-  <p>그래서 키가 필요 없는 프로바이더에서는 키를 명시적으로 삭제한다. 파일 첫머리 주석은
-  “여기서 실수하면 사내 vLLM 엔드포인트로 외부 벤더 키가 샌다. 누출 방지 테스트를 지우거나 약화시키지 말 것.”이라 적는다.
+  <p>그래서 키가 필요 없는 프로바이더에서는 사용자 키를 싣지 않고, 그 자리를 서버 소유의 게이트웨이 키로 채운다.
+  파일 첫머리 주석은 “여기서 실수하면 사내 vLLM 엔드포인트로 외부 벤더 키가 샌다. 누출 방지 테스트를 지우거나 약화시키지 말 것.”이라 적는다.
   그 테스트는 <code>tests/test_agent_env.py</code>에 있다(<code>test_byok_never_injects_key_for_vllm</code>,
-  <code>test_byok_removes_inherited_auth_token</code> 등).</p>
+  <code>test_byok_inherited_api_key_does_not_reach_vllm</code>, <code>test_byok_child_always_has_a_credential</code> 등).</p>
 </div>
 
 <div class="box warn">
-  <b><code>env.pop("ANTHROPIC_AUTH_TOKEN", None)</code>의 필요성</b>
-  <p><code>main.py</code>는 시작 시점에 안전망으로 이 값을 설정해 둔다. 이 값을 삭제하지 않으면
-  LiteLLM 게이트웨이가 그 토큰으로 인증하므로, 사용자 정의 헤더로 옮긴 인증 경로가 무력화된다.</p>
-  <p>주석은 이 인과를 한 문장으로 적어 두었다. 값을 설정하는 곳과 삭제하는 곳이 다른 파일에 있을 때,
-  이런 주석이 두 위치를 잇는 유일한 단서이다.</p>
+  <b>지우지 않고 정하는 이유: <code>pop</code>은 동작하지 않았다 (2026-10-11)</b>
+  <p>예전 코드는 vLLM에서 <code>ANTHROPIC_API_KEY</code>를, BYOK에서 <code>ANTHROPIC_AUTH_TOKEN</code>을 <code>env.pop</code>으로 지웠다.
+  그러나 SDK는 자식 프로세스의 환경을 <code>{**os.environ, **options.env}</code>로 만든다. <code>options.env</code>에서 지운 항목은
+  부모 환경의 값으로 되살아나고, <code>main.py</code>는 시작 시점에 안전망으로 이 두 항목에 게이트웨이 키를 넣어 둔다
+  (<code>os.environ.setdefault</code>). 결과적으로 운영에서는 언제나 게이트웨이 키가 실려 나갔다.</p>
+  <p>반대로 두 항목이 모두 비면 CLI는 “Not logged in · Please run /login”으로 요청을 거절한다(CLI 2.1.x · SDK 0.2.165 실측).
+  자격증명은 하나는 있어야 한다. 그래서 지우는 대신 운영에서 실제로 나가던 값을 명시적으로 정한다.
+  legacy의 <code>ANTHROPIC_CUSTOM_HEADERS</code>도 같은 이유로 지우지 않고 빈 문자열로 둔다.</p>
+  <p>테스트도 <code>build_agent_env</code>의 반환값이 아니라 부모 환경과 합친 자식 환경(<code>child_env</code>)을 검사하도록 바뀌었다.
+  “지웠다”는 코드가 있어도 실제로 지워지는지는 최종 소비자 쪽에서 보아야 안다.</p>
 </div>
 
 <h3>이 함수를 별도로 분리한 이유</h3>
@@ -402,7 +411,7 @@ statusBar.setServerInfo(wsUrl, serverUrlSource);</code></pre>
   <li>사용자가 설정 패널에 키를 입력하면 확장이 OS 키체인에 저장한다 <span class="muted">(평문 파일이 아님)</span></li>
   <li>프롬프트를 보낼 때마다 현재 선택된 프로바이더의 저장 항목에서 키를 읽어 함께 보낸다</li>
   <li>서버의 <code>resolve()</code>가 클라이언트 값을 우선하고 없으면 <code>.env</code>의 값을 쓰는 규칙으로 병합한다(주소는 항상 <code>.env</code>)</li>
-  <li><code>build_agent_env()</code>가 인증 모드에 따라 키를 둘 자리를 정하고, 필요 없는 키는 삭제한다</li>
+  <li><code>build_agent_env()</code>가 인증 모드에 따라 키를 둘 자리를 정한다. 사용자 키가 필요 없는 프로바이더에서는 그 자리를 게이트웨이 키로 채운다</li>
   <li>SDK가 그 환경으로 실행되어 LiteLLM 게이트웨이에 요청한다</li>
   <li>게이트웨이가 사용자 키를 모델 벤더로 전달하며, 비용은 그 사용자의 계정에 청구된다</li>
   <li>로그에는 <code>redact_env</code>가 마스킹한 요약만 남는다</li>

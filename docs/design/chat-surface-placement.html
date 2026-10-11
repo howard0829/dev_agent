@@ -158,6 +158,7 @@
       <span class="tag"><b>서버</b> · 변경 없음(<code>__version__</code>만 동반 상향)</span>
       <span class="tag"><b>배포</b> · version 1.0.27 → 1.0.28</span>
       <span class="tag"><b>Status</b> · Phase 1 <b>구현됨</b>(2026-08-30) · Phase 2 <b>구현됨</b>(2026-09-27 · v1.0.28) · 그룹 잠금(D7) <b>구현됨</b>(2026-10-10 · v1.0.31) · 실제 VSCode 실측 <b>완료</b>(1.122 · 잠금은 1.137) · 게시 전</span>
+      <span class="tag"><b>최종 갱신</b> · 2026-10-11 · 기준 <code>d328a50</code>+ (현재 코드 대조 — 화면 사본 디스크 보존 · 분류표 · <code>editor-target.ts</code> export)</span>
     </div>
   </header>
 
@@ -289,7 +290,7 @@
           <tr>
             <td><b>E6</b></td>
             <td>transcript의 SSOT는 확장의 <b><code>TranscriptBuffer</code></b>(신규, <code>vscode</code> import 없는 순수 모듈). <code>pendingMessages</code>·<code>firstFlushDone</code>을 <b>대체</b>한다</td>
-            <td>순수 모듈이라 <code>test/helpers/load-ts.js</code>로 확장 호스트 없이 테스트된다(<code>update/version.ts</code>와 같은 방식). <b>기각</b>: webview가 <code>vscode.setState</code>로 자기 DOM을 저장 — 패널 상태는 패널과 함께 사라지고, 저장 포맷이 DOM 구조에 묶인다. <b>기각</b>: 디스크 영속 — 대화 본문이 파일로 남는다. 범위 밖.</td>
+            <td>순수 모듈이라 <code>test/helpers/load-ts.js</code>로 확장 호스트 없이 테스트된다(<code>update/version.ts</code>와 같은 방식). <b>기각</b>: webview가 <code>vscode.setState</code>로 자기 DOM을 저장 — 패널 상태는 패널과 함께 사라지고, 저장 포맷이 DOM 구조에 묶인다. <b>기각</b>: 디스크 영속 — 대화 본문이 파일로 남는다. 범위 밖. <span class="muted">(이후 세션 기록 클라 보존 Phase 3에서 별도 결정으로 도입됐다 — 버퍼의 <code>exportState()</code>/<code>importState()</code>를 <code>ScreenPersister</code>가 대화 디렉토리의 <code>screen.json</code>(끝난 턴)·<code>screen-open.json</code>(열린 턴)에 쓴다. <a href="client-owned-transcript.html">client-owned-transcript.html</a> §24 · §25.)</span></td>
           </tr>
           <tr>
             <td><b>E7</b></td>
@@ -440,7 +441,7 @@
 }
 </pre>
     <ul class="plain">
-      <li><b><code>hasChatTab()</code>은 <code>vscode.window.tabGroups</code>를 본다</b> — <code>editor-target.ts</code>의 <code>chatColumns()</code>를 export해 재사용한다. 패널 provider에게 묻지 않는 이유: 윈도우 리로드로 복원되는 탭은 <code>deserializeWebviewPanel</code>이 불리기 <b>전에도</b> 탭 목록에 있다. provider에게 물으면 “없다”고 답해 패널이 하나 더 만들어지고, 뒤이어 복원된 패널이 <code>_adopt()</code>의 싱글턴 가드로 앞의 것을 dispose한다(깜빡임).</li>
+      <li><b><code>hasChatTab()</code>은 <code>vscode.window.tabGroups</code>를 본다</b> — <code>editor-target.ts</code>가 export하는 <code>hasChatTab()</code>이다(내부 <code>chatColumns()</code> → <code>chatTabs()</code> 기반, viewType 부분일치). 패널 provider에게 묻지 않는 이유: 윈도우 리로드로 복원되는 탭은 <code>deserializeWebviewPanel</code>이 불리기 <b>전에도</b> 탭 목록에 있다. provider에게 물으면 “없다”고 답해 패널이 하나 더 만들어지고, 뒤이어 복원된 패널이 <code>_adopt()</code>의 싱글턴 가드로 앞의 것을 dispose한다(깜빡임).</li>
       <li>플래그는 탭이 이미 있어서 열지 않은 경우에도 <b>세운다.</b> 그 사용자는 이미 채팅 위치를 안다.</li>
       <li><code>globalState</code>는 Settings Sync 대상이 아니다(<code>setKeysForSync</code>를 부르지 않는다) — 머신마다 한 번이다.</li>
     </ul>
@@ -450,13 +451,13 @@
   <section id="s5">
     <span class="kick">05 · Buffer</span>
     <h2><a href="#s5" class="anchor">Transcript 버퍼</a></h2>
-    <p><code>src/providers/transcript-buffer.ts</code>(신규). <code>vscode</code>를 import하지 않는다. 메모리에만 있고, 수명은 확장 호스트와 같다.</p>
+    <p><code>src/providers/transcript-buffer.ts</code>(신규). <code>vscode</code>를 import하지 않는다. 메모리에만 있고, 수명은 확장 호스트와 같다. <span class="muted">(현재 구현: 세션 기록 클라 보존이 켜져 있으면 화면 사본이 디스크에도 남아, 확장 호스트 재기동 뒤 webview가 붙기 전에 <code>ChatController.restoreScreen()</code>이 되살린다 — 저장 형식 <code>BufferState</code>. <a href="client-owned-transcript.html">client-owned-transcript.html</a> §24.)</span></p>
 
 <pre class="code"><span class="c">// 도착 순서대로 쌓이는 평면 목록. 턴 경계는 항목으로 표시한다.</span>
 <span class="c">// at = 확장이 그 메시지를 받은 시각(epoch ms, 확장 호스트의 시계). 버퍼 안에서만 쓴다.</span>
 <span class="c">// turn = 그 항목이 속한 턴의 번호. 상한을 넘으면 같은 번호끼리 통째로 버린다(E13).</span>
 Entry =
-  | { kind: <span class="s">'user'</span>,  turn, at, text, mode }             <span class="c">// 사용자가 보낸 프롬프트</span>
+  | { kind: <span class="s">'user'</span>,  turn, at, text, mode, auto?, skill? } <span class="c">// 사용자가 보낸 프롬프트(auto·skill은 이후 추가 — 자동 이어가기 · 스킬 칩)</span>
   | { kind: <span class="s">'msg'</span>,   turn, at, type, payload, panelOnly? } <span class="c">// 서버 메시지(기록 대상만)</span>
   | { kind: <span class="s">'turn_interrupted'</span>, turn, at, reason }      <span class="c">// E10</span>
   | { kind: <span class="s">'request_outcome'</span>, turn, at, id, outcome }   <span class="c">// 승인·질문에 대한 사용자 응답</span>
@@ -476,8 +477,8 @@ Aged = Entry에서 at을 빼고 age를 더한 것
           <tr><td><b>타임라인</b></td><td><code>agent_text</code> · <code>tool_call_start</code> · <code>tool_call_update</code> · <code>finding_added</code> · <code>error</code> · <code>agent_complete</code> · <code>modified_file_diff</code> · <code>modified_file_reverted</code> · <code>modified_file_unreverted</code><br><code>status_update</code> 중 <code>ui_visible !== false</code> · <code>agent_activity</code> 중 <code>event === 'end'</code></td><td>상한(E13)까지</td></tr>
           <tr><td><b>패널 전용</b> (E17)</td><td><code>progress_update</code> · <code>phase_enter</code> · <code>phase_exit</code><br><code>status_update</code> 중 <code>ui_visible === false</code> · <code>agent_activity</code> 중 <code>start</code>·<code>progress</code></td><td><b>열린 턴 동안만.</b> 턴이 닫히면 버린다</td></tr>
           <tr><td><b>응답 요청</b></td><td><code>approval_request</code> · <code>clarification_request</code> · <code>approval_resolved</code></td><td>상한까지 — 재생 형태는 §06</td></tr>
-          <tr><td><b>기록 안 함</b></td><td><code>session_init</code> · <code>connection_state</code> · <code>context_update</code> · <code>app_switched</code></td><td>스냅샷이 현재 값을 보낸다. 기록하면 옛 값이 재생된다</td></tr>
-          <tr><td><b>기록 안 함</b></td><td><code>focus_input</code> · <code>input_result</code> · <code>approval_ack</code> · <code>clarification_ack</code></td><td>특정 webview에 대한 일회성 회신</td></tr>
+          <tr><td><b>기록 안 함</b></td><td><code>session_init</code> · <code>connection_state</code> · <code>context_update</code> · <code>app_switched</code> · <code>mode_sync</code> · <code>continue_offer</code> · <code>skills_sync_result</code></td><td>스냅샷이 현재 값을 보낸다. 기록하면 옛 값이 재생된다</td></tr>
+          <tr><td><b>기록 안 함</b></td><td><code>focus_input</code> · <code>input_result</code> · <code>approval_ack</code> · <code>clarification_ack</code> · <code>transcript_replay</code></td><td>특정 webview에 대한 일회성 회신</td></tr>
           <tr><td><b>버퍼 비움</b></td><td><code>reset_chat</code></td><td>새 대화</td></tr>
         </tbody>
       </table>
@@ -564,13 +565,13 @@ Aged = Entry에서 at을 빼고 age를 더한 것
     <p><code>webview_ready</code>를 받으면 컨트롤러가 <b>한 함수 안에서 동기적으로</b> 아래를 순서대로 보낸다. 확장 호스트는 단일 스레드이므로 이 사이에 live 메시지가 끼지 못한다. <code>postMessage</code>는 부르는 순간의 내용을 복사해 보내므로, <b>그 순간까지가 리플레이이고 그 뒤가 live다</b> — 경계가 하나뿐이라 겹침도 빠짐도 없다.</p>
     <div class="flow">
       <div class="row">
-        <div class="node cli"><span class="who">1 · snapshot</span><span class="what">session_init · 첨부 · 앱 · 모드</span><small>session_init이 입력창을 푼다</small></div>
+        <div class="node cli"><span class="who">1 · snapshot</span><span class="what">session_init · 내 스킬 동기화 결과 · 첨부 · 앱 · 모드</span><small>session_init이 입력창을 푼다</small></div>
         <div class="arrow">→</div>
         <div class="node cli"><span class="who">2 · history</span><span class="what">끝난 턴 재생</span><small>화면에 남는 것만</small></div>
         <div class="arrow">→</div>
         <div class="node net"><span class="who">3 · resume</span><span class="what">열린 턴 재생</span><small>있을 때만 · 실행 중 상태까지</small></div>
         <div class="arrow">→</div>
-        <div class="node cli"><span class="who">4 · 연결 · focus</span><span class="what">connection_state · 예약된 focus_input</span><small>연결 상태는 리플레이 뒤</small></div>
+        <div class="node cli"><span class="who">4 · 연결 · focus</span><span class="what">connection_state · continue_offer · 예약된 focus_input</span><small>연결 상태는 리플레이 뒤</small></div>
         <div class="arrow">→</div>
         <div class="node srv"><span class="who">5 · live</span><span class="what">ready 집합에 등록</span><small>이후 메시지는 실시간</small></div>
       </div>
@@ -702,7 +703,7 @@ _elapsedText() · _elapsedStr()       Date.now() - startTime
         <thead><tr><th>변화</th><th>대응</th><th>판정</th></tr></thead>
         <tbody>
           <tr><td>탭을 닫아도 대화가 남는다 — 지우려면 새로고침</td><td>R3이 요구하는 동작이다. 릴리스 노트(<code>latest.json</code>의 <code>notes</code>)에 적는다</td><td><b>수용</b></td></tr>
-          <tr><td>윈도우를 리로드하면 대화가 사라진다</td><td>지금도 같다 — 확장 호스트가 다시 뜨면 webview도 새로 만들어진다</td><td><b>변화 없음</b></td></tr>
+          <tr><td>윈도우를 리로드하면 대화가 사라진다</td><td>지금도 같다 — 확장 호스트가 다시 뜨면 webview도 새로 만들어진다. <span class="muted">(이후 개정: 세션 기록 클라 보존 Phase 3부터는 활성 대화의 화면 사본을 디스크에서 되살린다 — 보존이 켜져 있을 때. <a href="client-owned-transcript.html">client-owned-transcript.html</a>)</span></td><td><b>변화 없음</b>(당시)</td></tr>
           <tr><td>다시 열면 스크롤이 맨 아래</td><td>—</td><td><b>수용</b></td></tr>
           <tr><td>입력하던 초안 · 헤더 접힘 상태가 탭과 함께 사라짐</td><td>—</td><td><b>수용</b></td></tr>
           <tr><td>열려 있는 패널이 더는 옆 컬럼으로 옮겨지지 않음</td><td>E3 — 의도한 변화</td><td><b>수용</b></td></tr>
@@ -756,9 +757,9 @@ fileColumn():
   <span class="k">return</span> free ?? (chat.includes(One) ? Two : One)                        <span class="c">// 유일 그룹이면 새 그룹</span>
 </pre>
     <ul class="plain">
-      <li><b>개정에 따른 변경은 둘이다.</b> <code>CHAT_VIEW_TYPES</code>에서 <code>gtas.chatView</code>를 뺀다(E1로 죽은 갈래가 된다). <code>chatColumns()</code>를 export한다(E5).</li>
+      <li><b>개정에 따른 변경은 둘이다.</b> <code>CHAT_VIEW_TYPES</code>에서 <code>gtas.chatView</code>를 뺀다(E1로 죽은 갈래가 된다). E5가 쓸 판정을 export한다 — 구현은 <code>chatColumns()</code>를 내부에 두고 <code>chatTabs()</code>·<code>hasChatTab()</code>을 export했다(§09).</li>
       <li><b><code>undefined</code> 반환의 뜻이 바뀐다.</b> 초판에서는 “사이드바 모드”였고 개정 후에는 “채팅 탭이 닫혀 있음”이다. 동작은 같다 — <code>showTextDocument</code>에 넘기는 옵션 객체가 헬퍼 도입 전과 동일하다.</li>
-      <li>공개 API — <code>fileColumn()</code> · <code>openEditedFile()</code>(자동 열기 전용) · <code>showFile()</code>(<code>TextEditor</code>를 반환한다: <code>vscode_diff</code>의 임시 before 문서를 <code>editor.edit</code>로 채워야 한다) · <code>showDiff()</code> · <code>focusFileColumn()</code>.</li>
+      <li>공개 API — <code>fileColumn()</code> · <code>openEditedFile()</code>(자동 열기 전용) · <code>showFile()</code>(<code>TextEditor</code>를 반환한다: <code>vscode_diff</code>의 임시 before 문서를 <code>editor.edit</code>로 채워야 한다) · <code>showDiff()</code> · <code>focusFileColumn()</code>. 그 밖에 채팅 탭 판정 <code>chatTabs()</code> · <code>isChatTab()</code> · <code>hasChatTab()</code>과 그룹 포커스 <code>focusColumn()</code>을 export한다(<code>isChatTab()</code>·<code>focusColumn()</code>은 그룹 잠금이 쓴다).</li>
       <li><code>vscode.diff</code>는 <b>4번째 인자로 <code>TextDocumentShowOptions</code></b>를 받으므로 diff 경로도 같은 규칙을 탄다(<code>showDiff</code>).</li>
       <li>⚠ <b><code>git.openChange</code>는 컬럼 인자가 없다</b> — 활성 그룹에 연다. 사용자가 채팅 안의 버튼을 눌렀으면 그 그룹이 활성이라 하필 이 경로가 가장 잘 덮인다. 그래서 호출 직전에 <code>focusFileColumn()</code>으로 <b>활성 그룹을 목표 컬럼으로 먼저 옮긴다</b>(<code>workbench.action.focus{First…Fourth}EditorGroup</code>).</li>
       <li>포커스 정책(D8) — 자동 열기 <code>preserveFocus: true</code>, 카드 클릭 <code>false</code>. <code>preview: true</code>는 유지해 연속 편집에서 탭이 쌓이지 않는다.</li>

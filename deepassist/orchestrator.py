@@ -24,6 +24,7 @@ from .llm.env import AgentEnvSpec, MissingCredential, build_agent_env, redact_en
 from . import env_notes
 from .env_notes import session_context_note
 from .transcript_restore import INTERRUPTED_TURN_NOTE
+from .hooks import build_hooks
 from . import skills as _skills
 from .subagent import (
     _SUBAGENT_COLLECT_MAX_SECONDS,
@@ -420,11 +421,8 @@ class Orchestrator:
         # 그대로 두고 append로만 덮는다(preset을 갈아치우면 claude_code의 작업 지침이
         # 통째로 사라져 성능이 떨어진다).
         guide = f"{DEEPASSIST_IDENTITY}\n\n{DEEPASSIST_TOOL_GUIDE}\n\n{note}"
-        if session.turn_skill_plugin and session.restored_interrupted:
-            # 복원 뒤 첫 턴이 스킬 턴이면 중단 안내를 프롬프트가 아니라 여기에 둔다 — 슬래시 앞에 글이 있으면 CLI가
-            # 디스패치하지 않고(2026-10-11 실측), 인자 안에 두면 스킬 본문이 그것을 어디에 두느냐에 따라 묻힌다.
-            # 플래그는 `_augment_prompt`가 내린다(같은 턴의 산출물 종합 쿼리에는 다시 싣지 않는다).
-            guide = f"{guide}\n\n{INTERRUPTED_TURN_NOTE}"
+        # ⚠ 이 append는 **세션 첫 턴의 것만** 모델에 닿는다 — CLI는 이어가는 세션에서 첫 턴의 시스템 프롬프트를 기록
+        #   파일에서 다시 쓴다(2.1.294 실측, hooks.py 머리말). 턴마다 달라야 하는 글은 여기에 두지 말 것.
         opts = dict(
             model=model,
             system_prompt={
@@ -493,16 +491,18 @@ class Orchestrator:
         # (2) PreToolUse keep-alive 훅 (3) 대상 도구를 allowed에서 제외(위 gated). 실사용 전
         # SDK 스모크 테스트로 검증할 것. APPROVAL_TOOLS가 비면 아래는 건너뛰어 기본 경로 무변경.
         if config.APPROVAL_TOOLS:
-            from claude_agent_sdk import HookMatcher
             opts["can_use_tool"] = self._make_can_use_tool(session)
-            opts["hooks"] = {"PreToolUse": [HookMatcher(matcher=None, hooks=[self._keepalive_hook])]}
+        # 훅은 hooks.build_hooks 한 곳에서 만든다 — 승인 게이트의 keep-alive와 이번 턴의 추가 맥락.
+        # 복원 뒤 첫 턴이 스킬 턴이면 중단 안내를 UserPromptSubmit 훅으로 싣는다: 프롬프트 앞이면 슬래시가 0번 위치가
+        # 아니어서 디스패치되지 않고, 시스템 프롬프트는 이어가는 세션에서 버려진다(hooks.py 머리말). 플래그는
+        # `_augment_prompt`가 내린다 — 같은 턴의 산출물 종합 쿼리(`_build_options` 재호출)에는 다시 싣지 않는다.
+        turn_note = INTERRUPTED_TURN_NOTE if (session.turn_skill_plugin and session.restored_interrupted) else None
+        hooks = build_hooks(approval_gate=bool(config.APPROVAL_TOOLS), prompt_context=turn_note)
+        if hooks is not None:
+            opts["hooks"] = hooks
         return ClaudeAgentOptions(**opts)
 
-    # ── 승인 게이트 헬퍼 (§11-미검증) ──
-    @staticmethod
-    async def _keepalive_hook(input_data, tool_use_id, context):
-        """스트리밍 입력을 열어두기 위한 PreToolUse no-op 훅(can_use_tool 동작 요건)."""
-        return {"continue_": True}
+    # ── 승인 게이트 헬퍼 (§11-미검증) — keep-alive 훅은 hooks.py ──
 
     @staticmethod
     async def _as_user_stream(text: str):
@@ -577,7 +577,7 @@ class Orchestrator:
         # 자동 이어가기든 사용자가 직접 보낸 메시지든 같다. 모델이 상태를 확인하지 않고 같은
         # 수정을 다시 적용하는 것을 막는 유일한 장치다(위임 도구는 멱등하지 않다 — ADR-0007).
         if session.restored_interrupted:
-            # 스킬 턴이면 `_build_options`가 system prompt에 실었다 — 슬래시 앞에 두면 디스패치되지 않는다.
+            # 스킬 턴이면 `_build_options`가 UserPromptSubmit 훅으로 실었다 — 슬래시 앞에 두면 디스패치되지 않는다.
             if not session.turn_skill_plugin:
                 parts.insert(0, INTERRUPTED_TURN_NOTE)
             session.restored_interrupted = False

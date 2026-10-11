@@ -96,7 +96,7 @@
     <span class="tag"><b>서버</b> v1.0.38+</span>
     <span class="tag"><b>SDK</b> claude-agent-sdk 0.2.160+ (<code>plugins</code> 필드)</span>
     <span class="tag"><b>재기동</b> 폴더 경로를 바꿀 때만</span>
-    <span class="tag"><b>내 스킬</b> v1.0.39+ · 기본 꺼짐(§7)</span>
+    <span class="tag"><b>내 스킬</b> v1.1.0+ · 기본 꺼짐(§7)</span>
   </div>
 </header>
 
@@ -151,7 +151,7 @@ python -m deepassist.skills check /path/to/skills</code></pre>
 <h2>4. 반영과 확인</h2>
 <ul class="chk">
   <li>폴더에 넣고 고치고 지운다 — <b>재기동 불필요</b>. 서버는 접속마다 폴더의 변경 시각을 보고 다시 읽는다.</li>
-  <li>이미 붙어 있는 사용자는 <b>다음 접속</b>(재연결 · 새 창 · 새로고침 · 대화 전환)부터 본다. 그 전에 지워진 스킬을 고르면
+  <li>이미 붙어 있는 사용자는 <b>다음 접속</b>(재연결 · 새 창 · 새로고침)부터 본다(대화 목록의 대화 전환도 재접속이지만 v1.1.0에서는 그 UI를 꺼 두었다). 그 전에 지워진 스킬을 고르면
   “서버에 없는 스킬입니다”가 정직하게 뜬다.</li>
   <li>기동 로그(INFO): <code>기본 스킬 N개 (경로) · 경고 W · 오류 E</code>. 오류는 WARNING으로 스킬마다 한 줄.</li>
   <li><code>GET /api/health</code>의 <code>skills</code>: <code>enabled</code> · <code>plugins_supported</code> · <code>dir</code> ·
@@ -181,7 +181,7 @@ python -m deepassist.skills check /path/to/skills</code></pre>
 <p>폴더의 스킬을 지우면 사용자에게는 0개다(입력창은 종전과 같다). <code>DEEPASSIST_SKILLS=</code>(빈 값)는 스킬 턴 자체를
 거절하지만 CLI 내장 스킬의 노출도 바꾸므로 권하지 않는다.</p>
 
-<h2>7. 내 스킬(사용자 PC의 스킬) 켜기 — 서버 v1.0.39+</h2>
+<h2>7. 내 스킬(사용자 PC의 스킬) 켜기 — 서버 v1.1.0+</h2>
 <p>사용자는 설정 패널의 Skills 섹션(또는 명령 팔레트 “DeepAssist: 새 스킬 만들기”)에서 자기 PC의 폴더
 (<code>~/.deepassist/skills/&lt;이름&gt;/SKILL.md</code>)에 스킬을 만든다. 서버가 받기로 했을 때만, 접속할 때와 파일이 바뀔 때마다
 그 집합이 서버로 동기화되고 <code>/</code> 목록에 <b>내 스킬</b>로 보인다. 원본은 PC에 남고, 서버는 연결 동안만 사본을 둔다.</p>
@@ -190,7 +190,7 @@ python -m deepassist.skills check /path/to/skills</code></pre>
   <tbody>
     <tr><td>켜기</td><td><code>.env</code>의 <code>DEEPASSIST_SESSION_SKILLS_ROOT</code>에 <b>전용 빈 폴더</b>(예: <code>~/.deepassist/session-skills</code>) → 재기동</td>
       <td>비면 꺼짐(기본). 홈·<code>AGENT_CWD</code>·기본 스킬 폴더·<code>~/.claude</code>·<code>/</code>나 그 상위를 가리키면 기동 때 WARNING과 함께 꺼진다 — 연결이 끝날 때 그 아래를 지우기 때문이다</td></tr>
-    <tr><td>상한</td><td><code>DEEPASSIST_USER_SKILL_MAX_BYTES</code>(기본 65536) · <code>_MAX_COUNT</code>(50)</td>
+    <tr><td>상한</td><td><code>DEEPASSIST_USER_SKILL_MAX_BYTES</code>(기본 65536) · <code>DEEPASSIST_USER_SKILL_MAX_COUNT</code>(기본 50)</td>
       <td>넘는 스킬은 거부되고 사유가 사용자 패널에 보인다. 개수 × 크기가 WS 수신 상한을 넘으면 기동 때 ERROR와 함께 크기 상한을 낮춘다</td></tr>
     <tr><td>확인</td><td>기동 로그 <code>… · 내 스킬 켬 (경로)</code> · <code>/api/health</code>의 <code>skills.user_skills</code> · <code>user_root</code></td>
       <td>동기화마다 INFO <code>내 스킬 동기화 v&lt;n&gt; — 통과 N · 거부 M (세션 …)</code></td></tr>

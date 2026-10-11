@@ -158,6 +158,7 @@
       <span class="tag"><b>하위호환</b> · 구버전 vsix 무변경 동작</span>
       <span class="tag"><b>제외</b> · ThinkingBlock (후속)</span>
       <span class="tag"><b>Status</b> · Phase 0–4 구현 완료 · 2026-08-15</span>
+      <span class="tag"><b>최종 갱신</b> · 2026-10-11 · 기준 <code>d328a50</code>+ (줄번호 → 심볼 · 현재 위치 대조)</span>
     </div>
   </header>
 
@@ -232,7 +233,7 @@
     </div>
     <div class="callout warn">
       <p class="ct">부수 결함 — <code>&lt;think&gt;</code>가 답변 본문에 섞인다</p>
-      <p>모델이 본문에 <code>&lt;think&gt;…&lt;/think&gt;</code>를 섞어 보내면 채팅 버블에서 DOMPurify가 <strong>태그만 지우고 내용은 남긴다</strong>(<code>markdown.js</code>의 <code>ALLOWED_TAGS</code>에 <code>think</code>가 없어 태그는 제거, 기본 <code>KEEP_CONTENT</code>로 본문은 유지) — 추론이 답변 본문에 섞인다. 제거 규칙이 <code>progress.js:194</code>에도 복제돼 있지만 <strong>그 경로는 실행되지 않는다</strong>(서버가 <code>is_final=true</code>를 보낸 적이 없어 <code>tracker.onAgentText</code>가 호출되지 않는다). <strong>규칙이 두 곳에 있는데 동작하는 곳은 없는</strong> 상태다.</p>
+      <p>모델이 본문에 <code>&lt;think&gt;…&lt;/think&gt;</code>를 섞어 보내면 채팅 버블에서 DOMPurify가 <strong>태그만 지우고 내용은 남긴다</strong>(<code>webview/shared/markdown.js</code>의 <code>ALLOWED_TAGS</code>에 <code>think</code>가 없어 태그는 제거, 기본 <code>KEEP_CONTENT</code>로 본문은 유지) — 추론이 답변 본문에 섞인다. 제거 규칙이 <code>progress.js</code>의 <code>onAgentText</code>에도 복제돼 있지만 <strong>그 경로는 실행되지 않는다</strong>(서버가 <code>is_final=true</code>를 보낸 적이 없어 <code>tracker.onAgentText</code>가 호출되지 않는다). <strong>규칙이 두 곳에 있는데 동작하는 곳은 없는</strong> 상태다.</p>
       <p>⚠ 반대 방향의 함정도 있다 — <b>본문에 등장한 <code>&lt;think&gt;</code></b>(이 기능을 설명하거나 코드 예시를 보여줄 때)를 태그로 오인하면, 닫는 태그가 없을 때 <b>답변의 나머지가 통째로 추론으로 접히고 복사에서 빠진다.</b> 그래서 여는 태그는 <b>블록 맨 앞</b>에서만 인정한다(<code>reasoning.ThinkSplitter</code>).</p>
     </div>
   </section>
@@ -242,57 +243,58 @@
     <span class="kick">02 · Inventory</span>
     <h2><a href="#s2" class="anchor">현재 구조 인벤토리</a></h2>
     <p>설계 논의의 출발점을 <strong>코드가 실제로 하는 일</strong>로 고정한다. 아래는 전부 실제 코드 근거다.</p>
+    <p class="muted">⚠ 이 표는 <strong>착수 전(2026-08-14) 코드의 스냅샷</strong>이다 — "현재 동작" 열은 Phase 0–4로 대부분 해소됐다(§00). 위치는 줄번호 대신 심볼로 적고, 이후 옮겨 간 심볼은 현재 위치를 함께 적는다.</p>
     <div class="tablewrap">
       <table>
         <thead><tr><th>위치</th><th>현재 동작</th><th>귀결</th></tr></thead>
         <tbody>
           <tr>
-            <td><code>orchestrator.py:564</code></td>
+            <td><code>orchestrator._build_options</code></td>
             <td><code>include_partial_messages=False</code> — 델타 미구독</td>
             <td>메시지(블록) 단위 전송</td>
           </tr>
           <tr>
-            <td><code>orchestrator.py:1396-1418</code></td>
+            <td><code>orchestrator._translate</code> 블록 루프</td>
             <td><code>_translate</code> 블록 루프에 <code>ToolUseBlock</code>·<code>TextBlock</code> 분기만 존재</td>
             <td><code>ThinkingBlock</code>은 어느 분기에도 안 걸려 <strong>조용히 통과</strong>(로그도 없음)</td>
           </tr>
           <tr>
-            <td><code>orchestrator.py:287-288</code></td>
+            <td><code>_stringify_tool_result</code>(당시 <code>orchestrator.py</code>, 현재 <code>subagent.py</code>)</td>
             <td><code>_stringify_tool_result</code>가 <code>thinking</code> 속성 보유 블록에 <code>""</code> 반환</td>
             <td>서브에이전트 회수에서 사고 과정 제외(의도)</td>
           </tr>
           <tr>
-            <td><code>orchestrator.py:348</code></td>
+            <td><code>_read_transcript_outputs</code>(당시 <code>orchestrator.py</code>, 현재 <code>transcript.py</code>)</td>
             <td>트랜스크립트에서 <code>text</code> 블록만 취함</td>
             <td>종합 프롬프트에 결론만 투입(의도)</td>
           </tr>
           <tr>
-            <td><code>delegated.py:455</code> · <code>:100</code></td>
+            <td><code>tools/delegated._delegate</code>(성공 경로)</td>
             <td><code>tool_call_update</code>를 <strong>도구 완료 후</strong> 1회 발송(결과 400자 + duration)</td>
             <td>호출 시점·실행 중 상태가 UI에 없음</td>
           </tr>
           <tr>
-            <td><code>delegated.py:413-434</code></td>
+            <td><code>tools/delegated._delegate</code>(예외 경로)</td>
             <td>타임아웃 / 연결끊김 / <code>CancelledError</code> 경로에 완료 이벤트 <strong>없음</strong></td>
             <td>실패가 UI에 남지 않음 (증상 3)</td>
           </tr>
           <tr>
-            <td><code>main.js:531</code></td>
+            <td><code>webview/chat/main.js</code> — <code>agent_text</code> 처리</td>
             <td><code>content.innerHTML = mdRender(text)</code> — 버블 교체</td>
             <td>블록 단위 전송과 어긋나 앞 서술 소실 (증상 2)</td>
           </tr>
           <tr>
-            <td><code>main.js:549</code></td>
+            <td><code>webview/chat/main.js</code> — <code>agent_complete</code> 처리</td>
             <td><code>agent_complete.response</code>로 다시 전체 교체</td>
             <td>중간 서술이 최종 기록에도 안 남음</td>
           </tr>
           <tr>
-            <td><code>orchestrator.py:1643</code>+</td>
+            <td><code>agent_activity</code> 발송부(당시 <code>orchestrator.py</code>, 현재 <code>subagent.py</code>)</td>
             <td><code>agent_activity</code> — detail 80자 절단, 종료 시 패널에서 제거</td>
             <td>서브에이전트 활동 기록 미보존 (증상 4)</td>
           </tr>
           <tr>
-            <td><code>ws-client.ts:481</code></td>
+            <td><code>connection/ws-client.ts</code> 수신 dispatch(<code>this.handlers.get(msg.type)</code>)</td>
             <td>등록되지 않은 <code>msg.type</code>은 핸들러 0개 → 무시</td>
             <td><strong>신규 메시지 타입 추가가 안전</strong>(하위호환의 근거)</td>
           </tr>
@@ -302,7 +304,7 @@
     <div class="callout warn">
       <p class="ct">문서 드리프트 — <span style="color:var(--server)">정정 완료 (2026-08-14)</span></p>
       <p><code>architecture.md</code> §6·§7·§8과 <code>architecture.html</code>의 대응 지점이 <code>include_partial_messages=True</code>(토큰 델타)를 전제로 서술돼 있었으나 <strong>코드는 <code>False</code></strong>였다. 현재 경로(<code>AssistantMessage</code> text 블록 → <code>agent_text</code>)를 별도 행으로 적고, 델타 행은 <b>미구현</b>으로 표시했다. 같은 표의 <code>tool_use → tool_call_update</code> 행도 사실과 달라(실제 발송은 <code>tools/delegated.py</code>가 <b>도구 완료 후</b>) 함께 정정했다.</p>
-      <p>정정 전 정확히 적힌 곳은 <code>memory/onboarding.html:516</code>뿐이었다. Phase 3·Phase 1을 구현하면 <strong>같은 커밋에서</strong> 이 지점들을 다시 갱신할 것.</p>
+      <p>정정 전 정확히 적힌 곳은 <code>memory/onboarding.html</code>의 query 라이프사이클 절뿐이었다. Phase 3·Phase 1을 구현하면 <strong>같은 커밋에서</strong> 이 지점들을 다시 갱신할 것.</p>
     </div>
   </section>
 
@@ -354,7 +356,7 @@
           <tr>
             <td><b>D4</b></td>
             <td><strong>신규 타입 <code>tool_call_start</code></strong>를 만든다 (기존 타입 재사용 안 함)</td>
-            <td>구버전 vsix는 미등록 타입을 무시하므로(<code>ws-client.ts:481</code>) <strong>종전 동작이 그대로</strong> 보존된다. <span class="chip off">기각</span> <code>tool_call_update</code>에 <code>status</code> 필드 추가 — 구버전이 시작·완료를 <strong>2건</strong>으로 렌더</td>
+            <td>구버전 vsix는 미등록 타입을 무시하므로(<code>ws-client.ts</code> 수신 dispatch — §02) <strong>종전 동작이 그대로</strong> 보존된다. <span class="chip off">기각</span> <code>tool_call_update</code>에 <code>status</code> 필드 추가 — 구버전이 시작·완료를 <strong>2건</strong>으로 렌더</td>
           </tr>
           <tr>
             <td><b>D5</b></td>
@@ -495,13 +497,13 @@
         <span class="sub"><code>_delegate</code>가 <code>bridge.request</code> 직전 <code>tool_call_start</code>를 보내고(D1), <b>모든 종료 경로</b>(성공·실패·타임아웃·연결끊김·취소)에서 <code>call_id</code>가 붙은 완료 이벤트를 보낸다 · <code>finish_turn</code>에서 미완 pending 마감. 계약 테스트 신설.
         <b>수용 기준</b> — 모든 위임 호출이 시작·종료 이벤트 쌍을 갖고 <b>고아 pending 0</b>. <b>규모 M</b></span></li>
       <li><b>Phase 2 · 렌더 모델 전환 (덮어쓰기 → append)</b> <span class="chip cli">클라</span>
-        <span class="sub"><code>main.js:531</code> 세그먼트 append · <code>main.js:549</code> 전체 덮어쓰기 폐지 — <b>방어 규칙</b>: <code>response</code>가 마지막 세그먼트와 같으면 무시, 다르면 append(관계가 무엇이든 옳다) · 복사용 <code>mdSource</code> 재구성 · 도구 카드 인라인 배치(기본 접힘, 구경로는 expander 폴백) · 서브에이전트 종료 시 요약 1줄 보존 · <code>package.json</code> version 상향 + vsix 재빌드.
+        <span class="sub"><code>main.js</code>의 <code>agent_text</code> 처리를 세그먼트 append로 · <code>agent_complete</code>의 전체 덮어쓰기 폐지 — <b>방어 규칙</b>: <code>response</code>가 마지막 세그먼트와 같으면 무시, 다르면 append(관계가 무엇이든 옳다) · 복사용 <code>mdSource</code> 재구성 · 도구 카드 인라인 배치(기본 접힘, 구경로는 expander 폴백) · 서브에이전트 종료 시 요약 1줄 보존 · <code>package.json</code> version 상향 + vsix 재빌드.
         <b>수용 기준</b> — <code>텍스트→도구→텍스트</code>에서 앞 서술이 남고 완료 후에도 순서 보존. <b>규모 M</b></span></li>
       <li><b>Phase 3 · 토큰 스트리밍</b> <span class="chip srv">서버</span> <span class="chip cli">클라</span>
         <span class="sub"><code>include_partial_messages=True</code> + <code>StreamEvent</code> 분기(구조는 Phase 0의 관측 로그로 확인) · <b>중복 억제 계약</b>: 델타를 보낸 <code>block_id</code>는 완결 메시지에서 재전송하지 않고 <code>is_final</code>만 — <b>중복이 없으면 no-op, 있으면 제거</b>라 어느 쪽이든 옳다 · 30–50ms coalescing · 노브 <code>DEEPASSIST_STREAM_PARTIAL</code>(D6).
         <b>수용 기준</b> — 델타 중복 0 · 순서 보존 · 중지 즉시 반응 · 루프 tick 지연이 기준선 대비 허용 범위 · 노브 off = 종전 동작. <b>규모 L</b></span></li>
       <li><b>Phase 4 · <code>&lt;think&gt;</code> 일원화</b> <span class="chip srv">서버</span> <span class="chip cli">클라</span>
-        <span class="sub">서버가 <code>channel</code>로 분리(D5) · 델타 경계에 태그가 걸리므로 블록별 <code>in_think</code> 상태 머신(그래서 Phase 3 이후) · 닫히지 않고 끝나면 reasoning으로 마감 · <code>progress.js:194</code>의 클라측 제거 로직 삭제.
+        <span class="sub">서버가 <code>channel</code>로 분리(D5) · 델타 경계에 태그가 걸리므로 블록별 <code>in_think</code> 상태 머신(그래서 Phase 3 이후) · 닫히지 않고 끝나면 reasoning으로 마감 · <code>progress.js</code> <code>onAgentText</code>의 클라측 제거 로직 삭제.
         <b>표시 정책</b>: 추론은 <b>흐르는 동안 펼침</b> → 답변 세그먼트가 생기거나 도구가 호출되면 접힘. 접어 두면 추론에 20~30초를 쓰는 모델에서 <b>무음 구간이 그대로 남기 때문</b>이다(개편의 1번 목표와 충돌). 높이는 <code>max-height:180px</code>로 고정하고 새 델타를 바닥으로 따라붙인다(사용자가 위로 스크롤 중이면 따라가지 않는다).
         <b>수용 기준</b> — 같은 응답이 채팅과 요약 카드에서 다르게 보이지 않음. <b>규모 M</b></span></li>
     </ol>
@@ -615,12 +617,12 @@ Phase 0 로그 ──→ StreamEvent 구조(Phase 3에서 사용) · ThinkingBlo
       <div class="card">
         <span class="lbl">수동</span>
         <h3>회귀 체크리스트</h3>
-        <p>실패 4종(없는 파일 read / bash 타임아웃 / 중지 버튼 / 연결 끊김) + <code>main.js:541</code>에 기록된 과거 회귀(도구 expander·수정파일 카드 소실) 재확인.</p>
+        <p>실패 4종(없는 파일 read / bash 타임아웃 / 중지 버튼 / 연결 끊김) + <code>main.js</code>의 <code>agent-current</code> 회귀 패치 주석에 기록된 과거 회귀(도구 expander·수정파일 카드 소실) 재확인.</p>
       </div>
     </div>
     <div class="callout warn">
       <p class="ct">⚠ <code>agent-current</code> id 수명</p>
-      <p>과거에 <code>is_final=true</code> 시점에 id를 떼서 후속 <code>agent_complete</code>가 대상을 못 찾고 <strong>도구 expander와 수정파일 카드가 통째로 사라진</strong> 회귀가 있었다(<code>main.js:541</code> 주석). Phase 2는 같은 지점을 건드리므로 id 수명은 <code>agent_complete</code> 단독 소유를 유지한다.</p>
+      <p>과거에 <code>is_final=true</code> 시점에 id를 떼서 후속 <code>agent_complete</code>가 대상을 못 찾고 <strong>도구 expander와 수정파일 카드가 통째로 사라진</strong> 회귀가 있었다(<code>main.js</code>의 "회귀 패치 — id 제거는 agent_complete가 단독 담당" 주석). Phase 2는 같은 지점을 건드리므로 id 수명은 <code>agent_complete</code> 단독 소유를 유지한다.</p>
     </div>
   </section>
 
@@ -650,10 +652,10 @@ Phase 0 로그 ──→ StreamEvent 구조(Phase 3에서 사용) · ThinkingBlo
 
     <h3>현재 사실</h3>
     <ul class="plain">
-      <li><strong>UI 경로에서만 버려진다</strong> — <code>_translate</code>의 블록 루프에 분기가 없어 조용히 통과(<code>orchestrator.py:1396-1418</code>), 회수 경로에서도 명시적으로 제외(<code>:287-288</code>, <code>:348</code>).</li>
+      <li><strong>UI 경로에서만 버려진다</strong> — <code>orchestrator._translate</code>의 블록 루프에 분기가 없다. 다만 Phase 0 이후로는 조용히 통과하지 않고 미분류 블록으로 관측 로그를 남긴다(<code>session.note_unclassified("block", …)</code>, 턴당 1회). 회수 경로에서도 명시적으로 제외한다(<code>subagent._stringify_tool_result</code>, <code>transcript._read_transcript_outputs</code>).</li>
       <li><strong>모델의 대화 맥락은 손실 없음</strong> — 메시지 히스토리를 재조립하지 않고 <code>resume=session.sdk_session_id</code>만 넘긴다. 사고 연속성은 SDK/CLI가 자기 트랜스크립트로 관리한다.</li>
-      <li><strong>디스크에는 남는다</strong> — 트랜스크립트 jsonl에 <code>thinking</code> 레코드가 존재한다(<code>_read_transcript_outputs</code>의 실측 포맷 주석이 근거). 단 <code>Session.release()</code> 회수 대상이라 세션 종료 시 삭제된다.</li>
-      <li><strong>경로가 두 갈래이고 어느 쪽인지 미확정</strong> — <code>ThinkingBlock</code>으로 오면 위처럼 버려지고, <code>&lt;think&gt;</code> 인라인으로 오면 <code>TextBlock</code>이라 <b>전혀 버려지지 않고</b> 답변 본문에 섞인다(§01 부수 결함).</li>
+      <li><strong>디스크에는 남는다</strong> — 트랜스크립트 jsonl에 <code>thinking</code> 레코드가 존재한다(<code>_read_transcript_outputs</code>의 실측 포맷 주석이 근거). 단 서버 사본은 <code>Session.release()</code> 회수 대상이라 연결 종료 시 삭제된다(세션 기록 클라 보존이 켜져 있으면 jsonl 줄이 불투명 문자열 그대로 클라에 사본으로 남는다 — <a href="client-owned-transcript.html">client-owned-transcript.html</a>).</li>
+      <li><strong>경로가 두 갈래이고 어느 쪽인지 미확정</strong> — <code>ThinkingBlock</code>으로 오면 위처럼 버려지고, <code>&lt;think&gt;</code> 인라인으로 오면 <code>TextBlock</code>이라 버려지지 않는다 — Phase 4 이전에는 답변 본문에 섞였고(§01 부수 결함), 지금은 <code>reasoning.ThinkSplitter</code>가 <code>channel:"reasoning"</code>으로 분리한다.</li>
     </ul>
 
     <h3>해제 조건 · 연결점</h3>

@@ -39,4 +39,9 @@ sys.modules.setdefault("fastapi", _fastapi_stub)
 _sdk_stub = types.ModuleType("claude_agent_sdk")
 _sdk_stub.create_sdk_mcp_server = lambda **kw: kw
 _sdk_stub.tool = lambda *a, **kw: (lambda fn: fn)
+# `deepassist/hooks.py`가 훅을 조립할 때 쓴다. 필드는 SDK의 dataclass와 같은 이름(matcher · hooks)만 —
+# 훅 이벤트·콜백 반환 형태의 실제 계약은 실 SDK·CLI로 확인한다(hooks.py 머리말 · 2026-10-11 실검증).
+_sdk_stub.HookMatcher = type("HookMatcher", (), {
+    "__init__": lambda self, matcher=None, hooks=None, timeout=None: self.__dict__.update(
+        matcher=matcher, hooks=list(hooks or []), timeout=timeout)})
 sys.modules.setdefault("claude_agent_sdk", _sdk_stub)

@@ -15,12 +15,12 @@
 
 | 도메인 | 경로 (owner) | 책임 | 넘으면 안 되는 계약 (읽기만) |
 |---|---|---|---|
-| **ws-transport** | `deepassist/ws/` | 연결 수명주기·메시지 라우팅·위임 왕복 브리지·세션 id 소유 등록부(`registry.py`)·연결 단위 내 스킬 사본과 동기화 태스크(`skills_sync.py`) | `protocol.MessageType`, `AsyncBridge` API, `config.TOOL_*` |
-| **orchestration** | `deepassist/orchestrator.py`, `prompts.py`, `textstream.py`, `reasoning.py`, `subagent.py`, `turn_summary.py`, `transcript.py`, `transcript_sync.py`, `transcript_restore.py`, `env_notes.py`, `skills.py` | SDK `query()` 옵션 조립·메시지 번역(`_translate`)·시스템 프롬프트·`agent_text` 발송·서브에이전트 라이프사이클·턴 요약 판정·트랜스크립트 폴백·세션 기록의 클라 복제와 복원·환경 안내 문구·운영자 기본 스킬 카탈로그·사용자 스킬 규칙과 세션 사본·스킬 턴 검증 | `protocol.MessageType`, `Session` 상태, `config`, 도구 allow 목록 |
+| **ws-transport** | `deepassist/ws/` | 연결 수명주기·메시지 라우팅(`handler.py`)·위임 왕복 브리지(`bridge.py`)·연결 단위 상태(`session.py`)·세션 id 소유 등록부와 퇴거(`registry.py`)·연결 단위 내 스킬 사본과 동기화 태스크(`skills_sync.py`)·접속 로그 반복 억제(`access_log.py`) | `protocol.MessageType`, `AsyncBridge` API, `config.TOOL_*` |
+| **orchestration** | `deepassist/orchestrator.py`, `prompts.py`, `textstream.py`, `reasoning.py`, `subagent.py`, `turn_summary.py`, `transcript.py`, `transcript_sync.py`, `transcript_restore.py`, `env_notes.py`, `skills.py`, `hooks.py` | SDK `query()` 옵션 조립·메시지 번역(`_translate`)·시스템 프롬프트·`agent_text` 발송·서브에이전트 라이프사이클·턴 요약 판정·트랜스크립트 폴백·세션 기록의 클라 복제와 복원·환경 안내 문구·운영자 기본 스킬 카탈로그·사용자 스킬 규칙과 세션 사본·스킬 턴 검증·SDK 훅 조립 | `protocol.MessageType`, `Session` 상태, `config`, 도구 allow 목록 |
 | **tools** | `deepassist/tools/` | 위임 MCP(`delegated`) + knowledge MCP(`knowledge`), 도구 목록 SSOT(`registry`) | `config.CLIENT_TOOL_NAME`·`DELEGATED_TOOLS`, `rag.search` API, `AsyncBridge.request` |
 | **rag** | `rag/` | 자기완결 지식/벡터 서브시스템(마크다운 청킹·임베딩·검색). 코드 RAG는 폐기 | `rag.search`의 public 함수 시그니처 |
-| **vscode-client** | `deepassist-vscode/` | connection·executor·providers·webview (클라 도구 native 실행)·내 스킬 폴더와 동기화(`src/skills/`) | `protocol` 필드명, `CLIENT_TOOL_NAME`이 기대하는 도구명 |
-| **core/infra** ⚑ | `config.py`·`protocol.py`·`llm/`·`main.py`·`client_dist.py` | 설정 SSOT·프로토콜 계약·LLM 연결·앱 진입·클라 배포본 매니페스트 | **공유 계약층 — 세션 분할 대상 아님. 바꾸면 전 도메인 파급** |
+| **vscode-client** | `deepassist-vscode/` | connection·executor·providers·webview (클라 도구 native 실행)·자동 업데이트(`src/update/`)·세션 기록 보존과 복원(`src/transcript/`)·내 스킬 폴더와 동기화(`src/skills/`)·코드로 끄는 UI 기능(`src/features.ts` — 대화 목록 진입점은 v1.1.0에서 꺼 둠) | `protocol` 필드명, `CLIENT_TOOL_NAME`이 기대하는 도구명 |
+| **core/infra** ⚑ | `config.py`·`protocol.py`·`llm/`·`main.py`·`client_dist.py`·`serverload.py`·`__init__.py` | 설정 SSOT·프로토콜 계약·LLM 연결·앱 진입·클라 배포본 매니페스트·서버 부하 게이지(`app.state` 소유)·제품 버전(`__version__` — 클라 `package.json`과 같은 번호) | **공유 계약층 — 세션 분할 대상 아님. 바꾸면 전 도메인 파급** |
 
 ⚑ `core/infra`는 "누구의 것도 아닌 공유 기반"이다. 여기를 바꾸는 작업은 단일 도메인 세션이 아니라
 루트 CLAUDE.md의 확산 표를 전개하는 **교차 작업**으로 다룬다.
