@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR-0014 · 스킬은 plugins 경로로, 스킬을 고른 턴에만 싣고, 진입점은 / 하나다</title>
+<link rel="stylesheet" href="adr.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">ADR-0014</span>
+  <h1>스킬은 <strong>plugins 경로</strong>로, <strong>스킬을 고른 턴에만</strong> 싣고, 진입점은 <strong><code>/</code> 하나</strong>다</h1>
+  <div class="meta">
+    <span class="status accepted">채택됨</span>
+    <span class="tag">기안일 <b>2026-10-11</b></span>
+    <span class="tag">영역 <b>orchestration · ws · vscode-client</b></span>
+    <span class="tag">구현 <b>1단계(운영자 기본 스킬) · 클라 v1.0.38</b></span>
+  </div>
+</header>
+
+<div class="note box">
+  <p><b>계기</b> — 요구: 운영자가 기본 스킬을 설정하고, 사용자는 채팅 입력창에서 <code>/</code>로 목록과 설명을 보고
+  골라 쓴다. 드롭다운은 두지 않는다. 기존 기능에 부작용이 없어야 한다. 설계 전문:
+  <a href="../design/skills-ui.html">docs/design/skills-ui.html</a>(개정 6 · §13 실측 결과 · §14 부작용 점검).</p>
+</div>
+
+<h2>맥락 — 스킬을 켜는 길이 settings 파일을 여는 길과 붙어 있었다</h2>
+
+<p>SDK의 <code>skills</code> 옵션은 CLI가 <b>찾아낸</b> 스킬 중 허용 범위를 정하는 필터다. 찾는 일은
+<code>setting_sources</code>가 정하는데, 2026-08-01 사고(서버 계정의 <code>~/.claude/settings.json</code>의
+<code>env</code>가 LLM 접속을 덮었다) 이후 <code>_build_options</code>는 <code>setting_sources=[]</code>를 박아 두었다.
+그 대가로 사용자·프로젝트 스킬은 탐색되지 않는다.</p>
+
+<p>2026-10-11 실측(SDK 0.2.165 · CLI 2.1.294)으로 확인한 사실:</p>
+<ul>
+  <li>지금도 CLI 내장 스킬 16개가 매 턴 모델에게 보이고 <code>Skill</code> 도구가 열려 있다(SDK가 <code>skills="all"</code>을 보고
+  허용 목록에 넣는다). 칩 없이 친 <code>/code-review</code>도 디스패치된다.</li>
+  <li><code>plugins=[{"type": "local", "path": …}]</code>는 <code>setting_sources=[]</code> 아래에서도 스킬을 로드하고,
+  미끼 settings 파일(다른 포트)로는 요청이 한 건도 나가지 않는다. 음성 대조: <code>setting_sources</code>를 지정하지 않으면
+  같은 하네스에서 미끼로 샌다.</li>
+  <li><code>plugins</code>를 실은 턴에는 <code>disable-model-invocation</code>이 없는 스킬의 설명이 모델 컨텍스트에 들어간다.</li>
+  <li>프롬프트가 <code>/&lt;플러그인&gt;:&lt;스킬&gt; …</code>로 <b>시작</b>할 때만 디스패치되고, 뒤의 여러 줄(첨부 블록 포함)이
+  <code>$ARGUMENTS</code>가 된다. 앞에 다른 글이 있거나 없는 이름이면 오류 없이 평문으로 모델에게 간다.</li>
+  <li>스킬 턴 뒤 plugins 없는 턴·다른 버전의 plugins 턴으로 resume해도, 플러그인 디렉토리가 사라진 뒤 resume해도 정상이다.</li>
+</ul>
+
+<h2>결정</h2>
+
+<ol>
+  <li><b>스킬 로드는 <code>plugins</code> 경로.</b> <code>setting_sources=[]</code>는 그대로 둔다. 기동 때 설치 SDK에
+  <code>plugins</code> 필드가 없으면 WARNING과 함께 스킬 기능을 끈다(<code>skills.build_catalog</code>).</li>
+  <li><b><code>plugins</code>는 스킬을 고른 턴에만, 그 스킬의 플러그인 하나만.</b> 스킬 없는 턴은 옵션 dict에 키가 없다 —
+  실서버 대조에서 스킬 없는 턴의 LLM 요청(system·tools·user 본문)이 변경 전 서버와 같았다.</li>
+  <li><b>카탈로그는 서버 스캔으로만 만든다</b>(<code>deepassist/skills.py</code>). CLI <code>init.skills</code>로 만들지 않는다 —
+  그러면 내장 스킬이 섞인다. 스킬 id는 <code>&lt;네임스페이스&gt;:&lt;디렉토리 이름&gt;</code>(CLI 규칙).</li>
+  <li><b>CLI 내장 스킬은 현상 유지하고 <code>/</code>에 노출하지 않는다.</b> 칩 경로로는 실행할 수 없다(서버 형식 검사).
+  칩 없이 친 <code>/code-review</code>는 오늘처럼 CLI가 처리한다.</li>
+  <li><b>검증은 서버가 먼저 한다.</b> 형식·목록에 없으면 <code>run()</code>의 바깥 <code>try</code> 안에서
+  <code>error(skill_unknown)</code> + 빈 턴을 한 번 닫는다. 통과하면 프롬프트 0번 위치에 <code>/{id} </code>를 붙인다.
+  복원 뒤 첫 턴이 스킬 턴이면 중단 안내는 system prompt에 둔다.</li>
+  <li><b>진입점은 채팅 입력창의 <code>/</code> 하나.</b> 고른 스킬은 입력창 첫 줄 앞의 칩이고 메시지 하나에만 적용된다
+  (본문과 같은 규칙으로 비워진다). <code>user_message.skill</code>은 값이 있을 때만 싣는다.</li>
+</ol>
+
+<h2>기각안</h2>
+
+<table>
+  <thead><tr><th>안</th><th>기각 이유</th></tr></thead>
+  <tbody>
+    <tr><td><code>setting_sources</code> 재개방</td><td>2026-08-01 사고 재발 — settings의 <code>env</code>가 LLM 접속을 덮는다</td></tr>
+    <tr><td>전용 <code>CLAUDE_CONFIG_DIR</code></td><td>금지 노브다 — CLI 설정 파일이 옮겨가 기존 설정과 단절된다</td></tr>
+    <tr><td>매 턴 <code>plugins</code> 상시 탑재</td><td>스킬을 고르지 않은 사용자의 턴에 스킬 설명·자발적 호출이 들어간다. <code>disable-model-invocation</code> 기본값은 완화일 뿐 운영자가 파일 하나만 빠뜨려도 전원의 턴이 바뀐다</td></tr>
+    <tr><td>드롭다운(Skills 버튼 패널) 병행</td><td>요구로 폐기. 진입점이 하나면 키 처리·접근성·테스트가 한 갈래다</td></tr>
+    <tr><td>내장 스킬도 <code>/</code>에 노출</td><td>관리 주체가 없고(CLI 버전마다 바뀐다) DeepAssist와 무관한 스킬(<code>update-config</code> 등)이 섞인다</td></tr>
+    <tr><td>내장 스킬 숨김·차단(<code>DEEPASSIST_SKILLS</code> 목록형 강제)</td><td>요구(현상 유지)와 다르고 스킬 없는 턴의 동작이 바뀐다 — 운영자가 명시적으로 고를 수는 있다</td></tr>
+    <tr><td>UI에서 기본 스킬 편집</td><td>인증 없는 서버에 공유 자원 쓰기 경로를 연다</td></tr>
+  </tbody>
+</table>
+
+<h2>결과</h2>
+<ul>
+  <li>운영자는 서버 폴더(<code>DEEPASSIST_SKILLS_DIR</code>, 기본 리포 <code>skills/</code> — 출고 0개)에 파일을 두고
+  <code>python -m deepassist.skills check</code>로 점검한다. 재기동 없이 다음 접속부터 보인다.
+  운영 가이드: <a href="../ops/default-skills.html">docs/ops/default-skills.html</a>.</li>
+  <li>배포만으로는 아무에게도 변화가 없다(출고 폴더가 비어 있다). 스킬이 0개면 입력창 동작·placeholder가 종전과 같다.</li>
+  <li>모델의 자동 스킬 호출은 지원하지 않는다(우리 스킬은 스킬 턴에만 로드된다). 필요해지면 토큰 증가량 실측과 별도 ADR로 연다.</li>
+  <li>기본 스킬 본문은 세션 기록 동기화로 사용자 PC에 남는다 — 비밀을 적지 않는다(운영 규칙).</li>
+  <li>남은 일: 2단계(사용자 PC의 내 스킬 · 동기화 · 추가 UI)는 같은 설계의 연장이다.</li>
+</ul>
+
+<h2>검증</h2>
+<ul>
+  <li>판별 하네스 <code>tools/harness/skills_phase0.py</code> — V0·V1·V2(음성 대조 포함)·V3·D2·D10·S22. macOS와
+  운영 서버 유사 환경(Ubuntu 22.04 · x86_64 · Python 3.10 · requirements.txt) 모두 통과.</li>
+  <li>실서버 종단 — 실제 서버 + 실제 CLI + 가짜 LLM + 실제 WS 클라(및 실제 확장 <code>WSClient</code> 코드): 스킬 턴 디스패치,
+  다음 일반 턴의 종전 동치, 없는 스킬·내장 스킬 이름 거절(<code>agent_complete</code> 1회, LLM 요청 0건).</li>
+  <li>테스트: 서버 <code>test_skills_catalog</code>·<code>test_skills_handshake</code>·<code>test_skill_turn</code>·<code>test_cli_skills_log</code>,
+  클라 <code>chat-skill-popup</code>·<code>settings-skills</code>·<code>ws-skill-payload</code> 외 — 각각 구현 전 코드·변이로 음성 대조.</li>
+  <li>⚠ 미확인: 운영 서버 설치본에서의 하네스 재실행 · 실제 VSCode 확장 호스트에서의 칩·팝업(헤드리스 Chrome으로 실물
+  webview 레이아웃만 확인) · 실제 LLM이 스킬 본문을 따르는지.</li>
+</ul>
+
+<h2>확산</h2>
+<ul>
+  <li>서버: <code>deepassist/skills.py</code>(신설) · <code>config.py</code>(<code>SKILLS_DIR</code>) · <code>main.py</code> ·
+  <code>ws/handler.py</code>(주입·핸드셰이크) · <code>ws/session.py</code> · <code>orchestrator.py</code> · <code>.env.sample</code> ·
+  리포 <code>skills/</code></li>
+  <li>클라: <code>ws-client.ts</code> · <code>chat-controller.ts</code> · <code>transcript-buffer.ts</code> ·
+  <code>sdk-transcript-sync.ts</code> · <code>settings-view.ts</code> · <code>extension.ts</code> · <code>webview/chat</code> ·
+  <code>webview/settings</code> · version 1.0.38(서버 <code>__version__</code> 동반)</li>
+  <li>문서: 루트·스코프 <code>CLAUDE.md</code> 확산 표 · <code>docs/reading/</code> · <code>memory/onboarding.html</code> ·
+  <code>architecture.md</code> §8·§12</li>
+</ul>
+
+<h2>되돌리기</h2>
+<p>기본 스킬 폴더를 비우면 사용자에게는 스킬이 0개다(입력창은 종전과 같다). <code>DEEPASSIST_SKILLS=</code>(빈 값)이면
+스킬 턴 자체를 거절한다 — 단 이 값은 CLI 내장 스킬의 노출도 바꾼다. 코드를 되돌리면 <code>plugins</code> 키가 사라지고
+<code>user_message.skill</code>은 서버가 무시하던 필드로 돌아간다.</p>
+
+</div>
+</body>
+</html>

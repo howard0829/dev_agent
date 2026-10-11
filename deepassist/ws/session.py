@@ -124,6 +124,9 @@ class Session:
         # `open_tool_call` 주석 참조. (예전엔 SDK cwd를 세션별로 쪼개는 데 썼으나
         # 그 전제가 틀린 것이 확인돼 폐기됐다 — `agent_cwd` [L-3] 참조.)
         self.id = uuid.uuid4().hex
+        # 운영자 기본 스킬 카탈로그(skills.SkillCatalog) — handler가 app.state의 것을 넣는다(연결 단위 복사 아님).
+        # None이면 스킬 기능이 없는 것으로 본다(테스트·구 경로).
+        self.skill_catalog = None
         self.workspace: str = ""
         self.os: str = ""                          # 클라이언트 OS (user_message.os)
         self.workspace_meta: dict = {}
@@ -225,6 +228,13 @@ class Session:
         # 이번 턴에 **분류하지 못한** SDK 블록/메시지 타입(중복 로그 억제용, 설계안 D7).
         # 착수 전 스파이크 대신 이 로그로 관측한다 — ThinkingBlock 수신 여부가 여기서 드러난다.
         self.turn_seen_unclassified: set[str] = set()
+        # 이번 턴에 CLI `init`의 스킬 목록을 이미 남겼는가(orchestrator `_log_cli_skills`). init은 완료 알림마다
+        # 다시 오므로 턴당 한 번만 남긴다 — 서브에이전트가 섞여도 "이 턴에 CLI가 무엇을 로드했나"는 하나다.
+        self.turn_logged_cli_skills = False
+        # 이 턴의 스킬(원문 id)과, 검증을 통과했을 때 CLI에 넘길 플러그인 경로(skills-ui.html D2).
+        # turn_skill은 메시지마다(update_from_user_message), turn_skill_plugin은 턴마다(begin_turn) 정한다.
+        self.turn_skill: str | None = None
+        self.turn_skill_plugin: str | None = None
         # 서버가 스트림에서 건져낸 서브에이전트 산출물 본문(모델 회수와 무관하게 담는다).
         # 자연 완료한 서브에이전트의 Agent ToolResult 본문이 여기 쌓인다 — 예전엔 이 본문을
         # 로깅만 하고 **버렸다**. 모델이 회수했으면(turn_harvests>0) orchestrator가 무시한다.
@@ -363,6 +373,11 @@ class Session:
         # commit에 되돌려 줄 뿐이다. 없으면(구버전·기능 꺼짐) None.
         ct = payload.get("client_turn")
         self.client_turn = ct if isinstance(ct, int) and not isinstance(ct, bool) and ct >= 0 else None
+        # 이 메시지가 고른 스킬 id(skills-ui.html §08 — 클라는 값이 있을 때만 싣는다). **매 메시지 덮어쓴다** —
+        # 자동 이어가기·다음 메시지에 앞 스킬이 남지 않는다. 검증은 run()이 한다(형식이 어긋나면 거절,
+        # 조용히 일반 턴으로 돌리지 않는다 — D14). 여기서는 원문만 받아 둔다.
+        sk = payload.get("skill")
+        self.turn_skill = None if sk is None or sk == "" else (sk if isinstance(sk, str) else repr(sk))
 
     def client_os(self) -> str:
         """클라이언트 OS 자동 인식: 명시값(client_os/os) → 경로 형식 추론.
@@ -422,6 +437,9 @@ class Session:
         self._text_block_seq = 0
         self.text = AgentTextEmitter(self)
         self.turn_seen_unclassified = set()
+        self.turn_logged_cli_skills = False
+        # 플러그인은 run()이 검증을 통과시킨 그 턴에만 싣는다 — 이전 턴의 값이 남으면 스킬 없는 턴에 plugins가 실린다.
+        self.turn_skill_plugin = None
         # 이번 턴의 CLI stderr만 남긴다 — 지난 턴의 잡음이 이번 진단에 섞이면 오진한다.
         self.cli_stderr.clear()
 

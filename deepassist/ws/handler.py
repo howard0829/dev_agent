@@ -26,6 +26,7 @@ from ..protocol import MessageType as MT
 from ..protocol import decode, encode
 from .bridge import AsyncBridge, is_disconnect
 from ..serverload import ServerLoad
+from ..skills import SkillCatalog
 from ..transcript_sync import handshake_fields as transcript_handshake_fields
 from .. import transcript_restore
 from ..transcript_restore import RestoreError, Upload
@@ -74,6 +75,21 @@ async def _drain_retired(retired: list[asyncio.Task]) -> None:
         else:
             logger.warning("중지된 실행 태스크가 %.0fs 내 정리되지 않음 — 계속 진행",
                            _RETIRED_DRAIN_SECONDS)
+
+
+async def _refresh_skills_safely(catalog: SkillCatalog) -> None:
+    """접속 시 기본 스킬 폴더를 다시 훑는다(mtime이 같으면 IO 몇 번으로 끝난다). 실패해도 핸드셰이크를 막지 않는다.
+
+    `_read_manifest_safely`와 같은 취급 — `to_thread` · 시간 상한 · 예외 격리. 늦으면 직전 캐시로 `session_init`을
+    보낸다. 동시에 여러 접속이 와도 재스캔은 하나만 돈다(`SkillCatalog.refresh`의 비차단 잠금).
+    """
+    try:
+        await asyncio.wait_for(asyncio.to_thread(catalog.refresh), timeout=client_dist.MANIFEST_READ_TIMEOUT)
+    except asyncio.TimeoutError:
+        logger.warning("기본 스킬 폴더 재스캔이 %.0fs 내 끝나지 않음 — 직전 목록으로 진행 (경로: %s)",
+                       client_dist.MANIFEST_READ_TIMEOUT, catalog.path)
+    except Exception:
+        logger.warning("기본 스킬 폴더 재스캔 실패 — 직전 목록으로 진행", exc_info=True)
 
 
 async def _read_manifest_safely() -> dict | None:
@@ -373,7 +389,7 @@ class _RestoreJob:
 
 class WSHandler:
     def __init__(self, websocket: WebSocket, load: ServerLoad, access_log: RepeatSuppressor,
-                 registry: SessionRegistry):
+                 registry: SessionRegistry, skills: SkillCatalog):
         self.ws = websocket
         # 부하 게이지·접속 로그 억제기·세션 등록부는 app.state가 소유한다 — 여기서 만들지도,
         # 전역에서 꺼내 오지도 않는다. 폴백을 두지 않는 것이 의도다: 주입이 빠지면 부팅 직후 첫
@@ -381,6 +397,8 @@ class WSHandler:
         self.load = load
         self.access_log = access_log
         self.registry = registry
+        # 운영자 기본 스킬 카탈로그(skills-ui.html §09) — 같은 주입 원칙. 세션이 들고 run()이 검증에 쓴다.
+        self.skills = skills
 
     async def _close_quietly(self, code: int, reason: str) -> None:
         with contextlib.suppress(Exception):
@@ -548,6 +566,7 @@ class WSHandler:
             return
         bridge = AsyncBridge(self.ws)
         session = Session(bridge)
+        session.skill_catalog = self.skills
         orchestrator = Orchestrator()
         run_task: asyncio.Task | None = None
         retired: list[asyncio.Task] = []    # 중지되어 뒤에서 정리 중인 실행 태스크
@@ -594,13 +613,19 @@ class WSHandler:
         # 확장 자동 업데이트 — 배포본이 있을 때만 **필드를 추가**한다(ADR-0008).
         # 구버전 확장은 모르는 필드를 무시하므로 종전대로 동작한다. 폴링 스케줄러를 클라에
         # 새로 만들지 않기 위해 이미 있는 핸드셰이크에 얹었다 — 접속·재접속마다 확인된다.
-        manifest = await _read_manifest_safely()    # 접속 시점 스냅샷(연결 단위 지역 변수)
+        # 기본 스킬 재스캔은 매니페스트 읽기와 **동시에** — 직렬이면 핸드셰이크가 두 상한의 합만큼 늦어진다.
+        manifest, _ = await asyncio.gather(_read_manifest_safely(), _refresh_skills_safely(self.skills))
         if manifest:
             init_payload["client_update"] = client_dist.update_payload(manifest)
         # 세션 기록 동기화 — 노브가 켜져 있을 때만 **필드를 추가**한다(설계 D9).
         transcript_caps = transcript_handshake_fields()
         if transcript_caps:
             init_payload["transcript"] = transcript_caps
+        # 스킬 카탈로그(skills-ui.html §08) — ⚠ 기능이 꺼져 있어도 `skills: []`로 **언제나** 싣는다. "꺼지면 키가
+        #   없다"(client_update·transcript)의 의도적 예외다: 클라는 키의 **부재**로 구 서버를 알아본다(칩 상태 판정).
+        #   내 스킬(2단계)은 아직 받지 않는다 — `config.user_skills`가 그 광고다.
+        init_payload["skills"] = [m.wire() for m in self.skills.snapshot()]
+        init_payload["config"]["user_skills"] = False
         await bridge.send(MT.SESSION_INIT, init_payload)
 
         # 누가 붙었는가 — uvicorn의 `connection open` 바로 다음 줄. 조회·파싱은 클라가 이미

@@ -28,7 +28,7 @@
  *   나간다 — 나이는 한 시계 안에서 뺀 값이라 어긋남을 타지 않는다.
  */
 export type BufferEntry =
-    | { kind: 'user'; turn: number; at: number; text: string; mode: string; auto?: true }
+    | { kind: 'user'; turn: number; at: number; text: string; mode: string; auto?: true; skill?: string }
     | {
         kind: 'msg'; turn: number; at: number; type: string; payload: Record<string, any>;
         /** 라이브 패널만 갱신하는 메시지. 열린 턴 동안만 보관하고 닫힐 때 버린다. */
@@ -38,6 +38,7 @@ export type BufferEntry =
     | { kind: 'request_outcome'; turn: number; at: number; id: string; outcome: Record<string, any> };
 
 type MsgEntry = Extract<BufferEntry, { kind: 'msg' }>;
+type UserEntry = Extract<BufferEntry, { kind: 'user' }>;
 
 /** webview로 나가는 항목 — `at` 대신 **스냅샷 시점 기준의 나이**(ms)를 싣는다. */
 export type ReplayEntry = Omit<BufferEntry, 'at'> & { age: number };
@@ -259,12 +260,12 @@ export class TranscriptBuffer {
      * 이미 열려 있으면 그 턴 안의 항목으로만 남긴다 — 서버가 `busy`로 거절할 입력이고,
      * 새 턴으로 세면 진행 중인 턴의 나머지가 남의 턴에 붙는다.
      */
-    recordUser(text: string, mode: string, auto = false): void {
-        this.recordUserInner(text, mode, auto);
+    recordUser(text: string, mode: string, auto = false, skill?: string): void {
+        this.recordUserInner(text, mode, auto, skill);
         this.onChange();
     }
 
-    private recordUserInner(text: string, mode: string, auto: boolean): void {
+    private recordUserInner(text: string, mode: string, auto: boolean, skill?: string): void {
         const at = this.now();
         if (!this.open) {
             this.turnSeq += 1;
@@ -274,9 +275,13 @@ export class TranscriptBuffer {
             };
         }
         // 자동 이어가기(D14)만 표시를 싣는다 — 다시 연 탭이 그 말풍선에 같은 표시를 붙인다.
-        this.open.entries.push(auto
+        // 고른 스킬도 **있을 때만** 싣는다(skills-ui.html §10) — 다시 연 탭·화면 사본이 말풍선 배지를 되살린다.
+        //   구버전 사본에는 없고, 구버전 확장은 모르는 필드를 무시한다(`isEntry`는 text·mode만 본다).
+        const entry: UserEntry = auto
             ? { kind: 'user', turn: this.open.id, at, text, mode, auto: true }
-            : { kind: 'user', turn: this.open.id, at, text, mode });
+            : { kind: 'user', turn: this.open.id, at, text, mode };
+        if (skill) entry.skill = skill;
+        this.open.entries.push(entry);
     }
 
     /**

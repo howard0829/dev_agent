@@ -16,6 +16,7 @@ import time
 
 import pytest
 
+from deepassist.skills import SkillCatalog
 from deepassist import config, transcript_restore as tr
 from deepassist.orchestrator import Orchestrator, _classify_error_text
 from deepassist.protocol import MessageType as MT
@@ -264,7 +265,7 @@ def wired(proj, monkeypatch):
 
 
 def start(ws, reg):
-    return asyncio.create_task(handler.WSHandler(ws, ServerLoad(), RepeatSuppressor(), reg).handle())
+    return asyncio.create_task(handler.WSHandler(ws, ServerLoad(), RepeatSuppressor(), reg, SkillCatalog("")).handle())
 
 
 def restore_msgs(ws, rid, lines, partial=False, chunk=2):

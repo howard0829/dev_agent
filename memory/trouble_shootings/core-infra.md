@@ -205,6 +205,9 @@ settings보다 우선해 살아남아, **"우리 모델명으로 남의 엔드�
   상향 — 백그라운드 서브에이전트 완료 알림 경로의 전제(첫 result 뒤 stdin 유지, 0.2.127+). 경위는
   [orchestration.md](orchestration.md#서브에이전트-완료-인식-재검증--sdk-하한이-전제를-보장하지-않았고-ack-판정과-task_updated-처리에-구멍이-있었다).
 - 대가: `~/.claude/skills`·프로젝트 스킬은 탐색되지 않는다(내장 스킬만 사용).
+  - 후속(2026-10-11): 운영자 기본 스킬은 settings 파일을 읽지 않는 `plugins` 경로로 **스킬을 고른 턴에만** 넘긴다 —
+    `setting_sources=[]`는 그대로. 미끼 settings로 누수가 없음을 실측했다(음성 대조 포함). [ADR-0014](../../docs/adr/0014-skills-plugins-per-turn.html) ·
+    판별 하네스 `tools/harness/skills_phase0.py`(SDK 상향마다). 같은 실측에서 "내장 스킬만"이 **16개**이고 매 턴 모델에게 보인다는 것도 확인했다.
 
 **검증**(SDK 0.2.128 + 가짜 `HOME`의 settings.json으로 프로브 서버 2대에 실측):
 수정 전 → settings가 가리킨 8092로 나감(`FROM_SETTINGS`), 수정 후 → `.env`가 가리킨 8091로 나감(`FROM_ENV`).

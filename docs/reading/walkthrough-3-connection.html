@@ -159,9 +159,12 @@ init_payload = {
         "default_provider": config.DEFAULT_PROVIDER,
     },
 }
-manifest = await _read_manifest_safely()          # 새 확장 버전이 올라와 있나?
+# 새 확장 버전이 올라와 있나? + 운영자 기본 스킬 폴더 다시 훑기 — 둘을 동시에
+manifest, _ = await asyncio.gather(_read_manifest_safely(), _refresh_skills_safely(self.skills))
 if manifest:
     init_payload["client_update"] = client_dist.update_payload(manifest)
+init_payload["skills"] = [m.wire() for m in self.skills.snapshot()]   # / 팝업의 기본 스킬 목록
+init_payload["config"]["user_skills"] = False
 await bridge.send(MT.SESSION_INIT, init_payload)
 
 session.identity = identity
@@ -171,7 +174,10 @@ self.load.session_opened()                        # 부하 게이지: 동시 접
     <p>접속한 사용자마다 bridge 하나와 Session 하나가 새로 만들어진다.
     전역 변수가 아니라 이 지점에서 만든다는 점이 요지이다. 가변 상태는 연결 단위로만 둔다는
     서버 코드 불변식(루트 CLAUDE.md · <code>deepassist/CLAUDE.md</code>)이 여기에 적용된다.</p>
-    <p>이어서 첫 메시지 <code>session_init</code>을 보낸다. 서버 설정과 새 확장 버전의 유무가 함께 실린다.</p>
+    <p>이어서 첫 메시지 <code>session_init</code>을 보낸다. 서버 설정과 새 확장 버전의 유무, 그리고 채팅 입력창의
+    <code>/</code> 팝업에 보일 기본 스킬 목록이 함께 실린다. 스킬 목록은 운영자가 폴더를 바꿨을 수 있어 접속마다 다시
+    훑는데, 매니페스트 읽기와 <b>동시에</b> 돌려 핸드셰이크가 늦어지지 않게 한다. <code>skills</code>는 기능이 꺼져 있어도
+    빈 목록으로 언제나 싣는다 — 클라는 이 키가 <b>없으면</b> 구 서버로 본다.</p>
   </div>
   <div class="box why">
     <b>업데이트 확인을 handshake에 넣은 이유</b>

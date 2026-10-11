@@ -53,6 +53,18 @@
      *  답변 전송 후 'resolved' 상태로 잠금. clearMessages가 비움. */
     let activeClarificationCards = {};
 
+    // ── 스킬(설계 docs/design/skills-ui.html §07·§10) ──
+    // 카탈로그: null = 아직 session_init 없음 또는 **구 서버**(skills 키 부재) · 배열 = 서버가 보낸 목록.
+    // ⚠ 내장 스킬(CLI 동봉)은 여기 들어오지 않는다(D14) — 그래도 그리기 직전에 접두로 한 번 더 거른다.
+    let skillCatalog = null;
+    let userSkillsAccepted = false;      // session_init.config.user_skills (2단계 전까지 false)
+    let skillSyncResult = null;          // 이 연결의 내 스킬 동기화 결과(2단계) — session_init마다 비운다
+    /** 입력창 앞 칩 — 이 메시지 하나의 명령(D5: 보낼 때 본문과 함께 비운다). */
+    let chip = null;
+    /** `/` 팝업 상태. suppressed = Esc로 닫은 토큰(같은 토큰에서 다시 열지 않는다). */
+    const popup = { open: false, items: [], active: 0, token: '', suppressed: null, tokenEnd: 0 };
+    let modeApplied = false;             // 첫 applyMode 전에는 placeholder를 건드리지 않는다(정적 문구 유지)
+
     // 컨텍스트 (extension에서 push, webview는 표시만)
     let attachedPaths = [];
     let attachedSnippets = []; // [{file, start_line, end_line, preview}]
@@ -315,10 +327,10 @@
             case 'user':
                 if (replayMode === 'resume' && ctx.begun) {
                     // 같은 턴의 둘째 입력(서버가 busy로 거절한 것) — 턴을 다시 시작하지 않는다.
-                    appendUserMessage(entry.text);
+                    appendUserMessage(entry.text, undefined, entry.skill);
                 } else {
                     beginTurn(entry.text, entry.mode,
-                        typeof ctx.startedAt === 'number' ? ctx.startedAt : replayAt, !!entry.auto);
+                        typeof ctx.startedAt === 'number' ? ctx.startedAt : replayAt, !!entry.auto, entry.skill);
                 }
                 ctx.begun = true;
                 break;
@@ -459,6 +471,12 @@
         // 뒤따라 바로잡는다(chat-controller `_onWebviewReady`의 순서).
         serverConnected = true;
 
+        // 새 세션 = 새 카탈로그. 이전 연결의 동기화 결과로 칩을 판정하지 않는다(재접속 직후 잘못 살아나지 않게).
+        skillCatalog = payload && Array.isArray(payload.skills) ? payload.skills.filter(isSkillItem) : null;
+        userSkillsAccepted = !!(payload && payload.config && payload.config.user_skills === true);
+        skillSyncResult = null;
+        refreshChipState();
+
         apps = (payload && payload.apps) || [];
         renderAppSwitcher();
         if (apps.length > 0 && !currentApp) {
@@ -474,12 +492,8 @@
         document.querySelectorAll('.mode-btn').forEach((el) => {
             el.classList.toggle('active', el.dataset.mode === mode);
         });
-        const input = $('prompt-input');
-        if (input) {
-            input.placeholder = mode === 'chat'
-                ? '💬 채팅 모드 — LLM과 대화 (Enter 전송)'
-                : '🤖 에이전트 모드 — 자율 작업 수행 (Enter 전송)';
-        }
+        modeApplied = true;
+        updatePlaceholder();
         vscode.setState({ ...(vscode.getState() || {}), mode });
         // Chat 모드에서는 앱 카드 비활성화 — apps 로드된 후에만 리렌더
         if (apps.length > 0) renderAppSwitcher();
@@ -488,6 +502,7 @@
     document.querySelectorAll('.mode-btn').forEach((el) => {
         el.addEventListener('click', () => {
             const mode = el.dataset.mode;
+            closePopup();
             if (mode && mode !== currentMode) {
                 applyMode(mode);
                 // 확장이 기억해 둔다 — 탭을 닫았다 열면 `mode_sync`로 되돌려 받는다.
@@ -638,11 +653,13 @@
     }
 
     // ── 메시지 렌더링 ──
-    function appendUserMessage(text, auto) {
+    function appendUserMessage(text, auto, skill) {
         const div = document.createElement('div');
         div.className = 'message user';
         const content = document.createElement('div');
         content.className = 'message-content';
+        const badge = skillBadge(skill);
+        if (badge) div.appendChild(badge);   // .message-content의 형제 — mdInto가 덮지 않고 복사·md-body 표면 밖
         if (auto) {
             // 사용자가 쓴 글이 아니다 — 재접속 뒤 확장이 스스로 보낸 이어가기 메시지(D14).
             const badge = document.createElement('div');
@@ -847,6 +864,7 @@
         $('send-btn').classList.remove('hidden');
         $('stop-btn').classList.remove('active');
         $('prompt-input').disabled = false;
+        $('skill-chip').classList.remove('locked');
     }
 
     /**
@@ -1647,11 +1665,13 @@
      * @param mode 그 턴을 **보낼 때의** 모드. 지금 선택된 모드가 아니다.
      * @param at   턴이 실제로 시작한 시각. live에서는 넘기지 않는다(= 지금).
      */
-    function beginTurn(prompt, mode, at, auto) {
-        appendUserMessage(prompt, auto);
+    function beginTurn(prompt, mode, at, auto, skill) {
+        appendUserMessage(prompt, auto, skill);
         toolCallBuffer = [];
         if (replayMode === 'history') return;
+        closePopup();
         $('prompt-input').disabled = true;
+        $('skill-chip').classList.add('locked');     // 칩도 입력창의 잠금을 따른다(restoreIdleState가 푼다)
         turnRunning = true;
         $('send-btn').classList.add('hidden');
         $('stop-btn').classList.add('active');
@@ -1669,7 +1689,7 @@
      * 메시지 하나를 보낸다 — 입력창(`send`)과 이어가기 제안 버튼이 같은 경로를 탄다.
      * @returns 보냈는가
      */
-    function submitPrompt(prompt, mode, auto) {
+    function submitPrompt(prompt, mode, auto, skill) {
         // 연결이 끊긴 동안·복원 중에는 보내지 않는다 — 보내면 서버는 모르는데 화면만 실행 중으로
         // 잠기고 글은 지워져 사라졌다(세션 기록 설계 D15). 글은 입력창에 그대로 두고 연결 표시로 알린다.
         if (!serverConnected || restoring) {
@@ -1682,19 +1702,330 @@
             vscode.postMessage({ type: 'mode_changed', mode });
         }
         applyContinueOffer(null);
-        beginTurn(prompt, mode, undefined, !!auto);
+        beginTurn(prompt, mode, undefined, !!auto, skill);
         const msg = { type: 'user_message', prompt, app: currentApp, mode };
         if (auto) msg.auto = true;
+        if (skill) msg.skill = skill;            // 있을 때만(D9) — 슬래시는 서버가 붙인다
         vscode.postMessage(msg);
         return true;
+    }
+
+    // ── 스킬: 카탈로그 · 칩 · `/` 팝업 (설계 docs/design/skills-ui.html §07·§10) ──
+
+    const SKILL_ID_RE = /^(deepassist|mine):[a-z0-9][a-z0-9-]{0,47}$/;
+
+    /** 서버 항목의 형식 검사 — 화면은 `deepassist:`·`mine:`만 그린다(D14: 내장 스킬은 보이지 않는다). */
+    function isSkillItem(it) {
+        return !!it && typeof it.id === 'string' && SKILL_ID_RE.test(it.id);
+    }
+
+    /** 말풍선 배지 — **id 접두에서만** 만든다. 카탈로그를 보면 재생(카탈로그 도착 전)과 live가 갈린다. */
+    function skillBadge(skill) {
+        if (typeof skill !== 'string' || !SKILL_ID_RE.test(skill)) return null;   // 디스크 사본에서 온 값일 수 있다
+        const badge = document.createElement('div');
+        badge.className = 'skill-badge';
+        const name = document.createElement('span');
+        name.textContent = '/' + skill.slice(skill.indexOf(':') + 1);
+        const src = document.createElement('span');
+        src.className = 'skill-badge-src';
+        src.textContent = skill.startsWith('mine:') ? '내 스킬' : '기본';
+        badge.append(name, src);
+        return badge;
+    }
+
+    /**
+     * 칩을 쓸 수 있는가 — 카탈로그나 서버 광고가 바뀔 때마다 이것 하나로 판정한다.
+     * 기다리면 풀리는 상태(동기화 중)와 기다려도 안 풀리는 상태를 문구로 구분한다(§10 표).
+     */
+    function chipAvailability(id) {
+        if (skillCatalog && skillCatalog.some((s) => s.id === id)) return { ok: true };
+        if (skillCatalog === null) return { ok: false, reason: '서버 버전이 스킬을 지원하지 않습니다' };
+        if (id.startsWith('deepassist:')) return { ok: false, reason: '서버에서 제거된 스킬입니다' };
+        if (!userSkillsAccepted) return { ok: false, reason: '이 서버는 내 스킬을 받지 않습니다' };
+        if (!skillSyncResult) return { ok: false, reason: '동기화 중…', waiting: true };
+        const err = (skillSyncResult.errors || []).find((x) => 'mine:' + x.name === id);
+        if (err) return { ok: false, reason: '거부: ' + err.reason };
+        return { ok: false, reason: '내 스킬 폴더에 없습니다' };
+    }
+
+    function setChip(item) {
+        chip = item ? { id: item.id, name: item.name || item.id.slice(item.id.indexOf(':') + 1),
+                        description: item.description || '', argument_hint: item.argument_hint || '' } : null;
+        const el = $('skill-chip');
+        const ta = $('prompt-input');
+        el.hidden = !chip;
+        $('skill-chip-label').textContent = chip ? '/' + chip.name : '';
+        el.setAttribute('aria-label', chip ? '선택한 스킬 /' + chip.name : '');
+        // 첫 줄만 비운다(text-indent) — 줄바꿈 뒤 줄은 정상. jsdom은 레이아웃이 없어 너비가 0이면 글자 수로 어림한다.
+        const w = chip ? (el.offsetWidth || 0) : 0;
+        ta.style.textIndent = chip ? (w ? (w + 6) + 'px' : 'calc(' + (chip.name.length + 1) + 'ch + 2.4em)') : '';
+        refreshChipState();
+        syncChipScroll();
+        updatePlaceholder();
+    }
+
+    /** 칩 상태를 화면에 반영 — 사용 불가면 흐리게 하고 사유를 설명 줄·툴팁에 둔다. */
+    function refreshChipState() {
+        const el = $('skill-chip');
+        const desc = $('skill-desc');
+        if (!chip) {
+            el.classList.remove('unavailable');
+            el.removeAttribute('title');
+            desc.hidden = true;
+            desc.textContent = '';
+            return;
+        }
+        const av = chipAvailability(chip.id);
+        if (av.ok) {
+            const cur = skillCatalog.find((s) => s.id === chip.id);
+            if (cur) Object.assign(chip, { description: cur.description || '', argument_hint: cur.argument_hint || '' });
+        }
+        el.classList.toggle('unavailable', !av.ok);
+        if (av.ok) el.removeAttribute('title'); else el.title = av.reason;
+        desc.classList.toggle('warn', !av.ok);
+        desc.textContent = av.ok ? [chip.description, chip.argument_hint].filter(Boolean).join(' · ') : av.reason;
+        desc.hidden = !desc.textContent;
+    }
+
+    function nudgeChip(reason) {
+        const el = $('skill-chip');
+        el.classList.remove('nudge');
+        void el.offsetWidth;                     // 애니메이션을 처음부터 다시
+        el.classList.add('nudge');
+        const desc = $('skill-desc');
+        desc.textContent = reason;
+        desc.classList.add('warn');
+        desc.hidden = false;
+        setTimeout(() => el.classList.remove('nudge'), 1600);
+    }
+
+    /** textarea가 120px을 넘겨 스크롤되면 칩도 첫 줄과 함께 올라간다(래퍼가 잘라낸다) — 고정하면 다른 줄을 덮는다. */
+    function syncChipScroll() {
+        $('skill-chip').style.transform = 'translateY(' + (-$('prompt-input').scrollTop) + 'px)';
+    }
+
+    /** 높이 재계산은 여기 하나 — 코드가 값·들여쓰기를 바꾸면 input 이벤트가 없다. */
+    function resizeInput() {
+        const ta = $('prompt-input');
+        ta.style.height = 'auto';
+        ta.style.height = Math.min(ta.scrollHeight, 120) + 'px';
+        syncChipScroll();
+    }
+
+    /** placeholder는 여기서만 조립한다 — 우선순위: 칩의 인자 힌트 > 모드 문구(+ `/` 힌트). */
+    function updatePlaceholder() {
+        if (!modeApplied) return;                // 첫 applyMode 전에는 index.html의 정적 문구를 둔다
+        const input = $('prompt-input');
+        if (chip) {
+            input.placeholder = chip.argument_hint
+                ? '인자 ' + chip.argument_hint + ' — 비워 두고 보내도 됩니다 (Enter 전송)'
+                : '이 스킬에 줄 내용을 적거나 그대로 보내세요 (Enter 전송)';
+            return;
+        }
+        const hint = visibleSkills().length ? ' · / 스킬' : '';
+        input.placeholder = currentMode === 'chat'
+            ? '💬 채팅 모드 — LLM과 대화 (Enter 전송' + hint + ')'
+            : '🤖 에이전트 모드 — 자율 작업 수행 (Enter 전송' + hint + ')';
+    }
+
+    function visibleSkills() {
+        return (skillCatalog || []).filter(isSkillItem);
+    }
+
+    function closePopup() {
+        if (!popup.open) return;
+        popup.open = false;
+        popup.items = [];
+        $('skill-popup').hidden = true;
+        $('skill-popup').textContent = '';
+        const ta = $('prompt-input');
+        ta.setAttribute('aria-expanded', 'false');
+        ta.removeAttribute('aria-activedescendant');
+    }
+
+    /** 첫 토큰이 `/…`이고 커서가 그 안이면 열고, 아니면 닫는다(§07 표). */
+    function updatePopup() {
+        const ta = $('prompt-input');
+        const v = ta.value;
+        if (chip || skillCatalog === null || ta.disabled || !v.startsWith('/')) {
+            popup.suppressed = null;
+            closePopup();
+            return;
+        }
+        const ws = v.search(/\s/);
+        const tokenEnd = ws === -1 ? v.length : ws;
+        const caret = ta.selectionStart;
+        const token = v.slice(1, tokenEnd);
+        if (caret < 1 || caret > tokenEnd || token.includes('/') || popup.suppressed === token) {
+            closePopup();
+            return;
+        }
+        popup.suppressed = null;
+        const q = token.toLowerCase();
+        const ranked = [];
+        for (const s of visibleSkills()) {
+            const name = (s.name || '').toLowerCase();
+            const desc = (s.description || '').toLowerCase();
+            const rank = name.startsWith(q) ? 0 : name.includes(q) ? 1 : (q && desc.includes(q)) ? 2 : -1;
+            if (rank >= 0) ranked.push({ s, rank });
+        }
+        ranked.sort((a, b) => a.rank - b.rank
+            || (a.s.id.startsWith('mine:') ? 1 : 0) - (b.s.id.startsWith('mine:') ? 1 : 0)
+            || (a.s.name || '').localeCompare(b.s.name || ''));
+        const items = ranked.map((r) => r.s);
+        const catalogEmpty = visibleSkills().length === 0;
+        if (!items.length && !(catalogEmpty && v === '/')) {
+            closePopup();                         // 일치 없음 — 그 토큰은 평문이다(경로 등)
+            return;
+        }
+        popup.open = true;
+        popup.items = items;
+        popup.token = token;
+        popup.tokenEnd = tokenEnd;
+        popup.active = Math.min(popup.active, Math.max(items.length - 1, 0));
+        renderPopup();
+    }
+
+    function renderPopup() {
+        const box = $('skill-popup');
+        box.textContent = '';
+        if (!popup.items.length) {
+            const empty = document.createElement('div');
+            empty.className = 'skill-opt empty';
+            empty.textContent = '사용 가능한 스킬이 없습니다';
+            box.appendChild(empty);
+        }
+        popup.items.forEach((s, i) => {
+            const row = document.createElement('div');
+            row.className = 'skill-opt' + (i === popup.active ? ' active' : '');
+            row.id = 'skill-opt-' + i;
+            row.setAttribute('role', 'option');
+            row.setAttribute('aria-selected', i === popup.active ? 'true' : 'false');
+            const head = document.createElement('div');
+            head.className = 'skill-opt-head';
+            const name = document.createElement('span');
+            name.className = 'skill-opt-name';
+            name.textContent = s.name || s.id;
+            const badge = document.createElement('span');
+            badge.className = 'skill-opt-badge';
+            badge.textContent = s.id.startsWith('mine:') ? '내 스킬' : '기본';
+            head.append(name, badge);
+            if (s.argument_hint) {
+                const hint = document.createElement('span');
+                hint.className = 'skill-opt-hint';
+                hint.textContent = s.argument_hint;
+                head.appendChild(hint);
+            }
+            row.appendChild(head);
+            if (s.description) {
+                const desc = document.createElement('div');
+                desc.className = 'skill-opt-desc';
+                desc.textContent = s.description;
+                row.title = s.description;
+                row.appendChild(desc);
+            }
+            // mousedown — 입력창 포커스를 잃기 전에 고른다(blur가 팝업을 닫는다)
+            row.addEventListener('mousedown', (e) => { e.preventDefault(); selectSkill(i); });
+            row.addEventListener('mousemove', () => { if (popup.active !== i) { popup.active = i; renderPopup(); } });
+            box.appendChild(row);
+        });
+        const foot = document.createElement('div');
+        foot.className = 'skill-popup-foot';
+        foot.textContent = popup.items.length ? '↑↓ 이동 · Enter 선택 · Esc 닫기' : 'Esc 닫기';
+        box.appendChild(foot);
+        box.hidden = false;
+        const ta = $('prompt-input');
+        ta.setAttribute('aria-expanded', 'true');
+        if (popup.items.length) {
+            ta.setAttribute('aria-activedescendant', 'skill-opt-' + popup.active);
+            const act = $('skill-opt-' + popup.active);
+            if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest' });
+        } else {
+            ta.removeAttribute('aria-activedescendant');
+        }
+    }
+
+    function selectSkill(i) {
+        const s = popup.items[i];
+        if (!s) return;
+        const ta = $('prompt-input');
+        // `/토큰`을 지우고 남은 본문은 그대로 — 커서는 본문 맨 앞
+        ta.value = ta.value.slice(popup.tokenEnd).replace(/^ /, '');
+        closePopup();
+        setChip(s);
+        ta.focus();
+        ta.setSelectionRange(0, 0);
+        resizeInput();
+    }
+
+    /** 칩을 `/이름` 텍스트로 되돌린다(커서 맨 앞 Backspace) — 되돌릴 수 있는 해제라 오입력 비용이 작다. */
+    function releaseChipToText() {
+        const ta = $('prompt-input');
+        const name = chip.name;
+        const rest = ta.value;
+        setChip(null);
+        ta.value = '/' + name + (rest ? ' ' + rest : '');
+        ta.setSelectionRange(name.length + 1, name.length + 1);
+        resizeInput();
+        updatePopup();
+    }
+
+    /**
+     * 키 처리(§10 순서). 처리했으면 true — 호출부는 기존 Enter 경로로 가지 않는다.
+     * ① 팝업이 열려 있고 IME 조합 중 → 아무것도 하지 않는다(조합 확정만, 전송되지 않게)
+     * ② 팝업이 열려 있고 고를 행이 있으면 ↑↓·Enter·Tab·Esc / 고를 행이 없으면 Esc만
+     * ③ 팝업이 닫혀 있고 칩이 있고 커서 맨 앞 · 선택 없음 · 조합 아님 → Backspace가 칩을 텍스트로 되돌린다
+     * ④ 그 밖은 기존 경로(Enter = 전송) 그대로
+     */
+    function handleSkillKey(e) {
+        const ta = $('prompt-input');
+        if (popup.open) {
+            if (e.isComposing || e.keyCode === 229) return true;
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                popup.suppressed = popup.token;
+                closePopup();
+                return true;
+            }
+            if (popup.items.length) {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    const n = popup.items.length;
+                    popup.active = (popup.active + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+                    renderPopup();
+                    return true;
+                }
+                if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+                    e.preventDefault();
+                    selectSkill(popup.active);
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (chip && e.key === 'Backspace' && !e.isComposing && !ta.disabled
+                && ta.selectionStart === 0 && ta.selectionEnd === 0) {
+            e.preventDefault();
+            releaseChipToText();
+            return true;
+        }
+        return false;
     }
 
     function send() {
         const input = $('prompt-input');
         const prompt = input.value.trim();
-        if (!prompt) return;
-        if (!submitPrompt(prompt, currentMode)) return;
+        // 판단은 **칩 상태**로 한다(팝업 상태가 아니다) — 본문 없이 스킬만 보내는 것은 유효하다.
+        if (!prompt && !chip) return;
+        if (chip) {
+            const av = chipAvailability(chip.id);
+            if (!av.ok) { nudgeChip(av.reason); return; }
+        }
+        closePopup();
+        if (!submitPrompt(prompt, currentMode, false, chip ? chip.id : undefined)) return;
         input.value = '';
+        setChip(null);                           // 칩은 본문과 같은 규칙(D5) — 실제로 나갔을 때만 비운다
+        resizeInput();
     }
 
     // ── 이어가기 제안 (세션 기록 설계 D14) ──
@@ -1720,7 +2051,7 @@
      */
     function handleContinueOffer(offer) {
         if (offer && offer.active && offer.auto) {
-            const typing = !!$('prompt-input').value.trim();
+            const typing = !!$('prompt-input').value.trim() || !!chip;   // 칩만 있어도 쓰는 중이다
             if (!typing && !turnRunning
                     && submitPrompt(offer.prompt, offer.mode || currentMode, true)) return;
             offer = { ...offer, auto: false,
@@ -1737,21 +2068,40 @@
     });
 
     $('prompt-input').addEventListener('keydown', (e) => {
+        if (handleSkillKey(e)) return;           // 팝업·칩이 처리했다(§10 키 처리 순서)
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             send();
         }
     });
 
-    // 자동 높이 조절
-    $('prompt-input').addEventListener('input', (e) => {
-        const ta = e.target;
-        ta.style.height = 'auto';
-        ta.style.height = Math.min(ta.scrollHeight, 120) + 'px';
+    // 자동 높이 조절 + `/` 팝업
+    $('prompt-input').addEventListener('input', () => {
+        resizeInput();
+        updatePopup();
+    });
+    $('prompt-input').addEventListener('keyup', (e) => {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') updatePopup();
+    });
+    $('prompt-input').addEventListener('click', () => updatePopup());
+    $('prompt-input').addEventListener('blur', () => closePopup());
+    $('prompt-input').addEventListener('scroll', () => syncChipScroll());
+    $('skill-chip-x').addEventListener('click', () => {
+        if ($('skill-chip').classList.contains('locked')) return;
+        setChip(null);
+        $('prompt-input').focus();
+    });
+    $('skill-chip-x').addEventListener('keydown', (e) => {
+        if (['Backspace', 'Delete', 'Escape'].includes(e.key) && !$('skill-chip').classList.contains('locked')) {
+            e.preventDefault();
+            setChip(null);
+            $('prompt-input').focus();
+        }
     });
 
     // 헤더 액션
     $('reset-chat-btn').addEventListener('click', () => {
+        closePopup();
         clearMessages();
         applyContinueOffer(null);
         vscode.postMessage({ type: 'reset_chat' });

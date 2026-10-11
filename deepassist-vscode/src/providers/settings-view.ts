@@ -80,10 +80,25 @@ interface ProviderMeta {
 //   프로바이더를 추가할 때마다 vsix를 다시 배포해야 한다.
 const DEFAULT_PROVIDERS: ProviderMeta[] = [];
 
+/** 스킬 id 형식(서버 `orchestrator._SKILL_ID_RE`와 같은 규칙) — 내장 스킬을 걸러낸다. */
+const SKILL_ID_RE = /^(deepassist|mine):[a-z0-9][a-z0-9-]{0,47}$/;
+
+interface SkillsPanelState {
+    status: 'unknown' | 'unsupported' | 'ok';
+    connected: boolean;
+    skills: { id: string; name: string; description: string; argument_hint: string }[];
+    userSkills: boolean;
+}
+
 export class SettingsViewProvider implements vscode.WebviewViewProvider {
     public static readonly viewType = 'gtas.settingsView';
 
     private view?: vscode.WebviewView;
+    /**
+     * 스킬 상태(skills-ui.html §06) — 패널은 session_init보다 늦게 열리는 일이 흔하므로 여기 보관했다가
+     * `_sendInit`에도 싣는다. status: unknown = 아직 session_init 없음 · unsupported = skills 키 없는 구 서버.
+     */
+    private skillsState: SkillsPanelState = { status: 'unknown', connected: false, skills: [], userSkills: false };
     private providers: ProviderMeta[] = [...DEFAULT_PROVIDERS];
     private defaultProvider = '';   // 서버 .env(DEEPASSIST_DEFAULT_PROVIDER) — 미선택 시 기본
     private pendingTests: Map<string, PendingTest> = new Map();
@@ -202,6 +217,32 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         }
     }
 
+    /** session_init을 받았다 — 기본 스킬 목록을 패널에 반영한다(구 서버면 키가 없다). */
+    setSkillsFromServer(payload: { skills?: unknown; config?: { user_skills?: unknown } }): void {
+        const list = Array.isArray(payload.skills) ? payload.skills : null;
+        this.skillsState = {
+            status: list ? 'ok' : 'unsupported',
+            connected: true,
+            // 화면에는 deepassist:·mine:만 — CLI 내장 스킬은 보이지 않는다(D14).
+            skills: (list || []).filter((x: any) => x && typeof x.id === 'string' && SKILL_ID_RE.test(x.id))
+                .map((x: any) => ({ id: x.id, name: String(x.name || ''), description: String(x.description || ''),
+                    argument_hint: String(x.argument_hint || '') })),
+            userSkills: payload.config?.user_skills === true,
+        };
+        this._postSkills();
+    }
+
+    /** 연결 상태 — 끊기면 "연결되면 불러온다"를 보인다(목록은 마지막 것을 둔다). */
+    setSkillsConnection(connected: boolean): void {
+        if (this.skillsState.connected === connected) return;
+        this.skillsState = { ...this.skillsState, connected };
+        this._postSkills();
+    }
+
+    private _postSkills(): void {
+        this.view?.webview.postMessage({ type: 'skills_state', payload: this.skillsState });
+    }
+
     private _sendInit(): void {
         const cfg = vscode.workspace.getConfiguration('gtas');
         // 사용자가 명시적으로 고른 값이 없으면 서버 .env 기본 프로바이더로 초기화.
@@ -223,6 +264,7 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                 },
                 providers: this.providers,
                 default_provider: this.defaultProvider,
+                skills: this.skillsState,
             },
         });
     }

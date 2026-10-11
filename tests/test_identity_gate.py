@@ -21,6 +21,7 @@ import logging
 import re
 from pathlib import Path
 
+from deepassist.skills import SkillCatalog
 from deepassist import config
 from deepassist.serverload import ServerLoad
 from deepassist.ws import handler
@@ -82,7 +83,7 @@ def test_unidentified_connection_is_rejected_after_accept(monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger="deepassist.ws.access")
     ws = _FakeWS({})
     load = ServerLoad()
-    asyncio.run(handler.WSHandler(ws, load, RepeatSuppressor(), SessionRegistry()).handle())
+    asyncio.run(handler.WSHandler(ws, load, RepeatSuppressor(), SessionRegistry(), SkillCatalog("")).handle())
 
     assert ws.accepted, "accept 전 403이 아니라 accept 후 거절이어야 클라가 이유를 받는다"
     assert [m["type"] for m in ws.sent] == ["error"], "session_init 없이 error 프레임 하나"
@@ -99,7 +100,7 @@ def test_rejected_repeats_are_throttled_like_any_unreported_line(monkeypatch, ca
     caplog.set_level(logging.INFO, logger="deepassist.ws.access")
     suppressor = RepeatSuppressor()
     for _ in range(3):
-        asyncio.run(handler.WSHandler(_FakeWS({}), ServerLoad(), suppressor, SessionRegistry()).handle())
+        asyncio.run(handler.WSHandler(_FakeWS({}), ServerLoad(), suppressor, SessionRegistry(), SkillCatalog("")).handle())
     lines = [r for r in caplog.records if r.name == "deepassist.ws.access"]
     assert len(lines) == 1
 

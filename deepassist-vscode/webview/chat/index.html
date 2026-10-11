@@ -63,7 +63,18 @@
             </div>
             <div class="context-chips" id="context-chips"></div>
         </div>
-        <textarea id="prompt-input" placeholder="메시지를 입력하세요... (Enter 전송, Shift+Enter 줄바꿈)" rows="1"></textarea>
+        <!-- 스킬(설계 docs/design/skills-ui.html §07·§10) — `/` 팝업은 composer 위에 뜨고, 고른 스킬은 입력창 첫 줄
+             앞의 칩이다. 칩은 textarea 스크롤을 따라 움직이고 래퍼가 잘라낸다(.composer-input overflow: hidden). -->
+        <div class="skill-popup" id="skill-popup" role="listbox" aria-label="스킬" hidden></div>
+        <div class="composer-input" id="composer-input">
+            <span class="skill-chip" id="skill-chip" hidden>
+                <span class="skill-chip-label" id="skill-chip-label"></span>
+                <button type="button" class="skill-chip-x" id="skill-chip-x" title="스킬 해제" aria-label="스킬 해제">×</button>
+            </span>
+            <textarea id="prompt-input" placeholder="메시지를 입력하세요... (Enter 전송, Shift+Enter 줄바꿈)" rows="1"
+                      aria-autocomplete="list" aria-controls="skill-popup" aria-expanded="false"></textarea>
+        </div>
+        <div class="skill-desc" id="skill-desc" hidden></div>
         <div class="composer-actions">
             <div class="mode-toggle" role="group" aria-label="실행 모드">
                 <button class="mode-btn active" data-mode="agent" title="Coordinator 패턴으로 자율 작업 수행">🤖 Agent</button>

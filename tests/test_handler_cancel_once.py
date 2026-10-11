@@ -13,6 +13,7 @@ import asyncio
 
 import pytest
 
+from deepassist.skills import SkillCatalog
 from deepassist import config
 from deepassist.protocol import MessageType as MT
 from deepassist.serverload import ServerLoad
@@ -61,7 +62,7 @@ def test_stop_then_disconnect_does_not_cut_cleanup(wired):
     ws = FakeWS(FakeClient())
 
     async def main():
-        task = asyncio.create_task(handler.WSHandler(ws, ServerLoad(), RepeatSuppressor(), SessionRegistry()).handle())
+        task = asyncio.create_task(handler.WSHandler(ws, ServerLoad(), RepeatSuppressor(), SessionRegistry(), SkillCatalog("")).handle())
         ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "hi"}})
         await asyncio.sleep(0.05)
         ws.inbox.put_nowait({"type": MT.STOP_REQUEST, "payload": {}})
@@ -78,7 +79,7 @@ def test_eviction_does_not_cut_cleanup(wired):
     registry = SessionRegistry()
 
     async def main():
-        task = asyncio.create_task(handler.WSHandler(ws, ServerLoad(), RepeatSuppressor(), registry).handle())
+        task = asyncio.create_task(handler.WSHandler(ws, ServerLoad(), RepeatSuppressor(), registry, SkillCatalog("")).handle())
         ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "hi"}})
         await asyncio.sleep(0.05)
         assert registry.owner_of(SID) is not None

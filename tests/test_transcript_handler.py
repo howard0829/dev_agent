@@ -13,6 +13,7 @@ import json
 
 import pytest
 
+from deepassist.skills import SkillCatalog
 from deepassist import config
 from deepassist.protocol import MessageType as MT
 from deepassist.serverload import ServerLoad
@@ -100,7 +101,7 @@ def wired(tmp_path, monkeypatch):
 
 async def _drive(ws: FakeWS, script, registry: SessionRegistry | None = None):
     task = asyncio.create_task(handler.WSHandler(ws, ServerLoad(), RepeatSuppressor(),
-                                                 registry or SessionRegistry()).handle())
+                                                 registry or SessionRegistry(), SkillCatalog("")).handle())
     await script(ws)
     ws.inbox.put_nowait(None)                 # 연결 종료
     await asyncio.wait_for(task, 5)

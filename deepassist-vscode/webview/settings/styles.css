@@ -168,3 +168,19 @@ body {
     color: var(--vscode-descriptionForeground);
     margin-top: 4px;
 }
+
+/* ── Skills 섹션(skills-ui.html §06) — 테마 변수만 · 좁은 사이드바에서 긴 이름·설명이 넘치지 않게 ── */
+.skills-group[hidden] { display: none; }
+.skills-group-label { margin: 6px 0 4px; font-weight: 600; }
+.skills-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.skills-item { min-width: 0; padding: 4px 6px; border-radius: 4px; background: var(--vscode-input-background); }
+.skills-item-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.skills-item-name { font-weight: 600; overflow-wrap: anywhere; }
+.skills-item-desc { opacity: 0.8; font-size: 0.9em; overflow-wrap: anywhere; }
+.skills-badge {
+    flex: none; padding: 0 5px; border-radius: 8px; font-size: 10px; line-height: 1.6;
+    background: var(--vscode-badge-background); color: var(--vscode-badge-foreground);
+}
+#skills-status[hidden] { display: none; }
+.skills-group-label .field-hint { font-weight: 400; margin-left: 4px; display: inline; }
+#skills-howto { margin-top: 6px; }

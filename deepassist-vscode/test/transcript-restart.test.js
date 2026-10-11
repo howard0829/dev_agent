@@ -711,3 +711,32 @@ test('Phase 4 — 일시적 사유(timeout)로 복원에 실패한 대화는 다
     assert.strictEqual(it.resumable, true, it.why);
     await w.shutdown();
 });
+
+// ── 스킬로 시작한 대화의 제목 (docs/design/skills-ui.html §10) ──
+// 음성 대조(2026-10-11): 구현 전 sdk-transcript-sync로 돌리면 본문 없는 스킬 대화가 "(제목 없음)", 본문 있는
+// 스킬 대화가 본문만 제목이 되어 실패한다.
+
+async function finishSkillTurn(w, prompt, skill) {
+    const t = await w.tab();
+    await t.fire({ type: 'user_message', prompt, mode: 'agent', skill });
+    w.sync.onAppend({ id: 'a0', session_id: SID, offset: 0, next_offset: LB, lines: [LINE] });
+    w.ctl.postMessage({ type: 'agent_complete', payload: { response: '' } });
+    w.sync.onTurnCompleted();
+    w.sync.onCommit({ client_turn: 1, resume_session_id: SID, restorable: true,
+        files: [{ session_id: SID, subpath: '', size: LB }] });
+    await w.sync.whenIdle();
+    await w.persister.flush();
+}
+
+test('스킬로 시작한 대화의 제목은 /이름 본문 — 본문이 없어도 비지 않는다', async () => {
+    const shared = sharedPc();
+    const w = openWindow(shared);
+    w.connect();
+    await finishSkillTurn(w, '', 'deepassist:review');
+    w.sync.onRefresh('keep');
+    w.ctl.replaceScreen(null, '');
+    w.connect();
+    await finishSkillTurn(w, '이 파일 점검\n둘째 줄', 'deepassist:review');
+    const titles = (await w.sync.listConversations()).map((i) => i.title);
+    assert.deepStrictEqual(titles, ['/review 이 파일 점검', '/review']);
+});

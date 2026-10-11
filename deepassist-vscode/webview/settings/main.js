@@ -51,8 +51,12 @@
                 if (payload.providers) providers = payload.providers;
                 if (payload.default_provider) defaultProvider = payload.default_provider;
                 hydrate();
+                if (payload.skills) renderSkills(payload.skills);
                 break;
             }
+            case 'skills_state':
+                renderSkills(payload);
+                break;
             case 'session_config':
                 if (payload.providers) {
                     providers = payload.providers;
@@ -118,6 +122,54 @@
     /** 지금 모델 값을 들고 있는 엘리먼트(드롭다운 또는 텍스트 입력). */
     function modelEl(id) {
         return modelsOf(id).length ? $('model-select') : $('model-input');
+    }
+
+    /**
+     * 스킬 섹션(skills-ui.html §06). 이름·설명은 서버 운영자 파일에서 온다 — textContent로만 넣는다.
+     * 상태 문구는 운영자가 볼 것이 달라 갈라 쓴다: 연결 전 · 구 서버(skills 키 없음) · 목록 없음.
+     */
+    function renderSkills(state) {
+        const status = document.getElementById('skills-status');
+        const group = document.getElementById('skills-default-group');
+        const list = document.getElementById('skills-default');
+        if (!status || !group || !list) return;
+        const skills = Array.isArray(state.skills) ? state.skills : [];
+        let text = '';
+        if (state.status === 'unsupported') text = '서버 버전이 스킬을 지원하지 않습니다.';
+        else if (state.status === 'unknown') text = state.connected ? '기본 스킬 목록을 불러오는 중…' : '서버에 연결되면 기본 스킬 목록을 불러옵니다.';
+        else if (!state.connected) text = '서버 연결이 끊겼습니다 — 마지막으로 받은 목록입니다.';
+        else if (!skills.length) text = '기본 스킬이 없습니다. 서버 운영자가 추가하면 다시 연결할 때 보입니다.';
+        status.textContent = text;
+        status.hidden = !text;
+        list.textContent = '';
+        for (const sk of skills) {
+            const li = document.createElement('li');
+            li.className = 'skills-item';
+            const head = document.createElement('div');
+            head.className = 'skills-item-head';
+            const name = document.createElement('span');
+            name.className = 'skills-item-name';
+            name.textContent = '/' + sk.name;
+            const badge = document.createElement('span');
+            badge.className = 'skills-badge';
+            badge.textContent = '기본';
+            head.append(name, badge);
+            if (sk.argument_hint) {
+                const hint = document.createElement('span');
+                hint.className = 'field-hint';
+                hint.textContent = sk.argument_hint;
+                head.appendChild(hint);
+            }
+            li.appendChild(head);
+            if (sk.description) {
+                const d = document.createElement('div');
+                d.className = 'skills-item-desc';
+                d.textContent = sk.description;
+                li.appendChild(d);
+            }
+            list.appendChild(li);
+        }
+        group.hidden = !skills.length;
     }
 
     function escapeHtml(s) {

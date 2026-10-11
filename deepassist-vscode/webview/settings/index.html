@@ -60,6 +60,17 @@
         <div class="test-result" id="test-result"></div>
     </div>
 
+    <!-- 스킬(skills-ui.html §06) — 관리·보기용이다. 여기서 스킬을 고르지 않는다(채팅 입력창의 / 가 유일한 진입점, D3).
+         기본 스킬은 서버 운영자가 둔 것이라 읽기 전용이다. 내 스킬 영역은 2단계에서 더한다. -->
+    <div class="settings-section" id="skills-section">
+        <h3>🧩 Skills</h3>
+        <div class="field-hint" id="skills-status"></div>
+        <div class="skills-group" id="skills-default-group" hidden>
+            <div class="skills-group-label">기본 스킬 <span class="field-hint">서버 운영자 제공 · 읽기 전용</span></div>
+            <ul class="skills-list" id="skills-default"></ul>
+        </div>
+        <div class="field-hint" id="skills-howto">채팅 입력창에서 <code>/</code> 를 입력해 고릅니다.</div>
+    </div>
     <script src="{{MAIN_JS}}"></script>
 </body>
 </html>

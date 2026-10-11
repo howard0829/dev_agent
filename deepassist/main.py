@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse
 from . import __version__, client_dist, config, transcript_restore
 from .subagent import installed_sdk_version, sdk_version_warning
 from .serverload import ServerLoad
+from .skills import build_catalog
 from .ws.access_log import RepeatSuppressor
 from .ws.handler import WSHandler
 from .ws.registry import SessionRegistry
@@ -118,6 +119,8 @@ async def lifespan(app: FastAPI):
     # 전제를 .env.sample에 적었다. SDK import가 있어 스레드에서.
     # 인스턴스 잠금(모든 인스턴스) + 잠금을 쥐고 복원이 켜졌을 때만 기동 정리 — `transcript_restore.prepare_at_startup`.
     app.state.instance_lock = await transcript_restore.prepare_at_startup(installed_sdk_version() or "없음")
+    # 운영자 기본 스킬 카탈로그(설계 skills-ui.html §09) — 프로세스 단위라 app.state가 소유하고 handler에 주입한다.
+    app.state.skill_catalog = await build_catalog()
     asyncio.get_running_loop().set_exception_handler(_loop_exception_handler)
     lag_task: asyncio.Task | None = None
     if config.LOOP_LAG_INTERVAL > 0 and config.LOOP_LAG_WARN > 0:
@@ -150,7 +153,8 @@ app.add_middleware(
 @app.websocket("/ws")
 async def ws_endpoint(websocket: WebSocket):
     await WSHandler(websocket, websocket.app.state.load,
-                    websocket.app.state.access_log, websocket.app.state.registry).handle()
+                    websocket.app.state.access_log, websocket.app.state.registry,
+                    websocket.app.state.skill_catalog).handle()
 
 
 @app.get("/api/health")
@@ -173,6 +177,8 @@ async def health():
         # 사용자가 타므로 "몇 명까지 초대해도 되는가"의 근거가 여기서 나온다.
         # ⚠ 재기동하면 0으로 돌아간다. 영속 통계는 auth-and-analytics.md 티어 1 소관.
         "load": app.state.load.snapshot(),
+        # 기본 스킬 — 캐시 요약만(IO 없음 · 본문 없음). 폴더 안의 변경은 다음 접속의 재스캔부터 반영된다.
+        "skills": app.state.skill_catalog.health(),
     }
 
 

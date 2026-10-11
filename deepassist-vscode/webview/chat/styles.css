@@ -826,6 +826,68 @@ body {
 .composer:focus-within {
     border-color: var(--vscode-focusBorder);
 }
+
+/* ── 스킬 — `/` 팝업 · 입력창 앞 칩 · 설명 줄 (설계 docs/design/skills-ui.html §07·§10) ──
+   ⚠ 테마 변수만 쓴다. theme.css의 `* { padding: 0 }` 때문에 여백은 명시한다. 이름·설명은 사용자·운영자 파일에서
+   오므로 main.js가 textContent로만 넣는다. */
+.composer { position: relative; }
+.composer-input { position: relative; overflow: hidden; }
+.skill-chip {
+    position: absolute; left: 2px; top: 3px; z-index: 1;
+    display: inline-flex; align-items: center; gap: 2px;
+    max-width: 45%;
+    padding: 0 2px 0 6px; border-radius: 4px;
+    font-size: 0.82em; line-height: 1.45;
+    background: var(--vscode-badge-background); color: var(--vscode-badge-foreground);
+}
+.skill-chip[hidden] { display: none; }
+.skill-chip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.skill-chip-x {
+    border: none; background: transparent; color: inherit; cursor: pointer;
+    padding: 0 4px; font-size: 1em; line-height: 1;
+}
+.skill-chip.unavailable { opacity: 0.55; }
+.skill-chip.locked .skill-chip-x { pointer-events: none; opacity: 0.4; }
+.skill-chip.nudge { animation: nudgeShake 0.4s ease-in-out 2; outline: 1px solid var(--vscode-inputValidation-warningBorder, #b89500); }
+.skill-desc {
+    font-size: 0.78rem; color: var(--vscode-descriptionForeground);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px;
+}
+.skill-desc[hidden] { display: none; }
+.skill-desc.warn { color: var(--vscode-inputValidation-warningForeground, var(--vscode-editorWarning-foreground)); }
+.skill-popup {
+    position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: 4px; z-index: 20;
+    max-height: calc(8 * 2.9em + 2em); overflow-y: auto;
+    border: 1px solid var(--vscode-editorSuggestWidget-border, var(--vscode-panel-border));
+    border-radius: 6px;
+    background: var(--vscode-editorSuggestWidget-background, var(--vscode-editorWidget-background));
+    color: var(--vscode-editorSuggestWidget-foreground, var(--vscode-foreground));
+    box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3));
+}
+.skill-popup[hidden] { display: none; }
+.skill-opt { padding: 4px 8px; cursor: pointer; min-width: 0; }
+.skill-opt.active {
+    background: var(--vscode-editorSuggestWidget-selectedBackground, var(--vscode-list-activeSelectionBackground));
+    color: var(--vscode-editorSuggestWidget-selectedForeground, var(--vscode-list-activeSelectionForeground));
+}
+.skill-opt-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.skill-opt-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.skill-opt-hint { opacity: 0.7; font-size: 0.85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.skill-opt-badge, .skill-badge-src {
+    flex: none; padding: 0 5px; border-radius: 8px; font-size: 10px; line-height: 1.6;
+    background: var(--vscode-badge-background); color: var(--vscode-badge-foreground);
+}
+.skill-opt-desc { font-size: 0.85em; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.skill-opt.empty { cursor: default; opacity: 0.75; }
+.skill-popup-foot {
+    padding: 3px 8px; font-size: 0.75em; opacity: 0.7;
+    border-top: 1px solid var(--vscode-editorSuggestWidget-border, var(--vscode-panel-border));
+}
+/* 사용자 말풍선의 스킬 배지 — .message-content의 형제(mdInto가 innerHTML을 덮는다 · 복사·md-body 표면 밖). */
+.skill-badge {
+    display: inline-flex; align-items: baseline; gap: 4px; margin-bottom: 4px;
+    font-size: 11px; font-family: var(--vscode-editor-font-family, monospace);
+}
 .composer textarea {
     background: transparent;
     color: var(--vscode-input-foreground);

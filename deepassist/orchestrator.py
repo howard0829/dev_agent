@@ -24,6 +24,7 @@ from .llm.env import AgentEnvSpec, MissingCredential, build_agent_env, redact_en
 from . import env_notes
 from .env_notes import session_context_note
 from .transcript_restore import INTERRUPTED_TURN_NOTE
+from . import skills as _skills
 from .subagent import (
     _SUBAGENT_COLLECT_MAX_SECONDS,
     _SUBAGENT_HARVEST_TOOLS, _SUBAGENT_READ_TOOLS, _SUBAGENT_TOOL_NAMES,
@@ -273,6 +274,86 @@ def _unserializable_keys(payload: dict) -> list[str]:
     return bad
 
 
+# CLI `init`의 스킬 목록 로그에 싣는 이름 수 상한 — 내장 스킬만 16개(CLI 2.1.294 실측)라 보통 다 들어간다.
+_CLI_SKILLS_LOG_MAX = 60
+
+
+def _log_cli_skills(data) -> None:
+    """이 턴에 CLI가 로드한 스킬·슬래시 명령·플러그인을 INFO 한 줄로 남긴다(턴당 1회 — 호출부가 가드).
+
+    Skills UI 설계(`docs/design/skills-ui.html` §12 0단계)의 판별 수단이다. 스킬 기능은 "CLI가 무엇을
+    로드했는가"에 기대는데 그것은 SDK·CLI 버전과 서버 설정(`setting_sources`·`plugins`)이 정한다 —
+    한 번 재고 버리는 대신 매 턴 남겨 상향 때마다 드러나게 한다. 2026-10-11 실측에서 설계의 전제
+    ("지금 스킬 0개")가 틀렸던 것(내장 16개)도 이 정보로 갈렸다.
+    ⚠ 검증(§11): `init` data의 키(`skills`·`slash_commands`·`plugins`)와 형태는 SDK 0.2.165 · CLI 2.1.294
+      실측이다. 형태가 다르면 조용히 비우지 않고 그 사실을 남긴다.
+    """
+    if not isinstance(data, dict):
+        logger.info("CLI init — data 없음(%s) · 스킬 목록을 읽지 못했다", type(data).__name__)
+        return
+
+    def names(key: str) -> list[str] | None:
+        v = data.get(key)
+        if not isinstance(v, list):
+            return None
+        out = []
+        for x in v:
+            if isinstance(x, str):
+                out.append(x)
+            elif isinstance(x, dict) and isinstance(x.get("name"), str):
+                out.append(x["name"])           # plugins는 {name, path, source}
+        return out
+
+    skills, slash, plugins = names("skills"), names("slash_commands"), names("plugins")
+
+    def fmt(v: list[str] | None) -> str:
+        if v is None:
+            return "필드 없음"
+        shown = ", ".join(v[:_CLI_SKILLS_LOG_MAX])
+        more = f" 외 {len(v) - _CLI_SKILLS_LOG_MAX}개" if len(v) > _CLI_SKILLS_LOG_MAX else ""
+        return f"{len(v)}개 [{shown}{more}]"
+
+    logger.info("CLI init — 스킬 %s · 슬래시 명령 %s · 플러그인 %s",
+                fmt(skills), "필드 없음" if slash is None else f"{len(slash)}개", fmt(plugins))
+
+
+# 스킬 id 형식 — `<네임스페이스>:<디렉토리 이름>`. deepassist = 운영자 기본 스킬, mine = 사용자 스킬(2단계).
+# CLI 내장 스킬(`code-review` 등)은 이 형식이 아니다 — 칩 경로로는 실행할 수 없다(설계 D14).
+_SKILL_ID_RE = re.compile(r"^(deepassist|mine):[a-z0-9][a-z0-9-]{0,47}$")
+
+
+def _plugins_option(session) -> list[dict] | None:
+    """이 턴에 SDK로 넘길 `plugins`. 스킬 턴이 아니면 None — 그때 `opts`에 키를 넣지 않는다(설계 D2).
+
+    SDK 없이 도는 순수 함수다(`llm/env.py`를 뗀 이유와 같다 — `_build_options`는 SDK 없이 부를 수 없다).
+    값은 `run()`이 검증을 통과시킨 그 턴에만 있다(`Session.turn_skill_plugin`, `begin_turn`이 비운다).
+    """
+    path = getattr(session, "turn_skill_plugin", None)
+    return [{"type": "local", "path": path}] if path else None
+
+
+def _skill_rejection(session) -> str | None:
+    """이 턴의 스킬을 쓸 수 없으면 사용자에게 보일 사유, 쓸 수 있으면 None(그리고 플러그인 경로를 정한다).
+
+    캐시만 본다(재스캔하지 않는다 — 루프 IO). 카탈로그는 접속 때 다시 훑은 것이다.
+    """
+    sid = session.turn_skill
+    shown = sid if len(sid) <= 80 else sid[:77] + "…"
+    if not _SKILL_ID_RE.match(sid):
+        return f"스킬 이름 형식이 맞지 않습니다: {shown}"
+    catalog = getattr(session, "skill_catalog", None)
+    if catalog is None or not catalog.enabled:
+        return "이 서버에서는 스킬 기능이 꺼져 있습니다."
+    if sid.startswith("mine:"):
+        return "이 서버는 아직 내 스킬을 받지 않습니다."
+    path = catalog.plugin_path()
+    if not catalog.has(sid) or path is None:
+        return (f"서버에 없는 스킬입니다: /{shown} — 운영자가 바꿨을 수 있습니다. "
+                f"다시 연결하면 목록이 새로 고쳐집니다.")
+    session.turn_skill_plugin = path
+    return None
+
+
 class Orchestrator:
     def _build_options(self, session: Session):
         # SDK 의존 모듈은 지연 import — SDK 미설치 시 서버 import가 깨지지 않게.
@@ -328,6 +409,11 @@ class Orchestrator:
         # 그대로 두고 append로만 덮는다(preset을 갈아치우면 claude_code의 작업 지침이
         # 통째로 사라져 성능이 떨어진다).
         guide = f"{DEEPASSIST_IDENTITY}\n\n{DEEPASSIST_TOOL_GUIDE}\n\n{note}"
+        if session.turn_skill_plugin and session.restored_interrupted:
+            # 복원 뒤 첫 턴이 스킬 턴이면 중단 안내를 프롬프트가 아니라 여기에 둔다 — 슬래시 앞에 글이 있으면 CLI가
+            # 디스패치하지 않고(2026-10-11 실측), 인자 안에 두면 스킬 본문이 그것을 어디에 두느냐에 따라 묻힌다.
+            # 플래그는 `_augment_prompt`가 내린다(같은 턴의 산출물 종합 쿼리에는 다시 싣지 않는다).
+            guide = f"{guide}\n\n{INTERRUPTED_TURN_NOTE}"
         opts = dict(
             model=model,
             system_prompt={
@@ -385,6 +471,12 @@ class Orchestrator:
         opts["cwd"] = session.ensure_agent_cwd()
         if session.sdk_session_id:
             opts["resume"] = session.sdk_session_id  # 멀티턴 연속성
+        # 스킬 턴에만 플러그인을 싣는다(skills-ui.html D2) — 스킬을 고르지 않은 턴은 opts가 종전과 같다.
+        # ⚠ 검증(§11): `plugins` kwarg·`{"type": "local", "path"}` 형태는 SDK 0.2.165 실측(`--plugin-dir`).
+        #   기동 때 필드 존재를 확인하고 없으면 스킬 기능을 끈다(skills.build_catalog) — 여기까지 오지 않는다.
+        plugins = _plugins_option(session)
+        if plugins is not None:
+            opts["plugins"] = plugins
         # ── 승인 게이트 배선 (§11-미검증) — APPROVAL_TOOLS 설정 시에만 활성 ──
         # SDK가 can_use_tool을 호출하려면 세 조건이 함께 필요: (1) 스트리밍 입력(run()에서 처리)
         # (2) PreToolUse keep-alive 훅 (3) 대상 도구를 allowed에서 제외(위 gated). 실사용 전
@@ -474,11 +566,18 @@ class Orchestrator:
         # 자동 이어가기든 사용자가 직접 보낸 메시지든 같다. 모델이 상태를 확인하지 않고 같은
         # 수정을 다시 적용하는 것을 막는 유일한 장치다(위임 도구는 멱등하지 않다 — ADR-0007).
         if session.restored_interrupted:
-            parts.insert(0, INTERRUPTED_TURN_NOTE)
+            # 스킬 턴이면 `_build_options`가 system prompt에 실었다 — 슬래시 앞에 두면 디스패치되지 않는다.
+            if not session.turn_skill_plugin:
+                parts.insert(0, INTERRUPTED_TURN_NOTE)
             session.restored_interrupted = False
 
         parts.append(prompt)
-        return "\n\n".join(p for p in parts if p)
+        text = "\n\n".join(p for p in parts if p)
+        if session.turn_skill_plugin:
+            # 스킬 턴 — 슬래시가 **0번 위치**여야 CLI가 디스패치한다. 첨부·경로 규칙·본문은 모두 `$ARGUMENTS`가
+            # 된다(줄바꿈 포함, 문자열·스트리밍 입력 모두 — 2026-10-11 실측).
+            return f"/{session.turn_skill} {text}" if text else f"/{session.turn_skill}"
+        return text
 
     async def run(self, session: Session, prompt: str) -> None:
         if not _SDK_OK:
@@ -495,15 +594,26 @@ class Orchestrator:
         result_payload = None
         saw_result = False
         try:
+            # 스킬 검증 — `try` **안**이어야 한다: 밖이면 여기서 난 예외가 종료 통지 없이 태스크를 죽이고 handler가
+            # 그 예외를 회수해 UI만 '실행 중'으로 잠긴다. 거절은 빈 턴을 한 번 닫는다(sdk_missing·자격증명과 같은 모양,
+            # skills-ui.html D10) — 클라는 보내기 전에 턴을 열었으므로 agent_complete가 반드시 가야 한다.
+            if session.turn_skill is not None:
+                reason = _skill_rejection(session)
+                if reason is not None:
+                    logger.warning("스킬 거절 — %s", reason)
+                    await session.send(MT.ERROR, {"code": "skill_unknown", "message": reason})
+                    await self.finish_turn(session, result_payload)
+                    return
             options = self._build_options(session)
             # 서브에이전트 허용 여부와 **실제로 나가는 접속 설정**을 매 턴 남긴다.
             # 연결 테스트는 서버 프로세스가 하고 에이전트는 SDK 서브프로세스가 하므로,
             # env 주입이 어긋나는 사고(예: ~/.claude/settings.json이 덮어쓴 2026-08-01 건)는
             # 테스트로 잡히지 않는다 — 이 한 줄이 "에이전트가 어디로 나갔는가"의 유일한
             # 관측 지점이다. 자격증명은 redact_env가 마스킹한다(원문 로깅 금지).
-            logger.info("query 시작 — %s, auth=%s, 서브에이전트=%s",
+            logger.info("query 시작 — %s, auth=%s, 서브에이전트=%s, 스킬=%s",
                         redact_env(getattr(options, "env", {}) or {}), config.AUTH_MODE,
-                        "허용" if config.ALLOW_SUBAGENTS else "차단(DEEPASSIST_ALLOW_SUBAGENTS=0)")
+                        "허용" if config.ALLOW_SUBAGENTS else "차단(DEEPASSIST_ALLOW_SUBAGENTS=0)",
+                        session.turn_skill if session.turn_skill_plugin else "-")
             full_prompt = self._augment_prompt(session, prompt)
             # 승인 게이트 활성 시 can_use_tool 콜백이 동작하려면 스트리밍 입력이 필요하다(§11-미검증).
             # 비활성(기본)이면 종전처럼 문자열 프롬프트 → 기본 경로 무변경.
@@ -1163,6 +1273,17 @@ class Orchestrator:
             return None
 
         if name == "SystemMessage":
+            if subtype == "init" and not session.turn_logged_cli_skills:
+                session.turn_logged_cli_skills = True
+                data = getattr(msg, "data", None)
+                _log_cli_skills(data)
+                # 고른 스킬을 CLI가 실제로 로드했는가 — "파일은 있는데 CLI가 안 읽었다"를 잡는 대조 지점(§04).
+                # 로드하지 않았으면 슬래시는 평문으로 모델에게 간다(오류 없음 — 실측). 내장 목록과는 비교하지 않는다(D14).
+                loaded = data.get("skills") if isinstance(data, dict) else None
+                if session.turn_skill_plugin and isinstance(loaded, list) and session.turn_skill not in loaded:
+                    logger.warning("고른 스킬 %s를 CLI가 로드하지 않았다 — 슬래시가 평문으로 갈 수 있다 "
+                                   "(플러그인 %s · CLI 스킬 %d개)", session.turn_skill,
+                                   session.turn_skill_plugin, len(loaded))
             return None                         # 세션 id는 상단에서 이미 기록했다
 
         if name == "UserMessage":

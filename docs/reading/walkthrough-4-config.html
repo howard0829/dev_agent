@@ -276,7 +276,7 @@ const providerConfig = {
     <p>키는 마지막 네 글자만 기록한다(<code>***a1b2</code>). 어떤 키가 쓰였는지는 구분되고 키 자체는 노출되지 않는다.</p>
     <p>헤더는 더 엄격하다. 값에 LiteLLM 게이트웨이의 키가 들어 있으므로 이름만 남기고 값은 버린다.</p>
     <p>이 요약은 turn마다 로그에 남는다.</p>
-    <pre><code>logger.info("query 시작 — %s, auth=%s, 서브에이전트=%s",
+    <pre><code>logger.info("query 시작 — %s, auth=%s, 서브에이전트=%s, 스킬=%s",
             redact_env(getattr(options, "env", {}) or {}), config.AUTH_MODE, …)</code></pre>
     <p>매번 기록하는 이유는 주석에 있다. “연결 테스트는 서버 프로세스가 하고 에이전트는 SDK 서브프로세스가 하므로, env 주입이 어긋나는 사고는 테스트로 잡히지 않는다”,
     “이 한 줄이 ‘에이전트가 어디로 나갔는가’의 유일한 관측 지점이다”.</p>

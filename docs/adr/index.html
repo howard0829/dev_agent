@@ -151,6 +151,15 @@
     <strong>일부 대체</strong>. SDK 미러링·서버 영구 보관·유예 보관·임시 <code>CLAUDE_CONFIG_DIR</code>는 기각.
     <em>남은 조건: 운영 모델 S13 — 중복이 나오면 자동 이어가기 기본값을 0으로.</em></p>
   </li>
+  <li>
+    <span class="status accepted">채택됨</span>
+    <a href="0014-skills-plugins-per-turn.html"><span class="num">ADR-0014</span>스킬은 plugins 경로로, 스킬을 고른 턴에만 싣고, 진입점은 / 하나다</a>
+    <p>스킬을 켜는 길(<code>setting_sources</code>)이 2026-08-01 사고의 settings 파일을 여는 길과 붙어 있었다. →
+    <code>setting_sources=[]</code>는 두고 운영자 기본 스킬 폴더를 <code>plugins</code>로, <strong>스킬을 고른 턴에만</strong>
+    넘긴다(스킬 없는 턴의 옵션·LLM 요청은 종전과 같음을 실서버로 대조). 카탈로그는 서버 스캔으로만 만들고 CLI 내장 스킬은
+    현상 유지·<code>/</code> 비노출. 진입점은 채팅 입력창의 <code>/</code> 하나(드롭다운 기각). 매 턴 상시 탑재·
+    <code>setting_sources</code> 재개방·전용 <code>CLAUDE_CONFIG_DIR</code>는 기각. <em>클라 v1.0.38.</em></p>
+  </li>
 </ul>
 
 <h2>진행을 막고 있는 검증</h2>

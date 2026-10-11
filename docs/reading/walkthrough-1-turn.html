@@ -168,6 +168,9 @@ DeepAssist의 몫은 SDK에 넘길 옵션의 조립이며, 그 조립이 이 함
     opts["cwd"] = session.ensure_agent_cwd()
     if session.sdk_session_id:
         opts["resume"] = session.sdk_session_id     # 지난 턴 대화 이어가기
+    plugins = _plugins_option(session)              # 스킬을 고른 턴에만 값이 있다
+    if plugins is not None:
+        opts["plugins"] = plugins                   # 운영자 기본 스킬 폴더 — 스킬 턴 한정
     return ClaudeAgentOptions(**opts)</code></pre>
   <div class="say">
     <p>에이전트가 할 수 있는 일과 할 수 없는 일은 모두 이 함수에서 정해진다.</p>
@@ -183,8 +186,13 @@ DeepAssist의 몫은 SDK에 넘길 옵션의 조립이며, 그 조립이 이 함
     기본 지침을 유지한다는 뜻이고, <code>"append": guide</code>는 그 뒤에 DeepAssist의 지침을 덧붙인다는 뜻이다.
     교체가 아니라 덧붙임이다. 교체하면 기본 제공되는 작업 지침 전체가 사라진다.</p>
 
-    <p><b><code>skills</code> · <code>include_partial_messages</code>.</b> 전자는 서버 기본 스킬 디렉토리를 SDK에 알린다.
-    후자는 토큰 단위 delta(<code>StreamEvent</code>) 구독 여부이며, 꺼져 있으면 6절의 StreamEvent 자체가 오지 않는다.</p>
+    <p><b><code>skills</code> · <code>include_partial_messages</code>.</b> 전자는 CLI가 <b>찾아낸</b> 스킬 중 무엇을 허용할지 정하는
+    필터다(스킬을 찾게 만드는 옵션이 아니다). 후자는 토큰 단위 delta(<code>StreamEvent</code>) 구독 여부이며, 꺼져 있으면 6절의
+    StreamEvent 자체가 오지 않는다.</p>
+
+    <p><b><code>plugins</code>: 스킬을 고른 턴에만.</b> 사용자가 채팅 입력창에서 <code>/</code>로 스킬을 고르면 <code>run()</code>이
+    그 스킬을 검증하고, 이 함수가 운영자 기본 스킬 폴더를 <code>plugins</code>로 넘긴다. 스킬을 고르지 않은 턴에는 키 자체가 없어
+    옵션이 종전과 같다. 설계: <code>docs/design/skills-ui.html</code>.</p>
 
     <p><b><code>env</code>: 에이전트가 접속할 서버와 API 키.</b> 6편에서 다룬다.</p>
 
@@ -200,7 +208,8 @@ DeepAssist의 몫은 SDK에 넘길 옵션의 조립이며, 그 조립이 이 함
     <code>setting_sources</code>를 <code>["user","project"]</code>로 자동 설정한다. 그러면 CLI가 서버 계정의
     <code>~/.claude/settings.json</code>을 읽는데, 그 파일의 <code>env</code> 블록은 아래 <code>env</code>보다 뒤에 적용되어 덮어쓴다.
     2026-08-01에 이 경로로 에이전트가 의도하지 않은 주소로 접속하는 장애가 났다. 그래서 빈 list로 자동 설정을 되돌린다.
-    대가로 <code>~/.claude/skills</code>와 프로젝트 스킬은 탐색되지 않는다.</p>
+    대가로 <code>~/.claude/skills</code>와 프로젝트 스킬은 탐색되지 않는다. 운영자 기본 스킬은 settings 파일을 읽지 않는
+    <code>plugins</code> 경로로 스킬 턴에만 넘긴다(위 <code>plugins</code> 항목 — 2026-10-11 실측으로 미끼 settings가 무시됨을 확인).</p>
     <p>빈 값은 동작의 부재가 아니라 금지의 지시일 수 있다. 빈 값에 긴 주석이 붙어 있으면 그 주석부터 읽는다.</p>
   </div>
 </div>
@@ -210,8 +219,14 @@ DeepAssist의 몫은 SDK에 넘길 옵션의 조립이며, 그 조립이 이 함
 <div class="step">
   <span class="where">deepassist/orchestrator.py <span class="sym">· Orchestrator.run</span>(핵심 골격)</span>
 <pre><code>session.begin_turn()
+if session.turn_skill is not None:                       # 사용자가 스킬을 골랐다면
+    reason = _skill_rejection(session)                   # 형식·목록 검사 — 통과하면 플러그인 경로를 정한다
+    if reason is not None:
+        await session.send(MT.ERROR, {"code": "skill_unknown", "message": reason})
+        await self.finish_turn(session, result_payload)  # 빈 턴을 한 번 닫는다(입력창이 풀린다)
+        return
 options = self._build_options(session)
-full_prompt = self._augment_prompt(session, prompt)     # 첨부파일 정보를 질문에 덧붙임
+full_prompt = self._augment_prompt(session, prompt)     # 첨부파일 정보를 질문에 덧붙임(스킬 턴이면 맨 앞에 /스킬)
 agen = query(prompt=full_prompt, options=options)       # ← AI 실행 시작
 ait = agen.__aiter__()
 

@@ -484,6 +484,9 @@ export async function activate(context: vscode.ExtensionContext) {
         // 확장 자동 업데이트 — 서버가 게시한 vsix가 지금 설치본보다 새로우면 알린다.
         // 폴링하지 않는 이유: 접속·재접속마다 이 핸드셰이크가 오므로 그것으로 충분하다(ADR-0008).
         void updateNotifier.handleSessionInit(msg.payload);
+        // 설정 패널의 스킬 목록 — providers 게이트 **밖**에서(구 서버 판정은 skills 키의 부재). 던져도 아래를 막지 않는다.
+        try { settingsProvider.setSkillsFromServer(msg.payload || {}); }
+        catch (e) { logger.log(`설정 패널 스킬 반영 실패: ${e instanceof Error ? e.message : String(e)}`); }
         // session_init.config의 LLM_PROVIDERS + 기본 활성 프로바이더를 설정 webview에 전달
         const cfg = msg.payload.config || {};
         if (cfg.providers || cfg.LLM_PROVIDERS) {
@@ -526,6 +529,7 @@ export async function activate(context: vscode.ExtensionContext) {
         safeTranscript('onConnection', () => transcriptSync.onConnection(info, statusBar.isRunning()));
         statusBar.setConnected(info.connected);
         chatController.notifyConnection(info);
+        settingsProvider.setSkillsConnection(info.connected);
         // 연결이 끊기면(재연결·서버 종료) 이 세션이 시키던 위임 도구를 전부 중단한다.
         // 끊긴 뒤엔 서버가 tool_cancel을 보낼 수 없으므로 클라가 스스로 회수해야 한다 —
         // 안 하면 결과를 받을 사람이 없는 빌드/검색이 사용자 PC에서 계속 돈다.

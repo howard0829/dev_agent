@@ -471,7 +471,7 @@ export class SdkTranscriptSync {
      * 실제로 전송된 메시지. 제안은 내리고, 사용자가 직접 보냈으면 자동 이어가기 횟수를 0으로(D17 ③) —
      * 횟수는 "같은 원래 요청"에 대한 연속 자동 이어가기다. 새 턴이 시작됐으니 중단 표시도 지운다.
      */
-    noteUserMessage(auto: boolean, mode: string, prompt = ''): void {
+    noteUserMessage(auto: boolean, mode: string, prompt = '', skill = ''): void {
         this.deps.offerContinue?.(null);
         this.stopRequested = false;
         const c = this.conv;
@@ -482,8 +482,10 @@ export class SdkTranscriptSync {
             last_mode: mode, interrupted_by: '', interrupted_at: 0, auto_continue_count: c.autoCount,
         };
         // 대화의 첫 메시지가 목록의 제목이다(Phase 4) — 첫 줄만, 길면 자른다.
-        if (c.turnsSent === 1 && !auto && prompt.trim()) {
-            const first = prompt.trim().split(/\r?\n/)[0];
+        // 스킬로 시작한 대화는 `/이름 본문`으로 — 본문 없이 스킬만 보내도 제목이 비지 않고 무엇을 했는지 남는다.
+        const lead = skill ? `/${skill.slice(skill.indexOf(':') + 1)}` : '';
+        if (c.turnsSent === 1 && !auto && (prompt.trim() || lead)) {
+            const first = [lead, prompt.trim().split(/\r?\n/)[0]].filter(Boolean).join(' ');
             patch.title = first.length > TITLE_MAX ? first.slice(0, TITLE_MAX - 1) + '…' : first;
         }
         this.persist(c, patch);

@@ -28,7 +28,7 @@ import type { ContinueOffer } from '../transcript/sdk-transcript-sync';
 export interface TurnCounter {
     nextTurn(): number;
     confirmSent(turn: number): void;
-    noteUserMessage?(auto: boolean, mode: string, prompt?: string): void;
+    noteUserMessage?(auto: boolean, mode: string, prompt?: string, skill?: string): void;
     noteStopRequested?(): void;
 }
 
@@ -215,7 +215,7 @@ export class ChatController {
     private _startAutoTurn(offer: ContinueOffer): boolean {
         if (!this.lastConnectionInfo?.connected || !this.sessionReady || this.restoring) return false;
         const mode = offer.mode === 'chat' || offer.mode === 'agent' ? offer.mode : (this.currentMode || 'agent');
-        return this._sendUserPrompt(offer.prompt, mode, this.currentApp, true, true);
+        return this._sendUserPrompt(offer.prompt, mode, this.currentApp, { auto: true, direct: true });
     }
 
     private _broadcast(msg: WSMessage): void {
@@ -454,8 +454,9 @@ export class ChatController {
      * 사용자 메시지 전송 — webview의 `user_message`와 자동 이어가기(`auto`)가 같은 경로를 탄다.
      * @returns 실제로 전송됐는가
      */
-    private _sendUserPrompt(prompt: string, mode: 'agent' | 'chat', app: string, auto: boolean,
-                            direct = false): boolean {
+    private _sendUserPrompt(prompt: string, mode: 'agent' | 'chat', app: string,
+                            opts: { auto?: boolean; direct?: boolean; skill?: string } = {}): boolean {
+        const { auto = false, direct = false, skill } = opts;
         // 워크스페이스 폴더 없으면 ~/gtas_workspace 폴백 (자동 생성)
         const workspace = resolveWorkspace();
         const os = process.platform === 'win32' ? 'windows'
@@ -463,7 +464,7 @@ export class ChatController {
         this.currentMode = mode;
         // 보내기 **전에** 기록한다 — 서버의 첫 응답이 턴보다 먼저 버퍼에 닿으면 그
         // 응답은 턴 밖의 항목이 된다.
-        this.buffer.recordUser(prompt, mode, auto);
+        this.buffer.recordUser(prompt, mode, auto, skill);
         // 세션 기록 동기화의 턴 번호 — **실제로 전송된 메시지에만** 확정한다(설계 §06).
         const turn = this.turnCounter?.nextTurn();
         // 활성 파일 자동 첨부 폐지 — active_file은 항상 null(명시 직접 추가만 유지).
@@ -478,10 +479,12 @@ export class ChatController {
             this.attachedSnippets.map((s) => ({ ...s })),
             turn,
             auto,
+            // 스킬은 있을 때만 인자로 붙인다 — 스킬 없는 전송의 호출은 인자 목록까지 종전과 같다.
+            ...(skill ? [skill] : []),
         ) !== false;                       // 반환값이 없던 구현(테스트 스텁)은 성공으로 본다
         if (sent) {
             if (turn !== undefined) this.turnCounter?.confirmSent(turn);
-            this.turnCounter?.noteUserMessage?.(auto, mode, prompt);
+            this.turnCounter?.noteUserMessage?.(auto, mode, prompt, skill);
             this.setContinueOffer(null);
         } else if (direct && this.buffer.retractUser()) {
             // 확장이 스스로 보내려다 못 보냈다 — 아무 화면에도 그리지 않은 항목이다. 남기면 나중에 연
@@ -529,7 +532,10 @@ export class ChatController {
                 // 다른 webview)는 일반 메시지로 보낸다 — 이미 화면에 말풍선을 그렸으므로 버리지 않는다.
                 const auto = msg.auto === true && this.pendingAuto !== null;
                 if (msg.auto === true && !auto) this.log?.('자동 이어가기 응답이 늦게 왔다 — 일반 메시지로 보낸다');
-                this._sendUserPrompt(String(msg.prompt || ''), mode, msg.app || this.currentApp, auto);
+                // 스킬은 사용자가 보낸 메시지에만 싣는다 — **원본** auto면 버린다(늦게 와 일반 메시지로 강등된 auto
+                // 포함, skills-ui.html D13). 자동 이어가기가 스킬을 다시 돌리면 위임 도구의 부수효과가 반복된다.
+                const skill = msg.auto !== true && typeof msg.skill === 'string' && msg.skill ? msg.skill : undefined;
+                this._sendUserPrompt(String(msg.prompt || ''), mode, msg.app || this.currentApp, { auto, skill });
                 break;
             }
 

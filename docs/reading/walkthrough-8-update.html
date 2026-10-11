@@ -148,9 +148,10 @@ def _reject(reason, **kv):
 
 <div class="step">
   <span class="where">deepassist/ws/handler.py <span class="sym">· handshake</span>(5편에서 다룬 코드)</span>
-<pre><code>manifest = await _read_manifest_safely()
+<pre><code>manifest, _ = await asyncio.gather(_read_manifest_safely(), _refresh_skills_safely(self.skills))
 if manifest:
     init_payload["client_update"] = client_dist.update_payload(manifest)
+…                                              # (기본 스킬 목록 — 5편)
 await bridge.send(MT.SESSION_INIT, init_payload)</code></pre>
   <div class="say">
     <p>새 버전을 수 분 간격으로 확인하는 별도의 장치는 없다.

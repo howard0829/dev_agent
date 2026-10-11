@@ -513,6 +513,7 @@ export class WSClient {
         attachedSnippets: { file: string; start_line: number; end_line: number; text: string }[] = [],
         clientTurn?: number,
         auto: boolean = false,
+        skill?: string,
     ): boolean {
         if (!this.ws || !this.connected) {
             // 자동 이어가기는 사용자가 누른 것이 아니다 — 토스트로 "연결 안 됨"을 알리면 무엇이 실패했는지
@@ -565,6 +566,8 @@ export class WSClient {
                 attached_snippets: attachedSnippets,
                 ...(typeof clientTurn === 'number' ? { client_turn: clientTurn } : {}),
                 ...(auto ? { auto: true } : {}),
+                // 고른 스킬 id(skills-ui.html §08) — **값이 있을 때만** 싣는다. 스킬 없는 전송의 payload는 종전과 같다.
+                ...(skill ? { skill } : {}),
             },
         };
 

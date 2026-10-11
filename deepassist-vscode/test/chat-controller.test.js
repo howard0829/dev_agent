@@ -482,3 +482,50 @@ test('대화 전환 중에는 전송을 막고, 새 session_init이 풀어 준�
     const again = await openTab(ctl);
     assert.strictEqual(again.last('connection_state').payload.restoring, false);
 });
+
+// ── 스킬 (docs/design/skills-ui.html §10 · D9 · D13) ──
+// 음성 대조(2026-10-11): 구현 전 컨트롤러에서 첫째·셋째·넷째가 실패한다(11번째 인자·사본 필드·계수기 인자가 없다).
+// 둘째(auto면 버림)는 구현 전에도 통과한다 — 그때는 스킬을 아예 싣지 않았다. 그래서 판별력은 변이로 봤다:
+// `msg.auto !== true` 조건을 지운 버전에서 둘째가 실패한다.
+
+test('스킬 없는 전송은 sendPrompt 인자가 종전 그대로 10개다 — 스킬은 있을 때만 11번째로 붙는다', async () => {
+    const { ctl, ws } = setup();
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '질문', mode: 'agent' });
+    assert.strictEqual(ws.prompts[0].length, 10, '스킬 없는 호출의 인자 목록이 바뀌었다');
+    await tab.fire({ type: 'user_message', prompt: '이 파일', mode: 'agent', skill: 'deepassist:review' });
+    assert.strictEqual(ws.prompts[1].length, 11);
+    assert.strictEqual(ws.prompts[1][10], 'deepassist:review');
+    assert.strictEqual(ws.prompts[1][0], '이 파일', '본문은 그대로 — 슬래시는 서버가 붙인다');
+});
+
+test('스킬은 사용자 메시지에만 — 원본 auto면 버린다(늦게 와 일반 메시지로 강등된 auto 포함)', async () => {
+    const { ctl, ws } = setup();
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '이어서', mode: 'agent', auto: true, skill: 'deepassist:review' });
+    assert.strictEqual(ws.prompts[0].length, 10, '자동 이어가기가 스킬을 다시 돌리면 위임 도구 부수효과가 반복된다');
+    await tab.fire({ type: 'user_message', prompt: '', mode: 'agent', skill: 42 });
+    assert.strictEqual(ws.prompts[1].length, 10, '문자열이 아닌 값은 싣지 않는다');
+});
+
+test('스킬은 사본에 남는다 — 다시 연 탭이 말풍선 배지를 되살린다 · 스킬 없는 항목에는 필드가 없다', async () => {
+    const { ctl } = setup();
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '', mode: 'agent', skill: 'deepassist:review' });
+    ctl.postMessage({ type: 'agent_complete', payload: { response: '' } });
+    await tab.fire({ type: 'user_message', prompt: '일반', mode: 'agent' });
+    const users = [...replay(await openTab(ctl)).history, ...(replay(await openTab(ctl)).open?.entries || [])]
+        .filter((e) => e.kind === 'user');
+    assert.strictEqual(users[0].skill, 'deepassist:review');
+    assert.strictEqual(users[0].text, '');
+    assert.ok(!('skill' in users[1]), '스킬 없는 항목은 종전 모양 그대로');
+});
+
+test('턴 계수기에 스킬을 넘긴다 — 대화 제목이 /이름으로 남는다', async () => {
+    const { ctl } = setup();
+    const noted = [];
+    ctl.setTurnCounter({ nextTurn: () => 1, confirmSent() {}, noteUserMessage: (...a) => noted.push(a) });
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '본문', mode: 'agent', skill: 'deepassist:review' });
+    assert.deepStrictEqual(noted[0], [false, 'agent', '본문', 'deepassist:review']);
+});

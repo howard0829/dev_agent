@@ -102,6 +102,22 @@
   정책 고정은 `test/chat-group-lock.test.js`. 단위 테스트는 **우리가 무엇을 부르는가**까지다 —
   잠금이 실제로 파일을 다른 그룹으로 보내는지는 실제 VSCode에서만 확인된다(설계 §08 통합 실측).
 
+## ⚠ 불변식: 스킬 — `/` 팝업 · 입력창 앞 칩 (`webview/chat/` · ADR-0014)
+
+진입점은 채팅 입력창의 `/` **하나**다(드롭다운 기각). 설계: [`docs/design/skills-ui.html`](../docs/design/skills-ui.html) §07·§10.
+- ⚠ **팝업은 서버 카탈로그(`session_init.skills`)만 그린다** — 그리고 id 접두가 `deepassist:`·`mine:`인 것만. CLI 내장 스킬은
+  보이지 않고, 칩 없이 친 `/code-review`는 종전대로 평문으로 나간다(D14). `skills` 키가 **없으면 구 서버**다 — 팝업을 열지 않는다.
+- ⚠ **키 처리 순서를 바꾸지 말 것**(`handleSkillKey` — 기존 Enter 경로 **앞**): 팝업이 열려 있고 IME 조합 중이면 아무것도 하지
+  않는다(전송되지 않게) → 고를 행이 있으면 ↑↓·Enter·Tab·Esc → 팝업이 닫혀 있고 커서 맨 앞이면 Backspace가 칩을 `/이름`으로 되돌린다.
+  **빈 카탈로그는 Enter를 가로채지 않는다** — 스킬 0개 서버의 입력 동작·placeholder가 종전과 같아야 한다(`test/chat-skill-popup.test.js`).
+- ⚠ 칩은 **본문과 같은 규칙**으로 비운다 — `submitPrompt`가 `true`일 때만(D5). 쓸 수 없는 칩(`chipAvailability`)으로는 보내지 않는다.
+- ⚠ 말풍선 배지는 `.message-content`의 **형제**이고 **id 접두로만** 만든다 — 카탈로그를 보면 재생과 live가 갈린다.
+- ⚠ 칩은 textarea 스크롤을 따라 움직이고(`syncChipScroll`) 높이 재계산은 `resizeInput()` 하나다 — 고정 칩은 스크롤된 줄을 덮는다.
+- placeholder는 `updatePlaceholder()`만 쓴다(첫 `applyMode` 전에는 index.html의 정적 문구).
+- 확장: `user_message.skill`은 **있을 때만**(`ws-client.sendPrompt`의 마지막 인자) · **원본 `auto`면 버린다**(자동 이어가기가 스킬을
+  다시 돌리면 위임 도구 부수효과가 반복된다) · 버퍼 사용자 항목에 `skill?` · 설정 패널은 `skills_state`(보기 전용 — 여기서 고르지 않는다).
+- ⚠ 스킬 id 형식(`SKILL_ID_RE`)은 서버와 **복제**다 — `tests/test_skill_id_pair.py`가 대조한다.
+
 ## ⚠ 불변식: 세션 기록은 클라가 보존한다 (`src/transcript/`)
 
 서버가 복제해 보내는 SDK 세션 기록(`sdk_transcript_append`·`commit`)을 **확장 전역 저장소**

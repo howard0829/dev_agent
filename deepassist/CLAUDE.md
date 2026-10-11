@@ -73,6 +73,16 @@
   복원하면 이후 턴이 조용히 빠진다.
   ⚠ 복원 뒤 첫 턴의 중단 안내(`INTERRUPTED_TURN_NOTE`)에서 "상태를 먼저 확인하라"를 빼지 말 것 —
   위임 도구는 멱등하지 않다(ADR-0007). 고정: `tests/test_transcript_restore.py`.
+- `skills.py` — **운영자 기본 스킬 카탈로그 SSOT**(ADR-0014 · 설계 `docs/design/skills-ui.html`). 폴더 스캔·점검 등급·
+  `SkillCatalog`(`app.state` 소유, 불변 스냅샷 교체 · 재스캔은 비차단 잠금) · `build_catalog`(기동) · 점검 명령
+  `python -m deepassist.skills check`. 되돌리면 안 되는 것:
+  ⚠ **`plugins`는 스킬을 고른 턴에만** 싣는다(`orchestrator._plugins_option`) — 상시 탑재하면 스킬을 고르지 않은 사용자의
+  턴에 스킬 설명이 들어간다. `setting_sources=[]`는 그대로(2026-08-01). 스킬 없는 턴의 LLM 요청이 종전과 같음을 실서버로 대조했다.
+  ⚠ 카탈로그는 **서버 스캔으로만** 만든다 — CLI `init.skills`로 만들면 내장 스킬이 섞인다. 스킬 id는 `<네임스페이스>:<디렉토리 이름>`
+  (CLI 규칙 실측), frontmatter `name`이 다르면 오류로 뺀다. frontmatter의 ` #` 줄 끝 주석은 YAML처럼 버린다(CLI와 같게 읽기).
+  ⚠ 검증은 `run()`의 **바깥 `try` 안**(`_skill_rejection`) — 밖이면 조회 예외가 종료 통지 없이 턴을 죽인다. 캐시만 본다(루프 IO 금지).
+  ⚠ 슬래시는 프롬프트 **0번 위치**여야 디스패치된다 — 복원 뒤 첫 스킬 턴의 중단 안내는 system prompt로 옮긴다(`_build_options`).
+  고정: `tests/test_skills_catalog.py` · `test_skill_turn.py` · `test_skills_handshake.py` · `test_skill_id_pair.py`.
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_IDENTITY` + `DEEPASSIST_TOOL_GUIDE`). 제품 정체성
   각인 / 위임 도구 사용법·슬래시 경로·RAG 근거 규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에
   덧붙인다. ⚠ 정체성은 **preset `claude_code` + append**로만 덮는다 — preset을 교체하면 프리셋의
