@@ -67,7 +67,7 @@ Session
                                        "version": "1.0.28", "pair_code": "…"(ui만)}}
 ```
 
-- `protocol.py`에 `CHANNEL_HELLO`·`PAIR_RESULT`·`PAIR_CODE` **추가만**. 재사용 확장 `shared/protocol.py`와 1글자까지 일치.
+- `protocol.py`에 `CHANNEL_HELLO`·`PAIR_RESULT`·`PAIR_CODE` **추가만**. 확장 `ws-client.ts`의 타입과 1글자까지 일치.
 - `WSHandler.handle()`: accept → 신원 읽기 → **첫 프레임을 짧은 상한(예 3s)으로 기다린다.** hello면 역할대로, 아니면(구버전 VSIX가 `workspace_metadata`/`ping`부터 보냄) **legacy=both**로 간주하고 그 프레임을 정상 루프로 넘긴다. 상한 초과도 legacy.
 - 역할별 수신 루프 분기표:
 
@@ -134,7 +134,7 @@ client/
 ```
 
 - **1차 커밋은 순수 이동**(로직 0 변경). `git mv`로 이력 보존. `build_client.sh`·`esbuild.js`·`tsconfig` 경로만 갱신. vsix를 빌드해 **이동 전과 같은 파일 목록·동작**인지 확인(음성 대조: 이동 전 vsix로 같은 시나리오).
-- `deepassist-vscode/`는 `client/vscode`로 이름이 바뀐다 → `CLAUDE.md`·`README.md`·`deepassist-vscode/CLAUDE.md` 경로 언급 전부 갱신(확산 표 "클라 배포" 행 포함). ⚠ 형제 리포 `../dev_agent_client` 재사용 계약 문구도 함께.
+- `deepassist-vscode/`는 `client/vscode`로 이름이 바뀐다 → `CLAUDE.md`·`README.md`·`deepassist-vscode/CLAUDE.md` 경로 언급 전부 갱신(확산 표 "클라 배포" 행 포함).
 
 ### 4.2 core에서 VSCode를 떼어내기
 

@@ -175,7 +175,7 @@ code --install-extension deepassist-vscode/<파일>.vsix
 - **기본 접속 주소는 `.env`의 `GTAS_SERVER_URL`을 `build_client.sh`가 vsix에 구워 넣은 값**이다.
   확장 소스에 IP를 하드코딩하지 말 것 — **배포 서버가 바뀌면 이 값을 고치고 다시 빌드**한다.
   우선순위: `gtas.serverUrl` > 클라 환경변수 `GTAS_SERVER_URL` > 빌드 주입값.
-- 명령/뷰/설정 ID는 재사용 원본(`../dev_agent_client/g-tas-vscode`)의 `gtas.*`로 남아 있다.
+- 명령/뷰/설정 ID는 `gtas.*`로 남아 있다.
 - 설치 후 webview 캐시 때문에 **Reload Window**가 필요할 수 있다.
 - `build_client.sh`는 버전을 올리지 않는다. 확장을 수정했으면 `deepassist-vscode/package.json`의
   `version`을 직접 올려야 재설치가 업데이트로 인식된다.

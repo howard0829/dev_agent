@@ -940,7 +940,6 @@ fileColumn():
     <h3>확산(ripple)</h3>
     <ul class="plain">
       <li><b>서버 무관</b> — <code>protocol.py</code>·<code>CLIENT_TOOL_NAME</code> 변경 없음. <code>__version__</code>만 짝지어 올린다.</li>
-      <li><b>재사용 코드</b> — 형제 리포 <code>../dev_agent_client/g-tas-vscode</code>에 반영할지 결정한다.</li>
       <li>구현 확정 후 <code>deepassist-vscode/CLAUDE.md</code>에 불변식을 추가한다: “채팅 표면은 <b>에디터 패널 하나</b>이고 여는 경로는 <code>ChatPanelProvider.reveal()</code>뿐이다”, “transcript의 사본은 <code>TranscriptBuffer</code>다 — webview DOM은 그 렌더일 뿐이다”, “live와 리플레이는 <b>같은 <code>dispatch()</code></b>를 돈다 — 재생 모드 표 밖에서 갈라지면 안 된다”, “재생이 끝난 webview는 처음부터 열려 있던 webview와 <b>같은 상태</b>다 — 합류 여부를 기억하는 플래그를 두지 않는다”.</li>
     </ul>
   </section>
@@ -966,7 +965,6 @@ fileColumn():
           <tr><td><b>승인 카드 문구와 서버 동작의 불일치</b> (기존 동작)</td><td><b>관측만 — 범위 밖.</b> 카드는 “N초 무응답 시 자동 승인”을 말하고 <code>timeout_seconds</code>가 없으면 120초를 센다. 서버 <code>_make_can_use_tool</code>은 <code>timeout_seconds</code>를 보내지 않고, <code>config.TOOL_MAX_TIMEOUT</code> 뒤에 <b>거부</b>한다. 승인 게이트를 실사용으로 켜기 전에 맞춰야 한다.</td></tr>
           <tr><td><b>복원되는 탭의 <code>viewType</code>에 <code>gtas.chatPanel</code>이 포함되는가</b></td><td><b>확인</b>(VSCode 1.122). 값은 <code>mainThreadWebview-gtas.chatPanel</code>이다. Phase 1의 파일 열기 컬럼 회피도 같은 가정에 기대고 있었다.</td></tr>
           <tr><td><b>턴 실행 여부의 출처가 둘</b></td><td><b>수용.</b> §05. 어긋남이 관측되면 상태바가 버퍼를 읽는 쪽으로 합친다.</td></tr>
-          <tr><td><b>형제 리포 반영</b></td><td><b>미정.</b> 이 작업 환경에는 <code>../dev_agent_client/g-tas-vscode</code>가 없어 대조하지 못했다.</td></tr>
           <tr><td><b>자동 열기 자체의 노브</b> — <code>gtas.autoOpenEditedFiles</code></td><td><b>보류</b>(초판에서 이월). Write/Edit <b>하나마다</b> 문서를 연다 — 서브에이전트가 20개 파일을 고치면 화면이 계속 요동친다.</td></tr>
           <tr><td><b>P1 실측</b> — <code>focusFileColumn()</code>이 <b>없는 그룹</b>으로 focus할 때 그룹이 생기는가</td><td><b>해소</b>(2026-10-10 실측, VSCode 1.137) — 그룹이 생긴다. 채팅이 유일 그룹이어도 <code>git.openChange</code>는 채팅을 덮지 않는다.</td></tr>
         </tbody>

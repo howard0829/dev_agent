@@ -1,8 +1,7 @@
 """WebSocket 프로토콜 — 메시지 타입.
 
-기존 VSCode 확장을 재사용하므로, 확장이 기대하는 `dev_agent_client`의
-protocol.py 필드명과 **동일**해야 한다. 여기서는 DeepAssist가 실제로 쓰는
-부분집합만 정의한다. 와이어 포맷: {"type": <str>, "payload": <dict>}.
+확장 `deepassist-vscode/src/connection/ws-client.ts`의 메시지 타입과 필드명이
+**동일**해야 한다. 와이어 포맷: {"type": <str>, "payload": <dict>}.
 """
 
 from __future__ import annotations

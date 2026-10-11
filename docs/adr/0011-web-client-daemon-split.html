@@ -610,7 +610,7 @@ glob)와 변경 감지 하나만으로 성립한다. 다음 둘은 <b>가능하�
   <tr><td><code>main.py</code></td><td>정적 웹 UI 서빙 · 페어링 레지스트리를 <code>app.state</code>에 · 데몬 배포본 엔드포인트</td></tr>
   <tr><td><code>protocol.py</code></td><td>신규 타입 <b>추가만</b>: <code>pair_request/pair_result</code> ·
       <code>workspace_open/workspace_opened</code> · <code>channel_hello</code> · <code>file_changed</code>(데몬
-      변경 감지 → 편집기 리로드). 재사용 확장 <code>../dev_agent_client/shared/protocol.py</code>와 1글자까지 일치</td></tr>
+      변경 감지 → 편집기 리로드). 확장 <code>ws-client.ts</code>의 타입과 1글자까지 일치</td></tr>
   <tr><td><code>config.py</code></td><td>페어링 코드 TTL · TLS 인증서 경로 · 게이트 on/off(이행기 롤백용) — 전부 여기가 SSOT.
       디렉토리 URL은 <b>서버에 두지 않는다</b>(조회는 클라 몫, 빌드 주입 <code>GTAS_DIRECTORY_URL</code>)</td></tr>
   <tr><td><code>client/core</code>(신설)</td><td><code>tool-executor</code> 추출 · <code>resolvePath</code> 경계 검사(realpath) ·

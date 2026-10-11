@@ -3,10 +3,9 @@
 > 세션 스코프 컨텍스트. 전체 지도는 [`docs/module-map.md`](../docs/module-map.md), 파급 규칙은
 > 루트 [`CLAUDE.md`](../CLAUDE.md) "변경 시 확산" 표.
 
-## ⚠ 재사용 코드 — 수정 전 계약 먼저 확인
+## ⚠ 수정 전 계약 먼저 확인
 
-이 확장은 형제 리포 **`../dev_agent_client/g-tas-vscode`를 그대로 가져온 재사용 코드**다. 명령/뷰/설정
-ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **서버와의 계약이 이 모듈의 존재 이유**다.
+명령/뷰/설정 ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist), **서버와의 계약이 이 모듈의 존재 이유**다.
 확장 내부 로직을 바꾸기 전에 서버 `protocol.py`·`CLIENT_TOOL_NAME`과의 호환을 먼저 확인할 것.
 
 ## 책임
@@ -663,7 +662,7 @@ URI가 아닌 값(`type="checkbox"`)이 그래서 지워졌다. 면제는 `ADD_U
 ./build_client.sh --no-publish   # 게시 없이 vsix만
 ```
 ⚠ **게시가 기본 동작이다** — 옵션 없이 빌드만 해도 그 서버 사용자 전원에게 알림이 나간다.
-빌드는 형제 리포로 폴백 가능(`EXT_DIR`로 대상 지정). 서버 계약 변경과 짝지어 검증할 것.
+서버 계약 변경과 짝지어 검증할 것.
 
 ### ⚠ `package.json`의 `version`은 이제 **배포 조건**이다 (`src/update/`)
 

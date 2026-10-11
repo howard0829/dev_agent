@@ -929,7 +929,7 @@
         </tbody>
       </table>
     </div>
-    <p><b>0단계 남은 일</b> — 운영 서버에서 같은 하네스를 <code>--use-server-env --model &lt;LiteLLM model_name&gt;</code>로 돌린다(S1 서버 경로 · S8 · S13 운영 모델). 그 결과로 D17 ⑤의 서버 노브 기본값을 확정하고 ADR을 기안한다.</p>
+    <p><b>0단계 남은 일</b> — 운영 서버에서 같은 하네스를 <code>--use-server-env --model &lt;LiteLLM model_name&gt;</code>로 돌린다(S1 서버 경로 · S8 · S13 운영 모델). 그 결과로 D17 ⑤의 서버 노브 기본값을 확정한다. ADR은 먼저 기안했다(<a href="../adr/0013-client-owned-transcript.html">ADR-0013</a>, 2026-10-11) — 이 측정이 그 ADR의 남은 조건이다.</p>
 
     <div class="callout">
       <p class="ct">확인한 것과 확인하지 못한 것</p>
@@ -947,11 +947,11 @@
       <table>
         <thead><tr><th>단계</th><th>내용</th><th>끝났다는 기준</th></tr></thead>
         <tbody>
-          <tr><td><b>0 · 실측</b></td><td>S1–S8과 S12를 하네스 스크립트(<code>tools/harness/transcript_phase0.py</code>)로 잰다. 코드 변경 없음. <b>로컬 실측 완료(2026-10-10, §12 결과)</b> — 운영 서버 재측정이 남았다. 결과를 이 문서 §12에 적고 ADR을 기안한다(번호는 기안 시점의 다음 빈 번호 — 지금은 0013).</td><td>S4·S6·S12의 참·거짓이 확인됨. 상한 기본값 확정</td></tr>
+          <tr><td><b>0 · 실측</b></td><td>S1–S8과 S12를 하네스 스크립트(<code>tools/harness/transcript_phase0.py</code>)로 잰다. 코드 변경 없음. <b>로컬 실측 완료(2026-10-10, §12 결과)</b> — 운영 서버 재측정(S1 서버 경로 · S8 · S13 운영 모델 · S9~S11 운영망)이 남았다. 결정은 <a href="../adr/0013-client-owned-transcript.html">ADR-0013</a>으로 기안했다(2026-10-11) — 자동 이어가기 기본값은 운영 S13 결과로 다시 정한다(그 ADR의 남은 조건).</td><td>S4·S6·S12의 참·거짓이 확인됨. 상한 기본값 확정</td></tr>
           <tr><td><b>1 · 동기화</b></td><td>서버 <code>TranscriptSync</code>(턴 도중 동기화 포함, D13), 클라 저장소, 보존 정책(D16), 핸드셰이크 필드, <code>client_turn</code>과 <code>sendPrompt</code> 반환값. 끊긴 동안 전송 차단(D15). 기능 미지원 경우의 어긋남 안내. <code>ws_max_size</code> 명시. <b>구현 완료(2026-10-10, v1.0.32, §21)</b> — 서버 노브는 2026-10-11부터 기본 켬(§27).</td><td>턴마다 클라 파일이 서버 파일과 바이트 단위로 같다. 턴 도중 끊어도 클라 파일이 서버 파일의 앞부분과 같다. S9 통과. <code>SYNC=0</code>에서 기존과 동작이 같다</td></tr>
-          <tr><td><b>2 · 복원</b></td><td><code>SessionRegistry</code>, 복원 상태 기계, 클라 자동 복원 절차와 복원 중 전송 차단, 중단 안내와 자동 이어가기·안전장치·제안(D14·D17), 4409, resume 실패 처리, 만료 스풀 안내.</td><td><b>목적 수용 기준</b>: 파일을 고치는 턴 도중 네트워크를 끊고 다시 붙이면 <b>사용자 조작 없이</b> 복원되고 자동으로 이어가며, 모델이 같은 수정을 반복하지 않고 작업을 마친다(S13). 안전장치 ①~⑦이 각각 자동 실행을 막는다. 두 대 동시 접속에서 서로의 파일이 지워지지 않는다</td></tr>
-          <tr><td><b>3 · 재시작 후 이어가기</b></td><td>화면 사본을 디스크에 저장하고 기동 시 되살린다. 활성 대화를 <code>workspaceState</code>에 둔다.</td><td>VSCode를 닫았다 열어 화면과 맥락이 함께 돌아온다. ⚠ 착수 조건: 같은 워크스페이스를 연 두 창이 같은 활성 대화를 쥐지 않도록 창 간 잠금(lease)을 먼저 설계한다 — 없으면 서로를 4409로 퇴거하는 순환이 된다(§18 P10). <b>설계·구현 완료(2026-10-11, v1.0.34, §24)</b> — 실제 VSCode 재기동 확인은 남았다</td></tr>
-          <tr><td><b>4 · 목록 UI</b> (선택)</td><td>저장된 대화 목록에서 골라 이어가기.</td><td><b>구현 완료(2026-10-11, v1.0.36, §27)</b> — 실제 VSCode에서의 목록·전환 확인은 남았다</td></tr>
+          <tr><td><b>2 · 복원</b></td><td><code>SessionRegistry</code>, 복원 상태 기계, 클라 자동 복원 절차와 복원 중 전송 차단, 중단 안내와 자동 이어가기·안전장치·제안(D14·D17), 4409, resume 실패 처리, 만료 스풀 안내. <b>구현 완료(2026-10-10, v1.0.33, §22)</b> — 실서버 실측으로 재시작 후 복원(바이트 동일 · 모델 기억)과 다중 접속·퇴거를 확인했다(§28). S13은 로컬 haiku에서만 쟀다(중복 0/5) — 운영 모델 측정이 남았다.</td><td><b>목적 수용 기준</b>: 파일을 고치는 턴 도중 네트워크를 끊고 다시 붙이면 <b>사용자 조작 없이</b> 복원되고 자동으로 이어가며, 모델이 같은 수정을 반복하지 않고 작업을 마친다(S13). 안전장치 ①~⑦이 각각 자동 실행을 막는다. 두 대 동시 접속에서 서로의 파일이 지워지지 않는다</td></tr>
+          <tr><td><b>3 · 재시작 후 이어가기</b></td><td>화면 사본을 디스크에 저장하고 기동 시 되살린다. 활성 대화를 <code>workspaceState</code>에 둔다.</td><td>VSCode를 닫았다 열어 화면과 맥락이 함께 돌아온다. ⚠ 착수 조건: 같은 워크스페이스를 연 두 창이 같은 활성 대화를 쥐지 않도록 창 간 잠금(lease)을 먼저 설계한다 — 없으면 서로를 4409로 퇴거하는 순환이 된다(§18 P10). <b>설계·구현 완료(2026-10-11, v1.0.34, §24)</b> — 실제 VSCode에서 정상 종료·턴 도중 종료·강제 종료 뒤 재기동을 확인했다(§28). 같은 폴더를 연 두 창은 VSCode가 허용하지 않아 재현하지 못했고, 다른 폴더 창에서 잠금이 대화를 넘기지 않는 것만 확인했다</td></tr>
+          <tr><td><b>4 · 목록 UI</b> (선택)</td><td>저장된 대화 목록에서 골라 이어가기.</td><td><b>구현 완료(2026-10-11, v1.0.36, §27)</b> — 실제 VSCode의 QuickPick으로 새 대화·전환·삭제·새로고침 정책(삭제·보관)을 확인했다(§28). 휴지통 버튼 클릭은 자동화하지 못해 같은 함수를 직접 불러 확인했다</td></tr>
         </tbody>
       </table>
     </div>
@@ -966,7 +966,7 @@
       <table>
         <thead><tr><th>바꾸는 것</th><th>함께 확인할 곳</th></tr></thead>
         <tbody>
-          <tr><td>와이어 타입 7종 + 필드 3개</td><td><code>deepassist/protocol.py</code> · 형제 리포 <code>../dev_agent_client/shared/protocol.py</code> · 확장 <code>ws-client.ts</code>의 타입 목록. 이름이 1글자만 달라도 조용히 무시된다</td></tr>
+          <tr><td>와이어 타입 7종 + 필드 3개</td><td><code>deepassist/protocol.py</code> · 확장 <code>ws-client.ts</code>의 타입 목록. 이름이 1글자만 달라도 조용히 무시된다</td></tr>
           <tr><td>클라 변경 전반</td><td><code>package.json</code> version 상향 → 서버 <code>deepassist/__init__.py</code>의 <code>__version__</code> 정렬(<code>tests/test_version_alignment.py</code>)</td></tr>
           <tr><td>서버 노브</td><td><code>.env.sample</code> · <code>config.py</code> · <code>README.md</code>. <code>.env.sample</code>에 "같은 <code>AGENT_CWD</code>를 쓰는 서버 인스턴스는 하나"라는 기동 시 정리의 전제(O5)를 적는다</td></tr>
           <tr><td>회수 범위</td><td><code>deepassist/ws/CLAUDE.md</code>의 회수 표와 "세션 id는 두 집합" 절 · <code>tests/test_session_release.py</code></td></tr>
@@ -1206,7 +1206,7 @@
       <li>D15의 "연결됨" 판단에 <code>session_init</code>도 쓴다 — 서버와 연결된 뒤에만 오는 메시지이고, 다시 연 탭의 스냅샷 재생에서는 같은 동기 절차 안에서 실제 <code>connection_state</code>가 곧바로 바로잡는다.</li>
       <li>확장과 webview 사이의 경합으로 전송이 실패하면 턴 번호를 쓰지 않고, 버퍼의 열린 턴을 끊김으로 닫고 webview에 연결 끊김을 알린다(서버가 모르는 턴이 영원히 실행 중으로 남지 않게).</li>
     </ul>
-    <p><b>남은 것</b> — 운영 서버에서 S9 재측정과 0단계 남은 항목(S1 서버 경로·S8·S13) · 그 뒤 서버 노브를 켠다. 형제 리포 <code>../dev_agent_client/shared/protocol.py</code>와의 필드명 대조는 이 환경에 그 리포가 없어 하지 못했다. 동기화 로그 읽는 법(<code>docs/observability/</code>)은 2단계 복원과 함께 쓴다.</p>
+    <p><b>남은 것</b> — 운영 서버에서 S9 재측정과 0단계 남은 항목(S1 서버 경로·S8·S13) · 그 뒤 서버 노브를 켠다. 동기화 로그 읽는 법(<code>docs/observability/</code>)은 2단계 복원과 함께 쓴다.</p>
   </section>
 
   <section id="s22">
@@ -1240,7 +1240,7 @@
       <li>복원 결과 대기 상한(<code>RESTORE_WAIT_MS</code>)은 60초다. 서버가 옛 연결 정리를 최대 25초(<code>EVICT_TIMEOUT</code>) 기다린 뒤 파일을 쓰기 때문이다. 기다리는 중에 끊기면 곧바로 기다림을 끝내되 <b>대화는 닫지 않는다</b> — 다음 재접속이 같은 기록으로 다시 복원한다(§23에서 바꿨다).</li>
       <li>이어가기 제안은 버퍼가 아니라 <code>ChatController</code>가 들고 ready 때 보낸다(분류표에는 스냅샷으로 올렸다). 저장본은 언제나 <code>auto: false</code>다 — 다시 연 탭이 자동 전송을 반복하지 않게.</li>
     </ul>
-    <p><b>남은 것</b> — 확장 호스트에서의 수동 확인(재접속 → 복원 표시 → 자동 이어가기 말풍선, 4409 퇴거 시 옛 창의 안내)은 하지 않았다. <code>extension.ts</code>의 배선 순서(<code>onConnection</code>이 상태 표시줄보다 먼저 · <code>onSessionInit</code>이 <code>session_init</code> 전달보다 먼저)는 단위 테스트가 덮지 않는다. 운영 모델(LiteLLM 경유)에서 중단 안내(S13)·운영 서버 S9 재측정·형제 리포 <code>shared/protocol.py</code> 대조도 남아 있다. 서버 노브 <code>DEEPASSIST_TRANSCRIPT_SYNC</code>·<code>DEEPASSIST_TRANSCRIPT_RESTORE</code>는 기본 꺼짐이다.</p>
+    <p><b>남은 것</b> — 확장 호스트에서의 수동 확인(재접속 → 복원 표시 → 자동 이어가기 말풍선, 4409 퇴거 시 옛 창의 안내)은 하지 않았다. <code>extension.ts</code>의 배선 순서(<code>onConnection</code>이 상태 표시줄보다 먼저 · <code>onSessionInit</code>이 <code>session_init</code> 전달보다 먼저)는 단위 테스트가 덮지 않는다. 운영 모델(LiteLLM 경유)에서 중단 안내(S13)·운영 서버 S9 재측정도 남아 있다. 서버 노브 <code>DEEPASSIST_TRANSCRIPT_SYNC</code>·<code>DEEPASSIST_TRANSCRIPT_RESTORE</code>는 기본 꺼짐이다.</p>
   </section>
 
   <section id="s23">
@@ -1269,7 +1269,7 @@
       </table>
     </div>
     <p><b>실측(로컬, 실행 엔진만 가짜)</b> — 8명이 24MB씩 동시에 복원해도 루프 지연 최대 2.2ms · 앱 ping 왕복 최대 3.4ms. 같은 사번 퇴거 · 다른 사번/사번 없음 거절 · 턴 뒤 복원 거절 · 연결 종료 뒤 회수 모두 통과. S10(퇴거→detach): 얼어붙은 옛 클라 0.5초(수정 전 10초 <code>busy</code>), 그동안 ping 정상.</p>
-    <p><b>남은 것</b> — 실제 SDK <code>aclose</code>를 낀 퇴거 시간과 운영망 S9·S10은 운영 서버에서 재야 한다. 이 버전 미만의 인스턴스와 <code>AGENT_CWD</code>를 공유하면 인스턴스 잠금이 그쪽을 보호하지 못한다(.env.sample 전제). 확장 호스트에서의 수동 확인과 형제 리포 <code>shared/protocol.py</code> 대조는 §22 그대로 남아 있다.</p>
+    <p><b>남은 것</b> — 실제 SDK <code>aclose</code>를 낀 퇴거 시간과 운영망 S9·S10은 운영 서버에서 재야 한다. 이 버전 미만의 인스턴스와 <code>AGENT_CWD</code>를 공유하면 인스턴스 잠금이 그쪽을 보호하지 못한다(.env.sample 전제). 확장 호스트에서의 수동 확인은 §22 그대로 남아 있다.</p>
   </section>
 
   <section id="s24">
@@ -1366,7 +1366,7 @@
       </table>
     </div>
     <p><b>그대로 둔 것</b> — 노브를 꺼도 모든 사용자에게 보이는 변화 둘(재접속 뒤 "맥락 초기화" 카드 · 끊긴 동안 전송 차단)은 설계 결정(§08 · D15)이다. 4409 퇴거가 재연결 시도 횟수에 1을 더하는 것은 열림에서 0으로 돌아가 효과가 없어 고치지 않았다.</p>
-    <p><b>남은 것</b> — 실제 VSCode 재기동 · 운영 서버의 실제 SDK 퇴거 시간 · 형제 리포 <code>../dev_agent_client</code>가 이 환경에 없어 <code>shared/protocol.py</code> 대조를 하지 못했다(필드명 대조는 이 리포 안의 서버·확장 사이에서만 했다 — 7종+abort 모두 일치). 기동 정리의 나이 조건 제거와 확장의 <code>safeTranscript</code>·<code>gtas.stop</code> 배선은 단위 테스트가 덮지 않는다.</p>
+    <p><b>남은 것</b> — 실제 VSCode 재기동 · 운영 서버의 실제 SDK 퇴거 시간 · 서버 <code>protocol.py</code>와 확장 <code>ws-client.ts</code>의 필드명은 7종+abort 모두 일치했다. 기동 정리의 나이 조건 제거와 확장의 <code>safeTranscript</code>·<code>gtas.stop</code> 배선은 단위 테스트가 덮지 않는다.</p>
   </section>
 
   <section id="s27">
@@ -1424,7 +1424,7 @@
     </div>
     <p><b>범위 밖에서 함께 고친 것</b> — ① byok 인증: <code>build_agent_env</code>가 지운 키가 SDK 병합(<code>{**os.environ, **options.env}</code>)으로 되살아나 게이트웨이 키가 늘 실렸다. 의도대로 정말 지우면 로그인 없는 계정에서 CLI가 "Not logged in"으로 거절함을 실측했다 — 운영 vLLM은 그 누출로 돌고 있었다. 그래서 운영에서 실제로 나가던 값을 명시했다(실측 헤더 수정 전과 같음, ADR-0002 갱신 절). ② RAG: <code>--db</code> 없는 구축이 <code>KNOWLEDGE_BASE_DIR</code>를 무시했다 — 경로 규칙을 <code>rag/config.py</code> 하나로.</p>
     <p><b>관찰(결함 아님)</b> — CLI는 턴이 끝난 뒤 메타데이터 줄(<code>last-prompt</code>·<code>cost-state</code> 등)을 commit 뒤에 쓴다. 마지막 턴의 그 꼬리는 연결이 끝날 때 클라 사본에 없고 다음 턴에 따라온다. 꼬리 없는 사본으로도 복원·기억은 정상이었다(서버·VSCode 실측 모두).</p>
-    <p><b>남은 것</b> — 운영 LiteLLM·운영 모델 경로(S1·S8·S13·S9~S11) · webview DOM 렌더 · QuickPick 휴지통 버튼 클릭 · 같은 폴더 두 창(VSCode가 허용하지 않음) · 서버 강제 종료 · Windows·Linux 클라(잠금이 하드 링크에 기댄다) · 형제 리포 <code>shared/protocol.py</code> 대조. 새로고침 보관 경로의 <code>waitForCommit</code> 배선은 <code>extension.ts</code>라 단위 테스트가 덮지 않는다.</p>
+    <p><b>남은 것</b> — 운영 LiteLLM·운영 모델 경로(S1·S8·S13·S9~S11) · webview DOM 렌더 · QuickPick 휴지통 버튼 클릭 · 같은 폴더 두 창(VSCode가 허용하지 않음) · 서버 강제 종료 · Windows·Linux 클라(잠금이 하드 링크에 기댄다). 새로고침 보관 경로의 <code>waitForCommit</code> 배선은 <code>extension.ts</code>라 단위 테스트가 덮지 않는다.</p>
   </section>
 
   <footer>

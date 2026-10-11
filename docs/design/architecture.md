@@ -161,7 +161,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 
 ## 7. WebSocket 프로토콜 ↔ Agent SDK 이벤트 매핑
 
-기존 `shared/protocol.py`를 유지하고, DeepAssist가 아래처럼 번역한다.
+전신의 프로토콜을 이어받아 `deepassist/protocol.py`에 두고, DeepAssist가 아래처럼 번역한다.
 
 | Agent SDK (yield/callback) | UI 프로토콜 메시지 | 비고 |
 |---|---|---|

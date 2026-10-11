@@ -525,7 +525,7 @@ CREATE TABLE user_last_activity (user_hash TEXT PRIMARY KEY, last_seen_at INTEGE
 
 | 바꾸는 것 | 함께 확인/수정할 곳 |
 |---|---|
-| **인증 계약**(`auth`·`auth_refresh` 메시지, close code 4401) | `protocol.py` → **`../dev_agent_client/shared/protocol.py` 동기화 필수** · `ws/handler.py`(accept 전 게이트) · `ws-client.ts`(헤더·4401 처리) · `auth.ts`(SecretStorage) · **`deepassist-vscode/package.json` version 상향** |
+| **인증 계약**(`auth`·`auth_refresh` 메시지, close code 4401) | `protocol.py` · `ws/handler.py`(accept 전 게이트) · `ws-client.ts`(헤더·4401 처리) · `auth.ts`(SecretStorage) · **`deepassist-vscode/package.json` version 상향** |
 | **인증 설정** | `.env(.sample)` → `config.py` SSOT (`DEEPASSIST_AUTH_MODE`·`DEEPASSIST_TOKEN_DB`·`DEEPASSIST_TOKEN_TTL_DAYS`·`DEEPASSIST_USER_HASH_SALT`) · `README.md` |
 | **텔레메트리 설정** | `config.py`(`DEEPASSIST_TELEMETRY_LEVEL`·`DEEPASSIST_ANALYTICS_DB`) · 확장 `gtas.telemetry.enabled` · `.env.sample` |
 | **LiteLLM 귀속 헤더** | `orchestrator._build_options()`의 `env=` · 외부 LiteLLM `config.yaml`(`model_info` 단가·`callbacks`) |

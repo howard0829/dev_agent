@@ -589,7 +589,7 @@
     function renderAppSwitcher() {
         const container = $('app-switcher');
         // 앱 카탈로그는 서버가 session_init.apps로 내려줄 때만 존재한다. **DeepAssist 서버는 이
-        // 필드를 보내지 않는다**(다중 앱은 형제 리포 g-tas의 개념 — 서버 handler의 session_init은
+        // 필드를 보내지 않는다**(다중 앱은 전신 g-tas의 개념 — 서버 handler의 session_init은
         // config만 담는다). 즉 이 목록은 항상 비어 있는데, 예전엔 그때 "앱 정보 없음" 안내를
         // 렌더해 **없는 기능의 부재를 헤더에 상시 노출**했다. 보여줄 카드가 없으면 영역 자체를
         // 접는다(빈 그리드가 남기는 레이아웃 gap까지 제거). 서버가 apps를 보내기 시작하면

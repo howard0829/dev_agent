@@ -187,7 +187,7 @@ SDK 전송 계층이 그것을 누적하다 상한(`config.SDK_MAX_BUFFER_BYTES`
   설정과 단절된다(트랜스크립트 위치는 그대로). `_pin_claude_config_dir()`가 import 시점에 상속값을
   제거하고 같은 절대경로를 `config.CLAUDE_CONFIG_DIR`로 계산해 **회수에만** 쓴다.
   경위: `memory/trouble_shootings/core-infra.md`.
-- `protocol.py` — 와이어 계약(`MessageType`). 재사용 확장의 `shared/protocol.py`와 **필드명 완전 일치**.
+- `protocol.py` — 와이어 계약(`MessageType`). 확장 `ws-client.ts`의 메시지 타입과 **필드명 완전 일치**.
 - `llm/` — **LLM 프로바이더 추상화**(ADR-0003). `registry.py`가 프로바이더 SSOT이고
   `config.llm_providers()`가 여기서 파생한다. `base.py`의 `resolve()`를 연결 테스트와 실행이
   공유하므로 "테스트는 통과하는데 실행은 다른 데로"가 생기지 않는다. 규칙은 항목마다 다르다

@@ -298,7 +298,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 
 <!-- ============ 5 ============ -->
 <h2 id="protocol">5. WebSocket 프로토콜</h2>
-<p>와이어 포맷: <code>{"type": &lt;str&gt;, "payload": &lt;dict&gt;}</code>. 정의는 <code>deepassist/protocol.py</code>의 <code>MessageType</code>. 재사용 확장 <code>../dev_agent_client/shared/protocol.py</code>와 필드명이 <b>완전 일치</b>해야 한다.</p>
+<p>와이어 포맷: <code>{"type": &lt;str&gt;, "payload": &lt;dict&gt;}</code>. 정의는 <code>deepassist/protocol.py</code>의 <code>MessageType</code>. 확장 <code>ws-client.ts</code>의 메시지 타입과 필드명이 <b>완전 일치</b>해야 한다.</p>
 <div class="scroll"><table>
 <tr><th>방향</th><th>메시지</th><th>용도</th></tr>
 <tr><td>클라 → 서버</td><td><code>user_message</code></td><td>프롬프트 + workspace·os·provider_config·attached_paths/snippets</td></tr>
@@ -464,7 +464,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 <p><b>값·계약은 SSOT 한 곳</b>(<code>config.py</code> 또는 <code>.env</code>)에 두고 나머지는 참조한다. 아래 계약의 형태를 바꾸면 다른 도메인이 조용히 깨지므로 <b>변경 시 확산</b>(루트 <code>CLAUDE.md</code> 표)이 필수다.</p>
 <div class="scroll"><table>
 <tr><th>계약</th><th>정의 위치</th><th>함께 확인/수정할 곳</th></tr>
-<tr><td>와이어 프로토콜</td><td><code>protocol.MessageType</code></td><td>재사용 확장 <code>../dev_agent_client/shared/protocol.py</code> + 확장 src (필드명 1글자도 불일치 금지)</td></tr>
+<tr><td>와이어 프로토콜</td><td><code>protocol.MessageType</code></td><td>확장 <code>ws-client.ts</code> 타입 + 확장 src (필드명 1글자도 불일치 금지)</td></tr>
 <tr><td>설정 SSOT</td><td><code>config.py</code></td><td>포트·타임아웃·모델명·도구 목록. <code>.env(.sample)</code>·<code>start.sh</code>·README</td></tr>
 <tr><td>도구 계약</td><td><code>config.CLIENT_TOOL_NAME</code>·<code>DELEGATED_TOOLS</code></td><td>도구 추가/삭제 = <b>config + tools/delegated.py + orchestrator allowed + prompts.py 4~5곳 한 세트</b></td></tr>
 <tr><td>브리지 API</td><td><code>AsyncBridge</code></td><td><code>request/resolve/heartbeat/send/pending_ids</code> — ws·tools 공유</td></tr>

@@ -380,7 +380,7 @@
   <section id="s5">
     <span class="kick">05 · Contract</span>
     <h2><a href="#s5" class="anchor">프로토콜 계약</a></h2>
-    <p><code>deepassist/protocol.py</code>가 SSOT이며, 필드명은 재사용 확장(<code>../dev_agent_client/shared/protocol.py</code>)과 <strong>완전히 일치</strong>해야 한다. 1글자만 달라도 조용히 무시된다.</p>
+    <p><code>deepassist/protocol.py</code>가 SSOT이며, 필드명은 확장 <code>ws-client.ts</code>의 타입과 <strong>완전히 일치</strong>해야 한다. 1글자만 달라도 조용히 무시된다.</p>
     <div class="tablewrap">
       <table>
         <thead><tr><th>타입</th><th>상태</th><th>payload</th><th>구버전 vsix</th></tr></thead>
@@ -576,7 +576,7 @@ Phase 0 로그 ──→ StreamEvent 구조(Phase 3에서 사용) · ThinkingBlo
       <table>
         <thead><tr><th>바꾸는 것</th><th>함께 확인 · 수정</th></tr></thead>
         <tbody>
-          <tr><td><code>protocol.py</code> 타입 · 필드</td><td>형제 리포 <code>shared/protocol.py</code> <span class="chip warn">이 머신에서 경로 미확인 — 착수 전 소재 확인</span> · <code>ws-client.ts</code> MessageType 유니온 · <code>extension.ts</code> 포워딩 · <code>webview/chat/main.js</code></td></tr>
+          <tr><td><code>protocol.py</code> 타입 · 필드</td><td><code>ws-client.ts</code> MessageType 유니온 · <code>extension.ts</code> 포워딩 · <code>webview/chat/main.js</code></td></tr>
           <tr><td>확장(<code>deepassist-vscode/</code>) 코드</td><td><code>package.json</code> version 상향 <b>필수</b>(같은 버전 vsix는 업데이트로 인식 안 됨) → vsix 재빌드</td></tr>
           <tr><td>신규 env(<code>DEEPASSIST_STREAM_PARTIAL</code>)</td><td><code>config.py</code>(SSOT) · <code>.env.sample</code> · <code>README.md</code></td></tr>
           <tr><td>살아있는 문서</td><td><code>docs/design/architecture.md</code>(§7 메시지 매핑 · §11 가정 인벤토리) · <code>memory/onboarding.html</code>(query 라이프사이클 ④) · 판정 문구가 바뀌면 <code>docs/observability/</code></td></tr>

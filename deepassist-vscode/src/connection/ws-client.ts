@@ -11,7 +11,7 @@
 import * as vscode from 'vscode';
 import { EffectiveSettings } from '../util/effective-settings';
 
-// WebSocket 메시지 타입 (shared/protocol.py와 동일)
+// WebSocket 메시지 타입 (서버 deepassist/protocol.py와 동일)
 export type MessageType =
     // Client → Server
     | 'user_message' | 'tool_result' | 'stop_request'

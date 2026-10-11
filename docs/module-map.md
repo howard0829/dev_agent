@@ -29,8 +29,8 @@
 
 세션이 자기 도메인을 바꿀 때 **이 목록의 형태를 바꾸면 다른 도메인이 깨진다.** 변경 시 확산 필수.
 
-- **와이어 프로토콜** — `deepassist/protocol.py`의 `MessageType`. 재사용 확장
-  `../dev_agent_client/shared/protocol.py`와 필드명이 **1글자도 달라선 안 됨**.
+- **와이어 프로토콜** — `deepassist/protocol.py`의 `MessageType`. 확장 `ws-client.ts`의 메시지 타입과
+  필드명이 **1글자도 달라선 안 됨**.
 - **설정 SSOT** — `deepassist/config.py`. 포트·타임아웃·모델명·도구 목록의 유일 출처.
   값을 다른 파일에 복제하지 말 것.
 - **도구 계약** — **SSOT는 `tools/registry.py`**다. `config.DELEGATED_TOOLS`(8개: 파일·셸 6 + 웹 2) ·

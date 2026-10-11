@@ -378,7 +378,7 @@
         </tbody>
       </table>
     </div>
-    <p class="muted">확장 내부(컨트롤러↔webview) 메시지 <code>send_ack {ok}</code>가 추가된다 — 와이어가 아니라 <code>chat-controller</code>의 <code>postMessage</code>다. 초판의 <code>skill_save/delete</code>·<code>skills_updated</code>는 폐기. ⚠ <code>protocol.py</code> 필드명은 형제 리포 <code>../dev_agent_client/shared/protocol.py</code>와 완전 일치해야 한다 — 이 환경에 없어 미확인(§12).</p>
+    <p class="muted">확장 내부(컨트롤러↔webview) 메시지 <code>send_ack {ok}</code>가 추가된다 — 와이어가 아니라 <code>chat-controller</code>의 <code>postMessage</code>다. 초판의 <code>skill_save/delete</code>·<code>skills_updated</code>는 폐기. ⚠ <code>protocol.py</code> 필드명은 확장 <code>ws-client.ts</code>의 타입과 완전 일치해야 한다.</p>
   </section>
 
   <!-- 07 -->
@@ -496,7 +496,7 @@
           <tr><td><code>deepassist/CLAUDE.md</code> · <code>deepassist/ws/CLAUDE.md</code> · <code>deepassist-vscode/CLAUDE.md</code></td><td>스코프 규칙: plugins·allowlist / release 회수 목록에 세션 스킬 추가·to_thread / 스킬 폴더·send_ack·version 상향</td></tr>
           <tr><td><code>docs/reading/walkthrough-1-turn.html</code> · <code>-4-config.html</code> · <code>-6-webview.html</code></td><td>⚠ 살아있는 문서 — 인용한 <code>run()</code>·<code>_build_options</code>·<code>send()</code> 흐름이 바뀌므로 <b>같은 커밋에서</b></td></tr>
           <tr><td><code>memory/onboarding.html</code></td><td>query 라이프사이클에 plugins·버전 디렉토리(§11 규칙대로)</td></tr>
-          <tr><td><code>docs/adr/0013-*.html</code> (신설)</td><td>plugins 경로 · PC 원본+세션 버전 사본 · 입력창 앞 칩·메시지 단위 · allowlist · 하이브리드 진입점</td></tr>
+          <tr><td><code>docs/adr/&lt;다음 빈 번호&gt;-*.html</code> (신설 — 0013은 세션 기록 결정이 썼다)</td><td>plugins 경로 · PC 원본+세션 버전 사본 · 입력창 앞 칩·메시지 단위 · allowlist · 하이브리드 진입점</td></tr>
           <tr><td><code>docs/design/architecture.md</code></td><td>§8 옵션 블록에 <code>plugins</code> · §12 “skills 레지스트리 위치” 해소</td></tr>
           <tr><td><code>memory/trouble_shootings/core-infra.md</code></td><td>2026-08-01 항목 “대가” 줄에 후속(plugins로 회복) 링크</td></tr>
         </tbody>
@@ -579,7 +579,6 @@
           <tr><td><b>붙어 있는 클라는 새 Default를 재접속 때 본다</b></td><td><b>수용.</b> Default는 <code>session_init</code>에만 실린다. 운영자가 Default를 바꿀 때 “재접속 필요”를 안내. 푸시가 필요해지면 <code>skills_sync_result</code> 형태로 서버가 먼저 보내는 확장을 검토(와이어는 이미 그 모양)</td></tr>
           <tr><td><b>첫 동기화 전의 턴</b></td><td>패널이 “동기화 중…”을 보인다. 그 사이 보내면 D7의 <code>skill_unknown</code>이 정직하게 뜬다</td></tr>
           <tr><td><b>디스크 쓰기 실패</b></td><td><code>ok=false</code> + WARNING, Default만으로 계속. <code>session_init</code>·턴을 막지 않는다</td></tr>
-          <tr><td><b>형제 리포 <code>protocol.py</code> 대조</b></td><td>이 환경에 없어 미확인. 신규 필드·타입은 그쪽에도 넣어야 한다</td></tr>
           <tr><td><b><code>init</code> 대조 경고의 소음</b></td><td><code>user-invocable: false</code> 제외 · 턴당 1회(init이 알림마다 반복된다)</td></tr>
           <tr><td><b>스킬 본문 크기 · 컨텍스트</b></td><td>64KB 상한 · 설명 200자. 큰 스킬은 컨텍스트 창(ADR-0009)에 닿는다. SDK stdout 프레임 상한에는 한참 못 미친다</td></tr>
           <tr><td><b>서버 디스크</b></td><td>세션당 최대 50×64KB × 보관 버전(회전으로 최신만). sweep이 비정상 종료 잔존을 치운다</td></tr>

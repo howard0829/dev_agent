@@ -1,11 +1,10 @@
 #!/bin/bash
 # ──────────────────────────────────────────────────────────────
 # DeepAssist VSCode 확장 빌드 스크립트
-#   .vsix 설치 파일을 생성한다. (dev_agent_client/build_client.sh 참고)
+#   .vsix 설치 파일을 생성한다.
 #
 #   대상 확장 디렉토리:
-#     기본  deepassist-vscode/   (이 리포에 동봉된 재사용 확장)
-#     없으면 ../dev_agent_client/g-tas-vscode 로 폴백
+#     기본  deepassist-vscode/
 #     EXT_DIR 환경변수로 강제 지정 가능:  EXT_DIR=/path/to/ext ./build_client.sh
 #
 #   빌드하면 **게시까지 한다**(자동 업데이트용 구조 생성):
@@ -69,9 +68,6 @@ if [ -n "${EXT_DIR:-}" ]; then
     VSCODE_DIR="$EXT_DIR"
 elif [ -d "$SCRIPT_DIR/deepassist-vscode" ]; then
     VSCODE_DIR="$SCRIPT_DIR/deepassist-vscode"
-elif [ -d "$SCRIPT_DIR/../dev_agent_client/g-tas-vscode" ]; then
-    VSCODE_DIR="$SCRIPT_DIR/../dev_agent_client/g-tas-vscode"
-    echo -e "${YELLOW}   ⚠️  in-repo 확장이 없어 형제 리포로 폴백: $VSCODE_DIR${NC}"
 else
     echo -e "${RED}   ❌ 확장 디렉토리를 찾을 수 없습니다. EXT_DIR로 지정하세요.${NC}"
     exit 1
