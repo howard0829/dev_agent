@@ -17,6 +17,7 @@ import json
 import logging
 import re
 import time
+import uuid
 
 from . import config
 from .llm import registry as llm_registry
@@ -366,6 +367,34 @@ def _skill_rejection(session) -> str | None:
     return None
 
 
+_APPROVAL_INPUT_PREVIEW = 2000
+
+
+def approval_request_payload(rid: str, tool_name: str, input_data, timeout: float) -> dict:
+    """승인 게이트 요청 payload — webview 승인 카드(`handleApprovalRequest`)와의 계약.
+
+    `id`는 브리지가 응답을 짝짓는 키, `request_id`는 카드가 자신을 찾는 키다(같은 값). 카드는 원래 Plan Mode 승인용으로
+    만들어져 `title`·`summary`를 그린다 — 도구 이름과 인자를 여기에 담는다. 무응답 처리는 `on_timeout`(거부)으로 알린다.
+    """
+    try:
+        shown = json.dumps(input_data, ensure_ascii=False, indent=2, default=str)
+    except (TypeError, ValueError):
+        shown = repr(input_data)
+    if len(shown) > _APPROVAL_INPUT_PREVIEW:
+        shown = shown[:_APPROVAL_INPUT_PREVIEW] + "\n…(생략)"
+    bare = str(tool_name).split("__")[-1]
+    files = [input_data[k] for k in ("file_path", "path") if isinstance(input_data, dict) and isinstance(input_data.get(k), str)]
+    return {
+        "id": rid, "request_id": rid,
+        "tool_name": tool_name, "input": input_data,
+        "title": f"도구 실행 승인 — {bare}",
+        "summary": f"`{tool_name}`\n\n```json\n{shown}\n```",
+        "estimated_files": files,
+        "timeout_seconds": int(timeout),
+        "on_timeout": "reject",
+    }
+
+
 class Orchestrator:
     def _build_options(self, session: Session):
         # SDK 의존 모듈은 지연 import — SDK 미설치 시 서버 import가 깨지지 않게.
@@ -512,8 +541,11 @@ class Orchestrator:
     def _make_can_use_tool(self, session: Session):
         """APPROVAL_TOOLS에 든 도구는 클라에 approval_request를 보내 사용자 결정을 기다린다.
 
-        반환은 SDK의 PermissionResultAllow/Deny. 클라 approval_response payload는 {decision,
+        반환은 SDK의 PermissionResultAllow/Deny. 클라 approval_response payload는 {id, decision,
         feedback}(decision "approve"/"reject" 등). §11-미검증: SDK 콜백 시그니처·반환 타입 의존.
+        ⚠ 요청 payload는 webview 승인 카드의 계약이다(`approval_request_payload`) — 카드는 `request_id`로
+          찾고, 마감·무응답 처리 문구를 `timeout_seconds`·`on_timeout`에서 읽는다. 무응답은 **거부**다(게이트의
+          뜻) — 시간이 지나면 `approval_resolved`로 카드를 닫는다. 응답은 브리지 관례대로 `id`로 돌아온다.
         """
         from claude_agent_sdk.types import PermissionResultAllow, PermissionResultDeny
 
@@ -523,12 +555,19 @@ class Orchestrator:
             bare = str(tool_name).split("__")[-1]
             if tool_name not in config.APPROVAL_TOOLS and bare not in config.APPROVAL_TOOLS:
                 return PermissionResultAllow(updated_input=input_data)   # 게이트 대상 아님
+            rid = uuid.uuid4().hex
             try:
                 resp = await session.bridge.request(
                     MT.APPROVAL_REQUEST,
-                    {"tool_name": tool_name, "input": input_data},
+                    approval_request_payload(rid, tool_name, input_data, config.TOOL_MAX_TIMEOUT),
                     timeout=config.TOOL_MAX_TIMEOUT)
-            except (TimeoutError, ConnectionError) as e:
+            except TimeoutError as e:
+                # 무응답 — 거부로 끝내고 카드를 닫는다(안 닫으면 버튼이 살아 있는 좀비 카드가 남는다).
+                with contextlib.suppress(Exception):
+                    await session.send(MT.APPROVAL_RESOLVED, {
+                        "request_id": rid, "decision": "reject", "auto": True, "reason": "응답 시간 초과"})
+                return PermissionResultDeny(message=f"승인 대기 실패/거부: {e}")
+            except ConnectionError as e:
                 return PermissionResultDeny(message=f"승인 대기 실패/거부: {e}")
             decision = str(resp.get("decision", "")).lower()
             if decision in approve_vals:

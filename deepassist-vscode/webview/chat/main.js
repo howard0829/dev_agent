@@ -1153,8 +1153,12 @@
 
     // Plan Mode Approval Card
     function handleApprovalRequest(payload) {
-        const requestId = payload.request_id;
+        // 서버 승인 게이트는 `request_id`와 브리지 키 `id`를 같은 값으로 싣는다. 예전 서버는 `id`만 실어 카드가
+        // 그려지지 않았다(2026-10-11 수정) — 둘 다 받는다. 응답은 이 값을 `id`로 돌려보낸다.
+        const requestId = payload.request_id || payload.id;
         if (!requestId) return;
+        // 무응답 처리 문구는 서버가 정한다(`on_timeout`). 승인 게이트는 거부다 — "자동 승인"이라 쓰면 거짓 약속이 된다.
+        const timeoutVerb = payload.on_timeout === 'reject' ? '자동 중단' : '자동 승인';
         // 채팅 영역에 카드 삽입
         const chatMessages = $('chat-messages');
         if (!chatMessages) return;
@@ -1180,7 +1184,7 @@
                 <button data-decision="reject" class="btn-reject">중단 ⏹</button>
             </div>
             <div class="approval-countdown" data-deadline="${approvalDeadline}">
-                ⏱ ${secondsLeft(approvalDeadline)}초 무응답 시 자동 승인
+                ⏱ ${secondsLeft(approvalDeadline)}초 무응답 시 ${timeoutVerb}
             </div>
         `;
         card.querySelectorAll('.approval-actions button').forEach((btn) => {
@@ -1226,7 +1230,7 @@
             //   `resolved`는 끊김뿐 아니라 사용자가 답한 경우에도 붙으므로 두 경로를 함께 막는다.
             if (card.classList.contains('resolved')) return;
             const remain = Math.max(0, Math.round((deadline - Date.now()) / 1000));
-            countdownEl.textContent = `⏱ ${remain}초 무응답 시 자동 승인`;
+            countdownEl.textContent = `⏱ ${remain}초 무응답 시 ${timeoutVerb}`;
             if (remain > 0) {
                 setTimeout(tick, 1000);
             }

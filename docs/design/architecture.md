@@ -188,7 +188,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 | `AssistantMessage` tool_use 블록 | (직접 발송 없음 — 로깅·서브에이전트 감지) | 도구 카드는 `tools/delegated.py`가 위임 왕복 양끝에서 보낸다 — 호출 시점 `tool_call_start`, 완료 시 `tool_call_update`(`call_id`·`ok`). [설계안](progress-streaming.html) Phase 1, 구현 완료 |
 | 위임 MCP handler 내부 | `tool_request` → `tool_result` | 실제 위임 왕복 |
 | 파일 수정 감지(side_effects) | `modified_file_diff` | 도구 결과 직후 즉시 |
-| `canUseTool` 콜백(위험 작업) | `approval_request` ↔ `approval_response` | 승인 게이트 — **기본 비활성**(`DEEPASSIST_APPROVAL_TOOLS`가 비면 미부착, §11.2) |
+| `canUseTool` 콜백(위험 작업) | `approval_request` ↔ `approval_response` · 무응답이면 `approval_resolved`(거부) | 승인 게이트 — **기본 비활성**(`DEEPASSIST_APPROVAL_TOOLS`가 비면 미부착, §11.2) |
 | (ask_user 도구 — **미구현**) | `clarification_request` ↔ `clarification_response` | 설계 시점 항목. 서버에 도구가 없고 `protocol.py`에도 없다(클라에 수신 경로만 남아 있다) |
 | `SystemMessage`(subtype=init) | (직접 발송 없음) | 고른 스킬이 CLI 로드 목록에 있는지 대조해 없으면 WARNING. `session_init`은 연결 직후 `ws/handler.py`가 보낸다 |
 | `ResultMessage` | `agent_complete` | 최종 응답·수정 파일·메트릭 |
@@ -311,7 +311,7 @@ options = ClaudeAgentOptions(
 | | 백그라운드 스폰은 완료를 ToolResult로 보고하지 않는다(ack만 0.0s) | `subagent.py` `is_background_ack` · `_SUBAGENT_ACK_SECONDS` | ack를 완료로 세어 에이전트가 턴과 함께 죽음 | ack 판정은 task_started 바인딩·CLI 문구·소요시간을 함께 본다. 완료는 `task_notification`으로 받고(`note_task_terminal`), 놓친 항목은 `reconcile_missing_agents`가 유예 뒤 마감. drain 예산(무활동 창·절대 상한) |
 | | SDK가 `aclose()` 이후에도 살아 도구를 부를 수 있다 | `tools/delegated.py` `turn_done` 가드 | 사용자 PC에서 아무도 읽지 않을 작업이 계속 돎 | 턴 종료 후 위임 요청은 클라로 보내지 않고 서버에서 차단 |
 | **`@tool` 스키마** | 단순 dict 스키마를 SDK가 **모든 키 required**로 펼친다(`_build_schema`) | `tools/registry.py` `_optional_path_schema` | 선택 인자를 생략한 정상 호출이 `'path' is a required property`로 거부(실측 2026-08-07) | JSON Schema를 직접 기술 + `tests/test_tool_schema.py`가 **required 목록을 값으로 고정** |
-| **승인 게이트**<br>(미완 골격) | `can_use_tool` 콜백 시그니처·반환 타입, 그리고 동작 3조건(스트리밍 입력 + `PreToolUse` keep-alive 훅 + 대상 도구를 `allowed_tools`에서 제외) | `_make_can_use_tool` · `hooks.keepalive_pre_tool_use` · `_as_user_stream` | 게이트 무동작 또는 턴 전체 실패 | **기본 비활성** — `DEEPASSIST_APPROVAL_TOOLS`가 비면 콜백·훅 미부착으로 경로 전체를 건너뛴다. **활성 전 SDK 스모크 테스트 필수** |
+| **승인 게이트**<br>(미완 골격) | `can_use_tool` 콜백 시그니처·반환 타입, 그리고 동작 3조건(스트리밍 입력 + `PreToolUse` keep-alive 훅 + 대상 도구를 `allowed_tools`에서 제외) | `_make_can_use_tool` · `hooks.keepalive_pre_tool_use` · `_as_user_stream` | 게이트 무동작 또는 턴 전체 실패 | **기본 비활성** — `DEEPASSIST_APPROVAL_TOOLS`가 비면 콜백·훅 미부착으로 경로 전체를 건너뛴다. 2026-10-11 실 CLI(2.1.294)·SDK(0.2.165)로 3조건에서 콜백이 불리고 승인·거부·무응답(거부 + `approval_resolved`)이 동작함을 확인 — 요청 payload는 카드 계약(`approval_request_payload`). SDK·CLI를 올리면 다시 확인 |
 | **SDK 훅** | 훅 콜백 시그니처 `(input_data, tool_use_id, context)`와 반환 형태 · `UserPromptSubmit`의 `additionalContext`는 슬래시 디스패치를 깨지 않고 그 턴의 메시지에 실린다 · CLI는 이어가는 세션에서 첫 턴의 시스템 프롬프트를 기록에서 다시 쓴다 | `hooks.py` 머리말 · `_build_options` | 복원 뒤 중단 안내가 모델에 닿지 않아, 모델이 상태 확인 없이 같은 수정을 다시 적용 | SDK 0.2.165 · CLI 2.1.294 실측(새 세션 · resume · 스트리밍 입력). 조립 형태는 `tests/test_sdk_hooks.py`가 고정 · 실을 것이 없으면 `hooks` 키 자체를 넣지 않는다 |
 | **스킬 `plugins`** | `plugins` kwarg와 `{"type": "local", "path"}` 형태(CLI `--plugin-dir`) | `_build_options` · `skills.py`의 필드 존재 확인 | 스킬 턴이 플러그인 없이 나가 슬래시가 평문으로 모델에 간다(오류 없음) | SDK 0.2.165 실측. 기동 때 `ClaudeAgentOptions`에 필드가 없으면 스킬 기능을 끈다(`build_catalog`) · `SystemMessage(init)`의 로드 목록과 대조해 WARNING |
 | **CLI 파일 배치** | 설정 디렉토리 기본값 = `join(homedir(), ".claude")` | `config.CLAUDE_CONFIG_DIR` | 트랜스크립트·스풀 회수가 조용히 빗나감 | **회수 0건이 이어지면 여기부터 의심.** `CLAUDE_CONFIG_DIR`는 노브를 두지 않고 import 시점에 상속값을 제거 |

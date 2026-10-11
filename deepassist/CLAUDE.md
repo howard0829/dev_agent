@@ -312,7 +312,11 @@ core/infra를 바꿔야 하면 단독 수정 금지 — 루트 CLAUDE.md 확산 
 - **승인 게이트** — `canUseTool` → `approval_request`. SDK가 콜백을 부르려면 **세 조건이 함께** 필요하다:
   ① 스트리밍 입력(`run()`의 `_as_user_stream`) ② `PreToolUse` keep-alive 훅(`hooks.py`) ③ 대상 도구를
   `allowed_tools`에서 제외. `config.APPROVAL_TOOLS`가 비면(기본) 이 경로 전체를 건너뛰므로 기본 동작은
-  무변경이다. 실사용 전 SDK 스모크 테스트로 검증할 것.
+  무변경이다 — ⚠ **기본은 꺼짐으로 둔다**: 켜면 대상 도구마다 승인 카드가 떠 "묻지 않고 진행"하는 기본 흐름이 바뀐다.
+  요청 payload는 webview 승인 카드의 계약이다(`orchestrator.approval_request_payload` — `id`=`request_id` · `title` ·
+  `summary` · `timeout_seconds` · `on_timeout: "reject"`). 무응답은 거부이고 `approval_resolved`로 카드를 닫는다
+  (예전엔 `id`만 실어 카드가 그려지지 않았다). 2026-10-11 실 CLI 2.1.294 · SDK 0.2.165로 승인·거부·무응답과
+  실제 VSCode의 카드 렌더·승인을 확인했다(`tests/test_approval_gate.py` · 클라 `test/chat-approval-gate.test.js`).
 
 ## 검증
 

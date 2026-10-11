@@ -491,7 +491,7 @@
           <tr><td>AssistantMessage · tool_use</td><td>(직접 발송 없음 — 로깅·서브에이전트 감지)</td><td>도구 카드는 <code>tools/delegated.py</code>가 위임 왕복 양끝에서 발송 — 호출 시점 <code>tool_call_start</code>, 완료 시 <code>tool_call_update</code>. 설계안 Phase 1, 구현 완료</td></tr>
           <tr><td>위임 MCP handler 내부</td><td><code>tool_request</code> → <code>tool_result</code></td><td>실제 위임 왕복</td></tr>
           <tr><td>파일 수정(side_effects)</td><td><code>modified_file_diff</code></td><td>도구 결과 직후 즉시</td></tr>
-          <tr><td>canUseTool 콜백(위험 작업)</td><td><code>approval_request</code> ↔ <code>approval_response</code></td><td>승인 게이트 — <b>기본 비활성</b>(<code>DEEPASSIST_APPROVAL_TOOLS</code>가 비면 미부착)</td></tr>
+          <tr><td>canUseTool 콜백(위험 작업)</td><td><code>approval_request</code> ↔ <code>approval_response</code> · 무응답이면 <code>approval_resolved</code>(거부)</td><td>승인 게이트 — <b>기본 비활성</b>(<code>DEEPASSIST_APPROVAL_TOOLS</code>가 비면 미부착)</td></tr>
           <tr><td>(ask_user 도구 — <b>미구현</b>)</td><td><code>clarification_request</code> ↔ <code>clarification_response</code></td><td>설계 시점 항목. 서버에 도구가 없고 <code>protocol.py</code>에도 없다(클라에 수신 경로만 남음)</td></tr>
           <tr><td>SystemMessage(init)</td><td>(직접 발송 없음)</td><td>고른 스킬이 CLI 로드 목록에 있는지 대조해 없으면 WARNING. <code>session_init</code>은 연결 직후 <code>ws/handler.py</code>가 보낸다</td></tr>
           <tr><td>ResultMessage</td><td><code>agent_complete</code></td><td>최종 응답·수정파일·메트릭</td></tr>

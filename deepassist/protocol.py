@@ -61,6 +61,7 @@ class MessageType:
     STATUS_UPDATE = "status_update"
     MODIFIED_FILE_DIFF = "modified_file_diff"
     APPROVAL_REQUEST = "approval_request"
+    APPROVAL_RESOLVED = "approval_resolved"   # 승인 대기가 사용자 응답 없이 끝났다(시간 초과) — 카드를 닫는다
     ERROR = "error"
     PONG = "pong"
     # 세션 기록의 한 조각(바이트 오프셋 · 불투명 줄들) / 턴 경계. ⚠ 신규 타입이다 — 클라가
