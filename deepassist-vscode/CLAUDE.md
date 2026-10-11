@@ -183,6 +183,11 @@ ID는 `gtas.*`로 남아 있고(표시 이름만 DeepAssist로 리브랜딩), **
     아직 이전 대화다. 지금 대화로 보내면 이전 대화의 기록이 고른 대화에 섞이고 그 복원이 이전 대화의 맥락을 올렸다.
     전환 전 `waitForCommit`(상한 3초)으로 마지막 commit을 기다린다.
   · **전환 중에는 전송을 막는다**(`ChatController.setSwitching` → 다음 session_init이 푼다).
+    ⚠ session_init이 바꾼 `sessionReady`·`switching`은 **`connection_state`를 다시 보내야** 열린 탭에 닿는다 — webview의
+    `restoring`·라벨은 그것으로만 바뀐다. 빠뜨리면 "새 대화 시작" 뒤 전송이 막히고 라벨이 "연결 중…"에 머문다(v1.0.37 수정,
+    `test/chat-session-ready.test.js` — 실물 컨트롤러와 jsdom webview를 잇는다).
+  · **보관 정책의 새로고침도 리셋 전에 `waitForCommit`** — 서버의 리셋은 진행 중인 마지막 동기화를 버린다(`extension.ts`).
+  · **복원에 실패해 닫힌 대화는 사유를 본다**(`PERMANENT_RESTORE_FAILURES`) — 같은 사본으로 다시 실패할 사유면 고를 수 없다.
   · **보관 정책의 새로고침은 비우기 직전의 화면을 남긴다**(`onBeforeReset` → `archiveScreen`) — 새로고침은 버퍼를 먼저
     비운다. 안 남기면 빈 화면이나 반쯤인 마지막 턴이 남았다.
   · 전환은 남은 퇴거 표시를 지우고, 포인터는 `claimPointer`로만(살아 있는 창의 포인터를 덮지 않는다). 다른 PC가

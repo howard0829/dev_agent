@@ -167,6 +167,18 @@ litellm_settings:
   파생</strong>되어야 두 판단이 갈라지지 않는다(<a href="0003-provider-abstraction.html">ADR-0003</a>).</p>
 </div>
 
+<div class="warn box">
+  <p><b>갱신 (2026-10-11) — "보내지 않는다"는 사용자 벤더 키에 한한다. 자리는 게이트웨이 키로 채운다.</b>
+  위 표의 vLLM "전송하지 않음"과 Authorization 제거는 코드에서 <code>env.pop</code>으로 구현돼 있었지만 한 번도
+  효력이 없었다. SDK가 자식 env를 <code>{**os.environ, **options.env}</code>로 만들어 <code>main.py</code>가
+  <code>os.environ</code>에 심은 게이트웨이 키가 되살아났다(<code>Authorization</code>·<code>x-api-key</code> 모두).
+  실측(CLI·SDK 0.2.165, 로그인 없는 계정)으로 두 키를 정말 비우면 CLI가 <i>"Not logged in · Please run /login"</i>으로
+  요청을 거절함을 확인했다 — 운영의 vLLM 경로는 그 누출 덕분에 돌고 있었다. 그래서 <code>build_agent_env</code>가 운영에서
+  실제로 나가던 값을 명시한다: byok의 <code>Authorization</code> = 게이트웨이 키, vLLM의 <code>x-api-key</code> = 게이트웨이 키,
+  OpenAI의 <code>x-api-key</code> = 사용자 키. 실측 헤더는 수정 전과 같다. 사용자 벤더 키가 vLLM으로 가지 않는다는
+  이 절의 원칙은 그대로다. 고정: <code>tests/test_agent_env.py</code>(자식 env를 SDK 병합 순서로 판정).</p>
+</div>
+
 <h3><code>.env</code> 폴백 금지</h3>
 <pre><code>if provider.capabilities.needs_api_key and not target.api_key:
     if not config.ALLOW_SHARED_KEY:          # 기본 False

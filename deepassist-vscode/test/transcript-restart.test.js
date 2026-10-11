@@ -141,6 +141,7 @@ test('VSCode를 닫았다 열면 화면과 맥락이 함께 돌아온다 — 재
     const offer = w2.offers.filter(Boolean).at(-1);
     assert.strictEqual(offer.auto, false, '창을 닫은 것은 사용자다 — 자동으로 다시 시작하지 않는다(D17 ①)');
     assert.match(offer.reason, /다시 시작/);
+    assert.strictEqual(offer.prompt, syncMod.RESUME_PROMPT, '끊김이 아닌데 "연결이 끊겨"라고 모델에게 말한다');
     assert.strictEqual(w2.sync.nextTurn(), 3, '턴 번호가 이어진다');
     assert.strictEqual(w1.chat.length + w2.chat.length, 0, '맥락을 잃지 않았으므로 어긋남 카드가 없다');
     await w2.shutdown();
@@ -485,6 +486,7 @@ test('목록에서 고른 대화의 중단된 턴은 자동으로 이어가지 �
     const offer = w.offers.filter(Boolean).at(-1);
     assert.strictEqual(offer.auto, false);
     assert.match(offer.reason, /목록에서 고른/);
+    assert.strictEqual(offer.prompt, syncMod.RESUME_PROMPT);
 });
 
 
@@ -662,4 +664,50 @@ test('전환 전 마지막 commit을 기다린다 — 오면 곧바로, 안 오�
     t0 = Date.now();
     await w.sync.waitForCommit(3000);
     assert.ok(Date.now() - t0 < 300);
+});
+
+// ── 복원에 실패해 닫힌 대화(P4-3 "복원 가능") — commit의 restorable은 복원 실패를 반영하지 않는다 ──
+
+/** 한 턴을 동기화한 대화를 재접속 복원에서 `reason`으로 실패시키고, 새 대화에서 한 턴을 돈다. 실패한 대화 id. */
+async function failRestoreThenMoveOn(w, t, reason) {
+    await t.fire({ type: 'user_message', prompt: '큰 작업', mode: 'agent' });
+    w.sync.onAppend({ id: 'a1', session_id: SID, offset: 0, next_offset: LB, lines: [LINE] });
+    w.ctl.postMessage({ type: 'agent_complete', payload: { response: 'ok' } });
+    w.sync.onCommit({ client_turn: 1, resume_session_id: SID, restorable: true, files: [{ session_id: SID, subpath: '', size: LB }] });
+    await w.sync.whenIdle();
+    const failedId = w.sync.activeConversationId();
+    w.sync.onConnection({ connected: false }, false); w.ctl.notifyConnection({ connected: false });
+    w.connect();
+    await new Promise((r) => setTimeout(r, 30));
+    const begin = w.sent.find((m) => m.type === 'sdk_transcript_restore_begin');
+    w.sync.onRestoreResult({ id: begin.id, ok: false, reason });
+    await w.sync.whenIdle();
+    await t.fire({ type: 'user_message', prompt: '새 작업', mode: 'agent' });
+    w.sync.onAppend({ id: 'a2', session_id: 'aaaaaaaa-12ec-4773-b17c-c5abfb1844a1', offset: 0, next_offset: LB, lines: [LINE] });
+    w.ctl.postMessage({ type: 'agent_complete', payload: { response: 'ok' } });
+    await w.sync.whenIdle();
+    return failedId;
+}
+
+test('Phase 4 — 같은 사본으로는 다시 실패할 사유(too_large)로 닫힌 대화는 목록에서 고를 수 없다', async () => {
+    const shared = sharedPc();
+    const w = openWindow(shared, { noAnswer: true });
+    w.connect();
+    const failedId = await failRestoreThenMoveOn(w, await w.tab(), 'too_large');
+    const it = (await w.sync.listConversations()).find((i) => i.id === failedId);
+    assert.strictEqual(it.resumable, false);
+    assert.match(it.why, /복원 상한/);
+    const r = await w.sync.switchTo(failedId);
+    assert.ok('error' in r, '고를 수 없는 대화로 전환됐다');
+    await w.shutdown();
+});
+
+test('Phase 4 — 일시적 사유(timeout)로 복원에 실패한 대화는 다시 고를 수 있다', async () => {
+    const shared = sharedPc();
+    const w = openWindow(shared, { noAnswer: true });
+    w.connect();
+    const failedId = await failRestoreThenMoveOn(w, await w.tab(), 'timeout');
+    const it = (await w.sync.listConversations()).find((i) => i.id === failedId);
+    assert.strictEqual(it.resumable, true, it.why);
+    await w.shutdown();
 });

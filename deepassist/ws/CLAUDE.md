@@ -54,6 +54,12 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
 | **재연결** | 세션 id 소유 등록(`SessionRegistry`) | `registry.detach()` — `finally`의 **맨 끝**, `release()` 뒤. 퇴거를 기다리는 새 연결은 이것을 보고 복원을 시작한다. 앞당기면 새 연결이 막 복원한 파일을 옛 연결의 `release()`가 지운다 |
 | **재연결** | 부산물 디렉토리 `<CLAUDE_CONFIG_DIR>/projects/*/<세션id>/` (도구 결과 스풀 `tool-results/`·`subagents/`·`workflows/`) | `Session.release()` — 트랜스크립트와 **한 쌍**이다. 파일만 지우고 같은 이름의 디렉토리를 남기면 같은 성격의 데이터를 절반만 회수하게 된다(실측: 세션 1개 49MB) |
 
+⚠ **실행 태스크는 한 번만 취소한다**(`handle()`의 `_cancel_once` — 중지·새로고침·퇴거·`finally`가 모두 거친다).
+첫 취소로 `run()`은 `finally`에서 위임 정산·SDK `aclose()`를 기다린다. 거기에 두 번째 취소가 떨어지면 CancelledError가
+`except Exception`을 지나 aclose를 건너뛰고 **CLI 서브프로세스가 서버 종료까지 남는다** — 그 CLI는 서버 종료 때 LLM을 한 번
+더 부르고 지운 기록을 다시 만든다(2026-10-11 실측: 퇴거·중지 직후 끊김마다 고아 1개). `finally`에서 "끝나지 않은 태스크를
+모두 취소"로 되돌리지 말 것. 고정: `tests/test_handler_cancel_once.py`.
+
 회수의 경계 — 넘지도 모자라지도 말 것:
 - `release()`는 **SDK 서브프로세스가 실제로 끝난 뒤에만** 부른다. 실행 태스크가 제한 시간 내
   정리되지 않으면 **회수를 보류**한다(아직 기록 중인 트랜스크립트를 지우면 그쪽에서 오류가

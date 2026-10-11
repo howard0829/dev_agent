@@ -135,6 +135,11 @@ export class ChatController {
         }
         // ⚠ 받은 그대로 보낸다 — 기록을 위해 메시지를 고치면 열어 둔 탭의 동작이 바뀐다.
         this._broadcast(msg);
+        // session_init이 바꾼 sessionReady·switching을 열린 탭에 알린다. webview의 `restoring`과 상태 라벨은
+        // connection_state로만 바뀌므로, 보내지 않으면 직전 값(연결 중·전환 중)이 남아 전송이 막힌다.
+        if (msg.type === 'session_init' && this.lastConnectionInfo) {
+            this._broadcast({ type: 'connection_state' as any, payload: this._connectionPayload() });
+        }
     }
 
     /** 연결 상태 변경 — ConnectionInfo 전체를 전달 (단, session_init과 분리) */

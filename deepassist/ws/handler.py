@@ -551,6 +551,16 @@ class WSHandler:
         orchestrator = Orchestrator()
         run_task: asyncio.Task | None = None
         retired: list[asyncio.Task] = []    # 중지되어 뒤에서 정리 중인 실행 태스크
+        # 취소를 이미 건 실행 태스크. ⚠ **실행 태스크는 한 번만 취소한다** — 첫 취소로 `run()`은 `finally`에서
+        # 위임 정산·SDK `aclose()`를 기다린다. 거기에 두 번째 취소가 떨어지면 CancelledError가 `except Exception`을
+        # 지나 aclose를 건너뛰고 CLI 서브프로세스가 서버 종료까지 남는다(2026-10-11 실측: 퇴거·중지 직후 끊김마다
+        # 고아 CLI 1개 — 그 CLI가 서버 종료 때 LLM을 한 번 더 부르고 지운 기록을 다시 만들었다).
+        cancel_sent: set[asyncio.Task] = set()
+
+        def _cancel_once(t: asyncio.Task | None) -> None:
+            if t is not None and not t.done() and t not in cancel_sent:
+                cancel_sent.add(t)
+                t.cancel()
         restore_job: _RestoreJob | None = None    # 진행 중인 세션 기록 복원(Phase 2) — 연결 단위
 
         handler_task = asyncio.current_task()
@@ -562,8 +572,7 @@ class WSHandler:
             # 병행시키고 소켓을 닫는다(설계 §18 L4). 등록부가 이 연결의 detach를 기다린다.
             nonlocal evicted
             evicted = True
-            if run_task is not None and not run_task.done():
-                run_task.cancel()
+            _cancel_once(run_task)
             asyncio.get_running_loop().create_task(
                 self._close_quietly(EVICT_CLOSE_CODE, "evicted"))
             # ⚠ 닫기만으로는 수신 루프가 깨어나지 않는다 — 닫기 핸드셰이크는 상대가 응답해야 끝나고,
@@ -719,7 +728,7 @@ class WSHandler:
                     # 유휴 상태에서 눌렀다면 아무것도 하지 않는다 — 무조건 통지하면 돌지도
                     # 않은 턴에 대해 "중지됨" + agent_complete가 가짜로 나간다.
                     if run_task and not run_task.done():
-                        run_task.cancel()
+                        _cancel_once(run_task)
                         retired.append(run_task)
                         run_task = None
                         await orchestrator.finish_turn(session, stopped=True)
@@ -763,11 +772,13 @@ class WSHandler:
                 elif mtype == MT.SESSION_RESET:
                     await self._restore_stop(session, restore_job, "interrupted")
                     if run_task and not run_task.done():
-                        run_task.cancel()
+                        _cancel_once(run_task)
                         retired.append(run_task)
                         await orchestrator.finish_turn(session, stopped=True)
                     run_task = None
-                    # 새로고침 이전 대화의 기록은 더 보내지 않는다(클라는 그 대화를 지웠다).
+                    # 새로고침 이전 대화의 기록은 더 보내지 않는다 — 진행 중인 마지막 동기화·commit도 버린다. 클라가 그
+                    # 대화를 지웠거나(기본), 보관 정책·목록 전환이면 **리셋을 보내기 전에** 마지막 commit을 기다린다
+                    # (클라 `waitForCommit` — 2026-10-11 검증: 기다리지 않으면 보관한 대화가 마지막 바이트를 잃었다).
                     session.transcript_sync.reset()
                     session.reset()
 
@@ -801,8 +812,7 @@ class WSHandler:
             #  settled=False가 되고 트랜스크립트가 영영 회수되지 않았다.)
             tasks = {t for t in ([run_task] if run_task is not None else []) + retired}
             for t in tasks:
-                if not t.done():
-                    t.cancel()
+                _cancel_once(t)              # 중지·퇴거로 이미 취소한 것은 그 정리를 끊지 않는다
             if restore_job is not None and not restore_job.task.done():
                 # 붙이기 단계는 취소하지 않고 끝나기를 기다린다(`_restore_stop`과 같은 이유). 나머지는
                 # 취소 — 임시 파일은 release()가 연결 id로 찾아 지운다.

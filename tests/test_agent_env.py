@@ -59,6 +59,20 @@ BASE_ENV = {
 }
 
 
+def child_env(env: dict, parent: dict = BASE_ENV) -> dict:
+    """자식 CLI가 실제로 받는 환경 — SDK `subprocess_cli`가 `{**os.environ, **options.env}`로 합친다.
+
+    `options.env`만 보면 안 된다. 거기서 지운 키는 부모 환경의 값으로 되살아난다(2026-10-11 실서버 검증 —
+    `env.pop`이 무력해 게이트웨이 키가 vLLM 요청에 실렸는데 이 파일의 `not in env` 단언은 모두 통과했다).
+    """
+    return {**parent, **env}
+
+
+def absent(env: dict, key: str, parent: dict = BASE_ENV) -> bool:
+    """자식 CLI에 그 키가 없는가(CLI는 빈 값을 없는 것으로 다룬다)."""
+    return not child_env(env, parent).get(key)
+
+
 # ── legacy 모드 — 현행 동작 보존 ──────────────────────────────────
 
 def test_legacy_uses_proxy_key_in_both_headers():
@@ -69,7 +83,7 @@ def test_legacy_uses_proxy_key_in_both_headers():
     # legacy에서는 사용자 키가 실행에 쓰이지 않는다(= 현행 동작)
     assert USER_KEY not in env.values()
     # 상속된 stale 커스텀 헤더는 제거한다
-    assert "ANTHROPIC_CUSTOM_HEADERS" not in env
+    assert absent(env, "ANTHROPIC_CUSTOM_HEADERS")
 
 
 def test_byok_is_the_default_mode():
@@ -93,12 +107,13 @@ def test_byok_sends_user_key_and_proxy_header_for_openai():
     assert env["ANTHROPIC_CUSTOM_HEADERS"] == f"{LITELLM_KEY_HEADER}: {PROXY_KEY}"
 
 
-def test_byok_removes_inherited_auth_token():
-    """⚠ 상속된 ANTHROPIC_AUTH_TOKEN이 남으면 LiteLLM이 그 토큰으로 인증해
-    x-litellm-api-key 경로가 무력화된다(main.py가 os.environ에 setdefault로 심는다)."""
+def test_byok_auth_token_is_gateway_key_not_inherited():
+    """Authorization은 게이트웨이 키로 **명시한다** — 지울 수 없다(SDK가 부모 환경 위에 덮으므로 pop은 되살아난다).
+    상속된 다른 토큰이 실리면 프록시 인증이 x-litellm-api-key와 갈린다."""
     env = build_agent_env(OpenAIProvider(), target("OpenAI", api_key=USER_KEY),
                           spec(AUTH_MODE_BYOK), base_env=BASE_ENV)
-    assert "ANTHROPIC_AUTH_TOKEN" not in env
+    assert child_env(env)["ANTHROPIC_AUTH_TOKEN"] == PROXY_KEY
+    assert "inherited-token" not in child_env(env).values()
 
 
 def test_byok_never_injects_key_for_vllm():
@@ -109,19 +124,19 @@ def test_byok_never_injects_key_for_vllm():
     """
     env = build_agent_env(VllmProvider(), target("vLLM", api_key=USER_KEY),
                           spec(AUTH_MODE_BYOK), base_env=BASE_ENV)
-    assert "ANTHROPIC_API_KEY" not in env, "vLLM 요청에 API Key가 실렸다 — 자격증명 누출"
-    assert USER_KEY not in env.values()
-    assert "ANTHROPIC_AUTH_TOKEN" not in env
+    # 자리는 서버 소유 게이트웨이 키 — 비우면 CLI가 "Not logged in"으로 거절한다(2026-10-11 실측).
+    assert child_env(env)["ANTHROPIC_API_KEY"] == PROXY_KEY
+    assert USER_KEY not in child_env(env).values(), "vLLM 요청에 사용자 키가 실렸다 — 자격증명 누출"
     # 프록시 인증은 여전히 필요하다
     assert env["ANTHROPIC_CUSTOM_HEADERS"] == f"{LITELLM_KEY_HEADER}: {PROXY_KEY}"
 
 
-def test_byok_removes_inherited_api_key_for_vllm():
-    """상속된 ANTHROPIC_API_KEY(부모 환경)도 제거되어야 한다 — 덮어쓰지 않고 지운다."""
+def test_byok_inherited_api_key_does_not_reach_vllm():
+    """상속된 ANTHROPIC_API_KEY(부모 환경)가 자식에 실리지 않는다 — 게이트웨이 키로 덮는다(지우면 되살아난다)."""
     env = build_agent_env(VllmProvider(), target("vLLM"), spec(AUTH_MODE_BYOK),
                           base_env=BASE_ENV)
-    assert "ANTHROPIC_API_KEY" not in env
-    assert "inherited-key" not in env.values()
+    assert child_env(env)["ANTHROPIC_API_KEY"] == PROXY_KEY
+    assert "inherited-key" not in child_env(env).values()
 
 
 # ── 자격증명 누락 ─────────────────────────────────────────────────
@@ -197,8 +212,8 @@ def test_two_sessions_do_not_cross_contaminate():
     env_b = build_agent_env(VllmProvider(), target("vLLM"),
                             spec(AUTH_MODE_BYOK), base_env=BASE_ENV)
     assert env_a["ANTHROPIC_API_KEY"] == "sk-aaa"
-    assert "ANTHROPIC_API_KEY" not in env_b
-    assert "sk-aaa" not in env_b.values()
+    assert child_env(env_b)["ANTHROPIC_API_KEY"] == PROXY_KEY
+    assert "sk-aaa" not in child_env(env_b).values()
 
 
 def test_spec_from_config_reads_config(monkeypatch):
@@ -323,3 +338,14 @@ def test_quota_wins_over_rate_limit():
     code, _ = _classify_agent_error(
         RuntimeError("429 insufficient_quota: billing hard limit reached"))
     assert code == "llm_budget_exceeded"
+
+
+def test_byok_child_always_has_a_credential():
+    """CLI는 ANTHROPIC_AUTH_TOKEN·ANTHROPIC_API_KEY가 모두 비면 "Not logged in"으로 요청을 거절한다(로그인 없는
+    서버 계정, 2026-10-11 실측). 부모 환경에 아무것도 없어도(main.py 안전망 없이) 두 프로바이더 모두 자격증명이 있다.
+    예전 코드는 vLLM에서 둘 다 지웠고, main.py가 os.environ에 심은 값이 새어 들어간 덕분에만 동작했다."""
+    bare = {"PATH": "/usr/bin"}
+    for prov, tgt in ((VllmProvider(), target("vLLM")), (OpenAIProvider(), target("OpenAI", api_key=USER_KEY))):
+        env = build_agent_env(prov, tgt, spec(AUTH_MODE_BYOK), base_env=bare)
+        child = child_env(env, bare)
+        assert child.get("ANTHROPIC_AUTH_TOKEN") or child.get("ANTHROPIC_API_KEY"), prov

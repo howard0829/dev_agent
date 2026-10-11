@@ -7,6 +7,7 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-10-11 | [KNOWLEDGE_BASE_DIR를 바꾸면 --db 없이 구축한 DB를 검색이 못 찾는다 — 경로 계산의 사본](#knowledge_base_dir를-바꾸면---db-없이-구축한-db를-검색이-못-찾는다--경로-계산의-사본) | 해결(정의를 `rag/config.py` 하나로) · 실측 + 음성 대조 |
 | 2026-10-05 | [리랭커를 비웠는데 호출되고 실패 — 기본 비활성으로 전환](#리랭커를-비웠는데-호출되고-실패--기본-비활성으로-전환) | 운영 결정(비활성) · 원인 미확정 |
 | 2026-09-16 | [vLLM을 고르면 문서 검색이 안 됨 — RAG 키를 사용자 프로바이더 키에서 가져왔다](#vllm을-고르면-문서-검색이-안-됨--rag-키를-사용자-프로바이더-키에서-가져왔다) | 해결 |
 | 2026-08-26 | [임베딩·리랭커를 OpenAI 호환 엔드포인트로 — 캐시에 남는 남의 API Key](#임베딩리랭커를-openai-호환-엔드포인트로--캐시에-남는-남의-api-key) | 해결 |
@@ -14,6 +15,27 @@
 | 2026-07-29 | [코드 RAG 폐기 — 문서 RAG를 깨뜨리지 않고 분리하기](#코드-rag-폐기--문서-rag를-깨뜨리지-않고-분리하기) | 해결 |
 
 ---
+
+## KNOWLEDGE_BASE_DIR를 바꾸면 --db 없이 구축한 DB를 검색이 못 찾는다 — 경로 계산의 사본
+- **날짜** 2026-10-11 · **기준 커밋** `c93e1ec` · RAG 키 회귀 실서버 점검 중 발견(사용자 신고 없음)
+- 관련: `rag/config.py` `auto_db_path` · `rag/search.py` · `rag/__main__.py` · `tests/test_rag_config.py`
+
+### 증상
+`KNOWLEDGE_BASE_DIR`를 기본값이 아닌 곳으로 둔 배포에서 `python -m rag build SRC`(`--db` 없이)가
+`~/.deepassist/knowledge/<이름>_<hash>`에 DB를 만든다. 검색(`_list_all_dbs`)은 `KNOWLEDGE_BASE_DIR`만 보므로 그 DB를
+찾지 못한다 — 오류 없이 "구축된 DB가 없습니다".
+
+### 원인
+`--db` 미지정 경로 계산(`_auto_db_path`)이 두 벌이었다. `__main__.py`의 것은 `KNOWLEDGE_BASE_DIR`를 썼고, 실제 구축이
+부르는 `search.py`의 것은 `~/.deepassist/knowledge`를 박아 두었다.
+
+### 해결
+정의를 `rag/config.py`의 `auto_db_path` 하나로 옮기고 두 모듈이 그것을 쓴다. 테스트가 사본이 다시 생기는지 소스로
+확인한다(`rag/__main__.py`는 import하면 CLI가 돈다). 수정 전 2건 실패(음성 대조). 실측: 스텁 임베딩으로
+`KNOWLEDGE_BASE_DIR=<tmp> python -m rag build`가 `<tmp>` 아래에 만들고 `rag list`가 찾는다. 홈 경로에는 생기지 않았다.
+
+### 교훈
+- 같은 규칙을 두 곳에 두면 한쪽만 설정을 읽는 순간 "구축은 성공, 검색은 빈손"이 된다 — 경로 규칙은 설정 모듈 하나에.
 
 ## 리랭커를 비웠는데 호출되고 실패 — 기본 비활성으로 전환
 - **날짜** 2026-10-05 · **기준 커밋** `057e850+` · 파일 `.env.sample` · `rag/config.py`(`_startup_warnings`) ·

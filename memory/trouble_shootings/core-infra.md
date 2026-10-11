@@ -6,11 +6,44 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-10-11 | [byok에서 지운 인증 키가 되살아남 — 운영 vLLM은 그 누출로 돌고 있었다](#byok에서-지운-인증-키가-되살아남--운영-vllm은-그-누출로-돌고-있었다) | 해결(키를 명시 + 병합 순서 테스트) |
 | 2026-08-30 | [`.env`가 빈 값으로 내보낸 노브가 기본값으로 안 떨어짐 — 자동 업데이트 전체 무동작](#env가-빈-값으로-내보낸-노브가-기본값으로-안-떨어짐--자동-업데이트-전체-무동작) | 해결(`.strip() or` + 검증 테스트) |
 | 2026-08-21 | [`.env`의 공백 든 값이 셸에서 잘려 변수가 통째로 빔 — `command not found`](#env의-공백-든-값이-셸에서-잘려-변수가-통째로-빔--command-not-found) | 해결(따옴표 + 검증 테스트) |
 | 2026-08-03 | [연결 테스트는 통과하는데 에이전트만 인증 실패 — LiteLLM `config.yaml` BYOK 미설정](#연결-테스트는-통과하는데-에이전트만-인증-실패--litellm-configyaml-byok-미설정) | 해결(리포 밖 설정) |
 | 2026-08-01 | [`skills` 옵션 때문에 `~/.claude/settings.json`이 로드돼 LLM 접속이 가로채짐](#skills-옵션-때문에-claudesettingsjson이-로드돼-llm-접속이-가로채짐) | 해결(`setting_sources=[]`) |
 | 2026-07-30 | [`CLAUDE_CONFIG_DIR` 틸드가 CLI 서브프로세스로 새어 설정 파일 유실](#claude_config_dir-틸드가-cli-서브프로세스로-새어-설정-파일-유실) | 해결(env 노브 제거) |
+
+## byok에서 지운 인증 키가 되살아남 — 운영 vLLM은 그 누출로 돌고 있었다
+- **날짜** 2026-10-11 · **기준 커밋** `c93e1ec` · 세션 기록 0~4단계 실서버 회귀 검증 중 발견(사용자 신고 없음)
+- 관련: `deepassist/llm/env.py` `build_agent_env` · `deepassist/main.py`(os.environ 안전망) ·
+  [`docs/adr/0002-byok-auth-split.html`](../../docs/adr/0002-byok-auth-split.html) 갱신 절 · `tests/test_agent_env.py`
+
+### 증상
+실서버 검증에서 byok·vLLM으로 띄운 서버의 CLI가 "Invalid API key"로 실패했다(검증 환경은 LiteLLM 대신
+api.anthropic.com을 가리켰다). `build_agent_env`는 `ANTHROPIC_AUTH_TOKEN`·`ANTHROPIC_API_KEY`를 지웠는데 요청에는
+게이트웨이 키가 `Authorization`·`x-api-key`로 실려 있었다.
+
+### 원인
+SDK(`subprocess_cli`)는 자식 env를 `{**os.environ, **options.env}`로 만든다. `options.env`에서 `pop`한 키는
+`main.py`가 `os.environ.setdefault`로 심어 둔 값으로 되살아난다. 테스트는 `options.env`만 보고 "`not in env`"를
+단언해 이 병합을 모형화하지 않았다 — 가짜 통과.
+
+### 해결 — 그리고 "의도대로 지우기"를 하지 않은 이유
+처음에는 빈 값으로 덮어 설계 의도(ADR-0002: vLLM에 키 없음, Authorization 없음)를 실현했다. 헤더 기록 스텁으로
+실측하니 **로그인 없는 계정에서 CLI가 "Not logged in · Please run /login"으로 요청을 거절**했고, 로그인한 개발
+PC에서는 그 계정의 OAuth 토큰을 대신 실었다. 운영 vLLM 경로는 누출된 게이트웨이 키 덕분에 돌고 있었던 것이다.
+그래서 지우지 않고 **운영에서 실제로 나가던 값을 명시**했다(byok `Authorization` = 게이트웨이 키, vLLM `x-api-key`
+= 게이트웨이 키, OpenAI `x-api-key` = 사용자 키). 수정 전후 실측 헤더가 vLLM·OpenAI 모두 같다. legacy의
+`ANTHROPIC_CUSTOM_HEADERS`도 `pop` 대신 빈 값.
+테스트는 자식 env를 SDK 병합 순서(`child_env`)로 판정하고, 부모 환경이 비어도 자격증명이 있는지 고정한다.
+수정 전 코드에서 6건 실패(음성 대조).
+
+### 교훈
+- **`options.env`에서 지우기는 지우기가 아니다.** 자식에서 없애려면 값으로 덮어야 한다. 부모 `os.environ`에 무엇을
+  심는 코드가 있으면 그 키는 모든 자식에 간다.
+- **설계 의도와 실제 동작이 다르면, 의도 쪽으로 "고치기" 전에 지금의 동작이 무엇에 기대고 있는지 실측한다.** 이번엔
+  의도대로 고친 판이 운영을 깨뜨렸을 것이다.
+- env 조립 테스트는 **자식이 실제로 받는 env**를 판정해야 한다 — 조립 함수의 반환값만 보면 병합 규칙이 빠진다.
 
 ## `.env`가 빈 값으로 내보낸 노브가 기본값으로 안 떨어짐 — 자동 업데이트 전체 무동작
 - **날짜** 2026-08-30 · **기준 커밋** `3d7265c` · 코드 리뷰에서 발견(사용자 신고 전)

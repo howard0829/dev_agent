@@ -208,9 +208,19 @@ export async function activate(context: vscode.ExtensionContext) {
             // WebSocket 재연결. 리셋 메시지가 close 전에 서버에 도달하지 못해도 새 연결은
             // 새 session_id를 발급받으므로 안전 (구 세션은 서버 TTL로 정리).
             logger.log('새로고침 — UI 초기화 + 서버 세션 리셋 + 재연결');
-            transcriptSync.onRefresh();      // 비운 대화의 기록은 지운다(D16)
-            wsClient.sendSessionReset();
-            wsClient.manualReconnect();
+            void (async () => {
+                // 보관 정책이면 직전 턴의 마지막 commit을 받고 리셋한다 — 서버의 리셋은 진행 중인 마지막 동기화와
+                // commit을 버린다(그 대화를 지웠다고 본다). 턴이 끝나거나 중지된 직후 누르면 보관한 대화가 마지막
+                // 바이트를 잃었다(2026-10-11 검증). 기다리는 동안은 전환 중 표시로 전송을 막는다 — 그 사이 보낸
+                // 메시지는 옛 세션으로 간다. 다음 session_init이 푼다. 턴이 도는 중이면 그 턴은 어차피 끊긴다.
+                if (refreshPolicy() === 'keep' && !statusBar.isRunning()) {
+                    chatController.setSwitching(true);
+                    await transcriptSync.waitForCommit(3000);
+                }
+                transcriptSync.onRefresh();      // 정책대로 지우거나 목록에 남긴다(D16 · P4-6)
+                wsClient.sendSessionReset();
+                wsClient.manualReconnect();
+            })();
         },
         () => vscode.commands.executeCommand('gtas.openSettingsView'),
         // 사용자 응답이 필요한 요청이 왔는데 채팅 탭이 닫혀 있다 — 열지 않으면 요청이 아무에게도

@@ -359,13 +359,21 @@ class TranscriptSync:
         # 메인 기록의 동기화를 멈췄으면(큰 줄 · 깨진 UTF-8 · 클라 쓰기 실패) 클라 사본은 그 앞까지다 —
         # 그것으로 복원하면 이후 턴이 조용히 빠진다. 복원 불가로 알린다(설계 §09). 서브에이전트 파일은 무관(D8).
         main_stopped = self._stopped.get((main, "")) if main else None
+        # 메인 세션 id는 있는데 그 기록 파일을 한 번도 찾지 못했다 — CLI의 기록 배치가 바뀌었거나(D7 경로 계산)
+        # 아직 쓰지 않았다. 조용히 0건으로 넘기면 클라는 빈 사본을 복원 가능하다고 믿는다(설계 §16).
+        main_missing = bool(main) and (main, "") not in self.offsets and not any(
+            f.sid == main and f.subpath == "" for f in files)
+        if main_missing:
+            logger.warning("세션 기록 동기화 — 메인 세션의 기록 파일을 찾지 못했다(%s). CLI 기록 위치가 바뀌었는지 "
+                           "확인할 것 — 이 대화는 복원할 수 없다 (세션 %s)", config.CLAUDE_CONFIG_DIR, main)
         await self.session.bridge.send(MT.SDK_TRANSCRIPT_COMMIT, {
             "client_turn": commit[0],
             "resume_session_id": main or "",
-            "complete": not reason,
-            "restorable": bool(main) and not too_large and not main_stopped,
+            "complete": not reason and not main_missing,
+            "restorable": bool(main) and not too_large and not main_stopped and not main_missing,
             # 복원 불가의 원인이 먼저다 — 서브에이전트 파일의 확인응답 지연 같은 다른 사유가 그것을 가리면 안 된다.
-            "reason": main_stopped or ("too_large" if too_large else "") or reason,
+            "reason": main_stopped or ("too_large" if too_large else "") or ("no_file" if main_missing else "")
+                      or reason,
             "files": [{"session_id": sid, "subpath": sp, "size": off}
                       for (sid, sp), off in self.offsets.items() if sid not in self._excluded],
         })

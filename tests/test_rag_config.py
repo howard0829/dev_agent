@@ -577,3 +577,31 @@ def test_dead_env_knobs_are_gone():
             "RETRIEVAL_INITIAL_TOP_K", "RETRIEVAL_RRF_K")
     present = [name for name in dead if hasattr(cfgmod, name)]
     assert not present, f"참조 없는 설정이 다시 생겼다: {present}"
+
+
+# ══════════════════════════════════════════════════════════════
+# --db 없이 구축한 DB의 경로 — 구축과 검색 목록이 같은 디렉토리를 본다
+# ══════════════════════════════════════════════════════════════
+
+import os  # noqa: E402 — 아래 두 테스트만 쓴다
+
+
+def test_auto_db_path_lives_under_knowledge_base_dir(monkeypatch, tmp_path):
+    """`KNOWLEDGE_BASE_DIR`를 바꾼 배포에서 `python -m rag build SRC`가 검색(`_list_all_dbs`)이 보는 곳에 만든다.
+    예전 search.py 사본은 `~/.deepassist/knowledge`를 박아 두어 검색이 그 DB를 영영 찾지 못했다(2026-10-11)."""
+    monkeypatch.setattr(cfgmod, "KNOWLEDGE_BASE_DIR", str(tmp_path / "kb"))
+    p = cfgmod.auto_db_path("/docs/guide")
+    assert os.path.dirname(p) == str(tmp_path / "kb")
+    assert os.path.basename(p).startswith("guide_")
+
+
+def test_build_and_cli_use_the_single_auto_db_path(monkeypatch, tmp_path):
+    """구축 경로(search)와 CLI(__main__)가 rag/config.py의 정의 하나를 쓴다 — 사본이 생기면 다시 갈린다."""
+    search = _search_module()
+    from rag import config as real_cfg
+    monkeypatch.setattr(real_cfg, "KNOWLEDGE_BASE_DIR", str(tmp_path / "kb"))
+    assert os.path.dirname(search._auto_db_path("/docs/guide")) == str(tmp_path / "kb")
+    # rag/__main__.py는 import하면 CLI가 실행된다 — 소스로 확인한다(자체 정의가 없고 config 것을 쓴다).
+    cli_src = (_ROOT / "rag" / "__main__.py").read_text(encoding="utf-8")
+    assert "def _auto_db_path" not in cli_src and "auto_db_path" in cli_src
+    assert "def _auto_db_path" not in (_ROOT / "rag" / "search.py").read_text(encoding="utf-8")

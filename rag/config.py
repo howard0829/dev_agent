@@ -98,6 +98,20 @@ KNOWLEDGE_BASE_DIR: str = os.path.expanduser(
     os.getenv("KNOWLEDGE_BASE_DIR", "~/.deepassist/knowledge")
 )
 
+
+def auto_db_path(source_path: str) -> str:
+    """`--db` 없이 구축할 때의 DB 경로 = `KNOWLEDGE_BASE_DIR`/<소스 이름>_<절대경로 MD5 앞 8자>.
+
+    구축(`search.build_knowledge_db`·`__main__`)과 검색 목록(`search._list_all_dbs`)이 **같은 디렉토리**를 봐야 한다.
+    예전에는 `search.py`에 `~/.deepassist/knowledge`를 박은 사본이 따로 있어, `KNOWLEDGE_BASE_DIR`를 바꾼 배포에서
+    `python -m rag build SRC`가 검색이 보지 않는 곳에 DB를 만들었다(2026-10-11 발견). 정의는 여기 하나다.
+    """
+    import hashlib
+    abs_path = os.path.abspath(os.path.expanduser(source_path))
+    basename = os.path.splitext(os.path.basename(abs_path))[0]
+    hash8 = hashlib.md5(abs_path.encode()).hexdigest()[:8]
+    return os.path.join(KNOWLEDGE_BASE_DIR, f"{basename}_{hash8}")
+
 # ──────────────────────────────────────────────
 # 검색 설정
 # ──────────────────────────────────────────────

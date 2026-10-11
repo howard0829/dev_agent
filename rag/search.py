@@ -5,7 +5,6 @@ MCP 어댑터(mcp/server.py)와 Tool 어댑터(tools/knowledge_tools.py)가
 이 모듈의 함수를 공유하여 호출합니다. 비즈니스 로직은 이 파일에만 존재합니다.
 """
 
-import hashlib
 import logging
 import os
 import pickle
@@ -15,7 +14,7 @@ from typing import Dict, List
 
 from langchain_core.documents import Document
 
-from rag.config import DEFAULT_TOP_K, KNOWLEDGE_BASE_DIR, load_config, use_config
+from rag.config import DEFAULT_TOP_K, KNOWLEDGE_BASE_DIR, auto_db_path, load_config, use_config
 
 logger = logging.getLogger(__name__)
 
@@ -40,12 +39,7 @@ def _safe_pickle_load(path: str) -> dict:
         return {}
 
 
-def _auto_db_path(source_path: str) -> str:
-    """source_path의 기반 이름 + MD5 앞 8자리로 고유한 DB 경로를 자동 결정"""
-    abs_path = os.path.abspath(os.path.expanduser(source_path))
-    basename = os.path.splitext(os.path.basename(abs_path))[0]
-    hash8 = hashlib.md5(abs_path.encode()).hexdigest()[:8]
-    return os.path.expanduser(f"~/.deepassist/knowledge/{basename}_{hash8}")
+_auto_db_path = auto_db_path   # 정의는 rag/config.py 하나(구축과 검색이 같은 디렉토리를 보게)
 
 
 def _rrf_merge(results_per_db: List[List[Document]], top_k: int, k: int = 60) -> List[Document]:

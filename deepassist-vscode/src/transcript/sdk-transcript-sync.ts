@@ -63,6 +63,11 @@ export interface ConversationItem {
     why: string;
 }
 export const CONTINUE_PROMPT = '연결이 끊겨 중단된 작업을 이어서 진행해 줘.';
+/**
+ * 원인이 연결 끊김이 아닌 이어가기(재시작·목록 전환·원인 미기록)의 문구 — 모델에게 가는 말이므로 원인을 지어내지 않는다.
+ * 자동 이어가기는 언제나 끊김이라 CONTINUE_PROMPT 그대로다(실측 S13이 그 문구로 쟀다).
+ */
+export const RESUME_PROMPT = '중단된 작업을 이어서 진행해 줘.';
 /** 자동 이어가기 안전장치(D17 ②·③, 결정 O7·O8). */
 export const AUTO_CONTINUE_MAX_GAP_MS = 10 * 60 * 1000;
 export const AUTO_CONTINUE_MAX = 2;
@@ -96,8 +101,17 @@ const RESTORE_REASON: Record<string, string> = {
     client_invalid: '이 PC가 받은 기록 조각을 거절한 적이 있습니다',
     ack_timeout: '확인응답이 늦어 기록 일부가 빠졌습니다',
     gap: '기록이 중간에 끊겼습니다',
+    no_file: '서버에서 이 대화의 기록 파일을 찾지 못했습니다',
 };
 const reasonText = (code: string) => RESTORE_REASON[code] || `알 수 없는 사유: ${code}`;
+/**
+ * 같은 사본으로 다시 올려도 같은 결과가 나는 복원 실패 사유 — 목록에서 고를 수 없다(P4-3 "복원 가능").
+ * 나머지(timeout·busy·io_error·server_error·foreign 등)는 서버·연결 상태에 달린 일시적 실패라 다시 시도하게 둔다.
+ * commit의 `restorable`은 서버가 그 시점에 본 값이라 복원 실패를 반영하지 않는다 — 그래서 닫힌 사유를 따로 본다.
+ */
+const PERMANENT_RESTORE_FAILURES = new Set([
+    'invalid', 'too_large', 'damaged', 'missing', 'empty', 'not_restorable', 'client_io_error', 'client_error',
+]);
 /** 서버가 알려 주지 않았을 때의 복원 상한 — 서버 `TRANSCRIPT_RESTORE_MAX_BYTES` 기본값과 같다. */
 const DEFAULT_MAX_RESTORE_BYTES = 32 * 1024 * 1024;
 
@@ -615,6 +629,9 @@ export class SdkTranscriptSync {
         // 다른 PC가 이어받아 닫힌 대화 — 이 PC의 사본은 낡았다. 올리면 그 PC를 4409로 쫓아낸다(서로 쫓아내기).
         if (m.state === 'closed' && m.closed_reason === 'evicted') return '다른 PC가 이어받은 대화입니다';
         if (m.workspace !== workspace) return '다른 워크스페이스의 대화입니다';
+        const failed = m.state === 'closed' && (m.closed_reason || '').startsWith('restore_failed:')
+            ? m.closed_reason.slice('restore_failed:'.length) : '';
+        if (PERMANENT_RESTORE_FAILURES.has(failed)) return `복원할 수 없습니다 — ${reasonText(failed)}`;
         if (m.turns_sent <= 0) return '보낸 메시지가 없습니다';
         if (!m.restorable && (m.committed_turn > 0 || m.reason)) {
             return `복원할 수 없습니다 — ${reasonText(m.reason || 'not_restorable')}`;
@@ -868,7 +885,9 @@ export class SdkTranscriptSync {
         const eligible = reasons.length === 0;
         // ④(입력창·첨부)는 받는 쪽이 본다. 실제로 나가면 `noteUserMessage(true)`가 센다.
         this.deps.offerContinue?.({
-            active: true, auto: eligible, prompt: CONTINUE_PROMPT, mode: meta.last_mode || '',
+            active: true, auto: eligible,
+            prompt: meta.interrupted_by === 'disconnect' && !resumedReason ? CONTINUE_PROMPT : RESUME_PROMPT,
+            mode: meta.last_mode || '',
             reason: reasons.join(' · '),
         });
         this.deps.log(`세션 기록 — 중단된 턴 ${eligible ? '자동 이어가기 요청' : `이어가기 제안(${reasons.join(' · ')})`}`);

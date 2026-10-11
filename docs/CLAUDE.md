@@ -1,0 +1,39 @@
+# docs/
+
+## 파일 맵
+
+| 경로 | 내용 |
+|---|---|
+| `module-map.md` | 모듈 지도 — 6개 도메인 경계와 계약 카탈로그 |
+| `design/` | 설계안 |
+| `design/architecture.md` · `architecture.html` | 권위 있는 설계. 코드의 `§N`이 이 문서의 절 |
+| `design/client-owned-transcript.html` | 세션 기록의 클라 소유(Phase 0~4) |
+| `design/progress-streaming.html` | 진행 표시 · 스트리밍 |
+| `design/web-search.html` · `web-search-tls-ca.html` | 웹 검색 · TLS/CA |
+| `design/chat-surface-placement.html` | 채팅 표면 배치 |
+| `design/skills-ui.html` | Skills UI |
+| `design/auth-and-analytics.md` | 신원 관리 · 사용 통계 |
+| `design/web-client-implementation-plan.md` | ADR-0011 구현 계획 |
+| `design/adoption-strategy.html` | 사내 확산 전략 |
+| `adr/` | 결정 기록 `NNNN-<주제>.html`(근거·기각안). 목록은 `adr/index.html` |
+| `concepts/` | 메커니즘 하나를 서사로 — 브리지 왕복 · 브리지 계약 테스트 · BYOK 인증 · 서브에이전트 스폰과 회수 · keepalive 3계층 · webview 렌더 테스트 |
+| `observability/` | 로그 읽는 법 — 끊김 진단 · SDK 스트림 파손 · 빈 턴(barren) 판정 |
+| `ops/` | 운영 — 배포 런북 · 자동 업데이트 점검표 |
+| `reading/` | 코드 낭독 가이드 — 문법 브리지 2편 · 흐름 워크스루 8편 · 리뷰 체크리스트(`index.html`부터) |
+| `rev_history/` | 변경 기록 `YYYY-MM-DD_<주제>.html` |
+| `reports/` | 보고서 |
+
+## 문체
+
+한글 문서는 AI스러운 문체를 지양하고 가독성 있게 쓴다.
+
+- 영어 단어를 억지로 한국어로 옮기지 않는다. 통용되는 용어는 원어나 관용 표기를 그대로 쓴다.
+- 한국어 논문의 문체를 따른다 — 간결한 서술체로 쓰고 번역투·과장·장식어를 피한다.
+
+## 작성 후 검증
+
+문서를 작성한 후에는 다음을 검증한다.
+
+- 근거를 기반으로 작성하였는가.
+- 출처가 어디인지 밝혔는가.
+- AI스러운 문체 없이 가독성 있게 쓰였는가.

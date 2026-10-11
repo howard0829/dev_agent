@@ -473,3 +473,15 @@ def test_subpath_with_trailing_newline_is_not_synced(env):
     (sub / "agent-1\n.jsonl").write_bytes(line(2))
     run_turn_end(s)
     assert [k for k in client.files if k[1]] == [], client.files.keys()
+
+
+def test_main_file_missing_warns_and_is_not_restorable(env, caplog):
+    """메인 세션 id는 있는데 그 기록 파일을 못 찾으면 WARNING + `restorable` 거짓(설계 §16 — 조용히 0건 금지).
+    CLI가 기록 배치를 바꾸면 기능 전체가 표시 없이 무력해지고, 클라는 빈 사본을 복원 가능하다고 믿었다(2026-10-11)."""
+    import logging
+    s, bridge, client, proj = env              # proj에 파일을 만들지 않는다 = 기록 위치가 바뀐 상황
+    caplog.set_level(logging.WARNING)
+    run_turn_end(s)
+    commits = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)
+    assert any("찾지 못했다" in r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING)
+    assert commits and commits[-1]["restorable"] is False and commits[-1]["reason"] == "no_file"

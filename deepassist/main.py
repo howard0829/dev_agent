@@ -29,8 +29,9 @@ logger = logging.getLogger(__name__)
 # ⚠ **권위 있는 값은 여기가 아니라 `llm/env.py`의 `build_agent_env()`다** — 실행마다 세션별로
 #   조립해 `options.env`로 넘긴다(인증 모드·키 누출 방지 포함). 아래는 그 경로를 타지 않는
 #   호출에 대한 안전망일 뿐이므로, 값 규칙을 여기에 복제하지 말 것.
-#   특히 byok 모드에서는 build_agent_env가 자식 env에서 ANTHROPIC_AUTH_TOKEN을 **제거**한다
-#   (남아 있으면 LiteLLM이 그 토큰으로 인증해 x-litellm-api-key 경로가 무력화된다).
+#   ⚠ SDK는 자식 env를 `{**os.environ, **options.env}`로 합친다 — 여기 심은 값은 `options.env`가 같은 키를
+#   **값으로** 덮을 때만 사라진다(`pop`으로는 지워지지 않는다). 그래서 build_agent_env는 인증 키를 지우지 않고
+#   모드마다 명시한다(2026-10-11 실측 — 예전 byok 코드는 지웠다고 믿었지만 이 값이 늘 실렸다).
 os.environ.setdefault("ANTHROPIC_BASE_URL", config.ANTHROPIC_BASE_URL)
 os.environ.setdefault("ANTHROPIC_AUTH_TOKEN", config.LITELLM_PROXY_KEY)
 os.environ.setdefault("ANTHROPIC_API_KEY", config.LITELLM_PROXY_KEY)
@@ -113,8 +114,8 @@ async def lifespan(app: FastAPI):
     app.state.access_log = RepeatSuppressor()
     # 세션 id의 소유 연결 — 복원이 옛 연결을 퇴거하고 정리를 기다리는 근거(세션 기록 설계 D6).
     app.state.registry = SessionRegistry()
-    # 비정상 종료로 남은 세션 기록·복원 임시 파일 정리(설계 O5). 복원이 켜진 배포에서만 —
-    # 같은 AGENT_CWD를 쓰는 인스턴스는 하나라는 전제를 .env.sample에 적었다. SDK import가 있어 스레드에서.
+    # 비정상 종료로 남은 세션 기록·복원 임시 파일 정리(설계 O5) — 같은 AGENT_CWD를 쓰는 인스턴스는 하나라는
+    # 전제를 .env.sample에 적었다. SDK import가 있어 스레드에서.
     # 인스턴스 잠금(모든 인스턴스) + 잠금을 쥐고 복원이 켜졌을 때만 기동 정리 — `transcript_restore.prepare_at_startup`.
     app.state.instance_lock = await transcript_restore.prepare_at_startup(installed_sdk_version() or "없음")
     asyncio.get_running_loop().set_exception_handler(_loop_exception_handler)

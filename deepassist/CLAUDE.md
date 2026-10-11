@@ -200,7 +200,8 @@ SDK 전송 계층이 그것을 누적하다 상한(`config.SDK_MAX_BUFFER_BYTES`
   `_build_options()`가 `ClaudeAgentOptions(**opts)`를 만드는 탓에 SDK 없이는 호출할 수 없어,
   *어떤 자격증명이 어느 백엔드로 나가는가*라는 가장 위험한 결정을 SDK 비의존 순수 함수로
   떼어냈다. 인증 모드(`legacy`/`byok` — Bring Your Own Key, 사용자가 가져온 자기 벤더 키로
-  실행)와 **vLLM에 키를 싣지 않는 누출 방지**가 여기 있으니,
+  실행)와 **vLLM에 사용자 벤더 키를 싣지 않는 누출 방지**(자리는 게이트웨이 키 — 비우면 CLI가 "Not logged in"으로
+  거절하고, `options.env`에서 `pop`한 키는 부모 `os.environ` 값으로 되살아난다 — 2026-10-11)가 여기 있으니,
   `tests/test_agent_env.py`의 대조 테스트를 약화시키지 말 것.
 - `__init__.py` — `__version__` **하나만 있는 파일**. `/api/health`의 `version`으로 그대로 나가
   *붙어 있는 서버가 어느 릴리스인가*를 알려주는 유일한 표면이다.

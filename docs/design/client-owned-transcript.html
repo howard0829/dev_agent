@@ -157,7 +157,7 @@
       <span class="tag"><b>계약</b> · <code>sdk_transcript_*</code> 7종 신설</span>
       <span class="tag"><b>하위호환</b> · 구버전 vsix·구버전 서버 무변경 동작</span>
       <span class="tag"><b>제외</b> · 취소된 query 자체의 재개(ADR-0007 대안 A) — 이어가기는 복원된 기록 위의 새 턴</span>
-      <span class="tag"><b>Status</b> · 설계 · 2026-09-27 · <b>개정 1</b> 2026-10-05(코드 대조·회귀·2차 검토 반영, §18) · <b>개정 2</b> 2026-10-10(스킬 설계 비의존 · 끊김 복구 목적 검증 · 보존 정책 결정, §19) · <b>개정 3</b> 2026-10-10(복원 직후 자동 이어가기 · 열린 결정 모두 결정, §20) · <b>0단계 로컬 실측</b> 2026-10-10(§12 결과 — 관문 S4·S6·S12 참, 운영 재측정 남음) · <b>1단계 동기화 구현</b> 2026-10-10(v1.0.32, 서버 노브 기본 꺼짐, §21) · <b>2단계 복원·자동 이어가기 구현</b> 2026-10-10(v1.0.33, 서버 노브 기본 꺼짐, §22) · <b>2단계 사후 검증·수정</b> 2026-10-11(§23) · <b>3단계 재시작 후 이어가기 설계·구현</b> 2026-10-11(v1.0.34, §24) · <b>3단계 사후 검증·수정</b> 2026-10-11(v1.0.35, §25) · <b>Phase 0~3 전체 검증·수정</b> 2026-10-11(v1.0.35, §26) · <b>4단계 목록 UI · 서버 노브 기본 켬</b> 2026-10-11(v1.0.36, §27)</span>
+      <span class="tag"><b>Status</b> · 설계 · 2026-09-27 · <b>개정 1</b> 2026-10-05(코드 대조·회귀·2차 검토 반영, §18) · <b>개정 2</b> 2026-10-10(스킬 설계 비의존 · 끊김 복구 목적 검증 · 보존 정책 결정, §19) · <b>개정 3</b> 2026-10-10(복원 직후 자동 이어가기 · 열린 결정 모두 결정, §20) · <b>0단계 로컬 실측</b> 2026-10-10(§12 결과 — 관문 S4·S6·S12 참, 운영 재측정 남음) · <b>1단계 동기화 구현</b> 2026-10-10(v1.0.32, 서버 노브 기본 꺼짐, §21) · <b>2단계 복원·자동 이어가기 구현</b> 2026-10-10(v1.0.33, 서버 노브 기본 꺼짐, §22) · <b>2단계 사후 검증·수정</b> 2026-10-11(§23) · <b>3단계 재시작 후 이어가기 설계·구현</b> 2026-10-11(v1.0.34, §24) · <b>3단계 사후 검증·수정</b> 2026-10-11(v1.0.35, §25) · <b>Phase 0~3 전체 검증·수정</b> 2026-10-11(v1.0.35, §26) · <b>4단계 목록 UI · 서버 노브 기본 켬</b> 2026-10-11(v1.0.36, §27) · <b>Phase 0~4 전체 검증·수정</b> 2026-10-11(v1.0.37, §28)</span>
     </div>
   </header>
 
@@ -192,6 +192,7 @@
       <li><a href="#s25"><span class="n">25</span> 3단계 사후 검증 기록</a></li>
       <li><a href="#s26"><span class="n">26</span> 전체 검증 기록</a></li>
       <li><a href="#s27"><span class="n">27</span> 4단계 목록 UI · 노브 기본 켬</a></li>
+      <li><a href="#s28"><span class="n">28</span> Phase 0~4 전체 검증 기록</a></li>
     </ol>
   </nav>
 
@@ -1402,6 +1403,28 @@
     </ul>
     <p><b>운영 판단으로 남긴 것</b> — ① 자동 이어가기가 운영 모델 S13 실측 전에 켜진다(§12의 관문 문구와 어긋난다 — 운영자 결정으로 켰다. 조심하려면 <code>AUTO_CONTINUE=0</code>). ② <code>DEEPASSIST_REQUIRE_IDENTITY=0</code> 배포에서는 옛 연결이 남아 있는 재접속의 복원이 <code>foreign</code>으로 거절된다(R2 — 사번 없이 남의 턴을 끊지 않는다는 결정). ③ SDK가 하한 미만이면 동기화만 돌고 복원은 없다(기동 경고). ④ 운영 서버 <code>.env</code>에 <code>=0</code> 줄이 남아 있으면 그 줄이 이긴다.</p>
     <p><b>남은 것</b> — 실제 VSCode에서 목록을 열고 전환하는 확인(QuickPick·재연결 흐름은 확장 호스트에서만 돈다). §12의 운영 실측.</p>
+  </section>
+
+  <section id="s28">
+    <span class="kick">28 · 전체 검증</span>
+    <h2><a href="#s28" class="anchor">Phase 0~4 전체 검증 기록 (2026-10-11 · v1.0.37)</a></h2>
+    <p>Phase 0부터 4까지를 다시 봤다 — 독립 리뷰 둘(서버 · 클라, 설계 대조와 회귀)과 실동작 검증 셋. ① 실제 uvicorn 서버에 실제 CLI(SDK 0.2.165)와 <b>실제 모델</b>을 붙여 작업 전 코드(<code>99ac778^</code>)와 차등 비교 ② 실제 VSCode 앱에서 빌드한 확장을 돌린 E2E(LLM은 요청에 실린 대화 이력으로 답하는 스텁 — 복원된 맥락이 실제로 모델에 닿는지가 곧 판정이다) ③ vLLM 선택 시 RAG 키(ADR-0012) 회귀 점검. 기존 기능(일반 턴 · 위임 왕복 · 중지 · 재연결 · 신원 4401 · 노브 롤백 · 구버전 클라)에서 회귀는 없었다. RAG 키도 그대로다 — 수정 전 코드(8e3a8a2^)는 같은 시나리오에서 실패해 점검의 판별력을 보였다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>결함</th><th>원인</th><th>수정</th></tr></thead>
+        <tbody>
+          <tr><td><b>퇴거될 때 옛 연결의 CLI 서브프로세스가 남았다</b>(퇴거마다 1개). 서버 종료 때 그 CLI가 LLM을 한 번 더 부르고 지운 기록을 다시 만들었다. 같은 기전으로 중지 직후 끊김도 — 이것은 작업 전부터</td><td>실행 태스크를 두 번 취소했다. 두 번째 취소가 <code>run()</code>의 <code>finally</code>에서 <code>aclose()</code>를 기다리는 자리에 떨어져 정리를 건너뛰었다</td><td><code>handle()</code>의 <code>_cancel_once</code> — 모든 취소 지점이 거치고, <code>finally</code>는 이미 취소한 것을 기다리기만 한다. 실측 고아 [1,2,3] → 0</td></tr>
+          <tr><td>목록의 "새 대화 시작" 뒤 열린 탭에서 보낼 수 없었다 · 탭이 열린 채 연결할 때마다 라벨이 "연결 중…"에 머물렀다(v1.0.35부터)</td><td>확장이 <code>session_init</code>에서 <code>sessionReady</code>·<code>switching</code>을 바꾸고 <code>connection_state</code>를 다시 보내지 않았다</td><td><code>session_init</code> 방송 뒤 <code>connection_state</code>를 한 번 더 — 실물 컨트롤러+jsdom webview 테스트</td></tr>
+          <tr><td>복원에 실패해 닫힌 대화가 목록에 "이어갈 수 있음"으로 떴다(P4-3과 불일치)</td><td>commit의 <code>restorable</code>은 복원 실패를 반영하지 않는다</td><td>같은 사본으로 다시 실패할 사유(<code>invalid</code>·<code>too_large</code>·<code>damaged</code> 등)로 닫힌 대화는 고를 수 없다. 일시적 사유(<code>timeout</code>·<code>busy</code>…)는 다시 고를 수 있다</td></tr>
+          <tr><td>메인 세션 파일을 찾지 못해도 경고가 없고 commit이 <code>restorable: true</code>였다(§16과 불일치)</td><td>찾은 파일이 0개인 경우를 보지 않았다</td><td>WARNING + <code>restorable</code> 거짓 · 사유 <code>no_file</code>(필드 추가 아님 — 사유 문자열)</td></tr>
+          <tr><td>보관 정책(<code>onRefresh=keep</code>)에서 턴이 끝난 직후 새로고침하면 보관한 대화가 마지막 commit을 잃었다</td><td>서버의 리셋은 진행 중인 마지막 동기화를 버린다(그 대화를 지웠다고 본다)</td><td>클라가 보관 정책이면 리셋 전에 <code>waitForCommit</code> — 목록 전환과 같은 방식. 기다리는 동안 전송을 막는다</td></tr>
+          <tr><td>재시작·목록 전환 뒤 이어가기 문구가 언제나 "연결이 끊겨 …"였다</td><td>문구가 하나였다</td><td>끊김이 아니면 <code>RESUME_PROMPT</code>("중단된 작업을 이어서 진행해 줘."). 자동 이어가기는 끊김뿐이라 S13이 잰 문구 그대로</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p><b>범위 밖에서 함께 고친 것</b> — ① byok 인증: <code>build_agent_env</code>가 지운 키가 SDK 병합(<code>{**os.environ, **options.env}</code>)으로 되살아나 게이트웨이 키가 늘 실렸다. 의도대로 정말 지우면 로그인 없는 계정에서 CLI가 "Not logged in"으로 거절함을 실측했다 — 운영 vLLM은 그 누출로 돌고 있었다. 그래서 운영에서 실제로 나가던 값을 명시했다(실측 헤더 수정 전과 같음, ADR-0002 갱신 절). ② RAG: <code>--db</code> 없는 구축이 <code>KNOWLEDGE_BASE_DIR</code>를 무시했다 — 경로 규칙을 <code>rag/config.py</code> 하나로.</p>
+    <p><b>관찰(결함 아님)</b> — CLI는 턴이 끝난 뒤 메타데이터 줄(<code>last-prompt</code>·<code>cost-state</code> 등)을 commit 뒤에 쓴다. 마지막 턴의 그 꼬리는 연결이 끝날 때 클라 사본에 없고 다음 턴에 따라온다. 꼬리 없는 사본으로도 복원·기억은 정상이었다(서버·VSCode 실측 모두).</p>
+    <p><b>남은 것</b> — 운영 LiteLLM·운영 모델 경로(S1·S8·S13·S9~S11) · webview DOM 렌더 · QuickPick 휴지통 버튼 클릭 · 같은 폴더 두 창(VSCode가 허용하지 않음) · 서버 강제 종료 · Windows·Linux 클라(잠금이 하드 링크에 기댄다) · 형제 리포 <code>shared/protocol.py</code> 대조. 새로고침 보관 경로의 <code>waitForCommit</code> 배선은 <code>extension.ts</code>라 단위 테스트가 덮지 않는다.</p>
   </section>
 
   <footer>

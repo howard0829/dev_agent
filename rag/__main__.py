@@ -27,7 +27,6 @@ rag/__main__.py — MarkdownRAG 테스트 실행
 """
 
 import getpass
-import hashlib
 import logging
 import os
 import sys
@@ -35,7 +34,7 @@ from typing import List
 
 from langchain_core.documents import Document
 
-from rag.config import DEFAULT_TOP_K, KNOWLEDGE_BASE_DIR, load_config, use_config
+from rag.config import DEFAULT_TOP_K, KNOWLEDGE_BASE_DIR, auto_db_path, load_config, use_config
 from rag.markdown import MarkdownRAG
 
 # CLI 실행 시 로깅 출력 활성화
@@ -45,12 +44,7 @@ logging.basicConfig(
 )
 
 
-def _auto_db_path(source_path: str) -> str:
-    """source_path 기반으로 KNOWLEDGE_BASE_DIR 하위에 고유 DB 경로를 자동 결정"""
-    abs_path = os.path.abspath(os.path.expanduser(source_path))
-    basename = os.path.splitext(os.path.basename(abs_path))[0]
-    hash8 = hashlib.md5(abs_path.encode()).hexdigest()[:8]
-    return os.path.join(KNOWLEDGE_BASE_DIR, f"{basename}_{hash8}")
+_auto_db_path = auto_db_path   # 정의는 rag/config.py 하나(구축과 검색이 같은 디렉토리를 보게)
 
 
 def _print_results(tag: str, query: str, docs: List[Document]) -> None:
