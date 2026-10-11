@@ -985,7 +985,7 @@ disable-model-invocation: true
           <tr><td>붙어 있는 클라는 새 기본 스킬을 다음 접속에 본다</td><td>수용. 운영자가 바꿀 때 안내. 푸시가 필요하면 서버가 <code>skills_sync_result</code> 모양으로 먼저 보내는 확장을 검토(와이어는 이미 그 모양)</td></tr>
           <tr><td>모델 자동 호출 미지원</td><td>D2의 대가. 필요해지면 V1 수치 + 별도 ADR</td></tr>
           <tr><td>첫 동기화 전의 턴</td><td><code>mine:*</code> 칩은 사용 불가로 막힌다. 칩 없이 직접 보내면 D10의 <code>skill_unknown</code>이 정직하게 뜬다</td></tr>
-          <tr><td>디스크 쓰기 실패</td><td><code>ok=false</code> + WARNING, 기본 스킬만으로 계속. <code>session_init</code>·턴을 막지 않는다</td></tr>
+          <tr><td>디스크 쓰기 실패</td><td><b>직전 버전을 유지</b>하고 <code>ok=false</code>(<code>errors</code>에 이름 <code>*</code>) + WARNING(트레이스백) — 결과의 <code>skills</code>는 그때 실제로 쓸 수 있는 카탈로그다. 첫 동기화부터 실패했으면 직전 버전이 없어 기본 스킬만 남는다. <code>session_init</code>·턴을 막지 않는다(§12 2단계 구현 기록 ③ · <code>UserSkills._apply</code>)</td></tr>
           <tr><td>서버 디스크</td><td>세션당 최대 50×64KB × 보관 버전 2. sweep이 비정상 종료 잔존을 치운다</td></tr>
           <tr><td>기본 스킬 본문의 유출 범위</td><td>세션 기록 동기화로 사용자 PC에 간다 — 비밀 금지 규칙(§05)</td></tr>
         </tbody>
