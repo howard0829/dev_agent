@@ -65,6 +65,15 @@
     const popup = { open: false, items: [], active: 0, token: '', suppressed: null, tokenEnd: 0 };
     let modeApplied = false;             // 첫 applyMode 전에는 placeholder를 건드리지 않는다(정적 문구 유지)
 
+    // ── 실행 중 추가 지시(설계 docs/design/mid-turn-steering.html §08·§09) ──
+    // 서버가 `session_init.config.steer === true`를 광고한 연결에서만 턴 도중 입력창을 열어 둔다. 전달은 서버·CLI 큐가
+    // 하고 여기는 보내기 · 칩 상태 · 턴 종료/끊김 마감만 한다. 광고가 없으면(구 서버) 종전대로 잠근다.
+    let steerSupported = false;
+    let steerLimits = {};                // {max_chars, max_per_turn} — 사전 검사용(값의 SSOT는 서버 config.py)
+    let turnSteerCount = 0;              // 이 턴에 보낸 추가 지시 수
+    let turnMode = null;                 // 지금 도는 턴을 **보낼 때의** 모드 — 보류분을 다음 메시지로 보낼 때 쓴다
+    let steerOrderWarned = false;        // 역행 프레임 경고는 1회
+
     // 컨텍스트 (extension에서 push, webview는 표시만)
     let attachedPaths = [];
     let attachedSnippets = []; // [{file, start_line, end_line, preview}]
@@ -191,6 +200,18 @@
                 break;
             case 'agent_complete':
                 handleAgentComplete(msg.payload);
+                break;
+            case 'steer_status':
+                // 추가 지시 칩의 상태 전이(§09). 재생도 같은 경로 — 버퍼가 타임라인 항목으로 든다.
+                handleSteerStatus(msg.payload || {});
+                break;
+            case 'steer_resend':
+                // 턴이 끝났다 — 닫힌 창에 와서 거절된 추가 지시를 확장이 모아 "다음 메시지로 보내라"고 한다(§08 경우 C).
+                handleSteerResend(msg.payload || {});
+                break;
+            case 'steer_settled':
+                // 종결된 칩을 그 뒤에 어떻게 처리했나 — 확장이 기록한 결과다. live와 재생이 같은 경로(§15 개정 4).
+                handleSteerSettled(msg.payload || {});
                 break;
             case 'modified_file_diff':
                 // 도구 호출 직후 즉시 발송 unified diff. 같은 파일의
@@ -328,6 +349,11 @@
         replayAt = typeof entry.age === 'number' ? Date.now() - entry.age : undefined;
         switch (entry.kind) {
             case 'user':
+                if (entry.steer) {
+                    // 실행 중 추가 지시 — 턴을 열지 않는다. 상태는 뒤따르는 steer_status 항목이 다시 적용한다.
+                    appendSteerSegment(entry.steer, entry.text, entry.mode, 'sending');
+                    break;
+                }
                 if (replayMode === 'resume' && ctx.begun) {
                     // 같은 턴의 둘째 입력(서버가 busy로 거절한 것) — 턴을 다시 시작하지 않는다.
                     appendUserMessage(entry.text, undefined, entry.skill);
@@ -469,10 +495,16 @@
         // "연결됨"인데 쿼리를 보낼 수 없는 상태가 된다(새로고침 외에는 복구 불가였다).
         // 첫 연결에서는 이미 정상 상태라 멱등하게 무해하다.
         restoreIdleState();
+        // 턴 도중 재접속·새 세션 — 끊김 통지 없이 올 수 있다. 미종결 추가 지시는 그 턴과 함께 사라졌다(§08).
+        closeOpenSteers('disconnected', true);
         // session_init은 서버와 연결된 뒤에만 온다 — 연결됐다는 사실 자체다(D15의 전송 판단).
         // 다시 연 탭의 스냅샷 재생에서는 같은 동기 절차 안에서 곧바로 실제 connection_state가
         // 뒤따라 바로잡는다(chat-controller `_onWebviewReady`의 순서).
         serverConnected = true;
+        // 실행 중 추가 지시 — 광고 키가 있을 때만(구 서버는 키가 없다 → 종전대로 잠근다). 상한은 사전 검사용.
+        steerSupported = !!(payload && payload.config && payload.config.steer === true);
+        steerLimits = (steerSupported && payload.config.steer_limits && typeof payload.config.steer_limits === 'object')
+            ? payload.config.steer_limits : {};
 
         // 새 세션 = 새 카탈로그. 이전 연결의 동기화 결과로 칩을 판정하지 않는다(재접속 직후 잘못 살아나지 않게).
         skillCatalog = payload && Array.isArray(payload.skills) ? payload.skills.filter(isSkillItem) : null;
@@ -846,6 +878,11 @@
             collapseReasoning();
             el.removeAttribute('id');
         }
+        // 추가 지시 칩 확정(§08) — `steers`가 최종이고 늦게 오는 steer_status는 앞으로 가는 전이만 반영한다(§06).
+        // 서버가 받았는데 `steers`에 없는 칩은 유실이다. 아직 서버의 답을 못 받은 칩(sending)은 두어 그 답을 기다린다 —
+        // 턴이 끝난 뒤 온 것은 `rejected: not_running`으로 돌아와 다음 메시지로 나간다.
+        finalizeSteers(payload.steers);
+        closeOpenSteers(payload.stopped ? 'stopped' : 'turn_ending', false);
         toolCallBuffer = [];
         pendingDiffs = {};
         tracker.hide();
@@ -864,10 +901,15 @@
      */
     function restoreIdleState() {
         turnRunning = false;
+        turnMode = null;
+        turnSteerCount = 0;
         $('send-btn').classList.remove('hidden');
+        $('send-btn').textContent = '전송';       // 추가 지시 턴에서는 "추가 지시"였다(beginTurn)
         $('stop-btn').classList.remove('active');
         $('prompt-input').disabled = false;
         $('skill-chip').classList.remove('locked');
+        hideSteerHint();
+        updatePlaceholder();
     }
 
     /**
@@ -912,6 +954,8 @@
         //   위에 그려지고, block_id가 겹치면 끊긴 턴의 글을 덮어쓴다(block_id는 턴마다 1부터다).
         const bubble = document.getElementById('agent-current');
         if (bubble) bubble.removeAttribute('id');
+        // 미종결 추가 지시도 이 턴과 함께 죽었다 — 서버의 상태 프레임은 오지 않는다(§08).
+        closeOpenSteers('disconnected', true);
         tracker.hide();
         agentsTracker.hide();
         restoreIdleState();
@@ -1677,11 +1721,22 @@
         toolCallBuffer = [];
         if (replayMode === 'history') return;
         closePopup();
-        $('prompt-input').disabled = true;
         $('skill-chip').classList.add('locked');     // 칩도 입력창의 잠금을 따른다(restoreIdleState가 푼다)
         turnRunning = true;
-        $('send-btn').classList.add('hidden');
+        turnMode = mode;
+        turnSteerCount = 0;
+        if (steerSupported) {
+            // 광고한 연결 — 입력창을 열어 두고 전송 버튼을 "추가 지시"로 바꾼다(mid-turn-steering.html §08).
+            // 칩은 계속 잠근다(스킬은 턴 단위 plugins라 턴 도중에 바꿀 수 없다 — D8).
+            $('prompt-input').disabled = false;
+            $('send-btn').classList.remove('hidden');
+            $('send-btn').textContent = '추가 지시';
+        } else {
+            $('prompt-input').disabled = true;
+            $('send-btn').classList.add('hidden');
+        }
         $('stop-btn').classList.add('active');
+        updatePlaceholder();
         // 채팅 모드는 도구/Phase 없이 단순 대화 — Progress 패널 숨김
         if (mode === 'agent') {
             tracker.start(at);
@@ -1696,7 +1751,7 @@
      * 메시지 하나를 보낸다 — 입력창(`send`)과 이어가기 제안 버튼이 같은 경로를 탄다.
      * @returns 보냈는가
      */
-    function submitPrompt(prompt, mode, auto, skill) {
+    function submitPrompt(prompt, mode, auto, skill, settles) {
         // 연결이 끊긴 동안·복원 중에는 보내지 않는다 — 보내면 서버는 모르는데 화면만 실행 중으로
         // 잠기고 글은 지워져 사라졌다(세션 기록 설계 D15). 글은 입력창에 그대로 두고 연결 표시로 알린다.
         if (!serverConnected || restoring) {
@@ -1713,6 +1768,8 @@
         const msg = { type: 'user_message', prompt, app: currentApp, mode };
         if (auto) msg.auto = true;
         if (skill) msg.skill = skill;            // 있을 때만(D9) — 슬래시는 서버가 붙인다
+        // 추가 지시를 다시 보내는 메시지면 원래 칩 — 확장이 전송 결과와 함께 기록한다(서버로는 나가지 않는다).
+        if (settles) msg.settles = settles;
         vscode.postMessage(msg);
         return true;
     }
@@ -1819,10 +1876,15 @@
         syncChipScroll();
     }
 
-    /** placeholder는 여기서만 조립한다 — 우선순위: 칩의 인자 힌트 > 모드 문구(+ `/` 힌트). */
+    /** placeholder는 여기서만 조립한다 — 우선순위: 실행 중 추가 지시 > 칩의 인자 힌트 > 모드 문구(+ `/` 힌트). */
     function updatePlaceholder() {
         if (!modeApplied) return;                // 첫 applyMode 전에는 index.html의 정적 문구를 둔다
         const input = $('prompt-input');
+        if (turnRunning && steerSupported) {
+            // 실행 중에 보낸 글은 새 요청이 아니라 진행 중 작업에 주는 지시다(§15 Q1) — 문구로 가른다.
+            input.placeholder = '추가 지시 — 진행 중인 작업에 바로 반영됩니다 (Enter 전송 · 새 요청은 턴이 끝난 뒤)';
+            return;
+        }
         if (chip) {
             input.placeholder = chip.argument_hint
                 ? '인자 ' + chip.argument_hint + ' — 비워 두고 보내도 됩니다 (Enter 전송)'
@@ -1873,7 +1935,8 @@
     function updatePopup() {
         const ta = $('prompt-input');
         const v = ta.value;
-        if (chip || skillCatalog === null || ta.disabled || !v.startsWith('/')) {
+        // ⚠ `turnRunning`도 본다 — 추가 지시 턴에서는 입력창이 열려 있어 `disabled`만으로는 턴 도중 `/`로 팝업이 열린다(D8).
+        if (chip || skillCatalog === null || ta.disabled || turnRunning || !v.startsWith('/')) {
             popup.suppressed = null;
             closePopup();
             return;
@@ -2051,7 +2114,8 @@
             }
             return false;
         }
-        if (chip && e.key === 'Backspace' && !e.isComposing && !ta.disabled
+        // 잠긴 칩(턴 도중)은 되돌리지 않는다 — 추가 지시 턴에서는 입력창이 열려 있어 `disabled`만으로는 막히지 않는다.
+        if (chip && e.key === 'Backspace' && !e.isComposing && !ta.disabled && !turnRunning
                 && ta.selectionStart === 0 && ta.selectionEnd === 0) {
             e.preventDefault();
             releaseChipToText();
@@ -2063,6 +2127,13 @@
     function send() {
         const input = $('prompt-input');
         const prompt = input.value.trim();
+        if (turnRunning && steerSupported) {
+            // 실행 중 — 새 턴이 아니라 추가 지시다(§08 전송 분기). 실패하면 글을 입력창에 남긴다(D15 규칙).
+            if (!submitSteer(prompt)) return;
+            input.value = '';
+            resizeInput();
+            return;
+        }
         // 판단은 **칩 상태**로 한다(팝업 상태가 아니다) — 본문 없이 스킬만 보내는 것은 유효하다.
         if (!prompt && !chip) return;
         if (chip) {
@@ -2074,6 +2145,245 @@
         input.value = '';
         setChip(null);                           // 칩은 본문과 같은 규칙(D5) — 실제로 나갔을 때만 비운다
         resizeInput();
+    }
+
+    // ── 실행 중 추가 지시 (설계 docs/design/mid-turn-steering.html §08·§09) ──
+    //
+    // 추가 지시는 새 사용자 말풍선이 아니라 **현재 에이전트 타임라인의 세그먼트**(`.steer-seg`)다. 말풍선을 새로 세우면
+    // `agent-current`가 그 위에 남아 이후 에이전트 텍스트가 추가 지시보다 위에 쌓인다. `.agent-seg`가 아니므로 복사·
+    // mdSource·"마지막 세그먼트와 같으면 무시" 판정에서 구조상 빠진다(test/chat-steer.test.js가 고정).
+    // 상태는 **앞으로만** 간다(§09) — 늦게 온 프레임이 종결된 칩을 되돌리지 않는다. `agent_complete.steers`가 최종이다.
+
+    const STEER_ORDER = { sending: 0, accepted: 1, queued: 2, started: 3, completed: 4, dropped: 4, rejected: 4 };
+    const STEER_TERMINAL = new Set(['completed', 'dropped', 'rejected']);
+    /** 거절 사유 가운데 "다음 메시지로 보낸다"로 처리하는 것(§09 표). */
+    const STEER_DEFER = new Set(['turn_ending', 'not_running']);
+    const STEER_REJECT_WHY = {
+        disconnected: '연결 끊김', too_long: '너무 깁니다', too_many: '이 턴의 상한을 넘었습니다',
+        unsupported: '서버가 지원하지 않습니다', bad_id: '형식 오류', stopped: '중지됨',
+    };
+
+    function steerLabel(state, reason) {
+        switch (state) {
+            case 'sending': return '보내는 중';
+            case 'accepted': case 'queued': return '대기';          // accepted는 "반영됨"이 아니다(§06)
+            case 'started': case 'completed': return '전달됨';
+            case 'dropped':
+                return reason === 'stopped' ? '반영되지 않음 — 중지됨'
+                    : reason === 'disconnected' ? '반영되지 않음 — 연결 끊김' : '반영되지 않음';
+            case 'rejected':
+                if (STEER_DEFER.has(reason)) return '다음 메시지로 보냄';
+                return '보내지 못함' + (STEER_REJECT_WHY[reason] ? ' — ' + STEER_REJECT_WHY[reason] : '');
+            default: return String(state || '');
+        }
+    }
+
+    /** CLI `uuid`로 그대로 쓰인다(서버 `_ID_RE`: 영숫자·`-` 8~64자). */
+    function newSteerId() {
+        const c = window.crypto;
+        if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+        if (c && typeof c.getRandomValues === 'function') {
+            const a = new Uint8Array(16);
+            c.getRandomValues(a);
+            return Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('');
+        }
+        let s = '';
+        while (s.length < 32) s += Math.random().toString(16).slice(2);
+        return s.slice(0, 32);
+    }
+
+    function findSteerSeg(id) {
+        return chatMessages.querySelector(`.steer-seg[data-steer-id="${CSS.escape(String(id))}"]`);
+    }
+
+    /** composer 아래 한 줄 안내 — 다음 입력에서 사라진다. 대화에 남기지 않는다(재생과 무관한 입력 안내다). */
+    function steerHint(text) {
+        const el = $('steer-hint');
+        if (!el) return;
+        el.textContent = text;
+        el.hidden = false;
+    }
+    function hideSteerHint() {
+        const el = $('steer-hint');
+        if (el && !el.hidden) { el.hidden = true; el.textContent = ''; }
+    }
+
+    /**
+     * 추가 지시 하나를 보낸다(§08 전송 분기). 보냈으면 true — 호출자가 그때만 입력창을 비운다.
+     * 본문 텍스트만 싣는다(D8): 칩이 있으면 거부하고, `/`로 시작하면 CLI가 슬래시 명령으로 읽어 `later`로 미루므로 막는다.
+     */
+    function submitSteer(text, settles) {
+        if (!text) return false;
+        if (chip) { nudgeChip('실행 중에는 스킬을 쓸 수 없습니다 — 턴이 끝난 뒤 보내세요'); return false; }
+        if (text.startsWith('/')) {
+            // 코딩 대화에는 `/src/a.ts …`처럼 경로로 시작하는 본문이 흔하다 — 우회법을 함께 적는다.
+            steerHint('추가 지시는 /로 시작할 수 없습니다(명령으로 읽힙니다) — 앞에 한 단어를 붙여 보내세요. 예: "파일 /src/a.ts도 봐 줘"');
+            return false;
+        }
+        if (!serverConnected || restoring) { nudgeConnection(); return false; }
+        const maxChars = Number(steerLimits.max_chars) || 0;
+        if (maxChars && text.length > maxChars) {
+            steerHint(`추가 지시가 너무 깁니다 — 최대 ${maxChars}자 (지금 ${text.length}자)`);
+            return false;
+        }
+        const maxPer = Number(steerLimits.max_per_turn) || 0;
+        if (maxPer && turnSteerCount >= maxPer) {
+            steerHint(`이 턴에는 추가 지시를 더 보낼 수 없습니다 — 최대 ${maxPer}건`);
+            return false;
+        }
+        const id = newSteerId();
+        appendSteerSegment(id, text, turnMode, 'sending');
+        turnSteerCount += 1;
+        const msg = { type: 'user_steer', id, prompt: text };
+        if (settles) msg.settles = settles;          // "다시 보내기"로 보낸 경우 원래 칩
+        vscode.postMessage(msg);
+        return true;
+    }
+
+    /**
+     * 추가 지시 세그먼트를 현재 타임라인 끝에 세운다. live(`submitSteer`)와 재생(`replayOne`)이 같은 함수를 쓴다.
+     * 본문은 마크다운이 아니라 텍스트로 넣는다 — 사용자가 친 글이고 `md-body` 표면이 아니다.
+     * @param mode 그 턴을 보낼 때의 모드 — 보류분을 다음 메시지로 보낼 때 쓴다.
+     */
+    function appendSteerSegment(id, text, mode, state, reason) {
+        const seg = document.createElement('div');
+        seg.className = 'steer-seg';
+        seg.dataset.steerId = String(id);
+        seg.dataset.text = text;
+        seg.dataset.mode = mode || '';
+        const head = document.createElement('div');
+        head.className = 'steer-head';
+        const label = document.createElement('span');
+        label.className = 'steer-label';
+        label.textContent = '↳ 추가 지시';
+        const st = document.createElement('span');
+        st.className = 'steer-state';
+        head.append(label, st);
+        const body = document.createElement('div');
+        body.className = 'steer-text';
+        body.textContent = text;
+        seg.append(head, body);
+        ensureTimeline().appendChild(seg);
+        renderSteerState(seg, state || 'sending', reason);
+        scrollToBottom();
+        return seg;
+    }
+
+    /** 칩의 표시를 상태에 맞춘다 — 순서 검사 없이. 종결 상태 가운데 되살릴 수 있는 것에는 "다시 보내기"를 붙인다. */
+    function renderSteerState(seg, state, reason) {
+        seg.dataset.state = state;
+        if (reason) seg.dataset.reason = reason; else delete seg.dataset.reason;
+        const st = seg.querySelector('.steer-state');
+        st.className = 'steer-state st-' + state;
+        st.textContent = steerLabel(state, reason);
+        const resendable = state === 'dropped' || (state === 'rejected' && !STEER_DEFER.has(reason));
+        setSteerResend(seg, resendable);
+    }
+
+    function setSteerResend(seg, on) {
+        const old = seg.querySelector('.steer-resend');
+        if (!on) { if (old) old.remove(); return; }
+        if (old) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'steer-resend';
+        btn.textContent = '다시 보내기';
+        btn.addEventListener('click', (e) => { e.stopPropagation(); resendSteer(seg); });
+        seg.querySelector('.steer-head').appendChild(btn);
+    }
+
+    /** 종결된 뒤 한 번 더 바꾸는 표시(보냈다 · 못 보냈다) — 상태 기계 밖의 메모다. */
+    function setSteerNote(seg, text, withResend) {
+        const st = seg.querySelector('.steer-state');
+        st.textContent = text;
+        setSteerResend(seg, withResend);
+    }
+
+    /**
+     * 상태 전이(§09). 앞으로 가는 전이만 받는다 — 같은 상태의 재통지는 무해, 역행은 서버 버그라 버리고 1회 경고한다.
+     * @returns 반영했는가
+     */
+    function applySteerState(seg, state, reason) {
+        const next = STEER_ORDER[state];
+        if (next === undefined) return false;
+        const cur = seg.dataset.state || 'sending';
+        const curOrder = STEER_ORDER[cur] === undefined ? 0 : STEER_ORDER[cur];
+        if (STEER_TERMINAL.has(cur) || next < curOrder || (next === curOrder && state === cur)) {
+            if (next < curOrder && !steerOrderWarned) {
+                steerOrderWarned = true;
+                console.warn('[DeepAssist] 추가 지시 상태가 역행했다 — 버린다:', cur, '→', state, seg.dataset.steerId);
+            }
+            return false;
+        }
+        renderSteerState(seg, state, reason);
+        return true;
+    }
+
+    function handleSteerStatus(p) {
+        const id = p && p.id;
+        if (!id) return;
+        const seg = findSteerSeg(id);
+        if (!seg) return;                       // 모르는 id — 닫힌 턴에 늦게 온 프레임의 재생 등. 무해.
+        applySteerState(seg, p.state, p.reason);
+        // turn_ending·not_running("다음 메시지로 보냄")을 언제 보낼지는 확장이 정한다 — 턴이 끝났으면 곧바로, 아니면
+        // 그 턴의 agent_complete 뒤(`steer_resend`). 여기서 보내지 않는다: 보낸 결과가 이 탭에만 남으면 다시 연 탭과 갈린다.
+    }
+
+    /** `agent_complete.steers` — 이 턴에 받은 추가 지시의 최종 상태. 항목이 없으면 아무것도 하지 않는다. */
+    function finalizeSteers(steers) {
+        if (!Array.isArray(steers)) return;
+        steers.forEach((s) => {
+            if (!s || !s.id) return;
+            const seg = findSteerSeg(s.id);
+            if (seg) applySteerState(seg, s.state, s.reason);
+        });
+    }
+
+    /**
+     * 미종결 칩 마감(§08) — 한 함수로. 호출처: 턴 종료(`steers` 적용 뒤 잔여) · 끊김 · 턴 도중 session_init.
+     * @param includeSending 서버의 답을 아직 못 받은 칩(`sending`)까지 닫는가. 턴 종료에서는 두어 그 답(`not_running`)을
+     *   기다리고, 끊김·새 세션에서는 그 답이 오지 않으므로 닫는다.
+     */
+    function closeOpenSteers(reason, includeSending) {
+        chatMessages.querySelectorAll('.steer-seg').forEach((seg) => {
+            const cur = seg.dataset.state || 'sending';
+            if (STEER_TERMINAL.has(cur)) return;
+            if (cur === 'sending' && !includeSending) return;
+            renderSteerState(seg, 'dropped', reason);
+        });
+    }
+
+    /** 확장이 모아 보낸 보류분(경우 C) — 그 턴의 모드로 새 메시지 하나를 보낸다. 재생 중에는 오지 않는다(ONE_SHOT). */
+    function handleSteerResend(p) {
+        const ids = (Array.isArray(p.ids) ? p.ids : []).map(String);
+        const prompt = String(p.prompt || '');
+        if (replayMode || ids.length === 0) return;
+        const settles = { ids, how: 'deferred' };
+        const ok = !!prompt && !turnRunning && submitPrompt(prompt, p.mode === 'chat' ? 'chat' : 'agent', false, undefined, settles);
+        // 보냈으면 확장이 그 결과(steer_settled)를 돌려준다. 이 탭이 보낼 수 없었으면(끊김 · 복원 중 · 다른 턴이 도는 중)
+        // 그 사실도 확장이 기록해야 한다 — 이 탭에만 표시하면 다시 연 탭에서는 "다음 메시지로 보냄"에 멈춘다.
+        if (!ok) vscode.postMessage({ type: 'steer_resend_failed', ids, how: 'deferred' });
+    }
+
+    /** 확장이 기록한 처리 결과(`steer_settled`) — 칩의 종결 상태는 그대로 두고 표시와 "다시 보내기" 버튼만 바꾼다. */
+    function handleSteerSettled(p) {
+        const ids = Array.isArray(p.ids) ? p.ids : [];
+        const sent = p.sent === true;
+        const note = sent ? (p.how === 'manual' ? '다시 보냄 ✓' : '다음 메시지로 보냄 ✓')
+            : (p.how === 'stopped' ? '보내지 않음 — 중지됨' : '보내지 못함');
+        ids.map(findSteerSeg).filter(Boolean).forEach((seg) => setSteerNote(seg, note, !sent));
+    }
+
+    /**
+     * "다시 보내기" — 턴이 돌고 있으면 새 추가 지시로(새 id), 아니면 지금 모드의 새 메시지로. 결과 표시는 확장의
+     * `steer_settled`가 한다(보냈다고 이 탭만 바꾸면 다시 연 탭에 버튼이 되살아나 같은 지시를 두 번 보낼 수 있었다).
+     */
+    function resendSteer(seg) {
+        const text = seg.dataset.text || '';
+        if (!text) return;
+        const settles = { ids: [seg.dataset.steerId], how: 'manual' };
+        if (turnRunning && steerSupported) submitSteer(text, settles);
+        else if (!turnRunning) submitPrompt(text, currentMode, false, undefined, settles);
     }
 
     // ── 이어가기 제안 (세션 기록 설계 D14) ──
@@ -2119,6 +2429,9 @@
         if (handleSkillKey(e)) return;           // 팝업·칩이 처리했다(§10 키 처리 순서)
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
+            // IME 조합 중의 Enter는 조합 확정이지 전송이 아니다. 기본 경로는 그대로 두되(오발송이 busy나 새 턴으로 끝난다)
+            // 추가 지시는 곧바로 모델 큐에 들어가고 철회가 없으므로 여기서 거른다(mid-turn-steering.html §08 IME).
+            if (turnRunning && steerSupported && (e.isComposing || e.keyCode === 229)) return;
             send();
         }
     });
@@ -2127,6 +2440,7 @@
     $('prompt-input').addEventListener('input', () => {
         resizeInput();
         updatePopup();
+        hideSteerHint();
     });
     $('prompt-input').addEventListener('keyup', (e) => {
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') updatePopup();

@@ -76,6 +76,8 @@
                       aria-autocomplete="list" aria-controls="skill-popup" aria-expanded="false"></textarea>
         </div>
         <div class="skill-desc" id="skill-desc" hidden></div>
+        <!-- 실행 중 추가 지시의 입력 안내(`/` 시작 · 상한) — 다음 입력에서 사라진다(main.js steerHint). -->
+        <div class="steer-hint" id="steer-hint" hidden></div>
         <div class="composer-actions">
             <div class="mode-toggle" role="group" aria-label="실행 모드">
                 <button class="mode-btn active" data-mode="agent" title="Coordinator 패턴으로 자율 작업 수행">🤖 Agent</button>

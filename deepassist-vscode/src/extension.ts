@@ -513,6 +513,15 @@ export async function activate(context: vscode.ExtensionContext) {
     wsClient.on('approval_resolved' as any, (msg) => chatController.postMessage(msg));
     // AskUser 질문. webview가 Clarification Card 렌더 → 답변을 wsClient로 송신.
     wsClient.on('clarification_request' as any, (msg) => chatController.postMessage(msg));
+    // 실행 중 추가 지시의 상태(mid-turn-steering.html §09) — webview의 칩이 바뀐다. 토스트는 띄우지 않는다(busy와 같은 판단).
+    // ⚠ 이 등록이 없으면 버퍼 분류표와 무관하게 webview에 닿지 않는다(라우팅은 타입별 명시 등록이다).
+    wsClient.on('steer_status', (msg) => {
+        const p = msg.payload || {};
+        if (p.state === 'rejected' || p.state === 'dropped') {
+            logger.log(`추가 지시 ${p.state}: id=${p.id || '-'} reason=${p.reason || '-'}`);
+        }
+        chatController.postMessage(msg);
+    });
 
     wsClient.on('agent_complete', (msg) => {
         chatController.postMessage(msg);

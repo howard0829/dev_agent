@@ -28,7 +28,11 @@
  *   나간다 — 나이는 한 시계 안에서 뺀 값이라 어긋남을 타지 않는다.
  */
 export type BufferEntry =
-    | { kind: 'user'; turn: number; at: number; text: string; mode: string; auto?: true; skill?: string }
+    | {
+        kind: 'user'; turn: number; at: number; text: string; mode: string; auto?: true; skill?: string;
+        /** 실행 중 추가 지시(mid-turn-steering.html §08) — 그 id. 있으면 턴을 여는 말풍선이 아니라 타임라인의 세그먼트다. */
+        steer?: string;
+    }
     | {
         kind: 'msg'; turn: number; at: number; type: string; payload: Record<string, any>;
         /** 라이브 패널만 갱신하는 메시지. 열린 턴 동안만 보관하고 닫힐 때 버린다. */
@@ -90,12 +94,17 @@ const SNAPSHOT_TYPES = new Set([
 /** 특정 webview에 대한 일회성 회신. */
 const ONE_SHOT_TYPES = new Set([
     'focus_input', 'input_result', 'approval_ack', 'clarification_ack', 'transcript_replay',
+    'steer_resend',     // 닫힌 창에 온 추가 지시를 다음 메시지로 보내라는 지시 — 재생되면 다시 보낸다
 ]);
 /** 타임라인에 남는 렌더를 만드는 메시지. */
 const TIMELINE_TYPES = new Set([
     'agent_text', 'tool_call_start', 'tool_call_update', 'finding_added', 'error',
     'agent_complete', 'modified_file_diff', 'modified_file_reverted', 'modified_file_unreverted',
+    'steer_status',     // 추가 지시 칩의 상태 — 재생이 칩에 다시 적용한다(mid-turn-steering.html §08)
+    'steer_settled',    // 종결된 칩을 그 뒤에 어떻게 처리했나(다시 보냄 · 다음 메시지로 보냄 · 보내지 않음) — §15 개정 4
 ]);
+/** 추가 지시 거절 사유 가운데 "다음 메시지로 보낸다"로 처리하는 것(§09). */
+const STEER_DEFER_REASONS = new Set(['turn_ending', 'not_running']);
 /** 라이브 패널 전용. */
 const PANEL_TYPES = new Set(['progress_update', 'phase_enter', 'phase_exit']);
 /** 사용자 응답을 기다리는 요청과 그 해소 통지. */
@@ -286,6 +295,56 @@ export class TranscriptBuffer {
     }
 
     /**
+     * 실행 중 추가 지시(mid-turn-steering.html §08). **열린 턴이 없으면 기록하지 않는다** — `recordUser`처럼 턴을
+     * 열면 `agent_complete`와 교차했을 때 추가 지시만 든 턴이 생기고, 그것을 닫을 `agent_complete`가 없어 다시 연
+     * 탭이 영원히 실행 중이 된다. 모드는 그 턴의 것이다(보류분을 다음 메시지로 보낼 때 쓴다 — 모드 버튼은
+     * 턴 도중 잠기지 않아 "지금 고른 모드"는 쓸 수 없다).
+     * @returns 기록했는가
+     */
+    recordSteer(text: string, id: string): boolean {
+        if (!this.open) return false;
+        const mode = this.openTurnMode() ?? '';
+        this.open.entries.push({ kind: 'user', turn: this.open.id, at: this.now(), text, mode, steer: id });
+        this.onChange();
+        return true;
+    }
+
+    /** 열린 턴을 연 사용자 메시지의 모드. 열린 턴이 없거나 사용자 항목이 없으면 null. */
+    openTurnMode(): string | null {
+        if (!this.open) return null;
+        const first = this.open.entries.find((e) => e.kind === 'user' && !e.steer);
+        return first && first.kind === 'user' ? first.mode : null;
+    }
+
+    /**
+     * 서버가 `rejected: turn_ending`(또는 `not_running`)으로 돌려보냈고 **아직 처리하지 않은** 추가 지시 — 다음 메시지로 보낼
+     * 것들(§08 경우 C). 같은 id의 마지막 `steer_status`로 판정하고, `steer_settled`에 오른 id는 뺀다.
+     *
+     * ⚠ 열린 턴만 보지 않는다 — 거절이 `agent_complete`보다 **늦게** 오면(서버의 run 태스크가 끝나기 직전) 그 지시와 상태는
+     *   닫힌 쪽에 있다. 열린 턴만 보면 그 칩은 "다음 메시지로 보냄"에 영영 멈춘다(2026-10-12 실 동작 검증에서 확인한 틈).
+     *   처리한 것은 `steer_settled`로 빠지므로 끝난 턴의 보류분이 나중에 다시 나가지 않는다.
+     */
+    pendingSteers(): { id: string; text: string; mode: string }[] {
+        const all = this.open ? this.closed.concat(this.open.entries) : this.closed;
+        const last = new Map<string, Record<string, any>>();
+        const settled = new Set<string>();
+        for (const e of all) {
+            if (e.kind !== 'msg' || !e.payload) continue;
+            if (e.type === 'steer_status' && e.payload.id) last.set(String(e.payload.id), e.payload);
+            else if (e.type === 'steer_settled' && Array.isArray(e.payload.ids)) e.payload.ids.forEach((i: any) => settled.add(String(i)));
+        }
+        const out: { id: string; text: string; mode: string }[] = [];
+        for (const e of all) {
+            if (e.kind !== 'user' || !e.steer || settled.has(e.steer)) continue;
+            const st = last.get(e.steer);
+            if (st && st.state === 'rejected' && STEER_DEFER_REASONS.has(String(st.reason))) {
+                out.push({ id: e.steer, text: e.text, mode: e.mode });
+            }
+        }
+        return out;
+    }
+
+    /**
      * 방금 연 턴을 거둔다 — 확장이 스스로 보내려다 못 보낸 메시지(자동 이어가기). 그 턴에 사용자 항목
      * 하나뿐일 때만 거둔다(이미 다른 것이 붙었으면 그 턴은 실제로 일어난 일이다).
      */
@@ -424,7 +483,7 @@ export class TranscriptBuffer {
         return this.open ? this.open.id : 0;
     }
 
-    /** 마지막 사용자 메시지의 모드 — 되살린 화면의 모드를 맞출 때. 없으면 null. */
+    /** 마지막 사용자 메시지의 모드 — 되살린 화면의 모드를 맞출 때. 없으면 null. 추가 지시는 그 턴의 모드를 복제하므로 같다. */
     lastUserMode(): string | null {
         const all = this.open ? this.closed.concat(this.open.entries) : this.closed;
         for (let i = all.length - 1; i >= 0; i--) {

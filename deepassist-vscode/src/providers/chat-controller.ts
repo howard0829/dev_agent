@@ -39,6 +39,19 @@ const DISCONNECT_REASON = '서버 연결이 끊겼습니다';
 /** 사용자 응답을 기다리는 요청. 아무 webview도 없을 때 오면 채팅을 열어야 한다. */
 const REQUEST_TYPES = new Set(['approval_request', 'clarification_request']);
 
+/** 추가 지시 거절 사유 가운데 "다음 메시지로 보낸다"로 처리하는 것(mid-turn-steering.html §09). 버퍼와 같은 집합. */
+const DEFER_REASONS = new Set(['turn_ending', 'not_running']);
+
+/** webview가 "다시 보내기"·보류분 전송에 실어 보내는 원래 칩 — 확장이 전송 결과와 함께 `steer_settled`로 기록한다. */
+interface Settles { ids: string[]; how: string }
+
+function parseSettles(v: any): Settles | null {
+    if (!v || typeof v !== 'object' || !Array.isArray(v.ids)) return null;
+    const ids = v.ids.filter((i: any) => typeof i === 'string' && i).map(String);
+    if (ids.length === 0) return null;
+    return { ids, how: typeof v.how === 'string' ? v.how : 'manual' };
+}
+
 /** editor에서 선택한 코드 영역. user_message.attached_snippets로 서버 전달. */
 export interface SnippetAttachment {
     file: string;        // 절대 경로
@@ -95,6 +108,8 @@ export class ChatController {
     private lastSkillsResult: WSMessage | null = null;
     /** `/` 팝업 바닥의 "＋ 새 스킬 만들기" 같은 내 스킬 동작 — 확장이 `setSkillAction`으로 넣는다. */
     private skillAction?: (action: string) => void;
+    /** webview에 `steer_resend`로 넘겼고 결과(`settles` · `steer_resend_failed`)를 아직 받지 못한 추가 지시 id. */
+    private resendInFlight: Set<string> = new Set();
 
     constructor(
         private wsClient: WSClient,
@@ -150,6 +165,77 @@ export class ChatController {
         if (msg.type === 'session_init' && this.lastConnectionInfo) {
             this._broadcast({ type: 'connection_state' as any, payload: this._connectionPayload() });
         }
+        // 닫힌 창에 온 추가 지시(§08 경우 C)의 처리 시점 — 턴이 끝났을 때, 또는 턴이 이미 끝난 뒤 거절이 늦게 왔을 때.
+        if (msg.type === 'agent_complete') {
+            this._settleDeferredSteers(!!(msg.payload && msg.payload.stopped));
+        } else if (msg.type === 'steer_status' && msg.payload && msg.payload.state === 'rejected'
+                && DEFER_REASONS.has(String(msg.payload.reason)) && !this.buffer.hasOpenTurn()) {
+            this._settleDeferredSteers(false);
+        }
+    }
+
+    /**
+     * 보류한 추가 지시를 처리한다 — 중지한 턴이면 보내지 않고(사용자가 멈춘 작업을 그 지시로 다시 시작하면 안 된다), 아니면
+     * **한 번에** 새 메시지로 보낸다(여러 건이면 빈 줄로 이어 붙인다 · 모드는 그 지시가 들어간 턴의 것).
+     *
+     * ⚠ 처리 결과는 언제나 `steer_settled`로 **기록하고** 보낸다(`_settle`). webview에만 남기면 탭을 다시 열었을 때 이미 보낸
+     *   지시에 "다시 보내기"가 되살아나고, 보류분이 다음 턴 끝에 또 나간다(2026-10-12 실 동작 검증 — 개정 4).
+     *
+     * 열린 webview가 있으면 webview가 보낸다(`steer_resend` → `submitPrompt`) — 말풍선을 세우고 입력을 잠그는 것은 webview의
+     * 일이고, 확장이 직접 보내면 열린 탭은 새 턴이 시작된 줄 모른다. 그 결과는 `user_message.settles`(보냈다) 또는
+     * `steer_resend_failed`(webview가 보낼 수 없었다)로 돌아온다. 없으면 자동 이어가기(D14)와 같이 확장이 직접 보낸다.
+     * `steer_resend`는 기록하지 않는다(재생되면 다시 보낸다). 돌아오기 전의 중복 처리는 `resendInFlight`가 막는다.
+     */
+    private _settleDeferredSteers(stopped: boolean): void {
+        const items = this.buffer.pendingSteers().filter((i) => !this.resendInFlight.has(i.id));
+        if (items.length === 0) return;
+        const ids = items.map((i) => i.id);
+        if (stopped) {
+            this._settle(ids, false, 'stopped');
+            return;
+        }
+        const prompt = items.map((i) => i.text).join('\n\n');
+        const mode = items[0].mode;
+        const m: 'agent' | 'chat' = mode === 'chat' ? 'chat' : mode === 'agent' ? 'agent' : (this.currentMode || 'agent');
+        ids.forEach((i) => this.resendInFlight.add(i));
+        const first = this.ready.values().next().value as vscode.Webview | undefined;
+        if (first) {
+            first.postMessage({ type: 'steer_resend', payload: { ids, prompt, mode: m } });
+            return;
+        }
+        const sent = this._sendUserPrompt(prompt, m, this.currentApp, { direct: true });
+        this.log?.(`추가 지시 ${items.length}건을 다음 메시지로 ${sent ? '보냈다' : '보내지 못했다'}(열린 탭 없음)`);
+        this._settle(ids, sent, 'deferred');
+    }
+
+    /** 종결된 칩의 처리 결과를 기록하고 보낸다 — live와 재생이 같은 `dispatch('steer_settled')`를 돈다. */
+    private _settle(ids: string[], sent: boolean, how: string): void {
+        if (ids.length === 0) return;
+        ids.forEach((i) => this.resendInFlight.delete(i));
+        this.postMessage({ type: 'steer_settled' as any, payload: { ids, sent, how } });
+    }
+
+    /**
+     * 실행 중 추가 지시(mid-turn-steering.html §08). `_sendUserPrompt`와 **다른 경로**다 — 그쪽의 부수효과(모드 갱신 ·
+     * 턴 번호 · 자동 이어가기 횟수 · 첨부 비움 · 상태바 "실행 중")는 전부 새 턴 전제라 하나도 맞지 않는다.
+     * 첨부는 다음 턴용으로 남긴다(D8). 열린 턴이 없으면 서버에 묻지 않고 `not_running`으로 돌려준다 — 서버의 답과
+     * 같고, 버퍼가 턴을 열지 않게 한다(그 거절이 곧바로 다음 메시지 경로를 탄다). 전송 실패도 같은 `steer_status`
+     * 경로로 기록+전달한다. `settles`는 "다시 보내기"로 보낸 경우 원래 칩의 id다.
+     */
+    private _sendSteer(id: string, text: string, settles: Settles | null): void {
+        if (!id || !text) return;
+        const reject = (reason: string) =>
+            this.postMessage({ type: 'steer_status', payload: { id, state: 'rejected', reason } });
+        if (!this.buffer.recordSteer(text, id)) {
+            this.log?.(`추가 지시 — 열린 턴이 없어 다음 메시지로 돌린다(id=${id})`);
+            // 원래 칩은 이 새 지시가 대신 나간다(곧 다음 메시지 경로를 탄다) — 먼저 정리해 두 칩이 함께 남지 않게 한다.
+            if (settles) this._settle(settles.ids, true, settles.how);
+            reject('not_running');
+            return;
+        }
+        const ok = this.wsClient.send('user_steer', id, { prompt: text });
+        if (settles) this._settle(settles.ids, ok, settles.how);
+        if (!ok) reject('disconnected');
     }
 
     /** 연결 상태 변경 — ConnectionInfo 전체를 전달 (단, session_init과 분리) */
@@ -553,7 +639,22 @@ export class ChatController {
                 // 스킬은 사용자가 보낸 메시지에만 싣는다 — **원본** auto면 버린다(늦게 와 일반 메시지로 강등된 auto
                 // 포함, skills-ui.html D13). 자동 이어가기가 스킬을 다시 돌리면 위임 도구의 부수효과가 반복된다.
                 const skill = msg.auto !== true && typeof msg.skill === 'string' && msg.skill ? msg.skill : undefined;
-                this._sendUserPrompt(String(msg.prompt || ''), mode, msg.app || this.currentApp, { auto, skill });
+                const sent = this._sendUserPrompt(String(msg.prompt || ''), mode, msg.app || this.currentApp, { auto, skill });
+                // "다시 보내기"·보류분 전송이면 원래 칩의 처리 결과를 기록한다(실제로 나갔는가 그대로).
+                const settles = parseSettles(msg.settles);
+                if (settles) this._settle(settles.ids, sent, settles.how);
+                break;
+            }
+
+            case 'user_steer':
+                // 실행 중 추가 지시 — 새 턴이 아니다(위 `_sendSteer`). id는 webview가 만들고 서버는 CLI uuid로 그대로 쓴다.
+                this._sendSteer(String(msg.id || ''), String(msg.prompt || ''), parseSettles(msg.settles));
+                break;
+
+            case 'steer_resend_failed': {
+                // webview가 보류분을 보낼 수 없었다(끊김 · 복원 중 · 이미 다른 턴이 도는 중) — "보내지 못함"으로 기록한다.
+                const settles = parseSettles(msg);
+                if (settles) this._settle(settles.ids, false, settles.how);
                 break;
             }
 

@@ -26,6 +26,7 @@ export type MessageType =
     | 'sdk_transcript_restore_begin' | 'sdk_transcript_restore_chunk' | 'sdk_transcript_restore_end'  // 복원 업로드
     | 'sdk_transcript_restore_abort'                               // 복원 결과를 기다리다 포기
     | 'skills_sync'                                                // 내 스킬 전체 집합(서버가 광고할 때만)
+    | 'user_steer'                                                 // 실행 중 추가 지시(서버가 session_init.config.steer를 광고할 때만)
     // Server → Client
     | 'tool_request' | 'status_update' | 'progress_update'
     | 'tool_cancel'                                                // 서버가 위임 왕복을 포기 → 실행 중단
@@ -43,6 +44,7 @@ export type MessageType =
     | 'sdk_transcript_append' | 'sdk_transcript_commit'            // 세션 기록 복제(조각 · 턴 경계)
     | 'sdk_transcript_restore_result'                              // 복원 결과
     | 'skills_sync_result'                                         // 내 스킬 동기화 결과(합친 카탈로그 · 거부 사유)
+    | 'steer_status'                                               // 추가 지시의 상태 전이(accepted · queued · started · completed · dropped · rejected)
     // 양방향
     | 'ping' | 'pong';
 

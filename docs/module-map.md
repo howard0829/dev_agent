@@ -30,7 +30,9 @@
 세션이 자기 도메인을 바꿀 때 **이 목록의 형태를 바꾸면 다른 도메인이 깨진다.** 변경 시 확산 필수.
 
 - **와이어 프로토콜** — `deepassist/protocol.py`의 `MessageType`. 확장 `ws-client.ts`의 메시지 타입과
-  필드명이 **1글자도 달라선 안 됨**.
+  필드명이 **1글자도 달라선 안 됨**. 능력 광고로 켜지는 쌍(`session_init.config.user_skills` ↔ `skills_sync` ·
+  `session_init.config.steer` ↔ `user_steer`/`steer_status`, ADR-0015)은 **광고 없는 연결에서 신 클라가 보내지 않는다** —
+  구 서버·구 클라 어느 쪽이든 종전 동작이다.
 - **설정 SSOT** — `deepassist/config.py`. 포트·타임아웃·모델명·도구 목록의 유일 출처.
   값을 다른 파일에 복제하지 말 것.
 - **도구 계약** — **SSOT는 `tools/registry.py`**다. `config.DELEGATED_TOOLS`(8개: 파일·셸 6 + 웹 2) ·

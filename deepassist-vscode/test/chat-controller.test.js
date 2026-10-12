@@ -563,3 +563,175 @@ test('skill_action — 동작 이름을 확장에 넘긴다', async () => {
     await w.fire({ type: 'skill_action', action: 5 });
     assert.deepStrictEqual(got, ['new']);
 });
+
+// ── 실행 중 추가 지시 (설계 docs/design/mid-turn-steering.html §08) ──
+
+test('user_steer — 열린 턴이면 사본에 steer 항목으로 남기고 user_steer로 보낸다. 새 턴의 부수효과는 없다', async () => {
+    const { ctl, ws, calls } = setup();
+    const counter = { calls: 0, nextTurn: () => { counter.calls += 1; return 1; }, confirmSent: () => {} };
+    ctl.setTurnCounter(counter);
+    ctl.notifyConnection(UP);
+    ctl.postMessage(INIT);
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '리뷰해 줘', mode: 'chat' });
+    ctl.attachSnippet({ file: '/a.ts', start_line: 1, end_line: 2, text: 'x' });     // 첨부는 다음 턴용으로 남아야 한다
+    const before = { user: calls.userMessage, turns: counter.calls };
+
+    await tab.fire({ type: 'user_steer', id: 'abcdef12', prompt: '보안만 봐 줘' });
+
+    assert.deepStrictEqual(ws.sent.filter((m) => m.type === 'user_steer'),
+        [{ type: 'user_steer', id: 'abcdef12', payload: { prompt: '보안만 봐 줘' } }]);
+    assert.strictEqual(ws.prompts.length, 1, '새 user_message를 보내면 안 된다');
+    assert.strictEqual(calls.userMessage, before.user, '상태바 "실행 중"을 다시 켜지 않는다');
+    assert.strictEqual(counter.calls, before.turns, '턴 번호를 쓰지 않는다 — client_turn 계약');
+    assert.strictEqual(tab.last('context_update').payload.attached_snippets.length, 1, '첨부를 비우면 안 된다(D8)');
+
+    const again = await openTab(ctl);
+    const open = replay(again).open;
+    assert.ok(open, '턴은 여전히 열려 있다');
+    const entry = open.entries.find((e) => e.kind === 'user' && e.steer);
+    assert.deepStrictEqual({ text: entry.text, mode: entry.mode, steer: entry.steer },
+        { text: '보안만 봐 줘', mode: 'chat', steer: 'abcdef12' }, '그 턴의 모드를 복제한다');
+});
+
+test('user_steer — 열린 턴이 없으면 서버에 묻지 않고 not_running으로 돌려주며, 턴을 열지 않는다', async () => {
+    const { ctl, ws } = setup();
+    ctl.notifyConnection(UP);
+    ctl.postMessage(INIT);
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_steer', id: 'abcdef12', prompt: '보안만' });
+    assert.strictEqual(ws.sent.filter((m) => m.type === 'user_steer').length, 0);
+    assert.deepStrictEqual(tab.last('steer_status').payload, { id: 'abcdef12', state: 'rejected', reason: 'not_running' });
+    const again = await openTab(ctl);
+    // 음성 대조: recordUser를 썼다면 여기서 open이 생겨 다시 연 탭이 영원히 실행 중이 된다.
+    assert.strictEqual(replay(again).open, null, '추가 지시만 든 턴이 생기면 안 된다');
+});
+
+test('user_steer — 전송에 실패하면 rejected/disconnected를 같은 steer_status 경로로 기록하고 알린다', async () => {
+    const { ctl, ws } = setup({ sendOk: false });
+    ctl.notifyConnection(UP);
+    ctl.postMessage(INIT);
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '리뷰해 줘', mode: 'agent' });
+    await tab.fire({ type: 'user_steer', id: 'abcdef12', prompt: '보안만' });
+    assert.strictEqual(ws.sent.filter((m) => m.type === 'user_steer').length, 1, '보내려고는 해야 한다');
+    assert.deepStrictEqual(tab.last('steer_status').payload, { id: 'abcdef12', state: 'rejected', reason: 'disconnected' });
+    const again = await openTab(ctl);
+    assert.ok(kinds(replay(again).open.entries).includes('steer_status'), '다시 연 탭도 그 상태를 봐야 한다');
+});
+
+test('턴이 끝나면 turn_ending으로 거절된 추가 지시를 열린 탭에 steer_resend로 넘긴다 — 그 턴의 모드로, 확장은 보내지 않는다', async () => {
+    const { ctl, ws } = setup();
+    ctl.notifyConnection(UP);
+    ctl.postMessage(INIT);
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '리뷰해 줘', mode: 'chat' });
+    await tab.fire({ type: 'mode_changed', mode: 'agent' });                     // 턴 도중 모드를 바꿨다 — 쓰면 안 된다
+    await tab.fire({ type: 'user_steer', id: 'aaaaaaaa', prompt: '첫째' });
+    await tab.fire({ type: 'user_steer', id: 'bbbbbbbb', prompt: '둘째' });
+    await tab.fire({ type: 'user_steer', id: 'cccccccc', prompt: '셋째' });
+    ctl.postMessage({ type: 'steer_status', payload: { id: 'aaaaaaaa', state: 'rejected', reason: 'turn_ending' } });
+    ctl.postMessage({ type: 'steer_status', payload: { id: 'bbbbbbbb', state: 'completed' } });
+    ctl.postMessage({ type: 'steer_status', payload: { id: 'cccccccc', state: 'rejected', reason: 'turn_ending' } });
+    ctl.postMessage({ type: 'agent_complete', payload: { response: '끝', steers: [{ id: 'bbbbbbbb', state: 'completed' }] } });
+
+    const types = tab.types();
+    assert.ok(types.indexOf('steer_resend') > types.indexOf('agent_complete'), 'agent_complete 뒤에 와야 한다');
+    assert.deepStrictEqual(tab.last('steer_resend').payload, { ids: ['aaaaaaaa', 'cccccccc'], prompt: '첫째\n\n셋째', mode: 'chat' });
+    assert.strictEqual(ws.prompts.length, 1, '탭이 있으면 확장이 직접 보내지 않는다');
+});
+
+test('탭이 없으면 확장이 보류분을 직접 보낸다 — 다시 연 탭은 사본의 사용자 항목으로 새 턴을 본다', async () => {
+    const { ctl, ws, calls } = setup();
+    ctl.notifyConnection(UP);
+    ctl.postMessage(INIT);
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '리뷰해 줘', mode: 'chat' });
+    await tab.fire({ type: 'user_steer', id: 'aaaaaaaa', prompt: '보안만' });
+    tab.sub.dispose();
+    ctl.postMessage({ type: 'steer_status', payload: { id: 'aaaaaaaa', state: 'rejected', reason: 'turn_ending' } });
+    ctl.postMessage({ type: 'agent_complete', payload: { response: '끝' } });
+
+    assert.strictEqual(ws.prompts.length, 2);
+    assert.strictEqual(ws.prompts[1][0], '보안만');
+    assert.strictEqual(ws.prompts[1][4], 'chat', '그 턴의 모드로 보낸다');
+    assert.strictEqual(calls.userMessage, 2, '실제로 나간 새 턴이니 실행 중 표시를 켠다');
+    const again = await openTab(ctl);
+    const snap = replay(again);
+    assert.ok(snap.open, '새 턴이 열려 있어야 한다');
+    assert.deepStrictEqual(snap.open.entries.filter((e) => e.kind === 'user').map((e) => e.text), ['보안만']);
+    const settled = [...snap.history, ...snap.open.entries].filter((e) => e.type === 'steer_settled').map((e) => e.payload);
+    assert.deepStrictEqual(settled, [{ ids: ['aaaaaaaa'], sent: true, how: 'deferred' }], '처리 결과가 사본에 남아야 다시 연 탭이 같다');
+});
+
+test('중지한 턴(stopped)의 보류분은 보내지 않고 "보내지 않음"으로 기록한다 — 사용자가 멈춘 작업을 그 지시로 다시 시작하면 안 된다', async () => {
+    const { ctl, ws } = setup();
+    ctl.notifyConnection(UP);
+    ctl.postMessage(INIT);
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '리뷰해 줘', mode: 'agent' });
+    await tab.fire({ type: 'user_steer', id: 'aaaaaaaa', prompt: '보안만' });
+    ctl.postMessage({ type: 'steer_status', payload: { id: 'aaaaaaaa', state: 'rejected', reason: 'turn_ending' } });
+    ctl.postMessage({ type: 'agent_complete', payload: { response: '', stopped: true } });
+    assert.ok(!tab.types().includes('steer_resend'));
+    assert.strictEqual(ws.prompts.length, 1);
+    assert.deepStrictEqual(tab.last('steer_settled').payload, { ids: ['aaaaaaaa'], sent: false, how: 'stopped' });
+});
+
+test('보류분 처리 결과 — webview가 보낸 user_message.settles를 실제 전송 결과와 함께 기록하고, settles는 서버로 나가지 않는다', async () => {
+    const { ctl, ws } = setup();
+    ctl.notifyConnection(UP);
+    ctl.postMessage(INIT);
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '리뷰해 줘', mode: 'agent' });
+    await tab.fire({ type: 'user_steer', id: 'aaaaaaaa', prompt: '보안만' });
+    ctl.postMessage({ type: 'steer_status', payload: { id: 'aaaaaaaa', state: 'rejected', reason: 'turn_ending' } });
+    ctl.postMessage({ type: 'agent_complete', payload: { response: '끝' } });
+    assert.ok(tab.types().includes('steer_resend'));
+    // 돌아오기 전에 또 처리 시점이 와도(늦은 거절 등) 두 번 넘기지 않는다
+    ctl.postMessage({ type: 'steer_status', payload: { id: 'aaaaaaaa', state: 'rejected', reason: 'turn_ending' } });
+    assert.strictEqual(tab.types().filter((t) => t === 'steer_resend').length, 1, '결과를 기다리는 동안 다시 넘겼다');
+    await tab.fire({ type: 'user_message', prompt: '보안만', mode: 'agent', settles: { ids: ['aaaaaaaa'], how: 'deferred' } });
+    assert.strictEqual(ws.prompts.length, 2);
+    assert.ok(!ws.prompts[1].some((a) => a && typeof a === 'object' && 'settles' in a), 'settles가 서버 인자에 섞였다');
+    assert.deepStrictEqual(tab.last('steer_settled').payload, { ids: ['aaaaaaaa'], sent: true, how: 'deferred' });
+});
+
+test('webview가 보류분을 보낼 수 없었으면(steer_resend_failed) "보내지 못함"으로 기록한다', async () => {
+    const { ctl } = setup();
+    ctl.notifyConnection(UP);
+    ctl.postMessage(INIT);
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '리뷰해 줘', mode: 'agent' });
+    await tab.fire({ type: 'user_steer', id: 'aaaaaaaa', prompt: '보안만' });
+    ctl.postMessage({ type: 'steer_status', payload: { id: 'aaaaaaaa', state: 'rejected', reason: 'turn_ending' } });
+    ctl.postMessage({ type: 'agent_complete', payload: { response: '끝' } });
+    await tab.fire({ type: 'steer_resend_failed', ids: ['aaaaaaaa'], how: 'deferred' });
+    assert.deepStrictEqual(tab.last('steer_settled').payload, { ids: ['aaaaaaaa'], sent: false, how: 'deferred' });
+    const again = await openTab(ctl);
+    assert.ok(kinds(replay(again).history).includes('steer_settled'));
+});
+
+test('"다시 보내기"(user_steer.settles) — 원래 칩의 결과를 전송 결과와 함께 기록한다', async () => {
+    const { ctl } = setup();
+    ctl.notifyConnection(UP);
+    ctl.postMessage(INIT);
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '리뷰해 줘', mode: 'agent' });
+    await tab.fire({ type: 'user_steer', id: 'bbbbbbbb', prompt: '보안만', settles: { ids: ['aaaaaaaa'], how: 'manual' } });
+    assert.deepStrictEqual(tab.last('steer_settled').payload, { ids: ['aaaaaaaa'], sent: true, how: 'manual' });
+});
+
+test('steer_resend는 기록하지 않는다 — 재생되면 다시 보낸다', async () => {
+    const { ctl } = setup();
+    ctl.notifyConnection(UP);
+    ctl.postMessage(INIT);
+    const tab = await openTab(ctl);
+    await tab.fire({ type: 'user_message', prompt: '리뷰해 줘', mode: 'agent' });
+    await tab.fire({ type: 'user_steer', id: 'aaaaaaaa', prompt: '보안만' });
+    ctl.postMessage({ type: 'steer_status', payload: { id: 'aaaaaaaa', state: 'rejected', reason: 'turn_ending' } });
+    ctl.postMessage({ type: 'agent_complete', payload: { response: '끝' } });
+    assert.ok(tab.types().includes('steer_resend'), '전제');
+    const again = await openTab(ctl);
+    assert.ok(!kinds(replay(again).history).includes('steer_resend'));
+});

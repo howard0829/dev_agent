@@ -117,7 +117,7 @@
   drain 예산(30/60분)을 쓰지 않는다(D12). 감시선 D11: 첫 메시지의 lifecycle `started`가 첫 AssistantMessage까지 없으면 WARNING + `unsupported`.
   ⚠ 노브가 꺼진 연결은 `run(session, prompt)` 호출 형태까지 종전과 같다(`0`이 롤백). 고정: `tests/test_steer_channel.py` ·
   `test_steer_handler.py` · `test_sdk_hooks.py`(1회 발화) · `test_agent_complete_wire.py`(steers) · `test_sdk_version_gate.py`.
-  ⚠ 미확인: 운영 SDK 0.2.165 · CLI 2.1.294에서의 0단계 재실행 · 2단계 클라 미구현(광고가 없으면 클라는 종전처럼 잠긴다).
+  ⚠ 미확인: 운영 SDK 0.2.165 · CLI 2.1.294에서의 0단계 재실행 · 클라 2단계는 v1.2.0에 구현(광고가 없으면 클라는 종전처럼 잠긴다 — `deepassist-vscode/CLAUDE.md` "실행 중 추가 지시") · 실제 VSCode 확인과 운영 노브 켬은 미완.
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_IDENTITY` + `DEEPASSIST_TOOL_GUIDE`). 제품 정체성
   각인 / 위임 도구 사용법·슬래시 경로·RAG 근거 규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에
   덧붙인다. ⚠ 정체성은 **preset `claude_code` + append**로만 덮는다 — preset을 교체하면 프리셋의

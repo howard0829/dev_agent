@@ -70,6 +70,9 @@ function look(h) {
         chat,
         inputLocked: h.$('#prompt-input').disabled,
         sendHidden: h.$('#send-btn').classList.contains('hidden'),
+        // 실행 중 추가 지시(mid-turn-steering.html §08) — 광고한 서버에서는 턴 도중 입력창이 열리고 라벨·placeholder가 바뀐다.
+        sendLabel: h.$('#send-btn').textContent,
+        placeholder: h.$('#prompt-input').placeholder,
         stopActive: h.$('#stop-btn').classList.contains('active'),
         progressVisible,
         // 숨긴 패널의 내용은 보지 않는다 — 진행 패널은 숨길 때 내용을 지우지 않으므로, 턴을
@@ -598,4 +601,129 @@ test('mode_sync를 받으면 그 모드로 바뀐다', () => {
     assert.ok(b.$('.mode-btn[data-mode="chat"]').classList.contains('active'));
     say(b, '질문');
     assert.strictEqual(b.posted.find((m) => m.type === 'user_message').mode, 'chat');
+});
+
+// ── 실행 중 추가 지시 (설계 docs/design/mid-turn-steering.html §08) ──
+
+const STEER_INIT = { apps: [], config: { steer: true, steer_limits: { max_chars: 8000, max_per_turn: 10 } } };
+
+/** 광고하는 서버에 붙은 탭. 입력창이 열려 있으므로 `say`가 턴 도중에는 추가 지시가 된다. */
+function openSteerTab(now = T0) {
+    const h = loadChat({ realProgress: true });
+    opened.push(h);
+    h.window.Date.now = () => now;
+    h.send('session_init', STEER_INIT);
+    h.send('connection_state', CONNECTED);
+    return h;
+}
+
+/**
+ * 한 턴의 메시지 열 — 추가 지시는 webview 조작(`say`)이라 메시지가 아니다. 그래서 열을 함수로 두고, 탭에는 조작으로,
+ * 버퍼에는 `recordSteer`로 같은 자리에 넣는다. id는 live 탭이 만든 것을 버퍼에 그대로 쓴다(확장이 그렇게 한다).
+ */
+function steerScenario() {
+    const id = { a: null, b: null };
+    return [
+        ['msg', 'agent_text', { text: '먼저 전체를 봅니다', block_id: 1, delta: false, channel: 'answer', is_final: false }],
+        ['steer', 'a', '보안 이슈만 추려 줘'],
+        ['msg', 'steer_status', () => ({ id: id.a, state: 'accepted' })],
+        ['msg', 'tool_call_start', { call_id: 'c1', tool_name: 'Read', arguments: { file_path: '/src/a.ts' } }],
+        ['msg', 'steer_status', () => ({ id: id.a, state: 'queued' })],
+        ['msg', 'tool_call_update', { call_id: 'c1', tool_name: 'Read', arguments: { file_path: '/src/a.ts' }, ok: true, duration: 0.4 }],
+        ['msg', 'steer_status', () => ({ id: id.a, state: 'started' })],
+        ['msg', 'agent_text', { text: '보안 항목만 정리합니다', block_id: 2, delta: false, channel: 'answer', is_final: false }],
+        ['steer', 'b', '그리고 한국어로'],
+        ['msg', 'steer_status', () => ({ id: id.b, state: 'rejected', reason: 'turn_ending' })],
+        ['msg', 'steer_status', () => ({ id: id.a, state: 'completed' })],
+    ].map((row) => ({ row, id }));
+}
+const STEER_COMPLETE = (id) => ['agent_complete', { response: '보안 항목만 정리합니다', steers: [{ id: id.a, state: 'completed' }] }];
+
+/** 열의 한 줄을 탭(live)과 버퍼에 적용한다. */
+function applySteerRow({ row, id }, tab, buf) {
+    const [kind, a, b] = row;
+    if (kind === 'steer') {
+        if (tab) {
+            say(tab, b);
+            id[a] = tab.posted.filter((m) => m.type === 'user_steer').pop().id;
+        }
+        if (buf) buf.recordSteer(b, id[a]);
+        return;
+    }
+    const payload = typeof b === 'function' ? b() : b;
+    if (tab) tab.send(a, payload);
+    if (buf) buf.record({ type: a, payload });
+}
+
+function assertSteerRendered(h) {
+    assert.deepStrictEqual(h.errors, [], '렌더 도중 예외가 났다');
+    assert.strictEqual(count(h, '.message.user'), 1, '추가 지시가 말풍선을 만들면 안 된다');
+    assert.strictEqual(count(h, '.steer-seg'), 2);
+    assert.deepStrictEqual(texts(h, '.steer-seg .steer-text'), ['보안 이슈만 추려 줘', '그리고 한국어로']);
+    assert.deepStrictEqual(texts(h, '.steer-seg .steer-state'), ['전달됨', '다음 메시지로 보냄']);
+    assert.deepStrictEqual(
+        h.$$('.agent-timeline > *').map((e) => e.className.split(' ')[0]),
+        ['agent-seg', 'steer-seg', 'tool-card', 'agent-seg', 'steer-seg'], '타임라인 순서가 다르다');
+}
+
+test('추가 지시가 있는 끝난 턴: 리플레이한 화면이 live와 같다', () => {
+    const a = openSteerTab();
+    say(a, '리뷰해 줘');
+    const rows = steerScenario();
+    const buf = makeBuffer();
+    buf.recordUser('리뷰해 줘', 'agent');
+    rows.forEach((r) => applySteerRow(r, a, buf));          // 같은 id로 탭과 버퍼에
+    const id = rows[0].id;
+    a.send(...STEER_COMPLETE(id));
+    buf.record({ type: STEER_COMPLETE(id)[0], payload: STEER_COMPLETE(id)[1] });
+    assertSteerRendered(a);
+    assert.strictEqual(buf.snapshot().open, null, '전제 — 턴이 닫혀 있어야 한다');
+
+    const b = openSteerTab();
+    b.send('transcript_replay', buf.snapshot());
+    assertSteerRendered(b);
+    assert.deepStrictEqual(look(b), look(a));
+});
+
+test('추가 지시가 있는 열린 턴: 어디서 잘라도 이어 붙인 화면이 live와 같다 — 입력창은 열려 있고 라벨은 "추가 지시"', () => {
+    const rows = steerScenario();
+    for (let k = 0; k <= rows.length; k += 1) {
+        const where = `k=${k} (${k === 0 ? '질문 직후' : rows[k - 1].row[1]} 뒤에서 자름)`;
+        const a = openSteerTab();
+        say(a, '리뷰해 줘');
+        const buf = makeBuffer();
+        buf.recordUser('리뷰해 줘', 'agent');
+        rows.slice(0, k).forEach((r) => applySteerRow(r, a, buf));
+        const snap = buf.snapshot();
+        assert.ok(snap.open, `${where}: 전제 — 턴이 열려 있어야 한다`);
+
+        const b = openSteerTab();
+        b.send('transcript_replay', snap);
+        assert.deepStrictEqual(b.errors, [], `${where}: 재생 도중 예외`);
+        assert.deepStrictEqual(look(b), look(a), `${where}: 이어 붙는 자리에서 화면이 다르다`);
+        assert.strictEqual(look(b).inputLocked, false, `${where}: 광고한 서버인데 입력창이 잠겼다`);
+        assert.strictEqual(look(b).sendLabel, '추가 지시', `${where}: 전송 버튼 라벨`);
+
+        const id = rows[0].id;
+        rows.slice(k).forEach((r) => {
+            // 재생 뒤는 둘 다 live — 추가 지시는 A에서 조작으로 만들고 B에는 같은 id로 같은 조작을 흉내 낸다(확장이 둘에
+            // 같은 기록을 보내는 것과 같다). 여기서는 B도 실제 조작으로 보내되 id만 A의 것으로 맞춘다.
+            if (r.row[0] === 'steer') {
+                say(a, r.row[2]);
+                id[r.row[1]] = a.posted.filter((m) => m.type === 'user_steer').pop().id;
+                say(b, r.row[2]);
+                const segB = b.$$('.steer-seg').pop();
+                segB.dataset.steerId = id[r.row[1]];
+            } else {
+                const payload = typeof r.row[2] === 'function' ? r.row[2]() : r.row[2];
+                a.send(r.row[1], payload);
+                b.send(r.row[1], payload);
+            }
+        });
+        a.send(...STEER_COMPLETE(id));
+        b.send(...STEER_COMPLETE(id));
+        assertSteerRendered(a);
+        assertSteerRendered(b);
+        assert.deepStrictEqual(look(b), look(a), `${where}: 끝까지 간 뒤 화면이 다르다`);
+    }
 });

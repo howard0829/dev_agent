@@ -12,7 +12,7 @@
 | `design/web-search.html` · `web-search-tls-ca.html` | 웹 검색 · TLS/CA |
 | `design/chat-surface-placement.html` | 채팅 표면 배치 |
 | `design/skills-ui.html` | Skills UI |
-| `design/mid-turn-steering.html` | 실행 중 추가 지시(mid-turn steering) — CLI 큐 위임 · 0단계 실측 · 1단계 서버 |
+| `design/mid-turn-steering.html` | 실행 중 추가 지시(mid-turn steering) — CLI 큐 위임 · 0단계 실측 · 1단계 서버 · 2단계 클라(개정 3) |
 | `design/auth-and-analytics.md` | 신원 관리 · 사용 통계 |
 | `design/web-client-implementation-plan.md` | ADR-0011 구현 계획 |
 | `design/adoption-strategy.html` | 사내 확산 전략 |

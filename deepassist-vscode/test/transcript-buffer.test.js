@@ -595,3 +595,58 @@ test('reset_chat 기록은 한 번만 알린다', () => {
     buf.record({ type: 'reset_chat', payload: {} });
     assert.strictEqual(n, 1);
 });
+
+// ── 실행 중 추가 지시 (설계 docs/design/mid-turn-steering.html §08) ──
+
+test('steer_status는 타임라인 항목이다 — 다시 연 탭이 칩 상태를 되살린다', () => {
+    const { buf, logs } = make();
+    buf.recordUser('리뷰', 'agent');
+    buf.record({ type: 'steer_status', payload: { id: 's1', state: 'queued' } });
+    assert.deepStrictEqual(types(buf.snapshot().open.entries), ['user', 'steer_status']);
+    assert.deepStrictEqual(logs, [], '분류표에 올라 있어야 한다');
+});
+
+test('recordSteer — 열린 턴이 있을 때만 기록하고, 그 턴의 모드를 복제하며, 턴을 열지 않는다', () => {
+    const { buf } = make();
+    assert.strictEqual(buf.recordSteer('보안만', 's1'), false);
+    assert.strictEqual(buf.snapshot().open, null, '추가 지시가 턴을 열면 닫을 agent_complete가 없다');
+    buf.recordUser('리뷰', 'chat');
+    assert.strictEqual(buf.recordSteer('보안만', 's1'), true);
+    const e = buf.snapshot().open.entries[1];
+    assert.deepStrictEqual({ kind: e.kind, text: e.text, mode: e.mode, steer: e.steer },
+        { kind: 'user', text: '보안만', mode: 'chat', steer: 's1' });
+    assert.strictEqual(buf.openTurnMode(), 'chat');
+    assert.strictEqual(buf.lastUserMode(), 'chat');
+});
+
+test('pendingSteers — 같은 id의 마지막 상태가 rejected/turn_ending(또는 not_running)이고 처리(steer_settled)되지 않은 것만, 순서대로', () => {
+    const { buf } = make();
+    buf.recordUser('리뷰', 'agent');
+    buf.recordSteer('첫째', 's1');
+    buf.recordSteer('둘째', 's2');
+    buf.recordSteer('셋째', 's3');
+    buf.recordSteer('넷째', 's4');
+    buf.record({ type: 'steer_status', payload: { id: 's1', state: 'rejected', reason: 'turn_ending' } });
+    buf.record({ type: 'steer_status', payload: { id: 's2', state: 'queued' } });
+    buf.record({ type: 'steer_status', payload: { id: 's2', state: 'completed' } });
+    buf.record({ type: 'steer_status', payload: { id: 's3', state: 'rejected', reason: 'too_long' } });
+    buf.record({ type: 'steer_status', payload: { id: 's4', state: 'rejected', reason: 'not_running' } });
+    assert.deepStrictEqual(buf.pendingSteers(), [{ id: 's1', text: '첫째', mode: 'agent' }, { id: 's4', text: '넷째', mode: 'agent' }]);
+    // 턴이 닫혀도 남는다 — 거절이 agent_complete보다 늦게 와도 처리할 수 있어야 한다(개정 4). 음성 대조: 열린 턴만 보면 비어 버린다.
+    buf.record({ type: 'agent_complete', payload: {} });
+    assert.deepStrictEqual(buf.pendingSteers().map((i) => i.id), ['s1', 's4']);
+    buf.record({ type: 'steer_settled', payload: { ids: ['s1'], sent: true, how: 'deferred' } });
+    assert.deepStrictEqual(buf.pendingSteers().map((i) => i.id), ['s4'], '처리한 것은 다시 나가면 안 된다');
+    buf.record({ type: 'steer_settled', payload: { ids: ['s4'], sent: false, how: 'stopped' } });
+    assert.deepStrictEqual(buf.pendingSteers(), [], '보내지 않기로 한 것도 처리한 것이다');
+});
+
+test('steer 항목은 디스크 사본을 거쳐도 남는다 — 구버전 isEntry(text·mode)와 호환', () => {
+    const { buf } = make();
+    buf.recordUser('리뷰', 'agent');
+    buf.recordSteer('보안만', 's1');
+    const other = make().buf;
+    assert.strictEqual(other.importState(buf.exportState(), '중단'), true);
+    const e = other.snapshot().history.find((x) => x.kind === 'user' && x.steer);
+    assert.strictEqual(e && e.text, '보안만');
+});

@@ -143,6 +143,40 @@
   보강이 한 번도 발화하지 않았다. 어느 쪽이든 다음 `session_init`이 전체를 다시 보낸다.
 - 템플릿의 `argument-hint` 값은 따옴표로 감싼다 — 맨 `[…]`은 YAML 배열이라 VSCode가 SKILL.md를 오류로 표시한다.
 
+## ⚠ 불변식: 실행 중 추가 지시 — 광고한 연결에서만 입력을 연다 (`webview/chat/` · `providers/` · ADR-0015)
+
+턴이 도는 동안 보낸 글은 새 요청이 아니라 **진행 중 작업에 주는 지시**다(`user_steer`, v1.2.0). 전달은 서버·CLI 큐가 하고
+클라는 보내기·칩 상태·마감만 한다. 설계: [`docs/design/mid-turn-steering.html`](../docs/design/mid-turn-steering.html) §08·§09.
+- ⚠ **광고(`session_init.config.steer === true`)가 있을 때만** `beginTurn`이 입력창을 열어 둔다(전송 버튼 "추가 지시" · 중지 버튼·
+  칩 잠금은 그대로). 없으면(구 서버) 종전대로 잠근다 — `busy` 경로는 지우지 않는다. 롤백은 서버 `.env`의 `DEEPASSIST_STEER=0` 한 줄.
+- ⚠ 추가 지시는 새 말풍선이 아니라 **타임라인의 `.steer-seg`**다 — 말풍선을 세우면 `agent-current`가 그 위에 남아 이후 답변이
+  추가 지시보다 위에 쌓인다. `.agent-seg`가 아니므로 복사·mdSource·"마지막 세그먼트와 같으면 무시" 판정에서 **구조상** 빠진다.
+  본문은 텍스트로 넣는다(`mdInto` 아님).
+- ⚠ 확장의 `_sendSteer`는 `_sendUserPrompt`와 **다른 경로**다 — 턴 번호 · 자동 이어가기 횟수 · 첨부 비움 · 상태바 "실행 중"을
+  건드리지 않는다. `buffer.recordSteer`는 **열린 턴이 없으면 기록하지 않는다**(`recordUser`처럼 턴을 열면 닫을 `agent_complete`가
+  없어 다시 연 탭이 영원히 실행 중이 된다). 열린 턴이 없으면 서버에 묻지 않고 `rejected: not_running`을 돌려준다(서버의 답과 같다).
+- ⚠ **상태는 앞으로만 간다**(§09). `agent_complete.steers`가 최종이고, 늦게 온 `steer_status`(중지 경로의 `dropped`는 `agent_complete`
+  **뒤**에 온다)는 종결된 칩을 바꾸지 않는다. 서버 답을 못 받은 `sending` 칩은 턴 종료에 **두고**(그 답이 `not_running`으로 와 즉시
+  다음 메시지로 나간다), 끊김·새 세션에서는 닫는다(`closeOpenSteers` 하나).
+- ⚠ 닫힌 창에 온 것(`rejected: turn_ending`·`not_running`)을 **보내는 주체는 확장 하나**다 — 버퍼 `pendingSteers`(닫힌 턴까지 ·
+  처리한 것 제외)로 판정해 `agent_complete` 뒤, 또는 턴이 끝난 뒤 늦게 온 거절이면 곧바로. 열린 탭이 있으면 `steer_resend`로 webview가
+  `submitPrompt`를 돌리고(말풍선·잠금은 webview의 일이다), 없으면 확장이 직접(`direct`). `steer_resend`는 기록하지 않는 ONE_SHOT이다.
+  중지한 턴이면 보내지 않는다. 모드는 **그 지시가 들어간 턴의 것** — 모드 버튼은 턴 도중 잠기지 않아 `currentMode`를 쓰면 안 된다.
+- ⚠ **종결된 칩을 그 뒤에 어떻게 처리했는지(다시 보냄 · 다음 메시지로 보냄 · 보내지 않음 · 보내지 못함)는 확장이 기록한다**
+  (`steer_settled{ids, sent, how}` — 버퍼 TIMELINE, live와 재생이 같은 `dispatch`). webview가 스스로 표시를 바꾸지 말 것 — DOM에만
+  남으면 탭을 다시 열었을 때 이미 보낸 지시에 "다시 보내기"가 되살아나 **같은 지시를 두 번 보낼 수 있었다**(2026-10-12 실 동작 검증).
+  webview는 다시 보내는 메시지에 원래 칩을 `settles{ids, how}`로 싣고(서버로는 나가지 않는다), 자기가 보낼 수 없었으면
+  `steer_resend_failed`를 보낸다. 결과를 기다리는 동안의 중복은 `resendInFlight`가 막는다.
+- ⚠ 턴 도중 입력창이 열려 있으므로 `ta.disabled`만 보던 게이트는 `turnRunning`도 봐야 한다(`updatePopup` · 칩 Backspace 되돌리기).
+  `/`로 시작하는 본문은 보내지 않고 안내한다(CLI가 명령으로 읽어 미룬다, D8) · 칩이 있으면 거부 · IME 조합 중 Enter는 보내지 않는다
+  (추가 지시는 철회가 없다) · 상한(`steer_limits`)은 보내기 전에 거른다. 글은 언제나 입력창에 남는다(D15 규칙).
+- `steer_status`는 버퍼 분류표의 **TIMELINE**이다(재생이 칩에 다시 적용). `extension.ts`의 `on('steer_status')` 등록이 없으면
+  분류표와 무관하게 webview에 닿지 않는다. 토스트는 띄우지 않는다(`busy`와 같은 판단).
+- 고정: `test/chat-steer.test.js`(jsdom · 실물 `index.html`) · `test/chat-controller.test.js` · `test/transcript-buffer.test.js` ·
+  `test/chat-replay.test.js`(추가 지시가 있는 턴의 분할 동치 — `look()`에 전송 라벨·placeholder) · `test/chat-steer-reopen.test.js`
+  (실물 컨트롤러 ↔ 실물 webview **양방향** — 칩 처리 뒤 탭 다시 열기. 버퍼에 손으로 넣은 열만 재생하는 분할 동치는 이 왕복을 못 본다). ⚠ 실제 VSCode(IME · 포커스 ·
+  스크롤 · 다중 창)는 jsdom이 덮지 않는다 — 운영 노브를 켜기 전에 노브 켠 인스턴스로 확인할 것(설계 §12 2단계).
+
 ## ⚠ 불변식: 세션 기록은 클라가 보존한다 (`src/transcript/`)
 
 서버가 복제해 보내는 SDK 세션 기록(`sdk_transcript_append`·`commit`)을 **확장 전역 저장소**
