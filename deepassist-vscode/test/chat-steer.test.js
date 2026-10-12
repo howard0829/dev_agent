@@ -337,3 +337,16 @@ test('모르는 id의 steer_status는 무시한다 — 닫힌 턴에 늦게 온 
     assert.deepStrictEqual(h.errors, []);
     assert.strictEqual(h.$$('.steer-seg').length, 0);
 });
+
+test('"다시 보내기" 버튼은 테두리로 구분된다 — 배경색만으로는 다크 테마에서 칩 배경에 묻힌다', () => {
+    // 2026-10-12 실제 VSCode(Dark Modern): button-secondaryBackground가 칩 배경(input-background)과 거의 같아 버튼이 글자처럼 보였다.
+    // 수정 파일 카드의 .action-btn과 같은 방식(투명 배경 + panel-border 테두리)으로 테마 색에 기대지 않게 한다.
+    const h = openTab();
+    const id = startAndSteer(h);
+    h.send('agent_complete', { response: '', stopped: true, steers: [{ id, state: 'dropped', reason: 'stopped' }] });
+    const btn = resendBtn(h, id);
+    assert.ok(btn);
+    const cs = h.window.getComputedStyle(btn);
+    assert.strictEqual(cs.borderTopStyle, 'solid', '테두리가 없으면 배경색에만 기대게 된다');
+    assert.notStrictEqual(cs.borderTopWidth, '0px');
+});

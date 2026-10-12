@@ -153,3 +153,39 @@ def test_steer_supported_requires_knob_and_floor(monkeypatch):
     assert steer.steer_supported()
     monkeypatch.setattr(steer, "sdk_meets_floor", lambda: False)
     assert not steer.steer_supported()
+
+
+def test_counts_agree_with_summary_after_close():
+    """턴 요약(counts)은 agent_complete.steers(summary)와 같은 말을 해야 한다. 요약 로그는 summary()보다 **먼저** 찍히므로
+    (orchestrator.finish_turn — log_turn_summary 뒤에 steers 확정), 닫힌 채널의 미종결 항목을 counts가 유실로 세지 않으면
+    중지한 턴이 "유실 0"으로 남는다(2026-10-12 실 동작 검증: 와이어는 dropped/stopped인데 로그는 "전달 0 · 유실 0").
+    항목은 **입력 스트림으로 흘려보낸 뒤**(= CLI stdin에 이미 썼다) 닫는다 — 흘리지 않은 항목은 close()가 곧바로 dropped로
+    바꿔 이 틈을 재현하지 못한다. 음성 대조: counts가 state=="dropped"만 세면 유실이 0으로 나와 실패한다."""
+    ch, _ = _ch(max_per_turn=3)
+
+    async def run():
+        async def consume():
+            async for _m in ch.stream({"type": "user", "uuid": "first-uuid"}):
+                pass
+        t = asyncio.create_task(consume())
+        await asyncio.sleep(0.01)
+        for sid in ("a1b2c3d4", "b1b2c3d4", "c1b2c3d4"):
+            ch.submit(sid, "x")
+        await asyncio.sleep(0.01)                      # 셋 다 SDK로 흘렀다
+        for sid in ("a1b2c3d4", "b1b2c3d4", "c1b2c3d4"):
+            ch.on_lifecycle(sid, "queued")
+        ch.on_lifecycle("b1b2c3d4", "started")
+        ch.on_lifecycle("c1b2c3d4", "started")
+        ch.on_lifecycle("c1b2c3d4", "completed")
+        open_counts = ch.counts()
+        ch.close("stopped")                            # handler의 동기 close(D14) — 흘린 항목은 건드리지 않는다
+        await asyncio.wait_for(t, 1)
+        return open_counts
+    open_counts = asyncio.run(run())
+    assert open_counts == (3, 2, 0), "열린 채널의 미종결은 아직 유실이 아니다"
+    before = ch.counts()                               # log_turn_summary 시점
+    wire = ch.summary()                                # finish_turn의 steers 확정
+    dropped = sum(1 for w in wire if w["state"] == "dropped")
+    delivered = sum(1 for w in wire if w["state"] in ("started", "completed"))
+    assert before == (3, delivered, dropped) == (3, 1, 2), (before, wire)
+    assert ch.counts() == before, "summary() 뒤에도 같은 값"

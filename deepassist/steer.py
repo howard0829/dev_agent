@@ -276,10 +276,18 @@ class SteerChannel:
         return out
 
     def counts(self) -> tuple[int, int, int]:
-        """턴 요약용 (수락, 전달(started 이상), 유실)."""
-        started = sum(1 for i in self.items.values() if _ORDER.get(i.state, 0) >= 2 and i.state != "dropped")
-        dropped = sum(1 for i in self.items.values() if i.state == "dropped")
-        return self.n_accepted, started, dropped
+        """턴 요약용 (수락, 전달, 유실) — `summary()`(= `agent_complete.steers`)와 **같은 규칙**으로 센다.
+
+        ⚠ 턴 요약 로그는 `finish_turn`이 `summary()`로 미종결을 `dropped`로 확정하기 **전에** 찍힌다. 닫힌 채널에서 종결되지
+        않은 항목(queued·started 등 이미 CLI로 흘린 것)을 여기서 유실로 세지 않으면, 중지한 턴의 로그가 "유실 0"으로 남아
+        와이어와 다른 말을 했다(2026-10-12 실 동작 검증). 그래서 상태를 바꾸지 않고 summary()가 줄 상태를 계산해 센다.
+        """
+        def final(i: SteerItem) -> str:
+            return i.state if (i.terminal or not self.closed) else "dropped"
+        states = [final(i) for i in self.items.values()]
+        delivered = sum(1 for s in states if s in ("started", "completed"))
+        dropped = sum(1 for s in states if s == "dropped")
+        return self.n_accepted, delivered, dropped
 
 
 def build_tap_transport(prompt, options, on_lifecycle: Callable[[Any, Any], Any]):

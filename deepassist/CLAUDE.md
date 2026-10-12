@@ -112,12 +112,13 @@
   ⚠ 중지·리셋은 handler가 `_cancel_once` 직후 **동기로** `close("stopped")` — 취소는 `finish_turn`의 첫 await에서야 처리되므로
   `run()`의 finally에만 맡기면 요약이 열린 채널을 읽는다(D14, `tests/test_steer_handler.py`).
   ⚠ `finish_turn`의 `steers`는 payload 리터럴 **앞**에서 try로 받는다 — 리터럴 안의 예외는 종료 통지를 통째로 삼킨다.
+  ⚠ 턴 요약(`turn_summary.steer_note` → `counts()`)은 `summary()`보다 **먼저** 찍힌다 — `counts()`는 닫힌 채널의 미종결을 유실로 센다(와이어와 같은 말, 2026-10-12).
   ⚠ 추가 지시 메시지의 `origin: {kind: "human"}`은 필수(없으면 `role: system`으로 들어간다, F13) · `priority: "next"` 명시.
   ⚠ 추가 지시만 붙드는 게이트의 상한은 `STEER_IDLE_SECONDS`(180s)이고 accepted→queued는 `STEER_QUEUE_TIMEOUT`(10s) — 서브에이전트
   drain 예산(30/60분)을 쓰지 않는다(D12). 감시선 D11: 첫 메시지의 lifecycle `started`가 첫 AssistantMessage까지 없으면 WARNING + `unsupported`.
   ⚠ 노브가 꺼진 연결은 `run(session, prompt)` 호출 형태까지 종전과 같다(`0`이 롤백). 고정: `tests/test_steer_channel.py` ·
   `test_steer_handler.py` · `test_sdk_hooks.py`(1회 발화) · `test_agent_complete_wire.py`(steers) · `test_sdk_version_gate.py`.
-  운영 SDK 0.2.165 · CLI 2.1.294 재실측 완료(2026-10-12 — 0단계 판정 · 실 서버 · 클라 끝단 모두 0.2.160과 같음). 클라 2단계는 v1.2.0에 구현(광고가 없으면 클라는 종전처럼 잠긴다 — `deepassist-vscode/CLAUDE.md` "실행 중 추가 지시") · 실제 VSCode 확인과 운영 노브 켬은 미완.
+  운영 SDK 0.2.165 · CLI 2.1.294 재실측 완료(2026-10-12 — 0단계 판정 · 실 서버 · 클라 끝단 모두 0.2.160과 같음). 클라 2단계는 v1.2.0에 구현(광고가 없으면 클라는 종전처럼 잠긴다 — `deepassist-vscode/CLAUDE.md` "실행 중 추가 지시") · 실제 VSCode(macOS)·실제 모델 검증 완료(2026-10-12) · 운영 게시와 노브 켬은 미완.
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_IDENTITY` + `DEEPASSIST_TOOL_GUIDE`). 제품 정체성
   각인 / 위임 도구 사용법·슬래시 경로·RAG 근거 규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에
   덧붙인다. ⚠ 정체성은 **preset `claude_code` + append**로만 덮는다 — preset을 교체하면 프리셋의

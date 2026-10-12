@@ -1475,12 +1475,15 @@ body {
 }
 /* 사용자가 친 글 — 긴 경로·URL이 흔하다. 줄바꿈을 주지 않으면 가로 스크롤해야만 보인다. */
 .steer-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* "다시 보내기" — 수정 파일 카드의 .action-btn과 같은 방식(투명 배경 + 테두리). ⚠ 배경색만으로 구분하지 말 것:
+   다크 테마에서 button-secondaryBackground가 칩 배경(input-background)과 거의 같아 버튼이 글자처럼 보였다(2026-10-12 실제 VSCode). */
 .steer-resend {
-    flex: none; margin-left: auto; padding: 0 6px; font-size: 0.76rem; cursor: pointer;
-    background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground);
-    border: none; border-radius: 3px;
+    flex: none; margin-left: auto; padding: 1px 8px; font-size: 0.76rem; cursor: pointer;
+    background: transparent; color: var(--vscode-foreground);
+    border-style: solid; border-width: 1px; border-radius: 3px;
+    border-color: var(--vscode-panel-border, var(--vscode-widget-border, currentColor));
 }
-.steer-resend:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.steer-resend:hover { background: var(--vscode-button-secondaryBackground); border-color: var(--vscode-focusBorder, currentColor); }
 .steer-hint {
     font-size: 0.78rem; padding: 0 2px; overflow-wrap: anywhere;
     color: var(--vscode-inputValidation-warningForeground, var(--vscode-editorWarning-foreground));
