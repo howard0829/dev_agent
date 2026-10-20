@@ -149,9 +149,9 @@ def _check_line(line) -> bytes:
     if not isinstance(line, str) or "\n" in line:
         raise RestoreError("invalid", "줄 형식")
     try:
-        data = line.encode("utf-8")          # 홀로 선 surrogate(\ud800)는 여기서 걸린다
+        data = line.encode("utf-8")
         obj = json.loads(line)
-    except (ValueError, RecursionError):     # UnicodeEncodeError는 ValueError다
+    except (ValueError, RecursionError):
         raise RestoreError("invalid", "UTF-8로 쓸 수 없거나 JSON이 아닌 줄") from None
     if not isinstance(obj, dict) or not isinstance(obj.get("type"), str):
         raise RestoreError("invalid", "type이 없는 줄")
@@ -183,11 +183,10 @@ def finish_upload(up: Upload, chunks) -> int:
             raise RestoreError("invalid", f"합계 불일치 (조각 {chunks}/{up.seq} · 바이트 "
                                           f"{up.nbytes}/{up.total_bytes} · 줄 {up.nlines}/{up.total_lines})")
         try:
-            os.link(up.part, up.target)          # 대상이 있으면 FileExistsError
+            os.link(up.part, up.target)
         except FileExistsError:
             raise RestoreError("exists", "대상 기록이 그사이 생겼다") from None
         except OSError:
-            # 하드링크를 못 쓰는 파일시스템 — 배타 생성 + 복사로 같은 보장을 낸다.
             try:
                 fd = os.open(up.target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             except FileExistsError:
@@ -196,7 +195,6 @@ def finish_upload(up: Upload, chunks) -> int:
                 with os.fdopen(fd, "wb") as out, open(up.part, "rb") as src:
                     shutil.copyfileobj(src, out)
             except OSError:
-                # 반쯤 쓴 대상을 남기면 그 세션 id의 복원이 기동 정리 때까지 `exists`로 막힌다.
                 with contextlib.suppress(OSError):
                     os.unlink(up.target)
                 raise
@@ -274,7 +272,7 @@ def acquire_instance_lock():
     """
     try:
         import fcntl
-    except ImportError:                       # POSIX가 아니다 — 확인할 수 없으면 정리하지 않는다
+    except ImportError:
         return None
     d = config.AGENT_CWD
     os.makedirs(d, mode=0o700, exist_ok=True)

@@ -18,7 +18,6 @@ export class AuthManager {
      * 인증 토큰 확보. 현재는 빈 문자열 반환 (인증 미사용).
      */
     async ensureAuthenticated(serverUrl: string): Promise<string> {
-        // 인증 스킵
         const stored = this.context.globalState.get<string>(AuthManager.TOKEN_KEY);
         if (stored) {
             return stored;

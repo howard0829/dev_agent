@@ -54,15 +54,12 @@ def _is_server_spool_path(path: Any, session: Session) -> str | None:
     if not root or not os.path.isabs(root):
         return None
     projects = os.path.join(root, "projects")
-    # realpath로 심볼릭 링크·`..`를 먼저 접는다 — 문자열 prefix 검사만 하면
-    # `…/tool-results/../../../etc/passwd` 같은 경로가 그대로 통과한다.
     real = os.path.realpath(path)
     try:
         rel = os.path.relpath(real, os.path.realpath(projects))
-    except ValueError:                      # 드라이브가 다른 경우 등
+    except ValueError:
         return None
     parts = rel.split(os.sep)
-    # <슬러그>/<세션id>/tool-results/<...>  — 스풀 안에 하위 디렉토리가 더 있을 수 있다(pdf-* 등)
     if len(parts) < 4 or parts[0] == ".." or parts[2] != _SPOOL_DIR_NAME:
         return None
     sid = parts[1]
@@ -89,9 +86,6 @@ async def _emit_tool_start(session: Session, tool: str, args: dict[str, Any]) ->
     (긴 bash·빌드에서는 그 침묵이 수십 초다). 시작을 먼저 보내 UI가 인자와 함께
     pending 카드를 세우고, 아래 `_emit_tool_end`가 같은 `call_id`로 결과를 채운다.
     """
-    # ⚠ 텍스트 버퍼를 **먼저** 비운다. 델타 병합 창(최대 STREAM_COALESCE_SEC) 안에 텍스트가
-    #   남아 있는 채로 도구 카드를 보내면, 도구 호출 **앞에** 있던 서술이 카드 **뒤에** 붙는다
-    #   — 타임라인은 도착 순서대로 쌓이므로 순서가 뒤집혀 보인다.
     await session.text.flush()
     call_id = session.open_tool_call(tool)
     await session.send(MT.TOOL_CALL_START, tool_call_start(call_id, tool, args))
@@ -131,12 +125,9 @@ async def _read_server_spool(session: Session, real_path: str, call_id: str) -> 
     """서버 스풀 파일을 위임 없이 서버에서 직접 읽어 반환한다."""
     args = {"file_path": real_path}
     try:
-        # ⚠ 파일 IO는 반드시 offload — 단일 이벤트 루프에 여러 사용자 세션이 함께 탄다.
         text, truncated = await asyncio.to_thread(_read_spool_file, real_path)
     except FileNotFoundError:
         logger.warning("서버 스풀 파일 없음: %s", real_path)
-        # 스풀은 연결이 끝나면 회수된다 — 복원한 대화(세션 기록 설계 Phase 2)의 옛 스풀 경로가 대표적이지만
-        # 그것만은 아니다. 원인을 단정하지 않고, 모델이 같은 경로를 다시 두드리지 않게 원래 도구로 돌려보낸다.
         msg = (f"❌ 파일을 찾을 수 없습니다(서버 스풀): {real_path}\n"
                "이 스풀은 더 이상 없다(연결이 바뀌면 회수된다) — 같은 경로를 다시 읽지 말고, "
                "원래 도구(read·grep·bash 등)를 다시 실행해 내용을 다시 얻어라.")
@@ -148,7 +139,7 @@ async def _read_server_spool(session: Session, real_path: str, call_id: str) -> 
         await _emit_tool_end(session, call_id, "Read", args, ok=False, preview=msg)
         return _text(msg, is_error=True)
 
-    session.turn_tool_calls += 1        # 위임 경로와 같은 활동 계수(barren 판정의 근거)
+    session.turn_tool_calls += 1
     note = f"\n\n… (본문이 길어 {_SPOOL_MAX_CHARS}자에서 잘림)" if truncated else ""
     output = text + note
     logger.info("도구 완료 ← Read (서버 스풀 직접 읽기, %d자%s)", len(text), " · 잘림" if truncated else "")
@@ -234,7 +225,6 @@ def _track_missing_path(session: Session, mcp_name: str, args: dict[str, Any],
     session.turn_failed_paths[key] = count
     if count < _MISSING_REPEAT_THRESHOLD:
         return ""
-    # 서버 로그에도 남긴다 — "도구 실패 6건"만 보이고 **왜 반복됐는지**는 안 보이던 지점이다.
     logger.warning("⚠ 없는 경로 반복 시도 %d회 — %s (도구=%s). 결과에 경로 확인 안내를 주입한다.",
                    count, key, mcp_name)
     return (
@@ -350,7 +340,7 @@ def _maybe_bash_hint(output: str) -> str:
       실패처럼 읽히게 만든다.
     """
     text = output or ""
-    if _BASH_HINT_MARKER in text:       # 이미 안내가 붙은 결과 — 중복 주입 금지
+    if _BASH_HINT_MARKER in text:
         return ""
     low = text.lower()
     for needles, build in _BASH_HINTS:
@@ -512,7 +502,7 @@ def _as_positive_int(value: Any) -> int | None:
     로컬 모델은 숫자를 문자열(`"500"`)이나 실수(`500.0`)로 보내기도 한다. 그런 값을 그대로
     클라로 넘기면 클라의 `typeof === 'number'` 검사에 걸려 **조용히 기본값으로** 돈다.
     """
-    if isinstance(value, bool):          # bool은 int의 하위형이다 — True를 1줄로 읽지 않는다
+    if isinstance(value, bool):
         return None
     try:
         number = int(float(value)) if isinstance(value, str) else int(value)
@@ -553,9 +543,6 @@ def _clamp_range_args(mcp_name: str, args: dict[str, Any]) -> dict[str, Any]:
             out[name] = cap
     if mcp_name == "read":
         out.setdefault("max_lines", config.READ_MAX_LINES)
-        # 끝이 시작보다 앞이면 읽을 구간이 없다. 그대로 보내면 클라는 본문 없는 헤더
-        # (`줄 900-800/…`)만 돌려준다 — 끝을 버리고 시작부터 읽게 한다. 실제로 읽힌 구간은
-        # 결과 헤더에 그대로 나오므로 모델이 자기가 받은 것을 안다.
         if "start_line" in out and "end_line" in out and out["end_line"] < out["start_line"]:
             logger.info("범위 인자 무시 ← read.end_line=%d (start_line=%d보다 앞)",
                         out["end_line"], out["start_line"])
@@ -584,12 +571,9 @@ def _read_continuation_hint(output: str) -> str:
     m = _READ_RANGE.search(first)
     if m:
         start, end, total = (int(g) for g in m.groups())
-        if end >= total or end < start:       # 다 읽었거나, 읽힌 구간이 없다(뒤집힌 구간)
+        if end >= total or end < start:
             return ""
         if total - end == 1:
-            # 클라는 줄 수를 `split('\n')`으로 센다 — 개행으로 끝나는 파일은 **끝에 빈 줄 하나가
-            # 더 세어진다.** 정확히 500줄인 파일이 `(줄 1-500/501)`로 오는 이유다(실측 2026-09-27).
-            # 남은 1줄이 진짜 내용인지는 서버가 알 수 없으므로 사실대로만 말한다.
             return (
                 f"\n\n⚠ {_BASH_HINT_MARKER} 이 결과는 전체 {total}줄 중 {start}-{end}줄이다. "
                 f"남은 것은 마지막 1줄뿐이고, 파일이 개행으로 끝나면 그 줄은 비어 있다. "
@@ -662,9 +646,6 @@ def _track_search_repeat(session: Session, mcp_name: str, args: dict[str, Any],
         logger.warning("⚠ 동일 검색 반복 %d회 — %s %s. 결과에 반복 중단 안내를 주입한다.",
                        repeats, mcp_name, shown)
         what = "비어 있다" if empty else "위에 있다"
-        # ⚠ 계수는 **턴 단위·세션 공유**다 — 병렬 서브에이전트가 같은 검색을 하면 서로의 호출이
-        #   반복으로 센다(MCP handler는 어느 에이전트가 불렀는지 모른다). 그래서 "네가 이미 받았다"고
-        #   단정하지 않고 "이 결과를 쓰라"로 쓴다 — 어느 에이전트에게든 맞는 말이다.
         return (
             f"\n\n⚠ {_BASH_HINT_MARKER} 이번 턴에 **같은 인자의 검색이 {repeats}번째**다"
             f"(병렬 서브에이전트의 호출을 포함한다). 그 사이 파일을 바꾸지 않았으므로 결과는 같다 — "
@@ -702,48 +683,31 @@ def _log_args(args: dict[str, Any]) -> dict[str, Any]:
 async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> dict:
     """위임 공통 처리 — tool_request 전송 → tool_result 대기 → 부수효과 반영."""
     client_tool = config.CLIENT_TOOL_NAME.get(mcp_name, mcp_name)
-    args = _normalize_path_args(args)      # 백슬래시 경로 → 슬래시 (Windows 방어)
-    args = _fold_builtin_aliases(mcp_name, args)        # offset→start_line 등 내장 인자명 접기
-    args, dropped_args = _drop_unknown_args(mcp_name, args, session.seen_unknown_args)  # 미선언 인자는 버리고 알린다
-    args = _clamp_range_args(mcp_name, args)   # 범위 인자 정리 + 서버 상한(ADR-0010)
+    args = _normalize_path_args(args)
+    args = _fold_builtin_aliases(mcp_name, args)
+    args, dropped_args = _drop_unknown_args(mcp_name, args, session.seen_unknown_args)
+    args = _clamp_range_args(mcp_name, args)
     if mcp_name == "bash" and not args.get("timeout"):
-        # 명령 실행 상한의 SSOT는 **서버 config**다. 클라 tool-executor는 `args.timeout`이
-        # 없으면 자기 기본값으로 끊는데, 그 값이 서버 상한보다 짧던 시절(120s vs 300s)
-        # **서버가 아직 180초를 더 기다려 줄 빌드·테스트가 클라 쪽에서 먼저 죽었다.**
-        # 두 곳에 상수를 따로 적어 두면 조용히 어긋나므로 매 요청에 실어 보낸다
-        # (클라는 받은 값을 1~1800s로 clamp한다). 모델이 명시한 값은 존중한다(`_CLIENT_EXTRA_ARGS`).
         args["timeout"] = int(config.TOOL_TIMEOUT)
     if session.turn_done:
-        # 턴이 끝난 뒤(agent_complete 발송 후)에도 위임 요청이 온다 = SDK가 aclose 이후에도
-        # 살아서 도구를 부르고 있다는 뜻이다(실사용에서 관측됨). 그 결과를 볼 사람이 없고,
-        # UI는 이미 다음 입력을 받는 상태다. 그런데도 실행하면 **사용자 PC에서 아무도 읽지 않을
-        # 파일 탐색·빌드가 계속 돌고**, 그 부수효과가 다음 턴의 수정 목록에 섞여 들어간다.
-        # → 클라로 보내지 않고 여기서 끊는다. 에이전트는 오류를 받고 멈춘다.
         logger.warning("⚠ 턴 종료 후 위임 도구 호출 차단 — %s %s "
                        "(SDK가 aclose 후에도 살아있음, §11)", client_tool, _log_args(args))
         return _text("턴이 이미 종료되었습니다. 이 요청은 실행되지 않았습니다 "
                      "(사용자에게 전달되지 않는 작업).", is_error=True)
     if mcp_name == "read":
-        # CLI가 서버 디스크에 spool한 도구 결과를 모델이 다시 읽으려는 경우 —
-        # 그 파일은 **서버에만** 있어 클라로 위임하면 반드시 실패한다(위 _is_server_spool_path 참조).
         spool = _is_server_spool_path(args.get("file_path"), session)
         if spool:
             logger.info("도구 위임 우회 → Read (서버 스풀): %s", spool)
             spool_call = await _emit_tool_start(session, "Read", {"file_path": spool})
             return await _read_server_spool(session, spool, spool_call)
     logger.info("도구 위임 → %s %s", client_tool, _log_args(args))
-    # 도구별 "{tool} 실행" status_update는 보내지 않는다 — 확장이 이 메시지를 Output 채널에
-    # 매번 logger.log 하고 채팅에도 라인으로 렌더해 중복 출력됐다. 도구 호출 기록은
-    # 아래 tool_call_update가 이미 담당한다.
-    # 시작 통지 — 왕복 **직전**에 보낸다(설계안 D1). 이 지점이 "도구가 돌기 시작했다"는
-    # 사실을 아는 가장 이른 곳이면서, 아래 종료 통지와 같은 함수 안이라 짝이 어긋나지 않는다.
     call_id = await _emit_tool_start(session, client_tool, args)
     try:
         result = await session.bridge.request(
             MT.TOOL_REQUEST,
             {"tool_name": client_tool, "arguments": args},
             timeout=config.TOOL_TIMEOUT,
-            max_timeout=config.TOOL_MAX_TIMEOUT,   # heartbeat 무한 연장 방어(절대 상한)
+            max_timeout=config.TOOL_MAX_TIMEOUT,
         )
     except (TimeoutError, ConnectionError) as e:
         logger.warning("도구 위임 실패 ← %s: %s", client_tool, e)
@@ -751,60 +715,40 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
         await _emit_tool_end(session, call_id, client_tool, args, ok=False, preview=f"❌ {msg}")
         return _text(msg, is_error=True)
     except asyncio.CancelledError:
-        # SDK 제너레이터 종료(aclose)·stop 요청으로 이 handler가 취소된 경우. **삼키지 않고
-        # 재전파**해야 취소 semantics가 보존된다(ws-transport 교훈). 클라 통지(tool_cancel)와
-        # 지각 결과 흡수는 bridge/handler가 담당하므로 여기선 원인만 남긴다.
         logger.warning("도구 위임 취소 ← %s (턴 종료/중지로 handler 취소) %s",
                        client_tool, _log_args(args))
-        # 카드를 pending으로 남기지 않는다. ⚠ 여기서 await를 쓰면 통지가 나가지 못한다.
         _emit_tool_end_cancelled(session, call_id, client_tool, args,
                                  preview="⏹ 중지되었습니다(도구 실행 취소).")
         raise
 
-    session.turn_tool_calls += 1        # 턴 활동 계수(진단) — finish_turn 요약에 쓰인다
+    session.turn_tool_calls += 1
     output = result.get("output", "") or ""
     success = result.get("success", True)
-    # glob 결과 경로는 Windows에서 백슬래시(path.join native)로 온다 → 모델이 그대로 read에
-    # 넘기면 JSON 이스케이프 손상 재발. glob 출력은 순수 경로 목록이므로 슬래시로 정규화.
     if mcp_name == "glob" and "\\" in output:
         output = output.replace("\\", "/")
-    # ⚠ 크기를 함께 남긴다 — 도구 결과는 CLI stdout 프레임으로 되돌아오고, 그 프레임이
-    #   SDK 누적 상한을 넘으면 턴 전체가 죽는다(2026-09-03). 예외에는 "어느 도구였나"가
-    #   실려 오지 않으므로, 이 줄이 사후에 용의자를 지목하는 유일한 근거다.
     logger.info("도구 완료 ← %s (success=%s, 출력 %d자)", client_tool, success, len(output))
-    # 실패 시 원인 진단용 — 클라 tool-executor가 돌려준 에러 본문을 서버 로그에 노출.
-    # (평시엔 success/실패 플래그만 남아 "폴더 리뷰 Read 실패" 같은 근본 원인을 못 봤다.)
     if not success:
         logger.warning("도구 실패 상세 ← %s %s: %s",
                        client_tool, _log_args(args), output[:500] or "(빈 응답)")
-        # 같은 경로를 반복해서 두드리는 중이면 결과에 안내를 덧붙인다(위 _track_missing_path).
         output += _track_missing_path(session, mcp_name, args, output)
         if mcp_name == "bash":
-            # 실패 유형(127·타임아웃·128·시그널)별 즉시 안내. 성공/실패 판정은 바꾸지 않는다.
             hint = _maybe_bash_hint(output)
             if hint:
                 logger.info("Bash 실패 안내 주입 ← %s (%s)", client_tool, output[:80].replace("\n", " "))
                 output += hint
     elif mcp_name == "read":
-        # 파일의 일부만 읽혔으면 이어 읽는 법을 그 자리에 붙인다. 성공/실패 판정은 바꾸지 않는다.
         output += _read_continuation_hint(output)
     elif mcp_name in _SEARCH_TOOLS:
-        # 같은 검색의 반복·빈 검색의 연속을 세어 임계를 넘으면 안내를 붙인다(위 _track_search_repeat).
         output += _track_search_repeat(session, mcp_name, args, output)
     if mcp_name in _MUTATING_TOOLS:
-        # 워크스페이스가 바뀌었을 수 있다 — 이 뒤의 같은 검색은 반복이 아니다. **성공·실패 무관**:
-        # exit≠0으로 끝난 bash(테스트 실패 등)도 파일을 바꾼 뒤일 수 있다. 오탐 쪽이 손해다.
         session.turn_repeat_calls.clear()
         session.turn_empty_searches = 0
-    # 모델이 보낸 미선언 인자를 버렸으면 알린다 — 성공·실패 무관(실패 원인이 그 인자일 수 있다).
     output += _unknown_args_hint(mcp_name, dropped_args)
-    # 부수효과 누적 + 수정 파일 diff 즉시 발송 (지각 결과 흡수와 같은 경로 — session이 SSOT)
     await session.apply_side_effects(result.get("side_effects") or {}, op=client_tool)
 
     await _emit_tool_end(session, call_id, client_tool, args,
                          ok=bool(success), preview=output,
                          duration=result.get("duration", 0.0))
-    # 안내 문구까지 덧붙인 **최종** 길이로 관측한다 — SDK로 나가는 것이 이 문자열이다.
     note_tool_output_size(client_tool, len(output),
                           str({k: args[k] for k in ("file_path", "path", "pattern") if k in args}))
     return _text(output, is_error=not success)
@@ -814,7 +758,7 @@ def _make_delegated_tool(session: Session, spec: registry.DelegatedTool):
     """레지스트리 스펙 하나를 위임형 @tool 로 만든다(spec별 클로저 바인딩)."""
     async def _handler(args: dict[str, Any], _name: str = spec.mcp_name) -> dict:
         return await _delegate(session, _name, args)
-    _handler.__name__ = spec.mcp_name   # 전부 '_handler'라는 같은 이름이 되지 않게
+    _handler.__name__ = spec.mcp_name
     return tool(spec.mcp_name, spec.description, spec.params)(_handler)
 
 

@@ -70,8 +70,8 @@ class ThinkSplitter:
 
     def __init__(self) -> None:
         self._in_think = False
-        self._held = ""            # 태그 접두사일 수 있어 보류 중인 꼬리
-        self._seen_content = False  # 이 블록에서 **답변 본문**이 이미 나왔는가
+        self._held = ""
+        self._seen_content = False
 
     @property
     def in_reasoning(self) -> bool:
@@ -82,7 +82,7 @@ class ThinkSplitter:
         if self._in_think:
             return _CLOSE_TAGS
         if self._seen_content:
-            return ()              # 본문이 시작된 뒤의 `<think>`는 그냥 글자다
+            return ()
         return _OPEN_TAGS
 
     def feed(self, text: str) -> list[tuple[str, str]]:
@@ -106,8 +106,6 @@ class ThinkSplitter:
             if hit == -1:
                 break
             if not self._in_think and buf[pos:hit].strip():
-                # 여는 태그 **앞에 본문이 있다** → 태그가 아니라 본문에 쓰인 문자열이다.
-                # 이후로는 이 블록에서 여는 태그를 찾지 않는다(위 클래스 주석).
                 self._seen_content = True
                 break
             if hit > pos:
@@ -115,8 +113,6 @@ class ThinkSplitter:
             pos = hit + len(hit_tag)
             self._in_think = not self._in_think
         rest = buf[pos:]
-        # 남은 꼬리가 태그의 접두사일 수 있으면 다음 입력까지 보류한다.
-        # (매칭될 태그가 없으면 붙들지 않는다 — 붙들면 출력만 늦어진다.)
         keep = _partial_tag_suffix_len(rest.lower(), self._candidate_tags())
         if keep:
             self._held = rest[len(rest) - keep:]
@@ -124,7 +120,7 @@ class ThinkSplitter:
         if rest:
             out.append((REASONING if self._in_think else ANSWER, rest))
             if not self._in_think and rest.strip():
-                self._seen_content = True     # 답변 본문이 시작됐다
+                self._seen_content = True
         return out
 
     def close(self) -> list[tuple[str, str]]:

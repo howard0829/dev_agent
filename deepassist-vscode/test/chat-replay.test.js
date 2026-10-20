@@ -70,13 +70,10 @@ function look(h) {
         chat,
         inputLocked: h.$('#prompt-input').disabled,
         sendHidden: h.$('#send-btn').classList.contains('hidden'),
-        // 실행 중 추가 지시(mid-turn-steering.html §08) — 광고한 서버에서는 턴 도중 입력창이 열리고 라벨·placeholder가 바뀐다.
         sendLabel: h.$('#send-btn').textContent,
         placeholder: h.$('#prompt-input').placeholder,
         stopActive: h.$('#stop-btn').classList.contains('active'),
         progressVisible,
-        // 숨긴 패널의 내용은 보지 않는다 — 진행 패널은 숨길 때 내용을 지우지 않으므로, 턴을
-        // live로 끝낸 탭에는 마지막 렌더가 남고 끝난 턴만 재생한 탭에는 없다. 보이지 않는 차이다.
         progress: progressVisible ? h.$('#progress-panel').innerHTML : null,
         agentsVisible,
         agents: agentsVisible ? h.$('#agents-panel').innerHTML : null,
@@ -369,13 +366,13 @@ test('열린 턴: 어디서 잘라도 이어 붙인 화면이 live와 같다', (
 
 /** 5분 전에 시작한 턴의 사본. `skew` = 확장 시계가 화면 시계보다 앞선 정도(ms). */
 function fiveMinuteTurn(skew = 0) {
-    const buf = makeBuffer(T0 + skew);                // 턴은 (화면 시계로) T0에 시작했다
+    const buf = makeBuffer(T0 + skew);
     buf.recordUser('오래 걸리는 작업', 'agent');
     buf.record({ type: 'agent_activity', payload: { event: 'start', agent_id: 'a1', name: '조사' } });
     buf.record({ type: 'tool_call_update',
         payload: { call_id: 'x', tool_name: 'Bash', arguments: { command: 'make' }, duration: 9 } });
     buf.record(approval('r1', { timeout_seconds: 600 }));
-    return buf.at(T0 + skew + 5 * 60 * 1000).snapshot();   // 탭은 5분 뒤에 열린다
+    return buf.at(T0 + skew + 5 * 60 * 1000).snapshot();
 }
 
 test('열린 턴: 진행 패널이 실제 시작 시각부터 센다', () => {
@@ -390,8 +387,6 @@ test('열린 턴: 진행 패널이 실제 시작 시각부터 센다', () => {
 
 for (const [label, skew] of [['90초 빠르다', 90_000], ['150초 느리다', -150_000]]) {
     test(`확장 호스트의 시계가 화면보다 ${label} — 경과 시간과 남은 시간이 그대로다`, () => {
-        // Remote-SSH에서는 확장 호스트와 화면이 다른 머신이다. 시각을 그대로 주고받으면
-        // 어긋난 만큼 틀어진다(음수 경과 시간 "-2:-30", 120초짜리 요청에 남은 시간 210초).
         const b = openTab(T0 + 5 * 60 * 1000);
         b.send('transcript_replay', fiveMinuteTurn(skew));
 
@@ -706,8 +701,6 @@ test('추가 지시가 있는 열린 턴: 어디서 잘라도 이어 붙인 화�
 
         const id = rows[0].id;
         rows.slice(k).forEach((r) => {
-            // 재생 뒤는 둘 다 live — 추가 지시는 A에서 조작으로 만들고 B에는 같은 id로 같은 조작을 흉내 낸다(확장이 둘에
-            // 같은 기록을 보내는 것과 같다). 여기서는 B도 실제 조작으로 보내되 id만 A의 것으로 맞춘다.
             if (r.row[0] === 'steer') {
                 say(a, r.row[2]);
                 id[r.row[1]] = a.posted.filter((m) => m.type === 'user_steer').pop().id;

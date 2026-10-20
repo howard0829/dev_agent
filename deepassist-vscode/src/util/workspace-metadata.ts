@@ -37,7 +37,6 @@ function readDeepAssistMd(workspaceLabel: string): string | null {
         const mdPath = path.join(workspaceLabel, 'DeepAssist.md');
         if (!fs.existsSync(mdPath)) return null;
         const content = fs.readFileSync(mdPath, 'utf-8');
-        // 너무 큰 파일은 자름 — 시스템 프롬프트 폭증 방지
         return content.length > 20000 ? content.slice(0, 20000) + '\n\n... (DeepAssist.md가 20000자에서 잘렸습니다)' : content;
     } catch (_) {
         return null;
@@ -49,15 +48,15 @@ function detectTestRunnerHint(workspaceLabel: string): string | null {
     if (!workspaceLabel) return null;
     const checks: { file: string; hint: string }[] = [
         { file: 'pytest.ini', hint: 'pytest' },
-        { file: 'pyproject.toml', hint: 'pytest' },  // [tool.pytest] 가능. coarse hint
-        { file: 'package.json', hint: 'jest' },       // 정확도는 떨어지지만 hint 용도
+        { file: 'pyproject.toml', hint: 'pytest' },
+        { file: 'package.json', hint: 'jest' },
         { file: 'Cargo.toml', hint: 'cargo' },
         { file: 'go.mod', hint: 'go-test' },
     ];
     for (const c of checks) {
         try {
             if (fs.existsSync(path.join(workspaceLabel, c.file))) return c.hint;
-        } catch (_) { /* 무시 */ }
+        } catch (_) { }
     }
     return null;
 }
@@ -113,32 +112,25 @@ function detectInterpreters(shell: ShellSpec): Promise<InterpreterPaths | null> 
 async function _probeInterpreters(shell: ShellSpec): Promise<InterpreterPaths | null> {
     let script: string;
     if (shell.kind === 'powershell') {
-        // -CommandType Application — PowerShell 별칭·함수가 아니라 실행 파일만.
         script = `foreach($c in ${INTERPRETERS.map((n) => `'${n}'`).join(',')}){`
             + `$g=Get-Command $c -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1;`
             + `if(-not $g){continue};`
             + `try{& $g.Source --version *> $null;if($LASTEXITCODE -eq 0){Write-Output ("{0}={1}" -f $c,$g.Source)}}catch{}}`;
     } else if (shell.kind === 'cmd') {
-        return null;   // 실측 **수단**이 없다(`{}`와 다르다) — 추측하느니 보고하지 않는다
+        return null;
     } else {
-        // POSIX(bash / git-bash / WSL bash). `which`보다 이식성 좋은 `command -v`.
         script = `for c in ${INTERPRETERS.join(' ')}; do p=$(command -v "$c" 2>/dev/null) || continue; `
             + `"$c" --version >/dev/null 2>&1 && printf '%s=%s\\n' "$c" "$p"; done`;
     }
 
-    // ⚠ 종료 코드로 판정하지 않는다 — 루프는 마지막 `--version`의 상태를 물려받으므로,
-    //   앞에서 찾은 인터프리터가 있어도 0이 아닐 수 있다. 판정 근거는 **출력 줄**이다.
     const res = await spawnCapture(shell.executable, [...shell.argsPrefix, script], PROBE_TIMEOUT_MS);
-    if (!res) return null;   // spawn 실패·타임아웃 = 실측하지 **못했다**(못 찾은 것과 다르다)
-    // 경로에 한글이 섞일 수 있다(C:\Users\<한글>\...) — 인코딩을 단정하지 않는다.
+    if (!res) return null;
     const text = decodeProcessOutput([res.stdout]).text;
     const found: InterpreterPaths = {};
     for (const line of text.split(/\r?\n/)) {
         const m = /^(python3|python|node)=(.+)$/.exec(line.trim());
         if (m && m[2].trim()) found[m[1] as keyof InterpreterPaths] = m[2].trim();
     }
-    // ⚠ 하나도 못 찾아도 `{}`를 돌려준다(null 아님). 프로브가 **실제로 돌았다**는 사실이
-    //   서버에는 정보다 — 서버는 이걸 "셋 다 없다(모른다)"는 명시적 안내로 바꾼다.
     return found;
 }
 
@@ -150,8 +142,6 @@ async function _probeInterpreters(shell: ShellSpec): Promise<InterpreterPaths | 
 export async function buildWorkspaceMetadata(): Promise<WorkspaceMetadata> {
     const clientOS = detectClientOS();
     const workspaceLabel = resolveWorkspace();
-    // ⚠ 셸은 `shell-detector`가 SSOT다 — 여기서 다시 감지하지 말 것. 보고하는 셸과 Bash
-    //   도구가 실제로 쓰는 셸이 갈리면 서버 안내가 사실과 어긋난다. 한 번 구해 실측에도 넘긴다.
     const shell = await detectShell();
     return {
         workspace_label: workspaceLabel,

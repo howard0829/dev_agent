@@ -51,7 +51,7 @@ class FakeWS:
             self.init_at = time.monotonic()
 
     async def receive_json(self):
-        raise handler.WebSocketDisconnect()           # session_init 직후 끊는다
+        raise handler.WebSocketDisconnect()
 
     def init(self) -> dict | None:
         msgs = [m["payload"] for m in self.sent if m["type"] == MT.SESSION_INIT]
@@ -86,7 +86,7 @@ def test_session_init_carries_skills_and_keeps_existing_fields(tmp_path):
                                "argument_hint": "[x]", "source": "default"}]
     assert init["config"]["user_skills"] is False
     for key in ("model", "permission_mode", "providers", "default_provider"):
-        assert key in init["config"]                    # 기존 필드는 그대로
+        assert key in init["config"]
 
 
 def test_disabled_catalog_still_sends_empty_key(tmp_path):
@@ -98,7 +98,7 @@ def test_operator_added_skill_appears_on_next_connection(tmp_path):
     root = make_plugin(tmp_path, "review")
     cat = SkillCatalog(str(root))
     assert [s["id"] for s in connect(cat).init()["skills"]] == ["deepassist:review"]
-    make_plugin(root, "added")                          # 운영자가 폴더에 넣는다 — 재기동 없음
+    make_plugin(root, "added")
     assert [s["id"] for s in connect(cat).init()["skills"]] == ["deepassist:added", "deepassist:review"]
 
 
@@ -119,12 +119,11 @@ def test_slow_rescan_does_not_hold_the_handshake(tmp_path, monkeypatch):
     monkeypatch.setattr(client_dist, "MANIFEST_READ_TIMEOUT", 0.2)
     root = make_plugin(tmp_path, "review")
     cat = SlowCatalog(str(root), delay=5.0)
-    SkillCatalog.refresh(cat)                           # 직전 캐시가 있는 상태
+    SkillCatalog.refresh(cat)
     t0 = time.monotonic()
-    threading.Timer(1.0, cat.release.set).start()      # 매달린 스레드를 1초 뒤 풀어 준다(asyncio.run 종료 대기용)
+    threading.Timer(1.0, cat.release.set).start()
     ws = connect(cat)
-    init, elapsed = ws.init(), ws.init_at - t0          # ⚠ 핸드셰이크 시각으로 잰다 — asyncio.run은 종료 때
-                                                        #   기본 스레드 풀을 기다린다(실서버 루프는 닫히지 않는다)
+    init, elapsed = ws.init(), ws.init_at - t0
     assert init is not None and elapsed < 0.8
     assert [s["id"] for s in init["skills"]] == ["deepassist:review"]
 
@@ -141,7 +140,7 @@ def test_rescan_exception_does_not_break_handshake(tmp_path, caplog):
 def test_rejected_connection_does_not_rescan(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "REQUIRE_IDENTITY", True)
     cat = SlowCatalog(str(make_plugin(tmp_path, "review")), delay=0)
-    ws = connect(cat, headers={})                       # 사번 없음 → 거절
+    ws = connect(cat, headers={})
     assert ws.init() is None and cat.calls == 0
 
 
@@ -153,7 +152,7 @@ def test_startup_disables_when_sdk_lacks_plugins(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(skills, "sdk_supports_plugins", lambda: False)
     cat = asyncio.run(skills.build_catalog())
     assert cat.enabled is False and cat.snapshot() == () and cat.health()["plugins_supported"] is False
-    assert "plugins 옵션이 없다" in caplog.text           # 매 턴 TypeError 대신 기동 때 한 번 크게
+    assert "plugins 옵션이 없다" in caplog.text
 
 
 def test_startup_enables_with_plugins_and_respects_empty_skills_option(tmp_path, monkeypatch):
@@ -162,5 +161,5 @@ def test_startup_enables_with_plugins_and_respects_empty_skills_option(tmp_path,
     monkeypatch.setattr(skills, "sdk_supports_plugins", lambda: True)
     cat = asyncio.run(skills.build_catalog())
     assert cat.enabled and [m.id for m in cat.snapshot()] == ["deepassist:review"]
-    monkeypatch.setattr(config, "SKILLS", "")                # DEEPASSIST_SKILLS= → 스킬 기능 끔
+    monkeypatch.setattr(config, "SKILLS", "")
     assert asyncio.run(skills.build_catalog()).snapshot() == ()

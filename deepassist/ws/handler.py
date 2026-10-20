@@ -73,7 +73,7 @@ async def _drain_retired(retired: list[asyncio.Task]) -> None:
     for t in list(retired):
         if t.done():
             with contextlib.suppress(BaseException):
-                t.result()          # 예외 회수 — 방치 시 GC가 트레이스백을 뱉는다
+                t.result()
             retired.remove(t)
         else:
             logger.warning("중지된 실행 태스크가 %.0fs 내 정리되지 않음 — 계속 진행",
@@ -179,13 +179,9 @@ def _clean_identity_value(raw: str, max_len: int = _IDENTITY_MAX_LEN) -> str:
         decoded = unquote(raw or "")
     except Exception:            # noqa: BLE001 — 잘못된 인코딩은 값이 없는 것으로 취급
         return ""
-    # 제어문자 전부 제거(개행·복귀·탭·NUL 포함). 인쇄 가능한 문자만 남긴다.
     cleaned = "".join(ch for ch in decoded if ch.isprintable()).strip()
     if len(cleaned) <= max_len:
         return cleaned
-    # ⚠ **잘랐으면 잘랐다고 표시한다.** 말없이 자르면 `…/emp/12`로 끝나는 URL을 보고 그것이
-    #   원래 주소인지 잘린 것인지 갈리지 않아, 보는 사람이 엉뚱한 곳을 판다. 길이 상한은
-    #   유지한다(말줄임표를 포함해 `max_len`을 넘지 않는다) — 상한의 목적은 로그 줄 보전이다.
     return cleaned[:max_len - 1] + "…"
 
 
@@ -203,7 +199,6 @@ def read_client_identity(headers) -> dict:
         except Exception:        # noqa: BLE001 — 헤더 접근 실패가 접속을 막으면 안 된다
             value = ""
         if key == "client_ip" and value and not _IDENTITY_IP_RE.match(value):
-            # 버리되 조용히 버리지 않는다 — 클라가 이상한 값을 보내고 있다는 사실이 정보다.
             logger.warning("접속 신원: 내부 IP 헤더가 IP 모양이 아니어서 버림 — %r", value[:32])
             value = ""
         if value:
@@ -238,16 +233,10 @@ def format_identity_line(identity: dict, peer: str, *, rejected: bool = False) -
     if not emp_no:
         head = "접속 거부" if rejected else "접속"
         status = identity.get("status", "")
-        # 사번이 없는 이유는 둘이다 — 헤더 자체가 없거나(구버전 확장) 클라가 계정명을 못 알아냈거나
-        # (`no-account`). 거절 줄에서 이 둘이 갈려야 조치(업데이트 vs PC 확인)가 정해진다.
         why = f"[{status}]" if status else "(구버전 확장 또는 헤더 누락)"
         return f"{head} — 신원 미보고{why}{where}"
     name, dept, status, detail = (identity.get("name", ""), identity.get("dept", ""),
                                   identity.get("status", ""), identity.get("detail", ""))
-    # ⚠ 사유는 status가 ok가 아닐 때 **항상** 붙인다 — 이것이 "왜 실패했나"의 유일한 단서이고,
-    #   없으면 클라 출력 채널을 열어 물어봐야 한다(그러면 서버 로그의 의미가 없다).
-    #   ⚠ **비어 있으면 비어 있다고 적는다.** 사유가 올 자리인데 안 왔다는 사실 자체가 단서다
-    #     (구버전 확장 · 헤더 누락). 아무 표시 없이 넘기면 "원래 사유가 없다"로 읽힌다.
     if status and status != "ok":
         if detail:
             why = f" [{status}: {detail}]"
@@ -256,17 +245,10 @@ def format_identity_line(identity: dict, peer: str, *, rejected: bool = False) -
         else:
             why = f" [{status} · 사유 미보고(구버전 확장 또는 헤더 누락)]"
     elif detail:
-        # ⚠ **`ok`인데 사유가 붙어 있다는 것은 "정상적이지 않은 방법으로 성공했다"는 뜻이다.**
-        #   지금은 `via-curl` 하나 — 확장 내장 클라이언트가 사내 디렉토리에 못 닿아 OS의
-        #   curl로 우회해 받아 온 경우다. 예전에는 ok면 사유를 통째로 버렸는데(줄이 시끄러워
-        #   진다는 이유였다), 그러면 **배포가 외부 바이너리에 의존하게 된 사실이 서버 로그
-        #   어디에도 남지 않는다.** 정상 성공에는 클라가 사유를 붙이지 않으므로 조용함은
-        #   그대로다 — 붙어 있으면 그건 붙일 이유가 있었다는 뜻이다.
         why = f" [{detail}]"
     else:
         why = ""
     if name or dept:
-        # 한쪽만 온 경우도 그대로 보인다 — 빈 자리를 그럴듯한 값으로 채우지 않는다.
         who = " · ".join(x for x in (name, dept) if x)
         return f"접속 — {emp_no} · {who}{why}{where}"
     if not status:
@@ -339,7 +321,6 @@ def _log_identity_line(identity: dict, peer: str, suppressor: RepeatSuppressor,
             if not admitted:
                 return
             if skipped:
-                # 생략한 횟수를 잃지 않는다 — "얼마나 자주 오는가"가 조치의 근거다.
                 line += (f" · 같은 출처에서 지난 {int(suppressor.interval // 60)}분간 "
                          f"{skipped}회 더 접속(로그 생략)")
         access_logger.info("%s", line)
@@ -383,24 +364,20 @@ class _RestoreJob:
     def __init__(self, rid: str, sid: str) -> None:
         self.rid = rid
         self.sid = sid
-        self.frames: asyncio.Queue = asyncio.Queue()   # 조각·끝 — 상한은 복원 최대 바이트(클라가 지킨다)
+        self.frames: asyncio.Queue = asyncio.Queue()
         self.task: asyncio.Task | None = None
         self.up: Upload | None = None
         self.finishing = False
-        self.ok = False                                # 성공했는가 — 클라가 포기(abort)하면 되돌린다
+        self.ok = False
 
 
 class WSHandler:
     def __init__(self, websocket: WebSocket, load: ServerLoad, access_log: RepeatSuppressor,
                  registry: SessionRegistry, skills: SkillCatalog):
         self.ws = websocket
-        # 부하 게이지·접속 로그 억제기·세션 등록부는 app.state가 소유한다 — 여기서 만들지도,
-        # 전역에서 꺼내 오지도 않는다. 폴백을 두지 않는 것이 의도다: 주입이 빠지면 부팅 직후 첫
-        # 접속에서 즉시 드러난다.
         self.load = load
         self.access_log = access_log
         self.registry = registry
-        # 운영자 기본 스킬 카탈로그(skills-ui.html §09) — 같은 주입 원칙. 세션이 들고 run()이 검증에 쓴다.
         self.skills = skills
 
     async def _close_quietly(self, code: int, reason: str) -> None:
@@ -426,12 +403,9 @@ class WSHandler:
             await self._restore_result(bridge, rid, False, "disabled", sid)
             return None
         if busy or session.sdk_session_id:
-            # 이 연결에서 이미 턴이 돌았거나 resume 대상이 있다 — 새 대화를 덮지 않는다.
             await self._restore_result(bridge, rid, False, "late", sid)
             return None
         try:
-            # 순수 전제(형식·합계·상한)는 퇴거 **전에** 본다 — 잘못된 요청 하나로 살아 있는 옛 연결을
-            # 닫으면 안 된다(설계 §07 순서, 2026-10-10 검증에서 발견).
             transcript_restore.validate_begin(sid, payload.get("total_bytes"), payload.get("total_lines"))
         except RestoreError as e:
             await self._restore_result(bridge, rid, False, e.reason, sid)
@@ -461,7 +435,7 @@ class WSHandler:
 
     async def _restore_chunk(self, session: Session, payload: dict, up: Upload | None) -> Upload | None:
         if up is None or str(payload.get("id", "")) != up.rid:
-            return up                      # 이미 거절된 복원의 늦은 조각 — 무시
+            return up
         try:
             await asyncio.to_thread(transcript_restore.write_chunk, up,
                                     payload.get("seq"), payload.get("lines"))
@@ -486,7 +460,6 @@ class WSHandler:
             logger.warning("복원 파일을 붙이지 못했다: %s", e)
             await self._restore_result(session.bridge, up.rid, False, "io_error", up.sid)
             return False
-        # 이후는 지금의 resume 경로 그대로다(D2) — resume 대상 · 회수 대상 · 등록부 소유 · 동기화 시작점.
         session.note_sdk_session(up.sid)
         session.transcript_sync.seed(up.sid, size)
         session.restored_interrupted = up.partial
@@ -507,7 +480,7 @@ class WSHandler:
                     up = await self._restore_chunk(session, payload, up)
                     job.up = up
                 else:
-                    job.finishing = True       # 붙이기는 취소하지 않는다 — 아래 `_restore_stop`
+                    job.finishing = True
                     job.ok = await self._restore_end(session, payload, up)
                     job.up = None
                     return
@@ -520,7 +493,6 @@ class WSHandler:
                 job.up = None
             await self._restore_result(session.bridge, job.rid, False, "server_error", job.sid)
         finally:
-            # 복원 예약을 푼다(성공이면 claim이 이미 풀었다) — 실패·취소·중단 어느 경로든.
             self.registry.release_pending(job.sid, session.id)
 
     async def _restore_stop(self, session: Session, job: "_RestoreJob | None", reason: str) -> None:
@@ -535,7 +507,7 @@ class WSHandler:
             await asyncio.wait({job.task})
             return
         job.task.cancel()
-        await asyncio.wait({job.task})     # 예외를 올리지 않는다 — 이 코루틴의 취소는 그대로 전파된다
+        await asyncio.wait({job.task})
         if job.up is not None:
             await asyncio.to_thread(transcript_restore.abort_upload, job.up)
             job.up = None
@@ -555,12 +527,6 @@ class WSHandler:
 
     async def handle(self) -> None:
         await self.ws.accept()
-        # ── 접속 게이트: 사번 없는 접속은 여기서 끝난다 ──
-        # accept **뒤**에 거절하는 이유: accept 전 403은 클라에 "왜"를 주지 못하고(Node `ws`는
-        # `Unexpected server response: 403`뿐), 그러면 클라는 그냥 실패로 보고 재연결을 돈다.
-        # accept 후 `error` 프레임 + close(4401)이면 이유가 채팅·토스트에 닿고, 클라는 4401을
-        # 보고 자동 재연결을 예약하지 않는다(`docs/design/auth-and-analytics.md` §2.2(a)).
-        # 세션·부하 게이지·SDK 어느 것도 아직 만들지 않았으므로 회수할 것도 없다.
         identity, peer = _read_identity(self.ws)
         rejection = identity_rejection(identity, config.REQUIRE_IDENTITY)
         if rejection is not None:
@@ -574,35 +540,25 @@ class WSHandler:
             session.user_skills = UserSkills(session.id, bridge, self.skills)
         orchestrator = Orchestrator()
         run_task: asyncio.Task | None = None
-        retired: list[asyncio.Task] = []    # 중지되어 뒤에서 정리 중인 실행 태스크
-        # 취소를 이미 건 실행 태스크. ⚠ **실행 태스크는 한 번만 취소한다** — 첫 취소로 `run()`은 `finally`에서
-        # 위임 정산·SDK `aclose()`를 기다린다. 거기에 두 번째 취소가 떨어지면 CancelledError가 `except Exception`을
-        # 지나 aclose를 건너뛰고 CLI 서브프로세스가 서버 종료까지 남는다(2026-10-11 실측: 퇴거·중지 직후 끊김마다
-        # 고아 CLI 1개 — 그 CLI가 서버 종료 때 LLM을 한 번 더 부르고 지운 기록을 다시 만들었다).
+        retired: list[asyncio.Task] = []
         cancel_sent: set[asyncio.Task] = set()
 
         def _cancel_once(t: asyncio.Task | None) -> None:
             if t is not None and not t.done() and t not in cancel_sent:
                 cancel_sent.add(t)
                 t.cancel()
-        restore_job: _RestoreJob | None = None    # 진행 중인 세션 기록 복원(Phase 2) — 연결 단위
+        restore_job: _RestoreJob | None = None
 
         handler_task = asyncio.current_task()
-        in_loop = False                     # 수신 루프 안인가 — finally에 들어간 뒤에는 취소하지 않는다
+        in_loop = False
         evicted = False
 
         def _evict() -> None:
-            # 같은 세션 id를 다른 연결(같은 사번)이 복원한다. 실행 태스크를 **먼저** 취소해 정리를
-            # 병행시키고 소켓을 닫는다(설계 §18 L4). 등록부가 이 연결의 detach를 기다린다.
             nonlocal evicted
             evicted = True
             _cancel_once(run_task)
             asyncio.get_running_loop().create_task(
                 self._close_quietly(EVICT_CLOSE_CODE, "evicted"))
-            # ⚠ 닫기만으로는 수신 루프가 깨어나지 않는다 — 닫기 핸드셰이크는 상대가 응답해야 끝나고,
-            #   half-open이면 ping 시간 초과(수십 초)까지 기다린다. 그동안 detach가 없어 복원은 busy로
-            #   실패한다(2026-10-10 실측: SIGSTOP한 옛 클라 → 10s 뒤 busy). 이 연결의 핸들러를 직접
-            #   취소해 곧바로 정리(finally)로 보낸다.
             if in_loop and handler_task is not None and not handler_task.done():
                 handler_task.cancel()
 
@@ -610,50 +566,31 @@ class WSHandler:
             "config": {
                 "model": config.DEEPASSIST_MODEL,
                 "permission_mode": config.PERMISSION_MODE,
-                # 설정 패널 초기화 — 서버 .env가 프로바이더 목록·기본 활성 프로바이더의 SSOT.
                 "providers": config.llm_providers(),
                 "default_provider": config.DEFAULT_PROVIDER,
             },
         }
-        # 확장 자동 업데이트 — 배포본이 있을 때만 **필드를 추가**한다(ADR-0008).
-        # 구버전 확장은 모르는 필드를 무시하므로 종전대로 동작한다. 폴링 스케줄러를 클라에
-        # 새로 만들지 않기 위해 이미 있는 핸드셰이크에 얹었다 — 접속·재접속마다 확인된다.
-        # 기본 스킬 재스캔은 매니페스트 읽기와 **동시에** — 직렬이면 핸드셰이크가 두 상한의 합만큼 늦어진다.
         manifest, _ = await asyncio.gather(_read_manifest_safely(), _refresh_skills_safely(self.skills))
         if manifest:
             init_payload["client_update"] = client_dist.update_payload(manifest)
-        # 세션 기록 동기화 — 노브가 켜져 있을 때만 **필드를 추가**한다(설계 D9).
         transcript_caps = transcript_handshake_fields()
         if transcript_caps:
             init_payload["transcript"] = transcript_caps
-        # 스킬 카탈로그(skills-ui.html §08) — ⚠ 기능이 꺼져 있어도 `skills: []`로 **언제나** 싣는다. "꺼지면 키가
-        #   없다"(client_update·transcript)의 의도적 예외다: 클라는 키의 **부재**로 구 서버를 알아본다(칩 상태 판정).
-        #   내 스킬은 `config.user_skills`가 광고다 — 참일 때만 클라가 `skills_sync`를 보낸다. 상한은 클라 미리 검사가 쓴다.
         init_payload["skills"] = [m.wire() for m in self.skills.snapshot()]
         init_payload["config"]["user_skills"] = session.user_skills is not None
         if session.user_skills is not None:
             init_payload["config"]["user_skill_limits"] = {
                 "max_bytes": session.user_skills.max_bytes, "max_count": session.user_skills.max_count}
-        # 실행 중 추가 지시(mid-turn-steering.html D4) — 노브가 켜져 있고 SDK가 하한 이상일 때만 **키를 더한다**.
-        # 광고와 수신(`user_steer` 분기)이 같은 판정값(`steer_on`)을 쓴다 — 광고 없이 받는 경로를 만들지 않는다.
         steer_on = _steer.steer_supported()
         if steer_on:
             init_payload["config"]["steer"] = True
             init_payload["config"]["steer_limits"] = _steer.steer_limits()
         await bridge.send(MT.SESSION_INIT, init_payload)
 
-        # 누가 붙었는가 — uvicorn의 `connection open` 바로 다음 줄. 조회·파싱은 클라가 이미
-        # 끝냈으므로 여기엔 I/O가 없다(헤더 읽기 + 정리뿐).
-        # ⚠ `session_init` **뒤**에 두는 것이 의도다. accept 직후에 두면 이 줄이 핸드셰이크
-        #   응답보다 앞서게 되는데, 부가 기능이 클라의 UI 준비를 앞지를 이유가 없다.
         session.identity = identity
         _log_identity_line(identity, peer, self.access_log)
 
-        # ⚠ 증가는 **try 바로 앞**이다. accept~여기 사이에서 던지면 애초에 세지 않으므로
-        #   증감 짝이 맞고, 여기를 지났다면 아래 finally가 반드시 내린다.
         self.load.session_opened()
-        # 등록부 등록도 **try 바로 앞** — 사이에 await가 있으면 거기서 던질 때 finally의 detach가
-        # 돌지 않아 항목이 남는다(그 클로저가 세션·소켓을 붙든다).
         session.registry = self.registry
         self.registry.attach(session.id, _evict, identity.get("emp_no", ""))
         try:
@@ -664,14 +601,7 @@ class WSHandler:
 
                 if mtype == MT.USER_MESSAGE:
                     if run_task and not run_task.done():
-                        # ⚠ **이 거절은 "무응답"으로 체감된다.** 진행 중인 턴이 멈춰 있으면
-                        #   사용자는 계속 입력하는데 매번 여기서 막히고, 예전엔 클라가 이
-                        #   프레임을 토스트로만 띄워 채팅에는 아무것도 남지 않았다
-                        #   (2026-09-03 사고의 후반부). 그래서 ① 얼마나 오래 물려 있는지를
-                        #   문구에 싣고 ② 다음 수(중지)를 알려준다. 클라는 이 프레임을
-                        #   채팅 줄로도 남긴다(vsix 1.0.14+).
                         elapsed = max(0.0, time.time() - session.turn_started_at)
-                        # 진짜 멈춘 턴을 로그에서 가리는 신호 — 기본 레벨(WARNING)에서 보여야 한다.
                         logger.warning("실행 중 세션에 새 요청이 들어옴 — 진행 중인 턴이 %.0f초째다 "
                                        "(사용자가 다시 보냈다). 오래 물려 있으면 그 턴이 멈춘 것을 "
                                        "의심할 것", elapsed)
@@ -679,17 +609,10 @@ class WSHandler:
                             "code": "busy",
                             "message": f"이미 실행 중입니다 ({elapsed:.0f}초 경과) — "
                                        f"중지 버튼을 누른 뒤 다시 보내세요."}
-                        # 거절한 메시지의 턴 번호를 되돌려 클라가 그 번호를 무효로 한다 —
-                        # 안 그러면 보낸 턴 수와 commit된 턴 수가 영구히 어긋난다(설계 §18 L2).
                         if "client_turn" in payload:
                             busy["client_turn"] = payload.get("client_turn")
                         await bridge.send(MT.ERROR, busy)
                         continue
-                    # 직전에 중지된 실행이 아직 정리 중이면(SDK aclose 등) 잠깐 기다린다.
-                    # 중지 응답 자체는 이미 즉시 나갔으므로 사용자가 체감하는 지연은 없고,
-                    # 같은 세션에 SDK query가 겹치는 것만 피한다.
-                    # 복원 도중 메시지 — 복원을 버리고 새 대화로 시작한다(설계 §07). 붙이기 단계면
-                    # 끝나기를 기다리고, 그 복원은 성공으로 남는다(이 메시지가 복원된 대화를 잇는다).
                     await self._restore_stop(session, restore_job, "interrupted")
                     await _drain_retired(retired)
                     session.update_from_user_message(payload)
@@ -697,8 +620,6 @@ class WSHandler:
                         logger.info("자동 이어가기 턴 — 복원된 대화의 중단된 작업 (세션 %s)",
                                     session.sdk_session_id or "-")
                     prompt = payload.get("prompt", "")
-                    # 추가 지시 채널 — 실행 태스크가 소유한다(D10). session.active_steer는 참조이고 완료 콜백이 자기 것일
-                    # 때만 비운다. 상태 통지는 send_soon(취소 처리 중에도 안전한 fire-and-forget 창구).
                     channel = None
                     if steer_on:
                         channel = _steer.SteerChannel(
@@ -706,27 +627,19 @@ class WSHandler:
                             max_per_turn=config.STEER_MAX_PER_TURN, queue_timeout=config.STEER_QUEUE_TIMEOUT,
                             on_status=lambda sid, state, reason: bridge.send_soon(
                                 MT.STEER_STATUS, steer_status(sid, state, reason)))
-                    # 노브가 꺼져 있으면 호출 형태까지 종전과 같다(가짜 오케스트레이터를 쓰는 테스트·롤백 모두).
                     run_task = asyncio.create_task(
                         orchestrator.run(session, prompt, steer=channel) if channel is not None
                         else orchestrator.run(session, prompt))
                     session.active_steer = channel
                     run_task.add_done_callback(lambda _t, ch=channel: session.clear_steer(ch))
-                    # 턴 계수는 **태스크 수명에 맞춘다**. done 콜백은 정상 종료·예외·취소
-                    # 어느 쪽에서도 발화하므로, 끊김이나 중지로 끝난 턴이 게이지에 남지 않는다.
                     self.load.turn_started()
                     run_task.add_done_callback(lambda _t: self.load.turn_ended())
-                    # 세션 기록 동기화(설계 §07) — 턴 도중엔 간격마다, 끝나면 commit까지.
-                    # ⚠ 예약 지점은 이 완료 콜백이다(run() 안이 아니다): 중지·예외·취소 어느
-                    #   경로든 aclose·종합 쿼리까지 **실제로 끝난 뒤** 정확히 한 번 발화한다.
                     sync = session.transcript_sync
                     sync.start_live(run_task)
                     run_task.add_done_callback(
                         lambda t, ct=session.client_turn, ep=sync.epoch: sync.on_turn_done(ct, ep, t))
 
                 elif mtype == MT.USER_STEER:
-                    # 실행 중 추가 지시(mid-turn-steering.html §07). 전달은 CLI 큐가 한다 — 여기선 채널에 넣고 수락/거절만
-                    # 알린다. ⚠ `accepted`는 "반영됨"이 아니다(§06) — 모델에 닿은 시점은 lifecycle `started`다.
                     sid = str(payload.get("id", ""))
                     ch = session.active_steer if (run_task and not run_task.done()) else None
                     if not steer_on:
@@ -747,8 +660,6 @@ class WSHandler:
                     logger.log(
                         logging.INFO if config.BRIDGE_DIAG else logging.DEBUG,
                         "WS 수신 tool_result id=%s pending=%s", rid, bridge.pending_ids)
-                    # [P2] 주인 없는 결과(취소·타임아웃 후 지각)라도 클라가 사용자 PC에서
-                    # 실제로 한 파일 수정은 유실시키지 않는다 — 부수효과만 흡수.
                     if not bridge.resolve(rid, payload):
                         await session.absorb_late_result(rid, payload)
 
@@ -767,18 +678,14 @@ class WSHandler:
                         session, restore_job, payload, busy=bool(run_task and not run_task.done())))
 
                 elif mtype in (MT.SDK_TRANSCRIPT_RESTORE_CHUNK, MT.SDK_TRANSCRIPT_RESTORE_END):
-                    # 복원 id로 가른다 — 끝났거나 거절된 복원의 늦은 프레임은 버린다.
                     if (restore_job is not None and not restore_job.task.done()
                             and str(payload.get("id", "")) == restore_job.rid):
                         if restore_job.frames.qsize() >= _restore_queue_cap():
-                            # 퇴거 대기 중 쌓이는 조각의 상한 — 정상 클라는 상한 바이트를 넘겨 보내지 않는다.
                             await self._restore_stop(session, restore_job, "too_large")
                         else:
                             restore_job.frames.put_nowait((mtype, payload))
 
                 elif mtype == MT.SDK_TRANSCRIPT_RESTORE_ABORT:
-                    # 클라가 결과를 기다리다 포기했다 — 클라는 이미 "새 대화"라고 알렸다. 진행 중이면 멈추고, 이미
-                    # 성공했으면 되돌린다(아니면 다음 메시지가 클라가 버린 맥락을 이어간다, 2026-10-11 검증).
                     if restore_job is not None and str(payload.get("id", "")) == restore_job.rid:
                         await self._restore_stop(session, restore_job, "aborted")
                         if (restore_job.ok and not (run_task and not run_task.done())
@@ -792,15 +699,8 @@ class WSHandler:
                     bridge.resolve(payload.get("id", ""), payload)
 
                 elif mtype == MT.STOP_REQUEST:
-                    # 중지는 **즉시** 반응해야 한다. 취소를 걸고, SDK 정리(aclose 등)가 끝나길
-                    # 기다리지 않고 여기서 바로 턴 종료를 통지한다 — UI는 agent_complete를
-                    # 받아야만 입력창을 되살리기 때문. 정리는 뒤에서 진행된다(retired).
-                    # 유휴 상태에서 눌렀다면 아무것도 하지 않는다 — 무조건 통지하면 돌지도
-                    # 않은 턴에 대해 "중지됨" + agent_complete가 가짜로 나간다.
                     if run_task and not run_task.done():
                         _cancel_once(run_task)
-                        # 추가 지시 창은 **지금** 동기로 닫는다(D14) — cancel()은 예약일 뿐이고 취소는 아래 finish_turn의
-                        # 첫 await에서야 처리되므로, run()의 finally에만 맡기면 요약이 열린 채널을 읽는다.
                         if session.active_steer is not None:
                             session.active_steer.close("stopped")
                         retired.append(run_task)
@@ -810,10 +710,6 @@ class WSHandler:
                         logger.debug("stop_request — 진행 중인 실행 없음, 무시")
 
                 elif mtype in (MT.FETCH_MODELS, MT.FETCH_VLLM_MODELS):
-                    # 설정 패널 모델 참고 목록. **출처는 LiteLLM의 model_name**이다 — 실행이
-                    # 실제로 요청하는 이름을 보여줘야 사용자가 적은 값이 그대로 동작한다
-                    # (ADR-0004). 조회 실패 시 프로바이더 직접 조회로 폴백한다.
-                    # 구 메시지(fetch_vllm_models)도 같은 경로로 처리해 구버전 vsix를 살린다.
                     from ..llm import fetch_models
                     models, error = await fetch_models(payload.get("provider", ""))
                     reply = (MT.FETCH_MODELS_RESULT if mtype == MT.FETCH_MODELS
@@ -822,10 +718,6 @@ class WSHandler:
                         "id": payload.get("id", ""), "models": models, "error": error})
 
                 elif mtype == MT.TEST_LLM_CONNECTION:
-                    # 설정 패널 연결 테스트 — 서버 망에서 프로바이더 엔드포인트 검증.
-                    # ⚠ payload의 URL 계열 필드(`base_url`·`vllm_url`·`openai_base_url`)는
-                    #   **읽지 않는다.** 엔드포인트의 출처는 서버 `.env` 하나다(ADR-0005).
-                    #   구버전 vsix가 계속 실어 보내지만 무시되며, 그게 의도한 동작이다.
                     from ..llm import test_llm_connection
                     ok, message = await test_llm_connection(
                         provider=payload.get("provider", ""),
@@ -838,29 +730,21 @@ class WSHandler:
                 elif mtype == MT.WORKSPACE_METADATA:
                     session.workspace_meta = payload
                     session.transcript_sync.note_client_capabilities(payload)
-                    # 누가 몇 버전으로 붙어 있는가 — 서버만 갱신된 상태에서 "왜 나만 안 되나"를
-                    # 가리는 첫 단서다. 클라 버전은 workspace_metadata에 실려 온다(구버전
-                    # 확장은 필드가 없다 — 그것도 정보다).
                     _log_client_version(payload, manifest)
 
                 elif mtype == MT.SESSION_RESET:
                     await self._restore_stop(session, restore_job, "interrupted")
                     if run_task and not run_task.done():
                         _cancel_once(run_task)
-                        if session.active_steer is not None:    # D14 — stop_request와 같은 이유
+                        if session.active_steer is not None:
                             session.active_steer.close("stopped")
                         retired.append(run_task)
                         await orchestrator.finish_turn(session, stopped=True)
                     run_task = None
-                    # 새로고침 이전 대화의 기록은 더 보내지 않는다 — 진행 중인 마지막 동기화·commit도 버린다. 클라가 그
-                    # 대화를 지웠거나(기본), 보관 정책·목록 전환이면 **리셋을 보내기 전에** 마지막 commit을 기다린다
-                    # (클라 `waitForCommit` — 2026-10-11 검증: 기다리지 않으면 보관한 대화가 마지막 바이트를 잃었다).
                     session.transcript_sync.reset()
                     session.reset()
 
                 elif mtype == MT.SKILLS_SYNC:
-                    # 내 스킬 동기화 — 연결의 동기화 태스크로 넘기고 곧바로 다음 프레임(S16). 복원을 끊지 않는다(S9 —
-                    # `_restore_stop`을 부르지 않는다).
                     if session.user_skills is not None:
                         session.user_skills.submit(payload)
                     else:
@@ -875,15 +759,10 @@ class WSHandler:
             if not evicted:
                 logger.info("WS 핸들러 취소됨 (서버 종료) — 정리 후 전파")
                 raise
-            # 퇴거가 건 취소다 — 전파하지 않고 정리로 간다(이 연결은 이미 닫혔다).
             logger.info("다른 연결이 이 대화를 이어받아 연결을 정리한다(close %d)", EVICT_CLOSE_CODE)
-            if hasattr(handler_task, "uncancel"):      # 3.11+: 취소 계수를 되돌려 아래 대기가 정상 동작
+            if hasattr(handler_task, "uncancel"):
                 handler_task.uncancel()
         except Exception as e:  # noqa: BLE001
-            # 사용자가 재연결/창닫기를 하면 백엔드에 따라 WebSocketDisconnect가 아니라
-            # ConnectionResetError나 starlette 상태 RuntimeError로 올라온다. 이걸
-            # logger.exception으로 찍으면 정상 종료인데도 터미널에 트레이스백이 남아
-            # 진짜 버그와 구분되지 않는다 — 절단이면 info 한 줄로 끝낸다.
             if is_disconnect(e):
                 logger.info("클라이언트 연결 종료 (%s: %s)", type(e).__name__, e)
             else:
@@ -891,60 +770,38 @@ class WSHandler:
         finally:
             in_loop = False
             self.load.session_closed()
-            # 현재 실행 + 중지되어 정리 중인 것들을 **한 예산으로 함께** 기다린다.
-            # (예전엔 retired에 1s씩만 줘서, 중지 직후 끊으면 SDK aclose가 못 끝나
-            #  settled=False가 되고 트랜스크립트가 영영 회수되지 않았다.)
             tasks = {t for t in ([run_task] if run_task is not None else []) + retired}
             for t in tasks:
-                _cancel_once(t)              # 중지·퇴거로 이미 취소한 것은 그 정리를 끊지 않는다
+                _cancel_once(t)
             if restore_job is not None and not restore_job.task.done():
-                # 붙이기 단계는 취소하지 않고 끝나기를 기다린다(`_restore_stop`과 같은 이유). 나머지는
-                # 취소 — 임시 파일은 release()가 연결 id로 찾아 지운다.
                 if not restore_job.finishing:
                     restore_job.task.cancel()
                 tasks.add(restore_job.task)
-            # 내 스킬 동기화 태스크는 **취소하지 않고** 같은 대기에 더한다(S7) — `to_thread`는 취소돼도 스레드가 계속 써서
-            # 회수가 지운 디렉토리가 되살아난다. 아래 `bridge.close()`를 보고 태스크가 새 버전을 쓰지 않는다.
             sync_task = session.user_skills.task if session.user_skills is not None else None
             if sync_task is not None and not sync_task.done():
                 tasks.add(sync_task)
             bridge.close()
-            # 세션 기록 동기화를 멈춘다 — `release()`가 파일을 지우기 **전에**(설계 §07 정리 순서).
-            # 동기 함수다: 종료 경로의 await는 재취소에 끊길 수 있다. 취소된 실행 태스크의 완료
-            # 콜백은 세대가 바뀌어 더 예약하지 않는다.
             session.transcript_sync.close()
-            settled = True                   # 모든 실행 태스크가 실제로 끝났는가
-            skills_settled = True            # 내 스킬 동기화가 끝났는가 — 따로 판정한다(아래)
+            settled = True
+            skills_settled = True
             if tasks:
-                # 취소한 태스크의 결과를 **의도적으로 회수**한다. 방치하면 GC 시점에
-                # asyncio가 "Task exception was never retrieved" 트레이스백을 뱉는다.
-                # (wait는 타임아웃이 나도 태스크를 취소하지 않으므로 정리를 방해하지 않는다.)
                 done, alive = await asyncio.wait(tasks, timeout=_RUN_TASK_CLEANUP_SECONDS)
                 for t in done:
                     with contextlib.suppress(BaseException):
                         t.result()
-                # ⚠ 판정을 둘로 나눈다 — 하나로 묶으면 늦은 스킬 동기화가 트랜스크립트 회수까지 보류시키고, 이 연결을
-                #   퇴거시키며 복원하던 새 연결이 `exists`로 실패한다(설계 S7).
                 skills_settled = sync_task not in alive
                 run_alive = alive - {sync_task}
                 if run_alive:
                     settled = False
                     logger.warning("실행 태스크 %d개가 %.0fs 내 정리되지 않아 백그라운드로 남김",
                                    len(run_alive), _RUN_TASK_CLEANUP_SECONDS)
-                for t in alive:              # 늦게 끝나도 예외가 방치되지 않게 미리 회수 예약
+                for t in alive:
                     t.add_done_callback(_swallow_result)
-            # 세션 리소스 회수 — SDK 서브프로세스가 끝난 **뒤에만** 대화 트랜스크립트를 지운다.
-            # (안 지우면 접속할 때마다 모든 사용자의 대화 전문이 서버에 무기한 누적된다)
-            # ⚠ 정리가 안 끝났으면 지우지 않는다 — 아직 살아있는 SDK가 기록 중인 파일을
-            #   빼앗으면 그쪽에서 예상 못한 오류가 난다. 파일 하나 남기는 편이 안전하다.
             if settled:
                 session.release()
             else:
                 logger.warning("실행 태스크 정리 미완 — 세션 트랜스크립트 회수 보류 (세션 %s)",
                                session.sdk_session_id or "-")
-            # 내 스킬 세션 사본 회수 — 동기화가 끝났고 고정한 턴이 없을 때만(`UserSkills.release`).
             if session.user_skills is not None:
                 session.user_skills.release(skills_settled)
-            # 등록부에서 뺀다 — **release() 뒤에**. 이 연결의 퇴거를 기다리던 복원이 여기서 깨어나
-            # 파일을 쓴다(설계 D6). 정리가 안 끝났으면 파일이 남아 그 복원은 `exists`로 거절된다.
             self.registry.detach(session.id)

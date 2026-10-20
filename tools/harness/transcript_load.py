@@ -44,7 +44,7 @@ def serve(port: int, cfg_dir: str, lines: int, line_bytes: int, turn_seconds: fl
     from deepassist.ws import handler                   # noqa: E402
     import uvicorn                                      # noqa: E402
 
-    config.CLAUDE_CONFIG_DIR = cfg_dir                  # 사용자 ~/.claude를 건드리지 않는다
+    config.CLAUDE_CONFIG_DIR = cfg_dir
     proj = Path(cfg_dir) / "projects" / "-harness"
     proj.mkdir(parents=True, exist_ok=True)
     pad = "x" * max(0, line_bytes - 64)
@@ -82,7 +82,6 @@ def serve(port: int, cfg_dir: str, lines: int, line_bytes: int, turn_seconds: fl
 
     @app.get("/harness/stats")
     async def stats(reset: int = 0):
-        # 앱이 lifespan을 쓰므로 on_event 시작 훅은 불리지 않는다 — 첫 요청에서 표본 수집을 띄운다.
         if not started:
             started.append(asyncio.get_running_loop().create_task(monitor()))
         out = {"lag_ms": _summary(lag), "to_thread_ms": _summary(thread_wait)}

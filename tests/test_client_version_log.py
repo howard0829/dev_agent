@@ -93,10 +93,6 @@ def test_slow_dist_dir_does_not_hang_handshake(monkeypatch, caplog):
     """
     def _never_returns(_dist_dir):
         import time
-        # ⚠ 길게 자게 하지 말 것 — `asyncio.run`은 종료할 때 **기본 executor의 스레드를
-        #   기다린다**. 이 스레드가 곧 코드의 남은 한계(취소해도 스레드는 매달려 있다)이고,
-        #   테스트에서는 그만큼 그대로 대기 시간이 된다(처음엔 30초를 잡아 전체 스위트가
-        #   30초 느려졌다).
         time.sleep(0.5)
 
     monkeypatch.setattr(handler.client_dist, "read_manifest", _never_returns)

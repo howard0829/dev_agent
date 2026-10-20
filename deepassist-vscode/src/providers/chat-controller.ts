@@ -147,10 +147,9 @@ export class ChatController {
     postMessage(msg: WSMessage): void {
         if (msg.type === 'session_init') {
             this.lastSessionInit = msg;
-            this.lastSkillsResult = null;           // 이전 연결의 동기화 결과를 재생하지 않는다(S18)
+            this.lastSkillsResult = null;
             this.sessionReady = true;
-            this.switching = false;                 // 새 세션 — 전환이 끝났다
-            // 새 세션이면 이전 세션의 턴은 끝나지 않는다 — 열려 있으면 여기서 닫는다.
+            this.switching = false;
             this.buffer.noteSessionInit();
         }
         if (msg.type === 'skills_sync_result') this.lastSkillsResult = msg;
@@ -158,14 +157,10 @@ export class ChatController {
         if (this.ready.size === 0 && REQUEST_TYPES.has(String(msg.type))) {
             this.onNeedSurface?.();
         }
-        // ⚠ 받은 그대로 보낸다 — 기록을 위해 메시지를 고치면 열어 둔 탭의 동작이 바뀐다.
         this._broadcast(msg);
-        // session_init이 바꾼 sessionReady·switching을 열린 탭에 알린다. webview의 `restoring`과 상태 라벨은
-        // connection_state로만 바뀌므로, 보내지 않으면 직전 값(연결 중·전환 중)이 남아 전송이 막힌다.
         if (msg.type === 'session_init' && this.lastConnectionInfo) {
             this._broadcast({ type: 'connection_state' as any, payload: this._connectionPayload() });
         }
-        // 닫힌 창에 온 추가 지시(§08 경우 C)의 처리 시점 — 턴이 끝났을 때, 또는 턴이 이미 끝난 뒤 거절이 늦게 왔을 때.
         if (msg.type === 'agent_complete') {
             this._settleDeferredSteers(!!(msg.payload && msg.payload.stopped));
         } else if (msg.type === 'steer_status' && msg.payload && msg.payload.state === 'rejected'
@@ -228,7 +223,6 @@ export class ChatController {
             this.postMessage({ type: 'steer_status', payload: { id, state: 'rejected', reason } });
         if (!this.buffer.recordSteer(text, id)) {
             this.log?.(`추가 지시 — 열린 턴이 없어 다음 메시지로 돌린다(id=${id})`);
-            // 원래 칩은 이 새 지시가 대신 나간다(곧 다음 메시지 경로를 탄다) — 먼저 정리해 두 칩이 함께 남지 않게 한다.
             if (settles) this._settle(settles.ids, true, settles.how);
             reject('not_running');
             return;
@@ -240,11 +234,8 @@ export class ChatController {
 
     /** 연결 상태 변경 — ConnectionInfo 전체를 전달 (단, session_init과 분리) */
     notifyConnection(info: ConnectionInfo): void {
-        // 끊겼거나 새로 붙었다 — 이 연결의 session_init을 아직 받지 못했다.
         if (!info.connected || !this.lastConnectionInfo?.connected) this.sessionReady = false;
         this.lastConnectionInfo = info;
-        // 끊기면 서버가 그 턴을 취소한다 — `agent_complete`는 오지 않는다. 열려 있던 webview는
-        // 이 메시지를 받고 스스로 마감하고, 버퍼는 **다음에 열릴 탭**을 위해 표식을 남긴다.
         if (!info.connected) this.buffer.noteDisconnected(DISCONNECT_REASON);
         this._broadcast({ type: 'connection_state' as any, payload: this._connectionPayload() });
     }
@@ -292,8 +283,6 @@ export class ChatController {
                 offer = { ...offer, auto: false, reason: '첨부한 파일이 있습니다' };
             } else if (this.ready.size > 0) {
                 this.pendingAuto = offer;
-                // 저장본은 제안이다 — 다시 연 탭이 자동 전송을 되풀이하면 안 된다. 이유는 webview가
-                // 거절하면 `continue_declined`로 채운다.
                 this.continueOffer = { ...offer, auto: false, reason: '' };
                 this._broadcast({ type: 'continue_offer' as any, payload: offer as any });
                 return;
@@ -348,7 +337,6 @@ export class ChatController {
      * ready를 다시 보내는 경우와 같은 길이다). 떠 있던 제안은 내린다.
      */
     replaceScreen(state: unknown | null, interruptedReason: string): void {
-        // 다른 대화다 — 이전 대화를 위해 붙여 둔 첨부가 따라가지 않게 비운다(새로고침과 같다).
         this.attachedPaths = [];
         this.attachedSnippets = [];
         this._broadcastContextUpdate();
@@ -391,7 +379,6 @@ export class ChatController {
             return false;
         }
         const ok = this.buffer.importState(state as BufferState, interruptedReason);
-        // 모드도 되살린 화면에 맞춘다 — 다시 연 탭은 `mode_sync`로 받는다(마지막으로 보낸 메시지의 모드).
         const mode = ok ? this.buffer.lastUserMode() : null;
         if (mode === 'agent' || mode === 'chat') this.currentMode = mode;
         return ok;
@@ -444,8 +431,6 @@ export class ChatController {
         const set = new Set(this.attachedPaths);
         const missing: string[] = [];
         for (const p of paths) {
-            // 동기 검사지만 stat 1회(로컬 경로)라 확장 호스트 정체는 무시할 수준이고,
-            // 우클릭 첨부는 사용자 조작 시점의 1회성 호출이다.
             let exists = false;
             try { exists = fs.existsSync(p); } catch (_) { exists = false; }
             if (exists) set.add(p);
@@ -483,8 +468,6 @@ export class ChatController {
     private _buildContextPayload(): Record<string, any> {
         return {
             attached_paths: this.attachedPaths,
-            // 스니펫은 본문(text) 제외하고 메타만 전송 — webview 표시에는 라벨만
-            // 필요하고 body는 전송 시 사용. 본문이 길면 webview 메모리 낭비.
             attached_snippets: this.attachedSnippets.map((s) => ({
                 file: s.file,
                 start_line: s.start_line,
@@ -502,7 +485,6 @@ export class ChatController {
         if (this.lastSessionInit) {
             webview.postMessage(this.lastSessionInit);
         }
-        // 내 스킬 동기화 결과는 session_init **뒤에** — webview의 session_init 처리가 결과를 비운다.
         if (this.lastSkillsResult) {
             webview.postMessage(this.lastSkillsResult);
         }
@@ -510,8 +492,6 @@ export class ChatController {
             type: 'context_update' as any,
             payload: this._buildContextPayload(),
         });
-        // 앱·모드는 webview의 로컬 상태라 탭과 함께 사라진다. 사용자가 **고른 적이 있을 때만**
-        // 되돌린다 — 모르는 값을 보내면 새 webview가 스스로 정한 기본값을 덮는다.
         if (this.appChosen) {
             webview.postMessage({ type: 'app_switched', payload: { app: this.currentApp } });
         }
@@ -533,8 +513,6 @@ export class ChatController {
      *   순간까지가 리플레이이고 등록 뒤가 live다 — 경계가 하나라 겹침도 빠짐도 없다.
      */
     private _onWebviewReady(webview: vscode.Webview): void {
-        // 내용만 다시 로드된 webview는 같은 객체로 ready를 또 보낸다 — 준비가 끝날 때까지
-        // live 대상에서 뺀다(아래는 동기로 끝나므로 그 사이에 빠지는 메시지는 없다).
         this.ready.delete(webview);
         this._syncSnapshotTo(webview);
         webview.postMessage({ type: 'transcript_replay', payload: this.buffer.snapshot() });
@@ -561,17 +539,12 @@ export class ChatController {
     private _sendUserPrompt(prompt: string, mode: 'agent' | 'chat', app: string,
                             opts: { auto?: boolean; direct?: boolean; skill?: string } = {}): boolean {
         const { auto = false, direct = false, skill } = opts;
-        // 워크스페이스 폴더 없으면 ~/gtas_workspace 폴백 (자동 생성)
         const workspace = resolveWorkspace();
         const os = process.platform === 'win32' ? 'windows'
             : process.platform === 'darwin' ? 'macos' : 'linux';
         this.currentMode = mode;
-        // 보내기 **전에** 기록한다 — 서버의 첫 응답이 턴보다 먼저 버퍼에 닿으면 그
-        // 응답은 턴 밖의 항목이 된다.
         this.buffer.recordUser(prompt, mode, auto, skill);
-        // 세션 기록 동기화의 턴 번호 — **실제로 전송된 메시지에만** 확정한다(설계 §06).
         const turn = this.turnCounter?.nextTurn();
-        // 활성 파일 자동 첨부 폐지 — active_file은 항상 null(명시 직접 추가만 유지).
         const sent = this.wsClient.sendPrompt(
             prompt,
             app,
@@ -583,35 +556,25 @@ export class ChatController {
             this.attachedSnippets.map((s) => ({ ...s })),
             turn,
             auto,
-            // 스킬은 있을 때만 인자로 붙인다 — 스킬 없는 전송의 호출은 인자 목록까지 종전과 같다.
             ...(skill ? [skill] : []),
-        ) !== false;                       // 반환값이 없던 구현(테스트 스텁)은 성공으로 본다
+        ) !== false;
         if (sent) {
             if (turn !== undefined) this.turnCounter?.confirmSent(turn);
             this.turnCounter?.noteUserMessage?.(auto, mode, prompt, skill);
             this.setContinueOffer(null);
         } else if (direct && this.buffer.retractUser()) {
-            // 확장이 스스로 보내려다 못 보냈다 — 아무 화면에도 그리지 않은 항목이다. 남기면 나중에 연
-            // 탭에 보낸 적 없는 "자동 이어가기" 말풍선과 중단 표시가 뜬다(2026-10-10 검증).
             return false;
         } else {
-            // webview는 연결이 끊긴 동안 전송을 막는다(D15). 여기는 그 사이의 경합이다 —
-            // 서버는 이 메시지를 모르므로 열린 턴을 끊김으로 닫는다(agent_complete가 오지 않는다).
             this.buffer.noteDisconnected(DISCONNECT_REASON);
             this._broadcast({ type: 'connection_state' as any,
                 payload: { ...this._connectionPayload(), connected: false, restoring: false } });
-            // 실제로는 연결돼 있었다면(전송 자체의 예외) 곧바로 실제 상태로 되돌린다 — 그대로 두면 다음 상태 변화까지
-            // webview가 "끊김"으로 남는다. 앞의 거짓 끊김은 webview가 열린 턴을 마감하게 하는 용도다.
             if (this.lastConnectionInfo?.connected) {
                 this._broadcast({ type: 'connection_state' as any, payload: this._connectionPayload() });
             }
         }
-        // 전송 후 명시 첨부·스니펫 비움 — 다음 턴에 의도치 않게 따라가지 않도록.
         this.attachedPaths = [];
         this.attachedSnippets = [];
         this._broadcastContextUpdate();
-        // 실행 중 표시는 **보낸 턴에만** — 못 보냈는데 켜면 agent_complete가 오지 않아 영영
-        // 실행 중으로 남는다(리로드 제안·상태바가 그것을 믿는다).
         if (sent) this.onUserMessageHandler?.();
         return sent;
     }
@@ -632,27 +595,20 @@ export class ChatController {
 
             case 'user_message': {
                 const mode = msg.mode === 'chat' ? 'chat' : 'agent';
-                // auto는 **이 확장이 요청한 자동 이어가기의 응답 1건만** 받는다. 그 밖의 auto(늦은 응답 ·
-                // 다른 webview)는 일반 메시지로 보낸다 — 이미 화면에 말풍선을 그렸으므로 버리지 않는다.
                 const auto = msg.auto === true && this.pendingAuto !== null;
                 if (msg.auto === true && !auto) this.log?.('자동 이어가기 응답이 늦게 왔다 — 일반 메시지로 보낸다');
-                // 스킬은 사용자가 보낸 메시지에만 싣는다 — **원본** auto면 버린다(늦게 와 일반 메시지로 강등된 auto
-                // 포함, skills-ui.html D13). 자동 이어가기가 스킬을 다시 돌리면 위임 도구의 부수효과가 반복된다.
                 const skill = msg.auto !== true && typeof msg.skill === 'string' && msg.skill ? msg.skill : undefined;
                 const sent = this._sendUserPrompt(String(msg.prompt || ''), mode, msg.app || this.currentApp, { auto, skill });
-                // "다시 보내기"·보류분 전송이면 원래 칩의 처리 결과를 기록한다(실제로 나갔는가 그대로).
                 const settles = parseSettles(msg.settles);
                 if (settles) this._settle(settles.ids, sent, settles.how);
                 break;
             }
 
             case 'user_steer':
-                // 실행 중 추가 지시 — 새 턴이 아니다(위 `_sendSteer`). id는 webview가 만들고 서버는 CLI uuid로 그대로 쓴다.
                 this._sendSteer(String(msg.id || ''), String(msg.prompt || ''), parseSettles(msg.settles));
                 break;
 
             case 'steer_resend_failed': {
-                // webview가 보류분을 보낼 수 없었다(끊김 · 복원 중 · 이미 다른 턴이 도는 중) — "보내지 못함"으로 기록한다.
                 const settles = parseSettles(msg);
                 if (settles) this._settle(settles.ids, false, settles.how);
                 break;
@@ -677,7 +633,6 @@ export class ChatController {
                 break;
 
             case 'continue_declined':
-                // webview가 자동 이어가기를 하지 않았다(입력창에 글 등) — 저장한 제안에 그 이유를 남긴다.
                 if (this.pendingAuto && this.continueOffer) {
                     this.pendingAuto = null;
                     this.continueOffer = { ...this.continueOffer, reason: String(msg.reason || '') };
@@ -686,7 +641,7 @@ export class ChatController {
                 break;
 
             case 'stop_request':
-                this.turnCounter?.noteStopRequested?.();     // 그 뒤의 끊김은 "끊김으로 중단"이 아니다(D17 ①)
+                this.turnCounter?.noteStopRequested?.();
                 this.wsClient.send('stop_request', '', {});
                 break;
 
@@ -700,10 +655,6 @@ export class ChatController {
                 break;
 
             case 'request_input': {
-                // VSCode webview sandbox는 window.prompt를 지원하지 않아 호출 즉시 null이
-                // 돌아온다 → "수정 요청"/"되돌리기" 버튼이 무반응으로 보이는 회귀의 원인.
-                // host의 vscode.window.showInputBox로 대체하고, payload.kind와 동봉된
-                // 컨텍스트(requestId, path 등)를 그대로 echo하여 webview가 라우팅하도록.
                 const inp = msg.payload || {};
                 const value = await vscode.window.showInputBox({
                     prompt: inp.prompt || '',
@@ -726,18 +677,12 @@ export class ChatController {
             }
 
             case 'approval_response': {
-                // Plan Mode 사용자 결정 → 서버 bridge.deliver_response가 매칭 unblock.
-                // 미연결 상태에서 send가 silent return되면 카드 시각만 잠긴 채 서버는 응답을
-                // 받지 못해 120s 후 자동 승인되던 회귀 차단. send 결과를 받아
-                // 송신 webview에 ack를 회신 — webview는 ack 도착 전까지 pending 표시.
                 const ap = msg.payload || {};
                 const requestId = ap.id || '';
                 const ok = this.wsClient.send('approval_response', requestId, {
                     decision: ap.decision || 'approve',
                     feedback: ap.feedback ?? null,
                 });
-                // 서버에 **닿았을 때만** 답한 것으로 기록한다. 실패했으면 사용자가 다시
-                // 누를 수 있어야 하므로 대기 목록에 남긴다.
                 if (ok) {
                     this.buffer.resolveRequest(requestIdOf({ id: requestId }), {
                         decision: ap.decision || 'approve',
@@ -756,8 +701,6 @@ export class ChatController {
             }
 
             case 'clarification_response': {
-                // AskUser 질문에 대한 사용자 답변 → 서버 bridge.deliver_response가 매칭 unblock.
-                // approval_response와 동일 패턴 — 미연결 시 ack ok=false로 webview에 재시도 유도.
                 const cl = msg.payload || {};
                 const requestId = cl.id || '';
                 const ok = this.wsClient.send('clarification_response', requestId, {
@@ -780,12 +723,9 @@ export class ChatController {
             }
 
             case 'reset_chat':
-                // 새로고침 = 처음부터 모두 새로 시작. 첨부 path/스니펫 모두 비우고
-                // 대화 사본도 비운다(postMessage가 `reset_chat`을 보고 버퍼를 비운다).
                 this.attachedPaths = [];
                 this.attachedSnippets = [];
                 this._broadcastContextUpdate();
-                // 비우기 전에 — 보관 정책이면 이 화면을 대화에 남긴다(화면 저장은 스로틀이라 아직 디스크에 없을 수 있다).
                 this.beforeReset?.(() => ({ history: this.buffer.exportHistory(), open: this.buffer.exportOpen() }));
                 this.postMessage({ type: 'reset_chat' as any, payload: {} });
                 this.onResetChat?.();
@@ -800,7 +740,6 @@ export class ChatController {
                 break;
 
             case 'skill_action':
-                // webview `/` 팝업의 "＋ 새 스킬 만들기"(skills-ui.html §06). 동작 이름만 받는다 — 해석은 확장이 한다.
                 if (typeof msg.action === 'string') this.skillAction?.(msg.action);
                 break;
         }

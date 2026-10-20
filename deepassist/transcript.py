@@ -56,8 +56,8 @@ def _read_transcript_outputs(path: str, *, sidechain_only: bool = False) -> list
       호출부가 0건을 WARNING으로 남긴다.
     """
     outs: list[str] = []
-    run: str = ""                     # 현재 sidechain 구간의 마지막 발화
-    last: str = ""                    # 비-sidechain(본 세션)의 마지막 발화
+    run: str = ""
+    last: str = ""
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         for line in f:
             line = line.strip()
@@ -66,19 +66,19 @@ def _read_transcript_outputs(path: str, *, sidechain_only: bool = False) -> list
             try:
                 rec = json.loads(line)
             except (ValueError, TypeError):
-                continue                      # 잘린 마지막 줄 등 — 무시하고 계속
+                continue
             if not isinstance(rec, dict):
                 continue
             is_side = bool(rec.get("isSidechain"))
             if sidechain_only and not is_side:
                 if run:
-                    outs.append(run)          # 구간 종료 — 직전 서브에이전트의 최종 보고 확정
+                    outs.append(run)
                     run = ""
                 continue
             if not sidechain_only and is_side:
                 continue
             if rec.get("type") not in (None, "assistant"):
-                continue                      # user/tool_result/system/mode 등 제외
+                continue
             msg = rec.get("message")
             if not isinstance(msg, dict) or msg.get("role") not in (None, "assistant"):
                 continue
@@ -91,15 +91,15 @@ def _read_transcript_outputs(path: str, *, sidechain_only: bool = False) -> list
                     if isinstance(b, dict) and b.get("type") == "text" and b.get("text"):
                         texts.append(str(b["text"]))
             if not texts:
-                continue                      # thinking/tool_use만 있는 줄
+                continue
             joined = "\n".join(texts).strip()
             if sidechain_only:
-                run = joined                  # 뒤에 오는 것이 이긴다
+                run = joined
             else:
                 last = joined
     if sidechain_only:
         if run:
-            outs.append(run)                  # EOF로 끝난 마지막 구간
+            outs.append(run)
     elif last:
         outs.append(last)
     return [o[:_HARVEST_MAX_CHARS] for o in outs if o]
@@ -137,8 +137,6 @@ def _scan_transcript_session_ids(path: str) -> set[str]:
     sids: set[str] = set()
 
     def _walk(node, depth: int) -> None:
-        # 최상위에만 있으리라 가정하지 않는다 — 서브에이전트 id는 `toolUseResult` 같은
-        # **중첩 구조 안**에 실려 올 수 있다(§11 미검증). 깊이 상한으로 폭주만 막는다.
         if depth > _SID_SCAN_MAX_DEPTH:
             return
         if isinstance(node, dict):
@@ -160,7 +158,7 @@ def _scan_transcript_session_ids(path: str) -> set[str]:
             try:
                 rec = json.loads(line)
             except (ValueError, TypeError):
-                continue                      # 잘린 마지막 줄 등 — 무시하고 계속
+                continue
             if isinstance(rec, (dict, list)):
                 _walk(rec, 0)
     return sids
@@ -173,7 +171,7 @@ def _dedupe_outputs(items: list[str]) -> list[str]:
     out: list[str] = []
     for raw in items:
         text = (raw or "").strip()[:_HARVEST_MAX_CHARS]
-        key = " ".join(text.split())          # 공백 정규화 후 비교
+        key = " ".join(text.split())
         if not text or key in seen:
             continue
         seen.add(key)
@@ -212,23 +210,14 @@ async def harvest_from_transcripts(session: Session) -> list[str]:
         out: list[str] = []
         mains = (sorted(session.transcript_paths({main_sid}))[:_HARVEST_MAX_FILES]
                  if main_sid else [])
-        # ⓪ **sid 관측 의존성 완화** — 스트림에서 서브에이전트 세션 id를 한 번도 못 봤으면
-        #    ①의 대상 집합이 비어 폴백이 통째로 무력화된다(백그라운드 전용 서브에이전트).
-        #    메인 트랜스크립트가 언급하는 id를 긁어 대상을 보강한다(우리 파일 안의 id만).
         discovered: set[str] = set()
         for path in mains:
             try:
                 discovered |= _scan_transcript_session_ids(path)
             except OSError as e:
                 logger.warning("트랜스크립트 세션 id 스캔 실패: %s (%s)", path, e)
-        # 메인 계열 id는 제외한다 — 이번 턴 것뿐 아니라 **지난 턴의 메인 id**도 뺀다.
-        # resume로 이어온 트랜스크립트에는 지난 턴 id가 남아 있어, 안 빼면 모델 자신의
-        # 지난 답변을 "서브에이전트 산출물"로 되먹인다.
         known_main = set(session.sdk_session_ids) - set(session.subagent_sdk_session_ids)
         discovered -= (sub_sids | known_main | {main_sid})
-        # ⚠ 보강 id는 **이번 턴에 갱신된 파일**만 회수한다. 같은 트랜스크립트에 지난 턴의
-        #   서브에이전트 id도 남아 있어, 거르지 않으면 지난 턴 산출물이 이번 답변에 섞인다
-        #   (`turn_sdk_session_ids`로 턴을 가르는 것과 같은 이유). 파일 mtime이 그 경계다.
         cutoff = session.turn_started_at - _HARVEST_MTIME_SLACK_SECONDS
         fresh: set[str] = set()
         for sid in discovered:
@@ -244,7 +233,6 @@ async def harvest_from_transcripts(session: Session) -> list[str]:
                         "(이번 턴 갱신 %d개만 회수, 지난 턴 %d개 제외): %s",
                         len(discovered), len(fresh), len(discovered - fresh), sorted(fresh))
         targets = sub_sids | fresh
-        # ① 서브에이전트가 **자기 세션 파일**을 갖는 레이아웃.
         paths = sorted(session.transcript_paths(targets))[:_HARVEST_MAX_FILES] if targets else []
         for path in paths:
             try:
@@ -256,8 +244,6 @@ async def harvest_from_transcripts(session: Session) -> list[str]:
                     len(paths), len(out))
         if out or not main_sid:
             return out, discovered
-        # ② 서브에이전트가 부모 파일에 `isSidechain: true`로 섞이는 레이아웃.
-        #    ①이 0건일 때만 본다 — 둘 다 읽으면 같은 산출물을 두 번 실을 수 있다.
         for path in mains:
             try:
                 out.extend(_read_transcript_outputs(path, sidechain_only=True))
@@ -266,11 +252,6 @@ async def harvest_from_transcripts(session: Session) -> list[str]:
         logger.info("트랜스크립트 폴백 ②sidechain — 파일 %d개 / 산출물 %d건", len(mains), len(out))
         if out:
             return out, discovered
-        # ③ 현행 CLI(2.1.27x 실측) 레이아웃 — 서브에이전트 기록이 **메인 세션 디렉토리 아래**
-        #    `<메인sid>/subagents/agent-<taskId>.jsonl`에 있고 레코드는 `isSidechain: true`다.
-        #    이 파일들은 자기 session_id가 없어 ①의 대상 산정(세션 id)으로는 영영 닿지 않는다.
-        #    `tasks/<taskId>.output`는 이 파일로의 심링크라 따로 읽지 않는다.
-        #    ①②와 같은 이유로 **이번 턴에 갱신된 파일만** 본다(mtime 경계).
         sub_paths: list[str] = []
         for d in session.spool_dirs({main_sid}):
             for path in sorted(glob.glob(os.path.join(glob.escape(d), "subagents", "agent-*.jsonl"))):
@@ -292,9 +273,6 @@ async def harvest_from_transcripts(session: Session) -> list[str]:
     except Exception as e:  # noqa: BLE001 — 폴백 실패가 턴을 깨면 안 된다
         logger.warning("트랜스크립트 폴백 실패 — %s: %s", type(e).__name__, e)
         return []
-    # 보강으로 알아낸 세션 id는 **회수 대상에도 등록**한다. 안 하면 그 서브에이전트
-    # 트랜스크립트가 `release()`를 빠져나가 사용자 대화가 서버에 무기한 남는다(회수 불변식).
-    # ⚠ 세션 상태 변경은 스레드가 아니라 여기(이벤트 루프)에서 한다.
     for sid in discovered:
         session.note_sdk_session(sid, resume_candidate=False)
     if not results:

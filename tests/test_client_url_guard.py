@@ -56,9 +56,9 @@ def test_publish_without_url_is_refused():
 def test_refusal_names_the_three_ways_out():
     """막기만 하고 길을 안 알려주면 다음 사람은 마커를 지워 버린다."""
     out = _run(publish="1", allow_no_url="0").stdout
-    assert "GTAS_SERVER_URL=" in out          # ① .env에 넣기
-    assert "--no-publish" in out              # ② vsix만 만들기
-    assert "--allow-no-url" in out            # ③ 의도적 강행
+    assert "GTAS_SERVER_URL=" in out
+    assert "--no-publish" in out
+    assert "--allow-no-url" in out
 
 
 def test_build_only_is_untouched():

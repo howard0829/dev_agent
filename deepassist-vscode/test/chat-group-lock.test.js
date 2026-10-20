@@ -54,7 +54,6 @@ function setup() {
         groups.push(g);
         return g;
     };
-    /** 탭 목록이 따라잡았음을 알린다(실물의 onDidChangeTabs/TabGroups). */
     const fire = () => {
         for (const f of [...listeners.tabs]) f({});
         for (const f of [...listeners.groups]) f({});

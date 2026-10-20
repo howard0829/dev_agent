@@ -54,7 +54,6 @@ def test_stream_overflow_is_classified():
     code, hint = _classify_error_text(_OBSERVED)
     assert code == "sdk_stream_broken"
     assert hint, "안내 문구가 비면 사용자는 영문 예외 원문만 본다 — 그게 사고 당시 상태다"
-    # 조치가 실제로 적혀 있어야 한다. "오류가 났습니다"는 안내가 아니다.
     assert "새 대화" in hint
 
 
@@ -123,7 +122,7 @@ def test_buffer_knob_never_below_sdk_default(monkeypatch):
         assert reloaded.SDK_MAX_BUFFER_BYTES == 1024 * 1024
     finally:
         monkeypatch.delenv("DEEPASSIST_SDK_MAX_BUFFER_BYTES", raising=False)
-        importlib.reload(config)        # 다른 테스트가 보는 모듈 상태를 되돌린다
+        importlib.reload(config)
 
 
 # ── ③ CLI stderr 꼬리: **있다 ≠ 동작한다** ─────────────────────────────────────
@@ -139,7 +138,7 @@ def test_stderr_tail_is_logged(caplog):
     """오류 경로에서 CLI stderr 꼬리가 **실제로** WARNING으로 나간다."""
     sess = _session()
     sess.note_cli_stderr("first line")
-    sess.note_cli_stderr("  ")                  # 공백 줄은 담지 않는다
+    sess.note_cli_stderr("  ")
     sess.note_cli_stderr("last line")
     caplog.clear()
     with caplog.at_level(logging.DEBUG, logger="deepassist.orchestrator"):
@@ -147,7 +146,7 @@ def test_stderr_tail_is_logged(caplog):
     hits = _warnings(caplog)
     assert len(hits) == 1, hits
     assert "first line" in hits[0] and "last line" in hits[0]
-    assert "2줄" in hits[0], hits[0]            # 공백 줄이 세어지면 안 된다
+    assert "2줄" in hits[0], hits[0]
 
 
 def test_stderr_absence_is_itself_reported(caplog):
@@ -175,7 +174,7 @@ def test_stderr_ring_is_bounded():
         sess.note_cli_stderr(f"line {i}")
     tail = sess.cli_stderr_tail()
     assert len(tail) == config.CLI_STDERR_TAIL_LINES
-    assert tail[-1] == f"line {config.CLI_STDERR_TAIL_LINES + 49}"   # 최신이 남는다
+    assert tail[-1] == f"line {config.CLI_STDERR_TAIL_LINES + 49}"
 
 
 def test_server_direct_rag_result_is_measured_too(caplog, monkeypatch):
@@ -199,5 +198,4 @@ def test_server_direct_rag_result_is_measured_too(caplog, monkeypatch):
     hits = _warnings(caplog)
     assert len(hits) == 1, hits
     assert "rag.retrieve" in hits[0] and "큰 결과가 나오는 질의" in hits[0], hits[0]
-    # 관측이지 절단이 아니다 — 본문은 그대로 나간다.
     assert out["content"][0]["text"] == big

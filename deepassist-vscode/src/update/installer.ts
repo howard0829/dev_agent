@@ -81,9 +81,6 @@ export class UpdateInstaller {
             return { ok: false, stage: 'download', reason };
         }
 
-        // ① 내장 명령 — 되는 환경에서는 이쪽이 매끄럽다(프로세스를 띄우지 않는다).
-        //    VSCode가 확장 폴더에 풀고 "다시 로드하면 교체" 상태로 표시하므로, 지금 실행 중인
-        //    확장을 덮어쓰지 않고 이 세션은 그대로 계속 돈다.
         let builtinReason = '';
         try {
             await withTimeout(
@@ -94,18 +91,11 @@ export class UpdateInstaller {
             return { ok: true, path: saved.fsPath, via: 'command' };
         } catch (err: any) {
             builtinReason = String(err?.message || err);
-            // 분류는 **로그용 꼬리표**다(위 함수 주석 참조) — 분기는 하지 않는다.
             const kind = classifyBuiltinFailure(builtinReason);
             this.logger.log(
                 `업데이트: 내장 설치 명령 실패[${kind}] — ${builtinReason} → CLI로 재시도`);
         }
 
-        // ② CLI 폴백 — 갤러리가 없는 폐쇄망의 정상 경로다.
-        //
-        // ⚠ **오류 문구로 갈라 태우지 않는다.** 폐쇄망 실패는 `No Servers`로 왔지만, 문구는
-        //   VSCode 버전에 따라 바뀌고 이 명령은 문서화되어 있지도 않다. 문자열 매칭은 조용히
-        //   낡는다 — 대신 **언제나 CLI를 시도**하고, CLI가 실패하면 **양쪽 사유를 함께** 낸다
-        //   (한쪽만 보이면 "CLI만 고치면 되겠네" 같은 오진을 부른다).
         const cli = await this.resolveCodeCli();
         if (!cli) {
             const reason = `${builtinReason} · code CLI를 찾지 못해 폴백 불가`;
@@ -133,12 +123,8 @@ export class UpdateInstaller {
      */
     private async installViaCli(cli: string, vsixPath: string): Promise<{ ok: boolean; reason: string }> {
         const spec = buildCliSpawn(process.platform, cli, vsixPath);
-        // ⚠ 동기 spawn 금지(확장 호스트 단일 스레드) — 공용 비동기 헬퍼를 쓴다.
-        //   타임아웃·SIGKILL·stderr 수집이 그 안에 있다.
         const res = await spawnCapture(
             spec.exe, spec.args, CLI_INSTALL_TIMEOUT_MS,
-            // ⚠ 미검증 노브 — 있으면 갤러리 기웃거림을 줄이고, 없어도 동작에 영향이 없어야 한다.
-            //   여기에 기대지 말 것(판정은 종료 코드로 한다).
             { env: { ...process.env, VSCODE_CLI_TEST_NO_GALLERY: '1' }, shell: spec.shell });
 
         if (!res) {
@@ -152,8 +138,7 @@ export class UpdateInstaller {
 
     /**
      * `code` CLI의 절대 경로. 못 찾으면 `null`(그러면 수동 경로로 간다).
-     *
-     * 실행 중인 VSCode 자신의 CLI를 **먼저** 찾는다 — PATH의 `code`는 다른 설치본일 수 있고,
+     *     * 실행 중인 VSCode 자신의 CLI를 **먼저** 찾는다 — PATH의 `code`는 다른 설치본일 수 있고,
      * 원격(Remote-SSH/WSL)에서는 확장 호스트가 도는 그쪽 CLI라야 한다.
      */
     private async resolveCodeCli(): Promise<string | null> {
@@ -165,16 +150,6 @@ export class UpdateInstaller {
         const exe = win ? 'code.cmd' : 'code';
         const appRoot = vscode.env.appRoot || '';
         const candidates: string[] = [];
-        // ⓪ **지금 실행 중인 VSCode 자신의 위치**에서 파생 — 가장 확실한 출발점이다.
-        //    `process.execPath`는 확장 호스트를 띄운 실행 파일(Windows는 `<설치>\Code.exe`,
-        //    Linux는 `<설치>/code`)이고, CLI는 그 옆 `bin/`에 있다.
-        //    ⚠ 이 후보가 없으면 **Windows 기본 설치에서 폴백이 통째로 죽는다**(2026-08-28 실사고):
-        //      appRoot 유추는 원격·포터블·변형 설치에서 빗나가고, VSCode가 PATH에 넣는 것은
-        //      설치 루트라 `bin/` 안의 `code.cmd`를 `whichOnPath`가 잡지 못한다
-        //      (microsoft/vscode#309316). 두 경로가 함께 빗나가면 남는 길이 없었다.
-        //    ⚠ **절대 경로일 때만** 쓴다. `execPath`가 비면 `path.dirname('')`은 `.`이 되고,
-        //      후보가 상대 경로(`bin/code`)로 내려가 **확장 호스트의 cwd**(사용자 워크스페이스일
-        //      수 있다)에 있는 같은 이름의 스크립트를 실행하게 된다 — 실측으로 재현했다.
         const execPath = process.execPath || '';
         const execDir = path.isAbsolute(execPath) ? path.dirname(execPath) : '';
         if (execDir) {
@@ -182,20 +157,15 @@ export class UpdateInstaller {
             candidates.push(path.join(execDir, 'bin', 'remote-cli', exe));
         }
         if (appRoot) {
-            // 데스크톱: <설치경로>/resources/app → 두 단계 위의 bin/code
             candidates.push(path.join(appRoot, '..', '..', 'bin', exe));
-            // 원격 서버(vscode-server): <server>/bin/remote-cli/code
             candidates.push(path.join(appRoot, 'bin', 'remote-cli', exe));
             candidates.push(path.join(appRoot, 'bin', exe));
         }
         for (const c of candidates) {
-            // ⚠ 상대 경로는 여기서 한 번 더 막는다 — 후보를 만드는 쪽이 늘어나도(appRoot 등)
-            //   "cwd에 있는 같은 이름의 파일을 실행"이 되살아나지 않게.
             if (path.isAbsolute(c) && await isExecutable(c)) return path.normalize(c);
         }
         const onPath = await whichOnPath(exe);
         if (onPath) return onPath;
-        // Windows는 확장자가 여러 개다 — PATHEXT 순서를 존중한다.
         if (win) {
             for (const ext of (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';')) {
                 const found = await whichOnPath(`code${ext.toLowerCase()}`);
@@ -222,9 +192,6 @@ export class UpdateInstaller {
             });
         }));
 
-        // ⚠ 이 검증이 막는 것은 **전송 손상·중간 절단**이지 "서버를 믿어도 되는가"가 아니다.
-        //   해시는 그 서버가 준 매니페스트에서 왔다. 신뢰의 근거는 주소가 사용자가 이미 붙어
-        //   있는 서버라는 것 하나뿐이고, 그래서 호스트를 매니페스트가 정하지 못하게 했다.
         if (info.size && bytes.length !== info.size) {
             throw new Error(`크기 불일치 — 기대 ${info.size}, 실제 ${bytes.length} bytes`);
         }
@@ -251,7 +218,6 @@ export class UpdateInstaller {
                 this.logger.log(`업데이트: 이전 파일 정리 ${name}`);
             }
         } catch (err: any) {
-            // 정리 실패가 설치를 막을 이유는 없다. 다만 조용히 넘기지는 않는다.
             this.logger.log(`업데이트: 이전 파일 정리 실패(무시) — ${err?.message || err}`);
         }
     }
@@ -424,8 +390,6 @@ function fetchBinary(
                     return;
                 }
                 const next = new URL(res.headers.location, target);
-                // ⚠ **다른 호스트로는 따라가지 않는다.** 호스트를 서버가 정하지 못하게 한
-                //   설계(ADR-0008)를 리다이렉트로 우회할 수 있으면 의미가 없다.
                 if (next.host !== target.host) {
                     reject(new Error(`다른 호스트로의 리다이렉트를 거부했습니다: ${next.host}`));
                     return;
@@ -451,7 +415,7 @@ function fetchBinary(
                 chunks.push(chunk);
                 received += chunk.length;
                 const pct = declared > 0 ? Math.floor((received / declared) * 100) : -1;
-                if (pct !== lastPct) {           // 알림 갱신은 1%마다 — 매 청크마다 하면 과하다
+                if (pct !== lastPct) {
                     lastPct = pct;
                     onProgress(pct, received);
                 }

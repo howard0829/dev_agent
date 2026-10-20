@@ -56,10 +56,10 @@ def test_state_only_moves_forward_and_notifies_once():
     assert ch.submit("a1b2c3d4", "one") is None
     item = ch.on_lifecycle("a1b2c3d4", "queued")
     ch.on_lifecycle("a1b2c3d4", "started")
-    ch.on_lifecycle("a1b2c3d4", "queued")            # 역행 — 무시
-    ch.on_lifecycle("a1b2c3d4", "started")           # 중복 — 통지 없음
+    ch.on_lifecycle("a1b2c3d4", "queued")
+    ch.on_lifecycle("a1b2c3d4", "started")
     ch.on_lifecycle("a1b2c3d4", "completed")
-    ch.on_lifecycle("a1b2c3d4", "cancelled")         # 종결 뒤 — 무시
+    ch.on_lifecycle("a1b2c3d4", "cancelled")
     assert item is not None and item.state == "completed" and item.terminal
     assert [e[1] for e in events] == ["queued", "started", "completed"]
     assert ch.on_lifecycle("zzzz", "started") is None, "모르는 uuid는 무시"
@@ -171,20 +171,20 @@ def test_counts_agree_with_summary_after_close():
         await asyncio.sleep(0.01)
         for sid in ("a1b2c3d4", "b1b2c3d4", "c1b2c3d4"):
             ch.submit(sid, "x")
-        await asyncio.sleep(0.01)                      # 셋 다 SDK로 흘렀다
+        await asyncio.sleep(0.01)
         for sid in ("a1b2c3d4", "b1b2c3d4", "c1b2c3d4"):
             ch.on_lifecycle(sid, "queued")
         ch.on_lifecycle("b1b2c3d4", "started")
         ch.on_lifecycle("c1b2c3d4", "started")
         ch.on_lifecycle("c1b2c3d4", "completed")
         open_counts = ch.counts()
-        ch.close("stopped")                            # handler의 동기 close(D14) — 흘린 항목은 건드리지 않는다
+        ch.close("stopped")
         await asyncio.wait_for(t, 1)
         return open_counts
     open_counts = asyncio.run(run())
     assert open_counts == (3, 2, 0), "열린 채널의 미종결은 아직 유실이 아니다"
-    before = ch.counts()                               # log_turn_summary 시점
-    wire = ch.summary()                                # finish_turn의 steers 확정
+    before = ch.counts()
+    wire = ch.summary()
     dropped = sum(1 for w in wire if w["state"] == "dropped")
     delivered = sum(1 for w in wire if w["state"] in ("started", "completed"))
     assert before == (3, delivered, dropped) == (3, 1, 2), (before, wire)

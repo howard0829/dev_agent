@@ -88,8 +88,6 @@ def _load_and_search(db_path: str, query: str, top_k: int) -> List[Document]:
     if db_path in _rag_cache:
         return _rag_cache[db_path].retrieve(query, top_k=top_k)
 
-    # 코드 RAG DB는 폐기 — 마크다운으로 잘못 로드하지 않도록 여기서도 차단한다.
-    # (무거운 rag import보다 먼저 판정해 불필요한 로드를 피한다)
     if _is_code_db(db_path):
         logger.warning("폐기된 코드 RAG DB를 건너뜁니다: %s", db_path)
         return []
@@ -197,8 +195,6 @@ def _list_all_dbs() -> List[dict]:
         if not os.path.exists(os.path.join(db_path, "faiss_index")):
             continue
 
-        # 폐기된 코드 RAG DB는 목록에서 제외한다. 남겨두면 마크다운 RAG로 잘못
-        # 로드되어 문서 검색 결과가 오염된다(디스크의 DB 자체는 지우지 않는다).
         if _is_code_db(db_path):
             continue
 
@@ -210,9 +206,6 @@ def _list_all_dbs() -> List[dict]:
             db_info["type"] = "markdown"
             db_info["name"] = meta.get("doc_name", entry)
         elif os.path.exists(os.path.join(db_path, "bm25_retriever.pkl")):
-            # 외부 RAG가 만든 DB — doc_meta.pkl이 없어 문서명을 알 수 없다(폴더명으로 대체).
-            # FAISS+BM25가 있으면 MarkdownRAG가 그대로 로드해 Ensemble→rerank로 검색하므로
-            # 목록에 남긴다. term_index.pkl도 없으면 용어 pinned 없이 동작한다.
             db_info["type"] = "external"
 
         dbs.append(db_info)
@@ -249,8 +242,6 @@ def build_knowledge_db(source_path: str, db_path: str = "", force_rebuild: bool 
         rag = MarkdownRAG(db_store_path=resolved_db_path)
 
         if rag.is_db_exists() and not force_rebuild:
-            # term_index는 선택 사항이라 없어도 "존재하는 DB"다(외부 RAG DB 호환).
-            # 다만 재사용한다고만 답하면 중단된 DB를 고치러 온 호출이 조용한 무동작이 된다.
             note = ""
             if not os.path.exists(rag.term_index_path):
                 note = ("\n⚠️ term_index.pkl이 없어 용어 pinned 없이 "
@@ -258,9 +249,6 @@ def build_knowledge_db(source_path: str, db_path: str = "", force_rebuild: bool 
             return (f"✅ 기존 DB 재사용: {resolved_db_path}{note}"
                     "\n(재구축하려면 force_rebuild=True 로 호출하세요)")
 
-        # 키 확인은 **여기서** 한다 — 위의 "기존 DB 재사용" 경로는 임베딩을 부르지 않으므로
-        # 키 없이도 정상 응답해야 하고, 반대로 구축은 문서를 다 청킹한 뒤에 실패하면
-        # 사용자가 그 시간을 통째로 버린다.
         cfg = load_config(api_key)
         problem = cfg.problem()
         if problem:
@@ -469,7 +457,6 @@ def _scrape_url(url: str, session) -> str:
 
     text = ""
 
-    # 1차: requests + BeautifulSoup (랜덤 헤더)
     try:
         resp = session.get(url, headers=_get_random_headers(), timeout=10)
         if resp.status_code == 200:
@@ -480,9 +467,7 @@ def _scrape_url(url: str, session) -> str:
     except Exception as e:
         logger.debug(f"requests 스크래핑 실패 ({url}): {e}")
 
-    # 본문이 너무 짧으면 실패로 간주 (광고/차단 페이지일 가능성)
     if len(text) < 200:
-        # 2차: trafilatura fallback
         traf_text = _scrape_with_trafilatura(url)
         if len(traf_text) > len(text):
             text = traf_text
@@ -512,13 +497,11 @@ def search_web_and_scrape(query: str, max_results: int = 2) -> str:
         )
 
     try:
-        # 프록시 지원 (환경변수 SEARCH_PROXY)
         proxy = os.getenv("SEARCH_PROXY", "")
         ddgs_kwargs = {}
         if proxy:
             ddgs_kwargs["proxy"] = proxy
 
-        # DuckDuckGo 레이트 리밋 대응: 지수 백오프 재시도
         results = None
         last_error = None
         for attempt in range(3):
@@ -529,13 +512,12 @@ def search_web_and_scrape(query: str, max_results: int = 2) -> str:
             except Exception as e:
                 last_error = e
                 err_str = str(e).lower()
-                # 레이트 리밋 또는 None 반환 → 대기 후 재시도
                 if "ratelimit" in err_str or "return none" in err_str or "202" in err_str:
-                    wait = 2 ** attempt  # 1, 2, 4초
+                    wait = 2 ** attempt
                     logger.warning(f"DuckDuckGo 레이트 리밋 감지 — {wait}초 대기 후 재시도 ({attempt + 1}/3)")
                     _time.sleep(wait)
                     continue
-                raise  # 레이트 리밋이 아닌 오류는 바로 전파
+                raise
 
         if not results:
             if last_error:
@@ -550,7 +532,6 @@ def search_web_and_scrape(query: str, max_results: int = 2) -> str:
                 )
             return "❌ 검색 결과가 없습니다."
 
-        # requests 세션 재사용 (TCP 커넥션 풀링)
         session = _requests.Session()
 
         scraped_texts = []
@@ -579,7 +560,6 @@ def search_web_and_scrape(query: str, max_results: int = 2) -> str:
                 success_count += 1
 
         if not scraped_texts:
-            # 검색은 성공했지만 스크래핑 전부 실패 → 스니펫이라도 반환
             snippet_texts = []
             for i, res in enumerate(results[:max_results]):
                 title = res.get("title", "제목 없음")
@@ -681,10 +661,8 @@ def search_wikipedia(query: str, lang: str = "ko", top_k: int = 2, mode: str = "
         )
 
     try:
-        # 1단계: 검색어로 관련 문서 찾기
         search_results = _wiki_api_search(query, lang, limit=top_k + 2)
         if not search_results:
-            # 한국어 결과 없으면 영어로 fallback
             if lang != "en":
                 search_results = _wiki_api_search(query, "en", limit=top_k + 2)
                 if search_results:
@@ -692,7 +670,6 @@ def search_wikipedia(query: str, lang: str = "ko", top_k: int = 2, mode: str = "
             if not search_results:
                 return f"❌ Wikipedia에서 '{query}' 관련 문서를 찾지 못했습니다."
 
-        # 2단계: 상위 문서의 내용 가져오기
         output_parts = []
         success_count = 0
 
@@ -716,7 +693,6 @@ def search_wikipedia(query: str, lang: str = "ko", top_k: int = 2, mode: str = "
                     f"🔗 {page_url}\n\n{text}"
                 )
             else:
-                # summary (기본) 또는 sections
                 info = _wiki_api_summary(title, lang)
                 if not info or not info.get("extract"):
                     continue

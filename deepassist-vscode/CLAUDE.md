@@ -15,7 +15,8 @@
   `dangerous-commands.ts`(위험 명령 차단은 **클라 책임** — 서버는 POSIX 셸 가정 안 함).
 - `src/providers/` — chat/settings/status UI. `webview/` — 프론트(`chat/main.js` 등, 순수 JS + 로컬 lib).
   **채팅은 에디터 탭(`chat-panel.ts`) 하나이고 사이드바에는 Settings만 있다** — 아래
-  "채팅 표면은 하나, 대화의 사본은 버퍼" 참조.
+  "채팅 표면은 하나, 대화의 사본은 버퍼" 참조. Settings 뷰 등록의 `retainContextWhenHidden: true`는 지우지 말 것 —
+  VSCode는 뷰를 panel·secondary sidebar로 옮길 때 일시적으로 hidden을 거치며, 없으면 그때마다 webview가 재생성돼 상태를 잃는다.
 - `src/util/editor-target.ts` — **에디터에 파일을 여는 유일한 경로**. 채팅 webview가 있는 그룹을
   피해 컬럼을 고른다(`showFile`·`showDiff`·`focusFileColumn`). ⚠ `vscode.window.showTextDocument`를
   직접 부르지 말 것 — 수정 파일이 채팅 탭을 덮는다.
@@ -101,6 +102,19 @@
   · 같은 그룹은 패널 수명 동안 한 번만 잠근다(사용자가 자물쇠로 푼 것을 존중).
   정책 고정은 `test/chat-group-lock.test.js`. 단위 테스트는 **우리가 무엇을 부르는가**까지다 —
   잠금이 실제로 파일을 다른 그룹으로 보내는지는 실제 VSCode에서만 확인된다(설계 §08 통합 실측).
+- ⚠ **webview sandbox에는 `window.prompt`가 없다**(호출 즉시 `null` — "수정 요청"·"되돌리기" 버튼이 무반응으로 보인다).
+  카드의 텍스트 입력은 `request_input{kind, requestId}` → 확장 `showInputBox` → `input_result{kind, requestId, cancelled}`
+  왕복이며, 응답 전까지 카드 버튼을 잠그고 `cancelled`(ESC)는 버튼 복원만 한다.
+- ⚠ **승인·질문 카드의 클릭은 pending만 만들고 `approval_ack`/`clarification_ack{ok}`로 확정한다** — 확장이 `wsClient.send`
+  결과를 돌려준다. 미연결에서 `send`가 조용히 실패하면 카드만 잠긴 채 서버는 응답을 못 받아 120초 뒤 자동 처리되는
+  회귀가 있었다. `ok=false`면 재시도 가능 상태로 되돌린다.
+- 답변 복사(`copyAgentMessage`)는 `ClipboardItem`으로 `text/plain`(마크다운 원본)과 `text/html`(렌더 HTML)을 함께 쓴다 —
+  에디터·터미널은 평문, Word·Confluence는 서식. `ClipboardItem`이 없거나 거부되면(구 Electron) `writeText`로 마크다운만.
+- `deserializeWebviewPanel`은 `webview.options`를 다시 설정한다 — 윈도우 reload 뒤 복원된 패널에서는 options가 휘발될 수 있다.
+- `session_init.apps`는 서버가 보내지 않는다(다중 앱은 전신 g-tas의 개념). `renderAppSwitcher`는 목록이 비면 영역을 접는다 —
+  "앱 정보 없음" 안내를 되살리지 말 것(없는 기능의 부재를 헤더에 상시 노출했다).
+- `progress.js`의 `_renderToolTimeline()`은 `render()`에서 부르지 않지만 함수와 `state.toolEntries` 수집은 남겨 둔다 —
+  인라인 카드에 문제가 생기면 한 줄로 복구하기 위함. 되돌릴 일이 없다고 판단되면 둘을 함께 제거.
 
 ## ⚠ 불변식: 스킬 — `/` 팝업 · 입력창 앞 칩 · 내 스킬 (`webview/chat/` · `src/skills/` · ADR-0014)
 
@@ -113,6 +127,7 @@
 - ⚠ 칩은 **본문과 같은 규칙**으로 비운다 — `submitPrompt`가 `true`일 때만(D5). 쓸 수 없는 칩(`chipAvailability`)으로는 보내지 않는다.
 - ⚠ 말풍선 배지는 `.message-content`의 **형제**이고 **id 접두로만** 만든다 — 카탈로그를 보면 재생과 live가 갈린다.
 - ⚠ 칩은 textarea 스크롤을 따라 움직이고(`syncChipScroll`) 높이 재계산은 `resizeInput()` 하나다 — 고정 칩은 스크롤된 줄을 덮는다.
+  칩 폭은 `text-indent`로 첫 줄만 비운다. jsdom은 레이아웃이 없어 측정 폭이 0이면 글자 수로 어림한다 — 테스트용 분기이니 지우지 말 것.
 - placeholder는 `updatePlaceholder()`만 쓴다(첫 `applyMode` 전에는 index.html의 정적 문구).
 - 확장: `user_message.skill`은 **있을 때만**(`ws-client.sendPrompt`의 마지막 인자) · **원본 `auto`면 버린다**(자동 이어가기가 스킬을
   다시 돌리면 위임 도구 부수효과가 반복된다) · 버퍼 사용자 항목에 `skill?` · 설정 패널은 `skills_state`(보기 전용 — 여기서 고르지 않는다).
@@ -231,6 +246,8 @@
 - **VSCode를 다시 열어도 이어간다**(Phase 3, v1.0.34, 설계 §24). 활성 대화 id를 `workspaceState`
   (`gtas.transcript.activeConversation`)에 두고, 기동 때 `SdkTranscriptSync.adopt()`가 되찾아 화면 사본을
   `ChatController.restoreScreen()`으로 되살린다. 맥락은 연결 뒤 Phase 2 복원이 되살린다.
+  v1.0.34 초기의 한 파일 형식(`screen.json`에 `open`이 함께 든 것)은 읽기 호환(`history.open` 폴백)으로 남아 있다 —
+  지우면 그 버전으로 저장된 대화의 열린 턴을 잃는다.
   ⚠ **채팅 패널 serializer 등록보다 먼저** 되살린다 — 복원된 탭의 ready 리플레이가 빈 버퍼를 받으면 안 된다.
   ⚠ **창 간 잠금(`lease.json`)을 쥔 창만** 그 대화를 쓴다. 같은 워크스페이스를 연 두 창이 같은 대화를
   되찾으면 서로를 4409로 쫓아내는 순환이 된다(§18 P10). ⚠ **쥐기는 배타적이어야 한다** — 내용을 다 쓴
@@ -244,7 +261,9 @@
   ⚠ 재시작으로 끊긴 턴은 **자동으로 이어가지 않는다** — 창을 닫은 것은 사용자다(D17 ①). 제안만 띄운다.
   ⚠ 화면 사본 저장은 **스로틀**이다(디바운스면 긴 스트리밍 동안 한 번도 쓰지 않는다). 끝난 턴은 판번호가
   바뀔 때만, 열린 턴은 15초마다 — 통째로 자주 쓰면 긴 턴 하나에 수백 MB를 쓴다. 쓸 곳이 없으면 직렬화도
-  하지 않는다(기능 꺼짐의 CPU 비용 0). 화면 사본은 디스크에서 온 데이터다 — 되살리기는 항목을 검사하고
+  하지 않는다(기능 꺼짐의 CPU 비용 0) — 단 그때 **저장한 것으로 치지 않는다**(dirty 유지). 대화 생성이 큐에 있는 동안의
+  변경을 저장됨으로 치면 끝난 턴 파일이 영영 쓰이지 않았다(2026-10-11). 끝난 턴의 판번호(`historyRev`)는 `closed` 배열의
+  정체성·길이·`truncated` 변화로만 올린다 — `closed`는 push·filter·reset(새 배열)로만 바꾸고 제자리 수정은 열린 턴 안에서만. 화면 사본은 디스크에서 온 데이터다 — 되살리기는 항목을 검사하고
   `activate`에서 감싼다(손상된 한 줄이 기동 전체를 죽였다). 기동은 보존 정리를 기다리지 않는다(되찾기가 먼저).
   종료 시 `deactivate`가 **복원 대기를 먼저 끝내고**(`stopWaiting`) 마저 쓰고 잠금을 푼다(상한 4초).
 - **저장된 대화 목록**(Phase 4, v1.0.36, 설계 §27) — 명령 `gtas.showConversations` · 채팅 헤더 🗂.
@@ -259,7 +278,8 @@
   · **전환·보관한 새로고침 뒤 다음 session_init 전에 온 조각·commit은 이전 대화의 것이다**(`draining`) — 서버 세션은
     아직 이전 대화다. 지금 대화로 보내면 이전 대화의 기록이 고른 대화에 섞이고 그 복원이 이전 대화의 맥락을 올렸다.
     전환 전 `waitForCommit`(상한 3초)으로 마지막 commit을 기다린다.
-  · **전환 중에는 전송을 막는다**(`ChatController.setSwitching` → 다음 session_init이 푼다).
+  · **전환 중에는 전송을 막는다**(`ChatController.setSwitching` → 다음 session_init이 푼다). 표시는 큐를 타지 않고 **동기로**
+    세운다(큐가 밀려 있어도 전송이 끼지 못하게, D15). 복원 성공 뒤에는 차단을 **먼저** 풀고 자동 이어가기를 낸다.
     ⚠ session_init이 바꾼 `sessionReady`·`switching`은 **`connection_state`를 다시 보내야** 열린 탭에 닿는다 — webview의
     `restoring`·라벨은 그것으로만 바뀐다. 빠뜨리면 "새 대화 시작" 뒤 전송이 막히고 라벨이 "연결 중…"에 머문다(v1.0.37 수정,
     `test/chat-session-ready.test.js` — 실물 컨트롤러와 jsdom webview를 잇는다).
@@ -271,6 +291,8 @@
     이어받아 닫힌(`evicted`) 대화는 이어갈 수 없다 — 올리면 서로 4409로 쫓아낸다.
   · **화면 사본은 대화마다 범위가 있다**(`screen_from_turn`) — 맥락을 잃은 뒤 시작한 대화의 화면에 이전 대화의 턴이
     섞여, 고르면 모델이 모르는 턴이 보였다.
+  · 목록 제목은 첫 메시지의 첫 줄이고, 스킬로 시작한 대화는 `/이름 본문` 형태로 만든다 — 본문 없이 스킬만 보낸 대화도
+    제목이 비지 않는다.
 - 고정: `test/sdk-transcript-store.test.js` · `test/sdk-transcript-sync.test.js`(복원·안전장치) ·
   `test/transcript-restart.test.js`(재시작 — 두 창 · 잠금 잃음 · 되찾지 않는 경우) · `test/screen-persister.test.js` ·
   `test/chat-controller.test.js`(턴 번호·자동 이어가기) · `test/chat-disconnect.test.js`(전송 차단) ·
@@ -318,6 +340,11 @@ VSCode API 계열)는 밀리초 단위로 끝나거나 취소 가능한 API가 �
 - ⚠ **서버가 이 값을 쓰는 문구는 실측 범위를 함께 밝혀야 한다**(`env_notes.interpreter_note`).
   "목록에 없으면 없다"만 말하면 모델이 일반화해 `git`·`npm`처럼 **실측한 적도 없는 명령까지
   회피**한다 — 추측을 없애려던 지시가 반대편 과잉을 만든다.
+- ⚠ `onConnectionChange` 콜백은 async로 만들지 말 것 — `WSClient.notifyState`가 반환값을 버려 미처리 rejection이 된다.
+  메타 빌드는 콜백 안의 비동기 IIFE에서 하고 예외도 안에서 잡는다. 메타가 1~2초 늦어도 무해하다(서버는 `user_message`
+  시점에 읽는다). 전송 전 `isConnected`를 다시 본다.
+- ⚠ 활성 에디터 파일 자동 첨부는 폐지됐고 `user_message.active_file`은 항상 `null`이다. 되살리지 말 것 — 거대 파일이
+  활성일 때 매 턴의 prefetch 재-Read가 확장 호스트를 굶겨 Bash/Read/Glob이 균일 타임아웃 났다. 첨부는 명시적 경로·스니펫만.
 
 ## ⚠ 불변식: 오류는 대화에 남긴다 — 토스트만으로 끝내지 말 것 (`extension.ts` · `webview/chat/`)
 
@@ -371,6 +398,11 @@ VSCode API 계열)는 밀리초 단위로 끝나거나 취소 가능한 API가 �
 
 - 하위 프로세스는 `shell-detector.spawnCapture()`(비동기 · 타임아웃 · SIGKILL)를 쓴다.
   `detectShell()`·`isWslUsable()`·인터프리터 실측이 모두 이 경로이며 **셋 다 async**다.
+- Glob walk에는 예산이 있다(방문 30만 · 총 20초 · 디렉토리당 readdir 4초, 초과 시 부분 결과) — 행 걸린 마운트·죽은
+  심볼릭 방어이고, 주기적으로 이벤트루프에 양보해 25초 heartbeat가 실제로 발송되게 한다(거대 디렉토리의 동기 루프가
+  루프를 굶겨 서버 Glob 타임아웃이 난 회귀). `SKIP_DIRS`의 빌드·벤더 항목(out·obj·bin·target·vendor·third_party·
+  CMakeFiles·Debug·Release·`cmake-build-*`)은 SPDK/DPDK/kernel류 트리에서 walk가 수십만 파일로 폭주한 원인이라 넣은
+  것 — 지우지 말 것.
 - 실측: 인터프리터 프로브 1회가 **131ms 동기 정체**(Linux/bash)였고, async 전환 후 **~20ms**
   (= `uv_spawn` 시스템콜 자체)로 줄었다. Windows/WSL은 감소폭이 훨씬 크다.
 - ⚠ `spawnCapture`는 **종료 코드로 stdout을 버리지 않는다.** 셸 스크립트는 마지막 명령의 상태를
@@ -458,6 +490,8 @@ barren 판정이 **실패한 시도를 산출물 활동으로** 센다. 그래�
 - **파일 읽기** — `_readTextFile`/`decodeFileBuffer`. `editable=false`(레거시·UTF-16·바이너리)면
   **Edit/Write/MultiEdit는 거부**한다. UTF-8로 덮어쓰면 인코딩이 조용히 바뀌고 원문이
   비가역 손상되며 되돌리기로도 복구되지 않는다.
+  >5MB의 readline 스트리밍 경로는 디코딩이 UTF-8 고정이다 — 앞부분(`_readHead`, 멀티바이트 꼬리 절단)으로 먼저
+  판별하고 UTF-8이 아니면 명시적으로 거절한다. 이 검사를 빼면 레거시 파일이 전량 U+FFFD로 조용히 서버에 올라간다.
 - ⚠ **인코딩을 자동 변환하지 말 것** — 사용자의 결정이다. 막고 안내한다.
 - ⚠ **코드페이지를 949로 박지 말 것** — `chcp`로 실측(1회 캐시)하고, 모르면 **모른다고 출력에
   남긴다.** 근사 매핑은 "그럴듯하게 깨진" 텍스트를 만들어 원인 추적을 더 어렵게 한다.
@@ -476,7 +510,8 @@ barren 판정이 **실패한 시도를 산출물 활동으로** 센다. 그래�
 2. **소켓은 `closeSocket()`으로만 버린다** — `this.ws`에 새 소켓을 그냥 덮어쓰지 말 것.
    방치된 소켓은 **서버에 살아있는 `Session`으로 남는다**(중복 세션).
 3. **동시 `connect()`를 만들지 않는다** — `connectPromise`로 in-flight 시도를 단일화.
-   재연결 타이머와 사용자의 "재연결" 클릭은 **반드시 겹친다**.
+   재연결 타이머와 사용자의 "재연결" 클릭은 **반드시 겹친다**. 대체된(갈아치워진) 시도는 `connectPromise`를 반드시
+   비운다 — 남겨 두면 그 프라미스가 영원히 살아 이후 `connect()`가 모두 무응답이 된다. 해제는 자기 시도가 아직 현역일 때만.
 4. **타이머 핸들을 덮어쓰지 않는다** — `scheduleReconnect()`는 `clearReconnectTimer()`로 시작.
    덮어쓰면 이전 타이머가 취소 불가 상태로 살아남아 재연결 체인이 병렬 증식한다.
 
@@ -510,6 +545,9 @@ finally에서 실행 태스크를 취소하므로 `agent_complete`도 `tool_call
 - 재연결의 `session_init`을 기다리는 것으로 대신하지 말 것 — 재연결이 몇 분 뒤일 수도, 영영
   아닐 수도 있고 그동안 입력창이 잠긴 채 남는다. `restoreIdleState()`는 `agent_complete` ·
   `session_init` · 새로고침 · `markTurnInterrupted()` 넷에서 불린다.
+- `sendPrompt`가 실패하면 컨트롤러는 `noteDisconnected` 뒤 `connected:false`인 `connection_state`를 한 번 보내 webview가
+  열린 턴을 마감하게 하고, 실제로는 연결돼 있었으면 곧바로 실제 상태를 다시 보낸다(안 보내면 다음 상태 변화까지
+  "끊김"으로 남는다). 상태바 "실행 중"은 실제로 나간 턴에만 켠다 — 못 보낸 턴에 켜면 `agent_complete`가 없어 영영 실행 중이 된다.
 - `send()`가 실패한 **`tool_result`는 버리지 않는다** — 보관 후 재연결 시 재전송한다(상한 20건 /
   TTL 120초). ⚠ 이건 **완화이지 해결이 아니다**: 서버는 새 세션이라 부수효과만 흡수하고
   (`session.absorb_late_result`) 중단된 턴은 되살아나지 않는다(ADR-0007).
@@ -555,6 +593,11 @@ finally에서 실행 태스크를 취소하므로 `agent_complete`도 `tool_call
   유효하다. 안 그러면 재연결마다 첫 항목으로 돌아가 "골라도 안 먹는다"가 된다.
   **API Key는 되돌리지 않는다** — 사용자 자격증명이라 서버가 대신 정할 값이 아니다.
   초기화를 "값 종류와 무관한 일괄 규칙"으로 만들지 말 것.
+- 저장 payload(`collect()`)의 모델은 `providerConfigs` **전체 맵**이다 — 현재 프로바이더 것만 보내면 전환 직전 타이핑한
+  값이 `change` 이벤트 순서에 따라 저장되기도 안 되기도 한다. pill 전환은 떠나는 프로바이더의 입력값을 먼저 거둔다
+  (`captureCurrent`). API Key는 현재 프로바이더 것만 싣는다. `collect()`에 강제 공백 처리를 넣지 말 것.
+- 기본 프로바이더 시드는 `globalState['deepassist.seededProvider']`로 "사용자가 안 바꿨는가"를 판정한다 — `gtas.llmProvider`가
+  미설정이거나 직전 시드값 그대로일 때만 새 `.env` 기본값으로 덮는다. 이 표식을 지우면 재연결마다 사용자 선택을 덮는다.
 
 ## ⚠ API Key는 `settings.json`에 쓰지 않는다
 
@@ -640,7 +683,8 @@ finally에서 실행 태스크를 취소하므로 `agent_complete`도 `tool_call
 ⚠ **관측용 라벨이지 인증이 아니다** — 인가에 쓰지 말 것(`docs/design/auth-and-analytics.md` §2.2(e)).
 
 - ⚠ `workspace_metadata`가 아니라 **헤더**인 이유: 서버가 `connection open` 직후에 찍어야
-  하는데 메타는 셸 감지·인터프리터 실측을 기다려 1~2초 뒤에 온다.
+  하는데 메타는 셸 감지·인터프리터 실측을 기다려 1~2초 뒤에 온다. 쿼리스트링(`?emp=`)으로도 싣지 않는다 —
+  uvicorn/nginx access log에 PII가 중복 축적된다. 값은 `setIdentity`가 percent-encoding한 상태로 헤더에 실린다.
 - ⚠ **실패 사유(`-identity-detail`)를 빼지 말 것.** `status`는 부류고 `detail`이 갈래다
   (`http-401`·`timeout`·`data 키: …`). 없으면 서버 로그를 보는 사람이 원인을 못 가려
   사용자에게 클라 출력 채널을 열어 달라 부탁해야 하고, **서버 로그에 남기는 목적 자체가
@@ -656,12 +700,16 @@ finally에서 실행 태스크를 취소하므로 `agent_complete`도 `tool_call
   고치고 다음 추가에서 재발한다.
 - ⚠ **성공 12시간 / 실패 10분을 같은 값으로 되돌리지 말 것.** 실패를 길게 캐시하면 URL 오타를
   고쳐도 조회가 나가지 않아 설정 단계가 갇힌다. `no-url`은 아예 캐시하지 않는다.
-  `resolveIdentity`는 `activate()`에서 **한 번만** 돌아, 오염되면 그 창이 사는 내내 그 헤더다.
+  `resolveIdentity`는 `activate()`에서 **한 번만** 돌아, 오염되면 그 창이 사는 내내 그 헤더다. 실패를 캐시로 답할 때는
+  로그에 남긴다 — 없으면 "URL을 고쳤는데 그대로"에서 원인이 URL인지 캐시인지 가릴 수 없다.
+  `activate` 순서는 첫 활성화 채팅 열기 → `resolveIdentity` → `connect()`: 채팅을 먼저 여는 것은 신원 조회·접속이 초 단위라
+  그동안 화면이 비면 설치 여부를 알 수 없기 때문이고, 신원을 `connect()` 전에 끝내는 것은 소켓 헤더가 열 때 한 번 정해지기 때문이다.
 - ⚠ **내부 IP는 인터페이스 목록에서 고르지 않는다.** `probeLocalIp`가 서버 호스트로 UDP 소켓을
   `connect`해(패킷은 나가지 않는다 — 커널 라우팅 조회) "이 서버로 나갈 때 내 출발지 주소"를
   얻는다. 그래서 `extension.ts`가 `resolveIdentity`에 **`wsUrl`을 넘긴다**(빼면 조용히 폴백).
   **IP는 캐시하지 않는다** — Wi-Fi↔유선·VPN으로 접속마다 바뀐다(`test/identity.test.js`가 고정).
-  ⚠ 소켓 peer 주소와 **별개다** — 서버가 둘 다 찍는다(같으면 NAT 없음, 다르면 프록시/VPN).
+  ⚠ 소켓 peer 주소와 **별개다** — 서버가 둘 다 찍는다(같으면 NAT 없음, 다르면 프록시/VPN). 인터페이스 폴백에서
+  `family`는 Node 18+에서 숫자 4/6, 그 전엔 문자열이라 둘 다 받고, APIPA(169.254.x)는 주소 획득 실패 상태라 제외한다.
 - ⚠ **전송 단계 실패에만 OS `curl`로 한 번 더 시도한다**(`fetchViaCurl`). HTTP 상태·JSON 아닌
   본문은 *서버가 준 답*이라 다시 물어도 같다. 폴백도 `--noproxy *`이고 **`-k`를 넣지 말 것**
   (닿는 방법을 바꾸는 것이지 검증을 포기하는 게 아니다). 셸을 거치지 않는다(인자 배열 —
@@ -682,6 +730,8 @@ finally에서 실행 태스크를 취소하므로 `agent_complete`도 `tool_call
   그대로 기대. 이름이 어긋나면 도구 실행 실패.
 - 위임 도구 결과 형태(`output`·`success`·`side_effects.{modified_files,diffs,created_files}`)는
   서버 `_delegate`가 파싱한다.
+- 되돌리기는 서버에 `USER_REJECT_CHANGE`를 보내 다음 턴에 LLM 피드백으로 주입되지만, "되돌리기 취소"는 로컬 전용이다 —
+  서버에는 거부가 그대로 남아 모델은 다음 턴까지 '거부됨'으로 인지한다.
 
 ## 자주 하는 작업
 
@@ -690,6 +740,9 @@ finally에서 실행 태스크를 취소하므로 `agent_complete`도 `tool_call
   ⚠ **올렸으면 같은 커밋에서 서버 `deepassist/__init__.py`의 `__version__`도 같은 번호로** —
   아래 "두 version은 한 세트" 참조.
 - 설치 후 webview 캐시로 **Reload Window**가 필요할 수 있다.
+- `agent_complete` 뒤 `git.refresh`를 부르지 않는다 — git 저장소가 없는 워크스페이스에서 Git 확장이 "There are no available
+  repositories" 알림을 띄우고, SCM 뷰는 파일시스템 감시로 갱신된다. 워크스페이스에 `status_log_*.txt`류 상태 파일을
+  만들지 않는다 — 상태 로그는 OutputChannel에만.
 
 ## 검증
 
@@ -732,6 +785,23 @@ URI가 아닌 값(`type="checkbox"`)이 그래서 지워졌다. 면제는 `ADD_U
 ⚠ 렌더를 바꾸면 **음성 대조**로 판별력을 확인할 것 — 되돌린 코드에서 그 테스트가 실패해야 한다.
 왜 이렇게 검증하는지·새 계약을 어떻게 추가하는지는 개념 문서
 [`docs/concepts/webview-render-testing.html`](../docs/concepts/webview-render-testing.html).
+
+하네스의 함정(실측 — 새 테스트를 쓸 때 확인):
+- `loadTs`로 번들을 올리기 **전에** vscode 스텁에 필요한 속성(`ViewColumn` 등)을 채운다 — esbuild는 `import * as vscode`를
+  로드 시점의 복사본으로 만들어 뒤에 붙인 속성은 보이지 않는다. 스텁에 기록장(`state.*`)을 추가하면 `__reset`에서도 비운다 —
+  앞 테스트의 흔적이 다음 테스트를 통과시켜 결함이 초록으로 보인다.
+- node:test는 자식 프로세스 stdout에 결과 프로토콜을 싣는다. 모듈이 시도마다 `console.log`를 찍으면(ws-client) 평문이 끼어
+  러너가 "Unable to deserialize cloned data"로 간헐적으로 죽는다(6회 중 5회) — `t.mock.method(console, 'log', () => {})`로 조용히 시킨다.
+- identity 테스트는 `tls`·`child_process`·`fs`까지 모킹한다 — 번들에 함께 들어오는 http-dispatcher가 CA 풀 조립으로 OS 인증서
+  저장소를 실제로 읽어(Windows는 PowerShell 전량 열거, 테스트당 최대 8초) `npm test`가 OS에 따라 몇 분씩 갈린다. CA 조립이
+  실제로 일어났는지는 `caProbe.reads`로 센다.
+- `posted`에 기록된 postMessage 객체는 jsdom realm의 것이다 — `assert.deepStrictEqual`로 바깥 realm 리터럴과 비교하면
+  프로토타입이 달라 실패하므로 원시값만 꺼내 비교한다. 분할 동치 스냅샷은 숨긴 진행·서브에이전트 패널의 innerHTML을
+  비교하지 않는다(패널 `hide()`는 내용을 지우지 않아 live로 끝낸 탭과 재생만 한 탭이 보이지 않는 차이를 갖는다).
+- jsdom(cssstyle)은 `border: none`을 longhand로 풀어 두므로 shorthand getter `r.style.border`는 `'medium'`을 돌려준다 —
+  테두리 제거는 `borderStyle === 'none'`으로 묻는다. `loadChat({ realProgress })`는 실물 progress.js를 올리기 전에
+  `setInterval`/`clearInterval`을 무효화한다 — 트래커의 1초 interval이 살아 있으면 테스트 프로세스가 끝나지 않는다
+  (경과 시간은 렌더 시점 계산이라 타이머 없이도 단언할 수 있다).
 
 ## 빌드
 
@@ -791,7 +861,9 @@ URI가 아닌 값(`type="checkbox"`)이 그래서 지워졌다. 면제는 `ADD_U
   되어 있지 않다. 언제나 CLI를 시도하고, 실패하면 **양쪽 사유를 합쳐서** 낸다(한쪽만 보이면 오진).
 - ⚠ **CLI 탐색의 출발점은 `process.execPath`다**(= 지금 도는 VSCode 자신). appRoot 유추는 원격·
   포터블 설치에서 빗나가고, **PATH에는 설치 루트만 들어가 `bin/code.cmd`를 못 찾는다**
-  (2026-08-28 Windows 실사고). 이 후보를 지우면 Windows 기본 설치에서 폴백이 통째로 죽는다.
+  (2026-08-28 Windows 실사고). 이 후보를 지우면 Windows 기본 설치에서 폴백이 통째로 죽는다. `execPath` 다음 후보는 레이아웃
+  실측값이다: 데스크톱 `appRoot`(`<설치>/resources/app`) → 두 단계 위 `bin/code`, 원격 서버 `<server>/bin/remote-cli/code`.
+  PATH 탐색의 Windows 확장자는 `PATHEXT` 순서를 따른다.
 - 사용자에게 주는 **수동 설치 명령은 절대 경로**로 — `code …`는 PATH 미등록 환경에서 또 실패한다.
   CLI를 아예 못 찾았으면 **명령 복사 버튼을 주지 않는다**(실행 가능한 `code`가 없다는 뜻이다).
 - ⚠ CLI 후보는 **절대 경로만** 쓴다. `execPath`가 비면 `dirname('')`이 `.`이 되어 상대 경로가
@@ -801,7 +873,8 @@ URI가 아닌 값(`type="checkbox"`)이 그래서 지워졌다. 면제는 `ADD_U
 - 동작 노브는 `gtas.autoUpdate` **하나**다(`prompt`/`auto`/`off`). 새 플래그를 만들지 말 것.
   ⚠ `off`여도 **서버 최소 요구 미달이면 알린다**(그대로 두면 사용자는 왜 안 되는지 모른다),
   `auto`여도 **건너뛴 버전은 설치하지 않는다**(명시적 거절을 자동이 덮으면 안 된다),
-  수동 확인은 **모드와 무관하게 항상 묻는다**. 값은 판정 시점에 읽는다(생성자에 캐시 금지).
+  수동 확인은 **모드와 무관하게 항상 묻는다**. 값은 판정 시점에 읽는다(생성자에 캐시 금지). `auto` 모드의 설치 실패도
+  사용자에게 알린다 — 조용히 실패하면 사용자는 영원히 구버전에 남는다.
 - 리다이렉트는 **같은 호스트로만** 따라간다. 아니면 호스트를 매니페스트가 정하지 못하게 한
   설계가 리다이렉트 한 줄로 무력해진다.
 

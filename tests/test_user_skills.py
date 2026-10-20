@@ -61,13 +61,13 @@ def test_name_rule(name):
 
 def test_control_chars_rejected_but_tab_cr_lf_and_bom_allowed():
     ok = "﻿" + md("w").replace("\n", "\r\n") + "\t탭\n"
-    assert sk.validate_user_skill("w", ok, LIMIT)[0] is None          # Windows SKILL.md(V8)
+    assert sk.validate_user_skill("w", ok, LIMIT)[0] is None
     reason, _ = sk.validate_user_skill("w", md("w", body="벨\x07"), LIMIT)
     assert reason == "SKILL.md에 제어 문자(U+0007)가 있습니다."
 
 
 def test_size_is_utf8_bytes():
-    body = "가" * 30                                                     # 90B — 글자 수로 세면 통과한다
+    body = "가" * 30
     content = md("s", body=body)
     n = len(content.encode("utf-8"))
     assert sk.validate_user_skill("s", content, n)[0] is None
@@ -77,7 +77,7 @@ def test_size_is_utf8_bytes():
 def test_frontmatter_missing_or_name_mismatch():
     assert sk.validate_user_skill("a", "그냥 본문", LIMIT)[0].startswith("frontmatter")
     assert "폴더 이름(a)" in sk.validate_user_skill("a", md("b"), LIMIT)[0]
-    assert sk.validate_user_skill("a", "---\ndescription: d\n---\n", LIMIT)[0] is None    # name 생략은 폴더 이름
+    assert sk.validate_user_skill("a", "---\ndescription: d\n---\n", LIMIT)[0] is None
 
 
 def test_sync_rejects_duplicates_and_over_count_with_reasons():
@@ -105,7 +105,6 @@ def test_materialize_writes_plugin_layout_byte_exact(tmp_path):
     assert (tmp_path / SID / "v1" / "skills" / "w" / "SKILL.md").read_bytes() == content.encode("utf-8")
     assert (tmp_path / SID / sk.SESSION_MARKER).is_file()
     assert not (tmp_path / SID / "v1.part").exists()
-    # 같은 루트를 기본 스킬 스캐너로 읽으면 같은 id가 나온다(CLI가 읽는 레이아웃과 같다)
     assert [m.id for m in sk.scan_plugin(v1, "mine").metas] == ["mine:w"]
 
 
@@ -136,16 +135,16 @@ def test_remove_session_needs_marker_and_id(tmp_path):
     assert sk.remove_session(str(tmp_path), SID) is True and not (tmp_path / SID).exists()
     other = tmp_path / ("f" * 32)
     other.mkdir()
-    assert sk.remove_session(str(tmp_path), "f" * 32) is False and other.exists()     # 표식 없음 — 남긴다
+    assert sk.remove_session(str(tmp_path), "f" * 32) is False and other.exists()
     assert sk.remove_session(str(tmp_path), "..") is False
     assert sk.remove_session("", SID) is False
 
 
 def test_sweep_only_marked_session_dirs(tmp_path):
     sk.materialize(str(tmp_path), SID, 1, [])
-    (tmp_path / ("a" * 32)).mkdir()                                     # 형식은 맞지만 표식 없음
-    (tmp_path / "notes").mkdir()                                        # 운영자가 둔 폴더
-    (tmp_path / "notes" / sk.SESSION_MARKER).write_text("x")            # 표식이 있어도 이름이 다르면 남긴다
+    (tmp_path / ("a" * 32)).mkdir()
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes" / sk.SESSION_MARKER).write_text("x")
     assert sk.sweep(str(tmp_path)) == 1
     assert sorted(os.listdir(tmp_path)) == sorted(["a" * 32, "notes"])
     assert sk.sweep(str(tmp_path / "missing")) == 0
@@ -158,11 +157,11 @@ def test_user_root_problem(tmp_path):
     prot = {"HOME": str(home), "DEEPASSIST_AGENT_CWD": str(cwd), "DEEPASSIST_SKILLS_DIR": str(skills_dir)}
     assert sk.user_root_problem(str(tmp_path / "session-skills"), prot) is None
     assert "HOME" in sk.user_root_problem(str(home), prot)
-    assert "HOME" in sk.user_root_problem(str(tmp_path), prot)          # 조상
+    assert "HOME" in sk.user_root_problem(str(tmp_path), prot)
     assert "AGENT_CWD" in sk.user_root_problem(str(cwd), prot)
     assert sk.user_root_problem(str(skills_dir / "x"), prot).endswith("안이다")
     assert sk.user_root_problem("/", prot) == "파일 시스템 루트다"
-    assert sk.user_root_problem(str(home / "agent2"), prot) is None    # 접두 문자열만 같은 형제는 괜찮다
+    assert sk.user_root_problem(str(home / "agent2"), prot) is None
     assert sk.user_root_problem("", prot) is None
 
 
@@ -208,20 +207,20 @@ def test_startup_user_root_off_by_default(boot, monkeypatch):
 def test_startup_sweeps_with_lock_and_second_instance_does_not(boot, monkeypatch, caplog):
     root = boot / "ss"
     monkeypatch.setattr(config, "SESSION_SKILLS_ROOT", str(root))
-    sk.materialize(str(root), SID, 1, [])                               # 이전 실행의 잔여물
+    sk.materialize(str(root), SID, 1, [])
     first = asyncio.run(sk.build_catalog())
     try:
         assert first.user_skills and not (root / SID).exists()
-        sk.materialize(str(root), SID, 1, [])                           # 첫 인스턴스의 살아 있는 세션
+        sk.materialize(str(root), SID, 1, [])
         second = asyncio.run(sk.build_catalog())
-        assert second.user_skills is True and (root / SID).exists()     # 잠금이 없으면 지우지 않는다(S23)
+        assert second.user_skills is True and (root / SID).exists()
         assert "다른 DeepAssist 인스턴스" in caplog.text
     finally:
         first.close()
 
 
 def test_startup_refuses_dangerous_root(boot, monkeypatch, caplog):
-    monkeypatch.setattr(config, "SESSION_SKILLS_ROOT", str(boot))       # AGENT_CWD·기본 폴더의 조상
+    monkeypatch.setattr(config, "SESSION_SKILLS_ROOT", str(boot))
     cat = asyncio.run(sk.build_catalog())
     assert cat.user_skills is False and "내 스킬을 끈다" in caplog.text
 

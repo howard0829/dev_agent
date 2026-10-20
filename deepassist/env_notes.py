@@ -56,7 +56,6 @@ def probe_failed_note() -> str:
     사실 그대로 **"모른다"** 를 말하고, 필요하면 **직접 확인하라**고 시킨다.
     """
     probed = " · ".join(INTERPRETER_KEYS)
-    # 확인 명령도 레지스트리에서 파생한다 — 대상을 늘렸을 때 안내만 낡는 드리프트 방지.
     probe_cmd = " || ".join(f"command -v {k}" for k in INTERPRETER_KEYS[:2])
     return (
         f"\n사용자 PC 셸에서 런타임을 실측했으나 **{probed} 중 아무것도 잡지 못했다**."
@@ -88,8 +87,6 @@ def interpreter_note(raw: object) -> str:
     """
     runtimes = format_interpreters(raw)
     if not runtimes:
-        # dict가 왔다 = 클라가 프로브를 돌렸다. 정제 결과가 비었으면 **셋 다 못 잡은 것**이다.
-        # (null/비-dict = 실측 수단이 없었다 → 종전대로 침묵. 없는 사실을 지어내지 않는다.)
         if isinstance(raw, dict):
             return probe_failed_note()
         return ""
@@ -128,5 +125,4 @@ def session_context_note(client_os: str, workspace: str, shell: str, interpreter
                  f"명령을 피하고 파일 열람·탐색은 read/glob/grep을 우선 사용하라.")
     elif client_os in ("linux", "macos"):
         note += "\n사용자 PC는 POSIX(경로 `/...`)다. 위임 도구로 접근하라."
-    # 실측값이 없으면 여기서 아무것도 붙지 않는다(위 모듈 docstring).
     return note + interpreter_note(interpreters)

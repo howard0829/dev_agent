@@ -45,7 +45,7 @@ export class ScreenPersister {
             ? this.deps.historyDelayMs ?? 2000
             : this.deps.openDelayMs ?? 15000;
         const due = Date.now() + delay;
-        if (this.timer && due >= this.dueAt) return;          // 이미 그보다 이르게 잡혀 있다
+        if (this.timer && due >= this.dueAt) return;
         if (this.timer) clearTimeout(this.timer);
         this.dueAt = due;
         this.timer = setTimeout(() => {
@@ -66,8 +66,6 @@ export class ScreenPersister {
             const historyDirty = rev.history !== this.saved.history;
             const openDirty = rev.open !== this.saved.open;
             if (!historyDirty && !openDirty) return;
-            // 쓸 곳이 없으면 직렬화도 하지 않는다 — 단 **저장한 것으로 치지 않는다**. 대화 생성이 큐에 있는 동안의
-            // 변경을 저장한 것으로 치면 끝난 턴 파일이 영영 쓰이지 않았다(2026-10-11, 재시작 테스트가 잡았다).
             if (!this.deps.canSave()) return;
             this.saved = { ...rev };
             if (historyDirty) part.history = this.deps.source.exportHistory();

@@ -32,7 +32,7 @@ export class GtasStatusBar {
      */
     setServerInfo(url: string, source: string): void {
         this.serverInfo = url ? `${url} (출처: ${source})` : '서버 주소 미설정';
-        this._applyTip();   // ⚠ _render()를 부르지 말 것 — 연결 전에 텍스트가 ⚠로 바뀐다
+        this._applyTip();
     }
 
     /** 상태 문구 + 서버 정보를 합쳐 툴팁을 다시 쓴다. */
@@ -44,11 +44,6 @@ export class GtasStatusBar {
 
     setConnected(connected: boolean): void {
         this.connected = connected;
-        // 끊김은 **턴의 죽음**이다 — 서버는 WS가 끊기면 그 턴의 실행 태스크를 취소하고
-        // `agent_complete`는 영영 오지 않는다(ADR-0007). 그래서 `running`을 여기서 푼다.
-        // ⚠ 호출부에 흩지 말 것. "끊김 ⇒ 실행 중 아님"은 이 클래스가 지켜야 할 불변식이고,
-        //   풀어 주는 책임을 밖에 두면 다음 호출부에서 또 빠진다(실제로 그랬다 —
-        //   미뤄 둔 리로드 제안이 재접속에서도 영영 발동하지 않았다).
         if (!connected) this.running = false;
         this._render();
     }

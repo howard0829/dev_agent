@@ -169,11 +169,9 @@ export class TranscriptBuffer {
         this.maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
         this.maxTurns = opts.maxTurns ?? DEFAULT_MAX_TURNS;
         this.now = opts.now ?? (() => Date.now());
-        this.log = opts.log ?? (() => { /* 기록할 곳이 없으면 버린다 */ });
+        this.log = opts.log ?? (() => { });
         const cb = opts.onChange;
         this.onChange = () => {
-            // 끝난 턴(closed)이 바뀌었는가 — 저장 쪽이 큰 기록을 바뀔 때만 다시 쓰게 한다. closed는 push(길이)·
-            // filter(새 배열)·reset(새 배열)로만 바뀌고 제자리 수정은 열린 턴 안에서만 일어난다.
             if (this.closed !== this.seenClosed || this.closed.length !== this.seenLen
                     || this.truncated !== this.seenTrunc) {
                 this.seenClosed = this.closed;
@@ -228,8 +226,6 @@ export class TranscriptBuffer {
      */
     importState(state: BufferState | null | undefined, interruptedReason: string): boolean {
         if (!state || state.version !== 1 || !Array.isArray(state.closed)) return false;
-        // 항목 하나하나 형식을 본다 — 손상된 파일 한 줄이 확장 기동 전체를 막으면 안 된다(2026-10-11 검증:
-        // 열린 턴의 null 항목 하나로 activate가 던졌다). 맞지 않는 항목은 버리고, 모두 계산한 뒤에 바꾼다.
         const closed = state.closed.filter(isEntry);
         let turnSeq = Number.isInteger(state.turn_seq) ? state.turn_seq : 0;
         const open = state.open;
@@ -284,9 +280,6 @@ export class TranscriptBuffer {
                 blocks: new Map(), frozenBlocks: new Set(), progress: null, pending: new Set(),
             };
         }
-        // 자동 이어가기(D14)만 표시를 싣는다 — 다시 연 탭이 그 말풍선에 같은 표시를 붙인다.
-        // 고른 스킬도 **있을 때만** 싣는다(skills-ui.html §10) — 다시 연 탭·화면 사본이 말풍선 배지를 되살린다.
-        //   구버전 사본에는 없고, 구버전 확장은 모르는 필드를 무시한다(`isEntry`는 text·mode만 본다).
         const entry: UserEntry = auto
             ? { kind: 'user', turn: this.open.id, at, text, mode, auto: true }
             : { kind: 'user', turn: this.open.id, at, text, mode };
@@ -373,7 +366,7 @@ export class TranscriptBuffer {
         const payload = msg.payload || {};
 
         if (type === 'reset_chat') {
-            this.clear();                       // 통지는 record()가 한 번 한다
+            this.clear();
             return;
         }
         if (SNAPSHOT_TYPES.has(type) || ONE_SHOT_TYPES.has(type)) return;
@@ -407,7 +400,6 @@ export class TranscriptBuffer {
             return;
         }
         if (REQUEST_TYPES.has(type)) {
-            // 요청이 온 시각은 항목의 `at`이 든다 — 다시 연 탭은 그 나이로 남은 시간을 센다.
             this.push(type, payload, false);
             const id = requestIdOf(payload);
             if (id && this.open) this.open.pending.add(id);
@@ -424,8 +416,6 @@ export class TranscriptBuffer {
             return;
         }
 
-        // 분류표에 없는 종류다. live로는 전달되지만 **리플레이되지 않는다** — 새 메시지를
-        // 추가하고 여기를 빠뜨리면 "다시 연 탭에서만 안 보인다"가 되므로 조용히 넘기지 않는다.
         if (!this.unknownTypes.has(type)) {
             this.unknownTypes.add(type);
             this.log(`⚠ transcript 버퍼: 분류표에 없는 메시지 '${type}' — 기록하지 않습니다`
@@ -496,8 +486,6 @@ export class TranscriptBuffer {
     /** 지금 시점의 복사본. 돌려준 뒤에 버퍼가 바뀌어도 이 값은 바뀌지 않는다. */
     snapshot(): ReplaySnapshot {
         const now = this.now();
-        // 시각은 나이로 바꿔 내보낸다(이 파일 머리의 `at` 주석 참조). 음수는 시계가 뒤로
-        // 간 경우뿐이다 — 0으로 둔다.
         const age = (at: number) => Math.max(0, now - at);
         const copy = (entries: BufferEntry[]): ReplayEntry[] => entries.map((e) => {
             const { at, ...rest } = JSON.parse(JSON.stringify(e));
@@ -519,7 +507,6 @@ export class TranscriptBuffer {
     // ── 내부 ──
 
     private push(type: string, payload: Record<string, any>, panelOnly: boolean): MsgEntry | null {
-        // 패널은 턴이 도는 동안에만 있다 — 열린 턴이 없으면 남길 이유가 없다.
         if (panelOnly && !this.open) return null;
         const turn = this.open ? this.open.id : this.turnSeq;
         const entry: MsgEntry = { kind: 'msg', turn, at: this.now(), type, payload };
@@ -539,11 +526,6 @@ export class TranscriptBuffer {
     private recordAgentText(payload: Record<string, any>): void {
         const bid = payload.block_id;
         const text = payload.text || '';
-        // ⚠ 병합하지 않는 경우 셋:
-        //   · 열린 턴이 없다 — 병합 범위는 턴이다(말풍선이 턴마다 새로 생긴다).
-        //   · `block_id`가 없다 — 구버전 서버. webview가 매번 새 세그먼트를 만든다.
-        //   · 본문이 비었다 — webview는 말풍선만 세우고 세그먼트를 만들지 않는다. 여기서
-        //     항목을 선점하면 뒤에 온 본문이 그 앞자리(도구 카드 앞)로 끌려간다.
         if (!this.open || bid === undefined || bid === null || !text) {
             this.push('agent_text', payload, false);
             return;
@@ -553,8 +535,6 @@ export class TranscriptBuffer {
             this.push('agent_text', payload, false);
             return;
         }
-        // ⚠ `is_final`인 델타는 진행 패널이 **그 조각만** 요약으로 읽는다. 병합하면 패널이
-        //   받는 글이 달라지므로, 그 블록은 여기서부터 받은 그대로 남긴다.
         if (payload.is_final && payload.delta) {
             this.open.frozenBlocks.add(key);
             this.push('agent_text', payload, false);
@@ -592,8 +572,6 @@ export class TranscriptBuffer {
     }
 
     private recordAgentComplete(payload: Record<string, any>): void {
-        // webview는 `diffs`가 비어 있고 수정 파일이 있을 때만 누적한 diff를 카드에 쓰고,
-        // 어느 쪽이든 누적분을 통째로 비운다. 쓰이지 않을 항목은 들고 있지 않는다.
         const usesWindow = hasItems(payload.modified_files) && !hasKeys(payload.diffs);
         if (!usesWindow) this.remove(new Set<BufferEntry>(this.diffWindow.values()));
         this.diffWindow.clear();
@@ -603,14 +581,9 @@ export class TranscriptBuffer {
 
     private recordAgentActivity(payload: Record<string, any>): void {
         if (payload.event !== 'end') {
-            // start / progress — 실행 중 패널만 갱신한다.
             this.push('agent_activity', payload, true);
             return;
         }
-        // 끝난 에이전트는 패널에서 빠지고 요약 줄만 남는다. 그 에이전트의 start·progress는
-        // 재생해도 곧바로 이 `end`가 지울 항목이다 — 들고 있을 이유가 없다.
-        // (정확성이 아니라 **크기**를 위한 정리다: 남겨 두어도 화면은 같다. 서브에이전트를
-        //  수십 개 띄우는 긴 턴에서 열린 턴의 버퍼가 그만큼 덜 자란다.)
         const id = payload.agent_id;
         if (this.open && id) {
             this.open.entries = this.open.entries.filter((e) => !(
@@ -646,8 +619,6 @@ export class TranscriptBuffer {
         const kept = turn.entries.filter((e) => !(e.kind === 'msg' && e.panelOnly));
         const bytes = sizeOf(kept);
         if (bytes > this.maxBytes) {
-            // 열린 턴은 자르지 않는다(자르면 이어 보기가 깨진다). 그래서 턴 하나가 상한을
-            // 넘을 수 있다 — 상한을 정할 실측 자료로 남긴다.
             this.log(`transcript 버퍼: 턴 하나가 보관 상한을 넘었습니다`
                 + ` (${bytes}B > ${this.maxBytes}B, 항목 ${kept.length}건)`);
         }

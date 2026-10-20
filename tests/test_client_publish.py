@@ -36,7 +36,6 @@ def _publish_block() -> str:
     src = _SCRIPT.read_text(encoding="utf-8")
     assert _BEGIN in src and _END in src, "build_client.sh의 게시 마커가 사라졌다"
     body = src.split(_BEGIN, 1)[1].split(_END, 1)[0]
-    # 색상 변수와 PUBLISH 플래그만 채워 주면 이 블록은 자립한다.
     return "set -e\nPUBLISH=1\nGREEN=''; YELLOW=''; RED=''; CYAN=''; NC=''\n" + body
 
 
@@ -99,10 +98,8 @@ def test_same_version_republish_replaces_by_rename(dist, tmp_path):
     _run_publish(dist, _make_vsix(tmp_path / name, b"first generation"), "1.0.18")
     first_inode = (dist / name).stat().st_ino
 
-    # 진행 중인 다운로드를 흉내 낸다 — 교체 전에 열어 둔 fd.
     with (dist / name).open("rb") as inflight:
         _run_publish(dist, _make_vsix(tmp_path / name, b"second generation, longer"), "1.0.18")
-        # 옛 세대를 끝까지 읽을 수 있어야 한다(잘리지 않았다).
         assert inflight.read() == b"first generation"
 
     assert (dist / name).stat().st_ino != first_inode, "제자리에서 덮어썼다(cp)"
@@ -138,7 +135,7 @@ def test_failed_publish_leaves_the_previous_generation_intact(dist, tmp_path):
     _run_publish(dist, _make_vsix(tmp_path / "deepassist-1.0.17.vsix", b"old"), "1.0.17")
     before = _manifest(dist)
 
-    (dist / "latest.json.tmp").mkdir()          # 매니페스트 쓰기를 막는다
+    (dist / "latest.json.tmp").mkdir()
     _run_publish(dist, _make_vsix(tmp_path / "deepassist-1.0.18.vsix", b"new"), "1.0.18",
                  expect_ok=False)
 

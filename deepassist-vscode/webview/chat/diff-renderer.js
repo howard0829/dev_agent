@@ -40,7 +40,6 @@
         for (var i = 0; i < lines.length; i++) {
             var line = lines[i];
             if (line.indexOf('--- ') === 0 || line.indexOf('+++ ') === 0) {
-                // 파일 헤더는 한 번 표시, 작게
                 html.push('<div class="diff-file-header">' + escapeHtml(line) + '</div>');
             } else if (line.indexOf('@@') === 0) {
                 html.push('<div class="diff-hunk-header">' + escapeHtml(line) + '</div>');
@@ -58,7 +57,6 @@
             html.push('<div class="diff-truncated">… (큰 diff — ' + maxLines + '줄에서 잘림)</div>');
         }
         html.push('</div>');
-        // 헤더 스탯 prefix
         var stat = '<div class="diff-stat">+' + addCount + ' -' + delCount + '</div>';
         return stat + html.join('');
     }

@@ -195,7 +195,7 @@ def test_negative_control_module_global_fails_the_same_race(env):
     @contextmanager
     def activate_global(key: str):
         prev = holder["value"]
-        holder["value"] = key          # ← 전역 한 벌: 나중에 설정한 쪽이 이긴다
+        holder["value"] = key
         try:
             yield
         finally:
@@ -250,7 +250,7 @@ def _real_config():
       `base`는 활성 Config를 보지 못한다 — 리랭커가 꺼진 것처럼 동작해 **테스트가 거짓으로
       통과**한다(실제로 처음 작성했을 때 그랬다). base 관련 테스트는 반드시 이쪽을 쓴다.
     """
-    _base_module()                      # importorskip + sys.path 보정
+    _base_module()
     from rag import config as real_cfg
     return real_cfg
 
@@ -397,7 +397,6 @@ def test_rerank_backfills_when_gateway_returns_fewer(monkeypatch):
     with _real_config().use_config(_rerank_cfg()):
         out = base.rerank_documents("q", _docs(base, "ABCD"), 3)
     assert [d.page_content for d in out] == ["B", "A", "C"]
-    # 리랭커가 실제로 점수를 준 문서만 rerank_score를 갖는다(채운 것은 점수 없음).
     assert out[0].metadata.get("rerank_score") == 0.9
     assert "rerank_score" not in out[1].metadata
 
@@ -411,7 +410,7 @@ def test_backfilled_documents_drop_a_stale_score(monkeypatch):
     base = _base_module()
     _stub_rerank(monkeypatch, base, {"results": [{"index": 1, "relevance_score": 0.9}]})
     docs = _docs(base, "ABCD")
-    docs[0].metadata["rerank_score"] = 0.42        # 이전 질의의 잔재
+    docs[0].metadata["rerank_score"] = 0.42
     with _real_config().use_config(_rerank_cfg()):
         out = base.rerank_documents("q", docs, 3)
     assert [d.page_content for d in out] == ["B", "A", "C"]
@@ -457,7 +456,7 @@ def test_runtime_embeddings_holds_no_credential(monkeypatch):
             return [0.0]
 
     monkeypatch.setattr(base, "OpenAIEmbeddings", _FakeEmb)
-    proxy = base._RuntimeEmbeddings()          # `_rag_cache`에 담기는 그 객체
+    proxy = base._RuntimeEmbeddings()
     assert not any("key" in name.lower() for name in vars(proxy))
 
     for key in ("sk-A", "sk-B"):
@@ -467,7 +466,6 @@ def test_runtime_embeddings_holds_no_credential(monkeypatch):
             proxy.embed_query("질문")
 
     assert [m["api_key"] for m in made] == ["sk-A", "sk-B"]
-    # OpenAI 호환 서버가 토큰 ID 배열을 거부하는 경우가 있어 두 플래그를 끈다.
     assert made[0]["check_embedding_ctx_length"] is False
     assert made[0]["tiktoken_enabled"] is False
 
@@ -490,7 +488,6 @@ def test_repr_masks_the_api_key(env):
     text = repr(env.load_config("sk-super-secret"))
     assert "sk-super-secret" not in text
     assert "***" in text
-    # 진단에 필요한 나머지는 보인다 — 마스킹이 디버깅을 막으면 안 된다.
     assert "http://gw:4000/v1" in text and "bge-m3" in text
 
 
@@ -538,7 +535,7 @@ def test_set_k_reaches_both_retrievers():
     def types_simple(**kw):
         return _t.SimpleNamespace(**kw)
 
-    rag = base.BaseRAG.__new__(base.BaseRAG)      # __init__의 임베딩 초기화를 건너뛴다
+    rag = base.BaseRAG.__new__(base.BaseRAG)
     rag.vector_store = _FakeVS()
     rag.bm25_retriever = _t.SimpleNamespace(k=0)
     rag.faiss_retriever = None
@@ -563,7 +560,7 @@ def test_set_k_tolerates_an_unloaded_db():
     rag = base.BaseRAG.__new__(base.BaseRAG)
     rag.bm25_retriever = None
     rag.faiss_retriever = None
-    rag.set_k(10)          # 예외가 나지 않으면 통과
+    rag.set_k(10)
 
 
 def test_dead_env_knobs_are_gone():
@@ -601,7 +598,6 @@ def test_build_and_cli_use_the_single_auto_db_path(monkeypatch, tmp_path):
     from rag import config as real_cfg
     monkeypatch.setattr(real_cfg, "KNOWLEDGE_BASE_DIR", str(tmp_path / "kb"))
     assert os.path.dirname(search._auto_db_path("/docs/guide")) == str(tmp_path / "kb")
-    # rag/__main__.py는 import하면 CLI가 실행된다 — 소스로 확인한다(자체 정의가 없고 config 것을 쓴다).
     cli_src = (_ROOT / "rag" / "__main__.py").read_text(encoding="utf-8")
     assert "def _auto_db_path" not in cli_src and "auto_db_path" in cli_src
     assert "def _auto_db_path" not in (_ROOT / "rag" / "search.py").read_text(encoding="utf-8")

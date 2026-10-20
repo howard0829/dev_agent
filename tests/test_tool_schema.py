@@ -28,10 +28,9 @@ def spec(mcp_name: str) -> registry.DelegatedTool:
 @pytest.mark.parametrize("name", ["glob", "grep"])
 def test_path_is_optional(name):
     params = spec(name).params
-    # JSON Schema 형태여야 SDK가 required를 자기 마음대로 채우지 않는다.
     assert params["type"] == "object"
     assert params["required"] == ["pattern"]
-    assert "path" in params["properties"]        # 선택 인자로 **존재는** 해야 한다
+    assert "path" in params["properties"]
     assert params["properties"]["path"]["type"] == "string"
 
 

@@ -81,11 +81,10 @@ class TestCrossLoopRoundtrip:
         ws = FakeWS()
 
         async def main():
-            bridge = AsyncBridge(ws)                    # 소유 루프 = 여기
+            bridge = AsyncBridge(ws)
             with _OtherLoop() as other:
-                fut = other.submit(                     # ← 다른 루프에서 대기 시작
+                fut = other.submit(
                     bridge.request(MT.TOOL_REQUEST, {"tool_name": "Read"}, timeout=5))
-                # 요청이 등록될 때까지 소유 루프를 계속 돌린다(send도 여기서 실행된다).
                 for _ in range(200):
                     if bridge.pending_ids:
                         break
@@ -94,7 +93,6 @@ class TestCrossLoopRoundtrip:
                 req_id = bridge.pending_ids[0]
 
                 assert bridge.resolve(req_id, {"output": "본문", "success": True}) is True
-                # 소유 루프가 call_soon_threadsafe를 처리할 틈을 준다.
                 for _ in range(200):
                     if fut.done():
                         break
@@ -105,7 +103,6 @@ class TestCrossLoopRoundtrip:
         payload, ws_, left = _run(main)
         assert payload["output"] == "본문"
         assert left == [], "완료 후 pending은 비어야 한다"
-        # 요청이 실제 클라로 나갔고 id가 실려 있다.
         req = ws_.of(MT.TOOL_REQUEST)
         assert len(req) == 1 and req[0]["tool_name"] == "Read" and req[0]["id"]
 
@@ -132,17 +129,14 @@ class TestDeadline:
                 await asyncio.sleep(0.005)
             req_id = bridge.pending_ids[0]
 
-            entry = bridge._pending[req_id]          # 내부 상태 직접 확인(계약의 핵심 값)
+            entry = bridge._pending[req_id]
             hard = entry["hard_deadline"]
-            # ⚠ 상한에 **가까워진 뒤** 연장을 시도해야 클램프가 판별된다. 시작 직후에 재면
-            #   `now + initial`이 아직 상한 안쪽이라 클램프가 없어도 통과한다(판별력 0).
             await asyncio.sleep(0.3)
             assert bridge.heartbeat(req_id) is True
             extended = entry["deadline"]
             assert extended <= hard + 1e-6, (
                 "heartbeat가 절대 상한을 넘겨 연장했다 — 행 걸린 클라 도구가 무한 대기가 된다")
 
-            # 상한을 지나도록 계속 heartbeat를 보내도 결국 타임아웃이어야 한다.
             with pytest.raises(TimeoutError) as ei:
                 while True:
                     bridge.heartbeat(req_id)
@@ -180,7 +174,6 @@ class TestCancel:
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
-            # send_soon은 fire-and-forget이라 소유 루프가 한 번 더 돌아야 나간다.
             for _ in range(200):
                 if ws.of(MT.TOOL_CANCEL):
                     break
@@ -246,7 +239,7 @@ class TestClose:
 
         async def main():
             bridge = AsyncBridge(ws)
-            await bridge.send(MT.STATUS_UPDATE, {"message": "x"})   # 예외가 올라오면 실패
+            await bridge.send(MT.STATUS_UPDATE, {"message": "x"})
             return bridge.is_closed
 
         assert _run(main) is True
@@ -271,5 +264,4 @@ class TestDisconnectClassification:
         KeyError("id"),
     ])
     def test_real_bugs_are_not_swallowed(self, exc):
-        # 과잉 분류는 진짜 버그를 조용히 삼킨다 — 이 방향의 실패가 더 비싸다.
         assert is_disconnect(exc) is False

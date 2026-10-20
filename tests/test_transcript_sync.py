@@ -31,7 +31,7 @@ class FakeClient:
         self.ends: dict[tuple[str, str], int] = {}
         self.drop = False
         self.force_gap_once: tuple[str, str] | None = None
-        self.refuse: str = ""                          # "disabled" · "io_error" — 클라가 거절한다
+        self.refuse: str = ""
 
     def on_append(self, p: dict) -> dict | None:
         if self.drop:
@@ -44,7 +44,7 @@ class FakeClient:
             self.files[key] = bytearray()
             self.ends[key] = 0
         end = self.ends.get(key, 0)
-        if self.force_gap_once == key:                 # 클라가 뒤처진 상황을 흉내 낸다
+        if self.force_gap_once == key:
             self.force_gap_once = None
             end = self.ends[key] = 0
             self.files[key] = bytearray()
@@ -70,7 +70,7 @@ class FakeBridge:
     async def send(self, msg_type, payload):
         if self.is_closed:
             return
-        self.sent.append((msg_type, json.loads(json.dumps(payload))))   # 와이어 직렬화를 거친다
+        self.sent.append((msg_type, json.loads(json.dumps(payload))))
         if msg_type == MT.SDK_TRANSCRIPT_APPEND:
             ack = self.client.on_append(payload)
             if ack is not None:
@@ -136,7 +136,7 @@ def test_client_must_advertise():
 def test_nothing_sent_without_client_advertisement(env):
     s, bridge, client, proj = env
     (proj / f"{SID}.jsonl").write_bytes(line(1))
-    s.transcript_sync.note_client_capabilities({})           # 구버전 확장
+    s.transcript_sync.note_client_capabilities({})
     run_turn_end(s)
     assert bridge.sent == []
 
@@ -161,7 +161,7 @@ def test_client_bytes_equal_server_file_across_turns(env):
 def test_partial_tail_is_not_sent_until_newline(env):
     s, bridge, client, proj = env
     f = proj / f"{SID}.jsonl"
-    f.write_bytes(line(1) + line(2) + b'{"type":"assist')         # CLI가 아직 쓰는 중
+    f.write_bytes(line(1) + line(2) + b'{"type":"assist')
     run_turn_end(s)
     assert bytes(client.files[(SID, "")]) == line(1) + line(2)
     with f.open("ab") as fh:
@@ -223,7 +223,7 @@ def test_gap_resends_from_client_end(env):
     run_turn_end(s, 1)
     with f.open("ab") as fh:
         fh.write(line(3))
-    client.force_gap_once = (SID, "")        # 클라가 파일을 잃었다
+    client.force_gap_once = (SID, "")
     run_turn_end(s, 2)
     assert bytes(client.files[(SID, "")]) == f.read_bytes()
 
@@ -233,7 +233,7 @@ def test_shrunk_file_is_resent_with_replace(env):
     f = proj / f"{SID}.jsonl"
     f.write_bytes(line(1) + line(2) + line(3))
     run_turn_end(s, 1)
-    f.write_bytes(line(9))                    # 다시 쓰였다
+    f.write_bytes(line(9))
     run_turn_end(s, 2)
     last = bridge.of(MT.SDK_TRANSCRIPT_APPEND)[-1]
     assert last["replace"] and last["offset"] == 0
@@ -284,11 +284,11 @@ def test_reset_stops_old_conversation_and_old_turn_callback(env):
     ep = s.transcript_sync.epoch
 
     async def go():
-        s.transcript_sync.reset()            # 새로고침 — 옛 대화
+        s.transcript_sync.reset()
         s.sdk_session_id = None
-        s.transcript_sync.on_turn_done(1, ep) # 옛 턴의 완료 콜백이 늦게 온다
+        s.transcript_sync.on_turn_done(1, ep)
         await settle(s.transcript_sync)
-        s.transcript_sync.schedule(1)          # 새 대화의 첫 턴 — 옛 파일은 범위 밖
+        s.transcript_sync.schedule(1)
         await settle(s.transcript_sync)
     asyncio.run(go())
     assert bridge.of(MT.SDK_TRANSCRIPT_APPEND) == []
@@ -306,7 +306,7 @@ def test_closed_bridge_sends_nothing(env):
 def test_close_cancels_inflight_and_later_callbacks(env):
     s, bridge, client, proj = env
     (proj / f"{SID}.jsonl").write_bytes(line(1))
-    client.drop = True                         # 확인응답을 기다리는 동안 연결이 끝난다
+    client.drop = True
 
     async def go():
         sync = s.transcript_sync
@@ -343,9 +343,9 @@ def test_late_callback_of_stopped_turn_does_not_touch_next_turn(env):
         a, b = object(), object()
         sync.start_live(a)
         ep = sync.epoch
-        sync.start_live(b)                      # A가 아직 정리 중인데 B 시작
+        sync.start_live(b)
         live_b = sync._live_task
-        sync.on_turn_done(1, ep, a)             # A의 늦은 완료 콜백
+        sync.on_turn_done(1, ep, a)
         await asyncio.sleep(0.12)
         assert sync._live_task is live_b and not live_b.done(), "B의 턴 도중 동기화가 살아 있어야 한다"
         assert bridge.of(MT.SDK_TRANSCRIPT_COMMIT) == [], "옛 번호의 commit을 보내면 안 된다"
@@ -359,7 +359,7 @@ def test_live_sync_starts_even_if_client_advertises_after_turn_start(env):
     """재접속 직후 곧바로 보낸 턴 — 클라 광고(workspace_metadata)가 턴 시작보다 늦게 온다."""
     s, bridge, client, proj = env
     f = proj / f"{SID}.jsonl"
-    s.transcript_sync.note_client_capabilities({})          # 아직 광고 전
+    s.transcript_sync.note_client_capabilities({})
 
     async def go():
         sync = s.transcript_sync
@@ -379,7 +379,7 @@ def test_live_sync_starts_even_if_client_advertises_after_turn_start(env):
 def test_main_file_stopped_makes_commit_not_restorable(env):
     """메인 기록의 동기화를 멈췄으면 클라 사본은 그 앞까지다 — 그것으로 복원하면 이후 턴이 조용히 빠진다."""
     s, bridge, client, proj = env
-    (proj / f"{SID}.jsonl").write_bytes(line(1) + line(2, pad=500) + line(3))   # 상한 넘는 줄에서 멈춘다
+    (proj / f"{SID}.jsonl").write_bytes(line(1) + line(2, pad=500) + line(3))
     run_turn_end(s)
     c = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]
     assert c["restorable"] is False
@@ -398,9 +398,9 @@ def test_stale_callback_after_next_turn_finished_is_ignored(env):
         sync.start_live(a)
         ep = sync.epoch
         sync.start_live(b)
-        sync.on_turn_done(2, ep, b)            # B가 먼저 끝났다
+        sync.on_turn_done(2, ep, b)
         await settle(sync)
-        sync.on_turn_done(1, ep, a)            # A의 늦은 콜백
+        sync.on_turn_done(1, ep, a)
         await settle(sync)
     asyncio.run(go())
     assert [c["client_turn"] for c in bridge.of(MT.SDK_TRANSCRIPT_COMMIT)] == [2]
@@ -419,7 +419,7 @@ def test_disabled_ack_pauses_until_next_turn_instead_of_stopping(env):
     c = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]
     assert c["restorable"] is True and c["reason"] == "", c
     assert (SID, "") not in s.transcript_sync._stopped
-    client.refuse = ""                                   # 클라가 다음 메시지에서 대화를 만들었다
+    client.refuse = ""
 
     async def go():
         sync = s.transcript_sync
@@ -444,7 +444,7 @@ def test_client_side_ack_reasons_are_namespaced(env):
 def test_line_that_restore_would_reject_stops_sync(env):
     """동기화는 통과시키고 복원만 거절하면 "복원 가능"이라 알린 기록이 복원에서 실패한다."""
     s, bridge, client, proj = env
-    (proj / f"{SID}.jsonl").write_bytes(line(1) + b"\n" + line(2))   # 빈 줄
+    (proj / f"{SID}.jsonl").write_bytes(line(1) + b"\n" + line(2))
     run_turn_end(s)
     c = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]
     assert c["restorable"] is False and c["reason"] == "line_invalid", c
@@ -458,7 +458,7 @@ def test_commit_reason_names_the_cause_of_not_restorable_first(env, monkeypatch)
     sub = proj / SID / "subagents"
     sub.mkdir(parents=True)
     (sub / "a.jsonl").write_bytes(line(9))
-    s.transcript_sync._stopped[(SID, "subagents/a")] = "ack_timeout"     # 다른(실재하는) 파일의 사유
+    s.transcript_sync._stopped[(SID, "subagents/a")] = "ack_timeout"
     run_turn_end(s)
     c = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[-1]
     assert c["restorable"] is False and c["reason"] == "too_large", c
@@ -479,7 +479,7 @@ def test_main_file_missing_warns_and_is_not_restorable(env, caplog):
     """메인 세션 id는 있는데 그 기록 파일을 못 찾으면 WARNING + `restorable` 거짓(설계 §16 — 조용히 0건 금지).
     CLI가 기록 배치를 바꾸면 기능 전체가 표시 없이 무력해지고, 클라는 빈 사본을 복원 가능하다고 믿었다(2026-10-11)."""
     import logging
-    s, bridge, client, proj = env              # proj에 파일을 만들지 않는다 = 기록 위치가 바뀐 상황
+    s, bridge, client, proj = env
     caplog.set_level(logging.WARNING)
     run_turn_end(s)
     commits = bridge.of(MT.SDK_TRANSCRIPT_COMMIT)

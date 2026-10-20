@@ -74,8 +74,6 @@ def read_manifest(dist_dir: str | Path) -> dict | None:
     if not _VERSION_RE.match(version):
         _reject("version이 N.N.N 형식이 아님", version=version)
         return None
-    # ⚠ 경로 순회 차단 — filename은 **디렉토리 성분 없는 순수 파일명**이어야 한다.
-    #   매니페스트는 사람이 손으로 고칠 수 있는 파일이고, 이 값이 그대로 파일 열기에 쓰인다.
     if filename != Path(filename).name or not filename.endswith(".vsix") \
             or filename.startswith("."):
         _reject("filename이 순수 .vsix 파일명이 아님", filename=filename)
@@ -93,7 +91,6 @@ def read_manifest(dist_dir: str | Path) -> dict | None:
         return None
     actual = vsix.stat().st_size
     if actual != size:
-        # 크기가 다르면 sha256도 틀렸다는 뜻 — 클라의 무결성 검증이 실패할 것이므로 여기서 막는다.
         _reject("vsix 크기가 매니페스트와 다름", expected=size, actual=actual)
         return None
 
@@ -101,15 +98,11 @@ def read_manifest(dist_dir: str | Path) -> dict | None:
     notes = str(raw.get("notes", "")).strip()
     if notes:
         out["notes"] = notes
-    # 권고값 — 서버가 구버전 클라를 차단하지는 않는다(와이어 계약은 추가만).
     min_version = str(raw.get("min_version", "")).strip()
     if min_version:
         if not _VERSION_RE.match(min_version):
-            # 나머지가 멀쩡하면 배포 자체를 버릴 이유는 없다 — 이 필드만 떨어뜨린다.
             _reject("min_version 형식이 잘못됨 — 이 필드만 무시", min_version=min_version)
         elif compare_versions(min_version, version) > 0:
-            # ⚠ 게시본보다 높은 최소 요구는 **아무도 만족할 수 없다** — 업데이트를 끝까지
-            #   설치해도 경고가 계속 뜬다. 게시자의 오타이므로 요구 쪽을 버린다(게시본은 유효).
             _reject("min_version이 게시 버전보다 높음 — 이 필드만 무시",
                     min_version=min_version, version=version)
         else:

@@ -128,9 +128,7 @@ function captureTimers(h) {
     const queued = [];
     h.window.setTimeout = (fn) => { queued.push(fn); return queued.length; };
     return {
-        /** 지금까지 예약된 콜백을 전부 발화한다(그 안에서 새로 예약된 것은 다음 회차로 남는다). */
         flush() { queued.splice(0).forEach((fn) => fn()); },
-        /** 아직 발화하지 않고 남은 예약 수 — 재예약이 멎었는지 보는 데 쓴다. */
         pending() { return queued.length; },
         restore() { h.window.setTimeout = real; },
     };

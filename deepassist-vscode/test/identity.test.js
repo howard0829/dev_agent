@@ -26,20 +26,15 @@ function makeUndici() {
         state,
         mod: {
             fetch: async (url, init) => {
-                // ⚠ **`signal`을 존중해야 한다.** 무시하면 이미 abort된 요청도 성공으로 답해
-                //   타임아웃 계약 테스트가 **무조건 통과**한다(가짜 통과). 실제 undici는
-                //   aborted 신호를 받으면 즉시 AbortError로 거절한다 — 그 계약만 흉내 낸다.
                 if (init?.signal?.aborted) {
                     const err = new Error('This operation was aborted');
                     err.name = 'AbortError';
                     throw err;
                 }
                 state.urls.push(String(url));
-                // 어떤 dispatcher로 나갔는가(없으면 undefined) — 프록시 미사용 고정을 여기서 본다.
                 state.dispatchers.push(init?.dispatcher);
                 return state.respond();
             },
-            // http-dispatcher가 `new Agent({connect})`를 부른다 — 던지지만 않으면 된다.
             Agent: class { },
             ProxyAgent: class { },
         },
@@ -115,13 +110,7 @@ function fakeDgram({ localAddress = '', fail = false } = {}) {
 
 function load({ username = 'CORP\\12345', nets = {}, dgram = fakeDgram(), curl = fakeSpawn() } = {}) {
     const undici = makeUndici();
-    // CA 풀 조립이 **실제로 일어났는지**를 센다. 실기기에서 이 접근은 OS 인증서 저장소
-    // 전량 열거(Windows PowerShell, 최대 8초)라, 쓰지도 않을 때 도는지가 곧 접속 지연이다.
     const caProbe = { reads: 0 };
-    // ⚠ `tls`·`child_process`·`fs`도 모킹한다. 번들에 함께 들어오는 `http-dispatcher`가 CA 풀을
-    //   조립하려고 **OS 인증서 저장소를 실제로 읽기** 때문이다 — Windows에서는 PowerShell로
-    //   전량 열거해(테스트당 최대 8초) `npm test`가 OS에 따라 몇 분씩 갈린다. 여기서 검증할
-    //   대상은 사번 추출과 응답 파싱이고, CA 조립은 그 대상이 아니다.
     const { mod, vscode } = loadTs('util/identity.ts', {
         undici: undici.mod,
         os: { userInfo: () => ({ username }), networkInterfaces: () => nets },
@@ -630,14 +619,11 @@ function loadWithSlowCa(delayMs) {
         undici: undici.mod,
         os: { userInfo: () => ({ username: 'CORP\\12345' }), networkInterfaces: () => ({}) },
         dgram: fakeDgram().mod,
-        // 실제 CA 조립 대신 지연만 흉내 낸다 — 재는 것은 "예산이 언제 시작되는가"다.
         './http-dispatcher': {
-            // ⚠ 신원 조회는 **프록시를 타지 않는다** — `getDirectDispatcher`를 쓴다.
             getDirectDispatcher: async () => {
                 await new Promise((r) => setTimeout(r, delayMs));
                 return undefined;
             },
-            // ⚠ 모듈 목은 실제 export를 다 덮어야 한다 — 빠지면 조회 자체가 죽는다.
             resolveProxy: () => ({ proxy: '', source: '없음(직접 접속)', bypassed: false }),
         },
     });
@@ -733,7 +719,6 @@ test('표식은 URL보다 앞이라 detail이 잘려도 살아남는다', async 
         };
         const got = await lookupDirectory(longUrl, '12345');
         assert.ok(got.detail.length <= 120, `상한을 넘었다(${got.detail.length}자)`);
-        // 사유·경로 표식이 모두 URL 앞에 있어야 한다 — 잘리는 쪽은 언제나 뒤(URL)다.
         assert.ok(got.detail.startsWith('timeout '), `원래 사유가 밀려났다: ${got.detail}`);
         assert.match(got.detail, /direct\(proxy-off\).*@/, `경로 표식이 희생됐다: ${got.detail}`);
         assert.match(got.detail, /…$/, '잘렸는데 표식(…)이 없다');

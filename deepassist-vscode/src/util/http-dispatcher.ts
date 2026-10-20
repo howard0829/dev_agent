@@ -37,8 +37,6 @@ let _caBundlePending: Promise<string[]> | null = null;
  */
 async function buildCaBundle(): Promise<string[]> {
     if (_caBundle) return _caBundle;
-    // 비동기가 되면서 **동시 진입**이 가능해졌다 — 웹 도구 두 건이 겹치면 PowerShell을
-    // 두 번 띄운다. 진행 중인 조립을 공유해 실제 실행은 세션당 1회로 유지한다.
     if (_caBundlePending) return _caBundlePending;
     _caBundlePending = collectCaBundle().finally(() => { _caBundlePending = null; });
     return _caBundlePending;
@@ -46,16 +44,15 @@ async function buildCaBundle(): Promise<string[]> {
 
 async function collectCaBundle(): Promise<string[]> {
     const pems: string[] = [];
-    try { pems.push(...tls.rootCertificates); } catch { /* 공인 루트 — 대체 방지용 */ }
-    try { pems.push(...await loadSystemCAs()); } catch { /* 시스템 저장소 실패 무시 */ }
+    try { pems.push(...tls.rootCertificates); } catch { }
+    try { pems.push(...await loadSystemCAs()); } catch { }
     const extra = (process.env.NODE_EXTRA_CA_CERTS || '').trim();
-    if (extra) { try { pems.push(readFileSync(extra, 'utf8')); } catch { /* 경로 오류 무시 */ } }
-    // 확장 설정 — 자동 인식이 막히는 정책 환경의 확실한 명시 지정.
+    if (extra) { try { pems.push(readFileSync(extra, 'utf8')); } catch { } }
     const cfg = vscode.workspace.getConfiguration('deepassist.tls');
     const caPem = (cfg.get<string>('caPem') || '').trim();
     if (caPem) pems.push(caPem);
     const caFile = (cfg.get<string>('caFile') || '').trim();
-    if (caFile) { try { pems.push(readFileSync(caFile, 'utf8')); } catch { /* 경로 오류 무시 */ } }
+    if (caFile) { try { pems.push(readFileSync(caFile, 'utf8')); } catch { } }
     _caBundle = [...new Set(pems.map((s) => s.trim()).filter(Boolean))];
     return _caBundle;
 }
@@ -77,7 +74,6 @@ async function loadSystemCAs(): Promise<string[]> {
             (err, stdout) => (err ? reject(err) : resolve(stdout)));
     });
     if (process.platform === 'win32') {
-        // LocalMachine/CurrentUser의 Root·CA 저장소를 PEM(줄바꿈 포함 base64)으로 내보냄.
         const ps = "$o=@();foreach($s in 'Root','CA'){foreach($sc in 'LocalMachine','CurrentUser'){"
             + "try{Get-ChildItem \"Cert:\\$sc\\$s\"|%{$b=[Convert]::ToBase64String($_.RawData,'InsertLineBreaks');"
             + "$o+=\"-----BEGIN CERTIFICATE-----`n$b`n-----END CERTIFICATE-----\"}}catch{}}};$o -join \"`n\"";
@@ -86,11 +82,11 @@ async function loadSystemCAs(): Promise<string[]> {
     if (process.platform === 'darwin') {
         const sys = await run('/usr/bin/security', ['find-certificate', '-a', '-p', '/System/Library/Keychains/SystemRootCertificates.keychain']);
         let admin = '';
-        try { admin = await run('/usr/bin/security', ['find-certificate', '-a', '-p', '/Library/Keychains/System.keychain']); } catch { /* 관리자 키체인 없음 */ }
+        try { admin = await run('/usr/bin/security', ['find-certificate', '-a', '-p', '/Library/Keychains/System.keychain']); } catch { }
         return splitPems(sys + '\n' + admin);
     }
     for (const p of ['/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/ca-bundle.pem']) {
-        try { return splitPems(readFileSync(p, 'utf8')); } catch { /* 다음 후보 */ }
+        try { return splitPems(readFileSync(p, 'utf8')); } catch { }
     }
     return [];
 }
@@ -128,22 +124,14 @@ export function bypassesProxy(targetUrl: string, noProxy: string): boolean {
     let port = '';
     try {
         const u = new URL(targetUrl);
-        // IPv6는 `[::1]` 형태로 오므로 대괄호를 벗긴다.
-        // ⚠ 끝의 점도 벗긴다 — `hr.corp.example.`은 FQDN 표기일 뿐 **같은 호스트**다.
-        //   안 벗기면 규칙에 안 걸려 사내 호스트가 프록시로 나가고, 증상은 또 `timeout`이다.
         host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
         port = u.port || (u.protocol === 'https:' ? '443' : u.protocol === 'http:' ? '80' : '');
     } catch {
-        // 주소를 못 읽으면 **우회하지 않는다** — 판단 불가를 우회로 바꾸면 프록시 정책이 조용히 샌다.
         return false;
     }
     if (!host) return false;
 
     for (const rule of rules) {
-        // 규칙 파싱은 셋으로 갈린다 — 포트가 붙은 규칙만 포트를 따진다.
-        //   `[::1]` / `[::1]:8080` — 대괄호 IPv6
-        //   `::1`                  — 대괄호 없는 IPv6(콜론이 둘 이상이면 포트가 아니라 주소다)
-        //   `host` / `host:8080`   — 그 밖
         let ruleHost = '';
         let rulePort = '';
         if (rule.startsWith('[')) {
@@ -158,7 +146,6 @@ export function bypassesProxy(targetUrl: string, noProxy: string): boolean {
             [ruleHost, rulePort] = [m[1], m[2] || ''];
         }
         if (rulePort && rulePort !== port) continue;
-        // 앞뒤의 점은 표기 차이일 뿐이다(`.corp.example` · `corp.example.` 모두 같은 뜻).
         ruleHost = ruleHost.replace(/^\.+/, '').replace(/\.+$/, '');
         if (!ruleHost) continue;
         if (host === ruleHost || host.endsWith(`.${ruleHost}`)) return true;
@@ -179,7 +166,7 @@ function resolveNoProxy(): string {
         const raw = vscode.workspace.getConfiguration('http').get<string[] | string>('noProxy');
         if (typeof raw === 'string' && raw.trim()) return raw;
         if (Array.isArray(raw) && raw.length) return raw.join(',');
-    } catch { /* 설정 접근 실패 시 환경변수로 폴백 */ }
+    } catch { }
     return (process.env.NO_PROXY || process.env.no_proxy || '').trim();
 }
 
@@ -234,10 +221,9 @@ export function resolveProxy(targetUrl?: string): ProxyDecision {
     try {
         const cfg = (vscode.workspace.getConfiguration('http').get<string>('proxy') || '').trim();
         if (cfg) { proxy = cfg; source = '설정 http.proxy'; }
-    } catch { /* 설정 접근 실패 시 환경변수로 폴백 */ }
+    } catch { }
     if (!proxy) {
         const scheme = schemeOf(targetUrl);
-        // 스킴을 모를 때(호출부가 주소를 안 넘긴 경우)만 종전 순서를 쓴다.
         const names = scheme === 'http:'
             ? ['http_proxy', 'HTTP_PROXY']
             : scheme === 'https:'
@@ -249,8 +235,6 @@ export function resolveProxy(targetUrl?: string): ProxyDecision {
         }
     }
     if (!proxy) return { proxy: '', source: '없음(직접 접속)', bypassed: false };
-    // ⚠ 프록시를 **찾은 뒤에** 우회 여부를 본다 — 사내 전용 호스트를 외부 프록시로 보내면
-    //   거부가 아니라 조용히 매달려 `timeout`으로 끝나고, 원인은 네트워크 쪽을 가리킨다.
     if (targetUrl && bypassesProxy(targetUrl, resolveNoProxy())) {
         return { proxy: '', source: `${source} → NO_PROXY 우회`, bypassed: true };
     }
@@ -280,7 +264,6 @@ async function buildConnectOptions(): Promise<any> {
         try { return vscode.workspace.getConfiguration(section).get<boolean>(key, dflt); }
         catch { return dflt; }
     };
-    // 기본 검증 유지. 확장 설정 또는 VSCode http.proxyStrictSSL 중 하나라도 false면 검증 생략.
     const strict = cfgBool('deepassist.tls', 'rejectUnauthorized', true)
         && cfgBool('http', 'proxyStrictSSL', true);
     const connect: any = { ca };
@@ -318,11 +301,8 @@ export async function getProxyDispatcher(targetUrl?: string): Promise<Dispatcher
     const connect = await buildConnectOptions();
     const { proxy } = resolveProxy(targetUrl);
     try {
-        // 프록시가 있으면 ProxyAgent(단일 옵션 객체) — requestTls는 터널 통과 후 origin TLS,
-        // proxyTls는 프록시 자신과의 TLS. 둘 다 같은 CA 풀을 실어 인터셉션 인증서를 검증한다.
-        // 프록시가 없으면(투명 인터셉션 포함) Agent에 connect.ca로 직접 주입.
         return proxy
             ? new ProxyAgent({ uri: proxy, requestTls: connect, proxyTls: connect })
             : new Agent({ connect });
-    } catch { return undefined; }   // 잘못된 프록시 URL 등이면 undefined(undici 기본 Agent)
+    } catch { return undefined; }
 }

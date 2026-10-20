@@ -40,6 +40,15 @@ export하므로 줄이 없으면 셸에 남은 옛 값이 살아남고, python-d
 
 - ⚠ **두 URL은 모양이 다르다.** `EMBEDDING_URL`은 base URL(라이브러리가 `/embeddings`를 붙인다),
   `RERANKER_URL`은 우리가 POST하는 전체 경로. 섞으면 404.
+- `OpenAIEmbeddings`는 `check_embedding_ctx_length=False`·`tiktoken_enabled=False`로 만든다 — OpenAI 호환 서버(vLLM·
+  TEI·infinity)가 langchain이 tiktoken으로 보내는 토큰 ID 배열을 거부하는 경우가 있어 원문 문자열을 그대로 보낸다
+  (`_RuntimeEmbeddings._client`, `tests/test_rag_config.py`가 고정).
+- rerank 응답은 게이트웨이마다 다르다(실측): `index`·점수가 숫자 문자열로 오거나, 같은 index가 두 번 오거나, `top_n`보다
+  적게 온다. `_parse_rerank_results`·`rerank_documents`가 수용·중복 제거·원본 순서 보충(+WARNING)으로 흡수한다 — 조용히
+  버리면 검색 결과가 이유 없이 줄어든다. HTTP 오류는 응답 본문 앞 300자를 함께 올린다(상태코드만으로는 모델명 오타와
+  인증 실패를 가를 수 없다).
+- BM25 리트리버는 같은 `Document` 객체를 질의마다 재사용하므로 `metadata["rerank_score"]`가 이전 질의의 잔재로 남을
+  수 있다 — 보충 경로는 점수를 지운다(`test_backfilled_documents_drop_a_stale_score`); 폴백 경로(원본 상위 top_k)는 종전대로.
 - **키의 출처는 호출자가 정한다 — 이 패키지는 `load_config(api_key)`로 받기만 한다.** DeepAssist
   서버는 **게이트웨이 키**(`.env DEEPASSIST_LITELLM_KEY`)를 `tools/knowledge.py`의 `_rag_api_key()`로
   넘기고(ADR-0012), CLI는 `--api-key`/대화형 입력을 넘긴다. ⚠ 예전엔 서버가 **사용자의 LLM
@@ -70,7 +79,9 @@ export하므로 줄이 없으면 셸에 남은 옛 값이 살아남고, python-d
 - **검색 시점 후보 수는 `BaseRAG.set_k()` 하나로 맞춘다.** BM25와 FAISS **양쪽**이다.
   ⚠ 예전에는 FAISS 쪽을 `vector_store.override_search_kwargs = {...}`로 설정했는데 langchain에
   없는 속성이라 아무 효과가 없었고, FAISS는 계속 8개만 가져왔다. 오류가 나지 않아 드러나지
-  않는 결함이었다(리랭커 후보만 조용히 적어진다) — 리트리버 상태는 반드시 `set_k()`로.
+  않는 결함이었다(리랭커 후보만 조용히 적어진다) — 리트리버 상태는 반드시 `set_k()`로. `set_k()`는
+  `search_kwargs["k"]`를 제자리에서 고친다(속성 재대입 아님) — langchain 리트리버는 pydantic 모델이라 설정에 따라
+  속성 대입이 막힐 수 있다.
 - **참조 없는 설정을 두지 말 것.** `CHUNK_*`·`*_FUNCTION_THRESHOLD`·`RETRIEVAL_*` 일곱 개가
   선언만 된 채 남아 있다가 2026-08-26에 제거됐다. 되살리려면 **읽는 코드와 함께** 넣는다.
 

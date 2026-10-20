@@ -333,7 +333,7 @@ test('자동 이어가기는 연속 2회까지 — 사용자가 직접 보내면
         await r.sync.whenIdle();
         return offersOnly(r).at(-1);
     };
-    const again = async () => {                           // 자동 이어가기 턴이 또 끊긴다
+    const again = async () => {
         r.sync.noteUserMessage(true, 'chat');
         r.sync.onConnection({ connected: false }, true);
         await r.sync.whenIdle();

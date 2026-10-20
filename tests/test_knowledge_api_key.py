@@ -75,8 +75,6 @@ def test_vllm_session_still_gets_a_key(monkeypatch, rag_calls):
     """
     monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "sk-gateway")
     handler = _handler_of(knowledge._make_knowledge_tool(registry.KNOWLEDGE[0]))
-    # 세션이 vLLM이라는 사실은 도구 밖(orchestrator)에 있고 여기엔 전달 경로가 없다 —
-    # 그것이 곧 계약이다. 아래 상수는 "이 시나리오"를 문서화하는 용도.
     assert VLLM_SESSION_CONFIG["api_key"] == ""
     _run(handler, query="배포 절차")
     assert rag_calls[0]["api_key"] == "sk-gateway"
@@ -107,7 +105,6 @@ def test_key_is_read_at_call_time_not_at_build_time(monkeypatch, rag_calls):
     assert [c["api_key"] for c in rag_calls] == ["sk-first", "sk-second"]
     assert rag_calls[0]["fn"] == spec.rag_fn
     assert rag_calls[0]["query"] == "무엇이든"
-    # 기존 extra_kwargs(top_k 등)가 사라지지 않았는지도 함께 고정한다.
     for key, value in spec.extra_kwargs.items():
         assert rag_calls[0][key] == value
 

@@ -617,12 +617,12 @@ Phase 0 로그 ──→ StreamEvent 구조(Phase 3에서 사용) · ThinkingBlo
       <div class="card">
         <span class="lbl">수동</span>
         <h3>회귀 체크리스트</h3>
-        <p>실패 4종(없는 파일 read / bash 타임아웃 / 중지 버튼 / 연결 끊김) + <code>main.js</code>의 <code>agent-current</code> 회귀 패치 주석에 기록된 과거 회귀(도구 expander·수정파일 카드 소실) 재확인.</p>
+        <p>실패 4종(없는 파일 read / bash 타임아웃 / 중지 버튼 / 연결 끊김) + <code>main.js</code>의 <code>agent-current</code> id 수명 회귀(도구 expander·수정파일 카드 소실 — 아래 callout) 재확인.</p>
       </div>
     </div>
     <div class="callout warn">
       <p class="ct">⚠ <code>agent-current</code> id 수명</p>
-      <p>과거에 <code>is_final=true</code> 시점에 id를 떼서 후속 <code>agent_complete</code>가 대상을 못 찾고 <strong>도구 expander와 수정파일 카드가 통째로 사라진</strong> 회귀가 있었다(<code>main.js</code>의 "회귀 패치 — id 제거는 agent_complete가 단독 담당" 주석). Phase 2는 같은 지점을 건드리므로 id 수명은 <code>agent_complete</code> 단독 소유를 유지한다.</p>
+      <p>과거에 <code>is_final=true</code> 시점에 id를 떼서 후속 <code>agent_complete</code>가 대상을 못 찾고 <strong>도구 expander와 수정파일 카드가 통째로 사라진</strong> 회귀가 있었다(<code>main.js</code> <code>handleAgentText</code>·<code>handleAgentComplete</code> — id 제거는 agent_complete가 단독 담당). Phase 2는 같은 지점을 건드리므로 id 수명은 <code>agent_complete</code> 단독 소유를 유지한다.</p>
     </div>
   </section>
 

@@ -34,13 +34,12 @@ class UserSkills:
         self.catalog = catalog
         self.root: str = catalog.user_root or ""
         self.max_bytes, self.max_count = catalog.user_limits
-        self.dir: str | None = None                     # 최신 완성 버전(없으면 아직 동기화 전)
+        self.dir: str | None = None
         self.metas: tuple[_skills.SkillMeta, ...] = ()
-        # 실행 중·정리 중인 턴이 고정한 버전(경로 → 개수). 중지된 턴이 정리되는 동안 새 턴이 다른 버전을 고정할 수 있다.
         self.pinned: collections.Counter[str] = collections.Counter()
         self.task: asyncio.Task | None = None
         self._pending: dict | None = None
-        self._version = 0                               # 서버가 매기는 버전 번호(디렉토리 이름) — 클라 seq는 에코만
+        self._version = 0
 
     # ── 수신 루프에서 ──
 
@@ -95,7 +94,6 @@ class UserSkills:
         seq = seq if isinstance(seq, int) and not isinstance(seq, bool) else None
         self._version += 1
         try:
-            # 검사(수 MB 문자열의 인코딩·정규식)와 쓰기는 모두 루프 밖에서.
             accepted, errors, vdir = await asyncio.to_thread(self._build, payload.get("skills"), self._version)
         except Exception:  # noqa: BLE001 — 디스크 실패: 직전 버전을 그대로 쓰고 실패를 알린다
             logger.warning("내 스킬 세션 사본 쓰기 실패 — 직전 버전 유지 (세션 %s)", self.session_id, exc_info=True)
@@ -104,8 +102,7 @@ class UserSkills:
                     seq, False, [{"name": "*", "reason": "서버가 내 스킬을 저장하지 못했습니다(서버 로그 참조)."}]))
             return
         if self.bridge.is_closed:
-            return                                      # 회수(release)가 세션 디렉토리째 지운다
-        # 교체와 보존 집합 계산은 await 없이 — 이 사이에 시작하는 턴은 없고, 이후의 턴은 새 버전을 고정한다.
+            return
         self.dir, self.metas = vdir, tuple(m for m, _ in accepted)
         keep = {vdir} | set(self.pinned)
         try:

@@ -57,13 +57,11 @@ function assertBodyStyled(container, label) {
     assert.ok(el.classList.contains('md-body'),
         `${label}: 마크다운 본문인데 md-body가 없다 — 본문 스타일이 통째로 적용되지 않는다`);
 
-    // `overflow-wrap`은 **상속 속성**이라 목록에서 함께 읽는다 — 호출을 늘리지 말 것.
     const s = h.window.getComputedStyle(el.querySelector('ul'));
     const pad = parseFloat(s.paddingLeft) || 0;
     assert.ok(pad > 0,
         `${label}: ul padding-left=${s.paddingLeft} — list-style-position:`
         + ` ${s.listStylePosition}에서 마커가 콘텐츠 박스 왼쪽 바깥에 그려진다`);
-    // 공백 없는 긴 토큰(URL·Windows 경로)이 창 밖으로 나가지 않게 하는 규칙(상속값).
     assert.notStrictEqual(s.overflowWrap, 'normal',
         `${label}: overflow-wrap이 없다 — 긴 URL·경로가 창 밖으로 나간다`);
 }

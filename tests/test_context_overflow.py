@@ -84,7 +84,7 @@ def test_unknown_usage_shape_is_visible_not_silent():
     """필드명이 바뀌면(§11) 0으로 조용히 사라지지 말고 **사실이 보여야** 한다."""
     assert format_usage({"prompt_tokens": 100}).strip() != ""
     assert "해석 실패" in format_usage({"prompt_tokens": 100})
-    assert format_usage(None) == ""          # 값 자체가 없으면 문구 무변경
+    assert format_usage(None) == ""
 
 
 # ── ② 분류: 원인이 사용자에게 전달되는가 ─────────────────────────────────────
@@ -107,7 +107,7 @@ _OVERFLOW_MESSAGES = [
 def test_context_overflow_messages_classified(text):
     code, hint = _classify_error_text(text)
     assert code == "llm_context_length_exceeded", text
-    assert "새로고침" in hint          # 사용자가 **지금 할 수 있는 일**이 문구에 있어야 한다
+    assert "새로고침" in hint
 
 
 def test_token_count_containing_401_is_not_auth():
@@ -162,9 +162,9 @@ def test_failed_result_sends_error_frame():
         usage={"input_tokens": 199000}, num_turns=7)
     errors = [p for t, p in sent if t == MT.ERROR]
     assert len(errors) == 1
-    assert errors[0]["code"] == "agent_error"       # 본문이 없으면 추측하지 않는다
+    assert errors[0]["code"] == "agent_error"
     assert "error_during_execution" in errors[0]["message"]
-    assert payload is not None                       # 턴 종료 payload는 그대로 반환
+    assert payload is not None
 
 
 def test_failed_result_classifies_context_overflow():
@@ -177,7 +177,7 @@ def test_failed_result_classifies_context_overflow():
     assert len(errors) == 1
     assert errors[0]["code"] == "llm_context_length_exceeded"
     assert "새로고침" in errors[0]["message"]
-    assert "prompt is too long" in errors[0]["message"]   # 원문은 지우지 않는다
+    assert "prompt is too long" in errors[0]["message"]
 
 
 def test_success_result_sends_no_error_frame():

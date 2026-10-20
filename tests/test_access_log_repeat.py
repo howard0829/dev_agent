@@ -46,9 +46,9 @@ def test_first_passes_then_repeats_are_counted_until_the_window_closes():
     assert s.admit("a") == (False, 0)
     clock.t += 60
     assert s.admit("a") == (False, 0)
-    clock.t += 1800                      # 창이 닫혔다 — 통과하면서 생략 횟수를 싣는다
+    clock.t += 1800
     assert s.admit("a") == (True, 2)
-    assert s.admit("a") == (False, 0)    # 새 창이 열렸다
+    assert s.admit("a") == (False, 0)
 
 
 def test_keys_do_not_suppress_each_other():
@@ -62,15 +62,15 @@ def test_stale_windows_are_evicted_but_a_closed_window_keeps_its_count_for_one_m
     clock = _Clock()
     s = RepeatSuppressor(interval=100, clock=clock)
     s.admit("a"); s.admit("a")
-    clock.t += 150                       # 닫힌 지 한 창이 안 지났다 — 횟수가 살아 있다
-    s.admit("b")                         # 다른 키의 호출이 걷어내기를 유발한다
+    clock.t += 150
+    s.admit("b")
     assert "a" in s._windows
     assert s.admit("a") == (True, 1)
     s.admit("a")
-    clock.t += 250                       # 닫힌 지 한 창이 더 지났다 — 걷어낸다
+    clock.t += 250
     s.admit("b")
     assert "a" not in s._windows
-    assert s.admit("a") == (True, 0)     # 횟수도 함께 사라졌다(실을 줄이 없었다)
+    assert s.admit("a") == (True, 0)
 
 
 # ── 핸들러 배선 ───────────────────────────────────────────────────────────────
@@ -117,9 +117,7 @@ def test_unreported_identity_is_logged_once_per_window_with_the_skipped_count(ca
 def test_unreported_identity_from_different_sources_is_not_merged(caplog):
     caplog.set_level(logging.INFO, logger="deepassist.ws.access")
     s = RepeatSuppressor(interval=1800, clock=_Clock())
-    # 같은 peer(NAT 게이트웨이) 뒤의 서로 다른 PC — 내부 IP로 갈린다.
     _log_connection_identity(_ws({"x-gtas-client-ip": "192.168.1.10"}), _session(), s)
     _log_connection_identity(_ws({"x-gtas-client-ip": "192.168.1.11"}), _session(), s)
-    # 다른 peer.
     _log_connection_identity(_ws({}, host="10.0.0.6"), _session(), s)
     assert len(_lines(caplog)) == 3

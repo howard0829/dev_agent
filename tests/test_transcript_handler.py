@@ -76,7 +76,6 @@ class FakeOrchestrator:
                     fh.write(line(i, pad=20))
                 await asyncio.sleep(self.step)
         except asyncio.CancelledError:
-            # 취소돼도 CLI는 정리하며 마지막 줄을 쓴다 — 완료 콜백은 그 뒤에 발화한다.
             with FakeOrchestrator.path.open("ab") as fh:
                 fh.write(line(99))
             raise
@@ -103,7 +102,7 @@ async def _drive(ws: FakeWS, script, registry: SessionRegistry | None = None):
     task = asyncio.create_task(handler.WSHandler(ws, ServerLoad(), RepeatSuppressor(),
                                                  registry or SessionRegistry(), SkillCatalog("")).handle())
     await script(ws)
-    ws.inbox.put_nowait(None)                 # 연결 종료
+    ws.inbox.put_nowait(None)
     await asyncio.wait_for(task, 5)
 
 
@@ -116,11 +115,11 @@ def test_turn_syncs_live_then_commits_and_bytes_match(wired):
     async def script(ws):
         ws.inbox.put_nowait({"type": MT.WORKSPACE_METADATA, "payload": {"transcript": {"sync": 1}}})
         ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "hi", "client_turn": 1}})
-        for _ in range(100):                   # commit이 올 때까지
+        for _ in range(100):
             await asyncio.sleep(0.02)
             if ws.of(MT.SDK_TRANSCRIPT_COMMIT):
                 break
-        snapshot["server"] = path.read_bytes()  # release()가 지우기 전에
+        snapshot["server"] = path.read_bytes()
 
     asyncio.run(_drive(ws, script))
     init = ws.of(MT.SESSION_INIT)[0]
@@ -195,7 +194,7 @@ def test_reset_mid_conversation_stops_old_files(wired):
     async def script(ws):
         ws.inbox.put_nowait({"type": MT.WORKSPACE_METADATA, "payload": {"transcript": {"sync": 1}}})
         ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "hi", "client_turn": 1}})
-        await asyncio.sleep(0.1)                # 턴이 도는 중에 새로고침
+        await asyncio.sleep(0.1)
         n = len(ws.of(MT.SDK_TRANSCRIPT_APPEND))
         ws.inbox.put_nowait({"type": MT.SESSION_RESET, "payload": {}})
         await asyncio.sleep(0.4)

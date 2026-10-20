@@ -65,8 +65,8 @@ class TestTimeout:
 
     def test_offers_bounded_and_background_alternatives(self):
         hint = _maybe_bash_hint(self._BODY)
-        assert "timeout" in hint          # ① 명령 자체에 상한
-        assert "백그라운드" in hint        # ③ 띄워 두고 나중에 확인
+        assert "timeout" in hint
+        assert "백그라운드" in hint
 
     def test_states_the_server_limit(self):
         """모델이 상한 값을 알아야 작업을 쪼갤 크기를 정한다 — 값은 config가 SSOT."""

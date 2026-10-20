@@ -72,10 +72,6 @@ def _startup_warnings() -> list:
     테스트 가능하도록 함수로 분리했다(모듈 상수를 바꿔 놓고 호출하면 된다).
     """
     out = []
-    # 예전 `RERANKER_MODEL`은 **로컬 HuggingFace 모델 경로**였다(cross-encoder 리랭커).
-    # 지금은 원격 게이트웨이에 보낼 **모델 이름**이라, 옛 `.env`가 그대로 남아 있으면 경로가
-    # 모델명으로 전송돼 400/404가 난다. 차단하지는 않는다(그런 이름을 쓰는 게이트웨이도 있을 수
-    # 있다) — 대신 증상("리랭킹만 조용히 실패")과 원인을 이어 준다.
     if RERANKER_MODEL and (RERANKER_MODEL.startswith(("~", "/", "."))
                            or os.sep in RERANKER_MODEL):
         out.append(

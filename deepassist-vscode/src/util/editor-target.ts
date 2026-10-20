@@ -76,18 +76,14 @@ export function fileColumn(): vscode.ViewColumn | undefined {
     const chat = chatColumns();
     if (chat.length === 0) return undefined;
 
-    // 활성 그룹이 채팅 그룹이 아니면 **그대로 쓴다** — 가릴 일이 없으므로 배치를 바꾸지 않는다.
-    // (이게 없으면 3분할에서 사용자가 보던 그룹이 아니라 늘 첫 그룹으로 파일이 튄다.)
     const active = vscode.window.tabGroups.activeTabGroup;
     if (active && !chat.includes(active.viewColumn)) return active.viewColumn;
 
-    // 채팅이 없는 기존 그룹을 우선 재사용한다 — 새 그룹을 남발하지 않는다.
     const free = vscode.window.tabGroups.all
         .map((group) => group.viewColumn)
         .find((col) => !chat.includes(col));
     if (free !== undefined) return free;
 
-    // 채팅이 유일한 그룹 → 옆에 새 그룹을 만든다.
     return chat.includes(vscode.ViewColumn.One)
         ? vscode.ViewColumn.Two
         : vscode.ViewColumn.One;
@@ -133,7 +129,6 @@ export async function showDiff(
     opts: vscode.TextDocumentShowOptions = {},
 ): Promise<void> {
     const viewColumn = fileColumn();
-    // 채팅 탭이 없으면 종전처럼 **옵션 인자 없이** 부른다(빈 객체를 새로 넘기지 않는다).
     const o = viewColumn === undefined
         ? (Object.keys(opts).length > 0 ? opts : undefined)
         : { ...opts, viewColumn };
@@ -161,7 +156,7 @@ export async function focusFileColumn(): Promise<boolean> {
  * @returns 명령을 실행했으면 true.
  */
 export async function focusColumn(col: vscode.ViewColumn): Promise<boolean> {
-    const cmd = FOCUS_COMMANDS[col - 1];   // ViewColumn.One === 1
+    const cmd = FOCUS_COMMANDS[col - 1];
     if (!cmd) return false;
     await vscode.commands.executeCommand(cmd);
     return true;

@@ -60,7 +60,6 @@ class TestSlugRules:
     """규칙 자체를 고정 — 손으로 계산하다 틀린 두 지점."""
 
     def test_consecutive_spaces_become_consecutive_hyphens(self):
-        # 대시가 제거되면 양옆 공백이 남아 하이픈이 둘이 된다.
         assert _slug('통과 — "테스트가"') == "통과--테스트가"
 
     def test_underscore_survives(self):

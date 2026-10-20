@@ -43,7 +43,7 @@ async def urllib_fetch(url: str, headers: dict, timeout: float) -> FetchResult:
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return int(resp.status), resp.read(), ""
-        except urllib.error.HTTPError as e:      # 4xx/5xx는 통신 성공 — 본문을 살려 전달
+        except urllib.error.HTTPError as e:
             return int(e.code), e.read() or b"", ""
         except Exception as e:                   # noqa: BLE001 — DNS·타임아웃·거부 등
             return 0, b"", str(e)
@@ -126,8 +126,6 @@ class LLMProvider(ABC):
     capabilities: ClassVar[Capabilities] = Capabilities()
 
     def __init__(self, fetch: Fetcher | None = None):
-        # 테스트에서 네트워크 없이 스텁을 주입하기 위한 seam. 전역 상태를 두지 않으려고
-        # 모듈 훅이 아니라 생성자 인자로 받는다.
         self._fetch: Fetcher = fetch or urllib_fetch
 
     # ── `.env` 기본값 (config가 SSOT — 서브클래스는 읽기만 한다) ──
@@ -174,8 +172,6 @@ class LLMProvider(ABC):
         나간다"가 구조적으로 생길 수 없다.
         """
         cfg = cfg or {}
-        # ⚠ 두 출처를 각각 붙잡아 둔다. 병합 결과만 들고 가면 "비었다"의 원인이 클라인지
-        #   `.env`인지 사후에 알 수 없다 — 실제로 그 구분이 없어 진단이 막힌 적이 있다.
         client_key = (cfg.get("api_key") or "").strip()
         env_key = self.env_api_key()
         return ResolvedTarget(

@@ -45,7 +45,6 @@ class FakeSession:
 
 @pytest.fixture(autouse=True)
 def _no_coalesce(monkeypatch):
-    # 기본은 즉시 flush로 두어 테스트가 창 길이에 의존하지 않게 한다.
     monkeypatch.setattr(config, "STREAM_COALESCE_SEC", 0.0)
 
 
@@ -61,19 +60,16 @@ class TestCompletedPath:
         assert p["channel"] == ANSWER and p["block_id"] == 1
 
     def test_each_block_gets_its_own_id(self):
-        # 같은 id로 보내면 클라가 앞 세그먼트를 덮어쓴다 — 중간 서술 소실의 원인이었다.
         s = FakeSession()
         asyncio.run(s.text.emit_block("첫 번째", 0))
         asyncio.run(s.text.emit_block("두 번째", 1))
         assert {p["block_id"] for p in s.texts} == {1, 2}
 
     def test_think_block_is_split_into_channels(self):
-        # ⚠ 여는 태그는 **블록 맨 앞**에서만 인정된다(reasoning.py A안).
         s = FakeSession()
         asyncio.run(s.text.emit_block("<think>추론</think>답변", 0))
         assert s.joined(ANSWER) == "답변"
         assert s.joined(REASONING) == "추론"
-        # 채널이 다르면 세그먼트도 달라야 한다.
         ids = {(p["channel"], p["block_id"]) for p in s.texts}
         assert len({b for _, b in ids}) == len(ids)
 
@@ -81,12 +77,9 @@ class TestCompletedPath:
 class TestStreamingPath:
 
     def test_deltas_then_completed_block_is_not_resent(self):
-        # 중복 억제의 핵심 — 델타로 다 보낸 블록이 완결본으로 또 나가면 화면에 두 번 보인다.
         s = FakeSession()
 
         async def go():
-            # 실제 순서: 델타 → content_block_stop → 완결 AssistantMessage → 메시지 경계.
-            # message_done()이 완결 블록보다 **먼저** 오면 중복 억제가 풀린다(아래 전용 테스트).
             await s.text.stream_delta(0, "안녕")
             await s.text.stream_delta(0, "하세요")
             await s.text.block_stopped(0)
@@ -98,29 +91,27 @@ class TestStreamingPath:
         assert all(p["delta"] is True for p in s.texts), "완결본이 다시 나가면 안 된다"
 
     def test_second_block_after_streamed_first_is_emitted(self):
-        # 델타는 첫 블록만 왔고 완결 메시지에는 두 블록이 있는 경우 — 두 번째는 나가야 한다.
         s = FakeSession()
 
         async def go():
             await s.text.stream_delta(0, "스트림")
             await s.text.block_stopped(0)
-            await s.text.emit_block("스트림", 0)      # 억제
-            await s.text.emit_block("완결만", 1)      # 발송
+            await s.text.emit_block("스트림", 0)
+            await s.text.emit_block("완결만", 1)
             await s.text.message_done()
 
         asyncio.run(go())
         assert s.joined(ANSWER) == "스트림완결만"
 
     def test_streamed_count_resets_per_message(self):
-        # 메시지가 끝나면 카운터가 초기화돼야 다음 메시지의 0번 블록이 억제되지 않는다.
         s = FakeSession()
 
         async def go():
             await s.text.stream_delta(0, "첫 메시지")
             await s.text.block_stopped(0)
             await s.text.emit_block("첫 메시지", 0)
-            await s.text.message_done()                 # 메시지 1 종료 → 카운터 초기화
-            await s.text.emit_block("둘째 메시지", 0)   # 메시지 2의 0번 — 억제되면 안 된다
+            await s.text.message_done()
+            await s.text.emit_block("둘째 메시지", 0)
             await s.text.message_done()
 
         asyncio.run(go())
@@ -159,7 +150,7 @@ class TestStreamingPath:
 class TestCoalescing:
 
     def test_window_holds_then_flush_releases(self, monkeypatch):
-        monkeypatch.setattr(config, "STREAM_COALESCE_SEC", 60.0)   # 사실상 무한 창
+        monkeypatch.setattr(config, "STREAM_COALESCE_SEC", 60.0)
         s = FakeSession()
 
         async def go():
@@ -173,7 +164,6 @@ class TestCoalescing:
         assert len(s.texts) == 1, "같은 세그먼트 연속은 한 프레임으로 합쳐 보낸다"
 
     def test_finish_flushes_everything(self, monkeypatch):
-        # 버퍼에 갇힌 텍스트가 있으면 사용자에겐 "답이 잘렸다"로 보인다.
         monkeypatch.setattr(config, "STREAM_COALESCE_SEC", 60.0)
         s = FakeSession()
 

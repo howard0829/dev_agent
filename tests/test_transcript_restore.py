@@ -92,9 +92,9 @@ def test_chunk_rejects_malformed_lines(proj, lines):
 def test_chunk_sequence_and_declared_total(proj):
     up = tr.open_upload("rs", SID, len(body([L(1)])), 1, False, CONN)
     with pytest.raises(tr.RestoreError):
-        tr.write_chunk(up, 1, [L(1)])                    # 순번이 0이 아니다
+        tr.write_chunk(up, 1, [L(1)])
     with pytest.raises(tr.RestoreError):
-        tr.write_chunk(up, 0, [L(1), L(2)])              # 알린 합계보다 많다
+        tr.write_chunk(up, 0, [L(1), L(2)])
 
 
 def test_finish_with_mismatched_totals_writes_nothing(proj):
@@ -124,7 +124,7 @@ def test_sweep_removes_only_old_orphans(proj):
     (proj / "notes.txt").write_text("사람이 둔 파일")
     for p in (proj / f"{SID}.jsonl", proj / SID, proj / f".restore-{CONN}.part", proj / "notes.txt"):
         os.utime(p, (old, old))
-    (proj / f"{SUB}.jsonl").write_text("{}\n")          # 방금 생김 — 다른 인스턴스의 것일 수 있다
+    (proj / f"{SUB}.jsonl").write_text("{}\n")
     os.symlink(proj / "notes.txt", proj / "0d0d0d0d-0000-4000-8000-000000000000.jsonl")
     assert tr.sweep_orphans(60) == 3
     assert sorted(os.listdir(proj)) == sorted(
@@ -189,7 +189,7 @@ def test_registry_busy_when_old_connection_does_not_finish():
 
 def test_release_skips_ids_claimed_by_another_connection_but_not_unclaimed(proj):
     (proj / f"{SID}.jsonl").write_text("{}\n")
-    (proj / f"{SUB}.jsonl").write_text("{}\n")           # 서브에이전트 — claim되지 않는다
+    (proj / f"{SUB}.jsonl").write_text("{}\n")
     reg = SessionRegistry()
     s = Session(bridge=None)        # type: ignore[arg-type]
     s.registry = reg
@@ -318,10 +318,10 @@ def test_restore_evicts_half_open_old_connection_of_same_employee(wired):
         reg = SessionRegistry()
         old = WS("E1")
         t_old = start(old, reg)
-        old.put(MT.USER_MESSAGE, {"prompt": "hi"})          # 옛 연결이 SID를 claim하고 파일을 쓴다
+        old.put(MT.USER_MESSAGE, {"prompt": "hi"})
         await until(lambda: old.of(MT.AGENT_COMPLETE))
         assert reg.owner_of(SID) is not None and (proj / f"{SID}.jsonl").exists()
-        new = WS("E1")                                       # 옛 연결은 끊긴 줄 모르는 half-open
+        new = WS("E1")
         t_new = start(new, reg)
         restore_msgs(new, "rs-2", [L(1), L(2)])
         await until(lambda: new.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT), timeout=5)
@@ -411,7 +411,7 @@ def test_restore_requires_sdk_floor(monkeypatch, installed, ok):
     """하한 미만이면 광고하지 않는다 — 광고한 뒤 import에서 터지면 그 연결의 수신 루프가 죽는다."""
     from deepassist import subagent
     monkeypatch.setattr(subagent, "installed_sdk_version", lambda: installed)
-    tr.restore_available.cache_clear()          # 설치 버전은 캐시된다(프로세스 수명 동안 불변)
+    tr.restore_available.cache_clear()
     try:
         assert tr.restore_available() is ok
     finally:
@@ -529,7 +529,7 @@ def test_stale_end_does_not_drop_current_upload(wired):
         ws.put(MT.SDK_TRANSCRIPT_RESTORE_BEGIN, {"id": "rs-new", "session_id": SID,
                                                  "total_bytes": len(data), "total_lines": 2})
         ws.put(MT.SDK_TRANSCRIPT_RESTORE_CHUNK, {"id": "rs-new", "seq": 0, "lines": lines})
-        ws.put(MT.SDK_TRANSCRIPT_RESTORE_END, {"id": "rs-old", "chunks": 9})     # 늦게 온 옛 복원의 끝
+        ws.put(MT.SDK_TRANSCRIPT_RESTORE_END, {"id": "rs-old", "chunks": 9})
         ws.put(MT.SDK_TRANSCRIPT_RESTORE_END, {"id": "rs-new", "chunks": 1})
         await until(lambda: ws.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT))
         assert ws.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT) == [
@@ -576,7 +576,7 @@ class SlowCancelOrch(Orch):
             end = asyncio.get_running_loop().time() + 1.0
             while (left := end - asyncio.get_running_loop().time()) > 0:
                 try:
-                    await asyncio.sleep(left)        # 거듭된 취소에도 정리를 마친다
+                    await asyncio.sleep(left)
                 except asyncio.CancelledError:
                     pass
             raise
@@ -615,7 +615,7 @@ def test_receive_loop_keeps_serving_during_eviction_wait(wired, monkeypatch):
         new = WS("E1")
         t_new = start(new, reg)
         restore_msgs(new, "rs-w", [L(1)])
-        await until(lambda: old.closed)                     # 퇴거 시작 — 옛 실행은 1초 걸려 정리된다
+        await until(lambda: old.closed)
         t0 = time.monotonic()
         new.put(MT.PING, {})
         await until(lambda: new.of(MT.PONG), timeout=1.0)
@@ -820,7 +820,7 @@ def test_startup_always_takes_lock_and_sweeps_only_when_held_and_restore_on(tmp_
     assert swept == [], "SDK가 하한 미만이면 정리하지 않는다"
     assert run(True, True, True) is True
     assert swept == [0], "잠금을 쥐면 나이 조건 없이 정리한다"
-    other = tr.acquire_instance_lock()             # 다른 인스턴스가 쥐고 있다
+    other = tr.acquire_instance_lock()
     try:
         assert run(True, True, True) is False
     finally:

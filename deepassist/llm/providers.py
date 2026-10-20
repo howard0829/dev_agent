@@ -70,9 +70,6 @@ class VllmProvider(OpenAICompatProvider):
         return config.VLLM_BASE_URL
 
     def env_models(self) -> list[str]:
-        # 목록이 곧 기본값이다 — 첫 항목이 `env_model()`(= UI `default_model`)이 된다.
-        # 비면 vLLM 전용 모델 노브가 없으므로 `ui_meta`/orchestrator가 DEEPASSIST_MODEL로
-        # 폴백한다(LiteLLM model_name 네임스페이스, ADR-0004).
         from .. import config
         return config.VLLM_MODELS
 

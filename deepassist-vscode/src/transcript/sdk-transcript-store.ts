@@ -54,7 +54,7 @@ export function bootAt(): number {
 /** 프로세스 시작 표식(Linux `/proc/<pid>/stat`의 starttime). 다른 OS·읽기 실패는 ''(판정에 쓰지 않는다). */
 export function procStart(pid: number): string {
     try {
-        const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');      // 기동·판정 때 한 번 — 작은 파일
+        const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
         const rest = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
         return rest[19] || '';
     } catch {
@@ -271,7 +271,7 @@ export class SdkTranscriptStore {
         const history = await read(SCREEN);
         let open = await read(SCREEN_OPEN);
         if (!history || typeof history !== 'object') return null;
-        if (open === null && history.open !== undefined) open = history.open;      // 한 파일 형식(v1.0.34 초기)
+        if (open === null && history.open !== undefined) open = history.open;
         const closed: any[] = Array.isArray(history.closed) ? history.closed : [];
         const maxTurn = closed.reduce((m, e) => (Number.isInteger(e?.turn) && e.turn > m ? e.turn : m), 0);
         if (open && (!Number.isInteger(open.id) || open.id <= maxTurn)) open = null;
@@ -296,13 +296,13 @@ export class SdkTranscriptStore {
         for (let attempt = 0; attempt < 3; attempt++) {
             if (await this.placeLease(dir, owner)) return true;
             const cur = await this.readLease(id);
-            if (!cur) continue;                          // 그사이 풀렸다 — 다시 놓아 본다
+            if (!cur) continue;
             if (cur.owner === owner) return this.renewLease(id, owner);
             if (!this.leaseStale(cur)) return false;
             const taken = await this.takeLease(dir);
-            if (!taken) continue;                        // 다른 창이 먼저 옮겨 냈다
+            if (!taken) continue;
             if (taken.owner !== cur.owner || taken.renewed_at !== cur.renewed_at) {
-                await this.putBackLease(dir, taken.tomb);  // 묵은 것이 아니었다 — 남의 새 잠금이다
+                await this.putBackLease(dir, taken.tomb);
                 return false;
             }
             await fs.promises.rm(taken.tomb, { force: true });
@@ -353,7 +353,6 @@ export class SdkTranscriptStore {
     private leaseStale(l: Lease): boolean {
         if (this.now() - (l.renewed_at || 0) > LEASE_STALE_MS) return true;
         if (!pidAlive(l.pid)) return true;
-        // 같은 pid가 살아 있어도 재부팅했거나(부팅 시각이 다르다) 다른 프로세스면(시작 표식이 다르다) 주인은 없다.
         if (l.boot_at && Math.abs(l.boot_at - bootAt()) > 2 * 60_000) return true;
         if (l.proc_start) {
             const now = procStart(l.pid);
@@ -397,7 +396,7 @@ export class SdkTranscriptStore {
     private async putBackLease(dir: string, tomb: string): Promise<void> {
         try {
             await fs.promises.link(tomb, path.join(dir, LEASE));
-        } catch { /* 이미 새 잠금이 있다 */ }
+        } catch { }
         await fs.promises.rm(tomb, { force: true });
     }
 
@@ -427,8 +426,6 @@ export class SdkTranscriptStore {
             if (body.length !== p.next_offset - p.offset) {
                 return { ok: false, synced_offset: end, reason: 'invalid' };
             }
-            // 크래시로 append 뒤 meta가 갱신되지 못했으면 파일이 기록보다 길다 — 확인응답을 보내지
-            // 않은 바이트이므로 잘라낸다. 짧으면 기록을 잃은 것이다 — 실제 끝을 알려 그 지점부터 받는다.
             const size = await fileSize(file);
             if (size > end) {
                 await fs.promises.truncate(file, end);
@@ -442,20 +439,17 @@ export class SdkTranscriptStore {
             await fs.promises.appendFile(file, body, { mode: 0o600 });
             st.synced_offset = p.next_offset;
             meta.files[key] = st;
-            // 서버는 메인 기록을 먼저 보낸다 — 대화의 첫 메인 조각이 곧 복원 대상이다(commit이 덮는다).
             if (!meta.main_session_id && key === p.session_id) meta.main_session_id = p.session_id;
             meta.updated_at = this.now();
             await this.writeMeta(meta);
             return { ok: true, synced_offset: p.next_offset, reason: '' };
         } catch {
-            // 메인 기록에 쓰지 못했다 — 서버는 그 파일의 동기화를 멈춘다. 이 대화는 복원할 수 없다(설계 §09).
-            // 서버 commit도 restorable: false로 오지만, 첫 commit 전에 끊기면 그것을 받지 못한다.
             if (key === (meta.main_session_id || p.session_id)) {
                 try {
                     meta.restorable = false;
                     meta.reason = 'client_io_error';
                     await this.writeMeta(meta);
-                } catch { /* 같은 디스크 문제 — 서버 commit의 restorable이 남는 근거다 */ }
+                } catch { }
             }
             return { ok: false, synced_offset: end, reason: 'io_error' };
         }
@@ -515,10 +509,7 @@ export class SdkTranscriptStore {
             curBytes += n;
         }
         if (cur.length) chunks.push(cur);
-        // 중단된 턴 — commit 뒤의 바이트가 있고 그 턴이 끝나지 않았다. 끝났는데 commit만 끊김에 묻힌 턴을
-        // 중단으로 올리면 서버가 모델에게 "직전 턴은 중단됐다"고 거짓 안내를 붙인다(2026-10-11 검증).
         const unfinished = (meta.completed_turn || 0) < meta.turns_sent;
-        // 기록 없는 턴 — 기준은 commit과 직전 복원 중 나중 것이다. 그 뒤에 바이트가 있으면 마지막 턴 하나는 있다.
         const coveredTurn = meta.covered_turn || 0;
         const fromCommit = meta.committed_turn >= coveredTurn;
         const baseTurn = fromCommit ? meta.committed_turn : coveredTurn;
@@ -580,7 +571,7 @@ export class SdkTranscriptStore {
             try {
                 const st = await fs.promises.lstat(path.join(this.root, n));
                 if (st.isDirectory() && !st.isSymbolicLink()) out.push(n);
-            } catch { /* 사라졌으면 건너뛴다 */ }
+            } catch { }
         }
         return out;
     }

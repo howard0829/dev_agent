@@ -184,7 +184,6 @@ class TestNotificationIsTheRealEnd:
         assert s.collected_outputs == [], "실패·중단 요약은 산출물이 아니다"
 
     def test_notification_matched_by_task_id_only(self):
-        # tool_use_id가 비어 와도 task_id로 찾는다(필드 결손 방어, §11).
         s = _translate_all(AssistantMessage([ToolUseBlock("Agent", "t1")]), started("t1", "a1"),
                            notified(None, "a1"))
         assert s.turn_agents == {"done": 1}
@@ -195,7 +194,6 @@ class TestNotificationIsTheRealEnd:
         assert s.turn_agents == {"done": 1} and s.collected_outputs == ["REVIEW-TWO"]
 
     def test_task_updated_alone_does_not_end(self):
-        # updated 뒤에 notification이 온다(실측 순서). updated에서 마감하면 summary를 잃는다.
         s = _translate_all(AssistantMessage([ToolUseBlock("Agent", "t1")]), started("t1", "a1"),
                            SystemMessage("task_updated", {"task_id": "a1", "patch": {"status": "completed"}}))
         assert "t1" in s.active_agents
@@ -226,12 +224,11 @@ class TestEndGate:
 
         async def go():
             await orc._translate(s, ResultMessage("종합 답변"))
-            s.last_result_at = time.monotonic()               # run() 루프가 하는 일
+            s.last_result_at = time.monotonic()
             return await Orchestrator._end_gate(s)
         assert asyncio.run(go()) is None
 
     def test_followup_wait_is_bounded_by_idle(self, monkeypatch):
-        # 알림 뒤 깨어나지 않는 병리 케이스 — 무활동 상한을 넘기면 놓아준다(무한 대기 방지).
         monkeypatch.setattr(orch_mod, "_NOTIFICATION_FOLLOWUP_SECONDS", 10.0)
         s = _translate_all(AssistantMessage([ToolUseBlock("Agent", "t1")]), started("t1", "a1"),
                            notified("t1", "a1"))
@@ -242,12 +239,12 @@ class TestEndGate:
         """⑤ 알림을 놓쳐도 live 목록 대조로 유예 뒤 마감 — 무한 대기 방지. 유예 전엔 기다린다."""
         monkeypatch.setattr(sub_mod, "_BG_RECONCILE_GRACE_SECONDS", 0.2)
         s = _translate_all(AssistantMessage([ToolUseBlock("Agent", "t1")]), started("t1", "a1"),
-                           changed())                        # live 목록에서 사라짐, 알림 없음
+                           changed())
 
         async def go():
-            first = await Orchestrator._end_gate(s)          # 유예 전 — 아직 기다린다
+            first = await Orchestrator._end_gate(s)
             await asyncio.sleep(0.25)
-            second = await Orchestrator._end_gate(s)         # 유예 후 — 마감
+            second = await Orchestrator._end_gate(s)
             return first, second
         assert asyncio.run(go()) == ("agents", None)
         assert s.turn_agents == {"incomplete": 1}
@@ -274,10 +271,9 @@ def _b1_stream(*, hold_after_result=1.2, deliver_notification=True):
         yield UserMessage([ToolResultBlock("sm1", '{"success":true,"message":"Resuming agent a1"}')])
         yield AssistantMessage([TextBlock(PLACEHOLDER)])
         yield ResultMessage(PLACEHOLDER, num_turns=2)
-        # 여기서 CLI는 살아 있고 서브에이전트가 일한다. 옛 코드는 이 사이에 aclose()했다.
         await asyncio.sleep(hold_after_result)
         if not deliver_notification:
-            await asyncio.sleep(30)                          # 알림이 영영 오지 않는 병리 케이스
+            await asyncio.sleep(30)
             return
         yield SystemMessage("background_tasks_changed", {"tasks": []})
         yield SystemMessage("task_updated", {"task_id": "a1", "patch": {"status": "completed"}})
@@ -291,7 +287,7 @@ def _run_turn(monkeypatch, stream, *, gate=None, synth=None):
     session = _session()
     orc = Orchestrator()
     monkeypatch.setattr(orch_mod, "_SDK_OK", True)
-    monkeypatch.setattr(orch_mod, "query", stream, raising=False)   # SDK 스텁 환경엔 query가 없다
+    monkeypatch.setattr(orch_mod, "query", stream, raising=False)
     monkeypatch.setattr(Orchestrator, "_build_options", lambda self, s: object())
     monkeypatch.setattr(Orchestrator, "_synthesize", synth or (lambda self, s, c, o: _none()))
 
@@ -350,7 +346,7 @@ class TestRunWaitsForNotification:
             yield UserMessage([ToolResultBlock("t1", "Async agent launched successfully.")])
             yield ResultMessage(PLACEHOLDER)
             await asyncio.sleep(0.5)
-            yield SystemMessage("background_tasks_changed", {"tasks": []})   # 사라졌는데 알림 없음
+            yield SystemMessage("background_tasks_changed", {"tasks": []})
             await asyncio.sleep(30)
         s = _run_turn(monkeypatch, fake_query)
         assert _of(s, MT.AGENT_COMPLETE)[0]["response"] == PLACEHOLDER
@@ -361,7 +357,7 @@ class TestRunWaitsForNotification:
         async def fake_query(prompt, options):
             yield AssistantMessage([TextBlock("안녕하세요")])
             yield ResultMessage("안녕하세요")
-            await asyncio.sleep(30)                          # 곧장 끊지 않으면 여기서 30초 걸린다
+            await asyncio.sleep(30)
         import time
         t0 = time.monotonic()
         s = _run_turn(monkeypatch, fake_query)
@@ -384,7 +380,6 @@ class TestResumePreambleResult:
         assert r0 is None and r1 is not None and r1["response"] == "답"
 
     def test_genuinely_empty_answer_is_still_terminal(self):
-        # 모델이 발화한 뒤의 빈 결과나 num_turns≥1은 종전대로 터미널이다(회귀 방어).
         s = _session(); orc = Orchestrator()
 
         async def go():
@@ -433,10 +428,9 @@ class TestSettlementDoesNotOverrideModel:
 
         async def synth(self, session, collected, original):
             captured["collected"] = list(collected)
-            return None                                       # 폴백(원문 이어붙이기)로 떨어뜨린다
+            return None
 
         async def fake_query(prompt, options):
-            # 옛 CLI: Agent ToolResult가 늦게(>ACK) 돌아와 자연 완료로 본문을 싣는다. 알림 없음.
             yield AssistantMessage([ToolUseBlock("Agent", "t1", {"description": "검토"})])
             await asyncio.sleep(_SUBAGENT_ACK_SECONDS + 0.2)
             yield UserMessage([ToolResultBlock("t1", "검토 결과: 발견 3건 …")])

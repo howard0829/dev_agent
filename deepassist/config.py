@@ -65,7 +65,7 @@ def _model_list(name: str) -> list[str]:
     raw = os.getenv(name, "").strip()
     if not raw:
         return []
-    for quote in ("'", '"'):        # 로더가 남긴 바깥 따옴표 한 겹
+    for quote in ("'", '"'):
         if len(raw) >= 2 and raw.startswith(quote) and raw.endswith(quote):
             raw = raw[1:-1].strip()
             break
@@ -74,7 +74,7 @@ def _model_list(name: str) -> list[str]:
     out: list[str] = []
     for item in raw.split(","):
         model = item.strip().strip('"').strip("'").strip()
-        if model and model not in out:      # 중복은 드롭다운에서 같은 줄이 두 번 보일 뿐이다
+        if model and model not in out:
             out.append(model)
     return out
 
@@ -156,7 +156,7 @@ def _auth_mode() -> str:
       LiteLLM에 붙으면 업스트림 인증이 실패한다 — 그때는 `.env`에 `legacy`를 명시해
       되돌린다(docs/adr/0002-byok-auth-split.html §검증 ②).
     """
-    from .llm.env import AUTH_MODE_DEFAULT, AUTH_MODES   # 순환 회피 — 함수 내부 import
+    from .llm.env import AUTH_MODE_DEFAULT, AUTH_MODES
     raw = os.getenv("DEEPASSIST_AUTH_MODE", AUTH_MODE_DEFAULT).strip().lower()
     if raw not in AUTH_MODES:
         logging.getLogger(__name__).warning(
@@ -407,8 +407,6 @@ def _pin_claude_config_dir() -> None:
     """
     stale = os.environ.pop("CLAUDE_CONFIG_DIR", None)
     if stale is not None and os.path.expanduser(stale) != CLAUDE_CONFIG_DIR:
-        # 조용히 삼키지 않는다 — 의도적으로 설정한 사람에게 무시됐다는 사실을 알려야 한다.
-        # (logging 설정 전이지만 WARNING은 lastResort 핸들러로 stderr에 나간다.)
         logging.getLogger(__name__).warning(
             "상속된 CLAUDE_CONFIG_DIR=%r를 무시하고 %s로 고정한다 "
             "(CLI 설정 파일은 표준 위치 <home>/.claude.json 사용)", stale, CLAUDE_CONFIG_DIR)

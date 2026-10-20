@@ -91,11 +91,9 @@
             this.reset();
             this.state.startTime = typeof at === 'number' ? at : Date.now();
             this.container.classList.add('visible');
-            // collapsible wrapper의 visible도 같이 토글 (헤더+본문 표시)
             const section = document.getElementById('progress-section');
             if (section) section.classList.add('visible');
             if (this.timerHandle) clearInterval(this.timerHandle);
-            // ⚠ 여기서 render()를 부르지 말 것 — tick()이어야 한다(tick 주석 참조).
             this.timerHandle = setInterval(() => this.tick(), 1000);
             this.render();
         }
@@ -112,7 +110,7 @@
          */
         tick() {
             const el = this.container.querySelector('[data-role="elapsed"]');
-            if (!el) {            // 아직 한 번도 그리지 않았다 — 이때만 전체 렌더
+            if (!el) {
                 this.render();
                 return;
             }
@@ -158,7 +156,6 @@
             if (activity) this.state.activity = activity;
             if (typeof turn === 'number') this.state.currentTurn = turn;
             if (typeof max_turns === 'number') this.state.maxTurns = max_turns;
-            // LLM 대기 토글 + 호출 카운트 — 서버가 _call_llm 진입 시점에 매번 1회 발송
             if (message && message.includes('LLM 응답 대기')) {
                 this.state.isThinking = true;
                 this.state.activity = 'thinking';
@@ -187,8 +184,6 @@
         /** phase_exit 메시지 처리. duration_seconds로 phase별 누적 시간 표시 가능.
          * 현재는 state 변경 없이 수신만 (향후 phase별 duration 시각화 시 활용). */
         onPhaseExit(_payload) {
-            // 현재는 phase가 끝났음을 알리지만 상태 변경은 다음 phase_enter나 progress_update로
-            // 처리. 단순 수신 + 디버그 로그.
         }
 
         /** progress_update 메시지 처리 — Phase + sub_tasks 계층 */
@@ -233,12 +228,7 @@
         onAgentText(payload) {
             const text = (payload && payload.text) || '';
             this.state.isThinking = false;
-            // 추론 채널은 요약 카드에 올리지 않는다(답변만 요약한다).
             if (payload && payload.channel === 'reasoning') return;
-            // ⚠ 예전엔 여기서 `<think>` 구간을 정규식으로 지웠다. 그런데 채팅 버블은 지우지
-            //   않아(sanitizer가 태그만 제거) **같은 응답이 두 화면에서 다르게 보였다.**
-            //   지금은 서버가 채널로 분리해 보내므로(deepassist/reasoning.py) 여기서 지울
-            //   것이 없다 — 규칙이 서버 한 곳에 있다.
             const clean = text.trim();
             if (!clean) return;
             const lines = clean.split('\n')
@@ -286,15 +276,10 @@
             html.push(this._renderAvatar());
             html.push(this._renderMetricsAndRing());
             if (this.state.isThinking) html.push(this._renderThinkingBubble());
-            // ⚠ 도구 타임라인은 **의도적으로 렌더하지 않는다**(_renderToolTimeline 주석 참조).
-            //   채팅 타임라인의 인라인 카드가 같은 정보를 실행 시점부터 보여주므로 중복이다.
             if (this.state.lastDiff) html.push(this._renderDiffPreview());
             if (this.state.phases.length || this.state.subTasks.length) {
                 html.push(this._renderPhaseProgress());
             }
-            // 답변 요약(행동 요약 카드)은 progress 로그 맨 하단에 — 도구
-            // 타임라인/Phase Progress 사이에 끼면 "답변이 로그 중간에 나온다"는
-            // UX 저하. 최신 답변이 로그의 결말로 읽히도록 마지막에 push.
             if (this.state.lastAgentSummary) html.push(this._renderAgentSummary());
             this.container.innerHTML = html.filter(Boolean).join('');
         }
@@ -517,9 +502,7 @@
         }
 
         reset() {
-            // 삽입 순서 보존 위해 Map 사용. 실행 중 항목만 보관 — value: {name,detail,toolCount,startTime}
             this.agents = new Map();
-            // agent_id → 그 항목의 DOM 행. **행을 재사용하기 위한 캐시**다(render 주석 참조).
             this.rows = new Map();
             if (this.container) this.container.innerHTML = '';
             if (this.timerHandle) { clearInterval(this.timerHandle); this.timerHandle = null; }
@@ -553,7 +536,6 @@
         _ensureTimer() {
             if (this.timerHandle) return;
             this.timerHandle = setInterval(() => {
-                // 실행 중 항목이 없으면 타이머 정지(종료 항목은 이미 제거됨).
                 if (this.agents.size === 0) { this.stop(); return; }
                 this.render();
             }, 1000);
@@ -581,10 +563,8 @@
             const event = p.event || 'progress';
 
             if (event === 'end') {
-                // 종료 — 즉시 로스터에서 제거. 마지막 하나가 끝나면 패널을 감춘다.
                 this.agents.delete(id);
             } else {
-                // start / progress — 실행 중 항목으로 upsert.
                 const a = this.agents.get(id);
                 if (a) {
                     if (p.name) a.name = p.name;
@@ -630,13 +610,11 @@
                 const n = this.agents.size;
                 this.countEl.textContent = n ? `(${n} 실행 중)` : '';
             }
-            // 사라진 항목 제거
             for (const [id, row] of Array.from(this.rows.entries())) {
                 if (this.agents.has(id)) continue;
                 if (row.parentNode) row.parentNode.removeChild(row);
                 this.rows.delete(id);
             }
-            // 남아 있는/새로 들어온 항목 갱신
             for (const [id, a] of this.agents.entries()) {
                 let row = this.rows.get(id);
                 if (!row) {

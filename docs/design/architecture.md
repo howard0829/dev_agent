@@ -288,12 +288,12 @@ options = ClaudeAgentOptions(
 
 이 절은 **"문서로 확정할 수 없고 실제로 돌려봐야 아는 것"** 의 목록이다. 대상은 **우리가 소유하지 않은 계약** — Claude Agent SDK의 메시지 클래스·옵션 kwarg·`@tool` 스키마, Claude Code CLI의 파일 배치 규칙, LiteLLM의 헤더 처리, 재사용 확장 `tool-executor.ts`의 실패 문구다. 우리 코드 안의 계약(`protocol.py` 필드명, `registry.py` 도구 목록)은 여기 해당하지 않는다 — 그건 SSOT를 고치면 끝나는 문제다.
 
-코드에는 `⚠ 검증(§11)` / `§11 미검증`으로 표시한다(2026-10-11 기준 소스·테스트·스코프 문서 35줄, 가장 많은 곳은 `orchestrator.py`·`transcript.py`). 개수는 문서에 고정하지 말고 `grep -rnE '⚠ 검증\(§11\)|§11 미검증' deepassist deepassist-vscode/src rag tests`로 확인한다. ⚠ **`§11`은 아래 번호 매겨진 항목을 가리키는 포인터가 아니라 "이건 외부 계약 가정이다"라는 분류 라벨로 쓰인다.** 실제 인벤토리는 §11.2다.
+코드에는 `⚠ 검증(§11)` / `§11 미검증`으로 표시한다 — **함수 본문에는 주석을 두지 않으므로**(2026-10-19) 마커는 모듈 머리말·docstring·스코프 `CLAUDE.md`에만 남고, 가정 하나하나는 §11.2가 심볼 이름으로 가리킨다. 개수는 문서에 고정하지 말고 `grep -rnE '⚠ 검증\(§11\)|§11 미검증' deepassist deepassist-vscode/src rag tests`로 확인한다. ⚠ **`§11`은 아래 번호 매겨진 항목을 가리키는 포인터가 아니라 "이건 외부 계약 가정이다"라는 분류 라벨로 쓰인다.** 실제 인벤토리는 §11.2다.
 
 ### 11.1 §11 항목을 다루는 규칙
 
 1. **방어적으로 접근한다.** `isinstance` 대신 `type(msg).__name__`, 필드는 `getattr(…, default)`, 블록 판별은 클래스명 **또는** `.type` 둘 다 본다(`orchestrator._translate`). SDK가 클래스를 옮기거나 필드명을 바꿔도 조용히 죽지 않기 위함이다 — **이 패턴을 유지할 것.**
-2. **가정에는 마커를 남긴다.** 마커 없는 가정은 다음 사람에게 *확정된 계약*으로 읽힌다.
+2. **가정에는 마커를 남긴다** — 함수 밖(모듈 머리말·docstring)에, 그리고 §11.2 표에 심볼 이름으로. 마커 없는 가정은 다음 사람에게 *확정된 계약*으로 읽힌다.
 3. **틀렸을 때 조용히 넘어가지 않는다 — 제어흐름은 그대로 두고 경고로 관측한다.** 예: 예상 밖 `ResultMessage.subtype`은 WARNING만 남기고 종료 처리를 유지한다(종료를 subtype으로 게이팅하면 `a10ba9a`가 고친 '턴 미종료 freeze'가 재발한다). 산출물 폴백이 0건이면 그 사실을 WARNING으로 남긴다. **삼켜서 조용하게 만드는 것은 `CLAUDE.md` 최우선 원칙("회피·은폐 금지") 위반이다.**
 4. **해소는 실측 또는 테스트 고정으로만.** 스텁에 기댄 통과는 **가짜 통과**다(`tests/conftest.py`의 SDK 스텁은 import를 통과시키는 용도일 뿐 — 그 위에서 `@tool` 스키마를 "검증"하지 말 것). 해소하면 이 절에서 §11.4로 옮기고 코드 마커를 지운다.
 5. **미검증 가정 위에 강제를 쌓지 마라.** 프롬프트로 "반드시 이 인자를 넣어라"라고 지시했다가 그 인자가 실재하지 않아 도구 호출이 통째로 실패한 전례가 있다(`memory/trouble_shootings/orchestration.md`). 방어는 하되 강요는 하지 않는다.
@@ -302,21 +302,21 @@ options = ClaudeAgentOptions(
 
 | 분류 | 가정 | 마커 | 틀리면 나타나는 증상 | 현재 안전망 |
 |---|---|---|---|---|
-| **SDK 메시지** | `ResultMessage`에는 `parent_tool_use_id`가 **없다**(Assistant/UserMessage와 달리) | `orchestrator.py` `_translate` `[P3]` | 서브에이전트발 결과를 메인 턴 종료로 오인 → 조기 종료 | `_end_gate`(위임 왕복 · 서브에이전트 · 알림 뒤 후속 턴 대기) + 첫 터미널 결과 유지, 후속은 `collected`에 덧붙임 |
-| | 종결 `subtype` = `success`/`error_max_turns`/`error_during_execution` | `_TERMINAL_RESULT_SUBTYPES` `[L-1]` | 종료 판정이 흔들림 | 예상 밖 값은 **WARNING만** 남기고 break 유지 |
+| **SDK 메시지** | `ResultMessage`에는 `parent_tool_use_id`가 **없다**(Assistant/UserMessage와 달리) | `orchestrator.py` `_translate`(ResultMessage 분기) | 서브에이전트발 결과를 메인 턴 종료로 오인 → 조기 종료 | `_end_gate`(위임 왕복 · 서브에이전트 · 알림 뒤 후속 턴 대기) + 첫 터미널 결과 유지, 후속은 `collected`에 덧붙임 |
+| | 종결 `subtype` = `success`/`error_max_turns`/`error_during_execution` | `_TERMINAL_RESULT_SUBTYPES` · `_translate`의 subtype 분기 | 종료 판정이 흔들림 | 예상 밖 값은 **WARNING만** 남기고 break 유지 |
 | | `session_id` 필드명 | `_translate` 상단 | 트랜스크립트 회수·`resume` 실패 | 메시지 종류와 무관하게 상단에서 1회 수집, 미관측 시 WARNING |
-| | `ToolResult.content` 형태가 SDK 버전마다 다름 | `_stringify_tool_result` | 도구 결과 직렬화 실패 | 문자열/리스트/객체 다형 처리 |
-| | 토큰 스트리밍(`include_partial_messages=True`) 시 늘어나는 메시지 종류 | `_build_options` · `_translate`의 `StreamEvent` 분기 | 델타가 화면에 안 뜨거나 완결본과 겹쳐 두 번 보임 | **미분류 이벤트·델타 종류를 턴당 1회 INFO로 관측**(설계안 D7) + 되돌리기 노브(`DEEPASSIST_STREAM_PARTIAL=0`). 중복은 "델타로 나간 블록은 완결본에서 재전송 안 함" 규칙이 흡수한다 |
+| | `ToolResult.content` 형태가 SDK 버전마다 다름 | `_stringify_tool_result` | 도구 결과 직렬화 실패 | 문자열/리스트/객체 다형 처리. 블록 객체는 `getattr(…, None)`의 참/거짓이 아니라 **`hasattr`**로 판정한다 — 빈 `TextBlock`은 falsy라 참/거짓 판정이면 repr 폴백으로 새어 `<TextBlock object at 0x…>`가 답변에 실린다 |
+| | 토큰 스트리밍(`include_partial_messages=True`) 시 늘어나는 메시지 종류 | `_build_options` · `_translate`의 `StreamEvent` 분기 | 델타가 화면에 안 뜨거나 완결본과 겹쳐 두 번 보임 | **미분류 이벤트·델타 종류를 턴당 1회 INFO로 관측**(설계안 D7) + 되돌리기 노브(`DEEPASSIST_STREAM_PARTIAL=0`). 중복은 "델타로 나간 블록은 완결본에서 재전송 안 함" 규칙이 흡수한다. 실측 순서는 델타 → `content_block_stop` → 완결 `AssistantMessage` → 메시지 경계 — `AgentTextEmitter.message_done()`이 완결 블록보다 먼저 불리면 블록 카운터가 초기화되어 중복 억제가 풀린다(`tests/test_text_stream.py`) |
 | **서브에이전트** | 스폰/회수 도구명이 `Task*`·`Agent*` **두 계열**(v2.1.63 개명) | `subagent.py`의 `_SUBAGENT_TOOL_NAMES` · `_SUBAGENT_HARVEST_TOOLS` | 회수 도구 미승인 → 모델이 결과를 못 읽고 예고문으로 턴 종료 | **양쪽 이름을 모두 등재**(없는 이름은 무해). 스폰·조회·수확·중단을 **한 세트로** 승인 |
 | | 백그라운드 스폰은 완료를 ToolResult로 보고하지 않는다(ack만 0.0s) | `subagent.py` `is_background_ack` · `_SUBAGENT_ACK_SECONDS` | ack를 완료로 세어 에이전트가 턴과 함께 죽음 | ack 판정은 task_started 바인딩·CLI 문구·소요시간을 함께 본다. 완료는 `task_notification`으로 받고(`note_task_terminal`), 놓친 항목은 `reconcile_missing_agents`가 유예 뒤 마감. drain 예산(무활동 창·절대 상한) |
-| | SDK가 `aclose()` 이후에도 살아 도구를 부를 수 있다 | `tools/delegated.py` `turn_done` 가드 | 사용자 PC에서 아무도 읽지 않을 작업이 계속 돎 | 턴 종료 후 위임 요청은 클라로 보내지 않고 서버에서 차단 |
+| | SDK가 `aclose()` 이후에도 살아 도구를 부를 수 있다 | `tools/delegated.py` `turn_done` 가드 | 사용자 PC에서 아무도 읽지 않을 작업이 계속 돎 | 턴 종료 후 위임 요청은 클라로 보내지 않고 서버에서 차단. `subagent._begin_subagent`도 턴 종료 통지 후의 스폰 관측을 WARNING으로 남긴다(`_delegate`의 경고와 짝) — 둘이 없으면 "답변 출력 후 서브에이전트 실행"은 UI 착시로 판정한다 |
 | **`@tool` 스키마** | 단순 dict 스키마를 SDK가 **모든 키 required**로 펼친다(`_build_schema`) | `tools/registry.py` `_optional_path_schema` | 선택 인자를 생략한 정상 호출이 `'path' is a required property`로 거부(실측 2026-08-07) | JSON Schema를 직접 기술 + `tests/test_tool_schema.py`가 **required 목록을 값으로 고정** |
 | **승인 게이트**<br>(미완 골격) | `can_use_tool` 콜백 시그니처·반환 타입, 그리고 동작 3조건(스트리밍 입력 + `PreToolUse` keep-alive 훅 + 대상 도구를 `allowed_tools`에서 제외) | `_make_can_use_tool` · `hooks.keepalive_pre_tool_use` · `_as_user_stream` | 게이트 무동작 또는 턴 전체 실패 | **기본 비활성** — `DEEPASSIST_APPROVAL_TOOLS`가 비면 콜백·훅 미부착으로 경로 전체를 건너뛴다. 2026-10-11 실 CLI(2.1.294)·SDK(0.2.165)로 3조건에서 콜백이 불리고 승인·거부·무응답(거부 + `approval_resolved`)이 동작함을 확인 — 요청 payload는 카드 계약(`approval_request_payload`). SDK·CLI를 올리면 다시 확인 |
 | **SDK 훅** | 훅 콜백 시그니처 `(input_data, tool_use_id, context)`와 반환 형태 · `UserPromptSubmit`의 `additionalContext`는 슬래시 디스패치를 깨지 않고 그 턴의 메시지에 실린다 · CLI는 이어가는 세션에서 첫 턴의 시스템 프롬프트를 기록에서 다시 쓴다 | `hooks.py` 머리말 · `_build_options` | 복원 뒤 중단 안내가 모델에 닿지 않아, 모델이 상태 확인 없이 같은 수정을 다시 적용 | SDK 0.2.165 · CLI 2.1.294 실측(새 세션 · resume · 스트리밍 입력). 조립 형태는 `tests/test_sdk_hooks.py`가 고정 · 실을 것이 없으면 `hooks` 키 자체를 넣지 않는다 |
 | **스킬 `plugins`** | `plugins` kwarg와 `{"type": "local", "path"}` 형태(CLI `--plugin-dir`) | `_build_options` · `skills.py`의 필드 존재 확인 | 스킬 턴이 플러그인 없이 나가 슬래시가 평문으로 모델에 간다(오류 없음) | SDK 0.2.165 실측. 기동 때 `ClaudeAgentOptions`에 필드가 없으면 스킬 기능을 끈다(`build_catalog`) · `SystemMessage(init)`의 로드 목록과 대조해 WARNING |
 | **CLI 파일 배치** | 설정 디렉토리 기본값 = `join(homedir(), ".claude")` | `config.CLAUDE_CONFIG_DIR` | 트랜스크립트·스풀 회수가 조용히 빗나감 | **회수 0건이 이어지면 여기부터 의심.** `CLAUDE_CONFIG_DIR`는 노브를 두지 않고 import 시점에 상속값을 제거 |
 | | `projects/<cwd 슬러그>` 슬러그 생성 규칙 | `deepassist/ws/CLAUDE.md` | 경로 재구성이 빗나감 | 슬러그를 **재구성하지 않는다** — 세션 id(uuid)로 찾아 지운다 |
-| | 트랜스크립트 jsonl의 서브에이전트 레이아웃 2종(자기 세션 파일 / 부모 파일에 `isSidechain: true` 혼재) | `_read_transcript_outputs` | 산출물 디스크 폴백이 0건 | **두 레이아웃 모두 지원** + 0건이면 WARNING |
+| | 트랜스크립트 jsonl의 서브에이전트 레이아웃 3종(① 자기 세션 파일 / ② 부모 파일에 `isSidechain: true` 혼재 / ③ `<메인sid>/subagents/agent-<taskId>.jsonl`, CLI 2.1.27x) | `_read_transcript_outputs` | 산출물 디스크 폴백이 0건 또는 같은 산출물이 두 번 실림 | **세 레이아웃 모두 지원** + 0건이면 WARNING. `tasks/<taskId>.output`은 ③으로의 심링크라 따로 읽지 않고, ②는 ①이 0건일 때만 본다(중복 적재 방지) |
 | | 세션 id가 실려 오는 키 이름(`sessionId`/`session_id`/`agentSessionId`/`agent_session_id`) | `_SID_KEYS` | 서브에이전트 트랜스크립트가 회수 대상에서 누락 | 후보 4종 전부 스캔(깊이 상한으로 폭주만 차단) |
 | **클라 계약** | `config.CLIENT_TOOL_NAME`의 값이 재사용 확장 `tool-executor`의 `case` 이름과 일치 | `config.py` | 도구가 통째로 실패 | `tools/registry.py` SSOT. 확장 수정 시 **version 상향 필수**(미상향 배포는 "알 수 없는 도구"로 나타난다) |
 | | Windows 영문 로케일의 실패 문구(`is not recognized as …`) | `tool-executor.ts` `EXIT1_FAILURE_SIGNATURES` | `exit 1` 분류 누락 | 매치 실패 시 **종전 동작(success) 유지** — 오분류보다 안전한 방향 |

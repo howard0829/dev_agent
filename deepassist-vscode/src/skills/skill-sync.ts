@@ -131,7 +131,7 @@ export class SkillsState {
             this.log(`내 스킬 폴더를 읽지 못했습니다: ${e instanceof Error ? e.message : String(e)}`);
             local = [];
         }
-        if (gen !== this.gen) return;                  // 더 새 읽기가 있거나 연결이 바뀌었다 — 그쪽이 보낸다
+        if (gen !== this.gen) return;
         this.local = local;
         const send: { name: string; content: string }[] = [];
         this.localErrors = new Map();
@@ -146,7 +146,6 @@ export class SkillsState {
             }
         }
         if (this.connected && this.accepted) {
-            // 프레임 상한 — 규칙상 넘을 수 없지만(개수 × 크기 × 2) 보내기 전에 한 번 더 본다(S24).
             const bytes = utf8Bytes(JSON.stringify(send));
             const cap = this.limits.maxCount * this.limits.maxBytes * 2 + 64 * 1024;
             if (bytes > cap) {

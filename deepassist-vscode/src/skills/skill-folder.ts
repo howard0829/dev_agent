@@ -60,7 +60,7 @@ export async function readSkills(dir: string, limits: SkillLimits): Promise<Loca
     const out: LocalSkill[] = [];
     for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
         if (out.length >= SCAN_MAX) break;
-        if (e.name.startsWith('.') || !e.isDirectory()) continue;      // 심볼릭 링크는 isDirectory()가 거짓이다
+        if (e.name.startsWith('.') || !e.isDirectory()) continue;
         const file = path.join(dir, e.name, 'SKILL.md');
         let st: fs.Stats;
         try {
@@ -112,7 +112,7 @@ export async function createSkill(dir: string, name: string, description: string
     if (!NAME_RE.test(name)) throw new Error('스킬 이름 형식이 맞지 않습니다');
     const sdir = path.join(dir, name);
     await fs.promises.mkdir(dir, { recursive: true });
-    await fs.promises.mkdir(sdir);                                     // 이미 있으면 EEXIST
+    await fs.promises.mkdir(sdir);
     const file = path.join(sdir, 'SKILL.md');
     await fs.promises.writeFile(file, template(name, description), { encoding: 'utf8', flag: 'wx' });
     return file;

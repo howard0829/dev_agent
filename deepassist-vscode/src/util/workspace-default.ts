@@ -29,9 +29,6 @@ export function resolveWorkspace(): string {
     const fallback = path.join(os.homedir(), DEFAULT_DIR_NAME);
     try {
         fs.mkdirSync(fallback, { recursive: true });
-    } catch (_) {
-        // 권한 등으로 실패해도 경로 자체는 반환 — 후속 도구 호출이 같은 위치에서
-        // 다시 시도하면서 적절한 에러 메시지를 사용자에게 보여줌
-    }
+    } catch (_) {}
     return fallback;
 }

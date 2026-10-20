@@ -35,7 +35,7 @@ def _publish(tmp_path, *, body: bytes = b"vsix-bytes", **overrides):
     }
     manifest.update(overrides)
     for key, value in list(manifest.items()):
-        if value is None:                   # None → 그 키를 아예 뺀다
+        if value is None:
             del manifest[key]
     (tmp_path / client_dist.MANIFEST_NAME).write_text(
         json.dumps(manifest), encoding="utf-8")
@@ -169,7 +169,6 @@ def test_update_payload_carries_manifest_path(tmp_path):
     _publish(tmp_path)
     payload = client_dist.update_payload(client_dist.read_manifest(tmp_path))
     assert payload["manifest_path"] == client_dist.MANIFEST_PATH
-    # 호스트는 주지 않는다 — download_path와 같은 이유(임의 호스트 유도 차단).
     assert "://" not in payload["manifest_path"]
 
 
@@ -184,7 +183,6 @@ def test_paths_match_actual_routes():
     """
     src = (Path(__file__).resolve().parents[1] / "deepassist" / "main.py").read_text("utf-8")
     for path in (client_dist.MANIFEST_PATH, client_dist.DOWNLOAD_PATH):
-        # ⚠ `in src`를 그대로 assert하면 실패 출력에 main.py 전문이 실린다 — 판정만 남긴다.
         declared = f'@app.get("{path}")' in src
         assert declared, f"main.py에 {path} 라우트가 없다"
 

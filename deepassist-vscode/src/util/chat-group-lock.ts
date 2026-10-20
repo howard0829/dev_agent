@@ -74,7 +74,6 @@ export class ChatGroupLock {
         const check = () => this.run(() => this.observe(panel));
         this.subs = [
             panel.onDidChangeViewState(check),
-            // 탭 목록이 늦게 따라오는 경우(생성 직후)에도 놓치지 않도록 목록 변화에서도 본다.
             tabs.onDidChangeTabs(check),
             tabs.onDidChangeTabGroups(check),
             panel.onDidDispose(() => this.run(() => this.onDisposed(panel))),
@@ -102,17 +101,16 @@ export class ChatGroupLock {
             if (old) await this.unlock(old, '채팅이 다른 그룹으로 옮겨짐');
         }
         const active = vscode.window.tabGroups.activeTabGroup;
-        if (!active || !isChatTab(active.activeTab)) return;   // panel.active는 믿지 않는다(위 실측)
+        if (!active || !isChatTab(active.activeTab)) return;
         if (this.locked === active) return;
         this.home = active;
         this.locked = active;
-        // 인자 없음 = 활성 그룹. 바로 위에서 활성 그룹의 활성 탭이 채팅임을 확인했다.
         await this.exec(LOCK);
         this.log(`채팅 그룹 잠금 — 컬럼 ${active.viewColumn}`);
     }
 
     private async onDisposed(panel: vscode.WebviewPanel): Promise<void> {
-        if (panel !== this.current) return;   // 교체된 옛 패널 — 새 패널이 이어받는다
+        if (panel !== this.current) return;
         this.disposeSubs();
         this.current = undefined;
         this.locked = undefined;
@@ -129,14 +127,13 @@ export class ChatGroupLock {
             return;
         }
         if (!vscode.window.tabGroups.all.includes(group)) return;
-        if (willClose(group)) return;              // 빈 그룹 — 곧 사라지고 잠금도 함께 사라진다
+        if (willClose(group)) return;
         const uri = uniqueUri(group);
         if (uri) {
-            await this.exec(UNLOCK, uri);           // 그 파일이 열린 그룹을 가리킨다 — 포커스 무변경
+            await this.exec(UNLOCK, uri);
             this.log(`채팅 그룹 잠금 해제(${why}) — 컬럼 ${group.viewColumn}`);
             return;
         }
-        // 다른 그룹에 없는 파일 탭이 없다(다른 webview·터미널만 남음, 또는 빈 그룹) — 포커스 우회.
         const prev = vscode.window.tabGroups.activeTabGroup;
         if (prev !== group && !(await focusColumn(group.viewColumn))) {
             this.log(`채팅 그룹 잠금 해제 불가(${why}) — 컬럼 ${group.viewColumn}로 포커스를 옮길 ` +

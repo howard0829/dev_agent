@@ -35,7 +35,6 @@ _ROOT = Path(__file__).resolve().parent.parent
 
 def test_rejects_only_when_emp_no_is_missing():
     assert handler.identity_rejection({"emp_no": "12345"}) is None
-    # 조회 실패·이름 없음은 거절 사유가 아니다.
     assert handler.identity_rejection({"emp_no": "12345", "status": "lookup-failed",
                                        "detail": "timeout"}) is None
     assert handler.identity_rejection({}) is not None

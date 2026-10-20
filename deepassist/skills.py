@@ -102,16 +102,15 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str] | None:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if ":" not in line or line[:1].isspace():
-            return None                 # 중첩·여러 줄 값 — 지원하지 않는 형식
+            return None
         key, _, value = line.partition(":")
         value = value.strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
         else:
-            # YAML처럼 ` #` 뒤는 주석이다 — CLI는 진짜 YAML로 읽으므로 같게 읽어야 이름 대조가 갈리지 않는다.
             value = re.split(r"\s+#", value, maxsplit=1)[0].rstrip()
         fm[key.strip()] = value
-    return None                         # 닫는 --- 없음
+    return None
 
 
 def _truthy(v: str | None) -> bool:
@@ -452,7 +451,7 @@ def acquire_root_lock(root: str):
     """
     try:
         import fcntl
-    except ImportError:                       # POSIX가 아니다 — 확인할 수 없으면 sweep하지 않는다
+    except ImportError:
         return None
     os.makedirs(root, mode=0o700, exist_ok=True)
     fh = open(os.path.join(root, _ROOT_LOCK_NAME), "a+")
@@ -491,12 +490,10 @@ class SkillCatalog:
         self._result = ScanResult()
         self._visible: tuple[SkillMeta, ...] = ()
         self._scanned_at = 0.0
-        # 설치 SDK에 `plugins` 필드가 있는가 — 기동 시 `main.lifespan`이 정한다(None = 아직 모름).
         self.plugins_supported: bool | None = None
-        # 내 스킬 세션 사본 루트(None = 내 스킬 꺼짐)와 동기화 상한(크기 B, 개수) — 기동 시 `build_catalog`가 정한다.
         self.user_root: str | None = None
         self.user_limits: tuple[int, int] = (64 * 1024, 50)
-        self._root_lock = None                 # 루트 인스턴스 잠금(쥐었으면 sweep했다) — 프로세스 수명 동안
+        self._root_lock = None
 
     def refresh(self) -> bool:
         """mtime이 바뀌었으면 다시 읽는다. 다시 읽었으면 True. 파일 IO — 루프 밖에서."""
@@ -618,7 +615,7 @@ async def _prepare_user_root(catalog: SkillCatalog) -> None:
                        "전용 빈 폴더를 지정할 것", root, problem)
         return
     if not catalog.enabled:
-        return                               # 스킬 기능 자체가 꺼짐 — 사유는 build_catalog가 남긴다
+        return
     try:
         catalog._root_lock = await asyncio.to_thread(acquire_root_lock, root)
     except Exception:  # noqa: BLE001 — 루트를 만들 수 없으면 내 스킬을 켜지 않는다

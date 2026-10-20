@@ -60,5 +60,5 @@ def test_prompt_context_fires_once_per_hook():
     first, second = _call(m, {"prompt": "a"}), _call(m, {"prompt": "b"})
     assert first["hookSpecificOutput"]["additionalContext"] == "안내"
     assert second == {}
-    fresh = build_hooks(approval_gate=False, prompt_context="안내")   # 턴마다 새로 조립 — 다음 턴에는 다시 1회
+    fresh = build_hooks(approval_gate=False, prompt_context="안내")
     assert _call(fresh["UserPromptSubmit"][0], {})["hookSpecificOutput"]["additionalContext"] == "안내"

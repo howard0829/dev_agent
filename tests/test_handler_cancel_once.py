@@ -40,7 +40,7 @@ class CleanupOrchestrator:
             await asyncio.sleep(30)
         finally:
             try:
-                await asyncio.sleep(0.2)           # aclose() — CLI 종료를 기다리는 자리
+                await asyncio.sleep(0.2)
                 CleanupOrchestrator.cleaned.append(True)
             except asyncio.CancelledError:
                 CleanupOrchestrator.cleaned.append(False)
@@ -66,8 +66,8 @@ def test_stop_then_disconnect_does_not_cut_cleanup(wired):
         ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "hi"}})
         await asyncio.sleep(0.05)
         ws.inbox.put_nowait({"type": MT.STOP_REQUEST, "payload": {}})
-        await asyncio.sleep(0.05)                # 중지된 턴이 정리(aclose)를 기다리는 중에
-        ws.inbox.put_nowait(None)                # 연결 종료(재연결 버튼)
+        await asyncio.sleep(0.05)
+        ws.inbox.put_nowait(None)
         await asyncio.wait_for(task, 5)
 
     asyncio.run(main())
@@ -83,7 +83,6 @@ def test_eviction_does_not_cut_cleanup(wired):
         ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "hi"}})
         await asyncio.sleep(0.05)
         assert registry.owner_of(SID) is not None
-        # 같은 사번의 다른 연결이 이 세션을 복원한다 — 옛 연결(턴 실행 중)을 퇴거한다.
         registry.attach("conn-b", lambda: None, "E1")
         why = await registry.evict(SID, "conn-b", 5)
         assert why == ""

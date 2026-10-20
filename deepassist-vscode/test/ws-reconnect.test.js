@@ -25,7 +25,6 @@ function failingWs() {
     class FakeWS {
         constructor(url, opts) {
             made.push({ url, opts });
-            // 핸들러는 생성자 **뒤에** 붙는다 — 한 틱 미뤄서 실패를 알린다.
             setImmediate(() => {
                 this.onerror?.({ error: { code: 'ECONNREFUSED', message: 'connect ECONNREFUSED' } });
                 this.onclose?.();
@@ -41,9 +40,6 @@ function failingWs() {
 const flush = () => new Promise((r) => setImmediate(r));
 
 async function setup(t, relPath = 'connection/ws-client.ts') {
-    // ⚠ ws-client는 시도마다 console.log를 찍는다. node:test는 자식 프로세스의 stdout에
-    //   결과 프로토콜을 싣는데, 그 사이에 평문이 끼면 러너가 "Unable to deserialize cloned
-    //   data"로 죽는다(간헐 — 실측 6회 중 5회). 테스트 안에서는 조용히 시킨다.
     t.mock.method(console, 'log', () => {});
     const { FakeWS, made } = failingWs();
     const { mod, vscode } = loadTs(relPath, { ws: FakeWS });

@@ -79,7 +79,6 @@ async def _loop_lag_monitor(interval: float, warn: float) -> None:
         lag = loop.time() - t0 - interval
         if lag <= warn:
             continue
-        # 최악값을 갱신할 때만 경고 수위를 올린다 — 같은 정체가 매 tick 반복돼도 시끄럽지 않게.
         if lag > worst:
             worst = lag
             logger.warning(
@@ -95,31 +94,17 @@ async def lifespan(app: FastAPI):
     logger.info(
         f"DeepAssist 시작 (port={config.DEEPASSIST_PORT}, model={config.DEEPASSIST_MODEL}, "
         f"base_url={config.ANTHROPIC_BASE_URL})")
-    # 설치된 SDK 버전은 **백그라운드 서브에이전트 완료 경로의 전제**다(`subagent.py` "SDK 버전 전제").
-    # 코드가 맞아도 설치본이 0.2.127 미만이면 2026-09-16 증상이 그대로 재발하므로, 기동 때 한 번
-    # 남기고 전제 미달이면 WARNING으로 올린다. 값은 app.state에 두어 /api/health가 그대로 돌려준다
-    # (SDK를 import하지 않고 배포판 메타데이터만 읽는다 — 미설치여도 부팅은 계속된다).
     app.state.sdk_version = installed_sdk_version()
     sdk_warning = sdk_version_warning(app.state.sdk_version)
     if sdk_warning:
         logger.warning("%s", sdk_warning)
     else:
         logger.info("claude-agent-sdk %s (서브에이전트 완료 알림 경로 전제 충족)", app.state.sdk_version)
-    # 이전 실행이 비정상 종료했거나 회수를 보류한 세션 작업 디렉토리 정리.
-    # 기동 시점엔 살아있는 세션이 없으므로 남은 것은 전부 잔여물이다(단일 인스턴스 전제).
     prune_agent_cwd()
-    # 부하 게이지는 **프로세스 1개당 1개**이고 app.state가 소유한다 — 모듈 수준 가변 상태를
-    # 만들지 않기 위함(`deepassist/CLAUDE.md`). WSHandler는 생성자로 받아 쓴다.
     app.state.load = ServerLoad()
-    # 접속 로그 반복 억제기도 같은 취급 — 접속을 가로질러 세므로 세션에 둘 수 없다.
     app.state.access_log = RepeatSuppressor()
-    # 세션 id의 소유 연결 — 복원이 옛 연결을 퇴거하고 정리를 기다리는 근거(세션 기록 설계 D6).
     app.state.registry = SessionRegistry()
-    # 비정상 종료로 남은 세션 기록·복원 임시 파일 정리(설계 O5) — 같은 AGENT_CWD를 쓰는 인스턴스는 하나라는
-    # 전제를 .env.sample에 적었다. SDK import가 있어 스레드에서.
-    # 인스턴스 잠금(모든 인스턴스) + 잠금을 쥐고 복원이 켜졌을 때만 기동 정리 — `transcript_restore.prepare_at_startup`.
     app.state.instance_lock = await transcript_restore.prepare_at_startup(installed_sdk_version() or "없음")
-    # 운영자 기본 스킬 카탈로그(설계 skills-ui.html §09) — 프로세스 단위라 app.state가 소유하고 handler에 주입한다.
     app.state.skill_catalog = await build_catalog()
     asyncio.get_running_loop().set_exception_handler(_loop_exception_handler)
     lag_task: asyncio.Task | None = None
@@ -129,15 +114,14 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        # ⚠ 감시 태스크가 종료를 막지 않게 확실히 회수한다 — 방치하면 GC가 트레이스백을 뱉는다.
         if lag_task is not None:
             lag_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await lag_task
-        if app.state.instance_lock is not None:      # 프로세스 종료로도 풀리지만 명시적으로 놓는다
+        if app.state.instance_lock is not None:
             with contextlib.suppress(OSError):
                 app.state.instance_lock.close()
-        app.state.skill_catalog.close()              # 내 스킬 루트 잠금
+        app.state.skill_catalog.close()
         logger.info("DeepAssist 종료")
 
 
@@ -164,21 +148,13 @@ async def health():
         "status": "ok",
         "service": "DeepAssist",
         "version": __version__,
-        # 설치 SDK 버전 — 서브에이전트 완료 알림 경로의 전제(0.2.127+)를 서버에 붙지 않고 확인한다.
-        # 미설치면 빈 문자열. ⚠ 필드 추가만(구버전 클라는 모르는 필드를 무시한다).
         "sdk_version": getattr(app.state, "sdk_version", ""),
         "model": config.DEEPASSIST_MODEL,
         "anthropic_base_url": config.ANTHROPIC_BASE_URL,
-        # 인증 모드는 진단에 유용하다(어느 경로로 나가는지). ⚠ 키 자체는 절대 노출하지 말 것.
         "auth_mode": config.AUTH_MODE,
-        # 끊김 진단용 — 어느 keepalive 계층이 무슨 값으로 도는지 서버에 붙지 않고도 확인한다.
         "ws_ping_interval": config.WS_PING_INTERVAL,
         "ws_ping_timeout": config.WS_PING_TIMEOUT,
-        # 부하 — 위 값들이 **설정**이라면 이쪽은 **실측**이다. 워크스테이션 1대에 모든
-        # 사용자가 타므로 "몇 명까지 초대해도 되는가"의 근거가 여기서 나온다.
-        # ⚠ 재기동하면 0으로 돌아간다. 영속 통계는 auth-and-analytics.md 티어 1 소관.
         "load": app.state.load.snapshot(),
-        # 기본 스킬 — 캐시 요약만(IO 없음 · 본문 없음). 폴더 안의 변경은 다음 접속의 재스캔부터 반영된다.
         "skills": app.state.skill_catalog.health(),
     }
 
@@ -213,29 +189,16 @@ async def client_download():
 def main() -> None:
     import uvicorn
     logging.basicConfig(
-        # ⚠ 폴백은 config의 기본값과 같아야 한다 — 오타(`WARN` 등)로 여기 떨어졌을 때
-        #   의도보다 시끄러워지면 "기본이 WARNING"이라는 문서가 거짓말이 된다.
         level=getattr(logging, config.LOG_LEVEL, logging.WARNING),
         format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
     )
-    # 접속 한 줄(누가 붙었나)만 기본 레벨과 무관하게 보이게 한다.
-    # ⚠ 이 한 줄이 없으면 **아무것도 안 보인다**: 기본 LOG_LEVEL이 WARNING이라 `deepassist.*`의
-    #   INFO는 억제되는데, uvicorn은 자기 log_config로 INFO를 켜 두기 때문에 `connection open`만
-    #   보인다. 전체를 INFO로 올리지 않는 이유는 그러면 진짜 경고가 묻히기 때문이다
-    #   (`ws/handler.py`의 `_log_client_version` 주석과 같은 판단).
-    # ⚠ 접속 로그를 끄고 싶으면 이 레벨을 올리는 것이 아니라 클라가 헤더를 안 보내게 해야 한다
-    #   (`.env`의 `GTAS_DIRECTORY_URL`을 비우면 이름·부서 없이 사번만 남는다).
     logging.getLogger("deepassist.ws.access").setLevel(logging.INFO)
-    # ⚠ ws_ping_* 를 **명시**한다. uvicorn 기본값(20s/20s)은 코드 어디에도 보이지 않아,
-    #   "턴 중간에 끊긴다"의 원인이 이 계층인지 아무도 의심하지 못했다(config 주석 참조).
-    #   0이면 None으로 넘겨 해당 계층을 끈다(진단 전용).
     uvicorn.run(
         app,
         host=config.DEEPASSIST_HOST,
         port=config.DEEPASSIST_PORT,
         ws_ping_interval=config.WS_PING_INTERVAL or None,
         ws_ping_timeout=config.WS_PING_TIMEOUT or None,
-        # 수신 프레임 상한 — 프레임워크 기본값(16MB)을 명시만 한다(세션 기록 동기화 설계 §07).
         ws_max_size=config.WS_MAX_SIZE,
     )
 

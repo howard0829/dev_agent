@@ -87,8 +87,8 @@ def test_counters_are_per_session():
     """다중 클라이언트 — 다른 세션의 같은 검색은 반복이 아니다(상태는 Session 소유, 모듈 전역 금지)."""
     a, b = make_session([MISS, MISS]), make_session([MISS, MISS])
     run(a, "grep", {"pattern": "foo"})
-    assert REPEAT not in run(b, "grep", {"pattern": "foo"})      # b의 첫 호출
-    assert REPEAT in run(a, "grep", {"pattern": "foo"})          # a의 두 번째
+    assert REPEAT not in run(b, "grep", {"pattern": "foo"})
+    assert REPEAT in run(a, "grep", {"pattern": "foo"})
     assert b.turn_repeat_calls != a.turn_repeat_calls
 
 
@@ -133,7 +133,7 @@ def test_a_hit_resets_the_empty_streak():
     session = make_session([MISS, MISS, HIT, MISS])
     for p in ("a", "b"):
         run(session, "grep", {"pattern": p})
-    run(session, "grep", {"pattern": "c"})                    # 결과 있음 → 연속 끊김
+    run(session, "grep", {"pattern": "c"})
     assert STREAK not in run(session, "grep", {"pattern": "d"})
 
 

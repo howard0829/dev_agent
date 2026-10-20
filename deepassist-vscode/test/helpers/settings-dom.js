@@ -20,7 +20,6 @@ function loadSettings() {
         .replace(/<script src="\{\{[A-Z_]+\}\}"><\/script>/g, '')
         .replace(/<link rel="stylesheet" href="\{\{[A-Z_]+\}\}">/g, '');
 
-    // ⚠ 핸들러 안의 예외를 jsdom이 삼키므로 모아 두고 단언할 수 있게 노출한다.
     const errors = [];
     const virtualConsole = new VirtualConsole();
     virtualConsole.forwardTo(console);
@@ -39,17 +38,14 @@ function loadSettings() {
 
     dom.window.eval(fs.readFileSync(path.join(SETTINGS, 'main.js'), 'utf8'));
 
-    /** 확장 → webview 메시지 1건. */
     function send(type, payload) {
         window.dispatchEvent(new window.MessageEvent('message', { data: { type, payload } }));
     }
 
     const $ = (id) => window.document.getElementById(id);
-    /** 표시 여부 — main.js가 `style.display`로만 감춘다(레이아웃은 jsdom에 없다). */
     const shown = (id) => $(id).style.display !== 'none';
     const options = (id) => Array.from($(id).options).map((o) => o.value);
 
-    /** 사용자가 값을 바꾼 것과 같은 이벤트 순서(`input` → `change`). */
     function setValue(id, value) {
         $(id).value = value;
         $(id).dispatchEvent(new window.Event('input', { bubbles: true }));

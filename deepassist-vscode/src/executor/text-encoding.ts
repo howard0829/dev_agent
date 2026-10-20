@@ -75,15 +75,11 @@ export function systemLegacyEncoding(): string | null {
         const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'chcp.com');
         const r = cp.spawnSync(exe, [], { timeout: 3000, windowsHide: true });
         if (r.status === 0 && r.stdout) {
-            // 출력 문구는 로캘마다 다르다("Active code page: 949" / "활성 코드 페이지: 949").
-            // 게다가 그 문구 자체가 CP949로 인코딩돼 있다 — 문구를 파싱하지 않고 latin1로
-            // 읽어(바이트 보존) 끝의 숫자만 취한다.
             const m = /(\d{3,5})\D*$/.exec(r.stdout.toString('latin1').trim());
             const label = m ? CODEPAGE_LABELS[parseInt(m[1], 10)] : undefined;
             if (label && decoderAvailable(label)) _legacyLabel = label;
         }
     } catch {
-        // 실측 실패 — 모른다(null). 추측하지 않는다.
     }
     return _legacyLabel;
 }
@@ -102,13 +98,13 @@ export function decodeStrictUtf8(buf: Uint8Array): string | null {
 export function trimIncompleteUtf8Tail(buf: Buffer): Buffer {
     for (let i = buf.length - 1, back = 0; i >= 0 && back < 4; i--, back++) {
         const b = buf[i];
-        if ((b & 0xC0) === 0x80) continue;                  // 연속 바이트 — 더 앞의 리드 바이트로
+        if ((b & 0xC0) === 0x80) continue;
         const need = b < 0x80 ? 1
             : (b & 0xE0) === 0xC0 ? 2
             : (b & 0xF0) === 0xE0 ? 3
             : (b & 0xF8) === 0xF0 ? 4
             : 0;
-        if (need === 0) return buf;                         // 유효한 리드 바이트가 아님 — 그대로 판정
+        if (need === 0) return buf;
         return buf.length - i >= need ? buf : buf.subarray(0, i);
     }
     return buf;
@@ -231,10 +227,9 @@ export function decodeHttpBody(bytes: Buffer, contentType?: string): DecodedHttp
     const rawDeclared = /charset\s*=\s*("[^"]+"|'[^']+'|[^;\s]+)/i.exec(contentType || '')?.[1];
     const declared = charsetFromContentType(contentType) || charsetFromBom(bytes) || charsetFromMetaTag(bytes);
     if (declared) {
-        const text = safeDecode(declared, bytes);   // BOM은 TextDecoder가 알아서 제거한다
+        const text = safeDecode(declared, bytes);
         if (text !== null) return { text, encoding: declared };
     }
-    // 헤더가 charset을 선언했는데 쓸 수 없었던 경우만 별도로 알린다(선언 없음과 구분).
     const unsupported = rawDeclared && !charsetFromContentType(contentType) && !declared;
 
     const utf8 = decodeStrictUtf8(trimIncompleteUtf8Tail(bytes));
@@ -273,12 +268,10 @@ export interface DecodedFile {
  * 이미 로 디코딩됐고, UTF-16은 인코딩 자체가 바뀐다). 호출부는 반드시 이 값을 본다.
  */
 export function decodeFileBuffer(buf: Buffer): DecodedFile {
-    // UTF-8 BOM — 본문은 UTF-8. BOM은 보존 대상이라 별도 인코딩명으로 구분한다.
     if (buf.length >= 3 && buf[0] === 0xEF && buf[1] === 0xBB && buf[2] === 0xBF) {
         const text = decodeStrictUtf8(buf.subarray(3));
         if (text !== null) return { text, encoding: 'utf-8-bom', editable: true, bom: true };
     }
-    // UTF-16 — 쓰기 경로가 UTF-8 고정이라 편집하면 인코딩이 바뀐다. 읽기만 허용.
     for (const [b0, b1, label] of [
         [0xFF, 0xFE, 'utf-16le'] as const,
         [0xFE, 0xFF, 'utf-16be'] as const,
@@ -292,7 +285,6 @@ export function decodeFileBuffer(buf: Buffer): DecodedFile {
     const utf8 = decodeStrictUtf8(buf);
     if (utf8 !== null) return { text: utf8, encoding: 'utf-8', editable: true, bom: false };
 
-    // UTF-8이 아니다 — 바이너리인지 레거시 텍스트인지 가른다. NUL 바이트는 텍스트에 없다.
     if (buf.subarray(0, 8192).includes(0)) {
         return { text: '', encoding: 'binary', editable: false, bom: false };
     }
@@ -301,7 +293,6 @@ export function decodeFileBuffer(buf: Buffer): DecodedFile {
         const text = safeDecode(legacy, buf);
         if (text !== null) return { text, encoding: legacy, editable: false, bom: false };
     }
-    // 인코딩 미상 — 읽기는 손실 디코딩으로 내주되 편집은 막는다.
     return {
         text: new TextDecoder('utf-8', { fatal: false }).decode(buf),
         encoding: 'unknown',

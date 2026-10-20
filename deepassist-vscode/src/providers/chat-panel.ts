@@ -74,9 +74,6 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
         if (stale.length > 0) {
             viewColumn = stale[0].column;
             await vscode.window.tabGroups.close(stale.map((s) => s.tab), true);
-            // ⚠ 기다리는 사이에 패널이 생겼을 수 있다 — 상태바 클릭과 컨텍스트 첨부처럼
-            //   **연달아** 불리면 앞의 호출이 먼저 만든다(복원이 끝나 넘겨받은 경우도 같다).
-            //   여기서 다시 보지 않으면 채팅 탭이 둘이 된다.
             if (this.panel) {
                 this.panel.reveal(undefined, preserveFocus);
                 return;
@@ -93,13 +90,11 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
 
     /** WebviewPanelSerializer — 윈도우 reload 시 호출. 기존 panel 인스턴스를 인계받음. */
     async deserializeWebviewPanel(panel: vscode.WebviewPanel, _state: unknown): Promise<void> {
-        // reload 후에는 webview.options가 휘발될 수 있으므로 다시 설정
         panel.webview.options = this._webviewOptions();
         this._adopt(panel);
     }
 
     private _adopt(panel: vscode.WebviewPanel): void {
-        // 이전 panel이 살아 있으면 분리 (싱글턴 보장)
         if (this.panel && this.panel !== panel) {
             this.attachSub?.dispose();
             this.panel.dispose();

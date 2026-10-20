@@ -101,7 +101,7 @@ def test_mine_passes_and_builds_plugin_and_prefix(cat):
     s = asyncio.run(turn())
     assert _plugins_option(s) == [{"type": "local", "path": us.dir}]
     assert Orchestrator()._augment_prompt(s, "범위") == "/mine:pr 범위"
-    assert us.pinned == {}                                  # 태스크가 끝나 고정이 풀렸다
+    assert us.pinned == {}
 
 
 # ── 고정의 수명 = 실행 태스크의 수명 ──
@@ -145,7 +145,7 @@ def test_sync_during_turn_keeps_pinned_version_until_turn_ends(cat):
         await asyncio.sleep(0)
         us.submit({"seq": 2, "skills": [{"name": "pr", "content": md("pr", "v2")}]})
         await us.task
-        during = versions(cat)                              # 턴 도중: 고정된 v1 + 새 v2
+        during = versions(cat)
         release.set()
         await t
         us.submit({"seq": 3, "skills": [{"name": "pr", "content": md("pr", "v3")}]})
@@ -164,11 +164,11 @@ def test_retiring_turn_and_new_turn_pin_separately(cat):
         async def turn(gate):
             us.pin()
             await gate.wait()
-        old = asyncio.create_task(turn(gate_old))           # 중지되어 정리 중인 턴
+        old = asyncio.create_task(turn(gate_old))
         await asyncio.sleep(0)
         us.submit({"seq": 2, "skills": [{"name": "pr", "content": md("pr", "v2")}]})
         await us.task
-        new = asyncio.create_task(turn(gate_new))           # 새 버전을 고정한 다음 턴
+        new = asyncio.create_task(turn(gate_new))
         await asyncio.sleep(0)
         both = sorted(os.path.basename(p) for p in us.pinned)
         gate_old.set()
@@ -184,7 +184,7 @@ def test_retiring_turn_and_new_turn_pin_separately(cat):
 
 def test_release_holds_while_pinned(cat, caplog):
     us = user_skills(cat, "pr")
-    us.pinned[us.dir] += 1                                  # 정리되지 않은 턴이 쥐고 있다
+    us.pinned[us.dir] += 1
     us.release(True)
     assert os.path.isdir(us.dir) and "회수 보류" in caplog.text
     us.pinned.clear()

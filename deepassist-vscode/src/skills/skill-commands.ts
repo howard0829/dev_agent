@@ -36,7 +36,6 @@ export class SkillActions {
         } catch {
             return;
         }
-        // 워크스페이스 밖 폴더도 RelativePattern(Uri 기준)으로 감시한다. 폴더 삭제도 잡도록 '**'. 바뀌면 전체 집합을 다시 보낸다.
         const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), '**'));
         const kick = () => this.state.scheduleSync();
         const subs = [w, w.onDidCreate(kick), w.onDidChange(kick), w.onDidDelete(kick)];
@@ -117,7 +116,6 @@ export class SkillActions {
         const dir = skillsDir();
         await vscode.workspace.fs.createDirectory(vscode.Uri.file(dir));
         await this.watch();
-        // 원격 개발이면 확장 호스트(= 폴더)가 원격이라 OS 파일 탐색기로 열 수 없다 — 그 폴더를 새 창으로 연다.
         if (vscode.env.remoteName) {
             await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(dir), { forceNewWindow: true });
         } else {

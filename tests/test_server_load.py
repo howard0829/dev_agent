@@ -52,7 +52,6 @@ def test_peaks_survive_the_dip():
     snap = load.snapshot()
     assert (snap["sessions"], snap["turns_active"]) == (0, 0)
     assert (snap["sessions_peak"], snap["turns_peak"]) == (3, 3)
-    # 누계는 끝난 턴도 센다(현재값과 다른 질문에 답하는 값이다).
     assert snap["turns_total"] == 3
 
 
@@ -90,7 +89,6 @@ def test_gauge_is_owned_by_app_state_not_a_module_global():
     assert '"load": app.state.load.snapshot()' in main, "health가 부하를 내보내지 않는다"
 
     src = (_ROOT / "deepassist" / "serverload.py").read_text(encoding="utf-8")
-    # 모듈 최상위에 인스턴스를 만들어 두면 그게 곧 전역 가변 상태다.
     assert "\n_LOAD = ServerLoad()" not in src and "\nLOAD = ServerLoad()" not in src
 
 
@@ -102,11 +100,9 @@ def test_handler_releases_what_it_takes():
         assert taken in src, f"{taken}가 없다"
         assert released in src, f"{taken}만 있고 {released}가 없다"
 
-    # 접속 감소는 finally 안에 있어야 한다 — 예외·끊김으로 끝나는 경로가 정상보다 흔하다.
     finally_body = src.split("\n        finally:\n", 1)[1]
     assert "self.load.session_closed()" in finally_body.split("\n            # 세션 리소스")[0]
 
-    # 턴 감소는 done 콜백이어야 한다 — 중지·취소로 끝난 턴이 게이지에 남지 않게.
     assert "add_done_callback(lambda _t: self.load.turn_ended())" in src
 
 

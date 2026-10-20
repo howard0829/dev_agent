@@ -27,7 +27,6 @@ function fakeWebview() {
         listener: null,
         postMessage(m) { w.posted.push(JSON.parse(JSON.stringify(m))); return Promise.resolve(true); },
         onDidReceiveMessage(fn) { w.listener = fn; return { dispose() { w.listener = null; } }; },
-        /** webview → 확장 */
         async fire(msg) { await w.listener(msg); },
         types() { return w.posted.map((m) => m.type); },
         last(type) { return w.posted.filter((m) => m.type === type).pop(); },

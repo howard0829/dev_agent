@@ -38,14 +38,12 @@ class FakeBridge:
         self.requests: list[tuple[str, dict]] = []
 
         self.soon: list[tuple[str, dict]] = []
-        self.session = None            # 취소 상태를 세션에 알리기 위해 연결(테스트용)
+        self.session = None
 
     async def request(self, msg_type, payload, timeout=None, max_timeout=None):
         self.requests.append((msg_type, payload))
         if self._error is not None:
             if isinstance(self._error, asyncio.CancelledError) and self.session is not None:
-                # ⚠ 실제 동작 재현: 취소가 걸린 뒤에는 `await`가 즉시 CancelledError로
-                #   되튕겨 일반 send()가 끝까지 가지 못한다(bridge.send_soon이 있는 이유).
                 self.session.cancelling = True
             raise self._error
         return self._result
@@ -61,7 +59,7 @@ class FakeSession:
     def __init__(self, bridge: FakeBridge):
         self.bridge = bridge
         bridge.session = self
-        self.cancelling = False        # True면 await send()가 취소로 되튕긴다(실제 동작)
+        self.cancelling = False
         self.sent: list[tuple[str, dict]] = []
         self.turn_done = False
         self.turn_tool_calls = 0
@@ -123,13 +121,12 @@ class TestToolCallEvents:
         end = session.of(MT.TOOL_CALL_UPDATE)[0]
         assert start["call_id"] == end["call_id"], "call_id가 다르면 UI가 카드를 못 찾는다"
         assert start["tool_name"] == end["tool_name"] == "Read"
-        assert start["arguments"]["file_path"] == "/tmp/a.txt"   # 인자를 시작 시점에 보여준다
+        assert start["arguments"]["file_path"] == "/tmp/a.txt"
         assert end["ok"] is True
         assert end["duration"] == 1.5
         assert not session.open_tool_calls, "완료했으면 추적에서 빠져야 한다"
 
     def test_failed_tool_result_is_marked_not_ok(self):
-        # 도구가 실패를 **보고한** 경우(클라가 결과를 돌려줬지만 success=False).
         session = FakeSession(FakeBridge({"output": "no such file", "success": False}))
         _run(session, "read", file_path="/tmp/missing.txt")
 
@@ -139,7 +136,6 @@ class TestToolCallEvents:
 
     @pytest.mark.parametrize("exc", [TimeoutError("시간 초과"), ConnectionError("연결 끊김")])
     def test_timeout_emits_failed_end(self, exc):
-        # 예전엔 이 경로가 아무 통지도 보내지 않아 카드가 영원히 pending으로 남았다.
         session = FakeSession(FakeBridge(error=exc))
         res = _run(session, "bash", command="sleep 999")
 
@@ -151,8 +147,6 @@ class TestToolCallEvents:
         assert not session.open_tool_calls
 
     def test_cancel_emits_end_and_reraises(self):
-        # 취소는 **재전파돼야** 취소 semantics가 보존된다(ws-transport 교훈).
-        # 동시에 카드도 닫아야 한다 — 둘 중 하나만 하면 안 된다.
         session = FakeSession(FakeBridge(error=asyncio.CancelledError()))
         with pytest.raises(asyncio.CancelledError):
             _run(session, "bash", command="npm run build")
@@ -161,13 +155,9 @@ class TestToolCallEvents:
         assert len(end) == 1 and end[0]["ok"] is False
         assert "중지" in end[0]["result_preview"]
         assert not session.open_tool_calls
-        # ⚠ 통지는 **send_soon**으로 나가야 한다 — 취소 중 `await send()`는 되튕긴다
-        #   (위 FakeSession.send가 그 동작을 재현한다). await 경로로 보내면 이 단언이 깨진다.
         assert session.bridge.soon and session.bridge.soon[0][0] == MT.TOOL_CALL_UPDATE
 
     def test_no_start_after_turn_done(self):
-        # 턴 종료 후 도착한 호출은 클라로 보내지 않는다(delegated의 turn_done 가드).
-        # 그렇다면 **카드도 세우지 않아야** 한다 — 아무도 보지 않을 pending이 남으면 안 된다.
         session = FakeSession(FakeBridge())
         session.turn_done = True
         res = _run(session, "read", file_path="/tmp/a.txt")
@@ -177,10 +167,6 @@ class TestToolCallEvents:
         assert not session.open_tool_calls
 
     def test_pending_text_is_flushed_before_tool_card(self, monkeypatch):
-        # 델타 병합 창에 텍스트가 갇힌 채 도구 카드가 나가면 **순서가 뒤집힌다**
-        # (타임라인은 도착 순서대로 쌓인다). 시작 통지 전에 반드시 flush한다.
-        # 창을 크게 잡아 "갇힌 상태"를 결정적으로 만든다 — 기본값(0.04s)에 기대면
-        # 머신 속도에 따라 이미 나가 버려 판별력이 사라진다.
         monkeypatch.setattr(config, "STREAM_COALESCE_SEC", 60.0)
         session = FakeSession(FakeBridge())
         asyncio.run(session.text.stream_delta(0, "도구를 부르기 전 서술"))
@@ -191,7 +177,6 @@ class TestToolCallEvents:
             "버퍼에 남은 텍스트가 도구 카드보다 먼저 나가야 한다"
 
     def test_timeout_is_passed_to_client_for_bash(self):
-        # 회귀 방어(기존 계약) — 진행 표시를 끼워 넣으면서 인자 조립이 깨지지 않았는지.
         session = FakeSession(FakeBridge())
         _run(session, "bash", command="ls")
         sent_args = session.bridge.requests[0][1]["arguments"]
@@ -214,7 +199,7 @@ class TestCallIdNamespace:
     @staticmethod
     def _session():
         from deepassist.ws.session import Session
-        return Session(bridge=None)          # __init__은 bridge를 보관만 한다
+        return Session(bridge=None)
 
     def test_ids_do_not_collide_across_connections(self):
         first, second = self._session(), self._session()
@@ -230,7 +215,6 @@ class TestCallIdNamespace:
         assert set(ids) == set(session.open_tool_calls), "발급한 id가 그대로 추적에 들어간다"
 
     def test_id_carries_the_connection_id(self):
-        # 형식을 못박는 것이 목적이 아니라, **유일성의 근거가 연결 id**임을 고정한다.
         session = self._session()
         assert session.id in session.open_tool_call("Bash")
 
@@ -244,14 +228,11 @@ class TestPayloadBuilder:
     _FIELDS = {"call_id", "tool_name", "arguments", "result_preview", "duration", "ok"}
 
     def test_all_three_end_paths_share_the_same_shape(self):
-        # ① 정상 완료
         ok_s = FakeSession(FakeBridge({"output": "본문", "success": True}))
         _run(ok_s, "read", file_path="/a")
-        # ② 취소(fire-and-forget)
         cancel_s = FakeSession(FakeBridge(error=asyncio.CancelledError()))
         with pytest.raises(asyncio.CancelledError):
             _run(cancel_s, "bash", command="x")
-        # ③ 타임아웃
         to_s = FakeSession(FakeBridge(error=TimeoutError("t")))
         _run(to_s, "bash", command="y")
 

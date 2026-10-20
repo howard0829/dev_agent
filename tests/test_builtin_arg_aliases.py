@@ -129,8 +129,8 @@ class TestUnknownArgs:
         body = text(result)
         assert "[서버 안내]" in body
         assert "-i" in body and "output_mode" in body
-        assert "pattern" in body and "include" in body       # 받는 인자 목록
-        assert result["is_error"] is False                    # 판정은 바꾸지 않는다
+        assert "pattern" in body and "include" in body
+        assert result["is_error"] is False
 
     def test_case_insensitive_flag_gets_a_specific_note(self):
         """`-i`는 의미 손실이 크다 — 이 grep이 대소문자를 구분한다는 사실을 명시한다."""

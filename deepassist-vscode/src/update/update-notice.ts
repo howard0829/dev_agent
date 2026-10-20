@@ -71,14 +71,10 @@ export class UpdateNotifier {
     async handleSessionInit(payload: any): Promise<void> {
         const info = normalizeUpdateInfo(payload?.client_update);
         if (!info) {
-            // 서버가 안 알려준 것과 "최신"은 다르다. 조용히 지나가되 근거는 남긴다.
             this.logger.log('업데이트: 서버가 배포본을 알리지 않음 (미게시 또는 구버전 서버)');
             return;
         }
         this.latest = info;
-        // 새 session_init = 이전 턴 소멸 확정(ADR-0007) — 미뤄 둔 리로드 제안을 여기서 재시도한다.
-        // ⚠ 이 재시도가 없으면, 턴 도중 끊겨 `agent_complete`가 영영 오지 않는 경우
-        //   설치는 끝났는데 제안이 영원히 미뤄진다.
         await this.notifyTurnIdle();
         await this.maybeNotify(false);
     }
@@ -108,24 +104,18 @@ export class UpdateNotifier {
             return;
         }
 
-        // 서버가 요구하는 최소 버전보다 낮으면 "선택"이 아니라 "필요"다 — 문구를 달리한다.
         const stale = isValidVersion(info.min_version)
             && isNewerVersion(info.min_version as string, current);
-        // 수동 확인은 사용자가 지금 요청한 것이므로 모드를 따르지 않고 **항상 묻는다**.
         const mode: UpdateMode = manual ? 'prompt' : readMode();
 
         if (!manual) {
-            if (this.notified === info.version) return;   // 재연결마다 뜨지 않게
+            if (this.notified === info.version) return;
             const skipped = this.context.globalState.get<string>(SKIP_KEY, '');
-            // ⚠ `auto`에서도 건너뛰기를 존중한다. 사용자가 명시적으로 거른 버전을 자동으로
-            //   깔아 버리면 "설정을 무시당했다"가 된다.
             if (skipped === info.version && !stale) {
                 this.logger.log(
                     `업데이트: v${info.version} — 사용자가 건너뛰기로 지정함 (mode=${mode})`);
                 return;
             }
-            // `off`여도 **서버 최소 요구 미달이면 알린다** — 그대로 두면 사용자는 왜 안 되는지
-            // 알 방법이 없다. 그 밖에는 조용히 지나가되 근거는 남긴다.
             if (mode === 'off' && !stale) {
                 this.logger.log(
                     `업데이트: v${info.version} 사용 가능하지만 gtas.autoUpdate=off — 알리지 않음`);
@@ -138,8 +128,6 @@ export class UpdateNotifier {
             `업데이트: 새 버전 v${info.version} 사용 가능 (설치 v${current} · mode=${mode}`
             + `${stale ? ' · 서버 최소 요구 v' + info.min_version : ''})`);
 
-        // auto — 묻지 않고 바로 설치한다. 리로드는 여전히 **제안만** 한다(턴 게이트 동일).
-        // ⚠ 실패는 auto에서도 알린다. 조용히 실패하면 사용자는 영원히 구버전으로 남는다.
         if (mode === 'auto') {
             this.logger.log(`업데이트: gtas.autoUpdate=auto — 확인 없이 설치를 시작합니다`);
             await this.update(info);
@@ -192,8 +180,6 @@ export class UpdateNotifier {
         if (!url) return info;
         let fresh: ClientUpdateInfo | null = null;
         try {
-            // ⚠ 버튼을 눌렀는데 **아무 표시 없이** 최대 10초가 흐르면 "먹통"으로 느낀다.
-            //   진행률 알림은 내려받기 시작에야 뜨므로, 그 앞 구간을 여기서 덮는다.
             fresh = await vscode.window.withProgress({
                 location: vscode.ProgressLocation.Notification,
                 title: 'DeepAssist 최신 배포본 확인 중',
@@ -209,7 +195,6 @@ export class UpdateNotifier {
         }
         if (fresh.version !== info.version || fresh.sha256 !== info.sha256
                 || fresh.size !== info.size) {
-            // 조용히 갈아치우지 않는다 — "왜 다른 것이 깔렸나"를 로그로 답할 수 있어야 한다.
             this.logger.log(
                 `업데이트: 배포본이 그새 바뀌었습니다 — 알림 당시 v${info.version}`
                 + `(${info.size}B · ${info.sha256.slice(0, 12)}…) → 지금 v${fresh.version}`
@@ -217,7 +202,6 @@ export class UpdateNotifier {
             this.latest = fresh;
         }
         if (!isNewerVersion(fresh.version, this.current)) {
-            // 롤백됐다 — 받을 것이 없다. 조용히 넘어가면 사용자는 버튼이 먹통이라고 느낀다.
             const m = `서버의 배포본이 v${fresh.version}으로 내려갔습니다`
                 + ` (설치본 v${this.current}) — 업데이트할 것이 없습니다`;
             this.logger.log(`업데이트: ${m}`);
@@ -230,11 +214,9 @@ export class UpdateNotifier {
     /** 내려받아 검증·설치하고, 되면 리로드를 제안한다. 실패는 드러내고 수동 경로를 준다. */
     private async update(offered: ClientUpdateInfo): Promise<void> {
         const info = await this.refreshed(offered);
-        if (!info) return;              // 롤백 등 — 받을 것이 없다(사유는 refreshed가 알렸다)
+        if (!info) return;
         const url = downloadUrlFrom(this.serverUrl, info);
         if (!url) {
-            // 주소를 못 만들면 원인을 그대로 노출한다. 조용히 넘어가면 사용자는 버튼이
-            // 먹통이라고만 느낀다.
             const m = '다운로드 주소를 만들 수 없습니다 — 서버 URL이 비어 있습니다';
             this.logger.log(`⚠️ 업데이트: ${m}`);
             void vscode.window.showErrorMessage(`DeepAssist: ${m}`);
@@ -248,12 +230,8 @@ export class UpdateNotifier {
             await this.promptReload();
             return;
         }
-        if (outcome.cancelled) return;      // 사용자가 취소한 것은 실패가 아니다
+        if (outcome.cancelled) return;
 
-        // ── 받다가 실패 — 설치는 **시도조차 하지 않았다** ──
-        // ⚠ 이것을 "내장 명령과 code CLI 양쪽 모두"로 알리면 보는 사람이 설치 경로를 파게 된다
-        //   (2026-09-04 실사고: 실제 원인은 배포본 교체였는데 신고 문구는 설치 실패였다).
-        //   받아 둔 파일도 없으므로 수동 설치를 권할 수도 없다 — 남는 길은 다시 시도뿐이다.
         if (outcome.stage === 'download') {
             const RETRY = '다시 시도';
             const pickDl = await vscode.window.showErrorMessage(
@@ -261,7 +239,6 @@ export class UpdateNotifier {
                 + '서버의 배포본이 교체됐거나 연결이 끊겼을 수 있습니다.',
                 RETRY, '브라우저로 열기');
             if (pickDl === RETRY) {
-                // 재확인이 다시 돌아 **지금** 배포본을 받는다.
                 await this.update(info);
             } else if (pickDl === '브라우저로 열기') {
                 await vscode.env.openExternal(vscode.Uri.parse(url));
@@ -269,18 +246,9 @@ export class UpdateNotifier {
             return;
         }
 
-        // ── 설치 실패 — 원인을 그대로 보여주고 수동 경로를 연다 ──
-        // ⚠ 내려받은 파일은 지우지 않는다. `installExtension`은 문서가 얕은 내장 명령이라
-        //   여기로 떨어질 수 있고, 그때 남은 길이 "받아 둔 vsix를 손으로 설치"다.
-        // ⚠ 여기 오면 **받아 둔 파일은 반드시 있다**(`stage: 'install'`은 다운로드를 통과한
-        //   뒤에만 나온다) — 그래서 "브라우저로 다시 받기"를 주지 않는다. 다시 받아 봐야
-        //   같은 파일이고, 막힌 곳은 설치다.
         const REVEAL = '파일 위치 열기';
         const COPY = '설치 명령 복사';
         const saved = outcome.path as string;
-        // ⚠ CLI를 못 찾은 경우에는 **복사 버튼을 주지 않는다.** 그 환경에는 실행 가능한
-        //   `code`가 없다는 뜻이라(PATH 미등록 Windows가 그렇다) 명령을 복사해 줘 봐야
-        //   붙여넣고 또 실패한다 — 그때 남는 길은 확장 뷰의 `Install from VSIX...`뿐이다.
         const buttons = outcome.cliPath ? [REVEAL, COPY] : [REVEAL];
         const pick = await vscode.window.showErrorMessage(
             `DeepAssist 자동 업데이트 실패 — 내장 명령과 code CLI 양쪽 모두 (${outcome.reason}). `
@@ -290,8 +258,6 @@ export class UpdateNotifier {
         if (pick === REVEAL) {
             await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(saved));
         } else if (pick === COPY) {
-            // ⚠ `code`를 그대로 넣지 않는다 — PATH에 등록되지 않은 환경(Windows 기본 설치가
-            //   그렇다)에서는 복붙해도 또 실패한다. 찾아낸 CLI의 **절대 경로**를 준다.
             const cli = outcome.cliPath ? `"${outcome.cliPath}"` : 'code';
             await vscode.env.clipboard.writeText(
                 `${cli} --install-extension "${saved}" --force`);
@@ -310,7 +276,7 @@ export class UpdateNotifier {
                 `업데이트: v${version} 설치 완료 — 턴 실행 중이라 리로드 제안을 미룹니다`);
             return;
         }
-        this.pendingReload = '';    // 한 번만 묻는다. 거절해도 다음 창 시작 때 적용된다.
+        this.pendingReload = '';
         const RELOAD = '지금 다시 로드';
         const pick = await vscode.window.showInformationMessage(
             `DeepAssist v${version} 설치 완료. 창을 다시 로드하면 적용됩니다 `

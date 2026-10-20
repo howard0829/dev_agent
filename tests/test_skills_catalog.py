@@ -52,7 +52,6 @@ def test_frontmatter_basic_bom_crlf_and_quotes():
 
 
 def test_frontmatter_inline_comment_like_yaml():
-    # 운영 가이드 예시를 그대로 복사해도 이름이 갈리지 않아야 한다 — CLI는 진짜 YAML로 읽는다.
     fm, _ = sk.parse_frontmatter("---\nname: review   # 디렉토리 이름과 같게\ndescription: \"#해시 포함\"\n"
                                  "argument-hint: [a#b]\n---\nx\n")
     assert fm == {"name": "review", "description": "#해시 포함", "argument-hint": "[a#b]"}
@@ -126,7 +125,7 @@ def test_plugin_json_missing_or_wrong_name_disables_plugin(tmp_path, manifest):
     assert not r.plugin_ok and r.errors
     cat = sk.SkillCatalog(str(tmp_path))
     cat.refresh()
-    assert cat.snapshot() == () and cat.plugin_path() is None   # CLI에 넘기지도 보이지도 않는다
+    assert cat.snapshot() == () and cat.plugin_path() is None
 
 
 def test_missing_folder_is_empty_not_error(tmp_path):
@@ -186,9 +185,9 @@ def test_refresh_rescans_only_on_change_and_disabled_hides(tmp_path):
     skill(root, "review", GOOD)
     cat = sk.SkillCatalog(str(root))
     assert cat.refresh() is True
-    assert cat.refresh() is False                       # 바뀐 것이 없다
+    assert cat.refresh() is False
     skill(root, "added", GOOD.replace("name: review", "name: added"))
-    assert cat.refresh() is True                        # 재기동 없이 반영
+    assert cat.refresh() is True
     assert [m.name for m in cat.snapshot()] == ["added", "review"]
     shutil_rm = __import__("shutil").rmtree
     shutil_rm(root / "skills" / "added")
@@ -200,11 +199,11 @@ def test_refresh_rescans_only_on_change_and_disabled_hides(tmp_path):
 
 def test_concurrent_refresh_does_not_block(tmp_path):
     cat = sk.SkillCatalog(str(plugin(tmp_path)))
-    cat._lock.acquire()                                 # 다른 스레드가 재스캔 중인 상태
+    cat._lock.acquire()
     try:
         done = threading.Event()
         threading.Thread(target=lambda: (cat.refresh(), done.set())).start()
-        assert done.wait(1.0)                           # 기다리지 않고 캐시로 돌아온다
+        assert done.wait(1.0)
     finally:
         cat._lock.release()
 
@@ -233,7 +232,6 @@ def test_check_command_exit_codes(tmp_path, capsys):
 
 
 def test_sdk_supports_plugins_is_false_without_real_sdk():
-    # conftest의 SDK 스텁에는 ClaudeAgentOptions가 없다 — 테스트 환경에서 부팅이 깨지지 않아야 한다.
     import claude_agent_sdk
     if hasattr(claude_agent_sdk, "ClaudeAgentOptions"):
         pytest.skip("실제 SDK가 설치된 환경")
@@ -244,6 +242,6 @@ def test_repo_default_plugin_ships_empty():
     from deepassist import config
     root = Path(__file__).resolve().parent.parent / "skills"
     r = sk.scan_plugin(str(root))
-    assert r.plugin_ok and r.metas == ()                # 출고 상태: 기본 스킬 0개 — 배포만으로는 변화 없음
+    assert r.plugin_ok and r.metas == ()
     if not os.getenv("DEEPASSIST_SKILLS_DIR", "").strip():
         assert os.path.realpath(config.SKILLS_DIR) == os.path.realpath(root)

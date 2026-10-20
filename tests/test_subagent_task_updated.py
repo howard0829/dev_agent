@@ -76,8 +76,6 @@ def test_notification_within_grace_wins(monkeypatch):
         orc = Orchestrator()
         await orc._translate(s, F.notified("t1", "a1", summary="결과 본문"))
         await asyncio.sleep(0.25)
-        # 알림 뒤의 게이트는 'followup'(모델의 후속 답변 대기)이지 'agents'가 아니다. 후속 대기 상한을
-        # 넘긴 것으로 두면 None — 즉 유예가 지나도 reconcile이 두 번째 마감을 만들지 않는다.
         return await Orchestrator._end_gate(s, idle_seconds=10_000)
     assert asyncio.run(go()) is None
     assert s.turn_agents == {"done": 1} and s.collected_outputs == ["결과 본문"]

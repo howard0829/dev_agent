@@ -46,8 +46,6 @@ const CATASTROPHIC_PATTERNS_WINDOWS: RegExp[] = [
  */
 export function checkCatastrophic(command: string, shellKind: string): string | null {
     if (!command) return null;
-    // POSIX 셸 환경(bash, git-bash, wsl-bash)에서는 POSIX 패턴 + Windows 패턴 양쪽 검사
-    // (혼합 경우 안전을 위해). PowerShell/cmd 환경에서도 양쪽 검사 동일.
     const allPatterns = shellKind === 'powershell' || shellKind === 'cmd'
         ? [...CATASTROPHIC_PATTERNS_WINDOWS, ...CATASTROPHIC_PATTERNS_POSIX]
         : [...CATASTROPHIC_PATTERNS_POSIX, ...CATASTROPHIC_PATTERNS_WINDOWS];

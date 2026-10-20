@@ -217,7 +217,7 @@ export class WSClient {
 
     private notifyState(): void {
         try { this._onConnectionChange?.(this.getInfo()); }
-        catch (_) { /* 무시 */ }
+        catch (_) { }
     }
 
     private formatError(err: any): string {
@@ -240,10 +240,8 @@ export class WSClient {
         const sock: any = this.ws;
         this.ws = null;
         if (!sock) return;
-        try { sock.close(); } catch (_) { /* 무시 */ }
-        // close 핸드셰이크에 응답하지 않는 half-open 대비 강제 파기(ws 라이브러리).
-        // 이미 떼어낸 소켓이라 우아한 종료를 기다릴 이유가 없다.
-        try { sock.terminate?.(); } catch (_) { /* 무시 */ }
+        try { sock.close(); } catch (_) { }
+        try { sock.terminate?.(); } catch (_) { }
     }
 
     /**
@@ -256,7 +254,6 @@ export class WSClient {
         if (this.connectPromise) return this.connectPromise;
         let p: Promise<void>;
         p = this._connect().finally(() => {
-            // 우리 시도가 아직 현역일 때만 해제 — manualReconnect가 중간에 갈아치웠다면 건드리지 않는다.
             if (this.connectPromise === p) this.connectPromise = null;
         });
         this.connectPromise = p;
@@ -270,31 +267,20 @@ export class WSClient {
                     ? `${this.url}?token=${this.token}`
                     : this.url;
 
-                // Node.js 환경 (VSCode extension)
                 const WebSocketImpl = require('ws') as any;
-                this.closeSocket();               // [R3] 이전 소켓을 남기지 않는다
-                // ⚠ 옵션 없이 열지 말 것. handshakeTimeout이 없으면 업그레이드를 삼키는
-                //   프록시 뒤에서 **영원히** 대기하고(재연결 사이클에도 못 들어간다),
-                //   permessage-deflate는 ws 기본값이 on이라 압축 프레임을 잘못 다루는 사내
-                //   L7 장비에서 끊김의 원인이 될 수 있다 — 원인 판별용 노브로 열어 둔다.
+                this.closeSocket();
                 const sock = new WebSocketImpl(wsUrl, {
                     handshakeTimeout: 15000,
                     perMessageDeflate: this.settings.get<boolean>('ws.perMessageDeflate', true),
-                    // 신원은 업그레이드 요청에 실린다 — 서버가 accept 직후에 로그를 찍기 위함.
-                    // ⚠ 쿼리스트링(`?emp=`)이 아닌 이유: uvicorn/nginx access log에 PII가
-                    //   중복 축적된다. 값은 이미 percent-encoding 되어 있다(아래 setIdentity).
                     headers: { ...this.identityHeaders },
                 }) as any;
                 this.ws = sock;
 
-                // [R2] 모든 콜백은 **자기 소켓이 아직 현역인지** 먼저 확인한다.
-                // 예전엔 버려진 소켓의 onclose가 살아있는 최신 연결을 connected=false로
-                // 뒤집고 ping을 끄고 재연결까지 걸어, "연결됐는데 전송이 안 되는" 상태를 만들었다.
                 const isCurrent = () => this.ws === sock;
 
                 sock.onopen = () => {
                     if (!isCurrent()) {
-                        try { sock.close(); } catch (_) { /* 무시 */ }
+                        try { sock.close(); } catch (_) { }
                         reject(new Error('연결 시도가 대체됨'));
                         return;
                     }
@@ -325,26 +311,19 @@ export class WSClient {
 
                 sock.onclose = (ev: any) => {
                     if (!isCurrent()) {
-                        // 대체된 시도 — 프라미스를 반드시 정리한다(안 하면 connectPromise가
-                        // 영원히 남아 이후 connect()가 모두 무응답이 된다).
                         reject(new Error('연결 시도가 대체됨'));
                         return;
                     }
                     this.connected = false;
                     this.stopPingPong();
                     if (ev?.code === IDENTITY_REQUIRED_CLOSE_CODE) {
-                        // 서버의 거절이다 — 실패가 아니라 답이다. 재연결을 예약하지 않는다.
-                        // 이유(error 프레임)는 이미 채팅·토스트로 갔고, 여기서는 상태만 남긴다.
                         this.rejected = true;
                         this.lastError = '서버가 접속을 거절함 — 사번을 확인할 수 없음';
                         this.logger?.log(`⛔ ${this.lastError} (close ${ev.code}${ev.reason ? ` ${ev.reason}` : ''})`);
                         this.notifyState();
-                        // accept 뒤 거절이라 onopen이 먼저 resolve했다 — 여기서 reject할 프라미스는 없다.
                         return;
                     }
                     if (ev?.code === EVICTED_CLOSE_CODE) {
-                        // 다른 연결이 이 대화를 이어받았다 — 재연결은 하되 복원하지 않는다(세션 기록 동기화가
-                        // 이 표시를 보고 대화를 닫는다). 실패가 아니므로 오류로 남기지 않는다.
                         this.evicted = true;
                         this.logger?.log('↪ 다른 연결이 이 대화를 이어받아 서버가 연결을 닫음(close 4409) — 다시 접속한다');
                     }
@@ -354,7 +333,6 @@ export class WSClient {
 
                 sock.onerror = (err: any) => {
                     if (!isCurrent()) return;
-                    // ws 라이브러리는 ErrorEvent에 .message/.error 둘 중 하나로 정보 제공
                     this.lastError = this.formatError(err?.error || err?.message || err);
                     if (!this.connected) {
                         reject(new Error(this.lastError || 'WebSocket 연결 실패'));
@@ -444,7 +422,6 @@ export class WSClient {
                 this.ws?.send(JSON.stringify(entry.message));
                 sent++;
             } catch (_e) {
-                // 재연결 직후 다시 실패 — 다음 기회에 보낸다(무한 루프는 TTL이 끊는다).
                 this.unsentToolResults.push(entry);
             }
         }
@@ -485,13 +462,7 @@ export class WSClient {
         put('x-gtas-user-name', identity.userName);
         put('x-gtas-department', identity.department);
         put('x-gtas-identity-status', identity.status);
-        // ⚠ **실패 사유를 함께 보낸다.** 이 기능의 목적은 서버 로그로 파악하는 것인데, 사유가
-        //   클라 출력 채널에만 남으면 서버 쪽 사람은 `lookup-failed`만 보고 401인지 타임아웃인지
-        //   URL 오타인지 알 수 없어 사용자에게 로그를 물어봐야 한다(실제로 그랬다).
         put('x-gtas-identity-detail', identity.detail || '');
-        // ⚠ **내부(사설) IP를 함께 보낸다.** 서버가 소켓에서 읽는 peer 주소는 NAT·프록시·VPN을
-        //   지나면 게이트웨이 주소가 되어 "어느 자리에서 붙었나"를 잃는다 — 사번 옆에 남길
-        //   주소는 클라가 직접 보고한 이 값이다(서버는 둘을 나란히 찍어 대조할 수 있다).
         put('x-gtas-client-ip', identity.localIp || '');
         this.identityHeaders = h;
     }
@@ -520,38 +491,16 @@ export class WSClient {
         skill?: string,
     ): boolean {
         if (!this.ws || !this.connected) {
-            // 자동 이어가기는 사용자가 누른 것이 아니다 — 토스트로 "연결 안 됨"을 알리면 무엇이 실패했는지
-            // 모른다. 호출자가 제안으로 내린다.
             if (!auto) vscode.window.showErrorMessage('DeepAssist 서버에 연결되어 있지 않습니다.');
             return false;
         }
 
-        // Settings 패널의 프로바이더·모델·엔드포인트·키를 매 요청마다 동봉한다.
-        // 서버는 provider_config가 채워져 있으면 .env 기본값보다 이쪽을 우선 적용하므로,
-        // 패널에서 바꾸면 다음 프롬프트부터 즉시 반영된다.
-        // ⚠ `vscode.workspace.getConfiguration()`을 직접 읽지 말 것 — `settings.json` 쓰기가
-        //   실패하면(예: 사용자 파일의 JSON 문법 오류) 여기만 기본값으로 되돌아가, 설정 패널이
-        //   저장한 프로바이더와 **다른 칸에서 키를 조회하게** 된다(2026-08-11 실사고).
-        //   실효값은 `EffectiveSettings` 하나가 결정한다 — 설정 패널도 같은 객체를 쓴다.
         const cfg = this.settings;
-        // 설정 패널에서 고른 값을 **그대로** 보낸다. 빈값이면 서버가 .env로 폴백하며, 그
-        // 규칙은 llm/base.py의 resolve() 한 곳에 있다(연결 테스트와 공유).
-        //
-        // ⚠ 예전에는 "vLLM이면 model을 강제로 비우고 URL도 항상 빈값" 처리를 했다. 그건
-        //   ① 모델 목록이 vLLM 서빙 id라 실행이 요구하는 LiteLLM model_name과 달랐고
-        //   ② settings.json에 남은 stale 값이 서버 .env를 이겼기 때문의 **회피**였다.
-        //   ①은 목록 출처를 LiteLLM으로 옮겨(ADR-0004), ②는 URL을 아예 보내지 않는 것으로
-        //   해소했다(ADR-0005 — 엔드포인트의 출처는 서버 .env 하나). 강제 공백 처리를
-        //   되살리지 말 것 — 되살리는 순간 설정 패널의 모델 입력이 다시 장식이 된다.
-        //
-        // ⚠ 모델·키는 **고른 프로바이더의 칸**에서 읽는다. 하나를 공유하면 vLLM에서 적은
-        //   모델이 OpenAI 요청에 실려 나가고, OpenAI 키가 사내 vLLM으로 새어 나간다.
         const provider = cfg.get<string>('llmProvider', '') || '';
         const perProvider = cfg.get<Record<string, { model?: string }>>('providerConfigs', {}) || {};
         const providerConfig = {
             provider,
             model: (perProvider[provider] || {}).model || '',
-            // ⚠ settings.json이 아니라 OS 키체인에서 읽는다 — 평문 저장 금지.
             api_key: this.credentials?.get(provider) || '',
         };
 
@@ -570,7 +519,6 @@ export class WSClient {
                 attached_snippets: attachedSnippets,
                 ...(typeof clientTurn === 'number' ? { client_turn: clientTurn } : {}),
                 ...(auto ? { auto: true } : {}),
-                // 고른 스킬 id(skills-ui.html §08) — **값이 있을 때만** 싣는다. 스킬 없는 전송의 payload는 종전과 같다.
                 ...(skill ? { skill } : {}),
             },
         };
@@ -589,7 +537,7 @@ export class WSClient {
      * 세션 시작 직후 + WS 재연결 직후 호출. 서버는 Session.workspace_meta에 캐싱.
      */
     sendWorkspaceMetadata(meta: WorkspaceMetadata): void {
-        if (!this.ws || !this.connected) return;  // 재연결 직후 onopen에서 호출되므로 미연결 시 silent
+        if (!this.ws || !this.connected) return;
         const message: WSMessage = { type: 'workspace_metadata', payload: { ...meta } };
         this.ws.send(JSON.stringify(message));
     }
@@ -607,8 +555,7 @@ export class WSClient {
         } catch (e) {
             console.error('내 스킬 동기화 전송 실패:', e);
             return false;
-        }
-    }
+        }    }
 
     /**
      * 워크스페이스 변경 이벤트. 서버 측 도구 호출 캐시 무효화 트리거.
@@ -646,7 +593,6 @@ export class WSClient {
         try {
             this.ws.send(JSON.stringify(msg));
         } catch (_e) {
-            // 전송 실패는 silent — 다음 heartbeat에서 다시 시도
         }
     }
 
@@ -655,7 +601,6 @@ export class WSClient {
      */
     onConnectionChange(callback: (info: ConnectionInfo) => void): void {
         this._onConnectionChange = callback;
-        // 등록 즉시 1회 통지 — UI 초기 상태 동기화
         this.notifyState();
     }
 
@@ -669,8 +614,6 @@ export class WSClient {
         this.autoReconnectHalted = false;
         this.rejected = false;
         this.stopPingPong();
-        // [R3] 진행 중인 시도까지 확실히 버리고 새로 시작한다. 버린 시도의 프라미스는
-        // 곧 reject되지만, connectPromise를 먼저 비워야 아래 connect()가 새 소켓을 만든다.
         this.closeSocket();
         this.connectPromise = null;
         this.connected = false;
@@ -678,7 +621,6 @@ export class WSClient {
         try {
             await this.connect();
         } catch (_) {
-            // connect 실패 시 onclose가 scheduleReconnect 호출
         }
     }
 
@@ -700,13 +642,10 @@ export class WSClient {
     // ── 내부 메서드 ──
 
     private handleMessage(msg: WSMessage): void {
-        // ping-pong
         if (msg.type === 'ping') {
             this.send('pong', '', {});
             return;
         }
-        // [R4] 서버가 살아있다는 유일한 증거 — 어떤 수신이든 생존 신호로 인정한다
-        // (pong뿐 아니라 스트리밍 중이면 pong 없이도 트래픽이 흐른다).
         this.lastPongAt = Date.now();
         if (msg.type === 'pong') return;
 
@@ -728,18 +667,8 @@ export class WSClient {
     }
 
     private scheduleReconnect(): void {
-        // [R1] 기존 예약을 **반드시** 취소한다. 예전엔 핸들만 덮어써서, 취소 불가가 된
-        // 이전 타이머가 그대로 살아 재연결 체인이 병렬로 증식했다. 체인이 늘면
-        // reconnectAttempts가 배로 빨리 올라 백오프가 30s→60s 폴링까지 폭주하고,
-        // 동시에 여러 소켓이 열려 서버에 세션이 중복 생성됐다.
         this.clearReconnectTimer();
         if (this.reconnectAttempts >= this.maxAutoAttempts) {
-            // 상한에 닿았다 — 타이머를 걸지 않는다. 여기서 멈추면 사용자의 "재연결"(manualReconnect)
-            // 만이 다시 시작시킨다. 성공(onopen)·수동 재연결에서 카운터가 0으로 돌아가므로
-            // "연속" 실패만 센다.
-            // ⚠ 한 번 멈춘 뒤 다시 여기 오는 경로는 없다(타이머가 없으니 onclose도 없다) —
-            //   그래서 알림을 "한 번만" 따로 막지 않아도 된다. 재진입은 manualReconnect가 상태를
-            //   푼 뒤의 새 실패이므로 그때는 다시 알리는 것이 맞다.
             this.autoReconnectHalted = true;
             this.logger?.log(`⚠️ 자동 재연결 ${this.maxAutoAttempts}회 연속 실패 — 중단. `
                 + `다시 붙으려면 "재연결"을 누르세요. 마지막 오류: ${this.lastError || '알 수 없음'}`);
@@ -753,7 +682,6 @@ export class WSClient {
             });
             return;
         }
-        // 지수 백오프 1s, 2s, 4s — 상한이 3이라 여기서 끝난다.
         const delay = 1000 * Math.pow(2, this.reconnectAttempts);
         this.reconnectAttempts++;
         this.autoReconnectHalted = false;
@@ -767,7 +695,6 @@ export class WSClient {
                 await this.connect();
             } catch (e: any) {
                 this.lastError = this.formatError(e);
-                // connect() 실패 시 onclose에서 다시 scheduleReconnect 호출됨
             }
         }, delay);
     }
@@ -792,13 +719,12 @@ export class WSClient {
                 console.warn('pong 무응답 — half-open 연결로 판정, 강제 재연결');
                 this.lastError = '서버 응답 없음 (heartbeat 시간 초과)';
                 this.stopPingPong();
-                this.closeSocket();      // this.ws=null → 이 소켓의 onclose는 [R2] 가드에 걸린다
+                this.closeSocket();
                 this.connected = false;
                 this.notifyState();
                 this.scheduleReconnect();
                 return;
             }
-            // 송신은 판정보다 성기게 — tick마다 보내면 트래픽만 늘고 판정력은 그대로다.
             if (t - this.lastPingSentAt >= this.pingIntervalMs) {
                 this.lastPingSentAt = t;
                 this.send('ping', '', {});

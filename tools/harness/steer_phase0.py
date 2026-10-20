@@ -134,8 +134,6 @@ class FakeAPI:
                 model = body.get("model", MODEL)
                 if body.get("stream"):
                     return self._sse(model, spec)
-                # ⚠ 메시지 id는 응답마다 달라야 한다 — 같으면 CLI가 최종 답변을 앞의 tool_use 메시지와 합쳐 기록해
-                #   다음 턴(resume)의 프롬프트가 이전 턴의 마지막 사용자 메시지에 붙는다(2026-10-11 실 서버 검증에서 발견).
                 return self._json({"id": f"msg_{uuid.uuid4().hex[:12]}", "type": "message", "role": "assistant", "model": model,
                                    "content": spec["blocks"], "stop_reason": spec["stop_reason"],
                                    "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}})
@@ -355,7 +353,7 @@ class Probe:
         self.tool_started = asyncio.Event()
         self.tool_loop: int | None = None
         self.harness_loop: int | None = None
-        self.raw: list[dict] = []          # 파서 앞 원시 프레임(install_raw_tap)
+        self.raw: list[dict] = []
         self.install_raw_tap()
 
     def install_raw_tap(self) -> None:
@@ -449,8 +447,6 @@ class Probe:
         idle_closer: asyncio.Task | None = None
 
         async def close_after_idle():
-            # result 뒤 조용하면 스트림을 닫는다 — 추가 지시가 같은 턴에서 소화되면 result는 1개뿐이고(경우 A),
-            # 큐에서 새 턴으로 처리되면(경우 B) 2개다. 어느 쪽인지는 판정 대상이라 미리 알 수 없다.
             await asyncio.sleep(RESULT_IDLE_CLOSE)
             if stream is not None:
                 stream.close()
@@ -461,7 +457,7 @@ class Probe:
                 name, now = type(msg).__name__, time.monotonic()
                 rec = {"name": name, "at": now}
                 if idle_closer is not None and name != "ResultMessage":
-                    idle_closer.cancel()          # 턴이 이어진다(후속 턴의 init·lifecycle 등)
+                    idle_closer.cancel()
                     idle_closer = None
                 if name == "SystemMessage":
                     sub = getattr(msg, "subtype", "")
@@ -474,8 +470,6 @@ class Probe:
                     if sub == "init":
                         out["init"] = data
                 elif name == "UserMessage":
-                    # CLI가 큐에서 꺼낸 메시지를 되돌려 주는 replay echo(uuid·origin 포함)일 수 있다 — lifecycle이
-                    # 없을 때의 대안 신호 후보라 본문·uuid를 기록한다.
                     c = getattr(msg, "content", None)
                     text = c if isinstance(c, str) else " ".join(
                         getattr(b, "text", "") for b in (c or []) if getattr(b, "text", None))
@@ -517,7 +511,6 @@ class Probe:
                 stream.close()
         await asyncio.sleep(0.3)
         out["raw"] = self.raw[raw_mark:]
-        # 원시 프레임의 lifecycle — 파서가 버렸든 아니든 여기엔 남는다(P0-2의 확정 근거).
         out["raw_lifecycle"] = [{"uuid": r["command_uuid"], "state": r["state"], "at": r["at"], "parsed": r["parsed"]}
                                 for r in out["raw"] if r["type"] == "command_lifecycle"
                                 or (r["type"] == "system" and r["subtype"] == "command_lifecycle")]
@@ -559,7 +552,6 @@ async def run_all(probe: Probe, reps: int) -> list[dict]:
     def marker():
         return f"STEER-{uuid.uuid4().hex[:8]}"
 
-    # ── P0-0 · P0-7 · P0-9 · P0-12 — 기준 턴 둘(문자열 / uuid만 더한 스트림) ──
     base = await probe.turn("기준 질문", script=tool_script())
     init = base.get("init") or {}
     ok = base["error"] is None and base["results"]
@@ -600,7 +592,6 @@ async def run_all(probe: Probe, reps: int) -> list[dict]:
                            else "session_state_changed를 보지 못했다(SDK가 sdk_host_only로 삼키거나 CLI가 안 보낸다) — "
                                 "F2의 한계 해당 여부는 lifecycle로 판정한다"))
 
-    # ── P0-2 — uuid 유무와 lifecycle ──
     lc_none = [e for e in base["lifecycle"]]
     if lc_first and started_at is not None:
         check("P0-2", "PASS",
@@ -623,7 +614,6 @@ async def run_all(probe: Probe, reps: int) -> list[dict]:
     def echo_of(o, mk):
         return [e for e in o["user_echo"] if mk in e["text"]]
 
-    # ── P0-1 — 도구 실행 중 priority:"next" (N회) ──
     hits, details = 0, []
     for i in range(reps):
         mk, su = marker(), uuid.uuid4().hex
@@ -653,7 +643,6 @@ async def run_all(probe: Probe, reps: int) -> list[dict]:
         check("P0-2E", "INFO", f"추가 지시 본문을 담은 UserMessage(replay echo)는 오지 않았다 — 수신한 UserMessage "
                                f"{[ (x['uuid'], x['text'][:40]) for x in o['user_echo']]}")
 
-    # ── P0-1N — priority 생략 ──
     mk, su = marker(), uuid.uuid4().hex
     st = SteerStream(user_msg("리뷰해 줘", uuid_=uuid.uuid4().hex))
     o = await probe.turn(st, script=tool_script(), steers=[user_msg(f"추가 지시 {mk}", uuid_=su, origin=True)])
@@ -664,7 +653,6 @@ async def run_all(probe: Probe, reps: int) -> list[dict]:
            f"priority 생략은 첫 result 전에 실리지 않았다(요청 {n} · result {len(o['results'])}개 · lifecycle={lifecycle_of(o, su)}) "
            "— F4대로 later. P0-1의 판별력이 확인된다"))
 
-    # ── P0-3 — 경우 B: 도구 없이 긴 답 중 ──
     mk, su = marker(), uuid.uuid4().hex
     st = SteerStream(user_msg("설명해 줘", uuid_=uuid.uuid4().hex))
     o = await probe.turn(st, script=script_slow_text(STREAM_CHUNKS, STREAM_CHUNK_DELAY), trigger="request",
@@ -684,7 +672,6 @@ async def run_all(probe: Probe, reps: int) -> list[dict]:
           + (f" · error={o['error']}" if o["error"] else ""),
           {"results": res, "lifecycle": o["lifecycle"], "echo": echo3})
 
-    # ── P0-5 — origin 유무에 따른 틀 ──
     frames = {}
     for label, origin in (("origin", True), ("no-origin", False)):
         mk, su = marker(), uuid.uuid4().hex
@@ -704,7 +691,6 @@ async def run_all(probe: Probe, reps: int) -> list[dict]:
           f"문구 {'같음' if same_text else '다름'} · 역할 {'같음' if same_role else '다름 — origin이 없으면 사용자 발화가 아니라 system 메시지로 들어간다(F3)'} · "
           f"틀: {frames['origin']['frame']!r}", frames)
 
-    # ── P0-8 — 출력 전 즉시 후속 ──
     mk, su = marker(), uuid.uuid4().hex
     st = SteerStream(user_msg("리뷰해 줘", uuid_=uuid.uuid4().hex))
     o = await probe.turn(st, script=tool_script(), trigger="immediate",
@@ -715,7 +701,6 @@ async def run_all(probe: Probe, reps: int) -> list[dict]:
           f"turn_preempted {'있음' if preempted else '없음'} · 첫 result subtype={o['results'][0]['subtype'] if o['results'] else None} · "
           f"추가 지시 전달 {delivered_before_first_result(o, mk)}")
 
-    # ── P0-10 — 기록 파일 · resume ──
     mk, su = marker(), uuid.uuid4().hex
     st = SteerStream(user_msg("리뷰해 줘", uuid_=uuid.uuid4().hex))
     o = await probe.turn(st, script=tool_script(), steers=[user_msg(f"추가 지시 {mk}", uuid_=su, priority="next",
@@ -735,7 +720,6 @@ async def run_all(probe: Probe, reps: int) -> list[dict]:
               f"jsonl {len(lines)}줄 · line_ok 실패 {len(bad)}건 · queued_command(uuid) 줄 {len(queued)}건 · "
               f"resume {'성공(이전 추가 지시가 맥락에 있음)' if res_ok else '실패 ' + str(resumed['error'] or resumed['stderr_tail'])}")
 
-    # ── P0-11 — 열린 스트림 + 취소 / 정상 종료 — 고아 CLI ──
     before = child_cli_count()
     st = SteerStream(user_msg("리뷰해 줘", uuid_=uuid.uuid4().hex))
     o = await probe.turn(st, script=tool_script(), cancel_after=0.5)
@@ -753,7 +737,6 @@ async def run_all(probe: Probe, reps: int) -> list[dict]:
               f"CLI 자식 프로세스 — 전 {before} · 취소 뒤 {after_cancel} · 정상 종료 뒤 {after_normal}"
               + (f" · 취소 턴 error={o['error']}" if o["error"] else ""))
 
-    # ── P0-13 — UserPromptSubmit 훅의 additionalContext ──
     from deepassist.hooks import build_hooks
     note = f"HOOK-NOTE-{uuid.uuid4().hex[:6]}"
     mk, su = marker(), uuid.uuid4().hex

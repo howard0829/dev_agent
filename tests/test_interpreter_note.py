@@ -36,17 +36,14 @@ class TestPresent:
         assert out == "python3: /usr/bin/python3 · node: /usr/bin/node"
 
     def test_windows_paths_are_not_normalized(self):
-        # 경로를 만지지 않는다 — 백슬래시·드라이브레터가 그대로 살아 있어야 한다.
         raw = "C:\\Users\\hong\\AppData\\Local\\Programs\\Python\\Python312\\python.exe"
         assert raw in format_interpreters({"python": raw})
 
     def test_non_ascii_path_survives(self):
-        # 한국어 Windows의 사용자 폴더. isprintable() 필터가 한글을 먹지 않아야 한다.
         raw = "C:\\Users\\홍길동\\python.exe"
         assert raw in format_interpreters({"python": raw})
 
     def test_key_order_is_registry_order_not_payload_order(self):
-        # 클라가 보낸 순서에 흔들리지 않는다(프롬프트 문구가 매번 달라지면 캐시·재현이 나빠진다).
         out = format_interpreters({"node": "/n", "python": "/p", "python3": "/p3"})
         assert out == "python3: /p3 · python: /p · node: /n"
 
@@ -61,12 +58,10 @@ class TestAbsent:
         assert format_interpreters({}) == ""
 
     def test_not_a_dict(self):
-        # 구버전 클라·손상된 페이로드가 리스트/문자열을 보내도 죽지 않는다.
         for bad in ("python3", ["python3"], 42, True):
             assert format_interpreters(bad) == ""
 
     def test_unknown_keys_only(self):
-        # 등록되지 않은 런타임은 싣지 않는다 — 서버가 아는 것만 안내한다.
         assert format_interpreters({"ruby": "/usr/bin/ruby", "perl": "/usr/bin/perl"}) == ""
 
     def test_non_string_and_blank_values(self):
@@ -153,7 +148,6 @@ class TestNote:
         assert "git" in note and "npm" in note
 
     def test_single_paragraph_no_stray_newlines(self):
-        # note에 이어 붙는 문단이라 줄이 늘면 프롬프트 구조가 흐트러진다(앞의 개행 1개만).
         note = interpreter_note(self._RAW)
         assert note.startswith("\n")
         assert note.count("\n") == 1
@@ -173,7 +167,6 @@ class TestProbeFailed:
         assert "아무것도 잡지 못했" in note
 
     def test_unknown_keys_only_is_also_a_failed_probe(self):
-        # 등록 런타임이 하나도 없는 dict = 프로브는 돌았고 셋 다 못 잡았다.
         assert interpreter_note({"ruby": "/usr/bin/ruby"}) == interpreter_note({})
 
     def test_forbids_assuming_presence(self):
@@ -237,7 +230,6 @@ class TestSessionContextNote:
     def test_unknown_os_is_labeled_not_guessed(self):
         note = session_context_note("", "", "", None)
         assert "unknown" in note and "(미지정)" in note
-        # ⚠ OS를 모르면 경로 형식 안내를 **하지 않는다** — 지어내면 그것이 곧 오답이다.
         assert "POSIX" not in note and "Windows" not in note
 
     def test_interpreter_note_is_appended(self):
@@ -245,6 +237,5 @@ class TestSessionContextNote:
         assert "실측된" in with_probe and "/usr/bin/python3" in with_probe
 
     def test_no_probe_adds_nothing(self):
-        # 실측 수단 자체가 없으면(null) 침묵한다 — 없는 사실을 지어내지 않는다.
         bare = session_context_note("linux", "/w", "bash", None)
         assert "런타임" not in bare

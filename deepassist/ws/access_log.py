@@ -52,7 +52,6 @@ class RepeatSuppressor:
         self._interval = float(interval)
         self._clock = clock
         self._lock = threading.Lock()
-        # key → [창이 열린 시각, 창 안에서 생략한 횟수]
         self._windows: dict[Hashable, list] = {}
 
     @property
@@ -65,7 +64,6 @@ class RepeatSuppressor:
             self._evict_stale(now)
             window = self._windows.get(key)
             if window is not None and now - window[0] < self._interval:
-                # 창이 열려 있다 — 세기만 하고 통과시키지 않는다.
                 window[1] += 1
                 return False, 0
             skipped_before = window[1] if window is not None else 0

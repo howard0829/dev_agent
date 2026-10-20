@@ -112,8 +112,8 @@ export class ToolExecutor {
     cancelAll(): number {
         let n = 0;
         for (const { ctrl, tool } of this._inflight.values()) {
-            if (!ToolExecutor.ABORTABLE.has(tool)) continue;   // 중단 못 하는 건 세지 않는다
-            try { ctrl.abort(); n++; } catch (_) { /* 무시 */ }
+            if (!ToolExecutor.ABORTABLE.has(tool)) continue;
+            try { ctrl.abort(); n++; } catch (_) { }
         }
         return n;
     }
@@ -139,7 +139,6 @@ export class ToolExecutor {
     }
 
     private _captureBefore(absPath: string, content: string): void {
-        // 최초 변경 전 상태만 보존 — 후속 변경에서는 덮어쓰지 않음
         if (!this._beforeContentCache.has(absPath)) {
             this._beforeContentCache.set(absPath, content);
         }
@@ -155,10 +154,6 @@ export class ToolExecutor {
         if (before === undefined) {
             return { ok: false, error: '되돌릴 변경 전 콘텐츠가 없습니다 (다른 세션에서 변경되었거나 캐시 누락).' };
         }
-        // 되돌리기 취소용으로 현재(변경 후) 콘텐츠 캡처. 단, 이미 되돌려진 상태
-        // (파일==before)면 덮어쓰지 않음 — 반복 토글 시 after 캐시 손상 방지.
-        // 캐시(_captureBefore)는 BOM을 포함한 원본 형태로 들고 있으므로 디스크도 같은 기준으로
-        // 읽어야 비교가 성립한다 — 'utf-8' 고정 읽기는 BOM 유무에서 어긋난다.
         let current = '';
         try {
             const dec = decodeFileBuffer(await fs.readFile(absPath));
@@ -168,8 +163,6 @@ export class ToolExecutor {
             this._afterContentCache.set(absPath, current);
         }
         try {
-            // 신규 생성된 파일이고 변경 전이 빈 문자열이면 파일 자체를 삭제하는 게 자연스럽지만,
-            // "되돌리기"의 의미상 빈 콘텐츠로 쓰는 것도 허용. 사용자 혼란 방지를 위해 빈 문자열은 삭제.
             if (before === '') {
                 return await this._deleteFileSynced(absPath);
             }
@@ -194,7 +187,6 @@ export class ToolExecutor {
             return { ok: false, error: '재적용할 변경 후 콘텐츠가 없습니다 (되돌린 적이 없거나 캐시 누락).' };
         }
         try {
-            // 변경 후가 빈 문자열이면 파일 삭제(되돌리기의 빈 콘텐츠 대칭 처리).
             if (after === '') {
                 return await this._deleteFileSynced(absPath);
             }
@@ -210,20 +202,15 @@ export class ToolExecutor {
 
     async execute(req: { tool_name: string; arguments: Record<string, any>; id?: string }): Promise<ToolResult> {
         const start = Date.now();
-        // [P1] 취소 가능한 실행으로 등록. id가 없으면(구버전 서버) 취소 불가 — 종전 동작.
         const abort = new AbortController();
         if (req.id) this._inflight.set(req.id, { ctrl: abort, tool: req.tool_name });
 
         try {
-            // 워크스페이스 경계 검사 폐기 (재앙 명령만 차단하는 정책과 일관).
-            // 도구 핸들러는 path.resolve로 상대→절대 정규화만 수행. file_path 자체가
-            // 절대경로면 그대로 사용, 상대경로면 workspace 기준으로 결합.
 
             let result: { output: string; success: boolean; side_effects?: ToolResult['side_effects'] };
 
             const args = req.arguments as any;
             switch (req.tool_name) {
-                // VSCode 전용
                 case 'GetDiagnostics':  result = await this.getDiagnostics(args); break;
                 case 'GetSelection':    result = await this.getSelection(args); break;
                 case 'RunInTerminal':   result = await this.runInTerminal(args); break;
@@ -231,16 +218,13 @@ export class ToolExecutor {
                 case 'FindSymbol':      result = await this.findSymbol(args); break;
                 case 'FindReferences':  result = await this.findReferences(args); break;
                 case 'GoToDefinition':  result = await this.goToDefinition(args); break;
-                // 파일 시스템 (위임 활성)
                 case 'Read':    result = await this.read(args); break;
                 case 'Write':   result = await this.write(args); break;
                 case 'Edit':    result = await this.edit(args); break;
                 case 'MultiEdit': result = await this.multiEdit(args); break;
                 case 'Glob':    result = await this.globFiles(args, abort.signal); break;
                 case 'Grep':    result = await this.grep(args, abort.signal); break;
-                // 분 단위로 길어질 수 있는 도구만 취소 신호를 받는다(즉답 도구는 중단 의미 없음).
                 case 'Bash':    result = await this.bash(args, abort.signal); break;
-                // 웹 도구 (서버 빌트인 WebSearch/WebFetch를 shadow — 인터넷 되는 클라에서 native 실행)
                 case 'WebSearch': result = await this.webSearch(args, abort.signal); break;
                 case 'WebFetch':  result = await this.webFetch(args, abort.signal); break;
                 default:
@@ -285,7 +269,6 @@ export class ToolExecutor {
         try {
             const buf = Buffer.alloc(bytes);
             const { bytesRead } = await fh.read(buf, 0, bytes, 0);
-            // 자른 위치가 멀티바이트 문자 한가운데면 UTF-8 파일을 레거시로 오판한다.
             return trimIncompleteUtf8Tail(buf.subarray(0, bytesRead));
         } finally {
             await fh.close();
@@ -339,12 +322,9 @@ export class ToolExecutor {
         }
 
         const start = Math.max(1, args.start_line || 1);
-        // 줄 수 캡: 서버가 의도별로 주입한 max_lines 우선, 없으면 기본 500 (하위호환).
         const cap = (typeof args.max_lines === 'number' && args.max_lines > 0) ? args.max_lines : 500;
 
-        // ≤5MB: 전량 read + slice (빠름, 정확한 total).
         if (sizeMB <= 5) {
-            // 인코딩 판별 후 디코딩 — 'utf-8' 고정으로 읽으면 CP949 소스가 전부 로 온다.
             const dec = await this._readTextFile(fullPath);
             if (dec.encoding === 'binary') return this._encodingBlocked(fullPath, dec);
             const lines = dec.text.split('\n');
@@ -356,14 +336,10 @@ export class ToolExecutor {
             return { output: `${header}\n${sliced.join('\n')}`, success: true };
         }
 
-        // >5MB: 전량 메모리 적재를 피해 readline 스트리밍으로 [start, wantEnd] 윈도우만 수집.
-        // 전체를 안 읽으므로 total 미상 — 끝은 end_line/cap으로 결정. HARD_MAX 초과는 거절.
         const HARD_MAX_MB = 200;
         if (sizeMB > HARD_MAX_MB) {
             return { output: `❌ 파일이 너무 큽니다: ${sizeMB.toFixed(1)}MB (최대 ${HARD_MAX_MB}MB). 범위를 지정해도 한도를 초과합니다.`, success: false };
         }
-        // 스트림 디코딩은 UTF-8 고정이라 레거시 인코딩 파일을 그대로 흘리면 전량 U+FFFD가
-        // 되어 조용히 쓰레기를 서버로 올린다. 앞부분으로 먼저 판별하고, 아니면 명시적으로 거절.
         const headDec = decodeFileBuffer(await this._readHead(fullPath, 64 * 1024));
         if (!headDec.editable) return this._encodingBlocked(fullPath, headDec);
         const wantEnd = (typeof args.end_line === 'number' && args.end_line > 0)
@@ -407,17 +383,13 @@ export class ToolExecutor {
         }
         await fs.mkdir(path.dirname(fullPath), { recursive: true });
         const isNew = !(await fs.stat(fullPath).then(() => true, () => false));
-        // diff 생성용으로 변경 전 콘텐츠 보존 (신규 파일이면 빈 문자열)
         let beforeContent = '';
         let existing: DecodedFile | null = null;
         if (!isNew) {
-            try { existing = await this._readTextFile(fullPath); } catch { /* 읽기 불가 — 아래에서 그대로 덮어씀 */ }
-            // UTF-8이 아닌 파일을 UTF-8로 덮어쓰면 인코딩이 조용히 바뀐다. 막고 알린다.
+            try { existing = await this._readTextFile(fullPath); } catch { }
             if (existing && !existing.editable) return this._encodingBlocked(fullPath, existing);
             if (existing) beforeContent = existing.text;
         }
-        // VSCode native diff용 메모리 캐시 (최초 변경 전 콘텐츠 보존).
-        // BOM은 붙여서 캐시한다 — 되돌리기가 원본 바이트를 그대로 복원해야 한다.
         this._captureBefore(fullPath, existing ? this._withBom(existing, beforeContent) : beforeContent);
         const writeRes = await this._writeFileRobust(
             fullPath, existing ? this._withBom(existing, content) : content);
@@ -477,7 +449,6 @@ export class ToolExecutor {
                     return { ok: true };
                 }
             } catch (_docErr: any) {
-                // 문서 계층 실패 — 디스크 직접 쓰기로 폴백
             }
         }
         return this._writeFileRobust(absPath, content);
@@ -507,7 +478,6 @@ export class ToolExecutor {
                     return { ok: true };
                 }
             } catch (_docErr: any) {
-                // 문서 계층 실패 — fs.unlink로 폴백
             }
         }
         try {
@@ -515,7 +485,7 @@ export class ToolExecutor {
             return { ok: true };
         } catch (e: any) {
             if (e?.code === 'ENOENT') {
-                return { ok: true }; // 이미 없음 — 되돌리기 목표 달성
+                return { ok: true };
             }
             return { ok: false, error: `❌ 파일 삭제 실패: ${e?.message || e}` };
         }
@@ -542,17 +512,13 @@ export class ToolExecutor {
             }
         }
 
-        // 읽기 전용 속성 해제 후 재시도 (Windows: 0o666 = read+write 권한)
         try {
             await fs.chmod(fullPath, 0o666);
             await fs.writeFile(fullPath, content, 'utf-8');
             return { ok: true };
         } catch (_chmodErr: any) {
-            // chmod 실패 / 여전히 EPERM — WorkspaceEdit 폴백으로
         }
 
-        // VSCode WorkspaceEdit 폴백: 파일이 VSCode에 열려 있다면 에디터 버퍼 통해 쓰기.
-        // OneDrive/AV 일시 잠금이 풀리는 동안 VSCode 자체 save 메커니즘이 재시도해줌.
         try {
             const uri = vscode.Uri.file(fullPath);
             const doc = await vscode.workspace.openTextDocument(uri);
@@ -565,7 +531,6 @@ export class ToolExecutor {
                 return { ok: true };
             }
         } catch (_vscErr: any) {
-            // VSCode 폴백도 실패 — 원본 에러로 사용자 안내
         }
 
         const code = lastErr?.code || 'UNKNOWN';
@@ -606,12 +571,10 @@ export class ToolExecutor {
         let dec: DecodedFile;
         try { dec = await this._readTextFile(fullPath); }
         catch (e: any) { return { output: `❌ 파일을 찾을 수 없습니다: ${fullPath}`, success: false }; }
-        // UTF-8이 아니면 여기서 멈춘다 — 진행하면 파일 전체가 UTF-8로 재기록되며 손상된다.
         if (!dec.editable) return this._encodingBlocked(fullPath, dec);
         const beforeContent = dec.text;
         this._captureBefore(fullPath, this._withBom(dec, beforeContent));
 
-        // 파일의 dominant EOL에 맞춰 old/new 정규화. 디스크 EOL은 그대로 보존.
         const fileEol = this._detectEol(beforeContent);
         const oldText = this._normalizeEol(rawOld, fileEol);
         const newText = this._normalizeEol(rawNew, fileEol);
@@ -624,7 +587,6 @@ export class ToolExecutor {
             if (replacements > 0) {
                 content = parts.join(newText);
             } else {
-                // 정확 매치 실패 → 폴백 체인(#1 트레일링 공백 → #2 공백 관용)
                 const t = this._editFallbackChain(content, oldText, newText, fileEol, true);
                 if (t && 'content' in t) {
                     content = t.content; replacements = t.replaced;
@@ -638,7 +600,6 @@ export class ToolExecutor {
                 content = content.slice(0, idx) + newText + content.slice(idx + oldText.length);
                 replacements = 1;
             } else {
-                // 정확 매치 실패 → 폴백 체인(#1 트레일링 공백 → #2 공백 관용)
                 const t = this._editFallbackChain(content, oldText, newText, fileEol, false);
                 if (t && 'content' in t) {
                     content = t.content; replacements = t.replaced;
@@ -705,7 +666,6 @@ export class ToolExecutor {
         const lines = normalizedOld.split('\n').length;
         const eolHint = fileEol === '\r\n' ? ' (파일은 CRLF, LLM의 LF는 자동 정규화됨)' : '';
         let hint = '';
-        // 트레일링 공백 의심 — 첫 줄을 트림해 검색했을 때 매치되면 트레일링 공백 차이
         const firstLine = normalizedOld.split('\n')[0];
         if (firstLine && lines > 1) {
             const trimmedFirst = firstLine.replace(/\s+$/, '');
@@ -720,12 +680,7 @@ export class ToolExecutor {
         if (!hint && lines > 3) {
             hint = '\n힌트: 다중 라인 매치는 들여쓰기·트레일링 공백·중간 빈 줄 같은 미세 차이에 민감합니다. old_string을 더 짧고 고유한 1~2줄 패턴으로 줄여 시도하세요.';
         }
-        // ⚠ 위 힌트는 **추정**이다. 실측 사고에서 "트레일링 공백/CRLF" 힌트가 떴지만 실제 원인은
-        //   mid-line 공백 차이였고, 모델은 틀린 힌트를 따라 같은 실패를 반복했다. 추정 대신
-        //   **실제 차이를 눈으로 보여준다** — 가장 비슷한 파일 줄과 old_string을 나란히.
         const near = this._nearestLineDiff(normalizedOld, beforeContent, fileEol);
-        // 재Read 지시는 힌트가 있든 없든 **항상** 붙인다. 파일이 이미 바뀌었을 가능성(직전 edit·
-        // 외부 편집)은 어떤 힌트로도 알 수 없고, 확인 수단은 다시 읽는 것뿐이다.
         const reread = '\n다음 행동: 이 파일을 Read로 **다시 읽어** 현재 내용을 확인한 뒤, '
             + '실제 본문에서 복사한 짧고 고유한 1~2줄로 old_string을 다시 만드세요 '
             + '(같은 old_string을 그대로 재전송하지 마세요).';
@@ -779,7 +734,6 @@ export class ToolExecutor {
             const score = this._lineSimilarity(target, fileLines[i]);
             if (score > bestScore) { bestScore = score; best = i; }
         }
-        // 0.6 미만은 "비슷한 줄"이라 부를 수 없다 — 보여주면 오히려 엉뚱한 곳을 가리킨다.
         if (best < 0 || bestScore < 0.6) return '';
         return `\n가장 비슷한 파일 줄 (line ${best + 1}, 유사도 ${Math.round(bestScore * 100)}%) — 공백 표시(·=스페이스, →=탭):`
             + `\n  파일      : ${this._visibleWs(fileLines[best])}`
@@ -817,7 +771,7 @@ export class ToolExecutor {
             }
             if (ok) {
                 starts.push(i);
-                if (starts.length > 5) break; // 메시지 폭주 방지
+                if (starts.length > 5) break;
             }
         }
         if (starts.length === 0) return null;
@@ -825,7 +779,6 @@ export class ToolExecutor {
             return { ambiguousLines: starts.map(s => s + 1) };
         }
         const newLines = newStr.split(eol);
-        // replace_all이면 뒤에서부터 치환해 앞쪽 인덱스 안정성 확보
         const targets = replaceAll ? [...starts].reverse() : [starts[0]];
         let lines = fileLines;
         for (const s of targets) {
@@ -882,7 +835,7 @@ export class ToolExecutor {
             }
             if (ok) {
                 starts.push(i);
-                if (starts.length > 5) break;   // 메시지 폭주 방지
+                if (starts.length > 5) break;
             }
         }
         if (starts.length === 0) return null;
@@ -911,7 +864,7 @@ export class ToolExecutor {
         if (t1 && 'content' in t1) return t1;
         const t2 = this._editWhitespaceTolerant(content, oldStr, newStr, eol, replaceAll);
         if (t2) return t2;
-        return t1;      // #1이 모호(ambiguousLines)만 냈다면 그 진단을 그대로 살린다
+        return t1;
     }
 
     /**
@@ -943,21 +896,16 @@ export class ToolExecutor {
         let dec: DecodedFile;
         try { dec = await this._readTextFile(fullPath); }
         catch (e: any) { return { output: `❌ 파일을 찾을 수 없습니다: ${fullPath}`, success: false }; }
-        // UTF-8이 아니면 여기서 멈춘다 — 진행하면 파일 전체가 UTF-8로 재기록되며 손상된다.
         if (!dec.editable) return this._encodingBlocked(fullPath, dec);
         const beforeContent = dec.text;
         this._captureBefore(fullPath, this._withBom(dec, beforeContent));
 
-        // 파일 EOL 감지 후 모든 edit의 old_string/new_string을 동일 convention으로
-        // 정규화. CRLF 파일에 LLM이 LF만 보내도 매치 성공. 디스크 EOL은 그대로 보존됨.
         const fileEol = this._detectEol(beforeContent);
 
-        // Phase 1 — 검증 (in-memory simulated)
         let simulated = beforeContent;
         const validations: Array<{ index: number; replaced: number }> = [];
         for (let i = 0; i < edits.length; i++) {
             const e = edits[i];
-            // #2 — old_string/new_string 정본, old_text/new_text도 수용 (Edit와 동일 관용)
             const rawOld = e ? (typeof e.old_string === 'string' ? e.old_string : e.old_text) : undefined;
             const rawNew = e ? (typeof e.new_string === 'string' ? e.new_string : e.new_text) : undefined;
             if (typeof rawOld !== 'string' || typeof rawNew !== 'string') {
@@ -975,7 +923,6 @@ export class ToolExecutor {
                     simulated = parts.join(newStr);
                     validations.push({ index: i, replaced: count });
                 } else {
-                    // 정확 매치 실패 → 폴백 체인(#1 트레일링 공백 → #2 공백 관용)
                     const t = this._editFallbackChain(simulated, oldStr, newStr, fileEol, true);
                     if (t && 'content' in t) {
                         simulated = t.content; validations.push({ index: i, replaced: t.replaced });
@@ -987,13 +934,12 @@ export class ToolExecutor {
                     }
                 }
             } else {
-                // 모호성 검사 — 출현 횟수와 줄번호를 함께 보고하여 LLM 자체 수정을 유도
                 const occurrences: number[] = [];
                 let p = 0;
                 while ((p = simulated.indexOf(oldStr, p)) !== -1) {
                     occurrences.push(p);
                     p += Math.max(1, oldStr.length);
-                    if (occurrences.length > 5) break; // 메시지 폭주 방지
+                    if (occurrences.length > 5) break;
                 }
                 if (occurrences.length === 1) {
                     const idx = occurrences[0];
@@ -1008,7 +954,6 @@ export class ToolExecutor {
                         success: false,
                     };
                 } else {
-                    // occurrences === 0 → 폴백 체인(#1 트레일링 공백 → #2 공백 관용)
                     const t = this._editFallbackChain(simulated, oldStr, newStr, fileEol, false);
                     if (t && 'content' in t) {
                         simulated = t.content; validations.push({ index: i, replaced: t.replaced });
@@ -1027,7 +972,6 @@ export class ToolExecutor {
             }
         }
 
-        // Phase 2 — 원자적 적용
         const writeRes = await this._atomicWrite(fullPath, this._withBom(dec, simulated));
         if (!writeRes.ok) {
             return { output: writeRes.error, success: false };
@@ -1061,9 +1005,7 @@ export class ToolExecutor {
             await fs.rename(tmpPath, targetPath);
             return { ok: true };
         } catch (e: any) {
-            // tmp 파일 정리 시도 (실패해도 무시 — 원본은 안전)
-            try { await fs.unlink(tmpPath); } catch { /* ignore */ }
-            // Windows EPERM/EBUSY 등은 _writeFileRobust의 5단계 폴백으로 회수 시도
+            try { await fs.unlink(tmpPath); } catch { }
             if (['EPERM', 'EBUSY', 'EACCES', 'EXDEV'].includes(e.code)) {
                 return await this._writeFileRobust(targetPath, content)
                     .then(r => r.ok ? { ok: true as const } : { ok: false as const, error: r.error });
@@ -1094,12 +1036,10 @@ export class ToolExecutor {
         const a = before.split('\n');
         const b = after.split('\n');
 
-        // 공통 prefix
         let prefix = 0;
         const minLen = Math.min(a.length, b.length);
         while (prefix < minLen && a[prefix] === b[prefix]) prefix++;
 
-        // 공통 suffix (prefix와 겹치지 않게)
         let suffix = 0;
         while (
             suffix < a.length - prefix &&
@@ -1111,27 +1051,22 @@ export class ToolExecutor {
         const bInterior = b.slice(prefix, b.length - suffix);
         if (aInterior.length === 0 && bInterior.length === 0) return '';
 
-        // 컨텍스트 범위
         const ctxBeforeStart = Math.max(0, prefix - contextLines);
         const ctxAfterEndA = Math.min(a.length, prefix + aInterior.length + contextLines);
         const ctxAfterEndB = Math.min(b.length, prefix + bInterior.length + contextLines);
         const leadCtxLen = prefix - ctxBeforeStart;
         const trailCtxLen = ctxAfterEndA - (prefix + aInterior.length);
-        // trail 길이는 a/b 동일해야 함 (suffix는 공통이므로) — 안전하게 min
         const trailCtxLenSafe = Math.min(trailCtxLen, ctxAfterEndB - (prefix + bInterior.length));
 
-        const aHunkStart = ctxBeforeStart + 1; // 1-based
-        const bHunkStart = ctxBeforeStart + 1; // prefix는 공통이라 시작 위치 동일
+        const aHunkStart = ctxBeforeStart + 1;
+        const bHunkStart = ctxBeforeStart + 1;
         const aHunkLen = leadCtxLen + aInterior.length + trailCtxLenSafe;
         const bHunkLen = leadCtxLen + bInterior.length + trailCtxLenSafe;
 
         const lines: string[] = [];
-        // 선행 컨텍스트
         for (let i = ctxBeforeStart; i < prefix; i++) lines.push(' ' + a[i]);
-        // 변경 영역 — before 전체 삭제, after 전체 추가
         for (const l of aInterior) lines.push('-' + l);
         for (const l of bInterior) lines.push('+' + l);
-        // 후행 컨텍스트
         for (let i = prefix + aInterior.length; i < prefix + aInterior.length + trailCtxLenSafe; i++) {
             lines.push(' ' + a[i]);
         }
@@ -1155,9 +1090,6 @@ export class ToolExecutor {
             return { output: `❌ 워크스페이스가 지정되지 않았습니다. path 인자로 명시 검색 경로 지정 필요.`, success: false };
         }
         const pattern = args.pattern || '**/*';
-        // review 파이프라인 등이 대용량 디렉토리 펼침 시 args.limit으로
-        // 명시 한도 지정 (기본 200, 최대 50000). LLM이 직접 호출하는 일반 Glob은
-        // 인자 없이 200을 그대로 사용 (응답 폭증 방지).
         const requested = Math.max(1, Math.min(50000, args.limit || 200));
         const matches = await this.collectGlobMatches(searchPath, pattern, requested, signal);
         if (signal?.aborted) {
@@ -1167,8 +1099,6 @@ export class ToolExecutor {
         if (matches.length === 0) {
             return { output: `🔍 패턴 '${pattern}'에 일치하는 파일이 없습니다. (검색 경로: ${searchPath})`, success: true };
         }
-        // 출력 행 수: limit이 명시된 경우 결과 전부 노출 (review가 모든 파일을 알아야 함),
-        // 그렇지 않으면 LLM 컨텍스트 폭증 방지로 100건만.
         const showAll = args.limit !== undefined;
         const visible = showAll ? matches : matches.slice(0, 100);
         const lines = [`🔍 ${matches.length}개 파일 발견 (패턴: ${pattern})`, ...visible];
@@ -1203,24 +1133,18 @@ export class ToolExecutor {
         const files = await this.collectGlobMatches(searchPath, includePattern, 5000, signal);
 
         const matches: string[] = [];
-        // 캡: cross-file 리팩토링은 모든 사용처가 필요하므로 50→기본 200으로 상향(최대 2000).
         const MAX_MATCHES = Math.max(1, Math.min(2000, (typeof args.max_matches === 'number' && args.max_matches > 0) ? args.max_matches : 200));
-        // 시간 예산 + 파일별 I/O 타임아웃 — 행 걸린 fs·대량 파일에서 무한 대기(heartbeat 도구라
-        // 서버 timeout 없음) 차단. 초과 시 부분 결과 반환(Glob과 동형).
         const PERFILE_MS = 3_000;
         const grepDeadline = Date.now() + 20_000;
         let truncated = false;
         let aborted = false;
         for (const file of files) {
-            // 서버가 이 왕복을 포기했다 — 남은 파일을 계속 읽을 이유가 없다.
             if (signal?.aborted) { aborted = true; break; }
             if (matches.length >= MAX_MATCHES) { truncated = true; break; }
             if (Date.now() > grepDeadline) { truncated = true; break; }
             try {
                 const stat = await this._withTimeout(fs.stat(file), PERFILE_MS, 'stat');
-                if (!stat.isFile() || stat.size > 5 * 1024 * 1024) continue;  // 5MB 초과 파일 건너뜀
-                // 'utf-8' 고정으로 읽으면 레거시 인코딩 파일의 한글이 로 와서 한글 패턴이
-                // 조용히 안 맞는다("결과 없음"으로 보고돼 원인도 안 보인다).
+                if (!stat.isFile() || stat.size > 5 * 1024 * 1024) continue;
                 const dec = decodeFileBuffer(
                     await this._withTimeout(fs.readFile(file), PERFILE_MS, 'readFile'));
                 if (dec.encoding === 'binary') continue;
@@ -1231,7 +1155,7 @@ export class ToolExecutor {
                         if (matches.length >= MAX_MATCHES) { truncated = true; break; }
                     }
                 }
-            } catch (_) { /* binary·행 파일·타임아웃 무시(스킵) */ }
+            } catch (_) { }
         }
         if (aborted) {
             return { output: `⏹️ 서버가 요청을 취소해 검색을 중단했습니다 (${matches.length}건까지 수집)`,
@@ -1252,10 +1176,7 @@ export class ToolExecutor {
     private async bash(args: { command: string; timeout?: number }, signal?: AbortSignal) {
         const command = args.command || '';
         if (!command.trim()) return { output: `❌ command가 비어 있습니다`, success: false };
-        // ⚠ await — 셸 감지는 Windows에서 `wsl.exe` 프로브를 동반한다(동기로 하면 확장 호스트가
-        //   멈춘다). 결과는 세션 1회 캐시라 두 번째 호출부터는 즉시 반환된다.
         const shell = await detectShell();
-        // 재앙 명령 차단
         const violation = checkCatastrophic(command, shell.kind);
         if (violation) {
             return {
@@ -1263,33 +1184,21 @@ export class ToolExecutor {
                 success: false,
             };
         }
-        // ⚠ 서버 위임 왕복 상한과 정렬한다(deepassist/config.py: TOOL_TIMEOUT=300s,
-        //   TOOL_MAX_TIMEOUT=1800s). 기본 120s는 **서버보다 먼저** 끊어서, 서버가 아직
-        //   180초를 더 기다려 줄 빌드·테스트가 클라 쪽에서 타임아웃으로 죽었다.
-        //   args.timeout(초)이 오면 그 값을 쓰되 절대 상한으로 clamp한다.
         const timeoutSec = Math.max(1, Math.min(1800, args.timeout || 300));
         const timeoutMs = timeoutSec * 1000;
         const cwd = this.workspace || process.cwd();
 
         return new Promise<{ output: string; success: boolean }>((resolve) => {
-            // ⚠ 청크를 문자열로 이어붙이지 말 것(`stdout += d.toString()`).
-            //   ① toString()은 인자가 없으면 UTF-8 고정이라, PowerShell 폴백 환경(한국어
-            //      Windows에서 WSL·Git Bash가 없을 때)의 CP949 출력이 전부 U+FFFD가 된다.
-            //   ② 청크는 문자 경계를 지키지 않아, 멀티바이트 문자가 경계에 걸리면 UTF-8
-            //      환경에서도 그 글자가 깨진다.
-            //   버퍼로 모아 종료 시 한 번 디코딩한다 → text-encoding.decodeProcessOutput.
             const outChunks: Buffer[] = [];
             const errChunks: Buffer[] = [];
             let resolved = false;
-            let current: cp.ChildProcess | null = null;   // 재시도 중이면 null일 수 있다
+            let current: cp.ChildProcess | null = null;
             let retries = 0;
             let retryTimer: NodeJS.Timeout | null = null;
             const spawnOpts = { cwd, shell: false, windowsHide: true } as const;
-            const killCurrent = () => { try { current?.kill('SIGKILL'); } catch (_) { /* 무시 */ } };
+            const killCurrent = () => { try { current?.kill('SIGKILL'); } catch (_) { } };
             const clearRetry = () => { if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; } };
 
-            // ⚠ 타임아웃은 **전체 경과** 기준이다(재시도마다 리셋하지 않는다) — 리셋하면
-            //   서버 왕복 상한과 어긋나 서버가 먼저 포기한 뒤에도 사용자 PC에서 계속 돈다.
             const timer = setTimeout(() => {
                 if (resolved) return;
                 resolved = true;
@@ -1300,7 +1209,6 @@ export class ToolExecutor {
                     success: false,
                 });
             }, timeoutMs);
-            // [P1] 서버가 이 왕복을 포기했다 — 사용자 PC에서 계속 돌 이유가 없으니 즉시 죽인다.
             const onAbort = () => {
                 if (resolved) return;
                 resolved = true;
@@ -1313,20 +1221,10 @@ export class ToolExecutor {
                 });
             };
             if (signal) {
-                if (signal.aborted) { onAbort(); return; }   // 아직 spawn 전 — 프로세스를 만들지 않는다
+                if (signal.aborted) { onAbort(); return; }
                 signal.addEventListener('abort', onAbort, { once: true });
             }
 
-            /**
-             * 자식 프로세스 하나에 수집·분류 핸들러를 건다. **재시도 때 다시 불린다**.
-             *
-             * ⚠ `spawn EPERM`은 명령이 잘못된 것이 아니라 **OS가 자식 프로세스 생성을 잠깐
-             *   막은 것**이다(Windows의 안티바이러스/EDR·그룹 정책에서 관측). Write/Edit 경로엔
-             *   이미 EPERM/EBUSY/EACCES 재시도가 있는데 여기만 없어, 한 번 걸리면 턴이 즉시
-             *   실패했다 — 잠깐 뒤면 성공했을 명령이다.
-             */
-            // ⚠ 반환형을 명시한다 — 본문에서 자기 자신을 부르므로(재시도) 추론만으로는
-            //   "직접/간접 자기 참조" 오류가 난다.
             const attachChild = (c: cp.ChildProcess): void => {
                 current = c;
                 c.stdout?.on('data', (d: Buffer) => { outChunks.push(d); });
@@ -1343,7 +1241,7 @@ export class ToolExecutor {
                             + `(${retries}/${ToolExecutor.SPAWN_RETRY_DELAYS_MS.length}): ${shell.label}`);
                         retryTimer = setTimeout(() => {
                             retryTimer = null;
-                            if (resolved) return;   // 그 사이 타임아웃·취소로 끝났으면 다시 띄우지 않는다
+                            if (resolved) return;
                             try {
                                 attachChild(cp.spawn(shell.executable, [...shell.argsPrefix, command], spawnOpts));
                             } catch (err: any) {
@@ -1378,46 +1276,17 @@ export class ToolExecutor {
                     if (out.text.trim()) combined += out.text.trim();
                     if (err.text.trim()) combined += (combined ? '\n' : '') + `[stderr]\n${err.text.trim()}`;
                     if (!combined) combined = '(출력 없음)';
-                    // 10000자 잘림 — 줄 경계
                     if (combined.length > 10000) {
                         const head = combined.slice(0, 5000);
                         const tail = combined.slice(-3000);
                         const skipped = combined.length - head.length - tail.length;
                         combined = `${head}\n\n... (${skipped}자 생략) ...\n\n${tail}`;
                     }
-                    // 디코딩에 실패했으면 **조용히 넘기지 않는다** — 깨진 텍스트를 그럴듯한
-                    // 결과로 서버(LLM)에 올리는 것이 이 결함의 실제 피해였다.
                     const warning = out.warning || err.warning;
                     if (warning) combined = `⚠ ${warning}\n${combined}`;
-                    // exit 1은 **정상 동작의 부산물임이 입증된** 종료 코드다 — grep의 "매치 없음",
-                    // test/[ ]의 "거짓", 검증 스크립트의 "불일치 발견"이 모두 1로 끝난다. 이걸
-                    // 실패로 보고하면 서버가 호출마다 `도구 실패 상세` WARNING을 찍어 **진짜 회귀가
-                    // 그 노이즈에 묻힌다**. 게다가 `_delegate`가 is_error로 SDK에 넘겨 모델까지
-                    // "실패"로 읽는다.
-                    // ⚠ 낮추는 것은 **exit 1 하나뿐**이다. 2 이상(오용·오류), 127(명령 없음),
-                    //   시그널 종료(code=null), 타임아웃은 그대로 실패로 보고한다 — 오류를 삼켜
-                    //   조용하게 만들지 않는다(CLAUDE.md 최우선 원칙).
-                    // 어느 쪽이든 종료 코드는 출력에 남긴다: 모델이 "0이 아니었다"를 알아야
-                    // 매치 없음과 성공을 구분한다.
-                    // ⚠ 단 `exit 1` **전부**가 정상 부산물인 것은 아니다. `cat /없는경로`는 exit 1로
-                    //   떨어지는 **진짜 실패**인데(실측: `ls`는 GNU coreutils에서 2라 이미 실패로
-                    //   잡히지만 `cat`·`cp`·`rm`·`mkdir`·`cd`는 1이다) 이것까지 success로 정규화하면
-                    //   ① 서버 barren 판정이 실패한 시도를 산출물 활동으로 세고(orchestrator
-                    //   `turn_failed_tool_ids`) ② 모델도 `is_error=false`로 받는다. 그래서 **입증된
-                    //   실패 시그니처**가 stderr에 있을 때만 실패로 되돌린다(_stderrLooksRealFailure).
                     if (code === 0) {
                         resolve({ output: combined, success: true });
                     } else if (code === 1) {
-                        // stdout에 **실질 결과**가 있으면 명령이 무언가는 해냈다 — 이 가드가 없으면
-                        // pytest·npm test·tsc처럼 결과를 stdout에 쏟고 1로 끝나는 정상 부산물이
-                        // 전부 실패로 뒤집혀 `0.1.26`에서 없앤 WARNING 도배가 그대로 재발한다
-                        // (실측 대조: `python3 -m pytest …; echo ok; exit 1`은 stderr에 'No module
-                        //  named pytest'가 있어도 stdout이 있어 benign으로 남는다).
-                        // ⚠ "비었는가"가 아니라 "**실질이 있는가**"로 묻는다(_stdoutHasSubstance).
-                        //   실측(2026-08-10): `echo "=== X ==="; python -c '…'`처럼 구분자 echo와
-                        //   실패 스크립트를 한 명령으로 묶으면, 마커 한 줄 때문에 stdout이
-                        //   "비지 않음"이 되어 stderr의 Traceback/FileNotFoundError가 통째로
-                        //   무시되고 **진짜 실패가 success로 둔갑**했다.
                         const sig = this._stdoutHasSubstance(out.text)
                             ? null
                             : this._stderrLooksRealFailure(err.text);
@@ -1425,9 +1294,6 @@ export class ToolExecutor {
                             ? { output: `⚠️ 종료 코드: 1 (${sig})\n${combined}`, success: false }
                             : { output: `⚠️ 종료 코드: 1\n${combined}`, success: true });
                     } else {
-                        // code === null = 시그널 종료(SIGKILL/SIGTERM). 템플릿에 문자열 "null"이
-                        // 박히고 서버 `_maybe_bash_hint`가 그것을 보고 원인 안내를 붙인다 —
-                        // **여기서 성공으로 둔갑시키지 않는다**(진짜 크래시를 삼키게 된다).
                         resolve({ output: `⚠️ 종료 코드: ${code}\n${combined}`, success: false });
                     }
                 });
@@ -1477,7 +1343,7 @@ export class ToolExecutor {
     private _stdoutHasSubstance(stdout: string): boolean {
         for (const raw of (stdout || '').split(/\r?\n/)) {
             const line = raw.trim();
-            if (!line) continue;                                        // 공백 줄은 실질이 아니다
+            if (!line) continue;
             if (ToolExecutor.DECORATION_LINE.some(re => re.test(line))) continue;
             return true;
         }
@@ -1516,7 +1382,7 @@ export class ToolExecutor {
      */
     private _stderrLooksRealFailure(stderr: string): string | null {
         const s = (stderr || '').trim();
-        if (!s) return null;                        // 조용한 exit 1 = grep 매치 없음·test 거짓
+        if (!s) return null;
         for (const { re, label } of ToolExecutor.EXIT1_FAILURE_SIGNATURES) {
             if (re.test(s)) return label;
         }
@@ -1532,33 +1398,26 @@ export class ToolExecutor {
         const results: string[] = [];
         const SKIP_DIRS = new Set([
             'node_modules', '.git', '.venv', 'venv', '__pycache__', 'dist', 'build', '.next',
-            // C/C++·빌드·벤더 트리 — 대형 스토리지/커널 SDK(SPDK/DPDK/kernel 등)에서 수십만~
-            // 수백만 파일을 유발해 walk가 폭주하던 원인. cmake-build-* 는 prefix로 별도 처리.
             'out', 'obj', 'bin', 'target', 'vendor', 'third_party', 'thirdparty', 'deps',
             '.deps', '.libs', 'CMakeFiles', '.cache', '.ccache', 'Debug', 'Release',
         ]);
         const regex = this.globToRegex(pattern);
 
-        // walk 예산 — 대형 트리에서 무한정 걸리지 않도록 방문 수·시간 상한. 초과 시 부분 결과 반환.
-        // 주기적으로 이벤트루프에 양보해 heartbeat(25s setInterval)가 실제로 발송되게 함
-        // (거대 디렉토리의 동기 for 루프가 이벤트루프를 굶겨 서버 Glob 타임아웃되던 회귀 차단).
         const MAX_ENTRIES = 300_000;
         const MAX_MS = 20_000;
-        const READDIR_TIMEOUT_MS = 4_000;   // 단일 디렉토리 readdir 상한(행 마운트·죽은 심볼릭 방어)
+        const READDIR_TIMEOUT_MS = 4_000;
         const startTime = Date.now();
         const deadline = startTime + MAX_MS;
         let visited = 0;
-        let hungSkip = false;               // 행 걸린 디렉토리를 스킵했는지(부분 결과 표기용)
+        let hungSkip = false;
         this._lastGlobTruncated = false;
 
         const walk = async (dir: string, depth: number): Promise<void> => {
             if (results.length >= limit || depth > 20 || this._lastGlobTruncated) return;
-            if (signal?.aborted) { this._lastGlobTruncated = true; return; }         // 서버가 포기함
-            if (Date.now() > deadline) { this._lastGlobTruncated = true; return; }   // 총 시간 예산
+            if (signal?.aborted) { this._lastGlobTruncated = true; return; }
+            if (Date.now() > deadline) { this._lastGlobTruncated = true; return; }
             let entries: { name: string; isDir: boolean }[];
             try {
-                // readdir 타임아웃 — 행 걸린 fs에서 단일 readdir이 영영 안 끝나면 예산 루프가
-                // 못 도는 갭 차단. 타임아웃/오류면 이 디렉토리만 스킵.
                 const dirents = await this._withTimeout(
                     fs.readdir(dir, { withFileTypes: true }), READDIR_TIMEOUT_MS, 'readdir');
                 entries = dirents.map(d => ({ name: d.name, isDir: d.isDirectory() }));
@@ -1571,7 +1430,7 @@ export class ToolExecutor {
                         this._lastGlobTruncated = true;
                         return;
                     }
-                    await new Promise<void>(r => setImmediate(r));   // 이벤트루프 양보(heartbeat)
+                    await new Promise<void>(r => setImmediate(r));
                 }
                 const fullPath = path.join(dir, entry.name);
                 if (entry.isDir) {
@@ -1585,7 +1444,7 @@ export class ToolExecutor {
             }
         };
         await walk(rootPath, 0);
-        if (hungSkip) this._lastGlobTruncated = true;   // 행 걸린 디렉토리 스킵 → 부분 결과
+        if (hungSkip) this._lastGlobTruncated = true;
         return results;
     }
 
@@ -1611,7 +1470,6 @@ export class ToolExecutor {
             const c = p[i];
             if (c === '*') {
                 if (p[i + 1] === '*') {
-                    // `**` — 임의 깊이. 뒤따르는 `/`도 같이 흡수해 루트 파일도 매칭
                     regex += '.*';
                     i++;
                     if (p[i + 1] === '/') i++;
@@ -1664,12 +1522,10 @@ export class ToolExecutor {
                 lines.push(this.formatDiag(args.file_path, d));
             }
         } else {
-            // 워크스페이스 전체
             const allDiags = vscode.languages.getDiagnostics();
             for (const [uri, diags] of allDiags) {
                 if (uri.scheme !== 'file') continue;
                 const rel = path.relative(this.workspace, uri.fsPath);
-                // 워크스페이스 외부 파일은 제외
                 if (rel.startsWith('..')) continue;
                 for (const d of diags) {
                     if (!this.filterDiagBySeverity(d, sev)) continue;
@@ -1681,7 +1537,6 @@ export class ToolExecutor {
         if (lines.length === 0) {
             return { output: `(진단 ${sev === 'all' ? '' : sev + ' '}없음)`, success: true };
         }
-        // 너무 많은 진단이 있으면 잘라냄
         const MAX = 200;
         let output = lines.slice(0, MAX).join('\n');
         if (lines.length > MAX) {
@@ -1794,8 +1649,6 @@ export class ToolExecutor {
     ): Promise<{ output: string; success: boolean }> {
         const fullPath = path.resolve(this.workspace, args.file_path);
         const uri = vscode.Uri.file(fullPath);
-        // 파일이 열려있지 않으면 LSP가 못 잡으므로 한 번 열어줌 (preview, 포커스 없음).
-        // 행 걸린 fs·응답 없는 LSP에서 무한 대기(heartbeat 도구라 서버 timeout 없음) 방어 — 타임아웃 래핑.
         try {
             await this._withTimeout(vscode.workspace.openTextDocument(uri), 15_000, 'openDoc');
         } catch (e: any) {
@@ -1816,7 +1669,6 @@ export class ToolExecutor {
                 success: true,
             };
         }
-        // SymbolInformation 또는 DocumentSymbol 두 형태 모두 처리
         if ('children' in symbols[0]) {
             const lines = this.formatSymbolTree(symbols as vscode.DocumentSymbol[]);
             return { output: lines.join('\n'), success: true };
@@ -1867,12 +1719,10 @@ export class ToolExecutor {
     ): Promise<[vscode.Position | null, string | null]> {
         let doc: vscode.TextDocument;
         try {
-            // 행 걸린 fs·응답 없는 LSP에서 무한 대기 방어(FindReferences·GoToDefinition 공용).
             doc = await this._withTimeout(vscode.workspace.openTextDocument(uri), 15_000, 'openDoc');
         } catch (e: any) {
             return [null, `파일 열기 실패/지연: ${e.message}`];
         }
-        // 1-based → 0-based
         const lineIdx = (oneBasedLine | 0) - 1;
         const charIdx = (oneBasedChar | 0) - 1;
         if (lineIdx < 0 || lineIdx >= doc.lineCount) {
@@ -1889,8 +1739,6 @@ export class ToolExecutor {
             )];
         }
         const pos = new vscode.Position(lineIdx, charIdx);
-        // 식별자 위치 확인 — 공백·주석·연산자 위에 있으면 LSP가 빈 결과를 줘도
-        // 그게 "참조 없음"이 아니라 "위치가 잘못됨"임을 LLM에 명확히
         const wordRange = doc.getWordRangeAtPosition(pos);
         if (!wordRange) {
             return [null, (
@@ -1998,15 +1846,13 @@ export class ToolExecutor {
         const q = encodeURIComponent(query);
         const endpoints = ToolExecutor.DDG_ENDPOINTS;
         let lastError = '';
-        let emptyHits = 0;          // 200인데 결과 0건 — 다른 엔드포인트 마크업으로 한 번 더 본다
+        let emptyHits = 0;
         const tried: string[] = [];
 
         for (let attempt = 0; attempt < ToolExecutor.WEB_SEARCH_ATTEMPTS; attempt++) {
             if (attempt > 0) {
                 const waitMs = ToolExecutor.WEB_SEARCH_BACKOFF_MS[attempt - 1]
                     ?? ToolExecutor.WEB_SEARCH_BACKOFF_MS[ToolExecutor.WEB_SEARCH_BACKOFF_MS.length - 1];
-                // 대기 중에도 서버 취소는 즉시 듣는다(사용자가 "종료"를 눌렀는데 백오프를 다 세고
-                // 있으면 안 된다).
                 if (!await this._sleep(waitMs, signal)) {
                     return { output: `⏹️ 서버가 요청을 취소해 검색을 중단했습니다: ${query}`, success: false };
                 }
@@ -2022,7 +1868,6 @@ export class ToolExecutor {
             }
             const html = res.body!;
             if (this._looksBlocked(html, res.contentType)) {
-                // 사내 게이트웨이가 막은 것 — 다른 엔드포인트도 같은 정책에 걸린다.
                 return {
                     output: '⚠️ 사내 보안정책으로 차단된 검색 요청으로 보입니다 (보안 게이트웨이 인터스티셜). '
                         + '다른 방법이나 키워드를 시도하세요.',
@@ -2030,8 +1875,6 @@ export class ToolExecutor {
                 };
             }
             if (this._looksDdgChallenge(html)) {
-                // 레이트리밋/봇 챌린지 — 결과가 없는 게 아니라 **받지 못한** 것이다.
-                // 다른 엔드포인트나 잠깐의 대기로 풀리는 경우가 있으므로 재시도 대상.
                 lastError = `❌ DuckDuckGo가 봇 차단(레이트리밋) 페이지를 반환했습니다 — ${tried[attempt]}`;
                 continue;
             }
@@ -2046,14 +1889,11 @@ export class ToolExecutor {
         }
 
         if (emptyHits && !lastError) {
-            // 모든 엔드포인트가 정상 응답했는데 결과가 없다 — 재시도해도 같다.
             return {
                 output: `🔍 '${query}' 검색 결과를 찾지 못했습니다 (결과 없음 또는 DuckDuckGo 마크업 변경).`,
                 success: true,
             };
         }
-        // 실패 사실을 그대로 보고한다(성공으로 위장하지 않는다). 다만 **다음 행동**을 함께 알려
-        // 모델이 검색 자체를 포기하지 않게 한다 — 포기가 곧 빈 턴이었다.
         return {
             output: `${lastError}\n`
                 + `↑ 검색 엔드포인트 ${ToolExecutor.WEB_SEARCH_ATTEMPTS}회 시도(${[...new Set(tried)].join(', ')}) 모두 실패했습니다`
@@ -2078,8 +1918,8 @@ export class ToolExecutor {
      * 4xx(요청 거부)·TLS 검증 실패·서버 취소는 같은 요청을 반복해도 결과가 같으므로 즉시 포기한다.
      */
     private _isRetryableWebFailure(res: { status?: number; kind?: string }): boolean {
-        if (res.kind === 'abort') return false;      // 서버가 이 왕복을 포기했다
-        if (res.kind === 'tls') return false;        // CA 설정 문제 — 재시도로 풀리지 않는다
+        if (res.kind === 'abort') return false;
+        if (res.kind === 'tls') return false;
         if (typeof res.status === 'number') return res.status === 429 || res.status >= 500;
         return res.kind === 'network' || res.kind === 'timeout';
     }
@@ -2127,14 +1967,11 @@ export class ToolExecutor {
             };
         }
         const ct = res.contentType || '';
-        // JSON/평문/XML은 그대로, HTML은 본문 텍스트만 추출.
         const text = /application\/json|text\/plain|\bxml\b/i.test(ct) ? body.trim() : this._extractText(body);
         const MAX_CHARS = 30_000;
         const truncated = text.length > MAX_CHARS;
         const shown = truncated ? text.slice(0, MAX_CHARS) : text;
         const redirected = res.finalUrl && res.finalUrl !== target.toString() ? ` (→ ${res.finalUrl})` : '';
-        // UTF-8이 아닌 문서였으면 무엇으로 읽었는지 밝힌다. 디코딩에 실패했으면 그 사실도
-        // 함께 — 깨진 본문을 멀쩡한 결과인 척 올리지 않는다.
         const encNote = res.encoding && res.encoding !== 'utf-8' ? ` [인코딩: ${res.encoding}]` : '';
         const warnNote = res.encodingWarning ? `\n⚠ ${res.encodingWarning}` : '';
         const header = `🌐 ${target.toString()}${redirected}${encNote}${warnNote}`;
@@ -2167,8 +2004,6 @@ export class ToolExecutor {
         kind?: 'http' | 'network' | 'timeout' | 'abort' | 'tls';
     }> {
         const controller = new AbortController();
-        // [P1] 서버 tool_cancel → 진행 중인 HTTP 요청도 함께 중단.
-        // ⚠ 취소 배선은 **dispatcher 조립 전에** 건다 — CA 조립이 도는 동안에도 취소가 먹어야 한다.
         const onAbort = () => controller.abort();
         if (opts.signal) {
             if (opts.signal.aborted) controller.abort();
@@ -2176,11 +2011,6 @@ export class ToolExecutor {
         }
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-            // ⚠ **CA 조립은 요청 예산 밖이다.** `getProxyDispatcher()`는 세션 첫 호출에서 OS
-            //   인증서 저장소를 훑는다(Windows는 PowerShell 전량 열거 — 자체 상한만 8초).
-            //   타이머를 이보다 먼저 걸면 그 시간이 요청 예산을 먹어, 패킷 한 장 나가기 전에
-            //   abort가 걸리고 사유는 `요청 타임아웃`으로 기록된다 — 네트워크 문제와 구분되지
-            //   않는다(2026-09-04 신원 조회에서 실제로 그랬다). 예산은 **실제 요청**에만 쓴다.
             const dispatcher = await getProxyDispatcher(url);
             timer = setTimeout(() => controller.abort(), opts.timeoutMs);
             const init: Parameters<typeof undiciFetch>[1] = {
@@ -2198,20 +2028,14 @@ export class ToolExecutor {
             const contentType = res.headers.get('content-type') || '';
             const bytes = await this._readCappedBytes(res, opts.maxBytes);
             if (!res.ok) {
-                // 실패 응답의 **본문도 함께** 보고한다. REST API는 4xx/5xx 사유를 본문 JSON에
-                // 담는 경우가 많은데, 상태 코드만 주면 모델이 "거부됐다"에서 멈추고 엔드포인트를
-                // 무작위로 바꿔가며 같은 실패를 반복한다(실측: 사내 API 400 응답에 경로를 4번
-                // 바꿔 호출 → 전부 400, 사유는 본문에 있었다).
-                // ⚠ bytes는 위에서 이미 읽었다 — 여기서 res를 다시 읽으면 스트림이 소진돼 실패한다.
                 let detailNote = '';
                 try {
                     const detail = decodeHttpBody(bytes.subarray(0, 2048), contentType).text.trim();
                     if (detail) detailNote = `\n[응답 본문]\n${detail.slice(0, 2000)}`;
-                } catch { /* 본문 디코딩 실패는 무시 — 상태 코드만으로도 보고는 성립한다 */ }
+                } catch { }
                 return { ok: false, status: res.status, kind: 'http',
                          error: `❌ HTTP ${res.status} ${res.statusText || ''} — ${url}${detailNote}`.trim() };
             }
-            // charset은 헤더 → BOM → <meta> 순으로 본다. UTF-8 단정은 국내 EUC-KR 사이트를 깬다.
             const decoded = decodeHttpBody(bytes, contentType);
             return {
                 ok: true,
@@ -2223,7 +2047,6 @@ export class ToolExecutor {
             };
         } catch (e: any) {
             if (e?.name === 'AbortError') {
-                // 서버 취소와 자체 타임아웃을 구분해 보고(원인 오도 방지).
                 if (opts.signal?.aborted) {
                     return { ok: false, kind: 'abort', error: `⏹️ 서버가 요청을 취소해 중단했습니다 — ${url}` };
                 }
@@ -2232,7 +2055,6 @@ export class ToolExecutor {
             }
             const code = String(e?.cause?.code || e?.code || '');
             if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|CHAIN/i.test(code)) {
-                // 사내 SSL 인터셉션 등 TLS 검증 실패 — 사용자가 스스로 CA 설정으로 유도되게 안내.
                 return { ok: false, kind: 'tls', error:
                     `❌ 웹 요청 실패: TLS 인증서 검증 실패 (${code}). 사내 보안 프록시(SSL 가로채기) 환경일 수 있습니다.\n`
                     + `   대개 시스템 인증서로 자동 인식되지만, 안 되면 설정 'deepassist.tls.caFile'에 사내 루트 CA(PEM) 경로를 지정하세요.\n`
@@ -2257,7 +2079,6 @@ export class ToolExecutor {
         const stream: any = res.body;
         const reader = stream?.getReader?.();
         if (!reader) {
-            // body 스트림이 없으면(빈 응답 등) 통째로 폴백.
             try { return Buffer.from((await res.arrayBuffer()).slice(0, maxBytes)); }
             catch { return Buffer.alloc(0); }
         }
@@ -2268,7 +2089,7 @@ export class ToolExecutor {
             if (done) break;
             if (value) { chunks.push(value); total += value.length; }
         }
-        try { await reader.cancel(); } catch { /* 상한 도달 후 나머지 취소 — 실패 무시 */ }
+        try { await reader.cancel(); } catch { }
         const buf = new Uint8Array(Math.min(total, maxBytes));
         let off = 0;
         for (const c of chunks) {
@@ -2302,29 +2123,24 @@ export class ToolExecutor {
      * DNS 리바인딩까지는 막지 않지만(호스트명→IP 재확인은 별도), 리터럴 내부 주소는 차단한다.
      */
     private _isBlockedHost(hostname: string): boolean {
-        const h = (hostname || '').toLowerCase().replace(/^\[|\]$/g, '');   // IPv6 대괄호 제거
+        const h = (hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
         if (!h) return true;
         if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '::') return true;
         const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
         if (m) {
             const a = +m[1], b = +m[2];
-            if (a === 127 || a === 10 || a === 0) return true;         // 루프백·사설·미지정
-            if (a === 172 && b >= 16 && b <= 31) return true;          // 사설
-            if (a === 192 && b === 168) return true;                   // 사설
-            if (a === 169 && b === 254) return true;                   // 링크로컬(메타데이터 포함)
+            if (a === 127 || a === 10 || a === 0) return true;
+            if (a === 172 && b >= 16 && b <= 31) return true;
+            if (a === 192 && b === 168) return true;
+            if (a === 169 && b === 254) return true;
         }
-        if (h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true;  // IPv6 링크로컬/ULA
+        if (h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true;
         return false;
     }
 
     /** DuckDuckGo HTML 결과 파싱 — 결과 링크(result__a)와 스니펫(result__snippet)을 순서로 짝짓는다. */
     private _parseDuckDuckGo(html: string, max: number): Array<{ title: string; url: string; snippet: string }> {
         const out: Array<{ title: string; url: string; snippet: string }> = [];
-        // ⚠ 두 엔드포인트의 마크업을 **모두** 읽는다. html 쪽은 `class="result__a"`(속성이 큰따옴표,
-        //   class가 href보다 앞), lite 쪽은 `class='result-link'`(작은따옴표, href가 앞)이고
-        //   스니펫도 `<a class="result__snippet">` vs `<td class='result-snippet'>`로 다르다.
-        //   한쪽만 읽으면 폴백 엔드포인트가 매번 "결과 0건"으로 돌아와, 살아있는 검색이 조용히
-        //   빈손이 된다. 속성 순서·따옴표에 의존하지 않도록 태그를 먼저 잡고 속성을 따로 판다.
         const snippets: string[] = [];
         const snippetRe = /<(a|td)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
         let sm: RegExpExecArray | null;

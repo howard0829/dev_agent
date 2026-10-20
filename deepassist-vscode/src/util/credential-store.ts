@@ -69,9 +69,6 @@ export class CredentialStore implements vscode.Disposable {
     async load(logger?: Logger): Promise<void> {
         this.logger = logger ?? null;
         const first = await this.readMap();
-        // 기동 시점에는 보존할 캐시가 없으므로 실패해도 빈 맵으로 출발한다 — 다만 그 사실을
-        // **반드시 남긴다**. 이 줄이 없으면 "키가 저장이 안 되는 환경"이라는 진단 단서가
-        // 어디에도 남지 않는다(키체인 없는 리눅스·Remote-SSH·컨테이너).
         this.cached = first.ok ? first.map : {};
 
         const legacyProvider = vscode.workspace
@@ -88,12 +85,6 @@ export class CredentialStore implements vscode.Disposable {
         if (legacySecret) await this.clearLegacySecret();
         if (legacyPlain) await this.clearLegacySetting();
 
-        // 다른 창에서 바뀐 값을 따라간다(캐시가 낡아 인증이 실패하는 것을 막는다).
-        //
-        // ⚠ 읽기에 **실패하면 캐시를 건드리지 않는다.** 이 이벤트는 우리 자신의 `store()`
-        //   로도 발화하므로, 실패를 빈 맵으로 취급하면 **방금 저장에 성공한 키를 곧바로
-        //   스스로 지운다**(저장 → onDidChange → 읽기 실패 → cached = {}). 그 상태에서
-        //   sendPrompt는 빈 키를 보내고 서버는 "키 없음"으로 턴을 거부한다.
         this.subscription = this.context.secrets.onDidChange(async (e) => {
             if (e.key !== SECRET_KEY) return;
             const result = await this.readMap();
@@ -156,8 +147,6 @@ export class CredentialStore implements vscode.Disposable {
             const raw = (await this.context.secrets.get(SECRET_KEY)) || '';
             if (!raw) return { ok: true, map: {} };
             const parsed = JSON.parse(raw);
-            // ⚠ 형태가 깨진 것은 **읽기 실패**로 분류한다. "비었다"로 취급하면 호출부가
-            //   캐시를 지워도 된다고 오판한다 — 손상된 JSON은 아직 키가 있을 수 있다.
             if (!parsed || typeof parsed !== 'object') {
                 return { ok: false, error: 'JSON 형태가 올바르지 않습니다' };
             }
@@ -167,7 +156,6 @@ export class CredentialStore implements vscode.Disposable {
             }
             return { ok: true, map: out };
         } catch (e: any) {
-            // 키체인 접근 실패(원격/컨테이너 등)나 손상된 JSON. 조용히 삼키지 않는다.
             const error = String(e?.message ?? e);
             this.logger?.log(`⚠ SecretStorage 읽기 실패: ${error}`);
             return { ok: false, error };
@@ -206,8 +194,6 @@ export class CredentialStore implements vscode.Disposable {
         try {
             return ((await this.context.secrets.get(LEGACY_SECRET_KEY)) || '').trim();
         } catch (e: any) {
-            // 이관 실패는 치명적이지 않다(사용자가 다시 입력하면 된다). 다만 여기가 실패하면
-            // 키체인 자체가 동작하지 않는 환경이라는 신호이므로 삼키지 않고 남긴다.
             this.logger?.log(`⚠ SecretStorage 구 키 읽기 실패: ${e?.message ?? e}`);
             return '';
         }
@@ -216,7 +202,7 @@ export class CredentialStore implements vscode.Disposable {
     private async clearLegacySecret(): Promise<void> {
         try {
             await this.context.secrets.delete(LEGACY_SECRET_KEY);
-        } catch (_) { /* 다음 기동에 다시 시도된다 */ }
+        } catch (_) { }
     }
 
     /** `settings.json`에 남은 구 평문 키를 모든 스코프에서 읽어본다. */
@@ -245,7 +231,6 @@ export class CredentialStore implements vscode.Disposable {
             try {
                 await cfg.update(LEGACY_SETTING, undefined, scope);
             } catch (_) {
-                // 워크스페이스 미오픈 등 — 무시
             }
         }
     }

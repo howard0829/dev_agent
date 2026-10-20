@@ -35,11 +35,8 @@ class _Conn:
 class SessionRegistry:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._owner: dict[str, str] = {}       # 세션 id → 연결 id
-        self._conns: dict[str, _Conn] = {}     # 연결 id → 퇴거 콜백·사번·종료 이벤트
-        # 세션 id → 지금 그 id를 복원하려는 연결. 소유(claim)는 파일을 붙인 뒤에야 생기므로, 그 전에 같은 id를
-        # 복원하려는 연결이 둘이면 옛 연결의 퇴거를 함께 기다리다 둘 다 진행해 나중 쪽이 `exists`로 졌다 —
-        # 살아 있는 쪽이 지는 경우가 10번 중 6번(2026-10-11 검증). 나중에 온 요청이 앞의 요청도 퇴거한다.
+        self._owner: dict[str, str] = {}
+        self._conns: dict[str, _Conn] = {}
         self._pending: dict[str, str] = {}
 
     def attach(self, conn_id: str, close_cb: Callable[[], None], emp_no: str = "") -> None:
@@ -81,7 +78,7 @@ class SessionRegistry:
                 if who is None or who == requester or any(v[0] == who for v in victims):
                     continue
                 conn = self._conns.get(who)
-                if conn is None:               # 연결은 이미 끝났는데 표가 남았다 — 정리한다
+                if conn is None:
                     if self._owner.get(sid) == who:
                         self._owner.pop(sid, None)
                     if self._pending.get(sid) == who:
@@ -101,7 +98,7 @@ class SessionRegistry:
         try:
             _, pending = (await asyncio.wait(waits, timeout=timeout)) if waits else (set(), set())
         finally:
-            for w in waits:                    # 취소(복원 중단)·시간 초과 어느 쪽이든 남기지 않는다
+            for w in waits:
                 if not w.done():
                     w.cancel()
         if pending:
@@ -111,7 +108,7 @@ class SessionRegistry:
             return "busy"
         with self._lock:
             if self._pending.get(sid) != requester:
-                return "busy"                  # 그사이 더 나중 요청이 이 예약을 가져갔다(이 연결도 곧 닫힌다)
+                return "busy"
         return ""
 
     def release_pending(self, sid: str, conn_id: str) -> None:

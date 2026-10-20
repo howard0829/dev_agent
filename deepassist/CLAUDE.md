@@ -39,6 +39,8 @@
   트랜스크립트 jsonl 폴백 회수 / 모델에게 줄 환경 안내 문구.
   ⚠ `subagent.py`의 라이프사이클 함수는 **관측과 표시만** 한다 — 스폰 여부·종료 시점은
   SDK/모델이 정한다(중복 제어 금지).
+  ⚠ 트랜스크립트 폴백이 보강으로 알아낸 서브에이전트 sid는 **회수 대상(`sdk_session_ids`)에도 등록**한다 —
+  빠지면 `release()`를 피해 사용자 대화가 서버에 남는다. 파일 파싱은 스레드에서, 세션 상태 변경은 이벤트 루프에서만.
   ⚠ `subagent.py`의 식별자는 **밑줄 접두사를 유지**한다 — 문서·`.env.sample`·트러블슈팅이 그 이름을
   키로 참조하므로 리네임은 동작을 안 바꾸면서 문서 6곳을 건드린다(그 파일 docstring에 근거).
 - `transcript_sync.py` — **세션 기록을 클라 PC로 복제한다**(Phase 1, 노브 `DEEPASSIST_TRANSCRIPT_SYNC` 기본
@@ -122,7 +124,8 @@
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_IDENTITY` + `DEEPASSIST_TOOL_GUIDE`). 제품 정체성
   각인 / 위임 도구 사용법·슬래시 경로·RAG 근거 규칙. 클라 OS 컨텍스트는 orchestrator가 런타임에
   덧붙인다. ⚠ 정체성은 **preset `claude_code` + append**로만 덮는다 — preset을 교체하면 프리셋의
-  작업 지침이 통째로 사라진다(성능 저하).
+  작업 지침이 통째로 사라진다(성능 저하). ⚠ `system_prompt.append`에서 정체성 문구는 **맨 앞**이다 — 뒤쪽의 긴
+  도구 지침에 묻히지 않게 하는 순서이므로 조립 순서를 바꾸지 말 것.
   ⚠ **에이전트가 진행 여부를 묻게 하지 말 것** — 확인은 지시가 서로 모순되거나 되돌릴 수 없는 변경일 때뿐이다
   (2026-10-11 사용자 지시 · `[컨텍스트 한도]` "작업 나누기" · `tests/test_tool_range_args.py`). 한 턴에 못 끝내면 끝낸·남은 범위를
   밝히고 다음 메시지에서 이어간다. 승인 게이트(`DEEPASSIST_APPROVAL_TOOLS`)도 같은 이유로 기본 꺼짐이다.
@@ -159,6 +162,8 @@ SDK `mcp_servers`에 병합한다. 두 형태를 받는다:
 값이 아니라 **모든 세션의 합**이라 세션이 소유할 수 없다. 그래서도 모듈에 두지 않는다: 인스턴스는
 `main.py`의 `app.state`가 소유하고 `WSHandler`가 **생성자로 받는다**. 새로 생기는 프로세스 단위
 수치도 같은 방식으로 — 모듈 최상위에 `_LOAD = ...`를 만들지 말 것(`tests/test_server_load.py`가 고정).
+게이지를 **줄이는 자리**도 계약이다 — 접속은 `handle()`의 `finally`, 턴은 `run_task`의 done 콜백. 예외·끊김·중지로
+끝나는 경로가 정상 종료보다 흔해 다른 자리에 두면 게이지가 남는다.
 
 ### ⚠ 턴 종료 통지는 `finish_turn()` 하나로 (불변식)
 
@@ -168,6 +173,8 @@ UI가 실행 중 상태를 되돌리는 프레임은 이것뿐이라(webview `ha
 `Orchestrator.finish_turn()`**(`session.turn_done` 가드)만 부를 것. 중지/리셋 시에는 `ws/handler.py`가
 SDK 정리를 기다리지 않고 **먼저** 호출해 체감 지연을 0으로 만든다 — 전체 규칙은
 [`ws/CLAUDE.md`](ws/CLAUDE.md) "불변식: 사용자의 중단 조작" 참조.
+⚠ `finish_turn`은 `agent_complete` **앞에서** `session.text.finish()`로 잔여 델타를 비운다 — `agent_complete` 뒤에
+도착한 텍스트는 클라가 턴을 닫은 뒤라 버리므로, 순서를 바꾸면 병합 창이 텍스트를 삼킨 것처럼 보인다.
 
 ### ⚠ 불변식: 오류는 **사용자에게 도달**해야 한다 (종료 통지만으로는 부족)
 
@@ -190,6 +197,10 @@ SDK 정리를 기다리지 않고 **먼저** 호출해 체감 지연을 0으로 
   그래서 오류 경로에서 `_log_cli_stderr_tail()`로 CLI stderr 꼬리를 남기고, 도구 결과 크기는
   `tools.note_tool_output_size()`가 상시 관측한다. 판정 절차는
   [`docs/observability/sdk-stream-broken.html`](../docs/observability/sdk-stream-broken.html).
+- **오류 `ResultMessage`의 통지 조건은 `is_error or (subtype is not None and subtype != "success")`다.** 예전엔
+  `error_during_execution`을 정상 종료로 다뤄 **오류 표시 없는 빈 답변**이 나갔다(컨텍스트 한도 초과가 이 경로로 왔다).
+  `subtype is None`을 제외하는 이유: SDK가 필드명을 바꾸면(§11) 정상 턴 전부에 오류 프레임이 가므로, 그 회귀는
+  "subtype 예상 밖" WARNING에 맡긴다.
 
 ### ⚠ SDK stdout 프레임에는 상한이 있다 — 큰 결과를 무심코 왕복시키지 말 것
 
@@ -266,6 +277,10 @@ SDK 전송 계층이 그것을 누적하다 상한(`config.SDK_MAX_BUFFER_BYTES`
   uvicorn 기본 20s/20s가 코드에 안 보여 끊김 원인으로 의심되지 못했다). `lifespan`은
   `_loop_lag_monitor`를 띄우고 `finally`에서 반드시 회수한다 — 종료 통지를 막지 않을 것.
   연결 수명 계약은 [`ws/CLAUDE.md`](ws/CLAUDE.md) "keepalive는 3계층".
+  ⚠ `logging.basicConfig`의 폴백 레벨은 `config.LOG_LEVEL` 기본값(WARNING)과 같게 둔다(오타로 폴백에 떨어졌을 때
+  "기본이 WARNING"이 거짓이 되지 않게). 접속 한 줄은 `deepassist.ws.access` 로거만 INFO로 올려 기본 레벨과 무관하게
+  보이게 한다 — 전체를 INFO로 올리지 말 것(진짜 경고가 묻힌다). 접속 로그를 줄이려면 레벨이 아니라 클라 헤더 쪽
+  (`GTAS_DIRECTORY_URL` 비움 → 이름·부서 없이 사번만)이다.
 
 ### 모델·엔드포인트·키가 정해지는 경로 (llm 4종 노브)
 
@@ -293,6 +308,10 @@ SDK 전송 계층이 그것을 누적하다 상한(`config.SDK_MAX_BUFFER_BYTES`
 (ADR-0006). ⚠ `default_model`은 **언제나 목록 안**이어야 한다(밖이면 드롭다운이 표시하지 못해
 *보이는 모델 ≠ 도는 모델*이 된다). ⚠ 값 전체를 홑따옴표로 감쌀 것 — `start.sh`가 `.env`를
 `source`하므로 따옴표 없는 공백은 변수를 통째로 비운다(기동 방식에 따라 증상이 갈린다).
+⚠ 테스트는 `OPENAI_MODELS`·`VLLM_MODELS`를 비우고 돈다 — `.env`를 source한 셸에서는 첫 항목이 `default_model`이 되어
+폴백 경로를 타지 않는 오탐이 실제로 났다(`tests/test_agent_env.py`·`tests/test_llm_registry.py`).
+구 메시지 `fetch_vllm_models`는 `fetch_models`와 같은 분기(`ws/handler.py`)로 받는다 — 구버전 vsix 호환 경로이므로
+상수(`protocol.FETCH_VLLM_MODELS`)와 분기를 지우지 말 것.
 
 **④ 이름 네임스페이스** — **LiteLLM `model_name` 하나다**(ADR-0004). 설정 패널 목록도 실행 모델
 (`ANTHROPIC_MODEL`)도 이 이름을 쓰고, `llm/litellm_gateway.py`가 `/v1/models`로 조회한다.
@@ -309,6 +328,10 @@ LiteLLM 안쪽에서 `litellm_params.model` == 실제 vLLM `--served-model-name`
 `litellm.config.sample.yaml`). 전제가 깨지면 증상이 **"설정 패널 연결 테스트는 통과하는데
 에이전트만 인증 실패"** 로 나온다 — 테스트는 프로바이더 엔드포인트를 **직접** 찌르고 실행만
 LiteLLM을 지나기 때문에 **두 경로가 겹치지 않는다**(`memory/trouble_shootings/core-infra.md`).
+⚠ `run()`의 "query 시작" INFO 한 줄(`redact_env(options.env)`·인증 모드)은 **에이전트가 실제로 어디로 나갔는가의
+유일한 관측 지점**이다 — 연결 테스트는 서버 프로세스가, 에이전트는 SDK 서브프로세스가 하므로 env 주입 어긋남
+(2026-08-01 `settings.json` 덮어쓰기)은 테스트로 잡히지 않는다. 지우거나 DEBUG로 내리지 말 것. 자격증명은
+`redact_env`로 마스킹한다 — 원문 로깅 금지.
 
 core/infra를 바꿔야 하면 단독 수정 금지 — 루트 CLAUDE.md 확산 표의 해당 행을 전개한다.
 
@@ -316,7 +339,8 @@ core/infra를 바꿔야 하면 단독 수정 금지 — 루트 CLAUDE.md 확산 
 
 - 조기/미종료 등 턴 종료 동작 → `orchestrator.run()` 루프(위 A절 불변식 유지: 서브에이전트 drain·`aclose`·완료 통지 1회).
 - 모델 지시 튜닝 → `prompts.py` (도구 지침은 tools 도메인과 한 세트).
-- 옵션 kwarg·SDK 메시지 필드는 `⚠ 검증(§11)` — 방어적 접근 패턴 유지.
+- 옵션 kwarg·SDK 메시지 필드는 외부 계약 가정이다(§11) — 방어적 접근 패턴 유지. 마커는 함수 밖(모듈 머리말·docstring)과
+  `docs/design/architecture.md` §11.2에 둔다(함수 본문에는 주석을 두지 않는다).
 
 ## 미완 골격 (§11) — 켜기 전에 확인할 것
 
@@ -331,6 +355,9 @@ core/infra를 바꿔야 하면 단독 수정 금지 — 루트 CLAUDE.md 확산 
   `STREAM_COALESCE_SEC` 상향 → 그래도 남으면 `STREAM_PARTIAL=0`(답변은 그대로, 흐름만 블록 단위).
   실측 방법·기준은 `docs/design/progress-streaming.html` §10. 방어 패턴
   (`type(msg).__name__`+`getattr`)은 새 분기에도 그대로 유지할 것.
+  `agent_text` 계약 둘: ① `block_id` 하나에는 채널 하나 — 채널(answer/reasoning)이 바뀌면 새 `block_id`를 발급한다
+  (클라가 `block_id`로 세그먼트를 찾아 병합하므로 한 id에 섞으면 서로 덮어쓴다). ② `channel`은 answer일 때도 항상
+  싣는다(클라가 "없으면 answer"로 추측하지 않게).
 - **승인 게이트** — `canUseTool` → `approval_request`. SDK가 콜백을 부르려면 **세 조건이 함께** 필요하다:
   ① 스트리밍 입력(`run()`의 `_as_user_stream`) ② `PreToolUse` keep-alive 훅(`hooks.py`) ③ 대상 도구를
   `allowed_tools`에서 제외. `config.APPROVAL_TOOLS`가 비면(기본) 이 경로 전체를 건너뛰므로 기본 동작은

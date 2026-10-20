@@ -94,7 +94,6 @@ def test_path_key_extracts_bash_cd_target():
     key = delegated._path_key(
         "bash", {"command": 'cd "/home/u/parallel version" && PDF_PATH=x python3 run.py'})
     assert key == "/home/u/parallel version"
-    # 앞에 cd가 없으면 추측하지 않는다(엉뚱한 경로에 실패를 귀속시키지 않기 위함).
     assert delegated._path_key("bash", {"command": "python3 run.py"}) is None
 
 
@@ -112,7 +111,7 @@ def test_first_failure_is_silent_second_injects_hint():
     second = delegated._track_missing_path(
         session, "read", {"file_path": "/home/u/none/STATUS.md"}, missing)
     assert "/home/u/none/STATUS.md" in second
-    assert "glob" in second                      # 실제 위치를 찾으라는 지시가 들어간다
+    assert "glob" in second
     assert session.turn_failed_paths["/home/u/none/STATUS.md"] == 2
 
 
@@ -144,7 +143,7 @@ def test_delegate_appends_hint_on_repeated_failure():
 
     assert "[서버 안내]" not in r1["content"][0]["text"]
     assert "[서버 안내]" in r2["content"][0]["text"]
-    assert r2["is_error"] is True                # 안내를 붙여도 실패는 실패다
+    assert r2["is_error"] is True
 
 
 def test_delegate_does_not_touch_successful_results():

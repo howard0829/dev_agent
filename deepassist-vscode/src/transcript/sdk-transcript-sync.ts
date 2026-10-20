@@ -240,7 +240,6 @@ export class SdkTranscriptSync {
      * 서버 주소가 바뀌었으면 그 대화를 닫는다(설계 §08 "서버 주소 변경").
      */
     adopt(): Promise<{ screen: unknown | null } | null> {
-        // 할 일이 없으면 큐를 기다리지 않는다 — 기동(activate)이 이 프라미스를 기다린다.
         const ptr0 = this.deps.pointer;
         if (!ptr0 || !ptr0.get() || this.conv || !this.deps.settings().enabled) return Promise.resolve(null);
         return this.enqueue(async () => {
@@ -256,7 +255,6 @@ export class SdkTranscriptSync {
             const meta = await this.deps.store.read(id);
             if (!meta) return drop('기록 없음');
             if (meta.state !== 'active') return drop(`닫힌 대화: ${meta.closed_reason || '-'}`);
-            // 보존 기간은 여기서도 본다 — 기동이 정리(prune)를 기다리지 않도록 정리를 되찾기 뒤에 돌린다.
             const days = this.deps.settings().retentionDays;
             if (days > 0 && this.now() - meta.updated_at > days * DAY_MS) return drop('보존 기간 지남');
             if (meta.turns_sent <= 0) return drop('보낸 턴 없음');
@@ -278,7 +276,7 @@ export class SdkTranscriptSync {
 
     /** 화면 사본을 쓸 곳이 있는가 — 없으면 저장 쪽이 버퍼를 직렬화하지도 않는다(기능 꺼짐의 CPU 비용 0). */
     canSaveScreen(): boolean {
-        return !!this.conv?.id && this.deps.settings().enabled;     // 디스크 대화가 있어야 쓸 곳이 있다
+        return !!this.conv?.id && this.deps.settings().enabled;
     }
 
     /** 화면 사본 저장 — 큐에 넣는다(새로고침의 삭제와 앞서거니 뒤서거니 하지 않게). 끝난 턴과 열린 턴을 따로 쓴다. */
@@ -287,9 +285,7 @@ export class SdkTranscriptSync {
         if (!c || !this.deps.settings().enabled) return Promise.resolve();
         return this.enqueue(async () => {
             if (!c.id || this.conv !== c) return;
-            // 다른 창이 이 대화를 쥐었으면 쓰지 않는다(퇴거된 뒤 session_init 전의 저장이 그 창의 화면을 덮었다).
             if (await this.deps.store.leaseHeldByOther(c.id, this.leaseOwner)) return;
-            // 끝난 턴이 먼저다 — 둘 사이에서 끊기면 열린 턴 파일이 낡지만, 읽을 때 이미 닫힌 턴이면 버린다.
             if (part.history !== undefined) await this.deps.store.writeScreen(c.id, part.history);
             if (part.open !== undefined) await this.deps.store.writeScreenOpen(c.id, part.open);
         });
@@ -360,7 +356,7 @@ export class SdkTranscriptSync {
         await this.whenIdle();
         const c = this.conv;
         if (c?.id) {
-            try { await this.deps.store.releaseLease(c.id, this.leaseOwner); } catch { /* 종료 경로 */ }
+            try { await this.deps.store.releaseLease(c.id, this.leaseOwner); } catch { }
         }
     }
 
@@ -395,8 +391,7 @@ export class SdkTranscriptSync {
             if (this.wasConnected && c && turnRunning && !this.stopRequested) {
                 this.persist(c, { interrupted_by: 'disconnect', interrupted_at: this.now() });
             }
-            this.stopRequested = false;           // 그 턴은 끝났다
-            // 복원을 기다리던 중에 끊겼다 — 결과는 오지 않는다. 대화는 다음 재접속이 다시 복원한다.
+            this.stopRequested = false;
             this.settleRestore({ ok: false, reason: 'disconnected' });
         }
         this.wasConnected = info.connected;
@@ -415,19 +410,15 @@ export class SdkTranscriptSync {
             maxRestoreBytes: (sync && Number.isInteger(t.max_restore_bytes) && t.max_restore_bytes > 0)
                 ? t.max_restore_bytes : DEFAULT_MAX_RESTORE_BYTES,
         };
-        this.draining = null;                    // 새 서버 세션 — 이제 오는 조각은 지금 대화의 것이다
+        this.draining = null;
         const prev = this.conv;
         const evicted = this.evicted;
         this.evicted = false;
         if (!prev) return;
-        // 새 서버 세션 — 떠 있던 제안은 옛 맥락의 것이다. 복원이 성공하면 다시 띄운다.
         this.deps.offerContinue?.(null);
         if (evicted) {
-            // 다른 연결이 이 대화를 이어받았다 — 이쪽에서 복원하면 그쪽을 다시 쫓아낸다.
             this.conv = null;
             this.enqueue(async () => {
-                // ⚠ 같은 PC의 다른 창이 잠금을 쥐고 이어받았으면 그 창의 대화다 — 닫거나 포인터를 거두면 그 창이
-                //   재시작 뒤 이어가지 못한다(2026-10-11 검증). 다른 PC가 이어받았으면 이 PC의 사본은 낡았다 — 닫는다.
                 if (prev.id && await this.deps.store.leaseHeldByOther(prev.id, this.leaseOwner)) {
                     this.deps.log('세션 기록 — 같은 PC의 다른 창이 이 대화를 이어받았다 — 그 창의 것으로 둔다');
                     return;
@@ -441,7 +432,6 @@ export class SdkTranscriptSync {
             this.startRestore(prev);
             return;
         }
-        // 복원할 수 없다(구버전 서버·꺼짐) — 새 서버 세션은 이전 대화를 모른다. 여기서 닫는다.
         this.conv = null;
         this.closeOnDisk(prev, 'reconnected');
         if (prev.turnsSent > 0) this.notifyLost(prev, CONTEXT_RESET_MESSAGE, CONTEXT_RESET_CODE, true);
@@ -476,13 +466,10 @@ export class SdkTranscriptSync {
         this.stopRequested = false;
         const c = this.conv;
         if (!c) return;
-        // 자동 이어가기는 **실제로 나간 것만** 센다 — 입력창·첨부 때문에 제안으로 내려가면 여기 오지 않는다.
         c.autoCount = auto ? c.autoCount + 1 : 0;
         const patch: Partial<ConversationMeta> = {
             last_mode: mode, interrupted_by: '', interrupted_at: 0, auto_continue_count: c.autoCount,
         };
-        // 대화의 첫 메시지가 목록의 제목이다(Phase 4) — 첫 줄만, 길면 자른다.
-        // 스킬로 시작한 대화는 `/이름 본문`으로 — 본문 없이 스킬만 보내도 제목이 비지 않고 무엇을 했는지 남는다.
         const lead = skill ? `/${skill.slice(skill.indexOf(':') + 1)}` : '';
         if (c.turnsSent === 1 && !auto && (prompt.trim() || lead)) {
             const first = [lead, prompt.trim().split(/\r?\n/)[0]].filter(Boolean).join(' ');
@@ -524,7 +511,6 @@ export class SdkTranscriptSync {
             if (!c || !c.id || !this.deps.settings().enabled) {
                 ack = { ok: false, synced_offset: 0, reason: 'disabled' };
             } else {
-                // 디스크 쓰기 실패면 저장소가 그 대화를 복원 불가로 적는다(설계 §09).
                 ack = await this.deps.store.append(c.id, payload);
                 if (!ack.ok && ack.reason !== 'gap') {
                     this.deps.log(`세션 기록 — 저장 거절(${ack.reason}) 세션 ${payload?.session_id || '-'}`);
@@ -537,7 +523,6 @@ export class SdkTranscriptSync {
     onCommit(payload: CommitPayload): void {
         const c = this.draining || this.conv;
         if (!c) return;
-        // id는 큐 안에서 읽는다 — 대화 생성이 아직 큐에 있을 수 있다.
         this.enqueue(async () => { if (c.id) await this.deps.store.commit(c.id, payload); });
     }
 
@@ -546,16 +531,13 @@ export class SdkTranscriptSync {
     onRefresh(override?: RefreshPolicy): void {
         const c = this.conv;
         this.conv = null;
-        this.resetCardShown = false;            // 화면 사본이 비었다 — 다음 맥락 초기화는 다시 카드로
+        this.resetCardShown = false;
         this.deps.offerContinue?.(null);
         if (!c) return;
-        // "새 대화(지금 대화는 보관)"는 설정과 무관하게 보관한다(Phase 4). 버튼의 새로고침은 설정을 따른다(기본 삭제, D16).
-        // 보낸 메시지가 없는 대화는 보관할 것이 없다 — 목록을 빈 항목으로 채우지 않는다.
         const policy = c.turnsSent <= 0 ? 'delete'
             : override || this.deps.refreshPolicy?.() || this.deps.onRefresh || 'delete';
         const reason = override === 'keep' ? 'archived' : 'refreshed';
-        if (policy === 'keep') this.draining = c;      // 서버 세션이 바뀌기 전에 오는 조각은 이 대화의 것이다
-        // id는 큐 안에서 읽는다 — 대화 생성이 아직 큐에 있을 수 있다.
+        if (policy === 'keep') this.draining = c;
         this.enqueue(async () => {
             if (!c.id) return;
             this.forget(c.id);
@@ -610,7 +592,7 @@ export class SdkTranscriptSync {
             const ws = this.deps.workspace();
             const items: ConversationItem[] = [];
             for (const m of metas) {
-                if (m.turns_sent <= 0) continue;          // 보낸 메시지가 없는 대화는 목록에 없다
+                if (m.turns_sent <= 0) continue;
                 const current = !!this.conv?.id && this.conv.id === m.conversation_id;
                 const heldByOther = !current && await this.deps.store.leaseHeldByOther(m.conversation_id, this.leaseOwner);
                 const why = current ? '지금 대화입니다'
@@ -628,7 +610,6 @@ export class SdkTranscriptSync {
     /** 목록에서 이어갈 수 없는 이유(없으면 ''). 잠금·지금 대화 여부는 호출자가 본다. */
     private blockedReason(m: ConversationMeta, workspace: string): string {
         if (m.server_url !== this.deps.serverUrl) return '다른 서버의 대화입니다';
-        // 다른 PC가 이어받아 닫힌 대화 — 이 PC의 사본은 낡았다. 올리면 그 PC를 4409로 쫓아낸다(서로 쫓아내기).
         if (m.state === 'closed' && m.closed_reason === 'evicted') return '다른 PC가 이어받은 대화입니다';
         if (m.workspace !== workspace) return '다른 워크스페이스의 대화입니다';
         const failed = m.state === 'closed' && (m.closed_reason || '').startsWith('restore_failed:')
@@ -660,7 +641,6 @@ export class SdkTranscriptSync {
             let screen: unknown | null;
             try {
                 screen = scopeScreen(await this.deps.store.readScreen(id), meta.screen_from_turn);
-                // 지금 대화는 보관한다 — 닫고 잠금을 푼다(목록에서 다시 고를 수 있다).
                 const prev = this.conv;
                 if (prev?.id) {
                     if (!await this.deps.store.leaseHeldByOther(prev.id, this.leaseOwner)) {
@@ -669,18 +649,18 @@ export class SdkTranscriptSync {
                     await this.deps.store.releaseLease(prev.id, this.leaseOwner);
                 }
                 await this.deps.store.update(id, { state: 'active', closed_reason: '' });
-                this.draining = prev?.id ? prev : null;  // 서버 세션이 바뀌기 전에 오는 조각은 이전 대화의 것이다
+                this.draining = prev?.id ? prev : null;
             } catch (e) {
                 await this.deps.store.releaseLease(id, this.leaseOwner).catch(() => undefined);
-                throw e;                                 // 잠금을 남기면 다른 창이 그 대화를 못 쓴다
+                throw e;
             }
             this.conv = {
                 id, turnsSent: meta.turns_sent, autoCount: meta.auto_continue_count || 0, resumedReason: RESUMED_SWITCH,
             };
-            this.evicted = false;                        // 고른 대화는 퇴거당한 대화가 아니다
-            this.resetCardShown = false;                 // 화면 사본이 바뀐다
+            this.evicted = false;
+            this.resetCardShown = false;
             this.deps.offerContinue?.(null);
-            await this.claimPointer(id);                 // 살아 있는 다른 창의 포인터는 덮지 않는다
+            await this.claimPointer(id);
             this.deps.log(`세션 기록 — 목록에서 대화를 골랐다(${meta.turns_sent}턴) — 재연결 뒤 복원한다`);
             return { screen };
         }).then((r) => r || { error: '저장소 오류' });
@@ -715,10 +695,7 @@ export class SdkTranscriptSync {
 
     /** "저장된 대화 기록 모두 삭제" 명령. */
     deleteAll(): Promise<number> {
-        // 복원 결과를 기다리는 중이면 끝낸다 — 삭제 명령이 그 뒤에 최대 60초 줄 서지 않게(대화는 어차피 지운다).
         this.settleRestore({ ok: false, reason: 'disconnected' });
-        // id를 비우는 것도 큐 안에서 — 큐에 남은 대화 생성이 지운 뒤에 id와 포인터를 다시 붙이지 않게(생성이 앞이면
-        // 그 디렉토리도 함께 지워진다).
         return this.enqueue(async () => {
             const n = await this.deps.store.removeAll();
             if (this.conv) this.conv.id = null;
@@ -736,7 +713,6 @@ export class SdkTranscriptSync {
 
     private startRestore(conv: Conversation): void {
         const gen = ++this.restoreGen;
-        // 막는 표시는 지금 동기로 — 큐가 밀려 있어도 그사이 전송이 끼지 못하게(D15).
         this.setRestoring(true);
         this.deps.status?.('DeepAssist: 이전 대화 복원 중…');
         this.enqueue(async () => {
@@ -744,7 +720,6 @@ export class SdkTranscriptSync {
                 if (this.superseded(conv, gen)) return;
                 await this.restore(conv, gen);
             } catch (e: any) {
-                // 저장소 읽기·자르기 실패. 삼키지 않는다 — 대화를 닫고 사유를 남긴다(서버는 맥락을 모른다).
                 this.deps.log(`세션 기록 — 복원 중 오류: ${e?.message || e}`);
                 this.failRestore(conv, gen, 'client_error');
             } finally {
@@ -760,15 +735,11 @@ export class SdkTranscriptSync {
 
     private failRestore(conv: Conversation, gen: number, reason: string): void {
         if (this.superseded(conv, gen)) {
-            // 새로고침한 화면에 옛 대화의 실패 카드를 넣지 않는다 · 뒤의 복원이 결과를 낸다.
             this.deps.log(`세션 기록 — 복원 결과(${reason}) 무시: 새로고침 또는 다음 재접속이 대신한다`);
             return;
         }
-        // 업로드를 보내지 못한 것이 끊김 때문이면 끊김과 같다 — 대화를 지킨다(2026-10-11 검증: 준비 중 짧은 끊김이
-        // 보존한 대화를 영구히 닫았다).
         if (reason === 'not_sent' && !this.wasConnected) reason = 'disconnected';
         if (reason === 'disconnected') {
-            // 결과를 기다리던 연결이 끊겼다 — 기록은 그대로 있다. 다음 session_init이 다시 복원한다.
             this.deps.log('세션 기록 — 복원 대기 중 연결 끊김. 다음 재접속에서 다시 복원한다');
             return;
         }
@@ -787,8 +758,6 @@ export class SdkTranscriptSync {
         const meta = await this.deps.store.read(conv.id);
         if (!meta) return fail('missing');
         if (meta.server_url !== this.deps.serverUrl) return fail('server_changed');
-        // 잠금 — 다른 창이 이 대화를 이어받았으면 올리지 않는다. 올리면 서버가 그 창을 4409로 쫓아낸다
-        // (잠든 사이 잠금을 잃은 창이 재접속이 갱신 타이머보다 빨라 복원하던 경로, 2026-10-11 검증).
         let lease = await this.deps.store.renewLeaseState(conv.id, this.leaseOwner);
         if (lease === 'gone') lease = await this.deps.store.acquireLease(conv.id, this.leaseOwner) ? 'ok' : 'taken';
         if (lease === 'taken') {
@@ -798,8 +767,6 @@ export class SdkTranscriptSync {
             this.notifyLost(conv, LEASE_TAKEN_MESSAGE, CONTEXT_RESET_CODE, false);
             return;
         }
-        // 서버가 복원할 수 없다고 알렸다(commit) · 이 PC에 쓰지 못한 조각이 있다. commit 전(첫 턴 도중)에는
-        // restorable이 아직 거짓이므로 사유가 있을 때만 막는다(설계 §08 "할 수 있는가").
         if (!meta.restorable && (meta.committed_turn > 0 || meta.reason)) {
             return fail(meta.reason || 'not_restorable');
         }
@@ -828,26 +795,20 @@ export class SdkTranscriptSync {
         }
         const r = await result;
         if (r && r.reason === 'timeout') {
-            // 클라는 포기한다 — 서버에도 알린다. 모르면 서버가 뒤늦게 복원을 마쳐, "새 대화"라고 알린 뒤의 메시지가
-            // 버린 맥락을 이어간다(2026-10-11 검증). 서버는 진행 중이면 멈추고 이미 끝났으면 되돌린다.
             send('sdk_transcript_restore_abort', rid, {});
         }
         if (!r || !r.ok) return fail(String((r && r.reason) || 'invalid'));
-        if (this.superseded(conv, gen)) return;    // 그사이 새로고침 · 다음 재접속 — 결과는 버린다
+        if (this.superseded(conv, gen)) return;
 
-        // 성공 — 같은 대화를 이어간다. 서버는 받은 크기부터 이어서 복제한다(seed).
-        // 이 복원이 덮은 범위를 남긴다 — 다음 복원의 "기록 없는 턴"이 여기부터 센다.
         const updated = await this.deps.store.update(conv.id, {
             state: 'active', closed_reason: '', covered_turn: meta.turns_sent, covered_offset: src.totalBytes,
         }) || meta;
         const resumedReason = conv.resumedReason || '';
-        conv.resumedReason = '';                  // 재시작·전환 표시는 첫 복원 한 번만
+        conv.resumedReason = '';
         conv.autoCount = updated.auto_continue_count || 0;
-        // 기록이 없는 턴(설계 §08 "일부만 복원") — 저장소가 commit과 직전 복원 중 나중 것을 기준으로 센다.
         const missing = src.missingTurns;
         this.deps.log(`세션 기록 — 이전 대화 복원됨(${updated.turns_sent}턴`
             + `${src.partial ? ', 중단된 턴 포함' : ''}${missing ? `, 기록 없는 턴 ${missing}개` : ''})`);
-        // 전송 차단을 먼저 푼다 — 자동 이어가기는 연결된·복원이 끝난 상태에서 나가야 한다.
         this.setRestoring(false);
         if (missing > 0) {
             this.deps.postToChat({ type: 'error', payload: {
@@ -885,7 +846,6 @@ export class SdkTranscriptSync {
         if (this.deps.settings().autoContinue === false) reasons.push('자동 이어가기 설정이 꺼져 있습니다');
         if (!this.caps.autoContinue) reasons.push('서버에서 자동 이어가기가 꺼져 있습니다');
         const eligible = reasons.length === 0;
-        // ④(입력창·첨부)는 받는 쪽이 본다. 실제로 나가면 `noteUserMessage(true)`가 센다.
         this.deps.offerContinue?.({
             active: true, auto: eligible,
             prompt: meta.interrupted_by === 'disconnect' && !resumedReason ? CONTINUE_PROMPT : RESUME_PROMPT,
@@ -917,17 +877,14 @@ export class SdkTranscriptSync {
     // ── 내부 ──
     private startConversation(): Conversation {
         const conv: Conversation = { id: null, turnsSent: 0, autoCount: 0 };
-        const from = this.deps.screenTurn?.() || 0;     // 이 대화의 화면은 이 턴부터다
+        const from = this.deps.screenTurn?.() || 0;
         if (this.deps.settings().enabled && this.caps.sync) {
-            // 생성은 큐에 넣는다 — 서버의 첫 append는 이 뒤에 처리된다(같은 큐).
             this.enqueue(async () => {
                 const meta = await this.deps.store.create(
                     this.deps.serverUrl, this.deps.workspace(), this.deps.clientVersion);
                 if (from > 0) await this.deps.store.update(meta.conversation_id, { screen_from_turn: from });
-                // 그사이 닫혔어도 id는 붙인다 — 뒤따라 큐에 들어간 닫기·삭제가 이 id로 처리한다.
                 conv.id = meta.conversation_id;
                 if (this.conv === conv) {
-                    // 이 창의 활성 대화 — 잠금을 쥐고 포인터를 남긴다(Phase 3). 새 uuid라 잠금은 언제나 쥔다.
                     await this.deps.store.acquireLease(conv.id, this.leaseOwner);
                     await this.claimPointer(conv.id);
                 }
@@ -940,7 +897,6 @@ export class SdkTranscriptSync {
     private persist(c: Conversation, patch: Partial<ConversationMeta>): void {
         this.enqueue(async () => {
             if (!c.id) return;
-            // 다른 창이 이 대화를 쥐었으면 그 창의 meta에 쓰지 않는다(퇴거된 창의 "끊김으로 중단" 표시가 덮었다).
             if (await this.deps.store.leaseHeldByOther(c.id, this.leaseOwner)) return;
             await this.deps.store.update(c.id, patch);
         });
@@ -948,8 +904,6 @@ export class SdkTranscriptSync {
 
     private closeOnDisk(c: Conversation, reason: string): void {
         this.persist(c, { state: 'closed', closed_reason: reason });
-        // 닫은 대화는 이 창이 더 쥐지 않는다 — 잠금을 풀고 포인터를 거둔다. 퇴거라도 여기 오는 것은 다른 PC가
-        // 이어받은 경우뿐이다(같은 PC의 다른 창이면 위 퇴거 분기가 닫지 않는다).
         this.enqueue(async () => {
             if (!c.id) return;
             this.forget(c.id);

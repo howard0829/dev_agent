@@ -69,13 +69,11 @@ class TestRelease:
         assert not d.exists()
 
     def test_removes_all_seen_sids(self, projects):
-        # 멀티턴·서브에이전트로 id가 여러 개일 수 있다 — 본 것을 전부 회수한다.
         a, b = _seed(projects, SID), _seed(projects, OTHER_SID)
         _make_session(SID, OTHER_SID).release()
         assert not a.exists() and not b.exists()
 
     def test_leaves_other_sessions_alone(self, projects):
-        # ⚠ 다중 사용자 서버 — 내가 본 적 없는 세션은 건드리지 않는다.
         mine, theirs = _seed(projects, SID), _seed(projects, OTHER_SID)
         _make_session(SID).release()
         assert not mine.exists()
@@ -88,7 +86,6 @@ class TestRelease:
         assert kept.exists()
 
     def test_missing_paths_do_not_raise(self, projects):
-        # 이미 지워졌거나 애초에 안 생긴 경우 — 연결 종료 경로에서 예외가 나면 안 된다.
         _make_session(SID).release()
 
 
@@ -96,7 +93,6 @@ class TestSpoolDirSafety:
     """⚠ 삭제 범위 방어 — 이 셋이 무너지면 rmtree가 엉뚱한 트리로 번진다."""
 
     def test_rejects_non_uuid_dir_name(self, projects):
-        # sid는 SDK가 준 외부 문자열이다. 형식이 다르면 우리가 아는 디렉토리가 아니다.
         bad = projects / "important-data"
         (bad / "keep").mkdir(parents=True)
         s = _make_session("important-data")
@@ -105,7 +101,6 @@ class TestSpoolDirSafety:
         assert bad.exists()
 
     def test_rejects_glob_metacharacters(self, projects):
-        # 형식 검사가 없다면 "*"가 프로젝트 안의 모든 디렉토리를 지웠을 경로.
         kept = _seed(projects, SID)
         s = _make_session("*")
         assert s.spool_dirs() == []
@@ -113,7 +108,6 @@ class TestSpoolDirSafety:
         assert kept.exists()
 
     def test_rejects_symlink(self, tmp_path, projects):
-        # 링크를 따라가면 **대상 트리**가 지워진다.
         target = tmp_path / "real-data"
         target.mkdir()
         (target / "keep.txt").write_text("보존", encoding="utf-8")
@@ -128,7 +122,6 @@ class TestSpoolDirSafety:
         assert target.exists() and (target / "keep.txt").exists()
 
     def test_rejects_path_escaping_projects(self, tmp_path, projects, monkeypatch):
-        # 상위 디렉토리가 링크인 경우 — realpath로 접어 projects 밖이면 거부.
         outside = tmp_path / "outside"
         (outside / SID).mkdir(parents=True)
         alias = tmp_path / ".claude" / "projects" / "aliased"
@@ -142,7 +135,6 @@ class TestSpoolDirSafety:
         assert (outside / SID).exists()
 
     def test_rejects_relative_config_dir(self, projects, monkeypatch):
-        # 상대경로면 서버 프로세스 cwd 기준으로 해석돼 엉뚱한 트리를 지울 수 있다.
         kept = _seed(projects, SID)
         monkeypatch.setattr(config, "CLAUDE_CONFIG_DIR", ".claude")
         s = _make_session(SID)
@@ -162,6 +154,5 @@ class TestSpoolDirsSelection:
         assert dirs[0].endswith(SID)
 
     def test_transcript_file_is_not_a_spool_dir(self, projects):
-        # 같은 이름의 파일(`<sid>.jsonl`)은 glob 패턴이 다르지만, 회귀 방어로 고정해 둔다.
         (projects / f"{SID}.jsonl").write_text("{}", encoding="utf-8")
         assert _make_session(SID).spool_dirs() == []

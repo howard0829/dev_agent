@@ -29,7 +29,6 @@ def test_skill_id_pattern_is_the_same_everywhere():
 
 
 def test_name_part_matches_catalog_rule():
-    # 카탈로그(skills.NAME_RE)가 받는 이름이면 id 형식도 받아야 한다 — 아니면 목록에 있는 스킬이 거절된다.
     from deepassist import skills
     from deepassist.orchestrator import _SKILL_ID_RE
     assert _SKILL_ID_RE.pattern.split(":", 1)[1].rstrip("$") == skills.NAME_RE.pattern.lstrip("^").rstrip("$")

@@ -101,7 +101,7 @@ def test_long_value_is_capped():
 def test_malformed_encoding_does_not_raise():
     """잘못된 percent-encoding이 접속 경로에서 예외가 되면 안 된다."""
     got = handler.read_client_identity(_Headers({"x-gtas-employee-no": "%E0%A4%A"}))
-    assert isinstance(got, dict)          # 값이 무엇이든 예외가 없어야 한다
+    assert isinstance(got, dict)
 
 
 # ── 로그 문구 ───────────────────────────────────────────────────────────────
@@ -206,7 +206,6 @@ def test_truncation_is_visible():
     long_detail = "http-401 @https://hr.example/" + "seg/" * 60
     got = handler.read_client_identity(_Headers({"x-gtas-identity-detail": long_detail}))
     assert got["detail"].endswith("…"), "잘렸는데 표시가 없다"
-    # 상한의 목적은 로그 줄 보전이다 — 말줄임표를 포함해서도 넘지 않는다.
     assert len(got["detail"]) <= handler._IDENTITY_DETAIL_MAX_LEN
 
 
@@ -358,7 +357,7 @@ def test_broken_websocket_object_does_not_raise(caplog):
             raise RuntimeError("no headers here")
 
     with caplog.at_level(logging.WARNING, logger=handler.logger.name):
-        identity, peer = handler._read_identity(_Broken())   # 예외가 새면 실패다
+        identity, peer = handler._read_identity(_Broken())
     assert (identity, peer) == ({}, "")
     assert any("신원 읽기 실패" in r.getMessage() for r in caplog.records)
 

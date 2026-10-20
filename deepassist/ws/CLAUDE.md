@@ -68,6 +68,12 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
 - `release()`는 **SDK 서브프로세스가 실제로 끝난 뒤에만** 부른다. 실행 태스크가 제한 시간 내
   정리되지 않으면 **회수를 보류**한다(아직 기록 중인 트랜스크립트를 지우면 그쪽에서 오류가
   난다). 파일 하나를 남기는 편이 안전하다.
+- `finally`는 현재 실행 태스크와 `retired`를 **한 예산**(`_RUN_TASK_CLEANUP_SECONDS`)으로 함께 기다린다. retired에
+  태스크당 1s씩 따로 주던 때는 중지 직후 끊김에서 SDK `aclose`가 끝나지 못해 `settled=False`가 되고 트랜스크립트가
+  영영 회수되지 않았다 — 태스크별 소예산으로 되돌리지 말 것.
+- `_tool_call_seq`(call_id 일련번호)와 `open_tool_calls`는 `begin_turn`에서 초기화하지 않는다 — 지각 결과
+  (`absorb_late_result`)가 다음 턴에 도착할 수 있어 번호를 재사용하면 남의 카드를 갱신하고, pending을 비우면 이전 턴
+  카드가 마감되지 못한 채 추적에서만 사라져 UI에서 영원히 돈다. 마감은 `finish_turn`이 한다.
 - **유휴 상태에서 온 `stop_request`는 no-op**이다. 무조건 `finish_turn()`을 부르면 돌지도 않은
   턴에 대해 "중지됨"+`agent_complete`가 가짜로 나간다.
 - 회수 대상은 **서버가 만든 것**뿐이다. 클라 워크스페이스에 이미 쓰여진 파일은 되돌리지 않는다
@@ -175,6 +181,8 @@ handler가 동기화를 거는 곳은 셋이고, 각각 이유가 있다 — 옮
   ⚠ **퇴거 콜백은 그 연결의 핸들러 태스크를 직접 취소한다**(수신 루프 안일 때만 — `finally`에 들어간 뒤에는
   아니다). 닫기만 하면 수신 루프는 닫기 핸드셰이크가 끝나야 깨어나는데 half-open 상대는 응답하지 않는다 —
   실측(SIGSTOP 클라) 10초 뒤 `busy` → 직접 취소 뒤 0.5초. 그 취소는 `evicted` 표시로 가려 전파하지 않는다.
+  삼킨 뒤 3.11+에서는 `handler_task.uncancel()`로 취소 계수를 되돌린다 — 되돌리지 않으면 `finally`의 `asyncio.wait`가
+  곧바로 다시 취소돼 정리 대기가 동작하지 않는다.
 - **등록부 등록(`attach`)은 try 바로 앞**(`load.session_opened()` 옆) — 사이에 await가 있으면 거기서 던질 때
   `detach`가 돌지 않는다. 복원 임시 파일은 이름이 연결 id로 정해져 있어 `release()`가 찾아 지운다.
 - **`release()`는 다른 연결이 claim한 id를 건너뛴다**(`owned_by_other`). 소유자가 없는 id(서브에이전트
@@ -238,13 +246,17 @@ handler가 동기화를 거는 곳은 셋이고, 각각 이유가 있다 — 옮
 
 - 새 클라 메시지 타입 처리 → `handler.py` 분기 추가 + `protocol.MessageType` 상수(계약: 확장과 일치).
 - 위임 왕복 타임아웃/heartbeat 로직 → `bridge.py`. 예외는 **반드시 재전파**(취소·타임아웃 semantics).
+  서버 파이썬 3.10에서는 `asyncio.TimeoutError`가 `builtins.TimeoutError`와 별개 클래스다 — `request()`의 포기 통지
+  (`tool_cancel`) 분기는 둘을 함께 잡는다(하나만 잡으면 타임아웃 왕복의 클라 통지가 빠진다).
 - 관측성/진단 → 로그는 `debug` 기본, 비정상 경로만 `warning`. 완료 후 지각 progress는 정상(스팸 금지).
 - 접속 게이트(사번 없는 접속 거절) → `identity_rejection` + `WSHandler._reject`. **accept 뒤** `error`
   프레임 → `close(4401)` 순서가 계약이다(프레임이 이유를, 코드가 "재연결하지 말라"를 나른다). 기준은
   사번 유무 하나 — 조회 실패(`timeout`·`http-401`)로 거절을 넓히지 말 것. 노브 `config.REQUIRE_IDENTITY`.
 - 접속 로그(`deepassist.ws.access`) → **신원 미보고** 접속만 같은 출처에서 30분에 한 줄(`access_log.py`
   `RepeatSuppressor` — `app.state`가 소유, handler 생성자로 주입). 생략 횟수는 다음 줄에 붙는다.
-  ⚠ 사번 있는 접속에 억제를 넓히지 말 것 — 그 줄이 "누가 언제 붙었나"의 기록이다.
+  ⚠ 사번 있는 접속에 억제를 넓히지 말 것 — 그 줄이 "누가 언제 붙었나"의 기록이다. 접속 한 줄(`_log_identity_line`)은
+  `session_init` 전송 **뒤**다(부가 기능인 로그가 핸드셰이크 응답을 앞서지 않게). `Session.identity`는 연결 수명 동안
+  불변이라 `reset()`에서 비우지 않는다 — 새 대화는 접속자가 바뀌는 것이 아니다.
 - **중단(stop/reset/연결종료) 경로 수정 → 위 "불변식: 사용자의 중단 조작" 3항목을 모두 재확인.**
   세션 리소스를 새로 만들면(디렉토리·임시파일·외부 핸들) `Session.release()`에 회수를 추가한다.
 
@@ -262,6 +274,10 @@ python -m py_compile deepassist/ws/*.py
 close 시 대기자 깨우기 · `is_disconnect` 분류(정상 5 / 진짜 버그 3).
 왜 이렇게 검증하는지·새 계약 추가법은 개념 문서
 [`docs/concepts/bridge-contract-testing.html`](../../docs/concepts/bridge-contract-testing.html).
+
+⚠ `to_thread`를 매달아 두는 테스트는 스레드를 1초 안에 풀어 주고 시간은 핸드셰이크 시각으로 잰다 — `asyncio.run`은
+종료 때 기본 executor 스레드를 기다리므로 긴 sleep이 스위트 전체 대기 시간이 된다(실서버 루프는 닫히지 않아 해당 없음;
+`tests/test_client_version_log.py`·`tests/test_skills_handshake.py`).
 
 ⚠ **WS 수신 루프·재연결 상태머신은 여전히 실측 영역**이다(참고:
 [`docs/rev_history/2026-07-26_ws-bridge-observability.html`](../../docs/rev_history/2026-07-26_ws-bridge-observability.html)).

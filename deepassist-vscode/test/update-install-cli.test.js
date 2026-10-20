@@ -48,7 +48,7 @@ function fakeChildProcess(behavior) {
                 setImmediate(() => {
                     if (behavior.stdout) child.stdout.emit('data', Buffer.from(behavior.stdout));
                     if (behavior.stderr) child.stderr.emit('data', Buffer.from(behavior.stderr));
-                    if (behavior.hang) return;          // 아무것도 안 보내고 매달린다
+                    if (behavior.hang) return;
                     child.emit('close', behavior.code);
                 });
                 return child;
@@ -72,7 +72,7 @@ function fixture(behavior, { withCli = true, disableCli = false } = {}) {
     const cp = fakeChildProcess(behavior);
     const { mod, vscode } = loadTs('update/installer.ts', { child_process: cp.module });
     vscode.__reset();
-    vscode.env.appRoot = '';                       // 설치본 유추는 끄고 PATH만 본다
+    vscode.env.appRoot = '';
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-'));
     const binDir = path.join(dir, 'bin');
@@ -82,7 +82,7 @@ function fixture(behavior, { withCli = true, disableCli = false } = {}) {
 
     const prevPath = process.env.PATH;
     const prevKnob = process.env.DEEPASSIST_UPDATE_DISABLE_CLI;
-    process.env.PATH = binDir;                     // 오직 이 디렉토리만
+    process.env.PATH = binDir;
     if (disableCli) process.env.DEEPASSIST_UPDATE_DISABLE_CLI = '1';
     else delete process.env.DEEPASSIST_UPDATE_DISABLE_CLI;
 

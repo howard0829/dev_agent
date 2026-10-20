@@ -50,7 +50,7 @@ _rag_lock = threading.Lock()
 def _rag():
     """rag.search 모듈 지연 import. Returns (module, err). 실패 시 (None, 사유)."""
     try:
-        from rag import search as rag_search  # 리포 루트 rag/ (sys.path=repo root)
+        from rag import search as rag_search
         return rag_search, ""
     except Exception as e:  # noqa: BLE001
         return None, str(e)
@@ -68,24 +68,18 @@ def _call_sync(fn_name: str, **kwargs) -> dict:
     호출이 끝날 때까지 뒤따르는 요청이 불필요하게 줄서게 된다.
     보호가 필요한 건 `rag/`의 락 없는 전역 상태(`_rag_cache`)뿐이다.
     """
-    mod, err = _rag()                       # ← 락 밖 (import는 파이썬이 직렬화한다)
+    mod, err = _rag()
     if mod is None:
         return _text(f"[knowledge] RAG 사용 불가 (의존성 미설치?): {err}")
     fn = getattr(mod, fn_name, None)
     if fn is None:
         return _text(f"[knowledge] rag.search.{fn_name} 없음")
     try:
-        with _rag_lock:                     # ← 전역 캐시/모델을 만지는 구간만 직렬화
+        with _rag_lock:
             output = fn(**kwargs)
     except Exception as e:  # noqa: BLE001
         logger.warning("knowledge.%s 오류: %s", fn_name, e)
         return _text(f"[knowledge] {fn_name} 오류: {e}")
-    # 결과 크기를 관측한다 — 위임 도구와 **같은 규칙**이다(`tools/CLAUDE.md` "도구 결과의
-    # 크기를 관측한다"). 이 도구는 서버직접이라 클라를 거치지 않을 뿐, 결과가 CLI stdout의
-    # NDJSON 한 프레임으로 되돌아가는 것은 똑같다. 문서 청크 길이 × top_k라 상한에 닿을
-    # 가능성은 낮지만, 빠뜨리면 **이 도구만 사후 추적이 불가능**해진다(스트림이 끊겼을 때
-    # 용의자에서 조용히 빠진다). 규칙에서 예외를 두지 않는 이유다.
-    # ⚠ 락 **밖**에서 잰다 — 로깅까지 직렬화 구간에 넣을 이유가 없다(다른 검색이 줄선다).
     note_tool_output_size(f"rag.{fn_name}", len(output), str(kwargs.get("query", ""))[:80])
     return _text(output)
 
@@ -130,7 +124,7 @@ def _make_knowledge_tool(spec: registry.KnowledgeTool):
     (rag_search만 top_k 등 extra_kwargs 추가). 여기에 게이트웨이 API Key를 얹는다 —
     **호출 시점에** 읽는다(도구 생성 시점이 아니라).
     """
-    param = next(iter(spec.params))   # 단일 인자명 (query/symbol/file_path/function_name)
+    param = next(iter(spec.params))
 
     async def _handler(args: dict[str, Any], _spec: registry.KnowledgeTool = spec,
                        _param: str = param) -> dict:

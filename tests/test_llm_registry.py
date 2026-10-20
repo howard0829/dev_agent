@@ -59,8 +59,6 @@ def env(monkeypatch):
       해석 로직 자체는 아래 `reload_config`로 검증한다.
     """
     def _set(**kwargs):
-        # 모델 목록은 **명시하지 않으면 비어 있다.** 개발자 머신의 `.env`에 목록이 들어
-        # 있으면 `default_model`이 그 첫 항목으로 바뀌어 다른 테스트가 함께 흔들린다.
         values = {"OPENAI_MODELS": [], "VLLM_MODELS": []}
         values.update(kwargs)
         for key, value in values.items():
@@ -91,7 +89,6 @@ def reload_config(monkeypatch):
         return importlib.reload(config)
 
     yield _reload
-    # 전역 모듈 상태를 건드렸으므로 반드시 되돌린다 — 안 하면 뒤 테스트가 오염된다.
     monkeypatch.undo()
     importlib.reload(config)
 
@@ -117,7 +114,6 @@ def test_resolve_prefers_client_over_env_for_model_and_key(env):
         OPENAI_API_KEY="env-key")
     target = OpenAIProvider().resolve({"model": "client-model", "api_key": "client-key"})
     assert (target.model, target.api_key) == ("client-model", "client-key")
-    # 엔드포인트는 클라가 바꿀 수 없다
     assert target.base_url == "https://env.example/v1"
 
 
@@ -161,7 +157,6 @@ def test_redacted_never_exposes_key():
 def test_capabilities_are_provider_specific():
     assert VllmProvider().capabilities.needs_api_key is False
     assert OpenAIProvider().capabilities.needs_api_key is True
-    # 사내망 vLLM 주소는 클라에 알리지 않는다
     assert VllmProvider().capabilities.exposes_endpoint is False
     assert OpenAIProvider().capabilities.exposes_endpoint is True
 
@@ -231,7 +226,6 @@ def test_ui_meta_withholds_endpoint_when_not_exposed(env):
     env(VLLM_BASE_URL="http://internal-vllm:8080")
     meta = {m["id"]: m for m in registry.ui_meta()}
     assert meta["vLLM"]["default_url"] == ""
-    # 서버 쪽 실제 접속 정보는 그대로여야 한다
     assert VllmProvider().resolve({}).base_url == "http://internal-vllm:8080/v1"
 
 
@@ -315,7 +309,6 @@ def test_single_model_knob_still_works_without_list(env):
     env(OPENAI_MODEL="gpt-4o-mini", OPENAI_MODELS=[])
     meta = {m["id"]: m for m in registry.ui_meta()}["OpenAI"]
     assert meta["default_model"] == "gpt-4o-mini"
-    # 목록이 비면 클라는 텍스트 입력을 그린다 — 단일 노브를 1개짜리 목록으로 승격하지 않는다.
     assert meta["models"] == []
 
 
@@ -364,7 +357,6 @@ def test_env_unset_stays_blank(reload_config):
     assert cfg.OPENAI_BASE_URL == ""
     assert cfg.OPENAI_MODEL == ""
     assert cfg.OPENAI_API_KEY == ""
-    # UI 초기값까지 빈칸으로 전파되는지 (요구 2)
     meta = {m["id"]: m for m in cfg.llm_providers()}["OpenAI"]
     assert meta["default_url"] == "" and meta["default_api_key"] == ""
 

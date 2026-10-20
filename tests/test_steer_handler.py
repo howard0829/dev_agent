@@ -156,7 +156,7 @@ def test_stop_closes_channel_before_notice(wired):
         ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "a"}})
         await asyncio.sleep(0.05)
         ws.inbox.put_nowait({"type": MT.USER_STEER, "payload": {"id": "s1s1s1s1", "prompt": "보안만"}})
-        await _settle(ws, MT.STEER_STATUS, 3)          # accepted · queued · started
+        await _settle(ws, MT.STEER_STATUS, 3)
         ws.inbox.put_nowait({"type": MT.STOP_REQUEST, "payload": {}})
         await _settle(ws, MT.AGENT_COMPLETE)
         ws.inbox.put_nowait({"type": MT.USER_STEER, "payload": {"id": "s3s3s3s3", "prompt": "late"}})

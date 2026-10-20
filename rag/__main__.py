@@ -63,7 +63,6 @@ def _print_results(tag: str, query: str, docs: List[Document]) -> None:
         if len(req_ids) > 20:
             req_info += f" (+{len(req_ids)-20})"
 
-        # RAG 알고리즘 메타 표시
         rag_tags = []
         if meta.get("pinned"):
             rag_tags.append("📌 pinned")
@@ -163,7 +162,6 @@ def _load_rag_from_db(db_path: str):
         print(f"❌ 유효한 Knowledge DB가 아닙니다 (faiss_index 없음): {db_path}")
         sys.exit(1)
 
-    # 폐기된 코드 RAG DB는 마크다운으로 잘못 로드하지 않고 명시적으로 거부한다.
     from rag.search import _is_code_db
     if _is_code_db(db_path):
         print(f"❌ 폐기된 코드 RAG DB입니다 (코드 인덱싱은 더 이상 지원하지 않습니다): {db_path}")
@@ -179,7 +177,6 @@ def _resolve_db_path(db_arg: str) -> str:
     if db_arg:
         return db_arg
 
-    # DB 미지정 → 전체 DB 목록에서 자동 선택
     from rag.search import _list_all_dbs
     all_dbs = _list_all_dbs()
     if not all_dbs:
@@ -192,7 +189,6 @@ def _resolve_db_path(db_arg: str) -> str:
         print(f"📂 DB 자동 선택: {chosen['name']} ({chosen['path']})")
         return chosen["path"]
 
-    # 여러 DB가 있으면 목록 표시 후 선택
     print(f"\n📚 구축된 Knowledge DB ({len(all_dbs)}개):")
     for i, db in enumerate(all_dbs, 1):
         db_type = db["type"].upper()
@@ -241,8 +237,6 @@ def _cmd_build(args: list) -> None:
     result = build_knowledge_db(source, db_path=parsed.db,
                                 force_rebuild=parsed.force, api_key=api_key)
     print(result)
-    # build_knowledge_db는 실패도 문자열로 돌려준다(서버 도구용). CLI는 종료 코드로도 알려야
-    # 스크립트가 이어서 판단할 수 있다.
     if result.startswith("❌"):
         sys.exit(1)
 

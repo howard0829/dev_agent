@@ -46,11 +46,11 @@ class _WireBridge:
     def __init__(self, fail_on: str | None = None):
         self.sent: list[tuple[str, dict]] = []
         self.wire: list[str] = []
-        self._fail_on = fail_on          # 이 타입의 첫 전송만 강제로 실패시킨다
+        self._fail_on = fail_on
 
     async def send(self, msg_type: str, payload: dict) -> None:
         if self._fail_on == msg_type:
-            self._fail_on = None         # 다음 전송(최소 페이로드)은 통과시킨다
+            self._fail_on = None
             raise TypeError("Object of type Fake is not JSON serializable")
         self.wire.append(json.dumps({"type": msg_type, "payload": payload},
                                     separators=(",", ":"), ensure_ascii=False))
@@ -121,7 +121,7 @@ def test_nan_usage_does_not_reach_the_wire():
     bridge = _finish({"response": "답변",
                       "metrics": {"usage": {"input_tokens": float("nan")}, "num_turns": 1}})
     assert "NaN" not in bridge.wire[-1]
-    json.loads(bridge.wire[-1])          # 클라와 같은 엄격도로 되읽힌다
+    json.loads(bridge.wire[-1])
 
 
 def test_unknown_metrics_keys_are_not_forwarded():
@@ -143,9 +143,9 @@ def test_send_failure_still_delivers_agent_complete(caplog):
         bridge = _finish({"response": "모델의 답변", "metrics": {"num_turns": 2}},
                          fail_on=MT.AGENT_COMPLETE)
     payload = _complete(bridge)
-    assert payload["response"] == "모델의 답변"      # 답변은 살린다
+    assert payload["response"] == "모델의 답변"
     assert payload["metrics"] == {}
-    assert "agent_complete 전송 실패" in caplog.text  # 조용히 넘어가지 않는다
+    assert "agent_complete 전송 실패" in caplog.text
 
 
 def test_failure_is_logged_with_traceback(caplog):
@@ -160,7 +160,7 @@ def test_failure_is_logged_with_traceback(caplog):
 def test_unserializable_keys_names_the_culprit():
     """실패 시 '무엇이' 문제였는지 로그 한 줄로 끝내기 위한 것."""
     bad = _unserializable_keys({"ok": 1, "obj": _UsageObj(), "nan": float("nan")})
-    assert set(bad) == {"obj", "nan"}       # NaN도 잡는다(클라가 거부하므로)
+    assert set(bad) == {"obj", "nan"}
 
 
 def test_unserializable_keys_never_raises():

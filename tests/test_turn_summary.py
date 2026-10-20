@@ -100,12 +100,9 @@ def test_substantive_answer_alone_is_an_artifact(caplog):
     """도구를 하나도 안 써도 **실질 답변**이 있으면 빈 턴이 아니다(주 오탐의 회귀 방어)."""
     long_answer = {"response": "가" * 400, "metrics": {"num_turns": 1}}
     short_promise = {"response": "가" * 50, "metrics": {"num_turns": 1}}
-    # ⚠ attempted를 **고정한 채** 길이만 바꾼다. 게이트가 생긴 뒤로 "도구도 안 쓴 짧은 답변"은
-    #   경고 대상이 아니므로, 스폰을 준 상태에서 비교해야 길이의 판별력을 확인할 수 있다.
     started = dict(turn_agents_spawned=1, turn_agents={"background-ack": 1},
                    turn_tool_uses={"t1": "Agent"})
     assert _warned(caplog, started, long_answer) is False
-    # 판별력 확인 — 같은 조건에서 답변만 짧아지면 경고가 나야 한다(둘 다 무경고면 무의미한 통과).
     assert _warned(caplog, started, short_promise) is True
 
 
@@ -152,7 +149,6 @@ def test_failed_tools_do_not_suppress_barren_warning(caplog):
                   turn_failed_tool_ids={"t1"})
     short = {"response": "검색이 실패했습니다. 다시 시도해 알려드리겠습니다.", "metrics": {"num_turns": 2}}
     assert _warned(caplog, failed, short) is True
-    # 음성 대조 — 같은 호출이 **성공**했으면 경고가 나면 안 된다(판별력 확인).
     succeeded = dict(failed, turn_failed_tool_ids=set())
     assert _warned(caplog, succeeded, short) is False
 
@@ -165,8 +161,6 @@ def test_barren_warning_names_failed_tools(caplog):
     (rec,) = _barren_records(caplog, failed, {"response": "", "metrics": {}})
     msg = rec.getMessage()
     assert "도구 실패 1건 후 포기" in msg and "mcp__deepassist__web_search" in msg
-    # 실패가 없는 빈 턴은 같은 문구를 쓰면 안 된다 — 원인이 반대편(프롬프트/모델 행동)이다.
-    # (attempted 게이트가 생긴 뒤로 경고 자체가 "일을 시작한 턴"에만 붙으므로 스폰을 준다.)
     spawned = dict(turn_agents_spawned=1, turn_agents={"incomplete": 1},
                    turn_tool_uses={"t1": "Agent"})
     (plain,) = _barren_records(caplog, spawned, {"response": "", "metrics": {}})

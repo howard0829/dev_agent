@@ -61,13 +61,9 @@
                 if (payload.providers) {
                     providers = payload.providers;
                     if (payload.default_provider) defaultProvider = payload.default_provider;
-                    // 재연결마다 모델은 서버 .env 값으로 되돌아온다(확장이 이미 저장까지
-                    // 마친 상태로 내려준다). API Key(keys)는 그대로 둔다 — 사용자 자격증명이다.
                     if (payload.provider_configs) {
                         configs = normalizeConfigs(payload.provider_configs);
                     }
-                    // 사용자가 이 세션에서 직접 고르지 않았으면 서버 .env 기본값을 활성화.
-                    // (session_init이 패널 열기보다 늦게 도착한 경우 여기서 반영.)
                     if (defaultProvider && !userPicked && findProvider(defaultProvider)) {
                         currentProvider = defaultProvider;
                     }
@@ -186,7 +182,7 @@
         const items = Array.isArray(mine.items) ? mine.items : [];
         let text = '';
         if (!mine.connected) text = '서버에 연결되면 동기화합니다. 만들기·가져오기·편집·삭제는 지금도 됩니다.';
-        else if (mine.server === 'unsupported') text = '';        // 위 상태 줄이 "서버 버전이 스킬을 지원하지 않습니다"를 보인다
+        else if (mine.server === 'unsupported') text = '';
         else if (mine.server === 'ok' && !mine.accepted) text = '이 서버는 사용자 스킬을 받지 않습니다.';
         else if (mine.syncing) text = '동기화 중…';
         if (!items.length) text = (text ? text + ' ' : '') + '내 스킬이 없습니다 — ＋ 새 스킬로 만들거나 SKILL.md를 가져옵니다.';
@@ -270,14 +266,13 @@
             input.value = value;
             input.style.display = '';
             select.style.display = 'none';
-            select.innerHTML = '';       // 안 보이는 칸에 남은 값이 잡히지 않게 비운다
+            select.innerHTML = '';
             if (label) label.htmlFor = 'model-input';
         }
     }
 
     function hydrate() {
         if (!currentProvider) currentProvider = defaultProvider || '';
-        // 저장된 provider가 목록에 없으면(예: 폐기된 Ollama) 첫 프로바이더로 보정.
         if (!findProvider(currentProvider)) {
             currentProvider = (providers.find((p) => p.visible !== false) || {}).id || '';
         }
@@ -298,10 +293,8 @@
         container.querySelectorAll('.provider-pill').forEach((el) => {
             el.addEventListener('click', () => {
                 if (el.disabled) return;
-                // 떠나는 프로바이더의 입력값을 먼저 거둬들인다 — 안 하면 방금 타이핑한 값이
-                // change 이벤트 없이 사라진다(입력 직후 다른 pill을 누르는 흔한 조작).
                 captureCurrent();
-                userPicked = true;   // 사용자가 직접 고름 → 서버 .env 기본값이 덮어쓰지 않음
+                userPicked = true;
                 currentProvider = el.dataset.provider;
                 container.querySelectorAll('.provider-pill').forEach((x) => {
                     x.classList.toggle('active', x.dataset.provider === currentProvider);
@@ -325,18 +318,13 @@
         $('row-api-key').style.display = caps.needs_api_key ? '' : 'none';
 
         const saved = configs[provider] || {};
-        // 초기값: 그 프로바이더에 저장된 값 → 서버 .env(default_*). 둘 다 없으면 빈칸.
         renderModelField(provider, saved.model || providerDefault(provider, 'default_model'));
         $('api-key').value = keys[provider] || providerDefault(provider, 'default_api_key');
 
-        // 서버가 주지 않으면(사내망 주소 등) 줄 자체를 숨긴다. "미설정" 문구를 대신 띄우지
-        // 말 것 — 클라는 "비공개"와 "미설정"을 구분할 수 없고, 미설정은 연결 테스트가 알린다.
         const envUrl = providerDefault(provider, 'default_url');
         $('base-url-display').textContent = envUrl ? `엔드포인트(서버 .env): ${envUrl}` : '';
         $('base-url-display').style.display = envUrl ? '' : 'none';
 
-        // 화면에 그려진 값을 그대로 메모리 칸에도 반영한다 — 드롭다운이 목록 밖 저장값을
-        // 보정했을 때, 다음 저장까지 "보이는 값"과 "보낼 값"이 갈리지 않게.
         if (provider) configs[provider] = { model: modelEl(provider).value };
 
         const hasEnvKey = !!(findProvider(provider) || {}).has_env_api_key;
@@ -392,7 +380,6 @@
         el.className = ok ? 'save-status' : 'save-status err';
         el.textContent = ok ? '✓ 저장됨' : '⚠ 저장 실패 — 이 창에서만 유지됩니다';
         if (savedTimer) clearTimeout(savedTimer);
-        // 실패는 지우지 않는다 — 사라지면 못 보고 지나간다.
         if (ok) savedTimer = setTimeout(() => { el.textContent = ''; }, 2000);
     }
 
@@ -434,12 +421,7 @@
     $('connection-test-btn').addEventListener('click', () => {
         showPending();
         captureCurrent();
-        // 대기 중인 디바운스를 먼저 확정한다 — 테스트한 값과 실행이 쓸 값을 같게 만든다.
-        // (예전에는 테스트가 DOM 값을 직접 보내고 저장은 하지 않아, "테스트는 통과하는데
-        //  실행만 인증 실패"가 구조적으로 가능했다.)
         persistNow();
-        // 화면에 보이는 값 그대로 테스트한다 — 저장 왕복을 기다리지 않는다.
-        // ⚠ base_url은 보내지 않는다: 엔드포인트의 출처는 서버 `.env` 하나다(ADR-0005).
         vscode.postMessage({
             type: 'test_connection',
             provider: currentProvider,

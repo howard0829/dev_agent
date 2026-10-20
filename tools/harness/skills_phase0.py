@@ -172,7 +172,6 @@ def prepare(root: Path, decoy_port: int, env_port: int) -> dict:
     (cwd / ".claude" / "settings.json").write_text(decoy, encoding="utf-8")
     (plugin / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "deepassist"}), encoding="utf-8")
     (plugin / "skills" / "probe-echo" / "SKILL.md").write_text(ECHO_SKILL, encoding="utf-8")
-    # config import 전에 정한다 — CLAUDE_CONFIG_DIR(=HOME/.claude)·AGENT_CWD가 import 시점에 계산된다.
     os.environ.update({
         "HOME": str(home),
         "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{env_port}",

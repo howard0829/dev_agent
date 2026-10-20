@@ -87,7 +87,7 @@ export function spawnCapture(
             return;
         }
         timer = setTimeout(() => {
-            try { child.kill('SIGKILL'); } catch (_) { /* 무시 */ }
+            try { child.kill('SIGKILL'); } catch (_) { }
             finish(null);
         }, timeoutMs);
         const chunks: Buffer[] = [];
@@ -130,7 +130,6 @@ async function _probeWsl(): Promise<boolean> {
     if (os.platform() !== 'win32' || !safeExists(WSL_PATH)) return false;
     const r = await spawnCapture(WSL_PATH, ['-l', '-q'], 2500);
     if (!r || r.code !== 0) return false;
-    // 배포판 이름이 하나라도 있으면 사용 가능. ⚠ 이 출력은 UTF-16LE다(UTF-8 아님).
     return r.stdout.toString('utf16le').replace(/\0/g, '').trim().length > 0;
 }
 
@@ -138,17 +137,14 @@ export async function detectShell(): Promise<ShellSpec> {
     if (os.platform() !== 'win32') {
         return { kind: 'bash', executable: '/bin/bash', argsPrefix: ['-c'], label: '/bin/bash' };
     }
-    // WSL — wsl.exe 존재만으론 부족(Win10+ 기본 스텁). 설치된 배포판이 있을 때만.
     if (await isWslUsable()) {
         return { kind: 'wsl-bash', executable: WSL_PATH, argsPrefix: ['bash', '-c'], label: 'WSL bash' };
     }
-    // Git Bash
     for (const p of GIT_BASH_CANDIDATES) {
         if (safeExists(p)) {
             return { kind: 'git-bash', executable: p, argsPrefix: ['-c'], label: `Git Bash (${p})` };
         }
     }
-    // PowerShell (Win10+ 기본 포함, 별도 검증 없이 가정)
     return {
         kind: 'powershell',
         executable: 'powershell.exe',

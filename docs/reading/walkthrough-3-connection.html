@@ -368,12 +368,13 @@ DeepAssist에서 가장 신중하게 쓰인 코드 가운데 하나이다.</p>
     서버를 두드리지 않는 쪽을 택했다.</p>
   </div>
   <div class="box risk">
-    <b>[R1] 주석에 남은 장애: 재연결 시도의 중복 증식</b>
+    <b>[R1] 기록에 남은 장애: 재연결 시도의 중복 증식</b>
     <p>과거에는 <code>clearReconnectTimer()</code> 없이 타이머 핸들을 덮어썼다.
     이전 타이머는 취소되지 않은 채 살아남아 또 재연결을 예약했고, 그 재연결이 다시 재연결을 예약했다.</p>
     <p>재연결 연쇄가 병렬로 불어나 시도 횟수가 배로 뛰었고 backoff는 범위를 벗어났으며,
     소켓이 여러 개 동시에 열려 서버에 한 사용자의 세션이 2~3개씩 생겼다.</p>
-    <p>이 파일의 주석에 붙은 <code>[R1]</code>~<code>[R4]</code>는 모두 이런 실제 장애의 기록이다.</p>
+    <p><code>[R1]</code>~<code>[R4]</code>는 모두 이런 실제 장애의 기록이다 — 경위는
+    <code>memory/trouble_shootings/vscode-client.md</code>(2026-07-30)와 <code>deepassist-vscode/CLAUDE.md</code> "재연결 상태머신".</p>
   </div>
 </div>
 

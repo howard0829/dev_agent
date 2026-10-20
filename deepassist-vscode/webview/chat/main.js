@@ -128,34 +128,24 @@
                 handleTranscriptReplay(msg.payload || {});
                 break;
             case 'mode_sync':
-                // 탭을 다시 열면 모드가 기본값(agent)으로 돌아간다. chat 모드로 쓰던 사용자가
-                // 모르는 채 보내면 도구가 실행되므로, 확장이 기억한 모드를 되돌려 준다.
                 if (msg.payload && msg.payload.mode) applyMode(msg.payload.mode);
                 break;
             case 'connection_state':
                 applyConnectionInfo(msg.payload);
                 break;
             case 'continue_offer':
-                // 이어가기 제안(D14). auto면 여기서 판단해 곧바로 보낸다(아래 handleContinueOffer).
-                // 스냅샷으로 다시 연 탭에 오는 것은 언제나 auto가 아니다.
                 handleContinueOffer(msg.payload);
                 break;
             case 'error':
-                // 서버 오류를 **대화에 남긴다.** 예전엔 이 분기가 없어서(extension이 토스트만
-                // 띄웠다) 턴이 오류로 끝나면 채팅에 아무 흔적이 없었다 — appendErrorCard 주석 참조.
                 appendErrorCard(msg.payload || {});
                 break;
             case 'status_update':
-                // 서버 정책: ✅/📊로 시작하는 메시지만 UI 라인으로 노출(`ui_visible=true`).
-                // 그 외는 ~/.gtas/debug_logs/<session>.jsonl에만 기록되고 UI에서는 숨김.
-                // tracker는 활동/phase/turn 메타를 항상 흡수해야 진행 상태 패널이 멈추지 않음.
                 if (msg.payload.ui_visible !== false) {
                     appendStatusLine(msg.payload.message);
                 }
                 feedPanel(() => tracker.onStatus(msg.payload));
                 break;
             case 'phase_enter':
-                // phase 진입 명시 메시지. 정규식 매칭 의존 없이 정확.
                 feedPanel(() => tracker.onPhaseEnter(msg.payload));
                 break;
             case 'phase_exit':
@@ -165,13 +155,10 @@
                 feedPanel(() => tracker.onProgress(msg.payload));
                 break;
             case 'tool_call_start':
-                // 도구가 **돌기 시작한** 시점. 인자와 함께 pending 카드를 타임라인에 세운다.
                 handleToolCallStart(msg.payload);
                 break;
             case 'tool_call_update':
                 feedPanel((at) => tracker.onToolCall(msg.payload, at));
-                // call_id가 있으면 위에서 세운 카드를 제자리에서 갱신한다(신 경로).
-                // 없으면 구 경로 — 종전대로 버퍼에 모았다가 agent_complete에서 expander로.
                 if (!handleToolCallEnd(msg.payload)) {
                     toolCallBuffer.push(msg.payload);
                 }
@@ -181,19 +168,12 @@
                 break;
             case 'agent_text':
                 handleAgentText(msg.payload);
-                // 스트리밍 청크(is_final=false)는 진행 패널 render()를 트리거하지 않음.
-                // 과거엔 청크마다(초당 ~10회) onAgentText→render()로 패널 전체 innerHTML이
-                // 재생성되어 도구 타임라인이 깜빡였다. 최종(is_final)만 패널 요약 1회 갱신.
                 if (msg.payload && msg.payload.is_final) {
                     feedPanel(() => tracker.onAgentText(msg.payload));
                 }
                 break;
             case 'agent_activity':
-                // 서브에이전트 라이프사이클 — 실행 중인 것만 라이브 패널에 표시(종료 시 제거).
                 feedPanel((at) => agentsTracker.onActivity(msg.payload, at));
-                // 라이브 패널은 끝나면 항목을 지운다. 그러면 "무엇을 시켰고 얼마나 걸렸는지"가
-                // 대화에 전혀 남지 않아, 스크롤을 올려도 그 구간이 비어 보였다.
-                // 종료 1건당 타임라인에 요약 한 줄을 남긴다.
                 if (msg.payload && msg.payload.event === 'end') {
                     appendSubagentSummary(msg.payload);
                 }
@@ -202,56 +182,39 @@
                 handleAgentComplete(msg.payload);
                 break;
             case 'steer_status':
-                // 추가 지시 칩의 상태 전이(§09). 재생도 같은 경로 — 버퍼가 타임라인 항목으로 든다.
                 handleSteerStatus(msg.payload || {});
                 break;
             case 'steer_resend':
-                // 턴이 끝났다 — 닫힌 창에 와서 거절된 추가 지시를 확장이 모아 "다음 메시지로 보내라"고 한다(§08 경우 C).
                 handleSteerResend(msg.payload || {});
                 break;
             case 'steer_settled':
-                // 종결된 칩을 그 뒤에 어떻게 처리했나 — 확장이 기록한 결과다. live와 재생이 같은 경로(§15 개정 4).
                 handleSteerSettled(msg.payload || {});
                 break;
             case 'modified_file_diff':
-                // 도구 호출 직후 즉시 발송 unified diff. 같은 파일의
-                // 마지막 diff만 보존 — agent_complete가 최종 카드 렌더 시 사용.
                 pendingDiffs[msg.payload.file_path] = msg.payload.diff;
                 break;
             case 'modified_file_reverted':
-                // 사용자가 되돌린 파일을 카드에서 시각 갱신.
-                // 모든 활성 modified-file-card 중 해당 path를 찾아 reverted 클래스 추가.
                 handleModifiedFileReverted(msg.payload || {});
                 break;
             case 'modified_file_unreverted':
-                // 되돌리기 취소(재적용) 후 카드를 원상 복구 — 반복 토글 지원.
                 handleModifiedFileUnreverted(msg.payload || {});
                 break;
             case 'approval_request':
-                // Plan Mode 승인 요청. Approval Card 렌더.
                 handleApprovalRequest(msg.payload);
                 break;
             case 'approval_ack':
-                // 2.9 fix — extension이 wsClient.send 결과를 ack로 회신.
-                // ok=true면 카드 시각 확정, ok=false면 pending 해제 + 재시도 가능 상태로 복원.
                 handleApprovalAck(msg.payload || {});
                 break;
             case 'approval_resolved':
-                // 서버가 승인 게이트를 해소(사용자 클릭 외 timeout 자동승인·오류 폴백 포함).
-                // 카드를 닫아 활성 버튼이 좀비로 남지 않게 한다(현상 5).
                 handleApprovalResolved(msg.payload || {});
                 break;
             case 'clarification_request':
-                // AskUser — 구현 중 사용자에게 질문. Clarification Card 렌더.
                 handleClarificationRequest(msg.payload);
                 break;
             case 'clarification_ack':
-                // approval_ack와 동일 — 답변 송신 성공/실패에 따른 카드 상태 갱신.
                 handleClarificationAck(msg.payload || {});
                 break;
             case 'input_result':
-                // VSCode webview sandbox는 window.prompt 미지원 → extension의
-                // showInputBox 결과를 이 메시지로 회신. payload.kind로 라우팅.
                 handleInputResult(msg.payload || {});
                 break;
             case 'focus_input':
@@ -286,10 +249,6 @@
         const history = payload.history || [];
         const open = payload.open || null;
 
-        // ⚠ **화면을 비우고 시작한다.** 리플레이는 "지금까지의 전부"다 — 이미 그려진 것 위에
-        //   얹으면 같은 대화가 두 번 보인다. 그런 일은 실제로 생긴다: webview의 내용만 다시
-        //   로드되면(Reload Webviews · 다른 창으로 옮기기) 같은 webview가 ready를 또 보내고,
-        //   그 사이에 live로 도착한 메시지가 리플레이보다 먼저 그려져 있을 수 있다.
         clearMessages();
 
         const failed = [];
@@ -307,7 +266,6 @@
 
         if (open) {
             replayMode = 'resume';
-            // 패널은 항목마다 상태가 바뀐다 — 그때마다 그리지 않고 끝에 한 번 그린다.
             tracker.holdRender();
             try {
                 const ctx = { begun: false, startedAt: Date.now() - (open.started_age || 0) };
@@ -319,13 +277,9 @@
             }
         }
 
-        // ⚠ 답을 받지 못한 카드는 **맨 끝에 한 번** 닫는다. 끝난 턴의 재생 직후에 닫으면,
-        //   사용자가 그 카드에 **나중에** 답한 경우(답은 그 뒤의 항목으로 기록돼 있다)
-        //   이미 닫힌 카드라 답이 반영되지 않는다.
         closeUnansweredRequests(open ? new Set(open.pending || []) : null);
 
         if (failed.length > 0) {
-            // 조용히 넘기지 않는다 — 화면에 빠진 것이 있다는 사실은 사용자가 알아야 한다.
             appendStatusLine(`⚠ 대화 일부를 복원하지 못했습니다 (${failed.length}건)`);
         }
         scrollToBottom();
@@ -350,12 +304,10 @@
         switch (entry.kind) {
             case 'user':
                 if (entry.steer) {
-                    // 실행 중 추가 지시 — 턴을 열지 않는다. 상태는 뒤따르는 steer_status 항목이 다시 적용한다.
                     appendSteerSegment(entry.steer, entry.text, entry.mode, 'sending');
                     break;
                 }
                 if (replayMode === 'resume' && ctx.begun) {
-                    // 같은 턴의 둘째 입력(서버가 busy로 거절한 것) — 턴을 다시 시작하지 않는다.
                     appendUserMessage(entry.text, undefined, entry.skill);
                 } else {
                     beginTurn(entry.text, entry.mode,
@@ -489,24 +441,13 @@
     });
 
     function handleSessionInit(payload) {
-        // session_init = 서버가 만든 **새 세션**. 직전 턴이 진행 중이었다면 그 턴은
-        // (서버 재시작·재연결로) 회수 불가가 확정이며 agent_complete는 영원히 오지 않는다.
-        // 실행 상태를 여기서 풀지 않으면 입력창이 disabled로 잠긴 채 남아, 상태바는
-        // "연결됨"인데 쿼리를 보낼 수 없는 상태가 된다(새로고침 외에는 복구 불가였다).
-        // 첫 연결에서는 이미 정상 상태라 멱등하게 무해하다.
         restoreIdleState();
-        // 턴 도중 재접속·새 세션 — 끊김 통지 없이 올 수 있다. 미종결 추가 지시는 그 턴과 함께 사라졌다(§08).
         closeOpenSteers('disconnected', true);
-        // session_init은 서버와 연결된 뒤에만 온다 — 연결됐다는 사실 자체다(D15의 전송 판단).
-        // 다시 연 탭의 스냅샷 재생에서는 같은 동기 절차 안에서 곧바로 실제 connection_state가
-        // 뒤따라 바로잡는다(chat-controller `_onWebviewReady`의 순서).
         serverConnected = true;
-        // 실행 중 추가 지시 — 광고 키가 있을 때만(구 서버는 키가 없다 → 종전대로 잠근다). 상한은 사전 검사용.
         steerSupported = !!(payload && payload.config && payload.config.steer === true);
         steerLimits = (steerSupported && payload.config.steer_limits && typeof payload.config.steer_limits === 'object')
             ? payload.config.steer_limits : {};
 
-        // 새 세션 = 새 카탈로그. 이전 연결의 동기화 결과로 칩을 판정하지 않는다(재접속 직후 잘못 살아나지 않게).
         skillCatalog = payload && Array.isArray(payload.skills) ? payload.skills.filter(isSkillItem) : null;
         userSkillsAccepted = !!(payload && payload.config && payload.config.user_skills === true);
         skillSyncResult = null;
@@ -530,7 +471,6 @@
         modeApplied = true;
         updatePlaceholder();
         vscode.setState({ ...(vscode.getState() || {}), mode });
-        // Chat 모드에서는 앱 카드 비활성화 — apps 로드된 후에만 리렌더
         if (apps.length > 0) renderAppSwitcher();
     }
 
@@ -540,8 +480,6 @@
             closePopup();
             if (mode && mode !== currentMode) {
                 applyMode(mode);
-                // 확장이 기억해 둔다 — 탭을 닫았다 열면 `mode_sync`로 되돌려 받는다.
-                // 사용자가 **고른** 경우에만 알린다(기본값까지 알리면 확장의 기억을 덮는다).
                 vscode.postMessage({ type: 'mode_changed', mode });
             }
         });
@@ -560,27 +498,20 @@
         const txt = $('status-text');
         const btn = $('connection-status');
         const connected = !!(info && info.connected);
-        // 세션이 맺어진 뒤에만 보낸다 — 소켓이 열린 뒤 session_init까지의 틈은 아직 "연결 중"이다(D15). 구버전
-        // 확장 호스트가 이 필드를 싣지 않으면 종전대로 연결됨으로 본다.
         const sessionReady = connected && !(info && info.session_ready === false);
         serverConnected = sessionReady;
         restoring = connected && !!(info && info.restoring);
 
-        // 점 색상 토글
         dot.classList.toggle('connected', connected);
         btn.classList.toggle('connected', connected);
 
-        // 끊김이 확정되면 진행 중 UI를 여기서 마감한다. 기동 직후의 "아직 연결 전"에는
-        // turnRunning이 false라 아무 일도 하지 않는다(멱등·무해).
         if (!connected && turnRunning) markTurnInterrupted('서버 연결이 끊겼습니다');
 
-        // 진행 펄스: 자동 재연결이 도는 동안만 (멈추면 펄스도 멈춘다 — 도는 척하지 않는다)
         const rejected = !connected && !!info?.rejected;
         const halted = !connected && !!info?.autoReconnectHalted;
         const isBurst = !connected && (info?.reconnectAttempt || 0) > 0 && !halted && !rejected;
         btn.classList.toggle('attempting', isBurst);
 
-        // 텍스트
         let label;
         let title;
         if (connected && !sessionReady) {
@@ -610,7 +541,6 @@
         txt.textContent = label;
         btn.setAttribute('title', title);
 
-        // 첫 연결 실패 1회 안내 (한 번도 성공한 적 없는데 실패가 발생한 경우)
         if (!connected && info && !info.hasEverConnected && info.reconnectAttempt > 0
                 && !firstFailureNoticeShown) {
             firstFailureNoticeShown = true;
@@ -638,12 +568,6 @@
 
     function renderAppSwitcher() {
         const container = $('app-switcher');
-        // 앱 카탈로그는 서버가 session_init.apps로 내려줄 때만 존재한다. **DeepAssist 서버는 이
-        // 필드를 보내지 않는다**(다중 앱은 전신 g-tas의 개념 — 서버 handler의 session_init은
-        // config만 담는다). 즉 이 목록은 항상 비어 있는데, 예전엔 그때 "앱 정보 없음" 안내를
-        // 렌더해 **없는 기능의 부재를 헤더에 상시 노출**했다. 보여줄 카드가 없으면 영역 자체를
-        // 접는다(빈 그리드가 남기는 레이아웃 gap까지 제거). 서버가 apps를 보내기 시작하면
-        // 아래 렌더 경로가 그대로 살아난다 — 기능을 끈 것이 아니라 빈 상태를 안 그리는 것.
         const visible = apps.filter((a) => a.visible !== false);
         container.hidden = visible.length === 0;
         if (container.hidden) {
@@ -694,9 +618,8 @@
         const content = document.createElement('div');
         content.className = 'message-content';
         const badge = skillBadge(skill);
-        if (badge) div.appendChild(badge);   // .message-content의 형제 — mdInto가 덮지 않고 복사·md-body 표면 밖
+        if (badge) div.appendChild(badge);
         if (auto) {
-            // 사용자가 쓴 글이 아니다 — 재접속 뒤 확장이 스스로 보낸 이어가기 메시지(D14).
             const badge = document.createElement('div');
             badge.className = 'user-auto-badge';
             badge.textContent = '자동 이어가기';
@@ -717,8 +640,6 @@
             const content = document.createElement('div');
             content.className = 'message-content';
             el.appendChild(content);
-            // 답변 복사 버튼. 도구 카드·서브에이전트 요약·modified-files 카드가 섞여도
-            // **텍스트 세그먼트(.agent-seg)만** 캡처해 답변만 깔끔하게 복사(copyAgentMessage).
             const copyBtn = document.createElement('button');
             copyBtn.type = 'button';
             copyBtn.className = 'msg-copy-btn';
@@ -743,7 +664,6 @@
         if (!tl) {
             tl = document.createElement('div');
             tl.className = 'agent-timeline';
-            // .message-content 바로 뒤 — 기존 구조(복사 버튼·카드)를 건드리지 않는다.
             el.insertBefore(tl, el.querySelector('.msg-copy-btn'));
         }
         return tl;
@@ -756,9 +676,6 @@
         el.className = 'reasoning-seg';
         el.dataset.block = bid;
         el.dataset.raw = '';
-        // **흐르는 동안은 펼쳐 둔다.** 접어 두면 추론에 20~30초를 쓰는 모델에서 화면이
-        // 그대로 멈춰 있어, 이번 개편이 없애려던 "무음 구간"이 추론 구간에 그대로 남는다.
-        // 답변이 시작되거나 도구가 호출되면(=추론 국면 종료) collapseReasoning()이 접는다.
         el.open = true;
         const summary = document.createElement('summary');
         summary.textContent = '💭 추론 과정';
@@ -796,14 +713,9 @@
         const timeline = ensureTimeline();
         const text = payload.text || '';
         if (!text) return;
-        // ⚠ 덮어쓰지 않는다. 서버는 **블록 단위**로 보내므로(텍스트→도구→텍스트) 교체하면
-        //   앞 서술이 사라진다. block_id별 세그먼트로 append하고, 같은 id의 후속(델타)만
-        //   그 세그먼트 안에서 누적한다.
         const bid = (payload.block_id === undefined || payload.block_id === null)
-            ? `legacy-${timeline.childElementCount}`   // 구버전 서버: 매번 새 세그먼트
+            ? `legacy-${timeline.childElementCount}`
             : String(payload.block_id);
-        // 추론 채널은 접힌 영역에 따로 쌓는다. 서버가 <think> 구간을 분리해 보내므로
-        // (deepassist/reasoning.py) 클라는 **지우지 않고 접어서 보여주기만** 한다.
         const isReasoning = payload.channel === 'reasoning';
         let seg = timeline.querySelector(
             `${isReasoning ? '.reasoning-seg' : '.agent-seg'}[data-block="${CSS.escape(bid)}"]`);
@@ -819,35 +731,21 @@
         }
         seg.dataset.raw = payload.delta ? (seg.dataset.raw || '') + text : text;
         const body = isReasoning ? seg.querySelector('.reasoning-body') : seg;
-        // 갱신 **전에** 바닥 근처였는지 재둔다 — 갱신 후엔 scrollHeight가 이미 늘어나 판정이 깨진다.
         const nearBottom = isReasoning
             && (body.scrollHeight - body.scrollTop - body.clientHeight) < 32;
         mdInto(body, seg.dataset.raw);
         if (isReasoning) {
             followReasoningTail(body, nearBottom);
         } else if (created) {
-            // 답변 세그먼트가 **새로 생겼다** = 추론 국면 종료. 델타마다 부르지 않는 이유는
-            // 스트리밍에서 초당 수십 회 DOM 질의가 되기 때문 — 경계에서 한 번이면 충분하다.
             collapseReasoning();
         }
-        // 복사용 markdown 원본 — 세그먼트 전체를 이어붙여 재구성.
         el.dataset.mdSource = collectMdSource(el);
-        // 회귀 패치 — id 제거는 agent_complete가 단독 담당.
-        // 과거에 is_final=true 시 즉시 id를 떼면 후속 agent_complete의
-        // getElementById('agent-current')가 null이 되어 도구 호출 expander/
-        // modified_files 카드가 표시되지 않던 회귀 차단.
-        // is_final 자체는 서버 측 신호로 보존 (스피너 종료 등 향후 활용 가능).
         scrollToBottom();
     }
 
     function handleAgentComplete(payload) {
         const el = document.getElementById('agent-current');
         if (el) {
-            // ⚠ response로 버블 전체를 덮어쓰지 않는다 — 그러면 도구 사이의 중간 서술이
-            //   최종 화면에서 통째로 사라진다(이전 동작). 방어 규칙: **마지막 세그먼트와
-            //   같으면 무시, 다르면 새 세그먼트로 append.** response가 마지막 발화든
-            //   서버 종합 답변이든 어느 쪽이어도 옳고, 불확실하면 append 쪽으로 실패한다
-            //   (중복 표시가 누락보다 낫다).
             const response = (payload.response || '').trim();
             if (response) {
                 const segs = el.querySelectorAll('.agent-seg');
@@ -862,33 +760,25 @@
                 }
                 el.dataset.mdSource = collectMdSource(el);
             }
-            // 도구 호출 기록 expander
             if (toolCallBuffer.length > 0) {
                 el.appendChild(buildToolCallExpander(toolCallBuffer));
             }
-            // modified_files 카드 (server diffs 우선, fallback으로 modified_file_diff 누적분 사용)
             if (payload.modified_files && payload.modified_files.length > 0) {
                 const diffs = (payload.diffs && Object.keys(payload.diffs).length > 0)
                     ? payload.diffs
                     : pendingDiffs;
                 el.appendChild(buildModifiedFiles(payload.modified_files, diffs));
             }
-            // 턴이 끝났다 — 펼쳐 둔 추론은 모두 접는다. 최종 화면은 "답변 + 접힌 추론"이며
-            // 흐르는 동안 펼치기 **전과 동일**하다(진행 중 화면만 달라진다).
             collapseReasoning();
             el.removeAttribute('id');
         }
-        // 추가 지시 칩 확정(§08) — `steers`가 최종이고 늦게 오는 steer_status는 앞으로 가는 전이만 반영한다(§06).
-        // 서버가 받았는데 `steers`에 없는 칩은 유실이다. 아직 서버의 답을 못 받은 칩(sending)은 두어 그 답을 기다린다 —
-        // 턴이 끝난 뒤 온 것은 `rejected: not_running`으로 돌아와 다음 메시지로 나간다.
         finalizeSteers(payload.steers);
         closeOpenSteers(payload.stopped ? 'stopped' : 'turn_ending', false);
         toolCallBuffer = [];
         pendingDiffs = {};
         tracker.hide();
-        agentsTracker.hide();   // 턴 종료 — 남은 서브에이전트 표시 정리(서버가 end로 flush 후 도착).
+        agentsTracker.hide();
         restoreIdleState();
-        // 재생 중에는 포커스를 가져가지 않는다 — 끝난 턴 수만큼 뺏게 된다.
         if (!replayMode) $('prompt-input').focus();
     }
 
@@ -904,7 +794,7 @@
         turnMode = null;
         turnSteerCount = 0;
         $('send-btn').classList.remove('hidden');
-        $('send-btn').textContent = '전송';       // 추가 지시 턴에서는 "추가 지시"였다(beginTurn)
+        $('send-btn').textContent = '전송';
         $('stop-btn').classList.remove('active');
         $('prompt-input').disabled = false;
         $('skill-chip').classList.remove('locked');
@@ -933,10 +823,6 @@
             const spin = card.querySelector('.tc-spin');
             if (spin) spin.textContent = '✕';
         });
-        // 응답을 기다리던 승인·확인 카드도 함께 마감한다. 버튼이 살아 있으면 사용자는 죽은
-        // 턴에 대고 "승인"을 누르고, 그 응답은 아무 데도 도달하지 않는다(같은 종류의 거짓 UI다).
-        // ⚠ 버튼만 잠그면 부족하다 — 카운트다운이 계속 돌며 "N초 무응답 시 자동 승인"이라는
-        //   **일어나지 않을 일**을 약속한다. `resolved`를 붙여야 tick 루프도 멈춘다.
         let pending = 0;
         chatMessages.querySelectorAll('.approval-card, .clarification-card').forEach((card) => {
             if (card.classList.contains('resolved')) return;
@@ -944,17 +830,13 @@
                 '.approval-actions button, .clarification-actions button');
             if (btns.length === 0) return;
             pending += 1;
-            card.classList.add('resolved');            // 카운트다운 tick 종료 조건
+            card.classList.add('resolved');
             btns.forEach((btn) => { btn.disabled = true; });
             const cd = card.querySelector('.approval-countdown, .clarification-countdown');
             if (cd) cd.textContent = '⏹ 연결이 끊겨 무효';
         });
-        // 이 턴의 말풍선을 마감한다(정상 종료에서는 handleAgentComplete가 한다).
-        // ⚠ `agent-current`를 남기면 **다음 턴의 답변이 이 말풍선에 들어간다** — 새 질문보다
-        //   위에 그려지고, block_id가 겹치면 끊긴 턴의 글을 덮어쓴다(block_id는 턴마다 1부터다).
         const bubble = document.getElementById('agent-current');
         if (bubble) bubble.removeAttribute('id');
-        // 미종결 추가 지시도 이 턴과 함께 죽었다 — 서버의 상태 프레임은 오지 않는다(§08).
         closeOpenSteers('disconnected', true);
         tracker.hide();
         agentsTracker.hide();
@@ -972,9 +854,6 @@
     // ClipboardItem 미지원 환경(구 Electron 등)에서는 writeText 폴백 — markdown만 살림.
     async function copyAgentMessage(bubbleEl, btnEl) {
         const md = (bubbleEl && bubbleEl.dataset && bubbleEl.dataset.mdSource) || '';
-        // 답변 텍스트만 캡처한다(도구 카드·서브에이전트 요약 제외). 에이전트 버블은
-        // 타임라인의 `.agent-seg`들이 본문이고, 사용자 메시지·구형 버블은 `.message-content`다
-        // — 한쪽만 보면 한쪽이 빈 클립보드가 된다.
         const segs = bubbleEl.querySelectorAll('.agent-seg');
         const contentEl = bubbleEl.querySelector('.message-content');
         const html = segs.length
@@ -996,16 +875,14 @@
                 copied = true;
             }
         } catch (_e) {
-            // ClipboardItem 미지원/거부 — fallback
         }
         if (!copied) {
             try {
                 await navigator.clipboard.writeText(plainText);
                 copied = true;
-            } catch (_e) { /* 클립보드 접근 실패 */ }
+            } catch (_e) { }
         }
 
-        // 시각 피드백 (1.5초)
         const orig = btnEl.textContent;
         btnEl.textContent = copied ? '✅' : '⚠️';
         btnEl.classList.add(copied ? 'copied' : 'failed');
@@ -1031,7 +908,7 @@
     /** `tool_call_start` — 실행 중 카드를 타임라인에 세운다. */
     function handleToolCallStart(payload) {
         const callId = payload && payload.call_id;
-        if (!callId) return;                        // call_id 없는 발송은 무시(구 경로 보호)
+        if (!callId) return;
         const timeline = ensureTimeline();
         const card = document.createElement('details');
         card.className = 'tool-card running';
@@ -1047,7 +924,7 @@
         body.innerHTML = `<pre>${escapeHtml(JSON.stringify(payload.arguments || {}, null, 2).slice(0, 400))}</pre>`;
         card.appendChild(body);
         timeline.appendChild(card);
-        collapseReasoning();      // 도구를 부르기 시작했다 = 추론 국면 종료
+        collapseReasoning();
         scrollToBottom();
     }
 
@@ -1057,7 +934,7 @@
         const callId = payload && payload.call_id;
         if (!callId) return false;
         const card = chatMessages.querySelector(`.tool-card[data-call-id="${CSS.escape(String(callId))}"]`);
-        if (!card) return false;                    // 시작을 못 본 경우 — 구 경로로 넘긴다
+        if (!card) return false;
         const ok = payload.ok !== false;
         card.classList.remove('running');
         card.classList.add(ok ? 'ok' : 'failed');
@@ -1114,8 +991,6 @@
     }
 
     function buildModifiedFiles(files, diffs) {
-        // diffs 인자 추가. 펼치면 인라인 unified diff, "VSCode Diff" 버튼은
-        // git 무관 native diff(임시 untitled URI). diffs 미전달 시 기존 동작 유지.
         const wrap = document.createElement('div');
         wrap.className = 'modified-files';
         wrap.innerHTML = `<div class="modified-files-title">📁 수정된 파일 (${files.length})</div>`;
@@ -1124,7 +999,6 @@
             card.className = 'modified-file-card';
             const diffText = (diffs && diffs[path]) || '';
             const hasDiff = !!diffText;
-            // 카드 내부 행은 path + 액션 버튼들. diff가 있으면 펼침 토글 표시.
             const row = document.createElement('div');
             row.className = 'modified-file-row';
             row.innerHTML = `
@@ -1155,7 +1029,6 @@
                 btn.addEventListener('click', (e) => {
                     e.stopPropagation();
                     if (btn.disabled) return;
-                    // action은 클릭 시점의 data-action을 읽음 — 되돌리기/취소 토글을 그대로 전달.
                     const action = btn.dataset.action;
                     vscode.postMessage({
                         type: 'modified_file_action',
@@ -1164,7 +1037,6 @@
                     });
                 });
             });
-            // 카드 본문(path 영역) 클릭 → 펼침 토글 (diff 있을 때만)
             row.addEventListener('click', (e) => {
                 if (e.target.closest('.action-btn')) return;
                 if (hasDiff) {
@@ -1197,13 +1069,9 @@
 
     // Plan Mode Approval Card
     function handleApprovalRequest(payload) {
-        // 서버 승인 게이트는 `request_id`와 브리지 키 `id`를 같은 값으로 싣는다. 예전 서버는 `id`만 실어 카드가
-        // 그려지지 않았다(2026-10-11 수정) — 둘 다 받는다. 응답은 이 값을 `id`로 돌려보낸다.
         const requestId = payload.request_id || payload.id;
         if (!requestId) return;
-        // 무응답 처리 문구는 서버가 정한다(`on_timeout`). 승인 게이트는 거부다 — "자동 승인"이라 쓰면 거짓 약속이 된다.
         const timeoutVerb = payload.on_timeout === 'reject' ? '자동 중단' : '자동 승인';
-        // 채팅 영역에 카드 삽입
         const chatMessages = $('chat-messages');
         if (!chatMessages) return;
         const card = document.createElement('div');
@@ -1235,9 +1103,6 @@
             btn.addEventListener('click', () => {
                 const decision = btn.dataset.decision;
                 if (decision === 'modify') {
-                    // VSCode webview는 window.prompt 미지원 → extension에 showInputBox
-                    // 요청을 보내고 input_result 회신을 기다림. 카드는 응답 도착 전까지
-                    // 다중 클릭 방지를 위해 잠시 disable.
                     card.querySelectorAll('.approval-actions button').forEach((b) => (b.disabled = true));
                     vscode.postMessage({
                         type: 'request_input',
@@ -1250,9 +1115,6 @@
                     });
                     return;
                 }
-                // 2.9 fix — extension의 approval_ack 도착 전까지 pending 표시.
-                // 미연결 등으로 송신이 실패하면 ack가 ok=false로 와서 카드를 재시도 가능 상태로
-                // 복원 — 사용자가 "눌렀는데 120s 후 자동 승인" 무음 회귀 차단.
                 _setApprovalPending(card, decision, null);
                 vscode.postMessage({
                     type: 'approval_response',
@@ -1264,14 +1126,9 @@
         activeApprovalCards[requestId] = card;
         scrollToBottom();
 
-        // 카운트다운 자동 갱신
         const countdownEl = card.querySelector('.approval-countdown');
         const deadline = parseInt(countdownEl.dataset.deadline, 10);
         const tick = () => {
-            // ⚠ 종료 조건을 **문구를 쓰기 전에** 본다. 이미 예약된 tick은 카드가 잠긴 뒤에도
-            //   한 번 더 발화하는데, 순서가 뒤바뀌면 그 한 번이 markTurnInterrupted가 써 둔
-            //   '⏹ 연결이 끊겨 무효'를 덮어 **일어날 수 없는 자동 처리를 영구히 약속**한다.
-            //   `resolved`는 끊김뿐 아니라 사용자가 답한 경우에도 붙으므로 두 경로를 함께 막는다.
             if (card.classList.contains('resolved')) return;
             const remain = Math.max(0, Math.round((deadline - Date.now()) / 1000));
             countdownEl.textContent = `⏱ ${remain}초 무응답 시 ${timeoutVerb}`;
@@ -1311,7 +1168,7 @@
         if (!requestId) return;
         const card = activeApprovalCards[requestId];
         if (!card) return;
-        if (card.classList.contains('resolved')) return;   // 사용자 ack로 이미 확정 — 멱등
+        if (card.classList.contains('resolved')) return;
         card.classList.remove('pending');
         delete card.dataset.pendingDecision;
         delete card.dataset.pendingFeedback;
@@ -1361,7 +1218,6 @@
             const card = activeApprovalCards[requestId];
             if (!card) return;
             if (payload.cancelled) {
-                // 사용자 취소 — 클릭 직전 disable했던 버튼 복원
                 card.querySelectorAll('.approval-actions button').forEach((b) => (b.disabled = false));
                 return;
             }
@@ -1376,7 +1232,6 @@
             const card = activeClarificationCards[requestId];
             if (!card) return;
             if (payload.cancelled || payload.value == null || !String(payload.value).trim()) {
-                // 취소·빈 답변 — 버튼 복원. (서버는 무응답을 timeout으로 처리해 가정 후 진행)
                 card.querySelectorAll('.clarification-actions button').forEach((b) => (b.disabled = false));
                 return;
             }
@@ -1388,7 +1243,6 @@
             });
         }
     }
-
     // AskUser — 서버 CLARIFICATION_REQUEST 수신 시 질문 카드 렌더.
     // Approval Card와 동일 구조지만 결정 버튼 대신 '답변 입력' 1개, 타임아웃 시
     // 자동 승인이 아니라 '가정 후 진행'. 답변 입력은 request_input(showInputBox) 경유.
@@ -1413,8 +1267,6 @@
             </div>
         `;
         card.querySelector('.clarification-actions button').addEventListener('click', () => {
-            // VSCode webview는 window.prompt 미지원 → extension에 showInputBox 요청.
-            // 응답 도착(input_result) 전까지 버튼 disable.
             card.querySelectorAll('.clarification-actions button').forEach((b) => (b.disabled = true));
             vscode.postMessage({
                 type: 'request_input',
@@ -1430,14 +1282,9 @@
         activeClarificationCards[requestId] = card;
         scrollToBottom();
 
-        // 카운트다운 자동 갱신
         const countdownEl = card.querySelector('.clarification-countdown');
         const deadline = parseInt(countdownEl.dataset.deadline, 10);
         const tick = () => {
-            // ⚠ 종료 조건을 **문구를 쓰기 전에** 본다. 이미 예약된 tick은 카드가 잠긴 뒤에도
-            //   한 번 더 발화하는데, 순서가 뒤바뀌면 그 한 번이 markTurnInterrupted가 써 둔
-            //   '⏹ 연결이 끊겨 무효'를 덮어 **일어날 수 없는 자동 처리를 영구히 약속**한다.
-            //   `resolved`는 끊김뿐 아니라 사용자가 답한 경우에도 붙으므로 두 경로를 함께 막는다.
             if (card.classList.contains('resolved')) return;
             const remain = Math.max(0, Math.round((deadline - Date.now()) / 1000));
             countdownEl.textContent = `⏱ ${remain}초 무응답 시 가정 후 진행`;
@@ -1567,7 +1414,7 @@
         const btn = $('connection-status');
         if (!btn) return;
         btn.classList.remove('nudge');
-        void btn.offsetWidth;            // 애니메이션을 처음부터 다시
+        void btn.offsetWidth;
         btn.classList.add('nudge');
         btn.setAttribute('data-hint', restoring
             ? '이전 대화 복원이 끝나면 다시 보내세요 — 입력한 글은 그대로 있습니다'
@@ -1603,10 +1450,6 @@
         if (fs) fs.remove();
         tracker.hide();
         agentsTracker.hide();
-        // 새로고침 = 처음부터 모두 새로 시작. 진행 중이던 pending UI(중지 버튼 active /
-        // 입력 disabled)도 즉시 정상 상태로 복원해 다음 입력을 막지 않음. 서버 측에서
-        // _handle_session_reset이 stop_requested=True로 agent를 멈추므로 늦게 도착하는
-        // agent_complete가 와도 같은 상태로 멱등 처리됨.
         restoreIdleState();
     }
 
@@ -1639,7 +1482,6 @@
         `;
         chatMessages.parentElement.insertBefore(section, chatMessages);
 
-        // 필터 버튼 이벤트
         section.querySelectorAll('.ff-btn').forEach((btn) => {
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -1648,7 +1490,6 @@
                 renderFindings();
             });
         });
-        // 동적 생성된 collapsible 헤더에 토글 핸들러 부착 + 저장된 상태 복원
         attachCollapsibleHandlers(section);
         return section.querySelector('#findings-panel');
     }
@@ -1700,7 +1541,6 @@
     }
 
     function scrollToBottom() {
-        // 재생 중에는 항목마다 내리지 않는다 — 끝에 한 번 내린다(handleTranscriptReplay).
         if (replayMode) return;
         chatMessages.scrollTop = chatMessages.scrollHeight;
     }
@@ -1721,13 +1561,11 @@
         toolCallBuffer = [];
         if (replayMode === 'history') return;
         closePopup();
-        $('skill-chip').classList.add('locked');     // 칩도 입력창의 잠금을 따른다(restoreIdleState가 푼다)
+        $('skill-chip').classList.add('locked');
         turnRunning = true;
         turnMode = mode;
         turnSteerCount = 0;
         if (steerSupported) {
-            // 광고한 연결 — 입력창을 열어 두고 전송 버튼을 "추가 지시"로 바꾼다(mid-turn-steering.html §08).
-            // 칩은 계속 잠근다(스킬은 턴 단위 plugins라 턴 도중에 바꿀 수 없다 — D8).
             $('prompt-input').disabled = false;
             $('send-btn').classList.remove('hidden');
             $('send-btn').textContent = '추가 지시';
@@ -1737,10 +1575,9 @@
         }
         $('stop-btn').classList.add('active');
         updatePlaceholder();
-        // 채팅 모드는 도구/Phase 없이 단순 대화 — Progress 패널 숨김
         if (mode === 'agent') {
             tracker.start(at);
-            agentsTracker.start();   // 새 턴 — 이전 서브에이전트 표시 초기화(첫 start 도착 시 노출)
+            agentsTracker.start();
         } else {
             tracker.hide();
             agentsTracker.hide();
@@ -1752,14 +1589,11 @@
      * @returns 보냈는가
      */
     function submitPrompt(prompt, mode, auto, skill, settles) {
-        // 연결이 끊긴 동안·복원 중에는 보내지 않는다 — 보내면 서버는 모르는데 화면만 실행 중으로
-        // 잠기고 글은 지워져 사라졌다(세션 기록 설계 D15). 글은 입력창에 그대로 두고 연결 표시로 알린다.
         if (!serverConnected || restoring) {
             if (!auto) nudgeConnection();
             return false;
         }
         if (mode !== currentMode) {
-            // 이어가기는 중단된 턴의 모드로 보낸다 — 선택된 모드도 그쪽으로 맞춰 화면과 실행이 갈리지 않게.
             applyMode(mode);
             vscode.postMessage({ type: 'mode_changed', mode });
         }
@@ -1767,8 +1601,7 @@
         beginTurn(prompt, mode, undefined, !!auto, skill);
         const msg = { type: 'user_message', prompt, app: currentApp, mode };
         if (auto) msg.auto = true;
-        if (skill) msg.skill = skill;            // 있을 때만(D9) — 슬래시는 서버가 붙인다
-        // 추가 지시를 다시 보내는 메시지면 원래 칩 — 확장이 전송 결과와 함께 기록한다(서버로는 나가지 않는다).
+        if (skill) msg.skill = skill;
         if (settles) msg.settles = settles;
         vscode.postMessage(msg);
         return true;
@@ -1785,7 +1618,7 @@
 
     /** 말풍선 배지 — **id 접두에서만** 만든다. 카탈로그를 보면 재생(카탈로그 도착 전)과 live가 갈린다. */
     function skillBadge(skill) {
-        if (typeof skill !== 'string' || !SKILL_ID_RE.test(skill)) return null;   // 디스크 사본에서 온 값일 수 있다
+        if (typeof skill !== 'string' || !SKILL_ID_RE.test(skill)) return null;
         const badge = document.createElement('div');
         badge.className = 'skill-badge';
         const name = document.createElement('span');
@@ -1820,7 +1653,6 @@
         el.hidden = !chip;
         $('skill-chip-label').textContent = chip ? '/' + chip.name : '';
         el.setAttribute('aria-label', chip ? '선택한 스킬 /' + chip.name : '');
-        // 첫 줄만 비운다(text-indent) — 줄바꿈 뒤 줄은 정상. jsdom은 레이아웃이 없어 너비가 0이면 글자 수로 어림한다.
         const w = chip ? (el.offsetWidth || 0) : 0;
         ta.style.textIndent = chip ? (w ? (w + 6) + 'px' : 'calc(' + (chip.name.length + 1) + 'ch + 2.4em)') : '';
         refreshChipState();
@@ -1854,7 +1686,7 @@
     function nudgeChip(reason) {
         const el = $('skill-chip');
         el.classList.remove('nudge');
-        void el.offsetWidth;                     // 애니메이션을 처음부터 다시
+        void el.offsetWidth;
         el.classList.add('nudge');
         const desc = $('skill-desc');
         desc.textContent = reason;
@@ -1878,10 +1710,9 @@
 
     /** placeholder는 여기서만 조립한다 — 우선순위: 실행 중 추가 지시 > 칩의 인자 힌트 > 모드 문구(+ `/` 힌트). */
     function updatePlaceholder() {
-        if (!modeApplied) return;                // 첫 applyMode 전에는 index.html의 정적 문구를 둔다
+        if (!modeApplied) return;
         const input = $('prompt-input');
         if (turnRunning && steerSupported) {
-            // 실행 중에 보낸 글은 새 요청이 아니라 진행 중 작업에 주는 지시다(§15 Q1) — 문구로 가른다.
             input.placeholder = '추가 지시 — 진행 중인 작업에 바로 반영됩니다 (Enter 전송 · 새 요청은 턴이 끝난 뒤)';
             return;
         }
@@ -1935,7 +1766,6 @@
     function updatePopup() {
         const ta = $('prompt-input');
         const v = ta.value;
-        // ⚠ `turnRunning`도 본다 — 추가 지시 턴에서는 입력창이 열려 있어 `disabled`만으로는 턴 도중 `/`로 팝업이 열린다(D8).
         if (chip || skillCatalog === null || ta.disabled || turnRunning || !v.startsWith('/')) {
             popup.suppressed = null;
             closePopup();
@@ -1964,7 +1794,7 @@
         const items = ranked.map((r) => r.s);
         const catalogEmpty = visibleSkills().length === 0;
         if (!items.length && !(catalogEmpty && v === '/')) {
-            closePopup();                         // 일치 없음 — 그 토큰은 평문이다(경로 등)
+            closePopup();
             return;
         }
         popup.open = true;
@@ -2014,20 +1844,17 @@
                 row.title = s.description;
                 row.appendChild(desc);
             }
-            // mousedown — 입력창 포커스를 잃기 전에 고른다(blur가 팝업을 닫는다)
             row.addEventListener('mousedown', (e) => { e.preventDefault(); selectSkill(i); });
             row.addEventListener('mousemove', () => { if (popup.active !== i) { popup.active = i; renderPopup(); } });
             box.appendChild(row);
         });
         if (syncing) {
-            // 내 스킬이 아직 오지 않았다 — 고를 수 없는 흐린 행(§07 "내 스킬 동기화 중")
             const wait = document.createElement('div');
             wait.className = 'skill-opt empty syncing';
             wait.textContent = '내 스킬 동기화 중…';
             box.appendChild(wait);
         }
         if (userSkillsAccepted) {
-            // 서버가 내 스킬을 받을 때만 — 받지 않는 서버에서 만들라고 권하지 않는다.
             const add = document.createElement('div');
             add.className = 'skill-new';
             add.textContent = '＋ 새 스킬 만들기';
@@ -2055,7 +1882,6 @@
         const s = popup.items[i];
         if (!s) return;
         const ta = $('prompt-input');
-        // `/토큰`을 지우고 남은 본문은 그대로 — 커서는 본문 맨 앞
         ta.value = ta.value.slice(popup.tokenEnd).replace(/^ /, '');
         closePopup();
         setChip(s);
@@ -2107,14 +1933,12 @@
                     return true;
                 }
             } else if (e.key === 'Tab' && userSkillsAccepted) {
-                // 고를 행이 없을 때 "새 스킬 만들기"는 Tab·클릭으로만 — Enter는 가로채지 않는다(§07 빈 카탈로그)
                 e.preventDefault();
                 requestNewSkill();
                 return true;
             }
             return false;
         }
-        // 잠긴 칩(턴 도중)은 되돌리지 않는다 — 추가 지시 턴에서는 입력창이 열려 있어 `disabled`만으로는 막히지 않는다.
         if (chip && e.key === 'Backspace' && !e.isComposing && !ta.disabled && !turnRunning
                 && ta.selectionStart === 0 && ta.selectionEnd === 0) {
             e.preventDefault();
@@ -2128,13 +1952,11 @@
         const input = $('prompt-input');
         const prompt = input.value.trim();
         if (turnRunning && steerSupported) {
-            // 실행 중 — 새 턴이 아니라 추가 지시다(§08 전송 분기). 실패하면 글을 입력창에 남긴다(D15 규칙).
             if (!submitSteer(prompt)) return;
             input.value = '';
             resizeInput();
             return;
         }
-        // 판단은 **칩 상태**로 한다(팝업 상태가 아니다) — 본문 없이 스킬만 보내는 것은 유효하다.
         if (!prompt && !chip) return;
         if (chip) {
             const av = chipAvailability(chip.id);
@@ -2143,7 +1965,7 @@
         closePopup();
         if (!submitPrompt(prompt, currentMode, false, chip ? chip.id : undefined)) return;
         input.value = '';
-        setChip(null);                           // 칩은 본문과 같은 규칙(D5) — 실제로 나갔을 때만 비운다
+        setChip(null);
         resizeInput();
     }
 
@@ -2166,7 +1988,7 @@
     function steerLabel(state, reason) {
         switch (state) {
             case 'sending': return '보내는 중';
-            case 'accepted': case 'queued': return '대기';          // accepted는 "반영됨"이 아니다(§06)
+            case 'accepted': case 'queued': return '대기';
             case 'started': case 'completed': return '전달됨';
             case 'dropped':
                 return reason === 'stopped' ? '반영되지 않음 — 중지됨'
@@ -2216,7 +2038,6 @@
         if (!text) return false;
         if (chip) { nudgeChip('실행 중에는 스킬을 쓸 수 없습니다 — 턴이 끝난 뒤 보내세요'); return false; }
         if (text.startsWith('/')) {
-            // 코딩 대화에는 `/src/a.ts …`처럼 경로로 시작하는 본문이 흔하다 — 우회법을 함께 적는다.
             steerHint('추가 지시는 /로 시작할 수 없습니다(명령으로 읽힙니다) — 앞에 한 단어를 붙여 보내세요. 예: "파일 /src/a.ts도 봐 줘"');
             return false;
         }
@@ -2235,7 +2056,7 @@
         appendSteerSegment(id, text, turnMode, 'sending');
         turnSteerCount += 1;
         const msg = { type: 'user_steer', id, prompt: text };
-        if (settles) msg.settles = settles;          // "다시 보내기"로 보낸 경우 원래 칩
+        if (settles) msg.settles = settles;
         vscode.postMessage(msg);
         return true;
     }
@@ -2323,10 +2144,8 @@
         const id = p && p.id;
         if (!id) return;
         const seg = findSteerSeg(id);
-        if (!seg) return;                       // 모르는 id — 닫힌 턴에 늦게 온 프레임의 재생 등. 무해.
+        if (!seg) return;
         applySteerState(seg, p.state, p.reason);
-        // turn_ending·not_running("다음 메시지로 보냄")을 언제 보낼지는 확장이 정한다 — 턴이 끝났으면 곧바로, 아니면
-        // 그 턴의 agent_complete 뒤(`steer_resend`). 여기서 보내지 않는다: 보낸 결과가 이 탭에만 남으면 다시 연 탭과 갈린다.
     }
 
     /** `agent_complete.steers` — 이 턴에 받은 추가 지시의 최종 상태. 항목이 없으면 아무것도 하지 않는다. */
@@ -2360,8 +2179,6 @@
         if (replayMode || ids.length === 0) return;
         const settles = { ids, how: 'deferred' };
         const ok = !!prompt && !turnRunning && submitPrompt(prompt, p.mode === 'chat' ? 'chat' : 'agent', false, undefined, settles);
-        // 보냈으면 확장이 그 결과(steer_settled)를 돌려준다. 이 탭이 보낼 수 없었으면(끊김 · 복원 중 · 다른 턴이 도는 중)
-        // 그 사실도 확장이 기록해야 한다 — 이 탭에만 표시하면 다시 연 탭에서는 "다음 메시지로 보냄"에 멈춘다.
         if (!ok) vscode.postMessage({ type: 'steer_resend_failed', ids, how: 'deferred' });
     }
 
@@ -2398,7 +2215,6 @@
     }
     $('continue-offer-btn').addEventListener('click', () => {
         if (!continueOffer || turnRunning) return;
-        // 누르면 같은 고정 문구를 **일반 메시지로** 보낸다 — 사용자가 고른 것이다.
         submitPrompt(continueOffer.prompt, continueOffer.mode || currentMode);
     });
 
@@ -2409,12 +2225,11 @@
      */
     function handleContinueOffer(offer) {
         if (offer && offer.active && offer.auto) {
-            const typing = !!$('prompt-input').value.trim() || !!chip;   // 칩만 있어도 쓰는 중이다
+            const typing = !!$('prompt-input').value.trim() || !!chip;
             if (!typing && !turnRunning
                     && submitPrompt(offer.prompt, offer.mode || currentMode, true)) return;
             offer = { ...offer, auto: false,
                 reason: typing ? '입력창에 작성 중인 글이 있습니다' : '지금은 보낼 수 없습니다' };
-            // 확장이 저장한 제안(다시 연 탭용)에 실제 이유를 남긴다.
             vscode.postMessage({ type: 'continue_declined', reason: offer.reason });
         }
         applyContinueOffer(offer);
@@ -2426,11 +2241,9 @@
     });
 
     $('prompt-input').addEventListener('keydown', (e) => {
-        if (handleSkillKey(e)) return;           // 팝업·칩이 처리했다(§10 키 처리 순서)
+        if (handleSkillKey(e)) return;
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            // IME 조합 중의 Enter는 조합 확정이지 전송이 아니다. 기본 경로는 그대로 두되(오발송이 busy나 새 턴으로 끝난다)
-            // 추가 지시는 곧바로 모델 큐에 들어가고 철회가 없으므로 여기서 거른다(mid-turn-steering.html §08 IME).
             if (turnRunning && steerSupported && (e.isComposing || e.keyCode === 229)) return;
             send();
         }
@@ -2497,10 +2310,8 @@
             const section = header.closest('.collapsible-section');
             if (!section) return;
             const id = header.dataset.toggleSection || section.id || 'unknown';
-            // 저장된 상태 복원
             if (saved[id]) section.classList.add('collapsed');
             header.addEventListener('click', (e) => {
-                // 헤더 안의 인터랙티브 자식(필터 버튼 등)은 자체 stopPropagation 처리
                 if (e.target.closest('.ff-btn')) return;
                 section.classList.toggle('collapsed');
                 setCollapsedState(id, section.classList.contains('collapsed'));

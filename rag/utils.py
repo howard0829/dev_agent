@@ -22,14 +22,11 @@ def bm25_preprocessor(text: str) -> str:
     "TEL-6" → "tel-6" (하이픈 보존, 단일 토큰 유지)
     "NVMe-oF" → "nvme of" (일반 하이픈은 공백 치환)
     """
-    # 1단계: Requirement ID 패턴의 하이픈을 임시 플레이스홀더로 치환
     processed = _REQ_ID_RE.sub(
         lambda m: m.group(0).replace('-', '\x00') if m.group(0) not in _REQ_ID_EXCLUDE else m.group(0),
         text,
     )
-    # 2단계: 나머지 특수문자 제거
     processed = re.sub(r'[^a-zA-Z0-9가-힣\s\x00]', ' ', processed)
-    # 3단계: 플레이스홀더를 하이픈으로 복원
     processed = processed.replace('\x00', '-')
     return processed.lower()
 

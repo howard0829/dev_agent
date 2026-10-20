@@ -61,7 +61,6 @@ def handshake_fields() -> dict | None:
         "max_restore_bytes": config.TRANSCRIPT_RESTORE_MAX_BYTES,
         "live_interval": config.TRANSCRIPT_LIVE_INTERVAL,
     }
-    # 복원(Phase 2) — 노브가 켜져 있고 SDK가 설치돼 있을 때만 알린다(프로젝트 키를 SDK가 계산한다, D7).
     from .transcript_restore import restore_available
     if config.TRANSCRIPT_RESTORE and restore_available():
         fields["restore"] = PROTOCOL_VERSION
@@ -98,7 +97,7 @@ def _discover(session: "Session", sids: set[str]) -> list[_File]:
     """동기화 대상 파일과 크기 스냅샷. ⚠ 블로킹 IO — `to_thread`에서 부른다."""
     files: list[_File] = []
     for path in session.transcript_paths(sids):
-        if not path.endswith(".jsonl"):        # transcript_paths는 .json도 돌려준다(설계 §18 L5)
+        if not path.endswith(".jsonl"):
             continue
         try:
             files.append(_File(os.path.basename(path)[:-len(".jsonl")], "", path,
@@ -144,20 +143,20 @@ def _read_chunk(path: str, start: int, end: int, chunk_bytes: int,
             raw = fh.readline(max_line + 2)
             if not raw:
                 break
-            if pos + len(raw) > end:            # 스냅샷 뒤에서 끝나는 줄 — 다음 동기화 몫
+            if pos + len(raw) > end:
                 break
             if not raw.endswith(b"\n"):
                 if len(raw) > max_line:
                     return (lines, pos, "") if lines else ([], pos, "line_too_large")
-                break                            # 아직 쓰는 중인 꼬리
+                break
             body = raw[:-1]
             if len(body) > max_line:
                 return (lines, pos, "") if lines else ([], pos, "line_too_large")
             if lines and total + len(raw) > chunk_bytes:
-                break                            # 이 줄은 다음 조각으로
+                break
             try:
                 text = body.decode("utf-8")
-            except UnicodeDecodeError:           # 줄을 건너뛰지 않는다(설계 §18 P3)
+            except UnicodeDecodeError:
                 return (lines, pos, "") if lines else ([], pos, "read_error")
             if not line_ok(text):
                 return (lines, pos, "") if lines else ([], pos, "line_invalid")
@@ -174,24 +173,19 @@ class TranscriptSync:
 
     def __init__(self, session: "Session"):
         self.session = session
-        self.offsets: dict[tuple[str, str], int] = {}      # 클라가 확인한 바이트 위치
-        self._stopped: dict[tuple[str, str], str] = {}     # 동기화를 멈춘 파일 → 사유
-        # 클라가 지금 그 대화를 저장하지 않는다(`disabled`) — 다음 턴까지 쉰다. 영구 정지가 아니다: 클라는 다음
-        # 메시지에서 대화를 만들고, 그때 gap 응답으로 처음부터 다시 받는다(2026-10-11 검증 — 영구 정지하면 그 연결의
-        # 나머지 대화가 통째로 복원 불가가 됐다).
+        self.offsets: dict[tuple[str, str], int] = {}
+        self._stopped: dict[tuple[str, str], str] = {}
         self._paused: set[tuple[str, str]] = set()
-        self._excluded: set[str] = set()                   # 새로고침 이전 대화의 세션 id
+        self._excluded: set[str] = set()
         self._waiters: dict[str, asyncio.Future] = {}
         self._task: asyncio.Task | None = None
         self._live_task: asyncio.Task | None = None
-        # 지금 도는 턴의 토큰(handler의 run_task). 늦게 끝난 옛 턴의 완료 콜백이 **새 턴의** 턴 도중
-        # 동기화를 멈추거나 옛 번호로 commit하지 않게 구분한다.
         self._turn: object | None = None
         self._rerun = False
         self._pending_commit: tuple[int | None] | None = None
         self._client_ok = False
         self._seq = 0
-        self.epoch = 0                                     # 새로고침·연결 종료마다 오른다
+        self.epoch = 0
 
     # ── 상태 ──
     def note_client_capabilities(self, meta: dict | None) -> None:
@@ -212,7 +206,7 @@ class TranscriptSync:
           시작하면 턴 도중 동기화가 끝까지 없게 된다. 광고는 tick마다 본다.
         """
         self._turn = turn
-        self._paused.clear()            # 새 턴 — 클라는 메시지를 보내며 대화를 만들었다(쉬던 파일을 다시 보낸다)
+        self._paused.clear()
         self.stop_live()
         bridge = self.session.bridge
         if (not config.TRANSCRIPT_SYNC or config.TRANSCRIPT_LIVE_INTERVAL <= 0
@@ -238,8 +232,6 @@ class TranscriptSync:
         """
         if epoch != self.epoch:
             return
-        # 소유 턴이 아니면 무시한다 — 다음 턴이 이미 끝나 `_turn`이 비었어도 마찬가지다(옛 번호의 commit은
-        # 클라의 committed_turn을 뒤로 돌린다, 2026-10-10 검증).
         if turn is not None and turn is not self._turn:
             return
         self.stop_live()
@@ -255,7 +247,7 @@ class TranscriptSync:
 
     def _kick(self) -> None:
         if self._task is not None and not self._task.done():
-            self._rerun = True                 # 도는 중이면 끝난 뒤 한 번 더
+            self._rerun = True
             return
         self._task = asyncio.get_running_loop().create_task(self._drain())
 
@@ -265,7 +257,7 @@ class TranscriptSync:
             bridge = self.session.bridge
             if bridge is None or bridge.is_closed:
                 return
-            if self.active:                    # 클라 광고가 늦게 와도 다음 tick부터 보낸다
+            if self.active:
                 self._kick()
 
     # ── 수신 ──
@@ -326,7 +318,7 @@ class TranscriptSync:
                 return
 
     async def _pass(self, commit: tuple[int | None] | None) -> None:
-        sids = set(self.session.sdk_session_ids) - self._excluded    # 루프에서 복사한다
+        sids = set(self.session.sdk_session_ids) - self._excluded
         main = self.session.sdk_session_id
         files = await asyncio.to_thread(_discover, self.session, sids)
         files.sort(key=lambda f: (f.sid != main, f.subpath != "", f.subpath))
@@ -356,11 +348,7 @@ class TranscriptSync:
             return
         main_size = self.offsets.get((main, ""), 0) if main else 0
         too_large = bool(main) and main_size > config.TRANSCRIPT_RESTORE_MAX_BYTES
-        # 메인 기록의 동기화를 멈췄으면(큰 줄 · 깨진 UTF-8 · 클라 쓰기 실패) 클라 사본은 그 앞까지다 —
-        # 그것으로 복원하면 이후 턴이 조용히 빠진다. 복원 불가로 알린다(설계 §09). 서브에이전트 파일은 무관(D8).
         main_stopped = self._stopped.get((main, "")) if main else None
-        # 메인 세션 id는 있는데 그 기록 파일을 한 번도 찾지 못했다 — CLI의 기록 배치가 바뀌었거나(D7 경로 계산)
-        # 아직 쓰지 않았다. 조용히 0건으로 넘기면 클라는 빈 사본을 복원 가능하다고 믿는다(설계 §16).
         main_missing = bool(main) and (main, "") not in self.offsets and not any(
             f.sid == main and f.subpath == "" for f in files)
         if main_missing:
@@ -371,7 +359,6 @@ class TranscriptSync:
             "resume_session_id": main or "",
             "complete": not reason and not main_missing,
             "restorable": bool(main) and not too_large and not main_stopped and not main_missing,
-            # 복원 불가의 원인이 먼저다 — 서브에이전트 파일의 확인응답 지연 같은 다른 사유가 그것을 가리면 안 된다.
             "reason": main_stopped or ("too_large" if too_large else "") or ("no_file" if main_missing else "")
                       or reason,
             "files": [{"session_id": sid, "subpath": sp, "size": off}
@@ -384,7 +371,6 @@ class TranscriptSync:
         off = self.offsets.get(key, 0)
         replace = False
         if f.size < off:
-            # 기록이 다시 쓰였다(줄었다) — 처음부터 다시 보낸다.
             logger.info("세션 기록이 줄었다 — 처음부터 다시 보낸다 (세션 %s, %d → %d바이트)",
                         f.sid, off, f.size)
             off, replace = 0, True
@@ -397,7 +383,7 @@ class TranscriptSync:
             if err:
                 return sent, self._stop(key, err)
             if not lines:
-                break                            # 개행 없는 꼬리만 남았다 — 다음 동기화 몫
+                break
             ack = await self._send_append(f, off, nxt, replace, lines)
             synced = ack.get("synced_offset")
             synced = synced if isinstance(synced, int) and not isinstance(synced, bool) else None
@@ -414,10 +400,9 @@ class TranscriptSync:
                 return sent, ""
             if why == "gap" and synced is not None and 0 <= synced <= f.size and gaps < _GAP_RETRIES:
                 gaps += 1
-                off = synced                     # 클라가 가진 끝부터 다시
+                off = synced
                 self.offsets[key] = off
                 continue
-            # 클라에서 난 사유는 구분해 적는다 — 복원 실패 카드가 "서버에서…"로 잘못 읽지 않게.
             return sent, self._stop(key, f"client_{why}" if why in ("io_error", "invalid") else why)
         return sent, ""
 

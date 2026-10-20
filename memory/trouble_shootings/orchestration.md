@@ -286,7 +286,10 @@
 - **E. resume 프리앰블 무시** — resume 직후 CLI가 미완 에이전트 통지 뒤 내놓는 **빈
   `ResultMessage`(num_turns=0, 본문 없음, 모델 발화 전)**를 터미널로 보지 않는다. 실패·실제 빈 답변은 종전대로.
 - **F. 디스크 폴백 ③** — 현행 레이아웃 `<메인sid>/subagents/agent-<taskId>.jsonl`(자기 session_id가
-  없어 ①로는 못 닿는다)을 mtime 경계로 읽는다.
+  없어 ①로는 못 닿는다)을 mtime 경계로 읽는다. `tasks/<taskId>.output`은 이 파일로의 심링크라 따로 읽지
+  않고(읽으면 같은 산출물이 두 번 실린다), ②(sidechain 혼재)는 ①이 0건일 때만 본다 — 같은 이유.
+- **G. 알림 순서** — CLI는 `task_changed → task_updated → task_notification`(0.1s 간격) 순으로 보낸다.
+  `task_updated`에서 마감하면 뒤따르는 `task_notification`의 summary를 잃는다(`tests/test_subagent_notifications.py`).
 
 ### 검증
 - **음성 대조**: 실측 B1 스트림을 옛 게이트(위임 왕복만 대기)로 재생하면 **예고문으로 종료**(=신고

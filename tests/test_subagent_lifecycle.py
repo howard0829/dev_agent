@@ -101,7 +101,6 @@ class TestSpawn:
         assert start["event"] == "start" and "코드 검토" in start["name"]
 
     def test_task_alias_is_also_a_spawn(self):
-        # SDK v2.1.63에서 Task → Agent로 개명됐다. 두 이름을 모두 감시한다(§11).
         s = _run(AssistantMessage([ToolUseBlock("Task", "t9")]))
         assert "t9" in s.active_agents
 
@@ -115,7 +114,6 @@ class TestAckIsNotCompletion:
 
         async def go():
             await orc._translate(s, AssistantMessage([ToolUseBlock("Agent", "t1")]))
-            # start를 방금 찍었으므로 경과 시간은 ACK 임계 미만이다.
             await orc._translate(s, UserMessage([ToolResultBlock("t1", "started in background")]))
         asyncio.run(go())
 
@@ -131,7 +129,7 @@ class TestAckIsNotCompletion:
 
         async def go():
             await orc._translate(s, AssistantMessage([ToolUseBlock("Agent", "t1")]))
-            s.active_agents["t1"]["start"] -= (_SUBAGENT_ACK_SECONDS + 5)   # 오래 걸린 것으로
+            s.active_agents["t1"]["start"] -= (_SUBAGENT_ACK_SECONDS + 5)
             await orc._translate(s, UserMessage([ToolResultBlock("t1", "검토 결과: 문제 3건")]))
         asyncio.run(go())
 
@@ -168,7 +166,6 @@ class TestHarvestSafetyNet:
             "본문을 버리면 모델이 회수하지 않은 작업이 통째로 사라진다"
 
     def test_read_tool_counts_as_harvest_but_list_does_not(self):
-        # 상태 조회를 회수로 세면 "회수했다"는 거짓 로그가 남는다(2026-07-30 실측).
         s = _run(AssistantMessage([ToolUseBlock("TaskOutput", "r1"),
                                    ToolUseBlock("TaskList", "r2")]))
         assert s.turn_harvests == 1 and s.turn_polls == 1
@@ -190,6 +187,5 @@ class TestSubagentTextDoesNotLeak:
         assert _of(s, MT.AGENT_ACTIVITY)[-1]["event"] == "progress"
 
     def test_unknown_parent_is_ignored(self):
-        # 시작을 못 본 부모의 진행 신호는 버린다(좀비 카드 방지).
         s = _run(AssistantMessage([TextBlock("고아 진행")], parent="없는-id"))
         assert _of(s, MT.AGENT_ACTIVITY) == []

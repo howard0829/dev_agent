@@ -132,8 +132,8 @@ def test_sync_result_merges_catalog_and_reports_rejections(catalog, tmp_path):
     assert res["seq"] == 7 and res["ok"] is True
     assert [(s["id"], s["source"]) for s in res["skills"]] == [("deepassist:review", "default"), ("mine:pr", "user")]
     assert res["errors"] == [{"name": "fast", "reason": "허용되지 않는 frontmatter 키: model"}]
-    assert [d for d in seen["dirs"] if sk.SESSION_DIR_RE.match(d)] != []                 # 연결 중에는 사본이 있었다
-    assert [d for d in os.listdir(tmp_path / "ss") if sk.SESSION_DIR_RE.match(d)] == []    # 끊긴 뒤 회수됐다
+    assert [d for d in seen["dirs"] if sk.SESSION_DIR_RE.match(d)] != []
+    assert [d for d in os.listdir(tmp_path / "ss") if sk.SESSION_DIR_RE.match(d)] == []
 
 
 def test_only_latest_pending_request_is_processed(catalog, monkeypatch):
@@ -149,7 +149,6 @@ def test_only_latest_pending_request_is_processed(catalog, monkeypatch):
     async def wait_started(_ws):
         while not started.is_set():
             await asyncio.sleep(0.01)
-    # 1을 처리하는 동안 2·3이 온다 → 2는 3으로 덮인다(수신 루프는 기다리지 않는다)
     ws = run(FakeWS([sync(1, ("a", md("a"))), wait_started, sync(2, ("b", md("b"))), sync(3, ("c", md("c"))),
                      until(MT.SKILLS_SYNC_RESULT, 2)]), catalog)
     res = ws.of(MT.SKILLS_SYNC_RESULT)
@@ -171,9 +170,9 @@ def test_disconnect_mid_sync_waits_and_leaves_no_directory(catalog, tmp_path, mo
         while not started.is_set():
             await asyncio.sleep(0.01)
     ws = run(FakeWS([sync(1, ("a", md("a"))), wait_started]), catalog)
-    time.sleep(0.7)                                       # 스레드가 끝까지 쓴 뒤에도
+    time.sleep(0.7)
     assert [d for d in os.listdir(tmp_path / "ss") if sk.SESSION_DIR_RE.match(d)] == []
-    assert ws.of(MT.SKILLS_SYNC_RESULT) == []             # 닫힌 연결에는 보내지 않는다
+    assert ws.of(MT.SKILLS_SYNC_RESULT) == []
 
 
 def test_slow_sync_does_not_hold_transcript_release(catalog, tmp_path, monkeypatch, caplog):
@@ -191,7 +190,7 @@ def test_slow_sync_does_not_hold_transcript_release(catalog, tmp_path, monkeypat
         run(FakeWS([sync(1, ("a", md("a"))), sleep(0.05)]), catalog)
     finally:
         gate.set()
-    assert len(released) == 1                             # 트랜스크립트 회수는 종전대로
+    assert len(released) == 1
     assert "세션 스킬 디렉토리 회수 보류" in caplog.text
 
 
@@ -227,4 +226,4 @@ def test_disk_failure_keeps_previous_version_and_reports(catalog, monkeypatch):
                      sync(2, ("b", md("b"))), until(MT.SKILLS_SYNC_RESULT, 2)]), catalog)
     first, second = ws.of(MT.SKILLS_SYNC_RESULT)
     assert second["ok"] is False and second["errors"][0]["name"] == "*"
-    assert [s["id"] for s in second["skills"]] == [s["id"] for s in first["skills"]]   # 직전 버전 그대로
+    assert [s["id"] for s in second["skills"]] == [s["id"] for s in first["skills"]]

@@ -89,7 +89,6 @@ def test_list_models_parses_and_authenticates():
         spec(), fetch=stub_fetch(payload=models_payload("a", "b"), record=seen)))
     assert (models, error) == (["a", "b"], "")
     assert seen[0][0] == "http://litellm:4000/v1/models"
-    # 프록시 인증은 Authorization으로 — LiteLLM이 소비하고 업스트림에 전달하지 않는다.
     assert seen[0][1]["Authorization"] == "Bearer sk-proxy"
 
 

@@ -68,14 +68,10 @@ class _RuntimeEmbeddings(Embeddings):
         if problem:
             raise RagConfigError(problem)
         return OpenAIEmbeddings(
-            base_url=cfg.embedding_url,          # ⚠ 검증(§11) — langchain_openai 별칭
+            base_url=cfg.embedding_url,
             model=model,
             api_key=cfg.openai_api_key,
             timeout=cfg.timeout,
-            # OpenAI 호환 서버(vLLM·TEI·infinity 등)는 langchain이 tiktoken으로 토큰화해
-            # 보내는 **토큰 ID 배열**을 거부하는 경우가 있다. 두 플래그를 끄면 원문
-            # 문자열을 그대로 보낸다. (check_...=False면 tiktoken 경로 자체를 타지 않아
-            # tiktoken_enabled는 사실상 무효지만, 의도를 명시하려고 함께 둔다.)
             check_embedding_ctx_length=False,
             tiktoken_enabled=False,
         )
@@ -118,8 +114,6 @@ def _parse_rerank_results(payload: dict, doc_count: int) -> List[Tuple[int, floa
         if not isinstance(row, dict):
             dropped += 1
             continue
-        # 숫자 문자열("1", "0.9")도 받는다 — 게이트웨이마다 직렬화가 다르고, 여기서 조용히
-        # 버리면 그 행만큼 검색 결과가 이유 없이 줄어든다(실측으로 확인한 경로).
         try:
             idx = int(row.get("index"))
             score = float(row.get("relevance_score", row.get("score")))
@@ -159,7 +153,6 @@ def run_reranker(query: str, documents: Sequence[str], top_n: int) -> List[Tuple
         resp = sess.post(cfg.reranker_url, headers=http_header,
                          json=http_body, timeout=cfg.timeout)
         if resp.status_code >= 400:
-            # 본문을 잘라 남긴다 — 상태코드만으로는 모델명 오타와 인증 실패를 못 가른다.
             raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
         return _parse_rerank_results(resp.json(), len(documents))
     finally:
@@ -179,7 +172,6 @@ def rerank_documents(query: str, docs: List[Document], top_k: int) -> List[Docum
     if not docs or len(docs) <= top_k:
         return docs
     if top_k <= 0:
-        # 종전(CrossEncoder)도 결과가 빈 리스트였다. 굳이 왕복하지 않는다.
         return []
     if not reranker_active():
         return docs[:top_k]
@@ -195,16 +187,13 @@ def rerank_documents(query: str, docs: List[Document], top_k: int) -> List[Docum
         for idx, score in ranked:
             if len(result) >= top_k:
                 break
-            if idx in used:          # 같은 문서를 두 번 돌려주는 게이트웨이 방어
+            if idx in used:
                 continue
             doc = docs[idx]
             doc.metadata["rerank_score"] = float(score)
             used.add(idx)
             result.append(doc)
 
-        # 리랭커가 요청(top_n)보다 적게 돌려줬거나 일부 행을 해석하지 못한 경우.
-        # 조용히 짧은 결과를 내면 **검색 품질만 이유 없이 떨어지고** 아무도 알아채지 못한다
-        # (리랭커 없는 경로는 top_k개를 채워 준다). 원본 순서로 채우고 경고를 남긴다.
         if len(result) < top_k:
             logger.warning("⚠️ Rerank가 %d건 요청에 %d건만 반환 — 부족분은 원본 순서로 채웁니다",
                            top_k, len(result))
@@ -212,11 +201,6 @@ def rerank_documents(query: str, docs: List[Document], top_k: int) -> List[Docum
                 if len(result) >= top_k:
                     break
                 if i not in used:
-                    # ⚠ 리트리버(BM25)는 **같은 Document 객체**를 질의마다 재사용한다.
-                    #   이전 질의의 rerank_score가 남아 있으면, 이번 질의가 점수를 매기지
-                    #   않은 문서가 "리랭커가 고른 문서"처럼 보인다(한 리스트 안에 점수 있는
-                    #   것과 없는 것이 섞이므로 특히 오해하기 쉽다). 이 경로에서만 지운다 —
-                    #   폴백 경로(원본 상위 top_k)는 종전 동작을 유지한다.
                     doc.metadata.pop("rerank_score", None)
                     used.add(i)
                     result.append(doc)
@@ -249,7 +233,7 @@ class BaseRAG:
 
         self.vector_store: Optional[FAISS] = None
         self.bm25_retriever: Optional[BM25Retriever] = None
-        self.faiss_retriever = None          # 검색 시 k를 조정하려면 **이 핸들**이 필요하다
+        self.faiss_retriever = None
         self.ensemble_retriever: Optional[EnsembleRetriever] = None
 
         self.embeddings = self._init_embeddings(embedding_model_override)
@@ -298,9 +282,6 @@ class BaseRAG:
         if self.bm25_retriever is not None:
             self.bm25_retriever.k = k
         if self.faiss_retriever is not None:
-            # dict를 **제자리에서** 고친다(속성 대입 아님) — langchain 리트리버는 pydantic
-            # 모델이라 모델 설정(frozen 등)에 따라 속성 대입이 막힐 수 있지만, 이미 들고 있는
-            # dict를 고치는 것은 그 경로를 타지 않는다.
             self.faiss_retriever.search_kwargs["k"] = k
 
     # FAISS 배치 빌드 크기 (대규모 문서셋에서 메모리 효율 향상)
@@ -313,7 +294,6 @@ class BaseRAG:
         logger.info(f"총 {total_chunks}개의 청크(Chunk)로 분할되었습니다. 임베딩 진행 중...")
         os.makedirs(self.db_store_path, exist_ok=True)
 
-        # 배치 단위로 FAISS에 추가 (메모리 효율)
         total_batches = (total_chunks - 1) // self.FAISS_BATCH_SIZE + 1
         vs = None
         with tqdm(total=total_chunks, desc="📦 FAISS 임베딩", unit="chunk") as pbar:
@@ -333,7 +313,6 @@ class BaseRAG:
             kwargs["preprocess_func"] = bm25_preprocess_func
         self.bm25_retriever = BM25Retriever.from_documents(all_splits, **kwargs)
 
-        # atomic write — temp 파일에 쓴 뒤 rename. 중간 crash 시 기존 파일 보존
         _dir = os.path.dirname(self.bm25_path) or "."
         _fd, _tmp = tempfile.mkstemp(dir=_dir, prefix=".bm25.", suffix=".tmp")
         try:

@@ -65,11 +65,11 @@ def session_with(catalog, payload=None):
 def test_turn_skill_is_read_per_message_and_overwritten(catalog):
     s = session_with(catalog, {"skill": "deepassist:review"})
     assert s.turn_skill == "deepassist:review"
-    s.update_from_user_message({"prompt": "다음"})          # 필드 없음 = 일반 턴(자동 이어가기 포함)
+    s.update_from_user_message({"prompt": "다음"})
     assert s.turn_skill is None
     s.update_from_user_message({"skill": ""})
     assert s.turn_skill is None
-    s.update_from_user_message({"skill": 3})                # 형식 위반은 남겨 거절되게 한다
+    s.update_from_user_message({"skill": 3})
     assert s.turn_skill == "3"
 
 
@@ -102,7 +102,7 @@ def test_plugin_path_does_not_survive_into_next_turn(catalog):
     assert _skill_rejection(s) is None and _plugins_option(s) == [{"type": "local", "path": catalog.path}]
     s.update_from_user_message({})
     s.begin_turn()
-    assert _plugins_option(s) is None                       # 스킬 없는 턴에 plugins가 실리지 않는다
+    assert _plugins_option(s) is None
 
 
 # ── 프롬프트 ──
@@ -121,19 +121,19 @@ def test_skill_prefix_is_at_position_zero_with_attachments(catalog):
     assert out.startswith("/deepassist:review ## 첨부된 코드") and out.endswith("본문")
     s2 = session_with(catalog, {"skill": "deepassist:review"})
     _skill_rejection(s2)
-    assert Orchestrator()._augment_prompt(s2, "") == "/deepassist:review"     # 빈 본문 허용
+    assert Orchestrator()._augment_prompt(s2, "") == "/deepassist:review"
 
 
 def test_interrupted_note_placement(catalog):
     plain = session_with(catalog, {})
     plain.restored_interrupted = True
-    assert Orchestrator()._augment_prompt(plain, "q").startswith(INTERRUPTED_TURN_NOTE)    # 종전 그대로
+    assert Orchestrator()._augment_prompt(plain, "q").startswith(INTERRUPTED_TURN_NOTE)
     sk = session_with(catalog, {"skill": "deepassist:review"})
     _skill_rejection(sk)
     sk.restored_interrupted = True
     out = Orchestrator()._augment_prompt(sk, "q")
     assert out.startswith("/deepassist:review") and INTERRUPTED_TURN_NOTE not in out
-    assert sk.restored_interrupted is False                 # 한 번만
+    assert sk.restored_interrupted is False
 
 
 # ── _build_options (ClaudeAgentOptions를 dict로 바꿔 opts를 본다) ──
@@ -156,8 +156,6 @@ def test_build_options_has_no_plugins_key_without_skill(catalog, opts_of):
 
 
 def test_build_options_skill_turn_and_interrupted_note(catalog, opts_of):
-    # 복원 뒤 첫 스킬 턴의 중단 안내는 UserPromptSubmit 훅으로 — 시스템 프롬프트는 이어가는 세션에서 CLI가 버린다
-    # (2.1.294 실측, deepassist/hooks.py 머리말). 예전 기대(append 끝에 안내)는 단위로는 통과했지만 모델에 닿지 않았다.
     s = session_with(catalog, {"skill": "deepassist:review"})
     _skill_rejection(s)
     s.restored_interrupted = True
@@ -167,12 +165,11 @@ def test_build_options_skill_turn_and_interrupted_note(catalog, opts_of):
     (matcher,) = opts["hooks"]["UserPromptSubmit"]
     out = asyncio.run(matcher.hooks[0]({"prompt": "/deepassist:review"}, None, None))
     assert out["hookSpecificOutput"]["additionalContext"] == INTERRUPTED_TURN_NOTE
-    assert set(opts["hooks"]) == {"UserPromptSubmit"}       # 승인 게이트가 꺼져 있으면 keep-alive는 없다
-    assert opts["setting_sources"] == []                    # 함께 바뀌면 안 되는 것
+    assert set(opts["hooks"]) == {"UserPromptSubmit"}
+    assert opts["setting_sources"] == []
 
 
 def test_build_options_hooks_only_when_needed(catalog, opts_of):
-    # 스킬 턴이어도 복원 직후가 아니면 · 복원 직후여도 일반 턴이면(안내는 본문 앞) hooks 키가 없다 — opts가 종전과 같다.
     sk = session_with(catalog, {"skill": "deepassist:review"})
     _skill_rejection(sk)
     assert "hooks" not in opts_of(sk)
@@ -209,7 +206,7 @@ def test_run_rejects_unknown_skill_with_one_completion(monkeypatch, catalog):
     s.skill_catalog = catalog
     s.update_from_user_message({"skill": "deepassist:nope"})
     seen = run_turn(monkeypatch, s, "본문")
-    assert seen == {}                                       # SDK를 띄우지 않았다
+    assert seen == {}
     errors = F._of(s, MT.ERROR)
     assert [e["code"] for e in errors] == ["skill_unknown"] and "서버에 없는 스킬" in errors[0]["message"]
     assert len(F._of(s, MT.AGENT_COMPLETE)) == 1
@@ -241,5 +238,5 @@ def test_run_validation_exception_still_completes_once(monkeypatch, catalog):
     def boom(_s):
         raise RuntimeError("catalog")
     run_turn(monkeypatch, s, "x", raise_in=boom)
-    assert len(F._of(s, MT.AGENT_COMPLETE)) == 1            # try 안 — 예외도 종료 통지를 지난다
+    assert len(F._of(s, MT.AGENT_COMPLETE)) == 1
     assert F._of(s, MT.ERROR)[0]["code"] != "skill_unknown"

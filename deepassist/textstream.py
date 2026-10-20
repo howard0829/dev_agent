@@ -42,11 +42,8 @@ class AgentTextEmitter:
 
     def __init__(self, session) -> None:
         self._session = session
-        # 현재 메시지에서 델타로 내보낸 **텍스트 블록 수**(중복 억제의 근거).
         self._streamed_blocks = 0
-        # 스트림 content block index → 그 블록의 분리기·현재 세그먼트 상태.
         self._blocks: dict[int, dict] = {}
-        # 아직 보내지 않은 조각들 — [(block_id, channel, text)] 순서 보존.
         self._pending: list[list] = []
         self._pending_chars = 0
         self._pending_since = 0.0
@@ -62,7 +59,6 @@ class AgentTextEmitter:
             return
         if not text:
             return
-        # 완결 텍스트는 상태를 이어갈 필요가 없다(블록 전문이 한 번에 온다).
         splitter = ThinkSplitter()
         parts = splitter.feed(text) + splitter.close()
         for channel, chunk in parts:
@@ -77,15 +73,12 @@ class AgentTextEmitter:
             return
         entry = self._blocks.get(index)
         if entry is None:
-            # 이 블록의 첫 델타 — 텍스트 블록 하나가 새로 시작됐다는 뜻이다.
             entry = {"splitter": ThinkSplitter(), "bid": None, "channel": None}
             self._blocks[index] = entry
             self._streamed_blocks += 1
         for channel, chunk in entry["splitter"].feed(text):
             if not chunk:
                 continue
-            # 채널이 바뀌면 **새 세그먼트**다 — 클라는 block_id로 세그먼트를 찾으므로
-            # 한 id에 answer/reasoning을 섞으면 서로를 덮어쓴다.
             if entry["bid"] is None or entry["channel"] != channel:
                 entry["bid"] = self._session.next_text_block_id()
                 entry["channel"] = channel
@@ -120,7 +113,7 @@ class AgentTextEmitter:
     # ── 내부 ──
     def _queue(self, bid: int, channel: str, text: str) -> None:
         if self._pending and self._pending[-1][0] == bid and self._pending[-1][1] == channel:
-            self._pending[-1][2] += text          # 같은 세그먼트 연속 — 이어붙인다
+            self._pending[-1][2] += text
         else:
             self._pending.append([bid, channel, text])
         if not self._pending_chars:
@@ -151,6 +144,5 @@ class AgentTextEmitter:
             "block_id": bid,
             "delta": delta,
         }
-        # `channel`은 answer일 때도 싣는다 — 클라가 "필드가 없으면 answer"로 추측하지 않게.
         payload["channel"] = channel or ANSWER
         await self._session.send(MT.AGENT_TEXT, payload)

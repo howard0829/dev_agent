@@ -68,7 +68,6 @@ function openWindow(shared, opts = {}) {
         screenTurn: () => ctl.currentTurnId(),
     });
     ctl.setTurnCounter(sync);
-    // extension.ts와 같은 배선 — 보관 정책의 새로고침은 비우기 직전의 화면을 남긴다.
     ctl.onBeforeReset((screen) => { if (opts.refreshPolicy && opts.refreshPolicy() === 'keep') sync.archiveScreen(screen()); });
     const persister = new persistMod.ScreenPersister({
         source: ctl.screenSource(), canSave: () => sync.canSaveScreen(), save: (s) => sync.saveScreen(s),
@@ -87,7 +86,6 @@ function openWindow(shared, opts = {}) {
         sync.onSessionInit(CAPS);
         ctl.postMessage({ type: 'session_init', payload: { transcript: CAPS.transcript } });
     };
-    // extension.ts의 shutdownTranscript와 같은 순서
     const shutdown = async () => { sync.stopWaiting(); await persister.dispose(); await sync.dispose(); };
     return { ctl, sync, persister, sent, offers, chat, tab, connect, shutdown, lost };
 }

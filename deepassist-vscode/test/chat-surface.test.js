@@ -91,12 +91,9 @@ test('파일 열기 컬럼 회피가 보는 식별자는 패널의 viewType과 �
 
 /** `createWebviewPanel`·`reveal`·탭 목록을 흉내 내는 최소 환경. */
 function loadPanel() {
-    // ⚠ 스텁에 없는 것은 **번들을 올리기 전에** 채운다. esbuild는 `import * as vscode`를
-    //   올리는 시점의 복사본으로 만들므로, 뒤에 붙인 속성은 코드에서 보이지 않는다.
     const stub = require('./helpers/vscode-stub');
     stub.ViewColumn = { Active: -1, Beside: -2, One: 1, Two: 2 };
     const log = { created: [], revealed: [], closedTabs: [] };
-    /** 탭 목록. 테스트가 복원된 탭을 여기에 넣는다. */
     const groups = [];
     const noEvent = () => ({ dispose() {} });
     stub.window.tabGroups = {
@@ -105,7 +102,7 @@ function loadPanel() {
         onDidChangeTabs: noEvent,
         onDidChangeTabGroups: noEvent,
         async close(tabs) {
-            await Promise.resolve();                 // 실물처럼 **나중에** 닫힌다
+            await Promise.resolve();
             for (const t of tabs) {
                 log.closedTabs.push(t.label);
                 for (const g of groups) g.tabs = g.tabs.filter((x) => x !== t);
@@ -122,7 +119,6 @@ function loadPanel() {
             },
             reveal: (column, preserveFocus) => log.revealed.push({ column, preserveFocus }),
             onDidChangeViewState: () => ({ dispose() {} }),
-            // 구독자가 여럿이다(provider · 그룹 잠금) — close()는 실물처럼 전부 부른다.
             onDidDispose: (fn) => {
                 (panel.disposeFns = panel.disposeFns || []).push(fn);
                 panel.close = () => panel.disposeFns.forEach((f) => f());

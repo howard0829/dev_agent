@@ -125,7 +125,7 @@ class SteerChannel:
         self._pending: collections.deque[SteerItem] = collections.deque()
         self._wake = asyncio.Event()
         self.closed_reason: str | None = None
-        self.first_started = False          # 첫 메시지의 lifecycle `started`를 봤는가(D11 감시선)
+        self.first_started = False
         self.unsupported = False
         self.n_accepted = 0
 
@@ -258,7 +258,7 @@ class SteerChannel:
             while self._pending:
                 item = self._pending.popleft()
                 msg = self._to_sdk(item)
-                item.text = None                      # 본문은 SDK로 나갔다 — 더 들지 않는다
+                item.text = None
                 yield msg
             if self.closed:
                 return

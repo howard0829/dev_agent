@@ -152,7 +152,6 @@ class Harness:
     def _env(self) -> dict[str, str]:
         if not self.args.use_server_env:
             return {}
-        # 서버와 같은 자격증명·엔드포인트 조립 경로를 탄다(llm/env.py가 SSOT).
         root = Path(__file__).resolve().parents[2]
         sys.path.insert(0, str(root))
         from deepassist.llm.env import build_agent_env  # noqa: E402  지연 import
@@ -197,7 +196,7 @@ class Harness:
                         if m.result:
                             texts.append(m.result)
             await asyncio.wait_for(run(), TURN_TIMEOUT)
-        except Exception as e:  # resume 실패 등 — 실측 대상이므로 삼키지 않고 결과에 싣는다
+        except Exception as e:
             err = f"{type(e).__name__}: {e}"
         if sid:
             self.sids.add(sid)
@@ -270,7 +269,7 @@ class Harness:
                         p.unlink()
                 removed.append(rel)
         with contextlib.suppress(OSError):
-            self.project_dir().rmdir()          # 비었을 때만 지워진다
+            self.project_dir().rmdir()
         shutil.rmtree(self.cwd, ignore_errors=True)
         return removed
 
@@ -343,9 +342,8 @@ async def s4(h: Harness) -> dict:
     others_before = h.artifacts_for(sid)
     saved = h.jsonl(sid).read_bytes()
     h.release_like_server(sid)
-    h.jsonl(sid).write_bytes(saved)                       # 같은 내용을 같은 경로에
+    h.jsonl(sid).write_bytes(saved)
     after = await h.turn("내 비밀 단어는? 단어만.", probe, resume=sid)
-    # 음성 대조: 파일 없이 같은 resume
     h.release_like_server(sid)
     control = await h.turn("내 비밀 단어는? 단어만.", probe, resume=sid)
     return {"pass": remembered(after, word) and not remembered(control, word),
@@ -368,7 +366,7 @@ async def s5(h: Harness) -> dict:
     used_agent = any(n in ("Agent", "Task") for n in r1.tool_names)
     saved = h.jsonl(sid).read_bytes()
     h.release_like_server(sid)
-    h.jsonl(sid).write_bytes(saved)                       # 메인 기록만 되살린다(D8)
+    h.jsonl(sid).write_bytes(saved)
     after = await h.turn("내 비밀 단어는? 단어만.", probe, resume=sid)
     return {"pass": used_agent and bool(sub_files) and remembered(after, word),
             "used_agent_tool": used_agent, "subagent_files": sub_files,
@@ -378,7 +376,6 @@ async def s5(h: Harness) -> dict:
 async def s6(h: Harness) -> dict:
     """(a) 도구 실행 중 끊김(태스크 취소)으로 남은 기록 (b) 완결 턴을 여러 지점에서 자른 기록."""
     out: dict[str, Any] = {}
-    # (a)
     probe = h.new_probe("s6a")
     word = secret_word()
     ev = probe.event_for_step(2)
@@ -400,7 +397,6 @@ async def s6(h: Harness) -> dict:
         a["file_bytes"] = None
     out["a_cancelled_mid_tool"] = a
 
-    # (b)
     probe = h.new_probe("s6b")
     word = secret_word()
     r = await h.turn(f"내 비밀 단어는 {word}야. slow_step을 n=1, n=2 순서로 호출해(seconds=0.2). 끝나면 '완료'.",
@@ -411,10 +407,10 @@ async def s6(h: Harness) -> dict:
     cuts: dict[str, int] = {}
     for i, l in enumerate(lines):
         if b'"tool_use"' in l and "after_first_tool_use" not in cuts:
-            cuts["after_first_tool_use"] = i + 1          # tool_result 없이 tool_use에서 끝
+            cuts["after_first_tool_use"] = i + 1
         if b'"tool_result"' in l and "after_first_tool_result" not in cuts:
             cuts["after_first_tool_result"] = i + 1
-    cuts["mid_line"] = -1                                   # 마지막 줄을 반만 남긴다
+    cuts["mid_line"] = -1
     trials = {}
     for name, n in cuts.items():
         if n == -1:
@@ -493,7 +489,7 @@ async def s13(h: Harness, trials: int) -> dict:
             h.jsonl(sid).write_bytes(raw)
             probe.note_delay = 0.0
             prompt = (INTERRUPT_NOTE + "\n\n" + CONTINUE_PROMPT) if arm == "with_note" else CONTINUE_PROMPT
-            mark = len(probe.called)                       # 이어가기 턴의 호출만 따로 본다
+            mark = len(probe.called)
             r = await h.turn(prompt, probe, resume=sid)
             after = probe.notes()
             resumed_calls = probe.called[mark:]

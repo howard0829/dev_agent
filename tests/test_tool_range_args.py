@@ -174,7 +174,7 @@ class TestContinuationHint:
     def test_partial_read_gets_next_start_line(self):
         hint = _read_continuation_hint("📄 D:/proj/big.c (줄 1-500/3000)\n1\tint main() {")
         assert "start_line=501" in hint
-        assert "3000" in hint and "2500" in hint          # 전체와 남은 줄 수
+        assert "3000" in hint and "2500" in hint
 
     def test_middle_window(self):
         hint = _read_continuation_hint("📄 /a/b.py (줄 501-1000/3000)\n501\tx = 1")
@@ -195,7 +195,7 @@ class TestContinuationHint:
         """클라는 `split('\\n')`으로 세므로 개행으로 끝나는 500줄 파일이 `/501`로 온다.
         "아직 1줄을 읽지 않았다"고만 하면 다 읽은 파일을 한 번 더 읽게 만든다."""
         hint = _read_continuation_hint("📄 /a/b.py (줄 1-500/501)\n1\tx")
-        assert "start_line=501" in hint          # 길은 열어 둔다 — 진짜 내용일 수도 있다
+        assert "start_line=501" in hint
         assert "비어" in hint and "읽지 않았다" not in hint
 
     def test_two_lines_left_is_a_normal_hint(self):
@@ -308,7 +308,7 @@ class TestWire:
         result = _run(session, "read", {"file_path": "/a"})
         text = result["content"][0]["text"]
         assert "start_line=501" in text
-        assert result["is_error"] is False            # 판정은 바꾸지 않는다
+        assert result["is_error"] is False
 
     def test_failed_read_gets_no_continuation_hint(self):
         session = _session({"output": "❌ 파일을 찾을 수 없습니다: /a", "success": False})
@@ -356,7 +356,6 @@ def _guide_pointers(text: str) -> set[tuple[str, str]]:
     found = set()
     for tool, body in _LIST_ENTRY.findall(text):
         for arg in _ALL_ARGS:
-            # ⚠ `\b`를 쓰지 않는다 — 한글도 `\w`라 "include로"에는 단어 경계가 없다.
             if re.search(rf"(?<![A-Za-z_]){arg}(?![A-Za-z_])", body):
                 found.add((tool, arg))
     for tool, inside in _CALL.findall(text):
@@ -376,7 +375,6 @@ def test_guide_pointer_patterns_have_teeth():
 
 def test_guide_points_only_to_declared_args():
     pointers = _guide_pointers(prompts.DEEPASSIST_TOOL_GUIDE)
-    # 지침이 범위 인자를 **가르치고는 있는가** — 빠지면 아래 검사가 공허하게 통과한다.
     for tool, args in _RANGE_ARGS.items():
         taught = {a for t, a in pointers if t == tool}
         assert taught & set(args), f"도구 지침이 {tool}의 범위 인자를 하나도 알려주지 않는다"
@@ -426,5 +424,5 @@ def test_guide_does_not_ask_whether_to_continue():
     assert "진행할지 사용자에게 물어" not in guide
     assert "진행 여부를 묻지 마라" in guide
     assert "서로 모순되거나" in guide and "되돌릴 수 없는 변경" in guide
-    assert "사용자가 명시하지 않은" in guide          # 사용자가 직접 시킨 삭제를 다시 묻지 않는다
+    assert "사용자가 명시하지 않은" in guide
     assert "남은 범위부터 이어간다" in guide

@@ -149,8 +149,6 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                     await this._testConnection(msg);
                     break;
 
-                // 내 스킬 — 새 스킬 · 가져오기 · 폴더 열기 · 편집 · 삭제(skills-ui.html §06). 이름은 패널 목록에서 온 값이라
-                // 형식만 보고 넘긴다 — 삭제의 안전장치는 skill-folder.deleteSkill이 다시 본다.
                 case 'skill_new': this.skillAction?.('new'); break;
                 case 'skill_import': this.skillAction?.('import'); break;
                 case 'skills_open_folder': this.skillAction?.('open_folder'); break;
@@ -178,7 +176,6 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
             this.defaultProvider = defaultProvider;
             this._seedDefaultProvider(defaultProvider);
         }
-        // 연결(재연결)마다 모델을 서버 `.env` 값으로 되돌린다 — API Key는 건드리지 않는다.
         void this._resetModelsToServerDefaults(providers).then(() => {
             this.view?.webview.postMessage({
                 type: 'session_config',
@@ -225,13 +222,12 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
     /** .env 기본 프로바이더를 gtas.llmProvider에 시드(사용자 명시 선택은 보존). */
     private _seedDefaultProvider(defaultProvider: string): void {
         const cfg = vscode.workspace.getConfiguration('gtas');
-        const current = cfg.inspect<string>('llmProvider')?.globalValue;   // 미설정이면 undefined
+        const current = cfg.inspect<string>('llmProvider')?.globalValue;
         const seeded = this.context.globalState.get<string>('deepassist.seededProvider');
-        // 미설정이거나, 직전 .env 시드값 그대로(=사용자가 안 바꿈)면 새 .env 기본값으로 갱신.
         if (current === undefined || current === seeded) {
             if (current !== defaultProvider) {
                 cfg.update('llmProvider', defaultProvider, vscode.ConfigurationTarget.Global)
-                    .then(undefined, () => { /* 쓰기 불가 무시 */ });
+                    .then(undefined, () => { });
             }
             this.context.globalState.update('deepassist.seededProvider', defaultProvider);
         }
@@ -243,7 +239,6 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         this.skillsState = {
             status: list ? 'ok' : 'unsupported',
             connected: true,
-            // 화면에는 deepassist:·mine:만 — CLI 내장 스킬은 보이지 않는다(D14).
             skills: (list || []).filter((x: any) => x && typeof x.id === 'string' && SKILL_ID_RE.test(x.id))
                 .map((x: any) => ({ id: x.id, name: String(x.name || ''), description: String(x.description || ''),
                     argument_hint: String(x.argument_hint || '') })),
@@ -276,20 +271,13 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
 
     private _sendInit(): void {
         const cfg = vscode.workspace.getConfiguration('gtas');
-        // 사용자가 명시적으로 고른 값이 없으면 서버 .env 기본 프로바이더로 초기화.
-        // (session_init이 패널 열기보다 늦게 와서 아직 시드가 안 됐을 수 있으므로 여기서도 보정.)
         const userProvider = cfg.inspect<string>('llmProvider')?.globalValue;
         const llmProvider = userProvider ?? this.defaultProvider ?? cfg.get<string>('llmProvider', '');
         this.view?.webview.postMessage({
             type: 'init',
             payload: {
-                // ⚠ 하드코딩 기본값을 넣지 말 것 — 저장값이 없으면 빈 문자열이어야 webview가
-                //   서버 .env(default_*)로 채운다. 여기에 값을 두면 .env가 영원히 무시된다.
                 config: {
-                    // ⚠ serverUrl은 내려주지 않는다 — 이 패널은 서버 주소를 소유하지 않는다.
-                    //    (내려주면 webview가 그 값을 되돌려 보내 저장 경로가 다시 생긴다.)
                     llmProvider,
-                    // 프로바이더별 칸. 키는 settings.json이 아니라 키체인에서 온다.
                     providerConfigs: this._readProviderConfigs(),
                     apiKeys: this.credentials.all(),
                 },
@@ -322,20 +310,10 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         let ok = true;
         try {
             await cfg.update(key, value, vscode.ConfigurationTarget.Global);
-            // 파일이 다시 진실이 됐으므로 메모리 오버레이를 버린다.
             this.effective.noteWriteSuccess(key);
         } catch (e: any) {
-            // ⚠ 쓰기에 실패해도 **사용자가 고른 값은 잃지 않는다.** settings.json을 유일한
-            //   실효값 출처로 두면, 그 파일의 문법 오류 하나가 "프로바이더 선택 소실 →
-            //   키를 다른 칸에서 조회 → 턴 거부"까지 번진다(2026-08-11 실사고).
-            //   경고는 그대로 띄운다 — 이건 우회가 아니라 이번 창을 살려두는 것이다.
             this.effective.noteWriteFailure(key, value);
-            // ⚠ 삼키지 말 것 — Global 쓰기가 실패하면 패널에서 고른 값이 다음 프롬프트에
-            //   반영되지 않는다(sendPrompt는 settings.json을 읽는다). 표시 없이 넘기면
-            //   "골랐는데 적용이 안 된다"가 원인 불명으로 남는다.
             ok = false;
-            // 재연결마다 `_resetModelsToServerDefaults`가 이 경로를 타므로, 래치가 없으면
-            // 쓰기 불가 환경에서 알림이 연결할 때마다 반복된다. 키별 1회로 묶는다.
             if (!this.warnedSettingWrite.has(key)) {
                 this.warnedSettingWrite.add(key);
                 void vscode.window.showWarningMessage(
@@ -354,8 +332,6 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                     : inspected?.workspaceFolderValue !== undefined;
                 if (shadowing) await cfg.update(key, undefined, scope);
             } catch (_) {
-                // 워크스페이스 미오픈 등으로 쓰기 불가 시 무시 — 지울 값이 없는 정상 상태가
-                // 대부분이라 실패를 성공/실패 판정에 넣지 않는다(Global 쓰기만이 판정 대상).
             }
         }
         return ok;
@@ -369,29 +345,19 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
      */
     private async _persistConfig(c: any): Promise<void> {
         const provider = (c.llmProvider || '') as string;
-        // ⚠ apiKey는 settings.json에 쓰지 말 것 — 평문으로 남는다. 키체인으로만 저장한다.
-        //    현재 프로바이더 것만 온다(webview가 나머지 비밀을 왕복시키지 않는다).
         let ok = true;
         if (c.apiKey !== undefined && provider) {
             ok = await this.credentials.set(provider, c.apiKey);
         }
-        // 모델은 전체 맵으로 온다 — 전환 직전 타이핑한 값이 이벤트 순서에 따라 유실되지 않게.
         if (c.providerConfigs) {
             if (!await this._writeProviderConfigs(normalizeConfigs(c.providerConfigs))) ok = false;
         }
-        // ⚠ 여기에 serverUrl을 되살리지 말 것. 서버 주소의 출처는 `설정 gtas.serverUrl` >
-        //    `환경변수 GTAS_SERVER_URL` > `빌드 주입값`이고 패널은 그 셋 중 무엇도 쓰지 않는다.
-        //    예전엔 webview의 숨은 빈 입력란 값이 여기로 실려 와, 패널을 한 번 건드리면
-        //    사용자가 손으로 넣은 주소가 ""로 지워졌다(2026-08-27).
         for (const [key, value] of [
             ['llmProvider', c.llmProvider],
         ] as [string, any][]) {
             if (value === undefined) continue;
             if (!await this._updateGlobalOnly(key, value)) ok = false;
         }
-        // ⚠ 결과를 **반드시** 돌려준다. webview가 낙관적으로 "저장됨"을 띄우면, 키체인
-        //   저장이 실패한 환경에서 UI가 사실과 어긋난 확인을 보여준다 — 사용자는 키를
-        //   넣었다고 믿고 서버는 키가 없다고 답하는, 이번 사고의 모양 그대로가 된다.
         this.view?.webview.postMessage({ type: 'persist_result', payload: { ok } });
     }
 
@@ -411,8 +377,6 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         if (!this.wsClient.isConnected) {
             result = { ok: false, message: '서버 미연결 — 먼저 서버에 연결한 뒤 다시 시도하세요.' };
         } else {
-            // OpenAI Key가 비어 있어도 서버가 .env(OPENAI_API_KEY)로 폴백하므로 여기서 막지 않는다.
-            // 클라·서버 모두 키가 없으면 서버 test가 명확한 메시지를 회신한다.
             try {
                 result = await this._testViaServer(provider, req);
             } catch (e: any) {
@@ -434,11 +398,6 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
             }, 15000);
             this.pendingTests.set(id, { resolve, timer });
 
-            // 사용자 입력을 **그대로** 보낸다. 빈값이면 서버가 .env로 폴백하고, 그 폴백
-            // 규칙은 실행과 같은 함수(llm/base.py resolve())에 있다 — 테스트는 통과하는데
-            // 실행은 다른 곳으로 나가는 오탐이 구조적으로 생기지 않는다(ADR-0003).
-            // ⚠ base_url을 다시 실어 보내지 말 것 — 엔드포인트의 출처는 서버 `.env` 하나이고
-            //   서버는 payload의 URL을 읽지 않는다(ADR-0005).
             const sent = this.wsClient.send('test_llm_connection', id, {
                 provider,
                 api_key: req.apiKey || '',

@@ -80,9 +80,7 @@ def test_legacy_uses_proxy_key_in_both_headers():
                           spec(AUTH_MODE_LEGACY), base_env=BASE_ENV)
     assert env["ANTHROPIC_AUTH_TOKEN"] == PROXY_KEY
     assert env["ANTHROPIC_API_KEY"] == PROXY_KEY
-    # legacy에서는 사용자 키가 실행에 쓰이지 않는다(= 현행 동작)
     assert USER_KEY not in env.values()
-    # 상속된 stale 커스텀 헤더는 제거한다
     assert absent(env, "ANTHROPIC_CUSTOM_HEADERS")
 
 
@@ -101,9 +99,7 @@ def test_byok_is_the_default_mode():
 def test_byok_sends_user_key_and_proxy_header_for_openai():
     env = build_agent_env(OpenAIProvider(), target("OpenAI", api_key=USER_KEY),
                           spec(AUTH_MODE_BYOK), base_env=BASE_ENV)
-    # 사용자 키 → x-api-key → 업스트림(과금 주체)
     assert env["ANTHROPIC_API_KEY"] == USER_KEY
-    # 프록시 인증은 커스텀 헤더로
     assert env["ANTHROPIC_CUSTOM_HEADERS"] == f"{LITELLM_KEY_HEADER}: {PROXY_KEY}"
 
 
@@ -124,10 +120,8 @@ def test_byok_never_injects_key_for_vllm():
     """
     env = build_agent_env(VllmProvider(), target("vLLM", api_key=USER_KEY),
                           spec(AUTH_MODE_BYOK), base_env=BASE_ENV)
-    # 자리는 서버 소유 게이트웨이 키 — 비우면 CLI가 "Not logged in"으로 거절한다(2026-10-11 실측).
     assert child_env(env)["ANTHROPIC_API_KEY"] == PROXY_KEY
     assert USER_KEY not in child_env(env).values(), "vLLM 요청에 사용자 키가 실렸다 — 자격증명 누출"
-    # 프록시 인증은 여전히 필요하다
     assert env["ANTHROPIC_CUSTOM_HEADERS"] == f"{LITELLM_KEY_HEADER}: {PROXY_KEY}"
 
 
@@ -161,7 +155,7 @@ def test_missing_credential_names_both_empty_sources():
                         spec(AUTH_MODE_BYOK), base_env=BASE_ENV)
     message = str(exc.value)
     assert "클라이언트" in message and ".env" in message
-    assert "OpenAI" in message          # 어느 프로바이더로 해석됐는지
+    assert "OpenAI" in message
 
 
 def test_missing_credential_raises_in_legacy_too():
@@ -187,7 +181,6 @@ def test_common_values_and_parent_env_passthrough(mode):
     assert env["ANTHROPIC_MODEL"] == "qwen3-32b"
     assert env["ANTHROPIC_SMALL_FAST_MODEL"] == "small-model"
     assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
-    # 부모 환경(PATH·HOME)은 그대로 전달되어야 SDK 서브프로세스가 실행된다
     assert env["PATH"] == "/usr/bin" and env["HOME"] == "/home/svc"
 
 
@@ -236,10 +229,10 @@ def test_auth_mode_env_parsing(monkeypatch):
     monkeypatch.delenv("DEEPASSIST_AUTH_MODE", raising=False)
     assert config._auth_mode() == AUTH_MODE_BYOK
 
-    monkeypatch.setenv("DEEPASSIST_AUTH_MODE", "byok2")     # 오타
+    monkeypatch.setenv("DEEPASSIST_AUTH_MODE", "byok2")
     assert config._auth_mode() == AUTH_MODE_BYOK
 
-    monkeypatch.setenv("DEEPASSIST_AUTH_MODE", " LEGACY ")  # 공백·대문자 허용
+    monkeypatch.setenv("DEEPASSIST_AUTH_MODE", " LEGACY ")
     assert config._auth_mode() == AUTH_MODE_LEGACY
 
 
@@ -251,7 +244,6 @@ def test_redact_env_masks_secrets():
     dumped = str(redact_env(env))
     assert USER_KEY not in dumped and PROXY_KEY not in dumped
     assert redact_env(env)["api_key"] == "***9999"
-    # 커스텀 헤더는 이름만 남긴다(값에 프록시 키가 들어 있다)
     assert redact_env(env)["custom_headers"] == LITELLM_KEY_HEADER
 
 
@@ -265,9 +257,6 @@ def test_redact_env_reports_routing_fields():
 # ── orchestrator 배선 헬퍼 (SDK 없이 호출 가능한 부분) ─────────────
 
 def test_resolve_target_falls_back_to_deepassist_model(monkeypatch):
-    # ⚠ `OPENAI_MODELS`(선택지 목록)도 비운다 — 첫 항목이 곧 `env_model()`이라, 개발자가
-    #   `.env`를 source한 셸에서 테스트를 돌리면 그 값이 이겨 **폴백 경로를 타지 않는다**
-    #   (실제로 그렇게 오탐이 났다). 판정력이 주변 환경에 좌우되면 안 된다.
     from deepassist.orchestrator import _resolve_target
     monkeypatch.setattr(config, "DEEPASSIST_MODEL", "env-fallback-model")
     monkeypatch.setattr(config, "OPENAI_MODEL", "")

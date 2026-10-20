@@ -78,15 +78,13 @@ def _set_exc_if_pending(fut: asyncio.Future, exc: BaseException) -> None:
 class AsyncBridge:
     def __init__(self, websocket: WebSocket):
         self._ws = websocket
-        self._loop = asyncio.get_running_loop()   # WSHandler(소유) 루프
-        self._pending: dict[str, dict] = {}       # id -> {future, loop, deadline, initial}
-        self._lock = threading.Lock()             # _pending 보호
-        self._send_lock = asyncio.Lock()          # 소유 루프 전용 — 프레임 인터리브 방지
+        self._loop = asyncio.get_running_loop()
+        self._pending: dict[str, dict] = {}
+        self._lock = threading.Lock()
+        self._send_lock = asyncio.Lock()
         self._closed = False
-        # 마지막 왕복 활동 시각(request/resolve/heartbeat). 오케스트레이터가 "클라 쪽이
-        # 정말 조용한지"를 판정하는 데 쓴다(백그라운드 서브에이전트 quiet 창).
         self._last_activity = time.monotonic()
-        self._cancelled: dict[str, float] = {}    # 취소된 id -> 취소 시각 (지각 결과 구분용)
+        self._cancelled: dict[str, float] = {}
 
     # ── 전송 (소유 루프에서 실제 write) ──
     async def _send_on_owner(self, message: dict) -> None:
@@ -96,8 +94,6 @@ class AsyncBridge:
             except Exception as exc:  # noqa: BLE001
                 if not is_disconnect(exc):
                     raise
-                # 이미 끊긴 연결로의 전송 실패는 서버 오류가 아니다. 이후 전송은
-                # 조용히 생략되도록 닫힘으로 표시한다(취소 정리 중 연쇄 예외 방지).
                 if not self._closed:
                     logger.info("bridge: 연결이 이미 끊겨 전송 생략 (%s: %s)",
                                 type(exc).__name__, exc)
@@ -126,7 +122,7 @@ class AsyncBridge:
 
         try:
             self._loop.call_soon_threadsafe(_spawn)
-        except RuntimeError:      # 루프가 이미 닫힘 — 통지는 best-effort
+        except RuntimeError:
             logger.debug("bridge.send_soon: 루프 종료로 전송 생략 type=%s", msg_type)
 
     def _mark_cancelled(self, req_id: str) -> None:
@@ -145,7 +141,6 @@ class AsyncBridge:
         if cur is self._loop:
             await self._send_on_owner(message)
         else:
-            # 다른 루프/스레드에서 호출 — 소유 루프에 스케줄하고 현재 루프에서 대기.
             cfut = asyncio.run_coroutine_threadsafe(self._send_on_owner(message), self._loop)
             await asyncio.wrap_future(cfut)
 
@@ -156,10 +151,9 @@ class AsyncBridge:
             raise ConnectionError("WebSocket 연결 종료됨")
 
         req_id = payload.get("id") or uuid.uuid4().hex
-        cur = asyncio.get_running_loop()          # 호출자(_delegate) 루프
+        cur = asyncio.get_running_loop()
         fut: asyncio.Future = cur.create_future()
         now = time.monotonic()
-        # hard_deadline: heartbeat로도 넘을 수 없는 절대 상한. 미지정/상한<기본이면 timeout과 동일.
         hard = now + (max_timeout if max_timeout and max_timeout > timeout else timeout)
         with self._lock:
             self._pending[req_id] = {
@@ -167,7 +161,7 @@ class AsyncBridge:
                 "deadline": now + timeout, "initial": timeout,
                 "hard_deadline": hard,
             }
-            pending_keys = list(self._pending.keys())   # 등록 직후 스냅샷(자기 id 포함)
+            pending_keys = list(self._pending.keys())
             self._last_activity = now
         logger.log(_DIAG_LEVEL, "bridge.request id=%s type=%s pending=%s owner_loop=%s cur_loop=%s",
                    req_id, msg_type, pending_keys, id(self._loop), id(cur))
@@ -178,7 +172,6 @@ class AsyncBridge:
             while True:
                 with self._lock:
                     entry = self._pending.get(req_id)
-                    # heartbeat 연장(deadline)도 절대 상한(hard_deadline)은 못 넘는다.
                     deadline = min(entry["deadline"], entry["hard_deadline"]) if entry else 0.0
                     hard = entry["hard_deadline"] if entry else 0.0
                 if entry is None:
@@ -187,7 +180,7 @@ class AsyncBridge:
                     raise ConnectionError("요청이 정리되었습니다")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    capped = time.monotonic() >= hard   # heartbeat가 와도 못 넘은 절대 상한 초과
+                    capped = time.monotonic() >= hard
                     raise TimeoutError(
                         f"클라이언트 응답 타임아웃 ({msg_type}"
                         f"{', 절대 상한 초과' if capped else ''})")
@@ -195,18 +188,10 @@ class AsyncBridge:
                     return await asyncio.wait_for(
                         asyncio.shield(fut), timeout=min(remaining, _CHUNK_SECONDS))
                 except asyncio.TimeoutError:
-                    continue  # deadline 재확인 (heartbeat 갱신 가능)
+                    continue
         except BaseException as exc:  # noqa: BLE001 — 종료 원인만 로깅 후 반드시 재전파
-            # Timeout/Cancelled/Connection 등 종료 원인을 구분해 남긴다. 로깅만 하고
-            # raise로 그대로 올려 취소·타임아웃 semantics를 보존한다(삼키면 위임 왕복 깨짐).
             logger.info("bridge.request id=%s 종료: %s: %s",
                         req_id, type(exc).__name__, exc)
-            # [P1] 서버가 이 왕복을 포기했다 — 클라는 아직 실행 중이므로 반드시 알려준다.
-            # 통지가 없으면 사용자 PC가 아무도 읽지 않을 빌드/검색을 끝까지 돌리고, 그 결과가
-            # 주인 없는 tool_result로 되돌아온다(= "대기 없음" 경고의 원인).
-            # CancelledError는 SDK 제너레이터 종료(aclose)/stop 요청으로 도구 handler가
-            # 함께 취소될 때 들어온다. Timeout도 같은 처지라 함께 통지한다.
-            # (py3.10에서는 asyncio.TimeoutError가 builtins.TimeoutError와 별개라 함께 나열)
             if isinstance(exc, (asyncio.CancelledError, TimeoutError, asyncio.TimeoutError)):
                 self._mark_cancelled(req_id)
                 self.send_soon(MT.TOOL_CANCEL, {
@@ -215,11 +200,6 @@ class AsyncBridge:
         finally:
             with self._lock:
                 popped = self._pending.pop(req_id, None)
-            # 대기를 그만두면 내부 Future도 반드시 정리한다. `asyncio.shield(fut)`는 바깥
-            # 대기만 취소하고 fut 자체는 살려두므로, 이후 close()가 여기에
-            # ConnectionError를 심으면 아무도 회수하지 않아 GC 시점에
-            # "Future exception was never retrieved" 트레이스백이 터미널에 찍힌다
-            # (재연결/창닫기 때 매번 발생). cancel해 두면 _set_*_if_pending이 건너뛴다.
             if not fut.done():
                 fut.cancel()
             logger.debug("bridge.request id=%s finally pop=%s", req_id, popped is not None)
@@ -232,12 +212,6 @@ class AsyncBridge:
             cancelled_at = self._cancelled.pop(req_id, None)
             self._last_activity = time.monotonic()
         if entry is None:
-            # 타임아웃/취소로 이미 정리된 요청에 뒤늦게 도착한 결과 — 무시해도 안전(uuid라
-            # 다른 요청과 오배정 불가). 진짜 id 불일치 버그도 여기 걸리므로 로그는 남긴다.
-            # 원인을 셋으로 갈라 남긴다(예전 문구는 '취소'를 '타임아웃'으로 오도했다):
-            #   - cancelled_at 있음 → 서버가 포기한 요청의 지각 결과 (턴 종료·stop·정산 초과)
-            #   - pending 비었음   → 그 밖의 지각 결과
-            #   - pending 있음     → 진짜 id 불일치 의심 (계약 버그)
             if cancelled_at is not None:
                 logger.warning("bridge.resolve: 취소된 요청의 지각 결과 id=%s (%.1fs 전 취소) "
                                "— 부수효과만 흡수한다", req_id, time.monotonic() - cancelled_at)
@@ -248,7 +222,6 @@ class AsyncBridge:
         fut = entry["future"]
         if fut.done():
             return False
-        # Future의 소유 루프에서 안전하게 결과 설정 (cross-loop 대응).
         entry["loop"].call_soon_threadsafe(_set_result_if_pending, fut, payload)
         logger.debug("bridge.resolve: id=%s → 전달", req_id)
         return True
@@ -258,10 +231,8 @@ class AsyncBridge:
             entry = self._pending.get(req_id)
             self._last_activity = time.monotonic()
             if entry is not None:
-                # 연장하되 절대 상한(hard_deadline) 초과는 클램프 — 행 걸린 도구의 무한 연장 차단.
                 entry["deadline"] = min(time.monotonic() + entry["initial"], entry["hard_deadline"])
         if entry is None:
-            # 완료 후 지각 progress는 정상 — 노이즈 방지 위해 debug로만 남긴다.
             logger.debug("bridge.heartbeat: 대기 없음 id=%s (완료 후 지각 progress)", req_id)
             return False
         return True

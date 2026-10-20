@@ -85,7 +85,7 @@ def test_once_per_turn_and_again_next_turn(caplog):
     orc, s = Orchestrator(), _session()
     with caplog.at_level(logging.INFO, logger=LOGGER):
         _run(orc, s, SystemMessage("init", INIT))
-        _run(orc, s, SystemMessage("init", INIT))      # 완료 알림 뒤 다시 온 init
+        _run(orc, s, SystemMessage("init", INIT))
         assert len(_lines(caplog)) == 1
         s.begin_turn()
         _run(orc, s, SystemMessage("init", INIT))
@@ -110,4 +110,4 @@ def test_translation_result_unchanged_and_non_init_ignored(caplog):
         assert _run(orc, s, SystemMessage("init", INIT)) is None
         assert _run(orc, s, SystemMessage("status", {"skills": ["x"]})) is None
     assert len(_lines(caplog)) == 1
-    assert s.bridge.sent == []                          # UI로 나가는 것은 없다
+    assert s.bridge.sent == []

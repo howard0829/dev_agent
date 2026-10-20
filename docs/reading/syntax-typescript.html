@@ -284,7 +284,7 @@ sock.onclose = (ev: any) =&gt; { … this.scheduleReconnect(); };</code></pre>
     <p>이 코드의 요지는 <code>isCurrent()</code>이다. 재연결이 반복되면 폐기된 이전 소켓이
     뒤늦게 close 이벤트를 낼 수 있고, 이를 그대로 받아들이면 정상 동작 중인 새 연결이 끊긴다.
     그래서 모든 callback은 자신이 속한 소켓이 현재 소켓인지를 먼저 확인한다.
-    코드 주석에도 이 장애가 실제로 있었다고 적혀 있다([R2] 정체성 가드).</p>
+    이 장애가 실제로 있었다는 기록은 <code>deepassist-vscode/CLAUDE.md</code> "재연결 상태머신" 1번이다([R2] 정체성 가드).</p>
   </div>
   <div class="box gram">
     <b>두 종류의 타이머</b>

@@ -52,7 +52,7 @@ async function openTab(ctl) {
         return arr.length;
     };
     h.sub = ctl.attach(w);
-    for (const m of arr.slice()) pending.push(listener(m));          // 로드 중에 보낸 webview_ready
+    for (const m of arr.slice()) pending.push(listener(m));
     await Promise.all(pending);
     h.flush = async () => { await Promise.all(pending.splice(0)); };
     return h;

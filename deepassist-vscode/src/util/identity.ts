@@ -92,10 +92,7 @@ function capped(text: string, max: number): string {
  *   읽어 달라고 부탁해야 하고, 그러면 신원 로그 기능의 목적 자체가 없어진다.
  */
 function routed(reason: string, via?: { proxy: string }): string {
-    // ⚠ 판정 전에 실패했으면 `route?` — `direct`로 찍으면 없는 사실을 만들어 낸다.
     if (!via) return `${reason} route?`;
-    // 신원 조회는 **언제나 직접 접속**이다(위 고정). 그래도 "프록시가 잡혀 있었다"는 사실은
-    // 갈라 적는다 — 프록시 환경이라는 것 자체가 다음 진단의 배경이 된다.
     return `${reason} ${via.proxy ? 'direct(proxy-off)' : 'direct'}`;
 }
 
@@ -168,11 +165,9 @@ function usableCacheEntry(raw: unknown, logger?: Logger): CacheEntry | null {
     if (typeof e.at !== 'number' || typeof e.url !== 'string') return null;
     const id = e.identity as ClientIdentity | undefined;
     if (!id || typeof id !== 'object') return null;
-    // 헤더로 나가는 필드 전부 — 하나라도 빠지면 그 필드가 조용히 미보고된다.
     const missing = (['employeeNo', 'userName', 'department', 'status', 'detail'] as const)
         .filter((k) => typeof id[k] !== 'string');
     if (missing.length) {
-        // 조용히 버리지 않는다 — "왜 갑자기 다시 조회하지?"의 답이 로그에 있어야 한다.
         logger?.log(`신원: 저장된 캐시가 지금 형식과 달라 무시합니다(누락: ${missing.join(',')})`
             + ' — 구버전 확장이 남긴 항목입니다. 다시 조회합니다');
         return null;
@@ -197,7 +192,7 @@ export function resolveDirectoryUrl(): { url: string; source: string } {
     try {
         const cfg = (vscode.workspace.getConfiguration('gtas').get<string>('directoryUrl') || '').trim();
         if (cfg) return { url: cfg, source: '설정 gtas.directoryUrl' };
-    } catch { /* 설정 접근 실패 시 빌드 주입값으로 */ }
+    } catch { }
     const baked = (typeof __DEFAULT_DIRECTORY_URL__ === 'string' ? __DEFAULT_DIRECTORY_URL__ : '').trim();
     if (baked) return { url: baked, source: '빌드 주입값(.env GTAS_DIRECTORY_URL)' };
     return { url: '', source: '(없음)' };
@@ -219,14 +214,11 @@ export async function resolveEmployeeNo(logger?: Logger): Promise<string> {
         const name = (os.userInfo().username || '').trim();
         const tail = lastSegment(name);
         if (tail) return tail;
-    } catch { /* 계정 정보를 못 읽는 환경 — whoami로 */ }
+    } catch { }
 
-    // ⚠ 여기까지 왔다는 사실 자체가 정보다 — 사번이 예상과 다를 때 어느 경로가 답했는지가
-    //   로그에 없으면 원인을 os.userInfo()와 whoami 중 어디로도 좁힐 수 없다.
     logger?.log('신원: os.userInfo()가 계정명을 주지 않아 whoami로 폴백합니다');
     const res = await spawnCapture('whoami', [], WHOAMI_TIMEOUT_MS);
     if (!res) return '';
-    // ⚠ 종료 코드로 stdout을 버리지 않는다(spawnCapture 계약) — 판정은 출력으로 한다.
     return lastSegment(decodeProcessOutput([res.stdout]).text.trim());
 }
 
@@ -268,35 +260,25 @@ async function fetchViaCurl(
 ): Promise<{ ok: boolean; body: string; reason: string }> {
     logger?.log(`신원: 조회가 실패해 OS curl로 한 번 더 시도합니다 — ${url}`);
     const args = [
-        '-sS',                                      // 진행률은 끄고 오류는 stderr로
-        '-L',                                       // 리다이렉트 추종 — fetch와 같은 조건
-        '--noproxy', '*',                           // 사내 조회는 직접 접속(위 고정과 같게)
+        '-sS',
+        '-L',
+        '--noproxy', '*',
         '--max-time', String(CURL_MAX_TIME_S),
         '-H', 'Accept: application/json, */*;q=0.8',
-        '-w', '\n%{http_code}',                     // 본문 뒤에 상태코드를 한 줄 덧붙인다
+        '-w', '\n%{http_code}',
         url,
     ];
-    // ⚠ **셸을 거치지 않는다** — `spawnCapture`는 인자 배열을 그대로 spawn한다. 셸 문자열로
-    //   합성하면 URL의 `&`·`|`가 명령을 쪼개는 주입 경로가 된다. 동기 spawn 금지 규칙도
-    //   그대로 적용된다(확장 호스트는 단일 스레드 — 막으면 WS PONG이 멈춘다).
     const res = await spawnCapture('curl', args, CURL_SPAWN_TIMEOUT_MS);
     if (!res) {
-        // ⚠ `null`은 "curl이 없다"와 "상한 안에 못 끝냈다"를 **구분하지 못한다**(spawnCapture의
-        //   계약). 둘 중 하나로 단정하지 말고 구분 못 한다는 사실을 그대로 적는다.
-        // ⚠ 사유 표식은 **짧게** 둔다 — detail은 120자에서 잘리고 길어질수록 URL이 먼저
-        //   희생된다. 사람이 읽을 설명은 바로 위 로그 줄이 진다.
         logger?.log('⚠️ 신원: curl 폴백 실행 실패 — curl이 없거나(미설치) 상한을 넘겼습니다'
             + '(spawn 결과로는 둘을 구분할 수 없습니다)');
         return { ok: false, body: '', reason: 'no-exec?' };
     }
-    // ⚠ 청크를 모아 **한 번** 디코딩한다(한글이 청크 경계에 걸리면 깨진다). UTF-8을 먼저
-    //   시도하므로 서버가 주는 UTF-8 JSON은 그대로, 한국어 Windows의 CP949 오류문도 산다.
     const out = decodeProcessOutput([res.stdout]).text;
     const nl = out.lastIndexOf('\n');
     const httpCode = (nl >= 0 ? out.slice(nl + 1) : out).trim();
     const body = (nl >= 0 ? out.slice(0, nl) : '').slice(0, LOOKUP_MAX_BYTES);
     if (res.code !== 0) {
-        // curl 종료 코드는 그 자체로 진단이다(6 DNS · 7 연결 · 28 타임아웃 · 60 CA).
         const err = decodeProcessOutput([res.stderr]).text.replace(/\s+/g, ' ').trim();
         logger?.log(`⚠️ 신원: curl 폴백 실패(exit ${res.code}) — ${err.slice(0, 200)}`);
         return { ok: false, body: '', reason: `exit-${res.code}` };
@@ -325,51 +307,19 @@ export async function lookupDirectory(
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let body = '';
-    /**
-     * 이 조회가 실제로 나간 경로 — 실패 사유에 함께 실어 서버 로그에서 갈리게 한다.
-     * ⚠ **`undefined`(아직 안 정함)를 `direct`로 뭉개지 않는다.** 판정 전에 던지면 "직접
-     *   나갔다"가 아니라 "경로를 모른다"가 사실이고, 둘을 같은 글자로 찍으면 이 계측을
-     *   넣은 이유(경로를 가린다)가 그대로 사라진다.
-     */
     let via: ProxyDecision | undefined;
-    /** fetch가 **전송 단계에서** 실패한 사유. `null`이면 응답을 받았다는 뜻. */
     let failure: string | null = null;
-    /** 본문을 curl 폴백으로 얻었는가 — 성공해도 이 사실은 남긴다(아래 detail). */
     let usedCurl = false;
     try {
-        // ⚠ **신원 조회는 프록시를 타지 않는다(고정).**
-        //   사내 디렉토리는 인트라넷 호스트다. 프록시는 밖으로 나갈 때 쓰는 것이라 여기엔
-        //   볼일이 없는데, 웹 도구(폐쇄망 → 인터넷)용 `getProxyDispatcher`를 그대로 재사용한
-        //   탓에 판정이 딸려 들어왔다. 그 결과 잘못 잡힌 프록시가 사내 요청을 삼켜 **거부가
-        //   아니라 조용히 매달리다 `timeout`** 이 됐다 — timeout 사고 원인 셋 중 **둘**이
-        //   이 경로에서만 생길 수 있는 것이었다(2026-09-04). 경로를 없애 원인을 없앤다.
-        //   ⚠ 되돌리지 말 것. 디렉토리가 프록시 뒤에 있는 배포가 생기면 그때는 조용히
-        //     매달리는 대신 `ECONNREFUSED`로 **크게** 실패하므로, 그걸 보고 노브를 넣는다.
-        //
-        // ⚠ **설정된 프록시가 있으면 그 사실은 남긴다.** "프록시가 있는데 우리가 안 탔다"가
-        //   다음 진단의 출발점이다 — 안 남기면 이 고정 자체가 보이지 않는 전제가 된다.
         via = resolveProxy(url);
         if (via.proxy) {
             logger?.log(`신원: 프록시 ${via.proxy}가 설정돼 있으나 사내 조회라 직접 접속합니다`
                 + ` (출처: ${via.source})`);
         }
-        // ⚠ **CA 조립은 요청 예산 밖이다 — 타이머는 그 뒤에 건다.**
-        //   dispatcher 조립은 세션 첫 호출에서 OS 인증서 저장소를 훑는다(Windows는
-        //   PowerShell 전량 열거, 자체 상한만 8초 — 바깥 예산 3초보다 크다). 타이머를 먼저
-        //   걸면 소켓 하나 열리기 전에 abort가 걸리고 사유가 `timeout`으로 기록돼, **curl은
-        //   되는데 확장만 실패**하는 모양이 된다(2026-09-04 실사고).
-        //   ⚠ 상한을 올리는 것은 완화다 — 조립 시간은 애초에 요청 시간이 아니다.
-        //   ⚠ 이 조회는 `activate()`에서 도는 **세션 최초 호출자**라 언제나 가장 차갑다
-        //     (웹 도구는 한참 뒤에 돌아 데워진 캐시를 쓴다).
-        //   ⚠ **`http:`면 CA를 조립하지 않는다**(dispatcher는 그래도 만든다 — 안 주면 남의
-        //     확장이 깔아 둔 전역 dispatcher를 타게 된다. `getDirectDispatcher` 주석 참조).
-        //     TLS가 없으니 CA가 쓰일 데가 없는데 예전에는 무조건 조립해 `activate()`에서
-        //     쓰지도 않을 인증서 전량 열거를 물고 있었다. 스킴을 못 읽으면 **싣는 쪽**이다.
         const caStarted = Date.now();
         const dispatcher = await getDirectDispatcher(url);
         const caMs = Date.now() - caStarted;
         if (caMs >= CA_SLOW_WARN_MS) {
-            // 느린 CA 저장소는 접속 지연의 원인이 된다 — 보이지 않으면 또 네트워크를 의심한다.
             logger?.log(`신원: 사내 CA 번들 조립에 ${caMs}ms 걸렸습니다(세션 1회) — 조회 예산과는 별개`);
         }
         timer = setTimeout(() => controller.abort(), LOOKUP_TIMEOUT_MS);
@@ -388,23 +338,13 @@ export async function lookupDirectory(
             return { ...empty, status: 'lookup-failed', detail: detailOf(routed(`http-${res.status}`, via), url) };
         }
     } catch (e: any) {
-        // ⚠ 사유를 **분류하지 않고 원문을 남긴다.** `Failed to parse URL`(스킴 누락)·
-        //   `unable to verify the first certificate`(사내 CA)·`ENOTFOUND`(DNS)가 전부 여기로
-        //   오는데, 이들을 하나로 뭉치면 서버 로그에서 갈리지 않는다.
         failure = e?.name === 'AbortError' ? 'timeout' : String(e?.message || e);
         logger?.log(`⚠️ 신원 조회 실패(${failure}) — ${url} [경로: ${via ? (via.proxy || '직접') : '판정 전'}]`);
     } finally {
-        // ⚠ 폴백(curl)을 부르기 **전에** 끈다. 안 끄면 이미 끝난 요청의 타이머가 폴백이 도는
-        //   동안 뒤늦게 `abort()`를 때린다 — 지금은 무해하지만 남겨 둘 이유가 없다.
         if (timer) clearTimeout(timer);
     }
 
     if (failure !== null) {
-        // ⚠ **전송 실패에만 폴백한다.** HTTP 상태나 JSON이 아닌 본문은 *서버가 준 답*이라
-        //   curl로 다시 물어도 같은 답이 온다 — 3초를 더 쓰고 같은 결과를 얻을 뿐이다.
-        //   여기로 오는 것은 DNS·TLS·연결·타임아웃처럼 **우리 스택이 못 넘은** 경우뿐이고,
-        //   curl은 OS 인증서 저장소(Windows는 Schannel)와 OS 네트워크 설정을 그대로 쓰는
-        //   **다른 스택**이라 넘는 경우가 있다.
         const fb = await fetchViaCurl(url, logger);
         if (!fb.ok) {
             return { ...empty, status: 'lookup-failed',
@@ -418,10 +358,8 @@ export async function lookupDirectory(
     try {
         parsed = JSON.parse(body);
     } catch {
-        // 본문 앞부분을 남긴다 — 로그인 리다이렉트·차단 페이지가 가장 흔한 실패 형태다.
         const head = body.slice(0, 200).replace(/\s+/g, ' ').trim();
         logger?.log(`⚠️ 신원 조회 응답이 JSON이 아님 — 앞 200자: ${head}`);
-        // 서버 로그에는 본문 앞부분을 짧게라도 보낸다 — 로그인 페이지인지 빈 응답인지 갈린다.
         return { ...empty, status: 'not-json', detail: detailOf(head || '(빈 응답)') };
     }
 
@@ -429,22 +367,16 @@ export async function lookupDirectory(
     const userName = String(d?.NAME_KOR ?? '').trim();
     const department = String(d?.DEPT_NAME_KOR ?? '').trim();
     if (!userName && !department) {
-        // 스키마가 바뀌었을 때 진단이 한 줄로 끝나야 한다 — 실제 키 목록을 남긴다.
         const keys = d && typeof d === 'object' ? Object.keys(d).join(',') : `(data 없음: ${typeof parsed})`;
         logger?.log(`⚠️ 신원 조회 응답에 NAME_KOR/DEPT_NAME_KOR 없음 — data 키: ${keys}`);
         return { ...empty, status: 'fields-missing', detail: detailOf(keys) };
     }
 
-    // 되돌아온 EMP_NO를 조회에 쓴 사번과 대조한다 — 공짜로 얻는 sanity check이고, 리다이렉트나
-    // 잘못된 항목 때문에 **남의 신원을 로그에 찍는** 사고를 막는다.
     const echo = String(d?.EMP_NO ?? '').trim();
     if (echo && echo !== employeeNo) {
         logger?.log(`⚠️ 신원 조회 사번 불일치 — 요청 ${employeeNo} / 응답 ${echo}`);
         return { userName, department, status: 'empno-mismatch', detail: detailOf(`응답 EMP_NO=${echo}`) };
     }
-    // ⚠ **폴백으로 성공했다는 사실은 남긴다.** 정상 경로로는 못 닿고 외부 바이너리로만
-    //   닿는다는 것은 배포의 상태이지 사소한 잡음이 아니다 — 안 남기면 그 의존이 아무 데도
-    //   보이지 않는다. 반대로 정상 성공에는 아무것도 붙이지 않는다(줄이 시끄러워진다).
     return { userName, department, status: 'ok', detail: usedCurl ? 'via-curl' : '' };
 }
 
@@ -483,7 +415,7 @@ export function hostOfUrl(raw: string): string {
     if (!s) return '';
     try {
         return new URL(s).hostname.replace(/^\[|\]$/g, '');
-    } catch { /* 스킴 없는 값 등 — 정규식으로 한 번 더 */ }
+    } catch { }
     const m = s.match(/^(?:[a-z][a-z0-9+.-]*:\/\/)?(\[[^\]]+\]|[^/:?#]+)/i);
     return m ? (m[1] || '').replace(/^\[|\]$/g, '') : '';
 }
@@ -514,18 +446,16 @@ export async function probeLocalIp(serverUrl: string, logger?: Logger): Promise<
             if (settled) return;
             settled = true;
             clearTimeout(timer);
-            try { sock?.close(); } catch { /* 이미 닫힘 */ }
+            try { sock?.close(); } catch { }
             resolve(value);
         };
         const timer = setTimeout(() => finish(''), LOCAL_IP_PROBE_TIMEOUT_MS);
         try {
             sock = dgram.createSocket(host.includes(':') ? 'udp6' : 'udp4');
-            // ⚠ 에러를 삼키지 않고 폴백으로 넘긴다 — DNS 실패·경로 없음이 전부 여기로 온다.
             sock.on('error', (e: any) => {
                 logger?.log(`신원: 라우팅 기반 내부 IP 조회 실패(${e?.message || e}) — 인터페이스 목록으로 폴백합니다`);
                 finish('');
             });
-            // 포트 53은 임의값이다. 연결하지 않으므로 무엇이 떠 있든 상관없다.
             sock.connect(53, host, () => {
                 try { finish(String(sock!.address().address || '')); } catch { finish(''); }
             });
@@ -549,10 +479,9 @@ export function pickInterfaceIp(): { ip: string; candidates: string[] } {
     try { nets = os.networkInterfaces(); } catch { return { ip: '', candidates: [] }; }
     for (const [name, addrs] of Object.entries(nets || {})) {
         for (const a of addrs || []) {
-            // Node 18+는 family가 숫자 4/6일 수 있다(그 전엔 문자열) — 둘 다 받는다.
             const fam = typeof (a as any).family === 'string' ? (a as any).family : ((a as any).family === 4 ? 'IPv4' : 'IPv6');
             if (fam !== 'IPv4' || a.internal) continue;
-            if (a.address.startsWith('169.254.')) continue;   // APIPA — 주소 획득 실패 상태다
+            if (a.address.startsWith('169.254.')) continue;
             found.push({ name, ip: a.address });
         }
     }
@@ -593,9 +522,6 @@ export async function resolveLocalIp(serverUrl: string, logger?: Logger): Promis
 export async function resolveIdentity(
     context: vscode.ExtensionContext, logger?: Logger, serverUrl: string = '',
 ): Promise<ClientIdentity> {
-    // ⚠ **캐시보다 먼저, 그리고 캐시와 무관하게 구한다.** 내부 IP는 접속 순간의 사실이고
-    //   사번·이름·부서와 수명이 다르다 — 캐시에서 꺼내 쓰면 어제 자리의 주소가 오늘 로그에
-    //   찍힌다. 모든 return 경로가 이 값을 실어야 하므로 위치도 여기다.
     const localIp = await resolveLocalIp(serverUrl, logger);
 
     const employeeNo = await resolveEmployeeNo(logger);
@@ -606,8 +532,6 @@ export async function resolveIdentity(
 
     const { url, source } = resolveDirectoryUrl();
     if (!url) {
-        // 기능 off — 사번만 보고한다. 경고가 아니다(URL을 안 넣은 배포가 정상 상태다).
-        // ⚠ 캐시하지 않는다. 설정을 넣는 순간 다음 리로드부터 바로 조회가 나가야 한다.
         logger?.log(`신원: 사번 ${employeeNo} · 내부 IP ${localIp || '미확인'}`
             + ` · 디렉토리 URL 미설정 — 이름/부서는 보고하지 않습니다`);
         return { employeeNo, userName: '', department: '', status: 'no-url', detail: '', localIp };
@@ -617,25 +541,18 @@ export async function resolveIdentity(
     if (cached && cached.url === url && cached.identity.employeeNo === employeeNo) {
         const age = Date.now() - cached.at;
         if (age < cacheTtl(cached.identity.status)) {
-            // ⚠ **실패를 캐시로 답할 때는 그 사실을 남긴다.** 안 남기면 "URL을 고쳤는데 왜
-            //   그대로냐"에서 원인이 URL인지 캐시인지 로그로 구분할 수 없다.
             if (cached.identity.status !== 'ok') {
                 const left = Math.ceil((cacheTtl(cached.identity.status) - age) / 60000);
                 logger?.log(`신원: 캐시된 실패를 사용 [${cached.identity.status}]`
                     + ` — ${left}분 뒤 재시도합니다(즉시 다시 시도하려면 창을 리로드하지 말고`
                     + ` URL을 바꾸세요 — URL이 바뀌면 캐시가 무효가 됩니다)`);
             }
-            // ⚠ 캐시된 IP를 쓰지 않는다 — 지금 구한 값으로 덮는다(위 주석 참조).
             return { ...cached.identity, localIp };
         }
     }
 
     const found = await lookupDirectory(url, employeeNo, logger);
     const identity: ClientIdentity = { employeeNo, ...found, localIp };
-    // 실패도 캐시한다 — 안 하면 60초 재연결 폴링마다 사내 URL을 두드린다. 다만 수명이 짧다.
-    // ⚠ IP는 **빈 값으로** 저장한다. 캐시에 굳으면 다음 접속이 옛 주소를 들고 나갈 위험이
-    //   있고(읽는 쪽에서 덮어쓰지만, 저장부터 안 하는 편이 계약이 분명하다), 이 값은 캐시의
-    //   목적(사내 디렉토리 폴링 억제)과 아무 관계가 없다.
     await context.globalState.update(
         CACHE_KEY, { at: Date.now(), url, identity: { ...identity, localIp: '' } } satisfies CacheEntry);
     logger?.log(`신원: 사번 ${employeeNo} · ${found.userName || '이름?'} · ${found.department || '부서?'}`

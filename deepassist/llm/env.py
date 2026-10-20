@@ -84,11 +84,6 @@ def build_agent_env(
 
     needs_key = provider.capabilities.needs_api_key
     if needs_key and not target.api_key:
-        # ⚠ "키가 없다"만 말하면 안 된다. `resolve()`가 `클라 입력 or .env`로 병합하므로
-        #   결과가 비었다는 것은 **양쪽 모두 비었다**는 확정 사실이고, 그 둘을 갈라 말해야
-        #   다음 행동이 정해진다(사용자가 입력을 안 한 것인지, 입력했지만 서버까지 오지
-        #   못한 것인지). 이 정보가 없어서 "키를 입력해도 안 된다"는 신고의 원인을
-        #   좁히지 못한 적이 있다 — 문구를 다시 한 줄로 줄이지 말 것.
         raise MissingCredential(
             f"{provider.label} API Key가 없습니다 "
             f"(클라이언트가 보낸 값: 없음 / 서버 .env: 없음) — "
@@ -98,38 +93,20 @@ def build_agent_env(
     env["ANTHROPIC_BASE_URL"] = spec.base_url
     env["ANTHROPIC_MODEL"] = target.model
     env["ANTHROPIC_SMALL_FAST_MODEL"] = spec.small_model
-    # 로컬/폐쇄망 필수 — 텔레메트리·자동업데이트·비필수 백그라운드 호출 차단.
     env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = spec.disable_nonessential
 
     if spec.mode == AUTH_MODE_BYOK:
-        # 프록시 인증은 커스텀 헤더로 옮긴다. Authorization은 LiteLLM이 소비하고
-        # 업스트림에 전달하지 않으므로, 사용자 키를 거기 실으면 벤더에 도달하지 못한다.
         env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"
-        # ⚠ 이 둘은 **지울 수 없다 — 명시적으로 정한다**(2026-10-11 실측, CLI 2.1.x · SDK 0.2.165).
-        #   ① SDK는 자식 env를 `{**os.environ, **options.env}`로 만든다 — 여기서 `pop`한 키는 main.py가
-        #      `os.environ`에 심은 게이트웨이 키로 되살아난다. 예전 코드는 pop했지만 실제로는 언제나 이 값이 실렸다.
-        #   ② 둘 다 비우면 CLI가 "Not logged in · Please run /login"으로 요청을 거절한다(로그인 없는 계정) —
-        #      로그인한 계정이면 그 OAuth 토큰을 대신 싣는다. 자격증명이 하나는 있어야 한다.
-        #   그래서 운영에서 실제로 나가던 값을 그대로 명시한다: Authorization = 게이트웨이 키(LiteLLM이 소비 —
-        #   x-litellm-api-key와 같은 값이라 프록시 인증이 갈리지 않는다).
         env["ANTHROPIC_AUTH_TOKEN"] = spec.litellm_key
         if needs_key:
-            # 사용자 키 → x-api-key → (forward_llm_provider_auth_headers) 업스트림.
             env["ANTHROPIC_API_KEY"] = target.api_key
         else:
-            # ⚠ 누출 방지의 핵심 — 사용자 벤더 키(세션에 남은 OpenAI 키 등)는 vLLM 요청에 싣지 않는다. 자리는
-            #   서버 소유 게이트웨이 키로 채운다(①②: 비울 수 없다). LiteLLM은 x-api-key를 OpenAI 프로바이더에서만
-            #   업스트림으로 넘긴다(ADR-0002) — 게이트웨이 키는 vLLM으로 가지 않고, 가더라도 벤더 자격증명이 아니다.
             env["ANTHROPIC_API_KEY"] = spec.litellm_key
     else:
-        # legacy — 현행 동작 그대로. 프록시 인증을 두 헤더 모두로 보낸다.
         env["ANTHROPIC_AUTH_TOKEN"] = spec.litellm_key
         env["ANTHROPIC_API_KEY"] = spec.litellm_key
-        # 지우지 않고 비운다 — pop은 부모 os.environ의 값으로 되살아난다(위 byok ①).
         env["ANTHROPIC_CUSTOM_HEADERS"] = ""
 
-    # ⚠ CLAUDE_CONFIG_DIR는 넣지 않는다 — 주면 CLI 설정 파일이 디렉토리 안으로 옮겨가
-    #   기존 설정과 단절된다. config가 import 시점에 제거하므로 base_env에도 없다.
     return env
 
 
@@ -145,6 +122,5 @@ def redact_env(env: dict) -> dict:
         "small_model": env.get("ANTHROPIC_SMALL_FAST_MODEL", ""),
         "auth_token": mask(env.get("ANTHROPIC_AUTH_TOKEN", "")),
         "api_key": mask(env.get("ANTHROPIC_API_KEY", "")),
-        # 헤더는 "이름만" 남긴다 — 값에 프록시 키가 들어 있다.
         "custom_headers": headers.split(":")[0] if headers else "",
     }

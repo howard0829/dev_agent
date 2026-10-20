@@ -119,7 +119,6 @@ def _split_md_by_header_boundary(
         if in_table and not stripped:
             continue
 
-        # ── 테이블 구분선 ──
         if _TABLE_SEP_RE.match(stripped):
             new_col_count = stripped.count('|')
             if in_table and table_header_lines:
@@ -144,7 +143,6 @@ def _split_md_by_header_boundary(
             current_len += len(line) + 1
             continue
 
-        # ── 테이블 데이터 행 ──
         if _TABLE_ROW_RE.match(stripped):
             if not in_table:
                 current_lines.append(line)
@@ -158,7 +156,6 @@ def _split_md_by_header_boundary(
             in_table = False
             table_header_lines.clear()
 
-        # ── 마크다운 헤더 ──
         header_m = _HEADER_RE.match(line)
         if header_m and current_len >= min_chunk_size:
             flush()
@@ -177,7 +174,6 @@ def _split_md_by_header_boundary(
 
     flush()
 
-    # 2차: max_chunk_size 초과 청크를 테이블 행 > 단락 경계로 재분할
     fallback_splitter = RecursiveCharacterTextSplitter(
         chunk_size=max_chunk_size,
         chunk_overlap=200,
@@ -194,7 +190,6 @@ def _split_md_by_header_boundary(
             for i, sub_doc in enumerate(sub_docs):
                 if i > 0 and context:
                     sub_doc.page_content = context + '\n' + sub_doc.page_content
-                # 서브 청크의 실제 텍스트에서 requirement_ids 재추출
                 sub_doc.metadata["requirement_ids"] = sorted(
                     set(_REQ_ID_RE.findall(sub_doc.page_content)) - _REQ_ID_EXCLUDE
                 )
@@ -247,9 +242,6 @@ class MarkdownRAG(BaseRAG):
                 self.term_index = pickle.load(f)
         else:
             self.term_index = {}
-            # doc_meta는 있는데 term_index만 없다 = **이 리포의 빌더가 중간에 멈춘 DB**다
-            # (구축 순서: faiss → bm25 → doc_meta → term_index). 외부 RAG DB는 둘 다 없다.
-            # 폴백으로 검색은 되지만 pinned를 잃은 것이므로, 폴백 뒤에 숨기지 말고 알린다.
             if os.path.exists(self.doc_meta_path):
                 logger.warning(
                     "⚠️ term_index.pkl만 없습니다 — DB 구축이 중단된 흔적입니다(%s). "
@@ -294,7 +286,6 @@ class MarkdownRAG(BaseRAG):
 
         os.makedirs(self.db_store_path, exist_ok=True)
 
-        # atomic write — doc_meta
         _dir = os.path.dirname(self.doc_meta_path) or "."
         _fd, _tmp = tempfile.mkstemp(dir=_dir, prefix=".meta.", suffix=".tmp")
         try:
@@ -316,7 +307,6 @@ class MarkdownRAG(BaseRAG):
                 self.term_index.setdefault(abbr, []).append(doc)
                 self.term_index.setdefault(full_name.upper(), []).append(doc)
 
-        # atomic write — term_index
         _dir = os.path.dirname(self.term_index_path) or "."
         _fd, _tmp = tempfile.mkstemp(dir=_dir, prefix=".term.", suffix=".tmp")
         try:
@@ -391,7 +381,6 @@ class MarkdownRAG(BaseRAG):
         rare_terms = {t for t in query_terms
                       if len(self.term_index.get(t, [])) <= self.TERM_INDEX_MAX_HITS}
 
-        # ── 키워드 직접 매칭 (상위 고정 대상) ──
         pinned: List[Document] = []
         pinned_keys: set = set()
         if rare_terms:
@@ -403,7 +392,6 @@ class MarkdownRAG(BaseRAG):
                         pinned.append(doc)
                         pinned_keys.add(key)
 
-        # 키워드 매칭 상한 적용 (top_k의 절반까지, 초과 시 Reranker로 선별)
         term_limit = min(len(pinned), int(top_k * self.MAX_TERM_RATIO))
         if len(pinned) > term_limit:
             pinned = rerank_documents(query, pinned, term_limit)
@@ -419,21 +407,16 @@ class MarkdownRAG(BaseRAG):
         if not self.ensemble_retriever:
             raise RuntimeError("검색할 DB가 로드되지 않았습니다. build_or_load()를 먼저 호출하세요.")
 
-        # reranker 사용 시 후보를 넓게 가져와서 정제
         fetch_k = top_k * 2 if reranker_active() else top_k
 
         pinned = self._pinned_by_terms(query, top_k) if self.term_index else []
         pinned_keys = {doc.page_content[:150] for doc in pinned}
 
-        # ── Ensemble 검색 (pinned과 중복 제거) ──
-        # BM25와 FAISS **양쪽** 후보 수를 맞춘다. 예전엔 FAISS 쪽 설정이 실제로는 반영되지
-        # 않아(존재하지 않는 속성에 대입) 후보가 8개로 고정돼 있었다 — `BaseRAG.set_k` 참조.
         self.set_k(fetch_k)
         ensemble_results = self.ensemble_retriever.invoke(query)
         ensemble_only = [doc for doc in ensemble_results
                          if doc.page_content[:150] not in pinned_keys]
 
-        # ── Rerank: Ensemble 결과만 대상 ──
         remaining_k = top_k - len(pinned)
         reranked = rerank_documents(query, ensemble_only, remaining_k)
 
