@@ -1,207 +1,155 @@
 # CLAUDE.md
 
-리포 전역 규칙. **도메인 상세는 각 폴더의 스코프 `CLAUDE.md`에 있다** — 여기 없는 내용은 아래 문서 지도를 따라갈 것.
+리포 전역 규칙. **도메인 상세는 각 폴더의 스코프 `CLAUDE.md`에 있다** — 여기 없는 내용은 문서 지도를 따라갈 것.
 
 ## 무엇인가
 
-VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전트 루프를 적용하거나 오픈소스 에이전트를 선택하여 Rapping 하는 방식으로 선택 할 수 있다. 현재는 Claude Agent SDK를 적용 하였다. 
-**DeepAssist**(서버측 오케스트레이션 계층)가 SDK의 `query()` 옵션을 조립하고, 워크스페이스 도구를 WebSocket으로 VSCode 확장에 위임한다.
-LLM API 적용은 추상화 계층을 선택 적용 할 수 있으며, 현재는 LiteLLM을 적용 하였다.
+VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 현재는 Claude Agent SDK를 core agent로 쓰고,
+**DeepAssist**(서버측 오케스트레이션 계층)가 SDK `query()` 옵션을 조립해 워크스페이스 도구를 WebSocket으로
+VSCode 확장에 위임한다. LLM API는 추상화 계층(현재 LiteLLM)을 거친다.
 
 ## 문서 지도
 
-- **[`docs/reading/`](docs/reading/index.html)** — **코드를 실행 순서대로 낭독**하는 입문 가이드 12편(문법 브리지 2 + 흐름 워크스루 8 + 리뷰 체크리스트). 파이썬·TS 문법을 모른다는 전제로 쓰였다 — 아래 문서들이 "왜/무엇"이라면 이쪽은 **"이 줄이 무슨 뜻인가"**. ⚠ 살아있는 문서(인용한 흐름이 바뀌면 같은 커밋에서).
-- **[`docs/design/architecture.md`](docs/design/architecture.md)** — 권위 있는 설계. 코드의 `§N`이 이 문서의 절.
-- **[`docs/adr/`](docs/adr/index.html)** — 결정의 **근거와 기각안**. 되돌리기 어려운 결정 전에 볼 것(뒤집힌 ADR은 지우지 말고 `대체됨` + 후속 링크).
-- **[`docs/concepts/`](docs/concepts/async-bridge-roundtrip.html)** — 흩어진 메커니즘 하나를 서사로("왜 이렇게 동작하나"). 그 영역을 **처음 만지기 전에**.
-- **[`docs/observability/`](docs/observability/turn-summary-barren.html)** — **로그를 어떻게 읽는가**(경고를 본 뒤). 턴이 비었다는 판정(barren) · 끊김 진단 · [**턴이 조용히 죽을 때**](docs/observability/sdk-stream-broken.html)(`sdk_stream_broken` — 답도 오류도 없이 멈추고 이후 무응답으로 보이는 증상). ⚠ 살아있는 문서 — 판정식·문구를 바꾸면 **같은 커밋에서**.
-- **[`docs/module-map.md`](docs/module-map.md)** — 6개 도메인 경계와 계약 카탈로그. 도메인 폴더를 작업 디렉토리로 잡으면 그 스코프 `CLAUDE.md`만 얹힌다.
-- **[`memory/onboarding.html`](memory/onboarding.html)** — 구조·개발환경·query 라이프사이클. ⚠ 살아있는 문서(그 문서 §11 규칙대로 갱신).
-- **[`memory/trouble_shootings/`](memory/trouble_shootings/)** — 도메인별 증상·원인·해결·**교훈**. 한 도메인 작업 전 훑을 것([양식](memory/trouble_shootings/README.md)).
+- [`docs/reading/`](docs/reading/index.html) — 코드를 실행 순서대로 낭독하는 입문 가이드 12편("이 줄이 무슨 뜻인가"). ⚠ 살아있는 문서.
+- [`docs/design/architecture.md`](docs/design/architecture.md) — 권위 있는 설계. 코드의 `§N`이 이 문서의 절.
+- [`docs/adr/`](docs/adr/index.html) — 결정의 근거와 기각안. 뒤집힌 ADR은 지우지 말고 `대체됨` + 후속 링크.
+- [`docs/concepts/`](docs/concepts/async-bridge-roundtrip.html) — 메커니즘 하나를 서사로. 그 영역을 처음 만지기 전에.
+- [`docs/observability/`](docs/observability/turn-summary-barren.html) — 로그 읽는 법(barren 판정 · 끊김 진단 · [`sdk_stream_broken`](docs/observability/sdk-stream-broken.html)). ⚠ 판정식·문구를 바꾸면 같은 커밋에서.
+- [`docs/module-map.md`](docs/module-map.md) — 6개 도메인 경계와 계약 카탈로그.
+- [`memory/onboarding.html`](memory/onboarding.html) — 구조·개발환경·query 라이프사이클. ⚠ 살아있는 문서(§11 규칙대로 갱신).
+- [`memory/trouble_shootings/`](memory/trouble_shootings/README.md) — 도메인별 증상·원인·해결·교훈. 한 도메인 작업 전 훑을 것.
 
 ## 배포 토폴로지
 
 **서버와 클라이언트는 다른 머신이다.** 여러 사용자의 클라이언트가 서버 1대에 동시 접속한다.
-
-- **서버** — Ubuntu 22.04 · Python 3.10+. 이 리포가 띄우는 것은 DeepAssist(8000)뿐이고 LiteLLM(4000)·vLLM(8080)은 리포 밖이다.
-  `start.sh`·health의 `localhost`는 서버 호스트 기준이다.
-- **클라이언트** — Windows/Linux VSCode(vsix 빌드 Node 20+). 파일·셸 도구를 **자기 OS에서** 실행한다.
+- **서버** — Ubuntu 22.04 · Python 3.10+. 이 리포가 띄우는 것은 DeepAssist(8000)뿐, LiteLLM(4000)·vLLM(8080)은 리포 밖.
+  `start.sh`·health의 `localhost`는 서버 호스트 기준.
+- **클라이언트** — Windows/Linux VSCode(vsix 빌드 Node 20+). 파일·셸 도구를 **자기 OS에서** 실행.
 - **연결** — `ws://<서버-IP>:8000`(`DEEPASSIST_HOST=0.0.0.0`, 방화벽 8000 개방).
 
 ## ⚠ 서버 코드 불변식 (서버측을 고칠 때 매번 확인)
 
-**멀티 OS — 서버는 클라이언트 OS를 가정하지 않는다.**
-- 경로를 파싱·정규화하지 말고 **불투명 라벨**로 전달한다(위임 도구 args를 그대로 클라에 위임).
-  Windows `C:\...` / Linux `/home/...`이 함께 온다. 줄바꿈(CRLF/LF)·인코딩 차이에도 주의.
-- 셸 감지·위험명령 차단은 **클라 tool-executor 책임**. 서버는 POSIX 셸을 가정한 명령을 합성하지 않는다.
+**멀티 OS — 서버는 클라 OS를 가정하지 않는다.** 경로는 파싱·정규화하지 않고 **불투명 라벨**로 위임한다
+(Windows `C:\...`와 Linux `/home/...`이 함께 온다 · CRLF/LF · 인코딩). 셸 감지·위험명령 차단은 **클라 tool-executor 책임**.
 
-**다중 클라이언트 — 단일 프로세스·단일 이벤트 루프에 여러 사용자 세션이 함께 탄다.**
-"내 세션 하나"만 생각하고 짜면 남의 세션을 망가뜨린다.
-- **이벤트 루프를 막지 마라.** 동기 CPU/IO는 `asyncio.to_thread`로 offload, **무거운 지연 import도 스레드
-  안에**. 막는 동안 *모든* 클라의 수신 루프·위임 왕복·heartbeat·중지 요청이 함께 멈춘다
-  → `deepassist/tools/CLAUDE.md`
-- **가변 상태는 연결 단위로만.** `Session`/`AsyncBridge`가 소유한다. `deepassist/`에 모듈 수준 가변
-  상태 금지 → `deepassist/CLAUDE.md`
-- **동기화 객체는 `threading` 계열로.** SDK가 MCP handler를 다른 루프/스레드에서 부를 수 있어
-  `asyncio.Lock/Semaphore`는 깨진다.
-- **공유 자원(`AGENT_CWD`·`~/.claude`·rag 캐시)을 세션 소유로 착각하지 마라.** 회수는 **자기 것만**
-  확실한 키로. 한 세션의 중지·끊김이 다른 세션에 영향을 주면 안 된다 → `deepassist/ws/CLAUDE.md`
-- **검증은 실측으로.** 다중 클라 문제는 단일 클라 테스트를 100% 통과한다. 루프 tick 지연을 재고,
-  여러 대를 동시에 붙여 상태 교차를 확인한다.
+**다중 클라이언트 — 단일 프로세스·단일 이벤트 루프에 여러 사용자 세션이 탄다.** "내 세션 하나"만 생각하면 남의 세션을 망가뜨린다.
+- **이벤트 루프를 막지 마라.** 동기 CPU/IO·무거운 지연 import는 `asyncio.to_thread` → `deepassist/tools/CLAUDE.md`
+- **가변 상태는 연결 단위로만**(`Session`/`AsyncBridge`). 모듈 수준 가변 상태 금지 → `deepassist/CLAUDE.md`
+- **동기화 객체는 `threading` 계열.** SDK가 MCP handler를 다른 루프/스레드에서 부를 수 있다.
+- **공유 자원(`AGENT_CWD`·`~/.claude`·rag 캐시)은 세션 소유가 아니다.** 회수는 자기 것만 확실한 키로 → `deepassist/ws/CLAUDE.md`
+- **검증은 실측으로.** 다중 클라 문제는 단일 클라 테스트를 100% 통과한다 — 루프 tick 지연을 재고 여러 대를 동시에 붙인다.
 
-**멀티 에이전트 — 한 세션의 턴 상태는 메인 에이전트와 병렬 서브에이전트가 공유한다.**
-서브에이전트는 같은 세션의 **같은 위임 MCP 서버**를 쓰고, handler는 **누가 불렀는지 모른다**(SDK가
-tool_use에 에이전트 id를 싣지 않는다, §11). "메인 하나가 순서대로 부른다"고 가정하면 서브에이전트가
-도는 순간 틀린다 — 턴 단위로 **세거나·안내를 주입하거나·게이트를 거는** 코드를 만들 때 확인한다:
-- **병렬 호출이 섞여도 틀린 말이 되지 않는 문구인가.** "네가 이미 받았다"는 다른 에이전트의 첫 호출에
-  거짓이 된다 — "지금 받은 이 결과를 쓰라"는 누구에게든 맞다(`tools/delegated._track_search_repeat`).
-- **임계가 교차 호출로 오탐을 만들지 않는가.** 두 서브에이전트가 같은 grep을 한 번씩 하면 "2회 반복"이다.
-  `turn_failed_paths`(없는 경로 반복)도 같은 한계를 갖는다.
-- **호출자 구분이 필요하면 지금은 불가능하다** — 그 전제로 설계하고, 한계를 `tools/CLAUDE.md`에
-  적는다. 되면 좋을 것을 있는 것처럼 짜지 말 것.
+**멀티 에이전트 — 턴 상태는 메인과 병렬 서브에이전트가 공유한다.** 서브에이전트는 같은 위임 MCP 서버를 쓰고
+handler는 **누가 불렀는지 모른다**(§11). 턴 단위로 세거나·안내를 주입하거나·게이트를 거는 코드는 ① 병렬 호출이 섞여도
+문구가 거짓이 되지 않는가("지금 받은 이 결과를 쓰라"는 누구에게든 맞다) ② 임계가 교차 호출로 오탐을 내지 않는가를 확인하고,
+호출자 구분이 필요하면 **지금은 불가능하다**는 전제로 설계해 한계를 `tools/CLAUDE.md`에 적는다.
 
 ## 명령어 · 설치
 
-[`README.md`](README.md) "개발 › 자주 쓰는 명령"에 모아 두었다(설치·기동·문법 검사·테스트·vsix 빌드).
-**`tests/`는 부분 커버리지다** — 네트워크·SDK 없이 도는 순수 계약만 덮으므로, 그 밖의 경로는
-문법 검사와 실측 하네스로 확인한다(특히 다중 클라·이벤트 루프 문제는 테스트로 잡히지 않는다).
-
-**클라이언트 확장은 `deepassist-vscode/`**다. 수정 전 계약 확인·version 상향 규칙은 [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md).
+[`README.md`](README.md) "개발 › 자주 쓰는 명령"(설치·기동·문법 검사·테스트·vsix 빌드). **`tests/`는 부분 커버리지다** —
+네트워크·SDK 없는 순수 계약만 덮으므로 그 밖은 문법 검사와 실측 하네스로 확인한다. 클라이언트 확장은
+`deepassist-vscode/`([`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md)).
 
 ## Git 정책
 
-> ⚠️ **커밋·푸시는 언제나 `main`에만 한다. 사용자가 명시적으로 요청하지 않는 한 브랜치·PR을 만들지 말 것.**
-> (기본 브랜치 보호용 "브랜치 먼저 생성" 관습은 이 저장소에 적용하지 않음 — 단일 사용자 로컬 운용)
-> ⚠ 전제: `.claude/settings.json`의 `worktree.bgIsolation: "none"` — 지우면 백그라운드 세션이 워크트리 브랜치를 만든다.
+> ⚠️ **커밋·푸시는 언제나 `main`에만. 사용자가 명시적으로 요청하지 않는 한 브랜치·PR을 만들지 말 것**(단일 사용자 로컬 운용).
+> 전제: `.claude/settings.json`의 `worktree.bgIsolation: "none"`.
 
 - 커밋 메시지: 제목 `[FIX]/[DIAG]/docs` 등 + 본문 `증상/원인/수정/검증`.
-- 커밋 제외(.gitignore): `.env`·`__pycache__`·`*.pyc`·`deepassist-vscode/node_modules`·`dist`·`*.vsix`.
-  템플릿 `.env.sample`은 추적한다.
+- `.gitignore`: `.env`·`__pycache__`·`*.pyc`·`deepassist-vscode/node_modules`·`dist`·`*.vsix`. `.env.sample`은 추적.
 
 ## 아키텍처 요약
 
-- **SDK는 서버, 워크스페이스 도구는 클라.** SDK 내장 도구를 끄고(`config.DISABLED_BUILTINS`) 같은 책임의 위임 MCP 도구
-  (`tools/delegated.py`)가 `tool_request`/`tool_result`로 클라에 맡긴다. 첨부·활성 파일도 클라 소유다(훅으로는 위임할 수 없다 — §5.2).
-- **요청 경로** — `main.py`(/ws) → `ws/handler.py` → `orchestrator.run()` → `_build_options()`(MCP · skills/plugins · 훅 `hooks.py` ·
-  system_prompt) → `query()` → `_translate()`로 UI 프로토콜 변환.
+- **SDK는 서버, 워크스페이스 도구는 클라.** 내장 도구를 끄고(`config.DISABLED_BUILTINS`) 같은 책임의 위임 MCP 도구
+  (`tools/delegated.py`)가 `tool_request`/`tool_result`로 클라에 맡긴다. 첨부·활성 파일도 클라 소유(§5.2).
+- **요청 경로** — `main.py`(/ws) → `ws/handler.py` → `orchestrator.run()` → `_build_options()` → `query()` → `_translate()`.
 - **브리지** — `ws/bridge.py`(`asyncio.Future`). 위임 handler와 `query()` 루프가 같은 이벤트 루프에서 돈다.
-- **LLM** — SDK → `ANTHROPIC_BASE_URL`(외부 LiteLLM) → vLLM/OpenAI. 자격증명 조립은 `llm/env.py` 한 곳(확산 표 "외부 LiteLLM 접속").
+- **LLM** — SDK → `ANTHROPIC_BASE_URL`(외부 LiteLLM) → vLLM/OpenAI. 자격증명 조립은 `llm/env.py` 한 곳.
 
 상세: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) · [`docs/design/architecture.md`](docs/design/architecture.md).
 
 ## ⚠ 최우선 원칙: 회피·은폐 금지, 근본 원인을 제거한다
 
-**문제가 발생하면 회피하거나 덮어버리지 말고, 반드시 근본 원인을 찾아 제거한다.** 이 원칙은 아래 모든
-규칙에 우선한다. 증상을 사라지게 만드는 것은 문제를 **더 찾기 어려운 곳으로 옮길 뿐**이고, 이 저장소에서
-실제로 반복 발생한 사고다.
+**문제가 생기면 덮지 말고 근본 원인을 찾아 제거한다.** 이 원칙은 아래 모든 규칙에 우선한다. 증상을 없애는 것은 문제를
+더 찾기 어려운 곳으로 옮길 뿐이고, 이 저장소에서 실제로 반복된 사고다.
 
-**금지 — 이런 것들이 "덮어버리기"다:**
-- **기능을 꺼서 증상 없애기.** (실제 사례: 서브에이전트가 결과를 회수 못하자 `ALLOW_SUBAGENTS=0`으로
-  꺼버린 것 → 철회했다. 진짜 원인은 "스폰만 승인하고 회수 도구를 승인하지 않은 것"이었다.)
-- **오류·경고를 삼켜 조용하게 만들기**(로그 하향·`except: pass`). **정상 동작의 부산물임이 입증된
-  것만** 분류해 낮추고(`bridge.is_disconnect()`·`_SDK_TEARDOWN_HINTS`), **미분류 예외는 트레이스백 유지.**
-- **하류 방어 코드로 상류 결함 상쇄하기** — 계약이 흐려지고 다음 사람은 어느 쪽이 옳은지 알 수 없다.
-- **재시도·타임아웃·지연을 늘려 경합 가리기** — 재현율만 낮추는 것은 수정이 아니다.
-- **"원인 불명이지만 이렇게 하니 되더라"** — 왜 되는지 설명할 수 없으면 안 고친 것이다.
+**금지(= 덮어버리기):** 기능을 꺼서 증상 없애기(실제 사례 `ALLOW_SUBAGENTS=0` — 진짜 원인은 회수 도구 미승인) ·
+오류·경고 삼키기(정상 부산물로 **입증된** 것만 분류해 낮추고 미분류 예외는 트레이스백 유지) · 하류 방어로 상류 결함 상쇄 ·
+재시도·타임아웃·지연을 늘려 경합 가리기 · "원인 불명이지만 되더라".
 
 **해야 할 것:**
-1. **재현부터.** 비결정적 증상("가끔", "몇 번 누르면 됨")은 **경합의 지문** — 시행을 반복해 **불량률을
-   수치로** 재라(예: 클릭 1회 5/5 불량 vs 0회 8/8 정상 → 원인 위치가 즉시 좁혀졌다).
-2. **원인을 한 문장으로 쓸 수 있을 때** 고친다. 못 쓰면 아직 모르는 것이다.
-3. **음성 대조(negative control)** — 수정 전 코드에 같은 테스트를 돌려 **불량이 나오는지** 확인한다.
-   판별력이 입증되지 않은 테스트의 "통과"는 무의미하다(가짜 통과 전례 있음).
+1. **재현부터.** 비결정적 증상은 경합의 지문 — 시행을 반복해 **불량률을 수치로** 잰다.
+2. **원인을 한 문장으로 쓸 수 있을 때** 고친다.
+3. **음성 대조** — 수정 전 코드에서 같은 테스트가 **실패하는지** 확인한다(가짜 통과 전례 있음).
 4. **원인·경위·교훈을 남긴다** — `memory/trouble_shootings/<도메인>.md` + 필요 시 `docs/rev_history/`.
-5. **부득이 우회하면 우회임을 명시한다** — docstring(함수 본문 주석은 쓰지 않는다)과 트러블슈팅 로그에 **남은 근본 원인을 함께**
-   기록. 조용히 우회하지 말 것.
+5. **부득이 우회하면 우회임을 명시한다** — docstring과 트러블슈팅 로그에 남은 근본 원인을 함께.
 
-> 같은 문제가 **반복 재발**하면, 다음에 고칠 것은 또 하나의 추측된 원인이 아니라
-> **원인을 판별할 수단**(로그·계측·재현 하네스)이다.
+> 같은 문제가 **반복 재발**하면, 다음에 고칠 것은 또 하나의 추측이 아니라 **원인을 판별할 수단**(로그·계측·재현 하네스)이다.
 
 ## 이 저장소에서 지켜야 할 것들
 
-- **Claude Agent SDK가 core agent다 — 중복 제어 금지.** 에이전트 루프·도구 실행 결정·서브에이전트
-  스폰·계획/재시도처럼 **SDK가 이미 하는 일을 재구현하거나 스트림을 가로채 강제하지 말 것.** 특별한
-  요청이 없으면 DeepAssist의 역할은 둘뿐이다: **①** `query()` 옵션 조립, **②** 클라이언트 흐름 제어(위임
-  왕복·turn 종료 관측·서브에이전트 drain·`_translate`). SDK 동작 변경은 **옵션으로만 유도**한다.
-  상세: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md).
+- **Claude Agent SDK가 core agent다 — 중복 제어 금지.** SDK가 하는 일(에이전트 루프·도구 실행 결정·서브에이전트 스폰·계획/재시도)을
+  재구현하거나 스트림을 가로채 강제하지 말 것. DeepAssist의 역할은 **① `query()` 옵션 조립 ② 클라이언트 흐름 제어**뿐이고,
+  SDK 동작 변경은 **옵션으로만** → [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md).
 - **`deepassist/config.py`가 모든 환경변수의 SSOT.** 값·기본값을 다른 곳에 복제하지 말 것.
-- **`deepassist/protocol.py` 필드명은 확장 `ws-client.ts`의 메시지 타입과 완전 일치**
-  해야 한다. 위임 `tool_name`(`config.CLIENT_TOOL_NAME`)도 확장 `tool-executor`가 기대하는 이름과 일치.
-- **SDK 연동은 런타임 미검증.** 옵션 kwarg명·SDK 메시지 클래스/필드·`@tool` 스키마는 **모듈 머리말·docstring과
-  `architecture.md` §11.2**에 `⚠ 검증(§11)`로 표시(함수 본문에는 주석을 두지 않는다). `_translate()`는 `type(msg).__name__`+`getattr`로 방어 처리 — 이 패턴을 유지.
-- **SDK 의존 모듈은 지연 import**(`_build_options()` 내부). SDK 미설치 시에도 서버가 부팅되고
-  `user_message`에서만 `sdk_missing`을 반환하기 위함 — 최상단으로 끌어올리지 말 것.
-- **언어 컨벤션**: docstring·주석·UI 메시지·프롬프트는 **한국어**, 코드 식별자는 **영어**(PEP 8).
-- **함수 본문에는 주석을 두지 않는다**(2026-10-19 전면 제거). 구현을 택한 이유·장애 경위·외부 계약 가정은
-  **모듈 머리말·docstring·스코프 `CLAUDE.md`·`memory/trouble_shootings/`** 에 적는다(SSOT 한 곳 — 중복 금지).
-  린터 pragma(`# noqa`·`# type: ignore`)와 테스트가 잘라 읽는 마커(`# >>> *-BEGIN`)는 주석이 아니라 계약이므로 예외다.
-- **문체**: 영어 용어를 억지로 한글로 옮기지 말고(통용되는 용어는 원어·관용 표기 그대로), 한국어 학술 논문의
-  서술체를 참고해 간결한 논문체로 쓴다 — 번역투·과장·장식어 등 AI스러운 문장을 피한다.
+- **`deepassist/protocol.py` 필드명은 확장 `ws-client.ts`와 완전 일치.** 위임 `tool_name`(`config.CLIENT_TOOL_NAME`)도 확장 `tool-executor`와 일치.
+- **SDK 연동은 런타임 미검증.** 옵션 kwarg·SDK 메시지 필드·`@tool` 스키마 가정은 **모듈 머리말·docstring과 `architecture.md` §11.2**에
+  `⚠ 검증(§11)`로 표시. `_translate()`는 `type(msg).__name__`+`getattr`로 방어 처리 — 이 패턴 유지.
+- **SDK 의존 모듈은 지연 import**(`_build_options()` 내부) — SDK 미설치 시에도 서버가 부팅돼야 한다.
+- **언어**: docstring·UI 메시지·프롬프트는 **한국어**, 식별자는 **영어**(PEP 8). 영어 용어는 억지로 옮기지 않고 간결한 논문체로 쓴다.
+- **함수 본문에는 주석을 두지 않는다**(2026-10-19 전면 제거). 근거·장애 경위·외부 계약 가정은 **모듈 머리말·docstring·스코프
+  `CLAUDE.md`·`memory/trouble_shootings/`** 에 한 곳만(중복 금지). 린터 pragma(`# noqa`·`# type: ignore`)와 테스트가 잘라 읽는
+  마커(`# >>> *-BEGIN`)는 계약이므로 예외.
 
 ## 변경 시 확산(ripple) 확인 — 필수 절차
 
-**어느 한 곳을 바꾸면, 그 값/계약이 참조되는 다른 모든 곳을 함께 확인·수정한다.** 한쪽만 고치면 다른
-파일·다른 OS·클라이언트에서 조용히 깨진다. 변경 후 `python -m py_compile ...`·`bash -n ...`로 재확인.
+**한 곳을 바꾸면 그 값/계약을 참조하는 모든 곳을 함께 고친다.** 한쪽만 고치면 다른 파일·다른 OS·클라에서 조용히 깨진다.
+변경 후 `python -m py_compile ...`·`bash -n ...`. 값·계약은 **SSOT 한 곳**에 두고, 부득이 복제한 값은 이 표에 등재한다.
 
 | 바꾸는 것 | 함께 확인/수정할 곳 |
 |---|---|
-| **포트**(8000·4000·8080) | `.env(.sample)` · `start.sh`(8000) · `config.py` · `README.md`·`CLAUDE.md` · **클라 `gtas.serverUrl`** · **`.env`의 `GTAS_SERVER_URL`**(아래 행) · 외부 LiteLLM(4000)·vLLM(8080) 실행 설정 |
-| **클라가 접속할 서버 주소**(`GTAS_SERVER_URL`) | `.env(.sample)` → `build_client.sh` → esbuild define → `extension.ts`. **확장 소스에 하드코딩 금지.** ⚠ `.env.sample`에 현재 배포 IP가 들어 있다 — **배포 서버가 바뀌면 여기부터**. ⚠ **값이 비면 게시를 거부한다**(`--allow-no-url`로만 강행) — 주소가 안 구워진 vsix는 빌드가 성공하고 증상은 **받은 사람 PC에서만** 난다(2026-09-14). 판정 SSOT `URLGUARD-BEGIN~END`(`tests/test_client_url_guard.py`). 우선순위·재빌드 규칙: [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "기본 서버 주소는 빌드 시점에" |
-| **접속 사용자 신원**(사번·이름·부서·내부IP / `GTAS_DIRECTORY_URL`) | 조회·파싱은 **전부 클라**(`util/identity.ts`), 서버는 업그레이드 헤더 6개를 로그로만 남긴다. ⚠ **한 세트**: 헤더 이름(`ws-client.ts` `setIdentity` ↔ `ws/handler.py` `_IDENTITY_HEADERS` — 1글자만 달라도 조용히 미보고) · 길이 상한 120(`tests/test_client_identity.py`) · 거절 close **4401**(`handler.identity_rejection` ↔ `ws-client.ts` `IDENTITY_REQUIRED_CLOSE_CODE`, `tests/test_identity_gate.py`). URL은 빌드 주입 — 바꾸면 재빌드·재배포. ⚠ 인증이 아니라 관측 라벨이다(`docs/design/auth-and-analytics.md` §2.2(e)). 다만 `DEEPASSIST_REQUIRE_IDENTITY=1`(기본)이면 사번 없는 접속을 거절한다 — 기준은 사번 유무 하나. 상세: [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "신원은 클라가 만들고" · [`deepassist/ws/CLAUDE.md`](deepassist/ws/CLAUDE.md) 접속 게이트·접속 로그 |
-| **클라 egress HTTP**(사내 CA·프록시) | **SSOT는 `deepassist-vscode/src/util/http-dispatcher.ts`** — CA 조립을 웹 도구와 신원 조회가 공유하되 **프록시는 공유하지 않는다**(웹=인터넷, 신원=사내 직접). 복제하면 한쪽만 고쳐도 오류 없이 "조회 실패"로만 보인다. 클라 전용 변경이므로 version 상향 필수. 전체 규칙(전역 dispatcher 누수·스킴별 프록시·타임아웃 밖 조립): [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "egress HTTP는 한 곳에서" |
-| **클라 배포·자동 업데이트**(`DEEPASSIST_CLIENT_DIST_DIR`) | 게시 `build_client.sh` → 서빙 `main.py` `/api/client/*` → 판정 `client_dist.read_manifest`(SSOT — 매니페스트는 **신뢰 경계 밖**) → 통지 `session_init.client_update`(**필드 추가만**). ⚠ **게시 순서와 원자성이 계약이다**(`.part`에 쓰고 mv → 매니페스트 교체 → 예전 vsix 정리) — `PUBLISH-BEGIN~END` 마커를 `tests/test_client_publish.py`가 잘라내 실행하므로 지우지 말 것. ⚠ `_read_manifest_safely()`가 시간 상한·예외 격리 — 부가 기능이 `session_init`을 막으면 안 된다. ⚠ **`package.json` version을 안 올리면 아무에게도 알림이 가지 않는다.** 클라측 규칙: [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "`version`은 이제 **배포 조건**이다" · 결정 `docs/adr/0008-server-hosted-client-update.html` · 점검 `docs/ops/client-update-test.html` |
-| **SDK stdout 프레임 상한 · 스트림 파손 관측** | `.env(.sample)` → `config.py`(값·근거 SSOT) → `orchestrator` · `ws/session.py` · `tools/__init__.py`. ⚠ **상한을 올리는 것은 완화이지 수정이 아니다.** 노브 셋·판정 절차: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) "SDK stdout 프레임에는 상한이 있다" |
-| **오류를 사용자에게 보이는 방식**(`MT.ERROR`) | `orchestrator._ERROR_HINTS`(**순서가 곧 우선순위**) → `MT.ERROR` → 클라 `extension.ts` → webview 오류 카드. ⚠ **토스트만으로 끝내지 말 것**(2026-09-03: 턴이 죽었는데 대화에 흔적이 0). 클라 변경이므로 version 상향 필수. 규칙: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) "오류는 **사용자에게 도달**해야 한다" · [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "오류는 대화에 남긴다" |
-| **WS keepalive · 끊김 처리** | 계층이 셋(uvicorn PING · 앱 ping · 도구 heartbeat)이고 **끊기면 그 턴이 취소된다** — 상세는 [`deepassist/ws/CLAUDE.md`](deepassist/ws/CLAUDE.md) "keepalive는 3계층" · [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "재연결 상태머신" |
-| **세션 기록의 클라 보존**(`DEEPASSIST_TRANSCRIPT_*` · `sdk_transcript_*`) | `config.py` → `transcript_sync.py`(동기화 SSOT) · `transcript_restore.py`(복원) · `ws/registry.py`(퇴거) → `ws/handler.py` · `ws/session.py` → `protocol.py` ↔ 클라 `ws-client.ts` · `src/transcript/`. ⚠ **한 세트**: 퇴거 close **4409**(`ws/registry.EVICT_CLOSE_CODE` ↔ `ws-client.ts` `EVICTED_CLOSE_CODE`) · 복원 SDK 하한(`transcript_restore._SDK_MIN_FOR_RESTORE` ↔ `requirements.txt`, `tests/test_transcript_restore.py`). ⚠ 필드는 추가만. 노브는 기본 켬(`0`이 롤백 — 운영 `.env`에 남은 `=0` 줄이 이긴다). ⚠ 기동 정리는 `AGENT_CWD`의 CLI 프로젝트 디렉토리에 있는 uuid 세션을 주인과 무관하게 지운다 — 거기서 손으로 `claude`를 돌리지 말 것. 대화 목록 UI는 지금 꺼져 있다(클라 `src/features.ts`). 클라 변경이면 version 상향. 상세: [`deepassist/ws/CLAUDE.md`](deepassist/ws/CLAUDE.md) "세션 기록 동기화·복원의 배선" · [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "세션 기록은 클라가 보존한다" · [설계](docs/design/client-owned-transcript.html) |
-| **채팅으로 가는 메시지 종류**(서버→확장→webview) | 확장 `transcript-buffer.ts`의 **분류표** + `webview/chat/main.js`의 `dispatch()`. ⚠ 분류표에 없으면 live로는 보이는데 **탭을 닫았다 열면 안 보인다**(버퍼가 종류마다 한 번 경고). 타임라인에 남는지·라이브 패널만 갱신하는지를 정해야 한다. 클라 변경이므로 version 상향 필수. 규칙: [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "채팅 표면은 하나, 대화의 사본은 버퍼" |
-| **WS 메시지 필드**(`protocol.py`) | 확장 `ws-client.ts`의 타입 + 확장 src. **1글자만 달라도 조용히 무시/오동작** |
-| **워크스페이스 도구 추가/삭제** | **`tools/registry.py`가 SSOT — 항목 추가만으로 `config.DELEGATED_TOOLS`·`DISABLED_BUILTINS`·`CLIENT_TOOL_NAME`·`delegated.py`·`allowed_tools`가 파생된다.** 손으로 맞출 곳은 `prompts.py` 도구 지침뿐. ⚠ `CLIENT_TOOL_NAME`은 클라 `tool-executor`가 기대하는 이름과 일치해야 한다. 상세: [`deepassist/tools/CLAUDE.md`](deepassist/tools/CLAUDE.md) "도구 추가/삭제" |
-| **위임 도구의 범위 인자 · 상한**(`DEEPASSIST_READ_MAX_LINES`·`GREP_MAX_MATCHES`·`GLOB_MAX_LIMIT`) | **선언·상한·지침이 한 세트**(ADR-0010): `tools/registry.py`(스키마) → `delegated._clamp_range_args`(상한, 값은 `config.py`) → `prompts.py` + `orchestrator._ERROR_HINTS`(`tests/test_tool_range_args.py`). ⚠ 인자를 바꾸면 별칭 표 `delegated._BUILTIN_ARG_ALIASES`도 함께. ⚠ `read` 결과 헤더는 클라 문구이자 서버 계약(`_read_continuation_hint`) — 같은 커밋에서. ⚠ 지침으로 읽는 양을 줄이는 것은 완화다(ADR-0009). 상세: [`deepassist/tools/CLAUDE.md`](deepassist/tools/CLAUDE.md) "범위 인자" |
-| **웹 도구**(`web_search`·`web_fetch`) | `registry.py`(`shadows_builtin`) + `prompts.py`(근거 우선순위) + **클라 `tool-executor.ts`**. ⚠ **모든 웹 egress는 폐쇄망 서버가 아니라 클라 PC에서** — 프록시·SSRF 거부는 클라 책임. 클라 변경이므로 version 상향 필수. 상세: [`deepassist/tools/CLAUDE.md`](deepassist/tools/CLAUDE.md) "웹 도구" · [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "egress HTTP는 한 곳에서" |
-| **서브에이전트**(`DEEPASSIST_ALLOW_SUBAGENTS`·`_SUBAGENT_*_TOOLS`) | `config.py` → `subagent.py`(관측·라이프사이클) → `orchestrator`(`_translate`의 `task_*` 분기 · `_end_gate`) + `prompts.py` + `turn_summary`. ⚠ 완료는 `task_notification`으로 돌아와 모델을 다시 깨운다 — 첫 ResultMessage에서 프로세스를 닫지 말 것(`TaskList`/`TaskOutput`은 에이전트를 보지 못한다). ⚠ **한 세트**: SDK 하한(`requirements.txt` ↔ `subagent._SDK_MIN_FOR_BG_NOTIFICATIONS`, `tests/test_sdk_version_gate.py`). ⚠ 스폰 ack 판정은 `is_background_ack` 한 곳. 상세: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) · [개념](docs/concepts/subagent-spawn-vs-harvest.html) · 트러블슈팅 orchestration |
-| **실행 중 추가 지시**(`DEEPASSIST_STEER*` · `user_steer`/`steer_status`) | `config.py` → `steer.py`(채널·lifecycle tap·SDK 하한 SSOT) → `ws/handler.py`(광고·수신·중지 시 동기 close) · `orchestrator`(입력 스트림·`transport=`·게이트 `steer`·`finish_turn.steers`) · `hooks.py`(1회 발화) · `turn_summary` → `protocol.py` ↔ 클라 `ws-client.ts` · `chat-controller.ts` · `transcript-buffer.ts`(분류표) · `webview/chat`(`test/chat-steer.test.js`). ⚠ 전달은 CLI 큐가 한다 — 서버에서 끼워 넣지 말 것(ADR-0015). ⚠ lifecycle 프레임은 최상위 `type`이라 SDK 파서가 버린다 — `_translate`가 아니라 `steer.build_tap_transport`에서 받는다. ⚠ 게이트 판정과 `close` 사이에 `await`를 넣지 말 것(메시지 유실). ⚠ 한 세트: SDK 하한(`steer._SDK_MIN_FOR_STEER` ↔ `requirements.txt`, `tests/test_sdk_version_gate.py`). SDK·CLI를 올리면 `tools/harness/steer_phase0.py`. 기본 꺼짐(`0`이 롤백 — 광고가 사라지면 클라는 종전대로 잠긴다). 클라 변경이면 version 상향. 상세: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) `steer.py` · [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "실행 중 추가 지시" · 설계 [`docs/design/mid-turn-steering.html`](docs/design/mid-turn-steering.html) · ADR-0015 |
-| **스킬**(`DEEPASSIST_SKILLS_DIR`·`DEEPASSIST_SKILLS`·`DEEPASSIST_SESSION_SKILLS_ROOT`·`USER_SKILL_MAX_*`·`skills_sync`) | `config.py`(상한은 `_fit_user_skill_frame`이 WS 프레임 안으로) → `skills.py`(카탈로그·사용자 스킬 규칙·세션 사본 SSOT) → `main.py`(`build_catalog`) → `ws/handler.py` · `ws/skills_sync.py`(`UserSkills`) → `orchestrator`(`_skill_rejection`·`_plugins_option`) · `hooks.py` ↔ 클라 `ws-client.ts` · `src/skills/` · `webview/chat`·`webview/settings`. ⚠ `setting_sources=[]` 유지 — 스킬은 `plugins`로, 고른 턴에만(ADR-0014). ⚠ **복제 한 세트**: 스킬 id 형식 세 곳(`tests/test_skill_id_pair.py`) · 사용자 스킬 규칙 사본 `src/skills/skill-rules.ts` + 공용 말뭉치(`tests/test_skill_rules_pair.py`). ⚠ 같은 `SESSION_SKILLS_ROOT`를 인스턴스끼리 공유하지 말 것. `DEEPASSIST_SKILLS` 목록형·빈 값은 내장 스킬 노출도 바꾼다. SDK·CLI를 올리면 `tools/harness/skills_phase0.py`. 클라 변경이면 version 상향. 상세: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) `skills.py`·`hooks.py` · [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "스킬" · [운영](docs/ops/default-skills.html) |
-| **모델 선택지 목록**(`OPENAI_MODELS`·`VLLM_MODELS`) | `.env(.sample)` → `config.py` → `llm/providers.py`의 `env_models()` → `ui_meta()` → session_init → 클라 설정 패널. 클라 변경이므로 version 상향 필수. 규칙(빈 목록이 UI를 가른다·`default_model`은 목록 안·따옴표): [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) "모델·엔드포인트·키가 정해지는 경로" ③ |
-| **모델 이름 체인** | **네임스페이스는 LiteLLM `model_name` 하나다**(ADR-0004). ⚠ LiteLLM 안쪽의 `litellm_params.model` == vLLM `--served-model-name` 일치는 **리포 밖 `config.yaml` 소관**이라 UI 목록에 뜨는지로만 확인된다. 상세: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) "모델·엔드포인트·키가 정해지는 경로" ④ |
-| **외부 LiteLLM 접속**(`ANTHROPIC_BASE_URL`·`DEEPASSIST_LITELLM_KEY`·`DEEPASSIST_AUTH_MODE`) | **조립은 `llm/env.py`의 `build_agent_env()` 한 곳**(`main.py`의 `os.environ.setdefault`는 안전망일 뿐 — **값 규칙을 복제하지 말 것**). ⚠ `byok`(기본값)는 리포 밖 LiteLLM `config.yaml`을 전제로 하고, 깨지면 **"연결 테스트는 통과하는데 에이전트만 인증 실패"**로 나온다. 상세: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) "모델·엔드포인트·키가 정해지는 경로" ⑤ |
-| **RAG `top_k`** | **SSOT는 `rag/config.py`의 `DEFAULT_TOP_K`.** ⚠ **`deepassist/tools/registry.py`의 `rag_search` `extra_kwargs`에만 리터럴로 복제**돼 있다(모듈 정의 시점에 값이 필요한데 거기서 rag를 import하면 부팅이 langchain에 묶인다) — **둘 다** 고칠 것(`tests/test_rag_config.py`가 고정). 상세: [`rag/CLAUDE.md`](rag/CLAUDE.md) "top_k · 후보 수" |
-| **RAG 임베딩·리랭커**(`EMBEDDING_URL`·`EMBEDDING_MODEL`·`RERANKER_URL`·`RERANKER_MODEL`) | **SSOT는 `rag/config.py`**(deepassist/config.py 아님 — `rag/`는 자기완결 재사용 패키지) → `rag/base.py` → `rag/search.py` → `tools/knowledge.py`. ⚠ **API Key 노브는 따로 없다 — 게이트웨이 키 `DEEPASSIST_LITELLM_KEY`를 `tools/knowledge.py`의 `_rag_api_key()`가 호출 단위로 주입한다**(ADR-0012). 사용자 프로바이더 키를 쓰지 말 것 — vLLM 패널엔 키 입력란이 없어 문서 검색이 죽는다(2026-09-16). ⚠ **임베딩 모델을 바꾸면 벡터 DB 재구축 필수.** ⚠ **리랭커는 기본 비활성**(2026-10-05) — 끄려면 `.env`에 **빈 값 줄을 남길 것**(줄 삭제·주석 처리 시 `start.sh`가 export한 옛 값이 살아남아 "비웠는데 호출된다"). 상세: [`rag/CLAUDE.md`](rag/CLAUDE.md) "임베딩·리랭커" |
-| **`CLAUDE_CONFIG_DIR`**(SDK 설정/기록 디렉토리) | **env 노브 없음 — `.env`·`main.py`·`options.env` 어디에도 넣지 말 것.** 주면 CLI 설정 파일이 옮겨가 기존 설정과 단절된다. `config._pin_claude_config_dir()`가 import 시점에 상속값을 제거한다. 경위: `memory/trouble_shootings/core-infra.md` · [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) `config.py` 항목 |
-| **LLM 프로바이더**(`DEEPASSIST_DEFAULT_PROVIDER`·`OPENAI_*`·`VLLM_BASE_URL`) | **`llm/registry.py`가 SSOT** → session_init → 클라 설정 패널(`capabilities`로 그려지므로 **vsix 재배포 불필요**). **값 해석은 `llm/base.py`의 `resolve()` 한 곳.** ⚠ **`OPENAI_API_KEY`는 webview로 내려간다** — 다중 사용자 서버에서는 `.env`를 비울 것. 상세: [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) "모델·엔드포인트·키가 정해지는 경로" ①② |
-| **클라 LLM 설정 저장소**(프로바이더별) | **칸을 프로바이더끼리 공유하지 말 것**(ADR-0005 — 공유가 "vLLM 값이 OpenAI에 남는" 신고의 원인이었다). 모델 `gtas.providerConfigs` · 키 `deepassist.apiKeys`(키체인). `package.json` 설정 스키마 변경이므로 **version 상향 필수**. 상세: [`deepassist-vscode/CLAUDE.md`](deepassist-vscode/CLAUDE.md) "LLM 설정은 프로바이더 단위다" |
-| **서버 코드 일반** | 위 **"서버 코드 불변식"**(멀티 OS · 이벤트 루프 · 모듈 전역 상태 · 회수 범위) 전체 |
-
-원칙: 값·계약은 **SSOT 한 곳**(코드 또는 `.env`)에 두고 나머지는 그곳을 참조. 부득이 복제한 값은 이
-표에 등재해 드리프트를 막는다.
+| **포트**(8000·4000·8080) | `.env(.sample)` · `start.sh` · `config.py` · `README.md`·`CLAUDE.md` · 클라 `gtas.serverUrl` · `GTAS_SERVER_URL` · 외부 LiteLLM·vLLM 실행 설정 |
+| **클라가 접속할 서버 주소**(`GTAS_SERVER_URL`) | `.env(.sample)` → `build_client.sh` → esbuild define → `extension.ts`. 소스 하드코딩 금지. ⚠ 값이 비면 게시를 거부한다(`--allow-no-url`로만 강행) — 판정 SSOT `URLGUARD-BEGIN~END`(`tests/test_client_url_guard.py`). 상세: `deepassist-vscode/CLAUDE.md` "기본 서버 주소는 빌드 시점에" |
+| **접속 사용자 신원**(사번·이름·부서·내부IP / `GTAS_DIRECTORY_URL`) | 조회·파싱은 전부 클라(`util/identity.ts`), 서버는 헤더 6개를 로그로만. ⚠ 한 세트: 헤더 이름(`ws-client.ts` `setIdentity` ↔ `ws/handler.py` `_IDENTITY_HEADERS`) · 길이 상한 120 · 거절 close 4401(`tests/test_identity_gate.py`). 인증이 아니라 관측 라벨(`docs/design/auth-and-analytics.md` §2.2(e)); `DEEPASSIST_REQUIRE_IDENTITY=1`(기본)이면 사번 없는 접속만 거절. 상세: `deepassist-vscode/CLAUDE.md` "신원은 클라가 만들고" · `deepassist/ws/CLAUDE.md` |
+| **클라 egress HTTP**(사내 CA·프록시) | SSOT `deepassist-vscode/src/util/http-dispatcher.ts` — CA 조립은 웹 도구와 신원 조회가 공유, **프록시는 공유하지 않는다**(웹=인터넷, 신원=사내 직접). version 상향. 상세: `deepassist-vscode/CLAUDE.md` "egress HTTP는 한 곳에서" |
+| **클라 배포·자동 업데이트**(`DEEPASSIST_CLIENT_DIST_DIR`) | 게시 `build_client.sh` → 서빙 `main.py` `/api/client/*` → 판정 `client_dist.read_manifest`(매니페스트는 신뢰 경계 밖) → 통지 `session_init.client_update`(필드 추가만). ⚠ 게시 순서·원자성이 계약(`PUBLISH-BEGIN~END`를 `tests/test_client_publish.py`가 실행). ⚠ `package.json` version을 안 올리면 아무에게도 알림이 안 간다. 상세: `deepassist-vscode/CLAUDE.md` "`version`은 배포 조건" · ADR-0008 · `docs/ops/client-update-test.html` |
+| **SDK stdout 프레임 상한 · 스트림 파손 관측** | `.env(.sample)` → `config.py`(SSOT) → `orchestrator` · `ws/session.py` · `tools/__init__.py`. ⚠ 상한을 올리는 것은 완화다. 상세: `deepassist/CLAUDE.md` "SDK stdout 프레임에는 상한이 있다" |
+| **오류를 사용자에게 보이는 방식**(`MT.ERROR`) | `orchestrator._ERROR_HINTS`(순서가 우선순위) → `MT.ERROR` → 클라 `extension.ts` → webview 오류 카드. ⚠ 토스트만으로 끝내지 말 것. version 상향. 상세: `deepassist/CLAUDE.md` "오류는 사용자에게 도달해야 한다" · `deepassist-vscode/CLAUDE.md` "오류는 대화에 남긴다" |
+| **WS keepalive · 끊김 처리** | 계층 셋(uvicorn PING · 앱 ping · 도구 heartbeat), 끊기면 그 턴이 취소된다 — `deepassist/ws/CLAUDE.md` "keepalive는 3계층" · `deepassist-vscode/CLAUDE.md` "재연결 상태머신" |
+| **세션 기록의 클라 보존**(`DEEPASSIST_TRANSCRIPT_*` · `sdk_transcript_*`) | `config.py` → `transcript_sync.py` · `transcript_restore.py` · `ws/registry.py` → `ws/handler.py` · `ws/session.py` → `protocol.py` ↔ 클라 `ws-client.ts` · `src/transcript/`. ⚠ 한 세트: 퇴거 close 4409(`ws/registry.EVICT_CLOSE_CODE` ↔ `EVICTED_CLOSE_CODE`) · 복원 SDK 하한(`transcript_restore._SDK_MIN_FOR_RESTORE` ↔ `requirements.txt`). 필드는 추가만 · 노브 기본 켬(`0`이 롤백). ⚠ 기동 정리는 `AGENT_CWD`의 uuid 세션을 주인과 무관하게 지운다 — 거기서 손으로 `claude`를 돌리지 말 것. 상세: `deepassist/ws/CLAUDE.md` · `deepassist-vscode/CLAUDE.md` "세션 기록은 클라가 보존한다" · `docs/design/client-owned-transcript.html` |
+| **채팅으로 가는 메시지 종류**(서버→확장→webview) | 확장 `transcript-buffer.ts` 분류표 + `webview/chat/main.js` `dispatch()`. ⚠ 분류표에 없으면 live로는 보이는데 탭을 닫았다 열면 안 보인다. version 상향. 상세: `deepassist-vscode/CLAUDE.md` "채팅 표면은 하나" |
+| **WS 메시지 필드**(`protocol.py`) | 확장 `ws-client.ts` 타입 + 확장 src. 1글자만 달라도 조용히 무시/오동작 |
+| **워크스페이스 도구 추가/삭제** | **`tools/registry.py`가 SSOT** — `config.DELEGATED_TOOLS`·`DISABLED_BUILTINS`·`CLIENT_TOOL_NAME`·`delegated.py`·`allowed_tools`가 파생. 손으로 맞출 곳은 `prompts.py` 지침뿐. 상세: `deepassist/tools/CLAUDE.md` "도구 추가/삭제" |
+| **위임 도구의 범위 인자 · 상한**(`DEEPASSIST_READ_MAX_LINES`·`GREP_MAX_MATCHES`·`GLOB_MAX_LIMIT`) | 선언·상한·지침이 한 세트(ADR-0010): `tools/registry.py` → `delegated._clamp_range_args`(값은 `config.py`) → `prompts.py` + `orchestrator._ERROR_HINTS`(`tests/test_tool_range_args.py`) + 별칭 표 `_BUILTIN_ARG_ALIASES`. `read` 결과 헤더는 클라 문구이자 서버 계약(`_read_continuation_hint`). 상세: `deepassist/tools/CLAUDE.md` "범위 인자" |
+| **웹 도구**(`web_search`·`web_fetch`) | `registry.py`(`shadows_builtin`) + `prompts.py` + 클라 `tool-executor.ts`. ⚠ 모든 웹 egress는 클라 PC에서. version 상향. 상세: `deepassist/tools/CLAUDE.md` "웹 도구" |
+| **서브에이전트**(`DEEPASSIST_ALLOW_SUBAGENTS`·`_SUBAGENT_*_TOOLS`) | `config.py` → `subagent.py` → `orchestrator`(`task_*` 분기 · `_end_gate`) + `prompts.py` + `turn_summary`. ⚠ 완료는 `task_notification`으로 돌아온다 — 첫 ResultMessage에서 프로세스를 닫지 말 것. 한 세트: SDK 하한(`requirements.txt` ↔ `subagent._SDK_MIN_FOR_BG_NOTIFICATIONS`). 상세: `deepassist/CLAUDE.md` · `docs/concepts/subagent-spawn-vs-harvest.html` |
+| **실행 중 추가 지시**(`DEEPASSIST_STEER*` · `user_steer`/`steer_status`) | `config.py` → `steer.py`(SSOT) → `ws/handler.py` · `orchestrator` · `hooks.py` · `turn_summary` → `protocol.py` ↔ 클라 `ws-client.ts` · `chat-controller.ts` · `transcript-buffer.ts` · `webview/chat`. ⚠ 전달은 CLI 큐가 한다(ADR-0015) · lifecycle 프레임은 `steer.build_tap_transport`가 받는다 · 게이트 판정과 `close` 사이에 `await` 금지. 한 세트: SDK 하한(`steer._SDK_MIN_FOR_STEER` ↔ `requirements.txt`). 기본 꺼짐. 상세: `deepassist/CLAUDE.md` `steer.py` · `deepassist-vscode/CLAUDE.md` "실행 중 추가 지시" · `docs/design/mid-turn-steering.html` |
+| **스킬**(`DEEPASSIST_SKILLS_DIR`·`DEEPASSIST_SKILLS`·`DEEPASSIST_SESSION_SKILLS_ROOT`·`USER_SKILL_MAX_*`·`skills_sync`) | `config.py` → `skills.py`(SSOT) → `main.py` → `ws/handler.py` · `ws/skills_sync.py` → `orchestrator` · `hooks.py` ↔ 클라 `ws-client.ts` · `src/skills/` · `webview/`. ⚠ `setting_sources=[]` 유지 — 스킬은 `plugins`로 고른 턴에만(ADR-0014). 복제 한 세트: 스킬 id 형식(`tests/test_skill_id_pair.py`) · 사용자 스킬 규칙(`src/skills/skill-rules.ts`, `tests/test_skill_rules_pair.py`). 상세: `deepassist/CLAUDE.md` `skills.py` · `deepassist-vscode/CLAUDE.md` "스킬" · `docs/ops/default-skills.html` |
+| **모델 선택지 목록**(`OPENAI_MODELS`·`VLLM_MODELS`) | `.env(.sample)` → `config.py` → `llm/providers.py` `env_models()` → `ui_meta()` → session_init → 클라 설정 패널. 상세: `deepassist/CLAUDE.md` "모델·엔드포인트·키" ③ |
+| **모델 이름 체인** | 네임스페이스는 LiteLLM `model_name` 하나(ADR-0004). `litellm_params.model` == vLLM `--served-model-name`은 리포 밖 `config.yaml` 소관. 상세: 같은 절 ④ |
+| **외부 LiteLLM 접속**(`ANTHROPIC_BASE_URL`·`DEEPASSIST_LITELLM_KEY`·`DEEPASSIST_AUTH_MODE`) | 조립은 `llm/env.py` `build_agent_env()` 한 곳(`main.py`의 `setdefault`는 안전망). ⚠ `byok`(기본)는 리포 밖 LiteLLM `config.yaml` 전제 — 깨지면 "연결 테스트는 통과하는데 에이전트만 인증 실패". 상세: 같은 절 ⑤ |
+| **RAG `top_k`** | SSOT `rag/config.py` `DEFAULT_TOP_K`. ⚠ `deepassist/tools/registry.py`의 `rag_search` `extra_kwargs`에 리터럴 복제 — 둘 다(`tests/test_rag_config.py`). 상세: `rag/CLAUDE.md` |
+| **RAG 임베딩·리랭커**(`EMBEDDING_*`·`RERANKER_*`) | SSOT `rag/config.py` → `rag/base.py` → `rag/search.py` → `tools/knowledge.py`. 키는 게이트웨이 키 `DEEPASSIST_LITELLM_KEY`를 `_rag_api_key()`가 호출 단위로(ADR-0012). ⚠ 임베딩 모델 변경 = DB 재구축 · 리랭커 기본 비활성(끄려면 `.env`에 빈 값 줄을 남길 것). 상세: `rag/CLAUDE.md` |
+| **`CLAUDE_CONFIG_DIR`** | env 노브 없음 — `.env`·`main.py`·`options.env` 어디에도 넣지 말 것(`config._pin_claude_config_dir()`가 상속값 제거). 경위: `memory/trouble_shootings/core-infra.md` |
+| **LLM 프로바이더**(`DEEPASSIST_DEFAULT_PROVIDER`·`OPENAI_*`·`VLLM_BASE_URL`) | `llm/registry.py`가 SSOT → session_init → 클라 설정 패널(`capabilities`로 그려져 vsix 재배포 불필요). 값 해석은 `llm/base.py` `resolve()` 한 곳. ⚠ `OPENAI_API_KEY`는 webview로 내려간다 — 다중 사용자 서버에서는 `.env`를 비울 것. 상세: 같은 절 ①② |
+| **클라 LLM 설정 저장소** | 칸을 프로바이더끼리 공유하지 말 것(ADR-0005). 모델 `gtas.providerConfigs` · 키 `deepassist.apiKeys`. version 상향. 상세: `deepassist-vscode/CLAUDE.md` "LLM 설정은 프로바이더 단위다" |
+| **서버 코드 일반** | 위 "서버 코드 불변식" 전체 |
 
 ## 구현 후 회귀 점검 — 커밋 전 마지막 단계
 
-**동작 확인으로 끝내지 말고 "무엇을 깨뜨렸을 수 있는가"를 훑는다.** 해당되는 줄만 본다.
+**동작 확인으로 끝내지 말고 "무엇을 깨뜨렸을 수 있는가"를 훑는다.**
+- 종료·정리 경로에 추가 → 마지막 통지(`agent_complete`)를 막지 않는가
+- 버퍼·배치·비동기 → 이벤트 순서 역전 · 버퍼에 갇혀 안 나가는 경로
+- 와이어 계약 변경 → 구버전 클라가 종전대로 도는가(필드는 추가만)
+- 턴/세션 상태 추가 → `begin_turn`에서 비울지를 근거로 답할 수 있는가 · 서브에이전트의 병렬 호출이 섞여도 맞는가
+- 방어 코드 손댐 → 그게 실제로 불리는가("있다" ≠ "동작한다")
+- 표시 변경 → 같은 데이터의 다른 표면(복사·요약 카드)이 함께 깨지지 않는가
+- 테스트 추가 → 수정 전 코드에서 실패하는가(음성 대조)
 
-- **종료·정리 경로에 추가** → 그것이 마지막 통지(`agent_complete`)를 막지 않는가
-- **버퍼·배치·비동기** → 이벤트 순서 역전 · 버퍼에 갇혀 안 나가는 경로
-- **와이어 계약 변경** → 구버전 클라가 종전대로 도는가(필드는 **추가만**)
-- **턴/세션 상태 추가** → `begin_turn`에서 비울지 말지를 근거로 답할 수 있는가 · **서브에이전트의
-  병렬 호출이 섞여도 맞는가**(위 "멀티 에이전트" 불변식 — handler는 호출자를 모른다)
-- **방어 코드 손댐** → 그게 실제로 불리는가(**"있다" ≠ "동작한다"**)
-- **표시 변경** → 같은 데이터의 다른 표면(복사·요약 카드)이 함께 깨지지 않는가
-- **테스트 추가** → 수정 전 코드에서 실패하는가(**음성 대조**)
-
-고치지 않기로 한 것은 커밋 `검증` 절에 **미확인으로 명시**한다 — "확인 못 했다"와 "문제없다"는 다르다.
-
-⚠ **문서에 코드 줄번호(`file.py:123`)를 쓰지 말 것 — 심볼 이름으로 가리킨다.** 리팩터링 한 번에
-전부 어긋나고, 일괄 치환으로 고치면 서로 다른 항목이 같은 번호로 수렴해 **더 틀린 문서**가 된다
-(2026-08-16에 실제로 그랬다). 심볼은 grep으로 즉시 찾히고 드리프트하지 않는다.
+고치지 않기로 한 것은 커밋 `검증` 절에 **미확인으로 명시**한다. ⚠ **문서에 코드 줄번호를 쓰지 말 것** — 심볼 이름으로 가리킨다.
 
 ## RAG · MCP
 
-- **문서 RAG(서버직접)**: `rag/`(재사용·자기완결)를 `tools/knowledge.py`가 위임 없이 호출,
-  `mcp__knowledge__rag_search` 하나로 노출. **마크다운 문서 전용 — 코드 RAG는 폐기됐다**(소스코드는
-  위임 도구 glob/grep/read로 클라 워크스페이스에서 확인).
-  임베딩·리랭커는 **OpenAI 호환 원격 엔드포인트**(기본 구성은 LiteLLM 게이트웨이)이고, API Key는
-  **게이트웨이 키(`DEEPASSIST_LITELLM_KEY`)를 호출 단위로** 주입한다(ADR-0012) — 사용자 프로바이더
-  키가 아니고, 캐시된 인스턴스에 키를 굽지도 말 것(위 확산 표 참조).
-  → [`rag/CLAUDE.md`](rag/CLAUDE.md) · [`deepassist/tools/CLAUDE.md`](deepassist/tools/CLAUDE.md)
-- **외부 MCP**: `.env`의 `DEEPASSIST_MCP_SERVERS`(JSON)를 orchestrator가 SDK `mcp_servers`에 병합.
-  → [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md)
+- **문서 RAG(서버직접)**: `rag/`(자기완결)를 `tools/knowledge.py`가 위임 없이 호출, `mcp__knowledge__rag_search` 하나로 노출.
+  마크다운 전용 — 코드 RAG는 폐기(소스는 위임 도구로 클라 워크스페이스에서). → [`rag/CLAUDE.md`](rag/CLAUDE.md) · [`deepassist/tools/CLAUDE.md`](deepassist/tools/CLAUDE.md)
+- **외부 MCP**: `.env`의 `DEEPASSIST_MCP_SERVERS`(JSON)를 orchestrator가 SDK `mcp_servers`에 병합. → [`deepassist/CLAUDE.md`](deepassist/CLAUDE.md)
