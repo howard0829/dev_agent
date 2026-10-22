@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>개념 — 스킬 한 턴은 어떻게 모델에 닿는가</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480;
+    --ok:#1a7f37; --ok-bg:#E7F1E9;
+    --warn:#9a6700; --warn-bg:#FFF8C5;
+    --risk:#cf222e; --risk-bg:#FFEBE9;
+    --note:#1F6480; --note-bg:#DDF4FF;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:960px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA;
+      --ok:#68B584; --ok-bg:#153026;
+      --warn:#D8A54A; --warn-bg:#2E2611;
+      --risk:#E5726B; --risk-bg:#331A1A;
+      --note:#57B0CB; --note-bg:#12303B;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,2.8rem) clamp(1rem,4vw,2rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.3rem;margin-bottom:1.8rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.5rem,3.4vw,2.1rem);line-height:1.15;margin:.45rem 0 .5rem;
+    letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  .lede{color:var(--muted);max-width:70ch;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.26rem .6rem;
+    border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.2rem;margin:2.4rem 0 .8rem;padding-left:.6rem;
+    border-left:4px solid var(--accent);font-weight:700;scroll-margin-top:1rem}
+  h3{font-size:1rem;margin:1.6rem 0 .5rem;font-weight:650}
+  p,li{max-width:78ch}
+  .muted{color:var(--muted)}
+  code{background:var(--code-bg);padding:.1em .38em;border-radius:4px;
+    font-family:var(--font-mono);font-size:.88em}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
+    padding:.85rem 1rem;overflow-x:auto;font-size:.84rem;line-height:1.55}
+  pre code{background:none;padding:0;font-size:1em}
+  pre.diagram{line-height:1.35;font-size:.8rem}
+  table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  .box{border-left:4px solid;padding:.7rem .9rem;margin:1.1rem 0;border-radius:6px;font-size:.94rem}
+  .box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+  .box.note{background:var(--note-bg);border-color:var(--note)}
+  .box.warn{background:var(--warn-bg);border-color:var(--warn)}
+  .box.risk{background:var(--risk-bg);border-color:var(--risk)}
+  .box.ok{background:var(--ok-bg);border-color:var(--ok)}
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:.9rem 1.1rem;margin-bottom:2rem;box-shadow:var(--shadow)}
+  nav.toc ol{list-style:none;margin:.4rem 0 0;padding:0;display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem}
+  nav.toc li{font-size:.9rem;max-width:none}
+  nav.toc a{display:flex;gap:.5rem;text-decoration:none;color:var(--text);padding:.15rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.5em}
+  .card{background:var(--surface);border:1px solid var(--border);
+    border-radius:10px;padding:.9rem 1.1rem;margin:.9rem 0;box-shadow:var(--shadow)}
+  .card h3{margin-top:0}
+  .keyline{font-family:var(--font-mono);font-size:.86rem;color:var(--accent-strong);font-weight:650}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
+    color:var(--faint);font-size:.84rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">Concepts · 개념 설명</span>
+  <h1>스킬 한 턴은 어떻게 모델에 닿는가</h1>
+  <p class="lede">스킬은 사용자가 채팅 입력창에서 <code>/</code>로 고른 <b>메시지 한 턴에만</b> 적용되는 작업 지시서다.
+  DeepAssist는 <code>SKILL.md</code> 본문을 직접 프롬프트에 넣지 않는다. 서버는 그 턴에만 SDK <code>plugins</code> 옵션으로
+  스킬 폴더를 넘기고 프롬프트 맨 앞에 <code>/스킬id</code>를 붙인다. 본문을 펼쳐 모델에게 보내는 일은 Claude CLI가 한다.
+  이 문서는 클라에서 고른 칩이 서버를 거쳐 모델 메시지가 되기까지를 코드와 함께 따라간다.</p>
+  <div class="meta">
+    <span class="tag">작성 <b>2026-10-21 · 1e72814</b></span>
+    <span class="tag">대상 <b>스킬 코드를 처음 만지는 사람</b></span>
+    <span class="tag">코드 <b>deepassist/skills.py · orchestrator.py · webview/chat/main.js · src/skills/</b></span>
+    <span class="tag">근거 <b>ADR-0014 · design/skills-ui.html</b></span>
+  </div>
+</header>
+
+<div class="note box">
+  <p><b>한 문장 요약.</b> 서버가 스킬 턴에 더하는 것은 <code>plugins</code> 키 하나와 프롬프트 0번 위치의 <code>/id</code> 접두뿐이고,
+  시스템 프롬프트는 바뀌지 않으며, 스킬 본문은 CLI의 슬래시 디스패치가 <code>$ARGUMENTS</code>를 치환해 사용자 메시지로 만든다.</p>
+</div>
+
+<nav class="toc">
+  <b>목차</b>
+  <ol>
+    <li><a href="#overview"><span class="n">1</span>두 출처와 네 가지 결정</a></li>
+    <li><a href="#flow"><span class="n">2</span>한 턴의 전체 흐름</a></li>
+    <li><a href="#catalog"><span class="n">3</span>스킬 파일과 서버 카탈로그</a></li>
+    <li><a href="#client"><span class="n">4</span>클라 — 팝업 · 칩 · 전송</a></li>
+    <li><a href="#server"><span class="n">5</span>서버 — 검증과 plugins 옵션</a></li>
+    <li><a href="#prompt"><span class="n">6</span>프롬프트 조립</a></li>
+    <li><a href="#sync"><span class="n">7</span>내 스킬 동기화</a></li>
+    <li><a href="#rules"><span class="n">8</span>운영 주의점 · 불변식 · 테스트</a></li>
+  </ol>
+</nav>
+
+<h2 id="overview">1. 두 출처와 네 가지 결정</h2>
+
+<table>
+  <tr><th>구분</th><th>기본 스킬</th><th>내 스킬</th></tr>
+  <tr><td>원본 위치</td><td>서버 <code>DEEPASSIST_SKILLS_DIR</code>(기본 리포 <code>skills/</code>, 출고 0개)</td><td>사용자 PC <code>gtas.skillsDir</code>(기본 <code>~/.deepassist/skills</code>)</td></tr>
+  <tr><td>관리 주체</td><td>운영자</td><td>사용자</td></tr>
+  <tr><td>스킬 id</td><td><code>deepassist:&lt;디렉토리 이름&gt;</code></td><td><code>mine:&lt;이름&gt;</code></td></tr>
+  <tr><td>서버 쪽 사본</td><td>없음(폴더를 그대로 플러그인으로 쓴다)</td><td><code>&lt;SESSION_SKILLS_ROOT&gt;/&lt;연결 id&gt;/v&lt;n&gt;/</code></td></tr>
+  <tr><td>켜는 조건</td><td>폴더에 스킬이 있을 때</td><td><code>DEEPASSIST_SESSION_SKILLS_ROOT</code>를 채웠을 때(기본 꺼짐)</td></tr>
+  <tr><td>도입</td><td>클라 v1.0.38(1단계)</td><td>클라 v1.1.0(2단계)</td></tr>
+</table>
+
+<p>핵심 결정은 <a href="../adr/0014-skills-plugins-per-turn.html">ADR-0014</a>에 있다.</p>
+<ol>
+  <li><b>로드 경로는 <code>plugins</code>다.</b> <code>setting_sources=[]</code>는 그대로 둔다. 이 설정을 열면 서버의
+    <code>~/.claude/settings.json</code> env가 LLM 접속을 덮던 2026-08-01 사고가 재발한다.</li>
+  <li><b><code>plugins</code>는 스킬을 고른 턴에만, 그 스킬의 플러그인 하나만 싣는다.</b> 스킬 없는 턴은 옵션 dict에 키 자체가 없어
+    LLM 요청이 기능 도입 전과 같다.</li>
+  <li><b>카탈로그는 서버 스캔으로만 만든다.</b> CLI <code>init.skills</code>를 쓰면 CLI 내장 스킬 16개가 섞인다. 내장 스킬은 현상
+    유지하고 <code>/</code> 팝업에 노출하지 않는다.</li>
+  <li><b>검증은 서버가 먼저 한다.</b> 형식이 틀리거나 목록에 없는 id는 LLM 요청 없이 <code>skill_unknown</code> 오류와 빈 턴 하나로 닫는다.</li>
+</ol>
+
+<h2 id="flow">2. 한 턴의 전체 흐름</h2>
+
+<pre class="diagram">
+ webview          ┌──────────────────────────────────────────────┐
+                  │ 스킬 선택 → 칩                                 │
+                  │ user_message { prompt, skill: 'deepassist:x' } │
+                  └──────────────────────┬───────────────────────┘
+ 확장 호스트       ┌──────────────────────▼───────────────────────┐
+                  │ ChatController → WSClient.sendPrompt          │
+                  │ auto 메시지면 skill을 버린다                    │
+                  └──────────────────────┬───────────────────────┘
+ 서버 run()       ┌──────────────────────▼───────────────────────┐    ┌──────────────────┐
+                  │ _skill_rejection                              ├───►│ skill_unknown     │
+                  │ 형식 · 카탈로그 · 동기화 상태 검사               │실패 │ 빈 턴 · LLM 요청 0 │
+                  └──────────────────────┬───────────────────────┘    └──────────────────┘
+ 서버             ┌──────────────────────▼───────────────────────┐
+                  │ _build_options: plugins 키 하나 추가            │
+                  └──────────────────────┬───────────────────────┘
+ 서버             ┌──────────────────────▼───────────────────────┐
+                  │ _augment_prompt: 0번 위치에 '/deepassist:x '   │
+                  └──────────────────────┬───────────────────────┘
+ Claude CLI       ┌──────────────────────▼───────────────────────┐
+                  │ 슬래시 디스패치: Base directory + SKILL.md 본문 │
+                  │ $ARGUMENTS ← 토큰 뒤의 모든 글                   │
+                  └──────────────────────────────────────────────┘
+</pre>
+
+<p>앞의 세 단계는 사용자의 선택을 서버까지 옮기고 검증한다. 서버가 더하는 것은 넷째·다섯째 단계의 <code>plugins</code> 키와
+<code>/id</code> 접두뿐이고, 스킬 본문을 모델 메시지로 펼치는 것은 CLI다.</p>
+
+<h2 id="catalog">3. 스킬 파일과 서버 카탈로그</h2>
+
+<p>두 출처 모두 <b>플러그인 레이아웃</b> 폴더 하나다. <code>plugin.json</code>의 <code>name</code>이 스킬 id의 네임스페이스가 되고,
+디렉토리 이름이 id의 뒷부분이 된다.</p>
+
+<pre><code>skills/                          # DEEPASSIST_SKILLS_DIR
+├── .claude-plugin/plugin.json   # {"name": "deepassist"}
+└── skills/
+    └── review/SKILL.md          # id = deepassist:review</code></pre>
+
+<p><code>SKILL.md</code>는 frontmatter와 본문으로 나뉜다. 아래는 클라가 "새 스킬"로 만드는 템플릿(<code>skill-folder.ts</code>의
+<code>template</code>)이다. 본문의 <code>$ARGUMENTS</code> 자리에 칩 뒤에 쓴 입력이 들어간다.</p>
+
+<pre><code>---
+name: review
+description: 이 스킬이 하는 일을 한 줄로 — / 목록에 보인다
+argument-hint: "[인자 설명]"
+disable-model-invocation: true
+---
+# 도구는 위임 도구 이름으로 지시한다(mcp__deepassist__read · grep · glob · bash …).
+# 같은 폴더의 다른 파일은 서버에 가지 않는다 — 필요한 내용은 이 파일에 직접 넣는다.
+
+$ARGUMENTS</code></pre>
+
+<p>카탈로그는 <code>deepassist/skills.py</code>의 <code>scan_plugin</code>이 만든다. 오류인 스킬은 목록에서 빠지고, 경고는 싣되 사유를
+남긴다. 가장 중요한 검사는 frontmatter <code>name</code>과 디렉토리 이름의 일치다. CLI는 디렉토리 이름으로 id를 싣기 때문에
+둘이 다르면 같은 스킬이 두 이름으로 불린다.</p>
+
+<pre><code># deepassist/skills.py — scan_plugin (발췌)
+sid = f"{namespace}:{entry}"
+if not NAME_RE.match(entry):            # ^[a-z0-9][a-z0-9-]{0,47}$
+    errors.append(f"{entry}: 디렉토리 이름이 규칙(...)에 맞지 않는다")
+    continue
+...
+fm, _body = parsed
+name = fm.get("name", "").strip() or entry
+if name != entry:
+    errors.append(f"{entry}: frontmatter name({name!r})이 디렉토리 이름과 다르다 — "
+                  f"CLI는 디렉토리 이름을 id로 싣는다")
+    continue
+desc = " ".join(fm.get("description", "").split())
+if len(desc) &gt; DESC_MAX:               # 200자
+    desc = desc[:DESC_MAX - 1] + "…"</code></pre>
+
+<table>
+  <tr><th>항목</th><th>등급</th><th>결과</th></tr>
+  <tr><td><code>plugin.json</code> 없음 · <code>name</code> 불일치</td><td>오류</td><td>CLI에 플러그인을 넘기지 않는다(<code>plugin_ok=False</code>)</td></tr>
+  <tr><td>디렉토리 이름 규칙 위반</td><td>오류</td><td>소문자·숫자·하이픈, 48자 이내</td></tr>
+  <tr><td>frontmatter 없음 · <code>name</code> 불일치</td><td>오류</td><td>카탈로그에서 빠진다</td></tr>
+  <tr><td><code>description</code> 없음 · 200자 초과</td><td>경고</td><td>초과분은 잘린다</td></tr>
+  <tr><td><code>SKILL.md</code> 64KB 초과</td><td>경고</td><td>컨텍스트 창을 누른다</td></tr>
+  <tr><td>스킬 200개 초과</td><td>경고</td><td>나머지는 읽지 않는다</td></tr>
+</table>
+
+<p><code>SkillCatalog</code>는 <code>main.py</code>의 <code>app.state</code>가 소유하고 스캔 결과를 불변 스냅샷으로 통째 교체한다.
+<code>refresh()</code>는 mtime과 크기가 바뀐 때만 다시 읽으며, 파일 IO가 있어 <code>asyncio.to_thread</code>로 부른다. 접속할 때마다
+<code>ws/handler.py</code>가 재스캔을 걸고 결과를 <code>session_init</code>에 싣는다. 재기동 없이 다음 접속부터 새 스킬이 보이는 이유다.</p>
+
+<pre><code># deepassist/ws/handler.py — session_init 조립 (발췌)
+manifest, _ = await asyncio.gather(_read_manifest_safely(), _refresh_skills_safely(self.skills))
+init_payload["skills"] = [m.wire() for m in self.skills.snapshot()]
+init_payload["config"]["user_skills"] = session.user_skills is not None
+if session.user_skills is not None:
+    init_payload["config"]["user_skill_limits"] = {
+        "max_bytes": session.user_skills.max_bytes, "max_count": session.user_skills.max_count}</code></pre>
+
+<p>와이어로 나가는 항목은 <code>SkillMeta.wire()</code>의 다섯 필드뿐이다. 본문은 클라로 내려가지 않는다. <code>skills</code> 키는
+기능이 꺼져 있어도 <code>[]</code>로 언제나 싣는다. 클라는 이 키가 없으면 구버전 서버로 본다.</p>
+
+<pre><code>def wire(self) -&gt; dict:
+    return {"id": self.id, "name": self.name, "description": self.description,
+            "argument_hint": self.argument_hint, "source": self.source}</code></pre>
+
+<p>배포 전 점검은 SDK 없이 도는 명령 하나로 한다: <code>python -m deepassist.skills check [DIR]</code>.</p>
+
+<h2 id="client">4. 클라 — 팝업 · 칩 · 전송</h2>
+
+<p>클라가 서버로 보내는 것은 <code>user_message</code>의 <code>skill</code> 필드 하나뿐이다. 흐름은 webview(<code>webview/chat/main.js</code>)
+→ <code>ChatController</code> → <code>WSClient</code> 순서다.</p>
+
+<h3>4.1 카탈로그 수신</h3>
+<p>확장은 <code>session_init</code>을 그대로 webview로 넘긴다. webview는 id 접두가 <code>deepassist:</code>·<code>mine:</code>인 항목만 남긴다.
+서버가 실수로 CLI 내장 스킬을 실어도 화면에 보이지 않게 하려는 것이다.</p>
+<pre><code>// webview/chat/main.js
+const SKILL_ID_RE = /^(deepassist|mine):[a-z0-9][a-z0-9-]{0,47}$/;   // 서버와 복제 — tests/test_skill_id_pair.py
+
+skillCatalog = payload &amp;&amp; Array.isArray(payload.skills) ? payload.skills.filter(isSkillItem) : null;
+userSkillsAccepted = !!(payload &amp;&amp; payload.config &amp;&amp; payload.config.user_skills === true);
+skillSyncResult = null;</code></pre>
+
+<h3>4.2 <code>/</code> 팝업</h3>
+<p><code>updatePopup</code>은 입력이 <code>/</code>로 시작하고 커서가 첫 토큰 안에 있을 때만 연다. 토큰에 두 번째 <code>/</code>가 있으면 닫는다.
+그래서 <code>/home/a.py 고쳐줘</code> 같은 경로 입력은 예전처럼 평문으로 나간다. 후보는 이름 접두 일치, 이름 포함, 설명 포함 순으로 정렬한다.</p>
+<pre><code>function updatePopup() {
+    const ta = $('prompt-input');
+    const v = ta.value;
+    if (chip || skillCatalog === null || ta.disabled || turnRunning || !v.startsWith('/')) {
+        popup.suppressed = null;
+        closePopup();
+        return;
+    }
+    const ws = v.search(/\s/);
+    const tokenEnd = ws === -1 ? v.length : ws;
+    const caret = ta.selectionStart;
+    const token = v.slice(1, tokenEnd);
+    if (caret &lt; 1 || caret &gt; tokenEnd || token.includes('/') || popup.suppressed === token) {
+        closePopup();
+        return;
+    }
+    // … rank 0: 이름이 q로 시작 · 1: 이름에 q 포함 · 2: 설명에 q 포함
+}</code></pre>
+
+<p>키 처리는 <code>handleSkillKey</code>가 기존 Enter 경로보다 먼저 본다. 순서를 바꾸면 안 된다.</p>
+<ol>
+  <li>팝업이 열려 있고 IME 조합 중이면 아무것도 하지 않는다. 한글 조합 확정의 Enter가 선택이나 전송을 일으키지 않게 하려는 것이다.</li>
+  <li>고를 행이 있으면 ↑↓·Enter·Tab·Esc를 처리한다. 행이 없으면 Esc만 받는다.</li>
+  <li>팝업이 닫힌 채 칩이 있고 커서가 맨 앞이면 Backspace가 칩을 <code>/이름</code> 텍스트로 되돌린다.</li>
+  <li>그 밖은 기존 경로다. 카탈로그가 비어 있으면 Enter를 가로채지 않는다.</li>
+</ol>
+
+<h3>4.3 칩</h3>
+<p>항목을 고르면 <code>/토큰</code>을 지우고 칩을 첫 줄 앞에 앉힌다. 칩 폭만큼 <code>text-indent</code>를 주어 첫 줄만 비운다.
+칩 아래 줄에는 설명과 <code>argument-hint</code>가 보이고 placeholder도 인자 힌트로 바뀐다.</p>
+<pre><code>function selectSkill(i) {
+    const s = popup.items[i];
+    if (!s) return;
+    const ta = $('prompt-input');
+    ta.value = ta.value.slice(popup.tokenEnd).replace(/^ /, '');
+    closePopup();
+    setChip(s);
+    ta.focus();
+    ta.setSelectionRange(0, 0);
+    resizeInput();
+}</code></pre>
+
+<p>칩을 지금 쓸 수 있는지는 <code>chipAvailability</code> 하나가 판정한다. 기다리면 풀리는 상태(동기화 중)와 기다려도 안 풀리는 상태를
+문구로 구분한다.</p>
+<pre><code>function chipAvailability(id) {
+    if (skillCatalog &amp;&amp; skillCatalog.some((s) =&gt; s.id === id)) return { ok: true };
+    if (skillCatalog === null) return { ok: false, reason: '서버 버전이 스킬을 지원하지 않습니다' };
+    if (id.startsWith('deepassist:')) return { ok: false, reason: '서버에서 제거된 스킬입니다' };
+    if (!userSkillsAccepted) return { ok: false, reason: '이 서버는 내 스킬을 받지 않습니다' };
+    if (!skillSyncResult) return { ok: false, reason: '동기화 중…', waiting: true };
+    const err = (skillSyncResult.errors || []).find((x) =&gt; 'mine:' + x.name === id);
+    if (err) return { ok: false, reason: '거부: ' + err.reason };
+    return { ok: false, reason: '내 스킬 폴더에 없습니다' };
+}</code></pre>
+
+<h3>4.4 전송</h3>
+<p><code>send()</code>는 칩을 쓸 수 없으면 칩을 흔들고 사유만 보여 준다. 본문이 비어도 칩만 있으면 보낼 수 있다. 입력창과 칩은
+<code>submitPrompt</code>가 성공했을 때만 비운다.</p>
+<pre><code>function send() {
+    const input = $('prompt-input');
+    const prompt = input.value.trim();
+    // … (실행 중 추가 지시 분기 생략)
+    if (!prompt &amp;&amp; !chip) return;
+    if (chip) {
+        const av = chipAvailability(chip.id);
+        if (!av.ok) { nudgeChip(av.reason); return; }
+    }
+    closePopup();
+    if (!submitPrompt(prompt, currentMode, false, chip ? chip.id : undefined)) return;
+    input.value = '';
+    setChip(null);
+    resizeInput();
+}
+
+function submitPrompt(prompt, mode, auto, skill, settles) {
+    // … 연결·복원 중이면 false
+    beginTurn(prompt, mode, undefined, !!auto, skill);
+    const msg = { type: 'user_message', prompt, app: currentApp, mode };
+    if (auto) msg.auto = true;
+    if (skill) msg.skill = skill;
+    vscode.postMessage(msg);
+    return true;
+}</code></pre>
+
+<h3>4.5 확장의 중계</h3>
+<p><code>ChatController</code>는 <code>skill</code>을 문자열일 때만 받고, 원본 메시지가 <code>auto: true</code>면 버린다. 자동 이어가기가
+스킬을 다시 돌리면 위임 도구의 부수효과가 반복되기 때문이다(ADR-0007). 이어서 대화 버퍼에 스킬과 함께 기록하고 <code>WSClient.sendPrompt</code>로 넘긴다.</p>
+<pre><code>// src/providers/chat-controller.ts — webview 메시지 분기
+case 'user_message': {
+    const auto = msg.auto === true &amp;&amp; this.pendingAuto !== null;
+    const skill = msg.auto !== true &amp;&amp; typeof msg.skill === 'string' &amp;&amp; msg.skill ? msg.skill : undefined;
+    const sent = this._sendUserPrompt(String(msg.prompt || ''), mode, msg.app || this.currentApp, { auto, skill });
+    // …
+}
+
+// _sendUserPrompt
+this.buffer.recordUser(prompt, mode, auto, skill);
+const sent = this.wsClient.sendPrompt(prompt, app, workspace, os, mode,
+    [...this.attachedPaths], null, this.attachedSnippets.map((s) =&gt; ({ ...s })),
+    turn, auto, ...(skill ? [skill] : [])) !== false;</code></pre>
+
+<p><code>WSClient</code>는 <code>skill</code>을 값이 있을 때만 payload에 싣는다. 스킬 없는 메시지는 기능 도입 전과 같다.</p>
+<pre><code>// src/connection/ws-client.ts — sendPrompt
+const message: WSMessage = {
+    type: 'user_message',
+    payload: {
+        prompt, app, workspace, os, mode,
+        provider_config: providerConfig,
+        attached_paths: attachedPaths,
+        attached_snippets: attachedSnippets,
+        ...(typeof clientTurn === 'number' ? { client_turn: clientTurn } : {}),
+        ...(auto ? { auto: true } : {}),
+        ...(skill ? { skill } : {}),
+    },
+};</code></pre>
+
+<p>사용자 말풍선에는 <code>/이름</code>과 <code>기본</code> 또는 <code>내 스킬</code> 배지가 붙는다. 배지는 카탈로그를 보지 않고 id 접두만으로
+만든다(<code>skillBadge</code>). 그래서 탭을 다시 열어 재생할 때와 live로 볼 때 똑같이 보인다.</p>
+
+<h2 id="server">5. 서버 — 검증과 <code>plugins</code> 옵션</h2>
+
+<h3>5.1 payload에서 <code>turn_skill</code>로</h3>
+<pre><code># deepassist/ws/session.py — update_from_user_message
+sk = payload.get("skill")
+self.turn_skill = None if sk is None or sk == "" else (sk if isinstance(sk, str) else repr(sk))</code></pre>
+<p><code>turn_skill_plugin</code>은 <code>begin_turn()</code>이 매 턴 비운다. 그래서 검증을 통과한 그 턴에만 값이 있다.</p>
+
+<h3>5.2 검증 — <code>_skill_rejection</code></h3>
+<p><code>run()</code>의 바깥 <code>try</code> 안에서 부른다. 밖에서 부르면 조회 예외가 종료 통지 없이 턴을 죽인다. 거절되면
+<code>skill_unknown</code> 오류를 보내고 <code>finish_turn()</code>으로 빈 턴을 한 번 닫는다. 이 경로에서는 LLM 요청이 나가지 않는다.</p>
+<pre><code># deepassist/orchestrator.py — run() 앞부분
+session.begin_turn()
+try:
+    if session.turn_skill is not None:
+        reason = _skill_rejection(session)
+        if reason is not None:
+            logger.warning("스킬 거절 — %s", reason)
+            await session.send(MT.ERROR, {"code": "skill_unknown", "message": reason})
+            await self.finish_turn(session, result_payload)
+            return
+    options = self._build_options(session)
+    full_prompt = self._augment_prompt(session, prompt)
+    ...</code></pre>
+
+<pre><code>_SKILL_ID_RE = re.compile(r"^(deepassist|mine):[a-z0-9][a-z0-9-]{0,47}$")
+
+def _skill_rejection(session) -&gt; str | None:
+    sid = session.turn_skill
+    if not _SKILL_ID_RE.match(sid):
+        return f"스킬 이름 형식이 맞지 않습니다: {shown}"
+    catalog = getattr(session, "skill_catalog", None)
+    if catalog is None or not catalog.enabled:
+        return "이 서버에서는 스킬 기능이 꺼져 있습니다."
+    if sid.startswith("mine:"):
+        us = getattr(session, "user_skills", None)
+        if us is None:
+            return "이 서버는 내 스킬을 받지 않습니다."
+        if us.dir is None:
+            return "내 스킬 동기화가 아직 끝나지 않았습니다 — 잠시 뒤 다시 보내세요."
+        if not us.has(sid):
+            return f"내 스킬에 없는 스킬입니다: /{shown} — ..."
+        session.turn_skill_plugin = us.pin()      # 그 순간의 버전을 턴 수명 동안 고정
+        return None
+    path = catalog.plugin_path()
+    if not catalog.has(sid) or path is None:
+        return f"서버에 없는 스킬입니다: /{shown} — 운영자가 바꿨을 수 있습니다. ..."
+    session.turn_skill_plugin = path
+    return None</code></pre>
+<p>형식 검사 덕분에 칩 경로로는 CLI 내장 스킬(<code>code-review</code> 등)을 실행할 수 없다. 칩 없이 평문으로 친
+<code>/code-review</code>는 예전처럼 CLI가 직접 처리한다.</p>
+
+<h3>5.3 옵션 조립 — <code>_build_options</code></h3>
+<pre><code># deepassist/orchestrator.py — _build_options (발췌)
+guide = f"{DEEPASSIST_IDENTITY}\n\n{DEEPASSIST_TOOL_GUIDE}\n\n{note}"
+opts = dict(
+    model=model,
+    system_prompt={"type": "preset", "preset": "claude_code", "append": guide},
+    disallowed_tools=disabled_builtins,
+    allowed_tools=allowed,
+    mcp_servers=mcp_servers,
+    permission_mode=config.PERMISSION_MODE,
+    skills=config.skills_option(),        # DEEPASSIST_SKILLS — 기본 "all"
+    setting_sources=[],                   # 지우지 말 것 (2026-08-01)
+    env=agent_env,
+    ...
+)
+plugins = _plugins_option(session)
+if plugins is not None:
+    opts["plugins"] = plugins
+turn_note = INTERRUPTED_TURN_NOTE if (session.turn_skill_plugin and session.restored_interrupted) else None
+hooks = build_hooks(approval_gate=bool(config.APPROVAL_TOOLS), prompt_context=turn_note)</code></pre>
+
+<pre><code>def _plugins_option(session) -&gt; list[dict] | None:
+    path = getattr(session, "turn_skill_plugin", None)
+    return [{"type": "local", "path": path}] if path else None</code></pre>
+
+<table>
+  <tr><th>옵션</th><th>역할</th><th>값</th></tr>
+  <tr><td><code>plugins</code></td><td>CLI가 스킬을 <b>찾는</b> 경로</td><td>스킬 턴에만 폴더 하나</td></tr>
+  <tr><td><code>skills</code></td><td>찾은 스킬 중 <b>허용 범위</b> 필터</td><td>매 턴 <code>"all"</code>. SDK가 이것을 보고 <code>Skill</code> 도구를 <code>--allowedTools</code>에 넣는다</td></tr>
+</table>
+<p><code>skills</code>를 목록형이나 빈 값으로 바꾸면 CLI 내장 스킬의 노출·호출도 함께 바뀐다. 그래서 기본 <code>all</code>을 유지한다.
+기동 때 설치된 SDK에 <code>plugins</code> 필드가 없으면 <code>skills.build_catalog</code>가 WARNING과 함께 기능을 끈다.</p>
+
+<h3>5.4 CLI가 실제로 로드했는지 확인</h3>
+<p>그 턴의 첫 <code>init</code> 메시지에서 CLI가 로드한 <code>skills</code> 목록을 본다. 고른 스킬이 없으면 WARNING을 한 번 남긴다.
+"query 시작" INFO 로그의 <code>스킬=</code> 항목과 함께 운영 중 판별 수단이다.</p>
+<pre><code># deepassist/orchestrator.py — _translate()의 init 분기
+loaded = data.get("skills") if isinstance(data, dict) else None
+if session.turn_skill_plugin and isinstance(loaded, list) and session.turn_skill not in loaded:
+    logger.warning(...)   # 고른 스킬이 CLI init.skills에 없다</code></pre>
+
+<h2 id="prompt">6. 프롬프트 조립</h2>
+
+<h3>6.1 서버 — <code>_augment_prompt</code></h3>
+<p>순서는 [중단 안내] · 첨부 코드 · 첨부 경로 · [경로 확인 규칙] · 사용자 본문이다. 함수 밖에서 앞에 붙는 것은 없다.
+그래서 슬래시가 항상 0번 위치에 온다.</p>
+<pre><code># deepassist/orchestrator.py — _augment_prompt (발췌)
+parts: list[str] = []
+if snippets:
+    parts.append("## 첨부된 코드")
+    for s in snippets:
+        parts.append(f"### {f} ({a}-{b})\n```\n{text}\n```")
+if paths:
+    parts.append("## 첨부된 파일/폴더 (경로는 아래 슬래시 표기 그대로 사용)\n...")
+    parts.extend(f"- {p.replace(chr(92), '/')}" for p in paths)
+if _TEXT_PATH.search(prompt or ""):
+    parts.append("[경로 확인 규칙] ...")
+
+if session.restored_interrupted:
+    if not session.turn_skill_plugin:          # 스킬 턴이면 여기에 넣지 않는다 → 훅으로
+        parts.insert(0, INTERRUPTED_TURN_NOTE)
+    session.restored_interrupted = False
+
+parts.append(prompt)
+text = "\n\n".join(p for p in parts if p)
+if session.turn_skill_plugin:
+    return f"/{session.turn_skill} {text}" if text else f"/{session.turn_skill}"
+return text</code></pre>
+
+<p>코드를 첨부하고 칩 <code>/review</code> 뒤에 "보안 위주로"라고 쓰면 SDK로 가는 프롬프트는 다음과 같다.</p>
+<pre><code>/deepassist:review ## 첨부된 코드
+
+### src/a.py (10-20)
+```
+...
+```
+
+보안 위주로</code></pre>
+
+<h3>6.2 CLI — 슬래시 전개</h3>
+<p>CLI는 프롬프트가 <code>/&lt;플러그인&gt;:&lt;스킬&gt;</code>로 시작할 때만 디스패치한다. 앞에 다른 글이 있거나 없는 이름이면 오류 없이 평문으로
+모델에게 간다. 서버가 카탈로그로 먼저 검증하는 이유다. 디스패치되면 모델이 받는 사용자 메시지는 대략 아래 모양이 된다
+(SDK 0.2.165 · CLI 2.1.294 실측, design/skills-ui.html §13).</p>
+<pre><code>Base directory for this skill: &lt;서버의 플러그인 경로&gt;/skills/review
+
+&lt;SKILL.md 본문 — $ARGUMENTS 자리가 아래로 치환됨&gt;
+## 첨부된 코드
+### src/a.py (10-20)
+...
+보안 위주로</code></pre>
+<ul>
+  <li><b><code>$ARGUMENTS</code>에는 줄바꿈을 포함해 토큰 뒤 전부가 들어간다.</b> 첨부 블록과 경로 확인 규칙도 포함된다. 본문이 비어 있으면 빈 문자열이다.</li>
+  <li><b>문자열 입력과 스트리밍 입력의 결과는 같다.</b> 승인 게이트나 실행 중 추가 지시가 켜져 <code>_as_user_stream</code>을 타더라도 같은 문자열이 간다.</li>
+  <li><b><code>Base directory</code> 줄과 본문은 CLI 기록(jsonl)에 남는다.</b> 세션 기록 동기화가 이 기록을 사용자 PC로 복제한다.</li>
+</ul>
+
+<h3>6.3 시스템 프롬프트와 스킬 목록</h3>
+<p>시스템 프롬프트는 스킬 턴에도 바뀌지 않는다. preset <code>claude_code</code>에 <code>append</code>로 정체성(<code>DEEPASSIST_IDENTITY</code>),
+도구 지침(<code>DEEPASSIST_TOOL_GUIDE</code>), 클라 OS 안내를 붙인 것이다. 달라지는 것은 CLI가 플러그인을 로드하며 더하는 스킬 목록 안내(system-reminder)다.</p>
+<table>
+  <tr><th>항목</th><th>스킬 없는 턴</th><th>스킬 턴</th></tr>
+  <tr><td><code>system_prompt</code></td><td>preset + append</td><td>같음</td></tr>
+  <tr><td>CLI 내장 스킬 목록</td><td>실린다(<code>skills="all"</code>)</td><td>같음</td></tr>
+  <tr><td>우리 스킬 설명</td><td>없음</td><td><code>disable-model-invocation</code>이 없는 스킬만 실린다</td></tr>
+  <tr><td>사용자 메시지</td><td><code>_augment_prompt</code> 결과</td><td><code>/id</code> + 결과 → CLI가 스킬 본문으로 전개</td></tr>
+</table>
+<p>모델이 스스로 우리 스킬을 부르는 일은 없다. 우리 스킬은 칩으로 고른 턴에만 로드되기 때문이다. 템플릿이
+<code>disable-model-invocation: true</code>를 기본으로 넣는 것은 그 턴 안에서의 자발적 호출까지 막기 위해서다.</p>
+
+<h3>6.4 복원 뒤 첫 스킬 턴의 중단 안내 — <code>UserPromptSubmit</code> 훅</h3>
+<p>연결이 끊겨 중단된 대화를 복원한 뒤 첫 턴에는 "상태를 먼저 확인하라"는 안내를 싣는다. 그 턴이 스킬 턴이면 이 안내를
+<code>$ARGUMENTS</code>에 넣지 않는다. 본문이 인자를 어디에 두느냐에 따라 묻히기 때문이다. 시스템 프롬프트에 두는 방법도 안 된다.
+이어가는 세션에서 CLI는 첫 턴의 시스템 프롬프트를 기록에서 다시 쓰기 때문이다(2026-10-11 정정, S22).</p>
+<pre><code># deepassist/transcript_restore.py
+INTERRUPTED_TURN_NOTE = (
+    "[DeepAssist 안내] 직전 턴은 서버와의 연결이 끊겨 중단됐다. ..."
+    "파일 수정·명령 실행 같은 작업을 다시 하기 전에 반드시 현재 상태를 먼저 확인하라."
+)
+
+# deepassist/hooks.py — prompt_context_hook (발췌, 첫 발화 1회만)
+return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}</code></pre>
+<p>이 훅은 첫 발화에서만 글을 덧붙인다. 실행 중 추가 지시가 큐에서 꺼내질 때 CLI가 <code>UserPromptSubmit</code>을 다시 울리기 때문이다.</p>
+
+<h2 id="sync">7. 내 스킬 동기화</h2>
+
+<p>내 스킬의 원본은 사용자 PC에 있고, 서버는 연결 단위 사본만 둔다. 클라가 접속마다, 폴더가 바뀔 때마다 <b>전체 집합</b>을 보내고,
+서버는 새 버전 디렉토리를 만들어 그것을 플러그인으로 쓴다. 플러그인 이름은 <code>mine</code>이라 기본 스킬과 id가 겹치지 않는다.</p>
+
+<h3>7.1 클라 — 폴더 읽기와 미리 검사(<code>SkillsState</code>)</h3>
+<p>폴더 와처와 저장 이벤트가 <code>scheduleSync</code>를 부르고, 500ms 디바운스 뒤 <code>syncNow</code>가 돈다. 클라는 서버 규칙의
+사본(<code>skill-rules.ts</code>)으로 먼저 걸러내고, 서버가 광고한 연결에서만 보낸다.</p>
+<pre><code>// src/skills/skill-sync.ts — SkillsState.syncNow
+async syncNow(): Promise&lt;void&gt; {
+    const gen = ++this.gen;
+    let local: LocalSkill[];
+    try {
+        local = await this.readFolder(this.dir(), this.limits);
+    } catch (e) { /* 로그 후 빈 목록 */ local = []; }
+    if (gen !== this.gen) return;          // 더 새 읽기가 시작됐으면 이 읽기는 버린다
+    this.local = local;
+    const send: { name: string; content: string }[] = [];
+    this.localErrors = new Map();
+    for (const s of local) {
+        const reason = s.error ?? validateUserSkill(s.name, s.content, this.limits);
+        if (reason) this.localErrors.set(s.name, reason);
+        else if (send.length &gt;= this.limits.maxCount) this.localErrors.set(s.name, `내 스킬은 ${this.limits.maxCount}개까지입니다.`);
+        else send.push({ name: s.name, content: s.content as string });
+    }
+    if (this.connected &amp;&amp; this.accepted) {
+        const bytes = utf8Bytes(JSON.stringify(send));
+        const cap = this.limits.maxCount * this.limits.maxBytes * 2 + 64 * 1024;
+        if (bytes &lt;= cap) {
+            this.seq += 1;
+            if (this.sender.sendSkillsSync(this.seq, send)) this.lastSentSeq = this.seq;
+        }
+    }
+    this._emit();
+}</code></pre>
+<ul>
+  <li><b><code>gen</code> 세대 검사가 핵심이다.</b> 먼저 시작해 늦게 끝난 읽기가 더 큰 seq로 보내면 서버가 옛 집합을 최신으로 받는다. 끊김과 <code>session_init</code>도 세대를 올린다.</li>
+  <li><b>광고는 연결 단위다.</b> <code>onSessionInit</code>이 <code>config.user_skills === true</code>일 때만 <code>accepted</code>를 세우고 결과를 비운다. 끊기면 <code>onConnection(false)</code>가 광고를 내린다.</li>
+  <li><b>오래된 결과는 버린다.</b> <code>onSyncResult</code>는 마지막으로 보낸 seq보다 작은 결과를 거절하고, 받아들인 결과만 채팅 webview로 넘긴다.</li>
+</ul>
+<pre><code>// src/extension.ts
+wsClient.on('skills_sync_result', (msg) =&gt; {
+    if (skillsState.onSyncResult(msg.payload || {})) chatController.postMessage(msg);
+});</code></pre>
+
+<h3>7.2 와이어</h3>
+<table>
+  <tr><th>방향</th><th>타입</th><th>payload</th></tr>
+  <tr><td>클라 → 서버</td><td><code>skills_sync</code></td><td><code>{seq, skills: [{name, content}]}</code></td></tr>
+  <tr><td>서버 → 클라</td><td><code>skills_sync_result</code></td><td><code>{seq, ok, skills: &lt;기본 + 내 스킬 카탈로그&gt;, errors: [{name, reason}]}</code></td></tr>
+</table>
+
+<h3>7.3 서버 — 검사(<code>validate_user_skill</code>)</h3>
+<p>frontmatter는 허용 목록 방식이다. 목록 밖의 키가 있으면 키를 지우고 저장하지 않고 스킬을 통째 거부한다. <code>model</code>·<code>context</code>·
+<code>allowed-tools</code> 같은 키 한 줄로 모델 전환·서브에이전트 스폰·도구 사전 승인이 열리지 않게 하려는 것이다.</p>
+<pre><code># deepassist/skills.py
+USER_FM_KEYS = ("name", "description", "argument-hint", "disable-model-invocation", "user-invocable")
+
+def validate_user_skill(name, content, max_bytes):
+    if not isinstance(name, str) or not NAME_RE.match(name):
+        return "이름은 소문자·숫자·하이픈만 쓸 수 있습니다(...).", None
+    size = len(content.encode("utf-8"))
+    if size &gt; max_bytes:
+        return f"SKILL.md가 너무 큽니다({size:,}B &gt; {max_bytes:,}B).", None
+    m = CTRL_RE.search(content)                 # 탭·LF·CR 밖의 C0 제어 문자
+    if m:
+        return f"SKILL.md에 제어 문자(U+{ord(m.group()):04X})가 있습니다.", None
+    parsed = parse_frontmatter(content)
+    if parsed is None:
+        return "frontmatter(--- … ---)를 읽지 못했습니다.", None
+    fm, _body = parsed
+    extra = sorted(k for k in fm if k not in USER_FM_KEYS)
+    if extra:
+        return f"허용되지 않는 frontmatter 키: {', '.join(extra)}", None
+    ...
+    return None, SkillMeta(id=f"mine:{name}", name=name, ..., source="user")</code></pre>
+<p>이 규칙은 클라 <code>src/skills/skill-rules.ts</code>에 사본이 있다. 바꾸면 공용 말뭉치와 함께 같은 커밋에서 고친다(<code>tests/test_skill_rules_pair.py</code>).</p>
+
+<h3>7.4 서버 — 사본 쓰기(<code>UserSkills</code> · <code>materialize</code>)</h3>
+<p>수신 루프는 기다리지 않는다. <code>submit</code>이 대기 슬롯에 최신 요청 하나만 남기고, 동기화 태스크 하나가 순서대로 처리한다.
+inline으로 처리하면 그 접속의 <code>tool_result</code>와 heartbeat가 밀린다.</p>
+<pre><code># deepassist/ws/skills_sync.py — UserSkills._apply (발췌)
+self._version += 1
+accepted, errors, vdir = await asyncio.to_thread(self._build, payload.get("skills"), self._version)
+if self.bridge.is_closed:
+    return
+self.dir, self.metas = vdir, tuple(m for m, _ in accepted)
+keep = {vdir} | set(self.pinned)               # 고정된 버전은 지우지 않는다
+await asyncio.to_thread(_skills.rotate, os.path.join(self.root, self.session_id), keep)
+await self.bridge.send(MT.SKILLS_SYNC_RESULT, self._result(seq, True, errors))</code></pre>
+<p><code>materialize</code>는 <code>.part</code> 디렉토리에 다 쓴 뒤 <code>os.replace</code>로 옮긴다. 집합 단위로 원자적이라 CLI가 반쪽 집합을
+보는 일이 없다. 본문은 받은 그대로(BOM·CRLF 포함) 쓴다.</p>
+<pre><code># deepassist/skills.py — materialize (발췌)
+final = os.path.join(sdir, f"v{int(version)}")
+part = final + ".part"
+_rmtree(part)
+os.makedirs(os.path.join(part, ".claude-plugin"))
+with open(os.path.join(part, ".claude-plugin", "plugin.json"), "w", encoding="utf-8") as f:
+    json.dump({"name": USER_NAMESPACE}, f)          # "mine"
+for meta, content in accepted:
+    d = os.path.join(part, "skills", meta.name)
+    os.makedirs(d)
+    with open(os.path.join(d, "SKILL.md"), "w", encoding="utf-8", newline="") as f:
+        f.write(content)
+_rmtree(final)
+os.replace(part, final)</code></pre>
+
+<h3>7.5 턴의 버전 고정(<code>pin</code>)</h3>
+<p>내 스킬 턴은 그 순간의 버전을 실행 태스크 수명 동안 고정한다. 턴 도중 동기화가 와도 그 턴은 옛 버전으로 끝나고, <code>rotate</code>는
+고정된 버전을 지우지 않는다. 고정은 턴 상태가 아니라 태스크 완료 콜백으로 풀린다. <code>begin_turn</code>이 비우는 값에 두면 중지된 턴이
+정리되는 동안 다음 턴이 덮어쓴다.</p>
+<pre><code>def pin(self) -&gt; str | None:
+    path = self.dir
+    if path is None:
+        return None
+    self.pinned[path] += 1
+    task = asyncio.current_task()
+    if task is not None:
+        task.add_done_callback(lambda _t, p=path: self.unpin(p))
+    return path</code></pre>
+
+<h3>7.6 회수</h3>
+<p>연결이 끝나면 handler <code>finally</code>가 동기화 태스크를 <b>취소하지 않고</b> 기다린 뒤 <code>release()</code>를 부른다. <code>to_thread</code>는
+취소돼도 스레드가 계속 써서 지운 디렉토리가 되살아나기 때문이다. 동기화가 안 끝났거나 고정한 턴이 남아 있으면 회수를 보류하고
+WARNING을 남긴다. 남은 것은 다음 기동의 <code>sweep</code>이 치운다. sweep은 루트 잠금을 쥔 인스턴스만 하고, 연결 id 형식과 서버 표식
+파일이 둘 다 맞는 디렉토리만 지운다.</p>
+
+<h2 id="rules">8. 운영 주의점 · 불변식 · 테스트</h2>
+
+<div class="warn box">
+  <p><b>스킬 본문은 사용자 PC로 복제되고, 모델은 서버 경로를 본다.</b> 이 두 가지가 스킬 작성 규칙을 정한다.</p>
+  <ul>
+    <li><b>기본 스킬에 비밀을 적지 않는다.</b> 슬래시 전개가 본문을 대화 기록에 넣고, 세션 기록 동기화(기본 켬)가 그 기록을 사용자 PC로 복제한다.</li>
+    <li><b>같은 폴더의 다른 파일을 가리키지 않는다.</b> 모델은 <code>Base directory</code>의 서버 경로를 위임 도구로 읽으려 하고, 위임 도구는 클라 PC에서 돈다.</li>
+    <li><b>도구는 위임 도구 이름으로 지시한다.</b> CLI 내장 도구는 꺼져 있다.</li>
+    <li><b><code>disable-model-invocation: true</code>를 권장한다.</b> 스킬 턴의 서브에이전트도 같은 <code>plugins</code>를 본다.</li>
+  </ul>
+</div>
+
+<table>
+  <tr><th>불변식</th><th>어기면 생기는 일</th><th>위치</th></tr>
+  <tr><td><code>setting_sources=[]</code> 유지</td><td>서버 <code>~/.claude/settings.json</code>의 env가 LLM 접속을 덮는다</td><td><code>orchestrator._build_options</code></td></tr>
+  <tr><td><code>plugins</code>는 스킬 턴에만</td><td>스킬을 안 고른 전원의 턴에 스킬 설명과 자발적 호출이 들어간다</td><td><code>_plugins_option</code></td></tr>
+  <tr><td>카탈로그는 서버 스캔으로만</td><td>CLI 내장 스킬이 <code>/</code> 팝업에 섞인다</td><td><code>skills.scan_plugin</code></td></tr>
+  <tr><td>검증은 <code>run()</code>의 바깥 <code>try</code> 안</td><td>조회 예외가 <code>agent_complete</code> 없이 턴을 죽여 입력창이 잠긴다</td><td><code>_skill_rejection</code></td></tr>
+  <tr><td>슬래시는 프롬프트 0번 위치</td><td>디스패치되지 않고 평문으로 간다</td><td><code>_augment_prompt</code></td></tr>
+  <tr><td>복원 뒤 중단 안내는 훅으로</td><td>안내가 <code>$ARGUMENTS</code>에 묻히거나 모델에 닿지 않는다</td><td><code>hooks.build_hooks</code></td></tr>
+  <tr><td>자동 이어가기는 스킬을 싣지 않음</td><td>스킬이 처음부터 다시 돌아 위임 도구 부수효과가 반복된다</td><td><code>ChatController</code> user_message 분기</td></tr>
+  <tr><td>내 스킬 frontmatter는 허용 목록</td><td>사용자 파일 한 줄로 모델 전환·도구 사전 승인이 열린다</td><td><code>USER_FM_KEYS</code> ↔ <code>skill-rules.ts</code></td></tr>
+  <tr><td>동기화 결과는 이 연결의 것만</td><td>재접속 직후 <code>mine:</code> 칩이 잘못 살아난다</td><td><code>session_init</code>에서 결과 비움</td></tr>
+  <tr><td>동기화 태스크는 취소하지 않음</td><td>회수가 지운 디렉토리가 되살아난다</td><td>handler <code>finally</code></td></tr>
+</table>
+
+<p>복제된 값은 두 쌍이고 테스트가 대조한다.</p>
+<table>
+  <tr><th>복제된 값</th><th>서버</th><th>클라</th><th>대조 테스트</th></tr>
+  <tr><td>스킬 id 형식</td><td><code>orchestrator._SKILL_ID_RE</code></td><td><code>main.js</code> <code>SKILL_ID_RE</code></td><td><code>tests/test_skill_id_pair.py</code></td></tr>
+  <tr><td>사용자 스킬 규칙</td><td><code>skills.validate_user_skill</code></td><td><code>src/skills/skill-rules.ts</code></td><td><code>tests/test_skill_rules_pair.py</code></td></tr>
+</table>
+
+<ul>
+  <li><b>서버 테스트</b> — <code>test_skills_catalog</code> · <code>test_skill_turn</code> · <code>test_skills_handshake</code> · <code>test_user_skills</code> ·
+    <code>test_user_skill_turn</code> · <code>test_skills_sync_handler</code> · <code>test_cli_skills_log</code> · <code>test_sdk_hooks</code></li>
+  <li><b>클라 테스트</b> — <code>test/chat-skill-popup.test.js</code> · <code>test/skill-sync.test.js</code> · <code>test/skill-rules.test.js</code> 외</li>
+  <li><b>실측 하네스</b> — <code>tools/harness/skills_phase0.py</code>(V0·V1·V2·V3·D2·D10·S22, 음성 대조 포함)</li>
+</ul>
+
+<div class="note box">
+  <p><b>미확인(ADR-0014 기준).</b> 실제 VSCode 확장 호스트에서의 칩·팝업, Windows에서의 워크스페이스 밖 폴더 와처,
+  실제 LLM이 스킬 본문을 따르는지는 아직 확인하지 않았다.</p>
+</div>
+
+<footer>
+  <p>더 읽을 것 —
+  <a href="../adr/0014-skills-plugins-per-turn.html">ADR-0014 — 스킬은 plugins 경로로, 스킬을 고른 턴에만</a> ·
+  <a href="../design/skills-ui.html">설계 — Skills UI(§13 실측 결과 · §14 부작용 점검)</a> ·
+  <a href="../ops/default-skills.html">운영 — 기본 스킬 · 내 스킬 켜기</a> ·
+  <a href="subagent-spawn-vs-harvest.html">개념 — 서브에이전트 스폰과 회수</a></p>
+  <p>이 문서는 <b>개념 설명</b>이다. 결정의 근거와 기각한 대안은 ADR에, 화면·와이어 설계 전문은 design에,
+  운영 절차는 <code>docs/ops/</code>에 있다. 코드 발췌는 1e72814 기준이며 생략한 부분은 <code>...</code>로 표시했다.</p>
+</footer>
+
+</div>
+</body>
+</html>
