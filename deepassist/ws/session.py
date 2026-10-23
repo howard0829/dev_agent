@@ -485,7 +485,9 @@ class Session:
           데이터를 절반만 회수하던 상태였다. 정책을 한쪽으로 맞춘 것이 이 변경이다.
         ⚠ 공유 작업 디렉토리(`AGENT_CWD`)는 지우지 않는다 — 다른 세션이 쓰고 있다.
         ⚠ SDK 서브프로세스가 완전히 종료된 뒤에 부를 것(handler가 실행 태스크를 회수한 후).
-          아직 기록 중인 트랜스크립트/스풀을 지우면 그쪽에서 오류가 난다.
+          아직 기록 중인 트랜스크립트/스풀을 지우면 그쪽에서 오류가 난다. "실행 태스크가 끝났다"가 "CLI가 끝났다"를
+          뜻하는 것은 `orchestrator._sdk_query`가 CLI 종료를 기다리기 때문이다 — 공개 `query()`를 쓰던 때는 CLI가 이 회수
+          **뒤에** 종료하며 기록 파일(사용자 프롬프트 원문 포함)을 다시 써 서버에 남았다(2026-10-23).
         """
         mine = {s for s in self.sdk_session_ids
                 if self.registry is None or not self.registry.owned_by_other(s, self.id)}

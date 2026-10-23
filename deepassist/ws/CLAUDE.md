@@ -47,6 +47,8 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
 
 회수의 경계 — 넘지도 모자라지도 말 것:
 - `release()`는 **SDK 서브프로세스가 실제로 끝난 뒤에만**. 제한 시간 내 정리되지 않으면 **회수를 보류**한다(파일 하나를 남기는 편이 안전).
+  ⚠ "실행 태스크가 끝났다 = CLI가 끝났다"는 `orchestrator._sdk_query`가 성립시킨다 — SDK 공개 `query()`는 닫혀도 CLI 종료를 기다리지 않아,
+  턴 직후 끊으면 `release()` 뒤에 CLI가 기록 파일을 다시 썼다(2026-10-23, `memory/trouble_shootings/orchestration.md`). `query()`를 직접 부르지 말 것.
 - `finally`는 현재 실행 태스크와 `retired`를 **한 예산**(`_RUN_TASK_CLEANUP_SECONDS`)으로 함께 기다린다 — 태스크당 소예산으로 되돌리면 중지 직후 끊김에서 `aclose`가 끝나지 못해 트랜스크립트가 영영 회수되지 않는다.
 - `_tool_call_seq`(call_id 일련번호)와 `open_tool_calls`는 `begin_turn`에서 초기화하지 않는다 — 지각 결과(`absorb_late_result`)가 다음 턴에 올 수 있어 번호 재사용은 남의 카드를 갱신하고, pending을 비우면 이전 턴 카드가 UI에서 영원히 돈다. 마감은 `finish_turn`.
 - **유휴 상태에서 온 `stop_request`는 no-op** — 무조건 `finish_turn()`을 부르면 돌지도 않은 턴에 "중지됨"+`agent_complete`가 가짜로 나간다.

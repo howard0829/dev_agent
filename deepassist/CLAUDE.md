@@ -21,6 +21,9 @@
   `prompts.py`(회수 지시)** 까지 한 세트. 경위: [`docs/concepts/subagent-spawn-vs-harvest.html`](../docs/concepts/subagent-spawn-vs-harvest.html) — 상수·프롬프트를 건드리기 전에 읽을 것.
   ⚠ **완료 알림 경로는 SDK 버전이 전제다** — 첫 ResultMessage 뒤에도 stdin을 열어 두는 것은 claude-agent-sdk 0.2.127+(권고 0.2.160). 그 아래는 에이전트가
   턴과 함께 죽는다(2026-10-05 검증). 하한은 `requirements.txt`, 상수는 `subagent.py` "SDK 버전 전제", 대조는 `tests/test_sdk_version_gate.py`.
+  ⚠ **SDK 호출은 `_sdk_query`로만**(`run()`·`_synthesize`) — 공개 `query()`는 닫혀도 안쪽 제너레이터를 닫지 않아 CLI 종료를 기다리지 않는다.
+  그러면 `agent_complete`·`Session.release()`가 CLI 종료보다 먼저 돌아 회수 뒤 기록 파일이 되살아난다(2026-10-23). transport를 직접 만들어 닫는 안은
+  SDK의 옵션 조정(`_configure_can_use_tool`)이 빠져 승인 게이트가 깨지므로 기각. `tests/test_sdk_query_close.py`의 특성 테스트가 실패하면 SDK가 고친 것.
   ⚠ **스폰 ack 판정은 `subagent.is_background_ack` 한 곳**(task_started 바인딩·CLI 문구·소요시간 중 하나) — 시간 임계만 보던 시절엔 부하로 ack가 늦으면 완료로 세어 게이트가 풀렸다.
 - `subagent.py` · `turn_summary.py` · `transcript.py` · `env_notes.py` — 서브에이전트(상수 + 라이프사이클 관측) / 턴 종료 요약과 barren 판정 / 트랜스크립트 jsonl
   폴백 회수 / 모델에게 줄 환경 안내. ⚠ `subagent.py`의 라이프사이클 함수는 **관측과 표시만** 한다(스폰 여부·종료 시점은 SDK/모델이 정한다). ⚠ `subagent.py`의 식별자는

@@ -50,6 +50,62 @@ try:  # SDK는 런타임 의존 — 미설치 환경에서도 서버 import는 �
 except Exception as e:  # noqa: BLE001
     _SDK_OK, _SDK_ERR = False, str(e)
 
+# `_sdk_query`가 CLI 종료를 기다리는 데 쓰는 SDK 내부 클라이언트 — ⚠ 검증(§11): private 경로
+# `claude_agent_sdk._internal.client.InternalClient.process_query`(0.2.165·0.2.173 소스 기준).
+# 없으면 공개 `query()`로 폴백하고 기동 때 한 번 경고한다(종료 순서 결함이 되살아난다).
+_SDK_QUERY = query if _SDK_OK else None
+try:
+    from claude_agent_sdk._internal.client import InternalClient as _InternalClient
+except Exception as e:  # noqa: BLE001
+    _InternalClient = None
+    if _SDK_OK:
+        logger.warning(
+            "SDK 내부 InternalClient를 찾지 못했다(%s) — 공개 query()로 폴백한다. 턴 종료 통지가 CLI 종료보다 "
+            "먼저 나가 회수 뒤 CLI가 기록 파일을 다시 쓸 수 있다(§11, _sdk_query)", e)
+
+
+async def _sdk_query(*, prompt, options, transport=None):
+    """SDK `query()`와 같은 메시지를 내되, **닫히면 CLI 프로세스가 끝날 때까지 기다린다**. ⚠ 검증(§11)
+
+    ## 왜 공개 `query()`를 그대로 쓰지 않는가
+
+    SDK의 `query()`는 `async for m in InternalClient().process_query(...): yield m` 한 겹이고, 바깥이 `aclose()`될 때
+    안쪽 제너레이터를 닫지 않는다(PEP 533 — `async for`는 반복자를 닫지 않는다. SDK 자신도 `InternalClient`의 다른
+    층에서는 이 점을 알고 안쪽을 명시적으로 닫는다). 그래서 `run()`의 `aclose()`는 CLI를 닫는 `Query.close()` →
+    `transport.close()`(프로세스 종료 대기)를 부르지 못하고, 그 정리는 안쪽 제너레이터가 GC될 때 asyncio가 따로
+    예약한 태스크에서 돈다. 그 사이에 `finish_turn`이 `agent_complete`를 보내고, 클라가 곧바로 끊으면
+    `Session.release()`가 아직 종료 중인 CLI보다 **먼저** 기록을 지운다. CLI는 종료하면서 메타데이터 3줄
+    (`last-prompt`(사용자 프롬프트 원문) · `atis-latch` · `cost-state`)을 같은 경로에 다시 써서 서버에 남는다.
+
+    실측(2026-10-23, SDK 0.2.165/CLI 2.1.294 · 0.2.173/2.1.309 동일): 턴 직후 즉시 끊기 10회 중 10회 잔존 →
+    안쪽을 닫는 이 래퍼로 0회. 순서가 "agent_complete → release → CLI 종료"에서 "CLI 종료 → agent_complete →
+    release"로 돌아오고, 늘어난 지연은 CLI 종료 대기(≈10ms~)뿐이다. 경위: `memory/trouble_shootings/core-infra.md`.
+
+    ## 대안으로 기각한 것
+
+    transport를 언제나 직접 만들어 `close()`를 부르는 안 — SDK는 자체 transport를 만들기 전에 옵션을 손본다
+    (`_configure_can_use_tool`: 승인 콜백이 있으면 `permission_prompt_tool_name="stdio"`). 직접 만든 transport에는
+    그 조정이 빠져 승인 게이트가 깨진다.
+
+    ## 범위
+
+    `query`가 SDK 원본(`_SDK_QUERY`)일 때만 안쪽을 직접 연다. 다른 것으로 바뀌어 있으면(테스트 대역) 그것을
+    그대로 위임한다 — 이 래퍼가 고치는 것은 SDK 원본 `query()`의 결함이다. 안쪽 `aclose()`는 SDK가 상한을 둔
+    `transport.close()`(최악 ~20s)를 기다리므로, 취소 경로에서는 handler의 정리 대기(`_RUN_TASK_CLEANUP_SECONDS`)가
+    그 시간을 받는다.
+    """
+    if _InternalClient is None or query is not _SDK_QUERY:
+        kw = {"transport": transport} if transport is not None else {}
+        async for message in query(prompt=prompt, options=options, **kw):
+            yield message
+        return
+    inner = _InternalClient().process_query(prompt=prompt, options=options, transport=transport)
+    try:
+        async for message in inner:
+            yield message
+    finally:
+        await inner.aclose()
+
 # [L-1] ResultMessage는 SDK 계약상 턴의 최종 메시지라 run()이 여기서 break한다. 아래는 알려진
 # 종료형 subtype — 예상 밖 subtype이 오면 조기종료 회귀 감시를 위해 경고만 남기고(제어흐름은
 # 그대로 break) 넘어간다. break를 subtype으로 게이팅하지 않는 이유: 비종료 subtype을 안 끊으면
@@ -578,7 +634,7 @@ class Orchestrator:
                 query_kw["transport"] = build_tap_transport(prompt_arg, options, steer.on_lifecycle)
             else:
                 prompt_arg = self._as_user_stream(full_prompt) if config.APPROVAL_TOOLS else full_prompt
-            agen = query(prompt=prompt_arg, options=options, **query_kw)
+            agen = _sdk_query(prompt=prompt_arg, options=options, **query_kw)
             ait = agen.__aiter__() if hasattr(agen, "__aiter__") else agen
             drain_deadline = 0.0
             drain_hard_deadline = 0.0
@@ -813,7 +869,7 @@ class Orchestrator:
 
         async def _run() -> str:
             out = ""
-            agen = query(prompt=prompt, options=options)
+            agen = _sdk_query(prompt=prompt, options=options)
             try:
                 async for m in agen:
                     msid = getattr(m, "session_id", None)
