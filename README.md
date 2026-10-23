@@ -278,6 +278,7 @@ curl http://localhost:8000/api/health   # 설정값 + load(현재/최고 동시 
 python -m compileall -q deepassist rag              # 문법 검사 (하위 폴더 전부)
 bash -n start.sh build_client.sh                    # 스크립트 문법 검사
 pip install -r requirements-dev.txt && python -m pytest tests/ -q   # 테스트 (리포 루트에서)
+python3.11 -m venv ~/venv-vllm && ~/venv-vllm/bin/pip install -r requirements-vllm.txt   # 권장 vLLM (별도 venv)
 # ⚠ SDK(requirements.txt 하한 이상)가 **설치된** 환경에서도 돌릴 것 — SDK 버전으로 켜지는 경로(추가 지시 등)는
 #   SDK 없는 박스에서 타지 않는다(2026-10-23: SDK 없는 박스에서 통과한 커밋이 설치 환경에서 15건 실패).
 ./build_client.sh                   # VSCode 확장 → .vsix + dist/client 게시 (Node 20+)

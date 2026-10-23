@@ -3,6 +3,7 @@
 #
 # 주: vLLM·LiteLLM은 이 리포 밖에서 별도로 실행하므로 여기 포함하지 않는다.
 #     (DeepAssist는 .env 의 ANTHROPIC_BASE_URL 로 외부 LiteLLM 에 접속한다)
+#     권장 vLLM은 requirements-vllm.txt(별도 venv).
 # 주: 테스트 전용 의존성은 requirements-dev.txt 에 있다(서버 실행에는 불필요).
 #     테스트는 fastapi·claude-agent-sdk가 없어도 돈다 — tests/conftest.py 가 스텁을 넣는다.
 
