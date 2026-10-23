@@ -17,7 +17,7 @@
     <span class="tag">기안일 <b>2026-10-23</b></span>
     <span class="tag">영역 <b>tools · rag · core/infra</b></span>
     <span class="tag">대체 <b><a href="0012-rag-gateway-credential.html">ADR-0012</a></b></span>
-    <span class="tag">구현 <b>같은 커밋</b></span>
+    <span class="tag">구현 <b>같은 커밋 · 클라 v1.2.2</b></span>
   </div>
 </header>
 
@@ -53,16 +53,21 @@ vLLM 사용자가 “설정 패널에서 키를 입력하세요”라는 따를 
 
 <h2>결정</h2>
 <ol>
-  <li><b>키 결정 순서는 두 단계다.</b> ① <code>session.provider_config["api_key"]</code>(설정 패널 입력값) → ② 비어 있으면
-  <code>config.LITELLM_PROXY_KEY</code>(<code>.env DEEPASSIST_LITELLM_KEY</code>). <code>tools/knowledge.py</code>의
-  <code>_rag_api_key(session)</code>이 유일한 출처이고 <b>호출 시점에</b> 읽는다 — <code>provider_config</code>는
-  <code>user_message</code>마다 갱신되므로 턴 사이에 바꾼 키가 다음 턴부터 적용된다.</li>
-  <li><b>vLLM은 그대로 동작한다.</b> <code>needs_api_key=False</code>인 프로바이더는 패널에 입력란이 없어 ①이 항상 비고
-  ②로 떨어진다 — ADR-0012가 고친 신고는 재발하지 않는다. 이 분기를 <code>tests/test_knowledge_api_key.py</code>가 고정한다.</li>
+  <li><b>사용자가 패널에 저장한 키는 프로바이더와 무관하게 RAG에 쓴다.</b> 클라(<code>ws-client.ts</code> <code>ragApiKey</code>, v1.2.2)가
+  매 <code>user_message</code>의 <code>provider_config</code>에 <code>rag_api_key</code>를 따로 싣는다 — 현재 프로바이더 키, 없으면 저장된
+  키 중 하나(프로바이더 id 정렬순 첫 값). vLLM을 골라도 OpenAI 칸에 저장한 키가 온다. <b><code>api_key</code>에 섞지 않는다</b> — 그 칸은
+  LLM 실행·연결 테스트가 프로바이더 엔드포인트로 보내는 값이라 vLLM에 OpenAI 키가 실려 나간다(ADR-0002·0005). 서버는 이 필드를
+  <code>_rag_api_key</code> 밖에서 읽지 않는다.</li>
+  <li><b>서버의 키 결정 순서는 세 단계다.</b> ① <code>provider_config["rag_api_key"]</code> → ② <code>provider_config["api_key"]</code>
+  (①이 없는 구버전 클라 호환) → ③ <code>config.LITELLM_PROXY_KEY</code>(<code>.env DEEPASSIST_LITELLM_KEY</code>, 저장된 키가 하나도 없을 때).
+  <code>tools/knowledge.py</code>의 <code>_rag_api_key(session)</code>이 유일한 출처이고 <b>호출 시점에</b> 읽는다 —
+  <code>provider_config</code>는 <code>user_message</code>마다 갱신되므로 턴 사이에 바꾼 키가 다음 턴부터 적용된다.</li>
+  <li><b>vLLM은 어느 경우에도 동작한다.</b> 저장된 키가 있으면 그 키(①), 없으면 게이트웨이 키(③) — ADR-0012가 고친 신고(실행 불가능한 안내)는
+  재발하지 않는다. 두 분기를 <code>tests/test_knowledge_api_key.py</code>·클라 <code>test/ws-rag-api-key.test.js</code>가 고정한다.</li>
   <li><b><code>llm_registry.resolve()</code>를 거치지 않는다.</b> 그 폴백은 <code>.env</code>의 <b>벤더 키</b>(<code>OPENAI_API_KEY</code>)라
   운영자의 벤더 키가 게이트웨이로 나가게 된다. 보는 것은 패널 입력값과 게이트웨이 키 둘뿐(테스트 고정).</li>
-  <li><b><code>build_knowledge_server(session)</code>이 세션을 받는다.</b> 세션에서 읽는 것은 <code>provider_config["api_key"]</code> 하나,
-  보관하지 않는다. 서브에이전트는 같은 세션의 handler를 부르므로 같은 사용자의 키를 본다(호출자 구분 불필요 — 루트 CLAUDE.md “멀티 에이전트”).</li>
+  <li><b><code>build_knowledge_server(session)</code>이 세션을 받는다.</b> 세션에서 읽는 것은 <code>provider_config</code>의
+  <code>rag_api_key</code>·<code>api_key</code> 둘, 보관하지 않는다. 서브에이전트는 같은 세션의 handler를 부르므로 같은 사용자의 키를 본다(호출자 구분 불필요 — 루트 CLAUDE.md “멀티 에이전트”).</li>
   <li><b>어느 키가 나갔는지를 로그에 남긴다.</b> rag 호출 실패 로그에 <code>키 출처=client|gateway</code>를 붙인다
   (<code>_call_sync(key_source=…)</code>, rag로는 넘기지 않는다). 키 원문은 어디에도 남기지 않는다.</li>
   <li><b><code>rag/</code> 계약은 불변.</b> <code>load_config(api_key)</code>·호출 단위 ContextVar 격리·폴백 금지는 그대로다.
@@ -83,30 +88,40 @@ vLLM 사용자가 “설정 패널에서 키를 입력하세요”라는 따를 
         <td>공용 키 하나를 더 두는 것이라 “사용자별 과금”에 답이 아니다. 임베딩 게이트웨이가 LiteLLM과 <i>다른 호스트</i>가 되는
         날의 수단으로 보류(ADR-0012 결정 5와 같음).</td></tr>
     <tr><td>vLLM 패널에도 키 입력란을 연다(<code>needs_api_key=True</code>)</td>
-        <td><code>needs_api_key</code>는 <code>build_agent_env()</code>의 누출 방지 판단이기도 하다(ADR-0002). 서버+클라 변경과 vsix
-        재배포가 필요하고, 폴백 ②가 있으면 불필요하다.</td></tr>
+        <td><code>needs_api_key</code>는 <code>build_agent_env()</code>의 누출 방지 판단이기도 하다(ADR-0002). 사용자가 같은 키를 칸마다
+        다시 넣어야 하고, 저장된 키를 그대로 쓰는 <code>rag_api_key</code>가 있으면 불필요하다.</td></tr>
+    <tr><td>vLLM 선택 시 저장된 OpenAI 키를 <code>api_key</code>에 실어 보낸다(클라만 고침)</td>
+        <td>연결 테스트(<code>llm/base.py</code>)가 그 값을 <code>Authorization</code>으로 vLLM 엔드포인트에 보낸다 — ADR-0005가 닫은 누출
+        경로가 다시 열린다. RAG용 값은 별도 필드여야 한다.</td></tr>
   </tbody>
 </table>
 
 <h2>결과</h2>
 <ul>
-  <li>패널에 키를 넣은 사용자는 그 키로 임베딩·리랭킹을 하고 비용은 <b>자기 예산</b>에서 나간다. vLLM 사용자는 종전처럼 공용 키로 동작한다.</li>
+  <li>패널에 키를 저장한 사용자는 <b>어느 프로바이더를 골랐든</b> 그 키로 임베딩·리랭킹을 하고 비용은 <b>자기 예산</b>에서 나간다.
+  저장된 키가 하나도 없는 사용자만 공용 키로 간다.</li>
+  <li>구버전 클라(≤ v1.2.1)는 <code>rag_api_key</code>를 보내지 않으므로 현재 프로바이더 키(②)로 동작한다 — vLLM 선택 시에는 공용 키.
+  저장 키를 쓰려면 vsix 갱신이 필요하다.</li>
   <li><b>한계(명시):</b> 사용자 키가 <i>벤더 키</i>인 배포(OpenAI 직결 BYOK)에서는 그 키가 <code>EMBEDDING_URL</code>의 게이트웨이로
   나간다 — ADR-0012가 닫았던 경로가 다시 열린다. 그 배포에서 벤더 키를 게이트웨이에 보내지 않으려면 사용자 키를 패널에 넣지 않는
   것(= ②로 동작) 외의 수단이 없다. 두 종류의 사용자 키를 서버가 구분할 방법이 없기 때문이며, 필요해지면 <code>provider_config</code>에
   키 종류 필드를 추가(필드 추가만)하고 이 함수만 바꾼다.</li>
   <li><code>DEEPASSIST_LITELLM_KEY</code>가 비면 <code>"dummy"</code>가 나가는 동작은 그대로다(LLM 실행 경로와 공유). 실패 로그의
   <code>키 출처=gateway</code> + 401이 “<code>.env</code> 키를 보라”는 신호다.</li>
-  <li><b>클라이언트 변경 없음</b> — 패널 키는 이미 <code>provider_config.api_key</code>로 매 턴 온다.</li>
+  <li>와이어 변경은 <code>provider_config.rag_api_key</code> <b>필드 추가만</b> — 구버전 서버는 모르는 필드를 무시한다.</li>
 </ul>
 
 <h2>검증</h2>
 <ul>
   <li><b>실운영 실측</b>(운영자, 2026-10-23) — 패널 키 우선으로 바꾼 뒤 <code>rag_search</code>가 임베딩 401 없이 결과를 돌려줬다.</li>
-  <li><b>음성 대조</b> — ADR-0012 코드(무인자 <code>_rag_api_key()</code>)에 새 <code>tests/test_knowledge_api_key.py</code>를 돌리면 10건 전부 실패
-  (패널 키 우선 2건은 값 불일치, 나머지는 시그니처 TypeError). 수정 후 10건 통과.</li>
-  <li><code>tests/test_knowledge_api_key.py</code> — 패널 키 우선 · vLLM 폴백 · 공백/누락 키 · <code>.env</code> 벤더 키 비폴백 ·
-  <code>key_source</code>가 rag로 안 넘어감 · 턴 사이 갱신 추적 · 빌더 시그니처.</li>
+  <li><b>음성 대조(서버)</b> — ADR-0012 코드(무인자 <code>_rag_api_key()</code>)에 새 <code>tests/test_knowledge_api_key.py</code>를 돌리면 전부 실패
+  (패널 키 우선은 값 불일치, 나머지는 시그니처 TypeError). 수정 후 15건 통과. <b>음성 대조(클라)</b> — 변경 전 <code>ws-client.ts</code>에
+  <code>test/ws-rag-api-key.test.js</code> 3건 전부 실패, 변경 후 통과.</li>
+  <li><code>tests/test_knowledge_api_key.py</code> — <code>rag_api_key</code> 우선 · vLLM+저장 키 · 구버전 클라(<code>api_key</code>만) · 게이트웨이 폴백 ·
+  공백/누락/비문자열 키 · <code>.env</code> 벤더 키 비폴백 · <code>key_source</code>가 rag로 안 넘어감 · 턴 사이 갱신 추적 · 빌더 시그니처.
+  클라 <code>test/ws-rag-api-key.test.js</code> — 선택 순서 · vLLM 선택 시 <code>api_key=''</code>·<code>rag_api_key=저장 키</code> · 저장 키 없음.</li>
+  <li>e2e 하네스(실제 <code>Session</code> → <code>_build_options</code> → 핸들러, SDK 스텁) — 두 세션 교차 호출에서 키가 섞이지 않음 · rag가 받는
+  kwargs 종전과 동일 · 실패 로그에 키 원문 없음.</li>
   <li><code>tests/test_rag_config.py</code> — 호출 단위 격리 테스트 그대로 통과(rag/ 계약 불변).</li>
   <li>⚠ <b>미확인</b>: 패널 키가 <i>벤더 키</i>인 배포에서의 영향(위 “한계”) — 그 배포가 생기면 그때 본다.</li>
 </ul>
@@ -118,11 +133,12 @@ vLLM 사용자가 “설정 패널에서 키를 입력하세요”라는 따를 
   <li><code>rag/config.py</code> — <code>problem()</code> 문구·docstring(계약 불변) · <code>deepassist/config.py</code> · <code>llm/registry.py</code> 주석</li>
   <li><code>.env.sample</code> · <code>litellm.config.sample.yaml</code> · <code>README.md</code> · 루트/<code>rag/</code>/<code>tools/</code>/<code>deepassist/</code> <code>CLAUDE.md</code> ·
   <code>docs/reading/walkthrough-1-turn.html</code>·<code>walkthrough-7-rag.html</code> · <code>memory/onboarding.html</code> · <code>memory/trouble_shootings/rag.md</code></li>
-  <li><b>클라이언트 없음</b> — version 상향·재빌드·재배포 불필요</li>
+  <li><b>클라</b> <code>ws-client.ts</code>(<code>CredentialReader.all</code> · <code>ragApiKey</code> · <code>provider_config.rag_api_key</code>) ·
+  <code>test/ws-rag-api-key.test.js</code> · <code>package.json</code> v1.2.2 · <code>deepassist-vscode/CLAUDE.md</code> — vsix 재빌드·게시 필요</li>
 </ul>
 
 <h2>되돌리기</h2>
-<p><code>_rag_api_key()</code>에서 ①을 지우면 ADR-0012 동작이다. 되돌리는 순간 공용 키를 거부하는 게이트웨이에서는 전원의 문서 검색이
+<p><code>_rag_api_key()</code>에서 ①②를 지우면 ADR-0012 동작이다(클라의 <code>rag_api_key</code>는 무시되는 필드로 남는다). 되돌리는 순간 공용 키를 거부하는 게이트웨이에서는 전원의 문서 검색이
 다시 죽는다 — 되돌릴 이유가 “벤더 키가 게이트웨이로 간다”라면 위 “한계”의 키 종류 필드가 답이다.</p>
 
 </div>

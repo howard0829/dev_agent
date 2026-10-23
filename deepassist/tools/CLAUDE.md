@@ -15,7 +15,7 @@ Agent SDK MCP 도구 정의. **두 종류**를 구분한다:
   · 실패 결과에는 안내를 덧붙인다(`_track_missing_path` · `_maybe_bash_hint`) · 범위 인자는 상한으로 줄여 보낸다(`_clamp_range_args` · `_read_continuation_hint`) ·
     내장 도구 인자명은 접고(`_fold_builtin_aliases`) 모르는 인자는 버리되 알린다(`_drop_unknown_args`) · 검색 반복을 센다(`_track_search_repeat`). 아래 불변식 참조.
 - `knowledge.py` — **서버직접**. 위임하지 않고 서버에서 `rag/`를 직접 호출(문서 RAG). rag 미설치 시 graceful 메시지(지연 import).
-  `build_knowledge_server(session)`은 세션을 받되 `provider_config["api_key"]`만 **호출 시점에** 본다 — 패널 키 → 없으면 게이트웨이 키(`_rag_api_key`, ADR-0016). 코드 RAG는 폐기 — 소스는 위임 도구로 본다.
+  `build_knowledge_server(session)`은 세션을 받되 `provider_config`의 `rag_api_key`·`api_key`만 **호출 시점에** 본다 — 저장 키(프로바이더 무관) → 구버전 클라의 현재 키 → 게이트웨이 키(`_rag_api_key`, ADR-0016). 코드 RAG는 폐기 — 소스는 위임 도구로 본다.
 
 ## ⚠ 불변식: 서버직접 도구는 이벤트 루프를 막지 마라
 
@@ -24,8 +24,8 @@ Agent SDK MCP 도구 정의. **두 종류**를 구분한다:
 
 - 동기 라이브러리 호출과 무거운 지연 import(`from rag import search`)는 **`asyncio.to_thread`로**(`llm/base.py`의 `urllib_fetch`도 같은 패턴).
 - `rag/`의 락 없는 전역 캐시(`rag.search._rag_cache`)는 `knowledge._rag_lock`으로 **호출을 직렬화**한다(재사용 코드라 손대지 않는다). ⚠ 락 범위는
-  **rag 호출 구간만** — 지연 import는 락 **밖**. ⚠ 키는 `_rag_api_key(session)`이 **패널 키(`provider_config["api_key"]`) → 없으면 게이트웨이 키**
-  (`config.LITELLM_PROXY_KEY`) 순으로 돌려준다(ADR-0016). 한 단계만 있던 두 시기가 각각 사고를 냈다 — 세션 LLM 키(`llm_registry.resolve()`)만 쓰던
+  **rag 호출 구간만** — 지연 import는 락 **밖**. ⚠ 키는 `_rag_api_key(session)`이 **`provider_config.rag_api_key`(클라가 프로바이더와 무관하게 싣는 저장 키) →
+  `api_key`(구버전 클라) → 게이트웨이 키**(`config.LITELLM_PROXY_KEY`) 순으로 돌려준다(ADR-0016). `rag_api_key`를 이 함수 밖에서 읽지 말 것. 한 단계만 있던 두 시기가 각각 사고를 냈다 — 세션 LLM 키(`llm_registry.resolve()`)만 쓰던
   때는 vLLM(`needs_api_key=False`)에 입력란이 없어 검색이 죽었고(2026-09-16), 게이트웨이 키만 쓰던 때는 실운영 게이트웨이가 공용 키를 거부해(401)
   전원이 죽었다(2026-10-23). `resolve()`는 쓰지 않는다 — `.env` **벤더 키** 폴백이 게이트웨이로 흘러간다. 실패 로그에 `키 출처=client|gateway`를
   남긴다(`_call_sync(key_source=)`, rag로는 안 넘김). 전부 `tests/test_knowledge_api_key.py`가 고정. 캐시에 자격증명은 없다(`rag/CLAUDE.md`).

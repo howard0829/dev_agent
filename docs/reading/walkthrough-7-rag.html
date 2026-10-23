@@ -240,22 +240,26 @@ def use_config(cfg: Config):
   </div>
 </div>
 
-<h3>키의 출처: 설정 패널 키, 없으면 게이트웨이 키</h3>
+<h3>키의 출처: 패널에 저장된 사용자 키, 없으면 게이트웨이 키</h3>
 
 <div class="step">
   <span class="where">deepassist/tools/knowledge.py <span class="sym">· _rag_api_key</span></span>
 <pre><code>def _rag_api_key(session) -&gt; tuple[str, str]:
     from .. import config
     cfg = getattr(session, "provider_config", None) or {}
-    client_key = (cfg.get("api_key") or "").strip() if isinstance(cfg, dict) else ""
-    if client_key:
-        return client_key, RAG_KEY_SOURCE_CLIENT        # 설정 패널 입력값
+    if isinstance(cfg, dict):
+        for field in ("rag_api_key", "api_key"):      # 저장 키(프로바이더 무관) → 구버전 클라의 현재 키
+            client_key = (cfg.get(field) or "").strip() if isinstance(cfg.get(field), str) else ""
+            if client_key:
+                return client_key, RAG_KEY_SOURCE_CLIENT
     return config.LITELLM_PROXY_KEY, RAG_KEY_SOURCE_GATEWAY  # .env DEEPASSIST_LITELLM_KEY</code></pre>
   <div class="say">
     <p>embedding과 reranker가 호출하는 대상은 사내 게이트웨이이다(<code>EMBEDDING_URL</code>, 기본 구성은
-    6편의 LiteLLM과 같은 4000번). 키는 두 단계다 — 사용자가 설정 패널에 넣은 키가 있으면 그 키, 없으면 서버의
-    게이트웨이 키 <code>DEEPASSIST_LITELLM_KEY</code>(ADR-0016). 두 번째 값은 로그용 라벨로, 임베딩이 401로 실패했을 때
-    “어느 키가 나갔는가”를 로그에 남긴다.</p>
+    6편의 LiteLLM과 같은 4000번). 키는 사용자가 설정 패널에 저장한 키가 있으면 그 키, 하나도 없으면 서버의
+    게이트웨이 키 <code>DEEPASSIST_LITELLM_KEY</code>(ADR-0016). 저장 키는 클라(<code>ws-client.ts</code> <code>ragApiKey</code>)가
+    <b>현재 프로바이더와 무관하게</b> <code>provider_config.rag_api_key</code>로 따로 실어 보낸다 — vLLM을 골라도 OpenAI 칸에 저장한
+    키가 온다. <code>api_key</code>에 섞지 않는 이유는 그 칸이 연결 테스트·LLM 실행이 프로바이더 엔드포인트로 보내는 값이라서다
+    (vLLM에 OpenAI 키가 실려 나간다). 두 번째 반환값은 로그용 라벨로, 임베딩이 401로 실패했을 때 “어느 키가 나갔는가”를 로그에 남긴다.</p>
     <p>한 단계만 있던 시기가 둘 있었고 각각 사고를 냈다. 처음(2026-08-26)에는 6편의 <code>resolve()</code>를 재사용해
     설정 패널의 LLM provider 키만 썼다. vLLM은 키가 필요 없는 provider라서(<code>needs_api_key=False</code>) 패널이
     입력란을 그리지 않고, 그 사용자의 문서 검색은 “설정 패널에서 API Key를 입력하세요”라는 따를 수 없는 안내만

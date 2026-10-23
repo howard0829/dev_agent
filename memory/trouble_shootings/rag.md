@@ -34,9 +34,12 @@ ADR-0012(2026-09-16)가 RAG 키를 게이트웨이 키 **하나**로 못 박았�
 증상을 가린 것은 `config.LITELLM_PROXY_KEY`의 `"dummy"` 폴백 — "키 누락"이 "임베딩 401"로 나타났다.
 
 ### 해결
-- `_rag_api_key(session)` → ① `session.provider_config["api_key"]`(패널 입력값) ② 비면 `config.LITELLM_PROXY_KEY`. **호출 시점**에 읽는다
+- **클라 v1.2.2**(`ws-client.ts` `ragApiKey`): 매 `user_message`의 `provider_config`에 `rag_api_key`를 따로 싣는다 — 현재 프로바이더 키, 없으면
+  저장된 키 중 하나(id 정렬순). **vLLM을 골라도 OpenAI 칸에 저장한 키가 온다**(사용자 요구: "이미 UI에서 저장한 키를 쓰라"). `api_key`에 섞지
+  않는다 — 연결 테스트가 그 값을 vLLM 엔드포인트로 보낸다(ADR-0005 누출 경로).
+- 서버 `_rag_api_key(session)` → ① `rag_api_key` ② `api_key`(구버전 클라) ③ `config.LITELLM_PROXY_KEY`. **호출 시점**에 읽는다
   (`provider_config`는 `user_message`마다 갱신). `build_knowledge_server(session)`, orchestrator 호출부 동기화.
-- **vLLM 회귀 방지**: `needs_api_key=False`라 패널에 입력란이 없는 프로바이더는 ①이 항상 비어 ②로 간다 — ADR-0012의 신고는 재발하지 않는다.
+- **vLLM 회귀 방지**: 저장 키가 있으면 ①, 없으면 ③ — ADR-0012의 신고(실행 불가능한 안내)는 재발하지 않는다. 구버전 클라(≤1.2.1)의 vLLM은 ③.
 - `llm_registry.resolve()`는 **쓰지 않는다** — 그 폴백은 `.env`의 벤더 키(`OPENAI_API_KEY`)라 운영자 벤더 키가 게이트웨이로 나간다.
 - 관측: 실패 로그에 `키 출처=client|gateway`(`_call_sync(key_source=)`, rag로는 넘기지 않음). `rag/config.py` `problem()` 문구에 두 출처.
 - rag/ 계약(`load_config(api_key)`·호출 단위 격리·폴백 없음)은 불변 — 세션별 키가 다시 들어가므로 2026-08-26의 격리가 **실제로 쓰인다**.
@@ -44,8 +47,10 @@ ADR-0012(2026-09-16)가 RAG 키를 게이트웨이 키 **하나**로 못 박았�
 
 ### 검증
 - **실측**(운영자): 패널 키 우선으로 바꾼 뒤 `rag_search`가 401 없이 결과를 돌려줌.
-- **음성 대조**: ADR-0012 코드(`git stash`)에 새 `tests/test_knowledge_api_key.py`를 돌리면 10건 전부 실패(패널 키 우선 2건은 값 불일치,
-  나머지는 시그니처 TypeError). 수정 후 10건 통과. `tests/test_rag_config.py` 그대로 통과.
+- **음성 대조(서버)**: ADR-0012 코드(`git stash`)에 새 `tests/test_knowledge_api_key.py`를 돌리면 전부 실패(패널 키 우선은 값 불일치,
+  나머지는 시그니처 TypeError). 수정 후 15건 통과. `tests/test_rag_config.py` 그대로 통과.
+- **음성 대조(클라)**: 변경 전 `ws-client.ts`에 `test/ws-rag-api-key.test.js` 3건 전부 실패 → 변경 후 통과. `tsc --noEmit` 통과.
+- e2e 하네스(실제 `Session`→`_build_options`→핸들러, SDK 스텁, 커밋 안 함): 두 세션 교차 호출에서 키 불혼합 · rag kwargs 종전 동일 · 로그에 키 원문 없음.
 - ⚠ **미확인**: 패널 키가 *벤더 키*인 배포(OpenAI 직결)에서 그 키가 게이트웨이로 가는 영향 — 한계로 ADR-0016에 명시.
 
 ### 교훈 (재발 방지)
@@ -55,6 +60,8 @@ ADR-0012(2026-09-16)가 RAG 키를 게이트웨이 키 **하나**로 못 박았�
   "어떤 키를 어디로"를 정하는 코드는 그 전제를 docstring에 적고, 전제가 다른 배포에서의 동작(한계)을 ADR에 남긴다.
 - **한 단계 폴백만 두면 반대편 분기가 죽는다.** 패널 키만(vLLM 불가) → 게이트웨이 키만(전원 불가). 프로바이더별 분기가 있는 자격증명은
   각 분기를 테스트에 하나씩 둔다(이 파일의 vLLM·OpenAI 두 케이스).
+- **"프로바이더별 키"(ADR-0005)는 LLM 엔드포인트 누출을 막는 규칙이지, 사용자가 가진 키를 다른 자원에 못 쓰게 하는 규칙이 아니다.**
+  게이트웨이 키는 프로바이더 선택과 무관하게 유효하므로 **별도 필드**로 싣는다 — 같은 칸(`api_key`)에 섞는 순간 ADR-0005가 다시 깨진다.
 
 ---
 

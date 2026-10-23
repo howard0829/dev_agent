@@ -128,6 +128,29 @@ type MessageHandler = (msg: WSMessage) => void | Promise<void>;
  */
 export interface CredentialReader {
     get(provider: string): string;
+    /** 프로바이더별 저장 키 전체(사본). 문서 RAG용 키 선택(`ragApiKey`)에 쓴다. */
+    all(): Record<string, string>;
+}
+
+/**
+ * 문서 RAG(임베딩·리랭커)에 쓸 키 — **현재 프로바이더와 무관하게** 사용자가 패널에 저장해 둔 키.
+ *
+ * 임베딩이 부르는 곳은 LLM 벤더가 아니라 사내 게이트웨이이고, 그 게이트웨이는 사용자가 패널에 넣은
+ * 키(사용자별 발급 키)만 받는다(서버 ADR-0016). vLLM처럼 키 입력란이 없는 프로바이더를 골라도 다른
+ * 프로바이더 칸에 저장해 둔 키는 그대로 유효하므로, 현재 프로바이더 키 → 없으면 저장된 키 중 하나
+ * (프로바이더 id 정렬순 첫 비어 있지 않은 값)를 `provider_config.rag_api_key`로 따로 싣는다.
+ * ⚠ `api_key`에 섞지 않는다 — 그 칸은 LLM 실행·연결 테스트가 프로바이더 엔드포인트로 보내는 값이라
+ *   vLLM에 OpenAI 키가 실려 나간다(ADR-0002·0005). 이 필드는 서버가 rag에만 넘긴다.
+ */
+export function ragApiKey(credentials: CredentialReader | null, provider: string): string {
+    if (!credentials) return '';
+    const own = provider ? credentials.get(provider) : '';
+    if (own) return own;
+    const saved = credentials.all();
+    for (const id of Object.keys(saved).sort()) {
+        if (saved[id]) return saved[id];
+    }
+    return '';
 }
 
 export class WSClient {
@@ -502,6 +525,7 @@ export class WSClient {
             provider,
             model: (perProvider[provider] || {}).model || '',
             api_key: this.credentials?.get(provider) || '',
+            rag_api_key: ragApiKey(this.credentials, provider),
         };
 
         const message: WSMessage = {

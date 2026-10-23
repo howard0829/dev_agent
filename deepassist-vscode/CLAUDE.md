@@ -243,13 +243,14 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
 - **폐기된 것은 "사용 가능: …" 목록 힌트**(v0.1.23) — LiteLLM 조회라 연결 테스트와 다른 말을 할 수 있었다. 확장은 `fetch_models`를 **요청하지 않는다**(서버 핸들러는 구버전 vsix용).
 - **`session_init`마다 모델 칸은 서버 `default_model`로 되돌아간다**(`setProvidersFromServer`). ⚠ **단, 고른 값이 서버가 방금 내려준 `models`에 있으면 유지**(아니면 재연결마다 첫 항목으로 돌아간다). **API Key는 되돌리지 않는다**.
 - 저장 payload(`collect()`)의 모델은 `providerConfigs` **전체 맵** — 현재 프로바이더 것만 보내면 전환 직전 값이 `change` 이벤트 순서에 따라 저장되기도 안 되기도 한다. pill 전환은 떠나는 프로바이더의 입력값을 먼저 거둔다(`captureCurrent`). API Key는 현재 것만. `collect()`에 강제 공백 처리를 넣지 말 것.
+- **문서 RAG용 키만 예외다 — 단, 별도 필드로.** `provider_config.rag_api_key`(`ws-client.ts` `ragApiKey`)는 현재 프로바이더 키, 없으면 저장된 키 중 하나(id 정렬순)를 **프로바이더와 무관하게** 싣는다 — 임베딩이 부르는 게이트웨이는 사용자가 저장한 키만 받고, 그 키는 프로바이더 선택과 무관하게 유효하다(서버 ADR-0016). ⚠ **`api_key`에 섞지 말 것** — 그 칸은 연결 테스트·LLM 실행이 프로바이더 엔드포인트로 보내는 값이라 vLLM에 OpenAI 키가 실려 나간다(이 절의 원칙 그대로). 서버는 이 필드를 rag에만 넘긴다. 고정: `test/ws-rag-api-key.test.js` ↔ 서버 `tests/test_knowledge_api_key.py`.
 - 기본 프로바이더 시드는 `globalState['deepassist.seededProvider']`로 "사용자가 안 바꿨는가"를 판정한다 — `gtas.llmProvider`가 미설정이거나 직전 시드값 그대로일 때만 새 `.env` 기본값으로 덮는다. 이 표식을 지우면 재연결마다 사용자 선택을 덮는다.
 
 ## ⚠ API Key는 `settings.json`에 쓰지 않는다
 
 `util/credential-store.ts`(OS 키체인 = VSCode SecretStorage)가 **유일한 보관소**. `gtas.apiKey` 설정은 폐기(activate 시 자동 이관 후 삭제).
 - `cfg.update('apiKey', …)`를 **되살리지 말 것** — Settings Sync로 클라우드에 올라가고 `byok`에서 실제 과금 자격증명이 된다.
-- **키는 프로바이더별**(`get(provider)`) — 하나로 되돌리면 OpenAI 키가 사내 vLLM으로 실려 나간다(ADR-0002).
+- **키는 프로바이더별**(`get(provider)`) — 하나로 되돌리면 OpenAI 키가 사내 vLLM으로 실려 나간다(ADR-0002). 문서 RAG가 다른 칸의 저장 키를 쓰는 것은 `all()`을 읽는 `ragApiKey` 한 곳, 별도 필드 `rag_api_key`로만(위 절).
 - ⚠ **설정 실효값은 `util/effective-settings.ts`의 `EffectiveSettings` 하나가 결정한다.** `sendPrompt`에서 `getConfiguration('gtas')`를 직접 읽지 말 것 — 2026-08-11 `settings.json`의 콤마 하나가 "프로바이더 선택 소실 → 턴 거부"까지 번졌다(문법 오류 파일에 VSCode는 프로그램적 쓰기를 전부 거부한다).
   `WSClient`와 `SettingsViewProvider`가 **같은 인스턴스**를 공유하고, 쓰기 성공 시 오버레이는 **즉시 버린다**. 쓰기 실패 알림은 그대로 띄운다.
 - **저장은 `input` 이벤트로 자동 저장 — 저장 버튼을 만들지 말 것**(유실 조건을 "안 눌렀을 때"로 옮길 뿐). `input`(디바운스 400ms) + `change`(blur 즉시 확정), 연결 테스트 버튼도 대기 중 디바운스를 먼저 확정한다.

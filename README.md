@@ -54,7 +54,8 @@ pip install -r requirements-dev.txt      # (선택) 테스트용
 RAG(`rag/`)를 쓰지 않으면 `requirements.txt`의 RAG 블록은 생략해도 서버는 뜬다(knowledge 도구가
 안내 메시지를 반환한다). 쓴다면 **OpenAI 호환 임베딩 엔드포인트**(`.env EMBEDDING_URL`)가 서버에서
 도달 가능해야 하고, 리랭커(`RERANKER_URL`)는 선택이다 — 비우면 리랭킹만 건너뛴다. **API Key는
-설정 패널의 사용자 키, 없으면(vLLM) 게이트웨이 키 `DEEPASSIST_LITELLM_KEY`**다(ADR-0016)
+설정 패널에 저장된 사용자 키(프로바이더 무관 — vLLM을 골라도 OpenAI 칸의 저장 키), 하나도 없으면 게이트웨이 키
+`DEEPASSIST_LITELLM_KEY`**다(ADR-0016, 클라 v1.2.2+)
 → [`rag/CLAUDE.md`](rag/CLAUDE.md).
 
 ### 1) 외부 vLLM(8080) · LiteLLM(4000)
@@ -312,5 +313,5 @@ WS 경로·확장 호스트 동작은 덮지 않는다.
 | 연결 테스트는 통과하는데 에이전트만 인증 실패 | LiteLLM 설정 문제일 확률이 높다(위 §1의 경고) |
 | 도구 타임아웃 | `DEEPASSIST_TOOL_TIMEOUT`(기본 300s, heartbeat로 연장) / `DEEPASSIST_TOOL_MAX_TIMEOUT`(절대 상한 1800s) |
 | 여러 명이 붙으면 전체가 느려지거나 함께 멈춘다 | 서버는 **워크스테이션 1대·단일 이벤트 루프**라 한 세션이 루프를 막으면 전원이 멈춘다. `curl .../api/health`의 `load`로 현재/최고 동시 접속·턴을 본다(⚠ **관측만 한다 — 동시 실행 상한은 아직 없다**). 루프 정체는 `이벤트 루프 정체` 경고로도 남는다 |
-| RAG 도구가 안내 메시지만 반환 | RAG 의존성 미설치 · `KNOWLEDGE_BASE_DIR` 비어 있음 · **임베딩 401/403** — 서버 로그 `knowledge.search_knowledge 오류(키 출처=…)`를 본다: `client`면 설정 패널 키, `gateway`면 `.env DEEPASSIST_LITELLM_KEY`(비면 `dummy`)가 거부된 것. 임베딩 단계 실패는 `EMBEDDING_URL` 도달 여부 확인. ⚠ 2026-10-23 이전 서버는 패널 키를 무시하고 게이트웨이 키만 썼다(ADR-0012) — 서버 갱신으로 해소(ADR-0016) |
+| RAG 도구가 안내 메시지만 반환 | RAG 의존성 미설치 · `KNOWLEDGE_BASE_DIR` 비어 있음 · **임베딩 401/403** — 서버 로그 `knowledge.search_knowledge 오류(키 출처=…)`를 본다: `client`면 설정 패널 키, `gateway`면 `.env DEEPASSIST_LITELLM_KEY`(비면 `dummy`)가 거부된 것. 임베딩 단계 실패는 `EMBEDDING_URL` 도달 여부 확인. ⚠ 2026-10-23 이전 서버는 패널 키를 무시하고 게이트웨이 키만 썼다(ADR-0012) — 서버 갱신으로 해소(ADR-0016). vLLM 선택 시 저장 키를 쓰려면 클라 v1.2.2+ |
 | 문서 DB가 목록에 안 보임 | 코드 RAG로 구축된 DB는 폐기되어 제외된다. 마크다운으로 재구축 필요 |

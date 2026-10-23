@@ -3,8 +3,9 @@
 ## 왜 테스트인가
 
 문서 RAG의 임베딩·리랭커는 원격 **게이트웨이**(`EMBEDDING_URL`·`RERANKER_URL`)를 부른다. 그 자격증명은
-① 사용자가 설정 패널에 넣은 키(`session.provider_config["api_key"]`), ② 없으면 서버 `.env`의 게이트웨이 키
-(`config.LITELLM_PROXY_KEY`) 순이다. 한 단계만 있던 두 시기가 각각 사고를 냈다:
+① 클라가 현재 프로바이더와 무관하게 실어 보내는 저장 키(`provider_config["rag_api_key"]`, 클라 v1.2.2+),
+② 구버전 클라 호환으로 현재 프로바이더 키(`provider_config["api_key"]`), ③ 둘 다 없으면 서버 `.env`의
+게이트웨이 키(`config.LITELLM_PROXY_KEY`) 순이다. 한 단계만 있던 두 시기가 각각 사고를 냈다:
 
 - **②만**(ADR-0012, 2026-09-16 ~ 2026-10-23): 실운영 게이트웨이가 공용 키 `DEEPASSIST_LITELLM_KEY`(=dummy)를
   거부해 임베딩이 401 — 사용자가 패널에 넣은 키는 무시됐다. 전원에게 문서 검색이 죽었다.
@@ -63,8 +64,38 @@ def _session(provider_config):
 
 # ── 클라가 user_message에 동봉하는 provider_config를 그대로 흉내 낸다 ──
 # vLLM: 설정 패널에 키 입력란이 없으므로 키체인 칸이 비어 `api_key=''`로 온다.
+# 클라 v1.2.2+는 rag_api_key(현재 프로바이더 키 → 없으면 저장된 키)를 함께 싣는다. 구버전 클라는 그 필드가 없다.
 VLLM_SESSION_CONFIG = {"provider": "vLLM", "model": "vllm-glm-5.3-flash", "api_key": ""}
 OPENAI_SESSION_CONFIG = {"provider": "OpenAI", "model": "GLM-5.2", "api_key": "sk-user-key"}
+VLLM_WITH_SAVED_KEY = {**VLLM_SESSION_CONFIG, "rag_api_key": "sk-saved-under-openai"}
+OPENAI_NEW_CLIENT = {**OPENAI_SESSION_CONFIG, "rag_api_key": "sk-user-key"}
+
+
+def test_vllm_with_saved_key_uses_it(monkeypatch):
+    """**사용자 요구(2026-10-23)** — vLLM을 골라도 OpenAI 칸에 저장해 둔 키가 있으면 그 키로 문서 검색한다."""
+    monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "dummy")
+    key, source = knowledge._rag_api_key(_session(VLLM_WITH_SAVED_KEY))
+    assert (key, source) == ("sk-saved-under-openai", knowledge.RAG_KEY_SOURCE_CLIENT)
+
+
+def test_rag_api_key_outranks_api_key(monkeypatch):
+    """두 필드가 다르면 `rag_api_key`가 이긴다 — 클라가 RAG용으로 고른 값이 그 필드다."""
+    monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "dummy")
+    cfg = {**OPENAI_SESSION_CONFIG, "rag_api_key": "sk-rag"}
+    assert knowledge._rag_api_key(_session(cfg))[0] == "sk-rag"
+
+
+def test_old_client_without_rag_field_still_uses_api_key(monkeypatch):
+    """구버전 클라(`rag_api_key` 없음)는 현재 프로바이더 키로 — 필드는 추가만, 종전 동작 유지."""
+    monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "dummy")
+    assert "rag_api_key" not in OPENAI_SESSION_CONFIG
+    assert knowledge._rag_api_key(_session(OPENAI_SESSION_CONFIG))[0] == "sk-user-key"
+
+
+def test_non_string_rag_api_key_is_ignored(monkeypatch):
+    """클라 페이로드는 신뢰 경계 밖 — 문자열이 아니면 없는 것으로 본다."""
+    monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "sk-gateway")
+    assert knowledge._rag_api_key(_session({"api_key": "", "rag_api_key": 42}))[0] == "sk-gateway"
 
 
 def test_client_key_wins(monkeypatch):
@@ -82,7 +113,7 @@ def test_vllm_session_falls_back_to_gateway_key(monkeypatch):
     assert (key, source) == ("sk-gateway", knowledge.RAG_KEY_SOURCE_GATEWAY)
 
 
-@pytest.mark.parametrize("provider_config", [{}, {"api_key": "   "}, None])
+@pytest.mark.parametrize("provider_config", [{}, {"api_key": "   "}, {"api_key": "", "rag_api_key": "  "}, None])
 def test_blank_or_missing_client_key_counts_as_absent(monkeypatch, provider_config):
     """공백·키 없음·provider_config 자체가 없음 — 전부 '없음'으로 보고 게이트웨이 키로 간다."""
     monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "sk-gateway")

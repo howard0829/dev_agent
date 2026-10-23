@@ -8,10 +8,10 @@ rag 의존성(langchain·faiss·langchain-openai 등) 미설치 시에도 서버
 죽지 않도록 지연 import + graceful 메시지로 처리한다.
 
 임베딩·리랭커는 **OpenAI 호환 원격 엔드포인트**(LiteLLM 게이트웨이)를 쓴다. 그 API Key는
-**사용자가 설정 패널에 넣은 키가 있으면 그 키, 없으면 서버 게이트웨이 키**(`config.LITELLM_PROXY_KEY`)다
-(`_rag_api_key`, ADR-0016 — ADR-0012를 대체). 두 단계인 이유: 실운영 게이트웨이가 공용 키
-`DEEPASSIST_LITELLM_KEY`를 거부해(401) 사용자 키만이 통과했고, vLLM처럼 키 없는 프로바이더는
-패널에 입력란이 없어 폴백이 없으면 문서 검색이 죽는다(ADR-0012의 신고). rag 자체는 폴백 키를
+**사용자가 설정 패널에 저장한 키(현재 프로바이더와 무관, `provider_config.rag_api_key`)가 있으면 그 키,
+없으면 서버 게이트웨이 키**(`config.LITELLM_PROXY_KEY`)다(`_rag_api_key`, ADR-0016 — ADR-0012를 대체).
+실운영 게이트웨이가 공용 키 `DEEPASSIST_LITELLM_KEY`를 거부해(401) 사용자 키만이 통과했고, vLLM처럼
+키 입력란이 없는 프로바이더를 골라도 다른 칸에 저장한 키는 유효하므로 클라가 따로 실어 보낸다. rag 자체는 폴백 키를
 두지 않으므로(키의 출처는 호출자가 정한다) 둘 다 비면 안내 문자열이 돌아온다.
 """
 
@@ -107,32 +107,39 @@ def _rag_api_key(session) -> tuple[str, str]:
 
     ## 결정 순서 (ADR-0016)
 
-    1. `session.provider_config["api_key"]` — 사용자가 설정 패널에 넣은 키. 비어 있지 않으면 이것.
-    2. `config.LITELLM_PROXY_KEY` — 서버 `.env`의 게이트웨이 키. vLLM처럼 패널에 키 입력란이 없는
-       프로바이더(`needs_api_key=False`)는 ①이 항상 비므로 여기로 떨어진다.
+    1. `provider_config["rag_api_key"]` — 클라가 **현재 프로바이더와 무관하게** 패널에 저장된 키 중 하나를
+       실어 보낸다(`ws-client.ts` `ragApiKey`: 현재 프로바이더 키 → 없으면 저장된 키). vLLM처럼 입력란이
+       없는 프로바이더를 골라도 OpenAI 칸에 저장해 둔 키가 여기로 온다. 클라 v1.2.2+.
+    2. `provider_config["api_key"]` — 현재 프로바이더의 키. ①이 없는 **구버전 클라** 호환.
+    3. `config.LITELLM_PROXY_KEY` — 서버 `.env`의 게이트웨이 키. 저장된 키가 하나도 없을 때.
 
-    ## 왜 두 단계인가
+    ①②는 출처 `client`, ③은 `gateway`.
 
-    ADR-0012(2026-09-16)는 ②만 썼다 — vLLM 사용자가 "설정 패널에서 키를 입력하세요"라는 따를 수 없는
-    안내만 받던 것을 고치기 위해서였고, 사용자 벤더 키를 사내 게이트웨이로 보내지 않는다는 뜻도 있었다.
-    그런데 실운영(2026-10-23)에서는 게이트웨이가 공용 키 `DEEPASSIST_LITELLM_KEY`를 거부해(임베딩 401)
-    문서 검색이 전원에게 죽었고, 사용자가 패널에 넣은 키로는 통과했다 — 그 배포에서 사용자 키는 벤더
-    키가 아니라 **게이트웨이가 발급한 사용자별 키**다(BYOK: 각자 키로 각자 과금). 그래서 사용자 키를
-    우선하고, 그것이 없는 경로(vLLM)만 공용 키로 받는다. ADR-0012가 기각했던 안이지만 기각 근거
-    ("벤더 키가 사내 게이트웨이로 샌다")는 사용자 키가 벤더 키인 배포에만 성립하므로, 그 배포에서는
-    사용자가 RAG용 키를 패널에 넣지 않으면 된다 — 한계는 ADR-0016 "결과"에 적었다.
+    ## 왜 이 순서인가
 
+    ADR-0012(2026-09-16)는 ③만 썼다 — vLLM 사용자가 "설정 패널에서 키를 입력하세요"라는 따를 수 없는
+    안내만 받던 것을 고치기 위해서였다. 그런데 실운영(2026-10-23)에서는 게이트웨이가 공용 키
+    `DEEPASSIST_LITELLM_KEY`를 거부해(임베딩 401) 문서 검색이 전원에게 죽었고, 사용자가 패널에 넣은 키로는
+    통과했다 — 그 배포에서 사용자 키는 벤더 키가 아니라 **게이트웨이가 발급한 사용자별 키**다(각자 과금).
+    그 키는 어느 프로바이더를 골랐든 유효하므로, 클라가 프로바이더 칸과 별개로 ①에 실어 보내고 서버는 그것을
+    우선한다. ADR-0012가 기각했던 안이지만 기각 근거("벤더 키가 사내 게이트웨이로 샌다")는 사용자 키가 벤더
+    키인 배포에만 성립한다 — 한계는 ADR-0016 "결과"에 적었다.
+
+    - ①을 `api_key`에 섞지 않는 이유: 그 칸은 LLM 실행·연결 테스트(`llm/base.py`)가 **프로바이더 엔드포인트**로
+      보내는 값이라 vLLM에 OpenAI 키가 실려 나간다(ADR-0002·0005). 이 함수 밖에서는 ①을 읽지 않는다.
     - `llm_registry.resolve()`를 쓰지 않는다 — 그 폴백은 `.env`의 **벤더 키**(`OPENAI_API_KEY`)라
-      서버 운영자의 벤더 키가 게이트웨이로 나가게 된다. 여기서 보는 것은 패널 입력값과 게이트웨이 키 둘뿐.
+      서버 운영자의 벤더 키가 게이트웨이로 나가게 된다.
     - **호출 시점에** 읽는다 — `provider_config`는 `user_message`마다 갱신되므로(`Session.update_from_user_message`)
       도구 생성 시점에 굳히면 턴 사이에 바꾼 키가 다음 턴에 반영되지 않는다.
     - 서브에이전트는 같은 세션의 handler를 부르므로 같은 사용자의 키를 본다(호출자 구분 불필요).
     """
     from .. import config
     cfg = getattr(session, "provider_config", None) or {}
-    client_key = (cfg.get("api_key") or "").strip() if isinstance(cfg, dict) else ""
-    if client_key:
-        return client_key, RAG_KEY_SOURCE_CLIENT
+    if isinstance(cfg, dict):
+        for field in ("rag_api_key", "api_key"):
+            client_key = (cfg.get(field) or "").strip() if isinstance(cfg.get(field), str) else ""
+            if client_key:
+                return client_key, RAG_KEY_SOURCE_CLIENT
     return config.LITELLM_PROXY_KEY, RAG_KEY_SOURCE_GATEWAY
 
 
@@ -158,7 +165,7 @@ def build_knowledge_server(session):
     """지식(RAG) 도구 목록은 tools/registry.KNOWLEDGE(SSOT)에서 파생한다.
 
     세션을 받는다 — 문서 검색 자격증명의 1순위가 그 세션 사용자의 설정 패널 키라서(ADR-0016).
-    세션에서 읽는 것은 `provider_config["api_key"]` 하나뿐이고 보관하지 않는다(`_rag_api_key`).
+    세션에서 읽는 것은 `provider_config`의 `rag_api_key`·`api_key` 둘뿐이고 보관하지 않는다(`_rag_api_key`).
     """
     tools = [_make_knowledge_tool(spec, session) for spec in registry.KNOWLEDGE]
     return create_sdk_mcp_server(name="knowledge", version="0.1.0", tools=tools)

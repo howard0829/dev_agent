@@ -175,9 +175,10 @@
     <a href="0016-rag-user-key-first.html"><span class="num">ADR-0016</span>문서 RAG의 자격증명은 설정 패널의 사용자 키를 우선하고, 없을 때만 게이트웨이 키로 간다</a>
     <p>실운영 게이트웨이가 공용 키 <code>DEEPASSIST_LITELLM_KEY</code>(=dummy)를 거부해(임베딩 401) <strong>전원의 문서 검색이 죽었고</strong>
     사용자가 패널에 넣은 키는 무시됐다 — ADR-0012가 “미확인”으로 남긴 전제가 틀렸다(그 배포의 사용자 키는 벤더 키가 아니라
-    게이트웨이 발급 사용자별 키). → <code>_rag_api_key(session)</code>: ① <code>provider_config.api_key</code> ② 비면
-    <code>LITELLM_PROXY_KEY</code>. vLLM(입력란 없음)은 ②로 종전처럼 동작. <code>resolve()</code>의 <code>.env</code> 벤더 키 폴백은 쓰지 않는다.
-    실패 로그에 <code>키 출처=client|gateway</code>. <em>한계: 사용자 키가 벤더 키인 배포에서는 그 키가 게이트웨이로 간다(명시). 클라 변경 없음.</em></p>
+    게이트웨이 발급 사용자별 키). → 클라가 <strong>현재 프로바이더와 무관하게</strong> 저장된 키를 <code>provider_config.rag_api_key</code>로 따로 싣고
+    (<code>api_key</code>에 섞지 않는다 — vLLM 누출), 서버 <code>_rag_api_key(session)</code>: ① <code>rag_api_key</code> ② <code>api_key</code>(구버전 클라)
+    ③ <code>LITELLM_PROXY_KEY</code>. vLLM을 골라도 OpenAI 칸의 저장 키로 검색. <code>resolve()</code>의 <code>.env</code> 벤더 키 폴백은 쓰지 않는다.
+    실패 로그에 <code>키 출처=client|gateway</code>. <em>한계: 사용자 키가 벤더 키인 배포에서는 그 키가 게이트웨이로 간다(명시). 클라 v1.2.2.</em></p>
   </li>
 </ul>
 
