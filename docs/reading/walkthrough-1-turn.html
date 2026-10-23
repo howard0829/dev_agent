@@ -151,7 +151,7 @@ DeepAssist의 몫은 SDK에 넘길 옵션의 조립이며, 그 조립이 이 함
 
     mcp_servers = {
         "deepassist": build_delegated_server(session),
-        "knowledge": build_knowledge_server(),          # 세션 불필요 — RAG 키는 서버 게이트웨이 키(ADR-0012)
+        "knowledge": build_knowledge_server(session),   # RAG 키 = 패널 키 → 없으면 게이트웨이 키(ADR-0016)
     }
 
     provider, target = _resolve_target(session)

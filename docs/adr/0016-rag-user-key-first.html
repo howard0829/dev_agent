@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR-0016 · 문서 RAG의 자격증명은 설정 패널의 사용자 키를 우선하고, 없을 때만 게이트웨이 키로 간다</title>
+<link rel="stylesheet" href="adr.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">ADR-0016</span>
+  <h1>문서 RAG의 자격증명은 <strong>설정 패널의 사용자 키</strong>를 우선하고, 없을 때만 <strong>게이트웨이 키</strong>로 간다</h1>
+  <div class="meta">
+    <span class="status accepted">채택됨</span>
+    <span class="tag">기안일 <b>2026-10-23</b></span>
+    <span class="tag">영역 <b>tools · rag · core/infra</b></span>
+    <span class="tag">대체 <b><a href="0012-rag-gateway-credential.html">ADR-0012</a></b></span>
+    <span class="tag">구현 <b>같은 커밋</b></span>
+  </div>
+</header>
+
+<div class="note box">
+  <p><b>계기</b> — 실운영 평가: “<code>rag_search</code>가 임베딩·리랭커 게이트웨이를 호출할 때 항상 <code>.env</code>의
+  <code>DEEPASSIST_LITELLM_KEY</code>(=dummy)만 써서 401이 났다. 사용자가 UI에 입력한 API Key는 무시됐다.”
+  게이트웨이는 사용자가 패널에 넣은 키만 받아들였고, 그 키를 우선하도록 바꾸자 검색이 동작했다(운영자 실측).</p>
+</div>
+
+<h2>맥락 — ADR-0012가 미확인으로 남긴 전제가 운영에서 틀렸다</h2>
+
+<p><a href="0012-rag-gateway-credential.html">ADR-0012</a>(2026-09-16)는 RAG 키를 <b>게이트웨이 키 하나</b>로 못 박았다.
+vLLM 사용자가 “설정 패널에서 키를 입력하세요”라는 따를 수 없는 안내만 받던 것을 고치려는 결정이었고,
+그 ADR은 검증 절에 이렇게 남겼다 — “⚠ 미확인: 실제 게이트웨이에 <code>DEEPASSIST_LITELLM_KEY</code>로 임베딩 호출이
+통과하는지는 실서버에서 본다.” <b>그 전제가 틀렸다.</b></p>
+
+<table>
+  <thead><tr><th>배포</th><th><code>DEEPASSIST_LITELLM_KEY</code></th><th>사용자가 패널에 넣는 키</th><th>ADR-0012의 결과</th></tr></thead>
+  <tbody>
+    <tr><td>ADR-0012가 가정한 배포</td><td>게이트웨이 <code>master_key</code>와 같은 공용 키</td><td>벤더(OpenAI) 키 — 게이트웨이와 무관</td><td>검색 동작, 벤더 키 누출 차단</td></tr>
+    <tr><td><b>실운영 배포</b></td><td><code>dummy</code> — 게이트웨이가 거부(401)</td><td><b>게이트웨이가 발급한 사용자별 키</b>(BYOK — 각자 키로 각자 과금)</td><td><b>전원에게 문서 검색 불가</b>, 패널 키는 무시</td></tr>
+  </tbody>
+</table>
+
+<p>두 번째 배포에서 “사용자 키”는 벤더 키가 아니라 게이트웨이 키다. LLM 실행이 BYOK로 사용자 키를 업스트림에 싣는 것과
+같은 운용 — 임베딩도 사용자 예산에서 나가야 하고, 게이트웨이는 공용 키를 열어 두지 않는다. ADR-0012는 이 배포를
+“사용자 키가 있으면 그것, 없으면 게이트웨이 키” 안을 기각하면서 함께 배제했는데, 기각 근거(“OpenAI 벤더 키가 사내
+게이트웨이로 샌다”)는 <i>사용자 키가 벤더 키인 배포</i>에만 성립한다.</p>
+
+<p>증상이 가려졌던 이유도 하나 더 있다. <code>config.LITELLM_PROXY_KEY</code>는 비어 있으면 <code>"dummy"</code>로 채워진다
+(CLI가 LiteLLM에 아무 토큰이나 보내던 관행). 그래서 “키를 설정하지 않았다”가 “키 누락 안내”가 아니라 <b>임베딩 401</b>로 나타났고,
+서버 로그에는 어느 키가 나갔는지(패널 키인지 공용 키인지)가 없었다.</p>
+
+<h2>결정</h2>
+<ol>
+  <li><b>키 결정 순서는 두 단계다.</b> ① <code>session.provider_config["api_key"]</code>(설정 패널 입력값) → ② 비어 있으면
+  <code>config.LITELLM_PROXY_KEY</code>(<code>.env DEEPASSIST_LITELLM_KEY</code>). <code>tools/knowledge.py</code>의
+  <code>_rag_api_key(session)</code>이 유일한 출처이고 <b>호출 시점에</b> 읽는다 — <code>provider_config</code>는
+  <code>user_message</code>마다 갱신되므로 턴 사이에 바꾼 키가 다음 턴부터 적용된다.</li>
+  <li><b>vLLM은 그대로 동작한다.</b> <code>needs_api_key=False</code>인 프로바이더는 패널에 입력란이 없어 ①이 항상 비고
+  ②로 떨어진다 — ADR-0012가 고친 신고는 재발하지 않는다. 이 분기를 <code>tests/test_knowledge_api_key.py</code>가 고정한다.</li>
+  <li><b><code>llm_registry.resolve()</code>를 거치지 않는다.</b> 그 폴백은 <code>.env</code>의 <b>벤더 키</b>(<code>OPENAI_API_KEY</code>)라
+  운영자의 벤더 키가 게이트웨이로 나가게 된다. 보는 것은 패널 입력값과 게이트웨이 키 둘뿐(테스트 고정).</li>
+  <li><b><code>build_knowledge_server(session)</code>이 세션을 받는다.</b> 세션에서 읽는 것은 <code>provider_config["api_key"]</code> 하나,
+  보관하지 않는다. 서브에이전트는 같은 세션의 handler를 부르므로 같은 사용자의 키를 본다(호출자 구분 불필요 — 루트 CLAUDE.md “멀티 에이전트”).</li>
+  <li><b>어느 키가 나갔는지를 로그에 남긴다.</b> rag 호출 실패 로그에 <code>키 출처=client|gateway</code>를 붙인다
+  (<code>_call_sync(key_source=…)</code>, rag로는 넘기지 않는다). 키 원문은 어디에도 남기지 않는다.</li>
+  <li><b><code>rag/</code> 계약은 불변.</b> <code>load_config(api_key)</code>·호출 단위 ContextVar 격리·폴백 금지는 그대로다.
+  이번 변경으로 <b>세션마다 다른 키</b>가 다시 rag로 들어가므로, 2026-08-26에 만든 “캐시에 키를 남기지 않는” 격리가
+  실제로 쓰이는 상태가 된다(<code>tests/test_rag_config.py</code>를 약화시키지 말 것). 안내문 <code>problem()</code>은 두 출처를 가리킨다.</li>
+</ol>
+
+<h2>기각안</h2>
+<table>
+  <thead><tr><th>대안</th><th>기각 이유</th></tr></thead>
+  <tbody>
+    <tr><td><code>.env</code>의 <code>DEEPASSIST_LITELLM_KEY</code>를 게이트웨이 <code>master_key</code>로 맞춘다(설정만 고침)</td>
+        <td>그 배포는 공용 키로 임베딩을 열지 않는 것이 운용 방침이다(각자 과금). 운영자 판단으로 패널 키 우선을 택했다.
+        설정만으로 해결되는 배포는 ②만으로도 여전히 동작한다 — 이 결정이 그 배포를 깨뜨리지 않는다.</td></tr>
+    <tr><td><code>llm_registry.resolve(provider_config).api_key</code> 재사용(2026-08-26 구현으로 복귀)</td>
+        <td>vLLM 분기가 다시 죽고(ADR-0012의 신고), <code>.env</code> 벤더 키 폴백이 게이트웨이로 흘러간다. 결정 2·3.</td></tr>
+    <tr><td>RAG 전용 키 노브(<code>DEEPASSIST_RAG_API_KEY</code>)</td>
+        <td>공용 키 하나를 더 두는 것이라 “사용자별 과금”에 답이 아니다. 임베딩 게이트웨이가 LiteLLM과 <i>다른 호스트</i>가 되는
+        날의 수단으로 보류(ADR-0012 결정 5와 같음).</td></tr>
+    <tr><td>vLLM 패널에도 키 입력란을 연다(<code>needs_api_key=True</code>)</td>
+        <td><code>needs_api_key</code>는 <code>build_agent_env()</code>의 누출 방지 판단이기도 하다(ADR-0002). 서버+클라 변경과 vsix
+        재배포가 필요하고, 폴백 ②가 있으면 불필요하다.</td></tr>
+  </tbody>
+</table>
+
+<h2>결과</h2>
+<ul>
+  <li>패널에 키를 넣은 사용자는 그 키로 임베딩·리랭킹을 하고 비용은 <b>자기 예산</b>에서 나간다. vLLM 사용자는 종전처럼 공용 키로 동작한다.</li>
+  <li><b>한계(명시):</b> 사용자 키가 <i>벤더 키</i>인 배포(OpenAI 직결 BYOK)에서는 그 키가 <code>EMBEDDING_URL</code>의 게이트웨이로
+  나간다 — ADR-0012가 닫았던 경로가 다시 열린다. 그 배포에서 벤더 키를 게이트웨이에 보내지 않으려면 사용자 키를 패널에 넣지 않는
+  것(= ②로 동작) 외의 수단이 없다. 두 종류의 사용자 키를 서버가 구분할 방법이 없기 때문이며, 필요해지면 <code>provider_config</code>에
+  키 종류 필드를 추가(필드 추가만)하고 이 함수만 바꾼다.</li>
+  <li><code>DEEPASSIST_LITELLM_KEY</code>가 비면 <code>"dummy"</code>가 나가는 동작은 그대로다(LLM 실행 경로와 공유). 실패 로그의
+  <code>키 출처=gateway</code> + 401이 “<code>.env</code> 키를 보라”는 신호다.</li>
+  <li><b>클라이언트 변경 없음</b> — 패널 키는 이미 <code>provider_config.api_key</code>로 매 턴 온다.</li>
+</ul>
+
+<h2>검증</h2>
+<ul>
+  <li><b>실운영 실측</b>(운영자, 2026-10-23) — 패널 키 우선으로 바꾼 뒤 <code>rag_search</code>가 임베딩 401 없이 결과를 돌려줬다.</li>
+  <li><b>음성 대조</b> — ADR-0012 코드(무인자 <code>_rag_api_key()</code>)에 새 <code>tests/test_knowledge_api_key.py</code>를 돌리면 10건 전부 실패
+  (패널 키 우선 2건은 값 불일치, 나머지는 시그니처 TypeError). 수정 후 10건 통과.</li>
+  <li><code>tests/test_knowledge_api_key.py</code> — 패널 키 우선 · vLLM 폴백 · 공백/누락 키 · <code>.env</code> 벤더 키 비폴백 ·
+  <code>key_source</code>가 rag로 안 넘어감 · 턴 사이 갱신 추적 · 빌더 시그니처.</li>
+  <li><code>tests/test_rag_config.py</code> — 호출 단위 격리 테스트 그대로 통과(rag/ 계약 불변).</li>
+  <li>⚠ <b>미확인</b>: 패널 키가 <i>벤더 키</i>인 배포에서의 영향(위 “한계”) — 그 배포가 생기면 그때 본다.</li>
+</ul>
+
+<h2>확산</h2>
+<ul>
+  <li><code>deepassist/tools/knowledge.py</code> — <code>_rag_api_key(session)</code> · <code>build_knowledge_server(session)</code> · 실패 로그 <code>키 출처</code></li>
+  <li><code>deepassist/orchestrator.py</code> — <code>build_knowledge_server(session)</code> 호출부</li>
+  <li><code>rag/config.py</code> — <code>problem()</code> 문구·docstring(계약 불변) · <code>deepassist/config.py</code> · <code>llm/registry.py</code> 주석</li>
+  <li><code>.env.sample</code> · <code>litellm.config.sample.yaml</code> · <code>README.md</code> · 루트/<code>rag/</code>/<code>tools/</code>/<code>deepassist/</code> <code>CLAUDE.md</code> ·
+  <code>docs/reading/walkthrough-1-turn.html</code>·<code>walkthrough-7-rag.html</code> · <code>memory/onboarding.html</code> · <code>memory/trouble_shootings/rag.md</code></li>
+  <li><b>클라이언트 없음</b> — version 상향·재빌드·재배포 불필요</li>
+</ul>
+
+<h2>되돌리기</h2>
+<p><code>_rag_api_key()</code>에서 ①을 지우면 ADR-0012 동작이다. 되돌리는 순간 공용 키를 거부하는 게이트웨이에서는 전원의 문서 검색이
+다시 죽는다 — 되돌릴 이유가 “벤더 키가 게이트웨이로 간다”라면 위 “한계”의 키 종류 필드가 답이다.</p>
+
+</div>
+</body>
+</html>

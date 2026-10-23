@@ -12,7 +12,7 @@ rag/ 폴더만 복사하면 다른 환경에서 바로 사용 가능합니다.
 ## 자격증명(API Key)은 왜 모듈 전역이 아닌가
 
 **키의 출처는 이 패키지가 정하지 않는다** — 호출자가 `load_config(api_key)`로 넘긴다.
-DeepAssist 서버는 게이트웨이 키(`.env DEEPASSIST_LITELLM_KEY`, ADR-0012)를, CLI(`python -m rag`)는
+DeepAssist 서버는 설정 패널의 사용자 키, 없으면 게이트웨이 키(`.env DEEPASSIST_LITELLM_KEY`, ADR-0016)를, CLI(`python -m rag`)는
 `--api-key`/대화형 입력을 넘긴다. 여기에 `.env` 폴백을 두지 않는 이유: 어떤 키를 어디로
 보낼지는 배포 정책(서버 공용 키인가, 사용자별 키인가)이고 rag/는 그 정책을 모른다.
 
@@ -176,11 +176,11 @@ class Config:
         ⚠ 이 패키지는 폴백 키를 두지 않는다 — 호출자가 넘긴 키가 비면 검색은 동작하지 않는다.
           어디서 키를 가져올지는 호출자의 결정이므로 안내문도 호출자별 출처를 가리킨다.
           (예전 문구 "설정 패널에서 API Key를 입력하세요"는 vLLM 패널에 그 입력란이 없어
-          실행 불가능한 지시였다 — ADR-0012.)
+          실행 불가능한 지시였다 — ADR-0012. 서버의 현행 출처 둘은 ADR-0016.)
         """
         if not self.openai_api_key:
             return ("임베딩·리랭커 API Key가 비어 있습니다 — 호출자가 키를 넘기지 않았습니다 "
-                    "(DeepAssist 서버: .env DEEPASSIST_LITELLM_KEY · CLI: --api-key).")
+                    "(DeepAssist 서버: 설정 패널 API Key 또는 .env DEEPASSIST_LITELLM_KEY · CLI: --api-key).")
         if not self.embedding_url:
             return "임베딩 엔드포인트(EMBEDDING_URL)가 서버 .env에 설정되지 않았습니다."
         if not self.embedding_model:
@@ -193,7 +193,7 @@ def load_config(api_key: str = "") -> Config:
 
     엔드포인트·모델은 언제나 서버 `.env`다(클라가 보낸 값을 쓰지 않는다 — ADR-0005와
     같은 이유: 사내망 주소는 서버의 사실이고, stale 값이 `.env`를 이기면 안 된다).
-    키만 호출자가 준다(서버는 게이트웨이 키 — `deepassist/tools/knowledge.py` `_rag_api_key`).
+    키만 호출자가 준다(서버는 패널 키 → 게이트웨이 키 — `deepassist/tools/knowledge.py` `_rag_api_key`).
     """
     return Config(
         openai_api_key=(api_key or "").strip(),

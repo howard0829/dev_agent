@@ -240,24 +240,31 @@ def use_config(cfg: Config):
   </div>
 </div>
 
-<h3>키의 출처: 사용자 키가 아닌 게이트웨이 키</h3>
+<h3>키의 출처: 설정 패널 키, 없으면 게이트웨이 키</h3>
 
 <div class="step">
   <span class="where">deepassist/tools/knowledge.py <span class="sym">· _rag_api_key</span></span>
-<pre><code>def _rag_api_key() -&gt; str:
+<pre><code>def _rag_api_key(session) -&gt; tuple[str, str]:
     from .. import config
-    return config.LITELLM_PROXY_KEY      # .env DEEPASSIST_LITELLM_KEY</code></pre>
+    cfg = getattr(session, "provider_config", None) or {}
+    client_key = (cfg.get("api_key") or "").strip() if isinstance(cfg, dict) else ""
+    if client_key:
+        return client_key, RAG_KEY_SOURCE_CLIENT        # 설정 패널 입력값
+    return config.LITELLM_PROXY_KEY, RAG_KEY_SOURCE_GATEWAY  # .env DEEPASSIST_LITELLM_KEY</code></pre>
   <div class="say">
-    <p>embedding과 reranker가 호출하는 대상은 사용자의 벤더(OpenAI)가 아니라 사내 게이트웨이이다
-    (<code>EMBEDDING_URL</code>, 기본 구성은 6편의 LiteLLM과 같은 4000번). LLM 실행이 그 게이트웨이에
-    인증할 때 쓰는 키가 <code>DEEPASSIST_LITELLM_KEY</code>이므로, 문서 검색도 같은 키를 쓴다(ADR-0012).</p>
-    <p>이전 구현은 달랐다. 6편의 <code>resolve()</code>를 재사용해 사용자가 설정 패널에 입력한
-    LLM provider 키를 그대로 썼다. 그런데 vLLM은 키가 필요 없는 provider라서
-    (<code>needs_api_key=False</code>) 설정 패널이 키 입력란 자체를 그리지 않는다. vLLM을 고른
-    사용자의 문서 검색은 “설정 패널에서 API Key를 입력하세요”라는 안내만 돌려주고 끝났고, 그 입력란은 없었다.
-    두 자원(사용자 벤더, 사내 게이트웨이)의 자격증명을 하나의 값으로 묶은 것이 원인이었다.</p>
-    <p>키를 호출 시점에 읽는 방식은 그대로이다. 테스트가 <code>config</code>를 바꿔 끼울 수 있고,
-    키의 출처가 다시 바뀌어도 도구 코드는 손대지 않는다.</p>
+    <p>embedding과 reranker가 호출하는 대상은 사내 게이트웨이이다(<code>EMBEDDING_URL</code>, 기본 구성은
+    6편의 LiteLLM과 같은 4000번). 키는 두 단계다 — 사용자가 설정 패널에 넣은 키가 있으면 그 키, 없으면 서버의
+    게이트웨이 키 <code>DEEPASSIST_LITELLM_KEY</code>(ADR-0016). 두 번째 값은 로그용 라벨로, 임베딩이 401로 실패했을 때
+    “어느 키가 나갔는가”를 로그에 남긴다.</p>
+    <p>한 단계만 있던 시기가 둘 있었고 각각 사고를 냈다. 처음(2026-08-26)에는 6편의 <code>resolve()</code>를 재사용해
+    설정 패널의 LLM provider 키만 썼다. vLLM은 키가 필요 없는 provider라서(<code>needs_api_key=False</code>) 패널이
+    입력란을 그리지 않고, 그 사용자의 문서 검색은 “설정 패널에서 API Key를 입력하세요”라는 따를 수 없는 안내만
+    받았다. 다음(2026-09-16, ADR-0012)에는 게이트웨이 키만 썼다. 그런데 실운영 게이트웨이는 공용 키(<code>dummy</code>)를
+    거부했고, 사용자가 패널에 넣은 키 — 그 배포에서는 벤더 키가 아니라 게이트웨이가 발급한 사용자별 키 — 만 통과했다.
+    전원의 문서 검색이 401로 죽었다(2026-10-23).</p>
+    <p><code>resolve()</code>는 쓰지 않는다. 그 폴백은 <code>.env</code>의 벤더 키(<code>OPENAI_API_KEY</code>)라 운영자의
+    벤더 키가 게이트웨이로 나가게 된다. 키를 호출 시점에 읽는 방식은 그대로이다 — <code>provider_config</code>는
+    <code>user_message</code>마다 갱신되므로, 턴 사이에 바꾼 키가 다음 턴부터 적용된다.</p>
     <p><code>rag/</code> 안에는 fallback 키를 두지 않는다. 어떤 키를 어디로 보내는가는
     배포 정책이고, 그 결정은 호출자(서버) 한 곳에 있어야 한다.</p>
   </div>

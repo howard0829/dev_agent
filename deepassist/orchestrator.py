@@ -405,7 +405,7 @@ class Orchestrator:
 
         mcp_servers = {
             "deepassist": build_delegated_server(session),
-            "knowledge": build_knowledge_server(),
+            "knowledge": build_knowledge_server(session),
         }
         mcp_servers.update(config.MCP_SERVERS)
         allowed += [f"mcp__{name}__*" for name in config.MCP_SERVERS]

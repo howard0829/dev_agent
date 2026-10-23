@@ -151,8 +151,8 @@
 **④ 이름 네임스페이스** — **LiteLLM `model_name` 하나**(ADR-0004). 설정 패널 목록도 실행 모델(`ANTHROPIC_MODEL`)도 이 이름이고 `llm/litellm_gateway.py`가 `/v1/models`로 조회한다.
 `litellm_params.model` == vLLM `--served-model-name` 일치는 **리포 밖 `config.yaml` 소관**. `.env`의 `DEEPASSIST_MODEL`은 최종 폴백, 실행 모델 폴백은 `orchestrator._resolve_target`.
 
-**⑤ 자격증명 조립**(`ANTHROPIC_BASE_URL`·`DEEPASSIST_LITELLM_KEY`·`DEEPASSIST_AUTH_MODE`) — `build_agent_env()`가 유일한 출처. ⚠ `DEEPASSIST_LITELLM_KEY`는 **문서 RAG의 임베딩·리랭커도
-쓴다**(`tools/knowledge.py` `_rag_api_key`, ADR-0012). ⚠ `byok`(기본)는 **리포 밖 LiteLLM `config.yaml`을 전제**(샘플 `litellm.config.sample.yaml`) — 깨지면 **"연결 테스트는 통과하는데
+**⑤ 자격증명 조립**(`ANTHROPIC_BASE_URL`·`DEEPASSIST_LITELLM_KEY`·`DEEPASSIST_AUTH_MODE`) — `build_agent_env()`가 유일한 출처. ⚠ `DEEPASSIST_LITELLM_KEY`는 **문서 RAG의 임베딩·리랭커 폴백 키**다
+(`tools/knowledge.py` `_rag_api_key` — 패널 키가 있으면 그 키, 없으면 이 값, ADR-0016; 비면 `dummy`가 나가 임베딩 401로 보인다). ⚠ `byok`(기본)는 **리포 밖 LiteLLM `config.yaml`을 전제**(샘플 `litellm.config.sample.yaml`) — 깨지면 **"연결 테스트는 통과하는데
 에이전트만 인증 실패"**(테스트는 프로바이더를 직접, 실행만 LiteLLM을 지나 **두 경로가 겹치지 않는다**, `memory/trouble_shootings/core-infra.md`).
 ⚠ `run()`의 "query 시작" INFO 한 줄(`redact_env(options.env)`·인증 모드)은 **에이전트가 실제로 어디로 나갔는가의 유일한 관측 지점** — env 주입 어긋남(2026-08-01 `settings.json`
 덮어쓰기)은 테스트로 잡히지 않는다. 지우거나 DEBUG로 내리지 말 것. 자격증명은 `redact_env`로 마스킹 — 원문 로깅 금지.

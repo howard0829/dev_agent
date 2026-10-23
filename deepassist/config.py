@@ -143,8 +143,9 @@ ANTHROPIC_AUTH_TOKEN = os.getenv("ANTHROPIC_AUTH_TOKEN", "").strip() or "dummy"
 # 사용자가 가져온 자기 벤더 키로 실행)에서는 이 값이
 # Authorization이 아니라 x-litellm-api-key 헤더로 나가므로, 이름을 목적에 맞게 바꿨다.
 # 구 ANTHROPIC_AUTH_TOKEN도 계속 받아들인다(기존 배포 호환).
-# ⚠ 소비자가 둘이다 — LLM 실행(`llm/env.py` `build_agent_env`)과 **문서 RAG의 임베딩·리랭커**
-#   (`tools/knowledge.py` `_rag_api_key`, ADR-0012). 둘 다 같은 게이트웨이를 부르므로 한 값이다.
+# ⚠ 소비자가 둘이다 — LLM 실행(`llm/env.py` `build_agent_env`)과 **문서 RAG의 임베딩·리랭커 폴백**
+#   (`tools/knowledge.py` `_rag_api_key`, ADR-0016 — 설정 패널 키가 있으면 그 키, 없으면 이 값).
+#   ⚠ 비어 있으면 "dummy"가 된다 — 게이트웨이가 키를 검사하면 "키 누락"이 아니라 임베딩 401로 나타난다.
 LITELLM_PROXY_KEY = os.getenv("DEEPASSIST_LITELLM_KEY", "").strip() or ANTHROPIC_AUTH_TOKEN
 
 

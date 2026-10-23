@@ -1,27 +1,28 @@
-"""knowledge 도구가 rag에 넘기는 **API Key의 출처와 시점**을 고정한다 (ADR-0012).
+"""knowledge 도구가 rag에 넘기는 **API Key의 출처·순서·시점**을 고정한다 (ADR-0016, ADR-0012 대체).
 
 ## 왜 테스트인가
 
-문서 RAG의 임베딩·리랭커는 원격 **게이트웨이**(`EMBEDDING_URL`·`RERANKER_URL`)를 부르고,
-그 자격증명은 서버 `.env`의 게이트웨이 키(`config.LITELLM_PROXY_KEY`)다 — LLM 실행이 같은
-게이트웨이를 인증하는 데 쓰는 바로 그 키. 예전에는 이 키를 **사용자의 LLM 프로바이더 키**
-(`llm_registry.resolve(session.provider_config).api_key`)에서 가져왔고, 그 결과:
+문서 RAG의 임베딩·리랭커는 원격 **게이트웨이**(`EMBEDDING_URL`·`RERANKER_URL`)를 부른다. 그 자격증명은
+① 사용자가 설정 패널에 넣은 키(`session.provider_config["api_key"]`), ② 없으면 서버 `.env`의 게이트웨이 키
+(`config.LITELLM_PROXY_KEY`) 순이다. 한 단계만 있던 두 시기가 각각 사고를 냈다:
 
-- vLLM(`needs_api_key=False`)을 고르면 설정 패널이 키 입력란을 숨겨 그 값이 채워질 경로가
-  없고, rag_search는 "설정 패널에서 API Key를 입력하세요"만 돌려줬다 — **실행 불가능한 지시**.
-- OpenAI를 고르면 **사용자 벤더 키가 사내 게이트웨이로** 나갔다(LLM 실행 경로는 vLLM에
-  벤더 키를 싣지 않도록 막아 둔 것과 정반대).
+- **②만**(ADR-0012, 2026-09-16 ~ 2026-10-23): 실운영 게이트웨이가 공용 키 `DEEPASSIST_LITELLM_KEY`(=dummy)를
+  거부해 임베딩이 401 — 사용자가 패널에 넣은 키는 무시됐다. 전원에게 문서 검색이 죽었다.
+- **①만**(2026-08-26 ~ 09-16): vLLM(`needs_api_key=False`)은 패널에 키 입력란이 없어 `api_key=''`로 오고,
+  rag_search는 "설정 패널에서 API Key를 입력하세요"만 돌려줬다 — **실행 불가능한 지시**.
 
-둘 다 단일 사용자·OpenAI 세션 테스트만으로는 통과한다. 그래서 여기서 고정한다.
+둘 다 단일 프로바이더 테스트만으로는 통과한다. 그래서 두 분기를 여기서 함께 고정한다.
 
-⚠ 음성 대조(2026-09-16): 아래 vLLM 케이스를 수정 전 코드에 돌리면 rag가 받는 `api_key`가
-  `''`이고 도구 결과가 `❌ API Key가 설정되지 않았습니다 — 설정 패널에서 …`였다
-  (`memory/trouble_shootings/rag.md` 해당 항목).
+⚠ 음성 대조(2026-10-23): ①을 넣기 전 코드(`_rag_api_key()`가 무인자·게이트웨이 키만)에 이 파일을 돌리면
+  `test_client_key_wins`·`test_key_follows_provider_config_between_turns`가 실패하고 시그니처 테스트가 TypeError로
+  죽는다(`memory/trouble_shootings/rag.md` 해당 항목).
 """
 
 from __future__ import annotations
 
 import asyncio
+import inspect
+from types import SimpleNamespace
 
 import pytest
 
@@ -55,61 +56,100 @@ def _run(handler, **args):
     return asyncio.run(handler(args))
 
 
+def _session(provider_config):
+    """`Session`에서 knowledge가 보는 것은 `provider_config` 하나다 — 그만 흉내 낸다."""
+    return SimpleNamespace(provider_config=provider_config)
+
+
 # ── 클라가 user_message에 동봉하는 provider_config를 그대로 흉내 낸다 ──
 # vLLM: 설정 패널에 키 입력란이 없으므로 키체인 칸이 비어 `api_key=''`로 온다.
 VLLM_SESSION_CONFIG = {"provider": "vLLM", "model": "vllm-glm-5.3-flash", "api_key": ""}
-OPENAI_SESSION_CONFIG = {"provider": "OpenAI", "model": "GLM-5.2", "api_key": "sk-user-vendor"}
+OPENAI_SESSION_CONFIG = {"provider": "OpenAI", "model": "GLM-5.2", "api_key": "sk-user-key"}
 
 
-def test_api_key_is_the_gateway_key(monkeypatch):
-    """키의 출처는 `config.LITELLM_PROXY_KEY` 하나다."""
+def test_client_key_wins(monkeypatch):
+    """**신고된 케이스(2026-10-23)** — 패널에 키를 넣었으면 그 키가 rag로 간다. 게이트웨이 키가 아니다."""
+    monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "dummy")
+    key, source = knowledge._rag_api_key(_session(OPENAI_SESSION_CONFIG))
+    assert (key, source) == ("sk-user-key", knowledge.RAG_KEY_SOURCE_CLIENT)
+
+
+def test_vllm_session_falls_back_to_gateway_key(monkeypatch):
+    """**ADR-0012의 신고 케이스** — vLLM(패널에 입력란 없음)은 게이트웨이 키로 받는다. 빈 키가 가면 안 된다."""
     monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "sk-gateway")
-    assert knowledge._rag_api_key() == "sk-gateway"
+    assert VLLM_SESSION_CONFIG["api_key"] == ""
+    key, source = knowledge._rag_api_key(_session(VLLM_SESSION_CONFIG))
+    assert (key, source) == ("sk-gateway", knowledge.RAG_KEY_SOURCE_GATEWAY)
 
 
-def test_vllm_session_still_gets_a_key(monkeypatch, rag_calls):
-    """**신고된 케이스** — vLLM을 골라도(사용자 키 없음) rag는 게이트웨이 키를 받는다.
+@pytest.mark.parametrize("provider_config", [{}, {"api_key": "   "}, None])
+def test_blank_or_missing_client_key_counts_as_absent(monkeypatch, provider_config):
+    """공백·키 없음·provider_config 자체가 없음 — 전부 '없음'으로 보고 게이트웨이 키로 간다."""
+    monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "sk-gateway")
+    assert knowledge._rag_api_key(_session(provider_config))[0] == "sk-gateway"
 
-    도구는 세션을 모르므로 provider_config가 무엇이든 결과가 같아야 한다. 이 테스트는
-    수정 전 코드에서 `api_key == ''`로 실패했다(음성 대조 — 모듈 docstring).
+
+def test_env_vendor_key_is_not_a_fallback(monkeypatch):
+    """`.env`의 벤더 키(`OPENAI_API_KEY`)는 rag 폴백이 아니다 — `llm_registry.resolve()`를 거치지 않는다.
+
+    ⚠ 판별력: `resolve()`로 바꾸면 env 벤더 키가 rag로 흘러 이 테스트가 실패한다.
     """
     monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "sk-gateway")
-    handler = _handler_of(knowledge._make_knowledge_tool(registry.KNOWLEDGE[0]))
-    assert VLLM_SESSION_CONFIG["api_key"] == ""
-    _run(handler, query="배포 절차")
-    assert rag_calls[0]["api_key"] == "sk-gateway"
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-operator-vendor")
+    key, _ = knowledge._rag_api_key(_session(VLLM_SESSION_CONFIG))
+    assert key == "sk-gateway"
 
 
-def test_user_vendor_key_never_reaches_rag(monkeypatch, rag_calls):
-    """OpenAI 사용자 키는 사내 게이트웨이로 나가지 않는다 — LLM 실행의 누출 방지와 같은 방향."""
+def test_handler_passes_key_and_source(monkeypatch, rag_calls):
+    """핸들러는 rag에 `api_key`를, 로그용으로 `key_source`를 함께 넘긴다 — 나머지 인자는 종전대로."""
     monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "sk-gateway")
-    handler = _handler_of(knowledge._make_knowledge_tool(registry.KNOWLEDGE[0]))
-    _run(handler, query="무엇이든")
-    assert rag_calls[0]["api_key"] == "sk-gateway"
-    assert rag_calls[0]["api_key"] != OPENAI_SESSION_CONFIG["api_key"]
+    spec = registry.KNOWLEDGE[0]
+    handler = _handler_of(knowledge._make_knowledge_tool(spec, _session(OPENAI_SESSION_CONFIG)))
+    _run(handler, query="배포 절차")
+    call = rag_calls[0]
+    assert call["api_key"] == "sk-user-key"
+    assert call["key_source"] == knowledge.RAG_KEY_SOURCE_CLIENT
+    assert call["fn"] == spec.rag_fn
+    assert call["query"] == "배포 절차"
+    for key, value in spec.extra_kwargs.items():
+        assert call[key] == value
 
 
-def test_key_is_read_at_call_time_not_at_build_time(monkeypatch, rag_calls):
-    """도구를 만든 뒤 키가 바뀌면 **다음 호출부터** 새 키를 쓴다.
+def test_key_source_is_not_forwarded_to_rag(monkeypatch):
+    """`key_source`는 로그 라벨이다 — `_call_sync`가 떼어내고 rag 함수에는 넘기지 않는다."""
+    seen: dict = {}
+
+    def fake_fn(**kwargs):
+        seen.update(kwargs)
+        return "결과"
+
+    monkeypatch.setattr(knowledge, "_rag", lambda: (SimpleNamespace(search_knowledge=fake_fn), ""))
+    knowledge._call_sync("search_knowledge", key_source="client", api_key="k", query="q")
+    assert seen == {"api_key": "k", "query": "q"}
+
+
+def test_key_follows_provider_config_between_turns(monkeypatch, rag_calls):
+    """`provider_config`는 `user_message`마다 갱신된다 — 도구는 **호출 시점**의 값을 본다.
 
     ⚠ 판별력: 키를 도구 생성 시점에 굳히는 구현이면 두 번째 호출에서 옛 키가 나와 실패한다.
     """
-    monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "sk-first")
-    spec = registry.KNOWLEDGE[0]
-    handler = _handler_of(knowledge._make_knowledge_tool(spec))
+    monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "sk-gateway")
+    session = _session(dict(VLLM_SESSION_CONFIG))
+    handler = _handler_of(knowledge._make_knowledge_tool(registry.KNOWLEDGE[0], session))
 
     _run(handler, query="무엇이든")
-    monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "sk-second")
+    session.provider_config = dict(OPENAI_SESSION_CONFIG)
+    _run(handler, query="무엇이든")
+    session.provider_config = dict(VLLM_SESSION_CONFIG)
+    monkeypatch.setattr(config, "LITELLM_PROXY_KEY", "sk-gateway-rotated")
     _run(handler, query="무엇이든")
 
-    assert [c["api_key"] for c in rag_calls] == ["sk-first", "sk-second"]
-    assert rag_calls[0]["fn"] == spec.rag_fn
-    assert rag_calls[0]["query"] == "무엇이든"
-    for key, value in spec.extra_kwargs.items():
-        assert rag_calls[0][key] == value
+    assert [c["api_key"] for c in rag_calls] == ["sk-gateway", "sk-user-key", "sk-gateway-rotated"]
 
 
-def test_build_knowledge_server_takes_no_session():
-    """서버 빌더는 세션을 받지 않는다 — 세션 의존이 다시 생기면 키 출처가 흔들린 것이다."""
-    import inspect
-    assert list(inspect.signature(knowledge.build_knowledge_server).parameters) == []
+def test_build_knowledge_server_takes_the_session():
+    """서버 빌더는 세션을 받는다 — 1순위 키가 그 세션 사용자의 패널 입력값이라서(ADR-0016).
+
+    orchestrator `_build_options`가 `build_knowledge_server(session)`으로 부른다 — 인자가 바뀌면 함께.
+    """
+    assert list(inspect.signature(knowledge.build_knowledge_server).parameters) == ["session"]

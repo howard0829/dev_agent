@@ -36,8 +36,9 @@
   앞 300자를 함께 올린다(상태코드만으로는 모델명 오타와 인증 실패를 가를 수 없다).
 - BM25 리트리버는 같은 `Document` 객체를 질의마다 재사용해 `metadata["rerank_score"]`가 잔재로 남을 수 있다 — 보충 경로는 점수를 지운다
   (`test_backfilled_documents_drop_a_stale_score`); 폴백 경로(원본 상위 top_k)는 종전대로.
-- **키의 출처는 호출자가 정한다 — 이 패키지는 `load_config(api_key)`로 받기만 한다.** 서버는 게이트웨이 키를 `tools/knowledge.py`의
-  `_rag_api_key()`로 넘기고(ADR-0012 — 사용자 LLM 키를 쓰면 안 되는 경위는 `deepassist/tools/CLAUDE.md`), CLI는 `--api-key`/대화형 입력.
+- **키의 출처는 호출자가 정한다 — 이 패키지는 `load_config(api_key)`로 받기만 한다.** 서버는 `tools/knowledge.py`의 `_rag_api_key(session)`이
+  **설정 패널 키 → 없으면 게이트웨이 키** 순으로 넘기고(ADR-0016 — 게이트웨이 키만 쓰다 실운영에서 401로 전원 불가였던 경위는
+  `deepassist/tools/CLAUDE.md`), CLI는 `--api-key`/대화형 입력. 세션마다 키가 다르므로 아래 호출 단위 격리가 **실제로 쓰인다**.
 - ⚠ **API Key를 인스턴스·모듈 전역에 두지 말 것.** `search.py`의 `_rag_cache`는 **모든 세션이 공유**한다 — 키를 구워 넣으면 먼저 접속한 사람의
   키로 다음 사람의 질의가 임베딩된다(단일 클라 테스트는 100% 통과). `Config`는 호출 단위(`use_config()` ContextVar → `_RuntimeEmbeddings`가
   `active_config()`로 조회 — 구조는 `config.py`·`base.py` 머리말). **캐시에는 인덱스만, 키는 어디에도 남지 않는다.** 고정: `tests/test_rag_config.py`
