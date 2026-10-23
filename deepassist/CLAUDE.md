@@ -66,7 +66,7 @@
   운영 SDK 0.2.165 · CLI 2.1.294 재실측 완료(2026-10-12) · 클라 2단계는 v1.2.0 · 운영 게시와 노브 켬은 미완.
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_IDENTITY` + `DEEPASSIST_TOOL_GUIDE`). ⚠ 정체성은 **preset `claude_code` + append**로만(preset을 교체하면 작업 지침이 통째로
   사라진다) · `system_prompt.append`에서 정체성 문구는 **맨 앞**(뒤쪽 긴 도구 지침에 묻히지 않게 — 조립 순서를 바꾸지 말 것). ⚠ **에이전트가 진행 여부를 묻게 하지 말 것** —
-  확인은 지시가 모순되거나 되돌릴 수 없는 변경일 때뿐(2026-10-11 사용자 지시, `tests/test_tool_range_args.py`). 한 턴에 못 끝내면 끝낸·남은 범위를 밝히고 다음 메시지에서 이어간다.
+  확인은 지시가 모순되거나 되돌릴 수 없는 변경일 때뿐(2026-10-11 사용자 지시, `tests/test_tool_range_args.py`). ⚠ **턴을 도중에 끝내라는 지시를 넣지 말 것**(`test_guide_never_permits_ending_the_turn_midway`).
 
 ### 외부 MCP 서버 등록 (`DEEPASSIST_MCP_SERVERS`)
 

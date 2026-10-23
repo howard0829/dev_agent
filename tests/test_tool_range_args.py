@@ -395,7 +395,7 @@ def test_error_hints_point_only_to_declared_args():
     "start_line", "end_line",   # 나눠 읽기
     "include",                  # 검색 범위 좁히기
     "작은 단위로 나눠",          # 작업 나누기
-    "끝낸 범위와 남은 범위",     # 한 턴에 못 끝낼 때
+    "처리하지 못한 범위",        # 일부만 처리했을 때의 정직성(최종 답에서)
 ])
 def test_guide_carries_context_budget_rules(needle):
     assert needle in prompts.DEEPASSIST_TOOL_GUIDE
@@ -425,4 +425,18 @@ def test_guide_does_not_ask_whether_to_continue():
     assert "진행 여부를 묻지 마라" in guide
     assert "서로 모순되거나" in guide and "되돌릴 수 없는 변경" in guide
     assert "사용자가 명시하지 않은" in guide
-    assert "남은 범위부터 이어간다" in guide
+
+
+def test_guide_never_permits_ending_the_turn_midway():
+    """지침은 할 일이 남은 채 턴을 끝내라고 허용하지 않는다(2026-10-23).
+
+    예전 "작업 나누기"는 "컨텍스트가 모자라면 이번 턴을 단위 경계에서 마치고, 다음 메시지를 받으면 이어간다"였다.
+    운영 모델이 첫 응답부터 그 경계를 적용해 "~을 먼저 확인하겠습니다."만 쓰고 도구 호출 없이 턴을 끝내고, 아무 다음
+    메시지에나 이어갔다. 대신 루프의 사실(도구 호출 없는 응답 = 최종 답)을 알린다.
+    음성 대조: 변경 전 prompts.py에서 실패한다.
+    """
+    guide = prompts.DEEPASSIST_TOOL_GUIDE
+    assert "단위 경계에서 마쳐라" not in guide
+    assert "다음 메시지를 받으면" not in guide
+    assert "처음부터 다시 시작해야" not in guide
+    assert "도구를 호출하지 않고 응답을 끝내면 그 응답이 최종 답이 되고 턴이 끝난다" in guide

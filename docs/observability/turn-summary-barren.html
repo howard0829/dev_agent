@@ -728,7 +728,8 @@ else:
 
 <p><b>0단계 — "예고만 하고 종료"(짧은 응답 · 도구 0 · 다음 메시지에서야 실행)라면 요약의 <code>stop=</code>을 먼저 읽는다.</b>
 <code>tool_use</code> → 게이트웨이 변환 유실(위 §7 표 · 리포 밖) · <code>max_tokens</code> → 출력 상한 · <code>end_turn</code> → 모델이 스스로 멈춤
-(프롬프트 "작업 나누기"의 "이번 턴을 단위 경계에서 마쳐라"가 오독되는지, 모델 특성인지 — <code>prompts.py</code>) · <code>?</code> → 스트리밍이 꺼져
+(원인 후보였던 프롬프트 문구는 2026-10-23 제거 — 재발하면 <code>tools/harness/first_turn_ab.js</code>로 잰다. 정상 턴 요약은
+INFO라 <code>DEEPASSIST_LOG_LEVEL=INFO</code> 필요) · <code>?</code> → 스트리밍이 꺼져
 있어 알 수 없음(<code>DEEPASSIST_STREAM_PARTIAL=1</code>로 켜고 재현). 짧은 예고문은 <code>attempted=False</code>라 barren WARNING이 아니라
 INFO <code>(대화 턴 — 시작한 작업 없음)</code>으로 찍힌다 — 그래서 이 조각이 필요했다.</p>
 
