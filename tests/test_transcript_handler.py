@@ -67,7 +67,7 @@ class FakeOrchestrator:
     def __init__(self):
         pass
 
-    async def run(self, session, prompt):
+    async def run(self, session, prompt, steer=None):
         session.note_sdk_session(SID)
         FakeOrchestrator.path.parent.mkdir(parents=True, exist_ok=True)
         try:

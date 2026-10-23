@@ -34,7 +34,7 @@ class CleanupOrchestrator:
     def __init__(self):
         pass
 
-    async def run(self, session, prompt):
+    async def run(self, session, prompt, steer=None):
         session.note_sdk_session(SID)
         try:
             await asyncio.sleep(30)

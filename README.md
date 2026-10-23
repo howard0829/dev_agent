@@ -278,6 +278,8 @@ curl http://localhost:8000/api/health   # 설정값 + load(현재/최고 동시 
 python -m compileall -q deepassist rag              # 문법 검사 (하위 폴더 전부)
 bash -n start.sh build_client.sh                    # 스크립트 문법 검사
 pip install -r requirements-dev.txt && python -m pytest tests/ -q   # 테스트 (리포 루트에서)
+# ⚠ SDK(requirements.txt 하한 이상)가 **설치된** 환경에서도 돌릴 것 — SDK 버전으로 켜지는 경로(추가 지시 등)는
+#   SDK 없는 박스에서 타지 않는다(2026-10-23: SDK 없는 박스에서 통과한 커밋이 설치 환경에서 15건 실패).
 ./build_client.sh                   # VSCode 확장 → .vsix + dist/client 게시 (Node 20+)
 ./build_client.sh --no-publish      # 게시 없이 vsix만 (배포 디렉토리를 건드리지 않는다)
 # ⚠ .env에 GTAS_SERVER_URL이 없으면 게시를 거부한다 — 주소가 안 구워진 vsix는 받는 사람이

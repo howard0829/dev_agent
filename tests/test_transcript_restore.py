@@ -238,7 +238,7 @@ class Orch:
     proj = None
     seen_resume: list = []
 
-    async def run(self, session, prompt):
+    async def run(self, session, prompt, steer=None):
         Orch.seen_resume.append(session.sdk_session_id)
         sid = session.sdk_session_id or SID
         session.note_sdk_session(sid)
@@ -567,7 +567,7 @@ class StuckWS(WS):
 
 class SlowCancelOrch(Orch):
     """취소돼도 정리에 시간이 걸리는 실행(SDK aclose 흉내) — 퇴거 대기가 길어진다."""
-    async def run(self, session, prompt):
+    async def run(self, session, prompt, steer=None):
         session.note_sdk_session(SID)
         (Orch.proj / f"{SID}.jsonl").write_text(L(1) + "\n")
         try:
