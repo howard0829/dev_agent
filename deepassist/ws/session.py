@@ -165,6 +165,7 @@ class Session:
         self.last_result_at: float = 0.0
         self.bg_live_tasks: set[str] | None = None
         self.turn_saw_assistant: bool = False
+        self.turn_stop_reasons: list[str] = []
         self.turn_started_at: float = time.time()
         self.cli_stderr: collections.deque[str] = collections.deque(
             maxlen=max(1, config.CLI_STDERR_TAIL_LINES))
@@ -333,6 +334,7 @@ class Session:
         self.last_result_at = 0.0
         self.bg_live_tasks = None
         self.turn_saw_assistant = False
+        self.turn_stop_reasons = []
         self._text_block_seq = 0
         self.text = AgentTextEmitter(self)
         self.turn_seen_unclassified = set()

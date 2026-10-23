@@ -981,6 +981,11 @@ class Orchestrator:
             elif etype == "content_block_stop":
                 await session.text.block_stopped(index)
             elif etype in ("message_stop", "message_delta"):
+                if etype == "message_delta":
+                    delta = ev.get("delta") or {}
+                    stop_reason = delta.get("stop_reason") if isinstance(delta, dict) else None
+                    if stop_reason and len(session.turn_stop_reasons) < _TURN_TOOL_USE_CAP:
+                        session.turn_stop_reasons.append(str(stop_reason))
                 await session.text.flush()
             elif etype not in ("content_block_start", "message_start", "ping"):
                 if session.note_unclassified("stream_event", str(etype)):

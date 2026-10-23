@@ -93,6 +93,30 @@ def steer_note(session: Session) -> str:
     return f" · 추가지시 {accepted}건(전달 {started} · 유실 {dropped})"
 
 
+def _warn_on_stop_reason(last_stop: str | None, session, response: str) -> None:
+    """마지막 모델 응답의 `stop_reason`으로 "예고만 하고 종료"의 원인을 가른다.
+
+    "~을 먼저 확인하겠습니다"만 남기고 턴이 끝나는 신고(2026-07-26 · 07-29 · 10-23)는 서버 로그로는
+    세 원인이 똑같이 보였다 — 대응은 전부 다르다:
+
+    - `tool_use`인데 tool_use 블록이 0개 → 모델은 도구를 부르려 했고 **게이트웨이(LiteLLM↔vLLM 도구 호출
+      변환·파서)가 블록을 떨어뜨린 것**. 모델·프롬프트가 아니라 리포 밖 설정을 본다.
+    - `max_tokens` → 출력 상한에 잘렸다(추론 토큰이 상한을 먹는 모델에서 짧은 본문 뒤에 끊긴다). 상한 설정.
+    - `end_turn` + 도구 0 → 모델이 스스로 멈췄다. 프롬프트/모델 행동(`prompts.py` "작업 나누기" 등).
+
+    `stop_reason`은 SDK 메시지 객체에 없고 `message_delta` 스트림 이벤트에만 실려 온다 — 그래서
+    `DEEPASSIST_STREAM_PARTIAL=0`이면 `stop=?`로 찍히고 이 경고도 나오지 않는다(요약의 `stop=` 조각으로 구분).
+    """
+    if last_stop == "tool_use" and not session.turn_tool_uses:
+        logger.warning("stop_reason=tool_use인데 이 턴에 tool_use 블록이 하나도 오지 않았다 — 모델은 도구를 "
+                       "부르려 했고 게이트웨이(LiteLLM↔vLLM 도구 호출 변환·tool-call-parser)가 블록을 "
+                       "떨어뜨린 것이다. 모델·프롬프트가 아니라 리포 밖 설정을 보라(응답 %d자)", len(response))
+    elif last_stop == "max_tokens":
+        logger.warning("stop_reason=max_tokens — 출력 토큰 상한에 걸려 응답이 잘렸다(응답 %d자 · 도구 %d개). "
+                       "추론 토큰이 상한을 먹는 모델이면 짧은 예고문 뒤에서 끊긴다 — LiteLLM/vLLM max_tokens를 보라",
+                       len(response), len(session.turn_tool_uses))
+
+
 def log_turn_summary(session: Session, result_payload: dict | None,
                       *, stopped: bool) -> None:
     """턴이 **실제로 무엇을 했는지** 한 줄로 남긴다 — 이 로그가 없어 원인을 못 갈랐다.
@@ -125,15 +149,17 @@ def log_turn_summary(session: Session, result_payload: dict | None,
     n_collected = len(session.collected_outputs)
     metrics = (result_payload or {}).get("metrics") or {}
     num_turns = metrics.get("num_turns")
+    last_stop = session.turn_stop_reasons[-1] if session.turn_stop_reasons else None
     summary = ("턴 종료 요약 — 위임도구 %d회(도구 실패 %d건) · 서브에이전트 %d개 스폰%s · "
                "완료알림 %d건 · 산출물 회수 %d회(상태조회 %d회, 서버수집 %d건, 서브세션id %d개) · "
-               "수정파일 %d개 · 응답 %d자 · num_turns=%s%s%s%s")
+               "수정파일 %d개 · 응답 %d자 · num_turns=%s · stop=%s%s%s%s")
     args = (session.turn_tool_calls, len(failed_ids), n_spawned,
             f"({', '.join(f'{k}={v}' for k, v in sorted(agents.items()))})" if agents else "",
             session.turn_notifications, session.turn_harvests, session.turn_polls,
             n_collected, n_sub_sids,
             len(session.modified_files), len(response),
             num_turns if num_turns is not None else "?",
+            last_stop or "?",
             format_usage(metrics.get("usage")),
             steer_note(session),
             " · 중지됨" if stopped else "")
@@ -159,6 +185,8 @@ def log_turn_summary(session: Session, result_payload: dict | None,
             logger.warning("서브에이전트 %d개를 띄웠으나 완료 알림이 한 건도 오지 않았고 서버 "
                            "수집도 0건이다 — 그 작업은 버려졌다. 루프 종료 사유·CLI stderr를 "
                            "확인하라(§11)", n_spawned)
+    if not stopped:
+        _warn_on_stop_reason(last_stop, session, response)
     attempted = bool(session.turn_agents_spawned or session.turn_tool_uses)
     if barren and not stopped and attempted:
         if failed_names:
