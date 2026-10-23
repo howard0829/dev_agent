@@ -47,7 +47,7 @@
   클라를 위해 그대로 둔다.</li>
   <li><b>채널은 실행 태스크가 소유한다.</b> <code>Session.active_steer</code>는 참조이고 <code>begin_turn</code>이 비우지 않는다.
   중지·리셋은 handler가 <code>_cancel_once</code> 직후 동기로 닫는다 — 취소는 <code>finish_turn</code>의 첫 await에서야 처리된다.</li>
-  <li><b>노브 <code>DEEPASSIST_STEER</code>는 기본 꺼짐.</b> 꺼져 있으면 SDK 옵션·와이어 payload·<code>run()</code> 호출 형태까지
+  <li><b>노브 <code>DEEPASSIST_STEER</code>는 1단계에서 기본 꺼짐</b>이었고, 실제 VSCode·실제 모델 검증(2026-10-12)을 마친 뒤 계획대로 <b>2026-10-23 기본 켬으로 전환</b>했다. 꺼져 있으면 SDK 옵션·와이어 payload·<code>run()</code> 호출 형태까지
   종전과 같다. 설치 SDK가 0단계를 통과한 하한(<code>steer._SDK_MIN_FOR_STEER</code>) 미만이면 광고하지 않는다.</li>
 </ol>
 

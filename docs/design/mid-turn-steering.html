@@ -169,8 +169,8 @@
       <span class="tag"><b>범위</b> · 서버(<code>deepassist/</code>) + 클라(<code>deepassist-vscode/</code>)</span>
       <span class="tag"><b>대조 기준</b> · <code>main</code> 9487dc6 (클라 v1.1.0)</span>
       <span class="tag"><b>SDK·CLI 근거</b> · 0단계 실측 완료(claude-agent-sdk 0.2.160 + 번들 CLI 2.1.283, <code>tools/harness/steer_phase0.py</code>) · <b>운영 0.2.165 / 2.1.294 재실측 완료</b>(2026-10-12, 판정 동일)</span>
-      <span class="tag"><b>노브</b> · <code>DEEPASSIST_STEER</code> (1단계 기본 꺼짐)</span>
-      <span class="tag"><b>Status</b> · 0단계 실측 반영(§13) · <b>1단계 서버 구현 완료</b>(2026-10-11 · 노브 기본 꺼짐 · ADR-0015) · <b>2단계 클라 구현 완료</b>(2026-10-12 · v1.2.0 · 개정 3) · 실제 VSCode 확인 뒤 운영 노브 켬</span>
+      <span class="tag"><b>노브</b> · <code>DEEPASSIST_STEER</code> (2026-10-23 기본 켬 · <code>0</code>이 롤백)</span>
+      <span class="tag"><b>Status</b> · 0단계 실측 반영(§13) · <b>1단계 서버 구현 완료</b>(2026-10-11 · 노브 기본 꺼짐 · ADR-0015) · <b>2단계 클라 구현 완료</b>(2026-10-12 · v1.2.0 · 개정 3) · 실제 VSCode 확인(2026-10-12) · <b>노브 기본 켬</b>(2026-10-23)</span>
     </div>
   </header>
 
@@ -468,7 +468,7 @@ CLI: 큐에서 꺼내 새 모델 턴  ──▶ started ──▶ 응답 스트�
       <table class="k1">
         <thead><tr><th>노브 / 상수</th><th>기본</th><th>설명</th></tr></thead>
         <tbody>
-          <tr><td><code>DEEPASSIST_STEER</code></td><td><code>0</code> → (2단계 후) <code>1</code></td><td>켜고 SDK가 하한 이상일 때만 광고하고 받는다. <code>0</code>이면 현재 동작과 같다</td></tr>
+          <tr><td><code>DEEPASSIST_STEER</code></td><td><code>0</code> → <code>1</code>(2026-10-23 전환)</td><td>켜고 SDK가 하한 이상일 때만 광고하고 받는다. <code>0</code>이면 현재 동작과 같다</td></tr>
           <tr><td><code>DEEPASSIST_STEER_MAX_CHARS</code></td><td>8000</td><td>추가 지시 1건 상한. <code>_fit_restore_frames</code>류 관례대로 WS 수신 상한과 대조하되, 자릿수가 달라 실제로 걸릴 일은 없다</td></tr>
           <tr><td><code>DEEPASSIST_STEER_QUEUE_TIMEOUT</code></td><td>10</td><td><code>accepted</code> → <code>queued</code> 대기 상한(초, D12 ①)</td></tr>
           <tr><td><code>DEEPASSIST_STEER_MAX_PER_TURN</code></td><td>10</td><td>한 턴의 추가 지시 수. drain 상한 재무장 횟수도 이 값으로 제한된다</td></tr>

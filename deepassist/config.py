@@ -450,9 +450,9 @@ DISABLED_BUILTINS = _registry.DISABLED_BUILTINS
 ALLOW_SUBAGENTS = _bool("DEEPASSIST_ALLOW_SUBAGENTS", True)
 
 # ── 실행 중 추가 지시(mid-turn steering, docs/design/mid-turn-steering.html) ──
-# 기본 꺼짐(1단계). 켜고 설치 SDK가 `steer._SDK_MIN_FOR_STEER` 이상일 때만 `session_init.config.steer`를 광고하고
-# `user_steer`를 받는다. 꺼져 있으면 SDK 옵션·와이어 payload가 종전과 같다(`0`이 롤백).
-STEER = _bool("DEEPASSIST_STEER", False)
+# 기본 켬(2026-10-23, 실제 VSCode 검증 뒤 전환). 설치 SDK가 `steer._SDK_MIN_FOR_STEER` 이상일 때만 `session_init.config.steer`를
+# 광고하고 `user_steer`를 받는다. `0`이 롤백 — 끄면 SDK 옵션·와이어 payload가 종전과 같다.
+STEER = _bool("DEEPASSIST_STEER", True)
 # 추가 지시 1건의 글자 상한. WS 수신 상한(WS_MAX_SIZE)과 자릿수가 달라 실제로 걸릴 일은 없다.
 STEER_MAX_CHARS = _positive_int("DEEPASSIST_STEER_MAX_CHARS", 8000)
 # 한 턴의 추가 지시 수. drain 상한 재무장 횟수도 이 값으로 제한된다.

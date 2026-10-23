@@ -52,7 +52,7 @@
   하나가 조립한다. 오케스트레이터에서 훅을 직접 만들지 말 것(`hooks`는 이벤트 이름이 키인 dict라 두 곳에서 만들면 덮는다 — `tests/test_sdk_hooks.py`).
   ⚠ **턴마다 달라야 하는 글을 `system_prompt.append`에 두지 말 것** — 이어가는 세션에서는 첫 턴의 것만 모델에 닿는다(`session_context_note`도 같은 제약).
   ⚠ `prompt_context_hook`은 **1회만 발화** — 실행 중 추가 지시가 큐에서 꺼내질 때 CLI가 UserPromptSubmit을 다시 울린다(P0-13, D16).
-- `steer.py` — **실행 중 추가 지시**(mid-turn steering, `DEEPASSIST_STEER` 기본 꺼짐, `0`이 롤백). 설계 [`docs/design/mid-turn-steering.html`](../docs/design/mid-turn-steering.html) ·
+- `steer.py` — **실행 중 추가 지시**(mid-turn steering, `DEEPASSIST_STEER` 기본 켬, `0`이 롤백). 설계 [`docs/design/mid-turn-steering.html`](../docs/design/mid-turn-steering.html) ·
   ADR-0015 · 실측 `tools/harness/steer_phase0.py`. 전달은 **CLI 명령 큐**가 한다(중복 제어 금지). 서버는 ① `SteerChannel.stream()`으로 SDK 입력을 턴 수명 동안 열어 두고
   ② CLI `command_lifecycle`을 `steer_status`로 중계하며 ③ 미종결 추가 지시가 있으면 `_end_gate` 뒤 **같은 동기 구간**에서 게이트 사유 `steer`를 세운다. 되돌리면 안 되는 것
   (근거는 모듈 머리말 D10~D16): lifecycle 프레임은 **SDK 파서가 버린다** — `build_tap_transport`(`query(transport=)`)가 파서 앞에서 받는다 · 채널은 **실행 태스크 소유**
