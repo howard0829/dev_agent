@@ -116,28 +116,15 @@ SDK 공개 `query()`는 `aclose()`돼도 안쪽 `process_query`를 닫지 않는
 `위임도구 0 · 서브에이전트 0 · 응답 수십 자 · num_turns=1`, 그리고 짧은 응답은 `attempted=False`라 barren WARNING이 아니라 INFO
 "(대화 턴)"으로 찍혀 **아무 경고도 남지 않는 턴**이다.
 
-### 원인 — 아직 가르지 못함. 서버 로그로 구분되지 않는 세 가설
-| 가설 | 내용 | 대응 |
-|---|---|---|
-| G1 | 모델이 예고문만 내고 `end_turn` — 모델 특성, 또는 프롬프트 "작업 나누기"의 **"컨텍스트가 감당하지 못할 만큼 남았으면 이번 턴을 단위 경계에서 마쳐라 … 다음 메시지를 받으면 이어간다"**(`9487dc6`, 2026-10-11)를 첫 턴부터 적용 | `prompts.py` |
-| G2 | 모델은 도구(예: `rag_search`)를 부르려 했는데 **게이트웨이(LiteLLM↔vLLM 도구 호출 변환·tool-call-parser)가 tool_use 블록을 떨어뜨림** → 본문만 남고 `stop_reason=tool_use` | 리포 밖 `config.yaml`·vLLM 기동 옵션 |
-| G3 | 추론 토큰이 출력 상한을 먹어 본문이 예고문 뒤에서 잘림(`max_tokens`) | LiteLLM/vLLM max_tokens |
-
-셋의 유일한 판별자는 마지막 모델 응답의 **`stop_reason`**인데, 서버는 그것을 기록하지 않았다. SDK `AssistantMessage`에는 그 필드가 없고
-`message_delta` 스트림 이벤트(`include_partial_messages`)에만 실린다 — `_translate`는 그 이벤트를 `flush()`만 하고 버렸다.
+### 원인
+G1(모델이 예고문만 내고 `end_turn`) · G2(게이트웨이가 도구 호출 유실) · G3(출력 상한) 중 G2·G3는 배제되고 G1(프롬프트)로 좁혀졌다 — 아래 "후속".
 
 ### 해결(관측) — 원인이 아니라 판별 수단
 - `_translate`: `message_delta.delta.stop_reason`을 `Session.turn_stop_reasons`에 적재(메인 턴만, `begin_turn`에서 비움).
 - 턴 요약에 `· stop=<마지막 stop_reason|?>` 상시 노출. `tool_use`인데 tool_use 블록 0개 → **WARNING(게이트웨이)** · `max_tokens` → **WARNING(상한)**.
-  `end_turn`+도구 0은 모델/프롬프트. `DEEPASSIST_STREAM_PARTIAL=0`이면 `stop=?`(관측 불가 — 켜고 재현).
+  `DEEPASSIST_STREAM_PARTIAL=0`이면 `stop=?`(관측 불가 — 켜고 재현).
 - 이번 신고는 RAG 키 수정(`3e70727`·`dae8256`)과 무관하다 — 그 변경은 knowledge 핸들러 안의 키 선택만 바꿨고 턴 흐름·스트림·프롬프트를 건드리지
-  않았다(e2e 하네스로 핸들러 kwargs 종전 동일 확인). 단, 재현 당시 함께 바뀐 것이 그것뿐이라는 점은 로그로 확인할 것.
-
-### 다음 — 실서버에서 가져올 것
-1. 그 턴의 `턴 종료 요약 — … · stop=…` 한 줄과 직전 `ResultMessage 수신 (subtype=…, num_turns=…)`. 2. 사용 모델·프로바이더(vLLM GLM? OpenAI?).
-3. `DEEPASSIST_STREAM_PARTIAL`·`DEEPASSIST_STEER` 실효값. 4. G2 의심 시 LiteLLM 로그의 해당 요청 `finish_reason`과 vLLM `--tool-call-parser`.
-5. 예고문에 "다음 메시지" · "이어서" 같은 문구가 있는지(G1·프롬프트 오독의 지문).
-⚠ 운영 기본 `DEEPASSIST_LOG_LEVEL=WARNING`에서는 정상 턴 요약(INFO)이 안 남아 G1(`end_turn`)을 가를 수 없다 — 재현 기간엔 `INFO`로(2026-10-23 실측: WARNING 3턴 0줄).
+  않았다(e2e 하네스로 핸들러 kwargs 종전 동일 확인).
 
 ### 후속(같은 날)
 - 배제: vLLM(사용자 확인) · LiteLLM(실제 1.106.2로 응답 7종을 CLI까지 통과 — 호출 유실 없음) · 추론 설정(CLI 2.1.111~2.1.309 동일).
@@ -145,13 +132,16 @@ SDK 공개 `query()`는 `aclose()`돼도 안쪽 `process_query`를 닫지 않는
 - 원인 후보: "이번 턴을 단위 경계에서 마쳐라 … 다음 메시지를 받으면 이어간다" — 멈춤과 "다음 메시지에서 재개"를 함께 설명한다. 제거했다
   (`test_guide_never_permits_ending_the_turn_midway`).
 - 미확인: Haiku로는 재현되지 않는다. 운영 GLM에서 `tools/harness/first_turn_ab.js`로 수정 전후 비교 필요.
+- 참고(실측): 도구 호출이 추론(reasoning) 안에 갇히거나 본문 마크업으로 새도 같은 증상 + `stop=end_turn`이라 서버 로그로는
+  구분되지 않는다 — 그때는 LiteLLM/vLLM 원시 응답을 본다.
+- 참고(실측): LiteLLM 1.106.2는 `openai/` 모델의 `/v1/messages`를 vLLM `/v1/responses`로 보낸다 — Chat Completions로 고정하려면
+  `use_chat_completions_url_for_anthropic_messages: true`.
 
 ### 교훈
-- **"모델 행동"으로 닫기 전에 판별자를 확보한다** — 2026-07-26의 재해석 교훈이 그대로다. 이번엔 stop_reason이 그 판별자였고 로그에 없었다.
 - 스트림 이벤트는 "렌더용"으로만 보지 말 것 — `message_delta`는 SDK 객체가 버린 메타(stop_reason·usage)가 유일하게 지나가는 자리다.
-
 - 지침으로 턴을 끝내라고 시키지 마라 — 모델은 그 경계를 첫 응답에 적용할 수 있다.
 - 문제 없던 릴리즈와 모델이 받는 요청 전체를 diff하면 후보가 빨리 준다.
+
 ---
 
 ## 추가 지시 턴 요약이 중지한 턴의 유실을 "유실 0"으로 적었다 — 요약이 steers 확정보다 먼저 찍힌다
