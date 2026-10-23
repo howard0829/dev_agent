@@ -18,6 +18,11 @@
 `deepassist/tools/knowledge.py`가 `rag.search`의 **`search_knowledge(query, top_k, api_key)`** 를 이름으로 호출한다.
 시그니처를 바꾸면 `knowledge.py`도 함께 고칠 것.
 
+- 반환값은 **문자열**(`SearchText` — `str` 하위 클래스)이고, 실패(설정 문제 · 검색 중 예외)면 `error`에 사유가 실린다. "DB 없음"·"결과 없음"은
+  실패가 아니다. ⚠ 예외를 문자열로 바꾸는 계약은 유지하되 **실패 사유를 버리지 말 것** — 예전에는 사유가 문자열 안에만 있어 서버의 실패 로그
+  (`키 출처=…`)가 한 번도 남지 않았다(2026-10-23). `error`에는 예외 원문이 들어가므로 로그에서 키를 지우는 것은 호출자 몫이다.
+- `search_knowledge_docs`(Document 반환)는 돌려줄 문자열이 없으므로 설정 문제·예외를 **WARNING**으로 남기고 `[]`를 돌려준다.
+
 ## 임베딩·리랭커 — OpenAI 호환 원격 엔드포인트 (자격증명은 호출 단위)
 
 **둘 다 HTTP로 나간다.** 임베딩은 `langchain_openai.OpenAIEmbeddings`(`.env EMBEDDING_URL`·`EMBEDDING_MODEL`), 리랭커는

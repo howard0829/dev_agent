@@ -285,21 +285,48 @@ def list_knowledge_dbs() -> str:
     return "\n".join(lines)
 
 
+class SearchText(str):
+    """`search_knowledge`의 반환값 — **문자열 그대로**이되, 검색이 실패했으면 `error`에 사유를 싣는다.
+
+    ## 왜 str 하위 클래스인가
+
+    `search_knowledge`는 사람이 읽을 문자열을 돌려주고 예외를 던지지 않는다(아래 docstring). 그래서 호출자는
+    "결과가 없다"와 "임베딩 게이트웨이가 401을 냈다"를 문자열로만 구분할 수 있었고, 서버(`deepassist/tools/knowledge.py`)의
+    실패 로그(키 출처 포함)는 **한 번도 발화하지 않았다** — 예외가 여기서 문자열로 바뀌어 그쪽 `except`에 닿지 않았다
+    (2026-10-23 실측: 401 응답에도 WARNING 0건). 반환형을 튜플로 바꾸면 seam(`search_knowledge` → str)을 쓰는
+    호출자(CLI·서버·재사용 클라)가 전부 깨지므로, 문자열 계약은 그대로 두고 실패 사유만 속성으로 덧붙인다.
+
+    - `error`가 차는 경우: 설정 문제(`Config.problem()` — 키·엔드포인트 누락) · 검색 중 예외(임베딩·리랭커 HTTP 오류 등).
+    - "DB 없음"·"결과 없음"은 실패가 아니다(`error` 없음) — 정상 응답이다.
+    - 이 패키지는 키를 모르는 척하지 않는다: `error`에는 예외 원문이 들어가므로 **로그에 남길 때 키를 지우는 것은
+      호출자 몫**이다(서버는 `knowledge._call_sync`가 지운다).
+    """
+
+    error: str | None
+
+    def __new__(cls, text: str, error: str | None = None) -> "SearchText":
+        obj = super().__new__(cls, text)
+        obj.error = error
+        return obj
+
+
 def search_knowledge(query: str, db_path: str = "", top_k: int = DEFAULT_TOP_K,
-                     api_key: str = "") -> str:
+                     api_key: str = "") -> SearchText:
     """Knowledge DB(FAISS + BM25 하이브리드)에서 기술 문서를 검색.
 
     api_key: 임베딩·리랭커에 쓸 API Key(설정 패널 입력값). **폴백이 없다** —
              비어 있으면 검색하지 않고 사람이 읽을 수 있는 안내를 돌려준다.
              예외로 죽이지 않는 이유: 이 문자열은 모델이 그대로 사용자에게 전달할 수
              있지만, 트레이스백은 원인을 모른 채 재시도하게 만든다.
+             실패였는지는 반환값의 `error`로 구분한다(`SearchText`).
     """
     cfg = load_config(api_key)
     problem = cfg.problem()
     if problem:
-        return f"❌ {problem}"
+        return SearchText(f"❌ {problem}", error=problem)
     with use_config(cfg):
-        return _search_text(query, db_path, top_k)
+        out = _search_text(query, db_path, top_k)
+    return out if isinstance(out, SearchText) else SearchText(out)
 
 
 def _search_text(query: str, db_path: str, top_k: int) -> str:
@@ -347,7 +374,7 @@ def _search_text(query: str, db_path: str, top_k: int) -> str:
             return header + "\n" + "="*50 + "\n" + _format_results(merged)
 
     except Exception as e:
-        return f"❌ 문서 검색 중 오류가 발생했습니다: {e}"
+        return SearchText(f"❌ 문서 검색 중 오류가 발생했습니다: {e}", error=f"{type(e).__name__}: {e}")
 
 
 def search_knowledge_docs(query: str, db_path: str = "", top_k: int = DEFAULT_TOP_K,
@@ -358,8 +385,9 @@ def search_knowledge_docs(query: str, db_path: str = "", top_k: int = DEFAULT_TO
     그대로 반환한다. metadata에 pinned, rerank_score 등이 포함되어 있어
     호출자가 관련성 판단에 활용할 수 있다.
 
-    ⚠ 설정이 불완전하면 빈 리스트를 반환한다(문자열 안내를 돌려줄 곳이 없다).
-      이유는 로그로 남긴다 — 조용히 0건이 되면 "DB에 없다"와 구분할 수 없다.
+    ⚠ 설정이 불완전하거나 검색 중 예외(임베딩·리랭커 HTTP 오류 등)가 나면 빈 리스트를 반환한다(문자열 안내를
+      돌려줄 곳이 없다). 이유는 WARNING으로 남긴다 — 조용히 0건이 되면 "DB에 없다"와 구분할 수 없다
+      (예외 경로는 2026-10-23까지 로그 없이 `[]`였다).
     """
     cfg = load_config(api_key)
     problem = cfg.problem()
@@ -397,7 +425,8 @@ def _search_docs(query: str, db_path: str, top_k: int) -> List[Document]:
             if not results_per_db:
                 return []
             return _rrf_merge(results_per_db, top_k)
-    except Exception:
+    except Exception as e:
+        logger.warning("문서 검색 실패 — 빈 결과로 대신한다: %s: %s", type(e).__name__, e)
         return []
 
 

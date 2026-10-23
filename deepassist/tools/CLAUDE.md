@@ -28,7 +28,8 @@ Agent SDK MCP 도구 정의. **두 종류**를 구분한다:
   `api_key`(구버전 클라) → 게이트웨이 키**(`config.LITELLM_PROXY_KEY`) 순으로 돌려준다(ADR-0016). `rag_api_key`를 이 함수 밖에서 읽지 말 것. 한 단계만 있던 두 시기가 각각 사고를 냈다 — 세션 LLM 키(`llm_registry.resolve()`)만 쓰던
   때는 vLLM(`needs_api_key=False`)에 입력란이 없어 검색이 죽었고(2026-09-16), 게이트웨이 키만 쓰던 때는 실운영 게이트웨이가 공용 키를 거부해(401)
   전원이 죽었다(2026-10-23). `resolve()`는 쓰지 않는다 — `.env` **벤더 키** 폴백이 게이트웨이로 흘러간다. 실패 로그에 `키 출처=client|gateway`를
-  남긴다(`_call_sync(key_source=)`, rag로는 안 넘김). 전부 `tests/test_knowledge_api_key.py`가 고정. 캐시에 자격증명은 없다(`rag/CLAUDE.md`).
+  남긴다(`_call_sync(key_source=)`, rag로는 안 넘김). ⚠ 실패는 **예외와 문자열 두 경로**로 온다 — rag는 401을 `❌ …` 문자열로 돌려주고 사유는
+  반환값의 `error`(`rag.search.SearchText`)에 싣는다. 예외만 보던 때는 이 로그가 한 번도 남지 않았다(2026-10-23). 로그 문구의 키 원문은 `_scrub`이 지운다. 전부 `tests/test_knowledge_api_key.py`가 고정. 캐시에 자격증명은 없다(`rag/CLAUDE.md`).
 - 동기화 객체는 **`threading.Lock`**(`asyncio.Semaphore` 아님) — SDK가 MCP handler를 다른 루프/스레드에서 부를 수 있다(`ws/bridge.py`).
 
 **검증은 실측으로** — 루프 블로킹은 단일 클라 테스트를 100% 통과한다. 백그라운드 태스크로 루프 tick 지연을 재며 도구를 돌리고, ⚠ 관측 태스크를

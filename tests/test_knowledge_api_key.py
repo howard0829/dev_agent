@@ -184,3 +184,86 @@ def test_build_knowledge_server_takes_the_session():
     orchestrator `_build_options`가 `build_knowledge_server(session)`으로 부른다 — 인자가 바뀌면 함께.
     """
     assert list(inspect.signature(knowledge.build_knowledge_server).parameters) == ["session"]
+
+
+# ── 실패 로그: rag가 **문자열로** 돌려주는 실패에도 키 출처가 남는다 (2026-10-23) ──
+#
+# `rag.search.search_knowledge`는 예외를 던지지 않고 `❌ …` 안내를 돌려준다 — 임베딩 401도 그렇다. 예전 `_call_sync`는
+# 예외 경로에서만 키 출처를 남겨, 실제 401에서는 WARNING이 **0건**이었다(실측). 이제 rag는 실패 사유를 반환값의
+# `error`에 싣고(`SearchText`), `_call_sync`가 그것을 본다.
+# 음성 대조(2026-10-23): `_call_sync`의 `error` 분기를 지우면 `test_string_failure_logs_key_source`가,
+# `rag/search.py`의 `SearchText` 반환을 되돌리면 `test_rag_search_failure_carries_error`가 실패한다.
+
+class _Failed(str):
+    """rag `SearchText`의 덕타이핑 — rag(langchain)를 import하지 않고 `_call_sync`만 본다."""
+    def __new__(cls, text, error):
+        obj = super().__new__(cls, text)
+        obj.error = error
+        return obj
+
+
+KEY = "sk-user-0123456789"
+
+
+def _rag_returning(monkeypatch, output):
+    monkeypatch.setattr(knowledge, "_rag", lambda: (SimpleNamespace(search_knowledge=lambda **kw: output), ""))
+
+
+def test_string_failure_logs_key_source(monkeypatch, caplog):
+    _rag_returning(monkeypatch, _Failed("❌ 문서 검색 중 오류가 발생했습니다: 401",
+                                        f"AuthenticationError: Error code: 401 - invalid key {KEY}"))
+    with caplog.at_level("WARNING", logger=knowledge.logger.name):
+        out = knowledge._call_sync("search_knowledge", key_source="client", api_key=KEY, query="q")
+    assert out["content"][0]["text"].startswith("❌ 문서 검색 중 오류")
+    (rec,) = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert "키 출처=client" in rec.getMessage() and "401" in rec.getMessage()
+    assert KEY not in rec.getMessage(), "로그에 키 원문이 남았다"
+
+
+def test_success_and_plain_strings_stay_quiet(monkeypatch, caplog):
+    """`error`가 없는 반환(정상 결과·구버전 rag의 plain str)에는 경고를 내지 않는다."""
+    for output in (_Failed("[결과 1] …", None), "❌ 구축된 Knowledge DB가 없습니다."):
+        _rag_returning(monkeypatch, output)
+        with caplog.at_level("WARNING", logger=knowledge.logger.name):
+            knowledge._call_sync("search_knowledge", key_source="gateway", api_key=KEY, query="q")
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+def test_exception_log_scrubs_key(monkeypatch, caplog):
+    def boom(**kw):
+        raise RuntimeError(f"401 for key {KEY}")
+    monkeypatch.setattr(knowledge, "_rag", lambda: (SimpleNamespace(search_knowledge=boom), ""))
+    with caplog.at_level("WARNING", logger=knowledge.logger.name):
+        knowledge._call_sync("search_knowledge", key_source="gateway", api_key=KEY, query="q")
+    (rec,) = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert "키 출처=gateway" in rec.getMessage() and KEY not in rec.getMessage()
+
+
+def test_rag_search_failure_carries_error(monkeypatch, caplog, tmp_path):
+    """실제 `rag.search` — 검색 중 예외는 `error`가 찬 `SearchText`로, `search_knowledge_docs`는 WARNING과 `[]`로 끝난다.
+
+    langchain이 없는 환경에서는 건너뛴다(rag.search가 top-level에서 langchain_core를 import한다).
+    """
+    pytest.importorskip("langchain_core")
+    from rag import search as rs
+
+    monkeypatch.setattr(rs, "_list_all_dbs", lambda: [{"path": str(tmp_path)}])
+    monkeypatch.setattr(rs, "_match_dbs_by_query", lambda q, dbs: dbs)
+
+    def boom(path, query, top_k):
+        raise RuntimeError("Error code: 401 - invalid key")
+    monkeypatch.setattr(rs, "_load_and_search", boom)
+    from rag import config as rc
+    monkeypatch.setattr(rc.Config, "problem", lambda self: None)
+
+    out = rs.search_knowledge("q", api_key=KEY)
+    assert isinstance(out, str) and out.startswith("❌ 문서 검색 중 오류")
+    assert out.error == "RuntimeError: Error code: 401 - invalid key"
+
+    with caplog.at_level("WARNING", logger=rs.logger.name):
+        assert rs.search_knowledge_docs("q", api_key=KEY) == []
+    assert any("401" in r.getMessage() for r in caplog.records if r.levelname == "WARNING")
+
+    monkeypatch.undo()
+    missing = rs.search_knowledge("q", api_key="")
+    assert missing.startswith("❌") and missing.error

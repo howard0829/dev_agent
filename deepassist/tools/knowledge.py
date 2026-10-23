@@ -72,7 +72,16 @@ def _call_sync(fn_name: str, key_source: str = "", **kwargs) -> dict:
 
     `key_source`는 rag에 넘기지 않고 오류 로그에만 붙인다 — 임베딩 401이 났을 때 어느 키가
     나갔는지(`client`/`gateway`)가 로그에 없으면 설정 패널과 `.env` 중 어디를 고칠지 알 수 없다
-    (2026-10-23 실운영 신고가 그랬다). 키 원문은 어디에도 남기지 않는다.
+    (2026-10-23 실운영 신고가 그랬다). 키 원문은 어디에도 남기지 않는다 — 오류 문구에 키가 섞여
+    오면(게이트웨이가 받은 키를 되돌려 적는 경우) `_scrub`이 지운다.
+
+    ## 실패는 두 경로로 온다
+
+    1. rag 함수가 예외를 던진다 → `except`.
+    2. rag 함수가 **문자열로** 실패를 돌려준다 — `rag.search.search_knowledge`는 예외를 던지지 않고 `❌ …` 안내를
+       반환하며, 실패 사유는 반환값의 `error` 속성에 싣는다(`rag.search.SearchText`). 임베딩 401은 이 경로다.
+       ⚠ 예전에는 1만 봤다 — 401이 2로 와서 키 출처 로그가 **한 번도** 남지 않았다(2026-10-23 실측, 운영 레벨
+       WARNING에서는 401의 흔적이 서버 로그에 아예 없었다). `error`가 없는 반환(구버전 rag·정상 결과)은 종전과 같다.
     """
     mod, err = _rag()
     if mod is None:
@@ -80,14 +89,23 @@ def _call_sync(fn_name: str, key_source: str = "", **kwargs) -> dict:
     fn = getattr(mod, fn_name, None)
     if fn is None:
         return _text(f"[knowledge] rag.search.{fn_name} 없음")
+    key = kwargs.get("api_key") or ""
     try:
         with _rag_lock:
             output = fn(**kwargs)
     except Exception as e:  # noqa: BLE001
-        logger.warning("knowledge.%s 오류(키 출처=%s): %s", fn_name, key_source or "(없음)", e)
+        logger.warning("knowledge.%s 오류(키 출처=%s): %s", fn_name, key_source or "(없음)", _scrub(str(e), key))
         return _text(f"[knowledge] {fn_name} 오류: {e}")
+    error = getattr(output, "error", None)
+    if error:
+        logger.warning("knowledge.%s 실패(키 출처=%s): %s", fn_name, key_source or "(없음)", _scrub(str(error), key))
     note_tool_output_size(f"rag.{fn_name}", len(output), str(kwargs.get("query", ""))[:80])
-    return _text(output)
+    return _text(str(output))
+
+
+def _scrub(text: str, key: str) -> str:
+    """로그에 남길 문구에서 키 원문을 지운다. 짧은 키(8자 미만)는 일반 단어와 겹칠 수 있어 지우지 않는다 — 그런 키는 실키가 아니다."""
+    return text.replace(key, "***") if key and len(key) >= 8 else text
 
 
 async def _call(fn_name: str, **kwargs) -> dict:

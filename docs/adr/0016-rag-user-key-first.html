@@ -69,7 +69,10 @@ vLLM 사용자가 “설정 패널에서 키를 입력하세요”라는 따를 
   <li><b><code>build_knowledge_server(session)</code>이 세션을 받는다.</b> 세션에서 읽는 것은 <code>provider_config</code>의
   <code>rag_api_key</code>·<code>api_key</code> 둘, 보관하지 않는다. 서브에이전트는 같은 세션의 handler를 부르므로 같은 사용자의 키를 본다(호출자 구분 불필요 — 루트 CLAUDE.md “멀티 에이전트”).</li>
   <li><b>어느 키가 나갔는지를 로그에 남긴다.</b> rag 호출 실패 로그에 <code>키 출처=client|gateway</code>를 붙인다
-  (<code>_call_sync(key_source=…)</code>, rag로는 넘기지 않는다). 키 원문은 어디에도 남기지 않는다.</li>
+  (<code>_call_sync(key_source=…)</code>, rag로는 넘기지 않는다). 키 원문은 어디에도 남기지 않는다.
+  ⚠ <b>2026-10-23 정정:</b> 이 로그는 처음에 <b>한 번도 발화하지 않았다</b> — 임베딩 401은 예외가 아니라 rag가 돌려주는
+  <code>❌ …</code> 문자열로 왔고, 로그는 예외 경로에만 있었다. 지금은 rag가 실패 사유를 반환값의 <code>error</code>에 싣고
+  (<code>rag.search.SearchText</code>) <code>_call_sync</code>가 그것을 본다(운영 레벨 WARNING 실서버 확인 · <code>memory/trouble_shootings/rag.md</code>).</li>
   <li><b><code>rag/</code> 계약은 불변.</b> <code>load_config(api_key)</code>·호출 단위 ContextVar 격리·폴백 금지는 그대로다.
   이번 변경으로 <b>세션마다 다른 키</b>가 다시 rag로 들어가므로, 2026-08-26에 만든 “캐시에 키를 남기지 않는” 격리가
   실제로 쓰이는 상태가 된다(<code>tests/test_rag_config.py</code>를 약화시키지 말 것). 안내문 <code>problem()</code>은 두 출처를 가리킨다.</li>
