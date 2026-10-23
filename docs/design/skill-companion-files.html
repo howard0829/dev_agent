@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>스킬 동반 파일 설계안 — 폴더 트리 · 서버 직접 읽기</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480;
+    --ok:#1a7f37; --ok-bg:#E7F1E9;
+    --warn:#9a6700; --warn-bg:#FFF8C5;
+    --risk:#cf222e; --risk-bg:#FFEBE9;
+    --note:#1F6480; --note-bg:#DDF4FF;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:960px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA;
+      --ok:#68B584; --ok-bg:#153026;
+      --warn:#D8A54A; --warn-bg:#2E2611;
+      --risk:#E5726B; --risk-bg:#331A1A;
+      --note:#57B0CB; --note-bg:#12303B;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,2.8rem) clamp(1rem,4vw,2rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.3rem;margin-bottom:1.8rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.5rem,3.4vw,2.1rem);line-height:1.15;margin:.45rem 0 .5rem;
+    letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  .lede{color:var(--muted);max-width:70ch;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.26rem .6rem;
+    border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.2rem;margin:2.4rem 0 .8rem;padding-left:.6rem;
+    border-left:4px solid var(--accent);font-weight:700;scroll-margin-top:1rem}
+  h3{font-size:1rem;margin:1.6rem 0 .5rem;font-weight:650}
+  p,li{max-width:78ch}
+  .muted{color:var(--muted)}
+  code{background:var(--code-bg);padding:.1em .38em;border-radius:4px;
+    font-family:var(--font-mono);font-size:.88em}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
+    padding:.85rem 1rem;overflow-x:auto;font-size:.84rem;line-height:1.55}
+  pre code{background:none;padding:0;font-size:1em}
+  pre.diagram{line-height:1.35;font-size:.8rem}
+  table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  .box{border-left:4px solid;padding:.7rem .9rem;margin:1.1rem 0;border-radius:6px;font-size:.94rem}
+  .box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+  .box.note{background:var(--note-bg);border-color:var(--note)}
+  .box.warn{background:var(--warn-bg);border-color:var(--warn)}
+  .box.risk{background:var(--risk-bg);border-color:var(--risk)}
+  .box.ok{background:var(--ok-bg);border-color:var(--ok)}
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:.9rem 1.1rem;margin-bottom:2rem;box-shadow:var(--shadow)}
+  nav.toc ol{list-style:none;margin:.4rem 0 0;padding:0;display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem}
+  nav.toc li{font-size:.9rem;max-width:none}
+  nav.toc a{display:flex;gap:.5rem;text-decoration:none;color:var(--text);padding:.15rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.5em}
+  .card{background:var(--surface);border:1px solid var(--border);
+    border-radius:10px;padding:.9rem 1.1rem;margin:.9rem 0;box-shadow:var(--shadow)}
+  .card h3{margin-top:0}
+  .keyline{font-family:var(--font-mono);font-size:.86rem;color:var(--accent-strong);font-weight:650}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
+    color:var(--faint);font-size:.84rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">Design · 설계안</span>
+  <h1>스킬 동반 파일 — 폴더 트리를 지원하고 필요할 때만 읽는다</h1>
+  <p class="lede">지금 스킬은 <code>SKILL.md</code> 한 파일이다. Claude Code의 스킬은 폴더이고, 본문은 짧게 두고 참고 문서는
+  모델이 필요할 때 읽는다(progressive disclosure). DeepAssist가 이를 못 하는 이유는 하나다. 스킬 폴더는 서버에 있는데 모델의
+  파일 도구는 클라 PC에서 돈다. 이 문서는 <b>스킬 폴더 아래 경로에 한해 위임 <code>read</code>·<code>glob</code>을 서버가 직접
+  처리</b>하고, 내 스킬은 <b>폴더 트리째 동기화</b>하는 설계를 제안한다.</p>
+  <div class="meta">
+    <span class="tag">상태 <b>제안 · 미구현</b></span>
+    <span class="tag">작성 <b>2026-10-23 · 67890c7</b></span>
+    <span class="tag">뒤집는 결정 <b>skills-ui.html §02·§05 “동반 파일 참조 금지”</b></span>
+    <span class="tag">후속 <b>ADR-0016(구현 착수 시 작성)</b></span>
+  </div>
+</header>
+
+<div class="note box">
+  <p><b>한 문장 요약.</b> CLI가 모델에게 보여 주는 <code>Base directory for this skill: &lt;서버 경로&gt;</code>를 그대로 살리고,
+  그 경로 아래를 가리키는 <code>read</code>·<code>glob</code>만 서버가 소유권을 확인한 뒤 직접 읽는다. 서버 스풀 경로를 가로채는
+  기존 장치(<code>delegated._is_server_spool_path</code>)와 같은 모양이다. 새 도구는 만들지 않는다.</p>
+</div>
+
+<nav class="toc">
+  <ol>
+    <li><a href="#goal"><span class="n">1</span>목표와 범위</a></li>
+    <li><a href="#now"><span class="n">2</span>지금 왜 안 되는가</a></li>
+    <li><a href="#decisions"><span class="n">3</span>결정 요약</a></li>
+    <li><a href="#intercept"><span class="n">4</span>서버 경로 판정 — read · glob 가로채기</a></li>
+    <li><a href="#sync"><span class="n">5</span>내 스킬 — 폴더 트리 동기화</a></li>
+    <li><a href="#operator"><span class="n">6</span>기본 스킬 — 점검 규칙 변경</a></li>
+    <li><a href="#prompt"><span class="n">7</span>모델 안내</a></li>
+    <li><a href="#alts"><span class="n">8</span>대안과 기각 사유</a></li>
+    <li><a href="#plan"><span class="n">9</span>단계별 계획</a></li>
+    <li><a href="#ripple"><span class="n">10</span>확산 · 회귀 점검 · 테스트</a></li>
+    <li><a href="#open"><span class="n">11</span>미확인 · 열린 질문</a></li>
+  </ol>
+</nav>
+
+<h2 id="goal">1. 목표와 범위</h2>
+
+<table>
+  <tr><th>구분</th><th>내용</th></tr>
+  <tr><td>목표</td><td>스킬 폴더에 <code>SKILL.md</code> 외의 참고 파일(<code>reference.md</code>, <code>examples/*.md</code>, <code>templates/*.json</code> 등)을 두고,
+    모델이 본문의 안내를 따라 <b>필요한 파일만</b> 읽게 한다. 기본 스킬과 내 스킬 모두에 적용한다.</td></tr>
+  <tr><td>효과</td><td><code>SKILL.md</code>를 짧게 유지할 수 있다. 스킬 하나의 지식량이 64KB 본문 상한에 묶이지 않고, 읽지 않은 파일은
+    컨텍스트를 쓰지 않는다(ADR-0009).</td></tr>
+  <tr><td>범위 밖</td><td><b>스크립트 실행.</b> <code>scripts/*.py</code>를 서버에서 돌리는 것은 다중 사용자 서버에서 임의 코드 실행이고, 클라에서 돌리려면
+    파일이 클라에 있어야 한다. 이 설계는 텍스트 참고 파일만 다룬다(§11).</td></tr>
+  <tr><td>범위 밖</td><td><code>grep</code> 가로채기. 스킬 폴더는 작으므로 <code>glob</code>으로 나열하고 <code>read</code>로 읽으면 충분하다. 필요가 실측되면 같은 방식으로 더한다.</td></tr>
+  <tr><td>범위 밖</td><td>차분(delta) 동기화. 내 스킬은 지금처럼 전체 집합을 보낸다. 총량 상한으로 프레임 크기를 막는다(§5.3).</td></tr>
+</table>
+
+<h2 id="now">2. 지금 왜 안 되는가</h2>
+
+<p>스킬 턴에 CLI의 슬래시 디스패치는 본문 앞에 서버 경로를 붙인다(skills-ui.html §02 실측, CLI 2.1.294).</p>
+<pre class="diagram">Base directory for this skill: /srv/deepassist/skills/skills/release-note
+                               └─ 기본 스킬: &lt;SKILLS_DIR&gt;/skills/&lt;이름&gt;
+                                  내 스킬:   &lt;SESSION_SKILLS_ROOT&gt;/&lt;연결 id&gt;/v&lt;n&gt;/skills/&lt;이름&gt;</pre>
+
+<p>본문이 <code>reference.md를 읽어라</code>라고 하면 모델은 이 경로를 붙여 <code>mcp__deepassist__read</code>를 부른다. 내장 <code>Read</code>는
+<code>DISABLED_BUILTINS</code>로 꺼져 있고, 위임 <code>read</code>는 클라 PC에서 실행되므로 서버 경로를 찾지 못한다. 그래서 지금은 동반 파일을
+규칙으로 막았다. 막는 지점은 세 곳이다.</p>
+
+<p><b>기본 스킬 스캔</b> — <code>deepassist/skills.py</code> <code>scan_plugin</code>은 동반 파일을 경고로 알린다.</p>
+<pre><code>extra = sorted(x for x in os.listdir(sdir) if x != "SKILL.md" and not x.startswith("."))
+if extra:
+    warnings.append(f"{entry}: 동반 파일({', '.join(extra[:5])}) — 모델은 서버 경로로 읽으려 하고 "
+                    f"위임 도구는 클라 PC에서 돌아 찾지 못한다. 본문에 직접 넣을 것")</code></pre>
+
+<p><b>내 스킬 와이어</b> — 스킬 하나는 <code>{name, content}</code>이고, 서버는 <code>SKILL.md</code> 하나만 쓴다(<code>skills.materialize</code>).</p>
+<pre><code>for meta, content in accepted:
+    d = os.path.join(part, "skills", meta.name)
+    os.makedirs(d)
+    with open(os.path.join(d, "SKILL.md"), "w", encoding="utf-8", newline="") as f:
+        f.write(content)</code></pre>
+
+<p><b>클라 가져오기</b> — <code>src/skills/skill-folder.ts</code>는 폴더를 골라도 <code>SKILL.md</code>만 복사한다
+(“폴더째 고르더라도 SKILL.md 한 파일만 가져온다(서버가 받는 것도 그 하나다)”).</p>
+
+<p>같은 부류의 문제를 이미 한 번 풀었다. CLI는 큰 도구 결과를 서버 스풀(<code>…/tool-results/</code>)에 쓰고 그 경로를 모델에게 보여 주는데,
+<code>_delegate</code>는 <code>read</code>의 경로가 이 세션 소유의 스풀이면 위임하지 않고 서버에서 읽는다.</p>
+<pre><code>if mcp_name == "read":
+    spool = _is_server_spool_path(args.get("file_path"), session)
+    if spool:
+        logger.info("도구 위임 우회 → Read (서버 스풀): %s", spool)
+        spool_call = await _emit_tool_start(session, "Read", {"file_path": spool})
+        return await _read_server_spool(session, spool, spool_call)</code></pre>
+<p>이 설계는 같은 자리에 “스킬 경로” 판정을 하나 더 둔다.</p>
+
+<h2 id="decisions">3. 결정 요약</h2>
+
+<ol>
+  <li><b>D1 · 새 도구를 만들지 않는다.</b> 모델이 이미 부르는 <code>read</code>·<code>glob</code>의 경로가 스킬 루트 아래면 서버가 처리한다.
+    Claude Code 스킬이 쓰는 관례(본문의 상대 경로 + Base directory)를 그대로 따르므로 스킬 작성법이 Claude Code와 같아진다.</li>
+  <li><b>D2 · 판정은 서버 소유 접두로만 한다.</b> 서버는 클라 경로를 파싱하지 않는다는 불변식의 예외는 스풀 판정과 같은 범위다.
+    서버가 만든 절대 경로(<code>SKILLS_DIR</code>·<code>SESSION_SKILLS_ROOT</code>)의 <code>realpath</code> 접두와만 비교한다.</li>
+  <li><b>D3 · 소유권.</b> 기본 스킬은 모든 세션이 읽는다(이미 모든 사용자가 호출할 수 있는 내용이다). 내 스킬은 <code>Session.id</code>가 같은
+    디렉토리만 읽는다. 남의 연결 id는 거부하고 WARNING을 남긴다.</li>
+  <li><b>D4 · 턴에 묶지 않는다.</b> 판정은 <code>turn_skill_plugin</code>이 아니라 세션 소유권으로 한다. 스킬 턴 다음 턴에서 같은 참고 파일을
+    다시 읽는 것은 정상 흐름이다. 메인과 서브에이전트 구분도 필요 없다(호출자를 몰라도 판정이 같다).</li>
+  <li><b>D5 · 텍스트 참고 파일만.</b> 확장자 허용 목록과 크기 상한을 서버 스캔 · 클라 동기화 · 런타임 읽기가 같은 규칙으로 쓴다.
+    규칙은 <code>skills.py</code>가 SSOT이고 클라 사본은 <code>skill-rules.ts</code>에 둔다(짝 테스트).</li>
+  <li><b>D6 · 내 스킬은 폴더 트리째 보낸다.</b> 스킬 항목에 <code>files</code> 필드를 <b>추가</b>한다. 서버가 광고할 때만 보낸다.
+    한 파일이라도 규칙에 어긋나면 그 스킬 전체를 사유와 함께 거부한다(일부만 싣지 않는다 — 빠진 참고 파일을 모델이 찾다 실패한다).</li>
+</ol>
+
+<h2 id="intercept">4. 서버 경로 판정 — read · glob 가로채기</h2>
+
+<h3>4.1 판정 함수</h3>
+<p><code>delegated.py</code>에 <code>_is_server_skill_path(path, session)</code>를 둔다. 반환은 세 가지다.</p>
+<table>
+  <tr><th>반환</th><th>조건</th><th>처리</th></tr>
+  <tr><td><code>None</code></td><td>어느 스킬 루트 아래도 아니다</td><td>종전대로 위임</td></tr>
+  <tr><td><code>("ok", real)</code></td><td>기본 스킬 루트 아래이거나, 이 세션의 내 스킬 디렉토리 아래이며 허용 형식</td><td>서버에서 읽는다</td></tr>
+  <tr><td><code>("deny", 안내)</code></td><td>스킬 루트 아래지만 남의 연결 · 범위 이탈 · 허용 밖 형식</td><td>위임하지 않고 오류 결과. 클라로 보내 봐야 없는 경로다</td></tr>
+</table>
+
+<pre><code># 안(案) — deepassist/tools/delegated.py
+def _is_server_skill_path(path, session) -&gt; tuple[str, str] | None:
+    """스킬 폴더 아래 경로면 ("ok", 실제 경로) 또는 ("deny", 안내)를, 아니면 None을 돌려준다.
+
+    ⚠ 서버 소유 접두(SKILLS_DIR/skills · SESSION_SKILLS_ROOT)와만 비교한다 — 클라 경로를 해석하지 않는다.
+    ⚠ realpath 뒤에 다시 접두를 확인한다 — 심볼릭 링크로 루트 밖을 가리키는 파일을 막는다.
+    """
+    if not isinstance(path, str) or not os.path.isabs(path):
+        return None
+    real = os.path.realpath(path)
+    for root in _operator_skill_roots():            # realpath(SKILLS_DIR)/skills
+        if _under(real, root):
+            return _allow(real)                       # 허용 형식·크기 확인
+    user_root = _user_skill_root()                  # realpath(SESSION_SKILLS_ROOT), 꺼져 있으면 None
+    if user_root and _under(real, user_root):
+        sid, *rest = os.path.relpath(real, user_root).split(os.sep)
+        if sid != session.id:
+            logger.warning("⚠ 스킬 사본 접근 거부 — 이 연결 소유가 아님: %s", real)
+            return ("deny", _NOT_THIS_CONNECTION)
+        return _allow(_follow_current_version(real, rest, session))
+    return None</code></pre>
+
+<p>판정 순서는 <code>_delegate</code> 안에서 스풀 판정 다음이다. <code>turn_done</code> 차단 · 인자 정규화(<code>_normalize_path_args</code>) ·
+범위 인자 상한(<code>_clamp_range_args</code>)은 그 앞에서 이미 끝난 상태로 들어온다.</p>
+
+<h3>4.2 read — 클라와 같은 출력 형식</h3>
+<p>스풀 읽기(<code>_read_server_spool</code>)는 본문을 20만 자까지 통째로 돌려준다. 스킬 참고 파일은 <b>클라 <code>read</code>와 같은 계약</b>을 따른다.</p>
+<ul>
+  <li><code>start_line</code>·<code>end_line</code>·<code>max_lines</code>를 같은 의미로 처리하고, 상한은 <code>config.READ_MAX_LINES</code>다(ADR-0010).</li>
+  <li>헤더는 클라 문구 <code>📄 &lt;경로&gt; (줄 a-b/N)</code>를 그대로 쓴다. 그래야 <code>_read_continuation_hint</code>가 이어 읽기 안내를 붙인다.
+    줄 수 계산도 클라와 같게 <code>split('\n')</code> 기준으로 맞춘다.</li>
+  <li>IO는 <code>asyncio.to_thread</code>, 결과 직전에 <code>note_tool_output_size("Read(스킬)", …)</code>, 시작·끝은
+    <code>_emit_tool_start</code>·<code>_emit_tool_end</code>로 보낸다(채팅 도구 카드가 그대로 보인다).</li>
+  <li><code>turn_tool_calls</code>를 올린다. 턴 요약의 barren 판정이 이 읽기를 도구 호출로 센다.</li>
+</ul>
+
+<h3>4.3 glob — 스킬 폴더 나열</h3>
+<p><code>glob</code>의 <code>path</code>가 스킬 루트 아래면 서버가 그 폴더를 걷는다. 결과는 슬래시 표기 절대 경로 목록이고, 개수 상한은
+<code>config.GLOB_MAX_LIMIT</code>, 생략 시 노출 개수는 클라 기본과 같게 둔다. 숨김 파일 · 심볼릭 링크 · 허용 밖 형식은 목록에서 뺀다.
+<code>path</code> 없이 패턴에만 서버 경로가 들어 있는 호출은 가로채지 않는다(패턴 해석은 판정 범위 밖).</p>
+
+<h3>4.4 실패 안내</h3>
+<table>
+  <tr><th>경우</th><th>모델에게 돌려줄 문구(요지)</th></tr>
+  <tr><td>남의 연결 id</td><td>“이 경로는 이 연결의 스킬 사본이 아니다. 스킬을 다시 고르면 새 경로가 안내된다.” — 이전 연결의 기록을 복원한 경우에도 참이다.</td></tr>
+  <tr><td>파일 없음</td><td>같은 폴더를 <code>glob</code>으로 나열해 실제 이름을 확인하라는 안내. 같은 경로를 다시 두드리지 말 것.</td></tr>
+  <tr><td>허용 밖 형식</td><td>“스킬 동반 파일은 텍스트 참고 파일만 읽을 수 있다(스크립트 실행은 지원하지 않는다).”</td></tr>
+</table>
+<p>판정(<code>is_error</code>)은 사실대로 둔다. 안내는 출력에만 붙인다(<code>tools/CLAUDE.md</code> “안내는 주입하되 판정은 뒤집지 않는다”).</p>
+
+<h3>4.5 버전 디렉토리가 바뀐 경우</h3>
+<p>내 스킬은 동기화마다 <code>v&lt;n&gt;</code>이 올라가고 <code>rotate</code>가 고정되지 않은 옛 버전을 지운다. 스킬 턴이 끝난 뒤 사용자가 파일을
+고치면, 다음 턴에 모델이 기록 속 옛 경로로 읽을 때 그 디렉토리는 없다. 이때 같은 상대 경로가 <b>현재 버전</b>(<code>UserSkills.dir</code>)에
+있으면 그 파일을 읽고 결과 첫 줄에 “스킬 사본이 갱신되어 최신 버전에서 읽었다”를 밝힌다. 이 처리는 이 연결의 디렉토리 안에서만 한다.
+옛 버전이 아직 있으면(턴이 고정 중) 그대로 읽는다 — 진행 중인 턴은 자기 버전을 끝까지 본다(V12와 같은 원칙).</p>
+
+<div class="warn box">
+  <p><b>경로 충돌.</b> 리눅스 클라의 실제 경로가 서버의 <code>SKILLS_DIR</code>·<code>SESSION_SKILLS_ROOT</code>와 접두가 같으면 그 클라 파일을 읽을 수 없게 된다.
+  스풀 판정과 같은 위험이며, 두 루트를 서버 전용 위치(예: <code>/srv/deepassist/…</code>)에 두는 것으로 받아들인다. 운영 가이드에 적는다.</p>
+</div>
+
+<h2 id="sync">5. 내 스킬 — 폴더 트리 동기화</h2>
+
+<h3>5.1 와이어</h3>
+<p>스킬 항목에 선택 필드 <code>files</code>를 더한다. 필드는 추가만 한다.</p>
+<pre><code>// skills_sync payload
+{ "seq": 7,
+  "skills": [
+    { "name": "release-note",
+      "content": "---\nname: release-note\n...",          // SKILL.md (종전 그대로)
+      "files": [                                           // 새 필드 · 선택
+        { "path": "reference.md",        "content": "..." },
+        { "path": "examples/minor.md",   "content": "..." } ] } ] }</code></pre>
+<p>광고는 <code>session_init.config.user_skill_limits</code>에 키를 더해 한다. 클라는 <code>max_files</code>가 있을 때만 <code>files</code>를 보낸다.</p>
+<pre><code>"user_skill_limits": { "max_bytes": 65536, "max_count": 50,
+                       "max_files": 32, "max_depth": 3, "max_total_bytes": 4194304 }</code></pre>
+
+<table>
+  <tr><th>조합</th><th>동작</th></tr>
+  <tr><td>새 클라 · 새 서버</td><td>폴더 트리 동기화, 런타임 읽기</td></tr>
+  <tr><td>새 클라 · 구 서버</td><td>광고가 없으므로 <code>files</code>를 보내지 않는다. 종전대로 SKILL.md만</td></tr>
+  <tr><td>구 클라 · 새 서버</td><td><code>files</code>가 없으므로 종전대로. 기본 스킬의 동반 파일 읽기는 클라와 무관하게 동작</td></tr>
+</table>
+
+<h3>5.2 경로 · 형식 규칙 (서버 SSOT, 클라 사본)</h3>
+<ul>
+  <li><code>path</code>는 슬래시 구분 상대 경로다. 절대 경로 · 드라이브 문자 · 빈 세그먼트 · <code>.</code>/<code>..</code> · 점으로 시작하는 세그먼트를 거부한다.</li>
+  <li>세그먼트는 <code>^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$</code>, 깊이는 <code>max_depth</code> 이하. 대소문자를 접어 같아지는 두 경로는 거부한다(Windows 폴더에서 둘이 한 파일이 된다).</li>
+  <li><code>SKILL.md</code>(대소문자 무관)는 <code>files</code>에 올 수 없다.</li>
+  <li>확장자 허용 목록: <code>.md .markdown .txt .json .yaml .yml .csv .tsv .xml .html .toml .ini</code>. 그 밖은 스킬 거부 사유로 돌려준다.</li>
+  <li>본문은 UTF-8 문자열, 제어 문자 규칙은 <code>SKILL.md</code>와 같다. 파일 하나의 상한은 <code>max_bytes</code>를 같이 쓴다.</li>
+  <li>스킬 하나의 파일 수는 <code>max_files</code> 이하.</li>
+</ul>
+<p>클라는 같은 규칙으로 먼저 걸러 설정 패널에 항목별 사유를 보인다(종전의 <code>invalid</code> 상태). 서버는 클라를 믿지 않고 다시 검사한다.</p>
+
+<h3>5.3 프레임 크기</h3>
+<p>지금 <code>_fit_user_skill_frame</code>은 <code>개수 × 크기 × 2 + 64KB ≤ WS_MAX_SIZE</code>로 맞춘다. 파일이 늘면 이 곱이 의미를 잃으므로
+<b>집합 전체 총량</b> <code>DEEPASSIST_USER_SKILL_MAX_TOTAL_BYTES</code>(기본 4MB)를 두고 <code>총량 × 2 + 64KB ≤ WS_MAX_SIZE</code>로 맞춘다
+(기본 16MB에서 4MB는 여유가 있다). 총량을 넘는 동기화는 뒤쪽 스킬부터 “총량 초과”로 거부한다 — 조용히 버리지 않는다.
+넘으면 uvicorn이 1009로 닫고 재접속마다 같은 동기화를 반복한다는 기존 교훈은 그대로 유효하다.</p>
+
+<h3>5.4 서버 반영</h3>
+<ul>
+  <li><code>validate_sync</code>가 <code>files</code>까지 검사하고 <code>(SkillMeta, content, files)</code>를 돌려준다.</li>
+  <li><code>materialize</code>가 <code>skills/&lt;이름&gt;/&lt;path&gt;</code>에 파일을 쓴다. <code>.part</code>에 다 쓴 뒤 <code>os.replace</code> 하는 원자성은 그대로다.
+    심볼릭 링크는 만들지 않는다.</li>
+  <li><code>rotate</code>·<code>release</code>·<code>sweep</code>은 디렉토리 단위라 바뀌지 않는다.</li>
+</ul>
+
+<h3>5.5 클라</h3>
+<ul>
+  <li><code>skill-folder.ts</code> <code>readSkills</code>가 스킬 폴더를 걷는다. 숨김 · 심볼릭 링크는 건너뛰고, 깊이 · 개수 상한에서 멈추며 그 사실을 항목 사유로 남긴다.
+    경로는 슬래시로 바꿔 보낸다.</li>
+  <li>가져오기(<code>import</code>)는 폴더를 고르면 트리째 복사한다. 지금의 “SKILL.md 한 파일만” 동작과 주석을 바꾼다.</li>
+  <li>와처는 이미 <code>'**'</code> 패턴이라 동반 파일 변경에도 동기화가 다시 돈다(<code>skill-commands.ts</code>).</li>
+  <li>설정 패널 항목에 파일 수를 보인다. <code>package.json</code> version 상향.</li>
+</ul>
+
+<h2 id="operator">6. 기본 스킬 — 점검 규칙 변경</h2>
+<p><code>scan_plugin</code>의 동반 파일 경고를 규칙 검사로 바꾼다. 같은 규칙(§5.2)을 기본 스킬 폴더에도 적용한다.</p>
+<ul>
+  <li>허용 형식 · 상한 안의 파일은 경고하지 않는다. <code>python -m deepassist.skills check</code>는 스킬마다 파일 수를 정보로 보인다.</li>
+  <li>허용 밖 형식(스크립트 · 바이너리)은 경고로 남긴다 — 런타임에 읽기를 거부한다는 사실을 함께 적는다.</li>
+  <li>폴더 안의 심볼릭 링크가 루트 밖을 가리키면 경고한다. 런타임 판정은 <code>realpath</code> 접두로 이미 막는다.</li>
+  <li>재스캔 판단값 <code>_signature</code>는 지금 <code>SKILL.md</code>만 본다. 동반 파일은 카탈로그(이름 · 설명)에 영향이 없으므로 그대로 둔다.
+    런타임 읽기는 매번 디스크를 보므로 운영자가 파일을 고치면 다음 읽기부터 반영된다.</li>
+</ul>
+
+<h2 id="prompt">7. 모델 안내</h2>
+<p>스킬 본문이 상대 경로로 참고 파일을 가리키고 Base directory가 함께 오므로, 모델은 대개 절대 경로를 조합해 <code>read</code>를 부른다(§11의 0단계에서 확인한다).
+남는 위험은 <code>bash</code>로 <code>ls</code>·<code>cat</code>을 하는 경우다. 이 명령은 클라에서 돌아 실패하고, 서버는 셸 명령을 해석하지 않는다.
+그래서 스킬 턴(<code>turn_skill_plugin</code>이 있는 턴)에만 <code>_augment_prompt</code>가 한 줄을 더한다.</p>
+<pre><code>[스킬 파일 규칙] 스킬의 Base directory 아래 파일은 mcp__deepassist__read와 mcp__deepassist__glob(path=그 폴더)으로만
+볼 수 있다. bash로 그 경로를 다루지 마라 — bash는 사용자 PC에서 실행된다.</code></pre>
+<p>복원 뒤 첫 스킬 턴의 <code>INTERRUPTED_TURN_NOTE</code>처럼 <code>/id</code> 접두 뒤 본문으로 들어가면 <code>$ARGUMENTS</code>에 섞이므로, 위치는 구현 때 실측으로
+정한다(훅 <code>additionalContext</code>가 후보).</p>
+
+<h2 id="alts">8. 대안과 기각 사유</h2>
+<table>
+  <tr><th>대안</th><th>기각 사유</th></tr>
+  <tr><td>전용 도구 <code>skill_read(skill, path)</code></td><td>모델이 새 도구를 배워야 하고, 본문의 관례(“reference.md를 읽어라”)를 따르면 결국 <code>read</code>를 부른다.
+    0단계 실측에서 모델이 <code>read</code>로 서버 경로를 부르지 않는다고 나오면 이 안으로 돌아간다.</td></tr>
+  <tr><td>동기화 · 스캔 때 본문에 합치기</td><td>필요할 때만 읽는 이점이 없고 64KB 본문 상한에 그대로 묶인다. 동반 파일이 적을 때의 임시책으로만 유효하다.</td></tr>
+  <tr><td>클라 경로를 알려 위임 <code>read</code>로 읽기</td><td>내 스킬에만 해당하고 기본 스킬은 해결하지 못한다. 클라 tool-executor의 워크스페이스 밖 경로 허용 여부도 확인되지 않았다.</td></tr>
+  <tr><td>내장 <code>Read</code>를 스킬 폴더 한정으로 다시 켜기</td><td>다중 사용자 서버의 파일 시스템을 모델에게 여는 것이고, 경로 한정 권한 규칙의 동작은 검증되지 않았다.
+    <code>setting_sources=[]</code> 유지 원칙과도 충돌할 여지가 있다.</td></tr>
+  <tr><td>스크립트를 클라에 풀어 실행</td><td>파일 배포 · 실행 정책 · OS별 인터프리터 문제가 따로 크다. 이 설계 뒤의 별도 주제로 둔다.</td></tr>
+</table>
+
+<h2 id="plan">9. 단계별 계획</h2>
+<table>
+  <tr><th>단계</th><th>내용</th><th>완료 기준</th></tr>
+  <tr><td>0 · 실측</td><td><code>tools/harness/</code>에 하네스 추가. (a) 동반 파일이 있는 플러그인에서 CLI 디스패치가 무엇을 싣는지
+    (b) 실제 모델이 상대 경로 안내를 받고 어떤 도구 · 어떤 경로로 부르는지 N회 반복해 비율로 잰다.</td>
+    <td><code>read</code>(절대 서버 경로) 호출 비율 · <code>bash</code> 시도 비율이 수치로 남는다</td></tr>
+  <tr><td>1 · 서버 읽기</td><td>§4 판정 · read · glob, §6 스캔 규칙, §7 안내. 와이어 변경 없음 — <b>기본 스킬은 이 단계로 완결</b>된다.</td>
+    <td>단위 테스트 · 음성 대조 · 동시 접속 루프 지연 측정</td></tr>
+  <tr><td>2 · 내 스킬 트리</td><td>§5 와이어 · 규칙 짝 · 프레임 상한 · 클라 폴더 읽기 · 가져오기 · version 상향.</td>
+    <td>구/신 조합 4가지 확인 · 짝 테스트 통과</td></tr>
+  <tr><td>3 · 문서</td><td>ADR-0016 작성, skills-ui.html §02·§05에 “대체됨” 표시와 링크, <code>ops/default-skills.html</code> · <code>concepts/skill-turn-flow.html</code> 갱신.</td>
+    <td>문서 간 규칙 문구 일치</td></tr>
+</table>
+
+<h2 id="ripple">10. 확산 · 회귀 점검 · 테스트</h2>
+
+<h3>10.1 함께 고칠 곳</h3>
+<table>
+  <tr><th>바꾸는 것</th><th>함께 확인할 곳</th></tr>
+  <tr><td>새 노브 <code>USER_SKILL_MAX_FILES·MAX_DEPTH·MAX_TOTAL_BYTES</code></td><td><code>.env.sample</code> → <code>config.py</code>(SSOT, 프레임 맞춤) → <code>skills.py</code> → <code>session_init</code> 광고 → 클라 <code>limitsFrom</code></td></tr>
+  <tr><td>경로 · 형식 규칙</td><td><code>skills.py</code> ↔ <code>skill-rules.ts</code> — <code>tests/test_skill_rules_pair.py</code>에 케이스 추가</td></tr>
+  <tr><td>와이어 <code>files</code></td><td><code>protocol.py</code> 주석 ↔ <code>ws-client.ts</code> <code>sendSkillsSync</code> 타입 ↔ <code>skill-sync.ts</code> <code>SkillsSender</code></td></tr>
+  <tr><td>read · glob 가로채기</td><td><code>delegated._delegate</code> · <code>tools/CLAUDE.md</code>(스풀과 나란히 불변식 추가) · 루트 <code>CLAUDE.md</code> 스킬 행</td></tr>
+  <tr><td>클라 동작</td><td><code>package.json</code> version 상향 · <code>deepassist-vscode/CLAUDE.md</code> “스킬”</td></tr>
+</table>
+
+<h3>10.2 회귀 점검</h3>
+<ul>
+  <li><b>이벤트 루프</b> — 모든 파일 IO와 폴더 걷기는 <code>to_thread</code>. 여러 클라를 붙인 채 루프 tick 지연을 잰다.</li>
+  <li><b>다중 사용자</b> — 남의 <code>Session.id</code> 디렉토리 접근이 거부되는지, 기본 스킬 루트 밖(<code>.claude-plugin</code>, 루트의 형제)이 거부되는지.</li>
+  <li><b>멀티 에이전트</b> — 판정이 세션 소유권만 보므로 병렬 서브에이전트 호출이 섞여도 결과가 같다. 턴 단위 계수(<code>_track_search_repeat</code>)에 서버 처리 glob을 넣을지는 종전 glob과 같게 둔다.</li>
+  <li><b>종료 경로</b> — 서버 읽기는 <code>agent_complete</code> 앞의 정리 경로를 건드리지 않는다. <code>turn_done</code> 뒤 호출은 지금처럼 앞에서 차단된다.</li>
+  <li><b>표시</b> — 도구 카드에 서버 경로가 보인다(스풀과 같다). 세션 기록 동기화로 사용자 PC에 남는 것도 같다(skills-ui.html §02에서 수용).</li>
+  <li><b>구버전 호환</b> — §5.1 표의 세 조합.</li>
+</ul>
+
+<h3>10.3 테스트</h3>
+<ul>
+  <li><code>tests/test_skill_path_intercept.py</code>(신규) — 기본 스킬 허용 · 남의 연결 거부 · <code>..</code>·심볼릭 링크 이탈 · 허용 밖 형식 · 옛 버전 → 현재 버전 · 범위 인자와 헤더 형식 · glob 나열.
+    음성 대조: 가로채기를 빼면 위임으로 흘러 실패해야 한다.</li>
+  <li><code>tests/test_skills_sync_handler.py</code> · <code>test_skills_catalog.py</code> 확장 — 트리 materialize, 한 파일 위반 시 스킬 전체 거부, 총량 초과 사유.</li>
+  <li><code>tests/test_skill_rules_pair.py</code> — 경로 규칙 케이스를 서버 · 클라 양쪽에서 같은 결과로.</li>
+  <li>클라 <code>test/skill-sync.test.js</code> — 광고 없으면 <code>files</code> 미전송, 깊이 · 개수 상한.</li>
+</ul>
+
+<h2 id="open">11. 미확인 · 열린 질문</h2>
+<ul>
+  <li><b>모델 행동</b> — 상대 경로 안내를 받은 모델이 Base directory를 붙여 <code>read</code>를 부르는지는 아직 재지 않았다. 0단계의 첫 질문이다.</li>
+  <li><b>모델이 스스로 부른 스킬</b> — <code>Skill</code> 도구로 호출된 스킬에도 CLI가 Base directory를 싣는지 확인하지 않았다(지금 기본 스킬 대부분은 <code>disable-model-invocation: true</code>).</li>
+  <li><b>CLI의 동반 파일 처리</b> — CLI가 플러그인 스캔 때 동반 파일을 읽거나 크기를 따지는지 확인하지 않았다.</li>
+  <li><b>기본값</b> — <code>max_files</code> 32 · <code>max_depth</code> 3 · 총량 4MB는 제안값이다. 실제 사용자 스킬 크기를 보고 정한다.</li>
+  <li><b>스크립트</b> — <code>scripts/</code>를 쓰는 Claude Code 스킬을 그대로 가져오면 그 부분은 동작하지 않는다. 설정 패널과 점검 출력에서 이 사실을 보이는 문구를 정해야 한다.</li>
+</ul>
+
+<footer>
+  <p>더 읽을 것 —
+  <a href="skills-ui.html">설계 — Skills UI(§02 실측 · §05 점검 규칙 · §09 서버)</a> ·
+  <a href="../adr/0014-skills-plugins-per-turn.html">ADR-0014 — 스킬은 plugins 경로로, 스킬을 고른 턴에만</a> ·
+  <a href="../adr/0010-delegated-tool-range-args.html">ADR-0010 — 위임 도구 범위 인자</a> ·
+  <a href="../concepts/skill-turn-flow.html">개념 — 스킬 한 턴의 흐름</a></p>
+  <p>이 문서는 <b>설계안</b>이다. 코드 발췌 중 “안(案)”으로 표시한 것은 제안이고 나머지는 67890c7 기준 현재 코드다.
+  근거: <code>deepassist/skills.py</code> · <code>deepassist/ws/skills_sync.py</code> · <code>deepassist/tools/delegated.py</code> ·
+  <code>deepassist/config.py</code> · <code>deepassist-vscode/src/skills/</code>.</p>
+</footer>
+
+</div>
+</body>
+</html>
