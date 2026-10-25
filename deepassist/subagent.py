@@ -373,7 +373,11 @@ def _find_agent(session: Session, *, tool_use_id=None, task_id=None) -> str | No
 
 
 async def note_task_started(session: Session, data: dict) -> None:
-    """`task_started` — 백그라운드 태스크가 떴다. tool_use_id↔task_id를 묶는다.
+    """`task_started` — 태스크가 떴다. tool_use_id↔task_id를 묶는다.
+
+    ⚠ 포그라운드 태스크(`is_backgrounded: false` — `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`이나
+    `run_in_background: false`)도 이 이벤트가 온다(2026-10-23 실측, CLI 2.1.309). 그때는 스폰 ack를 알리지
+    않는다 — 종전에는 값을 저장만 하고 "백그라운드 스폰 확인" 로그와 `background: true` 진행 표시를 냈다.
 
     스폰 도구(`Agent`)의 tool_use_id면 기존 항목에 task_id를 붙이고, **모르는 tool_use_id**면
     새 항목을 만든다 — 모델이 `SendMessage`로 지난 턴의 에이전트를 재개시킨 경우가 그렇다
@@ -412,7 +416,10 @@ async def note_task_started(session: Session, data: dict) -> None:
     info["task_id"] = task_id or info.get("task_id")
     info["background"] = bool(data.get("is_backgrounded", True))
     info["missing_since"] = None
-    if not info.get("acked"):
+    if not info["background"]:
+        logger.info("서브에이전트 포그라운드 태스크 확인: %s (id=%s, task=%s) — 완료는 ToolResult로 온다",
+                    info["name"], aid, task_id)
+    elif not info.get("acked"):
         await note_background_ack(session, aid)
     else:
         logger.info("서브에이전트 백그라운드 태스크 확인: %s (id=%s, task=%s)",
@@ -437,7 +444,7 @@ async def note_task_progress(session: Session, data: dict) -> None:
     await session.send(MT.AGENT_ACTIVITY, {
         "event": "progress", "agent_id": aid, "name": info["name"],
         "status": "running", "detail": detail, "tool_count": info.get("tool_count", 0),
-        "background": True,
+        "background": bool(info.get("background", True)),
     })
 
 

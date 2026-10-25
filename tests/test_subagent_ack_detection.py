@@ -129,6 +129,34 @@ class TestNotAnAck:
         asyncio.run(go())
         assert "t1" not in s.active_agents and s.turn_agents == {"done": 1}
 
+    def test_foreground_task_started_is_not_announced_as_background(self):
+        """포그라운드 task_started를 "백그라운드 실행 중"으로 알리지 않는다 — CLI는 `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`·
+        `run_in_background: false`에서 `is_backgrounded: false`를 싣는다(2026-10-23 실측, CLI 2.1.309). 종전에는
+        값을 저장만 하고 스폰 ack를 무조건 발행해 로그와 라이브 패널이 사실과 달랐다."""
+        s, orc = F._session(), Orchestrator()
+
+        async def go():
+            await _spawn(s, orc)
+            await orc._translate(s, F.started("t1", "a1", is_backgrounded=False))
+            await orc._translate(s, F.SystemMessage("task_progress", {
+                "task_id": "a1", "tool_use_id": "t1", "description": "조사: ws", "usage": {"tool_uses": 1}}))
+        asyncio.run(go())
+        info = s.active_agents["t1"]
+        assert info["background"] is False and not info.get("acked")
+        assert not [p for p in F._of(s, MT.AGENT_ACTIVITY) if p.get("background")], \
+            "포그라운드 태스크에 background=True 진행 표시가 나갔다"
+
+    def test_background_task_started_is_still_announced(self):
+        """대조 — 백그라운드 task_started는 종전대로 스폰 ack를 1회 알린다."""
+        s, orc = F._session(), Orchestrator()
+
+        async def go():
+            await _spawn(s, orc)
+            await orc._translate(s, F.started("t1", "a1"))
+        asyncio.run(go())
+        assert s.active_agents["t1"]["acked"] is True
+        assert len([p for p in F._of(s, MT.AGENT_ACTIVITY) if p.get("background")]) == 1
+
     def test_generic_phrase_in_a_real_report_is_not_an_ack(self):
         """"Server launched successfully"처럼 일반 어구가 든 **진짜 보고**는 ack가 아니다 — 시그니처는
         CLI 고유 표현('async agent launched'·'you will be notified')만 본다(검증 중 발견한 오판 위험)."""

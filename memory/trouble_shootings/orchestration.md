@@ -6,6 +6,7 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-10-23 | [포그라운드 서브에이전트를 "백그라운드 스폰 확인"으로 기록·표시했다 — task_started의 is_backgrounded를 저장만 하고 보지 않았다](#포그라운드-서브에이전트를-백그라운드-스폰-확인으로-기록표시했다--task_started의-is_backgrounded를-저장만-하고-보지-않았다) | 해결 (`subagent.note_task_started` · `note_task_progress`) · 실서버 재확인 · 음성 대조 · 회수 판정에는 영향 없었음 |
 | 2026-10-23 | [표지형 추가 지시를 Haiku가 절반 가까이 따르지 않았다 — 와이어는 completed, 모델은 "도구 결과 안의 주입"으로 판정](#표지형-추가-지시를-haiku가-절반-가까이-따르지-않았다--와이어는-completed-모델은-도구-결과-안의-주입으로-판정) | 관찰 — DeepAssist 결함 아님. 운영 모델 재측정 필요 |
 | 2026-10-23 | [턴 직후 연결을 끊으면 서버에 기록 파일(사용자 프롬프트 원문)이 남았다 — SDK query()는 닫혀도 CLI 종료를 기다리지 않는다](#턴-직후-연결을-끊으면-서버에-기록-파일사용자-프롬프트-원문이-남았다--sdk-query는-닫혀도-cli-종료를-기다리지-않는다) | 해결 (`orchestrator._sdk_query`) · 실서버 즉시 끊기 10/10 → 0/15(SDK 0.2.165·0.2.173) · 음성 대조 · SDK 결함은 특성 테스트로 고정 |
 | 2026-10-23 | [추가 지시 노브를 기본 켬으로 바꾸자 SDK가 설치된 환경에서만 테스트 15건 실패 — 가짜 오케스트레이터가 steer= 를 받지 않았다](#추가-지시-노브를-기본-켬으로-바꾸자-sdk가-설치된-환경에서만-테스트-15건-실패--가짜-오케스트레이터가-steer-를-받지-않았다) | 해결 (가짜 시그니처 + 계약 테스트) · SDK 설치/미달 두 환경 통과 · 음성 대조 |
@@ -42,6 +43,32 @@
 | 2026-07-29 | [백그라운드 서브에이전트 오인 + 위임 왕복 강제 취소(CancelledError)](#백그라운드-서브에이전트-오인--위임-왕복-강제-취소cancellederror) | P0-B/P1/P2 해결 · ⚠ **P0-A·P0-C는 오답**(위 항목에서 정정) |
 | 2026-07-28 | [서브에이전트를 스폰하고 턴이 조기 종료됨](#서브에이전트를-스폰하고-턴이-조기-종료됨) | 해결·커밋 `b0c50a9` |
 | 2026-07-26 | [모델 조기 `success` 종료 (GLM-5.2)](#모델-조기-success-종료-glm-52) | ⚠ **재해석 필요** — “모델 행동”으로 종결했으나 서브에이전트 ack 오인이 원인이었을 수 있다 |
+
+---
+
+## 포그라운드 서브에이전트를 "백그라운드 스폰 확인"으로 기록·표시했다 — task_started의 is_backgrounded를 저장만 하고 보지 않았다
+- **날짜** 2026-10-23 · **기준 커밋** `5ae3697` · SDK 0.2.173 · CLI 2.1.309 · 종단 실측(실제 서버 + 확장 실물 코드 하네스, Claude Sonnet 직결)
+
+### 증상
+`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`로 서버를 띄워 병렬 서브에이전트 4개를 돌리면 회수는 정상(4/4 `done`, ResultMessage 1개 — 모델이 결과를
+ToolResult로 동기 수신)인데, 서버 로그는 스폰 직후 4개 모두 "서브에이전트 백그라운드 스폰 확인 — 완료 아님"을 찍었고 클라에는
+`agent_activity{detail: "백그라운드 실행 중", background: true}`가 나갔다. 기록 파일로 보면 Agent의 tool_result는 완료 시점에 실제 보고를 싣고 왔다(진짜 포그라운드).
+
+### 원인
+CLI는 포그라운드 태스크에도 `task_started`를 보내고 `is_backgrounded: false`를 싣는다(실측). `note_task_started`는 그 값을 `info["background"]`에
+저장만 하고 **무조건** `note_background_ack`를 불렀다. `note_task_progress`도 `background: True`를 하드코딩했다.
+회수 판정(`is_background_ack`)은 `background`를 보므로 포그라운드의 진짜 완료를 ack로 오판하지는 않았다 — 틀린 것은 로그와 와이어 표시뿐이다.
+
+### 수정
+`note_task_started`: `background`가 거짓이면 스폰 ack를 내지 않고 "포그라운드 태스크 확인"을 남긴다. `note_task_progress`: 태스크의 실제 값을 싣는다.
+고정 `tests/test_subagent_ack_detection.py`의 `test_foreground_task_started_is_not_announced_as_background`(수정 전 코드에서 실패 확인) ·
+대조 `test_background_task_started_is_still_announced`. 실서버 재실행에서 로그가 "포그라운드 태스크 확인"으로 바뀌고 회수 4/4 `done` 유지.
+
+### 남은 것
+- 운영은 이 노브를 쓰지 않는다 — 모델이 `run_in_background`를 생략하면 백그라운드다. 다만 이번 실측에서 모델이 `run_in_background: True`를 **명시**한 턴이
+  있었다(CLI 2.1.309의 Agent는 이 인자를 받는다 — 2026-07-29 "인자 없음" 기록은 그 시점 CLI 기준). 모델이 `false`를 주면 이 경로를 탄다.
+- `prompts.py`의 "서브에이전트는 백그라운드로 뜬다 … 산출물은 완료 알림으로 온다"는 포그라운드에서는 사실이 아니다(모델은 문제없이 처리했다). 턴 요약의
+  "모델이 알림 뒤 답변을 갱신했다"도 포그라운드에서는 CLI가 함께 보내는 알림을 센 것이다. 둘 다 미수정.
 
 ---
 
