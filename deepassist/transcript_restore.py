@@ -26,6 +26,8 @@ import logging
 import os
 import re
 import shutil
+import signal
+import subprocess
 import time
 from dataclasses import dataclass
 
@@ -256,6 +258,126 @@ def sweep_orphans(min_age: float) -> int:
     return removed
 
 
+# SDK가 띄우는 CLI의 명령줄 표식(SDK `SubprocessCLITransport._build_command`, 0.2.173 확인). 손으로 띄운 대화형
+# `claude`에는 둘 다 붙지 않는다.
+_CLI_SIGNATURE = ("--output-format stream-json", "--input-format stream-json")
+_REAP_GRACE = 3.0
+
+
+def _processes() -> list[tuple[int, int, str, str]]:
+    """이 사용자의 프로세스 `(pid, ppid, 상태, 명령줄)`. Linux(운영)는 `/proc`, 그 밖(macOS 개발 박스)은 `ps`."""
+    uid = os.getuid()
+    out = []
+    if os.path.isdir("/proc/self"):
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                if os.stat(f"/proc/{name}").st_uid != uid:
+                    continue
+                with open(f"/proc/{name}/stat", "rb") as f:
+                    rest = f.read().rsplit(b")", 1)[1].split()
+                with open(f"/proc/{name}/cmdline", "rb") as f:
+                    argv = f.read().split(b"\0")
+            except (OSError, IndexError):
+                continue
+            cmd = b" ".join(a for a in argv if a).decode("utf-8", "replace")
+            out.append((int(name), int(rest[1]), rest[0].decode(), cmd))
+        return out
+    res = subprocess.run(["ps", "-axo", "pid=,ppid=,uid=,stat=,command="],
+                         capture_output=True, text=True, check=True)
+    for line in res.stdout.splitlines():
+        parts = line.split(None, 4)
+        if len(parts) == 5 and parts[2] == str(uid):
+            out.append((int(parts[0]), int(parts[1]), parts[3], parts[4]))
+    return out
+
+
+def _cwd_of(pid: int) -> str | None:
+    """프로세스의 작업 디렉토리(실경로). 읽지 못하면 None."""
+    if os.path.isdir("/proc/self"):
+        try:
+            return os.path.realpath(os.readlink(f"/proc/{pid}/cwd"))
+        except OSError:
+            return None
+    try:
+        res = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"],
+                             capture_output=True, text=True)
+    except OSError:
+        return None
+    for line in res.stdout.splitlines():
+        if line.startswith("n"):
+            return os.path.realpath(line[1:])
+    return None
+
+
+def _gone(pid: int) -> bool:
+    """끝났는가 — 없거나 좀비(좀비는 파일을 쓰지 않는다. 부모가 살아 있으면 거두기 전까지 남는다)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    for p, _, state, _ in _processes():
+        if p == pid:
+            return state.startswith(("Z", "X"))
+    return True
+
+
+def _wait_gone(pids: list[int], timeout: float) -> list[int]:
+    deadline = time.monotonic() + timeout
+    left = [p for p in pids if not _gone(p)]
+    while left and time.monotonic() < deadline:
+        time.sleep(0.1)
+        left = [p for p in left if not _gone(p)]
+    return left
+
+
+def reap_orphan_clis() -> int:
+    """기동 시 — 이 `AGENT_CWD`에서 도는 **남의** SDK CLI를 끝낸다. 반환: 끝낸 수. `sweep_orphans`보다 **먼저** 부른다.
+
+    서버가 죽어도 SDK가 띄운 CLI는 같이 죽지 않는다(SIGKILL이면 init에 입양, SIGTERM이면 옛 인스턴스가 잠금을 놓은 뒤에도
+    한동안 자식으로 남는다). 그 CLI는 돌던 백그라운드 서브에이전트가 끝날 때까지 세션 기록을 계속 쓴다 — 기동 정리가 지운
+    파일을 정리 **뒤에** 되살려, 재접속한 클라의 복원이 `exists`로 거절됐다(2026-10-23 실측: SIGKILL 1/4 · SIGTERM 0/2 성공).
+    결과를 받을 서버가 없으니 그 작업은 누구에게도 가지 않는다.
+
+    대상 = 같은 사용자 · 명령줄에 SDK 표식(`_CLI_SIGNATURE`) · 작업 디렉토리가 `AGENT_CWD` · 이 프로세스도 그 자식도 아님.
+    ⚠ **인스턴스 잠금을 쥔 인스턴스만** 부른다 — 잠금을 쥐었다 = 이 `AGENT_CWD`를 쓰는 살아 있는 인스턴스는 나뿐이고,
+      잠금을 놓은 인스턴스는 내려가는 중이다. 기동 단계라 이 프로세스의 CLI는 아직 없다.
+    ⚠ `AGENT_CWD`에서 손으로 `claude -p --output-format stream-json --input-format stream-json`을 돌리면 그것도 끝낸다 —
+      그 디렉토리에서 손으로 `claude`를 돌리지 말라는 전제(`sweep_orphans`와 같다).
+    SIGTERM 뒤 `_REAP_GRACE`초 안에 끝나지 않으면 SIGKILL. 끝까지 남으면 WARNING — 정리는 그대로 돈다.
+    ⚠ 블로킹 IO(프로세스 목록·대기) — `to_thread`에서 부른다.
+    """
+    me = os.getpid()
+    cwd = os.path.realpath(config.AGENT_CWD)
+    try:
+        procs = _processes()
+    except (OSError, subprocess.SubprocessError) as e:
+        logger.warning("고아 CLI 확인 생략 — 프로세스 목록을 읽지 못했다: %s", e)
+        return 0
+    targets = [pid for pid, ppid, state, cmd in procs
+               if pid != me and ppid != me and not state.startswith(("Z", "X"))
+               and all(sig in cmd for sig in _CLI_SIGNATURE) and _cwd_of(pid) == cwd]
+    if not targets:
+        return 0
+    found = len(targets)
+    logger.warning("기동 정리 — 이전 인스턴스가 남긴 CLI %d개가 %s에서 돌고 있다(pid %s). 기록을 다시 쓰기 전에 끝낸다",
+                   found, cwd, ",".join(map(str, targets)))
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in targets:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, sig)
+        targets = _wait_gone(targets, _REAP_GRACE)
+        if not targets:
+            break
+    if targets:
+        logger.warning("기동 정리 — CLI가 SIGKILL 뒤에도 남았다(pid %s). 세션 기록 정리 뒤 기록이 되살아나 복원이 "
+                       "exists로 실패할 수 있다", ",".join(map(str, targets)))
+    return found - len(targets)
+
+
 _LOCK_NAME = ".deepassist-instance.lock"
 
 
@@ -297,6 +419,8 @@ async def prepare_at_startup(sdk_version: str):
       인스턴스의 정리가 지웠다(2026-10-11 검증). 정리는 나이 조건 없이 돈다 — 잠금을 쥐었다 = 이 AGENT_CWD의 유일한
       인스턴스이므로 남은 파일은 죽은 이전 인스턴스의 것이다(나이 조건이 있으면 재시작 직전 턴 도중이던 세션의 파일이
       남아 몇 초 뒤 재접속한 클라의 복원이 `exists`로 실패했다).
+    ⚠ 잠금을 쥐었으면 정리 **앞에서** 노브와 무관하게 이전 인스턴스가 남긴 CLI를 끝낸다(`reap_orphan_clis`). 살아 있는
+      고아가 정리 뒤에 기록을 되살리면 나이 조건 없는 정리도 소용없다(2026-10-23 실측).
     """
     import asyncio
     lock = None
@@ -304,6 +428,11 @@ async def prepare_at_startup(sdk_version: str):
         lock = await asyncio.to_thread(acquire_instance_lock)
     except Exception:  # noqa: BLE001 — 잠금은 정리를 위한 것이다. 기동을 막지 않는다
         logger.exception("인스턴스 잠금을 만들지 못했다 — 기동 시 세션 기록 정리를 건너뛴다")
+    if lock is not None:
+        try:
+            await asyncio.to_thread(reap_orphan_clis)
+        except Exception:  # noqa: BLE001 — 정리는 부가 기능이다. 기동을 막지 않는다
+            logger.exception("기동 시 고아 CLI 정리 실패")
     if not (config.TRANSCRIPT_SYNC and config.TRANSCRIPT_RESTORE):
         return lock
     if not restore_available():

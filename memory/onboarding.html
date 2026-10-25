@@ -99,9 +99,9 @@
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 자체 에이전트 루프 대신 <b>Claude Agent SDK를 core로 감싸고</b>, 워크스페이스 도구를 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조·개발 환경·최초 query부터 출력까지의 처리 흐름을 개발자가 이해할 수 있도록 설명하는 가이드다.</p>
   <div class="meta">
     <span class="tag">제품 버전 <b>v1.2.2</b> (서버·클라 동일)</span>
-    <span class="tag">문서버전 <b>v1.53</b></span>
-    <span class="tag">기준 커밋 <b>057459d+</b></span>
-    <span class="tag">최종 갱신 <b>2026-10-23</b></span>
+    <span class="tag">문서버전 <b>v1.54</b></span>
+    <span class="tag">기준 커밋 <b>139f5b0+</b></span>
+    <span class="tag">최종 갱신 <b>2026-10-26</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
     <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
   </div>
@@ -290,7 +290,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 <tr><td><code>env_notes.py</code></td><td>모델에게 줄 환경 안내 문구(<code>session_context_note</code> — OS·셸·인터프리터 3상태). SDK·세션을 모르는 순수 문자열 조립</td></tr>
 <tr><td><code>textstream.py</code> · <code>reasoning.py</code></td><td><code>agent_text</code> 발송기(<code>AgentTextEmitter</code> — 중복 억제·델타 병합) / <code>&lt;think&gt;</code> 채널 분리(<code>ThinkSplitter</code>)</td></tr>
 <tr><td><code>transcript_sync.py</code></td><td>세션 기록(SDK <code>*.jsonl</code>)을 클라 PC로 복제(Phase 1) — 파일을 읽어 <code>sdk_transcript_append</code>/<code>commit</code>을 보내고 확인응답을 받는다. 대기표는 브리지와 따로. 노브 <code>DEEPASSIST_TRANSCRIPT_SYNC</code>(기본 켬)</td></tr>
-<tr><td><code>transcript_restore.py</code></td><td>세션 기록 복원(Phase 2) — 클라가 올린 줄을 검증해 서버가 계산한 표준 위치에 쓰고 기존 resume 경로를 탄다. 기동 때 인스턴스 잠금·고아 정리(<code>prepare_at_startup</code>) · 중단 안내 문구 <code>INTERRUPTED_TURN_NOTE</code>. 노브 <code>DEEPASSIST_TRANSCRIPT_RESTORE</code>(기본 켬)</td></tr>
+<tr><td><code>transcript_restore.py</code></td><td>세션 기록 복원(Phase 2) — 클라가 올린 줄을 검증해 서버가 계산한 표준 위치에 쓰고 기존 resume 경로를 탄다. 기동 때 인스턴스 잠금·고아 CLI 회수(<code>reap_orphan_clis</code>)·고아 정리(<code>prepare_at_startup</code>) · 중단 안내 문구 <code>INTERRUPTED_TURN_NOTE</code>. 노브 <code>DEEPASSIST_TRANSCRIPT_RESTORE</code>(기본 켬)</td></tr>
 <tr><td><code>skills.py</code></td><td>스킬 SSOT(ADR-0014) — 운영자 기본 스킬 카탈로그(<code>SkillCatalog</code>·<code>build_catalog</code>, <code>app.state</code> 소유) · 점검 명령 <code>python -m deepassist.skills check</code> · 내 스킬 규칙(<code>validate_user_skill</code>/<code>validate_sync</code>)과 세션 사본 쓰기·회전·회수·sweep(루트 잠금)</td></tr>
 <tr><td rowspan="3"><span class="pill p-server">tools</span></td><td><code>tools/registry.py</code></td><td><b>도구 SSOT</b> — DelegatedTool/KnowledgeTool 리스트. config·delegated·knowledge·orchestrator가 여기서 파생(이름·스키마 단일 출처)</td></tr>
 <tr><td><code>tools/delegated.py</code></td><td>위임형 MCP(bash/read/write/edit/glob/grep + 웹 web_search/web_fetch — 8종). 레지스트리 루프로 <code>@tool</code> 생성. <code>_delegate()</code>가 bridge로 클라 위임 + 부수효과 반영</td></tr>
@@ -594,6 +594,7 @@ LiteLLM 경유 경로는 <b>분리된 절차</b>로 확인한다: 리포 루트 
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.54</b></td><td>2026-10-26</td><td><code>139f5b0+</code></td><td><b>서브에이전트 실행 중 서버 재시작 → 복원 <code>exists</code> 거절 수정</b> — 죽은 서버의 CLI가 서브에이전트를 마저 돌며 기동 정리 뒤 기록을 되살렸다. 잠금을 쥔 인스턴스가 정리 앞에서 이 <code>AGENT_CWD</code>의 남의 SDK CLI를 끝낸다(<code>transcript_restore.reap_orphan_clis</code>). SIGKILL 복원 1/4 → 4/4. ⚠ SIGTERM 겹침 기동(0/3)은 미해결. 경위: <code>memory/trouble_shootings/ws-transport.md</code>.</td></tr>
 <tr><td><b>v1.53</b></td><td>2026-10-23</td><td><code>057459d+</code></td><td><b>"예고만 하고 종료" 원인 후보 수정</b> — <code>prompts.py</code>에서 "턴을 단위 경계에서 마치고 다음 메시지에서 이어간다"를 제거. 운영 A/B 하네스 <code>tools/harness/first_turn_ab.js</code> · 권장 vLLM <code>requirements-vllm.txt</code>.</td></tr>
 <tr><td><b>v1.52</b></td><td>2026-10-23</td><td><code>b949c41+</code></td><td><b>검증에서 찾은 결함 셋 수정.</b> ① SDK 공개 <code>query()</code>가 닫혀도 CLI 종료를 기다리지 않아 <code>agent_complete</code>·<code>Session.release()</code>가 CLI 종료보다 먼저 돌았다 — 턴 직후 끊으면 회수 뒤 CLI가 기록 파일(프롬프트 원문)을 다시 써 서버에 남았다(10/10). <code>orchestrator._sdk_query</code>가 안쪽 제너레이터까지 닫는다(§6 ⑧⑨). ② 추가 지시 노브 기본 켬 뒤 SDK가 설치된 환경에서만 테스트 15건 실패 — 가짜 오케스트레이터가 <code>steer=</code>를 받지 않았다(계약 테스트 추가). ③ 임베딩 401에도 키 출처 로그가 0건 — rag가 실패를 문자열로 돌려줬다. <code>rag.search.SearchText.error</code> + <code>knowledge._call_sync</code>. 경위: <code>memory/trouble_shootings/orchestration.md</code>·<code>rag.md</code>.</td></tr>
 <tr><td><b>v1.51</b></td><td>2026-10-23</td><td><code>dae8256+</code></td><td><b>[DIAG] "예고만 하고 종료" 세 번째 재발 — 턴 요약에 <code>stop=</code>(마지막 <code>stop_reason</code>) 추가.</b> <code>_translate</code>가 <code>message_delta</code>에서 건져 <code>Session.turn_stop_reasons</code>에 적재. <code>tool_use</code>+블록 0 → 게이트웨이 변환 유실 WARNING · <code>max_tokens</code> → 상한 WARNING · <code>end_turn</code>+도구 0 → 모델/프롬프트. 스트리밍 꺼지면 <code>stop=?</code>. 원인 확정은 실서버 로그 대기(<code>memory/trouble_shootings/orchestration.md</code>).</td></tr>
