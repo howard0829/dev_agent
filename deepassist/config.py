@@ -282,6 +282,11 @@ TRANSCRIPT_LIVE_INTERVAL = _nonneg_float("DEEPASSIST_TRANSCRIPT_LIVE_INTERVAL", 
 # 정리한다 — 같은 AGENT_CWD를 쓰는 인스턴스는 하나라는 전제(v1.0.36 이상은 노브와 무관하게 잠금을 쥐고 잠금을 쥔
 # 인스턴스만 정리한다 — `transcript_restore.prepare_at_startup`).
 TRANSCRIPT_RESTORE = _bool("DEEPASSIST_TRANSCRIPT_RESTORE", True)
+# 기동 때 AGENT_CWD 인스턴스 잠금을 다른 인스턴스가 쥐고 있으면 놓을 때까지 기다리는 상한(초). 0이면 기다리지 않는다(종전).
+# SIGTERM을 받은 uvicorn은 포트부터 놓고 턴을 정리하므로 새 인스턴스가 옛 인스턴스와 몇 초 겹친다 — 기다리지 않으면
+# 정리를 건너뛰고 복원이 옛 인스턴스의 파일에 막혀 exists로 거절됐다(2026-10-26 실측 0/3). 옛 인스턴스의 정리 예산
+# (handler._RUN_TASK_CLEANUP_SECONDS 10초) + 회수보다 커야 한다. 기다리는 동안 연결은 받되 session_init을 미룬다.
+INSTANCE_LOCK_WAIT = _nonneg_float("DEEPASSIST_INSTANCE_LOCK_WAIT", 30.0)
 # 같은 세션 id를 쥔 옛 연결(대개 half-open)을 닫고 정리가 끝나기를 기다리는 상한(초).
 # _RUN_TASK_CLEANUP_SECONDS(10) + release 시간보다 커야 한다(설계 §18 L4). 퇴거가 옛 핸들러를 직접 취소하므로
 # close 핸드셰이크 대기는 경로에 없다(2026-10-11 실측 — 얼어붙은 클라 0.5초). 실제 SDK aclose는 운영에서 미측정.

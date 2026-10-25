@@ -39,7 +39,7 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
 | **재연결** | 대화 트랜스크립트·부산물 디렉토리(스풀·`subagents/`·`workflows/`) | `Session.release()` — 둘은 **한 쌍**(파일만 지우면 절반 회수, 실측 세션 1개 49MB). 안 지우면 모든 사용자 대화가 서버에 무기한 누적 |
 | **재연결** | 세션 기록 동기화(턴 도중 태스크·확인응답 대기) | `session.transcript_sync.close()` — `finally`에서 `release()` **전에**. 동기 함수다 |
 | **재연결** | 복원 임시 파일 `.restore-<연결id>.part` | `Session.release()`(`_restore_parts`). 비정상 종료의 잔여물은 기동 `sweep_orphans` |
-| **기동** | 죽은 이전 인스턴스가 남긴 CLI(서브에이전트를 마저 돌며 기록을 다시 쓴다) | `transcript_restore.reap_orphan_clis` — 인스턴스 잠금을 쥔 인스턴스가 `sweep_orphans` **앞에서**. 키: 같은 사용자 · SDK 명령줄 표식 · cwd == `AGENT_CWD` · 내 자식 아님 |
+| **기동** | 죽은 이전 인스턴스가 남긴 CLI(서브에이전트를 마저 돌며 기록을 다시 쓴다) | `transcript_restore.reap_orphan_clis` — 인스턴스 잠금을 쥔 인스턴스가 `sweep_orphans` **앞에서**. 키: 같은 사용자 · SDK 명령줄 표식 · cwd == `AGENT_CWD` · 내 자식 아님. ⚠ 이 준비가 끝나기 전에는 세션을 만들지 않는다 — `handle()`이 신원 게이트 뒤 `self.startup`(`app.state.startup_ready`)을 기다린 뒤 `Session`·`session_init`(정리 전에 생긴 기록은 정리가 지운다) |
 | **재연결** | 세션 id 소유 등록(`SessionRegistry`) | `registry.detach()` — `finally`의 **맨 끝**, `release()` 뒤. 앞당기면 새 연결이 막 복원한 파일을 옛 연결의 `release()`가 지운다 |
 | **재연결** | 내 스킬 세션 사본 `<SESSION_SKILLS_ROOT>/<연결id>/` | `UserSkills.release(skills_settled)` — `release()` 다음. ⚠ 동기화 태스크는 **취소하지 않고** `_cancel_once` 루프 뒤 같은 `asyncio.wait`에 더한다(`to_thread`는 취소돼도 써서 디렉토리가 되살아난다). 판정은 실행 쪽(`settled`)과 **따로**. 고정한 턴이 남아 있으면 보류(WARNING) — 다음 기동 sweep이 치운다 |
 

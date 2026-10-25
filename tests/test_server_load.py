@@ -110,7 +110,8 @@ def test_handler_does_not_fabricate_its_own_gauge():
     """핸들러가 게이지를 **받는다**. 스스로 만들면 세션마다 따로 세어 전부 1로 보인다."""
     src = (_ROOT / "deepassist" / "ws" / "handler.py").read_text(encoding="utf-8")
     assert ("def __init__(self, websocket: WebSocket, load: ServerLoad, access_log: RepeatSuppressor,\n"
-            "                 registry: SessionRegistry, skills: SkillCatalog):") in src
+            "                 registry: SessionRegistry, skills: SkillCatalog, startup: asyncio.Event | None = None):") in src
+    assert "asyncio.Event()" not in src, "핸들러가 기동 준비 신호를 직접 만든다 — 기동 정리를 기다리지 않게 된다"
     assert "SkillCatalog(" not in src, "핸들러가 스킬 카탈로그를 직접 생성한다 — 연결마다 따로 스캔하게 된다"
     assert "ServerLoad()" not in src, "핸들러가 게이지를 직접 생성한다"
     assert "SessionRegistry()" not in src, "핸들러가 세션 등록부를 직접 생성한다 — 연결마다 따로 세게 된다"

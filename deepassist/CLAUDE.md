@@ -39,7 +39,9 @@
   대상이 이미 있으면 **덮어쓰지 않는다**(`exists`) · 복원 가능 판정은 **설치 버전**(`_SDK_MIN_FOR_RESTORE` = `requirements.txt` 하한 — 패키지 존재만 보면 옛 설치본이 광고한 뒤
   import에서 터져 수신 루프가 죽는다) · **기동 정리(`sweep_orphans`)는 인스턴스 잠금(`acquire_instance_lock`)을 쥔 인스턴스만**, 잠금은 **노브·SDK와 무관하게 모든 인스턴스가**
   기동 때 쥔다(`prepare_at_startup`, `app.state` 소유 — 복원을 켠 인스턴스만 쥐면 끈 인스턴스의 기록을 지웠다, 2026-10-11) · 잠금을 쥐면 정리 **앞에서** 이 `AGENT_CWD`의
-  남의 SDK CLI를 끝낸다(`reap_orphan_clis` — 죽은 서버의 CLI가 서브에이전트를 마저 돌며 정리 뒤 기록을 되살려 복원이 `exists`로 거절됐다, 2026-10-23. 고정: `tests/test_orphan_cli_reap.py`) · commit의 `restorable`은 메인 기록의 동기화가
+  남의 SDK CLI를 끝낸다(`reap_orphan_clis` — 죽은 서버의 CLI가 서브에이전트를 마저 돌며 정리 뒤 기록을 되살려 복원이 `exists`로 거절됐다, 2026-10-23. 고정: `tests/test_orphan_cli_reap.py`) · 잠금이 바쁘면
+  `config.INSTANCE_LOCK_WAIT`초 기다린다 — SIGTERM을 받은 uvicorn은 포트부터 놓아 옛 인스턴스와 겹쳤다(2026-10-26). 그래서 준비는 lifespan을 막지 않는 태스크(`main._prepare_instance`)이고
+  접속은 `session_init` 전에 `app.state.startup_ready`를 기다린다(포트를 닫아 두면 클라 자동 재연결 3회가 먼저 멈춘다. 고정: `tests/test_instance_lock_wait.py`) · commit의 `restorable`은 메인 기록의 동기화가
   멈췄으면 거짓 · 복원 뒤 첫 턴의 `INTERRUPTED_TURN_NOTE`에서 "상태를 먼저 확인하라"를 빼지 말 것(위임 도구는 멱등하지 않다, ADR-0007). 고정: `tests/test_transcript_restore.py`.
 - `skills.py` — **운영자 기본 스킬 카탈로그 SSOT**(ADR-0014 · `docs/design/skills-ui.html`): 폴더 스캔·점검 등급·`SkillCatalog`(`app.state` 소유, 불변 스냅샷 교체)·`build_catalog`·
   `python -m deepassist.skills check`. 되돌리면 안 되는 것: **`plugins`는 스킬을 고른 턴에만**(`orchestrator._plugins_option`) · `setting_sources=[]` 그대로(2026-08-01, 아래 ⑤) ·

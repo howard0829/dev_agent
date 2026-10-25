@@ -89,6 +89,18 @@ async def _loop_lag_monitor(interval: float, warn: float) -> None:
             logger.info("이벤트 루프 정체 %.2fs (임계 %.2fs)", lag, warn)
 
 
+async def _prepare_instance(app: FastAPI) -> None:
+    """인스턴스 잠금 → 고아 CLI 회수 → 세션 기록 정리(`transcript_restore.prepare_at_startup`). 끝나면 접속을 연다.
+
+    lifespan 기동에서 기다리지 않고 태스크로 돌린다 — 잠금 대기(`config.INSTANCE_LOCK_WAIT`) 동안 포트가 닫혀 있으면 클라의
+    자동 재연결(3회, 약 7초)이 먼저 멈춘다. 대신 접속은 받고 `WSHandler`가 `session_init` 전에 `startup_ready`를 기다린다.
+    """
+    try:
+        app.state.instance_lock = await transcript_restore.prepare_at_startup(installed_sdk_version() or "없음")
+    finally:
+        app.state.startup_ready.set()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info(
@@ -104,7 +116,9 @@ async def lifespan(app: FastAPI):
     app.state.load = ServerLoad()
     app.state.access_log = RepeatSuppressor()
     app.state.registry = SessionRegistry()
-    app.state.instance_lock = await transcript_restore.prepare_at_startup(installed_sdk_version() or "없음")
+    app.state.instance_lock = None
+    app.state.startup_ready = asyncio.Event()
+    prepare_task = asyncio.create_task(_prepare_instance(app))
     app.state.skill_catalog = await build_catalog()
     asyncio.get_running_loop().set_exception_handler(_loop_exception_handler)
     lag_task: asyncio.Task | None = None
@@ -118,6 +132,10 @@ async def lifespan(app: FastAPI):
             lag_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await lag_task
+        if not prepare_task.done():
+            prepare_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await prepare_task
         if app.state.instance_lock is not None:
             with contextlib.suppress(OSError):
                 app.state.instance_lock.close()
@@ -139,7 +157,7 @@ app.add_middleware(
 async def ws_endpoint(websocket: WebSocket):
     await WSHandler(websocket, websocket.app.state.load,
                     websocket.app.state.access_log, websocket.app.state.registry,
-                    websocket.app.state.skill_catalog).handle()
+                    websocket.app.state.skill_catalog, websocket.app.state.startup_ready).handle()
 
 
 @app.get("/api/health")
@@ -155,6 +173,7 @@ async def health():
         "ws_ping_interval": config.WS_PING_INTERVAL,
         "ws_ping_timeout": config.WS_PING_TIMEOUT,
         "load": app.state.load.snapshot(),
+        "instance_ready": app.state.startup_ready.is_set(),
         "skills": app.state.skill_catalog.health(),
     }
 

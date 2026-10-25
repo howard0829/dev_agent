@@ -801,6 +801,7 @@ def test_startup_always_takes_lock_and_sweeps_only_when_held_and_restore_on(tmp_
     """기동 배선 — 노브·SDK와 무관하게 잠금을 쥐고, 정리는 잠금을 쥐고 복원이 켜졌을 때만. 복원을 끈 인스턴스가
     잠금을 쥐지 않으면 복원을 켠 인스턴스의 정리가 그쪽의 살아 있는 기록을 지웠다."""
     monkeypatch.setattr(config, "AGENT_CWD", str(tmp_path / "agent"))
+    monkeypatch.setattr(config, "INSTANCE_LOCK_WAIT", 0)
     swept = []
     monkeypatch.setattr(tr, "sweep_orphans", lambda age: swept.append(age) or 0)
 

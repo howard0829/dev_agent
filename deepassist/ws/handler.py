@@ -373,12 +373,15 @@ class _RestoreJob:
 
 class WSHandler:
     def __init__(self, websocket: WebSocket, load: ServerLoad, access_log: RepeatSuppressor,
-                 registry: SessionRegistry, skills: SkillCatalog):
+                 registry: SessionRegistry, skills: SkillCatalog, startup: asyncio.Event | None = None):
+        """`startup` — 기동 정리(잠금 대기·고아 CLI 회수·세션 기록 정리)가 끝나면 서는 신호(`main._prepare_instance`).
+        세션은 그 뒤에 만든다 — 정리 전에 만든 기록은 정리가 지운다. None이면 기다리지 않는다(테스트)."""
         self.ws = websocket
         self.load = load
         self.access_log = access_log
         self.registry = registry
         self.skills = skills
+        self.startup = startup
 
     async def _close_quietly(self, code: int, reason: str) -> None:
         with contextlib.suppress(Exception):
@@ -533,6 +536,9 @@ class WSHandler:
             _log_identity_line(identity, peer, self.access_log, rejected=True)
             await self._reject(rejection)
             return
+        if self.startup is not None and not self.startup.is_set():
+            logger.info("기동 정리 대기 — 끝나면 session_init을 보낸다(%s)", identity.get("emp_no", "") or "-")
+            await self.startup.wait()
         bridge = AsyncBridge(self.ws)
         session = Session(bridge)
         session.skill_catalog = self.skills

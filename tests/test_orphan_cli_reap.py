@@ -153,6 +153,7 @@ def test_reap_runs_only_with_lock_but_regardless_of_restore_knob(env, monkeypatc
     calls = []
     monkeypatch.setattr(tr, "reap_orphan_clis", lambda: calls.append(1) or 0)
     monkeypatch.setattr(config, "TRANSCRIPT_RESTORE", False)
+    monkeypatch.setattr(config, "INSTANCE_LOCK_WAIT", 0)
     _startup()
     assert calls == [1]
     other = tr.acquire_instance_lock()

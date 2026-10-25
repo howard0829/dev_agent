@@ -868,6 +868,7 @@
           <tr><td><code>DEEPASSIST_TRANSCRIPT_AUTO_CONTINUE</code></td><td>1</td><td>자동 이어가기 운영자 스위치(D17 ⑤). <code>0</code>이면 전원이 제안만 받는다. <code>RESTORE=0</code>이면 의미 없다</td></tr>
           <tr><td><code>DEEPASSIST_TRANSCRIPT_LIVE_INTERVAL</code></td><td>5</td><td>초. 턴 도중 동기화 간격(D13). <code>0</code>이면 턴 종료 때만. S9·S11·S12로 확정</td></tr>
           <tr><td><code>DEEPASSIST_TRANSCRIPT_EVICT_TIMEOUT</code></td><td>25</td><td>초. <code>_RUN_TASK_CLEANUP_SECONDS</code>(10) + release 시간보다 커야 한다. 퇴거가 핸들러를 직접 취소하므로 close 핸드셰이크 대기는 경로에 없다(S10 로컬 실측: 얼어붙은 클라 0.5초, §23). ⚠ 실제 SDK <code>aclose</code>의 정리 시간은 운영 서버에서 재지 않았다</td></tr>
+          <tr><td><code>DEEPASSIST_INSTANCE_LOCK_WAIT</code></td><td>30</td><td>초. 기동 때 같은 <code>AGENT_CWD</code>의 잠금을 옛 인스턴스가 놓기를 기다리는 상한. 옛 인스턴스의 정리 예산(<code>_RUN_TASK_CLEANUP_SECONDS</code> 10) + 회수보다 커야 한다. <code>0</code>이면 기다리지 않는다(2026-10-26 이전 동작)</td></tr>
           <tr><td><code>DEEPASSIST_WS_MAX_SIZE</code></td><td>16777216</td><td>지금의 프레임워크 기본값을 명시만 한다</td></tr>
         </tbody>
       </table>
@@ -1032,6 +1033,7 @@
           <tr><td>클라 디스크를 채운다</td><td>보존 기간·총량 상한·삭제 명령.</td></tr>
           <tr><td>기동 정리가 다른 프로세스의 세션 기록을 지운다(같은 <code>AGENT_CWD</code>의 다른 인스턴스 · 그 디렉토리에서 손으로 돌린 <code>claude</code>)</td><td>v1.0.36 이상은 노브와 무관하게 <code>AGENT_CWD</code>의 잠금을 쥐고 잠금을 쥔 인스턴스만 정리한다. 그 미만 인스턴스·손으로 돌린 CLI는 막지 못한다 — <code>.env.sample</code>에 적었다(§27).</td></tr>
           <tr><td>죽은 서버의 CLI가 서브에이전트를 마저 돌며 기동 정리 <b>뒤에</b> 기록을 되살려 복원이 <code>exists</code>로 거절된다(2026-10-23 실측 SIGKILL 1/4 · SIGTERM 0/2 성공)</td><td>잠금을 쥔 인스턴스가 정리 앞에서 이 <code>AGENT_CWD</code>의 남의 SDK CLI를 끝낸다(<code>transcript_restore.reap_orphan_clis</code>, 2026-10-26). 그 디렉토리에서 손으로 SDK 모드 CLI를 돌리면 그것도 끝낸다.</td></tr>
+          <tr><td>SIGTERM 재시작에서 옛 인스턴스가 턴을 정리하는 동안 새 인스턴스가 떠, 잠금을 못 얻고 정리를 건너뛰며 복원이 옛 인스턴스의 파일에 막혀 <code>exists</code>로 거절된다(2026-10-26 실측 0/3)</td><td>잠금이 바쁘면 <code>DEEPASSIST_INSTANCE_LOCK_WAIT</code>(기본 30)초 기다린다. 그동안 접속은 받되 <code>session_init</code>을 미룬다(<code>main._prepare_instance</code> · <code>WSHandler</code>의 <code>startup</code>). 상한까지 못 얻으면 종전대로 정리를 건너뛴다.</td></tr>
           <tr><td>운영 모델의 S13 실측 전에 자동 이어가기가 켜진다(노브 기본 켬, §27)</td><td>D17의 안전장치가 범위를 좁힌다. 실측 전에 조심하려면 <code>DEEPASSIST_TRANSCRIPT_AUTO_CONTINUE=0</code>(제안만).</td></tr>
         </tbody>
       </table>

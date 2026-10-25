@@ -411,6 +411,24 @@ def acquire_instance_lock():
     return fh
 
 
+async def _acquire_instance_lock_waiting(timeout: float):
+    """잠금을 얻을 때까지 `timeout`초 기다린다. 못 얻으면 None. 다른 인스턴스가 쥐었으면 그 사실과 기다린 시간을 남긴다."""
+    import asyncio
+    lock = await asyncio.to_thread(acquire_instance_lock)
+    if lock is not None or timeout <= 0:
+        return lock
+    logger.warning("같은 AGENT_CWD의 인스턴스 잠금을 다른 DeepAssist가 쥐고 있다 — 놓을 때까지 최대 %.0f초 기다린다"
+                   "(SIGTERM으로 내려가는 옛 인스턴스면 턴 정리 뒤 놓는다). 그동안 접속은 session_init을 기다린다", timeout)
+    start = time.monotonic()
+    while time.monotonic() - start < timeout:
+        await asyncio.sleep(0.2)
+        lock = await asyncio.to_thread(acquire_instance_lock)
+        if lock is not None:
+            logger.info("인스턴스 잠금 획득 — %.1f초 기다렸다", time.monotonic() - start)
+            return lock
+    return None
+
+
 async def prepare_at_startup(sdk_version: str):
     """기동 — 인스턴스 잠금을 쥐고(노브·SDK와 무관하게 **모든 인스턴스가**), 잠금을 쥐었고 복원이 켜졌으면 고아 세션
     파일을 정리한다. 반환: 잠금(프로세스 수명 동안 쥔다 — `app.state`) 또는 None. 기동을 막지 않는다.
@@ -421,11 +439,15 @@ async def prepare_at_startup(sdk_version: str):
       남아 몇 초 뒤 재접속한 클라의 복원이 `exists`로 실패했다).
     ⚠ 잠금을 쥐었으면 정리 **앞에서** 노브와 무관하게 이전 인스턴스가 남긴 CLI를 끝낸다(`reap_orphan_clis`). 살아 있는
       고아가 정리 뒤에 기록을 되살리면 나이 조건 없는 정리도 소용없다(2026-10-23 실측).
+    ⚠ 잠금이 바쁘면 `config.INSTANCE_LOCK_WAIT`초까지 기다린다. SIGTERM을 받은 uvicorn은 포트부터 놓고 턴을 정리해, 새
+      인스턴스가 옛 인스턴스와 겹쳤다 — 곧바로 포기하면 정리를 건너뛰고 재접속한 클라의 복원이 옛 인스턴스의 파일에 막혀
+      `exists`로 거절됐다(2026-10-26 실측 0/3). 옛 인스턴스는 `lifespan`의 `finally`(턴 정리 뒤)에서 놓는다.
+      그동안 접속은 `main.lifespan`의 준비 신호를 기다린다(`WSHandler`의 `startup`) — 정리 전에 세션이 기록을 만들면 정리가 지운다.
     """
     import asyncio
     lock = None
     try:
-        lock = await asyncio.to_thread(acquire_instance_lock)
+        lock = await _acquire_instance_lock_waiting(config.INSTANCE_LOCK_WAIT)
     except Exception:  # noqa: BLE001 — 잠금은 정리를 위한 것이다. 기동을 막지 않는다
         logger.exception("인스턴스 잠금을 만들지 못했다 — 기동 시 세션 기록 정리를 건너뛴다")
     if lock is not None:

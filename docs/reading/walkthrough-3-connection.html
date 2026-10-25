@@ -147,6 +147,8 @@ if rejection is not None:                          # 사번이 없다 — 여기
     _log_identity_line(identity, peer, self.access_log, rejected=True)
     await self._reject(rejection)                  # error(identity_required) → close(4401)
     return
+if self.startup is not None and not self.startup.is_set():
+    await self.startup.wait()                      # 기동 정리(잠금 대기·고아 CLI 회수·기록 정리)가 끝날 때까지
 bridge = AsyncBridge(self.ws)
 session = Session(bridge)
 session.skill_catalog = self.skills               # 운영자 기본 스킬 카탈로그(app.state 소유 — 복사가 아니다)
