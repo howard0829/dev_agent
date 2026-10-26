@@ -419,10 +419,11 @@ def test_restore_requires_sdk_floor(monkeypatch, installed, ok):
 
 
 def test_restore_floor_matches_requirements():
+    """requirements.txt는 2026-10-26부터 정확한 고정(==)이다 — 고정 버전이 복원 하한 이상이어야 설치본이 복원을 광고한다."""
     import pathlib, re
     req = (pathlib.Path(__file__).resolve().parents[1] / "requirements.txt").read_text()
-    m = re.search(r"^claude-agent-sdk>=(\d+)\.(\d+)\.(\d+)", req, re.M)
-    assert m and tuple(map(int, m.groups())) == tr._SDK_MIN_FOR_RESTORE
+    m = re.search(r"^claude-agent-sdk==(\d+)\.(\d+)\.(\d+)", req, re.M)
+    assert m and tuple(map(int, m.groups())) >= tr._SDK_MIN_FOR_RESTORE
 
 
 # ── 2단계 사후 검증이 찾은 결함 ──

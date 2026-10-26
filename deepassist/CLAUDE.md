@@ -36,13 +36,20 @@
   고정: `tests/test_transcript_sync.py` · `tests/test_transcript_handler.py`. 설계: [`docs/design/client-owned-transcript.html`](../docs/design/client-owned-transcript.html)
 - `transcript_restore.py` — **세션 기록 복원**(Phase 2, `DEEPASSIST_TRANSCRIPT_RESTORE` 기본 켬). 클라가 올린 줄을 검증해 표준 위치에 다시 쓰고 기존 resume 경로를 탄다(D2).
   블로킹 IO라 handler가 `to_thread`로 부른다. 되돌리면 안 되는 것: **경로는 서버가 계산**(`project_key_for_directory(AGENT_CWD)`, D7 — 2026-10-10 실 CLI 위치와 일치 확인) ·
-  대상이 이미 있으면 **덮어쓰지 않는다**(`exists`) · 복원 가능 판정은 **설치 버전**(`_SDK_MIN_FOR_RESTORE` = `requirements.txt` 하한 — 패키지 존재만 보면 옛 설치본이 광고한 뒤
+  대상이 이미 있으면 **덮어쓰지 않는다**(`exists`) · 복원 가능 판정은 **설치 버전**(`_SDK_MIN_FOR_RESTORE` ≤ `requirements.txt` 고정 버전 — 패키지 존재만 보면 옛 설치본이 광고한 뒤
   import에서 터져 수신 루프가 죽는다) · **기동 정리(`sweep_orphans`)는 인스턴스 잠금(`acquire_instance_lock`)을 쥔 인스턴스만**, 잠금은 **노브·SDK와 무관하게 모든 인스턴스가**
   기동 때 쥔다(`prepare_at_startup`, `app.state` 소유 — 복원을 켠 인스턴스만 쥐면 끈 인스턴스의 기록을 지웠다, 2026-10-11) · 잠금을 쥐면 정리 **앞에서** 이 `AGENT_CWD`의
   남의 SDK CLI를 끝낸다(`reap_orphan_clis` — 죽은 서버의 CLI가 서브에이전트를 마저 돌며 정리 뒤 기록을 되살려 복원이 `exists`로 거절됐다, 2026-10-23. 고정: `tests/test_orphan_cli_reap.py`) · 잠금이 바쁘면
   `config.INSTANCE_LOCK_WAIT`초 기다린다 — SIGTERM을 받은 uvicorn은 포트부터 놓아 옛 인스턴스와 겹쳤다(2026-10-26). 그래서 준비는 lifespan을 막지 않는 태스크(`main._prepare_instance`)이고
   접속은 `session_init` 전에 `app.state.startup_ready`를 기다린다(포트를 닫아 두면 클라 자동 재연결 3회가 먼저 멈춘다. 고정: `tests/test_instance_lock_wait.py`) · commit의 `restorable`은 메인 기록의 동기화가
   멈췄으면 거짓 · 복원 뒤 첫 턴의 `INTERRUPTED_TURN_NOTE`에서 "상태를 먼저 확인하라"를 빼지 말 것(위임 도구는 멱등하지 않다, ADR-0007). 고정: `tests/test_transcript_restore.py`.
+- `sdk_cli.py` — **SDK·CLI 버전은 고정이다.** `requirements.txt`의 `claude-agent-sdk==`가 버전의 유일한 출처이고, SDK가 함께 담은 CLI를
+  `_build_options`가 `cli_path`로 넘긴다(없으면 SDK가 PATH의 자동 업데이트 `claude`로 넘어간다 — 기동 ERROR · `/api/health` `cli.bundled=false`).
+  실제로 돈 CLI는 턴마다 "CLI init — CLI <버전>" INFO에 남는다. 되돌리면 안 되는 것: 하한(`>=`)으로 풀지 말 것 · `cli_path`를 빼지 말 것 —
+  CLI 2.1.304+의 MCP 도구 지연 로딩이 배포 없이 들어와 첫 턴이 도구 0으로 끝났다(2026-10-26, `memory/trouble_shootings/orchestration.md`).
+  **올리는 절차**(한 커밋): 고정 버전을 바꾼다 → `python tools/harness/tool_search_probe.py` · `skills_phase0.py` · `steer_phase0.py` →
+  운영 GLM에서 `tools/harness/first_turn_ab.js`로 첫 턴 비교 → 결과를 커밋 `검증`에. SDK↔CLI 짝은 패키지의 `_cli_version.py`
+  (0.2.160=2.1.283 · 0.2.165=2.1.294 · 0.2.173=2.1.309 · 0.2.174=2.1.310). 고정: `tests/test_sdk_cli.py` · `tests/test_sdk_version_gate.py`.
 - `skills.py` — **운영자 기본 스킬 카탈로그 SSOT**(ADR-0014 · `docs/design/skills-ui.html`): 폴더 스캔·점검 등급·`SkillCatalog`(`app.state` 소유, 불변 스냅샷 교체)·`build_catalog`·
   `python -m deepassist.skills check`. 되돌리면 안 되는 것: **`plugins`는 스킬을 고른 턴에만**(`orchestrator._plugins_option`) · `setting_sources=[]` 그대로(2026-08-01, 아래 ⑤) ·
   카탈로그는 **서버 스캔으로만**(CLI `init.skills`는 내장 스킬이 섞인다) · 스킬 id는 `<네임스페이스>:<디렉토리 이름>`, frontmatter `name`이 다르면 오류 · 검증은 `run()`의

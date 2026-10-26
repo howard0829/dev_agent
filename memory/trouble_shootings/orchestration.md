@@ -80,6 +80,10 @@ CLI 2.1.304부터 MCP 도구를 **지연 로딩**한다(ToolSearch 모드). GLM 
 - 하네스: `python tools/harness/tool_search_probe.py` — 서버 env로 PASS, 노브를 뺀 음성 대조로 판별력을 함께 본다. CLI를 올릴 때마다.
 - 고정: `tests/test_tool_search_off.py`(수정 전 코드에서 8건 실패 확인).
 - 미확인: 운영 GLM에서 수정 전후 첫 턴 불량률 비교(`tools/harness/first_turn_ab.js`) · LiteLLM이 `tool_reference`를 어떻게 다루는가.
+- 후속(같은 날, 근본): CLI가 배포 없이 바뀐 것 자체를 막았다 — `requirements.txt`를 `claude-agent-sdk==0.2.174`(CLI 2.1.310)로 고정하고
+  `deepassist/sdk_cli.py`가 SDK에 함께 든 CLI를 `cli_path`로 넘긴다. 실제로 돈 CLI 버전은 턴마다 "CLI init" INFO와 `/api/health` `cli`에 남는다.
+  사용자가 알린 운영 SDK는 0.2.160(함께 든 CLI 2.1.283 — 지연 로딩 전)인데 기록에는 지연 로딩 문구가 있었다. 실행 venv가 달랐거나
+  함께 든 CLI 없이 PATH의 `claude`가 돌았다는 뜻이다(어느 쪽인지 미확인 — 기동 로그의 CLI 줄로 가린다).
 
 ### 교훈
 - 도구가 전부 MCP인 구조는 CLI의 MCP 도구 정책(지연 로딩·연결 방식)에 통째로 기댄다 — CLI를 올리면 첫 요청 tools부터 잰다.

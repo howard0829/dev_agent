@@ -23,6 +23,7 @@ from . import config
 from .llm import registry as llm_registry
 from .llm.env import AgentEnvSpec, MissingCredential, build_agent_env, redact_env
 from . import env_notes
+from . import sdk_cli
 from .env_notes import session_context_note
 from .transcript_restore import INTERRUPTED_TURN_NOTE
 from .hooks import build_hooks
@@ -349,7 +350,8 @@ def _log_cli_skills(data) -> None:
     한 번 재고 버리는 대신 매 턴 남겨 상향 때마다 드러나게 한다. 2026-10-11 실측에서 설계의 전제
     ("지금 스킬 0개")가 틀렸던 것(내장 16개)도 이 정보로 갈렸다.
     ⚠ 검증(§11): `init` data의 키(`skills`·`slash_commands`·`plugins`)와 형태는 SDK 0.2.165 · CLI 2.1.294
-      실측이다. 형태가 다르면 조용히 비우지 않고 그 사실을 남긴다.
+      실측이다. 형태가 다르면 조용히 비우지 않고 그 사실을 남긴다. `claude_code_version`(이 턴에 실제로 돈 CLI)은
+      CLI 2.1.303·2.1.310 실측(2026-10-26) — 버전 고정(`sdk_cli`)이 지켜지는지 턴마다 보는 자리다.
     """
     if not isinstance(data, dict):
         logger.info("CLI init — data 없음(%s) · 스킬 목록을 읽지 못했다", type(data).__name__)
@@ -376,7 +378,8 @@ def _log_cli_skills(data) -> None:
         more = f" 외 {len(v) - _CLI_SKILLS_LOG_MAX}개" if len(v) > _CLI_SKILLS_LOG_MAX else ""
         return f"{len(v)}개 [{shown}{more}]"
 
-    logger.info("CLI init — 스킬 %s · 슬래시 명령 %s · 플러그인 %s",
+    logger.info("CLI init — CLI %s · 스킬 %s · 슬래시 명령 %s · 플러그인 %s",
+                data.get("claude_code_version") or "?",
                 fmt(skills), "필드 없음" if slash is None else f"{len(slash)}개", fmt(plugins))
 
 
@@ -520,6 +523,9 @@ class Orchestrator:
             env=agent_env,
         )
         opts["cwd"] = session.ensure_agent_cwd()
+        bundled = sdk_cli.bundled_cli()
+        if bundled:
+            opts["cli_path"] = bundled.path
         if session.sdk_session_id:
             opts["resume"] = session.sdk_session_id
         plugins = _plugins_option(session)

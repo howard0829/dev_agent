@@ -15,7 +15,7 @@ from fastapi import FastAPI, HTTPException, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from . import __version__, client_dist, config, transcript_restore
+from . import __version__, client_dist, config, sdk_cli, transcript_restore
 from .subagent import installed_sdk_version, sdk_version_warning
 from .serverload import ServerLoad
 from .skills import build_catalog
@@ -115,6 +115,13 @@ async def lifespan(app: FastAPI):
         logger.info("claude-agent-sdk %s (서브에이전트 완료 알림 경로 전제 충족)", app.state.sdk_version)
     for warning in llm_registry.model_fallback_warnings():
         logger.warning("%s", warning)
+    app.state.cli = sdk_cli.describe()
+    if app.state.cli["bundled"]:
+        logger.info("Claude Code CLI %s — SDK에 함께 든 것 (%s)", app.state.cli["version"] or "?", app.state.cli["path"])
+    elif app.state.sdk_version:
+        logger.error("SDK %s에 함께 든 CLI가 없다 — PATH의 claude(%s)로 돈다. 그 CLI는 자동 업데이트로 바뀌어 버전이 "
+                     "고정되지 않는다. 플랫폼 wheel로 다시 설치할 것(pip install --force-reinstall -r requirements.txt)",
+                     app.state.sdk_version, app.state.cli["path"] or "없음")
     prune_agent_cwd()
     app.state.load = ServerLoad()
     app.state.access_log = RepeatSuppressor()
@@ -170,6 +177,7 @@ async def health():
         "service": "DeepAssist",
         "version": __version__,
         "sdk_version": getattr(app.state, "sdk_version", ""),
+        "cli": getattr(app.state, "cli", {}),
         "model": config.DEEPASSIST_MODEL,
         "anthropic_base_url": config.ANTHROPIC_BASE_URL,
         "auth_mode": config.AUTH_MODE,

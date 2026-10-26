@@ -66,9 +66,11 @@ class TestWarning:
 
 
 def _requirements_floor() -> tuple[int, int, int]:
+    """`requirements.txt`의 SDK 버전 — 2026-10-26부터 정확한 고정(`==`)이다(`deepassist/sdk_cli.py` 머리말)."""
     text = (_ROOT / "requirements.txt").read_text(encoding="utf-8")
-    m = re.search(r"^claude-agent-sdk>=(\d+\.\d+\.\d+)\s*$", text, re.M)
-    assert m, "requirements.txt에 `claude-agent-sdk>=X.Y.Z` 줄이 없다"
+    m = re.search(r"^claude-agent-sdk==(\d+\.\d+\.\d+)\s*$", text, re.M)
+    assert m, ("requirements.txt에 `claude-agent-sdk==X.Y.Z` 줄이 없다 — SDK가 함께 담은 CLI가 실행 CLI라 "
+               "하한(>=)이면 재설치 때 CLI가 바뀐다")
     return subagent.parse_version(m.group(1))
 
 
@@ -95,7 +97,4 @@ def test_requirements_floor_meets_steer_constant():
     """실행 중 추가 지시의 하한(`steer._SDK_MIN_FOR_STEER`)도 requirements.txt 하한과 한 세트다 — 0단계를 통과한
     버전 미만 설치본에서는 lifecycle 프레임·입력 스트림 수명을 보장할 수 없다."""
     from deepassist import steer
-    text = (_ROOT / "requirements.txt").read_text(encoding="utf-8")
-    m = re.search(r"^claude-agent-sdk>=(\d+\.\d+\.\d+)", text, re.M)
-    assert m, "requirements.txt에 claude-agent-sdk 하한이 없다"
-    assert subagent.parse_version(m.group(1)) >= steer._SDK_MIN_FOR_STEER
+    assert _requirements_floor() >= steer._SDK_MIN_FOR_STEER

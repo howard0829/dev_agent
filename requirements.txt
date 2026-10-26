@@ -31,7 +31,11 @@ python-dotenv>=1.0
 #   _build_options가 TypeError). 0.1.70+ 는 `skills`를 주면 `setting_sources`를 **["user","project"]로
 #   자동 설정**한다(스킬 탐색용). 그 부작용으로 ~/.claude/settings.json 의 env가 LLM 접속을 덮으므로,
 #   _build_options가 `setting_sources=[]`를 명시해 끈다 — 둘은 한 세트다.
-claude-agent-sdk>=0.2.160
+# ⚠ **정확한 버전 고정(==)이다 — 하한이 아니다**(2026-10-26). SDK가 함께 담은 CLI가 곧 실행 CLI이고
+#   (`deepassist/sdk_cli.py`가 `cli_path`로 넘긴다), CLI 동작이 버전마다 바뀌어 DeepAssist가 깨졌다
+#   (CLI 2.1.304+의 MCP 도구 지연 로딩 — 첫 턴 도구 0). 0.2.174 = CLI 2.1.310. 올릴 때는 이 줄 하나를 바꾸고
+#   `deepassist/CLAUDE.md` "SDK·CLI 버전은 고정이다"의 하네스를 돌린다. 위 하한 근거(0.2.160)는 상수로 남는다.
+claude-agent-sdk==0.2.174
 
 # ══════════════════════════════════════════════════════════════════
 # 이하 문서 RAG(리포 루트 rag/ — 서버직접 지식 도구) 전용.
