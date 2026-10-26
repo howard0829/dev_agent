@@ -6,7 +6,7 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
-| 2026-10-26 | [대화 첫 1~2턴에 도구 없이 예고만 하고 종료 — CLI 2.1.304+가 MCP 도구를 지연 로딩(ToolSearch)해 첫 요청에 우리 도구가 없었다](#대화-첫-12턴에-도구-없이-예고만-하고-종료--cli-21304가-mcp-도구를-지연-로딩toolsearch해-첫-요청에-우리-도구가-없었다) | 해결 (`ENABLE_TOOL_SEARCH=false` · init 경고 · 하네스) · ⚠ 운영 GLM A/B 미실시 |
+| 2026-10-26 | [대화 첫 1~2턴에 도구 없이 예고만 하고 종료 — CLI 2.1.304+가 MCP 도구를 지연 로딩(ToolSearch)해 첫 요청에 우리 도구가 없었다](#대화-첫-12턴에-도구-없이-예고만-하고-종료--cli-21304가-mcp-도구를-지연-로딩toolsearch해-첫-요청에-우리-도구가-없었다) | 해결 (`ENABLE_TOOL_SEARCH=false` · init 경고 · 하네스 · SDK·CLI 고정) · 운영 하네스 PASS · ⚠ 운영 GLM 첫 턴 불량률 미측정 |
 | 2026-10-23 | [포그라운드 서브에이전트를 "백그라운드 스폰 확인"으로 기록·표시했다 — task_started의 is_backgrounded를 저장만 하고 보지 않았다](#포그라운드-서브에이전트를-백그라운드-스폰-확인으로-기록표시했다--task_started의-is_backgrounded를-저장만-하고-보지-않았다) | 해결 (`subagent.note_task_started` · `note_task_progress`) · 실서버 재확인 · 음성 대조 · 회수 판정에는 영향 없었음 |
 | 2026-10-23 | [표지형 추가 지시를 Haiku가 절반 가까이 따르지 않았다 — 와이어는 completed, 모델은 "도구 결과 안의 주입"으로 판정](#표지형-추가-지시를-haiku가-절반-가까이-따르지-않았다--와이어는-completed-모델은-도구-결과-안의-주입으로-판정) | 관찰 — DeepAssist 결함 아님. 운영 모델 재측정 필요 |
 | 2026-10-23 | [턴 직후 연결을 끊으면 서버에 기록 파일(사용자 프롬프트 원문)이 남았다 — SDK query()는 닫혀도 CLI 종료를 기다리지 않는다](#턴-직후-연결을-끊으면-서버에-기록-파일사용자-프롬프트-원문이-남았다--sdk-query는-닫혀도-cli-종료를-기다리지-않는다) | 해결 (`orchestrator._sdk_query`) · 실서버 즉시 끊기 10/10 → 0/15(SDK 0.2.165·0.2.173) · 음성 대조 · SDK 결함은 특성 테스트로 고정 |
@@ -79,11 +79,15 @@ CLI 2.1.304부터 MCP 도구를 **지연 로딩**한다(ToolSearch 모드). GLM 
   노브를 CLI가 바꾸거나 무시해도 로그에 드러난다.
 - 하네스: `python tools/harness/tool_search_probe.py` — 서버 env로 PASS, 노브를 뺀 음성 대조로 판별력을 함께 본다. CLI를 올릴 때마다.
 - 고정: `tests/test_tool_search_off.py`(수정 전 코드에서 8건 실패 확인).
+- 운영 확인(2026-10-26, `42bd45a` 반영 뒤 · 사용자 보고): `pip install -r requirements.txt` → SDK 0.2.174 · 기동 로그
+  `Claude Code CLI 2.1.310 — SDK에 함께 든 것 (…/_bundled/claude)` · `python tools/harness/tool_search_probe.py` **PASS**.
 - 미확인: 운영 GLM에서 수정 전후 첫 턴 불량률 비교(`tools/harness/first_turn_ab.js`) · LiteLLM이 `tool_reference`를 어떻게 다루는가.
 - 후속(같은 날, 근본): CLI가 배포 없이 바뀐 것 자체를 막았다 — `requirements.txt`를 `claude-agent-sdk==0.2.174`(CLI 2.1.310)로 고정하고
   `deepassist/sdk_cli.py`가 SDK에 함께 든 CLI를 `cli_path`로 넘긴다. 실제로 돈 CLI 버전은 턴마다 "CLI init" INFO와 `/api/health` `cli`에 남는다.
   사용자가 알린 운영 SDK는 0.2.160(함께 든 CLI 2.1.283 — 지연 로딩 전)인데 기록에는 지연 로딩 문구가 있었다. 실행 venv가 달랐거나
-  함께 든 CLI 없이 PATH의 `claude`가 돌았다는 뜻이다(어느 쪽인지 미확인 — 기동 로그의 CLI 줄로 가린다).
+  함께 든 CLI 없이 PATH의 `claude`가 돌았다는 뜻이다. 운영 PATH의 `claude`는 2.1.210(지연 로딩 전)이었으므로(사용자 확인 — 뒤에
+  `claude update`로 2.1.310, 서버는 쓰지 않는다) PATH 경로는 원인에서 멀어진다. 남는 추정은 "실행 venv의 SDK가 알려진 0.2.160보다
+  새것이었다"이다(미확인 — 이제는 기동 로그의 CLI 줄과 `/api/health` `cli`로 늘 보인다).
 
 ### 교훈
 - 도구가 전부 MCP인 구조는 CLI의 MCP 도구 정책(지연 로딩·연결 방식)에 통째로 기댄다 — CLI를 올리면 첫 요청 tools부터 잰다.
