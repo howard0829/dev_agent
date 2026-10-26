@@ -380,6 +380,22 @@ def _log_cli_skills(data) -> None:
                 fmt(skills), "필드 없음" if slash is None else f"{len(slash)}개", fmt(plugins))
 
 
+def _warn_tool_search(data) -> None:
+    """CLI가 이번 턴에 MCP 도구를 지연 로딩(ToolSearch 모드)하면 WARNING을 남긴다.
+
+    `build_agent_env`가 `ENABLE_TOOL_SEARCH=false`로 끄므로 정상이면 불리지 않는다. 그 노브를 CLI가 바꾸거나
+    무시하면 대화 첫 턴에 우리 도구가 tools에서 빠져 "예고만 하고 도구 0으로 종료"가 재발한다 — 그 턴은
+    barren 판정상 대화 턴(INFO)이라 이 줄이 없으면 아무 경고도 남지 않는다.
+    ⚠ 검증(§11): `init.tools`에 `ToolSearch`가 있는 것은 지연 로딩이 켜졌을 때뿐이다(CLI 2.1.303·2.1.310 ·
+      노브 켬/끔 실측, 2026-10-26 `tools/harness/tool_search_probe.py`).
+    """
+    tools = data.get("tools") if isinstance(data, dict) else None
+    if isinstance(tools, list) and "ToolSearch" in tools:
+        logger.warning("CLI가 MCP 도구를 지연 로딩한다(init.tools에 ToolSearch) — 첫 요청에 워크스페이스 도구가 "
+                       "실리지 않아 모델이 도구 없이 예고만 하고 끝날 수 있다. ENABLE_TOOL_SEARCH=false가 먹지 않았다"
+                       "(CLI 버전 확인 · tools/harness/tool_search_probe.py)")
+
+
 # 스킬 id 형식 — `<네임스페이스>:<디렉토리 이름>`. deepassist = 운영자 기본 스킬, mine = 사용자 스킬(2단계).
 # CLI 내장 스킬(`code-review` 등)은 이 형식이 아니다 — 칩 경로로는 실행할 수 없다(설계 D14).
 _SKILL_ID_RE = re.compile(r"^(deepassist|mine):[a-z0-9][a-z0-9-]{0,47}$")
@@ -1172,6 +1188,7 @@ class Orchestrator:
                 session.turn_logged_cli_skills = True
                 data = getattr(msg, "data", None)
                 _log_cli_skills(data)
+                _warn_tool_search(data)
                 loaded = data.get("skills") if isinstance(data, dict) else None
                 if session.turn_skill_plugin and isinstance(loaded, list) and session.turn_skill not in loaded:
                     logger.warning("고른 스킬 %s를 CLI가 로드하지 않았다 — 슬래시가 평문으로 갈 수 있다 "

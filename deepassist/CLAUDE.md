@@ -160,6 +160,7 @@
 **⑤ 자격증명 조립**(`ANTHROPIC_BASE_URL`·`DEEPASSIST_LITELLM_KEY`·`DEEPASSIST_AUTH_MODE`) — `build_agent_env()`가 유일한 출처. ⚠ `DEEPASSIST_LITELLM_KEY`는 **문서 RAG의 임베딩·리랭커 폴백 키**다
 (`tools/knowledge.py` `_rag_api_key` — 패널 키가 있으면 그 키, 없으면 이 값, ADR-0016; 비면 `dummy`가 나가 임베딩 401로 보인다). ⚠ `byok`(기본)는 **리포 밖 LiteLLM `config.yaml`을 전제**(샘플 `litellm.config.sample.yaml`) — 깨지면 **"연결 테스트는 통과하는데
 에이전트만 인증 실패"**(테스트는 프로바이더를 직접, 실행만 LiteLLM을 지나 **두 경로가 겹치지 않는다**, `memory/trouble_shootings/core-infra.md`).
+⚠ `build_agent_env`는 `ENABLE_TOOL_SEARCH=false`를 언제나 싣는다 — 빼면 CLI 2.1.304+가 MCP 도구(= 우리 워크스페이스 도구 전부)를 지연 로딩해 대화 첫 턴에 도구 0으로 끝난다(2026-10-26). CLI를 올리면 `tools/harness/tool_search_probe.py`.
 ⚠ `run()`의 "query 시작" INFO 한 줄(`redact_env(options.env)`·인증 모드)은 **에이전트가 실제로 어디로 나갔는가의 유일한 관측 지점** — env 주입 어긋남(2026-08-01 `settings.json`
 덮어쓰기)은 테스트로 잡히지 않는다. 지우거나 DEBUG로 내리지 말 것. 자격증명은 `redact_env`로 마스킹 — 원문 로깅 금지.
 ⚠ `setting_sources=[]`는 **지우지 말 것** — SDK(0.1.70+)는 `skills`가 지정되면 자동으로 `["user","project"]`를 넣어 CLI가 `~/.claude/settings.json`을 읽고, 그 `env` 블록이 우리 env를 **덮어**

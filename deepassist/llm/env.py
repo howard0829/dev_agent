@@ -9,6 +9,12 @@
 
 ⚠ 여기서 실수하면 사내 vLLM 엔드포인트로 외부 벤더 키가 샌다. `tests/test_agent_env.py`의
   누출 방지 테스트(`test_byok_never_injects_key_for_vllm` 등)를 지우거나 약화시키지 말 것.
+
+⚠ `ENABLE_TOOL_SEARCH=false`는 **언제나** 싣는다(부모 환경 값도 덮는다). CLI 2.1.304+는 GLM 같은 모르는 모델명에도
+  MCP 도구를 지연 로딩한다 — 첫 요청의 tools에는 `ToolSearch`만 가고 우리 워크스페이스 도구(전부 MCP)는 이름만 텍스트로
+  나온다. 불러오는 경로(`tool_reference` 블록 · `defer_loading`)는 Anthropic API 전용이라 LiteLLM 뒤의 오픈웨이트 백엔드를
+  전제로 하지 않는다. 그래서 대화 첫 1~2턴에 모델이 "확인하겠습니다"만 쓰고 도구 0으로 끝났다(2026-10-26 운영 기록에서
+  확인, `memory/trouble_shootings/orchestration.md`). 실측 하네스: `tools/harness/tool_search_probe.py`.
 """
 
 from __future__ import annotations
@@ -94,6 +100,7 @@ def build_agent_env(
     env["ANTHROPIC_MODEL"] = target.model
     env["ANTHROPIC_SMALL_FAST_MODEL"] = spec.small_model
     env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = spec.disable_nonessential
+    env["ENABLE_TOOL_SEARCH"] = "false"
 
     if spec.mode == AUTH_MODE_BYOK:
         env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"
