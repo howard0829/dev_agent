@@ -63,6 +63,28 @@ def resolve(cfg: dict | None) -> tuple[LLMProvider, ResolvedTarget]:
     return provider, provider.resolve(cfg)
 
 
+def model_fallback_warnings() -> list[str]:
+    """기동 점검 — 서버측 모델 폴백이 비어 있는 사실을 문장으로 돌려준다(없으면 빈 목록).
+
+    실행 모델이 비면 `ANTHROPIC_MODEL=""`로 나가 CLI가 자기 기본 Anthropic 모델명(`claude-…`)을 요청하고,
+    LiteLLM에서 404가 난다. 실패한 턴의 경고(`orchestrator._resolve_target`)만으로는 사용자가 오류를 겪은 뒤에야
+    드러나므로(2026-10-26) 기동 때 먼저 알린다. 값을 채워 넣지 않는다 — 하드코딩 기본값을 두지 않는 규칙 그대로.
+    보조(small/fast) 모델은 프로바이더 폴백을 타지 않고 `config.SMALL_MODEL` 하나만 본다.
+    """
+    from .. import config
+    out: list[str] = []
+    if not config.DEEPASSIST_MODEL:
+        bare = [p.id for p in PROVIDERS if not p.env_model()]
+        if bare:
+            out.append(f"DEEPASSIST_MODEL이 비었다 — 프로바이더 {', '.join(bare)}에 서버 폴백 모델이 없어, 사용자가 "
+                       f"설정 패널에서 모델을 고르지 않으면 CLI가 기본 Anthropic 모델명(claude-…)을 요청해 LiteLLM에서 "
+                       f"404가 난다. .env에 LiteLLM model_name을 적을 것")
+    if not config.SMALL_MODEL:
+        out.append("DEEPASSIST_SMALL_MODEL·DEEPASSIST_MODEL이 모두 비었다 — CLI 보조 호출(small/fast)이 기본 "
+                   "Anthropic 모델명으로 나가 실패한다")
+    return out
+
+
 def ui_meta() -> list[dict]:
     """설정 패널(webview)에 내려보낼 프로바이더 메타."""
     return [p.ui_meta() for p in PROVIDERS]

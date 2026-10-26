@@ -519,3 +519,24 @@ def test_redacted_reports_key_source(env):
     assert red["api_key_source"] == "client"
     assert red["api_key"] == "***cdef"
     assert "sk-abcdef" not in str(red)
+
+
+# ── 기동 점검: 서버측 모델 폴백 (2026-10-26, DEEPASSIST_MODEL 미설정으로 claude-opus-5-5 404) ──
+
+def test_model_fallback_warns_when_server_fallbacks_blank(env):
+    env(DEEPASSIST_MODEL="", SMALL_MODEL="", OPENAI_MODEL="")
+    warnings = registry.model_fallback_warnings()
+    assert len(warnings) == 2
+    assert "DEEPASSIST_MODEL" in warnings[0] and "vLLM" in warnings[0] and "OpenAI" in warnings[0]
+    assert "DEEPASSIST_SMALL_MODEL" in warnings[1]
+
+
+def test_model_fallback_names_only_providers_without_env_model(env):
+    env(DEEPASSIST_MODEL="", SMALL_MODEL="sm", OPENAI_MODEL="", VLLM_MODELS=["glm"])
+    warnings = registry.model_fallback_warnings()
+    assert len(warnings) == 1 and "OpenAI" in warnings[0] and "vLLM" not in warnings[0]
+
+
+def test_model_fallback_silent_when_deepassist_model_set(env):
+    env(DEEPASSIST_MODEL="GLM-5.3", SMALL_MODEL="GLM-5.3", OPENAI_MODEL="")
+    assert registry.model_fallback_warnings() == []

@@ -23,6 +23,7 @@ from .ws.access_log import RepeatSuppressor
 from .ws.handler import WSHandler
 from .ws.registry import SessionRegistry
 from .ws.session import prune_agent_cwd
+from .llm import registry as llm_registry
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +113,8 @@ async def lifespan(app: FastAPI):
         logger.warning("%s", sdk_warning)
     else:
         logger.info("claude-agent-sdk %s (서브에이전트 완료 알림 경로 전제 충족)", app.state.sdk_version)
+    for warning in llm_registry.model_fallback_warnings():
+        logger.warning("%s", warning)
     prune_agent_cwd()
     app.state.load = ServerLoad()
     app.state.access_log = RepeatSuppressor()

@@ -66,7 +66,7 @@ def _session(provider_config):
 # vLLM: 설정 패널에 키 입력란이 없으므로 키체인 칸이 비어 `api_key=''`로 온다.
 # 클라 v1.2.2+는 rag_api_key(현재 프로바이더 키 → 없으면 저장된 키)를 함께 싣는다. 구버전 클라는 그 필드가 없다.
 VLLM_SESSION_CONFIG = {"provider": "vLLM", "model": "vllm-glm-5.3-flash", "api_key": ""}
-OPENAI_SESSION_CONFIG = {"provider": "OpenAI", "model": "GLM-5.2", "api_key": "sk-user-key"}
+OPENAI_SESSION_CONFIG = {"provider": "OpenAI", "model": "GLM-5.3", "api_key": "sk-user-key"}
 VLLM_WITH_SAVED_KEY = {**VLLM_SESSION_CONFIG, "rag_api_key": "sk-saved-under-openai"}
 OPENAI_NEW_CLIENT = {**OPENAI_SESSION_CONFIG, "rag_api_key": "sk-user-key"}
 

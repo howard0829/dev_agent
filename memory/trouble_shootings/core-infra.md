@@ -6,6 +6,7 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-10-26 | [실행 모델이 비어 `claude-opus-5-5`를 요청 — 스킬 등록 직후라 스킬로 오인](#실행-모델이-비어-claude-opus-5-5를-요청--스킬-등록-직후라-스킬로-오인) | 해결(`.env` 설정 + 기동 경고·오류 안내) |
 | 2026-10-26 | `main.lifespan` 기동 준비를 태스크로 분리 · 노브 `DEEPASSIST_INSTANCE_LOCK_WAIT` (본문: [ws-transport.md](ws-transport.md#서버를-재시작하면-서브에이전트가-돌던-대화가-복원되지-않았다--고아-cli의-기록-부활sigkill과-인스턴스-겹침sigterm)) | 해결·`b0a3072` |
 | 2026-10-11 | [byok에서 지운 인증 키가 되살아남 — 운영 vLLM은 그 누출로 돌고 있었다](#byok에서-지운-인증-키가-되살아남--운영-vllm은-그-누출로-돌고-있었다) | 해결(키를 명시 + 병합 순서 테스트) |
 | 2026-08-30 | [`.env`가 빈 값으로 내보낸 노브가 기본값으로 안 떨어짐 — 자동 업데이트 전체 무동작](#env가-빈-값으로-내보낸-노브가-기본값으로-안-떨어짐--자동-업데이트-전체-무동작) | 해결(`.strip() or` + 검증 테스트) |
@@ -13,6 +14,36 @@
 | 2026-08-03 | [연결 테스트는 통과하는데 에이전트만 인증 실패 — LiteLLM `config.yaml` BYOK 미설정](#연결-테스트는-통과하는데-에이전트만-인증-실패--litellm-configyaml-byok-미설정) | 해결(리포 밖 설정) |
 | 2026-08-01 | [`skills` 옵션 때문에 `~/.claude/settings.json`이 로드돼 LLM 접속이 가로채짐](#skills-옵션-때문에-claudesettingsjson이-로드돼-llm-접속이-가로채짐) | 해결(`setting_sources=[]`) |
 | 2026-07-30 | [`CLAUDE_CONFIG_DIR` 틸드가 CLI 서브프로세스로 새어 설정 파일 유실](#claude_config_dir-틸드가-cli-서브프로세스로-새어-설정-파일-유실) | 해결(env 노브 제거) |
+
+## 실행 모델이 비어 `claude-opus-5-5`를 요청 — 스킬 등록 직후라 스킬로 오인
+- **날짜** 2026-10-26 · **기준 커밋** `04fdaa3`(기본 스킬 `karpathy-guidelines` 출고) · 실서버 사용자 신고
+- 관련: `deepassist/llm/registry.py` `model_fallback_warnings` · `deepassist/main.py` `lifespan` ·
+  `deepassist/orchestrator.py` `_ERROR_HINTS`(`llm_model_not_found`)·`_resolve_target` · `.env.sample` `DEEPASSIST_MODEL`
+
+### 증상
+기본 스킬을 반영한 직후 실서버 채팅에 `오류 (agent_error) — ResultMessage(subtype=success): There's an issue with the selected
+model (claude-opus-5-5). It may not exist or you may not have access to it.`가 떴다. 백엔드는 GLM 계열 오픈웨이트 모델이다.
+
+### 원인
+실행 모델 폴백(클라 설정 패널 → 프로바이더 `.env` 목록 → `DEEPASSIST_MODEL`)이 셋 다 비어 `ANTHROPIC_MODEL=""`로 실행됐고,
+CLI가 자기 기본 모델명 `claude-opus-5-5`를 LiteLLM에 요청해 404를 받았다. 스킬과는 무관하다 — 서버 `.env`에
+`DEEPASSIST_MODEL`을 채우자 해결됐다. 스킬 무관의 근거: 스킬 턴과 일반 턴은 같은 `model`·env로 돌고 차이는 `plugins` 하나이며,
+CLI는 SKILL.md에 `model` 키가 있을 때만 모델을 바꾼다. 가짜 LLM 서버로 CLI 2.1.300·2.1.310을 돌려 보니 스킬 턴도 `ANTHROPIC_MODEL`을
+그대로 요청했고 스킬 본문도 실렸다.
+
+빈 모델은 실패한 턴 안의 WARNING("실행 모델이 비었다")으로만 드러났고, 채팅의 영어 원문은 `_ERROR_HINTS`에 걸리지 않아 안내가 없었다.
+그래서 직전 변경(스킬)이 원인으로 보였다.
+
+### 해결
+- 운영: 서버 `.env`에 `DEEPASSIST_MODEL`(LiteLLM `model_name`) 설정. `.env.sample`은 `GLM-5.3`을 적어 출고한다(코드 기본값은 여전히 빈 값).
+- 기동 경고: `llm_registry.model_fallback_warnings()` — `DEEPASSIST_MODEL`이 비었고 `.env` 모델이 없는 프로바이더가 있으면,
+  또 보조 모델(`SMALL_MODEL`)이 비면 `lifespan`이 WARNING을 남긴다. 값을 채워 넣지는 않는다.
+- 오류 안내: `llm_model_not_found`에 `issue with the selected model`을 추가하고, 모델명이 `claude-…`이면 빈 모델이라고 안내한다.
+- 고정: `tests/test_llm_registry.py`(`test_model_fallback_*`) · `tests/test_agent_env.py`(`test_classify_agent_error`). 수정 전 코드에서 4건 실패 확인.
+
+### 교훈 (재발 방지)
+- 오류 바로 앞의 변경을 원인으로 단정하지 말 것. 모델명이 `claude-…`로 보이면 먼저 실행 모델이 비었는지 본다(`query 시작` INFO의 `model`).
+- 기본 스킬 출고 전 점검(`python -m deepassist.skills check`)은 파일 형식만 본다. 실서버 LLM으로 스킬 턴을 한 번 돌려 보는 일은 하지 않았고, 이번 신고가 그 빈틈에서 나왔다.
 
 ## byok에서 지운 인증 키가 되살아남 — 운영 vLLM은 그 누출로 돌고 있었다
 - **날짜** 2026-10-11 · **기준 커밋** `c93e1ec` · 세션 기록 0~4단계 실서버 회귀 검증 중 발견(사용자 신고 없음)

@@ -3,5 +3,4 @@
 # requirements.txt에 넣지 않는 이유: Python 3.11+ 필요(서버 기본 3.10) · torch·fastapi 버전 고정이 서버 의존성과 충돌.
 # 0.31.0(2026-10-05) = 배포 2주 넘은 최신 안정판. 기동 플래그(vLLM 레시피 기준, 이 버전으로 직접 확인하지는 않음):
 #   GLM-5.x   : --enable-auto-tool-choice --tool-call-parser glm47 --reasoning-parser glm45
-#   Kimi-K2.x : --enable-auto-tool-choice --tool-call-parser kimi_k2 --reasoning-parser kimi_k2
 vllm==0.31.0

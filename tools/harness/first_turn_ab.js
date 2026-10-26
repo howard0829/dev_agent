@@ -12,7 +12,7 @@
  *   --workspace에서 실제로 실행). `deepassist-vscode/`에서 `npm ci`가 되어 있어야 한다(esbuild·ws).
  *
  *   node tools/harness/first_turn_ab.js run --server ws://127.0.0.1:8000/ws --workspace /path/to/project \
- *        --model GLM-5.2 --provider OpenAI --n 20 --label head --out /tmp/head.jsonl
+ *        --model GLM-5.3 --provider OpenAI --n 20 --label head --out /tmp/head.jsonl
  *   node tools/harness/first_turn_ab.js compare /tmp/v1027.jsonl /tmp/head.jsonl /tmp/fixed.jsonl
  *
  *   API Key가 필요한 프로바이더면 환경변수 DEEPASSIST_API_KEY로 준다(인자로 받지 않는다 — 셸 히스토리에 남는다).

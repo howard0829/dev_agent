@@ -506,7 +506,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 <tr><td><code>DEEPASSIST_PORT</code></td><td>8000</td><td>서버 포트</td></tr>
 <tr><td><code>ANTHROPIC_BASE_URL</code></td><td>http://127.0.0.1:4000</td><td>외부 LiteLLM 엔드포인트</td></tr>
 <tr><td><code>DEEPASSIST_MODEL</code></td><td>(빈 값 — 하드코딩 기본값 없음)</td><td>SDK 요청 모델명 = LiteLLM model_name. 클라·프로바이더가 모두 비었을 때의 최종 폴백(<code>orchestrator._resolve_target</code>)</td></tr>
-<tr><td><code>OPENAI_MODELS</code> · <code>VLLM_MODELS</code></td><td>(빈 목록)</td><td>설정 패널 "LLM 모델"의 <b>드롭다운 선택지</b>(<code>'["GLM-5.2", "Kimi-K2.6"]'</code> 형식 — 뒤 콤마·대괄호 없는 표기도 같게 읽는다). ⚠ <b>값 전체를 홑따옴표로</b> — <code>start.sh</code>가 <code>.env</code>를 <code>source</code>하므로 따옴표 없는 공백은 <b>변수를 통째로 비운다</b>. <b>첫 항목이 기본값</b>이고 비우면 종전 텍스트 입력. 목록의 <b>존재 자체가 UI를 정한다</b> — capability 플래그 없음(ADR-0006). ⚠ 이름은 LiteLLM <code>model_name</code>(ADR-0004)</td></tr>
+<tr><td><code>OPENAI_MODELS</code> · <code>VLLM_MODELS</code></td><td>(빈 목록)</td><td>설정 패널 "LLM 모델"의 <b>드롭다운 선택지</b>(<code>'["GLM-5.3", "GLM-5.3-Flash"]'</code> 형식 — 뒤 콤마·대괄호 없는 표기도 같게 읽는다). ⚠ <b>값 전체를 홑따옴표로</b> — <code>start.sh</code>가 <code>.env</code>를 <code>source</code>하므로 따옴표 없는 공백은 <b>변수를 통째로 비운다</b>. <b>첫 항목이 기본값</b>이고 비우면 종전 텍스트 입력. 목록의 <b>존재 자체가 UI를 정한다</b> — capability 플래그 없음(ADR-0006). ⚠ 이름은 LiteLLM <code>model_name</code>(ADR-0004)</td></tr>
 <tr><td><code>DEEPASSIST_TOOL_TIMEOUT</code></td><td>300</td><td>위임 도구 기본 타임아웃(s)</td></tr>
 <tr><td><code>DEEPASSIST_TOOL_MAX_TIMEOUT</code></td><td>1800</td><td>heartbeat로도 못 넘는 절대 상한(s)</td></tr>
 <tr><td><code>DEEPASSIST_WS_PING_INTERVAL</code></td><td>20</td><td>uvicorn <b>프로토콜 PING</b> 주기(s). 0=끔(진단 전용)</td></tr>

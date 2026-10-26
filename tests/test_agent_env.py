@@ -312,6 +312,8 @@ def test_empty_model_reaches_agent_env_unchanged(monkeypatch):
     ("insufficient_quota: You exceeded your current quota", "llm_budget_exceeded"),
     ("429 rate limit exceeded", "llm_rate_limited"),
     ("404 model not found: gpt-9", "llm_model_not_found"),
+    ("There's an issue with the selected model (claude-opus-5-5). It may not exist or you may not have "
+     "access to it.", "llm_model_not_found"),
     ("connection reset by peer", "agent_error"),
 ])
 def test_classify_agent_error(text, expected_code):

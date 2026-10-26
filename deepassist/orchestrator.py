@@ -258,9 +258,13 @@ _ERROR_HINTS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("llm_rate_limited",
      ("429", "rate limit", "rate_limit"),
      "요청이 일시적으로 제한되었습니다(429) — 잠시 후 다시 시도하세요."),
+    # CLI는 백엔드 404를 결과 텍스트로 바꿔 돌려준다(CLI 2.1.29x 원문: "There's an issue with the selected model
+    # (claude-opus-5-5). It may not exist …", 2026-10-26). 괄호의 이름이 claude-…이면 실행 모델이 비어 CLI 기본값이 나간 것이다.
     ("llm_model_not_found",
-     ("404", "model not found", "does not exist"),
-     "모델을 찾을 수 없습니다 — LiteLLM의 model_name과 선택한 모델이 일치하는지 확인하세요."),
+     ("404", "model not found", "does not exist", "issue with the selected model"),
+     "모델을 찾을 수 없습니다 — LiteLLM의 model_name과 선택한 모델이 일치하는지 확인하세요. "
+     "오류의 모델명이 claude-로 시작하면 실행 모델이 비어 CLI 기본 모델이 요청된 것입니다 — "
+     "설정 패널에서 모델을 고르거나 서버 .env의 DEEPASSIST_MODEL을 채우세요."),
 )
 
 
