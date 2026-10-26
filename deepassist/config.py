@@ -189,7 +189,7 @@ APPROVAL_TOOLS = [t.strip() for t in os.getenv("DEEPASSIST_APPROVAL_TOOLS", "").
 SKILLS = os.getenv("DEEPASSIST_SKILLS", "all").strip()   # "all" | "a,b" | ""
 # 운영자 기본 스킬 폴더(플러그인 레이아웃: .claude-plugin/plugin.json + skills/<이름>/SKILL.md).
 # 스킬 턴에만 SDK `plugins`로 넘긴다(설계 skills-ui.html D2) — 스킬을 고르지 않은 턴의 옵션은 바뀌지 않는다.
-# 카탈로그·점검은 deepassist/skills.py가 SSOT. 출고 폴더(리포 skills/)는 plugin.json만 있어 기본 스킬 0개다.
+# 카탈로그·점검은 deepassist/skills.py가 SSOT. 출고 폴더(리포 skills/)에는 karpathy-guidelines 1개가 있다(리포 밖 경로를 쓰면 실리지 않는다).
 # ⚠ 빈 값도 "미설정"으로 다룬다(start.sh가 빈 줄도 export한다 — CLIENT_DIST_DIR과 같은 관용구). 기본 스킬을
 #   없애려면 폴더의 스킬을 지운다. 바꾸면 재기동(경로는 기동 시 정해진다 — 폴더 안의 변경은 접속마다 반영).
 SKILLS_DIR = os.path.expanduser(

@@ -238,10 +238,12 @@ def test_sdk_supports_plugins_is_false_without_real_sdk():
     assert sk.sdk_supports_plugins() is False
 
 
-def test_repo_default_plugin_ships_empty():
+def test_repo_default_plugin_ships_vetted_set():
     from deepassist import config
     root = Path(__file__).resolve().parent.parent / "skills"
     r = sk.scan_plugin(str(root))
-    assert r.plugin_ok and r.metas == ()
+    assert r.plugin_ok and r.errors == () and r.warnings == ()
+    assert [m.id for m in r.metas] == ["deepassist:karpathy-guidelines"]
+    assert all(m.disable_model_invocation for m in r.metas)
     if not os.getenv("DEEPASSIST_SKILLS_DIR", "").strip():
         assert os.path.realpath(config.SKILLS_DIR) == os.path.realpath(root)
