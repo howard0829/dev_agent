@@ -155,7 +155,7 @@ def test_missing_credential_names_both_empty_sources():
                         spec(AUTH_MODE_BYOK), base_env=BASE_ENV)
     message = str(exc.value)
     assert "클라이언트" in message and ".env" in message
-    assert "OpenAI" in message
+    assert OpenAIProvider.label in message
 
 
 def test_missing_credential_raises_in_legacy_too():

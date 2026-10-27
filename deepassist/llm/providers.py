@@ -78,7 +78,7 @@ class OpenAIProvider(OpenAICompatProvider):
     """OpenAI 및 OpenAI 호환 상용 엔드포인트. API Key 필수."""
 
     id = "OpenAI"
-    label = "OpenAI"
+    label = "HCP"
     # 공개 엔드포인트(또는 사용자가 이미 아는 상용 주소)라 숨길 이유가 없다 — 자기 키가
     # 어디로 나가는지는 오히려 보여야 한다.
     capabilities = Capabilities(needs_api_key=True, exposes_endpoint=True)
