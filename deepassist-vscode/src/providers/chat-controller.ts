@@ -23,6 +23,7 @@ import { WSClient, WSMessage, ConnectionInfo } from '../connection/ws-client';
 import { resolveWorkspace } from '../util/workspace-default';
 import { BufferState, TranscriptBuffer, requestIdOf } from './transcript-buffer';
 import type { ContinueOffer } from '../transcript/sdk-transcript-sync';
+import { PromptHistory } from './prompt-history';
 
 /** 세션 기록 동기화가 보는 턴 경계(`SdkTranscriptSync`). 테스트 스텁은 일부만 구현해도 된다. */
 export interface TurnCounter {
@@ -110,6 +111,8 @@ export class ChatController {
     private skillAction?: (action: string) => void;
     /** webview에 `steer_resend`로 넘겼고 결과(`settles` · `steer_resend_failed`)를 아직 받지 못한 추가 지시 id. */
     private resendInFlight: Set<string> = new Set();
+    /** 입력창 ↑↓ 기록(`prompt-history.ts`). 확장이 `setPromptHistory`로 넣는다 — 없으면 기록·전달하지 않는다. */
+    private promptHistory?: PromptHistory;
 
     constructor(
         private wsClient: WSClient,
@@ -388,6 +391,19 @@ export class ChatController {
         this.turnCounter = counter;
     }
 
+    setPromptHistory(history: PromptHistory): void {
+        this.promptHistory = history;
+    }
+
+    /**
+     * 사용자가 입력창에서 직접 보낸 글만 기록한다 — 자동 이어가기·"다시 보내기"(`settles`)는 사용자가 친 글이 아니다.
+     * 목록은 대화 메시지가 아니므로 버퍼에 남기지 않고(`_broadcast`) ready 때 따로 보낸다.
+     */
+    private _notePromptHistory(text: string, skill?: string): void {
+        if (!this.promptHistory?.add(text, skill)) return;
+        this._broadcast({ type: 'prompt_history' as any, payload: { items: this.promptHistory.list() } });
+    }
+
     setSkillAction(fn: (action: string) => void): void {
         this.skillAction = fn;
     }
@@ -525,6 +541,9 @@ export class ChatController {
         if (this.continueOffer) {
             webview.postMessage({ type: 'continue_offer' as any, payload: this.continueOffer as any });
         }
+        if (this.promptHistory) {
+            webview.postMessage({ type: 'prompt_history' as any, payload: { items: this.promptHistory.list() } });
+        }
         if (this.pendingFocus) {
             this.pendingFocus = false;
             webview.postMessage({ type: 'focus_input', payload: {} });
@@ -601,12 +620,16 @@ export class ChatController {
                 const sent = this._sendUserPrompt(String(msg.prompt || ''), mode, msg.app || this.currentApp, { auto, skill });
                 const settles = parseSettles(msg.settles);
                 if (settles) this._settle(settles.ids, sent, settles.how);
+                if (msg.auto !== true && !settles) this._notePromptHistory(String(msg.prompt || ''), skill);
                 break;
             }
 
-            case 'user_steer':
-                this._sendSteer(String(msg.id || ''), String(msg.prompt || ''), parseSettles(msg.settles));
+            case 'user_steer': {
+                const settles = parseSettles(msg.settles);
+                this._sendSteer(String(msg.id || ''), String(msg.prompt || ''), settles);
+                if (!settles) this._notePromptHistory(String(msg.prompt || ''));
                 break;
+            }
 
             case 'steer_resend_failed': {
                 const settles = parseSettles(msg);

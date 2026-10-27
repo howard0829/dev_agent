@@ -220,6 +220,9 @@
             case 'focus_input':
                 $('prompt-input').focus();
                 break;
+            case 'prompt_history':
+                applyPromptHistory(msg.payload);
+                break;
             case 'app_switched':
                 setActiveApp(msg.payload.app);
                 break;
@@ -1948,12 +1951,86 @@
         return false;
     }
 
+    // ── 입력 기록 ↑↓ (저장·상한은 확장 `providers/prompt-history.ts`) ──
+    // 목록은 확장이 보낸 것을 그대로 쓴다(오래된 것 → 최근). 탐색 중 위치·탐색 전 초안은 이 webview에만 있다.
+    let promptHistory = [];
+    const histNav = { index: -1, draft: null, shown: null };
+
+    function applyPromptHistory(p) {
+        promptHistory = (p && Array.isArray(p.items) ? p.items : [])
+            .filter((e) => e && typeof e.text === 'string');
+        resetHistoryNav();
+    }
+
+    function resetHistoryNav() {
+        histNav.index = -1;
+        histNav.draft = null;
+        histNav.shown = null;
+    }
+
+    /** 항목을 입력창에 놓는다. 스킬 항목은 카탈로그에 있으면 칩으로, 없으면 `/이름 본문` 텍스트로. */
+    function showHistoryEntry(entry) {
+        const ta = $('prompt-input');
+        let text = entry.text || '';
+        let item = null;
+        if (entry.skill) {
+            item = (skillCatalog || []).find((s) => s.id === entry.skill) || null;
+            if (!item) {
+                const name = String(entry.skill).slice(String(entry.skill).indexOf(':') + 1);
+                text = '/' + name + (text ? ' ' + text : '');
+            }
+        }
+        closePopup();
+        setChip(item);
+        ta.value = text;
+        ta.setSelectionRange(text.length, text.length);
+        histNav.shown = text;
+        resizeInput();
+    }
+
+    /**
+     * ↑↓로 기록을 오간다. 처리했으면 true. 여러 줄을 쓰는 중에는 커서 이동을 뺏지 않는다 — 입력이 비었거나 불러온 항목을
+     * 고치지 않았을 때, 아니면 커서가 맨 앞(↑)·맨 끝(↓)이고 선택이 없을 때만. IME 조합 중·수식키·잠긴 입력창은 건드리지 않는다.
+     */
+    function handleHistoryKey(e) {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return false;
+        if (e.isComposing || e.keyCode === 229 || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
+        const ta = $('prompt-input');
+        if (ta.disabled || ta.selectionStart !== ta.selectionEnd) return false;
+        const browsing = histNav.index >= 0;
+        const untouched = (!ta.value && !chip) || (browsing && ta.value === histNav.shown);
+        if (e.key === 'ArrowUp') {
+            if (!promptHistory.length || (!untouched && ta.selectionStart !== 0)) return false;
+            if (browsing && histNav.index === 0) { e.preventDefault(); return true; }
+            if (!browsing) histNav.draft = { text: ta.value, chip };
+            histNav.index = browsing ? histNav.index - 1 : promptHistory.length - 1;
+            e.preventDefault();
+            showHistoryEntry(promptHistory[histNav.index]);
+            return true;
+        }
+        if (!browsing || (!untouched && ta.selectionStart !== ta.value.length)) return false;
+        e.preventDefault();
+        if (histNav.index < promptHistory.length - 1) {
+            histNav.index += 1;
+            showHistoryEntry(promptHistory[histNav.index]);
+            return true;
+        }
+        const draft = histNav.draft || { text: '', chip: null };
+        resetHistoryNav();
+        setChip(draft.chip);
+        ta.value = draft.text;
+        ta.setSelectionRange(draft.text.length, draft.text.length);
+        resizeInput();
+        return true;
+    }
+
     function send() {
         const input = $('prompt-input');
         const prompt = input.value.trim();
         if (turnRunning && steerSupported) {
             if (!submitSteer(prompt)) return;
             input.value = '';
+            resetHistoryNav();
             resizeInput();
             return;
         }
@@ -1965,6 +2042,7 @@
         closePopup();
         if (!submitPrompt(prompt, currentMode, false, chip ? chip.id : undefined)) return;
         input.value = '';
+        resetHistoryNav();
         setChip(null);
         resizeInput();
     }
@@ -2242,6 +2320,7 @@
 
     $('prompt-input').addEventListener('keydown', (e) => {
         if (handleSkillKey(e)) return;
+        if (handleHistoryKey(e)) return;
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             if (turnRunning && steerSupported && (e.isComposing || e.keyCode === 229)) return;

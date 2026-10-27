@@ -78,6 +78,14 @@
   ⚠ 저장 판정은 `isInsideDir`(`path.relative`)로 — 문자열 접두 비교는 Windows의 소문자 드라이브 문자에 어긋나 한 번도 발화하지 않았다.
 - 템플릿의 `argument-hint` 값은 따옴표로 감싼다(맨 `[…]`은 YAML 배열).
 
+### 입력 기록 ↑↓ (`providers/prompt-history.ts` · `webview/chat/main.js` 입력 기록 절, v1.2.3)
+
+보낸 지시를 워크스페이스 단위로 최근 50개(`PROMPT_HISTORY_MAX`, SSOT) 남기고 빈 입력에서 ↑↓로 불러온다. 서버·프로토콜과 무관하다.
+- ⚠ **저장은 확장의 `workspaceState`**(`gtas.promptHistory`) — webview `getState()`는 탭을 닫으면, 대화 기록은 "새 대화"에서 사라진다. 원문이 로컬 상태 DB에 평문으로 남는다.
+- ⚠ **기록은 컨트롤러가 수신 시점에 한다** — 자동 이어가기(`auto`)·다시 보내기(`settles`)는 사용자가 친 글이 아니라서 뺀다. `prompt_history`는 대화 메시지가 아니므로 **버퍼를 거치지 않고**(`_broadcast`) ready 때 따로 보낸다.
+- ⚠ **키 순서: `handleSkillKey` → `handleHistoryKey` → Enter.** 여러 줄 편집을 뺏지 않는다 — 입력이 비었거나 불러온 항목 그대로일 때, 아니면 커서가 맨 앞(↑)·맨 끝(↓)일 때만. IME 조합 중·수식키·선택 영역이면 무동작.
+- 고정: `test/chat-prompt-history.test.js`.
+
 ## ⚠ 불변식: 실행 중 추가 지시 — 광고한 연결에서만 입력을 연다 (`webview/chat/` · `providers/` · ADR-0015)
 
 턴이 도는 동안 보낸 글은 **진행 중 작업에 주는 지시**(`user_steer`, v1.2.0)다. 전달은 서버·CLI 큐가 하고 클라는 보내기·칩 상태·마감만. 설계: [`docs/design/mid-turn-steering.html`](../docs/design/mid-turn-steering.html) §08·§09.

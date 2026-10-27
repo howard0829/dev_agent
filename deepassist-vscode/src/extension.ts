@@ -15,6 +15,7 @@ import * as path from 'path';
 import { WSClient } from './connection/ws-client';
 import { AuthManager } from './connection/auth';
 import { ChatController } from './providers/chat-controller';
+import { PromptHistory } from './providers/prompt-history';
 import { ChatPanelProvider } from './providers/chat-panel';
 import { SettingsViewProvider } from './providers/settings-view';
 import { SkillsState } from './skills/skill-sync';
@@ -175,6 +176,7 @@ export async function activate(context: vscode.ExtensionContext) {
     );
 
     chatController.setTurnCounter(transcriptSync);
+    chatController.setPromptHistory(new PromptHistory(context.workspaceState));
     chatController.onShowConversations(() => { void vscode.commands.executeCommand('gtas.showConversations'); });
     void vscode.commands.executeCommand('setContext', 'gtas.conversationListEnabled', CONVERSATION_LIST_ENABLED);
     chatController.onBeforeReset((screen) => {
