@@ -1489,3 +1489,8 @@ body {
     color: var(--vscode-inputValidation-warningForeground, var(--vscode-editorWarning-foreground));
 }
 .steer-hint[hidden] { display: none; }
+.history-pos {
+    font-size: 0.78rem; padding: 0 2px; overflow-wrap: anywhere;
+    color: var(--vscode-descriptionForeground);
+}
+.history-pos[hidden] { display: none; }

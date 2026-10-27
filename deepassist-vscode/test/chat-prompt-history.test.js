@@ -221,3 +221,33 @@ test('불러온 항목을 보내면 탐색이 끝나 다음 ↑는 다시 최근
     key(h, 'ArrowUp');
     assert.equal(val(h), '셋');
 });
+
+test('탐색 위치 — 1이 가장 최근이고 ↑마다 커지며, 가장 오래된 지시를 알리고, 탐색이 끝나면 숨는다', () => {
+    const h = chat(ITEMS);
+    const pos = () => h.$('#history-pos');
+    assert.equal(pos().hidden, true);
+    key(h, 'ArrowUp');
+    assert.equal(pos().hidden, false);
+    assert.match(pos().textContent, /^이전 지시 1\/3 · /);
+    key(h, 'ArrowUp');
+    assert.match(pos().textContent, /^이전 지시 2\/3 · /);
+    key(h, 'ArrowUp');
+    assert.equal(pos().textContent, '이전 지시 3/3 · 가장 오래된 지시');
+    key(h, 'ArrowUp');
+    assert.equal(pos().textContent, '이전 지시 3/3 · 가장 오래된 지시');
+    key(h, 'ArrowDown');
+    assert.match(pos().textContent, /^이전 지시 2\/3 · /);
+    key(h, 'ArrowDown');
+    key(h, 'ArrowDown');
+    assert.equal(val(h), '');
+    assert.equal(pos().hidden, true);
+    assert.equal(pos().textContent, '');
+});
+
+test('탐색 위치 — 불러온 지시를 보내면 숨는다', () => {
+    const h = chat(ITEMS);
+    key(h, 'ArrowUp');
+    assert.equal(h.$('#history-pos').hidden, false);
+    key(h, 'Enter');
+    assert.equal(h.$('#history-pos').hidden, true);
+});

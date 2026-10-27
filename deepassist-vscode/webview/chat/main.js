@@ -1966,6 +1966,22 @@
         histNav.index = -1;
         histNav.draft = null;
         histNav.shown = null;
+        renderHistoryPos();
+    }
+
+    /** 탐색 위치 — 1이 가장 최근이라 ↑를 누를수록 커진다. 탐색 중이 아니면 숨긴다. */
+    function renderHistoryPos() {
+        const el = $('history-pos');
+        if (!el) return;
+        if (histNav.index < 0 || !promptHistory.length) {
+            el.hidden = true;
+            el.textContent = '';
+            return;
+        }
+        const total = promptHistory.length;
+        const pos = total - histNav.index;
+        el.textContent = `이전 지시 ${pos}/${total}` + (pos === total ? ' · 가장 오래된 지시' : ' · ↑ 더 이전 · ↓ 최근');
+        el.hidden = false;
     }
 
     /** 항목을 입력창에 놓는다. 스킬 항목은 카탈로그에 있으면 칩으로, 없으면 `/이름 본문` 텍스트로. */
@@ -1985,6 +2001,7 @@
         ta.value = text;
         ta.setSelectionRange(text.length, text.length);
         histNav.shown = text;
+        renderHistoryPos();
         resizeInput();
     }
 
