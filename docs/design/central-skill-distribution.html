@@ -1,0 +1,666 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ATL 코딩 에이전트 — 진입점은 서버, 지식은 Git</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480;
+    --ok:#1a7f37; --ok-bg:#E7F1E9;
+    --warn:#9a6700; --warn-bg:#FFF8C5;
+    --risk:#cf222e; --risk-bg:#FFEBE9;
+    --note:#1F6480; --note-bg:#DDF4FF;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:960px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA;
+      --ok:#68B584; --ok-bg:#153026;
+      --warn:#D8A54A; --warn-bg:#2E2611;
+      --risk:#E5726B; --risk-bg:#331A1A;
+      --note:#57B0CB; --note-bg:#12303B;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.65;margin:0;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,2.8rem) clamp(1rem,4vw,2rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.3rem;margin-bottom:1.8rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.5rem,3.4vw,2.1rem);line-height:1.15;margin:.45rem 0 .5rem;
+    letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  .lede{color:var(--muted);max-width:70ch;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.26rem .6rem;
+    border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  h2{font-size:1.2rem;margin:2.4rem 0 .8rem;padding-left:.6rem;
+    border-left:4px solid var(--accent);font-weight:700;scroll-margin-top:1rem}
+  h3{font-size:1rem;margin:1.6rem 0 .5rem;font-weight:650}
+  p,li{max-width:78ch}
+  .muted{color:var(--muted)}
+  code{background:var(--code-bg);padding:.1em .38em;border-radius:4px;
+    font-family:var(--font-mono);font-size:.88em}
+  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
+    padding:.85rem 1rem;overflow-x:auto;font-size:.84rem;line-height:1.55}
+  pre code{background:none;padding:0;font-size:1em}
+  pre.diagram{line-height:1.35;font-size:.8rem}
+  table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.9rem;display:block;overflow-x:auto}
+  th,td{border:1px solid var(--border);padding:.45rem .65rem;text-align:left;vertical-align:top}
+  th{background:var(--surface-2);font-weight:650}
+  .box{border-left:4px solid;padding:.7rem .9rem;margin:1.1rem 0;border-radius:6px;font-size:.94rem}
+  .box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+  .box.note{background:var(--note-bg);border-color:var(--note)}
+  .box.warn{background:var(--warn-bg);border-color:var(--warn)}
+  .box.risk{background:var(--risk-bg);border-color:var(--risk)}
+  .box.ok{background:var(--ok-bg);border-color:var(--ok)}
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:12px;
+    padding:.9rem 1.1rem;margin-bottom:2rem;box-shadow:var(--shadow)}
+  nav.toc ol{list-style:none;margin:.4rem 0 0;padding:0;display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem}
+  nav.toc li{font-size:.9rem;max-width:none}
+  nav.toc a{display:flex;gap:.5rem;text-decoration:none;color:var(--text);padding:.15rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.5em}
+  .card{background:var(--surface);border:1px solid var(--border);
+    border-radius:10px;padding:.9rem 1.1rem;margin:.9rem 0;box-shadow:var(--shadow)}
+  .card h3{margin-top:0}
+  .keyline{font-family:var(--font-mono);font-size:.86rem;color:var(--accent-strong);font-weight:650}
+  footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
+    color:var(--faint);font-size:.84rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">Design · 설계안 · 개정 2</span>
+  <h1>ATL 코딩 에이전트를 DeepAssist에 — 진입점은 서버, 지식은 Git</h1>
+  <p class="lede">「ATL Coding Agent 구축 계획」(2026-10-30, 15쪽)을 DeepAssist 구조에 맞춰 리뷰하고, 서버 코드로 구현할 수 있는 수준으로 구체화한다.
+  계획은 Claude Code가 한 PC에서 <code>.claude/</code>를 읽는 구성을 전제로 한다. DeepAssist에서는 에이전트와 스킬이 서버에, ATL 코드와 파일 도구가 사용자 PC에 있다.
+  개정 2는 개정 1의 "서버가 스킬 폴더를 직접 읽는다"를 기각하고, 절차·지식을 Git 저장소에 두어 기존 위임 도구로 읽게 한다.</p>
+  <div class="meta">
+    <span class="tag">상태 <b>제안 · 미구현</b></span>
+    <span class="tag">개정 <b>2 · 2026-11-02 · 483d852</b></span>
+    <span class="tag">실측 기준 <b>SDK 0.2.174 · CLI 2.1.310</b></span>
+    <span class="tag">근거 문서 <b>ATL Coding Agent 구축 계획(2026-10-30)</b></span>
+    <span class="tag">후속 <b>ADR-0017 · ADR-0014 개정</b></span>
+  </div>
+</header>
+
+<div class="note box">
+  <p><b>요약.</b> 서버는 <b>얇은 릴리스</b>만 배포한다 — 칩 10종의 진입 스텁, 에이전트 5종의 정의, 압축 복구 훅, 정책 파일. 실제 절차와 지식은 별도 Git 저장소
+  <code>atl-knowledge</code>에 두고 각 ATL 저장소가 하위 모듈로 가져오며, 제품 계층 지식은 각 제품 저장소의 <code>atl-product/</code>에 둔다. 모델은 지금의 위임 도구로
+  워크스페이스 상대 경로를 읽는다. <b>서버는 파일을 읽지 않는다</b> — "파일 도구는 모두 사용자 PC에서 돈다"는 원칙에 예외가 생기지 않는다.
+  서버가 새로 하는 일은 ① 대화 단위 릴리스 고정과 재연결 뒤 복구 ② 정책 판정(쓰기 금지 · 읽기 금지 · 체커 안내 · 프로바이더 제한 · 지식 버전 하한)
+  ③ 체커 실행과 지식 계층 읽기의 관측이다. 와이어 프로토콜과 vsix는 바뀌지 않는다. 서버 구현 공수는 7~9일이다.</p>
+</div>
+
+<nav class="toc">
+  <ol>
+    <li><a href="#goal"><span class="n">1</span>목표 · 범위 · 개정 이력</a></li>
+    <li><a href="#review"><span class="n">2</span>ATL 계획 리뷰</a></li>
+    <li><a href="#structure"><span class="n">3</span>구조</a></li>
+    <li><a href="#decisions"><span class="n">4</span>결정</a></li>
+    <li><a href="#server"><span class="n">5</span>서버 구현</a></li>
+    <li><a href="#content"><span class="n">6</span>릴리스와 지식 저장소</a></li>
+    <li><a href="#contract"><span class="n">7</span>저장소 계약</a></li>
+    <li><a href="#release"><span class="n">8</span>배포 · 버전 · 되돌리기</a></li>
+    <li><a href="#bench"><span class="n">9</span>평가 하네스</a></li>
+    <li><a href="#plan"><span class="n">10</span>단계 · 일정</a></li>
+    <li><a href="#risk"><span class="n">11</span>공개 범위 · 보안 · 위험</a></li>
+    <li><a href="#verify"><span class="n">12</span>실측 근거 · 0단계 측정</a></li>
+    <li><a href="#ripple"><span class="n">13</span>확산 · 회귀 · 테스트</a></li>
+    <li><a href="#rejected"><span class="n">14</span>기각안</a></li>
+    <li><a href="#open"><span class="n">15</span>미확인 · 열린 질문</a></li>
+  </ol>
+</nav>
+
+<h2 id="goal">1. 목표 · 범위 · 개정 이력</h2>
+<table>
+  <tr><th>구분</th><th>내용</th></tr>
+  <tr><td>목표</td><td>계획의 1~9단계를 DeepAssist에서 동작시킨다. 사용자는 설치 없이 <code>/</code> 칩으로 쓰고, 절차·지식은 계획대로 Git으로 관리하며, 강제가 필요한 규칙은 운영자가 서버 정책으로 건다.</td></tr>
+  <tr><td>범위</td><td>서버 변경(릴리스 고정 · 복구 · 정책 · 관측 · 점검 · 게시 스크립트), 릴리스 작성 규칙, 지식 저장소 구조, 저장소 계약, 평가 하네스.</td></tr>
+  <tr><td>범위 밖</td><td>클라 변경. 서버가 파일을 읽는 기능(§14). 사용자·부서별 칩 노출. 계획 7단계 MCP 서버 구현. 매뉴얼 PDF 변환 작업 자체.</td></tr>
+</table>
+<table>
+  <tr><th>개정</th><th>바뀐 것</th></tr>
+  <tr><td>0 (2026-10-31)</td><td>계획 앞부분 기준 초안. 서버 경로 읽기 · 대화 단위 고정 · 압축 복구 훅 · 실측 R1~R11.</td></tr>
+  <tr><td>1 (2026-11-02)</td><td>계획 전체 리뷰 · 3계층 지식 · 재연결 복구 · 릴리스 정책 · 관측 · 평가 하네스.</td></tr>
+  <tr><td>2 (2026-11-02)</td><td>서버 파일 읽기를 기각(§14). 절차·지식을 <code>atl-knowledge</code> 하위 모듈로, 제품 계층을 제품 저장소로 옮긴다. 서버 릴리스는 스텁 · 에이전트 정의 · 훅 · 정책만. 지식 버전 하한(§5.5) 추가. 공개 범위 원칙(§11.1) 명시.</td></tr>
+</table>
+
+<h2 id="review">2. ATL 계획 리뷰</h2>
+<p>계획의 지식 × 검증 × 운영 세 축, 1제품 × 1기종으로 시작해 넓히는 순서, 매주 벤치마크로 측정하는 루프는 타당하다. 문제는 대부분 <b>실행 위치</b>에서 생긴다.
+계획의 장치들은 "모델 · 지식 · 코드 · 도구가 한 PC에 있다"를 전제로 하고, DeepAssist에서는 모델만 서버에 있다.</p>
+
+<h3>2.1 그대로 옮겨지는 것</h3>
+<ul>
+  <li><b>지식 가공 방식</b>(2단계): 주제별 Markdown, 파일당 300~500줄, 상단 5줄 요약, 라우팅 표, 매뉴얼 버전·페이지 태깅. 500줄은 DeepAssist <code>read</code>의 한 번 상한(<code>DEEPASSIST_READ_MAX_LINES=500</code>)과 맞는다.</li>
+  <li><b>Git 배포와 PR 리뷰</b>(9단계): 절차·지식은 계획대로 Git으로 배포한다. 계획의 "팀원 전원이 같은 설정을 Git으로 받는다"가 지식 하위 모듈로 그대로 성립한다.</li>
+  <li><b>예제 라이브러리 · 안티패턴</b>(3단계), <b>슬래시 명령 9종</b>(6단계), <b>평가·개선 루프</b>(8단계), <b>도입 순서</b>.</li>
+</ul>
+
+<h3>2.2 DeepAssist에서 달라지는 것</h3>
+<table>
+  <tr><th>계획 요소</th><th>계획의 전제</th><th>DeepAssist의 사실</th><th>이 설계의 처리</th></tr>
+  <tr><td>Skill 자동 발동(1단계)</td><td>description으로 모델이 스스로 고른다</td><td>플러그인은 칩을 고른 턴에만 실린다(ADR-0014). 모든 턴에 싣는 안은 기각됐다</td><td>칩이 진입점(D14). 고른 대화에서는 끝까지 유지(D5)</td></tr>
+  <tr><td><code>.claude/skills/atl/</code>(2단계)</td><td>저장소의 <code>.claude/</code>를 Claude Code가 읽는다</td><td><code>setting_sources=[]</code>이고 CLI가 서버에서 돈다. 저장소의 <code>.claude/</code>는 읽히지 않는다</td><td>칩·에이전트 정의만 서버 릴리스로, 절차·지식은 <code>atl-knowledge/</code>로(D1 · D2)</td></tr>
+  <tr><td><code>scripts/find_builtin.py</code>(2단계)</td><td>모델이 로컬에서 실행</td><td>지식은 PC에 있으므로 실행은 가능하나 인터프리터·OS가 사용자마다 다르다</td><td>위임 <code>grep</code>으로 대체. 검색 패턴을 <code>ROUTING.md</code>에 적는다</td></tr>
+  <tr><td>체커 <code>atl_check.sh</code>(4단계)</td><td>스킬 폴더의 셸 스크립트</td><td>컴파일러가 있는 PC에서 돌아야 한다. <code>.sh</code>는 Windows PowerShell 사용자에게 동작하지 않는다</td><td>ATL 저장소의 <code>tools/atl_check.py</code>(D10). 실패 종료 코드 2</td></tr>
+  <tr><td>PostToolUse 체커 훅 · Stop 훅(4단계)</td><td>파일 수정 시 시스템이 체커를 강제 실행</td><td>플러그인 훅은 서버에서 실행되어 PC 파일과 컴파일러에 닿지 않는다</td><td>강제 실행은 하지 않는다. 수정 직후 결과에 안내를 붙이고(<code>after_write</code>), 체커 없이 끝난 수정을 턴 요약에 경고로 남긴다</td></tr>
+  <tr><td>PreToolUse 보호 · <code>permissions.deny</code> · <code>.claudeignore</code></td><td>Claude Code 권한 체계</td><td>대응 기능이 없다. 클라 <code>checkCatastrophic</code>은 시스템 파괴 명령만 막는다</td><td>릴리스 <code>policy.json</code>의 <code>deny_write</code>·<code>deny_read</code>를 서버 위임 지점에서 판정(D9). <code>bash</code>는 막지 못한다</td></tr>
+  <tr><td>에이전트 <code>tools: Read, Grep, Glob, Bash</code></td><td>내장 도구</td><td>내장 도구는 꺼져 있다. 그 이름을 쓰면 사용 가능한 도구가 0개다(R2)</td><td><code>mcp__deepassist__*</code> 이름을 하나씩 나열(§6.2)</td></tr>
+  <tr><td>모델 계층화(sonnet/haiku)</td><td>Anthropic 모델명</td><td>모델명은 LiteLLM <code>model_name</code>이어야 한다. 기본은 단일 모델 GLM-5.3(<code>.env.sample</code> 기준)</td><td>에이전트 <code>model</code>은 생략</td></tr>
+  <tr><td>MCP: 매뉴얼 검색</td><td>로컬 stdio 서버</td><td>지식이 PC에 있으므로 서버 MCP는 그 파일을 못 본다</td><td>위임 <code>grep</code>(5,000파일 상한 — 지식 폴더로 좁히면 충분)</td></tr>
+  <tr><td>MCP: 코드베이스 인덱스</td><td>로컬 저장소 색인</td><td>코드는 PC, MCP는 서버</td><td>불가. 위임 <code>grep</code>과 <code>source_dirs</code>로 대신</td></tr>
+  <tr><td>MCP: 시뮬레이터 · 장비 상태</td><td>로컬 실행</td><td>서버가 그 네트워크에 닿으면 외부 MCP로 가능. <code>DEEPASSIST_MCP_SERVERS</code>는 전 사용자 공통</td><td>범위 밖. 읽기 전용으로 별도 설계</td></tr>
+  <tr><td>데이터 전송 경로(보안)</td><td>Anthropic · Bedrock · Vertex 중 선택</td><td>사내 LiteLLM 경유. 단 클라 설정 패널에서 OpenAI(HCP)를 고를 수 있다</td><td><code>allowed_providers</code>로 스킬 대화의 프로바이더를 제한</td></tr>
+</table>
+
+<h3>2.3 계획 자체의 보완점</h3>
+<ol>
+  <li><b>성공 지표가 셋으로 갈린다.</b> 개요의 "10건 중 8건 수정 없이 컴파일 통과", 8단계의 "첫 시도 체커 통과 80%"와 "시니어 무수정 승인 70%". "첫 시도"(첫 체커 실행)와 "수정 없이"(사람 편집 없음)는 다른 양이다. 관문 판정 지표 하나를 정한다. 하네스는 셋을 따로 잰다(§9).</li>
+  <li><b>컴파일 통과는 동작을 보증하지 않는다.</b> 시뮬레이터가 있다면 "오프라인 실행 일치"를 별도 지표로 둔다.</li>
+  <li><b>"Skill 발동률" 지표는 DeepAssist에서 의미가 없다.</b> 칩은 결정적이다. 대신 "칩 없이 들어온 ATL 요청 비율"을 턴 요약으로 잰다(§5.6).</li>
+  <li><b>"교차 오염 0건"에 측정 방법이 없다.</b> 서버가 위임 <code>read</code>의 경로로 지식 계층을 기록하므로(§5.6) "선언한 대상과 다른 기종 폴더를 읽은 턴"으로 자동 집계한다. 제품 계층은 제품 저장소에만 있으므로 구조적으로 섞이지 않는다(D2).</li>
+  <li><b>리뷰어의 "Bash(체커만)"은 강제할 수단이 없다.</b> 리뷰어는 읽기 도구만 갖고 체커는 메인이 실행해 결과를 넘긴다. "작성 과정을 보여주지 않음"도 메인이 넘기는 글로만 보장되므로 절차에 "경로와 체커 결과만 넘긴다"를 적는다.</li>
+  <li><b>일정에 DeepAssist 측 작업이 없다.</b> 서버 구현 7~9일이 도구 담당의 2~3주 차 체커 작업과 겹친다. 관문 1에 "§13 테스트 통과"를 넣거나 담당을 따로 둔다.</li>
+  <li><b>훅 예시의 체커 호출에 대상 파일이 없다.</b> 이 설계는 훅을 쓰지 않고 체커 인터페이스를 <code>atl_check.py --tester &lt;기종&gt; &lt;파일&gt;</code>로 정한다(§7).</li>
+  <li><b>도식(3종)과 5단계 표(5종)의 에이전트 수가 다르다.</b> 5종을 기준으로 한다.</li>
+  <li><b>"AI 실행 가이드"가 링크로만 언급되고 전달되지 않았다.</b> 절차 본문(<code>procedures/</code>) 작성 전에 받아야 한다.</li>
+  <li><b>매뉴얼 라이선스 확인 범위.</b> 변환본이 지식 저장소를 통해 사용자 PC에 놓이고, 읽은 내용은 모델로 전송되며 대화 기록으로 PC에 남는다. 법무 확인 범위에 넣는다.</li>
+</ol>
+
+<h2 id="structure">3. 구조</h2>
+<pre class="diagram"><code>서버 /srv/deepassist/skills/                      운영자만 쓴다
+├── current → releases/2026.11.03-1               새 대화가 고를 릴리스(원자적 교체)
+└── releases/2026.11.03-1/                        게시 후 불변 · 전 사용자 공개(§11.1)
+    ├── .claude-plugin/plugin.json                {"name": "deepassist"}
+    ├── policy.json                               지식 버전 하한 · 쓰기/읽기 금지 · 체커 안내 · 프로바이더
+    ├── skills/atl/ · atl-new-test-item/ …        칩 10종 — 진입 스텁
+    ├── agents/atl-explorer.md …                  에이전트 5종 — 정의와 진입 스텁
+    └── hooks/hooks.json · restore_note.sh        압축 복구 안내(정적 문구)
+
+사용자 PC — ATL 제품 저장소(팀 Git, 제품별 권한)
+├── atl-project.json                              대상 매핑 · 체커 · 컴파일 명령
+├── atl-knowledge/        ← 하위 모듈              공용 절차 · 공통 계층 · 기종 계층 · VERSION
+├── atl-product/&lt;제품군&gt;/                         제품 계층(핀맵 · 한계값 · 레시피 · 예제)
+├── T5503/ T5833/ …                               실제 코드
+└── tools/atl_check.py                            체커(실패 종료 코드 2)</code></pre>
+<table>
+  <tr><th>단계</th><th>무엇이 일어나나</th></tr>
+  <tr><td>칩 선택</td><td>서버가 릴리스를 대화에 고정하고(§5.2) 플러그인으로 넘긴다. CLI가 스텁 SKILL.md를 모델에게 준다</td></tr>
+  <tr><td>스텁 실행</td><td>모델이 위임 <code>read</code>로 <code>atl-knowledge/VERSION</code>을 읽는다. 서버가 결과 끝에 버전 판정을 덧붙인다(§5.5)</td></tr>
+  <tr><td>절차 · 지식</td><td>모델이 <code>atl-knowledge/procedures/&lt;칩&gt;.md</code> → <code>ROUTING.md</code> → 필요한 계층 파일을 위임 도구로 읽는다. 서버는 경로 글자로 계층을 기록만 한다</td></tr>
+  <tr><td>작성 · 검증</td><td><code>edit</code>·<code>write</code>는 정책 판정 후 위임. 성공하면 <code>after_write</code> 안내. 체커는 모델이 <code>bash</code>로 실행하고 서버는 횟수만 센다</td></tr>
+  <tr><td>서브에이전트</td><td>스텁 본문이 <code>atl-knowledge/agents/&lt;이름&gt;.md</code>를 읽게 한다. 같은 정책 · 관측이 적용된다(호출자를 묻지 않는다)</td></tr>
+</table>
+
+<h2 id="decisions">4. 결정</h2>
+<div class="card"><span class="keyline">D1 · 서버 릴리스는 진입점 · 에이전트 정의 · 훅 · 정책만 담는다</span><p>절차 본문과 지식은 넣지 않는다. 릴리스가 작고 드물게 바뀌며, 전 사용자에게 공개돼도 문제가 없는 내용만 남는다(§11.1).</p></div>
+<div class="card"><span class="keyline">D2 · 절차와 지식은 Git에 둔다</span><p>공용 절차 · 공통 계층 · 기종 계층은 별도 저장소 <code>atl-knowledge</code>를 각 제품 저장소의 하위 모듈로 둔다. 제품 계층은 그 제품 저장소의 <code>atl-product/</code>에 둔다. 다른 제품의 지식은 워크스페이스에 없으므로 제품 간 교차 오염이 구조적으로 생기지 않고, 접근 권한은 저장소 권한을 따른다.</p></div>
+<div class="card"><span class="keyline">D3 · 서버는 파일을 읽지 않는다</span><p>모든 파일 도구는 지금처럼 사용자 PC에서 실행한다. 개정 1의 서버 경로 처리는 기각한다(§14). <code>_delegate</code>는 정책 판정과 결과 안내만 더한다.</p></div>
+<div class="card"><span class="keyline">D4 · 릴리스는 불변 폴더다</span><p><code>releases/&lt;버전&gt;/</code>는 게시 후 고치지 않는다. <code>current</code> 링크를 rename으로 교체해 배포·롤백한다.</p></div>
+<div class="card"><span class="keyline">D5 · 대화 단위로 릴리스를 고정한다</span><p>첫 칩에서 카탈로그의 릴리스 스냅샷(실제 경로 · 스킬 id · 정책)을 세션에 저장하고 그 대화의 모든 턴에 같은 경로를 <code>plugins</code>로 넘긴다. 에이전트가 후속 턴에도 남고(R6) 정책이 대화 중에 바뀌지 않는다. ADR-0014를 "스킬을 고른 대화에만"으로 개정한다.</p></div>
+<div class="card"><span class="keyline">D6 · 재연결 뒤 고정은 복원 기록에서 되살린다</span><p>세션은 연결 단위라 재연결하면 고정이 사라진다. 기록 복원이 끝나면 서버가 그 기록에서 릴리스 경로를 찾아 고정을 되살린다. 와이어 변경은 없다.</p></div>
+<div class="card"><span class="keyline">D7 · 압축 복구는 정적 안내 훅으로 한다</span><p>후속 턴 압축은 스킬 본문을 지운다(R7). 릴리스의 <code>SessionStart</code>(matcher <code>compact</code>) 훅이 "<code>atl-knowledge/procedures/</code>의 해당 절차를 다시 읽어라"를 안내한다. 절차가 PC에 있으므로 서버 파일을 읽을 필요가 없다.</p></div>
+<div class="card"><span class="keyline">D8 · 지식 버전 하한은 정책 한 곳에 두고, 판정은 VERSION 읽기 결과에 붙인다</span><p>사람마다 하위 모듈 갱신 시점이 다르다. <code>policy.json</code>의 <code>knowledge.min_version</code>이 유일한 출처이고, 모델이 <code>VERSION</code>을 읽으면 서버가 결과 끝에 "충족" 또는 "멈추고 갱신을 안내하라"를 덧붙인다. 스텁 10개에 숫자를 복제하지 않는다.</p></div>
+<div class="card"><span class="keyline">D9 · 계획의 Hook·권한은 릴리스 정책으로 옮긴다</span><p>고정 대화에만 적용한다. 판정 위치는 위임 공통 지점 <code>_delegate</code>다. SDK 루프를 대신하지 않고 DeepAssist 자신의 위임 도구에 대한 거절과 결과 안내만 한다(기존 <code>turn_done</code> 차단 · 실패 안내와 같은 성격). <code>bash</code>는 명령을 해석하지 않으므로 막지 못한다 — 보안 경계가 아니라 가드레일이다.</p></div>
+<div class="card"><span class="keyline">D10 · 체커는 저장소에 두고 모델이 실행한다. 서버는 관측만 한다</span><p>서버는 PC에서 명령을 시작할 수 없고, 시작한다면 SDK의 도구 결정을 대신하는 것이다. 서버는 체커 실행 횟수 · 실패와 "체커 없이 끝난 ATL 수정"을 턴 요약에 남긴다.</p></div>
+<div class="card"><span class="keyline">D11 · 저장소 차이와 대상 식별은 <code>atl-project.json</code>으로 받는다</span><p>계획 2-1의 식별 규칙(경로 → 헤더 → 질문)을 저장소 데이터로 받는다. 파일이 없거나 매핑이 모호하면 모델은 추측하지 않고 묻는다.</p></div>
+<div class="card"><span class="keyline">D12 · 서버 릴리스는 전 사용자 공개로 본다</span><p>칩 · 에이전트 정의 · 훅 출력 · 정책의 거절 사유는 모델 맥락에 들어가므로 어느 사용자든 꺼낼 수 있다. 민감한 내용과 이름(제품 코드명 · 고객명)을 릴리스에 넣지 않는다(§11.1).</p></div>
+<div class="card"><span class="keyline">D13 · 내 스킬은 끈다</span><p><code>DEEPASSIST_SESSION_SKILLS_ROOT</code>를 비운다(기본값). 켜는 서버를 위해 두 플러그인 동시 전달을 0단계에서 잰다(R13).</p></div>
+<div class="card"><span class="keyline">D14 · 자동 발동은 하지 않는다</span><p>칩이 유일한 진입점이다. 칩 없이 시작한 ATL 대화는 일반 대화로 처리되며, 그 비율을 관측해 칩 사용 안내에 쓴다.</p></div>
+
+<h2 id="server">5. 서버 구현</h2>
+<p class="muted">코드 발췌는 모두 안(案)이다. 저장소 규칙에 따라 함수 본문에는 주석을 두지 않고, 근거는 모듈 머리말·docstring에 둔다.</p>
+
+<h3>5.1 설정</h3>
+<p>새 노브는 없다. 운영 배치에서 <code>DEEPASSIST_SKILLS_DIR=/srv/deepassist/skills/current</code>로 둔다. 릴리스 루트는 <code>realpath(SKILLS_DIR)</code>의 상위 디렉토리로 정한다 —
+이 값은 고정 경로 검증(§5.3)에만 쓰고 파일을 열지 않으므로, 개정 1에서 "상위를 추정하면 리포 전체가 열린다"던 우려는 해당하지 않는다.</p>
+
+<h3>5.2 대화 단위 릴리스 고정 — <code>skills.py</code> · <code>ws/session.py</code> · <code>orchestrator.py</code></h3>
+<pre><code># 안 — deepassist/skills.py
+@dataclass(frozen=True)
+class ReleaseSnapshot:
+    path: str
+    name: str
+    ids: frozenset[str]
+    policy: "ReleasePolicy"
+
+# SkillCatalog.refresh()가 스캔 결과와 함께 ReleaseSnapshot을 만들어 한 번에 교체한다.
+# SkillCatalog.release() -&gt; ReleaseSnapshot | None  (캐시만 본다)
+
+# 안 — deepassist/ws/session.py
+self.skill_release: ReleaseSnapshot | None = None     # Session.reset()만 비운다
+self.turn_knowledge_reads: dict[str, int] = {}        # begin_turn()이 비운다
+self.turn_knowledge_version: str | None = None        # begin_turn()이 비운다
+self.turn_checker_runs = 0                            # begin_turn()이 비운다
+self.turn_checker_failures = 0                        # begin_turn()이 비운다</code></pre>
+<pre><code># 안 — orchestrator._skill_rejection의 deepassist: 분기
+snap = session.skill_release or catalog.release()
+if snap is None or sid not in snap.ids:
+    return (f"이 대화의 스킬 릴리스({snap.name})에 없는 스킬입니다: /{shown} — 새 대화에서 사용하세요."
+            if session.skill_release else f"서버에 없는 스킬입니다: /{shown} — 다시 연결하면 목록이 새로 고쳐집니다.")
+reason = snap.policy.provider_refusal(llm_registry.for_config(session.provider_config).id)
+if reason:
+    return reason
+session.skill_release = snap
+session.turn_skill_plugin = snap.path
+return None
+
+# 안 — orchestrator._plugins_option
+paths = [p for p in (session.turn_skill_plugin, getattr(session.skill_release, "path", None)) if p]
+return [{"type": "local", "path": p} for p in dict.fromkeys(paths)] or None</code></pre>
+<ul>
+  <li><b>고정값을 <code>turn_skill_plugin</code>에 넣지 않는다.</b> 이 값이 있으면 <code>_augment_prompt</code>가 <code>/{turn_skill}</code>을 붙이고, 칩 없는 턴에는 <code>/None</code>이 된다. 칩 없는 고정 턴은 <code>_plugins_option</code>만 고정 경로를 넘긴다.</li>
+  <li><b>카탈로그 스냅샷은 불변 객체 하나로 교체한다.</b> 카탈로그는 <code>app.state</code> 소유이고 다른 사용자의 접속이 재스캔을 일으킨다. 경로 · id · 정책을 따로 읽으면 그 사이 교체로 서로 다른 릴리스가 섞인다.</li>
+  <li><b>칩 없는 고정 턴에도 프로바이더 제한을 본다.</b> <code>run()</code>이 <code>skill_release</code>가 있으면 <code>provider_refusal</code>을 먼저 확인한다.</li>
+  <li><b>릴리스가 지워진 경우.</b> <code>run()</code>이 고정 턴마다 <code>await asyncio.to_thread(os.path.isdir, snap.path)</code>로 확인하고, 없으면 고정을 풀고 "이 대화의 스킬 릴리스가 정리됐습니다 — 새 대화에서 다시 시작하세요"를 <code>MT.ERROR</code>로 보낸다. 없는 경로를 CLI에 넘겼을 때의 동작은 R12로 잰다.</li>
+  <li><b>두 플러그인.</b> 내 스킬 턴과 고정 릴리스가 겹치면 둘 다 넘긴다(이름이 달라 id가 충돌하지 않는다). 동작은 R13으로 잰다. D13으로 기본 배치에서는 생기지 않는다.</li>
+</ul>
+
+<h3>5.3 재연결 뒤 고정 복구 — <code>ws/handler.py</code> <code>_restore_end</code></h3>
+<p>재연결하면 이전 연결의 <code>release()</code>가 서버 기록을 지우고, 새 연결은 클라가 올린 기록으로 복원한다. 복원 성공 지점 하나에서 고정을 되살리면 재연결 경로가 모두 덮인다.</p>
+<pre><code># 안 — _restore_end 성공 분기, note_sdk_session · seed 다음
+snap = await asyncio.to_thread(skills.release_from_transcript,
+                               transcript_restore.transcript_path(up.sid), self.skills)
+if snap is not None:
+    session.skill_release = snap
+
+# 안 — deepassist/skills.py
+def release_from_transcript(path: str, catalog) -&gt; ReleaseSnapshot | None:
+    """복원한 기록에서 마지막으로 쓰인 릴리스를 찾아 스냅샷을 만든다. 파일 IO — 스레드에서.
+
+    기록은 클라가 올린 것이라 신뢰 경계 밖이다. 이름은 릴리스 이름 규칙에 맞아야 하고,
+    realpath가 릴리스 루트 바로 아래의 실제 디렉토리이며 plugin.json의 name이 맞아야 한다. 아니면 None."""</code></pre>
+<ul>
+  <li>찾는 대상은 CLI가 스킬 본문과 함께 남기는 <code>Base directory for this skill: &lt;릴리스 루트&gt;/&lt;이름&gt;/skills/…</code>다. 기록에 남는 형태는 R15로 확인한다.</li>
+  <li>찾지 못하면 고정 없이 진행한다(종전 동작). 후속 턴의 에이전트 호출은 R6 오류가 되고, 칩을 다시 고르면 복구된다.</li>
+  <li>위조된 기록으로 얻을 수 있는 것은 "다른 공개 릴리스로 고정"뿐이다(D12). 단 옛 릴리스의 정책이 더 약할 수 있으므로, 정책을 강화한 릴리스를 게시할 때는 옛 릴리스를 지우는 운영 절차를 둔다(§8).</li>
+  <li><code>transcript_path(sid)</code>는 <code>transcript_restore</code>의 기존 경로 계산(<code>project_dir()</code>)을 감싸는 함수로 추가한다. 경로를 다른 곳에서 다시 계산하지 않는다.</li>
+</ul>
+
+<h3>5.4 릴리스 정책 — <code>policy.json</code> · <code>deepassist/release_policy.py</code>(신규)</h3>
+<pre><code>{
+  "schema": 1,
+  "allowed_providers": ["vLLM"],
+  "knowledge": {"dir": "atl-knowledge", "product_dir": "atl-product", "min_version": 3,
+                "update_hint": "ATL 저장소에서 git pull 후 git submodule update --init atl-knowledge"},
+  "deny_write": [{"match": "**/atl-knowledge/**", "reason": "공용 지식은 atl-knowledge 저장소에 PR로 고친다"},
+                 {"match": "**/calibration/**",   "reason": "캘리브레이션 폴더는 수정 금지"}],
+  "deny_read":  [{"match": "**/*.stdf",           "reason": "수율 데이터는 모델 전송 금지"}],
+  "after_write": [{"match": "**/*.atl",
+                   "note": "방금 수정한 이 ATL 파일은 atl-project.json의 checker로 검사해야 완료다. 종료 코드 2면 고치고 다시 실행하라."}],
+  "checker": {"command_contains": "atl_check", "fail_exit_codes": [2]}
+}</code></pre>
+<table>
+  <tr><th>항목</th><th>적용 지점</th><th>동작</th></tr>
+  <tr><td><code>allowed_providers</code></td><td><code>_skill_rejection</code> · 고정 턴의 <code>run()</code></td><td>목록 밖 프로바이더면 턴을 거절하고 설정 패널을 안내. 값은 <code>llm/registry</code>의 프로바이더 id</td></tr>
+  <tr><td><code>knowledge</code></td><td>결과 후처리 · 관측</td><td>§5.5 버전 판정, §5.6 계층 기록</td></tr>
+  <tr><td><code>deny_write</code></td><td><code>_delegate</code> 위임 전</td><td><code>write</code>·<code>edit</code>의 <code>file_path</code>가 맞으면 거절</td></tr>
+  <tr><td><code>deny_read</code></td><td><code>_delegate</code> 위임 전 · 결과 후처리</td><td><code>read</code>는 거절. <code>grep</code>·<code>glob</code>은 위임한 뒤 결과 줄 중 맞는 경로를 지우고 "정책으로 N건 제외"를 덧붙인다</td></tr>
+  <tr><td><code>after_write</code></td><td>결과 후처리(성공일 때)</td><td><code>write</code>·<code>edit</code> 결과에 <code>note</code>를 덧붙인다. 판정(<code>success</code>)은 바꾸지 않는다</td></tr>
+  <tr><td><code>checker</code></td><td>결과 후처리</td><td><code>bash</code>의 <code>command</code>에 문자열이 있으면 <code>turn_checker_runs</code>, 결과 첫 줄이 <code>⚠️ 종료 코드: N</code>이고 N이 실패 코드면 <code>turn_checker_failures</code></td></tr>
+</table>
+<pre><code># 안 — tools/delegated.py _delegate, 스풀 판정 다음 · 위임 전
+policy = release_policy.of(session)
+if policy is not None:
+    refusal = policy.refusal(mcp_name, args)
+    if refusal:
+        return await _refuse(session, client_tool, args, refusal)
+
+# 안 — 위임 결과 후처리, 기존 _read_continuation_hint · _track_search_repeat 옆
+if policy is not None:
+    output = policy.after_result(session, mcp_name, args, output, bool(success))</code></pre>
+<ul>
+  <li><b>경로 비교.</b> 경로를 해석하지 않는다(루트 "멀티 OS" 불변식). 슬래시로 정규화된 문자열에 <code>fnmatch</code>를 <b>대소문자 무시</b>로 적용한다 — Windows는 대소문자를 구분하지 않으므로 차단 규칙은 넓게 맞는 편이 안전하다.</li>
+  <li><b>적용 범위.</b> <code>skill_release</code>가 있는 대화에만 적용한다. 스킬을 쓰지 않는 사용자의 동작은 바뀌지 않는다.</li>
+  <li><b>판정은 뒤집지 않는다.</b> 결과 후처리는 <code>output</code>만 늘리거나 줄 단위로 걸러 내고 <code>success</code>·<code>is_error</code>를 바꾸지 않는다(<code>tools/CLAUDE.md</code> "안내는 주입하되 판정은 뒤집지 않는다").</li>
+  <li><b>로드.</b> <code>SkillCatalog.refresh()</code>와 <code>release_from_transcript</code>(둘 다 스레드)만 파일을 읽는다. 스키마 오류는 점검 오류로 게시를 막는다(§5.8). 런타임 판정은 캐시된 불변 객체만 본다.</li>
+</ul>
+
+<h3>5.5 지식 버전 하한</h3>
+<p>스텁의 첫 단계는 "워크스페이스의 <code>atl-knowledge/VERSION</code>을 <code>mcp__deepassist__read</code>로 읽는다"다. 서버는 위임 <code>read</code>의 결과에서 판정한다.</p>
+<pre><code># 안 — release_policy.ReleasePolicy
+def knowledge_version_note(self, file_path: str, output: str) -&gt; tuple[str | None, str]:
+    """file_path가 */&lt;knowledge.dir&gt;/VERSION이면 (읽은 버전, 덧붙일 안내)를 돌려준다.
+
+    본문은 클라 read 형식(헤더 다음 줄이 "1\t&lt;값&gt;")에서 꺼낸다 — _READ_RANGE와 같은 클라 계약이다.
+    정수가 아니면 형식 오류 안내, 하한 미만이면 멈추고 update_hint를 사용자에게 알리라는 안내,
+    충족이면 "지식 버전 N 확인(요구 M 이상)" 한 줄."""</code></pre>
+<ul>
+  <li>하한 미만이면 결과에 "⚠ 지식 버전 2 &lt; 요구 3 — 작업을 시작하지 말고 사용자에게 다음을 안내하라: <code>update_hint</code>"를 덧붙인다. 턴은 끊지 않는다(모델이 사용자에게 알리고 끝낸다).</li>
+  <li><code>VERSION</code>이 없으면 기존 없는 경로 안내(<code>_track_missing_path</code>)가 붙고, 스텁은 "없으면 멈추고 하위 모듈 초기화를 안내한다"를 적는다.</li>
+  <li>읽은 버전은 <code>turn_knowledge_version</code>에 남겨 턴 요약에 기록한다(§5.6). 칩 턴인데 버전을 읽지 않았으면 요약에 "지식 버전 미확인"을 남긴다.</li>
+  <li>숫자는 <code>policy.json</code>에만 있다. 새 칩이 새 절차 파일을 요구하면 같은 릴리스에서 <code>min_version</code>을 올린다(§8).</li>
+</ul>
+
+<h3>5.6 관측 — <code>turn_summary.py</code></h3>
+<pre><code>턴 종료 요약 — … · 스킬 deepassist:atl-new-test-item@2026.11.03-1(칩) · 지식 v3
+  · 지식 읽기 7건(common 4 · testers/T5503 2 · product/A 1) · 체커 3회(실패 2)</code></pre>
+<ul>
+  <li><code>skill_note(session)</code>을 <code>steer_note</code>처럼 더한다. 칩 턴은 <code>(칩)</code>, 고정 대화의 칩 없는 턴은 <code>(고정)</code>, 고정 없는 대화는 쓰지 않는다.</li>
+  <li><b>지식 계층은 경로 글자로만 정한다.</b> 성공한 위임 <code>read</code>의 <code>file_path</code>에서 <code>/&lt;knowledge.dir&gt;/</code> 뒤 두 세그먼트(<code>testers/T5503</code>, <code>common/…</code>은 <code>common</code>)와 <code>/&lt;product_dir&gt;/</code> 뒤 한 세그먼트(<code>product/A</code>)를 센다. 서버는 PC 파일을 보지 않는다.</li>
+  <li>계수는 턴 전체다(병렬 서브에이전트 포함). 문구는 "이 턴에서"로만 쓰고 누가 읽었는지는 말하지 않는다(handler는 호출자를 모른다).</li>
+  <li><code>modified_files</code>에 <code>after_write</code> 규칙에 맞는 파일이 있는데 <code>turn_checker_runs == 0</code>이면 WARNING "체커 없이 끝난 ATL 수정". 턴을 바꾸지 않는 관측이다(D10).</li>
+  <li>한 턴에 서로 다른 <code>testers/*</code>를 둘 이상 읽으면 INFO로 남긴다. 포팅 과제는 정상적으로 둘을 읽으므로 경고로 올리지 않는다 — 판정은 하네스가 과제의 대상과 대조해서 한다(§9).</li>
+</ul>
+
+<h3>5.7 압축 복구 — 릴리스 쪽(서버 코드 변경 없음)</h3>
+<pre><code>// hooks/hooks.json
+{"hooks": {"SessionStart": [{"matcher": "compact", "hooks": [
+  {"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/hooks/restore_note.sh"}]}]}}</code></pre>
+<p><code>restore_note.sh</code>는 정적 문구를 <code>additionalContext</code>로 출력한다: "이 대화가 ATL 칩을 쓰고 있었다면 워크스페이스의 <code>atl-knowledge/procedures/</code>에서 해당 절차와
+<code>atl-knowledge/ROUTING.md</code>를 다시 읽고, 선언했던 대상(제품 / 기종)의 계층 파일을 다시 읽은 뒤 이어가라." 절차가 PC에 있으므로 서버 파일 읽기가 필요 없다.
+<code>PostCompact</code>는 실행되지만 내용이 모델에 전달되지 않는다(R8). 훅은 플러그인이 실린 턴에만 실행되므로 D5가 전제다.</p>
+
+<h3>5.8 카탈로그 · 점검 · 게시 — <code>skills.py</code> · <code>tools/publish_skills.sh</code></h3>
+<ul>
+  <li><code>_signature</code>에 <code>os.path.realpath(path)</code>를 더한다. 지금은 메타데이터가 같은 복사본으로 링크만 바꾸면 재스캔하지 않는다(R9).</li>
+  <li><code>refresh()</code>가 <code>ReleaseSnapshot</code>을 만들어 스캔 결과와 함께 교체한다. <code>health()</code>에 <code>release</code>와 <code>knowledge_min_version</code>을 더한다.</li>
+  <li><code>scan_plugin</code> 점검 추가:
+    <table>
+      <tr><th>검사</th><th>등급</th></tr>
+      <tr><td><code>agents/*.md</code>의 <code>tools</code>에 꺼진 내장 도구 이름</td><td>오류</td></tr>
+      <tr><td><code>agents/*.md</code>의 <code>model</code> 지정</td><td>경고</td></tr>
+      <tr><td>에이전트 본문의 <code>${CLAUDE_SKILL_DIR}</code>(치환되지 않음, R2)</td><td>오류</td></tr>
+      <tr><td><code>policy.json</code> 스키마 · <code>hooks/hooks.json</code> JSON 오류</td><td>오류</td></tr>
+      <tr><td>스킬 폴더의 동반 파일(<code>SKILL.md</code> 외)</td><td>경고 — 기존 점검 유지. 서버 파일은 모델이 읽을 수 없다는 사실이 그대로 참이다</td></tr>
+    </table></li>
+  <li><code>python -m deepassist.skills check --strict &lt;폴더&gt;</code>: 경고도 실패로 본다. 게시 스크립트가 쓴다.</li>
+  <li>절차 파일의 존재(<code>procedures/&lt;칩&gt;.md</code>)는 서버가 확인할 수 없다 — 지식 저장소의 CI가 확인한다(§6.3).</li>
+</ul>
+
+<h2 id="content">6. 릴리스와 지식 저장소</h2>
+<h3>6.1 칩 10종 — 진입 스텁</h3>
+<p>스킬 id는 <code>deepassist:&lt;디렉토리&gt;</code>이고 디렉토리 이름은 소문자 · 숫자 · 하이픈 48자 이내다. SKILL.md는 모두 같은 모양의 스텁이다.</p>
+<table>
+  <tr><th>칩</th><th>계획</th><th>절차 파일</th></tr>
+  <tr><td><code>atl</code></td><td>1단계 <code>/atl</code></td><td><code>procedures/atl.md</code> — 일반 ATL 작업</td></tr>
+  <tr><td><code>atl-new-test-item</code></td><td><code>/new-test-item</code></td><td><code>procedures/new-test-item.md</code></td></tr>
+  <tr><td><code>atl-explain</code></td><td><code>/explain</code></td><td><code>procedures/explain.md</code>(도입 1순위)</td></tr>
+  <tr><td><code>atl-review</code></td><td><code>/review</code></td><td><code>procedures/review.md</code>(도입 1순위)</td></tr>
+  <tr><td><code>atl-port-from-stil</code></td><td><code>/port-from-stil</code></td><td><code>procedures/port-from-stil.md</code></td></tr>
+  <tr><td><code>atl-add-timing-set</code></td><td><code>/add-timing-set</code></td><td><code>procedures/add-timing-set.md</code></td></tr>
+  <tr><td><code>atl-refactor</code></td><td><code>/refactor</code></td><td><code>procedures/refactor.md</code></td></tr>
+  <tr><td><code>atl-debug-log</code></td><td><code>/debug-log</code></td><td><code>procedures/debug-log.md</code></td></tr>
+  <tr><td><code>atl-release-check</code></td><td><code>/release-check</code></td><td><code>procedures/release-check.md</code> — "미승인 리뷰 확인"은 PR 시스템 연동이 필요해 범위 밖</td></tr>
+  <tr><td><code>atl-port-tester</code></td><td><code>/port-tester</code></td><td><code>procedures/port-tester.md</code></td></tr>
+</table>
+<pre><code>---
+name: atl-new-test-item
+description: 저장소 규칙에 맞춰 새 ATL 테스트 아이템을 작성한다(탐색→작성→검증→리뷰)
+argument-hint: "&lt;테스트 요구사항 한 줄&gt; [--product P] [--tester T]"
+disable-model-invocation: true
+---
+요구사항: $ARGUMENTS
+1. 워크스페이스의 atl-knowledge/VERSION 을 mcp__deepassist__read로 읽는다. 결과 끝의 판정이 "멈추라"면
+   작업하지 말고 그 안내를 사용자에게 전한다. 파일이 없으면 하위 모듈 초기화를 안내하고 멈춘다.
+2. atl-knowledge/procedures/new-test-item.md 를 읽고 그 절차를 처음부터 끝까지 따른다.
+3. 워크스페이스 루트에 atl-knowledge가 없으면 mcp__deepassist__glob(pattern="**/atl-knowledge/VERSION")으로 찾는다.</code></pre>
+<p>스텁에는 절차 내용이 없으므로 절차를 고칠 때 서버 릴리스를 다시 게시하지 않는다. 서버 릴리스를 바꾸는 경우는 칩 · 에이전트 추가, 정책 변경, <code>min_version</code> 상향뿐이다.</p>
+
+<h3>6.2 에이전트 5종</h3>
+<table>
+  <tr><th>에이전트</th><th><code>tools</code></th><th>본문 스텁이 읽게 하는 파일</th></tr>
+  <tr><td><code>atl-explorer</code></td><td><code>mcp__deepassist__read, mcp__deepassist__glob, mcp__deepassist__grep</code></td><td><code>atl-knowledge/agents/explorer.md</code></td></tr>
+  <tr><td><code>atl-reviewer</code></td><td>위와 같음 — 체커는 메인이 실행해 결과를 넘긴다</td><td><code>atl-knowledge/agents/reviewer.md</code></td></tr>
+  <tr><td><code>atl-test-writer</code></td><td>위 + <code>mcp__deepassist__write, mcp__deepassist__edit, mcp__deepassist__bash</code></td><td><code>atl-knowledge/agents/test-writer.md</code></td></tr>
+  <tr><td><code>atl-doc-finder</code></td><td><code>mcp__deepassist__read, mcp__deepassist__glob, mcp__deepassist__grep</code></td><td><code>atl-knowledge/agents/doc-finder.md</code></td></tr>
+  <tr><td><code>atl-porter</code></td><td><code>atl-test-writer</code>와 같음</td><td><code>atl-knowledge/agents/porter.md</code></td></tr>
+</table>
+<pre><code>---
+name: atl-reviewer
+description: ATL 코드를 사내 규칙과 장비 안전 기준으로 검토한다. 메인이 파일 경로와 체커 결과를 넘길 때 호출한다.
+tools: mcp__deepassist__read, mcp__deepassist__glob, mcp__deepassist__grep
+---
+파일은 모두 사용자 PC의 워크스페이스에 있고 위 도구로만 읽는다. 먼저 워크스페이스의
+atl-knowledge/agents/reviewer.md 를 읽고 그 지시를 따른다. 넘겨받은 것 외의 작성 과정을 추측하지 않는다.</code></pre>
+<p>모든 에이전트는 <code>model</code>을 생략한다. 서브에이전트에는 DeepAssist 도구 지침이 실리지 않으므로 스텁 본문에 "파일은 사용자 PC에 있다"를 적는다.
+명시 이름 나열이 서브에이전트에서 동작하는지(R14)와 서브에이전트가 스텁의 "먼저 읽어라"를 지키는지(M4)는 0단계에서 잰다.</p>
+
+<h3>6.3 지식 저장소 <code>atl-knowledge</code></h3>
+<pre class="diagram"><code>atl-knowledge/                    별도 Git 저장소 · 각 제품 저장소의 하위 모듈
+├── VERSION                       정수 한 줄. 절차·구조가 호환되지 않게 바뀔 때 올린다
+├── ROUTING.md                    상황 → 읽을 파일, 계층 선택 규칙, grep 검색 패턴(find_builtin 대체)
+├── procedures/                   칩 10종의 실제 절차 + common.md(식별 · 선언 · 체커 · 리뷰 공통)
+├── agents/                       에이전트 5종의 실제 지시
+├── common/                       공통 계층 — rules/ syntax/ reference/ recipes/ examples/ antipatterns.md
+├── testers/                      기종 계층 — index.md · &lt;기종&gt;/overview.md pitfalls.md examples/
+└── tools/check_knowledge.py      CI: 칩 목록 대비 procedures 존재 · 500줄 이하 · 상단 요약 · VERSION 형식
+
+제품 저장소/atl-product/&lt;제품군&gt;/  제품 계층 — overview.md safety.md testers.md recipes/ examples/</code></pre>
+<ul>
+  <li><b>소유.</b> <code>atl-knowledge</code>는 프로젝트 오너가, <code>testers/&lt;기종&gt;/</code>은 CODEOWNERS로 기종 담당이, <code>atl-product/</code>는 각 제품 저장소의 담당자가 승인한다(계획 2-1 · 9단계).</li>
+  <li><b>폴더 이름은 고정</b>이다(<code>atl-knowledge</code> · <code>atl-product</code>). 서버의 계층 관측과 정책 매칭이 이 이름을 글자로 찾는다. 이름을 바꾸려면 <code>policy.json</code>의 <code>knowledge.dir</code>·<code>product_dir</code>을 같은 릴리스에서 바꾼다.</li>
+  <li><b>점으로 시작하지 않는다.</b> 클라 <code>glob</code>·<code>grep</code>은 점 폴더를 하위 탐색에서 뺀다.</li>
+  <li><b>칩 목록의 짝.</b> 서버 릴리스의 칩 목록과 <code>procedures/</code>의 짝은 <code>check_knowledge.py</code>가 지식 저장소에 둔 칩 목록 파일로 확인한다. 서버 릴리스 게시 체크리스트에 "지식 저장소의 칩 목록 갱신 · VERSION 상향"을 둔다(§8).</li>
+</ul>
+
+<h3>6.4 작성 규칙</h3>
+<table>
+  <tr><th>규칙</th><th>이유</th></tr>
+  <tr><td>스텁 · 절차의 경로는 워크스페이스 상대 경로(<code>atl-knowledge/…</code>)로 쓴다</td><td>클라가 워크스페이스 기준으로 해석한다(<code>tool-executor.ts</code> <code>resolvePath</code>). 사용자마다 절대 경로가 다르다</td></tr>
+  <tr><td>모든 스킬에 <code>disable-model-invocation: true</code></td><td>고정 턴에 설명이 실리고 모델이 스스로 부르는 것을 막는다(R5). 점검 경고 → 게시 차단</td></tr>
+  <tr><td>지식 파일은 500줄 이하, 상단 5줄 요약</td><td><code>read</code> 한 번의 상한. 계획 2단계와 같다</td></tr>
+  <tr><td>체커 실패는 종료 코드 2</td><td>클라는 종료 코드 1을 stdout이 있거나 stderr가 실패 시그니처에 맞지 않으면 성공으로 분류한다</td></tr>
+  <tr><td>릴리스(스텁 · 에이전트 정의 · 정책)에 민감한 내용과 이름을 넣지 않는다</td><td>전 사용자 공개(D12)</td></tr>
+  <tr><td>지식 파일은 UTF-8</td><td>비 UTF-8 파일은 <code>edit</code>·<code>write</code>가 차단되고 <code>grep</code> 결과가 깨질 수 있다</td></tr>
+</table>
+
+<h2 id="contract">7. 저장소 계약 — <code>atl-project.json</code></h2>
+<pre><code>{
+  "schema": 1,
+  "targets": [
+    {"path": "T5503/", "product": "A", "tester": "T5503"},
+    {"path": "T5833/", "product": "A", "tester": "T5833"}
+  ],
+  "source_dirs": ["T5503", "T5833"],
+  "example_dirs": ["examples"],
+  "checker": "python tools/atl_check.py --tester {tester} {file}",
+  "compile": "python tools/atl_compile.py --tester {tester} {file}",
+  "protected": ["calibration/", "release_tags/"]
+}</code></pre>
+<ul>
+  <li><b>식별 규칙</b>(<code>procedures/common.md</code>): 작업 파일의 저장소 상대 경로와 <code>targets[].path</code>의 가장 긴 접두 일치 → 없으면 파일 헤더 주석 → 그래도 없으면 묻는다. 결과를 "대상: A / T5503"으로 선언하고 <code>atl-knowledge/testers/T5503/</code>과 <code>atl-product/A/</code>의 overview · safety를 읽은 뒤 착수한다.</li>
+  <li><b><code>protected</code>는 모델용 안내</b>다. 서버는 PC 파일을 읽지 않으므로 강제는 릴리스 <code>deny_write</code>로만 한다. 저장소들이 보호 폴더 이름을 표준화해야 공통 정책이 맞는다.</li>
+  <li><b>명령은 Python 기준</b>(Windows PowerShell 사용자). bash 제한시간 기본 300초 · 상한 1,800초. 체커는 10초 이내 단일 파일 검사(계획 4단계).</li>
+  <li><b>클라 제약</b>: <code>node_modules</code>·<code>bin</code>·<code>target</code> 등은 하위 탐색에서 빠진다. <code>grep</code>은 5,000파일 · 5MB 초과 제외 — <code>source_dirs</code>와 <code>atl-knowledge/</code>로 좁혀 검색한다. UTF-8 · BOM UTF-8이 아닌 기존 파일은 <code>edit</code>·<code>write</code>가 차단된다(0단계 확인 항목).</li>
+</ul>
+
+<h2 id="release">8. 배포 · 버전 · 되돌리기</h2>
+<table>
+  <tr><th>무엇을 바꾸나</th><th>경로</th><th>사용자에게 닿는 시점</th></tr>
+  <tr><td>절차 · 지식 · 에이전트 지시</td><td><code>atl-knowledge</code> PR(벤치마크 결과 첨부) → 병합 → 제품 저장소의 하위 모듈 포인터 PR</td><td>사용자가 제품 저장소를 pull하고 하위 모듈을 갱신했을 때</td></tr>
+  <tr><td>제품 계층</td><td>제품 저장소 PR</td><td>pull했을 때</td></tr>
+  <tr><td>칩 · 에이전트 정의 · 정책 · <code>min_version</code></td><td>스킬 릴리스 저장소 PR → <code>publish_skills.sh</code></td><td>다음 접속 뒤 새 대화부터</td></tr>
+</table>
+<pre><code>tools/publish_skills.sh &lt;버전&gt;
+  1) releases/&lt;버전&gt;.part 에 복사
+  2) python -m deepassist.skills check --strict releases/&lt;버전&gt;.part   (경고도 차단)
+  3) .part → &lt;버전&gt; rename
+  4) 임시 링크 생성 → current 위로 rename
+  5) /api/health 의 skills.release · knowledge_min_version 확인
+되돌리기: 이전 릴리스로 4)·5)
+정리: 최근 10개와 7일 이내는 남긴다. 정책을 강화한 릴리스 이전 것은 운영자가 명시적으로 지운다(§5.3).</code></pre>
+<ul>
+  <li><b>호환 순서.</b> 새 칩이 새 절차 파일을 요구하면 ① 지식 저장소에 절차를 추가하고 <code>VERSION</code>을 올려 병합 ② 제품 저장소 포인터 갱신 ③ 서버 릴리스에서 칩 추가와 <code>min_version</code> 상향을 함께 게시한다. ③이 먼저 나가면 갱신하지 않은 사용자는 §5.5의 "멈추고 갱신하라"를 받는다 — 옛 절차로 조용히 진행하지 않는다.</li>
+  <li>게시 순서 · 원자성은 ADR-0008 원칙을 따르고, 스크립트의 핵심 구간을 <code>SKILLPUB-BEGIN~END</code>로 표시해 테스트가 실행한다(<code>build_client.sh</code>의 <code>PUBLISH-BEGIN~END</code> 방식).</li>
+  <li>재스캔은 접속 때만 돈다. 이미 고정한 대화는 옛 릴리스로 끝난다.</li>
+  <li>서버 계정은 릴리스 폴더를 읽기 전용으로 쓴다. <code>hooks/</code>는 서버에서 실행되므로 게시 권한을 코드 배포 권한과 같게 관리한다.</li>
+</ul>
+
+<h2 id="bench">9. 평가 하네스 — <code>tools/harness/atl_bench.js</code>(신규)</h2>
+<p><code>first_turn_ab.js</code>와 같은 방식으로 확장의 실제 코드(<code>WSClient</code> + <code>ToolExecutor</code>)를 클라 역할로 쓴다. 과제마다 칩을 고르고, 위임 도구를 하네스 머신의 ATL 저장소 사본(하위 모듈 포함)에서 실제로 실행한다.</p>
+<pre><code>// 과제 파일(jsonl) 한 줄
+{"id": "new-dc-01", "skill": "deepassist:atl-new-test-item", "prompt": "VDD IDDQ 측정 …",
+ "target": {"product": "A", "tester": "T5503"}, "kind": "new", "answer": "bench/answers/new-dc-01.atl"}</code></pre>
+<table>
+  <tr><th>계획 지표</th><th>하네스의 정의</th><th>출처</th></tr>
+  <tr><td>첫 시도 체커 통과율</td><td>과제의 첫 체커 실행(<code>bash</code> 명령에 <code>checker.command_contains</code>)이 종료 코드 0</td><td>하네스가 실행한 <code>bash</code> 기록</td></tr>
+  <tr><td>평균 반복 횟수</td><td>과제당 체커 실행 수</td><td>같음</td></tr>
+  <tr><td>교차 오염</td><td>읽은 <code>atl-knowledge/testers/*</code> 중 과제 <code>target</code>과 다른 기종(포팅 과제는 원본 · 대상 둘 다 허용)</td><td>하네스가 실행한 <code>read</code> 기록</td></tr>
+  <tr><td>수정 없이 통과 · 리뷰 승인 · 설명 정확도</td><td>사람 채점. 하네스는 산출물(수정 파일 · diff · 응답)을 과제별 폴더로 모은다</td><td>채점용 CSV</td></tr>
+  <tr><td>과제당 비용</td><td>토큰은 클라로 오지 않는다(<code>agent_complete</code>는 <code>num_turns</code>만). 서버 턴 요약 로그를 하네스 사번(<code>HARNESS_EMPLOYEE_NO</code>)으로 집계</td><td>서버 로그</td></tr>
+</table>
+<p>과제 사이에는 저장소 사본을 <code>git checkout -- .</code>으로 되돌린다. 한 서버에서 여러 실행을 동시에 돌리지 않는다. 지식 PR의 벤치마크는 PR 브랜치의 하위 모듈로 같은 과제를 돌려 비교한다 — 서버 재게시가 필요 없다.</p>
+
+<h2 id="plan">10. 단계 · 일정</h2>
+<table>
+  <tr><th>단계</th><th>내용</th><th>완료 기준</th><th>공수</th></tr>
+  <tr><td>0 · 선결 측정</td><td>R12~R15 프로브(§12). 배포 모델로 M1~M4 측정. ATL 소스 인코딩 · 체커 실행 환경 · 클라 OS · 하위 모듈 사용 가능 여부 확인</td><td>20회 이상 측정에서 비율이 수치로 남는다</td><td>2~3일</td></tr>
+  <tr><td>1 · 무변경 파일럿</td><td>현재 코드로 <code>atl-explain</code>·<code>atl-review</code> 2종. 스텁 + 저장소의 <code>atl-knowledge/</code>(하위 모듈 대신 복사본도 가능). 칩은 매 메시지 선택</td><td>실제 업무에서 절차 준수 · 체커 실행 확인</td><td>1주(0·2단계와 병행)</td></tr>
+  <tr><td>2a · 고정 · 복구</td><td><code>ReleaseSnapshot</code> · <code>_skill_rejection</code> · <code>_plugins_option</code> · <code>_restore_end</code> · 릴리스 삭제 처리</td><td>§13 테스트 · 음성 대조</td><td>2일</td></tr>
+  <tr><td>2b · 정책 · 버전 · 관측</td><td><code>release_policy.py</code> · <code>_delegate</code> 판정과 결과 후처리 · <code>skill_note</code></td><td>같음 · 동시 접속 루프 지연</td><td>2~2.5일</td></tr>
+  <tr><td>2c · 점검 · 게시</td><td><code>scan_plugin</code> 확장 · <code>check --strict</code> · <code>publish_skills.sh</code> · health</td><td>같음</td><td>1~1.5일</td></tr>
+  <tr><td>2d · 하네스</td><td><code>atl_bench.js</code></td><td>과제 3건으로 지표 산출 확인</td><td>1~1.5일</td></tr>
+  <tr><td>2e · 문서</td><td>ADR-0017 · ADR-0014 개정 · 운영 가이드 · 확산표 · 스코프 CLAUDE.md</td><td>—</td><td>1일</td></tr>
+  <tr><td>3 · 이관</td><td><code>atl-knowledge</code> 저장소 개설 · 지식 변환본 이관 · 칩 10종 · 에이전트 5종 게시</td><td>계획 관문 2 통과 후 전체 배포</td><td>계획 일정에 포함</td></tr>
+</table>
+<table>
+  <tr><th>계획 주차</th><th>계획 작업</th><th>DeepAssist 작업</th></tr>
+  <tr><td>1주</td><td>승인 · 매뉴얼 변환 시작 · <code>atl-knowledge</code> 저장소 개설</td><td>0단계 측정 · 1단계 파일럿 준비</td></tr>
+  <tr><td>2~3주</td><td>체커 · 검증 루프</td><td>2a~2d</td></tr>
+  <tr><td>관문 1(3주 말)</td><td>체커 오탐 0건</td><td>+ §13 테스트 통과 · 스테이징 릴리스 게시</td></tr>
+  <tr><td>4주</td><td>예제 · 에이전트 · 명령(절차 파일)</td><td>스텁 · 에이전트 정의 · 정책 작성 · <code>check --strict</code> 통과</td></tr>
+  <tr><td>5~6주</td><td>파일럿 · 벤치마크</td><td><code>atl_bench.js</code> 주간 실행 · 턴 요약 집계</td></tr>
+  <tr><td>관문 2 · 7~8주</td><td>리뷰 승인 70% · 팀 배포</td><td><code>current</code> 교체로 전원 배포</td></tr>
+</table>
+
+<h2 id="risk">11. 공개 범위 · 보안 · 위험</h2>
+<h3>11.1 무엇이 누구에게 보이나</h3>
+<p>모델이 쓸 수 있는 내용은 모델을 조작하는 사용자도 꺼낼 수 있다. 쓰게 하면서 숨기는 방법은 없고, 통제할 수 있는 것은 <b>누가 그 내용에 닿느냐</b>뿐이다.</p>
+<table>
+  <tr><th>내용</th><th>보이는 사람</th><th>근거</th></tr>
+  <tr><td>서버 릴리스 — 칩 이름 · 설명, 스텁 본문, 에이전트 이름 · 설명 · 본문, 훅 출력, 정책의 거절 사유, 릴리스 이름 · 서버 경로</td><td><b>서버에 접속하는 모든 사용자</b></td><td>칩 목록은 전원에게 보이고, 나머지는 모델 맥락에 들어가 꺼낼 수 있다. 에이전트 본문은 서브에이전트의 지시가 된다</td></tr>
+  <tr><td><code>atl-knowledge</code>(절차 · 공통 · 기종)</td><td>지식 저장소 권한이 있는 사람</td><td>파일은 그 사람의 PC에만 있다</td></tr>
+  <tr><td><code>atl-product/&lt;제품군&gt;</code></td><td>그 제품 저장소 권한이 있는 사람</td><td>같음</td></tr>
+  <tr><td>서버의 다른 파일(<code>.env</code> · 다른 사용자의 대화 기록)</td><td>열리지 않는다</td><td>서버 파일을 읽는 도구가 없다(D3). 스풀 읽기는 자기 세션의 것만 연다(<code>_is_server_spool_path</code>)</td></tr>
+</table>
+
+<h3>11.2 위험</h3>
+<table>
+  <tr><th>항목</th><th>내용</th><th>대응</th></tr>
+  <tr><td>대화 기록의 PC 복제</td><td>세션 기록 동기화가 읽은 지식 · 도구 결과를 PC에 남긴다</td><td>지식은 이미 그 PC에 있다. 제품 계층을 다른 제품 사용자에게 보이지 않게 하는 것은 저장소 분리로 이미 된다</td></tr>
+  <tr><td>지식 버전 불일치</td><td>사람마다 하위 모듈 갱신 시점이 다르다</td><td>§5.5 하한 판정 · 턴 요약의 지식 버전 기록. 운영자가 미갱신 사용자를 로그로 본다</td></tr>
+  <tr><td>로컬 수정</td><td>사용자나 모델이 자기 PC의 절차 · 지식을 고칠 수 있다</td><td>모델 쓰기는 <code>deny_write</code>(<code>**/atl-knowledge/**</code>)로 막는다. 사람의 로컬 수정은 막지 않는다 — 하위 모듈의 <code>git status</code>로 드러나며, 결과 차이는 사용자 책임으로 둔다</td></tr>
+  <tr><td>LLM 전송 경로</td><td>코드와 지식은 LiteLLM 경유로 모델에 전달된다(<code>.env.sample</code> 기준 GLM-5.3). 사용자가 OpenAI(HCP)를 고를 수 있다</td><td><code>allowed_providers</code>. 보안팀 승인 대상을 사내 경로 기준으로 바꾼다</td></tr>
+  <tr><td>도구 권한</td><td><code>read</code>·<code>bash</code>는 PC 전체에 닿는다. 정책은 <code>bash</code>를 막지 못한다</td><td>OS 권한 · 자격증명 분리 · 브랜치 보호. 정책은 가드레일</td></tr>
+  <tr><td>웹 도구</td><td><code>web_search</code>·<code>web_fetch</code>는 클라에서 나가고 스킬 단위로 끌 수 없다</td><td>보안 심사 항목. 필요하면 서버 전역에서 끈다</td></tr>
+  <tr><td>훅 실행</td><td>플러그인 훅은 서버에서 임의 명령을 실행할 수 있다</td><td>게시 권한 제한 · PR 리뷰. 이 설계의 훅은 정적 문구를 출력하는 <code>restore_note.sh</code> 하나</td></tr>
+  <tr><td>비 UTF-8 소스</td><td>이 설계로 해결되지 않는다</td><td>0단계 확인. 변환 불가면 클라 인코딩 보존 쓰기를 별도 설계</td></tr>
+</table>
+
+<h2 id="verify">12. 실측 근거 · 0단계 측정</h2>
+<h3>12.1 개정 0의 실측</h3>
+<p>임시 venv에 <code>requirements.txt</code> 고정 버전(SDK 0.2.174, CLI 2.1.310)을 설치하고 실제 CLI · 실제 <code>_build_options</code> · 실제 <code>_delegate</code>에 스크립트된 가짜 LLM과 가짜 브리지를 붙였다. 모델 행동은 재지 않았다.
+개정 2는 서버 파일 읽기를 쓰지 않으므로 R3 · R11은 근거에서 빠진다(기각안의 근거로만 남는다).</p>
+<table>
+  <tr><th></th><th>질문</th><th>결과</th><th>반영</th></tr>
+  <tr><td>R1</td><td>스킬 본문의 경로 · 변수</td><td>Base directory가 실린다. <code>${CLAUDE_SKILL_DIR}</code>·<code>${CLAUDE_PLUGIN_ROOT}</code> 치환. fork도 같다</td><td>§5.3(복구 탐색 대상)</td></tr>
+  <tr><td>R2</td><td>에이전트 본문과 <code>model</code></td><td><code>${CLAUDE_PLUGIN_ROOT}</code>만 치환. <code>model</code>은 그 이름 그대로, <code>sonnet</code>은 <code>claude-sonnet-5-5</code>로 나간다. 내장 도구 이름 <code>tools</code>는 호출 거부</td><td>§6.2 · §5.8</td></tr>
+  <tr><td>R4</td><td>심볼릭 링크</td><td><code>current</code>를 넘기면 <code>current/…</code>, 실제 경로를 넘기면 <code>releases/v1/…</code>가 보인다</td><td>§5.2</td></tr>
+  <tr><td>R5</td><td>플러그인 유지 비용</td><td>첫 요청 +208자(에이전트 2 · 미지정 스킬 1). <code>disable-model-invocation</code> 스킬 설명은 실리지 않는다</td><td>D5</td></tr>
+  <tr><td>R6</td><td>후속 턴 플러그인</td><td>유지하면 슬래시 없이 스폰. 없으면 <code>Agent type 'deepassist:atl-rev' not found</code></td><td>D5 · D6</td></tr>
+  <tr><td>R7</td><td>압축 뒤 스킬 본문</td><td>같은 프로세스 안 자동 압축: 유지. 후속 턴 압축 · 수동 <code>/compact</code>: 소실</td><td>D7</td></tr>
+  <tr><td>R8</td><td>압축 복구 훅</td><td><code>SessionStart(compact)</code>의 <code>additionalContext</code>가 실린다. <code>PostCompact</code>는 실리지 않는다. 플러그인이 없으면 발화하지 않는다</td><td>§5.7</td></tr>
+  <tr><td>R9</td><td>릴리스 교체</td><td><code>current</code> 전달: 버전 혼재. 고정 경로 전달: 유지. 메타데이터가 같은 복사본 교체는 재스캔 없음</td><td>D5 · §5.8</td></tr>
+  <tr><td>R10</td><td>동시 세션 격리</td><td>릴리스가 다른 세션 4개 × 5회: 서브 요청 20건 · 본문 60건 모두 자기 릴리스, 오류 0</td><td>D5</td></tr>
+</table>
+<h3>12.2 0단계에 잴 것</h3>
+<table>
+  <tr><th></th><th>질문</th><th>결과에 따른 처리</th></tr>
+  <tr><td>R12</td><td>없는 경로를 <code>plugins</code>로 넘기면 CLI가 오류로 끝나는가, 무시하는가</td><td>§5.2의 존재 확인 문구와 위치를 정한다</td></tr>
+  <tr><td>R13</td><td>플러그인 두 개(<code>mine</code> · <code>deepassist</code>)를 함께 넘기면 둘 다 로드되는가</td><td>안 되면 <code>mine:</code> 턴에서 고정 플러그인을 빼고 그 제약을 문서화</td></tr>
+  <tr><td>R14</td><td>에이전트 <code>tools</code>에 <code>mcp__deepassist__read</code> 등을 나열하면 서브에이전트가 그 도구를 쓰는가</td><td>안 되면 <code>tools</code>를 생략(전체 상속)하고 본문 규칙으로만 제한</td></tr>
+  <tr><td>R15</td><td>기록 jsonl에 Base directory가 어떤 형태로 남는가(본문 문자열 · 이스케이프)</td><td>§5.3의 탐색 정규식을 확정</td></tr>
+  <tr><td>M1</td><td>배포 모델이 스텁대로 <code>VERSION</code> → 절차 파일 순서로 읽는가, 하한 미만 안내에서 멈추는가</td><td>미달이면 스텁 문구 · 판정 문구를 고친다</td></tr>
+  <tr><td>M2</td><td>압축 뒤 정적 안내를 따라 절차를 다시 읽는가</td><td>미달이면 안내에 칩 이름을 넣도록 훅을 바꾼다(훅 입력에서 마지막 칩을 찾는 안 — 별도 측정)</td></tr>
+  <tr><td>M3</td><td>절차의 체커 실행을 지키는가(<code>after_write</code> 안내 유무 비교)</td><td>미달이면 안내 문구 · 리뷰어 차단 규칙 강화</td></tr>
+  <tr><td>M4</td><td>서브에이전트가 스텁의 "먼저 <code>agents/&lt;이름&gt;.md</code>를 읽어라"를 지키는가</td><td>미달이면 에이전트 지시 핵심을 스텁 본문으로 옮긴다(공개 범위 D12 안에서)</td></tr>
+</table>
+<p>프로브는 <code>tools/harness/skills_phase0.py</code>에 항목으로 더해 SDK 상향 세트(루트 확산 표)에 포함한다.</p>
+
+<h2 id="ripple">13. 확산 · 회귀 · 테스트</h2>
+<table>
+  <tr><th>바꾸는 것</th><th>함께 확인할 곳</th></tr>
+  <tr><td>플러그인 대화 유지</td><td>ADR-0014 개정 · <code>skills-ui.html</code> · <code>concepts/skill-turn-flow.html</code> · <code>ops/default-skills.html</code> · 루트 <code>CLAUDE.md</code> 스킬 행 · <code>deepassist/CLAUDE.md</code> <code>skills.py</code> 항목("플러그인은 스킬을 고른 턴에만")</td></tr>
+  <tr><td><code>_delegate</code>의 정책 판정 · 결과 후처리</td><td><code>tools/CLAUDE.md</code>(불변식 "안내는 주입하되 판정은 뒤집지 않는다"에 정책 항목 추가) · 클라 결과 문구 의존(<code>VERSION</code> 본문 형식 · <code>⚠️ 종료 코드:</code> · <code>grep</code>/<code>glob</code> 줄 형식 — 클라 포맷을 바꾸면 같은 커밋에서)</td></tr>
+  <tr><td>정책 스키마</td><td><code>release_policy.py</code>(SSOT) ↔ <code>skills.py</code> 점검 ↔ 운영 가이드의 예시</td></tr>
+  <tr><td>폴더 이름 <code>atl-knowledge</code>·<code>atl-product</code></td><td><code>policy.json</code> ↔ 지식 저장소 · 제품 저장소 배치 ↔ 스텁 본문</td></tr>
+  <tr><td>SDK·CLI 상향</td><td>R1~R15를 하네스로 재실행. 경로 표시 · 치환 · 훅 · 플러그인 동작은 CLI 동작이다</td></tr>
+</table>
+<ul>
+  <li><b>다중 클라:</b> 정책 판정은 캐시된 불변 객체와 문자열 비교뿐이고, 새 파일 IO는 접속 때의 재스캔과 복원 직후의 기록 탐색(둘 다 스레드)뿐이다. 모듈 수준 가변 상태 없음.</li>
+  <li><b>멀티 에이전트:</b> 정책은 경로만 보고 호출자를 묻지 않는다. <code>after_write</code> 문구는 "방금 수정한 이 파일"이라 누가 받아도 참이다. 계수는 턴 전체로만 말한다.</li>
+  <li><b>턴 상태:</b> <code>skill_release</code>는 대화 상태 — <code>begin_turn</code>이 아니라 <code>Session.reset()</code>만 비운다. <code>turn_knowledge_*</code>·<code>turn_checker_*</code>는 <code>begin_turn</code>이 비운다.</li>
+  <li><b>종료 경로:</b> <code>agent_complete</code> 1회 불변식에 닿는 변경은 없다. 정책 거절은 일반 도구 실패와 같은 경로로 카드를 닫는다.</li>
+  <li><b>구버전 클라:</b> 와이어 변경이 없다.</li>
+</ul>
+<table>
+  <tr><th>테스트</th><th>고정하는 것 · 음성 대조</th></tr>
+  <tr><td><code>tests/test_skill_release_pin.py</code></td><td>첫 칩 고정 · 후속 턴 유지 · <code>reset</code> 해제 · <code>begin_turn</code> 유지 · 고정 릴리스에 없는 id 거절 · 칩 없는 턴에 <code>/None</code> 없음 · 프로바이더 거절 · 릴리스 삭제 시 오류. 음성 대조: 수정 전 코드에서 칩 없는 후속 턴의 <code>plugins</code>가 비어 있다</td></tr>
+  <tr><td><code>tests/test_skill_release_restore.py</code></td><td>기록에서 고정 복구 · 위조 이름 · 루트 밖 경로 · plugin.json 불일치 · 없는 릴리스</td></tr>
+  <tr><td><code>tests/test_release_policy.py</code></td><td>스키마 · 대소문자 무시 매칭 · <code>deny_write</code> 거절(위임 요청이 브리지에 도달하지 않음) · <code>deny_read</code> 줄 걸러내기 · <code>after_write</code>가 <code>success</code>를 바꾸지 않음 · 체커 계수 · 지식 버전 판정(미만 · 충족 · 형식 오류 · 다른 경로의 VERSION 무시) · 계층 계수 · 고정 없는 대화에 미적용</td></tr>
+  <tr><td><code>tests/test_skills_catalog.py</code>(추가)</td><td>realpath 재스캔 · 에이전트 · 정책 · 훅 점검</td></tr>
+  <tr><td><code>tests/test_skill_publish.py</code></td><td><code>SKILLPUB-BEGIN~END</code> 실행 — 점검 실패 시 <code>current</code> 불변 · rename 순서</td></tr>
+</table>
+
+<h2 id="rejected">14. 기각안</h2>
+<div class="card"><span class="keyline">서버가 스킬 폴더를 직접 읽는다(개정 0 · 1)</span>
+<p>위임 <code>read</code>·<code>glob</code>·<code>grep</code>이 서버 스킬 경로를 가리키면 서버가 처리하고, 지식을 서버 릴리스에 둔다. 운영자가 한 번 게시하면 모든 사용자가 즉시 같은 지식을 쓴다는 장점이 있다. 기각 사유:</p>
+<ul>
+  <li><b>공개 범위.</b> 서버 지식은 접속한 모든 사용자가 목록과 본문을 꺼낼 수 있다. 제품별 접근 통제를 할 수단이 없다(신원 헤더는 인증이 아니라 관측 라벨이다 — <code>auth-and-analytics.md</code> §2.2(e)).</li>
+  <li><b>원칙의 예외.</b> "파일 도구는 모두 사용자 PC에서 돈다"에 예외가 생기고, 모델 지침에 그 예외를 설명하는 규칙이 필요해진다.</li>
+  <li><b>이중 구현.</b> 서버 쪽 결과 형식을 클라 <code>tool-executor.ts</code>와 글자 단위로 맞춰야 하고, 서버 <code>grep</code>(PCRE)과 클라 <code>grep</code>(JS)의 의미 차이가 남는다.</li>
+  <li><b>새 보안 표면과 부하.</b> 경로 이탈 · 심볼릭 링크 · 확장자 검사, 공유 서버에서의 <code>grep</code> 서브프로세스와 시간 제한.</li>
+  <li>얻는 것("즉시 같은 지식")은 지식 버전 하한(§5.5)으로 대부분 얻을 수 있다. 서버 구현 공수도 3~4일 줄어든다.</li>
+</ul></div>
+<div class="card"><span class="keyline">내장 Read·Glob·Grep을 다시 켠다</span><p>서버 전체 파일(<code>.env</code> · 다른 사용자의 대화 기록)이 열리고, 내장 도구를 끈 원래 이유(모델이 사용자 파일을 서버에서 찾다 실패)가 되살아난다.</p></div>
+<div class="card"><span class="keyline">지식을 SKILL.md 본문에 모두 넣는다</span><p>파일 하나에 다 들어가지 않고(점검의 64KB 권장), 필요한 파일만 읽는 점진적 로딩을 잃으며, 서버 릴리스가 민감한 내용을 품게 된다(D12). 1단계 파일럿에서만 쓴다.</p></div>
+<div class="card"><span class="keyline">지식을 문서 RAG(<code>rag_search</code>)에 색인한다</span><p>RAG DB는 전 사용자 공용이라 공개 범위 문제가 같고, 조각 검색은 "이 파일을 처음부터 읽어라"는 절차와 맞지 않는다. 지식이 50개 파일을 넘어 grep 검색 정확도가 떨어질 때 계획 7단계와 함께 다시 본다.</p></div>
+<div class="card"><span class="keyline">지식 저장소를 하위 모듈 대신 별도 폴더로 받게 한다</span><p>DeepAssist 세션의 워크스페이스는 하나라 다른 폴더는 절대 경로로만 닿는다. 사용자마다 경로가 달라 스텁에 적을 수 없다. 하위 모듈은 제품 저장소가 지식 버전을 커밋으로 고정한다는 장점도 있다.</p></div>
+
+<h2 id="open">15. 미확인 · 열린 질문</h2>
+<ul>
+  <li><b>모델 행동:</b> M1~M4는 측정 전이다. 실제 요약이 스킬 절차를 얼마나 보존하는지도 재지 않았다.</li>
+  <li><b>실제 클라:</b> 실제 VS Code · Windows 클라에서 끝까지 돌리지 않았다.</li>
+  <li><b>하위 모듈 운용:</b> 팀이 하위 모듈에 익숙한지, 사내 Git 서버가 하위 모듈 상대 URL을 지원하는지. 어려우면 <code>git subtree</code>나 동기화 스크립트로 바꾸되 폴더 이름과 <code>VERSION</code> 계약은 유지한다.</li>
+  <li><b>ATL 사실:</b> 소스 인코딩 · 컴파일러 CLI 호출 가능 여부(계획 4단계 시나리오) · 시뮬레이터 유무 · 클라 OS · 저장소의 보호 폴더 이름 표준화 가능 여부 · 한 저장소에 제품군이 여럿인지.</li>
+  <li><b>칩 노출:</b> ATL 칩이 모든 사용자의 <code>/</code> 목록에 보인다. 부서별로 숨기려면 신원 기반 필터가 필요하다 — 이번 범위 밖.</li>
+  <li><b>계획 쪽 결정 필요:</b> 관문 판정 지표 하나(계획 리뷰 1) · 서버 구현 담당(계획 리뷰 6) · "AI 실행 가이드" 전달(계획 리뷰 9) · <code>/release-check</code>의 "미승인 리뷰 확인" 연동 대상.</li>
+  <li><b>자동 발동:</b> D14로 하지 않는다. 칩 없는 ATL 요청 비율이 높게 나오면 고정 대화에 한해 <code>atl</code> 스킬만 모델 호출을 허용하는 안을 R5 비용과 함께 다시 검토한다.</li>
+</ul>
+
+<footer>
+  <p>더 읽을 것 —
+  <a href="skill-companion-files.html">설계 — 스킬 동반 파일</a> ·
+  <a href="skills-ui.html">설계 — Skills UI</a> ·
+  <a href="../adr/0014-skills-plugins-per-turn.html">ADR-0014 — 스킬은 plugins 경로로, 스킬을 고른 턴에만</a> ·
+  <a href="../adr/0008-server-hosted-client-update.html">ADR-0008 — 확장 배포 채널</a> ·
+  <a href="../adr/0010-delegated-tool-range-args.html">ADR-0010 — 범위 인자</a> ·
+  <a href="../ops/default-skills.html">운영 — 기본 스킬</a> ·
+  <a href="client-owned-transcript.html">설계 — 세션 기록의 클라 보존</a></p>
+  <p>이 문서는 <b>설계안</b>이다. 코드 발췌는 모두 안(案)이다. 근거: 「ATL Coding Agent 구축 계획」(2026-10-30) · <code>deepassist/skills.py</code> · <code>deepassist/hooks.py</code> · <code>deepassist/orchestrator.py</code> ·
+  <code>deepassist/tools/delegated.py</code> · <code>deepassist/ws/session.py</code> · <code>deepassist/ws/handler.py</code> · <code>deepassist/turn_summary.py</code> · <code>deepassist/llm/registry.py</code> ·
+  <code>deepassist-vscode/src/executor/tool-executor.ts</code> · §12의 실측.</p>
+</footer>
+
+</div>
+</body>
+</html>

@@ -13,6 +13,7 @@
 | `design/chat-surface-placement.html` | 채팅 표면 배치 |
 | `design/skills-ui.html` | Skills UI |
 | `design/skill-companion-files.html` | 스킬 동반 파일 — 폴더 트리 · 서버 직접 읽기(제안 · 미구현) |
+| `design/central-skill-distribution.html` | ATL 코딩 에이전트 — 진입점은 서버, 지식은 Git: ATL 계획 리뷰 · 얇은 릴리스 · `atl-knowledge` 하위 모듈 · 릴리스 고정/복구 · 정책 · 지식 버전 하한 · 평가 하네스 · 서버 파일 읽기 기각(개정 2 · 제안 · 미구현) |
 | `design/mid-turn-steering.html` | 실행 중 추가 지시(mid-turn steering) — CLI 큐 위임 · 0단계 실측 · 1단계 서버 · 2단계 클라(개정 3) |
 | `design/auth-and-analytics.md` | 신원 관리 · 사용 통계 |
 | `design/web-client-implementation-plan.md` | ADR-0011 구현 계획 |
