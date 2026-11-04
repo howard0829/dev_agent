@@ -133,6 +133,15 @@ def encode(msg_type: str, payload: Any) -> dict:
     return {"type": msg_type, "payload": payload}
 
 
-def decode(data: dict) -> tuple[str, dict]:
-    """수신 dict를 (타입, payload)로 분해."""
-    return data.get("type", ""), data.get("payload", {}) or {}
+def decode(data: Any) -> tuple[str, dict]:
+    """수신 dict를 (타입, payload)로 분해.
+
+    ⚠ 형태가 다른 프레임(배열·문자열 · `type`/`payload`가 비문자열·비dict)은 `("", {})` 또는 빈 payload로 접는다 —
+      handler 분기는 `payload.get(...)`을 전제하므로, 여기서 새면 수신 루프가 `AttributeError`로 끝나 그 연결의
+      진행 중인 턴까지 잃는다(2026-11-04 `tools/harness/server_stability.py` 실측). 버린 사실은 handler가 남긴다.
+    """
+    if not isinstance(data, dict):
+        return "", {}
+    mtype = data.get("type", "")
+    payload = data.get("payload", {}) or {}
+    return (mtype if isinstance(mtype, str) else ""), (payload if isinstance(payload, dict) else {})

@@ -110,6 +110,7 @@
 - **오류 원문을 지우지 않는다.** `detail = f"{type(e).__name__}: {e}"`는 미분류일 때 유일한 단서다. 안내 문구는 **덧붙이는 것**.
 - **확정할 수 있는 원인만 사람 말로 바꾼다**(`_ERROR_HINTS`). **순서가 곧 우선순위**(substring 매칭 — `401`이 토큰 수에 섞이던 사고). `tests/test_context_overflow.py`·`tests/test_stream_broken.py`가 서로를 삼키지 않는지 고정.
 - **표면은 채팅이다** — 토스트는 놓치면 끝이다. 클라 계약은 [`deepassist-vscode/CLAUDE.md`](../deepassist-vscode/CLAUDE.md) "오류는 대화에 남긴다".
+- **CLI가 재시도하는 동안에도 사용자는 알아야 한다** — `system/api_retry`는 `_relay_api_retry`가 오류 상태별 턴당 1회 `status_update` + WARNING으로 낸다(401 하나에 턴이 약 3분 무표시로 돌았다, 2026-11-04 · `tests/test_api_retry_relay.py`). 재시도 횟수·간격은 CLI 몫이라 바꾸지 않는다.
 - **원인을 사후에 가릴 수단을 함께 남긴다** — 오류 경로에서 `_log_cli_stderr_tail()`, 도구 결과 크기는 `tools.note_tool_output_size()`가 상시 관측. 판정: [`docs/observability/sdk-stream-broken.html`](../docs/observability/sdk-stream-broken.html).
 - **오류 `ResultMessage`의 통지 조건은 `is_error or (subtype is not None and subtype != "success")`.** `error_during_execution`을 정상 종료로 다루던 때는 **오류 표시 없는 빈 답변**이
   나갔다. `subtype is None`을 제외하는 이유: SDK가 필드명을 바꾸면(§11) 정상 턴 전부에 오류 프레임이 가므로 그 회귀는 "subtype 예상 밖" WARNING에 맡긴다.
@@ -184,7 +185,8 @@ core/infra를 바꿔야 하면 단독 수정 금지 — 루트 확산 표의 해
 ## 미완 골격 (§11) — 켜기 전에 확인할 것
 
 - **토큰 단위 스트리밍** — 배선 완료, **기본 on**(`DEEPASSIST_STREAM_PARTIAL=1`, 2026-08-15). `_translate()`의 `StreamEvent` 분기, 발송은 `textstream.AgentTextEmitter`(중복 억제·채널
-  분리·델타 병합). ⚠ **다중 클라 부하 실측은 아직 하지 않았다** — 여러 명이 붙었을 때만 나타나는 도구 타임아웃·heartbeat 지연·중지 반응 지연은 **이것부터 의심**하고, 완화는
+  분리·델타 병합). 다중 클라 부하는 2026-11-04 `tools/harness/server_stability.py`(실제 SDK·CLI · 가짜 LLM · 같은 호스트)로 1차 측정했다 — 10클라 동시 스트리밍에서 앱 ping p95 16ms · 최대 40ms.
+  ⚠ 실제 vLLM 지연·원격 망·수십 명 규모는 **아직 미측정** — 여러 명이 붙었을 때만 나타나는 도구 타임아웃·heartbeat 지연·중지 반응 지연은 **이것부터 의심**하고, 완화는
   `STREAM_COALESCE_SEC` 상향 → `STREAM_PARTIAL=0`. 실측 기준은 `docs/design/progress-streaming.html` §10. `agent_text` 계약 둘: ① `block_id` 하나에는 채널 하나(채널이 바뀌면 새
   `block_id` — 한 id에 섞으면 클라 병합이 서로 덮어쓴다) ② `channel`은 answer일 때도 항상 싣는다.
 - **승인 게이트** — `canUseTool` → `approval_request`. 콜백이 불리려면 **세 조건이 함께**: ① 스트리밍 입력(`_as_user_stream`) ② `PreToolUse` keep-alive 훅(`hooks.py`) ③ 대상 도구를

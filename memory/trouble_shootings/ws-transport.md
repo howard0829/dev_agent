@@ -5,6 +5,8 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-11-04 | [LLM 첫 토큰 전에 중지·끊긴 대화의 기록이 서버에 남았다 — init의 세션 id를 읽지 않았다](#llm-첫-토큰-전에-중지끊긴-대화의-기록이-서버에-남았다--init의-세션-id를-읽지-않았다) | 해결 · 실서버 하네스 잔류 jsonl 2~5개 → 0 + 음성 대조 |
+| 2026-11-04 | [JSON이 아닌 프레임 하나가 연결을 끝냈다 — 진행 중인 턴까지 취소](#json이-아닌-프레임-하나가-연결을-끝냈다--진행-중인-턴까지-취소) | 해결 · 실서버 하네스 + 음성 대조 |
 | 2026-10-23 | [서버를 재시작하면 서브에이전트가 돌던 대화가 복원되지 않았다 — 고아 CLI의 기록 부활(SIGKILL)과 인스턴스 겹침(SIGTERM)](#서버를-재시작하면-서브에이전트가-돌던-대화가-복원되지-않았다--고아-cli의-기록-부활sigkill과-인스턴스-겹침sigterm) | 해결·`f5b831c`·`b0a3072` · 복원 SIGKILL 1/4 → 4/4 · SIGTERM 0/3 → 3/3 (macOS 종단) · ⚠ Ubuntu 종단 실측 남음 |
 | 2026-10-11 | [중지·퇴거가 취소한 실행 태스크를 연결 종료가 다시 취소해 CLI가 남았다 — 취소는 한 번만](#중지퇴거가-취소한-실행-태스크를-연결-종료가-다시-취소해-cli가-남았다--취소는-한-번만) | 해결·`1.0.37` · 실서버 고아 CLI 수 실측 + 음성 대조 |
 | 2026-10-11 | [세션 기록 복원의 퇴거가 half-open 옛 연결에서 busy로 실패하고, 기다리는 동안 수신 루프가 멈췄다](#세션-기록-복원의-퇴거가-half-open-옛-연결에서-busy로-실패하고-기다리는-동안-수신-루프가-멈췄다) | 해결·클라 `1.0.33` · ⚠ 실제 SDK aclose 낀 운영 실측 남음 |
@@ -27,6 +29,48 @@
 > 관측 문구도 원인 분류의 일부다.
 
 ---
+
+## LLM 첫 토큰 전에 중지·끊긴 대화의 기록이 서버에 남았다 — init의 세션 id를 읽지 않았다
+- **날짜** 2026-11-04 · SDK 0.2.174 · CLI 2.1.310
+- 관련: `orchestrator._translate` · `Session.note_sdk_session` · `Session.release` · `tests/test_init_session_id.py` · `tools/harness/server_stability.py`
+
+### 증상
+실서버 안정성 하네스(`server_stability.py` — 실제 SDK·CLI, 가짜 LLM)에서 **LLM 응답을 기다리는 중에** 중지하거나 소켓을 끊으면,
+연결이 끝난 뒤에도 `~/.claude/projects/<cwd 슬러그>/<uuid>.jsonl`이 남았다(중지 1 · 끊김 2 · 접속 반복 2개). 남은 파일에는 사용자 프롬프트
+원문과 CLI 요청 본문 전체(`api-request-blob` — 시스템 프롬프트 포함)가 들어 있었다. 도구 대기·스트리밍 도중의 중지·끊김은 회수됐다.
+"회수 보류" WARNING도 없었다 — `release()`는 돌았는데 그 id를 몰랐다.
+
+### 원인
+`_translate()`는 세션 id를 `getattr(msg, "session_id")`로만 읽었다. SDK `SystemMessage`(init)에는 그 속성이 없고 **`data["session_id"]`에만 있다**.
+그래서 회수 집합(`sdk_session_ids`)은 첫 `StreamEvent`가 와야 채워졌다. CLI는 init 직후 첫 요청을 보내면서 기록 파일을 쓰므로, 첫 토큰 전에 끊긴 턴의
+파일은 주인을 잃었다. 운영에서는 vLLM 큐가 길어 첫 토큰이 늦을수록, 사용자가 "생각 중"에 중지·재연결할수록 쌓인다(기동 `sweep_orphans`만이 지운다).
+
+### 해결
+init의 `data.session_id`도 읽는다. resume 대상이 비어 있으면 그 id로 채우고(뒤따르는 메시지가 같은 id로 확정하는 종전 결과와 같다), 이미 있으면
+회수 집합에만 넣는다. 실서버 하네스 재실측에서 중지·끊김·접속 반복 시나리오의 잔류 jsonl 0. 음성 대조: 수정 전 코드에서 `tests/test_init_session_id.py` 3개 실패.
+
+### 교훈 (재발 방지)
+- SDK 메시지 필드는 **클래스마다 위치가 다르다**(속성 vs `data`) — `getattr` 한 줄로 모든 메시지를 덮었다고 믿지 말 것(§11).
+- 단일 클라·정상 턴 테스트는 이것을 못 잡는다. 회수 계약은 **"언제 끊겨도"**로 잰다 — 도구 대기 · 스트리밍 · LLM 정체 세 지점(`server_stability.py` `stop`·`disconnect`).
+
+## JSON이 아닌 프레임 하나가 연결을 끝냈다 — 진행 중인 턴까지 취소
+- **날짜** 2026-11-04
+- 관련: `WSHandler.handle` 수신 루프 · `protocol.decode` · `tests/test_malformed_frames.py`
+
+### 증상
+실서버 하네스가 잘못된 프레임(JSON이 아닌 텍스트 · 배열 · 비dict payload)을 보내자 서버 로그에 `WS 핸들러 오류: Expecting value` 트레이스백이 남고
+연결이 끝났다. 클라는 close 프레임도 받지 못했다("no close frame received or sent"). 그 연결의 진행 중인 턴은 취소되고 세션은 회수됐다.
+
+### 원인
+수신 루프가 `receive_json()`·`decode()`를 예외 처리 없이 불렀다. 프레임 하나의 `JSONDecodeError`·`AttributeError`가 `handle()`의 `except Exception`으로
+새어 `finally`(턴 취소·회수)로 갔다. 남의 세션에는 영향이 없다 — 그 연결 하나의 문제다.
+
+### 해결
+`receive_json()`의 `ValueError`(JSONDecodeError)·`KeyError`(바이너리 프레임)와 type 없는 값은 WARNING 한 줄로 버리고 다음 프레임으로 간다.
+`decode()`는 어떤 입력에도 `(str, dict)`를 돌려준다. 모르는 type은 종전대로 조용히 무시(하위 호환). 음성 대조: 수정 전 코드에서 테스트 8개 실패.
+
+### 교훈 (재발 방지)
+- 연결 수명을 끝내는 예외는 **연결이 끝났다는 사실**(`is_disconnect`)뿐이어야 한다. 입력 한 줄의 결함은 그 줄만 버린다 — 버린 사실은 로그에 남긴다.
 
 ## 서버를 재시작하면 서브에이전트가 돌던 대화가 복원되지 않았다 — 고아 CLI의 기록 부활(SIGKILL)과 인스턴스 겹침(SIGTERM)
 - **날짜** 2026-10-23(발견) · 2026-10-26(해결) · **커밋** `f5b831c`(고아 CLI 회수) · `b0a3072`(잠금 대기) · SDK 0.2.173 · CLI 2.1.309

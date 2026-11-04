@@ -157,6 +157,7 @@ class Session:
         self.text = AgentTextEmitter(self)
         self.turn_seen_unclassified: set[str] = set()
         self.turn_logged_cli_skills = False
+        self.turn_api_retry_statuses: set[str] = set()
         self.turn_skill: str | None = None
         self.turn_skill_plugin: str | None = None
         self.collected_outputs: list[str] = []
@@ -339,6 +340,7 @@ class Session:
         self.text = AgentTextEmitter(self)
         self.turn_seen_unclassified = set()
         self.turn_logged_cli_skills = False
+        self.turn_api_retry_statuses = set()
         self.turn_skill_plugin = None
         self.cli_stderr.clear()
 

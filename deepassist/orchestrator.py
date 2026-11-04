@@ -473,6 +473,41 @@ def approval_request_payload(rid: str, tool_name: str, input_data, timeout: floa
     }
 
 
+_AUTH_STATUSES = frozenset((401, 403))
+
+
+async def _relay_api_retry(session: Session, data) -> None:
+    """CLI의 LLM 재시도(`system/api_retry`)를 사용자와 운영 로그에 알린다 — **오류 상태별 턴당 1회**.
+
+    CLI는 업스트림 오류에 스스로 재시도한다(재시도 결정은 CLI 몫 — 여기서 바꾸지 않는다). 그동안 스트림에는
+    `api_retry`만 오는데, 이것을 "미처리 subtype" INFO로만 남기던 때는 401 하나에 **턴이 약 3분** 아무 표시 없이
+    돌았다(2026-11-04 `tools/harness/server_stability.py` 실측: CLI 2.1.310 · 401에 192초). 사용자에게는 무응답이고
+    다시 보내면 `busy`이며, 기본 로그 레벨(WARNING)에서는 마지막 오류 전까지 서버 로그에도 흔적이 없었다.
+
+    - 채팅에는 `status_update` 한 줄(구버전 클라도 그리는 기존 타입) · 서버에는 WARNING 한 줄. 같은 상태의 반복 시도는
+      다시 알리지 않는다(시도마다 한 줄이면 대화가 덮인다). 최종 오류는 종전대로 `ResultMessage` → `MT.ERROR`가 맡는다.
+    - 문구는 누가 재시도하든 참이다 — 서브에이전트의 재시도가 섞여도 "LLM 요청을 재시도 중"은 거짓이 아니다.
+    ⚠ 검증(§11): 필드(`attempt`·`max_retries`·`retry_delay_ms`·`error_status`·`error`)는 CLI 2.1.310 번들에서 읽었다.
+      형태가 다르면 아는 것만 싣는다.
+    """
+    if not isinstance(data, dict):
+        data = {}
+    status = data.get("error_status")
+    key = str(status)
+    if key in session.turn_api_retry_statuses:
+        return
+    session.turn_api_retry_statuses.add(key)
+    attempt, max_retries = data.get("attempt"), data.get("max_retries")
+    logger.warning("LLM 요청 실패 — CLI가 재시도한다 (HTTP %s · 시도 %s/%s · 다음 %sms 뒤): %s",
+                   status, attempt, max_retries, data.get("retry_delay_ms"), str(data.get("error") or "")[:300])
+    label = f"HTTP {status}" if isinstance(status, int) and not isinstance(status, bool) else "응답 없음"
+    limit = f" · 최대 {max_retries}회" if isinstance(max_retries, int) and not isinstance(max_retries, bool) else ""
+    hint = (" 인증 오류라 재시도로 풀리지 않을 수 있습니다 — 중지한 뒤 API 키·LiteLLM 설정을 확인하세요."
+            if status in _AUTH_STATUSES else " 오래 걸리면 중지할 수 있습니다.")
+    await session.send(MT.STATUS_UPDATE, {
+        "message": f"LLM 요청이 실패해 자동으로 재시도하는 중입니다 ({label}{limit}).{hint}"})
+
+
 class Orchestrator:
     def _build_options(self, session: Session):
         from .tools.delegated import build_delegated_server
@@ -1033,6 +1068,13 @@ class Orchestrator:
 
         ResultMessage면 완료 payload(dict)를 반환한다(여기서 agent_complete를 보내지
         않는다 — 조기 종료 방지를 위해 run()이 루프 종료 후 1회만 전송). 그 외 None.
+
+        ⚠ 세션 id는 **init `SystemMessage`의 `data["session_id"]`에서도** 읽는다(⚠ 검증(§11) — SDK 0.2.174
+          `SystemMessage`에는 `session_id` 속성이 없고 `data`에만 있다). 속성만 보던 때는 첫 `StreamEvent`가 오기
+          전(LLM 첫 토큰 대기)에 중지·끊김이 나면 id를 끝내 몰라 `Session.release()`가 그 대화의 기록(사용자
+          프롬프트 원문 포함)을 서버에 남겼다(2026-11-04 `tools/harness/server_stability.py` 실측). init은 메인
+          세션의 것이므로 resume 대상이 **비어 있을 때만** 채운다 — 이미 있으면 회수 집합에만 넣고 resume 판단은
+          종전대로 뒤따르는 메시지에 맡긴다.
         """
         name = type(msg).__name__
         parent = getattr(msg, "parent_tool_use_id", None)
@@ -1040,6 +1082,14 @@ class Orchestrator:
         sid = getattr(msg, "session_id", None)
         if sid:
             session.note_sdk_session(sid, resume_candidate=not parent)
+        elif name == "SystemMessage" and getattr(msg, "subtype", None) == "init":
+            data = getattr(msg, "data", None)
+            init_sid = data.get("session_id") if isinstance(data, dict) else None
+            if isinstance(init_sid, str) and init_sid:
+                if session.sdk_session_id:
+                    session.sdk_session_ids.add(init_sid)
+                else:
+                    session.note_sdk_session(init_sid)
 
         if name in ("StreamEvent", "PartialAssistantMessage"):
             if parent:
@@ -1200,6 +1250,8 @@ class Orchestrator:
                     logger.warning("고른 스킬 %s를 CLI가 로드하지 않았다 — 슬래시가 평문으로 갈 수 있다 "
                                    "(플러그인 %s · CLI 스킬 %d개)", session.turn_skill,
                                    session.turn_skill_plugin, len(loaded))
+            elif subtype == "api_retry":
+                await _relay_api_retry(session, getattr(msg, "data", None))
             elif subtype != "init" and session.note_unclassified("system", str(subtype)):
                 logger.info("미처리 SystemMessage subtype: %s — §11 관측", subtype)
             return None

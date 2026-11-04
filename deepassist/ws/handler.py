@@ -8,6 +8,11 @@
   - approval_response → bridge.resolve (승인 게이트 해소)
   - stop_request      → 실행 태스크 취소
   - session_reset     → 세션 상태 초기화 + 실행 취소
+
+⚠ 형태가 잘못된 프레임(JSON이 아닌 텍스트 · 바이너리 · type 없는 값)은 WARNING 한 줄로 **버리고 연결을 유지한다**.
+  한 프레임의 예외가 `handle()`의 `except Exception`으로 새면 그 연결의 진행 중인 턴이 취소되고 세션이 회수된다
+  (2026-11-04 `tools/harness/server_stability.py` 실측 — 클라는 close 프레임도 받지 못했다). 모르는 type은 종전대로
+  조용히 무시한다(신규 타입의 하위 호환). 고정: `tests/test_malformed_frames.py`.
 """
 
 from __future__ import annotations
@@ -602,8 +607,16 @@ class WSHandler:
         try:
             in_loop = True
             while True:
-                data = await self.ws.receive_json()
+                try:
+                    data = await self.ws.receive_json()
+                except (ValueError, KeyError) as e:
+                    logger.warning("JSON 텍스트가 아닌 프레임을 버림 — 연결은 유지한다 (%s: %s · 세션 %s)",
+                                   type(e).__name__, str(e)[:120], session.id)
+                    continue
                 mtype, payload = decode(data)
+                if not mtype:
+                    logger.warning("type이 없는 프레임을 버림 (%s · 세션 %s)", type(data).__name__, session.id)
+                    continue
 
                 if mtype == MT.USER_MESSAGE:
                     if run_task and not run_task.done():
