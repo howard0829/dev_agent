@@ -51,7 +51,7 @@
 - `session_init.apps`는 서버가 보내지 않는다(전신 g-tas의 개념). `renderAppSwitcher`는 목록이 비면 영역을 접는다 — "앱 정보 없음" 안내를 되살리지 말 것.
 - `progress.js`의 `_renderToolTimeline()`은 `render()`에서 부르지 않지만 함수와 `state.toolEntries` 수집은 남겨 둔다(인라인 카드에 문제가 생기면 한 줄로 복구). 되돌릴 일이 없다고 판단되면 둘을 함께 제거.
 
-## ⚠ 불변식: 실행 중 표시 — "지금 무엇을 하는가"는 `TurnStatus` 하나가 정한다 (`webview/chat/progress.js` · v1.2.5)
+## ⚠ 불변식: 실행 중 표시 — "지금 무엇을 하는가"는 `TurnStatus` 하나가 정한다 (`webview/chat/progress.js` · v1.2.6)
 
 사용자가 채팅만 보고 **일하는 중인지 · 무엇을 하는지 · 끝났는지(어떻게)** 알 수 있어야 한다. 표면은 셋: 입력창 바로 위 상태 줄(`#turn-status`, 모드 무관) ·
 진행 패널 아바타(에이전트 모드) · 턴 끝 줄(`.turn-end`). 경위: [트러블슈팅 2026-11-05](../memory/trouble_shootings/vscode-client.md).

@@ -522,8 +522,8 @@ Aged = Entry에서 at을 빼고 age를 더한 것
         <tbody>
           <tr><td><code>progress_update</code></td><td><b>최신 1건</b>만</td><td><code>onProgress()</code>가 상태를 통째로 덮어쓴다</td></tr>
           <tr><td><code>agent_activity</code> <code>start</code>·<code>progress</code></td><td>받은 그대로</td><td><code>onActivity()</code>는 값이 있는 필드만 덮어쓴다 — 합치려면 그 규칙을 버퍼에 복제해야 한다</td></tr>
-          <tr><td><code>agent_activity</code> <code>end</code></td><td>그 <code>agent_id</code>의 위 항목을 <b>버리고</b> <code>end</code>는 타임라인 항목으로 남긴다</td><td>재생해도 곧바로 이 <code>end</code>가 지울 항목이다. ⚠ <b>크기</b>를 위한 정리다 — 남겨 두어도 화면은 같다. 그러려면 <code>end</code>가 <b>개수 말고는 아무것도 바꾸지 않아야 한다</b>(입력창 위 상태 줄 <code>TurnStatus</code>, v1.2.5)</td></tr>
-          <tr><td><code>status_update</code>(숨김) · <code>phase_enter</code> · <code>phase_exit</code></td><td>받은 그대로</td><td>받은 그대로 둔다. 2026-11-05(v1.2.5)부터 <code>onStatus()</code>는 <code>phase</code>만 읽고 세는 것이 없다 — 예전에는 호출 횟수로 LLM 호출 수를 셌는데, 서버가 그 문구를 보내지 않아 늘 0이었고 칸째로 걷어냈다</td></tr>
+          <tr><td><code>agent_activity</code> <code>end</code></td><td>그 <code>agent_id</code>의 위 항목을 <b>버리고</b> <code>end</code>는 타임라인 항목으로 남긴다</td><td>재생해도 곧바로 이 <code>end</code>가 지울 항목이다. ⚠ <b>크기</b>를 위한 정리다 — 남겨 두어도 화면은 같다. 그러려면 <code>end</code>가 <b>개수 말고는 아무것도 바꾸지 않아야 한다</b>(입력창 위 상태 줄 <code>TurnStatus</code>, v1.2.6)</td></tr>
+          <tr><td><code>status_update</code>(숨김) · <code>phase_enter</code> · <code>phase_exit</code></td><td>받은 그대로</td><td>받은 그대로 둔다. 2026-11-05(v1.2.6)부터 <code>onStatus()</code>는 <code>phase</code>만 읽고 세는 것이 없다 — 예전에는 호출 횟수로 LLM 호출 수를 셌는데, 서버가 그 문구를 보내지 않아 늘 0이었고 칸째로 걷어냈다</td></tr>
         </tbody>
       </table>
     </div>
