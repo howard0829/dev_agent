@@ -157,7 +157,7 @@
       <span class="tag"><b>범위</b> · deepassist-vscode 단독</span>
       <span class="tag"><b>서버</b> · 변경 없음(<code>__version__</code>만 동반 상향)</span>
       <span class="tag"><b>배포</b> · version 1.0.27 → 1.0.28</span>
-      <span class="tag"><b>Status</b> · Phase 1 <b>구현됨</b>(2026-08-30) · Phase 2 <b>구현됨</b>(2026-09-27 · v1.0.28) · 그룹 잠금(D7) <b>구현됨</b>(2026-10-10 · v1.0.31) · 실제 VSCode 실측 <b>완료</b>(1.122 · 잠금은 1.137) · 게시 전</span>
+      <span class="tag"><b>Status</b> · Phase 1 <b>구현됨</b>(2026-08-30) · Phase 2 <b>구현됨</b>(2026-09-27 · v1.0.28) · 그룹 잠금(D7) <b>구현됨</b>(2026-10-10 · v1.0.31) · 실제 VSCode 실측 <b>완료</b>(1.122 · 잠금은 1.137) · 게시 전(작성 당시. 2026-11-05 기준 현행 vsix v1.2.6에 포함)</span>
       <span class="tag"><b>최종 갱신</b> · 2026-10-11 · 기준 <code>d328a50</code>+ (현재 코드 대조 — 화면 사본 디스크 보존 · 분류표 · <code>editor-target.ts</code> export)</span>
     </div>
   </header>
@@ -339,7 +339,7 @@
           </tr>
           <tr>
             <td><b>E16</b></td>
-            <td>트래커가 <b>시각을 포착하는 세 지점</b>에 기록 시각을 넘길 수 있게 한다 — <code>ProgressTracker.start(at)</code> · <code>onToolCall(payload, at)</code> · <code>AgentsTracker.onActivity(payload, at)</code>. 인자가 없으면 지금처럼 <code>Date.now()</code></td>
+            <td>트래커가 <b>시각을 포착하는 세 지점</b>에 기록 시각을 넘길 수 있게 한다 — <code>ProgressTracker.start(at)</code> · <code>onToolCall(payload, at)</code> · <code>AgentsTracker.onActivity(payload, at)</code>. 인자가 없으면 지금처럼 <code>Date.now()</code>. (2026-11-05 v1.2.6: 입력창 위 상태 줄의 <code>TurnStatus.start(at)</code>가 넷째 지점이다.)</td>
             <td>표시 쪽(<code>_elapsedText</code>·<code>_elapsedStr</code>)은 실제 시계에서 시작 시각을 뺀다. 포착만 바로잡으면 <b>10분째 도는 턴이 10분으로 보인다.</b> live 호출부는 인자를 넘기지 않으므로 동작이 같다. <b>기각</b>: 전역 시계를 재생 중에만 바꿔 끼우기 — 표시 쪽까지 기록 시각을 읽게 되고, 되돌리기를 빠뜨리면 타이머가 멈춘다.</td>
           </tr>
           <tr>
@@ -474,16 +474,16 @@ Aged = Entry에서 at을 빼고 age를 더한 것
       <table>
         <thead><tr><th>분류</th><th>메시지</th><th>보관</th></tr></thead>
         <tbody>
-          <tr><td><b>타임라인</b></td><td><code>agent_text</code> · <code>tool_call_start</code> · <code>tool_call_update</code> · <code>finding_added</code> · <code>error</code> · <code>agent_complete</code> · <code>modified_file_diff</code> · <code>modified_file_reverted</code> · <code>modified_file_unreverted</code><br><code>status_update</code> 중 <code>ui_visible !== false</code> · <code>agent_activity</code> 중 <code>event === 'end'</code></td><td>상한(E13)까지</td></tr>
+          <tr><td><b>타임라인</b></td><td><code>agent_text</code> · <code>tool_call_start</code> · <code>tool_call_update</code> · <code>finding_added</code> · <code>error</code> · <code>agent_complete</code> · <code>modified_file_diff</code> · <code>modified_file_reverted</code> · <code>modified_file_unreverted</code> · <code>steer_status</code> · <code>steer_settled</code>(추가 지시, 이후 추가 — <a href="mid-turn-steering.html">mid-turn-steering</a>)<br><code>status_update</code> 중 <code>ui_visible !== false</code> · <code>agent_activity</code> 중 <code>event === 'end'</code></td><td>상한(E13)까지</td></tr>
           <tr><td><b>패널 전용</b> (E17)</td><td><code>progress_update</code> · <code>phase_enter</code> · <code>phase_exit</code><br><code>status_update</code> 중 <code>ui_visible === false</code> · <code>agent_activity</code> 중 <code>start</code>·<code>progress</code></td><td><b>열린 턴 동안만.</b> 턴이 닫히면 버린다</td></tr>
           <tr><td><b>응답 요청</b></td><td><code>approval_request</code> · <code>clarification_request</code> · <code>approval_resolved</code></td><td>상한까지 — 재생 형태는 §06</td></tr>
           <tr><td><b>기록 안 함</b></td><td><code>session_init</code> · <code>connection_state</code> · <code>context_update</code> · <code>app_switched</code> · <code>mode_sync</code> · <code>continue_offer</code> · <code>skills_sync_result</code></td><td>스냅샷이 현재 값을 보낸다. 기록하면 옛 값이 재생된다</td></tr>
-          <tr><td><b>기록 안 함</b></td><td><code>focus_input</code> · <code>input_result</code> · <code>approval_ack</code> · <code>clarification_ack</code> · <code>transcript_replay</code></td><td>특정 webview에 대한 일회성 회신</td></tr>
+          <tr><td><b>기록 안 함</b></td><td><code>focus_input</code> · <code>input_result</code> · <code>approval_ack</code> · <code>clarification_ack</code> · <code>transcript_replay</code> · <code>steer_resend</code>(이후 추가)</td><td>특정 webview에 대한 일회성 회신</td></tr>
           <tr><td><b>버퍼 비움</b></td><td><code>reset_chat</code></td><td>새 대화</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="muted">타임라인 메시지 가운데 <code>tool_call_update</code> · 최종 <code>agent_text</code> · 보이는 <code>status_update</code>는 진행 패널도 함께 갱신한다. 분류는 “어디에 남는가”이지 “무엇을 부르는가”가 아니다.</p>
+    <p class="muted">타임라인 메시지 가운데 <code>tool_call_update</code> · 최종 <code>agent_text</code> · 보이는 <code>status_update</code>는 진행 패널도 함께 갱신한다(v1.2.6부터는 <code>tool_call_start</code> · 모든 <code>agent_text</code> · <code>agent_activity</code>까지 입력창 위 상태 줄 <code>TurnStatus</code>도 갱신한다 — <code>webview/chat/main.js</code> <code>dispatch()</code>). 분류는 “어디에 남는가”이지 “무엇을 부르는가”가 아니다.</p>
 
     <h3>턴 경계</h3>
     <div class="tablewrap">
@@ -614,7 +614,8 @@ Aged = Entry에서 at을 빼고 age를 더한 것
           <tr><td>실행 중인 도구</td><td>“실행 중” 카드</td><td><code>tool_call_update</code>가 <code>call_id</code>로 그 카드를 찾아 제자리에서 마감한다</td></tr>
           <tr><td><code>call_id</code> 없는 도구 결과(구 경로)</td><td><code>toolCallBuffer</code>의 누적분</td><td><code>agent_complete</code>가 expander로 만든다</td></tr>
           <tr><td>수정 파일 diff</td><td><code>pendingDiffs</code>의 파일별 최신</td><td><code>agent_complete</code>가 카드에 쓴다</td></tr>
-          <tr><td>진행 패널</td><td>실제 시작 시각 · LLM/도구 호출 수 · 마지막 상태</td><td>1초 타이머와 이후 메시지가 갱신한다</td></tr>
+          <tr><td>진행 패널</td><td>실제 시작 시각 · 지금 하는 일(아바타) · 마지막 diff · 행동 요약</td><td>1초 타이머와 이후 메시지가 갱신한다. (2026-11-05, v1.2.6: LLM/도구 호출 수 칸은 걷어냈고, 아바타의 “지금 하는 일”은 <code>TurnStatus</code>가 정해 <code>setActivity()</code>로 넘긴다)</td></tr>
+          <tr><td>입력창 위 상태 줄 <code>#turn-status</code></td><td>실제 시작 시각 · 실행 중인 도구·서브에이전트 수 · 지금 하는 일</td><td><code>TurnStatus</code>가 이후 메시지로 갱신하고 1초 타이머가 경과 시간만 고쳐 쓴다(v1.2.6)</td></tr>
           <tr><td>서브에이전트 패널</td><td>실행 중 로스터와 각자의 시작 시각</td><td><code>progress</code>가 갱신하고 <code>end</code>가 뺀다</td></tr>
           <tr><td>입력 잠금 · 중지 버튼</td><td><code>beginTurn()</code>이 설정</td><td><code>agent_complete</code> 또는 끊김이 푼다</td></tr>
           <tr><td>응답을 기다리는 요청</td><td>활성 카드 · 남은 시간은 요청 시각 기준</td><td>사용자 응답 또는 턴 종료</td></tr>
@@ -631,6 +632,7 @@ Aged = Entry에서 at을 빼고 age를 더한 것
 ProgressTracker.start(at)            state.startTime = at ?? Date.now()
 ProgressTracker.onToolCall(p, at)    entry.timestamp = at ?? Date.now()
 AgentsTracker.onActivity(p, at)      새 항목의 startTime = at ?? Date.now()
+TurnStatus.start(at)                 startTime = at ?? Date.now()   <span class="c">// v1.2.6에 추가</span>
 
 <span class="c">// 표시 — 바꾸지 않는다. 실제 시계에서 시작 시각을 뺀다.</span>
 _elapsedText() · _elapsedStr()       Date.now() - startTime
@@ -933,7 +935,7 @@ fileColumn():
       <li><b>Windows · Linux.</b> 실측은 macOS 한 곳이다.</li>
       <li><b>Remote-SSH · WSL · 컨테이너.</b> 시계가 어긋난 경우는 jsdom에서 시계를 따로 돌려 확인했다(±90초 · ±150초). 실제 원격 환경에서는 띄우지 않았다.</li>
       <li><b>다른 창으로 탭 옮기기.</b> webview 내용이 다시 로드되는 또 하나의 경로다. Reload Webviews로 같은 경로를 확인했지만 그 조작 자체는 하지 않았다.</li>
-      <li><b>승인 게이트.</b> 서버 쪽 식별자 불일치(§12) 때문에 실서버로는 카드가 뜨지 않는다. 가짜 서버가 <code>request_id</code>를 실어 보내는 통합 시나리오로만 확인했다.</li>
+      <li><b>승인 게이트.</b> 서버 쪽 식별자 불일치(§12) 때문에 실서버로는 카드가 뜨지 않는다. (작성 당시. 불일치는 이후 해소 — §12) 가짜 서버가 <code>request_id</code>를 실어 보내는 통합 시나리오로만 확인했다.</li>
       <li><b>실서버.</b> 전부 가짜 서버다. 실제 DeepAssist 서버와의 왕복은 하지 않았다.</li>
       <li><b>긴 대화의 열기 지연</b>(100턴). 상한 수치는 여전히 초안이다(§12).</li>
     </ul>
@@ -959,11 +961,11 @@ fileColumn():
           <tr><td><b>서버가 보내지 않는 메시지의 재생</b></td><td><b>검증 한계.</b> 현 서버는 <code>progress_update</code>·<code>phase_enter</code>·<code>phase_exit</code>·<code>finding_added</code>·<code>clarification_request</code>·<code>approval_resolved</code>를 보내지 않는다(재사용 확장의 분기). 버퍼 규칙과 jsdom 테스트는 이들을 덮지만 <b>확장 호스트 실측은 할 수 없다.</b></td></tr>
           <tr><td><b>끊긴 상태에서 보낸 입력이 화면을 잠근다</b> (기존 동작)</td><td><b>관측만 — 범위 밖.</b> 끊긴 채 전송하면 <code>sendPrompt</code>는 토스트만 띄우고 보내지 않는데, 화면은 실행 중 상태로 들어간다. 다음 끊김 통지나 <code>session_init</code>이 풀어 준다. 그 사이 진행 패널은 떠 있다. 버퍼는 이 경로를 표식 없이 닫아 live와 같은 화면을 낸다(§05). 고치려면 “보내지 못했다”를 화면에 돌려줘야 한다.</td></tr>
           <tr><td><b>응답 요청이 왔는데 채팅 탭이 다른 탭 뒤에 있다</b></td><td><b>관측만.</b> E14는 ready webview가 <b>없을 때만</b> 채팅을 연다. 탭이 있지만 가려져 있으면 요청이 보이지 않는다. 회귀는 아니다(접힌 사이드바도 같았다). 요청이 올 때마다 앞으로 가져오면 해결되지만, 작업 중인 탭을 가리는 새 동작이 된다.</td></tr>
-          <tr><td><b>승인 요청이 오면 빈 탭이 열린다</b></td><td><b>관측만.</b> 아래 식별자 불일치 때문에 실서버의 승인 요청은 카드를 그리지 못하는데, E14는 탭을 연다. <code>DEEPASSIST_APPROVAL_TOOLS</code>를 켰을 때만 생긴다(기본은 꺼짐).</td></tr>
+          <tr><td><b>승인 요청이 오면 빈 탭이 열린다</b></td><td><b>관측만.</b> 아래 식별자 불일치 때문에 실서버의 승인 요청은 카드를 그리지 못하는데, E14는 탭을 연다. <code>DEEPASSIST_APPROVAL_TOOLS</code>를 켰을 때만 생긴다(기본은 꺼짐). (2026-11-05: 아래 식별자 불일치가 해소돼 이제 카드가 그려진다.)</td></tr>
           <tr><td><b>끊긴 턴이 <code>pendingDiffs</code>를 비우지 않는다</b> (기존 동작)</td><td><b>관측만.</b> <code>markTurnInterrupted()</code>는 <code>pendingDiffs</code>를 비우지 않아, 다음 턴의 <code>agent_complete.diffs</code>가 비어 있으면 끊긴 턴의 diff가 그 카드에 쓰인다. 버퍼는 동치를 위해 <b>이 동작을 그대로 따른다</b>(E12). 고치려면 webview와 버퍼 규칙을 같은 커밋에서.</td></tr>
           <tr><td><b>업데이트 설치 테스트가 실제 <code>code</code> CLI를 실행한다</b> (기존 동작)</td><td><b>관측만 — 범위 밖.</b> <code>test/update-install.test.js</code>의 CLI 폴백 경로는 <code>child_process</code>를 모킹하지 않은 항목에서 PATH의 <code>code</code>를 찾아 실행한다. VSCode Server의 <code>remote-cli/code</code>는 가짜 vsix에도 종료 코드 0을 돌려줘 “설치 실패” 테스트 2건이 실패한다. 설치된 확장 목록에는 흔적이 없었다. 테스트가 개발 머신의 VSCode를 건드리지 않게 고쳐야 한다.</td></tr>
-          <tr><td><b>승인 요청의 식별자 필드가 서버와 webview에서 다르다</b> (기존 동작)</td><td><b>관측만 — 범위 밖.</b> 서버 브리지는 payload에 <code>id</code>를 싣고, webview의 <code>handleApprovalRequest()</code>는 <code>request_id</code>가 없으면 카드를 그리지 않는다. 승인 게이트를 켜도 카드가 뜨지 않을 것으로 보인다(실측하지 않았다). 버퍼는 둘 다 읽는다(<code>requestIdOf</code>).</td></tr>
-          <tr><td><b>승인 카드 문구와 서버 동작의 불일치</b> (기존 동작)</td><td><b>관측만 — 범위 밖.</b> 카드는 “N초 무응답 시 자동 승인”을 말하고 <code>timeout_seconds</code>가 없으면 120초를 센다. 서버 <code>_make_can_use_tool</code>은 <code>timeout_seconds</code>를 보내지 않고, <code>config.TOOL_MAX_TIMEOUT</code> 뒤에 <b>거부</b>한다. 승인 게이트를 실사용으로 켜기 전에 맞춰야 한다.</td></tr>
+          <tr><td><b>승인 요청의 식별자 필드가 서버와 webview에서 다르다</b> (기존 동작)</td><td><b>관측만 — 범위 밖.</b> 서버 브리지는 payload에 <code>id</code>를 싣고, webview의 <code>handleApprovalRequest()</code>는 <code>request_id</code>가 없으면 카드를 그리지 않는다. 승인 게이트를 켜도 카드가 뜨지 않을 것으로 보인다(실측하지 않았다). 버퍼는 둘 다 읽는다(<code>requestIdOf</code>). <b>2026-11-05 기준 해소</b> — 서버 <code>orchestrator.approval_request_payload</code>가 <code>id</code>와 같은 값의 <code>request_id</code>를 함께 싣는다(<code>tests/test_approval_gate.py</code> · 클라 <code>test/chat-approval-gate.test.js</code>).</td></tr>
+          <tr><td><b>승인 카드 문구와 서버 동작의 불일치</b> (기존 동작)</td><td><b>관측만 — 범위 밖.</b> 카드는 “N초 무응답 시 자동 승인”을 말하고 <code>timeout_seconds</code>가 없으면 120초를 센다. 서버 <code>_make_can_use_tool</code>은 <code>timeout_seconds</code>를 보내지 않고, <code>config.TOOL_MAX_TIMEOUT</code> 뒤에 <b>거부</b>한다. 승인 게이트를 실사용으로 켜기 전에 맞춰야 한다. <b>2026-11-05 기준 해소</b> — 서버가 <code>timeout_seconds</code>와 <code>on_timeout: "reject"</code>를 싣고, 카드는 <code>on_timeout === 'reject'</code>이면 “자동 중단”으로 적는다(<code>approval_request_payload</code> · <code>main.js</code>).</td></tr>
           <tr><td><b>복원되는 탭의 <code>viewType</code>에 <code>gtas.chatPanel</code>이 포함되는가</b></td><td><b>확인</b>(VSCode 1.122). 값은 <code>mainThreadWebview-gtas.chatPanel</code>이다. Phase 1의 파일 열기 컬럼 회피도 같은 가정에 기대고 있었다.</td></tr>
           <tr><td><b>턴 실행 여부의 출처가 둘</b></td><td><b>수용.</b> §05. 어긋남이 관측되면 상태바가 버퍼를 읽는 쪽으로 합친다.</td></tr>
           <tr><td><b>자동 열기 자체의 노브</b> — <code>gtas.autoOpenEditedFiles</code></td><td><b>보류</b>(초판에서 이월). Write/Edit <b>하나마다</b> 문서를 연다 — 서브에이전트가 20개 파일을 고치면 화면이 계속 요동친다.</td></tr>

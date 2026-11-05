@@ -34,7 +34,7 @@
 - ⚠ **재생이 끝난 webview는 처음부터 열려 있던 webview와 같은 상태다** — "중간에 합류했다" 플래그를 두지 말 것.
 - ⚠ **채팅으로 가는 메시지 종류를 새로 만들면 `transcript-buffer.ts`의 분류표에 올린다** — 안 올리면 live로는 보이는데 다시 연 탭에서만 안 보인다. 타임라인에 남는지·라이브 패널만 갱신하는지·스냅샷이 보내는지를 정한다.
 - ⚠ **버퍼의 병합 규칙은 webview의 렌더 규칙을 따른다**(델타 병합 `block_id`·diff 중복 제거 `pendingDiffs`) — 한쪽만 고치면 화면이 갈린다.
-- ⚠ **시각을 webview로 보내지 말 것 — 나이(`age`, ms)를 보낸다.** 확장 호스트와 webview는 다른 머신일 수 있다(Remote-SSH·WSL). `at`은 시각을 포착하는 곳(`ProgressTracker.start`·`onToolCall`·`AgentsTracker.onActivity`)에만 넘긴다.
+- ⚠ **시각을 webview로 보내지 말 것 — 나이(`age`, ms)를 보낸다.** 확장 호스트와 webview는 다른 머신일 수 있다(Remote-SSH·WSL). `at`은 시각을 포착하는 곳(`ProgressTracker.start`·`onToolCall`·`AgentsTracker.onActivity`·`TurnStatus.start`)에만 넘긴다.
 - ⚠ **답을 받지 못한 요청 카드는 재생이 전부 끝난 뒤에 닫는다** — 사용자가 나중에 답한 경우(답은 뒤의 항목)가 반영되게.
 - 버퍼를 디스크에 쓰는 경로는 **하나뿐** — `ScreenPersister`가 대화 디렉토리의 `screen.json`(끝난 턴)·`screen-open.json`(열린 턴)에 쓴다(아래 "세션 기록"). 다른 곳에 따로 쓰지 말 것.
   활성 대화는 서버가 동기화를 알릴 때만 생기므로, 꺼져 있으면 예전처럼 **윈도우를 리로드하면 대화가 사라진다**.

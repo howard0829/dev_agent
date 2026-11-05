@@ -191,7 +191,7 @@
           <tr><td>0 · 계약 + 관측 로그</td><td><span class="chip srv">완료</span></td><td><code>protocol.py</code> <code>TOOL_CALL_START</code> · <code>_translate</code> 미분류 타입 관측(턴당 1회)</td></tr>
           <tr><td>1 · 도구 호출 시점 + 실패 가시화</td><td><span class="chip srv">완료</span></td><td><code>tools/delegated.py</code> <code>_emit_tool_start</code>/<code>_emit_tool_end</code> · <code>finish_turn</code> 고아 pending 마감</td></tr>
           <tr><td>2 · append 타임라인</td><td><span class="chip srv">완료</span></td><td><code>webview/chat/main.js</code> <code>.agent-timeline</code> · 도구 카드는 채팅에만(진행 패널의 도구 타임라인 제거) · vsix 0.1.38</td></tr>
-          <tr><td>3 · 토큰 스트리밍</td><td><span class="chip srv">기본 on</span> <span class="chip warn">부하 실측 미완</span></td><td><code>DEEPASSIST_STREAM_PARTIAL=1</code> · <code>textstream.AgentTextEmitter</code> — 되돌리기·완화 경로는 §10</td></tr>
+          <tr><td>3 · 토큰 스트리밍</td><td><span class="chip srv">기본 on</span> <span class="chip warn">부하 실측 미완</span></td><td><code>DEEPASSIST_STREAM_PARTIAL=1</code> · <code>textstream.AgentTextEmitter</code> — 되돌리기·완화 경로는 §10 · 1차 측정(2026-11-04, 같은 호스트 10클라)만 있다</td></tr>
           <tr><td>4 · <code>&lt;think&gt;</code> 일원화</td><td><span class="chip srv">완료</span></td><td><code>reasoning.ThinkSplitter</code>(서버 SSOT) · 클라는 <b>흐르는 동안 펼치고 답변 시작 시 접는다</b>(<code>max-height</code> 180px + 꼬리 추적) · <code>progress.js</code> 제거 로직 폐기</td></tr>
           <tr><td>후속 · ThinkingBlock</td><td><span class="chip off">보류</span></td><td>Phase 0 관측 로그가 수신 여부를 답한다(§12)</td></tr>
         </tbody>
@@ -199,7 +199,7 @@
     </div>
     <div class="callout warn">
       <p class="ct">남은 두 가지</p>
-      <p><b>① Phase 3 부하 실측</b>(§10) — <b>아직 하지 않았다.</b> 운영자 결정으로 기능은 켜 두었으므로(2026-08-15), 실측은 <b>사후</b>로 남는다. 여러 명이 동시에 붙었을 때만 나타나는 도구 타임아웃·heartbeat 지연·중지 반응 지연은 이것부터 의심하고, 완화는 <code>STREAM_COALESCE_SEC</code> 상향 → <code>STREAM_PARTIAL=0</code> 순.
+      <p><b>① Phase 3 부하 실측</b>(§10) — <b>아직 하지 않았다.</b> (2026-11-04 1차 측정: <code>tools/harness/server_stability.py</code> — 실제 SDK·CLI · 가짜 LLM · 같은 호스트에서 10클라 동시 스트리밍 시 앱 ping p95 16ms · 최대 40ms. 실제 vLLM 지연·원격 망·수십 명 규모는 미측정이다 — 출처 <code>deepassist/CLAUDE.md</code> “미완 골격”) 운영자 결정으로 기능은 켜 두었으므로(2026-08-15), 실측은 <b>사후</b>로 남는다. 여러 명이 동시에 붙었을 때만 나타나는 도구 타임아웃·heartbeat 지연·중지 반응 지연은 이것부터 의심하고, 완화는 <code>STREAM_COALESCE_SEC</code> 상향 → <code>STREAM_PARTIAL=0</code> 순.
       <b>② 클라 런타임 확인</b> — <span style="color:var(--server)">해소(2026-08-16)</span>. jsdom 렌더 테스트 10건이 순서 보존 · pending→완료/실패 · 추론 펼침·접힘 · 복사 범위 · 구버전 폴백 · <code>agent-current</code> id 수명을 고정한다(<code>deepassist-vscode/test/chat-render.test.js</code>, <code>npm test</code> — 개념: <a href="../concepts/webview-render-testing.html">jsdom 렌더 테스트</a>). 남은 것은 실제 VSCode에서의 시각 확인(색·간격)뿐이다.</p>
     </div>
   </section>
@@ -638,7 +638,7 @@ Phase 0 로그 ──→ StreamEvent 구조(Phase 3에서 사용) · ThinkingBlo
           <tr><td>위임이 아닌 도구는 pending 카드가 없다(D1의 대가)</td><td><code>rag_search</code>·서브에이전트 구간에서 진행이 덜 보인다</td><td>서브에이전트는 <code>agent_activity</code>가 담당, <code>rag_search</code>는 왕복이 없어 즉시 끝난다. <b>한계를 §05에 명시</b>하고, 필요해지면 <code>_translate</code> 발송을 <em>추가</em>(가정 2개를 함께 짊어짐)</td></tr>
           <tr><td><code>agent_complete</code> 덮어쓰기 폐지로 종합 답변 누락</td><td>최종 답변이 화면에 안 보임</td><td>방어 규칙: 마지막 세그먼트와 같으면 무시, 다르면 append — <b>불확실하면 append</b>(중복 표시가 누락보다 낫다)</td></tr>
           <tr><td>구버전 vsix 혼재</td><td>일부 사용자만 화면이 깨짐</td><td>필드 추가 · 신규 타입만 사용(§05 불변식). <code>delta=true</code>는 노브 off 시 발송 금지</td></tr>
-          <tr><td>진행 패널과 타임라인의 정보 중복</td><td>화면 소음</td><td>이번 범위는 중복 감축까지. 전면 재설계는 별도 제안</td></tr>
+          <tr><td>진행 패널과 타임라인의 정보 중복</td><td>화면 소음</td><td>이번 범위는 중복 감축까지. 전면 재설계는 별도 제안. (2026-11-05, v1.2.6: 진행 패널의 도구·LLM 횟수 칸과 턴 진행 링, 한 번도 그려지지 않던 “생각 중” 말풍선을 걷어냈다. “지금 무엇을 하는가”는 <code>webview/chat/progress.js</code> <code>TurnStatus</code>가 정해 입력창 위 상태 줄 <code>#turn-status</code>와 패널 아바타에 함께 그리고, 턴이 끝나면 타임라인에 <code>.turn-end</code> 한 줄을 남긴다. <code>ProgressTracker.onStatus</code>는 <code>phase</code>만 읽는다 — 경위 <code>memory/trouble_shootings/vscode-client.md</code> 2026-11-05)</td></tr>
         </tbody>
       </table>
     </div>
