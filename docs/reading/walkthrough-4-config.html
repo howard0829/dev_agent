@@ -89,7 +89,7 @@
     <p><b>장애 ②</b>: 초기에는 <code>json.loads</code>로 읽었다. 작성자가 흔히 남기는 마지막 쉼표
     (<code>["a", "b",]</code>) 하나에 오류가 나 빈 목록으로 처리되었고, 이때도 드롭다운은 오류 없이 사라졌다.</p>
     <p>현재는 입력 형식을 관대하게 해석한다. 대괄호와 따옴표는 장식으로 보아 제거하고 쉼표로 분리한다.
-    주석은 이 판단을 “설정을 조용히 무시하는 대신 관대하게 읽는다.”로 기록한다.</p>
+    docstring은 이 판단을 “설정을 조용히 무시하는 대신 관대하게 읽는다.”로 기록한다.</p>
   </div>
   <div class="box ok">
     <b>시사점</b>
@@ -111,12 +111,15 @@ const providerConfig = {
     provider,
     model: (perProvider[provider] || {}).model || '',
     api_key: this.credentials?.get(provider) || '',     // ← 키체인에서 읽는다
+    rag_api_key: ragApiKey(this.credentials, provider), // 문서 RAG용 저장 키(9편)
 };</code></pre>
   <div class="say">
     <p><code>perProvider[provider]</code>가 요점이다. 모델과 키는 프로바이더별로 분리해 저장한다.</p>
     <p>과거에는 입력란 하나를 프로바이더끼리 공유했다. vLLM에서 입력한 모델이 OpenAI 요청에 실려 나갔고,
     OpenAI 키가 사내 vLLM으로 누출되었다. “vLLM 값이 OpenAI에 남아 있다”는 신고의 원인이 이것이다
     (<a href="../adr/0005-provider-scoped-settings.html">ADR-0005</a>).</p>
+    <p><code>rag_api_key</code>는 문서 RAG의 임베딩·리랭커용 키로, 현재 프로바이더와 무관하게 따로 싣는다.
+    <code>api_key</code>에 섞으면 vLLM 요청에 OpenAI 키가 실리므로 칸을 나눈다(ADR-0016, 9편).</p>
     <p>endpoint 주소는 전송하지 않는다. 의도된 설계이며 근거는 다음 절에 있다.</p>
   </div>
 </div>
@@ -182,6 +185,7 @@ const providerConfig = {
     env["ANTHROPIC_MODEL"] = target.model
     env["ANTHROPIC_SMALL_FAST_MODEL"] = spec.small_model
     env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = spec.disable_nonessential
+    env["ENABLE_TOOL_SEARCH"] = "false"                 # MCP 도구 지연 로딩을 끈다(아래)
 
     if spec.mode == AUTH_MODE_BYOK:
         env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"
@@ -203,6 +207,8 @@ const providerConfig = {
     <p>이 함수에는 항목을 삭제하는 <code>env.pop(...)</code>이 없다. 예전에는 있었으나 실제로는 동작하지 않았다(아래 두 상자).
     지금은 모든 자격증명 항목을 명시적으로 정한다. 이 함수에서 가장 중요한 줄은 <code>ANTHROPIC_API_KEY</code>와
     <code>ANTHROPIC_AUTH_TOKEN</code>을 정하는 줄들이다.</p>
+    <p><code>ENABLE_TOOL_SEARCH=false</code>는 언제나 싣는다. 빼면 CLI 2.1.304+가 MCP 도구, 즉 DeepAssist의 워크스페이스 도구 전부를
+    지연 로딩해 대화 첫 turn이 도구 0으로 끝난다(2026-10-26, <code>deepassist/CLAUDE.md</code> ⑤).</p>
   </div>
 </div>
 
@@ -259,7 +265,7 @@ const providerConfig = {
   <b>파일 첫머리 주석의 설명</b>
   <p>이 조립을 본래의 위치(<code>orchestrator._build_options</code>)에 두면 테스트할 수 없었다.
   그 함수는 Agent SDK가 설치되어야 실행되는데, 당시 개발 환경의 SDK 버전이 리포 하한보다 낮아 호출할 수 없었다.
-  지금은 하한이 <code>claude-agent-sdk&gt;=0.2.160</code>이고 테스트는 <code>tests/conftest.py</code>의 스텁으로 SDK 없이 돌지만, 분리 구조는 그대로 유효하다.</p>
+  지금은 <code>requirements.txt</code>가 <code>claude-agent-sdk==0.2.174</code>로 버전을 고정하고(하한이 아니라 정확한 고정 — SDK가 함께 담은 CLI가 실행 CLI다) 테스트는 <code>tests/conftest.py</code>의 스텁으로 SDK 없이 돌지만, 분리 구조는 그대로 유효하다.</p>
   <p>이 지점에서 결정되는 사항은 위험도가 가장 높다(어떤 키가 어디로 나가는가).
   SDK를 모르는 순수 함수로 분리해 테스트 가능하게 만들었고,
   현재 <code>_build_options</code>는 그 결과를 옵션에 넣는 역할만 한다.</p>
@@ -325,7 +331,7 @@ LiteLLM 게이트웨이에는 그 이름이 없으므로 404가 난다. 사용�
   <p>과거에는 <code>DEEPASSIST_MODEL</code>에 특정 배포 환경의 모델명이 코드상 기본값으로 박혀 있었다. 그 이름을 제공하지 않는
   게이트웨이에 붙으면 사용자가 설정한 적 없는 모델에 404가 났고, 그 이름의 출처는 <code>.env</code>가 아니라 소스 코드까지
   뒤져야 나왔다.</p>
-  <p>현재는 값이 비면 빈 값 그대로 보내되, 위의 경고를 남겨 <code>.env</code>와 설정 패널을 확인하게 한다. 주석의 판단은
+  <p>현재는 값이 비면 빈 값 그대로 보내되, 위의 경고를 남겨 <code>.env</code>와 설정 패널을 확인하게 한다. docstring의 판단은
   “여기서 임의의 모델명을 채워 넣지 말 것”, “그건 오설정을 ‘모르는 모델로 도는’ 상태로 바꿔 감추는 것이다.”이다.
   <code>OPENAI_*</code>에는 이미 같은 규칙이 적용되어 있다. <code>.env</code>가 비면 UI도 빈칸이라는 관계가 성립해야 오설정이 즉시 드러난다.</p>
 </div>
@@ -382,7 +388,8 @@ statusBar.setServerInfo(wsUrl, serverUrlSource);</code></pre>
     <p>2026-08-27의 장애가 배경이다. <code>.env</code>를 새 주소로 고쳐 다시 빌드했는데도
     설정 파일에 남은 이전 주소가 계속 1순위로 채택되었다.
     로그와 UI 어디에도 값의 출처가 없어 이 상태를 판별할 수 없었다.</p>
-    <p>주석의 결론은 “값만 찍으면 같은 일이 반복된다”, “출처가 있어야 ‘어디를 고쳐야 하는가’가 즉시 나온다.”이다.</p>
+    <p>함수 본문 주석(2026-10-19 제거)의 결론은 “값만 찍으면 같은 일이 반복된다”, “출처가 있어야 ‘어디를 고쳐야 하는가’가 즉시 나온다.”였다.
+    지금은 <code>deepassist-vscode/CLAUDE.md</code>가 실효 주소와 출처를 출력 채널 첫 줄과 상태바 툴팁에 남기는 이유로 같은 내용을 적는다.</p>
   </div>
 </div>
 

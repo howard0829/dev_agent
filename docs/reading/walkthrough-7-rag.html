@@ -290,18 +290,22 @@ if problem:
   <span class="where">deepassist/tools/knowledge.py <span class="sym">· _rag_lock · _call_sync · _call</span></span>
 <pre><code>_rag_lock = threading.Lock()
 
-def _call_sync(fn_name, **kwargs):
+def _call_sync(fn_name, key_source="", **kwargs):
     mod, err = _rag()                       # ← 락 밖 (import는 파이썬이 직렬화한다)
     …
+    key = kwargs.get("api_key") or ""
     try:
         with _rag_lock:                     # ← 전역 캐시/모델을 만지는 구간만 직렬화
             output = fn(**kwargs)
     except Exception as e:
-        logger.warning("knowledge.%s 오류: %s", fn_name, e)
+        logger.warning("knowledge.%s 오류(키 출처=%s): %s", fn_name, key_source or "(없음)", _scrub(str(e), key))
         return _text(f"[knowledge] {fn_name} 오류: {e}")
-    # ⚠ 락 **밖**에서 잰다 — 로깅까지 직렬화 구간에 넣을 이유가 없다(다른 검색이 줄선다).
+    error = getattr(output, "error", None)  # 실패를 문자열로 돌려주는 경로(임베딩 401 등)
+    if error:
+        logger.warning("knowledge.%s 실패(키 출처=%s): %s", fn_name, key_source or "(없음)", _scrub(str(error), key))
+    # 락 **밖**에서 잰다 — 로깅까지 직렬화 구간에 넣을 이유가 없다(다른 검색이 줄선다).
     note_tool_output_size(f"rag.{fn_name}", len(output), str(kwargs.get("query", ""))[:80])
-    return _text(output)
+    return _text(str(output))
 
 async def _call(fn_name, **kwargs):
     return await asyncio.to_thread(_call_sync, fn_name, **kwargs)</code></pre>
@@ -319,6 +323,10 @@ async def _call(fn_name, **kwargs):
     <p>lock의 범위는 좁다. 비용이 큰 lazy import는 lock 밖에 두었고, 결과 크기 관측(<code>note_tool_output_size</code>)도 lock 밖이다.
     import까지 lock으로 묶으면 첫 호출이 끝날 때까지 뒤따르는 요청이 모두 기다린다.
     보호가 필요한 구간(<code>rag/</code>의 전역 캐시를 만지는 호출)만 감싼다.</p>
+
+    <p>실패 로그에는 키의 출처(<code>key_source</code>: <code>client</code>/<code>gateway</code>)를 붙이고 키 원문은 <code>_scrub</code>으로 지운다.
+    실패는 예외로도, 문자열 반환의 <code>error</code> 속성으로도 온다(<code>rag.search.SearchText</code>). 임베딩 401은 뒤의 경로라,
+    예외만 보던 때는 키 출처가 로그에 한 번도 남지 않았다(2026-10-23, <code>_call_sync</code> docstring).</p>
   </div>
 </div>
 

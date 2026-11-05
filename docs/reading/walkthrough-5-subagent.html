@@ -82,7 +82,7 @@ _SUBAGENT_READ_TOOLS = ("TaskOutput", "TaskGet", "AgentOutput")</code></pre>
     allowed += list(_SUBAGENT_TOOL_NAMES) + list(_SUBAGENT_HARVEST_TOOLS)
 else:
     disabled_builtins += list(_SUBAGENT_TOOL_NAMES) + list(_SUBAGENT_HARVEST_TOOLS)</code></pre>
-    <p>주석은 “반드시 둘을 함께 승인한다.”라고 적는다.
+    <p><code>subagent.py</code>의 상수 머리말은 “스폰 도구만 승인하면 결과를 회수할 수 없다.”라고 적는다.
     <code>+</code>로 두 목록을 잇는 이 한 줄이 여러 revision에 걸쳐 재발한 장애의 결론이다.</p>
   </div>
 </div>
@@ -175,8 +175,8 @@ else:
   <code>installed_sdk_version()</code>이 <code>importlib.metadata</code>로 설치본의 배포판 버전을 읽는다(SDK를 import하지 않으므로 미설치여도 부팅은 계속된다).</p>
   <p><code>main.py</code>의 lifespan이 기동 시 <code>sdk_version_warning()</code>을 평가하여 하한 미달이면 WARNING, 충족이면
   “claude-agent-sdk … (서브에이전트 완료 알림 경로 전제 충족)”을 INFO로 남기고, 값을 <code>app.state.sdk_version</code>에 두어
-  <code>/api/health</code>가 그대로 돌려준다. <code>requirements.txt</code>의 <code>claude-agent-sdk&gt;=0.2.160</code>과 코드 상수는 한 세트이며,
-  <code>tests/test_sdk_version_gate.py</code>의 <code>test_requirements_floor_meets_the_code_constant</code>가 하한이 권고 아래로 내려가지 않음을 고정한다.
+  <code>/api/health</code>가 그대로 돌려준다. <code>requirements.txt</code>의 고정 버전(<code>claude-agent-sdk==0.2.174</code> — 하한이 아니라 정확한 고정이다)과 코드 상수는 한 세트이며,
+  <code>tests/test_sdk_version_gate.py</code>의 <code>test_requirements_floor_meets_the_code_constant</code>가 고정 버전이 권고 아래로 내려가지 않음을 고정한다.
   붙어 있는 서버가 이 전제를 만족하는지는 기동 로그나 <code>/api/health</code>의 <code>sdk_version</code>으로 확인한다.</p>
 </div>
 
@@ -376,6 +376,8 @@ async def _end_gate(session, *, idle_seconds=0.0):
 # run() — ResultMessage payload를 받았을 때
 if rp is not None:
     if saw_result:
+        if rp.get("failed") or not (rp.get("response") or "").strip():
+            continue                         #    후속이 오류·빈 응답이면 직전 답변을 유지한다
         result_payload = rp                  # ★ 두 번째 이후 ResultMessage = 알림에 깨어난 AI의 후속 답변
         continue                             #    → 이것이 최종 답변이 된다
     result_payload, saw_result = rp, True
@@ -393,7 +395,8 @@ if rp is not None:
     notification 뒤 3분 동안 아무 메시지도 없으면 후속 응답이 없는 것으로 보고 대기를 끝낸다.</p>
     <p>두 번째 요점은 후속 <code>ResultMessage</code>로 최종 응답을 교체한다는 것이다. 종전 코드는 이를
     뒤늦게 온 서브에이전트 산출물로 오인하여 따로 모았으나, 실제로는 메인 에이전트가 산출물을 이미 종합한 응답이다.
-    텍스트는 이미 화면으로 보낸 상태이고, 화면은 <code>agent_complete.response</code>가 마지막 발화와 같으면 중복 표시하지 않는다(8편).</p>
+    텍스트는 이미 화면으로 보낸 상태이고, 화면은 <code>agent_complete.response</code>가 마지막 발화와 같으면 중복 표시하지 않는다(8편).
+    단, 후속 <code>ResultMessage</code>가 오류(<code>failed</code>)이거나 본문이 비었으면 교체하지 않고 직전 답변을 유지한다.</p>
     <p>대기 상태는 사용자에게도 알린다. 설명 없이 수 분을 기다리게 하지 않기 위해서이다.</p>
   </div>
   <div class="box why">
@@ -487,7 +490,7 @@ elif session.collected_outputs:
         logger.info("서브에이전트 산출물 확보: %s …", info["name"], …)
     else:
         logger.warning("서브에이전트가 완료했으나 ToolResult 본문이 비었다 …")</code></pre>
-  <p>주석은 이 시사점을 별표와 함께 “산출물 본문을 버리지 않는다.”로 적는다. notification으로 끝났으면 <code>summary</code>(서브에이전트의 최종 발화)가,
+  <p>함수 본문 주석(2026-10-19 제거)은 이 시사점을 별표와 함께 “산출물 본문을 버리지 않는다.”로 적었다. notification으로 끝났으면 <code>summary</code>(서브에이전트의 최종 발화)가,
   도구 결과로 끝났으면 그 본문이 산출물이다.</p>
   <p><code>done</code>일 때만 모은다. ack, 실패, 미완은 본문이 없거나 실패 메시지라 응답에 넣으면 안 된다.</p>
 </div>
@@ -521,7 +524,7 @@ elif session.collected_outputs:
   </div>
   <div class="box warn">
     <b><code>hasattr</code>과 bool 판정의 차이에서 비롯되는 버그</b>
-    <p>주석의 경고: “<code>getattr(..., None)</code>의 참/거짓으로 갈리면 안 된다.”</p>
+    <p>함수 본문 주석(2026-10-19 제거)의 경고였다: “<code>getattr(..., None)</code>의 참/거짓으로 갈리면 안 된다.”</p>
     <p>내용이 빈 텍스트 블록은 거짓으로 평가된다. 그러면 텍스트가 아닌 것으로
     판정되어 마지막 줄로 내려가고, <code>&lt;TextBlock object at 0x7f…&gt;</code> 같은
     내부 표현이 사용자 응답에 그대로 들어간다.</p>
@@ -566,7 +569,7 @@ results, discovered = await asyncio.to_thread(_read_all)     # 이벤트 루프�
   <div class="box risk">
     <b>금지: 폴더를 뒤져 최신 파일을 고르는 방식</b>
     <p>식별자를 모를 때 폴더에서 최근 파일을 가져오는 방식은 허용되지 않는다.</p>
-    <p>서버의 그 폴더에는 다른 사용자들의 transcript가 함께 있다(3편의 공유 작업 디렉토리).
+    <p>서버의 그 폴더에는 다른 사용자들의 transcript가 함께 있다(3편 <code>_build_options</code>의 <code>cwd</code>, 즉 <code>AGENT_CWD</code>는 모든 세션이 공유하는 고정 경로이다 — <code>deepassist/ws/CLAUDE.md</code>).
     시간순으로 고르면 다른 사용자의 대화가 산출물로 이 사용자에게 표시된다.</p>
     <p>그래서 이 세션의 파일 안에서 참조된 식별자만(그리고 이 세션의 디렉토리 아래에 있는 것만) 인정한다. 주석은 그 이유를
     “우리 파일 안에서 참조된 id는 정의상 우리 세션(또는 그 서브에이전트)의 것이다.”로 적는다.</p>
@@ -611,7 +614,7 @@ else:
     merged = block                               # 예고문이면 버린다</code></pre>
     <p>모델의 원래 응답이 300자 이상이면 실질 응답으로 보아 앞에 두고,
     그보다 짧으면 예고문으로 보아 버린다.</p>
-    <p>300자는 추정이 아니라 실측값이다. 주석은 “74자 예고문 / 7,923자 실답변 둘 다 존재”라고 적는다.
+    <p>300자는 추정이 아니라 실측값이다. <code>turn_summary.py</code>의 상수 머리말은 실측 사례로 “74자 예고문”을 든다(함수 본문 주석에는 “7,923자 실답변”도 함께 적혀 있었다, 2026-10-19 제거).
     이 상수는 아래 turn 요약 판정과 같은 값을 공유한다(두 곳에 따로 정의하지 않는다).</p>
   </div>
 </div>
@@ -650,7 +653,7 @@ else:
           <td><code>background-ack</code>(ack)를 센 결과 spawn만 한 turn에서 오히려 경고가 나지 않았다</td></tr>
       </tbody>
     </table>
-    <p>주석에는 “조건은 빼지 말고 더하기.”라는 규칙도 있다.</p>
+    <p>모듈 docstring에는 “조건은 빼지 말고 더하기.”라는 규칙도 있다(상세는 관측 문서 §11).</p>
   </div>
 </div>
 
@@ -681,8 +684,8 @@ elif barren and not stopped:
   실측에서 18자의 인사 응답과 25자의 예고문이 같은 경고를 냈고,
   두 분포가 겹치므로 길이로는 둘을 가를 수 없다.</p>
   <p>구분 기준을 길이에서 모델의 작업 개시 여부로 바꾸었다.</p>
-  <p>기각한 대안도 주석에 있다. “답변 문구를 정규식으로 판별하는 안은 기각했다”,
-  “말버릇과 언어(한/영)에 거는 판정은 모델이 바뀌면 조용히 낡는다.”
+  <p>기각한 대안도 기록되어 있다(<a href="../observability/turn-summary-barren.html">관측 · turn 요약</a>, <code>memory/trouble_shootings/orchestration.md</code>).
+  예고 문구를 정규식으로 판별하는 안은 기각했고, 말버릇과 언어(한/영)에 거는 판정은 모델이 바뀌면 조용히 낡는다.
   텍스트 매칭 대신 구조적 신호를 쓴다는 원칙이다.</p>
 </div>
 

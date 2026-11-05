@@ -175,6 +175,10 @@ init_payload["skills"] = [m.wire() for m in self.skills.snapshot()]   # / 팝업
 init_payload["config"]["user_skills"] = session.user_skills is not None  # 내 스킬을 받는가(운영자가 켰을 때만)
 if session.user_skills is not None:
     init_payload["config"]["user_skill_limits"] = {…}                     # 크기·개수 상한(클라 미리 검사용)
+steer_on = _steer.steer_supported()               # 실행 중 추가 지시를 받는가(설치 SDK·노브)
+if steer_on:
+    init_payload["config"]["steer"] = True
+    init_payload["config"]["steer_limits"] = _steer.steer_limits()
 await bridge.send(MT.SESSION_INIT, init_payload)
 
 session.identity = identity
@@ -192,7 +196,8 @@ self.registry.attach(session.id, _evict, identity.get("emp_no", ""))   # 세션 
     <code>config.user_skills</code>는 이 서버가 사용자 PC의 스킬(내 스킬)을 받는가를 알린다. 참일 때만 클라가
     <code>skills_sync</code>로 SKILL.md 전체 집합을 보낸다 — 광고를 보고 보내는 것은 구 서버가 모르는 타입을 조용히 버리기
     때문이다(보내고 결과를 기다리는 일이 생기지 않게).
-    <code>transcript</code>는 세션 기록을 클라이언트 PC에 보존하는 기능(동기화·복원)의 광고이다. 노브가 꺼져 있으면 키 자체가 없다.</p>
+    <code>transcript</code>는 세션 기록을 클라이언트 PC에 보존하는 기능(동기화·복원)의 광고이다. 노브가 꺼져 있으면 키 자체가 없다.
+    <code>config.steer</code>는 실행 중 추가 지시(<code>user_steer</code>)의 광고이다. 수신 loop도 같은 판정값 <code>steer_on</code>으로 받을지를 정하므로 광고와 수신이 어긋나지 않는다.</p>
     <p>마지막 줄의 <code>registry</code>(<code>ws/registry.py</code>의 <code>SessionRegistry</code>, <code>app.state</code> 소유)는
     대화 복원을 위한 세션 등록부이다. 다른 연결이 이 연결의 대화를 복원해 이어받으면 서버는 이 연결을 <code>close(4409)</code>로
     닫는다(퇴거). 퇴거는 같은 사번의 연결끼리만 일어난다. 설계: <code>docs/design/client-owned-transcript.html</code>.</p>
@@ -241,7 +246,7 @@ self.registry.attach(session.id, _evict, identity.get("emp_no", ""))   # 세션 
     ① <code>to_thread</code>: 파일 읽기가 모든 사용자의 처리를 멈추지 않게 한다.
     ② <code>wait_for</code>: 응답 없는 네트워크 드라이브라도 제한 시간 안에 읽기를 끊는다.
     ③ <code>except Exception</code> + <code>exc_info=True</code>: 어떤 예외가 나도 접속은 성립시키되 오류 전문은 로그에 남긴다.</p>
-    <p>주석은 “이것은 우회가 아니다”라고 적고 남은 한계도 함께 적었다
+    <p>docstring은 “이것은 우회가 아니다”라고 적고 남은 한계도 함께 적었다
     (“<code>to_thread</code>는 취소해도 스레드는 계속 매달려 있다”). 문제를 숨긴 것이 아니라 영향 범위를 줄인 것이고,
     그 사실을 숨기지 않았다.</p>
   </div>
@@ -521,8 +526,8 @@ private flushUnsent(): void {                        // 재연결 직후 onopen�
     같은 정체가 매초 반복돼도 로그가 불어나지 않게 한다.</p>
   </div>
   <div class="box ok">
-    <b>주석의 마지막 문장</b>
-    <p>주석은 “이 태스크는 원인을 고치지 않는다. 다중 클라 문제는 단일 클라 테스트를 100% 통과하므로, 판별 수단이 없으면 다음 사고에서도 또 추측만 하게 된다”고 적고,
+    <b>docstring의 경고</b>
+    <p>docstring은 “이 태스크는 원인을 고치지 않는다. 다중 클라 문제는 단일 클라 테스트를 100% 통과하므로, 판별 수단이 없으면 다음 사고에서도 또 추측만 하게 된다”고 적고,
     이 장치가 그 상황을 막기 위한 계측임을 밝힌다.</p>
     <p>문제를 고치는 코드가 아니라 관측 가능하게 하는 코드를 의도적으로 넣었다는 선언이다.</p>
   </div>

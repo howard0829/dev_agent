@@ -129,7 +129,7 @@ def build_delegated_server(session):
     이후 에이전트가 도구를 부르면 요청을 보낼 사용자가 자동으로 정해진다.</p>
     <p><code>_handler.__name__ = spec.mcp_name</code>은 함수 이름을 다시 붙이는 구문이다.
     생략하면 위임 도구 전체가 <code>_handler</code>라는 같은 이름을 가져 로그에서 구분되지 않는다.</p>
-    <p class="muted">이 주석은 2026-10-09까지 “6개가 모두”라고 적혀 있었다. 도구가 6개이던 시점의 수치이고, 웹 도구 2종이 더해져 현재는 8개이다(<code>registry.DELEGATED</code>). 코드 주석도 시간이 지나면 실제와 어긋나므로 수치가 의심스러우면 직접 센다.</p>
+    <p class="muted">이 자리의 함수 본문 주석(2026-10-19 제거)은 2026-10-09까지 “6개가 모두”라고 적혀 있었다. 도구가 6개이던 시점의 수치이고, 웹 도구 2종이 더해져 현재는 8개이다(<code>registry.DELEGATED</code>). 코드 주석도 시간이 지나면 실제와 어긋나므로 수치가 의심스러우면 직접 센다.</p>
     <p>마지막 줄의 <code>tool(...)(...)</code>은 decorator를 직접 적용한 형태이다.
     보통은 함수 위에 <code>@tool(...)</code>을 쓰지만, 여기서는 목록을 돌며 동적으로 만들어야 하므로
     함수처럼 부른다. <code>@A</code>와 <code>f = A(f)</code>는 같은 뜻이다.</p>
@@ -440,7 +440,7 @@ private async read(args: { file_path: string; … }) {
   <div class="say">
     <p><code>fs.stat</code>·<code>fs.readFile</code>은 파일 시스템을 직접 다루는 함수이다.
     이 코드는 사용자 PC에서 돌므로 여기서 읽는 것은 그 사용자의 실제 파일이다.</p>
-    <p>이 파일은 2,400줄에 가까운 분량으로 DeepAssist에서 가장 길다. 실제 파일 시스템 환경에 예외 상황이 많기 때문이다.
+    <p>이 파일은 2,200줄 남짓으로 확장의 TypeScript 소스에서 가장 길다. 실제 파일 시스템 환경에 예외 상황이 많기 때문이다.
     한국어 Windows의 CP949 인코딩, 200MB 크기의 파일, 네트워크 드라이브, 심볼릭 링크,
     Windows와 Linux의 경로 차이를 모두 이 파일이 처리한다.</p>
   </div>
@@ -523,6 +523,8 @@ private async read(args: { file_path: string; … }) {
     if not _looks_like_missing(output):      # "파일을 찾을 수 없습니다" 류인가?
         return ""
     key = _path_key(mcp_name, args)          # 어느 경로를 두드렸나
+    if not key:
+        return ""
     count = session.turn_failed_paths.get(key, 0) + 1
     session.turn_failed_paths[key] = count
     if count &lt; _MISSING_REPEAT_THRESHOLD:    # 1회는 정상적인 탐색이므로 그냥 둔다
