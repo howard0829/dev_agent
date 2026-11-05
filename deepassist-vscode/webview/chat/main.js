@@ -1611,6 +1611,31 @@
         chatMessages.scrollTop = chatMessages.scrollHeight;
     }
 
+    /**
+     * 맨 아래에 붙어 있던 목록은 **보이는 높이가 바뀐 뒤에도** 맨 아래에 붙어 있게 한다.
+     *
+     * 목록 주변(위의 진행 패널·서브에이전트 패널, 아래의 실행 중 상태 줄 `#turn-status`)이 나타나거나 커지면 목록의
+     * 높이가 줄지만 `scrollTop`은 그대로라 맨 아래가 가려진다. `beginTurn`은 내 메시지를 붙이고 `scrollToBottom()`한
+     * **뒤에** 패널과 상태 줄을 띄우므로, 보낸 직후 그 메시지가 잘려 보였다(2026-11-05 code-server 실측 — 에이전트
+     * 모드에서 154px 가려짐 · 내 메시지 136px 잘림. 진행 패널 몫은 그 전부터 있던 결함이고 상태 줄이 같은 경로로 더했다).
+     * 표시 요소마다 스크롤을 다시 맞추면 새 표면이 생길 때마다 빠뜨리므로 **목록의 크기 변화 하나**에 건다.
+     *
+     * ⚠ "맨 아래였는가"는 **바뀌기 전 높이**(`lastHeight`)로 판정한다. `scroll` 이벤트로 상태를 들고 있으면 안 된다 —
+     *   `scrollToBottom()`이 만든 스크롤의 이벤트는 다음 렌더링 단계, 즉 높이가 줄어든 **뒤에** 처리되어 "맨 아래가
+     *   아니다"로 읽히고, 그 값을 본 관찰자는 아무것도 하지 않았다(같은 날 실측: 첫 구현이 그래서 154px을 그대로 남겼다).
+     * 사용자가 위로 올려 읽는 중이면 건드리지 않는다. `ResizeObserver`가 없는 환경(jsdom)에서는 무동작.
+     */
+    function pinBottomOnResize() {
+        if (typeof ResizeObserver !== 'function') return;
+        let lastHeight = chatMessages.clientHeight;
+        new ResizeObserver(() => {
+            const wasAtBottom = chatMessages.scrollHeight - chatMessages.scrollTop - lastHeight < 8;
+            lastHeight = chatMessages.clientHeight;
+            if (wasAtBottom) chatMessages.scrollTop = chatMessages.scrollHeight;
+        }).observe(chatMessages);
+    }
+    pinBottomOnResize();
+
     // ── 입력 처리 ──
 
     /**

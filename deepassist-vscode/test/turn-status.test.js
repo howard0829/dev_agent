@@ -264,3 +264,60 @@ test('턴 끝: 열린 턴을 재생한 탭은 상태 줄이 실제 시작 시각
     assert.strictEqual(statusLabel(h), 'Bash 실행 중 — make all');
     assert.strictEqual(h.$('#turn-status .ts-elapsed').textContent, '5:00', '0초부터 다시 세면 안 된다');
 });
+
+// ── 부작용: 목록의 높이가 줄어도 맨 아래가 가려지지 않는다 ──
+
+/**
+ * 가짜 ResizeObserver를 단 탭. 목록 크기는 jsdom에 레이아웃이 없어 손으로 정한다.
+ * 회귀 고정(2026-11-05 code-server 실측): 보낸 직후 진행 패널·상태 줄이 나타나 목록 높이가 줄었는데 scrollTop은
+ * 그대로라 맨 아래 154px이 가려지고 방금 보낸 메시지가 136px 잘렸다.
+ */
+function openTabWithResize() {
+    const ro = {};
+    const h = loadChat({
+        realProgress: true,
+        setup: (w) => {
+            w.ResizeObserver = class {
+                constructor(fn) { ro.fire = fn; }
+                observe(el) { ro.target = el; }
+            };
+        },
+    });
+    opened.push(h);
+    const cm = h.$('#chat-messages');
+    const box = { height: 400, content: 1000 };
+    Object.defineProperty(cm, 'clientHeight', { get: () => box.height });
+    Object.defineProperty(cm, 'scrollHeight', { get: () => box.content });
+    const scrollTo = (top) => { cm.scrollTop = top; };
+    ro.fire();                                     // 브라우저는 observe() 직후 한 번 알린다 — 지금 높이를 기억한다
+    return { h, ro, cm, box, scrollTo };
+}
+
+test('목록: 맨 아래를 보던 중 주변이 나타나 높이가 줄면 맨 아래로 다시 붙는다', () => {
+    const { ro, cm, box, scrollTo } = openTabWithResize();
+    assert.strictEqual(ro.target, cm, '목록의 크기 변화를 지켜봐야 한다');
+    scrollTo(600);                                 // 1000 - 400: 맨 아래
+    box.height = 300;                              // 진행 패널·상태 줄이 나타났다
+    ro.fire();
+    assert.strictEqual(cm.scrollTop, box.content, '맨 아래가 가려진 채 남으면 방금 보낸 메시지가 잘려 보인다');
+});
+
+test('목록: 맨 아래로 스크롤한 직후 높이가 줄어도 붙는다 — 스크롤 이벤트가 늦게 처리돼도 판정이 흔들리지 않는다', () => {
+    // beginTurn의 순서 그대로: 내 메시지가 붙고(content↑) scrollToBottom → 진행 패널·상태 줄이 나타나 높이↓ → 관찰자.
+    // 실측(2026-11-05)에서 scroll 이벤트는 높이가 줄어든 뒤에 처리됐다 — 그 이벤트로 상태를 들면 "맨 아래 아님"이 된다.
+    const { h, ro, cm, box } = openTabWithResize();
+    box.content = 1048;
+    cm.scrollTop = box.content - box.height;
+    box.height = 254;
+    cm.dispatchEvent(new h.window.Event('scroll'));
+    ro.fire();
+    assert.strictEqual(cm.scrollTop, box.content);
+});
+
+test('목록: 위로 올려 읽는 중이면 높이가 바뀌어도 읽던 자리를 뺏지 않는다', () => {
+    const { ro, cm, box, scrollTo } = openTabWithResize();
+    scrollTo(120);                                 // 사용자가 위로 올렸다
+    box.height = 300;
+    ro.fire();
+    assert.strictEqual(cm.scrollTop, 120);
+});
