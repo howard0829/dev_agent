@@ -78,6 +78,9 @@ function look(h) {
         agentsVisible,
         agents: agentsVisible ? h.$('#agents-panel').innerHTML : null,
         agentsCount: agentsVisible ? h.$('#agents-count').textContent : null,
+        statusHidden: h.$('#turn-status').hidden,
+        statusLabel: h.$('#turn-status .ts-label').textContent,
+        statusElapsed: h.$('#turn-status .ts-elapsed').textContent,
     };
 }
 
@@ -211,9 +214,11 @@ test('여러 턴: 끊긴 턴 · 되돌린 파일 · 턴 밖의 오류까지 같�
     assert.strictEqual(count(a, '.modified-file-card.reverted'), 1);
     const order = a.$$('#chat-messages > *').map((e) => e.className.split(' ').slice(0, 2).join('.'));
     assert.deepStrictEqual(order, [
-        'message.error', 'message.user', 'message.agent', 'message.status',
-        'message.user', 'message.agent',
+        'message.error', 'message.user', 'message.agent', 'turn-end', 'message.status',
+        'message.user', 'message.agent', 'turn-end',
     ]);
+    assert.deepStrictEqual(a.$$('.turn-end').map((e) => e.dataset.outcome), ['interrupted', 'done'],
+        '끊긴 턴과 정상 턴의 끝이 구별돼야 한다');
 
     const b = openTab();
     b.send('transcript_replay', buf.snapshot());
@@ -439,13 +444,11 @@ test('열린 턴: 거절된 둘째 입력은 턴을 다시 시작하지 않는�
     const b = openTab(T0 + 60 * 1000);
     b.send('transcript_replay', buf.at(T0 + 60 * 1000).snapshot());
     assert.strictEqual(count(b, '.message.user'), 2);
-    assert.strictEqual(b.$('#progress-panel [data-role="elapsed"]').textContent, '1:00');
-    // 패널을 다시 시작하면 그때까지 센 호출 수가 0으로 돌아간다.
-    const metrics = Object.fromEntries(b.$$('#progress-panel .metric-card').map((card) => [
-        card.querySelector('.m-label').textContent,
-        card.querySelector('.m-value').textContent,
-    ]));
-    assert.strictEqual(metrics['도구'], '1', '둘째 입력이 패널을 초기화했다');
+    // 둘째 입력이 턴을 다시 시작하면 패널과 상태 줄이 0초부터 다시 센다.
+    assert.strictEqual(b.$('#progress-panel [data-role="elapsed"]').textContent, '1:00',
+        '둘째 입력이 패널을 초기화했다');
+    assert.strictEqual(b.$('#turn-status .ts-elapsed').textContent, '1:00',
+        '둘째 입력이 상태 줄을 초기화했다');
 });
 
 // ── 응답 요청 ──

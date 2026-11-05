@@ -154,18 +154,15 @@ test('진행 패널: 1초 타이머는 경과 시간만 고쳐 쓴다', () => {
     const tick = h.timers.find((t) => t.ms === 1000);
     assert.ok(tick, '1초 갱신 타이머가 없다');
 
-    pt.onStatus({ message: 'LLM 응답 대기', activity: 'thinking' });
+    pt.setActivity({ icon: '🔧', label: 'Read 실행 중 — a.py' });
     const avatar = h.$('.agent-avatar');          // pulseGlow 2s
-    const dot = h.$('.thinking-dots span');       // bounceDot 1.2s
-    assert.ok(avatar && dot, '전제: 애니메이션 요소가 그려져 있다');
+    assert.ok(avatar, '전제: 애니메이션 요소가 그려져 있다');
 
     pt.state.startTime -= 65_000;                 // 65초 전에 시작한 것으로
     tick.fn();                                    // 타이머 1회 발화
 
     assert.strictEqual(h.$('.agent-avatar'), avatar,
         '매초 아바타를 다시 만들면 pulseGlow(2s)가 절반만 반복된다');
-    assert.strictEqual(h.$('.thinking-dots span'), dot,
-        '매초 점을 다시 만들면 bounceDot(1.2s)이 매초 처음으로 튄다');
     assert.equal(h.$('[data-role="elapsed"]').textContent, '1:05', '경과 시간은 갱신돼야 한다');
 });
 

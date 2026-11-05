@@ -62,7 +62,7 @@ function loadChat(opts = {}) {
         onStatus() {} onPhaseEnter() {} onPhaseExit() {} onProgress() {}
         onToolCall(p) { trackerCalls.push(['onToolCall', p]); }
         onAgentText(p) { trackerCalls.push(['onAgentText', p]); }
-        incrementLlmCount() {}
+        setActivity() {}
     }
     class StubAgents {
         reset() {}
@@ -72,12 +72,22 @@ function loadChat(opts = {}) {
         onActivity(p) { trackerCalls.push(['onActivity', p]); }
         render() {}
     }
+    class StubTurnStatus {
+        constructor() { this.running = false; }
+        start() { this.running = true; }
+        stop() { this.running = false; }
+        onToolStart() {} onToolEnd() {} onAgentActivity() {} onText() {} onStatus() {}
+    }
     if (opts.realProgress) {
         window.setInterval = () => 0;
         window.clearInterval = () => {};
         window.eval(fs.readFileSync(path.join(CHAT, 'progress.js'), 'utf8'));
     } else {
-        window.GtasProgress = { ProgressTracker: StubTracker, AgentsTracker: StubAgents };
+        window.eval(fs.readFileSync(path.join(CHAT, 'progress.js'), 'utf8'));
+        window.GtasProgress = {
+            ...window.GtasProgress,
+            ProgressTracker: StubTracker, AgentsTracker: StubAgents, TurnStatus: StubTurnStatus,
+        };
     }
     window.GtasDiff = { render: () => '' };
 

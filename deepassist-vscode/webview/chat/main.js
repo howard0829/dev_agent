@@ -10,7 +10,7 @@
     'use strict';
 
     const vscode = acquireVsCodeApi();
-    const { ProgressTracker, AgentsTracker } = window.GtasProgress;
+    const { ProgressTracker, AgentsTracker, TurnStatus, formatDuration } = window.GtasProgress;
     const { render: mdRender, escapeHtml } = window.GtasMarkdown;
 
     /** 마크다운을 컨테이너에 렌더한다.
@@ -36,6 +36,14 @@
     const tracker = new ProgressTracker(progressContainer);
     // 실행 중 서브에이전트 라이브 패널(서버 agent_activity 관측 뷰).
     const agentsTracker = new AgentsTracker($('agents-panel'));
+    // 입력창 위 상태 줄 — "지금 무엇을 하는가"의 단일 판단. 진행 패널 아바타는 그 판단을 받아 그린다.
+    const turnStatus = new TurnStatus($('turn-status'), (activity) => tracker.setActivity(activity));
+    /**
+     * 이 턴이 시작한 시각과 오류 프레임을 받았는가 — 턴 끝 표시 줄(`appendTurnEnd`)의 재료.
+     * `beginTurn`이 **재생 모드와 무관하게** 세운다(끝난 턴의 재생에도 걸린 시간을 적어야 한다).
+     */
+    let turnStartedAt = null;
+    let turnErrored = false;
 
     let apps = [];
     let currentApp = '';
@@ -137,6 +145,7 @@
                 handleContinueOffer(msg.payload);
                 break;
             case 'error':
+                if (!msg.payload || msg.payload.code !== 'busy') turnErrored = true;
                 appendErrorCard(msg.payload || {});
                 break;
             case 'status_update':
@@ -144,6 +153,7 @@
                     appendStatusLine(msg.payload.message);
                 }
                 feedPanel(() => tracker.onStatus(msg.payload));
+                feedPanel(() => turnStatus.onStatus(msg.payload));
                 break;
             case 'phase_enter':
                 feedPanel(() => tracker.onPhaseEnter(msg.payload));
@@ -156,9 +166,11 @@
                 break;
             case 'tool_call_start':
                 handleToolCallStart(msg.payload);
+                feedPanel(() => turnStatus.onToolStart(msg.payload));
                 break;
             case 'tool_call_update':
                 feedPanel((at) => tracker.onToolCall(msg.payload, at));
+                feedPanel(() => turnStatus.onToolEnd(msg.payload));
                 if (!handleToolCallEnd(msg.payload)) {
                     toolCallBuffer.push(msg.payload);
                 }
@@ -168,12 +180,14 @@
                 break;
             case 'agent_text':
                 handleAgentText(msg.payload);
+                feedPanel(() => turnStatus.onText(msg.payload));
                 if (msg.payload && msg.payload.is_final) {
                     feedPanel(() => tracker.onAgentText(msg.payload));
                 }
                 break;
             case 'agent_activity':
                 feedPanel((at) => agentsTracker.onActivity(msg.payload, at));
+                feedPanel(() => turnStatus.onAgentActivity(msg.payload));
                 if (msg.payload && msg.payload.event === 'end') {
                     appendSubagentSummary(msg.payload);
                 }
@@ -775,6 +789,7 @@
             collapseReasoning();
             el.removeAttribute('id');
         }
+        appendTurnEnd(payload.stopped ? 'stopped' : (turnErrored ? 'error' : 'done'));
         finalizeSteers(payload.steers);
         closeOpenSteers(payload.stopped ? 'stopped' : 'turn_ending', false);
         toolCallBuffer = [];
@@ -794,6 +809,7 @@
      */
     function restoreIdleState() {
         turnRunning = false;
+        turnStatus.stop();
         turnMode = null;
         turnSteerCount = 0;
         $('send-btn').classList.remove('hidden');
@@ -844,10 +860,55 @@
         tracker.hide();
         agentsTracker.hide();
         restoreIdleState();
+        appendTurnEnd('interrupted');
         appendStatusLine(`⚠ ${reason} — 진행 중이던 턴이 중단되었습니다`
             + `${n ? ` (실행 중이던 도구 ${n}건 포함)` : ''}`
             + `${pending ? `, 대기 중이던 승인/확인 ${pending}건도 무효가 되었습니다` : ''}`
             + `. 재연결된 뒤 다시 요청하세요.`);
+    }
+
+    const TURN_END = {
+        done: { icon: '✓', text: '완료' },
+        stopped: { icon: '⏹', text: '중지됨' },
+        error: { icon: '⚠', text: '오류로 종료' },
+        interrupted: { icon: '✕', text: '중단됨 (연결 끊김)' },
+    };
+
+    /**
+     * 턴 끝 표시 줄 — **끝났다는 사실과 끝난 방식**을 대화에 남긴다(`✓ 완료 · 1분 23초`).
+     *
+     * 예전에는 턴이 끝나면 진행 표시가 사라지기만 해서, 사용자는 "무언가 없어졌다"로 종료를 짐작해야 했고
+     * 종합 경로의 "수집한 결과를 종합하는 중입니다…"가 끝난 뒤에도 마지막 줄로 남아 아직 일하는 것처럼 보였다
+     * (2026-11-05 code-server 실측). 부르는 곳은 둘 — `handleAgentComplete`(완료·중지·오류) · `markTurnInterrupted`(끊김).
+     *
+     * - `error`는 이 턴에 `busy`가 아닌 `error` 프레임을 받았다는 뜻이다. 서버가 턴 안에서 보내는 오류는 모두 그 턴을
+     *   끝내는 오류다(`orchestrator.run`의 오류 분기 — 직후 `finish_turn`).
+     * - 걸린 시간의 끝은 **이 항목이 도착한 시각**이다 — 재생이면 기록된 시각(`replayAt`), live면 지금.
+     *   시작 시각이 없으면(앞부분이 보관 한도로 잘린 재생) 시간을 적지 않는다.
+     */
+    function appendTurnEnd(outcome) {
+        const o = TURN_END[outcome] || TURN_END.done;
+        const row = document.createElement('div');
+        row.className = 'turn-end';
+        row.dataset.outcome = outcome;
+        const icon = document.createElement('span');
+        icon.className = 'te-icon';
+        icon.textContent = o.icon;
+        const text = document.createElement('span');
+        text.className = 'te-text';
+        text.textContent = o.text;
+        row.append(icon, text);
+        if (typeof turnStartedAt === 'number') {
+            const end = typeof replayAt === 'number' ? replayAt : Date.now();
+            const time = document.createElement('span');
+            time.className = 'te-time';
+            time.textContent = `· ${formatDuration(end - turnStartedAt)}`;
+            row.appendChild(time);
+        }
+        chatMessages.appendChild(row);
+        turnStartedAt = null;
+        turnErrored = false;
+        scrollToBottom();
     }
 
     // 답변 메시지 복사 (markdown 원본 + 렌더된 HTML 동시 클립보드 쓰기).
@@ -1454,6 +1515,8 @@
         tracker.hide();
         agentsTracker.hide();
         restoreIdleState();
+        turnStartedAt = null;
+        turnErrored = false;
     }
 
     // ── 리뷰 발견사항 ──
@@ -1562,6 +1625,8 @@
     function beginTurn(prompt, mode, at, auto, skill) {
         appendUserMessage(prompt, auto, skill);
         toolCallBuffer = [];
+        turnStartedAt = typeof at === 'number' ? at : Date.now();
+        turnErrored = false;
         if (replayMode === 'history') return;
         closePopup();
         $('skill-chip').classList.add('locked');
@@ -1585,6 +1650,7 @@
             tracker.hide();
             agentsTracker.hide();
         }
+        turnStatus.start(at);
     }
 
     /**

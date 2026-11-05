@@ -1,37 +1,23 @@
 /*
- * Progress UI — 8 시각 기능.
- * 원본 core/chat_ui.py의 render_progress() + _render_status_panel()를 포팅.
+ * 실행 중 표시 — 진행 패널(`ProgressTracker`) · 서브에이전트 패널(`AgentsTracker`) · 입력창 위 상태 줄(`TurnStatus`).
+ * 원본은 core/chat_ui.py의 render_progress() + _render_status_panel() 포팅이다.
  *
- * 입력 데이터 (서버가 status_update / progress_update / tool_call_update / agent_text로 push):
- *   - status_update.payload: {message, phase, activity, turn, max_turns}
- *   - progress_update.payload: {phases: [...], sub_tasks: [...]}
- *   - tool_call_update.payload: {tool_name, arguments, result_preview, duration}
- *   - agent_text.payload: {text, is_final}
+ * ⚠ **"지금 무엇을 하는가"는 `TurnStatus` 하나가 정한다** — 진행 패널의 아바타와 상태 줄은 그 결과를 받아 그리기만 한다.
+ *   근거는 **클라가 실제로 받은 프레임**뿐이다(`tool_call_start`/`update` · `agent_activity` · `agent_text`의 채널 ·
+ *   `status_update.message`). 서버가 보내지 않는 값(`activity`·`phase`·`turn`/`max_turns`·"LLM 응답 대기" 문구)을
+ *   기다리던 시절 패널은 실행 내내 "🤖 대기 중" · LLM 0 · 0/0을 그렸다(2026-11-05 code-server 실측) — 같은 이유로
+ *   도구·LLM 횟수 칸과 턴 진행 링을 걷어냈다. 경위: memory/trouble_shootings/vscode-client.md 2026-11-05.
+ *
+ * 입력 데이터:
+ *   - tool_call_start / tool_call_update: {call_id, tool_name, arguments, …}
+ *   - agent_activity: {event: start|progress|end, agent_id, …}
+ *   - agent_text: {text, channel: answer|reasoning, …}
+ *   - status_update: {message, ui_visible}
+ *   - progress_update: {phases, sub_tasks} — 지금 서버는 보내지 않는다(구 서버 호환으로 렌더만 남겨 둔다)
  */
 
 (function () {
     'use strict';
-
-    const ACTIVITY_MAP = {
-        analyzing:  ['🤔', '분석 중...'],
-        searching:  ['🔍', '검색 중...'],
-        coding:     ['⌨️', '코드 작성 중...'],
-        testing:    ['🧪', '검증 중...'],
-        thinking:   ['💭', '생각 중...'],
-        error:      ['😓', '오류 발생'],
-        stopped:    ['⏹️', '중지됨'],
-        done:       ['🎉', '완료!'],
-        idle:       ['🤖', '대기 중'],
-    };
-
-    const THINKING_MESSAGES = {
-        research:       '코드를 분석하고 있어요...',
-        synthesis:      '설계 전략을 수립하고 있어요...',
-        implementation: '코드를 작성하고 있어요...',
-        review:         '코드를 리뷰하고 있어요...',
-        debug:          '버그를 추적하고 있어요...',
-        default:        '생각하고 있어요...',
-    };
 
     const TOOL_ICONS = {
         Read: '📄', Write: '✏️', Edit: '✏️',
@@ -48,6 +34,208 @@
         pending: '⬜',
     };
 
+    /** 턴이 막 시작했거나 도구·텍스트 사이에 있을 때 — 모델이 다음 출력을 만드는 중이다. */
+    const DEFAULT_ACTIVITY = Object.freeze({ icon: '💭', label: '생각하는 중' });
+
+    /** 경과 시간 `m:ss` — 진행 패널과 상태 줄이 같은 규칙을 쓴다. */
+    function formatClock(ms) {
+        const total = Math.max(0, Math.floor((ms || 0) / 1000));
+        const mins = Math.floor(total / 60);
+        const secs = total % 60;
+        return `${mins}:${String(secs).padStart(2, '0')}`;
+    }
+
+    /** 걸린 시간 문장형 — 턴 끝 표시 줄(`main.js` `appendTurnEnd`)이 쓴다. */
+    function formatDuration(ms) {
+        const total = Math.max(0, Math.floor((ms || 0) / 1000));
+        if (total < 60) return `${total}초`;
+        const h = Math.floor(total / 3600);
+        const m = Math.floor((total % 3600) / 60);
+        const sec = total % 60;
+        if (h > 0) return m ? `${h}시간 ${m}분` : `${h}시간`;
+        return sec ? `${m}분 ${sec}초` : `${m}분`;
+    }
+
+    /**
+     * 도구 인자에서 "무엇에 대해"를 한 토막 뽑는다. 경로는 마지막 조각만 —
+     * 서버는 클라 OS를 가정하지 않으므로 `/`와 `\`를 모두 구분자로 본다(`C:\work\a.py` · `/home/a.py`).
+     */
+    function toolTarget(args) {
+        const a = args || {};
+        const path = a.file_path || a.path || a.notebook_path;
+        if (path) {
+            const parts = String(path).split(/[\\/]/).filter(Boolean);
+            return parts.length ? parts[parts.length - 1] : String(path);
+        }
+        const one = a.pattern || a.command || a.url || a.query || a.description || '';
+        return String(one).replace(/\s+/g, ' ').trim().slice(0, 60);
+    }
+
+    /**
+     * 이 턴이 **지금 무엇을 하고 있는가** — 입력창 위 상태 줄을 그리고, 같은 판단을 진행 패널 아바타에 넘긴다.
+     *
+     * 판단 순서(위가 이긴다):
+     *   ① 실행 중인 서브에이전트가 있으면 "서브에이전트 N개 실행 중"(그 안에서 도는 도구 수를 덧붙인다)
+     *   ② 실행 중인 도구가 하나면 "<도구> 실행 중 — <대상>", 여럿이면 "도구 N개 실행 중"
+     *   ③ 서버 안내(`status_update.message`, 화면에 보이는 것만) — 다음 도구·텍스트가 오면 내려간다
+     *   ④ 마지막으로 받은 텍스트가 답변이면 "응답 작성 중", 그 밖(시작 직후·추론·도구 사이)은 "생각하는 중"
+     *
+     * ⚠ **병렬 서브에이전트의 호출이 섞인다** — 위임 도구의 `tool_call_*`는 누가 불렀는지 싣지 않는다(서버 불변식
+     *   "멀티 에이전트"). 그래서 도구는 **이름이 아니라 개수**로 합산하고(둘 이상이면 이름을 대지 않는다), 서브에이전트가
+     *   있으면 그쪽을 앞세운다. 어느 쪽이 부른 호출이든 "지금 N개가 돈다"는 참이다.
+     * ⚠ **`call_id`로 짝을 맞춘다** — 종료(`tool_call_update`)가 안 오면 그 도구는 턴 끝까지 "실행 중"으로 남는다.
+     *   서버는 실패·타임아웃·취소·턴 종료 마감까지 모두 종료 통지를 보낸다(`tools/delegated._emit_tool_end`).
+     * ⚠ **서브에이전트의 시작·종료는 개수 말고는 아무것도 바꾸지 않는다** — `agent_activity`는 라이브 패널 전용이라 버퍼가
+     *   끝난 에이전트의 항목을 지운다(`transcript-buffer.ts` panelOnly). 종료에 다른 상태(예: "응답 작성 중" 해제)를 걸면
+     *   다시 연 탭만 그 전이를 못 보고 처음부터 열려 있던 탭과 갈린다(`test/chat-replay.test.js` 분할 동치가 잡았다).
+     * ⚠ 1초 타이머는 **경과 시간 텍스트만** 고쳐 쓴다 — 스피너 노드를 다시 만들면 회전이 매초 처음으로 튄다
+     *   (진행 패널 `tick()`과 같은 교훈, 2026-09-01).
+     *
+     * `start(at)`의 `at`은 `ProgressTracker.start`와 같은 뜻(다시 연 탭에서 턴이 실제로 시작한 시각).
+     */
+    class TurnStatus {
+        /**
+         * @param root     `#turn-status` — 안에 `.ts-label`·`.ts-elapsed`가 있다(index.html).
+         * @param onChange 판단이 바뀔 때마다 `{icon, label, title}`로 불린다(진행 패널 아바타).
+         */
+        constructor(root, onChange) {
+            this.root = root;
+            this.onChange = typeof onChange === 'function' ? onChange : null;
+            this.labelEl = root ? root.querySelector('.ts-label') : null;
+            this.elapsedEl = root ? root.querySelector('.ts-elapsed') : null;
+            this.timerHandle = null;
+            this.running = false;
+            this._reset();
+        }
+
+        _reset() {
+            this.startTime = 0;
+            this.tools = new Map();
+            this.agents = new Set();
+            this.notice = '';
+            this.writing = false;
+            this.last = null;
+        }
+
+        start(at) {
+            this._stopTimer();
+            this._reset();
+            this.running = true;
+            this.startTime = typeof at === 'number' ? at : Date.now();
+            if (this.root) this.root.hidden = false;
+            this.timerHandle = setInterval(() => this.tick(), 1000);
+            this._update();
+        }
+
+        /** 턴이 끝났다(어떤 경로로든) — 숨기고 타이머를 멈춘다. 멱등. */
+        stop() {
+            this._stopTimer();
+            this.running = false;
+            this._reset();
+            if (this.root) this.root.hidden = true;
+            if (this.labelEl) {
+                this.labelEl.textContent = '';
+                this.labelEl.removeAttribute('title');
+            }
+            if (this.elapsedEl) this.elapsedEl.textContent = '';
+        }
+
+        _stopTimer() {
+            if (this.timerHandle) {
+                clearInterval(this.timerHandle);
+                this.timerHandle = null;
+            }
+        }
+
+        tick() {
+            if (this.elapsedEl) this.elapsedEl.textContent = this.elapsedText();
+        }
+
+        elapsedText() {
+            return formatClock(this.startTime ? Date.now() - this.startTime : 0);
+        }
+
+        onToolStart(payload) {
+            if (!this.running) return;
+            const p = payload || {};
+            if (!p.call_id) return;
+            this.tools.set(String(p.call_id), { name: p.tool_name || '도구', target: toolTarget(p.arguments) });
+            this.notice = '';
+            this._update();
+        }
+
+        onToolEnd(payload) {
+            if (!this.running) return;
+            const p = payload || {};
+            if (!p.call_id || !this.tools.delete(String(p.call_id))) return;
+            this.writing = false;
+            this._update();
+        }
+
+        onAgentActivity(payload) {
+            if (!this.running) return;
+            const p = payload || {};
+            if (!p.agent_id) return;
+            const id = String(p.agent_id);
+            if (p.event === 'end') {
+                if (!this.agents.delete(id)) return;
+            } else {
+                if (this.agents.has(id)) return;
+                this.agents.add(id);
+            }
+            this._update();
+        }
+
+        onText(payload) {
+            if (!this.running) return;
+            const p = payload || {};
+            if (!p.text) return;
+            this.writing = p.channel !== 'reasoning';
+            this.notice = '';
+            this._update();
+        }
+
+        onStatus(payload) {
+            if (!this.running) return;
+            const p = payload || {};
+            if (p.ui_visible === false || !p.message) return;
+            this.notice = String(p.message);
+            this._update();
+        }
+
+        /** 지금의 판단 — `{icon, label, title}`. `title`은 줄임표로 잘릴 수 있는 문구의 전문이다. */
+        current() {
+            const nTools = this.tools.size;
+            if (this.agents.size > 0) {
+                const extra = nTools ? ` · 도구 ${nTools}개` : '';
+                return { icon: '🤖', label: `서브에이전트 ${this.agents.size}개 실행 중${extra}` };
+            }
+            if (nTools === 1) {
+                const t = this.tools.values().next().value;
+                const label = t.target ? `${t.name} 실행 중 — ${t.target}` : `${t.name} 실행 중`;
+                return { icon: TOOL_ICONS[t.name] || '🔧', label };
+            }
+            if (nTools > 1) return { icon: '🔧', label: `도구 ${nTools}개 실행 중` };
+            if (this.notice) return { icon: '⏳', label: this.notice, title: this.notice };
+            if (this.writing) return { icon: '✍️', label: '응답 작성 중' };
+            return DEFAULT_ACTIVITY;
+        }
+
+        _update() {
+            const a = this.current();
+            const key = `${a.icon}\u0000${a.label}`;
+            if (this.labelEl) {
+                this.labelEl.textContent = a.label;
+                if (a.title) this.labelEl.title = a.title;
+                else this.labelEl.removeAttribute('title');
+            }
+            this.tick();
+            if (key === this.last) return;
+            this.last = key;
+            if (this.onChange) this.onChange(a);
+        }
+    }
+
     /**
      * 진행 상태 컨테이너. 메시지 핸들러가 update*() 메서드를 호출하면
      * 내부 상태가 누적되고 render()에서 DOM을 갱신.
@@ -60,14 +248,9 @@
 
         reset() {
             this.state = {
-                activity: 'idle',
+                activity: { icon: DEFAULT_ACTIVITY.icon, label: DEFAULT_ACTIVITY.label },
                 phase: '',
-                isThinking: false,
                 startTime: 0,
-                toolCallCount: 0,
-                llmCallCount: 0,
-                currentTurn: 0,
-                maxTurns: 0,
                 toolEntries: [],
                 lastDiff: null,
                 lastAgentSummary: '',
@@ -149,36 +332,29 @@
             if (dirty) this.render();
         }
 
-        /** status_update 메시지 처리 */
-        onStatus(payload) {
-            const { phase, activity, turn, max_turns, message } = payload || {};
-            if (phase) this.state.phase = phase;
-            if (activity) this.state.activity = activity;
-            if (typeof turn === 'number') this.state.currentTurn = turn;
-            if (typeof max_turns === 'number') this.state.maxTurns = max_turns;
-            if (message && message.includes('LLM 응답 대기')) {
-                this.state.isThinking = true;
-                this.state.activity = 'thinking';
-                this.state.llmCallCount += 1;
-            } else if (message && message.includes('LLM 응답 수신')) {
-                this.state.isThinking = false;
-            }
+        /**
+         * 지금 하는 일 — `TurnStatus`가 정해 넘긴다(아바타가 스스로 판단하지 않는다).
+         * 같은 값이면 다시 그리지 않는다(`render()`는 컨테이너를 통째로 다시 써서 아바타 애니메이션이 처음부터 돈다).
+         */
+        setActivity(activity) {
+            const a = activity || DEFAULT_ACTIVITY;
+            const cur = this.state.activity;
+            if (cur.icon === a.icon && cur.label === a.label && cur.title === a.title) return;
+            this.state.activity = { icon: a.icon, label: a.label, title: a.title };
             this.render();
         }
 
-        /** phase_enter 메시지 처리. 정규식 매칭 의존 없이 정확.
-         *
-         * 서버가 _enter_phase()로 발송. payload: {phase, label, activity, turn, max_turns, timestamp}.
-         * 기존 onStatus의 정규식 매칭은 미마이그레이션 사이트(direct on_status 호출만)
-         * 폴백으로 남아 있음. 양쪽이 같은 phase를 보내도 마지막 호출이 이김 (멱등).
-         */
-        onPhaseEnter(payload) {
-            const { phase, activity, turn, max_turns } = payload || {};
-            if (phase) this.state.phase = phase;
-            if (activity) this.state.activity = activity;
-            if (typeof turn === 'number') this.state.currentTurn = turn;
-            if (typeof max_turns === 'number') this.state.maxTurns = max_turns;
+        /** status_update — 서버가 `phase`를 실어 보낼 때만 아바타 옆에 적는다(지금 서버는 싣지 않는다). */
+        onStatus(payload) {
+            const phase = payload && payload.phase;
+            if (!phase || phase === this.state.phase) return;
+            this.state.phase = phase;
             this.render();
+        }
+
+        /** phase_enter — 위와 같은 뜻. 지금 서버는 보내지 않는다. */
+        onPhaseEnter(payload) {
+            this.onStatus(payload);
         }
 
         /** phase_exit 메시지 처리. duration_seconds로 phase별 누적 시간 표시 가능.
@@ -203,8 +379,6 @@
                 duration,
                 timestamp: typeof at === 'number' ? at : Date.now(),
             });
-            this.state.toolCallCount += 1;
-            this.state.isThinking = false;
 
             if (tool_name === 'Edit') {
                 this.state.lastDiff = {
@@ -227,7 +401,6 @@
         /** agent_text 메시지 처리 — 행동 요약 카드 */
         onAgentText(payload) {
             const text = (payload && payload.text) || '';
-            this.state.isThinking = false;
             if (payload && payload.channel === 'reasoning') return;
             const clean = text.trim();
             if (!clean) return;
@@ -237,11 +410,6 @@
             let preview = lines.slice(0, 3).join('\n');
             if (lines.length > 3) preview += ' …';
             this.state.lastAgentSummary = preview;
-            this.render();
-        }
-
-        incrementLlmCount() {
-            this.state.llmCallCount += 1;
             this.render();
         }
 
@@ -274,8 +442,6 @@
             }
             const html = [];
             html.push(this._renderAvatar());
-            html.push(this._renderMetricsAndRing());
-            if (this.state.isThinking) html.push(this._renderThinkingBubble());
             if (this.state.lastDiff) html.push(this._renderDiffPreview());
             if (this.state.phases.length || this.state.subTasks.length) {
                 html.push(this._renderPhaseProgress());
@@ -284,73 +450,29 @@
             this.container.innerHTML = html.filter(Boolean).join('');
         }
 
+        /**
+         * 아바타 한 줄 — 지금 하는 일과 경과 시간.
+         * ⚠ 경과 시간 노드(`data-role="elapsed"`)는 `tick()`이 텍스트만 고쳐 쓰는 자리다 — 이름을 바꾸지 말 것.
+         */
         _renderAvatar() {
-            const [emoji, text] = ACTIVITY_MAP[this.state.activity] || ACTIVITY_MAP.idle;
-            let extraCls = '';
-            if (this.state.activity === 'done') extraCls = ' av-done';
-            else if (['error', 'stopped'].includes(this.state.activity)) extraCls = ' av-error';
+            const a = this.state.activity;
             const phaseHtml = this.state.phase
                 ? `<span class="av-phase">${escapeHtml(this.state.phase)}</span>`
                 : '';
+            const title = a.title ? ` title="${escapeHtml(a.title)}"` : '';
             return `
-                <div class="agent-avatar${extraCls}">
-                    <span class="av-emoji">${emoji}</span>
-                    <span class="av-text">${escapeHtml(text)}</span>
+                <div class="agent-avatar">
+                    <span class="av-emoji">${escapeHtml(a.icon)}</span>
+                    <span class="av-text"${title}>${escapeHtml(a.label)}</span>
                     ${phaseHtml}
+                    <span class="av-elapsed" data-role="elapsed">${this._elapsedText()}</span>
                 </div>
             `;
         }
 
         /** 경과 시간 표시 문자열. render()와 tick()이 **같은 규칙**을 쓰도록 여기 하나에 둔다. */
         _elapsedText() {
-            const elapsed = this.state.startTime
-                ? Math.floor((Date.now() - this.state.startTime) / 1000)
-                : 0;
-            const mins = Math.floor(elapsed / 60);
-            const secs = elapsed % 60;
-            return `${mins}:${String(secs).padStart(2, '0')}`;
-        }
-
-        _renderMetricsAndRing() {
-            const cur = this.state.currentTurn;
-            const max = this.state.maxTurns;
-            const pct = max > 0 ? Math.min(Math.floor((cur / max) * 100), 100) : 0;
-            const conic = `conic-gradient(var(--vscode-textLink-foreground) ${pct}%, var(--vscode-panel-border) ${pct}%)`;
-            return `
-                <div class="metrics-row">
-                    <div class="metric-card">
-                        <div class="m-value" data-role="elapsed">${this._elapsedText()}</div>
-                        <div class="m-label">경과</div>
-                    </div>
-                    <div class="metric-card">
-                        <div class="m-value">${this.state.toolCallCount}</div>
-                        <div class="m-label">도구</div>
-                    </div>
-                    <div class="metric-card">
-                        <div class="m-value">${this.state.llmCallCount}</div>
-                        <div class="m-label">LLM</div>
-                    </div>
-                    <div class="progress-ring-wrap">
-                        <div class="progress-ring" style="background: ${conic};">
-                            <div class="progress-ring-inner">
-                                <span class="pr-pct">${pct}%</span>
-                                <span class="pr-label">${cur}/${max}</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            `;
-        }
-
-        _renderThinkingBubble() {
-            const key = this.state.phase || 'default';
-            const msg = THINKING_MESSAGES[key] || THINKING_MESSAGES.default;
-            return `
-                <div class="thinking-bubble">
-                    <div class="thinking-dots"><span></span><span></span><span></span></div>
-                    <span class="thinking-text">${escapeHtml(msg)}</span>
-                </div>
-            `;
+            return formatClock(this.state.startTime ? Date.now() - this.state.startTime : 0);
         }
 
         _renderAgentSummary() {
@@ -662,5 +784,5 @@
             .replace(/'/g, '&#039;');
     }
 
-    window.GtasProgress = { ProgressTracker, AgentsTracker };
+    window.GtasProgress = { ProgressTracker, AgentsTracker, TurnStatus, formatClock, formatDuration };
 })();

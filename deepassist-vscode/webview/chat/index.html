@@ -49,6 +49,13 @@
 
     <div class="chat-messages" id="chat-messages"></div>
 
+    <!-- 실행 중 상태 줄 — 턴이 도는 동안만 보인다(progress.js TurnStatus). 경과 시간은 1초마다 `.ts-elapsed` 텍스트만 바뀐다. -->
+    <div class="turn-status" id="turn-status" hidden>
+        <span class="ts-spin" aria-hidden="true"></span>
+        <span class="ts-label" role="status"></span>
+        <span class="ts-elapsed"></span>
+    </div>
+
     <div class="composer">
         <div class="continue-offer" id="continue-offer" hidden>
             <div class="continue-offer-text">

@@ -51,6 +51,21 @@
 - `session_init.apps`는 서버가 보내지 않는다(전신 g-tas의 개념). `renderAppSwitcher`는 목록이 비면 영역을 접는다 — "앱 정보 없음" 안내를 되살리지 말 것.
 - `progress.js`의 `_renderToolTimeline()`은 `render()`에서 부르지 않지만 함수와 `state.toolEntries` 수집은 남겨 둔다(인라인 카드에 문제가 생기면 한 줄로 복구). 되돌릴 일이 없다고 판단되면 둘을 함께 제거.
 
+## ⚠ 불변식: 실행 중 표시 — "지금 무엇을 하는가"는 `TurnStatus` 하나가 정한다 (`webview/chat/progress.js` · v1.2.5)
+
+사용자가 채팅만 보고 **일하는 중인지 · 무엇을 하는지 · 끝났는지(어떻게)** 알 수 있어야 한다. 표면은 셋: 입력창 바로 위 상태 줄(`#turn-status`, 모드 무관) ·
+진행 패널 아바타(에이전트 모드) · 턴 끝 줄(`.turn-end`). 경위: [트러블슈팅 2026-11-05](../memory/trouble_shootings/vscode-client.md).
+- ⚠ **판단은 클라가 실제로 받은 프레임으로만** — 실행 중 도구(`call_id` 짝) · 실행 중 서브에이전트 · 보이는 `status_update.message` · 마지막 텍스트의 채널.
+  서버가 보내지 않는 값(`activity`·`phase`·`turn`/`max_turns`·"LLM 응답 대기")을 기다리던 패널은 실행 내내 "🤖 대기 중" · LLM 0 · 0/0을 그렸다. 도구·LLM 횟수 칸과 턴 링은 그래서 없앴다 — 되살리지 말 것.
+- ⚠ 아바타는 스스로 판단하지 않는다 — `TurnStatus`의 결과를 `tracker.setActivity()`로 받는다. 두 표면이 다른 말을 하면 안 된다.
+- ⚠ **병렬 서브에이전트의 도구는 누가 불렀는지 모른다**(서버 불변식 "멀티 에이전트") — 도구가 둘 이상이거나 서브에이전트가 돌면 이름이 아니라 **개수**로 말한다.
+- ⚠ **서브에이전트의 `end`는 개수 말고는 아무것도 바꾸지 않는다** — 버퍼가 끝난 에이전트의 `agent_activity`(panelOnly)를 지워 다시 연 탭에서 그 전이가 사라진다(분할 동치가 잡았다).
+- 켜고 끄는 곳: `beginTurn`이 `turnStatus.start(at)`(재생 `history`는 건너뛴다), `restoreIdleState`가 `stop()` — 숨길 때 문구도 비운다(안 비우면 다시 연 탭과 갈린다).
+- 턴 끝 줄은 `handleAgentComplete`(`stopped` → 중지 · 이 턴에 `busy`가 아닌 `error` → 오류 · 그 밖 완료)와 `markTurnInterrupted`(연결 끊김) 두 곳에서만. 시작 시각은 `beginTurn`이 **재생 모드와 무관하게** 잡고,
+  끝 시각은 그 항목의 도착 시각(`replayAt`, live면 지금) — 재생해도 같은 시간이 적힌다. 새 메시지 종류가 아니라 `agent_complete`·끊김에서 그리므로 버퍼 분류표는 그대로다.
+- ⚠ 1초 타이머는 **경과 시간 텍스트만** 고친다(스피너 노드를 다시 만들면 회전이 매초 튄다 — 2026-09-01과 같은 교훈). `prefers-reduced-motion` 가드도 두지 않는다(아래 tool-card 결정과 같다).
+- 고정: `test/turn-status.test.js` · `test/chat-replay.test.js`(`look()`이 상태 줄까지 비교) · `test/progress-render.test.js`. 테스트 하네스의 스텁 모드는 타이머 없는 `StubTurnStatus`를 쓴다(`test/helpers/chat-dom.js`).
+
 ## ⚠ 불변식: 스킬 — `/` 팝업 · 입력창 앞 칩 · 내 스킬 (`webview/chat/` · `src/skills/` · ADR-0014)
 
 진입점은 채팅 입력창의 `/` **하나**(드롭다운 기각). 설계: [`docs/design/skills-ui.html`](../docs/design/skills-ui.html) §07·§10.

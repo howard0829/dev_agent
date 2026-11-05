@@ -212,110 +212,28 @@ body {
     animation: pulseGlow 2s ease-in-out infinite;
     transition: all 0.3s ease;
 }
-.agent-avatar.av-done {
-    animation: none;
-    border-color: var(--vscode-testing-iconPassed, #3fb950);
-}
-.agent-avatar.av-error {
-    animation: none;
-    border-color: var(--vscode-testing-iconFailed, #f85149);
-}
 .agent-avatar .av-emoji { font-size: 1.5rem; }
 .agent-avatar .av-text {
     color: var(--vscode-foreground);
     font-size: 0.85rem;
     font-weight: 500;
 }
+.agent-avatar .av-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 .agent-avatar .av-phase {
     color: var(--vscode-descriptionForeground);
     font-size: 0.75rem;
-    margin-left: auto;
 }
-
-/* Feature 2 — 메트릭 카드 */
-.metrics-row {
-    display: flex;
-    gap: 8px;
-    margin-bottom: 10px;
-}
-.metric-card {
-    flex: 1;
-    background: var(--vscode-editor-background);
-    border: 1px solid var(--vscode-panel-border);
-    border-radius: 8px;
-    padding: 8px 4px;
-    text-align: center;
-}
-.metric-card .m-value {
-    font-size: 1.1rem;
-    font-weight: 700;
-    color: var(--vscode-foreground);
-}
-.metric-card .m-label {
-    font-size: 0.62rem;
-    color: var(--vscode-descriptionForeground);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    margin-top: 2px;
-}
-
-/* Feature 3 — 턴 프로그레스 링 */
-.progress-ring-wrap {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex: 1;
-}
-.progress-ring {
-    width: 52px; height: 52px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-.progress-ring-inner {
-    width: 40px; height: 40px;
-    border-radius: 50%;
-    background: var(--vscode-sideBar-background);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-direction: column;
-}
-.pr-pct {
-    font-size: 0.75rem;
-    font-weight: 700;
-    color: var(--vscode-textLink-foreground);
-}
-.pr-label {
-    font-size: 0.5rem;
-    color: var(--vscode-descriptionForeground);
-}
-
-/* Feature 4 — 사고 버블 */
-.thinking-bubble {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 12px;
-    background: var(--vscode-textCodeBlock-background);
-    border: 1px solid var(--vscode-panel-border);
-    border-radius: 16px;
-    margin: 6px 0;
-}
-.thinking-dots { display: flex; gap: 4px; }
-.thinking-dots span {
-    width: 6px; height: 6px;
-    border-radius: 50%;
-    background: var(--vscode-textLink-foreground);
-    animation: bounceDot 1.2s infinite ease-in-out;
-}
-.thinking-dots span:nth-child(2) { animation-delay: 0.15s; }
-.thinking-dots span:nth-child(3) { animation-delay: 0.3s; }
-.thinking-text {
+.agent-avatar .av-elapsed {
+    flex: 0 0 auto;
     color: var(--vscode-descriptionForeground);
     font-size: 0.8rem;
-    font-style: italic;
+    font-variant-numeric: tabular-nums;
 }
 
 /* Feature 5 — 에이전트 행동 요약 */
@@ -812,6 +730,62 @@ body {
 .ctx-chip-btn:hover { color: var(--vscode-errorForeground); }
 
 /* ── 입력 composer (컨텍스트 + textarea + 모드토글 + 전송) ── */
+/* ── 실행 중 상태 줄(입력창 바로 위) · 턴 끝 표시 줄 ─────────────────
+   상태 줄은 턴이 도는 동안만 보인다(`TurnStatus` — progress.js). 시선이 머무는 입력창 옆에 두는 것이 요점이다:
+   진행 패널은 맨 위라 스트림 끝을 보는 동안 시선 밖이고, 접어 두면 상태가 저장돼 계속 접혀 있다.
+   ⚠ 스피너 노드는 한 번만 만든다 — 1초 타이머는 `.ts-elapsed` 텍스트만 고친다(노드를 다시 만들면 회전이 매초 튄다).
+   ⚠ `prefers-reduced-motion` 가드를 두지 않는다(아래 tool-card 절의 2026-09-03 결정과 같다). */
+.turn-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 12px 6px;
+    padding: 2px 4px;
+    font-size: 0.8rem;
+    color: var(--vscode-foreground);
+    flex-shrink: 0;
+}
+.turn-status[hidden] { display: none; }
+.turn-status .ts-spin {
+    width: 10px; height: 10px; flex: 0 0 auto;
+    border-radius: 50%;
+    border: 1.5px solid var(--vscode-textLink-foreground);
+    border-top-color: transparent;
+    animation: tc-spin 0.9s linear infinite;
+}
+.turn-status .ts-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.turn-status .ts-elapsed {
+    flex: 0 0 auto;
+    color: var(--vscode-descriptionForeground);
+    font-variant-numeric: tabular-nums;
+}
+/* 턴 끝 표시 줄 — 끝났다는 사실과 끝난 방식(완료·중지·오류·연결 끊김)을 대화에 남긴다. 오른쪽 선은 턴 구분선이다. */
+.turn-end {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 2px 0 12px;
+    padding: 0 6px;
+    font-size: 0.76rem;
+    color: var(--vscode-descriptionForeground);
+}
+.turn-end::after {
+    content: '';
+    flex: 1 1 auto;
+    border-top: 1px solid var(--vscode-panel-border);
+}
+.turn-end .te-icon { flex: 0 0 auto; }
+.turn-end .te-time { font-variant-numeric: tabular-nums; }
+.turn-end[data-outcome="done"] .te-icon { color: var(--vscode-testing-iconPassed, #3fb950); }
+.turn-end[data-outcome="error"] .te-icon,
+.turn-end[data-outcome="interrupted"] .te-icon { color: var(--vscode-errorForeground, #f85149); }
+
 .composer {
     margin: 0 12px 12px;
     border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
