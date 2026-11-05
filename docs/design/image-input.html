@@ -1,0 +1,556 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>이미지 입력 설계안</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480; --accent-2:#B27C22;
+    --delegate:#2E7D95; --delegate-bg:#E4F0F4;
+    --server:#3E7A54; --server-bg:#E7F1E9;
+    --off:#9AA6B2; --off-bg:#ECEFF2;
+    --paper:#F3F6F8; --paper-line:#DAE3EA; --paper-ink:#16202B;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:1080px; --prose:70ch;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+      --delegate:#57B0CB; --delegate-bg:#12303B;
+      --server:#68B584; --server-bg:#153026;
+      --off:#5E6E7C; --off-bg:#1B2530;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="light"]{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480; --accent-2:#B27C22;
+    --delegate:#2E7D95; --delegate-bg:#E4F0F4;
+    --server:#3E7A54; --server-bg:#E7F1E9;
+    --off:#9AA6B2; --off-bg:#ECEFF2; --code-bg:#EEF2F6;
+  }
+  :root[data-theme="dark"]{
+    --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+    --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+    --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+    --delegate:#57B0CB; --delegate-bg:#12303B;
+    --server:#68B584; --server-bg:#153026;
+    --off:#5E6E7C; --off-bg:#1B2530; --code-bg:#101821;
+  }
+
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.6;-webkit-font-smoothing:antialiased;margin:0}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,3rem) clamp(1rem,4vw,2.4rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  ::selection{background:var(--accent);color:var(--surface)}
+
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.6rem;margin-bottom:2.4rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.9rem,4.4vw,2.9rem);line-height:1.08;margin:.5rem 0 .4rem;letter-spacing:-.01em;text-wrap:balance;font-weight:700}
+  .lede{color:var(--muted);max-width:64ch;font-size:1.02rem;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.03em;padding:.28rem .6rem;border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1rem 1.2rem;margin-bottom:2.6rem;box-shadow:var(--shadow)}
+  nav.toc .kick{margin-bottom:.6rem;display:block}
+  nav.toc ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.35rem .9rem}
+  nav.toc li{font-size:.9rem}
+  nav.toc a{display:flex;gap:.55rem;text-decoration:none;color:var(--text);padding:.2rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.4em}
+
+  section{margin:0 0 3rem;scroll-margin-top:1.2rem}
+  section>.kick{display:block;margin-bottom:.35rem}
+  h2{font-size:clamp(1.3rem,2.6vw,1.7rem);margin:.1rem 0 1rem;letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  h3{font-size:1.02rem;margin:1.4rem 0 .5rem;font-weight:650}
+  p{max-width:var(--prose)}
+  .muted{color:var(--muted)}
+  strong{font-weight:650}
+  code{font-family:var(--font-mono);font-size:.86em;background:var(--code-bg);border:1px solid var(--border);border-radius:5px;padding:.06em .38em}
+
+  .tablewrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;margin:1.1rem 0;box-shadow:var(--shadow)}
+  table{border-collapse:collapse;width:100%;font-size:.9rem;background:var(--surface);min-width:560px}
+  th,td{text-align:left;padding:.65rem .85rem;border-bottom:1px solid var(--border);vertical-align:top}
+  thead th{background:var(--surface-2);font-family:var(--font-mono);font-size:.72rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;white-space:nowrap}
+  tbody tr:last-child td{border-bottom:none}
+  td code{white-space:nowrap}
+
+  .chip{display:inline-flex;align-items:center;gap:.35rem;font-family:var(--font-mono);font-size:.72rem;letter-spacing:.02em;padding:.16rem .5rem;border-radius:999px;font-weight:600;white-space:nowrap;border:1px solid transparent}
+  .chip::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:currentColor;opacity:.9}
+  .chip.delegate{color:var(--delegate);background:var(--delegate-bg);border-color:color-mix(in srgb,var(--delegate) 30%,transparent)}
+  .chip.server{color:var(--server);background:var(--server-bg);border-color:color-mix(in srgb,var(--server) 30%,transparent)}
+  .chip.off{color:var(--off);background:var(--off-bg);border-color:color-mix(in srgb,var(--off) 34%,transparent)}
+  .chip.drop{color:var(--accent-2);background:color-mix(in srgb,var(--accent-2) 14%,transparent);border-color:color-mix(in srgb,var(--accent-2) 32%,transparent)}
+  .chip.new{color:var(--accent);background:var(--delegate-bg);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
+
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:1rem;margin:1.2rem 0}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1.1rem 1.15rem;box-shadow:var(--shadow)}
+  .card .lbl{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  .card h3{margin:.35rem 0 .5rem;font-size:1.05rem}
+  .card p{font-size:.88rem;color:var(--muted);margin:0}
+  .card ul{margin:.5rem 0 0;padding-left:1.05rem;font-size:.86rem;color:var(--muted)}
+  .card li{margin:.2rem 0}
+
+  .steps{list-style:none;counter-reset:s;margin:1.2rem 0;padding:0;display:grid;gap:.7rem}
+  .steps li{counter-increment:s;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:.85rem 1rem .85rem 3.2rem;position:relative;box-shadow:var(--shadow);font-size:.92rem}
+  .steps li::before{content:counter(s,decimal-leading-zero);position:absolute;left:1rem;top:.85rem;font-family:var(--font-mono);font-size:.82rem;font-weight:700;color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);border-radius:7px;width:1.7rem;height:1.7rem;display:grid;place-items:center;background:var(--delegate-bg)}
+  .steps b{font-weight:650}
+  .steps .sub{display:block;color:var(--muted);font-size:.84rem;margin-top:.2rem}
+
+  .callout{border:1px solid var(--border);border-left:3px solid var(--accent);background:var(--surface);border-radius:0 12px 12px 0;padding:.9rem 1.1rem;margin:1rem 0;box-shadow:var(--shadow)}
+  .callout.warn{border-left-color:var(--accent-2)}
+  .callout .ct{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:700;margin:0 0 .3rem}
+  .callout.warn .ct{color:var(--accent-2)}
+  .callout p{margin:0;font-size:.9rem;color:var(--text);max-width:none}
+
+  pre.code{background:var(--code-bg);border:1px solid var(--border);border-radius:12px;padding:1rem 1.1rem;overflow-x:auto;font-family:var(--font-mono);font-size:.82rem;line-height:1.55;margin:1.1rem 0;box-shadow:var(--shadow)}
+  pre.code .c{color:var(--faint)}
+  pre.code .k{color:var(--accent-2)}
+  pre.code .s{color:var(--accent)}
+
+  ul.plain{padding-left:1.15rem}
+  ul.plain li{margin:.3rem 0;max-width:var(--prose)}
+
+  /* flow diagram (offline, no mermaid) */
+  .flow{border:1px solid var(--border);border-radius:14px;background:var(--paper);
+    background-image:linear-gradient(var(--paper-line) 1px,transparent 1px),linear-gradient(90deg,var(--paper-line) 1px,transparent 1px);
+    background-size:22px 22px;background-position:-1px -1px;
+    padding:1.3rem 1.1rem;margin:1.2rem 0;overflow-x:auto;box-shadow:var(--shadow)}
+  .flow .row{display:flex;align-items:stretch;gap:.5rem;min-width:640px;flex-wrap:nowrap}
+  .flow .node{flex:1;background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:.7rem .8rem;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:.25rem}
+  .flow .node .who{font-family:var(--font-mono);font-size:.66rem;letter-spacing:.06em;text-transform:uppercase;font-weight:700}
+  .flow .node .what{font-size:.82rem;color:var(--text)}
+  .flow .node small{color:var(--muted);font-size:.74rem}
+  .flow .node.srv{border-top:3px solid var(--server)} .flow .node.srv .who{color:var(--server)}
+  .flow .node.cli{border-top:3px solid var(--delegate)} .flow .node.cli .who{color:var(--delegate)}
+  .flow .node.net{border-top:3px solid var(--accent-2)} .flow .node.net .who{color:var(--accent-2)}
+  .flow .arrow{align-self:center;font-family:var(--font-mono);color:var(--faint);font-size:1.1rem;padding:0 .1rem;flex:0 0 auto}
+  .cap{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.04em;color:var(--faint);text-transform:uppercase;margin:.4rem 0 0}
+
+  footer{border-top:1px solid var(--border);margin-top:2rem;padding-top:1.3rem;color:var(--faint);font-size:.82rem;font-family:var(--font-mono)}
+  a.anchor{color:inherit;text-decoration:none}
+  a.anchor:hover{color:var(--accent)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+  @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <span class="kick">Feature Design · Proposal · 초판 2026-11-05 · 개정 1 (같은 날 · CLI 문구 오독 정정)</span>
+    <h1>이미지 입력 — 모델이 사용자 PC의 이미지를 본다</h1>
+    <p class="lede">지금은 이미지가 모델에 닿는 경로가 없다. 1차로 위임 <code>read</code>가 이미지 파일을 <strong>이미지 블록</strong>으로 돌려주게 하고, 2차로 채팅 입력창에 붙인 이미지를 클라 PC에 파일로 저장해 <strong>기존 첨부 경로</strong>에 얹는다. SDK·CLI는 이미 이미지를 받아 넘길 수 있으므로 막힌 곳은 우리 코드 두 군데(클라 <code>read</code>, 서버 <code>_delegate</code>)다.</p>
+    <div class="meta">
+      <span class="tag"><b>범위</b> · 서버(<code>deepassist/</code>) + 클라(<code>deepassist-vscode/</code>)</span>
+      <span class="tag"><b>대조 기준</b> · <code>main</code> d6aca51 (클라 v1.2.7)</span>
+      <span class="tag"><b>SDK·CLI 근거</b> · claude-agent-sdk 0.2.174 + 번들 CLI 2.1.310 <b>정적 조사</b>(런타임 미검증 — §13)</span>
+      <span class="tag"><b>노브(제안)</b> · <code>DEEPASSIST_VISION_MODELS</code> (빈 값 = 꺼짐)</span>
+      <span class="tag"><b>Status</b> · 제안 · 미구현 · 0단계 실측 전</span>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="목차">
+    <span class="kick">Contents</span>
+    <ol>
+      <li><a href="#s1"><span class="n">01</span> 요구사항 · 범위</a></li>
+      <li><a href="#s2"><span class="n">02</span> 현재 구조 — 어디서 끊기는가</a></li>
+      <li><a href="#s3"><span class="n">03</span> SDK·CLI 사실</a></li>
+      <li><a href="#s4"><span class="n">04</span> 결정 · 기각안</a></li>
+      <li><a href="#s5"><span class="n">05</span> 흐름</a></li>
+      <li><a href="#s6"><span class="n">06</span> 와이어 계약</a></li>
+      <li><a href="#s7"><span class="n">07</span> 서버 설계</a></li>
+      <li><a href="#s8"><span class="n">08</span> 클라이언트 설계</a></li>
+      <li><a href="#s9"><span class="n">09</span> 크기 예산</a></li>
+      <li><a href="#s10"><span class="n">10</span> 불변식 점검</a></li>
+      <li><a href="#s11"><span class="n">11</span> 변경 파일 · 확산 표</a></li>
+      <li><a href="#s12"><span class="n">12</span> 단계별 도입</a></li>
+      <li><a href="#s13"><span class="n">13</span> 검증 · 실측 항목</a></li>
+      <li><a href="#s14"><span class="n">14</span> 리스크 · 미결</a></li>
+      <li><a href="#s15"><span class="n">15</span> 개정 이력</a></li>
+    </ol>
+  </nav>
+
+  <!-- 01 -->
+  <section id="s1">
+    <span class="kick">01 · Overview</span>
+    <h2><a href="#s1" class="anchor">요구사항 · 범위</a></h2>
+    <p>사용자가 스크린샷·다이어그램·오류 화면을 에이전트에게 보여 주고 작업을 맡길 수 있어야 한다. 입구는 둘이다 — 모델이 도구로 이미지 파일을 읽는 경로와, 사용자가 UI에서 이미지를 붙이는 경로.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>요구사항</th><th>설계 반영</th></tr></thead>
+        <tbody>
+          <tr><td>R1</td><td>워크스페이스의 이미지 파일을 모델이 읽는다(탐색기 첨부 포함)</td><td>위임 <code>read</code>가 이미지 블록 반환(D1·D5) — 1단계</td></tr>
+          <tr><td>R2</td><td>채팅 입력창에 클립보드 이미지를 붙인다</td><td>webview에서 축소 → 클라 PC에 파일 저장 → <code>attached_paths</code>(D9) — 2단계</td></tr>
+          <tr><td>R3</td><td>비전을 지원하지 않는 모델에서 턴이 깨지지 않는다</td><td>모델 목록 노브로 턴마다 서버가 판정(D3)</td></tr>
+          <tr><td>R4</td><td>세션 기록 복제·복원이 이미지 때문에 멈추지 않는다</td><td>이미지 상한을 기존 상한에서 파생(D7, §09)</td></tr>
+          <tr><td>R5</td><td>구버전 클라·서버가 종전대로 돈다</td><td>능력 광고 + 필드 추가만(D4)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted">범위 밖: 이미지 생성·편집, PDF, 드래그앤드롭(§14 Q8), 사용자 메시지에 base64를 직접 싣는 경로(기각 B — 보류).</p>
+  </section>
+
+  <!-- 02 -->
+  <section id="s2">
+    <span class="kick">02 · As-is</span>
+    <h2><a href="#s2" class="anchor">현재 구조 — 어디서 끊기는가</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>층</th><th>현재 동작</th><th>근거</th></tr></thead>
+        <tbody>
+          <tr><td>UI 입력</td><td>입력창은 <code>textarea</code> 하나이고 <code>paste</code>·<code>drop</code> 처리가 없다. <code>user_message</code>는 <code>prompt</code>(문자열) · <code>attached_paths</code> · <code>attached_snippets</code>만 싣는다</td><td><code>webview/chat/index.html</code> <code>#prompt-input</code> · <code>main.js</code> <code>submitPrompt</code> · <code>ws-client.ts</code> <code>sendPrompt</code></td></tr>
+          <tr><td>파일 첨부</td><td>탐색기 "Add to Context"로 <code>.png</code> 경로를 첨부할 수 있다(존재 여부만 본다). 서버는 경로를 라벨로 제시하고 모델이 <code>read</code>한다</td><td><code>chat-controller.ts</code> <code>attachPaths</code> · <code>orchestrator._augment_prompt</code></td></tr>
+          <tr><td>클라 <code>read</code></td><td>NUL 바이트가 있으면 <code>encoding: 'binary'</code>로 판정하고 "바이너리 파일로 보입니다 … 텍스트 도구로는 다룰 수 없습니다"를 <code>success: false</code>로 돌려준다. <b>여기서 끊긴다</b></td><td><code>tool-executor.ts</code> <code>read</code> → <code>_encodingBlocked</code> · <code>text-encoding.ts</code> <code>decodeFileBuffer</code></td></tr>
+          <tr><td>서버 위임 결과</td><td>결과는 언제나 텍스트 블록 하나다. <code>tool_result</code>에서 읽는 필드는 <code>output</code> · <code>success</code> · <code>side_effects</code> · <code>duration</code>뿐이다. <b>두 번째로 끊긴다</b></td><td><code>tools/delegated.py</code> <code>_delegate</code> · <code>_text</code></td></tr>
+          <tr><td>서버 프롬프트</td><td>첫 사용자 메시지의 <code>content</code>는 문자열이다(세 경로 모두)</td><td><code>_augment_prompt</code> · <code>_as_user_stream</code> · <code>steer.SteerChannel.first_message</code></td></tr>
+          <tr><td>CLI 내장 <code>Read</code></td><td>이미지를 읽을 수 있지만 서버 파일시스템에서 돌기 때문에 꺼 두었고 꺼 두어야 한다</td><td><code>tools/registry.py</code> <code>shadows_builtin="Read"</code> · <code>architecture.md</code> §5.2</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p><code>bash</code>로 <code>base64</code>를 출력시키는 우회는 텍스트 토큰으로 들어가 모델이 이미지로 인식하지 못하고 컨텍스트만 채운다.</p>
+  </section>
+
+  <!-- 03 -->
+  <section id="s3">
+    <span class="kick">03 · Facts</span>
+    <h2><a href="#s3" class="anchor">SDK·CLI 사실 (정적 조사)</a></h2>
+    <p>설치본 claude-agent-sdk 0.2.174의 Python 소스와 번들 CLI 2.1.310 바이너리의 문자열에서 확인했다. 모두 <b>정적 근거</b>이며 실제 동작은 §13에서 확정한다(루트 CLAUDE.md "SDK 연동은 런타임 미검증").</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>사실</th><th>출처</th></tr></thead>
+        <tbody>
+          <tr><td>F1</td><td>스트리밍 입력의 메시지 dict는 그대로 <code>json.dumps</code>되어 CLI stdin에 쓰인다. 바꾸는 것은 <code>verbatim_prompts</code>일 때의 <code>client_composed</code>뿐이다. <code>content</code>를 블록 리스트로 주어도 SDK는 막지 않는다</td><td><code>claude_agent_sdk/_internal/query.py</code> <code>Query.stream_input</code> · <code>stamp_user_message</code></td></tr>
+          <tr><td>F2</td><td>CLI는 이미지 블록의 <code>media_type</code>을 <code>image/jpeg</code> · <code>image/png</code> · <code>image/gif</code> · <code>image/webp</code>로 제한한다</td><td>번들 CLI 문자열 — 검증 오류 정규식 <code>messages.N.content.N.image.source.base64.media_type: Input should be …</code></td></tr>
+          <tr><td>F3</td><td>in-process MCP 도구의 반환 dict에서 <code>{"type":"image","data","mimeType"}</code>는 그대로 통과한다. resource는 텍스트로 평탄화되고, 바이너리 resource와 모르는 타입은 경고와 함께 버려진다</td><td><code>claude_agent_sdk/__init__.py</code> <code>_convert_tool_content</code></td></tr>
+          <tr><td>F4</td><td>CLI는 MCP 결과의 image 블록(<code>mimeType</code>·<code>data</code>)을 Messages API의 <code>{"type":"image","source":{"type":"base64","media_type","data"}}</code>로 바꾼다</td><td>번들 CLI 문자열 — MCP content 변환 함수</td></tr>
+          <tr><td>F5</td><td><b>모델 턴에 넘기는 MCP 결과는 CLI가 가공한다</b> — 이미지를 리사이즈해 Messages API 형태로 바꾸고, 큰 결과는 <code>tool-results</code>에 저장하며, 크기 검사로 <code>count_tokens</code> 요청(결과를 업로드한다)·절단·대체 문구를 쓴다. 이 처리를 모두 건너뛰는 "프로그램에 넘기는 결과" 모드의 설명에서 반대로 확인했다. 리사이즈 상한과 <code>count_tokens</code>가 불리는 임계는 미확인</td><td>번들 CLI 문자열 — "The caller hands the result to a program … not what a model turn would be handed: no image is resized …"</td></tr>
+          <tr><td>F6</td><td>CLI 내장 Read는 이미지를 읽어 모델에 시각 입력으로 준다. 이미지 계열 처리에 20MB(<code>20971520</code>) 상한 상수가 보인다</td><td>번들 CLI 문자열 — "This tool allows Claude Code to read images (eg PNG, JPG, etc)"</td></tr>
+          <tr><td>F7</td><td>채팅 webview CSP는 이미 <code>img-src … data:</code>를 허용한다 — 썸네일 표시에 CSP 변경이 필요 없다</td><td><code>deepassist-vscode/src/util/webview-html.ts</code></td></tr>
+          <tr><td>F8</td><td>클라 <code>tool_result</code> payload는 <code>ToolExecutor.execute</code>의 반환 객체를 그대로 싣는다. 결과에 필드를 더하면 전송 계층을 고치지 않아도 서버에 닿고, 구 서버는 모르는 필드를 읽지 않는다</td><td><code>extension.ts</code> <code>tool_request</code> 처리 → <code>wsClient.send('tool_result', …)</code> · <code>_delegate</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout warn">
+      <p class="ct">선결 조건 — 리포 밖</p>
+      <p>실행 경로는 SDK → LiteLLM <code>/v1/messages</code> → vLLM/OpenAI다. 위 사실은 CLI까지만 보장한다. <b>① 운영 모델(<code>.env.sample</code> 기준 <code>GLM-5.3</code> · <code>GLM-5.3-Flash</code> · <code>vllm-glm-5.3-flash</code>)이 비전 입력을 받는가</b>, <b>② LiteLLM이 Anthropic 이미지 블록을 업스트림 형식으로 바꿔 넘기는가</b>는 확인되지 않았다(배포 서버의 실제 <code>.env</code>는 다를 수 있다). §13 P0-1이 실패하면 이 설계 전체를 보류한다.</p>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section id="s4">
+    <span class="kick">04 · Decisions</span>
+    <h2><a href="#s4" class="anchor">결정 · 기각안</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>결정</th><th>근거</th></tr></thead>
+        <tbody>
+          <tr><td>D1</td><td><b>1차 경로는 위임 <code>read</code>가 이미지 블록을 돌려주는 것이다.</b> 내장 Read는 계속 끈다</td><td>F3·F4로 MCP 결과의 이미지가 모델까지 간다. 탐색기 첨부와 모델의 자발적 <code>read</code>가 함께 해결되고, 와이어는 필드 추가 하나다. 내장 Read는 서버 FS에서 돈다(§5.2)</td></tr>
+          <tr><td>D2</td><td><b>이미지 판별은 클라가 매직 바이트로 한다.</b> 확장자·경로는 보지 않는다. 대상은 F2의 네 형식뿐이다</td><td>서버 불변식 "멀티 OS — 경로는 불투명 라벨". 확장자가 틀린 파일(<code>.png</code>인 JPEG)도 바르게 판정된다. 그 밖의 형식(BMP·TIFF·SVG)은 지금처럼 거부한다</td></tr>
+          <tr><td>D3</td><td><b>기능 스위치는 모델 목록 <code>DEEPASSIST_VISION_MODELS</code>다.</b> 이름공간은 LiteLLM <code>model_name</code>. 비면 꺼짐. 이미지를 모델에 넘길지는 <b>턴의 실행 모델</b>(<code>orchestrator._resolve_target</code>)로 서버가 정한다</td><td>비전 미지원 모델에 이미지가 가면 업스트림이 400을 내고, 이미지는 대화 기록에 남아 <b>이후 모든 턴이 같은 오류</b>로 끝난다(§14 Q3). 모델은 턴마다 클라 설정으로 바뀌므로 연결 단위 불리언으로는 막을 수 없다. 목록의 존재가 기능을 켜는 방식은 ADR-0006과 같다 — 별도 capability 플래그를 두지 않는다</td></tr>
+          <tr><td>D4</td><td><b>능력 광고로 켠다</b> — <code>session_init.config.image_input: true</code> + <code>image_limits</code> + <code>vision_models</code>. 광고가 없으면 클라는 종전대로 이미지를 거부한다</td><td><code>steer</code>·<code>user_skills</code>와 같은 방식이다. 구 서버는 광고하지 않으므로 신 클라가 종전대로 돌고, 구 클라는 <code>image</code>를 보내지 않으므로 신 서버가 종전대로 돈다</td></tr>
+          <tr><td>D5</td><td><b><code>tool_result</code>에 <code>image</code> 필드를 더한다. <code>output</code>에는 base64를 넣지 않는다</b> — 사람이 읽는 헤더 한 줄만 둔다: <code>🖼 &lt;경로&gt; (이미지 image/png · 1280×720 · 412KB)</code></td><td><code>output</code>은 도구 카드 미리보기(<code>result_preview</code> 400자) · 위임 로그 · barren 판정 · <code>_read_continuation_hint</code>가 읽는다. base64가 섞이면 전부 오염된다. 헤더에는 "줄"이 없어 <code>_READ_RANGE</code>에 걸리지 않는다</td></tr>
+          <tr><td>D6</td><td><b>서버는 이미지를 디코드하지 않고 검사한다</b> — <code>media_type</code> 허용 목록 · <code>data</code>가 문자열 · 길이 상한 · base64 <b>앞 24자만</b> 디코드해 매직 바이트와 <code>media_type</code> 대조. 어긋나면 이미지를 버리고 그 이유를 <code>output</code> 뒤에 덧붙인다. <code>success</code>는 바꾸지 않는다</td><td>틀린 <code>media_type</code>은 업스트림 400으로 턴을 끝낸다. 전량 디코드는 다중 클라 루프 비용이고 필요하지 않다. tools 불변식 "안내는 주입하되 판정은 뒤집지 않는다"</td></tr>
+          <tr><td>D7</td><td><b>이미지 바이트 상한은 <code>config</code>가 기존 상한에서 파생해 맞춘다</b>(<code>_fit_image_bytes</code>). 기본 <code>DEEPASSIST_IMAGE_MAX_BYTES</code>=2MB(원본). 기존 상한을 넘으면 낮추고 ERROR로 알린다</td><td>base64는 원본의 4/3배다. WS 수신 16MB · 세션 기록 한 줄 4MB · SDK stdout 8MB 중 가장 좁은 것을 넘으면 동기화가 멈추거나 턴이 죽는다(§09). <code>_fit_restore_frames</code>와 같은 방식이다 — 조용히 고치지 않는다</td></tr>
+          <tr><td>D8</td><td><b>클라 <code>read</code> 경로는 리사이즈하지 않는다.</b> 상한을 넘으면 크기와 이유를 텍스트로 돌려준다. 축소는 CLI(F5)와 붙이기 경로의 webview(D9)가 한다</td><td>확장 호스트에는 이미지 코덱이 없다. <code>sharp</code>는 OS별 네이티브 바이너리를 vsix에 넣어야 하고, 순수 JS 코덱은 단일 스레드 확장 호스트를 수백 ms 점유해 WS PONG을 막을 수 있다(클라 불변식 "확장 호스트에서 동기 spawn 금지"와 같은 위험). 크기·해상도 판독은 헤더 파싱만으로 된다</td></tr>
+          <tr><td>D9</td><td><b>붙이기는 첨부 경로로 환원한다.</b> webview가 클립보드 이미지를 canvas로 축소·재인코딩 → 확장이 <code>globalStorageUri/pasted-images/&lt;uuid&gt;.&lt;ext&gt;</code>에 저장 → <code>attachPaths</code>. 서버 와이어는 바뀌지 않는다</td><td>base64가 <code>user_message</code> · 대화 화면 사본(<code>screen.json</code>) · 입력 기록에 실리지 않는다. 비용은 첫 <code>read</code> 왕복 한 번이다. Remote-SSH에서도 저장과 <code>read</code>가 같은 확장 호스트에서 일어난다. 워크스페이스에 쓰지 않는다(git 작업 트리 오염 — 세션 기록과 같은 이유)</td></tr>
+          <tr><td>D10</td><td><b>붙인 이미지 파일은 세션 기록과 같은 보존 정책을 따른다</b> — 마지막 갱신부터 <code>gtas.transcript.retentionDays</code>(3일), <code>activate</code> 때 정리. 지울 때는 <code>pasted-images/</code> 바로 아래의 uuid 이름 파일만</td><td>스크린샷에는 개인정보가 담긴다. 회수 키가 확실해야 한다는 규칙은 세션 기록 삭제와 같다</td></tr>
+          <tr><td>D11</td><td><b>추가 지시(<code>user_steer</code>)에는 이미지를 싣지 않는다.</b> 턴 도중 붙인 이미지는 첨부 칩으로 남아 다음 <code>user_message</code>에 실린다</td><td>mid-turn-steering D8(텍스트만) 유지. <code>_sendSteer</code>는 첨부를 건드리지 않는다</td></tr>
+          <tr><td>D12</td><td><b>업스트림 오류 안내는 0단계에서 실측한 문구만 <code>_ERROR_HINTS</code>에 올린다</b> — 비전 미지원 · 이미지 크기 초과. 안내에는 "이 대화에는 이미지가 남아 있어 새 대화로 시작해야 한다"를 함께 둔다</td><td>orchestration 불변식 "확정할 수 있는 원인만 사람 말로". 순서가 우선순위이므로 <code>tests/test_context_overflow.py</code>와 함께 본다</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>기각안</h3>
+    <div class="cards">
+      <div class="card"><span class="lbl">기각 A</span><h3>내장 Read를 다시 켠다</h3><p>CLI가 리사이즈까지 해 주는 가장 짧은 길이다.</p><ul><li>서버 파일시스템에서 실행된다 — 사용자 파일은 클라 PC에 있다(§5.2)</li><li>켜면 텍스트 파일도 내장 Read로 갈 수 있어 위임 구조가 무너진다</li></ul></div>
+      <div class="card"><span class="lbl">보류 B</span><h3><code>user_message.images[]</code>에 base64를 싣는다</h3><p>첫 턴부터 이미지가 컨텍스트에 있고 도구 왕복이 없다.</p><ul><li><code>_augment_prompt</code>의 반환형이 바뀌어 스킬 슬래시(0번 위치) · <code>steer.first_message</code> · 승인 게이트 스트림 세 경로를 함께 고쳐야 한다</li><li>문자열 프롬프트 경로(스트리밍 입력이 아닌 경우)도 스트림으로 바꿔야 한다</li><li>WS 프레임 · <code>screen.json</code> · <code>transcript-buffer</code>에 base64가 실린다</li><li>D9의 지연이 문제가 될 때 다시 본다</li></ul></div>
+      <div class="card"><span class="lbl">기각 C</span><h3>서버에서 리사이즈(Pillow)</h3><p>클라 코덱 문제를 서버로 옮긴다.</p><ul><li>수 MB 디코드·인코드가 공유 이벤트 루프의 CPU를 쓴다(<code>to_thread</code>로 옮겨도 GIL 경합)</li><li>CLI가 이미 리사이즈한다(F5) — 중복 제어</li><li>의존성이 늘어난다</li></ul></div>
+      <div class="card"><span class="lbl">기각 D</span><h3>연결 단위 불리언 노브</h3><p><code>DEEPASSIST_IMAGE_INPUT=1</code> 하나로 켠다.</p><ul><li>모델은 턴마다 바뀐다 — 비전 미지원 모델로 바꾼 턴에서 400과 기록 오염을 막지 못한다(D3)</li></ul></div>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section id="s5">
+    <span class="kick">05 · Flow</span>
+    <h2><a href="#s5" class="anchor">흐름</a></h2>
+    <h3>① 도구 경로 — 모델이 이미지 파일을 <code>read</code>한다 (1단계)</h3>
+    <div class="flow">
+      <div class="row">
+        <div class="node srv"><span class="who">Model · CLI</span><span class="what"><code>mcp__deepassist__read(file_path)</code></span><small>탐색기 첨부 경로 또는 모델이 고른 경로</small></div>
+        <span class="arrow">→</span>
+        <div class="node srv"><span class="who">Server · _delegate</span><span class="what"><code>tool_request{Read}</code></span><small>종전과 같다</small></div>
+        <span class="arrow">→</span>
+        <div class="node cli"><span class="who">Client · read()</span><span class="what">매직 바이트 판별 → 헤더 파싱(폭·높이) → 상한 검사</span><small>광고가 없으면 종전대로 거부</small></div>
+        <span class="arrow">→</span>
+        <div class="node cli"><span class="who">Client</span><span class="what"><code>tool_result{output: 헤더, image:{…}}</code></span><small>base64는 <code>image.data</code>에만</small></div>
+      </div>
+      <div class="row" style="margin-top:.6rem">
+        <div class="node srv"><span class="who">Server · _delegate</span><span class="what">턴 모델 ∈ <code>VISION_MODELS</code>? · 형식 검사(D6)</span><small>아니면 이미지를 버리고 이유를 덧붙인다</small></div>
+        <span class="arrow">→</span>
+        <div class="node srv"><span class="who">Server → SDK</span><span class="what"><code>content: [text, {type:"image", data, mimeType}]</code></span><small>F3</small></div>
+        <span class="arrow">→</span>
+        <div class="node net"><span class="who">CLI</span><span class="what">리사이즈 · Messages API 형태 · 크기 검사</span><small>F4·F5</small></div>
+        <span class="arrow">→</span>
+        <div class="node net"><span class="who">LiteLLM → 모델</span><span class="what">이미지 블록 포함 요청</span><small>선결 조건(§03)</small></div>
+      </div>
+    </div>
+    <h3>② 붙이기 경로 — 입력창에 이미지를 붙인다 (2단계)</h3>
+    <div class="flow">
+      <div class="row">
+        <div class="node cli"><span class="who">Webview</span><span class="what"><code>paste</code> 이벤트의 <code>image/*</code> 항목</span><small>광고 + 현재 모델이 <code>vision_models</code>에 있을 때만</small></div>
+        <span class="arrow">→</span>
+        <div class="node cli"><span class="who">Webview</span><span class="what"><code>createImageBitmap</code> → canvas 축소 → PNG/JPEG</span><small>긴 변 · 바이트 상한(<code>image_limits</code>)</small></div>
+        <span class="arrow">→</span>
+        <div class="node cli"><span class="who">Extension</span><span class="what"><code>pasted-images/&lt;uuid&gt;.png</code> 저장 → <code>attachPaths</code></span><small>첨부 칩으로 보인다</small></div>
+        <span class="arrow">→</span>
+        <div class="node srv"><span class="who">Server</span><span class="what"><code>_augment_prompt</code> "첨부된 파일" → 모델이 ①로 읽는다</span><small>서버 변경 없음</small></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 06 -->
+  <section id="s6">
+    <span class="kick">06 · Wire</span>
+    <h2><a href="#s6" class="anchor">와이어 계약</a></h2>
+    <p>새 메시지 타입은 없다. 기존 두 메시지에 필드를 더한다(필드 추가만). 이름은 서버 <code>protocol.py</code>와 확장 <code>ws-client.ts</code>에서 한 글자도 달라서는 안 된다.</p>
+    <pre class="code"><span class="c">// Server → Client · session_init.config (광고 — 노브가 비면 키 자체를 넣지 않는다)</span>
+{
+  <span class="s">"image_input"</span>: <span class="k">true</span>,
+  <span class="s">"vision_models"</span>: [<span class="s">"&lt;LiteLLM model_name&gt;"</span>, …],
+  <span class="s">"image_limits"</span>: { <span class="s">"max_bytes"</span>: 2097152, <span class="s">"max_edge"</span>: &lt;0단계에서 정함&gt;,
+                    <span class="s">"media_types"</span>: [<span class="s">"image/png"</span>, <span class="s">"image/jpeg"</span>, <span class="s">"image/gif"</span>, <span class="s">"image/webp"</span>] }
+}
+
+<span class="c">// Client → Server · tool_result (Read 결과가 이미지일 때만 image를 싣는다)</span>
+{
+  <span class="s">"id"</span>: <span class="s">"&lt;request id&gt;"</span>,
+  <span class="s">"output"</span>: <span class="s">"🖼 D:/proj/docs/arch.png (이미지 image/png · 1280×720 · 412KB)"</span>,
+  <span class="s">"success"</span>: <span class="k">true</span>,
+  <span class="s">"image"</span>: { <span class="s">"media_type"</span>: <span class="s">"image/png"</span>, <span class="s">"data"</span>: <span class="s">"&lt;base64&gt;"</span>,
+             <span class="s">"bytes"</span>: 421888, <span class="s">"width"</span>: 1280, <span class="s">"height"</span>: 720 }
+}</pre>
+    <ul class="plain">
+      <li><code>width</code>·<code>height</code>는 판독하지 못하면 싣지 않는다. 서버는 둘을 로그·턴 요약에만 쓴다.</li>
+      <li>상한을 넘은 이미지는 <code>image</code> 없이 <code>success: false</code>와 이유(<code>❌ 이미지가 상한을 넘습니다: 6.1MB (최대 2.0MB) …</code>)로 돌려준다. 이 문구는 서버가 매칭하지 않는다.</li>
+      <li>붙이기 경로의 webview ↔ 확장 메시지(<code>paste_image{media_type, data}</code> → <code>paste_image_result{ok, path?, reason?}</code>)는 서버 와이어가 아니다. 채팅 메시지 종류가 아니므로 <code>transcript-buffer.ts</code> 분류표에도 오르지 않는다 — 결과는 기존 <code>context_update</code>로 칩에 반영된다.</li>
+    </ul>
+  </section>
+
+  <!-- 07 -->
+  <section id="s7">
+    <span class="kick">07 · Server</span>
+    <h2><a href="#s7" class="anchor">서버 설계</a></h2>
+    <h3><code>config.py</code></h3>
+    <ul class="plain">
+      <li><code>VISION_MODELS</code> — <code>DEEPASSIST_VISION_MODELS</code>를 <code>OPENAI_MODELS</code>와 같은 파서로 읽는다(<code>'["a", "b"]'</code> · <code>'a, b'</code>, 값 전체를 홑따옴표로).</li>
+      <li><code>IMAGE_MAX_BYTES</code> — <code>DEEPASSIST_IMAGE_MAX_BYTES</code>(기본 2MB). <code>_fit_image_bytes(raw, max_line, ws_max, sdk_buffer)</code>로 base64(4/3) + JSON 여유분이 세 상한 중 가장 좁은 것 아래에 들도록 낮춘다. 낮췄으면 ERROR 한 줄.</li>
+      <li><code>image_input_enabled()</code> — <code>VISION_MODELS</code>가 비지 않았는가. 광고와 수신이 같은 판정값을 쓴다(<code>steer_supported()</code>와 같은 구조).</li>
+    </ul>
+    <h3><code>ws/handler.py</code></h3>
+    <p><code>session_init.config</code>에 §06의 세 키를 싣는다. 꺼져 있으면 키를 넣지 않는다.</p>
+    <h3><code>tools/delegated.py</code></h3>
+    <ul class="plain">
+      <li><code>_delegate</code>의 <code>read</code> 성공 분기에서 <code>result.get("image")</code>를 <code>_image_block(session, image)</code>로 넘긴다. 반환은 <code>(block | None, note)</code>.</li>
+      <li><code>_image_block</code>은 ① 턴 모델이 <code>VISION_MODELS</code>에 있는가 ② D6 형식 검사를 순서대로 본다. 실패하면 <code>None</code>과 모델에게 줄 안내(예: "이 모델은 이미지를 볼 수 없어 이미지를 전달하지 않았다")를 돌려준다.</li>
+      <li>통과하면 <code>{"content": [{"type":"text","text": output}, {"type":"image","data": …,"mimeType": …}], "is_error": False}</code>를 반환한다. 이미지가 없으면 지금과 같은 <code>_text(output)</code>다.</li>
+      <li>턴 모델은 <code>Session</code>에 턴 시작 때 기록한 값을 읽는다(<code>_resolve_target</code>을 handler 안에서 다시 부르지 않는다 — 턴 도중 설정이 바뀌어도 그 턴의 모델로 판정한다). 이 값은 <code>begin_turn</code>에서 갱신하고, 서브에이전트 호출에도 같은 값을 쓴다(§14 Q5).</li>
+      <li><code>note_tool_output_size</code>에는 지금처럼 <code>output</code> 길이를 넘긴다. 이미지는 서버 상한으로 이미 묶였으므로 크기 경고를 따로 두지 않고, 턴 요약에 장 수·총 바이트를 집계한다(<code>turn_summary</code>). 로그에 base64를 남기지 않는다.</li>
+    </ul>
+    <h3><code>tools/registry.py</code> · <code>prompts.py</code></h3>
+    <ul class="plain">
+      <li><code>read</code> 설명에 "PNG·JPEG·GIF·WebP 이미지 파일은 이미지로 보인다(서버가 이미지를 지원할 때)"를 더한다. 서브에이전트가 시스템 프롬프트를 받는지 확인되지 않았으므로 도구 설명에 둔다(tools 불변식).</li>
+      <li>도구 지침의 컨텍스트 절에 "이미지는 한 장마다 컨텍스트를 크게 쓰고 대화에 남는다 — 필요한 이미지만 읽어라"를 둔다. 이미지 지원 여부는 연결마다 다르므로 문구는 조건형으로 쓰고, 거짓이 되는 단정을 피한다.</li>
+    </ul>
+    <h3><code>orchestrator.py</code></h3>
+    <p><code>_ERROR_HINTS</code>에 0단계에서 실측한 문구만 올린다(D12). <code>_augment_prompt</code>와 첫 메시지 형태는 바꾸지 않는다(보류 B).</p>
+  </section>
+
+  <!-- 08 -->
+  <section id="s8">
+    <span class="kick">08 · Client</span>
+    <h2><a href="#s8" class="anchor">클라이언트 설계</a></h2>
+    <h3>1단계 — <code>read</code>가 이미지를 돌려준다</h3>
+    <ul class="plain">
+      <li><b>새 순수 모듈 <code>src/util/image-sniff.ts</code></b> — <code>sniffImage(buf): { mediaType, width?, height? } | null</code>. 매직 바이트(PNG <code>89 50 4E 47</code> · JPEG <code>FF D8 FF</code> · GIF <code>GIF87a/89a</code> · WebP <code>RIFF…WEBP</code>)와 헤더의 크기 필드만 읽는다. <code>vscode</code>를 import하지 않아 단위 테스트가 그대로 돈다.</li>
+      <li><code>ToolExecutor.read</code> — 광고(<code>image_input</code>)가 있을 때만, <code>decodeFileBuffer</code> <b>앞에서</b> 앞부분(64KB)을 <code>_readHead</code>로 읽어 <code>sniffImage</code>한다. 이미지면 크기 상한을 보고 전체를 읽어 base64로 만든다. 상한을 넘으면 파일 전체를 읽지 않는다.</li>
+      <li>광고가 없거나 이미지가 아니면 지금과 같은 경로다(<code>binary</code> → <code>_encodingBlocked</code>). Edit·Write의 <code>editable=false</code> 거부는 그대로다.</li>
+      <li>광고 값은 연결 단위다. <code>session_init</code>에서 세우고 끊기면 내린다(<code>SkillsState.onSessionInit</code>·<code>onConnection</code>과 같은 수명).</li>
+    </ul>
+    <h3>2단계 — 붙이기</h3>
+    <ul class="plain">
+      <li><b>webview</b> — <code>#prompt-input</code>의 <code>paste</code>에서 <code>clipboardData.items</code>의 <code>image/*</code>만 가로챈다. 텍스트 붙이기는 건드리지 않는다. <code>createImageBitmap</code> → canvas에서 긴 변을 <code>max_edge</code>로 축소 → <code>max_bytes</code> 아래가 될 때까지 PNG, 넘으면 JPEG 품질을 낮춘다. 결과를 <code>paste_image</code>로 확장에 보낸다.</li>
+      <li>광고가 없거나 현재 설정 모델이 <code>vision_models</code>에 없으면 가로채지 않고, 입력창 아래에 "이 모델은 이미지를 볼 수 없습니다" 한 줄을 보인다(토스트를 쓰지 않는다).</li>
+      <li><b>확장</b> — 새 모듈 <code>src/util/pasted-images.ts</code>가 <code>globalStorageUri/pasted-images/</code>에 <code>&lt;uuid&gt;.&lt;ext&gt;</code>로 원자 저장하고 <code>ChatController.attachPaths([path])</code>를 부른다. <code>activate</code>에서 보존 기간이 지난 파일을 비동기로 지운다(D10).</li>
+      <li>첨부 칩은 파일 이름 대신 "붙여넣은 이미지 n"으로 보인다. 썸네일은 3단계로 미룬다 — 화면 사본에 data URL을 넣지 않기 위해서다.</li>
+      <li>턴 도중 붙이기는 막지 않는다. 칩으로 남고 다음 <code>user_message</code>에 실린다(D11).</li>
+    </ul>
+    <h3>공통</h3>
+    <p>확장을 바꾸므로 <code>package.json</code> version과 서버 <code>deepassist/__init__.py</code> <code>__version__</code>을 같은 번호로 올린다(<code>tests/test_version_alignment.py</code>).</p>
+  </section>
+
+  <!-- 09 -->
+  <section id="s9">
+    <span class="kick">09 · Budget</span>
+    <h2><a href="#s9" class="anchor">크기 예산</a></h2>
+    <p>이미지 한 장의 base64는 아래 상한을 모두 지난다. 값은 <code>.env.sample</code> 기준이며 <code>config.py</code> 기본값과 같다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>상한</th><th>값</th><th>이미지가 지나는 곳</th><th>넘으면</th></tr></thead>
+        <tbody>
+          <tr><td><code>DEEPASSIST_WS_MAX_SIZE</code></td><td>16MB</td><td>클라 → 서버 <code>tool_result</code> 프레임</td><td>uvicorn이 1009로 연결을 닫는다 → 그 턴이 취소된다</td></tr>
+          <tr><td><code>DEEPASSIST_TRANSCRIPT_MAX_LINE_BYTES</code></td><td>4MB</td><td>CLI 세션 기록(jsonl)의 한 줄 — 이미지가 기록에 그대로 남는다면(P0-3)</td><td><code>transcript_sync</code>가 <code>line_too_large</code>로 멈추고 <code>restorable=false</code> → 재접속 복원 불가</td></tr>
+          <tr><td><code>DEEPASSIST_SDK_MAX_BUFFER_BYTES</code></td><td>8MB</td><td>CLI stdout으로 되돌아오는 <code>tool_result</code> 에코(P0-4)</td><td>SDK 리더 태스크가 죽고 그 턴이 끝난다(<code>sdk_stream_broken</code>)</td></tr>
+          <tr><td><code>DEEPASSIST_TOOL_OUTPUT_WARN_CHARS</code></td><td>262144자</td><td><code>output</code> 텍스트만(D5)</td><td>WARNING 한 줄 — 이미지는 합산하지 않는다</td></tr>
+          <tr><td>CLI <code>MAX_MCP_OUTPUT_TOKENS</code></td><td>25,000토큰(CLI 기본)</td><td>MCP 결과 전체</td><td>절단·대체 문구(F5). 이미지를 어떻게 세는지 미확인(P0-5)</td></tr>
+          <tr><td><b>제안</b> <code>DEEPASSIST_IMAGE_MAX_BYTES</code></td><td>2MB(원본)</td><td>base64 ≈ 2.67MB</td><td>클라가 거부(<code>success: false</code>) · 서버가 이중 확인(D6)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>가장 좁은 것은 세션 기록 한 줄 4MB다. 이 줄에는 이미지 외에 도구 결과의 다른 블록과 JSON 이스케이프가 함께 들어가므로 원본 2MB를 기본으로 둔다. CLI가 기록에 리사이즈본을 쓰는지, 원본을 쓰는지, <code>tool-results</code> 스풀로 빼는지에 따라 이 값은 0단계 뒤에 다시 정한다.</p>
+  </section>
+
+  <!-- 10 -->
+  <section id="s10">
+    <span class="kick">10 · Invariants</span>
+    <h2><a href="#s10" class="anchor">불변식 점검</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>불변식(출처)</th><th>이 설계에서</th></tr></thead>
+        <tbody>
+          <tr><td>멀티 OS — 경로는 불투명 라벨(루트 CLAUDE.md)</td><td>판별은 클라가 바이트로 한다. 서버는 경로를 보지 않는다(D2)</td></tr>
+          <tr><td>이벤트 루프를 막지 마라(루트 · <code>tools/CLAUDE.md</code>)</td><td>서버는 base64 앞 24자만 디코드한다(D6). SDK가 결과를 직렬화하는 비용은 남는다 — 다중 클라 동시 이미지에서 루프 지연을 잰다(P0-8)</td></tr>
+          <tr><td>모듈 수준 가변 상태 금지(<code>deepassist/CLAUDE.md</code>)</td><td>턴 모델·광고는 <code>Session</code>에 둔다. <code>config</code> 값은 불변이다</td></tr>
+          <tr><td>멀티 에이전트 — handler는 호출자를 모른다(루트)</td><td>"이미지를 전달했다/하지 않았다"는 호출자와 무관하게 참이다. 단 서브에이전트가 다른 모델로 돌면 판정이 어긋날 수 있다(Q5)</td></tr>
+          <tr><td>SDK가 core agent — 중복 제어 금지(루트)</td><td>리사이즈·토큰 검사·절단은 CLI에 맡긴다(F5, 기각 C)</td></tr>
+          <tr><td>와이어 필드는 추가만(루트 회귀 점검)</td><td>새 타입 없음 · 필드 셋 추가 · 광고가 없으면 종전 동작(D4)</td></tr>
+          <tr><td>안내는 주입하되 판정은 뒤집지 않는다(<code>tools/CLAUDE.md</code>)</td><td>이미지를 버려도 <code>success</code>는 클라 값 그대로(D6)</td></tr>
+          <tr><td>오류는 사용자에게 도달해야 한다(<code>deepassist/CLAUDE.md</code>)</td><td>업스트림 400은 <code>MT.ERROR</code> + 실측 문구 안내(D12). 붙이기 불가 사유는 채팅 입력창 아래에 보인다</td></tr>
+          <tr><td>서버가 만든 것만 회수(<code>ws/CLAUDE.md</code>)</td><td>서버에 새 파일이 없다. 이미지는 세션 기록 안에만 있고 기존 <code>release()</code>가 지운다. 클라 파일은 D10</td></tr>
+          <tr><td>확장 호스트를 막지 마라(<code>deepassist-vscode/CLAUDE.md</code>)</td><td>코덱을 쓰지 않는다(D8). 파일 읽기는 비동기 <code>fs</code>. 축소는 webview 스레드에서 한다</td></tr>
+          <tr><td><code>agent_complete</code> 1회(<code>deepassist/CLAUDE.md</code>)</td><td>종료 경로를 건드리지 않는다</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 11 -->
+  <section id="s11">
+    <span class="kick">11 · Change set</span>
+    <h2><a href="#s11" class="anchor">변경 파일 · 확산 표</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>단계</th><th>파일</th><th>변경</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td><code>.env.sample</code> · <code>deepassist/config.py</code></td><td><code>VISION_MODELS</code> · <code>IMAGE_MAX_BYTES</code> · <code>_fit_image_bytes</code> · <code>image_input_enabled()</code></td></tr>
+          <tr><td>1</td><td><code>deepassist/ws/handler.py</code> · <code>ws/session.py</code></td><td><code>session_init.config</code> 광고 · 턴 모델 기록</td></tr>
+          <tr><td>1</td><td><code>deepassist/tools/delegated.py</code></td><td><code>_image_block</code> · <code>_delegate</code> <code>read</code> 분기</td></tr>
+          <tr><td>1</td><td><code>deepassist/tools/registry.py</code> · <code>prompts.py</code></td><td><code>read</code> 설명 · 컨텍스트 지침</td></tr>
+          <tr><td>1</td><td><code>deepassist/orchestrator.py</code> · <code>turn_summary.py</code></td><td><code>_ERROR_HINTS</code>(실측 문구) · 이미지 집계</td></tr>
+          <tr><td>1</td><td><code>deepassist-vscode/src/util/image-sniff.ts</code>(신규) · <code>executor/tool-executor.ts</code></td><td>판별 · <code>read</code> 이미지 분기</td></tr>
+          <tr><td>1</td><td><code>src/connection/ws-client.ts</code> · <code>extension.ts</code></td><td>광고 수신 타입 · executor에 연결 단위 광고 전달</td></tr>
+          <tr><td>1</td><td><code>package.json</code> · <code>deepassist/__init__.py</code></td><td>version 상향(한 세트)</td></tr>
+          <tr><td>1</td><td><code>tests/test_image_result.py</code>(신규) · 클라 <code>test/image-sniff.test.js</code> · <code>test/read-image.test.js</code></td><td>§13 P1</td></tr>
+          <tr><td>2</td><td><code>webview/chat/main.js</code> · <code>src/util/pasted-images.ts</code>(신규) · <code>providers/chat-controller.ts</code></td><td>붙이기 · 저장 · 정리 · 칩 표시</td></tr>
+          <tr><td>문서</td><td>루트 <code>CLAUDE.md</code> 확산 표 · <code>deepassist/tools/CLAUDE.md</code> · <code>deepassist-vscode/CLAUDE.md</code> · <code>README.md</code> 노브 표 · <code>architecture.md</code> §11.2</td><td>구현 커밋에서 "이미지 입력" 행 추가 · <code>⚠ 검증(§11)</code> 표시</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>확산 표에 올릴 한 세트: <b><code>DEEPASSIST_VISION_MODELS</code>·<code>IMAGE_MAX_BYTES</code> → <code>config.py</code> → <code>ws/handler.py</code>(광고) → <code>tools/delegated.py</code> ↔ 클라 <code>tool-executor.ts</code> <code>read</code> · <code>image-sniff.ts</code> · <code>webview/chat</code>.</b> 상한은 세션 기록 한 줄·WS 수신·SDK 버퍼와 한 세트다(<code>_fit_image_bytes</code>).</p>
+  </section>
+
+  <!-- 12 -->
+  <section id="s12">
+    <span class="kick">12 · Rollout</span>
+    <h2><a href="#s12" class="anchor">단계별 도입</a></h2>
+    <ol class="steps">
+      <li><b>0단계 — 실측</b> P0-1~P0-8. <span class="sub">관문: P0-1(모델·LiteLLM)과 P0-2(CLI가 MCP 이미지를 모델에 넘긴다)가 통과해야 다음으로 간다. 결과로 <code>IMAGE_MAX_BYTES</code> · <code>max_edge</code> · <code>_ERROR_HINTS</code> 문구를 정한다.</span></li>
+      <li><b>1단계 — 도구 경로</b> 서버 + 클라 <code>read</code>. 노브 기본값은 빈 목록(꺼짐). <span class="sub">켜면 탐색기 첨부와 모델의 자발적 <code>read</code>가 동작한다. 롤백은 노브를 비우는 것.</span></li>
+      <li><b>2단계 — 붙이기</b> webview·확장만. 서버 변경 없음. <span class="sub">Windows · Linux · Remote-SSH에서 붙이기를 실제 VSCode로 확인한다(jsdom은 클립보드·canvas를 덮지 않는다).</span></li>
+      <li><b>3단계 — 보류</b> 썸네일 · 드래그앤드롭 · 보류 B. <span class="sub">사용 로그(턴 요약의 이미지 집계)와 체감 지연을 보고 정한다.</span></li>
+    </ol>
+  </section>
+
+  <!-- 13 -->
+  <section id="s13">
+    <span class="kick">13 · Verification</span>
+    <h2><a href="#s13" class="anchor">검증 · 실측 항목</a></h2>
+    <h3>0단계 — 실측(코드 전)</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>확인할 것</th><th>방법</th></tr></thead>
+        <tbody>
+          <tr><td>P0-1</td><td>운영 모델이 LiteLLM 경유로 이미지 블록을 받는가</td><td>LiteLLM <code>/v1/messages</code>에 숫자 하나를 그린 PNG + "숫자를 읽어라"를 후보 모델마다 직접 요청. 실패면 응답 문구를 기록(D12)</td></tr>
+          <tr><td>P0-2</td><td>CLI가 in-process MCP 결과의 이미지를 모델에 넘기는가</td><td>하네스 <code>tools/harness/image_phase0.py</code>(<code>steer_phase0.py</code> 방식) — 텍스트+이미지를 돌려주는 MCP 도구로 숫자를 읽게 한다. <b>음성 대조</b>: 같은 도구가 텍스트만 돌려주면 숫자를 맞히지 못해야 한다</td></tr>
+          <tr><td>P0-3</td><td>세션 기록 jsonl에 이미지가 어떤 형태로 남는가 · 줄 길이</td><td>P0-2 실행 뒤 기록 파일 검사(원본 / 리사이즈본 / <code>tool-results</code> 참조)</td></tr>
+          <tr><td>P0-4</td><td>CLI stdout의 <code>tool_result</code> 에코 프레임 크기</td><td>SDK 수신 프레임 길이 계측(하네스에서만)</td></tr>
+          <tr><td>P0-5</td><td><code>count_tokens</code> 요청이 LiteLLM으로 나가는가 · 실패하면 어떻게 되는가 · 이미지가 <code>MAX_MCP_OUTPUT_TOKENS</code>에 어떻게 세이는가</td><td>LiteLLM 접근 로그 · 큰 이미지(2MB) 하나</td></tr>
+          <tr><td>P0-6</td><td>CLI 리사이즈 상한</td><td>4000px PNG 입력 → P0-3의 기록에서 크기 확인</td></tr>
+          <tr><td>P0-7</td><td>다음 턴(resume)에서 이전 이미지가 다시 전송되는가 · 토큰 비용</td><td>턴 요약의 usage 비교</td></tr>
+          <tr><td>P0-8</td><td>다중 클라이언트에서 루프 지연</td><td><code>tools/harness/server_stability.py</code> 방식으로 5클라가 2MB 이미지를 동시에 읽는 동안 <code>_loop_lag_monitor</code> 기록</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>1단계 — 테스트(음성 대조 포함)</h3>
+    <ul class="plain">
+      <li><code>tests/test_image_result.py</code> — <code>_delegate</code>: 비전 모델이면 이미지 블록 · 아니면 텍스트+안내 · 형식 위반 · 상한 초과 · <code>image</code>가 없으면 지금과 같은 결과. 수정 전 코드에서 첫 경우가 실패하는지 확인한다.</li>
+      <li><code>_fit_image_bytes</code> — 상한을 넘는 설정이 낮춰지고 ERROR가 남는가.</li>
+      <li>광고 — 노브가 비면 <code>session_init.config</code>에 키가 없는가(<code>tests/test_skills_handshake.py</code> 방식).</li>
+      <li>클라 <code>test/image-sniff.test.js</code> — 형식별 매직 바이트 · 크기 판독 · 잘린 헤더 · 확장자와 내용이 다른 파일.</li>
+      <li>클라 <code>test/read-image.test.js</code> — 광고 없음 → 종전 거부 문구 그대로 · 광고 있음 → <code>image</code> 필드 · 상한 초과 → 전체를 읽지 않는다.</li>
+      <li><code>tests/test_tool_range_args.py</code> — 지침이 선언 없는 인자를 가리키지 않는가(지침 수정분).</li>
+    </ul>
+  </section>
+
+  <!-- 14 -->
+  <section id="s14">
+    <span class="kick">14 · Risks</span>
+    <h2><a href="#s14" class="anchor">리스크 · 미결</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>내용</th><th>대응</th></tr></thead>
+        <tbody>
+          <tr><td>Q1</td><td>운영 모델(GLM 계열)이 비전을 지원하지 않을 수 있다</td><td>P0-1. 지원 모델이 없으면 전체 보류. 리포 밖 LiteLLM <code>config.yaml</code>에 비전 모델을 추가하는 것은 운영 결정이다</td></tr>
+          <tr><td>Q2</td><td>LiteLLM의 Anthropic → OpenAI 형식 변환과 vLLM 멀티모달 서빙 설정은 리포 밖이다</td><td>P0-1로 확인하고 <code>litellm.config.sample.yaml</code>에 주석으로 남긴다</td></tr>
+          <tr><td>Q3</td><td>비전 모델 대화 도중 비전 미지원 모델로 바꾸면, 기록에 남은 이미지 때문에 이후 매 턴이 400으로 끝난다</td><td>1차는 D12의 안내("새 대화로 시작")로 대응한다. 대화에 이미지가 있었는지 <code>Session</code>이 기억해 턴 시작 때 경고하는 방안은 미결</td></tr>
+          <tr><td>Q4</td><td>이미지 토큰이 대화에 누적된다(resume마다 재전송)</td><td>P0-7로 비용을 재고 지침(§07)으로 억제한다. CLI compaction이 이미지를 어떻게 다루는지는 미확인</td></tr>
+          <tr><td>Q5</td><td>서브에이전트가 메인과 다른 모델로 돌면 서버의 판정(턴 모델)이 그 호출에는 틀릴 수 있다. handler는 호출자를 구분하지 못한다</td><td>우리는 <code>agents=</code>를 정의하지 않으므로 기본은 같은 모델로 추정한다 — P0-2에서 서브에이전트 호출로 확인. 어긋나면 <code>tools/CLAUDE.md</code>에 한계로 적는다</td></tr>
+          <tr><td>Q6</td><td>스크린샷의 개인정보</td><td>서버에는 세션 기록 안에만 있고 연결 종료 때 <code>release()</code>로 회수된다. 로그에 base64를 남기지 않는다. 클라 파일은 D10. 세션 기록을 클라에 보존하는 기능(기본 켬)에는 이미지도 함께 3일간 남는다</td></tr>
+          <tr><td>Q7</td><td>VSCode webview의 <code>paste</code>에서 이미지 <code>clipboardData</code>가 OS마다 오는가</td><td>2단계 실측(Windows · Linux · Remote-SSH)</td></tr>
+          <tr><td>Q8</td><td>드래그앤드롭은 VSCode가 webview로의 드롭에 Shift를 요구하고 탐색기 드래그는 URI만 준다</td><td>3단계에서 별도 검토</td></tr>
+          <tr><td>Q9</td><td>CLI가 큰 MCP 결과를 <code>tool-results</code> 스풀로 빼면, 모델이 그 경로를 위임 <code>read</code>로 다시 열 수 있다. 서버 스풀 우회(<code>_read_server_spool</code>)는 텍스트 전용이다</td><td>P0-3에서 이미지가 스풀로 빠지는지 확인하고, 빠진다면 스풀 우회의 이미지 처리를 설계에 더한다</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 15 -->
+  <section id="s15">
+    <span class="kick">15 · Revisions</span>
+    <h2><a href="#s15" class="anchor">개정 이력</a></h2>
+    <ul class="plain">
+      <li><b>초판 (2026-11-05)</b> — 같은 날의 검토(코드 무수정)를 설계안으로 정리했다. 설치본 SDK 0.2.174 · 번들 CLI 2.1.310 정적 조사.</li>
+      <li><b>개정 1 (같은 날)</b> — 검토 답변에서 "CLI는 MCP 이미지를 재인코딩하지 않고 픽셀 상한도 두지 않는다 → 크기·해상도 제한은 우리 책임"이라고 적었다. 그 문구는 결과를 <b>모델이 아닌 프로그램</b>에 넘기는 모드의 설명이었고, 모델 턴에서는 반대로 CLI가 리사이즈·크기 검사를 한다(F5). 그래서 클라 <code>read</code>에서 리사이즈하지 않기로 했다(D8). 바이트 상한은 리사이즈와 무관하게 WS·세션 기록·SDK 버퍼 때문에 여전히 우리 몫이다(D7).</li>
+    </ul>
+  </section>
+
+  <footer>
+    DeepAssist · docs/design/image-input.html · Feature Design Proposal · 2026-11-05<br>
+    관련: docs/design/architecture.md §5.2·§11.2 · docs/design/mid-turn-steering.html(D8) · docs/design/client-owned-transcript.html · ADR-0004 · ADR-0006 · 루트 CLAUDE.md(변경 시 확산 표)
+  </footer>
+
+</div>
+</body>
+</html>
