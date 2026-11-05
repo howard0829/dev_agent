@@ -508,7 +508,7 @@ else:
 
 <pre><code>턴 종료 요약 — 위임도구 %d회(도구 실패 %d건) · 서브에이전트 %d개 스폰(done=2, error=1) ·
 완료알림 %d건 · 산출물 회수 %d회(상태조회 %d회, 서버수집 %d건, 서브세션id %d개) ·
-수정파일 %d개 · 응답 %d자 · num_turns=%s · stop=%s[ · 토큰 …][ · 중지됨]</code></pre>
+수정파일 %d개 · 응답 %d자 · num_turns=%s · stop=%s[ · 토큰 …][ · 추가지시 N건(전달 N · 유실 N)][ · 중지됨]</code></pre>
 <p><b>[2026-10-23]</b> <code>stop=</code>이 추가됐다 — 메인 턴 마지막 모델 응답의 <code>stop_reason</code>(<code>end_turn</code> ·
 <code>tool_use</code> · <code>max_tokens</code> …). SDK 메시지 객체에는 없고 <code>message_delta</code> 스트림 이벤트에만 실리므로
 <code>_translate</code>가 거기서 건진다(<code>Session.turn_stop_reasons</code>). <b><code>DEEPASSIST_STREAM_PARTIAL=0</code>이면 <code>stop=?</code></b>.
@@ -518,7 +518,8 @@ else:
 알림이 오기 전에 턴이 끝난 것(drain 예산 초과·스트림 파손)을 의심한다.</p>
 
 <p><code>· 토큰 …</code>은 <b>있을 때만 붙는 조각</b>이다(<code>usage</code>가 비면 문구가 늘지 않는다 —
-기존 로그 파싱·눈대중을 깨지 않기 위함). 읽는 법은 <a href="#tokens">§7-b</a>.</p>
+기존 로그 파싱·눈대중을 깨지 않기 위함). 읽는 법은 <a href="#tokens">§7-b</a>.
+<code>· 추가지시 …</code>도 같은 성질이다 — 이 턴에 실행 중 추가 지시를 받았을 때만 붙는다(<code>turn_summary.steer_note</code>).</p>
 
 <table>
   <tr><th>판정</th><th>레벨</th><th>꼬리말</th></tr>

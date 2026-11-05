@@ -143,8 +143,8 @@
   <code>receive_messages</code>가 그것을 맨 <code>Exception</code>으로 다시 던진다. 우리
   <code>run()</code>의 <code>except</code>가 <code>f"{type(exc).__name__}: {exc}"</code>로 조립하므로
   이 모양이 된다 — 즉 <b>예외는 우리 코드까지 정상적으로 올라왔다.</b> (0.2.x는 타입을 보존해
-  <code>CLIJSONDecodeError</code>로 온다.) 2026-10-05부터 <code>requirements.txt</code> 하한이
-  <code>claude-agent-sdk&gt;=0.2.160</code>이므로 0.1.6x 모양은 하한을 지키지 않은 설치본에서만 나온다 —
+  <code>CLIJSONDecodeError</code>로 온다.) 2026-10-05에 <code>requirements.txt</code> 하한을
+  0.2.160으로 올렸고 지금은 정확한 고정(<code>claude-agent-sdk==0.2.174</code>)이므로 0.1.6x 모양은 고정 버전을 지키지 않은 설치본에서만 나온다 —
   설치본은 기동 로그·<code>/api/health</code>의 <code>sdk_version</code>으로 확인한다.</p>
 </div>
 
@@ -240,8 +240,8 @@ SDK 전송 계층은 그것을 파싱될 때까지 누적하고, 누적분이 �
       <td>그 도구의 범위를 좁히는 것이 1차. 반복되면 <b>바이트 상한</b>을 서버/클라 도구 경로에
           도입한다(줄·건수 상한은 바이트를 막지 못한다).</td>
       <td>SDK 0.2.x는 이 파서를 줄 단위 framer로 재작성해 구조적으로 없앴다 —
-          업그레이드가 정답이다. 2026-10-05에 하한을 0.2.160으로 올렸으므로 지금 ②가 의심되면
-          먼저 설치본이 하한 미만인지 확인한다.</td></tr>
+          업그레이드가 정답이다. 2026-10-05에 하한을 0.2.160으로 올렸고 지금은 정확한 고정이므로 ②가 의심되면
+          먼저 설치본이 <code>requirements.txt</code>의 고정 버전과 같은지 확인한다.</td></tr>
 </table>
 
 <div class="warn box">

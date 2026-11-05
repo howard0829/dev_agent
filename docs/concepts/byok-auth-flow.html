@@ -339,7 +339,8 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
 │        │    activate에서 1회 load → 동기 get() 제공                       │
 │        ▼                                                                 │
 │  connection/ws-client.ts  sendPrompt — 매 user_message에 동봉             │
-│        provider_config = { provider, model, api_key }  (URL은 보내지 않음) │
+│        provider_config = { provider, model, api_key, rag_api_key }         │
+│          (URL은 보내지 않음 · rag_api_key는 문서 RAG 전용, ADR-0016)       │
 └────────────────────────────────┬─────────────────────────────────────────┘
                                  │  WebSocket  (⚠ ws:// 평문)
 ┌────────────────────────────────▼─── DeepAssist 서버 (Ubuntu) ────────────┐

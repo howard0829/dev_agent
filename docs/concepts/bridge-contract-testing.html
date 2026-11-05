@@ -148,7 +148,7 @@
 
 <h2 id="insight">2. 깨달음 — 브리지가 WS에 요구하는 것을 세어 보라</h2>
 
-<p><code>AsyncBridge</code> 314줄 전체에서 <code>self._ws</code>를 쓰는 곳은 <b>한 줄</b>이다.</p>
+<p><code>AsyncBridge</code> 전체(약 300줄)에서 <code>self._ws</code>를 쓰는 곳은 <b>한 줄</b>이다.</p>
 
 <pre><code>async def _send_on_owner(self, message: dict) -&gt; None:
     async with self._send_lock:

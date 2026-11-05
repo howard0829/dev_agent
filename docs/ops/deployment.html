@@ -404,7 +404,7 @@ curl -s http://localhost:8000/api/health   # "auth_mode":"byok"</code></pre>
           실행에서 404가 날 수 있다</td></tr>
   <tr><td>고른 모델이 반영되지 않는다</td>
       <td>확장이 0.1.13 이상인지 확인. 구버전은 vLLM 선택 시 모델을 강제로 비워 보낸다</td></tr>
-  <tr><td>"API Key가 설정되지 않았습니다"</td>
+  <tr><td>"OpenAI API Key가 없습니다 (클라이언트가 보낸 값: 없음 / 서버 .env: 없음)"</td>
       <td>OpenAI 선택 + 패널·<code>.env</code> 양쪽 모두 키 없음. 설계된 동작이다
           (조용히 남의 키를 쓰지 않는다)</td></tr>
   <tr><td>인증 실패 / 예산 소진 메시지</td>

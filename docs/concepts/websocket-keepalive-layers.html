@@ -242,7 +242,8 @@ finally:
 <p><code>webview/chat/main.js</code>의 <code>markTurnInterrupted()</code>가 그 마감을 담당한다.</p>
 <ul>
   <li>도는 도구 카드 → <code>failed</code> + "중단됨 (연결 끊김)"</li>
-  <li>진행 패널·서브에이전트 패널 <code>hide()</code>, 입력창 해제</li>
+  <li>진행 패널·서브에이전트 패널 <code>hide()</code>, 입력창 해제(<code>restoreIdleState()</code> — 입력창 위 상태 줄도 내린다)</li>
+  <li>턴 끝 줄(<code>.turn-end</code>) "✕ 중단됨 (연결 끊김)"을 남긴다(<code>appendTurnEnd('interrupted')</code>, v1.2.6)</li>
   <li>대기 중 승인/확인 카드 → <b><code>resolved</code>를 붙인다.</b> 버튼만 잠그면 카운트다운이
   계속 돌며 <b>"N초 무응답 시 자동 승인"이라는 일어나지 않을 일</b>을 약속한다</li>
 </ul>
