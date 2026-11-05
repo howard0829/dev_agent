@@ -34,10 +34,10 @@ __main__.py                   -- CLI (query / interactive / list / 테스트)
 
 ### 검색 모듈 (`search.py`)
 
-MCP 어댑터(`mcp/server.py`)와 도구 어댑터(`tools/knowledge_tools.py`)가 공유하는 공개 API:
+서버(`deepassist/tools/knowledge.py`)와 CLI(`__main__.py`)가 쓰는 공개 API. 서버 도구 `mcp__knowledge__rag_search`가 부르는 것은 `search_knowledge` 하나다(`deepassist/tools/registry.py` `KNOWLEDGE`):
 
-- **`search_knowledge(query, db_path, top_k, api_key)`** — Knowledge DB에서 하이브리드 검색. 복수 DB Fan-out + RRF 병합 지원. 포맷된 문자열 반환
-- **`search_knowledge_docs(query, db_path, top_k, api_key)`** — 위와 동일한 검색이지만 `Document` 리스트를 그대로 반환. `pinned`, `rerank_score` 등 메타데이터에 접근 가능 (에이전트 자동 선행 검색에서 관련성 판단용)
+- **`search_knowledge(query, db_path, top_k, api_key)`** — Knowledge DB에서 하이브리드 검색. 복수 DB Fan-out + RRF 병합 지원. 포맷된 문자열(`SearchText`) 반환 — 실패면 `error`에 사유
+- **`search_knowledge_docs(query, db_path, top_k, api_key)`** — 위와 동일한 검색이지만 `Document` 리스트를 그대로 반환. `pinned`, `rerank_score` 등 메타데이터에 접근 가능. 실패는 WARNING과 `[]`(현재 서버는 쓰지 않는다)
 - **`build_knowledge_db(source_path, db_path, force_rebuild, api_key)`** — 마크다운 파일/폴더에서 벡터 DB 구축. `.md`가 없는 소스는 명시적으로 거부
 
 ⚠ `api_key`는 임베딩·리랭커 호출에 쓰인다. **폴백이 없다** — 비면 검색하지 않고 안내 문자열을 돌려준다.
@@ -59,8 +59,9 @@ MCP 어댑터(`mcp/server.py`)와 도구 어댑터(`tools/knowledge_tools.py`)�
 | `KNOWLEDGE_BASE_DIR` | `~/.deepassist/knowledge` | 구축된 DB 저장 디렉토리 |
 | `SEARCH_PROXY` | (빈 값) | 웹 검색용 프록시 (예: `socks5://host:port`) |
 
-⚠ **API Key는 환경변수로 받지 않는다.** 호출자가 인자로 넘긴다(서버는 설정 패널 입력값, CLI는
-`--api-key`). 폴백을 두면 다중 사용자 서버에서 전원이 소유자 예산을 쓰기 때문이다.
+⚠ **API Key는 환경변수로 받지 않는다.** 호출자가 인자로 넘긴다(서버는 설정 패널에 저장된 키, 없으면 게이트웨이 키 `DEEPASSIST_LITELLM_KEY` —
+`deepassist/tools/knowledge.py` `_rag_api_key`, ADR-0016 · CLI는 `--api-key`/대화형 입력). 어떤 키를 어디로 보낼지는
+배포 정책이라 호출자가 정한다(`rag/config.py` 머리말).
 
 ⚠ **두 URL은 모양이 다르다** — `EMBEDDING_URL`은 base URL, `RERANKER_URL`은 전체 경로. 섞으면 404.
 
@@ -70,15 +71,18 @@ MCP 어댑터(`mcp/server.py`)와 도구 어댑터(`tools/knowledge_tools.py`)�
 
 ```python
 from rag import MarkdownRAG
+from rag.config import load_config, use_config
 
 # --- 마크다운 RAG ---
 md_rag = MarkdownRAG(db_store_path="./my_knowledge_db")
 
-# 단일 .md 파일 또는 .md 파일 폴더에서 구축
-md_rag.build_or_load("/path/to/documents")
+# 임베딩·리랭커 키는 use_config 블록 안에서만 보인다(인스턴스에 남지 않는다)
+with use_config(load_config(API_KEY)):
+    # 단일 .md 파일 또는 .md 파일 폴더에서 구축
+    md_rag.build_or_load("/path/to/documents")
 
-# 검색
-results = md_rag.retrieve("큐 제출 메커니즘은 어떻게 동작하나요?")   # 기본 top_k=8
+    # 검색
+    results = md_rag.retrieve("큐 제출 메커니즘은 어떻게 동작하나요?")   # 기본 top_k=8
 for doc in results:
     print(doc.metadata["section"], doc.page_content[:200])
 
@@ -90,16 +94,16 @@ for doc in results:
 from rag.search import search_knowledge, build_knowledge_db, list_knowledge_dbs
 
 # Knowledge DB 구축 (마크다운 전용)
-print(build_knowledge_db("/path/to/source"))
+print(build_knowledge_db("/path/to/source", api_key=API_KEY))
 
 # 구축된 DB 목록 확인
 print(list_knowledge_dbs())
 
 # 전체 DB 검색 (쿼리 키워드로 관련 DB 자동 선택)
-print(search_knowledge("NVMe 큐 메커니즘"))
+print(search_knowledge("NVMe 큐 메커니즘", api_key=API_KEY))
 
 # 특정 DB 검색
-print(search_knowledge("Telemetry 로그 페이지", db_path="/path/to/db1,/path/to/db2"))
+print(search_knowledge("Telemetry 로그 페이지", db_path="/path/to/db1,/path/to/db2", api_key=API_KEY))
 
 # 웹 검색 + 스크래핑
 from rag.search import search_web_and_scrape
@@ -160,29 +164,6 @@ python -m rag interactive --db /path/to/db --top_k 4
 🔎 쿼리 (4): quit          ← 종료
 ```
 
-### 배치 테스트 스크립트
-
-프로젝트 루트의 `rag_test.sh`로 여러 쿼리를 미리 적어두고 순차 실행할 수 있습니다.
-
-```bash
-# 기본 실행
-./rag_test.sh
-
-# DB 지정 + top_k 변경
-./rag_test.sh --db /path/to/db --top_k 8
-```
-
-스크립트 내 `QUERIES` 배열을 편집하여 테스트 쿼리를 관리합니다:
-
-```bash
-QUERIES=(
-    "TEL-3 설명"
-    "큐(Queue) 제출 메커니즘은 어떻게 동작하나요?"
-    "NVMe 네임스페이스 관리"
-    # 원하는 만큼 추가 가능
-)
-```
-
 ### TESTS 기반 테스트 (기존 방식)
 
 ```bash
@@ -220,7 +201,7 @@ export하므로, 줄이 없으면 셸에 남은 옛 값이 살아남아 비웠�
 ### Query → 결과 전체 흐름
 
 ```
-에이전트 → SearchKnowledge(query, top_k)
+에이전트 → rag_search(query)  (서버가 top_k=8을 붙여 search_knowledge 호출)
              │
              ▼
         search.py: DB 자동 선택
@@ -351,18 +332,10 @@ langchain 설치에 묶입니다. 리터럴로 복제하고 `tests/test_rag_conf
 | 용어 pinned 상한 | `int(top_k × MAX_TERM_RATIO)` = `top_k`의 절반 |
 | 리랭커 `top_n` | `top_k − pinned 수` |
 
-### explain/question 자동 선행 검색
-
-에이전트의 explain/question 의도에서는 파이프라인 시작 전 `search_knowledge_docs()`로 Knowledge DB를 자동 검색합니다. 관련성 게이트로 노이즈를 방지합니다:
-
-- **pinned 문서 있음** → 무조건 컨텍스트 주입 (사용자가 명시한 term)
-- **pinned 없음** → Reranker 최고 `rerank_score` ≥ `RAG_RELEVANCE_THRESHOLD`(0.0) → 주입
-- **관련성 부족** → 주입하지 않음 (LLM 자체 지식으로 답변)
-
 ## 의존성
 
 **필수:**
-- `langchain-core`, `langchain-community`, `langchain-openai` — 벡터 스토어, 리트리버, 임베딩
+- `langchain`, `langchain-core`, `langchain-community`, `langchain-openai` — 앙상블 리트리버·텍스트 분할, 벡터 스토어, 리트리버, 임베딩
 - `faiss-cpu` — 벡터 유사도 검색
 - `rank-bm25` — BM25 어휘 검색
 - `tqdm` — 진행률 표시

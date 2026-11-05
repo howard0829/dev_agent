@@ -83,7 +83,7 @@
 
 원본은 확장 호스트 머신의 `gtas.skillsDir`(기본 `~/.deepassist/skills`, **`scope: machine`** — 리포의 `.vscode/settings.json`이 리포 안 폴더를 가리키게 두면 그 파일이 서버로 가고 삭제가 리포 안에서 돈다)의 `<이름>/SKILL.md`. 원격 개발이면 원격 홈.
 - ⚠ **원격 창에는 로컬 PC의 `gtas.skillsDir`가 새어 들어온다**(VSCode 1.137 실측) — `resolveSkillsDir`는 **이 호스트의 절대 경로가 아닌 값**을 버리고 기본 폴더로 간다(`skillsDirProblem`). 경위: [트러블슈팅](../memory/trouble_shootings/vscode-client.md).
-- ⚠ **서버가 광고할 때만 보낸다**(`session_init.config.user_skills === true` — 연결 단위, `SkillsState.onConnection`).
+- ⚠ **서버가 광고할 때만 보낸다**(`session_init.config.user_skills === true` — 연결 단위, `SkillsState.onSessionInit`; 끊기면 `onConnection`이 내린다).
 - ⚠ **가장 최근 읽기만 보낸다**(`SkillsState.gen`) — 먼저 시작해 늦게 끝난 읽기가 더 큰 seq로 보내면 서버가 옛 집합을 최신으로 받는다(`test/skill-sync.test.js`).
 - ⚠ 컨트롤러의 `lastSkillsResult`는 **`session_init`에서 비운다** — 안 비우면 재접속 뒤 이전 연결의 결과가 새 탭에 가서 `mine:*` 칩이 잘못 살아난다(V18). 다시 연 탭에는 `session_init` **뒤에**.
 - ⚠ 사용자 스킬 규칙(`skill-rules.ts`)은 서버 `deepassist/skills.py`의 **사본** — 바꾸면 서버와 공용 말뭉치(`test/fixtures/skill-rules-corpus.json`)를 같은 커밋에서(`tests/test_skill_rules_pair.py` · `test/skill-rules.test.js`).
@@ -316,7 +316,7 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
 - **와이어 필드명** — 서버 `deepassist/protocol.py`의 `MessageType`/payload 필드와 **완전 일치**.
 - **도구명** — 서버 `config.CLIENT_TOOL_NAME`이 보내는 `tool_name`(`Bash`/`Read`/…)을 `tool-executor`가 그대로 기대.
 - 위임 도구 결과 형태(`output`·`success`·`side_effects.{modified_files,diffs,created_files}`)는 서버 `_delegate`가 파싱한다.
-- 되돌리기는 서버에 `USER_REJECT_CHANGE`를 보내 다음 턴에 LLM 피드백으로 주입되지만, "되돌리기 취소"는 로컬 전용 — 서버에는 거부가 그대로 남는다.
+- 되돌리기는 서버에 `user_reject_change`를 보내지만 **현재 서버는 이 메시지를 처리하지 않는다**(`protocol.py`에 타입이 없고 `ws/handler.py`는 모르는 타입을 무시한다) — LLM 피드백으로 주입되지 않는다. "되돌리기 취소"는 로컬 전용.
 
 ## 자주 하는 작업
 
@@ -385,6 +385,7 @@ npm run check-types        # tsc --noEmit
 - 런타임 우선순위: VSCode 설정 `gtas.serverUrl` > 클라 환경변수 `GTAS_SERVER_URL` > 빌드 주입값.
 - `.env.sample`에 **현재 배포 서버 주소가 기본값**으로 들어 있다 — 배포 서버가 바뀌면 그 값을 고치고 다시 빌드.
 - 값을 비우면 **기본값 없이** 빌드된다(자리표시자 `<...>`도 같은 결과) — 사용자가 `gtas.serverUrl`을 넣어야 하고 미설정 시 `activate`가 설정 열기 버튼과 함께 경고.
+  ⚠ 빈 값이면 **게시는 거부한다**(`--no-publish`는 통과, `--allow-no-url`로만 강행) — 판정 SSOT는 `build_client.sh`의 `URLGUARD-BEGIN~END`(`tests/test_client_url_guard.py`).
 - `/ws` 접미사는 `extension.ts`가 한 번만 정규화한다.
 - ⚠ **설정 패널은 서버 주소를 읽지도 쓰지도 않는다** — 숨긴 빈 `#server-url` input이 저장 왕복에 실려 사용자의 `gtas.serverUrl`을 `""`로 지웠다(2026-08-27). `test/settings-server-url.test.js`.
 - ⚠ **`gtas.serverUrl`에 값이 있으면 재빌드가 무력해진다**(우선순위 1위) — 그래서 **실효 주소와 출처**를 `activate`가 출력 채널 첫 줄과 상태바 툴팁에 남긴다(`serverUrlSource`).
