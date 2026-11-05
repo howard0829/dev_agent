@@ -24,6 +24,8 @@ const production = process.argv.includes('--production');
 const rawDefaultUrl = (process.env.GTAS_SERVER_URL || '').trim();
 // 자리표시자(`ws://<서버-IP>:8000` 같은 꺾쇠 포함 값)를 걸러낸다 — 그대로 구우면 사용자에게
 // 연결 불가 URL이 배포되고 원인도 안 보인다.
+// ⚠ 이 판정(`/[<>]/`)은 build_client.sh의 `URLPLACEHOLDER` 블록과 **한 쌍**이다 — 셸이 같은 값을 "주소 있음"으로 보면
+//   게시 차단을 건너뛴다(2026-11-05). 한쪽만 바꾸지 말 것(`tests/test_client_url_guard.py`).
 const defaultServerUrl = /[<>]/.test(rawDefaultUrl) ? '' : rawDefaultUrl;
 if (rawDefaultUrl && !defaultServerUrl) {
     console.warn(`[esbuild] ⚠ GTAS_SERVER_URL이 자리표시자입니다("${rawDefaultUrl}") — `

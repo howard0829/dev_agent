@@ -5,8 +5,9 @@
 
 - **PreToolUse keep-alive**(승인 게이트, §11-미검증): `can_use_tool` 콜백이 불리려면 스트리밍 입력 · 이 훅 · 대상 도구를
   `allowed_tools`에서 빼기가 함께 필요하다. 훅 자체는 아무것도 하지 않는다. `config.APPROVAL_TOOLS`가 비면(기본) 싣지 않는다.
-- **UserPromptSubmit 추가 맥락**: 이번 턴의 사용자 메시지에 글을 덧붙인다(`additionalContext`). 지금 쓰는 곳은 하나 —
-  복원 뒤 첫 턴이 **스킬 턴**일 때의 중단 안내(`transcript_restore.INTERRUPTED_TURN_NOTE`).
+- **UserPromptSubmit 추가 맥락**: 이번 턴의 사용자 메시지에 글을 덧붙인다(`additionalContext`). **스킬 턴**에서만 쓴다 —
+  싣는 글은 복원 뒤 중단 안내(`transcript_restore.INTERRUPTED_TURN_NOTE`)와 되돌리기 피드백(`prompts.change_feedback_note`, 2026-11-05)이고
+  조립은 `orchestrator._turn_prompt_context` 한 곳이다. 일반 턴은 같은 글을 프롬프트 앞에 붙인다(`_augment_prompt`).
   ⚠ 이 안내를 시스템 프롬프트(`system_prompt.append`)에 두지 말 것 — CLI(2.1.294 실측)는 이어가는 세션에서 **첫 턴의
   시스템 프롬프트를 기록 파일에서 다시 쓰고** 이후 턴에 바꾼 `append`를 버린다. 복원된 대화는 언제나 이어가는 세션이라
   그 경로의 안내는 한 번도 모델에 닿지 않았다(2026-10-11 실검증). 프롬프트 앞에 두면 슬래시가 0번 위치가 아니어서

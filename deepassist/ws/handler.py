@@ -674,6 +674,13 @@ class WSHandler:
                         logger.info("추가 지시 거절 — id=%s 사유=%s", sid, reason)
                         await bridge.send(MT.STEER_STATUS, steer_status(sid, "rejected", reason))
 
+                elif mtype in (MT.USER_REJECT_CHANGE, MT.USER_UNREJECT_CHANGE):
+                    reverted = mtype == MT.USER_REJECT_CHANGE
+                    noted = session.note_change_feedback(
+                        payload.get("files"), reverted=reverted, reason=payload.get("reason"))
+                    logger.info("수정 파일 %s — %d개 (다음 턴에 모델에게 전한다 · 대기 %d개)",
+                                "되돌림" if reverted else "되돌리기 취소", noted, len(session.change_feedback))
+
                 elif mtype == MT.TOOL_RESULT:
                     rid = payload.get("id", "")
                     logger.log(

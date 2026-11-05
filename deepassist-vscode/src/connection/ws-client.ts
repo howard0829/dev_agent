@@ -19,7 +19,8 @@ export type MessageType =
     | 'tool_progress'                                              // 장시간 도구 heartbeat
     | 'approval_response'                                          // Plan Mode 사용자 결정
     | 'clarification_response'                                     // AskUser 질문에 대한 사용자 답변
-    | 'user_reject_change'                                         // 사용자가 파일 변경 거부·되돌림
+    | 'user_reject_change'                                         // 사용자가 파일 변경 거부·되돌림 — 서버가 다음 턴에 모델에게 전한다
+    | 'user_unreject_change'                                       // 되돌리기 취소 — 아직 전하지 않은 되돌림과 상쇄(v1.2.7~)
     | 'test_llm_connection'                                        // 설정 패널 연결 테스트 (서버 경유)
     | 'fetch_models'                                               // 모델 목록 조회 (서버 경유, 출처=LiteLLM)
     | 'sdk_transcript_ack'                                         // 세션 기록 조각 확인응답

@@ -43,6 +43,11 @@ _UNCLASSIFIED_LOG_CAP = 12
 # SDK 세션 id = uuid4 문자열. **삭제 대상 디렉토리 이름을 이 형식으로 못박는다**(`spool_dirs`).
 # sid는 SDK가 준 외부 문자열이라 형식을 확인하지 않으면 `rmtree`가 엉뚱한 트리로 번질 수 있다 —
 # 파일 하나를 지우는 트랜스크립트 회수와 달리, 여기서의 실수는 디렉토리 통째다.
+# 되돌리기 피드백(`note_change_feedback`)의 상한 — 클라가 보내는 값이라 크기를 믿지 않는다.
+_FEEDBACK_MAX_FILES = 50
+_FEEDBACK_MAX_PENDING = 200
+_FEEDBACK_REASON_MAX = 500
+
 _SDK_SESSION_ID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
 
 
@@ -133,6 +138,7 @@ class Session:
         self.active_steer = None
         self.registry = None
         self.restored_interrupted: bool = False
+        self.change_feedback: dict[str, dict] = {}
         self.turn_sdk_session_ids: set[str] = set()
         self.subagent_sdk_session_ids: set[str] = set()
         self._sid_locked: bool = False
@@ -347,6 +353,7 @@ class Session:
     def reset(self) -> None:
         self.sdk_session_id = None
         self.restored_interrupted = False
+        self.change_feedback = {}
         self.begin_turn()
 
     # ── 세션 리소스 ──
@@ -370,6 +377,35 @@ class Session:
         """SDK 작업 디렉토리를 준비하고 경로를 반환(공유 경로라 생성만 한다)."""
         os.makedirs(config.AGENT_CWD, exist_ok=True)
         return config.AGENT_CWD
+
+    def note_change_feedback(self, files, *, reverted: bool, reason=None) -> int:
+        """사용자가 수정 파일 카드에서 되돌렸거나(`reverted=True`) 되돌리기를 취소한 파일을 적어 둔다 — 다음 턴에 모델에게 전한다.
+
+        `change_feedback`은 경로 → `{action: "reverted"|"restored", reason}`. 아직 전하지 않은 반대 동작과 만나면 **상쇄**한다
+        (되돌렸다가 곧바로 취소하면 모델에게 알릴 것이 없다). 전하는 쪽은 `orchestrator._augment_prompt`이고 전한 뒤 비운다.
+        ⚠ `begin_turn`에서 비우지 않는다 — 턴 **사이**에 생긴 사실을 **다음** 턴에 전하는 값이다. 대화를 새로 시작하는
+        `reset()`에서만 비운다(그 대화의 수정이 아니다).
+        경로는 불투명 라벨이다(서버 불변식 "멀티 OS") — 정규화하지 않고 받은 문자열을 그대로 키로 쓴다.
+        잘못된 형태는 무시하고 반영한 파일 수를 돌려준다.
+        """
+        if not isinstance(files, list):
+            return 0
+        why = reason.strip()[:_FEEDBACK_REASON_MAX] if isinstance(reason, str) and reason.strip() else None
+        noted = 0
+        for path in files[:_FEEDBACK_MAX_FILES]:
+            if not isinstance(path, str) or not path.strip():
+                continue
+            prev = self.change_feedback.get(path)
+            opposite = "restored" if reverted else "reverted"
+            if prev is not None and prev["action"] == opposite:
+                del self.change_feedback[path]
+            elif prev is not None or len(self.change_feedback) < _FEEDBACK_MAX_PENDING:
+                self.change_feedback[path] = ({"action": "reverted", "reason": why} if reverted
+                                              else {"action": "restored", "reason": None})
+            else:
+                continue
+            noted += 1
+        return noted
 
     def note_sdk_session(self, sid: str, *, resume_candidate: bool = True) -> None:
         """SDK가 알려준 세션 id를 기록. resume 근거이자 트랜스크립트 회수/폴백 대상이다.

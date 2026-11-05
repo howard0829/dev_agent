@@ -133,6 +133,21 @@ elif [ -f "$SCRIPT_DIR/.env" ]; then
     URL_SOURCE="$SCRIPT_DIR/.env"
 fi
 
+# ── 자리표시자는 "주소 없음"이다 ──
+# esbuild.js는 꺾쇠(`<`·`>`)가 든 값(`ws://<서버-IP>:8000`)을 자리표시자로 보고 **빈 주소로 굽는다**. 여기서 같은 판정을
+# 하지 않으면 셸은 "주소가 있다"고 보아 아래 게시 차단(URLGUARD)을 건너뛰고, 주소 없는 vsix가 전원에게 게시된다
+# (2026-11-05 문서 점검 중 발견). 판정 규칙은 esbuild.js와 **한 쌍**이다 — `tests/test_client_url_guard.py`가 대조한다.
+# ⚠ 아래 마커 사이는 그 테스트가 **잘라내 그대로 실행**한다. 필요한 입력은 GTAS_SERVER_URL·YELLOW·NC뿐으로 유지할 것.
+# >>> URLPLACEHOLDER-BEGIN
+case "${GTAS_SERVER_URL:-}" in
+    *'<'*|*'>'*)
+        echo -e "${YELLOW}   ⚠️  GTAS_SERVER_URL이 자리표시자입니다(\"${GTAS_SERVER_URL}\") — 주소 없는 빌드로 다룹니다.${NC}"
+        GTAS_SERVER_URL=""
+        export GTAS_SERVER_URL
+        ;;
+esac
+# <<< URLPLACEHOLDER-END
+
 if [ -n "${GTAS_SERVER_URL:-}" ]; then
     echo -e "${CYAN}   🌐 기본 서버 URL 주입: ${GTAS_SERVER_URL}${NC}"
     echo -e "${CYAN}      출처: ${URL_SOURCE}${NC}"

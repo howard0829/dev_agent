@@ -198,3 +198,26 @@ glob 결과의 파일 경로를 그대로(슬래시로) read에 넘겨라.
    확인하지 못한 범위를 사용자에게 명시하라. 지난 대화의 에이전트가 "이전 세션에서 끝나지 못함"으로
    통지되면 결과가 필요한 경우에만 `SendMessage`로 재개시키고, 아니면 직접 확인하라.
 """.strip()
+
+
+def change_feedback_note(feedback: dict) -> str | None:
+    """직전 턴 이후 사용자가 수정 파일 카드에서 한 일(되돌리기 · 되돌리기 취소)을 이번 턴의 모델에게 알리는 글.
+
+    `feedback`은 `Session.change_feedback`(경로 → `{action, reason}`). 비면 None. 경로는 받은 그대로 적는다(불투명 라벨).
+    싣는 자리는 `orchestrator`가 정한다 — 일반 턴은 프롬프트 앞, 스킬 턴은 `UserPromptSubmit` 훅(슬래시가 0번 위치여야 한다).
+    ⚠ 확인을 구하라는 문구를 넣지 말 것(모듈 머리말 · `tests/test_tool_range_args.py`) — 거부된 변경을 **반복하지 말라**와
+    **현재 내용을 먼저 읽어라**만 말한다. 되돌린 파일은 변경 전 내용이라 모델이 기억하는 내용과 다르다.
+    """
+    if not feedback:
+        return None
+    reverted = [(p, v.get("reason")) for p, v in feedback.items() if v.get("action") == "reverted"]
+    restored = [p for p, v in feedback.items() if v.get("action") == "restored"]
+    parts = ["[사용자 피드백 — 직전 턴 이후 수정 파일에 대해]"]
+    if reverted:
+        parts.append("사용자가 네가 수정한 다음 파일의 변경을 거부하고 변경 전 내용으로 되돌렸다. 같은 변경을 그대로 다시 "
+                     "적용하지 말고, 이 파일을 다시 다룰 때는 현재 내용을 먼저 읽어라.")
+        parts.extend(f"- {p}" + (f" (사유: {r})" if r else "") for p, r in reverted)
+    if restored:
+        parts.append("사용자가 되돌렸던 다음 파일의 변경을 다시 적용했다 — 파일은 네가 수정한 내용 그대로다.")
+        parts.extend(f"- {p}" for p in restored)
+    return "\n".join(parts)

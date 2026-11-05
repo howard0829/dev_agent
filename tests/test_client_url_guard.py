@@ -74,3 +74,61 @@ def test_explicit_override_passes_but_stays_loud():
     assert r.returncode == 0
     assert "REACHED_END" in r.stdout
     assert "--allow-no-url" in r.stdout, "강행이 아무 흔적 없이 통과했다"
+
+
+# ── 자리표시자는 "주소 없음"이다 (2026-11-05) ──
+# 셸은 비어 있지 않으면 주소가 있다고 보고 esbuild.js는 꺾쇠가 든 값을 버려 빈 주소로 굽는다 — 두 판정이 어긋나
+# `ws://<서버-IP>:8000`을 둔 .env에서 게시 차단이 건너뛰어졌다. 셸의 판정 블록도 잘라내 그대로 실행한다.
+
+_PH_BEGIN = "# >>> URLPLACEHOLDER-BEGIN"
+_PH_END = "# <<< URLPLACEHOLDER-END"
+_GUARDED_IF = 'if [ -n "${GTAS_SERVER_URL:-}" ]; then'
+
+
+def _placeholder_block() -> str:
+    src = _SCRIPT.read_text(encoding="utf-8")
+    assert _PH_BEGIN in src and _PH_END in src, "build_client.sh의 자리표시자 판정 마커가 사라졌다"
+    return src.split(_PH_BEGIN, 1)[1].split(_PH_END, 1)[0]
+
+
+def _normalize(value: str) -> str:
+    script = ("set -e\nYELLOW=''; NC=''\n" f"GTAS_SERVER_URL='{value}'\n"
+              + _placeholder_block() + '\nprintf "[%s]" "$GTAS_SERVER_URL"\n')
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.rsplit("[", 1)[1].rstrip("]")
+
+
+_CORPUS = ["ws://<서버-IP>:8000", "<url>", "ws://10.0.0.5:8000>", "ws://10.138.152.73:8000",
+           "ws://deepassist.internal:8000/ws", ""]
+
+
+def test_placeholder_becomes_no_url_and_real_url_is_kept():
+    assert _normalize("ws://<서버-IP>:8000") == ""
+    assert _normalize("ws://10.138.152.73:8000") == "ws://10.138.152.73:8000"
+    assert _normalize("") == ""
+
+
+def test_shell_and_esbuild_agree_on_what_is_a_placeholder():
+    """한 쌍 — esbuild.js가 빈 주소로 굽는 값은 셸도 "주소 없음"으로 본다(그래야 게시 차단이 돈다)."""
+    import re
+    js = (_ROOT / "deepassist-vscode" / "esbuild.js").read_text(encoding="utf-8")
+    assert "/[<>]/.test(rawDefaultUrl) ? '' : rawDefaultUrl" in js, "esbuild.js의 판정이 바뀌었다 — 셸 블록도 함께"
+    for v in _CORPUS:
+        baked_empty = (re.search(r"[<>]", v) is not None) or v == ""
+        assert (_normalize(v) == "") == baked_empty, f"판정이 갈린다: {v!r}"
+
+
+def test_placeholder_reaches_the_publish_guard():
+    """자리표시자 + 게시 → 차단. 실제 스크립트처럼 판정 블록이 가드를 품은 분기보다 **먼저** 돈다."""
+    src = _SCRIPT.read_text(encoding="utf-8")
+    ph_end = src.index(_PH_END)
+    guarded_if, guard = src.find(_GUARDED_IF, ph_end), src.index(_BEGIN)
+    assert ph_end < guarded_if < guard, "판정 블록이 가드를 품은 분기보다 뒤에 있으면 자리표시자가 가드를 건너뛴다"
+    script = (
+        "set -e\nPUBLISH=1\nALLOW_NO_URL=0\nSCRIPT_DIR=/tmp/does-not-matter\nRED=''; YELLOW=''; CYAN=''; NC=''\n"
+        "GTAS_SERVER_URL='ws://<서버-IP>:8000'\n" + _placeholder_block()
+        + f"\n{_GUARDED_IF}\n    echo BAKED_WITH_URL\nelse\n" + _guard_block() + "\nfi\necho REACHED_END\n"
+    )
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert r.returncode == 1 and "게시를 중단합니다" in r.stdout and "BAKED_WITH_URL" not in r.stdout

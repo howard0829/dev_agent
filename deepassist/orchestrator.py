@@ -39,7 +39,7 @@ from .subagent import (
 )
 from .transcript import _dedupe_outputs, harvest_from_transcripts
 from .turn_summary import _PLACEHOLDER_MAX_CHARS, log_turn_summary
-from .prompts import DEEPASSIST_IDENTITY, DEEPASSIST_TOOL_GUIDE
+from .prompts import DEEPASSIST_IDENTITY, DEEPASSIST_TOOL_GUIDE, change_feedback_note
 from .protocol import MessageType as MT, tool_call_update
 from .ws.session import Session
 
@@ -404,6 +404,20 @@ def _warn_tool_search(data) -> None:
 _SKILL_ID_RE = re.compile(r"^(deepassist|mine):[a-z0-9][a-z0-9-]{0,47}$")
 
 
+def _turn_prompt_context(session) -> str | None:
+    """스킬 턴에서 `UserPromptSubmit` 훅으로 실을 이번 턴의 추가 맥락 — 복원 뒤 중단 안내 · 되돌리기 피드백.
+
+    스킬 턴은 슬래시가 프롬프트 0번 위치여야 디스패치되므로 프롬프트 앞에 붙일 수 없다(`hooks.py` 머리말). 일반 턴은 같은 글을
+    `_augment_prompt`가 프롬프트 앞에 붙인다. 두 경로가 **같은 상태**를 읽는다 — `_build_options`(이 함수)가 먼저 돌고
+    `_augment_prompt`가 곧바로 이어서 상태를 비운다(사이에 await가 없다). 비운 뒤의 `_synthesize`는 다시 싣지 않는다.
+    """
+    if not session.turn_skill_plugin:
+        return None
+    notes = [INTERRUPTED_TURN_NOTE if session.restored_interrupted else None,
+             change_feedback_note(session.change_feedback)]
+    return "\n\n".join(n for n in notes if n) or None
+
+
 def _plugins_option(session) -> list[dict] | None:
     """이 턴에 SDK로 넘길 `plugins`. 스킬 턴이 아니면 None — 그때 `opts`에 키를 넣지 않는다(설계 D2).
 
@@ -568,8 +582,7 @@ class Orchestrator:
             opts["plugins"] = plugins
         if config.APPROVAL_TOOLS:
             opts["can_use_tool"] = self._make_can_use_tool(session)
-        turn_note = INTERRUPTED_TURN_NOTE if (session.turn_skill_plugin and session.restored_interrupted) else None
-        hooks = build_hooks(approval_gate=bool(config.APPROVAL_TOOLS), prompt_context=turn_note)
+        hooks = build_hooks(approval_gate=bool(config.APPROVAL_TOOLS), prompt_context=_turn_prompt_context(session))
         if hooks is not None:
             opts["hooks"] = hooks
         return ClaudeAgentOptions(**opts)
@@ -624,6 +637,8 @@ class Orchestrator:
         - attached_snippets: 선택 코드 본문을 인라인 임베드(파일:라인 헤더 포함).
         - attached_paths: 클라 절대경로 목록을 제시 — 에이전트가 위임 도구
           (mcp__deepassist__read/glob/grep)로 직접 열람하도록 유도.
+        - 되돌리기 피드백(`Session.change_feedback`, `prompts.change_feedback_note`): 일반 턴은 여기서 앞에 붙이고,
+          스킬 턴은 `_turn_prompt_context`가 훅으로 싣는다. 어느 쪽이든 **여기서 비운다**(전한 것으로 친다).
         """
         parts: list[str] = []
 
@@ -649,6 +664,11 @@ class Orchestrator:
                          "경로를 다시 두드리지 말고 mcp__deepassist__glob으로 실제 위치를 먼저 "
                          "찾아라(path 생략 시 워크스페이스 루트에서 검색). 찾지 못하면 다른 경로를 "
                          "추측하지 말고 존재하지 않는다는 사실을 사용자에게 알려라.")
+
+        feedback = change_feedback_note(session.change_feedback)
+        if feedback and not session.turn_skill_plugin:
+            parts.insert(0, feedback)
+        session.change_feedback = {}
 
         if session.restored_interrupted:
             if not session.turn_skill_plugin:

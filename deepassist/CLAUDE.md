@@ -64,6 +64,7 @@
 - `hooks.py` — **SDK 훅 SSOT**(`ClaudeAgentOptions(hooks=...)`): 승인 게이트의 `PreToolUse` keep-alive와 이번 턴의 추가 맥락(`UserPromptSubmit` `additionalContext`)을 `build_hooks`
   하나가 조립한다. 오케스트레이터에서 훅을 직접 만들지 말 것(`hooks`는 이벤트 이름이 키인 dict라 두 곳에서 만들면 덮는다 — `tests/test_sdk_hooks.py`).
   ⚠ **턴마다 달라야 하는 글을 `system_prompt.append`에 두지 말 것** — 이어가는 세션에서는 첫 턴의 것만 모델에 닿는다(`session_context_note`도 같은 제약).
+  지금 싣는 글은 둘 — 복원 뒤 첫 스킬 턴의 중단 안내 · 되돌리기 피드백(`orchestrator._turn_prompt_context`). 일반 턴은 같은 글을 `_augment_prompt`가 프롬프트 앞에 붙인다.
   ⚠ `prompt_context_hook`은 **1회만 발화** — 실행 중 추가 지시가 큐에서 꺼내질 때 CLI가 UserPromptSubmit을 다시 울린다(P0-13, D16).
 - `steer.py` — **실행 중 추가 지시**(mid-turn steering, `DEEPASSIST_STEER` 기본 켬, `0`이 롤백). 설계 [`docs/design/mid-turn-steering.html`](../docs/design/mid-turn-steering.html) ·
   ADR-0015 · 실측 `tools/harness/steer_phase0.py`. 전달은 **CLI 명령 큐**가 한다(중복 제어 금지). 서버는 ① `SteerChannel.stream()`으로 SDK 입력을 턴 수명 동안 열어 두고
@@ -72,7 +73,7 @@
   (`Session.active_steer`는 참조, `begin_turn`은 건드리지 않음) · 중지·리셋은 handler가 `_cancel_once` 직후 **동기로** `close("stopped")`(`tests/test_steer_handler.py`) ·
   `finish_turn`의 `steers`는 payload 리터럴 **앞**에서 try로 · 턴 요약(`turn_summary.steer_note`)은 `summary()`보다 **먼저** · 메시지의 `origin: {kind: "human"}`·`priority: "next"` 필수 ·
   게이트 상한은 `STEER_IDLE_SECONDS`(180s)·`STEER_QUEUE_TIMEOUT`(10s)이고 서브에이전트 drain 예산을 쓰지 않는다 · 노브가 꺼진 연결은 `run(session, prompt)` 호출 형태까지 종전과 같다.
-  고정: `tests/test_steer_channel.py` · `test_steer_handler.py` · `test_sdk_hooks.py` · `test_agent_complete_wire.py` · `test_sdk_version_gate.py`(SDK 하한 `_SDK_MIN_FOR_STEER`).
+  고정: `tests/test_steer_channel.py` · `test_steer_handler.py` · `test_steer_gate.py`(종료 게이트 경우 A·B·C · D13 — 2026-11-05에야 작성) · `test_sdk_hooks.py` · `test_agent_complete_wire.py` · `test_sdk_version_gate.py`(SDK 하한 `_SDK_MIN_FOR_STEER`).
   운영 SDK 0.2.165 · CLI 2.1.294 재실측 완료(2026-10-12) · 클라 2단계는 v1.2.0 · 노브 기본 켬은 2026-10-23(`b949c41`).
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_IDENTITY` + `DEEPASSIST_TOOL_GUIDE`). ⚠ 정체성은 **preset `claude_code` + append**로만(preset을 교체하면 작업 지침이 통째로
   사라진다) · `system_prompt.append`에서 정체성 문구는 **맨 앞**(뒤쪽 긴 도구 지침에 묻히지 않게 — 조립 순서를 바꾸지 말 것). ⚠ **에이전트가 진행 여부를 묻게 하지 말 것** —

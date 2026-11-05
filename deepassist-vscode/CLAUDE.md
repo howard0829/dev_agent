@@ -317,7 +317,7 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
 - **와이어 필드명** — 서버 `deepassist/protocol.py`의 `MessageType`/payload 필드와 **완전 일치**.
 - **도구명** — 서버 `config.CLIENT_TOOL_NAME`이 보내는 `tool_name`(`Bash`/`Read`/…)을 `tool-executor`가 그대로 기대.
 - 위임 도구 결과 형태(`output`·`success`·`side_effects.{modified_files,diffs,created_files}`)는 서버 `_delegate`가 파싱한다.
-- 되돌리기는 서버에 `user_reject_change`를 보내지만 **현재 서버는 이 메시지를 처리하지 않는다**(`protocol.py`에 타입이 없고 `ws/handler.py`는 모르는 타입을 무시한다) — LLM 피드백으로 주입되지 않는다. "되돌리기 취소"는 로컬 전용.
+- 되돌리기는 `user_reject_change{files, reason}`, 되돌리기 취소는 `user_unreject_change{files}`(v1.2.7~)를 보낸다 — 서버가 연결 단위로 모아 **다음 턴**에 모델에게 전한다(`Session.note_change_feedback` · `prompts.change_feedback_note`, 아직 전하지 않은 반대 동작과는 상쇄). ⚠ **둘 다 보내야 한다** — 취소를 알리지 않으면 모델은 사실과 다른 피드백을 받는다. 서버는 2026-11-05까지 이 메시지를 받는 곳이 없었다(전신 G-TAS의 송신부만 있었다, `tests/test_change_feedback.py`).
 
 ## 자주 하는 작업
 
@@ -387,6 +387,7 @@ npm run check-types        # tsc --noEmit
 - `.env.sample`에 **현재 배포 서버 주소가 기본값**으로 들어 있다 — 배포 서버가 바뀌면 그 값을 고치고 다시 빌드.
 - 값을 비우면 **기본값 없이** 빌드된다(자리표시자 `<...>`도 같은 결과) — 사용자가 `gtas.serverUrl`을 넣어야 하고 미설정 시 `activate`가 설정 열기 버튼과 함께 경고.
   ⚠ 빈 값이면 **게시는 거부한다**(`--no-publish`는 통과, `--allow-no-url`로만 강행) — 판정 SSOT는 `build_client.sh`의 `URLGUARD-BEGIN~END`(`tests/test_client_url_guard.py`).
+  ⚠ **자리표시자도 빈 값이다** — `build_client.sh`의 `URLPLACEHOLDER` 블록이 esbuild.js와 같은 판정(꺾쇠 `<`·`>` 포함)으로 비운 뒤 가드에 넘긴다. 두 판정은 한 쌍이다(2026-11-05까지 셸은 "주소 있음"으로 보아 가드를 건너뛰고 주소 없는 vsix를 게시했다 — 같은 테스트가 대조한다).
 - `/ws` 접미사는 `extension.ts`가 한 번만 정규화한다.
 - ⚠ **설정 패널은 서버 주소를 읽지도 쓰지도 않는다** — 숨긴 빈 `#server-url` input이 저장 왕복에 실려 사용자의 `gtas.serverUrl`을 `""`로 지웠다(2026-08-27). `test/settings-server-url.test.js`.
 - ⚠ **`gtas.serverUrl`에 값이 있으면 재빌드가 무력해진다**(우선순위 1위) — 그래서 **실효 주소와 출처**를 `activate`가 출력 채널 첫 줄과 상태바 툴팁에 남긴다(`serverUrlSource`).

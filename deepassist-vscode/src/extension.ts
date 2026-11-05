@@ -636,7 +636,10 @@ export async function activate(context: vscode.ExtensionContext) {
 /**
  * modified_files 카드의 액션 처리.
  * action: 'open' → 파일 열기, 'diff' → SCM Diff 뷰, 'vscode_diff' → git 무관 임시 비교,
- *         'revert' → 변경 전 콘텐츠로 되돌리고 서버에 USER_REJECT_CHANGE 송신
+ *         'revert' → 변경 전 콘텐츠로 되돌리고 서버에 `user_reject_change` 송신,
+ *         'unrevert' → 되돌리기를 취소하고 서버에 `user_unreject_change` 송신.
+ * 서버는 둘을 연결 단위로 모아 **다음 턴**에 모델에게 전한다(`Session.note_change_feedback` · `prompts.change_feedback_note`).
+ * ⚠ 둘 다 보내야 한다 — 취소를 알리지 않으면 모델은 "사용자가 거부했다"는 사실과 다른 피드백을 받는다(v1.2.6까지 그랬다).
  */
 async function handleModifiedFileAction(
     action: string,
@@ -686,6 +689,12 @@ async function handleModifiedFileAction(
             if (!res.ok) {
                 vscode.window.showErrorMessage(`되돌리기 취소 실패: ${res.error || '원인 불명'}`);
                 return;
+            }
+            if (wsClient && typeof wsClient.send === 'function') {
+                wsClient.send('user_unreject_change', '', {
+                    files: [absPath],
+                    timestamp: Date.now() / 1000,
+                });
             }
             if (chatController && typeof chatController.postMessage === 'function') {
                 chatController.postMessage({

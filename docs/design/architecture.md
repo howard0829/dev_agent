@@ -75,7 +75,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
   `agent_text` 채널 · `status_update`)만으로 `TurnStatus`가 정한다. 턴이 끝나면 대화에 턴 끝 표시 줄(`.turn-end`)을 남긴다
   (v1.2.6 — 서버가 보내지 않는 값을 기다리던 도구·LLM 횟수 칸과 턴 진행 링은 걷어냈다).
 - **ws-client**: 서버와 WebSocket 통신. 기존 프로토콜 유지.
-- **tool-executor**: `tool_request` 수신 → 클라 OS/워크스페이스에서 파일·Bash native 실행 → `tool_result` 반환. `dangerous-commands`·`shell-detector`·변경전 콘텐츠 캐시·되돌리기(`user_reject_change`) 로직 재사용.
+- **tool-executor**: `tool_request` 수신 → 클라 OS/워크스페이스에서 파일·Bash native 실행 → `tool_result` 반환. `dangerous-commands`·`shell-detector`·변경전 콘텐츠 캐시·되돌리기(`user_reject_change`) 로직 재사용(서버 수신부는 2026-11-05에 구현 — `Session.note_change_feedback`이 모아 다음 턴에 모델에게 전한다. 되돌리기 취소는 `user_unreject_change`).
 - **update**(`src/update/`): 확장 **자동 업데이트**. 서버가 `session_init.client_update`로 알려온
   최신 배포본이 설치본보다 높으면 알리고, **내려받기 직전에 매니페스트를 다시 읽어**
   (`manifest_path`) 그 값으로 sha256·크기를 검증한 뒤 설치한다 — 기대값과 바이트가 다른

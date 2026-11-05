@@ -39,6 +39,11 @@ class MessageType:
     # ⚠ 신규 타입이다 — 클라는 `session_init.config.steer`가 참일 때만 보낸다. `user_message`에 플래그를 얹지 않는다(D3):
     #   구버전 서버가 그것을 새 턴·busy로 해석한다. `client_turn`을 소비하지 않는다.
     USER_STEER = "user_steer"
+    # 수정 파일 카드의 "되돌리기" {files, reason, timestamp} — 서버는 다음 턴에 모델에게 전한다(`Session.note_change_feedback`).
+    # 클라(전신 G-TAS 코드)는 처음부터 보냈지만 2026-11-05까지 서버에 받는 곳이 없어 조용히 버려졌다.
+    USER_REJECT_CHANGE = "user_reject_change"
+    # "되돌리기 취소" {files, timestamp} — 아직 전하지 않은 되돌리기와 상쇄한다. ⚠ 신규 타입(클라 v1.2.7~) — 구 서버는 버린다.
+    USER_UNREJECT_CHANGE = "user_unreject_change"
     PING = "ping"
 
     # Server → Client
