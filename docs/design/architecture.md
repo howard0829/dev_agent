@@ -70,6 +70,10 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 ### 4.1 클라이언트 (VSCode 확장, TypeScript) — 대부분 재사용
 
 - **webview UI**: 기존 `chat/`, `settings/` 화면 그대로. 스트리밍 텍스트, 도구 호출 표시, diff 카드, 승인 카드.
+  실행 중 표시는 `webview/chat/progress.js` — 진행 패널(`ProgressTracker`) · 서브에이전트 패널(`AgentsTracker`) ·
+  입력창 위 상태 줄(`TurnStatus`)이고, "지금 무엇을 하는가"는 **클라가 실제로 받은 프레임**(`tool_call_*` · `agent_activity` ·
+  `agent_text` 채널 · `status_update`)만으로 `TurnStatus`가 정한다. 턴이 끝나면 대화에 턴 끝 표시 줄(`.turn-end`)을 남긴다
+  (v1.2.6 — 서버가 보내지 않는 값을 기다리던 도구·LLM 횟수 칸과 턴 진행 링은 걷어냈다).
 - **ws-client**: 서버와 WebSocket 통신. 기존 프로토콜 유지.
 - **tool-executor**: `tool_request` 수신 → 클라 OS/워크스페이스에서 파일·Bash native 실행 → `tool_result` 반환. `dangerous-commands`·`shell-detector`·변경전 콘텐츠 캐시·되돌리기(`user_reject_change`) 로직 재사용.
 - **update**(`src/update/`): 확장 **자동 업데이트**. 서버가 `session_init.client_update`로 알려온
@@ -122,7 +126,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 ### 4.3 LLM 프로바이더
 
 - vLLM(사내 로컬 모델) 우선, OpenAI 호환. LiteLLM이 라우팅.
-- 설정 패널의 연결 테스트·모델 목록 조회는 기존 `test_llm_connection`/`fetch_vllm_models` 방식(서버 망 경유) 재사용.
+- 설정 패널의 연결 테스트·모델 목록 조회는 기존 `test_llm_connection`/`fetch_vllm_models` 방식(서버 망 경유) 재사용. 모델 목록은 지금 `fetch_models`이고 `fetch_vllm_models`는 구버전 vsix 호환으로 같은 분기를 탄다(`ws/handler.py`).
 
 ---
 
@@ -146,7 +150,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 ```
 모델: mcp__deepassist__bash(command="pytest")
   → SDK가 handler 호출 (서버, async)
-     → ToolRequest(id, "bash", {command}) 생성
+     → tool_call_start 발송 · payload {tool_name: "Bash", arguments: {command}} 조립   # tool_name = registry의 client_name
      → await bridge.request(TOOL_REQUEST, …)           # 기존 브리지 재사용
         → ws로 tool_request 전송 → 클라 tool-executor 실행
         ← tool_result(output, side_effects)
@@ -167,11 +171,13 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 3. 에이전트 실행          for msg in query(prompt, options):
      - StreamEvent(text_delta)      → agent_text{delta:true}  (기본 경로 · STREAM_PARTIAL)
      - AssistantMessage(text 블록)  → agent_text  (델타로 이미 나간 블록은 재전송 안 함)
-     - AssistantMessage(tool_use)   → 도구 로깅 · 서브에이전트 스폰 감지
+     - AssistantMessage(tool_use)   → 도구 로깅 · 서브에이전트 스폰 감지(Agent/Task면 agent_activity)
        └─ (위임 도구면) handler가 tool_request↔tool_result 왕복 수행
           └─ 완료 후 tool_call_update, 파일 수정 시 modified_file_diff 즉시 emit
      - canUseTool(위험 작업)        → approval_request ↔ approval_response  (승인 게이트 — 기본 비활성, §11.2)
      - SystemMessage(init)          → 발송 없음(고른 스킬을 CLI가 로드했는지 대조 로그)
+     - SystemMessage(task_*)        → agent_activity(서브에이전트 라이프사이클)
+     - SystemMessage(api_retry)     → status_update(CLI가 LLM 요청을 재시도 중 — 오류 상태별 턴당 1회)
 4. 완료                   ResultMessage → agent_complete(response, modified_files, diffs, metrics)
 ```
 
@@ -183,14 +189,17 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 
 | Agent SDK (yield/callback) | UI 프로토콜 메시지 | 비고 |
 |---|---|---|
-| `AssistantMessage` text 블록 | `agent_text` | **현재 경로** — 블록 하나당 1건(`is_final=False`) |
+| `AssistantMessage` text 블록 | `agent_text` | **완결 경로** — 블록 하나당 1건(`is_final=False`). 델타로 이미 나간 블록은 건너뛰므로, 기본(델타 on)에서는 델타가 오지 않은 블록만 이 경로로 나간다(`AgentTextEmitter.emit_block`) |
 | `StreamEvent` content_block_delta(text_delta) | `agent_text`(토큰 델타 · `delta=true`) | **기본 on** — `DEEPASSIST_STREAM_PARTIAL=1`. 발송은 `textstream.AgentTextEmitter`가 단독 담당(델타로 나간 블록은 완결본에서 **재전송하지 않는다**). ⚠ 다중 클라 부하 실측은 미완 — 되돌리기·완화 경로는 [설계안](progress-streaming.html) §10 |
-| `AssistantMessage` tool_use 블록 | (직접 발송 없음 — 로깅·서브에이전트 감지) | 도구 카드는 `tools/delegated.py`가 위임 왕복 양끝에서 보낸다 — 호출 시점 `tool_call_start`, 완료 시 `tool_call_update`(`call_id`·`ok`). [설계안](progress-streaming.html) Phase 1, 구현 완료 |
+| `AssistantMessage` tool_use 블록 | (도구 카드는 직접 발송 없음 — 로깅·서브에이전트 감지) · `Agent`/`Task` 블록이면 `agent_activity`(start) | 도구 카드는 `tools/delegated.py`가 위임 왕복 양끝에서 보낸다 — 호출 시점 `tool_call_start`, 완료 시 `tool_call_update`(`call_id`·`ok`). [설계안](progress-streaming.html) Phase 1, 구현 완료 |
 | 위임 MCP handler 내부 | `tool_request` → `tool_result` | 실제 위임 왕복 |
 | 파일 수정 감지(side_effects) | `modified_file_diff` | 도구 결과 직후 즉시 |
 | `canUseTool` 콜백(위험 작업) | `approval_request` ↔ `approval_response` · 무응답이면 `approval_resolved`(거부) | 승인 게이트 — **기본 비활성**(`DEEPASSIST_APPROVAL_TOOLS`가 비면 미부착, §11.2) |
 | (ask_user 도구 — **미구현**) | `clarification_request` ↔ `clarification_response` | 설계 시점 항목. 서버에 도구가 없고 `protocol.py`에도 없다(클라에 수신 경로만 남아 있다) |
 | `SystemMessage`(subtype=init) | (직접 발송 없음) | 고른 스킬이 CLI 로드 목록에 있는지 대조해 없으면 WARNING. `session_init`은 연결 직후 `ws/handler.py`가 보낸다 |
+| `SystemMessage`(subtype=`task_started`·`task_progress`·`task_notification`·`task_updated`) | `agent_activity` | 서브에이전트 라이프사이클 관측(`subagent.note_task_*`) — 클라 서브에이전트 패널 |
+| `SystemMessage`(subtype=`api_retry`) | `status_update` | CLI가 LLM 요청을 재시도하는 동안의 안내(`orchestrator._relay_api_retry`, 오류 상태별 턴당 1회). 재시도 자체는 CLI 몫 |
+| CLI `command_lifecycle` 프레임(SDK 파서가 버린다) | `steer_status` | 실행 중 추가 지시(`user_steer`)의 상태. `steer.build_tap_transport`가 파서 앞에서 받는다 — 접수·거절은 `ws/handler.py`가 직접 보낸다([설계안](mid-turn-steering.html)) |
 | `ResultMessage` | `agent_complete` | 최종 응답·수정 파일·메트릭 |
 
 > `PhaseEnter/PhaseExit`, `finding_added` 등 리뷰/Phase 전용 메시지는 초기 범위에서 선택적. 필요 시 DeepAssist가 상태에 맞춰 발송.
@@ -245,6 +254,8 @@ options = ClaudeAgentOptions(
 > (`skills` 지정 시 SDK가 자동으로 `["user","project"]`로 켜서 `~/.claude/settings.json`의 `env`가
 > `options.env`를 덮어쓴다, 실측 2026-08-01). 스킬은 그 대신 `plugins`로 넘기고 **스킬을 고른 턴에만** 싣는다 —
 > 스킬 없는 턴은 opts에 `plugins` 키가 없다(ADR-0014 · `orchestrator._plugins_option`).
+> 블록에 없는 kwarg도 실린다 — `cli_path`(SDK가 함께 담은 CLI, `sdk_cli.bundled_cli()`) · `max_buffer_size`(`DEEPASSIST_SDK_MAX_BUFFER_BYTES`) ·
+> `stderr` · 이어가는 세션이면 `resume`, 추가 지시 채널(`steer.SteerChannel`)이 있는 턴이면 `_sdk_query(..., transport=steer.build_tap_transport(...))`.
 > `hooks`는 `hooks.build_hooks` 한 곳에서 조립하고 실을 것이 없으면 키를 넣지 않는다 — 승인 게이트의
 > `PreToolUse` keep-alive, 복원 뒤 첫 턴이 스킬 턴일 때의 중단 안내(`UserPromptSubmit`의 `additionalContext`).
 > ⚠ `system_prompt.append`는 **세션 첫 턴의 것만** 모델에 닿는다 — CLI는 이어가는 세션(`resume`)에서 첫 턴의
@@ -272,7 +283,7 @@ options = ClaudeAgentOptions(
 
 | 영역 | 전신 `dev_agent_client` | DeepAssist |
 |---|---|---|
-| webview UI | `g-tas-vscode/webview` | **재사용** |
+| webview UI | `g-tas-vscode/webview` | **재사용**(현 `deepassist-vscode/webview`) |
 | 클라 도구 실행 | `tool-executor.ts` 등 | **재사용** (LSP 제외) |
 | WebSocket 프로토콜 | `shared/protocol.py` | **재사용** |
 | ws handler/bridge/session_pool | `g_tas_server/ws` | **재구성** — 위임 왕복 구도는 계승, 브리지는 `asyncio.Future` 기반 `AsyncBridge`로 새로 썼고(§11.3-2) 세션은 연결 단위 `Session`이 소유 |
@@ -304,12 +315,18 @@ options = ClaudeAgentOptions(
 |---|---|---|---|---|
 | **SDK 메시지** | `ResultMessage`에는 `parent_tool_use_id`가 **없다**(Assistant/UserMessage와 달리) | `orchestrator.py` `_translate`(ResultMessage 분기) | 서브에이전트발 결과를 메인 턴 종료로 오인 → 조기 종료 | `_end_gate`(위임 왕복 · 서브에이전트 · 알림 뒤 후속 턴 대기) + 첫 터미널 결과 유지, 후속은 `collected`에 덧붙임 |
 | | 종결 `subtype` = `success`/`error_max_turns`/`error_during_execution` | `_TERMINAL_RESULT_SUBTYPES` · `_translate`의 subtype 분기 | 종료 판정이 흔들림 | 예상 밖 값은 **WARNING만** 남기고 break 유지 |
-| | `session_id` 필드명 | `_translate` 상단 | 트랜스크립트 회수·`resume` 실패 | 메시지 종류와 무관하게 상단에서 1회 수집, 미관측 시 WARNING |
+| | `session_id` 필드명 · init `SystemMessage`에는 속성이 없고 `data["session_id"]`에만 있다(SDK 0.2.174) | `_translate` 상단 · `_translate` docstring | 트랜스크립트 회수·`resume` 실패 — 첫 토큰 전에 끊기면 기록이 서버에 남는다(2026-11-04) | 메시지 종류와 무관하게 상단에서 1회 수집, init의 `data`도 읽는다(resume 대상이 비었을 때만 채움). 미관측 시 WARNING |
 | | `ToolResult.content` 형태가 SDK 버전마다 다름 | `_stringify_tool_result` | 도구 결과 직렬화 실패 | 문자열/리스트/객체 다형 처리. 블록 객체는 `getattr(…, None)`의 참/거짓이 아니라 **`hasattr`**로 판정한다 — 빈 `TextBlock`은 falsy라 참/거짓 판정이면 repr 폴백으로 새어 `<TextBlock object at 0x…>`가 답변에 실린다 |
 | | 토큰 스트리밍(`include_partial_messages=True`) 시 늘어나는 메시지 종류 | `_build_options` · `_translate`의 `StreamEvent` 분기 | 델타가 화면에 안 뜨거나 완결본과 겹쳐 두 번 보임 | **미분류 이벤트·델타 종류를 턴당 1회 INFO로 관측**(설계안 D7) + 되돌리기 노브(`DEEPASSIST_STREAM_PARTIAL=0`). 중복은 "델타로 나간 블록은 완결본에서 재전송 안 함" 규칙이 흡수한다. 실측 순서는 델타 → `content_block_stop` → 완결 `AssistantMessage` → 메시지 경계 — `AgentTextEmitter.message_done()`이 완결 블록보다 먼저 불리면 블록 카운터가 초기화되어 중복 억제가 풀린다(`tests/test_text_stream.py`) |
+| | init `SystemMessage`의 `data` 키(`skills`·`slash_commands`·`plugins`·`tools`·`claude_code_version`) | `_log_cli_skills` · `_warn_tool_search` | 스킬 로드 대조와 MCP 도구 지연 로딩 감지가 빗나간다 | 형태가 다르면 그 사실을 로그로 남긴다 · `init.tools`에 `ToolSearch`가 있으면 WARNING. SDK 0.2.165 · CLI 2.1.294 / CLI 2.1.303·2.1.310 실측 |
+| | `system/api_retry`의 필드(`attempt`·`max_retries`·`retry_delay_ms`·`error_status`·`error`) | `_relay_api_retry` | 재시도 안내가 빈약해진다 | 아는 필드만 싣는다. CLI 2.1.310 번들 기준 |
+| | `ResultMessage.usage`가 마지막 요청의 입력인지 턴 누적인지 | `turn_summary.py` `_USAGE_FIELDS` · `_usage_get` | 컨텍스트 창 점유를 과대/과소평가 | 숫자만 로그로 남기고 임계 경고는 붙이지 않는다(확정 뒤에) |
+| **SDK 옵션·패키지** | `ClaudeAgentOptions.max_buffer_size` kwarg | `config.SDK_MAX_BUFFER_BYTES` | (사라지면) `_build_options`가 TypeError | dataclass 생성자라 조용히 무시되지 않는다 |
+| | 동봉 CLI 버전이 패키지 `_cli_version.py`의 `__cli_version__`에 있다 | `sdk_cli.py` 머리말 | 동봉 CLI 판독 실패 | SDK 0.2.160·0.2.165·0.2.173·0.2.174 sdist 확인(2026-10-26) · 없으면 기동 ERROR · `/api/health` `cli.bundled=false` |
+| | private `SubprocessCLITransport(prompt, options)` 생성자와 `read_messages()`가 dict를 yield한다 — CLI `command_lifecycle` 프레임은 SDK 파서가 버린다 | `steer.build_tap_transport` | 추가 지시 상태가 갱신되지 않는다 | 첫 `AssistantMessage`까지 lifecycle이 오지 않으면 `SteerChannel.mark_unsupported`가 WARNING + 채널을 닫는다. 0.2.160 소스 기준 · `tools/harness/steer_phase0.py` |
 | **서브에이전트** | 스폰/회수 도구명이 `Task*`·`Agent*` **두 계열**(v2.1.63 개명) | `subagent.py`의 `_SUBAGENT_TOOL_NAMES` · `_SUBAGENT_HARVEST_TOOLS` | 회수 도구 미승인 → 모델이 결과를 못 읽고 예고문으로 턴 종료 | **양쪽 이름을 모두 등재**(없는 이름은 무해). 스폰·조회·수확·중단을 **한 세트로** 승인 |
 | | 백그라운드 스폰은 완료를 ToolResult로 보고하지 않는다(ack만 0.0s) | `subagent.py` `is_background_ack` · `_SUBAGENT_ACK_SECONDS` | ack를 완료로 세어 에이전트가 턴과 함께 죽음 | ack 판정은 task_started 바인딩·CLI 문구·소요시간을 함께 본다. 완료는 `task_notification`으로 받고(`note_task_terminal`), 놓친 항목은 `reconcile_missing_agents`가 유예 뒤 마감. drain 예산(무활동 창·절대 상한) |
-| | SDK가 `aclose()` 이후에도 살아 도구를 부를 수 있다 | `tools/delegated.py` `turn_done` 가드 | 사용자 PC에서 아무도 읽지 않을 작업이 계속 돎 | 턴 종료 후 위임 요청은 클라로 보내지 않고 서버에서 차단. `subagent._begin_subagent`도 턴 종료 통지 후의 스폰 관측을 WARNING으로 남긴다(`_delegate`의 경고와 짝) — 둘이 없으면 "답변 출력 후 서브에이전트 실행"은 UI 착시로 판정한다 |
+| | SDK가 `aclose()` 이후에도 살아 도구를 부를 수 있다 | `tools/delegated.py` `turn_done` 가드 | 사용자 PC에서 아무도 읽지 않을 작업이 계속 돎 | 턴 종료 후 위임 요청은 클라로 보내지 않고 서버에서 차단. `subagent.begin_subagent`도 턴 종료 통지 후의 스폰 관측을 WARNING으로 남긴다(`_delegate`의 경고와 짝) — 둘이 없으면 "답변 출력 후 서브에이전트 실행"은 UI 착시로 판정한다 |
 | | 공개 `query()`는 `aclose()`돼도 안쪽 `process_query`를 닫지 않는다(PEP 533) — CLI 종료 대기가 `aclose()` 안에서 돌지 않는다. 우회는 private `claude_agent_sdk._internal.client.InternalClient` | `orchestrator._sdk_query` | `agent_complete`·`Session.release()`가 CLI 종료보다 먼저 돌아, 턴 직후 끊으면 회수 뒤 CLI가 기록 파일(프롬프트 원문)을 다시 써 서버에 남는다(2026-10-23 실측 10/10) | `_sdk_query`가 안쪽까지 닫아 CLI 종료를 기다린다. `InternalClient`가 없으면 공개 `query()`로 폴백 + 기동 WARNING. `tests/test_sdk_query_close.py`의 특성 테스트(설치본 소스 정적 검사)가 **실패하면 SDK가 고친 것** — 그때 제거 검토 |
 | **`@tool` 스키마** | 단순 dict 스키마를 SDK가 **모든 키 required**로 펼친다(`_build_schema`) | `tools/registry.py` `_optional_path_schema` | 선택 인자를 생략한 정상 호출이 `'path' is a required property`로 거부(실측 2026-08-07) | JSON Schema를 직접 기술 + `tests/test_tool_schema.py`가 **required 목록을 값으로 고정** |
 | **승인 게이트**<br>(미완 골격) | `can_use_tool` 콜백 시그니처·반환 타입, 그리고 동작 3조건(스트리밍 입력 + `PreToolUse` keep-alive 훅 + 대상 도구를 `allowed_tools`에서 제외) | `_make_can_use_tool` · `hooks.keepalive_pre_tool_use` · `_as_user_stream` | 게이트 무동작 또는 턴 전체 실패 | **기본 비활성** — `DEEPASSIST_APPROVAL_TOOLS`가 비면 콜백·훅 미부착으로 경로 전체를 건너뛴다. 2026-10-11 실 CLI(2.1.294)·SDK(0.2.165)로 3조건에서 콜백이 불리고 승인·거부·무응답(거부 + `approval_resolved`)이 동작함을 확인 — 요청 payload는 카드 계약(`approval_request_payload`). SDK·CLI를 올리면 다시 확인 |
@@ -327,6 +344,7 @@ options = ClaudeAgentOptions(
 | **LiteLLM** | Anthropic 고유 필드(`cache_control`·`count_tokens`)를 vLLM/OpenAI로 정상 변환/패스스루 | 아래 §11.3-1 | 미확인 | 기본 `/v1/messages` 왕복은 실배포로 확인됨 |
 | | `byok`는 `forward_llm_provider_auth_headers: true`(LiteLLM v1.82+)를 전제로 한다 | `llm/env.py` · ADR-0002 | **"연결 테스트는 통과하는데 에이전트만 인증 실패"** — 키는 끝까지 갔는데 LiteLLM이 버려 양쪽 로그 어디에도 흔적이 없다 | ⚠ **연결 테스트로는 원리적으로 잡히지 않는다**(두 경로가 겹치지 않음). 복붙용 `litellm.config.sample.yaml` + README·`.env.sample` 링크 |
 | **모델 행동** | 위임 도구만 남겼을 때의 도구 선택 품질 (= §11.3-3) | `prompts.py` | 없는 경로 반복 시도 · 실패 후 포기 · 회수 누락 | 도구 결과 본문에 **서버 안내 주입**(경로 반복·Bash 실패 유형별) + 턴 종료 요약 경고 |
+| | 서브에이전트가 시스템 프롬프트의 도구 지침을 받는가 | `prompts.py` 머리말 · `tools/registry.py` · `delegated._read_continuation_hint` | 서브에이전트가 범위 인자·이어 읽기 규칙을 모른다 | 닿아야 하는 내용은 **도구 설명**과 **도구 결과**에도 둔다 |
 
 ### 11.3 설계 시점 4항목의 현재 상태
 
@@ -343,7 +361,7 @@ options = ClaudeAgentOptions(
   기다렸다 전부 버린 사례). 지금 SDK는 in-flight 태스크가 없을 때까지 stdin을 열어 두고(claude-agent-sdk #1088),
   서브에이전트 완료는 `task_notification`으로 모델을 다시 깨운다(실측 2026-09-16, CLI 2.1.272). 그래서 `_end_gate`가
   서브에이전트(`agents`)와 알림 뒤 후속 턴(`followup`)을 기다린다. ⚠ 이 경로는 SDK 0.2.127+가 전제다 —
-  `requirements.txt` 하한과 `subagent._SDK_MIN_FOR_BG_NOTIFICATIONS`가 한 세트(`tests/test_sdk_version_gate.py`).
+  `requirements.txt`의 고정 버전(`claude-agent-sdk==`)과 `subagent._SDK_MIN_FOR_BG_NOTIFICATIONS`가 한 세트(`tests/test_sdk_version_gate.py`).
   첫 ResultMessage에서 프로세스를 닫는 방향으로 되돌리면 "완료 알림을 영원히 기다림"이 재발한다.
 
 - **"내장 설치 명령(`workbench.extensions.installExtension`)은 파일 `Uri`를 주면 네트워크 없이
