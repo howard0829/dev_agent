@@ -23,28 +23,32 @@
 
 ## 1. 현재 상태 (코드에서 확인한 사실)
 
+> 2026-07-29 조사 시점의 사실이다. 2026-11-05 기준으로 달라진 것: 접속 직후 **사번 게이트**가 생겼다
+> (`ws/handler.py` `identity_rejection` — §2.2(a) 주석). CA 병합은 `tool-executor.ts`에서
+> `deepassist-vscode/src/util/http-dispatcher.ts`로 옮겨 웹 도구와 신원 조회가 공유한다. 줄번호 표기는 심볼 이름으로 바꿨다.
+
 ### 1.1 인증 — 골격만 있고 동작하지 않음
 
 | 위치 | 사실 |
 |---|---|
-| `deepassist/main.py:47-49` → `ws/handler.py:34` | `handle()`의 첫 줄이 `await self.ws.accept()`. **인증 훅 자체가 없다** — 포트에 닿으면 누구나 세션 획득 |
+| `deepassist/main.py` `ws_endpoint` → `ws/handler.py` `WSHandler.handle()` | `handle()`의 첫 줄이 `await self.ws.accept()`. **인증 훅 자체가 없다** — 포트에 닿으면 누구나 세션 획득 (2026-09-28부터 accept 뒤 사번 헤더 유무로 거절한다 — 출입 통제이지 인증이 아니다, §2.2(a)) |
 | `deepassist/config.py` | `CORS_ORIGINS` 기본 `*`, `DEEPASSIST_HOST` 기본 `0.0.0.0` |
 | `deepassist-vscode/src/connection/auth.ts` | `AuthManager` 존재하나 주석 그대로 "인증 미사용". `ensureAuthenticated()`는 **빈 문자열 반환** |
-| `auth.ts:22,33` | 토큰을 `context.globalState`(디스크 평문 JSON)에 저장. VSCode 권장은 `SecretStorage` |
-| `ws-client.ts:126-132` | 토큰이 있으면 `${url}?token=${token}`. **`encodeURIComponent` 누락** — base64/JWT의 `+`·`=`가 깨진다 |
+| `auth.ts` `AuthManager` | 토큰을 `context.globalState`(디스크 평문 JSON)에 저장. VSCode 권장은 `SecretStorage` |
+| `ws-client.ts` `WSClient._connect()` | 토큰이 있으면 `${url}?token=${token}`. **`encodeURIComponent` 누락** — base64/JWT의 `+`·`=`가 깨진다 |
 | `ws-client.ts` (deps) | `require('ws')` = **Node WebSocket → 커스텀 헤더 사용 가능**. 브라우저 제약을 받지 않는다 |
 | `ws-client.ts` `scheduleReconnect` | 재연결 = 자동 3회(1s·2s·4s) 후 **중단** — 이후는 사용자의 "재연결"만 (2026-09-28 이전엔 burst 10회 → 60초 간격 무한 폴링) |
-| `deepassist-vscode/src/executor/tool-executor.ts:1628-1696` | 공인 루트 + OS 저장소 + `NODE_EXTRA_CA_CERTS` + 확장 설정을 병합해 undici에 주입하는 **CA 병합 로직이 이미 검증되어 있다**(커밋 96b06ea). `wss` 전환 시 재사용 대상 |
+| `deepassist-vscode/src/util/http-dispatcher.ts` `buildCaBundle` | 공인 루트 + OS 저장소 + `NODE_EXTRA_CA_CERTS` + 확장 설정을 병합해 undici에 주입하는 **CA 병합 로직이 이미 검증되어 있다**(커밋 96b06ea, 당시 `tool-executor.ts` — 이후 이 모듈로 이동). `wss` 전환 시 재사용 대상 |
 
 ### 1.2 통계 — 데이터는 흐르지만 아무데도 저장되지 않음
 
 | 위치 | 사실 |
 |---|---|
-| `orchestrator.py:366` | `usage = getattr(msg, "usage", None) or {}` — `ResultMessage`에서 usage를 뽑아 `metrics.usage`로 UI에 넘기지만 **저장하지 않는다** |
-| `ws/session.py` | `Session.id`는 연결 uuid. **user 개념 없음**. `workspace`는 클라 경로 라벨 |
+| `orchestrator.py` `_translate` | `usage = getattr(msg, "usage", None) or {}` — `ResultMessage`에서 usage를 뽑아 `metrics.usage`로 UI에 넘기지만 **저장하지 않는다** |
+| `ws/session.py` | `Session.id`는 연결 uuid. **user 개념 없음**(2026-11-05 기준: 클라 헤더에서 읽은 `Session.identity`(사번·이름·부서)가 생겼으나 로그용 관측 라벨이고 검증된 신원이 아니다). `workspace`는 클라 경로 라벨 |
 | `ws/session.py` | `active_agents`·`modified_files`·`diffs`가 이미 턴 단위로 채워진다 → 계측에 그대로 활용 가능 |
 | `ws/bridge.py` | **모든 위임 도구 왕복이 `request()` 한 곳을 통과** → 도구 계측·감사 로그의 완벽한 단일 지점 |
-| `handler.py:56-59` | `busy` 가드가 **연결 단위**. 한 사용자가 VSCode 창을 여러 개 열면 동시 실행이 곱해진다 |
+| `handler.py` `USER_MESSAGE` 분기 | `busy` 가드가 **연결 단위**. 한 사용자가 VSCode 창을 여러 개 열면 동시 실행이 곱해진다 |
 
 ---
 
@@ -60,7 +64,7 @@ headers 파라미터가 없기 때문이다. 이 클라이언트는 Node `ws`이
 ```ts
 const ws = new WebSocket('wss://deepassist.corp:8443/ws', {
   headers: { Authorization: `Bearer ${token}` },
-  ca: mergedCaBundle,        // tool-executor.ts:1628-1696 재사용
+  ca: mergedCaBundle,        // util/http-dispatcher.ts buildCaBundle 재사용
 });
 ```
 
@@ -157,7 +161,7 @@ fastapi-users가 주는 등록/이메일 인증/비번 재설정/OAuth 라우터
 > (거절 포함)은 같은 출처에서 30분에 한 줄로 줄인다(`ws/access_log.py`).
 
 **(b) 토큰 만료로 소켓을 끊으면 대화가 소실되고, 최악의 경우 bridge가 영구 대기한다.**
-`Session`/`Orchestrator`가 연결마다 생성되므로(`handler.py:35-37`) 재연결 = `sdk_session_id`·
+`Session`/`Orchestrator`가 연결마다 생성되므로(`WSHandler.handle()`) 재연결 = `sdk_session_id`·
 `modified_files`·`diffs` 전부 소실. 더 나쁘게, **위임 왕복 중에 끊기면** `AsyncBridge`의 `Future`를
 resolve해 줄 `tool_result`가 영원히 오지 않는다.
 → **턴 경계에서만 재검증**(`handler.py`의 `USER_MESSAGE` 분기 진입 시). **턴 중간에는 절대 끊지 않는다.**
@@ -188,7 +192,7 @@ Windows는 설치 시 레지스트리에 등록되지만 Linux는 `.desktop` + `
    의도된 공유면 명시적으로 문서화만, 부서 기밀이 섞이면 컬렉션 스코핑이 필요하다.
 3. **외부 MCP 서버는 서버 OS 사용자 1명의 권한으로 돈다** — 사용자별 자격증명 분리가 불가능하고
    "누가 요청했는지"가 MCP 쪽에 전달되지 않는다.
-4. **동시 실행 제한이 연결 단위다**(`handler.py:56-59`) → per-user 동시 실행 수·시간당 토큰 쿼터 필요.
+4. **동시 실행 제한이 연결 단위다**(`handler.py` `USER_MESSAGE` 분기의 `busy`) → per-user 동시 실행 수·시간당 토큰 쿼터 필요.
 
 ### 2.4 감사 로깅
 
@@ -198,7 +202,7 @@ Windows는 설치 시 레지스트리에 등록되지만 Linux는 `.desktop` + `
 ts, user_id, session_uuid, workspace_hash, tool_name, args_digest, duration_ms, success
 ```
 
-- `handler.py:67-70`에 이미 `BRIDGE_DIAG` 로그 지점이 있으니 포맷만 확장하면 된다
+- `ws/bridge.py` `AsyncBridge.request()`에 이미 `BRIDGE_DIAG` 로그 지점(`_DIAG_LEVEL`, 수신 쪽은 `handler.py` `TOOL_RESULT` 분기)이 있으니 포맷만 확장하면 된다
 - ⚠ `Bash`의 `command` 원문은 감사 가치가 가장 높지만 **비밀이 섞일 수 있다**
   → 별도 파일(0600)에 분리 기록 + 짧은 보존기간
 - append-only. 나중에 SIEM(JSON lines/syslog) 전송으로 확장
@@ -262,7 +266,7 @@ Claude Agent SDK는 모든 요청에 `X-Claude-Code-Session-Id` / `X-Claude-Code
 
 ### 3.2 🔴 현재 코드의 결함 — 서브에이전트 토큰 과소계상
 
-`orchestrator.py:366`이 `ResultMessage.usage`만 담는다. 그런데 Anthropic 공식 문서상:
+`orchestrator.py` `_translate`가 `ResultMessage.usage`만 담는다. 그런데 Anthropic 공식 문서상:
 
 | 필드 | 서브에이전트 활동 |
 |---|---|
@@ -529,7 +533,7 @@ CREATE TABLE user_last_activity (user_hash TEXT PRIMARY KEY, last_seen_at INTEGE
 | **인증 설정** | `.env(.sample)` → `config.py` SSOT (`DEEPASSIST_AUTH_MODE`·`DEEPASSIST_TOKEN_DB`·`DEEPASSIST_TOKEN_TTL_DAYS`·`DEEPASSIST_USER_HASH_SALT`) · `README.md` |
 | **텔레메트리 설정** | `config.py`(`DEEPASSIST_TELEMETRY_LEVEL`·`DEEPASSIST_ANALYTICS_DB`) · 확장 `gtas.telemetry.enabled` · `.env.sample` |
 | **LiteLLM 귀속 헤더** | `orchestrator._build_options()`의 `env=` · 외부 LiteLLM `config.yaml`(`model_info` 단가·`callbacks`) |
-| **wss 전환** | nginx/caddy(`proxy_read_timeout 3600s`) · `DEEPASSIST_HOST` · 클라 `gtas.serverUrl`(`wss://`) · `ws-client.ts`의 CA 병합(`tool-executor.ts:1628-1696` 재사용) |
+| **wss 전환** | nginx/caddy(`proxy_read_timeout 3600s`) · `DEEPASSIST_HOST` · 클라 `gtas.serverUrl`(`wss://`) · `ws-client.ts`의 CA 병합(`util/http-dispatcher.ts` 재사용) |
 
 문서 갱신 대상: `docs/design/architecture.md`(신설 절) · `memory/onboarding.html`(§11 유지보수 규칙) ·
 `docs/module-map.md`(신규 도메인 `auth`/`analytics` 등재 검토).

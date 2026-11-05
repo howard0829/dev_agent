@@ -3,6 +3,12 @@
 > 결정의 근거는 [`docs/adr/0011-web-client-daemon-split.html`](../adr/0011-web-client-daemon-split.html)에 있다.
 > 이 문서는 **그 결정을 코드로 옮기는 순서**다 — 무엇을, 어느 파일의 어느 심볼에서, 어떤 검증으로.
 > 작성 2026-09-14. 단계가 끝날 때마다 "완료 기준" 표를 갱신하고, 끝난 단계는 `rev_history`로 넘긴다.
+>
+> **2026-11-05 기준 상태**: P0~P5 모두 미착수(`client/` 작업공간·`DEEPASSIST_TLS_CERT`·`channel_hello`·`PairingRegistry` 없음).
+> 단 작성 뒤 2026-09-28에 **사번 게이트**가 먼저 들어갔다 — `ws/handler.py` `identity_rejection`이 사번(`emp_no`) 없는 접속을
+> accept 뒤 `error(identity_required)` → `close(4401)`로 거절하고(노브 `DEEPASSIST_REQUIRE_IDENTITY`, 기본 1),
+> 클라 `ws-client.ts`는 4401(`IDENTITY_REQUIRED_CLOSE_CODE`)을 받으면 자동 재연결하지 않는다. 고정 `tests/test_identity_gate.py`.
+> 기준은 사번 유무 하나이고 `status`는 보지 않는다 — 아래 §3.3의 `status != ok` 판정·`DEEPASSIST_IDENTITY_GATE` 노브는 이 위에 얹을 제안이다.
 
 ## 0. 한눈에
 
@@ -111,7 +117,7 @@ PairingRegistry
 
 - `tests/test_bridge_roundtrip.py` 확장: `Session(bridge, ui)`에서 `send()`가 ui로, `request()`가 bridge로 가는지. legacy(`ui is bridge`) 케이스.
 - `tests/test_pairing_registry.py`(신규): 발급/소각/TTL/사번 교차 불가/토큰 재접속. 순수 계약이라 네트워크 불필요.
-- `tests/test_identity_gate.py`(신규): `read_client_identity` 결과 → 판정 함수(순수 함수로 뽑는다: `identity_gate_verdict(identity) -> (ok, reason)`)의 4케이스(ok · lookup-failed · empno-mismatch · 헤더 없음). **음성 대조**: 게이트 off면 전부 ok.
+- `tests/test_identity_gate.py`(2026-09-28 사번 게이트용으로 이미 있다 — 아래 케이스를 더한다): `read_client_identity` 결과 → 판정 함수(순수 함수로 뽑는다: `identity_gate_verdict(identity) -> (ok, reason)`)의 4케이스(ok · lookup-failed · empno-mismatch · 헤더 없음). **음성 대조**: 게이트 off면 전부 ok.
 - hello 파싱: hello 있음/없음/상한 초과 → 역할 판정 순수 함수 `classify_first_frame()`.
 - **실측(§7 하네스)**: 구버전 VSIX 1대 + 신버전 VSIX 1대 + 가짜 데몬/가짜 UI 스크립트(Python `websockets`)로 페어링·교차 끊김. 루프 tick 지연 계측.
 

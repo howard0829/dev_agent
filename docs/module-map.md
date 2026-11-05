@@ -16,7 +16,7 @@
 | 도메인 | 경로 (owner) | 책임 | 넘으면 안 되는 계약 (읽기만) |
 |---|---|---|---|
 | **ws-transport** | `deepassist/ws/` | 연결 수명주기·메시지 라우팅(`handler.py`)·위임 왕복 브리지(`bridge.py`)·연결 단위 상태(`session.py`)·세션 id 소유 등록부와 퇴거(`registry.py`)·연결 단위 내 스킬 사본과 동기화 태스크(`skills_sync.py`)·접속 로그 반복 억제(`access_log.py`) | `protocol.MessageType`, `AsyncBridge` API, `config.TOOL_*` |
-| **orchestration** | `deepassist/orchestrator.py`, `prompts.py`, `textstream.py`, `reasoning.py`, `subagent.py`, `turn_summary.py`, `transcript.py`, `transcript_sync.py`, `transcript_restore.py`, `env_notes.py`, `skills.py`, `hooks.py`, `steer.py` | SDK `query()` 옵션 조립·메시지 번역(`_translate`)·시스템 프롬프트·`agent_text` 발송·서브에이전트 라이프사이클·턴 요약 판정·트랜스크립트 폴백·세션 기록의 클라 복제와 복원·환경 안내 문구·운영자 기본 스킬 카탈로그·사용자 스킬 규칙과 세션 사본·스킬 턴 검증·SDK 훅 조립·실행 중 추가 지시(채널·lifecycle tap) | `protocol.MessageType`, `Session` 상태, `config`, 도구 allow 목록 |
+| **orchestration** | `deepassist/orchestrator.py`, `prompts.py`, `textstream.py`, `reasoning.py`, `subagent.py`, `turn_summary.py`, `transcript.py`, `transcript_sync.py`, `transcript_restore.py`, `env_notes.py`, `skills.py`, `hooks.py`, `steer.py`, `sdk_cli.py` | SDK `query()` 옵션 조립·메시지 번역(`_translate`)·시스템 프롬프트·`agent_text` 발송·서브에이전트 라이프사이클·턴 요약 판정·트랜스크립트 폴백·세션 기록의 클라 복제와 복원·환경 안내 문구·운영자 기본 스킬 카탈로그·사용자 스킬 규칙과 세션 사본·스킬 턴 검증·SDK 훅 조립·실행 중 추가 지시(채널·lifecycle tap)·SDK 동봉 CLI 경로(`cli_path`) | `protocol.MessageType`, `Session` 상태, `config`, 도구 allow 목록 |
 | **tools** | `deepassist/tools/` | 위임 MCP(`delegated`) + knowledge MCP(`knowledge`), 도구 목록 SSOT(`registry`) | `config.CLIENT_TOOL_NAME`·`DELEGATED_TOOLS`, `rag.search` API, `AsyncBridge.request` |
 | **rag** | `rag/` | 자기완결 지식/벡터 서브시스템(마크다운 청킹·임베딩·검색). 코드 RAG는 폐기 | `rag.search`의 public 함수 시그니처 |
 | **vscode-client** | `deepassist-vscode/` | connection·executor·providers·webview (클라 도구 native 실행)·자동 업데이트(`src/update/`)·세션 기록 보존과 복원(`src/transcript/`)·내 스킬 폴더와 동기화(`src/skills/`)·코드로 끄는 UI 기능(`src/features.ts` — 대화 목록 진입점은 v1.1.0에서 꺼 둠) | `protocol` 필드명, `CLIENT_TOOL_NAME`이 기대하는 도구명 |
@@ -59,7 +59,7 @@
   분류법 [`observability/disconnect-triage.html`](observability/disconnect-triage.html)
 - **세션 상태** — `ws/session.py`의 `Session` 필드(`workspace`·`provider_config`·`sdk_session_id`·
   `modified_files`·`diffs`·`open_tool_calls`·`text`(발송기) 등). orchestration·tools가 읽고 쓴다.
-  ⚠ 턴 경계(`begin_turn`)에서 **비우는 것과 비우면 안 되는 것**이 나뉜다 — 필드 주석이 근거다.
+  ⚠ 턴 경계(`begin_turn`)에서 **비우는 것과 비우면 안 되는 것**이 나뉜다 — 근거는 `ws/CLAUDE.md`·`deepassist/CLAUDE.md`의 불변식이다(필드 주석은 2026-10-19 함수 본문 주석 제거 때 사라졌다).
 
 ## 세션 스코프 잡는 법
 

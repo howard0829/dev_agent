@@ -73,7 +73,7 @@
   `finish_turn`의 `steers`는 payload 리터럴 **앞**에서 try로 · 턴 요약(`turn_summary.steer_note`)은 `summary()`보다 **먼저** · 메시지의 `origin: {kind: "human"}`·`priority: "next"` 필수 ·
   게이트 상한은 `STEER_IDLE_SECONDS`(180s)·`STEER_QUEUE_TIMEOUT`(10s)이고 서브에이전트 drain 예산을 쓰지 않는다 · 노브가 꺼진 연결은 `run(session, prompt)` 호출 형태까지 종전과 같다.
   고정: `tests/test_steer_channel.py` · `test_steer_handler.py` · `test_sdk_hooks.py` · `test_agent_complete_wire.py` · `test_sdk_version_gate.py`(SDK 하한 `_SDK_MIN_FOR_STEER`).
-  운영 SDK 0.2.165 · CLI 2.1.294 재실측 완료(2026-10-12) · 클라 2단계는 v1.2.0 · 운영 게시와 노브 켬은 미완.
+  운영 SDK 0.2.165 · CLI 2.1.294 재실측 완료(2026-10-12) · 클라 2단계는 v1.2.0 · 노브 기본 켬은 2026-10-23(`b949c41`).
 - `prompts.py` — 시스템 프롬프트 보강(`DEEPASSIST_IDENTITY` + `DEEPASSIST_TOOL_GUIDE`). ⚠ 정체성은 **preset `claude_code` + append**로만(preset을 교체하면 작업 지침이 통째로
   사라진다) · `system_prompt.append`에서 정체성 문구는 **맨 앞**(뒤쪽 긴 도구 지침에 묻히지 않게 — 조립 순서를 바꾸지 말 것). ⚠ **에이전트가 진행 여부를 묻게 하지 말 것** —
   확인은 지시가 모순되거나 되돌릴 수 없는 변경일 때뿐(2026-10-11 사용자 지시, `tests/test_tool_range_args.py`). ⚠ **턴을 도중에 끝내라는 지시를 넣지 말 것**(`test_guide_never_permits_ending_the_turn_midway`).
@@ -117,7 +117,7 @@
 
 ### ⚠ SDK stdout 프레임에는 상한이 있다 — 큰 결과를 무심코 왕복시키지 말 것
 
-도구 결과·모델 응답·서브에이전트 결과는 전부 **CLI stdout NDJSON 한 프레임**으로 돌아오고, SDK가 누적 상한(`config.SDK_MAX_BUFFER_BYTES`, 기본 1MB)을 넘기면 **리더 태스크가 죽고
+도구 결과·모델 응답·서브에이전트 결과는 전부 **CLI stdout NDJSON 한 프레임**으로 돌아오고, SDK가 누적 상한(`config.SDK_MAX_BUFFER_BYTES`, 기본 8MB — SDK 자체 기본은 1MB이고 그 아래로는 내리지 않는다)을 넘기면 **리더 태스크가 죽고
 재동기화 없이 그 턴이 끝난다.** 큰 텍스트를 SDK로 되돌리는 기능(스풀 본문·대용량 도구 결과·산출물 종합)은 이 한계를 먼저 계산할 것. ⚠ 상한을 올리는 것은 **완화** — 원인이 둘
 (큰 프레임 / 파서 누적 desync)이고 로그로만 갈린다. 노브 셋은 `.env(.sample)` → `config.py`(SSOT): `DEEPASSIST_SDK_MAX_BUFFER_BYTES`(`_build_options`의 `max_buffer_size`) ·
 `DEEPASSIST_TOOL_OUTPUT_WARN_CHARS`(`tools/__init__.py`의 `note_tool_output_size` — **모든 도구 결과가 지나는 한 곳**) · `DEEPASSIST_CLI_STDERR_TAIL_LINES`(`ws/session.py`). 고정 `tests/test_stream_broken.py`.
