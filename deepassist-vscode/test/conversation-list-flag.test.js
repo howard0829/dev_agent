@@ -33,7 +33,7 @@ test('꺼져 있으면 헤더 버튼이 보이지 않고, 켜면 드러난다', 
     const btn = h.$('#conversations-btn');
     assert.ok(btn.hidden);
     assert.strictEqual(h.window.getComputedStyle(btn).display, 'none');
-    assert.notStrictEqual(h.window.getComputedStyle(h.$('#reset-chat-btn')).display, 'none');   // 다른 헤더 버튼은 그대로
+    assert.notStrictEqual(h.window.getComputedStyle(h.$('#reset-chat-btn')).display, 'none', '다른 헤더 버튼은 그대로여야 한다');
 
     const html = fs.readFileSync(path.join(ROOT, 'webview', 'chat', 'index.html'), 'utf8');
     assert.strictEqual(panel.conversationsButton(html, false), html);

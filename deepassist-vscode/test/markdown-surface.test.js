@@ -45,8 +45,8 @@ h.send('agent_complete', { response: LIST_MD });                            // �
 // ⚠ 승인·질문 카드의 카운트다운은 `setInterval`이라 마감까지 프로세스를 붙잡는다.
 //   `timeout_seconds`를 크게 주면 그 초만큼 `npm test`가 통째로 늦어진다(10 → 10초).
 
+/** jsdom은 핸들러 예외를 삼킨다 — 명시적으로 묻지 않으면 통과로 보인다. */
 test('턴을 재현하는 동안 핸들러에서 예외가 나지 않는다', () => {
-    // jsdom은 핸들러 예외를 삼킨다 — 명시적으로 묻지 않으면 "통과"로 보인다.
     assert.deepStrictEqual(h.errors, [], `webview 핸들러에서 예외가 났다: ${h.errors[0]}`);
 });
 
@@ -70,8 +70,8 @@ test('에이전트 답변 본문(.agent-seg)에 마크다운 본문 규칙이 �
     assertBodyStyled('.agent-seg', '답변 세그먼트');
 });
 
+/** 신고 증상이 "불렛이나 숫자"였다 — ul/ol은 같은 선언 블록이지만 한 번은 확인한다. */
 test('번호 목록(ol)도 같은 들여쓰기를 받는다', () => {
-    // 신고 증상이 "불렛**이나 숫자**"였다 — ul/ol은 같은 선언 블록이지만 한 번은 확인한다.
     const s = h.window.getComputedStyle(h.$('.agent-seg ol'));
     assert.ok((parseFloat(s.paddingLeft) || 0) > 0,
         `ol padding-left=${s.paddingLeft} — 번호가 콘텐츠 박스 왼쪽 바깥에 그려진다`);
@@ -81,8 +81,8 @@ test('추론 본문(.reasoning-body)에도 같은 규칙이 적용된다', () =>
     assertBodyStyled('.reasoning-body', '추론 본문');
 });
 
+/** 스트리밍 버블에 완결본이 새 세그먼트로 붙는다 — 마지막 것이 그것이다. */
 test('agent_complete가 덧붙이는 최종 세그먼트에도 적용된다', () => {
-    // 스트리밍이 만든 버블에 완결본이 **새 세그먼트로** 붙는다(마지막 것이 그것이다).
     const segs = h.$$('.agent-seg');
     assert.ok(segs.length >= 2, '완결 응답이 새 세그먼트로 붙어야 한다');
     assertBodyStyled(segs[segs.length - 1], 'agent_complete 세그먼트');
@@ -110,6 +110,5 @@ test('서브에이전트 요약의 긴 이름은 말줄임된다(창 밖으로 �
     assert.strictEqual(s.textOverflow, 'ellipsis');
     assert.strictEqual(s.overflow, 'hidden');
     assert.strictEqual(parseFloat(s.minWidth) || 0, 0, 'flex 항목은 min-width:0이라야 줄어든다');
-    // ⚠ 늘어나면 안 된다 — 짧은 이름에서 메타가 오른쪽 끝으로 밀려 종전 배치가 바뀐다.
     assert.strictEqual(s.flexGrow, '0', 'sa-name이 늘어나면 메타 위치가 바뀐다');
 });

@@ -39,7 +39,7 @@ test('오프셋 규칙 네 경우 — 덧붙임 · 이미 받음 · 빈틈 · re
     assert.deepStrictEqual(a1, { ok: true, synced_offset: bytesOf([L(1), L(2)]).length, reason: '' });
     const end = a1.synced_offset;
 
-    const dup = await append(store, id, 0, [L(1)]);                     // 재전송된 옛 조각
+    const dup = await append(store, id, 0, [L(1)]);
     assert.deepStrictEqual(dup, { ok: true, synced_offset: end, reason: '' }, '쓰지 않고 내 끝을 알린다');
 
     const gap = await append(store, id, end + 10, [L(3)]);
@@ -153,7 +153,7 @@ test('없는 대화로 온 조각은 disabled', async () => {
 test('마지막 갱신 후 3일이 지나면 active도 지운다 · 3일 안이면 남긴다', async () => {
     let now = 1_000 * DAY;
     const { root, store } = fresh(() => now);
-    const old = await store.create('ws://s', '/w', 'v');               // active로 남아 있던 대화
+    const old = await store.create('ws://s', '/w', 'v');
     now += 2 * DAY;
     const recent = await store.create('ws://s', '/w', 'v');
     now += 1.5 * DAY;                                                   // old: 3.5일 · recent: 1.5일
@@ -303,8 +303,8 @@ test('묵은 잠금을 옮겨 냈는데 그사이 남이 새로 쥔 것이면 �
     const { conversation_id: id } = await store.create('ws://s', '/w', '1');
     const stale = { owner: 'dead', pid: deadPid(), renewed_at: Date.now() };
     fs.writeFileSync(path.join(root, id, 'lease.json'), JSON.stringify(stale));
-    assert.strictEqual(await store.acquireLease(id, 'A'), true);          // A가 먼저 묵은 잠금을 가져갔다
-    // B는 그 전에 묵은 잠금을 읽었다(읽기와 옮기기 사이에 A가 끼었다)
+    assert.strictEqual(await store.acquireLease(id, 'A'), true);
+    // B는 A가 가져가기 전의 묵은 잠금을 읽었다
     const real = store.readLease.bind(store);
     let first = true;
     store.readLease = async (x) => { if (first) { first = false; return stale; } return real(x); };

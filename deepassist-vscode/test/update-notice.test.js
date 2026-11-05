@@ -103,7 +103,7 @@ test('건너뛴 버전은 다음 창에서도 알리지 않는다', async () => 
     await notifier.handleSessionInit({ client_update: update() });
     assert.strictEqual(store.get('deepassist.skippedUpdateVersion'), '1.0.3');
 
-    // 같은 서버 정보를 받는 새 창(= 새 알림기)이라도 조용해야 한다.
+    // 새 창(새 알림기)이라도 조용해야 한다
     vscode.__reset();
     const fresh = new UpdateNotifier(
         { extension: { packageJSON: { version: CURRENT } },
@@ -131,13 +131,12 @@ test('턴이 도는 동안에는 리로드를 제안하지 않고, 끝나면 제
         vscode.__state.picks = ['지금 업데이트'];
         await notifier.handleSessionInit({ client_update: update() });
 
-        // 설치는 됐지만(설치 명령 호출) 리로드 제안은 없어야 한다.
+        // 설치는 됐지만 리로드 제안은 없어야 한다
         assert.strictEqual(
             vscode.__state.calls.filter((c) => c.command === 'workbench.extensions.installExtension').length,
             1, '설치가 되지 않았다');
         assert.ok(!texts().some((t) => /다시 로드/.test(t)), '턴 실행 중에 리로드를 제안했다');
 
-        // 턴이 끝나면 그때 묻는다.
         box.turnRunning = false;
         vscode.__state.picks = ['지금 다시 로드'];
         await notifier.notifyTurnIdle();
@@ -146,13 +145,8 @@ test('턴이 도는 동안에는 리로드를 제안하지 않고, 끝나면 제
     } finally { await srv.close(); }
 });
 
+/** 턴 도중 끊기면 agent_complete가 영영 오지 않아(ADR-0007) 재접속의 session_init이 미뤄 둔 제안의 재시도 지점이다. 턴 상태를 손으로 풀지 않고 진짜 상태바를 태운다 — 손으로 풀면 setConnected(false)가 플래그를 푸는지 검증하지 못한다(2026-08-30). */
 test('턴 도중 끊겨도 재접속(session_init)에서 리로드를 다시 묻는다', async () => {
-    // 턴 도중 끊기면 `agent_complete`가 영영 오지 않는다 — 그 턴은 서버에서 취소됐다
-    // (ADR-0007). 그래서 재접속의 session_init이 미뤄 둔 제안의 재시도 지점이다.
-    //
-    // ⚠ 여기서 턴 상태를 **손으로 풀지 않는다.** 진짜 상태바를 태우고 끊김/재연결만
-    //   통지한다 — 손으로 풀면 `setConnected(false)`가 플래그를 푸는지를 검증하지 못해,
-    //   재질의가 영원히 발동하지 않는 결함이 있어도 통과한다(2026-08-30 실사고).
     const srv = await serve();
     let bar = null;
     const { notifier } = fixture(srv.wsUrl, () => bar.isRunning());
@@ -164,8 +158,8 @@ test('턴 도중 끊겨도 재접속(session_init)에서 리로드를 다시 묻
         await notifier.handleSessionInit({ client_update: update() });
         assert.ok(!texts().some((t) => /다시 로드/.test(t)), '턴 실행 중에 리로드를 제안했다');
 
-        bar.setConnected(false);                 // 끊김 — agent_complete는 오지 않는다
-        bar.setConnected(true);                  // 재연결
+        bar.setConnected(false);
+        bar.setConnected(true);
         vscode.__state.picks = ['나중에'];
         await notifier.handleSessionInit({ client_update: update() });
         assert.ok(texts().some((t) => /다시 로드하면 적용/.test(t)), '재접속에서 다시 묻지 않았다');
@@ -180,7 +174,6 @@ test('gtas.autoUpdate=auto — 묻지 않고 설치하고 리로드만 제안한
         vscode.__state.picks = ['나중에'];      // 리로드 제안에 대한 답
         await notifier.handleSessionInit({ client_update: update() });
 
-        // 설치 여부를 묻는 알림은 없어야 한다.
         assert.ok(!texts().some((t) => /새 버전/.test(t)), 'auto인데 설치를 물었다');
         assert.strictEqual(
             vscode.__state.calls.filter((c) => c.command === 'workbench.extensions.installExtension').length,
@@ -193,7 +186,6 @@ test('gtas.autoUpdate=auto여도 건너뛴 버전은 설치하지 않는다', as
     const srv = await serve();
     const { notifier, store } = fixture(srv.wsUrl);
     try {
-        // 사용자가 명시적으로 거른 버전을 자동으로 깔면 설정을 무시당한 것이 된다.
         store.set('deepassist.skippedUpdateVersion', '1.0.3');
         vscode.__state.config['gtas.autoUpdate'] = 'auto';
         await notifier.handleSessionInit({ client_update: update() });
@@ -210,9 +202,8 @@ test('gtas.autoUpdate=off — 알리지도 설치하지도 않는다', async () 
     assert.deepStrictEqual(vscode.__state.calls, []);
 });
 
+/** off는 편의 설정이지 서버와의 계약을 무시하겠다는 뜻이 아니다 — 알리지 않으면 사용자는 왜 안 되는지 알 수 없다. */
 test('off여도 서버 최소 요구 미달이면 알린다', async () => {
-    // 그대로 두면 사용자는 "왜 안 되는지"를 알 방법이 없다 — off는 편의 설정이지
-    // 서버와의 계약을 무시하겠다는 뜻이 아니다.
     const { notifier } = fixture();
     vscode.__state.config['gtas.autoUpdate'] = 'off';
     vscode.__state.picks = ['나중에'];
@@ -221,8 +212,8 @@ test('off여도 서버 최소 요구 미달이면 알린다', async () => {
     assert.strictEqual(vscode.__state.messages[0].kind, 'warn');
 });
 
+/** 사용자가 지금 요청한 것이므로 모드를 따르지 않는다. */
 test('off여도 수동 확인(checkNow)은 동작한다', async () => {
-    // 사용자가 지금 요청한 것이므로 모드를 따르지 않는다.
     const { notifier } = fixture();
     vscode.__state.config['gtas.autoUpdate'] = 'off';
     vscode.__state.picks = ['나중에'];
@@ -235,8 +226,8 @@ test('off여도 수동 확인(checkNow)은 동작한다', async () => {
 
 // ── 서버 payload를 믿지 않는다 (서버가 이미 막지만, 여기가 마지막 방어선이다) ──
 
+/** filename은 그대로 저장 경로가 된다 — 경로 성분이 섞이면 확장 저장소 밖에 파일을 쓴다. */
 test('파일명에 경로 성분이 있으면 통째로 무시한다', async () => {
-    // filename은 그대로 저장 경로가 된다 — 경로 성분이 섞이면 확장 저장소 밖에 파일을 쓴다.
     for (const bad of ['../evil.vsix', 'sub/evil.vsix', '..\\evil.vsix', '.hidden.vsix']) {
         const { notifier } = fixture();
         await notifier.handleSessionInit({ client_update: update({ filename: bad }) });
@@ -253,9 +244,8 @@ test('해시·크기가 없으면 알리지 않는다 — 검증할 수 없는 �
     }
 });
 
+/** 실행 가능한 code가 없는 환경(PATH 미등록 Windows)이다 — 명령을 복사해 줘도 또 실패하므로 남는 길은 Install from VSIX...뿐이다. */
 test('CLI를 못 찾았으면 설치 명령 복사 버튼을 주지 않는다', async () => {
-    // 그 환경에는 실행 가능한 `code`가 없다는 뜻이다(PATH 미등록 Windows). 명령을 복사해 줘 봐야
-    // 붙여넣고 또 실패한다 — 남는 길은 확장 뷰의 `Install from VSIX...`뿐이다.
     const srv = await serve();
     const { notifier } = fixture(srv.wsUrl);
     const prevPath = process.env.PATH;
@@ -279,12 +269,11 @@ test('CLI를 못 찾았으면 설치 명령 복사 버튼을 주지 않는다', 
     }
 });
 
+/** code …를 복붙하게 하면 PATH 미등록 환경(Windows 기본 설치)에서 또 실패한다 — 자동 설치가 실패한 순간 남는 유일한 길이므로 절대 경로여야 한다. */
 test('수동 설치 명령은 찾아낸 CLI의 절대 경로를 쓴다', async () => {
-    // ⚠ `code …`를 복붙하게 하면 **PATH 미등록 환경에서 또 실패**한다(Windows 기본 설치).
-    //    자동 설치가 실패한 그 순간 사용자에게 남는 유일한 길이므로 절대 경로여야 한다.
     const srv = await serve();
     const { notifier } = fixture(srv.wsUrl);
-    // 실행 중인 VSCode 자신의 CLI를 흉내 내되, **실패**시켜 수동 경로까지 가게 한다.
+    // 지금 도는 VSCode의 CLI를 흉내 내되 실패시켜 수동 경로까지 가게 한다
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'notice-cli-'));
     const cli = path.join(base, 'VSCode', 'bin', 'code');
     fs.mkdirSync(path.dirname(cli), { recursive: true });
@@ -370,9 +359,8 @@ const manifestOf = (body, version = '1.0.3') => ({
     manifest_path: '/api/client/latest',
 });
 
+/** 접속 시점(gen1)에 알림을 띄우고 누르기 전에 서버가 gen2로 갈아치운 상황 — 옛 기대값으로 검증하면 크기 불일치로 죽는다. */
 test('알림 뒤 같은 버전으로 다시 게시돼도 지금 배포본을 받는다', async () => {
-    // 접속 시점(gen1)에 알림을 띄우고, 사용자가 누르기 전에 서버가 gen2로 갈아치운 상황.
-    // 옛 기대값으로 검증하면 "크기 불일치"로 죽는다 — 받아야 할 것은 **지금** 게시본이다.
     const OLD = Buffer.from('old body', 'utf8');
     const NEW = Buffer.from('new body, a good deal longer than the old one', 'utf8');
     assert.notStrictEqual(OLD.length, NEW.length);
@@ -383,7 +371,7 @@ test('알림 뒤 같은 버전으로 다시 게시돼도 지금 배포본을 받
         await notifier.handleSessionInit({ client_update: manifestOf(OLD) });
         assert.strictEqual(vscode.__state.messages.length, 1, '알림이 뜨지 않았다');
 
-        srv.gen.body = NEW;                     // ← 재게시(같은 버전, 다른 바이트)
+        srv.gen.body = NEW;                     // 재게시 — 같은 버전, 다른 바이트
 
         vscode.__state.picks = ['지금 업데이트', '나중에'];
         await notifier.checkNow();
@@ -397,9 +385,8 @@ test('알림 뒤 같은 버전으로 다시 게시돼도 지금 배포본을 받
     } finally { await srv.close(); }
 });
 
+/** 매니페스트와 실물이 어긋난 서버(게시 도중 등) — 설치는 시도조차 하지 않았는데 양쪽 모두 실패라고 알리면 설치 경로를 파게 된다. */
 test('다운로드 검증 실패를 "설치 실패"로 보고하지 않는다', async () => {
-    // 매니페스트와 실물이 어긋난 서버(게시 도중 등) — 설치는 **시도조차 하지 않았다**.
-    // 그런데 "내장 명령과 code CLI 양쪽 모두"라고 알리면 보는 사람이 설치 경로를 파게 된다.
     const OLD = Buffer.from('old body', 'utf8');
     const NEW = Buffer.from('mismatching body', 'utf8');
     const srv = await servePublisher({ version: '1.0.3', body: NEW, manifestBody: OLD });
@@ -437,7 +424,7 @@ test('알림 뒤 설치본보다 낮은 버전으로 롤백되면 설치하지 �
         vscode.__state.picks = ['나중에'];
         await notifier.handleSessionInit({ client_update: manifestOf(OLD, '1.0.9') });
 
-        // 사고 대응으로 롤백 — 설치본(1.0.2)보다 낮은 1.0.1을 게시했다.
+        // 롤백 — 설치본(1.0.2)보다 낮은 1.0.1을 게시했다
         srv.gen.version = '1.0.1';
         srv.gen.body = ROLLED;
 
@@ -453,8 +440,8 @@ test('알림 뒤 설치본보다 낮은 버전으로 롤백되면 설치하지 �
     } finally { await srv.close(); }
 });
 
+/** 알림은 1.0.9였는데 지금은 1.0.5 — 그래도 설치본(1.0.2)보다 높으니 받는 것이 맞다. */
 test('롤백이어도 설치본보다 높으면 그대로 설치한다 — 과잉 차단 금지', async () => {
-    // 알림은 1.0.9였는데 지금은 1.0.5 — 그래도 설치본(1.0.2)보다 높으니 받을 것이 맞다.
     const OLD = Buffer.from('offered build');
     const MID = Buffer.from('slightly older but still newer');
     const srv = await servePublisher({ version: '1.0.9', body: OLD });
@@ -473,9 +460,8 @@ test('롤백이어도 설치본보다 높으면 그대로 설치한다 — 과�
     } finally { await srv.close(); }
 });
 
+/** 진행률 알림은 내려받기 시작에야 뜬다 — 그 앞의 재확인 HTTP(최대 10초)를 덮지 않으면 클릭 후 화면이 조용하다("먹통" 신고). */
 test('재확인 구간에도 표시가 있다 — 버튼을 눌렀는데 무반응으로 보이지 않게', async () => {
-    // ⚠ 진행률 알림은 **내려받기 시작**에야 뜬다. 그 앞의 재확인 HTTP는 최대 10초 걸릴 수
-    //   있어, 덮지 않으면 클릭 후 그 시간만큼 화면이 조용하다("먹통" 신고의 전형).
     const BODY = Buffer.from('body');
     const srv = await servePublisher({ version: '1.0.3', body: BODY });
     const { notifier } = fixture(srv.wsUrl);
@@ -485,7 +471,6 @@ test('재확인 구간에도 표시가 있다 — 버튼을 눌렀는데 무반�
         const titles = vscode.__state.progressTitles;
         assert.ok(titles.some((t) => /확인 중/.test(t)),
             `재확인 구간이 표시되지 않는다: ${JSON.stringify(titles)}`);
-        // 내려받기 표시도 그대로 있어야 한다(앞 구간을 덮느라 뒤를 잃지 않게).
         assert.ok(titles.some((t) => /내려받는 중/.test(t)),
             `내려받기 표시가 사라졌다: ${JSON.stringify(titles)}`);
     } finally { await srv.close(); }

@@ -87,7 +87,7 @@ test('서버가 지원을 알리면 대화를 만들고 조각을 저장해 확�
 
 test('서버가 지원을 알리지 않으면 저장하지 않고 disabled로 답한다', async () => {
     const { sync, acks, conversations } = setup();
-    sync.onSessionInit({});                       // 구버전 서버 · 노브 꺼짐
+    sync.onSessionInit({});
     sync.confirmSent(sync.nextTurn());
     sync.onAppend(appendPayload(0));
     await sync.whenIdle();
@@ -116,8 +116,8 @@ test('보낸 턴이 있던 대화가 재접속으로 끊기면 채팅에 한 번
     const { sync, chat, conversations, meta } = setup();
     sync.onSessionInit({ transcript: { sync: 1 } });
     sync.confirmSent(sync.nextTurn());
-    sync.onSessionInit({ transcript: { sync: 1 } });          // 재접속
-    sync.onSessionInit({ transcript: { sync: 1 } });          // 또 재접속 — 새 턴 없음
+    sync.onSessionInit({ transcript: { sync: 1 } });
+    sync.onSessionInit({ transcript: { sync: 1 } });
     await sync.whenIdle();
     assert.strictEqual(chat.length, 1, '같은 대화에 대해 한 번만');
     assert.strictEqual(chat[0].type, 'error');
@@ -189,12 +189,12 @@ test('같은 화면 사본에서 두 번째 맥락 초기화는 카드가 아니
     const caps = { transcript: { sync: 1 } };            // 복원 없는 서버
     sync.onSessionInit(caps);
     sync.confirmSent(sync.nextTurn());
-    sync.onSessionInit(caps);                            // 첫 끊김 — 카드
+    sync.onSessionInit(caps);
     sync.confirmSent(sync.nextTurn());
-    sync.onSessionInit(caps);                            // 같은 화면의 둘째 대화가 또 끊김 — 상태 표시줄
+    sync.onSessionInit(caps);
     assert.strictEqual(chat.length, 1, '끊김이 잦은 망에서 카드가 쌓이지 않는다');
     assert.strictEqual(statuses.length, 1);
-    sync.onRefresh();                                    // 화면을 비웠다 — 다음 끊김은 다시 카드로
+    sync.onRefresh();
     sync.confirmSent(sync.nextTurn());
     sync.onSessionInit(caps);
     assert.strictEqual(chat.length, 2);
@@ -296,7 +296,7 @@ test('중단된 턴을 끊김 직후 복원하면 자동 이어가기를 보내�
     assert.deepStrictEqual(offer, { active: true, auto: true, prompt: mod.CONTINUE_PROMPT, mode: 'chat', reason: '' });
     assert.strictEqual(r.restoring.at(-1), false, '자동 이어가기 전에 전송 차단을 푼다');
     assert.strictEqual(r.meta().auto_continue_count, 0, '제안만으로는 세지 않는다');
-    r.sync.noteUserMessage(true, 'chat');                // 받는 쪽이 실제로 보냈다
+    r.sync.noteUserMessage(true, 'chat');
     await r.sync.whenIdle();
     assert.strictEqual(r.meta().auto_continue_count, 1);
 });
@@ -345,7 +345,7 @@ test('자동 이어가기는 연속 2회까지 — 사용자가 직접 보내면
     const third = await reconnect();
     assert.strictEqual(third.auto, false, '끊김이 반복되는 망에서 같은 작업을 끝없이 다시 시작하지 않는다');
     assert.match(third.reason, /2번/);
-    r.sync.noteUserMessage(false, 'chat');               // 사용자가 직접 보냈다
+    r.sync.noteUserMessage(false, 'chat');
     r.sync.onConnection({ connected: false }, true);
     await r.sync.whenIdle();
     assert.strictEqual((await reconnect()).auto, true);
@@ -448,7 +448,7 @@ test('복원 중에 새로고침하면 비운 화면에 옛 대화의 실패 카
     r.sync.onConnection({ connected: true }, false);
     r.sync.onSessionInit(RESTORE_CAPS());
     while (r.sent.length < 3) await new Promise((res) => setImmediate(res));
-    r.sync.onRefresh();                                   // 새로고침 — 그 뒤에 거절 결과가 도착한다
+    r.sync.onRefresh();
     r.sync.onRestoreResult({ id: r.sent[0].id, ok: false, reason: 'exists' });
     await r.sync.whenIdle();
     assert.deepStrictEqual(r.chat, []);
@@ -461,7 +461,7 @@ test('맥락을 잃으면 떠 있던 이어가기 제안을 내린다 — 새 �
         ['퇴거(4409)', (r) => r.sync.onConnection({ connected: false, evicted: true }, false)],
     ]) {
         const r = setupP2({ answer: () => (r.answerReason ? { ok: false, reason: r.answerReason } : { ok: true }) });
-        r.settings.autoContinue = false;                  // 제안으로 뜬다
+        r.settings.autoContinue = false;
         await oneTurn(r, { commit: false });
         r.sync.onConnection({ connected: true }, false);
         r.sync.onSessionInit(RESTORE_CAPS());
@@ -509,8 +509,8 @@ test('뒤에 온 재접속이 앞의 복원을 대신한다 — 늦게 돈 앞�
     const r = setupP2();
     await oneTurn(r, { commit: true });
     r.sync.onConnection({ connected: true }, false);
-    r.sync.onSessionInit(RESTORE_CAPS());                  // 큐에 들어간 첫 복원
-    r.sync.onSessionInit(RESTORE_CAPS());                  // 그것이 돌기 전에 또 재접속
+    r.sync.onSessionInit(RESTORE_CAPS());
+    r.sync.onSessionInit(RESTORE_CAPS());
     await r.sync.whenIdle();
     assert.strictEqual(r.sent.filter((m) => m.type === 'sdk_transcript_restore_begin').length, 1);
     assert.deepStrictEqual(r.chat, []);
@@ -536,10 +536,10 @@ test('서버가 복원할 수 없다고 알린 대화(restorable: false)는 올�
 
 test('이 PC에 메인 기록을 쓰지 못했으면 다음 commit 전이라도 복원 불가로 적힌다', async () => {
     const r = setupP2();
-    await oneTurn(r, { commit: true });                    // 복원 가능한 대화
+    await oneTurn(r, { commit: true });
     assert.strictEqual(r.meta().restorable, true, '전제');
     const file = path.join(r.root, r.conversations()[0], `${SID}.jsonl`);
-    fs.chmodSync(file, 0o400);                             // 쓰기 실패
+    fs.chmodSync(file, 0o400);
     r.sync.onAppend(appendPayload(LINE_BYTES));
     await r.sync.whenIdle();
     fs.chmodSync(file, 0o600);
@@ -670,7 +670,7 @@ test('"모두 삭제"는 복원 대기 뒤에 줄 서지 않는다', async () =>
 test('디스크 대화가 없으면(생성 전·지워짐) 화면 사본을 쓸 곳이 없다', async () => {
     const r = setupP2();
     r.sync.onConnection({ connected: true }, false);
-    r.sync.onSessionInit({});                                // 서버가 동기화를 알리지 않는다 — 메모리 대화
+    r.sync.onSessionInit({});
     r.sync.nextTurn();
     assert.strictEqual(r.sync.canSaveScreen(), false, '쓸 곳도 없는데 버퍼를 깊은 복사했다');
 });

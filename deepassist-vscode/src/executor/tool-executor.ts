@@ -880,11 +880,11 @@ export class ToolExecutor {
      * 모호 매치 처리: 즉시 reject가 아니라 "어디에 몇 번 매치됐는지"를 알려줌 — LLM이
      * 다음 turn에 더 긴 컨텍스트로 재호출해 자체 수정 가능. (LLM을 Write 우회로 몰아
      * 더 큰 사고를 만드는 것보다 친절한 신호가 더 안전.)
+     *
+     * `edits[]`의 정본은 old_string/new_string이지만 Edit와 혼동한 old_text/new_text도 받는다(둘 중 있는 값을 쓴다).
      */
     private async multiEdit(args: {
         file_path: string;
-        // #2 — 정본은 old_string/new_string. Edit와의 혼동으로 LLM이 old_text/new_text를
-        // 보내는 경우도 수용 (양쪽 옵셔널, 실행 시 둘 중 존재하는 값을 사용).
         edits?: Array<{ old_string?: string; new_string?: string; old_text?: string; new_text?: string; replace_all?: boolean }>;
     }) {
         const fullPath = this.resolvePath(args.file_path);

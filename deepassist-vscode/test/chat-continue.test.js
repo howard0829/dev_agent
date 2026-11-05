@@ -19,7 +19,6 @@ const userMessages = (h) => h.posted.filter((m) => m.type === 'user_message');
 
 test('복원 중에는 보내지 않고 입력을 보존한다 — session_init이 뒤따라도 풀리지 않는다', () => {
     const h = loadChat();
-    // 확장 순서: 복원을 시작하며 restoring을 세운 뒤에 session_init을 보낸다.
     h.send('connection_state', { connected: true, restoring: true });
     h.send('session_init', { apps: [] });
     assert.match(h.$('#status-text').textContent, /복원 중/);

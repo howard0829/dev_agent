@@ -137,9 +137,8 @@ test('설치 명령이 실패하면 받아 둔 파일을 남기고 사유를 돌
         const out = await installer.run(info(), srv.url);
         assert.strictEqual(out.ok, false);
         assert.match(out.reason, /command not found/);
-        // 수동 설치가 남은 길이다 — 파일을 지우면 그 길이 사라진다.
         assert.strictEqual(out.path, path.join(dir, 'deepassist-1.0.3.vsix'));
-        assert.ok(fs.existsSync(out.path));
+        assert.ok(fs.existsSync(out.path), '수동 설치가 남은 길이다 — 파일을 지우면 그 길이 사라진다');
     } finally { await srv.close(); }
 });
 

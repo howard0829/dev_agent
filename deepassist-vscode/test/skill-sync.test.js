@@ -34,13 +34,13 @@ const tick = () => new Promise((r) => setTimeout(r, 20));
 
 test('광고가 없으면 보내지 않는다 — 구 서버 · 내 스킬 꺼짐', async () => {
     const { st, sent } = setup();
-    st.onSessionInit({ config: {} });                         // skills 키 없음 = 구 서버
+    st.onSessionInit({ config: {} });
     await tick();
     assert.strictEqual(st.view().server, 'unsupported');
     st.onSessionInit({ skills: [], config: { user_skills: false } });
     await tick();
     assert.deepStrictEqual(sent, []);
-    assert.strictEqual(st.view().items[0].status, 'local');   // 목록은 보인다(D8)
+    assert.strictEqual(st.view().items[0].status, 'local', '목록은 보인다(D8)');
 });
 
 test('광고하면 session_init 직후 전체 집합을 보내고 결과로 상태가 갈린다', async () => {
@@ -72,7 +72,7 @@ test('오래된 결과는 버린다 · 광고가 없으면 결과도 받지 않�
     st.onSessionInit(INIT_ON);
     await tick();
     st.scheduleSync();
-    await tick();                                             // seq 2까지 보냈다
+    await tick();
     assert.strictEqual(st.onSyncResult({ seq: 1, skills: [] }), false);
     assert.strictEqual(st.onSyncResult({ seq: 2, skills: [] }), true);
 });

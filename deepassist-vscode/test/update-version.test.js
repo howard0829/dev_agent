@@ -29,8 +29,8 @@ function loadVersionModule() {
 
 const V = loadVersionModule();
 
+/** 문자열 비교였다면 "1.0.10" < "1.0.9" — 두 자리 patch에서 바로 터진다. */
 test('버전 비교는 숫자로 한다 — 1.0.10이 1.0.9보다 높다', () => {
-    // 문자열 비교였다면 "1.0.10" < "1.0.9"로 뒤집힌다. 두 자리 patch에서 바로 터지는 지점.
     assert.strictEqual(V.compareVersions('1.0.10', '1.0.9'), 1);
     assert.strictEqual(V.compareVersions('1.2.0', '1.10.0'), -1);
     assert.strictEqual(V.compareVersions('2.0.0', '1.99.99'), 1);
@@ -63,7 +63,7 @@ test('다운로드 주소는 서버 호스트에서만 파생한다', () => {
     assert.strictEqual(
         V.downloadUrlFrom(base, { version: '1.0.2', filename: 'a.vsix', sha256: '', size: 1 }),
         'http://10.0.0.1:8000/api/client/download');
-    // 매니페스트가 절대 URL을 주면 **무시하고** 기본 경로로 되돌린다.
+    // 절대 URL은 무시하고 기본 경로로 되돌린다
     for (const evil of ['http://evil.example/x.vsix', '//evil.example/x.vsix']) {
         assert.strictEqual(
             V.downloadUrlFrom(base, { download_path: evil }),
@@ -77,9 +77,8 @@ test('다운로드 주소는 서버 호스트에서만 파생한다', () => {
 });
 
 
+/** 다운로드 주소와 같은 성질 — 서버가 준 값이 절대 URL이면 클라를 임의 호스트로 보낼 수 있다. */
 test('매니페스트 재확인 주소도 서버 호스트에서만 파생한다', () => {
-    // ⚠ 다운로드 주소와 **같은 성질**이다 — 서버가 준 값이 절대 URL이면 클라를 임의 호스트로
-    //   보낼 수 있다. 경로를 하나 더 받게 되었으니 같은 방어를 여기서도 고정한다.
     const base = 'ws://10.0.0.1:8000/ws';
     assert.strictEqual(
         V.latestUrlFrom(base, { version: '1.0.2', filename: 'a.vsix', sha256: '', size: 1 }),
@@ -96,8 +95,8 @@ test('매니페스트 재확인 주소도 서버 호스트에서만 파생한다
     assert.strictEqual(V.latestUrlFrom('', { manifest_path: '/x' }), '');
 });
 
+/** session_init으로 오든 /api/client/latest를 다시 읽어 오든 신뢰 경계는 하나다. */
 test('형태에 맞지 않는 payload는 통째로 무시한다 — 재확인 응답도 같은 검사를 거친다', () => {
-    // `session_init`으로 오든 `/api/client/latest`를 다시 읽어 오든 신뢰 경계는 하나다.
     const ok = {
         version: '1.0.3', filename: 'deepassist-1.0.3.vsix',
         sha256: 'a'.repeat(64), size: 10,

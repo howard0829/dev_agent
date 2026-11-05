@@ -45,9 +45,8 @@ test('저장 메시지에 serverUrl을 싣지 않는다', () => {
         assert.ok(!('serverUrl' in m.config),
             `persist_config.config에 serverUrl이 실렸다: ${JSON.stringify(m.config)}`);
     }
-    // 저장돼야 할 것들은 그대로 나간다 — "안 보낸다"가 "아무것도 안 보낸다"가 되면 안 된다.
     const last = sent[sent.length - 1].config;
-    assert.equal(last.llmProvider, 'OpenAI');
+    assert.equal(last.llmProvider, 'OpenAI', '저장돼야 할 것들은 그대로 나가야 한다');
     assert.equal(last.apiKey, 'sk-test');
     assert.equal(last.providerConfigs.vLLM.model, 'm2');
 });
@@ -69,6 +68,5 @@ test('#server-url 없이도 로드·조작에 예외가 없다', () => {
     h.clickProvider('OpenAI');
     h.clickProvider('vLLM');
     assert.deepEqual(h.errors, [], `webview 예외 발생: ${h.errors.join(' | ')}`);
-    // 리스너 등록 목록에서 빠뜨리면 `$('server-url')`이 null이라 로드 시점에 전부 죽는다.
     assert.equal(h.$('server-url'), null, '숨은 입력란은 제거된 상태여야 한다');
 });

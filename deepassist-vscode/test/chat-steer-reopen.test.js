@@ -147,11 +147,10 @@ test('중지한 턴의 보류분은 보내지 않고 "보내지 않음 — 중�
     h = await reopen(ctl, h);
     assert.deepStrictEqual(look(h), before);
 
-    // 그 뒤 다른 턴이 끝나도 이 지시를 자동으로 보내지 않는다 — 사용자가 멈춘 것이다.
     await say(h, '다른 일');
     ctl.postMessage({ type: 'agent_complete', payload: { response: '끝' } });
     await h.flush();
-    assert.strictEqual(ws.prompts.length, 2);
+    assert.strictEqual(ws.prompts.length, 2, '사용자가 멈춘 지시는 다른 턴이 끝나도 자동으로 보내지 않는다');
     assert.strictEqual(ws.prompts[1][0], '다른 일');
 });
 
@@ -177,7 +176,7 @@ test('턴이 끝난 뒤 늦게 온 turn_ending도 다음 메시지로 나간다 
     ctl.postMessage({ type: 'agent_complete', payload: { response: '끝' } });
     await h.flush();
     assert.strictEqual(ws.prompts.length, 1);
-    ctl.postMessage({ type: 'steer_status', payload: { id, state: 'rejected', reason: 'turn_ending' } });   // 서버 순서가 엇갈린 경우
+    ctl.postMessage({ type: 'steer_status', payload: { id, state: 'rejected', reason: 'turn_ending' } });
     await h.flush();
     assert.strictEqual(ws.prompts.length, 2, '늦은 거절이 다음 메시지로 나가지 않았다');
     assert.deepStrictEqual(chip(h, id), { state: 'rejected', label: '다음 메시지로 보냄 ✓', resend: false });
@@ -188,7 +187,7 @@ test('보내지 못했으면(전송 실패) "보내지 못함" + 다시 보내�
     let h = await openTab(ctl);
     const id = await turnWithSteer(ctl, ws, h);
     ctl.postMessage({ type: 'steer_status', payload: { id, state: 'rejected', reason: 'turn_ending' } });
-    ws.ok = false;                                   // 다음 메시지 전송이 확장에서 실패한다
+    ws.ok = false;
     ctl.postMessage({ type: 'agent_complete', payload: { response: '끝' } });
     await h.flush();
     assert.deepStrictEqual(chip(h, id), { state: 'rejected', label: '보내지 못함', resend: true });

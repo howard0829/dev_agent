@@ -64,9 +64,9 @@ test('자동 재연결은 3회 연속 실패하면 멈춘다 — 그 뒤엔 시�
     await flush();
     assert.equal(made.length, 1, '전제: 첫 접속 1회');
 
-    await fireNext(t, 1000);   // 자동 1회 (1s)
-    await fireNext(t, 2000);   // 자동 2회 (2s)
-    await fireNext(t, 4000);   // 자동 3회 (4s)
+    await fireNext(t, 1000);
+    await fireNext(t, 2000);
+    await fireNext(t, 4000);
     assert.equal(made.length, 4, '첫 접속 + 자동 3회');
 
     const last = states[states.length - 1];
@@ -74,10 +74,9 @@ test('자동 재연결은 3회 연속 실패하면 멈춘다 — 그 뒤엔 시�
     assert.equal(last.reconnectAttempt, 3);
     assert.equal(last.maxAutoAttempts, 3);
 
-    // 여기가 핵심 — 예전 정책이면 60초 뒤 또 두드린다.
     t.mock.timers.tick(10 * 60 * 1000);
     await flush(); await flush();
-    assert.equal(made.length, 4, '멈춘 뒤에는 서버를 두드리지 않아야 한다');
+    assert.equal(made.length, 4, '멈춘 뒤에는 서버를 두드리지 않아야 한다 — 예전 정책이면 60초 뒤 또 두드렸다');
 
     const warns = vscode.__state.messages.filter((m) => m.kind === 'warn');
     assert.equal(warns.length, 1, '멈췄다는 알림 한 번');
@@ -100,9 +99,8 @@ test('수동 재연결이 멈춤을 풀고 카운터를 0으로 되돌린다 —
         && states[i - 1].autoReconnectHalted === true);
     assert.ok(afterManual, '수동 재연결이 멈춤을 풀어야 한다');
 
-    // 카운터가 0이므로 자동 3회가 다시 돈다 — 그 뒤 다시 멈춘다.
     await fireNext(t, 1000); await fireNext(t, 2000); await fireNext(t, 4000);
-    assert.equal(made.length, 8);
+    assert.equal(made.length, 8, '카운터가 0이 됐으므로 자동 3회가 다시 돈다');
     assert.equal(states[states.length - 1].autoReconnectHalted, true);
     t.mock.timers.tick(10 * 60 * 1000);
     await flush();
@@ -114,7 +112,7 @@ test('수동 재연결이 멈춤을 풀고 카운터를 0으로 되돌린다 —
 test('멈춤 알림의 "재연결" 버튼이 수동 재연결을 실행한다', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
     const { client, made, vscode } = await setup(t);
-    vscode.__state.picks.push('재연결');   // 사용자가 버튼을 누른다
+    vscode.__state.picks.push('재연결');
 
     await client.connect().catch(() => {});
     await flush();

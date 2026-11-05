@@ -130,13 +130,13 @@ test('상태는 앞으로만 간다 — 역행 프레임은 버리고, agent_com
     assert.strictEqual(chipText(h, id), '대기');
     h.send('steer_status', { id, state: 'started' });
     assert.strictEqual(chipText(h, id), '전달됨');
-    h.send('steer_status', { id, state: 'queued' });                 // 역행 — 서버 버그 가정
+    h.send('steer_status', { id, state: 'queued' });
     assert.strictEqual(chipState(h, id), 'started', '역행 프레임이 상태를 되돌렸다');
     h.send('agent_complete', { response: '끝', steers: [{ id, state: 'completed' }] });
     assert.strictEqual(chipState(h, id), 'completed');
     assert.strictEqual(chipText(h, id), '전달됨');
     assert.strictEqual(resendBtn(h, id), null, '전달된 지시에 다시 보내기를 붙이지 않는다');
-    h.send('steer_status', { id, state: 'dropped', reason: 'stopped' });   // 종결 뒤 늦은 프레임
+    h.send('steer_status', { id, state: 'dropped', reason: 'stopped' });
     assert.strictEqual(chipState(h, id), 'completed', '종결된 칩을 늦은 프레임이 바꿨다');
     assert.deepStrictEqual(h.errors, []);
 });
@@ -149,11 +149,9 @@ test('steers에 없는 미종결 칩은 턴 종료에서 dropped가 되고 다�
     assert.strictEqual(chipState(h, id), 'dropped');
     assert.strictEqual(chipText(h, id), '반영되지 않음 — 중지됨');
     assert.ok(resendBtn(h, id), '다시 보내기 버튼이 없다');
-    // 늦게 온 dropped/stopped(실 서버 순서: agent_complete 뒤) — 같은 종결, 무해
     h.send('steer_status', { id, state: 'dropped', reason: 'stopped' });
-    assert.strictEqual(chipText(h, id), '반영되지 않음 — 중지됨');
+    assert.strictEqual(chipText(h, id), '반영되지 않음 — 중지됨', '늦게 온 같은 종결은 무해하다');
 
-    // 다시 보내기 — 턴이 끝났으니 지금 모드의 새 메시지로. 원래 칩을 settles로 싣고, 표시는 확장이 기록한 결과로 바뀐다.
     resendBtn(h, id).click();
     const um = userMessages(h);
     assert.strictEqual(um.length, 2);
@@ -338,9 +336,8 @@ test('모르는 id의 steer_status는 무시한다 — 닫힌 턴에 늦게 온 
     assert.strictEqual(h.$$('.steer-seg').length, 0);
 });
 
+/** 2026-10-12 Dark Modern 실측 — button-secondaryBackground가 칩 배경과 거의 같아 버튼이 글자처럼 보였다. .action-btn처럼 투명 배경 + panel-border 테두리로 테마 색에 기대지 않는다. */
 test('"다시 보내기" 버튼은 테두리로 구분된다 — 배경색만으로는 다크 테마에서 칩 배경에 묻힌다', () => {
-    // 2026-10-12 실제 VSCode(Dark Modern): button-secondaryBackground가 칩 배경(input-background)과 거의 같아 버튼이 글자처럼 보였다.
-    // 수정 파일 카드의 .action-btn과 같은 방식(투명 배경 + panel-border 테두리)으로 테마 색에 기대지 않게 한다.
     const h = openTab();
     const id = startAndSteer(h);
     h.send('agent_complete', { response: '', stopped: true, steers: [{ id, state: 'dropped', reason: 'stopped' }] });

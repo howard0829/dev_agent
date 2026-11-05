@@ -38,7 +38,7 @@ const status = (h) => h.$('#status-text').textContent;
 
 test('열린 탭에서 연결 후 session_init을 받으면 "연결됨"이 된다', async () => {
     const { ctl, h } = await openTab();
-    ctl.notifyConnection(UP);                 // 확장 순서: onConnectionChange → session_init
+    ctl.notifyConnection(UP);
     assert.equal(status(h), '연결 중…');
     ctl.postMessage(INIT);
     assert.equal(status(h), '연결됨');
@@ -47,12 +47,11 @@ test('열린 탭에서 연결 후 session_init을 받으면 "연결됨"이 된�
 test('목록의 "새 대화 시작" 뒤(복원 없음) 열린 탭에서 보낼 수 있다', async () => {
     const { ctl, h } = await openTab();
     ctl.notifyConnection(UP); ctl.postMessage(INIT);
-    // extension.showConversationList의 fresh 경로: setSwitching(true) → replaceScreen(null) → 세션 리셋 + 재연결
     ctl.setSwitching(true);
     ctl.replaceScreen(null, '');
     ctl.notifyConnection(DOWN);
     ctl.notifyConnection(UP);
-    ctl.postMessage(INIT);                    // 복원할 대화가 없으니 setRestoring은 불리지 않는다
+    ctl.postMessage(INIT);
     h.$('#prompt-input').value = '새 대화 첫 메시지';
     h.$('#send-btn').click();
     assert.equal(h.posted.filter((m) => m.type === 'user_message').length, 1, '전송이 막혔다');
@@ -62,7 +61,7 @@ test('목록의 "새 대화 시작" 뒤(복원 없음) 열린 탭에서 보낼 �
 test('복원 중이면 session_init 뒤에도 "복원 중"이 보이고, 끝나면 "연결됨"', async () => {
     const { ctl, h } = await openTab();
     ctl.notifyConnection(UP);
-    ctl.setRestoring(true);                   // 실제 확장 순서: setRestoring → session_init
+    ctl.setRestoring(true);
     ctl.postMessage(INIT);
     assert.match(status(h), /복원 중/);
     ctl.setRestoring(false);

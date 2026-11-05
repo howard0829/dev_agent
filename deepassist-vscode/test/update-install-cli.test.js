@@ -105,7 +105,7 @@ test('내장 명령이 갤러리 때문에 실패해도 CLI로 설치가 끝난�
     const f = fixture({ code: 0, stdout: 'Extension installed.' });
     const srv = await serve();
     try {
-        f.vscode.__state.executeThrows = 'No Servers';       // 폐쇄망 실사고 재현
+        f.vscode.__state.executeThrows = 'No Servers';
         const out = await f.installer.run(INFO, srv.url);
 
         assert.strictEqual(out.ok, true, out.reason);
@@ -130,8 +130,8 @@ test('내장 명령이 성공하면 CLI를 부르지 않는다', async () => {
     } finally { await srv.close(); f.restore(); }
 });
 
+/** 한쪽만 보이면 "CLI만 고치면 되겠네" 같은 오진을 부른다. */
 test('CLI도 실패하면 **양쪽 사유**를 함께 낸다', async () => {
-    // 한쪽만 보이면 "CLI만 고치면 되겠네" 같은 오진을 부른다.
     const f = fixture({ code: 1, stderr: 'Failed to install: corrupt zip' });
     const srv = await serve();
     try {
@@ -182,12 +182,8 @@ test('CLI 실행에 갤러리 차단 env를 함께 넘긴다', async () => {
     } finally { await srv.close(); f.restore(); }
 });
 
+/** 폐쇄망에서 갤러리 접속이 블랙홀이면 명령이 영영 안 끝나고 사용자는 침묵만 본다 — 잘라내야 CLI 폴백으로 간다. 고정하는 것은 상한의 계약이다(실제 25초 대기는 스위트를 느리게 한다). */
 test('내장 명령이 응답하지 않으면 시간 상한이 잘라낸다', async () => {
-    // 폐쇄망에서 갤러리 접속이 블랙홀이면 명령이 영영 안 끝날 수 있다. 그때 진행률 알림은
-    // 이미 닫힌 뒤라 사용자는 **침묵**만 본다 — 잘라내야 CLI 폴백으로 넘어갈 수 있다.
-    //
-    // ⚠ 여기서 고정하는 것은 상한의 **계약**이다. 실제 값(25초)으로 기다리는 테스트는
-    //   스위트를 25초 느리게 만든다 — 그 배선은 코드 검토와 실기능 체크리스트가 덮는다.
     const { mod } = loadTs('update/installer.ts');
     const never = new Promise(() => {});
     await assert.rejects(() => mod.withTimeout(never, 20, '시간 초과'), /시간 초과/);
@@ -198,9 +194,8 @@ test('내장 명령이 응답하지 않으면 시간 상한이 잘라낸다', as
 
 // ── 플랫폼별 실행 인자 (Windows에서만 갈리는데 CI는 Linux다 → 순수 함수로 고정) ──
 
+/** Node는 CVE-2024-27980 이후 .cmd/.bat를 셸 없이 spawn하면 거부한다 — Windows에서만 폴백이 죽는다(개발 환경 Linux에서는 안 드러난다). */
 test('Windows의 code.cmd는 셸을 거치고 인자를 따옴표로 감싼다', () => {
-    // Node는 CVE-2024-27980 이후 .cmd/.bat를 셸 없이 spawn하면 거부한다 — 셸 없이 부르면
-    // **Windows에서만** 폴백이 통째로 죽는다(개발 환경이 Linux라 실행으로는 안 드러난다).
     const { mod } = loadTs('update/installer.ts');
     const cli = 'C:\\Program Files\\Microsoft VS Code\\bin\\code.cmd';
     const vsix = 'C:\\Users\\First Last\\AppData\\Roaming\\Code\\deepassist-1.0.7.vsix';
@@ -218,8 +213,8 @@ test('Windows라도 .exe면 셸을 거치지 않는다', () => {
     assert.strictEqual(spec.exe, 'C:\\vscode\\Code.exe');
 });
 
+/** 따옴표를 감싸면 따옴표가 경로의 일부가 되어 파일을 못 찾는다. */
 test('Linux/macOS는 셸을 쓰지 않고 인자를 그대로 넘긴다', () => {
-    // ⚠ 여기서 따옴표를 감싸면 **따옴표가 경로의 일부**가 되어 파일을 못 찾는다.
     const { mod } = loadTs('update/installer.ts');
     for (const platform of ['linux', 'darwin']) {
         const spec = mod.buildCliSpawn(platform, '/usr/share/code/bin/code', '/tmp/My Dir/a.vsix');
@@ -312,9 +307,8 @@ test('그마저도 없으면 수동 경로 — 사유에 CLI 미탐지를 남긴
     } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
 
+/** 이 분류가 폴백 여부를 정하면 안 된다(문구는 VSCode 버전마다 바뀐다) — 분류값만 고정하고 폴백은 위 테스트들이 문구와 무관하게 고정한다. */
 test('내장 실패 분류는 로그용 꼬리표다 — 정책을 여기 걸지 않는다', () => {
-    // ⚠ 이 분류가 폴백 여부를 정하면 안 된다(문구는 VSCode 버전마다 바뀐다).
-    //    테스트도 "분류값"만 고정하고, 폴백은 위 테스트들이 문구와 무관하게 도는 것으로 고정한다.
     const { mod } = loadTs('update/installer.ts');
     assert.strictEqual(mod.classifyBuiltinFailure('No Servers'), 'gallery');
     assert.strictEqual(mod.classifyBuiltinFailure('getaddrinfo ENOTFOUND marketplace'), 'gallery');
@@ -323,10 +317,8 @@ test('내장 실패 분류는 로그용 꼬리표다 — 정책을 여기 걸지
     assert.strictEqual(mod.classifyBuiltinFailure('무언가 다른 실패'), 'other');
 });
 
+/** path.dirname('')은 .이라 후보가 상대 경로 bin/code로 내려가 확장 호스트 cwd(사용자 워크스페이스일 수 있다)의 같은 이름 스크립트를 실행한다 — 실측 재현. */
 test('execPath가 절대 경로가 아니면 cwd의 파일을 실행하지 않는다', async () => {
-    // `path.dirname('')`은 `.`이라 후보가 상대 경로(`bin/code`)로 내려간다. 그러면 확장 호스트의
-    // cwd — **사용자 워크스페이스일 수 있다** — 에 있는 같은 이름의 스크립트를 실행하게 된다.
-    // 검증 회차에 실측으로 재현한 경로다.
     const cp = fakeChildProcess({ code: 0 });
     const { mod, vscode } = loadTs('update/installer.ts', { child_process: cp.module });
     vscode.__reset();

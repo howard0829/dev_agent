@@ -77,9 +77,8 @@ test('사이드바 채팅 뷰의 흔적이 소스에 없다', () => {
     assert.ok(!fs.existsSync(path.join(ROOT, 'src', 'providers', 'chat-view.ts')));
 });
 
+/** editor-target.ts는 provider를 import하지 않고 문자열로 든다 — 한쪽만 바꾸면 수정된 파일이 다시 채팅을 덮는다. */
 test('파일 열기 컬럼 회피가 보는 식별자는 패널의 viewType과 같다', () => {
-    // editor-target.ts는 provider를 import하지 않고 문자열로 든다 — 한쪽만 바꾸면 채팅 탭을
-    // 못 알아보고, 수정된 파일이 다시 채팅을 덮는다.
     const panel = read('src/providers/chat-panel.ts').match(/viewType\s*=\s*'([^']+)'/);
     const target = read('src/util/editor-target.ts').match(/CHAT_VIEW_TYPES\s*=\s*\[([^\]]*)\]/);
     assert.ok(panel && target);
@@ -167,16 +166,13 @@ test('닫힌 패널은 다시 만든다', async () => {
     const { provider, log } = loadPanel();
     await provider.reveal();
     const first = log.created.length;
-    // _adopt가 건 onDidDispose를 부른다 — 사용자가 탭을 X로 닫은 것과 같다.
     provider.panel.close();
     await provider.reveal();
     assert.strictEqual(log.created.length, first + 1);
 });
 
+/** 회귀 고정(실제 VSCode) — 창을 다시 열면 webview 탭은 복원되되 provider에는 처음 보일 때 넘어온다. 채팅 탭이 뒤에 있으면 패널 없이 탭만 있어 그냥 만들면 둘이 된다. */
 test('복원됐지만 아직 넘겨받지 못한 탭이 있으면, 그것을 닫고 같은 자리에 만든다', async () => {
-    // 회귀 고정(실제 VSCode에서 재현): 창을 다시 열면 VSCode는 webview 탭을 복원하지만
-    // provider에는 **처음 보일 때** 넘긴다. 채팅 탭이 다른 탭 뒤에 있으면 탭은 있는데
-    // 패널은 없는 상태라, 그냥 만들면 채팅 탭이 둘이 된다.
     const { provider, log, groups } = loadPanel();
     groups.push({ viewColumn: 1, tabs: [fileTab('a.ts')] });
     groups.push({ viewColumn: 2, tabs: [chatTab(), fileTab('b.ts')] });
@@ -193,8 +189,7 @@ test('복원됐지만 아직 넘겨받지 못한 탭이 있으면, 그것을 닫
 test('연달아 불려도 패널은 하나만 만든다', async () => {
     const { provider, log, groups } = loadPanel();
     groups.push({ viewColumn: 1, tabs: [chatTab()] });
-    // 상태바 클릭과 컨텍스트 첨부가 겹친 경우 — 첫 호출이 탭을 닫는 동안 둘째가 들어온다.
     await Promise.all([provider.reveal(), provider.reveal(), provider.reveal()]);
-    assert.strictEqual(log.created.length, 1);
+    assert.strictEqual(log.created.length, 1, '첫 호출이 탭을 닫는 동안 들어온 reveal이 탭을 더 만들었다');
     assert.deepStrictEqual(groups.map((g) => g.tabs.length), [0], '복원된 탭이 남으면 안 된다');
 });

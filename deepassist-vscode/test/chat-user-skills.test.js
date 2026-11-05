@@ -57,7 +57,7 @@ test('V16 — 꽂혀 있던 내 스킬 칩: 동기화 중 → 사용 가능 · �
     type(h, '/pr');
     key(h, 'Enter');
     assert.equal(h.$('#skill-chip-label').textContent, '/pr');
-    h.send('session_init', { apps: [], config: { user_skills: true }, skills: [REVIEW] });    // 재접속
+    h.send('session_init', { apps: [], config: { user_skills: true }, skills: [REVIEW] });
     assert.equal(h.$('#skill-chip').title, '동기화 중…');
     h.$('#send-btn').click();
     assert.equal(users(h).length, 0, '동기화 중인 칩으로는 보내지 않는다');

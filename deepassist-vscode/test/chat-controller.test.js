@@ -73,7 +73,7 @@ const kinds = (entries) => entries.map((e) => (e.kind === 'msg' ? e.type : e.kin
 test('ready 전의 webview에는 보내지 않는다 — 그 메시지는 리플레이로 간다', async () => {
     const { ctl } = setup();
     const w = fakeWebview();
-    ctl.attach(w);                                   // 붙었지만 아직 스크립트가 뜨지 않았다
+    ctl.attach(w);
     ctl.postMessage({ type: 'error', payload: { code: 'connect_failed', message: '접속 실패' } });
     assert.deepStrictEqual(w.posted, [], '스크립트가 뜨기 전에 보내면 운명을 알 수 없다');
 
@@ -82,6 +82,7 @@ test('ready 전의 webview에는 보내지 않는다 — 그 메시지는 리플
         '기동 직후의 오류가 사라지면 "오류는 대화에 남긴다"가 깨진다');
 });
 
+/** 연결 상태는 리플레이 뒤여야 한다 — 리플레이가 화면을 비우므로 앞에 그린 "연결할 수 없습니다" 안내가 함께 지워진다. */
 test('ready 절차는 스냅샷 → 리플레이 → 연결 상태 → 포커스 순이다', async () => {
     const { ctl } = setup();
     ctl.postMessage(INIT);
@@ -94,8 +95,6 @@ test('ready 절차는 스냅샷 → 리플레이 → 연결 상태 → 포커스
 
     ctl.focusInput();
     const w = await openTab(ctl);
-    // 연결 상태가 리플레이 **뒤**다: 리플레이는 화면을 비우고 시작하므로, 연결 상태가 그리는
-    // "서버에 연결할 수 없습니다" 안내가 앞에 있으면 함께 지워진다.
     assert.deepStrictEqual(w.types(), [
         'session_init', 'context_update', 'app_switched', 'mode_sync',
         'transcript_replay', 'connection_state', 'focus_input',
@@ -149,13 +148,12 @@ test('끝난 턴: 탭을 닫았다 열면 대화가 돌아온다', async () => {
     assert.strictEqual(r.history[0].text, '질문');
 });
 
+/** 회귀 고정 — 예전 큐(pendingMessages)는 첫 webview_ready에서 한 번만 flush돼 그 뒤 닫힌 동안의 메시지는 전달되지 않았다. */
 test('탭이 닫힌 동안 온 메시지도 잃지 않는다', async () => {
-    // 회귀 고정: 예전 큐(pendingMessages)는 첫 webview_ready에서 한 번만 flush됐다. 그 뒤
-    // webview가 없을 때 온 메시지는 쌓이기만 하고 전달되지 않았다.
     const { ctl } = setup();
     const tab = await openTab(ctl);
     await tab.fire({ type: 'user_message', prompt: '오래 걸리는 작업', mode: 'agent' });
-    tab.sub.dispose();                               // 턴 도중에 닫았다
+    tab.sub.dispose();
 
     ctl.postMessage({ type: 'agent_text', payload: { text: '닫힌 동안의 ', block_id: 1, delta: true } });
     ctl.postMessage({ type: 'error', payload: { code: 'sdk_stream_broken', message: '스트림 파손' } });
@@ -247,8 +245,8 @@ test('볼 webview가 있으면 열어 달라고 하지 않는다 — 요청은 �
         '기록을 위해 메시지를 고치면 열어 둔 탭의 동작이 바뀐다');
 });
 
+/** Reload Webviews — 같은 객체라 dispose 없이 ready가 다시 온다. */
 test('같은 webview가 ready를 또 보내면 다시 맞춰 준다 — live 대상은 하나로 남는다', async () => {
-    // webview의 내용만 다시 로드된 경우(Reload Webviews)다. 같은 객체라 dispose는 오지 않는다.
     const { ctl } = setup();
     const w = await openTab(ctl);
     await w.fire({ type: 'user_message', prompt: '질문', mode: 'agent' });
@@ -383,9 +381,8 @@ test('webview가 보낸 자동 이어가기는 auto로 나가고 횟수를 0으�
     assert.strictEqual(tab.last('continue_offer').payload.active, false, '보냈으면 제안을 내린다');
     const user = replay(await openTab(ctl)).open.entries.find((e) => e.kind === 'user');
     assert.strictEqual(user.auto, true);
-    // 같은 제안에 대한 두 번째 auto(다른 webview · 늦은 응답)는 일반 메시지다 — 두 번 세지 않는다.
     await tab.fire({ type: 'user_message', prompt: OFFER.prompt, mode: 'chat', auto: true });
-    assert.strictEqual(ws.prompts[1][9], false);
+    assert.strictEqual(ws.prompts[1][9], false, '같은 제안의 두 번째 auto는 일반 메시지다');
 });
 
 test('webview가 자동 이어가기를 하지 않으면(입력창에 글) 그 이유가 다시 연 탭의 제안에 남는다', async () => {
@@ -421,7 +418,7 @@ test('탭이 닫혀 있으면 확장이 보낸다 — 못 보내면 버퍼에 �
     assert.strictEqual(ws.prompts[0][9], true);
 
     const b = setup();
-    b.ws.sendPrompt = (...args) => { b.ws.prompts.push(args); return false; };   // 끊김과 경합
+    b.ws.sendPrompt = (...args) => { b.ws.prompts.push(args); return false; };
     b.ctl.notifyConnection(UP);
     b.ctl.postMessage(INIT);
     b.ctl.setContinueOffer(OFFER);
@@ -548,7 +545,7 @@ test('내 스킬 결과 — 새 session_init 뒤에는 이전 연결의 결과�
     const { ctl } = setup();
     ctl.postMessage(INIT);
     ctl.postMessage({ type: 'skills_sync_result', payload: { seq: 1, ok: true, skills: [{ id: 'mine:pr' }], errors: [] } });
-    ctl.postMessage(INIT);                                   // 탭이 닫힌 채 재접속했다
+    ctl.postMessage(INIT);
     const w = await openTab(ctl);
     assert.ok(!w.types().includes('skills_sync_result'));
 });
@@ -573,7 +570,7 @@ test('user_steer — 열린 턴이면 사본에 steer 항목으로 남기고 use
     ctl.postMessage(INIT);
     const tab = await openTab(ctl);
     await tab.fire({ type: 'user_message', prompt: '리뷰해 줘', mode: 'chat' });
-    ctl.attachSnippet({ file: '/a.ts', start_line: 1, end_line: 2, text: 'x' });     // 첨부는 다음 턴용으로 남아야 한다
+    ctl.attachSnippet({ file: '/a.ts', start_line: 1, end_line: 2, text: 'x' });
     const before = { user: calls.userMessage, turns: counter.calls };
 
     await tab.fire({ type: 'user_steer', id: 'abcdef12', prompt: '보안만 봐 줘' });
@@ -602,8 +599,7 @@ test('user_steer — 열린 턴이 없으면 서버에 묻지 않고 not_running
     assert.strictEqual(ws.sent.filter((m) => m.type === 'user_steer').length, 0);
     assert.deepStrictEqual(tab.last('steer_status').payload, { id: 'abcdef12', state: 'rejected', reason: 'not_running' });
     const again = await openTab(ctl);
-    // 음성 대조: recordUser를 썼다면 여기서 open이 생겨 다시 연 탭이 영원히 실행 중이 된다.
-    assert.strictEqual(replay(again).open, null, '추가 지시만 든 턴이 생기면 안 된다');
+    assert.strictEqual(replay(again).open, null, '추가 지시만 든 턴이 생기면 다시 연 탭이 영원히 실행 중이 된다');
 });
 
 test('user_steer — 전송에 실패하면 rejected/disconnected를 같은 steer_status 경로로 기록하고 알린다', async () => {
@@ -625,7 +621,7 @@ test('턴이 끝나면 turn_ending으로 거절된 추가 지시를 열린 탭�
     ctl.postMessage(INIT);
     const tab = await openTab(ctl);
     await tab.fire({ type: 'user_message', prompt: '리뷰해 줘', mode: 'chat' });
-    await tab.fire({ type: 'mode_changed', mode: 'agent' });                     // 턴 도중 모드를 바꿨다 — 쓰면 안 된다
+    await tab.fire({ type: 'mode_changed', mode: 'agent' });
     await tab.fire({ type: 'user_steer', id: 'aaaaaaaa', prompt: '첫째' });
     await tab.fire({ type: 'user_steer', id: 'bbbbbbbb', prompt: '둘째' });
     await tab.fire({ type: 'user_steer', id: 'cccccccc', prompt: '셋째' });
@@ -687,7 +683,6 @@ test('보류분 처리 결과 — webview가 보낸 user_message.settles를 실�
     ctl.postMessage({ type: 'steer_status', payload: { id: 'aaaaaaaa', state: 'rejected', reason: 'turn_ending' } });
     ctl.postMessage({ type: 'agent_complete', payload: { response: '끝' } });
     assert.ok(tab.types().includes('steer_resend'));
-    // 돌아오기 전에 또 처리 시점이 와도(늦은 거절 등) 두 번 넘기지 않는다
     ctl.postMessage({ type: 'steer_status', payload: { id: 'aaaaaaaa', state: 'rejected', reason: 'turn_ending' } });
     assert.strictEqual(tab.types().filter((t) => t === 'steer_resend').length, 1, '결과를 기다리는 동안 다시 넘겼다');
     await tab.fire({ type: 'user_message', prompt: '보안만', mode: 'agent', settles: { ids: ['aaaaaaaa'], how: 'deferred' } });

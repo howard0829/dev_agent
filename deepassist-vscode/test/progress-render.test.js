@@ -60,11 +60,8 @@ test('실행 중 스피너의 회전을 끄는 reduced-motion 가드가 없다',
         .filter((r) => r.selectorText && r.selectorText.includes('.tc-spin'));
 
     for (const r of spinRules) {
-        // 되돌리는 것 자체는 막지 않는다 — 다만 **반쪽 링으로 굳는 방식**만은 막는다.
-        // (2026-09-01 신고의 정체. 링을 그대로 두고 회전만 끄면 고장 난 스피너로 보인다.)
+        // 되돌리기는 막지 않는다 — 반쪽 링으로 굳는 방식만 막는다(2026-09-01 신고)
         if (r.style.animation !== 'none') continue;
-        // ⚠ `border: none`은 cssstyle이 longhand로 풀어 놓아 shorthand getter가 'medium'을
-        //   돌려준다 — border-style로 확인한다.
         assert.equal(r.style.borderStyle, 'none',
             'animation만 끄면 각도가 고정된 반쪽 링이 남아 "멈춘 스피너"로 보인다 — '
             + '링을 없애고 정적 표시로 바꿔야 한다');
@@ -73,7 +70,6 @@ test('실행 중 스피너의 회전을 끄는 reduced-motion 가드가 없다',
             '완료·실패 카드(✓/✕)까지 건드리면 기호가 사라진다 — .running에만 적용할 것');
     }
 
-    // 현재 정책: 가드 없음 — 실행 중은 언제나 회전한다.
     const stopped = spinRules.filter((r) => r.style.animation === 'none');
     assert.equal(stopped.length, 0,
         '실행 중 스피너의 회전을 끄는 reduced-motion 규칙이 생겼다. '
@@ -86,7 +82,6 @@ test('무한 애니메이션 넷 중 어느 것도 reduced-motion 가드를 갖�
     const dom = new JSDOM(`<style>${css}</style>`);
     const sheet = dom.window.document.styleSheets[0];
 
-    // 전제 — 넷이 실제로 이 파일에 살아 있는가(이름이 바뀌면 이 테스트가 헛돈다).
     for (const name of ['tc-spin', 'agSpin', 'pulseDot', 'pulseGlow']) {
         assert.ok(css.includes(`@keyframes ${name}`) || css.includes(`animation: ${name}`),
             `전제 실패: ${name} 애니메이션을 찾지 못했다`);
@@ -113,7 +108,7 @@ test('서브에이전트 패널: 갱신해도 스피너 노드가 살아남는�
     const spinner = h.$('.ag-spinner');
     assert.ok(spinner, '전제: 실행 중 항목에 스피너가 있다');
 
-    at.render();                       // 1초 타이머가 하는 일
+    at.render();
     at.render();
     assert.strictEqual(h.$('.ag-spinner'), spinner,
         '갱신마다 스피너가 새로 만들어지면 회전이 매번 0초부터 다시 시작한다');
@@ -155,11 +150,11 @@ test('진행 패널: 1초 타이머는 경과 시간만 고쳐 쓴다', () => {
     assert.ok(tick, '1초 갱신 타이머가 없다');
 
     pt.setActivity({ icon: '🔧', label: 'Read 실행 중 — a.py' });
-    const avatar = h.$('.agent-avatar');          // pulseGlow 2s
+    const avatar = h.$('.agent-avatar');
     assert.ok(avatar, '전제: 애니메이션 요소가 그려져 있다');
 
-    pt.state.startTime -= 65_000;                 // 65초 전에 시작한 것으로
-    tick.fn();                                    // 타이머 1회 발화
+    pt.state.startTime -= 65_000;
+    tick.fn();
 
     assert.strictEqual(h.$('.agent-avatar'), avatar,
         '매초 아바타를 다시 만들면 pulseGlow(2s)가 절반만 반복된다');
@@ -169,6 +164,6 @@ test('진행 패널: 1초 타이머는 경과 시간만 고쳐 쓴다', () => {
 test('진행 패널: 아직 그리기 전에 타이머가 돌아도 깨지지 않는다', () => {
     const h = loadProgress();
     const pt = new h.ProgressTracker(h.$('#progress-panel'));
-    pt.tick();                                    // start() 전 — 그려진 것이 없다
+    pt.tick();
     assert.ok(h.$('[data-role="elapsed"]'), '이 경우엔 전체 렌더로 폴백해야 한다');
 });

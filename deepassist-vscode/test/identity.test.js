@@ -277,7 +277,7 @@ test('응답 EMP_NO가 조회한 사번과 다르면 empno-mismatch다', async (
     undici.state.respond = reply(okBody({ EMP_NO: '99999', NAME_KOR: '김철수' }));
     const got = await lookupDirectory(DIR_URL, '12345');
     assert.strictEqual(got.status, 'empno-mismatch');
-    assert.strictEqual(got.userName, '김철수');   // 값은 살려 보낸다(로그에 드러나야 한다)
+    assert.strictEqual(got.userName, '김철수', '값은 살려 보낸다 — 로그에 드러나야 한다');
 });
 
 test('EMP_NO가 응답에 없으면 대조하지 않는다 — 없는 것과 다른 것은 다르다', async () => {
@@ -368,7 +368,7 @@ test('URL이 바뀌면 캐시는 무효다 — 옛 URL의 결과를 계속 쓰�
 });
 
 test('URL이 없으면 캐시를 쓰지도 남기지도 않는다 — 설정 즉시 반영되게', async () => {
-    const { resolveIdentity, undici } = load();     // ⚠ URL 미설정 상태 그대로
+    const { resolveIdentity, undici } = load();
     const ctx = fakeContext();
     const got = await resolveIdentity(ctx);
     assert.strictEqual(got.status, 'no-url');
@@ -505,8 +505,8 @@ test('모양이 다른 캐시를 버릴 때는 근거를 남긴다 — 재조회
         `버린 근거가 없다: ${lines.join(' | ')}`);
 });
 
+/** globalState는 밖에서도 망가진다(다른 확장·수동 편집·중단된 쓰기). */
 test('망가진 캐시가 접속을 막지 않는다 — 없는 것으로 치고 조회한다', async () => {
-    // globalState는 밖에서도 망가질 수 있다(다른 확장·수동 편집·중단된 쓰기).
     const { resolveIdentity, undici } = loadWithUrl();
     undici.state.respond = reply(okBody());
     for (const junk of [null, 42, 'string', {}, { at: 'x', url: DIR_URL, identity: {} },
@@ -580,7 +580,6 @@ test('긴 사내 URL이 사유에 통째로 담긴다 — 잘리면 URL 오타�
 
 test('그래도 상한을 넘으면 잘렸다는 것이 보인다 — 말없이 자르지 않는다', async () => {
     const { resolveIdentity, undici, vscode } = load();
-    // 상한(120)을 확실히 넘기는 주소.
     vscode.__state.config['gtas.directoryUrl'] = `https://hr.example/${'seg/'.repeat(40)}api`;
     undici.state.respond = reply('nope', { ok: false, status: 401 });
 
@@ -589,9 +588,8 @@ test('그래도 상한을 넘으면 잘렸다는 것이 보인다 — 말없이 
     assert.ok(got.detail.length <= 120, `상한을 넘었다: ${got.detail.length}자`);
 });
 
+/** 클라가 먼저 버리면 서버가 넉넉해도 그 정보는 영영 오지 않는다 — 두 상한은 한 세트다(서버 _IDENTITY_DETAIL_MAX_LEN = 120). */
 test('긴 URL이 헤더까지 살아서 간다 — 클라 상한이 서버 상한보다 좁으면 안 된다', async () => {
-    // ⚠ 클라가 먼저 버리면 서버가 아무리 넉넉해도 그 정보는 영영 오지 않는다.
-    //   두 상한은 한 세트다(서버 `_IDENTITY_DETAIL_MAX_LEN` = 120).
     const { resolveIdentity, undici, vscode } = load();
     vscode.__state.config['gtas.directoryUrl'] = LONG_URL;
     undici.state.respond = reply('nope', { ok: false, status: 401 });
@@ -682,9 +680,8 @@ test('직접 나간 조회는 실패 사유에 direct가 실린다', async () =>
     });
 });
 
+/** 계약이 뒤집힌 자리 — 예전엔 ProxyAgent가 나와 잘못 잡힌 프록시가 사내 요청을 삼켜 timeout이 됐다(원인 셋 중 둘). */
 test('프록시가 잡혀 있어도 신원 조회는 프록시로 나가지 않는다 — 사내 호스트라 고정', async () => {
-    // ⚠ 계약이 뒤집힌 자리다. 예전에는 여기서 ProxyAgent가 나왔고, 잘못 잡힌 프록시가 사내
-    //   요청을 삼켜 조용히 매달리다 `timeout`이 됐다(원인 셋 중 둘이 이 경로였다).
     await withProxyEnv({ HTTPS_PROXY: 'http://proxy.corp.example:3128' }, async () => {
         const { lookupDirectory, undici } = load();
         undici.state.respond = reply(okBody());
@@ -696,8 +693,8 @@ test('프록시가 잡혀 있어도 신원 조회는 프록시로 나가지 않�
     });
 });
 
+/** 프록시를 안 타는 것과 프록시가 없는 환경은 다르다 — 다음 진단의 배경이 된다. */
 test('프록시가 설정돼 있었다는 사실은 사유에 남는다 — direct(proxy-off)', async () => {
-    // 프록시를 안 타는 것과, 프록시가 아예 없는 환경인 것은 다르다. 다음 진단의 배경이 된다.
     await withProxyEnv({ HTTPS_PROXY: 'http://proxy.corp.example:3128' }, async () => {
         const { lookupDirectory, undici } = load();
         undici.state.respond = () => { throw new Error('ENOTFOUND'); };
@@ -706,9 +703,8 @@ test('프록시가 설정돼 있었다는 사실은 사유에 남는다 — dire
     });
 });
 
+/** detail은 120자에서 뒤부터 잘린다 — 표식이 URL 뒤에 있으면 원인을 가르는 그 한 단어가 먼저 사라진다. */
 test('표식은 URL보다 앞이라 detail이 잘려도 살아남는다', async () => {
-    // ⚠ detail은 120자에서 **뒤부터** 잘린다. 표식을 URL 뒤에 두면 정작 원인을 가르는 그
-    //   한 단어가 먼저 사라진다 — 긴 사내 URL에서 실제로 그렇게 된다.
     const longUrl = `https://very-long-internal-directory-host.corp.example/api/v2/employee/lookup/${'x'.repeat(80)}`;
     await withProxyEnv({ HTTPS_PROXY: 'http://proxy.corp.example:3128' }, async () => {
         const { lookupDirectory, undici } = load();
@@ -737,15 +733,11 @@ test('http:// 디렉토리면 CA를 조립하지 않는다 — 쓰지도 않을 
     const got = await lookupDirectory('http://hr.corp.example/api/emp', '12345');
     assert.strictEqual(got.status, 'ok');
     assert.strictEqual(caProbe.reads, 0, 'TLS가 없는데 OS 인증서 저장소를 훑었다');
-    // ⚠ CA를 안 싣는 것과 dispatcher를 안 주는 것은 다르다. 안 주면 undici가 **전역
-    //   dispatcher**를 쓰고, 확장 호스트는 모든 확장이 한 프로세스라 남이 깔아 둔 프록시를
-    //   타게 된다 — 방금 없앤 경로가 뒷문으로 돌아온다.
     assert.ok(undici.state.dispatchers[0], 'dispatcher가 없다 — 전역 dispatcher를 타게 된다');
 });
 
+/** 사내 https 호스트는 사내 CA로 서명돼 있고 undici는 OS 저장소를 보지 않는다 — CA가 빠지면 unable to verify the first certificate로 되돌아간다. */
 test('https:// 디렉토리면 CA는 계속 싣는다 — 프록시 미사용과 TLS 대충은 다르다', async () => {
-    // ⚠ 사내 https 호스트는 사내 CA로 서명돼 있고 undici는 OS 저장소를 보지 않는다.
-    //   프록시를 끊었다고 CA까지 빠지면 `unable to verify the first certificate`로 되돌아간다.
     const { lookupDirectory, undici, caProbe } = load();
     undici.state.respond = reply(okBody());
     const got = await lookupDirectory(DIR_URL, '12345');
@@ -778,8 +770,8 @@ test('fetch가 전송 단계에서 죽으면 curl 폴백이 답을 가져온다'
     assert.strictEqual(got.department, '개발1팀');
 });
 
+/** 정상 경로가 막혔다는 뜻이다 — 조용히 넘기면 그 의존이 아무 데도 보이지 않는다. */
 test('폴백으로 성공한 사실은 detail에 남는다 — 서버 로그에서 보이게', async () => {
-    // ⚠ 정상 경로가 막혀 있다는 뜻이다. 조용히 넘기면 그 의존이 아무 데도 보이지 않는다.
     const { lookupDirectory, undici } = load({ curl: fakeSpawn({ stdout: `${okBody()}\n200`, code: 0 }) });
     undici.state.respond = abortingFetch;
     const got = await lookupDirectory(DIR_URL, '12345');
@@ -794,9 +786,8 @@ test('정상 경로로 성공하면 아무것도 붙지 않는다 — 조용함�
     assert.strictEqual(curl.calls.length, 0, '성공했는데 curl을 불렀다');
 });
 
+/** 폴백이 몰래 다른 정책으로 돌면 두 경로가 갈린다 — -k는 닿는 방법이 아니라 검증 포기다. */
 test('폴백은 프록시를 타지 않고 검증도 끄지 않는다 — 인자로 고정', async () => {
-    // ⚠ 폴백이 몰래 다른 정책으로 돌면 두 경로가 갈린다. `-k`는 **닿는 방법**이 아니라
-    //   검증 포기라 절대 들어가면 안 된다.
     const { lookupDirectory, undici, curl } = load({ curl: fakeSpawn({ stdout: `${okBody()}\n200`, code: 0 }) });
     undici.state.respond = abortingFetch;
     await lookupDirectory(DIR_URL, '12345');
@@ -809,8 +800,8 @@ test('폴백은 프록시를 타지 않고 검증도 끄지 않는다 — 인자
     assert.strictEqual(args[args.length - 1], `${DIR_URL}/12345`, 'URL이 마지막 인자가 아니다');
 });
 
+/** curl로 다시 물어도 같은 401이 온다 — 3초를 더 쓰고 같은 결과를 얻을 뿐이다. */
 test('HTTP 상태 실패에는 폴백하지 않는다 — 서버가 준 답이다', async () => {
-    // curl로 다시 물어도 같은 401이 온다. 3초를 더 쓰고 같은 결과를 얻을 뿐이다.
     const { lookupDirectory, undici, curl } = load({ curl: fakeSpawn({ stdout: `${okBody()}\n200`, code: 0 }) });
     undici.state.respond = reply('nope', { ok: false, status: 401 });
     const got = await lookupDirectory(DIR_URL, '12345');
@@ -834,9 +825,8 @@ test('둘 다 실패하면 사유를 둘 다 남긴다 — 어느 스택이 어�
     assert.match(got.detail, /curl:exit-28/, `폴백 사유가 없다: ${got.detail}`);
 });
 
+/** spawnCapture의 null은 미설치와 상한초과를 구분하지 못한다 — 단정하면 없는 curl을 찾아 헤매거나 있는 curl을 없다고 믿는다. */
 test('curl이 없으면 단정하지 않고 구분 못 한다고 적는다', async () => {
-    // ⚠ spawnCapture의 null은 "미설치"와 "상한초과"를 구분하지 못한다. 하나로 단정하면
-    //   다음 사람이 없는 curl을 찾아 헤매거나, 있는 curl을 없다고 믿는다.
     const { lookupDirectory, undici } = load({ curl: fakeSpawn('missing') });
     undici.state.respond = abortingFetch;
     const got = await lookupDirectory(DIR_URL, '12345');
@@ -867,8 +857,8 @@ test('폴백으로 얻은 이름·부서가 헤더까지 그대로 나간다', a
         '폴백이었다는 사실이 헤더에서 사라졌다 — 서버 로그에 안 남는다');
 });
 
+/** 폴백은 프로세스를 띄운다 — 성공을 캐시하지 않으면 재연결 폴링마다 curl이 뜬다. */
 test('폴백 성공도 캐시된다 — 재연결 폴링마다 curl을 띄우지 않는다', async () => {
-    // ⚠ 폴백은 프로세스를 띄운다. 성공을 캐시하지 않으면 60초 재연결 폴링마다 curl이 뜬다.
     const { resolveIdentity, undici, curl } = loadWithUrl({
         curl: fakeSpawn({ stdout: `${okBody()}\n200`, code: 0 }),
     });

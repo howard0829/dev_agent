@@ -116,10 +116,7 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
     constructor(
         private context: vscode.ExtensionContext,
         private wsClient: WSClient,
-        // API Key는 settings.json이 아니라 OS 키체인에 있다(평문 저장 금지).
         private credentials: CredentialStore,
-        // ⚠ settings.json 쓰기가 실패해도 사용자가 고른 값을 이번 창에서는 유지한다.
-        //   `sendPrompt`가 같은 객체를 읽으므로 "저장은 됐는데 조회는 옛 값"이 생기지 않는다.
         private effective: EffectiveSettings,
     ) {}
 

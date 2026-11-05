@@ -38,8 +38,8 @@ test('체크박스는 언제나 비활성이다 (사용자가 답변을 조작�
     assert.match(html, /disabled=""/, 'disabled가 강제되지 않았다');
 });
 
+/** LLM 응답은 신뢰 대상이 아니다 — "여기에 키를 입력하라"는 미끼를 그리지 않는다. */
 test('체크박스가 아닌 입력칸은 통째로 제거된다', () => {
-    // LLM 응답은 신뢰 대상이 아니다 — "여기에 키를 입력하라"는 미끼를 그리지 않는다.
     for (const src of [
         '<input type="password" name="p">',
         '<input type="text" value="API Key">',

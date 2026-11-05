@@ -120,11 +120,7 @@ export class ChatController {
         private onModifiedFileAction?: (action: string, path: string, extra?: { reason?: string | null }) => void,
         private onResetChat?: () => void,
         private onOpenSettings?: () => void,
-        /**
-         * 채팅을 **열어 달라.** 사용자 응답이 필요한 요청이 왔는데 볼 수 있는 webview가 없을
-         * 때 부른다 — 탭이 닫혀 있으면 요청이 아무에게도 보이지 않은 채 서버 타임아웃까지
-         * 매달린다. 패널 provider가 이 컨트롤러보다 나중에 만들어지므로 콜백으로 받는다.
-         */
+        /** 채팅을 열어 달라 — 응답이 필요한 요청이 왔는데 보이는 webview가 없을 때. 패널 provider가 나중에 만들어지므로 콜백으로 받는다. */
         private onNeedSurface?: () => void,
         log?: (message: string) => void,
     ) {

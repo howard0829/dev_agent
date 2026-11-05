@@ -60,12 +60,12 @@ test('중단 확정은 멱등 — 재연결·지각 agent_complete가 겹쳐도 
     const h = loadChat();
     startTurnWithTool(h);
     h.send('connection_state', { connected: false });
-    h.send('connection_state', { connected: false });        // 재연결 시도 중 반복 통지
+    h.send('connection_state', { connected: false });
     const afterRepeat = statusLines(h).length;
 
     h.send('connection_state', { connected: true });
     h.send('session_init', { apps: [] });
-    h.send('agent_complete', {});                            // 서버가 뒤늦게 보낸 경우
+    h.send('agent_complete', {});
 
     assert.equal(statusLines(h).length, afterRepeat,
         '끊김 통지가 반복될 때마다 배너가 쌓이면 안 된다');
@@ -74,22 +74,20 @@ test('중단 확정은 멱등 — 재연결·지각 agent_complete가 겹쳐도 
     assert.deepEqual(h.errors, [], `webview 예외: ${h.errors.join(' | ')}`);
 });
 
+/** 새로고침은 clearMessages → restoreIdleState로 턴을 이미 끝냈다 — 그 뒤의 재연결 통지에 반응하면 사용자가 지운 대화에 중단 배너를 띄운다. */
 test('새로고침(세션 리셋) 직후의 끊김에는 가짜 "중단됨"이 뜨지 않는다', () => {
-    // 새로고침은 `clearMessages()` → `restoreIdleState()`로 턴을 이미 끝낸다. 그 뒤 이어지는
-    // 재연결 통지에 반응하면, 사용자가 스스로 지운 대화에 대고 중단 배너를 띄우게 된다.
     const h = loadChat();
     startTurnWithTool(h);
-    h.$('#reset-chat-btn').click();                 // 새로고침 = 대화 비우기 + 서버 세션 리셋
-    h.send('connection_state', { connected: false });   // manualReconnect가 유발하는 끊김 통지
+    h.$('#reset-chat-btn').click();
+    h.send('connection_state', { connected: false });
 
     assert.equal(statusLines(h).length, 0, '새로고침 후에는 어떤 상태 줄도 남으면 안 된다');
     assert.equal(h.$('#prompt-input').disabled, false);
     assert.deepEqual(h.errors, [], `webview 예외: ${h.errors.join(' | ')}`);
 });
 
+/** 죽은 턴의 "허용" 버튼은 도는 스피너와 같은 거짓 신호다 — 응답이 아무 데도 닿지 않는다. */
 test('대기 중이던 승인 카드도 함께 잠긴다', () => {
-    // 죽은 턴에 대고 "허용"을 누를 수 있으면, 그 응답은 아무 데도 도달하지 않는다 —
-    // 도는 스피너와 똑같이 "아직 유효하다"는 거짓 신호다.
     const h = loadChat();
     startTurnWithTool(h);
     h.send('approval_request', {
@@ -104,10 +102,8 @@ test('대기 중이던 승인 카드도 함께 잠긴다', () => {
 
     assert.ok(buttons().every((b) => b.disabled), '끊긴 뒤에도 누를 수 있는 승인 버튼이 남았다');
     assert.ok(statusLines(h).some((t) => t.includes('승인')), '무효가 된 사실을 알려야 한다');
-    // ⚠ 카운트다운이 계속 돌면 "N초 뒤 자동 승인"이라는 일어나지 않을 일을 약속한다.
-    //   (그리고 이 테스트 프로세스도 tick 루프 때문에 끝나지 않는다 — 실제로 겪었다.)
     const card = h.$('.approval-card');
-    assert.ok(card.classList.contains('resolved'), '카운트다운 tick이 멈추지 않았다');
+    assert.ok(card.classList.contains('resolved'), '카운트다운 tick이 멈추지 않았다 — "N초 뒤 자동 승인"을 거짓 약속하고 테스트 프로세스도 끝나지 않는다');
     assert.match(h.$('.approval-countdown').textContent, /무효/);
     assert.deepEqual(h.errors, [], `webview 예외: ${h.errors.join(' | ')}`);
 });
@@ -134,9 +130,8 @@ function captureTimers(h) {
     };
 }
 
+/** 덮으면 "N초 무응답 시 자동 승인"으로 되돌아간다 — 죽은 연결에서 일어나지 않을 일을 영구히 약속한다. */
 test('끊긴 뒤 발화하는 승인 카운트다운 tick이 "무효"를 덮지 않는다', () => {
-    // 덮으면 화면은 "N초 무응답 시 자동 승인"으로 되돌아간다 — 죽은 연결에서 절대 일어나지
-    // 않을 일을, 버튼은 비활성인 채로 영구히 약속하게 된다.
     const h = loadChat();
     startTurnWithTool(h);
     const timers = captureTimers(h);
@@ -150,7 +145,7 @@ test('끊긴 뒤 발화하는 승인 카운트다운 tick이 "무효"를 덮지 
         h.send('connection_state', { connected: false });
         assert.match(h.$('.approval-countdown').textContent, /무효/, '전제: 끊김 직후 문구');
 
-        timers.flush();                 // ← 끊김 시점에 이미 예약돼 있던 tick 1회
+        timers.flush();
         assert.match(h.$('.approval-countdown').textContent, /무효/,
             '예약돼 있던 tick이 "무효"를 덮고 자동 승인을 다시 약속했다');
         assert.equal(timers.pending(), 0, '잠긴 카드가 tick을 다시 예약했다');
@@ -158,8 +153,8 @@ test('끊긴 뒤 발화하는 승인 카운트다운 tick이 "무효"를 덮지 
     } finally { timers.restore(); }
 });
 
+/** 승인 카드와 질문 카드는 tick이 따로 있다 — 한쪽만 고치면 다른 쪽이 남는다. */
 test('끊긴 뒤 발화하는 질문 카운트다운 tick도 "무효"를 덮지 않는다', () => {
-    // 승인 카드와 질문 카드는 tick이 각각 따로 있다 — 한쪽만 고치면 다른 쪽이 그대로 남는다.
     const h = loadChat();
     startTurnWithTool(h);
     const timers = captureTimers(h);
@@ -180,8 +175,8 @@ test('끊긴 뒤 발화하는 질문 카운트다운 tick도 "무효"를 덮지 
     } finally { timers.restore(); }
 });
 
+/** 반대 방향 오탐 — 종료 조건을 앞당긴 것이 정상 카운트다운까지 멈추면 안 된다. */
 test('연결이 살아 있으면 카운트다운은 종전대로 갱신되고 계속 예약된다', () => {
-    // 반대 방향 오탐 — 종료 조건을 앞으로 옮긴 것이 정상 카운트다운까지 멈추면 안 된다.
     const h = loadChat();
     startTurnWithTool(h);
     const timers = captureTimers(h);

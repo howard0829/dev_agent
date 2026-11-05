@@ -90,9 +90,9 @@ test('가져오기 — 규칙 위반은 복사하지 않고, 같은 이름은 �
     fs.mkdirSync(path.join(dir, 'pr'));
     fs.writeFileSync(path.join(dir, 'pr', 'SKILL.md'), '---\nname: pr\n---\n옛 내용\n');
     rec.pick = [vscode.Uri.file(path.join(src, 'pr'))];
-    vscode.__state.picks.push(undefined);                          // 확인 창을 닫았다
+    vscode.__state.picks.push(undefined);
     await a.importSkill();
-    assert.match(fs.readFileSync(path.join(dir, 'pr', 'SKILL.md'), 'utf8'), /옛 내용/);
+    assert.match(fs.readFileSync(path.join(dir, 'pr', 'SKILL.md'), 'utf8'), /옛 내용/, '확인 창을 닫으면 덮어쓰지 않는다');
     vscode.__state.picks.push('덮어쓰기');
     await a.importSkill();
     assert.match(fs.readFileSync(path.join(dir, 'pr', 'SKILL.md'), 'utf8'), /새 내용/);

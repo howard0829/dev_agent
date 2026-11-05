@@ -94,9 +94,8 @@ test('채팅이 활성 그룹의 활성 탭이 되면 그 그룹을 인자 없�
     assert.deepStrictEqual(env.calls.map((c) => [c.command, c.args.length, c.activeCol]), [[LOCK, 0, 2]]);
 });
 
+/** 실측 — preserveFocus로 만든 패널은 직후 panel.active가 true인데 활성 그룹은 다른 그룹이다. 그것을 믿고 잠그면 사용자가 보던 그룹이 잠긴다. */
 test('포커스 없이 연 패널은 잠그지 않는다 — panel.active가 true여도 활성 그룹을 본다', async () => {
-    // 실측: preserveFocus로 만든 패널은 직후 panel.active가 true인데 활성 그룹은 다른 그룹이다.
-    // panel.active를 믿고 인자 없이 잠그면 **사용자가 보던 그룹**이 잠긴다.
     const { stub, env, group, panel, lock, commands } = setup();
     const g1 = group(file(stub, 'a.ts'));
     const g2 = group(chat());
@@ -107,7 +106,6 @@ test('포커스 없이 연 패널은 잠그지 않는다 — panel.active가 tru
     await lock.whenIdle();
     assert.deepStrictEqual(commands(), [], '활성 그룹이 채팅 그룹이 아니면 무동작');
 
-    // 사용자가 채팅을 누른다 → 그때 잠근다.
     env.active = g2;
     p.becameActive();
     await lock.whenIdle();
@@ -119,10 +117,10 @@ test('탭 목록이 늦게 따라와도 놓치지 않는다 — 목록 변화에
     const g1 = group(file(stub, 'a.ts'));
     env.active = g1;
     const p = panel();
-    lock.attach(p);                       // 아직 채팅 탭이 목록에 없다
+    lock.attach(p);
     await lock.whenIdle();
     assert.deepStrictEqual(commands(), []);
-    const g2 = group(chat());             // 목록이 따라잡는다
+    const g2 = group(chat());
     env.active = g2;
     fire();
     await lock.whenIdle();
@@ -152,7 +150,7 @@ test('닫으면 남은 파일의 URI로 푼다 — 포커스를 옮기지 않는
     lock.attach(p);
     await lock.whenIdle();
     removeTab(g2, c);
-    env.active = g1;                      // 사용자는 다른 그룹에 있다
+    env.active = g1;
     p.disposed();
     await lock.whenIdle();
     const unlock = env.calls.find((c) => c.command === UNLOCK);
@@ -161,8 +159,8 @@ test('닫으면 남은 파일의 URI로 푼다 — 포커스를 옮기지 않는
     assert.strictEqual(env.active, g1);
 });
 
+/** 실측 — panel.dispose() 직후의 탭 목록에는 채팅 탭이 아직 있다. */
 test('dispose 직후 목록이 옛 상태면 따라잡을 때까지 판단을 미룬다', async () => {
-    // 실측: panel.dispose() 직후의 탭 목록에는 채팅 탭이 아직 있다.
     const { stub, env, group, fire, removeTab, panel, lock } = setup();
     const c = chat();
     const g2 = group(file(stub, 'c.ts'), c);
@@ -179,9 +177,8 @@ test('dispose 직후 목록이 옛 상태면 따라잡을 때까지 판단을 �
     assert.strictEqual(String(env.calls.find((x) => x.command === UNLOCK).args[0]), '/w/c.ts');
 });
 
+/** 실측 — 그룹째 사라지는데 dispose 시점 목록에는 아직 남아 있다. 그 목록으로 인자 없는 해제나 포커스 우회를 하면 엉뚱한 그룹을 건드린다. */
 test('채팅만 있던 그룹은 닫히면 사라진다 — 아무것도 풀지 않는다', async () => {
-    // 실측: 그룹째 사라지는데 dispose 시점 목록에는 아직 남아 있다. 그 목록으로 인자 없는 해제나
-    // 포커스 우회를 하면 **엉뚱한 그룹**을 건드린다.
     const { stub, env, group, fire, removeGroup, panel, lock, commands } = setup();
     const g1 = group(file(stub, 'a.ts'));
     const g2 = group(chat());
@@ -198,9 +195,8 @@ test('채팅만 있던 그룹은 닫히면 사라진다 — 아무것도 풀지 
     assert.deepStrictEqual(commands(), ['lockEditorGroup']);
 });
 
+/** 통합 실측 — 그 사이의 빈 그룹에 focus를 보내면 VSCode가 그 번호의 그룹을 새로 만든다. */
 test('탭이 먼저 빠지고 그룹 제거가 나중에 와도 빈 그룹에 포커스를 보내지 않는다', async () => {
-    // 통합 실측에서 재현: 그 사이의 빈 그룹에 focus를 보내면 VSCode가 그 번호의 그룹을 새로
-    // 만들어 빈 그룹이 하나 남았다.
     const { stub, env, group, fire, removeTab, removeGroup, panel, lock, commands } = setup();
     const g1 = group(file(stub, 'a.ts'));
     const c = chat();
@@ -211,10 +207,10 @@ test('탭이 먼저 빠지고 그룹 제거가 나중에 와도 빈 그룹에 �
     await lock.whenIdle();
     env.active = g1;
     p.disposed();
-    removeTab(g2, c);                     // 탭이 먼저 빠진다
+    removeTab(g2, c);
     fire();
     await lock.whenIdle();
-    removeGroup(g2);                      // 그룹 제거는 나중에
+    removeGroup(g2);
     fire();
     await lock.whenIdle();
     assert.deepStrictEqual(commands(), ['lockEditorGroup']);
@@ -239,8 +235,8 @@ test('빈 그룹이 닫히지 않는 경우에는 푼다 — 그룹이 하나뿐
     }
 });
 
+/** URI 해제는 그 파일이 열린 첫 그룹에 작용한다 — 다른 그룹이 풀릴 수 있다. */
 test('같은 파일이 다른 그룹에도 열려 있으면 URI를 쓰지 않고 포커스를 잠시 옮겨 푼다', async () => {
-    // URI 해제는 그 파일이 열린 **첫 그룹**에 작용한다 — 다른 그룹이 풀릴 수 있다.
     const { stub, env, group, removeTab, panel, lock } = setup();
     const g1 = group(file(stub, 'c.ts'));
     const c = chat();
@@ -302,7 +298,6 @@ test('채팅을 다른 그룹으로 옮기면 옛 그룹을 풀고 새 그룹을
     const p = panel();
     lock.attach(p);
     await lock.whenIdle();
-    // 드래그로 옮김 — 옛 그룹에서 빠지고 새 그룹의 활성 탭이 된다.
     removeTab(g2, c);
     c.group = g1; g1.tabs.push(c); g1.activeIndex = g1.tabs.length - 1;
     env.active = g1;
@@ -315,9 +310,8 @@ test('채팅을 다른 그룹으로 옮기면 옛 그룹을 풀고 새 그룹을
     ]);
 });
 
+/** 창 복원이 넘긴 패널이 기존 패널을 대체하는 경우(_adopt) — 옛 패널의 dispose를 처리하면 추적이 끊겨 새 패널의 잠금·해제가 멈춘다. */
 test('교체된 옛 패널의 dispose는 무시한다 — 새 패널이 그룹을 이어받는다', async () => {
-    // 창 복원으로 넘겨받은 패널이 기존 패널을 대체하는 경우(_adopt). 옛 패널의 dispose를 처리하면
-    // 추적이 끊겨 **새 패널의 잠금·해제가 통째로 멈춘다.**
     const { stub, env, group, removeTab, panel, lock, commands } = setup();
     const g1 = group(file(stub, 'a.ts'));
     const c = chat();
@@ -332,14 +326,13 @@ test('교체된 옛 패널의 dispose는 무시한다 — 새 패널이 그룹�
     await lock.whenIdle();
     assert.ok(!commands().includes('unlockEditorGroup'), '새 패널이 쓰는 그룹을 풀면 안 된다');
 
-    // 새 패널은 계속 추적된다 — 다른 그룹으로 옮기면 그 그룹을 잠근다.
     removeTab(g2, c);
     c.group = g1; g1.tabs.push(c); g1.activeIndex = g1.tabs.length - 1;
     env.active = g1;
     p2.becameActive();
     await lock.whenIdle();
-    // 새 패널은 새 수명이라 같은 그룹을 한 번 더 잠근다(잠금은 멱등). 끊겼다면 마지막 1이 없다.
-    assert.deepStrictEqual(env.calls.filter((x) => x.command === LOCK).map((x) => x.activeCol), [2, 2, 1]);
+    assert.deepStrictEqual(env.calls.filter((x) => x.command === LOCK).map((x) => x.activeCol), [2, 2, 1],
+        '새 패널은 새 수명이라 같은 그룹을 한 번 더 잠근다 — 추적이 끊겼다면 마지막 1이 없다');
 });
 
 test('명령이 실패해도 예외가 새지 않고 로그에 남는다', async () => {
@@ -352,9 +345,8 @@ test('명령이 실패해도 예외가 새지 않고 로그에 남는다', async
     assert.ok(env.logs.some((m) => m.includes('lockEditorGroup') && m.includes('boom')));
 });
 
+/** 넘겨받지 못한 복원 탭이 같은 그룹에 남은 경우 등 — 옛 목록으로 포커스를 옮기면 엉뚱한 그룹을 건드리므로 아무것도 하지 않고 로그로 알린다. */
 test('목록이 끝내 따라잡지 않으면 풀지 않고 사용자에게 풀 방법을 남긴다', async (t) => {
-    // 같은 그룹에 넘겨받지 못한 복원 탭이 남은 경우 등. 옛 목록으로 포커스를 옮기면 엉뚱한
-    // 그룹을 건드리므로 아무것도 하지 않는다 — 대신 로그로 알린다.
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const { stub, env, group, panel, lock, commands } = setup();
     const g = group(file(stub, 'c.ts'), chat());

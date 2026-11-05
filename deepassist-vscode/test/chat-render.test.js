@@ -39,7 +39,6 @@ test('델타는 같은 block_id에 이어붙이고, 완결본은 그 자리를 �
     assert.strictEqual(h.$$('.agent-seg').length, 1, '같은 블록은 한 세그먼트다');
     assert.strictEqual(text(h.$('.agent-seg')), '안녕하세요');
 
-    // 완결본(delta=false)이 같은 id로 오면 누적본을 대체한다(중복 표시 방지).
     h.send('agent_text', { text: '안녕하세요', block_id: 1, delta: false, channel: 'answer' });
     assert.strictEqual(text(h.$('.agent-seg')), '안녕하세요');
 });
@@ -85,18 +84,16 @@ test('agent_complete는 덮어쓰지 않는다 — 같으면 무시, 다르면 a
     h.send('agent_text', { text: '중간 서술', block_id: 1, delta: false, channel: 'answer' });
     h.send('agent_text', { text: '최종 답변', block_id: 2, delta: false, channel: 'answer' });
 
-    // ① 마지막 세그먼트와 같은 response → 무시(중복 표시 방지)
     h.send('agent_complete', { response: '최종 답변', modified_files: [], diffs: {} });
     let segs = h.$$('.agent-seg');
     assert.strictEqual(segs.length, 2, '같은 내용이면 세그먼트가 늘지 않는다');
     assert.ok(text(h.$('.agent-timeline')).includes('중간 서술'), '중간 서술이 사라졌다');
 
-    // ② 다른 response(서버 종합 답변) → append. 불확실하면 누락보다 중복이 낫다.
     const h2 = loadChat();
     h2.send('agent_text', { text: '중간 서술', block_id: 1, delta: false, channel: 'answer' });
     h2.send('agent_complete', { response: '수집 결과를 종합하면…', modified_files: [], diffs: {} });
     segs = h2.$$('.agent-seg');
-    assert.strictEqual(segs.length, 2);
+    assert.strictEqual(segs.length, 2, '다른 response는 append — 누락보다 중복이 낫다');
     assert.ok(text(segs[1]).includes('종합'));
 });
 
@@ -125,20 +122,18 @@ test('서브에이전트는 종료 후에도 타임라인에 요약 한 줄을 �
 
 test('구버전 서버 호환: block_id/call_id가 없어도 깨지지 않는다', () => {
     const h = loadChat();
-    // block_id 없음 → 덮어쓰지 않고 매번 새 세그먼트(누락보다 중복이 낫다)
     h.send('agent_text', { text: '첫째', is_final: false });
     h.send('agent_text', { text: '둘째', is_final: false });
     assert.strictEqual(h.$$('.agent-seg').length, 2);
 
-    // call_id 없는 완료 → 인라인 카드가 아니라 종전 expander 경로로 강등
     h.send('tool_call_update', { tool_name: 'Read', arguments: {}, result_preview: 'x', duration: 0.1 });
     assert.strictEqual(h.$$('.tool-card').length, 0, 'call_id 없이 카드를 만들면 짝을 못 찾는다');
     h.send('agent_complete', { response: '끝', modified_files: [], diffs: {} });
     assert.ok(h.$('.tool-calls-expander'), '구경로 폴백(expander)이 살아 있어야 한다');
 });
 
+/** 과거에 is_final 시점에 id를 떼서 도구 expander·수정파일 카드가 통째로 사라졌다. */
 test('회귀 방어: agent-current id는 agent_complete까지 유지된다', () => {
-    // 과거에 is_final 시점에 id를 떼서 도구 expander·수정파일 카드가 통째로 사라졌다.
     const h = loadChat();
     h.send('agent_text', { text: '작업 중', block_id: 1, delta: false, channel: 'answer', is_final: true });
     assert.ok(h.$('#agent-current'), 'is_final로 id를 떼면 후속 카드가 붙을 곳을 잃는다');

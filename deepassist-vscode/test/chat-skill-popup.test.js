@@ -207,7 +207,7 @@ test('내 스킬 칩 — 서버가 받지 않으면 "동기화 중"이 아니라
     assert.equal(h.$('#skill-chip').title, '이 서버는 내 스킬을 받지 않습니다');
     h.send('session_init', { apps: [], config: { user_skills: true }, skills: [] });
     assert.equal(h.$('#skill-chip').title, '동기화 중…');
-    h.send('session_init', { apps: [], config: {} });          // 구 서버로 바뀌었다
+    h.send('session_init', { apps: [], config: {} });
     assert.equal(h.$('#skill-chip').title, '서버 버전이 스킬을 지원하지 않습니다');
 });
 
@@ -215,8 +215,8 @@ test('턴이 도는 동안 칩은 잠기고 팝업은 닫힌다 · 끝나면 풀
     const h = ready([REVIEW]);
     type(h, '/review');
     key(h, 'Enter');
-    key(h, 'Enter');                                            // 보냄 → 실행 중
-    type(h, '/review');                                         // 다음 메시지를 미리 고른다(입력창은 잠겨 있다)
+    key(h, 'Enter');
+    type(h, '/review');
     assert.equal(popupOpen(h), false, '잠긴 입력창에는 팝업을 열지 않는다');
     h.send('agent_complete', { response: '' });
     assert.ok(!h.$('#skill-chip').classList.contains('locked'));

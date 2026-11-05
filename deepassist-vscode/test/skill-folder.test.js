@@ -98,9 +98,9 @@ test('삭제 안전장치 — 애매하면 지우지 않는다', async () => {
     assert.ok(!fs.existsSync(path.join(d, 'ok')));
 });
 
+/** VSCode Uri.fsPath는 드라이브 문자를 소문자로 준다(file:///C:/… → c:\…) — 홈은 대문자. */
 test('폴더 안 판정 — Windows 드라이브 문자 대소문자 · 형제 접두 · 상위 이동', () => {
     const w = path.win32;
-    // VSCode Uri.fsPath는 드라이브 문자를 소문자로 준다(vscode-uri 실측: file:///C:/… → c:\…). 홈은 대문자.
     assert.strictEqual(F.isInsideDir('C:\\Users\\kim\\.deepassist\\skills', 'c:\\Users\\kim\\.deepassist\\skills\\pr\\SKILL.md', w), true);
     assert.strictEqual(F.isInsideDir('C:\\Users\\Kim\\.deepassist\\skills', 'c:\\users\\kim\\.deepassist\\skills\\pr\\SKILL.md', w), true);
     assert.strictEqual(F.isInsideDir('C:\\s', 'C:\\s-other\\pr\\SKILL.md', w), false);
@@ -110,19 +110,19 @@ test('폴더 안 판정 — Windows 드라이브 문자 대소문자 · 형제 �
     assert.strictEqual(F.isInsideDir('/home/u/s', '/home/u/s/pr/SKILL.md', p), true);
     assert.strictEqual(F.isInsideDir('/home/u/s', '/home/u/s-x/pr/SKILL.md', p), false);
     assert.strictEqual(F.isInsideDir('/home/u/s', '/home/u/s/../x/SKILL.md', p), false);
-    assert.strictEqual(F.isInsideDir('/home/u/s', '/home/u/s/..x/SKILL.md', p), true);   // '..x'는 상위가 아니다
+    assert.strictEqual(F.isInsideDir('/home/u/s', '/home/u/s/..x/SKILL.md', p), true, "'..x'는 상위가 아니다");
 });
 
 test('템플릿의 argument-hint는 YAML 문자열이다 — 맨 […]은 배열이라 VSCode가 오류로 표시한다', () => {
     const t = F.template('pr', '설명');
     assert.match(t, /^argument-hint: "[^"]*"$/m);
-    assert.strictEqual(R.describe(t).argumentHint, '[인자 설명]');   // 따옴표 한 겹을 벗겨 보인다
+    assert.strictEqual(R.describe(t).argumentHint, '[인자 설명]', '따옴표 한 겹을 벗겨 보인다');
     assert.strictEqual(R.validateUserSkill('pr', t, R.DEFAULT_LIMITS), null);
 });
 
+/** Windows 클라의 값이 Linux 원격 확장 호스트에 들어온 경우 — 상대 경로로 해석해 cwd 아래에 폴더를 만들면 안 된다. */
 test('폴더 해석 — 이 호스트의 절대 경로가 아니면 기본 폴더(원격 창에 새어 든 로컬 값 · 상대 경로)', () => {
     const p = path.posix;
-    // Windows 클라의 값이 Linux 원격 확장 호스트에 들어왔다 — 상대 경로로 해석해 cwd 아래에 폴더를 만들면 안 된다
     assert.strictEqual(F.resolveSkillsDir('C:\\Users\\kim\\skills', '/home/u', p), '/home/u/.deepassist/skills');
     assert.strictEqual(F.resolveSkillsDir('skills', '/home/u', p), '/home/u/.deepassist/skills');
     assert.match(F.skillsDirProblem('C:\\Users\\kim\\skills', p), /절대 경로가 아니라/);

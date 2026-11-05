@@ -166,7 +166,7 @@ test('끝난 턴을 재생할 때는 패널을 깨우지 않는다', () => {
     buf.recordUser('질문', 'agent');
     [...TURN, COMPLETE].forEach(([type, payload]) => buf.record({ type, payload }));
 
-    const b = openTab(T0, {});          // 스텁 트래커 — 호출을 기록한다
+    const b = openTab(T0, {});
     b.trackerCalls.length = 0;
     b.send('transcript_replay', buf.snapshot());
 
@@ -182,7 +182,6 @@ test('여러 턴: 끊긴 턴 · 되돌린 파일 · 턴 밖의 오류까지 같�
     const both = (type, payload) => { a.send(type, payload); buf.record({ type, payload }); };
     const ask = (prompt) => { say(a, prompt); buf.recordUser(prompt, 'agent'); };
 
-    // 턴 밖 — 접속 직후의 오류
     both('error', { code: 'llm_auth', message: '키가 없습니다' });
 
     // 1) 끊긴 턴
@@ -206,7 +205,6 @@ test('여러 턴: 끊긴 턴 · 되돌린 파일 · 턴 밖의 오류까지 같�
     both('modified_file_unreverted', { path: '/src/a.ts' });
     both('modified_file_reverted', { path: '/src/a.ts' });
 
-    // 전제 — live 화면이 기대대로인가
     assert.deepStrictEqual(a.errors, []);
     assert.deepStrictEqual(texts(a, '.agent-seg'), ['빌드를 시작합니다', '다시 시작합니다'],
         '끊긴 턴의 답변이 다음 턴에 덮이면 안 된다');
@@ -226,9 +224,8 @@ test('여러 턴: 끊긴 턴 · 되돌린 파일 · 턴 밖의 오류까지 같�
     assert.deepStrictEqual(look(b), look(a));
 });
 
+/** 회귀 고정(2026-09-27) — markTurnInterrupted가 agent-current를 떼지 않아 다음 턴의 답변이 끊긴 턴의 말풍선에 들어가 같은 block_id의 글을 덮었다. */
 test('끊긴 턴 다음의 답변은 새 말풍선에 들어간다', () => {
-    // 회귀 고정(2026-09-27): markTurnInterrupted가 `agent-current`를 떼지 않아, 다음 턴의
-    // 답변이 끊긴 턴의 말풍선에 들어갔다 — 새 질문보다 위에 그려지고 같은 block_id의 글을 덮었다.
     const a = openTab();
     say(a, '첫 질문');
     a.send('agent_text', { text: '첫 답변 일부', block_id: 1, delta: false, channel: 'answer' });
@@ -264,9 +261,8 @@ test('빈 리플레이는 빈 화면을 만든다', () => {
     assert.deepStrictEqual(b.errors, []);
 });
 
+/** Reload Webviews면 같은 webview가 ready를 또 보내고, 그 사이 live로 온 메시지가 리플레이보다 먼저 그려져 있을 수 있다. */
 test('리플레이는 화면을 비우고 시작한다 — 두 번 받아도, 먼저 그려진 것이 있어도', () => {
-    // webview의 내용만 다시 로드되면(Reload Webviews) 같은 webview가 ready를 또 보낸다.
-    // 그 사이에 live로 도착한 메시지가 리플레이보다 먼저 그려져 있을 수 있다.
     const buf = makeBuffer();
     buf.recordUser('끝난 질문', 'agent');
     buf.record({ type: 'agent_text', payload: { text: '끝난 답', block_id: 1, delta: false, channel: 'answer' } });
@@ -281,7 +277,6 @@ test('리플레이는 화면을 비우고 시작한다 — 두 번 받아도, �
     once.send('transcript_replay', buf.snapshot());
 
     const twice = openTab();
-    // 리플레이보다 먼저 도착한 live 메시지
     twice.send('tool_call_start', { call_id: 'c1', tool_name: 'Bash', arguments: { command: 'make' } });
     twice.send('approval_request', { request_id: 'r1', title: '구현 진입 승인' });
     twice.send('transcript_replay', buf.snapshot());
@@ -294,15 +289,13 @@ test('리플레이는 화면을 비우고 시작한다 — 두 번 받아도, �
     assert.strictEqual(twice.$('#findings-count').textContent.split('건')[0], '1');
     assert.deepStrictEqual(look(twice), look(once));
 
-    // 이어지는 live가 정상으로 닫힌다.
     twice.send('tool_call_update', { call_id: 'c1', tool_name: 'Bash', arguments: {}, ok: true, duration: 1 });
     twice.send('agent_complete', { response: '' });
     assert.strictEqual(count(twice, '.tool-card.running'), 0);
 });
 
+/** live는 메시지마다 핸들러가 따로 돌아 하나가 터져도 그 하나만 잃는다 — 재생이 한 실패로 멈추면 그 뒤가 전부 사라진다. */
 test('항목 하나가 복원에 실패해도 나머지는 복원되고, 실패한 사실을 알린다', () => {
-    // live에서는 메시지마다 핸들러가 따로 돌아 하나가 터져도 그 하나만 잃는다. 재생이 한 번의
-    // 실패로 멈추면 그 뒤가 전부 사라진다 — 실행 중 상태와 대기 중인 요청까지.
     const buf = makeBuffer();
     buf.recordUser('끝난 질문', 'agent');
     buf.record({ type: 'tool_call_start', payload: { call_id: 'c0', tool_name: 'Read', arguments: {} } });
@@ -316,7 +309,7 @@ test('항목 하나가 복원에 실패해도 나머지는 복원되고, 실패�
 
     const b = openTab();
     const realError = b.window.console.error;
-    b.window.console.error = () => {};                          // 의도한 실패 — 테스트 출력을 더럽히지 않는다
+    b.window.console.error = () => {};
     b.send('transcript_replay', buf.snapshot());
     b.window.console.error = realError;
 
@@ -328,7 +321,6 @@ test('항목 하나가 복원에 실패해도 나머지는 복원되고, 실패�
     assert.ok(texts(b, '.message.status').some((t) => /복원하지 못했습니다 \(1건\)/.test(t)),
         '빠진 것이 있다는 사실을 조용히 넘기면 안 된다');
 
-    // 재생이 끝나면 모드가 풀려 있다 — live가 종전대로 돈다.
     b.send('agent_complete', { response: '' });
     assert.strictEqual(b.document.activeElement, b.$('#prompt-input'));
 });
@@ -336,7 +328,7 @@ test('항목 하나가 복원에 실패해도 나머지는 복원되고, 실패�
 // ── 열린 턴 ──
 
 test('열린 턴: 어디서 잘라도 이어 붙인 화면이 live와 같다', () => {
-    // k = 탭을 열기 전에 도착한 메시지 수. 0(질문 직후)부터 전부(완료 직전)까지 모두 본다.
+    // k = 탭을 열기 전에 도착한 메시지 수
     for (let k = 0; k <= TURN.length; k += 1) {
         const where = `k=${k} (${k === 0 ? '질문 직후' : TURN[k - 1][0]} 뒤에서 자름)`;
 
@@ -353,13 +345,11 @@ test('열린 턴: 어디서 잘라도 이어 붙인 화면이 live와 같다', (
         const b = openTab();
         b.send('transcript_replay', snap);
 
-        // ① 이어 붙는 자리 — 재생 직후의 B는 그때까지 live로 받은 A와 같아야 한다.
         assert.deepStrictEqual(b.errors, [], `${where}: 재생 도중 예외`);
         assert.deepStrictEqual(look(b), look(a), `${where}: 이어 붙는 자리에서 화면이 다르다`);
         assert.strictEqual(look(b).inputLocked, true, `${where}: 실행 중인데 입력창이 열려 있다`);
         assert.strictEqual(look(b).stopActive, true, `${where}: 중지 버튼이 죽어 있다`);
 
-        // ② 나머지를 live로 — 끝까지 가도 같아야 한다.
         [...TURN.slice(k), COMPLETE].forEach(([type, payload]) => {
             a.send(type, payload);
             b.send(type, payload);
@@ -421,8 +411,8 @@ test('열린 턴: 재생 뒤에 끊기면 live와 똑같이 마감된다 — 중
     assert.strictEqual(notices.length, 1);
 });
 
+/** 기준은 보낼 때의 모드다 — 다시 연 탭의 현재 모드(기본 agent)를 보면 패널이 뜬다. */
 test('열린 턴: 채팅 모드로 보낸 턴은 진행 패널을 띄우지 않는다', () => {
-    // 기준은 **보낼 때의 모드**다. 다시 연 탭의 현재 모드(기본 agent)를 보면 패널이 뜬다.
     const buf = makeBuffer();
     buf.recordUser('그냥 질문', 'chat');
     buf.record({ type: 'agent_text', payload: { text: '답', block_id: 1, delta: true, channel: 'answer' } });
@@ -444,7 +434,6 @@ test('열린 턴: 거절된 둘째 입력은 턴을 다시 시작하지 않는�
     const b = openTab(T0 + 60 * 1000);
     b.send('transcript_replay', buf.at(T0 + 60 * 1000).snapshot());
     assert.strictEqual(count(b, '.message.user'), 2);
-    // 둘째 입력이 턴을 다시 시작하면 패널과 상태 줄이 0초부터 다시 센다.
     assert.strictEqual(b.$('#progress-panel [data-role="elapsed"]').textContent, '1:00',
         '둘째 입력이 패널을 초기화했다');
     assert.strictEqual(b.$('#turn-status .ts-elapsed').textContent, '1:00',
@@ -463,7 +452,7 @@ test('끝난 턴의 승인 카드는 닫힌 채로 재생된다', () => {
     buf.recordUser('질문', 'agent');
     buf.record(approval('r1'));
     buf.resolveRequest('r1', { decision: 'approve', feedback: null });
-    buf.record(approval('r2'));                        // 답하지 않은 채 턴이 끝났다
+    buf.record(approval('r2'));
     buf.record({ type: 'agent_complete', payload: {} });
 
     const b = openTab();
@@ -481,13 +470,13 @@ test('끝난 턴의 승인 카드는 닫힌 채로 재생된다', () => {
 });
 
 test('열린 턴의 대기 중 승인 카드는 살아 있고, 마감은 요청이 온 시각 기준이다', () => {
-    const buf = makeBuffer(T0);                       // 요청은 T0에 왔다
+    const buf = makeBuffer(T0);
     buf.recordUser('질문', 'agent');
     buf.record(approval('r1'));
     buf.resolveRequest('r1', { decision: 'reject', feedback: null });
-    buf.record(approval('r2'));                        // 아직 기다리는 중
+    buf.record(approval('r2'));
 
-    const b = openTab(T0 + 50 * 1000);                // 탭은 50초 뒤에 열렸다
+    const b = openTab(T0 + 50 * 1000);
     b.send('transcript_replay', buf.at(T0 + 50 * 1000).snapshot());
 
     const [answered, waiting] = b.$$('.approval-card');
@@ -502,7 +491,6 @@ test('열린 턴의 대기 중 승인 카드는 살아 있고, 마감은 요청�
     assert.match(waiting.querySelector('.approval-countdown').textContent, /70초/,
         '첫 문구부터 남은 시간이어야 한다 — 1초 동안 "120초"를 보이면 안 된다');
 
-    // 살아 있는 카드는 실제로 답을 보낸다.
     waiting.querySelector('button[data-decision="approve"]').click();
     const sent = b.posted.filter((m) => m.type === 'approval_response');
     assert.deepStrictEqual(sent.map((m) => m.payload.id), ['r2']);
@@ -511,22 +499,21 @@ test('열린 턴의 대기 중 승인 카드는 살아 있고, 마감은 요청�
 test('live 요청의 마감은 종전대로 이 화면이 받은 시각 기준이다', () => {
     const a = openTab(T0);
     say(a, '질문');
-    // 확장이 무엇을 얹어 보내든 live는 화면의 시계만 쓴다(예전 확장이 싣던 received_at 포함).
+    // 확장이 얹은 received_at은 무시한다 — live는 화면의 시계만 쓴다
     a.send('approval_request', { request_id: 'r1', timeout_seconds: 30, received_at: T0 - 999_000 });
     assert.strictEqual(
         Number(a.$('.approval-countdown').dataset.deadline), T0 + 30 * 1000);
     assert.match(a.$('.approval-countdown').textContent, /30초/);
 });
 
+/** 끝난 턴의 재생 직후에 카드를 닫으면 그 뒤 항목으로 기록된 답이 반영되지 않는다. */
 test('끝난 턴의 카드에 나중에 답했으면, 재생한 카드도 답한 상태다', () => {
-    // 끝난 턴의 재생 직후에 카드를 닫으면, 그 뒤의 항목으로 기록된 답이 반영되지 않는다.
     const a = openTab();
     const buf = makeBuffer();
     say(a, '첫 질문'); buf.recordUser('첫 질문', 'agent');
     a.send('approval_request', approval('r1').payload); buf.record(approval('r1'));
     a.send('agent_complete', { response: '' }); buf.record({ type: 'agent_complete', payload: { response: '' } });
     say(a, '둘째 질문'); buf.recordUser('둘째 질문', 'agent');
-    // 사용자가 앞 턴의 카드에 이제야 답한다.
     a.$('.approval-card button[data-decision="approve"]').click();
     a.send('approval_ack', { id: 'r1', ok: true });
     buf.resolveRequest('r1', { decision: 'approve', feedback: null });
@@ -544,7 +531,6 @@ test('끊긴 상태에서 보낸 입력: 다시 연 탭에 없던 중단 안내�
     const buf = makeBuffer();
     a.send('connection_state', DISCONNECTED);
     say(a, '끊긴 채 보낸 질문'); buf.recordUser('끊긴 채 보낸 질문', 'agent');
-    // 다음 접속 시도가 바로 성공한다 — 끊김 통지 없이 새 세션이 온다.
     a.send('connection_state', CONNECTED);
     a.send('session_init', { apps: [] }); buf.noteSessionInit();
 
@@ -581,13 +567,12 @@ test('live에서는 턴이 끝나면 입력창에 포커스가 간다 — 재생
 test('사용자가 모드를 고르면 확장에 알린다', () => {
     const a = openTab();
     a.$('.mode-btn[data-mode="chat"]').click();
-    // posted의 객체는 jsdom 쪽 realm에서 만들어졌다 — 값만 꺼내 비교한다.
     assert.deepStrictEqual(
         a.posted.filter((m) => m.type === 'mode_changed').map((m) => m.mode), ['chat']);
 });
 
+/** 알리면 새로 연 탭의 기본값(agent)이 확장이 기억한 사용자의 선택을 덮는다. */
 test('session_init이 모드를 다시 적용해도 확장에 알리지 않는다', () => {
-    // 알리면 새로 연 탭의 기본값(agent)이 확장이 기억한 사용자의 선택을 덮는다.
     const a = openTab();
     a.send('session_init', { apps: [] });
     assert.strictEqual(a.posted.filter((m) => m.type === 'mode_changed').length, 0);
@@ -670,7 +655,7 @@ test('추가 지시가 있는 끝난 턴: 리플레이한 화면이 live와 같�
     const rows = steerScenario();
     const buf = makeBuffer();
     buf.recordUser('리뷰해 줘', 'agent');
-    rows.forEach((r) => applySteerRow(r, a, buf));          // 같은 id로 탭과 버퍼에
+    rows.forEach((r) => applySteerRow(r, a, buf));
     const id = rows[0].id;
     a.send(...STEER_COMPLETE(id));
     buf.record({ type: STEER_COMPLETE(id)[0], payload: STEER_COMPLETE(id)[1] });

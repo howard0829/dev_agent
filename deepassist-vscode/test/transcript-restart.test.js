@@ -212,7 +212,7 @@ test('다른 창이 대화를 지웠으면(모두 삭제·보존 정리) "이어
     const w2 = openWindow(shared);
     await w2.sync.adopt();
     const id = shared.ptr;
-    fs.rmSync(path.join(shared.root, id), { recursive: true });       // 다른 창의 "저장된 대화 기록 모두 삭제"
+    fs.rmSync(path.join(shared.root, id), { recursive: true });
     await w2.sync.renewLease();
     assert.deepStrictEqual(w2.chat, []);
     assert.strictEqual(w2.lost.n, 0, '빼앗긴 것이 아니다 — 서버 세션을 끊을 이유가 없다');
@@ -228,12 +228,10 @@ test('같은 PC의 다른 창이 이어받아 퇴거(4409)됐으면 그 창의 �
     a.connect();
     await a.sync.whenIdle();
     const id = shared.ptr;
-    // A가 잠들어 잠금이 묵었다 → B가 가져갔다
     fs.writeFileSync(path.join(shared.root, id, 'lease.json'),
         JSON.stringify({ owner: 'x', pid: process.pid, renewed_at: 0 }));
     const b = openWindow(shared);
     assert.ok(await b.sync.adopt());
-    // B의 복원이 A를 4409로 닫는다
     a.sync.onConnection({ connected: false, evicted: true }, false);
     a.sync.onConnection({ connected: true }, false);
     a.sync.onSessionInit(CAPS);
@@ -379,7 +377,7 @@ test('목록 — 첫 메시지가 제목이고, "새 대화"는 지금 대화를
     await finishTurn(w, '첫 대화의 질문\n둘째 줄', 0);
     const firstId = w.sync.activeConversationId();
 
-    // 새 대화 시작(지금 대화는 보관) — 확장의 명령과 같은 순서
+    // 새 대화 시작 — 확장 명령과 같은 순서
     w.sync.onRefresh('keep');
     w.ctl.replaceScreen(null, '');
     w.connect();
@@ -403,7 +401,7 @@ test('목록 — 첫 메시지가 제목이고, "새 대화"는 지금 대화를
     assert.strictEqual(second.state, 'closed', '지금 대화는 지우지 않고 닫아 남긴다');
     assert.strictEqual(second.resumable, true, '남긴 대화는 다시 고를 수 있다');
 
-    w.connect();                                             // 서버 세션을 새로 맺는다 → 복원
+    w.connect();
     await w.sync.whenIdle();
     const begin = w.sent.filter((m) => m.type === 'sdk_transcript_restore_begin').at(-1);
     assert.ok(begin, '고른 대화의 맥락을 Phase 2 복원으로 되살린다');

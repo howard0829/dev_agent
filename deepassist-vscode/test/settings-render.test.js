@@ -60,9 +60,9 @@ test('목록이 없으면 종전대로 텍스트 입력이다', () => {
         '안 보이는 드롭다운에 값이 남으면 안 된다');
 });
 
+/** providerMeta 헬퍼를 쓰지 않는다 — 필드가 아예 없는 상태가 대상이다. */
 test('구버전 서버(models 필드 자체가 없음)에서도 종전대로 동작한다', () => {
     const h = loadSettings();
-    // `providerMeta` 헬퍼를 쓰지 않는다 — 필드가 **아예 없는** 상태가 이 테스트의 대상이다.
     init(h, [{
         id: 'OpenAI', label: 'OpenAI', visible: true, enabled: true,
         default_url: '', default_model: 'gpt-4o-mini', default_api_key: '',
@@ -114,7 +114,6 @@ test('프로바이더마다 칸의 형태와 값이 따로 유지된다', () => 
 
 test('목록 밖의 저장값은 첫 항목으로 보정된다', () => {
     const h = loadSettings();
-    // 손편집·구버전 잔재로 목록에 없는 이름이 남아 있는 상태.
     init(h, [OPENAI], { providerConfigs: { OpenAI: { model: '없어진-모델' } } });
 
     assert.strictEqual(h.$('model-select').value, 'model-a',
@@ -129,7 +128,6 @@ test('재연결(session_config)로 목록이 바뀌면 칸의 형태도 따라 �
     init(h, [providerMeta('OpenAI', { default_model: 'gpt-4o-mini', models: [] })]);
     assert.ok(h.shown('model-input'));
 
-    // 서버 `.env`에 목록이 생긴 뒤 재연결.
     h.send('session_config', {
         providers: [OPENAI],
         default_provider: 'OpenAI',

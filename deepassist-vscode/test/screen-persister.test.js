@@ -45,8 +45,8 @@ test('스로틀 — 변화가 계속돼도 주기마다 저장한다(디바운�
 
 test('열린 턴의 긴 예약 중에 턴이 닫히면 저장을 짧게 당긴다', async () => {
     const { saved, openChange, historyChange } = setup({ historyDelayMs: 10, openDelayMs: 1000 });
-    openChange();                  // 긴 예약(1초)
-    historyChange();               // 턴이 닫혔다
+    openChange();
+    historyChange();
     await sleep(40);
     assert.strictEqual(saved.length, 1, '닫힌 턴이 1초(운영 15초) 늦게 남으면 그 사이 종료에서 빠진다');
     assert.ok('history' in saved[0]);
@@ -72,9 +72,9 @@ test('쓸 곳이 없던 동안의 변경은 저장한 것으로 치지 않는다
     let can = false;
     const { p, saved, historyChange } = setup({ canSave: () => can });
     historyChange();
-    await p.flush();                       // 대화 생성이 아직 큐에 있다
+    await p.flush();
     can = true;
-    await p.flush();                       // 새 변경 없이 — 그래도 써야 한다
-    assert.strictEqual(saved.length, 1);
+    await p.flush();
+    assert.strictEqual(saved.length, 1, '쓸 곳이 생기면 새 변경 없이도 써야 한다');
     assert.ok('history' in saved[0], '끝난 턴 파일이 영영 쓰이지 않는다');
 });

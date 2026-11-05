@@ -43,8 +43,8 @@ test('하위 도메인에도 걸린다 — 앞의 점은 같은 뜻이다', () =
     }
 });
 
+/** corp.example 규칙이 evilcorp.example에 걸리면 외부 주소가 프록시를 안 타고 나간다. */
 test('⚠ 접미사만 같은 남의 도메인은 우회하지 않는다 — 과잉 우회는 정책이 새는 것이다', () => {
-    // `corp.example` 규칙이 `evilcorp.example`에 걸리면 외부 주소가 프록시를 안 타고 나간다.
     assert.strictEqual(bypassesProxy('https://evilcorp.example/x', 'corp.example'), false);
     assert.strictEqual(bypassesProxy('https://notcorp.example/x', '.corp.example'), false);
 });
@@ -60,11 +60,9 @@ test('쉼표·공백으로 여러 개를 나열할 수 있고 대소문자를 �
 test('포트를 붙인 규칙은 그 포트에만 걸린다 — 기본 포트는 스킴에서 유추한다', () => {
     assert.strictEqual(bypassesProxy('http://svc.corp.example:8080/a', 'svc.corp.example:8080'), true);
     assert.strictEqual(bypassesProxy('http://svc.corp.example:9090/a', 'svc.corp.example:8080'), false);
-    // https 기본 포트 443이 규칙과 맞는다.
-    assert.strictEqual(bypassesProxy('https://svc.corp.example/a', 'svc.corp.example:443'), true);
+    assert.strictEqual(bypassesProxy('https://svc.corp.example/a', 'svc.corp.example:443'), true, '기본 포트 443은 스킴에서 유추한다');
     assert.strictEqual(bypassesProxy('https://svc.corp.example/a', 'svc.corp.example:80'), false);
-    // 포트 없는 규칙은 포트를 따지지 않는다.
-    assert.strictEqual(bypassesProxy('http://svc.corp.example:9090/a', 'svc.corp.example'), true);
+    assert.strictEqual(bypassesProxy('http://svc.corp.example:9090/a', 'svc.corp.example'), true, '포트 없는 규칙은 포트를 따지지 않는다');
 });
 
 test('IP는 문자열 그대로 비교한다 — 접두가 같은 다른 IP에 걸리지 않는다', () => {
@@ -73,8 +71,8 @@ test('IP는 문자열 그대로 비교한다 — 접두가 같은 다른 IP에 �
     assert.strictEqual(bypassesProxy('http://10.0.0.50/a', '10.0.0.5'), false);
 });
 
+/** curl도 CIDR을 지원하지 않는다 — 대역 우회는 호스트를 나열해야 한다. */
 test('⚠ CIDR은 지원하지 않는다 — 되는 것처럼 보이면 더 위험하다', () => {
-    // curl도 지원하지 않는다. 대역 우회가 필요하면 호스트를 나열해야 한다는 사실을 고정한다.
     assert.strictEqual(bypassesProxy('http://10.1.2.3/a', '10.0.0.0/8'), false);
 });
 
@@ -84,13 +82,12 @@ test('IPv6 리터럴도 대괄호를 벗겨 비교한다', () => {
     assert.strictEqual(bypassesProxy('http://[::1]:8080/a', '[::1]:9090'), false);
 });
 
+/** 판단 불가를 우회로 바꾸면 프록시 정책이 조용히 샌다 — 모르면 종전대로 프록시를 탄다. */
 test('주소를 못 읽으면 우회하지 않는다 — 판단 불가를 우회로 바꾸지 않는다', () => {
-    // 우회로 기울면 프록시 정책이 조용히 샌다. 모르면 종전대로 프록시를 탄다.
     for (const bad of ['', 'not a url', 'hr.corp.example/api']) {
         assert.strictEqual(bypassesProxy(bad, 'corp.example'), false, JSON.stringify(bad));
     }
-    // 단 `*`는 주소와 무관하게 전부 우회다(주소를 볼 필요가 없다).
-    assert.strictEqual(bypassesProxy('not a url', '*'), true);
+    assert.strictEqual(bypassesProxy('not a url', '*'), true, "'*'는 주소와 무관하게 전부 우회다");
 });
 
 
@@ -117,8 +114,8 @@ function loadWithFakeUndici() {
     return { mod, vscode };
 }
 
+/** 주변 NO_PROXY를 비우고 돈다 — 개발자 PC의 `NO_PROXY=*`가 결과를 바꾼다. */
 test('프록시가 있고 NO_PROXY에 안 걸리면 ProxyAgent를 쓴다', async () => {
-    // ⚠ 주변 `NO_PROXY`를 비우고 돈다 — 개발자 PC에 `NO_PROXY=*`가 잡혀 있으면 실패한다.
     await withProxyEnv({}, async () => {
         const { mod, vscode } = loadWithFakeUndici();
         vscode.__state.config['http.proxy'] = PROXY;
@@ -128,9 +125,8 @@ test('프록시가 있고 NO_PROXY에 안 걸리면 ProxyAgent를 쓴다', async
     });
 });
 
+/** 우회는 프록시를 안 타는 것이지 TLS를 느슨히 하는 것이 아니다 — 투명 인터셉션 때문에 직접 연결에도 사내 CA가 필요하다. */
 test('NO_PROXY에 걸리면 프록시를 건너뛴다 — 그래도 CA는 계속 싣는다', async () => {
-    // ⚠ 우회는 "프록시를 안 탄다"이지 "TLS를 대충 한다"가 아니다. 투명 인터셉션은 프록시
-    //   설정과 무관하므로, 직접 연결에도 사내 CA가 실려 있어야 검증이 통과한다.
     const { mod, vscode } = loadWithFakeUndici();
     vscode.__state.config['http.proxy'] = PROXY;
     vscode.__state.config['http.noProxy'] = ['.corp.example'];
@@ -160,9 +156,8 @@ test('설정이 비면 환경변수 NO_PROXY를 본다', async () => {
     }
 });
 
+/** 안전한 기본값이 아니다 — 호출부가 URL을 빠뜨리면 우회가 조용히 꺼진다는 계약을 고정한다. */
 test('주소를 넘기지 않으면 종전대로 프록시를 탄다 — 하위 호환', async () => {
-    // ⚠ 이것이 "안전한 기본값"은 아니다. 호출부가 URL을 빠뜨리면 우회가 조용히 꺼진다는
-    //   사실을 고정해 둔다 — 새 호출부를 추가할 때 이 테스트가 그 계약을 상기시킨다.
     const { mod, vscode } = loadWithFakeUndici();
     vscode.__state.config['http.proxy'] = PROXY;
     vscode.__state.config['http.noProxy'] = ['*'];
@@ -170,9 +165,8 @@ test('주소를 넘기지 않으면 종전대로 프록시를 탄다 — 하위 
     assert.strictEqual(d.kind, 'ProxyAgent');
 });
 
+/** 프록시 env를 비우고 돈다 — 사내 PC의 HTTPS_PROXY가 결과를 바꾼다(실측). */
 test('프록시가 없으면 NO_PROXY와 무관하게 직접 연결 + CA', async () => {
-    // ⚠ 프록시 env를 비우고 돈다. 안 그러면 **개발자 PC의 환경변수**에 따라 결과가 갈린다 —
-    //   사내 PC에서 `HTTPS_PROXY`가 잡혀 있으면 이 테스트가 실패한다(실측으로 확인).
     await withProxyEnv({}, async () => {
         const { mod } = loadWithFakeUndici();
         const d = await mod.getProxyDispatcher('https://hr.corp.example/api/1');
@@ -188,18 +182,16 @@ test('프록시가 없으면 NO_PROXY와 무관하게 직접 연결 + CA', async
 // **매달리다 timeout**으로 끝나고, 사용자는 설정을 넣었는데 왜 안 되는지 알 수 없다.
 // (미탐 방향이라 정책 누수 위험은 없다 — 반대 방향인 과잉 우회가 더 위험하다.)
 
+/** `hr.corp.example.`은 같은 호스트의 FQDN 표기다 — 브라우저·curl도 같게 본다. */
 test('끝의 점은 표기 차이다 — FQDN 형태도 같은 호스트로 본다', () => {
-    // `https://hr.corp.example./a`는 같은 호스트의 FQDN 표기다. 브라우저·curl도 같게 본다.
     assert.strictEqual(bypassesProxy('https://hr.corp.example./a', 'corp.example'), true);
     assert.strictEqual(bypassesProxy('https://hr.corp.example/a', 'corp.example.'), true);
     assert.strictEqual(bypassesProxy('https://hr.corp.example./a', '.corp.example.'), true);
-    // 그래도 남의 도메인에는 여전히 안 걸린다(과잉 우회 방지는 그대로).
-    assert.strictEqual(bypassesProxy('https://evilcorp.example./a', 'corp.example'), false);
+    assert.strictEqual(bypassesProxy('https://evilcorp.example./a', 'corp.example'), false, '과잉 우회 방지는 그대로다');
 });
 
+/** 스키마는 배열이지만 문자열 설정은 흔한 오타다 — 배열만 받으면 설정이 조용히 사라져 원인 없는 timeout이 된다. */
 test('`http.noProxy`를 문자열로 적어도 받는다 — 조용히 무시하지 않는다', async () => {
-    // 스키마는 배열이지만 `"http.noProxy": "corp.example"`은 흔한 오타다. 배열만 받으면
-    // 그 설정이 아무 말 없이 사라져 원인 없는 timeout이 된다.
     const { mod, vscode } = loadWithFakeUndici();
     vscode.__state.config['http.proxy'] = PROXY;
     vscode.__state.config['http.noProxy'] = 'corp.example';
@@ -210,7 +202,7 @@ test('`http.noProxy`를 문자열로 적어도 받는다 — 조용히 무시하
 test('설정이 이상한 값이어도 죽지 않고 환경변수로 넘어간다', async () => {
     const { mod, vscode } = loadWithFakeUndici();
     vscode.__state.config['http.proxy'] = PROXY;
-    vscode.__state.config['http.noProxy'] = 42;          // 배열도 문자열도 아님
+    vscode.__state.config['http.noProxy'] = 42;
     const prev = process.env.NO_PROXY;
     process.env.NO_PROXY = 'corp.example';
     try {
@@ -278,8 +270,8 @@ test('대문자 HTTP_PROXY도 계속 받는다 — 떨어뜨리면 외부 egress
     });
 });
 
+/** 이 문자열은 로그와 서버 detail에 실린다 — 값이 아니라 관측 가능성이 계약이다. */
 test('resolveProxy는 어디서 집었는지를 보고한다 — timeout의 원인을 가르는 단서', async () => {
-    // ⚠ 이 문자열이 로그와 서버 detail에 실린다. 값이 아니라 **관측 가능성**이 계약이다.
     const { mod } = loadWithFakeUndici();
     await withProxyEnv({ HTTPS_PROXY: PROXY }, async () => {
         const direct = mod.resolveProxy('http://hr.corp.example/api/1');
@@ -298,11 +290,8 @@ test('resolveProxy는 어디서 집었는지를 보고한다 — timeout의 원�
     });
 });
 
+/** curl은 ALL_PROXY를 보지만 여기서는 읽지 않는다 — 새로 읽으면 직접 나가던 요청이 프록시를 타 같은 증상(매달리다 timeout)이 돌아온다. 실측 뒤 되돌린 결정을 고정한다. */
 test('ALL_PROXY는 보지 않는다 — 새로 읽으면 직접 나가던 트래픽이 프록시를 탄다', async () => {
-    // ⚠ curl은 `ALL_PROXY`를 본다. 그래도 여기서 읽지 않는 것은 **범위** 때문이다: 새로 읽는
-    //   순간 예전에 직접 나가던 요청이 프록시를 타고, 사내 호스트가 `NO_PROXY`에 없으면 그게
-    //   곧 방금 닫은 그 증상(조용히 매달리다 timeout)이다. 실측으로 확인한 뒤 되돌렸다.
-    //   되돌린 사실을 테스트로 남긴다 — 안 그러면 "curl과 맞추자"며 다시 들어온다.
     const { mod } = loadWithFakeUndici();
     await withProxyEnv({ ALL_PROXY: PROXY }, async () => {
         const d = await mod.getProxyDispatcher('https://outside.example/x');
@@ -310,11 +299,8 @@ test('ALL_PROXY는 보지 않는다 — 새로 읽으면 직접 나가던 트래
     });
 });
 
+/** 의도한 동작 변경 — 교차 폴백이 결함의 정체였다. 대가로 HTTP_PROXY만 있는 환경은 https egress가 직접 나간다(curl과 같다 — https_proxy를 함께 설정). */
 test('스킴별 교차 폴백은 사라졌다 — https 대상은 HTTP_PROXY를 타지 않는다', async () => {
-    // ⚠ **의도한 동작 변경**이다(우회 아님). 이 폴백이 곧 결함의 정체였다 — 남겨 두면
-    //   `http://` 사내 주소가 `HTTPS_PROXY`로 나가던 그 경로를 반대 방향으로 그대로 남긴다.
-    //   대가: `HTTP_PROXY`만 설정한 환경에서 외부 https egress가 직접 나간다(폐쇄망이면
-    //   실패). curl도 같으므로 해법도 같다 — `https_proxy`를 함께 설정한다.
     const { mod } = loadWithFakeUndici();
     await withProxyEnv({ HTTP_PROXY: PROXY }, async () => {
         const d = await mod.getProxyDispatcher('https://outside.example/x');
@@ -330,9 +316,8 @@ test('주소를 안 넘기면 스킴을 모르므로 종전 순서를 쓴다 —
     });
 });
 
+/** 신원 조회용 — 프록시 판정을 아예 태우지 않는 것이 계약이다. 잘못 잡힌 프록시가 사내 요청을 삼켜 매달리던 경로를 없앤다. */
 test('getDirectDispatcher는 프록시가 있어도 직접 연결 + CA를 준다', async () => {
-    // 사내 인트라넷 호출용(신원 조회). 프록시 판정을 아예 태우지 않는 것이 계약이다 —
-    // 잘못 잡힌 프록시가 사내 요청을 삼켜 조용히 매달리던 경로를 없앤다.
     const { mod, vscode } = loadWithFakeUndici();
     vscode.__state.config['http.proxy'] = PROXY;
     await withProxyEnv({ HTTPS_PROXY: PROXY }, async () => {
@@ -349,11 +334,8 @@ test('getDirectDispatcher는 http:// 대상에 CA를 조립하지 않는다 — 
     assert.strictEqual(d.o?.connect, undefined, 'TLS가 없는데 CA를 조립했다');
 });
 
+/** undici는 dispatcher가 없으면 전역 dispatcher를 쓴다 — 확장 호스트는 한 프로세스라 남의 확장이 깔아 둔 사내 프록시를 탄다. 명시적으로 줄 때만 고정이 실효한다. */
 test('getDirectDispatcher는 절대 undefined를 주지 않는다 — 전역 dispatcher로 새지 않게', async () => {
-    // ⚠ undici는 dispatcher가 없으면 `globalThis[Symbol.for('undici.globalDispatcher.1')]`를
-    //   쓴다. VSCode 확장 호스트는 **모든 확장이 한 프로세스**라, 남의 확장이
-    //   `setGlobalDispatcher`로 사내 프록시를 깔아 두면 우리 사내 조회가 그 프록시를 탄다.
-    //   "프록시를 안 탄다"는 고정은 **명시적으로 줄 때만** 실효가 있다.
     const { mod } = loadWithFakeUndici();
     for (const u of ['http://hr.corp.example/a', 'https://hr.corp.example/a', undefined]) {
         assert.ok(await mod.getDirectDispatcher(u), `dispatcher가 없다: ${u}`);

@@ -51,7 +51,7 @@ test('열린 턴은 history가 아니라 open으로 나간다 — 시작한 지 
     buf.recordUser('질문', 'agent');
     clock.t = 6000;
     buf.record(text(1, '답'));
-    clock.t = 9000;                                  // 탭은 이때 열린다
+    clock.t = 9000;
 
     const snap = buf.snapshot();
     assert.deepStrictEqual(snap.history, []);
@@ -60,9 +60,8 @@ test('열린 턴은 history가 아니라 open으로 나간다 — 시작한 지 
     assert.strictEqual(snap.open.entries[1].age, 3000, '항목은 받은 지 얼마나 됐는지를 든다');
 });
 
+/** 확장 호스트와 webview는 다른 머신일 수 있다(Remote-SSH) — 시각을 보내면 경과 시간이 음수가 되고 카운트다운이 틀어진다. */
 test('시각은 밖으로 나가지 않는다 — 나이만 나간다', () => {
-    // 확장 호스트와 webview는 다른 머신에서 돌 수 있다(Remote-SSH). 시각을 보내면 받는 쪽
-    // 시계와 맞댈 수 없다 — 경과 시간이 음수가 되고 카운트다운이 틀어진다.
     const { buf, clock } = make();
     buf.recordUser('끝난 질문', 'agent');
     buf.record({ type: 'approval_request', payload: { request_id: 'r1' } });
@@ -85,7 +84,7 @@ test('시계가 뒤로 가도 나이는 음수가 되지 않는다', () => {
     const { buf, clock } = make();
     clock.t = 5000;
     buf.recordUser('질문', 'agent');
-    clock.t = 1000;                                  // NTP 보정 등으로 뒤로 갔다
+    clock.t = 1000;
     const snap = buf.snapshot();
     assert.strictEqual(snap.open.started_age, 0);
     assert.strictEqual(snap.open.entries[0].age, 0);
@@ -103,18 +102,16 @@ test('끊기면 turn_interrupted를 남기고 닫는다', () => {
     assert.strictEqual(snap.history[2].reason, '서버 연결이 끊겼습니다');
 });
 
+/** 기동 직후 재연결 시도마다 connected=false가 온다 — 그때마다 표식이 쌓이면 안 된다. */
 test('열린 턴이 없을 때의 끊김은 아무것도 남기지 않는다', () => {
-    // 기동 직후 재연결 시도마다 connected=false가 온다 — 그때마다 표식이 쌓이면 안 된다.
     const { buf } = make();
     buf.noteDisconnected('서버 연결이 끊겼습니다');
     buf.noteDisconnected('서버 연결이 끊겼습니다');
     assert.deepStrictEqual(buf.snapshot().history, []);
 });
 
+/** 턴이 열린 채 여기까지 오는 것은 끊긴 상태에서 보낸 입력이다(서버로 나간 적 없음) — 표식을 남기면 다시 연 탭에만 중단 안내가 뜬다. */
 test('턴이 열린 채 새 세션이 시작되면 그 턴을 닫는다 — 중단 표식 없이', () => {
-    // 여기까지 턴이 열린 채 오는 것은 **끊긴 상태에서 보낸 입력**이다(서버로 나간 적이 없다).
-    // 열려 있던 탭은 이때 입력창만 풀고 아무 안내도 하지 않는다 — 표식을 남기면 다시 연
-    // 탭에만 중단 안내가 뜬다.
     const { buf } = make();
     buf.recordUser('질문', 'agent');
     buf.noteSessionInit();
@@ -167,7 +164,7 @@ test('스냅샷 계열과 일회성 회신은 기록하지 않는다', () => {
     buf.recordUser('질문', 'agent');
     for (const type of ['session_init', 'connection_state', 'context_update', 'app_switched',
         'mode_sync', 'focus_input', 'input_result', 'approval_ack', 'clarification_ack']) {
-        // session_init은 ChatController가 noteSessionInit()으로 따로 알린다 — record()는 무시한다.
+        // session_init은 noteSessionInit()으로 따로 알린다
         buf.record({ type, payload: {} });
     }
     assert.deepStrictEqual(types(buf.snapshot().open.entries), ['user']);
@@ -222,9 +219,8 @@ test('progress_update는 최신 1건만 둔다', () => {
     assert.deepStrictEqual(got[0].payload.phases, ['a', 'b']);
 });
 
+/** 크기를 위한 정리다 — 남겨 둬도 재생 화면은 같아(뒤따르는 end가 패널에서 뺀다) chat-replay의 화면 비교로는 잡히지 않고 여기서만 고정된다. */
 test('끝난 서브에이전트는 요약만 남는다 — 곧 지워질 항목을 들고 있지 않는다', () => {
-    // 크기를 위한 정리다. 남겨 두어도 재생한 화면은 같다(뒤따르는 end가 패널에서 뺀다) —
-    // 그래서 이 규칙은 화면 비교(chat-replay)로는 잡히지 않고 여기서만 고정된다.
     const { buf } = make();
     buf.recordUser('질문', 'agent');
     buf.record({ type: 'agent_activity', payload: { event: 'start', agent_id: 'a1', name: '조사' } });
@@ -292,9 +288,8 @@ test('block_id가 없으면 합치지 않는다 — 구버전 서버', () => {
     assert.deepStrictEqual(got.map((e) => e.payload.text), ['하나', '둘']);
 });
 
+/** webview는 빈 본문에 세그먼트를 만들지 않는다 — 버퍼가 자리를 잡으면 뒤에 온 본문이 도구 카드 앞으로 끌려가 live와 순서가 달라진다. */
 test('빈 본문은 자리를 선점하지 않는다', () => {
-    // webview는 빈 본문에 세그먼트를 만들지 않는다. 버퍼가 여기서 자리를 잡으면 뒤에 온
-    // 본문이 도구 카드 **앞**으로 끌려가 live와 순서가 달라진다.
     const { buf } = make();
     buf.recordUser('질문', 'agent');
     buf.record(text(1, ''));
@@ -306,8 +301,8 @@ test('빈 본문은 자리를 선점하지 않는다', () => {
     assert.strictEqual(e[3].payload.text, '본문');
 });
 
+/** 진행 패널은 is_final 메시지의 그 조각을 요약으로 읽는다 — 합치면 패널이 달라진다. */
 test('is_final인 델타가 오면 그 블록은 병합을 멈춘다', () => {
-    // 진행 패널은 is_final 메시지의 **그 조각**을 요약으로 읽는다 — 합치면 패널이 달라진다.
     const { buf } = make();
     buf.recordUser('질문', 'agent');
     buf.record(text(1, '앞부분 '));
@@ -330,8 +325,8 @@ test('병합 범위는 턴이다 — 다음 턴의 같은 block_id는 새 항목
     assert.strictEqual(snap.open.entries.find((e) => e.type === 'agent_text').payload.text, '둘째 답');
 });
 
+/** 이 성질이 "리플레이와 live가 겹치지도 빠지지도 않는다"의 근거다. */
 test('스냅샷은 복사본이다 — 뒤에 온 델타가 이미 내준 값을 바꾸지 않는다', () => {
-    // 이 성질이 "리플레이와 live가 겹치지도 빠지지도 않는다"의 근거다.
     const { buf } = make();
     buf.recordUser('질문', 'agent');
     buf.record(text(1, '여기까지'));
@@ -356,9 +351,8 @@ test('같은 파일의 diff는 마지막 하나만 둔다', () => {
         [['/a.ts', 'v2'], ['/b.ts', 'b1']]);
 });
 
+/** 회귀 고정 — 앞의 항목을 제자리에서 고치면 옛 턴 번호를 단 채 남아 그 턴이 축출될 때 지금 턴의 diff가 함께 버려졌다. */
 test('끊긴 턴의 diff를 갱신한 뒤 그 턴이 축출돼도 새 diff는 남는다', () => {
-    // 회귀 고정: 앞의 항목을 제자리에서 고치면 옛 턴 번호를 단 채 남아, 그 턴이 축출될 때
-    // 지금 턴의 diff가 함께 버려졌다. 열려 있던 탭에는 diff가 보이고 다시 연 탭에는 없었다.
     const { buf } = make({ maxTurns: 2 });
     buf.recordUser('T1 — 끊긴다', 'agent');
     buf.record(diff('/f', 'T1의 diff'));
@@ -386,8 +380,8 @@ test('agent_complete가 diffs를 실어 오면 누적 diff를 버린다', () => 
     assert.deepStrictEqual(types(buf.snapshot().history), ['user', 'agent_complete']);
 });
 
+/** webview가 그 누적분으로 카드를 그린다 — 버리면 리플레이한 카드에 diff가 없다. */
 test('agent_complete의 diffs가 비어 있고 수정 파일이 있으면 누적 diff를 남긴다', () => {
-    // webview가 그 누적분으로 카드를 그린다 — 버리면 리플레이한 카드에 diff가 없다.
     const { buf } = make();
     buf.recordUser('질문', 'agent');
     buf.record(diff('/a.ts', 'v1'));
@@ -471,8 +465,8 @@ function turn(buf, label, chars) {
     buf.record({ type: 'agent_complete', payload: {} });
 }
 
+/** 턴 하나는 본문 600자 + 항목 껍데기 ≈ 850B — 둘은 들어가고 셋은 넘친다. */
 test('상한을 넘으면 가장 오래된 턴을 통째로 버리고 표시한다', () => {
-    // 턴 하나는 본문 600자 + 항목 껍데기 ≈ 850B. 둘은 들어가고 셋은 넘친다.
     const { buf } = make({ maxBytes: 2000 });
     turn(buf, '하나', 600);
     turn(buf, '둘', 600);
@@ -483,9 +477,9 @@ test('상한을 넘으면 가장 오래된 턴을 통째로 버리고 표시한�
     assert.strictEqual(snap.truncated, true);
     const users = snap.history.filter((e) => e.kind === 'user').map((e) => e.text);
     assert.deepStrictEqual(users, ['둘', '셋']);
-    // 턴이 중간에서 잘리지 않았는가 — 남은 턴은 시작과 끝을 모두 가진다.
     assert.deepStrictEqual(types(snap.history),
-        ['user', 'agent_text', 'agent_complete', 'user', 'agent_text', 'agent_complete']);
+        ['user', 'agent_text', 'agent_complete', 'user', 'agent_text', 'agent_complete'],
+        '남은 턴은 시작과 끝을 모두 가져야 한다');
 });
 
 test('턴 수 상한도 같은 규칙으로 버린다', () => {
@@ -632,9 +626,8 @@ test('pendingSteers — 같은 id의 마지막 상태가 rejected/turn_ending(�
     buf.record({ type: 'steer_status', payload: { id: 's3', state: 'rejected', reason: 'too_long' } });
     buf.record({ type: 'steer_status', payload: { id: 's4', state: 'rejected', reason: 'not_running' } });
     assert.deepStrictEqual(buf.pendingSteers(), [{ id: 's1', text: '첫째', mode: 'agent' }, { id: 's4', text: '넷째', mode: 'agent' }]);
-    // 턴이 닫혀도 남는다 — 거절이 agent_complete보다 늦게 와도 처리할 수 있어야 한다(개정 4). 음성 대조: 열린 턴만 보면 비어 버린다.
     buf.record({ type: 'agent_complete', payload: {} });
-    assert.deepStrictEqual(buf.pendingSteers().map((i) => i.id), ['s1', 's4']);
+    assert.deepStrictEqual(buf.pendingSteers().map((i) => i.id), ['s1', 's4'], '턴이 닫혀도 남는다 — 거절이 agent_complete보다 늦게 와도 처리한다(개정 4)');
     buf.record({ type: 'steer_settled', payload: { ids: ['s1'], sent: true, how: 'deferred' } });
     assert.deepStrictEqual(buf.pendingSteers().map((i) => i.id), ['s4'], '처리한 것은 다시 나가면 안 된다');
     buf.record({ type: 'steer_settled', payload: { ids: ['s4'], sent: false, how: 'stopped' } });

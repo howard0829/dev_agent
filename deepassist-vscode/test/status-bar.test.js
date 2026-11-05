@@ -33,9 +33,8 @@ test('턴이 정상 종료하면(agent_complete → setIdle) 실행 중 표시�
     assert.equal(b.isRunning(), false);
 });
 
+/** 풀리지 않으면 재접속 뒤에도 isRunning()이 true라 미뤄 둔 리로드 제안(update-notice.ts promptReload)이 영영 통과하지 못한다. */
 test('턴 도중 끊기면 실행 중 표시가 풀린다 — agent_complete는 영영 오지 않는다', () => {
-    // 이것이 없으면 재접속해도 isRunning()이 true라, 미뤄 둔 리로드 제안이
-    // session_init 재시도에서도 통과하지 못한다(update-notice.ts promptReload).
     const b = bar();
     b.setRunning('Implementation', 3, 37);
     b.setConnected(false);
@@ -43,8 +42,8 @@ test('턴 도중 끊기면 실행 중 표시가 풀린다 — agent_complete는 
         '끊겨서 죽은 턴이 여전히 "실행 중"으로 남았다');
 });
 
+/** 반대 방향 오탐 — 끊김에서 푼 것을 재연결이 되살리면 안 된다. */
 test('재연결만으로 실행 중이 되지는 않는다', () => {
-    // 반대 방향 오탐 — 끊김에서 푼 것을 재연결이 되살리면 안 된다.
     const b = bar();
     b.setRunning('Implementation');
     b.setConnected(false);
@@ -52,8 +51,8 @@ test('재연결만으로 실행 중이 되지는 않는다', () => {
     assert.equal(b.isRunning(), false);
 });
 
+/** 반대 방향 오탐 — 끊김에만 반응해야 한다. 연결 통지가 반복돼도 턴은 계속 돈다. */
 test('연결된 상태에서 setConnected(true)는 도는 턴을 끄지 않는다', () => {
-    // 반대 방향 오탐 — 끊김에만 반응해야 한다. 연결 통지가 반복돼도 턴은 계속 돈다.
     const b = bar();
     b.setRunning('Implementation');
     b.setConnected(true);

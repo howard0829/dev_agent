@@ -105,8 +105,8 @@ test('패널 — 내 스킬: 항목별 상태 · 거부 사유 · 마크업은 �
     assert.deepStrictEqual(items.map((li) => li.querySelector('.skills-tag').textContent), ['✓ 동기화됨', '거부', '동기화 대기']);
     assert.strictEqual(items[1].querySelector('.skills-item-reason').textContent, '허용되지 않는 frontmatter 키: model');
     assert.strictEqual(items[0].querySelector('i'), null);
-    items[1].querySelectorAll('.link-btn')[1].click();                     // 삭제
-    items[0].querySelectorAll('.link-btn')[0].click();                     // 편집
+    items[1].querySelectorAll('.link-btn')[1].click();
+    items[0].querySelectorAll('.link-btn')[0].click();
     h.$('skill-new-btn').click();
     h.$('skill-import-btn').click();
     h.$('skills-folder-btn').click();
