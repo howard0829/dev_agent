@@ -492,6 +492,9 @@ class SkillCatalog:
         self._scanned_at = 0.0
         self.plugins_supported: bool | None = None
         self.user_root: str | None = None
+        # 내 스킬이 꺼진 이유(켜졌으면 빈 값) — `/api/health`·기동 요약에 싣는다. 클라는 "받지 않는다"만 알 수 있어서
+        # 운영자가 원인(빈 노브 · 위험한 루트 · 루트 준비 실패 · 스킬 기능 꺼짐)을 가릴 곳이 서버 로그밖에 없었다.
+        self.user_off_reason: str = "DEEPASSIST_SESSION_SKILLS_ROOT가 비어 있다"
         self.user_limits: tuple[int, int] = (64 * 1024, 50)
         self._root_lock = None
 
@@ -539,7 +542,11 @@ class SkillCatalog:
         return {"enabled": self.enabled, "plugins_supported": self.plugins_supported,
                 "dir": self.path, "default_count": len(self.snapshot()),
                 "plugin_ok": r.plugin_ok, "warnings": len(r.warnings), "errors": list(r.errors[:10]),
-                "user_skills": self.user_skills, "user_root": self.user_root or ""}
+                "user_skills": self.user_skills, "user_root": self.user_root or "",
+                "user_skills_off_reason": "" if self.user_skills else self._off_reason()}
+
+    def _off_reason(self) -> str:
+        return "스킬 기능이 꺼져 있다" if not self.enabled else self.user_off_reason
 
     def close(self) -> None:
         """기동 때 쥔 루트 잠금을 놓는다(`main.lifespan` 종료). 프로세스 종료로도 풀린다."""
@@ -554,7 +561,7 @@ class SkillCatalog:
         r = self._result
         return (f"기본 스킬 {len(self.snapshot())}개 ({self.path}) · 경고 {len(r.warnings)} · 오류 {len(r.errors)}"
                 + ("" if self.enabled else " · 기능 꺼짐")
-                + (f" · 내 스킬 켬 ({self.user_root})" if self.user_skills else " · 내 스킬 꺼짐"))
+                + (f" · 내 스킬 켬 ({self.user_root})" if self.user_skills else f" · 내 스킬 꺼짐 ({self._off_reason()})"))
 
 
 def sdk_supports_plugins() -> bool:
@@ -611,6 +618,7 @@ async def _prepare_user_root(catalog: SkillCatalog) -> None:
         "DEEPASSIST_SKILLS_DIR": config.SKILLS_DIR, "DEEPASSIST_AGENT_CWD": config.AGENT_CWD,
         "HOME": os.path.expanduser("~"), "CLAUDE_CONFIG_DIR": config.CLAUDE_CONFIG_DIR})
     if problem:
+        catalog.user_off_reason = f"DEEPASSIST_SESSION_SKILLS_ROOT({root})가 {problem}"
         logger.warning("DEEPASSIST_SESSION_SKILLS_ROOT(%s)가 %s — 연결이 끝날 때 그 아래를 지우므로 내 스킬을 끈다. "
                        "전용 빈 폴더를 지정할 것", root, problem)
         return
@@ -618,7 +626,8 @@ async def _prepare_user_root(catalog: SkillCatalog) -> None:
         return
     try:
         catalog._root_lock = await asyncio.to_thread(acquire_root_lock, root)
-    except Exception:  # noqa: BLE001 — 루트를 만들 수 없으면 내 스킬을 켜지 않는다
+    except Exception as e:  # noqa: BLE001 — 루트를 만들 수 없으면 내 스킬을 켜지 않는다
+        catalog.user_off_reason = f"세션 사본 루트({root})를 준비하지 못했다 — {type(e).__name__}: {e}"
         logger.warning("내 스킬 세션 사본 루트를 준비하지 못했다 — 내 스킬을 끈다 (%s)", root, exc_info=True)
         return
     if catalog._root_lock is None:
@@ -632,6 +641,7 @@ async def _prepare_user_root(catalog: SkillCatalog) -> None:
         except Exception:  # noqa: BLE001 — 정리는 부가 기능이다
             logger.warning("내 스킬 잔여 세션 디렉토리 정리 실패 (%s)", root, exc_info=True)
     catalog.user_root = root
+    catalog.user_off_reason = ""
 
 
 # ─────────────────────────────── 점검 명령 ───────────────────────────────

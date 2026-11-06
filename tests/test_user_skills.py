@@ -229,3 +229,37 @@ def test_startup_user_root_off_when_skills_feature_off(boot, monkeypatch):
     monkeypatch.setattr(config, "SESSION_SKILLS_ROOT", str(boot / "ss"))
     monkeypatch.setattr(sk, "sdk_supports_plugins", lambda: False)
     assert asyncio.run(sk.build_catalog()).user_skills is False
+
+
+def test_health_names_why_user_skills_are_off(boot, monkeypatch):
+    """꺼진 이유를 `/api/health`에 싣는다(2026-11-06) — 클라는 "받지 않는다"만 알 수 있고, 루트를 채웠는데도 꺼진
+    배포에서 운영자가 원인을 가릴 곳이 서버 로그(WARNING)밖에 없었다. 음성 대조: 이 필드 전 skills.py로 돌리면 KeyError.
+    """
+    monkeypatch.setattr(config, "SESSION_SKILLS_ROOT", "")
+    h = asyncio.run(sk.build_catalog()).health()
+    assert h["user_skills"] is False and "비어 있다" in h["user_skills_off_reason"]
+
+    monkeypatch.setattr(config, "SESSION_SKILLS_ROOT", str(boot / "default" / "skills" / "ss"))
+    h = asyncio.run(sk.build_catalog()).health()
+    assert h["user_skills"] is False and "DEEPASSIST_SKILLS_DIR" in h["user_skills_off_reason"]
+
+    def boom(_root):
+        raise PermissionError("denied")
+    monkeypatch.setattr(sk, "acquire_root_lock", boom)
+    monkeypatch.setattr(config, "SESSION_SKILLS_ROOT", str(boot / "ss"))
+    cat = asyncio.run(sk.build_catalog())
+    assert cat.user_skills is False and "PermissionError: denied" in cat.health()["user_skills_off_reason"]
+    assert "내 스킬 꺼짐 (세션 사본 루트" in cat.summary()
+
+    monkeypatch.setattr(sk, "sdk_supports_plugins", lambda: False)
+    assert asyncio.run(sk.build_catalog()).health()["user_skills_off_reason"] == "스킬 기능이 꺼져 있다"
+
+
+def test_health_off_reason_is_empty_when_on(boot, monkeypatch):
+    monkeypatch.setattr(config, "SESSION_SKILLS_ROOT", str(boot / "ss"))
+    cat = asyncio.run(sk.build_catalog())
+    try:
+        assert cat.user_skills is True and cat.health()["user_skills_off_reason"] == ""
+        assert "내 스킬 켬" in cat.summary()
+    finally:
+        cat.close()

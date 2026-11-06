@@ -592,6 +592,8 @@ class WSHandler:
         if session.user_skills is not None:
             init_payload["config"]["user_skill_limits"] = {
                 "max_bytes": session.user_skills.max_bytes, "max_count": session.user_skills.max_count}
+        if config.SKILL_MARKET_URL:
+            init_payload["config"]["skill_market_url"] = config.SKILL_MARKET_URL
         steer_on = _steer.steer_supported()
         if steer_on:
             init_payload["config"]["steer"] = True

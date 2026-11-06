@@ -459,7 +459,7 @@ disable-model-invocation: true      <span class="c"># 권장 — 같은 플러�
       <li><b>편집</b> — 그 SKILL.md를 <code>editor-target.showFile</code>로 연다. 저장하면 와처가 동기화한다.</li>
       <li><b>삭제</b> — 모달 확인 후 <code>&lt;dir&gt;/&lt;이름&gt;</code>만 지운다. 안전장치: 대상이 <code>skillsDir</code>의 <b>직접 자식</b>이고 이름 규칙을 따르며 심볼릭 링크가 아니고 안에 <code>SKILL.md</code>가 있을 때만. 애매하면 지우지 않는다.</li>
       <li><b>폴더 열기</b> — <code>revealFileInOS</code>(폴더가 없으면 만든 뒤).</li>
-      <li><b>상태 표시</b> — 항목마다 <code>✓ 동기화됨</code> / <code>거부: 사유</code>(서버 결과와 같은 문구) / <code>동기화 대기</code>. 패널 상단 문구는 셋이다: 연결 전·끊김이면 “서버에 연결되면 동기화합니다”(목록·만들기·가져오기·편집·삭제는 그대로 동작), <code>config.user_skills === false</code>면 “이 서버는 사용자 스킬을 받지 않습니다”, <code>skills</code> 필드가 없는 <code>session_init</code>을 받았으면 “서버 버전이 스킬을 지원하지 않습니다” — 운영자가 볼 것이 달라 구분한다. 구현은 동기화 중인 동안의 “동기화 중…”을 더해 넷이다(§12 2-6).</li>
+      <li><b>상태 표시</b> — 항목마다 <code>✓ 동기화됨</code> / <code>거부: 사유</code>(서버 결과와 같은 문구) / <code>동기화 대기</code>. 패널 상단 문구는 셋이다: 연결 전·끊김이면 “서버에 연결되면 동기화합니다”(목록·만들기·가져오기·편집·삭제는 그대로 동작), <code>config.user_skills === false</code>면 “이 서버는 사용자 스킬을 받지 않습니다”(<b>2026-11-06 삭제</b> — 혼란을 준다는 사용자 요청. 꺼진 이유는 서버 <code>/api/health</code>의 <code>skills.user_skills_off_reason</code>), <code>skills</code> 필드가 없는 <code>session_init</code>을 받았으면 “서버 버전이 스킬을 지원하지 않습니다” — 운영자가 볼 것이 달라 구분한다. 구현은 동기화 중인 동안의 “동기화 중…”을 더해 넷이다(§12 2-6).</li>
       <li><b>폴더 설정</b> — <code>gtas.skillsDir</code>는 <code>"scope": "machine"</code>이다. 리포의 <code>.vscode/settings.json</code>이 리포 안 폴더를 가리키게 두면 그 파일들이 내 스킬로 동기화되고 삭제가 리포 안에서 돈다.</li>
       <li><b>원격 개발</b> — Remote-SSH·WSL·컨테이너에서는 확장 호스트가 원격이라 폴더도 원격 홈에 있다(원격마다 내 스킬이 따로). 이때 “폴더 열기”는 <code>revealFileInOS</code> 대신 그 폴더를 새 창으로 열고, 가져오기 대화상자는 원격 파일 시스템이 기본이다(로컬 파일은 “Show Local”).</li>
       <li><b>기본 스킬</b>은 이름·설명만, 버튼 없음. 이 목록은 <b>보기·관리용</b>이며 여기서 스킬을 고르지 않는다(D3).</li>
@@ -713,7 +713,7 @@ disable-model-invocation: true
     <h3><code>webview/settings</code> · <code>settings-view.ts</code></h3>
     <ul class="plain">
       <li>지금 설정 패널의 데이터는 <code>init</code>·<code>session_config</code>로만 오고, <code>session_config</code>는 <code>payload.providers</code>가 있을 때만 처리된다. 새 메시지 <code>skills_state</code>를 두고 <b><code>_sendInit()</code>에도 싣는다</b> — 패널은 흔히 <code>session_init</code> 뒤에 열리고 그 전에는 <code>this.view</code>가 없다.</li>
-      <li>상태 문구는 셋이다: <b>연결 전·끊김</b>(“서버에 연결되면 동기화합니다” — 내 스킬 목록·만들기·가져오기·편집·삭제는 그대로 동작, D8) · <code>skills</code> 키 없는 <code>session_init</code>을 받음(“서버 버전이 스킬을 지원하지 않습니다”) · <code>config.user_skills === false</code>(“이 서버는 사용자 스킬을 받지 않습니다”).</li>
+      <li>상태 문구는 셋이다: <b>연결 전·끊김</b>(“서버에 연결되면 동기화합니다” — 내 스킬 목록·만들기·가져오기·편집·삭제는 그대로 동작, D8) · <code>skills</code> 키 없는 <code>session_init</code>을 받음(“서버 버전이 스킬을 지원하지 않습니다”) · <code>config.user_skills === false</code>(“이 서버는 사용자 스킬을 받지 않습니다” — <b>2026-11-06 삭제</b>, 위 §06 참조).</li>
       <li>파일 열기는 <code>editor-target.showFile(uri, { preview: false })</code> — 두 번째 인자가 필수다. 원격(<code>vscode.env.remoteName</code>)이면 <code>revealFileInOS</code>가 동작하지 않으므로 “폴더 열기”는 그 폴더를 새 창으로 열거나 첫 SKILL.md를 <code>showFile</code>로 여는 것으로 대신한다. 가져오기 대화상자는 원격 파일 시스템이 기본이다(로컬에서 가져오려면 “Show Local”).</li>
       <li><code>settings-render.test.js</code>는 id로 고르고 개수를 세지 않아 새 섹션에 깨지지 않는다. 새 섹션의 단언을 같은 하네스에 더한다.</li>
     </ul>

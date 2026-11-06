@@ -116,14 +116,15 @@ test('패널 — 내 스킬: 항목별 상태 · 거부 사유 · 마크업은 �
     assert.deepStrictEqual(h.errors, []);
 });
 
-test('패널 — 내 스킬 상태 문구: 연결 전 · 받지 않는 서버 · 동기화 중 · 비어 있음 · 구 서버는 위 줄이 말한다', () => {
+test('패널 — 내 스킬 상태 문구: 연결 전 · 동기화 중 · 비어 있음 · 받지 않는 서버와 구 서버는 따로 말하지 않는다', () => {
     const h = loadSettings();
     const text = (mine, status = 'ok') => {
         h.send('skills_state', { status, connected: mine.connected, skills: [], mine });
         return h.$('skills-mine-status').hidden ? '' : h.$('skills-mine-status').textContent;
     };
     assert.match(text(MINE_VIEW({ connected: false, accepted: false })), /연결되면 동기화합니다/);
-    assert.match(text(MINE_VIEW({ accepted: false })), /사용자 스킬을 받지 않습니다/);
+    assert.strictEqual(text(MINE_VIEW({ accepted: false })), '',
+        '"이 서버는 사용자 스킬을 받지 않습니다"는 혼란을 줘 지웠다(2026-11-06)');
     assert.match(text(MINE_VIEW({ syncing: true })), /동기화 중/);
     assert.match(text(MINE_VIEW({ items: [] })), /내 스킬이 없습니다/);
     assert.strictEqual(text(MINE_VIEW({ server: 'unsupported', accepted: false }), 'unsupported'), '');
@@ -149,4 +150,65 @@ test('확장 — 내 스킬 상태를 보관해 session_init 뒤에도 유지하
         await handler(m);
     }
     assert.deepStrictEqual(got, [['new', undefined], ['import', undefined], ['open_folder', undefined], ['edit', 'pr']]);
+});
+
+// ── 스킬 마켓 링크(서버 .env DEEPASSIST_SKILL_MARKET_URL → session_init.config.skill_market_url, 2026-11-06) ──
+// 음성 대조: 이 기능 전 settings webview·settings-view.ts로 돌리면 아래 셋이 모두 실패한다(#skills-market · market 필드 ·
+// skill_market_open 처리가 없다).
+
+const MARKET = 'https://skills.example.corp/market?team=ai';
+
+test('확장 — session_init의 skill_market_url을 http(s)일 때만 보관하고, 열기는 webview가 아니라 보관한 주소로', async () => {
+    const { p, posted } = provider();
+    const market = (url) => { p.setSkillsFromServer({ skills: [], config: { skill_market_url: url } }); return posted.pop().payload.market; };
+    assert.strictEqual(market(MARKET), MARKET);
+    for (const bad of ['javascript:alert(1)', 'file:///etc/passwd', 'command:workbench.action.reloadWindow', 'https://', 'http://a b', 42, '']) {
+        assert.strictEqual(market(bad), undefined, String(bad));
+    }
+    assert.strictEqual(market(undefined), undefined, '구 서버(필드 없음)는 링크 없음');
+    p.setSkillsFromServer({ skills: [], config: { skill_market_url: MARKET } });
+    p._sendInit();
+    assert.strictEqual(posted.pop().payload.skills.market, MARKET, '늦게 연 패널의 init에도 실린다');
+
+    let handler;
+    const view = { webview: { options: {}, html: '', asWebviewUri: (u) => u, cspSource: '',
+        onDidReceiveMessage: (fn) => { handler = fn; }, postMessage: () => Promise.resolve(true) } };
+    p._getHtml = () => '';
+    p.context.extensionUri = { fsPath: '/ext' };
+    p.resolveWebviewView(view);
+    const stub = require('./helpers/vscode-stub');
+    stub.__reset();
+    await handler({ type: 'skill_market_open', url: 'javascript:alert(1)' });
+    assert.deepStrictEqual(stub.__state.opened, [MARKET], 'webview가 실은 url은 무시하고 서버가 준 주소만 연다');
+    p.setSkillsFromServer({ skills: [], config: {} });
+    await handler({ type: 'skill_market_open' });
+    assert.deepStrictEqual(stub.__state.opened, [MARKET], '주소가 없어지면 열지 않는다');
+});
+
+test('패널 — 마켓 주소가 있으면 Skills 제목 바로 아래에 "Skill market: <링크>" · 클릭은 확장에 맡긴다', () => {
+    const h = loadSettings();
+    h.send('skills_state', { status: 'ok', connected: true, userSkills: true, skills: [REVIEW], market: MARKET });
+    const box = h.$('skills-market');
+    assert.strictEqual(box.hidden, false);
+    assert.strictEqual(box.textContent.trim(), 'Skill market: ' + MARKET);
+    assert.strictEqual(box.previousElementSibling.tagName, 'H3', '제목 바로 아래');
+    const link = h.$('skills-market-link');
+    const ev = new h.window.MouseEvent('click', { bubbles: true, cancelable: true });
+    link.dispatchEvent(ev);
+    assert.strictEqual(ev.defaultPrevented, true, 'webview 안에서 이동하지 않는다');
+    assert.deepStrictEqual(h.posted.filter((m) => m.type === 'skill_market_open').map((m) => Object.keys(m).join(',')), ['type'],
+        '주소를 싣지 않는다 — 확장이 보관한 주소를 연다');
+    assert.deepStrictEqual(h.errors, []);
+});
+
+test('패널 — 마켓 주소가 없거나 http(s)가 아니면 줄을 그리지 않는다(구 서버 포함)', () => {
+    const h = loadSettings();
+    for (const market of [undefined, '', 'javascript:alert(1)', 'https://x y']) {
+        h.send('skills_state', { status: 'ok', connected: true, skills: [], market });
+        assert.strictEqual(h.$('skills-market').hidden, true, String(market));
+        assert.strictEqual(h.$('skills-market-link').textContent, '');
+    }
+    h.send('skills_state', { status: 'ok', connected: true, skills: [], market: MARKET });
+    h.send('skills_state', { status: 'ok', connected: true, skills: [] });
+    assert.strictEqual(h.$('skills-market').hidden, true, '다음 상태에서 빠지면 지운다');
 });

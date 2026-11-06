@@ -90,8 +90,24 @@ interface SkillsPanelState {
     connected: boolean;
     skills: { id: string; name: string; description: string; argument_hint: string }[];
     userSkills: boolean;
+    /** 사내 스킬 마켓 주소(서버 `.env` `DEEPASSIST_SKILL_MARKET_URL` → `session_init.config.skill_market_url`). 없으면 줄을 그리지 않는다. */
+    market?: string;
     /** 내 스킬(PC 폴더 · 항목별 동기화 상태) — `SkillsState`가 채운다. 없으면 패널이 내 스킬 영역을 그리지 않는다. */
     mine?: UserSkillsView;
+}
+
+/**
+ * 스킬 마켓 주소 검사 — http(s) 절대 URL만. 서버가 이미 거르지만 와이어 값은 신뢰 경계 밖이고,
+ * 이 값은 패널의 링크와 `openExternal` 인자가 된다(`javascript:`·`file:`·`command:`를 열지 않는다).
+ */
+export function skillMarketUrl(raw: unknown): string | undefined {
+    if (typeof raw !== 'string' || !raw || raw.length > 2048 || /\s/.test(raw)) return undefined;
+    try {
+        const u = new URL(raw);
+        return (u.protocol === 'http:' || u.protocol === 'https:') && u.host ? raw : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 /** 설정 패널에서 오는 내 스킬 동작(§08 확장 ↔ 설정 패널 내부 메시지). */
@@ -149,6 +165,9 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                 case 'skill_new': this.skillAction?.('new'); break;
                 case 'skill_import': this.skillAction?.('import'); break;
                 case 'skills_open_folder': this.skillAction?.('open_folder'); break;
+                case 'skill_market_open':
+                    await this._openSkillMarket();
+                    break;
                 case 'skill_edit':
                 case 'skill_delete':
                     if (typeof msg.name === 'string' && SKILL_NAME_RE.test(msg.name)) {
@@ -231,7 +250,7 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
     }
 
     /** session_init을 받았다 — 기본 스킬 목록을 패널에 반영한다(구 서버면 키가 없다). */
-    setSkillsFromServer(payload: { skills?: unknown; config?: { user_skills?: unknown } }): void {
+    setSkillsFromServer(payload: { skills?: unknown; config?: { user_skills?: unknown; skill_market_url?: unknown } }): void {
         const list = Array.isArray(payload.skills) ? payload.skills : null;
         this.skillsState = {
             status: list ? 'ok' : 'unsupported',
@@ -240,6 +259,7 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                 .map((x: any) => ({ id: x.id, name: String(x.name || ''), description: String(x.description || ''),
                     argument_hint: String(x.argument_hint || '') })),
             userSkills: payload.config?.user_skills === true,
+            market: skillMarketUrl(payload.config?.skill_market_url),
             mine: this.skillsState.mine,
         };
         this._postSkills();
@@ -260,6 +280,20 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         if (this.skillsState.connected === connected) return;
         this.skillsState = { ...this.skillsState, connected };
         this._postSkills();
+    }
+
+    /**
+     * 스킬 마켓을 기본 브라우저로 연다. ⚠ webview가 보낸 URL은 받지 않는다 — 여는 것은 언제나 서버가 마지막으로
+     * 알려 준 주소다(패널 스크립트가 임의 주소를 열게 하지 않는다).
+     */
+    private async _openSkillMarket(): Promise<void> {
+        const url = this.skillsState.market;
+        if (!url) return;
+        try {
+            await vscode.env.openExternal(vscode.Uri.parse(url));
+        } catch (e) {
+            vscode.window.showWarningMessage(`스킬 마켓을 열지 못했습니다: ${url} (${e instanceof Error ? e.message : String(e)})`);
+        }
     }
 
     private _postSkills(): void {

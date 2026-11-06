@@ -181,7 +181,11 @@ body {
     flex: none; padding: 0 5px; border-radius: 8px; font-size: 10px; line-height: 1.6;
     background: var(--vscode-badge-background); color: var(--vscode-badge-foreground);
 }
-#skills-status[hidden] { display: none; }
+#skills-status[hidden], #skills-market[hidden] { display: none; }
+/* 스킬 마켓 링크 — 공백 없는 긴 URL이라 줄바꿈 기회를 준다(.field-hint와 같은 이유). */
+#skills-market { margin-bottom: 6px; overflow-wrap: anywhere; }
+#skills-market a { color: var(--vscode-textLink-foreground); text-decoration: none; }
+#skills-market a:hover, #skills-market a:focus { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); text-decoration: underline; }
 .skills-group-label .field-hint { font-weight: 400; margin-left: 4px; display: inline; }
 #skills-howto { margin-top: 6px; }
 /* 내 스킬 — 상태 태그 · 편집/삭제 링크 · 버튼 줄. 좁은 사이드바에서 줄바꿈된다. */

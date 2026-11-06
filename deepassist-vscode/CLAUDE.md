@@ -78,6 +78,9 @@
 - ⚠ 칩은 textarea 스크롤을 따라 움직이고(`syncChipScroll`) 높이 재계산은 `resizeInput()` 하나다. 칩 폭은 `text-indent`로 첫 줄만 비운다 — jsdom은 레이아웃이 없어 측정 폭이 0이면 글자 수로 어림한다(테스트용 분기, 지우지 말 것).
 - placeholder는 `updatePlaceholder()`만 쓴다(첫 `applyMode` 전에는 index.html의 정적 문구). 턴 도중 게이트(`updatePopup` · 칩 Backspace 되돌리기)는 `turnRunning`도 본다(아래 "실행 중 추가 지시").
 - 확장: `user_message.skill`은 **있을 때만** · **원본 `auto`면 버린다**(자동 이어가기가 스킬을 다시 돌리면 위임 도구 부수효과가 반복된다) · 설정 패널은 `skills_state`(보기 전용).
+- 스킬 마켓 링크(v1.2.8): `session_init.config.skill_market_url` → `skillMarketUrl()`(http(s)만) → `skills_state.market` → 패널 `#skills-market`. ⚠ 클릭은 `skill_market_open`(주소 없이)이고 확장이
+  **보관한 주소만** `openExternal`로 연다 — webview가 보낸 주소를 열지 말 것. 고정 `test/settings-skills.test.js`.
+- 설정 패널은 "서버가 내 스킬을 받지 않는다"를 따로 말하지 않는다(2026-11-06 사용자 요청 — 문구가 혼란을 줬다). 서버가 꺼 둔 이유는 서버 `/api/health`의 `skills.user_skills_off_reason`.
 - ⚠ 스킬 id 형식(`SKILL_ID_RE`)은 서버와 **복제** — `tests/test_skill_id_pair.py`.
 
 ### 내 스킬 — PC 폴더 원본 → 서버 세션 사본 (`src/skills/`)

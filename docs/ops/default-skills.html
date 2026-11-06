@@ -193,12 +193,20 @@ python -m deepassist.skills check /path/to/skills</code></pre>
       <td>비면 꺼짐(기본). 홈·<code>AGENT_CWD</code>·기본 스킬 폴더·<code>~/.claude</code>·<code>/</code>나 그 상위를 가리키면 기동 때 WARNING과 함께 꺼진다 — 연결이 끝날 때 그 아래를 지우기 때문이다</td></tr>
     <tr><td>상한</td><td><code>DEEPASSIST_USER_SKILL_MAX_BYTES</code>(기본 65536) · <code>DEEPASSIST_USER_SKILL_MAX_COUNT</code>(기본 50)</td>
       <td>넘는 스킬은 거부되고 사유가 사용자 패널에 보인다. 개수 × 크기가 WS 수신 상한을 넘으면 기동 때 ERROR와 함께 크기 상한을 낮춘다</td></tr>
-    <tr><td>확인</td><td>기동 로그 <code>… · 내 스킬 켬 (경로)</code> · <code>/api/health</code>의 <code>skills.user_skills</code> · <code>user_root</code></td>
+    <tr><td>확인</td><td>기동 로그 <code>… · 내 스킬 켬 (경로)</code> · <code>/api/health</code>의 <code>skills.user_skills</code> · <code>user_root</code> ·
+      <code>user_skills_off_reason</code>(꺼졌으면 이유 — 빈 노브 · 위험한 루트 · 루트 준비 실패 · 스킬 기능 꺼짐)</td>
       <td>동기화마다 INFO <code>내 스킬 동기화 v&lt;n&gt; — 통과 N · 거부 M (세션 …)</code></td></tr>
+    <tr><td>안 보일 때</td><td>사용자 <code>/</code> 목록에 기본 스킬만 나온다 → <code>/api/health</code>의 <code>skills.user_skills</code>가 <code>false</code>면 <code>user_skills_off_reason</code>을 본다.
+      <code>.env</code>를 고친 뒤 재기동했는지 · <code>version</code>이 1.1.0 이상인지도</td>
+      <td>⚠ 이 루트는 서버의 임시 사본 자리다 — 사용자 패널에 보이는 “내 스킬” 폴더(사용자 PC의 <code>~/.deepassist/skills</code>)와 다른 폴더다</td></tr>
     <tr><td>정리</td><td>자동 — 연결이 끝나면 그 연결의 사본을 지운다. 비정상 종료로 남은 것은 다음 기동이 지운다</td>
       <td>같은 루트를 두 인스턴스가 쓰면 잠금을 쥔 쪽만 정리한다(다른 쪽은 WARNING) — 인스턴스마다 루트를 따로 둘 것</td></tr>
   </tbody>
 </table>
+<h2>8. 사내 스킬 마켓 링크 — 서버·클라 v1.2.8+</h2>
+<p><code>.env</code>의 <code>DEEPASSIST_SKILL_MARKET_URL</code>에 http(s) 주소를 넣고 재기동하면, 사용자 설정 패널의 <b>Skills</b> 제목 바로 아래에
+<code>Skill market: &lt;주소&gt;</code> 줄이 보이고 누르면 사용자 PC의 기본 브라우저로 열린다(다음 접속부터). 비면 줄을 그리지 않는다.
+http(s) 절대 주소가 아니면 기동 로그 ERROR와 함께 무시한다. 와이어는 <code>session_init.config.skill_market_url</code>(값이 있을 때만).</p>
 <div class="box warn">
   <p><b>사용자 스킬이 할 수 없는 것</b> — frontmatter는 <code>name</code> · <code>description</code> · <code>argument-hint</code> ·
   <code>disable-model-invocation</code> · <code>user-invocable</code>만 허용한다. <code>model</code> · <code>context: fork</code> ·

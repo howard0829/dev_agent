@@ -321,8 +321,9 @@ TRANSCRIPT_CHUNK_BYTES, TRANSCRIPT_MAX_LINE_BYTES = _fit_restore_frames(
 # ── 내 스킬(사용자 PC 원본의 세션 사본, 설계 skills-ui.html §06·§09) ──
 # 세션 사본 루트. `<root>/<연결 id>/v<n>/`에 클라가 보낸 SKILL.md를 플러그인 레이아웃으로 쓰고 연결이 끝나면 지운다.
 # **비면 내 스킬 꺼짐**(기본) — `session_init.config.user_skills=false`. 켜는 것은 운영자의 명시적 선택이다.
+# ⚠ 클라 설정 패널의 "내 스킬" 폴더(사용자 PC의 `gtas.skillsDir` — 원본)와 다른 폴더다. 이것은 서버의 임시 사본 자리다.
 # ⚠ SKILLS_DIR·AGENT_CWD·HOME·~/.claude·`/`와 같거나 그 조상이면 기동 때 WARNING과 함께 끈다(회수·sweep이
-#   그 아래를 지운다 — `skills.user_root_problem`).
+#   그 아래를 지운다 — `skills.user_root_problem`). 꺼진 이유는 `/api/health`의 `skills.user_skills_off_reason`.
 SESSION_SKILLS_ROOT = os.path.expanduser(os.getenv("DEEPASSIST_SESSION_SKILLS_ROOT", "").strip())
 # 동기화 상한 — 한 스킬의 SKILL.md 크기(UTF-8 바이트)와 개수. 넘는 항목은 거부 사유와 함께 돌려준다(자르지 않는다).
 USER_SKILL_MAX_BYTES = _positive_int("DEEPASSIST_USER_SKILL_MAX_BYTES", 64 * 1024)
@@ -348,6 +349,30 @@ def _fit_user_skill_frame(max_bytes: int, max_count: int, ws_max: int) -> int:
 
 
 USER_SKILL_MAX_BYTES = _fit_user_skill_frame(USER_SKILL_MAX_BYTES, USER_SKILL_MAX_COUNT, WS_MAX_SIZE)
+
+
+def _http_url(name: str) -> str:
+    """http(s) 절대 URL 노브. 비면 빈 문자열, 형식이 틀리면 ERROR 한 줄과 함께 빈 문자열(기동은 계속된다).
+
+    값은 클라 webview에 링크로 그려지므로 `javascript:`·`file:` 같은 스킴과 호스트 없는 값을 여기서 막는다.
+    """
+    from urllib.parse import urlsplit
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return ""
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        parts = None
+    if parts is None or parts.scheme.lower() not in ("http", "https") or not parts.netloc or any(c.isspace() for c in raw):
+        logging.getLogger(__name__).error("%s=%r 는 http(s) 절대 URL이 아니다 — 무시한다", name, raw)
+        return ""
+    return raw
+
+
+# 사내 스킬 마켓 주소 — 설정 패널 Skills 제목 아래에 "Skill market: <링크>"로 보인다(`session_init.config.skill_market_url`,
+# 값이 있을 때만 싣는다). 비면 줄 자체를 그리지 않는다. 클릭하면 클라 PC의 기본 브라우저로 연다.
+SKILL_MARKET_URL = _http_url("DEEPASSIST_SKILL_MARKET_URL")
 CORS_ORIGINS = [o.strip() for o in os.getenv("DEEPASSIST_CORS_ORIGINS", "*").split(",")]
 # 로그 레벨. 기본 WARNING — **다중 사용자 서버의 로그는 전원의 것이 한 스트림에 섞인다.**
 # INFO로 두면 턴마다 수십 줄이 교차해 정작 봐야 할 경고가 묻힌다.

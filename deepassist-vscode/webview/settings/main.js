@@ -137,6 +137,7 @@
         else if (!skills.length) text = '기본 스킬이 없습니다. 서버 운영자가 추가하면 다시 연결할 때 보입니다.';
         status.textContent = text;
         status.hidden = !text;
+        renderSkillMarket(state.market);
         list.textContent = '';
         for (const sk of skills) {
             const li = document.createElement('li');
@@ -169,6 +170,21 @@
         renderMySkills(state.mine);
     }
 
+    /**
+     * 사내 스킬 마켓 링크(서버 `.env`의 `DEEPASSIST_SKILL_MARKET_URL`). 주소는 글자로만 보이고, 클릭은 확장에 맡긴다 —
+     * webview의 a 링크 이동은 VSCode가 가로채는 방식이 버전마다 다르고, 확장은 webview가 보낸 주소가 아니라 서버가 준
+     * 주소를 연다(`settings-view._openSkillMarket`). http(s)가 아니면 그리지 않는다.
+     */
+    function renderSkillMarket(url) {
+        const box = document.getElementById('skills-market');
+        const link = document.getElementById('skills-market-link');
+        if (!box || !link) return;
+        const ok = typeof url === 'string' && /^https?:\/\/[^\s]+$/i.test(url);
+        box.hidden = !ok;
+        link.textContent = ok ? url : '';
+        link.title = ok ? url : '';
+    }
+
     // 내 스킬 항목의 상태 표시 — 거부 사유는 서버 결과(또는 같은 규칙의 미리 검사)와 같은 문구다.
     const MINE_TAG = { synced: '✓ 동기화됨', rejected: '거부', invalid: '거부', pending: '동기화 대기', local: '' };
 
@@ -183,7 +199,6 @@
         let text = '';
         if (!mine.connected) text = '서버에 연결되면 동기화합니다. 만들기·가져오기·편집·삭제는 지금도 됩니다.';
         else if (mine.server === 'unsupported') text = '';
-        else if (mine.server === 'ok' && !mine.accepted) text = '이 서버는 사용자 스킬을 받지 않습니다.';
         else if (mine.syncing) text = '동기화 중…';
         if (!items.length) text = (text ? text + ' ' : '') + '내 스킬이 없습니다 — ＋ 새 스킬로 만들거나 SKILL.md를 가져옵니다.';
         const status = document.getElementById('skills-mine-status');
@@ -417,6 +432,10 @@
     $('skill-new-btn').addEventListener('click', () => vscode.postMessage({ type: 'skill_new' }));
     $('skill-import-btn').addEventListener('click', () => vscode.postMessage({ type: 'skill_import' }));
     $('skills-folder-btn').addEventListener('click', () => vscode.postMessage({ type: 'skills_open_folder' }));
+    $('skills-market-link').addEventListener('click', (e) => {
+        e.preventDefault();
+        vscode.postMessage({ type: 'skill_market_open' });
+    });
 
     $('connection-test-btn').addEventListener('click', () => {
         showPending();

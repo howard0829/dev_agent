@@ -65,6 +65,8 @@
          (서버 연결 없이도 동작 — 연결되면 동기화된다, D8). 이름·설명·사유는 사용자 파일에서 온다 — textContent로만 그린다. -->
     <div class="settings-section" id="skills-section">
         <h3>🧩 Skills</h3>
+        <!-- 사내 스킬 마켓(서버 .env DEEPASSIST_SKILL_MARKET_URL) — 값이 있을 때만 보인다. 클릭은 확장이 기본 브라우저로 연다. -->
+        <div class="field-hint" id="skills-market" hidden>Skill market: <a href="#" id="skills-market-link"></a></div>
         <div class="field-hint" id="skills-status"></div>
         <div class="skills-group" id="skills-default-group" hidden>
             <div class="skills-group-label">기본 스킬 <span class="field-hint">서버 운영자 제공 · 읽기 전용</span></div>
