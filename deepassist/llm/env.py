@@ -15,6 +15,14 @@
   나온다. 불러오는 경로(`tool_reference` 블록 · `defer_loading`)는 Anthropic API 전용이라 LiteLLM 뒤의 오픈웨이트 백엔드를
   전제로 하지 않는다. 그래서 대화 첫 1~2턴에 모델이 "확인하겠습니다"만 쓰고 도구 0으로 끝났다(2026-10-26 운영 기록에서
   확인, `memory/trouble_shootings/orchestration.md`). 실측 하네스: `tools/harness/tool_search_probe.py`.
+
+⚠ `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`도 **언제나** 싣는다. CLI가 `system/session_state_changed`(`running`·`idle`·
+  `requires_action`)를 **호출자 스트림에** 내게 하는 opt-in이다 — SDK는 같은 프레임을 `sdk_host_only`로 따로 받아
+  자기 stdin 종료 판정에만 쓰고 우리에게는 숨긴다(SDK 0.2.174 `Query._read_messages`). `idle`은 "이 CLI가 더 할 일이
+  없다(진행 중 턴·살아 있는 서브에이전트·밀린 완료 알림이 모두 없다)"는 **CLI 자신의 판정**이라 `orchestrator._end_gate`가
+  종료 게이트의 1차 근거로 쓴다. 빼면 게이트가 자체 장부로만 판정하고, 병렬 서브에이전트의 알림이 한꺼번에 도착할 때
+  CLI가 내는 빈 `ResultMessage(num_turns=0)`에 속아 후속 답변 도중에 프로세스를 닫는다(2026-11-09,
+  `tools/harness/subagent_parallel.py`). 고정: `tests/test_cli_session_state.py`.
 """
 
 from __future__ import annotations
@@ -101,6 +109,7 @@ def build_agent_env(
     env["ANTHROPIC_SMALL_FAST_MODEL"] = spec.small_model
     env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = spec.disable_nonessential
     env["ENABLE_TOOL_SEARCH"] = "false"
+    env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
 
     if spec.mode == AUTH_MODE_BYOK:
         env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"

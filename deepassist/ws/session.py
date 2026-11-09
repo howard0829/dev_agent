@@ -170,6 +170,9 @@ class Session:
         self.turn_notifications: int = 0
         self.last_notification_at: float = 0.0
         self.last_result_at: float = 0.0
+        self.last_answer_at: float = 0.0
+        self.cli_state: str | None = None
+        self.answer_open: bool = False
         self.bg_live_tasks: set[str] | None = None
         self.turn_saw_assistant: bool = False
         self.turn_stop_reasons: list[str] = []
@@ -339,6 +342,9 @@ class Session:
         self.turn_notifications = 0
         self.last_notification_at = 0.0
         self.last_result_at = 0.0
+        self.last_answer_at = 0.0
+        self.cli_state = None
+        self.answer_open = False
         self.bg_live_tasks = None
         self.turn_saw_assistant = False
         self.turn_stop_reasons = []

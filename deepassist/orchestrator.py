@@ -142,6 +142,13 @@ _TEXT_PATH = re.compile(
 # 클램프). 서브에이전트가 종료를 영영 보고하지 않는 병리적 경우에만 발동하는 안전망이다.
 _DRAIN_BUDGET_SECONDS = 1800.0   # 터미널 ResultMessage 이후 무활동 허용(초)
 
+# CLI가 `session_state_changed: running`이라고 말하는 동안 턴을 열어 두는 **무활동 상한**(초). CLI는 진행 중 턴·살아 있는
+# 서브에이전트·밀린 완료 알림이 하나라도 있으면 `running`을 유지하고 다 끝나야 `idle`을 낸다(실측 2026-11-09, CLI 2.1.310 —
+# 병렬 3개가 한꺼번에 끝나도 `idle`은 후속 답변 ResultMessage **뒤에** 온다). 이 상한은 `idle`을 끝내 내지 않는 CLI 결함에
+# 대한 안전망이다. 값은 SDK가 같은 질문("결과 뒤 running이 얼마나 이어지면 끝난 것으로 볼까")에 쓰는 기본값과 같게 둔다
+# (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` 기본 600000ms, SDK 0.2.174 `DEFAULT_RUN_END_CEILING_MS`).
+_CLI_RUNNING_IDLE_SECONDS = 600.0
+
 # [P0-B] aclose() 전에 진행 중인 **위임 왕복**을 정산할 유예(초). SDK 제너레이터를 닫으면
 # task group teardown으로 도구 handler가 취소되어, 사용자 PC에서 실행 중이던 read/bash가
 # CancelledError로 죽고 그 결과가 주인 없는 tool_result가 된다. 닫기 전에 기다려 준다.
@@ -490,6 +497,34 @@ def approval_request_payload(rid: str, tool_name: str, input_data, timeout: floa
 _AUTH_STATUSES = frozenset((401, 403))
 
 
+def _result_origin(msg) -> str:
+    """ResultMessage가 어떤 입력에서 나왔는가(`origin.kind`) — 관측용. ⚠ 검증(§11)
+
+    SDK 0.2.174 `ResultMessage.origin`: 사용자 프롬프트면 `None`, 완료 알림이 깨운 턴이면 `{"kind": "task-notification", …}`.
+    판정에 쓰지 않는다(필드가 없는 SDK에서도 같은 판정이 나와야 한다) — 로그에 "어느 알림의 결과인가"를 남길 뿐이다.
+    """
+    origin = getattr(msg, "origin", None)
+    if isinstance(origin, dict):
+        return str(origin.get("kind") or "")
+    kind = getattr(origin, "kind", None)
+    return str(kind) if kind else ""
+
+
+def _note_cli_state(session: Session, data) -> None:
+    """`system/session_state_changed` — CLI 자신의 실행 상태(`running`·`idle`·`requires_action`). ⚠ 검증(§11)
+
+    `llm/env.py`가 `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`로 받기로 한 프레임이다(SDK 0.2.174 · CLI 2.1.310 실측:
+    `data.state`). `_end_gate`의 `cli_running` 근거. 상태 문자열이 아니면 무시한다 — 모르는 형태를 `running`으로 오해해
+    턴을 붙잡지 않도록(상태 미보고와 같게 장부 판정으로 떨어진다).
+    """
+    state = data.get("state") if isinstance(data, dict) else None
+    if not isinstance(state, str) or not state:
+        return
+    if state != session.cli_state:
+        logger.debug("CLI 상태 %s → %s", session.cli_state or "-", state)
+    session.cli_state = state
+
+
 async def _relay_api_retry(session: Session, data) -> None:
     """CLI의 LLM 재시도(`system/api_retry`)를 사용자와 운영 로그에 알린다 — **오류 상태별 턴당 1회**.
 
@@ -784,6 +819,12 @@ class Orchestrator:
                         _extend_drain()
                     if rp is not None:
                         n_results += 1
+                        if saw_result and rp.get("bookkeeping"):
+                            logger.info("후속 ResultMessage %d번째는 모델 실행이 없는 빈 결과(num_turns=0, origin=%s) — "
+                                        "알림 병합의 부산물, 후속 답변으로 세지 않는다(CLI 상태=%s · 완료 알림 누적 %d건)",
+                                        n_results, rp.get("origin") or "-", session.cli_state or "미보고",
+                                        session.turn_notifications)
+                            continue
                         session.last_result_at = time.monotonic()
                         if saw_result:
                             prev = len((result_payload or {}).get("response", "") or "")
@@ -792,12 +833,14 @@ class Orchestrator:
                                             n_results, prev)
                                 continue
                             result_payload = rp
+                            session.last_answer_at = session.last_result_at
                             logger.info("후속 ResultMessage %d번째 — 최종 답변 갱신(%d자 → %d자), "
                                         "완료 알림 누적 %d건, 서브에이전트 잔여 %d개",
                                         n_results, prev, len(rp.get("response", "") or ""),
                                         session.turn_notifications, len(session.active_agents))
                             continue
                         result_payload, saw_result = rp, True
+                        session.last_answer_at = session.last_result_at
                         drain_hard_deadline = time.monotonic() + _SUBAGENT_COLLECT_MAX_SECONDS
                         _extend_drain()
                         pending = session.bridge.pending_ids
@@ -872,7 +915,7 @@ class Orchestrator:
 
         original = ((result_payload or {}).get("response", "") or "").strip()
         if session.turn_notifications:
-            model_integrated = session.last_result_at >= session.last_notification_at
+            model_integrated = session.last_answer_at >= session.last_notification_at
         else:
             model_integrated = session.turn_harvests > 0
         harvested: list[str] = []
@@ -1069,6 +1112,21 @@ class Orchestrator:
           모델이 그 알림을 읽고 쓰는 답변이 오는 중이다. 서브에이전트가 다 끝났다고 여기서 닫으면
           그 답변을 잃고 예고문만 남는다. `idle_seconds`(마지막 SDK 메시지 이후 경과)가
           `_NOTIFICATION_FOLLOWUP_SECONDS`를 넘으면 후속 턴이 없는 것으로 보고 놓아준다.
+        - `cli_running` **CLI가 아직 일이 있다고 말한다**(`session_state_changed: running`, `llm/env.py`의 opt-in).
+          CLI는 밀린 완료 알림·후속 턴·살아 있는 서브에이전트가 있으면 `idle`을 내지 않는다. 상태를 한 번이라도
+          보고한 CLI에서는 이것이 `followup`보다 우선하는 근거다 — `followup`은 "알림보다 늦은 ResultMessage가 있는가"를
+          시각으로 추정하는 **우리 장부**이고, CLI의 일을 다시 계산하는 것이라 CLI 동작이 바뀌면 틀린다. 실제로 틀렸다:
+          병렬 서브에이전트의 알림이 한꺼번에 도착하면 CLI는 알림을 한 번의 모델 호출로 묶고, 묶인 알림마다 빈
+          `ResultMessage(num_turns=0, origin=task-notification)`를 **후속 답변보다 먼저** 낸다. 그 빈 결과가
+          `last_result_at`을 밀어 `followup`이 풀렸고, `aclose()`가 막 시작한 후속 답변을 죽여 사용자는 예고문
+          ("결과가 아직 오지 않아 기다린다")만 받았다(2026-11-09 재현 3/3, `tools/harness/subagent_parallel.py`).
+          빈 결과는 이제 run()이 후속 답변으로 세지 않고(`bookkeeping`), 상태를 보고하는 CLI에서는 `idle` 전까지 연다.
+          무활동이 `_CLI_RUNNING_IDLE_SECONDS`를 넘으면 상태 신호를 믿지 않고 놓아준다(WARNING).
+          ⚠ `idle`과 마지막 ResultMessage의 순서는 가정하지 않는다 — 실측(CLI 2.1.310)은 결과 **뒤**지만 SDK 소스는 "결과
+          직전에 보내는 호스트도 있다"고 적는다. 그래서 `idle`이어도 메인 AssistantMessage 뒤 그 ResultMessage가 아직
+          없으면(`answer_open`) `followup`으로 기다린다 — 그대로 닫으면 최종 답변 프레임을 버린다.
+        상태를 보고하지 않는 CLI(`cli_state is None`)는 종전대로 `followup`으로 판정한다. `idle`인데 장부에 서브에이전트가
+        남아 있으면 장부를 따른다(그 항목은 `reconcile_missing_agents`가 마감한다 — 알림 누락의 관측을 잃지 않으려고).
         drain 예산(무활동 창·절대 상한)은 run() 루프가 관리한다. 종료 알림을 놓친 항목은
         `background_tasks_changed` 대조로 유예 뒤 마감한다(reconcile_missing_agents).
         """
@@ -1078,6 +1136,18 @@ class Orchestrator:
             await reconcile_missing_agents(session)
             if session.active_agents:
                 return "agents"
+        if session.cli_state is not None:
+            if session.cli_state == "idle":
+                if session.answer_open and idle_seconds < _NOTIFICATION_FOLLOWUP_SECONDS:
+                    return "followup"
+                return None
+            if idle_seconds < _CLI_RUNNING_IDLE_SECONDS:
+                return "cli_running"
+            logger.warning("CLI가 %s 상태인데 무활동 %.0fs — idle을 끝내 보고하지 않아 상태 신호를 믿지 않고 턴을 닫는다"
+                           "(완료 알림 %d건 · 마지막 알림 뒤 답변 %s, §11)", session.cli_state, idle_seconds,
+                           session.turn_notifications,
+                           "있음" if session.last_answer_at >= session.last_notification_at else "없음")
+            return None
         if (session.last_notification_at > session.last_result_at
                 and idle_seconds < _NOTIFICATION_FOLLOWUP_SECONDS):
             return "followup"
@@ -1150,6 +1220,7 @@ class Orchestrator:
                 await emit_subagent_progress(session, parent, blocks)
                 return None
             session.turn_saw_assistant = True
+            session.answer_open = True
             text_seq = 0
             for block in blocks:
                 bname = type(block).__name__
@@ -1181,6 +1252,7 @@ class Orchestrator:
             if parent:
                 logger.debug("서브에이전트 ResultMessage(parent=%s) — 메인 종료 아님, 무시", parent)
                 return None
+            session.answer_open = False
             if session.active_agents:
                 logger.info("ResultMessage 수신 시점에 서브에이전트 %d개 진행 중 — 완료 알림까지 "
                             "턴 종료 보류: %s", len(session.active_agents),
@@ -1233,10 +1305,14 @@ class Orchestrator:
                 metrics["usage"] = usage
             if num_turns is not None:
                 metrics["num_turns"] = num_turns
+            failed = bool(is_error or (subtype is not None and subtype != "success"))
+            response = getattr(msg, "result", "") or ""
             return {
-                "response": getattr(msg, "result", "") or "",
+                "response": response,
                 "metrics": metrics,
-                "failed": bool(is_error or (subtype is not None and subtype != "success")),
+                "failed": failed,
+                "bookkeeping": bool(not failed and num_turns == 0 and not str(response).strip()),
+                "origin": _result_origin(msg),
             }
 
         subtype = getattr(msg, "subtype", None)
@@ -1260,6 +1336,9 @@ class Orchestrator:
             return None
 
         if name == "SystemMessage":
+            if subtype == "session_state_changed":
+                _note_cli_state(session, getattr(msg, "data", None))
+                return None
             if subtype == "init" and not session.turn_logged_cli_skills:
                 session.turn_logged_cli_skills = True
                 data = getattr(msg, "data", None)

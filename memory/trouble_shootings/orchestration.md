@@ -6,6 +6,7 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-11-09 | [병렬 서브에이전트가 한꺼번에 끝나면 예고문으로 턴 종료 — CLI가 알림을 묶으며 낸 빈 ResultMessage를 후속 답변으로 셌다](#병렬-서브에이전트가-한꺼번에-끝나면-예고문으로-턴-종료--cli가-알림을-묶으며-낸-빈-resultmessage를-후속-답변으로-셌다) | 해결 (빈 결과 제외 · CLI 실행 상태를 게이트 1차 근거로 · ack 접두) · 실 CLI 하네스(수정 전 coalesced 0/5 · early 0/2 · failed 0/2 · 동시 3명 0/6 → 수정 후 8 시나리오 64/64) · 음성 대조 · ⚠ 운영 GLM 미측정 |
 | 2026-11-05 | [수정 파일을 되돌려도 모델은 몰랐다 — 클라가 보내는 `user_reject_change`를 서버가 받은 적이 없다](#수정-파일을-되돌려도-모델은-몰랐다--클라가-보내는-user_reject_change를-서버가-받은-적이-없다) | 해결·`1.2.7` |
 | 2026-11-04 | [LLM이 401·429·5xx를 주면 턴이 약 3분 아무 표시 없이 돌았다 — CLI 재시도(api_retry)를 중계하지 않았다](#llm이-4014295xx를-주면-턴이-약-3분-아무-표시-없이-돌았다--cli-재시도api_retry를-중계하지-않았다) | 해결 (`_relay_api_retry` — 표시만, 재시도 정책은 CLI 그대로) · 실서버 하네스 · 음성 대조 |
 | 2026-10-26 | [대화 첫 1~2턴에 도구 없이 예고만 하고 종료 — CLI 2.1.304+가 MCP 도구를 지연 로딩(ToolSearch)해 첫 요청에 우리 도구가 없었다](#대화-첫-12턴에-도구-없이-예고만-하고-종료--cli-21304가-mcp-도구를-지연-로딩toolsearch해-첫-요청에-우리-도구가-없었다) | 해결 (`ENABLE_TOOL_SEARCH=false` · init 경고 · 하네스 · SDK·CLI 고정) · 운영 하네스 PASS · ⚠ 운영 GLM 첫 턴 불량률 미측정 |
@@ -46,6 +47,74 @@
 | 2026-07-29 | [백그라운드 서브에이전트 오인 + 위임 왕복 강제 취소(CancelledError)](#백그라운드-서브에이전트-오인--위임-왕복-강제-취소cancellederror) | P0-B/P1/P2 해결 · ⚠ **P0-A·P0-C는 오답**(위 항목에서 정정) |
 | 2026-07-28 | [서브에이전트를 스폰하고 턴이 조기 종료됨](#서브에이전트를-스폰하고-턴이-조기-종료됨) | 해결·커밋 `b0c50a9` |
 | 2026-07-26 | [모델 조기 `success` 종료 (GLM-5.2)](#모델-조기-success-종료-glm-52) | ⚠ **재해석 필요** — “모델 행동”으로 종결했으나 서브에이전트 ack 오인이 원인이었을 수 있다 |
+
+---
+
+## 병렬 서브에이전트가 한꺼번에 끝나면 예고문으로 턴 종료 — CLI가 알림을 묶으며 낸 빈 ResultMessage를 후속 답변으로 셌다
+- **날짜** 2026-11-09 · **선행** 2026-09-16 · 2026-10-05 항목(아래) · 테스트 `tests/test_cli_session_state.py` · `tests/test_subagent_ack_detection.py` ·
+  하네스 `tools/harness/subagent_parallel.py`
+- 관련: `orchestrator.run` · `_end_gate` · `_note_cli_state` · `_result_origin` · `llm/env.build_agent_env` · `ws/session.py`(`cli_state`·`last_answer_at`·`answer_open`) ·
+  `turn_summary` · `subagent.is_background_ack`(`_BG_ACK_PREFIXES`)
+
+### 증상
+큰 파일을 병렬 서브에이전트로 나눠 처리하던 턴이 "서브에이전트의 결과가 아직 오지 않아, 완료를 기다리는 중입니다."로 내용을 정리하고 끝났다.
+사용자가 "위 내용을 확인해줘"라고 하자 모델은 "서브에이전트가 더 이상 실행 목록에 없습니다(완료 알림 없이 종료된 것으로 보임)"라며
+남은 대조 항목을 직접 grep으로 다시 했다 — 서브에이전트가 해 둔 일이 버려지고 같은 일을 두 번 했다.
+
+### 재현 (실 서버 · SDK 0.2.174 · CLI 2.1.310 · 각본 가짜 LLM · 가짜 클라)
+- SDK `query()`를 직접 돌려 스트림을 떴다. 같은 길이의 백그라운드 `Agent` 3개가 거의 동시에 끝나면 CLI는 완료 알림 3건을 **한 번의 모델
+  호출로 묶고**, 묶인 알림마다 **빈 `ResultMessage(num_turns=0, result="", origin={"kind": "task-notification"}, terminal_reason=None)`를
+  후속 답변보다 먼저** 낸다(3건 → 빈 결과 2 + 실제 답변 1). 따로 끝나면(5·10·15s) 빈 결과는 없다 — **간헐적인 이유**다. 큰 파일을 같은
+  크기로 나누는 작업은 정확히 "한꺼번에 끝나는" 경우다.
+- 실서버(`python -m deepassist.main`)로 같은 각본: 수정 전 `coalesced` **0/5**(최종 답변 = 예고문), 3명 동시 **0/6**, 서브에이전트가 메인의
+  예고문보다 먼저 끝나는 `early` **0/2**, 하나가 빨리 실패하고 나머지가 함께 끝나는 `failed` **0/2**. 따로 끝나는 `staggered`는 2/2 통과.
+  `DEEPASSIST_STEER=0`(문자열 프롬프트 경로)도 같다.
+- 서버 로그의 지문: `후속 ResultMessage 2번째가 오류·빈 응답 — 직전 답변(36자) 유지` 직후 `메시지 루프 종료 — 사유=gate_clear`, 그리고 가짜
+  LLM에는 그 28ms 뒤 메인의 후속 호출이 도착했다(= 시작하자마자 `aclose()`로 죽었다). 턴 요약은 "모델이 알림 뒤 답변을 **갱신했다**"로
+  거짓 기록했다.
+
+### 원인 (한 문장)
+`run()`이 알림 병합의 부산물인 빈 `ResultMessage(num_turns=0)`에도 `session.last_result_at`을 찍어, `_end_gate`의 `followup`("마지막 알림보다
+늦은 결과가 있는가")이 실제 후속 답변 전에 풀렸고, 루프가 끝나 `aclose()`가 막 시작한 후속 답변과 CLI를 함께 죽였다.
+
+더 깊은 원인: `followup`은 **CLI가 아직 일이 있는가를 우리가 시각으로 추정하는 장부**였다(루트 CLAUDE.md "중복 제어 금지"의 회색지대). CLI는
+같은 사실을 `system/session_state_changed`(`running`/`idle`)로 알고 있었고 SDK도 그것으로 stdin 종료를 판정하지만(0.2.174 `Query._read_messages`),
+그 프레임은 `sdk_host_only`로 우리에게 숨겨져 있었다. `early`(알림이 예고문보다 먼저 옴)는 장부로는 **원리적으로** 가릴 수 없다 — 예고문이
+알림 뒤의 결과로 보인다.
+
+다음 턴의 "실행 목록에 없다"는 결과다 — CLI 프로세스가 닫혀 알림이 모델에 닿지 못했고, resume한 새 CLI에는 그 에이전트가 없다.
+
+### 해결 (근본 원인 제거 — 회피 아님)
+1. **빈 결과는 후속 답변이 아니다** — `_translate`가 `bookkeeping`(성공 · `num_turns == 0` · 본문 없음)을 표시하고 `run()`이 터미널 이후의 그런
+   결과는 `last_result_at`을 건드리지 않고 INFO로만 남긴다(`origin` 함께). 상태 신호가 없는 CLI에서도 `coalesced`를 고친다.
+2. **CLI 자신의 실행 상태를 게이트의 1차 근거로** — `build_agent_env`가 `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`을 싣고 `_note_cli_state`가
+   `session.cli_state`를 채운다. `_end_gate`: `pending` → `agents`(장부) → 상태가 보고됐으면 `running`인 동안 `cli_running`(무활동 상한
+   `_CLI_RUNNING_IDLE_SECONDS` 600s = SDK 기본 run-end ceiling, 넘으면 WARNING 후 해제) · `idle`이면 해제 → 상태 미보고면 종전 `followup`.
+   `idle`이 최종 결과보다 먼저 오는 순서(SDK 소스가 언급)에서도 결과를 버리지 않도록, 메인 AssistantMessage 뒤 ResultMessage가 아직이면
+   (`answer_open`) `followup`으로 기다린다. 실측: 병렬 3개가 한꺼번에 끝나도 `idle`은 실제 후속 답변 **뒤**에 온다.
+3. **"반영했다"는 답변으로만 판정** — `session.last_answer_at`(채택된 답변 시각)을 따로 두고 `run()`의 `model_integrated`와 `turn_summary`가 그것을
+   본다. 알림 뒤 후속 답변이 **오류**로 끝나면 종전엔 "반영함"으로 세어 서버 수집분(알림 summary)을 버리고 예고문 + 오류만 나갔다.
+4. **ack 문구 판정 복구** — CLI 2.1.310의 스폰 ack는 1044자라 `_BG_ACK_MAX_CHARS`(400)에 걸려 문구 판정이 한 번도 맞지 않았다(task_started
+   바인딩 하나에 기대고 있었다). CLI 고정 접두 `_BG_ACK_PREFIXES`("async agent launched")로 시작하면 길이와 무관하게 ack.
+
+두 층(1·2)은 각각 단독으로 `coalesced`를 고친다(층 하나씩 끈 실측). `early`는 2가 있어야만 고쳐진다.
+
+### 검증
+- **하네스**(`tools/harness/subagent_parallel.py`, 실 서버·실 CLI): 수정 뒤 전체 8 시나리오(coalesced · staggered · early · failed · foreground ·
+  stop · resume · multi) 통과, `coalesced`·`early`·`multi` 3회 반복 통과, `DEEPASSIST_STEER=0` 통과. 중지는 즉시 `agent_complete` 1회 · CLI 자식 0 ·
+  기록 회수.
+- **음성 대조**: 수정 전 `deepassist/`로 같은 하네스 — coalesced 0/2 · early 0/2 · failed 0/2 · multi 0/6. 새 단위 테스트 16+1건 중 행동 테스트
+  (coalesced 무상태 · early · 오류 후속 · 1044자 ack)가 수정 전 코드에서 실패. `answer_open` 가드만 끄면 `idle` 선행 테스트가 실패.
+- 전체 `pytest` 통과. `tools/harness/server_stability.py`로 일반 턴 회귀(지연·누수) 확인 — 결과는 커밋 `검증` 절.
+- ⚠ **미확인**: 운영 GLM(vLLM)에서의 불량률 — 각본 LLM은 응답이 즉시라 "후속 답변이 길게 생성되는 동안"의 상태 프레임 순서는 실측하지 못했다.
+  모델이 첫 토큰 전 180s 넘게 침묵하는 경우는 상태 미보고 CLI에서만 문제다(`followup` 상한). 실제 VSCode 클라 end-to-end 미실시.
+
+### 교훈 (재발 방지)
+- **CLI가 이미 아는 사실을 시각으로 추정하지 마라.** "알림보다 늦은 결과가 있는가"는 CLI 내부의 큐를 우리가 다시 계산한 것이고, CLI가
+  큐를 묶는 방식을 바꾸자 틀렸다. CLI가 내는 상태 신호가 있으면 그것을 받는다 — SDK가 숨기면 opt-in 노브를 찾는다.
+- **"한 결과 = 한 답변"은 계약이 아니다.** ResultMessage는 CLI 명령 큐의 항목 하나가 끝났다는 뜻이고, 모델이 돌았는지는 `num_turns`가 말한다.
+- **SDK를 올릴 때 이 하네스를 돌린다** — 이번 결함은 CLI 동작 변화(알림 병합)로 생겼고 단위 테스트는 손으로 만든 옛 순서만 재생했다.
+  `tools/harness/subagent_parallel.py`를 SDK 고정 버전 상향 절차의 하네스 세트에 넣었다.
 
 ---
 

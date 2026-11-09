@@ -137,6 +137,12 @@ _SUBAGENT_ACK_SECONDS = 1.0
 _BG_ACK_HINTS = ("async agent launched", "agent launched successfully",
                  "you will be notified", "started in background")
 _BG_ACK_MAX_CHARS = 400
+# CLI가 ack 본문의 **맨 앞**에 두는 고정 문장. 이것으로 시작하면 길이와 무관하게 ack다.
+# ⚠ CLI 2.1.310(SDK 0.2.174)의 ack는 1044자다 — "Async agent launched successfully. (This tool result is internal
+#   metadata …)" 뒤에 agentId·output_file·주의 문단이 붙어 `_BG_ACK_MAX_CHARS`를 넘으므로 위 문구 판정(②)이
+#   **한 번도 맞지 않았다**(2026-11-09 실측, `tools/harness/subagent_parallel.py`). 그 사이 ack 판정은 ①(task_started
+#   바인딩) 하나에 기대고 있었다. 접두는 서브에이전트의 진짜 보고가 시작할 수 없는 CLI 고유 문장만 둔다.
+_BG_ACK_PREFIXES = ("async agent launched",)
 
 # (폐기 2026-09-16) 옛 "서버 수집 모드"의 무활동 창. 터미널 ResultMessage 뒤에 오는 ResultMessage를
 # "서브에이전트 산출물"로 보고 모으던 경로였는데, 실측(CLI 2.1.272)으로 그것은 **완료 알림에 깨어난
@@ -211,8 +217,8 @@ def is_background_ack(info: dict, result_block, dur: float) -> bool:
     ① `task_started`가 이 호출을 **백그라운드** 태스크로 묶어 두었다(`task_id`·`background`) —
        완료는 그 태스크의 알림으로 온다. ⚠ `background=False`(포그라운드 태스크)는 제외한다 —
        동기 실행의 진짜 완료 ToolResult를 ack로 오판하면 그 에이전트가 영원히 살아 있게 된다.
-    ② 본문이 **짧고**(`_BG_ACK_MAX_CHARS`) CLI의 스폰 확인 문구(`_BG_ACK_HINTS`)를 담았다 — 긴 본문은
-       일반 어구가 우연히 섞인 진짜 보고일 수 있어 보지 않는다.
+    ② 본문이 CLI 고유 접두(`_BG_ACK_PREFIXES`)로 **시작**하거나, **짧고**(`_BG_ACK_MAX_CHARS`) CLI의 스폰 확인
+       문구(`_BG_ACK_HINTS`)를 담았다 — 접두가 없는 긴 본문은 일반 어구가 우연히 섞인 진짜 보고일 수 있어 보지 않는다.
     ③ 소요시간이 `_SUBAGENT_ACK_SECONDS` 미만이다(종전 판정 — ①②가 없는 옛 CLI용 폴백).
     실패(is_error)는 어느 경우에도 ack가 아니다.
     """
@@ -221,6 +227,8 @@ def is_background_ack(info: dict, result_block, dur: float) -> bool:
     if info.get("task_id") and info.get("background"):
         return True
     text = _stringify_tool_result(getattr(result_block, "content", None)).lower()
+    if text.startswith(_BG_ACK_PREFIXES):
+        return True
     if text and len(text) <= _BG_ACK_MAX_CHARS and any(h in text for h in _BG_ACK_HINTS):
         return True
     return dur < _SUBAGENT_ACK_SECONDS

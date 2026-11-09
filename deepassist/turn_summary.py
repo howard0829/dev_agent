@@ -164,7 +164,7 @@ def log_turn_summary(session: Session, result_payload: dict | None,
             steer_note(session),
             " · 중지됨" if stopped else "")
     if n_spawned and session.turn_notifications and not stopped:
-        integrated = session.last_result_at >= session.last_notification_at
+        integrated = session.last_answer_at >= session.last_notification_at
         (logger.info if integrated else logger.warning)(
             "서브에이전트 %d개 · 완료 알림 %d건 — 모델이 알림 뒤 답변을 %s(서버수집 %d건%s)",
             n_spawned, session.turn_notifications,

@@ -25,6 +25,11 @@
   그러면 `agent_complete`·`Session.release()`가 CLI 종료보다 먼저 돌아 회수 뒤 기록 파일이 되살아난다(2026-10-23). transport를 직접 만들어 닫는 안은
   SDK의 옵션 조정(`_configure_can_use_tool`)이 빠져 승인 게이트가 깨지므로 기각. `tests/test_sdk_query_close.py`의 특성 테스트가 실패하면 SDK가 고친 것.
   ⚠ **스폰 ack 판정은 `subagent.is_background_ack` 한 곳**(task_started 바인딩·CLI 문구·소요시간 중 하나) — 시간 임계만 보던 시절엔 부하로 ack가 늦으면 완료로 세어 게이트가 풀렸다.
+  ⚠ **턴을 닫아도 되는지는 CLI가 안다** — `_end_gate`는 `pending`·`agents`(장부) 다음에 CLI 실행 상태(`session.cli_state`, `system/session_state_changed`)를 본다:
+  `running`이면 연다 · `idle`이면 닫는다(단 메인 답변의 ResultMessage가 아직이면 `answer_open`으로 기다린다). 시각으로 추정하는 `followup`은 상태를 보고하지 않는
+  CLI의 폴백일 뿐이다. 터미널 이후의 빈 `ResultMessage(num_turns=0)`(`bookkeeping` — CLI가 병렬 알림을 묶을 때 낸다)는 후속 답변으로 세지 않고, "알림을 반영했다"는
+  `last_answer_at`(채택한 답변)으로만 판정한다. 그 빈 결과를 답변으로 센 것이 병렬 서브에이전트 턴이 예고문으로 끝난 원인이다(2026-11-09). `llm/env.py`의
+  `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`을 빼지 말 것 — SDK는 그 프레임을 우리에게 숨긴다. 고정: `tests/test_cli_session_state.py` · 실측 `tools/harness/subagent_parallel.py`.
 - `subagent.py` · `turn_summary.py` · `transcript.py` · `env_notes.py` — 서브에이전트(상수 + 라이프사이클 관측) / 턴 종료 요약과 barren 판정 / 트랜스크립트 jsonl
   폴백 회수 / 모델에게 줄 환경 안내. ⚠ `subagent.py`의 라이프사이클 함수는 **관측과 표시만** 한다(스폰 여부·종료 시점은 SDK/모델이 정한다). ⚠ `subagent.py`의 식별자는
   **밑줄 접두사 유지** — 문서·`.env.sample`·트러블슈팅이 그 이름을 키로 참조한다. ⚠ 트랜스크립트 폴백이 보강으로 알아낸 서브에이전트 sid는 **회수 대상(`sdk_session_ids`)에도
@@ -47,7 +52,7 @@
   `_build_options`가 `cli_path`로 넘긴다(없으면 SDK가 PATH의 자동 업데이트 `claude`로 넘어간다 — 기동 ERROR · `/api/health` `cli.bundled=false`).
   실제로 돈 CLI는 턴마다 "CLI init — CLI <버전>" INFO에 남는다. 되돌리면 안 되는 것: 하한(`>=`)으로 풀지 말 것 · `cli_path`를 빼지 말 것 —
   CLI 2.1.304+의 MCP 도구 지연 로딩이 배포 없이 들어와 첫 턴이 도구 0으로 끝났다(2026-10-26, `memory/trouble_shootings/orchestration.md`).
-  **올리는 절차**(한 커밋): 고정 버전을 바꾼다 → `python tools/harness/tool_search_probe.py` · `skills_phase0.py` · `steer_phase0.py` →
+  **올리는 절차**(한 커밋): 고정 버전을 바꾼다 → `python tools/harness/tool_search_probe.py` · `skills_phase0.py` · `steer_phase0.py` · `subagent_parallel.py` →
   운영 GLM에서 `tools/harness/first_turn_ab.js`로 첫 턴 비교 → 결과를 커밋 `검증`에. SDK↔CLI 짝은 패키지의 `_cli_version.py`
   (0.2.160=2.1.283 · 0.2.165=2.1.294 · 0.2.173=2.1.309 · 0.2.174=2.1.310). 고정: `tests/test_sdk_cli.py` · `tests/test_sdk_version_gate.py`.
 - `skills.py` — **운영자 기본 스킬 카탈로그 SSOT**(ADR-0014 · `docs/design/skills-ui.html`): 폴더 스캔·점검 등급·`SkillCatalog`(`app.state` 소유, 불변 스냅샷 교체)·`build_catalog`·
@@ -169,6 +174,7 @@
 **⑤ 자격증명 조립**(`ANTHROPIC_BASE_URL`·`DEEPASSIST_LITELLM_KEY`·`DEEPASSIST_AUTH_MODE`) — `build_agent_env()`가 유일한 출처. ⚠ `DEEPASSIST_LITELLM_KEY`는 **문서 RAG의 임베딩·리랭커 폴백 키**다
 (`tools/knowledge.py` `_rag_api_key` — 패널 키가 있으면 그 키, 없으면 이 값, ADR-0016; 비면 `dummy`가 나가 임베딩 401로 보인다). ⚠ `byok`(기본)는 **리포 밖 LiteLLM `config.yaml`을 전제**(샘플 `litellm.config.sample.yaml`) — 깨지면 **"연결 테스트는 통과하는데
 에이전트만 인증 실패"**(테스트는 프로바이더를 직접, 실행만 LiteLLM을 지나 **두 경로가 겹치지 않는다**, `memory/trouble_shootings/core-infra.md`).
+⚠ `build_agent_env`는 `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`도 언제나 싣는다 — 종료 게이트의 CLI 상태 신호다(위 `orchestrator.py` 항목, 빼면 병렬 서브에이전트 턴이 예고문으로 끝난다).
 ⚠ `build_agent_env`는 `ENABLE_TOOL_SEARCH=false`를 언제나 싣는다 — 빼면 CLI 2.1.304+가 MCP 도구(= 우리 워크스페이스 도구 전부)를 지연 로딩해 대화 첫 턴에 도구 0으로 끝난다(2026-10-26). CLI를 올리면 `tools/harness/tool_search_probe.py`.
 ⚠ `run()`의 "query 시작" INFO 한 줄(`redact_env(options.env)`·인증 모드)은 **에이전트가 실제로 어디로 나갔는가의 유일한 관측 지점** — env 주입 어긋남(2026-08-01 `settings.json`
 덮어쓰기)은 테스트로 잡히지 않는다. 지우거나 DEBUG로 내리지 말 것. 자격증명은 `redact_env`로 마스킹 — 원문 로깅 금지.

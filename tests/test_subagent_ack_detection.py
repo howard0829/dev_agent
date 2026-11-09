@@ -37,6 +37,19 @@ _spec.loader.exec_module(F)
 
 ACK_TEXT = "Async agent launched successfully. You will be notified when it completes."
 LATE = 1.2            # 임계(1.0s)를 넘긴 ack 도착 — 재현 조건
+CLI_2_1_310_ACK = (
+    "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, "
+    "including the agentId below, into a user-facing reply.)\n"
+    "agentId: a6d46ebfadc1e36cc (internal ID - do not mention to user. Use SendMessage with to: 'a6d46ebfadc1e36cc', "
+    "summary: '<5-10 word recap>' to continue this agent.)\n"
+    "The agent is working in the background. You will be notified automatically when it completes. You know nothing "
+    "about its results until that notification arrives — do not report, assume, or predict them; continue other work "
+    "or respond to the user in the meantime.\n"
+    "Do not duplicate this agent's work — avoid working with the same files or topics it is using.\n"
+    "output_file: /tmp/claude-0/-proj/75b8d96c-3637-52c2-99a8-312b4b461fcd/tasks/a6d46ebfadc1e36cc.output\n"
+    "Do NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will "
+    "overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion "
+    "notification.")
 
 
 def _spawn(session, orc):
@@ -77,6 +90,20 @@ class TestLateAck:
             await _result(s, orc, ACK_TEXT)
         asyncio.run(go())
         assert "t1" in s.active_agents and s.turn_agents == {}
+
+    def test_current_cli_long_ack_without_task_started(self):
+        """② CLI 2.1.310의 ack는 1044자다(2026-11-09 실측) — 고정 접두로 시작하면 길이 상한과 무관하게 ack.
+        수정 전에는 `_BG_ACK_MAX_CHARS`(400)에 걸려 문구 판정이 한 번도 맞지 않았고, ack가 늦고 task_started가 없으면
+        done으로 세어 ack 문구를 산출물로 저장했다."""
+        s, orc = F._session(), Orchestrator()
+
+        async def go():
+            await _spawn(s, orc)
+            _late(s)
+            await _result(s, orc, [{"type": "text", "text": CLI_2_1_310_ACK}])
+        asyncio.run(go())
+        assert len(CLI_2_1_310_ACK) > 400
+        assert "t1" in s.active_agents and s.turn_agents == {} and s.collected_outputs == []
 
     def test_legacy_phrase_started_in_background(self):
         s, orc = F._session(), Orchestrator()
