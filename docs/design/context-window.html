@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>컨텍스트 한도 설계안</title>
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480; --accent-2:#B27C22;
+    --delegate:#2E7D95; --delegate-bg:#E4F0F4;
+    --server:#3E7A54; --server-bg:#E7F1E9;
+    --off:#9AA6B2; --off-bg:#ECEFF2;
+    --paper:#F3F6F8; --paper-line:#DAE3EA; --paper-ink:#16202B;
+    --code-bg:#EEF2F6;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:1080px; --prose:70ch;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+      --delegate:#57B0CB; --delegate-bg:#12303B;
+      --server:#68B584; --server-bg:#153026;
+      --off:#5E6E7C; --off-bg:#1B2530;
+      --code-bg:#101821;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="light"]{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480; --accent-2:#B27C22;
+    --delegate:#2E7D95; --delegate-bg:#E4F0F4;
+    --server:#3E7A54; --server-bg:#E7F1E9;
+    --off:#9AA6B2; --off-bg:#ECEFF2; --code-bg:#EEF2F6;
+  }
+  :root[data-theme="dark"]{
+    --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+    --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+    --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+    --delegate:#57B0CB; --delegate-bg:#12303B;
+    --server:#68B584; --server-bg:#153026;
+    --off:#5E6E7C; --off-bg:#1B2530; --code-bg:#101821;
+  }
+
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);
+    line-height:1.6;-webkit-font-smoothing:antialiased;margin:0}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:clamp(1.2rem,4vw,3rem) clamp(1rem,4vw,2.4rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  ::selection{background:var(--accent);color:var(--surface)}
+
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.6rem;margin-bottom:2.4rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.9rem,4.4vw,2.9rem);line-height:1.08;margin:.5rem 0 .4rem;letter-spacing:-.01em;text-wrap:balance;font-weight:700}
+  .lede{color:var(--muted);max-width:64ch;font-size:1.02rem;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.03em;padding:.28rem .6rem;border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1rem 1.2rem;margin-bottom:2.6rem;box-shadow:var(--shadow)}
+  nav.toc .kick{margin-bottom:.6rem;display:block}
+  nav.toc ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.35rem .9rem}
+  nav.toc li{font-size:.9rem}
+  nav.toc a{display:flex;gap:.55rem;text-decoration:none;color:var(--text);padding:.2rem 0}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.4em}
+
+  section{margin:0 0 3rem;scroll-margin-top:1.2rem}
+  section>.kick{display:block;margin-bottom:.35rem}
+  h2{font-size:clamp(1.3rem,2.6vw,1.7rem);margin:.1rem 0 1rem;letter-spacing:-.01em;font-weight:700;text-wrap:balance}
+  h3{font-size:1.02rem;margin:1.4rem 0 .5rem;font-weight:650}
+  p{max-width:var(--prose)}
+  .muted{color:var(--muted)}
+  strong{font-weight:650}
+  code{font-family:var(--font-mono);font-size:.86em;background:var(--code-bg);border:1px solid var(--border);border-radius:5px;padding:.06em .38em}
+
+  .tablewrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;margin:1.1rem 0;box-shadow:var(--shadow)}
+  table{border-collapse:collapse;width:100%;font-size:.9rem;background:var(--surface);min-width:560px}
+  th,td{text-align:left;padding:.65rem .85rem;border-bottom:1px solid var(--border);vertical-align:top}
+  thead th{background:var(--surface-2);font-family:var(--font-mono);font-size:.72rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;white-space:nowrap}
+  tbody tr:last-child td{border-bottom:none}
+  td code{white-space:nowrap}
+
+  .chip{display:inline-flex;align-items:center;gap:.35rem;font-family:var(--font-mono);font-size:.72rem;letter-spacing:.02em;padding:.16rem .5rem;border-radius:999px;font-weight:600;white-space:nowrap;border:1px solid transparent}
+  .chip::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:currentColor;opacity:.9}
+  .chip.delegate{color:var(--delegate);background:var(--delegate-bg);border-color:color-mix(in srgb,var(--delegate) 30%,transparent)}
+  .chip.server{color:var(--server);background:var(--server-bg);border-color:color-mix(in srgb,var(--server) 30%,transparent)}
+  .chip.off{color:var(--off);background:var(--off-bg);border-color:color-mix(in srgb,var(--off) 34%,transparent)}
+  .chip.drop{color:var(--accent-2);background:color-mix(in srgb,var(--accent-2) 14%,transparent);border-color:color-mix(in srgb,var(--accent-2) 32%,transparent)}
+  .chip.new{color:var(--accent);background:var(--delegate-bg);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
+
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:1rem;margin:1.2rem 0}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1.1rem 1.15rem;box-shadow:var(--shadow)}
+  .card .lbl{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  .card h3{margin:.35rem 0 .5rem;font-size:1.05rem}
+  .card p{font-size:.88rem;color:var(--muted);margin:0}
+  .card ul{margin:.5rem 0 0;padding-left:1.05rem;font-size:.86rem;color:var(--muted)}
+  .card li{margin:.2rem 0}
+
+  .steps{list-style:none;counter-reset:s;margin:1.2rem 0;padding:0;display:grid;gap:.7rem}
+  .steps li{counter-increment:s;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:.85rem 1rem .85rem 3.2rem;position:relative;box-shadow:var(--shadow);font-size:.92rem}
+  .steps li::before{content:counter(s,decimal-leading-zero);position:absolute;left:1rem;top:.85rem;font-family:var(--font-mono);font-size:.82rem;font-weight:700;color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 40%,transparent);border-radius:7px;width:1.7rem;height:1.7rem;display:grid;place-items:center;background:var(--delegate-bg)}
+  .steps b{font-weight:650}
+  .steps .sub{display:block;color:var(--muted);font-size:.84rem;margin-top:.2rem}
+
+  .callout{border:1px solid var(--border);border-left:3px solid var(--accent);background:var(--surface);border-radius:0 12px 12px 0;padding:.9rem 1.1rem;margin:1rem 0;box-shadow:var(--shadow)}
+  .callout.warn{border-left-color:var(--accent-2)}
+  .callout .ct{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:700;margin:0 0 .3rem}
+  .callout.warn .ct{color:var(--accent-2)}
+  .callout p{margin:0;font-size:.9rem;color:var(--text);max-width:none}
+
+  pre.code{background:var(--code-bg);border:1px solid var(--border);border-radius:12px;padding:1rem 1.1rem;overflow-x:auto;font-family:var(--font-mono);font-size:.82rem;line-height:1.55;margin:1.1rem 0;box-shadow:var(--shadow)}
+  pre.code .c{color:var(--faint)}
+  pre.code .k{color:var(--accent-2)}
+  pre.code .s{color:var(--accent)}
+
+  ul.plain{padding-left:1.15rem}
+  ul.plain li{margin:.3rem 0;max-width:var(--prose)}
+
+  /* flow diagram (offline, no mermaid) */
+  .flow{border:1px solid var(--border);border-radius:14px;background:var(--paper);
+    background-image:linear-gradient(var(--paper-line) 1px,transparent 1px),linear-gradient(90deg,var(--paper-line) 1px,transparent 1px);
+    background-size:22px 22px;background-position:-1px -1px;
+    padding:1.3rem 1.1rem;margin:1.2rem 0;overflow-x:auto;box-shadow:var(--shadow)}
+  .flow .row{display:flex;align-items:stretch;gap:.5rem;min-width:640px;flex-wrap:nowrap}
+  .flow .node{flex:1;background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:.7rem .8rem;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:.25rem}
+  .flow .node .who{font-family:var(--font-mono);font-size:.66rem;letter-spacing:.06em;text-transform:uppercase;font-weight:700}
+  .flow .node .what{font-size:.82rem;color:var(--text)}
+  .flow .node small{color:var(--muted);font-size:.74rem}
+  .flow .node.srv{border-top:3px solid var(--server)} .flow .node.srv .who{color:var(--server)}
+  .flow .node.cli{border-top:3px solid var(--delegate)} .flow .node.cli .who{color:var(--delegate)}
+  .flow .node.net{border-top:3px solid var(--accent-2)} .flow .node.net .who{color:var(--accent-2)}
+  .flow .arrow{align-self:center;font-family:var(--font-mono);color:var(--faint);font-size:1.1rem;padding:0 .1rem;flex:0 0 auto}
+  .cap{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.04em;color:var(--faint);text-transform:uppercase;margin:.4rem 0 0}
+
+  footer{border-top:1px solid var(--border);margin-top:2rem;padding-top:1.3rem;color:var(--faint);font-size:.82rem;font-family:var(--font-mono)}
+  a.anchor{color:inherit;text-decoration:none}
+  a.anchor:hover{color:var(--accent)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+  @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <span class="kick">Feature Design · Proposal · 초판 2026-11-09</span>
+    <h1>컨텍스트 한도 — 서빙 길이를 .env에서 읽어 CLI 자동 압축에 반영한다</h1>
+    <p class="lede">대화가 서빙 한도를 넘으면 지금은 오류로 턴이 끝나고, 같은 대화는 이후 매 턴 같은 자리에서 다시 실패한다. 압축은 CLI가 이미 할 줄 안다. 막힌 곳은 세 군데다 — CLI가 서빙 길이를 모른다(200k 가정), CLI가 vLLM의 초과 오류를 알아보지 못한다, 압축이 일어나도 사용자는 모른다. 이 문서는 첫째를 프로바이더별 <code>.env</code> 노브로(A), 둘째를 LiteLLM 콜백으로(B), 셋째를 기존 <code>status_update</code> 중계로(C) 푼다. 서버가 히스토리를 자르거나 압축을 다시 구현하지 않는다.</p>
+    <div class="meta">
+      <span class="tag"><b>범위</b> · 서버(<code>deepassist/</code>) + 리포 밖 LiteLLM 설정</span>
+      <span class="tag"><b>대조 기준</b> · <code>main</code> 55d0929 (서버·클라 v1.2.8)</span>
+      <span class="tag"><b>근거</b> · 번들 CLI 2.1.310 정적 조사 + <b>사전 재현</b>(실제 서버 · CLI · LiteLLM 1.108.3 · 가짜 vLLM, §04)</span>
+      <span class="tag"><b>노브(제안)</b> · <code>VLLM_MAX_CONTEXT_TOKENS</code> · <code>OPENAI_MAX_CONTEXT_TOKENS</code> (빈 값 = 주입 안 함)</span>
+      <span class="tag"><b>선행</b> · <a href="../adr/0009-context-window-knob.html">ADR-0009</a>(제안됨)의 구현 설계</span>
+      <span class="tag"><b>Status</b> · 제안 · 미구현</span>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="목차">
+    <span class="kick">Contents</span>
+    <ol>
+      <li><a href="#s1"><span class="n">01</span> 요구사항 · 범위</a></li>
+      <li><a href="#s2"><span class="n">02</span> 현재 구조 — 어디서 끊기는가</a></li>
+      <li><a href="#s3"><span class="n">03</span> CLI · LiteLLM 사실</a></li>
+      <li><a href="#s4"><span class="n">04</span> 사전 재현 결과</a></li>
+      <li><a href="#s5"><span class="n">05</span> 결정 · 기각안</a></li>
+      <li><a href="#s6"><span class="n">06</span> 흐름</a></li>
+      <li><a href="#s7"><span class="n">07</span> 서버 설계 (A · C)</a></li>
+      <li><a href="#s8"><span class="n">08</span> LiteLLM 설계 (B)</a></li>
+      <li><a href="#s9"><span class="n">09</span> .env.sample</a></li>
+      <li><a href="#s10"><span class="n">10</span> 와이어 · 클라이언트</a></li>
+      <li><a href="#s11"><span class="n">11</span> 확산(ripple)</a></li>
+      <li><a href="#s12"><span class="n">12</span> 검증 계획</a></li>
+      <li><a href="#s13"><span class="n">13</span> 단계</a></li>
+      <li><a href="#s14"><span class="n">14</span> 리스크 · 미결</a></li>
+      <li><a href="#s15"><span class="n">15</span> 개정 이력</a></li>
+    </ol>
+  </nav>
+
+  <!-- 01 -->
+  <section id="s1">
+    <span class="kick">01 · Requirements</span>
+    <h2><a href="#s1" class="anchor">요구사항 · 범위</a></h2>
+    <ul class="plain">
+      <li><b>R1</b> — 컨텍스트 한도에 가까워지면 오류로 멈추지 않고 자동으로 압축해 그 턴을 이어간다.</li>
+      <li><b>R2</b> — 압축이 일어났다는 사실을 사용자에게 알린다(채팅에 남는다).</li>
+      <li><b>R3</b> — 한도는 256K 같은 상수가 아니라 서버 <code>.env</code>에서 읽는다. 실제 <code>.env</code>는 <code>.env.sample</code>을 복사해 만든다.</li>
+      <li><b>R4</b> — 큰 도구 결과가 한 번에 들어와 압축 뒤에도 한도를 넘는 경우에도 회복한다.</li>
+    </ul>
+    <p><b>범위 밖</b> — 요약 품질(로컬 모델이 쓴 요약이 맥락을 얼마나 보존하는가)은 이 문서에서 평가하지 않는다. 서빙 길이 자동 파생(<code>/v1/models</code>)은 후속 단계로 둔다(§13).</p>
+  </section>
+
+  <!-- 02 -->
+  <section id="s2">
+    <span class="kick">02 · Current state</span>
+    <h2><a href="#s2" class="anchor">현재 구조 — 어디서 끊기는가</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>지점</th><th>지금</th><th>결과</th></tr></thead>
+        <tbody>
+          <tr><td>G1</td><td>CLI의 창 결정</td><td>GLM 계열은 CLI가 모르는 모델이라 창을 <b>200,000</b>으로 가정한다(ADR-0009 맥락 ①). <code>.env</code>·<code>config.py</code>에 창 노브가 없다</td><td>서빙 길이가 200k보다 작으면 압축 전에 400. 크면 창의 일부만 쓴다(262,144에서 약 65%)</td></tr>
+          <tr><td>G2</td><td>CLI의 초과 판정</td><td>반응형 압축은 오류 <b>문구</b>로 판정한다(§03 F3). LiteLLM을 거친 vLLM 초과 오류는 그 문구를 담지 않는다</td><td>압축·재시도 없이 오류로 턴이 끝난다. 다음 턴도 resume으로 같은 기록을 붙여 같은 자리에서 실패한다</td></tr>
+          <tr><td>G3</td><td>서버의 분류</td><td><code>orchestrator._ERROR_HINTS</code>가 <code>llm_context_length_exceeded</code>로 분류해 "새로고침(새 대화)" 안내</td><td>안내는 맞지만 사용자가 대화를 잃는다</td></tr>
+          <tr><td>G4</td><td>압축 알림</td><td>CLI가 보내는 <code>system/compact_boundary</code>를 <code>_translate</code>가 처리하지 않는다 — "미처리 SystemMessage subtype" INFO로만 남는다</td><td>압축이 성공해도 사용자는 모른다</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section id="s3">
+    <span class="kick">03 · Facts</span>
+    <h2><a href="#s3" class="anchor">CLI · LiteLLM 사실</a></h2>
+    <p class="muted">F1~F5는 번들 CLI 2.1.310 바이너리 문자열 조사, F6~F7은 LiteLLM 1.108.3 소스, 수치는 §04 재현에서 잰 값이다. 심볼명은 난독화돼 버전마다 바뀌므로 의미만 옮긴다.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>사실</th><th>설계에 주는 의미</th></tr></thead>
+        <tbody>
+          <tr><td>F1</td><td><code>CLAUDE_CODE_MAX_CONTEXT_TOKENS</code>는 모델명이 <code>claude-</code>로 시작하지 않으면 창을 그 값으로 정한다. 재현에서 <b>올리기(262,144)·내리기(131,072) 모두 동작</b>했다</td><td>주입할 env는 이것 하나면 된다</td></tr>
+          <tr><td>F2</td><td><code>CLAUDE_CODE_AUTO_COMPACT_WINDOW</code>는 <code>min(모델 창, 값)</code>이고 허용 범위는 100k~1M이다</td><td>창을 내리기만 한다 — 이 용도로 부적합</td></tr>
+          <tr><td>F3</td><td>반응형 압축(초과 오류 → 요약 → 같은 요청 재시도, 요약 요청도 넘치면 앞부분을 덜어내며 재시도)은 오류 문구에 <code>prompt is too long</code> 또는 <code>input is too long for requested model</code>이 있을 때 발동한다(413이면 <code>context window</code>도)</td><td>vLLM 원문 <code>This model's maximum context length is …</code>과 LiteLLM 클래스명 <code>ContextWindowExceededError</code>(공백 없음)는 걸리지 않는다 → B</td></tr>
+          <tr><td>F4</td><td>압축 임계 ≈ <b>창 − 33k</b>(재현: 창 120k → ≈87k · 200k → ≈167k · 240k → ≈207k · 262,144 → ≈229k). CLI가 출력 예약 20k와 여유 13k를 남기는 것으로 보인다</td><td>노브 값을 서빙 길이와 같게 적어도 출력 예약을 함께 세는 구버전 vLLM(입력 + <code>max_tokens</code> 32,000)에서 넘지 않았다(§04 M1)</td></tr>
+          <tr><td>F5</td><td>압축이 끝나면 SDK 스트림에 <code>system/compact_boundary</code>가 오고 <code>compact_metadata</code>에 <code>trigger</code>(auto·manual) · <code>pre_tokens</code> · <code>post_tokens</code> · <code>duration_ms</code>가 실린다. 압축 중에는 <code>system/status</code>(<code>status: "compacting"</code>)가 온다</td><td>C의 입력. 세션 기록 jsonl에도 같은 줄(<code>compactMetadata</code>)이 남는다</td></tr>
+          <tr><td>F6</td><td>LiteLLM 1.108은 <code>openai/</code> 접두 모델의 <code>/v1/messages</code>를 백엔드 <b>Responses API</b>(<code>/v1/responses</code>)로 보낸다. <code>hosted_vllm/</code> 접두·구버전·<code>use_chat_completions_url_for_anthropic_messages</code>는 chat completions</td><td>두 경로 모두 CLI에 도착한 초과 문구는 같았다(§04)</td></tr>
+          <tr><td>F7</td><td>LiteLLM 1.108의 <code>/v1/messages</code> 경로는 <code>async_post_call_failure_hook</code>을 부르지만 <b>반환값(HTTPException)을 버린다</b>(<code>proxy/anthropic_endpoints/endpoints.py</code>). 응답은 같은 예외 객체의 <code>message</code>로 만든다</td><td>B는 예외 객체의 <code>message</code>를 제자리에서 고쳐야 동작한다 — LiteLLM 내부 구현 의존</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section id="s4">
+    <span class="kick">04 · Reproduction</span>
+    <h2><a href="#s4" class="anchor">사전 재현 결과</a></h2>
+    <p><b>구성</b> — 실제 DeepAssist 서버(<code>python -m deepassist.main</code>) · 번들 CLI 2.1.310 · 실제 LiteLLM proxy 1.108.3 · 가짜 vLLM. 가짜 vLLM은 <code>/v1/models</code>에 <code>max_model_len</code>을 싣고, 한도를 넘으면 vLLM 0.33 소스(<code>vllm/renderers/params.py</code>)와 같은 원문으로 400을 낸다. 토큰 수는 (메시지 + 도구 정의 JSON 글자 수) ÷ 4로 셌다. 한 연결에서 턴을 반복했고 턴마다 응답 크기(30k 또는 90k~150k 토큰)를 고정했다. 노브(A)는 서버 프로세스 env로 줬다(SDK가 CLI에 그대로 물려준다 — 코드 무수정).</p>
+
+    <h3>서빙 한도 262,144 (운영 값)</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>ID</th><th>조건</th><th>성공한 턴</th><th>관측</th></tr></thead>
+        <tbody>
+          <tr><td>K1</td><td>꾸준한 증가(턴당 30k), 노브 없음</td><td>12/12</td><td>약 169k에서 선제 압축 → 49k. 초과 없음</td></tr>
+          <tr><td>K2</td><td>K1 + 구버전 vLLM 판정(입력 + 출력 32k)</td><td>12/12</td><td>초과 없음</td></tr>
+          <tr><td>K3</td><td>큰 응답(턴당 120k), 노브 없음</td><td>6/6</td><td>요청 259.5k — 한도 262.1k에 겨우 들어감</td></tr>
+          <tr><td><b>J1</b></td><td>큰 응답(150k), 노브 없음</td><td><b>3/5</b></td><td>압축이 마지막 큰 메시지를 남겨 302k → 400 → 이후 매 턴 실패(회복 불가)</td></tr>
+          <tr><td>J2</td><td>J1 + B</td><td>5/5</td><td>400 → 반응형 압축 → 재시도 성공</td></tr>
+          <tr><td>J3</td><td>J1 + B + A(240,000)</td><td>5/5</td><td>J2와 같음</td></tr>
+          <tr><td>K6</td><td>K1 + A(240,000)</td><td>12/12</td><td>압축 시점 169k → 229k</td></tr>
+          <tr><td>M1</td><td>K2 + A(262,144 = 서빙 길이)</td><td>12/12</td><td>약 229k에서 압축. 출력 예약을 세는 판정에서도 초과 없음</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>서빙 한도 131,072 (서빙 길이가 CLI 가정보다 작은 배포)</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>ID</th><th>조건</th><th>성공한 턴</th><th>관측</th></tr></thead>
+        <tbody>
+          <tr><td>S1</td><td>꾸준한 증가, 노브 없음 (chat · responses 경로)</td><td>4/7 · 4/7</td><td>5번째 턴(139k)부터 400, 회복 불가. 반응형 압축 미발동(F3)</td></tr>
+          <tr><td>S2</td><td>A(<code>AUTO_COMPACT_WINDOW=120000</code>)</td><td>10/10 · 8/8</td><td>약 109k에서 선제 압축</td></tr>
+          <tr><td>M2 · M3</td><td>A(<code>MAX_CONTEXT_TOKENS=131072</code>) · 구버전 판정 포함</td><td>10/10 · 10/10</td><td>약 109k에서 압축 — F1의 내리기 확인</td></tr>
+          <tr><td>S3</td><td>백엔드가 처음부터 <code>prompt is too long: N tokens &gt; M maximum</code>을 낸다(B를 백엔드에서 한 것과 같다)</td><td>8/8</td><td>400 → 반응형 압축 → 재시도 성공 — F3의 판정 문구 확인</td></tr>
+          <tr><td>S4</td><td>B만 (chat · responses 경로)</td><td>8/8 · 8/8</td><td>400 → 반응형 압축 → 재시도 성공</td></tr>
+          <tr><td>S6a · S6b</td><td>큰 응답(90k) + A · A+B</td><td>3/6 · 6/6</td><td>A만으로는 압축 후 182k로 초과·회복 불가. B가 있으면 회복</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout">
+      <p class="ct">요약</p>
+      <p>A는 서빙 길이를 CLI에 알려 <b>꾸준한 증가</b>를 한도 전에 압축하게 한다(서빙 길이가 200k보다 작은 배포에서는 필수, 큰 배포에서는 창을 더 쓰기 위한 선택). B는 <b>한 번에 큰 내용</b>이 들어와 압축 뒤에도 넘치는 경우를 회복시킨다. 어느 시나리오에서도 사용자 알림은 0건이었다(C). 모든 실행에서 서버 Traceback 0, 압축 뒤 resume·세션 기록 동기화 정상.</p>
+    </div>
+  </section>
+
+  <!-- 05 -->
+  <section id="s5">
+    <span class="kick">05 · Decisions</span>
+    <h2><a href="#s5" class="anchor">결정 · 기각안</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>결정</th><th>근거</th></tr></thead>
+        <tbody>
+          <tr><td>D1</td><td>노브는 <b>프로바이더별</b> — <code>VLLM_MAX_CONTEXT_TOKENS</code> · <code>OPENAI_MAX_CONTEXT_TOKENS</code></td><td>CLI env는 그 프로세스의 모든 요청에 걸린다. 값 하나면 다른 프로바이더 모델에도 같은 창이 간다. 기존 <code>VLLM_MODELS</code> · <code>OPENAI_MODELS</code>와 같은 결(ADR-0005 "엔드포인트는 언제나 .env")</td></tr>
+          <tr><td>D2</td><td>값의 의미는 <b>실제 서빙 길이</b>(vLLM <code>--max-model-len</code>)다. 모델이 지원하는 최대치가 아니다</td><td>ADR-0009 맥락 ③ — 천장 셋 중 실효값은 서빙 길이</td></tr>
+          <tr><td>D3</td><td><code>build_agent_env()</code>가 <code>target.provider</code>의 값을 <code>CLAUDE_CODE_MAX_CONTEXT_TOKENS</code>로 싣는다</td><td>F1 · F2. 자격증명 조립과 같은 SDK 비의존 순수 함수라 테스트로 고정된다</td></tr>
+          <tr><td>D4</td><td>빈 값 = 주입하지 않음(CLI 기본 200k 가정)</td><td>지금 동작 그대로 — 롤백 경로</td></tr>
+          <tr><td>D5</td><td>여유폭 노브를 따로 두지 않는다. 필요하면 노브에 서빙 길이보다 작은 값을 적는다</td><td>F4 — CLI가 이미 약 33k를 남긴다. 추측으로 여유를 넣지 않고 운영 실측(§12 P2) 뒤 조정한다</td></tr>
+          <tr><td>D6</td><td>형식이 틀리면 <code>config.py</code>가 ERROR 한 줄을 남기고 주입하지 않는다. 범위를 조용히 보정하지 않는다</td><td>틀린 값을 보정하면 서빙 길이보다 큰 창이 되어 초과가 난다(F2의 100k 하한 보정이 그 예)</td></tr>
+          <tr><td>D7</td><td>노브 값이 <code>/v1/models</code>의 <code>max_model_len</code>보다 크면 WARNING. 값은 바꾸지 않는다</td><td><code>OpenAICompatProvider.list_models</code>가 이미 그 JSON을 받는다(지금은 <code>id</code>만 남기고 버린다). 자동 파생은 §13 3단계</td></tr>
+          <tr><td>D8</td><td><code>compact_boundary</code>를 <code>status_update</code>로 중계한다(C)</td><td>관측·표시만 한다 — SDK 중복 제어가 아니다. 와이어 변경 없음(§10)</td></tr>
+          <tr><td>D9</td><td>초과 문구 변환(B)은 리포 밖 LiteLLM 콜백으로 둔다. 리포에는 시제품과 설정 예시만 싣는다</td><td>F3 · F7. 서버가 오류를 받아 재시도하는 것은 SDK가 할 일이다</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>기각안</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>대안</th><th>기각 이유</th></tr></thead>
+        <tbody>
+          <tr><td>전역 노브 하나(<code>DEEPASSIST_MAX_CONTEXT_TOKENS</code>)</td><td>D1. 프로바이더마다 서빙 길이가 다를 수 있다</td></tr>
+          <tr><td>256K 상수</td><td>R3. 배포마다 서빙 길이가 다르다</td></tr>
+          <tr><td><code>CLAUDE_CODE_AUTO_COMPACT_WINDOW</code>로 주입</td><td>F2. 200k 위로 올릴 수 없다</td></tr>
+          <tr><td>서버가 초과 오류를 받으면 <code>/compact</code> 후 재실행</td><td>SDK 중복 제어. <code>/compact</code>도 같은 대화를 보내므로 B 없이는 똑같이 넘친다. 이미 실행된 위임 도구의 부수효과가 반복된다(ADR-0007)</td></tr>
+          <tr><td>서버가 히스토리를 잘라 보낸다</td><td>SDK 중복 제어(ADR-0009 결정 5)</td></tr>
+          <tr><td><code>DISABLE_AUTO_COMPACT</code></td><td>기능을 꺼서 증상을 없애는 것. 대화는 초과로 죽는다</td></tr>
+          <tr><td>LiteLLM <code>model_name</code>에 <code>[1m]</code> 접미사 · <code>settings.json</code>의 <code>autoCompact*</code></td><td>ADR-0009 기각안 그대로(네임스페이스 오염 · <code>setting_sources=[]</code>)</td></tr>
+          <tr><td><code>/v1/models</code> 자동 파생을 1차로</td><td>엔드포인트가 침묵하거나 틀릴 수 있다(ADR-0009). 사람이 적은 값이 이기게 하고, 파생은 대조(D7) → 후속 단계</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 06 -->
+  <section id="s6">
+    <span class="kick">06 · Flow</span>
+    <h2><a href="#s6" class="anchor">흐름</a></h2>
+    <div class="flow">
+      <div class="row">
+        <div class="node srv"><span class="who">.env</span><span class="what"><code>VLLM_MAX_CONTEXT_TOKENS=262144</code></span><small>서빙 길이</small></div>
+        <div class="arrow">→</div>
+        <div class="node srv"><span class="who">config.py</span><span class="what">파싱 · 검증(D6)</span><small>SSOT</small></div>
+        <div class="arrow">→</div>
+        <div class="node srv"><span class="who">build_agent_env</span><span class="what"><code>target.provider</code>로 고름</span><small><code>CLAUDE_CODE_MAX_CONTEXT_TOKENS</code></small></div>
+        <div class="arrow">→</div>
+        <div class="node net"><span class="who">CLI</span><span class="what">창 − 33k에서 선제 압축</span><small><code>compact_boundary</code></small></div>
+        <div class="arrow">→</div>
+        <div class="node srv"><span class="who">_translate</span><span class="what"><code>status_update</code>(C)</span><small>채팅 타임라인</small></div>
+      </div>
+      <p class="cap">정상 경로 — A · C</p>
+    </div>
+    <div class="flow">
+      <div class="row">
+        <div class="node net"><span class="who">vLLM</span><span class="what">400 <code>maximum context length</code></span><small>큰 내용이 한 번에</small></div>
+        <div class="arrow">→</div>
+        <div class="node net"><span class="who">LiteLLM 콜백(B)</span><span class="what"><code>prompt is too long: N tokens &gt; M maximum</code></span><small>예외 message 교체(F7)</small></div>
+        <div class="arrow">→</div>
+        <div class="node net"><span class="who">CLI</span><span class="what">반응형 압축 → 재시도</span><small>요약도 넘치면 앞부분을 덜어냄</small></div>
+        <div class="arrow">→</div>
+        <div class="node srv"><span class="who">_translate</span><span class="what"><code>status_update</code>(C)</span><small>오류 카드 없음</small></div>
+      </div>
+      <p class="cap">초과 경로 — B · C</p>
+    </div>
+  </section>
+
+  <!-- 07 -->
+  <section id="s7">
+    <span class="kick">07 · Server</span>
+    <h2><a href="#s7" class="anchor">서버 설계 (A · C)</a></h2>
+    <h3>A — 노브 → CLI env</h3>
+    <ol class="steps">
+      <li><b><code>config.py</code></b> — <code>VLLM_MAX_CONTEXT_TOKENS</code> · <code>OPENAI_MAX_CONTEXT_TOKENS</code>를 양의 정수로 읽는다. 비면 0(주입 안 함). 정수가 아니거나 0 이하면 ERROR 한 줄 + 0.<span class="sub">기존 <code>_positive_int</code>는 기본값으로 대체하므로 쓰지 않는다 — 빈 값과 오류를 구분하는 파서가 필요하다(D4 · D6).</span></li>
+      <li><b>프로바이더 → 값</b> — 프로바이더 id와 노브의 짝은 <code>llm/registry.py</code>(프로바이더 SSOT)에 둔다. 새 프로바이더를 더할 때 짝이 빠지면 그 프로바이더는 주입 없음(D4)으로 동작한다.</li>
+      <li><b><code>build_agent_env()</code></b> — <code>AgentEnvSpec</code>에 프로바이더별 값을 받고, <code>target.provider</code>의 값이 있으면 <code>env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]</code>를 싣는다. 값이 없으면 키를 넣지 않는다.<span class="sub">⚠ <code>env</code>는 <code>os.environ</code> 복사본에서 시작한다. 부모 셸에 이 변수가 있으면 주입하지 않을 때도 CLI에 간다 — 값이 없으면 <code>pop</code>해 <code>.env</code>만 이기게 한다(<code>ENABLE_TOOL_SEARCH</code>를 언제나 덮어쓰는 것과 같은 이유).</span></li>
+      <li><b>관측</b> — 실효값은 이미 "query 시작" INFO의 <code>redact_env(options.env)</code>에 찍힌다. <code>/api/health</code>에 프로바이더별 실효값과 출처(<code>env</code> · <code>none</code>)를 싣는다.</li>
+      <li><b>대조(D7)</b> — 연결 테스트·모델 조회에서 받은 <code>/v1/models</code> 항목의 <code>max_model_len</code>을 버리지 않고, 노브보다 작으면 WARNING("노브 > 서빙 길이 — 초과가 난다"). <code>list_models</code>의 반환 계약을 바꾸면 호출자(<code>llm/__init__.py</code> · <code>ws/handler.py</code>)를 함께 본다.</li>
+      <li><b><code>turn_summary.py</code></b> — 머리말의 "서버는 창을 모른다 — 임계 경고를 달지 않는다"를 갱신한다. 노브가 있으면 턴 요약 한 줄에 창 값을 함께 남긴다(임계 경고는 여전히 달지 않는다 — usage가 누적인지 미확정).</li>
+    </ol>
+    <h3>C — 압축 알림</h3>
+    <ol class="steps">
+      <li><b><code>_translate</code>의 <code>SystemMessage</code> 분기</b> — <code>subtype == "compact_boundary"</code>면 <code>data["compact_metadata"]</code>에서 <code>trigger</code> · <code>pre_tokens</code> · <code>post_tokens</code>를 꺼내(⚠ 검증(§11) — <code>getattr</code>·<code>isinstance</code>로 방어) <code>status_update</code>를 보낸다. 예: "대화가 길어 앞부분을 요약했습니다 (229,244 → 32,427 토큰) — 이어서 진행합니다".</li>
+      <li><b><code>status: "compacting"</code></b> — 압축 시작 알림. 요약 요청은 수 초~수십 초 걸리므로 "대화를 요약하는 중…"을 띄운다(<code>_relay_api_retry</code>와 같은 패턴 · 턴당 중복 억제).</li>
+      <li><b>로그</b> — 압축 한 건마다 INFO 한 줄(<code>trigger</code> · <code>pre/post</code> · <code>duration_ms</code>)과 턴 요약에 압축 횟수. "미처리 SystemMessage" 경로에서 뺀다.</li>
+      <li><b>문구 원칙</b> — 서브에이전트 세션의 압축도 같은 스트림으로 올 수 있다(미확인). 문구는 "누구의 대화인가"를 말하지 않는다 — 루트 CLAUDE.md "멀티 에이전트" 불변식 ①.</li>
+    </ol>
+  </section>
+
+  <!-- 08 -->
+  <section id="s8">
+    <span class="kick">08 · LiteLLM</span>
+    <h2><a href="#s8" class="anchor">LiteLLM 설계 (B)</a></h2>
+    <p>리포 밖 LiteLLM proxy에 콜백 하나를 건다. vLLM의 초과 400을 CLI가 알아보는 형태로 바꾼다.</p>
+<pre class="code"><span class="c"># litellm config.yaml</span>
+litellm_settings:
+  callbacks: ptl_hook.proxy_handler_instance   <span class="c"># config.yaml과 같은 폴더의 ptl_hook.py</span></pre>
+<pre class="code"><span class="c"># ptl_hook.py (요지 — 재현에 쓴 시제품)</span>
+<span class="k">class</span> PromptTooLong(CustomLogger):
+    <span class="k">async def</span> async_post_call_failure_hook(self, request_data, original_exception, user_api_key_dict, traceback_str=None):
+        text = str(original_exception)
+        <span class="c"># "maximum context length is (\d+)" · "contains (\d+) input tokens" · "(\d+) in the messages"</span>
+        ...
+        new = f<span class="s">"prompt is too long: {n} tokens > {mx} maximum ({text[:300]})"</span>
+        original_exception.message = new      <span class="c"># ⚠ /v1/messages는 반환값을 버린다(F7) — 제자리 교체</span>
+        original_exception.args = (new,)
+        <span class="k">return</span> HTTPException(status_code=400, detail=new)   <span class="c"># chat/completions 경로용</span></pre>
+    <ul class="plain">
+      <li>원문은 괄호 안에 남긴다 — 서버 <code>_ERROR_HINTS</code>는 여전히 <code>llm_context_length_exceeded</code>로 분류한다(<code>prompt is too long</code>이 이미 힌트 목록에 있다). 회복에 실패한 경우의 안내가 바뀌지 않는다.</li>
+      <li>⚠ <b>LiteLLM 내부 구현 의존</b>이다. 운영 LiteLLM 버전에서 같은 재현(§12 P3)을 돌려 확인한 뒤 건다. 버전을 올릴 때도 다시 돌린다.</li>
+      <li>대안 — vLLM 앞에 오류 본문의 <code>message</code>만 바꾸는 작은 리버스 프록시. LiteLLM 버전과 무관하지만 운영 구성 요소가 하나 는다. §04 S3(백엔드가 처음부터 <code>prompt is too long</code>을 낸 경우)이 이 방식과 같은 결과다.</li>
+      <li>시제품과 설정 예시는 <code>litellm.config.sample.yaml</code>의 주석 + <code>tools/litellm/ptl_hook.py</code>(신규)로 리포에 남긴다.</li>
+    </ul>
+  </section>
+
+  <!-- 09 -->
+  <section id="s9">
+    <span class="kick">09 · .env.sample</span>
+    <h2><a href="#s9" class="anchor">.env.sample</a></h2>
+    <p>실제 <code>.env</code>는 <code>.env.sample</code>을 복사해 만든다. 그래서 샘플에는 <b>확인된 값만</b> 채운다 — 틀린 값은 그대로 운영값이 된다. 확인되지 않은 프로바이더는 비워 두면 지금 동작과 같다(D4).</p>
+<pre class="code"><span class="c"># 실제로 서빙 중인 컨텍스트 길이(토큰) — vLLM --max-model-len 값과 같게. 모델이 지원하는 최대치가 아니다.</span>
+<span class="c"># CLI는 이 값보다 약 33k 앞에서 대화를 자동 압축한다. 비우면 CLI 기본(200k 가정 · 약 167k에서 압축).</span>
+<span class="c"># 한 프로바이더 안의 모델끼리 길이가 다르면 가장 작은 값을. 확인: curl $VLLM_BASE_URL/v1/models | grep max_model_len</span>
+<span class="c"># ⚠ 서빙 길이보다 크게 적으면 압축 전에 400이 난다(기동 후 모델 조회 때 WARNING).</span>
+VLLM_MAX_CONTEXT_TOKENS=262144
+<span class="c"># OpenAI 프로바이더(LiteLLM model_name 기준)의 서빙 길이. 비우면 주입하지 않는다.</span>
+OPENAI_MAX_CONTEXT_TOKENS=</pre>
+    <div class="callout warn">
+      <p class="ct">미결</p>
+      <p><code>.env.sample</code>의 OpenAI 프로바이더도 GLM 모델(<code>GLM-5.3</code> · <code>GLM-5.3-Flash</code>)을 쓴다. 그 서빙 길이가 확인되면 <code>OPENAI_MAX_CONTEXT_TOKENS</code>를 채운다. vLLM 쪽 262,144도 운영 <code>max_model_len</code>으로 다시 확인한다(§12 P1).</p>
+    </div>
+  </section>
+
+  <!-- 10 -->
+  <section id="s10">
+    <span class="kick">10 · Wire · Client</span>
+    <h2><a href="#s10" class="anchor">와이어 · 클라이언트</a></h2>
+    <ul class="plain">
+      <li><b>와이어 변경 없음.</b> C는 기존 <code>status_update{message}</code>를 쓴다. <code>protocol.py</code>·<code>ws-client.ts</code>를 바꾸지 않는다.</li>
+      <li><b>클라 변경 없음.</b> 채팅 webview는 <code>status_update</code>를 타임라인 줄로 그리고(<code>appendStatusLine</code>, <code>ui_visible !== false</code>일 때), 확장 버퍼는 이를 기록해 탭을 다시 열어도 보인다(<code>transcript-buffer.ts</code>). 구버전 클라도 같은 경로로 보인다.</li>
+      <li>따라서 version 상향은 서버 변경만으로는 필요 없다. 다만 서버 <code>__version__</code>과 클라 <code>package.json</code>은 한 세트이므로 릴리스로 묶을 때는 함께 올린다.</li>
+    </ul>
+  </section>
+
+  <!-- 11 -->
+  <section id="s11">
+    <span class="kick">11 · Ripple</span>
+    <h2><a href="#s11" class="anchor">확산(ripple)</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>파일</th><th>변경</th></tr></thead>
+        <tbody>
+          <tr><td><code>.env.sample</code></td><td>노브 둘 + 주석(§09)</td></tr>
+          <tr><td><code>deepassist/config.py</code></td><td>값·검증 SSOT</td></tr>
+          <tr><td><code>deepassist/llm/registry.py</code> · <code>llm/env.py</code></td><td>프로바이더 ↔ 노브 짝 · <code>AgentEnvSpec</code> 필드 · 주입/제거</td></tr>
+          <tr><td><code>deepassist/llm/providers.py</code></td><td><code>max_model_len</code> 보존(D7) — 반환 계약 변경 시 호출자 확인</td></tr>
+          <tr><td><code>deepassist/orchestrator.py</code></td><td><code>_translate</code>의 <code>compact_boundary</code> · <code>status: compacting</code> 중계(C). ⚠ 검증(§11) 표시</td></tr>
+          <tr><td><code>deepassist/main.py</code></td><td><code>/api/health</code>에 실효값</td></tr>
+          <tr><td><code>deepassist/turn_summary.py</code></td><td>머리말 갱신 · 압축 횟수 · 창 값</td></tr>
+          <tr><td><code>tests/test_agent_env.py</code> · 신규 <code>tests/test_context_window.py</code></td><td>주입 · 빈 값 · 부모 env 제거 · 형식 오류 · 프로바이더 분리 · <code>compact_boundary</code> 중계 — 음성 대조</td></tr>
+          <tr><td><code>tools/harness/context_overflow/</code>(신규)</td><td>§04 재현 하네스(가짜 vLLM · 실행기)</td></tr>
+          <tr><td><code>tools/litellm/ptl_hook.py</code>(신규) · <code>litellm.config.sample.yaml</code></td><td>B 시제품 · 설정 주석</td></tr>
+          <tr><td>루트 <code>CLAUDE.md</code> 확산 표</td><td>새 행: 컨텍스트 한도 노브</td></tr>
+          <tr><td><code>deepassist/CLAUDE.md</code> ⑤ · <code>docs/adr/0009</code></td><td>⑤에 주입 env 추가 · ADR-0009 결정 갱신(.env 우선, 파생은 후속, 프로바이더별)</td></tr>
+          <tr><td><code>README.md</code> · <code>docs/CLAUDE.md</code></td><td>노브 표 · 파일 맵</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 12 -->
+  <section id="s12">
+    <span class="kick">12 · Verification</span>
+    <h2><a href="#s12" class="anchor">검증 계획</a></h2>
+    <h3>운영 실측 (구현 전)</h3>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>측정</th><th>결정되는 것</th></tr></thead>
+        <tbody>
+          <tr><td>P1</td><td><code>curl $VLLM_BASE_URL/v1/models | python3 -m json.tool | grep -i max_model_len</code> — 프로바이더·모델별</td><td>노브 값(§09)</td></tr>
+          <tr><td>P2</td><td>LiteLLM <code>LiteLLM_SpendLogs</code>의 <code>max(prompt_tokens)</code>와 서버 턴 요약 <code>토큰 in=</code> 대조(ADR-0009 측정 ③)</td><td>한국어·코드에서 CLI 추정과 실제 토큰의 차이 → 노브를 낮출지(D5)</td></tr>
+          <tr><td>P3</td><td>운영 LiteLLM 버전·모델 접두사로 §04 J1·J2 재현</td><td>B 콜백이 그 버전에서 동작하는가(F7)</td></tr>
+          <tr><td>P4</td><td>운영 서버 로그에서 실제 초과 직전 턴의 <code>토큰 in=</code>과 그 턴의 도구 결과 크기</td><td>운영 초과가 "큰 내용 한 번에"(J1형)인지 확정</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>구현 후</h3>
+    <ul class="plain">
+      <li><code>tests/</code> — <code>build_agent_env</code> 순수 함수 테스트(프로바이더별 주입 · 빈 값 · 부모 env 제거 · 형식 오류)와 <code>_translate</code>의 <code>compact_boundary</code> → <code>status_update</code>. 각 테스트는 수정 전 코드에서 실패해야 한다(음성 대조).</li>
+      <li>하네스 — §04의 M1(262,144 · 구버전 판정) · M2(131,072) · J2(큰 응답 + B)를 <code>.env</code> 노브 경로로 다시 돌린다. 판정: 초과 오류 0 · 압축 횟수 &gt; 0 · <code>status_update</code>에 압축 문구 · 서버 Traceback 0.</li>
+      <li>실제 VSCode에서 압축 안내 줄이 타임라인에 남고, 탭을 닫았다 열어도 보이는지 확인한다.</li>
+    </ul>
+  </section>
+
+  <!-- 13 -->
+  <section id="s13">
+    <span class="kick">13 · Phases</span>
+    <h2><a href="#s13" class="anchor">단계</a></h2>
+    <ol class="steps">
+      <li><b>0단계 — 운영 실측</b> P1~P4.<span class="sub">코드 변경 없음. 결과로 §09의 값과 B 적용 여부를 정한다.</span></li>
+      <li><b>1단계 — 서버 A + C</b> 노브 · 주입 · health · 대조 WARNING · 압축 알림 · 하네스 커밋.<span class="sub">노브를 비워 배포하면 C만 켜진다(동작 변화 없음 + 알림). 노브를 채우는 것은 운영 결정.</span></li>
+      <li><b>2단계 — LiteLLM B</b> 콜백 배치(리포 밖) · 운영 버전 재현(P3).<span class="sub">콜백을 빼면 즉시 롤백된다.</span></li>
+      <li><b>3단계 — 자동 파생</b> <code>/v1/models</code>의 <code>max_model_len</code>으로 노브가 빈 프로바이더를 채운다(ADR-0009 결정 2). <code>.env</code> 명시가 이긴다.</li>
+    </ol>
+  </section>
+
+  <!-- 14 -->
+  <section id="s14">
+    <span class="kick">14 · Risks</span>
+    <h2><a href="#s14" class="anchor">리스크 · 미결</a></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>내용</th><th>대응</th></tr></thead>
+        <tbody>
+          <tr><td>Q1</td><td>창을 키우면 압축이 늦어져 매 호출 입력 토큰과 prefill 지연이 는다(262,144에서 압축 시점 약 167k → 229k). 다중 사용자 서버에서는 남의 세션 응답 시간이다</td><td>노브에 서빙 길이보다 작은 값을 적어 조절한다(D5). 비용은 LiteLLM 집계로 본다</td></tr>
+          <tr><td>Q2</td><td>한국어·코드에서 CLI의 토큰 추정이 실제보다 작으면 노브가 맞아도 초과가 난다. 재현의 가짜 vLLM은 글자 수 ÷ 4로 셌고 도구 결과 경로가 없었다</td><td>P2로 측정. B가 회복을 받친다</td></tr>
+          <tr><td>Q3</td><td>B는 LiteLLM 내부 구현에 의존한다(F7)</td><td>버전마다 P3 재현. 대안 리버스 프록시(§08)</td></tr>
+          <tr><td>Q4</td><td>요약 품질 — 로컬 모델의 요약이 나쁘면 맥락을 잃고 같은 일을 반복할 수 있다</td><td>이 문서의 범위 밖. 켠 뒤 운영 관찰</td></tr>
+          <tr><td>Q5</td><td>서브에이전트의 압축이 메인 스트림으로 오는지, 오면 알림 문구가 맞는지</td><td>1단계 하네스에 서브에이전트 시나리오를 더해 확인. 문구는 주체를 말하지 않는다(§07 C-4)</td></tr>
+          <tr><td>Q6</td><td>압축 뒤 세션 기록 복원(Phase 2)</td><td>§04에서 resume·동기화는 정상이었다. 복원 경로(재접속 뒤 압축된 기록을 올리는 경우)는 미확인 — 1단계에서 확인</td></tr>
+          <tr><td>Q7</td><td>CLI를 올리면 F1~F5가 바뀔 수 있다(창 결정·판정 문구·임계)</td><td>SDK·CLI 버전 고정 절차(루트 CLAUDE.md)의 하네스 세트에 §04 하네스를 더한다</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 15 -->
+  <section id="s15">
+    <span class="kick">15 · Revisions</span>
+    <h2><a href="#s15" class="anchor">개정 이력</a></h2>
+    <ul class="plain">
+      <li><b>초판 (2026-11-09)</b> — 2026-11-07~09의 검토(코드 무수정)와 사전 재현을 설계안으로 정리했다. 재현은 처음에 서빙 한도를 131,072로 <b>가정</b>해 돌렸고("CLI가 창을 크게 가정해 초과"), 운영 한도가 262,144라는 확인 뒤 다시 돌려 결론을 고쳤다 — 262,144에서는 꾸준한 증가가 아니라 큰 내용이 한 번에 들어올 때 초과가 난다(§04). 재현 하네스는 아직 리포에 없다(§11 신규).</li>
+    </ul>
+  </section>
+
+  <footer>
+    DeepAssist · docs/design/context-window.html · Feature Design Proposal · 2026-11-09<br>
+    관련: ADR-0009(컨텍스트 창 노브) · ADR-0005 · ADR-0007 · deepassist/CLAUDE.md ⑤ · orchestrator._ERROR_HINTS · tests/test_context_overflow.py · 루트 CLAUDE.md(변경 시 확산 표)
+  </footer>
+
+</div>
+</body>
+</html>

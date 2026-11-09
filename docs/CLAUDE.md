@@ -16,6 +16,7 @@
 | `design/central-skill-distribution.html` | ATL 코딩 에이전트 — 진입점은 서버, 지식은 Git: ATL 계획 리뷰 · 얇은 릴리스 · `atl-knowledge` 하위 모듈 · 릴리스 고정/복구 · 정책 · 지식 버전 하한 · 평가 하네스 · 서버 파일 읽기 기각(개정 2 · 제안 · 미구현) |
 | `design/mid-turn-steering.html` | 실행 중 추가 지시(mid-turn steering) — CLI 큐 위임 · 0단계 실측 · 1단계 서버 · 2단계 클라(개정 5) |
 | `design/image-input.html` | 이미지 입력 — 위임 `read`의 이미지 블록 · 붙이기를 첨부 경로로 환원 · 모델 목록 노브 · 크기 예산(제안 · 미구현 · 0단계 실측 전) |
+| `design/context-window.html` | 컨텍스트 한도 — 프로바이더별 `.env` 서빙 길이 → `CLAUDE_CODE_MAX_CONTEXT_TOKENS`(A) · LiteLLM 초과 문구 변환(B) · 압축 알림(C) · 사전 재현 결과(제안 · 미구현 · ADR-0009의 구현 설계) |
 | `design/auth-and-analytics.md` | 신원 관리 · 사용 통계 |
 | `design/web-client-implementation-plan.md` | ADR-0011 구현 계획 |
 | `design/adoption-strategy.html` | 사내 확산 전략 |
