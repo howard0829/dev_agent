@@ -366,7 +366,10 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:  # TaskList · TaskStop · TaskCreate …
   <p><b>흐름 제어와의 연결.</b> 완료 알림이 없던 턴(옛 CLI·동기 실행)에서 <code>turn_harvests &gt; 0</code>이면
   <code>run()</code>은 모델이 산출물을 반영한 것으로 보고 서버 수집분을 <b>답변에 쓰지 않는다</b> — 중복 주입하지
   않는다. 완료 알림이 온 턴은 같은 판단을 <b>마지막 알림 뒤 모델이 답을 갱신했는가</b>
-  (<code>last_result_at ≥ last_notification_at</code>)로 한다(<code>orchestrator.py</code> 산출물 정산).
+  (<code>last_answer_at ≥ last_notification_at</code>)로 한다(<code>orchestrator.py</code> 산출물 정산).
+  <b>[2026-11-09]</b> 비교 대상이 <code>last_result_at</code>(마지막 <code>ResultMessage</code>)에서 <code>last_answer_at</code>(답변으로
+  <b>채택된</b> 결과 — 첫 결과와 성공한 비지 않은 후속 결과)으로 바뀌었다. 오류·빈 후속 결과도 "갱신"으로 세던 때는 후속 답변이 실패한
+  턴에서 서버 수집분이 쓰이지 않았다. 모델 실행이 없는 빈 결과(<code>num_turns=0</code>, 아래 §7)는 어느 시각도 갱신하지 않는다.
   판정식에서 이 조건이 독립적으로 필요한 이유이기도 하다: 모델이 읽은 경로에서는 서버 수집분이 답변에 쓰이지
   않으므로 조건 ⑤만으로는 모델의 회수를 구분하지 못한다.</p>
 </div>
@@ -393,7 +396,7 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:  # TaskList · TaskStop · TaskCreate …
     둘 다 0이면 <b>그 병렬 작업의 산출물은 이번 턴 어디에도 남지 않았다</b> — <code>done</code> 완료 알림이
     왔다면 그 <code>summary</code>가 ⑤에 담겼을 것이다. <b>[2026-09-16 정정]</b> 옛 근거 “터미널 이후에는
     결과가 모델에게 전달될 경로가 없다”는 옛 SDK 동작이었다 — 지금은 <code>_end_gate</code>가 완료 알림과
-    후속 답변을 기다린다.</p>
+    후속 답변을 기다린다(2026-11-09부터는 CLI가 <code>idle</code>을 보고할 때까지).</p>
   </div>
 </div>
 
@@ -408,7 +411,7 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:  # TaskList · TaskStop · TaskCreate …
     <tr><th>상태</th><th>판정 근거</th><th>산출물?</th></tr>
     <tr><td><code>error</code></td><td><code>ToolResult.is_error</code> 또는 완료 알림 <code>failed</code></td><td class="no">아니다 — 실패</td></tr>
     <tr><td><code>stopped</code></td><td>완료 알림 <code>stopped</code>/<code>killed</code></td><td class="no">아니다 — 중단됨</td></tr>
-    <tr><td><code>background-ack</code></td><td><code>is_background_ack()</code> — <code>task_started</code> 바인딩 · CLI 스폰 문구 · <b><code>_SUBAGENT_ACK_SECONDS</code>(1.0s) 미만</b> 셋 중 하나</td>
+    <tr><td><code>background-ack</code></td><td><code>is_background_ack()</code> — <code>task_started</code> 바인딩 · CLI 스폰 문구(고유 접두 <code>_BG_ACK_PREFIXES</code>로 시작, 또는 짧은 본문의 <code>_BG_ACK_HINTS</code>) · <b><code>_SUBAGENT_ACK_SECONDS</code>(1.0s) 미만</b> 셋 중 하나</td>
         <td class="no">아니다 — 완료가 아니라 <b>"백그라운드에서 시작됨"</b> 응답</td></tr>
     <tr><td><code>incomplete</code></td><td>턴 종료 시점에 살아 있어 flush됨</td><td class="no">아니다 — 버려짐</td></tr>
     <tr><td><code>done</code></td><td>완료 알림 <code>completed</code>, 또는 ToolResult가 위 어느 것도 아님</td><td class="yes"><b>그렇다</b></td></tr>
@@ -615,13 +618,35 @@ else:
   <tr><td>스폰 O · <b>완료 알림 O</b> · 마지막 알림 뒤 답변 갱신 O</td><td>INFO</td>
       <td>현행 CLI의 정상 경로 — "모델이 알림 뒤 답변을 갱신했다"</td></tr>
   <tr><td>스폰 O · <b>완료 알림 O</b> · 답변 갱신 X</td><td>WARNING</td>
-      <td>"<b>갱신하지 못했다</b>" — drain 예산 초과·스트림 파손 의심. 루프 종료 사유를 본다(서버 수집분이 있으면 답변에 보강)</td></tr>
+      <td>"<b>갱신하지 못했다</b>" — drain 예산 초과·스트림 파손 의심. 루프 종료 사유를 본다(서버 수집분이 있으면 답변에 보강).
+          알림 뒤의 후속 결과가 오류·빈 응답이었어도 여기 온다(<code>last_answer_at</code> 판정, 2026-11-09)</td></tr>
   <tr><td>알림 X · 회수 X · <b>서버 수집 O</b></td><td>INFO</td>
       <td>데이터 유실 없음. 다만 <b>모델 회수 경로는 여전히 실패 중</b>(회귀 감시용으로 계속 남긴다)</td></tr>
   <tr><td>알림 X · 회수 X · 수집 X · <b>조회는 함</b></td><td>WARNING</td>
       <td>완료 알림도 산출물 읽기도 없이 끝났다(<code>TaskList</code>는 에이전트를 보지 못한다) — 그 작업은 버려졌다. 루프 종료 사유를 본다</td></tr>
   <tr><td>알림 X · 회수 X · 조회 X · 수집 X</td><td>WARNING</td>
       <td>완료 알림이 한 건도 오지 않았다 — 루프 종료 사유·CLI stderr를 확인하라</td></tr>
+</table>
+
+<h3>후속 답변 판정을 가르는 줄 — <code>orchestrator.py</code> (2026-11-09)</h3>
+
+<p>위 판정은 <code>run()</code>이 어떤 후속 <code>ResultMessage</code>를 답변으로 채택했는가에 달려 있다. 그 결정이 다음 줄로 남는다.
+logger는 <code>deepassist.orchestrator</code>이다.</p>
+
+<table>
+  <tr><th>문구(머리)</th><th>레벨</th><th>뜻 · 볼 곳</th></tr>
+  <tr><td><b>후속 ResultMessage N번째 — 최종 답변 갱신(A자 → B자)</b>, 완료 알림 누적 …</td><td>INFO</td>
+      <td>알림에 깨어난 모델의 답변을 채택했다(<code>last_answer_at</code> 갱신). 정상 경로</td></tr>
+  <tr><td><b>후속 ResultMessage N번째가 오류·빈 응답 — 직전 답변(N자) 유지</b></td><td>INFO</td>
+      <td>후속 결과가 있었지만 채택하지 않았다. 마지막 알림 뒤 채택된 답변이 없으면 위 표의 "갱신하지 못했다"로 이어진다</td></tr>
+  <tr><td><b>후속 ResultMessage N번째는 모델 실행이 없는 빈 결과(num_turns=0, origin=…) — 알림 병합의 부산물</b>, 후속 답변으로 세지 않는다(CLI 상태=… · 완료 알림 누적 N건)</td><td>INFO</td>
+      <td>병렬 서브에이전트의 알림이 한 번의 모델 호출로 묶일 때 CLI가 묶인 알림마다 내는 빈 결과다(<code>origin</code>은 보통 <code>task-notification</code>).
+          <code>last_result_at</code>·<code>last_answer_at</code> 어느 것도 갱신하지 않는다. 이 줄 뒤에 "최종 답변 갱신"이 오면 정상이다.
+          이 줄로 턴이 끝났다면 <code>CLI 상태=미보고</code>인지 본다 — 상태 신호가 없으면 게이트가 장부로만 판정한다</td></tr>
+  <tr><td><b>CLI가 … 상태인데 무활동 …s — idle을 끝내 보고하지 않아 상태 신호를 믿지 않고 턴을 닫는다</b>(완료 알림 N건 · 마지막 알림 뒤 답변 있음/없음, §11)</td><td>WARNING</td>
+      <td><code>_end_gate</code>가 CLI의 <code>running</code>을 <code>_CLI_RUNNING_IDLE_SECONDS</code>(600초) 무활동 동안 믿다가 놓아준 것이다.
+          정상이면 CLI는 할 일이 끝나는 대로 <code>idle</code>을 낸다 — 이 줄은 CLI 결함이거나 <code>session_state_changed</code> 형태가 바뀐 것(§11.2).
+          "답변 없음"이면 후속 답변을 잃었을 수 있다</td></tr>
 </table>
 
 <div class="box note">
@@ -750,6 +775,8 @@ INFO <code>(대화 턴 — 시작한 작업 없음)</code>으로 찍힌다 — �
     있으면 도구/인자 문제(승인 누락·스키마 오류)다. 실패 본문 300자가 함께 찍힌다.</li>
   <li><b>요약의 <code>완료알림 N건</code>과 <code>메시지 루프 종료 — 사유=…</code> 줄을 본다.</b>
     스폰이 있는데 완료알림이 0이거나 사유가 <code>drain_budget</code>이면 알림이 오기 전에 턴이 끝난 것이다.
+    완료알림은 있는데 "갱신하지 못했다"이면 그 사이의 <code>후속 ResultMessage N번째 …</code> 줄과
+    <code>CLI가 … 상태인데 무활동</code> WARNING을 찾는다(<a href="#output">§7 아래 표</a>).
     <code>모델 도구 호출:</code> INFO 줄에 <code>TaskList</code>만 있으면 현행 CLI에서는 에이전트를 보지
     못하는 조회를 한 것이다(<a href="#output">§7-b 아래 표</a>의 WARNING이 함께 떠 있어야 한다).</li>
   <li><b><code>서버수집 N건</code>과 <code>서브세션id N개</code>를 본다.</b>

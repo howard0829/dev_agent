@@ -178,6 +178,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
      - SystemMessage(init)          → 발송 없음(고른 스킬을 CLI가 로드했는지 대조 로그)
      - SystemMessage(task_*)        → agent_activity(서브에이전트 라이프사이클)
      - SystemMessage(api_retry)     → status_update(CLI가 LLM 요청을 재시도 중 — 오류 상태별 턴당 1회)
+     - SystemMessage(session_state_changed) → 발송 없음(CLI 실행 상태 — 종료 게이트의 1차 근거, §11.2)
 4. 완료                   ResultMessage → agent_complete(response, modified_files, diffs, metrics)
 ```
 
@@ -199,8 +200,9 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 `dev_agent
 | `SystemMessage`(subtype=init) | (직접 발송 없음) | 고른 스킬이 CLI 로드 목록에 있는지 대조해 없으면 WARNING. `session_init`은 연결 직후 `ws/handler.py`가 보낸다 |
 | `SystemMessage`(subtype=`task_started`·`task_progress`·`task_notification`·`task_updated`) | `agent_activity` | 서브에이전트 라이프사이클 관측(`subagent.note_task_*`) — 클라 서브에이전트 패널 |
 | `SystemMessage`(subtype=`api_retry`) | `status_update` | CLI가 LLM 요청을 재시도하는 동안의 안내(`orchestrator._relay_api_retry`, 오류 상태별 턴당 1회). 재시도 자체는 CLI 몫 |
+| `SystemMessage`(subtype=`session_state_changed`) | (직접 발송 없음) | CLI 자신의 실행 상태(`data.state` = `running`·`idle`·`requires_action`). `llm/env.py`의 `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`이어야 온다. `_note_cli_state`가 `session.cli_state`에 적고 `_end_gate`가 종료 판정의 1차 근거로 쓴다(§11.2) |
 | CLI `command_lifecycle` 프레임(SDK 파서가 버린다) | `steer_status` | 실행 중 추가 지시(`user_steer`)의 상태. `steer.build_tap_transport`가 파서 앞에서 받는다 — 접수·거절은 `ws/handler.py`가 직접 보낸다([설계안](mid-turn-steering.html)) |
-| `ResultMessage` | `agent_complete` | 최종 응답·수정 파일·메트릭 |
+| `ResultMessage` | `agent_complete` | 최종 응답·수정 파일·메트릭. 터미널 이후의 후속 결과는 최종 응답을 갱신하되, 모델 실행이 없는 빈 결과(`num_turns=0`, `bookkeeping`)는 건너뛴다(§11.2) |
 
 > `PhaseEnter/PhaseExit`, `finding_added` 등 리뷰/Phase 전용 메시지는 초기 범위에서 선택적. 필요 시 DeepAssist가 상태에 맞춰 발송.
 
@@ -313,7 +315,9 @@ options = ClaudeAgentOptions(
 
 | 분류 | 가정 | 마커 | 틀리면 나타나는 증상 | 현재 안전망 |
 |---|---|---|---|---|
-| **SDK 메시지** | `ResultMessage`에는 `parent_tool_use_id`가 **없다**(Assistant/UserMessage와 달리) | `orchestrator.py` `_translate`(ResultMessage 분기) | 서브에이전트발 결과를 메인 턴 종료로 오인 → 조기 종료 | `_end_gate`(위임 왕복 · 서브에이전트 · 알림 뒤 후속 턴 대기) + 첫 터미널 결과 유지, 후속은 `collected`에 덧붙임 |
+| **SDK 메시지** | `ResultMessage`에는 `parent_tool_use_id`가 **없다**(Assistant/UserMessage와 달리) | `orchestrator.py` `_translate`(ResultMessage 분기) | 서브에이전트발 결과를 메인 턴 종료로 오인 → 조기 종료 | `_end_gate`(위임 왕복 · 서브에이전트 · CLI 실행 상태 · 상태 미보고 CLI는 알림 뒤 후속 턴 대기) + 후속 `ResultMessage`는 최종 답변을 갱신(오류·빈 결과면 직전 답변 유지) |
+| | 병렬 서브에이전트의 완료 알림이 한 번의 모델 호출로 묶이면 CLI가 묶인 알림마다 빈 `ResultMessage`(`num_turns=0` · `result=""` · `origin={"kind": "task-notification"}`)를 **진짜 후속 답변보다 먼저** 낸다 · `ResultMessage.origin` 필드(SDK 0.2.174 — 사용자 프롬프트면 `None`). CLI 2.1.310 실측 | `_translate`(ResultMessage 분기의 `bookkeeping`) · `run()` · `_result_origin` | 빈 결과를 후속 답변으로 세면 게이트가 풀려 `aclose()`가 후속 답변을 죽인다 — 사용자는 예고문만 받고 다음 턴에는 에이전트가 없다(2026-11-09) | 실패가 아니고 `num_turns == 0`이며 본문이 빈 후속 결과는 `bookkeeping`으로 건너뛰어 `last_result_at`·`last_answer_at`을 갱신하지 않는다(INFO "모델 실행이 없는 빈 결과"). `origin`은 판정에 쓰지 않고 로그에만 남긴다(필드가 없는 SDK에서도 같은 판정). "알림을 반영했다"는 채택한 답변의 시각 `last_answer_at`으로만 판정 · `tests/test_cli_session_state.py` · `tools/harness/subagent_parallel.py` |
+| | CLI의 `system/session_state_changed` 프레임은 `data.state`(`running`·`idle`·`requires_action`)이고, `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`일 때만 호출자 스트림에 온다(SDK는 같은 프레임을 `sdk_host_only`로 받아 숨긴다) · `idle`은 "진행 중 턴·살아 있는 서브에이전트·밀린 완료 알림이 모두 없다"는 CLI의 판정이다. CLI 2.1.310 실측: 병렬 3개가 한꺼번에 끝나도 `idle`은 마지막(후속 답변) ResultMessage **뒤**에 온다 | `llm/env.py` 머리말(`build_agent_env`) · `orchestrator._note_cli_state` · `_end_gate` docstring | 프레임이 안 오면 게이트가 장부(`followup`)로만 판정한다 · `idle`이 일찍 오면 후속 답변을 끊고, 끝내 안 오면 턴이 무활동 상한까지 열린다 | 상태 문자열이 아니면 무시(미보고와 같게 장부 판정) · `idle`이어도 메인 `AssistantMessage` 뒤 그 ResultMessage가 아직이면(`answer_open`) 기다린다 — SDK 소스는 "결과 직전에 보내는 호스트도 있다"고 적는다 · 장부에 서브에이전트가 남아 있으면 장부 우선 · `running` 무활동이 `_CLI_RUNNING_IDLE_SECONDS`(600s, SDK `DEFAULT_RUN_END_CEILING_MS`와 같게)를 넘으면 WARNING + 종료 · `tests/test_cli_session_state.py` |
 | | 종결 `subtype` = `success`/`error_max_turns`/`error_during_execution` | `_TERMINAL_RESULT_SUBTYPES` · `_translate`의 subtype 분기 | 종료 판정이 흔들림 | 예상 밖 값은 **WARNING만** 남기고 break 유지 |
 | | `session_id` 필드명 · init `SystemMessage`에는 속성이 없고 `data["session_id"]`에만 있다(SDK 0.2.174) | `_translate` 상단 · `_translate` docstring | 트랜스크립트 회수·`resume` 실패 — 첫 토큰 전에 끊기면 기록이 서버에 남는다(2026-11-04) | 메시지 종류와 무관하게 상단에서 1회 수집, init의 `data`도 읽는다(resume 대상이 비었을 때만 채움). 미관측 시 WARNING |
 | | `ToolResult.content` 형태가 SDK 버전마다 다름 | `_stringify_tool_result` | 도구 결과 직렬화 실패 | 문자열/리스트/객체 다형 처리. 블록 객체는 `getattr(…, None)`의 참/거짓이 아니라 **`hasattr`**로 판정한다 — 빈 `TextBlock`은 falsy라 참/거짓 판정이면 repr 폴백으로 새어 `<TextBlock object at 0x…>`가 답변에 실린다 |
@@ -326,6 +330,7 @@ options = ClaudeAgentOptions(
 | | private `SubprocessCLITransport(prompt, options)` 생성자와 `read_messages()`가 dict를 yield한다 — CLI `command_lifecycle` 프레임은 SDK 파서가 버린다 | `steer.build_tap_transport` | 추가 지시 상태가 갱신되지 않는다 | 첫 `AssistantMessage`까지 lifecycle이 오지 않으면 `SteerChannel.mark_unsupported`가 WARNING + 채널을 닫는다. 0.2.160 소스 기준 · `tools/harness/steer_phase0.py` |
 | **서브에이전트** | 스폰/회수 도구명이 `Task*`·`Agent*` **두 계열**(v2.1.63 개명) | `subagent.py`의 `_SUBAGENT_TOOL_NAMES` · `_SUBAGENT_HARVEST_TOOLS` | 회수 도구 미승인 → 모델이 결과를 못 읽고 예고문으로 턴 종료 | **양쪽 이름을 모두 등재**(없는 이름은 무해). 스폰·조회·수확·중단을 **한 세트로** 승인 |
 | | 백그라운드 스폰은 완료를 ToolResult로 보고하지 않는다(ack만 0.0s) | `subagent.py` `is_background_ack` · `_SUBAGENT_ACK_SECONDS` | ack를 완료로 세어 에이전트가 턴과 함께 죽음 | ack 판정은 task_started 바인딩·CLI 문구·소요시간을 함께 본다. 완료는 `task_notification`으로 받고(`note_task_terminal`), 놓친 항목은 `reconcile_missing_agents`가 유예 뒤 마감. drain 예산(무활동 창·절대 상한) |
+| | CLI의 백그라운드 스폰 ack 본문은 고정 문장 "Async agent launched …"로 **시작**한다 — CLI 2.1.310(SDK 0.2.174)에서 1044자라 `_BG_ACK_MAX_CHARS`(400)를 넘는다 | `subagent.py` `_BG_ACK_PREFIXES` · `is_background_ack` | 문장이 바뀌면 접두 판정이 빗나가 ack 판정이 task_started 바인딩·소요시간에만 기댄다(2026-11-09 이전에는 길이 상한 탓에 문구 판정이 한 번도 맞지 않았다) | 접두는 ack 근거 셋 중 하나일 뿐이다(task_started 바인딩이 1차) · 접두가 없는 긴 본문은 보지 않는다 · `tests/test_subagent_ack_detection.py` |
 | | SDK가 `aclose()` 이후에도 살아 도구를 부를 수 있다 | `tools/delegated.py` `turn_done` 가드 | 사용자 PC에서 아무도 읽지 않을 작업이 계속 돎 | 턴 종료 후 위임 요청은 클라로 보내지 않고 서버에서 차단. `subagent.begin_subagent`도 턴 종료 통지 후의 스폰 관측을 WARNING으로 남긴다(`_delegate`의 경고와 짝) — 둘이 없으면 "답변 출력 후 서브에이전트 실행"은 UI 착시로 판정한다 |
 | | 공개 `query()`는 `aclose()`돼도 안쪽 `process_query`를 닫지 않는다(PEP 533) — CLI 종료 대기가 `aclose()` 안에서 돌지 않는다. 우회는 private `claude_agent_sdk._internal.client.InternalClient` | `orchestrator._sdk_query` | `agent_complete`·`Session.release()`가 CLI 종료보다 먼저 돌아, 턴 직후 끊으면 회수 뒤 CLI가 기록 파일(프롬프트 원문)을 다시 써 서버에 남는다(2026-10-23 실측 10/10) | `_sdk_query`가 안쪽까지 닫아 CLI 종료를 기다린다. `InternalClient`가 없으면 공개 `query()`로 폴백 + 기동 WARNING. `tests/test_sdk_query_close.py`의 특성 테스트(설치본 소스 정적 검사)가 **실패하면 SDK가 고친 것** — 그때 제거 검토 |
 | **`@tool` 스키마** | 단순 dict 스키마를 SDK가 **모든 키 required**로 펼친다(`_build_schema`) | `tools/registry.py` `_optional_path_schema` | 선택 인자를 생략한 정상 호출이 `'path' is a required property`로 거부(실측 2026-08-07) | JSON Schema를 직접 기술 + `tests/test_tool_schema.py`가 **required 목록을 값으로 고정** |
@@ -360,7 +365,8 @@ options = ClaudeAgentOptions(
   동작이었다. 옛 SDK는 첫 result에서 stdin을 닫아 `ProcessTransport is not ready for writing`이 났다(5개를 239초
   기다렸다 전부 버린 사례). 지금 SDK는 in-flight 태스크가 없을 때까지 stdin을 열어 두고(claude-agent-sdk #1088),
   서브에이전트 완료는 `task_notification`으로 모델을 다시 깨운다(실측 2026-09-16, CLI 2.1.272). 그래서 `_end_gate`가
-  서브에이전트(`agents`)와 알림 뒤 후속 턴(`followup`)을 기다린다. ⚠ 이 경로는 SDK 0.2.127+가 전제다 —
+  서브에이전트(`agents`)와 그 뒤의 일을 기다린다 — 2026-11-09부터는 CLI가 보고한 실행 상태(`cli_running`, `idle` 전까지)가
+  1차 근거이고, 알림 뒤 후속 턴 장부(`followup`)는 상태를 보고하지 않는 CLI의 폴백이다(§11.2 `session_state_changed` 행). ⚠ 이 경로는 SDK 0.2.127+가 전제다 —
   `requirements.txt`의 고정 버전(`claude-agent-sdk==`)과 `subagent._SDK_MIN_FOR_BG_NOTIFICATIONS`가 한 세트(`tests/test_sdk_version_gate.py`).
   첫 ResultMessage에서 프로세스를 닫는 방향으로 되돌리면 "완료 알림을 영원히 기다림"이 재발한다.
 

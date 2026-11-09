@@ -94,7 +94,7 @@
   구분이 왜 존재하는지, 놓치면 무엇이 조용히 사라지는지를 설명한다.</p>
   <div class="meta">
     <span class="tag">작성 <b>2026-08-14</b></span>
-    <span class="tag">갱신 <b>2026-10-11 · d328a50+</b></span>
+    <span class="tag">갱신 <b>2026-11-09</b></span>
     <span class="tag">대상 <b>이 리포를 처음 읽는 사람</b></span>
     <span class="tag">코드 <b>deepassist/orchestrator.py</b></span>
   </div>
@@ -130,6 +130,31 @@
   (drain 예산 초과·스트림 파손)의 폴백으로만 쓴다. 코드: <code>deepassist/subagent.py</code>의
   <code>note_task_*</code>/<code>reconcile_missing_agents</code>, <code>orchestrator._end_gate</code>.
   실측 근거: <code>memory/trouble_shootings/orchestration.md</code> 2026-09-16 엔트리.</p>
+</div>
+
+<div class="risk box" style="border-left:6px solid #b45309;background:#fffbeb">
+  <p><b>⚠ 2026-11-09 정정 — "알림 뒤 ResultMessage가 왔다"는 "모델이 답했다"가 아니다.</b>
+  병렬 백그라운드 서브에이전트가 거의 동시에 끝나면 CLI 2.1.310(SDK 0.2.174)은 그 완료 알림들을
+  <b>한 번의 모델 호출로 묶는다</b>. 그리고 묶인 알림마다 모델을 부르지 않은 빈 결과
+  <code>ResultMessage(num_turns=0, result="", origin={"kind": "task-notification"})</code>를
+  <b>진짜 후속 답변보다 먼저</b> 낸다.</p>
+  <ul>
+    <li>당시 <code>run()</code>은 이 빈 결과에도 <code>last_result_at</code>을 갱신했다. <code>_end_gate</code>의
+      <code>followup</code>(<code>last_notification_at &gt; last_result_at</code>)이 풀려 루프가 끝났고,
+      <code>aclose()</code>가 막 시작한 후속 답변을 죽였다. 사용자는 예고문("서브에이전트의 결과가 아직
+      오지 않아, 완료를 기다리는 중입니다.")만 받았고 다음 턴에는 에이전트가 사라져 있었다. 서브에이전트가
+      메인 모델의 예고문 결과보다 먼저 끝난 경우(<code>early</code>)도 같은 식으로 실패했다.</li>
+    <li>원인은 <code>followup</code>이 <b>CLI가 할 일을 시각 비교로 다시 계산하는 장부</b>였다는 데 있다.
+      CLI 동작(알림 병합)이 바뀌자 장부가 틀렸다.</li>
+    <li>고친 것 — ① 실패가 아니고 <code>num_turns == 0</code>이며 본문이 빈 후속 결과는 <code>bookkeeping</code>으로
+      건너뛰어 어느 시각도 갱신하지 않는다. ② 답변으로 <b>채택된</b> 결과의 시각 <code>last_answer_at</code>을 따로 두고
+      "모델이 알림을 반영했는가"(<code>model_integrated</code>, 턴 요약)는 그것으로 판정한다 — 실패한 후속 답변은
+      반영으로 치지 않아 서버 수집분이 쓰인다. ③ <code>llm/env.py</code>가 <code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code>을
+      언제나 실어 CLI의 <code>system/session_state_changed</code>(<code>running</code>·<code>idle</code>·<code>requires_action</code>)를
+      받는다(SDK는 기본으로 숨긴다). <code>_end_gate</code>는 이 <b>CLI 자신의 판정</b>을 1차 근거로 삼는다 — §5 2026-11-09 절.</li>
+    <li>재현 하네스 <code>tools/harness/subagent_parallel.py</code>(시나리오 coalesced·staggered·early·failed·foreground·stop·resume·multi).
+      수정 전 코드는 coalesced 0/2 · early 0/2 · failed 0/2 · multi 0/6. 고정: <code>tests/test_cli_session_state.py</code>.</li>
+  </ul>
 </div>
 
 <div class="risk box">
@@ -239,6 +264,11 @@ status = ("error" if is_err else "background-ack" if is_ack
   이미 이 호출을 백그라운드 태스크로 묶었다 ② 본문이 CLI의 스폰 확인 문구다(<code>_BG_ACK_HINTS</code>,
   길이 상한 <code>_BG_ACK_MAX_CHARS</code>) ③ 소요시간이 <code>_SUBAGENT_ACK_SECONDS</code> 미만이다(옛 CLI용 폴백).
   고정: <code>tests/test_subagent_ack_detection.py</code>.</p>
+  <p><b>2026-11-09 보강.</b> CLI 2.1.310(SDK 0.2.174)의 ack 본문은 1044자다 — "Async agent launched successfully."
+  뒤에 agentId·output_file·주의 문단이 붙어 길이 상한 400자를 넘으므로 ②가 <b>한 번도 맞지 않았고</b>, 그 사이
+  ack 판정은 ① 하나에 기대고 있었다. 지금 ②는 본문이 CLI 고유 접두(<code>_BG_ACK_PREFIXES</code> =
+  <code>"async agent launched"</code>)로 <b>시작</b>하면 길이와 무관하게 ack로 본다. 접두가 없는 긴 본문은 종전대로
+  보지 않는다(일반 어구가 섞인 진짜 보고일 수 있다).</p>
 </div>
 
 <p>지금은 요청 인자를 <b>판정에 쓰지 않되 로그에는 남긴다.</b> 그것도 <b>생략과 명시 False를
@@ -378,11 +408,44 @@ return None               # 서브에이전트는 기다리지 않는다
 <div class="risk box">
   <p><b>2026-09-16 정정.</b> 위 "경로가 없다"는 첫 result에서 stdin을 닫던 옛 SDK 동작이었다. 현행 SDK
   (0.2.127+, 권고 0.2.160)는 in-flight 태스크가 없을 때까지 stdin을 열어 두고, 완료 알림이 같은 프로세스
-  안에서 모델을 다시 깨운다. 지금 <code>_end_gate</code>는 셋을 기다린다 — <code>pending</code>(위임 왕복) ·
+  안에서 모델을 다시 깨운다. 이때부터 <code>_end_gate</code>는 셋을 기다렸다 — <code>pending</code>(위임 왕복) ·
   <code>agents</code>(진행 중인 서브에이전트, 알림을 놓친 항목은 <code>reconcile_missing_agents</code>가 마감) ·
   <code>followup</code>(마지막 알림 뒤 모델의 후속 답변, <code>_NOTIFICATION_FOLLOWUP_SECONDS</code>).
   대기 예산은 <code>run()</code>의 drain 무활동 창(<code>_DRAIN_BUDGET_SECONDS</code>)이고
   <code>_SUBAGENT_COLLECT_MAX_SECONDS</code>로 클램프한다.</p>
+</div>
+
+<div class="risk box">
+  <p><b>2026-11-09 정정 — 끝내도 되는지는 CLI가 안다.</b> 위 <code>followup</code>은 병렬 알림이 묶여 빈
+  <code>ResultMessage(num_turns=0)</code>가 먼저 오는 경우에 틀렸다(맨 위 2026-11-09 정정). 지금 <code>_end_gate</code>의 순서는 이렇다.</p>
+<pre><code># orchestrator._end_gate — 2026-11-09 이후(발췌)
+if session.bridge.pending_ids:
+    return "pending"
+if session.active_agents:
+    await reconcile_missing_agents(session)
+    if session.active_agents:
+        return "agents"                    # 장부에 남은 항목은 장부를 따른다
+if session.cli_state is not None:          # CLI가 상태를 한 번이라도 보고했다
+    if session.cli_state == "idle":
+        if session.answer_open and idle_seconds &lt; _NOTIFICATION_FOLLOWUP_SECONDS:
+            return "followup"              # idle이지만 메인 답변의 ResultMessage가 아직 없다
+        return None
+    if idle_seconds &lt; _CLI_RUNNING_IDLE_SECONDS:
+        return "cli_running"
+    logger.warning(…)                      # idle을 끝내 보고하지 않는 CLI — 닫는다
+    return None
+if (session.last_notification_at &gt; session.last_result_at
+        and idle_seconds &lt; _NOTIFICATION_FOLLOWUP_SECONDS):
+    return "followup"                      # 상태를 보고하지 않는 CLI의 폴백
+return None
+</code></pre>
+  <p>CLI는 진행 중 턴·살아 있는 서브에이전트·밀린 완료 알림이 하나라도 있으면 <code>running</code>을 유지하고
+  다 끝나야 <code>idle</code>을 낸다(CLI 2.1.310 실측 — 병렬 3개가 한꺼번에 끝나도 <code>idle</code>은 후속 답변
+  <code>ResultMessage</code> <b>뒤</b>에 온다). <code>idle</code>과 마지막 결과의 순서는 가정하지 않는다 — SDK 소스가
+  "결과 직전에 보내는 호스트도 있다"고 적으므로, 메인 <code>AssistantMessage</code> 뒤 그 <code>ResultMessage</code>가
+  아직 없으면(<code>answer_open</code>) 기다린다. 무활동 상한 <code>_CLI_RUNNING_IDLE_SECONDS</code>(600초)는 SDK가
+  같은 질문에 쓰는 기본값(<code>DEFAULT_RUN_END_CEILING_MS</code>)과 같게 둔 안전망이다. 넘으면 WARNING
+  "CLI가 … 상태인데 무활동 …s — idle을 끝내 보고하지 않아 …"을 남기고 닫는다.</p>
 </div>
 
 <p>진행 중인 위임 왕복을 기다리는 이유는 다르다 — 사용자 PC에서 <b>이미 실행 중인</b>
@@ -525,7 +588,7 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:   session.turn_polls += 1      # 상태 �
   <h3>"ToolResult가 성공으로 왔는데 왜 완료가 아닌가?"</h3>
   <p>성공한 것은 <b>스폰</b>이다 — "백그라운드에 띄웠다"가 성공적으로 보고된 것. 검토는 이제 막
   시작됐다. 판정은 <b>요청 인자가 아니라 관측</b>으로 한다 — <code>task_started</code> 바인딩, CLI의 스폰
-  확인 문구, 소요시간(1초 미만 성공은 ack뿐) 중 하나면 ack다(§2 정정).</p>
+  확인 문구(고유 접두로 시작하거나 짧은 본문의 확인 문구), 소요시간(1초 미만 성공은 ack뿐) 중 하나면 ack다(§2 정정).</p>
 </div>
 
 <div class="card">
@@ -538,7 +601,8 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:   session.turn_polls += 1      # 상태 �
 <div class="card">
   <h3>"모델이 회수했는데 서버 수집분은 왜 버리나?"</h3>
   <p>이미 모델 답변에 반영돼 있어 덧붙이면 <b>중복</b>이 된다. 모델이 반영했다고 보면
-  (<code>run()</code>의 <code>model_integrated</code> — 완료 알림이 있었던 턴은 마지막 알림 뒤에 ResultMessage가 왔는가,
+  (<code>run()</code>의 <code>model_integrated</code> — 완료 알림이 있었던 턴은 마지막 알림 뒤에 <b>답변으로 채택된</b>
+  ResultMessage가 왔는가(<code>last_answer_at</code> — 빈 결과·실패한 후속 결과는 들지 않는다, 2026-11-09),
   없던 턴은 <code>turn_harvests &gt; 0</code>) 서버 수집분을 전부 버려 <b>정상 경로를 종전과 완전히 동일하게</b> 유지한다 — 안전망이 정상
   동작을 바꾸면 안 된다.</p>
 </div>
@@ -568,6 +632,11 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:   session.turn_polls += 1      # 상태 �
   <tr><td>터미널 이후 서브에이전트를 기다림 <span class="muted">(옛 SDK)</span></td>
       <td>5개를 239초 기다렸다 <b>전부 버림</b> — 옛 SDK에서는 결과가 오는 경로가 없었다.
           <b>현행 SDK에서는 반대로 기다리지 않는 것이 사고다</b>(정정 절)</td></tr>
+  <tr><td>모델 실행이 없는 빈 후속 <code>ResultMessage</code>(<code>num_turns=0</code>)를 답변으로 셈</td>
+      <td>병렬 알림이 묶인 턴에서 게이트가 풀려 <b>후속 답변 도중에 프로세스가 닫힌다</b> — 응답은 예고문,
+          다음 턴에는 에이전트가 없다(2026-11-09)</td></tr>
+  <tr><td><code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code>을 뺌</td>
+      <td>CLI 상태가 오지 않아 게이트가 장부(<code>followup</code>)로만 판정한다 — 위 증상의 방어가 빈 결과 건너뛰기 하나로 준다</td></tr>
   <tr><td>서브에이전트 <code>session_id</code>를 기록 안 함</td>
       <td>트랜스크립트 폴백이 <b>읽을 파일을 못 찾고</b>, 회수 대상에서도 빠져 서버에 무기한 남는다</td></tr>
   <tr><td>수집 예산을 <b>고정</b>으로 둠</td>
@@ -583,7 +652,7 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:   session.turn_polls += 1      # 상태 �
   <tr><td><b>도구 집합 (SSOT)</b></td>
       <td><code>deepassist/subagent.py</code> <code>_SUBAGENT_TOOL_NAMES</code> <code>_SUBAGENT_HARVEST_TOOLS</code> <code>_SUBAGENT_READ_TOOLS</code></td></tr>
   <tr><td>한 세트 승인</td><td><code>deepassist/orchestrator.py</code> <code>_build_options</code></td></tr>
-  <tr><td>ack 판정</td><td><code>deepassist/subagent.py</code> <code>is_background_ack()</code> · <code>_BG_ACK_HINTS</code> · <code>_SUBAGENT_ACK_SECONDS</code></td></tr>
+  <tr><td>ack 판정</td><td><code>deepassist/subagent.py</code> <code>is_background_ack()</code> · <code>_BG_ACK_PREFIXES</code> · <code>_BG_ACK_HINTS</code> · <code>_SUBAGENT_ACK_SECONDS</code></td></tr>
   <tr><td>스폰 관측</td><td><code>deepassist/subagent.py</code> <code>begin_subagent()</code></td></tr>
   <tr><td>종료·본문 수집</td><td><code>deepassist/subagent.py</code> <code>end_subagent()</code></td></tr>
   <tr><td>완료 알림·누락 마감</td><td><code>deepassist/subagent.py</code> <code>note_task_*()</code> · <code>reconcile_missing_agents()</code></td></tr>
@@ -593,11 +662,17 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:   session.turn_polls += 1      # 상태 �
   <tr><td>디스크 폴백</td><td><code>deepassist/transcript.py</code> <code>harvest_from_transcripts()</code></td></tr>
   <tr><td>종합</td><td><code>deepassist/orchestrator.py</code> <code>_synthesize()</code> (resume)</td></tr>
   <tr><td>턴 요약 판정</td><td><code>deepassist/turn_summary.py</code> <code>log_turn_summary()</code></td></tr>
-  <tr><td>턴 종료 게이트</td><td><code>deepassist/orchestrator.py</code> <code>_end_gate()</code> — <code>pending</code> · <code>agents</code> · <code>followup</code></td></tr>
+  <tr><td>턴 종료 게이트</td><td><code>deepassist/orchestrator.py</code> <code>_end_gate()</code> — <code>pending</code> · <code>agents</code> · <code>cli_running</code> · <code>followup</code></td></tr>
+  <tr><td>CLI 실행 상태</td><td><code>deepassist/llm/env.py</code> <code>build_agent_env()</code>(<code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code>) →
+      <code>deepassist/orchestrator.py</code> <code>_translate()</code> → <code>_note_cli_state()</code> → <code>session.cli_state</code></td></tr>
+  <tr><td>빈 후속 결과 · 채택 시각</td><td><code>deepassist/orchestrator.py</code> <code>_translate()</code>(ResultMessage의 <code>bookkeeping</code>·<code>origin</code>, <code>_result_origin()</code>) ·
+      <code>run()</code>(<code>last_answer_at</code>)</td></tr>
   <tr><td>모델 지시</td><td><code>deepassist/prompts.py</code> "[병렬 서브에이전트]" · "[결과가 돌아오는 방식 — 정확히 알고 있어야 한다]" · "[스폰 뒤에 할 일]"</td></tr>
   <tr><td>세션 계수</td><td><code>deepassist/ws/session.py</code> <code>turn_harvests</code> ·
       <code>turn_polls</code> · <code>turn_agents_spawned</code> · <code>collected_outputs</code></td></tr>
-  <tr><td>회귀 방어</td><td><code>tests/test_turn_summary.py</code> — barren 판정 고정</td></tr>
+  <tr><td>회귀 방어</td><td><code>tests/test_turn_summary.py</code> — barren 판정 고정 · <code>tests/test_cli_session_state.py</code> — CLI 상태 게이트·빈 결과 ·
+      <code>tests/test_subagent_ack_detection.py</code> — ack 판정</td></tr>
+  <tr><td>실측 하네스</td><td><code>tools/harness/subagent_parallel.py</code> — 병렬 서브에이전트 시나리오 8종</td></tr>
 </table>
 
 <div class="warn box">
