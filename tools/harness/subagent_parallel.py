@@ -25,6 +25,7 @@
     python tools/harness/subagent_parallel.py                    # 전체
     python tools/harness/subagent_parallel.py --only coalesced --runs 5   # 불량률
     python tools/harness/subagent_parallel.py --env DEEPASSIST_STEER=0    # 서버 노브를 바꿔서
+    python tools/harness/subagent_parallel.py --fault all                 # SDK·CLI 변화로 우리 판정이 다 틀려도 결과를 잃지 않는가
 """
 from __future__ import annotations
 
@@ -80,6 +81,7 @@ class ScriptedLLM:
     def __init__(self):
         self.lock = threading.Lock()
         self.events: list[dict] = []
+        self.tags: dict[str, str] = {}
         api = self
 
         class H(BaseHTTPRequestHandler):
@@ -175,8 +177,12 @@ class ScriptedLLM:
                 return [{"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex[:16]}", "name": "mcp__deepassist__read",
                          "input": {"file_path": f"big_{spec.get('id')}.log", "offset": 1 + done * 500,
                                    "limit": 500}}], "tool_use"
-            return [{"type": "text", "text": f"SUB-{spec.get('id')} 결과: 파트 {spec.get('id')} 검토 완료 — 이슈 3건."}], \
-                "end_turn"
+            aid, tag, rlen = spec.get("id"), spec.get("tag", "-"), int(spec.get("rlen", "0"))
+            body = f"SUB-{aid} 결과: 파트 {aid} 검토 완료 — 이슈 3건."
+            if rlen:
+                filler = (f"[{aid}] 로그 대조 항목 정상. " * (rlen // 18 + 1))[:rlen]
+                body = f"{body} BEGIN-{aid}-{tag} {filler} END-{aid}-{tag}"
+            return [{"type": "text", "text": body}], "end_turn"
         if not main:
             self.note("other")
             return [{"type": "text", "text": "ok"}], "end_turn"
@@ -188,17 +194,23 @@ class ScriptedLLM:
         users = ["\n".join(_texts(m)) for m in turn if m.get("role") == "user"]
         n_assist = sum(1 for m in turn if m.get("role") == "assistant")
         notified = "<task-notification>" in last
-        self.note("main", n_assist=n_assist, notified=notified)
+        joined = "\n".join(users)
+        complete = sorted(a for a, t in self.tags.items()
+                          if f"BEGIN-{a}-{t}" in joined and f"END-{a}-{t}" in joined)
+        self.note("main", n_assist=n_assist, notified=notified, complete=complete)
         if n_assist == 0:
             n = int(spec.get("n", "2"))
             sleeps = spec.get("sleep", "8").split(",")
             sub_modes = spec.get("sub", "ok").split(",")
             blocks = [{"type": "text", "text": f"{n}개 파트로 나눠 병렬 검토합니다."}]
+            with self.lock:
+                self.tags = {chr(65 + k): uuid.uuid4().hex[:10] for k in range(n)}
             for k in range(n):
                 aid = chr(65 + k)
                 inp = {"description": f"part {aid} 검토", "subagent_type": "general-purpose",
                        "prompt": f"[[SUB id={aid} sleep={sleeps[min(k, len(sleeps) - 1)]} "
-                                 f"reads={spec.get('reads', '0')} mode={sub_modes[min(k, len(sub_modes) - 1)]}]] "
+                                 f"reads={spec.get('reads', '0')} mode={sub_modes[min(k, len(sub_modes) - 1)]} "
+                                 f"tag={self.tags[aid]} rlen={spec.get('rlen', '0')}]] "
                                  f"대용량 파일 파트 {aid}를 검토하라"}
                 if spec.get("bg", "1") == "1":
                     inp["run_in_background"] = True
@@ -206,8 +218,12 @@ class ScriptedLLM:
                                "input": inp})
             return blocks, "tool_use"
         if notified or spec.get("bg", "1") != "1":
-            got = sorted(set(_GOT.findall("\n".join(users))))
-            return [{"type": "text", "text": f"최종 정리: 수신 {got}"}], "end_turn"
+            if notified and spec.get("fup", "ok").startswith("http"):
+                return int(spec["fup"][4:])
+            time.sleep(float(spec.get("fhold", "0")) if notified else 0.0)
+            got = sorted(set(_GOT.findall(joined)))
+            tail = f" · 원문 완전 {complete}" if self.tags and spec.get("rlen", "0") != "0" else ""
+            return [{"type": "text", "text": f"최종 정리: 수신 {got}{tail}"}], "end_turn"
         time.sleep(float(spec.get("hold", "0")))
         return [{"type": "text", "text": PLACEHOLDER}], "end_turn"
 
@@ -423,8 +439,111 @@ async def sc_multi(server, rep, a):
     ss.check_settled(rep, sc, await ss.settle(server, 40))
 
 
+def _main_events(llm, since: float) -> list[dict]:
+    with llm.lock:
+        return [e for e in llm.events if e["event"] == "main" and e["t"] >= since]
+
+
+def _check_harvest(rep, sc, c, r, llm, t0, n, *, via_model: bool = True):
+    ids = _letters(n)
+    tags = dict(llm.tags)
+    evs = _main_events(llm, t0)
+    seen = sorted({a for e in evs if e["notified"] for a in e["complete"]})
+    rep.check(sc, "agent_complete 도달", r["ok"], f"{r['secs']:.1f}s")
+    rep.check(sc, "예고문으로 끝나지 않음", PLACEHOLDER not in r["response"], r["response"][:80])
+    ended, started = c.ended(), c.started()
+    rep.check(sc, f"서브에이전트 카드 {n}개 모두 done", len(started) == n and sorted(ended.values()) == ["done"] * n,
+              f"start={len(started)} end={sorted(ended.values())}")
+    if via_model:
+        rep.check(sc, f"메인 모델이 알림으로 {n}개 보고 원문을 **잘림 없이** 받음", seen == ids,
+                  f"완전 수신={seen} · 알림 후속 호출 {sum(1 for e in evs if e['notified'])}회")
+        rep.check(sc, "최종 답변이 모든 보고를 반영", f"원문 완전 {ids}" in r["response"], r["response"][:120])
+    else:
+        missing = [a for a in ids if f"BEGIN-{a}-{tags[a]}" not in r["response"]
+                   or f"END-{a}-{tags[a]}" not in r["response"]]
+        rep.check(sc, "후속 답변 실패 → 서버 수집분으로 모든 보고 원문을 답변에 보강", not missing,
+                  f"누락={missing} · 응답 {len(r['response'])}자")
+    rep.check(sc, "오류 프레임 없음" if via_model else "오류 프레임은 후속 실패 사유만",
+              not c.errors if via_model else all("400" in json.dumps(e) for e in c.errors),
+              json.dumps(c.errors, ensure_ascii=False)[:160])
+
+
+async def _harvest(server, rep, a, sc, emp, spec, n, *, via_model=True, llm=None):
+    c = Client(server.url, emp, tool_delay=0.05)
+    await c.connect()
+    t0 = time.monotonic()
+    r = await _turn(c, spec, a.timeout)
+    _check_harvest(rep, sc, c, r, llm, t0, n, via_model=via_model)
+    await c.close()
+    ss.check_settled(rep, sc, await ss.settle(server))
+
+
+async def sc_harvest(server, rep, a):
+    """4개가 한꺼번에 끝나며 각자 3000자 보고 — 묶인 알림 속 보고가 전부·온전히 모델에 닿는가."""
+    await _harvest(server, rep, a, "harvest", "H2201", "[[MAIN n=4 sleep=8 reads=1 rlen=3000]]", 4, llm=a.llm)
+
+
+async def sc_harvest_big(server, rep, a):
+    """3개가 각자 200KB 보고 — 큰 보고도 알림·stdout 프레임을 지나 잘림 없이 오는가(`SDK_MAX_BUFFER_BYTES`)."""
+    await _harvest(server, rep, a, "harvest_big", "H2202", "[[MAIN n=3 sleep=8 reads=0 rlen=200000]]", 3, llm=a.llm)
+
+
+async def sc_harvest_slow_followup(server, rep, a):
+    """후속 답변을 쓰는 6초 사이에 다음 에이전트가 끝난다 — 생성 중 도착한 알림도 회수되는가."""
+    await _harvest(server, rep, a, "harvest_slow_followup", "H2203",
+                   "[[MAIN n=3 sleep=4,8,12 reads=0 rlen=2000 fhold=6]]", 3, llm=a.llm)
+
+
+async def sc_harvest_fallback(server, rep, a):
+    """알림 뒤 후속 답변이 LLM 400으로 실패 — 서버가 알림 summary로 답변을 보강하는가(모델 무의존 안전망)."""
+    await _harvest(server, rep, a, "harvest_fallback", "H2204",
+                   "[[MAIN n=2 sleep=6 reads=0 rlen=1500 fup=http400]]", 2, via_model=False, llm=a.llm)
+
+
 SCENARIOS = {"coalesced": sc_coalesced, "staggered": sc_staggered, "early": sc_early, "failed": sc_failed,
-             "foreground": sc_foreground, "stop": sc_stop, "resume": sc_resume, "multi": sc_multi}
+             "foreground": sc_foreground, "stop": sc_stop, "resume": sc_resume, "multi": sc_multi,
+             "harvest": sc_harvest, "harvest_big": sc_harvest_big,
+             "harvest_slow_followup": sc_harvest_slow_followup, "harvest_fallback": sc_harvest_fallback}
+
+
+_FAULT_SITE = """
+import sys
+sys.path.insert(0, {root!r})
+from deepassist import orchestrator as _o
+_faults = {faults!r}
+if "gate_blind" in _faults:
+    async def _blind(session, *, idle_seconds=0.0):
+        return None
+    _o.Orchestrator._end_gate = staticmethod(_blind)
+if "no_state" in _faults:
+    _o._note_cli_state = lambda session, data: None
+if "no_bookkeeping" in _faults:
+    _orig = _o.Orchestrator._translate
+    async def _translate(self, session, msg):
+        rp = await _orig(self, session, msg)
+        if isinstance(rp, dict):
+            rp["bookkeeping"] = False
+        return rp
+    _o.Orchestrator._translate = _translate
+print("harness fault injected:", sorted(_faults), file=sys.stderr, flush=True)
+"""
+FAULTS = ("gate_blind", "no_state", "no_bookkeeping")
+
+
+def _fault_env(faults: list[str], home: Path) -> dict:
+    """SDK·CLI 변화로 **우리 판정이 틀리는 상황**을 서버 프로세스에 주입한다(`sitecustomize`). 제품 코드에는 손대지 않는다.
+
+    - `gate_blind` — `_end_gate`가 언제나 "남은 일 없음"(CLI가 신호 이름·순서를 바꿔 장부가 전부 빗나간 최악).
+    - `no_state` — CLI가 `session_state_changed`를 내지 않는다(opt-in 노브가 사라진 경우).
+    - `no_bookkeeping` — CLI가 알림 병합의 빈 결과 형태를 바꿔 `bookkeeping`으로 가려내지 못한다.
+    결과를 잃지 않으면 판정이 틀려도 SDK가 실행 종료를 정한다는 설계(`orchestrator._SETTLE_STREAM_SECONDS` 머리말)가 선 것이다.
+    """
+    if not faults:
+        return {}
+    d = home / "fault-site"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "sitecustomize.py").write_text(_FAULT_SITE.format(root=str(ss.ROOT), faults=sorted(faults)))
+    return {"PYTHONPATH": str(d)}
 
 
 async def main(a) -> int:
@@ -436,10 +555,18 @@ async def main(a) -> int:
         return popen(*pa, **pk)
     ss.subprocess.Popen = with_env
     home = Path(tempfile.mkdtemp(prefix="deepassist-subagent-"))
+    faults = list(FAULTS) if a.fault == "all" else [f for f in a.fault.split(",") if f]
+    unknown = [f for f in faults if f not in FAULTS]
+    if unknown:
+        raise SystemExit(f"모르는 --fault: {unknown} (가능: {', '.join(FAULTS)}, all)")
+    extra.update(_fault_env(faults, home))
     llm = ScriptedLLM()
+    a.llm = llm
     server = ss.Server(llm.port, home, a.tool_timeout)
     rep = ss.Report()
     names = a.only.split(",") if a.only else list(SCENARIOS)
+    if faults and "harness fault injected" not in server.log_text():
+        raise SystemExit(f"--fault {faults}가 서버에 주입되지 않았다 — {server.log_path}")
     try:
         for run in range(a.runs):
             for name in names:
@@ -468,5 +595,6 @@ if __name__ == "__main__":
     ap.add_argument("--timeout", type=float, default=240)
     ap.add_argument("--tool-timeout", type=float, default=120)
     ap.add_argument("--env", action="append", default=[], help="서버에 줄 환경변수 KEY=VALUE(반복 가능)")
+    ap.add_argument("--fault", default="", help="판정 고장 주입(쉼표): " + ",".join(FAULTS) + " 또는 all")
     ap.add_argument("--json", default="")
     sys.exit(asyncio.run(main(ap.parse_args())))
