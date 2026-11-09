@@ -517,8 +517,15 @@ def _is_reported_result_error(exc: BaseException, last_failed: bool) -> bool:
     같은 실패가 두 번 보인다. 이전 설계는 게이트 해제 즉시 `aclose()`해 이 예외를 보지 못했다 — 스트림을 자연 종료까지 읽게 되며
     정상 경로가 됐다(2026-11-09). 클래스 이름으로 판정한다(SDK 미설치에서도 import 없이). 마지막 결과가 실패가 **아니면** 진짜
     충돌이므로 그대로 올린다.
+    맨 `ProcessError`(종료 코드 1)도 같은 부산물로 본다 — SDK는 오류 결과 뒤에 **다른 프레임이 끼면** `ResultError`로 바꾸지 못하고
+    맨 예외를 낸다(SDK 0.2.174 `Query._read_messages`의 `_last_error_result` 초기화). 추가 지시 tap이 lifecycle 프레임을 흘리던 때
+    정확히 그렇게 됐다(`steer.is_lifecycle_frame`). 그 frame 규칙은 SDK·CLI가 바꿀 수 있으므로 타입이 아니라 "이미 전한 오류 결과
+    뒤의 종료 코드 1"로도 받는다.
     """
-    return last_failed and type(exc).__name__ == "ResultError"
+    if not last_failed:
+        return False
+    name = type(exc).__name__
+    return name == "ResultError" or (name == "ProcessError" and getattr(exc, "exit_code", None) == 1)
 
 
 def _result_origin(msg) -> str:

@@ -155,6 +155,31 @@
     <li>재현 하네스 <code>tools/harness/subagent_parallel.py</code>(시나리오 coalesced·staggered·early·failed·foreground·stop·resume·multi).
       수정 전 코드는 coalesced 0/2 · early 0/2 · failed 0/2 · multi 0/6. 고정: <code>tests/test_cli_session_state.py</code>.</li>
   </ul>
+  <p><b>2단계 — 종료 판정을 SDK에 넘김(같은 날 후속).</b> 위 수정은 판정 재료를 고쳤을 뿐, "게이트가 풀리면 곧
+  <code>aclose()</code>"라는 구조는 그대로였다. 장부·상태 해석·빈 결과 분류는 모두 CLI 동작에 대한 <b>우리의 해석</b>이라,
+  어느 하나가 CLI 변화로 틀리면 같은 방식으로 후속 답변이 죽는다.</p>
+  <ul>
+    <li>지금 <code>_end_gate</code>가 정하는 것은 <b>입력을 닫을 시점</b>뿐이다. <code>None</code>이면 <code>run()</code>은
+      <code>steer.close("turn_ending")</code>으로 입력을 닫고 <code>settling_since</code>를 적은 뒤, SDK가 스트림을 끝낼 때까지 계속 읽는다
+      (게이트는 다시 평가하지 않는다). 입력이 끝나면 SDK 0.2.174 <code>Query.stream_input</code>이 <code>wait_for_result_and_end_input</code>으로
+      CLI의 실행 종료(<code>session_state_changed: idle</code>, 상태를 내지 않는 CLI면 자체 태스크 장부, 상한 600초)를 기다린 뒤 stdin을 닫고,
+      CLI는 스스로 끝난다. SDK와 CLI는 한 패키지로 고정돼 함께 바뀌므로(<code>sdk_cli.py</code>) 이 판정은 늘 CLI와 짝이 맞는다.
+      늦게 온 후속 <code>ResultMessage</code>도 계속 최종 답변을 갱신하고, 우리 판정이 틀렸을 때의 대가는 "추가 지시 창이 일찍 닫힘" 하나다.</li>
+    <li>CLI를 우리가 끊는 경로는 셋만 남았다 — 사용자의 중지·끊김, drain 예산(<code>drain_budget</code>), 입력을 닫은 뒤
+      <code>_SETTLE_STREAM_SECONDS</code>(= <code>_CLI_RUNNING_IDLE_SECONDS</code>, 600초) 무활동(<code>settle_timeout</code>, SDK 결함 안전망).
+      루프 종료 사유 <code>gate_clear</code>는 없어졌다. 자연 종료에서 SDK가 오류 결과 뒤 던지는 <code>ResultError</code>는
+      마지막 결과가 실패였으면 정상 종료로 본다(<code>_is_reported_result_error</code> — 같은 실패를 <code>MT.ERROR</code>로 두 번 내지 않는다).</li>
+    <li>함께 다듬은 것 — <code>cli_running</code>은 백그라운드 일이 있던 턴(<code>turn_agents_spawned or turn_notifications</code>)에서
+      상태가 정확히 <code>running</code>일 때만 세운다(평범한 턴은 상태로 붙잡지 않는다. <code>requires_action</code>·모르는 값은 <code>idle</code>과 같다).
+      반영 판정은 <code>subagent.notifications_integrated</code> 한 곳으로 옮겼다 — <code>last_answer_at ≥ last_notification_at</code>에 더해
+      <code>last_answer_at &gt; last_unadopted_at</code>(채택하지 않은 후속 결과의 시각). 알림이 예고문보다 먼저 와 예고문이 "알림 뒤 답변"으로
+      보이고 CLI의 후속 턴이 실패한 경우, 전에는 반영으로 세어 서버 수집분을 버렸다.</li>
+    <li>근거 — 하네스에 <code>--fault gate_blind|no_state|no_bookkeeping|all</code>(sitecustomize로 판정 고장 주입)과 수확 시나리오
+      (harvest · harvest_big · harvest_slow_followup · harvest_fallback)를 더했다. <code>--fault all</code>에서 직전 커밋의 "게이트 해제 = 종료" 코드는
+      5개 시나리오 모두 실패(에이전트를 미완으로 자르고 보고 유실), 재설계는 72/72 통과. 고정: <code>tests/test_cli_session_state.py</code>
+      (<code>TestNaturalStreamEnd</code> · <code>TestIntegrationJudgment</code>) · <code>tests/test_subagent_notifications.py</code>
+      (<code>test_wrong_gate_no_longer_loses_the_answer</code>).</li>
+  </ul>
 </div>
 
 <div class="risk box">
@@ -425,14 +450,15 @@ if session.active_agents:
     await reconcile_missing_agents(session)
     if session.active_agents:
         return "agents"                    # 장부에 남은 항목은 장부를 따른다
-if session.cli_state is not None:          # CLI가 상태를 한 번이라도 보고했다
-    if session.cli_state == "idle":
+background = bool(session.turn_agents_spawned or session.turn_notifications)
+if session.cli_state is not None and background:   # 백그라운드 일이 있던 턴이고 CLI가 상태를 보고했다
+    if session.cli_state != "running":     # idle · requires_action · 모르는 값
         if session.answer_open and idle_seconds &lt; _NOTIFICATION_FOLLOWUP_SECONDS:
             return "followup"              # idle이지만 메인 답변의 ResultMessage가 아직 없다
         return None
     if idle_seconds &lt; _CLI_RUNNING_IDLE_SECONDS:
         return "cli_running"
-    logger.warning(…)                      # idle을 끝내 보고하지 않는 CLI — 닫는다
+    logger.warning(…)                      # idle을 끝내 보고하지 않는 CLI — 놓아준다
     return None
 if (session.last_notification_at &gt; session.last_result_at
         and idle_seconds &lt; _NOTIFICATION_FOLLOWUP_SECONDS):
@@ -445,7 +471,11 @@ return None
   "결과 직전에 보내는 호스트도 있다"고 적으므로, 메인 <code>AssistantMessage</code> 뒤 그 <code>ResultMessage</code>가
   아직 없으면(<code>answer_open</code>) 기다린다. 무활동 상한 <code>_CLI_RUNNING_IDLE_SECONDS</code>(600초)는 SDK가
   같은 질문에 쓰는 기본값(<code>DEFAULT_RUN_END_CEILING_MS</code>)과 같게 둔 안전망이다. 넘으면 WARNING
-  "CLI가 … 상태인데 무활동 …s — idle을 끝내 보고하지 않아 …"을 남기고 닫는다.</p>
+  "CLI가 … 상태인데 무활동 …s — idle을 끝내 보고하지 않아 …"을 남기고 놓아준다.</p>
+  <p><b>2단계(같은 날 후속).</b> 위 판정의 <code>None</code>은 이제 "턴을 끝내라"가 아니라 <b>"입력을 닫아라"</b>다.
+  <code>run()</code>은 <code>aclose()</code>하지 않고 SDK가 스트림을 닫을 때까지 읽는다 — SDK가 CLI의 실행 종료를 기다려 stdin을 닫기 때문이다
+  (맨 위 2026-11-09 상자의 2단계 절). 그래서 위 장부·상태 해석이 CLI 변화로 틀려도 결과는 잃지 않는다. 입력을 닫은 뒤
+  <code>_SETTLE_STREAM_SECONDS</code>(600초) 동안 메시지가 없으면 그때만 <code>aclose()</code>한다(<code>settle_timeout</code>).</p>
 </div>
 
 <p>진행 중인 위임 왕복을 기다리는 이유는 다르다 — 사용자 PC에서 <b>이미 실행 중인</b>
@@ -602,7 +632,7 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:   session.turn_polls += 1      # 상태 �
   <h3>"모델이 회수했는데 서버 수집분은 왜 버리나?"</h3>
   <p>이미 모델 답변에 반영돼 있어 덧붙이면 <b>중복</b>이 된다. 모델이 반영했다고 보면
   (<code>run()</code>의 <code>model_integrated</code> — 완료 알림이 있었던 턴은 마지막 알림 뒤에 <b>답변으로 채택된</b>
-  ResultMessage가 왔는가(<code>last_answer_at</code> — 빈 결과·실패한 후속 결과는 들지 않는다, 2026-11-09),
+  ResultMessage가 왔고 그 뒤에 채택하지 않은 후속 결과가 없는가(<code>subagent.notifications_integrated</code> — <code>last_answer_at</code>·<code>last_unadopted_at</code>, 2026-11-09),
   없던 턴은 <code>turn_harvests &gt; 0</code>) 서버 수집분을 전부 버려 <b>정상 경로를 종전과 완전히 동일하게</b> 유지한다 — 안전망이 정상
   동작을 바꾸면 안 된다.</p>
 </div>
@@ -662,17 +692,18 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:   session.turn_polls += 1      # 상태 �
   <tr><td>디스크 폴백</td><td><code>deepassist/transcript.py</code> <code>harvest_from_transcripts()</code></td></tr>
   <tr><td>종합</td><td><code>deepassist/orchestrator.py</code> <code>_synthesize()</code> (resume)</td></tr>
   <tr><td>턴 요약 판정</td><td><code>deepassist/turn_summary.py</code> <code>log_turn_summary()</code></td></tr>
-  <tr><td>턴 종료 게이트</td><td><code>deepassist/orchestrator.py</code> <code>_end_gate()</code> — <code>pending</code> · <code>agents</code> · <code>cli_running</code> · <code>followup</code></td></tr>
+  <tr><td>턴 종료 게이트</td><td><code>deepassist/orchestrator.py</code> <code>_end_gate()</code> — <code>pending</code> · <code>agents</code> · <code>cli_running</code> · <code>followup</code>.
+      풀리면 입력만 닫고 SDK의 스트림 종료를 기다린다(<code>run()</code> <code>settling_since</code> · <code>_SETTLE_STREAM_SECONDS</code> · <code>_is_reported_result_error</code>)</td></tr>
   <tr><td>CLI 실행 상태</td><td><code>deepassist/llm/env.py</code> <code>build_agent_env()</code>(<code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code>) →
       <code>deepassist/orchestrator.py</code> <code>_translate()</code> → <code>_note_cli_state()</code> → <code>session.cli_state</code></td></tr>
   <tr><td>빈 후속 결과 · 채택 시각</td><td><code>deepassist/orchestrator.py</code> <code>_translate()</code>(ResultMessage의 <code>bookkeeping</code>·<code>origin</code>, <code>_result_origin()</code>) ·
-      <code>run()</code>(<code>last_answer_at</code>)</td></tr>
+      <code>run()</code>(<code>last_answer_at</code> · <code>last_unadopted_at</code>) → <code>deepassist/subagent.py</code> <code>notifications_integrated()</code>(run·턴 요약 공용)</td></tr>
   <tr><td>모델 지시</td><td><code>deepassist/prompts.py</code> "[병렬 서브에이전트]" · "[결과가 돌아오는 방식 — 정확히 알고 있어야 한다]" · "[스폰 뒤에 할 일]"</td></tr>
   <tr><td>세션 계수</td><td><code>deepassist/ws/session.py</code> <code>turn_harvests</code> ·
       <code>turn_polls</code> · <code>turn_agents_spawned</code> · <code>collected_outputs</code></td></tr>
-  <tr><td>회귀 방어</td><td><code>tests/test_turn_summary.py</code> — barren 판정 고정 · <code>tests/test_cli_session_state.py</code> — CLI 상태 게이트·빈 결과 ·
+  <tr><td>회귀 방어</td><td><code>tests/test_turn_summary.py</code> — barren 판정 고정 · <code>tests/test_cli_session_state.py</code> — CLI 상태 게이트·빈 결과·자연 종료·반영 판정 · <code>tests/test_subagent_notifications.py</code> — 틀린 게이트에서도 답변 보존 ·
       <code>tests/test_subagent_ack_detection.py</code> — ack 판정</td></tr>
-  <tr><td>실측 하네스</td><td><code>tools/harness/subagent_parallel.py</code> — 병렬 서브에이전트 시나리오 8종</td></tr>
+  <tr><td>실측 하네스</td><td><code>tools/harness/subagent_parallel.py</code> — 병렬 서브에이전트 시나리오 8종 + 수확 4종(harvest·harvest_big·harvest_slow_followup·harvest_fallback) · 판정 고장 주입 <code>--fault</code></td></tr>
 </table>
 
 <div class="warn box">

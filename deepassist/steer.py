@@ -7,7 +7,7 @@
   handler가 넣은 메시지를 흘리며, CLI의 `command_lifecycle`로 항목 상태를 갱신한다. **실행 태스크가 소유**한다(D10) —
   `Session.active_steer`는 참조일 뿐이고 `begin_turn`이 비우지 않는다.
 - `build_tap_transport` — lifecycle 프레임은 최상위 `type: "command_lifecycle"`이라 **SDK 파서가 버린다**(0단계 실측 F6·F9).
-  `SubprocessCLITransport`를 상속해 `read_messages()`에서 먼저 보고 그대로 흘린다(D15). SDK 의존이라 함수 안에서 import한다.
+  `SubprocessCLITransport`를 상속해 `read_messages()`에서 먼저 보고 **SDK로 넘기지 않는다**(D15 — 2026-11-09 개정, `is_lifecycle_frame`). SDK 의존이라 함수 안에서 import한다.
 - `steer_supported()` — 노브 + 설치 SDK 버전(0단계를 통과한 하한). SDK를 import하지 않는다(루프에서 부른다).
 
 되돌리면 안 되는 것:
@@ -302,11 +302,24 @@ def build_tap_transport(prompt, options, on_lifecycle: Callable[[Any, Any], Any]
     class LifecycleTapTransport(SubprocessCLITransport):
         async def read_messages(self):
             async for data in super().read_messages():
-                if isinstance(data, dict) and data.get("type") == "command_lifecycle":
+                if is_lifecycle_frame(data):
                     try:
                         on_lifecycle(data.get("command_uuid"), data.get("state"))
                     except Exception:  # noqa: BLE001 — 읽기 루프를 죽이지 않는다
-                        logger.exception("lifecycle 처리 실패 — 프레임은 그대로 흘린다")
+                        logger.exception("lifecycle 처리 실패 — 프레임은 SDK로 넘기지 않는다")
+                    continue
                 yield data
 
     return LifecycleTapTransport(prompt=prompt, options=options)
+
+
+def is_lifecycle_frame(data: Any) -> bool:
+    """CLI `command_lifecycle` 프레임인가 — tap이 **소비하고 SDK로 넘기지 않는** 프레임(D15 2026-11-09 개정).
+
+    SDK 파서는 이 최상위 type을 어차피 버린다(F9). 그런데 파서 앞의 `Query._read_messages`(SDK 0.2.174)는 "오류 결과 뒤에 다른
+    프레임이 오면 대화가 진행된 것"으로 보고 `_last_error_result`를 지운다. 첫 메시지의 lifecycle `completed`가 오류 ResultMessage
+    바로 뒤에 오므로, 넘기면 SDK가 CLI의 비정상 종료를 오류 결과의 부산물(`ResultError`)로 묶지 못하고 맨 `ProcessError` + ERROR 로그
+    ("Fatal error in message reader")로 낸다 — 오류 턴마다 서버 로그에 ERROR와 트레이스백이 남았다(`server_stability.py faults`, 2026-11-09).
+    종전에 흘린 이유는 "SDK 스트림을 바꾸지 않는다"였으나 SDK의 어떤 기능도 이 프레임을 쓰지 않는다(SDK 소스에 `command_lifecycle` 없음).
+    """
+    return isinstance(data, dict) and data.get("type") == "command_lifecycle"

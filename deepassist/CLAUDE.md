@@ -79,7 +79,7 @@
 - `steer.py` — **실행 중 추가 지시**(mid-turn steering, `DEEPASSIST_STEER` 기본 켬, `0`이 롤백). 설계 [`docs/design/mid-turn-steering.html`](../docs/design/mid-turn-steering.html) ·
   ADR-0015 · 실측 `tools/harness/steer_phase0.py`. 전달은 **CLI 명령 큐**가 한다(중복 제어 금지). 서버는 ① `SteerChannel.stream()`으로 SDK 입력을 턴 수명 동안 열어 두고
   ② CLI `command_lifecycle`을 `steer_status`로 중계하며 ③ 미종결 추가 지시가 있으면 `_end_gate` 뒤 **같은 동기 구간**에서 게이트 사유 `steer`를 세운다. 되돌리면 안 되는 것
-  (근거는 모듈 머리말 D10~D16): lifecycle 프레임은 **SDK 파서가 버린다** — `build_tap_transport`(`query(transport=)`)가 파서 앞에서 받는다 · 채널은 **실행 태스크 소유**
+  (근거는 모듈 머리말 D10~D16): lifecycle 프레임은 **SDK 파서가 버린다** — `build_tap_transport`(`query(transport=)`)가 파서 앞에서 받고 **SDK로 넘기지 않는다**(넘기면 SDK가 오류 결과 뒤 종료를 `ResultError`로 못 묶어 오류 턴마다 ERROR+트레이스백, 2026-11-09 · `steer.is_lifecycle_frame`) · 채널은 **실행 태스크 소유**
   (`Session.active_steer`는 참조, `begin_turn`은 건드리지 않음) · 중지·리셋은 handler가 `_cancel_once` 직후 **동기로** `close("stopped")`(`tests/test_steer_handler.py`) ·
   `finish_turn`의 `steers`는 payload 리터럴 **앞**에서 try로 · 턴 요약(`turn_summary.steer_note`)은 `summary()`보다 **먼저** · 메시지의 `origin: {kind: "human"}`·`priority: "next"` 필수 ·
   게이트 상한은 `STEER_IDLE_SECONDS`(180s)·`STEER_QUEUE_TIMEOUT`(10s)이고 서브에이전트 drain 예산을 쓰지 않는다 · 노브가 꺼진 연결은 `run(session, prompt)` 호출 형태까지 종전과 같다.

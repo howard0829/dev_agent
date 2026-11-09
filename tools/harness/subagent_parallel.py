@@ -239,6 +239,7 @@ class Client(ss.Client):
         super().__init__(*a, **k)
         self.lines = lines
         self.activity: list[dict] = []
+        self.steers: list[tuple[str, str, object]] = []
 
     async def _tool(self, p: dict):
         if self.tool_delay:
@@ -274,6 +275,8 @@ class Client(ss.Client):
                     self.errors.append(p)
                 elif t == "status_update":
                     self.statuses.append((time.monotonic(), str(p.get("message") or "")))
+                elif t == "steer_status":
+                    self.steers.append((str(p.get("id")), str(p.get("state")), p.get("reason")))
         except ss.websockets.ConnectionClosed as e:
             self.closed_code = e.rcvd.code if e.rcvd else None
         finally:
@@ -500,10 +503,40 @@ async def sc_harvest_fallback(server, rep, a):
                    "[[MAIN n=2 sleep=6 reads=0 rlen=1500 fup=http400]]", 2, via_model=False, llm=a.llm)
 
 
+async def sc_steer_wait(server, rep, a):
+    """서브에이전트를 기다리는 중 사용자가 추가 지시를 보낸다 — 추가 지시가 CLI 큐를 지나 `completed`로 마감되고(tap이 lifecycle을
+    받는다) 서브에이전트 결과도 모두 반영되며, 입력을 닫은 뒤 SDK가 턴을 끝낸다."""
+    sc = "steer_wait"
+    c = Client(server.url, "H2301", tool_delay=0.05)
+    await c.connect()
+    await c.start_turn("[[MAIN n=2 sleep=10 reads=0]]")
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 30 and not any("기다리는 중" in m for _, m in c.statuses):
+        await asyncio.sleep(0.1)
+    sid = uuid.uuid4().hex
+    await c.send("user_steer", {"id": sid, "prompt": "보안 관련 항목을 먼저 정리해 줘"})
+    ok = await c.wait_complete(a.timeout)
+    states = [st for i, st, _ in c.steers if i == sid]
+    reasons = [r for i, st, r in c.steers if i == sid and st in ("rejected", "dropped")]
+    resp = c.complete_payloads[-1].get("response", "") if c.complete_payloads else ""
+    rep.check(sc, "agent_complete 정확히 1회", ok and len(c.completes) == 1, f"{len(c.completes)}")
+    if "gate_blind" in a.faults:
+        rep.check(sc, "게이트 맹목: 추가 지시는 조용히 사라지지 않고 turn_ending으로 거절(클라가 다음 메시지로 다시 보낸다)",
+                  states == ["rejected"] and reasons == ["turn_ending"], f"{states} {reasons}")
+    else:
+        rep.check(sc, "추가 지시 accepted → completed", states[:1] == ["accepted"] and states[-1:] == ["completed"],
+                  f"{states}")
+    rep.check(sc, "서브에이전트 결과 모두 반영", "수신 ['A', 'B']" in resp, resp[:80])
+    rep.check(sc, "오류 프레임 없음", not c.errors, json.dumps(c.errors, ensure_ascii=False)[:160])
+    await c.close()
+    ss.check_settled(rep, sc, await ss.settle(server))
+
+
 SCENARIOS = {"coalesced": sc_coalesced, "staggered": sc_staggered, "early": sc_early, "failed": sc_failed,
              "foreground": sc_foreground, "stop": sc_stop, "resume": sc_resume, "multi": sc_multi,
              "harvest": sc_harvest, "harvest_big": sc_harvest_big,
-             "harvest_slow_followup": sc_harvest_slow_followup, "harvest_fallback": sc_harvest_fallback}
+             "harvest_slow_followup": sc_harvest_slow_followup, "harvest_fallback": sc_harvest_fallback,
+             "steer_wait": sc_steer_wait}
 
 
 _FAULT_SITE = """
@@ -560,6 +593,7 @@ async def main(a) -> int:
     if unknown:
         raise SystemExit(f"모르는 --fault: {unknown} (가능: {', '.join(FAULTS)}, all)")
     extra.update(_fault_env(faults, home))
+    a.faults = faults
     llm = ScriptedLLM()
     a.llm = llm
     server = ss.Server(llm.port, home, a.tool_timeout)

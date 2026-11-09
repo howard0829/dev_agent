@@ -366,10 +366,14 @@ elif tool in _SUBAGENT_HARVEST_TOOLS:  # TaskList · TaskStop · TaskCreate …
   <p><b>흐름 제어와의 연결.</b> 완료 알림이 없던 턴(옛 CLI·동기 실행)에서 <code>turn_harvests &gt; 0</code>이면
   <code>run()</code>은 모델이 산출물을 반영한 것으로 보고 서버 수집분을 <b>답변에 쓰지 않는다</b> — 중복 주입하지
   않는다. 완료 알림이 온 턴은 같은 판단을 <b>마지막 알림 뒤 모델이 답을 갱신했는가</b>
-  (<code>last_answer_at ≥ last_notification_at</code>)로 한다(<code>orchestrator.py</code> 산출물 정산).
+  (<code>subagent.notifications_integrated</code> — <code>last_answer_at ≥ last_notification_at</code> 그리고
+  <code>last_answer_at &gt; last_unadopted_at</code>)로 한다(<code>orchestrator.py</code> 산출물 정산과 턴 요약이 같은 함수를 부른다).
   <b>[2026-11-09]</b> 비교 대상이 <code>last_result_at</code>(마지막 <code>ResultMessage</code>)에서 <code>last_answer_at</code>(답변으로
   <b>채택된</b> 결과 — 첫 결과와 성공한 비지 않은 후속 결과)으로 바뀌었다. 오류·빈 후속 결과도 "갱신"으로 세던 때는 후속 답변이 실패한
-  턴에서 서버 수집분이 쓰이지 않았다. 모델 실행이 없는 빈 결과(<code>num_turns=0</code>, 아래 §7)는 어느 시각도 갱신하지 않는다.
+  턴에서 서버 수집분이 쓰이지 않았다. 모델 실행이 없는 빈 결과(<code>num_turns=0</code>, 아래 §7)는 <code>last_result_at</code>·<code>last_answer_at</code>을 갱신하지 않는다.
+  <b>[2026-11-09 2단계]</b> 둘째 조건을 더했다. <code>last_unadopted_at</code>은 후속 결과를 채택하지 <b>않은</b> 마지막 시각이다(빈 결과·오류·빈 응답,
+  <code>begin_turn</code>에서 0). 서브에이전트가 메인의 예고문보다 먼저 끝나면 예고문이 "알림 뒤 답변"으로 보여 첫 조건을 통과하는데, CLI가 그 알림으로
+  따로 돌린 후속 턴이 실패하면 채택된 답변은 알림을 반영하지 못한 예고문이다. 전에는 이것을 반영으로 세어 서버 수집분을 버렸다.
   판정식에서 이 조건이 독립적으로 필요한 이유이기도 하다: 모델이 읽은 경로에서는 서버 수집분이 답변에 쓰이지
   않으므로 조건 ⑤만으로는 모델의 회수를 구분하지 못한다.</p>
 </div>
@@ -619,7 +623,7 @@ else:
       <td>현행 CLI의 정상 경로 — "모델이 알림 뒤 답변을 갱신했다"</td></tr>
   <tr><td>스폰 O · <b>완료 알림 O</b> · 답변 갱신 X</td><td>WARNING</td>
       <td>"<b>갱신하지 못했다</b>" — drain 예산 초과·스트림 파손 의심. 루프 종료 사유를 본다(서버 수집분이 있으면 답변에 보강).
-          알림 뒤의 후속 결과가 오류·빈 응답이었어도 여기 온다(<code>last_answer_at</code> 판정, 2026-11-09)</td></tr>
+          알림 뒤의 후속 결과가 오류·빈 응답이었어도 여기 온다(<code>notifications_integrated</code> 판정, 2026-11-09)</td></tr>
   <tr><td>알림 X · 회수 X · <b>서버 수집 O</b></td><td>INFO</td>
       <td>데이터 유실 없음. 다만 <b>모델 회수 경로는 여전히 실패 중</b>(회귀 감시용으로 계속 남긴다)</td></tr>
   <tr><td>알림 X · 회수 X · 수집 X · <b>조회는 함</b></td><td>WARNING</td>
@@ -641,13 +645,48 @@ logger는 <code>deepassist.orchestrator</code>이다.</p>
       <td>후속 결과가 있었지만 채택하지 않았다. 마지막 알림 뒤 채택된 답변이 없으면 위 표의 "갱신하지 못했다"로 이어진다</td></tr>
   <tr><td><b>후속 ResultMessage N번째는 모델 실행이 없는 빈 결과(num_turns=0, origin=…) — 알림 병합의 부산물</b>, 후속 답변으로 세지 않는다(CLI 상태=… · 완료 알림 누적 N건)</td><td>INFO</td>
       <td>병렬 서브에이전트의 알림이 한 번의 모델 호출로 묶일 때 CLI가 묶인 알림마다 내는 빈 결과다(<code>origin</code>은 보통 <code>task-notification</code>).
-          <code>last_result_at</code>·<code>last_answer_at</code> 어느 것도 갱신하지 않는다. 이 줄 뒤에 "최종 답변 갱신"이 오면 정상이다.
-          이 줄로 턴이 끝났다면 <code>CLI 상태=미보고</code>인지 본다 — 상태 신호가 없으면 게이트가 장부로만 판정한다</td></tr>
+          <code>last_result_at</code>·<code>last_answer_at</code> 어느 것도 갱신하지 않는다(<code>last_unadopted_at</code>만 적는다). 이 줄 뒤에 "최종 답변 갱신"이 오면 정상이다.
+          이 줄 직후 "종료 게이트 해제"가 왔다면 <code>CLI 상태=미보고</code>인지 본다 — 상태 신호가 없으면 게이트가 장부로만 판정한다.
+          2026-11-09 2단계 뒤로는 게이트가 일찍 풀려도 스트림을 계속 읽으므로 뒤이은 답변은 여전히 채택된다</td></tr>
   <tr><td><b>CLI가 … 상태인데 무활동 …s — idle을 끝내 보고하지 않아 상태 신호를 믿지 않고 턴을 닫는다</b>(완료 알림 N건 · 마지막 알림 뒤 답변 있음/없음, §11)</td><td>WARNING</td>
       <td><code>_end_gate</code>가 CLI의 <code>running</code>을 <code>_CLI_RUNNING_IDLE_SECONDS</code>(600초) 무활동 동안 믿다가 놓아준 것이다.
           정상이면 CLI는 할 일이 끝나는 대로 <code>idle</code>을 낸다 — 이 줄은 CLI 결함이거나 <code>session_state_changed</code> 형태가 바뀐 것(§11.2).
-          "답변 없음"이면 후속 답변을 잃었을 수 있다</td></tr>
+          문구의 "턴을 닫는다"는 2026-11-09 2단계 뒤로 <b>입력을 닫는다</b>는 뜻이다 — 이어서 "종료 게이트 해제" 줄이 오고, 스트림은 SDK가 닫는다</td></tr>
+  <tr><td><b>추가 지시 대기 무활동 …s 초과 — 미종결 N건을 유실로 마감하고 입력을 닫는다</b></td><td>WARNING</td>
+      <td>미종결 추가 지시 때문에 게이트가 <code>steer</code>로 열려 있다가 <code>STEER_IDLE_SECONDS</code>를 넘었다. 전에는 여기서 <code>drain_budget</code>으로
+          CLI를 끊었고, 지금은 게이트 해제와 같게 입력만 닫는다(<a href="../design/mid-turn-steering.html">설계 — 실행 중 추가 지시</a>)</td></tr>
+  <tr><td><b>종료 게이트 해제 — 입력을 닫고 SDK가 실행 종료를 판정해 스트림을 닫기를 기다린다</b>(CLI 상태=… · 서브에이전트 잔여 N개)</td><td>INFO</td>
+      <td><code>_end_gate</code>가 <code>None</code>을 냈다(턴마다 최대 1회 — 이후 게이트는 다시 평가하지 않는다). <code>run()</code>은 <code>aclose()</code>하지 않고
+          추가 지시 입력만 닫는다. 입력이 끝나면 SDK가 CLI의 실행 종료를 기다려 stdin을 닫고 CLI가 스스로 끝난다(§11.2). 이 줄 뒤에도
+          "후속 ResultMessage … 최종 답변 갱신"이 올 수 있고 그것도 채택된다. 정상이면 다음은 <code>사유=stream_end</code> 종료 줄이다</td></tr>
+  <tr><td><b>게이트 해제 뒤 SDK가 무활동 …s 동안 스트림을 닫지 않았다 — aclose로 끝낸다</b>(CLI 상태=… · 서브에이전트 잔여 N개, §11)</td><td>WARNING</td>
+      <td>입력을 닫은 뒤 <code>_SETTLE_STREAM_SECONDS</code>(600초 = <code>_CLI_RUNNING_IDLE_SECONDS</code>, SDK 기본 run-end 상한과 같다) 동안 메시지가 없었다.
+          SDK가 실행 종료를 판정하지 못한 것이므로 SDK·CLI 결함(§11.2)을 의심한다. 종료 사유는 <code>settle_timeout</code></td></tr>
+  <tr><td><b>SDK가 오류 결과 뒤 CLI 종료를 ResultError로 알렸다 — 이미 전한 오류 결과의 부산물이라 정상 종료로 본다</b></td><td>INFO</td>
+      <td>CLI가 실패한 실행을 오류 <code>ResultMessage</code>로 알린 뒤 0이 아닌 코드로 끝났고, SDK가 그것을 <code>ResultError</code>로 던졌다.
+          마지막 결과가 실패였을 때만 이렇게 본다(<code>_is_reported_result_error</code>) — 그 오류는 이미 <code>MT.ERROR</code>로 갔다. 종료 사유는 <code>stream_end</code>.
+          마지막 결과가 실패가 아니었는데 예외가 났다면 이 줄 대신 "에이전트 실행 오류" 트레이스백과 <code>MT.ERROR</code>가 남는다</td></tr>
 </table>
+
+<h3>루프 종료 사유 — <code>메시지 루프 종료 — 사유=…</code> (2026-11-09 갱신)</h3>
+
+<p>메시지 루프는 끝날 때 사유를 한 줄로 확정한다(<code>_LOOP_EXIT_LABELS</code>). 형식은
+<code>메시지 루프 종료 — 사유=&lt;키&gt;(&lt;라벨&gt;[ · 게이트 해제 뒤 X.Xs]) · ResultMessage N개 · 완료 알림 N건 · 서버수집 N건 · 서브에이전트 잔여 N개 · 위임 잔여 N건</code>이다.
+괄호 안 "게이트 해제 뒤 X.Xs"는 게이트가 풀린 턴에만 붙고, 입력을 닫은 뒤 루프가 끝나기까지 걸린 시간이다.</p>
+
+<table>
+  <tr><th>사유</th><th>라벨</th><th>레벨</th><th>뜻</th></tr>
+  <tr><td><code>stream_end</code></td><td>SDK 스트림 자연 종료</td><td>INFO</td>
+      <td>SDK가 스트림을 닫았다. 게이트가 풀린 정상 턴, 오류 결과 뒤 <code>ResultError</code>(위 표), 옛 SDK의 즉시 종료가 모두 여기 온다</td></tr>
+  <tr><td><code>drain_budget</code></td><td>drain 예산 초과</td><td>WARNING</td>
+      <td>터미널 결과 뒤 무활동 <code>_DRAIN_BUDGET_SECONDS</code> 또는 절대 상한 <code>_SUBAGENT_COLLECT_MAX_SECONDS</code>를 넘어 우리가 끊었다. 남은 작업을 버렸을 수 있다</td></tr>
+  <tr><td><code>settle_timeout</code></td><td>게이트 해제 뒤 SDK가 스트림을 닫지 않음</td><td>WARNING</td>
+      <td>입력을 닫은 뒤 <code>_SETTLE_STREAM_SECONDS</code> 무활동으로 우리가 끊었다(위 표의 WARNING과 짝)</td></tr>
+</table>
+
+<p class="muted">옛 사유 <code>gate_clear</code>(남은 일 없음 — 즉시 종료)는 2026-11-09 2단계에서 없앴다. 그 전에는 게이트가 풀리는 즉시
+<code>aclose()</code>했으므로 게이트 판정이 틀리면 후속 답변이 죽었다. 옛 로그에서 <code>gate_clear</code>를 보면 그 시기의 턴이다.
+경위: <a href="../concepts/subagent-spawn-vs-harvest.html">개념 — 스폰 vs 회수</a> 2026-11-09 상자의 2단계 절.</p>
 
 <div class="box note">
   <p><b>두 경고가 공유하는 원칙 — "경고의 강도는 산출물의 생사로 가른다."</b>
@@ -774,7 +813,7 @@ INFO <code>(대화 턴 — 시작한 작업 없음)</code>으로 찍힌다 — �
   <li><b>위로 스크롤해 <code>서브에이전트 실패:</code> WARNING이 있는지 본다.</b>
     있으면 도구/인자 문제(승인 누락·스키마 오류)다. 실패 본문 300자가 함께 찍힌다.</li>
   <li><b>요약의 <code>완료알림 N건</code>과 <code>메시지 루프 종료 — 사유=…</code> 줄을 본다.</b>
-    스폰이 있는데 완료알림이 0이거나 사유가 <code>drain_budget</code>이면 알림이 오기 전에 턴이 끝난 것이다.
+    스폰이 있는데 완료알림이 0이거나 사유가 <code>drain_budget</code>·<code>settle_timeout</code>이면 알림이 오기 전에 우리가 턴을 끊은 것이다(<a href="#tokens">§7-b</a>의 루프 종료 사유 표).
     완료알림은 있는데 "갱신하지 못했다"이면 그 사이의 <code>후속 ResultMessage N번째 …</code> 줄과
     <code>CLI가 … 상태인데 무활동</code> WARNING을 찾는다(<a href="#output">§7 아래 표</a>).
     <code>모델 도구 호출:</code> INFO 줄에 <code>TaskList</code>만 있으면 현행 CLI에서는 에이전트를 보지

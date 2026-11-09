@@ -408,19 +408,24 @@ def pending_ids(self):
 <table>
   <tr><th>쓰이는 곳</th><th>하는 일</th></tr>
   <tr><td><code>_end_gate()</code></td>
-      <td>터미널 <code>ResultMessage</code>가 와도 <code>pending_ids</code>가 있으면 턴을 끝내지
+      <td>터미널 <code>ResultMessage</code>가 와도 <code>pending_ids</code>가 있으면 입력을 닫지
           않는다(P0-B). 게이트는 이 순서로 본다 — 진행 중인 위임 왕복(<code>pending</code>),
           진행 중인 서브에이전트(<code>agents</code>), CLI가 보고한 실행 상태(<code>cli_running</code> —
           <code>system/session_state_changed</code>가 <code>idle</code>이 될 때까지), 그리고 상태를 보고하지 않는 CLI에서만
           완료 알림 뒤 모델의 후속 답변(<code>followup</code>).
           <b>[2026-11-09 정정]</b> 병렬 알림이 묶일 때 CLI가 먼저 내는 빈 <code>ResultMessage(num_turns=0)</code>가
           <code>followup</code>을 풀어 후속 답변을 끊었다 — 지금은 CLI 상태가 1차 근거다(같은 문서 2026-11-09 정정).
+          <b>[2026-11-09 2단계]</b> 게이트가 풀려도 <code>run()</code>은 <code>aclose()</code>하지 않는다 — 추가 지시 입력을 닫고
+          SDK가 CLI의 실행 종료를 기다려 스트림을 닫을 때까지 읽는다. 게이트는 다시 평가하지 않으며, 그 사이 시작된 위임 왕복도
+          브리지로 정상 처리된다(<code>turn_done</code>은 <code>finish_turn</code>에서야 선다).
           <b>[2026-09-16 정정]</b> 옛 판정 “서브에이전트는 기다리지 않는다”는 첫 result에서 stdin을
           닫던 옛 SDK 동작이었다 — <a href="subagent-spawn-vs-harvest.html">개념 — 스폰 vs 회수</a> 정정 절</td></tr>
   <tr><td><code>wait_settled(grace)</code></td>
       <td><code>aclose()</code>는 SDK task group을 무너뜨려 실행 중인 handler를 통째로 취소한다.
           그래서 <b>닫기 전에</b> 60초(<code>_SETTLE_GRACE_SECONDS</code>) 정산 유예를 준다.
-          단 사용자가 <b>중지를 눌렀으면 <code>grace=0</code></b> — 중지는 즉시 반응해야 한다</td></tr>
+          단 사용자가 <b>중지를 눌렀으면 <code>grace=0</code></b> — 중지는 즉시 반응해야 한다.
+          2026-11-09 2단계 뒤로 정상 종료(<code>stream_end</code>)에서는 SDK가 이미 스트림을 닫은 뒤라 정산할 왕복이 보통 없다.
+          이 유예가 실제로 일하는 것은 우리가 끊는 경로(중지·끊김 · <code>drain_budget</code> · <code>settle_timeout</code>)다</td></tr>
   <tr><td><code>last_activity</code></td>
       <td>공개 속성으로 남아 있으나 <b>현재 읽는 곳은 없다</b>. drain 무활동 판정은 SDK 메시지
           도착 시각으로 한다(아래 경고)</td></tr>
@@ -520,7 +525,7 @@ def pending_ids(self):
   <tr><td>절단 분류</td><td><code>deepassist/ws/bridge.py</code> <code>is_disconnect()</code></td></tr>
   <tr><td>수신 라우팅</td><td><code>deepassist/ws/handler.py</code> (tool_result·tool_progress·approval_response)</td></tr>
   <tr><td>지각 결과 흡수</td><td><code>deepassist/ws/session.py</code> <code>absorb_late_result()</code></td></tr>
-  <tr><td>턴 종료 게이트</td><td><code>deepassist/orchestrator.py</code> <code>_end_gate()</code> — <code>pending</code> · <code>agents</code> · <code>cli_running</code> · <code>followup</code></td></tr>
+  <tr><td>턴 종료 게이트</td><td><code>deepassist/orchestrator.py</code> <code>_end_gate()</code> — <code>pending</code> · <code>agents</code> · <code>cli_running</code> · <code>followup</code>(풀리면 입력만 닫는다 — <code>run()</code> <code>settling_since</code>)</td></tr>
   <tr><td>정산 유예</td><td><code>deepassist/orchestrator.py</code> <code>wait_settled(60s)</code></td></tr>
   <tr><td>클라 heartbeat 타이머</td><td><code>deepassist-vscode/src/extension.ts</code> <code>tool_request</code> 수신 handler의 <code>HEARTBEAT_TOOLS</code> / 25s</td></tr>
   <tr><td>클라 timeout clamp</td><td><code>deepassist-vscode/src/executor/tool-executor.ts</code> bash 실행의 <code>timeoutSec</code> 1~1800s</td></tr>

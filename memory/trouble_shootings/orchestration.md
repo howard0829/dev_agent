@@ -6,6 +6,7 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-11-09 | [종료 판정을 SDK에 넘김 — 게이트가 틀려도 결과를 잃지 않게(SDK·CLI 변화 내성) · 리뷰가 찾은 구멍 4개 · tap이 SDK의 오류 판정을 깨뜨렸다](#종료-판정을-sdk에-넘김--게이트가-틀려도-결과를-잃지-않게sdkcli-변화-내성--리뷰가-찾은-구멍-4개--tap이-sdk의-오류-판정을-깨뜨렸다) | 해결 (게이트 해제 = 입력만 닫기 · `notifications_integrated` · tap이 lifecycle 소비) · `--fault all` 옛 코드 5/5 실패 → 재설계 통과 · 음성 대조 · ⚠ 운영 GLM 미측정 |
 | 2026-11-09 | [병렬 서브에이전트가 한꺼번에 끝나면 예고문으로 턴 종료 — CLI가 알림을 묶으며 낸 빈 ResultMessage를 후속 답변으로 셌다](#병렬-서브에이전트가-한꺼번에-끝나면-예고문으로-턴-종료--cli가-알림을-묶으며-낸-빈-resultmessage를-후속-답변으로-셌다) | 해결 (빈 결과 제외 · CLI 실행 상태를 게이트 1차 근거로 · ack 접두) · 실 CLI 하네스(수정 전 coalesced 0/5 · early 0/2 · failed 0/2 · 동시 3명 0/6 → 수정 후 8 시나리오 64/64) · 음성 대조 · ⚠ 운영 GLM 미측정 |
 | 2026-11-05 | [수정 파일을 되돌려도 모델은 몰랐다 — 클라가 보내는 `user_reject_change`를 서버가 받은 적이 없다](#수정-파일을-되돌려도-모델은-몰랐다--클라가-보내는-user_reject_change를-서버가-받은-적이-없다) | 해결·`1.2.7` |
 | 2026-11-04 | [LLM이 401·429·5xx를 주면 턴이 약 3분 아무 표시 없이 돌았다 — CLI 재시도(api_retry)를 중계하지 않았다](#llm이-4014295xx를-주면-턴이-약-3분-아무-표시-없이-돌았다--cli-재시도api_retry를-중계하지-않았다) | 해결 (`_relay_api_retry` — 표시만, 재시도 정책은 CLI 그대로) · 실서버 하네스 · 음성 대조 |
@@ -47,6 +48,54 @@
 | 2026-07-29 | [백그라운드 서브에이전트 오인 + 위임 왕복 강제 취소(CancelledError)](#백그라운드-서브에이전트-오인--위임-왕복-강제-취소cancellederror) | P0-B/P1/P2 해결 · ⚠ **P0-A·P0-C는 오답**(위 항목에서 정정) |
 | 2026-07-28 | [서브에이전트를 스폰하고 턴이 조기 종료됨](#서브에이전트를-스폰하고-턴이-조기-종료됨) | 해결·커밋 `b0c50a9` |
 | 2026-07-26 | [모델 조기 `success` 종료 (GLM-5.2)](#모델-조기-success-종료-glm-52) | ⚠ **재해석 필요** — “모델 행동”으로 종결했으나 서브에이전트 ack 오인이 원인이었을 수 있다 |
+
+---
+
+## 종료 판정을 SDK에 넘김 — 게이트가 틀려도 결과를 잃지 않게(SDK·CLI 변화 내성) · 리뷰가 찾은 구멍 4개 · tap이 SDK의 오류 판정을 깨뜨렸다
+- **날짜** 2026-11-09(같은 날 후속) · **선행** 바로 아래 항목(빈 ResultMessage) · 코드 `orchestrator.run`(`settling_since` · `_SETTLE_STREAM_SECONDS` 머리말 ·
+  `_is_reported_result_error`) · `_end_gate` · `subagent.notifications_integrated` · `steer.is_lifecycle_frame` · 테스트 `tests/test_cli_session_state.py`
+  (`TestNaturalStreamEnd` · `TestIntegrationJudgment` · `TestBareProcessErrorAfterErrorResult` · `TestLifecycleTap`) · 하네스 `subagent_parallel.py --fault`
+
+### 증상 (검증 요청)
+"수정이 의도대로인가 · 부작용은 없는가 · SDK·CLI가 바뀌어도 영향받지 않는 수정안을 마련하라." 앞 수정(87cf62d)은 CLI의 신호(빈 결과 형태 ·
+`session_state_changed`)를 **우리가 해석해** 게이트를 고쳤다. 해석이 맞는 동안만 안전하다 — 그리고 게이트 해제 = `aclose()`라, 해석이 한 번
+틀리면 후속 답변·서브에이전트가 죽는 구조는 그대로였다.
+
+### 원인 (한 문장)
+턴을 끝낼지(= CLI를 죽일지)를 **우리 추측**이 정하고 있었는데, 같은 판정을 SDK가 CLI와 짝이 맞는 근거로 이미 하고 있었다 — 입력이 끝나면
+`Query.stream_input` → `wait_for_result_and_end_input`이 CLI의 `idle`(또는 SDK 자체 태스크 장부)을 기다려 stdin을 닫고 CLI가 스스로 끝난다.
+
+### 해결
+1. **게이트는 입력만 닫는다** — `_end_gate`가 None이면(추가 지시 무활동 상한도) `steer.close()` 후 `settling_since`를 찍고 **SDK가 스트림을 닫을 때까지**
+   읽는다. 늦게 온 후속 답변도 최종 답변이 된다. 우리가 CLI를 끊는 것은 중지·끊김 · drain 예산 · `_SETTLE_STREAM_SECONDS`(600s, SDK ceiling과 같다)뿐.
+   SDK·CLI가 한 패키지로 고정돼(`sdk_cli.py`) SDK의 판정은 늘 CLI와 짝이 맞는다 — 우리 판정이 틀리면 잃는 것은 추가 지시 창뿐이다.
+2. **리뷰(독립 에이전트, 87cf62d 대상)가 찾은 구멍** —
+   ① 알림이 예고문보다 먼저 오고 CLI의 후속 턴이 실패하면 예고문을 "반영"으로 셌다 → `notifications_integrated`(채택 답변이 마지막 미채택 후속
+   결과 `last_unadopted_at`보다 늦어야 반영). ② 평범한 턴까지 `idle`에 묶였다(빠뜨리는 CLI면 600s) · `requires_action`·모르는 상태도 붙잡았다 →
+   백그라운드 일이 있었던 턴에서 정확히 `running`일 때만. ③ 오류 결과 뒤 CLI 종료의 `ResultError`가 두 번째 오류 카드 → `_is_reported_result_error`.
+   ④ `idle`이 결과보다 먼저 오고 AssistantMessage가 없으면 오류 결과를 버렸다 → 1이 해소(입력을 닫은 뒤에도 읽는다).
+3. **재설계가 드러낸 회귀와 그 근본 원인** — 오류 턴마다 서버 로그에 SDK `ERROR: Fatal error in message reader` + 트레이스백(`server_stability.py` 69/70).
+   SDK는 오류 결과 뒤 CLI의 종료 코드 1을 `ResultError`로 바꾸는데, 그 사이에 **다른 프레임이 끼면** `_last_error_result`를 지워 맨 `ProcessError`를
+   낸다. 끼어든 것은 추가 지시 tap이 SDK로 흘린 `command_lifecycle completed`(첫 메시지의 lifecycle이 오류 결과 바로 뒤에 온다)였다. SDK 파서는 이
+   프레임을 어차피 버리고 SDK 어디도 쓰지 않으므로 **tap이 소비한다**(`steer.is_lifecycle_frame`). 옛 설계는 게이트 해제 즉시 끊어 이 예외까지 읽지
+   않았을 뿐이다. 방어로 "이미 전한 오류 결과 뒤의 종료 코드 1 `ProcessError`"도 부산물로 받는다.
+
+### 검증
+- **SDK·CLI 변화 모의**(`--fault all` = 게이트 맹목 · 상태 신호 없음 · 빈 결과 분류 불가, 서버 프로세스에 주입): 87cf62d 코드는 coalesced · early · harvest ·
+  harvest_slow_followup · harvest_fallback **5/5 실패**(에이전트 incomplete 절단 · 보고 유실 · 보강 0). 재설계는 전 시나리오 통과(최종 수치는 커밋 `검증`).
+- **보고 원문 회수**(사용자 재요청): 서브에이전트마다 고유 태그로 감싼 3000자·200KB 보고가 메인 모델의 후속 요청에 **잘림 없이** 들어갔는지 각본 LLM이
+  기록 — 4개 동시 · 200KB×3 · 후속 답변 작성 중 도착 · 후속 실패 시 서버 보강 모두 통과. 수정 전 코드는 4종 모두 실패하는데 "모델이 보고를 받음"은
+  그때도 통과 — **유실은 전부 우리 게이트의 aclose에서 났다.**
+- 추가 지시가 서브에이전트 대기 중 CLI 큐를 지나 `accepted → queued → started → completed`(`steer_wait`) · `server_stability.py` 70/70(턴 p50 2.7s ·
+  ping p95 17ms — 재설계 전 2.8s · 16ms) · LLM 400·500 오류 턴은 `idle`이 결과와 같은 틱에 온다(실 CLI 캡처) · pytest 전체 통과.
+- 음성 대조: 87cf62d로 새 행동 테스트 8건 실패(리뷰 ③의 오류 카드 2회 재현) · 옛 `steer.py`로 `TestLifecycleTap` 실패 · 옛 즉시 끊기는 `settle=0`으로 재현.
+- ⚠ **미확인**: 운영 GLM(vLLM) · 실제 VSCode end-to-end · 실제 모델의 추가 지시 처리(P0-4) · CLI가 `idle`을 끝내 안 내는 경우는 SDK도 600s 기다린다(우리 상한과 같다).
+
+### 교훈 (재발 방지)
+- **판정이 틀릴 수 있는 곳에 파괴적 행동을 묶지 마라.** 게이트의 오판은 "추가 지시 창이 일찍 닫힘"이어야지 "CLI 사망"이면 안 된다 — 판정을
+  아무리 정교하게 해도 외부 계약은 바뀐다. 이번 설계의 내성은 신호 해석이 아니라 **"끝내는 쪽은 SDK"**라는 구조에서 나온다(`--fault`로 증명).
+- **고장을 주입해 내성을 잰다.** "신호가 바뀌면?"은 말로 답하지 말고 신호를 끊어 보고 결과가 남는지 본다.
+- **"부작용 없음"은 기존 하네스로 확인한다** — 이번 회귀(tap ↔ SDK 오류 판정)는 단위 테스트 1092건이 아니라 `server_stability.py`의 로그 판독이 잡았다.
 
 ---
 

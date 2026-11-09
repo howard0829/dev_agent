@@ -34,6 +34,8 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import time
+
+import pytest
 from pathlib import Path
 
 from deepassist import orchestrator as orch_mod
@@ -364,6 +366,77 @@ class TestNaturalStreamEnd:
         s = F._run_turn(monkeypatch, fake_query, settle=5.0)
         assert len(F._of(s, MT.ERROR)) == 1
         assert "SUB-0 결과: 이슈 3건" in F._of(s, MT.AGENT_COMPLETE)[0]["response"]
+
+
+class ProcessError(Exception):
+    """SDK `ProcessError` 대역(이름으로 판정)."""
+    def __init__(self, msg, exit_code=None):
+        super().__init__(msg)
+        self.exit_code = exit_code
+
+
+class TestBareProcessErrorAfterErrorResult:
+    def _stream(self, exc):
+        async def fake_query(prompt, options):
+            yield state("running")
+            yield F.AssistantMessage([F.TextBlock("")])
+            err = F.ResultMessage("API Error: 400 bad request", num_turns=1)
+            err.is_error = True
+            yield err
+            await asyncio.sleep(0.1)
+            raise exc
+        return fake_query
+
+    def test_exit_code_1_after_error_result_is_one_error(self, monkeypatch):
+        """SDK가 ResultError로 못 바꾼 맨 ProcessError(종료 코드 1)도 이미 전한 오류 결과의 부산물이다."""
+        s = F._run_turn(monkeypatch, self._stream(ProcessError("Command failed with exit code 1", exit_code=1)), settle=5.0)
+        assert len(F._of(s, MT.ERROR)) == 1 and len(F._of(s, MT.AGENT_COMPLETE)) == 1
+
+    def test_other_exit_code_is_still_reported(self, monkeypatch):
+        """다른 종료 코드(예: 신호로 죽음 -9)는 부산물이 아니다 — 두 번째 안내로 드러낸다."""
+        s = F._run_turn(monkeypatch, self._stream(ProcessError("killed", exit_code=-9)), settle=5.0)
+        assert len(F._of(s, MT.ERROR)) == 2
+
+
+_TAP_PROBE = r"""
+import asyncio, json, sys
+sys.path.insert(0, sys.argv[1])
+from claude_agent_sdk import ClaudeAgentOptions
+from claude_agent_sdk._internal.transport import subprocess_cli as sdk
+from deepassist import steer
+frames = [{"type": "result", "is_error": True},
+          {"type": "command_lifecycle", "command_uuid": "u1", "state": "completed"},
+          {"type": "system", "subtype": "session_state_changed", "state": "idle"}]
+async def fake_read(self):
+    for f in frames:
+        yield f
+sdk.SubprocessCLITransport.read_messages = fake_read
+seen = []
+tap = steer.build_tap_transport("x", ClaudeAgentOptions(cli_path="/bin/true"), lambda u, st: seen.append([u, st]))
+async def go():
+    return [f async for f in tap.read_messages()]
+print(json.dumps({"seen": seen, "out": [f["type"] for f in asyncio.run(go())]}))
+"""
+
+
+class TestLifecycleTap:
+    def test_tap_consumes_lifecycle_frames(self):
+        """lifecycle 프레임은 콜백만 받고 SDK로 넘기지 않는다 — 넘기면 SDK가 오류 결과 뒤 종료를 맨 ProcessError + ERROR로 낸다.
+
+        실제 SDK의 `SubprocessCLITransport`를 상속하는 클래스라 conftest 스텁 밖(하위 프로세스)에서 잰다. SDK가 없으면 건너뛴다.
+        음성 대조: `build_tap_transport`의 `continue`를 지우면(종전처럼 흘리면) out에 command_lifecycle이 끼어 실패한다.
+        """
+        import json
+        import subprocess
+        import sys
+        root = str(Path(__file__).resolve().parents[1])
+        r = subprocess.run([sys.executable, "-c", _TAP_PROBE, root], capture_output=True, text=True, timeout=60)
+        if r.returncode != 0 and "No module named 'claude_agent_sdk" in r.stderr:
+            pytest.skip("claude-agent-sdk 미설치")
+        assert r.returncode == 0, r.stderr[-2000:]
+        got = json.loads(r.stdout.strip().splitlines()[-1])
+        assert got["seen"] == [["u1", "completed"]]
+        assert got["out"] == ["result", "system"]
 
 
 class TestIntegrationJudgment:
