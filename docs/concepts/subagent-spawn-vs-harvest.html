@@ -475,7 +475,7 @@ return None
   <p><b>2단계(같은 날 후속).</b> 위 판정의 <code>None</code>은 이제 "턴을 끝내라"가 아니라 <b>"입력을 닫아라"</b>다.
   <code>run()</code>은 <code>aclose()</code>하지 않고 SDK가 스트림을 닫을 때까지 읽는다 — SDK가 CLI의 실행 종료를 기다려 stdin을 닫기 때문이다
   (맨 위 2026-11-09 상자의 2단계 절). 그래서 위 장부·상태 해석이 CLI 변화로 틀려도 결과는 잃지 않는다. 입력을 닫은 뒤
-  <code>_SETTLE_STREAM_SECONDS</code>(600초) 동안 메시지가 없으면 그때만 <code>aclose()</code>한다(<code>settle_timeout</code>).</p>
+  <code>_SETTLE_STREAM_SECONDS</code>(600초) 동안 메시지가 없으면 그때만 <code>aclose()</code>한다(<code>settle_timeout</code>). 예외 하나: CLI 큐에 넣은 추가 지시가 결과 없이 멈추면 SDK가 그 실행을 스스로 끝내지 못하므로(메시지마다 실행을 다시 열고 그 result로만 닫는다) <code>STEER_IDLE_SECONDS</code>(180초)에 끊는다(<code>steer_timeout</code>, 2026-11-09 리뷰).</p>
 </div>
 
 <p>진행 중인 위임 왕복을 기다리는 이유는 다르다 — 사용자 PC에서 <b>이미 실행 중인</b>

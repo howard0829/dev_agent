@@ -157,8 +157,15 @@ _CLI_RUNNING_IDLE_SECONDS = 600.0
 #   그래서 우리 판정(`_end_gate`의 장부·상태 해석·빈 결과 분류)이 CLI 변화로 틀려도 **결과는 잃지 않는다** — 늦게 온 후속 답변도
 #   계속 읽어 최종 답변을 갱신하고, 틀린 판정의 대가는 "추가 지시 창이 일찍 닫힘" 하나로 줄어든다. 그 전에는 게이트가 곧 CLI의
 #   사형 선고였고, CLI가 알림을 묶는 방식을 바꾸자 후속 답변이 죽었다(`tools/harness/subagent_parallel.py --fault`로 재현·고정).
-#   우리가 CLI를 끊는 것은 셋뿐이다 — 사용자의 중지·끊김(handler 취소), drain 예산(`_DRAIN_BUDGET_SECONDS`·절대 상한), 그리고 입력을 닫은
-#   뒤 SDK가 무활동 `_SETTLE_STREAM_SECONDS` 동안 스트림을 닫지 않을 때(SDK 결함 안전망 — 값은 SDK 기본 run-end ceiling과 같다).
+#   우리가 CLI를 끊는 것은 넷뿐이다 — 사용자의 중지·끊김(handler 취소), drain 예산(`_DRAIN_BUDGET_SECONDS`·절대 상한), 입력을 닫은
+#   뒤 SDK가 무활동 `_SETTLE_STREAM_SECONDS` 동안 스트림을 닫지 않을 때(SDK 결함 안전망 — 값은 SDK 기본 run-end ceiling과 같다), 그리고
+#   **미종결 추가 지시의 무활동 상한**(`STEER_IDLE_SECONDS`, `steer_timeout`). 마지막 것이 입력 닫기로 끝나지 않는 이유: SDK는 입력 스트림에서
+#   메시지를 하나 쓸 때마다 실행을 다시 열고(`_reopen_run` · `_result_received=False`) 그 메시지의 result가 와야만 다시 끝낼 수 있다. CLI가
+#   추가 지시를 끝내 돌리지 않으면(결과 없이 `queued`에 머물거나 `discarded`) `idle`로도 끝나지 않아 입력만 닫으면 SDK ceiling(600s)까지
+#   붙잡힌다 — 그래서 이 경우만 종전처럼 180s에 끊는다(2026-11-09 리뷰 #1, SDK 0.2.174 `Query.stream_input`·`_on_session_state`).
+#   ⚠ 턴이 **끝나는 시점**은 어느 입력 형태든 SDK가 정한다(문자열 프롬프트도 `wait_for_result_and_end_input`을 띄운다) — `idle`을 끝내 내지 않는
+#   CLI면 평범한 턴도 SDK ceiling까지 열린다. 그것은 SDK·CLI 고정의 대가이고, 아래 `_end_gate`의 "백그라운드 일이 있을 때만 상태를 본다"는
+#   **우리 게이트가 거기에 더 얹지 않는다**는 뜻일 뿐 SDK의 대기를 없애지 못한다.
 _SETTLE_STREAM_SECONDS = _CLI_RUNNING_IDLE_SECONDS
 
 # [P0-B] aclose() 전에 진행 중인 **위임 왕복**을 정산할 유예(초). SDK 제너레이터를 닫으면
@@ -181,9 +188,10 @@ _LOOP_EXIT_LABELS = {
     "stream_end": "SDK 스트림 자연 종료",
     "drain_budget": "drain 예산 초과",
     "settle_timeout": "게이트 해제 뒤 SDK가 스트림을 닫지 않음",
+    "steer_timeout": "미종결 추가 지시 무활동 상한",
 }
 # 예산이 끊은 종료 — 이 사유는 **작업을 버렸을 수 있다**는 뜻이라 WARNING으로 올린다.
-_LOOP_EXIT_TRUNCATED = ("drain_budget", "settle_timeout")
+_LOOP_EXIT_TRUNCATED = ("drain_budget", "settle_timeout", "steer_timeout")
 
 # 백그라운드 태스크 라이프사이클을 실어 오는 `system` 서브타입(SDK 0.2.x는 전용 클래스
 # TaskStartedMessage 등으로도 준다 — 클래스명이 아니라 subtype으로 분기해 양쪽을 받는다).
@@ -806,10 +814,12 @@ class Orchestrator:
                         if gate is None and steer is not None and steer.has_unfinished():
                             gate = "steer"
                         if (gate == "steer" and time.monotonic() - last_msg_at >= STEER_IDLE_SECONDS):
-                            logger.warning("추가 지시 대기 무활동 %.0fs 초과 — 미종결 %d건을 유실로 마감하고 입력을 닫는다",
+                            logger.warning("추가 지시 대기 무활동 %.0fs 초과 — 미종결 %d건을 유실로 마감하고 턴을 끝낸다"
+                                           "(SDK는 결과 없는 추가 지시로 다시 열린 실행을 스스로 끝내지 못한다)",
                                            STEER_IDLE_SECONDS,
                                            sum(1 for i in steer.items.values() if not i.terminal))
-                            gate = None
+                            exit_reason = "steer_timeout"
+                            break
                         if gate is None:
                             if steer is not None:
                                 steer.close("turn_ending")
@@ -830,7 +840,7 @@ class Orchestrator:
                                            "aclose로 함께 끝난다(§11)",
                                            _DRAIN_BUDGET_SECONDS,
                                            ", 절대 상한 도달" if time.monotonic() >= drain_hard_deadline else "",
-                                           gate, len(session.active_agents),
+                                           "settling" if settling_since is not None else gate, len(session.active_agents),
                                            len(session.bridge.pending_ids))
                             exit_reason = "drain_budget"
                             break
@@ -854,6 +864,7 @@ class Orchestrator:
                             raise
                         logger.info("SDK가 오류 결과 뒤 CLI 종료를 %s로 알렸다 — 이미 전한 오류 결과의 부산물이라 정상 종료로 본다",
                                     type(e).__name__)
+                        _log_cli_stderr_tail(session, type(e).__name__)
                         exit_reason = "stream_end"
                         break
                     logger.debug("SDK 메시지 수신: %s", type(msg).__name__)
@@ -867,7 +878,8 @@ class Orchestrator:
                         _extend_drain()
                     if rp is not None:
                         n_results += 1
-                        last_failed = bool(rp.get("failed"))
+                        if not rp.get("bookkeeping"):
+                            last_failed = bool(rp.get("failed"))
                         if saw_result and rp.get("bookkeeping"):
                             session.last_unadopted_at = time.monotonic()
                             logger.info("후속 ResultMessage %d번째는 모델 실행이 없는 빈 결과(num_turns=0, origin=%s) — "
@@ -1178,8 +1190,9 @@ class Orchestrator:
           직전에 보내는 호스트도 있다"고 적는다. 그래서 `idle`이어도 메인 AssistantMessage 뒤 그 ResultMessage가 아직
           없으면(`answer_open`) `followup`으로 기다린다 — 그대로 닫으면 최종 답변 프레임을 버린다.
           `cli_running`은 **이 턴에 백그라운드 일이 있었을 때**(서브에이전트 스폰·완료 알림)만, 상태가 정확히 `running`일 때만 세운다 —
-          평범한 턴을 상태 신호에 묶으면 `idle`을 빠뜨리는 CLI에서 모든 턴이 상한까지 열린다(2026-11-09 리뷰). 모르는 상태
-          문자열(`requires_action`·미래의 값)은 `idle`과 같게 다룬다.
+          평범한 턴의 추가 지시 창까지 상태 신호에 묶지 않기 위해서다(2026-11-09 리뷰). 모르는 상태 문자열(`requires_action`·미래의 값)은
+          `idle`과 같게 다룬다. ⚠ 이것은 게이트(입력 닫기)의 조건이고 턴이 끝나는 시점은 SDK가 정한다 — `idle`을 안 내는 CLI면 평범한
+          턴도 SDK ceiling까지 열린다(`_SETTLE_STREAM_SECONDS` 머리말).
         ⚠ 이 게이트가 정하는 것은 **입력(추가 지시)을 닫을 시점**뿐이다 — None이어도 run()은 CLI를 죽이지 않고 SDK가 스트림을 닫을
         때까지 읽는다(`_SETTLE_STREAM_SECONDS` 머리말). 그래서 여기 판정이 틀려도 잃는 것은 추가 지시 창이고 결과가 아니다.
         상태를 보고하지 않는 CLI(`cli_state is None`)는 종전대로 `followup`으로 판정한다. `idle`인데 장부에 서브에이전트가

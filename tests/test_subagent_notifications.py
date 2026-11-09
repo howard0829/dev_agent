@@ -283,11 +283,14 @@ def _b1_stream(*, hold_after_result=1.2, deliver_notification=True):
     return fake_query
 
 
-def _run_turn(monkeypatch, stream, *, gate=None, synth=None, settle=1.0):
+def _run_turn(monkeypatch, stream, *, gate=None, synth=None, settle=1.0, steer=None, session=None):
     """가짜 스트림으로 run() 한 턴. `settle`은 게이트 해제 뒤 SDK가 스트림을 닫기를 기다리는 무활동 상한이다 — 가짜 스트림은
-    끝에서 `sleep(30)`으로 "CLI가 살아 있다"를 흉내 내므로, 짧게 줘서 게이트 판정 뒤 곧 끝나게 한다(실제는 SDK가 닫는다)."""
-    session = _session()
+    끝에서 `sleep(30)`으로 "CLI가 살아 있다"를 흉내 내므로, 짧게 줘서 게이트 판정 뒤 곧 끝나게 한다(실제는 SDK가 닫는다).
+    `steer`를 주면 추가 지시 채널을 단 턴이다(tap transport는 None으로 대체)."""
+    session = _session() if session is None else session
     orc = Orchestrator()
+    if steer is not None:
+        monkeypatch.setattr(orch_mod, "build_tap_transport", lambda prompt, options, cb: None)
     monkeypatch.setattr(orch_mod, "_SETTLE_STREAM_SECONDS", settle, raising=False)
     monkeypatch.setattr(orch_mod, "_SDK_OK", True)
     monkeypatch.setattr(orch_mod, "query", stream, raising=False)
@@ -299,7 +302,7 @@ def _run_turn(monkeypatch, stream, *, gate=None, synth=None, settle=1.0):
     monkeypatch.setattr(orch_mod, "harvest_from_transcripts", _no_disk)
     if gate is not None:
         monkeypatch.setattr(Orchestrator, "_end_gate", staticmethod(gate))
-    asyncio.run(orc.run(session, "에이전트들 다 끝났어?"))
+    asyncio.run(orc.run(session, "에이전트들 다 끝났어?", steer=steer))
     return session
 
 

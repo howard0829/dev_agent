@@ -91,11 +91,27 @@
 - 음성 대조: 87cf62d로 새 행동 테스트 8건 실패(리뷰 ③의 오류 카드 2회 재현) · 옛 `steer.py`로 `TestLifecycleTap` 실패 · 옛 즉시 끊기는 `settle=0`으로 재현.
 - ⚠ **미확인**: 운영 GLM(vLLM) · 실제 VSCode end-to-end · 실제 모델의 추가 지시 처리(P0-4) · CLI가 `idle`을 끝내 안 내는 경우는 SDK도 600s 기다린다(우리 상한과 같다).
 
+### 2차 독립 리뷰(61887d7·786039c 대상)와 후속 수정
+리뷰가 찾은 것 — ① **결과 없는 추가 지시는 SDK가 끝내지 못한다**: SDK는 입력 스트림의 메시지마다 실행을 다시 열고(`_reopen_run` ·
+`_result_received=False`) 그 메시지의 result로만 다시 닫는다(`idle`은 `_result_received`일 때만 유효). CLI가 추가 지시를 결과 없이 멈추면
+(`queued`에 머묾·`discarded`) 입력을 닫아도 SDK가 stdin을 닫지 못해 `STEER_IDLE_SECONDS`(180s)가 `_SETTLE_STREAM_SECONDS`(600s)로 늘어났다
+→ 이 경우만 종전처럼 180s에 끊는다(`steer_timeout`, `_LOOP_EXIT_TRUNCATED`). ② "평범한 턴을 `idle`에 묶지 않는다"는 게이트에만 해당 — 턴이
+끝나는 시점은 어느 입력 형태든(문자열 프롬프트도 `wait_for_result_and_end_input`) SDK가 `idle`로 정하므로 `idle`을 안 내는 CLI면 SDK ceiling까지
+열린다. SDK·CLI 고정의 대가로 받아들이고 docstring·CLAUDE.md의 과장을 고쳤다. ③ 오류 결과 뒤 빈 결과(`bookkeeping`)가 `last_failed`를 지워
+종료 코드 1이 다시 오류로 → 빈 결과는 `last_failed`를 바꾸지 않는다. ④ 부산물로 분류한 종료에서 stderr 꼬리를 남기지 않았다 → `_log_cli_stderr_tail`
+호출. ⑦ drain WARNING의 `사유`가 settling 중 stale → `settling` 표기. ⑤(settle 경계 0.5s 폴링 틱) · ⑥(settling 중 중지 시 추가 지시 라벨이
+`turn_ending` — 창은 게이트 해제 때 이미 닫혔으니 사실이다)은 고치지 않았다.
+리뷰가 문제 없다고 확인한 것: 게이트 None과 `steer.close` 사이 await 없음 · drain·settle 상호작용(break 하나) · tap 전제(SDK 어디도
+`command_lifecycle`을 쓰지 않음) · `_synthesize`는 `_translate`를 거치지 않아 턴 상태를 건드리지 않음 · 세션 단위 상태·`begin_turn` 초기화 ·
+취소 경로 불변. 내가 더 잰 것: settling 창에서의 취소(steer 유/무) · 서브에이전트 대기 중 끊김(`disconnect_wait`) · 승인 게이트 입력 경로
+(`DEEPASSIST_APPROVAL_TOOLS=bash`, `can_use_tool` 배선 확인) · 문자열 프롬프트 경로 — 전부 통과.
+
 ### 교훈 (재발 방지)
 - **판정이 틀릴 수 있는 곳에 파괴적 행동을 묶지 마라.** 게이트의 오판은 "추가 지시 창이 일찍 닫힘"이어야지 "CLI 사망"이면 안 된다 — 판정을
   아무리 정교하게 해도 외부 계약은 바뀐다. 이번 설계의 내성은 신호 해석이 아니라 **"끝내는 쪽은 SDK"**라는 구조에서 나온다(`--fault`로 증명).
 - **고장을 주입해 내성을 잰다.** "신호가 바뀌면?"은 말로 답하지 말고 신호를 끊어 보고 결과가 남는지 본다.
 - **"부작용 없음"은 기존 하네스로 확인한다** — 이번 회귀(tap ↔ SDK 오류 판정)는 단위 테스트 1092건이 아니라 `server_stability.py`의 로그 판독이 잡았다.
+- **"끝내지 않는다"에도 예외는 소스로 증명한다.** 입력 닫기만으로 SDK가 못 끝내는 경우(결과 없는 추가 지시)는 SDK 소스(`stream_input`·`_on_session_state`)에서 확인된 뒤에만 끊기 경로로 남겼다.
 
 ---
 

@@ -43,7 +43,7 @@ def test_submit_rejections():
     assert ch.submit("c1b2c3d4", "three") == "too_many"
 
 
-@pytest.mark.parametrize("reason,expected", [("turn_ending", "turn_ending"), ("gate_clear", "turn_ending"),
+@pytest.mark.parametrize("reason,expected", [("turn_ending", "turn_ending"), ("stream_end", "turn_ending"),
                                              ("stopped", "stopped"), ("unsupported", "unsupported")])
 def test_submit_after_close(reason, expected):
     ch, _ = _ch()

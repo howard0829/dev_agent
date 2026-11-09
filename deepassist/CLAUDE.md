@@ -28,7 +28,7 @@
   ⚠ **CLI를 끝내는 것은 SDK다 — 우리 판정은 입력을 닫을 시점만 정한다**(2026-11-09 재설계, 근거는 `orchestrator._SETTLE_STREAM_SECONDS` 머리말).
   입력이 끝나면 SDK가 CLI의 실행 종료(`idle`·자체 태스크 장부)를 기다려 stdin을 닫고 CLI가 스스로 끝난다 — SDK와 CLI는 한 패키지로 고정돼 그 판정은 늘 짝이 맞는다.
   그래서 게이트가 틀려도 결과를 잃지 않는다(`--fault all`: 옛 "게이트 해제 = aclose"는 5/5 실패, 재설계는 72/72). 우리가 CLI를 끊는 것은 중지·끊김 · drain 예산 ·
-  `_SETTLE_STREAM_SECONDS`(입력을 닫은 뒤 SDK가 스트림을 안 닫음, `settle_timeout`)뿐 — **게이트 해제에 `break`/`aclose`를 되돌리지 말 것**. 자연 종료 때 오류 결과 뒤의 `ResultError`는
+  `_SETTLE_STREAM_SECONDS`(입력을 닫은 뒤 SDK가 스트림을 안 닫음, `settle_timeout`) · 미종결 추가 지시 무활동 `STEER_IDLE_SECONDS`(`steer_timeout` — 결과 없는 추가 지시로 다시 열린 실행은 SDK가 스스로 끝내지 못한다)뿐 — **게이트 해제에 `break`/`aclose`를 되돌리지 말 것**. 자연 종료 때 오류 결과 뒤의 `ResultError`는
   `_is_reported_result_error`가 부산물로 분류한다(두 번째 오류 카드 방지). 고정: `tests/test_cli_session_state.py` `TestNaturalStreamEnd` · `test_subagent_notifications.py` 음성 대조(settle=0).
   ⚠ **입력을 언제 닫을지는 CLI 상태로 판단한다** — `_end_gate`는 `pending`·`agents`(장부) 다음에 CLI 실행 상태(`session.cli_state`, `system/session_state_changed`)를 본다:
   이 턴에 백그라운드 일이 있었고 정확히 `running`이면 연다 · 그 밖(`idle`·`requires_action`·모르는 값)이면 닫는다(단 메인 답변의 ResultMessage가 아직이면 `answer_open`으로 기다린다). 시각으로 추정하는 `followup`은 상태를 보고하지 않는

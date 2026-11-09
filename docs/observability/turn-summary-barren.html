@@ -682,6 +682,8 @@ logger는 <code>deepassist.orchestrator</code>이다.</p>
       <td>터미널 결과 뒤 무활동 <code>_DRAIN_BUDGET_SECONDS</code> 또는 절대 상한 <code>_SUBAGENT_COLLECT_MAX_SECONDS</code>를 넘어 우리가 끊었다. 남은 작업을 버렸을 수 있다</td></tr>
   <tr><td><code>settle_timeout</code></td><td>게이트 해제 뒤 SDK가 스트림을 닫지 않음</td><td>WARNING</td>
       <td>입력을 닫은 뒤 <code>_SETTLE_STREAM_SECONDS</code> 무활동으로 우리가 끊었다(위 표의 WARNING과 짝)</td></tr>
+  <tr><td><code>steer_timeout</code></td><td>미종결 추가 지시 무활동 상한</td><td>WARNING</td>
+      <td>CLI 큐에 넣은 추가 지시가 결과 없이 멈춰 <code>STEER_IDLE_SECONDS</code>(180초) 동안 아무 메시지가 없었다 — 결과 없는 추가 지시로 다시 열린 실행은 SDK가 스스로 끝내지 못하므로 이 경우만 입력 닫기가 아니라 끊기다(2026-11-09 리뷰)</td></tr>
 </table>
 
 <p class="muted">옛 사유 <code>gate_clear</code>(남은 일 없음 — 즉시 종료)는 2026-11-09 2단계에서 없앴다. 그 전에는 게이트가 풀리는 즉시
@@ -813,7 +815,7 @@ INFO <code>(대화 턴 — 시작한 작업 없음)</code>으로 찍힌다 — �
   <li><b>위로 스크롤해 <code>서브에이전트 실패:</code> WARNING이 있는지 본다.</b>
     있으면 도구/인자 문제(승인 누락·스키마 오류)다. 실패 본문 300자가 함께 찍힌다.</li>
   <li><b>요약의 <code>완료알림 N건</code>과 <code>메시지 루프 종료 — 사유=…</code> 줄을 본다.</b>
-    스폰이 있는데 완료알림이 0이거나 사유가 <code>drain_budget</code>·<code>settle_timeout</code>이면 알림이 오기 전에 우리가 턴을 끊은 것이다(<a href="#tokens">§7-b</a>의 루프 종료 사유 표).
+    스폰이 있는데 완료알림이 0이거나 사유가 <code>drain_budget</code>·<code>settle_timeout</code>·<code>steer_timeout</code>이면 알림이 오기 전에 우리가 턴을 끊은 것이다(<a href="#tokens">§7-b</a>의 루프 종료 사유 표).
     완료알림은 있는데 "갱신하지 못했다"이면 그 사이의 <code>후속 ResultMessage N번째 …</code> 줄과
     <code>CLI가 … 상태인데 무활동</code> WARNING을 찾는다(<a href="#output">§7 아래 표</a>).
     <code>모델 도구 호출:</code> INFO 줄에 <code>TaskList</code>만 있으면 현행 CLI에서는 에이전트를 보지

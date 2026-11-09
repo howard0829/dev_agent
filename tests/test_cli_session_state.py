@@ -439,6 +439,54 @@ class TestLifecycleTap:
         assert got["out"] == ["result", "system"]
 
 
+class TestSteerTimeoutStillEndsTheTurn:
+    """리뷰 #1 — 추가 지시가 CLI 큐에 들어갔는데 결과 없이 멈추면(`queued`에 머묾) SDK는 다시 열린 실행을 끝내지 못한다. 그 경우만
+    종전처럼 `STEER_IDLE_SECONDS`에 턴을 끊는다 — 입력만 닫고 settle 상한(600s)까지 기다리지 않는다."""
+
+    def test_stuck_steer_ends_at_steer_idle_not_settle(self, monkeypatch):
+        from deepassist.steer import SteerChannel, new_id
+        monkeypatch.setattr(orch_mod, "STEER_IDLE_SECONDS", 0.5)
+        s = F._session()
+        ch = SteerChannel(new_id(), max_chars=2000, max_per_turn=5, queue_timeout=10.0)
+        s.active_steer = ch
+        closed = []
+
+        async def fake_query(prompt, options):
+            first = await prompt.__anext__()
+            ch.on_lifecycle(first["uuid"], "started")
+            yield F.AssistantMessage([F.TextBlock("답")])
+            assert ch.submit("steer-stuck-01", "하나 더") is None
+            item = await prompt.__anext__()
+            ch.on_lifecycle(item["uuid"], "queued")
+            yield F.ResultMessage("답")
+            try:
+                await asyncio.sleep(60)
+            finally:
+                closed.append(True)
+        t0 = time.monotonic()
+        s2 = F._run_turn(monkeypatch, fake_query, settle=30.0, steer=ch, session=s)
+        assert s2 is s and closed
+        assert time.monotonic() - t0 < 5, "settle 상한이 아니라 STEER_IDLE_SECONDS에 끝나야 한다"
+        assert ch.items["steer-stuck-01"].state == "dropped"
+        assert len(F._of(s, MT.AGENT_COMPLETE)) == 1
+
+
+class TestBookkeepingAfterErrorResult:
+    def test_bookkeeping_result_does_not_forget_the_error(self, monkeypatch):
+        """리뷰 #3 — 오류 결과 뒤 빈 결과(num_turns=0)가 끼어도 그 뒤의 종료 코드 1은 부산물이다 — 오류 카드 1회."""
+        async def fake_query(prompt, options):
+            yield state("running")
+            yield F.AssistantMessage([F.TextBlock("")])
+            err = F.ResultMessage("API Error: 400", num_turns=1)
+            err.is_error = True
+            yield err
+            yield bookkeeping_result()
+            await asyncio.sleep(0.1)
+            raise ProcessError("Command failed with exit code 1", exit_code=1)
+        s = F._run_turn(monkeypatch, fake_query, settle=5.0)
+        assert len(F._of(s, MT.ERROR)) == 1 and len(F._of(s, MT.AGENT_COMPLETE)) == 1
+
+
 class TestCancelDuringSettling:
     """게이트가 풀려 SDK의 스트림 종료를 기다리는 창(settling)에서 취소돼도 종료 통지 불변식이 선다 — `agent_complete` 1회 · `stopped`.
 
