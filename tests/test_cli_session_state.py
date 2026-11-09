@@ -439,6 +439,69 @@ class TestLifecycleTap:
         assert got["out"] == ["result", "system"]
 
 
+class TestCancelDuringSettling:
+    """게이트가 풀려 SDK의 스트림 종료를 기다리는 창(settling)에서 취소돼도 종료 통지 불변식이 선다 — `agent_complete` 1회 · `stopped`.
+
+    재설계로 새로 생긴 창이다(종전엔 게이트 해제 = 즉시 종료라 이 창이 없었다). 중지·끊김은 handler가 `run_task.cancel()`로 들어온다.
+    """
+
+    @pytest.mark.parametrize("with_steer", [False, True])
+    def test_cancel_in_settling_window(self, monkeypatch, with_steer):
+        from deepassist.steer import SteerChannel, new_id
+        s = F._session()
+        orc = Orchestrator()
+        ch = None
+        if with_steer:
+            ch = SteerChannel(new_id(), max_chars=2000, max_per_turn=5, queue_timeout=10.0)
+            s.active_steer = ch
+        monkeypatch.setattr(orch_mod, "_SDK_OK", True)
+        monkeypatch.setattr(orch_mod, "build_tap_transport", lambda prompt, options, cb: None)
+        monkeypatch.setattr(Orchestrator, "_build_options", lambda self, sess: object())
+        monkeypatch.setattr(Orchestrator, "_synthesize", lambda self, sess, c, o: F._none())
+        monkeypatch.setattr(orch_mod, "harvest_from_transcripts", lambda _s: _empty())
+        cleared = asyncio.Event()
+        real_gate = Orchestrator._end_gate
+
+        async def gate(sess, **kw):
+            r = await real_gate(sess, **kw)
+            if r is None:
+                cleared.set()
+            return r
+        monkeypatch.setattr(Orchestrator, "_end_gate", staticmethod(gate))
+        closed = []
+
+        async def fake_query(prompt, options):
+            if with_steer:
+                first = await prompt.__anext__()
+                ch.on_lifecycle(first["uuid"], "started")
+            yield F.AssistantMessage([F.TextBlock("답")])
+            yield F.ResultMessage("답")
+            try:
+                await asyncio.sleep(60)
+            finally:
+                closed.append(True)
+        monkeypatch.setattr(orch_mod, "query", fake_query, raising=False)
+
+        async def go():
+            task = asyncio.create_task(orc.run(s, "x", steer=ch))
+            await asyncio.wait_for(cleared.wait(), 5)
+            await asyncio.sleep(0.2)
+            assert not s.turn_done, "settling 중에는 아직 끝나지 않았어야 한다"
+            if ch is not None:
+                ch.close("stopped")
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        asyncio.run(go())
+        done = F._of(s, MT.AGENT_COMPLETE)
+        assert len(done) == 1 and done[0]["stopped"] is True
+        assert closed, "취소가 SDK 제너레이터까지 닿아야 한다(aclose)"
+
+
+async def _empty():
+    return []
+
+
 class TestIntegrationJudgment:
     def test_early_notification_then_failed_followup_is_not_integrated(self, monkeypatch):
         """리뷰 #1 — 알림이 예고문보다 먼저 오고 CLI가 돌린 후속이 실패하면 예고문은 알림을 반영한 답이 아니다 → 보강."""

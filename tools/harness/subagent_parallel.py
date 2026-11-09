@@ -13,6 +13,8 @@
         위임 `read`를 reads번 부른 뒤(사용자 PC 왕복 — 큰 파일을 나눠 읽는 흉내) "SUB-A 결과…"로 끝난다. 전체 소요 sleep초.
         `mode=http400`이면 첫 호출에 400을 돌려 서브에이전트를 실패시킨다.
 
+    시나리오: coalesced(같은 길이 병렬 — 신고 조건) · staggered · early(예고문보다 먼저 끝남) · failed · foreground · stop · resume · multi(동시 접속) ·
+    harvest*(보고 원문 회수 4종) · steer_wait(대기 중 추가 지시) · disconnect_wait(대기 중 끊김 — CLI·기록 회수, 곁 세션 무영향).
     시나리오마다 판정한다 — 턴마다 `agent_complete` 정확히 1회 · 최종 답변이 **모든 서브에이전트 결과를 반영**했는가(예고문으로
     끝나지 않았는가) · 서브에이전트 카드가 전부 종료로 닫혔는가 · 오류 프레임 · 끝난 뒤 CLI 자식 0 · 기록 회수.
 
@@ -532,11 +534,32 @@ async def sc_steer_wait(server, rep, a):
     ss.check_settled(rep, sc, await ss.settle(server))
 
 
+async def sc_disconnect_wait(server, rep, a):
+    """서브에이전트 3개가 도는 중 소켓을 끊는다 — 턴이 취소되고 CLI(서브에이전트 포함)·기록이 회수되며, 곁의 세션은 영향이 없다."""
+    sc = "disconnect_wait"
+    other = Client(server.url, "H2401", tool_delay=0.05)
+    victim = Client(server.url, "H2402", tool_delay=0.05)
+    await asyncio.gather(other.connect(), victim.connect())
+    await victim.start_turn("[[MAIN n=3 sleep=40 reads=1]]")
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 30 and not any("기다리는 중" in m for _, m in victim.statuses):
+        await asyncio.sleep(0.1)
+    rep.check(sc, "게이트 보류 상태 진입", any("기다리는 중" in m for _, m in victim.statuses))
+    cli_before = len(server.cli_children())
+    await victim.close()
+    r = await _turn(other, "[[MAIN n=2 sleep=3 reads=0]]", a.timeout)
+    rep.check(sc, "끊은 뒤 곁 세션의 병렬 턴 정상", r["ok"] and "수신 ['A', 'B']" in r["response"], r["response"][:60])
+    await other.close()
+    s = await ss.settle(server, 40)
+    rep.check(sc, "끊기 전 CLI가 떠 있었다", cli_before >= 1, f"cli={cli_before}")
+    ss.check_settled(rep, sc, s)
+
+
 SCENARIOS = {"coalesced": sc_coalesced, "staggered": sc_staggered, "early": sc_early, "failed": sc_failed,
              "foreground": sc_foreground, "stop": sc_stop, "resume": sc_resume, "multi": sc_multi,
              "harvest": sc_harvest, "harvest_big": sc_harvest_big,
              "harvest_slow_followup": sc_harvest_slow_followup, "harvest_fallback": sc_harvest_fallback,
-             "steer_wait": sc_steer_wait}
+             "steer_wait": sc_steer_wait, "disconnect_wait": sc_disconnect_wait}
 
 
 _FAULT_SITE = """
