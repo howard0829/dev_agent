@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 
 from . import config
-from .subagent import _NON_PRODUCTIVE_TOOLS
+from .subagent import _NON_PRODUCTIVE_TOOLS, notifications_integrated
 from .ws.session import Session
 
 logger = logging.getLogger(__name__)
@@ -164,7 +164,7 @@ def log_turn_summary(session: Session, result_payload: dict | None,
             steer_note(session),
             " · 중지됨" if stopped else "")
     if n_spawned and session.turn_notifications and not stopped:
-        integrated = session.last_answer_at >= session.last_notification_at
+        integrated = notifications_integrated(session)
         (logger.info if integrated else logger.warning)(
             "서브에이전트 %d개 · 완료 알림 %d건 — 모델이 알림 뒤 답변을 %s(서버수집 %d건%s)",
             n_spawned, session.turn_notifications,

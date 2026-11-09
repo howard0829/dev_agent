@@ -13,8 +13,8 @@
 > 라이프사이클 관측/drain·`_translate` 번역)뿐이다. SDK 동작 변경은 옵션(허용 도구·프롬프트)으로만 유도한다.
 
 - `orchestrator.py` — `Orchestrator`. `_build_options()`가 `ClaudeAgentOptions`(위임 MCP + knowledge MCP + skills + system_prompt + permission + env)를
-  조립하고, `run()`이 `query()` 메시지를 `_translate()`로 UI 프로토콜로 번역. 종료형 `ResultMessage`를 보면 남은 서브에이전트가 없을 때 즉시 종료, 있으면
-  **끝날 때까지 drain**(유한 예산)한 뒤 `aclose()`. `AGENT_COMPLETE`는 루프 종료 후 **1회만**. 서브에이전트는 정의하지 않고(`agents=` 미지정) SDK 내장
+  조립하고, `run()`이 `query()` 메시지를 `_translate()`로 UI 프로토콜로 번역. 종료형 `ResultMessage` 뒤에는 `_end_gate`로 **입력을 닫을 시점**만 정하고
+  (남은 서브에이전트·후속 답변이 있으면 열어 둔다) **턴은 SDK가 스트림을 닫을 때 끝난다** — 게이트가 풀려도 `aclose()`하지 않는다(아래 ⚠). `AGENT_COMPLETE`는 루프 종료 후 **1회만**. 서브에이전트는 정의하지 않고(`agents=` 미지정) SDK 내장
   `Agent`/`Task`만 사전승인 — 스폰은 SDK/모델이 결정, 여기선 관측·drain만. SDK 메시지는 `type(msg).__name__`+`getattr`로 방어적 처리.
   ⚠ **스폰과 회수는 다른 동작이다** — 스폰 도구만 승인하면 모델이 결과를 못 읽어 "결과가 모이는 대로 정리하겠다"로 끝난다(2026-07-26~30 다섯 번 재발).
   노브를 만지면 **`.env(.sample)` → `config.py` → `subagent.py`의 `_SUBAGENT_TOOL_NAMES`·`_SUBAGENT_HARVEST_TOOLS` → `orchestrator._build_options` +
@@ -25,10 +25,15 @@
   그러면 `agent_complete`·`Session.release()`가 CLI 종료보다 먼저 돌아 회수 뒤 기록 파일이 되살아난다(2026-10-23). transport를 직접 만들어 닫는 안은
   SDK의 옵션 조정(`_configure_can_use_tool`)이 빠져 승인 게이트가 깨지므로 기각. `tests/test_sdk_query_close.py`의 특성 테스트가 실패하면 SDK가 고친 것.
   ⚠ **스폰 ack 판정은 `subagent.is_background_ack` 한 곳**(task_started 바인딩·CLI 문구·소요시간 중 하나) — 시간 임계만 보던 시절엔 부하로 ack가 늦으면 완료로 세어 게이트가 풀렸다.
-  ⚠ **턴을 닫아도 되는지는 CLI가 안다** — `_end_gate`는 `pending`·`agents`(장부) 다음에 CLI 실행 상태(`session.cli_state`, `system/session_state_changed`)를 본다:
-  `running`이면 연다 · `idle`이면 닫는다(단 메인 답변의 ResultMessage가 아직이면 `answer_open`으로 기다린다). 시각으로 추정하는 `followup`은 상태를 보고하지 않는
+  ⚠ **CLI를 끝내는 것은 SDK다 — 우리 판정은 입력을 닫을 시점만 정한다**(2026-11-09 재설계, 근거는 `orchestrator._SETTLE_STREAM_SECONDS` 머리말).
+  입력이 끝나면 SDK가 CLI의 실행 종료(`idle`·자체 태스크 장부)를 기다려 stdin을 닫고 CLI가 스스로 끝난다 — SDK와 CLI는 한 패키지로 고정돼 그 판정은 늘 짝이 맞는다.
+  그래서 게이트가 틀려도 결과를 잃지 않는다(`--fault all`: 옛 "게이트 해제 = aclose"는 5/5 실패, 재설계는 72/72). 우리가 CLI를 끊는 것은 중지·끊김 · drain 예산 ·
+  `_SETTLE_STREAM_SECONDS`(입력을 닫은 뒤 SDK가 스트림을 안 닫음, `settle_timeout`)뿐 — **게이트 해제에 `break`/`aclose`를 되돌리지 말 것**. 자연 종료 때 오류 결과 뒤의 `ResultError`는
+  `_is_reported_result_error`가 부산물로 분류한다(두 번째 오류 카드 방지). 고정: `tests/test_cli_session_state.py` `TestNaturalStreamEnd` · `test_subagent_notifications.py` 음성 대조(settle=0).
+  ⚠ **입력을 언제 닫을지는 CLI 상태로 판단한다** — `_end_gate`는 `pending`·`agents`(장부) 다음에 CLI 실행 상태(`session.cli_state`, `system/session_state_changed`)를 본다:
+  이 턴에 백그라운드 일이 있었고 정확히 `running`이면 연다 · 그 밖(`idle`·`requires_action`·모르는 값)이면 닫는다(단 메인 답변의 ResultMessage가 아직이면 `answer_open`으로 기다린다). 시각으로 추정하는 `followup`은 상태를 보고하지 않는
   CLI의 폴백일 뿐이다. 터미널 이후의 빈 `ResultMessage(num_turns=0)`(`bookkeeping` — CLI가 병렬 알림을 묶을 때 낸다)는 후속 답변으로 세지 않고, "알림을 반영했다"는
-  `last_answer_at`(채택한 답변)으로만 판정한다. 그 빈 결과를 답변으로 센 것이 병렬 서브에이전트 턴이 예고문으로 끝난 원인이다(2026-11-09). `llm/env.py`의
+  `subagent.notifications_integrated`(채택한 답변이 마지막 알림·마지막 미채택 후속 결과보다 늦은가)로만 판정한다. 그 빈 결과를 답변으로 센 것이 병렬 서브에이전트 턴이 예고문으로 끝난 원인이다(2026-11-09). `llm/env.py`의
   `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`을 빼지 말 것 — SDK는 그 프레임을 우리에게 숨긴다. 고정: `tests/test_cli_session_state.py` · 실측 `tools/harness/subagent_parallel.py`.
 - `subagent.py` · `turn_summary.py` · `transcript.py` · `env_notes.py` — 서브에이전트(상수 + 라이프사이클 관측) / 턴 종료 요약과 barren 판정 / 트랜스크립트 jsonl
   폴백 회수 / 모델에게 줄 환경 안내. ⚠ `subagent.py`의 라이프사이클 함수는 **관측과 표시만** 한다(스폰 여부·종료 시점은 SDK/모델이 정한다). ⚠ `subagent.py`의 식별자는

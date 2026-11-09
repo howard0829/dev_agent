@@ -171,6 +171,7 @@ class Session:
         self.last_notification_at: float = 0.0
         self.last_result_at: float = 0.0
         self.last_answer_at: float = 0.0
+        self.last_unadopted_at: float = 0.0
         self.cli_state: str | None = None
         self.answer_open: bool = False
         self.bg_live_tasks: set[str] | None = None
@@ -343,6 +344,7 @@ class Session:
         self.last_notification_at = 0.0
         self.last_result_at = 0.0
         self.last_answer_at = 0.0
+        self.last_unadopted_at = 0.0
         self.cli_state = None
         self.answer_open = False
         self.bg_live_tasks = None

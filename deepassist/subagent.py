@@ -544,3 +544,15 @@ async def reconcile_missing_agents(session: Session) -> int:
         await end_subagent(session, aid, incomplete=True, reason=reason)
         ended += 1
     return ended
+
+
+def notifications_integrated(session: Session) -> bool:
+    """모델이 마지막 완료 알림을 **채택된 답변으로** 반영했는가 — run()의 서버 수집분 보강 여부와 턴 요약이 같은 식을 쓴다.
+
+    `last_answer_at ≥ last_notification_at`만으로는 부족하다. 서브에이전트가 메인의 예고문보다 먼저 끝나면 예고문이 "알림 뒤 답변"으로
+    보이는데, CLI는 그 알림으로 **따로** 후속 턴을 돌린다. 그 후속이 오류·빈 결과·모델 실행 없는 결과로 끝나면(`last_unadopted_at`)
+    채택된 답변은 알림을 반영하지 못한 예고문이다 — 그 경우 보강한다(2026-11-09 리뷰 E1). 채택 뒤에 다시 실패한 후속이 있어야만
+    "미반영"이라, 정상 흐름(빈 결과 → 실제 답변)은 반영으로 남는다.
+    """
+    return (session.last_answer_at >= session.last_notification_at
+            and session.last_answer_at > session.last_unadopted_at)

@@ -35,7 +35,7 @@ from .subagent import (
     _NOTIFICATION_FOLLOWUP_SECONDS,
     begin_subagent, emit_subagent_progress, end_subagent, is_background_ack, note_background_ack,
     note_background_tasks, note_task_progress, note_task_started, note_task_terminal,
-    reconcile_missing_agents,
+    notifications_integrated, reconcile_missing_agents,
 )
 from .transcript import _dedupe_outputs, harvest_from_transcripts
 from .turn_summary import _PLACEHOLDER_MAX_CHARS, log_turn_summary
@@ -149,6 +149,18 @@ _DRAIN_BUDGET_SECONDS = 1800.0   # 터미널 ResultMessage 이후 무활동 허�
 # (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` 기본 600000ms, SDK 0.2.174 `DEFAULT_RUN_END_CEILING_MS`).
 _CLI_RUNNING_IDLE_SECONDS = 600.0
 
+# ★ 턴을 끝내는 것은 SDK다 — 우리 게이트는 **입력을 닫을 시점**만 정한다(2026-11-09 재설계).
+#   `_end_gate`가 "남은 일 없음"이라 해도 `aclose()`로 CLI를 죽이지 않는다. 추가 지시 입력을 닫고(`steer.close` — 문자열·승인
+#   경로는 이미 닫혀 있다) **SDK가 스트림을 끝낼 때까지** 계속 읽는다. SDK는 입력이 끝나면 `wait_for_result_and_end_input`으로 CLI의
+#   실행 종료(`session_state_changed: idle`, 상태를 안 내는 CLI면 자체 태스크 장부)를 기다린 뒤 stdin을 닫고, CLI는 스스로 끝난다
+#   (SDK 0.2.174 `Query.stream_input`). SDK와 CLI는 한 패키지로 고정돼 함께 바뀌므로(`sdk_cli.py`) 그 판정은 늘 짝이 맞는다.
+#   그래서 우리 판정(`_end_gate`의 장부·상태 해석·빈 결과 분류)이 CLI 변화로 틀려도 **결과는 잃지 않는다** — 늦게 온 후속 답변도
+#   계속 읽어 최종 답변을 갱신하고, 틀린 판정의 대가는 "추가 지시 창이 일찍 닫힘" 하나로 줄어든다. 그 전에는 게이트가 곧 CLI의
+#   사형 선고였고, CLI가 알림을 묶는 방식을 바꾸자 후속 답변이 죽었다(`tools/harness/subagent_parallel.py --fault`로 재현·고정).
+#   우리가 CLI를 끊는 것은 셋뿐이다 — 사용자의 중지·끊김(handler 취소), drain 예산(`_DRAIN_BUDGET_SECONDS`·절대 상한), 그리고 입력을 닫은
+#   뒤 SDK가 무활동 `_SETTLE_STREAM_SECONDS` 동안 스트림을 닫지 않을 때(SDK 결함 안전망 — 값은 SDK 기본 run-end ceiling과 같다).
+_SETTLE_STREAM_SECONDS = _CLI_RUNNING_IDLE_SECONDS
+
 # [P0-B] aclose() 전에 진행 중인 **위임 왕복**을 정산할 유예(초). SDK 제너레이터를 닫으면
 # task group teardown으로 도구 handler가 취소되어, 사용자 PC에서 실행 중이던 read/bash가
 # CancelledError로 죽고 그 결과가 주인 없는 tool_result가 된다. 닫기 전에 기다려 준다.
@@ -167,11 +179,11 @@ _DRAIN_POLL_SECONDS = 0.5
 # 정상 종료한 턴인지 예산이 만료돼 뒤쪽 작업을 버린 턴인지를 사후에 판별할 수 없었다.
 _LOOP_EXIT_LABELS = {
     "stream_end": "SDK 스트림 자연 종료",
-    "gate_clear": "남은 일 없음(즉시 종료)",
     "drain_budget": "drain 예산 초과",
+    "settle_timeout": "게이트 해제 뒤 SDK가 스트림을 닫지 않음",
 }
 # 예산이 끊은 종료 — 이 사유는 **작업을 버렸을 수 있다**는 뜻이라 WARNING으로 올린다.
-_LOOP_EXIT_TRUNCATED = ("drain_budget",)
+_LOOP_EXIT_TRUNCATED = ("drain_budget", "settle_timeout")
 
 # 백그라운드 태스크 라이프사이클을 실어 오는 `system` 서브타입(SDK 0.2.x는 전용 클래스
 # TaskStartedMessage 등으로도 준다 — 클래스명이 아니라 subtype으로 분기해 양쪽을 받는다).
@@ -497,6 +509,18 @@ def approval_request_payload(rid: str, tool_name: str, input_data, timeout: floa
 _AUTH_STATUSES = frozenset((401, 403))
 
 
+def _is_reported_result_error(exc: BaseException, last_failed: bool) -> bool:
+    """SDK가 스트림 끝에 던진 예외가 **이미 받은 오류 결과의 부산물**인가. ⚠ 검증(§11)
+
+    CLI는 실패한 실행을 `is_error` ResultMessage로 알린 뒤 0이 아닌 코드로 끝나고, SDK(0.2.174+)는 그 종료를 `ResultError`
+    (`ProcessError` 하위, 같은 결과를 싣는다)로 던진다. 그 결과는 `_translate`가 이미 `MT.ERROR`로 전했으므로 다시 오류로 다루면
+    같은 실패가 두 번 보인다. 이전 설계는 게이트 해제 즉시 `aclose()`해 이 예외를 보지 못했다 — 스트림을 자연 종료까지 읽게 되며
+    정상 경로가 됐다(2026-11-09). 클래스 이름으로 판정한다(SDK 미설치에서도 import 없이). 마지막 결과가 실패가 **아니면** 진짜
+    충돌이므로 그대로 올린다.
+    """
+    return last_failed and type(exc).__name__ == "ResultError"
+
+
 def _result_origin(msg) -> str:
     """ResultMessage가 어떤 입력에서 나왔는가(`origin.kind`) — 관측용. ⚠ 검증(§11)
 
@@ -758,6 +782,8 @@ class Orchestrator:
             anext_task: asyncio.Task | None = None
             stopping = False
             exit_reason = "stream_end"
+            settling_since: float | None = None
+            last_failed = False
 
             last_msg_at = time.monotonic()
 
@@ -767,22 +793,30 @@ class Orchestrator:
 
             try:
                 while True:
-                    if saw_result:
+                    if saw_result and settling_since is None:
                         gate = await self._end_gate(session,
                                                     idle_seconds=time.monotonic() - last_msg_at)
                         if gate is None and steer is not None and steer.has_unfinished():
                             gate = "steer"
+                        if (gate == "steer" and time.monotonic() - last_msg_at >= STEER_IDLE_SECONDS):
+                            logger.warning("추가 지시 대기 무활동 %.0fs 초과 — 미종결 %d건을 유실로 마감하고 입력을 닫는다",
+                                           STEER_IDLE_SECONDS,
+                                           sum(1 for i in steer.items.values() if not i.terminal))
+                            gate = None
                         if gate is None:
                             if steer is not None:
                                 steer.close("turn_ending")
-                            exit_reason = "gate_clear"
-                            break
-                        if (gate == "steer" and time.monotonic() - last_msg_at >= STEER_IDLE_SECONDS):
-                            logger.warning("추가 지시 대기 무활동 %.0fs 초과 — 미종결 %d건을 유실로 마감하고 턴을 끝낸다",
-                                           STEER_IDLE_SECONDS,
-                                           sum(1 for i in steer.items.values() if not i.terminal))
-                            exit_reason = "drain_budget"
-                            break
+                            settling_since = time.monotonic()
+                            logger.info("종료 게이트 해제 — 입력을 닫고 SDK가 실행 종료를 판정해 스트림을 닫기를 기다린다"
+                                        "(CLI 상태=%s · 서브에이전트 잔여 %d개)", session.cli_state or "미보고",
+                                        len(session.active_agents))
+                    if settling_since is not None and time.monotonic() - last_msg_at >= _SETTLE_STREAM_SECONDS:
+                        logger.warning("게이트 해제 뒤 SDK가 무활동 %.0fs 동안 스트림을 닫지 않았다 — aclose로 끝낸다"
+                                       "(CLI 상태=%s · 서브에이전트 잔여 %d개, §11)", _SETTLE_STREAM_SECONDS,
+                                       session.cli_state or "미보고", len(session.active_agents))
+                        exit_reason = "settle_timeout"
+                        break
+                    if saw_result:
                         if time.monotonic() >= drain_deadline:
                             logger.warning("drain 예산 초과(무활동 %.0fs%s, 사유=%s) — 서브에이전트 %d개 / "
                                            "위임 %d건 미완료로 턴 종료. 남은 서브에이전트의 작업은 "
@@ -808,6 +842,13 @@ class Orchestrator:
                     except StopAsyncIteration:
                         exit_reason = "stream_end"
                         break
+                    except Exception as e:
+                        if not _is_reported_result_error(e, last_failed):
+                            raise
+                        logger.info("SDK가 오류 결과 뒤 CLI 종료를 %s로 알렸다 — 이미 전한 오류 결과의 부산물이라 정상 종료로 본다",
+                                    type(e).__name__)
+                        exit_reason = "stream_end"
+                        break
                     logger.debug("SDK 메시지 수신: %s", type(msg).__name__)
                     last_msg_at = time.monotonic()
                     if (steer is not None and not steer.first_started and not steer.unsupported
@@ -819,7 +860,9 @@ class Orchestrator:
                         _extend_drain()
                     if rp is not None:
                         n_results += 1
+                        last_failed = bool(rp.get("failed"))
                         if saw_result and rp.get("bookkeeping"):
+                            session.last_unadopted_at = time.monotonic()
                             logger.info("후속 ResultMessage %d번째는 모델 실행이 없는 빈 결과(num_turns=0, origin=%s) — "
                                         "알림 병합의 부산물, 후속 답변으로 세지 않는다(CLI 상태=%s · 완료 알림 누적 %d건)",
                                         n_results, rp.get("origin") or "-", session.cli_state or "미보고",
@@ -829,6 +872,7 @@ class Orchestrator:
                         if saw_result:
                             prev = len((result_payload or {}).get("response", "") or "")
                             if rp.get("failed") or not (rp.get("response") or "").strip():
+                                session.last_unadopted_at = session.last_result_at
                                 logger.info("후속 ResultMessage %d번째가 오류·빈 응답 — 직전 답변(%d자) 유지",
                                             n_results, prev)
                                 continue
@@ -859,9 +903,10 @@ class Orchestrator:
                                                f"기다리는 중입니다…"})
                 level = (logger.warning if exit_reason in _LOOP_EXIT_TRUNCATED
                          else logger.info)
-                level("메시지 루프 종료 — 사유=%s(%s) · ResultMessage %d개 · 완료 알림 %d건 · "
+                level("메시지 루프 종료 — 사유=%s(%s%s) · ResultMessage %d개 · 완료 알림 %d건 · "
                       "서버수집 %d건 · 서브에이전트 잔여 %d개 · 위임 잔여 %d건",
                       exit_reason, _LOOP_EXIT_LABELS.get(exit_reason, "?"),
+                      f" · 게이트 해제 뒤 {time.monotonic() - settling_since:.1f}s" if settling_since is not None else "",
                       n_results, session.turn_notifications, len(session.collected_outputs),
                       len(session.active_agents), len(session.bridge.pending_ids))
             except asyncio.CancelledError:
@@ -915,7 +960,7 @@ class Orchestrator:
 
         original = ((result_payload or {}).get("response", "") or "").strip()
         if session.turn_notifications:
-            model_integrated = session.last_answer_at >= session.last_notification_at
+            model_integrated = notifications_integrated(session)
         else:
             model_integrated = session.turn_harvests > 0
         harvested: list[str] = []
@@ -1125,6 +1170,11 @@ class Orchestrator:
           ⚠ `idle`과 마지막 ResultMessage의 순서는 가정하지 않는다 — 실측(CLI 2.1.310)은 결과 **뒤**지만 SDK 소스는 "결과
           직전에 보내는 호스트도 있다"고 적는다. 그래서 `idle`이어도 메인 AssistantMessage 뒤 그 ResultMessage가 아직
           없으면(`answer_open`) `followup`으로 기다린다 — 그대로 닫으면 최종 답변 프레임을 버린다.
+          `cli_running`은 **이 턴에 백그라운드 일이 있었을 때**(서브에이전트 스폰·완료 알림)만, 상태가 정확히 `running`일 때만 세운다 —
+          평범한 턴을 상태 신호에 묶으면 `idle`을 빠뜨리는 CLI에서 모든 턴이 상한까지 열린다(2026-11-09 리뷰). 모르는 상태
+          문자열(`requires_action`·미래의 값)은 `idle`과 같게 다룬다.
+        ⚠ 이 게이트가 정하는 것은 **입력(추가 지시)을 닫을 시점**뿐이다 — None이어도 run()은 CLI를 죽이지 않고 SDK가 스트림을 닫을
+        때까지 읽는다(`_SETTLE_STREAM_SECONDS` 머리말). 그래서 여기 판정이 틀려도 잃는 것은 추가 지시 창이고 결과가 아니다.
         상태를 보고하지 않는 CLI(`cli_state is None`)는 종전대로 `followup`으로 판정한다. `idle`인데 장부에 서브에이전트가
         남아 있으면 장부를 따른다(그 항목은 `reconcile_missing_agents`가 마감한다 — 알림 누락의 관측을 잃지 않으려고).
         drain 예산(무활동 창·절대 상한)은 run() 루프가 관리한다. 종료 알림을 놓친 항목은
@@ -1136,8 +1186,9 @@ class Orchestrator:
             await reconcile_missing_agents(session)
             if session.active_agents:
                 return "agents"
-        if session.cli_state is not None:
-            if session.cli_state == "idle":
+        background = bool(session.turn_agents_spawned or session.turn_notifications)
+        if session.cli_state is not None and background:
+            if session.cli_state != "running":
                 if session.answer_open and idle_seconds < _NOTIFICATION_FOLLOWUP_SECONDS:
                     return "followup"
                 return None

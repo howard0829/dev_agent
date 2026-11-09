@@ -185,9 +185,28 @@ class TestEndGateState:
 
     def test_running_is_bounded_by_idle_seconds(self, monkeypatch):
         monkeypatch.setattr(orch_mod, "_CLI_RUNNING_IDLE_SECONDS", 10.0)
-        s = F._translate_all(state("running"))
+        s = F._translate_all(F.AssistantMessage([F.ToolUseBlock("Agent", "t1")]), F.started("t1", "a1"),
+                             state("running"), F.ResultMessage(PLACEHOLDER), F.notified("t1", "a1"))
         assert asyncio.run(Orchestrator._end_gate(s, idle_seconds=9.0)) == "cli_running"
         assert asyncio.run(Orchestrator._end_gate(s, idle_seconds=10.0)) is None
+
+    def test_plain_turn_is_not_held_by_state(self):
+        """백그라운드 일이 없는 턴은 상태 신호에 묶지 않는다 — `idle`을 빠뜨리는 CLI에서 모든 턴이 상한까지 열리지 않게(리뷰 #2)."""
+        s = F._translate_all(state("running"), F.AssistantMessage([F.TextBlock("답")]), F.ResultMessage("답"))
+        assert asyncio.run(Orchestrator._end_gate(s)) is None
+
+    def test_only_running_holds(self):
+        """`requires_action`·모르는 상태는 `idle`과 같게 — 문자열이면 무엇이든 붙잡던 것을 고정(리뷰 #2)."""
+        for st in ("requires_action", "paused"):
+            s = F._translate_all(F.AssistantMessage([F.ToolUseBlock("Agent", "t1")]), F.started("t1", "a1"),
+                                 F.ResultMessage(PLACEHOLDER), F.notified("t1", "a1"), state(st))
+            assert asyncio.run(Orchestrator._end_gate(s)) is None, st
+
+    def test_subagent_assistant_does_not_open_answer(self):
+        """서브에이전트(parent 있음)의 AssistantMessage는 메인 답변이 아니다 — `answer_open`을 열면 idle 뒤에도 붙잡는다."""
+        s = F._translate_all(F.AssistantMessage([F.ToolUseBlock("Agent", "t1")]), F.ResultMessage(PLACEHOLDER),
+                             F.AssistantMessage([F.TextBlock("서브 진행")], parent="t1"))
+        assert s.answer_open is False
 
     def test_ledger_agents_still_win_over_idle(self):
         """장부에 살아 있는 에이전트가 있으면 idle이어도 그쪽을 따른다(reconcile이 마감 — 누락 관측을 남긴다)."""
@@ -221,10 +240,12 @@ class TestRunCoalescedNotifications:
         s = F._run_turn(monkeypatch, _early_stream(with_state=True))
         assert F._of(s, MT.AGENT_COMPLETE)[0]["response"] == FINAL
 
-    def test_early_notification_without_state_is_the_ledger_limit(self, monkeypatch):
-        """⑤의 특성 — 상태 신호가 없으면 장부는 예고문을 "알림 뒤 답변"으로 본다. 이 테스트가 실패하면(=FINAL이 나오면)
-        장부가 이 경우를 가리게 된 것이니 `_end_gate` docstring의 한계 서술을 고칠 것."""
+    def test_early_notification_without_state_survives_the_ledger_limit(self, monkeypatch):
+        """⑤ + 재설계 — 상태 신호가 없으면 장부는 예고문을 "알림 뒤 답변"으로 보고 게이트를 연다(장부의 원리적 한계). 그래도
+        CLI를 끊지 않고 SDK가 스트림을 닫을 때까지 읽으므로 최종 답변이 남는다. 음성 대조: 게이트 해제 즉시 끊으면(settle=0) 예고문."""
         s = F._run_turn(monkeypatch, _early_stream(with_state=False))
+        assert F._of(s, MT.AGENT_COMPLETE)[0]["response"] == FINAL
+        s = F._run_turn(monkeypatch, _early_stream(with_state=False), settle=0.0)
         assert F._of(s, MT.AGENT_COMPLETE)[0]["response"] == PLACEHOLDER
 
     def test_idle_before_final_result_does_not_drop_it(self, monkeypatch):
@@ -275,3 +296,98 @@ class TestFailedFollowupIsNotIntegration:
         s = F._run_turn(monkeypatch, fake_query)
         resp = F._of(s, MT.AGENT_COMPLETE)[0]["response"]
         assert "SUB-0 결과: 이슈 3건" in resp and "서브에이전트 산출물" in resp
+
+
+class ResultError(Exception):
+    """SDK 0.2.174 `claude_agent_sdk.ResultError` 대역 — 판정은 클래스 이름으로 한다(`_is_reported_result_error`)."""
+
+
+class TestNaturalStreamEnd:
+    """2026-11-09 재설계 — 게이트는 입력만 닫고, 턴은 SDK가 스트림을 닫을 때 끝난다."""
+
+    def test_blind_gate_keeps_every_report(self, monkeypatch):
+        """판정이 완전히 틀려도(게이트가 언제나 "끝") 묶인 알림 뒤의 최종 답변을 잃지 않는다 — `--fault gate_blind`의 단위판."""
+        async def blind(session, **_):
+            return None
+
+        async def ending(prompt, options):
+            async for m in _coalesced_stream(with_state=False)(prompt, options):
+                yield m
+                if isinstance(m, F.ResultMessage) and m.result == FINAL:
+                    return
+        s = F._run_turn(monkeypatch, ending, gate=blind, settle=5.0)
+        assert F._of(s, MT.AGENT_COMPLETE)[0]["response"] == FINAL
+        assert s.turn_agents == {"done": 3}
+        s = F._run_turn(monkeypatch, ending, gate=blind, settle=0.0)
+        assert F._of(s, MT.AGENT_COMPLETE)[0]["response"] == PLACEHOLDER, "음성 대조 — 해제 즉시 끊으면 예고문"
+
+    def test_result_error_after_error_result_is_one_error(self, monkeypatch):
+        """오류 결과 뒤 CLI가 0이 아닌 코드로 끝나 SDK가 ResultError를 던져도 오류 카드는 한 번(리뷰 #3)."""
+        async def fake_query(prompt, options):
+            yield state("running")
+            yield F.AssistantMessage([F.TextBlock("")])
+            err = F.ResultMessage("API Error: 401 invalid key", num_turns=1)
+            err.is_error = True
+            yield err
+            await asyncio.sleep(0.2)
+            raise ResultError("Claude Code returned an error result: API Error: 401 (exit code: 1)")
+        s = F._run_turn(monkeypatch, fake_query, settle=5.0)
+        assert len(F._of(s, MT.ERROR)) == 1
+        assert len(F._of(s, MT.AGENT_COMPLETE)) == 1
+
+    def test_unexpected_crash_after_success_is_still_an_error(self, monkeypatch):
+        """성공 결과 뒤의 같은 이름 예외는 부산물이 아니다 — 진짜 충돌은 삼키지 않는다."""
+        async def fake_query(prompt, options):
+            yield F.AssistantMessage([F.ToolUseBlock("Agent", "t1")])
+            yield F.started("t1", "a1")
+            yield F.ResultMessage(PLACEHOLDER, num_turns=2)
+            await asyncio.sleep(0.2)
+            raise ResultError("boom")
+        s = F._run_turn(monkeypatch, fake_query, settle=5.0)
+        assert len(F._of(s, MT.ERROR)) == 1 and len(F._of(s, MT.AGENT_COMPLETE)) == 1
+
+    def test_idle_before_error_result_still_reports_it(self, monkeypatch):
+        """알림 뒤 후속 호출이 AssistantMessage 없이 실패하고 `idle`이 결과보다 먼저 와도 오류 결과를 버리지 않는다(리뷰 #4)."""
+        async def fake_query(prompt, options):
+            yield state("running")
+            for m in _spawn(1):
+                yield m
+            yield F.AssistantMessage([F.TextBlock(PLACEHOLDER)])
+            yield F.ResultMessage(PLACEHOLDER, num_turns=2)
+            await asyncio.sleep(0.2)
+            yield F.notified("t0", "a0", summary="SUB-0 결과: 이슈 3건")
+            yield state("idle")
+            await asyncio.sleep(0.3)
+            err = F.ResultMessage("API Error: 500", num_turns=1)
+            err.is_error = True
+            yield err
+        s = F._run_turn(monkeypatch, fake_query, settle=5.0)
+        assert len(F._of(s, MT.ERROR)) == 1
+        assert "SUB-0 결과: 이슈 3건" in F._of(s, MT.AGENT_COMPLETE)[0]["response"]
+
+
+class TestIntegrationJudgment:
+    def test_early_notification_then_failed_followup_is_not_integrated(self, monkeypatch):
+        """리뷰 #1 — 알림이 예고문보다 먼저 오고 CLI가 돌린 후속이 실패하면 예고문은 알림을 반영한 답이 아니다 → 보강."""
+        async def fake_query(prompt, options):
+            yield state("running")
+            for m in _spawn(2):
+                yield m
+            for k in range(2):
+                yield F.notified(f"t{k}", f"a{k}", summary=f"SUB-{k} 결과")
+            yield F.AssistantMessage([F.TextBlock(PLACEHOLDER)])
+            yield F.ResultMessage(PLACEHOLDER, num_turns=3)
+            await asyncio.sleep(0.2)
+            err = F.ResultMessage("API Error: 500", num_turns=1)
+            err.is_error = True
+            yield err
+            yield state("idle")
+        s = F._run_turn(monkeypatch, fake_query, settle=5.0)
+        resp = F._of(s, MT.AGENT_COMPLETE)[0]["response"]
+        assert "SUB-0 결과" in resp and "SUB-1 결과" in resp
+
+    def test_bookkeeping_then_real_answer_is_integrated(self, monkeypatch):
+        """대조 — 빈 결과(미채택) 뒤에 실제 답변이 오면 반영이다. 서버 수집분을 덧붙이지 않는다."""
+        s = F._run_turn(monkeypatch, _coalesced_stream(with_state=True))
+        resp = F._of(s, MT.AGENT_COMPLETE)[0]["response"]
+        assert resp == FINAL and "서브에이전트 산출물" not in resp

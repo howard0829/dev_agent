@@ -210,6 +210,18 @@ class TestNotAnAck:
         asyncio.run(go())
         assert "t1" not in s.active_agents and s.turn_agents == {"done": 1}
 
+    def test_cli_prefix_in_the_middle_of_a_report_is_not_an_ack(self):
+        """접두 판정은 **시작**만 본다 — 긴 진짜 보고 중간에 "async agent launched"가 인용돼도 ack가 아니다."""
+        s, orc = F._session(), Orchestrator()
+        report = "검토 보고.\n" + ("- 발견 사항 줄\n" * 60) + "\n로그 인용: 'Async agent launched successfully.'"
+
+        async def go():
+            await _spawn(s, orc)
+            _late(s, 5.0)
+            await _result(s, orc, report)
+        asyncio.run(go())
+        assert "t1" not in s.active_agents and s.turn_agents == {"done": 1}
+
     def test_error_is_never_an_ack(self):
         s, orc = F._session(), Orchestrator()
 

@@ -54,6 +54,7 @@ def _run(monkeypatch, make_stream, *, driver=None, gate_hook=None):
     ch = SteerChannel(new_id(), max_chars=2000, max_per_turn=5, queue_timeout=10.0)
     session.active_steer = ch
     ev = {"tool_running": asyncio.Event, "writing": asyncio.Event}
+    monkeypatch.setattr(orch_mod, "_SETTLE_STREAM_SECONDS", 1.0, raising=False)
     monkeypatch.setattr(orch_mod, "_SDK_OK", True)
     monkeypatch.setattr(orch_mod, "build_tap_transport", lambda prompt, options, cb: None)
     monkeypatch.setattr(Orchestrator, "_build_options", lambda self, s: object())

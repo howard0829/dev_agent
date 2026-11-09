@@ -283,9 +283,12 @@ def _b1_stream(*, hold_after_result=1.2, deliver_notification=True):
     return fake_query
 
 
-def _run_turn(monkeypatch, stream, *, gate=None, synth=None):
+def _run_turn(monkeypatch, stream, *, gate=None, synth=None, settle=1.0):
+    """가짜 스트림으로 run() 한 턴. `settle`은 게이트 해제 뒤 SDK가 스트림을 닫기를 기다리는 무활동 상한이다 — 가짜 스트림은
+    끝에서 `sleep(30)`으로 "CLI가 살아 있다"를 흉내 내므로, 짧게 줘서 게이트 판정 뒤 곧 끝나게 한다(실제는 SDK가 닫는다)."""
     session = _session()
     orc = Orchestrator()
+    monkeypatch.setattr(orch_mod, "_SETTLE_STREAM_SECONDS", settle, raising=False)
     monkeypatch.setattr(orch_mod, "_SDK_OK", True)
     monkeypatch.setattr(orch_mod, "query", stream, raising=False)
     monkeypatch.setattr(Orchestrator, "_build_options", lambda self, s: object())
@@ -317,16 +320,27 @@ class TestRunWaitsForNotification:
         assert any("완료를 기다리는 중" in (m or "") for m in statuses)
 
     def test_negative_control_old_gate_ends_with_placeholder(self, monkeypatch):
-        """음성 대조 — 옛 게이트(위임 왕복만 기다림)로 같은 스트림을 돌리면 예고문으로 끝난다.
+        """음성 대조 — 옛 게이트(위임 왕복만 기다림) + **게이트 해제 즉시 CLI를 끊는**(settle=0) 옛 종료 방식이면 예고문으로 끝난다.
 
-        이것이 사용자가 본 증상이다. 이 테스트가 실패하면(=옛 게이트로도 FINAL이 나오면)
-        위 테스트는 판별력이 없다.
+        이것이 사용자가 본 증상이다(2026-09-16). 이 테스트가 실패하면(=그래도 FINAL이 나오면) 위 테스트는 판별력이 없다.
         """
-        async def old_gate(session):
+        async def old_gate(session, **_):
             return "pending" if session.bridge.pending_ids else None
-        s = _run_turn(monkeypatch, _b1_stream(), gate=old_gate)
+        s = _run_turn(monkeypatch, _b1_stream(), gate=old_gate, settle=0.0)
         assert _of(s, MT.AGENT_COMPLETE)[0]["response"] == PLACEHOLDER
         assert s.turn_agents == {"incomplete": 1}, "닫히는 순간 진행 중 에이전트는 미완으로 버려진다"
+
+    def test_wrong_gate_no_longer_loses_the_answer(self, monkeypatch):
+        """2026-11-09 재설계 — 게이트가 틀려도(옛 게이트) CLI를 끊지 않고 SDK가 스트림을 닫을 때까지 읽으면 최종 답변이 남는다.
+
+        위 음성 대조와 같은 게이트·같은 스트림이고 다른 것은 "해제 뒤 기다림"뿐이다. 실 CLI로는
+        `tools/harness/subagent_parallel.py --fault gate_blind`가 같은 것을 잰다.
+        """
+        async def old_gate(session, **_):
+            return "pending" if session.bridge.pending_ids else None
+        s = _run_turn(monkeypatch, _b1_stream(), gate=old_gate, settle=5.0)
+        assert _of(s, MT.AGENT_COMPLETE)[0]["response"] == FINAL
+        assert s.turn_agents == {"done": 1}
 
     def test_collected_summary_not_appended_when_model_integrated(self, monkeypatch):
         """⑥ 모델이 알림 뒤 답을 갱신했으면 서버 수집분(summary)을 덧붙이지 않는다."""
