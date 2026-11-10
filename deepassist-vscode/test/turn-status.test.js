@@ -136,15 +136,21 @@ test('상태 줄: 하는 일이 사실대로 바뀐다', () => {
     }
 });
 
-test('상태 줄: 지금 상태 안내(transient)는 상태 줄에만 보이고, 끝난 뒤 타임라인에 남지 않는다', () => {
+test('상태 줄: 지금 상태 안내(transient)는 타임라인에 남지 않는다 — 서버가 보내는 실제 순서', () => {
     const h = openTab();
     say(h, '병렬로 조사해 줘');
     const timelineStatus = () => h.$$('#chat-messages .message.status').map((e) => e.textContent);
     h.send('agent_activity', { event: 'start', agent_id: 'a1', name: '조사' });
-    h.send(...answer(1, '두 에이전트를 띄웠습니다.'));
-    h.send('agent_activity', { event: 'end', agent_id: 'a1' });
+    h.send(...answer(1, '띄웠습니다. 완료 알림이 오면 정리하겠습니다.'));
     h.send('status_update', { message: '서브에이전트 1개의 완료를 기다리는 중입니다…', transient: true });
-    assert.strictEqual(statusLabel(h), '서브에이전트 1개의 완료를 기다리는 중입니다…', '실행 중에는 상태 줄이 말한다');
+    assert.strictEqual(statusLabel(h), '서브에이전트 1개 실행 중',
+        '서버는 서브에이전트가 남아 있을 때만 이 안내를 보내므로 상태 줄은 같은 뜻을 개수로 말한다');
+    assert.deepStrictEqual(timelineStatus(), [], '실행 중에도 타임라인에는 남기지 않는다');
+    h.send('agent_activity', { event: 'end', agent_id: 'a1' });
+    h.send('status_update', { message: '수집한 결과를 종합하는 중입니다…', transient: true });
+    assert.strictEqual(statusLabel(h), '수집한 결과를 종합하는 중입니다…',
+        '서버는 종합 전에 남은 서브에이전트를 닫으므로 상태 줄이 종합 안내를 말한다');
+    assert.deepStrictEqual(timelineStatus(), []);
     h.send(...answer(2, '결과를 종합하면 …'));
     h.send(...COMPLETE);
     assert.deepStrictEqual(timelineStatus(), [],

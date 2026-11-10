@@ -104,7 +104,74 @@ class TestInactivityStillEndsAndTellsTheUser:
         assert types.index(MT.ERROR) < types.index(MT.AGENT_COMPLETE), "오류는 종료 통지보다 먼저 가야 그 턴에 붙는다"
 
 
+class TestNoticeAfterRecovery:
+
+    def test_notice_says_finished_agents_results_were_used(self, monkeypatch):
+        """리뷰 지적 1 — 둘 중 하나는 끝나 알림을 보냈고 하나는 잘렸다. 서버가 끝난 쪽 결과로 답변을 채우면 카드도 그렇게 말한다.
+
+        음성 대조: 회수 전에 보내던 코드는 "결과는 받지 못했습니다"만 말하고, 뒤이어 회수한 결과로 쓴 답변이 나왔다.
+        """
+        monkeypatch.setattr(orch_mod, "_DRAIN_BUDGET_SECONDS", 0.6)
+
+        async def fake_query(prompt, options):
+            yield AssistantMessage([ToolUseBlock("Agent", "t1", {"description": "파트 A", "run_in_background": True}),
+                                    ToolUseBlock("Agent", "t2", {"description": "파트 B", "run_in_background": True})])
+            for tid, task in (("t1", "a1"), ("t2", "a2")):
+                yield SystemMessage("task_started", {"task_id": task, "tool_use_id": tid, "task_type": "local_agent",
+                                                     "description": tid, "is_backgrounded": True})
+                yield UserMessage([ToolResultBlock(tid, "Async agent launched successfully.")])
+            yield AssistantMessage([TextBlock(PLACEHOLDER)])
+            yield ResultMessage(PLACEHOLDER)
+            yield notified("t1", "a1", summary="SUB-A 결과: 파트 A 검토 완료")
+            await asyncio.sleep(30)
+        s = _run_turn(monkeypatch, fake_query)
+        errs = _of(s, MT.ERROR)
+        assert len(errs) == 1 and errs[0]["code"] == "turn_truncated"
+        assert "서브에이전트 1개가" in errs[0]["message"]
+        assert "결과 1건으로 답변을 정리했습니다" in errs[0]["message"], errs[0]["message"]
+        assert "SUB-A 결과" in _of(s, MT.AGENT_COMPLETE)[0]["response"]
+        types = _types(s)
+        assert types.index(MT.ERROR) < types.index(MT.AGENT_COMPLETE)
+
+    def test_cut_agents_are_closed_before_synthesis(self, monkeypatch):
+        """리뷰 지적 2 — 종합(최대 180s) 동안 상태 줄이 이미 끊긴 에이전트를 "N개 실행 중"으로 보이지 않게, 종합 전에 미완으로 닫는다.
+
+        음성 대조: 종전에는 `finish_turn`(종합 뒤)에서야 닫아, 종합이 시작될 때 장부에 1개가 남아 있었다.
+        """
+        monkeypatch.setattr(orch_mod, "_DRAIN_BUDGET_SECONDS", 0.6)
+        seen = {}
+
+        async def synth(self, session, collected, original):
+            seen["open_at_synthesis"] = len(session.active_agents)
+            seen["ended_before"] = [p.get("status") for t, p in session.bridge.sent
+                                    if t == MT.AGENT_ACTIVITY and p.get("event") == "end"]
+            return None
+
+        async def fake_query(prompt, options):
+            yield AssistantMessage([ToolUseBlock("Agent", "t1", {"description": "파트 A", "run_in_background": True}),
+                                    ToolUseBlock("Agent", "t2", {"description": "파트 B", "run_in_background": True})])
+            for tid, task in (("t1", "a1"), ("t2", "a2")):
+                yield SystemMessage("task_started", {"task_id": task, "tool_use_id": tid, "task_type": "local_agent",
+                                                     "description": tid, "is_backgrounded": True})
+                yield UserMessage([ToolResultBlock(tid, "Async agent launched successfully.")])
+            yield AssistantMessage([TextBlock(PLACEHOLDER)])
+            yield ResultMessage(PLACEHOLDER)
+            yield notified("t1", "a1", summary="SUB-A 결과: 파트 A 검토 완료")
+            await asyncio.sleep(30)
+        s = _run_turn(monkeypatch, fake_query, synth=synth)
+        assert seen["open_at_synthesis"] == 0
+        assert sorted(seen["ended_before"]) == ["done", "incomplete"]
+        assert s.turn_agents == {"done": 1, "incomplete": 1}, "미완 마감은 한 번만 — finish_turn이 다시 세지 않는다"
+
+
 class TestTruncationNotice:
+
+    def test_span_keeps_seconds_past_two_minutes(self):
+        """리뷰 지적 5 — 150초를 "2분"으로 내리지 않는다."""
+        assert orch_mod._span(150) == "2분 30초"
+        assert orch_mod._span(1800) == "30분"
+        assert orch_mod._span(20) == "20초"
+
 
     def test_natural_end_is_silent(self):
         assert _truncation_notice("stream_end", 3, 1) is None

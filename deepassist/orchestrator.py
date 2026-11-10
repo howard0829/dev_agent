@@ -207,11 +207,15 @@ def _subject(word: str) -> str:
 
 
 def _span(seconds: float) -> str:
-    """사람이 읽는 기간 — 2분 미만은 초로(분으로 반올림하면 "0분"이 된다)."""
-    return f"{seconds:.0f}초" if seconds < 120 else f"{seconds / 60:.0f}분"
+    """사람이 읽는 기간 — 2분 미만은 초로(분으로 반올림하면 "0분"이 된다), 그 이상은 분과 남은 초로(150 → "2분 30초")."""
+    total = int(round(seconds))
+    if total < 120:
+        return f"{total}초"
+    mins, secs = divmod(total, 60)
+    return f"{mins}분 {secs}초" if secs else f"{mins}분"
 
 
-def _truncation_notice(exit_reason: str, n_agents: int, n_pending: int) -> str | None:
+def _truncation_notice(exit_reason: str, n_agents: int, n_pending: int, *, recovered: int = 0) -> str | None:
     """예산이 끊은 턴을 사용자에게 알릴 문구. 끊은 턴이 아니면 None.
 
     로그 WARNING만 남기면 사용자는 예고문("결과가 아직 오지 않아 기다린다")만 받고 턴이 정상 완료로 끝난다 — 남은 서브에이전트는
@@ -219,19 +223,24 @@ def _truncation_notice(exit_reason: str, n_agents: int, n_pending: int) -> str |
     `tools/harness/subagent_parallel.py`). 루트 불변식 "오류는 사용자에게 도달해야 한다"를 따른다.
     `settle_timeout`·`steer_timeout`은 남은 서브에이전트·위임이 있을 때만 알린다 — 둘은 게이트가 "남은 일 없음"으로 판정한 뒤라 대개
     잃은 것이 없고(답변은 이미 받았다), 버려진 추가 지시는 `steer_status`가 칩으로 따로 알린다.
+    `recovered`는 서버가 대신 회수해 답변에 쓸 **끝난** 에이전트의 결과 수다 — 있으면 "받지 못했다"로 끝내지 않고 그것으로 정리했다고
+    밝힌다(잘린 에이전트의 결과는 회수 대상이 아니다, `transcript.harvest_from_transcripts` ③). 그래서 호출부는 회수가 끝난 뒤, 종합(최대
+    `_SYNTHESIS_BUDGET_SECONDS`) 전에 부른다 — 회수 전에 보내면 "못 받았다" 카드 뒤에 회수한 결과로 쓴 답변이 이어졌다(2026-11-10 리뷰).
+    `n_pending`은 루프를 끊은 시점의 위임 왕복 수다(정산 유예 뒤 남은 수가 아니다).
     """
     if exit_reason not in _LOOP_EXIT_TRUNCATED:
         return None
     left = [f"서브에이전트 {n_agents}개"] if n_agents else []
     left += [f"위임 도구 {n_pending}건"] if n_pending else []
     who = " · ".join(left)
+    tail = (f"그 작업의 결과는 받지 못했고, 먼저 끝난 에이전트의 결과 {recovered}건으로 답변을 정리했습니다 — "
+            f"빠진 범위가 필요하면 다시 요청하세요." if recovered else
+            "그 작업의 결과는 받지 못했습니다 — 필요하면 범위를 나눠 다시 요청하세요.")
     if exit_reason == "drain_budget":
-        return (f"{_subject(who or '에이전트')} {_span(_DRAIN_BUDGET_SECONDS)} 동안 아무 진행도 보고하지 않아 "
-                f"턴을 끝냈습니다. 그 작업의 결과는 받지 못했습니다 — 필요하면 범위를 나눠 다시 요청하세요.")
+        return f"{_subject(who or '에이전트')} {_span(_DRAIN_BUDGET_SECONDS)} 동안 아무 진행도 보고하지 않아 턴을 끝냈습니다. {tail}"
     if not who:
         return None
-    return (f"{_subject(who)} 끝나지 않은 채 턴을 끝냈습니다({_LOOP_EXIT_LABELS[exit_reason]}). "
-            f"그 작업의 결과는 받지 못했습니다 — 필요하면 다시 요청하세요.")
+    return f"{_subject(who)} 끝나지 않은 채 턴을 끝냈습니다({_LOOP_EXIT_LABELS[exit_reason]}). {tail}"
 
 # 백그라운드 태스크 라이프사이클을 실어 오는 `system` 서브타입(SDK 0.2.x는 전용 클래스
 # TaskStartedMessage 등으로도 준다 — 클래스명이 아니라 subtype으로 분기해 양쪽을 받는다).
@@ -971,6 +980,7 @@ class Orchestrator:
                 if steer is not None:
                     steer.close("stopped" if stopping else exit_reason)
                 grace = 0.0 if stopping else _SETTLE_GRACE_SECONDS
+                pending_at_exit = len(session.bridge.pending_ids)
                 leftover = await session.bridge.wait_settled(grace)
                 if leftover:
                     logger.warning("위임 왕복 정산 유예(%.0fs) 초과 — %d건을 취소한다 (id=%s)",
@@ -1012,10 +1022,6 @@ class Orchestrator:
 
         if not saw_result:
             logger.warning("ResultMessage 없이 종료 (SDK 메시지 형태 확인 필요, §11)")
-        notice = _truncation_notice(exit_reason, len(session.active_agents), len(leftover or ()))
-        if notice:
-            await session.send(MT.ERROR, {"code": "turn_truncated", "message": notice})
-
         original = ((result_payload or {}).get("response", "") or "").strip()
         if session.turn_notifications:
             model_integrated = notifications_integrated(session)
@@ -1039,7 +1045,13 @@ class Orchestrator:
                         "답변(%d자)을 갱신했다", len(session.collected_outputs),
                         session.turn_notifications, len(original))
 
+        notice = _truncation_notice(exit_reason, len(session.active_agents), pending_at_exit, recovered=len(harvested))
+        if notice:
+            await session.send(MT.ERROR, {"code": "turn_truncated", "message": notice})
+
         if harvested:
+            for aid in list(session.active_agents):
+                await end_subagent(session, aid, incomplete=True, reason="턴 종료 — 종합 전에 마감")
             synthesized = await self._synthesize(session, harvested, original)
             if synthesized:
                 result_payload = dict(result_payload or {})
@@ -1072,6 +1084,10 @@ class Orchestrator:
         이것이 없으면 사용자는 정돈되지 않은 원문 나열만 받는다.
 
         ⚠ 실패해도 턴을 깨지 않는다 — 호출부가 원문 이어붙이기로 폴백한다.
+        ⚠ "종합하는 중" 안내는 `transient`(상태 줄에만)이고, 호출부는 그 전에 **남은 서브에이전트를 미완으로 마감한다**. 상태 줄은 서브에이전트
+          수를 안내보다 먼저 말하므로, 잘린 턴에서 마감을 `finish_turn`까지 미루면 종합(최대 `_SYNTHESIS_BUDGET_SECONDS`) 동안 이미 끊긴
+          에이전트를 "N개 실행 중"으로 보였다. 타임라인에 남기면 회수한 답변이 위쪽 답변 말풍선에 들어가 안내가 답변 **아래**에 남는다
+          (2026-11-10 실제 VSCode 확인 · 독립 리뷰).
         """
         if not session.sdk_session_id:
             logger.info("종합 생략 — resume 대상 세션 id 없음")

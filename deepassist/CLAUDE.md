@@ -29,7 +29,9 @@
 - **예산은 무활동으로만 잰다 — 벽시계 상한을 다시 넣지 않는다.** 종전 3600s 절대 상한(`_SUBAGENT_COLLECT_MAX_SECONDS`, 폐기)은 진행을 보고하며
   일하던 병렬 서브에이전트 10개를 1시간에 일괄 `incomplete`로 버리고 예고문으로 턴을 끝냈다(2026-11-10). 멈춘 에이전트는 CLI stall watchdog(무진행
   600s → `failed` 알림)과 무활동 창이 끊고, 일하는 에이전트를 끝내는 것은 사용자의 중지뿐이다.
-- **예산으로 끊은 턴은 사용자에게 알린다.** `_truncation_notice` → `MT.ERROR{code: turn_truncated}`를 `agent_complete` **앞에** 보낸다. `drain_budget`은
+- **예산으로 끊은 턴은 사용자에게 알린다.** `_truncation_notice` → `MT.ERROR{code: turn_truncated}`를 **회수 뒤 · 종합 전 · `agent_complete` 앞에** 보낸다
+  (회수 전에 보내면 "못 받았다" 카드 뒤에 회수한 결과로 쓴 답변이 이어진다). 종합 전에는 남은 서브에이전트를 미완으로 닫는다 — 상태 줄이 개수 대신
+  `transient` 종합 안내를 말하게(`_synthesize` docstring). `drain_budget`은
   언제나, `settle_timeout`·`steer_timeout`은 남은 서브에이전트·위임이 있을 때만(게이트가 "남은 일 없음"으로 본 뒤라 대개 잃은 것이 없다). 고정 `tests/test_drain_budget.py`.
 - **입력을 닫을 시점은 CLI 실행 상태로 판단한다.** `_end_gate`는 `pending`, `agents`(장부) 다음에 `session.cli_state`
   (`system/session_state_changed`)를 본다. 이 턴에 백그라운드 일이 있었고 값이 정확히 `running`이면 연다. 그 밖의 값(`idle`·`requires_action`·모르는
@@ -66,8 +68,9 @@
 - `subagent.py`의 라이프사이클 함수는 **관측과 표시만** 한다. 스폰 여부와 종료 시점은 SDK와 모델이 정한다.
 - `subagent.py`의 식별자는 **밑줄 접두사를 유지한다.** 문서, `.env.sample`, 트러블슈팅이 그 이름을 키로 참조한다.
 - 트랜스크립트 폴백이 보강으로 알아낸 서브에이전트 sid는 **회수 대상(`sdk_session_ids`)에도 등록한다.** 빠지면 `release()`를 피해 대화가 서버에 남는다.
-- 폴백 ③(`subagents/agent-<id>.jsonl`)은 **이번 턴의 태스크 id(`Session.turn_task_ids`)로만** 고른다. 수정 시각으로 되돌리지 않는다 — 5초 안에 이어진 턴이 앞 턴의
-  결과를 자기 산출물로 내보냈다(2026-11-10, `tests/test_harvest_turn_scope.py`).
+- 폴백 ③(`subagents/agent-<id>.jsonl`)은 **이번 턴에 끝난 태스크 id**(`Session.turn_task_ids`에서 아직 장부에 남은 — 방금 잘린 — 에이전트를 뺀 것)로만
+  고르고, 모든 폴백 경로는 **이번 턴에 쓰인 레코드**(`timestamp` ≥ 턴 시작)만 읽는다. 수정 시각으로 되돌리지 않는다 — 5초 안에 이어진 턴이 앞 턴의 결과를,
+  `SendMessage`로 재개한 에이전트(같은 task_id·같은 파일)가 앞 턴의 보고를 이번 턴 산출물로 내보냈다(2026-11-10, `tests/test_harvest_turn_scope.py`).
 - 파일 파싱은 스레드에서, 세션 상태 변경은 이벤트 루프에서만 한다.
 
 ### `transcript_sync.py` — 세션 기록을 클라 PC로 복제

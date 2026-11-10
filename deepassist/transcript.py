@@ -19,6 +19,8 @@ import glob
 import json
 import logging
 import os
+import re
+from datetime import datetime
 
 from .ws.session import Session
 
@@ -34,9 +36,22 @@ _HARVEST_MAX_FILES = 32
 # 파일시스템 mtime 해상도·시계 오차로 경계에서 놓치는 것을 막는다(넉넉해도 지난 턴과는 분 단위로
 # 벌어지므로 오염 위험이 없다).
 _HARVEST_MTIME_SLACK_SECONDS = 5.0
+# CLI `task_id` 형식(실측 `a` + 16진 16자). 파일 경로에 넣기 전에 본다 — CLI가 준 외부 문자열이다.
+_TASK_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
-def _read_transcript_outputs(path: str, *, sidechain_only: bool = False) -> list[str]:
+def _record_time(rec: dict) -> float | None:
+    """레코드의 `timestamp`(ISO 8601, CLI가 쓸 때 찍는다 · 2026-11-10 실측)를 epoch 초로. 없거나 못 읽으면 None."""
+    raw = rec.get("timestamp")
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _read_transcript_outputs(path: str, *, sidechain_only: bool = False, since: float | None = None) -> list[str]:
     """트랜스크립트 jsonl 1개에서 **assistant 최종 발화**를 뽑는다.
 
     포맷(실측 확인, 2026-07-30): 한 줄 = 한 레코드.
@@ -54,6 +69,11 @@ def _read_transcript_outputs(path: str, *, sidechain_only: bool = False) -> list
     컨텍스트를 넘기고, 사용자에게도 결론이 아니라 로그가 전달된다.
     ⚠ 포맷이 바뀌면 **조용히 빈 리스트**로 떨어진다(턴은 안 깨진다). 은폐는 아니다 —
       호출부가 0건을 WARNING으로 남긴다.
+
+    `since`(epoch 초)를 주면 `timestamp`가 그 이후인 레코드만 본다(없거나 못 읽는 레코드는 버린다). `SendMessage`로 재개한
+    서브에이전트는 **같은 파일에 턴을 이어 쓰므로**(2026-11-10 실측, 같은 task_id) 파일의 마지막 발화가 앞 턴의 보고일 수 있다.
+    시간 창 추정이 아니라 순서다 — CLI는 이 서버의 자식 프로세스로 같은 시계를 쓰고, 이번 턴의 레코드는 턴이 시작된 뒤에만 쓰인다.
+    호출부는 `since`를 밀리초로 내림해 넘긴다 — 레코드 시각이 밀리초 정밀도라 같은 밀리초 안의 기록을 놓치지 않게(여유가 아니라 정밀도 맞춤).
     """
     outs: list[str] = []
     run: str = ""
@@ -69,6 +89,10 @@ def _read_transcript_outputs(path: str, *, sidechain_only: bool = False) -> list
                 continue
             if not isinstance(rec, dict):
                 continue
+            if since is not None:
+                at = _record_time(rec)
+                if at is None or at < since:
+                    continue
             is_side = bool(rec.get("isSidechain"))
             if sidechain_only and not is_side:
                 if run:
@@ -199,8 +223,10 @@ async def harvest_from_transcripts(session: Session) -> list[str]:
       **다른 사용자 세션의** 위임 왕복·heartbeat·중지 요청이 함께 멈춘다(서버 불변식).
     실패해도 턴을 깨지 않는다(0건 반환). 다만 **조용히 넘기지는 않는다** — 0건이면 경고.
 
-    ⚠ ③(`<스풀>/subagents/agent-<id>.jsonl`, CLI 2.1.310의 현행 레이아웃)은 **이번 턴의 태스크 id**(`session.turn_task_ids`,
-      `task_started`가 채운다)로 고른다 — 파일 이름의 `<id>`가 CLI `task_id`와 같다(2026-11-10 실측, `.meta.json`의 `toolUseId`도 스폰 호출과 맞음).
+    ⚠ ③(`<스풀>/subagents/agent-<id>.jsonl`, CLI 2.1.310의 현행 레이아웃)은 **이번 턴에 끝난 태스크 id**(`session.turn_task_ids`에서
+      아직 장부에 남은 — 곧 미완으로 닫힐 — 에이전트를 뺀 것)로 고르고, 파일 안에서는 이번 턴에 쓰인 레코드만 읽는다(`since`).
+      잘린 에이전트의 파일에는 일하던 중의 문장이나, `SendMessage`로 재개됐다면 **앞 턴의 보고**가 마지막 발화로 남아 있다(2026-11-10 실측 —
+      재개한 에이전트를 새 말 전에 자르자 턴 1의 보고가 턴 2의 산출물로 나왔다). 이번 턴의 태스크 id(`task_started`가 채운다)로 고른다 — 파일 이름의 `<id>`가 CLI `task_id`와 같다(2026-11-10 실측, `.meta.json`의 `toolUseId`도 스폰 호출과 맞음).
       예전에는 수정 시각(턴 시작 − `_HARVEST_MTIME_SLACK_SECONDS`)으로 골라, 앞 턴이 끝나고 5초 안에 시작한 턴이 **앞 턴의 결과를 이번 턴의
       산출물로** 내보냈다(실제 VSCode 확인 중 발견: 턴 2의 에이전트 A·B가 무응답으로 잘렸는데 답변에 턴 1의 "SUB-A·SUB-C 결과"). id를 하나도 모르면
       ③을 건너뛴다 — 시각으로 추정하지 않는다. ⓪(별도 세션 레이아웃)은 아직 시각으로 고른다(같은 위험이 남아 있다 · 현행 CLI에서는 발견 0건).
@@ -211,6 +237,14 @@ async def harvest_from_transcripts(session: Session) -> list[str]:
         logger.warning("트랜스크립트 폴백 대상 없음 — 이번 턴에 SDK 세션 id를 한 번도 "
                        "관측하지 못했다(§11 session_id 필드 확인)")
         return []
+
+    live = {str(info.get("task_id")) for info in session.active_agents.values() if info.get("task_id")}
+    task_ids = set(session.turn_task_ids) - live
+    bad = {t for t in task_ids if not _TASK_ID.match(t)}
+    if bad:
+        logger.warning("트랜스크립트 폴백 ③ — 형식이 아닌 태스크 id를 건너뛴다: %s", sorted(bad)[:5])
+        task_ids -= bad
+    since = int(session.turn_started_at * 1000) / 1000
 
     def _read_all() -> tuple[list[str], set[str]]:
         out: list[str] = []
@@ -242,7 +276,7 @@ async def harvest_from_transcripts(session: Session) -> list[str]:
         paths = sorted(session.transcript_paths(targets))[:_HARVEST_MAX_FILES] if targets else []
         for path in paths:
             try:
-                out.extend(_read_transcript_outputs(path))
+                out.extend(_read_transcript_outputs(path, since=since))
             except OSError as e:
                 logger.warning("트랜스크립트 읽기 실패: %s (%s)", path, e)
         logger.info("트랜스크립트 폴백 ①별도세션 — 세션 %d개(관측 %d + 보강 %d) / 파일 %d개 / "
@@ -252,16 +286,16 @@ async def harvest_from_transcripts(session: Session) -> list[str]:
             return out, discovered
         for path in mains:
             try:
-                out.extend(_read_transcript_outputs(path, sidechain_only=True))
+                out.extend(_read_transcript_outputs(path, sidechain_only=True, since=since))
             except OSError as e:
                 logger.warning("트랜스크립트 읽기 실패: %s (%s)", path, e)
         logger.info("트랜스크립트 폴백 ②sidechain — 파일 %d개 / 산출물 %d건", len(mains), len(out))
         if out:
             return out, discovered
         sub_paths: list[str] = []
-        task_ids = set(session.turn_task_ids)
         if not task_ids:
-            logger.info("트랜스크립트 폴백 ③subagents/ 건너뜀 — 이번 턴의 태스크 id(task_started)를 하나도 보지 못했다")
+            logger.info("트랜스크립트 폴백 ③subagents/ 건너뜀 — 끝난 이번 턴 태스크가 없다(관측 %d개 · 아직 돌던 %d개 제외)",
+                        len(session.turn_task_ids), len(live))
             return out, discovered
         for d in session.spool_dirs({main_sid}):
             for tid in sorted(task_ids):
@@ -270,11 +304,11 @@ async def harvest_from_transcripts(session: Session) -> list[str]:
                     sub_paths.append(path)
         for path in sub_paths[:_HARVEST_MAX_FILES]:
             try:
-                out.extend(_read_transcript_outputs(path, sidechain_only=True))
+                out.extend(_read_transcript_outputs(path, sidechain_only=True, since=since))
             except OSError as e:
                 logger.warning("트랜스크립트 읽기 실패: %s (%s)", path, e)
-        logger.info("트랜스크립트 폴백 ③subagents/ — 이번 턴 태스크 %d개 / 파일 %d개 / 산출물 %d건",
-                    len(task_ids), len(sub_paths), len(out))
+        logger.info("트랜스크립트 폴백 ③subagents/ — 끝난 이번 턴 태스크 %d개(아직 돌던 %d개 제외) / 파일 %d개 / 산출물 %d건",
+                    len(task_ids), len(live), len(sub_paths), len(out))
         return out, discovered
 
     try:
