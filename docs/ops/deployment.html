@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DeepAssist 배포 런북 — LLM 프로바이더 개편 적용</title>
+<title>DeepAssist 배포 런북</title>
 <style>
   :root{
     --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
@@ -89,91 +89,55 @@
 
 <header class="masthead">
   <span class="kick">Operations · Runbook</span>
-  <h1>LLM 프로바이더 개편 배포 절차</h1>
-  <p class="lede">추상화 계층 · <code>.env</code> 기반 UI 초기화 · 모델 목록 일원화 · Ollama 폐기 ·
-  API Key 키체인 이관을 실서버에 적용하는 순서다. ⚠ 인증 모드 기본값은 <code>byok</code>다.
-  <code>.env</code>에 <code>DEEPASSIST_AUTH_MODE</code>가 없으면 <code>byok</code>로 뜨고, LiteLLM에
-  <code>forward_llm_provider_auth_headers</code>가 없으면 업스트림 인증이 실패한다. 그래서 §6을 배포와 같은 작업 창에서 수행한다.</p>
+  <h1>DeepAssist 배포 런북</h1>
+  <p class="lede">새 릴리스를 서버와 VSCode 확장에 적용하는 표준 절차다. 서버 갱신 → 재기동 → 확장 게시 → 확인 순서로 진행하고,
+  문제가 생기면 §7 롤백으로 되돌린다. 설치와 설정의 기준은 <a href="../../README.md">README</a>와 <code>.env.sample</code>이다.</p>
   <div class="meta">
-    <span class="tag">작성 <b>2026-08-02</b></span>
     <span class="tag">대상 <b>서버 관리자</b></span>
-    <span class="tag">소요 <b>서버 5분 · 클라 5분</b></span>
-    <span class="tag">확장 버전 <b>0.1.13</b></span>
+    <span class="tag">소요 <b>서버 5분 · 확장 5분</b></span>
+    <span class="tag">기준 코드 <b>0cbdd1f · v1.2.9</b></span>
+    <span class="tag">갱신 <b>2026-11-10</b></span>
   </div>
 </header>
-
-<div class="note box">
-  <p><b>이 문서는 2026-08-02 배포(확장 0.1.13)의 런북이다.</b> 현재 설치·설정은 <a href="../../README.md">README</a>
-  "서버 설치·실행"과 <code>.env.sample</code>을 기준으로 한다. 명령·환경변수·health 필드는 2026-11-09 코드(<code>c14a77a</code>, 제품 버전 1.2.8)에 맞췄다.
-  그 뒤 바뀐 것은 다음과 같다.</p>
-  <ul>
-    <li>Base URL 입력란은 폐기됐다. 엔드포인트의 출처는 서버 <code>.env</code> 하나이고, 클라 설정은 프로바이더별로
-    나뉜다(모델 <code>gtas.providerConfigs</code> · 키 <code>deepassist.apiKeys</code>, <a href="../adr/0005-provider-scoped-settings.html">ADR-0005</a>).
-    부록 A의 <code>gtas.baseUrl</code>은 지금 없다.</li>
-    <li>모델 선택지는 <code>OPENAI_MODELS</code>·<code>VLLM_MODELS</code> 선언으로 정한다(<a href="../adr/0006-env-declared-model-choices.html">ADR-0006</a>).
-    선언이 있으면 드롭다운, 없으면 텍스트 입력이다.</li>
-    <li><code>claude-agent-sdk</code>는 정확한 버전으로 고정한다(<code>requirements.txt</code>). 코드를 갱신할 때 이 줄이 바뀌었으면 다시 설치한다(§3-1).</li>
-    <li>이후 추가된 운영 항목은 확장 자동 업데이트(§4-1b, ADR-0008), 세션 기록 클라 보존·복원(기본 켬,
-    <a href="../design/client-owned-transcript.html">설계</a>), 스킬(<a href="default-skills.html">운영 가이드</a>)이다.</li>
-  </ul>
-</div>
 
 <nav class="toc">
   <span class="kick">목차</span>
   <ol>
-    <li><a href="#what"><span class="n">1</span>무엇이 바뀌었나</a></li>
+    <li><a href="#what"><span class="n">1</span>배포 단위</a></li>
     <li><a href="#pre"><span class="n">2</span>사전 확인</a></li>
     <li><a href="#server"><span class="n">3</span>서버 적용</a></li>
-    <li><a href="#client"><span class="n">4</span>클라이언트 적용</a></li>
+    <li><a href="#client"><span class="n">4</span>확장 게시</a></li>
     <li><a href="#verify"><span class="n">5</span>적용 확인</a></li>
-    <li><a href="#byok"><span class="n">6</span>byok 확인(기본 모드)</a></li>
+    <li><a href="#byok"><span class="n">6</span>byok 점검</a></li>
     <li><a href="#rollback"><span class="n">7</span>롤백</a></li>
     <li><a href="#trouble"><span class="n">8</span>트러블슈팅</a></li>
-    <li><a href="#appendix"><span class="n">A</span>부록 — 변경 전체</a></li>
+    <li><a href="#appendix"><span class="n">A</span>부록 — 배포 이력</a></li>
   </ol>
 </nav>
 
-<h2 id="what">1. 무엇이 바뀌었나</h2>
+<h2 id="what">1. 배포 단위</h2>
+
+<p>릴리스 번호는 서버와 확장이 같다. 서버 <code>deepassist/__init__.py</code>의 <code>__version__</code>과
+확장 <code>deepassist-vscode/package.json</code>의 <code>version</code>을 같은 번호로 올린다(<code>tests/test_version_alignment.py</code>).
+무엇이 바뀌었는가에 따라 할 일이 다르다.</p>
 
 <table>
-  <tr><th>영역</th><th>변경</th><th>사용자 체감</th></tr>
-  <tr><td>프로바이더 추상화</td>
-      <td><code>deepassist/llm/</code> 패키지. 프로바이더 SSOT가 <code>registry.py</code>로 통합</td>
-      <td>없음(내부 구조)</td></tr>
-  <tr><td>설정 패널 렌더링</td>
-      <td>서버가 내려주는 <code>capabilities</code>로 입력란 결정</td>
-      <td>프로바이더에 따라 보이는 칸이 달라짐</td></tr>
-  <tr><td><strong>모델 목록</strong></td>
-      <td>출처가 vLLM 서빙 id → <strong>LiteLLM <code>model_name</code></strong></td>
-      <td><strong>고른 모델이 실제로 적용된다</strong>(종전엔 무시됨)</td></tr>
-  <tr><td><code>.env</code> → UI</td>
-      <td>하드코딩 기본값 제거. 비면 빈칸</td>
-      <td><code>.env</code>가 비면 입력란도 빈칸</td></tr>
-  <tr><td>Ollama</td>
-      <td>LLM 프로바이더에서 폐기(RAG 임베딩은 존치)</td>
-      <td>목록에서 사라짐</td></tr>
-  <tr><td><strong>API Key 저장</strong></td>
-      <td><code>settings.json</code> 평문 → <strong>OS 키체인</strong></td>
-      <td>자동 이관, 조치 불필요</td></tr>
-  <tr><td>인증 모드</td>
-      <td><code>byok</code>(기본) / <code>legacy</code> 스위치 신설</td>
-      <td><b>⚠ 동작이 바뀐다</b> — §6 확인</td></tr>
+  <tr><th>바뀐 것</th><th>서버 (§3)</th><th>확장 (§4)</th></tr>
+  <tr><td>서버 코드만</td><td>갱신 · 재기동</td><td>필요 없음</td></tr>
+  <tr><td>확장 코드(<code>deepassist-vscode/</code>)</td><td>필요 없음. 게시만 서버 디렉토리에 한다</td><td>version 상향 · 빌드 · 게시</td></tr>
+  <tr><td>와이어 계약(<code>protocol.py</code> ↔ <code>ws-client.ts</code>)</td><td>갱신 · 재기동</td><td>version 상향 · 빌드 · 게시</td></tr>
+  <tr><td><code>requirements.txt</code>(SDK 고정 버전 포함)</td><td>재설치 · 재기동</td><td>필요 없음</td></tr>
 </table>
 
-<div class="ok box">
-  <p><b>런타임 의존성 추가 없음.</b> HTTP는 stdlib <code>urllib</code>을 그대로 쓴다 —
-  <code>pip install</code>을 다시 돌릴 필요가 없다. (<code>requirements-dev.txt</code>는
-  테스트 전용이며 서버 실행에 불필요.)</p>
-</div>
+<p>와이어 필드는 추가만 하므로 구버전 확장도 새 서버에서 종전대로 동작한다. 새 기능은 새 확장을 설치한 사용자에게만 보인다.</p>
 
 <h2 id="pre">2. 사전 확인</h2>
 
-<pre><code># 현재 서버가 무엇을 보고 있는지 + 지금 얼마나 물려 있는지
-#   load.sessions / turns_active = 지금,  *_peak = 기동 이후 최고치.
-#   ⚠ 배포(재기동)는 붙어 있는 사람의 턴을 끊는다 — peak이 아니라 지금 값을 보고 시점을 고른다.
+<pre><code># 지금 붙어 있는 사람과 도는 턴 — 재기동은 진행 중인 턴을 끊는다
 curl -s http://localhost:8000/api/health
+#   load.sessions · load.turns_active = 지금 값, *_peak = 기동 이후 최고치
 
-# LiteLLM에 등록된 model_name 목록 — 배포 후 설정 패널이 이 목록을 보여준다
+# LiteLLM에 등록된 model_name — 설정 패널의 모델 참고 목록이 이것이다
 curl -s $LITELLM/v1/models -H "Authorization: Bearer $PROXY_KEY"</code></pre>
 
 <p><code>/api/health</code>의 필드는 <code>deepassist/main.py</code> <code>health()</code>가 정한다:
@@ -181,14 +145,14 @@ curl -s $LITELLM/v1/models -H "Authorization: Bearer $PROXY_KEY"</code></pre>
 <code>model</code> · <code>anthropic_base_url</code> · <code>auth_mode</code> · <code>ws_ping_interval</code> ·
 <code>ws_ping_timeout</code> · <code>load</code>(<code>sessions</code> · <code>turns_active</code> · <code>sessions_peak</code> ·
 <code>turns_peak</code> · <code>turns_total</code> · <code>uptime_seconds</code>) · <code>instance_ready</code> · <code>skills</code>.
-<code>model</code>·<code>anthropic_base_url</code>은 서버 <code>.env</code> 값이고 실행 시점의 실효값은 <code>query 시작</code> 로그로 본다.
-필드별 설명은 <a href="../../README.md">README</a> "실행 — 8000".</p>
+필드별 의미는 <a href="../../README.md">README</a> "실행 — 8000"에 있다.</p>
 
-<div class="warn box">
-  <p><b>두 번째 명령이 실패하면</b> 설정 패널의 모델 참고 목록이 프로바이더 직접 조회로 폴백하고 경고를 표시한다.
-  UI는 살아 있지만 목록이 LiteLLM <code>model_name</code>과 달라 실행에서 404가 날 수 있다.
-  배포는 진행해도 되지만, 이 조회가 되도록 LiteLLM 쪽을 먼저 손보는 편이 낫다.</p>
-</div>
+<ul class="chk">
+  <li>배포 시점은 <code>load.turns_active</code>가 0이거나 작은 때로 고른다. <code>*_peak</code>가 아니라 지금 값을 본다.</li>
+  <li>릴리스의 커밋 메시지 <code>검증</code> 절에서 미확인 항목을 읽는다.</li>
+  <li><code>requirements.txt</code>가 바뀌는 릴리스면 커밋 <code>검증</code>에 하네스 결과(<code>tool_search_probe.py</code> 등)가 있는지 본다
+      (<a href="../../deepassist/CLAUDE.md">deepassist/CLAUDE.md</a> <code>sdk_cli.py</code> "올리는 절차").</li>
+</ul>
 
 <h2 id="server">3. 서버 적용</h2>
 
@@ -196,288 +160,190 @@ curl -s $LITELLM/v1/models -H "Authorization: Bearer $PROXY_KEY"</code></pre>
   <h3>3-1. 코드 갱신</h3>
 <pre><code>cd &lt;서버&gt;/dev_agent
 git pull
-# 이 배포 자체는 새 런타임 의존성이 없다.
-# requirements.txt가 바뀌었으면(특히 claude-agent-sdk 고정 버전) 다시 설치한다.
-pip install -r requirements.txt</code></pre>
-  <p class="muted">SDK에 함께 든 CLI가 없으면 기동 로그에 ERROR가 남고 <code>/api/health</code>의 <code>cli.bundled</code>가
-  <code>false</code>다. 그때는 <code>pip install --force-reinstall -r requirements.txt</code>로 플랫폼 wheel을 다시 설치한다.</p>
+pip install -r requirements.txt     # requirements.txt가 바뀌었을 때</code></pre>
+  <p><code>claude-agent-sdk</code>는 정확한 버전으로 고정되고, SDK에 함께 든 CLI가 실행 CLI다(<code>sdk_cli.py</code>).
+  SDK 줄이 바뀐 릴리스에서 재설치를 빼면 옛 CLI로 돈다. 함께 든 CLI가 없으면 기동 로그에 ERROR가 남고
+  <code>/api/health</code>의 <code>cli.bundled</code>가 <code>false</code>다. 그때는
+  <code>pip install --force-reinstall -r requirements.txt</code>로 플랫폼 wheel을 다시 받는다.</p>
 </div>
 
 <div class="step">
   <h3>3-2. <code>.env</code> 점검</h3>
-  <p>모든 변경이 하위 호환이라 그대로 두어도 동작한다. 다만 아래 항목은 확인한다.</p>
+  <p>새 노브는 <code>.env.sample</code>과 비교해 찾는다. <code>.env</code>에 없는 노브는 <code>config.py</code> 기본값으로 뜬다.
+  두 값이 다른 노브가 있으므로(예: <code>DEEPASSIST_SESSION_SKILLS_ROOT</code>는 코드 기본이 꺼짐, 샘플이 켜짐) 의도한 값을 명시한다.</p>
+<pre><code>diff &lt;(grep -oE '^[A-Z_]+=' .env.sample | sort -u) &lt;(grep -oE '^[A-Z_]+=' .env | sort -u)</code></pre>
+  <p>매 배포 확인할 것은 셋이다.</p>
   <table>
-    <tr><th>변수</th><th>조치</th><th>이유</th></tr>
-    <tr><td><code>ANTHROPIC_AUTH_TOKEN</code></td>
-        <td>그대로 두어도 됨<br><span class="muted">원하면 <code>DEEPASSIST_LITELLM_KEY</code>로 개명</span></td>
-        <td>구 이름을 계속 인식한다</td></tr>
-    <tr><td><code>DEEPASSIST_AUTH_MODE</code></td>
-        <td><b>없으면 <code>byok</code></b></td>
-        <td>⚠ 기본값이 바뀌었다 — 종전 동작을 유지하려면 <code>legacy</code>를 명시</td></tr>
-    <tr><td><code>DEEPASSIST_DEFAULT_PROVIDER</code></td>
-        <td>확인</td>
-        <td>코드 기본값이 <code>vLLM</code>→<code>OpenAI</code>로 바뀌었다.
-            <code>.env</code>에 명시돼 있으면 그 값이 유지된다</td></tr>
-    <tr><td><b><code>OPENAI_BASE_URL</code></b></td>
-        <td><b>명시 필요</b><br><code>https://api.openai.com/v1</code></td>
-        <td>⚠ 코드의 하드코딩 기본값을 제거했다. <code>.env</code>에 없으면 UI가 빈칸이 된다</td></tr>
-    <tr><td><b><code>OPENAI_API_KEY</code></b></td>
-        <td><b>다중 사용자면 비운다</b></td>
-        <td>⚠ 이제 설정 패널 초기값으로 <strong>모든 클라이언트의 webview에 내려간다</strong></td></tr>
+    <tr><th>변수</th><th>규칙</th><th>어기면</th></tr>
+    <tr><td><code>OPENAI_API_KEY</code></td><td>다중 사용자 서버에서는 비운다</td>
+        <td>설정 패널 초기값으로 모든 사용자의 webview에 내려가 전원이 소유자 키로 과금된다</td></tr>
+    <tr><td><code>DEEPASSIST_AUTH_MODE</code></td><td>없으면 <code>byok</code>. LiteLLM 설정이 전제다(§6)</td>
+        <td>연결 테스트는 통과하는데 에이전트만 인증에 실패한다</td></tr>
+    <tr><td><code>CLAUDE_CONFIG_DIR</code></td><td>넣지 않는다</td>
+        <td>CLI 설정 파일이 옮겨가 기존 설정과 끊긴다. 코드가 상속값을 지우지만 <code>.env</code>에도 두지 않는다</td></tr>
   </table>
-  <div class="risk box">
-    <p><b><code>OPENAI_API_KEY</code>를 채워 두면</b> 접속한 모든 사용자의 패널에 소유자 키가
-    기본값으로 뜬다. 아무도 바꾸지 않으면 전원이 소유자 예산을 쓰고, 예산이 고갈되면
-    전원이 에이전트를 쓸 수 없다. 이 배포가 해결하려던 문제가 이것이다.</p>
-    <p>다중 사용자 서버는 비우고 각자 패널에 자기 키를 넣는다. 단독 개발이면 채워도 된다.</p>
-  </div>
 </div>
 
 <div class="step">
   <h3>3-3. 재기동</h3>
 <pre><code>./start.sh
-curl -s http://localhost:8000/api/health
-# {"status":"ok", "service":"DeepAssist", "version":"&lt;서버 릴리스&gt;", ...,
-#  "model":"&lt;model_name&gt;", "auth_mode":"byok", ..., "instance_ready":true, ...}</code></pre>
+curl -s http://localhost:8000/api/health   # "status":"ok", "version":"&lt;새 릴리스&gt;", "instance_ready":true</code></pre>
+  <p><code>start.sh</code>는 <code>.env</code>를 읽고 포트 8000을 쥔 이전 Python 프로세스를 끝낸 뒤 서버를 띄운다.
+  그 순간 진행 중이던 턴은 끊기고, 확장은 자동으로 다시 접속한다. 새 인스턴스는 기동 때 인스턴스 잠금을 쥐고,
+  이전 인스턴스가 남긴 SDK CLI를 끝낸 뒤 세션 기록 잔여물을 정리한다(<code>transcript_restore.prepare_at_startup</code>).
+  잠금이 바쁘면 <code>DEEPASSIST_INSTANCE_LOCK_WAIT</code>초(기본 30) 기다리며, 그동안 접속은 받되 <code>session_init</code>을 미룬다.
+  <code>instance_ready</code>가 <code>false</code>로 오래 남으면 §8을 본다.</p>
 </div>
 
-<h2 id="client">4. 클라이언트 적용</h2>
+<h2 id="client">4. 확장 게시</h2>
 
 <div class="step">
-  <h3>4-1. vsix 빌드 · 설치</h3>
-<pre><code>./build_client.sh                                   # Node 20+ · 빌드와 게시(4-1b)
-code --install-extension deepassist-vscode/deepassist-&lt;ver&gt;.vsix
-# 설치 후 Reload Window (webview 캐시)</code></pre>
-  <p class="muted">서버만 갱신하고 확장을 그대로 두어도 동작한다 — 서버가 구 메시지
-  (<code>fetch_vllm_models</code>·프로바이더별 URL 키)를 계속 처리한다. 다만 모델 선택이
-  실제로 반영되는 것과 키체인 이관은 새 확장에서만 적용된다.</p>
-</div>
-
-<div class="step">
-  <h3>4-1b. 기존 사용자에게 업데이트 알리기 (게시는 <b>기본 동작</b>)</h3>
-<pre><code>./build_client.sh --notes "무엇이 바뀌었는지 한 줄"   # 빌드 + 게시
-curl -s http://localhost:8000/api/client/latest      # 게시 확인 (서버 재기동 불필요)</code></pre>
-  <p>4-1의 빌드가 곧 게시다. <code>dist/client/</code>에 vsix와 <code>latest.json</code>이 만들어진다.
-  빌드만 하려면 <code>--no-publish</code>를 준다. <code>GTAS_SERVER_URL</code>이 비었거나 자리표시자면 게시를 거부하고,
-  <code>--allow-no-url</code>로만 강행한다.</p>
-  <p>게시하면 사용자는 다음 접속(재연결) 때 알림을 받는다.
-  <code>session_init.client_update</code>로 최신 버전이 실려 오고, 지금 설치본보다 높을 때만
-  뜬다. <code>지금 업데이트</code>를 누르면 확장이 직접 받아 <b>sha256·크기를 검증하고 설치</b>한 뒤
-  창 리로드를 제안한다(턴이 도는 중이면 끝날 때까지 제안을 미룬다). 게시 위치는 <code>.env</code>의 <code>DEEPASSIST_CLIENT_DIST_DIR</code>(기본
-  <code>dist/client</code>)이고, 빌드 머신이 서버와 다르면 <code>PUBLISH_DIR</code>로 맞춘다.
-  결정·기각안은 <a href="../adr/0008-server-hosted-client-update.html">ADR-0008</a>,
-  릴리스 전 실기능 점검은 <a href="client-update-test.html">점검 체크리스트</a>.</p>
-  <p>사용자 쪽 동작은 설정 <code>gtas.autoUpdate</code>로 갈린다 — <code>prompt</code>(기본) ·
-  <code>auto</code>(묻지 않고 설치) · <code>off</code>. <code>off</code>여도 게시본의
-  <code>min_version</code>보다 낮으면 알린다(<code>PUBLISH_MIN_VERSION=&lt;버전&gt; ./build_client.sh</code>로 넣는다).</p>
-  <p>누가 구버전인가는 서버 로그로 본다. 확장은 접속할 때
-  <code>workspace_metadata.client_version</code>을 보고하고, 서버는 최소 요구 미달일 때만
-  WARNING으로 남긴다. 기본 레벨이 WARNING이라 정상 접속까지 경고로 남기면 다른 경고가
-  묻히기 때문이다. 전수 파악이 필요하면 <code>DEEPASSIST_LOG_LEVEL=INFO</code>로 띄운다.</p>
-  <div class="warn box">
-    <p>⚠ <b><code>deepassist-vscode/package.json</code>의 <code>version</code>을 올리지 않으면
-    아무에게도 알림이 가지 않는다.</b> VSCode도 같은 버전 vsix를 업데이트로 보지 않는다.</p>
-    <p>게시본이 깨져 있으면(<code>latest.json</code> 없음·JSON 오류·vsix 크기 불일치) 서버는
-    <code>client_update</code> 필드를 보내지 않는다. 알림이 뜨지 않으면 위 <code>curl</code>이 404인지
-    먼저 보고, 서버 로그의 <code>클라이언트 배포본 무시 —</code> WARNING을 확인한다.</p>
-  </div>
+  <h3>4-1. version 상향</h3>
+  <p><code>deepassist-vscode/package.json</code>의 <code>version</code>을 올리고 서버 <code>__version__</code>을 같은 번호로 맞춘다.
+  version을 올리지 않으면 아무에게도 알림이 가지 않고, VSCode도 같은 버전 vsix를 업데이트로 보지 않는다.</p>
 </div>
 
 <div class="step">
-  <h3>4-2. 첫 실행 시 자동 마이그레이션</h3>
-  <p>사용자 조치 없이 아래가 1회 수행된다. Output 패널(DeepAssist)에 로그가 남는다.</p>
+  <h3>4-2. 빌드 · 게시</h3>
+<pre><code>./build_client.sh --notes "무엇이 바뀌었는지 한 줄"   # Node 20+ · 빌드와 게시
+curl -s http://localhost:8000/api/client/latest      # 게시 확인(서버 재기동 불필요)</code></pre>
+  <p>빌드가 곧 게시다. vsix와 <code>latest.json</code>이 서버의 <code>DEEPASSIST_CLIENT_DIST_DIR</code>(기본 <code>dist/client</code>)에 놓인다.
+  빌드 머신이 서버와 다르면 <code>PUBLISH_DIR</code>로 맞춘다. 빌드만 하려면 <code>--no-publish</code>를 준다.</p>
   <ul>
-    <li><code>gtas.apiKey</code> → <strong>OS 키체인</strong>으로 이관 후 <code>settings.json</code>에서 삭제</li>
-    <li>stale <code>gtas.ollamaUrl</code> · <code>gtas.vllmUrl</code> · <code>gtas.openaiBaseUrl</code> 제거</li>
-    <li><code>llmProvider</code>가 <code>Ollama</code>였으면 초기화 → 서버 <code>.env</code> 기본값으로 재시드</li>
+    <li><code>.env</code>의 <code>GTAS_SERVER_URL</code>이 비었거나 자리표시자(<code>&lt;...&gt;</code>)면 게시를 거부한다. 강행은 <code>--allow-no-url</code>뿐이다.</li>
+    <li>구버전을 강제로 끌어올리려면 <code>PUBLISH_MIN_VERSION=&lt;버전&gt; ./build_client.sh</code>로 최소 버전을 싣는다.</li>
+    <li>게시본이 깨져 있으면(<code>latest.json</code> 없음·JSON 오류·vsix 크기 불일치) 서버는 알림을 보내지 않고
+        <code>클라이언트 배포본 무시 —</code> WARNING을 남긴다.</li>
   </ul>
+  <p>결정과 기각안은 <a href="../adr/0008-server-hosted-client-update.html">ADR-0008</a>, 릴리스 전 실기능 점검은
+  <a href="client-update-test.html">자동 업데이트 점검표</a>에 있다.</p>
+</div>
+
+<div class="step">
+  <h3>4-3. 사용자 쪽 적용</h3>
+  <p>사용자는 다음 접속 때 알림을 받는다. <code>session_init.client_update</code>로 최신 버전이 오고, 설치본보다 높을 때만 뜬다.
+  <code>지금 업데이트</code>를 누르면 확장이 vsix를 받아 sha256과 크기를 검증하고 설치한 뒤 창 리로드를 제안한다.
+  턴이 도는 중이면 끝날 때까지 미룬다. 동작은 설정 <code>gtas.autoUpdate</code>로 바뀐다:
+  <code>prompt</code>(기본) · <code>auto</code>(묻지 않고 설치) · <code>off</code>. <code>off</code>여도 설치본이 게시본의
+  <code>min_version</code>보다 낮으면 알린다.</p>
+  <p>처음 설치하는 사용자는 직접 설치한다.</p>
+<pre><code>code --install-extension deepassist-vscode/deepassist-&lt;ver&gt;.vsix   # 설치 후 Reload Window</code></pre>
 </div>
 
 <h2 id="verify">5. 적용 확인</h2>
 
 <ul class="chk">
-  <li><code>/api/health</code>의 <code>auth_mode</code>가 <code>byok</code>
-      <span class="muted">(<code>.env</code>에 <code>legacy</code>를 명시했다면 그 값)</span></li>
-  <li>설정 패널의 모델 칸: <code>OPENAI_MODELS</code>·<code>VLLM_MODELS</code>를 선언했으면 그 목록의 드롭다운, 없으면 텍스트 입력과
-      LiteLLM <code>model_name</code> 참고 목록(<code>curl $LITELLM/v1/models</code> 결과)</li>
-  <li>vLLM 선택 시 API Key 입력란이 보이지 않음(<code>needs_api_key=false</code>)</li>
-  <li>OpenAI 선택 시(패널 표시 이름 <code>HCP</code>) API Key 입력란이 보이고, <code>.env</code>가 비면 빈칸</li>
-  <li>프로바이더 목록에 Ollama가 없음</li>
-  <li><code>settings.json</code>에 <code>gtas.apiKey</code>가 없음(키체인으로 이동)</li>
-  <li>모델을 바꾼 뒤 프롬프트 1회 → 서버 로그 <code>query 시작 — {...'model': '고른값'...}</code></li>
+  <li><code>/api/health</code>: <code>version</code>이 새 릴리스, <code>cli.bundled</code>가 <code>true</code>, <code>instance_ready</code>가 <code>true</code>,
+      <code>auth_mode</code>가 의도한 값, <code>skills</code>에 오류 없음</li>
+  <li><code>/api/health</code>의 <code>sdk_version</code>이 <code>requirements.txt</code>의 고정 버전과 같고, 기동 로그에 ERROR가 없다
+      (SDK가 전제 버전 미달이면 기동 때 WARNING이 남는다)</li>
+  <li>확장에서 프롬프트 1회 → 응답이 오고 턴이 끝난다(입력창이 돌아온다)</li>
+  <li>서버 로그(INFO) <code>query 시작 — {…'model': '고른값'…}, auth=…</code>에서 실제 엔드포인트와 모델을 확인한다
+      (<code>DEEPASSIST_LOG_LEVEL=INFO</code>에서 보인다)</li>
+  <li>확장을 게시했으면 <code>curl /api/client/latest</code>가 새 버전이고, 구버전 확장에서 알림이 뜬다</li>
+  <li>최소 버전에 못 미치는 확장이 접속하면 서버가 WARNING을 남긴다. 정상 접속은 기본 레벨(WARNING)에서 남지 않으므로
+      전수 파악이 필요하면 <code>DEEPASSIST_LOG_LEVEL=INFO</code>로 띄운다</li>
 </ul>
 
-<div class="note box">
-  <p>마지막 항목이 이 배포의 주 확인 대상이다. 이전에는 vLLM 선택 시 모델이 강제로 비워져
-  <code>.env DEEPASSIST_MODEL</code>로 폴백했다. 이제 고른 값이 그대로 로그에 찍혀야 한다.
-  이 로그는 INFO이므로 <code>DEEPASSIST_LOG_LEVEL=INFO</code>에서 본다.</p>
-</div>
+<h2 id="byok">6. byok 점검</h2>
 
-<h2 id="byok">6. byok 확인 (기본 모드 · 배포와 함께 수행)</h2>
-
-<p><strong>BYOK = Bring Your Own Key.</strong> 각 사용자가 자기 키로 자기 예산에서 차감되게 한다.
-LiteLLM은 <code>Authorization</code>을 업스트림에 전달하지 않으므로, 인증을 두 헤더로 나눈다.</p>
+<p>처음 설치할 때와 LiteLLM 설정을 바꿀 때 한다. <code>byok</code>(기본)는 각 사용자가 설정 패널에 넣은 자기 키로 실행해
+각자 예산에서 차감되게 한다. LiteLLM은 <code>Authorization</code>을 업스트림에 넘기지 않으므로 인증을 두 헤더로 나눈다.
+흐름의 상세는 <a href="../concepts/byok-auth-flow.html">BYOK 인증 흐름</a>에 있다.</p>
 
 <table>
   <tr><th></th><th><code>byok</code> (기본)</th><th><code>legacy</code> (롤백용)</th></tr>
-  <tr><td>프록시 인증</td><td><code>x-litellm-api-key: &lt;서버 키&gt;</code></td>
-      <td><code>Authorization: Bearer &lt;서버 키&gt;</code></td></tr>
-  <tr><td>업스트림 인증</td><td><b><code>x-api-key: &lt;사용자 키&gt;</code></b></td><td>서버 키</td></tr>
-  <tr><td>과금 주체</td><td><b>각 사용자</b></td><td>서버 소유자</td></tr>
-  <tr><td>한 명이 예산 소진</td><td>그 사람만 막힘</td><td><b>전원 중단</b></td></tr>
-  <tr><td>vLLM 요청에 키</td><td>안 실림(예산 없음 + 누출 방지)</td><td>실림</td></tr>
+  <tr><td>프록시 인증</td><td><code>x-litellm-api-key: &lt;서버 키&gt;</code></td><td><code>Authorization: Bearer &lt;서버 키&gt;</code></td></tr>
+  <tr><td>업스트림 인증</td><td><code>x-api-key: &lt;사용자 키&gt;</code></td><td>서버 키</td></tr>
+  <tr><td>과금 주체</td><td>각 사용자</td><td>서버 소유자</td></tr>
+  <tr><td>vLLM 요청에 사용자 키</td><td>싣지 않는다(누출 방지)</td><td>서버 키</td></tr>
 </table>
 
-<div class="risk box">
-  <p><b>이 절은 필수다.</b> <code>byok</code>가 기본값이므로 <code>.env</code>를 손대지 않으면 켜진 채 뜬다.
-  LiteLLM이 <code>x-api-key</code>를 업스트림에 넘기지 않으면 인증이 모두 실패하므로 ①·②를 배포와 같은
-  작업 창에서 확인한다. 실패하면 <code>DEEPASSIST_AUTH_MODE=legacy</code>로 바꾸고 재기동한다(§7).</p>
-</div>
-
 <div class="step">
-  <h3>① LiteLLM 버전 — v1.82+ 필수</h3>
-<pre><code>python -c "import litellm; print(litellm.__version__)"</code></pre>
-  <p><code>forward_llm_provider_auth_headers</code>가 v1.82에서 도입됐다. 미만이면 업그레이드가 선행이다.</p>
-</div>
+  <h3>① LiteLLM 버전과 설정</h3>
+  <p><code>forward_llm_provider_auth_headers</code>는 LiteLLM v1.82부터 있다. 전체 샘플은 리포 루트 <code>litellm.config.sample.yaml</code>이다.</p>
+<pre><code>python -c "import litellm; print(litellm.__version__)"   # 1.82 이상
 
-<div class="step">
-  <h3>② LiteLLM 설정과 실동작 검증</h3>
-  <p>전체 샘플은 리포 루트 <code>litellm.config.sample.yaml</code>이다. 아래는 byok에 필요한 부분이다.</p>
-<pre><code># config.yaml
+# config.yaml
 litellm_settings:
   forward_llm_provider_auth_headers: true
-
 model_list:
   - model_name: gpt-4o-mini
     litellm_params:
       model: openai/gpt-4o-mini
       api_key: os.environ/OPENAI_FALLBACK_KEY   # 클라이언트 x-api-key가 우선한다
-    forward_client_headers_to_llm_api: true     # 가능하면 모델 그룹 단위로</code></pre>
+    forward_client_headers_to_llm_api: true</code></pre>
+</div>
+
+<div class="step">
+  <h3>② 실동작 확인</h3>
 <pre><code>curl $LITELLM/v1/messages \
-  -H "x-litellm-api-key: $PROXY_KEY" \
-  -H "x-api-key: $USER_OPENAI_KEY" \
+  -H "x-litellm-api-key: $PROXY_KEY" -H "x-api-key: $USER_OPENAI_KEY" \
   -H "anthropic-version: 2023-06-01" \
-  -d '{"model":"gpt-4o-mini","max_tokens":1,
-       "messages":[{"role":"user","content":"hi"}]}'</code></pre>
-  <div class="warn box">
-    <p><b>200 응답만으로는 부족하다.</b> OpenAI 대시보드에서 그 사용자 계정에
-    과금됐는지 확인한다. 서버 폴백 키로 나갔다면 실패다.</p>
-  </div>
-  <p class="muted">알려진 제약 — LiteLLM 이슈
-  <a href="https://github.com/BerriAI/litellm/issues/15237">#15237</a>로 커스텀 프로바이더
-  (vLLM 등)에는 BYOK가 전달되지 않는다(수정 계획 없음). vLLM에 예산이 없어 무해하지만,
-  vLLM 측에 키·예산이 도입되면 재검토가 필요하다.</p>
+  -d '{"model":"gpt-4o-mini","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}'</code></pre>
+  <p>200 응답만으로는 부족하다. 벤더 대시보드에서 그 사용자 계정에 과금됐는지 확인한다. 서버 폴백 키로 나갔으면 실패다.
+  실패하면 <code>DEEPASSIST_AUTH_MODE=legacy</code>로 바꾸고 재기동한다.</p>
+  <p class="muted">알려진 제약: LiteLLM 이슈 <a href="https://github.com/BerriAI/litellm/issues/15237">#15237</a>로 커스텀 프로바이더
+  (vLLM 등)에는 BYOK 헤더가 전달되지 않는다. vLLM에 키·예산이 없어 지금은 무해하다.</p>
 </div>
 
-<div class="step">
-  <h3>③ 적용</h3>
-<pre><code># .env — byok는 기본값이라 생략해도 되지만, 의도를 명시해 두는 편이 낫다
-DEEPASSIST_AUTH_MODE=byok
-OPENAI_API_KEY=            # ⚠ 반드시 비운다</code></pre>
-  <p><code>OPENAI_API_KEY</code>는 반드시 비운다. 채워 두면 전원이 그 키를 기본값으로
-  받아 byok가 의미를 잃는다.</p>
-<pre><code>./start.sh
-curl -s http://localhost:8000/api/health   # "auth_mode":"byok"</code></pre>
-</div>
-
-<div class="step">
-  <h3>④ 사용자 안내</h3>
-  <p>각자 설정 패널에서 OpenAI를 고르고 자기 키를 입력한다. 키가 없으면
-  턴이 시작되기 전에 거부되고 안내가 뜬다. 다른 사람의 키로 대신 실행하지 않는다.</p>
-  <div class="warn box">
-    <p><b>켜기 전에 <code>gtas.serverUrl</code>을 <code>wss://</code>로 바꾸기를 권한다.</b>
-    저장은 OS 키체인으로 옮겼지만 전송은 아직 평문이다.
-    <code>ws://</code>면 유효한 과금 키가 메시지마다 평문으로 네트워크를 건넌다.</p>
-  </div>
+<div class="warn box">
+  <p><code>gtas.serverUrl</code>이 <code>ws://</code>면 사용자 키가 평문으로 네트워크를 건넌다. 키는 OS 키체인(<code>SecretStorage</code>)에
+  저장되지만 전송 암호화는 <code>wss://</code>에서만 된다.</p>
 </div>
 
 <h2 id="rollback">7. 롤백</h2>
 
 <table>
   <tr><th>상황</th><th>조치</th></tr>
-  <tr><td>byok가 안 됨</td>
-      <td><code>DEEPASSIST_AUTH_MODE=legacy</code> + 재기동. 다른 조치는 필요 없다</td></tr>
-  <tr><td>서버 전체 되돌리기</td>
-      <td><code>git checkout 9fefb85</code> 또는
-          <code>git revert f910376 c7bfc32 347165d 1047003</code></td></tr>
-  <tr><td>클라이언트</td>
-      <td>이전 vsix 재설치. ⚠ 키체인으로 옮긴 API Key는 구버전이 읽지 못하므로 패널에 다시 입력</td></tr>
-  <tr><td><code>.env</code></td>
-      <td>되돌릴 필요 없음 — 구 변수명을 계속 인식한다</td></tr>
+  <tr><td>byok 인증 실패</td><td><code>DEEPASSIST_AUTH_MODE=legacy</code> + 재기동</td></tr>
+  <tr><td>서버 릴리스 되돌리기</td>
+      <td><code>git checkout &lt;이전 릴리스 커밋&gt;</code> → <code>pip install -r requirements.txt</code>(SDK 고정 버전이 바뀌었으면 필수) → <code>./start.sh</code></td></tr>
+  <tr><td>확장 되돌리기</td>
+      <td>자동 업데이트는 더 높은 버전만 알린다. 되돌린 코드에 더 높은 version을 붙여 다시 게시하거나, 사용자가 이전 vsix를 직접 설치한다</td></tr>
+  <tr><td>잘못 게시한 확장</td><td>게시 디렉토리의 <code>latest.json</code>을 이전 버전 것으로 되돌린다(서버 재기동 불필요)</td></tr>
 </table>
+
+<p>서버를 되돌려도 확장은 대개 그대로 둔다. 와이어 필드는 추가만 하므로 새 확장이 옛 서버에서 새 기능만 못 쓴다.</p>
 
 <h2 id="trouble">8. 트러블슈팅</h2>
 
 <table>
   <tr><th>증상</th><th>확인</th></tr>
+  <tr><td><code>cli.bundled=false</code> · 기동 ERROR</td>
+      <td>SDK 플랫폼 wheel이 아니다. <code>pip install --force-reinstall -r requirements.txt</code></td></tr>
+  <tr><td><code>instance_ready=false</code>가 계속됨</td>
+      <td>다른 인스턴스가 잠금을 쥐고 있다. 같은 <code>AGENT_CWD</code>로 뜬 이전 프로세스가 남았는지 본다(<code>DEEPASSIST_INSTANCE_LOCK_WAIT</code>)</td></tr>
   <tr><td>모델 목록이 비었거나 경고가 뜬다</td>
-      <td><code>curl $LITELLM/v1/models -H "Authorization: Bearer $PROXY_KEY"</code>.
-          실패하면 프로바이더 직접 조회로 폴백된 상태 — 목록이 <code>model_name</code>과 달라
-          실행에서 404가 날 수 있다</td></tr>
-  <tr><td>고른 모델이 반영되지 않는다</td>
-      <td>확장이 0.1.13 이상인지 확인. 구버전은 vLLM 선택 시 모델을 강제로 비워 보낸다</td></tr>
-  <tr><td>"OpenAI API Key가 없습니다 (클라이언트가 보낸 값: 없음 / 서버 .env: 없음)"</td>
-      <td>OpenAI 선택 + 패널·<code>.env</code> 양쪽 모두 키 없음. 설계된 동작이다
-          (조용히 남의 키를 쓰지 않는다)</td></tr>
-  <tr><td>인증 실패 / 예산 소진 메시지</td>
-      <td>서버가 분류해 안내한다(<code>llm_auth_failed</code>·<code>llm_budget_exceeded</code>·
-          <code>llm_rate_limited</code>·<code>llm_model_not_found</code>). 괄호 안 원문이 실제 오류</td></tr>
+      <td><code>curl $LITELLM/v1/models</code>. 실패하면 프로바이더 직접 조회로 폴백한 상태라 목록이 <code>model_name</code>과 달라 실행에서 404가 날 수 있다</td></tr>
+  <tr><td>"API Key가 없습니다 (클라이언트가 보낸 값: 없음 / 서버 .env: 없음)"</td>
+      <td>키가 필요한 프로바이더인데 패널과 <code>.env</code> 모두 비었다. 설계된 동작이다(남의 키로 대신 실행하지 않는다)</td></tr>
+  <tr><td>인증 실패·예산 소진 안내</td>
+      <td>서버가 <code>llm_auth_failed</code>·<code>llm_budget_exceeded</code>·<code>llm_rate_limited</code>·<code>llm_model_not_found</code>로 분류한다. 괄호 안 원문이 실제 오류다</td></tr>
   <tr><td>에이전트가 엉뚱한 엔드포인트로 나간다</td>
-      <td>서버 로그(INFO) <code>query 시작 — {'base_url': …, 'model': …, 'auth_token': '***…', …}, auth=…</code>.
-          ⚠ <code>~/.claude/settings.json</code>의 <code>env</code> 블록이 덮어쓴 전례가 있다
-          (<code>setting_sources=[]</code>로 차단 중)</td></tr>
+      <td>INFO 로그 <code>query 시작</code>의 <code>base_url</code>·<code>model</code>. <code>setting_sources=[]</code>가 <code>~/.claude/settings.json</code>의 <code>env</code> 덮어쓰기를 막는다</td></tr>
+  <tr><td>업데이트 알림이 안 뜬다</td>
+      <td>version을 올렸는가 · <code>curl /api/client/latest</code>가 404인가 · 서버 로그 <code>클라이언트 배포본 무시 —</code> · 사용자 <code>gtas.autoUpdate</code></td></tr>
   <tr><td>설정 패널이 비어 있다</td>
-      <td>WS 미연결. 프로바이더 목록은 <code>session_init</code>으로만 온다(클라에 하드코딩 없음)</td></tr>
-  <tr><td>키체인 접근 실패 로그</td>
-      <td>원격·컨테이너 환경이다. 키 없이 동작하므로 패널에 다시 입력한다</td></tr>
+      <td>WS 미연결이다. 프로바이더 목록은 <code>session_init</code>으로만 온다</td></tr>
+  <tr><td>끊김·재연결 반복</td>
+      <td><a href="../observability/disconnect-triage.html">끊김 진단</a></td></tr>
 </table>
 
-<h2 id="appendix">부록 A — 변경 전체</h2>
+<h2 id="appendix">부록 A — 배포 이력</h2>
 
-<h3>커밋</h3>
-<table>
-  <tr><th>커밋</th><th>내용</th></tr>
-  <tr><td><code>9fefb85</code></td><td>ADR 문서 체계 도입 + 루트 CLAUDE.md 슬림화</td></tr>
-  <tr><td><code>1047003</code></td><td>Phase 1 — 프로바이더 추상화 + <code>.env</code> 기반 UI 초기화</td></tr>
-  <tr><td><code>347165d</code></td><td>Phase 2 — 인증 모드 분리 + SDK env 조립을 순수 함수로 추출</td></tr>
-  <tr><td><code>c7bfc32</code></td><td>Phase 3 — capabilities 렌더링 + 모델 목록 일원화 + Ollama 폐기</td></tr>
-  <tr><td><code>f910376</code></td><td>API Key를 OS 키체인(SecretStorage)으로 이관</td></tr>
-</table>
-
-<h3><code>.env</code> 변경 요약</h3>
-<pre><code>- ANTHROPIC_AUTH_TOKEN=dummy          # 계속 인식됨(선택적 개명)
-+ DEEPASSIST_LITELLM_KEY=dummy
-+ DEEPASSIST_AUTH_MODE=byok           # 신설 · 기본값(2026-08-02 전환, 롤백은 legacy)
-- DEEPASSIST_DEFAULT_PROVIDER=vLLM    # 코드 기본값이 OpenAI로 변경
-+ DEEPASSIST_DEFAULT_PROVIDER=OpenAI
-  OPENAI_BASE_URL=...                 # ⚠ 하드코딩 기본값 제거 — 비우면 UI도 빈칸
-  OPENAI_API_KEY=                     # ⚠ webview로 전달됨 — 다중 사용자면 비울 것</code></pre>
-
-<h3>클라이언트 설정 키</h3>
-<table>
-  <tr><th>구</th><th>신</th></tr>
-  <tr><td><code>gtas.vllmUrl</code> · <code>gtas.openaiBaseUrl</code> · <code>gtas.ollamaUrl</code></td>
-      <td><code>gtas.baseUrl</code> (통합) <span class="muted">— 이후 ADR-0005에서 폐기</span></td></tr>
-  <tr><td><code>gtas.apiKey</code> <span class="muted">(settings.json 평문)</span></td>
-      <td><strong>OS 키체인</strong> <span class="muted">(설정 항목 삭제)</span></td></tr>
-</table>
-
-<h3>미검증 항목</h3>
-<div class="warn box">
-  <p>개발 환경에서 확인할 수 없어 실서버 확인이 필요한 것들이다.</p>
-  <ul>
-    <li><b>BYOK 업스트림 전달</b>(§6 ②) — <b>기본 모드이므로 배포 직후 확인이 필수</b>.
-        실패 시 <code>DEEPASSIST_AUTH_MODE=legacy</code>로 롤백</li>
-    <li><b>LiteLLM <code>/v1/models</code> 응답</b>(§2) — 실패해도 폴백으로 UI는 산다</li>
-    <li><b>vsix 설치 후 키체인 접근·이관</b> — 확장을 실행해야 확인된다</li>
-  </ul>
-  <p>배포 당시 타입체크(<code>tsc</code>)·번들 빌드·서버 테스트 79개·문법 검사는 통과했다.</p>
-</div>
+<p>이 문서는 2026-08-02 LLM 프로바이더 개편 배포(확장 0.1.13)의 런북으로 시작했다. 그 배포의 변경 목록, 커밋, <code>.env</code> 변경 요약은
+<a href="../rev_history/2026-08-02_provider-abstraction.html">프로바이더 추상화</a> ·
+<a href="../rev_history/2026-08-02_per-user-billing-auth.html">사용자별 과금 인증</a> ·
+<a href="../rev_history/2026-08-02_api-key-secretstorage.html">API Key 키체인 이관</a> 변경 기록과 git 이력에 있다.
+2026-11-10에 릴리스마다 쓰는 일반 절차로 다시 썼다.</p>
 
 <footer>
   DeepAssist 운영 문서 · 관련:
-  <a href="../adr/index.html">ADR 목록</a> ·
   <a href="../../README.md">README</a> ·
+  <a href="client-update-test.html">자동 업데이트 점검표</a> ·
+  <a href="default-skills.html">스킬 운영 가이드</a> ·
+  <a href="../adr/index.html">ADR 목록</a> ·
   <a href="../module-map.md">module-map</a>
 </footer>
 
