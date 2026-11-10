@@ -9,6 +9,12 @@
         첫 호출 → 텍스트 1개 + `Agent` tool_use n개(병렬, `run_in_background`=bg). 스폰 ack 뒤 호출 → `hold`초 뒤
         예고문("서브에이전트의 결과가 아직 오지 않아, 완료를 기다리는 중입니다.") · 완료 알림(`<task-notification>`)이
         든 호출 → "최종 정리: 수신 [A, B, …]"(지금까지 본 서브에이전트 결과 표지를 모은다).
+    웨이브 `[[MAIN waves=1,4,7,8 sleep=0.5 mhold=3]]`
+        한 턴 안에서 ack를 받을 때마다 다음 웨이브를 띄운다(서브 id `W<웨이브>A<번호>`, 도구 없이 즉시 끝난다). `mhold`는 메인
+        호출마다의 지연(실제 LLM 지연 흉내)이다. 메인이 일하는 도중에 끝난 에이전트의 완료 알림을 CLI 2.1.310은 **대화 중간의
+        `role: "system"` 메시지**로, 메인 답변이 끝난 뒤에 끝난 것은 `user` 메시지의 `<system-reminder>`로 싣는다(2026-11-10 실측).
+        가짜 LLM은 기본으로 둘 다 읽고, `sysblind=1`이면 `system`을 읽지 않는 백엔드를 흉내 낸다(신고 증상: 마지막 웨이브만 반영).
+        `HARNESS_DUMP_MAIN=<경로>`이면 메인 호출의 messages·파라미터·`anthropic-beta`를 JSON Lines로 남긴다.
     서브 `[[SUB id=A sleep=9 reads=2 mode=ok]]`
         위임 `read`를 reads번 부른 뒤(사용자 PC 왕복 — 큰 파일을 나눠 읽는 흉내) "SUB-A 결과…"로 끝난다. 전체 소요 sleep초.
         `mode=http400`이면 첫 호출에 400을 돌려 서브에이전트를 실패시킨다.
@@ -29,12 +35,14 @@
     python tools/harness/subagent_parallel.py --env DEEPASSIST_STEER=0    # 서버 노브를 바꿔서
     python tools/harness/subagent_parallel.py --fault all                 # SDK·CLI 변화로 우리 판정이 다 틀려도 결과를 잃지 않는가
     python tools/harness/subagent_parallel.py --only custom --spec "[[MAIN n=10 sleep=120 reads=3]]" --llm-slots 3   # 규모·포화
+    python tools/harness/subagent_parallel.py --only custom --spec "[[MAIN waves=1,4,7,8 sleep=0.5 mhold=3 hold=3]]"  # 웨이브(sysblind=1로 대조)
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
 import json
+import os
 import re
 import sys
 import tempfile
@@ -99,6 +107,7 @@ class ScriptedLLM:
             def do_POST(self):
                 n = int(self.headers.get("content-length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
+                body["__beta"] = self.headers.get("anthropic-beta")
                 if "count_tokens" in self.path:
                     return self._json(200, {"input_tokens": 10})
                 try:
@@ -167,7 +176,7 @@ class ScriptedLLM:
     def decide(self, body: dict):
         msgs = body.get("messages") or []
         users = ["\n".join(_texts(m)) for m in msgs if m.get("role") == "user"]
-        first, last = (users[0], users[-1]) if users else ("", "")
+        first = users[0] if users else ""
         sub, main = _SUB.search(first), _MAIN.search(first)
         if sub and not main:
             spec = _kv(sub.group(1))
@@ -194,13 +203,35 @@ class ScriptedLLM:
         turn = msgs[start:]
         main = _MAIN.findall("\n".join(_texts(msgs[start])))[-1]
         spec = _kv(main)
-        users = ["\n".join(_texts(m)) for m in turn if m.get("role") == "user"]
+        roles = ("user",) if spec.get("sysblind") == "1" else ("user", "system")
+        users = ["\n".join(_texts(m)) for m in turn if m.get("role") in roles]
         n_assist = sum(1 for m in turn if m.get("role") == "assistant")
-        notified = "<task-notification>" in last
+        tail_at = max((i for i, m in enumerate(turn) if m.get("role") == "assistant"), default=-1)
+        notified = any("<task-notification>" in "\n".join(_texts(m))
+                       for m in turn[tail_at + 1:] if m.get("role") in roles)
         joined = "\n".join(users)
         complete = sorted(a for a, t in self.tags.items()
                           if f"BEGIN-{a}-{t}" in joined and f"END-{a}-{t}" in joined)
-        self.note("main", n_assist=n_assist, notified=notified, complete=complete)
+        waves = [int(x) for x in spec.get("waves", "").split(",") if x]
+        if os.environ.get("HARNESS_DUMP_MAIN"):
+            with open(os.environ["HARNESS_DUMP_MAIN"], "a") as fh:
+                fh.write(json.dumps({"n_assist": n_assist, "t": time.monotonic(), "messages": turn,
+                                     "params": {k: v for k, v in body.items() if k not in ("messages", "system", "tools", "__beta")},
+                                     "system": body.get("system"), "beta": body.get("__beta")}, ensure_ascii=False) + "\n")
+        self.note("main", n_assist=n_assist, notified=notified, complete=complete,
+                  seen=joined.count("<task-notification>"), got=sorted(set(_GOT.findall(joined))))
+        if waves and n_assist < len(waves):
+            time.sleep(float(spec.get("mhold", "0")))
+            w, k0 = n_assist + 1, sum(waves[:n_assist])
+            blocks = [{"type": "text", "text": f"웨이브 {w}: {waves[n_assist]}개를 띄웁니다."}]
+            for k in range(waves[n_assist]):
+                aid = f"W{w}A{k + 1}"
+                blocks.append({"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex[:16]}", "name": "Agent",
+                               "input": {"description": f"{aid} 한 줄", "subagent_type": "general-purpose",
+                                         "run_in_background": True,
+                                         "prompt": f"[[SUB id={aid} sleep={spec.get('sleep', '0.5')} reads=0]] "
+                                                   f"도구 없이 한 줄만 출력하라 (#{k0 + k + 1})"}})
+            return blocks, "tool_use"
         if n_assist == 0:
             n = int(spec.get("n", "2"))
             sleeps = spec.get("sleep", "8").split(",")
@@ -566,8 +597,12 @@ async def sc_custom(server, rep, a):
     c = Client(server.url, "H2999", tool_delay=0.1)
     await c.connect()
     r = await _turn(c, a.spec, a.timeout)
-    n = int(_kv(_MAIN.search(a.spec).group(1)).get("n", "2"))
-    _check_turn(rep, sc, c, r, n)
+    spec = _kv(_MAIN.search(a.spec).group(1))
+    waves = [int(x) for x in spec.get("waves", "").split(",") if x]
+    expect = sorted(f"W{w + 1}A{k + 1}" for w, m in enumerate(waves) for k in range(m)) if waves else None
+    _check_turn(rep, sc, c, r, int(spec.get("n", "2")), expect=expect)
+    mains = [e for e in a.llm.events if e["event"] == "main"]
+    print("  메인 호출: " + " | ".join(f"#{e['n_assist']} 알림{e['seen']} 수신{len(e['got'])}" for e in mains), flush=True)
     rep.check(sc, "agent_complete 정확히 1회", len(c.completes) == 1, f"{len(c.completes)}")
     print(f"  카드 종료: {sorted(c.ended().values())} · 상태 안내: {[m for _, m in c.statuses][:5]}", flush=True)
     await c.close()
