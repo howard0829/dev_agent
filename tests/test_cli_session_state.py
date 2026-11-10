@@ -575,3 +575,35 @@ class TestIntegrationJudgment:
         s = F._run_turn(monkeypatch, _coalesced_stream(with_state=True))
         resp = F._of(s, MT.AGENT_COMPLETE)[0]["response"]
         assert resp == FINAL and "서브에이전트 산출물" not in resp
+
+
+class TestPlaceholderAfterNotificationsIsFlagged:
+    """알림이 **메인 턴 도중**(예고문보다 먼저) 전달되면 CLI는 후속 턴을 돌리지 않는다 — 모델이 그 알림을 못 봤다면 턴은
+    "기다리는 중"으로 끝나고, 시각 비교(`notifications_integrated`)는 그것을 "알림 뒤 답변"으로 본다(2026-11-10 운영 신고,
+    재현 `subagent_parallel.py` `extra=1 sysblind=1`). 근본 수정은 `llm/env.py`(알림의 전달 형태)이고, 여기서는 운영
+    로그(WARNING)만으로 그 턴을 가려낼 수 있음을 고정한다."""
+
+    @staticmethod
+    def _stream(final):
+        async def fake_query(prompt, options):
+            yield state("running")
+            for m in _spawn(2):
+                yield m
+            yield F.notified("t0", "a0", summary="SUB-0 결과: 이슈 3건")
+            yield F.notified("t1", "a1", summary="SUB-1 결과: 이슈 1건")
+            yield F.AssistantMessage([F.TextBlock(final)])
+            yield F.ResultMessage(final, num_turns=3)
+            yield state("idle")
+        return fake_query
+
+    def test_placeholder_length_answer_after_all_notifications_warns(self, monkeypatch, caplog):
+        caplog.set_level("WARNING", logger="deepassist.orchestrator")
+        s = F._run_turn(monkeypatch, self._stream(PLACEHOLDER))
+        assert F._of(s, MT.AGENT_COMPLETE)[0]["response"] == PLACEHOLDER
+        hits = [r for r in caplog.records if "예고문 길이" in r.getMessage()]
+        assert len(hits) == 1 and "알림 2건" in hits[0].getMessage().replace("완료 알림", "알림")
+
+    def test_substantive_answer_does_not_warn(self, monkeypatch, caplog):
+        caplog.set_level("WARNING", logger="deepassist.orchestrator")
+        F._run_turn(monkeypatch, self._stream("최종 정리. " + "파트별 이슈와 근거를 정리했다. " * 30))
+        assert not [r for r in caplog.records if "예고문 길이" in r.getMessage()]

@@ -33,6 +33,16 @@
   `CLAUDE_CODE_SUBAGENT_MODEL=inherit`도 같은 이유로 싣는다 — 부모 환경 값이 서브에이전트 기본 모델을 바꾸지 못하게
   (SDK는 `{**os.environ, **env}`로 합쳐 `pop`이 무력하다). 실측: `tools/harness/subagent_parallel.py`의 `strict=1`
   (게이트웨이처럼 모르는 모델을 400으로 거절). 고정: `tests/test_agent_env.py`.
+
+⚠ `CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system`을 **언제나** 싣는다(부모 환경 값도 덮는다). CLI(2.1.294 · 2.1.310 확인)는
+  모르는 모델명에 "대화 중간 `role: "system"` 메시지"를 기본으로 켜고, 턴 도중에 생긴 시스템 안내 — **메인이 일하는 도중 끝난
+  서브에이전트의 완료 알림**과 첫 턴의 `# Environment` 안내 — 를 그 형태로 싣는다. Anthropic API 전용 형태이고, 서버가 400/422로
+  거절할 때만 CLI가 끄고 다시 보낸다 — LiteLLM·vLLM은 200으로 받으므로 폴백이 없다. 그 메시지가 모델에 보이지 않는 백엔드에서는
+  모델이 알림을 못 본 채 "완료를 기다리는 중"으로 답하고, CLI는 알림을 전달했다고 보아 `idle`이 되어 턴이 예고문으로 끝난다
+  (2026-11-10 운영 신고 2건 · 재현 `tools/harness/subagent_parallel.py` `waves=… extra=1 sysblind=1`). `-`를 붙이면 그 기능이
+  꺼져 같은 안내가 종전 형태(`user` 메시지의 `<system-reminder>`)로 간다 — 운영 GLM이 실제로 읽은 것이 확인된 형태다.
+  바뀌는 것은 그 메시지의 자리와 `anthropic-beta`의 `mid-conversation-tool-changes` 하나뿐이다(요청 전후 비교 실측).
+  고정: `tests/test_agent_env.py`. CLI를 올리면 위 하네스 각본을 다시 돌린다(기능 이름·기본값은 CLI 내부 계약, §11).
 """
 
 from __future__ import annotations
@@ -41,6 +51,8 @@ import os
 from dataclasses import dataclass
 
 from .base import LLMProvider, ResolvedTarget
+
+MODEL_CAPABILITIES = "-mid_conv_system"
 
 MODEL_ALIAS_ENV = ("ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
                    "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL")
@@ -126,6 +138,7 @@ def build_agent_env(
     for var in MODEL_ALIAS_ENV:
         env[var] = target.model
     env["CLAUDE_CODE_SUBAGENT_MODEL"] = "inherit"
+    env["CLAUDE_CODE_MODEL_CAPABILITIES"] = MODEL_CAPABILITIES
 
     if spec.mode == AUTH_MODE_BYOK:
         env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"

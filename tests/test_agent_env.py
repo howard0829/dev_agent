@@ -367,3 +367,17 @@ def test_parent_env_cannot_redirect_aliases_or_subagent_model():
                                     spec(AUTH_MODE_BYOK), base_env=parent), parent)
     assert env["CLAUDE_CODE_SUBAGENT_MODEL"] == "inherit"
     assert all(env[v] == "glm-5.3" for v in ALIAS_ENV)
+
+
+# ── 대화 중간 system 메시지 끄기 — 완료 알림이 모델에 보이는 형태로 (2026-11-10) ──
+
+@pytest.mark.parametrize("mode", [AUTH_MODE_LEGACY, AUTH_MODE_BYOK])
+def test_mid_conversation_system_turns_are_disabled(mode):
+    """CLI는 모르는 모델명에 대화 중간 `role: system`을 기본으로 켜고, 메인 턴 도중 끝난 서브에이전트의 완료 알림을 그 형태로 싣는다.
+    그 메시지가 모델에 보이지 않는 백엔드에서는 턴이 "기다리는 중" 예고문으로 끝났다 — 언제나 끄고, 부모 환경 값도 덮는다."""
+    parent = {**BASE_ENV, "CLAUDE_CODE_MODEL_CAPABILITIES": "mid_conv_system"}
+    env = child_env(build_agent_env(VllmProvider(), target("vLLM", model="glm-5.3"),
+                                    spec(mode), base_env=parent), parent)
+    caps = [c.strip() for c in env["CLAUDE_CODE_MODEL_CAPABILITIES"].split(",")]
+    assert "-mid_conv_system" in caps and "mid_conv_system" not in caps
+    assert "=" not in env["CLAUDE_CODE_MODEL_CAPABILITIES"], "모델 이름으로 좁히면 별칭·보조 모델이 빠진다"

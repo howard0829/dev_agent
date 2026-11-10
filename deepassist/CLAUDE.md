@@ -37,6 +37,8 @@
   (`system/session_state_changed`)를 본다. 이 턴에 백그라운드 일이 있었고 값이 정확히 `running`이면 연다. 그 밖의 값(`idle`·`requires_action`·모르는
   값)이면 닫되, 메인 답변의 `ResultMessage`가 아직이면(`answer_open`) 기다린다. 시각으로 추정하는 `followup`은 상태를 보고하지 않는 CLI의 폴백이다.
   `llm/env.py`의 `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`을 빼지 않는다. SDK는 이 프레임을 호출자에게 숨긴다.
+- **알림이 메인 턴 도중에 전달되면 후속 턴은 없다.** 그때 "알림을 반영했는가"는 답변 내용에 달렸고 시각 비교(`notifications_integrated`)로는
+  가릴 수 없다. 그래서 알림은 모델이 읽는 형태로 가야 하고(`llm/env.py` `MODEL_CAPABILITIES`), 알림 뒤 답변이 예고문 길이면 WARNING을 남긴다.
 - **빈 결과는 답변이 아니다.** 터미널 이후의 `ResultMessage(num_turns=0)`(`bookkeeping`)는 CLI가 병렬 완료 알림을 묶을 때 낸다. 후속 답변으로
   세지 않는다. "알림을 반영했다"는 `subagent.notifications_integrated`(채택한 답변이 마지막 알림과 마지막 미채택 후속 결과보다 늦은가)로만 판정한다.
 - 자연 종료 때 오류 결과 뒤에 오는 `ResultError`와 종료 코드 1의 `ProcessError`는 `_is_reported_result_error`가 부산물로 분류한다. 오류 카드가
@@ -323,6 +325,9 @@ core/infra를 바꿔야 하면 단독으로 고치지 않는다. 루트 확산 �
   - `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1` — 종료 게이트가 읽는 CLI 상태 신호다(A절 `orchestrator.py`).
   - 모델 별칭 4개(`ANTHROPIC_DEFAULT_{FABLE,OPUS,SONNET,HAIKU}_MODEL`) = 이 턴의 모델, `CLAUDE_CODE_SUBAGENT_MODEL=inherit` — 비우면 `Agent(model="haiku")`
     같은 별칭을 CLI가 내장 id(`claude-haiku-5-5`)로 풀어 게이트웨이가 400을 내고 서브에이전트가 전부 즉시 실패한다(2026-11-10).
+  - `CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system` — 빼면 CLI가 메인 턴 도중 끝난 서브에이전트의 완료 알림(과 첫 턴의 환경 안내)을 대화 중간
+    `role: system` 메시지로 싣는다. 그 메시지가 모델에 보이지 않는 백엔드에서는 턴이 "기다리는 중" 예고문으로 끝난다(2026-11-10). CLI를 올리면
+    `tools/harness/subagent_parallel.py --only custom --spec "[[MAIN waves=1,4,7,8 sleep=0.5 mhold=3 hold=1 extra=1 sysblind=1]]"`을 돌린다.
   - `ENABLE_TOOL_SEARCH=false` — 빼면 CLI 2.1.304+가 MCP 도구(우리 워크스페이스 도구 전부)를 지연 로딩해 대화 첫 턴이 도구 0으로 끝난다
     (2026-10-26). CLI를 올리면 `tools/harness/tool_search_probe.py`를 돌린다.
 - `run()`의 "query 시작" INFO 한 줄(`redact_env(options.env)`, 인증 모드)은 **에이전트가 실제로 어디로 나갔는가의 유일한 관측 지점**이다. env 주입

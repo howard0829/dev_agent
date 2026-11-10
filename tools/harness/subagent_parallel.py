@@ -14,6 +14,9 @@
         호출마다의 지연(실제 LLM 지연 흉내)이다. 메인이 일하는 도중에 끝난 에이전트의 완료 알림을 CLI 2.1.310은 **대화 중간의
         `role: "system"` 메시지**로, 메인 답변이 끝난 뒤에 끝난 것은 `user` 메시지의 `<system-reminder>`로 싣는다(2026-11-10 실측).
         가짜 LLM은 기본으로 둘 다 읽고, `sysblind=1`이면 `system`을 읽지 않는 백엔드를 흉내 낸다(신고 증상: 마지막 웨이브만 반영).
+        `extra=1`이면 마지막 웨이브 뒤 메인이 위임 `read`를 한 번 더 부른다 — 그 사이 전부 끝나 **모든** 알림이 턴 도중에 전달되고
+        CLI는 후속 턴을 돌리지 않는다. `sysblind=1`과 함께면 턴이 예고문으로 끝난다(2026-11-10 신고의 재현 — `llm/env.py`가
+        `CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system`을 싣기 전).
         `smodel=haiku`(Agent `model` 별칭) · `stype=Explore`(서브에이전트 종류) · `strict=1`(게이트웨이처럼 `vllm-glm-5.3-flash` 밖의
         모델을 400으로 거절 — 서브에이전트가 엉뚱한 모델을 부르면 카드가 `error`로 닫힌다, 2026-11-10 `claude-haiku-5-5` 사고) ·
         `mfail=529`(메인 호출을 늘 그 코드로 실패 — CLI가 다른 모델로 갈아타는지). 출력의 "LLM 호출 모델"이 모델별 호출 수다.
@@ -250,6 +253,11 @@ class ScriptedLLM:
                 blocks.append({"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex[:16]}", "name": "Agent",
                                "input": inp})
             return blocks, "tool_use"
+        if waves and spec.get("extra") == "1" and n_assist == len(waves):
+            time.sleep(float(spec.get("mhold", "0")))
+            return [{"type": "text", "text": "전부 띄웠습니다. 진행 상황을 확인합니다."},
+                    {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex[:16]}", "name": "mcp__deepassist__read",
+                     "input": {"file_path": "status.log", "offset": 1, "limit": 10}}], "tool_use"
         if n_assist == 0:
             n = int(spec.get("n", "2"))
             sleeps = spec.get("sleep", "8").split(",")

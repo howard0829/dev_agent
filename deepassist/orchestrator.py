@@ -1060,6 +1060,11 @@ class Orchestrator:
             logger.info("서버 수집분 %d건은 사용하지 않는다 — 모델이 완료 알림 %d건을 본 뒤 "
                         "답변(%d자)을 갱신했다", len(session.collected_outputs),
                         session.turn_notifications, len(original))
+            if session.turn_notifications and len(original) < _PLACEHOLDER_MAX_CHARS:
+                logger.warning("완료 알림 %d건 뒤의 최종 답변이 %d자(예고문 길이)다 — 결과를 짧게 정리한 답변이 아니라 "
+                               "\"기다리는 중\"이라면 알림이 모델에 보이지 않은 것이다(알림의 전달 형태 · LLM 게이트웨이 변환을 "
+                               "확인하라, `llm/env.py` MODEL_CAPABILITIES). 서버 수집분 %d건은 답변에 쓰지 않았다(§11)",
+                               session.turn_notifications, len(original), len(session.collected_outputs))
 
         notice = _truncation_notice(exit_reason, len(session.active_agents), pending_at_exit, recovered=len(harvested))
         if notice:

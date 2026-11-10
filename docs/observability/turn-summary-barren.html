@@ -627,6 +627,7 @@ agent_complete가 SDK usage를 통째로 실어 보낸다</a>.</p>
 <table>
   <tr><th>문구(머리)</th><th>레벨</th><th>뜻</th></tr>
   <tr><td><b>서버 수집분 N건은 사용하지 않는다 — 모델이 완료 알림 N건을 본 뒤 답변(N자)을 갱신했다</b></td><td>INFO</td><td>모델이 반영했다. 정상 경로다</td></tr>
+  <tr><td><b>완료 알림 N건 뒤의 최종 답변이 N자(예고문 길이)다 — … 알림이 모델에 보이지 않은 것이다</b></td><td>WARNING</td><td>위 INFO와 같은 턴에 찍힌다. 알림이 메인 턴 도중에 전달되면 CLI는 후속 턴을 돌리지 않으므로, 시각 비교는 "기다리는 중" 답변도 반영으로 본다. 답변이 실제로 예고문이면 알림의 전달 형태를 본다(<code>llm/env.py</code> <code>MODEL_CAPABILITIES</code>, 재현 <code>subagent_parallel.py</code> <code>extra=1 sysblind=1</code>). 결과를 짧게 정리한 답변이면 무시한다</td></tr>
   <tr><td><b>서브에이전트 N개를 띄웠으나 모델이 산출물을 반영하지 못했고(응답 N자) 스트림에서 건진 산출물 0건 — 트랜스크립트 디스크 폴백을 시도한다</b></td><td>WARNING</td><td>디스크 jsonl을 읽는다</td></tr>
   <tr><td><b>모델이 마지막 완료 알림 뒤에 답변을 갱신하지 못했다(알림 N건, 루프 종료 사유 참조) — 서버 수집분 N건으로 답변을 보강한다</b></td><td>WARNING</td><td>서버 측 폴백이 쓰였다. 이어서 종합(<code>_synthesize</code>) 줄이 온다</td></tr>
   <tr><td><b>종합 완료 — N자</b> / <b>종합 예산(…s) 초과</b> / <b>종합 실패</b> / <b>종합 결과가 N자로 부실</b></td><td>INFO / WARNING</td><td>실패·부실이면 원문 이어붙이기로 폴백한다</td></tr>

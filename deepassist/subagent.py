@@ -556,6 +556,10 @@ def notifications_integrated(session: Session) -> bool:
     보이는데, CLI는 그 알림으로 **따로** 후속 턴을 돌린다. 그 후속이 오류·빈 결과·모델 실행 없는 결과로 끝나면(`last_unadopted_at`)
     채택된 답변은 알림을 반영하지 못한 예고문이다 — 그 경우 보강한다(2026-11-09 리뷰 E1). 채택 뒤에 다시 실패한 후속이 있어야만
     "미반영"이라, 정상 흐름(빈 결과 → 실제 답변)은 반영으로 남는다.
+
+    ⚠ 한계: 알림이 **메인 턴 도중**(예고문을 쓰는 요청에 함께) 전달되면 CLI는 후속 턴을 돌리지 않는다. 그 답변이 알림을 반영했는지는
+    내용에 달렸고 시각으로는 가릴 수 없다 — 모델이 알림을 못 본 채 "기다리는 중"으로 답해도 여기서는 참이다(2026-11-10). 그래서 알림은
+    모델이 읽는 형태로 가야 하고(`llm/env.py` `MODEL_CAPABILITIES`), `run()`은 그런 턴의 답변이 예고문 길이면 WARNING을 남긴다.
     """
     return (session.last_answer_at >= session.last_notification_at
             and session.last_answer_at > session.last_unadopted_at)
