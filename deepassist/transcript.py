@@ -198,6 +198,12 @@ async def harvest_from_transcripts(session: Session) -> list[str]:
     ⚠ 블로킹 IO(glob+파일 읽기)는 `asyncio.to_thread`로 offload한다 — 이벤트 루프를 막으면
       **다른 사용자 세션의** 위임 왕복·heartbeat·중지 요청이 함께 멈춘다(서버 불변식).
     실패해도 턴을 깨지 않는다(0건 반환). 다만 **조용히 넘기지는 않는다** — 0건이면 경고.
+
+    ⚠ ③(`<스풀>/subagents/agent-<id>.jsonl`, CLI 2.1.310의 현행 레이아웃)은 **이번 턴의 태스크 id**(`session.turn_task_ids`,
+      `task_started`가 채운다)로 고른다 — 파일 이름의 `<id>`가 CLI `task_id`와 같다(2026-11-10 실측, `.meta.json`의 `toolUseId`도 스폰 호출과 맞음).
+      예전에는 수정 시각(턴 시작 − `_HARVEST_MTIME_SLACK_SECONDS`)으로 골라, 앞 턴이 끝나고 5초 안에 시작한 턴이 **앞 턴의 결과를 이번 턴의
+      산출물로** 내보냈다(실제 VSCode 확인 중 발견: 턴 2의 에이전트 A·B가 무응답으로 잘렸는데 답변에 턴 1의 "SUB-A·SUB-C 결과"). id를 하나도 모르면
+      ③을 건너뛴다 — 시각으로 추정하지 않는다. ⓪(별도 세션 레이아웃)은 아직 시각으로 고른다(같은 위험이 남아 있다 · 현행 CLI에서는 발견 0건).
     """
     main_sid = session.sdk_session_id or ""
     sub_sids = set(session.turn_sdk_session_ids) - {main_sid}
@@ -253,19 +259,22 @@ async def harvest_from_transcripts(session: Session) -> list[str]:
         if out:
             return out, discovered
         sub_paths: list[str] = []
+        task_ids = set(session.turn_task_ids)
+        if not task_ids:
+            logger.info("트랜스크립트 폴백 ③subagents/ 건너뜀 — 이번 턴의 태스크 id(task_started)를 하나도 보지 못했다")
+            return out, discovered
         for d in session.spool_dirs({main_sid}):
-            for path in sorted(glob.glob(os.path.join(glob.escape(d), "subagents", "agent-*.jsonl"))):
-                try:
-                    if os.path.getmtime(path) >= cutoff:
-                        sub_paths.append(path)
-                except OSError:
-                    continue
+            for tid in sorted(task_ids):
+                path = os.path.join(d, "subagents", f"agent-{tid}.jsonl")
+                if os.path.isfile(path):
+                    sub_paths.append(path)
         for path in sub_paths[:_HARVEST_MAX_FILES]:
             try:
                 out.extend(_read_transcript_outputs(path, sidechain_only=True))
             except OSError as e:
                 logger.warning("트랜스크립트 읽기 실패: %s (%s)", path, e)
-        logger.info("트랜스크립트 폴백 ③subagents/ — 파일 %d개 / 산출물 %d건", len(sub_paths), len(out))
+        logger.info("트랜스크립트 폴백 ③subagents/ — 이번 턴 태스크 %d개 / 파일 %d개 / 산출물 %d건",
+                    len(task_ids), len(sub_paths), len(out))
         return out, discovered
 
     try:

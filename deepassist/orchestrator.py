@@ -198,6 +198,19 @@ _LOOP_EXIT_LABELS = {
 _LOOP_EXIT_TRUNCATED = ("drain_budget", "settle_timeout", "steer_timeout")
 
 
+def _subject(word: str) -> str:
+    """주격 조사를 붙인다 — 마지막 글자에 받침이 있으면 "이", 없으면 "가"(한글이 아니면 "이(가)")."""
+    last = word[-1:] or " "
+    if not "가" <= last <= "힣":
+        return f"{word}이(가)"
+    return f"{word}{'이' if (ord(last) - 0xAC00) % 28 else '가'}"
+
+
+def _span(seconds: float) -> str:
+    """사람이 읽는 기간 — 2분 미만은 초로(분으로 반올림하면 "0분"이 된다)."""
+    return f"{seconds:.0f}초" if seconds < 120 else f"{seconds / 60:.0f}분"
+
+
 def _truncation_notice(exit_reason: str, n_agents: int, n_pending: int) -> str | None:
     """예산이 끊은 턴을 사용자에게 알릴 문구. 끊은 턴이 아니면 None.
 
@@ -213,11 +226,11 @@ def _truncation_notice(exit_reason: str, n_agents: int, n_pending: int) -> str |
     left += [f"위임 도구 {n_pending}건"] if n_pending else []
     who = " · ".join(left)
     if exit_reason == "drain_budget":
-        return (f"{who or '에이전트'}이(가) {_DRAIN_BUDGET_SECONDS / 60:.0f}분 동안 아무 진행도 보고하지 않아 "
+        return (f"{_subject(who or '에이전트')} {_span(_DRAIN_BUDGET_SECONDS)} 동안 아무 진행도 보고하지 않아 "
                 f"턴을 끝냈습니다. 그 작업의 결과는 받지 못했습니다 — 필요하면 범위를 나눠 다시 요청하세요.")
     if not who:
         return None
-    return (f"{who}이(가) 끝나지 않은 채 턴을 끝냈습니다({_LOOP_EXIT_LABELS[exit_reason]}). "
+    return (f"{_subject(who)} 끝나지 않은 채 턴을 끝냈습니다({_LOOP_EXIT_LABELS[exit_reason]}). "
             f"그 작업의 결과는 받지 못했습니다 — 필요하면 다시 요청하세요.")
 
 # 백그라운드 태스크 라이프사이클을 실어 오는 `system` 서브타입(SDK 0.2.x는 전용 클래스

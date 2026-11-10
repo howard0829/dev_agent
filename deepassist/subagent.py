@@ -423,6 +423,8 @@ async def note_task_started(session: Session, data: dict) -> None:
         })
     info = session.active_agents[aid]
     info["task_id"] = task_id or info.get("task_id")
+    if task_id:
+        session.turn_task_ids.add(str(task_id))
     info["background"] = bool(data.get("is_backgrounded", True))
     info["missing_since"] = None
     if not info["background"]:

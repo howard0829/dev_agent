@@ -118,6 +118,13 @@ class TestTruncationNotice:
         msg = _truncation_notice("settle_timeout", 2, 0)
         assert msg and "서브에이전트 2개" in msg
 
+    def test_wording_reads_naturally(self, monkeypatch):
+        """실제 VSCode 확인에서 "서브에이전트 2개이(가) 0분 동안"으로 보였다(2026-11-10) — 조사는 받침으로, 짧은 예산은 초로."""
+        assert _truncation_notice("drain_budget", 2, 0).startswith("서브에이전트 2개가 30분 동안")
+        assert _truncation_notice("drain_budget", 0, 1).startswith("위임 도구 1건이 30분 동안")
+        monkeypatch.setattr(orch_mod, "_DRAIN_BUDGET_SECONDS", 20.0)
+        assert "20초 동안" in _truncation_notice("drain_budget", 2, 0)
+
     def test_drain_budget_always_reports(self):
         assert "위임 도구 2건" in _truncation_notice("drain_budget", 0, 2)
         assert _truncation_notice("drain_budget", 0, 0)

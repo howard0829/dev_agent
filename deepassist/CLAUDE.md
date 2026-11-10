@@ -66,6 +66,8 @@
 - `subagent.py`의 라이프사이클 함수는 **관측과 표시만** 한다. 스폰 여부와 종료 시점은 SDK와 모델이 정한다.
 - `subagent.py`의 식별자는 **밑줄 접두사를 유지한다.** 문서, `.env.sample`, 트러블슈팅이 그 이름을 키로 참조한다.
 - 트랜스크립트 폴백이 보강으로 알아낸 서브에이전트 sid는 **회수 대상(`sdk_session_ids`)에도 등록한다.** 빠지면 `release()`를 피해 대화가 서버에 남는다.
+- 폴백 ③(`subagents/agent-<id>.jsonl`)은 **이번 턴의 태스크 id(`Session.turn_task_ids`)로만** 고른다. 수정 시각으로 되돌리지 않는다 — 5초 안에 이어진 턴이 앞 턴의
+  결과를 자기 산출물로 내보냈다(2026-11-10, `tests/test_harvest_turn_scope.py`).
 - 파일 파싱은 스레드에서, 세션 상태 변경은 이벤트 루프에서만 한다.
 
 ### `transcript_sync.py` — 세션 기록을 클라 PC로 복제

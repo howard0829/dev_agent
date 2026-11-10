@@ -140,6 +140,7 @@ class Session:
         self.restored_interrupted: bool = False
         self.change_feedback: dict[str, dict] = {}
         self.turn_sdk_session_ids: set[str] = set()
+        self.turn_task_ids: set[str] = set()
         self.subagent_sdk_session_ids: set[str] = set()
         self._sid_locked: bool = False
         self.modified_files: set[str] = set()
@@ -339,6 +340,7 @@ class Session:
         self.turn_repeat_calls = {}
         self.turn_empty_searches = 0
         self.turn_sdk_session_ids = set()
+        self.turn_task_ids = set()
         self.collected_outputs = []
         self.turn_notifications = 0
         self.last_notification_at = 0.0
