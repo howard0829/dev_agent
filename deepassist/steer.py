@@ -201,8 +201,8 @@ class SteerChannel:
         if self.unsupported:
             return
         self.unsupported = True
-        logger.warning("추가 지시 lifecycle을 받지 못했다(%s) — 이 턴의 추가 지시를 받지 않는다. SDK·CLI 버전을 "
-                       "tools/harness/steer_phase0.py로 다시 잴 것(설계 D11·K1)", why)
+        logger.warning("추가 지시 lifecycle을 받지 못했다(%s) — 이 턴의 추가 지시를 받지 않는다. /api/health의 "
+                       "sdk_version·cli로 실행 SDK·CLI가 requirements.txt 고정 버전인지 확인할 것(설계 D11·K1)", why)
         for item in self.items.values():
             if not item.terminal:
                 self._set(item, "dropped", "unsupported")

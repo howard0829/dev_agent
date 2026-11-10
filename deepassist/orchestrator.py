@@ -424,7 +424,7 @@ def _warn_tool_search(data) -> None:
     if isinstance(tools, list) and "ToolSearch" in tools:
         logger.warning("CLI가 MCP 도구를 지연 로딩한다(init.tools에 ToolSearch) — 첫 요청에 워크스페이스 도구가 "
                        "실리지 않아 모델이 도구 없이 예고만 하고 끝날 수 있다. ENABLE_TOOL_SEARCH=false가 먹지 않았다"
-                       "(CLI 버전 확인 · tools/harness/tool_search_probe.py)")
+                       "(/api/health의 sdk_version·cli로 실행 CLI가 requirements.txt 고정 버전의 동봉 CLI인지 확인)")
 
 
 # 스킬 id 형식 — `<네임스페이스>:<디렉토리 이름>`. deepassist = 운영자 기본 스킬, mine = 사용자 스킬(2단계).
@@ -1315,7 +1315,7 @@ class Orchestrator:
                     continue
                 if session.note_unclassified("block", bname):
                     logger.info("미분류 SDK 블록: %s(type=%s) — §11 관측. 새 타입이면 "
-                                "docs/design/progress-streaming.html §12를 볼 것",
+                                "_translate()의 블록 분기에 추가할지 검토할 것",
                                 bname, getattr(block, "type", None))
             await session.text.message_done()
             return None
