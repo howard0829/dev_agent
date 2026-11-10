@@ -91,12 +91,12 @@
   <h1>기본 스킬 — 운영자가 넣고, 사용자는 <code>/</code>로 고른다</h1>
   <p class="lede">운영자가 서버 폴더에 둔 스킬은 모든 사용자의 채팅 입력창 <code>/</code> 목록에 <b>기본 · 읽기 전용</b>으로
   보인다. 사용자가 고른 메시지 한 번에만 실행된다. 설계: <a href="../design/skills-ui.html">skills-ui.html</a> · 결정:
-  <a href="../adr/0014-skills-plugins-per-turn.html">ADR-0014</a>.</p>
+  <a href="../adr/0014-skills-plugins-per-turn.html">ADR-0014</a> · 한 턴의 흐름: <a href="../concepts/skill-turn-flow.html">개념 문서</a>.</p>
   <div class="meta">
     <span class="tag"><b>서버</b> v1.0.38+</span>
-    <span class="tag"><b>SDK</b> claude-agent-sdk 0.2.160+ (<code>plugins</code> 필드)</span>
+    <span class="tag"><b>SDK</b> <code>requirements.txt</code> 고정본(<code>plugins</code> 필드 필요)</span>
     <span class="tag"><b>재기동</b> 폴더 경로를 바꿀 때만</span>
-    <span class="tag"><b>내 스킬</b> v1.1.0+ · 기본 꺼짐(§7)</span>
+    <span class="tag"><b>내 스킬</b> v1.1.0+ · <code>config.py</code> 기본 꺼짐 · <code>.env.sample</code> 켬(§7)</span>
   </div>
 </header>
 
@@ -108,8 +108,8 @@ skills/
 └── skills/
     └── code-review/         # 디렉토리 이름 = 스킬 이름 = 사용자가 보는 /code-review
         └── SKILL.md</code></pre>
-<p>리포 밖 경로를 쓰면 <code>git pull</code>과 충돌하지 않는다(<code>.env</code>의 <code>DEEPASSIST_SKILLS_DIR</code>, 바꾸면 재기동). 그때 출고 스킬은 실리지 않으니 필요하면 리포 <code>skills/skills/</code>에서 복사한다.</p>
-<p><b>출고 스킬</b> — <code>karpathy-guidelines</code>: <a href="https://github.com/forrestchang/andrej-karpathy-skills">forrestchang/andrej-karpathy-skills</a>(MIT)의 코딩 지침 4원칙. 본문은 원문 그대로이고 frontmatter(한국어 설명·<code>disable-model-invocation: true</code>)와 끝의 <code>$ARGUMENTS</code> 절만 붙였다 — 원문을 갱신할 때 이 둘을 유지한다. 사용자는 <code>/karpathy-guidelines</code>로 고른다.</p>
+<p>리포 밖 경로를 쓰면 <code>git pull</code>과 충돌하지 않는다. <code>.env</code>의 <code>DEEPASSIST_SKILLS_DIR</code>로 정하고, 바꾸면 재기동한다(빈 값도 미설정으로 보아 리포 <code>skills/</code>를 쓴다). 리포 밖 경로에는 출고 스킬이 실리지 않으므로 필요하면 리포 <code>skills/skills/</code>에서 복사한다.</p>
+<p><b>출고 스킬</b> — <code>karpathy-guidelines</code>: <a href="https://github.com/forrestchang/andrej-karpathy-skills">forrestchang/andrej-karpathy-skills</a>(MIT)의 코딩 지침 4원칙이다. 본문은 원문 그대로이고 frontmatter(한국어 설명·<code>disable-model-invocation: true</code>)와 끝의 <code>$ARGUMENTS</code> 절만 붙였다. 원문을 갱신할 때 이 둘을 유지한다. 사용자는 <code>/karpathy-guidelines</code>로 고른다.</p>
 
 <h2>2. SKILL.md 작성 규칙</h2>
 <pre><code>---
@@ -138,49 +138,51 @@ disable-model-invocation: true
 </table>
 
 <h2>3. 배포 전 점검</h2>
-<pre><code>python -m deepassist.skills check            # .env의 DEEPASSIST_SKILLS_DIR
+<pre><code>python -m deepassist.skills check            # DEEPASSIST_SKILLS_DIR (config.SKILLS_DIR)
 python -m deepassist.skills check /path/to/skills</code></pre>
-<p>스킬마다 <code>/deepassist:&lt;이름&gt;</code> · 인자 힌트 · 설명을 출력하고, 아래 등급으로 문제를 알린다. <b>오류가 있으면 종료 코드 1</b> — 그 스킬은 목록에서 빠진다(나머지는 실린다). SDK 없이 돈다.</p>
+<p>리포 루트에서 실행한다. SDK 없이 돈다. 스킬마다 <code>/deepassist:&lt;이름&gt;</code> · 인자 힌트 · 설명을 출력하고, 아래 등급으로 문제를 알린다.
+종료 코드는 오류가 있으면 1, 없으면 0이다. 폴더가 없으면 "기본 스킬 0개"를 출력하고 0으로 끝난다. 오류인 스킬은 목록에서 빠지고 나머지는 실린다.</p>
 <table>
   <thead><tr><th>등급</th><th>조건</th></tr></thead>
   <tbody>
-    <tr><td>오류(제외)</td><td>frontmatter 파싱 실패 · 이름 규칙 위반 · 디렉토리 이름과 <code>name</code> 불일치 · <code>SKILL.md</code> 없음 · <code>plugin.json</code> 없음/이름이 <code>deepassist</code>가 아님(이 경우 스킬 전부 꺼짐)</td></tr>
-    <tr><td>경고</td><td><code>description</code> 없음 · 200자 초과 · 본문 64KB 초과 · <code>disable-model-invocation</code> 없음 · 꺼진 내장 도구 · <code>context: fork</code>인데 서브에이전트 꺼짐 · <code>model</code> 지정 · 동반 파일</td></tr>
+    <tr><td>오류(제외)</td><td>frontmatter 파싱 실패 · 이름 규칙 위반 · 디렉토리 이름과 <code>name</code> 불일치 · <code>SKILL.md</code> 없음·읽기 실패 · <code>skills/</code> 나열 실패 · <code>plugin.json</code> 없음/이름이 <code>deepassist</code>가 아님(이 경우 스킬 전부 꺼짐)</td></tr>
+    <tr><td>경고</td><td><code>description</code> 없음 · 200자 초과(잘린다) · <code>SKILL.md</code> 64KB 초과 · <code>disable-model-invocation</code> 없음 · <code>allowed-tools</code>의 꺼진 내장 도구 · <code>context: fork</code>인데 <code>DEEPASSIST_ALLOW_SUBAGENTS=0</code> · <code>model</code> 지정 · 동반 파일 · 스킬 200개 초과(나머지는 읽지 않는다)</td></tr>
   </tbody>
 </table>
 
 <h2>4. 반영과 확인</h2>
 <ul class="chk">
   <li>폴더에 넣고 고치고 지운다 — <b>재기동 불필요</b>. 서버는 접속마다 폴더의 변경 시각을 보고 다시 읽는다.</li>
-  <li>이미 붙어 있는 사용자는 <b>다음 접속</b>(재연결 · 새 창 · 새로고침)부터 본다(대화 목록의 대화 전환도 재접속이지만 v1.1.0에서는 그 UI를 꺼 두었다). 그 전에 지워진 스킬을 고르면
-  “서버에 없는 스킬입니다”가 정직하게 뜬다.</li>
-  <li>기동 로그(INFO): <code>기본 스킬 N개 (경로) · 경고 W · 오류 E</code>. 오류는 WARNING으로 스킬마다 한 줄.</li>
+  <li>이미 붙어 있는 사용자는 <b>다음 접속</b>(재연결 · 새 창 · 새로고침)부터 본다. 대화 목록의 대화 전환도 재접속이지만 그 UI는 꺼져 있다(<code>CONVERSATION_LIST_ENABLED</code>).
+  그 전에 지워진 스킬을 고르면 “서버에 없는 스킬입니다”가 뜬다.</li>
+  <li>기동 로그(INFO): <code>기본 스킬 N개 (경로) · 경고 W · 오류 E · 내 스킬 켬 (경로)</code> 또는 <code>… · 내 스킬 꺼짐 (이유)</code>.
+  오류는 스캔할 때마다 스킬마다 WARNING 한 줄(<code>기본 스킬 오류 — …</code>)로 남는다. 기본 로그 레벨(WARNING)에서는 INFO 요약이 보이지 않는다.</li>
   <li><code>GET /api/health</code>의 <code>skills</code>: <code>enabled</code> · <code>plugins_supported</code> · <code>dir</code> ·
-  <code>default_count</code> · <code>plugin_ok</code> · <code>warnings</code> · <code>errors</code>(본문은 싣지 않는다).</li>
-  <li>턴마다 서버 로그(INFO) <code>CLI init — CLI … · 스킬 …</code>: 그 턴에 CLI가 실제로 로드한 스킬. 스킬 턴이면
-  <code>deepassist:&lt;이름&gt;</code>이 보여야 한다 — 안 보이면 WARNING “고른 스킬 …를 CLI가 로드하지 않았다”.</li>
+  <code>default_count</code> · <code>plugin_ok</code> · <code>warnings</code>(개수) · <code>errors</code>(앞 10개) · 내 스킬 필드(§7). 본문은 싣지 않는다.</li>
+  <li>턴마다 서버 로그(INFO) <code>CLI init — CLI &lt;버전&gt; · 스킬 N개 […] · 슬래시 명령 … · 플러그인 …</code>: 그 턴에 CLI가 실제로 로드한 스킬이다. 스킬 턴이면
+  <code>deepassist:&lt;이름&gt;</code>이 보여야 한다. 없으면 WARNING “고른 스킬 …를 CLI가 로드하지 않았다”가 남는다.</li>
 </ul>
 
 <h2>5. 문제 해결</h2>
 <table>
   <thead><tr><th>증상</th><th>먼저 볼 곳</th></tr></thead>
   <tbody>
-    <tr><td><code>/</code>를 쳐도 아무것도 안 나온다</td><td><code>/api/health</code>의 <code>skills.default_count</code> · <code>plugin_ok</code> · <code>enabled</code>. <code>plugins_supported=false</code>면 SDK가 오래됐다(<code>requirements.txt</code>의 고정 버전으로 다시 설치)</td></tr>
+    <tr><td><code>/</code>를 쳐도 아무것도 안 나온다</td><td><code>/api/health</code>의 <code>skills.default_count</code> · <code>plugin_ok</code> · <code>enabled</code>. <code>plugins_supported=false</code>면 설치된 SDK에 <code>plugins</code>가 없다(<code>requirements.txt</code>의 고정 버전으로 다시 설치). <code>DEEPASSIST_SKILLS=</code>(빈 값)이어도 <code>enabled=false</code>다</td></tr>
     <tr><td>목록에는 있는데 고르면 “서버에 없는 스킬”</td><td>사용자가 붙은 뒤 폴더를 바꿨다 — 다시 연결하면 맞춰진다</td></tr>
     <tr><td>스킬을 골랐는데 모델이 일반 질문처럼 답한다</td><td>서버 로그의 “고른 스킬 …를 CLI가 로드하지 않았다” WARNING · <code>python -m deepassist.skills check</code></td></tr>
-    <tr><td>SDK를 올린 뒤 의심스럽다</td><td><code>python tools/harness/skills_phase0.py</code> — V2(설정 파일 누수)가 FAIL이면 스킬 기능을 쓰지 말고 알릴 것</td></tr>
+    <tr><td>SDK를 올린 뒤 의심스럽다</td><td><code>python tools/harness/skills_phase0.py</code>. V2(설정 파일 누수)가 FAIL이면 스킬 기능을 쓰지 말고 알린다</td></tr>
   </tbody>
 </table>
 
 <div class="box note">
-  <p><b>CLI 내장 스킬과의 관계</b> — CLI에는 내장 스킬(<code>code-review</code> 등 16개, CLI 2.1.294)이 있고 지금도 모델에게
-  보인다. 이 기능은 그 상태를 바꾸지 않으며 <code>/</code> 목록에도 보이지 않는다. 줄이려면 <code>DEEPASSIST_SKILLS</code>를
-  목록형으로 바꾸는데, 그러면 기본 스킬 목록도 같은 목록으로 걸러진다(<code>.env.sample</code> 주석).</p>
+  <p><b>CLI 내장 스킬과의 관계</b> — CLI에는 내장 스킬(<code>code-review</code> 등, CLI 2.1.294 실측 16개)이 있고 지금도 모델에게
+  보인다. 이 기능은 그 상태를 바꾸지 않으며 내장 스킬은 <code>/</code> 목록에도 보이지 않는다. 줄이려면 <code>DEEPASSIST_SKILLS</code>를
+  목록형(<code>a,b</code>)으로 바꾼다. 그러면 기본 스킬 목록도 같은 목록(id <code>deepassist:a</code> 또는 이름 <code>a</code>)으로 걸러진다.</p>
 </div>
 
 <h2>6. 끄기</h2>
-<p>폴더의 스킬을 지우면 사용자에게는 0개다(입력창은 종전과 같다). <code>DEEPASSIST_SKILLS=</code>(빈 값)는 스킬 턴 자체를
-거절하지만 CLI 내장 스킬의 노출도 바꾸므로 권하지 않는다.</p>
+<p>폴더의 스킬을 지우면 사용자에게는 0개다(입력창은 종전과 같다). <code>DEEPASSIST_SKILLS=</code>(빈 값)는 스킬 기능을 끄고 스킬 턴을
+“이 서버에서는 스킬 기능이 꺼져 있습니다.”로 거절한다. 다만 SDK <code>skills</code> 옵션이 빈 목록이 되어 CLI 내장 스킬의 노출도 바뀌므로 권하지 않는다.</p>
 
 <h2>7. 내 스킬(사용자 PC의 스킬) 켜기 — 서버 v1.1.0+</h2>
 <p>사용자는 설정 패널의 Skills 섹션(또는 명령 팔레트 “DeepAssist: 새 스킬 만들기”)에서 자기 PC의 폴더
@@ -190,29 +192,32 @@ python -m deepassist.skills check /path/to/skills</code></pre>
   <thead><tr><th>할 일</th><th>방법</th><th>비고</th></tr></thead>
   <tbody>
     <tr><td>켜기</td><td><code>.env</code>의 <code>DEEPASSIST_SESSION_SKILLS_ROOT</code>에 <b>전용 빈 폴더</b>(예: <code>~/.deepassist/session-skills</code>) → 재기동</td>
-      <td>비면 꺼짐(기본). 홈·<code>AGENT_CWD</code>·기본 스킬 폴더·<code>~/.claude</code>·<code>/</code>나 그 상위를 가리키면 기동 때 WARNING과 함께 꺼진다 — 연결이 끝날 때 그 아래를 지우기 때문이다</td></tr>
+      <td>비면 꺼진다. <code>config.py</code> 기본은 빈 값(꺼짐)이고, <code>.env.sample</code>은 <code>~/.deepassist/session-skills</code>(켬)다.
+      홈·<code>AGENT_CWD</code>·기본 스킬 폴더·<code>~/.claude</code>·<code>/</code>와 같거나 그 상위, 또는 기본 스킬 폴더 안을 가리키면 기동 때 WARNING과 함께 꺼진다.
+      연결이 끝날 때 그 아래를 지우기 때문이다(<code>skills.user_root_problem</code>)</td></tr>
     <tr><td>상한</td><td><code>DEEPASSIST_USER_SKILL_MAX_BYTES</code>(기본 65536) · <code>DEEPASSIST_USER_SKILL_MAX_COUNT</code>(기본 50)</td>
-      <td>넘는 스킬은 거부되고 사유가 사용자 패널에 보인다. 개수 × 크기가 WS 수신 상한을 넘으면 기동 때 ERROR와 함께 크기 상한을 낮춘다</td></tr>
+      <td>넘는 스킬은 거부되고 사유가 사용자 패널에 보인다. 개수 × 크기 × 2 + 64KB가 WS 수신 상한(<code>DEEPASSIST_WS_MAX_SIZE</code>)을 넘으면 기동 때 ERROR와 함께 크기 상한을 낮춘다</td></tr>
     <tr><td>확인</td><td>기동 로그 <code>… · 내 스킬 켬 (경로)</code> · <code>/api/health</code>의 <code>skills.user_skills</code> · <code>user_root</code> ·
       <code>user_skills_off_reason</code>(꺼졌으면 이유 — 빈 노브 · 위험한 루트 · 루트 준비 실패 · 스킬 기능 꺼짐)</td>
       <td>동기화마다 INFO <code>내 스킬 동기화 v&lt;n&gt; — 통과 N · 거부 M (세션 …)</code></td></tr>
     <tr><td>안 보일 때</td><td>사용자 <code>/</code> 목록에 기본 스킬만 나온다 → <code>/api/health</code>의 <code>skills.user_skills</code>가 <code>false</code>면 <code>user_skills_off_reason</code>을 본다.
-      <code>.env</code>를 고친 뒤 재기동했는지 · <code>version</code>이 1.1.0 이상인지도</td>
-      <td>⚠ 이 루트는 서버의 임시 사본 자리다 — 사용자 패널에 보이는 “내 스킬” 폴더(사용자 PC의 <code>~/.deepassist/skills</code>)와 다른 폴더다</td></tr>
-    <tr><td>정리</td><td>자동 — 연결이 끝나면 그 연결의 사본을 지운다. 비정상 종료로 남은 것은 다음 기동이 지운다</td>
-      <td>같은 루트를 두 인스턴스가 쓰면 잠금을 쥔 쪽만 정리한다(다른 쪽은 WARNING) — 인스턴스마다 루트를 따로 둘 것</td></tr>
+      <code>.env</code>를 고친 뒤 재기동했는지, <code>version</code>이 1.1.0 이상인지도 본다. 사용자는 다시 접속해야 내 스킬을 본다</td>
+      <td>⚠ 이 루트는 서버의 임시 사본 자리다. 사용자 패널에 보이는 “내 스킬” 폴더(사용자 PC의 <code>gtas.skillsDir</code>, 기본 <code>~/.deepassist/skills</code>)와 다른 폴더다</td></tr>
+    <tr><td>정리</td><td>자동이다. 연결이 끝나면 그 연결의 사본을 지운다. 비정상 종료로 남은 것은 다음 기동이 지운다</td>
+      <td>같은 루트를 두 인스턴스가 쓰면 루트 잠금을 쥔 쪽만 정리하고 다른 쪽은 WARNING을 남긴다. 인스턴스마다 루트를 따로 둔다</td></tr>
   </tbody>
 </table>
-<h2>8. 사내 스킬 마켓 링크 — 서버·클라 v1.2.8+</h2>
-<p><code>.env</code>의 <code>DEEPASSIST_SKILL_MARKET_URL</code>에 http(s) 주소를 넣고 재기동하면, 사용자 설정 패널의 <b>Skills</b> 제목 바로 아래에
-<code>Skill market: &lt;주소&gt;</code> 줄이 보이고 누르면 사용자 PC의 기본 브라우저로 열린다(다음 접속부터). 비면 줄을 그리지 않는다.
-http(s) 절대 주소가 아니면 기동 로그 ERROR와 함께 무시한다. 와이어는 <code>session_init.config.skill_market_url</code>(값이 있을 때만).</p>
 <div class="box warn">
   <p><b>사용자 스킬이 할 수 없는 것</b> — frontmatter는 <code>name</code> · <code>description</code> · <code>argument-hint</code> ·
-  <code>disable-model-invocation</code> · <code>user-invocable</code>만 허용한다. <code>model</code> · <code>context: fork</code> ·
-  <code>allowed-tools</code> 같은 키가 있으면 그 스킬은 거부된다(사용자 파일 한 줄로 모델 전환·서브에이전트·도구 사전 승인이 열리지
-  않게). 같은 폴더의 다른 파일은 서버로 가지 않는다 — SKILL.md 하나만 동기화된다.</p>
+  <code>disable-model-invocation</code> · <code>user-invocable</code>만 허용한다(<code>skills.USER_FM_KEYS</code>). <code>model</code> · <code>context</code> ·
+  <code>allowed-tools</code> 같은 키가 있으면 그 스킬은 거부된다. 사용자 파일 한 줄로 모델 전환·서브에이전트·도구 사전 승인이 열리지
+  않게 하기 위해서다. 같은 폴더의 다른 파일은 서버로 가지 않고 <code>SKILL.md</code> 하나만 동기화된다.</p>
 </div>
+
+<h2>8. 사내 스킬 마켓 링크 — 서버·클라 v1.2.8+</h2>
+<p><code>.env</code>의 <code>DEEPASSIST_SKILL_MARKET_URL</code>에 http(s) 주소를 넣고 재기동하면, 사용자 설정 패널의 <b>Skills</b> 제목 바로 아래에
+<code>Skill market: &lt;주소&gt;</code> 줄이 보인다. 누르면 사용자 PC의 기본 브라우저로 열린다(다음 접속부터). 비면 줄을 그리지 않는다.
+http(s) 절대 주소가 아니면 기동 로그 ERROR와 함께 무시한다. 와이어는 <code>session_init.config.skill_market_url</code>이고 값이 있을 때만 싣는다.</p>
 
 </div>
 </body>

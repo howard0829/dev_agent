@@ -88,16 +88,13 @@ else:
 </div>
 
 <div class="box warn">
-  <b>정정(2026-09-16): 회수 도구의 승인 유지와 현행 CLI의 산출물 전달 경로</b>
-  <p>위 목록의 <code>TaskList</code>와 <code>TaskOutput</code>은 한때 식별자를 몰라도 자기 작업을 열거하고 읽는
-  회수 경로의 중심이었다(2026-07-30). 그러나 현행 CLI(2.1.272 실측)에서 이 도구들은 작업 보드용이라
-  서브에이전트를 조회하지 못하며, 완료된 서브에이전트를 조회해도 <code>No tasks found</code>가 돌아온다.</p>
-  <p>산출물은 완료 notification(<code>task_notification</code>)으로 전달된다(3절). 에이전트에 주는 지침(<code>prompts.py</code>)에는
-  <code>TaskList</code>와 <code>TaskOutput</code>으로 조회를 시도하지 말라는, 종전과 정반대의 내용이 적혀 있다.
+  <b>현행 CLI에서 회수 도구가 하는 일</b>
+  <p>현행 CLI(2.1.272 실측)에서 <code>TaskList</code>와 <code>TaskOutput</code>은 작업 보드용이라 서브에이전트를 조회하지 못한다.
+  완료된 서브에이전트를 조회해도 <code>No tasks found</code>가 돌아온다. 산출물은 완료 notification(<code>task_notification</code>)으로 전달된다(3절).
+  그래서 에이전트 지침(<code>prompts.py</code>)은 이 도구들로 서브에이전트를 조회하지 말라고 적는다.
   승인 목록은 구 버전 CLI(동기 실행)와 이름 변형에 대비하여 그대로 두며, 없는 이름은 아무 영향을 주지 않는다.</p>
-  <p>시사점은 하나이다. harness가 모델에 주는 도구 설명(“완료되면 알림이 온다”)과 DeepAssist의 프롬프트(“<code>TaskOutput</code>으로 회수하라”)가
-  상충하면 프롬프트는 지켜지지 않는다. 프롬프트는 harness의 실제 동작과 일치해야 한다.
-  <code>subagent.py</code>에 남은 “<code>TaskList</code>가 핵심이다”라는 주석은 당시의 기록이다. 코드 주석도 시간이 지나면 현행 동작과 어긋난다
+  <p>이전에는 프롬프트가 “<code>TaskOutput</code>으로 회수하라”고 지시했지만, harness의 도구 설명(“완료되면 알림이 온다”)과 상충해 지켜지지 않았다.
+  프롬프트는 harness의 실제 동작과 일치해야 한다. <code>subagent.py</code>에 남은 “<code>TaskList</code>가 핵심이다”라는 주석은 2026-07-30 당시의 기록이다
   (4편에서 든 “6개” 주석 사례와 같은 유형이다).</p>
 </div>
 
@@ -107,18 +104,25 @@ else:
 
 <div class="step">
   <span class="where">deepassist/subagent.py <span class="sym">· begin_subagent</span>(발췌)</span>
-<pre><code>async def begin_subagent(session, block):
+<pre><code>async def begin_subagent(session: Session, block) -&gt; None:
+    …
     aid = getattr(block, "id", None) or getattr(block, "tool_use_id", None)
     if not aid:
+        …
         return
     if aid in session.active_agents:
         return                                  # 멱등 — 같은 걸 두 번 세지 않는다
+    …
     label = subagent_label(block)
+    inp = getattr(block, "input", None) or {}
+    requested_bg = inp.get("run_in_background", "(생략)") if isinstance(inp, dict) else "(?)"
     session.active_agents[aid] = {"name": label, "start": time.monotonic(),
                                   "tool_count": 0, "background": False, "acked": False,
                                   "task_id": None, "missing_since": None,
                                   "terminal_seen_at": None, "terminal_status": None}
+    …
     session.turn_agents_spawned += 1
+    …
     await session.send(MT.AGENT_ACTIVITY, {
         "event": "start", "agent_id": aid, "name": label,
         "status": "running", "detail": detail,
@@ -129,6 +133,7 @@ else:
     <p>초기값이 <code>None</code>인 네 필드는 3절에서 쓰인다. <code>task_id</code>에는 CLI가 통보하는 task 식별자가 연결되고,
     <code>missing_since</code>는 실행 중 task 목록에서 이 항목이 사라진 시점, <code>terminal_seen_at</code>·<code>terminal_status</code>는
     종료 상태의 <code>task_updated</code>를 본 시점과 그 상태이다. 뒤의 셋이 notification이 누락된 서브에이전트를 정리하는 근거가 된다.</p>
+    <p><code>requested_bg</code>는 모델이 보낸 <code>run_in_background</code> 인자를 로그에 남기기 위한 값이다(4절 끝 상자).</p>
     <p><code>AGENT_ACTIVITY</code> 메시지는 화면으로 가서 “실행 중인 에이전트” 패널에 표시된다(8편).</p>
   </div>
   <div class="box gram">
@@ -158,13 +163,13 @@ else:
         → AI가 알림을 읽고 답을 이어 쓴다 → ResultMessage가 **하나 더** 온다</code></pre>
 
 <div class="box risk">
-  <b>위 그림으로 정정된 판단: 프로세스 선종료에 따른 notification 경로의 소멸</b>
+  <b>프로세스를 먼저 닫으면 notification 경로가 사라진다</b>
   <p>notification은 같은 프로세스 안에서만 메인 에이전트에 닿는다. 첫 번째 최종 응답(<code>ResultMessage</code>)을 받자마자 SDK를 끝내면
   이 경로 전체가 사라진다. 다음 turn에서 <code>resume</code>으로 세션을 이어도 CLI는 그 서브에이전트를
   “이전 세션이 끝나기 전에 못 마쳤음(<code>stopped</code>)”으로만 알고, 메인 에이전트는 “아직 실행 중이라 알림을 기다리겠습니다”를
   무기한 반복한다. 사용자가 신고한 문장 그대로이다.</p>
-  <p>이 저장소는 2026-07-30에 최종 응답 이후에는 결과가 전달될 경로가 없다고 결론짓고 서브에이전트 대기를 폐지하였다.
-  근거는 첫 번째 결과에서 입력을 닫던 구 버전 SDK의 동작이었다. 현행 SDK는 진행 중인 작업이 없어질 때까지 입력을 열어 둔다.
+  <p>이전에는(2026-07-30) 최종 응답 이후에는 결과가 전달될 경로가 없다고 보고 서브에이전트 대기를 폐지했고, 2026-09-16에 위 실측으로 되살렸다.
+  폐지의 근거는 첫 번째 결과에서 입력을 닫던 구 버전 SDK의 동작이었다. 현행 SDK는 진행 중인 작업이 없어질 때까지 입력을 열어 둔다.
   대기할 경로가 없다는 판정은 SDK 버전에 종속된 것이었다.</p>
 </div>
 
@@ -190,12 +195,15 @@ subtype = getattr(msg, "subtype", None)
 if subtype in _TASK_EVENT_SUBTYPES:
     data = getattr(msg, "data", None)
     if not isinstance(data, dict):                 # 전용 클래스가 data를 안 주는 SDK 대비
-        data = {k: getattr(msg, k, None) for k in ("task_id", "tool_use_id", "status", "summary", …)}
+        data = {k: getattr(msg, k, None)
+                for k in ("task_id", "tool_use_id", "status", "summary", "description", …)}
     if subtype == "task_started":
         await note_task_started(session, data)
     elif subtype == "task_progress":
         await note_task_progress(session, data)
-    elif subtype in ("task_notification", "task_updated"):
+    elif subtype == "task_notification":
+        await note_task_terminal(session, data, source=subtype)
+    elif subtype == "task_updated":
         await note_task_terminal(session, data, source=subtype)
     elif subtype == "background_tasks_changed":
         note_background_tasks(session, data)
@@ -213,38 +221,55 @@ if subtype in _TASK_EVENT_SUBTYPES:
   <span class="where">deepassist/subagent.py <span class="sym">· note_task_started · note_task_terminal</span>(개요)</span>
 <pre><code>_BG_TASK_TERMINAL = {"completed": "done", "failed": "error", "stopped": "stopped", "killed": "stopped"}
 
-async def note_task_started(session, data):
-    aid = _find_agent(session, tool_use_id=data.get("tool_use_id"))
+async def note_task_started(session: Session, data: dict) -&gt; None:
+    …
+    tuid = data.get("tool_use_id")
+    task_id = data.get("task_id")
+    aid = _find_agent(session, tool_use_id=tuid)
+    …
     if aid is None:                                     # 스폰을 못 본 번호 = SendMessage로 재개한 팀원
-        …  session.active_agents[aid] = {…, "task_id": task_id, "background": True, …}
-    info["task_id"] = data.get("task_id")               # 도구 호출 번호 ↔ 작업 번호
+        …
+        aid = str(tuid)
+        …
+        session.active_agents[aid] = {…, "background": True, "acked": True, "task_id": task_id, …}
+        …
+    info = session.active_agents[aid]
+    info["task_id"] = task_id or info.get("task_id")    # 도구 호출 번호 ↔ 작업 번호
+    info["background"] = bool(data.get("is_backgrounded", True))
+    …
 
-async def note_task_terminal(session, data, *, source):
+async def note_task_terminal(session: Session, data: dict, *, source: str) -&gt; None:
+    …
     if source == "task_updated":
-        status = data.get("status") or (data.get("patch") or {}).get("status")
+        patch = data.get("patch") if isinstance(data.get("patch"), dict) else {}
+        status = data.get("status") or patch.get("status")
         if str(status) not in _BG_TASK_TERMINAL:
             return                                      # 진행 중 상태 변경 — 관심 없음
-        info["terminal_seen_at"] = time.monotonic()     # 요약이 없다 — notification을 유예만큼 기다린다
+        …
+        if info.get("terminal_seen_at") is None:
+            info["terminal_seen_at"] = time.monotonic()   # 요약이 없다 — notification을 유예만큼 기다린다
+            info["terminal_status"] = str(status)
+            …
         return                                          # (안 오면 reconcile_missing_agents가 incomplete로 마감)
-    aid = _find_agent(session, tool_use_id=…, task_id=…)
+    status = data.get("status")
+    aid = _find_agent(session, tool_use_id=data.get("tool_use_id"), task_id=data.get("task_id"))
     if aid is None:
-        logger.info("추적 밖 태스크 종료 알림: …")           # 지난 턴 팀원의 사후 통지 등
+        logger.info("추적 밖 태스크 종료 알림: task=%s status=%s — %s", …)   # 지난 턴 팀원의 사후 통지 등
         return
-    await end_subagent(session, aid, notified=str(data.get("status")),
+    await end_subagent(session, aid, notified=str(status or ""),
                        summary=str(data.get("summary") or ""))</code></pre>
   <div class="say">
     <p>식별자는 둘이다. DeepAssist가 활성 목록의 키로 쓰는 도구 호출 식별자(<code>tool_use_id</code>)와 CLI가 붙이는
     task 식별자(<code>task_id</code>). <code>task_started</code>가 둘을 연결하고, 이후의 notification은 어느 식별자로 오든
     <code>_find_agent</code>가 항목을 찾는다.</p>
     <p>모르는 식별자로 <code>task_started</code>가 오면 새 서브에이전트로 등록한다. 메인 에이전트가 <code>SendMessage</code>로 이전 turn의 서브에이전트를
-    resume한 경우이다. 등록하지 않으면 종료 gate(5절)가 이 서브에이전트를 모른 채 풀린다. 2026-11-09 이전에는 gate 해제가 곧 CLI 종료라 resume된 서브에이전트가 다시 중단되었다.
-    지금은 SDK가 CLI의 실행 종료를 기다리므로 작업은 끝까지 돌지만, 그 완료 notification은 추적 밖으로 처리되어 화면 카드와 서버 수집분에서 빠진다.</p>
+    resume한 경우이다. 등록하지 않으면 종료 gate(5절)가 이 서브에이전트를 모르고, 그 완료 notification은 “추적 밖”으로 처리되어 화면 카드와 서버 수집분에서 빠진다.
+    <code>is_backgrounded: false</code>인 foreground task도 이 이벤트가 오는데, 그때는 spawn ack를 알리지 않는다(완료는 도구 결과로 온다).</p>
     <p><code>task_updated</code>는 즉시 마감하지 않는다. 이 이벤트에는 상태만 있고 요약이 없고, 실측된 순서가 <code>updated → notification</code>(0.1초 간격)이라
     이 시점에 마감하면 직후에 오는 산출물이 버려진다. 그렇다고 영원히 기다리지도 않는다. 종료 상태의 <code>updated</code>를 보면
     <code>terminal_seen_at</code>을 적고, grace(<code>_BG_RECONCILE_GRACE_SECONDS</code>) 안에 notification이 오지 않으면
-    <code>reconcile_missing_agents</code>가 <code>incomplete</code>로 마감한다. 2026-10-05 검증 이전에는 이 경로가 아래의 목록 대조에만 의존하여,
-    notification과 목록 변화가 모두 누락되면 drain 무활동 예산(1800초)까지 turn이 열려 있었다. SDK CHANGELOG 0.2.101은
-    "notification 없이 <code>task_updated</code>로 끝나는 경우"를 알려진 경로로 적는다.</p>
+    <code>reconcile_missing_agents</code>가 <code>incomplete</code>로 마감한다. 아래의 목록 대조와는 독립된 근거이다.
+    SDK CHANGELOG 0.2.101은 “notification 없이 <code>task_updated</code>로 끝나는 경우”를 알려진 경로로 적는다.</p>
   </div>
 </div>
 
@@ -252,16 +277,24 @@ async def note_task_terminal(session, data, *, source):
   <b>notification이 누락된 서브에이전트: 목록 대조와 grace 후 정리</b>
   <pre><code>_BG_RECONCILE_GRACE_SECONDS = 5.0
 
-def note_background_tasks(session, data):          # background_tasks_changed
-    live = {t["task_id"] for t in data["tasks"]}
-    for info in session.active_agents.values():
-        if info["task_id"] in live:
-            info["missing_since"] = None
-        elif info["missing_since"] is None:
-            info["missing_since"] = time.monotonic()      # 사라진 시각만 적어 둔다
-
-async def reconcile_missing_agents(session):        # _end_gate가 폴링마다 부른다
+def note_background_tasks(session: Session, data: dict) -&gt; None:   # background_tasks_changed
+    …
+    live = {t.get("task_id") for t in tasks if isinstance(t, dict) and t.get("task_id")}
+    session.bg_live_tasks = live
     now = time.monotonic()
+    for info in session.active_agents.values():
+        tid = info.get("task_id")
+        if tid is None:
+            continue
+        if tid in live:
+            info["missing_since"] = None
+        elif info.get("missing_since") is None:
+            info["missing_since"] = now                   # 사라진 시각만 적어 둔다
+
+async def reconcile_missing_agents(session: Session) -&gt; int:      # _end_gate가 폴링마다 부른다
+    …
+    now = time.monotonic()
+    ended = 0
     for aid, info in list(session.active_agents.items()):
         ms = info.get("missing_since")
         ts = info.get("terminal_seen_at")
@@ -272,14 +305,16 @@ async def reconcile_missing_agents(session):        # _end_gate가 폴링마다 
                       f"{_BG_RECONCILE_GRACE_SECONDS:.0f}s 안에 완료 알림 없음")
         else:
             continue
-        await end_subagent(session, aid, incomplete=True, reason=reason)</code></pre>
+        await end_subagent(session, aid, incomplete=True, reason=reason)
+        ended += 1
+    return ended</code></pre>
   <p><code>background_tasks_changed</code>는 실행 중인 task 전체의 목록이다(개별 사건이 아니라 현재 상태 전체를 알리는 신호이다).
   활성 목록에는 있는데 이 목록에서 사라진 항목은 notification이 누락된 것으로 본다. 즉시 마감하지는 않는다. 실측된 순서가
   <code>changed → notification</code>이라 즉시 마감하면 notification에 든 요약(산출물)을 놓친다. 사라진 시각만 적어 두고
   5초 grace 뒤에 미완으로 정리한다.</p>
   <p>마감 근거는 둘이며 서로 독립이다. live 목록에서 빠진 시각(<code>missing_since</code>)과 종료 상태의 <code>task_updated</code>를 본 시각(<code>terminal_seen_at</code>).
   live 목록이 그 task를 다시 보여 <code>missing_since</code>가 지워져도 종료 상태의 <code>updated</code>는 되돌아가지 않는다.
-  이 처리가 없으면 notification이 끝내 오지 않는 비정상 경우에 turn이 닫히지 않는다.</p>
+  이 처리가 없으면 notification이 끝내 오지 않는 비정상 경우에 gate가 <code>agents</code>에 머물러 drain 예산(1800초)까지 turn이 열려 있다.</p>
 </div>
 
 <h2>4. ack와 완료의 구분: 세 가지 종료 신호</h2>
@@ -296,12 +331,16 @@ async def reconcile_missing_agents(session):        # _end_gate가 폴링마다 
   <span class="where">deepassist/subagent.py <span class="sym">· end_subagent</span>(판정 부분)</span>
 <pre><code>_SUBAGENT_ACK_SECONDS = 1.0
 
-def is_background_ack(info, result_block, dur):          # 셋 중 하나면 ack
-    if is_error: return False
-    if info.get("task_id") and info.get("background"): return True   # ① task_started가 백그라운드로 묶었다
-    if text.startswith(_BG_ACK_PREFIXES):                             # ② CLI 고유 접두("async agent launched")로 시작하거나
-        return True
-    if len(text) &lt;= _BG_ACK_MAX_CHARS and any(h in text for h in _BG_ACK_HINTS):
+def is_background_ack(info: dict, result_block, dur: float) -&gt; bool:   # 셋 중 하나면 ack
+    …
+    if result_block is None or bool(getattr(result_block, "is_error", False)):
+        return False
+    if info.get("task_id") and info.get("background"):
+        return True                                                   # ① task_started가 백그라운드로 묶었다
+    text = _stringify_tool_result(getattr(result_block, "content", None)).lower()
+    if text.startswith(_BG_ACK_PREFIXES):
+        return True                                                   # ② CLI 고유 접두("async agent launched")로 시작하거나
+    if text and len(text) &lt;= _BG_ACK_MAX_CHARS and any(h in text for h in _BG_ACK_HINTS):
         return True                                                   #    짧고 CLI의 spawn 확인 문구를 담았다
     return dur &lt; _SUBAGENT_ACK_SECONDS                                # ③ 소요시간(옛 CLI용 폴백)
 
@@ -321,7 +360,8 @@ else:                                                     # ① 도구 결과 / 
     <p>①에서 ack를 가르는 기준은 셋이고 하나라도 맞으면 ack이다(<code>is_background_ack</code>).
     첫째, <code>task_started</code>가 이미 이 호출을 background task로 연결했다(완료는 그 task의 notification으로 온다).
     둘째, 본문이 CLI 고유 접두(<code>_BG_ACK_PREFIXES</code>, “async agent launched”)로 시작하거나, <code>_BG_ACK_MAX_CHARS</code> 이하로 짧고 CLI의 spawn 확인 문구(<code>_BG_ACK_HINTS</code>)를 담았다.
-    접두 규칙은 2026-11-09에 더했다. CLI 2.1.310(SDK 0.2.174)의 ack는 1044자라 길이 상한 400자를 넘었고, 그 사이 문구 규칙은 한 번도 맞지 않아 ack 판정이 첫째 기준 하나에 기대고 있었다.
+    접두 규칙이 따로 있는 이유는 CLI 2.1.310(SDK 0.2.174)의 ack가 1044자라 길이 상한(400자)을 넘기 때문이다. 길이 상한은 일반 어구가 우연히 섞인 진짜 보고를 ack로 오판하지 않기 위한 것이고,
+    접두는 서브에이전트의 보고가 시작할 수 없는 CLI 고유 문장만 둔다.
     셋째, 소요 시간이 1초 미만이다(실제 검토에는 최소 수 초가 든다).
     <code>_translate</code>는 ack로 판정된 결과에 <code>end_subagent</code>를 부르지 않고
     <code>note_background_ack</code>로 spawn 사실만 표시하여 활성 목록에 남긴다.</p>
@@ -357,120 +397,50 @@ else:                                                     # ① 도구 결과 / 
 
 <h2>5. 종료 gate: notification 도착까지의 turn 유지</h2>
 
-<p>3편 7절의 <code>_end_gate</code>는 이 절에서 완성된다. 최종 응답을 받았어도 다음 가운데 하나라도 남아 있으면 입력을 닫지 않고 기다린다.
-gate가 풀리면 <code>run()</code>은 입력을 닫을 뿐 CLI를 끊지 않는다. turn을 실제로 끝내는 것은 SDK이다(아래 “2단계” 상자).</p>
+<p><code>run()</code> loop와 <code>_end_gate</code>의 코드는 <a href="walkthrough-1-turn.html">3편</a> 5·7절이 낭독한다. 이 절은 그중 서브에이전트에 관한 판정,
+즉 <code>agents</code>(②)·<code>cli_running</code>(③)·<code>followup</code>(④)과 후속 <code>ResultMessage</code>의 처리가 왜 그렇게 생겼는지를 다룬다.
+gate는 입력을 닫을 시점만 정하고, CLI를 끝내는 것은 SDK이다(3편 7절).</p>
 
 <div class="step">
-  <span class="where">deepassist/orchestrator.py <span class="sym">· _end_gate · run</span>(drain 부분 — 상수 둘은 subagent.py에서 import)</span>
-<pre><code>_DRAIN_BUDGET_SECONDS = 1800.0            # 터미널 뒤 **무활동** 허용 — 메인 스트림에 메시지가 올 때마다 연장
+  <span class="where">deepassist/orchestrator.py · subagent.py <span class="sym">· 종료 gate의 시간 상수</span></span>
+<pre><code>_DRAIN_BUDGET_SECONDS = 1800.0   # 터미널 ResultMessage 이후 무활동 허용(초)
 _SUBAGENT_COLLECT_MAX_SECONDS = 3600.0    # 연장의 절대 상한
 _NOTIFICATION_FOLLOWUP_SECONDS = 180.0    # 알림 뒤 후속 답변을 기다리는 무활동 상한
 _CLI_RUNNING_IDLE_SECONDS = 600.0         # CLI가 running이라 말하는 동안의 무활동 상한(SDK DEFAULT_RUN_END_CEILING_MS와 같게)
-_SETTLE_STREAM_SECONDS = _CLI_RUNNING_IDLE_SECONDS   # 입력을 닫은 뒤 SDK가 스트림을 닫기를 기다리는 무활동 상한
-
-async def _end_gate(session, *, idle_seconds=0.0):
-    if session.bridge.pending_ids:
-        return "pending"                                         # ① 위임 왕복 진행 중(4편)
-    if session.active_agents:
-        await reconcile_missing_agents(session)
-        if session.active_agents:
-            return "agents"                                      # ② 서브에이전트 진행 중
-    background = bool(session.turn_agents_spawned or session.turn_notifications)
-    if session.cli_state is not None and background:             # ③ 백그라운드 일이 있던 turn — CLI가 자기 상태를 보고한다
-        if session.cli_state != "running":                       #    idle · requires_action · 모르는 값
-            if session.answer_open and idle_seconds &lt; _NOTIFICATION_FOLLOWUP_SECONDS:
-                return "followup"                                #    idle이지만 최종 답변 프레임이 아직 없다
-            return None
-        if idle_seconds &lt; _CLI_RUNNING_IDLE_SECONDS:
-            return "cli_running"                                 #    CLI가 아직 할 일이 있다
-        logger.warning(…)                                        #    idle을 끝내 보고하지 않음 — 놓아준다
-        return None
-    if (session.last_notification_at &gt; session.last_result_at
-            and idle_seconds &lt; _NOTIFICATION_FOLLOWUP_SECONDS):
-        return "followup"                                        # ④ (상태 미보고 CLI) 알림 뒤 후속 답변이 오는 중
-    return None
-
-# run() — ResultMessage payload를 받았을 때
-if rp is not None:
-    last_failed = bool(rp.get("failed"))
-    if saw_result and rp.get("bookkeeping"):
-        session.last_unadopted_at = time.monotonic()
-        continue                             #    모델 실행이 없는 빈 결과(num_turns=0) — 답변 시각은 갱신하지 않는다
-    session.last_result_at = time.monotonic()
-    if saw_result:
-        if rp.get("failed") or not (rp.get("response") or "").strip():
-            session.last_unadopted_at = session.last_result_at
-            continue                         #    후속이 오류·빈 응답이면 직전 답변을 유지한다
-        result_payload = rp                  # ★ 두 번째 이후 ResultMessage = 알림에 깨어난 AI의 후속 답변
-        session.last_answer_at = session.last_result_at
-        continue                             #    → 이것이 최종 답변이 된다
-    result_payload, saw_result = rp, True
-    session.last_answer_at = session.last_result_at
-    drain_hard_deadline = time.monotonic() + _SUBAGENT_COLLECT_MAX_SECONDS
-    _extend_drain()                          # drain_deadline = min(now + 1800, hard)
-    if session.active_agents or session.bridge.pending_ids:
-        await session.send(MT.STATUS_UPDATE,
-                           {"message": f"서브에이전트 {n}개의 완료를 기다리는 중입니다…"})</code></pre>
+_SETTLE_STREAM_SECONDS = _CLI_RUNNING_IDLE_SECONDS   # 입력을 닫은 뒤 SDK가 스트림을 닫기를 기다리는 무활동 상한</code></pre>
   <div class="say">
-    <p>다섯 상수 중 <code>_DRAIN_BUDGET_SECONDS</code>·<code>_CLI_RUNNING_IDLE_SECONDS</code>·<code>_SETTLE_STREAM_SECONDS</code>는 <code>orchestrator.py</code>에 있고, 나머지 둘은 <code>subagent.py</code>에 정의되어 import된다.</p>
-    <p>판정의 순서가 곧 우선순위이다. <b>①</b> 사용자 PC의 도구 위임 round trip → <b>②</b> 서브에이전트(DeepAssist의 장부) → <b>③</b> CLI가 보고한 실행 상태 →
-    <b>④</b> 상태를 보고하지 않는 CLI에서, 서브에이전트가 모두 끝난 뒤 메인 에이전트가 notification을 읽고 쓰는 후속 응답.</p>
-    <p><b>③</b>의 <code>cli_state</code>는 CLI의 <code>system/session_state_changed</code>(<code>running</code>·<code>idle</code>·<code>requires_action</code>)이다. SDK는 이 프레임을 자기 종료 판정에만 쓰고
+    <p>다섯 상수 중 <code>_DRAIN_BUDGET_SECONDS</code>·<code>_CLI_RUNNING_IDLE_SECONDS</code>·<code>_SETTLE_STREAM_SECONDS</code>는 <code>orchestrator.py</code>에 있고,
+    나머지 둘은 <code>subagent.py</code>에 정의되어 import된다.</p>
+    <p><b>②</b> 활성 목록에 서브에이전트가 남아 있으면 기다린다. 완료 notification은 같은 CLI 프로세스 안에서만 메인 에이전트에 닿기 때문이다(3절).
+    목록의 항목은 notification, 도구 결과, 또는 <code>reconcile_missing_agents</code>의 grace 뒤 정리로만 빠진다.</p>
+    <p><b>③</b> <code>cli_state</code>는 CLI의 <code>system/session_state_changed</code>(<code>running</code>·<code>idle</code>·<code>requires_action</code>)이다. SDK는 이 프레임을 자기 종료 판정에만 쓰고
     호출자에게 숨기므로, <code>llm/env.py</code>가 <code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code>을 언제나 실어 받는다(<code>_translate</code> → <code>_note_cli_state</code>).
-    CLI는 진행 중 turn·살아 있는 서브에이전트·밀린 완료 notification이 하나라도 있으면 <code>idle</code>을 내지 않는다(CLI 2.1.310 실측: 병렬 3개가 한꺼번에 끝나도 <code>idle</code>은 후속 답변 <code>ResultMessage</code> 뒤에 온다).
-    “아직 할 일이 있는가”를 아는 쪽이 CLI이므로, 상태를 한 번이라도 보고한 CLI에서는 이것이 ④보다 우선한다.
-    단, 서브에이전트를 spawn했거나 완료 notification을 받은 turn(<code>background</code>)에서만, 상태가 정확히 <code>running</code>일 때만 붙잡는다.
-    평범한 turn까지 상태에 묶으면 <code>idle</code>을 빠뜨리는 CLI에서 모든 turn이 상한까지 열린다. <code>running</code>이 아닌 값은 <code>idle</code>과 같게 다룬다. <code>idle</code>이어도 메인 <code>AssistantMessage</code> 뒤의
-    <code>ResultMessage</code>가 아직 없으면(<code>answer_open</code>) 기다린다. SDK 소스가 “결과 직전에 <code>idle</code>을 보내는 호스트도 있다”고 적기 때문이다.
-    무활동이 600초를 넘도록 <code>idle</code>이 오지 않으면 CLI 결함으로 보고 WARNING과 함께 놓아준다. <code>idle</code>인데 ②의 장부에 서브에이전트가 남아 있으면 장부를 따른다.
-    그 항목은 <code>reconcile_missing_agents</code>가 마감하며, 알림 누락의 관측을 잃지 않기 위해서이다.</p>
-    <p>④를 따로 둔 것은 첫 구현의 테스트가 이 지점에서 실패했기 때문이다. 마지막 서브에이전트가 끝난 직후에 gate를 열면
-    메인 에이전트가 notification을 읽고 응답을 다시 쓰기 전에 프로세스가 끝나, 사용자는 예고문만 받았다(당시에는 gate 해제가 곧 CLI 종료였다).
-    마지막 notification보다 늦은 최종 응답이 아직 없다는 조건이 후속 응답이 작성 중이라는 신호이다.
-    notification 뒤 3분 동안 아무 메시지도 없으면 후속 응답이 없는 것으로 보고 대기를 끝낸다.</p>
-    <p>두 번째 요점은 후속 <code>ResultMessage</code>로 최종 응답을 교체한다는 것이다. 종전 코드는 이를
-    뒤늦게 온 서브에이전트 산출물로 오인하여 따로 모았으나, 실제로는 메인 에이전트가 산출물을 이미 종합한 응답이다.
-    텍스트는 이미 화면으로 보낸 상태이고, 화면은 <code>agent_complete.response</code>가 마지막 발화와 같으면 중복 표시하지 않는다(8편).
-    단, 후속 <code>ResultMessage</code>가 오류(<code>failed</code>)이거나 본문이 비었으면 교체하지 않고 직전 답변을 유지한다.</p>
-    <p>시각은 셋으로 나뉜다. <code>last_result_at</code>은 마지막 <code>ResultMessage</code>의 시각이고(④가 쓴다), <code>last_answer_at</code>은 답변으로 <b>채택된</b> 결과의 시각이다(6절의 정산과 turn 요약이 쓴다).
-    <code>last_unadopted_at</code>은 후속 결과를 채택하지 <b>않은</b> 마지막 시각이다(빈 결과·오류·빈 응답, 6절). 모델 실행이 없는 빈 결과(<code>bookkeeping</code> — 실패가 아니고
-    <code>num_turns == 0</code>이며 본문이 비었다)는 <code>last_result_at</code>과 <code>last_answer_at</code>을 갱신하지 않는다.</p>
-    <p>대기 상태는 사용자에게도 알린다. 설명 없이 수 분을 기다리게 하지 않기 위해서이다.</p>
+    CLI는 진행 중 turn·살아 있는 서브에이전트·밀린 완료 notification이 하나라도 있으면 <code>running</code>을 유지한다(CLI 2.1.310 실측: 병렬 3개가 한꺼번에 끝나도 <code>idle</code>은 후속 답변 <code>ResultMessage</code> 뒤에 온다).
+    “아직 할 일이 있는가”를 아는 쪽이 CLI이므로, 상태를 보고하는 CLI에서는 이것이 ④보다 우선한다.</p>
+    <p>③의 조건은 셋이다. 첫째, 서브에이전트를 spawn했거나 완료 notification을 받은 turn(<code>background</code>)에서만 본다. 평범한 turn의 추가 지시 창까지 상태 신호에 묶지 않기 위해서이다.
+    둘째, 상태가 정확히 <code>running</code>일 때만 붙잡는다. 모르는 값(<code>requires_action</code>·앞으로 생길 값)은 <code>idle</code>과 같게 다룬다.
+    셋째, <code>idle</code>이어도 메인 <code>AssistantMessage</code> 뒤의 <code>ResultMessage</code>가 아직 없으면(<code>answer_open</code>) <code>followup</code>으로 기다린다. 실측은 <code>idle</code>이 결과 뒤에 오지만,
+    SDK 소스가 “결과 직전에 <code>idle</code>을 보내는 호스트도 있다”고 적기 때문이다. 무활동이 600초를 넘도록 <code>idle</code>이 오지 않으면 CLI 결함으로 보고 WARNING과 함께 놓아준다.
+    <code>idle</code>인데 ②의 장부에 서브에이전트가 남아 있으면 장부를 따른다. 그 항목을 <code>reconcile_missing_agents</code>가 마감해야 알림 누락이 로그에 남는다.</p>
+    <p><b>④</b>는 상태를 보고하지 않는 CLI의 폴백이다. 마지막 서브에이전트가 끝난 직후에 입력을 닫으면 메인 에이전트가 notification을 읽고 응답을 다시 쓰기 전에 끝날 수 있다.
+    첫 구현의 테스트가 이 지점에서 실패했다. 마지막 notification보다 늦은 <code>ResultMessage</code>가 아직 없다는 조건이 후속 응답이 작성 중이라는 신호이고,
+    notification 뒤 3분 동안 아무 메시지도 없으면 후속 응답이 없는 것으로 본다. ④는 시각 비교로 CLI의 일을 다시 계산하는 장부라 CLI 동작이 바뀌면 틀린다. 그래서 ③이 있으면 ③을 따른다.</p>
+    <p>후속 <code>ResultMessage</code>는 최종 응답을 교체한다(3편 5절 발췌). 종전 코드는 이를 뒤늦게 온 서브에이전트 산출물로 오인하여 따로 모았으나,
+    실제로는 메인 에이전트가 산출물을 이미 종합한 응답이다. 텍스트는 이미 화면으로 보낸 상태이고, 화면은 <code>agent_complete.response</code>가 마지막 발화와 같으면 중복 표시하지 않는다(8편).
+    후속 결과가 오류(<code>failed</code>)이거나 본문이 비었으면 교체하지 않고 직전 답변을 유지한다.</p>
+    <p><code>run()</code>은 이때 시각 셋을 적는다. <code>last_result_at</code>은 마지막 <code>ResultMessage</code>의 시각이고(④가 쓴다), <code>last_answer_at</code>은 답변으로 <b>채택된</b> 결과의 시각이다.
+    <code>last_unadopted_at</code>은 후속 결과를 채택하지 <b>않은</b> 마지막 시각이다(빈 결과·오류·빈 응답). 뒤의 둘은 6절의 반영 판정과 turn 요약이 쓴다. 셋 다 <code>begin_turn</code>에서 0으로 리셋된다.</p>
+    <p>최종 응답을 받았을 때 서브에이전트가 남아 있으면 “서브에이전트 N개의 완료를 기다리는 중입니다…”를 <code>status_update</code>로 보낸다. 설명 없이 수 분을 기다리게 하지 않기 위해서이다.</p>
   </div>
-  <div class="box risk">
-    <b>장부가 틀린 사례: 병합된 완료 notification과 빈 결과(2026-11-09)</b>
+  <div class="box warn">
+    <b>빈 결과(<code>bookkeeping</code>)는 답변이 아니다</b>
     <p>병렬 background 서브에이전트가 거의 동시에 끝나면 CLI 2.1.310은 그 notification들을 한 번의 모델 호출로 묶고, 묶인 notification마다
     빈 <code>ResultMessage(num_turns=0, result="", origin={"kind": "task-notification"})</code>를 진짜 후속 응답보다 <b>먼저</b> 낸다.
-    당시 <code>run()</code>은 이 빈 결과에도 <code>last_result_at</code>을 갱신했고, ④가 풀려 loop가 끝났다. <code>aclose()</code>가 막 시작한 후속 응답을 죽여
-    사용자는 예고문(“서브에이전트의 결과가 아직 오지 않아, 완료를 기다리는 중입니다.”)만 받았고 다음 turn에는 서브에이전트가 사라져 있었다.
-    서브에이전트가 메인 에이전트의 예고문 <code>ResultMessage</code>보다 먼저 끝난 경우에도 같은 방식으로 실패했다.</p>
-    <p>재현 하네스 <code>tools/harness/subagent_parallel.py</code>로 잰 수정 전 결과는 coalesced 0/2, early 0/2, failed 0/2, multi 0/6이다.
-    고친 것은 셋이다. 빈 결과를 답변으로 세지 않는다(<code>bookkeeping</code>). CLI의 실행 상태를 1차 근거로 삼는다(③). 실패한 후속 응답은 반영으로 치지 않는다(6절 <code>last_answer_at</code>).
-    고정은 <code>tests/test_cli_session_state.py</code>이다.</p>
-  </div>
-  <div class="box why">
-    <b>2단계: gate는 입력만 닫고, 끝내는 판정은 SDK에 넘김(2026-11-09)</b>
-    <pre><code>if gate is None:
-    if steer is not None:
-        steer.close("turn_ending")           # 추가 지시 입력을 닫는다
-    settling_since = time.monotonic()        # 이후 gate는 다시 평가하지 않는다
-    logger.info("종료 게이트 해제 — 입력을 닫고 SDK가 실행 종료를 판정해 스트림을 닫기를 기다린다"
-                "(CLI 상태=%s · 서브에이전트 잔여 %d개)", …)
-if settling_since is not None and time.monotonic() - last_msg_at &gt;= _SETTLE_STREAM_SECONDS:
-    logger.warning("게이트 해제 뒤 SDK가 무활동 %.0fs 동안 스트림을 닫지 않았다 — aclose로 끝낸다…", …)
-    exit_reason = "settle_timeout"
-    break</code></pre>
-    <p>위 상자의 결함은 판정 재료 하나가 틀린 결과였다. 그런데 gate가 풀리면 곧 <code>aclose()</code>였으므로, 판정 재료(장부, 상태 해석, 빈 결과 분류) 중
-    어느 하나가 CLI 변화로 틀려도 같은 방식으로 후속 응답이 죽는다. 하네스의 고장 주입(<code>--fault gate_blind|no_state|no_bookkeeping|all</code>, sitecustomize로 서버 프로세스에 주입)에서
-    <code>--fault all</code>을 걸면 그때 코드는 5개 시나리오 모두에서 서브에이전트를 미완으로 자르고 보고를 잃었다.</p>
-    <p>지금 gate는 입력을 닫을 시점만 정한다. 입력 generator가 끝나면 SDK 0.2.174의 <code>Query.stream_input</code>이 <code>wait_for_result_and_end_input</code>으로
-    CLI의 실행 종료(<code>session_state_changed: idle</code>, 상태를 내지 않는 CLI면 자체 태스크 장부, 상한 600초)를 기다린 뒤 stdin을 닫고, CLI는 스스로 끝난다.
-    <code>run()</code>은 그동안 계속 읽으므로 늦게 온 후속 <code>ResultMessage</code>도 최종 응답을 갱신한다. SDK와 CLI는 함께 고정되어(<code>sdk_cli.py</code>) 이 판정은 CLI와 짝이 맞는다.
-    우리 판정이 틀렸을 때 잃는 것은 추가 지시 창뿐이다. 같은 고장 주입과 수확 시나리오(harvest · harvest_big · harvest_slow_followup · harvest_fallback)에서 재설계 코드는 72/72를 통과했다.</p>
-    <p>CLI를 직접 끊는 경로는 넷이다. 사용자의 중지·끊김, drain 예산(<code>drain_budget</code>), 입력을 닫은 뒤 600초 무활동(<code>settle_timeout</code> — SDK 결함 안전망), 그리고 결과 없이 멈춘 추가 지시의 무활동 상한(<code>steer_timeout</code>, 180초 — 추가 지시로 다시 열린 실행은 SDK가 스스로 끝내지 못한다).
-    자연 종료 때 CLI가 오류 결과 뒤 0이 아닌 코드로 끝나면 SDK가 <code>ResultError</code>를 던지는데, 마지막 결과가 실패였으면 <code>_is_reported_result_error</code>가
-    정상 종료(<code>stream_end</code>)로 본다. 이미 <code>MT.ERROR</code>로 전한 실패를 다시 보이지 않기 위해서이다.
-    고정은 <code>tests/test_cli_session_state.py</code>(<code>TestNaturalStreamEnd</code>)와 <code>tests/test_subagent_notifications.py</code>(<code>test_wrong_gate_no_longer_loses_the_answer</code>)이다.</p>
+    <code>_translate</code>는 실패가 아니고 <code>num_turns == 0</code>이며 본문이 빈 결과에 <code>bookkeeping</code>을 표시하고(3편 6절), <code>run()</code>은 터미널 이후의 이런 결과에
+    <code>last_unadopted_at</code>만 적고 <code>last_result_at</code>·<code>last_answer_at</code>은 갱신하지 않는다.
+    이를 후속 답변으로 세면 ④가 풀려 예고문(“서브에이전트의 결과가 아직 오지 않아, 완료를 기다리는 중입니다.”)이 최종 응답이 된다.
+    고정은 <code>tests/test_cli_session_state.py</code>, 경위와 실측 수치는 <a href="../../memory/trouble_shootings/orchestration.md">트러블슈팅 · orchestration</a>의
+    “병렬 서브에이전트가 한꺼번에 끝나면 예고문으로 턴 종료” 항목이다.</p>
   </div>
   <div class="box why">
     <b>무활동 기준 연장: 4편의 heartbeat와 같은 설계</b>
@@ -479,32 +449,9 @@ if saw_result:
     _extend_drain()          # 무엇이든 도착했다 = CLI·서브에이전트가 살아 있다 → 창을 다시 연다(천장까지만)</code></pre>
     <p>budget이 고정되어 있던 시기에는 서브에이전트 6개가 차례로 끝나는 동안(각각 수 분)
     최초의 budget이 만료되어 후순위 작업 전체가 버려졌다.</p>
-    <p>지금은 메인 스트림에 메시지가 올 때마다 deadline을 다시 연장하되, 무한 연장을 막는
+    <p>지금은 메인 스트림에 메시지가 올 때마다 deadline을 다시 연장하되(<code>_extend_drain</code>: <code>min(now + 1800, hard)</code>), 무한 연장을 막는
     절대 상한(1시간)을 둔다. 4편의 bridge heartbeat와 같은 구조로서, 연장을 허용하되 상한을 두는 방식이다.
-    이 두 상수는 진행 신호가 끝내 오지 않는 비정상 경우에만 작동하는 안전망이다.</p>
-  </div>
-  <div class="box gram">
-    <b><code>wait_for</code> 대신 <code>asyncio.wait</code>를 쓰는 이유</b>
-    <pre><code>if anext_task is None:
-    anext_task = asyncio.ensure_future(ait.__anext__())
-done, _ = await asyncio.wait({anext_task}, timeout=_DRAIN_POLL_SECONDS)   # 0.5초
-if not done:
-    continue                                  # 게이트 재평가 — 스트림은 무손상</code></pre>
-    <p>gate를 0.5초마다 재평가하려면 다음 SDK 메시지를 기다리는 동작에 시간 상한이 있어야 한다. <code>asyncio.wait_for</code>는
-    시간이 지나면 기다리던 작업을 취소하는데, async generator는 취소된 <code>__anext__</code> 뒤에 다시 진입할 수 없다.
-    그래서 <code>__anext__</code>를 Task로 감싸 <code>asyncio.wait</code>로 polling한다. 시간이 지나도 Task가 살아 있으므로 다음 polling에서 대기를 잇는다.</p>
-  </div>
-  <div class="box ok">
-    <b>loop 종료 사유의 한 줄 기록</b>
-    <pre><code>_LOOP_EXIT_LABELS = {"stream_end": "SDK 스트림 자연 종료",
-                     "drain_budget": "drain 예산 초과",
-                     "settle_timeout": "게이트 해제 뒤 SDK가 스트림을 닫지 않음",
-                     "steer_timeout": "미종결 추가 지시 무활동 상한"}
-_LOOP_EXIT_TRUNCATED = ("drain_budget", "settle_timeout", "steer_timeout")   # ← 이 셋만 WARNING</code></pre>
-    <p>종전에는 “drain 대기” 진입 로그만 있고 종료 사유 로그가 없어, 산출물을 모두 받고 정상 종료한 turn과
-    budget 만료로 후순위 작업을 버린 turn을 사후에 구분할 수 없었다. 우리가 끊은 종료만 WARNING으로 남긴다.
-    작업이 버려졌을 가능성을 뜻하기 때문이다. gate가 풀린 turn이면 종료 줄 괄호에 “· 게이트 해제 뒤 X.Xs”가 붙어, 입력을 닫은 뒤 SDK가 스트림을 닫기까지 걸린 시간을 보여 준다.
-    옛 <code>gate_clear</code>(남은 일 없음 — 즉시 종료)는 2026-11-09 2단계에서 없어졌다. gate가 풀린 turn도 정상이면 <code>stream_end</code>로 끝난다.</p>
+    이 두 상수는 진행 신호가 끝내 오지 않는 비정상 경우에만 작동하는 안전망이며, 초과하면 loop 종료 사유가 <code>drain_budget</code>이 된다(3편 7절).</p>
   </div>
   <div class="box gram">
     <b>참조되지 않는 상수의 존치: <code>_SUBAGENT_COLLECT_SECONDS</code>·<code>_SUBAGENT_QUIET_SECONDS</code></b>
@@ -517,36 +464,42 @@ _LOOP_EXIT_TRUNCATED = ("drain_budget", "settle_timeout", "steer_timeout")   # �
 
 <h2>6. 안전망: 모델이 notification을 받지 못한 채 끝난 경우</h2>
 
-<p>정상 경로(notification → 후속 응답)에서는 서버가 할 일이 없다. 안전망이 필요한 경우는 메인 에이전트가 notification을 받지 못한 채 loop가 끝난 경우뿐이며,
-drain budget 초과, 스트림 파손, 첫 번째 결과에서 입력을 닫는 구 버전 SDK가 여기 든다.</p>
+<p>정상 경로(notification → 후속 응답)에서는 서버가 할 일이 없다. 안전망이 필요한 경우는 메인 에이전트가 notification을 반영하지 못한 채 loop가 끝난 경우뿐이며,
+loop 종료 사유가 <code>stream_end</code>가 아닌 경우(3편 7절), 후속 응답의 실패, 첫 번째 결과에서 입력을 닫는 구 버전 SDK가 여기 든다.
+스트림 파손처럼 예외로 끝난 turn은 <code>MT.ERROR</code>를 보내고 곧바로 <code>finish_turn</code>으로 가므로 이 정산을 거치지 않는다.</p>
 
 <div class="step">
   <span class="where">deepassist/orchestrator.py <span class="sym">· run</span>(정산 부분)</span>
-<pre><code>if session.turn_notifications:
-    model_integrated = notifications_integrated(session)                         # 알림 뒤에 채택된 답을 다시 썼나(subagent.py)
+<pre><code>original = ((result_payload or {}).get("response", "") or "").strip()
+if session.turn_notifications:
+    model_integrated = notifications_integrated(session)            # 알림 뒤에 채택된 답을 다시 썼나(subagent.py)
 else:
-    model_integrated = session.turn_harvests &gt; 0                                # 옛 CLI: 회수 도구를 불렀나
-
-harvested = []
+    model_integrated = session.turn_harvests &gt; 0                    # 옛 CLI: 회수 도구를 불렀나
+harvested: list[str] = []
 if session.turn_agents_spawned and not model_integrated:
     harvested = _dedupe_outputs(session.collected_outputs)          # ① 알림 summary / 동기 ToolResult 본문
     if not harvested:
+        logger.warning(…)
         harvested = await harvest_from_transcripts(session)          # ② 디스크 트랜스크립트
         session.collected_outputs.extend(harvested)
+    if harvested and not model_integrated:
+        logger.warning(…)
 elif session.collected_outputs:
-    logger.info("서버 수집분 %d건은 사용하지 않는다 — 모델이 완료 알림 %d건을 본 뒤 답변을 갱신했다", …)</code></pre>
+    logger.info("서버 수집분 %d건은 사용하지 않는다 — 모델이 완료 알림 %d건을 본 뒤 "
+                "답변(%d자)을 갱신했다", …)</code></pre>
   <div class="say">
     <p>판정은 CLI 경로에 따라 둘로 갈린다. notification이 1건이라도 왔으면 마지막 notification보다 늦게 응답을 썼는지를
     (<code>last_answer_at</code> — 오류·빈 후속 결과는 들지 않으므로, 후속 응답이 실패한 turn은 반영되지 않은 것으로 보아 서버가 거둔 산출물을 쓴다),
     notification이 없는 구 버전 CLI나 동기 실행이면 회수 도구를 실제로 불렀는지를 기준으로 한다. 이 분기는 종전의 안전망(spawn은 했는데 회수가 0회이면
     서버가 대신 회수하는 방식)을 그대로 보존한다.</p>
-    <pre><code>def notifications_integrated(session):
+    <pre><code>def notifications_integrated(session: Session) -&gt; bool:
+    …
     return (session.last_answer_at &gt;= session.last_notification_at
             and session.last_answer_at &gt; session.last_unadopted_at)</code></pre>
-    <p>notification 판정은 <code>subagent.notifications_integrated</code> 한 곳에 있고 <code>run()</code>과 turn 요약이 같이 쓴다. 앞 조건만으로는 부족했다.
+    <p>notification 판정은 <code>subagent.notifications_integrated</code> 한 곳에 있고 <code>run()</code>과 turn 요약이 같이 쓴다. 앞 조건만으로는 부족하다.
     서브에이전트가 메인 에이전트의 예고문보다 먼저 끝나면 예고문이 “notification 뒤의 답변”으로 보이는데, CLI는 그 notification으로 후속 turn을 따로 돌린다.
-    그 후속이 오류·빈 결과로 끝나면 채택된 답변은 notification을 반영하지 못한 예고문이다. 그래서 채택하지 않은 후속 결과의 시각(<code>last_unadopted_at</code>, <code>begin_turn</code>에서 0으로 리셋)이
-    채택된 답변보다 늦으면 반영되지 않은 것으로 보고 서버 수집분을 쓴다(2026-11-09). 정상 흐름(빈 결과 → 실제 답변)은 답변이 더 늦으므로 반영으로 남는다.</p>
+    그 후속이 오류·빈 결과·모델 실행 없는 결과로 끝나면 채택된 답변은 notification을 반영하지 못한 예고문이다. 그래서 채택하지 않은 후속 결과의 시각(<code>last_unadopted_at</code>, 5절)이
+    채택된 답변보다 늦으면 반영되지 않은 것으로 보고 서버 수집분을 쓴다. 정상 흐름(빈 결과 → 실제 답변)은 답변이 더 늦으므로 반영으로 남는다.</p>
     <p>메인 에이전트가 산출물을 이미 반영했으면 서버가 drain한 분량은 쓰지 않는다. 덧붙이면 내용이 중복된다.
     “SDK가 core agent다, 중복 제어 금지” 원칙이 여기에도 적용된다.</p>
   </div>
@@ -626,20 +579,41 @@ elif session.collected_outputs:
   <span class="where">deepassist/transcript.py <span class="sym">· harvest_from_transcripts</span>(개요)</span>
 <pre><code>main_sid = session.sdk_session_id or ""
 sub_sids = set(session.turn_sdk_session_ids) - {main_sid}   # 이번 턴 · 메인 제외
-
-def _read_all():
-    # ⓪ 스트림에서 못 본 팀원 번호를 메인 기록에서 긁어 보강
-    discovered |= _scan_transcript_session_ids(path)      # 파일마다 누적
-    # ① 팀원이 **자기 파일**을 갖는 경우
-    out.extend(_read_transcript_outputs(path))
-    # ② 팀원이 부모 파일에 섞이는 경우(①이 0건일 때만)
-    out.extend(_read_transcript_outputs(path, sidechain_only=True))
-    # ③ 현행 CLI — 메인 세션 디렉토리 아래 subagents/agent-&lt;taskId&gt;.jsonl (②도 0건일 때만)
-    for path in glob(…/subagents/agent-*.jsonl):
-        if os.path.getmtime(path) &gt;= cutoff:
+…
+def _read_all() -&gt; tuple[list[str], set[str]]:
+    …
+    for path in mains:                                      # ⓪ 스트림에서 못 본 팀원 번호를 메인 기록에서 긁어 보강
+        try:
+            discovered |= _scan_transcript_session_ids(path)
+        …
+    for path in paths:                                      # ① 팀원이 자기 파일을 갖는 경우
+        try:
+            out.extend(_read_transcript_outputs(path))
+        …
+    if out or not main_sid:
+        return out, discovered
+    for path in mains:                                      # ② 팀원이 부모 파일에 섞이는 경우(①이 0건일 때만)
+        try:
             out.extend(_read_transcript_outputs(path, sidechain_only=True))
+        …
+    if out:
+        return out, discovered
+    …
+    for d in session.spool_dirs({main_sid}):                # ③ 현행 CLI — 메인 세션 디렉토리 아래 subagents/(②도 0건일 때만)
+        for path in sorted(glob.glob(os.path.join(glob.escape(d), "subagents", "agent-*.jsonl"))):
+            try:
+                if os.path.getmtime(path) &gt;= cutoff:
+                    sub_paths.append(path)
+            …
+    for path in sub_paths[:_HARVEST_MAX_FILES]:
+        try:
+            out.extend(_read_transcript_outputs(path, sidechain_only=True))
+        …
+    return out, discovered
 
-results, discovered = await asyncio.to_thread(_read_all)     # 이벤트 루프를 막지 않는다</code></pre>
+try:
+    results, discovered = await asyncio.to_thread(_read_all)   # 이벤트 루프를 막지 않는다
+…</code></pre>
   <div class="say">
     <p>set의 차집합 연산이 쓰인다. <code>set(A) - {b}</code>는 A에서 b를 뺀 set이다.</p>
     <p>메인 세션을 빼는 것은 메인 transcript까지 읽으면 모델 자신의 예고문이
@@ -663,8 +637,14 @@ results, discovered = await asyncio.to_thread(_read_all)     # 이벤트 루프�
 <div class="box warn">
   <b>파일 수정 시각에 의한 turn 구분</b>
   <pre><code>cutoff = session.turn_started_at - _HARVEST_MTIME_SLACK_SECONDS
-if os.path.getmtime(p) &gt;= cutoff:
-    fresh.add(sid)</code></pre>
+fresh: set[str] = set()
+for sid in discovered:
+    for p in session.transcript_paths({sid}):
+        try:
+            if os.path.getmtime(p) &gt;= cutoff:
+                fresh.add(sid)
+                break
+        …</code></pre>
   <p>보강 과정에서 발견한 식별자에는 이전 turn의 서브에이전트도 섞여 있다(③의 파일도 같다). 이를 거르는 기준은
   이번 turn이 시작된 뒤에 갱신된 파일인지 여부이다.</p>
   <p><code>_HARVEST_MTIME_SLACK_SECONDS = 5.0</code>의 여유는
@@ -680,10 +660,15 @@ if os.path.getmtime(p) &gt;= cutoff:
     "직전 턴에서 네가 띄운 서브에이전트들의 산출물이 아래에 있다. 완료 알림이 네게 닿기 전에 "
     "턴이 끝나 서버가 대신 받았다. 지금 이 내용을 **종합해 최종 답변을 완성하라.**\n"
     "- 도구를 호출하지 말고 아래 내용과 직전 대화만으로 정리하라.\n"
-    "- 예고문('나중에 전달하겠습니다')은 절대 쓰지 마라. 지금이 마지막 기회다.\n\n" …)
-
-options = self._build_options(session)          # resume=sdk_session_id 포함
-text = await asyncio.wait_for(_run(), timeout=_SYNTHESIS_BUDGET_SECONDS)   # 3분 예산</code></pre>
+    "- 중복은 합치고 영역별로 구조화하라. 발견사항·근거·권고를 분명히 하라.\n"
+    "- 예고문('나중에 전달하겠습니다')은 절대 쓰지 마라. 지금이 마지막 기회다.\n\n"
+    …)
+try:
+    options = self._build_options(session)      # resume=sdk_session_id 포함
+…
+try:
+    text = await asyncio.wait_for(_run(), timeout=_SYNTHESIS_BUDGET_SECONDS)   # 3분 예산
+…</code></pre>
   <div class="say">
     <p>서버가 회수한 보고서 원문을 모델에 다시 넣어 종합을 지시한다.
     <code>resume</code>이 들어 있으므로 직전 대화의 context를 그대로 잇는다(3편).</p>
@@ -750,8 +735,8 @@ else:
 elif n_spawned and session.turn_harvests == 0 and not stopped:
     …   # 알림이 한 건도 없이 끝난 턴 — 옛 CLI(동기 실행) 또는 알림 전에 끊긴 턴</code></pre>
   <p>현행 CLI의 정상적인 결과 회수는 <code>TaskOutput</code> 호출이 아니라 notification으로 깨어난 모델이 후속 응답을 쓰는 것이므로,
-  요약 로그도 같은 판정식(6절의 <code>model_integrated</code>)을 쓴다. “갱신하지 못했다”가 남았으면
-  5절의 loop 종료 사유(drain budget 초과, 스트림 파손)를 먼저 본다.</p>
+  요약 로그도 같은 판정식(6절의 <code>notifications_integrated</code>)을 쓴다. “갱신하지 못했다”가 남았으면
+  같은 turn의 loop 종료 사유(3편 7절)와 후속 <code>ResultMessage</code> 로그를 먼저 본다.</p>
   <p>notification이 1건도 없이 끝난 turn은 종전의 분기(상태 조회만 P회, 수집 0건 등)로 처리된다.
   경고 수준은 산출물이 실제로 보존되었는지로 정한다. 안전망이 산출물을 모두 회수한 turn까지 WARNING으로 남기면
   정상 동작에 경고가 많아져 실제 회귀(0건)를 식별하지 못한다.</p>
@@ -783,8 +768,8 @@ elif barren and not stopped:
     누락된 notification은 <code>background_tasks_changed</code> 대조 또는 종료 상태의 <code>task_updated</code>를 근거로 grace 뒤 정리한다</td></tr>
 <tr><td>SDK 버전 전제</td><td>notification 경로는 SDK 0.2.127+(권고 0.2.160)가 전제이다. <code>requirements.txt</code> 하한과 <code>subagent.py</code> 상수가 한 세트이고, 기동 로그·<code>/api/health</code>의 <code>sdk_version</code>으로 확인한다</td></tr>
 <tr><td>ack 판정</td><td>셋 중 하나면 ack이다(<code>is_background_ack</code>): <code>task_started</code>가 background task로 묶었다 · 본문이 CLI 고유 접두로 시작하거나 짧고 CLI의 spawn 확인 문구이다 · 소요 시간이 1초 미만이다(fallback). 요청 인자로는 판정하지 않는다</td></tr>
-<tr><td>종료 gate</td><td>도구 위임 round trip, 서브에이전트, CLI가 보고한 실행 상태(<code>idle</code> 전까지, 상태 미보고 CLI는 후속 응답 장부)를 기다린다(무활동 30분, 절대 상한 1시간).
-    프로세스를 먼저 끝내면 notification 경로가 사라진다. 모델 실행이 없는 빈 <code>ResultMessage</code>는 답변으로 세지 않는다</td></tr>
+<tr><td>종료 gate</td><td>서브에이전트(장부)와 CLI가 보고한 실행 상태(<code>background</code> turn에서 <code>running</code>인 동안, 상태 미보고 CLI는 후속 응답 장부)가 남아 있으면 입력을 열어 둔다.
+    gate는 입력만 닫고 CLI를 끝내는 것은 SDK이다(3편 7절). 모델 실행이 없는 빈 <code>ResultMessage</code>(<code>bookkeeping</code>)는 답변으로 세지 않는다</td></tr>
 <tr><td>후속 ResultMessage</td><td>서브에이전트의 산출물이 아니라 메인 에이전트가 종합한 최종 응답이며, 이것으로 응답을 갱신한다</td></tr>
 <tr><td>안전망</td><td>메인 에이전트가 notification을 받지 못한 경우에만 작동한다. ① notification 요약/도구 본문 ② 디스크 transcript(레이아웃 3종). 다른 사용자의 기록은 회수하지 않는다</td></tr>
 <tr><td>종합</td><td>원문을 그대로 전달하지 않고 모델에 다시 넣어 종합하게 한다. 실패하면 원문이 fallback이다</td></tr>
@@ -795,9 +780,9 @@ elif barren and not stopped:
 
 <div class="box ok">
   <b>추가 참고 문서</b>
-  <p><a href="../concepts/subagent-spawn-vs-harvest.html">개념 · spawn과 결과 회수</a>(정정 절 포함) ·
+  <p><a href="../concepts/subagent-spawn-vs-harvest.html">개념 · spawn과 결과 회수</a>(<a href="../concepts/subagent-spawn-vs-harvest.html#history">변천</a> 포함) ·
   <a href="../observability/turn-summary-barren.html">관측 · turn 요약 barren 판정</a> ·
-  <a href="../../memory/trouble_shootings/orchestration.md">트러블슈팅 · 2026-09-16 엔트리</a>(재현, 음성 대조, 교훈)</p>
+  <a href="../../memory/trouble_shootings/orchestration.md">트러블슈팅 · orchestration</a>(2026-09-16 완료 알림 대기 · 2026-11-09 종료 판정 이관과 병합 알림 항목의 재현, 음성 대조, 교훈)</p>
 </div>
 
 <div class="pager">

@@ -154,10 +154,10 @@
     <p class="lede">SDK 세션 기록(트랜스크립트)의 <strong>보존 주체를 서버에서 사용자 PC로 옮긴다.</strong> 서버에는 연결 동안의 작업 사본만 두고, 재접속하면 클라가 가진 기록으로 <strong>대화 맥락을 복원</strong>한다. 지금은 재접속하면 화면에는 대화가 남아 있는데 모델은 전부 잊는다. 1차 목적은 <strong>서버와의 접속이 끊겼을 때 사용자 조작 없이 복구해 이전 작업을 이어가는 것</strong>이다.</p>
     <div class="meta">
       <span class="tag"><b>범위</b> · 서버 <code>ws</code>·<code>orchestrator</code> + 확장</span>
-      <span class="tag"><b>계약</b> · <code>sdk_transcript_*</code> 7종 신설(§26에서 <code>restore_abort</code>를 더해 8종)</span>
+      <span class="tag"><b>계약</b> · <code>sdk_transcript_*</code> 8종 신설(초판 7종 + §26의 <code>sdk_transcript_restore_abort</code>)</span>
       <span class="tag"><b>하위호환</b> · 구버전 vsix·구버전 서버 무변경 동작</span>
       <span class="tag"><b>제외</b> · 취소된 query 자체의 재개(ADR-0007 대안 A) — 이어가기는 복원된 기록 위의 새 턴</span>
-      <span class="tag"><b>Status</b> · 설계 · 2026-09-27 · <b>개정 1</b> 2026-10-05(코드 대조·회귀·2차 검토 반영, §18) · <b>개정 2</b> 2026-10-10(스킬 설계 비의존 · 끊김 복구 목적 검증 · 보존 정책 결정, §19) · <b>개정 3</b> 2026-10-10(복원 직후 자동 이어가기 · 열린 결정 모두 결정, §20) · <b>0단계 로컬 실측</b> 2026-10-10(§12 결과 — 관문 S4·S6·S12 참, 운영 재측정 남음) · <b>1단계 동기화 구현</b> 2026-10-10(v1.0.32, 서버 노브 기본 꺼짐, §21) · <b>2단계 복원·자동 이어가기 구현</b> 2026-10-10(v1.0.33, 서버 노브 기본 꺼짐, §22) · <b>2단계 사후 검증·수정</b> 2026-10-11(§23) · <b>3단계 재시작 후 이어가기 설계·구현</b> 2026-10-11(v1.0.34, §24) · <b>3단계 사후 검증·수정</b> 2026-10-11(v1.0.35, §25) · <b>Phase 0~3 전체 검증·수정</b> 2026-10-11(v1.0.35, §26) · <b>4단계 목록 UI · 서버 노브 기본 켬</b> 2026-10-11(v1.0.36, §27) · <b>Phase 0~4 전체 검증·수정</b> 2026-10-11(v1.0.37, §28) · <b>대화 목록 UI 진입점 끔</b> 2026-10-11(v1.1.0, §27)</span>
+      <span class="tag"><b>Status</b> · 설계 · 2026-09-27 · <b>개정 1</b> 2026-10-05(코드 대조·회귀·2차 검토 반영, §18) · <b>개정 2</b> 2026-10-10(스킬 설계 비의존 · 끊김 복구 목적 검증 · 보존 정책 결정, §19) · <b>개정 3</b> 2026-10-10(복원 직후 자동 이어가기 · 열린 결정 모두 결정, §20) · <b>0단계 로컬 실측</b> 2026-10-10(§12 결과 — 관문 S4·S6·S12 참, 운영 재측정 남음) · <b>1단계 동기화 구현</b> 2026-10-10(v1.0.32, 서버 노브 기본 꺼짐, §21) · <b>2단계 복원·자동 이어가기 구현</b> 2026-10-10(v1.0.33, 서버 노브 기본 꺼짐, §22) · <b>2단계 사후 검증·수정</b> 2026-10-11(§23) · <b>3단계 재시작 후 이어가기 설계·구현</b> 2026-10-11(v1.0.34, §24) · <b>3단계 사후 검증·수정</b> 2026-10-11(v1.0.35, §25) · <b>Phase 0~3 전체 검증·수정</b> 2026-10-11(v1.0.35, §26) · <b>4단계 목록 UI · 서버 노브 기본 켬</b> 2026-10-11(v1.0.36, §27) · <b>Phase 0~4 전체 검증·수정</b> 2026-10-11(v1.0.37, §28) · <b>대화 목록 UI 진입점 끔</b> 2026-10-11(v1.1.0, §27) · <b>현행 코드 대조</b> 2026-11-09(<code>c14a77a</code> · 클라 v1.2.8 · SDK <code>==0.2.174</code>)</span>
     </div>
   </header>
 
@@ -322,8 +322,8 @@
           <tr>
             <td><b>D1</b></td>
             <td>복제는 SDK 스트림이 아니라 <b>파일에서 읽어</b> 보낸다</td>
-            <td>턴이 끝나면 <code>run()</code>이 CLI를 <code>aclose()</code>하므로 파일이 완결돼 있다. 턴 도중에는 개행으로 끝난 줄만 읽는다(D13). 실행 중인 턴의 SDK 경로에는 아무것도 끼우지 않는다. 줄을 파싱하지 않고 바이트 그대로 옮긴다.
-              <span class="chip off">기각</span> SDK <code>session_store.append()</code> 미러. SDK 읽기 루프가 <code>result</code>를 내보내기 전에 flush를 기다리므로 클라 응답 지연이 턴 종료 지연이 된다. 또 CLI가 <code>transcript_mirror</code> 프레임을 stdout에 추가로 흘려, 같은 내용이 프레임 상한(<code>SDK_MAX_BUFFER_BYTES</code>)을 두 번 지난다. 이 상한은 2026-09-03에 턴을 통째로 죽인 전력이 있다.</td>
+            <td>턴은 SDK가 스트림을 닫아 CLI가 스스로 끝난 뒤에 끝나고, <code>run()</code>의 <code>aclose()</code>는 <code>_sdk_query</code>를 거쳐 CLI 종료까지 기다린다. 그래서 실행 태스크가 끝나면 파일이 완결돼 있다. 턴 도중에는 개행으로 끝난 줄만 읽는다(D13). 실행 중인 턴의 SDK 경로에는 아무것도 끼우지 않는다. 줄을 파싱하지 않고 바이트 그대로 옮긴다.
+              <span class="chip off">기각</span> SDK <code>session_store.append()</code> 미러. SDK 읽기 루프가 <code>result</code>를 내보내기 전에 flush를 기다리므로 클라 응답 지연이 턴 종료 지연이 된다. 또 CLI가 <code>transcript_mirror</code> 프레임(SDK 내부 프레임 — <code>_internal/query.py</code>의 읽기 루프가 떼어 낸다)을 stdout에 추가로 흘려, 같은 내용이 프레임 상한(<code>SDK_MAX_BUFFER_BYTES</code>)을 두 번 지난다. 이 상한은 2026-09-03에 턴을 통째로 죽인 전력이 있다.</td>
           </tr>
           <tr>
             <td><b>D2</b></td>
@@ -407,7 +407,7 @@
             <td>위임 도구는 멱등하지 않고(ADR-0007), 자동 실행은 사용자가 자리를 비운 사이에도 일어난다. 그래서 위험이 가장 작은 경우로 좁힌다.
               <ul class="plain">
                 <li>① <b>원인</b> — 연결 끊김으로 중단된 턴만이다. 사용자 중지·오류 종료는 사용자가 원한 결과이거나 다시 돌려도 같은 결과다. 클라는 실행 중 끊김을 확정할 때(<code>markTurnInterrupted</code>) <code>interrupted_by: "disconnect"</code>와 시각을 <code>meta.json</code>에 남긴다.</li>
-                <li>② <b>경과</b> — 끊긴 시각부터 복원까지 <code>AUTO_CONTINUE_MAX_GAP</code>(10분, O7) 이내다. 오래 지나면 사용자가 그 사이 파일을 고쳤거나 의도가 바뀌었을 수 있다.</li>
+                <li>② <b>경과</b> — 끊긴 시각부터 복원까지 <code>AUTO_CONTINUE_MAX_GAP_MS</code>(10분, O7) 이내다. 오래 지나면 사용자가 그 사이 파일을 고쳤거나 의도가 바뀌었을 수 있다.</li>
                 <li>③ <b>횟수</b> — 같은 원래 요청에 대한 연속 자동 이어가기가 <code>AUTO_CONTINUE_MAX</code>(2회, O8) 이하다. 끊김이 반복되는 망에서 같은 작업을 끝없이 다시 시작하지 않게 한다. 턴이 끊김 없이 끝나거나 사용자가 직접 메시지를 보내면 0으로 돌아간다.</li>
                 <li>④ <b>사용자 우선</b> — 복원이 끝난 순간 입력창이 비어 있다. 끊긴 동안 사용자가 쓴 글이 있으면 그 의도가 우선이다(D15로 그 글은 보존돼 있다).</li>
                 <li>⑤ <b>스위치</b> — 클라 설정 <code>gtas.transcript.autoContinue</code>와 서버 노브 <code>DEEPASSIST_TRANSCRIPT_AUTO_CONTINUE</code>(<code>session_init.transcript.auto_continue</code>로 알린다)가 모두 켜져 있다. 운영자는 재배포 없이 전원의 자동 실행을 끌 수 있다.</li>
@@ -444,7 +444,7 @@
     <h3>동기화 — 턴 도중 일정 간격으로, 그리고 턴이 끝날 때</h3>
     <div class="flow">
       <div class="row">
-        <div class="node srv"><span class="who">server · run()</span><span class="what">턴 종료 → <code>aclose()</code></span><small>CLI 종료, 파일 완결</small></div>
+        <div class="node srv"><span class="who">server · run()</span><span class="what">턴 종료 → CLI 종료</span><small><code>_sdk_query</code>가 종료를 기다림, 파일 완결</small></div>
         <span class="arrow">→</span>
         <div class="node srv"><span class="who">server · finish_turn</span><span class="what"><code>agent_complete</code> 발송</span><small>동기화를 기다리지 않는다</small></div>
         <span class="arrow">→</span>
@@ -497,8 +497,8 @@
         <thead><tr><th>메시지</th><th>추가 필드</th><th>의미</th></tr></thead>
         <tbody>
           <tr><td><code>session_init</code> <span class="chip srv">S→C</span></td><td><code>transcript: {sync, restore, chunk_bytes, max_line_bytes, max_restore_bytes, live_interval, auto_continue}</code></td><td><code>sync</code>·<code>restore</code>는 프로토콜 버전(정수, 지금은 1). <code>live_interval</code>은 턴 도중 동기화 간격(초, 0이면 턴 종료 때만, D13). <code>auto_continue</code>(bool)는 운영자 스위치다(D17 ⑤). 키가 없으면 꺼진 것으로 본다. 노브가 꺼져 있으면 해당 키를 넣지 않는다. 둘 다 꺼져 있으면 <code>transcript</code> 자체를 넣지 않는다.</td></tr>
-          <tr><td><code>workspace_metadata</code> <span class="chip cli">C→S</span></td><td><code>transcript: {sync, restore}</code></td><td>클라가 지원하는 버전. 사용자가 설정에서 껐으면 넣지 않는다. <b>서버는 이 키를 본 뒤에만 <code>sdk_transcript_append</code>를 보낸다</b> — 구 클라에 보내면 무시되어 파일마다 <code>ACK_TIMEOUT</code>을 허비한다(§18 P1).</td></tr>
-          <tr><td><code>user_message</code> <span class="chip cli">C→S</span></td><td><code>client_turn: int</code></td><td>클라가 대화 안에서 매기는 턴 번호(1부터). <b>실제로 전송된 메시지에만</b> 매긴다. 전송 실패는 번호를 쓰지 않는다 — 이를 위해 <code>WSClient.sendPrompt</code>가 전송 성공 여부를 돌려주게 바꾼다(§08 — v1.0.32에서 반영, 지금은 boolean을 돌려준다). 서버는 해석하지 않고 commit에 되돌려 주며, <code>busy</code>로 거절할 때도 <code>error</code> payload에 <code>client_turn</code>을 되돌려 클라가 그 번호를 무효 처리한다(§18 L2).</td></tr>
+          <tr><td><code>workspace_metadata</code> <span class="chip cli">C→S</span></td><td><code>transcript: {sync, restore}</code></td><td>클라가 지원하는 버전. 사용자가 설정에서 껐으면 넣지 않는다. <b>서버는 이 키를 본 뒤에만 <code>sdk_transcript_append</code>를 보낸다</b> — 구 클라에 보내면 무시되어 파일마다 <code>TRANSCRIPT_ACK_TIMEOUT</code>을 허비한다(§18 P1).</td></tr>
+          <tr><td><code>user_message</code> <span class="chip cli">C→S</span></td><td><code>client_turn: int</code></td><td>클라가 대화 안에서 매기는 턴 번호(1부터). <b>실제로 전송된 메시지에만</b> 매긴다. 전송 실패는 번호를 쓰지 않는다. 이를 위해 <code>WSClient.sendPrompt</code>는 전송 성공 여부(boolean)를 돌려준다(v1.0.32, §08). 서버는 해석하지 않고 commit에 되돌려 주며, <code>busy</code>로 거절할 때도 <code>error</code> payload에 <code>client_turn</code>을 되돌려 클라가 그 번호를 무효 처리한다(§18 L2).</td></tr>
           <tr><td><code>user_message</code> <span class="chip cli">C→S</span></td><td><code>auto: true</code></td><td>클라가 자동으로 보낸 이어가기 메시지다(D14). 서버는 동작을 바꾸지 않고 로그에 "자동 이어가기 턴"으로 남긴다. 없으면 사용자가 보낸 메시지다.</td></tr>
         </tbody>
       </table>
@@ -530,7 +530,7 @@
     <span class="s">"resume_session_id"</span>: <span class="s">"&lt;uuid&gt;"</span>,       <span class="c">// Session.sdk_session_id</span>
     <span class="s">"complete"</span>: <span class="k">true</span>,                     <span class="c">// 이번 동기화가 전부 확인됐는가</span>
     <span class="s">"restorable"</span>: <span class="k">true</span>,                   <span class="c">// 메인 기록이 복원 상한 안인가</span>
-    <span class="s">"reason"</span>: <span class="s">""</span>,                          <span class="c">// too_large | line_too_large | ack_timeout | read_error | line_invalid(§26에서 추가)</span>
+    <span class="s">"reason"</span>: <span class="s">""</span>,                          <span class="c">// too_large | no_file | line_too_large | read_error | line_invalid | ack_timeout | gap | client_io_error | client_invalid</span>
     <span class="s">"files"</span>: [ { <span class="s">"session_id"</span>: <span class="s">"..."</span>, <span class="s">"subpath"</span>: <span class="s">""</span>, <span class="s">"size"</span>: 20911 } ]
 } }</pre>
 
@@ -574,7 +574,7 @@
         <thead><tr><th><code>reason</code></th><th>뜻</th></tr></thead>
         <tbody>
           <tr><td><code>disabled</code></td><td>서버에서 복원이 꺼져 있다</td></tr>
-          <tr><td><code>late</code></td><td>이 연결에서 이미 턴이 돌았거나 resume 대상이 있다</td></tr>
+          <tr><td><code>late</code></td><td>이 연결에서 이미 턴이 돌았거나 resume 대상이 있다. 새 <code>restore_begin</code>이 진행 중인 복원을 대신해도 앞의 것은 <code>late</code>로 끝난다</td></tr>
           <tr><td><code>invalid</code></td><td>세션 id 형식, 줄 형식, 순번, 합계 중 하나가 맞지 않는다</td></tr>
           <tr><td><code>too_large</code></td><td>상한 초과</td></tr>
           <tr><td><code>busy</code></td><td>옛 연결의 정리가 제한 시간 안에 끝나지 않았다</td></tr>
@@ -618,6 +618,7 @@
     _waiters: dict[str, Future]             <span class="c"># 확인응답 대기표(D5). bridge.pending_ids와 분리</span>
     _task: Task | None                      <span class="c"># 동시에 하나만 돈다</span>
     _rerun: bool                            <span class="c"># 도는 중에 예약이 또 오면 끝난 뒤 한 번 더</span>
+    epoch: int                              <span class="c"># 세대. reset()·close()가 올린다 — 옛 턴의 늦은 콜백을 가린다</span>
 
     <span class="k">def</span> note_client_capabilities(meta) -> None  <span class="c"># workspace_metadata의 클라 광고. 광고 전에는 보내지 않는다</span>
     <span class="k">def</span> start_live(turn) -> None          <span class="c"># 턴 시작. 그 턴의 run_task를 소유자로 기억하고 LIVE_INTERVAL마다 늘어난 줄만 보낸다(commit 없음, D13)</span>
@@ -628,13 +629,13 @@
     <span class="k">def</span> seed(session_id, size) -> None     <span class="c"># 복원 직후 시작 오프셋 설정</span>
     <span class="k">def</span> reset() -> None                   <span class="c"># 새로고침. 그 시점의 세션 id를 제외 목록에 넣는다</span>
     <span class="k">def</span> close() -> None                   <span class="c"># 연결 종료(동기). 세대를 올리고 태스크 취소 + 대기자 해제</span></pre>
-    <p><b>구현 이름 기준(2026-10-11).</b> 초안의 <code>start_live()</code>·<code>aclose()</code>는 각각 소유 턴을 받는 <code>start_live(turn)</code>, 동기 <code>close()</code>가 됐다 — 종료 경로에 <code>await</code>를 늘리지 않기 위해서다(§18 C1).</p>
+    <p>위 이름은 구현과 같다. 초안의 <code>start_live()</code>·<code>aclose()</code>는 소유 턴을 받는 <code>start_live(turn)</code>과 동기 <code>close()</code>가 됐다. 종료 경로에 <code>await</code>를 늘리지 않기 위해서다(§18 C1).</p>
     <ol class="steps">
       <li><b>대상 찾기.</b> <code>session.transcript_paths()</code>(⚠ <code>.json</code>도 돌려주므로 <b><code>.jsonl</code>만</b> 취한다)와 <code>spool_dirs()</code> 아래의 <code>subagents/**/*.jsonl</code>. 기존 헬퍼를 그대로 쓴다.<span class="sub">블로킹 IO이므로 <code>to_thread</code>. <code>tool-results/</code>는 대상이 아니다.</span></li>
       <li><b>크기 스냅샷.</b> 예약 시점의 파일 크기까지만 읽는다.<span class="sub">다음 턴이 이미 시작해 같은 파일에 쓰고 있어도 안전하다. 그 몫은 다음 동기화가 가져간다.</span></li>
       <li><b>축소 감지.</b> 파일 크기가 기록된 오프셋보다 작으면 다시 쓰인 것이다. 오프셋을 0으로 돌리고 첫 조각에 <code>replace: true</code>를 싣는다.</li>
       <li><b>줄 읽기.</b> 오프셋부터 읽어 <b>개행으로 끝난 줄만</b> 취한다. 조각은 <code>chunk_bytes</code>를 넘지 않게 묶고, 한 줄이 그보다 크면 그 줄 하나가 한 조각이다.<span class="sub">한 줄이 <code>max_line_bytes</code>를 넘으면 그 파일의 동기화를 멈추고 commit에 <code>line_too_large</code>를 싣는다. 줄을 건너뛰지 않는다. 기록의 줄은 서로를 가리키므로 하나가 빠지면 그 뒤가 끊긴다.</span></li>
-      <li><b>보내고 기다리기.</b> <code>bridge.send()</code>로 보내고 전용 대기표에서 <code>ACK_TIMEOUT</code>만큼 기다린다. 응답의 <code>synced_offset</code>으로 오프셋을 맞춘다.<span class="sub">타임아웃이면 오프셋을 그대로 두고 이번 동기화를 끝낸다. 재시도는 다음 턴 종료가 한다.</span></li>
+      <li><b>보내고 기다리기.</b> <code>bridge.send()</code>로 보내고 전용 대기표에서 <code>TRANSCRIPT_ACK_TIMEOUT</code>만큼 기다린다. 응답의 <code>synced_offset</code>으로 오프셋을 맞춘다.<span class="sub">타임아웃이면 오프셋을 그대로 두고 이번 동기화를 끝낸다. 재시도는 다음 동기화(턴 도중 주기 또는 턴 종료)가 같은 자리에서 한다. 클라가 <code>disabled</code>로 답하면 그 파일은 다음 턴까지 쉰다(영구 정지가 아니다).</span></li>
       <li><b>commit.</b> 모든 파일을 돌고 나서 한 번 보낸다. 실패가 있었으면 <code>complete: false</code>와 사유를 싣는다. <b>턴 도중 동기화는 이 단계를 건너뛴다.</b></li>
     </ol>
     <p><b>턴 도중 동기화(D13).</b> handler가 <code>run_task</code>를 만들 때 <code>start_live(run_task)</code>를 부르고, done 콜백 <code>on_turn_done(client_turn, epoch, run_task)</code>이 세대와 소유 턴을 확인한 뒤 <code>stop_live()</code>와 <code>schedule(client_turn)</code>을 부른다(중지한 옛 턴의 늦은 콜백이 다음 턴의 동기화를 멈추지 않게 — §22·§23). 간격마다 위 1~5단계를 돌되, CLI가 아직 쓰고 있으므로 <b>개행으로 끝나지 않은 꼬리는 읽지 않는다</b>(2단계 크기 스냅샷과 4단계 규칙이 이미 그렇다). 파일이 늘지 않았으면 아무것도 보내지 않는다. 연결이 닫히면(<code>bridge.is_closed</code>) 멈춘다 — 그 시점까지 확인응답한 바이트가 클라에 남는 전부다. 동기화 태스크는 한 연결에 하나뿐이라 턴 도중 조각과 종료 동기화가 겹치지 않는다(<code>_rerun</code>).</p>
@@ -650,15 +651,17 @@
     <span class="k">def</span> claim(sid, conn_id) -> None                <span class="c"># note_sdk_session · 복원 성공 시</span>
     <span class="k">def</span> owner_of(sid) -> str | None
     <span class="k">def</span> owned_by_other(sid, conn_id) -> bool       <span class="c"># release()가 지우기 전에 확인</span>
-    <span class="k">async def</span> evict(sid, requester, timeout) -> str <span class="c"># ""·"foreign"·"busy" — 4409로 닫고 detach까지 대기</span>
+    <span class="k">async def</span> evict(sid, requester, timeout) -> str <span class="c"># ""·"foreign"·"busy" — 4409로 닫고 detach까지 대기. 성공하면 복원 예약을 쥔다</span>
+    <span class="k">def</span> release_pending(sid, conn_id) -> None     <span class="c"># 복원이 실패·중단되면 그 연결의 예약을 푼다</span>
     <span class="k">def</span> detach(conn_id) -> None                    <span class="c"># 연결의 finally 맨 끝. 대기자를 깨운다</span></pre>
     <ul class="plain">
       <li>표를 지키는 잠금은 <code>threading.Lock</code>이다(리포 규칙).</li>
       <li><code>evict</code>가 기다리는 것은 옛 연결의 <code>handle()</code>이 <code>finally</code>를 끝까지 돌아 <code>detach</code>하는 순간이다. 그때는 옛 연결의 <code>release()</code>가 이미 끝났다.</li>
       <li>옛 연결이 제한 시간 안에 detach하지 않으면 <code>evict</code>는 <code>busy</code>를 돌려준다. 정리가 끝나지 않은 채 detach했으면(<code>settled=False</code>로 회수 보류) 파일이 남아 복원은 <code>exists</code>로 거절된다. 어느 쪽이든 아직 기록 중일 수 있는 파일을 건드리지 않는다.</li>
       <li><code>release()</code>는 <b>다른 연결이 claim한</b> 세션 id만 건너뛴다. 소유자가 없는 id(서브에이전트 sid는 claim하지 않는다)는 종전대로 자기 것으로 보고 지운다 — “자기 소유인 것만”으로 쓰면 서브에이전트 기록이 서버에 남는 회귀가 된다(2026-07-30 사고의 재발 형태, §18 R1). 테스트로 고정.</li>
+      <li>같은 세션을 복원하려는 연결이 둘이면 <b>나중 것이 이긴다.</b> <code>evict</code>는 소유 연결뿐 아니라 먼저 예약(<code>_pending</code>)을 쥔 연결도 퇴거한다. 예약이 없으면 둘이 옛 연결의 퇴거를 함께 기다리다 나중 쪽이 <code>exists</code>로 졌다(§26). 복원 작업은 <code>finally</code>에서 <code>release_pending</code>을 부르고, <code>claim</code>과 <code>detach</code>도 예약을 푼다.</li>
       <li><code>evict</code>는 <b>같은 사번</b>(<code>session.identity.emp_no</code>)의 연결만 퇴거한다. 사번은 인증이 아니지만, 세션 id 하나로 남의 턴을 끊는 실수·오작동을 막는다. 사번이 없는 쪽이 있으면 거절(<code>busy</code>와 구분되는 사유 <code>foreign</code>)(§18 R2).</li>
-      <li>퇴거 콜백은 그 연결의 <code>run_task</code>를 먼저 취소하고, 소켓 닫기를 걸고, <b>그 연결의 핸들러 태스크를 직접 취소</b>해 곧바로 정리(<code>finally</code>)로 보낸다. 닫기만 하면 수신 루프는 닫기 핸드셰이크가 끝나야 깨어나는데, half-open 상대는 응답하지 않아 ping 시간 초과까지 detach가 없다 — S10 실측(§22·§23)에서 얼어붙은 클라는 10초 뒤 <code>busy</code>였고, 직접 취소 뒤 0.5초로 줄었다. 그래서 퇴거 시간은 <code>_RUN_TASK_CLEANUP_SECONDS</code>(10) + <code>release()</code>로 묶이고 <code>EVICT_TIMEOUT</code>(25)이 그보다 크다(§18 L4).</li>
+      <li>퇴거 콜백은 그 연결의 <code>run_task</code>를 먼저 취소하고, 소켓 닫기를 걸고, <b>그 연결의 핸들러 태스크를 직접 취소</b>해 곧바로 정리(<code>finally</code>)로 보낸다. 닫기만 하면 수신 루프는 닫기 핸드셰이크가 끝나야 깨어나는데, half-open 상대는 응답하지 않아 ping 시간 초과까지 detach가 없다 — S10 실측(§22·§23)에서 얼어붙은 클라는 10초 뒤 <code>busy</code>였고, 직접 취소 뒤 0.5초로 줄었다. 그래서 퇴거 시간은 <code>_RUN_TASK_CLEANUP_SECONDS</code>(10) + <code>release()</code>로 묶이고 <code>TRANSCRIPT_EVICT_TIMEOUT</code>(25)이 그보다 크다(§18 L4).</li>
     </ul>
 
     <h3>복원 상태 기계 (<code>handler</code>)</h3>
@@ -668,7 +671,7 @@
       <li><b>임시 파일.</b> <code>projects/&lt;key&gt;/.restore-&lt;연결uuid&gt;.part</code>를 연다. <code>&lt;key&gt;</code>는 D7대로 서버가 계산한다.</li>
       <li><b><code>restore_chunk</code>.</b> <code>seq</code>가 이어지는지, 누적 바이트가 상한 안인지 본다. 줄마다 개행 문자가 없고, UTF-8로 쓸 수 있고, JSON 객체로 파싱되고, <code>type</code>이 문자열인지 검사한 뒤 <b>받은 문자열 그대로</b> 쓴다. 계약상 잘못된 줄은 모두 <code>invalid</code>다(홀로 선 surrogate·깊은 중첩도 — 다른 예외가 새면 수신 루프가 죽었다).<span class="sub">검사와 쓰기는 <code>to_thread</code>.</span></li>
       <li><b><code>restore_end</code>.</b> 조각 수·줄 수·바이트를 <code>begin</code>의 값과 대조한다. 맞으면 임시 파일을 대상 이름으로 <b>배타적으로</b> 옮긴다(<code>os.link</code> 후 임시 파일 삭제. 대상이 있으면 실패한다).</li>
-      <li><b>등록.</b> <code>session.note_sdk_session(sid)</code>, <code>registry.claim()</code>, <code>transcript_sync.seed(sid, size)</code>. <code>partial</code>이었으면 <code>session.restored_interrupted</code>를 세운다(D14). 그 뒤 <code>restore_result</code>.</li>
+      <li><b>등록.</b> <code>session.note_sdk_session(sid)</code>(안에서 <code>registry.claim()</code>을 부른다), <code>transcript_sync.seed(sid, size)</code>. <code>partial</code>이었으면 <code>session.restored_interrupted</code>를 세운다(D14). 그 뒤 <code>restore_result</code>.</li>
     </ol>
     <p>복원 도중 <code>user_message</code>·<code>session_reset</code>이 오면 복원을 버리고(<code>interrupted</code>) 임시 파일을 지운 뒤 진행한다. 단 붙이기 단계(<code>restore_end</code> 처리 중)면 <b>끝나기를 기다린다</b> — 취소하면 스레드의 <code>os.link</code>가 뒤늦게 대상을 만들고 등록은 빠져 그 파일이 회수되지 않는다. 그 복원은 성공으로 남고 메시지는 복원된 대화를 잇는다. 임시 파일은 이름이 연결 id로 정해져 있어 <code>release()</code>가 찾아 지운다.</p>
 
@@ -679,9 +682,9 @@
         <tbody>
           <tr><td><code>Session.release()</code></td><td>① 다른 연결이 claim한 id는 건너뛰고 나머지를 종전대로 회수 ② 자기 연결의 <code>.restore-*.part</code> 삭제. 회수 범위를 넓히는 것이 아니라 <b>좁히고 하나 더하는</b> 변경이다.</td></tr>
           <tr><td><code>handler.handle()</code>의 <code>finally</code></td><td>순서: 실행 태스크 취소(<code>_cancel_once</code>, 한 번만) → <code>bridge.close()</code> → <code>transcript_sync.close()</code>(동기 — 턴 도중 동기화 포함) → 태스크 정리 대기 → <code>release()</code> → <code>registry.detach()</code>. 동기화 태스크가 읽는 파일을 <code>release()</code>가 먼저 지우면 안 된다. <code>release()</code>는 동기로 유지한다 — 종료 경로의 <code>await</code>는 재취소에 끊길 수 있다(§18 C1). 다른 기능이 이 <code>finally</code>에 정리 단계를 더하면 세션 기록 파일을 읽는 것은 <code>release()</code> 앞에 둔다. 현재 더해진 것은 내 스킬 세션 사본 회수(<code>UserSkills.release</code>) 하나로, 기록 파일과 무관해 <code>release()</code> 뒤·<code>detach()</code> 앞에 있다(<code>skills-ui.html</code> §09).</td></tr>
-          <tr><td><code>orchestrator.run()</code> · <code>_augment_prompt</code></td><td><code>session.restored_interrupted</code>가 서 있으면 그 턴의 프롬프트 앞에 고정 중단 안내(<code>transcript_restore.INTERRUPTED_TURN_NOTE</code>)를 붙이고 내린다(D14). ⚠ 그 턴이 <b>스킬 턴</b>이면 프롬프트 앞에 두지 않고 <code>UserPromptSubmit</code> 훅(<code>hooks.build_hooks</code>의 <code>additionalContext</code>)으로 싣는다 — 슬래시가 0번 위치여야 디스패치되고, <code>system_prompt</code> append는 이어가는 세션에서 CLI가 첫 턴의 것을 다시 써 버린다(2026-10-11 실검증, <code>skills-ui.html</code> §13 S22). 첫 턴 한 번만이다 — 자동 이어가기 턴이든 사용자 메시지든 같다. <code>user_message.auto</code>는 "query 시작" 로그에만 싣는다. 문구는 <code>env_notes.py</code>처럼 상수로 두고, 상태 확인을 먼저 하라는 지시를 빼지 않는다(S13).</td></tr>
-          <tr><td><code>session.prune_agent_cwd()</code> 옆</td><td>기동 시 정리(O5). 남은 <code>.restore-*.part</code>와, 비정상 종료로 남은 세션 파일·디렉토리 가운데 안전 패턴(uuid 이름 · 소유자 없음 · <code>EVICT_TIMEOUT</code>보다 오래됨 · 심볼릭 링크 제외)에 맞는 것만 지운다. 이름 형식이 정확히 맞지 않으면 건드리지 않는다.</td></tr>
-          <tr><td><code>orchestrator._ERROR_HINTS</code></td><td>복원한 세션의 첫 턴이 resume 실패로 끝나는 경우의 문구. 그 경우 <code>sdk_session_id</code>를 비워 다음 메시지가 새 대화로 시작하게 한다. <b>순서가 우선순위</b>이므로 기존 항목을 가로채지 않는지 테스트로 고정한다. 매칭할 원문은 S4 음성 대조로 확인했다: <code>No conversation found with session ID: &lt;sid&gt;</code>(CLI 2.1.294, exit 1). CLI 버전이 바뀌면 다시 확인한다.</td></tr>
+          <tr><td><code>orchestrator.run()</code> · <code>_augment_prompt</code></td><td><code>session.restored_interrupted</code>가 서 있으면 그 턴의 프롬프트 앞에 고정 중단 안내(<code>transcript_restore.INTERRUPTED_TURN_NOTE</code>)를 붙이고 내린다(D14). ⚠ 그 턴이 <b>스킬 턴</b>이면 프롬프트 앞에 두지 않고 <code>UserPromptSubmit</code> 훅(<code>orchestrator._turn_prompt_context</code> → <code>hooks.build_hooks</code>의 <code>additionalContext</code>)으로 싣는다 — 슬래시가 0번 위치여야 디스패치되고, <code>system_prompt</code> append는 이어가는 세션에서 CLI가 첫 턴의 것을 다시 써 버린다(2026-10-11 실검증, <code>skills-ui.html</code> §13 S22). 첫 턴 한 번만이다. 자동 이어가기 턴이든 사용자 메시지든 같다. <code>user_message.auto</code>는 handler가 INFO "자동 이어가기 턴" 한 줄로만 남기고 동작을 바꾸지 않는다. 문구는 <code>env_notes.py</code>처럼 상수로 두고, 상태 확인을 먼저 하라는 지시를 빼지 않는다(S13).</td></tr>
+          <tr><td><code>main.lifespan</code> → <code>transcript_restore.prepare_at_startup</code></td><td>기동 시 정리(O5). 모든 인스턴스가 노브와 무관하게 <code>AGENT_CWD</code>의 인스턴스 잠금을 쥔다(바쁘면 <code>DEEPASSIST_INSTANCE_LOCK_WAIT</code>초 대기). 잠금을 쥐면 먼저 이 <code>AGENT_CWD</code>에 남은 남의 SDK CLI를 끝내고(<code>reap_orphan_clis</code>), 복원이 켜져 있으면 <code>sweep_orphans(0)</code>으로 남은 <code>.restore-*.part</code>와 세션 파일·디렉토리를 지운다. 안전 패턴은 uuid 이름(또는 임시 파일 형식) · 심볼릭 링크 제외다. 잠금을 쥐었으면 남은 파일은 죽은 이전 인스턴스의 것이므로 나이 조건을 두지 않는다(§26). 이름 형식이 정확히 맞지 않으면 건드리지 않는다. 이 준비가 끝나기 전에는 <code>session_init</code>을 보내지 않는다(<code>WSHandler</code>의 <code>startup</code>).</td></tr>
+          <tr><td><code>orchestrator._ERROR_HINTS</code></td><td>복원한 세션의 첫 턴이 resume 실패로 끝나는 경우의 문구. 그 경우 <code>sdk_session_id</code>를 비워 다음 메시지가 새 대화로 시작하게 한다. <b>순서가 우선순위</b>이므로 기존 항목을 가로채지 않는지 테스트로 고정한다. 매칭할 원문은 S4 음성 대조로 확인했다: <code>No conversation found with session ID: &lt;sid&gt;</code>(CLI 2.1.294, exit 1). 결과 프레임의 <code>errors</code> 배열도 이 판정에만 쓴다(§26). CLI 버전이 바뀌면 다시 확인한다. 지금 고정한 CLI 2.1.310(SDK 0.2.174)에서 다시 쟀다는 기록은 없다.</td></tr>
           <tr><td><code>tools/delegated._read_server_spool</code></td><td>복원한 세션의 스풀 경로는 파일이 없다. <code>FileNotFoundError</code> 분기의 문구에 "이전 연결의 스풀이라 만료됐다, 원래 도구를 다시 실행하라"를 더한다. 위임으로 넘기지 않는 것은 지금과 같다.</td></tr>
           <tr><td><code>main.py</code> <code>uvicorn.run</code></td><td><code>ws_max_size</code>를 명시한다. 지금은 프레임워크 기본값(16MB)에 기대고 있고 코드에 보이지 않는다.</td></tr>
         </tbody>
@@ -719,14 +722,17 @@
 {
   <span class="s">"conversation_id"</span>: <span class="s">"&lt;uuid&gt;"</span>,
   <span class="s">"server_url"</span>: <span class="s">"ws://..."</span>,           <span class="c">// 다른 서버로는 복원하지 않는다</span>
-  <span class="s">"workspace"</span>: <span class="s">"..."</span>,
+  <span class="s">"workspace"</span>: <span class="s">"..."</span>, <span class="s">"client_version"</span>: <span class="s">"1.2.8"</span>,
   <span class="s">"created_at"</span>: 0, <span class="s">"updated_at"</span>: 0,
-  <span class="s">"state"</span>: <span class="s">"active"</span>,                  <span class="c">// active | closed</span>
+  <span class="s">"state"</span>: <span class="s">"active"</span>, <span class="s">"closed_reason"</span>: <span class="s">""</span>,   <span class="c">// active | closed · 닫힌 사유(server_changed · switched …)</span>
   <span class="s">"turns_sent"</span>: 7,                    <span class="c">// 보낸 user_message 수</span>
   <span class="s">"committed_turn"</span>: 7,                <span class="c">// 마지막 commit의 client_turn</span>
-  <span class="s">"resume_session_id"</span>: <span class="s">"&lt;uuid&gt;"</span>,
+  <span class="s">"completed_turn"</span>: 7,                <span class="c">// agent_complete로 끝난 마지막 턴 — 끝난 턴은 partial이 아니다(§26)</span>
+  <span class="s">"covered_turn"</span>: 0, <span class="s">"covered_offset"</span>: 0,  <span class="c">// 직전 복원이 덮은 범위(§26)</span>
+  <span class="s">"resume_session_id"</span>: <span class="s">"&lt;uuid&gt;"</span>, <span class="s">"main_session_id"</span>: <span class="s">"&lt;uuid&gt;"</span>,
   <span class="s">"restorable"</span>: <span class="k">true</span>, <span class="s">"reason"</span>: <span class="s">""</span>,
-  <span class="s">"interrupted_by"</span>: <span class="s">"disconnect"</span>,       <span class="c">// disconnect | stop | error | 없음 (D17 ①)</span>
+  <span class="s">"title"</span>: <span class="s">"..."</span>, <span class="s">"screen_from_turn"</span>: 1,  <span class="c">// 목록 UI(Phase 4, §27)</span>
+  <span class="s">"interrupted_by"</span>: <span class="s">"disconnect"</span>,       <span class="c">// "disconnect" 또는 "" (D17 ①)</span>
   <span class="s">"interrupted_at"</span>: 0,                 <span class="c">// D17 ② 경과 판정</span>
   <span class="s">"auto_continue_count"</span>: 0,           <span class="c">// D17 ③ 연속 횟수</span>
   <span class="s">"last_mode"</span>: <span class="s">"agent"</span>,                <span class="c">// 이어가기를 같은 모드로</span>
@@ -818,13 +824,13 @@
           <tr><td>기록이 복원 상한 초과</td><td>동기화는 계속하고 commit에 <code>restorable: false</code>.</td><td>재접속 시 어긋남 안내</td></tr>
           <tr><td>옛 연결 정리 미완</td><td><code>busy</code>. 서버 파일을 건드리지 않는다.</td><td>어긋남 안내</td></tr>
           <tr><td>복원은 됐는데 CLI가 resume 실패</td><td>오류 카드 + <code>sdk_session_id</code> 초기화. 다음 메시지는 새 대화.</td><td>오류 카드(원문 포함)</td></tr>
-          <tr><td>서버 재시작</td><td>등록부는 비어 있다. 비정상 종료로 남은 작업 사본은 기동 시 정리(O5)가 지우므로 그 뒤의 복원은 정상으로 돈다. 단, 정리 대상이 되기 전(<code>EVICT_TIMEOUT</code> 창 안)의 파일은 남아 <code>exists</code>로 거절될 수 있다.</td><td>대개 변화 없음. 재시작 직후에만 어긋남 안내</td></tr>
+          <tr><td>서버 재시작</td><td>등록부는 비어 있다. 비정상 종료로 남은 작업 사본은 기동 시 정리(O5)가 나이와 무관하게 지우므로 그 뒤의 복원은 정상으로 돈다. 새 인스턴스가 잠금을 얻지 못하면(옛 인스턴스가 <code>DEEPASSIST_INSTANCE_LOCK_WAIT</code> 안에 놓지 않음) 정리를 건너뛰고, 남은 파일 때문에 복원이 <code>exists</code>로 거절될 수 있다.</td><td>대개 변화 없음. 정리를 건너뛴 재시작 직후에만 어긋남 안내</td></tr>
         </tbody>
       </table>
     </div>
     <div class="callout warn">
       <p class="ct">서버 재시작 직후의 <code>exists</code>는 남는 한계다</p>
-      <p>서버가 비정상 종료하면 <code>release()</code>가 돌지 못해 파일이 남는다. 이 파일은 주인을 확인할 수 없으므로 복원이 덮어쓰지 않는다. 기동 시 정리(O5 결정)가 안전 패턴에 맞는 것을 지우지만, 막 남은 파일은 <code>EVICT_TIMEOUT</code> 창이 지나야 대상이 된다. 정리는 같은 <code>AGENT_CWD</code>를 쓰는 인스턴스가 하나뿐이라는 전제 위에서만 안전하다 — 그 전제를 <code>.env.sample</code>에 적는다.</p>
+      <p>서버가 비정상 종료하면 <code>release()</code>가 돌지 못해 파일이 남는다. 이 파일은 주인을 확인할 수 없으므로 복원이 덮어쓰지 않는다. 기동 시 정리(O5 결정)는 인스턴스 잠금을 쥔 인스턴스만 하고, 그때는 안전 패턴에 맞는 것을 나이와 무관하게 지운다. 잠금을 얻지 못한 인스턴스는 정리를 건너뛰므로 그 재시작에서는 <code>exists</code>가 남는다. 잠금은 v1.0.36 이상 인스턴스끼리만 서로를 가린다. "같은 <code>AGENT_CWD</code>를 쓰는 서버 인스턴스는 하나"라는 전제는 <code>.env.sample</code>에 있다.</p>
     </div>
   </section>
 
@@ -857,7 +863,7 @@
     <h3>서버 (<code>.env(.sample)</code> → <code>config.py</code>)</h3>
     <div class="tablewrap">
       <table>
-        <thead><tr><th>노브</th><th>초안 기본값</th><th>비고</th></tr></thead>
+        <thead><tr><th>노브</th><th>기본값</th><th>비고</th></tr></thead>
         <tbody>
           <tr><td><code>DEEPASSIST_TRANSCRIPT_SYNC</code></td><td><code>1</code></td><td>2026-10-11 기본 켬(운영자 결정, §27). <code>0</code>이면 Phase 0 이전과 같다 — 끄는 것이 롤백이다</td></tr>
           <tr><td><code>DEEPASSIST_TRANSCRIPT_RESTORE</code></td><td><code>1</code></td><td>2026-10-11 기본 켬(§27). <code>SYNC=0</code>이면 의미 없다. SDK가 하한 미만이면 광고하지 않는다</td></tr>
@@ -873,7 +879,7 @@
         </tbody>
       </table>
     </div>
-    <p>빈 문자열로 내보낸 값이 기본값으로 떨어지는지 확인한다(<code>tests/test_config_blank_env.py</code>의 전례).</p>
+    <p>기본값은 <code>config.py</code>와 <code>.env.sample</code>이 같다(2026-11-09 대조). 빈 문자열로 내보낸 값이 기본값으로 떨어지는지 확인한다(<code>tests/test_config_blank_env.py</code>의 전례). 조각·한 줄 상한은 <code>config._fit_restore_frames</code>가 <code>WS_MAX_SIZE</code>의 절반 아래로 맞춘다(§26).</p>
     <h3>클라 (<code>package.json</code> 설정 스키마)</h3>
     <div class="tablewrap">
       <table>
@@ -887,7 +893,7 @@
         </tbody>
       </table>
     </div>
-    <p>코드 상수: <code>RESTORE_WAIT_MS</code> = <code>EVICT_TIMEOUT</code> + 전송 여유(S10 뒤 확정, 초안 30000 → 현재 60000, §22). <code>AUTO_CONTINUE_MAX_GAP_MS</code> = 600000(O7). <code>AUTO_CONTINUE_MAX</code> = 2(O8).</p>
+    <p>클라 코드 상수(<code>src/transcript/sdk-transcript-sync.ts</code>): <code>RESTORE_WAIT_MS</code> = 60000(서버 퇴거 대기 <code>TRANSCRIPT_EVICT_TIMEOUT</code> 25초 + 전송 여유, §22). <code>AUTO_CONTINUE_MAX_GAP_MS</code> = 600000(O7). <code>AUTO_CONTINUE_MAX</code> = 2(O8).</p>
   </section>
 
   <!-- ─────────────────────────────────────────────── 12 -->
@@ -939,9 +945,9 @@
 
     <div class="callout">
       <p class="ct">확인한 것과 확인하지 못한 것</p>
-      <p>SDK의 저장소 동작(D1·D2의 기각 근거)은 <code>claude-agent-sdk</code> 0.2.160 소스를 읽어 확인했다. 도입 버전(변경 이력 기준 0.1.64)은 소스로 확인하지 않았다. 로컬 개발 환경의 시스템 설치본은 0.1.50이고(0단계 실측은 격리 venv의 0.2.165로 했다) <b>운영 서버의 버전은 확인하지 못했다.</b> <code>requirements.txt</code>의 하한은 <b>0.2.160</b>이다(2026-10-05 상향, 서브에이전트 완료 알림 경로 전제). S1의 <code>project_key_for_directory</code>는 로컬 0.1.50에 없어 서버에서만 확인할 수 있다.</p>
-      <p><b>S10(신설)</b> — 퇴거 소요 시간: 턴 도중 네트워크를 차단한 half-open 연결을 다른 연결이 퇴거할 때, <code>evict()</code> 호출부터 옛 연결의 <code>detach()</code>까지 걸리는 시간을 10회 이상 잰다. 거짓(12초 초과가 흔함)이면 <code>EVICT_TIMEOUT</code>·<code>RESTORE_WAIT_MS</code>를 그 분포로 정하고, 퇴거 콜백이 소켓을 닫기 전에 <code>run_task</code> 취소를 먼저 거는 구현을 확인한다.</p>
-      <p><b>S11(신설)</b> — <code>asyncio.to_thread</code>의 기본 executor는 위임 도구·RAG·매니페스트 읽기와 공유된다. 큰 기록(S8 상한 근처)을 동기화하는 동안 다른 세션의 <code>to_thread</code> 대기 시간을 함께 잰다. 길어지면 읽기를 조각 단위로 짧게 끊는다(§18 P6).</p>
+      <p>SDK의 저장소 동작(D1·D2의 기각 근거)은 <code>claude-agent-sdk</code> 0.2.160 소스를 읽어 확인했다. 도입 버전(변경 이력 기준 0.1.64)은 소스로 확인하지 않았다. 0단계 실측은 격리 venv의 0.2.165로 했다. 지금 <code>requirements.txt</code>는 <code>claude-agent-sdk==0.2.174</code>로 정확히 고정하고(번들 CLI 2.1.310, <code>sdk_cli.py</code>), 복원 광고는 설치 버전이 <code>transcript_restore._SDK_MIN_FOR_RESTORE</code>(0.2.160) 이상일 때만 한다(§22). <b>운영 서버의 설치본은 확인하지 못했다.</b> S1의 <code>project_key_for_directory</code>는 0.2.127 이상에 있고 0.1.50에는 없다(§22).</p>
+      <p><b>S10</b>(개정 1에서 신설) — 퇴거 소요 시간: 턴 도중 네트워크를 차단한 half-open 연결을 다른 연결이 퇴거할 때, <code>evict()</code> 호출부터 옛 연결의 <code>detach()</code>까지 걸리는 시간을 10회 이상 잰다. 거짓(12초 초과가 흔함)이면 <code>TRANSCRIPT_EVICT_TIMEOUT</code>·<code>RESTORE_WAIT_MS</code>를 그 분포로 정한다. 로컬 결과는 얼어붙은 클라 0.5초다(퇴거 콜백이 핸들러를 직접 취소한 뒤, §23). 실제 SDK <code>aclose</code>를 낀 운영 측정은 남았다.</p>
+      <p><b>S11</b>(개정 1에서 신설) — <code>asyncio.to_thread</code>의 기본 executor는 위임 도구·RAG·매니페스트 읽기와 공유된다. 큰 기록(S8 상한 근처)을 동기화하는 동안 다른 세션의 <code>to_thread</code> 대기 시간을 함께 잰다(§18 P6). 로컬 결과는 위 표의 S11 행이다.</p>
     </div>
   </section>
 
@@ -972,14 +978,14 @@
       <table>
         <thead><tr><th>바꾸는 것</th><th>함께 확인할 곳</th></tr></thead>
         <tbody>
-          <tr><td>와이어 타입 7종 + 필드 3개</td><td><code>deepassist/protocol.py</code> · 확장 <code>ws-client.ts</code>의 타입 목록. 이름이 1글자만 달라도 조용히 무시된다</td></tr>
+          <tr><td>와이어 타입 8종 + 필드 4개(<code>session_init.transcript</code> · <code>workspace_metadata.transcript</code> · <code>user_message.client_turn</code>·<code>auto</code>)</td><td><code>deepassist/protocol.py</code> · 확장 <code>ws-client.ts</code>의 타입 목록. 이름이 1글자만 달라도 조용히 무시된다. 종료 코드 4409는 <code>ws/registry.EVICT_CLOSE_CODE</code> ↔ <code>EVICTED_CLOSE_CODE</code></td></tr>
           <tr><td>클라 변경 전반</td><td><code>package.json</code> version 상향 → 서버 <code>deepassist/__init__.py</code>의 <code>__version__</code> 정렬(<code>tests/test_version_alignment.py</code>)</td></tr>
           <tr><td>서버 노브</td><td><code>.env.sample</code> · <code>config.py</code> · <code>README.md</code>. <code>.env.sample</code>에 "같은 <code>AGENT_CWD</code>를 쓰는 서버 인스턴스는 하나"라는 기동 시 정리의 전제(O5)를 적는다</td></tr>
           <tr><td>회수 범위</td><td><code>deepassist/ws/CLAUDE.md</code>의 회수 표와 "세션 id는 두 집합" 절 · <code>tests/test_session_release.py</code></td></tr>
           <tr><td>프로세스 단위 상태 추가</td><td><code>deepassist/CLAUDE.md</code>의 "모듈 수준 가변 상태 금지" 절에 등록부를 <code>ServerLoad</code>와 같은 예로 추가</td></tr>
           <tr><td><code>_ERROR_HINTS</code> 항목 추가</td><td><code>tests/test_context_overflow.py</code> · <code>tests/test_stream_broken.py</code>(서로 가로채지 않는지)</td></tr>
-          <tr><td><code>requirements.txt</code> 하한</td><td>S1 결과에 따라. 올리면 서브에이전트 알림 등 CLI 버전에 묶인 실측 항목을 다시 확인한다</td></tr>
-          <tr><td>문서</td><td>루트 <code>CLAUDE.md</code> 확산 표에 한 행 · <code>deepassist-vscode/CLAUDE.md</code> · <code>docs/design/architecture.md</code> · 새 ADR(다음 빈 번호). ADR-0007의 결과 "복구 수단은 다시 요청하기 하나"를 대체한다고 적고, ADR-0007에는 "일부 대체됨" 표시와 후속 링크를 단다(O10, 리포 규칙: 뒤집힌 ADR은 지우지 않는다) · <code>docs/observability/</code>에 동기화·복원 로그 읽는 법</td></tr>
+          <tr><td><code>requirements.txt</code>의 SDK 고정 버전(<code>==</code>)</td><td><code>transcript_restore._SDK_MIN_FOR_RESTORE</code>(0.2.160) 이상인지(<code>tests/test_transcript_restore.py</code>). 올리면 S4 음성 대조 원문(§07 <code>_ERROR_HINTS</code>)과 CLI 버전에 묶인 실측 항목을 다시 확인한다(루트 <code>CLAUDE.md</code> 확산 표의 하네스 세트)</td></tr>
+          <tr><td>문서</td><td>루트 <code>CLAUDE.md</code> 확산 표의 "세션 기록의 클라 보존" 행 · <code>deepassist-vscode/CLAUDE.md</code> · <code>docs/design/architecture.md</code> · <a href="../adr/0013-client-owned-transcript.html">ADR-0013</a>. ADR-0007에는 "일부 대체됨" 표시와 후속 링크가 있다(O10, 리포 규칙: 뒤집힌 ADR은 지우지 않는다). <code>docs/observability/</code>의 동기화·복원 로그 읽는 법은 아직 없다</td></tr>
         </tbody>
       </table>
     </div>
@@ -998,7 +1004,7 @@
           <tr><td><code>tests/test_transcript_sync.py</code></td><td>줄 경계에서만 자른다 · 개행 없는 꼬리는 보내지 않는다 · 조각 크기 · 큰 줄 하나의 처리 · 확인응답 타임아웃 시 오프셋 불변 · <code>gap</code> 응답 후 그 지점부터 재전송 · 파일 축소 시 <code>replace</code> · 대기표가 <code>bridge.pending_ids</code>에 나타나지 않는다 · <b>턴 도중 동기화</b>: 개행 없는 꼬리를 보내지 않는다, commit이 없다, 연결이 닫히면 멈춘다, 종료 동기화가 같은 오프셋에서 이어진다</td></tr>
           <tr><td><code>tests/test_transcript_restore.py</code></td><td>세션 id 형식 · 줄 형식 · 순번 · 합계 대조 · 상한 · 대상이 있으면 실패하고 <b>기존 파일이 그대로다</b> · 중단 시 임시 파일 삭제 · 받은 줄과 쓴 줄이 바이트 단위로 같다 · 클라가 보낸 경로 성분을 쓰지 않는다 · <code>partial</code>이면 복원 뒤 첫 턴에만 중단 안내가 <b>한 번</b> 붙는다</td></tr>
           <tr><td><code>tests/test_session_registry.py</code><br><small>구현: <code>tests/test_transcript_restore.py</code>의 <code>test_registry_*</code>·<code>test_release_skips_*</code></small></td><td>claim · evict가 detach를 기다린다 · 타임아웃 · 소유가 넘어간 id는 옛 연결의 <code>release()</code>가 건너뛴다</td></tr>
-          <tr><td><code>tests/test_transcript_schedule.py</code><br><small>구현: <code>tests/test_transcript_handler.py</code>(가짜 WS — 배선 다섯 곳)</small></td><td>handler done 콜백이 정상·예외·취소·조기 return(<code>sdk_missing</code>) 어느 경로에서도 <code>schedule()</code>을 정확히 1회 부른다 · 연결이 닫혔으면 부르지 않는다 · busy <code>error</code>가 <code>client_turn</code>을 되돌린다</td></tr>
+          <tr><td><code>tests/test_transcript_schedule.py</code><br><small>구현: <code>tests/test_transcript_handler.py</code>(가짜 WS — 배선 다섯 곳) · <code>tests/test_transcript_sync.py</code>(<code>on_turn_done</code>의 세대·소유 턴). 예외·취소·<code>sdk_missing</code> 경로를 하나씩 도는 테스트는 없다 — done 콜백의 발화 보장에 기댄다</small></td><td>handler done 콜백이 정상·예외·취소·조기 return(<code>sdk_missing</code>) 어느 경로에서도 <code>schedule()</code>을 정확히 1회 부른다 · 연결이 닫혔으면 부르지 않는다 · busy <code>error</code>가 <code>client_turn</code>을 되돌린다</td></tr>
           <tr><td><code>tests/test_session_release.py</code> (확장)</td><td>복원한 세션의 회수 · 임시 파일 회수 · <b>음성 대조</b>: claim되지 않은 서브에이전트 sid가 종전대로 회수된다(소유 규칙을 “자기 것만”으로 바꾼 코드에서 이 테스트가 실패해야 한다)</td></tr>
           <tr><td><code>deepassist-vscode/test/sdk-transcript-store.test.js</code></td><td>오프셋 규칙 네 경우 · 경로 검증 · 재직렬화하지 않는다(숫자 표기가 특이한 줄로 확인) · 보존 정책: <code>updated_at</code> 3일 초과는 <code>active</code>도 지운다, 3일 이내는 지우지 않는다 · 새로고침은 즉시 삭제 · <code>committed_offset</code>은 commit에서만 바뀐다 · <code>meta.json</code> 교체가 원자적</td></tr>
           <tr><td><code>deepassist-vscode/test/sdk-transcript-sync.test.js</code></td><td>재접속하면 조작 없이 복원을 시작한다 · 첫 턴 도중 끊긴 대화도 대상이다 · <code>partial</code>이고 안전장치를 통과하면 <code>auto: true</code> 메시지를 한 번 보낸다 · 안전장치 ①~⑦ 각각이 자동 전송을 막고 제안만 띄운다(음성 대조: 장치 하나씩 뺀 코드에서 자동 전송이 일어나야 한다) · 연속 횟수가 정상 종료·사용자 메시지에서 0으로 돌아간다 · 실패 시 오류 카드가 다음 메시지보다 먼저 · 4409 뒤 복원 미시도 · 전송 실패에는 턴 번호를 쓰지 않는다</td></tr>
@@ -1026,7 +1032,7 @@
         <tbody>
           <tr><td>CLI가 기록 파일의 배치나 이름 규칙을 바꾼다</td><td>이 의존은 새것이 아니다(<code>transcript.py</code>·<code>session.py</code>가 이미 같은 배치에 기댄다). 동기화가 파일을 하나도 찾지 못하면 WARNING을 남긴다. 조용히 0건으로 넘어가지 않는다.</td></tr>
           <tr><td>등록부의 결함으로 남의 연결을 닫는다</td><td>퇴거는 세션 id를 <b>제시한</b> 연결만 일으킨다. 계약 테스트와 다중 접속 실측으로 덮는다.</td></tr>
-          <tr><td>복원한 기록이 CLI 버전과 맞지 않는다</td><td>resume 실패 처리(§07). <code>meta.json</code>에 기록 당시의 서버 버전을 남겨 진단에 쓴다.</td></tr>
+          <tr><td>복원한 기록이 CLI 버전과 맞지 않는다</td><td>resume 실패 처리(§07). <code>meta.json</code>에는 대화를 만든 클라 버전(<code>client_version</code>)이 남는다. 서버·CLI 버전은 남기지 않는다.</td></tr>
           <tr><td>동기화가 서버 부하를 올린다</td><td>턴 도중에는 간격마다 늘어난 만큼만, 한 연결에 하나씩 보내고 확인응답으로 자연히 속도가 조절된다. S9·S11로 확인. 부담이 크면 <code>LIVE_INTERVAL</code>을 늘린다.</td></tr>
           <tr><td>자동 이어가기에서 부수효과가 반복된다</td><td>중단 안내가 상태 확인을 먼저 지시한다(S13). 안전장치(D17)가 원인·경과·횟수·사용자 입력으로 범위를 좁힌다. 사용자는 중지 버튼으로, 운영자는 서버 노브로 끈다.</td></tr>
           <tr><td>사용자가 자리를 비운 사이 모델이 파일을 고치고 명령을 실행한다</td><td>개정 3에서 받아들인 비용이다. 경과 상한(D17 ②)이 "오래 비운 뒤"를 막고, 위험 명령 차단은 지금처럼 클라 <code>tool-executor</code>가 한다. 승인 게이트를 켠 배포에서는 승인 요청이 응답 없이 거절로 끝난다.</td></tr>
@@ -1061,7 +1067,7 @@
           <tr><td><b>O2</b></td><td>새로고침한 대화의 기록</td><td><span class="chip new">결정</span> <b>즉시 지운다.</b> 정책 함수 <code>onRefresh</code> 하나로 모아, Phase 4(목록에서 이어가기)에서 "보존 기간까지 둔다"로 바꿀 수 있게 한다</td></tr>
           <tr><td><b>O3</b></td><td>보존 기간과 총량</td><td><span class="chip new">결정</span> <b>마지막 갱신 후 3일</b>. 총량 상한 500MB는 안전장치로 유지한다. 사내 보안 규정이 있으면 그쪽이 우선</td></tr>
           <tr><td><b>O4</b></td><td>Phase 3을 이번 범위에 넣는가</td><td><span class="chip new">결정</span> <b>분리한다.</b> VSCode 재시작 후 이어가기는 창 간 lease 설계 뒤의 별도 작업이다</td></tr>
-          <tr><td><b>O5</b></td><td>서버 비정상 종료 뒤 남은 파일의 정리</td><td><span class="chip new">결정</span> <b>기동 시 정리를 넣는다.</b> 안전 패턴: 이름이 uuid 형식 · 등록부에 소유자 없음 · mtime이 <code>EVICT_TIMEOUT</code> 창보다 오래됨 · 심볼릭 링크 제외. <code>.env.sample</code>에 "같은 <code>AGENT_CWD</code>를 쓰는 인스턴스는 하나"를 전제로 명시한다</td></tr>
+          <tr><td><b>O5</b></td><td>서버 비정상 종료 뒤 남은 파일의 정리</td><td><span class="chip new">결정</span> <b>기동 시 정리를 넣는다.</b> 안전 패턴: 이름이 uuid 형식 · 등록부에 소유자 없음 · mtime이 <code>TRANSCRIPT_EVICT_TIMEOUT</code> 창보다 오래됨 · 심볼릭 링크 제외. <code>.env.sample</code>에 "같은 <code>AGENT_CWD</code>를 쓰는 인스턴스는 하나"를 전제로 명시한다. <em>구현: 나이 조건은 §26에서 없앴고, 정리는 인스턴스 잠금을 쥔 인스턴스만 한다(§07 "기존 코드와 닿는 곳")</em></td></tr>
           <tr><td><b>O6</b></td><td>복원 직후 중단된 턴을 자동으로 이어 실행하는가</td><td><span class="chip new">결정</span> <b>자동으로 이어간다</b>(D14). 안전장치(D17)에 걸리면 제안만 띄운다. 클라 설정·서버 노브 모두 기본 켬</td></tr>
           <tr><td><b>O7</b></td><td>자동 이어가기의 경과 상한(D17 ②)</td><td><span class="chip new">결정</span> <b>10분</b></td></tr>
           <tr><td><b>O8</b></td><td>같은 작업의 연속 자동 이어가기 상한(D17 ③)</td><td><span class="chip new">결정</span> <b>2회</b></td></tr>
@@ -1087,7 +1093,7 @@
           <tr><td>L1</td><td>“<code>run()</code>의 가장 바깥 finally”는 없다. 내부 finally 뒤에 <code>_synthesize</code>(두 번째 CLI, 같은 jsonl)와 조기 <code>return</code>들이 있다</td><td><code>run()</code> 구조 · <code>_synthesize</code> 호출부 · <code>sdk_missing</code> 분기</td><td>§07 예약 지점 → handler <code>run_task.add_done_callback</code></td></tr>
           <tr><td>L2</td><td>거절된 메시지(busy·전송 실패·빈 턴)마다 <code>turns_sent</code>와 <code>committed_turn</code>이 영구히 어긋나 거짓 “일부 미복원” 안내</td><td>§08 생애주기 규칙 · handler <code>busy</code> 분기</td><td>§06: 전송된 메시지에만 번호 · busy <code>error</code>에 <code>client_turn</code> 에코 · L1로 모든 턴에 commit</td></tr>
           <tr><td>L3</td><td>4409는 대부분 버려진 소켓에 도착해 무시된다(<code>isCurrent</code> 가드). “받은 확장은 복원 안 함” 가정이 흔한 경로에서 작동하지 않는다</td><td><code>ws-client.ts</code> <code>sock.onclose</code> [R2] 가드</td><td>§06: 의미 범위를 현역 소켓으로 한정 · 4401식 분기</td></tr>
-          <tr><td>L4</td><td><code>EVICT_TIMEOUT</code> 12초가 half-open 소켓의 close 핸드셰이크 대기를 빼먹었다 → 가장 흔한 경우가 <code>busy</code>로 거절</td><td><code>_RUN_TASK_CLEANUP_SECONDS=10</code> · websockets close_timeout 기본 10</td><td>§07·§11·§12 S10 — 선취소 + 실측으로 확정</td></tr>
+          <tr><td>L4</td><td><code>TRANSCRIPT_EVICT_TIMEOUT</code> 12초(초판 값)가 half-open 소켓의 close 핸드셰이크 대기를 빼먹었다 → 가장 흔한 경우가 <code>busy</code>로 거절</td><td><code>_RUN_TASK_CLEANUP_SECONDS=10</code> · websockets close_timeout 기본 10</td><td>§07·§11·§12 S10 — 선취소 + 실측으로 확정</td></tr>
           <tr><td>L5</td><td><code>transcript_paths()</code>는 <code>.json</code>도 돌려준다</td><td><code>Session.transcript_paths</code></td><td>§07 <code>.jsonl</code>만</td></tr>
           <tr><td>R1</td><td>“자기 소유인 id만 회수”는 claim되지 않는 서브에이전트 sid를 남겨 회수 누락 회귀</td><td><code>note_sdk_session(resume_candidate=False)</code> · 2026-07-30 사고</td><td>§07 규칙 반전: 다른 연결이 claim한 것만 건너뛴다 + 음성 대조 테스트</td></tr>
           <tr><td>R2</td><td>서버의 능동 종료 경로가 둘째로 생긴다(4401 외). 세션 id 하나로 남의 턴을 끊을 수 있다</td><td>ADR-0007 · §10</td><td>§07·§10 같은 사번만 퇴거(<code>foreign</code>)</td></tr>
@@ -1104,7 +1110,7 @@
       <table>
         <thead><tr><th>#</th><th>시각</th><th>발견</th><th>반영</th></tr></thead>
         <tbody>
-          <tr><td>P1</td><td>호환성</td><td>서버가 클라의 <code>workspace_metadata.transcript.sync</code>를 확인하지 않고 append를 보내면 구 클라에서 파일마다 <code>ACK_TIMEOUT</code>을 허비하고 매 턴 commit이 <code>ack_timeout</code>으로 끝난다</td><td>§06: 광고를 본 뒤에만 보낸다. <code>workspace_metadata</code>가 첫 턴 종료보다 늦으면 그 턴은 건너뛰고 다음 턴이 처음부터 보낸다</td></tr>
+          <tr><td>P1</td><td>호환성</td><td>서버가 클라의 <code>workspace_metadata.transcript.sync</code>를 확인하지 않고 append를 보내면 구 클라에서 파일마다 <code>TRANSCRIPT_ACK_TIMEOUT</code>을 허비하고 매 턴 commit이 <code>ack_timeout</code>으로 끝난다</td><td>§06: 광고를 본 뒤에만 보낸다. <code>workspace_metadata</code>가 첫 턴 종료보다 늦으면 그 턴은 건너뛰고 다음 턴이 처음부터 보낸다</td></tr>
           <tr><td>P2</td><td>무결성</td><td>클라 크래시로 append 일부만 쓰이고 meta가 뒤처지면 복원 합계가 어긋나 <code>invalid</code>로 모호하게 실패</td><td>§08 복원 전 크기·오프셋 대조, 초과분 절단</td></tr>
           <tr><td>P3</td><td>무결성</td><td>서버 읽기 중 UTF-8 디코딩 실패의 분류가 없었다</td><td>§10 <code>read_error</code>, 줄 건너뛰기 금지</td></tr>
           <tr><td>P4</td><td>보안·프라이버시</td><td>동기화·복원 로그에 본문이 섞일 여지</td><td>§10 본문 로그 금지 명시</td></tr>
@@ -1112,7 +1118,7 @@
           <tr><td>P6</td><td>성능</td><td><code>to_thread</code> 기본 executor를 위임 도구·RAG와 공유 — 큰 기록 읽기가 다른 세션의 스레드 대기를 늘릴 수 있다</td><td>§12 S11 · 조각 단위 읽기</td></tr>
           <tr><td>P7</td><td>UX</td><td>실패만 알리고 성공은 침묵 — 사용자가 “기억하는가”를 추측한다</td><td>§08 상태바 “복원됨 · N턴”</td></tr>
           <tr><td>P8</td><td>운영(서버)</td><td>O5(비정상 종료 잔존)에 권장값이 없었다</td><td>§17 O5 권장값(sweep 안전 패턴 + 단일 인스턴스 전제 명시)</td></tr>
-          <tr><td>P9</td><td>테스트</td><td>예약 지점 변경을 고정하는 테스트가 없었다</td><td>§15 <code>test_transcript_schedule.py</code> — done 콜백이 모든 종료 경로에서 1회 · busy <code>error</code>의 <code>client_turn</code> 에코 · 소유 규칙 음성 대조</td></tr>
+          <tr><td>P9</td><td>테스트</td><td>예약 지점 변경을 고정하는 테스트가 없었다</td><td>§15 <code>test_transcript_schedule.py</code>(구현 <code>test_transcript_handler.py</code>) — done 콜백이 모든 종료 경로에서 1회 · busy <code>error</code>의 <code>client_turn</code> 에코 · 소유 규칙 음성 대조</td></tr>
           <tr><td>P10</td><td>미래 호환</td><td>Phase 3에서 활성 대화를 <code>workspaceState</code>로 옮기면 같은 워크스페이스를 연 두 창이 같은 대화를 쥔다 — 서로를 4409로 퇴거하는 순환</td><td>§13 Phase 3 착수 조건에 “창 간 잠금(lease)” 추가 — 이번 범위 밖, 예고만</td></tr>
           <tr><td>—</td><td colspan="3"><b>확인했고 조치 없음</b>: 상한 관계(줄 4MB &lt; 프레임 16MB, 복원 32MB는 조각 전송) · 재접속 시 전체 재동기화 없음(오프셋 이어 붙임) · 두 창·두 사용자 간 파일·루프 독립(S9) · 클라 저장소가 VSCode 설정 동기화 대상이 아님(<code>globalStorageUri</code>) · 서브에이전트 기록은 저장만, 복원 범위 밖(D8) · 복원 성공 뒤 <code>seed(size)</code>로 오프셋이 이어진다</td></tr>
         </tbody>
@@ -1125,7 +1131,7 @@
     <span class="kick">19 · Revision 2</span>
     <h2><a href="#s19" class="anchor">개정 2 기록 · 목적 검증 (2026-10-10)</a></h2>
     <h3>스킬 설계 비의존</h3>
-    <p>개정 1은 Skills UI 설계(<code>skills-ui.html</code>)가 먼저 구현된다고 보고 그 산출물에 기댔다 — 전송 확인응답(<code>send_ack</code>)으로 복원 중 메시지를 보류하고, handler <code>finally</code> 순서와 ADR 번호·클라 버전을 나눠 썼다. Skills UI는 구현되지 않았고 일정도 정해지지 않았다. 이 설계는 이제 <b>단독으로</b> 구현된다.</p>
+    <p>개정 1은 Skills UI 설계(<code>skills-ui.html</code>)가 먼저 구현된다고 보고 그 산출물에 기댔다 — 전송 확인응답(<code>send_ack</code>)으로 복원 중 메시지를 보류하고, handler <code>finally</code> 순서와 ADR 번호·클라 버전을 나눠 썼다. 그때 Skills UI는 구현되지 않았고 일정도 정해지지 않았다. 그래서 이 설계는 <b>단독으로</b> 구현됐다. Skills UI는 그 뒤 2026-10-11에 이 설계 위에 구현됐다(<code>skills-ui.html</code> §12).</p>
     <div class="tablewrap">
       <table>
         <thead><tr><th>개정 1의 의존</th><th>개정 2</th></tr></thead>
@@ -1242,13 +1248,13 @@
     <p><b>라이브 확인이 잡은 결함</b> — 복원 가능 판정(<code>restore_available</code>)이 SDK 패키지의 존재만 봤다. 0.1.50 설치본(실제로 남아 있다)에는 <code>project_key_for_directory</code>가 없어, 복원을 광고한 뒤 첫 <code>restore_begin</code>의 import에서 터지고 그 연결의 수신 루프가 죽는다. wheel로 확인한 범위: 0.2.127 · 0.2.160 · 0.2.165에 있고 0.1.50에 없다. → <code>requirements.txt</code> 하한(0.2.160)을 <code>_SDK_MIN_FOR_RESTORE</code>로 두고 설치 버전으로 판정한다(두 값은 테스트가 대조). 노브를 켰는데 하한 미만이면 기동 로그에 경고를 남긴다.</p>
     <p><b>설계와 달라진 점</b></p>
     <ul class="plain">
-      <li>D17 ④ "입력창이 비었다"는 확장이 알 수 없는 webview 상태다. webview가 비었음↔아님이 바뀔 때 <code>draft_state</code>로 알리고, 보고가 없으면 비었다고 본다(탭이 닫혀 있으면 쓰던 글도 없다). (§23에서 폐기 — 확장의 판단이 그 왕복 사이의 타이핑과 경합해, 지금은 webview가 판단한다) <b>첨부가 남아 있어도</b> 자동으로 보내지 않는다 — 자동 이어가기가 그 첨부를 싣고 나가면 사용자 의도를 앞지른다.</li>
+      <li>D17 ④ "입력창이 비었다"는 확장이 알 수 없는 webview 상태다. 2단계에서는 webview가 <code>draft_state</code>로 알리고 확장이 판단했으나, 그 왕복 사이의 타이핑과 경합해 §23에서 폐기했다. 지금은 열린 webview가 판단하고, 열린 webview가 없으면 확장이 직접 보낸다(§08 복원 판단 6단계). <b>첨부가 남아 있어도</b> 자동으로 보내지 않는다. 자동 이어가기가 그 첨부를 싣고 나가면 사용자 의도를 앞지른다.</li>
       <li>자동 이어가기 횟수는 <b>실제로 보낸 것만</b> 센다. 입력창·첨부 때문에 제안으로 내려가면 세지 않는다.</li>
       <li>복원 차단(<code>restoring</code>)을 세우는 시점 — 확장은 <code>session_init</code>을 webview에 보내기 <b>전에</b> 복원 여부를 정한다. webview는 <code>session_init</code>을 받는 순간 전송을 허용하므로, 순서가 뒤집히면 그 사이에 보낸 메시지가 복원보다 먼저 나가 서버가 <code>late</code>로 거절한다.</li>
-      <li>복원 결과 대기 상한(<code>RESTORE_WAIT_MS</code>)은 60초다. 서버가 옛 연결 정리를 최대 25초(<code>EVICT_TIMEOUT</code>) 기다린 뒤 파일을 쓰기 때문이다. 기다리는 중에 끊기면 곧바로 기다림을 끝내되 <b>대화는 닫지 않는다</b> — 다음 재접속이 같은 기록으로 다시 복원한다(§23에서 바꿨다).</li>
+      <li>복원 결과 대기 상한(<code>RESTORE_WAIT_MS</code>)은 60초다. 서버가 옛 연결 정리를 최대 25초(<code>TRANSCRIPT_EVICT_TIMEOUT</code>) 기다린 뒤 파일을 쓰기 때문이다. 기다리는 중에 끊기면 곧바로 기다림을 끝내되 <b>대화는 닫지 않는다</b> — 다음 재접속이 같은 기록으로 다시 복원한다(§23에서 바꿨다).</li>
       <li>이어가기 제안은 버퍼가 아니라 <code>ChatController</code>가 들고 ready 때 보낸다(분류표에는 스냅샷으로 올렸다). 저장본은 언제나 <code>auto: false</code>다 — 다시 연 탭이 자동 전송을 반복하지 않게.</li>
     </ul>
-    <p><b>남은 것</b> — 확장 호스트에서의 수동 확인(재접속 → 복원 표시 → 자동 이어가기 말풍선, 4409 퇴거 시 옛 창의 안내)은 하지 않았다. <code>extension.ts</code>의 배선 순서(<code>onConnection</code>이 상태 표시줄보다 먼저 · <code>onSessionInit</code>이 <code>session_init</code> 전달보다 먼저)는 단위 테스트가 덮지 않는다. 운영 모델(LiteLLM 경유)에서 중단 안내(S13)·운영 서버 S9 재측정도 남아 있다. 서버 노브 <code>DEEPASSIST_TRANSCRIPT_SYNC</code>·<code>DEEPASSIST_TRANSCRIPT_RESTORE</code>는 기본 꺼짐이다.</p>
+    <p><b>남은 것</b> — 확장 호스트에서의 수동 확인(재접속 → 복원 표시 → 자동 이어가기 말풍선, 4409 퇴거 시 옛 창의 안내)은 하지 않았다. <code>extension.ts</code>의 배선 순서(<code>onConnection</code>이 상태 표시줄보다 먼저 · <code>onSessionInit</code>이 <code>session_init</code> 전달보다 먼저)는 단위 테스트가 덮지 않는다. 운영 모델(LiteLLM 경유)에서 중단 안내(S13)·운영 서버 S9 재측정도 남아 있다. 서버 노브 <code>DEEPASSIST_TRANSCRIPT_SYNC</code>·<code>DEEPASSIST_TRANSCRIPT_RESTORE</code>는 이때 기본 꺼짐이었다(§27에서 기본 켬).</p>
   </section>
 
   <section id="s23">
@@ -1438,8 +1444,8 @@
   </section>
 
   <footer>
-    <p>기준 — 초판 리포 <code>ec6de4f</code> · 클라 v1.0.28 / 개정 1 리포 <code>33e0d21</code> · 클라 v1.0.30 / 개정 2 리포 <code>7b8e3f5</code> · 클라 v1.0.31(이 설계의 구현은 그 다음 번호) · <code>requirements.txt</code> 하한 0.2.160 · SDK 소스 확인 0.2.160(CLI 2.1.283) / 현행 코드 대조 2026-10-11 · 리포 <code>d328a50</code>+ · 클라 v1.1.0</p>
-    <p>관련 — ADR-0007(끊긴 턴은 재개하지 않는다) · <code>docs/design/chat-surface-placement.html</code>(화면 사본) · <code>deepassist/ws/CLAUDE.md</code>(회수 · 세션 id 두 집합) · <code>memory/trouble_shootings/core-infra.md</code>(<code>CLAUDE_CONFIG_DIR</code>) · <code>docs/design/skills-ui.html</code>(독립 설계. 같은 지점 — handler <code>finally</code>·<code>user_message</code> 필드 — 을 고치므로 나중에 구현하는 쪽이 앞의 것에 맞춘다)</p>
+    <p>기준 — 초판 리포 <code>ec6de4f</code> · 클라 v1.0.28 / 개정 1 리포 <code>33e0d21</code> · 클라 v1.0.30 / 개정 2 리포 <code>7b8e3f5</code> · 클라 v1.0.31(이 설계의 구현은 그 다음 번호) · 당시 <code>requirements.txt</code> 하한 0.2.160 · SDK 소스 확인 0.2.160(CLI 2.1.283) / 현행 코드 대조 2026-10-11 · 리포 <code>d328a50</code>+ · 클라 v1.1.0 / 현행 코드 대조 2026-11-09 · 리포 <code>c14a77a</code> · 클라 v1.2.8 · <code>claude-agent-sdk==0.2.174</code>(CLI 2.1.310)</p>
+    <p>관련 — ADR-0007(끊긴 턴은 재개하지 않는다) · <code>docs/design/chat-surface-placement.html</code>(화면 사본) · <code>deepassist/ws/CLAUDE.md</code>(회수 · 세션 id 두 집합) · <code>memory/trouble_shootings/core-infra.md</code>(<code>CLAUDE_CONFIG_DIR</code>) · <code>docs/design/skills-ui.html</code>(독립 설계. 같은 지점인 handler <code>finally</code>·<code>user_message</code> 필드를 고친다. 둘 다 구현됐고, <code>finally</code>의 순서는 §07 "기존 코드와 닿는 곳")</p>
     <p>⚠ 이 문서는 코드 줄번호를 쓰지 않는다. 심볼 이름으로 찾는다.</p>
   </footer>
 

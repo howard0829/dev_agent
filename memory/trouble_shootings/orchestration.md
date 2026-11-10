@@ -93,9 +93,11 @@
 
 ### 2차 독립 리뷰(61887d7·786039c 대상)와 후속 수정
 리뷰가 찾은 것 — ① **결과 없는 추가 지시는 SDK가 끝내지 못한다**: SDK는 입력 스트림의 메시지마다 실행을 다시 열고(`_reopen_run` ·
-`_result_received=False`) 그 메시지의 result로만 다시 닫는다(`idle`은 `_result_received`일 때만 유효). CLI가 추가 지시를 결과 없이 멈추면
-(`queued`에 머묾·`discarded`) 입력을 닫아도 SDK가 stdin을 닫지 못해 `STEER_IDLE_SECONDS`(180s)가 `_SETTLE_STREAM_SECONDS`(600s)로 늘어났다
-→ 이 경우만 종전처럼 180s에 끊는다(`steer_timeout`, `_LOOP_EXIT_TRUNCATED`). ② "평범한 턴을 `idle`에 묶지 않는다"는 게이트에만 해당 — 턴이
+`_result_received=False`) 그 메시지의 result로만 다시 닫는다(`idle`은 `_result_received`일 때만 유효). CLI가 추가 지시를 결과 없이
+`queued`에 둔 채 멈추면 입력을 닫아도 SDK가 stdin을 닫지 못해 `STEER_IDLE_SECONDS`(180s)가 `_SETTLE_STREAM_SECONDS`(600s)로 늘어났다
+→ 미종결 추가 지시가 있을 때만 종전처럼 180s에 끊는다(`steer_timeout`, `_LOOP_EXIT_TRUNCATED`). ⚠ (2026-11-10 정정) 처음엔 `discarded`도
+이 경로로 적었으나 틀렸다 — `discarded`는 종결 상태라 게이트 사유 `steer`가 서지 않아 `settle_timeout`(600s)으로 끝난다. CLI가 `discarded` 뒤
+result나 `idle`을 내는지는 미측정이다. ② "평범한 턴을 `idle`에 묶지 않는다"는 게이트에만 해당 — 턴이
 끝나는 시점은 어느 입력 형태든(문자열 프롬프트도 `wait_for_result_and_end_input`) SDK가 `idle`로 정하므로 `idle`을 안 내는 CLI면 SDK ceiling까지
 열린다. SDK·CLI 고정의 대가로 받아들이고 docstring·CLAUDE.md의 과장을 고쳤다. ③ 오류 결과 뒤 빈 결과(`bookkeeping`)가 `last_failed`를 지워
 종료 코드 1이 다시 오류로 → 빈 결과는 `last_failed`를 바꾸지 않는다. ④ 부산물로 분류한 종료에서 stderr 꼬리를 남기지 않았다 → `_log_cli_stderr_tail`

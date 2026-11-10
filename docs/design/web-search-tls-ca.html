@@ -158,7 +158,7 @@
       <span class="tag"><b>범위</b> · 클라 전용 · 서버 무변경</span>
       <span class="tag"><b>OS</b> · Windows·macOS·Linux</span>
       <span class="tag"><b>Status</b> · 구현 완료 · 2026-07-28 · vsix 0.1.5 · CA 조립은 이후 <code>util/http-dispatcher.ts</code>로 이동</span>
-      <span class="tag"><b>최종 갱신</b> · 2026-10-11 · 기준 <code>d328a50</code>+ (현재 구현 대조)</span>
+      <span class="tag"><b>최종 갱신</b> · 2026-11-10 · 기준 <code>c14a77a</code> (§05 이름 대응 · §07 안내 문구 대조)</span>
     </div>
   </header>
 
@@ -265,8 +265,10 @@
     <h2><a href="#s5" class="anchor">클라 구현 (<code>tool-executor.ts</code>)</a></h2>
     <p>기존 <code>_getProxyDispatcher()</code>를 확장한다. 프록시가 없어도 CA를 실어야 하므로 항상 <code>Agent</code>를 반환한다. 시스템 CA 추출은 프로세스 spawn이라 <strong>세션 1회만</strong> 캐시한다.</p>
     <div class="callout">
-      <p class="ct">현재 구현 (2026-10-11 기준)</p>
-      <p>아래 코드는 2026-07-28 구현 당시의 <code>tool-executor.ts</code> private 메서드 기록이다. 이후 신원 조회(<code>util/identity.ts</code>)도 같은 사내망을 지나야 해서 로직 전체가 <strong><code>deepassist-vscode/src/util/http-dispatcher.ts</code></strong> 모듈로 이동했고, 웹 도구와 신원 조회가 이를 공유한다(복제 금지 — 루트 <code>CLAUDE.md</code> 확산 표 "클라 egress HTTP"). 이름 대응: <code>_buildCaBundle</code> → <code>buildCaBundle</code>/<code>collectCaBundle</code>(비동기, 동시 진입 시 진행 중인 조립을 공유), <code>_loadSystemCAs</code> → <code>loadSystemCAs</code>(<code>execFileSync</code> 대신 비동기 <code>cp.execFile</code> — 동기 spawn이 확장 호스트 이벤트 루프를 막아 WS 끊김을 일으켰다, 2026-08-27), <code>_splitPems</code> → <code>splitPems</code>, <code>_getProxyDispatcher()</code> → <code>getProxyDispatcher(targetUrl)</code>(TLS 옵션은 <code>buildConnectOptions</code>), <code>readProxy</code> → <code>resolveProxy(targetUrl)</code>(대상 스킴별 프록시 환경변수 + <code>NO_PROXY</code> 우회 판정 <code>bypassesProxy</code>). 프록시가 있으면 <code>new ProxyAgent({ uri, requestTls, proxyTls })</code>로 두 TLS 구간에 같은 CA 풀을 싣는다. 사내 호스트용으로 프록시를 타지 않는 <code>getDirectDispatcher</code>가 추가됐고, <code>tool-executor.ts</code>의 <code>_httpGet</code>은 <code>getProxyDispatcher(url)</code>만 호출한다.</p>
+      <p class="ct">현재 구현 (2026-11-10 대조)</p>
+      <p>아래 코드는 2026-07-28 구현 당시 <code>tool-executor.ts</code>의 private 메서드 기록이다. 이후 신원 조회(<code>util/identity.ts</code>)도 같은 사내망을 지나야 해서, 로직 전체가 <strong><code>deepassist-vscode/src/util/http-dispatcher.ts</code></strong> 모듈 함수로 옮겨 갔다. CA 조립은 웹 도구와 신원 조회가 공유하고, 프록시 판정은 공유하지 않는다(루트 <code>CLAUDE.md</code> 확산 표 "클라 egress HTTP"). 캐시(<code>_caBundle</code>)는 인스턴스 필드가 아니라 모듈 수준이다.</p>
+      <p>이름 대응은 다음과 같다. <code>_buildCaBundle</code> → <code>buildCaBundle</code>/<code>collectCaBundle</code>(비동기, 동시 진입 시 진행 중인 조립을 공유) · <code>_loadSystemCAs</code> → <code>loadSystemCAs</code>(비동기 <code>cp.execFile</code>. 동기 <code>execFileSync</code>가 확장 호스트 이벤트 루프를 막아 WS 끊김을 일으켰다, 2026-08-27. Linux 번들 후보에 <code>/etc/ssl/ca-bundle.pem</code>이 더해졌다) · <code>_splitPems</code> → <code>splitPems</code> · <code>_getProxyDispatcher()</code> → <code>getProxyDispatcher(targetUrl)</code>(TLS 옵션은 <code>buildConnectOptions</code>) · <code>readProxy</code> → <code>resolveProxy(targetUrl)</code>(대상 스킴별 프록시 환경변수, <code>NO_PROXY</code> 우회 판정 <code>bypassesProxy</code>).</p>
+      <p>프록시가 있으면 <code>new ProxyAgent({ uri, requestTls, proxyTls })</code>로 두 TLS 구간에 같은 CA 풀을 싣는다. 사내 호스트용으로 프록시를 타지 않는 <code>getDirectDispatcher</code>가 추가됐고 신원 조회가 이것을 쓴다. <code>tool-executor.ts</code>의 <code>_httpGet</code>은 <code>getProxyDispatcher(url)</code>만 호출한다.</p>
     </div>
     <pre class="code"><span class="k">import</span> * <span class="k">as</span> tls <span class="k">from</span> <span class="s">'tls'</span>;
 <span class="k">import</span> { readFileSync } <span class="k">from</span> <span class="s">'fs'</span>;
@@ -343,13 +345,14 @@ private _getProxyDispatcher(): Dispatcher | undefined {
   <section id="s7">
     <span class="kick">07 · Error UX</span>
     <h2><a href="#s7" class="anchor">오류 메시지 개선</a></h2>
-    <p><code>_httpGet</code>의 catch에서 TLS 오류 코드(<code>CERT_*</code>·<code>UNABLE_TO_VERIFY_*</code>·<code>SELF_SIGNED_*</code>)를 감지해 원인·해결로 안내한다.</p>
-    <pre class="code"><span class="k">const</span> code = e?.cause?.code || e?.code || <span class="s">''</span>;
-<span class="k">if</span> (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|CHAIN/i.test(code))
-  <span class="k">return</span> { ok:<span class="k">false</span>, error:
+    <p><code>tool-executor.ts</code> <code>_httpGet</code>의 catch에서 TLS 오류 코드(<code>CERT_*</code>·<code>UNABLE_TO_VERIFY_*</code>·<code>SELF_SIGNED_*</code>)를 감지해 원인과 해결을 안내한다. 아래는 현재 코드다.</p>
+    <pre class="code"><span class="k">const</span> code = String(e?.cause?.code || e?.code || <span class="s">''</span>);
+<span class="k">if</span> (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|CHAIN/i.test(code)) {
+  <span class="k">return</span> { ok: <span class="k">false</span>, kind: <span class="s">'tls'</span>, error:
     <span class="s">`❌ 웹 요청 실패: TLS 인증서 검증 실패 (${code}). 사내 보안 프록시(SSL 가로채기) 환경일 수 있습니다.\n`</span>
-  + <span class="s">`   대개 자동 인식되지만, 안 되면 설정 'deepassist.tls.caFile'에 사내 루트 CA(PEM) 경로를 지정하세요.\n`</span>
-  + <span class="s">`   원본: ${e?.cause?.message || e?.message} — ${url}`</span> };</pre>
+    + <span class="s">`   대개 시스템 인증서로 자동 인식되지만, 안 되면 설정 'deepassist.tls.caFile'에 사내 루트 CA(PEM) 경로를 지정하세요.\n`</span>
+    + <span class="s">`   원본: ${e?.cause?.message || e?.message || String(e)} — ${url}`</span> };
+}</pre>
   </section>
 
   <!-- 08 -->

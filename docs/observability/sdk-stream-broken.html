@@ -94,14 +94,13 @@
 <header class="masthead">
   <span class="kick">Observability · 서버 로그 진단</span>
   <h1>SDK 스트림이 끊겼을 때 — <code>sdk_stream_broken</code></h1>
-  <p class="lede">턴이 <b>답도 오류도 없이</b> 중간에서 멈추고, 그 뒤 무엇을 입력해도 반응이
-  없어 보이는 증상의 진단서다. 원인은 대개 하나다 — <b>SDK가 CLI 서브프로세스의 stdout NDJSON을
-  누적하다 상한을 넘겨 리더 태스크가 죽은 것</b>. 재동기화가 없으므로 그 턴의 스트림 전체가
-  거기서 끝난다. 이 문서는 그때 서버 로그에서 <b>무엇을 어떤 순서로 보고, 두 갈래 원인을 어떻게
-  가르는지</b>를 적는다.</p>
+  <p class="lede">턴이 중간에서 끊기고 오류 카드에 <code>sdk_stream_broken</code>이 뜨는 경우의 진단서다. 원인은
+  대개 하나다. SDK가 CLI 서브프로세스의 stdout NDJSON을 읽다 한 프레임이 상한을 넘겨 리더 태스크가 죽은 것이다.
+  재동기화가 없으므로 그 턴의 스트림 전체가 거기서 끝난다. 이 문서는 그때 서버 로그에서 무엇을 어떤 순서로 보고,
+  두 갈래 원인을 어떻게 가르는지를 적는다.</p>
   <div class="meta">
     <span class="tag">작성 <b>2026-09-03</b></span>
-    <span class="tag">갱신 <b>2026-10-11 · d328a50+</b></span>
+    <span class="tag">갱신 <b>2026-11-10 · c14a77a</b></span>
     <span class="tag">대상 <b><code>_classify_error_text</code> · <code>note_tool_output_size</code> · <code>_log_cli_stderr_tail</code></b></span>
     <span class="tag">성격 <b>관측 · 분류 — 흐름제어 아님</b></span>
     <span class="tag">회귀방어 <b><code>tests/test_stream_broken.py</code></b></span>
@@ -109,10 +108,12 @@
 </header>
 
 <div class="risk box">
-  <p><b>한 문장 요약.</b> CLI stdout의 <b>NDJSON 한 프레임</b>이 SDK 전송 계층의 누적 상한
-  (<code>config.SDK_MAX_BUFFER_BYTES</code>, SDK 기본 1MB)을 넘으면 <b>그 턴은 회복 불가</b>다.
-  상한을 올리는 것은 <b>완화이지 수정이 아니다</b> — 남은 근본 원인이 둘이고, 어느 쪽인지는
-  아래 §4의 로그 세 줄로만 갈린다.</p>
+  <p><b>한 문장 요약.</b> CLI stdout의 NDJSON 한 프레임이 SDK 전송 계층의 상한(<code>config.SDK_MAX_BUFFER_BYTES</code>)을
+  넘으면 그 턴은 회복할 수 없다. 상한을 올리는 것은 <b>완화이지 수정이 아니다.</b> 남은 근본 원인이 둘이고, 어느 쪽인지는
+  §4의 로그 세 줄로만 갈린다.</p>
+  <p class="muted">상한은 <code>DEEPASSIST_SDK_MAX_BUFFER_BYTES</code>로 정하고 <code>_build_options</code>가
+  <code>max_buffer_size</code>로 넘긴다. 기본값은 8MB(<code>config.py</code> <code>8 * 1024 * 1024</code>, <code>.env.sample</code>
+  <code>8388608</code>)이고, SDK 자체 기본값인 1MB 아래로는 내려가지 않는다.</p>
 </div>
 
 <nav class="toc">
@@ -131,40 +132,43 @@
 
 <h2 id="symptom">1. 사용자가 보는 증상</h2>
 
-<p>2026-09-03 실사고의 신고 문장은 이랬다 — <b>"대규모 코드 리뷰 중에 결과를 받지도, 왜 그런지도
-모른 채 조용히 종료됐고, 이후에 쿼리를 날려도 무응답"</b>. 채팅에는 리뷰가 <b>쓰다 만 채로</b>
-남아 있고 오류 표시는 없다. 서버 로그에만 이 줄이 있었다:</p>
+<p>채팅에는 답변이 쓰다 만 채로 남고, 그 아래에 <code>sdk_stream_broken</code> 오류 카드가 붙는다. 카드 문구는
+<code>_ERROR_HINTS</code>의 안내이고 괄호 안에 예외 원문이 있다. 현재 고정 버전(<code>claude-agent-sdk==0.2.174</code>)에서
+원문은 이런 모양이다.</p>
 
-<pre><code>Exception: Failed to decode JSON: JSON message exceeded maximum buffer size of 1048576 bytes...</code></pre>
+<pre><code>CLIJSONDecodeError: Failed to decode JSON: JSON message exceeded maximum buffer size of 8388608 bytes...</code></pre>
+
+<p>2026-09-03 실사고(대규모 코드 리뷰 중 조용히 종료, 이후 무응답) 때는 분류도 오류 카드도 없어 서버 로그에만
+<code>Exception: Failed to decode JSON: JSON message exceeded maximum buffer size of 1048576 bytes...</code>가 남았다.
+그 뒤 생긴 장치는 §3에 있다.</p>
 
 <div class="warn box">
-  <p><b>맨 <code>Exception:</code>은 우리가 붙인 것이다.</b> SDK 0.1.6x는 리더 태스크의 예외를
-  <b>문자열로만</b> 스트림에 실어 보내고(<code>{"type":"error","error": str(e)}</code>),
-  <code>receive_messages</code>가 그것을 맨 <code>Exception</code>으로 다시 던진다. 우리
-  <code>run()</code>의 <code>except</code>가 <code>f"{type(exc).__name__}: {exc}"</code>로 조립하므로
-  이 모양이 된다 — 즉 <b>예외는 우리 코드까지 정상적으로 올라왔다.</b> (0.2.x는 타입을 보존해
-  <code>CLIJSONDecodeError</code>로 온다.) 2026-10-05에 <code>requirements.txt</code> 하한을
-  0.2.160으로 올렸고 지금은 정확한 고정(<code>claude-agent-sdk==0.2.174</code>)이므로 0.1.6x 모양은 고정 버전을 지키지 않은 설치본에서만 나온다 —
-  설치본은 기동 로그·<code>/api/health</code>의 <code>sdk_version</code>으로 확인한다.</p>
+  <p><b>앞의 타입 이름은 우리가 붙인 것이다.</b> <code>run()</code>의 <code>except</code>가
+  <code>f"{type(e).__name__}: {e}"</code>로 조립한다. 타입은 SDK 버전에 따라 다르다. 이 오류는 SDK 내부
+  메서드 <code>Query.receive_messages</code>(<code>claude_agent_sdk/_internal/query.py</code>, 공개 API가 아니다)가
+  리더 태스크의 오류 프레임을 다시 던질 때 나온다. 0.2.174는 예외 객체를 프레임에 실어 그대로 다시 던지므로
+  <code>CLIJSONDecodeError</code>로 온다(전송 계층 안에서는 <code>SDKJSONDecodeError</code>라는 별칭으로 import한다).
+  0.1.6x는 문자열만 실어 맨 <code>Exception</code>으로 던졌다. 고정 버전을 지키지 않은 설치본에서만 옛 모양이 나오며,
+  설치본은 기동 로그와 <code>/api/health</code>의 <code>sdk_version</code>으로 확인한다.</p>
 </div>
 
 <h2 id="mechanism">2. 무엇이 끊는가</h2>
 
-<p>도구 결과·모델 응답·서브에이전트 결과는 모두 <b>CLI stdout의 NDJSON 한 줄</b>로 되돌아온다.
-SDK 전송 계층은 그것을 파싱될 때까지 누적하고, 누적분이 상한을 넘으면 그 자리에서 예외를 던진다.</p>
+<p>도구 결과·모델 응답·서브에이전트 결과는 모두 CLI stdout의 NDJSON 한 줄로 되돌아온다. SDK 0.2.174 전송 계층
+(<code>SubprocessCLITransport</code>)은 stdout 조각을 줄로 재조립하고(<code>_LineFramer</code>), 완성된 줄이든 아직 받는 중인
+줄이든 길이가 상한을 넘으면 그 자리에서 예외를 던진다.</p>
 
 <pre class="diagram"><code>위임 도구 결과 ──stdin(control_response)──▶ CLI ──stdout NDJSON──▶ SDK 전송 계층
                                                                     │
-                                                      누적 &gt; 상한 ──┤ SDKJSONDecodeError
+                                                    한 줄 &gt; 상한 ──┤ CLIJSONDecodeError
                                                                     ▼
                                               리더 태스크 사망 · 재동기화 없음
                                                                     ▼
                                               query() 제너레이터가 예외를 던짐 → 턴 종료</code></pre>
 
 <div class="risk box">
-  <p><b>이 가드는 메모리 상한이지 복구 장치가 아니다.</b> 넘긴 버퍼는 그 자리에서 <b>버려지고</b>
-  길이만 예외에 실린다. 그래서 예외만 봐서는 <b>"어느 도구의 결과였는지" 알 수 없다</b> —
-  §4의 계측이 존재하는 이유다.</p>
+  <p><b>이 가드는 메모리 상한이지 복구 장치가 아니다.</b> 넘긴 버퍼는 그 자리에서 버려지고 상한 값만 예외에 실린다.
+  그래서 예외만 봐서는 어느 도구의 결과였는지 알 수 없다. §4의 계측이 그 공백을 메운다.</p>
 </div>
 
 <h2 id="silence">3. 왜 조용했나 — 세 구멍</h2>
@@ -181,8 +185,8 @@ SDK 전송 계층은 그것을 파싱될 때까지 누적하고, 누적분이 �
     <td><b>② 표면 없음</b></td>
     <td>확장이 <code>error</code> 프레임을 <b>VSCode 토스트로만</b> 띄웠고 webview에는
         <code>case 'error'</code> 자체가 없었다 — 대화에 흔적 0.</td>
-    <td>webview <code>appendErrorCard</code>가 <b>채팅에 남긴다</b>(code 배지 포함). 토스트는
-        조치가 필요한 오류만.</td>
+    <td>webview <code>appendErrorCard</code>가 채팅에 남긴다(code 배지 포함). 확장 토스트는 <code>busy</code>를
+        뺀 오류에 함께 뜬다(<code>extension.ts</code>의 <code>error</code> 핸들러).</td>
   </tr>
   <tr>
     <td><b>③ 단서 없음</b></td>
@@ -194,32 +198,32 @@ SDK 전송 계층은 그것을 파싱될 때까지 누적하고, 누적분이 �
 
 <h2 id="triage">4. 진단 순서 — 로그 세 줄</h2>
 
-<p><code>DEEPASSIST_LOG_LEVEL</code>이 기본값(WARNING)이어도 아래 셋은 모두 보인다. 위에서부터 본다.</p>
+<p>위에서부터 본다. 1·2는 WARNING이라 기본 로그 레벨(<code>DEEPASSIST_LOG_LEVEL=WARNING</code>)에서도 보인다.
+3은 이상 판정일 때만 WARNING이고 그 밖에는 INFO다.</p>
 
 <div class="card">
   <h3><span class="idx">1</span>도구 출력이 크다 <span class="cond">WARNING</span></h3>
   <pre><code>도구 출력이 크다 ← Grep {'pattern': '...'}: 1843221자 — SDK stdout 프레임 상한(8388608바이트)에 …</code></pre>
-  <p class="muted">사망 직전에 이 줄이 있으면 <b>원인 ①(큰 프레임)</b>이 유력하다. 어떤 도구가,
-  어떤 인자로, 몇 자를 돌려줬는지가 그대로 남는다. 임계는
-  <code>DEEPASSIST_TOOL_OUTPUT_WARN_CHARS</code>(기본 262144자).</p>
+  <p class="muted">스트림이 끊기기 직전에 이 줄이 있으면 원인 ①(큰 프레임)이 유력하다. 어떤 도구가, 어떤 인자로, 몇 자를
+  돌려줬는지가 남는다. 위임 도구와 서버직접 도구(<code>rag.*</code>)가 모두 <code>tools.note_tool_output_size</code>를 지난다.
+  임계는 <code>DEEPASSIST_TOOL_OUTPUT_WARN_CHARS</code>(기본 262144자, <code>.env.sample</code>도 같다).</p>
 </div>
 
 <div class="card">
   <h3><span class="idx">2</span>CLI stderr 마지막 N줄 <span class="cond">WARNING</span></h3>
-  <pre><code>CLI stderr 마지막 12줄 (원인=Exception):
-  …</code></pre>
-  <p class="muted">CLI가 죽기 직전에 무엇을 하고 있었는지 보여주는 유일한 창이다.
-  <b>"CLI stderr 없음"</b>이 찍혔다면 CLI가 조용히 죽었거나 SDK가 콜백을 부르지 않은 것이다
-  (후자면 §11 미검증 항목 — SDK 버전을 확인할 것). 줄 수는
-  <code>DEEPASSIST_CLI_STDERR_TAIL_LINES</code>.</p>
+  <pre><code>CLI stderr 마지막 12줄 (원인=CLIJSONDecodeError):
+…</code></pre>
+  <p class="muted">CLI가 끊기기 직전에 무엇을 하고 있었는지 보여주는 유일한 창이다. <code>_log_cli_stderr_tail</code>이 오류
+  경로에서 남긴다. <code>CLI stderr 없음 (원인=…)</code>이 찍혔다면 CLI가 조용히 죽었거나 SDK가 stderr 콜백을 부르지 않은
+  것이다. 후자는 §11 미검증 항목이므로 SDK 버전을 확인한다. 줄 수 상한은 <code>DEEPASSIST_CLI_STDERR_TAIL_LINES</code>
+  (기본 40, <code>.env.sample</code>도 같다)이다.</p>
 </div>
 
 <div class="card">
   <h3><span class="idx">3</span>턴 종료 요약 <span class="cond">INFO/WARNING</span></h3>
-  <p class="muted"><code>log_turn_summary</code>의 한 줄에서 <b>도구 호출 수·서브에이전트 수·토큰</b>을
-  본다. 도구를 거의 안 썼는데 죽었다면 큰 프레임의 후보는 도구 결과가 아니라 <b>첨부가 큰 최초
-  프롬프트</b>나 <b>서브에이전트 결과</b>다. 판정식은
-  <a href="turn-summary-barren.html">barren 판정 문서</a>.</p>
+  <p class="muted"><code>turn_summary.log_turn_summary</code>의 한 줄에서 도구 호출 수·서브에이전트 수·토큰을 본다. 도구를
+  거의 쓰지 않았는데 끊겼다면 큰 프레임의 후보는 도구 결과가 아니라 첨부가 큰 최초 프롬프트나 서브에이전트 결과다. 판정식은
+  <a href="turn-summary-barren.html">barren 판정 문서</a>에 있다.</p>
 </div>
 
 <h2 id="split">5. 두 원인 가르기</h2>
@@ -228,69 +232,66 @@ SDK 전송 계층은 그것을 파싱될 때까지 누적하고, 누적분이 �
   <tr><th></th><th>① 프레임 하나가 크다</th><th>② 파서 누적 desync</th></tr>
   <tr><td><b>무슨 일</b></td>
       <td>도구 결과·서브에이전트 결과·첨부 큰 프롬프트 중 하나가 정말로 상한을 넘었다.</td>
-      <td>0.1.6x 파서는 <b>파싱에 성공해야만</b> 버퍼를 비운다. <code>{</code>로 시작하지만 JSON이
-          아닌 줄이 한 번 섞이면 <b>그 뒤 모든 메시지가 한 버퍼에 쌓여</b> 결국 상한을 넘는다.</td></tr>
+      <td>0.1.6x 파서는 파싱에 성공해야만 버퍼를 비웠다. <code>{</code>로 시작하지만 JSON이 아닌 줄이 한 번 섞이면 그 뒤
+          모든 메시지가 한 버퍼에 쌓여 결국 상한을 넘었다.</td></tr>
   <tr><td><b>로그 지문</b></td>
-      <td>사망 직전에 <b>"도구 출력이 크다"</b> WARNING이 있다. 크기가 상한과 같은 자릿수다.</td>
-      <td>큰 출력 경고가 <b>하나도 없는데</b> 죽었다. 메시지 수가 많은 긴 턴에서 발생한다.</td></tr>
+      <td>끊기기 직전에 <code>도구 출력이 크다</code> WARNING이 있다. 크기가 상한과 같은 자릿수다.</td>
+      <td>큰 출력 경고가 하나도 없는데 끊겼다. 메시지 수가 많은 긴 턴에서 발생한다.</td></tr>
   <tr><td><b>재현</b></td>
       <td>같은 파일/패턴으로 그 도구를 다시 부르면 재현된다(결정적).</td>
       <td>재현이 어렵다 — 어긋나는 지점이 타이밍에 좌우된다(비결정적 = 경합의 지문).</td></tr>
   <tr><td><b>조치</b></td>
       <td>그 도구의 범위를 좁히는 것이 1차. 반복되면 <b>바이트 상한</b>을 서버/클라 도구 경로에
           도입한다(줄·건수 상한은 바이트를 막지 못한다).</td>
-      <td>SDK 0.2.x는 이 파서를 줄 단위 framer로 재작성해 구조적으로 없앴다 —
-          업그레이드가 정답이다. 2026-10-05에 하한을 0.2.160으로 올렸고 지금은 정확한 고정이므로 ②가 의심되면
-          먼저 설치본이 <code>requirements.txt</code>의 고정 버전과 같은지 확인한다.</td></tr>
+      <td>SDK 0.2.x는 이 파서를 줄 단위 framer(<code>_LineFramer</code>)로 바꿔 구조적으로 없앴다. 지금은 정확한 고정이므로
+          ②가 의심되면 먼저 설치본이 <code>requirements.txt</code>의 고정 버전과 같은지 확인한다.</td></tr>
 </table>
 
 <div class="warn box">
-  <p><b>상한을 올리는 것으로 "고쳤다"고 하지 말 것.</b> <code>DEEPASSIST_SDK_MAX_BUFFER_BYTES</code>는
-  같은 사고의 재발률을 낮출 뿐이고, ①이면 더 큰 결과가 언젠가 다시 넘고 ②면 누적이 그만큼 더 오래
-  이어질 뿐이다. 올렸다면 <b>왜 올렸고 무엇이 남았는지</b>를 커밋과 트러블슈팅에 함께 적는다.</p>
+  <p><b>상한을 올리는 것으로 "고쳤다"고 하지 않는다.</b> <code>DEEPASSIST_SDK_MAX_BUFFER_BYTES</code>는 같은 사고의 재발률을
+  낮출 뿐이다. ①이면 더 큰 결과가 언젠가 다시 넘고, ②면 누적이 더 오래 이어질 뿐이다. 올렸다면 왜 올렸고 무엇이 남았는지를
+  커밋과 트러블슈팅에 함께 적는다.</p>
 </div>
 
 <h2 id="after">6. 그 뒤 "무응답"의 정체</h2>
 
-<p>사고 신고의 후반부 — <b>"이후에 쿼리를 날려도 무응답"</b> — 은 별개의 세 원인이 겹친 것이다.
-스트림 파손을 고쳐도 이 셋은 각각 남아 있으니 따로 본다.</p>
+<p>2026-09-03 신고의 후반부("이후에 쿼리를 날려도 무응답")는 별개의 세 원인이 겹친 것이다. 스트림 파손을 고쳐도 셋은 각각
+남으므로 따로 본다.</p>
 
 <ol>
-  <li><b>오류가 대화에 안 남았다</b> — §3-②. 지금은 남는다.</li>
-  <li><b>진행 중인 턴이 다음 입력을 막는다.</b> <code>handler.py</code>는 실행 중이면
-      <code>busy</code>로 거절한다. 예전 문구는 <b>"이미 실행 중입니다"</b>뿐이라 토스트를 놓치면
-      아무 일도 안 일어난 것처럼 보였다. 지금은 <b>경과 시간과 다음 수(중지)</b>를 함께 싣고,
-      서버는 <b>"실행 중 세션에 새 요청이 들어옴 — 진행 중인 턴이 N초째다"</b> WARNING을 남긴다.
-      <span class="keyline">이 줄의 N이 크면 그 턴이 멈춘 것이다.</span></li>
-  <li><b>같은 대화를 계속 <code>resume</code>한다.</b> 스트림을 끊은 그 내용은 이미 CLI 트랜스크립트에
-      들어가 있고, <code>_build_options</code>는 <code>session.sdk_session_id</code>로 매 턴
-      resume한다. 즉 <b>이후 모든 턴이 그 히스토리를 다시 모델로 보낸다</b> — 컨텍스트를 넘기거나
-      게이트웨이 재시도로 길게 매달린다. <b>새 대화(<code>session_reset</code>)만이 이 고리를 확실히
-      끊는다.</b> 그래서 안내 문구가 "새 대화로 시작하세요"로 끝난다. ⚠ 예전엔 재접속도 고리를 끊었지만,
-      2026-10-11부터 세션 기록 복원이 기본 켬이라 재접속하면 <b>같은 대화가 복원돼 이어질 수 있다</b>
-      (그 대화의 기록 동기화가 멈추지 않았다면 — 큰 줄은 동기화를 멈추고 복원 불가로 표시한다,
-      <a href="../adr/0013-client-owned-transcript.html">ADR-0013</a>).</li>
+  <li><b>오류가 대화에 남지 않았다</b> — §3-②. 지금은 남는다.</li>
+  <li><b>진행 중인 턴이 다음 입력을 막는다.</b> <code>ws/handler.py</code>는 실행 중이면 <code>busy</code>로 거절한다. 문구에
+      경과 시간과 다음 수(<code>이미 실행 중입니다 (N초 경과) — 중지 버튼을 누른 뒤 다시 보내세요.</code>)를 싣고, 서버는
+      <code>실행 중 세션에 새 요청이 들어옴 — 진행 중인 턴이 N초째다</code> WARNING을 남긴다.
+      <span class="keyline">이 줄의 N이 크면 그 턴이 멈춘 것이다.</span> 추가 지시를 광고한 연결에서는 턴 도중 입력이
+      <code>user_steer</code>로 가므로 이 거절은 구버전 클라 경로에만 남는다.</li>
+  <li><b>같은 대화를 계속 <code>resume</code>한다.</b> 스트림을 끊은 내용은 이미 CLI 트랜스크립트에 들어 있고,
+      <code>_build_options</code>는 <code>session.sdk_session_id</code>로 매 턴 resume한다. 이후 모든 턴이 그 히스토리를 다시
+      모델로 보내 컨텍스트를 넘기거나 게이트웨이 재시도로 길게 매달린다. 새 대화(<code>session_reset</code>)만 이 고리를 확실히
+      끊으므로 안내 문구가 "새 대화로 시작하세요"로 끝난다. ⚠ 세션 기록 복원(기본 켬)이 있어 재접속은 고리를 끊지 못한다.
+      그 대화의 기록 동기화가 멈추지 않았다면 재접속해도 같은 대화가 복원돼 이어진다. 큰 줄은 동기화를 멈추고 복원 불가로
+      표시한다(<a href="../adr/0013-client-owned-transcript.html">ADR-0013</a>).</li>
 </ol>
 
 <div class="note box">
-  <p><b>아직 없는 것 — 스톨 워치독.</b> 첫 SDK 메시지까지의 타임아웃이 없어
-  (<code>await ait.__anext__()</code>는 무한 대기), CLI가 멈추면 그 턴은 영원히 살아 있고 이후 모든
-  입력이 <code>busy</code>로 막힌다. 지금 잡을 수 있는 것은 <b>위 2번의 WARNING뿐</b>이다 —
-  "확인 못 했다"와 "문제없다"는 다르므로 여기에 적어 둔다.</p>
+  <p><b>아직 없는 것 — 스톨 워치독.</b> 첫 터미널 <code>ResultMessage</code> 전에는 <code>run()</code>이
+  <code>await ait.__anext__()</code>로 시간 상한 없이 기다린다. CLI가 그 구간에서 멈추면 턴은 끝나지 않고 이후 입력이
+  막힌다. drain 예산·<code>_SETTLE_STREAM_SECONDS</code> 같은 상한은 터미널 결과 뒤에만 걸린다. 지금 잡을 수 있는 신호는 위
+  2번의 WARNING뿐이다.</p>
 </div>
 
 <h2 id="action">7. 조치 · 사용자 안내</h2>
 
-<p>사용자에게 나가는 문구는 <code>_ERROR_HINTS</code>의 <code>sdk_stream_broken</code> 항목 하나가
-SSOT다(채팅 카드와 토스트가 같은 문자열을 쓴다). 조치는 셋:</p>
+<p>사용자에게 나가는 문구는 <code>_ERROR_HINTS</code>의 <code>sdk_stream_broken</code> 항목 하나가 SSOT다. 채팅 카드와
+토스트가 같은 문자열을 쓴다. 이 항목은 표의 맨 앞에 있고 매칭 문자열은 <code>maximum buffer size</code>·
+<code>failed to decode json</code>·<code>jsondecodeerror</code>다. 조치는 셋이다.</p>
 
 <ul>
   <li><b>범위 축소</b> — <code>read</code>는 파일 일부만, <code>grep</code>은 <code>include</code>로
       대상 축소, <code>glob</code>은 하위 폴더로.</li>
   <li><b>새 대화</b> — 오염된 히스토리를 이어가지 않는다(§6-3).</li>
   <li><b>재발 시 계측 상향</b> — <code>DEEPASSIST_LOG_LEVEL=INFO</code>로 도구 완료 줄
-      (<code>도구 완료 ← Read (success=True, 출력 12345자)</code>)까지 보고, 어느 도구가 상한 근처를
-      오가는지 분포를 본다.</li>
+      (<code>도구 완료 ← Read (success=True, 출력 12345자)</code>)까지 보고, 어느 도구가 상한 근처를 오가는지 분포를 본다.</li>
 </ul>
 
 <h2 id="code">8. 코드 색인 · 손댈 때 규칙</h2>
@@ -301,8 +302,8 @@ SSOT다(채팅 카드와 토스트가 같은 문자열을 쓴다). 조치는 셋
       <td><code>deepassist/config.py</code></td><td>노브 SSOT(주석이 근거의 SSOT)</td></tr>
   <tr><td><code>_build_options</code>의 <code>max_buffer_size</code> · <code>stderr</code></td>
       <td><code>deepassist/orchestrator.py</code></td><td>SDK 배선</td></tr>
-  <tr><td><code>_ERROR_HINTS</code> · <code>_classify_error_text</code></td>
-      <td><code>deepassist/orchestrator.py</code></td><td>분류 → <code>code</code> + 안내 문구</td></tr>
+  <tr><td><code>_ERROR_HINTS</code> · <code>_classify_error_text</code> · <code>_classify_agent_error</code></td>
+      <td><code>deepassist/orchestrator.py</code></td><td>분류 → <code>code</code> + 안내 문구(예외 경로와 오류 결과 경로가 같은 표를 쓴다)</td></tr>
   <tr><td><code>_log_cli_stderr_tail</code></td>
       <td><code>deepassist/orchestrator.py</code></td><td>오류 경로에서 CLI stderr 꼬리</td></tr>
   <tr><td><code>note_tool_output_size</code></td>
@@ -314,9 +315,9 @@ SSOT다(채팅 카드와 토스트가 같은 문자열을 쓴다). 조치는 셋
 </table>
 
 <div class="warn box">
-  <p><b>이 문서는 살아있는 문서다.</b> 판정에 쓰는 <b>로그 문구·임계·분류 문자열</b>을 바꾸면
-  <b>같은 커밋에서</b> 여기를 고친다 — 안 고치면 다음 사람이 존재하지 않는 줄을 찾는다.
-  ⚠ 줄번호를 쓰지 말고 <b>심볼 이름</b>으로 가리킬 것(리팩터링 한 번에 전부 어긋난다).</p>
+  <p><b>이 문서는 살아있는 문서다.</b> 판정에 쓰는 로그 문구·임계·분류 문자열을 바꾸면 같은 커밋에서 여기를 고친다.
+  고치지 않으면 다음 사람이 존재하지 않는 줄을 찾는다. 코드는 줄번호가 아니라 심볼 이름으로 가리킨다. 회귀 방어는
+  <code>tests/test_stream_broken.py</code>(분류 · 다른 분류와의 우선순위 · 크기 경고 · 상한 하한 · stderr 꼬리)다.</p>
 </div>
 
 <footer>

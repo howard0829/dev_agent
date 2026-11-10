@@ -52,8 +52,9 @@ sdk_session_id = None               # "아직 값이 없음"을 뜻하는 특별
 <div class="box gram">
   <b><code>None</code>의 쓰임</b>
   <p><code>None</code>은 값이 비어 있거나 아직 없음을 나타낸다. 이 저장소는 값의 부재, 실패, 0을 구별하는 데
-  <code>None</code>을 자주 쓴다. 예를 들어 <code>_end_gate()</code>는 turn을 끝내도 되는지 판정하며,
-  끝내도 되면 <code>None</code>을, 안 되면 그 사유를 담은 문자열을 반환한다. 이 함수에서 값의 부재는 "문제 없음"이라는 신호이다.</p>
+  <code>None</code>을 자주 쓴다. 예를 들어 <code>_end_gate()</code>는 첫 결과 뒤 입력(추가 지시)을 닫아도 되는지 판정하며,
+  닫아도 되면 <code>None</code>을, 아직이면 기다리는 사유를 담은 문자열(<code>"pending"</code>·<code>"agents"</code> 등)을 반환한다.
+  이 함수에서 값의 부재는 "기다릴 것 없음"이라는 신호이다. turn을 실제로 끝내는 것은 SDK이다(3편).</p>
 </div>
 
 <h3>복수의 값을 담는 자료형 4종</h3>
@@ -232,8 +233,8 @@ text.startswith("/")                         # "/"로 시작하나?
 <thead><tr><th>표기</th><th>의미</th><th>사용 위치</th></tr></thead>
 <tbody>
 <tr><td><code>@property</code></td><td>메서드를 괄호 없이 값처럼 읽게 한다.<br><code>bridge.pending_ids</code>(괄호 없음)는 실제로는 함수이다</td><td><code>bridge.py</code>, <code>session.py</code></td></tr>
-<tr><td><code>@staticmethod</code></td><td>클래스 안에 있으나 <code>self</code>가 필요 없는 함수. 소속상 그 클래스에 두는 것이 맞아 둔 것이다</td><td><code>orchestrator._end_gate</code></td></tr>
-<tr><td><code>@dataclass</code></td><td><code>__init__</code>을 자동으로 만든다. 값만 담는 객체를 짧게 정의한다.<br><code>frozen=True</code>이면 생성 뒤 수정할 수 없다</td><td><code>tools/registry.py</code>, <code>llm/env.py</code></td></tr>
+<tr><td><code>@staticmethod</code></td><td>클래스 안에 있으나 <code>self</code>가 필요 없는 함수. 소속상 그 클래스에 두는 것이 맞아 둔 것이다</td><td><code>Orchestrator._end_gate</code></td></tr>
+<tr><td><code>@dataclass</code></td><td><code>__init__</code>을 자동으로 만든다. 값만 담는 객체를 짧게 정의한다.<br><code>frozen=True</code>이면 생성 뒤 수정할 수 없다</td><td><code>tools/registry.py</code>, <code>llm/base.py</code>, <code>llm/env.py</code></td></tr>
 <tr><td><code>@app.get("/api/health")</code><br><code>@app.websocket("/ws")</code></td><td>그 주소로 요청이 오면 이 함수를 부르도록 웹 서버에 등록한다</td><td><code>main.py</code></td></tr>
 </tbody>
 </table>
@@ -250,13 +251,16 @@ text.startswith("/")                         # "/"로 시작하나?
 <div class="step">
   <span class="where">deepassist/tools/delegated.py <span class="sym">· _delegate</span>(발췌)</span>
 <pre><code>try:
-    result = await session.bridge.request(...)          # ① 시도한다
+    result = await session.bridge.request(…)            # ① 시도한다
 except (TimeoutError, ConnectionError) as e:            # ② 이런 사고가 나면
     logger.warning("도구 위임 실패 ← %s: %s", client_tool, e)
-    return _text(f"도구 위임 실패: {e}", is_error=True)
+    msg = f"도구 위임 실패: {e}"
+    await _emit_tool_end(session, call_id, client_tool, args, ok=False, preview=f"❌ {msg}")
+    return _text(msg, is_error=True)
 except asyncio.CancelledError:                          # ③ 다른 종류의 사고면
-    logger.warning("도구 위임 취소 ← %s", client_tool)
-    _emit_tool_end_cancelled(session, call_id, client_tool, args, preview="⏹ 중지되었습니다…")
+    logger.warning("도구 위임 취소 ← %s (턴 종료/중지로 handler 취소) %s", client_tool, _log_args(args))
+    _emit_tool_end_cancelled(session, call_id, client_tool, args,
+                             preview="⏹ 중지되었습니다(도구 실행 취소).")
     raise                                               # 삼키지 않고 위로 다시 던진다</code></pre>
   <div class="say">
     <p><code>try:</code> 아래에는 실패할 수 있는 작업을 둔다. 실패하면 Python은 <b>예외(exception)</b>를 일으키고,
@@ -275,8 +279,9 @@ except asyncio.CancelledError:                          # ③ 다른 종류의 �
   </div>
 </div>
 
-<pre><code>finally:
-    # 성공하든 실패하든 중지되든 **무조건** 실행되는 자리
+<pre><code>finally:                                  # ws/bridge.py · AsyncBridge.request
+    with self._lock:                      # 성공하든 실패하든 중지되든 무조건 실행되는 자리
+        popped = self._pending.pop(req_id, None)
     if not fut.done():
         fut.cancel()</code></pre>
 
@@ -338,19 +343,23 @@ from . import config                            # 같은 폴더의 config 파일
 </table>
 
 <div class="step">
-  <span class="where">deepassist/orchestrator.py <span class="sym">· run</span>(핵심만 — drain 분기 생략)</span>
+  <span class="where">deepassist/orchestrator.py <span class="sym">· run</span>(핵심만 — 첫 결과 뒤의 gate·drain 분기 생략)</span>
 <pre><code>agen = _sdk_query(prompt=prompt_arg, options=options, **query_kw)   # AI에게 질문을 던진다(SDK query()의 래퍼)
-ait = agen.__aiter__()                             # async for가 속으로 하는 일을 손으로 쓴 것
+ait = agen.__aiter__() if hasattr(agen, "__aiter__") else agen    # async for가 속으로 하는 일을 손으로 쓴 것
+…
 while True:
+    …
     try:
         msg = await ait.__anext__()                 # 다음 조각이 올 때까지 양보하며 기다린다
     except StopAsyncIteration:
-        break                                      # 제너레이터 자연 종료
+        exit_reason = "stream_end"                 # SDK가 스트림을 닫았다(자연 종료)
+        break
+    …
     rp = await self._translate(session, msg)       # 조각 하나를 화면 형식으로 번역</code></pre>
   <div class="say">
     <p>에이전트의 응답은 한 번에 완성되지 않는다. “생각 중…”, “파일을 읽겠다”, “이런 결과가 나왔다”, “최종 답변”처럼
     여러 SDK 메시지가 시간 간격을 두고 도착한다. 위 loop는 <code>async for msg in agen:</code> 한 줄과 같은 뜻이다.
-    <code>run</code>이 이를 손으로 풀어 쓴 이유는 서브에이전트 drain 중에 loop를 주기적으로 깨워야 하기 때문이며, 3편에서 다룬다.</p>
+    <code>run</code>이 이를 손으로 풀어 쓴 이유는 첫 결과가 온 뒤 loop를 주기적으로 깨워 종료 gate와 drain 예산을 확인해야 하기 때문이며, 3편에서 다룬다.</p>
     <p>이 loop는 기다리는 동안 서버를 세우지 않는다.
     다음 SDK 메시지를 기다리는 사이에도 다른 사용자의 요청과 파일 읽기 결과가 처리된다.</p>
   </div>
@@ -363,7 +372,7 @@ while True:
   <p>그래서 그런 작업은 별도의 스레드에 맡긴다.</p>
   <pre><code>text, truncated = await asyncio.to_thread(_read_spool_file, real_path)</code></pre>
   <p><code>asyncio.to_thread(함수, 인자)</code>는 작업을 별도 스레드에 맡기고, 호출 측은 끝날 때까지 실행권을 양보한다.
-  코드에 <code>to_thread</code> 호출이 20곳 남짓 있으며(위임 결과 스풀 읽기, 매니페스트 읽기, 스킬 폴더 스캔, 세션 기록 복원 등) 모두 이 이유이다.
+  서버 코드에 <code>to_thread</code> 호출이 20여 곳 있으며(위임 결과 스풀 읽기, 매니페스트 읽기, 스킬 폴더 스캔, 세션 기록 복원 등) 모두 이 이유이다.
   서버는 자기 event loop가 멈춘 시간을 직접 재는 감시 장치(<code>main.py</code>의
   <code>_loop_lag_monitor</code>)도 갖추고 있다.</p>
 </div>
@@ -416,17 +425,18 @@ while True:
 <p>앞에서 다룬 문법이 모두 들어 있는 실제 코드이다. 각 행의 뜻을 설명할 수 있는지 확인한다.</p>
 
 <div class="step">
-  <span class="where">deepassist/ws/handler.py <span class="sym">· WSHandler.handle</span>(발췌)</span>
+  <span class="where">deepassist/ws/handler.py <span class="sym">· WSHandler.handle</span>(발췌·단순화 — 예외 처리·로그·추가 지시 채널 생략)</span>
 <pre><code>while True:
     data = await self.ws.receive_json()
     mtype, payload = decode(data)
 
     if mtype == MT.USER_MESSAGE:
         if run_task and not run_task.done():
-            await bridge.send(MT.ERROR, {"code": "busy", "message": "이미 실행 중입니다"})
+            await bridge.send(MT.ERROR, busy)    # busy = {"code": "busy", "message": "이미 실행 중입니다 (…초 경과) — …"}
             continue
         session.update_from_user_message(payload)
-        run_task = asyncio.create_task(orchestrator.run(session, payload.get("prompt", "")))</code></pre>
+        prompt = payload.get("prompt", "")
+        run_task = asyncio.create_task(orchestrator.run(session, prompt))</code></pre>
   <div class="say">
     <p><b>1행</b> 무한 loop이다. 연결이 유지되는 동안 계속 돈다.<br>
     <b>2행</b> 클라이언트가 메시지를 보낼 때까지 기다린다. <code>await</code>이므로 기다리는 동안 다른 사용자의 요청을 처리한다.<br>
@@ -436,7 +446,8 @@ while True:
     <b>7행</b> “이미 실행 중”임을 알린다.<br>
     <b>8행</b> <code>continue</code>는 아래 행을 건너뛰고 1행으로 돌아간다.<br>
     <b>9행</b> 사용자가 보낸 정보(작업 폴더, 첨부 파일 등)를 세션에 저장한다.<br>
-    <b>10행</b> 에이전트 실행을 background task로 분리한다. 여기서 <code>await</code>를 쓰지 않는 것이 요점이다.
+    <b>10행</b> 메시지에서 프롬프트를 꺼낸다. 항목이 없으면 빈 문자열이다(<code>.get</code>).<br>
+    <b>11행</b> 에이전트 실행을 background task로 분리한다. 여기서 <code>await</code>를 쓰지 않는 것이 요점이다.
     기다리면 이 loop가 멈춰 “중지” 버튼의 메시지도 받지 못한다.</p>
   </div>
 </div>

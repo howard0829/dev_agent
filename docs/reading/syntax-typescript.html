@@ -114,8 +114,8 @@ function cancel(requestId: string): 'aborted' | 'not-abortable' | 'not-found' { 
 
 <h2>2. 함수와 화살표 함수</h2>
 
-<pre><code>// ① 보통 함수
-function formatError(err: any): string { … }
+<pre><code>// ① 보통 함수(update/version.ts)
+export function compareVersions(a: string, b: string): number { … }
 
 // ② 클래스 안의 메서드 (function 키워드 없음)
 send(type: MessageType, id: string, payload: Record&lt;string, any&gt;): boolean { … }
@@ -132,7 +132,7 @@ const isCurrent = () =&gt; this.ws === sock;</code></pre>
     const id = msg.payload.id;
     return id;
 }</code></pre>
-  <p>이 저장소에는 화살표 함수가 380곳 넘게 나오고, 대부분은 어떤 일이 끝난 뒤 실행할 동작을
+  <p>이 저장소에는 화살표 함수가 500곳 넘게 나오고, 대부분은 어떤 일이 끝난 뒤 실행할 동작을
   다른 코드에 넘기는 callback이다. <code>wsClient.on('agent_text', (msg) =&gt; chatController.postMessage(msg));</code>는
   <code>agent_text</code>가 도착하면 이 함수를 실행하라고 등록하는 문장이다.</p>
 </div>
@@ -330,11 +330,16 @@ sock.onclose = (ev: any) =&gt; { … this.scheduleReconnect(); };</code></pre>
     const requestId: string = msg.payload.id;
     const toolName: string = msg.payload.tool_name || '';
 
-    const HEARTBEAT_TOOLS = new Set(['Bash', 'RunInTerminal', 'Glob', 'Grep', …]);
+    const HEARTBEAT_TOOLS = new Set([
+        'Bash', 'RunInTerminal',
+        'GetDiagnostics', 'Glob', 'Grep', 'GetOutline', 'FindReferences',
+    ]);
     let heartbeatTimer: NodeJS.Timeout | undefined;
+    let heartbeatStart = Date.now();
     if (HEARTBEAT_TOOLS.has(toolName)) {
         heartbeatTimer = setInterval(() =&gt; {
-            wsClient.sendToolProgress(requestId, (Date.now() - heartbeatStart) / 1000);
+            const elapsed = (Date.now() - heartbeatStart) / 1000;
+            wsClient.sendToolProgress(requestId, elapsed);
         }, 25_000);
     }
 
@@ -345,19 +350,20 @@ sock.onclose = (ev: any) =&gt; { … this.scheduleReconnect(); };</code></pre>
         if (heartbeatTimer) clearInterval(heartbeatTimer);
     }
     wsClient.send('tool_result', requestId, result);
+    …
 });</code></pre>
   <div class="say">
     <p><b>1행</b> 서버가 <code>tool_request</code>를 보내면 이 함수를 실행하도록 등록한다.
     <code>async</code> 함수이므로 안에서 <code>await</code>를 쓸 수 있다.<br>
-    <b>4행</b> 실행 시간이 길 수 있는 도구의 set이다. <code>new Set([…])</code>는 포함 여부를 빠르게 확인하는 자료형이다.<br>
-    <b>5행</b> <code>| undefined</code>는 타이머가 만들어지지 않을 수도 있다는 뜻이다. 아래에서 <code>if</code>로 확인한 뒤 해제하는 이유이다.<br>
-    <b>6–10행</b> 실행 시간이 긴 도구이면 25초마다 서버에 진행 중 신호를 보낸다.
+    <b>5–8행</b> 실행 시간이 길 수 있는 도구의 set이다. <code>new Set([…])</code>는 포함 여부를 빠르게 확인하는 자료형이다.<br>
+    <b>9행</b> <code>| undefined</code>는 타이머가 만들어지지 않을 수도 있다는 뜻이다. 아래에서 <code>if</code>로 확인한 뒤 해제하는 이유이다.<br>
+    <b>10–16행</b> 실행 시간이 긴 도구이면 25초마다 서버에 진행 중 신호를 보낸다.
     보내지 않으면 서버는 응답이 없다고 보고 대기를 끊는다(5편).
     <code>25_000</code>의 밑줄은 자릿수 구분용이고 값은 25000이다.<br>
-    <b>13행</b> 도구를 실제로 실행하고 결과를 기다린다. 기다리는 동안 VSCode는 멈추지 않는다.<br>
-    <b>14–16행</b> <code>finally</code>는 성공·실패와 무관하게 타이머를 해제한다.<br>
-    <b>17행</b> 결과를 서버로 돌려보낸다.</p>
-    <p>이 20줄이 4편(도구 위임 round trip)에서 다루는 경로의 클라이언트 측 절반이다.</p>
+    <b>20행</b> 도구를 실제로 실행하고 결과를 기다린다. 기다리는 동안 VSCode는 멈추지 않는다.<br>
+    <b>21–23행</b> <code>finally</code>는 성공·실패와 무관하게 타이머를 해제한다.<br>
+    <b>24행</b> 결과를 서버로 돌려보낸다.</p>
+    <p>이 코드가 4편(도구 위임 round trip)에서 다루는 경로의 클라이언트 측 절반이다.</p>
   </div>
 </div>
 

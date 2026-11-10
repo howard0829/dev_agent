@@ -16,7 +16,7 @@
   코드의 어느 부분이 어떤 순서로 실행되는지를 해설한다. 독자는 Python과 TypeScript를 모른다고 전제하며,
   문법은 등장하는 자리에서 함께 설명한다.</p>
   <div class="meta">
-    <span class="tag">대상 <b>서버 약 12,100줄 · 클라이언트 약 15,700줄</b></span>
+    <span class="tag">대상 <b>서버 약 12,600줄 · 클라이언트 약 15,600줄</b></span>
     <span class="tag">문서 <b>12편</b></span>
     <span class="tag">전제지식 <b>없음</b></span>
   </div>
@@ -67,9 +67,9 @@
 <table>
 <thead><tr><th>이름</th><th>실행 위치</th><th>구현 언어</th><th>역할</th></tr></thead>
 <tbody>
-<tr><td><b>서버</b><br><code>deepassist/</code></td><td>사내 Ubuntu 서버 1대<br>(여러 사용자가 공유)</td><td>Python<br>약 10,000줄</td>
+<tr><td><b>서버</b><br><code>deepassist/</code></td><td>사내 Ubuntu 서버 1대<br>(여러 사용자가 공유)</td><td>Python<br>약 10,300줄</td>
     <td>에이전트를 실행하고, 에이전트가 요청한 작업을 사용자 PC에 위임하며, 그 결과를 화면 표시 형식으로 변환한다</td></tr>
-<tr><td><b>클라이언트</b><br><code>deepassist-vscode/</code></td><td>각 사용자의 노트북<br>(Windows 또는 Linux)</td><td>TypeScript<br>약 11,600줄<br>+ webview JS 약 3,800줄</td>
+<tr><td><b>클라이언트</b><br><code>deepassist-vscode/</code></td><td>각 사용자의 노트북<br>(Windows 또는 Linux)</td><td>TypeScript<br>약 11,700줄<br>+ webview JS 약 4,000줄</td>
     <td>채팅 화면을 그리고, 서버가 요청한 파일 읽기·수정·명령 실행을 수행한다</td></tr>
 <tr><td><b>지식 검색</b><br><code>rag/</code></td><td>서버 내부</td><td>Python<br>약 2,300줄</td>
     <td>사내 문서를 의미 기반으로 검색하는 자기완결 package. 에이전트에는 검색 도구 1개로 노출된다</td></tr>
@@ -85,64 +85,64 @@
 
 <h2>3. 읽는 순서</h2>
 
-<p>아래 순서로 읽는다. 01편과 02편(문법)은 사전처럼 두고 필요할 때 참조해도 된다.<br>03~06편은 중심 흐름(turn, 위임, 연결, 설정)을 다루고, 07~10편은 영역별 심화이다. 심화 편은 관심 있는 주제만 골라 읽어도 된다.</p>
+<p>아래 순서로 읽는다. 01편과 02편(문법)은 사전처럼 두고 필요할 때 참조해도 된다.<br>03~06편은 중심 흐름(turn, 위임, 연결, 설정)을, 07~10편은 영역별 심화를, 11편은 리뷰 방법을 다룬다. 심화 편은 관심 있는 주제만 골라 읽어도 된다.</p>
 
 <div class="cards">
   <a class="card" href="syntax-python.html">
     <span class="num">01</span>
     <b>Python 문법: 서버 코드 독해를 위한 최소 범위</b>
-    <span>들여쓰기, 함수, 클래스에서 <code>async</code>/<code>await</code>까지.
-    이 저장소에 실제로 나오는 문법으로 범위를 한정한다.</span>
+    <span>들여쓰기, 변수, 함수, 클래스, 예외 처리, <code>import</code>, <code>async</code>/<code>await</code>.
+    이 저장소에 나오는 문법만 실제 코드 발췌로 설명한다.</span>
   </a>
   <a class="card" href="syntax-typescript.html">
     <span class="num">02</span>
     <b>TypeScript 문법: 클라이언트 코드 독해를 위한 최소 범위</b>
-    <span>타입 표기, 화살표 함수, <code>Promise</code>, <code>?.</code> 등의 기호와 VSCode 확장 고유의 관용 표현.</span>
+    <span>타입 표기, 화살표 함수, <code>Promise</code>, <code>?.</code> 등의 기호, callback 등록, VSCode 확장 고유의 관용 구문. Python 편과의 비교표를 둔다.</span>
   </a>
   <a class="card" href="walkthrough-1-turn.html">
     <span class="num">03</span>
     <b>Turn lifecycle: 서버 편</b>
-    <span>사용자 입력 이후 서버에서 일어나는 처리. DeepAssist의 중심 흐름이다.</span>
+    <span>사용자 입력부터 입력창이 다시 열릴 때까지의 서버 처리. 수신, 준비, 옵션 조립, 질의, 변환, 종료 gate, 종료 notification, turn 요약.</span>
   </a>
   <a class="card" href="walkthrough-2-delegation.html">
     <span class="num">04</span>
     <b>도구 위임 round trip: 서버와 사용자 PC 사이</b>
-    <span>에이전트의 파일 읽기 요청이 사용자 PC에서 실행되고 결과가 돌아오는 과정.</span>
+    <span>파일 읽기 1회가 사용자 PC에서 실행되고 결과가 돌아오는 과정. Future와 브리지, 세 가지 실패 유형, 반복 오류 억제 장치.</span>
   </a>
   <a class="card" href="walkthrough-3-connection.html">
     <span class="num">05</span>
-    <b>연결 lifecycle: 수립, keepalive, 끊김, 재연결</b>
-    <span>keepalive가 3계층인 이유와, 연결이 끊기면 무엇이 취소되는가.</span>
+    <b>연결 lifecycle: 수립, keepalive, 중지, 끊김, 재연결</b>
+    <span>handshake, keepalive가 3계층인 이유, 중지 버튼이 그 turn만 회수하는 방식, 끊김 시 서버 cleanup, 클라이언트 재연결과 도구 결과 보관.</span>
   </a>
   <a class="card" href="walkthrough-4-config.html">
     <span class="num">06</span>
     <b>설정값의 전달 경로: .env에서 에이전트까지</b>
-    <span>사용자가 입력한 API 키가 거치는 지점과 도달 지점. 과금과 직결되는 경로이다.</span>
+    <span>API 키가 <code>.env</code>와 설정 패널에서 <code>resolve()</code>를 거쳐 SDK 환경변수(<code>build_agent_env</code>)에 이르는 경로. 로그 기록, 모델 이름, 클라이언트의 서버 주소.</span>
   </a>
   <a class="card" href="walkthrough-5-subagent.html">
     <span class="num">07</span>
     <b>서브에이전트: spawn, 완료 notification, 결과 회수</b>
-    <span>spawn, 완료 notification, 대기는 서로 다른 동작이다. 가장 오래 반복된 장애와, 반대 방향으로 재발한 장애의 원인.</span>
+    <span>spawn, 완료 notification, 결과 회수는 서로 다른 동작이다. ack와 완료의 구분, 입력을 닫는 시점을 정하는 종료 gate, 안전망, turn 요약.</span>
   </a>
   <a class="card" href="walkthrough-6-webview.html">
     <span class="num">08</span>
     <b>화면 렌더링 과정</b>
-    <span>프로토콜 메시지가 말풍선이 되기까지. 에이전트가 만든 HTML을 그대로 그릴 때의 위험.</span>
+    <span>프로토콜 메시지가 말풍선, 도구 카드, 진행 패널이 되기까지. webview 경계와 에이전트가 만든 HTML을 그릴 때의 방어.</span>
   </a>
   <a class="card" href="walkthrough-7-rag.html">
     <span class="num">09</span>
     <b>지식 검색(RAG): 의미 기반 문서 검색</b>
-    <span>의미 기반 검색의 원리, 검색에 쓰는 API 키의 출처와 격리 방식.</span>
+    <span>의미 기반 검색의 원리, chunking과 4단계 선별, 검색용 API 키의 출처와 호출 단위 격리, <code>top_k</code> 복제 지점.</span>
   </a>
   <a class="card" href="walkthrough-8-update.html">
     <span class="num">10</span>
     <b>확장 자동 업데이트</b>
-    <span>Marketplace가 없는 환경에서의 신규 버전 배포. 신뢰 경계, 설치 실패, reload 시점.</span>
+    <span>Marketplace가 없는 폐쇄망의 버전 배포 6단계(게시, 매니페스트 검증, 알림, 다운로드, 설치, reload). 신뢰 경계와 설치 장애 사례.</span>
   </a>
   <a class="card" href="review-checklist.html">
     <span class="num">11</span>
     <b>문법 지식 없이 수행하는 코드 리뷰</b>
-    <span>문법 지식 없이도 식별할 수 있는 문제 유형과 검토 질문 목록.</span>
+    <span>공통 질문 7개, 서버 invariant, 영역별 질문, 은폐 탐지, 커밋 직전 회귀 점검.</span>
   </a>
 </div>
 
@@ -153,7 +153,7 @@
 <tbody>
 <tr><td>채팅 입력 이후의 전체 처리 과정</td><td>03편 → 04편</td></tr>
 <tr><td>연결 끊김이 반복해서 언급되는 이유</td><td>05편 → <a href="../concepts/websocket-keepalive-layers.html">개념: keepalive 3계층</a></td></tr>
-<tr><td>API 키를 입력했으나 인증에 실패하는 경우</td><td>06편 → <a href="../adr/0002-byok-auth-split.html">ADR-0002</a></td></tr>
+<tr><td>API 키를 입력했으나 인증에 실패하는 경우</td><td>06편 → <a href="../concepts/byok-auth-flow.html">개념: BYOK 인증 흐름</a> · <a href="../adr/0002-byok-auth-split.html">ADR-0002</a></td></tr>
 <tr><td>특정 Python 또는 TypeScript 문법의 의미</td><td>01편 / 02편의 문법 표</td></tr>
 <tr><td>에이전트가 작업을 예고만 하고 수행하지 않은 경우</td><td>07편(서브에이전트) → <a href="../observability/turn-summary-barren.html">관측 · turn 요약</a></td></tr>
 <tr><td>화면이 비정상적으로 렌더링되는 경우</td><td>08편(화면)</td></tr>

@@ -157,8 +157,8 @@
       <span class="tag"><b>범위</b> · deepassist-vscode 단독</span>
       <span class="tag"><b>서버</b> · 변경 없음(<code>__version__</code>만 동반 상향)</span>
       <span class="tag"><b>배포</b> · version 1.0.27 → 1.0.28</span>
-      <span class="tag"><b>Status</b> · Phase 1 <b>구현됨</b>(2026-08-30) · Phase 2 <b>구현됨</b>(2026-09-27 · v1.0.28) · 그룹 잠금(D7) <b>구현됨</b>(2026-10-10 · v1.0.31) · 실제 VSCode 실측 <b>완료</b>(1.122 · 잠금은 1.137) · 게시 전(작성 당시. 2026-11-05 기준 현행 vsix v1.2.6에 포함)</span>
-      <span class="tag"><b>최종 갱신</b> · 2026-10-11 · 기준 <code>d328a50</code>+ (현재 코드 대조 — 화면 사본 디스크 보존 · 분류표 · <code>editor-target.ts</code> export)</span>
+      <span class="tag"><b>Status</b> · Phase 1 <b>구현됨</b>(2026-08-30) · Phase 2 <b>구현됨</b>(2026-09-27 · v1.0.28) · 그룹 잠금(D7) <b>구현됨</b>(2026-10-10 · v1.0.31) · 실제 VSCode 실측 <b>완료</b>(1.122 · 잠금은 1.137) · 현행 클라(v1.2.8)에 포함</span>
+      <span class="tag"><b>최종 갱신</b> · 2026-11-10 · 기준 <code>c14a77a</code> (§02 서버 대화형 요청 · §03 D2 · §09 · 분류표·<code>editor-target.ts</code> export 재대조)</span>
     </div>
   </header>
 
@@ -249,7 +249,7 @@
     <p><code>markTurnInterrupted()</code>가 끊긴 턴의 말풍선에서 <code>agent-current</code>를 떼지 않았다. 다음 턴의 답변이 <b>끊긴 턴의 말풍선에</b> 들어가, 새 질문보다 위에 그려지고 <code>block_id</code>가 겹치면 끊긴 턴의 글을 덮어썼다(<code>block_id</code>는 턴마다 1부터다). 리플레이는 live와 같은 코드를 돌므로 이 결함을 그대로 재현한다 — 이번에 함께 고쳤다(<code>test/chat-replay.test.js</code> “끊긴 턴 다음의 답변은 새 말풍선에 들어간다”).</p>
 
     <h3>서버가 실제로 보내는 대화형 요청</h3>
-    <p>현 서버가 보내는 것은 <code>approval_request</code> 하나이고, 그것도 <code>config.APPROVAL_TOOLS</code>가 비어 있으면(기본값) 보내지 않는다. <code>clarification_request</code>·<code>approval_resolved</code>는 <code>deepassist/</code>에 해당 문자열이 없다 — 재사용 확장에 남은 분기다. 버퍼 규칙은 셋을 같게 다루되(§05), 실측 검증은 승인 게이트를 켠 뒤에만 가능하다.</p>
+    <p>서버가 보내는 대화형 요청은 승인 게이트의 <code>approval_request</code>와, 무응답으로 끝날 때 카드를 닫는 <code>approval_resolved</code>다(<code>orchestrator</code>, 2026-10-11 추가 — 작성 당시 v1.0.27에는 <code>approval_request</code>뿐이었다). 둘 다 <code>config.APPROVAL_TOOLS</code>가 비어 있으면(기본값) 나가지 않는다. <code>clarification_request</code>는 <code>deepassist/</code>에 없다 — 재사용 확장에 남은 분기다. 버퍼 규칙은 셋을 같게 다루되(§05), 실측 검증은 승인 게이트를 켠 뒤에만 가능하다.</p>
   </section>
 
   <!-- 03 -->
@@ -384,7 +384,7 @@
         <thead><tr><th>#</th><th>초판의 결정</th><th>대체 사유</th></tr></thead>
         <tbody>
           <tr><td><b>D1</b></td><td>컨텍스트 키 + <code>when</code> 절로 사이드바 뷰 숨김</td><td>E1 — 뷰 자체를 제거하므로 숨길 대상이 없다</td></tr>
-          <tr><td><b>D2</b></td><td><code>chat-surface.ts</code>가 <code>'sidebar' | 'editor'</code> 모드를 소유</td><td>E1·E2 — 모드가 하나다</td></tr>
+          <tr><td><b>D2</b></td><td><code>chat-surface.ts</code>(초판 설계의 새 모듈 — 만들지 않았다)가 <code>'sidebar' | 'editor'</code> 모드를 소유</td><td>E1·E2 — 모드가 하나다</td></tr>
           <tr><td><b>D3</b></td><td><code>activate()</code> 최상단에서 <code>setContext</code> 복원</td><td>E1 — 복원할 컨텍스트 키가 없다</td></tr>
           <tr><td><b>D4</b></td><td>패널을 닫으면 사이드바로 자동 복귀</td><td>E1 — 돌아갈 표면이 없다. 닫힌 탭은 E2의 진입점으로 다시 연다</td></tr>
           <tr><td><b>D5</b></td><td>링버퍼 리플레이 + 메시지마다 <code>replay: true</code></td><td>E6~E13·E16·E17로 구체화. 전송 형태는 E9(묶음), 범위는 E7(끝난 턴 + 열린 턴)</td></tr>
@@ -836,7 +836,7 @@ fileColumn():
           <tr><td><code>test/chat-controller.test.js</code> <span class="chip new">신규</span></td><td>attach ≠ ready · ready 절차의 순서 · 닫힌 동안의 메시지 · 응답 요청</td><td>P2-c</td></tr>
           <tr><td><code>test/helpers/vscode-stub.js</code></td><td><code>Disposable</code> 추가</td><td>P2-c</td></tr>
           <tr><td><code>src/providers/chat-panel.ts</code></td><td><code>reveal(opts)</code> — 있으면 위치 유지(E3) · 복원된 탭 정리(E18) · 헤더 주석 갱신</td><td>P2-d</td></tr>
-          <tr><td><code>src/providers/chat-view.ts</code> <span class="chip drop">삭제</span></td><td>E1</td><td>P2-d</td></tr>
+          <tr><td><code>src/providers/chat-view.ts</code> <span class="chip drop">삭제</span></td><td>E1 — 지금 리포에 없다</td><td>P2-d</td></tr>
           <tr><td><code>src/extension.ts</code></td><td><code>ChatViewProvider</code> 등록 제거 · 호출부 다섯을 <code>reveal()</code>로 · 첫 활성화 자동 열기 · 헤더 주석 갱신</td><td>P2-d</td></tr>
           <tr><td><code>src/util/editor-target.ts</code></td><td><code>CHAT_VIEW_TYPES</code>에서 <code>gtas.chatView</code> 제거 · <code>chatTabs()</code>·<code>hasChatTab()</code> export</td><td>P2-d</td></tr>
           <tr><td><code>package.json</code></td><td><code>views</code> · <code>view/title</code> · 명령 아이콘 · <span class="chip drop">⚠</span> <b><code>version</code> 1.0.28</b></td><td>P2-d</td></tr>

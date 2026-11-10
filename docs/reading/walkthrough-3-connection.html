@@ -16,7 +16,7 @@
   <h1>연결 lifecycle: 수립, keepalive, 끊김, 재연결</h1>
   <p class="lede">서버와 사용자 PC 사이에는 사내 방화벽, 프록시, 게이트웨이가 있다.
   이 글은 연결 끊김을 예외가 아니라 상시 조건으로 다루는 코드를 해설한다.
-  keepalive가 세 계층인 이유와, 연결이 끊길 때 무엇이 종료되는지를 다룬다.</p>
+  keepalive가 세 계층인 이유, 사용자의 중지와 연결 끊김이 각각 무엇을 회수하는지, 재연결 뒤 무엇을 다시 하는지를 다룬다.</p>
   <div class="meta">
     <span class="tag">서버 <b>main.py · config.py · handler.py · bridge.py</b></span>
     <span class="tag">클라이언트 <b>ws-client.ts · extension.ts</b></span>
@@ -37,8 +37,8 @@
 
 <h2>1. keepalive가 세 계층인 이유</h2>
 
-<p>연결이 살아 있는지 확인하는 장치가 서로 다른 계층에 셋 있다.
-이 구조를 모르면 끊김의 원인을 특정할 수 없다. 실제로 특정하지 못한 사례가 있었다.</p>
+<p>연결이 살아 있는지 확인하는 장치가 서로 다른 계층에 셋 있다. 어느 계층이 연결을 닫았는지 모르면 끊김의 원인을 특정할 수 없다.
+값은 <code>config.py</code> 기본값이며 <code>.env.sample</code>도 같다.</p>
 
 <table>
 <thead><tr><th>계층</th><th>주체</th><th>주기</th><th>미수신 시 동작</th><th>설정</th></tr></thead>
@@ -56,22 +56,19 @@
 </table>
 
 <div class="box risk">
-  <b>2026-08-27 장애 사례: 코드에 적히지 않은 기본값</b>
-  <p>사내 환경으로 옮긴 뒤 “도구는 끝났는데 아이콘이 계속 돈다”, “작업 중간에 끊긴다”는 신고가 이어졌다.
-  로컬 환경에서는 재현되지 않았다.</p>
-  <p>원인은 ①번 계층이었다. uvicorn은 설정이 없어도 20초마다 PING을 보내고,
-  기본값 20초 안에 응답이 없으면 연결을 닫는다. 이 값이 코드 어디에도 없었으므로
-  이 계층은 원인 후보에 오르지 않았다. 프록시의 응답이 조금만 늦어도 이 계층이 가장 먼저 연결을 닫았다.</p>
-  <p>수정은 기본값에 기대지 않고 값을 코드에 적는 것이었다.</p>
+  <b>규칙: 동작에 영향을 주는 기본값은 코드에 적는다</b>
+  <p>uvicorn은 설정이 없어도 20초마다 PING을 보내고, 기본값 20초 안에 응답이 없으면 연결을 닫는다.
+  이 값이 코드에 없던 때(2026-08-27)에는 ①번 계층이 끊김의 원인 후보에 오르지 않았다. 프록시 응답이 조금만 늦어도 이 계층이 가장 먼저 연결을 닫았는데도 그랬다.
+  지금은 기본값에 기대지 않고 값을 적어 uvicorn에 넘기며, <code>/api/health</code>가 실효값을 돌려준다.
+  경위는 <code>memory/trouble_shootings/ws-transport.md</code>에 있다.</p>
   <pre><code># config.py
 WS_PING_INTERVAL = max(0.0, float(os.getenv("DEEPASSIST_WS_PING_INTERVAL", "20")))
-WS_PING_TIMEOUT  = max(0.0, float(os.getenv("DEEPASSIST_WS_PING_TIMEOUT", "60")))
+WS_PING_TIMEOUT = max(0.0, float(os.getenv("DEEPASSIST_WS_PING_TIMEOUT", "60")))
 
 # main.py — uvicorn에 명시적으로 넘긴다
 uvicorn.run(app, …, ws_ping_interval=config.WS_PING_INTERVAL or None,
-                    ws_ping_timeout=config.WS_PING_TIMEOUT or None)</code></pre>
-  <p>원인을 못 찾는 이유는 원인이 난해해서가 아니라 보이지 않는 곳에 있어서일 수 있다.
-  그때 필요한 것은 추측이 아니라 그 값을 관측 가능하게 만드는 일이다.</p>
+                    ws_ping_timeout=config.WS_PING_TIMEOUT or None, …)</code></pre>
+  <p>원인이 보이지 않는 곳에 있으면 추측으로는 찾지 못한다. 그 값을 관측할 수 있게 만드는 것이 먼저이다.</p>
 </div>
 
 <div class="box gram">
@@ -96,15 +93,19 @@ uvicorn.run(app, …, ws_ping_interval=config.WS_PING_INTERVAL or None,
 
 <div class="step">
   <span class="where">deepassist-vscode/src/connection/ws-client.ts <span class="sym">· startPingPong</span></span>
-<pre><code>private readonly pingIntervalMs = 15000;      // ping을 보내는 주기
-private readonly livenessTickMs = 5000;       // 살아있나 검사하는 주기
-private readonly deadAfterMs = 45000;         // 이 시간 무수신이면 죽은 연결
+<pre><code>private readonly pingIntervalMs = 15000;      // 앱 레벨 ping 송신 주기
+private readonly livenessTickMs = 5000;       // 생존 판정 검사 주기
+private readonly deadAfterMs = 45000;         // 이 시간 동안 아무 수신이 없으면 죽은 연결
 
 private startPingPong(): void {
+    this.stopPingPong();
+    …                                          // lastPongAt·lastPingSentAt을 지금으로
     this.pingTimer = setInterval(() =&gt; {
+        if (!this.connected) return;
         const t = Date.now();
         if (t - this.lastPongAt &gt; this.deadAfterMs) {
             console.warn('pong 무응답 — half-open 연결로 판정, 강제 재연결');
+            this.lastError = '서버 응답 없음 (heartbeat 시간 초과)';
             this.stopPingPong();
             this.closeSocket();
             this.connected = false;
@@ -119,16 +120,19 @@ private startPingPong(): void {
     }, this.livenessTickMs);
 }</code></pre>
   <div class="say">
-    <p>ping 송신 주기(15초)와 생존 판정 주기(5초)가 다르다. 주석도 “같은 값으로 묶지 말 것”이라 경고한다.</p>
-    <p>과거에는 30초 타이머 하나가 송신과 판정을 겸했다. 판정식은 65초 무수신이었는데 이를 30초 tick에서만 검사하므로,
-    tick 30·60·90초 중 실제 감지는 90초에 일어났다. “최대 65초”는 코드를 잘못 읽은 가정이었다.</p>
-    <p>판정 tick을 5초로 쪼개면 감지 지연이 판정식과 거의 같아진다.</p>
+    <p>ping 송신 주기(15초)와 생존 판정 주기(5초)가 다르다. 필드 위 주석도 “송신 주기와 판정 주기를 같은 값으로 묶지 말 것”이라 경고한다.
+    판정을 송신 tick에서만 하면 감지가 판정식보다 늦는다. 30초 타이머 하나가 둘을 겸하던 때는 65초 판정식이 실제로는 90초에 걸렸다.
+    판정 tick을 5초로 쪼개면 감지 지연이 판정식과 거의 같아진다.</p>
   </div>
   <div class="box ok">
     <b>모든 수신을 생존 신호로 인정한다</b>
     <pre><code>private handleMessage(msg: WSMessage): void {
-    if (msg.type === 'ping') { this.send('pong', '', {}); return; }
-    this.lastPongAt = Date.now();       // ← pong뿐 아니라 **모든** 수신이 생존 증거
+    if (msg.type === 'ping') {
+        this.send('pong', '', {});
+        return;
+    }
+    this.lastPongAt = Date.now();       // ← pong뿐 아니라 모든 수신이 생존 증거
+    if (msg.type === 'pong') return;
     …
 }</code></pre>
     <p><code>pong</code>만 인정하면 에이전트 응답이 활발히 스트리밍되는 도중에도
@@ -148,6 +152,7 @@ if rejection is not None:                          # 사번이 없다 — 여기
     await self._reject(rejection)                  # error(identity_required) → close(4401)
     return
 if self.startup is not None and not self.startup.is_set():
+    …
     await self.startup.wait()                      # 기동 정리(잠금 대기·고아 CLI 회수·기록 정리)가 끝날 때까지
 bridge = AsyncBridge(self.ws)
 session = Session(bridge)
@@ -155,7 +160,7 @@ session.skill_catalog = self.skills               # 운영자 기본 스킬 카�
 if self.skills.user_skills:                        # 운영자가 내 스킬을 켰을 때만
     session.user_skills = UserSkills(session.id, bridge, self.skills)
 orchestrator = Orchestrator()
-
+…                                                  # run_task·retired·_cancel_once·_evict 준비(3절)
 init_payload = {
     "config": {
         "model": config.DEEPASSIST_MODEL,
@@ -175,6 +180,8 @@ init_payload["skills"] = [m.wire() for m in self.skills.snapshot()]   # / 팝업
 init_payload["config"]["user_skills"] = session.user_skills is not None  # 내 스킬을 받는가(운영자가 켰을 때만)
 if session.user_skills is not None:
     init_payload["config"]["user_skill_limits"] = {…}                     # 크기·개수 상한(클라 미리 검사용)
+if config.SKILL_MARKET_URL:
+    init_payload["config"]["skill_market_url"] = config.SKILL_MARKET_URL
 steer_on = _steer.steer_supported()               # 실행 중 추가 지시를 받는가(설치 SDK·노브)
 if steer_on:
     init_payload["config"]["steer"] = True
@@ -184,51 +191,49 @@ await bridge.send(MT.SESSION_INIT, init_payload)
 session.identity = identity
 _log_identity_line(identity, peer, self.access_log)   # 누가 붙었나 — 접속 로그 한 줄
 self.load.session_opened()                        # 부하 게이지: 동시 접속 +1
+session.registry = self.registry
 self.registry.attach(session.id, _evict, identity.get("emp_no", ""))   # 세션 등록부(퇴거용)</code></pre>
   <div class="say">
-    <p>접속한 사용자마다 bridge 하나와 Session 하나가 새로 만들어진다.
-    전역 변수가 아니라 이 지점에서 만든다는 점이 요지이다. 가변 상태는 연결 단위로만 둔다는
-    서버 코드 불변식(루트 CLAUDE.md · <code>deepassist/CLAUDE.md</code>)이 여기에 적용된다.</p>
-    <p>이어서 첫 메시지 <code>session_init</code>을 보낸다. 서버 설정과 새 확장 버전의 유무, 그리고 채팅 입력창의
-    <code>/</code> 팝업에 보일 기본 스킬 목록이 함께 실린다. 스킬 목록은 운영자가 폴더를 바꿨을 수 있어 접속마다 다시
-    훑는데, 매니페스트 읽기와 <b>동시에</b> 돌려 핸드셰이크가 늦어지지 않게 한다. <code>skills</code>는 기능이 꺼져 있어도
-    빈 목록으로 언제나 싣는다 — 클라는 이 키가 <b>없으면</b> 구 서버로 본다.
-    <code>config.user_skills</code>는 이 서버가 사용자 PC의 스킬(내 스킬)을 받는가를 알린다. 참일 때만 클라가
-    <code>skills_sync</code>로 SKILL.md 전체 집합을 보낸다 — 광고를 보고 보내는 것은 구 서버가 모르는 타입을 조용히 버리기
-    때문이다(보내고 결과를 기다리는 일이 생기지 않게).
-    <code>transcript</code>는 세션 기록을 클라이언트 PC에 보존하는 기능(동기화·복원)의 광고이다. 노브가 꺼져 있으면 키 자체가 없다.
-    <code>config.steer</code>는 실행 중 추가 지시(<code>user_steer</code>)의 광고이다. 수신 loop도 같은 판정값 <code>steer_on</code>으로 받을지를 정하므로 광고와 수신이 어긋나지 않는다.</p>
+    <p>접속한 사용자마다 bridge 하나와 Session 하나가 이 지점에서 새로 만들어진다. 전역 변수에 두지 않는다.
+    가변 상태는 연결 단위로만 둔다는 서버 코드 불변식(루트 CLAUDE.md · <code>deepassist/CLAUDE.md</code>)이 여기에 적용된다.
+    세션은 기동 정리(<code>self.startup</code>)가 끝난 뒤에 만든다. 정리 전에 생긴 기록은 정리가 지우기 때문이다.</p>
+    <p>이어서 첫 메시지 <code>session_init</code>을 보낸다. 실리는 항목은 다음과 같다.</p>
+    <ul>
+      <li><code>config</code>: 서버 설정. <code>user_skills</code>는 이 서버가 사용자 PC의 스킬(내 스킬)을 받는가를 알린다. 참일 때만 클라가
+          <code>skills_sync</code>로 SKILL.md 전체 집합을 보낸다. 구 서버는 모르는 타입을 조용히 버리므로 광고를 보고 보낸다.
+          <code>skill_market_url</code>은 운영자가 스킬 마켓 주소를 설정했을 때만 싣는다.
+          <code>steer</code>는 실행 중 추가 지시(<code>user_steer</code>)의 광고이다. 수신 loop도 같은 판정값 <code>steer_on</code>으로 받을지를 정하므로 광고와 수신이 어긋나지 않는다.</li>
+      <li><code>client_update</code>: 새 확장 버전이 게시되어 있을 때만 싣는다(아래 상자).</li>
+      <li><code>transcript</code>: 세션 기록을 클라이언트 PC에 보존하는 기능(동기화·복원)의 광고. 노브가 꺼져 있으면 키 자체가 없다.</li>
+      <li><code>skills</code>: 채팅 입력창의 <code>/</code> 팝업에 보일 기본 스킬 목록. 기능이 꺼져 있어도 빈 목록으로 언제나 싣는다. 클라는 이 키가 없으면 구 서버로 본다.
+          운영자가 폴더를 바꿨을 수 있어 접속마다 다시 훑되, 매니페스트 읽기와 동시에(<code>asyncio.gather</code>) 돌려 handshake를 늦추지 않는다.</li>
+    </ul>
     <p>마지막 줄의 <code>registry</code>(<code>ws/registry.py</code>의 <code>SessionRegistry</code>, <code>app.state</code> 소유)는
     대화 복원을 위한 세션 등록부이다. 다른 연결이 이 연결의 대화를 복원해 이어받으면 서버는 이 연결을 <code>close(4409)</code>로
-    닫는다(퇴거). 퇴거는 같은 사번의 연결끼리만 일어난다. 설계: <code>docs/design/client-owned-transcript.html</code>.</p>
+    닫는다(퇴거). 퇴거는 같은 사번의 연결끼리만 일어난다. 설계: <code>docs/design/client-owned-transcript.html</code>.
+    등록은 <code>try</code> 바로 앞에 둔다. 사이에 <code>await</code>가 있으면 거기서 예외가 날 때 <code>finally</code>의 해제가 돌지 않는다.</p>
   </div>
   <div class="box why">
     <b>업데이트 확인을 handshake에 넣은 이유</b>
-    <p>폐쇄망에는 확장 Marketplace가 없으므로 서버가 새 버전을 직접 배포한다.
-    주기적으로 버전을 확인하는 장치를 새로 두지 않고, 접속·재접속마다 보내는 이 메시지에 항목 하나를 더했다.</p>
-    <p>구버전 확장은 모르는 항목을 무시하므로 문제가 없다. 통신 항목은 추가만 하고 바꾸거나 지우지 않는다는
-    이 저장소의 규칙이다.</p>
+    <p>폐쇄망에는 확장 Marketplace가 없으므로 서버가 새 버전을 직접 배포한다(ADR-0008).
+    주기적으로 버전을 확인하는 장치를 따로 두지 않고, 접속·재접속마다 보내는 이 메시지에 항목 하나를 더했다.
+    구버전 확장은 모르는 항목을 무시한다. 통신 항목은 추가만 하고 바꾸거나 지우지 않는다는 것이 이 저장소의 규칙이다.</p>
   </div>
   <div class="box why">
     <b>handshake 뒤의 두 줄: 접속자 식별과 동시 접속 집계</b>
     <p><code>_read_identity</code>·<code>_log_identity_line</code>은 확장이 업그레이드 요청 헤더에 실어 보낸 사번, 이름, 부서, 내부 IP를 읽어
-    접속 로그 한 줄을 남긴다(2026-09-03~04). 조회와 파싱은 모두 클라이언트가 하고, 서버는 I/O 없이 값을 sanitize만 한다.
-    이 정보는 관측용 라벨이지 인증이 아니다. 헤더 값은 클라이언트가 만든 문자열이므로 개행과 제어 문자를 지우고 길이를 제한한다.
-    지우지 않으면 헤더에 줄바꿈을 넣어 위조된 로그 줄을 만들 수 있다. 값을 자른 경우 <code>…</code>를 붙여 표시하고,
-    IP 항목에는 IP 형식만 기록한다. 부가 기능이 접속을 막지 않도록 처리 전체를 감싼다(아래 매니페스트 읽기와 같은 방식).</p>
-    <p>다만 <b>사번이 없는 접속은 거절한다</b>(2026-09-28, <code>DEEPASSIST_REQUIRE_IDENTITY</code> 기본 1). 기준은 사번 유무
-    하나이고, 이름·부서 조회 실패로는 거절하지 않는다. 조회는 실제 사원에게도 자주 실패하므로 그것으로 거절하면 관측 실패가
-    곧 장애가 된다. 거절은 <code>accept</code> <b>뒤에</b> 한다. accept 전 403은 클라이언트에 이유를 전하지 못하고(Node <code>ws</code>는
-    <code>Unexpected server response: 403</code>만 받는다), 클라이언트는 이를 실패로 보고 재연결을 돈다. 대신
-    <code>error</code> 프레임(<code>identity_required</code>)으로 이유를 보낸 다음 <code>close(4401)</code>로 닫는다.
-    클라이언트는 4401을 보면 재연결을 예약하지 않는다(4절). 이것은 출입 통제이지 인증이 아니다. 헤더는 클라이언트가
-    OS 계정명에서 만드는 값이라 위조를 막지 못한다.</p>
-    <p>신원 미보고 접속(거절된 것 포함)은 누구인지 가릴 수 없어 같은 줄이 로그를 도배하기 쉽다. 같은 출처(peer + 내부 IP)에서는
-    30분에 한 줄만 남기고 나머지는 세어 두었다가 다음 줄에 "N회 더 접속(로그 생략)"으로 붙인다(<code>ws/access_log.py</code>의
-    <code>RepeatSuppressor</code>). 이 억제기는 접속을 가로질러 세므로 <code>ServerLoad</code>처럼 <code>app.state</code>가
-    소유하고 handler가 생성자로 받는다.</p>
-    <p><code>self.load</code>는 서버 전체의 동시 접속 수와 동시 turn 수를 세는 load gauge(<code>serverload.py</code>, 2026-09-14)이다.
-    증가는 <code>try</code> 직전, 감소는 <code>finally</code>의 첫 줄에 두어야 증가와 감소가 정확히 짝을 이룬다. 7절에서 다시 다룬다.</p>
+    접속 로그 한 줄을 남긴다. 조회와 파싱은 모두 클라이언트가 하고, 서버는 I/O 없이 값을 정리만 한다. 이 정보는 관측용 라벨이지 인증이 아니다.
+    헤더 값은 클라이언트가 만든 문자열이므로 개행과 제어 문자를 지우고 길이를 제한한다. 지우지 않으면 줄바꿈을 넣어 위조된 로그 줄을 만들 수 있다.
+    자른 값에는 <code>…</code>를 붙이고, IP 항목에는 IP 형식만 기록한다. 읽기나 로깅이 실패해도 예외가 handshake로 번지지 않는다.</p>
+    <p><b>사번이 없는 접속은 거절한다</b>(<code>DEEPASSIST_REQUIRE_IDENTITY</code>, 기본 1). 기준은 사번 유무 하나이다.
+    이름·부서 조회는 실제 사원에게도 자주 실패하므로 그것으로 거절하면 관측 실패가 곧 장애가 된다.
+    거절은 <code>accept</code> <b>뒤에</b> 한다. accept 전 403은 이유를 전하지 못하고(Node <code>ws</code>는 <code>Unexpected server response: 403</code>만 받는다),
+    클라이언트는 이를 실패로 보고 재연결을 돈다. 그래서 <code>error</code> 프레임(<code>identity_required</code>)으로 이유를 보낸 뒤 <code>close(4401)</code>로 닫는다.
+    클라이언트는 4401을 보면 재연결을 예약하지 않는다(4절). 헤더는 클라이언트가 OS 계정명에서 만드는 값이라 위조를 막지 못한다. 이것은 출입 통제이지 인증이 아니다.</p>
+    <p>신원 미보고 접속(거절된 것 포함)은 같은 출처(peer + 내부 IP)에서 30분에 한 줄만 남긴다. 나머지는 세어 두었다가 다음 줄에 "N회 더 접속(로그 생략)"으로 붙인다
+    (<code>ws/access_log.py</code>의 <code>RepeatSuppressor</code>). 이 억제기는 접속을 가로질러 세므로 <code>ServerLoad</code>처럼 <code>app.state</code>가 소유하고 handler가 생성자로 받는다.</p>
+    <p><code>self.load</code>는 서버 전체의 동시 접속 수와 동시 turn 수를 세는 load gauge(<code>serverload.py</code>)이다.
+    증가는 <code>try</code> 직전, 감소는 <code>finally</code>의 맨 앞에 두어야 증가와 감소가 정확히 짝을 이룬다. 7절에서 다시 다룬다.</p>
   </div>
   <div class="box warn">
     <b><code>_read_manifest_safely</code>: 부가 기능이 접속을 막지 않게</b>
@@ -245,21 +250,22 @@ self.registry.attach(session.id, _evict, identity.get("emp_no", ""))   # 세션 
     <p>함수 하나에 방어가 세 겹이다.
     ① <code>to_thread</code>: 파일 읽기가 모든 사용자의 처리를 멈추지 않게 한다.
     ② <code>wait_for</code>: 응답 없는 네트워크 드라이브라도 제한 시간 안에 읽기를 끊는다.
-    ③ <code>except Exception</code> + <code>exc_info=True</code>: 어떤 예외가 나도 접속은 성립시키되 오류 전문은 로그에 남긴다.</p>
-    <p>docstring은 “이것은 우회가 아니다”라고 적고 남은 한계도 함께 적었다
-    (“<code>to_thread</code>는 취소해도 스레드는 계속 매달려 있다”). 문제를 숨긴 것이 아니라 영향 범위를 줄인 것이고,
-    그 사실을 숨기지 않았다.</p>
+    ③ <code>except Exception</code> + <code>exc_info=True</code>: 어떤 예외가 나도 접속은 성립시키되 오류 전문은 로그에 남긴다.
+    기본 스킬 재스캔(<code>_refresh_skills_safely</code>)도 같은 방식이다.</p>
+    <p>docstring은 “우회가 아니다”라고 적고 남은 한계도 함께 적는다(“<code>to_thread</code>는 취소해도 스레드는 계속 매달려 있다”).
+    문제를 숨긴 것이 아니라 영향 범위를 줄인 것이고, 그 사실을 기록에 남겼다.</p>
   </div>
 </div>
 
 <h2>3. 연결 끊김: 서버의 cleanup</h2>
 
 <p>연결이 끊기면 서버의 수신 loop는 예외로 끝나고 <code>finally</code>가 실행된다.
-DeepAssist에서 가장 신중하게 쓰인 코드 가운데 하나이다.</p>
+이 블록의 규칙은 <code>deepassist/ws/CLAUDE.md</code> “사용자의 중단 조작”에 있다. 여기서는 순서와 그 이유를 읽는다.</p>
 
 <div class="step">
   <span class="where">deepassist/ws/handler.py <span class="sym">· handle의 finally</span></span>
 <pre><code>finally:
+    in_loop = False                          # 이제부터 퇴거 콜백은 이 handler를 취소하지 않는다
     self.load.session_closed()               # 게이지: 동시 접속 -1 (증가는 try 바로 앞)
     tasks = {t for t in ([run_task] if run_task is not None else []) + retired}
     for t in tasks:
@@ -273,14 +279,16 @@ DeepAssist에서 가장 신중하게 쓰인 코드 가운데 하나이다.</p>
         tasks.add(sync_task)                 # ⑤ 내 스킬 동기화는 취소하지 않고 같이 기다린다
     bridge.close()                           # ② 대기 중인 위임 보관함을 전부 오류로 채운다
     session.transcript_sync.close()          # ⑥ 세션 기록 동기화를 멈춘다 — release() 전에
-    settled = skills_settled = True
+    settled = True
+    skills_settled = True
     if tasks:
         done, alive = await asyncio.wait(tasks, timeout=_RUN_TASK_CLEANUP_SECONDS)
         for t in done:
             with contextlib.suppress(BaseException):
                 t.result()                   # ③ 예외를 "회수"한다
         skills_settled = sync_task not in alive
-        if alive - {sync_task}:              # 판정은 둘로 나눈다(⑤)
+        run_alive = alive - {sync_task}      # 판정은 둘로 나눈다(⑤)
+        if run_alive:
             settled = False
             logger.warning("실행 태스크 %d개가 %.0fs 내 정리되지 않아 백그라운드로 남김", …)
         for t in alive:
@@ -293,16 +301,18 @@ DeepAssist에서 가장 신중하게 쓰인 코드 가운데 하나이다.</p>
         session.user_skills.release(skills_settled)   # ⑤ 이 연결의 내 스킬 사본을 지운다
     self.registry.detach(session.id)         # ⑦ 등록부에서 뺀다 — release() 뒤에</code></pre>
   <div class="say">
-    <p><b>①</b> 연결이 끊기면 그 turn은 취소되고 이어서 실행되지 않는다. 의도된 결정이다(아래 상자).</p>
+    <p><b>①</b> 연결이 끊기면 그 turn은 취소되고 이어서 실행되지 않는다. 의도된 결정이다(아래 상자).
+    중지·퇴거가 이미 취소한 task는 <code>_cancel_once</code>가 다시 취소하지 않는다. 두 번째 취소가 <code>run()</code>의 정리 경로에 떨어지면
+    SDK 정리를 건너뛰어 CLI 프로세스가 남기 때문이다(<code>tests/test_handler_cancel_once.py</code>).</p>
     <p><b>②</b> 도구 결과를 기다리는 코드에 disconnect 오류를 넣어 대기를 푼다.
     풀지 않으면 그 코드는 무기한 대기로 남는다.</p>
     <p><b>③</b> <code>t.result()</code>는 결과를 받고 아무것도 하지 않으므로 불필요해 보인다.
     이것은 예외를 회수하는 Python의 절차이다. 취소된 task의 예외를 아무도 확인하지 않으면
     Python이 확인되지 않은 예외가 있다는 긴 문구를 터미널에 찍는다.
     정상 종료가 오류처럼 보여 실제 버그와 구분되지 않는다. 그래서 예외를 확인했다고 미리 표시한다.</p>
-    <p><b>④</b> 이 세션의 산출물을 지운다. 다만 ③에서 task가 모두 끝나지 않았으면 지우지 않는다.
-    아직 실행 중인 에이전트가 쓰고 있는 파일을 지우면 그쪽에서 오류가 난다.
-    파일 하나를 남기는 편이 안전하다는 판단이다.</p>
+    <p><b>④</b> 이 세션의 산출물을 지운다. 다만 ③에서 task가 <code>_RUN_TASK_CLEANUP_SECONDS</code>(10초) 안에 모두 끝나지 않았으면 지우지 않는다.
+    아직 실행 중인 CLI가 쓰고 있는 파일을 지우면 그쪽에서 오류가 나거나 지운 파일이 되살아난다. 파일 하나를 남기는 편이 안전하다는 판단이다.
+    task가 끝났다는 것이 CLI가 끝났다는 뜻이 되는 것은 <code>orchestrator._sdk_query</code>가 CLI 종료를 기다리기 때문이다.</p>
     <p><b>⑤</b> 내 스킬 사본(<code>&lt;SESSION_SKILLS_ROOT&gt;/&lt;연결 id&gt;/</code>)은 동기화 태스크가 스레드에서 쓴다.
     <code>to_thread</code>는 태스크를 취소해도 스레드가 계속 돌아, 취소한 뒤 지우면 지운 디렉토리가 되살아난다. 그래서 취소하지
     않고 기다린다(<code>bridge.close()</code>를 보고 새 버전은 더 쓰지 않는다). 판정을 실행 쪽과 나눈 이유는, 하나로 묶으면 늦은
@@ -316,30 +326,57 @@ DeepAssist에서 가장 신중하게 쓰인 코드 가운데 하나이다.</p>
     <b>세션 산출물을 지우는 이유와 방법</b>
     <p>CLI는 세션 하나당 대화 트랜스크립트 파일(<code>projects/*/&lt;세션id&gt;.jsonl</code>)과 부산물 디렉토리
     (<code>projects/*/&lt;세션id&gt;/</code>, 큰 도구 결과 스풀 <code>tool-results/</code>·<code>subagents/</code>·<code>workflows/</code>)를
-    서버 디스크에 남긴다. 연결이 끝나면 서버의 사본은 쓰이지 않는다. 다음 접속에서 대화를 이어 가는 경로는
-    클라이언트가 보존한 사본을 다시 올려 쓰는 복원(<code>transcript_restore.py</code>)이며, 서버 사본을 남겨 두는 방식이 아니다. 지우지 않으면
-    접속할 때마다 모든 사용자의 대화 전문과 파일 내용이 서버에 무기한 쌓인다. 스풀 디렉토리 하나가 49MB를 남긴 사례가 있다.
-    한동안 파일만 지우고 디렉토리는 남겨 두었는데, <code>Session.release</code>는 이제 둘 다 회수한다.</p>
+    서버 디스크에 남긴다. <code>Session.release</code>는 이 둘을 한 쌍으로 회수한다. 연결이 끝나면 서버의 사본은 쓰이지 않는다.
+    다음 접속에서 대화를 이어 가는 경로는 클라이언트가 보존한 사본을 다시 올리는 복원(<code>transcript_restore.py</code>)이다.
+    지우지 않으면 접속할 때마다 모든 사용자의 대화 전문과 파일 내용이 서버에 무기한 쌓인다(세션 하나가 49MB를 남긴 실측이 있다).
+    다른 연결이 이미 이어받은(claim한) 세션 id는 건너뛴다(<code>registry.owned_by_other</code>).</p>
     <p>트랜스크립트는 <code>transcript_paths()</code>가 세션 id로 찾는다. id는 SDK가 준 외부 문자열이므로
     <code>glob.escape(sid)</code>를 거친다(<code>*</code>가 섞이면 삭제가 번진다). 디렉토리 삭제는 파장이 더 크므로
     <code>spool_dirs()</code>가 세 겹으로 막는다. 이름이 UUID 형식인지(<code>_SDK_SESSION_ID</code>), 심볼릭 링크가 아닌지
     (<code>os.path.islink</code>), realpath가 <code>projects/</code> 아래인지(<code>os.path.commonpath</code>)를 확인하고,
-    하나라도 애매하면 지우지 않는다. 실패의 방향을 한쪽으로 고정하는 설계이다. 최악의 결과가 남의 것 삭제가 아니라
-    하나 남김에 그친다.</p>
+    하나라도 애매하면 지우지 않는다. 실패의 방향을 한쪽으로 고정하는 설계이다. 최악의 결과는 남의 것 삭제가 아니라 하나 남김이다.</p>
+  </div>
+</div>
+
+<h3>중지 버튼: 연결은 그대로 두고 그 turn만 회수한다</h3>
+
+<p>사용자의 “중지”(<code>stop_request</code>)는 연결을 끊지 않는다. 같은 수신 loop의 한 분기가 처리한다.</p>
+
+<div class="step">
+  <span class="where">deepassist/ws/handler.py <span class="sym">· stop_request 분기</span></span>
+<pre><code>elif mtype == MT.STOP_REQUEST:
+    if run_task and not run_task.done():
+        _cancel_once(run_task)                       # ① 한 번만 취소한다
+        if session.active_steer is not None:
+            session.active_steer.close("stopped")   # ② 추가 지시 채널을 동기로 닫는다
+        retired.append(run_task)                     # ③ 정리는 뒤에서 — 다음 요청이 기다려 준다
+        run_task = None
+        await orchestrator.finish_turn(session, stopped=True)   # ④ 종료 통지를 먼저
+    else:
+        logger.debug("stop_request — 진행 중인 실행 없음, 무시")   # ⑤ 유휴면 아무것도 하지 않는다</code></pre>
+  <div class="say">
+    <p><b>①</b> 취소는 <code>_cancel_once</code>를 거친다. 이 연결이 나중에 끊기면 <code>finally</code>가 같은 task를 다시 만나지만 두 번 취소하지 않는다.
+    취소는 도구 결과를 기다리던 <code>bridge.request</code>에 <code>CancelledError</code>로 닿고, 그 자리에서 <code>tool_cancel</code>이 클라이언트로 나간다(4편 7절).</p>
+    <p><b>②</b> 실행 중 추가 지시를 받던 채널은 취소 직후 <code>await</code> 없이 닫는다. 곧바로 나가는 <code>finish_turn</code>의 요약이 닫힌 채널을 읽어
+    끝나지 못한 지시를 유실로 적게 하기 위함이다. task 취소는 예약일 뿐이어서 <code>run()</code>의 <code>finally</code>에 맡기면 요약이 열린 채널을 읽는다(설계 D14).</p>
+    <p><b>③</b> 취소된 task는 <code>retired</code>로 옮긴다. SDK 정리(<code>aclose</code>, CLI 종료 대기)는 이 task 안에서 계속 돈다.
+    다음 <code>user_message</code>는 <code>_drain_retired</code>로 최대 <code>_RETIRED_DRAIN_SECONDS</code>(10초) 기다려, 같은 세션에서 SDK 질의가 겹치지 않게 한다.</p>
+    <p><b>④</b> 종료 통지(<code>agent_complete</code>)는 정리를 기다리지 않고 먼저 보낸다. UI는 이 프레임을 받아야 입력창을 되살린다.
+    <code>finish_turn</code>은 멱등이라 취소된 task가 정리 끝에 다시 불러도 두 번 나가지 않는다.</p>
+    <p><b>⑤</b> 돌고 있는 turn이 없을 때 <code>finish_turn</code>을 부르면 돌지도 않은 turn에 “중지됨”과 <code>agent_complete</code>가 가짜로 나간다.</p>
+    <p>중지는 그 turn의 리소스만 회수한다. 세션 산출물(트랜스크립트·스풀)은 연결이 끝날 때 위의 <code>finally</code>가 회수한다.
+    새로고침(<code>session_reset</code>)은 같은 취소 절차를 밟은 뒤 세션 상태와 세션 기록 동기화를 비운다.</p>
   </div>
 </div>
 
 <div class="box risk">
   <b>결정: 끊김 시 turn을 복구하지 않는다 (ADR-0007)</b>
-  <p>재연결 뒤 진행 중이던 작업을 이어 가는 방안을 먼저 떠올릴 수 있다. 이 저장소는
-  그 방안을 택하지 않았고 근거를 <a href="../adr/0007-interrupt-over-resume.html">ADR-0007</a>에 적었다.</p>
-  <p>요지는 불명확한 상태를 만들지 않는 것이다. 끊긴 동안 에이전트가 무엇을 했고 파일을 어디까지 고쳤는지는
-  서버도 모른다. 그 상태로 이어 가면 사용자는 일어난 일을 확인할 길이 없다.
-  끊겨서 그 turn이 취소되었음을 분명히 알리는 편이 낫다.</p>
-  <p>이 결정은 2026-10-11에 <a href="../adr/0013-client-owned-transcript.html">ADR-0013</a>으로 일부 대체되었다.
-  끊기기 직전까지의 세션 기록을 클라이언트가 보존해 두었다가 재접속 때 복원하고, 안전장치를 통과하면 클라이언트가
-  이어가기 메시지를 스스로 보낸다(<code>user_message.auto</code>). 중단된 turn을 서버가 그 자리에서 이어 실행하지 않는다는 점은
-  그대로이다. 복원 뒤 첫 turn에는 직전 turn이 중단되었으니 파일을 다시 고치기 전에 현재 상태를 먼저 확인하라는 안내
+  <p>재연결 뒤 진행 중이던 작업을 그 자리에서 이어 가는 방안은 택하지 않았다(<a href="../adr/0007-interrupt-over-resume.html">ADR-0007</a>).
+  끊긴 동안 에이전트가 무엇을 했고 파일을 어디까지 고쳤는지는 서버도 모른다. 그 상태로 이어 가면 사용자는 일어난 일을 확인할 길이 없다.
+  turn이 취소되었음을 분명히 알리는 편이 낫다.</p>
+  <p>대화 자체는 <a href="../adr/0013-client-owned-transcript.html">ADR-0013</a>으로 이어 갈 수 있다(ADR-0007을 일부 대체).
+  클라이언트가 끊기기 직전까지의 세션 기록을 보존해 두었다가 재접속 때 복원하고, 안전장치를 통과하면 이어가기 메시지를 스스로 보낸다(<code>user_message.auto</code>).
+  중단된 turn을 서버가 이어 실행하지 않는다는 점은 그대로이다. 복원 뒤 첫 turn에는 직전 turn이 중단되었으니 파일을 다시 고치기 전에 현재 상태를 먼저 확인하라는 안내
   (<code>INTERRUPTED_TURN_NOTE</code>)를 한 번 붙인다(3편 4절).</p>
 </div>
 
@@ -357,12 +394,16 @@ DeepAssist에서 가장 신중하게 쓰인 코드 가운데 하나이다.</p>
     }
     const delay = 1000 * Math.pow(2, this.reconnectAttempts);   // 1s, 2s, 4s
     this.reconnectAttempts++;
-    this.reconnectTimer = setTimeout(async () =&gt; { await this.connect(); }, delay);
+    …                                                 // 상태 갱신·로그
+    this.reconnectTimer = setTimeout(async () =&gt; {
+        this.reconnectTimer = null;
+        try { await this.connect(); } catch (e: any) { this.lastError = this.formatError(e); }
+    }, delay);
 }</code></pre>
   <div class="say">
     <p>exponential backoff이다. 실패가 거듭될수록 대기를 2배씩 늘린다.
     서버가 잠시 재시작 중이면 1초 뒤에 붙는다.</p>
-    <p>자동 시도는 <b>3회 연속 실패에서 멈춘다</b>(2026-09-28). 그 뒤에는 타이머가 없으므로 시간이 지나도
+    <p>자동 시도는 <b>3회 연속 실패에서 멈춘다</b>(<code>maxAutoAttempts</code>). 그 뒤에는 타이머가 없으므로 시간이 지나도
     소켓을 새로 열지 않는다. 사용자가 채팅의 연결 상태나 알림의 "재연결" 버튼을 눌러
     <code>manualReconnect()</code>를 부르는 것만이 다시 시작시킨다. 성공(<code>onopen</code>)과 수동 재연결이
     카운터를 0으로 되돌리므로 "연속" 실패만 센다.</p>
@@ -370,18 +411,16 @@ DeepAssist에서 가장 신중하게 쓰인 코드 가운데 하나이다.</p>
     <code>onclose</code>는 <code>rejected</code>만 세우고 <code>scheduleReconnect()</code>를 부르지 않는다. 같은 헤더로
     다시 붙어도 같은 답이다. 퇴거(<code>close(4409)</code>, 2절)는 다르다. 실패가 아니므로 오류로 남기지 않되 재연결은 하며,
     <code>evicted</code> 표시를 본 세션 기록 동기화가 이전 대화를 닫는다(아래 발췌).</p>
-    <p>이전 정책은 10회 backoff 뒤 60초 간격의 무기한 재시도였다. 자리를 비운 사이 저절로 복구되는 이점은 있었지만,
-    서버가 오래 꺼져 있거나 주소가 틀린 클라이언트가 영원히 서버를 두드려 접속 로그에 같은 줄이 도배되었다.
-    서버를 두드리지 않는 쪽을 택했다.</p>
+    <p>무기한 재시도를 두지 않는 이유는 서버가 오래 꺼져 있거나 주소가 틀린 클라이언트가 서버를 영원히 두드려 접속 로그를 도배하기 때문이다.
+    이전 정책(10회 backoff 뒤 60초 간격 무기한)이 그랬다(2026-09-28 변경). 자리를 비운 사이 저절로 복구되는 이점은 포기했다.</p>
   </div>
   <div class="box risk">
     <b>[R1] 기록에 남은 장애: 재연결 시도의 중복 증식</b>
     <p>과거에는 <code>clearReconnectTimer()</code> 없이 타이머 핸들을 덮어썼다.
     이전 타이머는 취소되지 않은 채 살아남아 또 재연결을 예약했고, 그 재연결이 다시 재연결을 예약했다.</p>
-    <p>재연결 연쇄가 병렬로 불어나 시도 횟수가 배로 뛰었고 backoff는 범위를 벗어났으며,
-    소켓이 여러 개 동시에 열려 서버에 한 사용자의 세션이 2~3개씩 생겼다.</p>
-    <p><code>[R1]</code>~<code>[R4]</code>는 모두 이런 실제 장애의 기록이다 — 경위는
-    <code>memory/trouble_shootings/vscode-client.md</code>(2026-07-30)와 <code>deepassist-vscode/CLAUDE.md</code> "재연결 상태머신".</p>
+    <p>재연결 연쇄가 병렬로 불어나 소켓이 여러 개 동시에 열렸고, 서버에 한 사용자의 세션이 2~3개씩 생겼다.</p>
+    <p><code>[R1]</code>~<code>[R4]</code>는 모두 실제 장애의 표지이다. 경위는 <code>memory/trouble_shootings/vscode-client.md</code>(2026-07-30),
+    규칙은 <code>deepassist-vscode/CLAUDE.md</code> "재연결 상태머신"에 있다.</p>
   </div>
 </div>
 
@@ -393,14 +432,13 @@ sock.onclose = (ev: any) =&gt; {
     if (!isCurrent()) { reject(new Error('연결 시도가 대체됨')); return; }
     this.connected = false;
     this.stopPingPong();
-    if (ev?.code === IDENTITY_REQUIRED_CLOSE_CODE) {
-        // 서버의 거절이다 — 실패가 아니라 답이다. 재연결을 예약하지 않는다.
+    if (ev?.code === IDENTITY_REQUIRED_CLOSE_CODE) {   // 4401: 서버의 거절 — 재연결을 예약하지 않는다
         this.rejected = true;
         …
         return;
     }
-    if (ev?.code === EVICTED_CLOSE_CODE) {
-        this.evicted = true;    // 다른 연결이 이 대화를 이어받았다(4409) — 재연결은 하되 복원하지 않는다
+    if (ev?.code === EVICTED_CLOSE_CODE) {             // 4409: 다른 연결이 이 대화를 이어받았다
+        this.evicted = true;                           //   재연결은 하되 이전 대화는 닫는다
         …
     }
     this.notifyState();
@@ -410,18 +448,17 @@ sock.onclose = (ev: any) =&gt; {
 <div class="box warn">
   <b>[R2] 폐기된 소켓이 정상 연결을 끊는다</b>
   <p>재연결하면 새 소켓이 생기고 이전 소켓은 폐기된다. 그런데 폐기된 소켓이 뒤늦게 자신의 종료를 알린다.
-  이를 그대로 처리하면 방금 성립한 새 연결을 <code>connected=false</code>로 바꾸고
-  ping을 멈추며 재연결까지 예약한다. 연결됐다고 표시되지만 아무것도 보내지지 않는 상태가 된다.</p>
-  <p>그래서 모든 callback은 첫 줄에서 이 소켓이 현재 소켓인지 확인한다. 2편에서 다룬 <code>isCurrent()</code>이다.</p>
+  이를 그대로 처리하면 방금 성립한 새 연결을 <code>connected=false</code>로 바꾸고 ping을 멈추며 재연결까지 예약한다.
+  연결됐다고 표시되지만 아무것도 보내지지 않는 상태가 된다.
+  그래서 소켓의 모든 callback(<code>onopen</code>·<code>onmessage</code>·<code>onclose</code>·<code>onerror</code>)은 첫 줄에서 <code>isCurrent()</code>로 이 소켓이 현재 소켓인지 확인한다(2편).</p>
 </div>
 
 <h2>5. 끊김에 따른 유실 방지: 도구 결과의 보관</h2>
 
 <div class="box risk">
-  <b>2026-08-27 장애 사례: spinner가 멈추지 않는 이유</b>
-  <p>도구는 사용자 PC에서 정상적으로 끝났으나 그 시점에 연결이 끊겨 있었다.
-  과거의 코드는 <code>send()</code>가 실패하면 오류 표시 없이 메시지를 버렸다.
-  서버는 결과를 받지 못했고, 화면의 도구 카드는 무기한 진행 중으로 남았다.</p>
+  <b>보관이 없으면 spinner가 멈추지 않는다</b>
+  <p>도구가 사용자 PC에서 끝난 시점에 연결이 끊겨 있으면 <code>send()</code>가 실패한다. 이 결과를 버리면 서버는 결과를 영영 받지 못한다.
+  도구 카드는 서버의 <code>tool_call_update</code>로만 완료 표시되므로 무기한 진행 중으로 남는다. 보관 장치가 없던 때(2026-08-27) 실제로 그랬다.</p>
 </div>
 
 <div class="step">
@@ -436,23 +473,19 @@ sock.onclose = (ev: any) =&gt; {
 private flushUnsent(): void {                        // 재연결 직후 onopen에서 호출
     …
     this.log(`재연결 — 보관하던 tool_result ${sent}건 재전송`
+        + …                                          // 폐기·재실패 건수
         + ' (서버는 새 세션이라 부수효과 흡수용이다 — 중단된 턴은 되살아나지 않는다)');
 }</code></pre>
   <div class="say">
-    <p>보관 대상은 <code>tool_result</code> 하나뿐이다.
-    이 메시지만이 사용자 PC에서 이미 일어난 일의 보고이기 때문이다. 버리면 서버는 그 파일 수정을 알 수 없다.</p>
-    <p><code>ping</code>과 <code>tool_progress</code>는 보관하지 않는다.
-    다음 주기에 다시 보내지며, queue에 쌓아 두면 재연결 시점에 의미 없는 과거의 heartbeat가 한꺼번에 나간다.</p>
-    <p><code>maxUnsent = 20</code>(개수 상한)과 <code>unsentTtlMs = 120000</code>(2분 유효 기간)도 있다.
-    보관 항목이 무한히 쌓이거나 오래되어 의미 없는 결과가 나가는 것을 막는다.</p>
+    <p>보관 대상은 <code>tool_result</code> 하나뿐이다. 이 메시지만이 사용자 PC에서 이미 일어난 일의 보고이다. 버리면 서버는 그 파일 수정을 알 수 없다.
+    <code>ping</code>과 <code>tool_progress</code>는 다음 주기에 다시 보내지므로 보관하지 않는다. 쌓아 두면 재연결 순간 낡은 heartbeat가 한꺼번에 나간다.</p>
+    <p><code>maxUnsent = 20</code>(개수 상한, 넘치면 가장 오래된 것을 버린다)과 <code>unsentTtlMs = 120000</code>(2분 유효 기간)이 보관량을 제한한다.</p>
   </div>
   <div class="box ok">
     <b>한계를 적은 로그와 주석</b>
-    <p>로그 문구는 서버가 새 세션이므로 재전송이 side effect 흡수용이며 “중단된 턴은 되살아나지 않는다”고 적는다.</p>
-    <p>재전송해도 turn은 복구되지 않는다. 서버는 그 결과를 대기 주체가 없는 late result로 받아
-    파일 수정 사실만 반영한다(4편). 주석도
-    “이건 유실 은폐가 아니라 완화이고, 근본 해결은 끊김을 견디는 턴 재개 설계다(미구현)”라고 적는다.</p>
-    <p>부분 해결을 완전한 해결로 쓰지 않는 것이 이 저장소의 원칙이다.</p>
+    <p>재전송해도 turn은 복구되지 않는다. 서버는 새 세션이므로 그 결과를 대기 주체가 없는 지각 결과로 받아 파일 수정 사실만 반영한다(4편 6절).
+    로그 문구가 “중단된 턴은 되살아나지 않는다”고 적고, 필드 주석도 “이건 유실 은폐가 아니라 완화이고, 근본 해결은 ‘끊김을 견디는 턴 재개’ 설계다(미구현)”라고 적는다.
+    부분 해결을 완전한 해결로 쓰지 않는 것이 이 저장소의 원칙이다.</p>
   </div>
 </div>
 
@@ -472,30 +505,34 @@ private flushUnsent(): void {                        // 재연결 직후 onopen�
 
     if (info.connected) {
         void (async () =&gt; {                          // ② 붙으면 환경 정보를 다시 보낸다
-            const meta = await buildWorkspaceMetadata();
-            meta.client_version = String(context.extension?.packageJSON?.version || '');
-            meta.transcript = transcriptSync.metadataFields();   // 세션 기록 동기화 지원 광고
-            if (!wsClient.isConnected) return;        // 실측하는 동안 또 끊겼을 수 있다
-            wsClient.sendWorkspaceMetadata(meta);
+            try {
+                const meta = await buildWorkspaceMetadata();
+                meta.client_version = String(context.extension?.packageJSON?.version || '');
+                meta.transcript = transcriptSync.metadataFields();   // 세션 기록 동기화 지원 광고
+                if (!wsClient.isConnected) return;    // 실측하는 동안 또 끊겼을 수 있다
+                wsClient.sendWorkspaceMetadata(meta);
+                …
+            } catch (e: any) {
+                logger.log(`⚠️ workspace_metadata 빌드 실패: ${e?.message || e}`);
+            }
         })();
     }
 });</code></pre>
 
 <div class="box why">
   <b>① 끊기면 클라이언트가 스스로 작업을 중단하는 이유</b>
-  <p>4편에서 서버가 <code>tool_cancel</code>로 위임 포기를 알린다고 했다.
-  연결이 끊긴 뒤에는 그 통지가 갈 길이 없다.
-  클라이언트가 스스로 cleanup하지 않으면, 결과를 받을 주체가 없는 빌드가 사용자 PC에서 계속 돈다.</p>
+  <p>서버는 대기를 포기할 때 <code>tool_cancel</code>로 알리지만(4편 7절), 연결이 끊긴 뒤에는 그 통지가 갈 길이 없다.
+  클라이언트가 스스로 정리하지 않으면 결과를 받을 주체가 없는 빌드가 사용자 PC에서 계속 돈다.
+  <code>cancelAll</code>은 중단 가능한 도구(Bash·Glob·Grep·WebSearch·WebFetch)에 중단 신호를 보내고 그 수를 돌려준다.</p>
 </div>
 
 <div class="box why">
   <b>② <code>void (async () =&gt; {…})()</code> 형태인 이유</b>
-  <p>이 callback은 <code>async</code>가 아니다. 그렇게 선언하면 호출 측이 결과를 버리므로 오류가 처리되지 않은 채 새어 나간다.
-  그러나 안에서는 <code>await</code>가 필요하다. 그래서 async 함수를 그 자리에서 정의해 즉시 부르고,
-  앞에 <code>void</code>를 붙여 완료를 기다리지 않는 것이 의도임을 표시했다.</p>
-  <p>환경 정보 수집(<code>buildWorkspaceMetadata</code>)이 비동기인 이유는
-  셸의 종류와 Python의 위치를 실제로 실행해 확인하기 때문이다.
-  동기로 하면 그동안 VSCode 전체(타이핑, 자동완성, 다른 확장)가 멈춘다. 주석에 그 이유가 적혀 있다.</p>
+  <p>이 callback은 <code>async</code>가 아니다. async로 선언하면 호출 측이 반환된 Promise를 버리므로 오류가 처리되지 않은 채 새어 나간다.
+  그러나 안에서는 <code>await</code>가 필요하다. 그래서 async 함수를 그 자리에서 정의해 즉시 부르고, 앞에 <code>void</code>를 붙여 완료를 기다리지 않는 것이 의도임을 표시한다.
+  오류는 안쪽 <code>try/catch</code>가 받아 로그에 남긴다.</p>
+  <p>환경 정보 수집(<code>buildWorkspaceMetadata</code>)이 비동기인 이유는 셸의 종류와 Python의 위치를 실제로 프로세스를 띄워 확인하기 때문이다.
+  동기로 하면 그동안 확장 호스트(타이핑, 자동완성, 다른 확장)가 멈춘다. 함수의 docstring에 그 이유가 적혀 있다.</p>
 </div>
 
 <h2>7. 서버의 자가 계측</h2>
@@ -533,12 +570,12 @@ private flushUnsent(): void {                        // 재연결 직후 onopen�
   </div>
   <div class="box ok">
     <b>설정값이 아닌 실측값: <code>/api/health</code>의 <code>load</code></b>
-    <p>health 응답은 그동안 모델, 주소, keepalive 같은 설정값만 돌려주었다. 2026-09-14부터는
-    <code>app.state.load.snapshot()</code>이 현재 접속 사용자 수와 실행 중인 turn 수(현재값과 기동 이후 최고값,
-    시작된 turn의 누계)를 함께 돌려준다. 동시 접속을 몇 명까지 허용할지는 이 값에서 근거를 얻는다.</p>
+    <p>health 응답은 모델, 주소, keepalive 같은 설정값과 함께 <code>load</code>를 돌려준다.
+    <code>app.state.load.snapshot()</code>이 현재 접속 사용자 수와 실행 중인 turn 수(현재값과 기동 이후 최고값, 시작된 turn의 누계)를 낸다.
+    동시 접속을 몇 명까지 허용할지는 이 값에서 근거를 얻는다.</p>
     <p>이 load gauge는 실행을 제한하지 않는다. 동시 실행 상한은 실측 뒤에 정하고, 추측으로 먼저 걸지 않는다.
-    상태는 모듈 전역이 아니라 <code>app.state</code>가 소유하고 handler는 생성자로 받는다. “모듈 수준 가변 상태 금지” 규칙을
-    지키기 위함이다. lock은 <code>threading.Lock</code>이다(4편의 “두 개의 event loop”).</p>
+    상태는 모듈 전역이 아니라 <code>app.state</code>가 소유하고 handler는 생성자로 받는다(“모듈 수준 가변 상태 금지”).
+    lock은 <code>threading.Lock</code>이다(4편의 “두 개의 event loop”). turn 게이지를 내리는 자리는 실행 task의 done callback이다. 그래야 중지·끊김으로 끝난 turn도 빠짐없이 내려간다.</p>
   </div>
 </div>
 
@@ -552,7 +589,8 @@ private flushUnsent(): void {                        // 재연결 직후 onopen�
 <tr><td>기본값 명시</td><td>코드에 없는 기본값이 원인일 수 있다. 값을 적고 로그로 드러낸다</td></tr>
 <tr><td>half-open connection</td><td>끊겼으나 <code>send()</code>는 성공하는 상태. 무수신 시간으로만 감지한다</td></tr>
 <tr><td>끊김 처리</td><td>turn은 취소한다(ADR-0007). 대화는 클라이언트가 보존한 기록으로 복원할 수 있다(ADR-0013). 대기 중인 위임 Future는 오류로 완료시키고, 트랜스크립트와 스풀 디렉토리는 task가 모두 끝난 뒤에만 지운다</td></tr>
-<tr><td>재연결</td><td>exponential backoff 3회 뒤 자동 재연결을 멈추고 사용자의 "재연결"만 받는다(2026-09-28). 4401은 재연결하지 않는다. 취소되지 않은 이전 타이머와 stale socket이 주된 장애 요인이었다</td></tr>
+<tr><td>중지</td><td>연결은 유지하고 그 turn만 한 번 취소한다. 종료 통지를 SDK 정리보다 먼저 보내고, 정리는 <code>retired</code>에서 이어 간다. 유휴 중지는 no-op이다</td></tr>
+<tr><td>재연결</td><td>exponential backoff 3회 뒤 자동 재연결을 멈추고 사용자의 "재연결"만 받는다. 4401은 재연결하지 않고, 4409는 재연결하되 이전 대화를 닫는다. 취소되지 않은 이전 타이머와 stale socket이 주된 장애 요인이었다</td></tr>
 <tr><td>결과 보관</td><td><code>tool_result</code>만 보관하고 재전송한다. turn이 복구되지 않는다는 사실을 로그에 적는다</td></tr>
 <tr><td>자가 계측</td><td>서버가 자신의 정체 시간과 동시 접속·turn 수를 실측한다. 고치는 코드가 아니라 관측하는 코드이다</td></tr>
 <tr><td>접속자 식별</td><td>클라이언트가 헤더로 보낸 사번, 이름, 부서, 내부 IP를 로그 한 줄로 남긴다. 인증이 아닌 라벨이며, sanitize한 뒤 기록한다. 사번 없는 접속은 4401로 거절한다</td></tr>
@@ -563,7 +601,8 @@ private flushUnsent(): void {                        // 재연결 직후 onopen�
   <b>추가 참고 문서</b>
   <p><a href="../concepts/websocket-keepalive-layers.html">개념 · keepalive 3계층</a> ·
   <a href="../observability/disconnect-triage.html">관측 · 끊김 진단</a> ·
-  <a href="../adr/0007-interrupt-over-resume.html">ADR-0007</a></p>
+  <a href="../adr/0007-interrupt-over-resume.html">ADR-0007</a> ·
+  <a href="../../deepassist/ws/CLAUDE.md">ws-transport 규칙</a></p>
 </div>
 
 <div class="pager">

@@ -485,7 +485,7 @@ ALLOW_SUBAGENTS = _bool("DEEPASSIST_ALLOW_SUBAGENTS", True)
 STEER = _bool("DEEPASSIST_STEER", True)
 # 추가 지시 1건의 글자 상한. WS 수신 상한(WS_MAX_SIZE)과 자릿수가 달라 실제로 걸릴 일은 없다.
 STEER_MAX_CHARS = _positive_int("DEEPASSIST_STEER_MAX_CHARS", 8000)
-# 한 턴의 추가 지시 수. drain 상한 재무장 횟수도 이 값으로 제한된다.
+# 한 턴의 추가 지시 수(넘으면 `too_many`로 거절).
 STEER_MAX_PER_TURN = _positive_int("DEEPASSIST_STEER_MAX_PER_TURN", 10)
 # accepted → queued(CLI lifecycle) 대기 상한(초, D12 ①). 넘기면 그 턴의 추가 지시를 `unsupported`로 닫는다.
 STEER_QUEUE_TIMEOUT = _nonneg_float("DEEPASSIST_STEER_QUEUE_TIMEOUT", 10.0)

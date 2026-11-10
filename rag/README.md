@@ -1,7 +1,7 @@
 # RAG 모듈
 
-FAISS + BM25 하이브리드 Retrieval-Augmented Generation 패키지.
-**마크다운 기술문서 전용**입니다 (코드 RAG는 폐기되었습니다).
+FAISS + BM25 하이브리드 Retrieval-Augmented Generation 패키지다.
+**마크다운 기술문서 전용**이다(코드 RAG는 폐기되었다).
 
 ## 아키텍처
 
@@ -13,7 +13,7 @@ search.py                     -- 검색 핵심 로직: DB 검색, 웹 검색/스
 config.py                     -- 엔드포인트/DB 설정 + 호출 단위 Config (환경변수 기반)
 constants.py                  -- 공유 상수, 정규식 패턴
 utils.py                      -- BM25 전처리, 청크 문맥 추출 공용 함수
-__main__.py                   -- CLI (query / interactive / list / 테스트)
+__main__.py                   -- CLI (build / query / list / interactive / TESTS 실행)
 ```
 
 ### 클래스 계층
@@ -34,36 +34,36 @@ __main__.py                   -- CLI (query / interactive / list / 테스트)
 
 ### 검색 모듈 (`search.py`)
 
-서버(`deepassist/tools/knowledge.py`)와 CLI(`__main__.py`)가 쓰는 공개 API. 서버 도구 `mcp__knowledge__rag_search`가 부르는 것은 `search_knowledge` 하나다(`deepassist/tools/registry.py` `KNOWLEDGE`):
+서버(`deepassist/tools/knowledge.py`)와 CLI(`__main__.py`)가 쓰는 공개 API다. 서버 도구 `mcp__knowledge__rag_search`가 부르는 것은 `search_knowledge` 하나다(`deepassist/tools/registry.py` `KNOWLEDGE`).
 
-- **`search_knowledge(query, db_path, top_k, api_key)`** — Knowledge DB에서 하이브리드 검색. 복수 DB Fan-out + RRF 병합 지원. 포맷된 문자열(`SearchText`) 반환 — 실패면 `error`에 사유
-- **`search_knowledge_docs(query, db_path, top_k, api_key)`** — 위와 동일한 검색이지만 `Document` 리스트를 그대로 반환. `pinned`, `rerank_score` 등 메타데이터에 접근 가능. 실패는 WARNING과 `[]`(현재 서버는 쓰지 않는다)
-- **`build_knowledge_db(source_path, db_path, force_rebuild, api_key)`** — 마크다운 파일/폴더에서 벡터 DB 구축. `.md`가 없는 소스는 명시적으로 거부
+- **`search_knowledge(query, db_path, top_k, api_key)`** — Knowledge DB 하이브리드 검색. 복수 DB fan-out과 RRF 병합을 지원한다. 포맷된 문자열(`SearchText`)을 돌려주고, 실패면 `error`에 사유를 싣는다
+- **`search_knowledge_docs(query, db_path, top_k, api_key)`** — 같은 검색이되 `Document` 리스트를 돌려준다. `pinned`·`rerank_score` 메타데이터를 볼 수 있다. 실패는 WARNING과 `[]`다(서버는 쓰지 않는다)
+- **`build_knowledge_db(source_path, db_path, force_rebuild, api_key)`** — 마크다운 파일/폴더에서 벡터 DB를 구축한다. `.md`가 없는 소스는 거부한다
+- **`list_knowledge_dbs()`** — `KNOWLEDGE_BASE_DIR` 아래 Knowledge DB 목록. `doc_meta.pkl`이 있으면 `MARKDOWN`, 없으면 `EXTERNAL`(외부 RAG 산출물)로 표시한다
+- **`search_web_and_scrape(query, max_results)`** — DuckDuckGo 웹 검색과 페이지 스크래핑(requests+BS4, trafilatura 폴백)
+- **`search_wikipedia(query, lang, top_k, mode)`** — Wikipedia 검색(MediaWiki API, 요약/전문 모드, ko→en 자동 폴백)
 
-⚠ `api_key`는 임베딩·리랭커 호출에 쓰인다. **폴백이 없다** — 비면 검색하지 않고 안내 문자열을 돌려준다.
-- **`list_knowledge_dbs()`** — `KNOWLEDGE_BASE_DIR` 아래 구축된 모든 Knowledge DB 목록 반환. `doc_meta.pkl` 보유 시 `MARKDOWN`, 없으면 `EXTERNAL`(외부 RAG 산출물)로 표시
-- **`search_web_and_scrape(query, max_results)`** — DuckDuckGo 웹 검색 + 페이지 스크래핑 (requests+BS4, trafilatura 폴백)
-- **`search_wikipedia(query, lang, top_k, mode)`** — Wikipedia 검색 (MediaWiki API, 요약/전문 모드, 자동 ko→en 폴백)
+⚠ `api_key`는 임베딩·리랭커 호출에 쓰인다. **폴백이 없다.** 비면 검색하지 않고 안내 문자열을 돌려준다.
 
 ## 설정
 
-모든 설정은 환경변수에서 로드됩니다 (`.env` 지원):
+모든 설정은 환경변수(`.env` 지원)에서 읽는다. SSOT는 `rag/config.py`이고, `SEARCH_PROXY`만 `search.py`가 직접 읽는다.
 
-| 변수 | 기본값 | 설명 |
-|------|--------|------|
-| `EMBEDDING_URL` | (빈 값) | 임베딩 서버 **base URL** (OpenAI 호환). 예: `http://gw:4000/v1` — 라이브러리가 `/embeddings`를 붙인다 |
-| `EMBEDDING_MODEL` | (빈 값) | 임베딩 모델명. ⚠ 구축 시점과 검색 시점이 같아야 한다 |
-| `RERANKER_URL` | (빈 값) | 리랭커 **전체 엔드포인트**. 예: `http://gw:4000/v1/rerank`. **기본 비활성** — 둘 다 채우면 켜진다 |
-| `RERANKER_MODEL` | (빈 값) | 리랭커 모델명. 비우면 리랭킹을 건너뛴다(로그 고지 없음) |
-| `RAG_HTTP_TIMEOUT` | `30` | 임베딩·리랭커 HTTP 타임아웃(초) |
-| `KNOWLEDGE_BASE_DIR` | `~/.deepassist/knowledge` | 구축된 DB 저장 디렉토리 |
-| `SEARCH_PROXY` | (빈 값) | 웹 검색용 프록시 (예: `socks5://host:port`) |
+| 변수 | 코드 기본값 | `.env.sample` | 설명 |
+|------|--------|--------|------|
+| `EMBEDDING_URL` | (빈 값) | `http://localhost:4000/v1` | 임베딩 서버 **base URL**(OpenAI 호환). 라이브러리가 `/embeddings`를 붙인다 |
+| `EMBEDDING_MODEL` | (빈 값) | `bge-m3` | 임베딩 모델명. ⚠ 구축 시점과 검색 시점이 같아야 한다 |
+| `RERANKER_URL` | (빈 값) | (빈 값) | 리랭커 **전체 엔드포인트**. 예: `http://gw:4000/v1/rerank` |
+| `RERANKER_MODEL` | (빈 값) | (빈 값) | 리랭커 모델명. 둘 중 하나라도 비면 리랭킹을 건너뛴다(로그 고지 없음) |
+| `RAG_HTTP_TIMEOUT` | `30` | `30` | 임베딩·리랭커 HTTP 타임아웃(초) |
+| `KNOWLEDGE_BASE_DIR` | `~/.deepassist/knowledge` | 같음 | 구축된 DB 저장 디렉토리 |
+| `SEARCH_PROXY` | (빈 값) | (없음) | 웹 검색용 프록시(예: `socks5://host:port`) |
 
 ⚠ **API Key는 환경변수로 받지 않는다.** 호출자가 인자로 넘긴다(서버는 설정 패널에 저장된 키, 없으면 게이트웨이 키 `DEEPASSIST_LITELLM_KEY` —
 `deepassist/tools/knowledge.py` `_rag_api_key`, ADR-0016 · CLI는 `--api-key`/대화형 입력). 어떤 키를 어디로 보낼지는
 배포 정책이라 호출자가 정한다(`rag/config.py` 머리말).
 
-⚠ **두 URL은 모양이 다르다** — `EMBEDDING_URL`은 base URL, `RERANKER_URL`은 전체 경로. 섞으면 404.
+⚠ **두 URL은 모양이 다르다.** `EMBEDDING_URL`은 base URL, `RERANKER_URL`은 전체 경로다. 섞으면 404가 난다.
 
 ## 사용법
 
@@ -116,11 +116,11 @@ print(search_wikipedia("NVMe", lang="en", mode="full"))
 
 ### CLI — DB 구축 · 검색
 
-코드 작성 없이 CLI에서 DB를 만들고 바로 검색할 수 있습니다.
+CLI로 DB를 만들고 바로 검색할 수 있다.
 
-**API Key는 실행할 때 따로 입력받습니다**(`getpass` 프롬프트, 화면에 찍히지 않음). `--api-key`로
-미리 줄 수도 있지만 셸 히스토리와 `ps` 출력에 남으므로 비대화형 실행(CI·파이프)에서만 쓰세요.
-`.env` 폴백은 없습니다. `list`는 임베딩을 부르지 않으므로 키가 필요 없습니다.
+**API Key는 실행할 때 따로 입력받는다**(`getpass` 프롬프트, 화면에 찍히지 않음). `--api-key`로
+미리 줄 수도 있지만 셸 히스토리와 `ps` 출력에 남으므로 비대화형 실행(CI·파이프)에서만 쓴다.
+`.env` 폴백은 없다. `list`는 임베딩을 부르지 않으므로 키가 필요 없다.
 
 ```bash
 # 마크다운 파일/폴더 → 벡터 DB 구축 (경로 미지정 시 KNOWLEDGE_BASE_DIR 아래 자동 결정)
@@ -142,7 +142,7 @@ python -m rag interactive
 python -m rag interactive --db /path/to/db --top_k 4
 ```
 
-인터랙티브 모드에서는 프롬프트가 나타나서 계속 쿼리를 입력할 수 있습니다:
+인터랙티브 모드는 프롬프트에서 쿼리를 연속으로 받는다.
 ```
 🔎 쿼리 (6): STD-LOG-23 설명
 [Q1] 🔍 쿼리: STD-LOG-23 설명
@@ -164,7 +164,7 @@ python -m rag interactive --db /path/to/db --top_k 4
 🔎 쿼리 (4): quit          ← 종료
 ```
 
-### TESTS 기반 테스트 (기존 방식)
+### TESTS 기반 테스트
 
 ```bash
 # __main__.py TESTS 리스트에 정의된 전체 테스트 실행
@@ -174,12 +174,12 @@ python -m rag
 python -m rag markdown
 ```
 
-`rag/__main__.py`의 `TESTS` 리스트를 편집하여 소스 경로와 쿼리를 설정하세요.
+소스 경로와 쿼리는 `rag/__main__.py`의 `TESTS` 리스트에서 설정한다.
 
 ### Reranker 운영
 
-리랭커는 **원격 엔드포인트**다. 로컬 모델 다운로드가 필요 없다(예전 `rag/download_reranker.py`와
-`sentence-transformers` CrossEncoder는 폐기됐다 — torch 의존을 통째로 걷어냈다).
+리랭커는 **원격 엔드포인트**이고 로컬 모델 다운로드가 필요 없다. 예전의 다운로드 스크립트와
+`sentence-transformers` CrossEncoder는 torch 의존과 함께 폐기되었다.
 
 ```bash
 # .env
@@ -187,14 +187,15 @@ RERANKER_URL=http://gw:4000/v1/rerank
 RERANKER_MODEL=bge-reranker-v2-m3
 ```
 
-⚠ `RERANKER_MODEL`은 예전엔 **로컬 모델 경로**였다. 지금은 게이트웨이에 보낼 **모델 이름**이다 —
-옛 값(`~/.deepassist/models/reranker`)이 남아 있으면 400/404가 난다(`rag/config.py`가 기동 시 경고).
+⚠ `RERANKER_MODEL`은 이전에는 로컬 모델 경로였고, 지금은 게이트웨이에 보낼 **모델 이름**이다.
+옛 값(`~/.deepassist/models/reranker`)이 남아 있으면 400/404가 난다(`rag/config.py`가 기동 시 경고한다).
 
-**기본은 비활성입니다**(2026-10-05). 둘 중 하나라도 비면 리랭킹을 건너뛰고 Ensemble 순서 그대로 상위
-`top_k`를 씁니다(꺼져 있다는 사실은 기동 로그에 남기지 않습니다). 켜진 상태에서 호출이 실패하면 경고를
-남기고 같은 폴백을 탑니다 — **검색이 통째로 실패하지는 않습니다.**
-⚠ 끄려면 **값을 비운 줄을 남겨 두세요**(줄 삭제·주석 처리 금지). 서버 `start.sh`가 `.env`를 `source`로
-export하므로, 줄이 없으면 셸에 남은 옛 값이 살아남아 비웠는데도 리랭커가 호출됩니다.
+**기본은 비활성이다.** 둘 중 하나라도 비면 리랭킹을 건너뛰고 Ensemble 순서대로 상위 `top_k`를 쓴다.
+꺼져 있다는 사실은 기동 로그에 남기지 않는다. 켜진 상태에서 호출이 실패하면 경고를 남기고 같은 폴백을 탄다.
+검색이 통째로 실패하지는 않는다.
+
+⚠ 끄려면 **값을 비운 줄을 남겨 둔다**(줄 삭제·주석 처리 금지). 서버 `start.sh`가 `.env`를 `source`로
+export하므로, 줄이 없으면 셸에 남은 옛 값이 살아남아 비웠는데도 리랭커가 호출된다.
 
 ## 검색 파이프라인 상세
 
@@ -265,8 +266,7 @@ export하므로, 줄이 없으면 셸에 남은 옛 값이 살아남아 비웠�
 ### DB 디렉토리 구성 — 필수 vs 선택
 
 `is_db_exists()`가 요구하는 것은 **아래 2개뿐**이다. 나머지는 이 리포의 빌더가 남기는 부가
-산출물이라, 없으면 해당 기능만 꺼지고 검색 자체는 계속된다. 덕분에 **외부 RAG가 만든 DB
-(FAISS + BM25만 보유)도 그대로 검색된다.**
+산출물이라 없으면 해당 기능만 꺼지고 검색은 계속된다. 그래서 외부 RAG가 만든 DB(FAISS + BM25만 보유)도 검색된다.
 
 | 파일 | 필수 | 없으면 |
 |---|---|---|
@@ -276,7 +276,7 @@ export하므로, 줄이 없으면 셸에 남은 옛 값이 살아남아 비웠�
 | `doc_meta.pkl` | ⬜ | 문서명(`doc_name`)을 알 수 없어 폴더명으로 표시, 목록 타입 `EXTERNAL` |
 
 > ⚠ **`doc_meta.pkl`은 있는데 `term_index.pkl`만 없다면 외부 DB가 아니라 구축이 중단된 DB다.**
-> 구축 순서가 `faiss → bm25 → doc_meta → term_index`이기 때문. `load_db()`가 이 조합만 골라
+> 구축 순서가 `faiss → bm25 → doc_meta → term_index`이기 때문이다. `load_db()`가 이 조합만 골라
 > 경고하며, `force_rebuild=True`로 재구축하면 pinned가 복구된다.
 
 ### 검색 결과 형식
@@ -305,7 +305,7 @@ NVMe OCP 2.6 spec에서 TEL-3는 Temperature Telemetry...
 
 ### Document 객체 구조
 
-검색 결과는 `langchain_core.documents.Document` 리스트로 반환됩니다:
+`MarkdownRAG.retrieve()`와 `search_knowledge_docs()`는 `langchain_core.documents.Document` 리스트를 돌려준다.
 
 ```python
 Document(
@@ -319,12 +319,9 @@ Document(
 
 ### top_k
 
-기본값은 **8**이며 `rag/config.py`의 `DEFAULT_TOP_K` 하나가 SSOT입니다 —
-`search_knowledge()`·`retrieve()`·CLI가 모두 이 값을 씁니다.
-
-⚠ 한 곳만 이 상수를 import할 수 없습니다: `deepassist/tools/registry.py`의 `rag_search` 스펙
-(`extra_kwargs`)입니다. 모듈 정의 시점에 값이 필요한데 거기서 rag를 import하면 서버 부팅이
-langchain 설치에 묶입니다. 리터럴로 복제하고 `tests/test_rag_config.py`가 일치를 고정합니다.
+기본값은 **8**이며 `rag/config.py`의 `DEFAULT_TOP_K`가 SSOT다. `search_knowledge()`·`retrieve()`·CLI가 이 값을 쓴다.
+⚠ `deepassist/tools/registry.py`의 `rag_search` `extra_kwargs`만 리터럴로 복제하고, `tests/test_rag_config.py`가 일치를 고정한다
+(이유는 [`CLAUDE.md`](CLAUDE.md) "top_k · 후보 수").
 
 | 파생값 | 계산 |
 |---|---|
@@ -340,7 +337,7 @@ langchain 설치에 묶입니다. 리터럴로 복제하고 `tests/test_rag_conf
 - `rank-bm25` — BM25 어휘 검색
 - `tqdm` — 진행률 표시
 
-리랭커는 별도 패키지가 필요 없다 — `requests`로 엔드포인트에 POST한다.
+리랭커는 별도 패키지가 필요 없다. `requests`로 엔드포인트에 POST한다.
 
 **선택:**
 - `duckduckgo-search`, `requests`, `beautifulsoup4` — 웹 검색

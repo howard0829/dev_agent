@@ -4,7 +4,7 @@
 `task_started` → `task_notification{status, summary}`로 오고, 그 알림은 **같은 CLI 프로세스 안에서**
 모델을 다시 깨워 후속 ResultMessage를 만든다. 첫 ResultMessage에서 프로세스를 닫으면 그 경로가
 사라지고, 다음 턴의 모델은 "아직 실행 중, 알림을 기다린다"를 영원히 반복한다(사용자 신고).
-개념: `docs/concepts/subagent-spawn-vs-harvest.html` 정정 절.
+개념: `docs/concepts/subagent-spawn-vs-harvest.html` §gate · §history(변천).
 
 ## 여기서 고정하는 것
   ① `task_started`가 스폰 호출(Agent)과 태스크를 묶고, 모르는 tool_use_id(SendMessage 재개)면 새 항목을 만든다.

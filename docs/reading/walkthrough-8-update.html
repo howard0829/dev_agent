@@ -126,7 +126,7 @@ if actual != size:
     logger.debug("클라이언트 배포본 없음 — %s", path)     # 정상 상태
     return None
 …
-def _reject(reason, **kv):
+def _reject(reason: str, **kv) -&gt; None:
     logger.warning("클라이언트 배포본 무시 — %s%s", reason, …)   # 조치가 필요한 상태</code></pre>
     <p>“아직 배포하지 않음”은 정상 상태이므로 경고 없이 넘어가고, 손상된 매니페스트는 경고로 남긴다.
     5편의 loop 지연 기록처럼 기준 미달 시에만 경고하는 원칙이다. 정상 상태에 경고를 찍으면 진짜 경고가 묻힌다.</p>
@@ -162,7 +162,7 @@ await bridge.send(MT.SESSION_INIT, init_payload)</code></pre>
   <div class="box risk">
     <b>다운로드 주소를 서버가 결정하지 않는 구조</b>
     <pre><code>def update_payload(manifest: dict) -&gt; dict:
-    """경로만 주고 **호스트는 주지 않는다.**"""
+    """… 경로만 주고 **호스트는 주지 않는다.** …"""
     return {
         **manifest,
         "download_path": DOWNLOAD_PATH,     # vsix 바이트
@@ -242,7 +242,7 @@ private async refreshed(info: ClientUpdateInfo): Promise&lt;ClientUpdateInfo | n
         async () =&gt; normalizeUpdateInfo(await fetchManifestJson(url)));  // 같은 형태 검사를 거친다
     …
     if (!isNewerVersion(fresh.version, this.current)) {
-        // 롤백됐다 — 받을 것이 없다. 조용히 넘어가면 사용자는 버튼이 먹통이라고 느낀다.
+        // ← 롤백됐다. 받을 것이 없음을 알린다(조용히 넘어가면 버튼이 먹통으로 보인다)
         const m = `서버의 배포본이 v${fresh.version}으로 내려갔습니다`
             + ` (설치본 v${this.current}) — 업데이트할 것이 없습니다`;
         …
@@ -371,8 +371,7 @@ private pendingReload = '';   // 설치는 끝났고 리로드만 남은 상태<
     설치는 끝났는데 제안은 무기한 보류된다.</p>
     <pre><code>async handleSessionInit(payload: any): Promise&lt;void&gt; {
     …
-    // 새 session_init = 이전 턴 소멸 확정(ADR-0007) — 미뤄 둔 제안을 여기서 재시도한다.
-    await this.notifyTurnIdle();                // ② 재접속
+    await this.notifyTurnIdle();                // ② 재접속: 새 session_init = 이전 턴 소멸(ADR-0007)
     await this.maybeNotify(false);
 }</code></pre>
     <p>재접속 시점에도 재시도한다. 함수 본문 주석(2026-10-19 제거)은 이렇게 적었다.

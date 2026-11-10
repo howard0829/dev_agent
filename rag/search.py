@@ -1,8 +1,8 @@
 """
 Knowledge 검색 핵심 로직 — DB 검색, 웹 검색/스크래핑
 
-MCP 어댑터(mcp/server.py)와 Tool 어댑터(tools/knowledge_tools.py)가
-이 모듈의 함수를 공유하여 호출합니다. 비즈니스 로직은 이 파일에만 존재합니다.
+서버의 knowledge 도구(`deepassist/tools/knowledge.py`)와 CLI(`python -m rag`, `rag/__main__.py`)가
+이 모듈의 함수를 공유해 호출한다. 검색 로직은 이 파일에만 둔다.
 """
 
 import logging

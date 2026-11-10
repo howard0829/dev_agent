@@ -242,7 +242,7 @@ class AsyncBridge:
         """현재 대기 중인 요청 id 목록(스레드 안전) — 수신 단 교차 로깅 + 턴 종료 게이트용.
 
         비어 있지 않다 == **클라이언트가 이 턴을 위해 아직 일하고 있다**. 오케스트레이터는
-        이 값이 빌 때까지 턴을 끝내지 않는다(orchestrator._turn_can_end).
+        이 값이 빌 때까지 종료 게이트를 풀지 않는다(`orchestrator._end_gate`의 `pending`).
         """
         with self._lock:
             return list(self._pending.keys())

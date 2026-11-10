@@ -147,7 +147,7 @@ _BG_ACK_PREFIXES = ("async agent launched",)
 # (폐기 2026-09-16) 옛 "서버 수집 모드"의 무활동 창. 터미널 ResultMessage 뒤에 오는 ResultMessage를
 # "서브에이전트 산출물"로 보고 모으던 경로였는데, 실측(CLI 2.1.272)으로 그것은 **완료 알림에 깨어난
 # 메인 모델의 후속 답변**임이 확인돼 수집 모드를 없앴다(`docs/concepts/subagent-spawn-vs-harvest.html`
-# 정정 절). 값은 이력·문서 참조 보존용으로만 남긴다 — 코드에서 읽지 않는다.
+# §history). 값은 이력·문서 참조 보존용으로만 남긴다 — 코드에서 읽지 않는다.
 _SUBAGENT_COLLECT_SECONDS = 1800.0
 # 터미널 ResultMessage 이후 서브에이전트 완료를 기다리는 **절대 상한**(초). 진행 신호가 계속 오면
 # orchestrator가 drain 예산(`_DRAIN_BUDGET_SECONDS`, 무활동 창)을 연장하되 이 값으로 클램프한다 —
@@ -161,7 +161,7 @@ _SUBAGENT_COLLECT_MAX_SECONDS = 3600.0
 #   `task_notification{status, summary}` → `background_tasks_changed{tasks}`
 # 로 온다. `summary`가 서브에이전트의 **최종 발화**다. 이 알림은 CLI 프로세스 안에서 모델을 다시
 # 깨워 후속 턴(→ 또 하나의 ResultMessage)을 만들며, 프로세스를 닫으면 경로가 통째로 사라진다 —
-# 그래서 orchestrator는 진행 중인 서브에이전트가 남아 있는 동안 `aclose()`를 미룬다(`_end_gate`).
+# 그래서 orchestrator의 종료 게이트(`_end_gate`)는 진행 중인 서브에이전트가 남아 있는 동안 입력을 닫지 않고, CLI는 SDK가 끝낸다.
 # 알림 status → 우리 종료 status. 모르는 값은 `incomplete`(결과를 알 수 없음)로 둔다.
 _BG_TASK_TERMINAL = {"completed": "done", "failed": "error", "stopped": "stopped", "killed": "stopped"}
 # 관심 태스크 종류. 메인 모델이 띄운 에이전트만 본다 — `local_bash`(내장 Bash는 꺼져 있다)와

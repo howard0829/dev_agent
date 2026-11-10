@@ -182,7 +182,7 @@
   <header class="masthead">
     <span class="kick">System Design · 구현·실배포 (베타 운용)</span>
     <h1>DeepAssist 아키텍처</h1>
-    <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터. 전신 <code>dev_agent_client</code>의 UI·위임 구조는 재활용하고, 자체 엔진을 <strong>Claude Agent SDK</strong>로 교체한다. LLM은 원격 <strong>LiteLLM</strong> 프록시를 거쳐 <strong>vLLM·OpenAI</strong>로 연결한다.</p>
+    <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터다. 전신 <code>dev_agent_client</code>의 UI와 위임 구조를 이어받고, 자체 엔진을 <strong>Claude Agent SDK</strong>로 바꿨다. LLM은 원격 <strong>LiteLLM</strong> 프록시를 거쳐 <strong>vLLM·OpenAI</strong>에 연결한다. 이 페이지는 정본 <code>architecture.md</code>의 요약이며, 코드의 <code>§N</code>은 정본의 절 번호다.</p>
     <div class="meta">
       <span class="tag"><b>Core</b> · Claude Agent SDK (Python)</span>
       <span class="tag"><b>Client</b> · VSCode 확장 (TS)</span>
@@ -203,7 +203,7 @@
       <li><a href="#s7"><span class="n">07</span> 이벤트 ↔ 프로토콜 매핑</a></li>
       <li><a href="#s8"><span class="n">08</span> query() 옵션 구성</a></li>
       <li><a href="#s9"><span class="n">09</span> 충돌 처리</a></li>
-      <li><a href="#s10"><span class="n">10</span> 재사용 vs 폐기</a></li>
+      <li><a href="#s10"><span class="n">10</span> 재사용 vs 신규 구현</a></li>
       <li><a href="#s11"><span class="n">11</span> 검증 · 리스크</a></li>
       <li><a href="#s12"><span class="n">12</span> 미결정</a></li>
     </ol>
@@ -213,13 +213,13 @@
   <section id="s1">
     <span class="kick">01 · Overview</span>
     <h2><a href="#s1" class="anchor">개요와 목표</a></h2>
-    <p>DeepAssist는 "Claude Agent SDK의 <code>query()</code> 옵션을 조립하고, 워크스페이스 도구 위임 브리지를 운영하는 서버측 오케스트레이션 계층"이다. 에이전트 루프 자체는 구현하지 않는다.</p>
+    <p>DeepAssist는 Claude Agent SDK의 <code>query()</code> 옵션을 조립하고 워크스페이스 도구 위임 브리지를 운영하는 서버측 오케스트레이션 계층이다. 에이전트 루프는 구현하지 않는다.</p>
     <ul class="plain">
       <li><strong>Orchestrator = DeepAssist</strong> — MCP 서버·RAG·skills를 관리해 core agent에 넘긴다.</li>
-      <li><strong>Core agent = Claude Agent SDK</strong>(Python). 서버에 상주.</li>
-      <li><strong>UI = 기존 VSCode 확장 그대로</strong> — 기존 WebSocket 위임 프로토콜 유지.</li>
-      <li><strong>LLM = LiteLLM 프록시 → vLLM·OpenAI</strong> — 원격 공유 서버 상주.</li>
-      <li><strong>범위</strong> — 파일/셸만 위임한다. <strong>LSP는 제외.</strong></li>
+      <li><strong>Core agent = Claude Agent SDK</strong>(Python). 서버 프로세스에서 돈다.</li>
+      <li><strong>UI = VSCode 확장</strong> — WebSocket 위임 프로토콜(<code>tool_request</code>/<code>tool_result</code> 등)로 서버와 통신한다.</li>
+      <li><strong>LLM = LiteLLM 프록시 → vLLM·OpenAI</strong> — 원격 공유 서버에 두고, 이 리포 밖에서 실행한다.</li>
+      <li><strong>범위</strong> — 파일·셸·웹 도구만 위임한다. LSP는 범위 밖이다.</li>
     </ul>
   </section>
 
@@ -231,11 +231,11 @@
       <table>
         <thead><tr><th>항목</th><th>결정</th><th>근거</th></tr></thead>
         <tbody>
-          <tr><td>실행 토폴로지</td><td><strong>원격 공유 서버</strong>에 Agent SDK 상주, 워크스페이스 도구만 클라 위임</td><td>SDK가 통제된 서버 환경에서 도는 게 설계 의도. 확장 host subprocess 구동 리스크 회피</td></tr>
-          <tr><td>언어</td><td>서버 <strong>Python</strong> / 클라 <strong>TypeScript</strong></td><td>기존 Python RAG·MCP 자산 및 TS 확장 재활용</td></tr>
-          <tr><td>UI 재사용 범위</td><td><strong>기존 위임 프로토콜 그대로 유지</strong></td><td>위임 토폴로지와 정합. <code>protocol.py</code> + <code>tool-executor.ts</code> 재사용</td></tr>
-          <tr><td>워크스페이스 도구</td><td>내장 Bash/Read/Write/Edit/Glob/Grep(+WebSearch/WebFetch) <strong>비활성화</strong> → 위임형 MCP 도구로 대체</td><td>훅으로는 "다른 곳에서 실행" 불가(내장이 서버에서 먼저 실행됨)</td></tr>
-          <tr><td>LLM 연결</td><td><code>ANTHROPIC_BASE_URL</code> → LiteLLM <code>/v1/messages</code></td><td>Agent SDK 표준 커스텀 엔드포인트 방식</td></tr>
+          <tr><td>실행 토폴로지</td><td><strong>원격 공유 서버</strong>에 Agent SDK를 두고 워크스페이스 도구만 클라에 위임한다</td><td>SDK는 통제된 서버 환경에서 도는 것이 설계 의도다. 확장 host에서 subprocess를 구동하는 위험을 피한다</td></tr>
+          <tr><td>언어</td><td>서버 <strong>Python</strong>, 클라 <strong>TypeScript</strong></td><td>Python RAG·MCP 자산과 TS 확장을 재활용한다</td></tr>
+          <tr><td>UI 재사용 범위</td><td>위임 프로토콜을 유지한다</td><td>위임 토폴로지와 맞는다. <code>protocol.py</code>와 <code>tool-executor.ts</code>를 재사용한다</td></tr>
+          <tr><td>워크스페이스 도구</td><td>SDK 내장 Bash/Read/Write/Edit/Glob/Grep/WebSearch/WebFetch를 끄고 같은 책임의 <strong>위임형 SDK MCP 도구</strong>로 대체한다</td><td>내장 도구는 서버 FS와 서버 망에서 실행된다. 훅(PreToolUse/PostToolUse)은 실행 위치를 바꾸지 못한다</td></tr>
+          <tr><td>LLM 연결</td><td><code>ANTHROPIC_BASE_URL</code> → LiteLLM <code>/v1/messages</code></td><td>Agent SDK의 표준 커스텀 엔드포인트 방식이다. 자격증명 조립은 <code>llm/env.py</code> <code>build_agent_env()</code> 한 곳이다</td></tr>
           <tr><td>LSP</td><td>제외</td><td>범위 축소</td></tr>
         </tbody>
       </table>
@@ -246,10 +246,10 @@
   <section id="s3">
     <span class="kick">03 · Topology</span>
     <h2><a href="#s3" class="anchor">시스템 아키텍처</a></h2>
-    <p>세 계층 — 클라이언트(VSCode 확장), 원격 서버(DeepAssist + Agent SDK), LLM 백엔드. 워크스페이스를 건드리는 도구만 서버에서 클라로 위임되고, RAG 등은 서버에서 직접 실행된다.</p>
+    <p>계층은 셋이다. 클라이언트(VSCode 확장), 원격 서버(DeepAssist + Agent SDK), LLM 백엔드다. 워크스페이스와 웹을 건드리는 도구만 서버에서 클라로 위임하고, 문서 RAG는 서버에서 직접 실행한다.</p>
     <div class="diagram">
       <svg viewBox="0 0 1000 560" role="img"
-           aria-label="계층 구조 다이어그램: 클라이언트 VSCode 확장, 원격 공유 서버(DeepAssist + Agent SDK + MCP 도구), LLM 백엔드의 3개 구역. 워크스페이스 도구만 서버에서 클라로 위임되고, RAG는 서버에서 직접 실행되며, SDK는 ANTHROPIC_BASE_URL로 LiteLLM에 연결된다.">
+           aria-label="계층 구조 다이어그램: 클라이언트 VSCode 확장, 원격 공유 서버(DeepAssist + Agent SDK + MCP 도구), LLM 백엔드의 3개 구역. 워크스페이스·웹 도구만 서버에서 클라로 위임되고, RAG는 서버에서 직접 실행되며, SDK는 ANTHROPIC_BASE_URL로 LiteLLM에 연결된다.">
         <defs>
           <marker id="f1-a" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
             <path d="M0,0 L7,3 L0,6 Z" fill="var(--accent)"/></marker>
@@ -271,7 +271,7 @@
         <text class="ts" x="54" y="236">WebSocket 연결 유지</text>
         <rect class="box" x="40" y="452" width="200" height="68" rx="9"/>
         <text class="t"  x="54" y="478">tool-executor</text>
-        <text class="ts" x="54" y="496">파일 · Bash native 실행</text>
+        <text class="ts" x="54" y="496">파일 · 셸 · 웹 native 실행</text>
         <text class="ts" x="54" y="511">위험명령 판별은 클라 책임</text>
 
         <!-- ② 서버 구역 -->
@@ -280,7 +280,7 @@
         <text class="ts" x="344" y="88">DeepAssist(:8000) · Python · 단일 프로세스</text>
         <rect class="box" x="350" y="194" width="340" height="52" rx="9"/>
         <text class="t"  x="364" y="218">ws handler · bridge · session</text>
-        <text class="ts" x="364" y="236">세션별 위임 브리지 (asyncio.Future)</text>
+        <text class="ts" x="364" y="236">연결 단위 위임 브리지 (asyncio.Future)</text>
         <rect class="box" x="350" y="278" width="340" height="52" rx="9"/>
         <text class="t"  x="364" y="302">DeepAssist 오케스트레이터</text>
         <text class="ts" x="364" y="320">query() 옵션 조립 · SDK 메시지 번역</text>
@@ -289,8 +289,8 @@
         <text class="ts" x="364" y="404">에이전트 루프 (core agent)</text>
         <rect class="box-d" x="350" y="452" width="160" height="68" rx="9"/>
         <text class="t"  x="362" y="476">위임형 MCP 도구</text>
-        <text class="ts" x="362" y="493">bash · read · write</text>
-        <text class="ts" x="362" y="508">edit · glob · grep</text>
+        <text class="ts" x="362" y="493">bash·read·write·edit</text>
+        <text class="ts" x="362" y="508">glob·grep·web_*</text>
         <rect class="box-s" x="530" y="452" width="160" height="68" rx="9"/>
         <text class="t"  x="542" y="476">서버직접 MCP 도구</text>
         <text class="ts" x="542" y="493">RAG · knowledge</text>
@@ -340,7 +340,7 @@
         <line class="arw" x1="880" y1="330" x2="880" y2="358" marker-end="url(#f1-a)"/>
       </svg>
     </div>
-    <p class="cap">Fig. 1 — 계층 구조 및 도구 위임 경로 (파랑=위임 · 초록=서버직접). <code>tool_request</code>/<code>tool_result</code>는 실제로는 세션 bridge와 ws handler를 거쳐 오간다 — 상세는 Fig. 2</p>
+    <p class="cap">Fig. 1 — 계층 구조와 도구 위임 경로 (파랑=위임 · 초록=서버직접). <code>tool_request</code>/<code>tool_result</code>는 세션 bridge와 ws handler를 거쳐 오간다. 상세는 Fig. 2</p>
   </section>
 
   <!-- 04 -->
@@ -351,44 +351,44 @@
       <div class="card">
         <span class="lbl">Client · TS</span>
         <h3>VSCode 확장</h3>
-        <p>대부분 재사용. 서버 메시지가 Agent SDK 이벤트 기반으로 바뀌므로 표시 계층 매핑만 조정.</p>
+        <p>클라 OS와 워크스페이스에서 도구를 실행하고 대화를 그린다.</p>
         <ul>
-          <li>webview UI(chat · settings) — 실행 중 표시는 <code>webview/chat/progress.js</code>: 진행 패널 · 서브에이전트 패널 · 입력창 위 상태 줄(<code>TurnStatus</code>, 받은 프레임만 근거) · 턴 끝 표시 줄(<code>.turn-end</code>) (v1.2.6)</li>
-          <li>ws-client — 기존 프로토콜</li>
-          <li>tool-executor — 파일·Bash native 실행, dangerous 체크, 변경전 캐시, 되돌리기</li>
-          <li>update — 서버 게시본으로 자동 업데이트(ADR-0008)</li>
-          <li>transcript — 세션 기록 PC 보존 · 재접속 복원 · 재시작 후 이어가기. 대화 목록 UI는 <code>src/features.ts</code>로 꺼 둠(v1.1.0)</li>
-          <li>skills — 내 스킬 PC 폴더 관리 · <code>skills_sync</code> · 채팅 <code>/</code> 팝업</li>
+          <li>webview UI(chat · settings) — 실행 중 표시는 <code>webview/chat/progress.js</code>의 진행 패널(<code>ProgressTracker</code>) · 서브에이전트 패널(<code>AgentsTracker</code>) · 입력창 위 상태 줄(<code>TurnStatus</code>, 받은 프레임만 근거)이 맡고, 턴이 끝나면 턴 끝 표시 줄(<code>.turn-end</code>)을 남긴다</li>
+          <li>ws-client(<code>src/connection/ws-client.ts</code>) — 메시지 타입·필드명은 <code>protocol.py</code>와 같아야 한다</li>
+          <li>tool-executor(<code>src/executor/</code>) — 위험명령 판별 · 셸 감지 · 변경 전 내용 캐시 · 되돌리기(<code>user_reject_change</code>/<code>user_unreject_change</code>)</li>
+          <li>update(<code>src/update/</code>) — 서버 게시본으로 자동 업데이트. 설치는 내장 명령 → <code>code</code> CLI → 수동(ADR-0008)</li>
+          <li>transcript(<code>src/transcript/</code>) — 세션 기록 PC 보존 · 재접속 복원 · 이어가기. 대화 목록 UI는 <code>src/features.ts</code>로 꺼 두었다</li>
+          <li>skills(<code>src/skills/</code>) — 내 스킬 PC 폴더 관리 · <code>skills_sync</code> · 채팅 <code>/</code> 팝업(ADR-0014)</li>
         </ul>
       </div>
       <div class="card">
         <span class="lbl">Server · Python</span>
         <h3>DeepAssist 오케스트레이터</h3>
-        <p>이 프로젝트의 핵심 신규 계층.</p>
+        <p><code>orchestrator.py</code>가 턴마다 옵션을 조립하고 SDK 메시지를 번역한다.</p>
         <ul>
-          <li>세션별 <code>ClaudeAgentOptions</code> 조립</li>
-          <li>위임형 MCP 도구를 세션 bridge에 바인딩</li>
-          <li>서버직접 MCP(RAG) 등록</li>
-          <li>skills(스킬 턴에만 <code>plugins</code>) · subagents · system prompt · permission · SDK 훅(<code>hooks.build_hooks</code>) 주입</li>
-          <li>세션 기록 클라 복제·복원(<code>transcript_sync</code> · <code>transcript_restore</code> · <code>ws/registry</code>)</li>
+          <li>턴마다 <code>ClaudeAgentOptions</code> 조립(§8)</li>
+          <li>위임형 MCP 도구를 세션 bridge에 바인딩 · 서버직접 MCP(RAG)와 외부 MCP 등록</li>
+          <li>시스템 프롬프트 · permission · 스킬(스킬 턴에만 <code>plugins</code>) · SDK 훅(<code>hooks.build_hooks</code>)</li>
+          <li>SDK 메시지 → UI 프로토콜 번역(§7)</li>
+          <li>세션 기록 클라 복제·복원(<code>transcript_sync</code> · <code>transcript_restore</code> · <code>ws/registry</code>, 퇴거 close 4409)</li>
           <li>스킬 카탈로그 · 연결 단위 내 스킬 사본(<code>skills</code> · <code>ws/skills_sync</code>)</li>
-          <li>SDK 메시지 → UI 프로토콜 번역</li>
+          <li>실행 중 추가 지시(<code>steer.py</code>, ADR-0015) · 클라 배포 채널(<code>client_dist.py</code>, ADR-0008)</li>
         </ul>
       </div>
       <div class="card">
         <span class="lbl">Server · Python</span>
         <h3>Claude Agent SDK</h3>
-        <p>에이전트 루프·컨텍스트 관리·도구 호출. 서버 프로세스에서 구동. <code>ANTHROPIC_BASE_URL</code>을 로컬 LiteLLM으로 지정.</p>
+        <p>에이전트 루프 · 컨텍스트 관리 · 도구 호출 결정을 맡는다. 서버 프로세스가 SDK를 통해 Claude Code CLI를 서브프로세스로 띄운다. CLI는 SDK 패키지에 함께 든 것을 <code>cli_path</code>로 지정하므로 SDK 버전이 곧 CLI 버전이다(<code>sdk_cli.py</code>).</p>
       </div>
       <div class="card">
         <span class="lbl">Server · reuse</span>
         <h3>RAG · MCP</h3>
-        <p>전신의 <code>g_tas_server/rag</code> 자산을 리포의 자기완결 패키지 <code>rag/</code>로 옮겨 서버직접 MCP 도구 <code>mcp__knowledge__rag_search</code> 하나로 노출. <strong>마크다운 문서 전용 — 코드 RAG는 폐기</strong>. 외부 MCP는 <code>DEEPASSIST_MCP_SERVERS</code>로 병합.</p>
+        <p>자기완결 패키지 <code>rag/</code>를 <code>tools/knowledge.py</code>가 위임 없이 호출해 서버직접 MCP 도구 <code>mcp__knowledge__rag_search</code> 하나로 노출한다. 마크다운 문서 전용이고 코드 RAG는 폐기했다. 외부 MCP는 <code>DEEPASSIST_MCP_SERVERS</code>로 병합한다.</p>
       </div>
       <div class="card">
         <span class="lbl">LLM Backend</span>
         <h3>LiteLLM → vLLM · OpenAI</h3>
-        <p>Anthropic 포맷 <code>/v1/messages</code>를 수신해 vLLM/OpenAI로 변환. <code>cache_control·thinking·count_tokens</code> 처리 필요(§11).</p>
+        <p>Anthropic 포맷 <code>/v1/messages</code>를 받아 vLLM/OpenAI로 변환한다. 프로바이더 목록의 SSOT는 <code>llm/registry.py</code>이고, 모델 이름의 네임스페이스는 LiteLLM <code>model_name</code> 하나다(ADR-0004). <code>cache_control</code>·<code>count_tokens</code> 변환은 확인하지 않았다(§11.3-1).</p>
       </div>
     </div>
   </section>
@@ -397,21 +397,21 @@
   <section id="s5">
     <span class="kick">05 · Tooling</span>
     <h2><a href="#s5" class="anchor">도구 아키텍처 · 위임</a></h2>
-    <p>전신 <code>dev_agent_client</code>의 <code>execute=callable(서버직접) / None(클라위임)</code> 구도를 계승한다. 모든 도구를 SDK MCP 도구로 정의하되, handler 내부에서 위임 여부가 갈린다.</p>
+    <p>모든 도구를 SDK MCP 도구로 정의하고 handler 안에서 위임 여부가 갈린다. 전신의 <code>execute=callable(서버직접) / None(클라위임)</code> 구도를 계승했다. 도구 목록의 SSOT는 <code>tools/registry.py</code>다.</p>
     <div class="tablewrap">
       <table>
         <thead><tr><th>분류</th><th>도구</th><th>실행 위치</th><th>구현</th></tr></thead>
         <tbody>
-          <tr><td><span class="chip delegate">클라 위임</span></td><td>bash · read · write · edit · glob · grep · <b>web_search · web_fetch</b></td><td>클라 워크스페이스</td><td>handler가 <code>bridge.request</code>로 위임</td></tr>
-          <tr><td><span class="chip server">서버 직접</span></td><td>RAG 문서 검색(<code>mcp__knowledge__rag_search</code>) — 설계 시점의 scratch · 거대파일 변환 · ask_user는 미구현</td><td>서버</td><td>handler가 서버 리소스 직접 호출</td></tr>
-          <tr><td><span class="chip off">비활성화</span></td><td>SDK 내장 Bash/Read/Write/Edit/Glob/Grep + WebSearch/WebFetch(8종)</td><td>—</td><td><code>disallowed_tools</code>로 제거 (서버 FS 오염 방지)</td></tr>
-          <tr><td><span class="chip off">제외</span></td><td>LSP 계열</td><td>—</td><td>이번 범위 밖</td></tr>
+          <tr><td><span class="chip delegate">클라 위임</span></td><td>bash · read · write · edit · glob · grep · web_search · web_fetch (모델에는 <code>mcp__deepassist__&lt;이름&gt;</code>)</td><td>클라 워크스페이스 · 클라 PC의 망</td><td><code>tools/delegated.py</code>의 handler가 <code>bridge.request</code>로 위임</td></tr>
+          <tr><td><span class="chip server">서버 직접</span></td><td>문서 RAG 검색 <code>mcp__knowledge__rag_search</code>. 설계 시점에 함께 꼽은 scratch · 거대파일 변환 · ask_user는 구현하지 않았다</td><td>서버</td><td><code>tools/knowledge.py</code>가 <code>rag/</code>를 직접 호출</td></tr>
+          <tr><td><span class="chip off">비활성화</span></td><td>SDK 내장 Bash/Read/Write/Edit/Glob/Grep + WebSearch/WebFetch(8종)</td><td>—</td><td><code>disallowed_tools</code>로 제거(<code>registry.DISABLED_BUILTINS</code>)</td></tr>
+          <tr><td><span class="chip off">제외</span></td><td>LSP 계열</td><td>—</td><td>범위 밖</td></tr>
         </tbody>
       </table>
     </div>
 
     <h3>위임 메커니즘</h3>
-    <p>내장 도구는 서버 FS에서 실행되므로 반드시 <strong>끄고</strong>, 동일 책임의 위임형 MCP 도구로 대체한다. 훅(PreToolUse/PostToolUse)은 내장 도구가 서버에서 먼저 실행되는 문제로 위임 용도에 부적합.</p>
+    <p>위임형 MCP 도구는 내장 도구와 같은 책임을 지되 실행을 클라에 맡긴다(대체 근거는 §2). <code>tool_name</code>은 <code>registry.py</code>의 <code>client_name</code>이고 클라 <code>tool-executor</code>의 <code>case</code> 이름과 같아야 한다. 턴이 끝난 뒤(<code>session.turn_done</code>) 들어온 위임 요청은 서버에서 차단한다. CLI가 서버 디스크에 떨어뜨린 큰 도구 결과(<code>tool-results/</code>)를 다시 읽는 <code>read</code>는 위임하지 않고 서버에서 읽는다(<code>_is_server_spool_path</code>). 왕복의 상세는 <a href="../concepts/async-bridge-roundtrip.html">브리지 왕복</a>에 있다.</p>
     <div class="diagram">
       <svg viewBox="0 0 980 400" role="img"
            aria-label="위임형 도구 호출 왕복 시퀀스 다이어그램: 모델이 위임 MCP handler를 호출하면 handler가 세션 bridge를 통해 클라 tool-executor에 tool_request를 보내고, 클라가 워크스페이스에서 native 실행한 뒤 tool_result를 되돌려 SDK 루프가 계속된다.">
@@ -450,7 +450,7 @@
         <text class="ts" x="772" y="227">워크스페이스에서 native 실행</text>
 
         <rect class="note" x="558" y="252" width="394" height="32" rx="7"/>
-        <text class="note-t" x="570" y="272">장시간 도구는 tool_progress heartbeat로 timeout 연장</text>
+        <text class="note-t" x="570" y="272">장시간 도구는 tool_progress heartbeat로 deadline 연장</text>
 
         <text class="tm" x="640" y="304">tool_result(output, side_effects)</text>
         <line class="arw-ret" x1="853" y1="312" x2="627" y2="312" marker-end="url(#f2-r)"/>
@@ -462,7 +462,7 @@
         <line class="arw-ret" x1="383" y1="380" x2="127" y2="380" marker-end="url(#f2-r)"/>
       </svg>
     </div>
-    <p class="cap">Fig. 2 — 위임형 도구 호출 왕복 (handler가 세션 bridge를 클로저로 캡처)</p>
+    <p class="cap">Fig. 2 — 위임형 도구 호출 왕복 (handler가 세션 bridge를 클로저로 캡처). 절대 상한은 <code>DEEPASSIST_TOOL_MAX_TIMEOUT</code></p>
   </section>
 
   <!-- 06 -->
@@ -470,10 +470,11 @@
     <span class="kick">06 · Lifecycle</span>
     <h2><a href="#s6" class="anchor">요청 라이프사이클</a></h2>
     <ol class="steps">
-      <li><b>사용자 프롬프트</b><span class="sub">클라 → 서버 : <code>user_message</code>(prompt, workspace, provider_config …)</span></li>
-      <li><b>세션 준비</b><span class="sub">DeepAssist가 <code>ClaudeAgentOptions</code> 조립 — 위임 MCP + RAG MCP + system_prompt + 스킬 턴이면 plugins + hooks</span></li>
-      <li><b>에이전트 실행</b><span class="sub"><code>for msg in query(prompt, options)</code> — AssistantMessage text 블록→<code>agent_text</code>(델타를 켜면 StreamEvent가 <code>delta:true</code>로 먼저 흐르고 완결본은 재전송하지 않는다), tool_use→로깅·서브에이전트 감지(Agent/Task면 <code>agent_activity</code>), SystemMessage(task_*)→<code>agent_activity</code>, SystemMessage(api_retry)→<code>status_update</code>, 위임 도구는 <code>tool_request↔tool_result</code> 왕복 후 <code>tool_call_update</code>, 파일수정→<code>modified_file_diff</code>, 위험작업→<code>approval_request</code></span></li>
-      <li><b>완료</b><span class="sub">ResultMessage → <code>agent_complete</code>(response, modified_files, diffs, metrics)</span></li>
+      <li><b>사용자 프롬프트</b><span class="sub">클라 → 서버 : <code>user_message</code>(prompt, workspace, provider_config, attached_*, skill …)</span></li>
+      <li><b>턴 준비</b><span class="sub"><code>Session.begin_turn()</code> → <code>_build_options()</code>(§8) → <code>_augment_prompt()</code>(첨부·안내 주입)</span></li>
+      <li><b>에이전트 실행</b><span class="sub"><code>async for msg in _sdk_query(prompt, options)</code>: <code>_translate(session, msg)</code>(매핑은 §7). 위임 도구는 handler 안에서 <code>tool_request ↔ tool_result</code>를 왕복한다(§5)</span></li>
+      <li><b>종료 판정</b><span class="sub">첫 터미널 <code>ResultMessage</code> 뒤 <code>_end_gate</code>를 폴링한다. 게이트가 풀리면 입력을 닫고, SDK가 스트림을 끝낼 때까지 계속 읽는다. 게이트가 정하는 것은 입력을 닫을 시점뿐이고 턴은 SDK가 스트림을 닫을 때 끝난다 — 판정 순서와 CLI를 끊는 네 경로는 <a href="../concepts/subagent-spawn-vs-harvest.html">스폰과 회수</a></span></li>
+      <li><b>완료</b><span class="sub"><code>finish_turn()</code> → <code>agent_complete</code>(response, modified_files, diffs, metrics, stopped[, steers]). 정상·중지·오류·연결종료 어느 경로든 정확히 1회 나간다. 모델이 서브에이전트 완료 알림을 반영하지 못했으면 서버 수집분으로 답변을 보강한다(<code>subagent.notifications_integrated</code> · <code>_synthesize</code>)</span></li>
     </ol>
   </section>
 
@@ -481,68 +482,85 @@
   <section id="s7">
     <span class="kick">07 · Protocol</span>
     <h2><a href="#s7" class="anchor">이벤트 ↔ 프로토콜 매핑</a></h2>
-    <p>전신의 프로토콜을 이어받아 <code>deepassist/protocol.py</code>에 두고, DeepAssist가 아래처럼 번역한다.</p>
+    <p>프로토콜은 <code>deepassist/protocol.py</code>의 <code>MessageType</code>이다. <code>orchestrator._translate</code>가 SDK 메시지를 아래처럼 번역한다. <code>parent_tool_use_id</code>가 있는 메시지는 서브에이전트의 것으로 보고 답변으로 다루지 않는다.</p>
     <div class="tablewrap">
       <table>
         <thead><tr><th>Agent SDK (yield / callback)</th><th>UI 프로토콜 메시지</th><th>비고</th></tr></thead>
         <tbody>
-          <tr><td>AssistantMessage · text 블록</td><td><code>agent_text</code></td><td><b>완결 경로</b> — 블록 하나당 1건(<code>is_final=False</code>). 델타로 이미 나간 블록은 건너뛰므로 기본(델타 on)에서는 델타가 오지 않은 블록만 이 경로로 나간다</td></tr>
-          <tr><td>StreamEvent · text_delta</td><td><code>agent_text</code>(토큰 델타 · <code>delta=true</code>)</td><td><b>기본 on</b> — <code>DEEPASSIST_STREAM_PARTIAL=1</code>. 발송은 <code>textstream.AgentTextEmitter</code> 단독(델타로 나간 블록은 완결본에서 재전송 안 함). ⚠ 다중 클라 부하 실측 미완 — 되돌리기·완화 경로는 <a href="progress-streaming.html">설계안</a> §10</td></tr>
-          <tr><td>AssistantMessage · tool_use</td><td>(도구 카드는 직접 발송 없음 — 로깅·서브에이전트 감지) · <code>Agent</code>/<code>Task</code> 블록이면 <code>agent_activity</code>(start)</td><td>도구 카드는 <code>tools/delegated.py</code>가 위임 왕복 양끝에서 발송 — 호출 시점 <code>tool_call_start</code>, 완료 시 <code>tool_call_update</code>. 설계안 Phase 1, 구현 완료</td></tr>
-          <tr><td>위임 MCP handler 내부</td><td><code>tool_request</code> → <code>tool_result</code></td><td>실제 위임 왕복</td></tr>
-          <tr><td>파일 수정(side_effects)</td><td><code>modified_file_diff</code></td><td>도구 결과 직후 즉시</td></tr>
-          <tr><td>canUseTool 콜백(위험 작업)</td><td><code>approval_request</code> ↔ <code>approval_response</code> · 무응답이면 <code>approval_resolved</code>(거부)</td><td>승인 게이트 — <b>기본 비활성</b>(<code>DEEPASSIST_APPROVAL_TOOLS</code>가 비면 미부착)</td></tr>
-          <tr><td>(ask_user 도구 — <b>미구현</b>)</td><td><code>clarification_request</code> ↔ <code>clarification_response</code></td><td>설계 시점 항목. 서버에 도구가 없고 <code>protocol.py</code>에도 없다(클라에 수신 경로만 남음)</td></tr>
-          <tr><td>SystemMessage(init)</td><td>(직접 발송 없음)</td><td>고른 스킬이 CLI 로드 목록에 있는지 대조해 없으면 WARNING. <code>session_init</code>은 연결 직후 <code>ws/handler.py</code>가 보낸다</td></tr>
-          <tr><td>SystemMessage(task_started · task_progress · task_notification · task_updated)</td><td><code>agent_activity</code></td><td>서브에이전트 라이프사이클 관측(<code>subagent.note_task_*</code>) — 클라 서브에이전트 패널</td></tr>
-          <tr><td>SystemMessage(api_retry)</td><td><code>status_update</code></td><td>CLI가 LLM 요청을 재시도하는 동안의 안내(<code>orchestrator._relay_api_retry</code>, 오류 상태별 턴당 1회)</td></tr>
-          <tr><td>SystemMessage(session_state_changed)</td><td>(직접 발송 없음)</td><td>CLI 자신의 실행 상태(<code>data.state</code> = <code>running</code>·<code>idle</code>·<code>requires_action</code>). <code>llm/env.py</code>의 <code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code>이어야 온다. <code>_note_cli_state</code>가 적고 <code>_end_gate</code>가 종료 판정의 1차 근거로 쓴다(§11.2)</td></tr>
-          <tr><td>CLI <code>command_lifecycle</code> 프레임(SDK 파서가 버린다)</td><td><code>steer_status</code></td><td>실행 중 추가 지시(<code>user_steer</code>)의 상태. <code>steer.build_tap_transport</code>가 파서 앞에서 받는다 — 접수·거절은 <code>ws/handler.py</code>가 직접 보낸다(<a href="mid-turn-steering.html">설계안</a>)</td></tr>
-          <tr><td>ResultMessage</td><td><code>agent_complete</code></td><td>최종 응답·수정파일·메트릭. 터미널 이후의 후속 결과는 최종 응답을 갱신하되, 모델 실행이 없는 빈 결과(<code>num_turns=0</code>, <code>bookkeeping</code>)는 건너뛴다(§11.2)</td></tr>
+          <tr><td>StreamEvent · <code>text_delta</code></td><td><code>agent_text</code>(<code>delta=true</code>)</td><td>토큰 델타. <code>DEEPASSIST_STREAM_PARTIAL=1</code>(기본)일 때 온다. 발송은 <code>textstream.AgentTextEmitter</code>가 단독으로 맡고 <code>DEEPASSIST_STREAM_COALESCE_SEC</code> 창으로 병합한다. 서브에이전트의 델타는 버린다</td></tr>
+          <tr><td>AssistantMessage · text 블록</td><td><code>agent_text</code></td><td>완결 경로. 델타로 이미 나간 블록은 다시 보내지 않는다(<code>emit_block</code>). <code>&lt;think&gt;</code> 구간은 <code>reasoning</code> 채널로 나눈다</td></tr>
+          <tr><td>AssistantMessage · tool_use 블록</td><td><code>Agent</code>/<code>Task</code>면 <code>agent_activity</code>(start), 그 밖은 발송 없음</td><td>도구 이름을 로그에 남기고 회수·조회 횟수를 센다. 도구 카드는 위임 handler가 보낸다</td></tr>
+          <tr><td>서브에이전트의 AssistantMessage · UserMessage</td><td><code>agent_activity</code>(progress)</td><td><code>subagent.emit_subagent_progress</code></td></tr>
+          <tr><td>UserMessage · tool_result 블록</td><td>서브에이전트 호출의 결과면 <code>agent_activity</code>(스폰 ack는 progress, 완료는 end)</td><td>ack 판정은 <code>subagent.is_background_ack</code>. 메인의 도구 실패는 WARNING 로그만 남긴다</td></tr>
+          <tr><td>위임 MCP handler(<code>tools/delegated.py</code>)</td><td><code>tool_call_start</code> → <code>tool_request</code> ↔ <code>tool_result</code> → <code>tool_call_update</code></td><td><code>tool_call_update</code>(<code>ok</code>)는 성공·실패·타임아웃·취소 모든 경로에서 보낸다. 서버가 왕복을 포기하면 bridge가 <code>tool_cancel</code>을 보낸다</td></tr>
+          <tr><td><code>tool_result</code>의 <code>side_effects</code></td><td><code>modified_file_diff</code></td><td><code>Session.apply_side_effects</code>가 도구 결과 직후 보낸다</td></tr>
+          <tr><td><code>can_use_tool</code> 콜백</td><td><code>approval_request</code> ↔ <code>approval_response</code>, 무응답이면 <code>approval_resolved</code>(거부)</td><td>승인 게이트. <code>DEEPASSIST_APPROVAL_TOOLS</code>가 비면(기본) 콜백을 붙이지 않는다</td></tr>
+          <tr><td>SystemMessage(<code>init</code>)</td><td>발송 없음</td><td>세션 id를 수집하고 CLI가 로드한 스킬을 로그로 남긴다. 고른 스킬이 없거나 <code>ToolSearch</code>가 있으면 WARNING. <code>session_init</code>은 연결 직후 <code>ws/handler.py</code>가 보낸다</td></tr>
+          <tr><td>system <code>task_started</code> · <code>task_progress</code> · <code>task_notification</code> · <code>task_updated</code></td><td><code>agent_activity</code></td><td>서브에이전트 라이프사이클(<code>subagent.note_task_*</code>). <code>background_tasks_changed</code>는 발송 없이 장부 대조에만 쓴다</td></tr>
+          <tr><td>SystemMessage(<code>api_retry</code>)</td><td><code>status_update</code></td><td>CLI가 LLM 요청을 재시도하는 동안의 안내(<code>_relay_api_retry</code>, 오류 상태별 턴당 1회)</td></tr>
+          <tr><td>SystemMessage(<code>session_state_changed</code>)</td><td>발송 없음</td><td>CLI 실행 상태를 <code>session.cli_state</code>에 적는다(<code>_note_cli_state</code>). <code>_end_gate</code>의 1차 근거다(§11.2)</td></tr>
+          <tr><td>CLI <code>command_lifecycle</code> 프레임</td><td><code>steer_status</code></td><td>추가 지시의 상태. <code>steer.build_tap_transport</code>가 SDK 파서 앞에서 받고 SDK로 넘기지 않는다. 접수·거절은 <code>ws/handler.py</code>가 보낸다(<a href="mid-turn-steering.html">설계안</a>)</td></tr>
+          <tr><td>ResultMessage</td><td>오류 결과면 <code>error</code>, 루프 종료 뒤 <code>agent_complete</code> 1회</td><td>터미널 이후의 후속 결과는 최종 응답을 갱신한다. 실패했거나 본문이 빈 후속 결과는 직전 답변을 유지하고, 모델 실행이 없는 빈 결과(<code>bookkeeping</code>)는 세지 않는다(§11.2)</td></tr>
+          <tr><td>그 밖의 메시지 · 블록 · 서브타입</td><td>발송 없음</td><td>종류별로 턴당 1회 INFO 로그로 관측한다</td></tr>
         </tbody>
       </table>
     </div>
+    <ul class="plain">
+      <li><code>agent_complete</code>의 <code>metrics</code>에는 <code>num_turns</code>만 싣는다. SDK <code>usage</code>는 턴 요약 로그에만 쓴다.</li>
+      <li><code>status_update</code>는 <code>api_retry</code> 밖에도 서브에이전트 완료 대기 · 산출물 종합 · 중지 안내에 쓴다.</li>
+      <li>세션 기록(<code>sdk_transcript_*</code>)과 스킬(<code>skills_sync*</code>) 메시지는 SDK 스트림과 무관하게 각 모듈이 보낸다.</li>
+      <li>클라 <code>ws-client.ts</code>의 타입 선언에는 <code>protocol.py</code>에 없는 전신의 타입이 남아 있다. <code>clarification_*</code> · <code>phase_enter</code>/<code>phase_exit</code> · <code>finding_added</code> · <code>progress_update</code> · <code>config_push</code>는 오가지 않는다. <code>workspace_event</code>는 클라가 보내지만 서버에 분기가 없어 무시된다.</li>
+    </ul>
   </section>
 
   <!-- 08 -->
   <section id="s8">
     <span class="kick">08 · Options</span>
     <h2><a href="#s8" class="anchor">query() 옵션 구성</a></h2>
-<pre class="code"><span class="k">options</span> = ClaudeAgentOptions(
-    model=provider_config.model,                 <span class="c"># per-query 모델</span>
-    system_prompt={                              <span class="c"># 프리셋 + 위임 도구 지침 (§9.1)</span>
+    <p>옵션 조립은 <code>orchestrator._build_options()</code> 한 곳이다. 아래는 그 본문의 뒷부분이다. 값은 여기에 복제하지 않는다.</p>
+<pre class="code">opts = dict(
+    model=model,
+    system_prompt={
         <span class="s">"type"</span>: <span class="s">"preset"</span>, <span class="s">"preset"</span>: <span class="s">"claude_code"</span>,
-        <span class="s">"append"</span>: DEEPASSIST_TOOL_GUIDE,
+        <span class="s">"append"</span>: guide,
     },
-    disallowed_tools=[                           <span class="c"># 내장 워크스페이스 도구 제거</span>
-        <span class="s">"Bash"</span>,<span class="s">"Read"</span>,<span class="s">"Write"</span>,<span class="s">"Edit"</span>,<span class="s">"Glob"</span>,<span class="s">"Grep"</span>,
-    ],
-    mcp_servers={                                <span class="c"># 위임형 + 서버직접</span>
-        <span class="s">"deepassist"</span>: create_sdk_mcp_server(
-            name=<span class="s">"deepassist"</span>,
-            tools=[bash_tool, read_tool, write_tool,
-                   edit_tool, glob_tool, grep_tool],  <span class="c"># handler가 bridge 위임</span>
-        ),
-        <span class="s">"knowledge"</span>: create_sdk_mcp_server(
-            name=<span class="s">"knowledge"</span>, tools=[rag_search, ...],  <span class="c"># 서버직접</span>
-        ),
-    },
-    allowed_tools=[<span class="s">"mcp__deepassist__bash"</span>, ...,
-                   <span class="s">"mcp__knowledge__rag_search"</span>],  <span class="c"># 사전 승인</span>
-    permission_mode=<span class="s">"default"</span>,                   <span class="c"># canUseTool 승인 게이트</span>
-    agents={...},                                <span class="c"># subagents (선택)</span>
-    skills=<span class="s">"all"</span>,                              <span class="c"># 로드된 스킬 중 허용 범위(필터 — 로드 옵션 아님)</span>
-    plugins=[{<span class="s">"type"</span>: <span class="s">"local"</span>, <span class="s">"path"</span>: SKILLS_DIR}],  <span class="c"># 스킬을 고른 턴에만(ADR-0014)</span>
-    include_partial_messages=config.STREAM_PARTIAL,  <span class="c"># 기본 on (§11.2 · 부하 실측 미완)</span>
-    cwd=config.AGENT_CWD,                        <span class="c"># 전 세션 공유 <b>고정</b> 경로 — 클라 경로 아님</span>
-    env={<span class="s">"ANTHROPIC_BASE_URL"</span>: litellm_url,
-         <span class="s">"ANTHROPIC_AUTH_TOKEN"</span>: token},
-)</pre>
-    <p class="muted"><code>bash_tool</code> 등은 설명용 이름이다 — 실제로는 <code>tools/delegated.py</code>가 <code>tools/registry.py</code>의 항목마다 <code>@tool</code>을 만들고, handler가 세션 bridge를 캡처해 <code>tool_request</code>를 위임한다.</p>
+    disallowed_tools=disabled_builtins,
+    allowed_tools=allowed,
+    mcp_servers=mcp_servers,
+    permission_mode=config.PERMISSION_MODE,
+    skills=config.skills_option(),
+    include_partial_messages=config.STREAM_PARTIAL,
+    max_buffer_size=config.SDK_MAX_BUFFER_BYTES,
+    stderr=session.note_cli_stderr,
+    setting_sources=[],
+    env=agent_env,
+)
+opts[<span class="s">"cwd"</span>] = session.ensure_agent_cwd()
+bundled = sdk_cli.bundled_cli()
+<span class="k">if</span> bundled:
+    opts[<span class="s">"cli_path"</span>] = bundled.path
+<span class="k">if</span> session.sdk_session_id:
+    opts[<span class="s">"resume"</span>] = session.sdk_session_id
+plugins = _plugins_option(session)
+<span class="k">if</span> plugins <span class="k">is not</span> None:
+    opts[<span class="s">"plugins"</span>] = plugins
+<span class="k">if</span> config.APPROVAL_TOOLS:
+    opts[<span class="s">"can_use_tool"</span>] = self._make_can_use_tool(session)
+hooks = build_hooks(approval_gate=bool(config.APPROVAL_TOOLS), prompt_context=_turn_prompt_context(session))
+<span class="k">if</span> hooks <span class="k">is not</span> None:
+    opts[<span class="s">"hooks"</span>] = hooks
+<span class="k">return</span> ClaudeAgentOptions(**opts)</pre>
+    <ul class="plain">
+      <li><code>disallowed_tools</code>는 <code>config.DISABLED_BUILTINS</code>(8종, <code>tools/registry.py</code>에서 파생)다. <code>allowed_tools</code>는 위임 도구 · <code>mcp__knowledge__rag_search</code> · 외부 MCP(<code>mcp__&lt;서버&gt;__*</code>) · 서브에이전트 스폰·회수 도구이고, 승인 게이트 대상 도구는 뺀다.</li>
+      <li><code>permission_mode</code> 기본값은 <code>acceptEdits</code>(<code>DEEPASSIST_PERMISSION_MODE</code>)다. <code>agents=</code>는 넘기지 않는다. 서브에이전트는 허용·차단 도구로만 통제한다.</li>
+      <li><code>env</code>는 <code>llm/env.py</code> <code>build_agent_env()</code>가 만들고 <code>ENABLE_TOOL_SEARCH=false</code>와 <code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code>을 언제나 싣는다. <code>cwd</code>는 모든 세션이 공유하는 고정 경로 <code>config.AGENT_CWD</code>이고 클라 경로가 아니다.</li>
+      <li><code>cli_path</code>는 빼지 않는다. 빠지면 SDK가 PATH의 자동 업데이트 <code>claude</code>로 넘어간다.</li>
+      <li>SDK 호출은 <code>_sdk_query</code>로만 한다. 추가 지시 채널이 있는 턴은 <code>transport=steer.build_tap_transport(...)</code>를 함께 넘긴다. SDK 의존 모듈은 <code>_build_options()</code> 안에서 지연 import한다.</li>
+    </ul>
     <div class="callout warn">
-      <p class="ct">⚠ 이 블록은 설계 시점 개략이다</p>
-      <p>권위 있는 조립은 <code>orchestrator._build_options()</code> 하나뿐이다 — 값을 여기에 복제하지 말 것. 현재 실제와 다른 점: <code>permission_mode</code> 기본값은 <code>acceptEdits</code>(<code>DEEPASSIST_PERMISSION_MODE</code>) · <code>disallowed_tools</code>는 <b>8종</b>(위 6종 + <code>WebSearch</code>/<code>WebFetch</code>, <code>registry.py</code>에서 파생) · <code>agents=</code>는 넘기지 않는다(서브에이전트는 allowed/disallowed 도구로만 통제) · <b><code>setting_sources=[]</code>가 빠져 있다</b> — 생략 가능한 항목이 아니라 <b>지우면 안 되는 항목</b>이다(<code>skills</code> 지정 시 SDK가 자동으로 <code>["user","project"]</code>로 켜서 <code>~/.claude/settings.json</code>의 <code>env</code>가 <code>options.env</code>를 덮어쓴다, 실측 2026-08-01). 스킬은 그 대신 <code>plugins</code>로 넘기고 <b>스킬을 고른 턴에만</b> 싣는다(<code>orchestrator._plugins_option</code>). 블록에 없는 kwarg도 실린다 — <code>cli_path</code>(SDK가 함께 담은 CLI, <code>sdk_cli.bundled_cli()</code>) · <code>max_buffer_size</code> · <code>stderr</code> · 이어가는 세션이면 <code>resume</code>, 추가 지시 채널이 있는 턴이면 <code>_sdk_query(..., transport=steer.build_tap_transport(...))</code>. <code>hooks</code>는 <code>hooks.build_hooks</code> 한 곳에서 조립하고 실을 것이 없으면 키를 넣지 않는다 — 승인 게이트의 <code>PreToolUse</code> keep-alive, 복원 뒤 첫 스킬 턴의 중단 안내(<code>UserPromptSubmit</code>).</p>
-      <p>⚠ <code>system_prompt.append</code>는 <b>세션 첫 턴의 것만</b> 모델에 닿는다 — CLI는 이어가는 세션에서 첫 턴의 시스템 프롬프트를 기록에서 다시 쓴다(CLI 2.1.294 실측). 턴마다 달라야 하는 글은 append에 두지 말 것.</p>
+      <p class="ct">⚠ 지우거나 옮기면 안 되는 것</p>
+      <p><code>setting_sources=[]</code>를 지우지 않는다. <code>skills</code>를 지정하면 SDK가 <code>["user","project"]</code>를 넣어 CLI가 <code>~/.claude/settings.json</code>을 읽고, 그 <code>env</code> 블록이 <code>options.env</code>를 덮어쓴다(실측 2026-08-01). 스킬은 고른 턴에만 <code>plugins</code>로 싣는다(ADR-0014).</p>
+      <p><code>system_prompt.append</code>는 세션 첫 턴의 것만 모델에 닿는다. CLI는 이어가는 세션(<code>resume</code>)에서 첫 턴의 시스템 프롬프트를 기록에서 다시 쓴다. 턴마다 달라야 하는 글은 <code>UserPromptSubmit</code> 훅이나 프롬프트 앞에 싣는다.</p>
     </div>
   </section>
 
@@ -551,36 +569,37 @@
     <span class="kick">09 · Conflicts</span>
     <h2><a href="#s9" class="anchor">충돌 처리</a></h2>
     <div class="callout warn">
-      <p class="ct">9.1 · 도구 이름 · 시스템 프롬프트 정합성 — 유일한 튜닝 지점</p>
-      <p>MCP 도구는 항상 <code>mcp__&lt;server&gt;__&lt;name&gt;</code> 프리픽스라 이름이 <code>Bash</code>/<code>Edit</code>가 될 수 없다. <code>claude_code</code> 프리셋은 내장 도구명을 지칭하므로 어긋난다. <strong>처리:</strong> 프리셋 + <code>append</code>로 위임 도구의 이름·용도·규칙을 명시(필요 시 커스텀 프롬프트). → 구현 초기 프롬프트 스파이크 대상.</p>
+      <p class="ct">9.1 · 도구 이름 · 시스템 프롬프트 정합성</p>
+      <p>MCP 도구는 이름이 항상 <code>mcp__&lt;server&gt;__&lt;name&gt;</code>이라 <code>Bash</code>·<code>Edit</code>가 될 수 없다. <code>claude_code</code> 프리셋은 내장 도구 이름을 가리키므로 어긋난다. 프리셋은 유지하고 <code>append</code>로 위임 도구의 이름·용도·사용 규칙을 명시한다(<code>prompts.py</code>). 프리셋을 교체하면 작업 지침이 통째로 사라진다. 이 지침은 모델과 함께 재평가하는 튜닝 지점이다(§11.3-3).</p>
     </div>
     <div class="callout">
       <p class="ct">9.2 · Edit / Read 의미론 재현</p>
-      <p>내장 Edit의 "Read 후 수정, staleness 검사" 규약을 위임 도구가 스스로 일관되게 구현. 기존 클라 <code>_beforeContentCache</code>·diff·<code>user_reject_change</code> 로직 재활용.</p>
+      <p>내장 Edit의 "Read 후 수정" 규약을 위임 도구가 재현한다. 클라 <code>edit</code>는 실행 시점의 파일을 읽어 <code>old_string</code>을 대조한다. 변경 전 내용 캐시(<code>_beforeContentCache</code>) · diff · 되돌리기(<code>user_reject_change</code>)는 클라가 소유한다.</p>
     </div>
     <div class="callout">
       <p class="ct">9.3 · 지연 누적</p>
-      <p>도구 호출마다 서버↔클라 왕복. Agent SDK는 도구 호출이 잦아 지연이 쌓인다(전신 시스템이 이미 감수하던 특성). 완화: <code>tool_progress</code> heartbeat, 병렬 안전 도구는 병렬 실행 검토.</p>
+      <p>도구 호출마다 서버↔클라 왕복이 생기고, Agent SDK는 도구 호출이 잦아 지연이 쌓인다. 전신도 같은 특성을 감수했다. 장시간 도구는 <code>tool_progress</code> heartbeat로 타임아웃을 연장한다.</p>
     </div>
   </section>
 
   <!-- 10 -->
   <section id="s10">
     <span class="kick">10 · Reuse</span>
-    <h2><a href="#s10" class="anchor">재사용 vs 폐기</a></h2>
+    <h2><a href="#s10" class="anchor">재사용 vs 신규 구현</a></h2>
+    <p>가운데 열은 전신 리포 <code>dev_agent_client</code>의 경로이고 이 리포에는 없다.</p>
     <div class="tablewrap">
       <table>
-        <thead><tr><th>영역</th><th>전신 <code>dev_agent_client</code></th><th>상태</th></tr></thead>
+        <thead><tr><th>영역</th><th>전신의 위치</th><th>DeepAssist</th></tr></thead>
         <tbody>
-          <tr><td>webview UI</td><td><code>g-tas-vscode/webview</code></td><td><span class="chip keep">재사용 (현 <code>deepassist-vscode/webview</code>)</span></td></tr>
-          <tr><td>클라 도구 실행</td><td><code>tool-executor.ts</code></td><td><span class="chip keep">재사용 (LSP 제외)</span></td></tr>
-          <tr><td>WebSocket 프로토콜</td><td><code>shared/protocol.py</code></td><td><span class="chip keep">재사용</span></td></tr>
-          <tr><td>ws handler·bridge·session_pool</td><td><code>g_tas_server/ws</code></td><td><span class="chip new">재구성 (왕복 구도 계승 · <code>AsyncBridge</code>·연결 단위 <code>Session</code>)</span></td></tr>
-          <tr><td>RAG · MCP</td><td><code>g_tas_server/rag·mcp</code></td><td><span class="chip keep">이전 (<code>rag/</code> · 문서 RAG만 · MCP 래핑)</span></td></tr>
-          <tr><td>에이전트 엔진</td><td><code>deepassist_agent.py</code> · <code>pipelines/</code></td><td><span class="chip drop">폐기 → Agent SDK</span></td></tr>
-          <tr><td>도구 레지스트리</td><td><code>tools/_ALL_TOOLS</code></td><td><span class="chip new">재구성 (SDK MCP)</span></td></tr>
-          <tr><td>오케스트레이션</td><td>(에이전트 내부)</td><td><span class="chip new">신규 DeepAssist</span></td></tr>
-          <tr><td>LLM 호출</td><td><code>llm_providers.py</code></td><td><span class="chip new">LiteLLM 프록시로 대체</span></td></tr>
+          <tr><td>webview UI</td><td><code>g-tas-vscode/webview</code></td><td><span class="chip keep">재사용 → <code>deepassist-vscode/webview</code></span></td></tr>
+          <tr><td>클라 도구 실행</td><td><code>tool-executor.ts</code> 등</td><td><span class="chip keep">재사용 (LSP 제외)</span></td></tr>
+          <tr><td>WebSocket 프로토콜</td><td><code>shared/protocol.py</code></td><td><span class="chip keep">재사용 → <code>deepassist/protocol.py</code></span></td></tr>
+          <tr><td>ws handler · bridge · session</td><td><code>g_tas_server/ws</code></td><td><span class="chip new">재구성 (왕복 구도 계승 · <code>AsyncBridge</code> · 연결 단위 <code>Session</code>)</span></td></tr>
+          <tr><td>RAG · MCP</td><td><code>g_tas_server/rag</code> · <code>mcp</code></td><td><span class="chip keep">이전 (<code>rag/</code> · 문서 RAG만 · MCP 래핑)</span></td></tr>
+          <tr><td>에이전트 엔진</td><td><code>agent/deepassist_agent.py</code> · <code>pipelines/</code></td><td><span class="chip drop">폐기 → Agent SDK</span></td></tr>
+          <tr><td>도구 레지스트리</td><td><code>tools/_ALL_TOOLS</code></td><td><span class="chip new">재구성 → <code>tools/registry.py</code></span></td></tr>
+          <tr><td>오케스트레이션</td><td>(에이전트 내부)</td><td><span class="chip new">신규 → <code>orchestrator.py</code></span></td></tr>
+          <tr><td>LLM 호출</td><td><code>llm_providers.py</code></td><td><span class="chip new">LiteLLM 프록시로 대체 · 메타는 <code>llm/</code></span></td></tr>
         </tbody>
       </table>
     </div>
@@ -590,55 +609,54 @@
   <section id="s11">
     <span class="kick">11 · Verify</span>
     <h2><a href="#s11" class="anchor">검증 · 리스크 — 외부 계약 가정</a></h2>
-    <p><strong>“문서로 확정할 수 없고 실제로 돌려봐야 아는 것”</strong>의 목록. 대상은 <strong>우리가 소유하지 않은 계약</strong> — Agent SDK의 메시지 클래스·옵션 kwarg·<code>@tool</code> 스키마, Claude Code CLI의 파일 배치, LiteLLM의 헤더 처리, 재사용 확장 <code>tool-executor.ts</code>의 실패 문구. 코드에는 <code>⚠ 검증(§11)</code> / <code>§11 미검증</code>으로 표시한다(개수는 문서에 고정하지 않고 grep으로 확인).</p>
-    <p>⚠ <code>§11</code>은 아래 번호를 가리키는 포인터가 아니라 <strong>“이건 외부 계약 가정이다”라는 분류 라벨</strong>로 쓰인다. 전체 인벤토리·상태·안전망은 <strong>정본 <code>architecture.md</code> §11.2</strong>에 있다.</p>
+    <p>문서로 확정할 수 없고 실제로 돌려 봐야 아는 것의 목록이다. 대상은 우리가 소유하지 않은 계약이다. Agent SDK의 메시지 클래스·옵션 kwarg·<code>@tool</code> 스키마, Claude Code CLI의 프레임과 파일 배치 규칙, LiteLLM의 헤더 처리, 재사용 확장의 실패 문구가 여기 든다. 코드에는 <code>⚠ 검증(§11)</code> 또는 <code>§11 미검증</code>으로 표시하고, 개수는 문서에 고정하지 않고 grep으로 확인한다.</p>
+    <p>코드의 <code>§11</code>은 아래 번호를 가리키는 포인터가 아니라 "외부 계약 가정"이라는 분류 라벨이다. 가정마다 심볼 · 깨지면 · 안전망을 적은 인벤토리는 <strong>정본 <code>architecture.md</code> §11.2</strong>에 있고, 아래 표는 그 요약이다.</p>
 
     <h3>다루는 규칙</h3>
     <ul class="plain">
-      <li><strong>방어적 접근</strong> — <code>isinstance</code> 대신 <code>type(msg).__name__</code>, 필드는 <code>getattr</code>, 블록은 클래스명 <em>또는</em> <code>.type</code>. 이 패턴을 유지할 것.</li>
-      <li><strong>가정에는 마커를</strong> — 마커 없는 가정은 다음 사람에게 <em>확정된 계약</em>으로 읽힌다.</li>
-      <li><strong>틀려도 삼키지 않는다</strong> — 제어흐름은 그대로 두고 <strong>경고로 관측</strong>한다(예상 밖 <code>subtype</code>은 WARNING만 남기고 종료 유지 — 게이팅하면 ‘턴 미종료 freeze’ 재발).</li>
-      <li><strong>해소는 실측·테스트 고정으로만</strong> — <code>conftest.py</code>의 SDK 스텁에 기댄 통과는 <strong>가짜 통과</strong>다.</li>
-      <li><strong>미검증 위에 강제를 쌓지 마라</strong> — 실재하지 않는 인자를 프롬프트로 강제해 도구 호출이 통째로 실패한 전례가 있다.</li>
+      <li><strong>방어적으로 접근한다</strong> — <code>isinstance</code> 대신 <code>type(msg).__name__</code>, 필드는 <code>getattr</code>, 블록은 클래스명과 <code>.type</code>을 둘 다 본다.</li>
+      <li><strong>가정에는 마커를 남긴다</strong> — 마커 없는 가정은 다음 사람에게 확정된 계약으로 읽힌다.</li>
+      <li><strong>틀려도 삼키지 않는다</strong> — 제어흐름은 그대로 두고 경고로 관측한다. 예상 밖 <code>subtype</code>은 WARNING만 남기고 종료 처리를 유지한다. 종료를 subtype으로 게이팅하면 턴이 끝나지 않는 freeze가 재발한다.</li>
+      <li><strong>해소는 실측이나 테스트 고정으로만 한다</strong> — <code>conftest.py</code>의 SDK 스텁에 기댄 통과는 가짜 통과다.</li>
+      <li><strong>미검증 가정 위에 강제를 쌓지 않는다</strong> — 실재하지 않는 인자를 프롬프트로 강제해 도구 호출이 통째로 실패한 전례가 있다.</li>
     </ul>
 
     <h3>현재 열려 있는 가정 (요약)</h3>
     <div class="tablewrap">
       <table>
-        <thead><tr><th>분류</th><th>가정</th><th>틀리면</th><th>안전망</th></tr></thead>
+        <thead><tr><th>분류</th><th>가정</th><th>깨지면</th><th>안전망</th></tr></thead>
         <tbody>
-          <tr><td>SDK 메시지</td><td><code>ResultMessage</code>엔 <code>parent_tool_use_id</code>가 <strong>없다</strong> · 종결 <code>subtype</code> 3종 · <code>session_id</code> 필드명 · <code>ToolResult.content</code> 형태</td><td>서브에이전트 결과를 메인 종료로 오인 · 회수/resume 실패</td><td><code>_end_gate</code>가 실제 안전망. 예상 밖 값은 WARNING만, 제어흐름 유지</td></tr>
-          <tr><td>SDK 메시지 · CLI 상태</td><td>병렬 완료 알림이 묶이면 CLI가 알림마다 빈 <code>ResultMessage</code>(<code>num_turns=0</code> · <code>origin={"kind": "task-notification"}</code>)를 후속 답변보다 먼저 낸다 · <code>system/session_state_changed</code>는 <code>data.state</code>이고 <code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code>일 때만 온다 · <code>idle</code> = 진행 중 턴·살아 있는 서브에이전트·밀린 알림이 없다(CLI 2.1.310 실측: 마지막 결과 뒤)</td><td>빈 결과에 게이트가 일찍 풀린다 — 2026-11-09 1단계까지는 후속 답변 도중 <code>aclose()</code>라 예고문만 남았고, 2단계 뒤로는 추가 지시 창이 일찍 닫힌다</td><td>빈 결과는 <code>bookkeeping</code>으로 건너뜀(<code>run()</code> · <code>_result_origin</code>은 로그만) · 반영 판정은 <code>subagent.notifications_integrated</code>(<code>last_answer_at</code> · <code>last_unadopted_at</code>) · <code>_end_gate</code>는 <code>_note_cli_state</code>가 적은 <code>cli_state</code>를 1차 근거로 — 백그라운드 일이 있던 턴에서 정확히 <code>running</code>일 때만 붙잡고(<code>answer_open</code>이면 <code>idle</code>이어도 대기 · 무활동 600s 뒤 WARNING) · 상태 미보고면 <code>followup</code> 장부 · env는 <code>llm/env.py</code></td></tr>
-          <tr><td>SDK 종료 판정</td><td>입력이 끝나면 SDK가 CLI 실행 종료를 기다려 stdin을 닫고 스트림을 끝낸다(SDK 0.2.174 <code>Query.stream_input</code> → <code>wait_for_result_and_end_input</code> — <code>idle</code> 또는 SDK 자체 태스크 장부, 상한 600s) · 오류 결과 뒤 CLI가 0이 아닌 코드로 끝나면 SDK가 <code>ResultError</code>를 던진다. 마커: <code>run()</code>(<code>settling_since</code>) · <code>_SETTLE_STREAM_SECONDS</code> 머리말 · <code>_is_reported_result_error</code></td><td>게이트가 풀린 턴이 무활동 상한까지 열린다 · 이미 전한 오류가 <code>MT.ERROR</code>로 두 번 보인다</td><td>게이트는 입력만 닫는다(<code>aclose()</code> 하지 않음) · 해제 뒤 무활동 <code>_SETTLE_STREAM_SECONDS</code>(600s)면 WARNING + <code>aclose()</code>(<code>settle_timeout</code>) · drain 예산 유지 · <code>ResultError</code>는 마지막 결과가 실패일 때만 정상 종료 · <code>tests/test_cli_session_state.py</code>(<code>TestNaturalStreamEnd</code>) · 하네스 <code>--fault</code>(옛 코드 5/5 실패, 재설계 72/72)</td></tr>
-          <tr><td>서브에이전트</td><td>도구명 <code>Task*</code>/<code>Agent*</code> 두 계열 · 백그라운드 스폰은 완료를 보고하지 않음(ack만) · <code>aclose()</code> 후에도 SDK가 살아있다</td><td>산출물 유실 · 종료 후 유령 작업</td><td>양쪽 이름 등재 · 스폰·조회·수확·중단 <strong>한 세트</strong> 승인 · ack 다중 판정(<code>is_background_ack</code> — CLI ack 고유 접두 <code>_BG_ACK_PREFIXES</code> 포함, CLI 2.1.310 ack는 1044자) · <code>_end_gate</code>가 완료 알림·후속 턴까지 drain + 서버 수집 · <code>turn_done</code> 가드 · <code>_sdk_query</code>가 안쪽 제너레이터까지 닫아 CLI 종료를 기다림</td></tr>
-          <tr><td>SDK 옵션 · 패키지 · CLI 프레임</td><td><code>max_buffer_size</code> kwarg · 동봉 CLI 버전 파일(<code>_cli_version.py</code>) · init <code>data</code> 키(<code>skills</code>·<code>tools</code> 등) · <code>api_retry</code> 필드 · private <code>SubprocessCLITransport</code>로 <code>command_lifecycle</code> 수신 · <code>usage</code>의 의미(요청 단위/누적)</td><td>버퍼 상한 무효 · 동봉 CLI 판독 실패 · 스킬 대조·지연 로딩 감지 빗나감 · 추가 지시 상태 미갱신</td><td>생성자 TypeError로 즉시 드러남 · 기동 ERROR · 형태가 다르면 로그 · lifecycle 미수신이면 <code>mark_unsupported</code> WARNING + 채널 닫음 · <code>usage</code>는 숫자만 로그</td></tr>
-          <tr><td><code>@tool</code> 스키마</td><td>단순 dict를 <strong>전 키 required</strong>로 펼친다</td><td>선택 인자 생략한 정상 호출이 거부(실측 2026-08-07)</td><td>JSON Schema 직접 기술 + <code>tests/test_tool_schema.py</code>가 required 목록을 값으로 고정</td></tr>
-          <tr><td>승인 게이트<br><span class="tag">미완 골격</span></td><td><code>can_use_tool</code> 시그니처 · 동작 3조건(스트리밍 입력 + PreToolUse 훅 + allow 제외)</td><td>게이트 무동작/턴 실패</td><td><strong>기본 비활성</strong>(<code>APPROVAL_TOOLS</code> 비면 경로 전체 스킵). 2026-10-11 CLI 2.1.294 · SDK 0.2.165로 3조건에서 승인·거부·무응답(<code>approval_resolved</code>) 동작 확인 — SDK·CLI를 올리면 다시 확인</td></tr>
-          <tr><td>SDK 훅 · 스킬 <code>plugins</code></td><td>훅 콜백 시그니처·반환 형태 · <code>UserPromptSubmit</code> 추가 맥락이 슬래시 디스패치를 깨지 않음 · CLI는 이어가는 세션에서 첫 턴의 시스템 프롬프트를 재사용 · <code>plugins</code> kwarg 형태</td><td>복원 뒤 중단 안내가 모델에 닿지 않음 · 스킬 슬래시가 평문으로 감(오류 없음)</td><td>SDK 0.2.165 · CLI 2.1.294 실측 · <code>tests/test_sdk_hooks.py</code> 고정 · 기동 때 <code>plugins</code> 필드가 없으면 스킬 기능 끔 · init 로드 목록 대조 WARNING</td></tr>
-          <tr><td>CLI 파일 배치</td><td>설정 디렉토리 기본값 <code>&lt;home&gt;/.claude</code> · cwd 슬러그 규칙 · 트랜스크립트 서브에이전트 레이아웃 3종(자기 파일 · 부모 파일 sidechain · <code>subagents/agent-&lt;taskId&gt;.jsonl</code>) · 세션 id 키 이름 4종</td><td>트랜스크립트·스풀 회수가 <strong>조용히</strong> 빗나감</td><td>슬러그를 재구성하지 않고 <strong>세션 id(uuid)</strong>로 회수 · 세 레이아웃 모두 지원 · 0건이면 WARNING</td></tr>
-          <tr><td>클라 계약</td><td><code>CLIENT_TOOL_NAME</code> ↔ <code>tool-executor</code> case 이름 · Windows 영문 로케일 실패 문구</td><td>도구 통째 실패 · <code>exit 1</code> 분류 누락</td><td><code>registry.py</code> SSOT + 확장 <strong>version 상향 필수</strong> · 매치 실패 시 종전 동작 유지</td></tr>
-          <tr><td>LiteLLM</td><td><code>cache_control</code>·<code>count_tokens</code> 패스스루 · <strong><code>forward_llm_provider_auth_headers: true</code>(v1.82+)가 byok의 전제</strong></td><td>“연결 테스트는 통과하는데 에이전트만 인증 실패” — 양쪽 로그 어디에도 흔적이 없다</td><td>⚠ <strong>연결 테스트로는 원리적으로 못 잡는다</strong>(두 경로가 겹치지 않음) → <code>litellm.config.sample.yaml</code></td></tr>
-          <tr><td>모델 행동</td><td>위임 도구만 남겼을 때의 도구 선택 품질</td><td>없는 경로 반복 · 1회 실패 후 포기 · 회수 누락</td><td>도구 결과 본문에 <strong>서버 안내 주입</strong> + 턴 종료 요약 경고(barren 판정)</td></tr>
+          <tr><td>SDK 메시지</td><td><code>ResultMessage</code>에는 <code>parent_tool_use_id</code>가 없다 · 종결 <code>subtype</code> 3종 · 세션 id 위치(init은 <code>data["session_id"]</code>) · init <code>data</code> 키 · <code>api_retry</code> 필드 · <code>ToolResult.content</code> 형태 · <code>StreamEvent</code> 구조 · <code>usage</code>의 의미</td><td>서브에이전트 결과를 메인 종료로 오인 · 회수와 resume 실패 · 델타 중복 · 직렬화 실패</td><td>예상 밖 값은 WARNING만 남기고 제어흐름 유지 · 미분류 종류는 턴당 1회 INFO · <code>usage</code>는 숫자만 로그</td></tr>
+          <tr><td>빈 결과</td><td>병렬 완료 알림이 한 번의 모델 호출로 묶이면 CLI가 알림마다 빈 <code>ResultMessage</code>(<code>num_turns=0</code>)를 후속 답변보다 먼저 낸다</td><td>게이트가 일찍 풀려 추가 지시 창이 일찍 닫히고, 알림 반영 판정이 틀려 서버 수집분 보강을 건너뛴다</td><td>성공 · <code>num_turns == 0</code> · 본문 없음인 후속 결과는 세지 않는다(<code>bookkeeping</code>) · 알림 반영은 <code>subagent.notifications_integrated</code>로만 판정 · <code>origin</code>은 로그에만</td></tr>
+          <tr><td>CLI 실행 상태</td><td><code>system/session_state_changed</code>는 <code>data.state</code>(<code>running</code>·<code>idle</code>·<code>requires_action</code>)이고 <code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code>일 때만 온다. <code>idle</code>은 진행 중 턴 · 살아 있는 서브에이전트 · 밀린 알림이 없다는 CLI의 판정이다</td><td>프레임이 없으면 장부(<code>followup</code>)로만 판정 · <code>idle</code>이 일찍 오면 추가 지시 창이 일찍 닫힘</td><td>백그라운드 일이 있던 턴에서 정확히 <code>running</code>일 때만 붙잡는다 · <code>answer_open</code>이면 <code>idle</code>이어도 기다린다 · <code>running</code> 무활동 600s 뒤 WARNING과 함께 해제</td></tr>
+          <tr><td>스트림 종료</td><td>입력이 끝나면 SDK가 CLI 실행 종료를 기다려 stdin을 닫고 CLI가 스스로 끝난다(SDK 0.2.174 <code>wait_for_result_and_end_input</code>) · 오류 결과 뒤 종료는 <code>ResultError</code> 또는 종료 코드 1의 <code>ProcessError</code>다</td><td>게이트가 풀린 턴이 무활동 상한까지 열린다 · 이미 전한 오류가 두 번 보인다</td><td>게이트는 입력만 닫고 <code>aclose()</code>하지 않는다 · 해제 뒤 무활동 <code>_SETTLE_STREAM_SECONDS</code>(600s)면 WARNING + <code>aclose()</code>(<code>settle_timeout</code>) · <code>_is_reported_result_error</code> · 하네스 <code>subagent_parallel.py --fault all</code></td></tr>
+          <tr><td>SDK 옵션 · 패키지</td><td>kwarg <code>max_buffer_size</code>·<code>stderr</code>·<code>plugins</code> · 동봉 CLI 버전 파일(설치된 SDK 패키지 안 <code>_cli_version.py</code>) · private <code>InternalClient</code>(<code>_sdk_query</code>) · private <code>SubprocessCLITransport</code>(<code>command_lifecycle</code> 수신) · 훅과 <code>can_use_tool</code> 시그니처</td><td>생성자 TypeError · 동봉 CLI 판독 실패 · CLI 종료 전 회수 · 추가 지시 상태 미갱신 · 승인 게이트 무동작</td><td>dataclass라 조용히 무시되지 않는다 · 기동 ERROR · 공개 <code>query()</code> 폴백 + 기동 WARNING · <code>mark_unsupported</code> · 승인 게이트는 기본 비활성 · <code>tests/test_sdk_hooks.py</code> · <code>test_sdk_query_close.py</code></td></tr>
+          <tr><td><code>@tool</code> 스키마</td><td>단순 dict 스키마를 SDK가 모든 키 required로 펼친다</td><td>선택 인자를 생략한 정상 호출이 거부된다(실측 2026-08-07)</td><td>JSON Schema를 직접 쓰고 <code>tests/test_tool_schema.py</code>가 required 목록을 값으로 고정한다</td></tr>
+          <tr><td>서브에이전트</td><td>도구명 <code>Task*</code>/<code>Agent*</code> 두 계열 · 백그라운드 스폰은 ack만 준다("Async agent launched …") · 턴 종료 뒤에도 SDK가 도구를 부를 수 있다 · 서브에이전트가 도구 지침을 받는지</td><td>회수 누락 · 에이전트가 도는 중 게이트 해제 · 종료 후 유령 작업</td><td>양쪽 이름 등재 · 스폰·조회·수확·중단 한 세트 승인 · ack 근거 셋(<code>is_background_ack</code>) · <code>turn_done</code> 가드 · 지침을 도구 설명과 결과에도 둔다</td></tr>
+          <tr><td>CLI 파일 배치</td><td>설정 디렉토리 기본값 <code>&lt;home&gt;/.claude</code> · cwd 슬러그 규칙 · 서브에이전트 트랜스크립트 레이아웃 3종 · 세션 id 키 4종</td><td>트랜스크립트·스풀 회수가 조용히 빗나간다</td><td>슬러그를 재구성하지 않고 세션 id(uuid)로 회수 · 복원은 <code>project_key_for_directory</code> · 세 레이아웃 모두 읽고 0건이면 WARNING</td></tr>
+          <tr><td>클라 계약</td><td><code>CLIENT_TOOL_NAME</code> ↔ <code>tool-executor</code> case 이름 · Windows 영문 로케일 실패 문구 · 설치 CLI 탐색(<code>resolveCodeCli</code>)과 Windows <code>code.cmd</code> spawn</td><td>도구 통째 실패 · <code>exit 1</code> 분류 누락 · 자동 설치가 수동 안내로 떨어짐</td><td><code>registry.py</code> SSOT + 확장 version 상향 · 매치 실패 시 종전 동작 · <code>execPath</code> 최우선 · 플랫폼별 순수 함수 테스트</td></tr>
+          <tr><td>LiteLLM</td><td><code>cache_control</code>·<code>count_tokens</code> 패스스루 · <code>byok</code>는 <code>forward_llm_provider_auth_headers: true</code>(v1.82+)를 전제로 한다</td><td>연결 테스트는 통과하는데 에이전트만 인증 실패. 양쪽 로그에 흔적이 없다</td><td>⚠ 연결 테스트로는 잡히지 않는다(두 경로가 겹치지 않는다) → <code>litellm.config.sample.yaml</code></td></tr>
+          <tr><td>모델 행동</td><td>위임 도구만 남겼을 때의 도구 선택 품질과 장기 스태미나</td><td>없는 경로 반복 · 1회 실패 후 포기 · 회수 누락</td><td>도구 결과 본문에 서버 안내 주입 + 턴 종료 요약 경고(barren 판정)</td></tr>
         </tbody>
       </table>
     </div>
 
     <h3>설계 시점 4항목의 현재 상태</h3>
-    <p>⚠ <strong>번호를 유지한다</strong> — <code>prompts.py</code>가 “§11 검증 항목 3”을 참조한다.</p>
+    <p>⚠ 번호를 유지한다. <code>prompts.py</code>가 "§11 검증 항목 3"을 참조한다.</p>
     <ul class="plain">
-      <li><strong>1. LiteLLM <code>/v1/messages</code> 호환</strong> — 🟡 <strong>부분 해소.</strong> 기본 왕복은 실배포로 확인. 다만 <code>cache_control</code>·<code>count_tokens</code> 개별 확인은 없고, <strong>설계 시점에 없던 전제 둘</strong>이 드러났다(<code>forward_llm_provider_auth_headers</code> · <code>request_timeout</code> 정합).</li>
-      <li><strong>2. 위임 MCP handler ↔ bridge 연동</strong> — ✅ <strong>해소</strong>(<code>AsyncBridge</code>). 조건이 하나 더 있었다: SDK가 handler를 <strong>다른 루프/스레드</strong>에서 부를 수 있어 Future와 <strong>소유 루프를 쌍으로</strong> 기록하고 <code>call_soon_threadsafe</code>로 완료시켜야 하며, 락은 <code>threading.Lock</code>이어야 한다. ⚠ 설계 초안의 <code>bridge.request_and_wait</code>는 <strong>존재하지 않는 이름</strong>이었다 — 현재 API는 <code>AsyncBridge.request()</code>.</li>
-      <li><strong>3. 내장 도구 비활성화 후 도구 선택 품질</strong> — ⬜ <strong>미해소(상시)</strong>. 튜닝은 <code>prompts.py</code>(§9.1), 관측은 턴 요약 barren 판정.</li>
-      <li><strong>4. 모델 능력</strong> — 🟡 <strong>부분.</strong> 도구 호출은 동작. 장기 스태미나는 반복 실패 형태로 드러났고(회수 누락·실패 후 포기·없는 경로 반복·<code>exit 127</code> 재시도) 서버측 안내·수집 안전망으로 대응 중 — <strong>모델 교체 시 전부 재평가</strong>.</li>
+      <li><strong>1. LiteLLM <code>/v1/messages</code> 호환</strong> — <strong>부분 해소.</strong> 기본 왕복은 실배포로 확인했다. <code>cache_control</code>·<code>count_tokens</code>는 확인하지 않았다. 설계 시점에 없던 전제 둘(<code>forward_llm_provider_auth_headers</code> · <code>request_timeout</code> = <code>DEEPASSIST_TOOL_MAX_TIMEOUT</code>)이 드러났다.</li>
+      <li><strong>2. 위임 MCP handler ↔ bridge 연동</strong> — <strong>해소</strong>(<code>AsyncBridge.request()</code>). SDK가 handler를 다른 루프·스레드에서 부를 수 있어 Future와 소유 루프를 쌍으로 기록하고 <code>call_soon_threadsafe</code>로 완료시킨다. 락은 <code>threading.Lock</code>이다. 취소 경로에는 전용 <code>send_soon</code>이 있다.</li>
+      <li><strong>3. 내장 도구 비활성화 후 도구 선택 품질</strong> — <strong>미해소(상시).</strong> 튜닝은 <code>prompts.py</code>(§9.1), 관측은 턴 요약 barren 판정이다.</li>
+      <li><strong>4. 모델 능력</strong> — <strong>부분 해소.</strong> 도구 호출은 동작한다. 장기 스태미나의 한계가 반복 실패 형태(회수 누락 · 실패 후 포기 · 없는 경로 반복 · <code>exit 127</code> 재시도)로 드러났고 서버측 안내와 수집 안전망으로 대응한다. 모델을 바꾸면 전부 재평가한다.</li>
     </ul>
 
     <h3>해소된 가정 (되살리지 말 것)</h3>
     <ul class="plain">
-      <li><strong>터미널 <code>ResultMessage</code> 이후엔 결과가 모델에 닿는 경로가 없다 — 서브에이전트를 기다리지 않는다</strong> — ❌ 옛 SDK 동작이었다(첫 result에서 stdin을 닫음). 지금 SDK는 in-flight 태스크가 없을 때까지 stdin을 열어 두고, 완료는 <code>task_notification</code>으로 모델을 다시 깨운다(실측 2026-09-16) → <code>_end_gate</code>가 서브에이전트·후속 턴을 기다린다(2026-11-09부터 CLI 실행 상태가 1차 근거, <code>followup</code> 장부는 상태 미보고 CLI의 폴백). 같은 날 2단계부터 게이트는 입력을 닫을 시점만 정하고, 스트림은 SDK가 CLI 실행 종료를 기다려 닫는다. SDK 0.2.127+ 전제.</li>
-      <li><strong>내장 설치 명령(<code>workbench.extensions.installExtension</code>)은 파일 <code>Uri</code>를 주면 네트워크 없이 동작한다</strong> — ❌ 거짓(2026-08-27 폐쇄망 실사고). 파일을 줘도 확장 갤러리에 붙어 거부된다 → CLI 폴백(ADR-0008).</li>
-      <li><strong><code>AGENT_CWD</code>를 세션별로 쪼갠다</strong>(<code>[L-3]</code>) — ❌ 전제가 틀렸다. SDK는 cwd에 아무것도 쓰지 않으며, 쪼개니 접속 1회당 <code>projects/</code> 디렉토리가 영구히 하나씩 생겼다 → 고정 경로로 복귀.</li>
-      <li><strong>cwd에는 아무것도 쌓이지 않는다</strong>(<code>[L-4]</code> 정정) — CLI가 큰 도구 결과를 <code>tool-results/</code>에 spool하고 <strong>그 서버 경로를 모델에게 노출</strong>한다 → 위임 우회 + 회수 대상.</li>
-      <li><strong>트랜스크립트 jsonl 레코드 포맷</strong> — 실제 파일로 확인(2026-07-30). 서브에이전트 <em>레이아웃</em>은 여전히 열려 있다.</li>
+      <li><strong>"터미널 <code>ResultMessage</code> 이후에는 서브에이전트를 기다리지 않는다"</strong> — 옛 SDK의 동작이었다(첫 result에서 stdin을 닫았다). SDK 0.2.127+는 in-flight 태스크가 없을 때까지 stdin을 열어 두고, 완료는 <code>task_notification</code>으로 모델을 다시 깨운다(실측 2026-09-16). 그래서 <code>_end_gate</code>가 서브에이전트와 후속 답변을 기다린다. 첫 ResultMessage에서 프로세스를 닫는 방향으로 되돌리면 "완료 알림을 영원히 기다림"이 재발한다.</li>
+      <li><strong>"내장 설치 명령은 파일 <code>Uri</code>를 주면 네트워크 없이 동작한다"</strong> — 거짓이다(2026-08-27 폐쇄망 실사고). 파일을 줘도 확장 갤러리에 붙어 거부된다. 대응은 CLI 폴백이다(ADR-0008).</li>
+      <li><strong>"<code>AGENT_CWD</code>를 세션별로 쪼개야 한다"</strong>(<code>[L-3]</code>) — 틀렸다. SDK는 cwd에 아무것도 쓰지 않고, 쪼개면 접속마다 <code>projects/</code> 디렉토리가 영구히 생긴다. 고정 경로로 되돌렸다.</li>
+      <li><strong>"cwd 쪽에는 아무것도 쌓이지 않는다"</strong>(<code>[L-4]</code>) — 부분적으로 틀렸다. CLI가 큰 도구 결과를 <code>tool-results/</code>에 spool하고 그 서버 경로를 모델에게 노출한다. 그 경우만 위임을 우회해 서버에서 읽고 회수한다.</li>
+      <li><strong>트랜스크립트 jsonl 레코드 포맷</strong> — 실제 파일로 확인했다(2026-07-30). 서브에이전트 레이아웃은 아직 열려 있다.</li>
     </ul>
   </section>
 
@@ -649,8 +667,8 @@
     <ul class="plain">
       <li>Plan Mode · 리뷰 파이프라인(<code>finding_added</code> 등) 재도입 여부.</li>
       <li>subagents 활용 범위.</li>
-      <li><s>skills 레지스트리 위치(서버 디렉토리 vs 원격 배포).</s> → <strong>해소(2026-10-11, ADR-0014)</strong>: 운영자 기본 스킬은 서버 폴더(<code>DEEPASSIST_SKILLS_DIR</code>) · <code>plugins</code>로 스킬 턴에만 · 진입점은 채팅의 <code>/</code> 하나. 1단계 클라 v1.0.38, 내 스킬(2단계 — PC 원본 · <code>skills_sync</code> · 연결 단위 세션 사본)은 v1.1.0(<a href="skills-ui.html">skills-ui.html</a>).</li>
       <li>멀티유저 동시성 · vLLM 큐잉 정책.</li>
+      <li>(해소, ADR-0014) skills 레지스트리 위치 — 운영자 기본 스킬은 서버 폴더(<code>DEEPASSIST_SKILLS_DIR</code>)에 두고 스킬 턴에만 <code>plugins</code>로 싣는다. 진입점은 채팅의 <code>/</code> 하나다. 내 스킬은 PC가 원본이고 접속마다 <code>skills_sync</code>한다(<a href="skills-ui.html">skills-ui.html</a>).</li>
     </ul>
   </section>
 

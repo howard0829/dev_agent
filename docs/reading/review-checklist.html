@@ -75,7 +75,7 @@
   </div>
 </div>
 
-<h2>2. 서버 코드 변경 시의 invariant 4개</h2>
+<h2>2. 서버 코드 변경 시의 invariant</h2>
 
 <p>루트 <code>CLAUDE.md</code>의 “서버 코드 불변식”(invariant)을 리뷰 질문으로 다시 쓴 것이다.
 서버 파일(<code>deepassist/**.py</code>)이 바뀌면 매번 확인한다.</p>
@@ -83,6 +83,9 @@
 <table>
 <thead><tr><th>invariant</th><th>검토 질문</th><th>코드상의 확인 사항</th></tr></thead>
 <tbody>
+<tr><td><b>클라 OS를 가정하지 않음</b></td>
+    <td>“Windows 경로와 Linux 경로가 함께 와도 동작합니까?”</td>
+    <td>서버가 클라 경로를 파싱·정규화하지 않고 불투명 라벨로 위임하는가. 셸 감지와 위험 명령 차단은 클라 tool-executor 몫이다</td></tr>
 <tr><td><b>event loop 차단 금지</b></td>
     <td>“이 작업이 오래 걸리면 다른 사용자의 처리도 함께 멈추지 않습니까?”</td>
     <td>파일 읽기, 디렉토리 순회, 네트워크 호출 앞에 <code>await asyncio.to_thread(...)</code>가 있는가.
@@ -105,8 +108,8 @@
 <div class="box warn">
   <b>테스트로 검출되지 않는 다중 사용자 문제</b>
   <p><code>CLAUDE.md</code>는 이렇게 적는다. “다중 클라 문제는 단일 클라 테스트를 100% 통과한다.”</p>
-  <p>이 항목은 리뷰에서만 잡힌다. 리뷰어는 테스트 통과가
-  위 네 invariant의 근거가 되지 못한다는 점을 지적해야 한다.</p>
+  <p>이 항목은 리뷰나 실측(루프 tick 지연 측정, 여러 클라이언트 동시 접속)으로만 잡힌다. 리뷰어는 단일 클라이언트 테스트 통과가
+  위 invariant의 근거가 되지 못한다는 점을 지적해야 한다.</p>
 </div>
 
 <div class="box warn">
@@ -139,6 +142,8 @@
   <li>“turn 단위 상태를 추가했다면 <code>begin_turn</code>에서 비울지 말지를 근거를 들어 답할 수 있습니까?”</li>
   <li>“SDK가 주는 데이터의 내부 구조에 직접 접근하지 않았습니까? <code>getattr</code>와 이름 비교로 방어했습니까?”(3편)</li>
   <li>“SDK가 이미 하는 일을 다시 구현한 것은 아닙니까?” DeepAssist의 역할은 옵션 조립과 흐름 제어 둘뿐이다</li>
+  <li>“종료 gate가 풀렸다고 CLI를 끊지 않았습니까?” gate는 입력을 닫을 시점만 정하고, turn은 SDK가 스트림을 닫을 때 끝난다.
+      게이트 해제에 <code>aclose</code>를 쓰지 않는다(07편, <code>tools/harness/subagent_parallel.py --fault all</code>)</li>
   <li>“턴 단위로 세거나 안내를 주입하는 코드라면, 서브에이전트의 병렬 호출이 섞여도 맞습니까?”(2절의 공유 상태 box)</li>
   <li>“turn마다 달라지는 글을 <code>system_prompt</code>의 <code>append</code>에 넣지 않았습니까?” CLI는 이어가는 세션에서
       첫 turn의 시스템 프롬프트를 다시 쓰므로 그 글은 모델에 닿지 않는다. turn 단위 맥락은 UserPromptSubmit 훅으로 싣는다(3편 4절)</li>
@@ -242,10 +247,9 @@
 <ul>
   <li>“코드와 함께 갱신해야 하는 문서도 고쳤습니까?” <code>docs/observability/</code>, <code>memory/onboarding.html</code>, 이 <code>docs/reading/</code> 문서군은
       코드가 바뀌면 같은 커밋에서 고친다. 인용한 흐름이 바뀌었는데 문서가 이전 판정을 설명하면
-      다음 독자는 사실과 더 어긋난 문서를 읽는다. 종료 게이트 정정(커밋 65929d2, 2026-09-17)이 이 가이드에
-      반영된 것은 열흘 뒤인 2026-09-27(커밋 35965d8)이었다</li>
+      다음 독자는 사실과 더 어긋난 문서를 읽는다. 이 가이드에도 종료 gate 변경이 열흘 늦게 반영된 전례가 있다</li>
   <li>“문서에 줄 번호를 적지 않았습니까?” 이 저장소는 <code>file.py:123</code> 형식을 금지한다.
-      리팩터링 한 번에 모든 번호가 어긋난다. 코드 위치는 심볼 이름으로 가리킨다</li>
+      리팩터링 한 번에 모든 번호가 어긋나므로 코드 위치는 심볼 이름으로 가리킨다</li>
   <li>“되돌리기 어려운 결정이라면 ADR을 썼습니까? 기각한 대안도 적었습니까?”</li>
   <li>“장애를 고친 것이라면 <code>memory/trouble_shootings/</code>에 증상·원인·해결·교훈을 남겼습니까?”</li>
 </ul>

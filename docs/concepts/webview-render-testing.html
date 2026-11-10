@@ -89,12 +89,12 @@
 <header class="masthead">
   <span class="kick">Concepts · 개념 설명</span>
   <h1>VSCode를 켜지 않고 채팅 화면을 검증한다</h1>
-  <p class="lede">서버는 테스트가 274건인데 <b>클라 화면은 오랫동안 0건</b>이었다. "브라우저가 필요하니
-  어쩔 수 없다"고 여겨졌기 때문이다. 그런데 webview가 실제로 요구하는 것은 브라우저가 아니라
-  <b>DOM 하나</b>였다 — 그 사실을 깨닫는 순간 렌더 계약은 <code>npm test</code> 0.6초로 고정된다.</p>
+  <p class="lede">이 문서를 쓴 2026-08-16에 서버 테스트는 274건이었고 <b>클라 화면 테스트는 0건</b>이었다.
+  브라우저가 필요하다고 여겼기 때문이다. webview가 실제로 요구하는 것은 브라우저가 아니라 <b>DOM 하나</b>이므로,
+  렌더 계약은 VSCode 없이 <code>npm test</code>로 고정할 수 있다.</p>
   <div class="meta">
     <span class="tag">작성 <b>2026-08-16</b></span>
-    <span class="tag">갱신 <b>2026-10-11 · d328a50+</b></span>
+    <span class="tag">갱신 <b>2026-11-10 · c14a77a</b></span>
     <span class="tag">대상 <b>클라 화면을 고치려는 사람</b></span>
     <span class="tag">코드 <b>deepassist-vscode/test/</b></span>
     <span class="tag">실행 <b>npm test</b></span>
@@ -278,7 +278,7 @@ h.send('tool_call_update', { call_id: 'tc1', tool_name: 'Read', arguments: {}, o
 h.send('agent_text',       { text: '확인했습니다', block_id: 2, delta: false, channel: 'answer' });
 
 const kinds = h.$$('.agent-timeline &gt; *').map((el) =&gt; el.className.split(' ')[0]);
-assert.deepStrictEqual(kinds, ['agent-seg', 'tool-card', 'agent-seg']);</code></pre>
+assert.deepStrictEqual(kinds, ['agent-seg', 'tool-card', 'agent-seg'], …);</code></pre>
 
 <p><b>단언이 "무엇이 어떤 순서로"인 것</b>에 주목할 것. 텍스트 내용이 아니라 <b>구조</b>를 본다 —
 문구가 바뀌어도 깨지지 않고, 배치가 깨지면 반드시 잡힌다.</p>
@@ -292,9 +292,9 @@ assert.strictEqual(h.$$('.agent-seg').length, 2);
 
 // call_id 없는 완료 → 인라인 카드가 아니라 종전 expander 경로로 강등
 h.send('tool_call_update', { tool_name: 'Read', arguments: {}, … });
-assert.strictEqual(h.$$('.tool-card').length, 0);
+assert.strictEqual(h.$$('.tool-card').length, 0, …);
 h.send('agent_complete', { response: '끝', modified_files: [], diffs: {} });
-assert.ok(h.$('.tool-calls-expander'));</code></pre>
+assert.ok(h.$('.tool-calls-expander'), …);</code></pre>
 
 <div class="note box">
   <p><b>이 케이스가 특히 값어치 있다.</b> 서버와 클라는 <b>따로 배포된다</b> — 서버를 롤백했는데 클라가
@@ -364,13 +364,23 @@ assert.ok(h.$('.tool-calls-expander'));</code></pre>
   <code>window.setTimeout</code>을 갈아끼우면 예약을 통째로 붙잡아 테스트가 직접 돌릴 수 있다
   — 실제 1초를 기다리지 않으므로 흔들리지 않고, 발화하지 않은 tick이 테스트 프로세스를
   붙잡지도 않는다(그 증상도 실제로 겪었다).</p>
-  <pre><code>const queued = [];
-h.window.setTimeout = (fn) =&gt; { queued.push(fn); return queued.length; };
-h.send('approval_request', { ... });          // ← 여기서 tick이 예약된다
+  <pre><code>function captureTimers(h) {
+    const real = h.window.setTimeout;
+    const queued = [];
+    h.window.setTimeout = (fn) =&gt; { queued.push(fn); return queued.length; };
+    return {
+        flush() { queued.splice(0).forEach((fn) =&gt; fn()); },
+        pending() { return queued.length; },
+        restore() { h.window.setTimeout = real; },
+    };
+}
+…
+const timers = captureTimers(h);
+h.send('approval_request', { request_id: 'a1', …, timeout_seconds: 120 });   // ← 여기서 tick이 예약된다
 h.send('connection_state', { connected: false });
-queued.splice(0).forEach((fn) =&gt; fn());       // ← 끊김 시점에 남아 있던 예약을 발화
-assert.match(countdown.textContent, /무효/);  // 덮이지 않았는가
-assert.equal(queued.length, 0);               // 잠긴 카드가 다시 예약하지 않았는가</code></pre>
+timers.flush();                                   // ← 끊김 시점에 남아 있던 예약을 발화
+assert.match(h.$('.approval-countdown').textContent, /무효/, …);   // 덮이지 않았는가
+assert.equal(timers.pending(), 0, …);            // 잠긴 카드가 다시 예약하지 않았는가</code></pre>
   <p>⚠ <b>반대 방향도 함께 고정한다</b> — 살아 있는 카드에서 <b>정상 갱신되고 다시 예약되는지</b>를
   같이 단언해야, 종료 조건을 앞으로 옮긴 것이 카운트다운을 통째로 죽이는 과잉 수정과 구분된다.
   실제로 그 과잉 수정을 만들어 이 테스트가 실패하는 것까지 확인했다(§6).</p>
@@ -378,7 +388,7 @@ assert.equal(queued.length, 0);               // 잠긴 카드가 다시 예약�
 
 <div class="ok box">
   <p><b>렌더를 바꿀 때의 순서</b> — 먼저 <code>npm test</code>로 기존 계약이 통과하는지 보고, 바꾼 뒤
-  다시 돌리고, <b>새로 만든 계약은 음성 대조까지</b> 한다. 0.6초면 끝난다.</p>
+  다시 돌리고, <b>새로 만든 계약은 음성 대조까지</b> 한다. 클라 테스트 전체(41개 파일)는 개발 박스에서 20초 안팎이다(2026-11-10).</p>
 </div>
 
 <h2 id="code">9. 코드 색인</h2>
@@ -391,7 +401,7 @@ assert.equal(queued.length, 0);               // 잠긴 카드가 다시 예약�
     <tr><td>마크다운 본문 스타일 계약 9건</td><td><code>deepassist-vscode/test/markdown-surface.test.js</code></td></tr>
     <tr><td>sanitize 계약 5건</td><td><code>deepassist-vscode/test/markdown-sanitize.test.js</code></td></tr>
     <tr><td>끊김 계약 9건</td><td><code>deepassist-vscode/test/chat-disconnect.test.js</code> <span class="muted">(예약된 타이머를 직접 발화 — §8)</span></td></tr>
-    <tr><td>실행 중 표시 계약 12건</td><td><code>deepassist-vscode/test/turn-status.test.js</code> <span class="muted">(<code>TurnStatus</code> · 입력창 위 상태 줄 · 턴 끝 줄 — v1.2.6)</span></td></tr>
+    <tr><td>실행 중 표시 계약 15건</td><td><code>deepassist-vscode/test/turn-status.test.js</code> <span class="muted">(<code>TurnStatus</code> · 입력창 위 상태 줄 · 턴 끝 줄 — v1.2.6)</span></td></tr>
     <tr><td>진행 표시 애니메이션 계약 6건</td><td><code>deepassist-vscode/test/progress-render.test.js</code> <span class="muted">(<code>progress.js</code>를 실물로 띄우는 <b>별도 하네스</b> — 아래 참조)</span></td></tr>
     <tr><td>실행</td><td><code>npm test</code> → <code>node --test "test/*.test.js"</code> <span class="muted">(따옴표 필수 — 셸이 먼저 확장하면 Node가 glob을 못 본다. 디렉토리를 넘기면 Node 21+에서 <b>0건 실행</b>되고 화면에는 "1건 실패"로 보인다)</span></td></tr>
     <tr><td>검증 대상 실물</td><td><code>webview/chat/index.html</code> · <code>webview/chat/main.js</code></td></tr>

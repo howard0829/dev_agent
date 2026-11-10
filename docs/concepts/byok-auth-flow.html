@@ -94,7 +94,7 @@
   이 문서의 중심이다.</p>
   <div class="meta">
     <span class="tag">작성 <b>2026-08-02</b></span>
-    <span class="tag">갱신 <b>2026-10-11 · d328a50+</b></span>
+    <span class="tag">갱신 <b>2026-11-09</b></span>
     <span class="tag">대상 <b>이 리포를 처음 읽는 사람</b></span>
     <span class="tag">관련 <b>ADR-0002</b></span>
   </div>
@@ -125,8 +125,7 @@
 
 <h2 id="doors">1. 문이 두 개다</h2>
 
-<p>요청 하나가 <b>서로 다른 두 개의 인증</b>을 통과해야 한다. 이 사실 하나만 잡고 있으면 나머지는
-따라온다.</p>
+<p>요청 하나가 <b>서로 다른 두 개의 인증</b>을 통과해야 한다. 이 문서의 나머지는 이 사실에서 따라 나온다.</p>
 
 <pre class="diagram"><code>DeepAssist 서버  ──①──▶  LiteLLM (프록시)  ──②──▶  api.openai.com (벤더)
                   문 1                        문 2
@@ -140,8 +139,8 @@
 </table>
 
 <p><b>출입증으로 결제할 수 없고, 신용카드로 로비를 통과할 수 없다.</b> 두 자격증명은 성격도
-소유자도 다르다. 그런데 예전에는 이 둘을 넣을 <b>주머니(헤더)가 하나뿐</b>이었다 — 이 문서가
-설명하는 설계는 결국 <b>주머니를 두 개로 나눈 것</b>이다.</p>
+소유자도 다르다. 이전에는 이 둘을 넣을 <b>주머니(헤더)가 하나뿐</b>이었다. 이 문서가
+설명하는 설계는 <b>주머니를 두 개로 나눈 것</b>이다.</p>
 
 <h2 id="headers">2. HTTP 헤더 기초 — 요청 봉투에 붙는 라벨</h2>
 
@@ -198,26 +197,38 @@ Claude Code CLI (별도 프로세스)   ← 실제로 HTTP를 쏘는 주체
   <tr><td><code>ANTHROPIC_CUSTOM_HEADERS="이름: 값"</code></td><td>그 줄을 <b>헤더로 그대로 추가</b></td></tr>
 </table>
 
-<p>핵심은 <b>셋이 각각 다른 헤더로 나간다</b>는 것뿐이다. 같은 값을 두 헤더에 넣을 수도, 서로 다른
-값을 각각 넣을 수도 있다. 그 선택을 하는 곳이 <code>deepassist/llm/env.py</code>의
-<code>build_agent_env()</code>다.</p>
+<p>셋은 각각 다른 헤더로 나간다. 같은 값을 두 헤더에 넣을 수도, 서로 다른 값을 각각 넣을 수도 있다.
+그 선택을 하는 곳이 <code>deepassist/llm/env.py</code>의 <code>build_agent_env()</code>다.</p>
 
-<pre><code># llm/env.py        (byok 분기)
+<pre><code># llm/env.py · build_agent_env (발췌 — MissingCredential 판정 뒤)
+env["ANTHROPIC_BASE_URL"] = spec.base_url
+env["ANTHROPIC_MODEL"] = target.model
+env["ANTHROPIC_SMALL_FAST_MODEL"] = spec.small_model
+env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = spec.disable_nonessential
+env["ENABLE_TOOL_SEARCH"] = "false"
+env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
+
 if spec.mode == AUTH_MODE_BYOK:
-    env["ANTHROPIC_CUSTOM_HEADERS"] = f"x-litellm-api-key: {spec.litellm_key}"
-    env["ANTHROPIC_AUTH_TOKEN"] = spec.litellm_key     # ⚠ 지울 수 없다 — 게이트웨이 키로 명시
+    env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"   # x-litellm-api-key
+    env["ANTHROPIC_AUTH_TOKEN"] = spec.litellm_key     # 지우지 않고 게이트웨이 키로 정한다
     if needs_key:
         env["ANTHROPIC_API_KEY"] = target.api_key      # 사용자 키
     else:
-        env["ANTHROPIC_API_KEY"] = spec.litellm_key    # vLLM — 사용자 키 대신 게이트웨이 키</code></pre>
+        env["ANTHROPIC_API_KEY"] = spec.litellm_key    # vLLM — 사용자 키 대신 게이트웨이 키
+else:
+    env["ANTHROPIC_AUTH_TOKEN"] = spec.litellm_key
+    env["ANTHROPIC_API_KEY"] = spec.litellm_key
+    env["ANTHROPIC_CUSTOM_HEADERS"] = ""</code></pre>
+
+<p>인증과 무관한 두 항목도 언제나 싣는다. <code>ENABLE_TOOL_SEARCH=false</code>는 CLI의 MCP 도구 지연 로딩을 끄고,
+<code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code>은 CLI 실행 상태를 호출자 스트림에 내게 한다.
+근거는 <a href="../reading/walkthrough-4-config.html">읽기 가이드 06편</a> 5절과 <code>deepassist/CLAUDE.md</code> ⑤에 있다.</p>
 
 <div class="risk box">
-  <p><b>2026-10-11 정정 — 두 키는 지우지 않고 값을 정한다.</b> 예전 코드는
-  <code>ANTHROPIC_AUTH_TOKEN</code>(byok)과 vLLM의 <code>ANTHROPIC_API_KEY</code>를 <code>pop</code>했다.
-  그러나 SDK는 자식 env를 <code>{**os.environ, **options.env}</code>로 합치므로, <code>pop</code>한 키는
-  <code>main.py</code>가 <code>os.environ.setdefault</code>로 심은 게이트웨이 키로 되살아났다 — 실제로는
-  언제나 그 값이 실렸다. 둘 다 비우면 CLI가 <code>Not logged in</code>으로 요청을 거절한다(CLI 2.1.x ·
-  SDK 0.2.165 실측). 그래서 운영에서 실제로 나가던 값을 명시한다. <code>Authorization</code>과
+  <p><b>두 키는 지우지 않고 값을 정한다.</b> SDK는 자식 env를 <code>{**os.environ, **options.env}</code>로 합친다.
+  그래서 <code>options.env</code>에서 <code>pop</code>한 키는 <code>main.py</code>가 <code>os.environ.setdefault</code>로 심은
+  게이트웨이 키로 되살아난다. 이전 코드의 <code>pop</code>은 그래서 효과가 없었다. 둘 다 비우면 CLI가 <code>Not logged in</code>으로
+  요청을 거절한다(CLI 2.1.x · SDK 0.2.165 실측). 그래서 운영에서 실제로 나가던 값을 명시한다. <code>Authorization</code>과
   <code>x-litellm-api-key</code>가 같은 게이트웨이 키라 프록시 인증이 갈리지 않는다.</p>
 </div>
 
@@ -229,7 +240,7 @@ if spec.mode == AUTH_MODE_BYOK:
 
 <h2 id="litellm">4. LiteLLM 안에서 벌어지는 일 — 소비 vs 전달</h2>
 
-<p>LiteLLM이 헤더를 어떻게 처리하는지가 이 설계의 심장이다. 헤더의 운명은 둘 중 하나다.</p>
+<p>이 설계는 LiteLLM이 헤더를 처리하는 방식에 기댄다. 헤더는 둘 중 하나로 처리된다.</p>
 
 <ul>
   <li><b>소비(consume)</b> — LiteLLM이 읽고 <b>거기서 끝</b>. 업스트림으로 보내지 않는다.</li>
@@ -238,7 +249,7 @@ if spec.mode == AUTH_MODE_BYOK:
 
 <pre class="diagram"><code>        들어온 헤더                     LiteLLM의 처리            업스트림으로
 ──────────────────────────────────────────────────────────────────────────────
-Authorization: Bearer sk-proxy    →   프록시 인증에 소비       ❌ 절대 전달 안 함
+Authorization: Bearer sk-proxy    →   프록시 인증에 소비       ❌ 전달 안 함    
 x-litellm-api-key: sk-proxy       →   프록시 인증에 소비       ❌ 전달 안 함
 x-api-key: sk-user                →   벤더 자격증명으로 인식   ✅ 전달 (옵션 켤 때만)
 </code></pre>
@@ -275,7 +286,7 @@ x-api-key: sk-user                →   벤더 자격증명으로 인식   ✅ �
 <div class="risk box">
   <p><b>한 문장으로:</b> 하나의 헤더가 "프록시에게 나를 증명하는 일"과 "벤더에게 사용자를
   증명하는 일"을 동시에 할 수 없었다. <b>코드 실수가 아니라 구조적 불가능</b>이었고, 그래서
-  서버에서 키를 읽어 넣는 것만으로는 절대 해결되지 않았다.</p>
+  서버에서 키를 읽어 넣는 것만으로는 해결되지 않았다.</p>
 </div>
 
 <h2 id="compare">6. legacy vs byok — 실제 요청을 나란히</h2>
@@ -296,7 +307,7 @@ Authorization: Bearer sk-OWNER-KEY     ← config.yaml에 적힌 소유자 키</
 POST /v1/messages
 x-litellm-api-key: sk-proxy-abc        ← 프록시 인증 (여기로 옮겼다)
 x-api-key: sk-USER-홍길동               ← 홍길동 개인 키
-Authorization: Bearer sk-proxy-abc     ← 같은 게이트웨이 키(지울 수 없다 — §3 정정)
+Authorization: Bearer sk-proxy-abc     ← 같은 게이트웨이 키(지울 수 없다 — §3)
 
 # ② LiteLLM → OpenAI
 Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔다</code></pre>
@@ -319,7 +330,7 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
   <h3>"vLLM에는 왜 사용자 키를 안 보내나?"</h3>
   <p>단순화가 아니라 <b>누출 방지</b>다. 전달 옵션이 켜진 상태에서 vLLM 요청에 OpenAI 키를 실으면,
   <b>사내 폐쇄망 엔드포인트로 외부 벤더 자격증명이 흘러간다.</b> vLLM은 사용자별 예산 개념도 없어
-  실을 이유 자체가 없다. 다만 <code>ANTHROPIC_API_KEY</code> 자리는 비울 수 없어(§3 정정) 서버 소유
+  실을 이유 자체가 없다. 다만 <code>ANTHROPIC_API_KEY</code> 자리는 비울 수 없어(§3) 서버 소유
   게이트웨이 키로 채운다 — 벤더 자격증명이 아니다.</p>
   <p>판단 근거는 <code>Capabilities.needs_api_key</code> <b>하나</b>이며, 같은 값이 설정 패널의
   API Key 입력란 표시 여부도 결정한다(ADR-0003). 두 판단이 갈라지면 그것이 곧 사고다.</p>
@@ -387,7 +398,7 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
   <tr><td><code>ANTHROPIC_AUTH_TOKEN</code>·<code>ANTHROPIC_API_KEY</code>를 <code>pop</code>으로 지움</td>
       <td>부모 <code>os.environ</code> 값으로 되살아나 <b>코드가 말하는 것과 다른 값</b>이 실린다.
           둘 다 비면 CLI가 <code>Not logged in</code>으로 거절한다 → <code>env.py</code>가 지우지 않고
-          <b>값을 명시</b>하는 이유(2026-10-11)</td></tr>
+          <b>값을 명시</b>하는 이유</td></tr>
   <tr><td>vLLM인데 <code>ANTHROPIC_API_KEY</code>에 사용자 키를 실음</td>
       <td>사내 폐쇄망 엔드포인트로 <b>외부 벤더 키 유출</b> — 그 자리는 게이트웨이 키로 채운다</td></tr>
   <tr><td>사용자가 설정 패널에 키를 입력하지 않음</td>
@@ -409,7 +420,7 @@ Authorization: Bearer sk-USER-홍길동    ← ①의 x-api-key 값이 넘어왔
   <tr><td>헤더 확정 <b>(SSOT)</b></td><td><code>deepassist/llm/env.py</code> <code>build_agent_env()</code></td></tr>
   <tr><td>SDK 주입</td><td><code>deepassist/orchestrator.py</code> <code>options.env</code></td></tr>
   <tr><td>모드 해석</td><td><code>deepassist/config.py</code> <code>_auth_mode()</code> · 기본값 <code>byok</code></td></tr>
-  <tr><td>회귀 방어</td><td><code>tests/test_agent_env.py</code> — 누출 방지·기본 모드 고정</td></tr>
+  <tr><td>회귀 방어</td><td><code>tests/test_agent_env.py</code> — 누출 방지·기본 모드 고정 · <code>tests/test_tool_search_off.py</code> · <code>tests/test_cli_session_state.py</code></td></tr>
 </table>
 
 <div class="warn box">

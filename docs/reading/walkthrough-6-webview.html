@@ -78,14 +78,18 @@
         }
         if (msg.type === 'skills_sync_result') this.lastSkillsResult = msg;
         this.buffer.record(msg);                       // ① 먼저 적어 둔다
+        …                                              // 요청 카드인데 열린 화면이 없으면 탭을 연다(onNeedSurface)
         this._broadcast(msg);                          // ② 준비된 화면에 보낸다(없으면 아무 일도 없다)
         …                                              // session_init이면 connection_state를 다시 보낸다
     }
 
     private _onWebviewReady(webview: vscode.Webview): void {
+        this.ready.delete(webview);                    // 같은 화면이 ready를 또 보내도 처음부터
         this._syncSnapshotTo(webview);                 // 지금 상태(session_init · 내 스킬 결과 · 첨부)
         webview.postMessage({ type: 'transcript_replay', payload: this.buffer.snapshot() });
-        webview.postMessage({ type: 'connection_state', payload: this._connectionPayload() });   // (연결 정보가 있을 때)
+        if (this.lastConnectionInfo) {
+            webview.postMessage({ type: 'connection_state' as any, payload: this._connectionPayload() });
+        }
         …                                              // 이어가기 제안 · 입력 기록 · 예약된 포커스
         this.ready.add(webview);                       // 여기서부터 실시간
     }
@@ -126,12 +130,9 @@
   </div>
   <div class="box risk">
     <b>기존 구현: 누적한 메시지의 1회 전송 (2026-09-27, 클라이언트 v1.0.28에서 교체)</b>
-    <p>기존 코드는 webview가 없는 동안 도착한 메시지를 <code>pendingMessages</code> 목록에 쌓았다가
-    첫 webview가 준비된 시점에 한 번만 보냈다. 그 뒤로는 webview가 없는 동안 온 메시지가
-    쌓이기만 하고 전달되지 않았다.</p>
-    <p>이 결함이 드러나지 않았던 이유는 채팅이 사이드바에 있었기 때문이다. 사이드바 webview는 숨겨진 상태에서도 유지되므로
-    webview가 없는 시점은 기동 직후 한 번뿐이었다. 채팅을 에디터 탭으로 옮긴 뒤에는 탭을 닫을 때마다
-    그 시점이 생겼다. 전제가 바뀌면 잠재한 결함이 드러난다.</p>
+    <p>이전에는 webview가 없는 동안 온 메시지를 <code>pendingMessages</code>에 쌓아 첫 webview에 한 번만 보냈다.
+    채팅이 숨겨져도 유지되는 사이드바에 있던 동안에는 webview가 없는 시점이 기동 직후뿐이라 드러나지 않았고,
+    에디터 탭으로 옮긴 뒤 탭을 닫을 때마다 메시지가 전달되지 않았다. 전제가 바뀌면 잠재한 결함이 드러난다.</p>
   </div>
 </div>
 
@@ -140,6 +141,7 @@
 <div class="step">
   <span class="where">deepassist-vscode/src/util/webview-html.ts <span class="sym">· loadWebviewHtml</span></span>
 <pre><code>export function loadWebviewHtml(opts: WebviewHtmlOptions): string {
+    const { htmlPath, webview, extensionUri, resources } = opts;
     const raw = fs.readFileSync(htmlPath.fsPath, 'utf8');
     const nonce = generateNonce();
 
@@ -198,7 +200,9 @@
 <div class="step">
   <span class="where">deepassist-vscode/webview/shared/markdown.js <span class="sym">· render</span></span>
 <pre><code>function render(text) {
-    let html = marked.parse(String(text));            // ① 마크다운 → HTML
+    …
+    html = … marked.parse(String(text)) …;           // ① 마크다운 → HTML(실패하면 escapeHtml)
+    …
     return DOMPurify.sanitize(html, {                 // ② 위험한 것을 잘라낸다
         ALLOWED_TAGS: [
             'p', 'br', 'strong', 'em', 'del', 'ul', 'ol', 'li',
@@ -225,8 +229,11 @@
     <code>input</code>을 whitelist에 넣을 수밖에 없었다. 그러면 앞에서 예시한 위조 비밀번호 입력창이 sanitizer를 통과한다.</p>
     <pre><code>DOMPurify.addHook('uponSanitizeElement', (node, data) =&gt; {
     if (data.tagName !== 'input') return;
-    const type = (node.getAttribute('type') || '').trim().toLowerCase();
-    if (type !== 'checkbox') { node.remove(); return; }   // 체크박스가 아니면 삭제
+    const type = (node.getAttribute && node.getAttribute('type') || '').trim().toLowerCase();
+    if (type !== 'checkbox') {                            // 체크박스가 아니면 삭제
+        node.remove();
+        return;
+    }
     node.setAttribute('disabled', '');                    // 체크박스도 항상 비활성
 });</code></pre>
     <p>검사를 하나 더 둔 이유이다. 체크박스가 아닌 입력 요소는 지우고, 체크박스는 항상 비활성으로 둔다.
@@ -285,7 +292,9 @@ webview가 이를 잘못 다루면 앞서 보인 내용이 사라진다.</p>
   <pre><code>const nearBottom = isReasoning
     && (body.scrollHeight - body.scrollTop - body.clientHeight) &lt; 32;
 …
-if (isReasoning) followReasoningTail(body, nearBottom);</code></pre>
+if (isReasoning) {
+    followReasoningTail(body, nearBottom);
+} …</code></pre>
   <p>reasoning 내용은 계속 아래로 늘어난다. 사용자가 위로 스크롤하여 읽고 있으면 표시 위치가 따라가지 않는다.
   하단 근처에 있었는지는 내용을 갱신하기 전에 재야 한다.
   갱신한 뒤에는 높이가 이미 늘어나 판정이 어긋난다.</p>
@@ -308,8 +317,9 @@ if (isReasoning) followReasoningTail(body, nearBottom);</code></pre>
 }
 
 function handleToolCallEnd(payload) {
-    const card = chatMessages.querySelector(
-        `.tool-card[data-call-id="${CSS.escape(String(payload.call_id))}"]`);
+    const callId = payload && payload.call_id;
+    if (!callId) return false;
+    const card = chatMessages.querySelector(`.tool-card[data-call-id="${CSS.escape(String(callId))}"]`);
     if (!card) return false;                        // 시작을 못 본 경우 → 구 경로로
     const ok = payload.ok !== false;
     card.classList.remove('running');
@@ -361,7 +371,10 @@ if (response) {
     }
 }
 if (toolCallBuffer.length &gt; 0) el.appendChild(buildToolCallExpander(toolCallBuffer));
-if (payload.modified_files?.length &gt; 0) el.appendChild(buildModifiedFiles(…));
+if (payload.modified_files && payload.modified_files.length &gt; 0) {
+    …                                 // diffs: 서버 payload.diffs, 없으면 누적한 pendingDiffs
+    el.appendChild(buildModifiedFiles(payload.modified_files, diffs));
+}
 collapseReasoning();
 el.removeAttribute('id');
 appendTurnEnd(payload.stopped ? 'stopped' : (turnErrored ? 'error' : 'done'));   // 턴 끝 줄(7절)
@@ -383,8 +396,7 @@ restoreIdleState();                  // ← 입력창을 되살린다</code></pr
   <div class="box ok">
     <b>유휴 상태로 되돌리는 호출처가 네 곳뿐인 이유</b>
     <p><code>restoreIdleState</code>를 부르는 곳은 <code>handleAgentComplete</code>(정상 종료), <code>handleSessionInit</code>(새 세션 = 이전 턴 소멸),
-    <code>clearMessages</code>(새로고침), <code>markTurnInterrupted</code>(연결 끊김, 2026-08-27 추가)의 넷이다.
-    (주석은 한동안 “호출처는 셋뿐”이라고 적혀 있다가 2026-10-09에 넷으로 바로잡혔다.)</p>
+    <code>clearMessages</code>(새로고침), <code>markTurnInterrupted</code>(연결 끊김, 2026-08-27 추가)의 넷이다.</p>
     <p>넷 모두 “이 턴은 끝났다”가 확정된 시점이다. 특정 조건이 맞으면 되돌린다는 식의 추측은 없고, 확정된 신호에만 반응한다.
     이 함수는 멱등(idempotent)이므로 여러 번 불려도 무해하다(3편의 <code>finish_turn</code>과 같은 성질이다).</p>
     <p>되돌리는 대상은 전송·중지 버튼과 입력창, 스킬 칩(<code>skill-chip</code>)의 <code>locked</code> 표시, 그리고 입력창 위 상태 줄(<code>turnStatus.stop()</code>, 7절)이다.
@@ -405,6 +417,7 @@ wsClient.on('error', (msg) =&gt; {
 
 // main.js
 case 'error':
+    if (!msg.payload || msg.payload.code !== 'busy') turnErrored = true;   // 턴 끝 줄의 "오류로 종료"
     appendErrorCard(msg.payload || {});                    // "⚠️ 오류 (code)" 카드를 타임라인에
     break;</code></pre>
   <p>기존에는 확장이 toast 알림만 띄웠고 webview에는 <code>case 'error'</code> 자체가 없었다. turn이 오류로 끝나도
@@ -427,7 +440,6 @@ case 'error':
   <pre><code>case 'agent_text':
     handleAgentText(msg.payload);
     feedPanel(() =&gt; turnStatus.onText(msg.payload));     // 상태 줄 문구만 고친다(패널 render()가 아니다)
-    // 스트리밍 청크는 진행 패널 render()를 트리거하지 않음.
     if (msg.payload && msg.payload.is_final) {
         feedPanel(() =&gt; tracker.onAgentText(msg.payload));
     }
@@ -461,7 +473,6 @@ case 'error':
 <pre><code>case 'agent_activity':
     feedPanel((at) =&gt; agentsTracker.onActivity(msg.payload, at));   // 라이브 패널(실행 중인 것만)
     feedPanel(() =&gt; turnStatus.onAgentActivity(msg.payload));       // 상태 줄: 실행 중 서브에이전트 수
-    // 라이브 패널은 끝나면 항목을 지운다. 그러면 "무엇을 시켰고 얼마나 걸렸는지"가 …
     if (msg.payload && msg.payload.event === 'end') {
         appendSubagentSummary(msg.payload);                         // 대화에는 요약 줄로 남긴다
     }
@@ -483,9 +494,13 @@ case 'error':
   webview가 소멸하는 경우는 둘이고, 대응이 각각 다르다.</p>
   <p>첫째는 다른 탭 뒤로 숨겨지는 경우이다. 기본 설정에서 VSCode는 숨겨진 webview를 폐기하고 다시 보일 때 새로 만든다.
   이에 대해서는 숨겨진 상태에서도 상태를 유지하도록 옵션을 준다.</p>
-  <pre><code>vscode.window.createWebviewPanel(viewType, title, showOptions, {
-    retainContextWhenHidden: true,   // ← 숨겨도 상태 유지
-});</code></pre>
+  <pre><code>// chat-panel.ts — createWebviewPanel(…, this._panelOptions())
+private _panelOptions(): vscode.WebviewPanelOptions & vscode.WebviewOptions {
+    return {
+        ...this._webviewOptions(),
+        retainContextWhenHidden: true,   // ← 숨겨도 상태 유지
+    };
+}</code></pre>
   <p>둘째는 탭을 X 버튼으로 닫는 경우이다. 이는 막을 수 없고 webview는 실제로 소멸한다.
   transcript 사본을 webview 밖(확장 본체)에 두고, 다시 열린 webview에 넘기는 이유이다(1절).</p>
   <p>메모리 사용량은 다소 늘지만, 탭을 닫았을 때 대화가 사라지는 문제가 훨씬 크다.</p>

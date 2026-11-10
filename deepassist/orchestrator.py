@@ -107,10 +107,9 @@ async def _sdk_query(*, prompt, options, transport=None):
     finally:
         await inner.aclose()
 
-# [L-1] ResultMessage는 SDK 계약상 턴의 최종 메시지라 run()이 여기서 break한다. 아래는 알려진
-# 종료형 subtype — 예상 밖 subtype이 오면 조기종료 회귀 감시를 위해 경고만 남기고(제어흐름은
-# 그대로 break) 넘어간다. break를 subtype으로 게이팅하지 않는 이유: 비종료 subtype을 안 끊으면
-# a10ba9a가 고친 '턴 미종료 freeze'가 재발할 수 있어서다(§11).
+# [L-1] 알려진 종료형 ResultMessage subtype. 예상 밖 subtype이 와도 그 결과를 터미널로 다루고(`saw_result`) 경고만 남긴다 —
+# 조기 종료 회귀 감시용이다. 터미널 판정을 subtype으로 게이팅하지 않는 이유: 비종료 subtype을 터미널로 보지 않으면 a10ba9a가 고친
+# '턴 미종료 freeze'가 재발할 수 있다(§11). 터미널 뒤에도 run()은 끊지 않고 SDK가 스트림을 닫을 때까지 읽는다(`_SETTLE_STREAM_SECONDS` 머리말).
 _TERMINAL_RESULT_SUBTYPES = {"success", "error_max_turns", "error_during_execution"}
 
 # 프롬프트 본문에 "경로처럼 보이는 문자열"이 있는가 — `_augment_prompt`가 경로 확인 규칙을
@@ -137,7 +136,7 @@ _TEXT_PATH = re.compile(
 #   에서 `aclose()`하면 그 경로가 통째로 사라지고, 다음 턴의 `resume` 프로세스는 그 에이전트를
 #   "이전 세션에서 끝나지 못함"으로만 알아 모델이 "아직 실행 중, 알림을 기다린다"를 **영원히 반복**한다
 #   (TaskList/TaskOutput은 에이전트를 보지 못한다). 그래서 종료 게이트는 진행 중인 서브에이전트도
-#   기다린다 — `docs/concepts/subagent-spawn-vs-harvest.html` 정정 절.
+#   기다린다 — `docs/concepts/subagent-spawn-vs-harvest.html` §gate · §history(변천).
 # 아래 예산은 **무활동 창**이다(메인 스트림에 메시지가 올 때마다 연장, `_SUBAGENT_COLLECT_MAX_SECONDS`로
 # 클램프). 서브에이전트가 종료를 영영 보고하지 않는 병리적 경우에만 발동하는 안전망이다.
 _DRAIN_BUDGET_SECONDS = 1800.0   # 터미널 ResultMessage 이후 무활동 허용(초)
@@ -161,8 +160,10 @@ _CLI_RUNNING_IDLE_SECONDS = 600.0
 #   뒤 SDK가 무활동 `_SETTLE_STREAM_SECONDS` 동안 스트림을 닫지 않을 때(SDK 결함 안전망 — 값은 SDK 기본 run-end ceiling과 같다), 그리고
 #   **미종결 추가 지시의 무활동 상한**(`STEER_IDLE_SECONDS`, `steer_timeout`). 마지막 것이 입력 닫기로 끝나지 않는 이유: SDK는 입력 스트림에서
 #   메시지를 하나 쓸 때마다 실행을 다시 열고(`_reopen_run` · `_result_received=False`) 그 메시지의 result가 와야만 다시 끝낼 수 있다. CLI가
-#   추가 지시를 끝내 돌리지 않으면(결과 없이 `queued`에 머물거나 `discarded`) `idle`로도 끝나지 않아 입력만 닫으면 SDK ceiling(600s)까지
-#   붙잡힌다 — 그래서 이 경우만 종전처럼 180s에 끊는다(2026-11-09 리뷰 #1, SDK 0.2.174 `Query.stream_input`·`_on_session_state`).
+#   추가 지시를 결과 없이 `queued`에 둔 채 멈추면 `idle`로도 끝나지 않아 입력만 닫으면 SDK ceiling(600s)까지 붙잡힌다 — 그래서 미종결 추가
+#   지시가 있을 때만 종전처럼 180s에 끊는다(2026-11-09 리뷰 #1, SDK 0.2.174 `Query.stream_input`·`_on_session_state`). ⚠ 한계: CLI가 추가 지시를
+#   `discarded`로 끝내면 항목이 종결돼 게이트 사유 `steer`가 서지 않으므로 이 경로가 아니라 `settle_timeout`(600s)으로 끝난다. CLI가 `discarded`
+#   뒤 result나 `idle`을 내는지는 실측하지 않았다(미확인).
 #   ⚠ 턴이 **끝나는 시점**은 어느 입력 형태든 SDK가 정한다(문자열 프롬프트도 `wait_for_result_and_end_input`을 띄운다) — `idle`을 끝내 내지 않는
 #   CLI면 평범한 턴도 SDK ceiling까지 열린다. 그것은 SDK·CLI 고정의 대가이고, 아래 `_end_gate`의 "백그라운드 일이 있을 때만 상태를 본다"는
 #   **우리 게이트가 거기에 더 얹지 않는다**는 뜻일 뿐 SDK의 대기를 없애지 못한다.
