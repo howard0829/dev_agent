@@ -227,6 +227,8 @@ done 콜백에서 줄인다. 예외·끊김·중지로 끝나는 경로가 더 �
 - **오류 원문을 지우지 않는다.** `detail = f"{type(e).__name__}: {e}"`는 미분류일 때 유일한 단서다. 안내 문구는 덧붙인다.
 - **확정할 수 있는 원인만 사람 말로 바꾼다**(`_ERROR_HINTS`). substring 매칭이라 **순서가 우선순위**다. `tests/test_context_overflow.py`와
   `tests/test_stream_broken.py`가 서로를 삼키지 않는지 고정한다.
+- **HTTP 상태 코드는 맨 substring으로 넣지 않는다 — `_status(코드)`로 넣는다**(홀로 선 숫자만). 원문의 포트·토큰 수·id에 걸린다: 맨 "429"가 게이트웨이
+  주소 `127.0.0.1:42915`에 걸려 HTTP 500을 "요청 제한(429)"으로 안내했다(2026-11-10, `tests/test_error_status_codes.py`).
 - **표면은 채팅이다.** 토스트는 놓치면 끝이다. 클라 계약은 [`deepassist-vscode/CLAUDE.md`](../deepassist-vscode/CLAUDE.md) "오류는 대화에 남긴다"에 있다.
 - **CLI가 재시도하는 동안에도 알린다.** `system/api_retry`는 `_relay_api_retry`가 오류 상태별로 턴당 1회 `status_update`와 WARNING으로 낸다
   (`tests/test_api_retry_relay.py`). 재시도 횟수와 간격은 CLI 몫이라 바꾸지 않는다.

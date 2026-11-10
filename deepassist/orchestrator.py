@@ -293,7 +293,23 @@ def _resolve_target(session: Session):
 # ⚠ Claude Code는 업스트림 오류 **문구를 매칭해** 자동 재시도·기능 비활성을 수행한다.
 #   여기서 하는 것은 UI 안내를 덧붙이는 것뿐이고 SDK가 받는 응답 본문은 건드리지 않는다.
 #   그리고 예외 원문은 **지우지 않는다** — 분류가 틀렸을 때 유일한 진단 수단이다.
-_ERROR_HINTS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+# ⚠ **HTTP 상태 코드는 맨 substring으로 넣지 않는다 — `_status()`로 넣는다.** 오류 원문에는 숫자가 많다(게이트웨이 주소의 포트 ·
+#   토큰 수 · 요청 id · 소요 시간). 맨 "429"가 `127.0.0.1:42915`에 걸려 HTTP 500을 "요청 제한(429)"으로 안내했다(2026-11-10 실제
+#   VSCode 확인 중 — 같은 500이 포트 36393에서는 agent_error). 맨 "401"은 토큰 수 "140100"에 걸렸다(아래 순서 주석의 원인).
+def _status(code: int) -> "re.Pattern[str]":
+    """HTTP 상태 코드를 **홀로 선 숫자**로만 찾는 패턴 — 앞뒤에 글자·숫자가 붙거나 앞이 `.`·`:`·`/`·`-`(주소·포트·소수·id 조각)면 아니다.
+
+    맞는 것: "API Error: 429" · "Error code: 429 -" · "HTTP 401 unauthorized" · "status_code=401" · "(429)".
+    아닌 것: "127.0.0.1:42915" · "…:429" · "40100 tokens" · "req_9f404ab" · "1.429s".
+    """
+    return re.compile(rf"(?<![\w.:/-]){code}(?![\w.])")
+
+
+def _hint_matches(hint, lowered: str) -> bool:
+    return bool(hint.search(lowered)) if isinstance(hint, re.Pattern) else hint in lowered
+
+
+_ERROR_HINTS: tuple[tuple[str, tuple, str], ...] = (
     # ⚠ **맨 앞에 둔다.** 이건 LLM 응답 오류가 아니라 **SDK↔CLI 스트림 자체가 끊긴 것**이라
     #   아래 항목들과 성격이 다르고, 문구도 겹치지 않는다(예산·컨텍스트·401/404 어디에도
     #   걸리지 않는다). 2026-09-03 대규모 코드 리뷰 중 실제로 발생했고, 그때는 이 항목이
@@ -315,9 +331,9 @@ _ERROR_HINTS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("llm_budget_exceeded",
      ("insufficient_quota", "exceeded your current quota", "billing", "budget"),
      "예산·쿼터가 소진되었습니다 — 사용 중인 API Key의 잔액/한도를 확인하세요."),
-    # ⚠ **auth보다 앞에 둔다.** 아래 auth 항목은 맨 substring "401"에 걸리는데, 컨텍스트 초과
-    #   메시지에는 토큰 수가 그대로 실린다("… resulted in 140100 tokens …") — 뒤에 두면 숫자에
-    #   401이 우연히 섞인 순간 "API Key를 확인하세요"라는 **완전히 틀린 안내**가 나간다.
+    # auth보다 앞에 둔다. 종전에는 auth 항목의 맨 substring "401"이 컨텍스트 초과 메시지의 토큰 수("… resulted in 140100
+    #   tokens …")에 걸려 "API Key를 확인하세요"가 나갔고, 이 순서가 그 우회였다. 원인(맨 substring)은 `_status()`로 없앴다 —
+    #   순서는 더 구체적인 원인이 먼저라는 이유로 그대로 둔다.
     # 문구가 백엔드마다 다르므로 관측된 형태를 모두 싣는다: Anthropic 포맷("prompt is too
     # long")·OpenAI/vLLM("maximum context length"·"context_length_exceeded")·LiteLLM
     # (ContextWindowExceededError)·CLI 자체 판정("context window"·"input is too long for
@@ -330,15 +346,15 @@ _ERROR_HINTS: tuple[tuple[str, tuple[str, ...], str], ...] = (
      "비우고 다시 시도하세요. 같은 요청에서 반복되면 한 번에 읽는 범위를 좁히세요"
      "(read의 start_line/end_line · grep의 max_matches · glob의 limit)."),
     ("llm_auth_failed",
-     ("401", "unauthorized", "invalid api key", "invalid_api_key", "authentication_error"),
+     (_status(401), "unauthorized", "invalid api key", "invalid_api_key", "authentication_error"),
      "LLM 인증에 실패했습니다 — 설정 패널의 API Key를 확인하세요."),
     ("llm_rate_limited",
-     ("429", "rate limit", "rate_limit"),
+     (_status(429), "rate limit", "rate_limit"),
      "요청이 일시적으로 제한되었습니다(429) — 잠시 후 다시 시도하세요."),
     # CLI는 백엔드 404를 결과 텍스트로 바꿔 돌려준다(CLI 2.1.29x 원문: "There's an issue with the selected model
     # (claude-opus-5-5). It may not exist …", 2026-10-26). 괄호의 이름이 claude-…이면 실행 모델이 비어 CLI 기본값이 나간 것이다.
     ("llm_model_not_found",
-     ("404", "model not found", "does not exist", "issue with the selected model"),
+     (_status(404), "model not found", "does not exist", "issue with the selected model"),
      "모델을 찾을 수 없습니다 — LiteLLM의 model_name과 선택한 모델이 일치하는지 확인하세요. "
      "오류의 모델명이 claude-로 시작하면 실행 모델이 비어 CLI 기본 모델이 요청된 것입니다 — "
      "설정 패널에서 모델을 고르거나 서버 .env의 DEEPASSIST_MODEL을 채우세요."),
@@ -361,7 +377,7 @@ def _classify_error_text(text: str) -> tuple[str, str]:
     """
     lowered = text.lower()
     for code, hints, message in _ERROR_HINTS:
-        if any(hint in lowered for hint in hints):
+        if any(_hint_matches(hint, lowered) for hint in hints):
             return code, message
     return "agent_error", ""
 

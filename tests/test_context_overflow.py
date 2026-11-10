@@ -16,7 +16,8 @@
   · `format_usage` 호출을 요약에서 제거 → `test_summary_carries_token_numbers`
   · 캐시 토큰을 입력합에서 제외 → `test_cache_tokens_count_toward_context`
   · `_ERROR_HINTS`의 컨텍스트 항목 삭제 → `test_context_overflow_messages_classified`
-  · 컨텍스트 항목을 auth(맨 "401") **뒤로** 이동 → `test_token_count_containing_401_is_not_auth`
+  · auth 항목의 401을 맨 substring으로 되돌림 → `test_token_count_containing_401_is_not_auth`(2026-11-10까지는 "컨텍스트 항목을 auth 뒤로
+    이동"이 판별 조건이었다 — 지금은 `_status(401)`이 원인을 없애 순서와 무관하게 통과한다, `test_error_status_codes.py`)
   · 터미널 오류 결과의 error 프레임 삭제 → `test_failed_result_sends_error_frame`
 """
 
@@ -113,8 +114,8 @@ def test_context_overflow_messages_classified(text):
 def test_token_count_containing_401_is_not_auth():
     """토큰 수에 우연히 섞인 "401"이 인증 실패로 오분류되면 안 된다.
 
-    auth 항목은 맨 substring "401"에 걸린다 — 컨텍스트 항목을 그 뒤로 옮기면
-    "40100 tokens"가 "API Key를 확인하세요"라는 **완전히 틀린 안내**를 낸다.
+    종전 auth 항목은 맨 substring "401"에 걸려, 컨텍스트 항목이 그 뒤에 있으면 "40100 tokens"가 "API Key를 확인하세요"라는 **완전히 틀린 안내**를
+    냈다(순서로 막았다). 지금은 상태 코드를 홀로 선 숫자로만 찾는다(`orchestrator._status`).
     """
     code, _ = _classify_error_text(
         "This model's maximum context length is 32768 tokens. "
