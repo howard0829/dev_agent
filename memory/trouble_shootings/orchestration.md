@@ -89,7 +89,15 @@ CLI는 모르는 모델명에 대화 중간 `role: "system"` 메시지를 기본
 - `tests/test_agent_env.py` · `tests/test_cli_session_state.py` 새 3건 — 수정 전 코드에서 실패(음성 대조).
 - 회귀(최종 코드): `subagent_parallel.py` 전체 112/112(동시 접속 · 중지 · 끊김 · 회수 · 대기 중 추가 지시) · `tool_search_probe.py` PASS · `skills_phase0.py` FAIL 0.
 - 미확인: **운영 GLM이 대화 중간 `system`을 실제로 못 보는가**(정황 2건뿐 — LiteLLM 1.106.2/1.108.4 · vLLM 0.31.0은 그 메시지를 버리지 않는다. 템플릿·모델 단계는
-  이 박스에서 볼 수 없었다) · `tools/harness/steer_phase0.py`는 이 박스에서 기준 커밋(`2ec748a`)에서도 출력 없이 멈춰 전후 비교를 못 했다.
+  이 박스에서 볼 수 없었다).
+- 부작용 점검(실 CLI, 2026-11-10 추가):
+  - 이어가기 — 옛 env(중간 `system` 켬)로 쓴 세션을 새 env로 resume: 같은 세션 · success · `system` 메시지 0 · 환경 안내는 `user` 메시지.
+  - 훅 추가 맥락(`UserPromptSubmit` `additionalContext` — 복원 중단 안내 · 되돌리기 피드백): 옛 env에서는 이것도 대화 중간 `system`으로 갔고
+    새 env에서는 `user` 메시지로 간다 — 알림과 같은 경로를 타던 것이 함께 바로잡혔다.
+  - `steer_phase0.py` 현재 코드 vs 기준 커밋(`2ec748a`): 판정 동일(PASS 7 · 기존 FAIL 1(P0-2) · INFO/SKIP). 유일한 차이는 P0-5의 `origin` 없는
+    추가 지시(기준 `role=system` → 현재 `role=user`)이고, 우리가 쓰는 `origin: human` 경로는 전후 모두 `user`다. ⚠ 이 하네스는 끝에만 출력하고
+    20분 안팎 걸린다 — 멈춘 것으로 오인했다.
+  - `server_stability.py` 70/70(다중 접속 부하).
 
 ### 교훈
 - "모델이 알림을 반영했는가"를 시각으로 판정하는 장부는 CLI의 전달 방식(후속 턴 vs 턴 도중 주입)에 묶여 있다 — CLI를 올리면 전달 형태부터 본다.
