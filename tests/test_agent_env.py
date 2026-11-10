@@ -340,3 +340,30 @@ def test_byok_child_always_has_a_credential():
         env = build_agent_env(prov, tgt, spec(AUTH_MODE_BYOK), base_env=bare)
         child = child_env(env, bare)
         assert child.get("ANTHROPIC_AUTH_TOKEN") or child.get("ANTHROPIC_API_KEY"), prov
+
+
+# ── 모델 별칭 — 서브에이전트가 게이트웨이에 없는 모델을 부르지 않게 (2026-11-10) ──
+
+ALIAS_ENV = ("ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+             "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL")
+
+
+@pytest.mark.parametrize("mode", [AUTH_MODE_LEGACY, AUTH_MODE_BYOK])
+@pytest.mark.parametrize("provider,tgt", [(VllmProvider(), target("vLLM", model="glm-5.3")),
+                                          (OpenAIProvider(), target("OpenAI", model="gpt-x", api_key=USER_KEY))])
+def test_every_model_alias_resolves_to_the_turn_model(mode, provider, tgt):
+    """`Agent(model="haiku")` 등 별칭이 비면 CLI가 `claude-haiku-5-5` 같은 내장 id로 풀어 게이트웨이가 400을 냈다.
+    네 별칭 모두 이 턴의 모델(게이트웨이 `model_name`, 메인과 같은 프로바이더·키)이어야 한다."""
+    env = child_env(build_agent_env(provider, tgt, spec(mode), base_env=BASE_ENV))
+    for var in ALIAS_ENV:
+        assert env[var] == tgt.model, var
+
+
+def test_parent_env_cannot_redirect_aliases_or_subagent_model():
+    """부모 환경의 별칭·서브에이전트 기본 모델은 자식에 되살아난다(`{**os.environ, **env}`) — 값으로 덮어야 한다."""
+    parent = {**BASE_ENV, "CLAUDE_CODE_SUBAGENT_MODEL": "claude-opus-5-5",
+              **{v: "claude-somewhere-else" for v in ALIAS_ENV}}
+    env = child_env(build_agent_env(VllmProvider(), target("vLLM", model="glm-5.3"),
+                                    spec(AUTH_MODE_BYOK), base_env=parent), parent)
+    assert env["CLAUDE_CODE_SUBAGENT_MODEL"] == "inherit"
+    assert all(env[v] == "glm-5.3" for v in ALIAS_ENV)

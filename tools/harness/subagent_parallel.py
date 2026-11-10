@@ -14,6 +14,9 @@
         호출마다의 지연(실제 LLM 지연 흉내)이다. 메인이 일하는 도중에 끝난 에이전트의 완료 알림을 CLI 2.1.310은 **대화 중간의
         `role: "system"` 메시지**로, 메인 답변이 끝난 뒤에 끝난 것은 `user` 메시지의 `<system-reminder>`로 싣는다(2026-11-10 실측).
         가짜 LLM은 기본으로 둘 다 읽고, `sysblind=1`이면 `system`을 읽지 않는 백엔드를 흉내 낸다(신고 증상: 마지막 웨이브만 반영).
+        `smodel=haiku`(Agent `model` 별칭) · `stype=Explore`(서브에이전트 종류) · `strict=1`(게이트웨이처럼 `vllm-glm-5.3-flash` 밖의
+        모델을 400으로 거절 — 서브에이전트가 엉뚱한 모델을 부르면 카드가 `error`로 닫힌다, 2026-11-10 `claude-haiku-5-5` 사고) ·
+        `mfail=529`(메인 호출을 늘 그 코드로 실패 — CLI가 다른 모델로 갈아타는지). 출력의 "LLM 호출 모델"이 모델별 호출 수다.
         `HARNESS_DUMP_MAIN=<경로>`이면 메인 호출의 messages·파라미터·`anthropic-beta`를 JSON Lines로 남긴다.
     서브 `[[SUB id=A sleep=9 reads=2 mode=ok]]`
         위임 `read`를 reads번 부른 뒤(사용자 PC 왕복 — 큰 파일을 나눠 읽는 흉내) "SUB-A 결과…"로 끝난다. 전체 소요 sleep초.
@@ -93,6 +96,9 @@ class ScriptedLLM:
         self.lock = threading.Lock()
         self.events: list[dict] = []
         self.tags: dict[str, str] = {}
+        self.models: dict[str, int] = {}
+        self.strict = False
+        self.fail_main = 0
         api = self
 
         class H(BaseHTTPRequestHandler):
@@ -174,7 +180,16 @@ class ScriptedLLM:
             self.events.append({"event": event, "t": time.monotonic(), **kw})
 
     def decide(self, body: dict):
+        model = body.get("model")
+        with self.lock:
+            self.models[model] = self.models.get(model, 0) + 1
+        if self.strict and model != ss.MODEL:
+            self.note("model_rejected", model=model)
+            return 400
         msgs = body.get("messages") or []
+        if self.fail_main and any(_MAIN.search("\n".join(_texts(m))) for m in msgs if m.get("role") == "user"):
+            self.note("main_failed", model=model)
+            return self.fail_main
         users = ["\n".join(_texts(m)) for m in msgs if m.get("role") == "user"]
         first = users[0] if users else ""
         sub, main = _SUB.search(first), _MAIN.search(first)
@@ -226,11 +241,14 @@ class ScriptedLLM:
             blocks = [{"type": "text", "text": f"웨이브 {w}: {waves[n_assist]}개를 띄웁니다."}]
             for k in range(waves[n_assist]):
                 aid = f"W{w}A{k + 1}"
+                inp = {"description": f"{aid} 한 줄", "subagent_type": spec.get("stype", "general-purpose"),
+                       "run_in_background": True,
+                       "prompt": f"[[SUB id={aid} sleep={spec.get('sleep', '0.5')} reads=0]] "
+                                 f"도구 없이 한 줄만 출력하라 (#{k0 + k + 1})"}
+                if spec.get("smodel"):
+                    inp["model"] = spec["smodel"]
                 blocks.append({"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex[:16]}", "name": "Agent",
-                               "input": {"description": f"{aid} 한 줄", "subagent_type": "general-purpose",
-                                         "run_in_background": True,
-                                         "prompt": f"[[SUB id={aid} sleep={spec.get('sleep', '0.5')} reads=0]] "
-                                                   f"도구 없이 한 줄만 출력하라 (#{k0 + k + 1})"}})
+                               "input": inp})
             return blocks, "tool_use"
         if n_assist == 0:
             n = int(spec.get("n", "2"))
@@ -594,6 +612,9 @@ async def sc_custom(server, rep, a):
         --only custom --spec "[[MAIN n=10 sleep=3900 reads=120]]" --timeout 4500 --tool-timeout 300
     """
     sc = "custom"
+    a.llm.strict = _kv(_MAIN.search(a.spec).group(1)).get("strict") == "1"
+    a.llm.models.clear()
+    a.llm.fail_main = int(_kv(_MAIN.search(a.spec).group(1)).get("mfail", "0"))
     c = Client(server.url, "H2999", tool_delay=0.1)
     await c.connect()
     r = await _turn(c, a.spec, a.timeout)
@@ -602,6 +623,7 @@ async def sc_custom(server, rep, a):
     expect = sorted(f"W{w + 1}A{k + 1}" for w, m in enumerate(waves) for k in range(m)) if waves else None
     _check_turn(rep, sc, c, r, int(spec.get("n", "2")), expect=expect)
     mains = [e for e in a.llm.events if e["event"] == "main"]
+    print(f"  LLM 호출 모델: {a.llm.models}", flush=True)
     print("  메인 호출: " + " | ".join(f"#{e['n_assist']} 알림{e['seen']} 수신{len(e['got'])}" for e in mains), flush=True)
     rep.check(sc, "agent_complete 정확히 1회", len(c.completes) == 1, f"{len(c.completes)}")
     print(f"  카드 종료: {sorted(c.ended().values())} · 상태 안내: {[m for _, m in c.statuses][:5]}", flush=True)

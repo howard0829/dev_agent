@@ -319,8 +319,10 @@ core/infra를 바꿔야 하면 단독으로 고치지 않는다. 루트 확산 �
   없으면 이 값을 쓴다. 비면 `dummy`가 나가 임베딩 401로 보인다.
 - `byok`(기본)는 **리포 밖 LiteLLM `config.yaml`을 전제한다**(샘플 `litellm.config.sample.yaml`). 깨지면 "연결 테스트는 통과하는데 에이전트만 인증 실패"가
   된다. 테스트는 프로바이더를 직접 부르고 실행만 LiteLLM을 지나, 두 경로가 겹치지 않는다(`memory/trouble_shootings/core-infra.md`).
-- `build_agent_env`는 다음 둘을 언제나 싣는다.
+- `build_agent_env`는 다음을 언제나 싣는다.
   - `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1` — 종료 게이트가 읽는 CLI 상태 신호다(A절 `orchestrator.py`).
+  - 모델 별칭 4개(`ANTHROPIC_DEFAULT_{FABLE,OPUS,SONNET,HAIKU}_MODEL`) = 이 턴의 모델, `CLAUDE_CODE_SUBAGENT_MODEL=inherit` — 비우면 `Agent(model="haiku")`
+    같은 별칭을 CLI가 내장 id(`claude-haiku-5-5`)로 풀어 게이트웨이가 400을 내고 서브에이전트가 전부 즉시 실패한다(2026-11-10).
   - `ENABLE_TOOL_SEARCH=false` — 빼면 CLI 2.1.304+가 MCP 도구(우리 워크스페이스 도구 전부)를 지연 로딩해 대화 첫 턴이 도구 0으로 끝난다
     (2026-10-26). CLI를 올리면 `tools/harness/tool_search_probe.py`를 돌린다.
 - `run()`의 "query 시작" INFO 한 줄(`redact_env(options.env)`, 인증 모드)은 **에이전트가 실제로 어디로 나갔는가의 유일한 관측 지점**이다. env 주입

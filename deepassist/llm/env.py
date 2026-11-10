@@ -23,6 +23,16 @@
   종료 게이트의 1차 근거로 쓴다. 빼면 게이트가 자체 장부로만 판정하고, 병렬 서브에이전트의 알림이 한꺼번에 도착할 때
   CLI가 내는 빈 `ResultMessage(num_turns=0)`에 속아 후속 답변 도중에 프로세스를 닫는다(2026-11-09,
   `tools/harness/subagent_parallel.py`). 고정: `tests/test_cli_session_state.py`.
+
+⚠ 모델 별칭 4개(`ANTHROPIC_DEFAULT_{FABLE,OPUS,SONNET,HAIKU}_MODEL`)를 **언제나 이 턴의 모델로** 싣는다. 모델은
+  `Agent` 도구의 `model`(`sonnet`·`opus`·`haiku`·`fable`)이나 에이전트 정의의 `model`로 별칭을 고를 수 있는데, CLI는
+  비어 있는 별칭을 **내장 Anthropic 모델 id**(CLI 2.1.310: `claude-haiku-5-5` 등)로 푼다. 게이트웨이(LiteLLM)에는 그
+  이름의 배포가 없어 서브에이전트가 전부 400으로 즉시 실패했다(2026-11-10 운영 — GLM 메인이 `model: "haiku"`로 20개를
+  띄웠다). 별칭이 가리킬 수 있는 이름은 게이트웨이가 아는 `model_name`뿐이고(ADR-0004), 메인과 같은 프로바이더·키로
+  나가는 이름은 `target.model` 하나다(`small_model`은 다른 프로바이더일 수 있다 — 키 누출 방지와 같은 이유).
+  `CLAUDE_CODE_SUBAGENT_MODEL=inherit`도 같은 이유로 싣는다 — 부모 환경 값이 서브에이전트 기본 모델을 바꾸지 못하게
+  (SDK는 `{**os.environ, **env}`로 합쳐 `pop`이 무력하다). 실측: `tools/harness/subagent_parallel.py`의 `strict=1`
+  (게이트웨이처럼 모르는 모델을 400으로 거절). 고정: `tests/test_agent_env.py`.
 """
 
 from __future__ import annotations
@@ -31,6 +41,9 @@ import os
 from dataclasses import dataclass
 
 from .base import LLMProvider, ResolvedTarget
+
+MODEL_ALIAS_ENV = ("ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+                   "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL")
 
 # 인증 모드 — 마이그레이션 스위치.
 #   legacy: 현행. 프록시 인증을 ANTHROPIC_AUTH_TOKEN으로 하고 사용자 키는 실행에 쓰지 않는다.
@@ -110,6 +123,9 @@ def build_agent_env(
     env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = spec.disable_nonessential
     env["ENABLE_TOOL_SEARCH"] = "false"
     env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
+    for var in MODEL_ALIAS_ENV:
+        env[var] = target.model
+    env["CLAUDE_CODE_SUBAGENT_MODEL"] = "inherit"
 
     if spec.mode == AUTH_MODE_BYOK:
         env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"
