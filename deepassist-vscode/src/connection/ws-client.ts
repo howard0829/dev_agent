@@ -15,7 +15,7 @@ import { EffectiveSettings } from '../util/effective-settings';
 export type MessageType =
     // Client → Server
     | 'user_message' | 'tool_result' | 'stop_request'
-    | 'workspace_metadata' | 'workspace_event' | 'session_reset'
+    | 'workspace_metadata' | 'session_reset'
     | 'tool_progress'                                              // 장시간 도구 heartbeat
     | 'approval_response'                                          // Plan Mode 사용자 결정
     | 'clarification_response'                                     // AskUser 질문에 대한 사용자 답변
@@ -68,7 +68,6 @@ export interface WorkspaceMetadata {
     shell: 'bash' | 'git-bash' | 'wsl-bash' | 'powershell' | 'cmd';
     deepassist_md: string | null;
     test_runner_hint: string | null;
-    /** 실측된 인터프리터 경로. 하나도 못 찾았으면 null. */
     interpreters: InterpreterPaths | null;
     protocol_version: number;
     /**
@@ -581,15 +580,6 @@ export class WSClient {
             console.error('내 스킬 동기화 전송 실패:', e);
             return false;
         }    }
-
-    /**
-     * 워크스페이스 변경 이벤트. 서버 측 도구 호출 캐시 무효화 트리거.
-     */
-    sendWorkspaceEvent(kind: 'file_changed' | 'file_deleted' | 'branch_switched', path?: string): void {
-        if (!this.ws || !this.connected) return;
-        const message: WSMessage = { type: 'workspace_event', payload: { kind, path: path ?? null } };
-        this.ws.send(JSON.stringify(message));
-    }
 
     /**
      * 새 대화 시작. 서버 세션의 대화 히스토리·review 누적 상태 비움.

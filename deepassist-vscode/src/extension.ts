@@ -579,38 +579,6 @@ export async function activate(context: vscode.ExtensionContext) {
     );
 
 
-    let pendingPaths = new Set<string>();
-    let flushTimer: ReturnType<typeof setTimeout> | null = null;
-    const flushWorkspaceEvents = () => {
-        flushTimer = null;
-        for (const p of pendingPaths) {
-            wsClient.sendWorkspaceEvent('file_changed', p);
-        }
-        pendingPaths.clear();
-    };
-    const queueWorkspaceEvent = (filePath: string) => {
-        pendingPaths.add(filePath);
-        if (flushTimer === null) {
-            flushTimer = setTimeout(flushWorkspaceEvents, 100);
-        }
-    };
-    context.subscriptions.push(
-        vscode.workspace.onDidSaveTextDocument((doc) => {
-            if (doc.uri.scheme === 'file') queueWorkspaceEvent(doc.uri.fsPath);
-        }),
-        vscode.workspace.onDidDeleteFiles((e) => {
-            for (const f of e.files) {
-                if (f.scheme === 'file') wsClient.sendWorkspaceEvent('file_deleted', f.fsPath);
-            }
-        }),
-        vscode.workspace.onDidRenameFiles((e) => {
-            for (const r of e.files) {
-                if (r.oldUri.scheme === 'file') wsClient.sendWorkspaceEvent('file_deleted', r.oldUri.fsPath);
-                if (r.newUri.scheme === 'file') wsClient.sendWorkspaceEvent('file_changed', r.newUri.fsPath);
-            }
-        }),
-    );
-
     if (!context.globalState.get<boolean>(CHAT_AUTO_OPENED_FLAG)) {
         if (!hasChatTab()) void chatPanelProvider.reveal({ preserveFocus: true });
         void context.globalState.update(CHAT_AUTO_OPENED_FLAG, true);

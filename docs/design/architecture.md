@@ -190,7 +190,7 @@ DeepAssist는 VSCode UI 기반 AI 코딩 에이전트/오케스트레이터다. 
 - `agent_complete`의 `metrics`에는 `num_turns`만 싣는다. SDK `usage`는 턴 요약 로그에만 쓴다.
 - `status_update`는 `api_retry` 밖에도 서브에이전트 완료 대기, 산출물 종합, 중지 안내에 쓴다.
 - 세션 기록(`sdk_transcript_*`)과 스킬(`skills_sync*`) 메시지는 SDK 스트림과 무관하게 각 모듈이 보낸다(§4.2).
-- 클라 `ws-client.ts`의 타입 선언에는 `protocol.py`에 없는 전신의 타입이 남아 있다. `clarification_request`/`clarification_response` · `phase_enter`/`phase_exit` · `finding_added` · `progress_update` · `config_push`는 서버가 보내지도 받지도 않는다. `workspace_event`는 클라가 파일 변경 때 보내지만(`sendWorkspaceEvent`) `ws/handler.py`에 분기가 없어 무시된다.
+- 클라 `ws-client.ts`의 타입 선언에는 `protocol.py`에 없는 전신의 타입이 남아 있다. `clarification_request`/`clarification_response` · `phase_enter`/`phase_exit` · `finding_added` · `progress_update` · `config_push`는 서버가 보내지도 받지도 않는다. 클라가 파일 변경 때 보내던 `workspace_event`(전신의 캐시 무효화 신호, 서버는 처리한 적이 없다)는 v1.2.9에서 송신 코드를 지웠다.
 
 ---
 

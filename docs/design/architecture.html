@@ -509,7 +509,7 @@
       <li><code>agent_complete</code>의 <code>metrics</code>에는 <code>num_turns</code>만 싣는다. SDK <code>usage</code>는 턴 요약 로그에만 쓴다.</li>
       <li><code>status_update</code>는 <code>api_retry</code> 밖에도 서브에이전트 완료 대기 · 산출물 종합 · 중지 안내에 쓴다.</li>
       <li>세션 기록(<code>sdk_transcript_*</code>)과 스킬(<code>skills_sync*</code>) 메시지는 SDK 스트림과 무관하게 각 모듈이 보낸다.</li>
-      <li>클라 <code>ws-client.ts</code>의 타입 선언에는 <code>protocol.py</code>에 없는 전신의 타입이 남아 있다. <code>clarification_*</code> · <code>phase_enter</code>/<code>phase_exit</code> · <code>finding_added</code> · <code>progress_update</code> · <code>config_push</code>는 오가지 않는다. <code>workspace_event</code>는 클라가 보내지만 서버에 분기가 없어 무시된다.</li>
+      <li>클라 <code>ws-client.ts</code>의 타입 선언에는 <code>protocol.py</code>에 없는 전신의 타입이 남아 있다. <code>clarification_*</code> · <code>phase_enter</code>/<code>phase_exit</code> · <code>finding_added</code> · <code>progress_update</code> · <code>config_push</code>는 오가지 않는다. 클라가 보내던 <code>workspace_event</code>(전신의 캐시 무효화 신호, 서버는 처리한 적이 없다)는 v1.2.9에서 송신 코드를 지웠다.</li>
     </ul>
   </section>
 

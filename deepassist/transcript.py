@@ -277,5 +277,5 @@ async def harvest_from_transcripts(session: Session) -> list[str]:
         session.note_sdk_session(sid, resume_candidate=False)
     if not results:
         logger.warning("트랜스크립트 폴백 0건 — 파일이 없거나 jsonl 포맷 가정이 틀렸다"
-                       "(§11 미검증: {\"type\":\"assistant\",\"message\":{\"content\":[...]}})")
+                       "({\"type\":\"assistant\",\"message\":{\"content\":[...]}})")
     return _dedupe_outputs(results)

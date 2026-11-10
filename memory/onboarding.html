@@ -98,7 +98,7 @@
   <h1>DeepAssist — 전체 구조 &amp; 동작 가이드</h1>
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터다. 자체 에이전트 루프를 두지 않고 <b>Claude Agent SDK를 core로 감싸며</b>, 워크스페이스 도구는 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조, 개발 환경, query 하나의 처리 흐름을 요약한다. 메커니즘의 상세는 각 절이 링크하는 주 문서에 있다.</p>
   <div class="meta">
-    <span class="tag">제품 버전 <b>v1.2.8</b> (서버·클라 동일)</span>
+    <span class="tag">제품 버전 <b>v1.2.9</b> (서버·클라 동일)</span>
     <span class="tag">문서버전 <b>v1.59</b></span>
     <span class="tag">기준 커밋 <b>c14a77a+</b></span>
     <span class="tag">최종 갱신 <b>2026-11-09</b></span>
@@ -107,7 +107,7 @@
   </div>
 </header>
 
-<div class="callout warn"><span class="label">제품 버전 <code>v1.2.8</code> · 정식 릴리스 <code>v1.0.0</code>(2026-08-27)</span>
+<div class="callout warn"><span class="label">제품 버전 <code>v1.2.9</code> · 정식 릴리스 <code>v1.0.0</code>(2026-08-27)</span>
 서버 <code>deepassist/__init__.py</code>의 <code>__version__</code>과 클라 <code>deepassist-vscode/package.json</code>의 <code>version</code>은 같은 번호다(<code>tests/test_version_alignment.py</code>). <code>v1.0.0</code> 이후 세션 기록의 클라 보존(Phase 1~4), Skills, 실행 중 추가 지시(<code>v1.2.0</code>), SDK·CLI 버전 고정, 입력 기록 ↑↓(<code>v1.2.3</code>~<code>v1.2.4</code>), 실행 중 표시(<code>v1.2.6</code>), 되돌리기 피드백(<code>v1.2.7</code>), 스킬 마켓 링크(<code>v1.2.8</code>)가 들어왔다. 베타 라인의 내역은 §12에 있다.<br>
 ⚠ 정식 표기는 운영 투입 결정이다. 베타에서 이월된 미해결 이슈(B-N)는 그대로 열려 있다(<a href="#limits" style="color:inherit;text-decoration:underline">§10-0</a>). 그중 B-11(토큰 스트리밍의 다중 클라 부하)과 B-12(모델 드롭다운 실환경)는 실측 외에 판별 수단이 없다. 다중 클라 문제는 단일 클라 테스트를 모두 통과하므로, 운영 투입 초기에 <b>여러 명이 동시에 붙은 상태</b>를 직접 확인한다.</div>
 
@@ -288,7 +288,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 <tr><td rowspan="6"><span class="pill p-server">core/infra ⚑</span></td><td><code>config.py</code></td><td>모든 환경변수 SSOT — 포트·타임아웃·모델명·도구 목록·<code>CLIENT_TOOL_NAME</code></td></tr>
 <tr><td><code>protocol.py</code></td><td>와이어 계약 <code>MessageType</code> — 확장과 필드명 완전 일치(§5)</td></tr>
 <tr><td><code>llm/</code></td><td>LLM 프로바이더 추상화(ADR-0003) — <code>registry.py</code>(프로바이더 SSOT) · <code>base.py</code>(<code>resolve()</code>, 연결 테스트와 실행이 공유) · <code>providers.py</code>(<code>env_models()</code>) · <code>litellm_gateway.py</code>(LiteLLM <code>model_name</code> 조회, ADR-0004) · <code>env.py</code>(<code>build_agent_env()</code>, SDK 서브프로세스 env 조립의 유일한 출처)</td></tr>
-<tr><td><code>__init__.py</code></td><td><code>__version__</code>(현재 <code>1.2.8</code>) — <code>/api/health</code>의 <code>version</code>. 클라 <code>package.json</code> version과 같은 번호다(<code>tests/test_version_alignment.py</code>)</td></tr>
+<tr><td><code>__init__.py</code></td><td><code>__version__</code>(현재 <code>1.2.9</code>) — <code>/api/health</code>의 <code>version</code>. 클라 <code>package.json</code> version과 같은 번호다(<code>tests/test_version_alignment.py</code>)</td></tr>
 <tr><td><code>client_dist.py</code></td><td>클라 vsix 배포본 매니페스트 읽기·검증(버전 형식·순수 파일명·sha256·실물 크기). 어긋나면 알리지 않는다. <code>main.py</code>의 <code>/api/client/*</code>와 <code>session_init.client_update</code>가 공유하는 SSOT</td></tr>
 <tr><td><code>main.py</code></td><td>FastAPI 앱 · <code>/ws</code> · health · env 안전망 주입 · <code>app.state</code> 소유 객체(부하 게이지 <code>serverload.ServerLoad</code> · <code>SessionRegistry</code> · 스킬 카탈로그 · 접속 로그 억제기) · 루프 예외 핸들러(<code>_SDK_TEARDOWN_HINTS</code>에 맞는 SDK 종료 부산물만 <code>info</code>로 낮추고 미분류는 기본 핸들러로 넘긴다)</td></tr>
 <tr><td><span class="pill p-server">rag</span></td><td><code>rag/</code></td><td>자기완결 문서 지식/벡터 — markdown·base·search(마크다운 전용). <code>rag.search</code>가 public seam</td></tr>
@@ -620,6 +620,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.60</b></td><td>2026-11-10</td><td><code>0cbdd1f+</code></td><td>제품 버전 v1.2.9 — 클라가 받는 쪽 없이 보내던 <code>workspace_event</code>(파일 저장·삭제·이름 변경 알림, 전신의 캐시 무효화 신호) 송신 코드를 지웠다. 서버는 이 타입을 처리한 적이 없다.</td></tr>
 <tr><td><b>v1.59</b></td><td>2026-11-09</td><td><code>c14a77a+</code></td><td><b>문서 정비 — 현재 코드에 맞추고 중복을 걷어냄 (문서만).</b> §6 ⑦·⑦-b: 날짜별 정정 상자를 현재 동작 하나로 합침(게이트 순서·입력 닫기·종료 사유 4종 표 — <code>steer_timeout</code>은 무활동 상한에 CLI를 끊는다), 경위는 개념 문서·트러블슈팅으로 링크. §6 시퀀스 그림: 폐기된 "서버가 산출물 대신 수집"·"지각 ResultMessage 따로 쌓음"을 게이트 폴링 → 입력 닫기 → SDK 스트림 종료 · 폴백 <code>_synthesize()</code>로. 머리말·§4: 제품 버전 <code>1.2.6</code> → <code>1.2.8</code>. §3: 테스트 수 1096 passed · 17 skipped, <code>GTAS_SERVER_URL</code> 게시 거부. §5: <code>user_reject_change</code>·<code>user_unreject_change</code>, <code>session_init.config.skill_market_url</code>. §9: <code>ANTHROPIC_BASE_URL</code>·<code>DEEPASSIST_SESSION_SKILLS_ROOT</code>의 <code>.env.sample</code> 값 병기, <code>DEEPASSIST_SKILL_MARKET_URL</code> 추가. §10-1: §6과 겹치던 서브에이전트 정정 두 항목을 하나로.</td></tr>
 <tr><td><b>v1.58</b></td><td>2026-11-09</td><td><code>61887d7+</code></td><td><b>종료 게이트가 CLI를 끊지 않게 한 재설계(2단계 — 종료 판정을 SDK에 넘김)를 반영.</b> §6 ⑦: 게이트가 비면 <code>break</code>+<code>aclose()</code> 대신 입력만 닫고(<code>steer.close("turn_ending")</code> · <code>settling_since</code>) SDK가 스트림을 닫을 때까지 읽는다 — 우리가 끊는 경로는 중지·끊김·drain 예산·<code>_SETTLE_STREAM_SECONDS</code>(<code>settle_timeout</code>)뿐, 오류 결과 뒤 <code>ResultError</code>는 정상 종료(<code>_is_reported_result_error</code>), <code>cli_running</code>은 백그라운드 일이 있던 턴의 정확한 <code>running</code>만. 추가 지시 무활동 상한(<code>STEER_IDLE_SECONDS</code>)도 CLI를 끊지 않고 입력을 닫는다. 루프 종료 사유에서 <code>gate_clear</code> 폐기 · <code>settle_timeout</code> 추가. §6 ⑦-b: 반영 판정을 <code>subagent.notifications_integrated</code>(<code>last_unadopted_at</code>)로. §6 시퀀스 그림의 ⑦ 상자. 근거: <code>tools/harness/subagent_parallel.py --fault all</code>에서 직전 코드 5/5 실패 · 재설계 72/72 통과. 경위: <code>docs/concepts/subagent-spawn-vs-harvest.html</code> 2026-11-09 상자의 2단계 절 · 설계문서 §11.2 "입력이 끝나면" 행.</td></tr>
 <tr><td><b>v1.57</b></td><td>2026-11-09</td><td><code>87cf62d+</code></td><td><b>병렬 서브에이전트 턴이 예고문으로 끝나던 결함의 수정을 반영.</b> §6 ④: <code>build_agent_env</code>가 <code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code>을 싣는다. §6 ⑦: ack 판정에 CLI 고유 접두(<code>_BG_ACK_PREFIXES</code>), 게이트 순서 <code>pending</code> → <code>agents</code> → CLI 실행 상태(<code>cli_running</code>·<code>answer_open</code>) → 상태 미보고 CLI의 <code>followup</code>, 빈 후속 결과(<code>num_turns=0</code>, <code>bookkeeping</code>) 건너뛰기. §6 ⑦-b: 반영 판정을 <code>last_answer_at</code>으로. §10: 정정 항목에 링크. 경위: <code>docs/concepts/subagent-spawn-vs-harvest.html</code> 2026-11-09 정정 · 설계문서 §11.2.</td></tr>
@@ -687,7 +688,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 </table></div>
 
 <footer>
-  DeepAssist 구조 설명 가이드 · 제품 버전 <code>v1.2.8</code> · 기준 커밋 <code>c14a77a+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · <code>docs/concepts/</code> · <code>docs/reading/</code> · <code>docs/observability/</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
+  DeepAssist 구조 설명 가이드 · 제품 버전 <code>v1.2.9</code> · 기준 커밋 <code>0cbdd1f+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · <code>docs/concepts/</code> · <code>docs/reading/</code> · <code>docs/observability/</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
 </footer>
 
 </div>
