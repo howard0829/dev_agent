@@ -87,6 +87,7 @@ CLI는 모르는 모델명에 대화 중간 `role: "system"` 메시지를 기본
 - 요청 전후 비교(실 CLI, 메인+서브 5요청): 바뀐 것은 `system` 메시지의 자리(→ `user` `<system-reminder>`)와 `anthropic-beta`의
   `mid-conversation-tool-changes` 하나. 시스템 프롬프트 · 파라미터 · 도구 · 컨텍스트 창(200000/167000) 동일.
 - `tests/test_agent_env.py` · `tests/test_cli_session_state.py` 새 3건 — 수정 전 코드에서 실패(음성 대조).
+- 회귀(최종 코드): `subagent_parallel.py` 전체 112/112(동시 접속 · 중지 · 끊김 · 회수 · 대기 중 추가 지시) · `tool_search_probe.py` PASS · `skills_phase0.py` FAIL 0.
 - 미확인: **운영 GLM이 대화 중간 `system`을 실제로 못 보는가**(정황 2건뿐 — LiteLLM 1.106.2/1.108.4 · vLLM 0.31.0은 그 메시지를 버리지 않는다. 템플릿·모델 단계는
   이 박스에서 볼 수 없었다) · `tools/harness/steer_phase0.py`는 이 박스에서 기준 커밋(`2ec748a`)에서도 출력 없이 멈춰 전후 비교를 못 했다.
 
