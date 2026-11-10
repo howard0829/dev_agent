@@ -28,6 +28,7 @@
     python tools/harness/subagent_parallel.py --only coalesced --runs 5   # 불량률
     python tools/harness/subagent_parallel.py --env DEEPASSIST_STEER=0    # 서버 노브를 바꿔서
     python tools/harness/subagent_parallel.py --fault all                 # SDK·CLI 변화로 우리 판정이 다 틀려도 결과를 잃지 않는가
+    python tools/harness/subagent_parallel.py --only custom --spec "[[MAIN n=10 sleep=120 reads=3]]" --llm-slots 3   # 규모·포화
 """
 from __future__ import annotations
 
@@ -555,11 +556,29 @@ async def sc_disconnect_wait(server, rep, a):
     ss.check_settled(rep, sc, s)
 
 
+async def sc_custom(server, rep, a):
+    """`--spec`의 메인 각본 그대로 한 턴 — 규모·소요·LLM 포화(`--llm-slots`)를 운영 상수 그대로 재현한다.
+
+    예) 10개가 진행을 계속 보고하며 65분 일한다(2026-11-10 — 1.2.9까지는 첫 결과 뒤 3600s 벽시계 상한이 60분에 전부 끊었다):
+        --only custom --spec "[[MAIN n=10 sleep=3900 reads=120]]" --timeout 4500 --tool-timeout 300
+    """
+    sc = "custom"
+    c = Client(server.url, "H2999", tool_delay=0.1)
+    await c.connect()
+    r = await _turn(c, a.spec, a.timeout)
+    n = int(_kv(_MAIN.search(a.spec).group(1)).get("n", "2"))
+    _check_turn(rep, sc, c, r, n)
+    rep.check(sc, "agent_complete 정확히 1회", len(c.completes) == 1, f"{len(c.completes)}")
+    print(f"  카드 종료: {sorted(c.ended().values())} · 상태 안내: {[m for _, m in c.statuses][:5]}", flush=True)
+    await c.close()
+    ss.check_settled(rep, sc, await ss.settle(server, 60))
+
+
 SCENARIOS = {"coalesced": sc_coalesced, "staggered": sc_staggered, "early": sc_early, "failed": sc_failed,
              "foreground": sc_foreground, "stop": sc_stop, "resume": sc_resume, "multi": sc_multi,
              "harvest": sc_harvest, "harvest_big": sc_harvest_big,
              "harvest_slow_followup": sc_harvest_slow_followup, "harvest_fallback": sc_harvest_fallback,
-             "steer_wait": sc_steer_wait, "disconnect_wait": sc_disconnect_wait}
+             "steer_wait": sc_steer_wait, "disconnect_wait": sc_disconnect_wait, "custom": sc_custom}
 
 
 _FAULT_SITE = """
@@ -618,10 +637,19 @@ async def main(a) -> int:
     extra.update(_fault_env(faults, home))
     a.faults = faults
     llm = ScriptedLLM()
+    if a.llm_slots:
+        slots, decide = threading.Semaphore(a.llm_slots), llm.decide
+
+        def limited(body):
+            with slots:
+                return decide(body)
+        llm.decide = limited
     a.llm = llm
     server = ss.Server(llm.port, home, a.tool_timeout)
     rep = ss.Report()
-    names = a.only.split(",") if a.only else list(SCENARIOS)
+    names = a.only.split(",") if a.only else [n for n in SCENARIOS if n != "custom"]
+    if "custom" in names and not a.spec:
+        raise SystemExit("--only custom에는 --spec \"[[MAIN …]]\"이 필요하다")
     if faults and "harness fault injected" not in server.log_text():
         raise SystemExit(f"--fault {faults}가 서버에 주입되지 않았다 — {server.log_path}")
     try:
@@ -653,5 +681,8 @@ if __name__ == "__main__":
     ap.add_argument("--tool-timeout", type=float, default=120)
     ap.add_argument("--env", action="append", default=[], help="서버에 줄 환경변수 KEY=VALUE(반복 가능)")
     ap.add_argument("--fault", default="", help="판정 고장 주입(쉼표): " + ",".join(FAULTS) + " 또는 all")
+    ap.add_argument("--spec", default="", help="custom 시나리오의 메인 각본(예: \"[[MAIN n=10 sleep=120 reads=3]]\")")
+    ap.add_argument("--llm-slots", type=int, default=0,
+                    help="가짜 LLM이 동시에 처리하는 요청 수(vLLM 포화 흉내 — 나머지는 바이트 없이 줄 선다). 0=무제한")
     ap.add_argument("--json", default="")
     sys.exit(asyncio.run(main(ap.parse_args())))

@@ -364,7 +364,6 @@ try:
                     continue
                 result_payload, saw_result = rp, True
                 session.last_answer_at = session.last_result_at
-                drain_hard_deadline = time.monotonic() + _SUBAGENT_COLLECT_MAX_SECONDS
                 _extend_drain()
                 …</code></pre>
   <div class="say">
@@ -593,8 +592,9 @@ async def _end_gate(session: Session, *, idle_seconds: float = 0.0) -&gt; str | 
     <p>gate가 <code>None</code>이어도 미종결 추가 지시가 있으면 <code>run()</code>이 같은 동기 구간에서 사유를 <code>"steer"</code>로 세운다(5절 발췌).
     추가 지시는 CLI 명령 큐가 처리하므로 그 결과가 올 때까지 입력을 닫지 않는다.</p>
     <p>이 판정은 0.5초마다 반복한다(5절의 수동 전개가 필요한 이유이다). 대기는 무기한이 아니다. 메인 스트림에
-    메시지가 없는 시간이 <code>_DRAIN_BUDGET_SECONDS</code>(1800초)를 넘거나, 최종 응답 뒤 <code>_SUBAGENT_COLLECT_MAX_SECONDS</code>(3600초)가
-    지나면 끝낸다. 메시지가 올 때마다 deadline을 연장하되 상한을 두는 구조로, 4편의 브리지와 같다.
+    메시지가 없는 시간이 <code>_DRAIN_BUDGET_SECONDS</code>(1800초)를 넘으면 끝내고, 그 사실을 사용자에게 <code>turn_truncated</code> 오류로 알린다.
+    메시지가 올 때마다 deadline을 연장한다. 4편의 브리지와 달리 벽시계 상한은 두지 않는다 — 진행을 보고하며 일하는 서브에이전트를
+    시계로 끊으면 결과를 통째로 잃기 때문이다(2026-11-10, 종전 3600초 상한 제거). 멈춘 에이전트는 CLI의 stall watchdog과 이 무활동 창이 끊는다.
     이 예산은 gate가 풀린 뒤에도 그대로 적용된다.</p>
   </div>
   <div class="box why">

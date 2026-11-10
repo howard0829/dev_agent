@@ -67,6 +67,10 @@ class MessageType:
     # 성공 경로에만 보내던 시절엔 타임아웃·연결끊김·취소가 UI에 흔적을 남기지 않아
     # 사용자에게는 "그냥 멈춘 것"으로 보였다 — **모든 종료 경로에서 보낸다**.
     TOOL_CALL_UPDATE = "tool_call_update"
+    # `{message, ui_visible?, transient?}`. `ui_visible: false`는 화면에 그리지 않는다. `transient: true`는 **지금 상태**
+    # (서브에이전트를 기다리는 중 · 종합하는 중)라 입력창 위 상태 줄에만 보이고 대화 타임라인에 남지 않는다 — 남기면 상태가
+    # 끝난 뒤에도 "기다리는 중"이 최종 답변 아래에 거짓으로 남았다(2026-11-10). 없으면 종전대로 타임라인에도 한 줄(재시도 안내처럼
+    # 일어난 일). ⚠ 필드 추가다 — 구버전 확장은 무시하고 종전처럼 그린다.
     STATUS_UPDATE = "status_update"
     MODIFIED_FILE_DIFF = "modified_file_diff"
     APPROVAL_REQUEST = "approval_request"

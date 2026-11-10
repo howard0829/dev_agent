@@ -433,8 +433,8 @@ if not bridge.resolve(rid, payload):
 
 <div class="warn box">
   <p><b>무활동 판정은 SDK 메시지 도착 시각으로 한다.</b> <code>run()</code>은 메시지가 올 때마다 drain 무활동
-  창(<code>_DRAIN_BUDGET_SECONDS</code>)을 연장하고(<code>_extend_drain</code>, 상한
-  <code>_SUBAGENT_COLLECT_MAX_SECONDS</code>), 진행 중인 왕복은 게이트의 <code>pending</code>이 따로 붙잡는다.
+  창(<code>_DRAIN_BUDGET_SECONDS</code>)을 연장하고(<code>_extend_drain</code>, 벽시계 상한 없음 —
+  2026-11-10 제거), 진행 중인 왕복은 게이트의 <code>pending</code>이 따로 붙잡는다.
   예전에 <code>bridge.last_activity</code>만 보던 판정은 서브에이전트가 도구 없이 추론하는 동안 턴을 끊었다
   (<a href="../../memory/trouble_shootings/orchestration.md">트러블슈팅 — orchestration</a>).</p>
 </div>

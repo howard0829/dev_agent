@@ -136,6 +136,32 @@ test('상태 줄: 하는 일이 사실대로 바뀐다', () => {
     }
 });
 
+test('상태 줄: 지금 상태 안내(transient)는 상태 줄에만 보이고, 끝난 뒤 타임라인에 남지 않는다', () => {
+    const h = openTab();
+    say(h, '병렬로 조사해 줘');
+    const timelineStatus = () => h.$$('#chat-messages .message.status').map((e) => e.textContent);
+    h.send('agent_activity', { event: 'start', agent_id: 'a1', name: '조사' });
+    h.send(...answer(1, '두 에이전트를 띄웠습니다.'));
+    h.send('agent_activity', { event: 'end', agent_id: 'a1' });
+    h.send('status_update', { message: '서브에이전트 1개의 완료를 기다리는 중입니다…', transient: true });
+    assert.strictEqual(statusLabel(h), '서브에이전트 1개의 완료를 기다리는 중입니다…', '실행 중에는 상태 줄이 말한다');
+    h.send(...answer(2, '결과를 종합하면 …'));
+    h.send(...COMPLETE);
+    assert.deepStrictEqual(timelineStatus(), [],
+        '"기다리는 중"이 최종 답변 아래에 남으면 끝난 턴이 아직 기다리는 것처럼 읽힌다(2026-11-10 신고)');
+    assert.strictEqual(statusShown(h), false);
+});
+
+test('상태 줄: 일어난 일을 알리는 안내(transient 없음)는 종전대로 타임라인에 남는다 — 서브에이전트가 돌면 상태 줄은 개수를 말한다', () => {
+    const h = openTab();
+    say(h, '병렬로 조사해 줘');
+    h.send('agent_activity', { event: 'start', agent_id: 'a1', name: '조사' });
+    h.send('status_update', { message: 'LLM 요청이 실패해 자동으로 재시도하는 중입니다 (HTTP 529).' });
+    assert.strictEqual(statusLabel(h), '서브에이전트 1개 실행 중', '전제 — 재시도 안내는 상태 줄에 보이지 않는다');
+    assert.deepStrictEqual(h.$$('#chat-messages .message.status').map((e) => e.textContent),
+        ['LLM 요청이 실패해 자동으로 재시도하는 중입니다 (HTTP 529).'], '그래서 타임라인이 유일한 표면이다');
+});
+
 test('상태 줄: 병렬 서브에이전트가 있으면 개수로 말한다 — 누가 부른 도구인지 모르기 때문이다', () => {
     const h = openTab();
     say(h, '조사해 줘');

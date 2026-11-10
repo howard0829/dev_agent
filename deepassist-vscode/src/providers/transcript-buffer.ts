@@ -384,7 +384,7 @@ export class TranscriptBuffer {
             return;
         }
         if (type === 'status_update') {
-            this.push(type, payload, payload.ui_visible === false);
+            this.push(type, payload, payload.ui_visible === false || payload.transient === true);
             return;
         }
         if (type === 'agent_activity') {

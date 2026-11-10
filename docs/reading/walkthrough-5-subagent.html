@@ -404,7 +404,6 @@ gate는 입력을 닫을 시점만 정하고, CLI를 끝내는 것은 SDK이다(
 <div class="step">
   <span class="where">deepassist/orchestrator.py · subagent.py <span class="sym">· 종료 gate의 시간 상수</span></span>
 <pre><code>_DRAIN_BUDGET_SECONDS = 1800.0   # 터미널 ResultMessage 이후 무활동 허용(초)
-_SUBAGENT_COLLECT_MAX_SECONDS = 3600.0    # 연장의 절대 상한
 _NOTIFICATION_FOLLOWUP_SECONDS = 180.0    # 알림 뒤 후속 답변을 기다리는 무활동 상한
 _CLI_RUNNING_IDLE_SECONDS = 600.0         # CLI가 running이라 말하는 동안의 무활동 상한(SDK DEFAULT_RUN_END_CEILING_MS와 같게)
 _SETTLE_STREAM_SECONDS = _CLI_RUNNING_IDLE_SECONDS   # 입력을 닫은 뒤 SDK가 스트림을 닫기를 기다리는 무활동 상한</code></pre>

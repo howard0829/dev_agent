@@ -200,6 +200,19 @@ test('패널 전용 메시지는 열린 턴 동안만 있고 닫히면 사라진
         '화면에 남는 상태 줄만 살아남는다');
 });
 
+test('지금 상태를 말하는 status_update(transient)는 열린 턴 동안만 있고 끝난 턴의 기록에 남지 않는다', () => {
+    const { buf } = make();
+    buf.recordUser('병렬로 조사해 줘', 'agent');
+    buf.record({ type: 'status_update', payload: { message: '서브에이전트 2개의 완료를 기다리는 중입니다…', transient: true } });
+    buf.record({ type: 'status_update', payload: { message: 'LLM 요청이 실패해 자동으로 재시도하는 중입니다 (HTTP 529).' } });
+    assert.deepStrictEqual(buf.snapshot().open.entries.map((e) => !!e.panelOnly), [false, true, false],
+        '다시 연 탭의 상태 줄은 열린 턴의 이 항목으로 되살아난다');
+    buf.record({ type: 'agent_complete', payload: {} });
+    const kept = buf.snapshot().history.filter((e) => e.type === 'status_update').map((e) => e.payload.message);
+    assert.deepStrictEqual(kept, ['LLM 요청이 실패해 자동으로 재시도하는 중입니다 (HTTP 529).'],
+        '"기다리는 중"이 끝난 턴에 남으면 다시 연 탭에서 최종 답변 아래에 거짓으로 보인다(2026-11-10)');
+});
+
 test('숨은 status_update는 합치지 않는다 — 호출 횟수가 LLM 호출 수를 만든다', () => {
     const { buf } = make();
     buf.recordUser('질문', 'agent');

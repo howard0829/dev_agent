@@ -330,8 +330,8 @@ return None
 <table>
   <tr><th>경로</th><th>조건</th><th>루프 종료 사유</th></tr>
   <tr><td>사용자 중지 · 연결 끊김</td><td>handler가 실행 태스크를 취소한다</td><td>(취소 — 종료 사유 줄 없음)</td></tr>
-  <tr><td>drain 예산</td><td>첫 터미널 결과 뒤 무활동 <code>_DRAIN_BUDGET_SECONDS</code>(1800초). 메시지마다 연장하되 첫 결과 시점부터
-      <code>_SUBAGENT_COLLECT_MAX_SECONDS</code>(3600초)로 클램프한다</td><td><code>drain_budget</code></td></tr>
+  <tr><td>drain 예산</td><td>첫 터미널 결과 뒤 무활동 <code>_DRAIN_BUDGET_SECONDS</code>(1800초). 메시지마다 연장하고 벽시계 상한은 없다
+      (2026-11-10 제거 — 종전 3600초 상한이 일하던 병렬 에이전트를 끊었다). 끊으면 사용자에게 <code>turn_truncated</code> 오류를 보낸다</td><td><code>drain_budget</code></td></tr>
   <tr><td>settle 상한</td><td>입력을 닫은 뒤 무활동 <code>_SETTLE_STREAM_SECONDS</code>(600초, <code>_CLI_RUNNING_IDLE_SECONDS</code>와 같다).
       SDK 기본 run-end ceiling과 같은 값이며 SDK 결함 안전망이다</td><td><code>settle_timeout</code></td></tr>
   <tr><td>미종결 추가 지시</td><td>게이트 사유가 <code>steer</code>인데 무활동 <code>STEER_IDLE_SECONDS</code>(180초)</td><td><code>steer_timeout</code></td></tr>

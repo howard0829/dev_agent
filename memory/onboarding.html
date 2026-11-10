@@ -420,7 +420,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
     <div class="scroll"><table>
     <tr><th>루프 종료 사유 (<code>_LOOP_EXIT_LABELS</code>)</th><th>조건</th><th>로그</th></tr>
     <tr><td><code>stream_end</code></td><td>SDK가 스트림을 닫음(오류 결과 뒤의 부산물 예외 포함)</td><td>INFO</td></tr>
-    <tr><td><code>drain_budget</code></td><td>터미널 뒤 무활동 <code>_DRAIN_BUDGET_SECONDS</code>(1800s), 절대 상한 <code>_SUBAGENT_COLLECT_MAX_SECONDS</code>(3600s)</td><td>WARNING</td></tr>
+    <tr><td><code>drain_budget</code></td><td>터미널 뒤 무활동 <code>_DRAIN_BUDGET_SECONDS</code>(1800s). 벽시계 상한 없음(2026-11-10 제거). 사용자에게 <code>turn_truncated</code> 오류</td><td>WARNING</td></tr>
     <tr><td><code>settle_timeout</code></td><td>입력을 닫은 뒤 SDK가 무활동 <code>_SETTLE_STREAM_SECONDS</code>(600s) 동안 스트림을 닫지 않음</td><td>WARNING</td></tr>
     <tr><td><code>steer_timeout</code></td><td>미종결 추가 지시의 무활동 <code>STEER_IDLE_SECONDS</code>(180s). 결과 없는 추가 지시로 다시 열린 실행은 SDK가 끝내지 못한다</td><td>WARNING</td></tr>
     </table></div>

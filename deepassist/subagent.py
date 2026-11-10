@@ -149,9 +149,10 @@ _BG_ACK_PREFIXES = ("async agent launched",)
 # 메인 모델의 후속 답변**임이 확인돼 수집 모드를 없앴다(`docs/concepts/subagent-spawn-vs-harvest.html`
 # §history). 값은 이력·문서 참조 보존용으로만 남긴다 — 코드에서 읽지 않는다.
 _SUBAGENT_COLLECT_SECONDS = 1800.0
-# 터미널 ResultMessage 이후 서브에이전트 완료를 기다리는 **절대 상한**(초). 진행 신호가 계속 오면
-# orchestrator가 drain 예산(`_DRAIN_BUDGET_SECONDS`, 무활동 창)을 연장하되 이 값으로 클램프한다 —
-# `AsyncBridge`의 `hard_deadline`과 같은 사상(연장은 하되 상한으로 클램프).
+# (폐기 2026-11-10) 터미널 ResultMessage 이후 서브에이전트 완료를 기다리던 **벽시계 절대 상한**(초). drain 예산(무활동 창)을
+# 연장하되 이 값으로 클램프했는데, 진행을 계속 보고하며 일하던 에이전트까지 1시간에 일괄 `incomplete`로 버려 "완료 알림 없이
+# 멈추고 턴이 끝남"을 만들었다(`orchestrator._DRAIN_BUDGET_SECONDS` 머리말 · `memory/trouble_shootings/orchestration.md`
+# 2026-11-10). 값은 이력·문서 참조 보존용으로만 남긴다 — 코드에서 읽지 않는다.
 _SUBAGENT_COLLECT_MAX_SECONDS = 3600.0
 
 # ── 백그라운드 태스크 라이프사이클(CLI `system` 서브타입) ──

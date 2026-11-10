@@ -26,6 +26,11 @@
 - **CLI를 끊는 경로는 넷뿐이다.** 중지·끊김 / drain 예산(`drain_budget`) / 입력을 닫은 뒤 SDK가 스트림을 닫지 않음(`_SETTLE_STREAM_SECONDS`,
   `settle_timeout`) / 미종결 추가 지시 무활동(`STEER_IDLE_SECONDS`, `steer_timeout`). 마지막 경로를 둔 이유: 결과 없는 추가 지시로 다시 열린 실행은
   SDK가 끝내지 못한다.
+- **예산은 무활동으로만 잰다 — 벽시계 상한을 다시 넣지 않는다.** 종전 3600s 절대 상한(`_SUBAGENT_COLLECT_MAX_SECONDS`, 폐기)은 진행을 보고하며
+  일하던 병렬 서브에이전트 10개를 1시간에 일괄 `incomplete`로 버리고 예고문으로 턴을 끝냈다(2026-11-10). 멈춘 에이전트는 CLI stall watchdog(무진행
+  600s → `failed` 알림)과 무활동 창이 끊고, 일하는 에이전트를 끝내는 것은 사용자의 중지뿐이다.
+- **예산으로 끊은 턴은 사용자에게 알린다.** `_truncation_notice` → `MT.ERROR{code: turn_truncated}`를 `agent_complete` **앞에** 보낸다. `drain_budget`은
+  언제나, `settle_timeout`·`steer_timeout`은 남은 서브에이전트·위임이 있을 때만(게이트가 "남은 일 없음"으로 본 뒤라 대개 잃은 것이 없다). 고정 `tests/test_drain_budget.py`.
 - **입력을 닫을 시점은 CLI 실행 상태로 판단한다.** `_end_gate`는 `pending`, `agents`(장부) 다음에 `session.cli_state`
   (`system/session_state_changed`)를 본다. 이 턴에 백그라운드 일이 있었고 값이 정확히 `running`이면 연다. 그 밖의 값(`idle`·`requires_action`·모르는
   값)이면 닫되, 메인 답변의 `ResultMessage`가 아직이면(`answer_open`) 기다린다. 시각으로 추정하는 `followup`은 상태를 보고하지 않는 CLI의 폴백이다.

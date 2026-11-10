@@ -85,6 +85,9 @@
 - ⚠ 아바타는 스스로 판단하지 않고 `TurnStatus`의 결과를 `tracker.setActivity()`로 받는다. 두 표면이 다른 말을 하면 안 된다.
 - ⚠ **병렬 서브에이전트의 도구는 누가 불렀는지 모른다**(서버 불변식 "멀티 에이전트"). 도구가 둘 이상이거나 서브에이전트가 돌면 이름이 아니라 **개수**로 말한다.
 - ⚠ **서브에이전트의 `end`는 개수 말고는 아무것도 바꾸지 않는다.** 버퍼가 끝난 에이전트의 `agent_activity`(panelOnly)를 지우므로 다시 연 탭에서 그 전이가 사라진다(분할 동치가 잡았다).
+- ⚠ **`status_update.transient: true`(지금 상태)는 상태 줄에만 보이고 타임라인에 남기지 않는다**(webview `case 'status_update'` · 버퍼 panelOnly, v1.2.10). 남기면 "서브에이전트 N개의 완료를
+  기다리는 중"이 최종 답변 **아래**에 끝난 뒤에도 남았다(2026-11-10). `transient`가 없는 안내(재시도 등 일어난 일)는 종전대로 타임라인에 남긴다 — 서브에이전트가 돌면 상태 줄은 개수를
+  말하므로 타임라인이 그 안내의 유일한 표면이다. 둘을 하나로 합치지 않는다(`test/turn-status.test.js`).
 - `beginTurn`이 `turnStatus.start(at)`(재생 `history`는 건너뛴다), `restoreIdleState`가 `stop()`을 부른다. 숨길 때 문구도 비운다(안 비우면 다시 연 탭과 갈린다).
 - 턴 끝 줄은 `handleAgentComplete`(`stopped` → 중지 · 이 턴에 `busy`가 아닌 `error` → 오류 · 그 밖 완료)와 `markTurnInterrupted`(연결 끊김)에서만 그린다. 시작 시각은 `beginTurn`이
   **재생 모드와 무관하게** 잡고 끝 시각은 그 항목의 도착 시각(`replayAt`, live면 지금)이라 재생해도 같은 시간이 적힌다. 새 메시지 종류가 아니므로 버퍼 분류표는 그대로다.

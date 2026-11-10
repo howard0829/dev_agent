@@ -551,7 +551,7 @@ agent_complete가 SDK usage를 통째로 실어 보낸다</a>.</p>
   <tr><td><code>stream_end</code></td><td>SDK 스트림 자연 종료</td><td>INFO</td>
       <td>SDK가 스트림을 닫았다. 게이트가 풀린 정상 턴, 오류 결과 뒤의 <code>ResultError</code>·종료 코드 1 <code>ProcessError</code>(<a href="#catalog">§7-e</a>), 첫 결과 전 종료가 모두 여기 온다</td></tr>
   <tr><td><code>drain_budget</code></td><td>drain 예산 초과</td><td>WARNING</td>
-      <td>첫 터미널 결과 뒤 무활동 <code>_DRAIN_BUDGET_SECONDS</code>(1800초) 또는 절대 상한 <code>_SUBAGENT_COLLECT_MAX_SECONDS</code>(3600초)를 넘어 우리가 끊었다. 남은 작업을 버렸을 수 있다</td></tr>
+      <td>첫 터미널 결과 뒤 SDK 메시지가 무활동 <code>_DRAIN_BUDGET_SECONDS</code>(1800초)를 넘어 우리가 끊었다. 남은 작업을 버렸을 수 있다. 사용자에게는 <code>turn_truncated</code> 오류 카드가 간다. 벽시계 절대 상한은 없다 — 진행을 보고하는 동안은 끊지 않는다(2026-11-10 제거, 종전 3600초)</td></tr>
   <tr><td><code>settle_timeout</code></td><td>게이트 해제 뒤 SDK가 스트림을 닫지 않음</td><td>WARNING</td>
       <td>입력을 닫은 뒤 무활동 <code>_SETTLE_STREAM_SECONDS</code>(600초)로 우리가 끊었다. SDK·CLI 결함(§11.2)을 의심한다</td></tr>
   <tr><td><code>steer_timeout</code></td><td>미종결 추가 지시 무활동 상한</td><td>WARNING</td>
@@ -613,8 +613,8 @@ agent_complete가 SDK usage를 통째로 실어 보낸다</a>.</p>
           정상이면 다음은 <code>사유=stream_end</code> 종료 줄이다. <code>CLI 상태=미보고</code>면 게이트가 시각 비교로만 판정했다</td></tr>
   <tr><td><b>게이트 해제 뒤 SDK가 무활동 …s 동안 스트림을 닫지 않았다 — aclose로 끝낸다</b>(CLI 상태=… · 서브에이전트 잔여 N개, §11)</td><td>WARNING</td>
       <td>사유 <code>settle_timeout</code>과 짝이다. SDK가 실행 종료를 판정하지 못했다</td></tr>
-  <tr><td><b>drain 예산 초과(무활동 …s[, 절대 상한 도달], 사유=…) — 서브에이전트 N개 / 위임 N건 미완료로 턴 종료</b></td><td>WARNING</td>
-      <td>사유 <code>drain_budget</code>과 짝이다. 괄호 안 <code>사유</code>는 그때의 게이트 사유이고, 입력을 닫은 뒤면 <code>settling</code>이다</td></tr>
+  <tr><td><b>drain 예산 초과(무활동 …s ≥ 예산 …s, 사유=…) — 서브에이전트 N개 / 위임 N건 미완료로 턴 종료</b></td><td>WARNING</td>
+      <td>사유 <code>drain_budget</code>과 짝이다. 앞의 값은 실제로 흐른 무활동이다. 괄호 안 <code>사유</code>는 그때의 게이트 사유이고, 입력을 닫은 뒤면 <code>settling</code>이다. 1.2.9까지의 "…, 절대 상한 도달"은 일하던 서브에이전트를 1시간에 끊은 흔적이다(아래 행의 <code>미완 마감 … 턴 종료 flush</code>와 함께 나온다)</td></tr>
   <tr><td><b>SDK가 오류 결과 뒤 CLI 종료를 ResultError(또는 ProcessError)로 알렸다 — 이미 전한 오류 결과의 부산물이라 정상 종료로 본다</b></td><td>INFO</td>
       <td>마지막 결과가 실패였을 때만 이렇게 본다(<code>_is_reported_result_error</code>). 오류는 이미 <code>MT.ERROR</code>로 갔고, 사유는 <code>stream_end</code>이며,
           CLI stderr 꼬리가 함께 남는다. 마지막 결과가 실패가 아니었다면 이 줄 대신 "에이전트 실행 오류" 트레이스백과 <code>MT.ERROR</code>가 남는다</td></tr>

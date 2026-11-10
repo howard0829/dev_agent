@@ -30,7 +30,6 @@ from .hooks import build_hooks
 from .steer import STEER_IDLE_SECONDS, build_tap_transport
 from . import skills as _skills
 from .subagent import (
-    _SUBAGENT_COLLECT_MAX_SECONDS,
     _SUBAGENT_HARVEST_TOOLS, _SUBAGENT_READ_TOOLS, _SUBAGENT_TOOL_NAMES,
     _NOTIFICATION_FOLLOWUP_SECONDS,
     begin_subagent, emit_subagent_progress, end_subagent, is_background_ack, note_background_ack,
@@ -137,8 +136,12 @@ _TEXT_PATH = re.compile(
 #   "이전 세션에서 끝나지 못함"으로만 알아 모델이 "아직 실행 중, 알림을 기다린다"를 **영원히 반복**한다
 #   (TaskList/TaskOutput은 에이전트를 보지 못한다). 그래서 종료 게이트는 진행 중인 서브에이전트도
 #   기다린다 — `docs/concepts/subagent-spawn-vs-harvest.html` §gate · §history(변천).
-# 아래 예산은 **무활동 창**이다(메인 스트림에 메시지가 올 때마다 연장, `_SUBAGENT_COLLECT_MAX_SECONDS`로
-# 클램프). 서브에이전트가 종료를 영영 보고하지 않는 병리적 경우에만 발동하는 안전망이다.
+# 아래 예산은 **무활동 창**이다(SDK 스트림에 메시지가 올 때마다 연장). 서브에이전트가 종료를 영영 보고하지 않는 병리적
+# 경우에만 발동하는 안전망이다. 이것으로 끊은 턴은 사용자에게 `turn_truncated` 오류로 알린다(`_truncation_notice`).
+# ⚠ **벽시계 절대 상한을 두지 않는다**(2026-11-10 제거). 종전에는 첫 터미널 결과부터 3600s(`subagent._SUBAGENT_COLLECT_MAX_SECONDS`)로
+#   클램프해, 진행을 계속 보고하며 **일하던** 병렬 서브에이전트 10개를 1시간에 일괄 `incomplete`로 버리고 예고문으로 턴을 끝냈다
+#   (`tools/harness/subagent_parallel.py` 실측, 오류 프레임 없이 조용히). 멈춘 에이전트는 CLI의 stall watchdog(무진행 600s →
+#   `failed` 알림, CLI 2.1.310)과 이 무활동 창이 끊고, 일하는 에이전트를 끝낼 권한은 사용자의 중지에만 있다.
 _DRAIN_BUDGET_SECONDS = 1800.0   # 터미널 ResultMessage 이후 무활동 허용(초)
 
 # CLI가 `session_state_changed: running`이라고 말하는 동안 턴을 열어 두는 **무활동 상한**(초). CLI는 진행 중 턴·살아 있는
@@ -191,8 +194,31 @@ _LOOP_EXIT_LABELS = {
     "settle_timeout": "게이트 해제 뒤 SDK가 스트림을 닫지 않음",
     "steer_timeout": "미종결 추가 지시 무활동 상한",
 }
-# 예산이 끊은 종료 — 이 사유는 **작업을 버렸을 수 있다**는 뜻이라 WARNING으로 올린다.
+# 예산이 끊은 종료 — 이 사유는 **작업을 버렸을 수 있다**는 뜻이라 WARNING으로 올리고 사용자에게도 알린다(`_truncation_notice`).
 _LOOP_EXIT_TRUNCATED = ("drain_budget", "settle_timeout", "steer_timeout")
+
+
+def _truncation_notice(exit_reason: str, n_agents: int, n_pending: int) -> str | None:
+    """예산이 끊은 턴을 사용자에게 알릴 문구. 끊은 턴이 아니면 None.
+
+    로그 WARNING만 남기면 사용자는 예고문("결과가 아직 오지 않아 기다린다")만 받고 턴이 정상 완료로 끝난다 — 남은 서브에이전트는
+    `finish_turn`이 `incomplete`로 닫아 "완료 알림 없이 멈춤"으로 보이고, 왜 끝났는지는 어디에도 없다(2026-11-10 재현,
+    `tools/harness/subagent_parallel.py`). 루트 불변식 "오류는 사용자에게 도달해야 한다"를 따른다.
+    `settle_timeout`·`steer_timeout`은 남은 서브에이전트·위임이 있을 때만 알린다 — 둘은 게이트가 "남은 일 없음"으로 판정한 뒤라 대개
+    잃은 것이 없고(답변은 이미 받았다), 버려진 추가 지시는 `steer_status`가 칩으로 따로 알린다.
+    """
+    if exit_reason not in _LOOP_EXIT_TRUNCATED:
+        return None
+    left = [f"서브에이전트 {n_agents}개"] if n_agents else []
+    left += [f"위임 도구 {n_pending}건"] if n_pending else []
+    who = " · ".join(left)
+    if exit_reason == "drain_budget":
+        return (f"{who or '에이전트'}이(가) {_DRAIN_BUDGET_SECONDS / 60:.0f}분 동안 아무 진행도 보고하지 않아 "
+                f"턴을 끝냈습니다. 그 작업의 결과는 받지 못했습니다 — 필요하면 범위를 나눠 다시 요청하세요.")
+    if not who:
+        return None
+    return (f"{who}이(가) 끝나지 않은 채 턴을 끝냈습니다({_LOOP_EXIT_LABELS[exit_reason]}). "
+            f"그 작업의 결과는 받지 못했습니다 — 필요하면 다시 요청하세요.")
 
 # 백그라운드 태스크 라이프사이클을 실어 오는 `system` 서브타입(SDK 0.2.x는 전용 클래스
 # TaskStartedMessage 등으로도 준다 — 클래스명이 아니라 subtype으로 분기해 양쪽을 받는다).
@@ -793,7 +819,6 @@ class Orchestrator:
             agen = _sdk_query(prompt=prompt_arg, options=options, **query_kw)
             ait = agen.__aiter__() if hasattr(agen, "__aiter__") else agen
             drain_deadline = 0.0
-            drain_hard_deadline = 0.0
             n_results = 0
             anext_task: asyncio.Task | None = None
             stopping = False
@@ -805,7 +830,7 @@ class Orchestrator:
 
             def _extend_drain() -> None:
                 nonlocal drain_deadline
-                drain_deadline = min(time.monotonic() + _DRAIN_BUDGET_SECONDS, drain_hard_deadline)
+                drain_deadline = time.monotonic() + _DRAIN_BUDGET_SECONDS
 
             try:
                 while True:
@@ -836,11 +861,10 @@ class Orchestrator:
                         break
                     if saw_result:
                         if time.monotonic() >= drain_deadline:
-                            logger.warning("drain 예산 초과(무활동 %.0fs%s, 사유=%s) — 서브에이전트 %d개 / "
+                            logger.warning("drain 예산 초과(무활동 %.0fs ≥ 예산 %.0fs, 사유=%s) — 서브에이전트 %d개 / "
                                            "위임 %d건 미완료로 턴 종료. 남은 서브에이전트의 작업은 "
                                            "aclose로 함께 끝난다(§11)",
-                                           _DRAIN_BUDGET_SECONDS,
-                                           ", 절대 상한 도달" if time.monotonic() >= drain_hard_deadline else "",
+                                           time.monotonic() - last_msg_at, _DRAIN_BUDGET_SECONDS,
                                            "settling" if settling_since is not None else gate, len(session.active_agents),
                                            len(session.bridge.pending_ids))
                             exit_reason = "drain_budget"
@@ -905,7 +929,6 @@ class Orchestrator:
                             continue
                         result_payload, saw_result = rp, True
                         session.last_answer_at = session.last_result_at
-                        drain_hard_deadline = time.monotonic() + _SUBAGENT_COLLECT_MAX_SECONDS
                         _extend_drain()
                         pending = session.bridge.pending_ids
                         n_steer = sum(1 for i in steer.items.values() if not i.terminal) if steer is not None else 0
@@ -914,13 +937,12 @@ class Orchestrator:
                                         n_steer, STEER_IDLE_SECONDS)
                         if session.active_agents or pending:
                             logger.info("터미널 ResultMessage 수신 — 서브에이전트 %d개 / 위임 왕복 %d건 "
-                                        "진행 중, 완료 알림까지 턴 종료 보류(무활동 %.0fs · 상한 %.0fs)",
-                                        len(session.active_agents), len(pending),
-                                        _DRAIN_BUDGET_SECONDS, _SUBAGENT_COLLECT_MAX_SECONDS)
+                                        "진행 중, 완료 알림까지 턴 종료 보류(무활동 상한 %.0fs)",
+                                        len(session.active_agents), len(pending), _DRAIN_BUDGET_SECONDS)
                             if session.active_agents:
                                 await session.send(MT.STATUS_UPDATE, {
                                     "message": f"서브에이전트 {len(session.active_agents)}개의 완료를 "
-                                               f"기다리는 중입니다…"})
+                                               f"기다리는 중입니다…", "transient": True})
                 level = (logger.warning if exit_reason in _LOOP_EXIT_TRUNCATED
                          else logger.info)
                 level("메시지 루프 종료 — 사유=%s(%s%s) · ResultMessage %d개 · 완료 알림 %d건 · "
@@ -977,6 +999,9 @@ class Orchestrator:
 
         if not saw_result:
             logger.warning("ResultMessage 없이 종료 (SDK 메시지 형태 확인 필요, §11)")
+        notice = _truncation_notice(exit_reason, len(session.active_agents), len(leftover or ()))
+        if notice:
+            await session.send(MT.ERROR, {"code": "turn_truncated", "message": notice})
 
         original = ((result_payload or {}).get("response", "") or "").strip()
         if session.turn_notifications:
@@ -1054,7 +1079,7 @@ class Orchestrator:
             return None
         logger.info("서브에이전트 산출물 %d건 종합 시작 (resume=%s)",
                     len(collected), session.sdk_session_id)
-        await session.send(MT.STATUS_UPDATE, {"message": "수집한 결과를 종합하는 중입니다…"})
+        await session.send(MT.STATUS_UPDATE, {"message": "수집한 결과를 종합하는 중입니다…", "transient": True})
 
         async def _run() -> str:
             out = ""

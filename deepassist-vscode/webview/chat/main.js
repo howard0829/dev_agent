@@ -149,7 +149,7 @@
                 appendErrorCard(msg.payload || {});
                 break;
             case 'status_update':
-                if (msg.payload.ui_visible !== false) {
+                if (msg.payload.ui_visible !== false && msg.payload.transient !== true) {
                     appendStatusLine(msg.payload.message);
                 }
                 feedPanel(() => tracker.onStatus(msg.payload));
