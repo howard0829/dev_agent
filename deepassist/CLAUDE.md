@@ -118,7 +118,8 @@ handler가 `to_thread`로 부른다. 되돌리면 안 되는 것은 다음과 �
 
 - 하한(`>=`)으로 풀지 않는다. `cli_path`를 빼지 않는다. CLI 2.1.304+의 MCP 도구 지연 로딩이 배포 없이 들어와 첫 턴이 도구 0으로 끝난 적이 있다(2026-10-26).
 - **올리는 절차**(한 커밋): 고정 버전을 바꾼다 → `python tools/harness/tool_search_probe.py` · `skills_phase0.py` · `steer_phase0.py` ·
-  `subagent_parallel.py` → 운영 GLM에서 `tools/harness/first_turn_ab.js`로 첫 턴 비교 → 결과를 커밋 `검증`에 적는다.
+  `subagent_parallel.py` → 운영 GLM에서 `tools/harness/first_turn_ab.js`로 첫 턴 비교 → 결과를 커밋 `검증`에 적는다. `steer_phase0.py`는 끝에서만
+  출력하고 20분 안팎 걸린다(멈춘 것이 아니다).
 - SDK↔CLI 짝은 설치된 SDK 패키지의 `_cli_version.py`에 있다(0.2.160=2.1.283 · 0.2.165=2.1.294 · 0.2.173=2.1.309 · 0.2.174=2.1.310).
 
 고정: `tests/test_sdk_cli.py` · `tests/test_sdk_version_gate.py`.

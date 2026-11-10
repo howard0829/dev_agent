@@ -485,7 +485,9 @@ if session.turn_agents_spawned and not model_integrated:
         logger.warning(…)
 elif session.collected_outputs:
     logger.info("서버 수집분 %d건은 사용하지 않는다 — 모델이 완료 알림 %d건을 본 뒤 "
-                "답변(%d자)을 갱신했다", …)</code></pre>
+                "답변(%d자)을 갱신했다", …)
+    if session.turn_notifications and len(original) &lt; _PLACEHOLDER_MAX_CHARS:
+        logger.warning("완료 알림 %d건 뒤의 최종 답변이 %d자(예고문 길이)다 — …", …)   # 판별 수단(동작은 그대로)</code></pre>
   <div class="say">
     <p>판정은 CLI 경로에 따라 둘로 갈린다. notification이 1건이라도 왔으면 마지막 notification보다 늦게 응답을 썼는지를
     (<code>last_answer_at</code> — 오류·빈 후속 결과는 들지 않으므로, 후속 응답이 실패한 turn은 반영되지 않은 것으로 보아 서버가 거둔 산출물을 쓴다),
@@ -499,6 +501,12 @@ elif session.collected_outputs:
     서브에이전트가 메인 에이전트의 예고문보다 먼저 끝나면 예고문이 “notification 뒤의 답변”으로 보이는데, CLI는 그 notification으로 후속 turn을 따로 돌린다.
     그 후속이 오류·빈 결과·모델 실행 없는 결과로 끝나면 채택된 답변은 notification을 반영하지 못한 예고문이다. 그래서 채택하지 않은 후속 결과의 시각(<code>last_unadopted_at</code>, 5절)이
     채택된 답변보다 늦으면 반영되지 않은 것으로 보고 서버 수집분을 쓴다. 정상 흐름(빈 결과 → 실제 답변)은 답변이 더 늦으므로 반영으로 남는다.</p>
+    <p>이 판정에는 시각으로 메울 수 없는 구멍이 하나 있다. 메인 에이전트가 일하는 도중 끝난 서브에이전트의 notification은 CLI가 후속 turn을 돌리지 않고
+    다음 모델 요청에 끼워 넣는다. 그 요청의 답변이 notification을 반영했는지는 답변 <b>내용</b>에 달렸으므로, 모델이 notification을 못 본 채
+    “기다리는 중”으로 답해도 이 함수는 참을 돌려준다(2026-11-10). 그래서 끼워 넣는 형태 자체를 모델이 읽는 <code>user</code> 메시지의
+    <code>&lt;system-reminder&gt;</code>로 고정했고(<code>llm/env.py</code>의 <code>CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system</code>,
+    <a href="walkthrough-4-config.html">06편</a>), 같은 경우를 로그로 가려내도록 예고문 길이 WARNING을 둔다. 길이로 서버 보강을 켜지 않는 이유는
+    결과를 짧게 정리한 정상 답변을 종합 호출로 덮어쓰기 때문이다.</p>
     <p>메인 에이전트가 산출물을 이미 반영했으면 서버가 drain한 분량은 쓰지 않는다. 덧붙이면 내용이 중복된다.
     “SDK가 core agent다, 중복 제어 금지” 원칙이 여기에도 적용된다.</p>
   </div>

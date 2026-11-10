@@ -207,6 +207,10 @@ env["ANTHROPIC_SMALL_FAST_MODEL"] = spec.small_model
 env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = spec.disable_nonessential
 env["ENABLE_TOOL_SEARCH"] = "false"
 env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
+for var in MODEL_ALIAS_ENV:                     # ANTHROPIC_DEFAULT_{FABLE,OPUS,SONNET,HAIKU}_MODEL
+    env[var] = target.model
+env["CLAUDE_CODE_SUBAGENT_MODEL"] = "inherit"
+env["CLAUDE_CODE_MODEL_CAPABILITIES"] = MODEL_CAPABILITIES   # "-mid_conv_system"
 
 if spec.mode == AUTH_MODE_BYOK:
     env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"   # x-litellm-api-key
@@ -220,8 +224,12 @@ else:
     env["ANTHROPIC_API_KEY"] = spec.litellm_key
     env["ANTHROPIC_CUSTOM_HEADERS"] = ""</code></pre>
 
-<p>인증과 무관한 두 항목도 언제나 싣는다. <code>ENABLE_TOOL_SEARCH=false</code>는 CLI의 MCP 도구 지연 로딩을 끄고,
+<p>인증과 무관한 항목도 언제나 싣는다. <code>ENABLE_TOOL_SEARCH=false</code>는 CLI의 MCP 도구 지연 로딩을 끄고,
 <code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code>은 CLI 실행 상태를 호출자 스트림에 내게 한다.
+모델 별칭 4개와 <code>CLAUDE_CODE_SUBAGENT_MODEL=inherit</code>는 서브에이전트가 <code>model: "haiku"</code> 같은 별칭을 받아도
+이 턴의 모델(게이트웨이의 <code>model_name</code>)을 부르게 한다. 비워 두면 CLI가 내장 Anthropic id로 풀어 게이트웨이가 400을 낸다.
+<code>CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system</code>은 턴 도중의 시스템 안내(서브에이전트 완료 알림 등)를 대화 중간
+<code>role: system</code>이 아니라 <code>user</code> 메시지의 <code>&lt;system-reminder&gt;</code>로 싣게 한다(2026-11-10).
 근거는 <a href="../reading/walkthrough-4-config.html">읽기 가이드 06편</a> 5절과 <code>deepassist/CLAUDE.md</code> ⑤에 있다.</p>
 
 <div class="risk box">
