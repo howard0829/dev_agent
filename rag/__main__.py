@@ -13,6 +13,11 @@ rag/__main__.py — MarkdownRAG 테스트 실행
     # 구축된 DB 목록 확인
     python -m rag list
 
+    # 글자 단위로 색인된 BM25를 단어 단위로 다시 저장 (API Key 불필요)
+    python -m rag migrate-bm25 --dry-run      # 대상만 확인
+    python -m rag migrate-bm25                # KNOWLEDGE_BASE_DIR 아래 전부
+    python -m rag migrate-bm25 --db /path/to/db
+
     # 인터랙티브 모드 (연속 쿼리)
     python -m rag interactive
     python -m rag interactive --db /path/to/db
@@ -21,8 +26,8 @@ rag/__main__.py — MarkdownRAG 테스트 실행
     python -m rag             → 전체 테스트
     python -m rag markdown    → 마크다운 RAG만
 
-⚠ API Key는 **실행할 때 따로 입력받는다**(getpass 프롬프트) — `list`는 임베딩을 부르지 않아
-  예외다. `.env` 폴백은 없다. `--api-key`로 미리 줄 수도 있지만 셸 히스토리·`ps` 출력에
+⚠ API Key는 **실행할 때 따로 입력받는다**(getpass 프롬프트) — `list`·`migrate-bm25`는 임베딩을
+  부르지 않아 예외다. `.env` 폴백은 없다. `--api-key`로 미리 줄 수도 있지만 셸 히스토리·`ps` 출력에
   남으므로 비대화형 실행(CI·파이프)에서만 쓸 것.
 """
 
@@ -241,6 +246,52 @@ def _cmd_build(args: list) -> None:
         sys.exit(1)
 
 
+def _cmd_migrate_bm25(args: list) -> None:
+    """BM25 단어 단위 변환: python -m rag migrate-bm25 [--db PATH] [--dry-run]
+
+    2026-11-11 이전에 구축된 DB는 BM25가 글자 단위로 색인돼 있다(`rag.utils.bm25_preprocessor`
+    docstring). 서버는 로드할 때 메모리에서 변환해 쓰지만 매 기동 반복되므로 여기서 한 번 저장한다.
+    BM25 파일만 다시 쓴다 — FAISS·임베딩·API Key와 무관하다.
+    """
+    import argparse
+    parser = argparse.ArgumentParser(prog="python -m rag migrate-bm25")
+    parser.add_argument("--db", default="",
+                        help="대상 DB 경로 (미지정 시 KNOWLEDGE_BASE_DIR 아래 전부)")
+    parser.add_argument("--dry-run", dest="dry_run", action="store_true",
+                        help="변환 대상만 출력하고 쓰지 않는다")
+    parsed = parser.parse_args(args)
+
+    from rag.search import _is_code_db, _list_all_dbs
+    if parsed.db:
+        db_paths = [os.path.abspath(os.path.expanduser(parsed.db))]
+    else:
+        db_paths = [db["path"] for db in _list_all_dbs()]
+        if not db_paths:
+            print(f"❌ 구축된 Knowledge DB가 없습니다 ({KNOWLEDGE_BASE_DIR}).")
+            sys.exit(1)
+
+    failed = 0
+    for path in db_paths:
+        rag = MarkdownRAG(db_store_path=path)
+        if _is_code_db(path) or not rag.is_db_exists():
+            print(f"  ⏭️  검색 가능한 DB가 아님 — 건너뜀: {path}")
+            continue
+        try:
+            chunks = rag.migrate_bm25(dry_run=parsed.dry_run)
+        except Exception as e:  # noqa: BLE001
+            failed += 1
+            print(f"  ❌ 실패: {path} — {type(e).__name__}: {e}")
+            continue
+        if chunks is None:
+            print(f"  ✅ 이미 단어 단위: {path}")
+        elif parsed.dry_run:
+            print(f"  🔎 변환 대상(글자 단위, 청크 {chunks}개): {path}")
+        else:
+            print(f"  🔁 변환 완료(청크 {chunks}개): {path}")
+    if failed:
+        sys.exit(1)
+
+
 def _cmd_query(args: list) -> None:
     """단일 쿼리 실행: python -m rag query "검색어" [--db PATH] [--top_k N]"""
     import argparse
@@ -339,6 +390,9 @@ elif mode == "list":
 elif mode == "interactive":
     _cmd_interactive(sys.argv[2:])
     sys.exit(0)
+elif mode == "migrate-bm25":
+    _cmd_migrate_bm25(sys.argv[2:])
+    sys.exit(0)
 
 # 기존 TESTS 기반 테스트 모드
 valid_modes = {"all", "markdown"}
@@ -348,6 +402,7 @@ if mode not in valid_modes:
     print("  python -m rag query \"검색어\" [--db PATH] [--top_k N]   — 단일 쿼리")
     print("  python -m rag interactive [--db PATH] [--top_k N]      — 인터랙티브 모드")
     print("  python -m rag list                                     — 구축된 DB 목록")
+    print("  python -m rag migrate-bm25 [--db PATH] [--dry-run]     — BM25 단어 단위 변환")
     print("  python -m rag [all|markdown]                           — TESTS 기반 테스트")
     print("")
     print("  API Key는 실행 시 입력받는다(list 제외). --api-key 로 미리 줄 수도 있다.")

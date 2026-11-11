@@ -14,6 +14,7 @@ sentence-transformers CrossEncoder 리랭커는 폐기됐다 — 되살리지 �
 import logging
 import os
 import pickle
+import stat
 import tempfile
 from typing import List, Optional, Sequence, Tuple
 
@@ -312,12 +313,23 @@ class BaseRAG:
         if bm25_preprocess_func:
             kwargs["preprocess_func"] = bm25_preprocess_func
         self.bm25_retriever = BM25Retriever.from_documents(all_splits, **kwargs)
+        self._write_bm25()
 
+    def _write_bm25(self):
+        """`self.bm25_retriever`를 `bm25_retriever.pkl`에 원자적으로 쓴다(임시 파일 → `os.replace`).
+
+        도는 중인 서버가 같은 파일을 읽어도 반쯤 쓰인 pickle을 보지 않는다.
+        ⚠ 기존 파일이 있으면 그 권한 비트를 이어받는다. `mkstemp`는 0600으로 만들므로, 그대로 두면
+          다른 계정으로 돌린 `migrate-bm25`가 서버 계정의 읽기 권한을 빼앗는다(소유자는 옮길 수 없다 —
+          서버 계정으로 실행할 것).
+        """
         _dir = os.path.dirname(self.bm25_path) or "."
         _fd, _tmp = tempfile.mkstemp(dir=_dir, prefix=".bm25.", suffix=".tmp")
         try:
             with os.fdopen(_fd, "wb") as f:
                 pickle.dump(self.bm25_retriever, f)
+            if os.path.exists(self.bm25_path):
+                os.chmod(_tmp, stat.S_IMODE(os.stat(self.bm25_path).st_mode))
             os.replace(_tmp, self.bm25_path)
         except BaseException:
             try:
@@ -333,3 +345,19 @@ class BaseRAG:
         )
         with open(self.bm25_path, "rb") as f:
             self.bm25_retriever = pickle.load(f)
+
+    def _rebuild_bm25(self, tokenize) -> int:
+        """적재된 BM25 리트리버를 **자기 청크로** `tokenize` 기준 다시 색인한다. 청크 수를 돌려준다.
+
+        BM25는 임베딩을 쓰지 않으므로 원문(`retriever.docs`)만으로 재구축과 같은 결과가 나온다 —
+        FAISS·term_index·API Key와 무관하다. 후보 수(`k`)와 BM25 파라미터(k1·b·epsilon)는 보존한다
+        (외부 파이프라인이 기본값이 아닌 값으로 만들었을 수 있다).
+        """
+        old = self.bm25_retriever
+        docs = list(old.docs)
+        params = {name: getattr(old.vectorizer, name) for name in ("k1", "b", "epsilon")
+                  if hasattr(old.vectorizer, name)}
+        self.bm25_retriever = BM25Retriever.from_documents(
+            docs, bm25_params=params, preprocess_func=tokenize)
+        self.bm25_retriever.k = old.k
+        return len(docs)

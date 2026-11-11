@@ -72,8 +72,14 @@ CrossEncoder는 폐기되었다. 되살리지 않는다.
 
 ## 문서 RAG 무손상 규칙 (필수)
 
-- **`rag/__init__.py`의 `bm25_preprocessor` 재노출을 지우지 않는다.** 기존 `.pkl`(BM25Retriever)이 `rag.bm25_preprocessor` 경로로 함수 참조를
-  직렬화해 두어, 사라지면 기존 문서 DB 로드가 깨진다.
+- **`rag.utils`의 `bm25_preprocessor`·`bm25_tokenize`는 이름·위치를 바꾸지 않는다**(`rag/__init__.py` 재노출도 유지). `bm25_retriever.pkl`이
+  토큰화 함수를 정의 위치(`rag.utils.<이름>`)로 직렬화한다 — 2026-11-11 이전 DB는 `bm25_preprocessor`, 이후 DB는 `bm25_tokenize`.
+  ⚠ 그래서 이후 구축한 DB는 그 이전 코드로 되돌리면 로드되지 않는다.
+- ⚠ **BM25 `preprocess_func`는 토큰 리스트를 돌려줘야 한다.** 문자열을 넘기면 `rank_bm25`가 글자 단위로 색인하고, 오류 없이 결과만 나빠진다
+  (종전 결함). 빌더는 `bm25_tokenize`를 넘기고, `load_db()`는 글자 단위 리트리버(`is_char_level_bm25`, 반환 타입으로 판정)를 자기 청크로
+  메모리에서 다시 색인한다. 디스크 반영은 `python -m rag migrate-bm25`(BM25 파일만, 키 불필요, 원자적 교체·권한 비트 보존).
+  ⚠ 메모리 변환은 `knowledge._rag_lock` 안에서 돈다(청크 8만 개 약 9초) — 배포 후 마이그레이션을 돌리는 것이 적용 절차다.
+  고정 `tests/test_bm25_tokenize.py`(음성 대조 포함).
 - `_format_results`의 헤더는 `source`·`doc_name`·`section`(`Header 2` 폴백)·`page`를 쓴다(`markdown.py`가 심는 메타데이터). 필드를 지우면
   표시가 조용히 손상된다.
 - 과거 코드 RAG DB(`symbol_index.pkl`·`project_meta.pkl` 보유)는 `_is_code_db()`가 목록·로드에서 제외한다. 없애면 문서 검색 결과가 오염된다.
@@ -95,8 +101,9 @@ CrossEncoder는 폐기되었다. 되살리지 않는다.
 
 ```bash
 python -m py_compile rag/*.py
-python -m pytest tests/test_rag_config.py tests/test_knowledge_api_key.py -q
+python -m pytest tests/test_rag_config.py tests/test_knowledge_api_key.py tests/test_bm25_tokenize.py -q
 python -m rag list                          # 문서 DB 목록 (코드 DB는 제외되어야 정상)
+python -m rag migrate-bm25 --dry-run        # 글자 단위 BM25가 남은 DB 확인
 python -m rag build <소스경로>               # 구축 (API Key를 프롬프트로 입력)
 python -m rag query "<실제 문서 쿼리>"        # 검색 회귀 확인
 ```

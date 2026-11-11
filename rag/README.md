@@ -13,7 +13,7 @@ search.py                     -- 검색 핵심 로직: DB 검색, 웹 검색/스
 config.py                     -- 엔드포인트/DB 설정 + 호출 단위 Config (환경변수 기반)
 constants.py                  -- 공유 상수, 정규식 패턴
 utils.py                      -- BM25 전처리, 청크 문맥 추출 공용 함수
-__main__.py                   -- CLI (build / query / list / interactive / TESTS 실행)
+__main__.py                   -- CLI (build / query / list / interactive / migrate-bm25 / TESTS 실행)
 ```
 
 ### 클래스 계층
@@ -120,7 +120,7 @@ CLI로 DB를 만들고 바로 검색할 수 있다.
 
 **API Key는 실행할 때 따로 입력받는다**(`getpass` 프롬프트, 화면에 찍히지 않음). `--api-key`로
 미리 줄 수도 있지만 셸 히스토리와 `ps` 출력에 남으므로 비대화형 실행(CI·파이프)에서만 쓴다.
-`.env` 폴백은 없다. `list`는 임베딩을 부르지 않으므로 키가 필요 없다.
+`.env` 폴백은 없다. `list`·`migrate-bm25`는 임베딩을 부르지 않으므로 키가 필요 없다.
 
 ```bash
 # 마크다운 파일/폴더 → 벡터 DB 구축 (경로 미지정 시 KNOWLEDGE_BASE_DIR 아래 자동 결정)
@@ -140,7 +140,16 @@ python -m rag query "큐 제출 메커니즘" --db ~/.deepassist/knowledge/nvme_
 # 인터랙티브 모드 (연속 쿼리, quit으로 종료)
 python -m rag interactive
 python -m rag interactive --db /path/to/db --top_k 4
+
+# 글자 단위로 색인된 BM25를 단어 단위로 다시 저장 (BM25 파일만, 임베딩·키 불필요)
+python -m rag migrate-bm25 --dry-run
+python -m rag migrate-bm25                 # KNOWLEDGE_BASE_DIR 아래 전부
+python -m rag migrate-bm25 --db /path/to/db
 ```
+
+> ⚠ **2026-11-11 이전에 구축한 DB는 BM25가 글자 단위다**(아래 "BM25 토큰화"). 서버는 로드할 때 메모리에서
+> 변환해 쓰지만 매 기동 반복되고(청크 8만 개 기준 약 9초, 검색 락 안), 그동안 다른 사용자의 검색이 기다린다.
+> 배포 후 **서버 계정으로** `migrate-bm25`를 한 번 돌린다. 서버가 돌고 있어도 된다(원자적 교체).
 
 인터랙티브 모드는 프롬프트에서 쿼리를 연속으로 받는다.
 ```
@@ -259,9 +268,23 @@ export하므로, 줄이 없으면 셸에 남은 옛 값이 살아남아 비웠�
 2. **청킹**: 헤더 경계 분할 → 대형 청크 2차 분할
 3. **인덱싱**:
    - FAISS 벡터 인덱스 (배치 임베딩, `FAISS_BATCH_SIZE = 10000`)
-   - BM25 어휘 인덱스 (도메인 특화 전처리)
+   - BM25 어휘 인덱스 (도메인 특화 전처리 + 단어 단위 토큰화 `bm25_tokenize`)
    - 용어 인덱스 (Requirement ID·약어 정확 매칭용)
 4. **영속화**: 모든 인덱스를 `db_store_path`에 FAISS 인덱스 + pickle 파일로 저장
+
+### BM25 토큰화
+
+`BM25Retriever`의 `preprocess_func`는 **토큰 리스트**를 돌려줘야 한다. 이 리포는 `rag.utils.bm25_tokenize`
+(= `bm25_preprocessor`로 정규화 → 공백 분할)를 넘긴다. 2026-11-11까지는 문자열을 돌려주는 `bm25_preprocessor`를
+그대로 넘겨 `rank_bm25`가 **글자 단위로** 색인했다. 이 리포의 문서 409청크로 잰 BM25 단독 정확도(본문 단어 5개 질의 405개):
+
+| | 정답 청크 1위 | top-8 안 | 질의당 |
+|---|---|---|---|
+| 글자 단위(종전) | 43.2% | 81.2% | 1.73 ms |
+| 단어 단위(현재) | 94.3% | 100.0% | 0.50 ms |
+
+`load_db()`는 `preprocess_func`가 문자열을 돌려주는 리트리버(판정 `is_char_level_bm25`)를 만나면 자기 청크로
+메모리에서 다시 색인하고 WARNING을 남긴다. 디스크 반영은 `python -m rag migrate-bm25`다.
 
 ### DB 디렉토리 구성 — 필수 vs 선택
 

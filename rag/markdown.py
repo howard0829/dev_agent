@@ -22,7 +22,7 @@ from rag.constants import (
     _HEADER_RE, _PAGE_RE, _TABLE_ROW_RE, _TABLE_SEP_RE,
     _REQ_ID_RE, _REQ_ID_EXCLUDE, _ABBR_DEF_RE,
 )
-from rag.utils import bm25_preprocessor, _extract_chunk_context
+from rag.utils import bm25_tokenize, is_char_level_bm25, _extract_chunk_context
 
 logger = logging.getLogger(__name__)
 
@@ -237,6 +237,13 @@ class MarkdownRAG(BaseRAG):
         """
         logger.info(f"📦 로컬에 구축된 DB를 '{self.db_store_path}'에서 로드 중...")
         self._load_vector_stores()
+        if is_char_level_bm25(self.bm25_retriever):
+            chunks = self._rebuild_bm25(bm25_tokenize)
+            logger.warning(
+                "⚠️ BM25가 글자 단위로 색인된 DB입니다(%s) — 메모리에서 단어 단위로 다시 색인했습니다"
+                "(청크 %d개). 디스크에는 반영되지 않아 로드할 때마다 반복됩니다. "
+                "`python -m rag migrate-bm25 --db %s`로 한 번 저장하세요.",
+                self.db_store_path, chunks, self.db_store_path)
         if os.path.exists(self.term_index_path):
             with open(self.term_index_path, "rb") as f:
                 self.term_index = pickle.load(f)
@@ -282,7 +289,7 @@ class MarkdownRAG(BaseRAG):
         for doc in all_splits:
             doc.metadata["doc_name"] = self.doc_name
 
-        self._save_vector_stores(all_splits, bm25_preprocessor)
+        self._save_vector_stores(all_splits, bm25_tokenize)
 
         os.makedirs(self.db_store_path, exist_ok=True)
 
@@ -323,6 +330,24 @@ class MarkdownRAG(BaseRAG):
         self._setup_ensemble()
         logger.info(f"✅ DB 구축 완료! (청크: {len(all_splits)}, 용어 인덱스: {len(self.term_index)}종)")
         logger.info(f"   저장 경로: '{self.db_store_path}'")
+
+    def migrate_bm25(self, dry_run: bool = False) -> Optional[int]:
+        """글자 단위로 색인된 `bm25_retriever.pkl`을 단어 단위로 다시 써 넣는다.
+
+        변환했으면(또는 `dry_run`에서 변환 대상이면) 청크 수, 이미 단어 단위면 `None`을 돌려준다.
+        FAISS 인덱스·`term_index.pkl`·`doc_meta.pkl`은 건드리지 않고 임베딩도 부르지 않는다 —
+        API Key가 필요 없다. 쓰기는 `_write_bm25()`의 원자적 교체라 서버가 돌고 있어도 된다
+        (도는 서버는 이미 메모리에서 변환해 쓰고 있고, 다음 기동부터 변환 없이 로드한다).
+        """
+        with open(self.bm25_path, "rb") as f:
+            self.bm25_retriever = pickle.load(f)
+        if not is_char_level_bm25(self.bm25_retriever):
+            return None
+        if dry_run:
+            return len(self.bm25_retriever.docs)
+        chunks = self._rebuild_bm25(bm25_tokenize)
+        self._write_bm25()
+        return chunks
 
     def build_or_load(self, source_path: str):
         """DB가 로컬에 있으면 즉시 로드, 없으면 source_path를 인덱싱하여 새로 구축"""
