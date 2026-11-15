@@ -198,6 +198,7 @@ const providerConfig = {
         env[var] = target.model
     env["CLAUDE_CODE_SUBAGENT_MODEL"] = "inherit"
     env["CLAUDE_CODE_MODEL_CAPABILITIES"] = MODEL_CAPABILITIES   # "-mid_conv_system"(아래)
+    env["CLAUDE_CODE_DISABLE_CRON"] = "1"                        # CLI의 예약 기능을 끈다(아래)
 
     if spec.mode == AUTH_MODE_BYOK:
         env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"
@@ -222,6 +223,9 @@ const providerConfig = {
     <ul>
       <li><code>ENABLE_TOOL_SEARCH=false</code>: 빼면 CLI 2.1.304+가 MCP 도구, 즉 DeepAssist의 워크스페이스 도구 전부를
       지연 로딩해 대화 첫 turn이 도구 0으로 끝난다(<code>tests/test_tool_search_off.py</code>).</li>
+      <li><code>CLAUDE_CODE_DISABLE_CRON=1</code>: 빼면 CLI의 예약 기능이 켜진다. 모델이 <code>CronCreate</code>로 만든 예약은 작업 폴더의
+      <code>.claude/scheduled_tasks.json</code>에 남는데, 작업 폴더는 모든 접속이 함께 쓰므로 그 뒤에 접속한 다른 사용자의 대화에 사용자 메시지로 들어간다
+      (<code>tests/test_server_side_builtins.py</code>).</li>
       <li><code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code>: CLI가 실행 상태(<code>system/session_state_changed</code>의
       <code>running</code>·<code>idle</code>·<code>requires_action</code>)를 호출자 스트림에 내게 하는 opt-in이다.
       SDK는 이 프레임을 자기 판정에만 쓰고 호출자에게 숨긴다. 종료 gate(<code>orchestrator._end_gate</code>)가 입력을 닫을 시점의

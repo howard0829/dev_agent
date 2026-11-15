@@ -31,6 +31,8 @@
   <p>Agent SDK에는 파일 읽기 도구가 내장되어 있다. 그러나 이 도구는 에이전트가 실행되는 컴퓨터, 즉 회사 서버의 파일을 읽는다.
   서버에는 사용자의 프로젝트 파일이 없다. DeepAssist는 내장 워크스페이스 도구 8종(<code>config.DISABLED_BUILTINS</code>, 3편의 <code>disallowed_tools</code>)을 끄고,
   이름과 역할은 같되 실행은 사용자 PC에 맡기는 대체 도구를 등록한다. 이 글에서는 이를 위임 도구라 부른다.
+  같은 목록에는 위임 대체물이 없는 서버 쪽 내장 도구(예약 <code>Cron*</code> · <code>NotebookEdit</code> · worktree 등, <code>registry.SERVER_SIDE_BUILTINS</code>)도 들어 있다.
+  서버의 작업 폴더는 모든 접속이 함께 쓰므로 거기에 닿는 도구는 쓸 자리가 없다.
   서브에이전트 도구(<code>Agent</code>·<code>Task*</code>)는 이 목록에 없다. <code>ALLOW_SUBAGENTS</code>가 켜져 있으면 허용되고, 꺼져 있으면 끌 목록에 더해진다(7편).</p>
   <p>에이전트는 두 도구의 차이를 모른다. 파일을 읽어 달라고 요청하면 파일 내용이 돌아오고, 요청이 네트워크를 경유했다는 사실은 드러나지 않는다.</p>
 </div>

@@ -33,7 +33,7 @@
   능력 광고로 켜지는 쌍(`session_init.config.user_skills` ↔ `skills_sync`, `session_init.config.steer` ↔ `user_steer`/`steer_status`, ADR-0015)은
   광고가 없는 연결에서 신 클라가 보내지 않는다. 구 서버와 구 클라 어느 쪽이든 종전대로 동작한다.
 - **설정 SSOT** — `deepassist/config.py`. 포트 · 타임아웃 · 모델명 · 도구 목록의 유일한 출처다. 값을 다른 파일에 복제하지 않는다.
-- **도구 계약** — SSOT는 `tools/registry.py`다. `config.DELEGATED_TOOLS`(8개: 파일·셸 6 + 웹 2), `DISABLED_BUILTINS`(8),
+- **도구 계약** — SSOT는 `tools/registry.py`다. `config.DELEGATED_TOOLS`(8개: 파일·셸 6 + 웹 2), `DISABLED_BUILTINS`(16: 위임 대체 8 + 서버에서만 도는 내장 도구 8 = `SERVER_SIDE_BUILTINS`),
   `CLIENT_TOOL_NAME`(클라 tool-executor가 기대하는 이름)이 모두 여기서 파생한다. 도구 추가·삭제는 registry 항목 하나와 `prompts.py` 도구
   지침이면 되고 나머지는 따라온다.
 - **브리지 API** — `AsyncBridge.request/resolve/heartbeat/send/send_soon/pending_ids/last_activity/wait_settled`. tools와 ws, orchestration

@@ -1391,7 +1391,7 @@ export class ToolExecutor {
 
     /**
      * JS 자체 glob 매칭. node-glob 같은 외부 의존 없이 단순 패턴 처리.
-     * 지원: **(임의 깊이), *(임의 문자), 정확 매칭. 흔한 케이스만 — node_modules/.git 자동 스킵.
+     * 지원: **(임의 깊이), *(임의 문자), ?(1자), {a,b}(대안), 정확 매칭. 흔한 케이스만 — node_modules/.git 자동 스킵.
      */
     private async collectGlobMatches(rootPath: string, pattern: string, limit: number,
                                      signal?: AbortSignal): Promise<string[]> {
@@ -1461,8 +1461,64 @@ export class ToolExecutor {
     //
     // NOTE: 주석에서 doublestar 표기를 풀어쓴 이유는 JSDoc 블록(/**...*/) 안에서 doublestar +
     // slash 시퀀스가 주석을 조기 종료시키기 때문. // 일반 주석으로 전환하여 회피.
+    //   중괄호 대안 {a,b} = 대안마다 한 패턴으로 펼쳐 OR로 묶는다 (예: doublestar/*.{c,h} = .c 또는 .h).
+    //   모델은 확장자 여러 개를 한 번에 찾을 때 이 꼴을 흔히 쓴다 — 글자 그대로 매칭하면 0건이 되고,
+    //   모델은 "그런 파일이 없다"고 단정한다(2026-11-15 실측: 프로젝트 파악 3회 모두 .c/.h가 없다고 답했다).
     private globToRegex(pattern: string): RegExp {
-        let p = pattern || '**/*';
+        const bodies = this.expandBraces(pattern || '**/*').map(p => this.globBodyToRegex(p));
+        return new RegExp('^(?:' + bodies.join('|') + ')$');
+    }
+
+    //
+    // 중괄호 대안을 펼친다: "src/*.{c,h}" → ["src/*.c", "src/*.h"]. 중첩도 펼친다.
+    //   쉼표가 없는 중괄호({a})와 짝이 없는 중괄호는 글자 그대로 둔다.
+    //   펼친 수가 cap을 넘으면 펼치지 않고 원래 패턴 하나를 돌려준다(대안의 곱이 정규식을 부풀리지 않게).
+    //
+    private expandBraces(pattern: string, cap = 64): string[] {
+        const out: string[] = [];
+        const queue: string[] = [pattern];
+        while (queue.length) {
+            const cur = queue.shift() as string;
+            const group = this.firstBraceGroup(cur);
+            if (!group) {
+                out.push(cur);
+            } else {
+                for (const alt of group.alternatives) {
+                    queue.push(cur.slice(0, group.start) + alt + cur.slice(group.end + 1));
+                }
+            }
+            if (out.length + queue.length > cap) return [pattern];
+        }
+        return out;
+    }
+
+    private firstBraceGroup(p: string): { start: number; end: number; alternatives: string[] } | null {
+        for (let start = p.indexOf('{'); start !== -1; start = p.indexOf('{', start + 1)) {
+            let depth = 0;
+            let last = start + 1;
+            const alternatives: string[] = [];
+            for (let i = start; i < p.length; i++) {
+                const c = p[i];
+                if (c === '{') {
+                    depth++;
+                } else if (c === ',' && depth === 1) {
+                    alternatives.push(p.slice(last, i));
+                    last = i + 1;
+                } else if (c === '}') {
+                    depth--;
+                    if (depth === 0) {
+                        if (alternatives.length === 0) break;
+                        alternatives.push(p.slice(last, i));
+                        return { start, end: i, alternatives };
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private globBodyToRegex(pattern: string): string {
+        let p = pattern;
         if (!p.includes('/')) p = `**/${p}`;
         const REGEX_SPECIALS = '.+^${}()|[]\\/';
         let regex = '';
@@ -1484,7 +1540,7 @@ export class ToolExecutor {
                 regex += c;
             }
         }
-        return new RegExp('^' + regex + '$');
+        return regex;
     }
 
     // ── VSCode 전용 도구 ────────────────────────────────────────

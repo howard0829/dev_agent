@@ -117,8 +117,8 @@ handler가 `to_thread`로 부른다. 되돌리면 안 되는 것은 다음과 �
 자동 업데이트 `claude`로 넘어가고, 기동 ERROR와 `/api/health`의 `cli.bundled=false`로 드러난다. 실제로 돈 CLI는 턴마다 "CLI init — CLI <버전>" INFO에 남는다.
 
 - 하한(`>=`)으로 풀지 않는다. `cli_path`를 빼지 않는다. CLI 2.1.304+의 MCP 도구 지연 로딩이 배포 없이 들어와 첫 턴이 도구 0으로 끝난 적이 있다(2026-10-26).
-- **올리는 절차**(한 커밋): 고정 버전을 바꾼다 → `python tools/harness/tool_search_probe.py` · `skills_phase0.py` · `steer_phase0.py` ·
-  `subagent_parallel.py` → 운영 GLM에서 `tools/harness/first_turn_ab.js`로 첫 턴 비교 → 결과를 커밋 `검증`에 적는다. `steer_phase0.py`는 끝에서만
+- **올리는 절차**(한 커밋): 고정 버전을 바꾼다 → `python tools/harness/tool_search_probe.py` · `server_builtins_probe.py` · `skills_phase0.py` ·
+  `steer_phase0.py` · `subagent_parallel.py` → 운영 GLM에서 `tools/harness/first_turn_ab.js`로 첫 턴 비교 → 결과를 커밋 `검증`에 적는다. `steer_phase0.py`는 끝에서만
   출력하고 20분 안팎 걸린다(멈춘 것이 아니다).
 - SDK↔CLI 짝은 설치된 SDK 패키지의 `_cli_version.py`에 있다(0.2.160=2.1.283 · 0.2.165=2.1.294 · 0.2.173=2.1.309 · 0.2.174=2.1.310).
 
@@ -331,6 +331,10 @@ core/infra를 바꿔야 하면 단독으로 고치지 않는다. 루트 확산 �
     `tools/harness/subagent_parallel.py --only custom --spec "[[MAIN waves=1,4,7,8 sleep=0.5 mhold=3 hold=1 extra=1 sysblind=1]]"`을 돌린다.
   - `ENABLE_TOOL_SEARCH=false` — 빼면 CLI 2.1.304+가 MCP 도구(우리 워크스페이스 도구 전부)를 지연 로딩해 대화 첫 턴이 도구 0으로 끝난다
     (2026-10-26). CLI를 올리면 `tools/harness/tool_search_probe.py`를 돌린다.
+  - `CLAUDE_CODE_DISABLE_CRON=1` — 빼면 CLI의 예약 기능이 켜진다. `CronCreate`(`durable: true`)는 작업 폴더의 `.claude/scheduled_tasks.json`에 예약을
+    적고, 작업 폴더(`AGENT_CWD`)는 모든 접속이 함께 쓰므로 한 대화의 모델이 만든 예약이 그 뒤에 접속한 다른 사용자의 대화에 사용자 메시지로 들어간다
+    (2026-11-15). 예약 도구를 `disallowed_tools`로 빼는 것(`tools/registry.SERVER_SIDE_BUILTINS`)만으로는 남아 있는 예약 파일이 계속 터진다.
+    CLI를 올리면 `tools/harness/server_builtins_probe.py`를 돌린다.
 - `run()`의 "query 시작" INFO 한 줄(`redact_env(options.env)`, 인증 모드)은 **에이전트가 실제로 어디로 나갔는가의 유일한 관측 지점**이다. env 주입
   어긋남은 테스트로 잡히지 않는다. 지우거나 DEBUG로 내리지 않는다. 자격증명은 `redact_env`로 마스킹하고 원문을 로깅하지 않는다.
 - `setting_sources=[]`를 지우지 않는다. SDK(0.1.70+)는 `skills`가 지정되면 자동으로 `["user","project"]`를 넣는다. 그러면 CLI가

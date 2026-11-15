@@ -43,6 +43,14 @@
   꺼져 같은 안내가 종전 형태(`user` 메시지의 `<system-reminder>`)로 간다 — 운영 GLM이 실제로 읽은 것이 확인된 형태다.
   바뀌는 것은 그 메시지의 자리와 `anthropic-beta`의 `mid-conversation-tool-changes` 하나뿐이다(요청 전후 비교 실측).
   고정: `tests/test_agent_env.py`. CLI를 올리면 위 하네스 각본을 다시 돌린다(기능 이름·기본값은 CLI 내부 계약, §11).
+
+⚠ `CLAUDE_CODE_DISABLE_CRON=1`을 **언제나** 싣는다(부모 환경 값도 덮는다). CLI의 예약 기능(`CronCreate` · `durable: true`)은
+  작업 폴더의 `.claude/scheduled_tasks.json`에 예약을 적고, 그 폴더에서 도는 **어느 CLI든** 때가 된 예약을 사용자 메시지로 넣는다.
+  작업 폴더(`config.AGENT_CWD`)는 모든 접속이 함께 쓰므로, 한 대화의 모델이 만든 예약이 그 뒤에 접속한 다른 사용자의 대화에
+  들어갔다(2026-11-15 실측 — 만든 대화에서는 터지지 않고 다음 대화의 첫 턴에 터졌다). 이 노브는 예약 도구를 도구 목록에서 빼고,
+  **이미 남아 있는 예약 파일도 읽지 않게** 한다. 도구만 금지(`tools/registry.SERVER_SIDE_BUILTINS`)해서는 남은 파일이 계속 터진다.
+  실측: `tools/harness/server_builtins_probe.py`(음성 대조 포함). 고정: `tests/test_server_side_builtins.py`.
+  CLI를 올리면 하네스를 다시 돌린다(노브 이름과 예약의 동작은 CLI 내부 계약, §11).
 """
 
 from __future__ import annotations
@@ -139,6 +147,7 @@ def build_agent_env(
         env[var] = target.model
     env["CLAUDE_CODE_SUBAGENT_MODEL"] = "inherit"
     env["CLAUDE_CODE_MODEL_CAPABILITIES"] = MODEL_CAPABILITIES
+    env["CLAUDE_CODE_DISABLE_CRON"] = "1"
 
     if spec.mode == AUTH_MODE_BYOK:
         env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"

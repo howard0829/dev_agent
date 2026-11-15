@@ -6,6 +6,7 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-11-15 | [한 대화의 모델이 만든 예약(Cron)이 다른 사용자의 대화에 들어간다 — 서버에서만 도는 내장 도구가 켜져 있었다](#한-대화의-모델이-만든-예약cron이-다른-사용자의-대화에-들어간다--서버에서만-도는-내장-도구가-켜져-있었다) | 해결 (`SERVER_SIDE_BUILTINS` · `CLAUDE_CODE_DISABLE_CRON=1` · v1.2.11) · 하네스 재현 + 음성 대조 · ⚠ 운영 서버에 이미 남은 예약 파일은 미확인 |
 | 2026-10-23 | [첫 rag_search에서 이벤트 루프가 1.3초 멈췄다 — faiss 로드 구간(to_thread 안인데도)](#첫-rag_search에서-이벤트-루프가-13초-멈췄다--faiss-로드-구간to_thread-안인데도) | 관찰 — 원인 미확정 |
 | 2026-10-23 | 임베딩 401에도 키 출처 로그가 없었다(`knowledge._call_sync`) — 본문은 [rag.md](rag.md#임베딩-401에도-키-출처-로그가-한-건도-남지-않았다--rag가-예외를-문자열로-바꿔-돌려줘-knowledge의-except에-닿지-않았다) | 해결 |
 | 2026-10-05 | [내장 도구 인자명(offset/limit)이 조용히 무시됨 — read가 매번 첫 500줄만 돌려줬다](#내장-도구-인자명offsetlimit이-조용히-무시됨--read가-매번-첫-500줄만-돌려줬다) | 해결 (`_fold_builtin_aliases`·`_drop_unknown_args`) |
@@ -20,6 +21,39 @@
 | 2026-07-29 | [RAG 도구가 이벤트 루프를 막아 다중 클라이언트 전체가 정지](#rag-도구가-이벤트-루프를-막아-다중-클라이언트-전체가-정지) | 해결 |
 
 ---
+
+## 한 대화의 모델이 만든 예약(Cron)이 다른 사용자의 대화에 들어간다 — 서버에서만 도는 내장 도구가 켜져 있었다
+- **날짜** 2026-11-15 · **기준 커밋** `6984d35+` · 파일 `deepassist/tools/registry.py`(`SERVER_SIDE_BUILTINS`) · `deepassist/llm/env.py`
+  (`CLAUDE_CODE_DISABLE_CRON`) · 테스트 `tests/test_server_side_builtins.py` · 하네스 `tools/harness/server_builtins_probe.py`
+
+### 증상
+운영 신고는 없다. 스킬 평가 중 "모델이 가진 도구로 서버 공간에 닿을 수 있는가"를 실제 서버와 CLI(SDK 0.2.173 · CLI 2.1.309)로 확인하다가 발견했다.
+각본 LLM이 `CronCreate(cron="* * * * *", durable=true)`를 부르자 성공했고, 서버의 에이전트 작업 폴더에 `.claude/scheduled_tasks.json`이 생겼다.
+그 대화의 연결을 150초 열어 두는 동안에는 예약이 터지지 않았다. 연결을 끊고 **새로 접속한 다른 대화**의 첫 턴에 예약 문구가 사용자 메시지로
+들어갔다(예약 파일의 `lastFiredAt`이 그 턴의 시각과 같다). 예약은 7일 뒤 만료된다(CLI 안내).
+
+### 원인
+SDK 내장 도구는 서버에서 실행된다. 파일 · 셸 · 웹 8종은 위임 도구로 바꿔 껐지만(`DISABLED_BUILTINS`), **위임 대체물이 없는 내장 도구는 도구 목록에
+그대로 남아 있었다** — `CronCreate` · `CronDelete` · `CronList` · `ScheduleWakeup` · `NotebookEdit` · `EnterWorktree` · `ExitWorktree` · `Workflow`.
+`CronCreate`의 durable 예약은 CLI 작업 폴더에 적히고, 그 폴더에서 도는 어느 CLI든 때가 된 예약을 사용자 메시지로 넣는다. 작업 폴더(`config.AGENT_CWD`)는
+모든 접속이 함께 쓰는 고정 경로다(루트 `CLAUDE.md` "공유 자원은 세션 소유가 아니다"). 그래서 한 사용자의 모델이 남긴 예약이 다른 사용자의 대화에 들어간다.
+나머지 도구는 같은 탐침에서 언제나 오류였다(`NotebookEdit`: 내장 Read가 꺼져 있어 "먼저 읽어라" · `EnterWorktree`: 작업 폴더가 git 저장소가 아니다 ·
+`Workflow`: 승인 대기). `ScheduleWakeup`은 성공했고 `/loop` 전용이다.
+
+### 해결
+- `tools/registry.py`에 `SERVER_SIDE_BUILTINS`(위 8종)를 두고 `DISABLED_BUILTINS`에 더했다 → `disallowed_tools`로 도구 목록에서 빠진다.
+- `llm/env.build_agent_env`가 `CLAUDE_CODE_DISABLE_CRON=1`을 언제나 싣는다. 도구만 빼면 **이미 남아 있는 예약 파일이 계속 터진다** — 하네스에서
+  env 노브만 넣었을 때 남은 예약이 들어오지 않았고, 노브를 뺀 음성 대조 대화에서는 같은 파일의 예약이 들어왔다.
+- 하네스 결과(수정 전 → 후): server 대화 "예약이 대화에 들어옴" True → False, 서버 내장 도구 8종 → 없음. 음성 대조(control-B)는 True로 판별력이 있다.
+- 실제 서버 경로(DeepAssist + SDK)로도 확인했다: 각본 LLM이 부른 `CronCreate` · `NotebookEdit` · `EnterWorktree` · `Workflow` · `ScheduleWakeup`이
+  모두 "No such tool available"로 끝나고, 작업 폴더에 파일이 생기지 않는다.
+
+### 교훈 (재발 방지)
+- **"내장 도구를 끈다"는 위임 대체물이 있는 것만 끈다는 뜻이 아니다.** 서버의 파일 · 예약 · 작업 폴더에 닿는 내장 도구는 대체물이 없어도 끈다.
+  CLI가 새 내장 도구를 더하면 도구 목록(CLI init의 `tools`)에서 보이므로, SDK·CLI를 올릴 때 하네스로 목록을 다시 본다.
+- 도구를 목록에서 빼는 것과 기능을 끄는 것은 다르다. 남아 있는 상태(예약 파일)가 계속 동작하는지는 음성 대조로 확인한다.
+- ⚠ 미확인: 운영 서버의 `AGENT_CWD/.claude/scheduled_tasks.json`에 이미 예약이 남아 있는지. 노브가 읽기를 막으므로 터지지는 않지만, 배포 때 파일이
+  있으면 내용을 보고 지운다. `TaskCreate`가 서버 `~/.claude/tasks/<세션>/`에 남기는 파일은 세션 단위라 다른 대화로 새지 않는다(그대로 둔다).
 
 ## 첫 rag_search에서 이벤트 루프가 1.3초 멈췄다 — faiss 로드 구간(to_thread 안인데도)
 - **날짜** 2026-10-23 · **기준 커밋** `b949c41`

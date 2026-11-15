@@ -5,6 +5,16 @@ config(목록·매핑·비활성 내장) · tools/delegated(@tool 등록) · too
 orchestrator(allow 목록)가 **모두 이 리스트에서 파생**한다. 도구를 추가/변경할 때 이 파일만
 고치면 되므로, 이전처럼 이름이 4곳에 흩어져 조용히 드리프트하지 않는다.
 
+**서버에서만 도는 내장 도구(`SERVER_SIDE_BUILTINS`).** 위임 도구로 바꾼 8종 말고도 SDK에는 서버에서 실행되는 내장 도구가 있다.
+`CronCreate`(`durable: true`)는 CLI 작업 폴더의 `.claude/scheduled_tasks.json`에 예약을 적는데, 작업 폴더(`config.AGENT_CWD`)는
+모든 접속이 함께 쓰므로 한 대화의 모델이 만든 예약이 **그 뒤에 접속한 다른 사용자의 대화에 사용자 메시지로 들어갔다**
+(2026-11-15 실측, `memory/trouble_shootings/tools.md`). `NotebookEdit` · `EnterWorktree` · `ExitWorktree` · `Workflow`는
+이 구성에서 언제나 오류로 끝나고(내장 Read가 꺼져 있다 · 작업 폴더가 git 저장소가 아니다 · 승인 대기), `ScheduleWakeup`은 `/loop` 전용이다.
+모두 `DISABLED_BUILTINS`에 더해 도구 목록에서 뺀다. 예약 기능 자체는 `llm/env.build_agent_env`의 `CLAUDE_CODE_DISABLE_CRON=1`이 끈다
+(도구를 빼는 것만으로는 이미 남아 있는 예약 파일이 계속 터진다). 서브에이전트 · 작업 도구(`Agent` · `Task*` · `SendMessage`)와 `Skill`은
+쓰는 기능이므로 여기에 넣지 않는다(`subagent._SUBAGENT_*`). ⚠ 도구 이름은 CLI 내부 계약이다(§11) — SDK·CLI를 올리면
+`tools/harness/server_builtins_probe.py`로 다시 재고, 새로 생긴 서버 쪽 내장 도구가 있으면 이 목록에 더한다. 고정: `tests/test_server_side_builtins.py`.
+
 ⚠ 이 모듈은 claude_agent_sdk를 import하지 않는다 — config가 SDK 미설치 환경에서도 import되어야
 하므로. 프롬프트(prompts.DEEPASSIST_TOOL_GUIDE)의 사용법 문구는 튜닝 산출물이라 손으로 유지하되,
 아래 이름과 반드시 일치해야 한다(정합성은 테스트로 감시).
@@ -184,8 +194,15 @@ KNOWLEDGE: list[KnowledgeTool] = [
 ]
 
 
+# ── 서버에서만 도는 내장 도구 (위임 대체물 없음 — 끈다) ──
+# 서버의 파일시스템 · 예약 · 작업 폴더 상태에 닿는 SDK 내장 도구. 서버에는 사용자 작업 폴더가 없고 AGENT_CWD는
+# 모든 접속이 함께 쓰므로 쓸 자리가 없다(모듈 머리말 "서버에서만 도는 내장 도구").
+SERVER_SIDE_BUILTINS: list[str] = ["CronCreate", "CronDelete", "CronList", "ScheduleWakeup",
+                                   "NotebookEdit", "EnterWorktree", "ExitWorktree", "Workflow"]
+
+
 # ── 파생 헬퍼 (config가 재노출) ──
 DELEGATED_NAMES: list[str] = [t.mcp_name for t in DELEGATED]
 CLIENT_TOOL_NAME: dict[str, str] = {t.mcp_name: t.client_name for t in DELEGATED}
-DISABLED_BUILTINS: list[str] = [t.shadows_builtin for t in DELEGATED if t.shadows_builtin]
+DISABLED_BUILTINS: list[str] = [t.shadows_builtin for t in DELEGATED if t.shadows_builtin] + SERVER_SIDE_BUILTINS
 KNOWLEDGE_TOOL_NAMES: tuple[str, ...] = tuple(t.name for t in KNOWLEDGE)

@@ -245,7 +245,7 @@ WS 동작, SDK 계약, 다중 클라 문제는 문법 검사와 아래 실측 �
 
 ### 실측 하네스 (`tools/harness/`)
 
-SDK·CLI 고정 버전을 올릴 때 돌리는 세트는 `tool_search_probe.py` · `skills_phase0.py` · `steer_phase0.py` · `subagent_parallel.py` · `first_turn_ab.js`다
+SDK·CLI 고정 버전을 올릴 때 돌리는 세트는 `tool_search_probe.py` · `server_builtins_probe.py` · `skills_phase0.py` · `steer_phase0.py` · `subagent_parallel.py` · `first_turn_ab.js`다
 ([`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) "SDK·CLI 버전은 고정이다"). 모두 리포 루트에서 서버와 같은 venv로 실행한다.
 
 | 하네스 | 재는 것 | 필요한 것 |
@@ -253,6 +253,7 @@ SDK·CLI 고정 버전을 올릴 때 돌리는 세트는 `tool_search_probe.py` 
 | `server_stability.py` | 실제 서버·SDK/CLI에 가짜 LLM과 가짜 클라 여럿을 붙여 `agent_complete` 1회 · 중지 반응 · 앱 ping 지연 · 누수를 판정한다 | SDK · `psutil`(requirements에 없다) |
 | `subagent_parallel.py` | 병렬 서브에이전트의 스폰·회수·종료 게이트를 각본 가짜 LLM으로 판정한다. `--fault all`은 판정 고장을 주입한다. `--only custom --spec "[[MAIN waves=1,4,7,8 … strict=1 sysblind=1]]"`은 웨이브 스폰 · 게이트웨이에 없는 모델 거절 · 대화 중간 `system`을 못 보는 백엔드를 흉내 낸다 | SDK · `psutil` |
 | `tool_search_probe.py` | CLI가 MCP 도구를 첫 요청에 싣는가(`ENABLE_TOOL_SEARCH=false`) | CLI(SDK 번들 또는 PATH) |
+| `server_builtins_probe.py` | 서버에서만 도는 내장 도구가 도구 목록에서 빠졌는가 · 한 대화가 만든 예약(Cron)이 다른 대화에 들어오지 않는가(`CLAUDE_CODE_DISABLE_CRON=1` · `SERVER_SIDE_BUILTINS`). 음성 대조 포함, 약 2분 | CLI(SDK 번들 또는 PATH) |
 | `skills_phase0.py` | `plugins` 로드 · 설정 파일 누수(V2) · `$ARGUMENTS` 전달 | SDK |
 | `steer_phase0.py` | 실행 중 추가 지시의 CLI 큐 전달 · `command_lifecycle` | SDK |
 | `prompt_suggestion_probe.py` | CLI의 다음 지시 추천 프레임이 언제 오는가 | CLI |

@@ -131,6 +131,11 @@ Agent SDK MCP 도구 정의. **두 종류**를 구분한다.
 
 - **손으로 맞출 곳은 `prompts.py`의 도구 지침 하나.** 인자를 더하거나 빼면 지침과 `orchestrator._ERROR_HINTS`도(위 "범위 인자").
 - ⚠ `CLIENT_TOOL_NAME`은 클라 `tool-executor`가 기대하는 이름과 **정확히** 일치해야 한다(§11 미검증 구간).
+- **위임 대체물이 없는 서버 쪽 내장 도구는 `SERVER_SIDE_BUILTINS`에 적어 끈다**(`DISABLED_BUILTINS`에 더해진다). SDK 내장 도구는 서버에서 실행되고,
+  작업 폴더(`AGENT_CWD`)와 `~/.claude`는 모든 접속이 함께 쓴다. `CronCreate`가 남아 있던 동안에는 한 대화의 모델이 만든 예약이 다른 대화에
+  사용자 메시지로 들어갔다(2026-11-15, 트러블슈팅 `tools.md`). CLI가 새 내장 도구를 더하면 그것이 서버의 파일 · 예약 · 작업 폴더에 닿는지 보고
+  닿으면 이 목록에 더한다. 쓰는 기능(`Skill` · `Agent` · `Task*` · `SendMessage`)은 넣지 않는다. 고정: `tests/test_server_side_builtins.py` ·
+  실측: `tools/harness/server_builtins_probe.py`.
 
 ## ⚠ 웹 도구(`web_search`·`web_fetch`) — egress는 서버가 아니라 클라에서 난다
 

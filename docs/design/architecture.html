@@ -404,7 +404,7 @@
         <tbody>
           <tr><td><span class="chip delegate">클라 위임</span></td><td>bash · read · write · edit · glob · grep · web_search · web_fetch (모델에는 <code>mcp__deepassist__&lt;이름&gt;</code>)</td><td>클라 워크스페이스 · 클라 PC의 망</td><td><code>tools/delegated.py</code>의 handler가 <code>bridge.request</code>로 위임</td></tr>
           <tr><td><span class="chip server">서버 직접</span></td><td>문서 RAG 검색 <code>mcp__knowledge__rag_search</code>. 설계 시점에 함께 꼽은 scratch · 거대파일 변환 · ask_user는 구현하지 않았다</td><td>서버</td><td><code>tools/knowledge.py</code>가 <code>rag/</code>를 직접 호출</td></tr>
-          <tr><td><span class="chip off">비활성화</span></td><td>SDK 내장 Bash/Read/Write/Edit/Glob/Grep + WebSearch/WebFetch(8종)</td><td>—</td><td><code>disallowed_tools</code>로 제거(<code>registry.DISABLED_BUILTINS</code>)</td></tr>
+          <tr><td><span class="chip off">비활성화</span></td><td>SDK 내장 Bash/Read/Write/Edit/Glob/Grep + WebSearch/WebFetch(위임 도구로 바꾼 8종)와 서버에서만 도는 CronCreate/CronDelete/CronList/ScheduleWakeup/NotebookEdit/EnterWorktree/ExitWorktree/Workflow(8종, <code>registry.SERVER_SIDE_BUILTINS</code>)</td><td>—</td><td><code>disallowed_tools</code>로 제거(<code>registry.DISABLED_BUILTINS</code>). 예약 기능은 env <code>CLAUDE_CODE_DISABLE_CRON=1</code>로도 끈다</td></tr>
           <tr><td><span class="chip off">제외</span></td><td>LSP 계열</td><td>—</td><td>범위 밖</td></tr>
         </tbody>
       </table>
@@ -551,9 +551,9 @@ hooks = build_hooks(approval_gate=bool(config.APPROVAL_TOOLS), prompt_context=_t
     opts[<span class="s">"hooks"</span>] = hooks
 <span class="k">return</span> ClaudeAgentOptions(**opts)</pre>
     <ul class="plain">
-      <li><code>disallowed_tools</code>는 <code>config.DISABLED_BUILTINS</code>(8종, <code>tools/registry.py</code>에서 파생)다. <code>allowed_tools</code>는 위임 도구 · <code>mcp__knowledge__rag_search</code> · 외부 MCP(<code>mcp__&lt;서버&gt;__*</code>) · 서브에이전트 스폰·회수 도구이고, 승인 게이트 대상 도구는 뺀다.</li>
+      <li><code>disallowed_tools</code>는 <code>config.DISABLED_BUILTINS</code>(위임 대체 8종 + 서버에서만 도는 8종, <code>tools/registry.py</code>에서 파생)다. <code>allowed_tools</code>는 위임 도구 · <code>mcp__knowledge__rag_search</code> · 외부 MCP(<code>mcp__&lt;서버&gt;__*</code>) · 서브에이전트 스폰·회수 도구이고, 승인 게이트 대상 도구는 뺀다.</li>
       <li><code>permission_mode</code> 기본값은 <code>acceptEdits</code>(<code>DEEPASSIST_PERMISSION_MODE</code>)다. <code>agents=</code>는 넘기지 않는다. 서브에이전트는 허용·차단 도구로만 통제한다.</li>
-      <li><code>env</code>는 <code>llm/env.py</code> <code>build_agent_env()</code>가 만들고 <code>ENABLE_TOOL_SEARCH=false</code> · <code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code> · 모델 별칭 4개(이 턴의 모델) · <code>CLAUDE_CODE_SUBAGENT_MODEL=inherit</code> · <code>CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system</code>을 언제나 싣는다. <code>cwd</code>는 모든 세션이 공유하는 고정 경로 <code>config.AGENT_CWD</code>이고 클라 경로가 아니다.</li>
+      <li><code>env</code>는 <code>llm/env.py</code> <code>build_agent_env()</code>가 만들고 <code>ENABLE_TOOL_SEARCH=false</code> · <code>CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1</code> · 모델 별칭 4개(이 턴의 모델) · <code>CLAUDE_CODE_SUBAGENT_MODEL=inherit</code> · <code>CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system</code> · <code>CLAUDE_CODE_DISABLE_CRON=1</code>을 언제나 싣는다. <code>cwd</code>는 모든 세션이 공유하는 고정 경로 <code>config.AGENT_CWD</code>이고 클라 경로가 아니다.</li>
       <li><code>cli_path</code>는 빼지 않는다. 빠지면 SDK가 PATH의 자동 업데이트 <code>claude</code>로 넘어간다.</li>
       <li>SDK 호출은 <code>_sdk_query</code>로만 한다. 추가 지시 채널이 있는 턴은 <code>transport=steer.build_tap_transport(...)</code>를 함께 넘긴다. SDK 의존 모듈은 <code>_build_options()</code> 안에서 지연 import한다.</li>
     </ul>

@@ -211,6 +211,7 @@ for var in MODEL_ALIAS_ENV:                     # ANTHROPIC_DEFAULT_{FABLE,OPUS,
     env[var] = target.model
 env["CLAUDE_CODE_SUBAGENT_MODEL"] = "inherit"
 env["CLAUDE_CODE_MODEL_CAPABILITIES"] = MODEL_CAPABILITIES   # "-mid_conv_system"
+env["CLAUDE_CODE_DISABLE_CRON"] = "1"                        # CLI의 예약 기능을 끈다
 
 if spec.mode == AUTH_MODE_BYOK:
     env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"   # x-litellm-api-key

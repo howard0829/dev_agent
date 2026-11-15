@@ -118,7 +118,7 @@ DeepAssist는 VSCode UI 기반 AI 코딩 에이전트/오케스트레이터다. 
 |---|---|---|---|
 | **클라 위임** | `bash` · `read` · `write` · `edit` · `glob` · `grep` · `web_search` · `web_fetch` (모델에는 `mcp__deepassist__<이름>`) | 클라 워크스페이스 · 클라 PC의 망 | `tools/delegated.py`의 handler가 `bridge.request`로 위임 |
 | **서버 직접** | 문서 RAG 검색 `mcp__knowledge__rag_search` | 서버 | `tools/knowledge.py`가 `rag/`를 직접 호출 |
-| **비활성화** | SDK 내장 Bash/Read/Write/Edit/Glob/Grep/WebSearch/WebFetch(8종) | — | `disallowed_tools`로 제거(`registry.DISABLED_BUILTINS`) |
+| **비활성화** | SDK 내장 Bash/Read/Write/Edit/Glob/Grep/WebSearch/WebFetch(위임 도구로 바꾼 8종)와 서버에서만 도는 CronCreate/CronDelete/CronList/ScheduleWakeup/NotebookEdit/EnterWorktree/ExitWorktree/Workflow(8종, `registry.SERVER_SIDE_BUILTINS`) | — | `disallowed_tools`로 제거(`registry.DISABLED_BUILTINS`). 예약 기능은 env `CLAUDE_CODE_DISABLE_CRON=1`로도 끈다 |
 | **제외** | LSP 계열 | — | 범위 밖 |
 
 설계 시점에 서버직접 도구로 함께 꼽았던 scratch, 거대파일 변환, ask_user는 구현하지 않았다.
@@ -236,14 +236,14 @@ return ClaudeAgentOptions(**opts)
 | 옵션 | 값의 출처 | 지킬 것 |
 |---|---|---|
 | `system_prompt` | preset `claude_code`에 `prompts.py`의 `DEEPASSIST_IDENTITY` + `DEEPASSIST_TOOL_GUIDE`와 환경 안내(`env_notes.session_context_note`)를 `append`한다(§9.1) | ⚠ `append`는 세션 첫 턴의 것만 모델에 닿는다. CLI는 이어가는 세션(`resume`)에서 첫 턴의 시스템 프롬프트를 기록에서 다시 쓴다(§11.2). 턴마다 달라야 하는 글은 `append`에 두지 않는다 |
-| `disallowed_tools` | `config.DISABLED_BUILTINS`(8종). `DEEPASSIST_ALLOW_SUBAGENTS=0`이면 서브에이전트 도구도 더한다 | `tools/registry.py`에서 파생한다 |
+| `disallowed_tools` | `config.DISABLED_BUILTINS`(위임 대체 8종 + 서버에서만 도는 8종). `DEEPASSIST_ALLOW_SUBAGENTS=0`이면 서브에이전트 도구도 더한다 | `tools/registry.py`에서 파생한다 |
 | `allowed_tools` | 위임 도구(`mcp__deepassist__*`), `mcp__knowledge__rag_search`, 외부 MCP(`mcp__<서버>__*`), 서브에이전트 스폰·회수 도구 | 승인 게이트 대상 도구는 뺀다. 스폰과 회수 도구는 한 세트로 승인한다 |
 | `mcp_servers` | `deepassist`(위임) · `knowledge`(서버직접) · `config.MCP_SERVERS`(외부) | — |
 | `permission_mode` | `DEEPASSIST_PERMISSION_MODE`(기본 `acceptEdits`) | — |
 | `skills` · `plugins` · `setting_sources` | `skills`는 로드된 스킬 중 허용 범위를 고르는 필터다(`DEEPASSIST_SKILLS`, 기본 `all`). 스킬을 고른 턴에만 `plugins=[{"type": "local", "path": …}]`를 싣는다(`_plugins_option`). 경로는 기본 스킬이면 `DEEPASSIST_SKILLS_DIR`, 내 스킬이면 그 연결의 세션 사본이다 | ⚠ `setting_sources=[]`를 지우지 않는다. `skills`를 지정하면 SDK가 `["user","project"]`를 넣어 CLI가 `~/.claude/settings.json`을 읽고, 그 `env` 블록이 `options.env`를 덮어쓴다(실측 2026-08-01). 스킬 없는 턴의 opts에는 `plugins` 키가 없다(ADR-0014) |
 | `include_partial_messages` | `DEEPASSIST_STREAM_PARTIAL`(기본 켬) | 운영 규모의 다중 클라 부하 실측은 미완이다. 완화와 되돌리기 경로는 [`progress-streaming.html`](progress-streaming.html) §10에 있다 |
 | `max_buffer_size` · `stderr` | `DEEPASSIST_SDK_MAX_BUFFER_BYTES`(기본 8MB) · `Session.note_cli_stderr` | 상한을 올리는 것은 완화다. 판정은 [`docs/observability/sdk-stream-broken.html`](../observability/sdk-stream-broken.html) |
-| `env` | `llm/env.py` `build_agent_env()` | `ENABLE_TOOL_SEARCH=false` · `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1` · 모델 별칭 4개(`ANTHROPIC_DEFAULT_{FABLE,OPUS,SONNET,HAIKU}_MODEL`) = 이 턴의 모델 · `CLAUDE_CODE_SUBAGENT_MODEL=inherit` · `CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system`을 언제나 싣는다 |
+| `env` | `llm/env.py` `build_agent_env()` | `ENABLE_TOOL_SEARCH=false` · `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1` · 모델 별칭 4개(`ANTHROPIC_DEFAULT_{FABLE,OPUS,SONNET,HAIKU}_MODEL`) = 이 턴의 모델 · `CLAUDE_CODE_SUBAGENT_MODEL=inherit` · `CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system` · `CLAUDE_CODE_DISABLE_CRON=1`을 언제나 싣는다 |
 | `cwd` | `config.AGENT_CWD`. 모든 세션이 공유하는 고정 경로다 | 클라 경로가 아니다(§11.4) |
 | `cli_path` | SDK에 함께 든 CLI(`sdk_cli.bundled_cli()`) | 빼지 않는다. 빠지면 SDK가 PATH의 자동 업데이트 `claude`로 넘어간다 |
 | `resume` | 이어가는 세션의 `session.sdk_session_id` | — |
