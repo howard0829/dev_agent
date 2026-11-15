@@ -313,7 +313,7 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
 - Glob walk 예산(방문 30만 · 총 20초 · 디렉토리당 readdir 4초, 초과 시 부분 결과)은 행 걸린 마운트·죽은 심볼릭을 막고, 루프에 양보해 25초 heartbeat가 실제로 나가게 한다. `SKIP_DIRS`의
   빌드·벤더 항목(out·obj·bin·target·vendor·third_party·CMakeFiles·Debug·Release·`cmake-build-*`)은 SPDK/DPDK/kernel류 트리에서 walk가 폭주해 넣은 것이라 지우지 않는다.
 - Glob 패턴 문법은 `**` · `*` · `?` · `{a,b}`(대안, 중첩 가능)다(`globToRegex`). Grep의 `include`도 같은 변환을 쓴다. ⚠ 중괄호를 글자 그대로 매칭하던
-  때에는 `**/*.{c,h}`가 0건을 돌려줬고 모델은 "그런 파일이 없다"고 단정했다(2026-11-15). 대안의 곱은 64개까지만 펼친다. 고정: `test/glob-braces.test.js`.
+  때에는 `**/*.{c,h}`가 0건을 돌려줬고 모델은 "그런 파일이 없다"고 단정했다(2026-11-15). 대안은 정규식 안의 대안 `(?:a|b)`로 바꾼다 — 대안마다 패턴을 펼치면 비용이 대안 수에 비례하고 곱에 상한이 생긴다. 고정: `test/glob-braces.test.js`.
 - 예외는 `text-encoding.systemLegacyEncoding()`의 `chcp.com` 하나다(근거는 그 파일 JSDoc). 전제가 깨지면 함께 비동기로 바꾼다.
 - ⚠ **어기면 WS 연결이 끊긴다.** 확장 호스트가 막히면 uvicorn 프로토콜 PING에 PONG을 못 보내 서버가 연결을 끊고 **실행 중인 턴을 취소한다**(200ms 작업 동안 루프 tick 0회 → 18회,
   [`docs/concepts/websocket-keepalive-layers.html`](../docs/concepts/websocket-keepalive-layers.html)). 실제 위반: `loadSystemCAs()`의 `execFileSync` 인증서 열거(2026-08-27, 사내망에서만 무거웠다).

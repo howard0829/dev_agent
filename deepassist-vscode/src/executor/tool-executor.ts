@@ -1461,70 +1461,30 @@ export class ToolExecutor {
     //
     // NOTE: 주석에서 doublestar 표기를 풀어쓴 이유는 JSDoc 블록(/**...*/) 안에서 doublestar +
     // slash 시퀀스가 주석을 조기 종료시키기 때문. // 일반 주석으로 전환하여 회피.
-    //   중괄호 대안 {a,b} = 대안마다 한 패턴으로 펼쳐 OR로 묶는다 (예: doublestar/*.{c,h} = .c 또는 .h).
+    //   중괄호 대안 {a,b} = 정규식 안의 대안 (?:a|b)로 바꾼다 (예: doublestar/*.{c,h} = .c 또는 .h). 중첩 가능.
     //   모델은 확장자 여러 개를 한 번에 찾을 때 이 꼴을 흔히 쓴다 — 글자 그대로 매칭하면 0건이 되고,
     //   모델은 "그런 파일이 없다"고 단정한다(2026-11-15 실측: 프로젝트 파악 3회 모두 .c/.h가 없다고 답했다).
+    //   패턴을 대안마다 펼쳐 OR로 묶지 않는 까닭: 경로 하나를 대안 수만큼 다시 매칭해 비용이 대안 수에 비례하고
+    //   (확장자 16개 15배 · 64개 60배, 2026-11-15 실측), 곱에 상한을 두면 상한을 넘은 패턴이 다시 0건이 된다.
+    //   이 변환은 정규식 길이가 패턴 길이에 비례하므로 상한이 없다.
+    //   쉼표 없는 중괄호({a})와 짝 없는 중괄호는 글자 그대로 둔다. 파일명만 준 패턴의 자동 확장은
+    //   패턴 전체에 "/"가 없을 때만이다 — {x/*.c,*.h}의 *.h는 루트에서만 찾는다(셸 glob과 같은 뜻).
     private globToRegex(pattern: string): RegExp {
-        const bodies = this.expandBraces(pattern || '**/*').map(p => this.globBodyToRegex(p));
-        return new RegExp('^(?:' + bodies.join('|') + ')$');
-    }
-
-    //
-    // 중괄호 대안을 펼친다: "src/*.{c,h}" → ["src/*.c", "src/*.h"]. 중첩도 펼친다.
-    //   쉼표가 없는 중괄호({a})와 짝이 없는 중괄호는 글자 그대로 둔다.
-    //   펼친 수가 cap을 넘으면 펼치지 않고 원래 패턴 하나를 돌려준다(대안의 곱이 정규식을 부풀리지 않게).
-    //
-    private expandBraces(pattern: string, cap = 64): string[] {
-        const out: string[] = [];
-        const queue: string[] = [pattern];
-        while (queue.length) {
-            const cur = queue.shift() as string;
-            const group = this.firstBraceGroup(cur);
-            if (!group) {
-                out.push(cur);
-            } else {
-                for (const alt of group.alternatives) {
-                    queue.push(cur.slice(0, group.start) + alt + cur.slice(group.end + 1));
-                }
-            }
-            if (out.length + queue.length > cap) return [pattern];
-        }
-        return out;
-    }
-
-    private firstBraceGroup(p: string): { start: number; end: number; alternatives: string[] } | null {
-        for (let start = p.indexOf('{'); start !== -1; start = p.indexOf('{', start + 1)) {
-            let depth = 0;
-            let last = start + 1;
-            const alternatives: string[] = [];
-            for (let i = start; i < p.length; i++) {
-                const c = p[i];
-                if (c === '{') {
-                    depth++;
-                } else if (c === ',' && depth === 1) {
-                    alternatives.push(p.slice(last, i));
-                    last = i + 1;
-                } else if (c === '}') {
-                    depth--;
-                    if (depth === 0) {
-                        if (alternatives.length === 0) break;
-                        alternatives.push(p.slice(last, i));
-                        return { start, end: i, alternatives };
-                    }
-                }
-            }
-        }
-        return null;
-    }
-
-    private globBodyToRegex(pattern: string): string {
-        let p = pattern;
+        let p = pattern || '**/*';
         if (!p.includes('/')) p = `**/${p}`;
+        const braces = this.braceRoles(p);
         const REGEX_SPECIALS = '.+^${}()|[]\\/';
         let regex = '';
         for (let i = 0; i < p.length; i++) {
             const c = p[i];
-            if (c === '*') {
+            const role = braces.get(i);
+            if (role === 'open') {
+                regex += '(?:';
+            } else if (role === 'sep') {
+                regex += '|';
+            } else if (role === 'close') {
+                regex += ')';
+            } else if (c === '*') {
                 if (p[i + 1] === '*') {
                     regex += '.*';
                     i++;
@@ -1540,7 +1500,32 @@ export class ToolExecutor {
                 regex += c;
             }
         }
-        return regex;
+        return new RegExp('^' + regex + '$');
+    }
+
+    //
+    // 대안으로 읽을 중괄호의 자리를 찾는다: 위치 → 'open'({) · 'sep'(그 묶음 바로 아래의 ,) · 'close'(}).
+    //   짝이 맞고 쉼표가 하나 이상인 묶음만 대안이다. 나머지 {, }, ,는 표에 없으므로 글자 그대로 매칭된다.
+    //
+    private braceRoles(p: string): Map<number, 'open' | 'sep' | 'close'> {
+        const roles = new Map<number, 'open' | 'sep' | 'close'>();
+        const stack: { open: number; seps: number[] }[] = [];
+        for (let i = 0; i < p.length; i++) {
+            const c = p[i];
+            if (c === '{') {
+                stack.push({ open: i, seps: [] });
+            } else if (c === ',' && stack.length) {
+                stack[stack.length - 1].seps.push(i);
+            } else if (c === '}' && stack.length) {
+                const group = stack.pop() as { open: number; seps: number[] };
+                if (group.seps.length) {
+                    roles.set(group.open, 'open');
+                    for (const s of group.seps) roles.set(s, 'sep');
+                    roles.set(i, 'close');
+                }
+            }
+        }
+        return roles;
     }
 
     // ── VSCode 전용 도구 ────────────────────────────────────────
