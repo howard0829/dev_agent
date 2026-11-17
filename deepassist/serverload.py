@@ -49,8 +49,7 @@ class ServerLoad:
 
     `turns_total`은 기동 이후 시작된 턴의 누계다 — 사용량의 대략적인 규모를 기동 시각
     (`uptime_seconds`)과 함께 읽으면 별도 저장소 없이도 "하루에 몇 턴인가"가 나온다.
-    ⚠ 재기동하면 전부 0으로 돌아간다. **영속 통계가 아니다** — 그쪽은
-    `docs/design/auth-and-analytics.md`의 티어 1이 담당한다.
+    ⚠ 재기동하면 전부 0으로 돌아간다. **영속 통계가 아니다.**
     """
 
     def __init__(self) -> None:

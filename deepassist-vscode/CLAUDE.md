@@ -268,7 +268,7 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
 ### ⚠ 불변식: 신원은 클라가 만들고 서버는 받아 적기만 한다 (`util/identity.ts`)
 
 사번·이름·부서·내부IP의 **조회·파싱은 전부 클라가** 하고 서버는 업그레이드 헤더 6개를 접속 로그에 남긴다. `ws-client.ts`의 `setIdentity`와 서버 `ws/handler.py`의 `_IDENTITY_HEADERS`는
-**한 세트**이고 1글자만 달라도 조용히 미보고가 된다. ⚠ **관측용 라벨이지 인증이 아니다**(`docs/design/auth-and-analytics.md` §2.2(e)).
+**한 세트**이고 1글자만 달라도 조용히 미보고가 된다. ⚠ **관측용 라벨이지 인증이 아니다.**
 - ⚠ `workspace_metadata`가 아니라 **헤더**인 이유는 `identity.ts` 머리말에 있다(접속 직후 로그 · 1~2초 지연). 쿼리스트링(`?emp=`)에도 싣지 않는다(access log에 PII가 중복 축적된다).
 - 값은 `encodeURIComponent`↔`unquote`로 싣는다(헤더는 latin-1). 서버는 제어문자를 지우고 길이를 자른다(개행은 가짜 로그 줄을 만든다).
 - ⚠ **실패 사유(`-identity-detail`)를 빼지 않는다.** `status`는 부류, `detail`이 갈래다(`http-401`·`timeout`·`data 키: …`). 사유가 올 자리에 없으면 `사유 미보고`로 찍힌다(2026-09-04).

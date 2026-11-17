@@ -299,7 +299,7 @@ def identity_rejection(identity: dict, required: bool = True) -> str | None:
     (헤더 없음) · 계정명 미확인 PC(`no-account`). 문구는 그 둘을 갈라 다음 수를 알려준다.
 
     ⚠ 이것은 **인증이 아니다.** 헤더는 클라가 만드는 값이라 위조를 막지 못한다
-      (`config.REQUIRE_IDENTITY` 주석 · `docs/design/auth-and-analytics.md` §2.2(e)).
+      (`config.REQUIRE_IDENTITY` 주석).
     """
     if not required or identity.get("emp_no"):
         return None

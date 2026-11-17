@@ -111,7 +111,7 @@
 <header class="masthead">
   <span class="kick">Strategy · 조사 결과 및 권고</span>
   <h1>사내 확산 전략</h1>
-  <p class="lede">개발자는 기능에 만족하는데 업무 적용까지는 가지 못한다 — 그 간극이 어디에 있는지 코드와 외부 사례로 확인한 기록. 인증·통계의 구현 순서는 <a href="auth-and-analytics.md">auth-and-analytics.md</a>가 이미 다루므로, 여기서는 <b>그 앞에 놓인 확산 문제</b>만 본다.</p>
+  <p class="lede">개발자는 기능에 만족하는데 업무 적용까지는 가지 못한다 — 그 간극이 어디에 있는지 코드와 외부 사례로 확인한 기록.</p>
   <div class="meta">
     <span class="tag"><b>작성</b> · 2026-09-14</span>
     <span class="tag"><b>범위</b> · 제품이 아니라 도입</span>
@@ -237,7 +237,7 @@ orchestrator._build_options:  <span class="c">setting_sources=[]</span></pre>
 
   <h3>확산에 성공하면 병목은 리뷰로 옮겨간다</h3>
   <p>2026년 조사에서 개발자의 96%가 AI 생성 코드의 기능적 정확성을 완전히 신뢰하지 않았고, 신뢰도는 2024년 40%에서 29%로 떨어졌다. 코드 리뷰 시간 중앙값은 441% 늘었고, AI 보조 PR은 2.5배 크고 리뷰 대기가 5배 길다. 470개 PR 분석에서 AI 작성 코드는 PR당 1.7배 많은 이슈와 2.74배의 보안 취약점을 냈다.</p>
-  <p><a href="auth-and-analytics.md">auth-and-analytics.md</a> §3.6이 이미 <b>"속도 지표 1개 : 불안정성 지표 1개 쌍으로만 배포"</b>를 규칙으로 박아 둔 건 이 때문이다. 확산 캠페인 <b>전에</b> 이 짝을 세워야, 첫 품질 사고에서 프로젝트가 통째로 되돌려지지 않는다.</p>
+  <p>지표를 <b>"속도 지표 1개 : 불안정성 지표 1개 쌍으로만 배포"</b>해야 하는 건 이 때문이다. 확산 캠페인 <b>전에</b> 이 짝을 세워야, 첫 품질 사고에서 프로젝트가 통째로 되돌려지지 않는다.</p>
 </section>
 
 <!-- ───────────────────────────────────────────────────────────── -->
@@ -328,7 +328,7 @@ orchestrator._build_options:  <span class="c">setting_sources=[]</span></pre>
     <li><b>기능 추가로 대응하기.</b> 개발자는 이미 기능에 만족한다. 여기서 기능을 늘리면 세 층은 그대로인 채 유지보수 부담만 는다.</li>
     <li><b>컨텍스트 파일 자동 생성 캠페인.</b> 연구가 정반대 결과를 보고한다(§4).</li>
     <li><b>전사 일괄 공지.</b> 용량 근거가 쌓이기 전에는 성공이 곧 장애다.</li>
-    <li><b>acceptance rate 지표.</b> DeepAssist는 제안이 아니라 파일을 직접 편집하므로 회계 모델 자체가 성립하지 않는다(auth-and-analytics.md §3.6).</li>
+    <li><b>acceptance rate 지표.</b> DeepAssist는 제안이 아니라 파일을 직접 편집하므로 회계 모델 자체가 성립하지 않는다.</li>
     <li><b>자체 산출 "절감 시간" 공식.</b> 검증 불가한 숫자는 첫 경영 보고에서 무너진다.</li>
   </ul>
 </section>
@@ -371,7 +371,7 @@ orchestrator._build_options:  <span class="c">setting_sources=[]</span></pre>
 </section>
 
 <footer>
-  docs/design/adoption-strategy.html · 2026-09-14 · 구현 순서는 auth-and-analytics.md §4, 결정 배경은 docs/adr/
+  docs/design/adoption-strategy.html · 2026-09-14 · 결정 배경은 docs/adr/
 </footer>
 
 </div>

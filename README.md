@@ -9,8 +9,7 @@ VSCode UI 기반 AI 코딩 에이전트/오케스트레이터다. 에이전트 �
 - 구조 온보딩·릴리스 현황: [`memory/onboarding.html`](memory/onboarding.html)
 - 문제·원인·교훈: [`memory/trouble_shootings/`](memory/trouble_shootings/README.md)
 - 운영: [배포 런북](docs/ops/deployment.html) · [스킬 운영](docs/ops/default-skills.html) · [자동 업데이트 점검표](docs/ops/client-update-test.html)
-- 사내 확산: [`docs/design/adoption-strategy.html`](docs/design/adoption-strategy.html) ·
-  인증/통계 로드맵: [`docs/design/auth-and-analytics.md`](docs/design/auth-and-analytics.md)
+- 사내 확산: [`docs/design/adoption-strategy.html`](docs/design/adoption-strategy.html)
 
 ---
 
