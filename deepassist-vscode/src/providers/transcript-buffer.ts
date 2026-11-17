@@ -95,6 +95,7 @@ const SNAPSHOT_TYPES = new Set([
 const ONE_SHOT_TYPES = new Set([
     'focus_input', 'input_result', 'approval_ack', 'clarification_ack', 'transcript_replay',
     'steer_resend',     // 닫힌 창에 온 추가 지시를 다음 메시지로 보내라는 지시 — 재생되면 다시 보낸다
+    'paste_image_result',   // 이미지 붙여넣기의 저장 결과 — 그 webview의 안내 줄에만 쓴다(이미지 입력 2단계)
 ]);
 /** 타임라인에 남는 렌더를 만드는 메시지. */
 const TIMELINE_TYPES = new Set([

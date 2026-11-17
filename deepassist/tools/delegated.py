@@ -3,6 +3,15 @@
 내장 워크스페이스 도구를 대체한다. 각 handler는 세션 bridge를 통해 클라이언트에
 tool_request를 위임하고 tool_result를 기다린 뒤 결과를 SDK 루프로 반환한다.
 서버 FS가 아니라 사용자 워크스페이스에서 실제 실행이 일어난다.
+
+**이미지 결과**(`docs/design/image-input.html` D5 · D6 · D13). 확장의 `read`는 이미지 파일이면 `tool_result`에 `image`
+필드(`media_type` · base64 `data` · `bytes` · `width?` · `height?`)를 더하고 `output`에는 사람이 읽는 헤더 한 줄만 둔다.
+`_image_block`이 그것을 검사해 MCP 이미지 블록(`{"type": "image", "data", "mimeType"}`)으로 바꾸고, SDK가 그대로 CLI에
+넘긴다. 이 턴의 모델이 `config.VISION_MODELS`에 없으면 이미지를 넘기지 않고 그 사실을 `output`에 덧붙인다 — `success`는
+클라 값 그대로다. 서버는 이미지를 디코드하지 않는다(base64 앞부분만 풀어 형식을 본다 — 공유 이벤트 루프 비용).
+⚠ 검증(§11): CLI는 MCP 이미지를 긴 변 2000px로 줄이고 큰 이미지는 JPEG로 다시 인코딩하며, 틀린 `media_type`을 실제 형식으로
+  고치고, 이미지 뒤에 `[Image: source: <서버의 tool-results 경로>]` 한 줄을 붙여 원본을 그 경로에 저장한다(CLI 2.1.309 ·
+  `tools/harness/image_phase0.py`). 모델이 그 경로를 다시 읽으면 `_read_server_spool`이 텍스트가 아니라 이미지로 돌려준다(D13).
 """
 
 from __future__ import annotations
@@ -33,6 +42,9 @@ _SPOOL_DIR_NAME = "tool-results"
 # 스풀 본문 상한(문자). 결과 재참조용이라 통째로 주는 것이 원칙이지만, 상한 없이 넘기면
 # 한 번의 read가 컨텍스트를 통째로 먹는다. 잘릴 때는 잘렸다고 **밝힌다**(조용한 절단 금지).
 _SPOOL_MAX_CHARS = 200_000
+# 이미지 형식 판별 — 매직 바이트(설계 D2). 클라 `src/util/image-sniff.ts`와 같은 규칙이다(이쪽은 서버 이중 확인용).
+_IMAGE_MAGIC = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"),
+                (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif"))
 
 
 def _text(text: str, is_error: bool = False) -> dict:
@@ -68,6 +80,70 @@ def _is_server_spool_path(path: Any, session: Session) -> str | None:
                        sid, real)
         return None
     return real
+
+
+def _sniff_image(head: bytes) -> str | None:
+    """파일 앞부분 → 이미지 형식(`config.IMAGE_MEDIA_TYPES` 중 하나). 이미지가 아니면 None."""
+    for magic, media_type in _IMAGE_MAGIC:
+        if head.startswith(magic):
+            return media_type
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _image_block(session: Session, image: Any) -> tuple[dict | None, str]:
+    """클라가 보낸 `image` 필드 → (MCP 이미지 블록 | None, 모델에게 덧붙일 안내).
+
+    순서: 모양 → 형식 → 크기 → 이 턴의 모델. 버리는 경우에는 이유를 안내로 돌려준다. 매직 바이트와 `media_type`이 어긋나면
+    버리지 않고 매직 바이트의 형식으로 고쳐 넘긴다(설계 D6 개정 2 — CLI도 실제 형식으로 고친다).
+    """
+    if not isinstance(image, dict) or not isinstance(image.get("data"), str) or not image["data"]:
+        logger.warning("이미지 결과의 형태가 어긋났다 — 이미지를 넘기지 않는다: %s", type(image).__name__)
+        return None, "\n\n(이미지 데이터를 해석하지 못해 이미지를 전달하지 않았다.)"
+    data = image["data"]
+    if len(data) > (config.IMAGE_MAX_BYTES * 4 + 2) // 3 + 4:
+        logger.warning("이미지가 서버 상한을 넘는다 — base64 %d자 (상한 원본 %d바이트)", len(data), config.IMAGE_MAX_BYTES)
+        return None, f"\n\n(이미지가 상한 {config.IMAGE_MAX_BYTES // 1024}KB를 넘어 전달하지 않았다.)"
+    import base64
+    import binascii
+    try:
+        head = base64.b64decode(data[:24], validate=True)
+    except (binascii.Error, ValueError):
+        logger.warning("이미지 base64가 깨졌다 — 이미지를 넘기지 않는다")
+        return None, "\n\n(이미지 데이터가 깨져 이미지를 전달하지 않았다.)"
+    sniffed = _sniff_image(head)
+    if sniffed is None:
+        logger.warning("이미지 형식을 알아보지 못했다(선언 %s) — 이미지를 넘기지 않는다", image.get("media_type"))
+        return None, "\n\n(지원하지 않는 이미지 형식이라 이미지를 전달하지 않았다 — PNG·JPEG·GIF·WebP만 볼 수 있다.)"
+    if sniffed != image.get("media_type"):
+        logger.info("이미지 형식 정정 — 선언 %s → 실제 %s", image.get("media_type"), sniffed)
+    if not config.vision_allowed(session.turn_model):
+        logger.warning("이 턴의 모델 %r은 이미지 입력 목록(DEEPASSIST_VISION_MODELS)에 없다 — 이미지를 넘기지 않는다",
+                       session.turn_model)
+        return None, ("\n\n(지금 모델은 이미지를 볼 수 없어 이미지를 전달하지 않았다 — 파일이 이미지라는 것만 안다. "
+                      "사용자에게 이미지를 볼 수 있는 모델로 바꾸라고 알려라.)")
+    session.turn_images += 1
+    session.conversation_images += 1
+    session.turn_image_bytes += _b64_bytes(data)
+    return {"type": "image", "data": data, "mimeType": sniffed}, ""
+
+
+def _b64_bytes(data: str) -> int:
+    """base64 문자열이 담은 바이트 수(패딩 제외) — 디코드하지 않고 센다."""
+    return len(data) * 3 // 4 - (len(data) - len(data.rstrip("=")))
+
+
+def _read_spool_image(real_path: str) -> tuple[str, bytes] | None:
+    """스풀 파일이 이미지면 (형식, 바이트) — 상한을 넘으면 바이트 없이. 이미지가 아니면 None. **동기 IO — to_thread로만.**"""
+    with open(real_path, "rb") as f:
+        head = f.read(16)
+        media_type = _sniff_image(head)
+        if media_type is None:
+            return None
+        if os.fstat(f.fileno()).st_size > config.IMAGE_MAX_BYTES:
+            return media_type, b""
+        return media_type, head + f.read()
 
 
 def _read_spool_file(real_path: str) -> tuple[str, bool]:
@@ -125,6 +201,9 @@ async def _read_server_spool(session: Session, real_path: str, call_id: str) -> 
     """서버 스풀 파일을 위임 없이 서버에서 직접 읽어 반환한다."""
     args = {"file_path": real_path}
     try:
+        spooled_image = await asyncio.to_thread(_read_spool_image, real_path)
+        if spooled_image is not None:
+            return await _spool_image_result(session, real_path, call_id, *spooled_image)
         text, truncated = await asyncio.to_thread(_read_spool_file, real_path)
     except FileNotFoundError:
         logger.warning("서버 스풀 파일 없음: %s", real_path)
@@ -146,6 +225,35 @@ async def _read_server_spool(session: Session, real_path: str, call_id: str) -> 
     note_tool_output_size("Read(스풀)", len(output), real_path)
     await _emit_tool_end(session, call_id, "Read", args, ok=True, preview=output)
     return _text(output)
+
+
+async def _spool_image_result(session: Session, real_path: str, call_id: str, media_type: str, raw: bytes) -> dict:
+    """서버 스풀의 이미지(CLI가 저장한 원본)를 텍스트로 읽지 않는다(설계 D13).
+
+    CLI는 MCP 결과의 이미지 뒤에 `[Image: source: <이 경로>]`를 붙여 모델에 보낸다. 모델이 그 경로를 다시 읽으면 종전에는
+    원본 JPEG를 UTF-8로 읽어 깨진 문자 20만 자를 컨텍스트에 넣었다(2MB JPEG 실측 · U+FFFD 45%). 이미지를 넘길 수 있으면
+    이미지로, 아니면 "이미 받은 이미지다" 안내로 돌려준다.
+    """
+    import base64
+    args = {"file_path": real_path}
+    header = f"🖼 {real_path} (이미지 {media_type} · 서버 스풀 — 이 대화에서 이미 받은 이미지의 원본)"
+    block = None
+    note = ""
+    if not raw:
+        note = f"\n\n(이미지가 상한 {config.IMAGE_MAX_BYTES // 1024}KB를 넘어 다시 전달하지 않았다.)"
+    else:
+        block, note = _image_block(session, {"media_type": media_type, "data": base64.b64encode(raw).decode()})
+    if block is None:
+        note += "\n이 이미지는 이 대화에서 이미 받은 것이다 — 같은 경로를 다시 읽지 말고 앞서 본 이미지로 답하라."
+    output = header + note
+    session.turn_tool_calls += 1
+    logger.info("도구 완료 ← Read (서버 스풀 이미지 %s · %d바이트 · %s)", media_type, len(raw),
+                "이미지로 전달" if block else "안내만")
+    note_tool_output_size("Read(스풀 이미지)", len(output), real_path)
+    await _emit_tool_end(session, call_id, "Read", args, ok=True, preview=output)
+    if block is None:
+        return _text(output)
+    return {"content": [{"type": "text", "text": output}, block], "is_error": False}
 
 
 def _normalize_path_args(args: dict[str, Any]) -> dict[str, Any]:
@@ -738,7 +846,11 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
                 output += hint
     elif mcp_name == "read":
         output += _read_continuation_hint(output)
-    elif mcp_name in _SEARCH_TOOLS:
+    image_block = None
+    if mcp_name == "read" and success and result.get("image") is not None:
+        image_block, image_note = _image_block(session, result.get("image"))
+        output += image_note
+    if mcp_name in _SEARCH_TOOLS and success:
         output += _track_search_repeat(session, mcp_name, args, output)
     if mcp_name in _MUTATING_TOOLS:
         session.turn_repeat_calls.clear()
@@ -751,6 +863,10 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
                          duration=result.get("duration", 0.0))
     note_tool_output_size(client_tool, len(output),
                           str({k: args[k] for k in ("file_path", "path", "pattern") if k in args}))
+    if image_block is not None:
+        logger.info("이미지 전달 ← Read %s (%s · %d바이트)", _log_args(args), image_block["mimeType"],
+                    _b64_bytes(image_block["data"]))
+        return {"content": [{"type": "text", "text": output}, image_block], "is_error": False}
     return _text(output, is_error=not success)
 
 

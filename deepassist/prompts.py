@@ -201,6 +201,24 @@ glob 결과의 파일 경로를 그대로(슬래시로) read에 넘겨라.
 """.strip()
 
 
+IMAGE_GUIDE = """[이미지]
+PNG·JPEG·GIF·WebP 파일은 mcp__deepassist__read로 읽으면 이미지로 보인다. 사용자가 이미지를 첨부했으면 답하기 전에 먼저 read로
+확인하라. 이미지는 한 장마다 컨텍스트를 크게 쓰고 대화가 끝날 때까지 매 요청에 다시 실린다 — 필요한 이미지만 읽어라.
+이미지 결과 뒤의 `[Image: source: …]`는 서버에 남은 사본의 경로다. 같은 이미지를 보려고 그 경로를 다시 읽지 마라."""
+
+
+def image_guide(model: str) -> str:
+    """이 턴의 모델이 이미지를 볼 수 있을 때만 시스템 프롬프트에 싣는 지침 — 꺼진 서버나 `VISION_MODELS` 밖의 모델에게 "이미지로 보인다"는
+    거짓이다(서버가 이미지를 넘기지 않는다, `tools/delegated._image_block`).
+
+    ⚠ 이어가는 대화에서는 첫 턴의 시스템 프롬프트만 모델에 닿는다(`hooks.py`) — 대화 도중 모델을 바꾸면 이 판정은 첫 턴의 모델 기준으로 남는다.
+    턴마다 맞아야 하는 안내는 첨부 절(`orchestrator._augment_prompt`)이 이 턴의 모델로 다시 판정한다.
+    서브에이전트가 시스템 프롬프트를 받는지는 확인되지 않아(§11) 같은 사실을 `read` 도구 설명에도 둔다(`tools/registry.py`).
+    """
+    from . import config
+    return IMAGE_GUIDE if config.vision_allowed(model) else ""
+
+
 def change_feedback_note(feedback: dict) -> str | None:
     """직전 턴 이후 사용자가 수정 파일 카드에서 한 일(되돌리기 · 되돌리기 취소)을 이번 턴의 모델에게 알리는 글.
 

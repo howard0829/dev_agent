@@ -85,6 +85,14 @@
     // 컨텍스트 (extension에서 push, webview는 표시만)
     let attachedPaths = [];
     let attachedSnippets = []; // [{file, start_line, end_line, preview}]
+    let attachedLabels = {};   // 경로 → 칩 이름(붙여넣은 이미지는 "붙여넣은 이미지 n" — 파일 이름이 uuid다)
+
+    // ── 이미지 입력(설계 docs/design/image-input.html 2·3단계) ──
+    // 서버가 `session_init.config.image_input`을 광고한 연결에서만 붙여넣은 이미지를 가로챈다. 여기서는 긴 변·바이트 상한에
+    // 맞춰 줄이기만 하고, 저장(PC 전역 저장소) · 모델 판정은 확장이 한다 — 결과는 `paste_image_result`로 온다. 텍스트 붙여넣기는
+    // 건드리지 않는다. 광고가 없으면 가로채지 않고 안내만 한다.
+    let imageInput = null;             // {max_bytes, max_edge, media_types} — 값의 SSOT는 서버 config.py
+    let pasteToken = 0;
 
     // 이전 세션의 mode 복원
     const savedState = vscode.getState();
@@ -245,8 +253,16 @@
                 break;
             case 'context_update':
                 attachedPaths = (msg.payload && msg.payload.attached_paths) || [];
+                for (const p of Array.from(pathThumbs.keys())) {
+                    if (!attachedPaths.includes(p)) pathThumbs.delete(p);
+                }
                 attachedSnippets = (msg.payload && msg.payload.attached_snippets) || [];
+                attachedLabels = (msg.payload && msg.payload.labels && typeof msg.payload.labels === 'object')
+                    ? msg.payload.labels : {};
                 renderContextBar();
+                break;
+            case 'paste_image_result':
+                handlePasteImageResult(msg.payload || {});
                 break;
         }
     }
@@ -399,13 +415,19 @@
         }
         bar.hidden = false;
         clearBtn.hidden = !(hasAttached || hasSnippet);
+        $('context-count').textContent = ' · ' + (attachedPaths.length + attachedSnippets.length);
 
         const parts = [];
         for (const p of attachedPaths) {
+            const label = typeof attachedLabels[p] === 'string' && attachedLabels[p] ? attachedLabels[p] : basename(p);
+            const thumb = pathThumbs.get(p);
+            const icon = thumb
+                ? `<img class="ctx-thumb" src="${escapeHtml(thumb)}" alt="">`
+                : (IMAGE_NAME.test(p) ? '🖼' : '📎');
             parts.push(
                 `<span class="ctx-chip" data-role="attached" data-path="${escapeHtml(p)}" title="${escapeHtml(p)}">
-                    <span class="ctx-icon">📎</span>
-                    <span class="ctx-name">${escapeHtml(basename(p))}</span>
+                    <span class="ctx-icon">${icon}</span>
+                    <span class="ctx-name">${escapeHtml(label)}</span>
                     <button class="ctx-chip-btn" data-action="remove" title="제거">×</button>
                 </span>`
             );
@@ -457,6 +479,188 @@
         vscode.postMessage({ type: 'clear_attached_paths' });
     });
 
+    // ── 이미지 붙여넣기 · 파일 추가 ──
+    const IMAGE_NAME = /\.(png|jpe?g|gif|webp)$/i;
+
+    function parseImageInput(config) {
+        if (!config || config.image_input !== true) return null;
+        const lim = (config.image_limits && typeof config.image_limits === 'object') ? config.image_limits : {};
+        const maxBytes = Number(lim.max_bytes);
+        if (!Number.isFinite(maxBytes) || maxBytes <= 0) return null;
+        const maxEdge = Number(lim.max_edge);
+        return {
+            max_bytes: maxBytes,
+            max_edge: Number.isFinite(maxEdge) && maxEdge > 0 ? maxEdge : 2000,
+            media_types: Array.isArray(lim.media_types) && lim.media_types.length
+                ? lim.media_types.filter((t) => typeof t === 'string')
+                : ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+        };
+    }
+
+    /** 입력창 아래 한 줄 — 붙여넣기 · 파일 추가의 결과. 대화에 남기지 않는다. 다음 입력에서 사라진다. */
+    function attachHint(text, warn) {
+        const el = $('attach-hint');
+        if (!el) return;
+        el.textContent = text;
+        el.classList.toggle('warn', !!warn);
+        el.hidden = false;
+    }
+    function hideAttachHint() {
+        const el = $('attach-hint');
+        if (el && !el.hidden) { el.hidden = true; el.textContent = ''; }
+    }
+
+    function blobToBase64(blob) {
+        return new Promise((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(String(r.result || '').replace(/^data:[^,]*,/, ''));
+            r.onerror = () => reject(r.error || new Error('읽기 실패'));
+            r.readAsDataURL(blob);
+        });
+    }
+
+    function canvasBlob(canvas, type, quality) {
+        return new Promise((resolve) => canvas.toBlob((b) => resolve(b), type, quality));
+    }
+
+    /**
+     * 이미지 파일 → {media_type, data(base64), width, height, thumb} 또는 {error}. 긴 변이 `max_edge`를 넘거나 바이트가 상한을
+     * 넘거나 형식이 목록 밖이면 canvas로 다시 그린다(PNG → 넘으면 JPEG 품질을 낮춘다). 아니면 원본 그대로 보낸다(화질 유지).
+     * CLI도 긴 변 2000px로 줄이므로 그보다 크게 보내는 것은 전송 낭비다(0단계 실측). 테스트는 `window.deepassistImageEncoder`로
+     * 갈아끼운다(jsdom에는 canvas가 없다).
+     */
+    async function defaultImageEncoder(file, limits) {
+        const bitmap = await createImageBitmap(file);
+        const w = bitmap.width, h = bitmap.height;
+        const scale = Math.min(1, limits.max_edge / Math.max(w, h));
+        const thumb = makeThumb(bitmap);
+        if (scale === 1 && file.size <= limits.max_bytes && limits.media_types.includes(file.type)) {
+            return { media_type: file.type, data: await blobToBase64(file), width: w, height: h, thumb };
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(w * scale));
+        canvas.height = Math.max(1, Math.round(h * scale));
+        canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        let blob = await canvasBlob(canvas, 'image/png');
+        let type = 'image/png';
+        for (const q of [0.92, 0.85, 0.75, 0.6, 0.45]) {
+            if (blob && blob.size <= limits.max_bytes) break;
+            blob = await canvasBlob(canvas, 'image/jpeg', q);
+            type = 'image/jpeg';
+        }
+        if (!blob || blob.size > limits.max_bytes) return { error: '이미지를 상한 안으로 줄이지 못했습니다' };
+        return { media_type: type, data: await blobToBase64(blob), width: canvas.width, height: canvas.height, thumb };
+    }
+
+    /** 칩에 보일 작은 미리보기(data URL) — webview 메모리에만 둔다(화면 사본·대화 기록에 싣지 않는다). */
+    function makeThumb(bitmap) {
+        try {
+            const edge = 32;
+            const s = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
+            const c = document.createElement('canvas');
+            c.width = Math.max(1, Math.round(bitmap.width * s));
+            c.height = Math.max(1, Math.round(bitmap.height * s));
+            c.getContext('2d').drawImage(bitmap, 0, 0, c.width, c.height);
+            return c.toDataURL('image/png');
+        } catch (_) {
+            return '';
+        }
+    }
+
+    const pendingThumbs = new Map();   // 붙여넣기 token → 미리보기 — 결과가 오면 경로에 옮긴다
+    const pathThumbs = new Map();      // 첨부 경로 → 미리보기
+
+    /** 이미지 파일들을 첨부로 올린다(붙여넣기 · 드롭 공통). 광고가 없으면 안내만 한다. */
+    async function attachImageFiles(files, how) {
+        if (!imageInput) {
+            attachHint(`연결된 서버가 이미지 입력을 지원하지 않아 ${how}한 이미지를 첨부하지 않았습니다.`, true);
+            return;
+        }
+        const encoder = window.deepassistImageEncoder || defaultImageEncoder;
+        for (const file of files) {
+            attachHint(`이미지를 첨부하는 중…`);
+            let out;
+            try {
+                out = await encoder(file, imageInput);
+            } catch (e) {
+                out = { error: '이미지를 읽지 못했습니다' };
+            }
+            if (!out || out.error) {
+                attachHint(`이미지를 첨부하지 못했습니다 — ${(out && out.error) || '알 수 없는 오류'}`, true);
+                continue;
+            }
+            const token = ++pasteToken;
+            if (out.thumb) pendingThumbs.set(token, out.thumb);
+            vscode.postMessage({ type: 'paste_image', payload: { token, media_type: out.media_type, data: out.data } });
+        }
+    }
+
+    function handlePasteImageResult(p) {
+        const thumb = pendingThumbs.get(p.token);
+        pendingThumbs.delete(p.token);
+        if (p.ok) {
+            if (thumb && p.path) pathThumbs.set(p.path, thumb);
+            hideAttachHint();
+            renderContextBar();
+        } else {
+            attachHint(`이미지를 첨부하지 못했습니다 — ${p.reason || '알 수 없는 오류'}`, true);
+        }
+    }
+
+    $('prompt-input').addEventListener('paste', (e) => {
+        const items = Array.from((e.clipboardData && e.clipboardData.items) || []);
+        const files = items.filter((it) => it && it.kind === 'file' && /^image\//.test(it.type || ''))
+            .map((it) => it.getAsFile()).filter(Boolean);
+        if (files.length === 0) return;
+        const hasText = items.some((it) => it && it.kind === 'string' && it.type === 'text/plain');
+        if (!hasText) e.preventDefault();
+        void attachImageFiles(files, '붙여넣기');
+    });
+
+    // ── 드래그앤드롭(3단계) ──
+    // VSCode는 webview로의 드롭에 Shift를 요구한다(그 전에는 이벤트가 오지 않는다). 탐색기에서 끌면 파일 경로(URI 목록)가 오고,
+    // OS 파일 관리자에서 끌면 File만 온다(webview에는 그 경로가 없다). 경로가 있으면 경로로 첨부하고(복사본을 만들지 않는다),
+    // 없으면 이미지 파일만 붙여넣기와 같은 길로 저장해 첨부한다.
+    const DROP_TYPES = ['Files', 'text/uri-list', 'application/vnd.code.uri-list'];
+    function dropUris(dt) {
+        const raw = dt.getData('application/vnd.code.uri-list') || dt.getData('text/uri-list') || '';
+        return raw.split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
+    }
+    const composer = document.querySelector('.composer');
+    composer.addEventListener('dragover', (e) => {
+        const types = Array.from((e.dataTransfer && e.dataTransfer.types) || []);
+        if (!types.some((t) => DROP_TYPES.includes(t))) return;
+        e.preventDefault();
+        composer.classList.add('drop-target');
+    });
+    composer.addEventListener('dragleave', (e) => {
+        if (!composer.contains(e.relatedTarget)) composer.classList.remove('drop-target');
+    });
+    composer.addEventListener('drop', (e) => {
+        composer.classList.remove('drop-target');
+        const dt = e.dataTransfer;
+        if (!dt) return;
+        const uris = dropUris(dt);
+        const files = Array.from(dt.files || []);
+        if (uris.length === 0 && files.length === 0) return;
+        e.preventDefault();
+        hideAttachHint();
+        if (uris.length > 0) {
+            vscode.postMessage({ type: 'drop_uris', uris });
+            return;
+        }
+        const images = files.filter((f) => /^image\//.test(f.type || ''));
+        if (images.length > 0) void attachImageFiles(images, '드롭');
+        if (images.length < files.length) {
+            attachHint('이미지가 아닌 파일은 경로를 알 수 없어 첨부하지 않았습니다 — 탐색기에서 끌어 오거나 📎 버튼을 쓰세요.', true);
+        }
+    });
+
+    $('attach-btn').addEventListener('click', () => {
+        hideAttachHint();
+        vscode.postMessage({ type: 'pick_attachment' });
+    });
+
     function handleSessionInit(payload) {
         restoreIdleState();
         closeOpenSteers('disconnected', true);
@@ -465,6 +669,7 @@
         steerLimits = (steerSupported && payload.config.steer_limits && typeof payload.config.steer_limits === 'object')
             ? payload.config.steer_limits : {};
 
+        imageInput = parseImageInput(payload && payload.config);
         skillCatalog = payload && Array.isArray(payload.skills) ? payload.skills.filter(isSkillItem) : null;
         userSkillsAccepted = !!(payload && payload.config && payload.config.user_skills === true);
         skillSyncResult = null;
@@ -2441,6 +2646,7 @@
         resizeInput();
         updatePopup();
         hideSteerHint();
+        hideAttachHint();
     });
     $('prompt-input').addEventListener('keyup', (e) => {
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') updatePopup();

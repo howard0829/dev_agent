@@ -77,6 +77,17 @@ def client_supports(meta: dict | None) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and v >= PROTOCOL_VERSION
 
 
+def client_restores(meta: dict | None) -> bool:
+    """`workspace_metadata.transcript.restore`가 1 이상인가 — 이 클라가 재접속 때 기록을 올려 복원하는가."""
+    t = (meta or {}).get("transcript")
+    v = t.get("restore") if isinstance(t, dict) else None
+    return isinstance(v, int) and not isinstance(v, bool) and v >= PROTOCOL_VERSION
+
+
+def _mb(n: int) -> str:
+    return f"{n / (1024 * 1024):.1f}MB"
+
+
 @dataclass(frozen=True)
 class _File:
     sid: str
@@ -184,12 +195,15 @@ class TranscriptSync:
         self._rerun = False
         self._pending_commit: tuple[int | None] | None = None
         self._client_ok = False
+        self._client_restore = False
+        self._restore_warned: dict[str, int] = {}
         self._seq = 0
         self.epoch = 0
 
     # ── 상태 ──
     def note_client_capabilities(self, meta: dict | None) -> None:
         self._client_ok = client_supports(meta)
+        self._client_restore = client_restores(meta)
 
     @property
     def active(self) -> bool:
@@ -364,6 +378,40 @@ class TranscriptSync:
             "files": [{"session_id": sid, "subpath": sp, "size": off}
                       for (sid, sp), off in self.offsets.items() if sid not in self._excluded],
         })
+        if main and not main_stopped and not main_missing:
+            await self._note_restore_budget(main, main_size)
+
+    async def _note_restore_budget(self, sid: str, size: int) -> None:
+        """메인 기록이 복원 상한의 `TRANSCRIPT_RESTORE_WARN_PERCENT`% 이상이면 채팅에 알린다 — 대화마다 기준 도달 1회 · 상한 초과 1회.
+
+        연결이 끝나면 서버의 대화는 사라지고(`Session.release`) 다시 이어지는 길은 클라가 올리는 복원뿐이다. 상한을 넘은 대화는 복원이
+        거절되어 서버 재기동·재연결 뒤 새 대화로 시작된다 — 그 사실은 종전에는 재연결한 뒤에야 보였다. 이미지가 기록을 빨리 키운다
+        (한 장 0.4~1.3MB 실측). 2026-11-17 사용자 지시.
+        - 크기는 commit의 `restorable` 판정과 같은 값(확인된 메인 오프셋)이다. 클라(`restoreSource`)와 서버(`validate_begin`)의 상한도 같은 값을 본다.
+        - 복원이 실제로 가능한 연결에서만 알린다 — 서버(노브 · SDK)와 클라가 모두 복원을 광고할 때. 아니면 "복원 상한"이 뜻이 없다.
+        - 턴이 끝난 뒤 보내지만 확장은 끝난 턴 뒤의 `status_update`도 타임라인에 남긴다(`transcript-buffer.ts` `push`) — 클라 변경 없음.
+        - 기록은 줄지 않으므로 같은 대화에 다시 알리지 않는다. 재연결해 복원한 대화는 새 연결에서 한 번 더 알린다(상태는 연결 단위).
+        """
+        limit, percent = config.TRANSCRIPT_RESTORE_MAX_BYTES, config.TRANSCRIPT_RESTORE_WARN_PERCENT
+        if percent <= 0 or not self._client_restore or not config.TRANSCRIPT_RESTORE:
+            return
+        from .transcript_restore import restore_available
+        if not restore_available():
+            return
+        level = 2 if size > limit else 1 if size * 100 >= limit * percent else 0
+        if level <= self._restore_warned.get(sid, 0):
+            return
+        self._restore_warned[sid] = level
+        used = size * 100 // limit
+        logger.warning("세션 기록이 복원 상한의 %d%% — %d / %d바이트(안내 기준 %d%%, 세션 %s)", used, size, limit, percent, sid)
+        if level == 2:
+            message = (f"이 대화의 세션 기록이 복원 상한({_mb(limit)})을 넘었습니다({_mb(size)}). 지금부터 연결이 끊겼다 다시 이어지면"
+                       f"(서버 재기동 포함) 이 대화의 맥락을 복원할 수 없어 새 대화로 시작됩니다 — 이어갈 내용을 정리해 새 대화로 옮기세요.")
+        else:
+            message = (f"이 대화의 세션 기록이 복원 상한의 {used}%입니다({_mb(size)} / {_mb(limit)}). 상한을 넘으면 연결이 끊겼다 다시 "
+                       f"이어질 때(서버 재기동 포함) 이 대화의 맥락을 복원할 수 없어 새 대화로 시작됩니다 — 이미지와 큰 도구 결과가 "
+                       f"기록을 빨리 키웁니다. 길어질 작업이면 여기까지를 정리해 새 대화에서 이어가세요.")
+        await self.session.bridge.send(MT.STATUS_UPDATE, {"message": message})
 
     async def _sync_file(self, f: _File) -> tuple[int, str]:
         """한 파일을 스냅샷 크기까지 보낸다. 반환: (보낸 바이트, 멈춘 사유)."""

@@ -87,6 +87,9 @@ Phase 1이다. `DEEPASSIST_TRANSCRIPT_SYNC`는 기본 켬이고 `0`이 롤백이
 - 복원이 거절할 줄(`transcript_restore.line_ok`)에서 동기화도 멈춘다(`line_invalid`).
 - 조각과 한 줄 상한은 `config._fit_restore_frames`가 WS 수신 상한의 절반 아래로 맞춘다.
 - 턴 도중 동기화는 **소유 턴**을 기억한다(`start_live(turn)`).
+- **복원 상한에 다가가면 알린다**(`_note_restore_budget`, `DEEPASSIST_TRANSCRIPT_RESTORE_WARN_PERCENT` 기본 80, 2026-11-17 사용자 지시). 턴 종료 commit 뒤에만,
+  대화마다 기준 도달 1회 · 상한 초과 1회. 크기는 commit의 `restorable`과 같은 값이다. 서버(노브 · SDK)와 클라가 모두 복원을 광고하는 연결에서만 —
+  아니면 "복원 상한"이 뜻이 없다. 상한을 넘은 대화는 재연결 · 서버 재기동 뒤 새 대화로 시작된다.
 
 고정: `tests/test_transcript_sync.py` · `tests/test_transcript_handler.py`. 설계: [`docs/design/client-owned-transcript.html`](../docs/design/client-owned-transcript.html).
 
@@ -233,6 +236,11 @@ done 콜백에서 줄인다. 예외·끊김·중지로 끝나는 경로가 더 �
 - **HTTP 상태 코드는 맨 substring으로 넣지 않는다 — `_status(코드)`로 넣는다**(홀로 선 숫자만). 원문의 포트·토큰 수·id에 걸린다: 맨 "429"가 게이트웨이
   주소 `127.0.0.1:42915`에 걸려 HTTP 500을 "요청 제한(429)"으로 안내했다(2026-11-10, `tests/test_error_status_codes.py`).
 - **표면은 채팅이다.** 토스트는 놓치면 끝이다. 클라 계약은 [`deepassist-vscode/CLAUDE.md`](../deepassist-vscode/CLAUDE.md) "오류는 대화에 남긴다"에 있다.
+- **이미지가 든 대화에서 비전을 못 보는 모델로 바꾼 턴의 거절은 다음 수를 알린다**(`_image_model_error` → `llm_image_unsupported`, 2026-11-17 사용자 지시).
+  CLI가 기록의 이미지를 매 요청 다시 실어 그 모델로는 매 턴 실패한다 — 안내는 "이미지를 볼 수 있는 모델로 바꾸거나 새로고침으로 세션을 초기화"다.
+  판정은 업스트림 문구가 아니라 서버가 아는 사실 넷(표의 다른 원인 아님 · `Session.conversation_images` > 0 · 이 턴 모델이 `VISION_MODELS` 밖 · 400이거나
+  이미지 관련 단어)이다 — 운영 vLLM·LiteLLM 문구는 아직 재지 않았다(설계 D12). 원문은 안내 뒤에 남는다. 고정 `tests/test_image_result.py` · 실측
+  `tools/harness/image_e2e.py` S1 · `vscode_image_e2e.py` H.
 - **CLI가 재시도하는 동안에도 알린다.** `system/api_retry`는 `_relay_api_retry`가 오류 상태별로 턴당 1회 `status_update`와 WARNING으로 낸다
   (`tests/test_api_retry_relay.py`). 재시도 횟수와 간격은 CLI 몫이라 바꾸지 않는다.
 - **한도에 다가가는 것과 압축도 알린다**(ADR-0009, `docs/design/context-window.html`). 압축과 재시도는 CLI가 한다 — 서버는 관측하고 표시만 한다.

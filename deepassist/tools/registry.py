@@ -133,7 +133,8 @@ DELEGATED: list[DelegatedTool] = [
                   "한 번에 최대 500줄을 돌려주며, 결과 첫 줄의 `(줄 1-500/3000)`이 읽은 구간과 전체 "
                   "줄 수다. 나머지는 start_line으로 이어 읽는다. 찾는 것이 정해져 있으면 먼저 grep으로 "
                   "줄 번호를 찾고 start_line/end_line으로 그 주변만 읽어라 — 읽은 내용은 전부 "
-                  "컨텍스트에 쌓인다.",
+                  "컨텍스트에 쌓인다. PNG·JPEG·GIF·WebP 이미지 파일은 서버와 지금 모델이 이미지를 지원하면 "
+                  "이미지로 보이고, 아니면 그 사실이 결과에 적힌다.",
                   _READ_SCHEMA, "Read"),
     DelegatedTool("write", "Write", "파일을 생성/덮어쓴다.",
                   {"file_path": str, "content": str}, "Write"),

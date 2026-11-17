@@ -66,7 +66,7 @@
         </div>
         <div class="context-bar" id="context-bar" hidden>
             <div class="context-bar-row">
-                <span class="context-bar-label">📎 컨텍스트</span>
+                <span class="context-bar-label">📎 컨텍스트<span class="context-count" id="context-count"></span></span>
                 <button class="icon-btn context-clear" id="context-clear-btn" title="첨부 모두 제거" hidden>비우기</button>
             </div>
             <div class="context-chips" id="context-chips"></div>
@@ -87,7 +87,10 @@
         <div class="steer-hint" id="steer-hint" hidden></div>
         <!-- 입력 기록 ↑↓ 탐색 위치(main.js showHistoryEntry) — 1이 가장 최근, 탐색이 끝나면 숨긴다. -->
         <div class="history-pos" id="history-pos" aria-live="polite" hidden></div>
+        <!-- 이미지 붙여넣기 · 파일 추가의 결과 안내(main.js attachHint) — 다음 입력에서 사라진다. -->
+        <div class="attach-hint" id="attach-hint" aria-live="polite" hidden></div>
         <div class="composer-actions">
+            <button type="button" class="icon-btn attach-btn" id="attach-btn" title="파일 첨부 — 이미지는 입력창에 붙여넣어도 된다" aria-label="파일 첨부">📎</button>
             <div class="mode-toggle" role="group" aria-label="실행 모드">
                 <button class="mode-btn active" data-mode="agent" title="Coordinator 패턴으로 자율 작업 수행">🤖 Agent</button>
                 <button class="mode-btn" data-mode="chat" title="LLM과 단순 대화 (도구 없음)">💬 Chat</button>

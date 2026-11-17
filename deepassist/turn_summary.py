@@ -88,6 +88,9 @@ def context_note(session: Session) -> str:
     compactions = getattr(session, "turn_compactions", 0)
     if compactions:
         part += f" · 압축 {compactions}회"
+    images = getattr(session, "turn_images", 0)
+    if images:
+        part += f" · 이미지 {images}장({getattr(session, 'turn_image_bytes', 0) // 1024}KB)"
     return part
 
 

@@ -330,6 +330,96 @@ def test_restorable_false_over_restore_cap(env, monkeypatch):
     assert c["restorable"] is False and c["reason"] == "too_large"
 
 
+# ── 복원 상한 안내 (2026-11-17) ──
+
+def _budget_messages(bridge):
+    return [p["message"] for p in bridge.of(MT.STATUS_UPDATE) if "복원 상한" in p.get("message", "")]
+
+
+@pytest.fixture
+def budget(env, monkeypatch):
+    s, bridge, client, proj = env
+    from deepassist import transcript_restore
+    monkeypatch.setattr(transcript_restore, "restore_available", lambda: True)
+    monkeypatch.setattr(config, "TRANSCRIPT_RESTORE", True)
+    monkeypatch.setattr(config, "TRANSCRIPT_RESTORE_WARN_PERCENT", 80)
+    monkeypatch.setattr(config, "TRANSCRIPT_RESTORE_MAX_BYTES", 1000)
+    s.transcript_sync.note_client_capabilities({"transcript": {"sync": 1, "restore": 1}})
+    return env
+
+
+def _grow(f, upto: int, start: int):
+    i = start
+    with f.open("ab") as fh:
+        while f.stat().st_size + len(line(i)) <= upto:
+            fh.write(line(i))
+            fh.flush()
+            i += 1
+    return i
+
+
+def test_restore_budget_warns_once_at_threshold_and_once_over_the_limit(budget):
+    s, bridge, client, proj = budget
+    f = proj / f"{SID}.jsonl"
+    f.touch()
+    i = _grow(f, 700, 0)
+    run_turn_end(s, 1)
+    assert _budget_messages(bridge) == [], "기준 아래에서는 알리지 않는다"
+    i = _grow(f, 880, i)
+    run_turn_end(s, 2)
+    assert len(_budget_messages(bridge)) == 1, "기준(80%)을 넘긴 턴이 끝날 때 알린다"
+    i = _grow(f, 950, i)
+    run_turn_end(s, 3)
+    msgs = _budget_messages(bridge)
+    assert len(msgs) == 1, "기준을 넘은 뒤에는 같은 대화에 다시 알리지 않는다"
+    assert "복원 상한의 8" in msgs[0] and "새 대화" in msgs[0]
+    with f.open("ab") as fh:
+        fh.write(line(i) + line(i + 1))
+    run_turn_end(s, 4)
+    msgs = _budget_messages(bridge)
+    assert len(msgs) == 2 and "넘었습니다" in msgs[1]
+    run_turn_end(s, 5)
+    assert len(_budget_messages(bridge)) == 2
+    assert bridge.of(MT.SDK_TRANSCRIPT_COMMIT)[3]["reason"] == "too_large", "안내와 commit 판정은 같은 크기를 본다"
+
+
+@pytest.mark.parametrize("why", ["client_no_restore", "knob_off", "server_restore_off", "sdk_cannot_restore"])
+def test_restore_budget_silent_when_restore_is_not_possible(budget, monkeypatch, why):
+    """복원이 실제로 가능한 연결이 아니면 "복원 상한"은 뜻이 없다."""
+    s, bridge, client, proj = budget
+    if why == "client_no_restore":
+        s.transcript_sync.note_client_capabilities({"transcript": {"sync": 1}})
+    elif why == "knob_off":
+        monkeypatch.setattr(config, "TRANSCRIPT_RESTORE_WARN_PERCENT", 0)
+    elif why == "server_restore_off":
+        monkeypatch.setattr(config, "TRANSCRIPT_RESTORE", False)
+    else:
+        from deepassist import transcript_restore
+        monkeypatch.setattr(transcript_restore, "restore_available", lambda: False)
+    f = proj / f"{SID}.jsonl"
+    f.touch()
+    _grow(f, 950, 0)
+    run_turn_end(s, 1)
+    assert _budget_messages(bridge) == []
+    assert bridge.of(MT.SDK_TRANSCRIPT_COMMIT), "동기화 자체는 종전대로"
+
+
+def test_restore_budget_not_announced_mid_turn(budget):
+    s, bridge, client, proj = budget
+    f = proj / f"{SID}.jsonl"
+    f.touch()
+    _grow(f, 950, 0)
+
+    async def go():
+        sync = s.transcript_sync
+        sync.start_live(object())
+        await asyncio.sleep(0.2)
+        sync.stop_live()
+        await settle(sync)
+    asyncio.run(go())
+    assert _budget_messages(bridge) == [], "턴 도중 동기화(commit 없음)에서는 알리지 않는다 — 턴이 끝날 때 한 번"
+
+
 # ── 리뷰가 찾은 결함의 회귀 고정 (1단계 사후 검증) ──
 
 def test_late_callback_of_stopped_turn_does_not_touch_next_turn(env):

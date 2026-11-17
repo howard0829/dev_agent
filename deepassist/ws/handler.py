@@ -471,7 +471,8 @@ class WSHandler:
         session.note_sdk_session(up.sid)
         session.transcript_sync.seed(up.sid, size)
         session.restored_interrupted = up.partial
-        logger.info("세션 기록 복원 완료 — 세션 %s · %d바이트", up.sid, size)
+        session.conversation_images = up.images
+        logger.info("세션 기록 복원 완료 — 세션 %s · %d바이트 · 이미지 줄 %d", up.sid, size, up.images)
         await self._restore_result(session.bridge, up.rid, True, "", up.sid, size)
         return True
 
@@ -598,6 +599,10 @@ class WSHandler:
         if steer_on:
             init_payload["config"]["steer"] = True
             init_payload["config"]["steer_limits"] = _steer.steer_limits()
+        if config.image_input_enabled():
+            init_payload["config"]["image_input"] = True
+            init_payload["config"]["vision_models"] = list(config.VISION_MODELS)
+            init_payload["config"]["image_limits"] = config.image_limits()
         await bridge.send(MT.SESSION_INIT, init_payload)
 
         session.identity = identity

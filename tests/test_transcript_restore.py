@@ -53,6 +53,17 @@ def body(lines) -> bytes:
 
 # ── 순수 함수 ──
 
+def test_upload_counts_image_lines(proj):
+    """복원한 대화도 기록의 이미지 때문에 비전을 못 보는 모델에서 거절될 수 있다 — 이미지 블록이 든 줄을 센다."""
+    img = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}}]}]}},
+        separators=(",", ":"))
+    lines = [L(1), img, L(2)]
+    up = tr.open_upload("rs-i", SID, len(body(lines)), 3, False, CONN)
+    tr.write_chunk(up, 0, lines)
+    assert up.images == 1
+    tr.finish_upload(up, 1)
+
 def test_upload_writes_received_strings_verbatim(proj):
     lines = [L(1), L(2), L(3)]
     up = tr.open_upload("rs-1", SID, len(body(lines)), 3, True, CONN)

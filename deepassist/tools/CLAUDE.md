@@ -95,6 +95,22 @@ Agent SDK MCP 도구 정의. **두 종류**를 구분한다.
   모델이 읽는 양의 방벽은 따로다: CLI 환경변수 `MAX_MCP_OUTPUT_TOKENS`(우리는 설정하지 않는다 · 번들 CLI 2.1.310 기본 25,000토큰 · MCP 결과에만).
 - 진단: [`docs/observability/sdk-stream-broken.html`](../../docs/observability/sdk-stream-broken.html)
 
+## ⚠ 불변식: 이미지 결과 — 넘길지는 이 턴의 모델로, 서버는 디코드하지 않는다 (`delegated._image_block`)
+
+확장의 `read`는 이미지 파일이면 `tool_result.image`(`media_type` · base64 `data` · `bytes` · `width?` · `height?`)를 더하고 `output`에는 헤더 한 줄만 둔다.
+`_delegate`가 그것을 MCP 이미지 블록으로 바꿔 `content`를 [텍스트, 이미지]로 돌려준다. 설계: [`docs/design/image-input.html`](../../docs/design/image-input.html).
+- ⚠ **이 턴의 모델이 `config.VISION_MODELS`에 없으면 이미지를 넘기지 않는다**(`Session.turn_model`, `_build_options`가 채운다). 넘기면 업스트림 400이 나고 이미지가 기록에 남아 그 대화의
+  이후 턴이 전부 실패한다. 서브에이전트도 같은 모델로 돈다(`CLAUDE_CODE_SUBAGENT_MODEL=inherit`) — 0단계 실측에서 서브의 이미지는 서브 요청에만 갔다.
+- ⚠ **서버는 이미지를 디코드하지 않는다.** base64 앞 24자만 풀어 매직 바이트를 본다(공유 이벤트 루프 비용). 선언 형식이 어긋나면 버리지 않고 고친다(CLI도 고친다). 모르는 형식 ·
+  깨진 데이터 · 상한 초과는 이미지를 버리고 **이유를 `output`에 덧붙인다** — `success`는 클라 값 그대로다(위 "판정은 뒤집지 않는다").
+- ⚠ **서버 스풀의 이미지를 텍스트로 읽지 않는다**(`_spool_image_result`). CLI는 이미지 뒤에 `[Image: source: <서버 tool-results 경로>]`를 붙여 원본을 그 경로에 저장한다. 모델이 그 경로를 다시
+  읽으면 종전 텍스트 읽기는 2MB JPEG를 깨진 문자 20만 자로 컨텍스트에 넣었다. 이미지로 돌려주거나(넘길 수 있으면) "이미 받은 이미지다" 안내로 돌려준다.
+- 이미지 바이트는 `note_tool_output_size`에 합산하지 않는다(서버 상한으로 이미 묶였다). 턴 요약에 장 수 · 바이트를 남긴다. **로그에 base64를 남기지 않는다.**
+- 넘긴 이미지는 턴(`turn_images`)과 **대화**(`conversation_images` — `begin_turn`이 아니라 `reset()`에서 비운다)에 함께 센다. 대화 쪽은 목록 밖 모델로 바꾼 턴의
+  거절을 사람 말로 바꾸는 근거다(`orchestrator._image_model_error`). 복원한 대화는 `transcript_restore`가 기록의 이미지 줄을 세어 채운다.
+- "이미지로 보인다"는 안내는 이 턴의 모델이 볼 수 있을 때만 싣는다(`prompts.image_guide(model)` · 첨부 절). `read` 도구 설명은 정적이므로 모델과 무관하게 참인 문구다.
+- 고정: `tests/test_image_result.py`. 실측: `tools/harness/image_phase0.py`(CLI가 이미지를 다루는 방식) · `tools/harness/image_e2e.py`(실제 서버 + 실제 확장 코드).
+
 ## ⚠ 불변식: 범위 인자는 선언 · 상한 · 지침이 한 세트다 (ADR-0010)
 
 모델이 부를 수 있는 것은 **스키마에 선언된 인자뿐** — 클라가 지원해도 `registry.py`에 없으면 모델은 그 존재를 모른다.

@@ -32,6 +32,16 @@ import {
     decodeFileBuffer, decodeHttpBody, decodeProcessOutput, trimIncompleteUtf8Tail,
     type DecodedFile,
 } from './text-encoding';
+import { sniffImage, type ImageSupport } from '../util/image-sniff';
+
+/** 이미지 Read의 결과 필드(설계 D5) — 서버 `tools/delegated._image_block`이 읽는다. base64는 여기에만 싣는다. */
+export interface ImageResult {
+    media_type: string;
+    data: string;
+    bytes: number;
+    width?: number;
+    height?: number;
+}
 
 export interface ToolResult {
     output: string;
@@ -49,6 +59,8 @@ export interface ToolResult {
          */
         diffs?: Record<string, string>;
     };
+    /** Read가 이미지 파일을 읽었을 때만. `output`에는 사람이 읽는 헤더 한 줄만 둔다. */
+    image?: ImageResult;
 }
 
 export class ToolExecutor {
@@ -87,6 +99,16 @@ export class ToolExecutor {
     private static readonly ABORTABLE = new Set(['Bash', 'Glob', 'Grep', 'WebSearch', 'WebFetch']);
 
     constructor(private workspace: string) {}
+
+    /**
+     * 서버의 이미지 입력 광고(`session_init.config.image_input`) — 연결 단위다. 광고가 없으면(null) Read는 종전대로
+     * 이미지 파일을 바이너리로 거부한다. `extension.ts`가 session_init에서 세우고 끊기면 내린다(설계 D4).
+     */
+    private imageSupport: ImageSupport | null = null;
+
+    setImageSupport(support: ImageSupport | null): void {
+        this.imageSupport = support;
+    }
 
     /**
      * 서버 tool_cancel 처리.
@@ -207,7 +229,7 @@ export class ToolExecutor {
 
         try {
 
-            let result: { output: string; success: boolean; side_effects?: ToolResult['side_effects'] };
+            let result: { output: string; success: boolean; side_effects?: ToolResult['side_effects']; image?: ImageResult };
 
             const args = req.arguments as any;
             switch (req.tool_name) {
@@ -263,6 +285,40 @@ export class ToolExecutor {
         return decodeFileBuffer(await fs.readFile(fullPath));
     }
 
+    /**
+     * 이미지 파일이면 이미지 결과를, 아니면 null(종전 텍스트 경로로 간다). 판별은 앞부분 64KB의 바이트로 한다(설계 D2).
+     * 상한을 넘으면 파일 전체를 읽지 않고 이유를 돌려준다. 리사이즈하지 않는다 — CLI가 줄인다(설계 D8 · 0단계 실측).
+     */
+    private async _readImage(fullPath: string, size: number, support: ImageSupport) {
+        const fh = await fs.open(fullPath, 'r');
+        let head: Buffer;
+        try {
+            const buf = Buffer.alloc(Math.min(size, 64 * 1024));
+            const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+            head = buf.subarray(0, bytesRead);
+        } finally {
+            await fh.close();
+        }
+        const sniffed = sniffImage(head);
+        if (!sniffed || !support.mediaTypes.includes(sniffed.mediaType)) return null;
+        const kb = (n: number) => n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`;
+        const dims = sniffed.width && sniffed.height ? ` · ${sniffed.width}×${sniffed.height}` : '';
+        if (size > support.maxBytes) {
+            return {
+                output: `❌ 이미지가 상한을 넘습니다: ${fullPath} (${sniffed.mediaType}${dims} · ${kb(size)}, 최대 ${kb(support.maxBytes)}). `
+                    + '더 작은 이미지로 저장하거나(해상도·품질을 낮춰), 필요한 부분만 잘라 다시 첨부하세요.',
+                success: false,
+            };
+        }
+        const raw = size <= head.length ? head : await fs.readFile(fullPath);
+        const image: ImageResult = { media_type: sniffed.mediaType, data: raw.toString('base64'), bytes: raw.length };
+        if (sniffed.width && sniffed.height) {
+            image.width = sniffed.width;
+            image.height = sniffed.height;
+        }
+        return { output: `🖼 ${fullPath} (이미지 ${sniffed.mediaType}${dims} · ${kb(raw.length)})`, success: true, image };
+    }
+
     /** 파일 앞부분만 읽는다(대용량 파일의 인코딩 판별용). */
     private async _readHead(fullPath: string, bytes: number): Promise<Buffer> {
         const fh = await fs.open(fullPath, 'r');
@@ -314,11 +370,19 @@ export class ToolExecutor {
     private async read(args: { file_path: string; start_line?: number; end_line?: number; max_lines?: number }) {
         const fullPath = this.resolvePath(args.file_path);
         let sizeMB: number;
+        let sizeBytes: number;
+        let isFile: boolean;
         try {
             const stat = await fs.stat(fullPath);
+            sizeBytes = stat.size;
+            isFile = stat.isFile();
             sizeMB = stat.size / (1024 * 1024);
         } catch (e: any) {
             return { output: `❌ 파일을 찾을 수 없습니다: ${fullPath}`, success: false };
+        }
+        if (this.imageSupport && isFile && sizeBytes > 0) {
+            const image = await this._readImage(fullPath, sizeBytes, this.imageSupport);
+            if (image) return image;
         }
 
         const start = Math.max(1, args.start_line || 1);

@@ -92,12 +92,14 @@ cp .env.sample .env
 | `DEEPASSIST_MODEL` | 클라가 모델을 보내지 않을 때의 폴백. LiteLLM `model_name`과 같아야 한다. `config.py` 기본은 빈 값이고, 비면 LiteLLM이 404를 낸다(로그 "실행 모델이 비었다") |
 | `OPENAI_BASE_URL` · `OPENAI_MODEL` · `OPENAI_API_KEY` | 설정 패널 초기 채움값. `config.py`에 하드코딩 기본값이 없다(`.env.sample`은 `https://api.openai.com/v1`). ⚠ 키는 아래 "키 운영" |
 | `VLLM_MAX_CONTEXT_TOKENS` · `OPENAI_MAX_CONTEXT_TOKENS` | 프로바이더가 **실제로 서빙 중인** 컨텍스트 길이(토큰, vLLM `--max-model-len`). CLI가 이 값보다 약 33k 앞에서 대화를 자동 요약하고 채팅에 알린다. 비우면 CLI 기본(200,000 가정). ⚠ 서빙 길이보다 크게 적으면 요약 전에 400 — [ADR-0009](docs/adr/0009-context-window-knob.html) · [설계](docs/design/context-window.html) |
+| `DEEPASSIST_VISION_MODELS` · `DEEPASSIST_IMAGE_MAX_BYTES` | 이미지 입력. 이미지를 볼 수 있는 모델 목록(`'["*"]'` = 전체, 비우면 꺼짐)과 원본 상한(기본 5MiB). 켜면 모델이 이미지 파일을 읽고, 사용자는 채팅 입력창에 붙여넣기(Ctrl+V) · Shift+드롭 · 📎로 첨부한다 — [설계](docs/design/image-input.html) |
 | `DEEPASSIST_CONTEXT_WARN_PERCENT` | 메인 대화의 요청이 위 창의 이 비율(기본 85%) 이상을 쓰면 채팅에 미리 알린다. 0이면 끈다. 창 노브가 채워진 프로바이더에서만 동작한다 |
 | `OPENAI_MODELS` · `VLLM_MODELS` | 설정 패널 모델 드롭다운의 선택지. 첫 항목이 기본값이고, 비우면 텍스트 입력이다. ⚠ 홑따옴표로 감싼다 — [ADR-0006](docs/adr/0006-env-declared-model-choices.html) |
 | `DEEPASSIST_DEFAULT_PROVIDER` · `VLLM_BASE_URL` | 기본 프로바이더(`OpenAI`) · vLLM 주소(`http://localhost:8080`). vLLM 주소는 모델 목록 조회·연결 테스트 전용이다 |
 | `DEEPASSIST_HOST` · `DEEPASSIST_PORT` | 기본 `0.0.0.0:8000`. 외부 접속을 받으려면 `0.0.0.0`을 유지한다 |
 | `DEEPASSIST_LOG_LEVEL` | 기본 `WARNING`. 진단 때 `INFO` · `DEBUG` |
 | `DEEPASSIST_TRANSCRIPT_SYNC` · `…_LIVE_INTERVAL` · `…_CHUNK_BYTES` · `…_MAX_LINE_BYTES` · `…_RESTORE_MAX_BYTES` · `…_ACK_TIMEOUT` | 세션 기록을 클라 PC로 복제한다. 기본 켬이고 `0`이 롤백이다 — [설계](docs/design/client-owned-transcript.html) |
+| `DEEPASSIST_TRANSCRIPT_RESTORE_WARN_PERCENT` | 대화의 세션 기록이 복원 상한의 이 비율(기본 80%) 이상이면 턴이 끝날 때 채팅에 한 번 알린다(상한을 넘으면 한 번 더). 0이면 끈다. 상한을 넘은 대화는 재연결 · 서버 재기동 뒤 새 대화로 시작된다 — 이미지가 기록을 빨리 키운다 |
 | `DEEPASSIST_TRANSCRIPT_RESTORE` · `…_EVICT_TIMEOUT` · `…_AUTO_CONTINUE` · `DEEPASSIST_INSTANCE_LOCK_WAIT` | 재접속한 클라의 보존본으로 대화를 복원한다(기본 켬, `SYNC`도 켜야 한다, SDK 하한 0.2.160). ⚠ 같은 `AGENT_CWD`를 쓰는 서버는 하나다 |
 | `DEEPASSIST_SKILLS_DIR` · `DEEPASSIST_SKILLS` · `DEEPASSIST_SESSION_SKILLS_ROOT` · `DEEPASSIST_USER_SKILL_MAX_*` · `DEEPASSIST_SKILL_MARKET_URL` | 스킬. 내 스킬 루트는 `config.py` 기본이 빈 값(꺼짐)이고 `.env.sample`은 `~/.deepassist/session-skills`(켬)다 — [스킬 운영 가이드](docs/ops/default-skills.html) |
 | `DEEPASSIST_WS_MAX_SIZE` | WS 수신 프레임 상한(바이트). 기본 16MB(uvicorn 기본값을 명시한 것) |

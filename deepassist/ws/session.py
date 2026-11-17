@@ -166,6 +166,10 @@ class Session:
         self.turn_logged_cli_skills = False
         self.turn_api_retry_statuses: set[str] = set()
         self.context_window: int = 0
+        self.turn_model: str = ""
+        self.conversation_images: int = 0
+        self.turn_images: int = 0
+        self.turn_image_bytes: int = 0
         self.turn_context_tokens: int = 0
         self.turn_context_peak: int = 0
         self.turn_context_warned: bool = False
@@ -363,6 +367,8 @@ class Session:
         self.turn_seen_unclassified = set()
         self.turn_logged_cli_skills = False
         self.turn_api_retry_statuses = set()
+        self.turn_images = 0
+        self.turn_image_bytes = 0
         self.turn_context_tokens = 0
         self.turn_context_peak = 0
         self.turn_context_warned = False
@@ -374,6 +380,7 @@ class Session:
     def reset(self) -> None:
         self.sdk_session_id = None
         self.restored_interrupted = False
+        self.conversation_images = 0
         self.change_feedback = {}
         self.begin_turn()
 

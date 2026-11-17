@@ -158,7 +158,7 @@
       <span class="tag"><b>대조 기준</b> · <code>main</code> d6aca51 (클라 v1.2.7)</span>
       <span class="tag"><b>SDK·CLI 근거</b> · claude-agent-sdk 0.2.174 + 번들 CLI 2.1.310 <b>정적 조사</b>(런타임 미검증 — §13)</span>
       <span class="tag"><b>노브(제안)</b> · <code>DEEPASSIST_VISION_MODELS</code> (빈 값 = 꺼짐)</span>
-      <span class="tag"><b>Status</b> · 제안 · 미구현 · <b>0단계 실측 완료</b>(2026-11-17 · 가짜 비전 LLM · §13) · 운영 모델의 비전 지원(P0-1)은 운영 결정</span>
+      <span class="tag"><b>Status</b> · <b>1~3단계 구현</b>(2026-11-17 · v1.2.13 · §15 개정 3) · 운영 모델의 비전 지원(P0-1)은 운영 결정 · 보류 B는 구현하지 않음</span>
     </div>
   </header>
 
@@ -372,7 +372,7 @@
     </ul>
     <h3><code>tools/registry.py</code> · <code>prompts.py</code></h3>
     <ul class="plain">
-      <li><code>read</code> 설명에 "PNG·JPEG·GIF·WebP 이미지 파일은 이미지로 보인다(서버가 이미지를 지원할 때)"를 더한다. 서브에이전트가 시스템 프롬프트를 받는지 확인되지 않았으므로 도구 설명에 둔다(tools 불변식).</li>
+      <li><code>read</code> 설명에 "PNG·JPEG·GIF·WebP 이미지 파일은 서버와 지금 모델이 이미지를 지원하면 이미지로 보이고, 아니면 그 사실이 결과에 적힌다"를 더한다(2026-11-17 — 모델과 무관하게 참인 문구로 고침. 시스템 프롬프트 지침 <code>image_guide(model)</code>과 첨부 절 안내는 이 턴의 모델이 볼 수 있을 때만). 서브에이전트가 시스템 프롬프트를 받는지 확인되지 않았으므로 도구 설명에 둔다(tools 불변식).</li>
       <li>도구 지침의 컨텍스트 절에 "이미지는 한 장마다 컨텍스트를 크게 쓰고 대화에 남는다 — 필요한 이미지만 읽어라"를 둔다. 이미지 지원 여부는 연결마다 다르므로 문구는 조건형으로 쓰고, 거짓이 되는 단정을 피한다.</li>
     </ul>
     <h3><code>orchestrator.py</code></h3>
@@ -480,7 +480,7 @@
       <li><b>0단계 — 실측</b> P0-1~P0-8. <span class="sub">관문: P0-1(모델·LiteLLM)과 P0-2(CLI가 MCP 이미지를 모델에 넘긴다)가 통과해야 다음으로 간다. 결과로 <code>IMAGE_MAX_BYTES</code> · <code>max_edge</code> · <code>_ERROR_HINTS</code> 문구를 정한다.</span></li>
       <li><b>1단계 — 도구 경로</b> 서버 + 클라 <code>read</code>. 노브 기본값은 빈 목록(꺼짐). <span class="sub">켜면 탐색기 첨부와 모델의 자발적 <code>read</code>가 동작한다. 롤백은 노브를 비우는 것.</span></li>
       <li><b>2단계 — 붙이기</b> webview·확장만. 서버 변경 없음. <span class="sub">Windows · Linux · Remote-SSH에서 붙이기를 실제 VSCode로 확인한다(jsdom은 클립보드·canvas를 덮지 않는다).</span></li>
-      <li><b>3단계 — 보류</b> 썸네일 · 드래그앤드롭 · 보류 B. <span class="sub">사용 로그(턴 요약의 이미지 집계)와 체감 지연을 보고 정한다.</span></li>
+      <li><b>3단계 — 미리보기 · 드래그앤드롭</b>(개정 3에서 구현). 보류 B는 구현하지 않았다 — 2단계(첨부 경로)를 대신하는 다른 방식이라 함께 두면 같은 일을 하는 경로가 둘 생기고, 재검토 조건(2단계의 지연이 문제가 될 때)이 아직 생기지 않았다. <span class="sub">사용 로그(턴 요약의 이미지 집계)와 체감 지연을 보고 다시 본다.</span></li>
     </ol>
   </section>
 
@@ -546,7 +546,7 @@
         <tbody>
           <tr><td>Q1</td><td>운영 모델(GLM 계열)이 비전을 지원하지 않을 수 있다</td><td>P0-1. 지원 모델이 없으면 전체 보류. 리포 밖 LiteLLM <code>config.yaml</code>에 비전 모델을 추가하는 것은 운영 결정이다</td></tr>
           <tr><td>Q2</td><td>LiteLLM의 Anthropic → OpenAI 형식 변환과 vLLM 멀티모달 서빙 설정은 리포 밖이다</td><td>P0-1로 확인하고 <code>litellm.config.sample.yaml</code>에 주석으로 남긴다</td></tr>
-          <tr><td>Q3</td><td>비전 모델 대화 도중 비전 미지원 모델로 바꾸면, 기록에 남은 이미지 때문에 이후 매 턴이 400으로 끝난다</td><td>1차는 D12의 안내("새 대화로 시작")로 대응한다. 대화에 이미지가 있었는지 <code>Session</code>이 기억해 턴 시작 때 경고하는 방안은 미결</td></tr>
+          <tr><td>Q3</td><td>비전 모델 대화 도중 비전 미지원 모델로 바꾸면, 기록에 남은 이미지 때문에 이후 매 턴이 400으로 끝난다</td><td>1차는 D12의 안내("새 대화로 시작")로 대응한다. <b>(2026-11-17 실측)</b> 업스트림 400은 오류 카드로 도달하고 연결은 유지되며, 비전 모델로 되돌리면 대화가 이어진다 — 되돌리는 것도 해법이다(<code>image_e2e.py</code> S1). <b>(2026-11-17 구현 — 사용자 지시)</b> <code>Session.conversation_images</code>(넘긴 이미지 · 복원한 기록의 이미지 줄, 새로고침에서만 비움)가 있고 이 턴의 모델이 목록 밖인 턴이 400(또는 이미지 관련 문구)으로 끝나면 <code>orchestrator._image_model_error</code>가 <code>llm_image_unsupported</code>로 "이미지를 볼 수 있는 모델로 바꾸거나 새로고침으로 세션을 초기화"를 안내한다 — 업스트림 문구가 아니라 서버가 아는 사실로 판정하므로 D12의 "실측 문구만" 원칙과 맞는다. 원문은 안내 뒤에 남는다. 턴 시작 때 미리 경고하는 방안은 여전히 미결</td></tr>
           <tr><td>Q4</td><td>이미지 토큰이 대화에 누적된다(resume마다 재전송)</td><td>P0-7로 비용을 재고 지침(§07)으로 억제한다. CLI compaction이 이미지를 어떻게 다루는지는 미확인</td></tr>
           <tr><td>Q5</td><td>서브에이전트가 메인과 다른 모델로 돌면 서버의 판정(턴 모델)이 그 호출에는 틀릴 수 있다. handler는 호출자를 구분하지 못한다</td><td>우리는 <code>agents=</code>를 정의하지 않으므로 기본은 같은 모델로 추정한다 — P0-2에서 서브에이전트 호출로 확인. 어긋나면 <code>tools/CLAUDE.md</code>에 한계로 적는다 <b>(개정 2) 해소</b> — 서브에이전트의 이미지는 서브 요청에만 간다(§13 T7).</td></tr>
           <tr><td>Q6</td><td>스크린샷의 개인정보</td><td>서버에는 세션 기록 안에만 있고 연결 종료 때 <code>release()</code>로 회수된다. 로그에 base64를 남기지 않는다. 클라 파일은 D10. 세션 기록을 클라에 보존하는 기능(기본 켬)에는 이미지도 함께 3일간 남는다</td></tr>
@@ -564,13 +564,27 @@
     <h2><a href="#s15" class="anchor">개정 이력</a></h2>
     <ul class="plain">
       <li><b>초판 (2026-11-05)</b> — 같은 날의 검토(코드 무수정)를 설계안으로 정리했다. 설치본 SDK 0.2.174 · 번들 CLI 2.1.310 정적 조사.</li>
+      <li><b>개정 3 (2026-11-17) — 1~3단계 구현</b>(서버 <code>__version__</code> · 클라 1.2.13). 설계와 달라진 점:
+        <ul>
+          <li><b>D3 — <code>*</code>는 전체 모델.</b> 운영은 비전 모델만 쓴다(운영 결정). 목록에 비전을 못 보는 모델이 섞이면 목록으로 적는다. <code>.env.sample</code>은 <code>'["*"]'</code>, <code>config.py</code> 기본은 빈 값(꺼짐)이다.</li>
+          <li><b>D7 — 원본 기본 상한 5MiB.</b> 0단계 뒤 재인코딩 경계를 재 보니 CLI는 약 0.25~0.5MB를 넘는 이미지를 약 0.5MB 이하의 JPEG로 다시 인코딩하고(작은 PNG는 그대로), 세션 기록 한 줄은 원본 크기와 무관하게 약 1.4MB에서 멈췄다. 원본 크기를 실제로 제한하는 것은 클라 → 서버 WS 프레임(원본 base64)뿐이라 <code>_fit_image_bytes</code>를 그것(WS 상한 − 클라 output 상한 4MiB − 여유)에서 맞춘다. 2MB는 4K 스크린샷 PNG(2~6MB)를 많이 거부해 5MiB로 올렸다.</li>
+          <li><b>D9 · D10 — 붙여넣기에 더해 📎 버튼(파일 선택 창)을 넣었다.</b> 클립보드가 넘어오지 않는 환경의 대체 경로다. 모델 판정은 확장이 한 번(저장 전), 서버가 한 번 더 한다.</li>
+          <li><b>3단계 — 칩 미리보기는 webview 메모리에만</b>(32px data URL, 화면 사본에 넣지 않는다 — 초판이 3단계로 미룬 이유가 이것이었다). 탐색기에서 첨부한 이미지에는 미리보기가 없다(🖼 아이콘). <b>드롭</b>은 경로(URI 목록)가 있으면 경로로 첨부하고, 없으면(OS 파일 관리자) 이미지 파일만 붙여넣기 경로로 간다. VSCode는 webview로의 드롭에 Shift를 요구한다.</li>
+          <li><b>D13</b>은 설계대로 — 서버 스풀 이미지는 이미지 블록 또는 "이미 받은 이미지" 안내로 돌려준다.</li>
+        </ul>
+        검증(단계마다 · 같은 커밋): 서버 <code>tests/test_image_result.py</code> 30건(음성 대조: 구현 전 코드에서 29건 실패) · 클라 <code>test/image-sniff</code> · <code>read-image</code> · <code>chat-image-attach</code> · <code>pasted-images</code>(음성 대조: 이미지 분기 · 붙여넣기 처리기를 지우면 실패) · 실제 서버 + 실제 확장 코드 + 가짜 비전 LLM <code>tools/harness/image_e2e.py</code>(첨부 · JPEG · 스풀 재참조 · 약 3.9MB PNG · 서브에이전트 · 3개 클라 동시 · 꺼진 서버 음성 대조 · 목록 밖 모델 · 상한 초과 · 붙여넣기 저장) · 실제 Chromium의 webview <code>tools/harness/webview_chromium.py</code>(4000×3000 → 2000×1500 · 2.4MB 잡음 PNG → 328KB JPEG · 원본 유지 · 텍스트 붙여넣기 · 드롭 · 미리보기). 부작용: 서버 안정성 하네스 기능 끔 · 켬 각 80/80 · 병렬 서브에이전트 59/59 · 전체 테스트. <b>재지 않은 것</b>: VSCode 자체의 클립보드 · Shift+드롭 · Remote-SSH · Windows(설계 Q7·Q8), 운영 LiteLLM · vLLM 경로, CLI 2.1.310.</li>
+      <li><b>개정 3 보강 — 실제 VSCode 실검증 (2026-11-17)</b>. <code>tools/harness/vscode_image_e2e.py</code> — VSCode 1.143.1(macOS)을 Playwright로 띄워 개발 중인 확장을 올리고 실제 서버 · CLI · 가짜 비전 LLM에 붙였다. macOS 클립보드에 이미지를 넣고 <b>Cmd+V</b>로 붙여넣었다(VSCode가 webview에 붙여넣기를 전달하는 실제 경로 — 위 "재지 않은 것"의 클립보드는 macOS에서 확인됐다). 통과: 붙여넣기 → 칩 · 실제로 그려진 미리보기 · 전역 저장소 저장 → 모델이 숫자를 읽음 · <b>📎</b> → VSCode 파일 선택 창 → 첨부 · 탐색기 URI 드롭(VSCode <code>Uri</code> 변환) · 경로 없는 이미지 파일 드롭 · 칩 × · 스풀 재참조 · 서브에이전트 · Finder에서 복사한 텍스트 파일은 가로채지 않고 이미지 파일은 첨부 · 채팅 탭을 닫았다 열어도 칩 · 이름이 남음(미리보기는 메모리라 사라짐 — 의도) · 재연결 뒤 다시 동작 · 목록 밖 모델 거절 안내 · 기능 꺼짐(음성 대조) · 확장 활성화 때 보존 기간이 지난 붙여넣기 파일만 지움 · 확장 호스트 · 서버 로그 오류 0. 하네스를 만들며 알게 된 것: VSCode는 드래그 중에 webview에 <code>pointer-events: none</code>을 걸고 창이 드래그 종료를 받아야 푼다 — 합성 드롭은 그 신호가 없어 하네스가 보낸다. 가짜 모델이 도구 호출 id를 재사용하면 이어지는 대화에서 CLI가 그 호출을 <code>[Tool use interrupted]</code>로 버린다(실제 모델은 매번 새 id). 여전히 재지 않은 것: 실제 OS 드래그와 Shift 오버레이 · Remote-SSH · Windows · Linux · 운영 경로.</li>
+      <li><b>개정 3 보강 — 다른 기능과의 상호작용 (2026-11-17)</b>. 실제 VSCode(<code>vscode_image_e2e.py</code> 시나리오 H): 한 턴에 이미지 3장(붙여넣기 · 📎 · 4.5MB 잡음 PNG)을 병렬로 읽는다 → 다음 턴(첨부 없음)에 기록의 이미지 3장이 모델에게 다시 실린다 → <b>세션 기록 동기화</b>: 확장 저장소의 기록이 서버 파일과 바이트까지 같다(1.76MB · 가장 큰 줄 1.3MB, 한 줄 상한 4MiB 안 · 동기화가 멈춘 파일 없음) → 서버를 <b>빈 HOME으로 같은 포트에 재기동</b> → 확장이 기록을 올려 복원하고 모델이 기록 속 이미지 3장을 다시 본다 → 복원한 대화에서 새로 붙여넣은 이미지도 읽는다. 확장 자체 클라(<code>image_e2e.py</code> M1 · S1–S3): 병렬 3장 · <b>추가 지시</b>가 이미지 결과 뒤에 <code>&lt;system-reminder&gt;</code>로 붙어 전달된다 · 동시 6클라(비전 3 · 비전 미지원 3)에서 세션 간 모델 판정이 섞이지 않는다 · 루프 지연 경고 없음.
+        <b>Q3 실측</b>: 비전 모델로 이미지를 읽은 대화에서 비전 미지원 모델로 바꾸면 CLI가 기록의 이미지를 그대로 실어 업스트림이 400을 낸다 — 사용자에게는 업스트림 문구가 그대로 오류 카드로 도달하고(<code>MT.ERROR</code> · <code>agent_complete</code>), 연결은 끊기지 않으며, 비전 모델로 되돌리면 같은 대화가 이어진다. 이어서 안내를 구현했다(§14 Q3 — 업스트림 문구가 아니라 서버가 아는 사실로 판정하는 <code>llm_image_unsupported</code>).
+        <b>자동 압축</b>: 하네스의 가짜 모델이 base64를 토큰으로 세어 큰 이미지 3장을 21만 토큰으로 보고하자 CLI가 다음 턴 전에 대화를 압축했다 — 압축 요청에도 이미지가 실리고, 압축 뒤 기록에서 이미지가 요약으로 바뀌어 대화가 정상으로 이어졌다(이미지가 많은 긴 대화가 창을 채워도 압축 경로는 깨지지 않는다). 하네스는 이후 이미지 한 장을 1,500토큰으로 센다.
+        하네스 인공물로 확인한 것: 응답 없이 실패한 턴의 사용자 메시지는 다음 턴 메시지와 한 메시지로 합쳐져 업스트림에 간다(가짜 모델은 마지막 표식을 쓴다) · 연결이 끝나면 서버가 세션 기록을 회수하므로 서버 쪽 기록 크기는 도는 동안 잰다.</li>
       <li><b>개정 2 (2026-11-17)</b> — 0단계 실측(§13 "0단계 결과")을 반영했다. ① CLI가 긴 변 2000px로 줄이고 큰 이미지를 약 0.5MB JPEG로 다시 인코딩한다 — 세션 기록 한 줄은 리사이즈본 × 2(최악 약 1.3MB)라 원본 2MB 기본(D7)에 여유가 있다. ② CLI가 틀린 <code>media_type</code>을 실제 형식으로 고친다 — D6의 불일치 처리를 "버린다"에서 "버리지 않는다"로 바꿨다. ③ LiteLLM 1.109.1은 도구 결과의 이미지를 뒤의 user 메시지로 옮겨 업스트림에 넘긴다(chat completions · Responses API 모두). ④ 서브에이전트의 이미지는 서브 요청에만 간다(Q5 해소). ⑤ CLI가 붙이는 <code>[Image: source: …]</code> 서버 경로를 다시 읽으면 깨진 텍스트 20만 자가 컨텍스트에 들어간다 — D13 추가(Q9 확정). 운영 모델은 비전 모델만 쓴다는 운영 결정에 따라 P0-1의 모델 쪽 확인은 운영으로 넘긴다.</li>
       <li><b>개정 1 (같은 날)</b> — 검토 답변에서 "CLI는 MCP 이미지를 재인코딩하지 않고 픽셀 상한도 두지 않는다 → 크기·해상도 제한은 우리 책임"이라고 적었다. 그 문구는 결과를 <b>모델이 아닌 프로그램</b>에 넘기는 모드의 설명이었고, 모델 턴에서는 반대로 CLI가 리사이즈·크기 검사를 한다(F5). 그래서 클라 <code>read</code>에서 리사이즈하지 않기로 했다(D8). 바이트 상한은 리사이즈와 무관하게 WS·세션 기록·SDK 버퍼 때문에 여전히 우리 몫이다(D7).</li>
     </ul>
   </section>
 
   <footer>
-    DeepAssist · docs/design/image-input.html · Feature Design Proposal · 초판 2026-11-05 · 개정 2 2026-11-17(0단계 실측)<br>
+    DeepAssist · docs/design/image-input.html · Feature Design · 초판 2026-11-05 · 개정 2 2026-11-17(0단계 실측) · 개정 3 2026-11-17(1~3단계 구현)<br>
     관련: docs/design/architecture.md §5.2·§11.2 · docs/design/mid-turn-steering.html(D8) · docs/design/client-owned-transcript.html · ADR-0004 · ADR-0006 · 루트 CLAUDE.md(변경 시 확산 표)
   </footer>
 

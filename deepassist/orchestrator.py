@@ -38,7 +38,7 @@ from .subagent import (
 )
 from .transcript import _dedupe_outputs, harvest_from_transcripts
 from .turn_summary import _PLACEHOLDER_MAX_CHARS, log_turn_summary
-from .prompts import DEEPASSIST_IDENTITY, DEEPASSIST_TOOL_GUIDE, change_feedback_note
+from .prompts import DEEPASSIST_IDENTITY, DEEPASSIST_TOOL_GUIDE, change_feedback_note, image_guide
 from .protocol import MessageType as MT, tool_call_update
 from .ws.session import Session
 
@@ -409,6 +409,36 @@ def _log_cli_stderr_tail(session: Session, reason: str) -> None:
 def _classify_agent_error(exc: BaseException) -> tuple[str, str]:
     """(에러 코드, 안내 문구). 예외 타입명까지 포함해 판정한다."""
     return _classify_error_text(f"{type(exc).__name__}: {exc}")
+
+
+_IMAGE_REJECT_HINTS = (_status(400), "image", "multimodal", "vision")
+
+
+def _image_model_error(session: Session, code: str, text: str) -> tuple[str, str] | None:
+    """이미지가 실린 대화에서 비전을 못 보는 모델로 바꾼 턴이 업스트림에서 거절됐는가 → (코드, 안내). 아니면 None.
+
+    CLI는 기록의 이미지를 매 요청 다시 싣는다. 그래서 비전 모델로 이미지를 읽은 대화에서 `VISION_MODELS` 밖의 모델로 바꾸면 그 모델을
+    쓰는 한 매 턴 업스트림이 거절한다(설계 Q3, 2026-11-17 `tools/harness/image_e2e.py` S1 — 비전 모델로 되돌리면 같은 대화가 이어진다).
+    판정은 업스트림 문구가 아니라 **서버가 아는 사실**로 한다 — 운영 vLLM·LiteLLM의 문구는 아직 재지 않았다(설계 D12):
+    ① 표(`_ERROR_HINTS`)의 다른 원인으로 분류되지 않았다 ② 이 대화에 이미지를 넘겼다(`Session.conversation_images` — 복원한 기록의 이미지
+    포함) ③ 이 턴의 모델은 `VISION_MODELS` 밖이다 ④ 오류가 400이거나 이미지·멀티모달·비전을 말한다.
+    ⚠ 압축으로 기록에서 이미지가 빠진 대화도 ②는 남는다 — ④가 함께 맞아야 하므로 다른 400을 이 안내로 덮는 일은 드물고, 원문은 안내 뒤에 남는다.
+    """
+    if code != "agent_error" or session.conversation_images <= 0 or not config.image_input_enabled():
+        return None
+    if config.vision_allowed(session.turn_model):
+        return None
+    lowered = text.lower()
+    if not any(_hint_matches(h, lowered) for h in _IMAGE_REJECT_HINTS):
+        return None
+    names = [m for m in config.VISION_MODELS if m != "*"][:5]
+    choices = f"({', '.join(names)})" if names else ""
+    logger.warning("이미지가 실린 대화에서 비전을 못 보는 모델 %r로 보낸 턴이 거절됐다 — 대화의 이미지 %d장",
+                   session.turn_model, session.conversation_images)
+    return "llm_image_unsupported", (
+        f"이 대화에는 이미지가 들어 있는데 지금 모델({session.turn_model or '기본 모델'})은 이미지를 볼 수 없어 요청이 거절됐습니다 — "
+        f"이 대화를 이어가려면 설정 패널에서 이미지를 볼 수 있는 모델{choices}로 바꾸고, 지금 모델을 계속 쓰려면 채팅 새로고침(새 대화)으로 "
+        f"세션을 초기화한 뒤 다시 보내세요. 이 대화에서 지금 모델로는 매 턴 같은 오류가 납니다.")
 
 
 def _unserializable_keys(payload: dict) -> list[str]:
@@ -796,6 +826,7 @@ class Orchestrator:
         provider, target = _resolve_target(session)
         agent_env = build_agent_env(provider, target, AgentEnvSpec.from_config())
         session.context_window = context_window_of(agent_env)
+        session.turn_model = target.model
         model = target.model
         client_os = session.client_os()
         meta = session.workspace_meta or {}
@@ -803,7 +834,8 @@ class Orchestrator:
         logger.info("클라이언트 OS 인식: %s (shell=%s, runtimes=%s)", client_os, shell or "-",
                     env_notes.format_interpreters(meta.get("interpreters")) or "-")
         note = session_context_note(client_os, session.workspace, shell, meta.get("interpreters"))
-        guide = f"{DEEPASSIST_IDENTITY}\n\n{DEEPASSIST_TOOL_GUIDE}\n\n{note}"
+        guide = "\n\n".join(p for p in (DEEPASSIST_IDENTITY, DEEPASSIST_TOOL_GUIDE, image_guide(session.turn_model), note)
+                            if p)
         opts = dict(
             model=model,
             system_prompt={
@@ -905,7 +937,9 @@ class Orchestrator:
         if paths:
             parts.append("## 첨부된 파일/폴더 (경로는 아래 슬래시 표기 그대로 사용)\n"
                          "폴더면 read하지 말고 glob(pattern=\"**/*\", path=\"<폴더>\")로 파일을 나열한 뒤 "
-                         "각 파일을 read하라.")
+                         "각 파일을 read하라."
+                         + (" 이미지 파일(png·jpg·gif·webp)은 read하면 이미지로 보인다 — 답하기 전에 먼저 read하라."
+                            if config.vision_allowed(session.turn_model) else ""))
             parts.extend(f"- {p.replace(chr(92), '/')}" for p in paths)
 
         if _TEXT_PATH.search(prompt or ""):
@@ -1137,9 +1171,11 @@ class Orchestrator:
             logger.exception("에이전트 실행 오류")
             _log_cli_stderr_tail(session, type(e).__name__)
             code, hint = _classify_agent_error(e)
+            code, hint = _image_model_error(session, code, f"{type(e).__name__}: {e}") or (code, hint)
             if code == "resume_not_found":
                 session.sdk_session_id = None
                 session.restored_interrupted = False
+                session.conversation_images = 0
             detail = f"{type(e).__name__}: {e}"
             await session.send(MT.ERROR, {
                 "code": code,
@@ -1548,9 +1584,11 @@ class Orchestrator:
                         if rcode == "resume_not_found":
                             code, hint = rcode, rhint
                     raw = f"{raw} | {extra}" if raw else extra
+                code, hint = _image_model_error(session, code, f"{subtype} {raw}") or (code, hint)
                 if code == "resume_not_found":
                     session.sdk_session_id = None
                     session.restored_interrupted = False
+                    session.conversation_images = 0
                 if not hint:
                     hint = _RESULT_ERROR_HINTS.get(str(subtype), "")
                 detail = f"ResultMessage(subtype={subtype}): {raw[:500] or '(본문 없음)'}"

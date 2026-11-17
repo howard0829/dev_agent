@@ -61,6 +61,15 @@ export interface SnippetAttachment {
     text: string;        // 선택 영역 본문 (서버가 prompt에 직접 임베드)
 }
 
+/** 이미지 첨부 동작 — `extension.ts`가 만든다. `paste`는 webview가 줄여 보낸 이미지를 저장하고 경로를 돌려준다. */
+export interface ImageAttach {
+    paste(image: { media_type?: unknown; data?: unknown }): Promise<{ ok: true; path: string } | { ok: false; reason: string }>;
+    /** 파일 선택 창 — 고른 파일의 절대 경로들(취소면 빈 배열). */
+    pick(): Promise<string[]>;
+    /** 드롭된 URI(`file:` · `vscode-remote:` 등) → 이 확장 호스트의 파일 경로. 바꿀 수 없는 것은 뺀다. */
+    resolveUris(uris: string[]): string[];
+}
+
 export class ChatController {
     /** live 대상 — `webview_ready`를 보낸 webview만 든다. */
     private ready: Set<vscode.Webview> = new Set();
@@ -113,6 +122,14 @@ export class ChatController {
     private resendInFlight: Set<string> = new Set();
     /** 입력창 ↑↓ 기록(`prompt-history.ts`). 확장이 `setPromptHistory`로 넣는다 — 없으면 기록·전달하지 않는다. */
     private promptHistory?: PromptHistory;
+    /**
+     * 이미지 첨부(붙여넣기 · 📎 파일 추가 · 드롭) — 확장이 `setImageAttach`로 넣는다(`docs/design/image-input.html` 2·3단계).
+     * 없으면 붙여넣기를 이유와 함께 거절한다. 저장 위치·상한·모델 판정은 확장이 정하고 컨트롤러는 결과를 첨부로 올리기만 한다.
+     */
+    private imageAttach?: ImageAttach;
+    /** 붙여넣은 이미지의 칩 이름(경로 → "붙여넣은 이미지 n"). 파일 이름이 uuid라 사람에게는 뜻이 없다. 이 연결 동안만 산다. */
+    private pastedLabels: Map<string, string> = new Map();
+    private pastedSeq = 0;
 
     constructor(
         private wsClient: WSClient,
@@ -477,8 +494,18 @@ export class ChatController {
         });
     }
 
+    setImageAttach(handler: ImageAttach): void {
+        this.imageAttach = handler;
+    }
+
     private _buildContextPayload(): Record<string, any> {
+        const labels: Record<string, string> = {};
+        for (const p of this.attachedPaths) {
+            const label = this.pastedLabels.get(p);
+            if (label) labels[p] = label;
+        }
         return {
+            ...(Object.keys(labels).length ? { labels } : {}),
             attached_paths: this.attachedPaths,
             attached_snippets: this.attachedSnippets.map((s) => ({
                 file: s.file,
@@ -637,6 +664,46 @@ export class ChatController {
                 this.attachedPaths = this.attachedPaths.filter((p) => p !== msg.path);
                 this._broadcastContextUpdate();
                 break;
+
+            case 'paste_image': {
+                const payload = msg.payload || {};
+                let res: { ok: true; path: string } | { ok: false; reason: string };
+                try {
+                    res = this.imageAttach
+                        ? await this.imageAttach.paste(payload)
+                        : { ok: false, reason: '이 확장에서는 이미지를 붙일 수 없습니다' };
+                } catch (e) {
+                    res = { ok: false, reason: `이미지를 저장하지 못했습니다: ${e instanceof Error ? e.message : String(e)}` };
+                }
+                if (res.ok) {
+                    this.pastedLabels.set(res.path, `붙여넣은 이미지 ${++this.pastedSeq}`);
+                    this.attachPaths([res.path]);
+                    this.log?.(`이미지 붙여넣기 → ${res.path}`);
+                } else {
+                    this.log?.(`이미지 붙여넣기 거절 — ${res.reason}`);
+                }
+                source.postMessage({
+                    type: 'paste_image_result',
+                    payload: res.ok
+                        ? { ok: true, token: payload.token, path: res.path }
+                        : { ok: false, token: payload.token, reason: res.reason },
+                });
+                break;
+            }
+
+            case 'pick_attachment': {
+                const paths = this.imageAttach ? await this.imageAttach.pick() : [];
+                if (paths.length > 0) this.attachPaths(paths);
+                break;
+            }
+
+            case 'drop_uris': {
+                const uris = Array.isArray(msg.uris) ? msg.uris.filter((u: unknown) => typeof u === 'string') : [];
+                const paths = this.imageAttach ? this.imageAttach.resolveUris(uris) : [];
+                if (paths.length > 0) this.attachPaths(paths);
+                else if (uris.length > 0) this.log?.(`드롭한 항목을 첨부하지 못했습니다 — 파일 경로가 아닙니다: ${uris.slice(0, 3).join(', ')}`);
+                break;
+            }
 
             case 'clear_attached_paths':
                 this.attachedPaths = [];

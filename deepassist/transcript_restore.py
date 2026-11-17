@@ -95,6 +95,10 @@ class Upload:
     seq: int = 0
     nbytes: int = 0
     nlines: int = 0
+    images: int = 0
+
+
+_IMAGE_LINE_MARK = '"type":"image"'
 
 
 def _nonneg_int(v) -> bool:
@@ -161,7 +165,11 @@ def _check_line(line) -> bytes:
 
 
 def write_chunk(up: Upload, seq, lines) -> None:
-    """조각 하나 — 순번·누적 바이트·줄 형식을 본 뒤 **받은 문자열 그대로** 덧붙인다."""
+    """조각 하나 — 순번·누적 바이트·줄 형식을 본 뒤 **받은 문자열 그대로** 덧붙인다.
+
+    이미지 블록이 든 줄을 함께 센다(`Upload.images` → `Session.conversation_images`) — 복원한 대화도 기록의 이미지 때문에 비전을 못 보는
+    모델에서 거절될 수 있다(`orchestrator._image_model_error`). CLI는 기록을 공백 없는 JSON으로 쓴다(실측) — 문자열 검사로 충분하고
+    줄을 다시 파싱하지 않는다. 압축 뒤의 대화는 옛 이미지 줄이 파일에 남아 있어도 모델에 다시 실리지 않는다 — 많게 세는 쪽이다."""
     if seq != up.seq:
         raise RestoreError("invalid", f"순번 {seq} ≠ {up.seq}")
     if not isinstance(lines, list) or not lines:
@@ -176,6 +184,7 @@ def write_chunk(up: Upload, seq, lines) -> None:
     up.seq += 1
     up.nbytes += len(data)
     up.nlines += len(lines)
+    up.images += sum(1 for line in lines if _IMAGE_LINE_MARK in line)
 
 
 def finish_upload(up: Upload, chunks) -> int:

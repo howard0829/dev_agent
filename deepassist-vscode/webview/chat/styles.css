@@ -664,10 +664,13 @@ body {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    max-height: 110px;
+    /* 사이드바 폭(약 210px)에서는 칩이 한 줄에 하나씩 쌓인다 — 110px이던 때는 4개째부터 스크롤 뒤에 숨었다(2026-11-17 실제 VSCode
+       실측). 높이는 창의 35%를 넘지 않게 해 낮은 창에서 대화 영역을 지킨다. 넘치면 스크롤 — 라벨의 개수(#context-count)가 전체를 알린다. */
+    max-height: min(220px, 35vh);
     overflow-y: auto;
 }
 .context-bar[hidden] { display: none; }
+.context-count { text-transform: none; }
 .context-bar-row {
     display: flex;
     align-items: center;
@@ -1468,3 +1471,17 @@ body {
     color: var(--vscode-descriptionForeground);
 }
 .history-pos[hidden] { display: none; }
+.attach-hint {
+    font-size: 0.78rem; padding: 0 2px; overflow-wrap: anywhere;
+    color: var(--vscode-descriptionForeground);
+}
+.attach-hint.warn { color: var(--vscode-inputValidation-warningForeground, var(--vscode-editorWarning-foreground)); }
+.attach-hint[hidden] { display: none; }
+.attach-btn { flex-shrink: 0; }
+.ctx-chip .ctx-thumb {
+    width: 16px; height: 16px; object-fit: cover; border-radius: 3px; vertical-align: middle; display: block;
+}
+.composer.drop-target {
+    outline: 1px dashed var(--vscode-focusBorder, currentColor);
+    outline-offset: 2px;
+}

@@ -28,6 +28,8 @@ import { GtasStatusBar } from './providers/status-bar';
 import { ToolExecutor } from './executor/tool-executor';
 import { resolveWorkspace } from './util/workspace-default';
 import { capToolResult, TOOL_RESULT_MAX_BYTES } from './util/tool-result-cap';
+import { parseImageSupport, visionAllowed, type ImageSupport } from './util/image-sniff';
+import { prunePastedImages, savePastedImage } from './util/pasted-images';
 import { buildWorkspaceMetadata } from './util/workspace-metadata';
 import { resolveIdentity } from './util/identity';
 import { UpdateNotifier } from './update/update-notice';
@@ -94,6 +96,9 @@ export async function activate(context: vscode.ExtensionContext) {
 
     const workspace = resolveWorkspace();
     const toolExecutor = new ToolExecutor(workspace);
+    /** 서버의 이미지 입력 광고(연결 단위) · 서버가 내려준 프로바이더 메타 — session_init에서 세우고 끊기면 내린다. */
+    let currentImageSupport: ImageSupport | null = null;
+    let serverProviders: any[] = [];
 
     const logger = new OutputChannelLogger('DeepAssist');
     const statusBar = new GtasStatusBar();
@@ -178,6 +183,55 @@ export async function activate(context: vscode.ExtensionContext) {
 
     chatController.setTurnCounter(transcriptSync);
     chatController.setPromptHistory(new PromptHistory(context.workspaceState));
+
+    // ── 이미지 첨부(붙여넣기 · 📎 · 드롭) — docs/design/image-input.html 2·3단계 ──
+    // 광고(`currentImageSupport`)와 모델 판정은 연결 단위다. 지금 모델은 서버 실행과 같은 규칙으로 정한다:
+    // 사용자가 고른 프로바이더의 모델 → 비면 서버가 내려준 그 프로바이더의 기본 모델(`default_model`).
+    const pastedStorage = context.globalStorageUri.fsPath;
+    const currentModel = (): string => {
+        const provider = effectiveSettings.get<string>('llmProvider', '') || '';
+        const per = effectiveSettings.get<Record<string, { model?: string }>>('providerConfigs', {}) || {};
+        const chosen = (per[provider] || {}).model || '';
+        if (chosen) return chosen;
+        const meta = serverProviders.find((p: any) => p && p.id === provider) as any;
+        return String((meta && meta.default_model) || '');
+    };
+    chatController.setImageAttach({
+        paste: async (image) => {
+            const support = currentImageSupport;
+            if (!support) return { ok: false, reason: '연결된 서버가 이미지 입력을 켜지 않았습니다' };
+            if (!visionAllowed(support, currentModel())) {
+                return { ok: false, reason: `지금 모델(${currentModel() || '기본값'})은 이미지를 볼 수 없습니다 — 설정에서 이미지를 볼 수 있는 모델을 고르세요` };
+            }
+            return savePastedImage(pastedStorage, image, support.maxBytes);
+        },
+        pick: async () => {
+            const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
+            const picked = await vscode.window.showOpenDialog({
+                canSelectMany: true, canSelectFiles: true, canSelectFolders: true, openLabel: '첨부', defaultUri: folder,
+            });
+            return (picked || []).filter((u) => u.scheme === 'file' || u.scheme === 'vscode-remote').map((u) => u.fsPath);
+        },
+        resolveUris: (uris) => {
+            const out: string[] = [];
+            for (const raw of uris) {
+                try {
+                    const u = vscode.Uri.parse(raw.trim(), true);
+                    if (u.scheme === 'file' || u.scheme === 'vscode-remote') out.push(u.fsPath);
+                } catch { /* 경로가 아닌 항목(텍스트 등)은 버린다 */ }
+            }
+            return out;
+        },
+    });
+    void (async () => {
+        try {
+            const days = Math.max(0, Number(vscode.workspace.getConfiguration('gtas.transcript').get<number>('retentionDays', 3)) || 0);
+            const removed = await prunePastedImages(pastedStorage, days);
+            if (removed > 0) logger.log(`붙여넣은 이미지 정리 — 보존 기간(${days}일)이 지난 ${removed}개를 지웠다`);
+        } catch (e) {
+            logger.log(`붙여넣은 이미지 정리 실패(기능은 계속): ${e instanceof Error ? e.message : String(e)}`);
+        }
+    })();
     chatController.onShowConversations(() => { void vscode.commands.executeCommand('gtas.showConversations'); });
     void vscode.commands.executeCommand('setContext', 'gtas.conversationListEnabled', CONVERSATION_LIST_ENABLED);
     chatController.onBeforeReset((screen) => {
@@ -448,6 +502,13 @@ export async function activate(context: vscode.ExtensionContext) {
         try { skillsState.onSessionInit(msg.payload || {}); }
         catch (e) { logger.log(`내 스킬 동기화 시작 실패: ${e instanceof Error ? e.message : String(e)}`); }
         const cfg = msg.payload.config || {};
+        const imageSupport = parseImageSupport(cfg);
+        currentImageSupport = imageSupport;
+        serverProviders = Array.isArray(cfg.providers) ? cfg.providers : [];
+        toolExecutor.setImageSupport(imageSupport);
+        logger.log(imageSupport
+            ? `이미지 입력: 켜짐 — 모델 ${imageSupport.visionModels.join(', ')} · 최대 ${imageSupport.maxBytes}바이트`
+            : '이미지 입력: 서버가 광고하지 않음(이미지 파일은 종전대로 바이너리로 다룬다)');
         if (cfg.providers || cfg.LLM_PROVIDERS) {
             settingsProvider.setProvidersFromServer(
                 cfg.providers || cfg.LLM_PROVIDERS,
@@ -478,6 +539,8 @@ export async function activate(context: vscode.ExtensionContext) {
         settingsProvider.setSkillsConnection(info.connected);
         skillsState.onConnection(info.connected);
         if (!info.connected) {
+            toolExecutor.setImageSupport(null);
+            currentImageSupport = null;
             const n = toolExecutor.cancelAll();
             if (n > 0) logger.log(`연결 끊김 — 실행 중이던 위임 도구 ${n}건 중단`);
         }

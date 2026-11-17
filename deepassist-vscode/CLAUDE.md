@@ -303,6 +303,26 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
   (2026-09-04 "curl은 되는데 확장만 실패", 신원 조회 예산 3초 < 8초). 타이머는 dispatcher를 받은 **뒤에**, `AbortController`와 `tool_cancel` 배선은 앞에 둔다. 상한을 올리는 것은 완화다.
 - `http:`면 CA를 조립하지 않는다. 세션 캐시 `_caBundle`은 **모듈 레벨**이 의도다(인스턴스 필드면 같은 열거가 접속 경로에서 두 번 돈다).
 
+### ⚠ 불변식: 이미지 첨부 — 광고가 있을 때만, 이미지는 파일 경로로 간다 (`webview/chat/` · `providers/chat-controller.ts` · `util/pasted-images.ts` · v1.2.13)
+
+입구는 넷이다: 탐색기·에디터의 "Add to Context"(종전) · 입력창 **붙여넣기** · 입력창 위 **Shift+드롭** · **📎 버튼**(파일 선택 창). 설계: [`docs/design/image-input.html`](../docs/design/image-input.html).
+- ⚠ **서버가 광고(`session_init.config.image_input`)한 연결에서만** 이미지를 받는다(`parseImageSupport`, 연결 단위 — 끊기면 내린다). 광고가 없으면 붙여넣은 이미지는 보내지 않고 안내 줄만, `read`는 종전대로 "바이너리"다.
+- ⚠ **붙여넣은 이미지는 파일로 저장해 기존 첨부 경로로 올린다**(D9). base64를 `user_message` · 버퍼 · 화면 사본 · 입력 기록에 싣지 않는다. 저장 위치는 `globalStorageUri/pasted-images/<uuid>.<ext>`(워크스페이스에 쓰지 않는다)이고
+  보존은 세션 기록과 같다(`gtas.transcript.retentionDays`, activate 때 `prunePastedImages`). 지울 때는 그 폴더 바로 아래의 uuid 이름 파일만 지운다.
+- ⚠ **줄이는 것은 webview다**(`defaultImageEncoder`: 긴 변 `max_edge`(2000) · 바이트 상한 → PNG, 넘으면 JPEG 품질을 낮춘다. 상한 안이면 원본 그대로). 확장 호스트에서 코덱을 돌리지 않는다(단일 스레드 — 위 "동기 spawn 금지"와 같은 이유).
+  확장은 저장 전에 **바이트로 형식을 다시 본다**(webview가 말한 형식을 믿지 않는다).
+- ⚠ **모델 판정은 확장이 한다**(`visionAllowed` — 고른 프로바이더의 모델, 비면 서버의 `default_model`). 목록 밖이면 저장하지 않고 이유를 `paste_image_result`로 돌려준다. 서버도 같은 판정을 한 번 더 한다.
+- **텍스트 붙여넣기를 가로채지 않는다.** 이미지와 텍스트가 함께면 텍스트도 살린다. 드롭은 **경로(URI 목록)가 있으면 경로로** 첨부하고(복사본을 만들지 않는다), 없으면 이미지 파일만 붙여넣기 경로로 간다.
+- 결과 안내는 입력창 아래 `#attach-hint` 한 줄이다(대화에 남기지 않는다 · 다음 입력에서 지운다). `paste_image_result`는 버퍼 분류표의 ONE_SHOT이다.
+- 칩 이름은 `context_update.labels`("붙여넣은 이미지 n", 컨트롤러가 연결 동안만 든다)이고, 미리보기 `<img>`(32px data URL)는 **webview 메모리에만** 둔다 — 화면 사본에 data URL을 넣지 않는다. 칩이 빠지면 미리보기도 지운다.
+- ⚠ jsdom은 클립보드 · canvas · `createImageBitmap` · `DataTransfer`를 덮지 않는다. 실제 Chromium으로는 `tools/harness/webview_chromium.py`가(실제 index.html · main.js),
+  **실제 VSCode**로는 `tools/harness/vscode_image_e2e.py`가 잰다(macOS 클립보드 → Cmd+V · VSCode 파일 선택 창 · 드롭 · 탭 재열기 · 재연결 · 활성화 정리 · 첨부 칩과 스킬 칩의 배치 — 겹침 · 화면 밖 · ×가 눌리는 자리 · 넓은 창과 사이드바 폭 — Playwright로 VSCode를 띄운다).
+  ⚠ 컨텍스트 바의 높이는 `min(220px, 35vh)`이고 넘치면 그 안에서 스크롤된다. 라벨의 개수(`#context-count`, "📎 컨텍스트 · N")가 가려진 칩까지 알린다.
+  110px이던 때는 사이드바 폭(약 210px)에서 칩이 한 줄에 하나씩 쌓여 4개째부터 스크롤 뒤에 숨었다(2026-11-17 실제 VSCode 실측 → 개선). 35vh는 낮은 창에서 대화 영역을 지킨다.
+  ⚠ VSCode는 드래그 중에 webview iframe에 `pointer-events: none`을 걸고 창이 드래그 종료를 받아야 푼다(1.143 실측). webview 안에서 쏜 합성 드롭은 창에 가지 않아
+  그 뒤 마우스 클릭이 webview에 닿지 않는다 — 하네스는 드롭 뒤 창에 드래그 종료를 보낸다. 실제 OS 드래그 · Shift 오버레이 · Remote-SSH · Windows는 재지 않았다(설계 Q7·Q8).
+- 고정: `test/chat-image-attach.test.js` · `test/pasted-images.test.js` · `test/read-image.test.js` · `test/image-sniff.test.js`.
+
 ## C. 도구 실행 (`src/executor/` · `util/workspace-metadata.ts`)
 
 ### ⚠ 불변식: 확장 호스트에서 동기 spawn 금지 (`executor/`)
@@ -344,6 +364,7 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
   - **시그니처는 실측한 것만** 추가하고 매번 **음성 대조**(정상 부산물이 여전히 success인지)를 한다.
   - ⚠ **로케일 의존은 남은 우회다.** 한국어 Windows의 PowerShell 폴백에서는 지역화된 메시지가 매치되지 않는다(미탐 = 종전 동작). 근본 원인은 종료 코드만으로 구분할 수 없다는 것이다.
 - ⚠ **출력 문구가 서버의 계약이다.** `⚠️ 종료 코드: ${code}`(null이면 `"null"`)와 `❌ 명령 타임아웃 (…초 초과)`를 서버 `tools/delegated._maybe_bash_hint`가 본다. **바꾸면 같은 커밋에서** 서버도 고친다(`tests/test_bash_hint.py`).
+- ⚠ **이미지 `read`는 헤더가 다르다**(`🖼 <경로> (이미지 image/png · 1280×720 · 412KB)`, "줄"이 없어 `_READ_RANGE`에 걸리지 않는다). 판별은 앞부분 바이트(`util/image-sniff.ts`)로 하고, 광고가 없으면 이 분기를 타지 않는다.
 - ⚠ **`read()`의 헤더도 같은 계약이다.** `📄 <경로> (줄 1-500/3000)`·`(줄 1-500, 대용량 …`을 서버 `_read_continuation_hint`가 읽는다(`_READ_RANGE`, `tests/test_tool_range_args.py`). 범위 인자 이름은 서버 `tools/registry.py`와 한 세트다.
 - **`spawn EPERM`은 OS의 일시 거부다**(`0.1.33`). `attachChild()`가 `SPAWN_RETRYABLE`(`EPERM`/`EBUSY`/`EACCES`)을 2회 재시도한다. Write/Edit의 `_writeFileRobust`와 같은 집합이라 **한쪽만 바꾸지 않는다.**
   ⚠ 재시도는 **타임아웃을 연장하지 않는다.**

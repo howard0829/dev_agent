@@ -348,6 +348,9 @@ TRANSCRIPT_CHUNK_BYTES = _positive_int("DEEPASSIST_TRANSCRIPT_CHUNK_BYTES", 512 
 TRANSCRIPT_MAX_LINE_BYTES = _positive_int("DEEPASSIST_TRANSCRIPT_MAX_LINE_BYTES", 4 * 1024 * 1024)
 # 복원 상한(바이트). Phase 1에서는 commit의 `restorable` 판정에만 쓴다.
 TRANSCRIPT_RESTORE_MAX_BYTES = _positive_int("DEEPASSIST_TRANSCRIPT_RESTORE_MAX_BYTES", 32 * 1024 * 1024)
+# 복원 상한 안내 기준(%) — 메인 세션 기록이 복원 상한의 이 비율 이상이 되면 턴이 끝날 때 채팅에 한 번 알리고, 상한을 넘으면 한 번 더
+# 알린다(`transcript_sync._note_restore_budget`, 2026-11-17 사용자 지시). 0이면 끈다. 이미지 한 장이 기록을 0.4~1.3MB 키운다(실측).
+TRANSCRIPT_RESTORE_WARN_PERCENT = _percent("DEEPASSIST_TRANSCRIPT_RESTORE_WARN_PERCENT", 80)
 # 조각 하나의 확인응답 대기(초). 넘기면 오프셋을 두고 이번 동기화를 끝낸다 — 다음 동기화가 같은 자리에서.
 TRANSCRIPT_ACK_TIMEOUT = _nonneg_float("DEEPASSIST_TRANSCRIPT_ACK_TIMEOUT", 10.0) or 10.0
 # 턴 도중 동기화 간격(초, D13). 0이면 턴 종료 때만 보낸다. 실측(S12): CLI는 턴 도중 메시지 단위로 쓴다.
@@ -393,6 +396,57 @@ def _fit_restore_frames(chunk: int, max_line: int, ws_max: int) -> tuple[int, in
 
 TRANSCRIPT_CHUNK_BYTES, TRANSCRIPT_MAX_LINE_BYTES = _fit_restore_frames(
     TRANSCRIPT_CHUNK_BYTES, TRANSCRIPT_MAX_LINE_BYTES, WS_MAX_SIZE)
+
+# ── 이미지 입력 (docs/design/image-input.html) ──
+# 이미지를 모델에 넘겨도 되는 모델 목록(LiteLLM `model_name`). `*`는 전체 모델이다. **비면 기능이 꺼진다** — 서버가
+# `session_init`에 광고하지 않고, 확장은 종전대로 이미지 파일을 "바이너리"로 거부한다. 형식은 `OPENAI_MODELS`와 같다.
+# 모델 단위인 이유(설계 D3): 비전을 못 보는 모델에 이미지가 가면 업스트림이 400을 내고, 이미지가 대화 기록에 남아 그
+# 대화의 이후 모든 턴이 같은 오류로 끝난다. 모델은 턴마다 클라 설정으로 바뀌므로 연결 단위 스위치로는 막을 수 없다.
+VISION_MODELS = _model_list("DEEPASSIST_VISION_MODELS")
+# 확장이 이미지로 돌려줄 수 있는 형식 — CLI가 받는 네 가지(설계 F2). 판별은 클라가 파일 앞부분의 바이트로 한다.
+IMAGE_MEDIA_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
+# 붙여넣기 이미지를 webview가 줄일 긴 변(px). CLI가 모델에 넘기기 전에 긴 변을 2000px로 줄이므로(0단계 실측 T2) 그보다 크게
+# 보내는 것은 전송 낭비다. 와이어 계약값(`image_limits.max_edge`)이지 노브가 아니다.
+IMAGE_MAX_EDGE = 2000
+# 확장이 도구 결과의 `output`을 자르는 상한(`deepassist-vscode/src/util/tool-result-cap.ts` `TOOL_RESULT_MAX_BYTES`) — 그 파일과 한 세트다.
+CLIENT_OUTPUT_CAP_BYTES = 4 * 1024 * 1024
+
+
+def _fit_image_bytes(raw: int, ws_max: int) -> int:
+    """이미지 원본 상한을 WS 수신 상한 안에 맞춘다. 넘으면 낮추고 ERROR 한 줄 — 조용히 고치지 않는다.
+
+    원본은 base64(4/3배)로 `tool_result` 프레임에 실려 클라 → 서버로 온다. 같은 프레임에는 `output`(확장이 4MiB에서 자른다)과
+    JSON 여유분이 함께 실린다. 넘으면 uvicorn이 1009로 연결을 닫고 그 턴이 취소된다(2026-11-17 재현 — 루트 CLAUDE.md
+    "도구 결과 크기"). 세션 기록 한 줄 · SDK stdout 상한은 따지지 않는다: CLI가 큰 이미지를 약 0.5MB JPEG로 다시 인코딩하므로
+    기록 한 줄은 원본 크기와 무관하게 약 1.4MB에서 멈춘다(0단계 실측 T3 · T9 · 재인코딩 경계 측정).
+    """
+    limit = max(1, (ws_max - CLIENT_OUTPUT_CAP_BYTES - 256 * 1024) * 3 // 4)
+    if raw <= limit:
+        return raw
+    logging.getLogger(__name__).error(
+        "DEEPASSIST_IMAGE_MAX_BYTES(%d)가 WS 수신 상한(%d)에 들지 않는다 — %d로 낮춘다. DEEPASSIST_IMAGE_MAX_BYTES 또는 "
+        "DEEPASSIST_WS_MAX_SIZE를 고칠 것", raw, ws_max, limit)
+    return limit
+
+
+# 이미지 원본 바이트 상한. 기본 5MiB — 4K 화면의 스크린샷 PNG(보통 2~6MB)를 받으면서 WS 상한(16MiB)에는 여유를 둔다.
+# 확장이 이 값을 넘는 파일은 읽지 않고 이유를 돌려주고, 서버도 같은 값으로 한 번 더 본다.
+IMAGE_MAX_BYTES = _fit_image_bytes(_positive_int("DEEPASSIST_IMAGE_MAX_BYTES", 5 * 1024 * 1024), WS_MAX_SIZE)
+
+
+def image_input_enabled() -> bool:
+    """이미지 입력을 광고하는가 — `session_init` 광고와 도구 결과 처리가 같은 판정값을 쓴다."""
+    return bool(VISION_MODELS)
+
+
+def vision_allowed(model: str) -> bool:
+    """이 모델에 이미지를 넘겨도 되는가. 목록이 비면 언제나 거짓이다."""
+    return bool(VISION_MODELS) and ("*" in VISION_MODELS or (model or "") in VISION_MODELS)
+
+
+def image_limits() -> dict:
+    """`session_init.config.image_limits` — 확장이 읽기 · 붙여넣기에 쓰는 상한."""
+    return {"max_bytes": IMAGE_MAX_BYTES, "max_edge": IMAGE_MAX_EDGE, "media_types": list(IMAGE_MEDIA_TYPES)}
 
 # ── 내 스킬(사용자 PC 원본의 세션 사본, 설계 skills-ui.html §06·§09) ──
 # 세션 사본 루트. `<root>/<연결 id>/v<n>/`에 클라가 보낸 SKILL.md를 플러그인 레이아웃으로 쓰고 연결이 끝나면 지운다.
