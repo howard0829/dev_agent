@@ -303,7 +303,7 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
   (2026-09-04 "curl은 되는데 확장만 실패", 신원 조회 예산 3초 < 8초). 타이머는 dispatcher를 받은 **뒤에**, `AbortController`와 `tool_cancel` 배선은 앞에 둔다. 상한을 올리는 것은 완화다.
 - `http:`면 CA를 조립하지 않는다. 세션 캐시 `_caBundle`은 **모듈 레벨**이 의도다(인스턴스 필드면 같은 열거가 접속 경로에서 두 번 돈다).
 
-### ⚠ 불변식: 이미지 첨부 — 광고가 있을 때만, 이미지는 파일 경로로 간다 (`webview/chat/` · `providers/chat-controller.ts` · `util/pasted-images.ts` · v1.2.13)
+### ⚠ 불변식: 이미지 첨부 — 광고가 있을 때만, 이미지는 파일 경로로 간다 (`webview/chat/` · `providers/chat-controller.ts` · `util/pasted-images.ts` · v1.3.0)
 
 입구는 넷이다: 탐색기·에디터의 "Add to Context"(종전) · 입력창 **붙여넣기** · 입력창 위 **Shift+드롭** · **📎 버튼**(파일 선택 창). 설계: [`docs/design/image-input.html`](../docs/design/image-input.html).
 - ⚠ **서버가 광고(`session_init.config.image_input`)한 연결에서만** 이미지를 받는다(`parseImageSupport`, 연결 단위 — 끊기면 내린다). 광고가 없으면 붙여넣은 이미지는 보내지 않고 안내 줄만, `read`는 종전대로 "바이너리"다.

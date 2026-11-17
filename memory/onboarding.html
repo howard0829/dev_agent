@@ -98,8 +98,8 @@
   <h1>DeepAssist — 전체 구조 &amp; 동작 가이드</h1>
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터다. 자체 에이전트 루프를 두지 않고 <b>Claude Agent SDK를 core로 감싸며</b>, 워크스페이스 도구는 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조, 개발 환경, query 하나의 처리 흐름을 요약한다. 메커니즘의 상세는 각 절이 링크하는 주 문서에 있다.</p>
   <div class="meta">
-    <span class="tag">제품 버전 <b>v1.2.13</b> (서버·클라 동일)</span>
-    <span class="tag">문서버전 <b>v1.65</b></span>
+    <span class="tag">제품 버전 <b>v1.3.0</b> (서버·클라 동일)</span>
+    <span class="tag">문서버전 <b>v1.66</b></span>
     <span class="tag">기준 커밋 <b>8c8d9c5+</b></span>
     <span class="tag">최종 갱신 <b>2026-11-17</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
@@ -107,7 +107,7 @@
   </div>
 </header>
 
-<div class="callout warn"><span class="label">제품 버전 <code>v1.2.13</code> · 정식 릴리스 <code>v1.0.0</code>(2026-08-27) · 릴리스 태그 <code>v1.2.10</code></span>
+<div class="callout warn"><span class="label">제품 버전 <code>v1.3.0</code> · 정식 릴리스 <code>v1.0.0</code>(2026-08-27) · 릴리스 태그 <code>v1.2.10</code></span>
 서버 <code>deepassist/__init__.py</code>의 <code>__version__</code>과 클라 <code>deepassist-vscode/package.json</code>의 <code>version</code>은 같은 번호다(<code>tests/test_version_alignment.py</code>). <code>v1.0.0</code> 이후 세션 기록의 클라 보존(Phase 1~4), Skills, 실행 중 추가 지시(<code>v1.2.0</code>), SDK·CLI 버전 고정, 입력 기록 ↑↓(<code>v1.2.3</code>~<code>v1.2.4</code>), 실행 중 표시(<code>v1.2.6</code>), 되돌리기 피드백(<code>v1.2.7</code>), 스킬 마켓 링크(<code>v1.2.8</code>), 병렬 서브에이전트 종료 정비(<code>v1.2.10</code>)가 들어왔다. 베타 라인의 내역은 §12에 있다.<br>
 ⚠ 정식 표기는 운영 투입 결정이다. 베타에서 이월된 미해결 이슈(B-N)는 그대로 열려 있다(<a href="#limits" style="color:inherit;text-decoration:underline">§10-0</a>). 그중 B-12(모델 드롭다운 실환경)는 실측 외에 판별 수단이 없다(B-11 토큰 스트리밍의 다중 클라 부하는 운영에서 검증됐다, 2026-11-17 기록). 다중 클라 문제는 단일 클라 테스트를 모두 통과하므로, 운영 투입 초기에 <b>여러 명이 동시에 붙은 상태</b>를 직접 확인한다.</div>
 
@@ -288,7 +288,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 <tr><td rowspan="6"><span class="pill p-server">core/infra ⚑</span></td><td><code>config.py</code></td><td>모든 환경변수 SSOT — 포트·타임아웃·모델명·도구 목록·<code>CLIENT_TOOL_NAME</code></td></tr>
 <tr><td><code>protocol.py</code></td><td>와이어 계약 <code>MessageType</code> — 확장과 필드명 완전 일치(§5)</td></tr>
 <tr><td><code>llm/</code></td><td>LLM 프로바이더 추상화(ADR-0003) — <code>registry.py</code>(프로바이더 SSOT) · <code>base.py</code>(<code>resolve()</code>, 연결 테스트와 실행이 공유) · <code>providers.py</code>(<code>env_models()</code>) · <code>litellm_gateway.py</code>(LiteLLM <code>model_name</code> 조회, ADR-0004) · <code>env.py</code>(<code>build_agent_env()</code>, SDK 서브프로세스 env 조립의 유일한 출처)</td></tr>
-<tr><td><code>__init__.py</code></td><td><code>__version__</code>(현재 <code>1.2.13</code>) — <code>/api/health</code>의 <code>version</code>. 클라 <code>package.json</code> version과 같은 번호다(<code>tests/test_version_alignment.py</code>)</td></tr>
+<tr><td><code>__init__.py</code></td><td><code>__version__</code>(현재 <code>1.3.0</code>) — <code>/api/health</code>의 <code>version</code>. 클라 <code>package.json</code> version과 같은 번호다(<code>tests/test_version_alignment.py</code>)</td></tr>
 <tr><td><code>client_dist.py</code></td><td>클라 vsix 배포본 매니페스트 읽기·검증(버전 형식·순수 파일명·sha256·실물 크기). 어긋나면 알리지 않는다. <code>main.py</code>의 <code>/api/client/*</code>와 <code>session_init.client_update</code>가 공유하는 SSOT</td></tr>
 <tr><td><code>main.py</code></td><td>FastAPI 앱 · <code>/ws</code> · health · env 안전망 주입 · <code>app.state</code> 소유 객체(부하 게이지 <code>serverload.ServerLoad</code> · <code>SessionRegistry</code> · 스킬 카탈로그 · 접속 로그 억제기) · 루프 예외 핸들러(<code>_SDK_TEARDOWN_HINTS</code>에 맞는 SDK 종료 부산물만 <code>info</code>로 낮추고 미분류는 기본 핸들러로 넘긴다)</td></tr>
 <tr><td><span class="pill p-server">rag</span></td><td><code>rag/</code></td><td>자기완결 문서 지식/벡터 — markdown·base·search(마크다운 전용). <code>rag.search</code>가 public seam</td></tr>
@@ -624,8 +624,9 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
-<tr><td><b>v1.65</b></td><td>2026-11-17</td><td><code>8c8d9c5+</code></td><td><b>제품 버전 v1.2.13 — 이미지 입력 심층 실검증 후속.</b> 서버: 세션 기록이 복원 상한의 80%(<code>DEEPASSIST_TRANSCRIPT_RESTORE_WARN_PERCENT</code>)에 이르면 · 넘으면 턴 끝에 한 번씩 알린다(<code>transcript_sync._note_restore_budget</code>). 이미지가 든 대화에서 비전 미지원 모델로 바꾼 턴의 거절은 <code>llm_image_unsupported</code>로 "모델을 바꾸거나 새로고침으로 초기화"를 안내한다(<code>orchestrator._image_model_error</code> · <code>Session.conversation_images</code>). 이미지 안내 프롬프트는 이 턴의 모델로 판정. 클라: 컨텍스트 바 높이 <code>min(220px, 35vh)</code> · 라벨에 첨부 개수. 실측 하네스 <code>tools/harness/vscode_image_e2e.py</code>(실제 VSCode — 붙여넣기 · 📎 · 드롭 · 복원 · 모델 전환 · 칩 배치). 상세: <code>docs/design/image-input.html</code> · <code>memory/trouble_shootings/</code>(vscode-client · orchestration · ws-transport).</td></tr>
-<tr><td><b>v1.64</b></td><td>2026-11-17</td><td><code>8c8d9c5+</code></td><td><b>제품 버전 v1.2.13 — 이미지 입력 1~3단계.</b> 모델이 위임 <code>read</code>로 PNG·JPEG·GIF·WebP를 이미지로 본다(서버 <code>DEEPASSIST_VISION_MODELS</code>가 광고할 때만 · 이 턴의 모델로 판정). 사용자는 채팅 입력창 붙여넣기 · Shift+드롭 · 📎 버튼으로 첨부한다(붙여넣은 이미지는 PC 전역 저장소에 파일로 저장해 기존 첨부 경로로 간다). 상세: <code>docs/design/image-input.html</code> 개정 3 · 루트 <code>CLAUDE.md</code> 확산 표 "이미지 입력".</td></tr>
+<tr><td><b>v1.66</b></td><td>2026-11-17</td><td><code>35e5980+</code></td><td><b>제품 버전 1.2.13 → 1.3.0.</b> 이미지 입력 · 복원 상한 안내 · 모델 전환 안내 · 컨텍스트 바 개선은 기능 추가라 마이너 번호를 올렸다(사용자 결정). 1.2.13은 로컬 게시본만 있었고 1.3.0으로 다시 빌드 · 게시했다 — 이 문서의 v1.64 · v1.65 행과 다른 문서의 1.2.13 표기도 1.3.0으로 고쳤다.</td></tr>
+<tr><td><b>v1.65</b></td><td>2026-11-17</td><td><code>8c8d9c5+</code></td><td><b>제품 버전 v1.3.0 — 이미지 입력 심층 실검증 후속.</b> 서버: 세션 기록이 복원 상한의 80%(<code>DEEPASSIST_TRANSCRIPT_RESTORE_WARN_PERCENT</code>)에 이르면 · 넘으면 턴 끝에 한 번씩 알린다(<code>transcript_sync._note_restore_budget</code>). 이미지가 든 대화에서 비전 미지원 모델로 바꾼 턴의 거절은 <code>llm_image_unsupported</code>로 "모델을 바꾸거나 새로고침으로 초기화"를 안내한다(<code>orchestrator._image_model_error</code> · <code>Session.conversation_images</code>). 이미지 안내 프롬프트는 이 턴의 모델로 판정. 클라: 컨텍스트 바 높이 <code>min(220px, 35vh)</code> · 라벨에 첨부 개수. 실측 하네스 <code>tools/harness/vscode_image_e2e.py</code>(실제 VSCode — 붙여넣기 · 📎 · 드롭 · 복원 · 모델 전환 · 칩 배치). 상세: <code>docs/design/image-input.html</code> · <code>memory/trouble_shootings/</code>(vscode-client · orchestration · ws-transport).</td></tr>
+<tr><td><b>v1.64</b></td><td>2026-11-17</td><td><code>8c8d9c5+</code></td><td><b>제품 버전 v1.3.0 — 이미지 입력 1~3단계.</b> 모델이 위임 <code>read</code>로 PNG·JPEG·GIF·WebP를 이미지로 본다(서버 <code>DEEPASSIST_VISION_MODELS</code>가 광고할 때만 · 이 턴의 모델로 판정). 사용자는 채팅 입력창 붙여넣기 · Shift+드롭 · 📎 버튼으로 첨부한다(붙여넣은 이미지는 PC 전역 저장소에 파일로 저장해 기존 첨부 경로로 간다). 상세: <code>docs/design/image-input.html</code> 개정 3 · 루트 <code>CLAUDE.md</code> 확산 표 "이미지 입력".</td></tr>
 <tr><td><b>v1.63</b></td><td>2026-11-17</td><td><code>a69e16a+</code></td><td><b>제품 버전 v1.2.12 — 컨텍스트 창 노브 · 압축 알림 · 85% 점유 안내 · 도구 결과 4MiB 상한, 운영 검증 세 건 반영.</b> 머리말·§4: 제품 버전 <code>1.2.11</code> → <code>1.2.12</code>. §6 ④: <code>build_agent_env()</code>가 이 턴의 프로바이더 창 노브(<code>VLLM_MAX_CONTEXT_TOKENS</code> · <code>OPENAI_MAX_CONTEXT_TOKENS</code>)를 <code>CLAUDE_CODE_MAX_CONTEXT_TOKENS</code>로 싣는다(ADR-0009 채택). §10: B-11(토큰 스트리밍 다중 클라 부하) 해소 — 운영에서 검증됨. ADR-0002 · 0004의 실서버 검증과 ADR-0015의 운영 서버 게시도 확인됨(운영자 확인). 상세: <code>docs/design/context-window.html</code> §15 · <code>memory/trouble_shootings/</code>(orchestration · ws-transport).</td></tr>
 <tr><td><b>v1.62</b></td><td>2026-11-15</td><td><code>6984d35+</code></td><td><b>제품 버전 v1.2.11 — 서버에서만 도는 내장 도구 차단 · 클라 glob 중괄호 대안.</b> §2: 위임 대체물이 없는 서버 쪽 내장 도구 8종(<code>registry.SERVER_SIDE_BUILTINS</code>)을 끄는 까닭. §6 ④ · §8: <code>build_agent_env()</code>가 언제나 싣는 값에 <code>CLAUDE_CODE_DISABLE_CRON=1</code>. 클라 <code>Glob</code> · <code>Grep</code>(include)이 <code>{a,b}</code>를 펼친다(<code>tool-executor.ts</code> <code>globToRegex</code>).</td></tr>
 <tr><td><b>v1.61</b></td><td>2026-11-10</td><td><code>d9b7685+</code></td><td><b>제품 버전 v1.2.10 — 병렬 서브에이전트 종료 정비 (릴리스 태그 <code>v1.2.10</code>).</b> 머리말·§4: 제품 버전 <code>1.2.9</code> → <code>1.2.10</code>, 문서버전 표기를 이력과 맞춤(머리말이 v1.59에 머물러 있었다). §6 ④: <code>build_agent_env</code>가 모델 별칭 4개(이 턴의 모델) · <code>CLAUDE_CODE_SUBAGENT_MODEL=inherit</code> · <code>CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system</code>을 싣는다. §6 ⑦: 완료 알림의 두 전달 형태와 "예고문 길이" WARNING. §8: 별칭·기능 노브 두 항목. 같은 릴리스의 서버 수정(벽시계 상한 제거 · <code>turn_truncated</code> · 이번 턴 레코드만 회수 · 상태 코드 오분류)은 트러블슈팅 <code>orchestration.md</code> 2026-11-10 항목들.</td></tr>
@@ -697,7 +698,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 </table></div>
 
 <footer>
-  DeepAssist 구조 설명 가이드 · 제품 버전 <code>v1.2.13</code> · 기준 커밋 <code>8c8d9c5+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · <code>docs/concepts/</code> · <code>docs/reading/</code> · <code>docs/observability/</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
+  DeepAssist 구조 설명 가이드 · 제품 버전 <code>v1.3.0</code> · 기준 커밋 <code>8c8d9c5+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · <code>docs/concepts/</code> · <code>docs/reading/</code> · <code>docs/observability/</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
 </footer>
 
 </div>
