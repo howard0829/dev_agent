@@ -13,7 +13,7 @@
   <span class="kick">ADR-0004</span>
   <h1>모델 네임스페이스를 LiteLLM <code>model_name</code>으로 일원화한다</h1>
   <div class="meta">
-    <span class="status proposed">제안됨 · 실서버 검증 대기</span>
+    <span class="status accepted">채택됨 · 실서버 검증 완료(2026-11-17 기록)</span>
     <span class="tag">기안일 <b>2026-08-01</b></span>
     <span class="tag">영역 <b>orchestration · vscode-client</b></span>
   </div>
@@ -25,7 +25,7 @@
   공백 전송 회피는 제거됐다. stale 설정값이라는 근본 원인은 확장 activate 시
   <strong>1회 마이그레이션</strong>으로 없앴다(<code>extension.ts</code>
   <code>migrateLegacySettings</code>).</p>
-  <p>⚠ 실서버 LiteLLM 응답(§검증 ③)은 확인 전이다. 조회 실패·빈 응답이면 <strong>프로바이더
+  <p>실서버 LiteLLM 응답(§검증 ③)은 운영에서 확인됐다(운영자 확인, 2026-11-17 기록). 폴백은 그대로 둔다 — 조회 실패·빈 응답이면 <strong>프로바이더
   직접 조회로 폴백</strong>하되 경고 문자열을 UI에 함께 표시한다 — 폴백 목록은 LiteLLM
   <code>model_name</code>과 다를 수 있어 실행에서 404가 날 수 있고, 그걸 조용히 감추면 예전과
   같은 상태로 돌아간다.</p>

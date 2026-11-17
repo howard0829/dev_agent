@@ -27,12 +27,12 @@
     만들지 않기로 한 이유(tool_use 스트리밍 위험 · 성능 이득 없음 · 이벤트 루프 불변식).</p>
   </li>
   <li>
-    <span class="status proposed">제안됨</span>
+    <span class="status accepted">채택됨</span>
     <a href="0002-byok-auth-split.html"><span class="num">ADR-0002</span>프록시 인증과 업스트림 인증을 헤더로 분리한다 (BYOK)</a>
     <p><b>BYOK</b>(<b>B</b>ring <b>Y</b>our <b>O</b>wn <b>K</b>ey) — 공용 키 하나가 아니라 사용자가 가져온
     자기 벤더 키로 실행한다. <code>x-litellm-api-key</code>로 프록시를 인증하고 <code>x-api-key</code>로
     사용자 벤더 키를 업스트림에 전달해, 사용자별 예산에서 차감되게 한다.
-    <strong>2026-08-02부터 기본 모드</strong>(실서버 검증 ②는 대기 중 — 실패 시
+    <strong>2026-08-02부터 기본 모드</strong>(실서버 검증 ②는 운영에서 확인됨, 2026-11-17 기록 — 되돌릴 때는
     <code>DEEPASSIST_AUTH_MODE=legacy</code>로 롤백).</p>
   </li>
   <li>
@@ -43,10 +43,10 @@
     프로바이더에서 폐기(RAG 임베딩은 존치).</p>
   </li>
   <li>
-    <span class="status proposed">제안됨</span>
+    <span class="status accepted">채택됨</span>
     <a href="0004-model-namespace.html"><span class="num">ADR-0004</span>모델 네임스페이스를 LiteLLM <code>model_name</code>으로 일원화한다</a>
     <p>UI가 보여주는 vLLM 서빙 id와 실행이 요구하는 LiteLLM <code>model_name</code>이 달라 모델
-    셀렉트박스가 장식이 된 문제를 근본 제거한다. <strong>실서버 검증 ③이 전제.</strong>
+    셀렉트박스가 장식이 된 문제를 근본 제거한다. <strong>실서버 검증 ③은 운영에서 확인됨(2026-11-17 기록).</strong>
     <em>모델 목록의 용도는 ADR-0005에서 선택지 → 힌트로 바뀌었다(네임스페이스 결정은 유지).</em></p>
   </li>
   <li>
@@ -154,7 +154,7 @@
     서버는 SDK 입력을 턴 수명 동안 열린 스트림으로 넘기고, 미종결 추가 지시가 있으면 게이트를 붙들며(별도 상한 180s),
     lifecycle은 <strong>SDK 파서 앞의 transport</strong>에서 받는다(프레임이 최상위 type이라 파서가 버림 — 0단계 실측).
     PostToolUse 훅 주입·중지 후 재시작·클라 대기열·<code>ClaudeSDKClient</code> 전환은 기각/보류.
-    <em>1단계 서버(노브 <code>DEEPASSIST_STEER</code> 기본 꺼짐) 2026-10-11 · 2단계 클라 v1.2.0 2026-10-12 · 운영 SDK 0.2.165 재실측 2026-10-12(판정 동일) · 실제 VSCode(macOS)·실제 모델 검증 2026-10-12 · 노브 기본 켬 2026-10-23 · 운영 서버 게시 미확인.</em></p>
+    <em>1단계 서버(노브 <code>DEEPASSIST_STEER</code> 기본 꺼짐) 2026-10-11 · 2단계 클라 v1.2.0 2026-10-12 · 운영 SDK 0.2.165 재실측 2026-10-12(판정 동일) · 실제 VSCode(macOS)·실제 모델 검증 2026-10-12 · 노브 기본 켬 2026-10-23 · 운영 서버 게시 확인(운영자 확인, 2026-11-17 기록).</em></p>
   </li>
   <li>
     <span class="status accepted">채택됨</span>
@@ -168,11 +168,11 @@
   </li>
 </ul>
 
-<h2>진행을 막고 있는 검증</h2>
+<h2>실서버 검증 절차 — ADR-0002 · 0004 (확인 완료)</h2>
 
-<div class="warn box">
-  <p>ADR-0002·0004는 <strong>실서버 LiteLLM에서 확인해야 확정된다.</strong> 개발 머신에는 LiteLLM이
-  설치되어 있지 않아 이 저장소에서는 검증할 수 없다. 착수 전에 아래를 돌릴 것.</p>
+<div class="note box">
+  <p>ADR-0002·0004는 이 절차로 <strong>운영 LiteLLM에서 확인됐다</strong>(운영자 확인, 2026-11-17 기록). 개발 머신에는
+  LiteLLM이 없어 이 저장소에서는 검증할 수 없다. LiteLLM 버전이나 <code>config.yaml</code>을 바꾸면 아래를 다시 돌린다.</p>
 </div>
 
 <pre><code>L=http://&lt;litellm&gt;:4000
@@ -229,7 +229,7 @@ curl -s $L/v1/models -H "x-litellm-api-key: $PROXY_KEY"</code></pre>
 <code>memory/onboarding.html</code>을 함께 갱신한다 — 그쪽이 "현재 상태"의 출처다.</p>
 
 <footer>
-  DeepAssist · 최종 갱신 2026-11-17(ADR-0009 채택 · ADR-0011 삭제 — 번호는 비워 둔다)
+  DeepAssist · 최종 갱신 2026-11-17(ADR-0002 · 0004 · 0009 채택 · ADR-0011 삭제 — 번호는 비워 둔다)
 </footer>
 
 </div>

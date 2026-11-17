@@ -84,7 +84,7 @@ MODEL_ALIAS_ENV = ("ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODE
 #           프록시 인증은 x-litellm-api-key(커스텀 헤더), 사용자 키는 x-api-key로 업스트림 전달.
 #
 # ⚠ byok는 LiteLLM `forward_llm_provider_auth_headers: true`(v1.82+)를 전제로 한다.
-#   2026-08-02부터 **기본값이 byok**다(사용자 판단 — 검증은 실서버에서 수행). 전제가 갖춰지지
+#   2026-08-02부터 **기본값이 byok**다. 실서버 검증(ADR-0002 §검증 ②)은 운영에서 확인됐다(2026-11-17 기록). 전제가 갖춰지지
 #   않은 LiteLLM에 붙으면 업스트림 인증이 실패하므로, 되돌릴 때는 .env에 legacy를 명시한다.
 #   안정화된 뒤 이 스위치와 legacy 분기를 제거할 것.
 AUTH_MODE_LEGACY = "legacy"

@@ -242,7 +242,7 @@ return ClaudeAgentOptions(**opts)
 | `mcp_servers` | `deepassist`(위임) · `knowledge`(서버직접) · `config.MCP_SERVERS`(외부) | — |
 | `permission_mode` | `DEEPASSIST_PERMISSION_MODE`(기본 `acceptEdits`) | — |
 | `skills` · `plugins` · `setting_sources` | `skills`는 로드된 스킬 중 허용 범위를 고르는 필터다(`DEEPASSIST_SKILLS`, 기본 `all`). 스킬을 고른 턴에만 `plugins=[{"type": "local", "path": …}]`를 싣는다(`_plugins_option`). 경로는 기본 스킬이면 `DEEPASSIST_SKILLS_DIR`, 내 스킬이면 그 연결의 세션 사본이다 | ⚠ `setting_sources=[]`를 지우지 않는다. `skills`를 지정하면 SDK가 `["user","project"]`를 넣어 CLI가 `~/.claude/settings.json`을 읽고, 그 `env` 블록이 `options.env`를 덮어쓴다(실측 2026-08-01). 스킬 없는 턴의 opts에는 `plugins` 키가 없다(ADR-0014) |
-| `include_partial_messages` | `DEEPASSIST_STREAM_PARTIAL`(기본 켬) | 운영 규모의 다중 클라 부하 실측은 미완이다. 완화와 되돌리기 경로는 [`progress-streaming.html`](progress-streaming.html) §10에 있다 |
+| `include_partial_messages` | `DEEPASSIST_STREAM_PARTIAL`(기본 켬) | 운영 규모의 다중 클라 부하는 운영에서 검증됐다(운영자 확인, 2026-11-17 기록). 완화와 되돌리기 경로는 [`progress-streaming.html`](progress-streaming.html) §10에 있다 |
 | `max_buffer_size` · `stderr` | `DEEPASSIST_SDK_MAX_BUFFER_BYTES`(기본 8MB) · `Session.note_cli_stderr` | 상한을 올리는 것은 완화다. 판정은 [`docs/observability/sdk-stream-broken.html`](../observability/sdk-stream-broken.html) |
 | `env` | `llm/env.py` `build_agent_env()` | `ENABLE_TOOL_SEARCH=false` · `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1` · 모델 별칭 4개(`ANTHROPIC_DEFAULT_{FABLE,OPUS,SONNET,HAIKU}_MODEL`) = 이 턴의 모델 · `CLAUDE_CODE_SUBAGENT_MODEL=inherit` · `CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system` · `CLAUDE_CODE_DISABLE_CRON=1`을 언제나 싣는다 |
 | `cwd` | `config.AGENT_CWD`. 모든 세션이 공유하는 고정 경로다 | 클라 경로가 아니다(§11.4) |

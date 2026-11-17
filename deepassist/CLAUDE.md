@@ -370,8 +370,8 @@ core/infra를 바꿔야 하면 단독으로 고치지 않는다. 루트 확산 �
   `textstream.AgentTextEmitter`가 중복 억제, 채널 분리, 델타 병합을 거쳐 발송한다.
   - 다중 클라 부하는 `tools/harness/server_stability.py`(실제 SDK·CLI, 가짜 LLM, 같은 호스트)로 1차 측정했다(2026-11-04). 10클라 동시 스트리밍에서
     앱 ping p95 16ms, 최대 40ms다.
-  - 실제 vLLM 지연, 원격 망, 수십 명 규모는 **아직 미측정**이다. 여러 명이 붙었을 때만 나타나는 도구 타임아웃, heartbeat 지연, 중지 반응 지연은
-    이것부터 의심한다. 완화는 `STREAM_COALESCE_SEC` 상향, 그다음 `STREAM_PARTIAL=0`이다. 실측 기준은 `docs/design/progress-streaming.html` §10에 있다.
+  - 실제 vLLM 지연, 원격 망을 낀 운영 부하는 운영에서 검증됐다(운영자 확인, 2026-11-17 기록). 그래도 여러 명이 붙었을 때만 나타나는 도구 타임아웃,
+    heartbeat 지연, 중지 반응 지연은 이것부터 의심한다. 완화는 `STREAM_COALESCE_SEC` 상향, 그다음 `STREAM_PARTIAL=0`이다. 실측 기준은 `docs/design/progress-streaming.html` §10에 있다.
   - `agent_text` 계약은 둘이다. ① `block_id` 하나에는 채널 하나만 싣는다. 채널이 바뀌면 새 `block_id`를 쓴다. 한 id에 섞으면 클라 병합이 서로
     덮어쓴다. ② `channel`은 answer일 때도 항상 싣는다.
 - **승인 게이트** — `canUseTool` → `approval_request`. **기본은 꺼짐**이다. `config.APPROVAL_TOOLS`(`DEEPASSIST_APPROVAL_TOOLS`)가 비면 경로 전체를
