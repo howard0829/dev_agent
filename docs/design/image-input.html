@@ -158,7 +158,7 @@
       <span class="tag"><b>대조 기준</b> · <code>main</code> d6aca51 (클라 v1.2.7)</span>
       <span class="tag"><b>SDK·CLI 근거</b> · claude-agent-sdk 0.2.174 + 번들 CLI 2.1.310 <b>정적 조사</b>(런타임 미검증 — §13)</span>
       <span class="tag"><b>노브(제안)</b> · <code>DEEPASSIST_VISION_MODELS</code> (빈 값 = 꺼짐)</span>
-      <span class="tag"><b>Status</b> · 제안 · 미구현 · 0단계 실측 전</span>
+      <span class="tag"><b>Status</b> · 제안 · 미구현 · <b>0단계 실측 완료</b>(2026-11-17 · 가짜 비전 LLM · §13) · 운영 모델의 비전 지원(P0-1)은 운영 결정</span>
     </div>
   </header>
 
@@ -262,12 +262,13 @@
           <tr><td>D3</td><td><b>기능 스위치는 모델 목록 <code>DEEPASSIST_VISION_MODELS</code>다.</b> 이름공간은 LiteLLM <code>model_name</code>. 비면 꺼짐. 이미지를 모델에 넘길지는 <b>턴의 실행 모델</b>(<code>orchestrator._resolve_target</code>)로 서버가 정한다</td><td>비전 미지원 모델에 이미지가 가면 업스트림이 400을 내고, 이미지는 대화 기록에 남아 <b>이후 모든 턴이 같은 오류</b>로 끝난다(§14 Q3). 모델은 턴마다 클라 설정으로 바뀌므로 연결 단위 불리언으로는 막을 수 없다. 목록의 존재가 기능을 켜는 방식은 ADR-0006과 같다 — 별도 capability 플래그를 두지 않는다</td></tr>
           <tr><td>D4</td><td><b>능력 광고로 켠다</b> — <code>session_init.config.image_input: true</code> + <code>image_limits</code> + <code>vision_models</code>. 광고가 없으면 클라는 종전대로 이미지를 거부한다</td><td><code>steer</code>·<code>user_skills</code>와 같은 방식이다. 구 서버는 광고하지 않으므로 신 클라가 종전대로 돌고, 구 클라는 <code>image</code>를 보내지 않으므로 신 서버가 종전대로 돈다</td></tr>
           <tr><td>D5</td><td><b><code>tool_result</code>에 <code>image</code> 필드를 더한다. <code>output</code>에는 base64를 넣지 않는다</b> — 사람이 읽는 헤더 한 줄만 둔다: <code>🖼 &lt;경로&gt; (이미지 image/png · 1280×720 · 412KB)</code></td><td><code>output</code>은 도구 카드 미리보기(<code>result_preview</code> 400자) · 위임 로그 · barren 판정 · <code>_read_continuation_hint</code>가 읽는다. base64가 섞이면 전부 오염된다. 헤더에는 "줄"이 없어 <code>_READ_RANGE</code>에 걸리지 않는다</td></tr>
-          <tr><td>D6</td><td><b>서버는 이미지를 디코드하지 않고 검사한다</b> — <code>media_type</code> 허용 목록 · <code>data</code>가 문자열 · 길이 상한 · base64 <b>앞 24자만</b> 디코드해 매직 바이트와 <code>media_type</code> 대조. 어긋나면 이미지를 버리고 그 이유를 <code>output</code> 뒤에 덧붙인다. <code>success</code>는 바꾸지 않는다</td><td>틀린 <code>media_type</code>은 업스트림 400으로 턴을 끝낸다. 전량 디코드는 다중 클라 루프 비용이고 필요하지 않다. tools 불변식 "안내는 주입하되 판정은 뒤집지 않는다"</td></tr>
+          <tr><td>D6</td><td><b>서버는 이미지를 디코드하지 않고 검사한다</b> — <code>media_type</code> 허용 목록 · <code>data</code>가 문자열 · 길이 상한 · base64 <b>앞 24자만</b> 디코드해 매직 바이트와 <code>media_type</code> 대조. 형식이 허용 목록 밖이거나 길이를 넘으면 이미지를 버리고 그 이유를 <code>output</code> 뒤에 덧붙인다. <b>(개정 2)</b> 매직 바이트와 <code>media_type</code>이 어긋나면 버리지 않고 매직 바이트의 형식으로 고쳐 넘긴다 — CLI도 실제 형식으로 고친다(§13 T5). <code>success</code>는 바꾸지 않는다</td><td>틀린 <code>media_type</code>은 업스트림 400으로 턴을 끝낸다. 전량 디코드는 다중 클라 루프 비용이고 필요하지 않다. tools 불변식 "안내는 주입하되 판정은 뒤집지 않는다"</td></tr>
           <tr><td>D7</td><td><b>이미지 바이트 상한은 <code>config</code>가 기존 상한에서 파생해 맞춘다</b>(<code>_fit_image_bytes</code>). 기본 <code>DEEPASSIST_IMAGE_MAX_BYTES</code>=2MB(원본). 기존 상한을 넘으면 낮추고 ERROR로 알린다</td><td>base64는 원본의 4/3배다. WS 수신 16MB · 세션 기록 한 줄 4MB · SDK stdout 8MB 중 가장 좁은 것을 넘으면 동기화가 멈추거나 턴이 죽는다(§09). <code>_fit_restore_frames</code>와 같은 방식이다 — 조용히 고치지 않는다</td></tr>
           <tr><td>D8</td><td><b>클라 <code>read</code> 경로는 리사이즈하지 않는다.</b> 상한을 넘으면 크기와 이유를 텍스트로 돌려준다. 축소는 CLI(F5)와 붙이기 경로의 webview(D9)가 한다</td><td>확장 호스트에는 이미지 코덱이 없다. <code>sharp</code>는 OS별 네이티브 바이너리를 vsix에 넣어야 하고, 순수 JS 코덱은 단일 스레드 확장 호스트를 수백 ms 점유해 WS PONG을 막을 수 있다(클라 불변식 "확장 호스트에서 동기 spawn 금지"와 같은 위험). 크기·해상도 판독은 헤더 파싱만으로 된다</td></tr>
           <tr><td>D9</td><td><b>붙이기는 첨부 경로로 환원한다.</b> webview가 클립보드 이미지를 canvas로 축소·재인코딩 → 확장이 <code>globalStorageUri/pasted-images/&lt;uuid&gt;.&lt;ext&gt;</code>에 저장 → <code>attachPaths</code>. 서버 와이어는 바뀌지 않는다</td><td>base64가 <code>user_message</code> · 대화 화면 사본(<code>screen.json</code>) · 입력 기록에 실리지 않는다. 비용은 첫 <code>read</code> 왕복 한 번이다. Remote-SSH에서도 저장과 <code>read</code>가 같은 확장 호스트에서 일어난다. 워크스페이스에 쓰지 않는다(git 작업 트리 오염 — 세션 기록과 같은 이유)</td></tr>
           <tr><td>D10</td><td><b>붙인 이미지 파일은 세션 기록과 같은 보존 정책을 따른다</b> — 마지막 갱신부터 <code>gtas.transcript.retentionDays</code>(3일), <code>activate</code> 때 정리. 지울 때는 <code>pasted-images/</code> 바로 아래의 uuid 이름 파일만</td><td>스크린샷에는 개인정보가 담긴다. 회수 키가 확실해야 한다는 규칙은 세션 기록 삭제와 같다</td></tr>
           <tr><td>D11</td><td><b>추가 지시(<code>user_steer</code>)에는 이미지를 싣지 않는다.</b> 턴 도중 붙인 이미지는 첨부 칩으로 남아 다음 <code>user_message</code>에 실린다</td><td>mid-turn-steering D8(텍스트만) 유지. <code>_sendSteer</code>는 첨부를 건드리지 않는다</td></tr>
+          <tr><td>D13</td><td><b>(개정 2) 서버 스풀의 이미지는 텍스트로 읽지 않는다</b> — <code>_read_server_spool</code>이 파일 앞부분의 매직 바이트로 이미지를 알아보면 D6 · D3을 거친 이미지 블록으로 돌려주고, 그렇지 않으면 "이미 보고 있는 이미지다 — 다시 읽지 마라" 안내를 텍스트로 돌려준다. 도구 지침에도 같은 문장을 둔다</td><td>CLI는 MCP 결과의 이미지 뒤에 <code>[Image: source: &lt;서버 경로&gt;]</code> 한 줄을 붙여 모델에 보내고, 원본을 그 경로(<code>&lt;세션id&gt;/tool-results/</code>)에 저장한다(§13 N1). 모델이 그 경로를 다시 <code>read</code>하면 지금 코드는 원본 JPEG를 UTF-8로 읽어 <b>20만 자(45%가 U+FFFD)</b>를 컨텍스트에 넣는다(2MB JPEG 실측)</td></tr>
           <tr><td>D12</td><td><b>업스트림 오류 안내는 0단계에서 실측한 문구만 <code>_ERROR_HINTS</code>에 올린다</b> — 비전 미지원 · 이미지 크기 초과. 안내에는 "이 대화에는 이미지가 남아 있어 새 대화로 시작해야 한다"를 함께 둔다</td><td>orchestration 불변식 "확정할 수 있는 원인만 사람 말로". 순서가 우선순위이므로 <code>tests/test_context_overflow.py</code>와 함께 본다</td></tr>
         </tbody>
       </table>
@@ -503,6 +504,27 @@
         </tbody>
       </table>
     </div>
+    <h3>0단계 결과 (2026-11-17)</h3>
+    <p>하네스 <code>tools/harness/image_phase0.py</code> — 실제 SDK(서버의 <code>_sdk_query</code>) · 번들 CLI 2.1.309(SDK 0.2.173, 운영 고정은 0.2.174 · CLI 2.1.310) · 서버의 env 조립(<code>build_agent_env</code>) · in-process MCP 도구 <code>read</code>(D5 형태: 텍스트 헤더 + 이미지 블록). LLM은 <b>가짜 비전 모델</b>이다 — 받은 이미지를 실제로 디코드해 가운데 색으로 숫자를 읽고, 이미지가 없으면 읽지 못한다. L1 · L2는 그 사이에 <b>실제 LiteLLM 1.109.1</b>을 끼우고 업스트림을 가짜 OpenAI 호환 백엔드로 둔다. 판정 16건 모두 통과(FAIL 0) · 측정값 기록 22건.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>결과</th><th>설계에 주는 의미</th></tr></thead>
+        <tbody>
+          <tr><td>P0-2</td><td><b>통과.</b> 도구가 이미지 블록을 돌려주면 모델 요청의 <code>tool_result</code> 안에 이미지가 실려 숫자를 맞혔다(T1). 텍스트만 돌려주면 이미지가 없고 맞히지 못했다(T0, 음성 대조). GIF · WebP도 그대로 통과(T4)</td><td>D1 경로가 성립한다</td></tr>
+          <tr><td>P0-1 일부</td><td><b>LiteLLM 변환 통과.</b> <code>hosted_vllm/</code>(chat completions): 도구 메시지에는 텍스트만 남고 이미지는 <b>바로 뒤의 user 메시지</b>에 <code>image_url</code>(data URI)로 옮겨져 도착(L1). <code>openai/</code>(Responses API — 운영 샘플 설정의 접두): <code>function_call_output</code>은 문자열, 이미지는 뒤의 user 메시지에 <code>input_image</code>로 도착(L2). 두 경로 모두 바이트가 원본과 같았다</td><td>남은 것은 운영 백엔드가 그 형태(특히 Responses API의 <code>input_image</code>)를 받는가와 실제 모델의 비전 — 운영 모델은 비전 모델로 정해졌다(운영 결정)</td></tr>
+          <tr><td>P0-3</td><td>세션 기록 jsonl의 그 줄에 <b>리사이즈본이 두 번</b> 들어간다(<code>message.content</code>와 <code>toolUseResult</code>). 원본은 <code>&lt;세션id&gt;/tool-results/mcp-deepassist-blob-*.{png,jpg}</code>에 <b>원본 그대로</b> 저장된다. 가장 긴 줄: 2MB JPEG → 1,303,435바이트(T3) · 압축되지 않는 2MB PNG → 1,270,057바이트(T9)</td><td>D7의 "가장 좁은 상한 = 세션 기록 한 줄 4MB"는 원본이 아니라 <b>CLI 리사이즈본 × 2</b>로 따진다 — 원본 2MB 기본은 여유가 있다. 원본 사본은 <code>Session.release()</code>의 스풀 회수(<code>spool_dirs</code>)가 지운다 — 연결이 끝날 때까지 서버 디스크에 원본이 있다(Q6)</td></tr>
+          <tr><td>P0-4</td><td>CLI stdout의 가장 큰 프레임은 도구 결과 에코(<code>user</code>) 1.3MB(T3 · T9). SDK 버퍼 8MB 안</td><td>WS로 클라 → 서버에 오는 것은 <b>원본</b> base64(2MB → 약 2.7MB)다 — WS 16MiB 안</td></tr>
+          <tr><td>P0-5</td><td><code>count_tokens</code> 요청은 한 번도 나가지 않았다(2MB 포함)</td><td>LiteLLM이 그 경로를 지원하는지는 걱정하지 않아도 된다(CLI 2.1.309 기준)</td></tr>
+          <tr><td>P0-6</td><td><b>CLI가 긴 변을 2000px로 줄인다</b>(4000×3000 → 2000×1500, T2). 큰 이미지는 <b>JPEG로 다시 인코딩</b>해 약 470~490KB로 줄였다(2MB JPEG → 488,155바이트 · 2MB PNG → JPEG 475,631바이트)</td><td>클라 붙이기 경로의 <code>max_edge</code>는 2000이면 충분하다(그 이상은 CLI가 어차피 줄인다). 클라 <code>read</code>는 리사이즈하지 않는다(D8 유지)</td></tr>
+          <tr><td>T5</td><td>JPEG 바이트에 <code>media_type=image/png</code>를 달아도 CLI가 <b>실제 형식(image/jpeg)으로 고쳐</b> 넘겼다</td><td>D6의 매직 바이트 대조는 업스트림 400을 막으려던 것인데 CLI가 이미 막는다. 서버 검사는 값싼 것(허용 형식 · 길이 상한 · 매직 바이트)만 남기되, 불일치를 이유로 이미지를 버리지 않는다(개정 2)</td></tr>
+          <tr><td>P0-7</td><td>resume한 다음 턴의 요청에 이전 이미지가 <b>다시 실린다</b>(T6)</td><td>이미지는 대화가 끝날 때까지 매 요청의 입력 토큰을 쓴다 — 지침 "필요한 이미지만 읽어라"(§07)와 점유 안내(ADR-0009)가 그 비용을 드러낸다</td></tr>
+          <tr><td>P0-8</td><td>2MB 이미지 read 5개를 한 이벤트 루프에서 동시에: 루프 지연 최대 20~33ms · p95 16~17ms(텍스트만: 최대 4~5ms, 두 번 실행)</td><td>다중 클라 불변식에 문제 없음. 실제 WS 왕복이 더해지는 서버 전체 실측은 1단계 구현 뒤 <code>server_stability.py</code>로 한다</td></tr>
+          <tr><td>Q5</td><td>서브에이전트가 <code>read</code>하면 이미지는 <b>서브에이전트의 요청에만</b> 가고 메인 요청에는 섞이지 않았다. 메인은 서브의 텍스트 보고만 받았다(T7)</td><td>서브에이전트도 메인과 같은 모델로 돈다(<code>CLAUDE_CODE_SUBAGENT_MODEL=inherit</code>) — 턴 모델 판정(D3)이 서브 호출에도 맞다</td></tr>
+          <tr><td>N1</td><td><b>새로 드러남.</b> CLI는 이미지 뒤에 <code>[Image: source: &lt;서버의 tool-results 경로&gt;]</code> 한 줄을 붙여 모델에 보낸다. 모델이 그 경로를 다시 <code>read</code>하면 서버 스풀 우회가 원본을 텍스트로 읽는다 — 2MB JPEG에서 200,000자 · U+FFFD 45%</td><td>D13. Q9가 실제로 일어나는 경로다</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>재지 않은 것: 실제 비전 모델의 품질 · 운영 vLLM의 멀티모달 설정(이미지 개수 상한 등)과 실제 오류 문구(D12 — 문구가 확인되기 전에는 <code>_ERROR_HINTS</code>에 올리지 않는다) · 클라(아직 코드 없음) · CLI 2.1.310에서의 차이(운영 고정 버전 — 하네스를 그 버전으로 다시 돌린다).</p>
     <h3>1단계 — 테스트(음성 대조 포함)</h3>
     <ul class="plain">
       <li><code>tests/test_image_result.py</code> — <code>_delegate</code>: 비전 모델이면 이미지 블록 · 아니면 텍스트+안내 · 형식 위반 · 상한 초과 · <code>image</code>가 없으면 지금과 같은 결과. 수정 전 코드에서 첫 경우가 실패하는지 확인한다.</li>
@@ -526,11 +548,11 @@
           <tr><td>Q2</td><td>LiteLLM의 Anthropic → OpenAI 형식 변환과 vLLM 멀티모달 서빙 설정은 리포 밖이다</td><td>P0-1로 확인하고 <code>litellm.config.sample.yaml</code>에 주석으로 남긴다</td></tr>
           <tr><td>Q3</td><td>비전 모델 대화 도중 비전 미지원 모델로 바꾸면, 기록에 남은 이미지 때문에 이후 매 턴이 400으로 끝난다</td><td>1차는 D12의 안내("새 대화로 시작")로 대응한다. 대화에 이미지가 있었는지 <code>Session</code>이 기억해 턴 시작 때 경고하는 방안은 미결</td></tr>
           <tr><td>Q4</td><td>이미지 토큰이 대화에 누적된다(resume마다 재전송)</td><td>P0-7로 비용을 재고 지침(§07)으로 억제한다. CLI compaction이 이미지를 어떻게 다루는지는 미확인</td></tr>
-          <tr><td>Q5</td><td>서브에이전트가 메인과 다른 모델로 돌면 서버의 판정(턴 모델)이 그 호출에는 틀릴 수 있다. handler는 호출자를 구분하지 못한다</td><td>우리는 <code>agents=</code>를 정의하지 않으므로 기본은 같은 모델로 추정한다 — P0-2에서 서브에이전트 호출로 확인. 어긋나면 <code>tools/CLAUDE.md</code>에 한계로 적는다</td></tr>
+          <tr><td>Q5</td><td>서브에이전트가 메인과 다른 모델로 돌면 서버의 판정(턴 모델)이 그 호출에는 틀릴 수 있다. handler는 호출자를 구분하지 못한다</td><td>우리는 <code>agents=</code>를 정의하지 않으므로 기본은 같은 모델로 추정한다 — P0-2에서 서브에이전트 호출로 확인. 어긋나면 <code>tools/CLAUDE.md</code>에 한계로 적는다 <b>(개정 2) 해소</b> — 서브에이전트의 이미지는 서브 요청에만 간다(§13 T7).</td></tr>
           <tr><td>Q6</td><td>스크린샷의 개인정보</td><td>서버에는 세션 기록 안에만 있고 연결 종료 때 <code>release()</code>로 회수된다. 로그에 base64를 남기지 않는다. 클라 파일은 D10. 세션 기록을 클라에 보존하는 기능(기본 켬)에는 이미지도 함께 3일간 남는다</td></tr>
           <tr><td>Q7</td><td>VSCode webview의 <code>paste</code>에서 이미지 <code>clipboardData</code>가 OS마다 오는가</td><td>2단계 실측(Windows · Linux · Remote-SSH)</td></tr>
           <tr><td>Q8</td><td>드래그앤드롭은 VSCode가 webview로의 드롭에 Shift를 요구하고 탐색기 드래그는 URI만 준다</td><td>3단계에서 별도 검토</td></tr>
-          <tr><td>Q9</td><td>CLI가 큰 MCP 결과를 <code>tool-results</code> 스풀로 빼면, 모델이 그 경로를 위임 <code>read</code>로 다시 열 수 있다. 서버 스풀 우회(<code>_read_server_spool</code>)는 텍스트 전용이다</td><td>P0-3에서 이미지가 스풀로 빠지는지 확인하고, 빠진다면 스풀 우회의 이미지 처리를 설계에 더한다</td></tr>
+          <tr><td>Q9</td><td>CLI가 큰 MCP 결과를 <code>tool-results</code> 스풀로 빼면, 모델이 그 경로를 위임 <code>read</code>로 다시 열 수 있다. 서버 스풀 우회(<code>_read_server_spool</code>)는 텍스트 전용이다</td><td>P0-3에서 이미지가 스풀로 빠지는지 확인하고, 빠진다면 스풀 우회의 이미지 처리를 설계에 더한다 <b>(개정 2) 확정</b> — CLI가 원본을 스풀에 저장하고 그 경로를 모델에 알린다(§13 N1) → D13.</td></tr>
         </tbody>
       </table>
     </div>
@@ -542,12 +564,13 @@
     <h2><a href="#s15" class="anchor">개정 이력</a></h2>
     <ul class="plain">
       <li><b>초판 (2026-11-05)</b> — 같은 날의 검토(코드 무수정)를 설계안으로 정리했다. 설치본 SDK 0.2.174 · 번들 CLI 2.1.310 정적 조사.</li>
+      <li><b>개정 2 (2026-11-17)</b> — 0단계 실측(§13 "0단계 결과")을 반영했다. ① CLI가 긴 변 2000px로 줄이고 큰 이미지를 약 0.5MB JPEG로 다시 인코딩한다 — 세션 기록 한 줄은 리사이즈본 × 2(최악 약 1.3MB)라 원본 2MB 기본(D7)에 여유가 있다. ② CLI가 틀린 <code>media_type</code>을 실제 형식으로 고친다 — D6의 불일치 처리를 "버린다"에서 "버리지 않는다"로 바꿨다. ③ LiteLLM 1.109.1은 도구 결과의 이미지를 뒤의 user 메시지로 옮겨 업스트림에 넘긴다(chat completions · Responses API 모두). ④ 서브에이전트의 이미지는 서브 요청에만 간다(Q5 해소). ⑤ CLI가 붙이는 <code>[Image: source: …]</code> 서버 경로를 다시 읽으면 깨진 텍스트 20만 자가 컨텍스트에 들어간다 — D13 추가(Q9 확정). 운영 모델은 비전 모델만 쓴다는 운영 결정에 따라 P0-1의 모델 쪽 확인은 운영으로 넘긴다.</li>
       <li><b>개정 1 (같은 날)</b> — 검토 답변에서 "CLI는 MCP 이미지를 재인코딩하지 않고 픽셀 상한도 두지 않는다 → 크기·해상도 제한은 우리 책임"이라고 적었다. 그 문구는 결과를 <b>모델이 아닌 프로그램</b>에 넘기는 모드의 설명이었고, 모델 턴에서는 반대로 CLI가 리사이즈·크기 검사를 한다(F5). 그래서 클라 <code>read</code>에서 리사이즈하지 않기로 했다(D8). 바이트 상한은 리사이즈와 무관하게 WS·세션 기록·SDK 버퍼 때문에 여전히 우리 몫이다(D7).</li>
     </ul>
   </section>
 
   <footer>
-    DeepAssist · docs/design/image-input.html · Feature Design Proposal · 2026-11-05<br>
+    DeepAssist · docs/design/image-input.html · Feature Design Proposal · 초판 2026-11-05 · 개정 2 2026-11-17(0단계 실측)<br>
     관련: docs/design/architecture.md §5.2·§11.2 · docs/design/mid-turn-steering.html(D8) · docs/design/client-owned-transcript.html · ADR-0004 · ADR-0006 · 루트 CLAUDE.md(변경 시 확산 표)
   </footer>
 
