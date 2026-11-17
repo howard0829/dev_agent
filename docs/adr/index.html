@@ -115,22 +115,6 @@
     실기능 확인은 아직).</p>
   </li>
   <li>
-    <span class="status proposed">제안됨</span>
-    <a href="0011-web-client-daemon-split.html"><span class="num">ADR-0011</span>웹 클라이언트는 브라우저 UI + 로컬 데몬으로 만들고, VSIX와 한 몸으로 유지한다</a>
-    <p>"VSCode 클라이언트를 웹으로 만들 수 있는가"의 답. 코드 리뷰 → "실행 계층은 원천 불가" 1차 판정 →
-    웹 조사로 <strong>8종 중 7종은 가능, Bash만 불가</strong>로 정정 → "검증 루프가 필요하다"로 갈림길
-    확정. 클라이언트를 <strong>UI 채널 · 도구 채널</strong>로 나누고, 웹은 <em>브라우저 + 사용자 PC의
-    컴패니언 데몬</em>, VSIX는 <em>두 채널을 한 소켓에 겸한 특수 케이스</em>로 같은 서버에 붙는다.
-    신원은 <strong>지금 클라가 만드는 흐름</strong>(OS 계정 → 디렉토리 조회 → 헤더)을 그대로 게이트로
-    쓴다(<code>status≠ok</code> = 4401 거절, 디렉토리 장애 시 <strong>캐시 있으면 허용</strong>) — 브라우저는
-    사번을 주장하지 않고 페어링 코드로 데몬에서 상속. <strong>파일 도구는 워크폴더 밖 거부</strong>(현
-    "외부 허용"에서 전환, VSIX 포함), Bash는 재앙 차단 + cwd 고정 유지 — 규정은 서버가 아니라
-    <strong>공용 실행기 한 곳</strong>(서버에는 원래 규정이 없었다). 웹에는 <strong>Monaco 편집기 + 탐색기 +
-    diff</strong>. 순수 브라우저·서버측 워크스페이스·WebContainers·Native Messaging·code-server·전신
-    <code>_ESCAPE_PATTERNS</code> 복원은 <strong>기각</strong>, 서버 재조회·터미널·LSP는 <strong>보류</strong>
-    (유의점 10건에 "다시 여는 신호"와 함께 기록). <em>착수 전 검증: TLS · 게이트 음성 대조.</em></p>
-  </li>
-  <li>
     <span class="status superseded">대체됨 · ADR-0016</span>
     <a href="0012-rag-gateway-credential.html"><span class="num">ADR-0012</span>문서 RAG의 자격증명은 사용자 프로바이더 키가 아니라 게이트웨이 키다</a>
     <p>vLLM을 고르면 문서 검색이 “설정 패널에서 API Key를 입력하세요”만 돌려주는데 <strong>그 입력란이
@@ -243,7 +227,7 @@ curl -s $L/v1/models -H "x-litellm-api-key: $PROXY_KEY"</code></pre>
 <code>memory/onboarding.html</code>을 함께 갱신한다 — 그쪽이 "현재 상태"의 출처다.</p>
 
 <footer>
-  DeepAssist · 최종 갱신 2026-10-23(ADR-0016 추가)
+  DeepAssist · 최종 갱신 2026-11-17(ADR-0011 삭제 — 번호는 비워 둔다)
 </footer>
 
 </div>

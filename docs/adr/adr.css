@@ -87,7 +87,7 @@ footer{margin-top:3rem;padding-top:1.2rem;border-top:1px solid var(--border);
   color:var(--faint);font-size:.84rem}
 
 /* 구조도·시퀀스 다이어그램(인라인 SVG) — 색은 위 팔레트 변수를 그대로 쓴다.
- * ADR 본문에 <style>을 넣지 않기 위해 여기 둔다(ADR-0011부터 사용). */
+ * ADR 본문에 <style>을 넣지 않기 위해 여기 둔다. */
 .diag{display:block;width:100%;height:auto;margin:1.2rem 0;font-family:var(--font-sans);font-size:12px}
 .diag .box{fill:var(--surface);stroke:var(--border);stroke-width:1.2}
 .diag .zone{fill:var(--surface-2);stroke:var(--border);stroke-width:1;stroke-dasharray:4 3}
