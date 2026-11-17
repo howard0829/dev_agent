@@ -24,7 +24,6 @@
 | `reading/` | 코드 낭독 가이드 — 문법 브리지 2편 · 흐름 워크스루 8편 · 리뷰 체크리스트(`index.html`부터) |
 | `rev_history/` | 변경 기록 `YYYY-MM-DD_<주제>.html` |
 | `reports/` | 보고서 |
-| `reference/` | 외부에서 받은 원문 자료(내용을 고치지 않고 옮긴 것) — `atl-coding-agent-plan.md`: 「ATL Coding Agent 구축 계획」(2026-10-30, PDF 15쪽의 Markdown본) |
 
 ## 문체
 

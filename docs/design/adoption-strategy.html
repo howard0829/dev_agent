@@ -250,11 +250,6 @@ orchestrator._build_options:  <span class="c">setting_sources=[]</span></pre>
     <thead><tr><th>층</th><th>할 일</th><th>비고</th></tr></thead>
     <tbody>
       <tr>
-        <td><b>0층</b><br>근거</td>
-        <td><b>티어 0 계측을 먼저 켠다</b> — LiteLLM <code>prometheus</code> 콜백, 모델 단가, <code>session_id</code> 확인</td>
-        <td>0.5~1인일, 코드 변경 없음. 이후 모든 결정의 근거가 여기서 나온다</td>
-      </tr>
-      <tr>
         <td><b>1층</b><br>진입</td>
         <td>Getting Started 워크스루 4단계를 vsix에 넣는다 — 연결 확인 → 프로바이더 선택 → <b>예제 질문 1개 실행</b> → 파일 첨부</td>
         <td>vLLM은 키가 필요 없으므로 "설정 0개로 시작"을 공식 경로로 고정</td>
@@ -276,11 +271,6 @@ orchestrator._build_options:  <span class="c">setting_sources=[]</span></pre>
       </tr>
       <tr>
         <td><b>3층</b><br>편입</td>
-        <td>티어 1 인증(PAT + <code>Authorization</code> 헤더 + SecretStorage) + wss</td>
-        <td>~2인일. 자원이 아니라 <b>착수 결정</b>의 문제</td>
-      </tr>
-      <tr>
-        <td></td>
         <td>보안 검토 패키지 작성(코드 변경 0) · 프라이버시 공지 · "AI 작성 PR" 표식</td>
         <td>표식은 소급이 안 된다 — 파일럿 첫날부터</td>
       </tr>
@@ -312,12 +302,9 @@ orchestrator._build_options:  <span class="c">setting_sources=[]</span></pre>
 
   <h3>순서</h3>
   <ol class="plain">
-    <li><b>티어 0 계측</b> — 효과를 잴 수단이 먼저다.</li>
     <li><b>규약 읽기(2층)</b> — 가장 싸고, "업무 적용이 안 된다"에 가장 직접적으로 답한다.</li>
-    <li><b>티어 1 인증 + wss(3층)</b> — 이것 없이는 파일럿이 영원히 비공식으로 남는다.</li>
     <li><b>워크스루 + 골든 패스 + 챔피언</b> — 확산은 마지막이다. 용량 근거(§3)가 생긴 뒤에.</li>
   </ol>
-  <p>1·2를 먼저 두는 이유는 단순하다. 계측 없이 확산하면 실패 원인을 모르고, 확산 없이 계측하면 볼 데이터가 없다 — 그래서 근거를 먼저 켜고, 가장 싼 개선을 붙여 그 데이터로 다음을 정한다.</p>
 </section>
 
 <!-- ───────────────────────────────────────────────────────────── -->
@@ -341,10 +328,9 @@ orchestrator._build_options:  <span class="c">setting_sources=[]</span></pre>
   <table>
     <thead><tr><th>#</th><th>결정할 것</th><th>권고</th></tr></thead>
     <tbody>
-      <tr><td>1</td><td>티어 1(인증 + wss) 착수 시점</td><td><b>즉시.</b> 3층의 유일한 경로이고 ~2인일이다</td></tr>
-      <tr><td>2</td><td>골든 패스 1개 선정</td><td><b>레거시 코드 설명.</b> 보안 승인 전에도 확산 가능한 유일한 경로</td></tr>
-      <tr><td>3</td><td>동시 실행 상한을 언제 걸까</td><td>health <code>load</code>를 2~4주 관찰한 뒤. 값은 <code>*_peak</code>에서 나온다</td></tr>
-      <tr><td>4</td><td>규약 읽기를 프롬프트로 갈까, 메타데이터로 갈까</td><td>프롬프트로 먼저 — 서버만 고치면 되고 되돌리기도 싸다</td></tr>
+      <tr><td>1</td><td>골든 패스 1개 선정</td><td><b>레거시 코드 설명.</b> 보안 승인 전에도 확산 가능한 유일한 경로</td></tr>
+      <tr><td>2</td><td>동시 실행 상한을 언제 걸까</td><td>health <code>load</code>를 2~4주 관찰한 뒤. 값은 <code>*_peak</code>에서 나온다</td></tr>
+      <tr><td>3</td><td>규약 읽기를 프롬프트로 갈까, 메타데이터로 갈까</td><td>프롬프트로 먼저 — 서버만 고치면 되고 되돌리기도 싸다</td></tr>
     </tbody>
   </table>
   </div>
