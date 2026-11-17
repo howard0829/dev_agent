@@ -87,9 +87,12 @@ Agent SDK MCP 도구 정의. **두 종류**를 구분한다.
 - **관측이지 절단이 아니다.** 자를 거면 **잘렸다는 사실을 결과 본문에 실어야 한다**(`_read_server_spool`의 `_SPOOL_MAX_CHARS` 방식).
 - 스풀 경로 판정(`_is_server_spool_path`)은 `<슬러그>/<세션id>/tool-results/` **접두**만 본다 — 하위 디렉토리(`pdf-*` 등, CLI 레이아웃 실측)가 있을 수
   있어 깊이를 고정하면 그 파일이 위임으로 흘러 실패한다.
-- **바이트 상한은 어디에도 없다.** 클라 상한은 전부 줄·건수 기준(`read` 500줄 · `grep` 200~2000매치 · `glob` 최대 50000경로)이라 한 줄이 몇 MB인
-  minified·lock 파일에는 무력하다. 유일한 방벽은 CLI 환경변수 `MAX_MCP_OUTPUT_TOKENS`(우리는 설정하지 않는다 · 번들 CLI 2.1.310 기본 25,000토큰 ·
-  MCP 결과에만)다. 도입한다면 서버·클라 **양쪽**을 한 세트로.
+- **바이트 상한은 전송 보호 하나뿐이다.** 도구의 상한은 전부 줄·건수 기준(`read` 500줄 · `grep` 200~2000매치 · `glob` 최대 50000경로)이라 한 줄이
+  몇 MB인 minified·lock 파일에는 무력하다. 그런 결과가 WS 수신 상한(`config.WS_MAX_SIZE`, 16MiB)을 넘으면 uvicorn이 연결을 1009로 닫고 그 턴이
+  취소된다 — 사용자에게는 작업 도중 서버가 끊기고 복구가 도는 것으로 보인다(2026-11-17 실서버 재현, `memory/trouble_shootings/ws-transport.md`).
+  그래서 확장이 `tool_result`를 보내기 직전에 4MiB에서 자르고 잘렸다는 사실을 본문에 적는다(`src/util/tool-result-cap.ts`, 루트 확산 표 "도구 결과
+  크기"). 서버는 이 프레임을 받기 전에 닫히므로 서버 쪽에서 막을 자리가 없다 — 구버전 확장은 여전히 끊긴다.
+  모델이 읽는 양의 방벽은 따로다: CLI 환경변수 `MAX_MCP_OUTPUT_TOKENS`(우리는 설정하지 않는다 · 번들 CLI 2.1.310 기본 25,000토큰 · MCP 결과에만).
 - 진단: [`docs/observability/sdk-stream-broken.html`](../../docs/observability/sdk-stream-broken.html)
 
 ## ⚠ 불변식: 범위 인자는 선언 · 상한 · 지침이 한 세트다 (ADR-0010)

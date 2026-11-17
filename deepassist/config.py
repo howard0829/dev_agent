@@ -47,6 +47,43 @@ def _nonneg_float(name: str, default: float) -> float:
     return value if value >= 0 else default
 
 
+def _context_tokens(name: str) -> int:
+    """컨텍스트 창 노브(토큰). **비면 0(주입 안 함)** · 양의 정수가 아니면 ERROR 한 줄 + 0.
+
+    `_positive_int`를 쓰지 않는 이유: 그 함수는 빈 값과 오류를 모두 기본값으로 덮는다. 이 노브는 둘을 갈라야 한다 —
+    빈 값은 "CLI 기본(200k 가정) 그대로"라는 선언이고, 틀린 값은 운영자가 알아야 할 오설정이다. 범위를 조용히 보정하지
+    않는다: 보정된 값이 실제 서빙 길이보다 크면 압축 전에 업스트림 400이 난다(설계 `docs/design/context-window.html` D4 · D6).
+    """
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return 0
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value < 1:
+        logging.getLogger(__name__).error(
+            "%s=%r 는 양의 정수가 아니다 — 컨텍스트 창을 주입하지 않는다(CLI 기본 200k 가정으로 돈다). "
+            "vLLM --max-model-len과 같은 토큰 수를 적을 것", name, raw)
+        return 0
+    return value
+
+
+def _percent(name: str, default: int) -> int:
+    """0~100의 정수 노브. 비면 기본값 · 범위 밖이거나 숫자가 아니면 ERROR 한 줄 + 기본값. 0은 "끔"으로 유효하다."""
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = -1
+    if not 0 <= value <= 100:
+        logging.getLogger(__name__).error("%s=%r 는 0~100의 정수가 아니다 — 기본값 %d로 진행한다", name, raw, default)
+        return default
+    return value
+
+
 def _model_list(name: str) -> list[str]:
     """모델 목록 노브 → 순서를 지킨 문자열 리스트. 비었으면 빈 리스트.
 
@@ -182,6 +219,45 @@ SMALL_MODEL = os.getenv("DEEPASSIST_SMALL_MODEL", "").strip() or DEEPASSIST_MODE
 # 로컬/오프라인 모델 환경 필수 — 텔레메트리·자동업데이트·비필수 백그라운드 호출을 끈다.
 # 미설정 시 Claude Code가 api.anthropic.com·small모델 등 비필수 요청으로 실패/행. 잘 되는 CLI가 사용.
 DISABLE_NONESSENTIAL_TRAFFIC = os.getenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+
+# ── 컨텍스트 창 (ADR-0009 · docs/design/context-window.html) ──
+# 프로바이더가 **실제로 서빙 중인** 컨텍스트 길이(토큰) — vLLM `--max-model-len`과 같은 값. 모델이 지원하는 최대치가 아니다.
+# `llm/env.py` `build_agent_env`가 이 턴의 프로바이더 값을 `CLAUDE_CODE_MAX_CONTEXT_TOKENS`로 싣고, CLI는 그 값보다 약 33k
+# 앞에서 대화를 자동 압축한다(CLI 2.1.310 실측 — 창 120k → 약 87k · 262,144 → 약 229k). 비우면 주입하지 않는다 = CLI가
+# 모르는 모델명에 가정하는 200,000(약 167k에서 압축) 그대로. 프로바이더별로 둔 이유: CLI env는 그 프로세스의 모든 요청에
+# 걸리므로 값 하나면 다른 프로바이더 모델에도 같은 창이 간다. 프로바이더와 노브의 짝은 `llm/providers.py`의
+# `env_max_context_tokens()`.
+# ⚠ 서빙 길이보다 크게 적으면 압축 전에 업스트림 400이 난다. 모델 조회 때 `/v1/models`의 `max_model_len`과 대조해
+#   WARNING을 남긴다(`OpenAICompatProvider.list_models`).
+# ⚠ 이 값은 잠금해제가 아니라 다이얼이다 — 창을 키우면 압축이 늦어져 매 호출의 입력 토큰과 지연이 는다(다중 사용자
+#   서버에서는 남의 세션 응답 시간이다). 줄이려면 서빙 길이보다 작은 값을 적는다(여유폭 노브를 따로 두지 않는다).
+VLLM_MAX_CONTEXT_TOKENS = _context_tokens("VLLM_MAX_CONTEXT_TOKENS")
+OPENAI_MAX_CONTEXT_TOKENS = _context_tokens("OPENAI_MAX_CONTEXT_TOKENS")
+# 메인 대화의 한 요청이 창의 이 비율(%) 이상을 쓰면 채팅에 알린다(턴당 1회, `orchestrator._warn_context_usage`).
+# 오류로 끝나기 전에 사용자가 범위를 좁히거나 새 대화로 옮길 수 있게 하는 사전 안내다. 0이면 끈다.
+# 기본 85인 이유: CLI는 창 − 약 33k에서 대화를 압축한다(262,144에서 약 87%). 그보다 낮아야 꾸준히 자라는 대화에서 압축
+# 앞에 안내가 나간다(2026-11-17 사용자 지시 — 90에서 내렸다). 창이 작으면(131,072 → 약 75%에서 압축) 압축이 먼저다.
+# ⚠ 창을 아는 프로바이더(위 노브가 채워진 프로바이더)에서만 동작한다 — 창을 모르면 비율이 거짓이 된다.
+CONTEXT_WARN_PERCENT = _percent("DEEPASSIST_CONTEXT_WARN_PERCENT", 85)
+
+
+def _drop_inherited_context_window() -> None:
+    """상속된 `CLAUDE_CODE_MAX_CONTEXT_TOKENS`를 프로세스 환경에서 지운다 — 창의 출처를 위 노브 하나로 둔다.
+
+    SDK는 CLI를 띄울 때 `os.environ`과 `options.env`를 합친다. 그래서 노브가 빈 프로바이더의 턴에서 `build_agent_env`가
+    이 키를 넣지 않아도, 부모 셸이나 `.env`에 같은 이름이 있으면 CLI에 그대로 간다(`pop`한 키가 부모 환경으로 되살아난
+    2026-10-11 전례와 같은 경로). 그 값은 프로바이더를 가리지 않으므로 다른 프로바이더 모델에도 같은 창이 걸린다.
+    `_pin_claude_config_dir`와 같은 이유로 import 시점에 한 번 지운다.
+    """
+    from .llm.env import CONTEXT_WINDOW_ENV
+    stale = os.environ.pop(CONTEXT_WINDOW_ENV, None)
+    if stale is not None:
+        logging.getLogger(__name__).warning(
+            "상속된 %s=%r 를 무시한다 — 컨텍스트 창은 프로바이더별 노브(VLLM_MAX_CONTEXT_TOKENS · "
+            "OPENAI_MAX_CONTEXT_TOKENS)로만 정한다", CONTEXT_WINDOW_ENV, stale)
+
+
+_drop_inherited_context_window()
 
 # ── 에이전트 동작 ──
 PERMISSION_MODE = os.getenv("DEEPASSIST_PERMISSION_MODE", "acceptEdits")

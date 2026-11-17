@@ -170,6 +170,17 @@ async def ws_endpoint(websocket: WebSocket):
                     websocket.app.state.skill_catalog, websocket.app.state.startup_ready).handle()
 
 
+def _context_window_health() -> dict:
+    """프로바이더별 컨텍스트 창의 실효값과 출처 — `env`(노브가 CLI에 주입된다) · `cli-default`(노브가 비어 CLI가 200k를 가정한다).
+
+    `warn_percent`는 점유 안내 기준이다(0 = 끔). 창을 모르는 프로바이더에서는 기준이 있어도 안내가 나가지 않는다.
+    """
+    from .llm import registry as llm_registry
+    providers = {pid: {"tokens": tokens or None, "source": "env" if tokens else "cli-default"}
+                 for pid, tokens in llm_registry.max_context_tokens().items()}
+    return {"providers": providers, "warn_percent": config.CONTEXT_WARN_PERCENT}
+
+
 @app.get("/api/health")
 async def health():
     return {
@@ -181,6 +192,7 @@ async def health():
         "model": config.DEEPASSIST_MODEL,
         "anthropic_base_url": config.ANTHROPIC_BASE_URL,
         "auth_mode": config.AUTH_MODE,
+        "context_window": _context_window_health(),
         "ws_ping_interval": config.WS_PING_INTERVAL,
         "ws_ping_timeout": config.WS_PING_TIMEOUT,
         "load": app.state.load.snapshot(),

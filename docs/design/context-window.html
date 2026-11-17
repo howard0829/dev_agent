@@ -157,9 +157,9 @@
       <span class="tag"><b>범위</b> · 서버(<code>deepassist/</code>) + 리포 밖 LiteLLM 설정</span>
       <span class="tag"><b>대조 기준</b> · <code>main</code> 55d0929 (서버·클라 v1.2.8)</span>
       <span class="tag"><b>근거</b> · 번들 CLI 2.1.310 정적 조사 + <b>사전 재현</b>(실제 서버 · CLI · LiteLLM 1.108.3 · 가짜 vLLM, §04)</span>
-      <span class="tag"><b>노브(제안)</b> · <code>VLLM_MAX_CONTEXT_TOKENS</code> · <code>OPENAI_MAX_CONTEXT_TOKENS</code> (빈 값 = 주입 안 함)</span>
-      <span class="tag"><b>선행</b> · <a href="../adr/0009-context-window-knob.html">ADR-0009</a>(제안됨)의 구현 설계</span>
-      <span class="tag"><b>Status</b> · 제안 · 미구현</span>
+      <span class="tag"><b>노브</b> · <code>VLLM_MAX_CONTEXT_TOKENS</code> · <code>OPENAI_MAX_CONTEXT_TOKENS</code> (빈 값 = 주입 안 함) · <code>DEEPASSIST_CONTEXT_WARN_PERCENT</code>(기본 85)</span>
+      <span class="tag"><b>선행</b> · <a href="../adr/0009-context-window-knob.html">ADR-0009</a>(채택됨)의 구현 설계</span>
+      <span class="tag"><b>Status</b> · <b>1단계(A · C) 구현 · 점유 안내 추가 · B 콜백 원본 수록</b> (2026-11-17 · §15) · 운영 실측 P1~P4와 B의 운영 배치는 남았다</span>
     </div>
   </header>
 
@@ -513,12 +513,25 @@ OPENAI_MAX_CONTEXT_TOKENS=</pre>
     <h2><a href="#s15" class="anchor">개정 이력</a></h2>
     <ul class="plain">
       <li><b>초판 (2026-11-09)</b> — 2026-11-07~09의 검토(코드 무수정)와 사전 재현을 설계안으로 정리했다. 재현은 처음에 서빙 한도를 131,072로 <b>가정</b>해 돌렸고("CLI가 창을 크게 가정해 초과"), 운영 한도가 262,144라는 확인 뒤 다시 돌려 결론을 고쳤다 — 262,144에서는 꾸준한 증가가 아니라 큰 내용이 한 번에 들어올 때 초과가 난다(§04). 재현 하네스는 아직 리포에 없다(§11 신규).</li>
+      <li><b>구현 (2026-11-17)</b> — 1단계(A · C)를 구현하고 B의 콜백 원본과 재현 하네스를 리포에 넣었다. 설계와 달라진 점은 다음과 같다.
+        <ul>
+          <li><b>부모 환경의 값은 <code>pop</code>으로 지워지지 않는다(§07 A-3 정정).</b> SDK가 CLI를 띄울 때 <code>os.environ</code>과 <code>options.env</code>를 다시 합치므로, <code>build_agent_env</code>가 키를 빼도 프로세스 환경에 남은 <code>CLAUDE_CODE_MAX_CONTEXT_TOKENS</code>는 CLI에 간다. 그래서 <code>config._drop_inherited_context_window</code>가 import 시점에 프로세스 환경에서 지운다(<code>_pin_claude_config_dir</code>와 같은 방식). <code>build_agent_env</code>는 <code>base_env</code>의 값만 지운다.</li>
+          <li><b>프로바이더와 노브의 짝은 <code>llm/providers.py</code>에 둔다(§07 A-2).</b> 기존 <code>env_models</code> · <code>env_api_key</code>와 같은 자리(<code>env_max_context_tokens</code>, 기본 0)이고, <code>llm/registry.max_context_tokens()</code>가 모아 <code>AgentEnvSpec</code>과 <code>/api/health</code>에 넘긴다.</li>
+          <li><b>점유 안내를 더했다(R5 · 2026-11-17 사용자 지시).</b> 메인 대화의 요청 하나가 창의 <code>DEEPASSIST_CONTEXT_WARN_PERCENT</code>%(기본 85) 이상을 쓰면 <code>status_update</code>와 WARNING을 턴당 1회 낸다(<code>orchestrator._note_context_usage</code>). 요청 단위 usage(<code>message_start</code> · <code>message_delta</code> · <code>AssistantMessage.usage</code>)만 읽고 <code>ResultMessage.usage</code>는 쓰지 않는다. 창을 아는 턴(노브가 채워진 프로바이더)에서만, 메인 대화만 본다. §07의 "임계 경고는 달지 않는다"는 <code>ResultMessage.usage</code>에 한해 유지된다. 기준을 85로 둔 이유: CLI는 창 − 약 33k(262,144에서 약 87%)에서 먼저 압축한다. 처음 값 90에서는 꾸준히 자라는 대화에 압축이 먼저 나와 안내가 나가지 않았고(M1), 85로 내리자 압축 직전 턴에 안내가 나갔다(같은 날 사용자 지시). 창이 작으면(131,072 → 약 75%에서 압축) 여전히 압축이 먼저다. ⚠ 기준 아래에서 곧바로 한도를 넘는 요청에는 먼저 나갈 수 없다.</li>
+          <li><b>CLI의 <code>system/status</code>는 값이 셋이다(F5 보강).</b> <code>requesting</code>(LLM 요청마다) · <code>compacting</code> · <code>null</code>(압축 종료, <code>compact_result</code>와 함께). <code>compacting</code>만 일시 표시로 알린다.</li>
+          <li><b>서브에이전트(Q5 해소).</b> 노브는 CLI env라 서브에이전트에도 걸린다 — 병렬 서브에이전트가 각자 자기 컨텍스트를 압축하고 끝까지 갔다(P2). 노브가 없으면 압축 전에 400으로 실패했다(P1). 서브에이전트의 압축은 스트림에 <code>compact_boundary</code>를 내지 않아 알림도 횟수 집계도 없다. 서브에이전트의 스트림 이벤트는 호출자에게 오지 않고 <code>AssistantMessage</code>는 부모 표식과 함께 와, 그 점유가 메인 대화의 안내로 섞이지 않는다.</li>
+          <li><b>하네스는 파일 하나다(§11).</b> <code>tools/harness/context_overflow.py</code> — 실제 CLI에 서버의 env 조립 함수로 만든 env를 주고, CLI 프레임을 SDK 파서와 실제 <code>_translate</code>에 통과시킨다. LiteLLM은 거치지 않는다. 결과(CLI 2.1.309, 9개 시나리오 통과): 노브 없음 262,144 → 약 167k에서 압축(K1) · 노브 262,144 → 약 227k(M1) · 131,072에 노브 없음 → 5번째 턴부터 400(S1) · 노브 131,072 → 약 77k 요청에서 압축(M2) · 압축 직전 요청에 점유 85% 안내(M1, 225,436 / 262,144) · 큰 응답 뒤 점유 97% 안내(W1) · vLLM 원문이면 회복 불가(J1) · <code>prompt is too long</code>이면 회복(J2). 입력 토큰을 <code>message_delta</code>에만 싣는 게이트웨이 흉내(<code>--usage-at delta</code>)에서도 같았다.</li>
+          <li><b>B는 실제 LiteLLM 1.109.1에서 확인했다(P3의 일부).</b> <code>tools/litellm/ptl_hook.py</code>를 건 proxy는 <code>/v1/messages</code>(스트리밍 여부 · <code>hosted_vllm/</code>의 chat completions 경로 · <code>openai/</code>의 responses 경로 모두)에 <code>prompt is too long: 315508 tokens &gt; 262144 maximum (…원문…)</code>을 돌려줬고, 걸지 않은 proxy는 원문을 돌려줬다. J2는 이 콜백이 실제로 만드는 문구로 돌린다. 운영 LiteLLM 버전에서의 확인은 남았다.</li>
+          <li><b>전 구간 실측(P3 · 같은 날).</b> <code>tools/harness/context_gateway.py</code> — 가짜 클라 → 실제 서버 → 실제 SDK·CLI → <b>실제 LiteLLM 1.109.1</b>(<code>hosted_vllm/</code>) → 가짜 vLLM(OpenAI 호환). 15/15 통과: 꾸준히 자라는 대화에서 점유 안내(85%, 223,535 / 262,144)와 압축 알림(253,547 → 62,351)이 채팅으로 왔고 오류가 없었다(G1) · 콜백 없이 큰 응답이면 초과가 오류 카드로 끝났다(G2, 음성 대조) · 콜백을 걸면 같은 조건에서 CLI가 요약하고 재시도해 오류 없이 끝났다(G3). usage는 LiteLLM을 지나 서버까지 왔다. <code>/api/health</code>와 "query 시작" 로그가 주입한 창을 보였고, 같은 연결에서 프로바이더를 바꾸면 창이 따라 바뀌었다(262,144 → 131,072 → 262,144). 프로세스 환경의 <code>CLAUDE_CODE_MAX_CONTEXT_TOKENS</code>는 WARNING과 함께 무시됐다.</li>
+          <li><b>남은 것.</b> 운영 실측 P1(프로바이더별 <code>max_model_len</code> — <code>.env.sample</code>은 두 프로바이더 모두 262,144다. 실제 서빙 길이와 다르면 고친다) · P2(토큰 추정 오차) · P4, B의 운영 배치(2단계)와 운영 LiteLLM 버전 재확인, 자동 파생(3단계), 실제 VSCode 화면에서 안내 줄 확인, 압축된 기록의 복원 경로(Q6).</li>
+        </ul>
+      </li>
     </ul>
   </section>
 
   <footer>
-    DeepAssist · docs/design/context-window.html · Feature Design Proposal · 2026-11-09<br>
-    관련: ADR-0009(컨텍스트 창 노브) · ADR-0005 · ADR-0007 · deepassist/CLAUDE.md ⑤ · orchestrator._ERROR_HINTS · tests/test_context_overflow.py · 루트 CLAUDE.md(변경 시 확산 표)
+    DeepAssist · docs/design/context-window.html · Feature Design · 초판 2026-11-09 · 구현 2026-11-17<br>
+    관련: ADR-0009(컨텍스트 창 노브) · ADR-0005 · ADR-0007 · deepassist/CLAUDE.md ⑤ · orchestrator._ERROR_HINTS · tests/test_context_overflow.py · tests/test_context_window.py · tests/test_ptl_hook.py · tools/harness/context_overflow.py · 루트 CLAUDE.md(변경 시 확산 표)
   </footer>
 
 </div>

@@ -21,7 +21,7 @@ import uuid
 
 from . import config
 from .llm import registry as llm_registry
-from .llm.env import AgentEnvSpec, MissingCredential, build_agent_env, redact_env
+from .llm.env import AgentEnvSpec, MissingCredential, build_agent_env, context_window_of, redact_env
 from . import env_notes
 from . import sdk_cli
 from .env_notes import session_context_note
@@ -661,6 +661,116 @@ async def _relay_api_retry(session: Session, data) -> None:
         "message": f"LLM 요청이 실패해 자동으로 재시도하는 중입니다 ({label}{limit}).{hint}"})
 
 
+_CONTEXT_INPUT_FIELDS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+_QUIET_CLI_STATUSES = (None, "requesting")
+
+
+def _request_input_tokens(usage) -> int:
+    """한 LLM 요청의 `usage` → 그 요청이 컨텍스트 창에서 차지한 입력 토큰. 읽지 못하면 0.
+
+    캐시 필드를 더하는 이유는 `turn_summary.format_usage`와 같다 — 캐시된 토큰은 `input_tokens`에서 빠지지만 창은
+    그대로 차지한다. dict와 객체 어느 형태로 와도 읽고, 정수가 아닌 값은 버린다(⚠ 검증(§11)).
+    """
+    total = 0
+    for key in _CONTEXT_INPUT_FIELDS:
+        value = usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            total += value
+    return total
+
+
+async def _note_context_usage(session: Session, usage) -> None:
+    """메인 대화의 요청 하나가 쓴 입력 토큰을 기록하고, 창의 `CONTEXT_WARN_PERCENT`% 이상이면 채팅에 알린다 — **턴당 1회**.
+
+    한도를 넘으면 그 턴은 오류로 끝난다(CLI의 반응형 압축이 받아내지 못하면 이후 매 턴 같은 자리에서 실패한다). 그 전에
+    사용자가 범위를 좁히거나 새 대화로 옮길 수 있게 하는 사전 안내다(2026-11-17 사용자 지시). 압축·재시도는 CLI가 한다 —
+    여기서는 관측과 표시만 한다.
+
+    - **요청 단위 usage만 읽는다.** 출처는 스트림 이벤트 `message_start.message.usage` · `message_delta.usage`와
+      `AssistantMessage.usage`다. 같은 요청의 값이 여러 번 오므로 최댓값만 남는다. `ResultMessage.usage`는 쓰지 않는다 —
+      턴 전체 누적일 수 있어 점유를 과대평가한다(`turn_summary` 머리말).
+    - **창을 아는 턴에서만 알린다.** 창은 이 턴의 프로바이더 노브다(`session.context_window`, `_build_options`가 채운다).
+      노브가 비면 서버는 실제 서빙 길이를 모르고, CLI가 가정한 200,000으로 비율을 말하면 거짓이 된다.
+    - **메인 대화만 본다.** 호출부(`_translate`)가 `parent_tool_use_id`가 있는 메시지를 넘기지 않는다. 서브에이전트는
+      자기 컨텍스트가 따로 있어, 그 점유를 "이 대화"의 비율로 말하면 거짓이다.
+    ⚠ 검증(§11): 게이트웨이에 따라 `message_start`의 `input_tokens`가 0이고 `message_delta`에만 실린다. 스트림 이벤트는
+      `DEEPASSIST_STREAM_PARTIAL=1`(기본)일 때만 온다 — 끈 서버에서 게이트웨이가 `AssistantMessage.usage`에도 입력 토큰을
+      싣지 않으면 이 안내는 나가지 않는다(턴 요약의 `컨텍스트` 조각이 비는 것으로 드러난다).
+      실측: `tools/harness/context_overflow.py`(`--usage-at delta` 포함). 고정: `tests/test_context_window.py`.
+    ⚠ 한 번에 큰 내용이 들어와 기준 아래에서 곧바로 한도를 넘는 경우에는 앞선 요청이 없어 이 안내가 먼저 나갈 수 없다.
+    """
+    tokens = _request_input_tokens(usage)
+    if tokens <= 0:
+        return
+    session.turn_context_tokens = tokens
+    session.turn_context_peak = max(session.turn_context_peak, tokens)
+    window, percent = session.context_window, config.CONTEXT_WARN_PERCENT
+    if window <= 0 or percent <= 0 or session.turn_context_warned or tokens * 100 < window * percent:
+        return
+    session.turn_context_warned = True
+    used = tokens * 100 // window
+    logger.warning("컨텍스트 점유 %d%% — 요청 입력 %d / 창 %d 토큰(경고 기준 %d%%). 한도를 넘으면 턴이 오류로 끝난다",
+                   used, tokens, window, percent)
+    await session.send(MT.STATUS_UPDATE, {
+        "message": f"컨텍스트 사용량이 한도의 {used}%입니다 ({tokens:,} / {window:,} 토큰). 한도에 가까워지면 대화 앞부분이 "
+                   f"자동으로 요약되고, 그래도 넘으면 오류로 끝날 수 있습니다 — 한 번에 읽는 범위를 좁히거나, 여기까지의 "
+                   f"결과를 정리해 새 대화에서 이어가세요."})
+
+
+async def _relay_cli_status(session: Session, data) -> None:
+    """CLI의 진행 상태(`system/status`)에서 "압축 중"만 채팅에 알린다 — 압축 한 번에 한 줄, 일시 표시.
+
+    요약 요청은 수 초~수십 초 걸리고 그동안 스트림에는 아무것도 오지 않는다. `transient`라 타임라인에 남지 않고, 끝나면
+    `_relay_compaction`의 한 줄이 남는다. 문구는 누구의 대화인지 말하지 않는다 — 서브에이전트의 압축이 같은 스트림으로
+    올 수 있다(미확인, 루트 `CLAUDE.md` "멀티 에이전트").
+    ⚠ 검증(§11): CLI 2.1.309 실측(`tools/harness/context_overflow.py`) — 값은 `requesting`(LLM 요청마다) · `compacting` ·
+      `null`(압축 종료, `compact_result`와 함께) 셋이었다. 앞뒤 둘은 알릴 것이 없어 지나치고, 모르는 값은 종류만 한 번 기록한다.
+    """
+    status = data.get("status") if isinstance(data, dict) else None
+    if status != "compacting":
+        if status not in _QUIET_CLI_STATUSES and session.note_unclassified("system_status", str(status)):
+            logger.info("미처리 CLI status: %s — §11 관측", status)
+        return
+    if session.turn_compacting:
+        return
+    session.turn_compacting = True
+    await session.send(MT.STATUS_UPDATE, {"message": "대화가 길어 앞부분을 요약하는 중입니다…", "transient": True})
+
+
+async def _relay_compaction(session: Session, data) -> None:
+    """CLI가 대화를 압축했다(`system/compact_boundary`)는 사실을 채팅 타임라인에 남긴다(ADR-0009 · 설계 C).
+
+    압축은 CLI가 정하고 CLI가 한다 — 서버는 히스토리를 자르지도 요약을 다시 만들지도 않는다(중복 제어 금지). 압축이
+    성공해도 사용자는 모델이 앞부분을 요약본으로만 기억한다는 것을 알 길이 없었다(종전에는 "미처리 SystemMessage"
+    INFO 한 줄). 기존 타입 `status_update`를 쓰므로 와이어·클라 변경이 없고, 구버전 클라도 그대로 그린다.
+    문구는 누구의 대화인지 말하지 않는다(`_relay_cli_status`와 같은 이유).
+    ⚠ 검증(§11): `data.compact_metadata`의 `trigger` · `pre_tokens` · `post_tokens` · `duration_ms`는 CLI 2.1.309 실측이다.
+      형태가 다르면 숫자 없이 사실만 알린다.
+    """
+    meta = data.get("compact_metadata") if isinstance(data, dict) else None
+    if not isinstance(meta, dict):
+        meta = {}
+    session.turn_compactions += 1
+    session.turn_compacting = False
+
+    def count(key: str) -> int | None:
+        value = meta.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+    pre, post = count("pre_tokens"), count("post_tokens")
+    logger.info("대화 압축 — trigger=%s · %s → %s 토큰 · %sms (이 턴 %d번째)", meta.get("trigger"),
+                pre if pre is not None else "?", post if post is not None else "?",
+                meta.get("duration_ms", "?"), session.turn_compactions)
+    if pre is not None and post is not None:
+        detail = f" ({pre:,} → {post:,} 토큰)"
+    elif pre is not None:
+        detail = f" (요약 전 {pre:,} 토큰)"
+    else:
+        detail = ""
+    await session.send(MT.STATUS_UPDATE, {
+        "message": f"대화가 길어 앞부분을 요약했습니다{detail} — 이어서 진행합니다."})
+
+
 class Orchestrator:
     def _build_options(self, session: Session):
         from .tools.delegated import build_delegated_server
@@ -685,6 +795,7 @@ class Orchestrator:
 
         provider, target = _resolve_target(session)
         agent_env = build_agent_env(provider, target, AgentEnvSpec.from_config())
+        session.context_window = context_window_of(agent_env)
         model = target.model
         client_os = session.client_os()
         meta = session.workspace_meta or {}
@@ -1355,8 +1466,12 @@ class Orchestrator:
                     stop_reason = delta.get("stop_reason") if isinstance(delta, dict) else None
                     if stop_reason and len(session.turn_stop_reasons) < _TURN_TOOL_USE_CAP:
                         session.turn_stop_reasons.append(str(stop_reason))
+                    await _note_context_usage(session, ev.get("usage"))
                 await session.text.flush()
-            elif etype not in ("content_block_start", "message_start", "ping"):
+            elif etype == "message_start":
+                started = ev.get("message")
+                await _note_context_usage(session, started.get("usage") if isinstance(started, dict) else None)
+            elif etype not in ("content_block_start", "ping"):
                 if session.note_unclassified("stream_event", str(etype)):
                     logger.info("미분류 StreamEvent 종류: %s — §11 관측", etype)
             return None
@@ -1368,6 +1483,7 @@ class Orchestrator:
                 return None
             session.turn_saw_assistant = True
             session.answer_open = True
+            await _note_context_usage(session, getattr(msg, "usage", None))
             text_seq = 0
             for block in blocks:
                 bname = type(block).__name__
@@ -1498,6 +1614,10 @@ class Orchestrator:
                                    session.turn_skill_plugin, len(loaded))
             elif subtype == "api_retry":
                 await _relay_api_retry(session, getattr(msg, "data", None))
+            elif subtype == "compact_boundary":
+                await _relay_compaction(session, getattr(msg, "data", None))
+            elif subtype == "status":
+                await _relay_cli_status(session, getattr(msg, "data", None))
             elif subtype != "init" and session.note_unclassified("system", str(subtype)):
                 logger.info("미처리 SystemMessage subtype: %s — §11 관측", subtype)
             return None

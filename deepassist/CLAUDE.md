@@ -118,7 +118,7 @@ handler가 `to_thread`로 부른다. 되돌리면 안 되는 것은 다음과 �
 
 - 하한(`>=`)으로 풀지 않는다. `cli_path`를 빼지 않는다. CLI 2.1.304+의 MCP 도구 지연 로딩이 배포 없이 들어와 첫 턴이 도구 0으로 끝난 적이 있다(2026-10-26).
 - **올리는 절차**(한 커밋): 고정 버전을 바꾼다 → `python tools/harness/tool_search_probe.py` · `server_builtins_probe.py` · `skills_phase0.py` ·
-  `steer_phase0.py` · `subagent_parallel.py` → 운영 GLM에서 `tools/harness/first_turn_ab.js`로 첫 턴 비교 → 결과를 커밋 `검증`에 적는다. `steer_phase0.py`는 끝에서만
+  `steer_phase0.py` · `subagent_parallel.py` · `context_overflow.py` → 운영 GLM에서 `tools/harness/first_turn_ab.js`로 첫 턴 비교 → 결과를 커밋 `검증`에 적는다. `steer_phase0.py`는 끝에서만
   출력하고 20분 안팎 걸린다(멈춘 것이 아니다).
 - SDK↔CLI 짝은 설치된 SDK 패키지의 `_cli_version.py`에 있다(0.2.160=2.1.283 · 0.2.165=2.1.294 · 0.2.173=2.1.309 · 0.2.174=2.1.310).
 
@@ -235,6 +235,13 @@ done 콜백에서 줄인다. 예외·끊김·중지로 끝나는 경로가 더 �
 - **표면은 채팅이다.** 토스트는 놓치면 끝이다. 클라 계약은 [`deepassist-vscode/CLAUDE.md`](../deepassist-vscode/CLAUDE.md) "오류는 대화에 남긴다"에 있다.
 - **CLI가 재시도하는 동안에도 알린다.** `system/api_retry`는 `_relay_api_retry`가 오류 상태별로 턴당 1회 `status_update`와 WARNING으로 낸다
   (`tests/test_api_retry_relay.py`). 재시도 횟수와 간격은 CLI 몫이라 바꾸지 않는다.
+- **한도에 다가가는 것과 압축도 알린다**(ADR-0009, `docs/design/context-window.html`). 압축과 재시도는 CLI가 한다 — 서버는 관측하고 표시만 한다.
+  - `system/compact_boundary` → `_relay_compaction`이 `status_update` 한 줄(토큰 수)을 남긴다. `system/status`의 `compacting`은 일시 표시다.
+  - 메인 대화의 요청 하나가 창의 `CONTEXT_WARN_PERCENT`%(기본 85) 이상을 쓰면 `_note_context_usage`가 턴당 1회 알린다. **요청 단위 usage만**
+    읽는다(스트림 이벤트 · `AssistantMessage.usage`). `ResultMessage.usage`는 누적일 수 있어 쓰지 않는다.
+  - 창을 모르는 턴(노브가 빈 프로바이더)과 서브에이전트의 usage에는 알리지 않는다. 비율이 거짓이 된다.
+  - 기준은 CLI의 압축 지점(창 − 약 33k, 262,144에서 약 87%)보다 낮게 둔다. 높이면 꾸준히 자라는 대화에서 압축이 먼저 나와 안내가 뜻을 잃는다.
+  - 고정: `tests/test_context_window.py`. 실측: `tools/harness/context_overflow.py`(CLI 직결) · `tools/harness/context_gateway.py`(실제 LiteLLM 경유).
 - **원인을 사후에 가릴 수단을 함께 남긴다.** 오류 경로에서 `_log_cli_stderr_tail()`을 부른다. 도구 결과 크기는 `tools.note_tool_output_size()`가 상시
   관측한다. 판정: [`docs/observability/sdk-stream-broken.html`](../docs/observability/sdk-stream-broken.html).
 - **오류 `ResultMessage`의 통지 조건은 `is_error or (subtype is not None and subtype != "success")`다.** `error_during_execution`을 정상 종료로 다루면
@@ -335,6 +342,15 @@ core/infra를 바꿔야 하면 단독으로 고치지 않는다. 루트 확산 �
     적고, 작업 폴더(`AGENT_CWD`)는 모든 접속이 함께 쓰므로 한 대화의 모델이 만든 예약이 그 뒤에 접속한 다른 사용자의 대화에 사용자 메시지로 들어간다
     (2026-11-15). 예약 도구를 `disallowed_tools`로 빼는 것(`tools/registry.SERVER_SIDE_BUILTINS`)만으로는 남아 있는 예약 파일이 계속 터진다.
     CLI를 올리면 `tools/harness/server_builtins_probe.py`를 돌린다.
+- `build_agent_env`가 **조건부로** 싣는 것이 하나 있다. `CLAUDE_CODE_MAX_CONTEXT_TOKENS` — 이 턴의 프로바이더에 창 노브
+  (`VLLM_MAX_CONTEXT_TOKENS` · `OPENAI_MAX_CONTEXT_TOKENS`, 실제 서빙 길이)가 있을 때만 그 값으로 싣는다(ADR-0009). CLI는 모르는 모델명의 창을
+  200,000으로 가정하고 그보다 약 33k 앞에서 압축한다. 서빙 길이가 더 짧으면 압축 전에 400이 나고, 그 대화는 이후 매 턴 실패한다.
+  - 값을 다른 프로바이더의 턴에 싣지 않는다. CLI env는 그 프로세스의 모든 요청에 걸린다.
+  - 프로세스 환경의 같은 이름은 `config._drop_inherited_context_window`가 import 시점에 지운다. `build_agent_env`에서 `pop`해도 SDK가
+    `os.environ`을 다시 합쳐 되살아난다.
+  - `CLAUDE_CODE_AUTO_COMPACT_WINDOW`로 바꾸지 않는다(창을 내리기만 한다). 형식이 틀린 노브를 보정하지 않는다(ERROR + 주입 안 함).
+  - CLI를 올리면 `tools/harness/context_overflow.py`를 돌린다(env 이름 · 압축 임계 · 초과 판정 문구 · `compact_boundary` 형태는 CLI 내부 계약).
+    LiteLLM을 올리거나 모델 접두사를 바꾸면 `tools/harness/context_gateway.py --litellm <실행 파일>`을 돌린다(usage 전달 · 초과 문구 변환 콜백).
 - `run()`의 "query 시작" INFO 한 줄(`redact_env(options.env)`, 인증 모드)은 **에이전트가 실제로 어디로 나갔는가의 유일한 관측 지점**이다. env 주입
   어긋남은 테스트로 잡히지 않는다. 지우거나 DEBUG로 내리지 않는다. 자격증명은 `redact_env`로 마스킹하고 원문을 로깅하지 않는다.
 - `setting_sources=[]`를 지우지 않는다. SDK(0.1.70+)는 `skills`가 지정되면 자동으로 `["user","project"]`를 넣는다. 그러면 CLI가

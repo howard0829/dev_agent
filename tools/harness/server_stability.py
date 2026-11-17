@@ -11,6 +11,8 @@
     - 턴마다 `agent_complete`가 **정확히 1회** · 위임 왕복 성공 · 텍스트 도달
     - 중지·끊김이 **즉시**(`agent_complete` 지연) · 이후 같은 세션의 다음 턴이 정상
     - 동시 접속 시 앱 ping 왕복(p50·p95·최대) — 단일 루프 정체의 사용자 체감 지표
+    - 작업 도중의 컨텍스트 초과(`mode=ctx` — 도구를 다 돈 뒤 LLM이 초과 400)는 오류 카드로 끝나고 연결이 남는다 ·
+      WS 수신 상한을 넘는 도구 결과는 서버가 1009로 닫는다(`overflow` 시나리오)
     - 끝난 뒤 누수: health `load`가 0 · CLI 자식 프로세스 0 · 세션 기록(jsonl) 회수 · fd·RSS 증가폭
     - 서버 로그의 Traceback · `exception was never retrieved` · 미분류 ERROR
 
@@ -51,6 +53,9 @@ ROOT = Path(__file__).resolve().parents[2]
 MODEL = "vllm-glm-5.3-flash"
 TOOL = "mcp__deepassist__read"
 _MARK = re.compile(r"\[\[T([^\]]*)\]\]")
+_CTX_OVERFLOW = ("This model's maximum context length is 262144 tokens. However, you requested 32000 output tokens "
+                 "and your prompt contains at least 262159 input tokens, for a total of at least 294159 tokens. "
+                 "Please reduce the length of the input prompt or the number of requested output tokens.")
 _ERROR_TYPES = {400: "invalid_request_error", 401: "authentication_error", 403: "permission_error",
                 429: "rate_limit_error", 500: "api_error", 529: "overloaded_error"}
 
@@ -140,6 +145,10 @@ class FakeLLM:
                         api.errors_sent[mode] = api.errors_sent.get(mode, 0) + 1
                     code = int(mode[4:])
                     return self._error(code, _ERROR_TYPES.get(code, "api_error"), f"harness: forced {code}")
+                if mode == "ctx" and done_tools >= spec["tools"]:
+                    with api.lock:
+                        api.errors_sent[mode] = api.errors_sent.get(mode, 0) + 1
+                    return self._error(400, "invalid_request_error", _CTX_OVERFLOW)
                 if mode == "hang" and done_tools >= spec["tools"]:
                     time.sleep(spec.get("hold", 120))
                 if done_tools < spec["tools"]:
@@ -309,6 +318,7 @@ class Client:
                  ping_every: float = 0.0):
         self.url, self.emp = url, emp
         self.tool_delay, self.answer_tools, self.ping_every = tool_delay, answer_tools, ping_every
+        self.tool_bytes = 0
         self.ws = None
         self.init = asyncio.Event()
         self.turn_n = 0
@@ -356,6 +366,8 @@ class Client:
             await asyncio.sleep(self.tool_delay)
         path = (p.get("arguments") or {}).get("file_path", "?")
         out = "\n".join(f"{i:>6}\tline {i} of {path}" for i in range(1, 41))
+        if self.tool_bytes:
+            out = "x" * self.tool_bytes
         try:
             await self.send("tool_result", {"id": p.get("id"), "output": out, "success": True, "duration": 0.01})
         except websockets.ConnectionClosed:
@@ -725,6 +737,51 @@ async def sc_faults(server: Server, rep: Report, args):
     check_settled(rep, sc, await settle(server))
 
 
+async def sc_overflow(server: Server, rep: Report, args):
+    """작업 도중의 컨텍스트 초과와 너무 큰 도구 결과 — 어느 쪽이 연결을 끊는가(2026-11-17).
+
+    "작업 도중 컨텍스트 한도를 넘으면 서버가 끊기고 복구가 돈다"는 신고의 원인을 가르려고 만들었다. 초과 400 자체는
+    서버도 연결도 죽이지 않는다 — 오류 카드와 `agent_complete`로 끝나고 같은 연결의 다음 턴이 돈다. 연결을 끊는 것은
+    **WS 수신 상한(`DEEPASSIST_WS_MAX_SIZE`, 기본 16MiB)을 넘는 `tool_result` 프레임**이다: uvicorn이 1009로 닫고 서버는
+    그 턴을 취소한다. 확장은 도구 결과를 4MiB에서 자르므로(`src/util/tool-result-cap.ts`) 그 크기의 프레임을 보내지
+    않는다 — 마지막 판정은 그 방벽이 없는 클라(구버전 확장)가 겪는 일을 서버 쪽에서 고정한 것이다.
+    """
+    sc = "overflow"
+    print(f"\n== {sc}: 작업 도중 컨텍스트 초과 · 너무 큰 도구 결과", flush=True)
+    c = Client(server.url, "H5001")
+    await c.connect()
+    for spec in ("tools=3 mode=ctx id=mid", "tools=0 mode=ctx id=first"):
+        n0, e0 = len(c.completes), len(c.errors)
+        r = await c.turn(spec, timeout=120)
+        await asyncio.sleep(0.5)
+        codes = [e.get("code") for e in c.errors[e0:]]
+        rep.check(sc, f"컨텍스트 초과({spec.split()[0]}): 오류 카드 + agent_complete 1회 · 연결 유지",
+                  r["ok"] and len(c.completes) - n0 == 1 and codes == ["llm_context_length_exceeded"]
+                  and c.closed_code is None and server.proc.poll() is None,
+                  f"{r['secs']:.1f}s · {codes} · close={c.closed_code}")
+        r = await c.turn("tools=1 id=afterctx")
+        rep.check(sc, "초과 뒤 같은 연결의 다음 턴 정상", r["ok"] and c.closed_code is None, f"{r['secs']:.1f}s")
+    c.tool_bytes = 4 * 1024 * 1024
+    r = await c.turn("tools=1 id=capped", timeout=120)
+    rep.check(sc, "도구 결과 4MiB(확장의 상한) → 턴 정상 · 연결 유지", r["ok"] and c.closed_code is None,
+              f"{r['secs']:.1f}s · close={c.closed_code}")
+    await c.close()
+    big = Client(server.url, "H5002")
+    await big.connect()
+    big.tool_bytes = 17 * 1024 * 1024
+    r = await big.turn("tools=1 id=huge", timeout=60)
+    await asyncio.sleep(1.0)
+    rep.check(sc, "도구 결과 17MiB(수신 상한 초과) → 서버가 1009로 닫는다 · 서버 프로세스는 생존",
+              big.closed_code == 1009 and not r["ok"] and server.proc.poll() is None,
+              f"close={big.closed_code} · agent_complete={len(big.completes)}")
+    after = Client(server.url, "H5002")
+    await after.connect()
+    r = await after.turn("tools=1 id=reconnected")
+    rep.check(sc, "1009 뒤 새 접속의 턴 정상", r["ok"], f"{r['secs']:.1f}s")
+    await after.close()
+    check_settled(rep, sc, await settle(server))
+
+
 async def sc_churn(server: Server, rep: Report, args):
     sc = "churn"
     rounds = args.churn
@@ -763,7 +820,7 @@ async def sc_churn(server: Server, rep: Report, args):
 
 
 SCENARIOS = {"smoke": sc_smoke, "concurrency": sc_concurrency, "stop": sc_stop, "disconnect": sc_disconnect,
-             "faults": sc_faults, "churn": sc_churn}
+             "faults": sc_faults, "overflow": sc_overflow, "churn": sc_churn}
 
 _LOG_BAD = re.compile(r"Traceback|exception was never retrieved|Task was destroyed|ERROR|CRITICAL")
 

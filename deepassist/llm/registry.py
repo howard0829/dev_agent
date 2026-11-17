@@ -85,6 +85,11 @@ def model_fallback_warnings() -> list[str]:
     return out
 
 
+def max_context_tokens() -> dict[str, int]:
+    """프로바이더 id → 컨텍스트 창 노브 값(0 = 주입 안 함). `AgentEnvSpec.from_config`와 `/api/health`가 읽는다."""
+    return {p.id: p.env_max_context_tokens() for p in PROVIDERS}
+
+
 def ui_meta() -> list[dict]:
     """설정 패널(webview)에 내려보낼 프로바이더 메타."""
     return [p.ui_meta() for p in PROVIDERS]

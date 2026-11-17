@@ -319,6 +319,19 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
   [`docs/concepts/websocket-keepalive-layers.html`](../docs/concepts/websocket-keepalive-layers.html)). 실제 위반: `loadSystemCAs()`의 `execFileSync` 인증서 열거(2026-08-27, 사내망에서만 무거웠다).
   이 코드는 지금 `util/http-dispatcher.ts`에 있다("egress HTTP" 절).
 
+### ⚠ 불변식: 도구 결과에는 바이트 상한이 있다 (`util/tool-result-cap.ts` · v1.2.12)
+
+도구 출력의 상한은 전부 줄·건수 기준이라 한 줄이 몇 MB인 파일에는 무력하다(5MB를 넘는 파일의 `read`는 500줄을 줄 길이와 무관하게 돌려준다).
+서버는 16MiB(`DEEPASSIST_WS_MAX_SIZE`)를 넘는 프레임을 받으면 연결을 1009로 닫고 그 턴을 취소한다 — 사용자에게는 작업 도중 서버가 끊기고
+복구(재접속 · 기록 복원 · 자동 이어가기)가 도는 것으로 보이고, 이어 받은 턴이 같은 파일을 읽으면 다시 끊긴다(2026-11-17 실서버 재현).
+
+- `extension.ts`의 `tool_request` 처리부가 `tool_result`를 보내기 **직전에** `capToolResult`를 거친다. 도구마다 따로 자르지 않는다.
+- 자르면 **잘렸다는 사실과 다음 수(범위 인자)를 본문에 적는다.** 모델이 못 본 것을 모른 채 답하면 더 나쁘다.
+- 상한(4MiB)은 서버 `config.WS_MAX_SIZE`(16MiB)와 한 세트다. JSON 이스케이프로 최대 2배가 되므로 서버 상한의 1/4로 둔다.
+- 전송 보호일 뿐이다. 컨텍스트를 아끼는 것은 범위 인자의 몫이다.
+
+고정: `test/tool-result-cap.test.js`. 서버 쪽 실측: `tools/harness/server_stability.py`의 `overflow`.
+
 ### ⚠ 불변식: 종료 코드 분류 (`executor/tool-executor.ts` `bash()`)
 
 **`exit 1`만** `success: true`로 낮춘다. grep 매치 없음·test 거짓·검증 불일치가 모두 1이라, 실패로 보고하면 서버 WARNING이 도배돼 진짜 회귀가 묻히고 `is_error`로 모델까지 오도한다.

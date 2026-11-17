@@ -13,10 +13,10 @@
   <span class="kick">ADR-0009</span>
   <h1>컨텍스트 창을 <strong>엔드포인트에서 파생</strong>하고 <strong><code>.env</code>가 이긴다</strong></h1>
   <div class="meta">
-    <span class="status proposed">제안됨</span>
+    <span class="status accepted">채택됨</span>
     <span class="tag">기안일 <b>2026-09-07</b></span>
     <span class="tag">영역 <b>core-infra · orchestration</b></span>
-    <span class="tag">구현 <b>착수 전</b></span>
+    <span class="tag">구현 <b>2026-11-17 — 프로바이더별 <code>.env</code> 노브 · 압축 알림 · 점유 안내</b></span>
     <span class="tag">구현 설계 <a href="../design/context-window.html"><b>design/context-window.html</b></a> (2026-11-09 · 사전 재현 포함)</span>
   </div>
 </header>
@@ -26,6 +26,12 @@
   원인을 좇다가 확인한 것: 배포에서 쓰는 모델(GLM5.2 · GLM5.3-flash)은 <b>1M 컨텍스트</b>인데
   <b>CLI는 창을 200,000으로 가정</b>하고 180,000에서 대화를 압축하고 있다. 창의 18%만 쓰는 셈이다.</p>
   <p>이 ADR은 <b>설계만</b> 확정한다. 구현은 아래 &lt;착수를 막고 있는 측정&gt;이 끝난 뒤다.</p>
+  <p><b>2026-11-17 갱신 — 채택 · 구현.</b> 창의 출처는 <b>프로바이더별 <code>.env</code> 노브</b>
+  (<code>VLLM_MAX_CONTEXT_TOKENS</code> · <code>OPENAI_MAX_CONTEXT_TOKENS</code>)로 구현했다. 사람이 적은 값이 이긴다는 결정은
+  그대로이고, <code>/v1/models</code>의 <code>max_model_len</code>은 지금은 <b>대조</b>(노브가 더 크면 WARNING)에만 쓴다 —
+  자동 파생은 후속 단계다. 노브가 빈 프로바이더는 종전대로 CLI 기본(200,000 가정)으로 돈다. 압축이 일어나면 채팅에 알리고,
+  메인 요청이 창의 85% 이상을 쓰면 미리 알린다. &lt;착수를 막고 있는 측정&gt;은 운영에서 여전히 남아 있다 — 노브 값은
+  그 결과로 정한다. 구현 내용과 실측은 <a href="../design/context-window.html">design/context-window.html</a> §15.</p>
 </div>
 
 <h2>맥락 ① — 창은 CLI가 혼자 정하고, 우리 모델은 폴백으로 떨어진다</h2>

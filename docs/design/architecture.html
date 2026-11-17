@@ -498,6 +498,7 @@
           <tr><td>SystemMessage(<code>init</code>)</td><td>발송 없음</td><td>세션 id를 수집하고 CLI가 로드한 스킬을 로그로 남긴다. 고른 스킬이 없거나 <code>ToolSearch</code>가 있으면 WARNING. <code>session_init</code>은 연결 직후 <code>ws/handler.py</code>가 보낸다</td></tr>
           <tr><td>system <code>task_started</code> · <code>task_progress</code> · <code>task_notification</code> · <code>task_updated</code></td><td><code>agent_activity</code></td><td>서브에이전트 라이프사이클(<code>subagent.note_task_*</code>). <code>background_tasks_changed</code>는 발송 없이 장부 대조에만 쓴다</td></tr>
           <tr><td>SystemMessage(<code>api_retry</code>)</td><td><code>status_update</code></td><td>CLI가 LLM 요청을 재시도하는 동안의 안내(<code>_relay_api_retry</code>, 오류 상태별 턴당 1회)</td></tr>
+          <tr><td>SystemMessage(<code>compact_boundary</code> · <code>status</code>)</td><td><code>status_update</code></td><td>CLI가 대화를 압축했다는 사실(<code>_relay_compaction</code>)과 압축 중 일시 표시. 메인 요청이 컨텍스트 창의 기준 비율(기본 85%) 이상이면 같은 타입으로 미리 알린다(<code>_note_context_usage</code>, 턴당 1회)</td></tr>
           <tr><td>SystemMessage(<code>session_state_changed</code>)</td><td>발송 없음</td><td>CLI 실행 상태를 <code>session.cli_state</code>에 적는다(<code>_note_cli_state</code>). <code>_end_gate</code>의 1차 근거다(§11.2)</td></tr>
           <tr><td>CLI <code>command_lifecycle</code> 프레임</td><td><code>steer_status</code></td><td>추가 지시의 상태. <code>steer.build_tap_transport</code>가 SDK 파서 앞에서 받고 SDK로 넘기지 않는다. 접수·거절은 <code>ws/handler.py</code>가 보낸다(<a href="mid-turn-steering.html">설계안</a>)</td></tr>
           <tr><td>ResultMessage</td><td>오류 결과면 <code>error</code>, 루프 종료 뒤 <code>agent_complete</code> 1회</td><td>터미널 이후의 후속 결과는 최종 응답을 갱신한다. 실패했거나 본문이 빈 후속 결과는 직전 답변을 유지하고, 모델 실행이 없는 빈 결과(<code>bookkeeping</code>)는 세지 않는다(§11.2)</td></tr>
@@ -507,7 +508,7 @@
     </div>
     <ul class="plain">
       <li><code>agent_complete</code>의 <code>metrics</code>에는 <code>num_turns</code>만 싣는다. SDK <code>usage</code>는 턴 요약 로그에만 쓴다.</li>
-      <li><code>status_update</code>는 <code>api_retry</code> 밖에도 서브에이전트 완료 대기 · 산출물 종합 · 중지 안내에 쓴다.</li>
+      <li><code>status_update</code>는 <code>api_retry</code> 밖에도 서브에이전트 완료 대기 · 산출물 종합 · 중지 안내 · 대화 압축 · 컨텍스트 점유 안내에 쓴다.</li>
       <li>세션 기록(<code>sdk_transcript_*</code>)과 스킬(<code>skills_sync*</code>) 메시지는 SDK 스트림과 무관하게 각 모듈이 보낸다.</li>
       <li>클라 <code>ws-client.ts</code>의 타입 선언에는 <code>protocol.py</code>에 없는 전신의 타입이 남아 있다. <code>clarification_*</code> · <code>phase_enter</code>/<code>phase_exit</code> · <code>finding_added</code> · <code>progress_update</code> · <code>config_push</code>는 오가지 않는다. 클라가 보내던 <code>workspace_event</code>(전신의 캐시 무효화 신호, 서버는 처리한 적이 없다)는 v1.2.9에서 송신 코드를 지웠다.</li>
     </ul>

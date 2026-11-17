@@ -91,6 +91,8 @@ cp .env.sample .env
 | `DEEPASSIST_AUTH_MODE` | `byok`(기본, 사용자 키로 실행·각자 과금) \| `legacy`(서버 키로 실행, 롤백용) — [ADR-0002](docs/adr/0002-byok-auth-split.html) |
 | `DEEPASSIST_MODEL` | 클라가 모델을 보내지 않을 때의 폴백. LiteLLM `model_name`과 같아야 한다. `config.py` 기본은 빈 값이고, 비면 LiteLLM이 404를 낸다(로그 "실행 모델이 비었다") |
 | `OPENAI_BASE_URL` · `OPENAI_MODEL` · `OPENAI_API_KEY` | 설정 패널 초기 채움값. `config.py`에 하드코딩 기본값이 없다(`.env.sample`은 `https://api.openai.com/v1`). ⚠ 키는 아래 "키 운영" |
+| `VLLM_MAX_CONTEXT_TOKENS` · `OPENAI_MAX_CONTEXT_TOKENS` | 프로바이더가 **실제로 서빙 중인** 컨텍스트 길이(토큰, vLLM `--max-model-len`). CLI가 이 값보다 약 33k 앞에서 대화를 자동 요약하고 채팅에 알린다. 비우면 CLI 기본(200,000 가정). ⚠ 서빙 길이보다 크게 적으면 요약 전에 400 — [ADR-0009](docs/adr/0009-context-window-knob.html) · [설계](docs/design/context-window.html) |
+| `DEEPASSIST_CONTEXT_WARN_PERCENT` | 메인 대화의 요청이 위 창의 이 비율(기본 85%) 이상을 쓰면 채팅에 미리 알린다. 0이면 끈다. 창 노브가 채워진 프로바이더에서만 동작한다 |
 | `OPENAI_MODELS` · `VLLM_MODELS` | 설정 패널 모델 드롭다운의 선택지. 첫 항목이 기본값이고, 비우면 텍스트 입력이다. ⚠ 홑따옴표로 감싼다 — [ADR-0006](docs/adr/0006-env-declared-model-choices.html) |
 | `DEEPASSIST_DEFAULT_PROVIDER` · `VLLM_BASE_URL` | 기본 프로바이더(`OpenAI`) · vLLM 주소(`http://localhost:8080`). vLLM 주소는 모델 목록 조회·연결 테스트 전용이다 |
 | `DEEPASSIST_HOST` · `DEEPASSIST_PORT` | 기본 `0.0.0.0:8000`. 외부 접속을 받으려면 `0.0.0.0`을 유지한다 |

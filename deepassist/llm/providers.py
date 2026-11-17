@@ -8,13 +8,33 @@
   나가므로 **두 경로는 겹치지 않는다** — 즉 연결 테스트는 LiteLLM 오설정을 잡지 못하고, 잡게
   만들려고 범위를 넓히지도 않는다(결정 — 2026-08-03). LiteLLM 쪽 검증은 리포 루트
   `litellm.config.sample.yaml`의 curl 절차로 분리해서 한다.
+
+**컨텍스트 창 대조**(ADR-0009 · `docs/design/context-window.html` D7). vLLM은 `/v1/models` 항목에 실제 서빙 길이
+`max_model_len`을 싣는다. `list_models`는 그 값을 프로바이더의 창 노브(`env_max_context_tokens`)와 대조해, 노브가 더 크면
+WARNING을 남긴다 — 그 상태에서는 CLI가 압축하기 전에 업스트림이 400을 낸다. 값은 바꾸지 않는다(사람이 적은 값이 이긴다).
+반환 계약도 그대로다. ⚠ 검증(§11): 필드 이름 `max_model_len`은 vLLM의 것이다. 다른 OpenAI 호환 백엔드는 싣지 않을 수
+있고, 그때는 대조 없이 지나간다. 조회가 LiteLLM을 거치는 경로(`llm/__init__.py` `fetch_models`의 1차)에는 이 필드가 없다 —
+대조는 연결 테스트와 직접 조회 폴백에서만 일어난다.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import ClassVar
 
 from .base import Capabilities, LLMProvider, ResolvedTarget
+
+logger = logging.getLogger(__name__)
+
+
+def served_context_tokens(items: list) -> int:
+    """`/v1/models`의 `data` 항목들에서 가장 작은 `max_model_len`. 없으면 0.
+
+    한 프로바이더 안의 모델끼리 길이가 다르면 창 노브는 가장 작은 값에 맞춰야 한다(노브는 프로바이더 단위다).
+    """
+    lengths = [m.get("max_model_len") for m in items if isinstance(m, dict)]
+    lengths = [n for n in lengths if isinstance(n, int) and not isinstance(n, bool) and n > 0]
+    return min(lengths) if lengths else 0
 
 
 class OpenAICompatProvider(LLMProvider):
@@ -31,6 +51,10 @@ class OpenAICompatProvider(LLMProvider):
         items = (data or {}).get("data")
         if not isinstance(items, list):
             return [], "응답에 data 배열이 없습니다"
+        served, knob = served_context_tokens(items), self.env_max_context_tokens()
+        if served and knob > served:
+            logger.warning("%s 컨텍스트 창 노브(%d)가 실제 서빙 길이(max_model_len %d)보다 크다 — CLI가 압축하기 전에 "
+                           "업스트림이 400을 낸다. .env의 노브를 서빙 길이 이하로 낮출 것", self.id, knob, served)
         return [m.get("id", "") for m in items
                 if isinstance(m, dict) and m.get("id")], ""
 
@@ -73,6 +97,10 @@ class VllmProvider(OpenAICompatProvider):
         from .. import config
         return config.VLLM_MODELS
 
+    def env_max_context_tokens(self) -> int:
+        from .. import config
+        return config.VLLM_MAX_CONTEXT_TOKENS
+
 
 class OpenAIProvider(OpenAICompatProvider):
     """OpenAI 및 OpenAI 호환 상용 엔드포인트. API Key 필수."""
@@ -106,3 +134,7 @@ class OpenAIProvider(OpenAICompatProvider):
     def env_api_key(self) -> str:
         from .. import config
         return config.OPENAI_API_KEY
+
+    def env_max_context_tokens(self) -> int:
+        from .. import config
+        return config.OPENAI_MAX_CONTEXT_TOKENS

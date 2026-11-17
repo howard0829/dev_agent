@@ -51,16 +51,28 @@
   **이미 남아 있는 예약 파일도 읽지 않게** 한다. 도구만 금지(`tools/registry.SERVER_SIDE_BUILTINS`)해서는 남은 파일이 계속 터진다.
   실측: `tools/harness/server_builtins_probe.py`(음성 대조 포함). 고정: `tests/test_server_side_builtins.py`.
   CLI를 올리면 하네스를 다시 돌린다(노브 이름과 예약의 동작은 CLI 내부 계약, §11).
+
+⚠ `CLAUDE_CODE_MAX_CONTEXT_TOKENS`는 **이 턴의 프로바이더에 창 노브가 있을 때만** 싣는다(ADR-0009 ·
+  `docs/design/context-window.html`). CLI는 `claude-`로 시작하지 않는 모델명의 컨텍스트 창을 200,000으로 가정하고 그보다
+  약 33k 앞에서 대화를 압축한다. 실제 서빙 길이가 더 짧으면 압축 전에 업스트림이 400을 내고, 더 길면 창의 일부만 쓴다.
+  이 env는 그 가정을 프로바이더의 실제 서빙 길이(`VLLM_MAX_CONTEXT_TOKENS` · `OPENAI_MAX_CONTEXT_TOKENS`)로 바꾼다.
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW`를 쓰지 않는 이유: 그 값은 `min(모델 창, 값)`이라 창을 내리기만 한다.
+  노브가 비면 키를 넣지 않고, `base_env`에 있던 값도 지운다 — 다른 프로바이더용 값이 이 턴에 걸리지 않게. 다만 SDK가
+  `os.environ`을 다시 합치므로 **프로세스 환경에 남은 값은 여기서 지워도 되살아난다.** 그쪽은 `config._drop_inherited_context_window`가
+  import 시점에 지운다. 실측: `tools/harness/context_overflow.py`. 고정: `tests/test_agent_env.py` · `tests/test_context_window.py`.
+  CLI를 올리면 하네스를 다시 돌린다(env 이름과 압축 임계는 CLI 내부 계약, §11).
 """
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .base import LLMProvider, ResolvedTarget
 
 MODEL_CAPABILITIES = "-mid_conv_system"
+
+CONTEXT_WINDOW_ENV = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
 
 MODEL_ALIAS_ENV = ("ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
                    "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL")
@@ -102,16 +114,20 @@ class AgentEnvSpec:
     small_model: str              # 백그라운드/small 모델
     disable_nonessential: str     # CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
     mode: str = AUTH_MODE_DEFAULT
+    # 프로바이더 id → 실제 서빙 중인 컨텍스트 길이(토큰). 없거나 0이면 그 프로바이더의 턴에는 창을 주입하지 않는다.
+    max_context_tokens: dict = field(default_factory=dict)
 
     @classmethod
     def from_config(cls) -> "AgentEnvSpec":
         from .. import config
+        from . import registry
         return cls(
             base_url=config.ANTHROPIC_BASE_URL,
             litellm_key=config.LITELLM_PROXY_KEY,
             small_model=config.SMALL_MODEL,
             disable_nonessential=config.DISABLE_NONESSENTIAL_TRAFFIC,
             mode=config.AUTH_MODE,
+            max_context_tokens=registry.max_context_tokens(),
         )
 
 
@@ -148,6 +164,11 @@ def build_agent_env(
     env["CLAUDE_CODE_SUBAGENT_MODEL"] = "inherit"
     env["CLAUDE_CODE_MODEL_CAPABILITIES"] = MODEL_CAPABILITIES
     env["CLAUDE_CODE_DISABLE_CRON"] = "1"
+    window = context_window_for(spec, target.provider)
+    if window:
+        env[CONTEXT_WINDOW_ENV] = str(window)
+    else:
+        env.pop(CONTEXT_WINDOW_ENV, None)
 
     if spec.mode == AUTH_MODE_BYOK:
         env["ANTHROPIC_CUSTOM_HEADERS"] = f"{LITELLM_KEY_HEADER}: {spec.litellm_key}"
@@ -164,6 +185,20 @@ def build_agent_env(
     return env
 
 
+def context_window_for(spec: AgentEnvSpec, provider_id: str) -> int:
+    """이 프로바이더의 턴에 주입할 컨텍스트 창(토큰). 모르면 0. 형태가 어긋난 값(양의 정수가 아닌 것)도 0으로 본다."""
+    value = (spec.max_context_tokens or {}).get(provider_id)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return 0
+    return value
+
+
+def context_window_of(env: dict) -> int:
+    """조립된 env에서 이 턴의 컨텍스트 창을 읽는다. 주입하지 않았으면 0(= CLI가 200k를 가정하고, 서버는 창을 모른다)."""
+    raw = str((env or {}).get(CONTEXT_WINDOW_ENV) or "").strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else 0
+
+
 def redact_env(env: dict) -> dict:
     """로그용 — 자격증명을 마스킹한 진단 요약. 원문은 절대 남기지 않는다."""
     def mask(value: str) -> str:
@@ -177,4 +212,5 @@ def redact_env(env: dict) -> dict:
         "auth_token": mask(env.get("ANTHROPIC_AUTH_TOKEN", "")),
         "api_key": mask(env.get("ANTHROPIC_API_KEY", "")),
         "custom_headers": headers.split(":")[0] if headers else "",
+        "context_window": context_window_of(env) or "cli-default",
     }

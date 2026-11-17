@@ -27,6 +27,7 @@ import { OutputChannelLogger } from './providers/output-channel';
 import { GtasStatusBar } from './providers/status-bar';
 import { ToolExecutor } from './executor/tool-executor';
 import { resolveWorkspace } from './util/workspace-default';
+import { capToolResult, TOOL_RESULT_MAX_BYTES } from './util/tool-result-cap';
 import { buildWorkspaceMetadata } from './util/workspace-metadata';
 import { resolveIdentity } from './util/identity';
 import { UpdateNotifier } from './update/update-notice';
@@ -375,7 +376,12 @@ export async function activate(context: vscode.ExtensionContext) {
         } finally {
             if (heartbeatTimer) clearInterval(heartbeatTimer);
         }
-        wsClient.send('tool_result', requestId, result);
+        const capped = capToolResult(result);
+        if (capped !== result) {
+            logger.log(`⚠️ 도구 결과가 너무 커서 잘라 보냈다 — ${toolName} · `
+                + `${Buffer.byteLength(String((result as any)?.output ?? ''), 'utf-8')}바이트 → ${TOOL_RESULT_MAX_BYTES}바이트`);
+        }
+        wsClient.send('tool_result', requestId, capped);
         if (['Write', 'Edit'].includes(msg.payload.tool_name) && msg.payload.arguments?.file_path) {
             try {
                 const uri = vscode.Uri.file(

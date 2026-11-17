@@ -88,7 +88,7 @@
     CLI 경로 탐색) — 지금은 <strong>내장 → CLI → 수동</strong> 3경로다.</em></p>
   </li>
   <li>
-    <span class="status proposed">제안됨</span>
+    <span class="status accepted">채택됨</span>
     <a href="0009-context-window-knob.html"><span class="num">ADR-0009</span>컨텍스트 창을 엔드포인트에서 파생하고 <code>.env</code>가 이긴다</a>
     <p>모델은 1M인데 <strong>CLI는 창을 200,000으로 가정</strong>해 180k에서 압축한다(창의 18%만 사용).
     압축을 건드릴 표면은 <code>setting_sources=[]</code> 때문에 <strong>env 하나뿐</strong>이고,
@@ -97,7 +97,9 @@
     <code>id</code>만 남기고 버려지고 있었다. 손으로 관리하는 모델→창 맵과 모델명
     <code>[1m]</code> 접미사는 <strong>기각</strong>. ⚠ <strong>이 노브는 잠금해제가 아니라 다이얼이다</strong> —
     창을 열면 입력 토큰이 제곱으로 늘어 계기가 된 917:1을 더 키운다.
-    <em>구현은 서빙 길이 실측 뒤.</em></p>
+    <strong>2026-11-17 구현</strong> — 창은 프로바이더별 <code>.env</code> 노브(<code>VLLM_MAX_CONTEXT_TOKENS</code> ·
+    <code>OPENAI_MAX_CONTEXT_TOKENS</code>)로 받고 <code>max_model_len</code>은 대조에만 쓴다(자동 파생은 후속). 압축이 일어나면
+    채팅에 알리고, 메인 요청이 창의 85% 이상이면 미리 알린다. <em>노브 값을 정할 운영 실측은 남았다.</em></p>
   </li>
   <li>
     <span class="status accepted">채택됨</span>
@@ -227,7 +229,7 @@ curl -s $L/v1/models -H "x-litellm-api-key: $PROXY_KEY"</code></pre>
 <code>memory/onboarding.html</code>을 함께 갱신한다 — 그쪽이 "현재 상태"의 출처다.</p>
 
 <footer>
-  DeepAssist · 최종 갱신 2026-11-17(ADR-0011 삭제 — 번호는 비워 둔다)
+  DeepAssist · 최종 갱신 2026-11-17(ADR-0009 채택 · ADR-0011 삭제 — 번호는 비워 둔다)
 </footer>
 
 </div>

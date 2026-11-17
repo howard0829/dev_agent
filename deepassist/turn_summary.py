@@ -27,18 +27,19 @@ logger = logging.getLogger(__name__)
 # 산출물로 최종 답변을 구성할 때 **머리에 두지 않는다**(실측 사례: 74자 예고문).
 _PLACEHOLDER_MAX_CHARS = 300
 
-# ── 컨텍스트 점유 관측 (SDK usage) ──
-# ⚠ 여기 있는 것은 **판정이 아니라 관측**이다. 임계 경고(예: "창의 90%")를 달지 않은 이유는
-#   서버가 모델의 **실제 컨텍스트 창을 모르기 때문**이다. CLI는 `claude-`로 시작하지 않는
-#   모델명(우리는 전부 그렇다)을 "모르는 모델"로 보고 기본 200,000토큰을 가정한다
-#   (claude cli 2.1.251 실측 — 창 결정 함수의 폴백 상수가 200000, 그 위 우선순위 노브가
-#   CLAUDE_CODE_MAX_CONTEXT_TOKENS). 실제 vLLM --max-model-len이 그보다 작으면 SDK의 자동
-#   압축이 걸리기 **전에** 업스트림 400이 먼저 터진다. 실제 창을 서버가 알게 된 뒤에야
-#   임계를 붙일 수 있다 — 그 전까지는 숫자만 남긴다.
+# ── 컨텍스트 점유 관측 ──
+# 요약 줄에는 출처가 다른 두 숫자가 실린다. 섞어 읽지 말 것.
 #
-# ⚠ **이 값이 "마지막 요청의 입력"인지 "턴 전체 누적"인지는 아직 확정되지 않았다**(§11 미검증).
-#   둘은 해석이 정반대다(누적이면 창 점유를 과대평가한다). 판별법: 도구 왕복이 많은 턴에서
-#   num_turns에 비례해 부풀면 누적이다. 임계 경고는 이것이 확정된 뒤에 붙일 것.
+# ① `토큰 in= … 입력합=` — `ResultMessage.usage`. ⚠ **"마지막 요청의 입력"인지 "턴 전체 누적"인지 확정되지 않았다**(§11 미검증).
+#   둘은 해석이 정반대다(누적이면 창 점유를 과대평가한다). 판별법: 도구 왕복이 많은 턴에서 num_turns에 비례해 부풀면 누적이다.
+#   그래서 이 값에는 임계 경고를 달지 않는다.
+# ② `컨텍스트 최대 …` — 이 턴에 메인 대화가 보낸 **요청 하나**의 입력 토큰 중 최댓값(`orchestrator._note_context_usage`가
+#   스트림 이벤트와 `AssistantMessage.usage`에서 모은다). 창 점유를 말하는 숫자는 이쪽이고, 창의 `CONTEXT_WARN_PERCENT`% 이상이면
+#   그 자리에서 채팅에 알린다. 창은 이 턴의 프로바이더 노브(`VLLM_MAX_CONTEXT_TOKENS` · `OPENAI_MAX_CONTEXT_TOKENS`)다. 노브가 비면
+#   `창 미지정`으로 찍고 비율을 말하지 않는다 — CLI는 `claude-`로 시작하지 않는 모델명의 창을 200,000으로 가정하지만 실제 서빙
+#   길이는 서버가 모른다(ADR-0009 · `docs/design/context-window.html`).
+# `압축 N회`는 이 턴에 CLI가 대화를 요약한 횟수다(`system/compact_boundary`). 서브에이전트의 압축은 스트림에 오지 않아 세지 않는다
+# (CLI 2.1.309 실측 `tools/harness/context_overflow.py`).
 _USAGE_FIELDS = ("input_tokens", "output_tokens",
                  "cache_read_input_tokens", "cache_creation_input_tokens")
 
@@ -73,6 +74,21 @@ def format_usage(usage: object) -> str:
         part += (f" 캐시(read {vals['cache_read_input_tokens']:,}"
                  f"/write {vals['cache_creation_input_tokens']:,})")
     return part + f" 입력합={total_in:,}"
+
+
+def context_note(session: Session) -> str:
+    """이 턴의 컨텍스트 점유(요청 하나의 입력 최댓값)와 압축 횟수 — 관측된 것이 있을 때만 요약 줄에 붙는다."""
+    part = ""
+    peak = getattr(session, "turn_context_peak", 0)
+    window = getattr(session, "context_window", 0)
+    if peak and window:
+        part += f" · 컨텍스트 최대 {peak:,}/{window:,}({peak * 100 // window}%)"
+    elif peak:
+        part += f" · 컨텍스트 최대 {peak:,}(창 미지정)"
+    compactions = getattr(session, "turn_compactions", 0)
+    if compactions:
+        part += f" · 압축 {compactions}회"
+    return part
 
 
 def steer_note(session: Session) -> str:
@@ -152,7 +168,7 @@ def log_turn_summary(session: Session, result_payload: dict | None,
     last_stop = session.turn_stop_reasons[-1] if session.turn_stop_reasons else None
     summary = ("턴 종료 요약 — 위임도구 %d회(도구 실패 %d건) · 서브에이전트 %d개 스폰%s · "
                "완료알림 %d건 · 산출물 회수 %d회(상태조회 %d회, 서버수집 %d건, 서브세션id %d개) · "
-               "수정파일 %d개 · 응답 %d자 · num_turns=%s · stop=%s%s%s%s")
+               "수정파일 %d개 · 응답 %d자 · num_turns=%s · stop=%s%s%s%s%s")
     args = (session.turn_tool_calls, len(failed_ids), n_spawned,
             f"({', '.join(f'{k}={v}' for k, v in sorted(agents.items()))})" if agents else "",
             session.turn_notifications, session.turn_harvests, session.turn_polls,
@@ -161,6 +177,7 @@ def log_turn_summary(session: Session, result_payload: dict | None,
             num_turns if num_turns is not None else "?",
             last_stop or "?",
             format_usage(metrics.get("usage")),
+            context_note(session),
             steer_note(session),
             " · 중지됨" if stopped else "")
     if n_spawned and session.turn_notifications and not stopped:

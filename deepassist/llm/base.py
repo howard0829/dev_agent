@@ -155,6 +155,14 @@ class LLMProvider(ABC):
     def env_api_key(self) -> str:
         return ""
 
+    def env_max_context_tokens(self) -> int:
+        """이 프로바이더가 실제로 서빙 중인 컨텍스트 길이(토큰). 0이면 모른다 = CLI에 창을 주입하지 않는다.
+
+        프로바이더와 `.env` 노브의 짝은 서브클래스가 선언한다. 선언하지 않은 프로바이더는 주입 없이 CLI 기본
+        (200k 가정)으로 돈다 — 지금 동작 그대로다(ADR-0009).
+        """
+        return 0
+
     # ── 해석 ──
 
     def resolve(self, cfg: dict | None = None) -> ResolvedTarget:
