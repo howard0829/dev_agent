@@ -5,6 +5,7 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-11-26 | [Linux 실제 VSCode 하네스가 파일 붙여넣기를 실패로 판정했다 — 두 번째 writeBuffer가 클립보드를 비웠다](#linux-실제-vscode-하네스가-파일-붙여넣기를-실패로-판정했다--두-번째-writebuffer가-클립보드를-비웠다) | 해결(검증 수단) · 진단 필드 추가 · 고친 뒤 80/80 |
 | 2026-11-17 | [첨부 칩이 사이드바 폭에서 4개째부터 스크롤 뒤에 숨었다 — 컨텍스트 바 높이가 110px 고정이었다](#첨부-칩이-사이드바-폭에서-4개째부터-스크롤-뒤에-숨었다--컨텍스트-바-높이가-110px-고정이었다) | 해결·`1.3.0` · **실제 VSCode 실측**(`vscode_image_e2e.py` K) · 개선 전 음성 대조 |
 | 2026-11-17 | [하네스 · jsdom 테스트의 "오류 없음"이 언제나 통과했다 — 화면에 없는 클래스(`.error-card` · `.status-line`)를 셌다](#하네스--jsdom-테스트의-오류-없음이-언제나-통과했다--화면에-없는-클래스error-card--status-line를-셌다) | 해결(검증 수단) · 양성 대조 추가 · 고친 뒤 재실행 통과 |
 | 2026-11-15 | [glob `**/*.{c,h}`가 0건 — 모델이 "그런 파일이 없다"고 단정했다(중괄호를 글자 그대로 매칭)](#glob-ch가-0건--모델이-그런-파일이-없다고-단정했다중괄호를-글자-그대로-매칭) | 해결·`1.2.11` · 음성 대조(4/6 실패) · 실제 모델 재측정("없다"고 답한 실행 3/3 → 0/3) · ⚠ 실제 VSCode 미확인 |
@@ -57,6 +58,29 @@
 | 2026-07-29 | `tool_cancel` 수신 → 실행 중단 배선 (본문: [orchestration.md](orchestration.md#백그라운드-서브에이전트-오인--위임-왕복-강제-취소cancellederror)) | 해결·`0.1.6` |
 | 2026-07-28 | [사내 SSL 인터셉션에서 웹서칭 TLS 검증 실패 (undici 시스템 CA 미참조)](#사내-ssl-인터셉션에서-웹서칭-tls-검증-실패-undici-시스템-ca-미참조) | 해결·커밋 `0.1.5` |
 | 2026-07-28 | [undici 번들 시 Node 20 버전 충돌](#undici-번들-시-node-20-버전-충돌) | 해결 — `^6`로 고정 |
+
+---
+
+## Linux 실제 VSCode 하네스가 파일 붙여넣기를 실패로 판정했다 — 두 번째 writeBuffer가 클립보드를 비웠다
+- **날짜** 2026-11-26 · **기준 커밋** `46d164e` · **상세** `docs/ops/image-input-windows-test.html` §5
+
+### 증상
+`vscode_image_e2e.py`를 Linux(VSCode 1.148 · Xvfb · Ctrl+V)로 옮겨 처음 돌리자 A 18/21. 파일 관리자에서 복사한 이미지 파일을 붙여도
+첨부되지 않았고(`a_finder_img`), 남은 칩이 없어 뒤의 탭 재열기 · 전송 단계도 함께 실패했다. macOS(Finder)에서는 통과하던 항목이다.
+
+### 원인
+하네스(`vscode_image_driver.js` `setClipFile`)가 Electron `clipboard.writeBuffer`로 `text/uri-list`를 쓴 뒤 `x-special/gnome-copied-files`를
+한 번 더 썼고, 그 뒤 클립보드가 **비어 있었다** — Electron `availableFormats` [] · webview `paste`의 `clipboardData.items` 0개(실측).
+제품이나 Chromium의 동작이 아니라 하네스가 클립보드를 잘못 채운 것이다. `text/uri-list` 한 번만 쓰면 X11 `TARGETS`에 실리고 Chromium이
+`paste` 이벤트에 `file:` 항목으로 넘긴다.
+
+### 해결
+`text/uri-list` 한 형식만 쓴다. 붙여넣기 단계가 `clip_formats`(Electron `availableFormats`) · `paste_items`(webview가 받은 항목)를 결과에 남기게
+했다 — 다음 실패에서 "하네스가 클립보드를 못 채웠다"와 "Chromium이 넘기지 않았다"를 곧바로 가른다. 고친 뒤 A 21/21 · B · C · H · K 59/59.
+
+### 교훈 (재발 방지)
+- 클립보드를 흉내 내는 하네스는 **채운 직후의 클립보드 형식**과 **페이지가 받은 항목**을 함께 남긴다 — 판정만 보면 제품 결함으로 오인한다.
+- 앞 단계의 실패가 뒤 단계를 연쇄 실패시키는 시나리오는 첫 실패부터 본다(3건 FAIL = 원인 1개).
 
 ---
 

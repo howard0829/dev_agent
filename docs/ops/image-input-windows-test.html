@@ -105,7 +105,8 @@
   <p><b>요약.</b> Windows에서 달라지는 것은 세 가지다. ① 캡처 방식마다 다른 <b>OS 클립보드 형식</b>을 Chromium이 이미지로 읽는가,
   ② <b>경로 문자열</b>(드라이브 문자 · 백슬래시 · 한글 · 공백), ③ 확장 호스트의 <b>Node <code>fs</code></b>.
   ②는 이 리포에서 실측했다(실제 서버 9/9 · 실제 Chromium의 webview 3/3, 둘 다 음성 대조 확인 — §5).
-  ①과 ③은 Windows PC에서만 잴 수 있다 — §3이 그 순서다. 그 사이에 있는 VSCode의 붙여넣기 전달은 OS 구분이 없다(§1 2단계).</p>
+  ①과 ③은 Windows PC에서만 잴 수 있다 — §3이 그 순서다. 그 사이에 있는 VSCode의 붙여넣기 전달은 OS 구분이 없고(§1 2단계),
+  Windows와 같은 <b>Ctrl+V</b> 경로를 실제 VSCode(Linux 1.148)에서 80/80으로 확인했다(§5).</p>
 </div>
 
 <nav class="toc">
@@ -132,8 +133,9 @@
       Electron에서는 webview 안의 기본 동작을 막은 뒤 워크벤치의 붙여넣기 명령이 <code>webview.paste()</code> →
       메인 프로세스 <code>webContents.paste()</code>로 다시 보낸다</td>
       <td>VSCode 1.148 번들 정적 판독: <code>out/vs/workbench/contrib/webview/browser/pre/index.html</code> ·
-      <code>workbench.desktop.main.js</code> · <code>mainImpl.js</code>. macOS Cmd+V 실측 79/79(2026-11-17, 설계 개정 3 보강)이 같은 경로를 지난다</td>
-      <td>VSCode 경로는 확인 · Windows Chromium이 클립보드를 읽는 부분은 미확인</td></tr>
+      <code>workbench.desktop.main.js</code> · <code>mainImpl.js</code>. 실제 VSCode 실측: macOS Cmd+V 79/79(2026-11-17) ·
+      <b>Linux Ctrl+V 80/80</b>(2026-11-26, §5) — Windows와 같은 Ctrl 키 경로다</td>
+      <td>VSCode 경로는 실측 · Windows Chromium이 Windows 클립보드 형식을 읽는 부분은 미확인</td></tr>
   <tr><td>3</td><td>webview 축소 · 인코딩</td>
       <td>없다(canvas · <code>createImageBitmap</code>, OS 분기 없음)</td>
       <td><code>webview_chromium.py</code> W1~W8 (Chromium 1243 · Linux)</td><td>실측</td></tr>
@@ -190,7 +192,8 @@
     <tr><td>e</td><td>Edge/Chrome에서 이미지 우클릭 › 이미지 복사 → Ctrl+V</td><td>a와 같다</td><td>HTML 형식이 함께 들어온다</td></tr>
     <tr><td>f</td><td>탐색기에서 PNG 파일 선택 › Ctrl+C → Ctrl+V</td>
         <td><b>결과를 적는다</b> — 이미지로 첨부되거나 아무 일도 없을 수 있다</td>
-        <td>macOS Finder에서는 이미지로 첨부됐다(2026-11-17 실측). Windows는 미확인. 파일 첨부는 📎 · Shift+드롭이 확실한 길이다</td></tr>
+        <td>macOS Finder · Linux(<code>text/uri-list</code>)에서는 Chromium이 파일 항목으로 넘겨 이미지로 첨부됐다(2026-11-17 · 11-26 실측).
+        Windows 탐색기의 파일 목록 형식(<code>FileDrop</code>)은 미확인. 파일 첨부는 📎 · Shift+드롭이 확실한 길이다</td></tr>
     <tr><td>g</td><td>탐색기에서 .txt 파일 Ctrl+C → Ctrl+V</td><td>가로채지 않는다(칩 · 안내 없음)</td><td>macOS 실측과 같아야 한다</td></tr>
     <tr><td>h</td><td>텍스트만 복사 → Ctrl+V</td><td>평소대로 글자만 들어간다</td><td><code>webview_chromium.py</code> W4</td></tr>
     <tr><td>i</td><td>Excel 셀 범위 복사 → Ctrl+V</td>
@@ -284,15 +287,25 @@
       <td><b>13/13</b> — W9: 드라이브 · 한글 · 공백 · UNC 경로의 칩 이름 · 아이콘 · 미리보기 · ×가 경로를 바꾸지 않는다</td>
       <td><code>basename</code>의 백슬래시 처리를 지우면 W9 FAIL</td></tr>
   <tr><td><code>tools/harness/image_e2e.py --paste</code> (전체)</td><td>위와 같음 — A · B · C · D · S · W · P1</td><td><b>49/49</b></td><td>—</td></tr>
+  <tr><td><code>tools/harness/vscode_image_e2e.py</code> (A · B · C · H · K)</td>
+      <td><b>실제 VSCode 1.148.0(Linux · Xvfb)</b> · 개발 중인 확장 · 실제 서버 · CLI · 가짜 비전 LLM. 클립보드는 VSCode의 Electron
+      <code>clipboard</code>로 채우고 <b>Ctrl+V</b>를 누른다</td>
+      <td><b>80/80</b> — Ctrl+V → 칩 · 미리보기 · 전역 저장소 저장 → 모델 판독 · 📎 · 드롭 · 칩 × · 스풀 재참조 · 서브에이전트 ·
+      파일 관리자에서 복사한 텍스트(가로채지 않음) · 이미지 파일(첨부) · 탭 재열기 · 재연결 · 목록 밖 모델 거절 · 기능 꺼짐 · 보존 정리 ·
+      세션 기록 동기화(바이트 동일) · 빈 서버 재기동 뒤 복원 · 복원 상한 안내 · 모델 전환 안내 · 칩 + 스킬 배치(786 · 214 · 166px)</td>
+      <td>시나리오 C(기능 꺼짐)가 같은 Ctrl+V에서 첨부하지 않는다. 첫 실행 18/21의 실패 3건은 하네스 결함이었다(아래)</td></tr>
   <tr><td><code>pytest tests</code> · <code>npm test</code></td><td>계약 테스트</td>
       <td>1269 통과 · 18 건너뜀 / 651/652</td>
       <td>실패 1건은 root 환경 의존(<code>chmod 400</code>이 root에게 쓰기를 막지 않는다 —
       <a href="../../memory/trouble_shootings/vscode-client.md">vscode-client.md</a> 2026-11-05 항목)</td></tr>
 </table>
 
-<div class="box warn">
-  <p><b>재지 못한 것.</b> 실제 VSCode에서 <b>Ctrl+V</b>로 붙이는 단계(Linux VSCode 1.148을 내려받았으나 이 세션의 권한 정책이 실행을 막았다).
-  하네스는 Linux에서도 돌도록 고쳐 두었다 — Ctrl 키 · VSCode의 Electron 클립보드 · root면 <code>--no-sandbox</code>:</p>
+<div class="box note">
+  <p><b>하네스 결함 — 첫 실행의 실패 3건.</b> 파일 관리자 복사를 흉내 내며 <code>text/uri-list</code>에 이어
+  <code>x-special/gnome-copied-files</code>를 Electron <code>writeBuffer</code>로 썼더니 <b>클립보드가 비었다</b>(Electron <code>availableFormats</code> [] ·
+  webview <code>paste</code> 항목 0개). 이미지 파일이 첨부되지 않았고, 뒤의 탭 재열기 · 전송 단계는 남은 칩이 없어 함께 실패했다.
+  <code>text/uri-list</code> 한 형식만 쓰자 X11 <code>TARGETS</code>에 실리고 Chromium이 <code>file:</code> 항목으로 넘겼다(21/21).
+  진단을 위해 붙여넣기 단계는 이제 <code>clip_formats</code> · <code>paste_items</code>를 결과에 남긴다.</p>
 <pre><code>xvfb-run -a python tools/harness/vscode_image_e2e.py --playwright &lt;playwright-core 경로&gt; --code /usr/share/code/code</code></pre>
   <p>이 하네스는 Windows에서 돌지 않는다. 같은 머신에 띄우는 서버가 Linux 전용이다(<code>fcntl</code> · <code>os.getuid</code> — <code>transcript_restore.py</code> ·
   <code>skills.py</code>). 운영 토폴로지도 Windows 클라 → Linux 서버이므로 Windows 실측은 §3을 실제 서버에 붙여서 한다.</p>

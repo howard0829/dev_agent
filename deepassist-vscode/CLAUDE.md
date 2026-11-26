@@ -321,7 +321,8 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
   110px이던 때는 사이드바 폭(약 210px)에서 칩이 한 줄에 하나씩 쌓여 4개째부터 스크롤 뒤에 숨었다(2026-11-17 실제 VSCode 실측 → 개선). 35vh는 낮은 창에서 대화 영역을 지킨다.
   ⚠ VSCode는 드래그 중에 webview iframe에 `pointer-events: none`을 걸고 창이 드래그 종료를 받아야 푼다(1.143 실측). webview 안에서 쏜 합성 드롭은 창에 가지 않아
   그 뒤 마우스 클릭이 webview에 닿지 않는다 — 하네스는 드롭 뒤 창에 드래그 종료를 보낸다. 실제 OS 드래그 · Shift 오버레이 · Remote-SSH · Windows는 재지 않았다(설계 Q7·Q8).
-  ⚠ Windows는 하네스가 아니라 점검표로 잰다 — `docs/ops/image-input-windows-test.html`(하네스가 띄우는 서버가 Linux 전용). Windows 경로 문자열은 `image_e2e.py` W · `webview_chromium.py` W9가 덮는다. `vscode_image_e2e.py`는 macOS · Linux(Ctrl+V, `xvfb-run`)에서 돈다.
+  ⚠ Windows는 하네스가 아니라 점검표로 잰다 — `docs/ops/image-input-windows-test.html`(하네스가 띄우는 서버가 Linux 전용). Windows 경로 문자열은 `image_e2e.py` W · `webview_chromium.py` W9가 덮는다. `vscode_image_e2e.py`는 macOS · Linux(Ctrl+V, `xvfb-run`)에서 돈다(Linux VSCode 1.148 80/80, 2026-11-26).
+  ⚠ 하네스가 Linux 클립보드에 파일을 쓸 때는 `text/uri-list` 한 형식만 — 이어서 다른 형식을 `writeBuffer`하면 클립보드가 빈다(`vscode_image_driver.js` 머리말).
 - 고정: `test/chat-image-attach.test.js` · `test/pasted-images.test.js` · `test/read-image.test.js` · `test/image-sniff.test.js`.
 
 ## C. 도구 실행 (`src/executor/` · `util/workspace-metadata.ts`)

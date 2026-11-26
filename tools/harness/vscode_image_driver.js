@@ -9,6 +9,8 @@
  * OS별(`setClipImage` · `setClipFile`):
  *   macOS   Cmd · osascript(«class PNGf» · POSIX file)
  *   Linux   Ctrl · VSCode 자체 Electron `clipboard`(image/png · text/uri-list) — root면 `--no-sandbox`. Ctrl+V가 webview로
+ *           ⚠ 파일 복사는 `text/uri-list` 한 형식만 쓴다 — 이어서 `x-special/gnome-copied-files`를 `writeBuffer`하면 클립보드가 빈다
+ *           (2026-11-26 실측: Electron `availableFormats` [] · webview `paste` 항목 0개).
  *           가는 경로는 Windows와 같다(VSCode webview가 Ctrl 조합을 가로채 붙여넣기를 되돌려 보낸다 — macOS만 Cmd).
  *   Windows 지원하지 않는다 — 같은 머신에 띄우는 서버가 Linux 전용이다(fcntl · getuid). Windows는 체크리스트로 잰다
  *           (`docs/ops/image-input-windows-test.html`).
@@ -51,7 +53,6 @@ async function main() {
             await app.evaluate(({ clipboard }, uri) => {
                 clipboard.clear();
                 clipboard.writeBuffer('text/uri-list', Buffer.from(uri + '\r\n'));
-                clipboard.writeBuffer('x-special/gnome-copied-files', Buffer.from('copy\n' + uri));
             }, require('url').pathToFileURL(file).href);
         }
     }
@@ -75,6 +76,18 @@ async function main() {
         await win.waitForTimeout(600);
         await win.keyboard.press('Enter');
     }
+    // 붙여넣기 진단 — 클립보드에 무엇이 있었고(Electron `availableFormats`, macOS는 생략) webview의 `paste` 이벤트가 무엇을 받았는가.
+    // 판정이 실패했을 때 "하네스가 클립보드를 잘못 채웠다"와 "Chromium이 그 형식을 넘기지 않는다"를 가른다.
+    const armPasteProbe = () => frame.evaluate(() => {
+        window.__pasteItems = null;
+        document.getElementById('prompt-input').addEventListener('paste', (e) => {
+            window.__pasteItems = Array.from((e.clipboardData && e.clipboardData.items) || []).map((i) => `${i.kind}:${i.type}`);
+        }, { once: true, capture: true });
+    });
+    const pasteProbe = async () => ({
+        clip_formats: PLAT === 'darwin' ? null : await app.evaluate(({ clipboard }) => clipboard.availableFormats()),
+        paste_items: await frame.evaluate(() => window.__pasteItems),
+    });
     // ⚠ 첨부가 비면 webview는 영역만 숨기고 이전 칩 요소를 남겨 둔다(renderContextBar) — 보이는 칩만 센다.
     const chips = () => frame.evaluate(() => (document.getElementById('context-bar').hidden ? [] : Array.from(
         document.querySelectorAll('.ctx-chip[data-role="attached"]'))).map((c) => ({
@@ -158,10 +171,11 @@ async function main() {
                 await setClipImage(s.file);
                 const n = (await chips()).length;
                 await frame.click('#prompt-input');
+                await armPasteProbe();
                 await win.keyboard.press(`${MOD}+V`);
                 const c = await waitChips(n + 1, 20000, s.expect || null);
                 await win.waitForTimeout(400);
-                return { chips: await chips(), hint: await hint(), added: c.length - n };
+                return { chips: await chips(), hint: await hint(), added: c.length - n, ...(await pasteProbe()) };
             });
         } else if (s.kind === 'pick') {
             await step(s.name, async () => {
@@ -219,11 +233,12 @@ async function main() {
                 await frame.fill('#prompt-input', '');
                 const n = (await chips()).length;
                 await frame.click('#prompt-input');
+                await armPasteProbe();
                 await win.keyboard.press(`${MOD}+V`);
                 await win.waitForTimeout(1500);
                 const c = await chips();
                 return { chips: c, added: c.length - n, hint: await hint(),
-                    input: await frame.evaluate(() => document.getElementById('prompt-input').value) };
+                    input: await frame.evaluate(() => document.getElementById('prompt-input').value), ...(await pasteProbe()) };
             });
         } else if (s.kind === 'reopen') {
             await step(s.name, async () => {
