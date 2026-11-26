@@ -14,6 +14,7 @@
 | `design/skills-ui.html` | Skills UI |
 | `design/mid-turn-steering.html` | 실행 중 추가 지시(mid-turn steering) — CLI 큐 위임 · 0단계 실측 · 1단계 서버 · 2단계 클라(개정 5) |
 | `design/image-input.html` | 이미지 입력 — 위임 `read`의 이미지 블록 · 붙이기를 첨부 경로로 환원 · 모델 목록 노브 · 크기 예산(1~3단계 구현 2026-11-17 — 하네스 `image_phase0.py` · `image_e2e.py` · `webview_chromium.py`) |
+| `design/multi-session-tabs.html` | 다중 대화 탭(설계안 · 구현 전) — 탭마다 WS 연결 하나 · 상한 10 · 기록 패널(다시 열기 · 이름 · 삭제) · 탭과 세션의 수명 · 기존 기능 부작용 검증 30항 · 0단계 실측(하네스 `multi_tab_phase0.py` · `multi_tab_phase0_client.test.js`) |
 | `design/context-window.html` | 컨텍스트 한도 — 프로바이더별 `.env` 서빙 길이 → `CLAUDE_CODE_MAX_CONTEXT_TOKENS`(A) · LiteLLM 초과 문구 변환(B) · 압축 알림(C) · 점유 안내 · 사전 재현 결과(1단계 A·C 구현 2026-11-17 · B는 콜백 원본만 · ADR-0009의 구현 설계) |
 | `design/adoption-strategy.html` | 사내 확산 전략 |
 | `adr/` | 결정 기록 `NNNN-<주제>.html`(근거·기각안). 목록은 `adr/index.html` |

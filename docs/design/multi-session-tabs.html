@@ -1,0 +1,786 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- ARTIFACT-BEGIN -->
+<title>다중 대화 탭 설계안</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  :root{
+    --bg:#F5F7FA; --surface:#FFFFFF; --surface-2:#EEF2F6; --border:#D5DEE6;
+    --text:#18222E; --muted:#5C6B7A; --faint:#8593A1;
+    --accent:#2E7D95; --accent-strong:#1F6480; --accent-2:#B27C22;
+    --accent-bg:#E4F0F4; --ok:#3E7A54; --ok-bg:#E7F1E9; --warn-bg:#F7EEDC;
+    --danger:#B3352B; --danger-bg:#FBE9E7; --code-bg:#EEF2F6; --sbar-bg:#1F6480; --sbar-fg:#FFFFFF;
+    --shadow:0 1px 2px rgba(20,32,46,.05),0 6px 20px -12px rgba(20,32,46,.18);
+    --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+    --font-mono:ui-monospace,SFMono-Regular,"JetBrains Mono",Menlo,Consolas,monospace;
+    --maxw:1080px; --prose:72ch;
+  }
+  @media (prefers-color-scheme:dark){
+    :root:not([data-theme="light"]){
+      --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+      --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+      --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+      --accent-bg:#12303B; --ok:#68B584; --ok-bg:#153026; --warn-bg:#332A14;
+      --danger:#F08A80; --danger-bg:#3A1E1C; --code-bg:#101821; --sbar-bg:#1B4F63; --sbar-fg:#E4EAF1;
+      --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+      color-scheme:dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#0E141C; --surface:#141C26; --surface-2:#1A2531; --border:#273443;
+    --text:#E4EAF1; --muted:#9FB0BF; --faint:#728394;
+    --accent:#57B0CB; --accent-strong:#7CC4DA; --accent-2:#D8A54A;
+    --accent-bg:#12303B; --ok:#68B584; --ok-bg:#153026; --warn-bg:#332A14;
+    --danger:#F08A80; --danger-bg:#3A1E1C; --code-bg:#101821; --sbar-bg:#1B4F63; --sbar-fg:#E4EAF1;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -14px rgba(0,0,0,.6);
+    color-scheme:dark;
+  }
+  *{box-sizing:border-box}
+  body{background:var(--bg);color:var(--text);font-family:var(--font-sans);line-height:1.62;margin:0;font-size:15px;
+    padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding-block:clamp(1.2rem,4vw,3rem)}
+  a{color:var(--accent);text-underline-offset:2px}
+  header.masthead{border-bottom:1px solid var(--border);padding-bottom:1.5rem;margin-bottom:2.2rem}
+  .kick{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:clamp(1.7rem,4vw,2.5rem);line-height:1.15;margin:.5rem 0 .5rem;text-wrap:balance;font-weight:700}
+  .lede{color:var(--muted);max-width:68ch;font-size:1.02rem;margin:0}
+  .meta{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1.1rem}
+  .tag{font-family:var(--font-mono);font-size:.72rem;padding:.28rem .6rem;border:1px solid var(--border);border-radius:999px;color:var(--muted);background:var(--surface)}
+  .tag b{color:var(--text);font-weight:600}
+  nav.toc{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1rem 1.2rem;margin-bottom:2.6rem;box-shadow:var(--shadow)}
+  nav.toc ol{list-style:none;margin:.6rem 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:.3rem .9rem}
+  nav.toc a{display:flex;gap:.55rem;text-decoration:none;color:var(--text);padding:.15rem 0;font-size:.9rem}
+  nav.toc a:hover{color:var(--accent)}
+  nav.toc .n{font-family:var(--font-mono);color:var(--faint);font-size:.78rem;min-width:1.4em}
+  section{margin:0 0 3rem;scroll-margin-top:1.2rem}
+  section>.kick{display:block;margin-bottom:.35rem}
+  h2{font-size:clamp(1.25rem,2.6vw,1.6rem);margin:.1rem 0 1rem;font-weight:700;text-wrap:balance}
+  h3{font-size:1.02rem;margin:1.5rem 0 .5rem;font-weight:650}
+  p{max-width:var(--prose);margin:.6rem 0}
+  .muted{color:var(--muted)}
+  code{font-family:var(--font-mono);font-size:.86em;background:var(--code-bg);border:1px solid var(--border);border-radius:5px;padding:.04em .34em;overflow-wrap:anywhere}
+  .tablewrap{overflow-x:auto;border:1px solid var(--border);border-radius:12px;margin:1rem 0;box-shadow:var(--shadow)}
+  table{border-collapse:collapse;width:100%;font-size:.9rem;background:var(--surface);min-width:640px}
+  th,td{text-align:left;padding:.6rem .8rem;border-bottom:1px solid var(--border);vertical-align:top}
+  thead th{background:var(--surface-2);font-family:var(--font-mono);font-size:.72rem;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600;white-space:nowrap}
+  tbody tr:last-child td{border-bottom:none}
+  td.k{white-space:nowrap;font-weight:600}
+  td.num{white-space:nowrap;font-variant-numeric:tabular-nums}
+  .chip{display:inline-block;font-family:var(--font-mono);font-size:.7rem;padding:.1rem .5rem;border-radius:999px;font-weight:600;white-space:nowrap;border:1px solid var(--border);color:var(--muted)}
+  .chip.ok{color:var(--ok);background:var(--ok-bg);border-color:transparent}
+  .chip.read{color:var(--accent);background:var(--accent-bg);border-color:transparent}
+  .chip.todo{color:var(--accent-2);background:var(--warn-bg);border-color:transparent}
+  .chip.chg{color:var(--danger);background:var(--danger-bg);border-color:transparent}
+  .callout{border:1px solid var(--border);border-left:3px solid var(--accent);background:var(--surface);border-radius:0 12px 12px 0;padding:.85rem 1.1rem;margin:1rem 0;box-shadow:var(--shadow)}
+  .callout.warn{border-left-color:var(--accent-2)}
+  .callout .ct{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);font-weight:700;margin:0 0 .3rem}
+  .callout.warn .ct{color:var(--accent-2)}
+  .callout p{margin:.2rem 0;font-size:.92rem;max-width:none}
+  ul.plain,ol.plain{padding-left:1.2rem;margin:.5rem 0}
+  ul.plain li,ol.plain li{margin:.3rem 0;max-width:var(--prose)}
+  .steps{list-style:none;counter-reset:s;margin:1rem 0;padding:0;display:grid;gap:.6rem}
+  .steps li{counter-increment:s;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:.75rem 1rem .75rem 3.1rem;position:relative;font-size:.92rem;box-shadow:var(--shadow)}
+  .steps li::before{content:counter(s,decimal-leading-zero);position:absolute;left:1rem;top:.75rem;font-family:var(--font-mono);font-size:.8rem;font-weight:700;color:var(--accent)}
+  .steps .sub{display:block;color:var(--muted);font-size:.85rem;margin-top:.15rem}
+  pre.code{background:var(--code-bg);border:1px solid var(--border);border-radius:12px;padding:.9rem 1.1rem;overflow-x:auto;font-family:var(--font-mono);font-size:.8rem;line-height:1.55;margin:1rem 0}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem;margin:1.1rem 0}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:1rem 1.1rem;box-shadow:var(--shadow)}
+  .card .lbl{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  .card h3{margin:.3rem 0 .4rem;font-size:1.02rem}
+  .card p{font-size:.88rem;color:var(--muted);margin:0}
+  footer{border-top:1px solid var(--border);margin-top:2rem;padding-top:1.2rem;color:var(--faint);font-size:.8rem;font-family:var(--font-mono)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+
+  /* 화면 목업 */
+  .figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:1.2rem;margin:1.1rem 0;align-items:start}
+  .fig{min-width:0}
+  .cap{font-size:.82rem;color:var(--muted);margin:.45rem 0 0}
+  .mock{border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--surface);font-size:.82rem;line-height:1.5;box-shadow:var(--shadow)}
+  .tabbar{display:flex;background:var(--surface-2);border-bottom:1px solid var(--border);overflow-x:auto}
+  .tab{display:flex;align-items:center;gap:.4rem;padding:.42rem .75rem;border-right:1px solid var(--border);white-space:nowrap;color:var(--muted);font-size:.78rem;flex-shrink:0}
+  .tab.on{background:var(--surface);color:var(--text);box-shadow:inset 0 2px 0 var(--accent)}
+  .tab .x{opacity:.5;margin-left:.2rem}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;flex-shrink:0}
+  .dot.run{background:transparent;border:1.5px solid var(--ok);border-top-color:transparent;width:9px;height:9px;animation:spin 1s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){.dot.run{animation:none;border-top-color:var(--ok)}}
+  .chead{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.45rem .7rem;border-bottom:1px solid var(--border);flex-wrap:wrap}
+  .conn{display:inline-flex;align-items:center;gap:.4rem;font-size:.76rem;color:var(--muted)}
+  .hbtns{display:flex;gap:.25rem}
+  .hbtn{border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:6px;padding:.16rem .5rem;font:inherit;font-size:.76rem}
+  .hbtn.on{background:var(--accent-bg);border-color:var(--accent);color:var(--accent-strong)}
+  .cbody{padding:.8rem .8rem .5rem;display:flex;flex-direction:column;gap:.5rem}
+  .bub{align-self:flex-end;background:var(--accent-bg);border-radius:8px;padding:.3rem .6rem;max-width:85%}
+  .tline{font-family:var(--font-mono);font-size:.72rem;color:var(--muted);display:flex;align-items:center;gap:.4rem}
+  .composer{margin:.3rem .7rem .7rem;border:1px solid var(--border);background:var(--surface-2);border-radius:6px;padding:.4rem .6rem;color:var(--muted);font-size:.78rem}
+  .sbar{display:flex;justify-content:space-between;gap:.5rem;background:var(--sbar-bg);color:var(--sbar-fg);font-size:.72rem;padding:.16rem .6rem;flex-wrap:wrap}
+  .hist{padding:.6rem .7rem .7rem;display:flex;flex-direction:column;gap:.5rem}
+  .htop{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center}
+  .search{flex:1 1 160px;min-width:0;border:1px solid var(--border);background:var(--surface-2);border-radius:6px;padding:.25rem .5rem;color:var(--text);font:inherit;font-size:.78rem}
+  .fchip{border:1px solid var(--border);background:transparent;color:var(--muted);border-radius:999px;padding:.08rem .55rem;font:inherit;font-size:.72rem;cursor:pointer}
+  .fchip[aria-pressed="true"]{background:var(--accent-bg);border-color:var(--accent);color:var(--accent-strong)}
+  .glabel{font-size:.68rem;letter-spacing:.06em;color:var(--faint);font-weight:600;padding:.2rem .1rem 0}
+  .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem;align-items:center;padding:.3rem .45rem;border-radius:6px}
+  .row:hover,.row:focus-within{background:var(--surface-2)}
+  .row .ttl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .sub{font-size:.72rem;color:var(--muted);display:flex;gap:.45rem;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+  .row .acts{display:flex;gap:.15rem}
+  .ibtn{border:1px solid transparent;background:transparent;color:var(--text);padding:.1rem .35rem;border-radius:5px;cursor:pointer;font:inherit;font-size:.74rem}
+  .ibtn:hover{border-color:var(--border);background:var(--surface)}
+  .ibtn[disabled]{opacity:.35;cursor:not-allowed}
+  .st{font-size:.66rem;border-radius:4px;padding:0 .35rem;border:1px solid var(--border);color:var(--muted);white-space:nowrap}
+  .st.here{color:var(--accent-strong);border-color:var(--accent)}
+  .st.run{color:var(--ok);border-color:var(--ok)}
+  .st.warn{color:var(--accent-2);border-color:var(--accent-2)}
+  .confirm{grid-column:1/-1;background:var(--danger-bg);border:1px solid var(--danger);border-radius:6px;padding:.4rem .6rem;display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;justify-content:space-between;font-size:.78rem}
+  .btn{font:inherit;font-size:.74rem;border-radius:5px;padding:.12rem .7rem;cursor:pointer;border:1px solid var(--border);background:var(--surface);color:var(--text)}
+  .btn.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+  .rin{font:inherit;font-size:.8rem;width:100%;border:1px solid var(--accent);border-radius:5px;padding:.05rem .35rem;background:var(--surface);color:var(--text)}
+  .toast{font-size:.74rem;color:var(--muted);min-height:1.1rem}
+  .notice{margin:.7rem;border:1px solid var(--accent-2);background:var(--warn-bg);border-radius:8px;padding:.6rem .75rem;display:flex;flex-direction:column;gap:.35rem}
+  .qp{padding:.4rem;display:flex;flex-direction:column;gap:.1rem}
+  .qpin{border:1px solid var(--accent);background:var(--surface-2);border-radius:5px;padding:.25rem .5rem;color:var(--muted);margin-bottom:.2rem}
+  .qprow{display:flex;justify-content:space-between;gap:.5rem;padding:.2rem .5rem;border-radius:5px;flex-wrap:wrap}
+  .qprow.sel{background:var(--accent-bg)}
+  .qprow .r{color:var(--muted);font-size:.74rem}
+  .flowrow{display:flex;flex-wrap:wrap;gap:.5rem;align-items:stretch;margin:1rem 0}
+  .state{flex:1 1 150px;background:var(--surface);border:1px solid var(--border);border-top:3px solid var(--accent);border-radius:10px;padding:.6rem .7rem;font-size:.84rem;box-shadow:var(--shadow)}
+  .state b{display:block;font-size:.9rem}
+  .state span{color:var(--muted);font-size:.8rem}
+  .state.alt{border-top-color:var(--accent-2)}
+  .state.end{border-top-color:var(--faint)}
+</style>
+<!-- ARTIFACT-HEAD-END -->
+</head>
+<body>
+<!-- ARTIFACT-BODY-BEGIN -->
+<div class="wrap">
+
+  <header class="masthead">
+    <span class="kick">Feature Design · Draft · 초판 2026-11-26 · 구현 전</span>
+    <h1>다중 대화 탭 — VSCode 안에서 DeepAssist 대화를 여러 개 열어 동시에 쓴다</h1>
+    <p class="lede">지금 확장은 창 하나에 대화 하나만 연다. 이 설계는 채팅 탭마다 독립된 대화를 두어 동시에 일하게 하고, 대화를 PC에 보관해 탭을 닫은 뒤에도 <strong>기록</strong>에서 다시 열거나 지울 수 있게 한다. 서버와 와이어 프로토콜은 고치지 않는다.</p>
+    <div class="meta">
+      <span class="tag"><b>범위</b> · 클라(<code>deepassist-vscode/</code>)만. 서버 무변경</span>
+      <span class="tag"><b>대조 기준</b> · <code>main</code> 0d263aa · 클라 v1.3.0 · SDK 0.2.174 / CLI 2.1.310</span>
+      <span class="tag"><b>0단계 실측</b> · 서버 35/35 · 클라 7/7 (§11)</span>
+      <span class="tag"><b>롤백</b> · 코드 플래그 <code>MULTI_TAB_ENABLED</code></span>
+      <span class="tag"><b>목표 버전</b> · v1.4.0</span>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="목차">
+    <span class="kick">Contents</span>
+    <ol>
+      <li><a href="#s1"><span class="n">01</span> 요구사항 · 확정된 결정</a></li>
+      <li><a href="#s2"><span class="n">02</span> 현재 구조 — 어디서 막히는가</a></li>
+      <li><a href="#s3"><span class="n">03</span> 결정 · 기각안</a></li>
+      <li><a href="#s4"><span class="n">04</span> 화면</a></li>
+      <li><a href="#s5"><span class="n">05</span> 탭과 세션의 수명</a></li>
+      <li><a href="#s6"><span class="n">06</span> 기록 — 다시 열기 · 이름 · 삭제</a></li>
+      <li><a href="#s7"><span class="n">07</span> 재시작 뒤 탭 되살리기</a></li>
+      <li><a href="#s8"><span class="n">08</span> 클라이언트 설계</a></li>
+      <li><a href="#s9"><span class="n">09</span> 서버 · 와이어 계약</a></li>
+      <li><a href="#s10"><span class="n">10</span> 기존 기능 부작용 검증</a></li>
+      <li><a href="#s11"><span class="n">11</span> 0단계 실측 기록</a></li>
+      <li><a href="#s12"><span class="n">12</span> 단계별 도입 · 수정량</a></li>
+      <li><a href="#s13"><span class="n">13</span> 테스트 · 실제 VSCode 점검</a></li>
+      <li><a href="#s14"><span class="n">14</span> 리스크 · 미결</a></li>
+      <li><a href="#s15"><span class="n">15</span> 확산(ripple)</a></li>
+    </ol>
+  </nav>
+
+  <!-- 01 -->
+  <section id="s1">
+    <span class="kick">01 · Overview</span>
+    <h2>요구사항 · 확정된 결정</h2>
+    <p>사용자 관점의 요구는 하나다. <strong>VSCode에 DeepAssist 대화 창을 여러 개 띄워 동시에 쓴다.</strong> 서버는 이미 연결 하나당 <code>Session</code> 하나로 여러 연결을 받으므로 대상은 확장이다.</p>
+    <div class="tablewrap"><table>
+      <thead><tr><th>항목</th><th>결정</th><th>출처</th></tr></thead>
+      <tbody>
+        <tr><td class="k">동시 탭 상한</td><td>10개. 살아 있는 대화(세션) 수로 센다</td><td>사용자 지정</td></tr>
+        <tr><td class="k">실행 중인 탭을 닫으면</td><td>지금 턴은 끝까지 하고, 끝나면 대화를 기록에 보관하고 연결을 닫는다</td><td>사용자 결정 ①(권장안)</td></tr>
+        <tr><td class="k">재시작 뒤 끊긴 작업</td><td>현행 유지. 자동으로 이어가지 않고 "이어서 진행" 제안만 띄운다(D17 ①)</td><td>사용자 결정 ②</td></tr>
+        <tr><td class="k">기록</td><td>채팅 헤더의 <strong>기록</strong>에서 보관된 대화를 다시 열고, 이름을 바꾸고, 지운다. 보관함(archive)은 두지 않는다</td><td>사용자 결정 ③</td></tr>
+        <tr><td class="k">단축키</td><td>두지 않는다. 버튼과 명령 팔레트로만 연다</td><td>사용자 결정 ④</td></tr>
+        <tr><td class="k">그 밖</td><td>Claude Code VS Code 확장의 기본 정책: 새 대화는 이전 대화를 남긴다 · 보존 30일 · 같은 대화는 한 탭에만 · 파일 잠금 없음</td><td>사용자 지정</td></tr>
+      </tbody>
+    </table></div>
+    <h3>범위 밖</h3>
+    <ul class="plain">
+      <li>탭마다 다른 모델·API 키. 설정은 지금처럼 모든 탭이 공유한다.</li>
+      <li>다른 창이 쓰는 대화를 빼앗아 여는 "여기서 열기". 잠금을 강제로 넘기는 경로가 지금 없다. 1차에서는 현행대로 열지 않고 이유를 보인다(M13).</li>
+      <li>두 탭이 같은 파일을 고칠 때의 충돌 방지. 막지 않는다.</li>
+      <li>서버 쪽 사용자당 연결 상한. 상한은 클라가 지킨다(§09).</li>
+    </ul>
+  </section>
+
+  <!-- 02 -->
+  <section id="s2">
+    <span class="kick">02 · Current</span>
+    <h2>현재 구조 — 어디서 막히는가</h2>
+    <p>확장의 <code>activate()</code>는 아래를 하나씩만 만든다. 설계 결정 E1("채팅 표면은 에디터 패널 하나", <a href="chat-surface-placement.html">chat-surface-placement.html</a>)이 전제다.</p>
+    <div class="tablewrap"><table>
+      <thead><tr><th>지금 하나뿐인 것</th><th>대화 하나를 전제한 지점</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><code>ChatPanelProvider.panel</code></td><td><code>reveal()</code>은 패널이 있으면 앞으로 가져오기만 한다. 복원된 채팅 탭이 남아 있으면 닫고 다시 만든다(E18)</td></tr>
+        <tr><td class="k"><code>WSClient</code> · <code>ChatController</code></td><td>연결 하나, 대화 사본(<code>TranscriptBuffer</code>) 하나. 클래스 자체는 인스턴스 단위라 여러 벌 만들 수 있다</td></tr>
+        <tr><td class="k"><code>SdkTranscriptSync</code> · <code>ScreenPersister</code></td><td>활성 대화 하나(<code>conv</code>). 워크스페이스 포인터 <code>gtas.transcript.activeConversation</code>이 값 하나다</td></tr>
+        <tr><td class="k"><code>ToolExecutor</code></td><td>끊김 때 <code>cancelAll()</code>이 실행 중인 도구를 전부 끊는다. "변경 전" 캐시가 파일 경로 단위다</td></tr>
+        <tr><td class="k"><code>GtasStatusBar.isRunning()</code></td><td>자동 이어가기 판정(<code>onConnection</code>) · 새로고침 정책 · 업데이트 리로드 미루기가 이 값 하나를 본다</td></tr>
+        <tr><td class="k"><code>ChatGroupLock</code></td><td>패널 하나를 추적한다. 그룹에 채팅 탭이 하나라는 전제로 해제를 판단한다</td></tr>
+        <tr><td class="k">지역 변수 <code>currentImageSupport</code> · <code>serverProviders</code></td><td>연결 단위 값인데 <code>activate()</code>의 변수다</td></tr>
+      </tbody>
+    </table></div>
+    <p>이미 갖춘 것도 많다. 세션 기록 Phase 1~4(<a href="client-owned-transcript.html">client-owned-transcript.html</a>)가 대화별 저장소, 재접속 복원, 화면 사본, 재시작 뒤 이어가기, 창 간 잠금, 목록 데이터(<code>listConversations</code>), 삭제(<code>deleteConversation</code>), 전환(<code>switchTo</code>)을 구현했다. 목록 UI만 2026-10-11에 꺼 두었다(<code>features.CONVERSATION_LIST_ENABLED</code>). 창을 여러 개 띄우면 지금도 창마다 독립 세션이다. 이 설계는 그 구조를 창 하나 안의 탭으로 옮긴다.</p>
+  </section>
+
+  <!-- 03 -->
+  <section id="s3">
+    <span class="kick">03 · Decisions</span>
+    <h2>결정 · 기각안</h2>
+    <div class="tablewrap"><table>
+      <thead><tr><th>#</th><th>결정</th><th>근거 · 기각안</th></tr></thead>
+      <tbody>
+        <tr><td class="k">M1</td><td>탭 하나 = 대화 하나 = WS 연결 하나</td><td>서버가 이미 연결 단위로 격리한다(§11 P1·P2). <b>기각:</b> 연결 하나에 여러 대화를 섞기. 모든 메시지에 대화 id가 붙고, 중단·회수·keepalive 불변식을 다시 짜야 하고, 한 번 끊기면 모든 탭의 턴이 죽는다</td></tr>
+        <tr><td class="k">M2</td><td>E1을 대체한다: "채팅 표면은 하나" → "<b>세션마다</b> 표면은 하나"</td><td>한 세션을 두 탭에 띄우지 않으므로 리플레이·분할 동치 등 컨트롤러와 webview의 불변식은 세션 안에서 그대로다. 구현 때 새 ADR로 E1에 <code>대체됨</code>을 적는다</td></tr>
+        <tr><td class="k">M3</td><td>상한 10 = 살아 있는 세션 수. 상수 <code>MAX_CHAT_SESSIONS</code> 한 곳</td><td>열린 탭만 세면 "탭은 닫았지만 일하는 대화"가 상한 밖에서 쌓인다. 실행 중 턴마다 서버에 CLI 프로세스가 하나 뜨므로 이 값이 한 사람이 만드는 부하의 상한이다</td></tr>
+        <tr><td class="k">M4</td><td>탭을 닫으면: 실행 중이면 턴이 끝난 뒤, 아니면 곧바로 대화를 보관하고 세션을 끝낸다. <b>단 ① 마지막 남은 세션 ② 기록에서 다시 열 수 없는 대화는 현행대로 세션을 유지한다</b></td><td>①: 설정 패널(연결 테스트·프로바이더 목록)·업데이트 알림·스킬 상태가 연결 하나를 필요로 한다. 탭을 하나만 쓰는 사용자는 지금과 똑같이 닫았다 열어도 대화가 그대로다. ②: 기록 보존이 꺼졌거나 복원 불가 표시가 붙은 대화를 끝내면 영영 잃는다. <b>기각:</b> 닫는 순간 턴 중지. VSCode는 webview 탭이 닫히기 전에 확인할 방법을 주지 않아 실수로 닫으면 작업을 잃는다</td></tr>
+        <tr><td class="k">M5</td><td>재시작으로 끊긴 턴은 자동으로 이어가지 않는다</td><td>현행 D17 ① 유지(사용자 결정 ②). 코드 변경 없음</td></tr>
+        <tr><td class="k">M6</td><td>기록은 채팅 webview 안의 패널이다. 삭제만 있고 보관함은 없다. 열려 있는 대화는 지울 수 없다</td><td>검색·필터·행 안 편집·확인 줄이 필요해 QuickPick으로는 부족하다. 기존 QuickPick 목록(<code>gtas.showConversations</code>)은 꺼진 채 둔다. 열린 대화를 지우면 그 탭의 저장이 조용히 멈춘다(§11 C5)</td></tr>
+        <tr><td class="k">M7</td><td>단축키를 기여하지 않는다</td><td>사용자 결정 ④. 명령은 팔레트에 등록하되 <code>keybindings</code>는 두지 않는다</td></tr>
+        <tr><td class="k">M8</td><td>워크스페이스 포인터를 탭별 칸으로 나눈다(<code>gtas.chat.openTabs</code>)</td><td><code>SdkTranscriptSync</code>는 포인터를 <code>deps.pointer</code>로 주입받는다. 탭마다 자기 칸을 넘기면 그 클래스를 고치지 않고 탭마다 되찾는다(§11 C2). 공유하면 둘째 탭의 대화가 재시작 때 돌아오지 않는다(C1)</td></tr>
+        <tr><td class="k">M9</td><td>도구 실행기 · 실행 중 표시 · 이미지 광고 · 내 스킬 동기화는 세션 단위</td><td>공유 실행기는 한 탭의 끊김이 다른 탭의 Bash를 죽이고(C6), 되돌리기 기준이 섞인다(C7)</td></tr>
+        <tr><td class="k">M10</td><td>제어 세션을 둔다: 가장 오래 살아 있는 세션. 설정 패널·업데이트 알림·스킬 패널은 이 세션의 연결만 본다</td><td>설정 패널은 <code>session_init</code>마다 직접 입력한 모델 칸을 서버 기본값으로 되돌린다. 모든 탭의 <code>session_init</code>을 넘기면 새 탭을 열 때마다 되돌아간다(§10 #13)</td></tr>
+        <tr><td class="k">M11</td><td>기록에서 열기는 기존 전환 경로를 그대로 쓴다: <code>switchTo</code> → <code>replaceScreen</code> → 세션 리셋 + 재연결 → Phase 2 복원</td><td>서버 계약을 늘리지 않는다. 새 세션은 첫 <code>session_init</code> 전에는 서버의 복원 지원 여부를 몰라 <code>switchTo</code>가 거절한다(C4). 그래서 순서는 연결 → <code>session_init</code> → 전환이다</td></tr>
+        <tr><td class="k">M12</td><td>같은 대화는 한 탭에만 연다. 이미 열려 있으면 그 탭으로 간다</td><td>두 연결이 같은 세션 id를 복원하면 서버가 앞 연결을 4409로 닫는다(§11 P4). 디스크 잠금도 탭끼리 배타다(C3)</td></tr>
+        <tr><td class="k">M13</td><td>다른 창이 쓰는 대화는 열지 않고 "다른 창에서 쓰는 중"을 보인다</td><td>현행 유지. Claude Code의 "Open here anyway"는 잠금 강제 이전 경로가 필요해 후속으로 둔다</td></tr>
+        <tr><td class="k">M14</td><td>기본값 2건 변경: 보존 3일 → 30일, 새 대화(새로고침)의 이전 대화 삭제 → 보관</td><td>Claude Code 기본 정책(<code>cleanupPeriodDays</code> 30 · <code>/clear</code>는 이전 세션을 남긴다). 기록에서 다시 여는 기능의 전제다. 설정을 직접 바꾼 사용자의 값은 그대로다. 총량 상한 500MB는 유지</td></tr>
+        <tr><td class="k">M15</td><td>재시작 때 제어 세션만 곧바로 연결하고 나머지는 휴면이다. 탭이 처음 보일 때 연결한다</td><td>기동 때 연결 10개와 복원 10건(각 최대 32MB)이 한꺼번에 서버로 가는 것을 피한다. VSCode도 가려진 webview 탭은 처음 보일 때 넘겨준다</td></tr>
+        <tr><td class="k">M16</td><td>코드 플래그 <code>features.MULTI_TAB_ENABLED</code>. 꺼져 있으면 상한 1 · ＋와 기록 버튼 숨김 · 탭 닫기 현행</td><td>1단계(리팩터)를 플래그를 끈 채 내보내 동작 변화가 없음을 먼저 확인한다. 문제가 생기면 값 하나로 되돌린다</td></tr>
+        <tr><td class="k">M17</td><td>채팅 그룹 잠금을 패널 단위에서 그룹 단위로 바꾼다: 채팅 탭이 하나라도 있는 그룹은 잠그고, 마지막 채팅 탭이 떠날 때 푼다</td><td>지금 해제 판단은 "그룹에 채팅 탭이 없어질 때까지" 기다린다. 같은 그룹에 다른 채팅 탭이 남으면 2초를 기다린 뒤 "해제 보류"를 남긴다(§10 #18)</td></tr>
+        <tr><td class="k">M18</td><td>새 탭은 지금 채팅 탭이 있는 그룹에 연다</td><td>채팅 탭이 한 그룹에 모이면 잠금과 <code>fileColumn()</code>의 채팅 컬럼 회피가 지금 규칙대로 동작한다. 사용자가 탭을 다른 그룹으로 끌어 옮기는 것은 막지 않는다</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <!-- 04 -->
+  <section id="s4">
+    <span class="kick">04 · Screens</span>
+    <h2>화면</h2>
+    <div class="figs">
+      <div class="fig">
+        <div class="mock" role="img" aria-label="VSCode 편집기에 DeepAssist 대화 탭 세 개가 열린 화면">
+          <div class="tabbar">
+            <div class="tab">main.py</div>
+            <div class="tab on"><span class="dot run"></span>로그인 토큰 만료 버그 수정<span class="x">×</span></div>
+            <div class="tab"><span class="dot"></span>README 설치 절 정리<span class="x">×</span></div>
+            <div class="tab">새 대화<span class="x">×</span></div>
+          </div>
+          <div class="chead">
+            <span class="conn"><span class="dot"></span>연결됨</span>
+            <div class="hbtns"><span class="hbtn">＋ 새 탭</span><span class="hbtn">기록</span><span class="hbtn">새 대화</span><span class="hbtn">설정</span></div>
+          </div>
+          <div class="cbody">
+            <div class="bub">로그인 후 30분이 지나면 토큰 갱신이 안 되는 버그를 고쳐 줘</div>
+            <div>원인을 찾고 있습니다. 토큰 갱신 경로를 먼저 읽겠습니다.</div>
+            <div class="tline"><span class="dot run"></span>Grep refresh_token src/auth/</div>
+          </div>
+          <div class="composer">실행 중에도 추가 지시를 보낼 수 있습니다</div>
+          <div class="sbar"><span>⟳ 실행 중 1 · 탭 3/10</span><span>Ln 12, Col 4</span></div>
+        </div>
+        <p class="cap"><b>A. 탭과 헤더.</b> 탭 하나가 대화 하나다. 제목은 첫 메시지의 첫 줄이고, 일하는 중이면 아이콘이 바뀐다. <b>＋ 새 탭</b>은 빈 대화를 새 탭에, <b>기록</b>은 보관된 대화 목록을, <b>새 대화</b>(지금의 🔄)는 이 탭에서 대화를 새로 시작하고 이전 대화를 기록에 남긴다.</p>
+      </div>
+      <div class="fig">
+        <div class="mock">
+          <div class="chead">
+            <span class="conn"><span class="dot"></span>연결됨</span>
+            <div class="hbtns"><span class="hbtn">＋ 새 탭</span><span class="hbtn on">기록</span></div>
+          </div>
+          <div class="hist">
+            <div class="htop">
+              <input class="search" id="hq" type="search" placeholder="대화 검색" aria-label="대화 검색">
+              <button class="fchip" type="button" data-f="all" aria-pressed="true">전체</button>
+              <button class="fchip" type="button" data-f="open" aria-pressed="false">열린 탭</button>
+              <button class="fchip" type="button" data-f="run" aria-pressed="false">실행 중</button>
+            </div>
+            <div id="hlist"></div>
+            <div class="toast" id="htoast" role="status" aria-live="polite"></div>
+          </div>
+        </div>
+        <p class="cap"><b>B. 기록 패널.</b> 이 목업은 검색·필터·이름 바꾸기·삭제 확인이 동작한다(대화는 예시). 행을 누르면 그 대화로 간다. 열려 있으면 그 탭으로, 아니면 복원해서 연다.</p>
+      </div>
+      <div class="fig">
+        <div class="mock">
+          <div class="tabbar"><div class="tab on">README 설치 절 정리<span class="x">×</span></div><div class="tab">… 9개 더</div></div>
+          <div class="notice" role="note">
+            <b>대화 탭은 10개까지 열 수 있습니다.</b>
+            <span>쓰지 않는 탭을 닫으면 새 탭을 열 수 있습니다. 닫은 대화는 기록에 남습니다.</span>
+            <span><span class="btn">열린 대화 보기</span></span>
+          </div>
+        </div>
+        <p class="cap"><b>C. 상한.</b> 11번째를 열려고 하면 열지 않고 입력창 위에 이 안내를 띄운다. 기록에서 닫힌 대화를 열 때도 같다. 대화에 남기지 않는다.</p>
+      </div>
+      <div class="fig">
+        <div class="mock">
+          <div class="qp">
+            <div class="qpin">열린 DeepAssist 대화 — 4/10</div>
+            <div class="qprow sel"><span><span class="dot run"></span> 로그인 토큰 만료 버그 수정</span><span class="r">실행 중</span></div>
+            <div class="qprow"><span><span class="dot"></span> README 설치 절 정리</span><span class="r">5분 전</span></div>
+            <div class="qprow"><span>새 대화</span><span class="r">비어 있음</span></div>
+            <div class="qprow"><span><span class="dot run"></span> CSV 내보내기 성능</span><span class="r">탭 닫힘 · 실행 중</span></div>
+          </div>
+          <div class="sbar"><span>⟳ 실행 중 2 · 탭 4/10</span><span></span></div>
+        </div>
+        <p class="cap"><b>D. 열린 대화 고르기.</b> 세션이 둘 이상일 때 상태바를 누르면 뜬다. 탭을 닫았지만 아직 일하는 대화도 보이고, 고르면 탭이 다시 열린다. 세션이 하나뿐이면 상태바는 지금과 같은 문구·같은 동작이다.</p>
+      </div>
+    </div>
+    <h3>기록 패널의 행</h3>
+    <div class="tablewrap"><table>
+      <thead><tr><th>표시</th><th>뜻</th><th>누르면</th><th>삭제</th></tr></thead>
+      <tbody>
+        <tr><td class="k">이 탭</td><td>지금 보고 있는 탭의 대화</td><td>패널만 닫는다</td><td>불가 — "탭을 닫은 뒤 지울 수 있습니다"</td></tr>
+        <tr><td class="k">열림</td><td>이 창의 다른 탭(또는 탭을 닫았지만 살아 있는 세션)</td><td>그 탭으로 간다(없으면 다시 만든다)</td><td>불가</td></tr>
+        <tr><td class="k">닫는 중</td><td>보관 절차가 진행 중(§05)</td><td>끝날 때까지 기다린 뒤 연다</td><td>불가</td></tr>
+        <tr><td class="k">다른 창에서 쓰는 중</td><td>다른 VSCode 창이 잠금을 쥐고 있다</td><td>열지 않고 이유를 보인다</td><td>불가</td></tr>
+        <tr><td class="k">(표시 없음)</td><td>보관된 대화</td><td>새 탭에 복원한다. 지금 탭이 빈 새 대화면 그 자리에</td><td>확인 줄 → 삭제</td></tr>
+        <tr><td class="k">이어갈 수 없음 — 사유</td><td>복원 불가(서버가 복원을 끔 · 기록 손상 · 다른 서버 등)</td><td>열지 않고 사유를 보인다</td><td>확인 줄 → 삭제</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted">묶음은 오늘 · 어제 · 지난 7일 · 이전이다. 확장은 시각이 아니라 나이(<code>age</code>, ms)를 보내고 webview가 자기 시계로 날짜를 낸다(확장 호스트와 webview는 다른 머신일 수 있다 — 기존 규칙).</p>
+  </section>
+
+  <!-- 05 -->
+  <section id="s5">
+    <span class="kick">05 · Lifecycle</span>
+    <h2>탭과 세션의 수명</h2>
+    <p>세션(<code>ChatSession</code>)은 연결 하나와 거기 딸린 것 전부다. 탭(패널)은 세션의 표면이고 세션당 많아야 하나다. 탭이 없어도 세션은 살 수 있다 — 지금도 그렇다.</p>
+    <div class="flowrow">
+      <div class="state alt"><b>휴면</b><span>재시작으로 되찾았다. 아직 연결하지 않았다</span></div>
+      <div class="state"><b>열림</b><span>탭이 있다. 유휴 또는 실행 중</span></div>
+      <div class="state alt"><b>분리</b><span>탭을 닫았다. 세션은 산다</span></div>
+      <div class="state alt"><b>닫는 중</b><span>보관 절차를 돈다</span></div>
+      <div class="state end"><b>끝</b><span>기록에만 남는다</span></div>
+    </div>
+    <div class="tablewrap"><table>
+      <thead><tr><th>사건</th><th>전이</th><th>비고</th></tr></thead>
+      <tbody>
+        <tr><td class="k">＋ 새 탭 · 기록에서 열기</td><td>(없음) → 열림</td><td>상한 확인 뒤 세션과 패널을 만들고 연결한다</td></tr>
+        <tr><td class="k">휴면 세션의 탭이 처음 보임</td><td>휴면 → 열림</td><td><code>webview_ready</code>에서 연결한다. 화면 사본은 이미 버퍼에 있다</td></tr>
+        <tr><td class="k">탭 닫기(X)</td><td>열림 → 분리</td><td>곧바로 "끝낼 수 있는가"를 본다</td></tr>
+        <tr><td class="k">분리 세션에 승인·질문 요청 도착</td><td>분리 → 열림</td><td>그 세션의 탭을 포커스 없이 다시 연다(<code>onNeedSurface</code> — 현행)</td></tr>
+        <tr><td class="k">열린 대화 고르기 · 기록에서 누름</td><td>분리 → 열림</td><td>탭을 다시 만든다. 리플레이가 화면을 되살린다</td></tr>
+        <tr><td class="k">끝낼 수 있다</td><td>분리 → 닫는 중 → 끝</td><td>아래 조건과 절차</td></tr>
+      </tbody>
+    </table></div>
+    <h3>끝낼 수 있는가 — 조건</h3>
+    <p>아래가 모두 참일 때만 끝낸다. 판정 시점은 탭 닫힘 · <code>agent_complete</code> 처리 뒤 · 복원 종료 · 자동 재연결 정지 · 세션 수 변화다.</p>
+    <ul class="plain">
+      <li>탭이 없다.</li>
+      <li>실행 중이 아니다. <code>agent_complete</code> 직후에는 컨트롤러가 보류한 추가 지시를 새 턴으로 직접 보낼 수 있다(<code>_settleDeferredSteers</code> — 열린 탭이 없으면 확장이 보낸다). 그래서 컨트롤러가 그 메시지를 다 처리한 <strong>뒤에</strong> 실행 표시를 다시 본다.</li>
+      <li>복원 중·전환 중이 아니다.</li>
+      <li>보낸 턴이 없거나, <strong>기록에서 다시 열 수 있다</strong>: 기록 보존이 켜져 있고 · 서버가 복원을 지원하고 · 대화가 저장돼 있고 · 복원 불가 표시가 없다(<code>blockedReason</code>과 같은 식 — 새 메서드 <code>canReopen()</code>).</li>
+      <li>살아 있는 세션이 둘 이상이다(마지막 세션은 남긴다 — M4 ①).</li>
+    </ul>
+    <p>끊김으로 자동 재연결이 3회 실패해 멈춘 분리 세션도 끝낸다. 끊긴 턴은 meta에 "끊김으로 중단"으로 남아 있어 다시 열면 이어가기 제안이 뜬다.</p>
+    <div class="callout warn"><p class="ct">끝낼 수 없는 분리 세션</p><p>기록 보존이 꺼졌거나 복원 불가인 대화는 탭을 닫아도 세션이 남고 상한에 든다. 열린 대화 목록(D)에서 다시 열 수 있고, 그 목록의 "끝내기"로 확인을 거쳐 버릴 수 있다. 지금 동작(탭을 닫아도 대화가 남는다)을 지키기 위한 규칙이다.</p></div>
+    <h3>끝내는 절차 — 순서가 계약이다</h3>
+    <ol class="steps">
+      <li><b>닫는 중 표시.</b><span class="sub">기록 패널은 "닫는 중"으로 보이고, 이 대화를 여는 요청은 절차가 끝날 때까지 기다린다.</span></li>
+      <li><b><code>transcriptSync.waitForCommit(3000)</code></b><span class="sub">서버는 턴 종료 통지 뒤에 마지막 조각과 commit을 보낸다. 기다리지 않고 끊으면 마지막 턴이 기록에 없다.</span></li>
+      <li><b><code>screenPersister.dispose()</code></b><span class="sub">화면 사본 저장은 스로틀이라 마지막 판을 마저 쓴다.</span></li>
+      <li><b><code>transcriptSync.onRefresh('keep')</code> → <code>whenIdle()</code></b><span class="sub">대화를 <code>closed</code>/<code>archived</code>로 적고 잠금을 풀고 이 탭의 포인터 칸을 비운다(§11 C4). 기존 "보관한 새로고침"과 같은 길이다.</span></li>
+      <li><b>리스너 해제 → <code>toolExecutor.cancelAll()</code> → <code>wsClient.disconnect()</code> → 타이머·스킬 동기화 정리</b><span class="sub">리스너를 먼저 떼지 않으면 닫힘 통지가 버퍼에 "끊김으로 중단"을 적는다. 서버는 연결이 끝나면 자기 쪽 기록과 스킬 사본을 회수한다(P3).</span></li>
+      <li><b>관리자에서 빼고 <code>openTabs</code>를 저장한다.</b><span class="sub">상태바와 열려 있는 기록 패널을 갱신한다. 제어 세션이었으면 다음으로 오래된 세션이 물려받는다.</span></li>
+    </ol>
+  </section>
+
+  <!-- 06 -->
+  <section id="s6">
+    <span class="kick">06 · History</span>
+    <h2>기록 — 다시 열기 · 이름 · 삭제</h2>
+    <p>저장 위치와 형식은 지금 그대로다: <code>globalStorageUri/transcripts/&lt;대화 id&gt;/</code>에 <code>meta.json</code>(제목·턴 수·갱신 시각·상태), 서버가 복제해 준 SDK 세션 기록, 화면 사본. 서버는 연결이 끝나면 자기 쪽 기록을 지우므로 다시 열기는 PC의 사본을 새 연결로 올리는 Phase 2 복원이고, 삭제는 PC에서만 지우면 끝난다.</p>
+    <h3>다시 열기</h3>
+    <ol class="steps">
+      <li><b>이 창의 세션이 그 대화를 쥐고 있으면 그 탭으로 간다.</b><span class="sub">분리 세션이면 탭을 다시 만든다. 닫는 중이면 끝나기를 기다린다. 여기서 끝.</span></li>
+      <li><b>대상 세션을 정한다.</b><span class="sub">지금 탭이 빈 새 대화(보낸 턴 0 · 화면 비어 있음)면 그 세션. 아니면 상한을 확인하고 새 세션과 탭을 만든다.</span></li>
+      <li><b><code>setSwitching(true)</code>를 동기로 세운다.</b><span class="sub">전환이 끝날 때까지 그 탭의 전송을 막는다(기존 D15).</span></li>
+      <li><b>대상 세션의 첫 <code>session_init</code>을 기다린다.</b><span class="sub">그 전에는 <code>switchTo</code>가 "서버가 복원을 지원하지 않습니다"로 거절한다(C4). 이미 받았으면 건너뛴다.</span></li>
+      <li><b><code>switchTo(id)</code> → <code>replaceScreen(screen)</code> → <code>sendSessionReset()</code> + <code>manualReconnect()</code></b><span class="sub">기존 대화 목록 전환과 같은 호출 순서다. 다음 <code>session_init</code>이 복원을 올린다. 끝나지 않은 턴이 있으면 이어가기 <b>제안</b>이 뜬다(자동 아님 — 목록에서 고른 대화).</span></li>
+      <li><b>실패하면 그 탭에 사유 카드를 넣고 차단을 푼다.</b><span class="sub">세션은 빈 새 대화로 남는다.</span></li>
+    </ol>
+    <h3>이름 바꾸기 · 삭제 · 모두 삭제</h3>
+    <ul class="plain">
+      <li><b>이름 바꾸기</b> — <code>meta.title</code>을 고친다(80자 상한, 기존 <code>TITLE_MAX</code>). 열린 대화는 그 세션의 저장 큐로 쓴다(다른 인스턴스가 쓰면 그 세션의 meta 갱신과 겹친다). 새 메서드 <code>renameConversation(id, title)</code>. 탭 제목도 함께 바뀐다. 갱신 시각이 오르므로 보존 기간도 다시 센다.</li>
+      <li><b>삭제</b> — 관리자가 "이 창에서 열림 · 닫는 중 · 다른 창" 을 먼저 거른 뒤 제어 세션의 <code>deleteConversation(id)</code>를 부른다. 확인은 행 아래 확인 줄이다(webview에는 <code>confirm()</code>이 없다).</li>
+      <li><b>모두 삭제</b>(기존 명령 <code>gtas.deleteTranscripts</code>) — 동작은 지금과 같다(열린 대화의 디스크 기록도 지우고 세션은 메모리로 계속한다). 다만 한 세션의 <code>deleteAll()</code> 뒤에 <strong>나머지 세션의 <code>renewLease()</code>를 곧바로 부른다.</strong> 안 부르면 다른 탭은 최대 30초 동안 지워진 폴더에 쓰려다 거절당한다(C5). 보존 정리(<code>prune</code>)도 제어 세션이 한 번 돌리고 같은 통지를 한다.</li>
+    </ul>
+    <h3>webview ↔ 확장 메시지 (와이어 아님)</h3>
+    <div class="tablewrap"><table>
+      <thead><tr><th>방향</th><th>메시지</th><th>내용</th></tr></thead>
+      <tbody>
+        <tr><td class="k">webview → 확장</td><td><code>new_tab</code></td><td>＋ 새 탭</td></tr>
+        <tr><td class="k">webview → 확장</td><td><code>history_request</code></td><td>목록을 달라(패널을 열 때 · 갱신 통지를 받았을 때)</td></tr>
+        <tr><td class="k">확장 → webview</td><td><code>history_list{items, open, max}</code></td><td>항목: <code>id · title · turns · age · status · why · deletable</code>. <code>status</code>는 <code>here | open | closing | other_window | stored | blocked</code>, <code>running</code>은 따로</td></tr>
+        <tr><td class="k">webview → 확장</td><td><code>history_open{id}</code> · <code>history_rename{id, title}</code> · <code>history_delete{id}</code></td><td>행 동작</td></tr>
+        <tr><td class="k">확장 → webview</td><td><code>history_result{op, id, ok, error}</code></td><td>실패 사유를 패널 아래 한 줄로 보인다</td></tr>
+        <tr><td class="k">확장 → webview</td><td><code>history_changed</code></td><td>대화가 생기거나 닫히거나 지워졌다. 패널이 열려 있으면 다시 요청한다</td></tr>
+        <tr><td class="k">확장 → webview</td><td><code>tab_info{key, cap}</code></td><td>탭 키와 상한 안내. webview는 키를 <code>vscode.setState</code>에 넣는다(§07)</td></tr>
+      </tbody>
+    </table></div>
+    <div class="callout"><p class="ct">버퍼를 거치지 않는다</p><p>이 메시지들은 대화의 일부가 아니다. <code>prompt_history</code>처럼 컨트롤러가 그 webview에 직접 보내고 <code>TranscriptBuffer</code>에 기록하지 않는다. 기록하면 다시 연 탭이 옛 목록을 재생한다. 분류표(<code>transcript-buffer.ts</code>)에 "기록하지 않음"으로 올리고 테스트로 고정한다.</p></div>
+  </section>
+
+  <!-- 07 -->
+  <section id="s7">
+    <span class="kick">07 · Restart</span>
+    <h2>재시작 뒤 탭 되살리기</h2>
+    <pre class="code">workspaceState["gtas.chat.openTabs"] = {
+  v: 1,
+  tabs: [ { key: "&lt;탭 uuid&gt;", conversation: "&lt;대화 id&gt;" | null, detached: false }, … ]
+}</pre>
+    <ul class="plain">
+      <li><b>탭 키</b> — 세션을 만들 때 정한다. webview가 <code>tab_info</code>로 받아 자기 상태에 넣으면 VSCode가 복원한 탭을 넘겨줄 때(<code>deserializeWebviewPanel(panel, state)</code>) 그 키가 돌아온다.</li>
+      <li><b>포인터 칸</b> — 각 세션의 <code>SdkTranscriptSync</code>에 <code>pointer: { get, set }</code>으로 자기 항목의 <code>conversation</code>을 넘긴다. 대화를 만들거나 닫을 때 그 클래스가 스스로 칸을 채우고 비운다.</li>
+      <li><b>기동</b> — 항목마다 세션을 만들고 <code>adopt()</code>로 대화와 화면 사본을 되찾는다. serializer 등록보다 먼저 한다(기존 규칙). 되찾지 못한 항목(다른 창이 쥠 · 닫힌 대화 · 보존 기간 지남)과 <code>detached</code> 항목은 버린다 — 대화는 기록에 남는다. 다만 세션이 하나도 안 남으면 첫 항목(없으면 빈 세션)으로 하나를 만든다(현행: 연결은 언제나 하나 있다).</li>
+      <li><b>연결</b> — 첫 세션(제어)은 기동 때 연결한다. 나머지는 휴면이고 탭이 처음 보일 때 연결한다(M15). 휴면 세션도 잠금을 쥐고 30초마다 갱신한다.</li>
+      <li><b>복원 탭 짝짓기</b> — 키가 맞는 세션에 붙인다. 그 세션이 이미 패널을 가졌으면 늦게 온 탭을 닫는다. 키가 없는 탭(v1.3.0에서 올라온 탭)은 패널 없는 세션이 하나뿐일 때 거기에 붙이고, 아니면 닫는다.</li>
+      <li><b>패널이 없는 세션을 열 때</b> — 아직 넘겨받지 못한 채팅 탭 가운데 제목이 그 세션과 같은 것이 정확히 하나면 닫고 그 자리에 만든다(E18 그대로 — 탭을 하나만 쓰면 언제나 이 경우다). 아니면 그냥 만들고, 겹친 탭은 위 규칙이 나중에 닫는다.</li>
+      <li><b>이관</b> — 새 키가 없고 옛 키 <code>gtas.transcript.activeConversation</code>이 있으면 항목 하나로 옮긴다. 첫 항목의 대화는 옛 키에도 계속 쓴다(구버전 vsix로 되돌려도 그 대화는 이어진다).</li>
+      <li><b>종료</b>(<code>deactivate</code>) — 모든 세션을 병렬로: 복원 대기 중단 → 화면 저장 → 잠금 해제. 예산은 지금처럼 합쳐서 4초다.</li>
+    </ul>
+    <p>재시작으로 끊긴 턴은 자동으로 이어가지 않는다(M5). 탭을 닫은 채 일하던 세션은 재시작하면 턴이 죽고 대화는 기록에 남는다. 다시 열면 이어가기 제안이 뜬다.</p>
+  </section>
+
+  <!-- 08 -->
+  <section id="s8">
+    <span class="kick">08 · Client</span>
+    <h2>클라이언트 설계</h2>
+    <h3>세션 단위와 공유</h3>
+    <div class="tablewrap"><table>
+      <thead><tr><th>세션마다 한 벌 (<code>ChatSession</code>)</th><th>창 전체가 공유</th></tr></thead>
+      <tbody>
+        <tr><td><code>WSClient</code> · <code>ChatController</code>(+<code>TranscriptBuffer</code>) · <code>SdkTranscriptSync</code>(자기 포인터 칸) · <code>ScreenPersister</code> · <code>ToolExecutor</code> · <code>SkillsState</code> · 실행 중 표시 · 이미지 광고 · 프로바이더 메타 · 잠금 갱신 타이머 · 패널(0~1개)</td>
+            <td><code>SdkTranscriptStore</code>(같은 폴더) · <code>CredentialStore</code> · <code>EffectiveSettings</code> · 신원(한 번 조회해 모든 소켓에 싣는다) · <code>OutputChannelLogger</code>(세션 번호를 줄 앞에) · <code>GtasStatusBar</code> · <code>UpdateNotifier</code> · <code>SettingsViewProvider</code> · <code>SkillActions</code>(폴더 감시 하나) · <code>PromptHistory</code>(<b>인스턴스 하나</b> — 따로 만들면 같은 키를 서로 덮는다) · 붙여넣은 이미지 폴더 · <code>ChatGroupLock</code></td></tr>
+      </tbody>
+    </table></div>
+    <h3>모듈</h3>
+    <div class="tablewrap"><table>
+      <thead><tr><th>파일</th><th>변경</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><code>src/session/chat-session.ts</code> 신설</td><td><code>extension.ts</code>의 연결별 배선을 옮긴다: <code>wsClient.on(...)</code> 등록, <code>onConnectionChange</code>, 도구 요청 처리, 세션 기록 배선. 배선 순서 불변식 둘을 그대로 지킨다 — <code>onSessionInit</code>은 webview로 보내기 <b>전</b>, <code>transcriptSync.onConnection(info, running)</code>은 실행 표시를 내리기 <b>전</b></td></tr>
+        <tr><td class="k"><code>src/session/session-manager.ts</code> 신설</td><td>세션 생성·종료(§05) · 상한 · 활성 세션(마지막으로 포커스된 탭) · 제어 세션 · 기록 목록 조립 · 기동 복원 · 종료</td></tr>
+        <tr><td class="k"><code>src/session/open-tabs.ts</code> 신설</td><td><code>openTabs</code> 읽기·쓰기·이관. <code>vscode</code>를 import하지 않는다(node에서 그대로 테스트)</td></tr>
+        <tr><td class="k"><code>extension.ts</code></td><td>공유 객체를 만들고 관리자에 넘긴다. 명령(<code>gtas.stop</code> · <code>gtas.attachToContext</code> · <code>gtas.sendPrompt</code> · <code>gtas.switchApp</code>)은 활성 세션을 향한다</td></tr>
+        <tr><td class="k"><code>providers/chat-panel.ts</code></td><td>패널을 세션마다 관리한다. <code>reveal(session)</code> · 키로 복원 탭 짝짓기 · 제목과 실행 아이콘 · 포커스 추적</td></tr>
+        <tr><td class="k"><code>util/chat-group-lock.ts</code></td><td>그룹 단위로(M17). "같은 그룹은 패널 수명 동안 한 번만 잠근다"는 "그 그룹에 채팅 탭이 있는 동안 한 번만"이 된다</td></tr>
+        <tr><td class="k"><code>providers/status-bar.ts</code></td><td>세션별 상태를 받아 합계를 그린다. 세션이 하나면 문구·클릭 동작이 지금과 같다</td></tr>
+        <tr><td class="k"><code>providers/chat-controller.ts</code></td><td>기록 패널 메시지와 <code>new_tab</code> · <code>tab_info</code> 중계(버퍼 밖). 그 밖은 무변경</td></tr>
+        <tr><td class="k"><code>transcript/sdk-transcript-sync.ts</code></td><td>추가만: <code>renameConversation</code> · <code>canReopen</code> · <code>adopt</code>/<code>switchTo</code> 결과에 <code>title</code>. 기존 메서드의 동작은 건드리지 않는다</td></tr>
+        <tr><td class="k"><code>webview/chat/</code></td><td>헤더 버튼(＋ 새 탭 · 기록), 기록 패널(<code>history.js</code> 신설 + 마크업 + 스타일), 상한 안내 줄, 탭 키 저장</td></tr>
+        <tr><td class="k"><code>features.ts</code> · <code>package.json</code></td><td><code>MULTI_TAB_ENABLED</code> · 명령 <code>gtas.newChatTab</code> · <code>gtas.showOpenChats</code> · <code>gtas.showHistory</code>(단축키 없음) · 설정 기본값 2건(M14) · version 1.4.0(서버 <code>__version__</code>도 같은 번호)</td></tr>
+      </tbody>
+    </table></div>
+    <h3>제어 세션이 맡는 것 (M10)</h3>
+    <ul class="plain">
+      <li><code>settingsProvider.setProvidersFromServer</code> — 제어 세션의 <code>session_init</code>에서는 지금처럼 매번 부른다. 다른 세션의 <code>session_init</code>에서는 프로바이더 메타가 마지막으로 적용한 것과 <b>다를 때만</b> 부른다.</li>
+      <li><code>setSkillsFromServer</code> · <code>setSkillsConnection</code> · <code>setUserSkills</code>(설정 패널의 스킬 상태), 연결 테스트가 쓰는 <code>WSClient</code>.</li>
+      <li>보존 정리 타이머와 <code>deleteAll</code> · <code>deleteConversation</code> · <code>listConversations</code> 호출.</li>
+    </ul>
+    <p>업데이트 알림은 어느 세션의 <code>session_init</code>이든 받는다(같은 버전은 <code>notified</code>가 한 번만 알린다). 리로드 제안을 미루는 조건은 "어느 세션이든 실행 중"이다.</p>
+    <h3>표시 규칙</h3>
+    <ul class="plain">
+      <li><b>탭 제목</b> — 첫 메시지의 첫 줄(스킬로 시작하면 <code>/이름 본문</code>, 기존 제목 규칙을 함수로 꺼내 같이 쓴다). 탭에는 앞 24자까지. 비어 있으면 "새 대화".</li>
+      <li><b>상태바</b> — 세션 1개: 지금과 같다. 2개 이상: 유휴 <code>DeepAssist · 탭 N</code>, 실행 중 <code>⟳ 실행 중 K · 탭 N</code>, 클릭하면 열린 대화 고르기. ⚠는 연결된 세션이 하나도 없을 때.</li>
+      <li><b>토스트·상태 문구</b> — 세션이 둘 이상이면 어느 대화의 것인지 제목을 앞에 붙인다. 출력 채널 로그에는 세션 번호를 붙인다.</li>
+    </ul>
+  </section>
+
+  <!-- 09 -->
+  <section id="s9">
+    <span class="kick">09 · Server</span>
+    <h2>서버 · 와이어 계약 — 변경 없음</h2>
+    <p><code>deepassist/</code>와 <code>protocol.py</code>는 고치지 않는다. 확장이 여는 연결은 서버에게 같은 사번의 연결 여러 개일 뿐이고, 0단계 실측이 그 상태에서 서버 불변식이 유지됨을 확인했다(§11). 구버전 클라와 구버전 서버 조합도 지금과 같다.</p>
+    <div class="callout warn"><p class="ct">운영에서 달라지는 것</p>
+      <p>· <code>/api/health</code>의 <code>load.sessions</code>와 최고값은 <b>연결 수</b>다. 탭이 생기면 사용자 수보다 커진다. 파일럿 규모를 이 값으로 읽는 문서는 구현과 함께 고친다(§15).</p>
+      <p>· 접속 로그는 연결마다 한 줄이다. 한 사람이 탭 5개를 열면 "접속" 5줄이 찍힌다.</p>
+      <p>· 내 스킬 사본(<code>&lt;SESSION_SKILLS_ROOT&gt;/&lt;연결 id&gt;/</code>)은 연결마다 하나다. 사용자 스킬 용량이 탭 수만큼 든다.</p>
+      <p>· 서버 부하의 단위는 실행 중인 턴(CLI 프로세스 하나)이다. 최악은 사용자 수 × 10이다. 서버 쪽 상한은 두지 않는다 — 필요해지면 그때 노브를 설계한다.</p>
+    </div>
+  </section>
+
+  <!-- 10 -->
+  <section id="s10">
+    <span class="kick">10 · Side effects</span>
+    <h2>기존 기능 부작용 검증</h2>
+    <p>판정: <span class="chip ok">실측</span> 0단계 하네스로 재현·확인 · <span class="chip read">코드 대조</span> 현재 코드를 읽어 확인 · <span class="chip todo">구현 후 실측</span> 실제 VSCode에서만 확인할 수 있음 · <span class="chip chg">의도한 변경</span></p>
+    <div class="tablewrap"><table>
+      <thead><tr><th>#</th><th>기존 기능</th><th>다중 탭에서의 위험</th><th>설계의 대응</th><th>판정</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td class="k">서버 세션 격리</td><td>같은 사번의 연결 여러 개가 서로를 퇴거하거나 섞인다</td><td>대응 불필요. 퇴거는 같은 세션 id를 제시할 때만 일어난다</td><td><span class="chip ok">실측</span> P1</td></tr>
+        <tr><td>2</td><td class="k">중지 · 재연결(끊김)</td><td>한 탭의 중지·끊김이 다른 탭의 턴을 건드린다</td><td>서버는 연결 단위. 클라는 세션 단위 실행기(#4)</td><td><span class="chip ok">실측</span> P2</td></tr>
+        <tr><td>3</td><td class="k">재접속 복원 · 퇴거(4409)</td><td>같은 대화를 두 탭이 열면 앞 탭이 4409로 닫힌다</td><td>M12 — 관리자가 열린 대화를 먼저 찾아 탭 전환. 디스크 잠금도 막는다</td><td><span class="chip ok">실측</span> P3 · P4 · C3</td></tr>
+        <tr><td>4</td><td class="k">끊김 때 도구 회수(<code>cancelAll</code>)</td><td>실행기를 공유하면 한 탭의 끊김이 다른 탭의 Bash를 중단한다</td><td>M9 — 실행기를 세션마다</td><td><span class="chip ok">실측</span> C6</td></tr>
+        <tr><td>5</td><td class="k">수정 파일 되돌리기</td><td>실행기를 공유하면 "변경 전"이 섞여, 탭 B의 되돌리기가 탭 A의 수정까지 지운다</td><td>M9. 분리해도 A를 먼저 되돌리면 B의 수정을 덮는다 — 되돌리기 취소로 복구된다. 잠금은 두지 않는다</td><td><span class="chip ok">실측</span> C7</td></tr>
+        <tr><td>6</td><td class="k">재시작 후 이어가기(포인터)</td><td>포인터가 하나면 둘째 탭의 대화가 재시작 때 돌아오지 않는다</td><td>M8 — 탭별 칸. <code>SdkTranscriptSync</code> 무변경</td><td><span class="chip ok">실측</span> C1 · C2</td></tr>
+        <tr><td>7</td><td class="k">창 간 잠금(<code>lease.json</code>)</td><td>같은 프로세스의 탭끼리는 잠금이 듣지 않을 수 있다</td><td>잠금 주인은 동기화 인스턴스마다 다른 uuid라 탭끼리도 배타다. 문구가 "다른 창"이라 관리자가 "열림"으로 바꿔 보인다</td><td><span class="chip ok">실측</span> C2 · C3</td></tr>
+        <tr><td>8</td><td class="k">대화 전환(<code>switchTo</code>)</td><td>새 탭에서 곧바로 부르면 거절된다</td><td>M11 — <code>session_init</code> 뒤에 부른다</td><td><span class="chip ok">실측</span> C4</td></tr>
+        <tr><td>9</td><td class="k">모두 삭제 · 보존 정리</td><td>한 세션이 지우면 다른 탭은 30초 동안 모른 채 저장을 거절당한다</td><td>지운 직후 나머지 세션의 <code>renewLease()</code>를 부른다</td><td><span class="chip ok">실측</span> C5</td></tr>
+        <tr><td>10</td><td class="k">중단된 턴의 자동 이어가기(D17)</td><td>실행 여부를 상태바 하나로 보면 다른 탭의 실행이 이 탭의 "끊김으로 중단"을 잘못 적는다</td><td>실행 표시를 세션마다. 배선 순서(<code>onConnection</code>이 표시를 내리기 전)를 세션 안에서 유지</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>11</td><td class="k">실행 중 추가 지시의 재전송</td><td>탭이 없는 세션에서 확장이 보류분을 새 턴으로 직접 보낸다. 그 사이에 세션을 끝내면 지시를 잃는다</td><td>끝내는 조건을 컨트롤러 처리 뒤에 다시 본다(§05)</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>12</td><td class="k">승인·질문 요청이 오면 채팅 열기</td><td>엉뚱한 탭이 열린다</td><td><code>onNeedSurface</code>가 자기 세션의 탭을 연다</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>13</td><td class="k">설정 패널의 모델 칸</td><td><b>발견.</b> <code>_resetModelsToServerDefaults</code>는 <code>session_init</code>마다 선택지 목록이 없는 프로바이더의 모델 칸을 서버 기본값으로 되돌린다. 새 탭을 열 때마다 직접 입력한 모델이 사라진다</td><td>M10 — 제어 세션의 것만 매번, 나머지는 메타가 달라졌을 때만</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>14</td><td class="k">설정 패널의 연결 테스트 · 스킬 상태</td><td>다른 탭이 끊기면 패널이 "미연결"이 된다</td><td>M10 — 제어 세션의 연결만 본다</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>15</td><td class="k">업데이트 알림 · 리로드 제안</td><td>알림이 탭 수만큼 뜬다. 다른 탭이 일하는 중에 리로드를 제안한다</td><td>같은 버전은 <code>notified</code>가 한 번만. 실행 판정은 "어느 세션이든"</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>16</td><td class="k">상태바</td><td>문구·클릭 동작이 바뀐다</td><td>세션이 하나면 지금과 같다</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>17</td><td class="k">입력 기록 ↑↓</td><td>세션마다 <code>PromptHistory</code>를 만들면 같은 키를 서로 덮는다</td><td>인스턴스 하나를 공유. 다른 탭에서 보낸 지시는 그 탭이 다시 준비될 때 보인다</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>18</td><td class="k">채팅 그룹 잠금</td><td><b>발견.</b> 채팅 탭 하나를 닫으면 <code>settle()</code>이 "그룹에 채팅 탭이 없어질 때"를 기다린다. 같은 그룹에 다른 채팅 탭이 남으면 2초 뒤 "해제 보류" 로그를 남긴다. 추적 패널도 하나뿐이다</td><td>M17 — 그룹 단위로 다시 쓴다</td><td><span class="chip read">코드 대조</span> + <span class="chip todo">구현 후 실측</span></td></tr>
+        <tr><td>19</td><td class="k">파일 여는 위치(<code>fileColumn</code>)</td><td>수정 파일이 채팅 탭을 덮는다</td><td><code>chatTabs()</code> · <code>chatColumns()</code>가 이미 채팅 탭 여러 개를 다룬다. 새 탭을 채팅 그룹에 연다(M18)</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>20</td><td class="k">복원된 탭 중복 방지(E18)</td><td>복원 탭이 여럿이면 어느 것이 어느 세션인지 탭 API로 알 수 없다</td><td>§07 — 키로 짝짓고, 제목이 하나만 맞으면 E18대로, 아니면 늦게 온 탭을 닫는다</td><td><span class="chip todo">구현 후 실측</span></td></tr>
+        <tr><td>21</td><td class="k">탭 재열기 리플레이 · 분할 동치</td><td>리플레이가 다른 대화의 사본을 재생한다</td><td>버퍼가 세션마다. 컨트롤러와 webview의 리플레이 경로는 무변경</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>22</td><td class="k">이미지 첨부</td><td>다른 탭의 끊김이 이 탭의 광고를 내린다</td><td>광고·모델 판정·칩 이름을 세션마다. 저장 폴더는 공유(uuid 파일명)</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>23</td><td class="k">내 스킬 동기화</td><td>서버 사본이 연결마다라 한 세션만 올리면 다른 탭에서 <code>mine:*</code>가 없다</td><td><code>SkillsState</code>를 세션마다. 폴더 감시는 하나가 모든 세션의 <code>syncNow()</code>를 부른다</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>24</td><td class="k">신원 헤더 · 접속 로그</td><td>조회가 탭 수만큼 돈다</td><td>한 번 조회해 모든 소켓에 싣는다. 로그는 연결마다 한 줄(§09)</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>25</td><td class="k">keepalive · 확장 호스트 정체</td><td>확장 호스트가 막히면 모든 탭의 연결이 함께 끊기고 모든 턴이 취소된다</td><td>새 위험이 아니라 영향 범위가 커진다. "동기 spawn 금지"를 그대로 지킨다. 탭 10개의 도구가 한 호스트에서 돈다 — 실측 대상</td><td><span class="chip todo">구현 후 실측</span></td></tr>
+        <tr><td>26</td><td class="k">탭을 닫아도 대화가 남는다</td><td>탭을 닫으면 세션이 끝나 "닫았다 열면 그대로"가 깨진다</td><td>M4 — 마지막 세션과 다시 열 수 없는 대화는 현행 유지. 그 밖은 기록에서 다시 연다</td><td><span class="chip chg">의도한 변경</span> + 보호 규칙</td></tr>
+        <tr><td>27</td><td class="k">보존 3일 · 새로고침 즉시 삭제</td><td>디스크 사용이 늘고, 새로고침한 대화가 PC에 남는다</td><td>M14. 총량 500MB 상한 유지. 설정으로 종전 값 선택 가능. 릴리스 노트에 적는다</td><td><span class="chip chg">의도한 변경</span></td></tr>
+        <tr><td>28</td><td class="k">확장 종료(<code>deactivate</code> 4초)</td><td>세션 10개의 화면 저장이 예산을 넘는다</td><td>병렬로 돌리고 한 예산. 못 쓴 화면 사본은 15초 전 판이 남는다(스로틀 저장)</td><td><span class="chip todo">구현 후 실측</span></td></tr>
+        <tr><td>29</td><td class="k">webview 메모리</td><td><code>retainContextWhenHidden</code> 패널 10개</td><td>상한 10. 수치는 재 보고 정한다</td><td><span class="chip todo">구현 후 실측</span></td></tr>
+        <tr><td>30</td><td class="k">구버전 서버 · 구버전 클라</td><td>호환이 깨진다</td><td>와이어 무변경. 서버가 기록 동기화·복원을 광고하지 않으면 탭 닫기는 현행(세션 유지)이고 기록에는 "이어갈 수 없음"이 뜬다</td><td><span class="chip read">코드 대조</span></td></tr>
+      </tbody>
+    </table></div>
+    <div class="callout"><p class="ct">결론</p><p>서버와 프로토콜에는 부작용이 없다(실측). 클라에서 실제로 깨지는 지점은 다섯(#4 · #5 · #6 · #13 · #18)이고 모두 설계에 대응이 들어 있다. 사용자가 느끼는 동작 변화는 둘이다: 탭을 닫으면 대화가 기록으로 간다(#26, 탭이 둘 이상일 때만), 대화가 30일 남는다(#27). 플래그를 끄면 둘 다 종전대로다. 실제 VSCode에서만 확인할 수 있는 것 다섯(#18 · #20 · #25 · #28 · #29)은 구현 뒤 §13의 점검으로 남긴다.</p></div>
+  </section>
+
+  <!-- 11 -->
+  <section id="s11">
+    <span class="kick">11 · Phase 0</span>
+    <h2>0단계 실측 기록 (2026-11-26)</h2>
+    <h3>서버 — <code>tools/harness/multi_tab_phase0.py</code> · 35/35 PASS</h3>
+    <p class="muted">실제 서버(v1.3.0) · 실제 SDK 0.2.174 + 번들 CLI 2.1.310 · 가짜 LLM. 모든 가짜 클라에 같은 사번을 준다. 2회 실행해 두 번 모두 35/35였고 수치는 두 실행의 범위다. 노브는 <code>.env.sample</code> 값이다(하네스가 명시) — 배포 서버의 <code>.env</code>는 다를 수 있다.</p>
+    <div class="tablewrap"><table>
+      <thead><tr><th>시나리오</th><th>확인한 것</th><th>결과</th></tr></thead>
+      <tbody>
+        <tr><td class="k">P1 동시</td><td>사번 하나 · 탭 10개 × 2턴(턴마다 위임 2회)</td><td>20/20턴 완료 · 벽시계 6.2초 · 탭 간 텍스트 섞임 0 · 세션 id 10개 모두 다름 · 오류 프레임 0 · 닫힌 연결 0 · 부하 중 앱 ping p95 19~23ms(최대 45ms)</td></tr>
+        <tr><td class="k">P2 격리</td><td>탭 10개가 긴 턴을 도는 중 탭 0 끊김 · 탭 1 중지</td><td>중지한 탭은 1ms 만에 <code>agent_complete</code>, 다음 턴 정상. 나머지 8개는 끝까지 완료 · <code>tool_cancel</code> 0 · <code>stopped</code> 표시 0</td></tr>
+        <tr><td class="k">P3 다시 열기</td><td>대화 A를 끝내고 연결을 닫은 뒤, 다른 탭 C가 도는 중에 새 연결 B가 A를 복원</td><td>A를 닫으면 서버 기록 회수됨 · B 복원 성공(188,780바이트) · 같은 세션 id로 다음 턴 완료 · C는 영향 없이 완료</td></tr>
+        <tr><td class="k">P4 음성 대조</td><td>B가 쥔 대화를 또 다른 연결 D가 복원</td><td>B가 close 4409로 닫힘(M12가 필요한 이유). 무관한 C는 살아 있음</td></tr>
+        <tr><td class="k">정리 · 로그</td><td>시나리오마다 정리 뒤 상태, 서버 로그</td><td>health load 0 · CLI 자식 0 · 세션 기록 0 · Traceback 0 · 루프 지연 경고 0 · WARNING 0</td></tr>
+      </tbody>
+    </table></div>
+    <h3>클라 — <code>tools/harness/multi_tab_phase0_client.test.js</code> · 7/7 PASS</h3>
+    <p class="muted">실물 <code>SdkTranscriptStore</code> · <code>SdkTranscriptSync</code> · <code>ToolExecutor</code>를 한 프로세스에 여러 벌 올린다. C1 · C6 · C7의 앞부분은 "공유하면 깨진다"를 재현하는 음성 대조다.</p>
+    <div class="tablewrap"><table>
+      <thead><tr><th>#</th><th>확인한 것</th></tr></thead>
+      <tbody>
+        <tr><td class="k">C1</td><td>지금 배선(포인터 하나)으로 탭 둘을 띄우면 포인터는 먼저 쥔 탭의 것으로 남고, 재시작 때 둘째 탭은 되찾을 것이 없다</td></tr>
+        <tr><td class="k">C2</td><td>탭마다 포인터 칸을 주면 <code>SdkTranscriptSync</code>를 고치지 않고 둘 다 되찾고 각자 자기 세션 id로 복원을 올린다. 잠금 주인은 같은 pid 안에서도 서로 다르다</td></tr>
+        <tr><td class="k">C3</td><td>열려 있는 대화는 같은 창의 다른 탭이 <code>switchTo</code>도 <code>deleteConversation</code>도 못 한다. 사유 문구는 "다른 창에서 쓰고 있습니다"</td></tr>
+        <tr><td class="k">C4</td><td><code>waitForCommit</code> → <code>onRefresh('keep')</code>로 닫으면 <code>closed</code>/<code>archived</code> · 잠금 해제 · 칸 비움 · 제목 유지. 새 탭은 <code>session_init</code> 전에는 <code>switchTo</code>가 거절되고, 뒤에는 성공해 재연결에서 복원을 올리며 턴 번호가 이어진다</td></tr>
+        <tr><td class="k">C5</td><td>한 탭의 <code>deleteAll()</code>은 다른 탭의 대화 폴더도 지운다. 그 탭은 조각 저장을 <code>ok:false</code>로 답하다가 <code>renewLease()</code>에서 디스크 연결을 끊는다(카드 없음)</td></tr>
+        <tr><td class="k">C6</td><td>실행기 공유: 탭 B의 <code>cancelAll()</code>이 탭 A의 Bash를 중단("서버가 요청을 취소해 명령을 중단했습니다"). 분리: 탭 A의 Bash는 끝까지 돈다</td></tr>
+        <tr><td class="k">C7</td><td>실행기 공유: 탭 B의 "변경 전"이 탭 A의 수정 이전이라 B만 되돌려도 A의 수정이 사라진다. 분리: B를 되돌리면 A의 수정이 남는다</td></tr>
+      </tbody>
+    </table></div>
+    <h3>기준선</h3>
+    <p>설계 시점의 클라 <code>npm test</code>는 652건 중 651건 통과다. 실패 1건은 root로 돌릴 때만 실패하는 기존 항목(<code>test/sdk-transcript-sync.test.js</code>의 쓰기 실패 테스트 — <code>deepassist-vscode/CLAUDE.md</code> "하네스의 함정")이다. 1단계의 통과 기준은 이 숫자가 그대로인 것이다.</p>
+    <pre class="code">python tools/harness/multi_tab_phase0.py --tabs 10 --turns 2
+cd deepassist-vscode &amp;&amp; node --test ../tools/harness/multi_tab_phase0_client.test.js</pre>
+  </section>
+
+  <!-- 12 -->
+  <section id="s12">
+    <span class="kick">12 · Rollout</span>
+    <h2>단계별 도입 · 수정량</h2>
+    <ol class="steps">
+      <li><b>0단계 — 실측.</b> 완료(§11).</li>
+      <li><b>1단계 — 동작을 바꾸지 않는 리팩터.</b><span class="sub"><code>ChatSession</code> · <code>SessionManager</code>를 만들고 세션 하나로 돈다. 플래그 꺼짐. 통과 기준: <code>npm test</code> 기준선 그대로 · <code>check-types</code> · 실제 VSCode에서 턴 · 중지 · 재연결 · 탭 재열기 · 재시작 뒤 이어가기가 v1.3.0과 같다. 회귀 위험이 가장 큰 단계라 따로 내보낸다.</span></li>
+      <li><b>2단계 — 탭 여러 개.</b><span class="sub">＋ 새 탭 · 상한 · 활성 세션 · 탭 제목과 실행 아이콘 · 상태바 합계 · 열린 대화 고르기 · 그룹 잠금(M17) · 탭 닫기 수명(§05).</span></li>
+      <li><b>3단계 — 기록 패널.</b><span class="sub">목록 · 검색 · 필터 · 다시 열기 · 이름 바꾸기 · 삭제 · 기본값 2건(M14).</span></li>
+      <li><b>4단계 — 재시작.</b><span class="sub"><code>openTabs</code> · 이관 · 휴면 · 복원 탭 짝짓기.</span></li>
+      <li><b>5단계 — 실제 VSCode 점검(§13) 뒤 플래그를 켜고 v1.4.0을 게시한다.</b><span class="sub">게시는 그 서버 사용자 전원에게 업데이트 알림을 보낸다.</span></li>
+    </ol>
+    <div class="tablewrap"><table>
+      <thead><tr><th>영역</th><th>내용</th><th>규모(어림)</th></tr></thead>
+      <tbody>
+        <tr><td class="k">세션 단위 분리</td><td><code>chat-session.ts</code> · <code>session-manager.ts</code> · <code>open-tabs.ts</code> 신설, <code>extension.ts</code> 배선 이동</td><td class="num">신규 ~750 · 이동 ~400</td></tr>
+        <tr><td class="k">패널 · 그룹 잠금</td><td><code>chat-panel.ts</code> 다중 패널 · <code>chat-group-lock.ts</code> 그룹 단위</td><td class="num">~350</td></tr>
+        <tr><td class="k">기록 패널</td><td><code>webview/chat/history.js</code> · 마크업 · 스타일 · 컨트롤러 중계</td><td class="num">~450</td></tr>
+        <tr><td class="k">세션 기록</td><td><code>renameConversation</code> · <code>canReopen</code> · 결과에 <code>title</code></td><td class="num">~80</td></tr>
+        <tr><td class="k">상태바 · 명령 · 설정</td><td>합계 · 열린 대화 고르기 · 명령 3개 · 기본값 2건 · 플래그</td><td class="num">~200</td></tr>
+        <tr><td class="k">테스트</td><td>§13</td><td class="num">~1,100</td></tr>
+        <tr><td class="k">서버</td><td><code>__version__</code>만 같은 번호로</td><td class="num">1줄</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted">제품 코드 약 2,200줄(그중 약 400줄은 옮기기), 테스트 약 1,100줄. 파일 구조를 보고 어림한 값이다.</p>
+  </section>
+
+  <!-- 13 -->
+  <section id="s13">
+    <span class="kick">13 · Verification</span>
+    <h2>테스트 · 실제 VSCode 점검</h2>
+    <p>테스트는 모두 음성 대조를 거친다: 해당 방어를 뺀 코드에서 실패하는 것을 확인한 뒤에 통과를 인정한다.</p>
+    <div class="tablewrap"><table>
+      <thead><tr><th>테스트(신설)</th><th>고정하는 것</th></tr></thead>
+      <tbody>
+        <tr><td class="k"><code>test/session-manager.test.js</code></td><td>상한 10(11번째 거절) · 같은 대화는 탭 전환 · 끝내는 조건의 각 항(마지막 세션 · 다시 열 수 없는 대화 · 실행 중 · 보류한 추가 지시 · 복원 중) · 끝내는 절차의 순서 · 제어 세션 승계 · <code>deleteAll</code> 뒤 통지</td></tr>
+        <tr><td class="k"><code>test/chat-session-isolation.test.js</code></td><td>실물 컨트롤러·동기화·실행기 두 벌: 한 세션의 끊김이 다른 세션의 실행 중 도구·실행 표시·버퍼를 건드리지 않는다 · <code>onConnection</code>이 자기 세션의 실행 여부로 "끊김으로 중단"을 적는다</td></tr>
+        <tr><td class="k"><code>test/open-tabs.test.js</code></td><td>형식 검사 · 옛 키 이관 · 옛 키 동시 기록 · 손상된 값은 빈 목록</td></tr>
+        <tr><td class="k"><code>test/chat-history-panel.test.js</code></td><td>실제 <code>index.html</code>을 jsdom에 띄워: 묶음 · 검색 · 필터 · 상태별 삭제 가능 여부 · 확인 줄 · 이름 편집(Enter/Esc/IME 조합 중 Enter 무시) · <code>history_changed</code> 재요청</td></tr>
+        <tr><td class="k"><code>test/transcript-buffer.test.js</code> 추가</td><td>기록 패널 메시지와 <code>tab_info</code>는 버퍼에 남지 않는다(다시 연 탭에 재생되지 않는다)</td></tr>
+        <tr><td class="k"><code>test/chat-surface.test.js</code> · <code>chat-group-lock.test.js</code> 개정</td><td>패널 여러 개 · 키 짝짓기 · 늦게 온 탭 닫기 · 그룹에 채팅 탭이 남으면 잠금 유지, 마지막이 떠나면 해제</td></tr>
+        <tr><td class="k"><code>test/multi-tab-flag.test.js</code></td><td>플래그가 꺼지면 버튼이 숨고 상한이 1이며 탭 닫기가 현행이다</td></tr>
+        <tr><td class="k"><code>test/settings-render.test.js</code> 추가</td><td>제어 세션이 아닌 세션의 <code>session_init</code>은 직접 입력한 모델 칸을 되돌리지 않는다</td></tr>
+      </tbody>
+    </table></div>
+    <h3>실제 VSCode에서 확인할 것 (일반 실행 — <code>--extensionTestsPath</code>로는 재시작을 판별할 수 없다)</h3>
+    <ol class="plain">
+      <li>탭 3개에서 동시에 턴을 돌린다. 한 탭을 중지하고, 한 탭에서 "재연결"을 누른다. 나머지 탭의 도구 카드·상태 줄·답변이 그대로인가.</li>
+      <li>실행 중인 탭을 닫는다. 상태바에 남는가, 끝나면 기록으로 가는가, 기록에서 다시 열면 화면과 맥락이 돌아오는가.</li>
+      <li>탭이 하나일 때 닫았다 연다. v1.3.0처럼 같은 대화가 그대로인가.</li>
+      <li>탭 3개(하나는 다른 탭 뒤에 가려 둠)로 VSCode를 닫았다 연다. 탭 수가 늘지 않는가, 가려 둔 탭을 누르면 자기 대화가 뜨는가(#20).</li>
+      <li>채팅 탭 2개가 한 그룹에 있을 때 하나를 닫는다. 그룹이 잠긴 채인가. 마지막을 닫으면 풀리는가. 탭 하나를 다른 그룹으로 끌어 옮긴 경우도(#18).</li>
+      <li>탭 10개에서 Grep·Glob이 도는 턴을 동시에 돌린다. 연결이 끊기지 않는가, 타이핑이 밀리지 않는가(#25). 확장 호스트와 webview의 메모리(#29).</li>
+      <li>턴 도중 창을 닫는다. 4초 안에 끝나는가, 다시 열면 화면 사본이 있는가(#28).</li>
+      <li>Windows · Remote-SSH에서 2~5번. 잠금은 하드 링크에 기댄다.</li>
+    </ol>
+  </section>
+
+  <!-- 14 -->
+  <section id="s14">
+    <span class="kick">14 · Risks</span>
+    <h2>리스크 · 미결</h2>
+    <div class="tablewrap"><table>
+      <thead><tr><th>리스크</th><th>완화</th></tr></thead>
+      <tbody>
+        <tr><td>1단계 리팩터가 <code>extension.ts</code>의 배선 순서를 흐트러뜨린다(단위 테스트가 덮지 않는 두 곳)</td><td>세션 격리 테스트로 순서를 고정하고, 플래그를 끈 채 따로 내보내 v1.3.0과 대조한다</td></tr>
+        <tr><td>복원된 탭과 세션의 짝이 어긋나 탭이 겹치거나 엉뚱한 대화가 뜬다</td><td>키가 맞을 때만 붙인다. 모르는 탭은 닫는다. 실제 VSCode 점검 4번</td></tr>
+        <tr><td>동시 실행이 늘어 서버 부하가 는다</td><td>클라 상한 10. health의 <code>turns_peak</code>와 루프 지연 경고로 지켜본다. 넘치면 상한을 낮추거나 서버 노브를 설계한다</td></tr>
+        <tr><td>보존 30일로 디스크가 찬다</td><td>총량 500MB 상한(오래된 닫힌 대화부터 삭제) 유지</td></tr>
+        <tr><td>사용자가 탭을 닫으면 대화가 사라졌다고 느낀다</td><td>닫는 순간 상태 표시줄에 "대화를 기록에 보관했습니다"를 잠깐 보인다. 릴리스 노트</td></tr>
+      </tbody>
+    </table></div>
+    <h3>미결</h3>
+    <ul class="plain">
+      <li>탭에 보일 제목 길이(24자)와 실행 아이콘의 모양 — 구현 때 실제 탭 폭에서 정한다.</li>
+      <li>다른 창이 쓰는 대화의 "여기서 열기"(M13) — 잠금 강제 이전의 설계가 필요하다.</li>
+      <li>내 스킬 폴더 읽기를 세션끼리 공유할지 — 지금 안은 세션마다 읽는다. 스킬이 많아 느리면 그때 합친다.</li>
+    </ul>
+  </section>
+
+  <!-- 15 -->
+  <section id="s15">
+    <span class="kick">15 · Ripple</span>
+    <h2>확산(ripple) — 구현 커밋에서 함께 고칠 곳</h2>
+    <ul class="plain">
+      <li><b>ADR 신설</b> — "다중 대화 탭: 탭마다 연결 하나". <a href="chat-surface-placement.html">chat-surface-placement.html</a>의 E1 · E18에 <code>대체됨</code>과 이 문서 링크.</li>
+      <li><b><code>deepassist-vscode/CLAUDE.md</code></b> — "채팅 표면은 하나"를 "세션마다 하나"로. 새 불변식: 실행기·실행 표시는 세션 단위 · 끝내는 절차의 순서 · 제어 세션 · 기록 패널 메시지는 버퍼 밖 · <code>PromptHistory</code>는 인스턴스 하나.</li>
+      <li><b>루트 <code>CLAUDE.md</code> 확산 표</b> — 행 추가: "대화 탭 상한 · 열린 탭 목록(<code>gtas.chat.openTabs</code>) · 플래그". "세션 기록의 클라 보존" 행에 탭별 포인터 칸.</li>
+      <li><b><a href="client-owned-transcript.html">client-owned-transcript.html</a></b> — 포인터가 탭별 칸이 된 것, 보존 기본값, Phase 4 목록 UI가 기록 패널로 바뀐 것.</li>
+      <li><b>운영 문서</b> — health <code>load.sessions</code>는 연결 수(§09).</li>
+      <li><b><code>memory/onboarding.html</code></b> — 구조 그림과 모듈 표(§11 규칙대로 갱신).</li>
+      <li><b>version</b> — <code>package.json</code>과 서버 <code>deepassist/__init__.py</code>를 같은 번호로(<code>tests/test_version_alignment.py</code>).</li>
+    </ul>
+  </section>
+
+  <footer>
+    docs/design/multi-session-tabs.html · 초판 2026-11-26 · Claude Code 정책 출처: code.claude.com/docs (vs-code · sessions · settings, 2026-11-26 확인)
+  </footer>
+</div>
+
+<script>
+(function () {
+  var now = Date.now(), M = 60000, H = 60 * M, D = 24 * H;
+  var items = [
+    { id: 'a', title: '로그인 토큰 만료 버그 수정', turns: 6, t: now - 2 * M, st: 'here', run: true },
+    { id: 'b', title: 'README 설치 절 정리', turns: 3, t: now - 5 * M, st: 'open', run: false },
+    { id: 'c', title: 'CSV 내보내기 성능 개선', turns: 12, t: now - 3 * H, st: 'stored', run: false },
+    { id: 'd', title: 'pytest 픽스처 정리', turns: 8, t: now - 26 * H, st: 'other', run: false },
+    { id: 'e', title: 'Windows 경로 CRLF 문제', turns: 15, t: now - 3 * D, st: 'blocked', why: '서버가 복원을 끔', run: false },
+    { id: 'f', title: '/code-review src/api', turns: 4, t: now - 9 * D, st: 'stored', run: false }
+  ];
+  var filter = 'all', q = '', confirming = '', renaming = '';
+  var list = document.getElementById('hlist'), toast = document.getElementById('htoast');
+  if (!list) return;
+  function ago(t) {
+    var m = Math.max(0, Math.round((now - t) / M));
+    return m < 1 ? '방금' : m < 60 ? m + '분 전' : m < 1440 ? Math.round(m / 60) + '시간 전' : Math.round(m / 1440) + '일 전';
+  }
+  function group(t) { var d = now - t; return d < D ? '오늘' : d < 2 * D ? '어제' : d < 7 * D ? '지난 7일' : '이전'; }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function render() {
+    var shown = items.filter(function (it) {
+      if (filter === 'open' && it.st !== 'here' && it.st !== 'open') return false;
+      if (filter === 'run' && !it.run) return false;
+      return !q || it.title.toLowerCase().indexOf(q.toLowerCase()) >= 0;
+    });
+    if (!shown.length) { list.innerHTML = '<div class="toast">조건에 맞는 대화가 없습니다.</div>'; return; }
+    var html = '', last = '';
+    shown.forEach(function (it) {
+      var g = group(it.t);
+      if (g !== last) { html += '<div class="glabel">' + g + '</div>'; last = g; }
+      var tags = '';
+      if (it.st === 'here') tags += '<span class="st here">이 탭</span>';
+      if (it.st === 'open') tags += '<span class="st here">열림</span>';
+      if (it.st === 'other') tags += '<span class="st warn">다른 창에서 쓰는 중</span>';
+      if (it.run) tags += '<span class="st run">실행 중</span>';
+      if (it.st === 'blocked') tags += '<span class="st">이어갈 수 없음 — ' + esc(it.why) + '</span>';
+      var locked = it.st === 'here' || it.st === 'open' || it.st === 'other';
+      var why = it.st === 'other' ? '다른 창에서 쓰는 중입니다' : '탭을 닫은 뒤 지울 수 있습니다';
+      var title = renaming === it.id
+        ? '<input class="rin" id="rn-' + it.id + '" value="' + esc(it.title) + '" aria-label="새 이름">'
+        : esc(it.title);
+      html += '<div class="row" data-id="' + it.id + '"><div style="min-width:0"><div class="ttl">' + title + '</div>'
+        + '<div class="sub"><span>' + it.turns + '턴</span><span>' + ago(it.t) + '</span>' + tags + '</div></div>'
+        + '<div class="acts"><button class="ibtn" type="button" data-act="rename"' + (it.st === 'other' ? ' disabled' : '') + '>이름</button>'
+        + '<button class="ibtn" type="button" data-act="del" title="' + (locked ? why : '삭제') + '"' + (locked ? ' disabled' : '') + '>삭제</button></div>';
+      if (confirming === it.id) {
+        html += '<div class="confirm" role="alertdialog" aria-label="삭제 확인"><span>"' + esc(it.title) + '" 대화를 이 PC에서 지울까요? 되돌릴 수 없습니다.</span>'
+          + '<span><button class="btn danger" type="button" data-act="yes">삭제</button> <button class="btn" type="button" data-act="no">취소</button></span></div>';
+      }
+      html += '</div>';
+    });
+    list.innerHTML = html;
+    var inp = renaming && document.getElementById('rn-' + renaming);
+    if (inp) { inp.focus(); inp.select(); }
+  }
+  function commit(id, v) {
+    v = (v || '').trim().slice(0, 80);
+    items.forEach(function (it) { if (it.id === id && v) it.title = v; });
+    renaming = ''; toast.textContent = v ? '이름을 바꿨습니다' : ''; render();
+  }
+  list.addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    var row = b.closest('.row'), id = row && row.getAttribute('data-id'), act = b.getAttribute('data-act');
+    if (act === 'del') { confirming = id; renaming = ''; toast.textContent = ''; render(); }
+    else if (act === 'no') { confirming = ''; render(); }
+    else if (act === 'yes') {
+      var gone = items.filter(function (it) { return it.id === id; })[0];
+      items = items.filter(function (it) { return it.id !== id; });
+      confirming = ''; toast.textContent = gone ? '"' + gone.title + '" 대화를 지웠습니다' : ''; render();
+    } else if (act === 'rename') { renaming = id; confirming = ''; render(); }
+  });
+  list.addEventListener('keydown', function (e) {
+    if (e.target.tagName !== 'INPUT' || e.isComposing) return;
+    var id = e.target.id.replace('rn-', '');
+    if (e.key === 'Enter') commit(id, e.target.value);
+    if (e.key === 'Escape') { renaming = ''; render(); }
+  });
+  list.addEventListener('focusout', function (e) { if (e.target.tagName === 'INPUT' && renaming) commit(renaming, e.target.value); });
+  document.getElementById('hq').addEventListener('input', function (e) { q = e.target.value; confirming = ''; render(); });
+  Array.prototype.forEach.call(document.querySelectorAll('.fchip'), function (c) {
+    c.addEventListener('click', function () {
+      filter = c.getAttribute('data-f');
+      Array.prototype.forEach.call(document.querySelectorAll('.fchip'), function (o) { o.setAttribute('aria-pressed', o === c ? 'true' : 'false'); });
+      confirming = ''; render();
+    });
+  });
+  render();
+})();
+</script>
+<!-- ARTIFACT-BODY-END -->
+</body>
+</html>
