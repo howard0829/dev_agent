@@ -27,6 +27,10 @@
        S1   한 대화에서 비전 모델 → text-only → 비전 모델 — 2턴은 기록의 이미지로 400(설계 Q3)이 오류로 도달 · 3턴에서 이어진다
        S2   동시 6클라(비전 3 · text-only 3) — 세션 간 모델 판정이 섞이지 않는다
        S3   이미지 턴 도중 추가 지시(user_steer) — 전달되고 이미지 결과는 그대로
+    W  VISION_MODELS='["*"]' · 가짜 클라가 os=windows · Windows 모양 경로(드라이브 문자 · 백슬래시 · 한글 · 공백 — `WIN_PASTED` · `WIN_PHOTO`)
+       W1   서버가 위임한 file_path가 슬래시 표기의 Windows 경로 그대로 · 이미지 · 숫자
+       W2   두 장 병렬 · W3 서버 스풀 재참조 · W4 서브에이전트 — 서버가 Windows 경로를 스풀로 오인하지 않는다
+       (Windows 자체는 재지 않는다 — `docs/ops/image-input-windows-test.html`)
 
 가짜 업스트림의 사용량은 base64를 세지 않고 이미지 한 장을 1,500토큰으로 센다(`E2EVision._stream` — 바이트/4로 세면 CLI가 자동
 압축해 기록의 이미지가 사라진다). `E2E_DUMP_DIR`를 주면 업스트림 요청 본문을 모두 남긴다.
@@ -57,7 +61,7 @@ import server_stability as ss  # noqa: E402
 
 CLIENT = Path(__file__).resolve().parent / "image_e2e_client.js"
 _MODE = re.compile(r"\[\[E2E mode=(\w+)\]\]")
-_SUBP = re.compile(r"\[\[SUB file=(\S+?)\]\]")
+_SUBP = re.compile(r"\[\[SUB file=(.+?)\]\]")
 _SOURCE = re.compile(r"\[Image: source: ([^\]]+)\]")
 _ATTACHED = re.compile(r"## 첨부된 파일/폴더[^\n]*\n(?:[^\n]*\n)*?- (\S[^\n]*)")
 
@@ -210,10 +214,11 @@ class E2EVision(ip.FakeVision):
 
 def run_client(server: ss.Server, workspace: Path, prompt: str, attached: list[str], model: str = ip.MODEL,
                emp: str = "E2E01", paste: dict | None = None, timeout: float = 180, turns: list[dict] | None = None,
-               steer: dict | None = None) -> dict:
-    """`turns`를 주면 한 연결(= 한 대화)에서 차례로 보낸다 — 각 원소 {prompt, attached, model}."""
+               steer: dict | None = None, client: dict | None = None) -> dict:
+    """`turns`를 주면 한 연결(= 한 대화)에서 차례로 보낸다 — 각 원소 {prompt, attached, model}.
+    `client`는 가짜 클라에 그대로 넘긴다 — 시나리오 W의 `os` · `workspace_label` · `path_map`."""
     arg = {"url": server.url, "workspace": str(workspace), "prompt": prompt, "attached_paths": attached, "model": model,
-           "emp": emp, "timeout": timeout}
+           "emp": emp, "timeout": timeout, **(client or {})}
     if paste:
         arg["paste"] = paste
     if turns:
@@ -430,6 +435,63 @@ def scenarios_paste(env: Env, ws: Path, files: dict, rep: ss.Report, tmp: Path):
     rep.check("A", "P1 첨부 경로로 모델이 숫자를 읽었다(9)", _num(r) == "9", r["text"][:120])
 
 
+WIN_USER = "C:\\Users\\홍 길동"
+WIN_PASTED_DIR = WIN_USER + "\\AppData\\Roaming\\Code\\User\\globalStorage\\gtas.deepassist\\pasted-images"
+WIN_PASTED = WIN_PASTED_DIR + "\\b7e2c1d0-4f3a-4b2e-9c1d-0e5f6a7b8c9d.png"
+WIN_WORK = "D:\\work\\new folder"
+WIN_PHOTO = WIN_WORK + "\\photo.jpg"
+
+
+def scenarios_windows(env: Env, ws: Path, files: dict, rep: ss.Report, tmp: Path, want):
+    """W — Windows 클라가 보내는 경로 **문자열**을 실제 서버 · SDK · CLI가 어떻게 넘기는가. 서버는 Linux에서 돈다.
+
+    가짜 클라가 `os=windows`로 붙고 Windows 모양 경로(드라이브 문자 · 백슬래시 · 한글 · 공백 · JSON 이스케이프와 겹치는
+    `\\b`(uuid 첫 글자) · `\\n`(`new folder`))를 첨부로 보낸다. 서버가 위임한 `file_path`는 가짜 클라가 로컬 파일로 바꿔 실제
+    확장 `ToolExecutor`로 읽는다(`image_e2e_client.js` `path_map`). 판정은 **서버가 넘긴 문자열**과 모델이 받은 이미지다.
+    ⚠ 이것은 Windows가 아니다 — Windows의 `path`·`fs` · 클립보드 · VSCode는 재지 않는다(`docs/ops/image-input-windows-test.html`).
+    ⚠ 가짜 모델은 프롬프트의 경로를 그대로 쓴다 — 실제 LLM이 경로를 JSON에 옮겨 적는 정확도는 재지 않는다.
+    """
+    s = env.server
+    sc = "W"
+    local_pasted = tmp / "win-pasted"
+    local_work = tmp / "win-work"
+    local_pasted.mkdir(exist_ok=True)
+    local_work.mkdir(exist_ok=True)
+    (local_pasted / WIN_PASTED.rsplit("\\", 1)[1]).write_bytes(files["shot.png"].read_bytes())
+    (local_work / "photo.jpg").write_bytes(files["photo.jpg"].read_bytes())
+    client = {"os": "windows", "workspace_label": WIN_WORK,
+              "path_map": [[WIN_PASTED_DIR, str(local_pasted)], [WIN_WORK, str(local_work)]]}
+    slash = lambda p: p.replace("\\", "/")  # noqa: E731
+    if want("W1"):
+        r = run_client(s, ws, "붙여넣은 이미지의 숫자 [[E2E mode=read]]", [WIN_PASTED], emp="E2E50", client=client)
+        t = r["tools"][0] if r["tools"] else {}
+        rep.check(sc, "W1 광고를 받았다(os=windows 연결)", bool(r["init"].get("image_support")), "")
+        rep.check(sc, "W1 서버가 위임한 file_path = 슬래시 표기의 Windows 경로 그대로(드라이브 · 한글 · 공백 · /b… 보존)",
+                  t.get("file") == slash(WIN_PASTED), json.dumps(t.get("file"), ensure_ascii=False))
+        rep.check(sc, "W1 확장 Read가 이미지 결과 · 모델이 숫자(5)를 읽었다 · 오류 없음",
+                  bool(t.get("image")) and _num(r) == "5" and r["done"] and not r["errors"], r["text"][:120])
+    if want("W2"):
+        r = run_client(s, ws, "두 이미지 [[E2E mode=multi]]", [WIN_PASTED, WIN_PHOTO], emp="E2E51", client=client)
+        got = sorted(t.get("file") or "" for t in r["tools"])
+        rep.check(sc, "W2 한 턴 두 장(붙여넣기 저장소 + D:\\work\\new folder\\photo.jpg) — 두 경로 모두 그대로 위임 · 숫자 5,9",
+                  got == sorted([slash(WIN_PASTED), slash(WIN_PHOTO)]) and "숫자들: 5,9" in r["text"] and not r["errors"],
+                  json.dumps({"files": got, "text": r["text"][:80]}, ensure_ascii=False))
+    if want("W3"):
+        r = run_client(s, ws, "다시 확인 [[E2E mode=reread]]", [WIN_PASTED], emp="E2E52", client=client)
+        rep.check(sc, "W3 [Image: source: …] 재참조는 서버가 가로챈다(클라 위임 1회) · 재참조 숫자 5",
+                  len(r["tools"]) == 1 and "재참조 숫자: 5" in r["text"],
+                  json.dumps([t.get("file") for t in r["tools"]], ensure_ascii=False) + " " + r["text"][:80])
+    if want("W4"):
+        r = run_client(s, ws, "서브에이전트에게 맡겨라 [[E2E mode=agent]]", [WIN_PASTED], emp="E2E53", client=client)
+        rep.check(sc, "W4 서브에이전트도 Windows 경로를 그대로 위임받아 이미지로 읽는다(숫자 5)",
+                  any(t.get("image") and t.get("file") == slash(WIN_PASTED) for t in r["tools"])
+                  and "서브에이전트가 읽은 숫자: 5" in r["text"],
+                  json.dumps([(t.get("file"), bool(t.get("image"))) for t in r["tools"]], ensure_ascii=False)[:300])
+    log = s.log_text()
+    denied = [ln for ln in log.splitlines() if "서버 스풀 접근 거부" in ln]
+    rep.check(sc, "W 서버가 Windows 경로를 스풀 경로로 오인하지 않는다(거부 경고 0)", not denied, f"{len(denied)}줄", denied[:3])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", help="A,B,C,D 또는 시나리오 이름(E1,E4 …)")
@@ -439,10 +501,10 @@ def main() -> int:
     only = set(args.only.split(",")) if args.only else None
 
     def want_group(g):
-        return only is None or g in only or any(x.startswith(("E", "T", "P", "M", "S")) for x in only)
+        return only is None or g in only or any(x.startswith(("E", "T", "P", "M", "S", "W")) for x in only)
 
     def want(name):
-        return only is None or name in only or any(g in only for g in "ABCDS")
+        return only is None or name in only or any(g in only for g in "ABCDSW")
 
     tmp = Path(tempfile.mkdtemp(prefix="img-e2e-"))
     ws = tmp / "workspace"
@@ -457,12 +519,13 @@ def main() -> int:
                ("B", {"DEEPASSIST_VISION_MODELS": '["other-model"]'}),
                ("C", {"DEEPASSIST_VISION_MODELS": ""}),
                ("D", {"DEEPASSIST_VISION_MODELS": '["*"]', "DEEPASSIST_IMAGE_MAX_BYTES": "200000"}),
-               ("S", {"DEEPASSIST_VISION_MODELS": json.dumps([ip.MODEL]), "VLLM_MODELS": json.dumps([ip.MODEL, "text-only"])})]
+               ("S", {"DEEPASSIST_VISION_MODELS": json.dumps([ip.MODEL]), "VLLM_MODELS": json.dumps([ip.MODEL, "text-only"])}),
+               ("W", {"DEEPASSIST_VISION_MODELS": '["*"]'})]
     try:
         for name, extra in configs:
             if not want_group(name) or (only and name not in only and not any(
                     x in only for x in {"A": ["E1", "E1j", "E4", "E6", "E7", "E8", "T1", "P1", "M1"], "B": ["E2"], "C": ["E3"],
-                                        "D": ["E5"], "S": ["S1", "S2", "S3"]}[name])):
+                                        "D": ["E5"], "S": ["S1", "S2", "S3"], "W": ["W1", "W2", "W3", "W4"]}[name])):
                 continue
             print(f"\n== 서버 {name}: {extra}", flush=True)
             env = Env(llm.server_address[1], tmp, name, extra)
@@ -473,6 +536,8 @@ def main() -> int:
                         scenarios_paste(env, ws, files, rep, tmp)
                 elif name == "S":
                     scenarios_switch(env, ws, files, rep, want)
+                elif name == "W":
+                    scenarios_windows(env, ws, files, rep, tmp, want)
                 elif name == "B":
                     r = run_client(env.server, ws, "숫자 [[E2E mode=read]]", [str(files["shot.png"])], emp="E2E20")
                     rep.check("B", "E2 광고는 있다(모델 목록 밖)", bool(r["init"].get("image_support")), "")

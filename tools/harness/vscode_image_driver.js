@@ -2,9 +2,16 @@
 /*
  * 실제 VSCode를 Playwright(Electron)로 띄워 채팅 webview를 조작한다 — tools/harness/vscode_image_e2e.py가 부른다.
  *
- * 무엇이 실제인가: VSCode 앱 · 개발 중인 확장(extension.ts 배선 포함) · 채팅 webview(실제 index.html · main.js) · macOS
- * 클립보드(Cmd+V로 붙여넣는다 — VSCode가 webview에 붙여넣기를 전달하는 경로 그대로) · VSCode 자체 파일 선택 창
+ * 무엇이 실제인가: VSCode 앱 · 개발 중인 확장(extension.ts 배선 포함) · 채팅 webview(실제 index.html · main.js) · OS
+ * 클립보드(붙여넣기 키로 붙인다 — VSCode가 webview에 붙여넣기를 전달하는 경로 그대로) · VSCode 자체 파일 선택 창
  * (`files.simpleDialog.enable`). 흉내: 드롭은 webview 안에서 DragEvent를 쏜다(OS 드래그 · Shift 오버레이는 재지 않는다).
+ *
+ * OS별(`setClipImage` · `setClipFile`):
+ *   macOS   Cmd · osascript(«class PNGf» · POSIX file)
+ *   Linux   Ctrl · VSCode 자체 Electron `clipboard`(image/png · text/uri-list) — root면 `--no-sandbox`. Ctrl+V가 webview로
+ *           가는 경로는 Windows와 같다(VSCode webview가 Ctrl 조합을 가로채 붙여넣기를 되돌려 보낸다 — macOS만 Cmd).
+ *   Windows 지원하지 않는다 — 같은 머신에 띄우는 서버가 Linux 전용이다(fcntl · getuid). Windows는 체크리스트로 잰다
+ *           (`docs/ops/image-input-windows-test.html`).
  *
  * 입력: argv[2] = JSON {playwright, code, ext, userData, extDir, workspace, shots, steps: [...]}
  * 출력: 한 줄에 JSON 하나 — {step, ok, ...}
@@ -14,18 +21,40 @@ const path = require('path');
 const cfg = JSON.parse(process.argv[2]);
 const { _electron } = require(cfg.playwright);
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+const PLAT = process.platform;
+const MOD = PLAT === 'darwin' ? 'Meta' : 'Control';
 
 async function main() {
     const app = await _electron.launch({
         executablePath: cfg.code,
         args: [`--extensionDevelopmentPath=${cfg.ext}`, `--user-data-dir=${cfg.userData}`, `--extensions-dir=${cfg.extDir}`,
             '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-telemetry', '--new-window',
+            ...(PLAT === 'linux' && process.getuid && process.getuid() === 0 ? ['--no-sandbox'] : []),
             cfg.workspace],
         timeout: 90000,
     });
     const win = await app.firstWindow();
     win.setDefaultTimeout(60000);
     let frame = null;
+
+    async function setClipImage(file) {
+        if (PLAT === 'darwin') {
+            execFileSync('osascript', ['-e', `set the clipboard to (read (POSIX file "${file}") as «class PNGf»)`]);
+        } else {
+            await app.evaluate(({ clipboard, nativeImage }, f) => clipboard.writeImage(nativeImage.createFromPath(f)), file);
+        }
+    }
+    async function setClipFile(file) {
+        if (PLAT === 'darwin') {
+            execFileSync('osascript', ['-e', `set the clipboard to (POSIX file "${file}")`]);
+        } else {
+            await app.evaluate(({ clipboard }, uri) => {
+                clipboard.clear();
+                clipboard.writeBuffer('text/uri-list', Buffer.from(uri + '\r\n'));
+                clipboard.writeBuffer('x-special/gnome-copied-files', Buffer.from('copy\n' + uri));
+            }, require('url').pathToFileURL(file).href);
+        }
+    }
 
     async function findChat(limitMs) {
         const t0 = Date.now();
@@ -40,7 +69,7 @@ async function main() {
         return null;
     }
     async function runCommand(title) {
-        await win.keyboard.press('Meta+Shift+P');
+        await win.keyboard.press(`${MOD}+Shift+P`);
         await win.waitForSelector('.quick-input-widget input', { state: 'visible' });
         await win.keyboard.type(title);
         await win.waitForTimeout(600);
@@ -126,10 +155,10 @@ async function main() {
     for (const s of cfg.steps) {
         if (s.kind === 'paste') {
             await step(s.name, async () => {
-                execFileSync('osascript', ['-e', `set the clipboard to (read (POSIX file "${s.file}") as «class PNGf»)`]);
+                await setClipImage(s.file);
                 const n = (await chips()).length;
                 await frame.click('#prompt-input');
-                await win.keyboard.press('Meta+V');
+                await win.keyboard.press(`${MOD}+V`);
                 const c = await waitChips(n + 1, 20000, s.expect || null);
                 await win.waitForTimeout(400);
                 return { chips: await chips(), hint: await hint(), added: c.length - n };
@@ -186,11 +215,11 @@ async function main() {
             }));
         } else if (s.kind === 'paste_file_url') {
             await step(s.name, async () => {
-                execFileSync('osascript', ['-e', `set the clipboard to (POSIX file "${s.file}")`]);
+                await setClipFile(s.file);
                 await frame.fill('#prompt-input', '');
                 const n = (await chips()).length;
                 await frame.click('#prompt-input');
-                await win.keyboard.press('Meta+V');
+                await win.keyboard.press(`${MOD}+V`);
                 await win.waitForTimeout(1500);
                 const c = await chips();
                 return { chips: c, added: c.length - n, hint: await hint(),

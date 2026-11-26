@@ -15,6 +15,8 @@ webview가 확장으로 보낸 메시지를 모아 판정한다. VSCode 자체�
     W6  (3단계) 이미지 파일을 드롭 → paste_image로 보낸다 · 탐색기 URI 드롭 → drop_uris
     W7  (3단계) paste_image_result 성공 뒤 칩에 미리보기 <img>(data URL) — 실패면 없음
     W8  (3단계) 칩을 지우면 미리보기도 메모리에서 지운다
+    W9  (3단계) Windows 경로(`c:\\Users\\…\\pasted-images\\….png` · `D:\\work\\new folder` · UNC) — 칩 이름 · 아이콘 · 미리보기 · ×가
+        경로 문자열을 바꾸지 않는다(서버 · 확장과 같은 키를 쓴다)
 
 실행 (리포 루트 — Google Chrome · Pillow)
     python tools/harness/webview_chromium.py
@@ -123,6 +125,26 @@ TEST_JS = r"""
         labels: { '/s/pasted-images/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.png': '붙여넣은 이미지 1' } });
       out.W7 = { thumbs: imgs.length, loaded: thumbOk };
       out.W8 = { after_remove: document.querySelectorAll('.ctx-chip img.ctx-thumb').length };
+      const WIN_PASTED = 'c:\\Users\\홍 길동\\AppData\\Roaming\\Code\\User\\globalStorage\\gtas.deepassist\\pasted-images\\b7e2c1d0-4f3a-4b2e-9c1d-0e5f6a7b8c9d.png';
+      const WIN_PHOTO = 'D:\\work\\new folder\\photo.jpg';
+      const WIN_UNC = '\\\\fileserver\\공유\\notes.txt';
+      pasteFiles([small]);
+      await until(() => pastes().length > n2 + 2);
+      const tok3 = pastes()[pastes().length - 1].payload.token;
+      send('paste_image_result', { ok: true, token: tok3, path: WIN_PASTED });
+      send('context_update', { attached_paths: [WIN_PASTED, WIN_PHOTO, WIN_UNC], attached_snippets: [], labels: { [WIN_PASTED]: '붙여넣은 이미지 1' } });
+      const winChips = Array.from(document.querySelectorAll('.ctx-chip[data-role="attached"]'));
+      const winImg = winChips[0] && winChips[0].querySelector('img.ctx-thumb');
+      const winThumb = !!winImg && await new Promise((res) => {
+        if (winImg.complete && winImg.naturalWidth > 0) return res(true);
+        winImg.onload = () => res(winImg.naturalWidth > 0); winImg.onerror = () => res(false); });
+      const nRm = posted.filter((m) => m.type === 'remove_attached_path').length;
+      winChips[1] && winChips[1].querySelector('.ctx-chip-btn').click();
+      await wait(100);
+      const rm = posted.filter((m) => m.type === 'remove_attached_path').slice(nRm);
+      out.W9 = { chips: winChips.map((c) => ({ path: c.dataset.path, name: c.querySelector('.ctx-name').textContent,
+        icon: c.querySelector('.ctx-icon').textContent.trim() })), thumb: winThumb, removed: rm.map((m) => m.path),
+        want: [WIN_PASTED, WIN_PHOTO, WIN_UNC] };
     }
     out.errors = window.__errors;
   } catch (e) {
@@ -152,7 +174,7 @@ def build_page(tmp: Path, phase3: bool) -> Path:
     return path
 
 
-def run(chrome: str, page: Path, tmp: Path) -> dict:
+def run(chrome: str, page: Path, tmp: Path, extra: list[str] | None = None) -> dict:
     """Chrome을 DevTools 포트와 함께 띄우고 페이지의 결과(`#__out`)가 찰 때까지 읽는다.
 
     `--dump-dom --virtual-time-budget`은 이미지 디코드 · 인코드처럼 실제 스레드에서 도는 비동기 작업을 기다리다 멈춘다(실측) —
@@ -166,7 +188,7 @@ def run(chrome: str, page: Path, tmp: Path) -> dict:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     proc = subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-                             f"--user-data-dir={tmp / 'profile'}", f"--remote-debugging-port={port}", page.as_uri()],
+                             f"--user-data-dir={tmp / 'profile'}", f"--remote-debugging-port={port}", *(extra or []), page.as_uri()],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         deadline = time.time() + 90
@@ -213,7 +235,8 @@ def decode(b64: str) -> tuple[tuple[int, int], int, int]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--chrome", default=CHROME)
-    ap.add_argument("--phase3", action="store_true", help="3단계(드롭 · 미리보기) 시나리오도 돈다")
+    ap.add_argument("--phase3", action="store_true", help="3단계(드롭 · 미리보기 · Windows 경로 칩) 시나리오도 돈다")
+    ap.add_argument("--chrome-arg", action="append", default=[], help="Chrome에 더 줄 인자(root로 도는 Linux 컨테이너에서는 --no-sandbox)")
     args = ap.parse_args()
     tmp = Path(tempfile.mkdtemp(prefix="webview-chromium-"))
     rows = []
@@ -223,7 +246,7 @@ def main() -> int:
         print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f" — {detail}" if detail else ""), flush=True)
 
     try:
-        out = run(args.chrome, build_page(tmp, args.phase3), tmp)
+        out = run(args.chrome, build_page(tmp, args.phase3), tmp, args.chrome_arg)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if out.get("crash"):
@@ -255,6 +278,15 @@ def main() -> int:
         w7 = out.get("W7") or {}
         check("W7 성공한 붙여넣기 칩에만 미리보기 <img>가 실제로 그려진다", w7 == {"thumbs": 1, "loaded": True}, json.dumps(w7))
         check("W8 칩을 지우면 미리보기도 지운다", (out.get("W8") or {}).get("after_remove") == 0, json.dumps(out.get("W8")))
+        w9 = out.get("W9") or {}
+        cs = w9.get("chips") or []
+        want = w9.get("want") or []
+        check("W9 Windows 경로(드라이브 · 한글 · 공백 · UNC) — 칩 경로가 그대로 · 이름 '붙여넣은 이미지 1' · photo.jpg(🖼) · notes.txt(📎)",
+              [c["path"] for c in cs] == want and [c["name"] for c in cs] == ["붙여넣은 이미지 1", "photo.jpg", "notes.txt"]
+              and [c["icon"] for c in cs][1:] == ["🖼", "📎"], json.dumps(cs, ensure_ascii=False))
+        check("W9 Windows 경로의 붙여넣은 이미지 칩에 미리보기가 그려진다", w9.get("thumb") is True, json.dumps(w9.get("thumb")))
+        check("W9 칩 × → remove_attached_path에 Windows 경로 문자열이 그대로 실린다", w9.get("removed") == want[1:2],
+              json.dumps(w9.get("removed"), ensure_ascii=False))
     check("페이지 오류 없음", not out.get("errors"), json.dumps(out.get("errors"), ensure_ascii=False))
     fails = rows.count(False)
     print(f"\n결과: {len(rows) - fails}/{len(rows)} PASS" + (f" · FAIL {fails}" if fails else ""))

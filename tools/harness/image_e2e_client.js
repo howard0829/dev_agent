@@ -6,6 +6,10 @@
  * `savePastedImage`(2단계 — 있으면). 흉내 내는 것: WS 연결 · `user_message` · `tool_result` 봉투(ws-client.ts `send`와 같은
  * `{type, payload: {...result, id}}`). VSCode는 띄우지 않는다(`vscode`는 test/helpers의 스텁).
  *
+ * Windows 모양 경로(시나리오 W): `os`(기본 linux) · `workspace_label`(서버에 알릴 워크스페이스 — 실제 실행은 `workspace`) ·
+ * `path_map`([[Windows 접두, 로컬 디렉토리], …]) — 서버가 위임한 `file_path`가 접두로 시작하면(대소문자 · 구분자 무시) 로컬 파일로
+ * 바꿔 실행하고, 서버가 보낸 원래 값은 `tool.file`에 그대로 남긴다(서버가 경로를 어떻게 넘겼는가가 판정 대상이다).
+ *
  * 입력: argv[2] = JSON {url, workspace, prompt, attached_paths, model, emp, paste?: {file, dir},
  *       turns?: [{prompt, attached, model}], steer?: {prompt, delay_ms}} — steer는 첫 도구 요청 뒤 delay_ms에 user_steer로 보낸다 — turns를 주면 한 연결(= 한 대화)에서 차례로 보낸다(턴마다 모델을 바꿀 수 있다)
  * 출력: 한 줄에 JSON 하나 — {"ev": "session_init" | "tool" | "status" | "error" | "text" | "done" | "closed", ...}
@@ -22,6 +26,16 @@ const { mod: EX } = loadTs('executor/tool-executor.ts');
 const { mod: CAP } = loadTs('util/tool-result-cap.ts');
 const { mod: SNIFF } = loadTs('util/image-sniff.ts');
 const out = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+const CLIENT_OS = args.os || 'linux';
+
+function mapPath(fp) {
+    if (typeof fp !== 'string') return fp;
+    const norm = (s) => s.replace(/\\/g, '/').toLowerCase();
+    for (const [from, to] of args.path_map || []) {
+        if (norm(fp).startsWith(norm(from))) return path.join(to, ...fp.replace(/\\/g, '/').slice(from.length).split('/').filter(Boolean));
+    }
+    return fp;
+}
 
 async function main() {
     const executor = new EX.ToolExecutor(args.workspace);
@@ -43,7 +57,7 @@ async function main() {
     let turn = 0;
     const sendTurn = () => {
         const t = turns[turn];
-        send('user_message', { prompt: t.prompt, app: '', workspace: args.workspace, os: 'linux', mode: 'agent',
+        send('user_message', { prompt: t.prompt, app: '', workspace: args.workspace_label || args.workspace, os: CLIENT_OS, mode: 'agent',
             provider_config: { provider: 'vLLM', model: t.model || args.model }, conversation_history: [],
             attached_paths: turn === 0 && !args.turns ? attached : (t.attached || []), active_file: null,
             attached_snippets: [], client_turn: turn + 1 });
@@ -55,7 +69,7 @@ async function main() {
             const support = SNIFF.parseImageSupport(p.config || {});
             executor.setImageSupport(support);
             out({ ev: 'session_init', image_support: support });
-            send('workspace_metadata', { client_version: 'e2e', client_os: 'linux' });
+            send('workspace_metadata', { client_version: 'e2e', client_os: CLIENT_OS });
             sendTurn();
         } else if (msg.type === 'steer_status') {
             out({ ev: 'steer', state: p.state, reason: p.reason });
@@ -64,7 +78,10 @@ async function main() {
                 args.steer.sent = true;
                 setTimeout(() => send('user_steer', { id: require('crypto').randomUUID(), prompt: args.steer.prompt }), args.steer.delay_ms || 1000);
             }
-            const result = await executor.execute(p);
+            const a = p.arguments || {};
+            const run = args.path_map ? { ...p, arguments: { ...a, ...(a.file_path ? { file_path: mapPath(a.file_path) } : {}),
+                ...(a.path ? { path: mapPath(a.path) } : {}) } } : p;
+            const result = await executor.execute(run);
             const capped = CAP.capToolResult(result);
             const frame = JSON.stringify({ type: 'tool_result', payload: { ...capped, id: p.id } });
             out({ ev: 'tool', tool: p.tool_name, file: (p.arguments || {}).file_path, success: result.success,

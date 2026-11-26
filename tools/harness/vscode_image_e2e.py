@@ -5,10 +5,14 @@
         ──▶ 가짜 비전 LLM(받은 이미지를 디코드해 숫자를 읽는다 — `image_e2e.e2e_answer`)
 
 `image_e2e.py`는 확장 모듈을 node에서 직접 돌리고 `webview_chromium.py`는 webview만 Chrome에 올린다. 이 하네스는 둘이 덮지 못한
-**VSCode 자체**를 잰다 — 클립보드가 webview까지 오는가(macOS 클립보드 → Cmd+V), `extension.ts`의 배선(광고 수신 · 저장 · 모델 판정 ·
+**VSCode 자체**를 잰다 — 클립보드가 webview까지 오는가(OS 클립보드 → Cmd/Ctrl+V), `extension.ts`의 배선(광고 수신 · 저장 · 모델 판정 ·
 파일 선택 창 · URI 변환), 칩 · 미리보기 · 안내 줄이 실제 화면에 그려지는가. 드롭은 webview 안의 DragEvent다(OS 드래그와 VSCode의
 Shift 오버레이는 재지 않는다). ⚠ 합성 드롭은 VSCode 창에 드래그 종료가 가지 않아, VSCode가 드래그 중에 webview에 거는
-`pointer-events: none`이 남는다(실측) — 드롭 뒤에 `end_drag`로 창에 드래그 종료를 보낸다(실제 드래그에서는 VSCode가 받는다). macOS 전용(osascript · Cmd).
+`pointer-events: none`이 남는다(실측) — 드롭 뒤에 `end_drag`로 창에 드래그 종료를 보낸다(실제 드래그에서는 VSCode가 받는다).
+
+OS — macOS(Cmd · osascript) · Linux(Ctrl · VSCode의 Electron 클립보드 · Xvfb 가능). Linux의 Ctrl+V가 webview로 가는 경로는 Windows와
+    같다. Windows는 돌지 않는다 — 같은 머신에 띄우는 서버가 Linux 전용이다(fcntl · getuid). Windows는 체크리스트로 잰다
+    (`docs/ops/image-input-windows-test.html`).
 
 서버 설정
     H  `H_CONFIG`(비전 목록 = 실행 모델 · 복원 상한 2.1MB)  한 턴 3장 병렬 · 다음 턴에 기록의 이미지 · 확장 저장소 = 서버 파일(바이트) ·
@@ -20,12 +24,14 @@ Shift 오버레이는 재지 않는다). ⚠ 합성 드롭은 VSCode 창에 드�
     K  '["*"]' + 운영자 스킬 하나              첨부 칩 4개(텍스트 · 긴 이름 · 붙여넣은 이미지 · 사진) + 스킬 칩을 함께 — 넓은 창 · 좁은 창에서 겹침 ·
                                              화면 밖 · 가로 넘침 · ×가 눌리는 자리 · 스킬 칩 위치와 들여쓰기 · 칩 제거 · 스킬 해제 · 스킬 + 첨부 전송 · 전송 뒤 비움
 
-⚠ 이 하네스는 macOS 클립보드를 쓴다. 시작할 때 텍스트 클립보드를 저장하고 끝나면 되돌린다(이미지 클립보드는 되돌리지 않는다).
+⚠ 이 하네스는 OS 클립보드를 쓴다. macOS에서는 시작할 때 텍스트 클립보드를 저장하고 끝나면 되돌린다(이미지 클립보드는
+  되돌리지 않는다). Linux는 되돌리지 않는다(Xvfb로 따로 띄운 화면을 권한다).
 ⚠ VSCode 창이 실제로 뜬다. 사용자 데이터 · 확장 폴더는 임시 디렉토리다(평소 VSCode에 영향 없음).
 
 실행 (리포 루트 · 서버 의존성 + Pillow · node 20+ · playwright-core가 설치된 디렉토리)
     python tools/harness/vscode_image_e2e.py --playwright /path/to/node_modules/playwright-core
     python tools/harness/vscode_image_e2e.py --playwright … --only A --keep /tmp/vsc-e2e
+    Linux     xvfb-run -a python tools/harness/vscode_image_e2e.py --playwright … --code /usr/share/code/code
 """
 from __future__ import annotations
 
@@ -49,7 +55,23 @@ import server_stability as ss  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 EXT = ROOT / "deepassist-vscode"
 DRIVER = Path(__file__).resolve().parent / "vscode_image_driver.js"
-CODE = "/Applications/Visual Studio Code.app/Contents/MacOS/Code"
+CODE = "/Applications/Visual Studio Code.app/Contents/MacOS/Code" if sys.platform == "darwin" else "/usr/share/code/code"
+PASTE_KEY = "Cmd+V" if sys.platform == "darwin" else "Ctrl+V"
+FILE_MANAGER = "Finder" if sys.platform == "darwin" else "파일 관리자"
+
+
+def save_text_clipboard() -> bytes | None:
+    """텍스트 클립보드를 저장한다(macOS). Linux는 None — 되돌리지 않는다."""
+    if sys.platform == "darwin":
+        return subprocess.run(["pbpaste"], capture_output=True).stdout
+    return None
+
+
+def restore_text_clipboard(saved: bytes | None) -> None:
+    if saved is None:
+        return
+    if sys.platform == "darwin":
+        subprocess.run(["pbcopy"], input=saved)
 
 
 LONG_NAME = "아주-긴-이름의-설계-검토-회의록-2026년-11월-17일-최종-수정본-v3-확정.txt"
@@ -180,7 +202,7 @@ def judge(name: str, r: dict, rep: ss.Report, pasted_files: int):
     if name == "A":
         p = g("a_paste")
         last = (p.get("chips") or [{}])[-1]
-        chk("Cmd+V → 칩 '붙여넣은 이미지 1' + 미리보기가 실제로 그려짐", p.get("ok")
+        chk(f"{PASTE_KEY} → 칩 '붙여넣은 이미지 1' + 미리보기가 실제로 그려짐", p.get("ok")
             and last.get("name") == "붙여넣은 이미지 1" and last.get("thumb"), json.dumps(p, ensure_ascii=False)[:300])
         chk("붙여넣은 파일이 확장 전역 저장소 pasted-images/<uuid>에 저장됨", pasted_files >= 1, f"{pasted_files}개")
         s = g("a_send_paste")
@@ -214,18 +236,19 @@ def judge(name: str, r: dict, rep: ss.Report, pasted_files: int):
         chk("서브에이전트가 붙여넣은 이미지를 읽어 보고한다(숫자 5)", "서브에이전트가 읽은 숫자: 5" in (s.get("answer") or ""),
             json.dumps(s, ensure_ascii=False)[:300])
         f = g("a_finder_txt")
-        chk("Finder에서 복사한 텍스트 파일 붙여넣기 — 가로채지 않는다(첨부 · 안내 없음)", f.get("ok") and f.get("added") == 0
+        chk(f"{FILE_MANAGER}에서 복사한 텍스트 파일 붙여넣기 — 가로채지 않는다(첨부 · 안내 없음)", f.get("ok") and f.get("added") == 0
             and not f.get("hint"), json.dumps(f, ensure_ascii=False)[:300])
         f = g("a_finder_img")
         fl = (f.get("chips") or [{}])[-1]
-        chk("Finder에서 복사한 이미지 파일 붙여넣기 — 이미지로 첨부된다", f.get("added") == 1 and fl.get("name", "").startswith("붙여넣은 이미지")
+        chk(f"{FILE_MANAGER}에서 복사한 이미지 파일 붙여넣기 — 이미지로 첨부된다", f.get("added") == 1 and fl.get("name", "").startswith("붙여넣은 이미지")
             and fl.get("thumb"), json.dumps(f, ensure_ascii=False)[:300])
         o = g("a_reopen")
         ol = (o.get("chips") or [{}])[-1]
         chk("채팅 탭을 닫았다 열어도 첨부 칩과 이름은 남는다(미리보기는 메모리 — 사라짐)", o.get("ok") and ol.get("name", "").startswith("붙여넣은 이미지")
             and not ol.get("thumb"), json.dumps(o, ensure_ascii=False)[:300])
         s = g("a_send_after_reopen")
-        chk("다시 연 탭에서 보낸 턴 — 남은 첨부(Finder 이미지)를 읽는다(숫자 9)", "숫자: 9" in (s.get("answer") or ""), json.dumps(s, ensure_ascii=False)[:200])
+        chk(f"다시 연 탭에서 보낸 턴 — 남은 첨부({FILE_MANAGER} 이미지)를 읽는다(숫자 9)", "숫자: 9" in (s.get("answer") or ""),
+            json.dumps(s, ensure_ascii=False)[:200])
         p = g("a_paste_after_reconnect")
         pl = (p.get("chips") or [{}])[-1]
         chk("재연결 뒤 붙여넣기 — 광고를 다시 받아 동작한다", g("a_reconnect").get("ok") and pl.get("name", "").startswith("붙여넣은 이미지"),
@@ -409,7 +432,7 @@ def main() -> int:
     if build.returncode != 0:
         print("확장 빌드 실패:", build.stderr[-500:])
         return 1
-    saved_clip = subprocess.run(["pbpaste"], capture_output=True).stdout
+    saved_clip = save_text_clipboard()
     tmp = Path(tempfile.mkdtemp(prefix="vsc-img-"))
     keep = Path(args.keep) if args.keep else tmp / "keep"
     keep.mkdir(parents=True, exist_ok=True)
@@ -504,7 +527,7 @@ def main() -> int:
                     shutil.copy(e.home / "server.log", shots / f"server{i}.log")
     finally:
         llm.shutdown()
-        subprocess.run(["pbcopy"], input=saved_clip)
+        restore_text_clipboard(saved_clip)
     text = "\n".join(logs)
     bad = [ln for ln in text.splitlines() if re.search(r"Traceback|exception was never retrieved| ERROR", ln)]
     rep.check("log", "서버 로그에 Traceback·ERROR 없음", not bad, f"{len(bad)}줄", bad[:10])
