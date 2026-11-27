@@ -131,7 +131,11 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
 
     constructor(
         private context: vscode.ExtensionContext,
-        private wsClient: WSClient,
+        /**
+         * 연결 테스트가 쓰는 연결 — 대화 탭이 여럿이면 **제어 세션의 연결을 돌려주는 함수**다(multi-session-tabs.html M10).
+         * 고정 `WSClient`를 넘기면 그것을 쓴다(종전).
+         */
+        private wsClient: WSClient | (() => WSClient | undefined),
         private credentials: CredentialStore,
         private effective: EffectiveSettings,
     ) {}
@@ -405,7 +409,8 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
         const provider = req.provider as string;
         let result: { ok: boolean; message: string };
 
-        if (!this.wsClient.isConnected) {
+        const ws = this._ws();
+        if (!ws || !ws.isConnected) {
             result = { ok: false, message: '서버 미연결 — 먼저 서버에 연결한 뒤 다시 시도하세요.' };
         } else {
             try {
@@ -429,7 +434,8 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
             }, 15000);
             this.pendingTests.set(id, { resolve, timer });
 
-            const sent = this.wsClient.send('test_llm_connection', id, {
+            const ws = this._ws();
+            const sent = !!ws && ws.send('test_llm_connection', id, {
                 provider,
                 api_key: req.apiKey || '',
                 model: req.model || '',
@@ -440,6 +446,10 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
                 reject(new Error('WebSocket 전송 실패'));
             }
         });
+    }
+
+    private _ws(): WSClient | undefined {
+        return typeof this.wsClient === 'function' ? this.wsClient() : this.wsClient;
     }
 
     /** wsClient의 test_llm_connection_result 메시지 라우터에서 호출. */

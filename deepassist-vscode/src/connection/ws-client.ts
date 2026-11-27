@@ -226,6 +226,16 @@ export class WSClient {
      * ⚠ 값이 늦게 채워지면 다음 접속부터 실린다 — 소켓 헤더는 열 때 한 번 정해진다.
      */
     private identityHeaders: Record<string, string> = {};
+    /**
+     * `dispose()` 뒤인가 — 끝낸 대화 탭의 연결이다(multi-session-tabs.html §05). 그 뒤의 `connect()`·`manualReconnect()`는
+     * 소켓을 만들지 않는다. `disconnect()`만으로는 자동 재연결 정지 안내의 "재연결" 버튼이 끝낸 세션의 소켓을 되살렸다.
+     */
+    private disposed = false;
+    /**
+     * 자동 재연결이 상한에 닿아 멈췄을 때 부른다. 있으면 클라가 직접 안내를 띄우지 않는다 — 탭이 여럿이면 서버 하나가
+     * 내려가도 탭 수만큼 뜨므로 관리자가 한 번만 띄운다(§08 · §10 #31). 없으면 종전대로 이 클라가 띄운다.
+     */
+    private haltedListener: (() => void) | null = null;
 
     constructor(url: string, token: string = '', credentials?: CredentialReader,
                 settings?: EffectiveSettings) {
@@ -284,6 +294,7 @@ export class WSClient {
      * connect()가 중첩 실행되어 소켓이 여러 개 생겼다. 진행 중인 시도가 있으면 그 프라미스를 공유한다.
      */
     async connect(): Promise<void> {
+        if (this.disposed) return;
         if (this.connectPromise) return this.connectPromise;
         let p: Promise<void>;
         p = this._connect().finally(() => {
@@ -634,6 +645,7 @@ export class WSClient {
      * 자동 시도 카운터를 리셋하고 즉시 시도 — 자동 재연결이 멈춘 상태를 푸는 **유일한** 경로다.
      */
     async manualReconnect(): Promise<void> {
+        if (this.disposed) return;
         this.clearReconnectTimer();
         this.reconnectAttempts = 0;
         this.autoReconnectHalted = false;
@@ -658,6 +670,26 @@ export class WSClient {
         this.closeSocket();
         this.connectPromise = null;
         this.connected = false;
+    }
+
+    /**
+     * 연결을 끝낸다 — `disconnect()`에 더해 그 뒤의 연결 시도를 모두 무시한다. 연결 통지는 내지 않는다(소켓을 먼저 비워
+     * `onclose`가 정체성 가드에 걸린다) — 끝낸 대화의 버퍼·meta에 "끊김"이 남지 않는다.
+     */
+    dispose(): void {
+        this.disposed = true;
+        this.disconnect();
+        this.unsentToolResults = [];
+        this.haltedListener = null;
+    }
+
+    get isDisposed(): boolean {
+        return this.disposed;
+    }
+
+    /** 자동 재연결 정지 안내를 대신 띄울 쪽(관리자). 등록하면 이 클라는 토스트를 띄우지 않는다. */
+    onReconnectHalted(fn: (() => void) | null): void {
+        this.haltedListener = fn;
     }
 
     get isConnected(): boolean {
@@ -706,11 +738,16 @@ export class WSClient {
 
     private scheduleReconnect(): void {
         this.clearReconnectTimer();
+        if (this.disposed) return;
         if (this.reconnectAttempts >= this.maxAutoAttempts) {
             this.autoReconnectHalted = true;
             this.logger?.log(`⚠️ 자동 재연결 ${this.maxAutoAttempts}회 연속 실패 — 중단. `
                 + `다시 붙으려면 "재연결"을 누르세요. 마지막 오류: ${this.lastError || '알 수 없음'}`);
             this.notifyState();
+            if (this.haltedListener) {
+                try { this.haltedListener(); } catch (_) { }
+                return;
+            }
             void vscode.window.showWarningMessage(
                 `DeepAssist 서버에 ${this.maxAutoAttempts}회 연속 연결하지 못해 자동 재연결을 멈췄습니다. `
                 + '서버 주소를 확인한 뒤 재연결하세요.',

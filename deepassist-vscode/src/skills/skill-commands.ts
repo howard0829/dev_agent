@@ -17,11 +17,17 @@ export function skillsDir(): string {
     return resolveSkillsDir(vscode.workspace.getConfiguration('gtas').get<string>('skillsDir', ''));
 }
 
+/**
+ * 동기화 대상 — 서버 사본이 연결마다라 **모든 세션**의 동기화를 예약한다(multi-session-tabs.html §10 #23). 상한은 제어 세션의 것을 쓴다.
+ * `SkillsState` 하나를 그대로 넘겨도 된다(종전).
+ */
+export type SkillSyncTarget = Pick<SkillsState, 'scheduleSync' | 'currentLimits'>;
+
 export class SkillActions {
     private watcher?: vscode.Disposable;
     private watchedDir = '';
 
-    constructor(private state: SkillsState, private log: (m: string) => void) {}
+    constructor(private state: SkillSyncTarget, private log: (m: string) => void) {}
 
     /** 폴더 와처를 (다시) 건다. 폴더가 없으면 걸지 않는다 — 만들 때(새 스킬·가져오기) 다시 부른다. */
     async watch(): Promise<void> {

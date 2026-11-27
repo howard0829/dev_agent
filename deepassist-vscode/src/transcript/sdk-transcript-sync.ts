@@ -50,6 +50,22 @@ const RESUMED_RESTART = 'VSCode를 다시 시작했습니다';
 const RESUMED_SWITCH = '목록에서 고른 대화입니다';
 const TITLE_MAX = 80;
 
+/**
+ * 대화 제목 — 첫 사용자 메시지의 첫 줄. 스킬로 시작하면 `/이름 본문`(스킬만 보낸 대화도 제목이 비지 않는다).
+ * 목록(meta.title)과 대화 탭 제목(multi-session-tabs.html §08)이 같은 규칙을 쓴다. 80자(`TITLE_MAX`)에서 자른다.
+ */
+export function conversationTitle(prompt: string, skill = ''): string {
+    const lead = skill ? `/${skill.slice(skill.indexOf(':') + 1)}` : '';
+    const first = [lead, String(prompt || '').trim().split(/\r?\n/)[0]].filter(Boolean).join(' ');
+    return first.length > TITLE_MAX ? first.slice(0, TITLE_MAX - 1) + '…' : first;
+}
+
+/** 이름 바꾸기의 입력 정리 — 줄바꿈·연속 공백을 한 칸으로, 80자 상한. 비면 ''. */
+export function normalizeTitle(title: unknown): string {
+    const t = String(title ?? '').replace(/\s+/g, ' ').trim();
+    return t.length > TITLE_MAX ? t.slice(0, TITLE_MAX - 1) + '…' : t;
+}
+
 /** 목록 UI의 항목(Phase 4). `resumable`이 거짓이면 `why`가 이유다. */
 export interface ConversationItem {
     id: string;
@@ -199,9 +215,14 @@ interface ServerCaps {
 
 const NO_CAPS: ServerCaps = { sync: false, restore: false, autoContinue: false, chunkBytes: 0, maxRestoreBytes: 0 };
 
+/** 서버가 광고한 세션 기록 능력(`session_init.transcript`). 다른 세션에 넘길 때 쓰는 복사본의 형식(`seedCaps`). */
+export type TranscriptServerCaps = Readonly<ServerCaps>;
+
 export class SdkTranscriptSync {
     private conv: Conversation | null = null;
     private caps: ServerCaps = NO_CAPS;
+    /** 서버 능력을 아는가 — `session_init`을 받았거나 다른 세션이 받은 값을 넣었다(`seedCaps`). */
+    private capsKnown = false;
     private queue: Promise<unknown> = Promise.resolve();
     private wasConnected = false;
     private evicted = false;
@@ -231,6 +252,36 @@ export class SdkTranscriptSync {
         return this.conv?.id || null;
     }
 
+    /** 지금 대화에서 실제로 보낸 턴 수(대화가 없으면 0) — 탭을 닫을 때 "보낸 턴이 없다"를 판정한다(multi-session-tabs §05). */
+    turnsSent(): number {
+        return this.conv?.turnsSent || 0;
+    }
+
+    /** 창 간 잠금의 주인 id — 같은 창의 다른 탭이 쥔 대화를 "다른 창"이 아니라 "열림"으로 가르는 데 쓴다(§10 #7). */
+    leaseOwnerId(): string {
+        return this.leaseOwner;
+    }
+
+    /** 서버 능력을 아는가. 휴면 세션은 한 번도 연결하지 않아 스스로는 모른다(§05). */
+    hasServerCaps(): boolean {
+        return this.capsKnown;
+    }
+
+    /** 이 세션이 받은 서버 능력의 복사본. */
+    serverCaps(): TranscriptServerCaps {
+        return { ...this.caps };
+    }
+
+    /**
+     * 다른 세션이 받은 서버 능력을 넣는다 — 기록에서 새 탭으로 열 때 연결하기 전에 `switchTo`가 거절하지 않게(§06 · C4).
+     * 첫 `session_init`이 실제 값으로 덮는다. 이미 아는 세션에는 넣지 않는다.
+     */
+    seedCaps(caps: TranscriptServerCaps): void {
+        if (this.capsKnown) return;
+        this.caps = { ...caps };
+        this.capsKnown = true;
+    }
+
     // ── 재시작 후 이어가기 (Phase 3, 설계 §24) ──
     /**
      * 기동 직후 — 이 워크스페이스의 활성 대화를 되찾는다. 되찾았으면 화면 사본을 돌려준다(없을 수 있다).
@@ -239,7 +290,7 @@ export class SdkTranscriptSync {
      * 다른 창이 살아서 쥐고 있으면 되찾지 않는다(그 창의 포인터이기도 하다 — 건드리지 않는다).
      * 서버 주소가 바뀌었으면 그 대화를 닫는다(설계 §08 "서버 주소 변경").
      */
-    adopt(): Promise<{ screen: unknown | null } | null> {
+    adopt(): Promise<{ screen: unknown | null; title?: string } | null> {
         const ptr0 = this.deps.pointer;
         if (!ptr0 || !ptr0.get() || this.conv || !this.deps.settings().enabled) return Promise.resolve(null);
         return this.enqueue(async () => {
@@ -270,7 +321,7 @@ export class SdkTranscriptSync {
                 id, turnsSent: meta.turns_sent, autoCount: meta.auto_continue_count || 0, resumedReason: RESUMED_RESTART,
             };
             this.deps.log(`세션 기록 — 이전 창의 대화를 되찾음(${meta.turns_sent}턴) — 연결되면 복원한다`);
-            return { screen: scopeScreen(await this.deps.store.readScreen(id), meta.screen_from_turn) };
+            return { screen: scopeScreen(await this.deps.store.readScreen(id), meta.screen_from_turn), title: meta.title || '' };
         }).then((r) => r || null);
     }
 
@@ -402,6 +453,7 @@ export class SdkTranscriptSync {
         const t = payload && payload.transcript;
         const ver = (v: unknown) => Number.isInteger(v) && (v as number) >= TRANSCRIPT_PROTOCOL_VERSION;
         const sync = !!t && ver(t.sync);
+        this.capsKnown = true;
         this.caps = {
             sync,
             restore: sync && ver(t.restore),
@@ -470,11 +522,8 @@ export class SdkTranscriptSync {
         const patch: Partial<ConversationMeta> = {
             last_mode: mode, interrupted_by: '', interrupted_at: 0, auto_continue_count: c.autoCount,
         };
-        const lead = skill ? `/${skill.slice(skill.indexOf(':') + 1)}` : '';
-        if (c.turnsSent === 1 && !auto && (prompt.trim() || lead)) {
-            const first = [lead, prompt.trim().split(/\r?\n/)[0]].filter(Boolean).join(' ');
-            patch.title = first.length > TITLE_MAX ? first.slice(0, TITLE_MAX - 1) + '…' : first;
-        }
+        const title = conversationTitle(prompt, skill);
+        if (c.turnsSent === 1 && !auto && title) patch.title = title;
         this.persist(c, patch);
     }
 
@@ -629,8 +678,8 @@ export class SdkTranscriptSync {
      * 지우지 않고 닫아 목록에 남긴다. 호출자는 화면을 바꾸고 **서버 세션을 새로 맺는다**(재연결) — 새 session_init이
      * 고른 대화를 Phase 2 복원으로 되살린다. 턴이 도는 중·복원 중에는 부르지 않는다(호출자가 막는다).
      */
-    switchTo(id: string): Promise<{ screen: unknown | null } | { error: string }> {
-        return this.enqueue(async (): Promise<{ screen: unknown | null } | { error: string }> => {
+    switchTo(id: string): Promise<{ screen: unknown | null; title?: string } | { error: string }> {
+        return this.enqueue(async (): Promise<{ screen: unknown | null; title?: string } | { error: string }> => {
             if (!UUID_RE.test(id)) return { error: '대화 id 형식이 아닙니다' };
             if (this.conv?.id === id) return { error: '지금 대화입니다' };
             const meta = await this.deps.store.read(id);
@@ -662,8 +711,57 @@ export class SdkTranscriptSync {
             this.deps.offerContinue?.(null);
             await this.claimPointer(id);
             this.deps.log(`세션 기록 — 목록에서 대화를 골랐다(${meta.turns_sent}턴) — 재연결 뒤 복원한다`);
-            return { screen };
+            return { screen, title: meta.title || '' };
         }).then((r) => r || { error: '저장소 오류' });
+    }
+
+    /**
+     * 이 대화를 기록에서 다시 열 수 없는 이유(없으면 '') — 탭을 닫을 때 세션을 끝내도 되는지(§05 "끝낼 수 있는가")와 끝내기 직전의
+     * 재확인(§05 절차 2)이 쓴다. 목록의 "이어갈 수 있음"과 같은 식(`blockedReason`)에 **메인 기록이 한 바이트라도 있는가**를 더한다 —
+     * 없으면 다시 열어도 복원이 `empty`로 실패한다. 큐 안에서 읽는다(대기 중인 저장 뒤의 meta를 본다).
+     */
+    reopenBlockedReason(id: string): Promise<string> {
+        return this.enqueue(async () => {
+            if (!UUID_RE.test(id)) return '대화 id 형식이 아닙니다';
+            const meta = await this.deps.store.read(id);
+            if (!meta) return '기록이 없습니다';
+            const why = this.blockedReason(meta, this.deps.workspace());
+            if (why) return why;
+            const st = meta.main_session_id ? meta.files[meta.main_session_id] : undefined;
+            if (!st || st.synced_offset <= 0) return `복원할 수 없습니다 — ${reasonText('empty')}`;
+            return '';
+        }).then((r) => (r === undefined ? '저장소 오류' : r));
+    }
+
+    /**
+     * 대화 이름을 바꾼다(기록 패널, §06). 열린 대화는 **그 세션의 인스턴스로** 부른다 — 이 큐가 그 대화의 meta 갱신과
+     * 겹치지 않게 한다. 다른 창이 쥔 대화는 바꾸지 않는다. 갱신 시각이 오르므로 보존 기간도 다시 센다.
+     */
+    renameConversation(id: string, title: string): Promise<{ title?: string; error?: string }> {
+        const t = normalizeTitle(title);
+        return this.enqueue(async (): Promise<{ title?: string; error?: string }> => {
+            if (!UUID_RE.test(id)) return { error: '대화 id 형식이 아닙니다' };
+            if (!t) return { error: '이름이 비어 있습니다' };
+            if (!await this.deps.store.read(id)) return { error: '기록이 없습니다' };
+            if (await this.deps.store.leaseHeldByOther(id, this.leaseOwner)) return { error: '다른 창에서 쓰고 있습니다' };
+            await this.deps.store.update(id, { title: t });
+            return { title: t };
+        }).then((r) => r || { error: '저장소 오류' });
+    }
+
+    /**
+     * 쥐지 않은 대화를 닫힌 대화(`archived`)로 적는다 — 재시작 때 버리는 "탭을 닫았지만 살아 있던" 세션의 대화(§07).
+     * `active`로 남겨 두면 총량 정리가 건너뛴다. 다른 창이 쥐고 있으면 그 창의 것이므로 건드리지 않는다.
+     */
+    archiveConversation(id: string): Promise<boolean> {
+        return this.enqueue(async () => {
+            if (!UUID_RE.test(id) || this.conv?.id === id) return false;
+            const meta = await this.deps.store.read(id);
+            if (!meta || meta.state !== 'active') return false;
+            if (await this.deps.store.leaseHeldByOther(id, this.leaseOwner)) return false;
+            await this.deps.store.update(id, { state: 'closed', closed_reason: 'archived' });
+            return true;
+        }).then((r) => !!r);
     }
 
     /** 목록에서 대화 하나를 지운다. 지금 대화·다른 창이 쓰는 대화는 지우지 않는다. */

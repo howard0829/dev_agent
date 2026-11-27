@@ -97,6 +97,15 @@ const ONE_SHOT_TYPES = new Set([
     'steer_resend',     // 닫힌 창에 온 추가 지시를 다음 메시지로 보내라는 지시 — 재생되면 다시 보낸다
     'paste_image_result',   // 이미지 붙여넣기의 저장 결과 — 그 webview의 안내 줄에만 쓴다(이미지 입력 2단계)
 ]);
+/**
+ * 대화가 아닌 메시지 — 컨트롤러가 webview에 직접 보내고(`_broadcast` · `sendOutOfBand`) 여기에 기록하지 않는다. 기록하면 다시 연
+ * 탭이 옛 목록을 재생한다(multi-session-tabs.html §06). 실수로 `record()`에 들어와도 경고 없이 버린다.
+ */
+const OUT_OF_BAND_TYPES = new Set([
+    'prompt_history',   // 입력창 ↑↓ 기록 — ready 때 따로 보낸다
+    'tab_info',         // 탭 키 · 상한 안내
+    'history_list', 'history_result', 'history_changed',   // 기록 패널
+]);
 /** 타임라인에 남는 렌더를 만드는 메시지. */
 const TIMELINE_TYPES = new Set([
     'agent_text', 'tool_call_start', 'tool_call_update', 'finding_added', 'error',
@@ -400,7 +409,7 @@ export class TranscriptBuffer {
             this.clear();
             return;
         }
-        if (SNAPSHOT_TYPES.has(type) || ONE_SHOT_TYPES.has(type)) return;
+        if (SNAPSHOT_TYPES.has(type) || ONE_SHOT_TYPES.has(type) || OUT_OF_BAND_TYPES.has(type)) return;
 
         if (type === 'agent_text') {
             this.recordAgentText(payload);

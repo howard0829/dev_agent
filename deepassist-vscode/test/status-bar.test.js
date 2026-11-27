@@ -58,3 +58,42 @@ test('연결된 상태에서 setConnected(true)는 도는 턴을 끄지 않는�
     b.setConnected(true);
     assert.equal(b.isRunning(), true, '연결 통지가 도는 턴을 껐다');
 });
+
+// ── 대화 탭이 여럿일 때(multi-session-tabs.html §08 표시 규칙) ──
+
+test('슬롯이 하나면 문구·클릭 동작이 종전과 같다', () => {
+    vscode.__reset();
+    const b = new GtasStatusBar();
+    const item = b.item;
+    const s = b.slot('k1');
+    s.setConnected(true);
+    assert.equal(item.text, '$(hubot) DeepAssist');
+    assert.equal(item.command, 'gtas.sendPrompt');
+    s.setRunning('실행 중');
+    assert.equal(item.text, '$(sync~spin) 실행 중');
+    s.setConnected(false);
+    assert.equal(item.text, '$(hubot) DeepAssist ⚠');
+    assert.equal(s.isRunning(), false);
+});
+
+test('슬롯이 둘 이상이면 합계를 그리고 실행 여부는 슬롯마다 따로다', () => {
+    vscode.__reset();
+    const b = new GtasStatusBar();
+    const item = b.item;
+    const a = b.slot('a'), c = b.slot('c');
+    a.setConnected(true); c.setConnected(true);
+    assert.equal(item.text, '$(hubot) DeepAssist · 탭 2');
+    assert.equal(item.command, 'gtas.showOpenChats', '누르면 열린 대화를 고른다');
+    a.setRunning('실행 중');
+    assert.equal(item.text, '$(sync~spin) 실행 중 1 · 탭 2');
+    assert.equal(a.isRunning(), true);
+    assert.equal(c.isRunning(), false, '다른 탭의 실행이 이 탭에 섞이면 안 된다(§10 #10)');
+    assert.equal(b.isAnyRunning(), true, '리로드 제안은 어느 세션이든 실행 중이면 미룬다');
+    c.setConnected(false);
+    assert.equal(item.text, '$(sync~spin) 실행 중 1 · 탭 2');
+    a.setConnected(false);
+    assert.equal(item.text, '$(hubot) DeepAssist · 탭 2 ⚠', '⚠는 연결된 세션이 하나도 없을 때');
+    a.dispose();
+    assert.equal(item.text, '$(hubot) DeepAssist ⚠', '하나 남으면 종전 문구로 돌아간다');
+    assert.equal(item.command, 'gtas.sendPrompt');
+});

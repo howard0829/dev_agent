@@ -1,0 +1,709 @@
+/**
+ * 대화 세션 하나 — **WS 연결 하나와 거기 딸린 것 전부**(docs/design/multi-session-tabs.html §08 "세션 단위와 공유").
+ *
+ * 세션마다 한 벌: `WSClient` · `ChatController`(+ `TranscriptBuffer`) · `SdkTranscriptSync`(자기 포인터 칸) · `ScreenPersister` ·
+ * `ToolExecutor` · `SkillsState` · 실행 중 표시(상태바 슬롯) · 이미지 광고 · 프로바이더 메타 · 잠금 갱신 타이머.
+ * 창 전체가 공유하는 것(저장소 · 자격증명 · 설정 · 신원 · 로거 · 상태바 · 업데이트 알림 · 설정 패널 · 입력 기록)은 `SessionEnv`로 받는다.
+ * 탭(패널)은 세션의 표면이고 세션당 많아야 하나다 — 이 클래스는 패널을 모른다(`ChatPanelProvider`가 붙인다).
+ *
+ * 이 파일의 배선은 v1.3.x까지 `extension.ts`에 있던 것을 옮긴 것이다. **배선 순서 불변식**은 그대로다:
+ * - ⚠ `transcriptSync.onSessionInit`은 `session_init`을 webview에 보내기 **전에** 부른다(뒤집히면 그 사이 메시지가 복원보다 먼저 나가 `late`).
+ * - ⚠ `transcriptSync.onConnection(info, running)`은 실행 표시를 내리기 **전에** 부른다(늦으면 "실행 중에 끊겼다"를 적지 못한다, D17 ①).
+ *   실행 여부는 **이 세션의 것**이다 — 다른 탭의 실행이 이 탭의 "끊김으로 중단"을 잘못 적으면 안 된다(§10 #10).
+ * 하나는 바꿨다(§05 · §11 C8):
+ * - ⚠ `agent_complete`는 실행 표시를 내리고 `onTurnCompleted`를 부른 **뒤에** 컨트롤러에 넘긴다. 컨트롤러는 보류한 추가 지시를 새 턴으로
+ *   곧바로 보낼 수 있는데(`_settleDeferredSteers` — 열린 탭이 없으면 확장이 보낸다), 종전 순서(넘김 → 표시 내림 → onTurnCompleted)로는
+ *   그 새 턴이 도는데 표시가 내려가고 끝나지 않은 턴이 "끝난 턴"(`completed_turn`)으로 적혔다. 업데이트 알림의 턴 종료 통지는
+ *   컨트롤러 뒤에 둔다 — 그 새 턴이 실행 표시를 다시 켠 뒤에 "리로드해도 되는가"를 묻게.
+ */
+
+import * as vscode from 'vscode';
+import * as path from 'path';
+import { WSClient, ConnectionInfo } from '../connection/ws-client';
+import { ChatController, TurnCounter } from '../providers/chat-controller';
+import { PromptHistory } from '../providers/prompt-history';
+import { GtasStatusBar, StatusBarSlot } from '../providers/status-bar';
+import { ToolExecutor } from '../executor/tool-executor';
+import { SkillsState, UserSkillsView } from '../skills/skill-sync';
+import { skillsDir } from '../skills/skill-commands';
+import { EffectiveSettings } from '../util/effective-settings';
+import { CredentialStore } from '../util/credential-store';
+import { capToolResult, TOOL_RESULT_MAX_BYTES } from '../util/tool-result-cap';
+import { parseImageSupport, visionAllowed, type ImageSupport } from '../util/image-sniff';
+import { savePastedImage } from '../util/pasted-images';
+import { buildWorkspaceMetadata } from '../util/workspace-metadata';
+import { openEditedFile, showFile, showDiff, focusFileColumn } from '../util/editor-target';
+import { LEASE_RENEW_MS, SdkTranscriptStore } from '../transcript/sdk-transcript-store';
+import {
+    RESTART_INTERRUPTED_REASON, RefreshPolicy, SdkTranscriptSync, TranscriptSettings, conversationTitle,
+} from '../transcript/sdk-transcript-sync';
+import { ScreenPersister } from '../transcript/screen-persister';
+
+/** 창 전체가 공유하는 것 — 확장이 한 번 만들어 모든 세션에 넘긴다. */
+export interface SessionEnv {
+    context: vscode.ExtensionContext;
+    wsUrl: string;
+    serverUrl: string;
+    token: string;
+    credentials: CredentialStore;
+    effectiveSettings: EffectiveSettings;
+    /** 출력 채널. 세션 번호는 세션이 줄 앞에 붙인다(탭이 여럿일 때만). */
+    log(message: string): void;
+    store: SdkTranscriptStore;
+    promptHistory: PromptHistory;
+    workspace: string;
+    /** 붙여넣은 이미지 폴더(공유 — 파일 이름이 uuid다). */
+    pastedStorage: string;
+    statusBar: GtasStatusBar;
+    clientVersion: string;
+    refreshPolicy(): RefreshPolicy;
+    transcriptSettings(): TranscriptSettings;
+    /** 다중 탭 기능이 켜져 있는가(로그 접두 · 탭 제목). */
+    multi: boolean;
+}
+
+/** 세션이 관리자에게 올리는 사건. */
+export interface SessionEvents {
+    connectionChanged(s: ChatSession, info: ConnectionInfo): void;
+    sessionInit(s: ChatSession, payload: any): void;
+    /** 턴이 끝났다(정상 종료 · 잃은 턴을 닫음). 컨트롤러가 `agent_complete`를 처리한 뒤다. */
+    turnEnded(s: ChatSession): void;
+    /** 실행 중 표시가 바뀌었다. */
+    runningChanged(s: ChatSession): void;
+    /** 응답이 필요한 요청이 왔는데 이 세션의 탭이 없다 — 포커스 없이 연다(현행 `onNeedSurface`). */
+    needSurface(s: ChatSession): void;
+    /** 자동 재연결이 상한에 닿아 멈췄다 — 안내는 관리자가 한 번 띄운다. */
+    reconnectHalted(s: ChatSession): void;
+    skillsView(s: ChatSession, view: UserSkillsView): void;
+    testResult(payload: any): void;
+    openSettings(): void;
+    showConversations(): void;
+    skillAction(action: string): void;
+    /** 탭 제목이 바뀌었다(첫 메시지 · 새 대화 · 복원 · 이름 바꾸기). */
+    titleChanged(s: ChatSession): void;
+}
+
+/** webview 기록 패널·탭 버튼이 보내는 것 — 관리자가 받는다(대화 메시지가 아니다, §06). */
+export interface TabRequests {
+    newTab(from: ChatSession): void;
+    historyRequest(from: ChatSession): void;
+    historyOpen(from: ChatSession, id: string): void;
+    historyRename(from: ChatSession, id: string, title: string): void;
+    historyDelete(from: ChatSession, id: string): void;
+}
+
+export interface SessionOptions {
+    /** 탭 키 — 세션을 만들 때 정하고 webview 상태에 넣어 재시작 뒤 복원된 탭과 짝짓는다(§07). */
+    key: string;
+    /** 세션 번호(로그 접두). */
+    seq: number;
+    /** 이 세션의 워크스페이스 포인터 칸(M8). */
+    pointer: { get(): string | undefined; set(id: string | undefined): void };
+}
+
+/** 위임 도구 가운데 장시간 실행이라 heartbeat를 보내는 것. */
+const HEARTBEAT_TOOLS = new Set([
+    'Bash', 'RunInTerminal',
+    'GetDiagnostics', 'Glob', 'Grep', 'GetOutline', 'FindReferences',
+]);
+
+export class ChatSession {
+    readonly key: string;
+    readonly seq: number;
+    readonly wsClient: WSClient;
+    readonly chatController: ChatController;
+    readonly transcriptSync: SdkTranscriptSync;
+    readonly screenPersister: ScreenPersister;
+    readonly toolExecutor: ToolExecutor;
+    readonly skillsState: SkillsState;
+    private readonly slot: StatusBarSlot;
+    /** 서버의 이미지 입력 광고(연결 단위) · 서버가 내려준 프로바이더 메타 — session_init에서 세우고 끊기면 내린다. */
+    private currentImageSupport: ImageSupport | null = null;
+    private serverProviders: any[] = [];
+    private leaseTimer?: ReturnType<typeof setInterval>;
+    private connectRequested = false;
+    private disposed = false;
+    /** 탭 제목 — 대화의 제목(meta.title)과 같은 규칙. 비면 "새 대화". */
+    private title = '';
+    /** 마지막으로 본 연결 상태. */
+    private lastInfo: ConnectionInfo | null = null;
+    /** 기록 패널·탭 버튼 요청을 받을 곳(관리자). */
+    private tabRequests?: TabRequests;
+
+    constructor(private readonly env: SessionEnv, private readonly events: SessionEvents, opts: SessionOptions) {
+        this.key = opts.key;
+        this.seq = opts.seq;
+        const log = (m: string) => this.log(m);
+        const wsClient = new WSClient(env.wsUrl, env.token, env.credentials, env.effectiveSettings);
+        this.wsClient = wsClient;
+        wsClient.setLogger({ log });
+        wsClient.onReconnectHalted(() => this.events.reconnectHalted(this));
+        this.slot = env.statusBar.slot(this.key);
+        const workspace = env.workspace;
+        this.toolExecutor = new ToolExecutor(workspace);
+
+        const transcriptSync = new SdkTranscriptSync({
+            store: env.store,
+            sendAck: (id, ack) => { wsClient.send('sdk_transcript_ack', id, ack as any); },
+            send: (type, id, payload) => wsClient.send(type as any, id, payload),
+            postToChat: (m) => this.chatController.postMessage(m as any),
+            setRestoring: (on) => this.chatController.setRestoring(on),
+            offerContinue: (offer) => this.chatController.setContinueOffer(offer),
+            status: (text) => { vscode.window.setStatusBarMessage(this.statusPrefix() + text, 8000); },
+            log,
+            settings: () => env.transcriptSettings(),
+            serverUrl: env.wsUrl || env.serverUrl,
+            workspace: () => workspace,
+            clientVersion: env.clientVersion,
+            pointer: opts.pointer,
+            onLeaseLost: () => { wsClient.manualReconnect(); },
+            refreshPolicy: () => env.refreshPolicy(),
+            screenTurn: () => this.chatController.currentTurnId(),
+        });
+        this.transcriptSync = transcriptSync;
+        wsClient.on('sdk_transcript_append', (msg) => transcriptSync.onAppend(msg.payload as any));
+        wsClient.on('sdk_transcript_commit', (msg) => transcriptSync.onCommit(msg.payload as any));
+        wsClient.on('sdk_transcript_restore_result', (msg) => transcriptSync.onRestoreResult(msg.payload));
+
+        const chatController = new ChatController(
+            wsClient,
+            () => this.setRunning('실행 중'),
+            (action, filepath, extra) => handleModifiedFileAction(action, filepath, workspace, this.toolExecutor, wsClient, chatController, extra),
+            () => this.refresh(),
+            () => this.events.openSettings(),
+            () => this.events.needSurface(this),
+            log,
+        );
+        this.chatController = chatController;
+
+        const counter: TurnCounter = {
+            nextTurn: () => transcriptSync.nextTurn(),
+            confirmSent: (turn) => transcriptSync.confirmSent(turn),
+            noteUserMessage: (auto, mode, prompt, skill) => {
+                transcriptSync.noteUserMessage(auto, mode, prompt, skill);
+                if (!auto && !this.title) this.setTitle(conversationTitle(prompt || '', skill || ''));
+            },
+            noteStopRequested: () => transcriptSync.noteStopRequested(),
+        };
+        chatController.setTurnCounter(counter);
+        chatController.setPromptHistory(env.promptHistory);
+        this.setupImageAttach();
+        chatController.onShowConversations(() => this.events.showConversations());
+        chatController.onBeforeReset((screen) => {
+            if (env.refreshPolicy() === 'keep') transcriptSync.archiveScreen(screen());
+        });
+        chatController.setTabHost({
+            newTab: () => this.tabRequests?.newTab(this),
+            historyRequest: () => this.tabRequests?.historyRequest(this),
+            historyOpen: (id) => this.tabRequests?.historyOpen(this, id),
+            historyRename: (id, t) => this.tabRequests?.historyRename(this, id, t),
+            historyDelete: (id) => this.tabRequests?.historyDelete(this, id),
+        });
+
+        this.screenPersister = new ScreenPersister({
+            source: chatController.screenSource(),
+            canSave: () => transcriptSync.canSaveScreen(),
+            save: (part) => transcriptSync.saveScreen(part),
+            log,
+        });
+        chatController.onTranscriptChange(() => this.screenPersister.schedule());
+
+        this.skillsState = new SkillsState(wsClient, skillsDir, log);
+        this.skillsState.onChange((v) => this.events.skillsView(this, v));
+        chatController.setSkillAction((a) => { if (a === 'new') this.events.skillAction('new'); });
+
+        this.wireServerMessages();
+    }
+
+    // ── 정체 · 표시 ──
+
+    /** 로그 줄 앞의 세션 번호 — 탭이 여럿일 때만 붙인다(하나면 종전 로그와 같다). */
+    private log(message: string): void {
+        this.env.log(this.env.multi ? `[탭 ${this.seq}] ${message}` : message);
+    }
+
+    /** 상태 문구 앞의 대화 제목 — 세션이 둘 이상일 때 어느 대화의 것인지 보인다(§08 표시 규칙). 관리자가 켠다. */
+    statusPrefixEnabled = false;
+
+    private statusPrefix(): string {
+        return this.statusPrefixEnabled ? `[${this.displayTitle(24)}] ` : '';
+    }
+
+    /** 대화 제목(비면 ''). */
+    conversationTitle(): string {
+        return this.title;
+    }
+
+    /** 보이는 제목 — 비면 "새 대화", `max`자에서 자른다. */
+    displayTitle(max = 24): string {
+        const t = this.title || '새 대화';
+        return t.length > max ? t.slice(0, max - 1) + '…' : t;
+    }
+
+    setTitle(title: string): void {
+        const t = String(title || '');
+        if (t === this.title) return;
+        this.title = t;
+        this.events.titleChanged(this);
+    }
+
+    setTabRequests(r: TabRequests): void {
+        this.tabRequests = r;
+    }
+
+    isRunning(): boolean {
+        return this.slot.isRunning();
+    }
+
+    isConnected(): boolean {
+        return this.wsClient.isConnected;
+    }
+
+    /** 자동 재연결이 상한에 닿아 멈췄는가. */
+    isHalted(): boolean {
+        return !!this.lastInfo && !this.lastInfo.connected && !!this.lastInfo.autoReconnectHalted;
+    }
+
+    /** 연결을 한 번이라도 시도했는가 — 아니면 휴면(재시작으로 되찾았지만 탭이 아직 보이지 않았다, M15). */
+    isDormant(): boolean {
+        return !this.connectRequested;
+    }
+
+    isDisposed(): boolean {
+        return this.disposed;
+    }
+
+    /** 서버가 내려준 프로바이더 메타(제어 세션이 아닌 세션의 session_init을 거를 때 쓴다). */
+    providers(): any[] {
+        return this.serverProviders;
+    }
+
+    private setRunning(phase?: string, turn?: number, maxTurns?: number): void {
+        this.slot.setRunning(phase, turn, maxTurns);
+        this.events.runningChanged(this);
+    }
+
+    private setIdle(): void {
+        this.slot.setIdle();
+        this.events.runningChanged(this);
+    }
+
+    private safeTranscript(what: string, fn: () => void): void {
+        try {
+            fn();
+        } catch (e: any) {
+            this.log(`세션 기록 — ${what} 실패(기존 동작은 계속): ${e?.stack || e}`);
+        }
+    }
+
+    // ── 수명 ──
+
+    /**
+     * 재시작 뒤 이 세션의 대화를 되찾는다(Phase 3). ⚠ 채팅 패널 serializer 등록보다 먼저, webview가 붙기 전에 부른다.
+     * 되찾았으면 화면 사본을 되살린다. 그 뒤에 연결 상태 구독을 건다(구독은 등록 즉시 지금 상태를 한 번 알린다 — 종전 순서).
+     */
+    async adoptAtStartup(): Promise<boolean> {
+        const adopted = await this.transcriptSync.adopt();
+        if (adopted?.title) this.setTitle(adopted.title);
+        if (adopted?.screen) {
+            try {
+                this.chatController.restoreScreen(adopted.screen, RESTART_INTERRUPTED_REASON);
+                const savedAt = Number((adopted.screen as any)?.saved_at) || 0;
+                if (savedAt) this.log(`세션 기록 — 화면 사본 복원(${Math.round((Date.now() - savedAt) / 60000)}분 전 저장)`);
+            } catch (e: any) {
+                this.log(`세션 기록 — 화면 사본을 되살리지 못했다(새 화면으로 시작): ${e?.message || e}`);
+            }
+        }
+        return !!adopted;
+    }
+
+    /** 잠금 갱신 타이머와 연결 상태 구독을 건다. 되찾기(`adoptAtStartup`) 뒤에 한 번 부른다. */
+    start(): void {
+        this.leaseTimer = setInterval(() => { void this.transcriptSync.renewLease(); }, LEASE_RENEW_MS);
+        this.wireConnection();
+    }
+
+    setIdentity(identity: Parameters<WSClient['setIdentity']>[0]): void {
+        this.wsClient.setIdentity(identity);
+    }
+
+    /** 서버에 붙는다(한 번만 — 그 뒤는 재연결 상태머신이 맡는다). 실패는 던진다(호출자가 안내를 정한다). */
+    async connect(): Promise<void> {
+        if (this.disposed || this.connectRequested) return;
+        this.connectRequested = true;
+        await this.wsClient.connect();
+    }
+
+    /** 중지(`gtas.stop`) — 이 세션의 턴을 멈춘다. 그 턴이 끝나기 전에 끊겨도 자동 이어가기 대상이 아니다(D17 ①). */
+    stop(): void {
+        this.safeTranscript('noteStopRequested', () => this.transcriptSync.noteStopRequested());
+        this.wsClient.send('stop_request', '', {});
+    }
+
+    /** 확장 종료의 마지막 정리 — 잠금 갱신 타이머와 내 스킬 동기화 타이머만 멈춘다(연결은 프로세스와 함께 끝난다, 종전과 같다). */
+    releaseTimers(): void {
+        if (this.leaseTimer) clearInterval(this.leaseTimer);
+        this.leaseTimer = undefined;
+        try { this.skillsState.dispose(); } catch { }
+    }
+
+    /** 사용자의 "재연결" — 자동 재연결이 멈춘 상태를 푸는 유일한 경로다. */
+    manualReconnect(): void {
+        void this.wsClient.manualReconnect();
+    }
+
+    /** 새로고침(채팅 헤더 🔄 · "새 대화") — UI는 컨트롤러가 비웠다. 서버 세션을 리셋하고 재연결한다. */
+    private refresh(): void {
+        this.log('새로고침 — UI 초기화 + 서버 세션 리셋 + 재연결');
+        this.setTitle('');
+        void (async () => {
+            if (this.env.refreshPolicy() === 'keep' && !this.isRunning()) {
+                this.chatController.setSwitching(true);
+                await this.transcriptSync.waitForCommit(3000);
+            }
+            this.transcriptSync.onRefresh();
+            this.wsClient.sendSessionReset();
+            this.wsClient.manualReconnect();
+        })();
+    }
+
+    /** 확장 종료 — 복원 대기 중단 → 화면 저장 → 잠금 해제(Phase 3). 관리자가 모든 세션을 병렬로 부른다. */
+    async shutdown(): Promise<void> {
+        if (this.leaseTimer) clearInterval(this.leaseTimer);
+        this.leaseTimer = undefined;
+        this.transcriptSync.stopWaiting();
+        await this.screenPersister.dispose();
+        await this.transcriptSync.dispose();
+    }
+
+    /**
+     * 세션을 끝낸다 — 도구 회수 → 연결 종료(그 뒤의 연결 시도도 무시) → 타이머·스킬 동기화 정리 · 상태바 슬롯 제거.
+     * 대화의 보관(`onRefresh('keep')`)과 화면 저장은 관리자의 끝내는 절차가 먼저 한다(§05 — 순서가 계약이다).
+     */
+    dispose(): void {
+        if (this.disposed) return;
+        this.disposed = true;
+        if (this.leaseTimer) clearInterval(this.leaseTimer);
+        this.leaseTimer = undefined;
+        const n = this.toolExecutor.cancelAll();
+        if (n > 0) this.log(`대화를 끝냄 — 실행 중이던 위임 도구 ${n}건 중단`);
+        this.wsClient.dispose();
+        try { this.skillsState.dispose(); } catch { }
+        this.slot.dispose();
+    }
+
+    // ── 이미지 첨부(붙여넣기 · 📎 · 드롭) — docs/design/image-input.html 2·3단계 ──
+    // 광고(`currentImageSupport`)와 모델 판정은 연결 단위다. 지금 모델은 서버 실행과 같은 규칙으로 정한다:
+    // 사용자가 고른 프로바이더의 모델 → 비면 서버가 내려준 그 프로바이더의 기본 모델(`default_model`).
+    private setupImageAttach(): void {
+        const settings = this.env.effectiveSettings;
+        const currentModel = (): string => {
+            const provider = settings.get<string>('llmProvider', '') || '';
+            const per = settings.get<Record<string, { model?: string }>>('providerConfigs', {}) || {};
+            const chosen = (per[provider] || {}).model || '';
+            if (chosen) return chosen;
+            const meta = this.serverProviders.find((p: any) => p && p.id === provider) as any;
+            return String((meta && meta.default_model) || '');
+        };
+        this.chatController.setImageAttach({
+            paste: async (image) => {
+                const support = this.currentImageSupport;
+                if (!support) return { ok: false, reason: '연결된 서버가 이미지 입력을 켜지 않았습니다' };
+                if (!visionAllowed(support, currentModel())) {
+                    return { ok: false, reason: `지금 모델(${currentModel() || '기본값'})은 이미지를 볼 수 없습니다 — 설정에서 이미지를 볼 수 있는 모델을 고르세요` };
+                }
+                return savePastedImage(this.env.pastedStorage, image, support.maxBytes);
+            },
+            pick: async () => {
+                const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
+                const picked = await vscode.window.showOpenDialog({
+                    canSelectMany: true, canSelectFiles: true, canSelectFolders: true, openLabel: '첨부', defaultUri: folder,
+                });
+                return (picked || []).filter((u) => u.scheme === 'file' || u.scheme === 'vscode-remote').map((u) => u.fsPath);
+            },
+            resolveUris: (uris) => {
+                const out: string[] = [];
+                for (const raw of uris) {
+                    try {
+                        const u = vscode.Uri.parse(raw.trim(), true);
+                        if (u.scheme === 'file' || u.scheme === 'vscode-remote') out.push(u.fsPath);
+                    } catch { /* 경로가 아닌 항목(텍스트 등)은 버린다 */ }
+                }
+                return out;
+            },
+        });
+    }
+
+    // ── 서버 메시지 배선 ──
+
+    private wireServerMessages(): void {
+        const wsClient = this.wsClient;
+        const chatController = this.chatController;
+        const transcriptSync = this.transcriptSync;
+        const toolExecutor = this.toolExecutor;
+        const skillsState = this.skillsState;
+        const workspace = this.env.workspace;
+
+        wsClient.on('skills_sync_result', (msg) => {
+            if (skillsState.onSyncResult(msg.payload || {})) chatController.postMessage(msg);
+        });
+
+        wsClient.on('tool_request', async (msg) => {
+            const requestId: string = msg.payload.id;
+            const toolName: string = msg.payload.tool_name || '';
+            let heartbeatTimer: NodeJS.Timeout | undefined;
+            const heartbeatStart = Date.now();
+            if (HEARTBEAT_TOOLS.has(toolName)) {
+                heartbeatTimer = setInterval(() => {
+                    const elapsed = (Date.now() - heartbeatStart) / 1000;
+                    wsClient.sendToolProgress(requestId, elapsed);
+                }, 25_000);
+            }
+            let result;
+            try {
+                result = await toolExecutor.execute(msg.payload as any);
+            } finally {
+                if (heartbeatTimer) clearInterval(heartbeatTimer);
+            }
+            const capped = capToolResult(result);
+            if (capped !== result) {
+                this.log(`⚠️ 도구 결과가 너무 커서 잘라 보냈다 — ${toolName} · `
+                    + `${Buffer.byteLength(String((result as any)?.output ?? ''), 'utf-8')}바이트 → ${TOOL_RESULT_MAX_BYTES}바이트`);
+            }
+            wsClient.send('tool_result', requestId, capped);
+            if (['Write', 'Edit'].includes(msg.payload.tool_name) && msg.payload.arguments?.file_path) {
+                try {
+                    const uri = vscode.Uri.file(path.resolve(workspace, msg.payload.arguments.file_path));
+                    await openEditedFile(uri);
+                } catch (_) { }
+            }
+        });
+
+        wsClient.on('tool_cancel', (msg) => {
+            const id: string = msg.payload?.id || '';
+            const outcome = toolExecutor.cancel(id);
+            const label = {
+                'aborted': '실행 중단',
+                'not-abortable': '중단 불가 도구 — 곧 끝남(즉답 계열)',
+                'not-found': '해당 실행 없음(이미 완료)',
+            }[outcome];
+            this.log(`서버 취소 통지: id=${id} reason=${msg.payload?.reason || '-'} → ${label}`);
+        });
+
+        wsClient.on('status_update', (msg) => {
+            this.log(msg.payload.message || '');
+            chatController.postMessage(msg);
+            if (msg.payload.phase) {
+                this.setRunning(msg.payload.phase, msg.payload.turn, msg.payload.max_turns);
+            }
+        });
+
+        wsClient.on('agent_text', (msg) => chatController.postMessage(msg));
+        wsClient.on('progress_update', (msg) => chatController.postMessage(msg));
+        wsClient.on('tool_call_start' as any, (msg) => chatController.postMessage(msg));
+        wsClient.on('tool_call_update', (msg) => chatController.postMessage(msg));
+        wsClient.on('agent_activity' as any, (msg) => chatController.postMessage(msg));
+        wsClient.on('finding_added', (msg) => chatController.postMessage(msg));
+        wsClient.on('phase_enter' as any, (msg) => chatController.postMessage(msg));
+        wsClient.on('phase_exit' as any, (msg) => chatController.postMessage(msg));
+        wsClient.on('modified_file_diff' as any, (msg) => chatController.postMessage(msg));
+        wsClient.on('approval_request' as any, (msg) => chatController.postMessage(msg));
+        wsClient.on('approval_resolved' as any, (msg) => chatController.postMessage(msg));
+        wsClient.on('clarification_request' as any, (msg) => chatController.postMessage(msg));
+        wsClient.on('steer_status', (msg) => {
+            const p = msg.payload || {};
+            if (p.state === 'rejected' || p.state === 'dropped') {
+                this.log(`추가 지시 ${p.state}: id=${p.id || '-'} reason=${p.reason || '-'}`);
+            }
+            chatController.postMessage(msg);
+        });
+
+        const endTurnState = (): void => {
+            this.setIdle();
+            this.safeTranscript('onTurnCompleted', () => transcriptSync.onTurnCompleted());
+        };
+        const onTurnEnded = (): void => {
+            endTurnState();
+            this.events.turnEnded(this);
+        };
+        chatController.setTurnLostHandler(onTurnEnded);
+        wsClient.setTurnProbe(() => chatController.openTurnId());
+        wsClient.onServerTurnState(({ turn, running }) => chatController.noteServerTurnState(turn, running));
+        wsClient.on('agent_complete', (msg) => {
+            endTurnState();
+            chatController.postMessage(msg);
+            this.events.turnEnded(this);
+        });
+
+        wsClient.on('session_init', (msg) => {
+            chatController.setApps(msg.payload.apps || []);
+            this.safeTranscript('onSessionInit', () => transcriptSync.onSessionInit(msg.payload));
+            chatController.postMessage(msg);
+            const cfg = msg.payload.config || {};
+            const imageSupport = parseImageSupport(cfg);
+            this.currentImageSupport = imageSupport;
+            this.serverProviders = Array.isArray(cfg.providers) ? cfg.providers : [];
+            toolExecutor.setImageSupport(imageSupport);
+            try { this.events.sessionInit(this, msg.payload); }
+            catch (e) { this.log(`session_init 처리 실패(기존 동작은 계속): ${e instanceof Error ? e.message : String(e)}`); }
+            try { skillsState.onSessionInit(msg.payload || {}); }
+            catch (e) { this.log(`내 스킬 동기화 시작 실패: ${e instanceof Error ? e.message : String(e)}`); }
+            this.log(imageSupport
+                ? `이미지 입력: 켜짐 — 모델 ${imageSupport.visionModels.join(', ')} · 최대 ${imageSupport.maxBytes}바이트`
+                : '이미지 입력: 서버가 광고하지 않음(이미지 파일은 종전대로 바이너리로 다룬다)');
+        });
+
+        wsClient.on('test_llm_connection_result' as any, (msg) => this.events.testResult(msg.payload || {}));
+
+        wsClient.on('error', (msg) => {
+            const p = msg.payload || {};
+            const m = p.message || '알 수 없는 에러';
+            this.log(`❌ ${m}${p.code ? ` (code=${p.code})` : ''}`);
+            chatController.postMessage(msg);
+            this.safeTranscript('onError', () => transcriptSync.onError(p));
+            if (p.code !== 'busy') vscode.window.showErrorMessage(`DeepAssist: ${this.statusPrefix()}${m}`);
+        });
+    }
+
+    private wireConnection(): void {
+        const wsClient = this.wsClient;
+        wsClient.onConnectionChange((info) => {
+            if (this.disposed) return;
+            this.lastInfo = info;
+            this.safeTranscript('onConnection', () => this.transcriptSync.onConnection(info, this.isRunning()));
+            this.slot.setConnected(info.connected);
+            this.chatController.notifyConnection(info);
+            this.events.connectionChanged(this, info);
+            this.skillsState.onConnection(info.connected);
+            if (!info.connected) {
+                this.toolExecutor.setImageSupport(null);
+                this.currentImageSupport = null;
+                const n = this.toolExecutor.cancelAll();
+                if (n > 0) this.log(`연결 끊김 — 실행 중이던 위임 도구 ${n}건 중단`);
+            }
+            this.events.runningChanged(this);
+            if (info.connected) {
+                void (async () => {
+                    try {
+                        const meta = await buildWorkspaceMetadata();
+                        meta.client_version = this.env.clientVersion;
+                        meta.transcript = this.transcriptSync.metadataFields();
+                        if (!wsClient.isConnected) return;
+                        wsClient.sendWorkspaceMetadata(meta);
+                        this.log(`✓ workspace_metadata 전송 [os=${meta.client_os} shell=${meta.shell}`
+                            + ` runtimes=${Object.keys(meta.interpreters || {}).join(',') || '-'}]`);
+                    } catch (e: any) {
+                        this.log(`⚠️ workspace_metadata 빌드 실패: ${e?.message || e}`);
+                    }
+                })();
+            }
+        });
+    }
+}
+
+/**
+ * modified_files 카드의 액션 처리.
+ * action: 'open' → 파일 열기, 'diff' → SCM Diff 뷰, 'vscode_diff' → git 무관 임시 비교,
+ *         'revert' → 변경 전 콘텐츠로 되돌리고 서버에 `user_reject_change` 송신,
+ *         'unrevert' → 되돌리기를 취소하고 서버에 `user_unreject_change` 송신.
+ * 서버는 둘을 연결 단위로 모아 **다음 턴**에 모델에게 전한다(`Session.note_change_feedback` · `prompts.change_feedback_note`).
+ * ⚠ 둘 다 보내야 한다 — 취소를 알리지 않으면 모델은 "사용자가 거부했다"는 사실과 다른 피드백을 받는다(v1.2.6까지 그랬다).
+ * ⚠ "변경 전" 기준은 **그 세션의** 실행기가 든다 — 공유하면 탭 B의 되돌리기가 탭 A의 수정까지 지운다(multi-session-tabs §10 #5).
+ */
+async function handleModifiedFileAction(
+    action: string,
+    filepath: string,
+    workspace: string,
+    toolExecutor?: ToolExecutor,
+    wsClient?: any,
+    chatController?: any,
+    extra?: { reason?: string | null },
+): Promise<void> {
+    try {
+        const absPath = path.isAbsolute(filepath)
+            ? filepath
+            : path.resolve(workspace, filepath);
+        const uri = vscode.Uri.file(absPath);
+        if (action === 'revert') {
+            if (!toolExecutor) {
+                vscode.window.showErrorMessage('되돌리기: ToolExecutor 미초기화');
+                return;
+            }
+            const res = await toolExecutor.revertFile(absPath);
+            if (!res.ok) {
+                vscode.window.showErrorMessage(`되돌리기 실패: ${res.error || '원인 불명'}`);
+                return;
+            }
+            if (wsClient && typeof wsClient.send === 'function') {
+                wsClient.send('user_reject_change', '', {
+                    files: [absPath],
+                    reason: extra?.reason ?? null,
+                    timestamp: Date.now() / 1000,
+                });
+            }
+            if (chatController && typeof chatController.postMessage === 'function') {
+                chatController.postMessage({
+                    type: 'modified_file_reverted' as any,
+                    payload: { path: absPath },
+                });
+            }
+            return;
+        }
+        if (action === 'unrevert') {
+            if (!toolExecutor) {
+                vscode.window.showErrorMessage('되돌리기 취소: ToolExecutor 미초기화');
+                return;
+            }
+            const res = await toolExecutor.unrevertFile(absPath);
+            if (!res.ok) {
+                vscode.window.showErrorMessage(`되돌리기 취소 실패: ${res.error || '원인 불명'}`);
+                return;
+            }
+            if (wsClient && typeof wsClient.send === 'function') {
+                wsClient.send('user_unreject_change', '', {
+                    files: [absPath],
+                    timestamp: Date.now() / 1000,
+                });
+            }
+            if (chatController && typeof chatController.postMessage === 'function') {
+                chatController.postMessage({
+                    type: 'modified_file_unreverted' as any,
+                    payload: { path: absPath },
+                });
+            }
+            return;
+        }
+        if (action === 'vscode_diff') {
+            const before = toolExecutor?.getBeforeContent(absPath);
+            if (before !== null && before !== undefined) {
+                try {
+                    const beforeUri = vscode.Uri.parse(`untitled:${absPath}.before`);
+                    const doc = await vscode.workspace.openTextDocument(beforeUri);
+                    const editor = await showFile(doc, { preview: true, preserveFocus: true });
+                    if (doc.getText() !== before) {
+                        await editor.edit((eb) => {
+                            eb.replace(new vscode.Range(0, 0, doc.lineCount, 0), before);
+                        });
+                    }
+                    const title = `${path.basename(absPath)} (변경 전 ↔ 변경 후)`;
+                    await showDiff(beforeUri, uri, title);
+                    return;
+                } catch (e: any) {
+                }
+            }
+            await showFile(uri, { preview: false });
+            return;
+        }
+        if (action === 'diff') {
+            try {
+                await focusFileColumn();
+                await vscode.commands.executeCommand('git.openChange', uri);
+                return;
+            } catch (_) {
+            }
+        }
+        await showFile(uri, { preview: false });
+    } catch (e: any) {
+        vscode.window.showErrorMessage(`파일 열기 실패: ${e.message}`);
+    }
+}

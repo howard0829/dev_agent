@@ -171,6 +171,19 @@ test('스냅샷 계열과 일회성 회신은 기록하지 않는다', () => {
     assert.deepStrictEqual(logs, [], '알려진 종류에 경고를 내면 안 된다');
 });
 
+/** 다중 대화 탭(multi-session-tabs.html §06) — 기록 패널 목록 · 탭 정보는 대화가 아니다. 기록하면 다시 연 탭이 옛 목록을 재생한다. */
+test('대화가 아닌 메시지(입력 기록 · 탭 정보 · 기록 패널)는 기록하지 않고 경고도 내지 않는다', () => {
+    const { buf, logs } = make();
+    buf.recordUser('질문', 'agent');
+    for (const type of ['prompt_history', 'tab_info', 'history_list', 'history_result', 'history_changed']) {
+        buf.record({ type, payload: { items: [1] } });
+    }
+    assert.deepStrictEqual(types(buf.snapshot().open.entries), ['user']);
+    buf.record({ type: 'agent_complete', payload: {} });
+    assert.deepStrictEqual(types(buf.snapshot().history), ['user', 'agent_complete'], '다시 연 탭에 재생되지 않는다');
+    assert.deepStrictEqual(logs, [], '분류표에 올라 있어야 한다');
+});
+
 test('분류표에 없는 메시지는 종류마다 한 번 경고하고 기록하지 않는다', () => {
     const { buf, logs } = make();
     buf.recordUser('질문', 'agent');

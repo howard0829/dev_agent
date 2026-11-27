@@ -89,7 +89,7 @@ test('파일 열기 컬럼 회피가 보는 식별자는 패널의 viewType과 �
 // ── 패널 ──
 
 /** `createWebviewPanel`·`reveal`·탭 목록을 흉내 내는 최소 환경. */
-function loadPanel() {
+function loadPanel(opts = {}) {
     const stub = require('./helpers/vscode-stub');
     stub.ViewColumn = { Active: -1, Beside: -2, One: 1, Two: 2 };
     const log = { created: [], revealed: [], closedTabs: [] };
@@ -129,9 +129,19 @@ function loadPanel() {
     };
     const { mod } = loadTs('providers/chat-panel.ts');
     const controller = { attach: () => ({ dispose() {} }) };
-    const provider = new mod.ChatPanelProvider(
-        { extensionUri: stub.Uri.file(ROOT) }, controller);
-    return { provider, log, groups };
+    // 세션 하나(다중 탭 꺼짐 = 종전 동작). 패널은 세션 키로 관리된다(multi-session-tabs.html §08).
+    const surface = { key: 'k1', chatController: controller, displayTitle: () => '새 대화', isRunning: () => false };
+    let real;
+    const host = {
+        surfaceForRestored: () => surface,
+        surfacesWithoutPanel: () => (real.hasPanel(surface) ? [] : [surface]),
+    };
+    real = new mod.ChatPanelProvider({ extensionUri: stub.Uri.file(ROOT) }, host, undefined, opts.multi === true);
+    const provider = {
+        reveal: (o) => real.reveal(surface, o),
+        get panel() { return real.panelOf(surface); },
+    };
+    return { provider, log, groups, real, host, surface, mod, stub };
 }
 
 const chatTab = () => ({ label: 'DeepAssist Chat', input: { viewType: 'mainThreadWebview-gtas.chatPanel' } });

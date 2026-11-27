@@ -73,6 +73,21 @@ export interface ImageAttach {
     resolveUris(uris: string[]): string[];
 }
 
+/**
+ * 대화 탭·기록 패널 요청을 받을 곳(docs/design/multi-session-tabs.html §06 "webview ↔ 확장 메시지") — 세션 관리자가 넣는다.
+ * ⚠ 이 메시지들은 대화의 일부가 아니다 — 버퍼에 기록하지 않는다(기록하면 다시 연 탭이 옛 목록을 재생한다).
+ */
+export interface TabHost {
+    newTab(): void;
+    historyRequest(): void;
+    historyOpen(id: string): void;
+    historyRename(id: string, title: string): void;
+    historyDelete(id: string): void;
+}
+
+/** 대화 탭 메시지 가운데 webview가 보내는 것 — 와이어가 아니다(서버로 가지 않는다). */
+const TAB_REQUEST_TYPES = new Set(['new_tab', 'history_request', 'history_open', 'history_rename', 'history_delete']);
+
 export class ChatController {
     /** live 대상 — `webview_ready`를 보낸 webview만 든다. */
     private ready: Set<vscode.Webview> = new Set();
@@ -140,6 +155,10 @@ export class ChatController {
     /** 붙여넣은 이미지의 칩 이름(경로 → "붙여넣은 이미지 n"). 파일 이름이 uuid라 사람에게는 뜻이 없다. 이 연결 동안만 산다. */
     private pastedLabels: Map<string, string> = new Map();
     private pastedSeq = 0;
+    /** 대화 탭·기록 패널 요청을 받을 곳(세션 관리자). 없으면 그 요청을 무시한다. */
+    private tabHost?: TabHost;
+    /** 이 세션의 탭 정보(`tab_info{key, cap, multi}`) — ready 때마다 보낸다. 버퍼 밖. */
+    private tabInfo: Record<string, unknown> | null = null;
 
     constructor(
         private wsClient: WSClient,
@@ -524,6 +543,36 @@ export class ChatController {
         this.skillAction = fn;
     }
 
+    setTabHost(host: TabHost): void {
+        this.tabHost = host;
+    }
+
+    /**
+     * 대화가 아닌 메시지를 ready인 webview에 보낸다 — **기록하지 않는다**(`prompt_history`와 같은 길). 기록 패널 목록
+     * (`history_list` · `history_result` · `history_changed`)과 탭 정보가 이 길이다(분류표 `OUT_OF_BAND_TYPES`).
+     */
+    sendOutOfBand(msg: WSMessage): void {
+        this._broadcast(msg);
+    }
+
+    /** 탭 정보 — 탭 키(webview가 `vscode.setState`에 넣어 재시작 뒤 짝짓는다, §07) · 상한 안내. ready마다 다시 보낸다. */
+    setTabInfo(info: Record<string, unknown>): void {
+        this.tabInfo = { ...info };
+        this._broadcast({ type: 'tab_info' as any, payload: { ...this.tabInfo } });
+    }
+
+    /** 열린 webview가 있는가(ready 기준). */
+    hasReadyWebview(): boolean {
+        return this.ready.size > 0;
+    }
+
+    /** 화면이 비었는가 — 기록에서 연 대화를 이 탭에 그대로 쓸지 판단한다(빈 새 대화, §06). 첨부가 있어도 비지 않은 것으로 본다. */
+    isEmptyScreen(): boolean {
+        if (this.attachedPaths.length > 0 || this.attachedSnippets.length > 0) return false;
+        const snap = this.buffer.snapshot();
+        return snap.history.length === 0 && !snap.open;
+    }
+
     getApps(): any[] { return this.apps; }
     getCurrentApp(): any { return this.apps.find((a) => a.id === this.currentApp); }
     setApps(apps: any[]): void { this.apps = apps; }
@@ -670,6 +719,9 @@ export class ChatController {
         if (this.promptHistory) {
             webview.postMessage({ type: 'prompt_history' as any, payload: { items: this.promptHistory.list() } });
         }
+        if (this.tabInfo) {
+            webview.postMessage({ type: 'tab_info' as any, payload: { ...this.tabInfo } });
+        }
         if (this.pendingFocus) {
             this.pendingFocus = false;
             webview.postMessage({ type: 'focus_input', payload: {} });
@@ -722,6 +774,20 @@ export class ChatController {
         this._broadcastContextUpdate();
         if (sent) this.onUserMessageHandler?.();
         return sent;
+    }
+
+    /** 대화 탭·기록 패널 요청 — 관리자에게 넘긴다. 형식이 맞지 않으면 버린다. */
+    private _handleTabRequest(msg: any): void {
+        const host = this.tabHost;
+        if (!host) return;
+        const id = typeof msg.id === 'string' ? msg.id : '';
+        switch (msg.type) {
+            case 'new_tab': host.newTab(); break;
+            case 'history_request': host.historyRequest(); break;
+            case 'history_open': if (id) host.historyOpen(id); break;
+            case 'history_rename': if (id) host.historyRename(id, typeof msg.title === 'string' ? msg.title : ''); break;
+            case 'history_delete': if (id) host.historyDelete(id); break;
+        }
     }
 
     private async _handleWebviewMessage(msg: any, source: vscode.Webview): Promise<void> {
@@ -936,6 +1002,10 @@ export class ChatController {
 
             case 'skill_action':
                 if (typeof msg.action === 'string') this.skillAction?.(msg.action);
+                break;
+
+            default:
+                if (TAB_REQUEST_TYPES.has(String(msg.type))) this._handleTabRequest(msg);
                 break;
         }
     }

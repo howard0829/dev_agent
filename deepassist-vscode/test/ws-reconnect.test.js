@@ -232,3 +232,36 @@ test('4409로 닫히면 evicted를 알리고 종전대로 재연결한다 — �
     assert.equal(up.connected, true);
     assert.equal(up.evicted, false);
 });
+
+// ── 다중 대화 탭(multi-session-tabs.html §05 · §08 · §10 #31) ─────────────────────────────────────
+// 탭을 닫아 끝낸 세션의 연결은 `dispose()`로 끝낸다 — 그 뒤의 연결 시도는 소켓을 만들지 않는다. 자동 재연결 정지 안내는 관리자가
+// 한 번만 띄우므로(서버가 내려가면 탭 수만큼 뜬다) 콜백이 있으면 클라가 직접 띄우지 않는다. 위 재연결 규칙은 그대로다.
+
+test('dispose() 뒤의 connect · manualReconnect는 소켓을 만들지 않는다 — 예약된 재연결도 돌지 않는다', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    const { client, made } = await setup(t);
+    await client.connect().catch(() => {});
+    await flush();
+    assert.equal(made.length, 1);
+    client.dispose();
+    await fireNext(t, 1000); await fireNext(t, 2000);
+    await client.connect();
+    await client.manualReconnect();
+    await flush();
+    assert.equal(made.length, 1, '끝낸 연결이 서버를 다시 두드렸다');
+    assert.equal(client.isDisposed, true);
+});
+
+test('정지 안내 콜백이 있으면 클라는 토스트를 띄우지 않고 콜백을 한 번 부른다', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    const { client, made, states, vscode } = await setup(t);
+    let halted = 0;
+    client.onReconnectHalted(() => { halted++; });
+    await client.connect().catch(() => {});
+    await flush();
+    await fireNext(t, 1000); await fireNext(t, 2000); await fireNext(t, 4000);
+    assert.equal(made.length, 4, '재연결 규칙(3회에서 멈춤)은 그대로다');
+    assert.equal(states[states.length - 1].autoReconnectHalted, true);
+    assert.equal(halted, 1);
+    assert.equal(vscode.__state.messages.filter((m) => m.kind === 'warn').length, 0, '토스트는 관리자가 띄운다');
+});

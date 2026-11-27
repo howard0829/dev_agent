@@ -5,7 +5,7 @@
  * 사용자는 아무것도 하지 않았다 — 1.3.1의 `not_running` 거절 기반 복구는 추가 지시가 있어야 발동하므로 풀지 못했다.
  * 지금은 앱 ping(15초)에 서버가 `turn_running`으로 답하고, "실행 중인 턴 없음"이 오면 그 턴을 닫는다.
  *
- * 연결선(`setTurnProbe` · `onServerTurnState`)은 `extension.ts`의 배선 두 줄과 같다 — extension.ts는 단위 테스트로 덮이지 않으므로
+ * 연결선(`setTurnProbe` · `onServerTurnState`)은 `session/chat-session.ts`의 배선 두 줄과 같다(v1.4.0에 extension.ts에서 옮겼다) — 배선은 단위 테스트로 덮이지 않으므로
  * 이 테스트가 "두 부품이 그 두 줄로 이어지면 동작한다"까지를 고정한다(배선 자체의 존재는 아래 마지막 테스트가 소스로 확인한다).
  *
  * 실행: npm test  (node --test · jsdom)
@@ -163,8 +163,8 @@ test('정상 종료한 턴은 그 뒤 "턴 없음" pong에도 아무 일이 없�
     assert.deepStrictEqual(look(h), IDLE);
 });
 
-test('배선: extension.ts가 두 연결선을 실제로 건다(단위 테스트가 덮지 않는 곳을 소스로 고정)', () => {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'extension.ts'), 'utf8');
+test('배선: 세션(chat-session.ts)이 두 연결선을 실제로 건다(단위 테스트가 덮지 않는 곳을 소스로 고정)', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'session', 'chat-session.ts'), 'utf8');
     assert.ok(/wsClient\.setTurnProbe\(\(\) => chatController\.openTurnId\(\)\)/.test(src), 'setTurnProbe 배선이 없다');
     assert.ok(/wsClient\.onServerTurnState\(.*chatController\.noteServerTurnState\(turn, running\)/.test(src), 'onServerTurnState 배선이 없다');
     assert.ok(/chatController\.setTurnLostHandler\(onTurnEnded\)/.test(src), 'onTurnLost 배선이 없다');
