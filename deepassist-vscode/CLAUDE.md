@@ -202,6 +202,13 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
   `agent_complete`로 닫고 보류분은 다음 메시지로 보낸다. **우회다 — 첫 원인(완료 통지가 닿지 않은 이유)은 미확정**이라 로그(`완료 통지(agent_complete)를 받지 못한 것이다`)가 판별 수단이다.
   판정을 넓히지 않는다: 닫힌 턴에 대한 늦은 거절이나 확장이 스스로 돌려준 거절(`_sendSteer`)에 걸면 멀쩡한 턴을 닫는다. 합성 완료도 `onTurnLost`로 상태 표시줄·세션 기록 동기화를 정리해야 한다(`extension.ts`의
   `onTurnEnded`가 `agent_complete`와 공유).
+- ⚠ **"서버에 실행 중인 턴이 있는가"는 서버에게 묻는다 — 시간으로 추정하지 않는다**(2026-11-27 재발, v1.3.2). 앱 ping은 `seq`를 싣고, 서버 pong은 `seq`를 돌려주며 `turn_running`을 싣는다
+  (`handler.pong_payload`). `ws-client`는 ping을 보낼 때 **그때 열려 있던 턴**(`setTurnProbe`)을 기록하고, 짝지어진 pong을 `onServerTurnState({turn, running})`로 올린다. `ChatController.noteServerTurnState`가
+  `running=false`이고 **그 턴이 지금도 열려 있을 때만** `_closeLostTurn`으로 닫는다(같은 WS는 순서를 보존하므로 정상이라면 `agent_complete`가 pong보다 먼저 와 턴이 닫혀 있다).
+  - ⚠ **`turn_running`이 없는 pong(구 서버) · 번호 없음 · 모르는 번호 · 열린 턴 없이 보낸 ping의 답은 "모름"이다** — 아무것도 하지 않는다(`test/ws-turn-probe.test.js`).
+  - ⚠ **"N초간 무응답"으로 닫지 않는다.** 느린 LLM과 구분되지 않는다. 서버가 "실행 중"이라 답하는 턴은 침묵이 길어도 **로그만** 남긴다(120초, 턴당 1회).
+  - ⚠ **원문 프롬프트를 자동 재전송하지 않는다**(서버가 처리하고 통지만 잃었다면 위임 도구의 부수효과가 반복된다). 오류 카드에 원문을 보여 사용자가 판단하게 한다.
+  - `extension.ts`의 배선 두 줄(`setTurnProbe` · `onServerTurnState`)과 `setTurnLostHandler(onTurnEnded)`는 `test/lost-turn-e2e.test.js`가 소스로 확인한다. 고정 `test/ws-turn-probe.test.js` · `test/lost-turn-e2e.test.js`.
 - `sendPrompt`가 실패하면 컨트롤러는 `noteDisconnected` 뒤 `connected:false`인 `connection_state`를 한 번 보내 열린 턴을 마감시키고, 실제로 연결돼 있었으면 곧바로 실제 상태를 다시 보낸다.
   상태바 "실행 중"은 실제로 나간 턴에만 켠다.
 - `send()`가 실패한 **`tool_result`는 버리지 않는다**(보관 후 재전송, 상한 20건 · TTL 120초). ⚠ **완화이지 해결이 아니다**(서버는 새 세션이라 부수효과만 흡수한다, ADR-0007).

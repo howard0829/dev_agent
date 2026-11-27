@@ -146,6 +146,74 @@ def test_not_running_leaves_a_warning_with_diagnostics(wired, caplog):
     assert "직전 턴 종료 통지 전송=True" in text and "client_turn=7" in text, text
 
 
+def test_pong_reports_whether_a_turn_is_running_and_echoes_seq(wired):
+    _steer_on(wired, True)
+    ws = FakeWS(FakeClient())
+
+    async def script(ws):
+        ws.inbox.put_nowait({"type": MT.PING, "payload": {"seq": 1}})
+        ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "a", "client_turn": 1}})
+        ws.inbox.put_nowait({"type": MT.PING, "payload": {"seq": 2}})
+        await _settle(ws, MT.AGENT_COMPLETE)
+        await asyncio.sleep(0.1)
+        ws.inbox.put_nowait({"type": MT.PING, "payload": {"seq": 3}})
+        ws.inbox.put_nowait({"type": MT.PING, "payload": {}})
+        await _settle(ws, MT.PONG, n=4)
+    asyncio.run(_drive(ws, script))
+    pongs = ws.of(MT.PONG)
+    assert pongs == [{"turn_running": False, "seq": 1}, {"turn_running": True, "seq": 2},
+                     {"turn_running": False, "seq": 3}, {"turn_running": False}], pongs
+
+
+def test_idle_pong_always_follows_the_completion_notice(wired):
+    _steer_on(wired, True)
+    ws = FakeWS(FakeClient())
+
+    async def script(ws):
+        ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "a", "client_turn": 1}})
+        for seq in range(1, 40):
+            ws.inbox.put_nowait({"type": MT.PING, "payload": {"seq": seq}})
+            await asyncio.sleep(0.01)
+        await _settle(ws, MT.AGENT_COMPLETE)
+        await asyncio.sleep(0.1)
+    asyncio.run(_drive(ws, script))
+    seen = [m for m in ws.sent if m["type"] in (MT.PONG, MT.AGENT_COMPLETE)]
+    done_at = next(i for i, m in enumerate(seen) if m["type"] == MT.AGENT_COMPLETE)
+    pongs = [(i, m["payload"]["turn_running"]) for i, m in enumerate(seen) if m["type"] == MT.PONG]
+    assert all(i > done_at for i, running in pongs if not running), \
+        "turn_running=false pong이 완료 통지보다 앞서면 클라가 멀쩡한 턴을 잃은 것으로 오판한다"
+    assert any(running for _, running in pongs), "양성 대조: 턴이 도는 동안의 pong은 true여야 한다"
+
+
+def test_turn_received_and_connection_end_are_logged_without_the_prompt_text(wired, caplog):
+    _steer_on(wired, True)
+    ws = FakeWS(FakeClient())
+
+    async def script(ws):
+        ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "비밀번호는 abc123", "client_turn": 5}})
+        await _settle(ws, MT.AGENT_COMPLETE)
+        await asyncio.sleep(0.1)
+    with caplog.at_level("INFO", logger="deepassist.ws.access"):
+        asyncio.run(_drive(ws, script))
+    lines = [r.getMessage() for r in caplog.records if r.name == "deepassist.ws.access"]
+    received = [l for l in lines if l.startswith("턴 수신")]
+    ended = [l for l in lines if l.startswith("연결 종료")]
+    assert len(received) == 1 and "client_turn=5" in received[0] and "프롬프트 12자" in received[0], lines
+    assert "abc123" not in " ".join(lines), "프롬프트 본문을 로그에 남기면 안 된다"
+    assert len(ended) == 1 and "받은 턴 1건" in ended[0] and "마지막 턴 종료 통지 전송=예" in ended[0], ended
+
+
+def test_connection_end_line_separates_never_received_from_lost_notice():
+    ident = {"emp_no": "E1"}
+    assert "받은 턴 0건" in handler.format_connection_end_line(ident, "s", 0, False, False)
+    assert "전송=해당 없음" in handler.format_connection_end_line(ident, "s", 0, False, False)
+    assert "전송=아니오" in handler.format_connection_end_line(ident, "s", 2, False, True)
+    assert "종료 시 실행 중 턴=있음" in handler.format_connection_end_line(ident, "s", 2, False, True)
+    assert handler.pong_payload({"seq": True}, True) == {"turn_running": True}
+    assert handler.pong_payload({"seq": "1"}, False) == {"turn_running": False}
+    assert handler.pong_payload(None, False) == {"turn_running": False}
+
+
 def test_accepted_then_lifecycle_relayed_and_summarized(wired):
     _steer_on(wired, True)
     ws = FakeWS(FakeClient())

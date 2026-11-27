@@ -44,6 +44,7 @@ class MessageType:
     USER_REJECT_CHANGE = "user_reject_change"
     # "되돌리기 취소" {files, timestamp} — 아직 전하지 않은 되돌리기와 상쇄한다. ⚠ 신규 타입(클라 v1.2.7~) — 구 서버는 버린다.
     USER_UNREJECT_CHANGE = "user_unreject_change"
+    # 앱 ping {seq?} — 클라 ws-client.ts. `seq`(정수)는 v1.3.2~ 클라가 싣고 서버가 pong에 그대로 돌려준다(없으면 안 싣는다).
     PING = "ping"
 
     # Server → Client
@@ -77,6 +78,8 @@ class MessageType:
     APPROVAL_REQUEST = "approval_request"
     APPROVAL_RESOLVED = "approval_resolved"   # 승인 대기가 사용자 응답 없이 끝났다(시간 초과) — 카드를 닫는다
     ERROR = "error"
+    # pong {turn_running, seq?} — `turn_running`: 이 연결에 실행 중인 턴이 있는가(v1.3.2~). 필드는 추가만 — 구버전 클라는 무시하고,
+    # 구 서버는 싣지 않으므로 신 클라는 "필드 없음 = 모름"으로 둔다. ws/handler.py `pong_payload`.
     PONG = "pong"
     # 세션 기록의 한 조각(바이트 오프셋 · 불투명 줄들) / 턴 경계. ⚠ 신규 타입이다 — 클라가
     # `workspace_metadata.transcript.sync`로 지원을 알린 연결에만 보낸다(구버전은 미등록 타입을

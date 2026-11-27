@@ -268,11 +268,22 @@ export class TranscriptBuffer {
      * 열린 턴의 진단 요약 — 턴을 잃었다고 판단할 때 로그에 남긴다(원인 판별 수단). 열린 턴이 없으면 null.
      * `last`는 마지막으로 받은 항목의 종류(메시지면 그 type)다 — 어디서 소식이 끊겼는지의 단서.
      */
-    openTurnInfo(): { turn: number; age_ms: number; entries: number; last: string } | null {
+    openTurnInfo(): { turn: number; age_ms: number; idle_ms: number; entries: number; last: string } | null {
         if (!this.open) return null;
+        const now = this.now();
         const tail = this.open.entries[this.open.entries.length - 1];
         const last = !tail ? '-' : tail.kind === 'msg' ? tail.type : tail.kind;
-        return { turn: this.open.id, age_ms: Math.max(0, this.now() - this.open.startedAt), entries: this.open.entries.length, last };
+        const lastAt = tail ? tail.at : this.open.startedAt;
+        return {
+            turn: this.open.id, age_ms: Math.max(0, now - this.open.startedAt), idle_ms: Math.max(0, now - lastAt),
+            entries: this.open.entries.length, last,
+        };
+    }
+
+    /** 열린 턴을 연 사용자 메시지의 본문(추가 지시 제외). 없으면 ''. 잃은 턴을 닫을 때 "이 메시지를 다시 보내라"고 보여 주려는 것이다. */
+    openTurnPrompt(): string {
+        const first = this.open ? this.open.entries.find((e) => e.kind === 'user' && !e.steer) : undefined;
+        return first && first.kind === 'user' ? first.text : '';
     }
 
     /** 아직 응답하지 않은 요청이 있는가(열린 턴 안에서만 의미가 있다). */

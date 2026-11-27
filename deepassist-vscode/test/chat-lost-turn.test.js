@@ -220,3 +220,78 @@ test('상태 정리 콜백이 던져도 완료 통지는 나간다(다시 막다
     assert.strictEqual(h.$$('.turn-end').length, 1);
     assert.ok(logs.some((l) => l.includes('잃은 턴의 상태 정리 실패')));
 });
+
+test('[재발 2026-11-27] 아무 조작 없이도 서버가 "실행 중인 턴 없음"이라 답하면 잃은 턴을 닫고 원문을 보여 준다', async () => {
+    const { ws, ctl, logs, lost } = rig();
+    const h = await openTab(ctl);
+    await say(h, 'hi');
+    assert.deepStrictEqual(look(h), RUNNING);
+    const turn = ctl.openTurnId();
+    assert.strictEqual(typeof turn, 'number');
+
+    ctl.noteServerTurnState(turn, false);
+    await h.flush();
+
+    assert.deepStrictEqual(look(h), IDLE, '추가 지시가 없어도 입력창이 되살아나야 한다');
+    assert.strictEqual(ctl.openTurnId(), null);
+    const cards = h.$$('.message.error');
+    assert.strictEqual(cards.length, 1);
+    assert.ok(cards[0].textContent.includes('turn_lost') && cards[0].textContent.includes('hi'),
+        '처리되지 않았을 수 있는 원문을 카드에 보여 사용자가 다시 보낼 수 있어야 한다');
+    assert.strictEqual(ws.prompts.length, 1, '원문을 자동으로 다시 보내면 안 된다(서버가 처리하고 통지만 잃었다면 부수효과가 반복된다)');
+    assert.strictEqual(lost.n, 1);
+    assert.ok(logs.some((l) => l.includes('pong turn_running=false') && l.includes('완료 통지(agent_complete)를 받지 못한 것이다')));
+    assert.deepStrictEqual(webviewErrors(h), []);
+});
+
+test('서버가 "실행 중"이라 답하는 턴은 닫지 않는다 — 느린 응답과 구분할 수 없는 침묵은 로그만 남긴다(턴당 1회)', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'] });
+    const { ctl, logs, lost } = rig();
+    const h = await openTab(ctl);
+    await say(h, '큰 작업');
+    const turn = ctl.openTurnId();
+
+    ctl.noteServerTurnState(turn, true);
+    assert.ok(!logs.some((l) => l.includes('아무 항목도 받지 못했다')), '막 시작한 턴에는 말하지 않는다');
+
+    t.mock.timers.tick(130000);
+    ctl.noteServerTurnState(turn, true);
+    ctl.noteServerTurnState(turn, true);
+    await h.flush();
+
+    assert.strictEqual(logs.filter((l) => l.includes('아무 항목도 받지 못했다')).length, 1, '턴당 1회만');
+    assert.strictEqual(lost.n, 0);
+    assert.deepStrictEqual(look(h), RUNNING, '서버가 일하고 있다고 답하는 턴을 닫으면 안 된다');
+    assert.deepStrictEqual(errorCodes(h), []);
+});
+
+test('판정은 ping을 보낸 시점의 턴에만 걸린다 — 그 사이 닫히고 새로 열린 턴은 건드리지 않는다', async () => {
+    const { ctl, lost } = rig();
+    const h = await openTab(ctl);
+    await runningTurn(ctl, h);
+    const oldTurn = ctl.openTurnId();
+    ctl.postMessage({ type: 'agent_complete', payload: { response: '끝', modified_files: [], diffs: {}, stopped: false } });
+    await h.flush();
+    await say(h, '다음 질문');
+    assert.notStrictEqual(ctl.openTurnId(), oldTurn);
+
+    ctl.noteServerTurnState(oldTurn, false);
+    await h.flush();
+
+    assert.strictEqual(lost.n, 0);
+    assert.deepStrictEqual(look(h), RUNNING);
+    assert.deepStrictEqual(errorCodes(h), []);
+    ctl.noteServerTurnState(ctl.openTurnId() + 100, false);
+    assert.strictEqual(lost.n, 0, '열려 있지 않은 번호도 무시한다');
+});
+
+test('카드에 보여 주는 원문은 한 줄로 줄이고 마크다운을 깨는 백틱을 바꾼다', async () => {
+    const { ctl } = rig();
+    const h = await openTab(ctl);
+    await say(h, '첫 줄 `코드`\n둘째 줄  ' + 'x'.repeat(300));
+    ctl.noteServerTurnState(ctl.openTurnId(), false);
+    await h.flush();
+    const text = h.$('.message.error').textContent;
+    assert.ok(text.includes("첫 줄 '코드' 둘째 줄"), text);
+    assert.ok(!text.includes('x'.repeat(201)), '원문은 200자까지만 보인다');
+});

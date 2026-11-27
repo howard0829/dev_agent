@@ -183,6 +183,16 @@ export class WSClient {
     private lastPongAt = 0;                  // [R4] 마지막 pong 수신 시각 — half-open 감지용
     private lastPingSentAt = 0;              // 마지막 ping 송신 시각(송신 주기 판정용)
     /**
+     * 앱 ping마다 번호를 붙이고 **그 ping을 보낸 시점에 열려 있던 턴**(`turnProbe`)을 기록해 둔다. 서버의 pong은 번호를 돌려주고
+     * `turn_running`(서버에 실행 중인 턴이 있는가)을 싣는다 — 같은 WS에서 `user_message`가 ping보다 먼저 처리되므로, 그 턴을
+     * 연 뒤에 보낸 ping의 `turn_running=false`는 **그 턴에 대한 서버의 답**이다(서버 `pong_payload`). 판정은 컨트롤러가 한다 —
+     * 여기서는 짝짓기만 한다. 구 서버는 `turn_running`을 싣지 않으므로 "모름"으로 둔다.
+     */
+    private pingSeq = 0;
+    private pingTurns: Map<number, number> = new Map();
+    private turnProbe: (() => number | null) | null = null;
+    private turnStateListener: ((state: { turn: number; running: boolean }) => void) | null = null;
+    /**
      * 전송하지 못한 `tool_result` 대기열.
      *
      * ⚠ 예전엔 미연결/half-open 상태의 `send()`가 메시지를 **조용히 버렸다.** 도구는 사용자
@@ -654,6 +664,16 @@ export class WSClient {
         return this.connected;
     }
 
+    /** 지금 열려 있는 턴의 번호(없으면 null)를 돌려주는 함수 — 확장이 `ChatController.openTurnId`를 넣는다. */
+    setTurnProbe(fn: (() => number | null) | null): void {
+        this.turnProbe = fn;
+    }
+
+    /** 서버가 pong으로 "그 턴이 실행 중인가"를 알려 올 때마다 부른다(`turn`은 그 ping을 보낼 때 열려 있던 턴). */
+    onServerTurnState(fn: ((state: { turn: number; running: boolean }) => void) | null): void {
+        this.turnStateListener = fn;
+    }
+
     // ── 내부 메서드 ──
 
     private handleMessage(msg: WSMessage): void {
@@ -662,7 +682,10 @@ export class WSClient {
             return;
         }
         this.lastPongAt = Date.now();
-        if (msg.type === 'pong') return;
+        if (msg.type === 'pong') {
+            this.noteServerTurnState(msg.payload);
+            return;
+        }
 
         const handlers = this.handlers.get(msg.type) || [];
         for (const handler of handlers) {
@@ -742,7 +765,11 @@ export class WSClient {
             }
             if (t - this.lastPingSentAt >= this.pingIntervalMs) {
                 this.lastPingSentAt = t;
-                this.send('ping', '', {});
+                const seq = ++this.pingSeq;
+                const turn = this.probeOpenTurn();
+                if (turn !== null) this.pingTurns.set(seq, turn);
+                while (this.pingTurns.size > 8) this.pingTurns.delete(this.pingTurns.keys().next().value as number);
+                this.send('ping', '', { seq });
             }
         }, this.livenessTickMs);
     }
@@ -751,6 +778,31 @@ export class WSClient {
         if (this.pingTimer) {
             clearInterval(this.pingTimer);
             this.pingTimer = null;
+        }
+        this.pingTurns.clear();
+    }
+
+    private probeOpenTurn(): number | null {
+        try {
+            const turn = this.turnProbe ? this.turnProbe() : null;
+            return typeof turn === 'number' ? turn : null;
+        } catch (e) {
+            console.error('열린 턴 조회 실패:', e);
+            return null;
+        }
+    }
+
+    private noteServerTurnState(payload: Record<string, any> | undefined): void {
+        const seq = payload && payload.seq;
+        const running = payload && payload.turn_running;
+        if (typeof seq !== 'number' || typeof running !== 'boolean') return;
+        const turn = this.pingTurns.get(seq);
+        this.pingTurns.delete(seq);
+        if (turn === undefined || !this.turnStateListener) return;
+        try {
+            this.turnStateListener({ turn, running });
+        } catch (e) {
+            console.error('서버 턴 상태 처리 실패:', e);
         }
     }
 }

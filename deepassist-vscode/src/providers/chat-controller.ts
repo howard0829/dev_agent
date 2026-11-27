@@ -43,6 +43,9 @@ const REQUEST_TYPES = new Set(['approval_request', 'clarification_request']);
 /** 추가 지시 거절 사유 가운데 "다음 메시지로 보낸다"로 처리하는 것(mid-turn-steering.html §09). 버퍼와 같은 집합. */
 const DEFER_REASONS = new Set(['turn_ending', 'not_running']);
 
+/** 서버가 "실행 중"이라 답하는데 이만큼 아무 항목도 못 받으면 진단 로그를 남긴다(상태는 바꾸지 않는다). */
+const SERVER_IDLE_NOTE_MS = 120_000;
+
 /** webview가 "다시 보내기"·보류분 전송에 실어 보내는 원래 칩 — 확장이 전송 결과와 함께 `steer_settled`로 기록한다. */
 interface Settles { ids: string[]; how: string }
 
@@ -123,6 +126,8 @@ export class ChatController {
      * 상태 표시줄·세션 기록 동기화처럼 `agent_complete`를 받았을 때 하는 일을 확장이 대신 해 준다.
      */
     private onTurnLost?: () => void;
+    /** 서버가 실행 중이라는데 아무 항목도 없다는 진단 로그를 이미 남긴 턴 번호 — 턴당 1회. */
+    private idleNotedTurn = -1;
     /** webview에 `steer_resend`로 넘겼고 결과(`settles` · `steer_resend_failed`)를 아직 받지 못한 추가 지시 id. */
     private resendInFlight: Set<string> = new Set();
     /** 입력창 ↑↓ 기록(`prompt-history.ts`). 확장이 `setPromptHistory`로 넣는다 — 없으면 기록·전달하지 않는다. */
@@ -185,7 +190,7 @@ export class ChatController {
         if (msg.type === 'agent_complete') {
             this._settleDeferredSteers(!!(msg.payload && msg.payload.stopped));
         } else if (this._isLostTurnSignal(msg)) {
-            this._closeLostTurn(String(msg.payload.id));
+            this._closeLostTurn({ kind: 'steer', id: String(msg.payload.id) });
         } else if (msg.type === 'steer_status' && msg.payload && msg.payload.state === 'rejected'
                 && DEFER_REASONS.has(String(msg.payload.reason)) && !this.buffer.hasOpenTurn()) {
             this._settleDeferredSteers(false);
@@ -240,18 +245,58 @@ export class ChatController {
             && this.buffer.steerInOpenTurn(String(p.id || ''));
     }
 
+    /** 지금 열려 있는 턴의 번호. 없으면 null — ws-client가 앱 ping을 보낼 때 "그때 열려 있던 턴"을 기록하는 데 쓴다. */
+    openTurnId(): number | null {
+        const info = this.buffer.openTurnInfo();
+        return info ? info.turn : null;
+    }
+
+    /**
+     * 서버가 pong으로 알려 온 "그 턴이 실행 중인가"(ws-client가 ping을 보낸 시점에 열려 있던 턴 `turn`과 짝지어 부른다).
+     *
+     * - `running=false`이고 **그 턴이 지금도 열려 있으면** 완료 통지를 잃은 것이다 — 같은 WS에서 서버는 `user_message`를 ping보다 먼저
+     *   처리하고 턴이 끝났다면 `agent_complete`를 pong보다 먼저 보내므로, 이 pong이 도착했을 때 정상이라면 그 턴은 이미 닫혀 있다.
+     *   그 사이에 닫히고 새 턴이 열렸다면 번호가 달라 건드리지 않는다.
+     * - `running=true`인데 서버로부터 오랫동안 아무 항목도 없으면 **로그만** 남긴다(턴당 1회). 느린 LLM과 멈춘 LLM을 클라가 가를 수
+     *   없으므로 상태를 바꾸지 않는다 — 서버가 일하고 있다고 답하는 턴을 닫으면 안 된다.
+     */
+    noteServerTurnState(turn: number, running: boolean): void {
+        const info = this.buffer.openTurnInfo();
+        if (!info || info.turn !== turn) return;
+        if (!running) {
+            this._closeLostTurn({ kind: 'pong' });
+            return;
+        }
+        if (info.idle_ms >= SERVER_IDLE_NOTE_MS && this.idleNotedTurn !== info.turn) {
+            this.idleNotedTurn = info.turn;
+            this.log?.(`서버는 턴 ${info.turn}이 실행 중이라고 답하지만 ${Math.round(info.idle_ms / 1000)}초째 서버로부터 아무 항목도 받지 못했다 `
+                + `(마지막으로 받은 항목: ${info.last}). 상태는 바꾸지 않는다 — 느린 응답인지 멈춘 것인지 클라는 가를 수 없다`);
+        }
+    }
+
     /**
      * 잃어버린 턴을 닫는다 — **우회다.** 근본 원인은 `agent_complete`가 이 창에 닿지 않은 이유(또는 서버가 턴을 실행하지 않은
      * 이유)이고 아직 확정하지 못했다. 이것은 그 증상의 막다른 길(턴이 열린 채 입력도 중지도 효과가 없는 상태)만 푼다.
-     * 그래서 **덮지 않고 드러낸다**: 로그에 진단을 남기고, 채팅에 오류 카드(`turn_lost`)를 세운 뒤 완료 통지를 합성한다.
+     * 그래서 **덮지 않고 드러낸다**: 로그에 근거와 진단을 남기고, 채팅에 오류 카드(`turn_lost`)를 세운 뒤 완료 통지를 합성한다.
      * 합성한 `agent_complete`는 보통의 경로를 그대로 탄다 — webview가 입력을 되살리고, 보류된 추가 지시는
      * `_settleDeferredSteers`가 다음 메시지로 보낸다. 상태 표시줄 등은 `onTurnLost`가 먼저 정리한다(직접 전송이 "실행 중"을
      * 다시 켠 뒤에 idle로 덮지 않게).
-     * 판별 수단: 이 로그 줄과 서버의 `not_running` WARNING(`turn_done`)을 같은 시각에 대조한다. 경위: memory/trouble_shootings/vscode-client.md.
+     *
+     * 근거는 둘이다 — `steer`: 서버가 이 턴 안의 추가 지시를 `not_running`으로 거절했다 · `pong`: 서버가 앱 ping에 "실행 중인 턴이
+     * 없다"고 답했다. 후자는 **사용자가 아무것도 하지 않아도** 잡는다(2026-11-27 재발: 서버 재시작 직후 보낸 첫 메시지가 서버에
+     * 닿지 않았고 사용자는 추가 지시를 보낼 이유가 없었다).
+     * ⚠ **원문 프롬프트를 자동으로 다시 보내지 않는다.** 서버가 처리하고도 완료 통지만 잃은 것일 수 있어, 다시 보내면 위임 도구의
+     * 부수효과가 반복된다(ADR-0007과 같은 이유). 대신 오류 카드에 원문을 보여 사용자가 판단하게 한다.
+     * 판별 수단: 이 로그 줄과 서버의 `not_running` WARNING · `턴 수신`/`연결 종료` 접속 로그를 같은 시각에 대조한다.
+     * 경위: memory/trouble_shootings/vscode-client.md.
      */
-    private _closeLostTurn(steerId: string): void {
+    private _closeLostTurn(cause: { kind: 'steer'; id: string } | { kind: 'pong' }): void {
         const info = this.buffer.openTurnInfo();
-        this.log?.(`⚠ 서버가 실행 중인 턴이 없다고 답했는데(추가 지시 id=${steerId} → not_running) 이 창에는 턴 ${info ? info.turn : '?'}이 `
+        const prompt = this.buffer.openTurnPrompt();
+        const evidence = cause.kind === 'steer'
+            ? `서버가 실행 중인 턴이 없다고 답했는데(추가 지시 id=${cause.id} → not_running)`
+            : '서버가 실행 중인 턴이 없다고 답했는데(앱 ping의 pong turn_running=false)';
+        this.log?.(`⚠ ${evidence} 이 창에는 턴 ${info ? info.turn : '?'}이 `
             + `${info ? Math.round(info.age_ms / 1000) : '?'}초째 열려 있다 — 완료 통지(agent_complete)를 받지 못한 것이다. `
             + `마지막으로 받은 항목: ${info ? info.last : '-'} · 항목 ${info ? info.entries : '?'}개. 화면에서 이 턴을 닫는다`);
         try {
@@ -259,10 +304,14 @@ export class ChatController {
         } catch (e) {
             this.log?.(`잃은 턴의 상태 정리 실패 — 완료 통지는 계속 진행한다: ${e instanceof Error ? e.message : String(e)}`);
         }
+        const quoted = prompt ? prompt.replace(/\s+/g, ' ').replace(/`/g, "'").slice(0, 200) : '';
         this.postMessage({ type: 'error' as any, payload: {
             code: 'turn_lost',
-            message: '서버에서는 이 대화의 작업이 이미 끝났는데 완료 통지를 받지 못해 화면에서 이 턴을 닫았습니다. '
-                + '보낸 추가 지시는 다음 메시지로 보냅니다. 같은 일이 반복되면 확장 출력 채널과 서버 로그의 같은 시각을 함께 알려 주세요.',
+            message: '서버에는 실행 중인 작업이 없는데 이 화면에는 턴이 열려 있어 화면에서 닫았습니다. '
+                + '서버가 방금 다시 시작됐거나 연결이 불안정해 메시지가 서버에 닿지 않았을 수 있습니다.'
+                + (quoted ? ` 이 메시지가 처리되지 않았다면 다시 보내 주세요: \`${quoted}\`` : '')
+                + (cause.kind === 'steer' ? ' 보낸 추가 지시는 다음 메시지로 보냅니다.' : '')
+                + ' 같은 일이 반복되면 확장 출력 채널과 서버 로그의 같은 시각을 함께 알려 주세요.',
         } });
         this.postMessage({ type: 'agent_complete', payload: {
             response: '', modified_files: [], diffs: {}, metrics: {}, stopped: false, orphaned: true,

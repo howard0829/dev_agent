@@ -491,6 +491,8 @@ export async function activate(context: vscode.ExtensionContext) {
         void updateNotifier.notifyTurnIdle();
     };
     chatController.setTurnLostHandler(onTurnEnded);
+    wsClient.setTurnProbe(() => chatController.openTurnId());
+    wsClient.onServerTurnState(({ turn, running }) => chatController.noteServerTurnState(turn, running));
     wsClient.on('agent_complete', (msg) => {
         chatController.postMessage(msg);
         onTurnEnded();

@@ -120,6 +120,11 @@ id는 서브에이전트 세션이라 갱신하면 **메인 대화가 끊긴다*
   채널을 닫는다(D14). 배선: [`deepassist/CLAUDE.md`](../CLAUDE.md) `steer.py`.
 - **`not_running` 거절은 WARNING이다**(진단: `직전 턴 종료 통지 전송`=`session.turn_done` · `client_turn` · 실행 태스크 상태). 서버가 유휴인데 클라가 턴을 열어 둔 채 추가 지시를 보냈다는 것은
   `agent_complete`가 닿지 않았거나 그 턴이 실행되지 않았다는 신호이고, INFO로는 기본 로그 레벨(WARNING)에서 안 보인다(2026-11-27, 클라 `_closeLostTurn`의 짝). 고정 `tests/test_steer_handler.py`.
+- **pong은 "이 연결에 실행 중인 턴이 있는가"를 싣는다**(`pong_payload`: `turn_running` = `run_task`가 살아 있다, `seq` 에코, v1.3.2). 클라가 턴을 열어 두고 `false`를 받으면 그 턴을 닫는다 —
+  ⚠ **판정이 서버 사실이어야 하므로 `turn_running`의 정의를 바꾸지 않는다**(`run_task`가 끝나기 전에 `agent_complete`가 나가는 순서와 한 세트: `false`인 pong은 언제나 완료 통지 뒤에 도착한다,
+  `tests/test_steer_handler.py::test_idle_pong_always_follows_the_completion_notice`). 필드는 추가만 — 구 클라는 무시한다.
+- **턴을 받으면 접속 로거(`deepassist.ws.access`, INFO — 기본 레벨 WARNING에서도 남는다)에 한 줄**(`턴 수신`: 사번 · 세션 · client_turn · 프롬프트 **길이**, 본문 금지)과 연결 종료 때 요약 한 줄
+  (`연결 종료`: 받은 턴 수 · 마지막 턴 종료 통지 전송 여부 · 종료 시 실행 중 턴)을 남긴다. "서버가 그 메시지를 받았는가"를 사후에 가리는 유일한 기록이다(2026-11-27 메시지 유실 재발).
 - 오류 프레임(`MT.ERROR`) 표시는 클라 계약 — [`deepassist-vscode/CLAUDE.md`](../../deepassist-vscode/CLAUDE.md) "오류는 대화에 남긴다".
 
 ## ⚠ 불변식: 부가 정보는 핸드셰이크를 볼모로 잡지 않는다 (`session_init`)

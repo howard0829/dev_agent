@@ -310,6 +310,48 @@ def identity_rejection(identity: dict, required: bool = True) -> str | None:
             "DeepAssist 확장을 최신 버전으로 업데이트한 뒤 다시 연결하세요.")
 
 
+def _log_access_line(line: str) -> None:
+    """접속 로거에 한 줄 — 어떤 예외도 핸들러로 번지지 않게 한다(`_log_identity_line`과 같은 취급)."""
+    try:
+        access_logger.info("%s", line)
+    except Exception:            # noqa: BLE001
+        logger.warning("접속 로그 기록 실패 — 연결은 계속한다", exc_info=True)
+
+
+def pong_payload(ping_payload, turn_running: bool) -> dict:
+    """앱 ping에 대한 pong 본문. **필드는 추가만** 한다(구버전 클라는 모르는 필드를 무시한다).
+
+    - `turn_running` — 이 연결에 **지금 실행 중인 턴이 있는가**(`run_task`가 살아 있다). 클라가 턴을 열어 두고 있는데 서버가
+      `False`라고 답하면 그 턴은 끝났거나(그러면 `agent_complete`가 먼저 닿았어야 한다) 실행된 적이 없다 — 서버를 더
+      기다려도 끝나지 않는 턴이다(2026-11-27 서버 재시작 직후 메시지 유실 사고). 판정이 서버 사실이라 느린 LLM과 섞이지 않는다.
+    - `seq` — ping이 실어 온 정수를 그대로 돌려준다. 클라가 "이 ping을 보낸 시점에 열려 있던 턴"과 짝지을 수 있게 한다
+      (같은 WS에서 `user_message`가 ping보다 먼저 처리되므로 짝지은 pong의 `False`는 그 턴에 대한 답이다). 없으면 싣지 않는다.
+    """
+    out: dict = {"turn_running": bool(turn_running)}
+    seq = ping_payload.get("seq") if isinstance(ping_payload, dict) else None
+    if isinstance(seq, int) and not isinstance(seq, bool):
+        out["seq"] = seq
+    return out
+
+
+def format_turn_received_line(identity: dict, session_id: str, client_turn, prompt_chars: int) -> str:
+    """턴 수신 한 줄 — **프롬프트 본문은 남기지 않는다**(길이만). 접속 로거(`deepassist.ws.access`)가 INFO로 내므로 기본 로그
+    레벨(WARNING)에서도 남는다. 이 줄이 없던 때는 "서버가 그 메시지를 받았는가"를 사후에 가릴 수 없었다(2026-11-27)."""
+    emp = (identity or {}).get("emp_no") or "-"
+    turn = client_turn if isinstance(client_turn, int) and not isinstance(client_turn, bool) else "-"
+    return f"턴 수신 — 사번 {emp} · 세션 {session_id} · client_turn={turn} · 프롬프트 {prompt_chars}자"
+
+
+def format_connection_end_line(identity: dict, session_id: str, turns_received: int,
+                               last_notice_sent, turn_running: bool) -> str:
+    """연결 종료 요약 한 줄. 받은 턴 수와 **마지막 턴의 종료 통지를 보냈는가**가 핵심이다 — "끊기는 순간 실행 중인 턴이 있었다"와
+    "받은 턴이 하나도 없다"(클라는 보냈다고 믿는데 서버에는 안 온 것)를 가른다."""
+    emp = (identity or {}).get("emp_no") or "-"
+    notice = "해당 없음" if turns_received == 0 else ("예" if last_notice_sent else "아니오")
+    return (f"연결 종료 — 사번 {emp} · 세션 {session_id} · 받은 턴 {turns_received}건 · "
+            f"마지막 턴 종료 통지 전송={notice} · 종료 시 실행 중 턴={'있음' if turn_running else '없음'}")
+
+
 def _log_identity_line(identity: dict, peer: str, suppressor: RepeatSuppressor,
                        *, rejected: bool = False) -> None:
     """접속 로그 한 줄. 어떤 예외도 핸드셰이크로 번지지 않게 한다(`_read_manifest_safely`와 같은 취급).
@@ -560,6 +602,7 @@ class WSHandler:
                 cancel_sent.add(t)
                 t.cancel()
         restore_job: _RestoreJob | None = None
+        turns_received = 0
 
         handler_task = asyncio.current_task()
         in_loop = False
@@ -642,6 +685,9 @@ class WSHandler:
                     await self._restore_stop(session, restore_job, "interrupted")
                     await _drain_retired(retired)
                     session.update_from_user_message(payload)
+                    turns_received += 1
+                    _log_access_line(format_turn_received_line(
+                        identity, session.id, session.client_turn, len(str(payload.get("prompt", "") or ""))))
                     if payload.get("auto"):
                         logger.info("자동 이어가기 턴 — 복원된 대화의 중단된 작업 (세션 %s)",
                                     session.sdk_session_id or "-")
@@ -791,7 +837,7 @@ class WSHandler:
                         logger.warning("내 스킬을 광고하지 않은 연결에서 skills_sync 수신 — 무시 (클라 버전 확인)")
 
                 elif mtype == MT.PING:
-                    await bridge.send(MT.PONG, {})
+                    await bridge.send(MT.PONG, pong_payload(payload, bool(run_task and not run_task.done())))
 
         except WebSocketDisconnect:
             logger.info("클라이언트 연결 종료")
@@ -809,6 +855,8 @@ class WSHandler:
                 logger.exception("WS 핸들러 오류: %s", e)
         finally:
             in_loop = False
+            _log_access_line(format_connection_end_line(
+                identity, session.id, turns_received, session.turn_done, bool(run_task and not run_task.done())))
             self.load.session_closed()
             tasks = {t for t in ([run_task] if run_task is not None else []) + retired}
             for t in tasks:
