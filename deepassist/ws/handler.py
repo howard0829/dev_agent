@@ -678,7 +678,14 @@ class WSHandler:
                     if reason is None:
                         await bridge.send(MT.STEER_STATUS, steer_status(sid, "accepted"))
                     else:
-                        logger.info("추가 지시 거절 — id=%s 사유=%s", sid, reason)
+                        if reason == "not_running":
+                            logger.warning(
+                                "추가 지시 거절(not_running) — 서버에는 실행 중인 턴이 없다. 클라가 턴을 열어 둔 채 보낸 것이라면 "
+                                "agent_complete가 닿지 않았거나 그 턴이 실행되지 않은 것이다(id=%s · 직전 턴 종료 통지 전송=%s · "
+                                "client_turn=%s · 실행 태스크=%s · 세션 %s)", sid, session.turn_done, session.client_turn,
+                                "없음" if run_task is None else "끝남", session.id)
+                        else:
+                            logger.info("추가 지시 거절 — id=%s 사유=%s", sid, reason)
                         await bridge.send(MT.STEER_STATUS, steer_status(sid, "rejected", reason))
 
                 elif mtype in (MT.USER_REJECT_CHANGE, MT.USER_UNREJECT_CHANGE):

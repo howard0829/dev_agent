@@ -485,11 +485,15 @@ export async function activate(context: vscode.ExtensionContext) {
         chatController.postMessage(msg);
     });
 
-    wsClient.on('agent_complete', (msg) => {
-        chatController.postMessage(msg);
+    const onTurnEnded = (): void => {
         statusBar.setIdle();
         safeTranscript('onTurnCompleted', () => transcriptSync.onTurnCompleted());
         void updateNotifier.notifyTurnIdle();
+    };
+    chatController.setTurnLostHandler(onTurnEnded);
+    wsClient.on('agent_complete', (msg) => {
+        chatController.postMessage(msg);
+        onTurnEnded();
     });
 
     wsClient.on('session_init', (msg) => {

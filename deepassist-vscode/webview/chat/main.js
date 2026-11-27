@@ -32,6 +32,8 @@
     // 이 턴이 아직 돌고 있는가. DOM 상태(입력창 disabled)로 유추하지 않는다 — 승인 카드 등
     // 다른 이유로도 disabled가 걸려 "진행 중"을 오판한다.
     let turnRunning = false;
+    const WEBVIEW_ERROR_REPORT_MAX = 5;
+    let webviewErrorsReported = 0;
     const progressContainer = $('progress-panel');
     const tracker = new ProgressTracker(progressContainer);
     // 실행 중 서브에이전트 라이브 패널(서버 agent_activity 관측 뷰).
@@ -965,42 +967,86 @@
         scrollToBottom();
     }
 
-    function handleAgentComplete(payload) {
+    /**
+     * webview에서 난 예외를 확장 로그로 올린다(`webview_error`). 개발자 도구를 열지 않으면 보이지 않던 예외가 서버 로그와 같은
+     * 시각으로 대조된다 — "서버는 끝났는데 화면은 실행 중" 같은 어긋남의 원인 판별 수단이다. 폭주하지 않게 페이지당 상한을 둔다.
+     */
+    function reportWebviewError(where, err) {
+        console.error('[DeepAssist]', where, err);
+        if (webviewErrorsReported >= WEBVIEW_ERROR_REPORT_MAX) return;
+        webviewErrorsReported += 1;
+        vscode.postMessage({
+            type: 'webview_error', where,
+            message: String((err && err.message) || err),
+            stack: String((err && err.stack) || ''),
+        });
+    }
+
+    /** 한 단계의 실패가 뒤 단계를 막지 않게 격리한다. 삼키지 않는다 — `reportWebviewError`로 드러낸다. */
+    function guarded(where, fn) {
+        try {
+            fn();
+        } catch (e) {
+            reportWebviewError(where, e);
+        }
+    }
+
+    /** 답변 말풍선 마감 — 최종 답변 세그먼트 · 도구 호출 접힘 · 수정 파일 카드. */
+    function finishAgentBubble(payload) {
         const el = document.getElementById('agent-current');
-        if (el) {
-            const response = (payload.response || '').trim();
-            if (response) {
-                const segs = el.querySelectorAll('.agent-seg');
-                const last = segs.length ? (segs[segs.length - 1].dataset.raw || '').trim() : '';
-                if (response !== last) {
-                    const seg = document.createElement('div');
-                    seg.className = 'agent-seg';
-                    seg.dataset.block = 'final';
-                    seg.dataset.raw = response;
-                    mdInto(seg, response);
-                    ensureTimeline().appendChild(seg);
-                }
-                el.dataset.mdSource = collectMdSource(el);
+        if (!el) return;
+        const response = (payload.response || '').trim();
+        if (response) {
+            const segs = el.querySelectorAll('.agent-seg');
+            const last = segs.length ? (segs[segs.length - 1].dataset.raw || '').trim() : '';
+            if (response !== last) {
+                const seg = document.createElement('div');
+                seg.className = 'agent-seg';
+                seg.dataset.block = 'final';
+                seg.dataset.raw = response;
+                mdInto(seg, response);
+                ensureTimeline().appendChild(seg);
             }
-            if (toolCallBuffer.length > 0) {
-                el.appendChild(buildToolCallExpander(toolCallBuffer));
-            }
-            if (payload.modified_files && payload.modified_files.length > 0) {
-                const diffs = (payload.diffs && Object.keys(payload.diffs).length > 0)
-                    ? payload.diffs
-                    : pendingDiffs;
-                el.appendChild(buildModifiedFiles(payload.modified_files, diffs));
-            }
+            el.dataset.mdSource = collectMdSource(el);
+        }
+        if (toolCallBuffer.length > 0) {
+            el.appendChild(buildToolCallExpander(toolCallBuffer));
+        }
+        if (payload.modified_files && payload.modified_files.length > 0) {
+            const diffs = (payload.diffs && Object.keys(payload.diffs).length > 0)
+                ? payload.diffs
+                : pendingDiffs;
+            el.appendChild(buildModifiedFiles(payload.modified_files, diffs));
+        }
+    }
+
+    /**
+     * 턴 종료 통지. ⚠ **단계마다 격리하고 `restoreIdleState()`는 무슨 일이 있어도 부른다.** 예전에는 한 몸통이라 말풍선·턴 끝 줄·
+     * 추가 지시 마감 어디서든 예외가 나면 맨 끝의 `restoreIdleState()`가 건너뛰어졌다 — 확장 버퍼는 턴을 닫았는데 webview만
+     * `turnRunning=true`로 남아, 입력은 계속 추가 지시로 나가 `not_running`으로 거절되고 중지는 서버가 유휴라 무동작인
+     * 막다른 길이 된다. 끝나는 통지는 "이 턴은 끝났다"가 확정된 사실이므로 화면 갱신의 실패와 무관하게 상태를 풀어야 한다.
+     */
+    function handleAgentComplete(payload) {
+        const stopped = !!payload.stopped;
+        const outcome = stopped ? 'stopped' : (turnErrored ? 'error' : 'done');
+        guarded('agent_complete: 답변 말풍선', () => finishAgentBubble(payload));
+        guarded('agent_complete: 말풍선 닫기', () => {
+            const el = document.getElementById('agent-current');
+            if (!el) return;
             collapseReasoning();
             el.removeAttribute('id');
-        }
-        appendTurnEnd(payload.stopped ? 'stopped' : (turnErrored ? 'error' : 'done'));
-        finalizeSteers(payload.steers);
-        closeOpenSteers(payload.stopped ? 'stopped' : 'turn_ending', false);
+        });
+        guarded('agent_complete: 턴 끝 줄', () => appendTurnEnd(outcome));
+        guarded('agent_complete: 추가 지시 마감', () => {
+            finalizeSteers(payload.steers);
+            closeOpenSteers(stopped ? 'stopped' : 'turn_ending', false);
+        });
         toolCallBuffer = [];
         pendingDiffs = {};
-        tracker.hide();
-        agentsTracker.hide();
+        guarded('agent_complete: 패널 닫기', () => {
+            tracker.hide();
+            agentsTracker.hide();
+        });
         restoreIdleState();
         if (!replayMode) $('prompt-input').focus();
     }
@@ -1014,7 +1060,7 @@
      */
     function restoreIdleState() {
         turnRunning = false;
-        turnStatus.stop();
+        guarded('restoreIdleState: 상태 줄', () => turnStatus.stop());
         turnMode = null;
         turnSteerCount = 0;
         $('send-btn').classList.remove('hidden');

@@ -118,6 +118,8 @@ id는 서브에이전트 세션이라 갱신하면 **메인 대화가 끊긴다*
 - **실행 중 추가 지시**(`user_steer`, 노브 `DEEPASSIST_STEER`)를 광고한 연결에서 `busy`는 구버전 클라 경로로만 남는다. handler가
   `session.active_steer`(실행 태스크 소유)에 넣고, 광고와 수신은 같은 판정값(`steer_supported()`)이며, 중지·리셋은 `_cancel_once` 직후 **동기로**
   채널을 닫는다(D14). 배선: [`deepassist/CLAUDE.md`](../CLAUDE.md) `steer.py`.
+- **`not_running` 거절은 WARNING이다**(진단: `직전 턴 종료 통지 전송`=`session.turn_done` · `client_turn` · 실행 태스크 상태). 서버가 유휴인데 클라가 턴을 열어 둔 채 추가 지시를 보냈다는 것은
+  `agent_complete`가 닿지 않았거나 그 턴이 실행되지 않았다는 신호이고, INFO로는 기본 로그 레벨(WARNING)에서 안 보인다(2026-11-27, 클라 `_closeLostTurn`의 짝). 고정 `tests/test_steer_handler.py`.
 - 오류 프레임(`MT.ERROR`) 표시는 클라 계약 — [`deepassist-vscode/CLAUDE.md`](../../deepassist-vscode/CLAUDE.md) "오류는 대화에 남긴다".
 
 ## ⚠ 불변식: 부가 정보는 핸드셰이크를 볼모로 잡지 않는다 (`session_init`)

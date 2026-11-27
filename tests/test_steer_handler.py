@@ -126,6 +126,26 @@ def test_idle_rejects_not_running(wired):
     assert _statuses(ws, "s1s1s1s1") == [("rejected", "not_running")]
 
 
+def test_not_running_leaves_a_warning_with_diagnostics(wired, caplog):
+    _steer_on(wired, True)
+    ws = FakeWS(FakeClient())
+
+    async def script(ws):
+        ws.inbox.put_nowait({"type": MT.USER_MESSAGE, "payload": {"prompt": "a", "client_turn": 7}})
+        await _settle(ws, MT.AGENT_COMPLETE)
+        await asyncio.sleep(0.1)
+        ws.inbox.put_nowait({"type": MT.USER_STEER, "payload": {"id": "s9s9s9s9", "prompt": "x"}})
+        await _settle(ws, MT.STEER_STATUS)
+    with caplog.at_level("INFO", logger="deepassist.ws.handler"):
+        asyncio.run(_drive(ws, script))
+    assert _statuses(ws, "s9s9s9s9") == [("rejected", "not_running")]
+    lines = [r for r in caplog.records if "not_running" in r.getMessage()]
+    assert lines, "not_running 거절이 로그에 남지 않았다"
+    assert all(r.levelname == "WARNING" for r in lines), "기본 로그 레벨(WARNING)에서 보이려면 WARNING이어야 한다"
+    text = lines[0].getMessage()
+    assert "직전 턴 종료 통지 전송=True" in text and "client_turn=7" in text, text
+
+
 def test_accepted_then_lifecycle_relayed_and_summarized(wired):
     _steer_on(wired, True)
     ws = FakeWS(FakeClient())

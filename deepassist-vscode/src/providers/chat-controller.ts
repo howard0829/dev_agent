@@ -118,6 +118,11 @@ export class ChatController {
     private lastSkillsResult: WSMessage | null = null;
     /** `/` 팝업 바닥의 "＋ 새 스킬 만들기" 같은 내 스킬 동작 — 확장이 `setSkillAction`으로 넣는다. */
     private skillAction?: (action: string) => void;
+    /**
+     * 서버는 실행 중인 턴이 없다는데 이 창이 턴을 열어 둔 것을 확인해 화면에서 닫을 때 부른다(`_closeLostTurn`) —
+     * 상태 표시줄·세션 기록 동기화처럼 `agent_complete`를 받았을 때 하는 일을 확장이 대신 해 준다.
+     */
+    private onTurnLost?: () => void;
     /** webview에 `steer_resend`로 넘겼고 결과(`settles` · `steer_resend_failed`)를 아직 받지 못한 추가 지시 id. */
     private resendInFlight: Set<string> = new Set();
     /** 입력창 ↑↓ 기록(`prompt-history.ts`). 확장이 `setPromptHistory`로 넣는다 — 없으면 기록·전달하지 않는다. */
@@ -179,6 +184,8 @@ export class ChatController {
         }
         if (msg.type === 'agent_complete') {
             this._settleDeferredSteers(!!(msg.payload && msg.payload.stopped));
+        } else if (this._isLostTurnSignal(msg)) {
+            this._closeLostTurn(String(msg.payload.id));
         } else if (msg.type === 'steer_status' && msg.payload && msg.payload.state === 'rejected'
                 && DEFER_REASONS.has(String(msg.payload.reason)) && !this.buffer.hasOpenTurn()) {
             this._settleDeferredSteers(false);
@@ -217,6 +224,49 @@ export class ChatController {
         const sent = this._sendUserPrompt(prompt, m, this.currentApp, { direct: true });
         this.log?.(`추가 지시 ${items.length}건을 다음 메시지로 ${sent ? '보냈다' : '보내지 못했다'}(열린 탭 없음)`);
         this._settle(ids, sent, 'deferred');
+    }
+
+    /**
+     * 서버가 `not_running`으로 거절했고 그 추가 지시가 **이 창이 지금 열어 둔 턴** 안의 것인가.
+     *
+     * 서버는 턴이 끝나면 `agent_complete`를 먼저 보내고(`finish_turn`) 그 뒤에야 실행 태스크가 끝나므로, 정상이라면 `not_running`이
+     * 도착했을 때 이 창의 턴은 이미 닫혀 있다. 열려 있다면 `agent_complete`가 이 창에 닿지 않았거나 서버가 그 턴을 실행하지
+     * 않은 것이다 — 어느 쪽이든 서버를 더 기다려도 이 턴은 끝나지 않는다. 이미 닫힌 턴의 늦은 거절과 확장이 스스로 돌려준
+     * 거절(`_sendSteer`, 기록하지 않았다)은 `steerInOpenTurn`이 걸러 낸다.
+     */
+    private _isLostTurnSignal(msg: WSMessage): boolean {
+        const p = msg.payload;
+        return msg.type === 'steer_status' && !!p && p.state === 'rejected' && p.reason === 'not_running'
+            && this.buffer.steerInOpenTurn(String(p.id || ''));
+    }
+
+    /**
+     * 잃어버린 턴을 닫는다 — **우회다.** 근본 원인은 `agent_complete`가 이 창에 닿지 않은 이유(또는 서버가 턴을 실행하지 않은
+     * 이유)이고 아직 확정하지 못했다. 이것은 그 증상의 막다른 길(턴이 열린 채 입력도 중지도 효과가 없는 상태)만 푼다.
+     * 그래서 **덮지 않고 드러낸다**: 로그에 진단을 남기고, 채팅에 오류 카드(`turn_lost`)를 세운 뒤 완료 통지를 합성한다.
+     * 합성한 `agent_complete`는 보통의 경로를 그대로 탄다 — webview가 입력을 되살리고, 보류된 추가 지시는
+     * `_settleDeferredSteers`가 다음 메시지로 보낸다. 상태 표시줄 등은 `onTurnLost`가 먼저 정리한다(직접 전송이 "실행 중"을
+     * 다시 켠 뒤에 idle로 덮지 않게).
+     * 판별 수단: 이 로그 줄과 서버의 `not_running` WARNING(`turn_done`)을 같은 시각에 대조한다. 경위: memory/trouble_shootings/vscode-client.md.
+     */
+    private _closeLostTurn(steerId: string): void {
+        const info = this.buffer.openTurnInfo();
+        this.log?.(`⚠ 서버가 실행 중인 턴이 없다고 답했는데(추가 지시 id=${steerId} → not_running) 이 창에는 턴 ${info ? info.turn : '?'}이 `
+            + `${info ? Math.round(info.age_ms / 1000) : '?'}초째 열려 있다 — 완료 통지(agent_complete)를 받지 못한 것이다. `
+            + `마지막으로 받은 항목: ${info ? info.last : '-'} · 항목 ${info ? info.entries : '?'}개. 화면에서 이 턴을 닫는다`);
+        try {
+            this.onTurnLost?.();
+        } catch (e) {
+            this.log?.(`잃은 턴의 상태 정리 실패 — 완료 통지는 계속 진행한다: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        this.postMessage({ type: 'error' as any, payload: {
+            code: 'turn_lost',
+            message: '서버에서는 이 대화의 작업이 이미 끝났는데 완료 통지를 받지 못해 화면에서 이 턴을 닫았습니다. '
+                + '보낸 추가 지시는 다음 메시지로 보냅니다. 같은 일이 반복되면 확장 출력 채널과 서버 로그의 같은 시각을 함께 알려 주세요.',
+        } });
+        this.postMessage({ type: 'agent_complete', payload: {
+            response: '', modified_files: [], diffs: {}, metrics: {}, stopped: false, orphaned: true,
+        } });
     }
 
     /** 종결된 칩의 처리 결과를 기록하고 보낸다 — live와 재생이 같은 `dispatch('steer_settled')`를 돈다. */
@@ -402,6 +452,10 @@ export class ChatController {
 
     setTurnCounter(counter: TurnCounter): void {
         this.turnCounter = counter;
+    }
+
+    setTurnLostHandler(fn: () => void): void {
+        this.onTurnLost = fn;
     }
 
     setPromptHistory(history: PromptHistory): void {
@@ -651,6 +705,12 @@ export class ChatController {
                 const settles = parseSettles(msg.settles);
                 this._sendSteer(String(msg.id || ''), String(msg.prompt || ''), settles);
                 if (!settles) this._notePromptHistory(String(msg.prompt || ''));
+                break;
+            }
+
+            case 'webview_error': {
+                this.log?.(`webview 예외 — ${String(msg.where || '?')}: ${String(msg.message || '').slice(0, 300)}`
+                    + `${msg.stack ? `\n${String(msg.stack).slice(0, 800)}` : ''}`);
                 break;
             }
 

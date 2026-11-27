@@ -256,6 +256,25 @@ export class TranscriptBuffer {
         return this.open !== null;
     }
 
+    /**
+     * 이 추가 지시가 **지금 열린 턴** 안에서 보낸 것인가. 서버가 `not_running`으로 거절했을 때 "이 창이 아직 열어 둔 바로 그 턴"의
+     * 지시인지 가린다 — 이미 닫힌 턴의 늦은 거절이나 확장이 스스로 돌려준 거절(기록하지 않았다)은 아니다.
+     */
+    steerInOpenTurn(id: string): boolean {
+        return !!this.open && !!id && this.open.entries.some((e) => e.kind === 'user' && e.steer === id);
+    }
+
+    /**
+     * 열린 턴의 진단 요약 — 턴을 잃었다고 판단할 때 로그에 남긴다(원인 판별 수단). 열린 턴이 없으면 null.
+     * `last`는 마지막으로 받은 항목의 종류(메시지면 그 type)다 — 어디서 소식이 끊겼는지의 단서.
+     */
+    openTurnInfo(): { turn: number; age_ms: number; entries: number; last: string } | null {
+        if (!this.open) return null;
+        const tail = this.open.entries[this.open.entries.length - 1];
+        const last = !tail ? '-' : tail.kind === 'msg' ? tail.type : tail.kind;
+        return { turn: this.open.id, age_ms: Math.max(0, this.now() - this.open.startedAt), entries: this.open.entries.length, last };
+    }
+
     /** 아직 응답하지 않은 요청이 있는가(열린 턴 안에서만 의미가 있다). */
     hasPendingRequest(id: string): boolean {
         return !!this.open && this.open.pending.has(id);
