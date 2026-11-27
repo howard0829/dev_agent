@@ -307,3 +307,26 @@ test('넘겨받지 못한 복원 탭이 남은 세션을 제목으로 가린다 
     groups[0].tabs = [];
     assert.strictEqual(real.mayHaveRestoredTab(surfaces[1]), false, '그 제목의 탭이 우리 패널보다 많지 않다');
 });
+
+/** 부작용 재검토(2026-11-27) — 실행 표시는 `status_update`마다 `refresh`를 부른다. `iconPath`는 넣을 때마다 탭 갱신 RPC가 나가므로 그림이 바뀔 때만 넣는다. */
+test('refresh는 실행 아이콘이 바뀔 때만 iconPath를 다시 넣는다 — 제목도 같으면 그대로', async () => {
+    const { real, surfaces } = loadMulti(1);
+    let running = false;
+    surfaces[0].isRunning = () => running;
+    await real.reveal(surfaces[0]);
+    const panel = real.panelOf(surfaces[0]);
+    const sets = [];
+    let icon = panel.iconPath;
+    Object.defineProperty(panel, 'iconPath', { get: () => icon, set: (v) => { sets.push(String(v.fsPath || v.path || v)); icon = v; } });
+    for (let i = 0; i < 20; i++) real.refresh(surfaces[0]);
+    assert.strictEqual(sets.length, 0, '실행 상태가 그대로면 넣지 않는다');
+    running = true;
+    for (let i = 0; i < 20; i++) real.refresh(surfaces[0]);
+    assert.strictEqual(sets.length, 1, '실행으로 바뀌면 한 번');
+    assert.ok(sets[0].endsWith('deepassist-icon-running.svg'));
+    running = false;
+    real.refresh(surfaces[0]);
+    real.refresh(surfaces[0]);
+    assert.strictEqual(sets.length, 2, '유휴로 돌아오면 한 번');
+    assert.ok(sets[1].endsWith('deepassist-icon.svg'));
+});

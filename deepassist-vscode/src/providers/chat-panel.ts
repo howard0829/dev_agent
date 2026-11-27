@@ -51,6 +51,8 @@ interface PanelEntry {
     panel: vscode.WebviewPanel;
     surface: ChatSurface;
     attachSub?: vscode.Disposable;
+    /** 지금 넣어 둔 아이콘 파일 — 바뀔 때만 `iconPath`를 다시 넣는다(넣을 때마다 탭 갱신 RPC가 나간다). */
+    icon?: string;
 }
 
 export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
@@ -194,7 +196,8 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
         const entry: PanelEntry = { panel, surface };
         this.panels.set(surface.key, entry);
         panel.title = this._title(surface);
-        panel.iconPath = this._icon(surface);
+        entry.icon = this._iconFile(surface);
+        panel.iconPath = this._iconUri(entry.icon);
         panel.webview.html = this._getHtml(panel.webview);
         entry.attachSub = surface.chatController.attach(panel.webview);
         this.groupLock.attach(panel);
@@ -230,7 +233,10 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
         if (!e) return;
         const title = this._title(surface);
         if (e.panel.title !== title) e.panel.title = title;
-        e.panel.iconPath = this._icon(surface);
+        const icon = this._iconFile(surface);
+        if (e.icon === icon) return;
+        e.icon = icon;
+        e.panel.iconPath = this._iconUri(icon);
     }
 
     /** 그 세션의 패널을 닫는다(세션을 끝낼 때 — 보통은 이미 닫혀 있다). */
@@ -246,10 +252,12 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
         return this.multi ? surface.displayTitle(24) : SINGLE_TITLE;
     }
 
-    private _icon(surface: ChatSurface): vscode.Uri {
-        const running = this.multi && surface.isRunning();
-        return vscode.Uri.joinPath(this.context.extensionUri, 'media',
-            running ? 'deepassist-icon-running.svg' : 'deepassist-icon.svg');
+    private _iconFile(surface: ChatSurface): string {
+        return this.multi && surface.isRunning() ? 'deepassist-icon-running.svg' : 'deepassist-icon.svg';
+    }
+
+    private _iconUri(file: string): vscode.Uri {
+        return vscode.Uri.joinPath(this.context.extensionUri, 'media', file);
     }
 
     private _webviewOptions(): vscode.WebviewOptions {

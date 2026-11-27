@@ -8,6 +8,9 @@
  * - 포인터 칸: 세션마다 자기 항목의 `conversation`을 `SdkTranscriptSync`의 `pointer`로 쓴다(M8 — 그 클래스는 고치지 않는다).
  * - 이관: 새 키가 없고 옛 키(`gtas.transcript.activeConversation`)가 있으면 항목 하나로 옮긴다. **첫 항목의 대화는 옛 키에도 계속 쓴다**
  *   (구버전 vsix로 되돌려도 그 대화는 이어진다).
+ * - 되돌렸다가 다시 올린 경우: 저장할 때마다 옛 키를 첫 항목에 맞추므로, 읽을 때 옛 키가 첫 항목과 다르면 그 사이 구버전이 쓴 것이다.
+ *   그 대화를 첫 항목으로 삼는다(아니면 구버전에서 이어 쓰던 대화 대신 그 전의 대화를 되찾고, 저장이 옛 키마저 덮는다). 다른 항목이 이미
+ *   그 대화를 쥐고 있으면 건드리지 않는다(한 대화를 두 탭이 되찾게 하지 않는다).
  * - 손상된 값은 빈 목록이다(기동을 막지 않는다).
  *
  * ⚠ `vscode`를 import하지 않는다 — node에서 그대로 테스트한다(`test/open-tabs.test.js`).
@@ -70,6 +73,12 @@ export class OpenTabs {
             if (legacy) this.save();
         } else {
             this.entries = parseOpenTabs(raw);
+            const legacy = this.kv.get<string>(LEGACY_POINTER_KEY);
+            if (legacy && !this.entries.some((e) => e.conversation === legacy)) {
+                if (this.entries.length) this.entries[0] = { ...this.entries[0], conversation: legacy, detached: false };
+                else this.entries = [{ key: this.newKey(), conversation: legacy, detached: false }];
+                this.save();
+            }
         }
         return this.list();
     }
