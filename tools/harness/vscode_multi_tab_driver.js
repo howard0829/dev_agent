@@ -1,0 +1,487 @@
+#!/usr/bin/env node
+/*
+ * 실제 VSCode를 Playwright(Electron)로 띄워 다중 대화 탭을 조작한다 — tools/harness/vscode_multi_tab_e2e.py가 부른다.
+ * 설계 docs/design/multi-session-tabs.html §13 "실제 VSCode에서 확인할 것".
+ *
+ * 무엇이 실제인가: VSCode 앱 · 개발 중인 확장(extension.ts · SessionManager · ChatSession · ChatPanelProvider · ChatGroupLock) ·
+ * 채팅 webview(실제 index.html · main.js · history.js) · VSCode의 탭 · 그룹 · 상태바 · 명령 팔레트 · Quick Open · 창 닫기와 다시 열기
+ * (같은 user-data-dir · 같은 워크스페이스 — workspaceState와 복원된 webview 탭이 이어진다).
+ * 흉내: LLM(가짜 Anthropic API). 부하 구간(V6)의 전송은 가려진 webview에도 보내야 하므로 DOM으로 보낸다(값 넣기 + 전송 버튼 클릭).
+ *
+ * 입력: argv[2] = JSON {playwright, code, ext, userData, extDir, workspace, shots, health, only}
+ * 출력: 한 줄에 JSON 하나 — {check, ok, detail} · {info, …} · {done}
+ */
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const cfg = JSON.parse(process.argv[2]);
+const { _electron } = require(cfg.playwright);
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+const check = (name, ok, detail = '') => out({ check: name, ok: !!ok, detail: String(detail).slice(0, 500) });
+const info = (name, data) => out({ info: name, ...data });
+const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
+const ROOT = process.platform === 'linux' && process.getuid && process.getuid() === 0;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const only = new Set(cfg.only || []);
+const want = (k) => only.size === 0 || only.has(k);
+
+let app, win;
+
+async function launch() {
+    app = await _electron.launch({
+        executablePath: cfg.code,
+        args: [`--extensionDevelopmentPath=${cfg.ext}`, `--user-data-dir=${cfg.userData}`, `--extensions-dir=${cfg.extDir}`,
+            '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-telemetry', '--new-window',
+            ...(ROOT ? ['--no-sandbox'] : []), cfg.workspace],
+        timeout: 90000,
+    });
+    win = await app.firstWindow();
+    win.setDefaultTimeout(60000);
+}
+
+async function health() {
+    const r = await fetch(cfg.health);
+    return (await r.json()).load || {};
+}
+
+/** 채팅 webview 프레임 전부(가려진 탭의 것도 — retainContextWhenHidden). */
+async function chatFrames() {
+    const found = [];
+    for (const f of win.frames()) {
+        try {
+            if (await f.evaluate(() => !!document.getElementById('prompt-input'))) found.push(f);
+        } catch (_) { /* 로드 중 · 사라진 프레임 */ }
+    }
+    return found;
+}
+
+const SNAP = () => ({
+    users: Array.from(document.querySelectorAll('.message.user .message-content')).map((e) => e.textContent.trim()),
+    answers: Array.from(document.querySelectorAll('.agent-seg')).map((e) => e.textContent.trim().slice(0, 80)),
+    ends: Array.from(document.querySelectorAll('.turn-end')).map((e) => e.textContent.trim()),
+    errors: Array.from(document.querySelectorAll('.message.error')).map((e) => e.textContent.trim().slice(0, 300)),
+    running: document.getElementById('stop-btn').classList.contains('active'),
+    connected: document.getElementById('status-dot').classList.contains('connected'),
+    status: document.getElementById('status-text').textContent,
+    spinning: document.querySelectorAll('.tool-card.running, .tc-spin').length,
+    offer: !document.getElementById('continue-offer').hidden,
+    notice: document.getElementById('tab-notice').hidden ? '' : document.getElementById('tab-notice').textContent.trim(),
+    visible: document.visibilityState,
+});
+const snap = (f) => f.evaluate(SNAP);
+
+async function waitFor(fn, ms, what) {
+    const t0 = Date.now();
+    let last;
+    while (Date.now() - t0 < ms) {
+        try { last = await fn(); if (last) return last; } catch (e) { last = null; }
+        await sleep(250);
+    }
+    throw new Error(`기다리다 시간 초과(${ms}ms): ${what}`);
+}
+
+/** 사용자 메시지에 `text`가 든 프레임. */
+async function frameWith(text, ms = 30000) {
+    return waitFor(async () => {
+        for (const f of await chatFrames()) {
+            const s = await snap(f).catch(() => null);
+            if (s && s.users.some((u) => u.includes(text))) return f;
+        }
+        return null;
+    }, ms, `"${text}"가 든 채팅 프레임`);
+}
+
+async function newFrame(known, ms = 30000) {
+    return waitFor(async () => (await chatFrames()).find((f) => !known.includes(f)) || null, ms, '새 채팅 프레임');
+}
+
+const ready = (f, ms = 60000) => waitFor(async () => {
+    const s = await snap(f);
+    return s.connected && s.status === '연결됨';
+}, ms, '연결됨');
+
+/** 워크벤치의 탭 목록 — 라벨 · 그룹 번호 · 활성 여부. */
+const tabs = () => win.evaluate(() => {
+    const groups = Array.from(document.querySelectorAll('.editor-group-container'));
+    return Array.from(document.querySelectorAll('.tabs-container .tab')).map((t) => ({
+        label: (t.querySelector('.label-name') || t).textContent.trim(),
+        group: groups.indexOf(t.closest('.editor-group-container')),
+        active: t.classList.contains('active'),
+        chat: /chatPanel|webview/i.test(t.getAttribute('data-resource-name') || '') || !/\.\w+$/.test((t.querySelector('.label-name') || t).textContent.trim()),
+    }));
+});
+const groupsInfo = () => win.evaluate(() => Array.from(document.querySelectorAll('.editor-group-container')).map((g, i) => ({
+    i, cls: g.className, lockIcon: !!g.querySelector('.title .codicon-lock'),
+    tabs: Array.from(g.querySelectorAll('.tabs-container .tab .label-name')).map((e) => e.textContent.trim()),
+})));
+const statusText = () => win.evaluate(() => Array.from(document.querySelectorAll('.statusbar-item'))
+    .map((e) => e.textContent.trim()).filter((t) => /DeepAssist|실행 중|탭 \d/.test(t)).join(' | '));
+
+async function clickTab(prefix) {
+    const t = win.locator('.tabs-container .tab', { hasText: prefix }).first();
+    await t.click();
+    await sleep(700);
+}
+async function runCommand(title) {
+    await win.keyboard.press(`${MOD}+Shift+P`);
+    await win.waitForSelector('.quick-input-widget input', { state: 'visible' });
+    await win.keyboard.type(title);
+    await sleep(700);
+    await win.keyboard.press('Enter');
+    await sleep(700);
+}
+async function quickOpen(name) {
+    await win.keyboard.press(`${MOD}+P`);
+    await win.waitForSelector('.quick-input-widget input', { state: 'visible' });
+    await win.keyboard.type(name);
+    await sleep(900);
+    await win.keyboard.press('Enter');
+    await sleep(1200);
+}
+async function closeTab(prefix) {
+    await clickTab(prefix);
+    await runCommand('View: Close Editor');
+    await sleep(800);
+}
+
+/** 보이는 탭에 실제 입력으로 보낸다. */
+async function type(f, text) {
+    await f.click('#prompt-input');
+    await f.fill('#prompt-input', text);
+    await f.press('#prompt-input', 'Enter');
+}
+/** 가려진 탭에도 보낸다(DOM) — 부하 구간용. */
+const domSend = (f, text) => f.evaluate((t) => {
+    const ta = document.getElementById('prompt-input');
+    ta.value = t;
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('send-btn').click();
+}, text);
+const turnDone = (f, before, ms = 120000) => waitFor(async () => {
+    const s = await snap(f);
+    return s.ends.length > before && !s.running ? s : null;
+}, ms, '턴 종료');
+
+function metaByTitle(prefix) {
+    const dir = path.join(cfg.userData, 'User', 'globalStorage', 'gtas.deepassist', 'transcripts');
+    if (!fs.existsSync(dir)) return null;
+    for (const id of fs.readdirSync(dir)) {
+        try {
+            const m = JSON.parse(fs.readFileSync(path.join(dir, id, 'meta.json'), 'utf8'));
+            if (String(m.title || '').startsWith(prefix)) return m;
+        } catch (_) { /* uuid 폴더가 아닌 것 */ }
+    }
+    return null;
+}
+function codeMemoryMb() {
+    try {
+        const ps = execFileSync('ps', ['-eo', 'rss,args'], { encoding: 'utf8' });
+        const rows = ps.split('\n').filter((l) => l.includes(cfg.userData) || l.includes(path.dirname(cfg.code)));
+        const sum = (re) => Math.round(rows.filter((l) => re.test(l)).reduce((a, l) => a + (parseInt(l.trim().split(/\s+/)[0], 10) || 0), 0) / 1024);
+        return { total: sum(/./), renderer: sum(/--type=renderer/), exthost: sum(/extensionHost|node\.mojom\.NodeService/), procs: rows.length };
+    } catch (e) { return { error: String(e) }; }
+}
+const shot = (name) => win.screenshot({ path: path.join(cfg.shots, `${name}.png`) }).catch(() => {});
+
+async function section(name, fn) {
+    try { await fn(); } catch (e) { check(`${name} 실행`, false, (e && e.stack) || e); }
+    await shot(name);
+}
+
+async function main() {
+    await launch();
+    let first;
+    // ── V0 열기 ──
+    await section('V0', async () => {
+        first = await waitFor(async () => (await chatFrames())[0] || null, 30000, '첫 활성화 자동 열기').catch(() => null);
+        if (!first) {
+            await runCommand('DeepAssist: Open Chat in Editor');
+            first = await waitFor(async () => (await chatFrames())[0] || null, 30000, '채팅 열기');
+        }
+        await ready(first);
+        check('V0 채팅이 열리고 서버에 연결된다', true);
+        check('V0 연결은 하나(세션 하나)', (await health()).sessions === 1, JSON.stringify(await health()));
+        const h = await first.evaluate(() => ({ nt: !document.getElementById('new-tab-btn').hidden, hb: !document.getElementById('history-btn').hidden }));
+        check('V0 헤더에 ＋ 새 탭 · 기록 버튼이 보인다', h.nt && h.hb, JSON.stringify(h));
+        check('V0 상태바는 세션 하나일 때 종전 문구다', /DeepAssist/.test(await statusText()) && !/탭 \d/.test(await statusText()), await statusText());
+    });
+    if (!first) { await app.close(); return; }
+
+    // ── V3 탭이 하나일 때 닫았다 연다 — v1.3처럼 같은 대화 ──
+    if (want('V3')) await section('V3', async () => {
+        await type(first, 'ONE 작업 [[T tools=1 id=ONE]]');
+        const s1 = await turnDone(first, 0);
+        check('V3 첫 턴 완료(도구 위임 포함)', s1.answers.some((a) => a.includes('완료 ONE')) && s1.errors.length === 0, JSON.stringify(s1.errors));
+        check('V3 탭 제목이 대화 제목이 된다', (await tabs()).some((t) => t.label.startsWith('ONE 작업')), JSON.stringify(await tabs()));
+        await closeTab('ONE 작업');
+        await sleep(2500);
+        check('V3 마지막 세션은 탭을 닫아도 연결을 유지한다', (await health()).sessions === 1, JSON.stringify(await health()));
+        await runCommand('DeepAssist: Open Chat in Editor');
+        first = await frameWith('ONE 작업');
+        const s2 = await snap(first);
+        check('V3 다시 열면 같은 대화가 그대로(한 번만 그려진다)', s2.users.length === 1 && s2.answers.some((a) => a.includes('완료 ONE')), JSON.stringify(s2.users));
+        check('V3 다시 연 탭은 하나', (await tabs()).filter((t) => t.label.startsWith('ONE 작업')).length === 1, JSON.stringify(await tabs()));
+    });
+
+    // ── V1 탭 3개 동시 턴 · 한 탭 중지 ──
+    // (한 탭의 끊김은 여기서 재지 않는다 — 연결된 동안 연결 상태 버튼은 무동작이고 밖에서 소켓 하나만 끊을 수단이 없다. `multi_tab_ui_e2e.py` U1이 잰다.)
+    let fTwo, fThree;
+    if (want('V1')) await section('V1', async () => {
+        let known = await chatFrames();
+        await first.click('#new-tab-btn');
+        fTwo = await newFrame(known);
+        await ready(fTwo);
+        check('V1 ＋ 새 탭이 새 대화 탭을 연다(연결 둘)', (await health()).sessions === 2, JSON.stringify(await health()));
+        await type(fTwo, 'TWO 작업 [[T tools=2 id=TWO chunks=60 delay=0.5]]');
+        known = await chatFrames();
+        await fTwo.click('#new-tab-btn');
+        fThree = await newFrame(known);
+        await ready(fThree);
+        await type(fThree, 'THREE 작업 [[T tools=2 id=THREE chunks=60 delay=0.5]]');
+        await clickTab('ONE 작업');
+        const oneBefore = (await snap(first)).ends.length;
+        await type(first, 'ONE 둘째 [[T tools=2 id=ONEB chunks=50 delay=0.5]]');
+        await sleep(2500);
+        const g = await tabs();
+        const chatGroups = new Set(g.filter((t) => /작업|새 대화/.test(t.label)).map((t) => t.group));
+        check('V1 새 탭은 채팅 탭이 있는 그룹에 열린다(M18)', chatGroups.size === 1, JSON.stringify(g));
+        const st = await statusText();
+        check('V1 상태바 합계 — 실행 중 3 · 탭 3', /실행 중 3 · 탭 3/.test(st), st);
+        info('V1 load', await health());
+
+        await clickTab('TWO 작업');
+        await fTwo.click('#stop-btn');
+        const sTwo = await turnDone(fTwo, 0, 30000);
+        check('V1 중지한 탭은 중지로 끝난다', /중지/.test(sTwo.ends[sTwo.ends.length - 1] || ''), sTwo.ends.join(' / '));
+
+        const mid = await snap(first);
+        check('V1 다른 탭을 중지해도 이 탭은 실행 중 · 연결됨', mid.running && mid.connected && mid.errors.length === 0, JSON.stringify({ r: mid.running, c: mid.connected, e: mid.errors }));
+        const sOne = await turnDone(first, oneBefore, 120000);
+        check('V1 나머지 탭의 답변이 끝까지 온다', sOne.answers.some((a) => a.includes('완료 ONEB')) && sOne.errors.length === 0 && !sOne.ends.slice(oneBefore).some((e) => /중단|중지/.test(e)),
+            JSON.stringify({ ends: sOne.ends, errors: sOne.errors }));
+        check('V1 나머지 탭의 도구 카드가 돌고 있지 않다', sOne.spinning === 0, String(sOne.spinning));
+        await waitFor(async () => !(await snap(fThree)).running, 120000, 'THREE 유휴').catch(() => {});
+        await sleep(1000);
+        const st2 = await statusText();
+        check('V1 모두 끝나면 상태바는 유휴 — DeepAssist · 탭 3', /DeepAssist · 탭 3/.test(st2) && !/실행 중/.test(st2), st2);
+    });
+
+    // ── V2 실행 중인 탭을 닫는다 → 끝나면 기록으로 → 기록에서 다시 연다 ──
+    if (want('V2') && fTwo) await section('V2', async () => {
+        await clickTab('TWO 작업');
+        const before = (await snap(fTwo)).ends.length;
+        await type(fTwo, 'TWO 둘째 [[T tools=2 id=TWOB chunks=30 delay=0.5]]');
+        await waitFor(async () => (await snap(fTwo)).running, 15000, 'TWO 실행 중');
+        void before;
+        await runCommand('View: Close Editor');
+        await sleep(1500);
+        const t1 = await tabs();
+        check('V2 탭은 닫혔다', !t1.some((t) => t.label.startsWith('TWO 작업')), JSON.stringify(t1.map((t) => t.label)));
+        const st = await statusText();
+        const h1 = await health();
+        check('V2 닫은 탭의 턴은 계속 돈다 — 상태바에 남는다(실행 중 1 · 탭 3)', /실행 중 1 · 탭 3/.test(st) && h1.sessions === 3 && h1.turns_active === 1, `${st} ${JSON.stringify(h1)}`);
+        await waitFor(async () => (await health()).sessions === 2, 90000, '턴이 끝난 뒤 세션 종료');
+        const m = metaByTitle('TWO 작업');
+        check('V2 턴이 끝나면 대화를 기록에 보관하고 연결을 닫는다', !!m && m.state === 'closed' && m.closed_reason === 'archived' && m.completed_turn === m.turns_sent,
+            JSON.stringify(m && { state: m.state, why: m.closed_reason, turns: m.turns_sent, completed: m.completed_turn, committed: m.committed_turn }));
+        const sidBefore = m && m.main_session_id;
+        await sleep(800);
+        check('V2 상태바 — 탭 2', /탭 2/.test(await statusText()), await statusText());
+
+        await clickTab('ONE 작업');
+        await first.click('#history-btn');
+        const rows = await waitFor(async () => {
+            const r = await first.evaluate(() => Array.from(document.querySelectorAll('.hist-row')).map((x) => ({
+                title: x.querySelector('.hist-title') ? x.querySelector('.hist-title').textContent : '',
+                badges: Array.from(x.querySelectorAll('.hist-badge')).map((b) => b.textContent),
+            })));
+            return r.length >= 3 ? r : null;
+        }, 15000, '기록 목록');
+        const by = (p) => rows.find((r) => r.title.startsWith(p));
+        check('V2 기록 패널 — 이 탭 · 열림 · 보관됨이 갈린다', by('ONE 작업') && by('ONE 작업').badges.includes('이 탭') && by('THREE 작업') && by('THREE 작업').badges.includes('열림')
+            && by('TWO 작업') && by('TWO 작업').badges.length === 0, JSON.stringify(rows));
+        await shot('V2-history');
+        const known = await chatFrames();
+        await first.locator('.hist-row', { hasText: 'TWO 작업' }).locator('.hist-main').click();
+        const fTwo2 = await newFrame(known);
+        await ready(fTwo2, 90000);
+        const s = await snap(fTwo2);
+        check('V2 기록에서 다시 열면 화면이 돌아온다(두 턴 모두)', s.users.some((u) => u.includes('TWO 작업')) && s.users.some((u) => u.includes('TWO 둘째')) && s.answers.some((a) => a.includes('완료 TWOB')),
+            JSON.stringify(s.users));
+        check('V2 다시 연 탭에 복원 실패 카드가 없다', s.errors.length === 0, JSON.stringify(s.errors));
+        check('V2 다시 연 탭의 제목 · 세션 수', (await tabs()).some((t) => t.label.startsWith('TWO 작업')) && (await health()).sessions === 3, JSON.stringify(await health()));
+        const b2 = s.ends.length;
+        await type(fTwo2, 'TWO 셋째 [[T tools=1 id=TWOC]]');
+        const s3 = await turnDone(fTwo2, b2);
+        const m2 = metaByTitle('TWO 작업');
+        check('V2 다시 연 대화에서 다음 턴이 돈다 — 같은 SDK 세션(맥락이 돌아왔다)', s3.answers.some((a) => a.includes('완료 TWOC')) && s3.errors.length === 0 && m2.main_session_id === sidBefore && m2.state === 'active',
+            JSON.stringify({ errors: s3.errors, before: sidBefore, after: m2.main_session_id, state: m2.state }));
+        fTwo = fTwo2;
+    });
+
+    // ── V5 채팅 그룹 잠금 — 채팅 탭이 남으면 잠긴 채, 마지막이 떠나면 풀린다(#18) ──
+    if (want('V5') && fThree) await section('V5', async () => {
+        await clickTab('ONE 작업');
+        await first.click('#prompt-input');
+        await sleep(800);
+        await quickOpen('mod_0.py');
+        let t = await tabs();
+        const chatGroup = t.find((x) => x.label.startsWith('ONE 작업')).group;
+        const f0 = t.find((x) => x.label === 'mod_0.py');
+        info('V5 groups', { groups: await groupsInfo() });
+        check('V5 채팅에 포커스를 두고 연 파일은 채팅 그룹에 들어오지 않는다(잠금)', !!f0 && f0.group !== chatGroup, JSON.stringify(t));
+
+        await closeTab('THREE 작업');
+        await sleep(1500);
+        await clickTab('ONE 작업');
+        await first.click('#prompt-input');
+        await sleep(800);
+        await quickOpen('mod_1.py');
+        t = await tabs();
+        const cg2 = t.find((x) => x.label.startsWith('ONE 작업')).group;
+        const f1 = t.find((x) => x.label === 'mod_1.py');
+        check('V5 채팅 탭 하나를 닫아도 그룹은 잠긴 채다', !!f1 && f1.group !== cg2, JSON.stringify(t));
+
+        await clickTab('mod_1.py');
+        await runCommand(f1.group < cg2 ? 'View: Move Editor into Next Group' : 'View: Move Editor into Previous Group');
+        await sleep(1000);
+        t = await tabs();
+        const cg3 = t.find((x) => x.label.startsWith('ONE 작업')).group;
+        check('V5 (준비) 파일 탭을 채팅 그룹으로 옮겼다', t.find((x) => x.label === 'mod_1.py').group === cg3, JSON.stringify(t));
+        for (const label of t.filter((x) => x.group === cg3 && x.label !== 'mod_1.py').map((x) => x.label)) await closeTab(label.slice(0, 12));
+        await sleep(3500);
+        t = await tabs();
+        check('V5 (준비) 채팅 탭을 모두 닫았다', !t.some((x) => /작업|새 대화/.test(x.label)), JSON.stringify(t));
+        info('V5 groups after', { groups: await groupsInfo() });
+        await clickTab('mod_1.py');
+        await quickOpen('mod_2.py');
+        t = await tabs();
+        const g1 = t.find((x) => x.label === 'mod_1.py').group;
+        const f2 = t.find((x) => x.label === 'mod_2.py');
+        check('V5 마지막 채팅 탭이 떠나면 그룹이 풀린다 — 그 그룹에 파일이 다시 열린다', !!f2 && f2.group === g1, JSON.stringify(t));
+        await runCommand('DeepAssist: Open Chat in Editor');
+        await sleep(2500);
+        info('V5 sessions', await health());
+    });
+
+    // ── V6 상한 10 · 탭 10개 동시 턴 ──
+    if (want('V6')) await section('V6', async () => {
+        let frames = await chatFrames();
+        let visible = null;
+        for (const f of frames) if ((await snap(f)).visible === 'visible') visible = f;
+        visible = visible || frames[frames.length - 1];
+        let guard = 0;
+        while ((await health()).sessions < 10 && guard++ < 12) {
+            const known = await chatFrames();
+            await visible.evaluate(() => document.getElementById('new-tab-btn').click());
+            const f = await newFrame(known);
+            await ready(f);
+            visible = f;
+        }
+        const h = await health();
+        check('V6 대화 탭을 10개까지 연다', h.sessions === 10, JSON.stringify(h));
+        const before = (await chatFrames()).length;
+        await visible.evaluate(() => document.getElementById('new-tab-btn').click());
+        await sleep(2000);
+        const sN = await snap(visible);
+        check('V6 11번째는 열지 않고 그 탭에 안내한다', /10개까지/.test(sN.notice) && (await chatFrames()).length === before && (await health()).sessions === 10, sN.notice);
+        await shot('V6-cap');
+        await visible.evaluate(() => document.getElementById('tab-notice-x').click());
+
+        frames = await chatFrames();
+        const live = [];
+        for (const f of frames) { const s = await snap(f); if (s.connected) live.push({ f, ends: s.ends.length }); }
+        info('V6 memory before', codeMemoryMb());
+        const t0 = Date.now();
+        await Promise.all(live.map(({ f }, i) => domSend(f, `LOAD${i} 부하 [[T tools=3 id=LOAD${i} chunks=20 delay=0.15]]`)));
+        await sleep(1500);
+        info('V6 load mid', { status: await statusText(), health: await health() });
+        const results = await Promise.all(live.map(({ f, ends }) => turnDone(f, ends, 240000).catch((e) => ({ timeout: String(e) }))));
+        const elapsed = Date.now() - t0;
+        const bad = results.map((r, i) => ({ i, ok: !r.timeout && r.answers.some((a) => a.includes(`완료 LOAD${i}`)) && r.errors.length === 0 && r.connected, r }))
+            .filter((x) => !x.ok);
+        check(`V6 탭 ${live.length}개 동시 턴(도구 3회씩)이 모두 끝난다 — 끊김 · 오류 없음`, live.length === 10 && bad.length === 0,
+            `${elapsed}ms · 실패 ${bad.length} ${JSON.stringify(bad.slice(0, 2)).slice(0, 300)}`);
+        const hp = await health();
+        check('V6 서버가 본 동시 턴 최고치 10', hp.turns_peak >= 10, JSON.stringify(hp));
+        info('V6 memory after', { ...codeMemoryMb(), elapsed_ms: elapsed });
+        const tKey = Date.now();
+        await runCommand('View: Focus Active Editor Group');
+        info('V6 명령 팔레트 왕복', { ms: Date.now() - tKey });
+    });
+
+    // ── V7 턴 도중 창을 닫는다(4초) → V4 다시 열면 탭 수 그대로 · 가려 둔 탭은 자기 대화 ──
+    if (want('V4')) await section('V4', async () => {
+        const before = (await tabs()).filter((t) => !/\.py$/.test(t.label)).map((t) => t.label);
+        let longF = null;
+        for (const f of await chatFrames()) { const s = await snap(f); if (s.visible === 'visible' && s.connected) longF = f; }
+        if (!longF) throw new Error('보이는 채팅 탭이 없다');
+        const pre = await snap(longF);
+        await type(longF, 'LONG 재시작 [[T tools=1 id=LONG chunks=120 delay=1]]');
+        await waitFor(async () => (await snap(longF)).answers.length > pre.answers.length, 30000, 'LONG 답변 시작');
+        await sleep(1500);
+        const sessionsBefore = (await health()).sessions;
+        const t0 = Date.now();
+        await app.close();
+        const closeMs = Date.now() - t0;
+        check('V7 턴 도중 창을 닫아도 곧 끝난다(확장 종료 예산 4초 + VSCode 종료)', closeMs < 12000, `${closeMs}ms`);
+        info('V7 close', { ms: closeMs, sessionsBefore, tabsBefore: before });
+        await waitFor(async () => (await health()).sessions === 0, 20000, '서버 연결 0').catch(() => {});
+        check('V7 창을 닫으면 서버 연결이 모두 끊긴다', (await health()).sessions === 0, JSON.stringify(await health()));
+
+        await launch();
+        await sleep(9000);
+        const after = (await tabs()).filter((t) => !/\.py$/.test(t.label)).map((t) => t.label);
+        check('V4 다시 열어도 채팅 탭 수 · 제목이 그대로다(#20)', JSON.stringify([...after].sort()) === JSON.stringify([...before].sort()), `전 ${JSON.stringify(before)} / 후 ${JSON.stringify(after)}`);
+        const h0 = await health();
+        check('V4 기동 때 전부 연결하지 않는다 — 제어 세션과 보이는 탭만(M15)', h0.sessions >= 1 && h0.sessions <= 2, JSON.stringify(h0));
+        const frames0 = (await chatFrames()).length;
+        info('V4 after restart', { frames: frames0, health: h0, tabs: after });
+
+        const longTab = after.find((l) => l.startsWith('LONG') || l.startsWith('새 대화')) || after[0];
+        const fLong = await frameWith('LONG 재시작', 30000).catch(() => null);
+        if (fLong) {
+            await ready(fLong, 90000);
+            const s = await snap(fLong);
+            check('V7 다시 열면 닫을 때 돌던 턴의 화면 사본이 있고 중단으로 닫혀 있다', s.users.some((u) => u.includes('LONG 재시작')) && s.ends.some((e) => /중단/.test(e)) && !s.running,
+                JSON.stringify({ ends: s.ends.slice(-2), answers: s.answers.length }));
+            check('V7 재시작으로 끊긴 턴은 자동으로 이어가지 않고 제안만 띄운다(M5)', s.offer && s.users.filter((u) => /이어서 진행/.test(u)).length === 0, JSON.stringify({ offer: s.offer, users: s.users.slice(-2) }));
+        } else {
+            check('V7 다시 열면 닫을 때 돌던 턴의 화면 사본이 있다', false, `보이는 탭 ${longTab} — LONG 프레임을 찾지 못했다`);
+        }
+
+        const hidden = after.filter((l) => /^LOAD\d/.test(l)).slice(0, 3);
+        for (const label of hidden) {
+            await clickTab(label.slice(0, 6));
+            const f = await frameWith(label.split(' ')[0] + ' 부하', 30000).catch(() => null);
+            if (!f) { check(`V4 가려 둔 탭 "${label}"을 누르면 자기 대화가 뜬다`, false, '프레임 없음'); continue; }
+            await ready(f, 90000);
+            const s = await snap(f);
+            const own = s.users.every((u) => u.startsWith(label.split(' ')[0]) || !/^LOAD\d/.test(u));
+            check(`V4 가려 둔 탭 "${label.slice(0, 10)}"을 누르면 자기 대화가 뜬다`, own && s.users.some((u) => u.startsWith(label.split(' ')[0])) && s.errors.length === 0 && s.visible === 'visible',
+                JSON.stringify({ users: s.users, errors: s.errors }));
+        }
+        const after2 = (await tabs()).filter((t) => !/\.py$/.test(t.label)).map((t) => t.label);
+        check('V4 탭을 눌러도 탭 수가 늘지 않는다', after2.length === before.length, JSON.stringify(after2));
+        const h1 = await health();
+        check('V4 누른 탭만 연결된다(휴면은 그대로)', h1.sessions >= 1 + hidden.length && h1.sessions <= 2 + hidden.length, JSON.stringify(h1));
+        if (hidden.length) {
+            const f = await frameWith(hidden[0].split(' ')[0] + ' 부하');
+            const b = (await snap(f)).ends.length;
+            await clickTab(hidden[0].slice(0, 6));
+            await type(f, 'AFTER 재시작 뒤 [[T tools=1 id=AFTER]]');
+            const s = await turnDone(f, b);
+            check('V4 재시작 뒤 그 탭에서 다음 턴이 돈다(복원 실패 없음)', s.answers.some((a) => a.includes('완료 AFTER')) && s.errors.length === 0, JSON.stringify(s.errors));
+        }
+    });
+
+    await shot('final');
+    await app.close().catch(() => {});
+    out({ done: true });
+}
+
+main().catch(async (e) => {
+    check('드라이버 예외', false, (e && e.stack) || e);
+    try { await app.close(); } catch (_) { }
+    out({ done: true });
+});

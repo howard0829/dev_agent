@@ -166,7 +166,7 @@ def build_page(tmp: Path, phase3: bool) -> Path:
             "c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#039;'}[c]))};window.GtasDiff={render:()=>''};"
             f"window.__phase3={'true' if phase3 else 'false'};</script>")
     progress = f"<script>{(CHAT / 'progress.js').read_text()}</script>"
-    main = f"<script>{(CHAT / 'main.js').read_text()}</script>"
+    main = f"<script>{(CHAT / 'history.js').read_text()}</script><script>{(CHAT / 'main.js').read_text()}</script>"
     page = re.sub(r'<script src="\{\{[A-Z_]+\}\}"></script>\s*', "", page)
     page = page.replace("</body>", f'<pre id="__out"></pre>{stub}{progress}{main}<script>{TEST_JS}</script></body>')
     path = tmp / "chat.html"

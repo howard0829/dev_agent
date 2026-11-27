@@ -16,6 +16,8 @@ export const CONVERSATION_LIST_ENABLED = false;
  * 다중 대화 탭(docs/design/multi-session-tabs.html M16) — 탭마다 대화 하나 · WS 연결 하나.
  * 끄면 상한 1 · 헤더의 ＋ 새 탭 / 기록 버튼 숨김 · 탭 닫기는 종전(세션 유지)이다. 롤백은 이 값 하나다.
  * 켰다가 끈 버전은 열린 탭 목록(`gtas.chat.openTabs`)의 첫 항목만 되살리고 나머지 대화는 기록에 남긴다(지우지 않는다).
+ * ⚠ 끄는 빌드에서는 `package.json`의 `gtas.transcript.retentionDays` · `onRefresh` default도 종전 값(3 · delete)으로 되돌린다 — 실효값은
+ *   `extension.ts` `TRANSCRIPT_DEFAULTS`가 플래그로 정하지만 설정 화면은 package.json의 default를 보인다(`test/multi-tab-flag.test.js`).
  */
 export const MULTI_TAB_ENABLED = true;
 

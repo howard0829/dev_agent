@@ -311,6 +311,7 @@ export async function activate(context: vscode.ExtensionContext) {
         skillActions,
         vscode.workspace.onDidSaveTextDocument((d) => skillActions.onSaved(d)),
         vscode.workspace.onDidChangeConfiguration((e) => {
+            if (e.affectsConfiguration('gtas.transcript.onRefresh')) manager.refreshTabInfo();
             if (e.affectsConfiguration('gtas.skillsDir')) {
                 noteSkillsDir();
                 void skillActions.watch();

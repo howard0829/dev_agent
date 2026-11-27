@@ -81,14 +81,14 @@ function buildPage(dir) {
     const CHAT = path.join(EXT, 'webview', 'chat'), SHARED = path.join(EXT, 'webview', 'shared'), LIB = path.join(EXT, 'webview', 'lib');
     for (const [src, name] of [[path.join(LIB, 'marked.min.js'), 'marked.min.js'], [path.join(LIB, 'purify.min.js'), 'purify.min.js'],
         [path.join(SHARED, 'markdown.js'), 'markdown.js'], [path.join(CHAT, 'progress.js'), 'progress.js'],
-        [path.join(CHAT, 'diff-renderer.js'), 'diff-renderer.js'], [path.join(CHAT, 'main.js'), 'main.js'],
+        [path.join(CHAT, 'diff-renderer.js'), 'diff-renderer.js'], [path.join(CHAT, 'history.js'), 'history.js'], [path.join(CHAT, 'main.js'), 'main.js'],
         [path.join(SHARED, 'theme.css'), 'theme.css'], [path.join(CHAT, 'styles.css'), 'styles.css']]) fs.copyFileSync(src, path.join(dir, name));
     if (cfg.mainOverride) fs.copyFileSync(cfg.mainOverride, path.join(dir, 'main.js'));
     let html = fs.readFileSync(path.join(CHAT, 'index.html'), 'utf8')
         .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '')
         .replace('{{THEME_CSS}}', 'theme.css').replace('{{STYLES_CSS}}', 'styles.css')
         .replace('{{LIB_MARKED}}', 'marked.min.js').replace('{{LIB_PURIFY}}', 'purify.min.js').replace('{{SHARED_MARKDOWN}}', 'markdown.js')
-        .replace('{{PROGRESS_JS}}', 'progress.js').replace('{{DIFF_RENDERER_JS}}', 'diff-renderer.js').replace('{{MAIN_JS}}', 'main.js');
+        .replace('{{PROGRESS_JS}}', 'progress.js').replace('{{DIFF_RENDERER_JS}}', 'diff-renderer.js').replace('{{HISTORY_JS}}', 'history.js').replace('{{MAIN_JS}}', 'main.js');
     const left = html.match(/\{\{[A-Z_]+\}\}/g);
     if (left) throw new Error('치환하지 못한 자리표시자: ' + left.join(','));
     const file = path.join(dir, 'chat.html');

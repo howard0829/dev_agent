@@ -67,8 +67,13 @@
   <li>실 서버 종단 <code>tools/harness/multi_tab_e2e.py</code>(실제 서버 · SDK 0.2.174 · CLI 2.1.310 · 가짜 LLM · 실제 확장 세션 코드) 25/25 — 탭 셋 동시 턴 ·
   닫으면 보관 · 기록에서 다시 열면 같은 SDK 세션으로 이어짐 · 재시작 뒤 탭·대화 그대로(휴면 탭은 보일 때 연결) · 끝난 뒤 서버 연결 0 · CLI 0 · 로그 깨끗.
   음성 대조: <code>seedCaps</code>를 빼면 기록에서 열기가 "서버가 복원을 지원하지 않습니다"로 실패.</li>
+  <li><b>사후 검증(2026-11-27)</b> — 구현자 밖의 눈으로 설계 대조 · v1.3.2 코드 대조를 하고, 화면까지 잇는 실측
+  <code>tools/harness/multi_tab_ui_e2e.py</code>(실제 서버 + 실제 확장 코드 + 실제 Chromium의 실제 webview — VSCode 워크벤치는 흉내)를 붙였다.
+  회귀 1건(탭을 닫아 둔 채 재시작하면 대화를 잃는다)과 수명 결함(턴이 끝나도 기록으로 가지 않는 세션 · 승계한 제어 세션이 연결하지 않는다) 등 13건을 찾아
+  건마다 재현 테스트(수정 전 실패 확인)와 함께 고쳤다. 결과와 목록은 설계 §16 "사후 검증", 경위는 <code>memory/trouble_shootings/vscode-client.md</code>.</li>
   <li>⚠ 미확인: 실제 VSCode 점검표(설계 §13 — 그룹 잠금 실화면 #18 · 복원 탭 짝짓기 #20 · 탭 10개 부하 #25 · 종료 4초 #28 · webview 메모리 #29 ·
-  Windows · Remote-SSH). 개발 컨테이너에서 VSCode 배포 호스트가 막혀 돌리지 못했다 — 게시 전에 한다.</li>
+  Windows · Remote-SSH). 개발 컨테이너에서 돌리지 못했다(구현 때는 VSCode 배포 호스트가 막혔고, 사후 검증 때는 apt 저장소에서 받았지만 실행 권한이 거부됐다) —
+  게시 전에 한다. 하네스 <code>tools/harness/vscode_multi_tab_e2e.py</code>를 써 두었으나 <b>한 번도 실행하지 못한 코드</b>다.</li>
 </ul>
 
 <h2>확산</h2>

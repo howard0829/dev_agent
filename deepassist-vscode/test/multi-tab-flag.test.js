@@ -43,3 +43,18 @@ test('새 명령은 팔레트에만 — context key로 갈리고 단축키가 �
     const ext = fs.readFileSync(path.join(ROOT, 'src', 'extension.ts'), 'utf8');
     assert.match(ext, /setContext', 'gtas\.multiTabEnabled', MULTI_TAB_ENABLED\)/);
 });
+
+/** M14 · M16 — 보존 기본값 두 건은 플래그를 따른다. 설정 화면이 보이는 default(package.json)와 실효값(extension.ts)이 어긋나면
+ *  사용자는 화면의 값과 다른 동작을 겪는다. 플래그를 끄는 빌드는 package.json의 두 default도 함께 되돌린다. */
+test('보존 기본값 — package.json의 default는 지금 플래그의 실효값과 같다', () => {
+    const { mod } = loadTs('features.ts');
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    const props = pkg.contributes.configuration.properties;
+    const ext = fs.readFileSync(path.join(ROOT, 'src', 'extension.ts'), 'utf8');
+    const days = ext.match(/retentionDays: \{ multi: (\d+), single: (\d+) \}/);
+    const refresh = ext.match(/onRefresh: \{ multi: '(\w+)', single: '(\w+)' \}/);
+    assert.ok(days && refresh, 'TRANSCRIPT_DEFAULTS를 찾지 못했다');
+    const on = mod.MULTI_TAB_ENABLED;
+    assert.strictEqual(props['gtas.transcript.retentionDays'].default, Number(on ? days[1] : days[2]));
+    assert.strictEqual(props['gtas.transcript.onRefresh'].default, on ? refresh[1] : refresh[2]);
+});

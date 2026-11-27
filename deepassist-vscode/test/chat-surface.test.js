@@ -289,3 +289,21 @@ test('사용자가 탭을 닫으면 관리자에게 알린다 — 세션은 관�
     await real.reveal(surfaces[0]);
     assert.strictEqual(log.created.length, 2, '다시 열면 패널을 새로 만든다(리플레이가 화면을 되살린다)');
 });
+
+/** 설계 대조 검토(2026-11-27) — 관리자가 "탭 없는 세션"을 분리로 보기 전에 묻는다. 탭과 세션을 잇는 API가 없어 제목으로 어림한다. */
+test('넘겨받지 못한 복원 탭이 남은 세션을 제목으로 가린다 · 포커스 없이 연 탭은 focused=false로 알린다', async () => {
+    const { real, groups, surfaces, host } = loadMulti(2);
+    const opened = [];
+    host.onOpened = (s, focused) => opened.push([s.key, focused]);
+    groups.push({ viewColumn: 1, tabs: [
+        { label: '대화 1', input: { viewType: 'mainThreadWebview-gtas.chatPanel' } },
+        { label: '대화 2', input: { viewType: 'mainThreadWebview-gtas.chatPanel' } },
+    ] });
+    assert.strictEqual(real.mayHaveRestoredTab(surfaces[1]), true, '제목이 같은 탭이 있고 우리 패널은 없다 — 아직 보지 않은 탭이다');
+    await real.reveal(surfaces[1], { preserveFocus: true });
+    assert.deepStrictEqual(opened, [['k2', false]]);
+    await real.reveal(surfaces[0]);
+    assert.deepStrictEqual(opened[1], ['k1', true]);
+    groups[0].tabs = [];
+    assert.strictEqual(real.mayHaveRestoredTab(surfaces[1]), false, '그 제목의 탭이 우리 패널보다 많지 않다');
+});

@@ -233,8 +233,8 @@
                 return;
             }
             setNote('');
-            post({ type: 'history_open', id: it.id });
-            if (it.status !== 'here') hide();
+            if (it.status !== 'here') post({ type: 'history_open', id: it.id });
+            hide();
         }
 
         function show() {

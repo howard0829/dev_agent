@@ -91,20 +91,31 @@
 - ⚠ **세션 단위로 둔다 — 공유하지 말 것**: `WSClient` · `ChatController`(+버퍼) · `SdkTranscriptSync`(자기 포인터 칸) · `ScreenPersister` · `ToolExecutor`(공유하면 한 탭의 끊김이 다른 탭의 Bash를
   죽이고 되돌리기 기준이 섞인다) · `SkillsState`(서버 사본이 연결마다) · 실행 중 표시(상태바 슬롯) · 이미지 광고. 창이 공유하는 것: 저장소 · 자격증명 · 설정 · 신원(한 번 조회해 모든 소켓에) ·
   로거(탭이 여럿이면 `[탭 n]` 접두) · 상태바 · 업데이트 알림 · 설정 패널 · 입력 기록 · `SkillActions`(폴더 변경 → 모든 세션 동기화 예약).
-- **제어 세션**(가장 오래 산 세션)의 연결만 설정 패널(연결 테스트 · 스킬 상태)과 보존 정리 · 모두 삭제가 쓴다. ⚠ 다른 세션의 `session_init`은 프로바이더 메타가 바뀌었을 때만 설정 패널에
+- **제어 세션**(가장 오래 산 세션)의 연결만 설정 패널(연결 테스트 · 스킬 상태)과 보존 정리 · 모두 삭제가 쓴다. ⚠ **제어 세션은 언제나 연결돼 있어야 한다** — 탭이 열리면 제어 세션도
+  연결하고(`onOpened`), 승계 때 새 제어 세션을 연결한다(`resyncControl` — 휴면이었을 수 있다). 기록 목록 · 판정은 제어 세션이 복원 중이면 다른 세션에게 맡긴다(`librarian`). ⚠ 다른 세션의 `session_init`은 프로바이더 메타가 바뀌었을 때만 설정 패널에
   넘긴다(`_resetModelsToServerDefaults`가 새 탭마다 직접 입력한 모델 칸을 되돌린다). 제어 세션이 끝나면 다음으로 오래된 세션이 물려받고 패널을 다시 맞춘다.
 - **상한은 살아 있는 세션 수**(`MAX_CHAT_SESSIONS` 10, 탭이 아니다). 넘으면 열지 않고 `tab_notice`(입력창 위 한 줄, 대화에 남기지 않는다).
 - **탭을 닫으면 분리다. 끝낼 수 있으면 끝낸다**(`SessionManager.endBlocker`): 탭 없음 · 실행 중 아님 · 복원/전환 중 아님 · 보낸 턴 없음 또는 기록에서 다시 열 수 있음(서버 능력은 제어 세션에게
   묻는다 — 휴면 세션은 모른다) · 세션 둘 이상. ⚠ **끝내는 절차의 순서가 계약이다**: `waitForCommit` → 다시 열 수 있는지 재확인 → `screenPersister.dispose` → `onRefresh('keep')` + `whenIdle` →
   `cancelAll` → `WSClient.dispose()`(그 뒤 연결 시도 무시 — 정지 안내의 "재연결"이 끝낸 세션을 되살리지 않게) → 목록 저장 → 승계. 판정은 세션마다 한 줄(`evaluations`)이다.
-  보지 않고 닫은 복원 탭은 `onClosed`가 오지 않으므로 넘겨받지 못한 채팅 탭이 남지 않았을 때만 분리로 본다(`reconcileOrphans`).
+  ⚠ **판정 계기를 빼지 말 것**: 탭 닫힘 · 턴 종료 · **그 턴의 commit 도착**(`commitReceived` — 서버는 턴 종료 통지 뒤에 commit을 보낸다. 턴 종료 때 본 "다시 열 수 있는가"는
+  직전 commit의 값이다) · **어느 세션이든 `session_init`**(전환 표시가 풀린다) · 복원 종료 · 재연결 정지 · 세션 수 변화. 계기가 빠지면 그 세션은 다른 계기가 올 때까지 연결과
+  상한 한 칸을 쥐고 남는다(2026-11-27).
+  보지 않고 닫은 복원 탭은 `onClosed`가 오지 않으므로 넘겨받지 못한 채팅 탭이 남지 않았을 때만 분리로 본다(`reconcileOrphans`). ⚠ 만드는 중인 세션(`settingUp`)과 제목이 같은
+  넘겨받지 못한 탭이 남은 세션(`mayHaveRestoredTab`)은 건너뛴다. 확장 종료가 시작된 뒤의 탭 닫힘은 수명에 반영하지 않는다(`shuttingDown`).
 - **기록 패널 메시지는 대화가 아니다** — `tab_info` · `tab_notice` · `history_list` · `history_result` · `history_changed` · `history_show`는 `sendOutOfBand`로 보내고 버퍼에 남기지 않는다
   (분류표 `OUT_OF_BAND_TYPES`, 기록하면 다시 연 탭이 옛 목록을 재생한다). 같은 창의 다른 탭이 쥔 대화는 "다른 창"이 아니라 "열림"이다(잠금 주인이 인스턴스마다 다르다).
   다시 열기는 기존 경로 — 새 탭은 연결 **전에** `seedCaps` → `switchTo` → `replaceScreen` → 연결, 빈 탭은 목록 전환. 이름 바꾸기는 그 대화를 쥔 세션의 큐로. 열린 대화는 지우지 않는다.
 - **재시작**: `gtas.chat.openTabs`(탭 키 · 대화 · 분리 여부, `open-tabs.ts`). 제어 세션만 곧바로 연결하고 나머지는 탭이 보일 때(M15). 분리 항목은 버리고 대화를 closed/archived로 남긴다.
-- 자동 재연결 정지 안내는 관리자가 **한 번** 띄운다(`WSClient.onReconnectHalted` — 콜백이 없으면 종전대로 클라가 띄운다).
+  ⚠ **세션이 하나도 안 남으면 분리 항목이어도 앞에서부터 대화를 되찾는다** — 탭을 하나만 쓰는 사용자가 탭을 닫아 둔 채 재시작해도 v1.3.x처럼 대화가 돌아온다(전부 버리면 재시작마다
+  기록으로 밀려난다, 2026-11-27 회귀). 키가 있는데 맞는 세션이 없는 복원 탭은 닫는다(키 없는 v1.3.x 탭만 남은 세션 하나에 붙인다).
+- 자동 재연결 정지 안내는 관리자가 **장애마다 한 번** 띄운다(`WSClient.onReconnectHalted` — 콜백이 없으면 종전대로 클라가 띄운다). "한 번"은 이미 멈춘 다른 세션이 있는가로
+  가른다(토스트가 닫혔는지로 가르면 닫지 않은 토스트가 그 뒤의 안내를 모두 막는다).
+- ⚠ **webview 스크립트 토큰(`{{HISTORY_JS}}` 등)을 더하면 치환하는 곳을 전부 고친다**: `chat-panel.ts` `_loadHtml` · 하네스 `tools/harness/lost_turn_e2e_client.js` `buildPage` ·
+  `webview_chromium.py` `build_page` · `test/helpers/chat-dom.js`(2026-11-27 — 하네스 하나가 시작도 못 했다).
 - 고정 `test/session-manager.test.js`(실물 관리자 · 세션 · 가짜 소켓 — 끝내는 조건 · 기록 · 재시작) · `chat-history-panel.test.js` · `open-tabs.test.js` · `multi-tab-flag.test.js` ·
-  `chat-surface.test.js` · `chat-group-lock.test.js`. 실측 `tools/harness/multi_tab_e2e.py`(실제 서버 + 실제 세션 코드). ⚠ 테스트에서 디스크 작업을 이벤트 루프 틱 수로 기다리지 않는다 —
+  `chat-surface.test.js` · `chat-group-lock.test.js`. 실측 `tools/harness/multi_tab_e2e.py`(실제 서버 + 실제 세션 코드) · `multi_tab_ui_e2e.py`(+ 실제 `ChatPanelProvider` ·
+  실제 Chromium의 실제 webview, VSCode 워크벤치는 흉내) · `vscode_multi_tab_e2e.py`(실제 VSCode — ⚠ 2026-11-27 현재 **한 번도 실행하지 못했다**, 첫 실행에서 하네스부터 의심할 것). ⚠ 테스트에서 디스크 작업을 이벤트 루프 틱 수로 기다리지 않는다 —
   부하에서 실패한다(2026-11-27, 병렬 6회 중 5회). 프레임 대기(`until`)나 반환 Promise로 기다린다.
 
 ### ⚠ 불변식: 실행 중 표시 — "지금 무엇을 하는가"는 `TurnStatus` 하나가 정한다 (`webview/chat/progress.js` · v1.2.6)

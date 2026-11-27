@@ -158,6 +158,8 @@ export class ChatController {
     private pastedSeq = 0;
     /** 대화 탭·기록 패널 요청을 받을 곳(세션 관리자). 없으면 그 요청을 무시한다. */
     private tabHost?: TabHost;
+    /** ready webview가 없을 때 받은 "기록 패널을 열어라" — 다음 ready에서 한 번 보낸다(`pendingFocus`와 같은 예약). */
+    private pendingHistory = false;
     /** 이 세션의 탭 정보(`tab_info{key, cap, multi}`) — ready 때마다 보낸다. 버퍼 밖. */
     private tabInfo: Record<string, unknown> | null = null;
 
@@ -556,6 +558,18 @@ export class ChatController {
         this._broadcast(msg);
     }
 
+    /**
+     * 기록 패널을 연다(`gtas.showHistory`). 방금 만든 패널은 아직 스크립트가 뜨지 않았다 — 그때는 예약해 두고 ready 절차가 보낸다.
+     * 예약하지 않으면 탭이 닫힌 상태에서 부른 명령이 탭만 열고 패널은 띄우지 못한다.
+     */
+    showHistoryPanel(): void {
+        if (this.ready.size === 0) {
+            this.pendingHistory = true;
+            return;
+        }
+        this._broadcast({ type: 'history_show' as any, payload: {} });
+    }
+
     /** 탭 정보 — 탭 키(webview가 `vscode.setState`에 넣어 재시작 뒤 짝짓는다, §07) · 상한 안내. ready마다 다시 보낸다. */
     setTabInfo(info: Record<string, unknown>): void {
         this.tabInfo = { ...info };
@@ -731,6 +745,10 @@ export class ChatController {
         if (this.pendingFocus) {
             this.pendingFocus = false;
             webview.postMessage({ type: 'focus_input', payload: {} });
+        }
+        if (this.pendingHistory) {
+            this.pendingHistory = false;
+            webview.postMessage({ type: 'history_show', payload: {} });
         }
         this.ready.add(webview);
     }

@@ -81,6 +81,11 @@ export interface SessionEvents {
     skillAction(action: string): void;
     /** 탭 제목이 바뀌었다(첫 메시지 · 새 대화 · 복원 · 이름 바꾸기). */
     titleChanged(s: ChatSession): void;
+    /**
+     * 서버가 턴의 commit을 보냈다(저장은 세션 기록 큐에 들어갔다). 서버는 턴 종료 통지 **뒤에** commit을 보내므로, `turnEnded`에서 본
+     * "기록에서 다시 열 수 있는가"는 직전 commit의 값이다 — commit이 오면 다시 본다(§05).
+     */
+    commitReceived(s: ChatSession): void;
     /** 복원 중 표시가 바뀌었다 — 끝나면 "끝낼 수 있는가"를 다시 본다(§05). */
     restoringChanged(s: ChatSession, on: boolean): void;
 }
@@ -168,7 +173,10 @@ export class ChatSession {
         });
         this.transcriptSync = transcriptSync;
         wsClient.on('sdk_transcript_append', (msg) => transcriptSync.onAppend(msg.payload as any));
-        wsClient.on('sdk_transcript_commit', (msg) => transcriptSync.onCommit(msg.payload as any));
+        wsClient.on('sdk_transcript_commit', (msg) => {
+            transcriptSync.onCommit(msg.payload as any);
+            this.events.commitReceived(this);
+        });
         wsClient.on('sdk_transcript_restore_result', (msg) => transcriptSync.onRestoreResult(msg.payload));
 
         const chatController = new ChatController(
@@ -224,12 +232,20 @@ export class ChatSession {
 
     // ── 정체 · 표시 ──
 
-    /** 로그 줄 앞의 세션 번호 — 탭이 여럿일 때만 붙인다(하나면 종전 로그와 같다). */
+    /**
+     * 로그 줄 앞의 세션 번호 — **세션이 둘 이상일 때만** 붙인다(하나면 v1.3.x 로그와 줄 머리까지 같다). 플래그가 아니라 세션 수로 가른다 —
+     * 탭을 하나만 쓰는 사용자의 로그에 `[탭 2]` 같은 번호가 붙으면(기동 때 되찾기에 실패한 세션이 번호를 쓴다) 읽는 사람이 탭이 둘인 줄 안다.
+     */
     private log(message: string): void {
-        this.env.log(this.env.multi ? `[탭 ${this.seq}] ${message}` : message);
+        this.env.log(this.statusPrefixEnabled ? `[탭 ${this.seq}] ${message}` : message);
     }
 
-    /** 상태 문구 앞의 대화 제목 — 세션이 둘 이상일 때 어느 대화의 것인지 보인다(§08 표시 규칙). 관리자가 켠다. */
+    /** 관리자가 이 세션에 대해 남기는 로그 — 같은 접두 규칙을 쓴다. */
+    note(message: string): void {
+        this.log(message);
+    }
+
+    /** 세션이 둘 이상인가 — 로그에는 세션 번호를, 상태 문구·토스트에는 대화 제목을 앞에 붙인다(§08 표시 규칙). 관리자가 켠다. */
     statusPrefixEnabled = false;
 
     private statusPrefix(): string {
@@ -271,7 +287,10 @@ export class ChatSession {
         return !!this.lastInfo && !this.lastInfo.connected && !!this.lastInfo.autoReconnectHalted;
     }
 
-    /** 연결을 한 번이라도 시도했는가 — 아니면 휴면(재시작으로 되찾았지만 탭이 아직 보이지 않았다, M15). */
+    /**
+     * 연결을 한 번이라도 시도했거나 붙었는가 — 아니면 휴면(재시작으로 되찾았지만 탭이 아직 보이지 않았다, M15). webview의 "재연결"은
+     * `WSClient.manualReconnect()`를 직접 부르므로 붙은 사실로도 센다(안 세면 끝낼 때 마지막 commit을 기다리지 않는다).
+     */
     isDormant(): boolean {
         return !this.connectRequested;
     }
@@ -577,6 +596,7 @@ export class ChatSession {
         wsClient.onConnectionChange((info) => {
             if (this.disposed) return;
             this.lastInfo = info;
+            if (info.connected) this.connectRequested = true;
             this.safeTranscript('onConnection', () => this.transcriptSync.onConnection(info, this.isRunning()));
             this.slot.setConnected(info.connected);
             this.chatController.notifyConnection(info);

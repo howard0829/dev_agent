@@ -162,3 +162,11 @@ test('탭 정보 — 탭 키를 webview 상태에 넣는다(재시작 뒤 짝짓
     assert.ok(h.posted.some((m) => m.type === 'show_open_chats'));
     assert.strictEqual(h.$('#tab-notice').hidden, true);
 });
+
+/** 설계 §04 "이 탭" 행 — 누르면 패널만 닫는다(확장에 열기를 보내지 않는다). */
+test('"이 탭" 행을 누르면 패널만 닫는다', () => {
+    const h = open([item({ id: 'a', title: '지금 대화', status: 'here', deletable: false })]);
+    h.$('.hist-main').click();
+    assert.strictEqual(h.posted.filter((m) => m.type === 'history_open').length, 0);
+    assert.strictEqual(h.$('#history-panel').hidden, true);
+});

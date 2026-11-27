@@ -2743,7 +2743,9 @@
         }
         tabCap = Number(info.cap) || 0;
         if (info.multi === true) {
-            $('reset-chat-btn').title = '새 대화 — 이 탭에서 대화를 새로 시작합니다(이전 대화는 기록에 남습니다)';
+            $('reset-chat-btn').title = info.keep_on_refresh === false
+                ? '새 대화 — 이 탭에서 대화를 새로 시작합니다(설정에 따라 이전 대화의 기록은 지웁니다)'
+                : '새 대화 — 이 탭에서 대화를 새로 시작합니다(이전 대화는 기록에 남습니다)';
         }
     }
     function showTabNotice(p) {

@@ -29,6 +29,9 @@
  * - 같은 그룹은 **그 그룹에 채팅 탭이 있는 동안 한 번만** 잠근다. 사용자가 자물쇠 아이콘으로 풀었으면 존중한다.
  * - 해제: 그 그룹의 **마지막 채팅 탭이 떠날 때**(닫힘 · 다른 그룹으로 옮김). 남은 탭 중 **다른 그룹에 없는 파일**의 URI로
  *   푼다(포커스 무변경). 그런 탭이 없을 때만 포커스를 잠시 옮겨 푼다.
+ * - 푸는 대상은 **이 창에서 우리가 잠근 그룹만이 아니다** — 채팅 패널이 살던 그룹이면 푼다(v1.3.x와 같다). VSCode는 그룹 잠금을 창을 다시
+ *   열어도 보존하므로, 복원된 채팅 탭이 이번 창에서 한 번도 활성이 되지 않은 채 닫히면(비활성 탭의 X) 우리가 잠근 기록이 없다 — 그때 풀지
+ *   않으면 그 그룹이 잠긴 채 남는다(2026-11-27 검증에서 발견). 사용자가 직접 푼 그룹에 해제를 한 번 더 보내는 것은 무해하다.
  * - 패널을 닫았는데 같은 그룹에 **살아 있는 다른 채팅 패널**이 있으면 그 그룹은 계속 잠근다. 종전(패널 하나 추적)에는 그 경우
  *   `settle`이 끝내 충족되지 않아 2초 뒤 "해제 보류"를 남기고 추적을 비웠고, 그 뒤 남은 채팅 탭을 다 닫아도 그룹이 잠긴 채였다(§10 #18).
  *
@@ -99,8 +102,13 @@ export class ChatGroupLock {
     /** 패널들의 그룹을 갱신하고, 채팅 탭이 모두 떠난 잠긴 그룹을 풀고, 활성 그룹이 채팅이면 잠근다. */
     private async observe(): Promise<void> {
         const all = vscode.window.tabGroups.all;
-        for (const [panel, e] of this.panels) e.home = groupOf(panel) || e.home;
-        for (const g of Array.from(this.locked)) {
+        const left: vscode.TabGroup[] = [];
+        for (const [panel, e] of this.panels) {
+            const now = groupOf(panel) || e.home;
+            if (e.home && now !== e.home) left.push(e.home);
+            e.home = now;
+        }
+        for (const g of new Set([...this.locked, ...left])) {
             if (!all.includes(g)) { this.locked.delete(g); continue; }
             if (!g.tabs.some(isChatTab)) {
                 this.locked.delete(g);
@@ -121,39 +129,44 @@ export class ChatGroupLock {
         for (const s of e.subs) s.dispose();
         this.panels.delete(panel);
         const group = e.home;
-        if (!group || !this.locked.has(group)) return;
+        if (!group) return;
         const stillThere = Array.from(this.panels.values()).some((o) => o.home === group);
         if (stillThere) return;
         this.locked.delete(group);
-        await this.unlock(group, '채팅을 닫음');
+        if (!await this.unlock(group, '채팅을 닫음')) this.locked.add(group);
     }
 
-    /** 그룹의 잠금을 푼다. 그룹이 사라졌으면 잠금도 함께 사라졌으므로 할 일이 없다. */
-    private async unlock(group: vscode.TabGroup, why: string): Promise<void> {
+    /**
+     * 그룹의 잠금을 푼다. 그룹이 사라졌으면 잠금도 함께 사라졌으므로 할 일이 없다.
+     * @returns 보류했으면 false — 그 그룹에 채팅 탭이 아직 남아 있다(넘겨받지 못한 복원 탭 등). 호출자가 그 그룹을 계속 추적해, 남은 탭이
+     *   떠날 때 `observe`가 다시 풀게 한다(추적을 비우면 그 뒤로 풀 주체가 없다).
+     */
+    private async unlock(group: vscode.TabGroup, why: string): Promise<boolean> {
         if (!(await settle(group))) {
             this.log(`채팅 그룹 잠금 해제 보류(${why}) — 탭 목록이 갱신되지 않았다. ` +
                      '그룹이 잠긴 채 남았다면 탭 줄의 자물쇠 아이콘으로 풀 수 있다');
-            return;
+            return false;
         }
-        if (!vscode.window.tabGroups.all.includes(group)) return;
-        if (willClose(group)) return;
+        if (!vscode.window.tabGroups.all.includes(group)) return true;
+        if (willClose(group)) return true;
         const uri = uniqueUri(group);
         if (uri) {
             await this.exec(UNLOCK, uri);
             this.log(`채팅 그룹 잠금 해제(${why}) — 컬럼 ${group.viewColumn}`);
-            return;
+            return true;
         }
         const prev = vscode.window.tabGroups.activeTabGroup;
         if (prev !== group && !(await focusColumn(group.viewColumn))) {
             this.log(`채팅 그룹 잠금 해제 불가(${why}) — 컬럼 ${group.viewColumn}로 포커스를 옮길 ` +
                      '명령이 없다. 탭 줄의 자물쇠 아이콘으로 풀 수 있다');
-            return;
+            return true;
         }
         await this.exec(UNLOCK);
         if (prev && prev !== group && vscode.window.tabGroups.all.includes(prev)) {
             await focusColumn(prev.viewColumn);
         }
         this.log(`채팅 그룹 잠금 해제(${why}, 포커스 우회) — 컬럼 ${group.viewColumn}`);
+        return true;
     }
 
     private async exec(command: string, ...args: unknown[]): Promise<void> {

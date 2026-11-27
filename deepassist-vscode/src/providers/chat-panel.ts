@@ -40,8 +40,8 @@ export interface PanelHost {
     surfacesWithoutPanel(): ChatSurface[];
     onFocused?(s: ChatSurface): void;
     onClosed?(s: ChatSurface): void;
-    /** 패널이 생겼다(새로 만듦 · 복원 탭을 넘겨받음). */
-    onOpened?(s: ChatSurface): void;
+    /** 패널이 생겼다(새로 만듦 · 복원 탭을 넘겨받음). `focused` — 사용자가 보게 된 탭인가(포커스 없이 연 탭은 활성 세션이 되지 않는다). */
+    onOpened?(s: ChatSurface, focused: boolean): void;
 }
 
 /** 다중 탭이 꺼져 있을 때의 탭 제목(종전 상수) — E18의 "제목이 같은 탭"은 이 값을 본다. */
@@ -146,7 +146,7 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
             { viewColumn, preserveFocus },
             this._panelOptions(),
         );
-        this._adopt(panel, surface);
+        this._adopt(panel, surface, !preserveFocus);
     }
 
     /** 이 세션의 자리를 차지한 넘겨받지 못한 채팅 탭(닫을 것). */
@@ -181,10 +181,10 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
             return;
         }
         panel.webview.options = this._webviewOptions();
-        this._adopt(panel, surface);
+        this._adopt(panel, surface, !!panel.active);
     }
 
-    private _adopt(panel: vscode.WebviewPanel, surface: ChatSurface): void {
+    private _adopt(panel: vscode.WebviewPanel, surface: ChatSurface, focused: boolean): void {
         const old = this.panels.get(surface.key);
         if (old && old.panel !== panel) {
             old.attachSub?.dispose();
@@ -209,7 +209,19 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
                 this.host.onClosed?.(surface);
             }
         });
-        this.host.onOpened?.(surface);
+        this.host.onOpened?.(surface, focused);
+    }
+
+    /**
+     * 이 세션의 것으로 보이는 **넘겨받지 못한 복원 탭**이 남아 있는가 — 제목이 같은 채팅 탭이 우리 패널보다 많다. 탭과 세션을 잇는 API가 없어
+     * 제목으로 어림한다(§07 ②와 같은 근거). 관리자가 "탭 없는 세션"을 분리로 보기 전에 묻는다: 개수 비교만으로는 방금 만든 패널의 탭이
+     * 확장 쪽 탭 목록에 오르기 전의 틈에 휴면 세션(탭은 있지만 아직 보지 않았다)을 탭이 닫힌 것으로 오판할 수 있다.
+     */
+    mayHaveRestoredTab(surface: ChatSurface): boolean {
+        const title = this._title(surface);
+        const tabs = chatTabs().filter((t) => t.tab.label === title).length;
+        const ours = Array.from(this.panels.values()).filter((e) => e.panel.title === title).length;
+        return tabs > ours;
     }
 
     /** 제목·실행 아이콘을 다시 그린다(제목 변경 · 실행 상태 변화). */

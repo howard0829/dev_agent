@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""다중 대화 탭 실측 — **실제 VSCode** · 개발 중인 확장 · 실제 서버 · 실제 SDK/CLI · 가짜 LLM.
+
+설계 docs/design/multi-session-tabs.html §13 "실제 VSCode에서 확인할 것". `multi_tab_e2e.py`가 확장의 세션 코드를 node에서 돌렸다면,
+이 하네스는 VSCode 자체를 잰다 — 탭 · 그룹 · 상태바 · 명령 팔레트 · webview 수명(가려진 탭 · 복원된 탭) · 창 닫기와 다시 열기.
+`vscode_multi_tab_driver.js`가 Playwright(Electron)로 조작한다.
+
+    V0  채팅 열기 · 연결 하나 · 헤더 버튼 · 상태바(세션 하나면 종전 문구)
+    V3  탭이 하나일 때 닫았다 연다 — 같은 대화가 그대로(연결 유지)
+    V1  탭 3개 동시 턴 — 한 탭 중지 · 나머지 탭의 답변 · 도구 카드 · 상태바 합계(한 탭의 끊김은 multi_tab_ui_e2e.py가 잰다)
+    V2  실행 중인 탭을 닫는다 — 상태바에 남고, 끝나면 기록에 보관 · 기록 패널에서 다시 열면 화면과 맥락(같은 SDK 세션)
+    V5  채팅 그룹 잠금 — 채팅 탭이 남으면 잠긴 채 · 마지막이 떠나면 풀린다(#18)
+    V6  상한 10(11번째 안내) · 탭 10개 동시 턴(#25) · 메모리(#29)
+    V7  턴 도중 창을 닫는다 — 종료 시간(#28) · 다시 열면 화면 사본 · 자동 이어가기 없음
+    V4  다시 열면 탭 수 · 제목 그대로 · 가려 둔 탭은 자기 대화(#20) · 휴면(M15)
+
+⚠ VSCode 창이 실제로 뜬다(Linux는 Xvfb 권장). 사용자 데이터 · 확장 폴더는 임시 디렉토리다.
+⚠ 재지 않는 것: OS IME 실입력 · 탭 끌어 옮기기(드래그) · Windows · Remote-SSH.
+
+실행 (리포 루트 · 서버 의존성 · node 20+ · playwright 또는 playwright-core 패키지 디렉토리)
+    xvfb-run -a python tools/harness/vscode_multi_tab_e2e.py --playwright /path/to/node_modules/playwright --code /usr/share/code/code
+    … --only V0,V3,V1 --keep /tmp/vsc-tabs
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import server_stability as ss  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+EXT = ROOT / "deepassist-vscode"
+DRIVER = Path(__file__).resolve().parent / "vscode_multi_tab_driver.js"
+CODE = "/Applications/Visual Studio Code.app/Contents/MacOS/Code" if sys.platform == "darwin" else "/usr/share/code/code"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--playwright", required=True, help="playwright(-core) 패키지 디렉토리")
+    ap.add_argument("--code", default=CODE)
+    ap.add_argument("--only", help="V1,V2 … (V0은 언제나 돈다)")
+    ap.add_argument("--keep", help="스크린샷 · 로그를 남길 디렉토리")
+    args = ap.parse_args()
+
+    build = subprocess.run(["node", "esbuild.js"], cwd=EXT, capture_output=True, text=True)
+    if build.returncode != 0:
+        print("확장 빌드 실패:", build.stderr[-500:])
+        return 1
+    tmp = Path(tempfile.mkdtemp(prefix="vsc-tabs-"))
+    keep = Path(args.keep) if args.keep else tmp / "keep"
+    keep.mkdir(parents=True, exist_ok=True)
+    ws = tmp / "workspace"
+    (ws / "src").mkdir(parents=True)
+    for i in range(4):
+        (ws / "src" / f"mod_{i}.py").write_text(f"# mod {i}\nprint({i})\n", encoding="utf-8")
+    home = tmp / "server-home"
+    home.mkdir()
+    llm = ss.FakeLLM()
+    server = ss.Server(llm.port, home, 60.0)
+    rep = ss.Report()
+    user_data = tmp / "ud"
+    (user_data / "User").mkdir(parents=True)
+    (user_data / "User" / "settings.json").write_text(json.dumps({
+        "gtas.serverUrl": server.url.removesuffix("/ws"), "gtas.llmProvider": "vLLM",
+        "gtas.providerConfigs": {"vLLM": {"model": ss.MODEL}}, "gtas.autoUpdate": "off",
+        "security.workspace.trust.enabled": False, "workbench.startupEditor": "none", "update.mode": "none",
+        "telemetry.telemetryLevel": "off", "extensions.autoUpdate": False, "workbench.tips.enabled": False,
+        "window.restoreWindows": "all", "workbench.editor.enablePreview": False,
+    }), encoding="utf-8")
+    cfg = {"playwright": args.playwright, "code": args.code, "ext": str(EXT), "userData": str(user_data),
+           "extDir": str(tmp / "ext"), "workspace": str(ws), "shots": str(keep),
+           "health": f"http://127.0.0.1:{server.port}/api/health", "only": args.only.split(",") if args.only else []}
+    infos = []
+    try:
+        h = server.health()
+        print(f"서버 기동: v{h.get('version')} · sdk {h.get('sdk_version')} · VSCode {args.code}", flush=True)
+        proc = subprocess.Popen(["node", str(DRIVER), json.dumps(cfg)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        done = False
+        for line in proc.stdout:
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            if "check" in o:
+                rep.check("vscode", o["check"], o["ok"], o.get("detail", ""))
+            elif "info" in o:
+                infos.append(o)
+                print(f"    · {o['info']}: {json.dumps({k: v for k, v in o.items() if k != 'info'}, ensure_ascii=False)[:400]}", flush=True)
+            elif o.get("done"):
+                done = True
+        proc.wait(timeout=120)
+        if not done:
+            rep.check("vscode", "드라이버가 끝까지 돌았다", False, proc.stderr.read()[-1500:])
+
+        deadline = time.time() + 30
+        while time.time() < deadline and (server.health().get("load", {}).get("sessions") or server.cli_children()):
+            time.sleep(0.5)
+        load = server.health().get("load", {})
+        rep.check("server", "끝난 뒤 연결 0 · CLI 자식 0", not load.get("sessions") and not server.cli_children(), json.dumps(load, ensure_ascii=False))
+
+        exthost = "\n".join(p.read_text(errors="replace") for p in user_data.rglob("exthost.log"))
+        bad = [ln for ln in exthost.splitlines() if "deepassist" in ln.lower() and re.search(r"\[error\]|Error:", ln)]
+        rep.check("vscode", "확장 호스트 로그에 확장 오류 없음", not bad, f"{len(bad)}줄", bad[:5])
+        out_logs = [p for p in user_data.rglob("*.log") if "DeepAssist" in p.name]
+        text = "\n".join(p.read_text(errors="replace") for p in out_logs)
+        (keep / "deepassist-output.log").write_text(text, encoding="utf-8")
+        (keep / "exthost.log").write_text(exthost, encoding="utf-8")
+        locks = [ln for ln in text.splitlines() if "채팅 그룹 잠금" in ln]
+        print("    · 그룹 잠금 로그:", *[ln.split("] ", 1)[-1] for ln in locks[:12]], sep="\n        ")
+        rep.check("vscode", "그룹 잠금 '해제 보류'가 없다(#18)", not any("해제 보류" in ln for ln in locks), f"{len(locks)}줄")
+        fails_in_log = [ln for ln in text.splitlines() if re.search(r"실패|판정하다|webview 예외", ln) and "workspace_metadata" not in ln]
+        rep.check("vscode", "확장 출력 로그에 실패 · webview 예외 없음", not fails_in_log, f"{len(fails_in_log)}줄", fails_in_log[:8])
+        if fails_in_log:
+            print("      " + "\n      ".join(fails_in_log[:8]))
+    finally:
+        log = server.log_text()
+        server.stop()
+        llm.close()
+        (keep / "server.log").write_text(log, encoding="utf-8")
+    print("\n== log: 서버 로그 판독")
+    ss.scan_log(rep, log)
+    fails = [r for r in rep.rows if not r["ok"]]
+    print(f"\n결과: {len(rep.rows) - len(fails)}/{len(rep.rows)} PASS" + (f" · FAIL {len(fails)}" if fails else ""))
+    (keep / "result.json").write_text(json.dumps({"rows": rep.rows, "infos": infos}, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    print(f"스크린샷 · 로그: {keep}")
+    if not args.keep:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

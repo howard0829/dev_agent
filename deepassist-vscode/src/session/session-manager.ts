@@ -6,11 +6,15 @@
  * - **제어 세션**(M10): 가장 오래 살아 있는 세션. 설정 패널(연결 테스트 · 프로바이더 목록 · 스킬 상태) · 보존 정리 · 모두 삭제가 이
  *   세션의 연결과 저장소 인스턴스를 쓴다. 설정 패널은 `session_init`마다 직접 입력한 모델 칸을 서버 기본값으로 되돌리므로, 다른 세션의
  *   `session_init`은 프로바이더 메타가 마지막으로 적용한 것과 다를 때만 넘긴다(§10 #13). 업데이트 알림은 어느 세션의 것이든 받는다.
- * - 자동 재연결 정지 안내는 관리자가 **한 번** 띄우고 "재연결"은 멈춘 세션 전부에 건다(§10 #31).
+ * - 자동 재연결 정지 안내는 관리자가 **장애마다 한 번** 띄우고 "재연결"은 멈춘 세션 전부에 건다(§10 #31). "한 번"은 이미 멈춘 다른 세션이
+ *   있는가로 가른다 — 토스트가 닫혔는지로 가르면, 닫지 않은 토스트(알림 센터로 접힌 것)가 그 뒤의 모든 안내를 막는다.
  *
  * **탭과 세션의 수명(§05).** 휴면 → 열림 → 분리(탭을 닫았다, 세션은 산다) → 닫는 중 → 끝(기록에만 남는다).
  * 분리된 세션은 아래가 모두 참일 때만 끝낸다(`endBlocker`) — 판정 시점은 탭 닫힘 · 턴 종료(컨트롤러가 `agent_complete`를 처리한 뒤) ·
- * 복원 종료 · 자동 재연결 정지 · 세션 수 변화 · 제어 세션의 서버 능력 확인이다.
+ * **그 턴의 commit 도착** · 복원 종료 · 자동 재연결 정지 · 세션 수 변화 · 제어 세션의 서버 능력 확인이다.
+ * ⚠ commit 도착을 빼지 말 것 — 서버는 턴 종료 통지 뒤에 commit을 보내므로 턴 종료 때의 "다시 열 수 있는가"는 직전 commit의 값이다.
+ *   직전 commit이 복원 불가(예: 중지한 턴)였으면 그 판정에서 막힌 채, 다른 계기가 올 때까지 연결과 상한 한 자리를 쥐고 남았다
+ *   (2026-11-27 UI 종단 실측에서 발견 — 중지했던 대화의 탭을 실행 중에 닫으면 턴이 끝나도 기록으로 가지 않았다).
  *   ① 탭이 없다 ② 실행 중이 아니다 ③ 복원·전환 중이 아니다 ④ 보낸 턴이 없거나 기록에서 다시 열 수 있다(서버 능력은 제어 세션에게
  *   묻는다 — 휴면 세션은 스스로는 모른다. 모르면 판정을 미룬다) ⑤ 살아 있는 세션이 둘 이상이다(마지막 세션은 남긴다, M4 ①).
  * 끝내는 절차의 **순서가 계약이다**: 닫는 중 표시 → `waitForCommit`(마지막 commit) → 다시 열 수 있는지 재확인(아니면 분리로 되돌린다) →
@@ -82,15 +86,20 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
     private lastProvidersKey = '';
     /** 세션마다 마지막 session_init — 제어 세션이 바뀌면 설정 패널을 새 제어 세션의 것으로 다시 맞춘다. */
     private lastInit: Map<string, any> = new Map();
-    private haltNoticeOpen = false;
     /** 탭을 닫았지만 살아 있는 세션(분리). */
     private detached: Set<string> = new Set();
     /** 끝내는 절차를 도는 세션 — 그 대화를 여는 요청은 끝나기를 기다린다. */
     private closing: Map<string, Promise<boolean>> = new Map();
     /** 진행 중인 "끝낼 수 있는가" 판정 — 세션마다 한 줄로 세운다(겹친 계기가 판정을 둘로 가르지 않게). */
     private evaluations: Map<string, Promise<void>> = new Map();
+    /** 분리 세션을 끝내지 않은 마지막 이유 — 같은 이유를 판정 때마다 다시 적지 않는다(턴 종료 · session_init마다 판정한다). */
+    private lastBlocker: Map<string, string> = new Map();
     /** 연결해도 되는가 — 신원을 정한 뒤에 연다(소켓 헤더는 열 때 한 번 정해진다). 그 전에 열린 탭은 이때 붙인다. */
     private connectAllowed = false;
+    /** 확장 종료가 시작됐다 — 그 뒤의 탭 닫힘은 무시한다. */
+    private shuttingDown = false;
+    /** 만들었지만 아직 탭을 열지 않은 세션(기록에서 새 탭으로 여는 중) — 그 틈의 탭 목록 변화가 이 세션을 "탭이 닫힌 세션"으로 읽으면 안 된다. */
+    private settingUp: Set<string> = new Set();
 
     constructor(private readonly deps: ManagerDeps) {}
 
@@ -153,25 +162,43 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
 
     /**
      * 기동 — 열린 탭 목록의 항목마다 세션을 만들고 대화를 되찾는다(§07). ⚠ 채팅 패널 serializer 등록보다 먼저 부른다.
-     * 되찾지 못한 항목·분리된 항목·상한 밖의 항목은 버린다(분리된 항목의 대화는 기록에 닫힌 대화로 남긴다). 세션이 하나도 안 남으면
-     * 빈 세션 하나를 만든다 — 연결은 언제나 하나 있다.
+     * 되찾지 못한 항목·분리된 항목·상한 밖의 항목은 버린다(분리된 항목의 대화는 기록에 닫힌 대화로 남긴다).
+     *
+     * ⚠ **세션이 하나도 안 남으면 버린 항목을 앞에서부터 다시 본다** — 분리 항목이어도 대화를 되찾는다(연결은 언제나 하나 있다).
+     *   탭을 하나만 쓰는 사용자가 채팅 탭을 닫아 둔 채 재시작하면 그 항목은 분리로 저장돼 있다. 분리 항목을 전부 버리면 그 대화가
+     *   재시작마다 기록으로 밀려난다 — v1.3.x는 탭이 열려 있든 닫혀 있든 되찾았다(2026-11-27 검증에서 발견한 회귀, M4 ①).
+     *   되찾을 것이 끝내 없으면 첫 항목의 키로 빈 세션을 만든다(복원된 탭이 그 키로 짝지어진다).
+     * 남긴 항목의 분리 표시는 지운다 — 이 창에서는 탭이 닫히는 것을 다시 본다.
      */
     async startup(): Promise<void> {
         const entries = this.deps.openTabs.load();
-        const dropped: string[] = [];
-        for (const e of entries) {
-            if (e.detached || this.sessions.length >= this.deps.cap) {
-                if (e.conversation) dropped.push(e.conversation);
-                continue;
-            }
-            const s = this.create(e.key);
-            if (await s.adoptAtStartup()) continue;
+        const skipped: typeof entries = [];
+        const adopt = async (key: string): Promise<boolean> => {
+            const s = this.create(key);
+            if (await s.adoptAtStartup()) return true;
             this.sessions = this.sessions.filter((x) => x !== s);
             s.dispose();
+            return false;
+        };
+        for (const e of entries) {
+            if (e.detached || this.sessions.length >= this.deps.cap) skipped.push(e);
+            else await adopt(e.key);
+        }
+        if (this.sessions.length === 0) {
+            for (const e of skipped) {
+                if (!await adopt(e.key)) continue;
+                skipped.splice(skipped.indexOf(e), 1);
+                break;
+            }
         }
         if (this.sessions.length === 0) this.create(entries[0]?.key);
+        const dropped = skipped.map((e) => e.conversation).filter((id): id is string => !!id
+            && !this.sessions.some((s) => s.transcriptSync.activeConversationId() === id));
         this.deps.openTabs.retain(this.sessions.map((s) => s.key));
-        for (const s of this.sessions) s.start();
+        for (const s of this.sessions) {
+            this.deps.openTabs.setDetached(s.key, false);
+            s.start();
+        }
         const control = this.control();
         for (const id of dropped) {
             if (control && await control.transcriptSync.archiveConversation(id)) {
@@ -207,8 +234,13 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         s.connect().catch((e: any) => this.deps.env.log(`대화 탭 연결 실패: ${e?.message || e}`));
     }
 
-    /** 확장 종료 — 모든 세션을 병렬로(복원 대기 중단 → 화면 저장 → 잠금 해제). 예산은 호출자(`deactivate`)가 합쳐서 정한다. */
+    /**
+     * 확장 종료 — 모든 세션을 병렬로(복원 대기 중단 → 화면 저장 → 잠금 해제). 예산은 호출자(`deactivate`)가 합쳐서 정한다.
+     * ⚠ 종료가 시작된 뒤에 오는 탭 닫힘은 수명에 반영하지 않는다(`shuttingDown`) — 창이 닫히며 패널이 dispose되는 것을 "사용자가 탭을 닫았다"로
+     *   읽으면 그 탭이 분리로 저장돼 다음 기동이 버린다. VSCode가 종료 때 dispose를 확장에 전달하는지는 실측하지 못했다(실제 VSCode 점검 항목).
+     */
     async shutdown(): Promise<void> {
+        this.shuttingDown = true;
         await Promise.all(this.sessions.map((s) => s.shutdown().catch(() => undefined)));
     }
 
@@ -245,6 +277,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
 
     sessionInit(s: ChatSession, payload: any): void {
         this.lastInit.set(s.key, payload);
+        void this.evaluate(s);
         void this.deps.updateNotifier.handleSessionInit(payload);
         if (s === this.control()) {
             try { this.deps.settings.setSkillsFromServer(payload || {}); }
@@ -272,6 +305,10 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         void this.evaluate(s);
     }
 
+    commitReceived(s: ChatSession): void {
+        void this.evaluate(s);
+    }
+
     restoringChanged(s: ChatSession, on: boolean): void {
         if (!on) void this.evaluate(s);
     }
@@ -286,14 +323,12 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
 
     reconnectHalted(s: ChatSession): void {
         void this.evaluate(s);
-        if (this.haltNoticeOpen) return;
-        this.haltNoticeOpen = true;
+        if (this.sessions.some((x) => x !== s && x.isHalted())) return;
         void vscode.window.showWarningMessage(
             'DeepAssist 서버에 3회 연속 연결하지 못해 자동 재연결을 멈췄습니다. '
             + '서버 주소를 확인한 뒤 재연결하세요.',
             '재연결',
         ).then((choice) => {
-            this.haltNoticeOpen = false;
             if (choice !== '재연결') return;
             for (const x of this.sessions) if (x.isHalted()) x.manualReconnect();
         });
@@ -363,14 +398,16 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         const build = (): Pick[] => [
             ...this.sessions.map((s): Pick => {
                 const tabOpen = !!this.panels?.hasPanel(s);
+                const unseen = !tabOpen && !this.detached.has(s.key);
                 const state = this.closing.has(s.key) ? '닫는 중'
                     : s.isRunning() ? (tabOpen ? '실행 중' : '탭 닫힘 · 실행 중')
+                    : unseen ? '아직 열지 않은 탭'
                     : !tabOpen ? '탭 닫힘'
                     : s.transcriptSync.turnsSent() === 0 && s.chatController.isEmptyScreen() ? '비어 있음' : '';
                 return {
                     label: `${s.isRunning() ? '$(sync~spin) ' : ''}${s.displayTitle(60)}`,
                     description: state,
-                    buttons: !tabOpen && !s.isRunning() && !this.closing.has(s.key) && this.sessions.length > 1 ? [endBtn] : [],
+                    buttons: this.detached.has(s.key) && !tabOpen && !s.isRunning() && !this.closing.has(s.key) && this.sessions.length > 1 ? [endBtn] : [],
                     session: s,
                 };
             }),
@@ -413,7 +450,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         const s = this.active();
         if (!s) return;
         await this.reveal(s);
-        s.chatController.sendOutOfBand({ type: 'history_show' as any, payload: {} });
+        s.chatController.showHistoryPanel();
     }
 
     historyOpen(from: ChatSession, id: string): Promise<void> {
@@ -459,21 +496,26 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
     /** 새 탭 — 연결하기 **전에** 대화를 쥔다(재시작 후 이어가기와 같은 길). 첫 session_init이 복원을 올린다. */
     private async openInNewTab(id: string, capsFrom: ChatSession): Promise<string> {
         const s = this.create();
-        s.transcriptSync.seedCaps(capsFrom.transcriptSync.serverCaps());
-        let r: Awaited<ReturnType<ChatSession['transcriptSync']['switchTo']>>;
+        this.settingUp.add(s.key);
         try {
-            r = await s.transcriptSync.switchTo(id);
-        } catch (e: any) {
-            r = { error: e?.message || String(e) };
+            s.transcriptSync.seedCaps(capsFrom.transcriptSync.serverCaps());
+            let r: Awaited<ReturnType<ChatSession['transcriptSync']['switchTo']>>;
+            try {
+                r = await s.transcriptSync.switchTo(id);
+            } catch (e: any) {
+                r = { error: e?.message || String(e) };
+            }
+            if ('error' in r) {
+                this.discard(s);
+                return `대화를 열지 못했습니다 — ${r.error}`;
+            }
+            this.loadScreen(s, r.screen, r.title);
+            s.start();
+            this.connectSession(s);
+            await this.reveal(s);
+        } finally {
+            this.settingUp.delete(s.key);
         }
-        if ('error' in r) {
-            this.discard(s);
-            return `대화를 열지 못했습니다 — ${r.error}`;
-        }
-        this.loadScreen(s, r.screen, r.title);
-        s.start();
-        this.connectSession(s);
-        await this.reveal(s);
         this.evaluateAll();
         return '';
     }
@@ -484,7 +526,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         s.chatController.setSwitching(true);
         await s.screenPersister.flush();
         await s.transcriptSync.waitForCommit(3000);
-        if (fresh) {
+        if (!s.transcriptSync.hasServerCaps()) {
             const c = this.sessions.find((x) => x.transcriptSync.hasServerCaps());
             if (c) s.transcriptSync.seedCaps(c.transcriptSync.serverCaps());
         }
@@ -508,7 +550,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         try {
             s.chatController.replaceScreen(screen, SWITCHED_INTERRUPTED_REASON);
         } catch (e: any) {
-            this.deps.env.log(`[탭 ${s.seq}] 기록 — 화면 사본을 되살리지 못했다(빈 화면으로): ${e?.message || e}`);
+            s.note(`기록 — 화면 사본을 되살리지 못했다(빈 화면으로): ${e?.message || e}`);
             s.chatController.replaceScreen(null, '');
         }
         s.setTitle(title || '');
@@ -538,7 +580,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
             const error = holder === from ? '탭을 닫은 뒤 지울 수 있습니다'
                 : holder ? '열려 있는 대화는 지울 수 없습니다 — 그 탭을 닫은 뒤 지울 수 있습니다'
                 : this.closingConversations().has(id) ? '기록에 보관하는 중입니다 — 끝난 뒤 지울 수 있습니다'
-                : (await this.control()?.transcriptSync.deleteConversation(id))?.error || '';
+                : (await this.librarian()?.transcriptSync.deleteConversation(id))?.error || '';
             this.historyResult(from, 'delete', id, error);
             this.historyChanged();
         })();
@@ -551,8 +593,12 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         const target = s || this.active();
         if (!target || !this.panels) return;
         const closing = this.closing.get(target.key);
-        if (closing && await closing) return;
-        if (target.isDisposed()) return;
+        if (closing) await closing;
+        if (target.isDisposed()) {
+            const next = this.active();
+            if (!s && next && next !== target && !next.isDisposed()) return this.reveal(next, opts);
+            return;
+        }
         return this.panels.reveal(target, opts);
     }
 
@@ -560,6 +606,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         if (!this.deps.multi) return this.control();
         const byKey = this.byKey(key);
         if (byKey) return byKey;
+        if (key) return undefined;
         const free = this.sessions.filter((s) => !hasPanel(s));
         return free.length === 1 ? free[0] : undefined;
     }
@@ -573,17 +620,19 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         this.focusOrder.push(surface.key);
     }
 
-    onOpened(surface: ChatSurface): void {
-        this.onFocused(surface);
+    onOpened(surface: ChatSurface, focused = true): void {
+        if (focused) this.onFocused(surface);
         const s = this.byKey(surface.key);
         if (!s) return;
-        if (this.detached.delete(s.key)) this.deps.openTabs.setDetached(s.key, false);
-        if (s !== this.control()) this.connectSession(s);
+        this.detached.delete(s.key);
+        this.lastBlocker.delete(s.key);
+        this.deps.openTabs.setDetached(s.key, false);
+        this.connectSession(s);
     }
 
     /** 탭을 닫았다 — 분리. 곧바로 "끝낼 수 있는가"를 본다. 다중 탭이 꺼져 있으면 종전대로(세션 유지). */
     onClosed(surface: ChatSurface): void {
-        if (!this.deps.multi) return;
+        if (!this.deps.multi || this.shuttingDown) return;
         const s = this.byKey(surface.key);
         if (!s || s.isDisposed()) return;
         this.detached.add(s.key);
@@ -600,7 +649,8 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         if (!this.deps.multi || !this.panels) return;
         if (chatTabs().length > this.panels.count()) return;
         for (const s of this.sessions) {
-            if (this.panels.hasPanel(s) || this.panels.isOpening(s) || this.detached.has(s.key) || this.closing.has(s.key)) continue;
+            if (this.panels.hasPanel(s) || this.panels.isOpening(s) || this.settingUp.has(s.key)) continue;
+            if (this.detached.has(s.key) || this.closing.has(s.key) || this.panels.mayHaveRestoredTab(s)) continue;
             this.onClosed(s);
         }
     }
@@ -642,7 +692,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         if (!this.deps.multi || !this.detached.has(s.key)) return Promise.resolve();
         const prev = this.evaluations.get(s.key) || Promise.resolve();
         const p: Promise<void> = prev.then(() => this.evaluateNow(s)).catch((e) => {
-            this.deps.env.log(`[탭 ${s.seq}] 대화를 끝낼 수 있는지 판정하다 실패 — 분리 상태로 둔다: ${e?.stack || e}`);
+            s.note(`대화를 끝낼 수 있는지 판정하다 실패 — 분리 상태로 둔다: ${e?.stack || e}`);
         }).finally(() => { if (this.evaluations.get(s.key) === p) this.evaluations.delete(s.key); });
         this.evaluations.set(s.key, p);
         return p;
@@ -652,9 +702,11 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         if (!this.deps.multi || !this.detached.has(s.key) || this.closing.has(s.key) || s.isDisposed()) return;
         const why = await this.endBlocker(s);
         if (why) {
-            this.deps.env.log(`[탭 ${s.seq}] 탭을 닫았지만 대화를 끝내지 않는다 — ${why}`);
+            if (this.lastBlocker.get(s.key) !== why) s.note(`탭을 닫았지만 대화를 끝내지 않는다 — ${why}`);
+            this.lastBlocker.set(s.key, why);
             return;
         }
+        this.lastBlocker.delete(s.key);
         await this.end(s);
     }
 
@@ -671,7 +723,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
     /** 기록에서 다시 열 수 없는 이유(없으면 '') — 서버 능력은 그 세션이 모르면 제어 세션의 것을 본다. */
     private async reopenBlocked(s: ChatSession): Promise<string> {
         if (!this.deps.env.transcriptSettings().enabled) return '세션 기록 보존이 꺼져 있어 다시 열 수 없다';
-        const c = this.control();
+        const c = this.librarian();
         const judge = s.transcriptSync.hasServerCaps() ? s : c && c.transcriptSync.hasServerCaps() ? c : undefined;
         if (!judge) return '서버 능력을 아직 모른다(제어 세션의 session_init 뒤에 다시 본다)';
         await s.transcriptSync.whenIdle();
@@ -701,7 +753,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
     }
 
     private async runEnd(s: ChatSession, force: boolean): Promise<boolean> {
-        const log = (m: string) => this.deps.env.log(`[탭 ${s.seq}] ${m}`);
+        const log = (m: string) => s.note(m);
         this.historyChanged();
         if (!s.isDormant()) await s.transcriptSync.waitForCommit(3000);
         if (!force && s.transcriptSync.turnsSent() > 0) {
@@ -717,8 +769,12 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         s.transcriptSync.onRefresh('keep');
         await s.transcriptSync.whenIdle();
         const wasControl = s === this.control();
-        s.dispose();
-        this.panels?.close(s);
+        try {
+            s.dispose();
+            this.panels?.close(s);
+        } catch (e: any) {
+            log(`대화를 끝내는 마지막 정리에서 오류 — 목록에서는 뺀다: ${e?.stack || e}`);
+        }
         this.sessions = this.sessions.filter((x) => x !== s);
         this.detached.delete(s.key);
         this.focusOrder = this.focusOrder.filter((k) => k !== s.key);
@@ -732,10 +788,14 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         return true;
     }
 
-    /** 제어 세션이 바뀌었다 — 설정 패널을 새 제어 세션의 연결·스킬 상태로 다시 맞춘다. */
+    /**
+     * 제어 세션이 바뀌었다 — 새 제어 세션을 **연결하고**(휴면이었을 수 있다, M15) 설정 패널을 그 세션의 연결·스킬 상태로 다시 맞춘다.
+     * 제어 세션은 언제나 연결돼 있어야 한다: 설정 패널의 연결 테스트 · 기록의 "이어갈 수 있음" 판정(서버 능력)이 이 세션을 본다.
+     */
     private resyncControl(): void {
         const c = this.control();
         if (!c) return;
+        this.connectSession(c);
         this.deps.settings.setSkillsConnection(c.isConnected());
         try { this.deps.settings.setUserSkills(c.skillsState.view()); } catch { }
         const init = this.lastInit.get(c.key);
@@ -752,6 +812,17 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         }
     }
 
+    /**
+     * 기록 목록 · 삭제 · "다시 열 수 있는가" 판정을 맡길 세션 — 제어 세션이 기본이다(§08). 다만 그 세션이 복원 결과를 기다리는 중이면
+     * 저장 큐가 그 뒤에 서므로(최대 60초), 서버 능력을 알고 복원 중이 아닌 다른 세션에게 맡긴다. 그런 세션이 없으면 제어 세션.
+     */
+    private librarian(): ChatSession | undefined {
+        const c = this.control();
+        const free = (x: ChatSession) => x.transcriptSync.hasServerCaps() && !x.transcriptSync.isRestoring();
+        if (c && free(c)) return c;
+        return this.sessions.find(free) || c;
+    }
+
     /** 대화를 쥐고 있는 세션(없으면 undefined). */
     private holderOf(id: string): ChatSession | undefined {
         return this.sessions.find((s) => s.transcriptSync.activeConversationId() === id);
@@ -759,7 +830,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
 
     /** 기록 목록을 조립한다 — `from` 탭이 보는 관점(지금 탭의 대화는 "이 탭"). */
     async historyItems(from?: ChatSession): Promise<HistoryItem[]> {
-        const c = this.control();
+        const c = this.librarian();
         if (!c) return [];
         const list = await c.transcriptSync.listConversations();
         const closing = this.closingConversations();
@@ -793,7 +864,14 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
 
     /** 탭 정보를 그 세션의 webview에 — 탭 키(재시작 짝짓기) · 상한 · 기능 켬. */
     private pushTabInfo(s: ChatSession): void {
-        s.chatController.setTabInfo({ key: s.key, cap: this.deps.cap, multi: this.deps.multi });
+        s.chatController.setTabInfo({
+            key: s.key, cap: this.deps.cap, multi: this.deps.multi, keep_on_refresh: this.deps.env.refreshPolicy() === 'keep',
+        });
+    }
+
+    /** 새로고침 정책 설정이 바뀌었다 — 헤더 버튼의 설명을 다시 맞춘다. */
+    refreshTabInfo(): void {
+        for (const s of this.sessions) this.pushTabInfo(s);
     }
 
     /** 세션이 둘 이상이면 상태 문구·토스트 앞에 대화 제목을 붙인다(§08 표시 규칙). */

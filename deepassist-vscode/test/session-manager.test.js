@@ -74,9 +74,10 @@ function fakePanels(manager) {
         isOpening: () => false,
         count: () => open.size,
         refresh() {},
-        reveal(s) {
+        mayHaveRestoredTab: () => false,
+        reveal(s, opts = {}) {
             p.revealed.push(s.key);
-            if (!open.has(s.key)) { open.add(s.key); manager.onOpened(s); }
+            if (!open.has(s.key)) { open.add(s.key); manager.onOpened(s, !opts.preserveFocus); }
             return Promise.resolve();
         },
         close(s) { open.delete(s.key); },
@@ -601,4 +602,258 @@ test('재시작 — 다른 창이 쥔 대화는 되찾지 않는다(그 창의 �
     await h2.manager.startup();
     assert.ok(!h2.manager.list().some((s) => s.transcriptSync.activeConversationId() === idB));
     assert.strictEqual(h2.meta(idB).state, 'active', '남의 대화를 닫지 않는다');
+});
+
+// ── 회귀(2026-11-27 검증에서 발견) — 탭을 닫아 둔 채 재시작 ──
+// v1.3.x는 탭이 열려 있든 닫혀 있든 재시작 때 대화를 되찾았다(adopt). 탭을 닫으면 그 항목이 `detached`로 저장되는데, 기동이 분리 항목을
+// 전부 버리면 탭을 하나만 쓰는 사용자의 대화가 재시작마다 기록으로 밀려난다. 설계 §07 "세션이 하나도 안 남으면 첫 항목으로 하나를 만든다".
+
+test('재시작 — 탭을 닫아 둔 채 재시작해도 마지막 대화는 되찾는다(단일 탭 · v1.3.x와 같다)', async (t) => {
+    const h1 = setup(t);
+    const a = await h1.boot();
+    await h1.turn(a, '닫아 둔 대화');
+    const id = a.transcriptSync.activeConversationId();
+    await h1.closeTab(a);
+    assert.strictEqual(h1.mem.get('gtas.chat.openTabs').tabs[0].detached, true, '전제: 탭을 닫아 분리로 저장됐다');
+    await h1.shutdown();
+
+    const h2 = setup(t, { mem: h1.mem, root: h1.root });
+    await h2.manager.startup();
+    const c = h2.manager.control();
+    assert.strictEqual(c.transcriptSync.activeConversationId(), id, '대화를 되찾는다');
+    assert.strictEqual(c.conversationTitle(), '닫아 둔 대화');
+    assert.ok(!c.chatController.isEmptyScreen(), '화면 사본도 되살린다');
+    assert.strictEqual(h2.meta(id).state, 'active', '기록으로 보관하지 않는다');
+    await h2.shutdown();
+
+    const h3 = setup(t, { mem: h1.mem, root: h1.root });
+    await h3.manager.startup();
+    h3.manager.reconcileOrphans();
+    await flush(6);
+    assert.strictEqual(h3.manager.control().transcriptSync.activeConversationId(), id, '채팅을 열지 않고 다시 재시작해도 그대로다');
+    await h3.panels.reveal(h3.manager.control());
+    assert.strictEqual(h3.mem.get('gtas.chat.openTabs').tabs[0].detached, false, '탭을 열면 분리 표시가 풀려 저장된다');
+});
+
+test('재시작 — 분리 항목이 여럿이면 첫 항목만 되찾고 나머지는 기록에 보관한다', async (t) => {
+    const h1 = setup(t);
+    const a = await h1.boot();
+    await h1.turn(a, 'A 대화', { complete: false, commit: false });
+    const b = await h1.newTab();
+    await h1.turn(b, 'B 대화', { complete: false, commit: false });
+    const idA = a.transcriptSync.activeConversationId(), idB = b.transcriptSync.activeConversationId();
+    await h1.closeTab(a);
+    await h1.closeTab(b);
+    assert.strictEqual(h1.manager.count(), 2, '전제: 둘 다 실행 중이라 분리로 살아 있다');
+    await h1.shutdown();
+
+    const h2 = setup(t, { mem: h1.mem, root: h1.root });
+    await h2.manager.startup();
+    assert.strictEqual(h2.manager.count(), 1);
+    assert.strictEqual(h2.manager.control().transcriptSync.activeConversationId(), idA);
+    assert.strictEqual(h2.meta(idB).state, 'closed');
+    assert.strictEqual(h2.meta(idB).closed_reason, 'archived');
+});
+
+test('확장 종료 중에 온 탭 닫힘은 수명에 반영하지 않는다(종료가 탭을 닫은 것으로 읽히면 안 된다)', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A');
+    const b = await h.newTab();
+    await h.turn(b, 'B');
+    const idB = b.transcriptSync.activeConversationId();
+    const closing = h.manager.shutdown();
+    h.panels.userCloses(b);
+    await closing;
+    await flush(6);
+    assert.strictEqual(h.meta(idB).state, 'active', '종료 중의 닫힘으로 대화를 보관하면 안 된다');
+    assert.ok(!h.mem.get('gtas.chat.openTabs').tabs.some((e) => e.detached), '분리로 저장하면 다음 기동이 그 탭을 버린다');
+});
+
+/** 2026-11-27 UI 종단 실측에서 발견 — 서버는 턴 종료 통지 뒤에 commit을 보낸다. 직전 commit이 복원 불가였던 대화는 턴 종료 때의 판정에서 막히고,
+ *  commit이 온 뒤 다시 판정하지 않으면 다른 계기가 올 때까지 남는다. 음성 대조: 관리자의 `commitReceived`가 판정을 부르지 않으면 실패한다. */
+test('닫은 탭의 턴이 끝난 뒤 늦게 온 commit이 "다시 열 수 있음"으로 바꾸면 그때 끝낸다', async (t) => {
+    const h = setup(t);
+    await h.boot();
+    const b = await h.newTab();
+    const sock = h.sockOf(b);
+    const sid = `4eea7587-12ec-4773-b17c-c5abfb1844${String(b.seq).padStart(2, '0')}`;
+    await h.turn(b, '중지할 작업', { commit: false });
+    sock.push('sdk_transcript_commit', { client_turn: 1, resume_session_id: sid, restorable: false,
+        files: [{ session_id: sid, subpath: '', size: LB }] });
+    await b.transcriptSync.whenIdle();
+    await h.turn(b, '둘째 작업', { complete: false, commit: false });
+    await h.closeTab(b);
+    assert.strictEqual(b.isDisposed(), false, '전제: 실행 중이라 남는다');
+    sock.push('agent_complete', { response: '끝' });
+    await flush(8);
+    await h.manager.whenClosed(b);
+    assert.strictEqual(b.isDisposed(), false, '전제: 직전 commit이 복원 불가라 턴 종료 때의 판정은 막힌다');
+    sock.push('sdk_transcript_commit', { client_turn: 2, resume_session_id: sid, restorable: true,
+        files: [{ session_id: sid, subpath: '', size: 2 * LB }] });
+    await flush(8);
+    await h.manager.whenClosed(b);
+    assert.strictEqual(b.isDisposed(), true, 'commit이 오면 다시 판정해 기록에 보관하고 끝낸다');
+});
+
+// ── 설계 대조 검토(2026-11-27)에서 확정된 결함 — 수정 전 코드에서 모두 실패한다 ──
+
+test('B1 휴면 세션이 제어 세션을 물려받으면 곧바로 연결한다(제어 세션은 언제나 연결돼 있다)', async (t) => {
+    const h1 = setup(t);
+    const a = await h1.boot();
+    await h1.turn(a, 'A');
+    const b = await h1.newTab();
+    await h1.turn(b, 'B');
+    await h1.shutdown();
+
+    const h2 = setup(t, { mem: h1.mem, root: h1.root });
+    await h2.manager.startup();
+    const [a2, b2] = h2.manager.list();
+    const before = h2.socks.length;
+    await h2.manager.allowConnect();
+    h2.bindSocks(a2, before);
+    await h2.panels.reveal(a2);
+    const sockA = h2.sockOf(a2);
+    sockA.push('session_init', { ...CAPS, config: {} });
+    const begin = await sockA.until('sdk_transcript_restore_begin');
+    sockA.push('sdk_transcript_restore_result', { id: begin.payload.id, ok: true });
+    await a2.transcriptSync.whenIdle();
+    assert.strictEqual(b2.isDormant(), true, '전제: B는 탭을 보지 않아 휴면이다');
+    await h2.closeTab(a2);
+    assert.strictEqual(a2.isDisposed(), true, '전제: A를 끝냈다');
+    assert.strictEqual(h2.manager.control(), b2);
+    await flush(4);
+    assert.strictEqual(b2.isDormant(), false, '새 제어 세션은 연결한다 — 안 하면 설정 패널 · 기록 판정이 죽은 연결을 본다');
+    assert.strictEqual(h2.socks.length, before + 2);
+});
+
+test('B1 제어 세션도 탭이 열리면 연결한다 · 재연결 버튼으로 붙은 세션은 휴면이 아니다', async (t) => {
+    const h = setup(t);
+    await h.manager.startup();
+    h.manager.connectAllowed = true;
+    const c = h.manager.control();
+    assert.strictEqual(c.isDormant(), true);
+    await h.panels.reveal(c);
+    await flush(4);
+    assert.strictEqual(c.isDormant(), false);
+
+    const h2 = setup(t);
+    await h2.manager.startup();
+    const c2 = h2.manager.control();
+    c2.manualReconnect();
+    await flush(6);
+    assert.strictEqual(c2.isConnected(), true);
+    assert.strictEqual(c2.isDormant(), false, '연결된 세션을 휴면으로 보면 끝낼 때 마지막 commit을 기다리지 않는다');
+});
+
+test('B2 기록에서 새 탭으로 여는 도중 탭 목록이 바뀌어도 그 세션을 분리로 보지 않는다', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A');
+    const b = await h.newTab();
+    await h.turn(b, '다시 열 대화');
+    const id = b.transcriptSync.activeConversationId();
+    await h.closeTab(b);
+    const create = h.manager.create.bind(h.manager);
+    h.manager.create = (k) => {
+        const s = create(k);
+        Promise.resolve().then(() => h.manager.reconcileOrphans());
+        setImmediate(() => h.manager.reconcileOrphans());
+        return s;
+    };
+    assert.strictEqual(await h.manager.openConversation(id, a), '');
+    await flush(8);
+    const c = h.manager.list().find((s) => s.transcriptSync.activeConversationId() === id);
+    assert.ok(c && !c.isDisposed(), '그 대화를 쥔 세션이 살아 있다');
+    assert.ok(h.panels.hasPanel(c), '탭이 열렸다');
+    assert.strictEqual((await h.manager.historyItems(a)).find((i) => i.id === id).status, 'open', '죽은 세션의 잠금으로 "다른 창"이 되면 안 된다');
+});
+
+test('B3 전환 중이라 끝내지 못한 빈 세션은 session_init이 전환을 풀면 다시 판정해 끝낸다', async (t) => {
+    const h = setup(t);
+    await h.boot();
+    const b = await h.newTab();
+    b.chatController.setSwitching(true);
+    await h.closeTab(b);
+    assert.strictEqual(b.isDisposed(), false, '전제: 전환 중이라 끝내지 않는다');
+    h.sockOf(b).push('session_init', { ...CAPS, config: {} });
+    await flush(8);
+    await h.manager.whenClosed(b);
+    assert.strictEqual(b.isDisposed(), true, '연결 하나와 상한 한 칸을 쥔 채 남으면 안 된다');
+});
+
+test('B4 방금 연 빈 탭(session_init 전)에서 기록의 대화를 열 수 있다', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    const b = await h.newTab();
+    await h.turn(b, '다시 열 대화');
+    const id = b.transcriptSync.activeConversationId();
+    await h.closeTab(b);
+    const c = h.manager.newTab(a);
+    await flush();
+    assert.strictEqual(c.transcriptSync.hasServerCaps(), false, '전제: 소켓은 열렸지만 session_init을 받지 못했다');
+    assert.strictEqual(await h.manager.openConversation(id, c), '', '서버 능력은 다른 세션이 받은 값으로 채운다');
+    assert.strictEqual(c.transcriptSync.activeConversationId(), id);
+});
+
+test('B5 탭이 닫혀 있을 때 기록 명령은 탭을 열고 webview가 준비되면 패널을 띄운다', async (t) => {
+    const h = setup(t);
+    const c = await h.boot();
+    await h.closeTab(c);
+    await h.manager.showHistory();
+    const w = await h.webview(c);
+    assert.ok(w.got.some((m) => m.type === 'history_show'), '준비 전에 보낸 통지가 사라지면 명령을 두 번 눌러야 한다');
+    const n = w.got.filter((m) => m.type === 'history_show').length;
+    await w.listener({ type: 'webview_ready' });
+    assert.strictEqual(w.got.filter((m) => m.type === 'history_show').length, n, '한 번만 — 다시 준비돼도 또 띄우지 않는다');
+});
+
+test('D4 키가 있는데 맞는 세션이 없는 복원 탭은 닫는다 — 키 없는 탭(v1.3.x)만 남은 세션 하나에 붙인다', async (t) => {
+    const h = setup(t);
+    await h.manager.startup();
+    const c = h.manager.control();
+    assert.strictEqual(h.manager.surfaceForRestored('no-such-key', () => false), undefined, '남의 대화가 그 탭 자리에 붙으면 안 된다');
+    assert.strictEqual(h.manager.surfaceForRestored(undefined, () => false), c);
+    assert.strictEqual(h.manager.surfaceForRestored(c.key, () => true), c);
+});
+
+test('D7 포커스 없이 열린 탭(승인 요청)은 활성 세션이 되지 않는다', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    const b = await h.newTab();
+    await h.turn(b, 'B', { complete: false, commit: false });
+    await h.closeTab(b);
+    h.manager.onFocused(a);
+    h.manager.needSurface(b);
+    await flush(4);
+    assert.ok(h.panels.hasPanel(b), '요청을 받은 세션의 탭은 연다');
+    assert.strictEqual(h.manager.active(), a, 'gtas.stop · 컨텍스트 첨부가 엉뚱한 대화로 가면 안 된다');
+});
+
+test('R2 자동 재연결 정지 안내 — 같은 장애에 한 번, 다음 장애에는 다시 띄운다(앞 토스트가 닫히지 않았어도)', async (t) => {
+    const h = setup(t);
+    const { vscode } = loadTs('providers/status-bar.ts');
+    const a = await h.boot();
+    const b = await h.newTab();
+    vscode.window.showWarningMessage = (text, ...items) => { vscode.__state.messages.push({ kind: 'warn', text, items }); return new Promise(() => {}); };
+    const warns = () => vscode.__state.messages.filter((m) => m.kind === 'warn').length;
+    a.isHalted = () => true;
+    h.manager.reconnectHalted(a);
+    b.isHalted = () => true;
+    h.manager.reconnectHalted(b);
+    assert.strictEqual(warns(), 1, '서버 하나가 내려갔는데 탭 수만큼 뜨면 안 된다');
+    a.isHalted = () => false; b.isHalted = () => false;
+    a.isHalted = () => true;
+    h.manager.reconnectHalted(a);
+    assert.strictEqual(warns(), 2, '새 장애는 다시 알린다');
+});
+
+test('R4 끝내는 절차의 마지막 정리에서 예외가 나도 죽은 세션이 목록에 남지 않는다', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    const b = await h.newTab();
+    h.panels.close = () => { throw new Error('패널 닫기 실패'); };
+    await h.closeTab(b);
+    assert.strictEqual(b.isDisposed(), true);
+    assert.deepStrictEqual(h.manager.list(), [a], '죽은 세션이 상한 한 칸과 제어 세션 자리를 차지하면 안 된다');
 });

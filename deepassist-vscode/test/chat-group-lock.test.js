@@ -413,3 +413,45 @@ test('목록이 끝내 따라잡지 않으면 풀지 않고 사용자에게 풀 
     assert.deepStrictEqual(commands(), ['lockEditorGroup']);
     assert.ok(env.logs.some((m) => m.includes('해제 보류') && m.includes('자물쇠')));
 });
+
+/** 2026-11-27 검증에서 발견 — VSCode는 그룹 잠금을 창을 다시 열어도 보존한다. 복원된 채팅 탭이 이번 창에서 활성이 된 적 없이 닫히면 "우리가 잠근 기록"이 없다.
+ *  v1.3.x는 잠근 기록과 무관하게 채팅이 살던 그룹을 풀었다. 음성 대조: onDisposed가 `locked`에 있는 그룹만 풀면 실패한다. */
+test('이번 창에서 잠근 적 없는 그룹도 마지막 채팅 탭이 떠나면 푼다(이전 창이 잠가 둔 그룹)', async () => {
+    const { stub, env, group, removeTab, panel, lock, commands } = setup();
+    const g1 = group(file(stub, 'a.ts'));
+    const c = chat();
+    const g2 = group(file(stub, 'c.ts'), c);
+    env.active = g1;
+    const p = panel();
+    lock.attach(p);
+    await lock.whenIdle();
+    assert.deepStrictEqual(commands(), [], '활성이 된 적이 없어 잠그지 않았다');
+    removeTab(g2, c);
+    p.disposed();
+    await lock.whenIdle();
+    assert.deepStrictEqual(commands(), ['unlockEditorGroup']);
+    assert.strictEqual(String(env.calls[0].args[0]), '/w/c.ts');
+    void g1;
+});
+
+/** 설계 대조 검토(2026-11-27) — 보류한 그룹의 추적을 비우면, 남은(넘겨받지 못한) 채팅 탭이 떠난 뒤에도 풀 주체가 없다. 음성 대조: 보류 때 다시 추적하지 않으면 실패한다. */
+test('해제를 보류한 그룹은 계속 추적해, 남은 채팅 탭이 떠나면 푼다', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { stub, env, group, fire, removeTab, panel, lock, commands } = setup();
+    const c1 = chat(), c2 = chat();
+    const g = group(file(stub, 'c.ts'), c1, c2);
+    env.active = g;
+    const p = panel();
+    lock.attach(p);
+    await lock.whenIdle();
+    removeTab(g, c1);
+    p.disposed();
+    await tick(); await tick();
+    t.mock.timers.tick(2000);
+    await lock.whenIdle();
+    assert.ok(env.logs.some((m) => m.includes('해제 보류')), '전제: 넘겨받지 못한 채팅 탭이 남아 보류했다');
+    removeTab(g, c2);
+    fire();
+    await lock.whenIdle();
+    assert.deepStrictEqual(commands(), ['lockEditorGroup', 'unlockEditorGroup']);
+});
