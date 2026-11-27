@@ -99,9 +99,9 @@ function setup(t, opts = {}) {
     const { mod: storeMod } = loadTs('transcript/sdk-transcript-store.ts');
     const { mod: histMod } = loadTs('providers/prompt-history.ts');
     const { mod: tabsMod } = loadTs('session/open-tabs.ts');
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dp-mgr-'));
+    const root = opts.root || fs.mkdtempSync(path.join(os.tmpdir(), 'dp-mgr-'));
     const statusBar = new barMod.GtasStatusBar();
-    const mem = new Map();
+    const mem = opts.mem || new Map();
     const kv = { get: (k) => mem.get(k), update: (k, v) => { if (v === undefined) mem.delete(k); else mem.set(k, v); } };
     const settingsCalls = [];
     const settings = new Proxy({}, { get: (_o, name) => (...a) => settingsCalls.push([name, ...a]) });
@@ -129,6 +129,11 @@ function setup(t, opts = {}) {
     const panels = fakePanels(manager);
     manager.setPanels(panels);
     t.after(() => { for (const s of manager.list()) s.dispose(); statusBar.dispose(); });
+    /** 확장 종료(deactivate) — 모든 세션의 화면 저장 · 잠금 해제. 소켓·타이머도 정리한다(프로세스가 끝나는 것을 흉내). */
+    const shutdown = async () => {
+        await manager.shutdown();
+        for (const s of manager.list()) s.dispose();
+    };
 
     const sockOf = (s) => socks.find((k) => k.session === s);
     const bindSocks = (s, before) => { for (const k of socks.slice(before)) k.session = k.session || s; };
@@ -195,7 +200,8 @@ function setup(t, opts = {}) {
         await flush();
     };
     const meta = (id) => JSON.parse(fs.readFileSync(path.join(root, id, 'meta.json'), 'utf8'));
-    return { manager, panels, socks, boot, newTab, turn, closeTab, webview, meta, kv, mem, settingsCalls, transcript, logs, sockOf, root };
+    return { manager, panels, socks, boot, newTab, turn, closeTab, webview, meta, kv, mem, settingsCalls, transcript, logs, sockOf, root,
+        shutdown, bindSocks, serverInit };
 }
 
 test('상한 10 — 11번째 새 탭은 열지 않고 그 탭에 안내를 보낸다(대화에 남기지 않는다)', async (t) => {
@@ -477,4 +483,122 @@ test('삭제 — 보관된 대화는 지운다', async (t) => {
     await h.manager.historyDelete(a, id);
     assert.ok(!fs.existsSync(path.join(h.root, id)));
     assert.ok(w.got.some((m) => m.type === 'history_result' && m.payload.ok));
+});
+
+// ── 재시작(§07) ──
+// "재시작"은 deactivate(모든 세션의 화면 저장 · 잠금 해제) 뒤 같은 workspaceState · 같은 저장소 폴더로 관리자를 새로 띄운다.
+
+test('재시작 — 탭마다 자기 대화를 되찾고, 탭을 닫았던(분리) 세션의 대화는 기록에 보관한다', async (t) => {
+    const h1 = setup(t);
+    const a = await h1.boot();
+    await h1.turn(a, '탭 A의 일');
+    const b = await h1.newTab();
+    await h1.turn(b, '탭 B의 일');
+    const c = await h1.newTab();
+    await h1.turn(c, '탭 C의 일', { complete: false, commit: false });
+    const idA = a.transcriptSync.activeConversationId();
+    const idB = b.transcriptSync.activeConversationId();
+    const idC = c.transcriptSync.activeConversationId();
+    const keyA = a.key, keyB = b.key;
+    await h1.closeTab(c);
+    assert.strictEqual(c.isDisposed(), false, '전제: 실행 중이라 분리 상태로 살아 있다');
+    assert.ok(h1.mem.get('gtas.chat.openTabs').tabs.find((e) => e.key === c.key).detached);
+    await h1.shutdown();
+
+    const h2 = setup(t, { mem: h1.mem, root: h1.root });
+    await h2.manager.startup();
+    const list = h2.manager.list();
+    assert.deepStrictEqual(list.map((s) => s.key), [keyA, keyB], '열려 있던 탭만 되살린다(분리 세션은 끝낸다)');
+    assert.deepStrictEqual(list.map((s) => s.transcriptSync.activeConversationId()), [idA, idB], '탭마다 자기 대화(M8 — 공유 포인터면 둘째 탭이 빈다)');
+    assert.deepStrictEqual(list.map((s) => s.conversationTitle()), ['탭 A의 일', '탭 B의 일']);
+    assert.ok(!list[1].chatController.isEmptyScreen(), '화면 사본을 되살렸다');
+    const mc = h2.meta(idC);
+    assert.strictEqual(mc.state, 'closed', '분리 세션의 대화는 닫힌 대화로 남긴다(active면 총량 정리가 건너뛴다)');
+    assert.strictEqual(mc.closed_reason, 'archived');
+    assert.strictEqual(mc.interrupted_by, '', '탭을 닫은 채 일하던 턴은 재시작으로 끊겼다 — 자동 이어가기 대상이 아니다(M5)');
+    assert.strictEqual(h2.mem.get('gtas.transcript.activeConversation'), idA, '첫 탭의 대화는 옛 키에도 쓴다(구버전 호환)');
+});
+
+test('재시작 — 제어 세션만 곧바로 연결하고 나머지는 탭이 처음 보일 때 연결한다(M15)', async (t) => {
+    const h1 = setup(t);
+    const a = await h1.boot();
+    await h1.turn(a, 'A');
+    const b = await h1.newTab();
+    await h1.turn(b, 'B');
+    await h1.shutdown();
+
+    const h2 = setup(t, { mem: h1.mem, root: h1.root });
+    await h2.manager.startup();
+    const [a2, b2] = h2.manager.list();
+    await h2.manager.allowConnect();
+    await flush();
+    assert.strictEqual(h2.socks.length, 1, '연결은 제어 세션 하나');
+    assert.strictEqual(a2.isDormant(), false);
+    assert.strictEqual(b2.isDormant(), true, '휴면 — 기동 때 연결 10개 · 복원 10건이 한꺼번에 가지 않게');
+    await h2.panels.reveal(b2);
+    await flush();
+    assert.strictEqual(h2.socks.length, 2, '탭이 보이면 연결한다');
+    assert.strictEqual(b2.isDormant(), false);
+});
+
+test('이관 — 옛 키(v1.3.x)만 있으면 그 대화를 탭 하나로 되찾는다', async (t) => {
+    const h1 = setup(t, { multi: false, cap: 1 });
+    const a = await h1.boot();
+    await h1.turn(a, '옛 버전의 대화');
+    const id = a.transcriptSync.activeConversationId();
+    await h1.shutdown();
+    h1.mem.delete('gtas.chat.openTabs');
+    assert.strictEqual(h1.mem.get('gtas.transcript.activeConversation'), id, '전제: 옛 키만 남았다');
+
+    const h2 = setup(t, { mem: h1.mem, root: h1.root });
+    await h2.manager.startup();
+    assert.strictEqual(h2.manager.count(), 1);
+    assert.strictEqual(h2.manager.control().transcriptSync.activeConversationId(), id);
+    assert.strictEqual(h2.mem.get('gtas.chat.openTabs').tabs[0].conversation, id, '새 키로 옮겨 저장했다');
+});
+
+test('플래그를 껐다 — 열린 탭 목록의 첫 항목만 되살리고 나머지 대화는 기록에 남긴다(지우지 않는다, M16)', async (t) => {
+    const h1 = setup(t);
+    const a = await h1.boot();
+    await h1.turn(a, 'A');
+    const b = await h1.newTab();
+    await h1.turn(b, 'B');
+    const idA = a.transcriptSync.activeConversationId(), idB = b.transcriptSync.activeConversationId();
+    await h1.shutdown();
+
+    const h2 = setup(t, { mem: h1.mem, root: h1.root, multi: false, cap: 1 });
+    await h2.manager.startup();
+    assert.strictEqual(h2.manager.count(), 1);
+    assert.strictEqual(h2.manager.control().transcriptSync.activeConversationId(), idA);
+    assert.strictEqual(h2.meta(idB).state, 'closed');
+    assert.ok(fs.existsSync(path.join(h2.root, idB, 'meta.json')), '지우지 않는다');
+});
+
+test('재시작 — 되찾을 것이 없는 항목은 버리되 세션은 언제나 하나 있다', async (t) => {
+    const h = setup(t);
+    h.mem.set('gtas.chat.openTabs', { v: 1, tabs: [
+        { key: 'gone1', conversation: '99999999-9999-4999-8999-999999999999', detached: false },
+        { key: 'gone2', conversation: null, detached: false },
+    ] });
+    await h.manager.startup();
+    assert.strictEqual(h.manager.count(), 1, '연결은 언제나 하나 있다');
+    assert.strictEqual(h.manager.control().key, 'gone1', '첫 항목의 키로 만든다(복원된 탭이 그 키로 짝지어진다)');
+    assert.deepStrictEqual(h.mem.get('gtas.chat.openTabs').tabs.map((e) => e.key), ['gone1']);
+});
+
+test('재시작 — 다른 창이 쥔 대화는 되찾지 않는다(그 창의 것이다)', async (t) => {
+    const h1 = setup(t);
+    const a = await h1.boot();
+    await h1.turn(a, 'A');
+    const b = await h1.newTab();
+    await h1.turn(b, '다른 창이 이어받은 대화');
+    const idB = b.transcriptSync.activeConversationId();
+    await h1.shutdown();
+    const { mod: storeMod } = loadTs('transcript/sdk-transcript-store.ts');
+    assert.ok(await new storeMod.SdkTranscriptStore(h1.root).acquireLease(idB, 'other-window-owner'), '전제: 다른 창이 잠금을 쥐었다');
+
+    const h2 = setup(t, { mem: h1.mem, root: h1.root });
+    await h2.manager.startup();
+    assert.ok(!h2.manager.list().some((s) => s.transcriptSync.activeConversationId() === idB));
+    assert.strictEqual(h2.meta(idB).state, 'active', '남의 대화를 닫지 않는다');
 });
