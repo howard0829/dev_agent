@@ -4,7 +4,8 @@
  *
  * 고정하는 것: 상한 10(11번째 거절 + 안내) · 끝내는 조건의 각 항(마지막 세션 · 다시 열 수 없는 대화 · 실행 중 · 보류한 추가 지시 ·
  * 복원 중) · 끝내는 절차의 순서(마지막 commit을 기다린 뒤 보관 · 잠금 해제 · 포인터 칸 비움 · 연결 종료) · 제어 세션 승계 ·
- * 모두 삭제 뒤 다른 세션의 통지(renewLease).
+ * 모두 삭제 뒤 다른 세션의 통지(renewLease) · 3차 검토(2026-11-27): 닫는 중 틈(대화를 비운 뒤에도 "닫는 중") · 승계는 끝내는 중이 아닌 세션 · 종료 중 연결 없음 ·
+ * 재시작은 열린 탭이 분리 항목보다 우선 · 되돌린 끝내기 뒤 재판정(다섯 모두 수정 전 실패 확인).
  * 음성 대조: `endBlocker`에서 각 항을 빼면 그 항의 테스트가 실패한다(실행 중 · 마지막 세션 · 다시 열 수 없음을 확인).
  *
  * 실행: npm test
@@ -856,4 +857,166 @@ test('R4 끝내는 절차의 마지막 정리에서 예외가 나도 죽은 세�
     await h.closeTab(b);
     assert.strictEqual(b.isDisposed(), true);
     assert.deepStrictEqual(h.manager.list(), [a], '죽은 세션이 상한 한 칸과 제어 세션 자리를 차지하면 안 된다');
+});
+
+// ── 3차 독립 검토(2026-11-27) — 끝내는 절차의 틈 · 제어 세션 승계 · 재시작 우선순위 ──
+
+const until = async (cond, ms = 3000, what = '조건') => {
+    const t0 = Date.now();
+    while (!cond()) {
+        if (Date.now() - t0 > ms) throw new Error(`기다림 초과: ${what}`);
+        await new Promise((r) => setTimeout(r, 5));
+    }
+};
+
+/** §05 절차 1 · §04 "닫는 중 → 끝날 때까지 기다린 뒤 연다". `onRefresh('keep')`가 세션의 대화를 비운 뒤에도 그 대화는 닫는 중이다. */
+test('끝내는 절차가 대화를 비운 뒤 · 잠금을 풀기 전에도 그 대화는 "닫는 중"이고, 열기는 끝나기를 기다린다', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A 작업');
+    const b = await h.newTab();
+    await h.turn(b, 'B 작업');
+    const id = b.transcriptSync.activeConversationId();
+    const store = b.transcriptSync.deps.store;
+    const orig = store.releaseLease.bind(store);
+    let release, reached;
+    const gate = new Promise((r) => { release = r; });
+    const hit = new Promise((r) => { reached = r; });
+    store.releaseLease = async (...args) => { if (args[0] === id) { reached(); await gate; } return orig(...args); };
+    h.panels.userCloses(b);
+    await hit;
+    assert.strictEqual(b.transcriptSync.activeConversationId(), null, '전제: 대화를 비운 뒤');
+    assert.strictEqual(h.manager.isClosing(b), true, '전제: 아직 닫는 중');
+    const row = (await h.manager.historyItems(a)).find((x) => x.id === id);
+    assert.strictEqual(row.status, 'closing', `"다른 창"이 아니라 닫는 중 — ${row.status} ${row.why}`);
+    await h.manager.historyDelete(a, id);
+    const del = (await h.webview(a)).got.filter((m) => m.type === 'history_result' && m.payload.op === 'delete').pop();
+    assert.match(del.payload.error, /보관하는 중/, '지우기는 끝난 뒤에');
+    const opening = h.manager.openConversation(id, a);
+    setTimeout(release, 30);
+    assert.strictEqual(await opening, '', '끝나기를 기다린 뒤 연다');
+    assert.strictEqual(b.isDisposed(), true);
+    assert.strictEqual(h.manager.list().length, 2, '기록에서 새 탭으로 다시 열었다');
+});
+
+/** §07 "종료 — 복원 대기 중단 → 화면 저장 → 잠금 해제". 종료가 시작된 뒤에는 새 연결을 열지 않는다. */
+test('확장 종료가 시작되면 돌던 끝내는 절차가 제어 세션을 물려주더라도 휴면 세션을 연결하지 않는다', async (t) => {
+    const h1 = setup(t);
+    const a = await h1.boot();
+    await h1.turn(a, 'A');
+    const b = await h1.newTab();
+    await h1.turn(b, 'B');
+    await h1.shutdown();
+    const h2 = setup(t, { mem: h1.mem, root: h1.root });
+    await h2.manager.startup();
+    const [a2, b2] = h2.manager.list();
+    const before = h2.socks.length;
+    await h2.manager.allowConnect();
+    h2.bindSocks(a2, before);
+    await h2.panels.reveal(a2);
+    const sockA = h2.sockOf(a2);
+    sockA.push('session_init', { ...CAPS, config: {} });
+    const begin = await sockA.until('sdk_transcript_restore_begin');
+    sockA.push('sdk_transcript_restore_result', { id: begin.payload.id, ok: true });
+    await a2.transcriptSync.whenIdle();
+    await h2.turn(a2, 'A2', { complete: true, commit: false });
+    assert.strictEqual(b2.isDormant(), true, '전제: B는 휴면');
+    h2.panels.userCloses(a2);
+    await until(() => h2.manager.isClosing(a2), 2000, 'A가 commit을 기다리는 중');
+    const n = h2.socks.length;
+    await h2.manager.shutdown();
+    await h2.manager.whenClosed(a2);
+    await flush(6);
+    assert.strictEqual(h2.socks.length, n, '종료가 시작된 뒤 새 연결을 열지 않는다');
+    assert.strictEqual(b2.isDormant(), true);
+});
+
+/** M10 "가장 오래 살아 있는 세션" — 승계 때 끝내는 중인 세션을 고르지 않는다. 지정한 제어 세션은 끝날 때까지 바꾸지 않는다. */
+test('재시작 뒤 탭을 모두 닫으면 — 끝내는 중인 휴면 세션은 제어 세션을 물려받지 않는다(연결은 남는 세션 하나만)', async (t) => {
+    const h1 = setup(t);
+    const a = await h1.boot();
+    await h1.turn(a, 'A');
+    const b = await h1.newTab();
+    await h1.turn(b, 'B');
+    const c = await h1.newTab();
+    await h1.turn(c, 'C');
+    await h1.shutdown();
+    const h2 = setup(t, { mem: h1.mem, root: h1.root });
+    await h2.manager.startup();
+    const [a2, b2, c2] = h2.manager.list();
+    const before = h2.socks.length;
+    await h2.manager.allowConnect();
+    h2.bindSocks(a2, before);
+    await h2.panels.reveal(a2);
+    const sockA = h2.sockOf(a2);
+    sockA.push('session_init', { ...CAPS, config: {} });
+    const begin = await sockA.until('sdk_transcript_restore_begin');
+    sockA.push('sdk_transcript_restore_result', { id: begin.payload.id, ok: true });
+    await a2.transcriptSync.whenIdle();
+    await flush(4);
+    assert.ok(b2.isDormant() && c2.isDormant(), '전제: B · C 휴면');
+    const idB = b2.transcriptSync.activeConversationId();
+    const store = a2.transcriptSync.deps.store;
+    const origRead = store.read.bind(store);
+    store.read = async (id) => { if (id === idB) await new Promise((r) => setTimeout(r, 150)); return origRead(id); };
+    const n0 = h2.socks.length;
+    let bConnectedWhileClosing = false;
+    let stop = false;
+    const watch = (async () => {
+        while (!stop) {
+            if (h2.manager.isClosing(b2) && !b2.isDormant()) bConnectedWhileClosing = true;
+            await new Promise((r) => setTimeout(r, 2));
+        }
+    })();
+    h2.panels.userCloses(a2);
+    h2.manager.onClosed(b2);
+    h2.manager.onClosed(c2);
+    await until(() => a2.isDisposed() && b2.isDisposed(), 5000, 'A · B가 끝난다');
+    await flush(6);
+    stop = true;
+    await watch;
+    assert.strictEqual(bConnectedWhileClosing, false, '끝내는 중인 세션을 제어 세션으로 연결하지 않는다');
+    assert.strictEqual(c2.isDisposed(), false, '마지막 세션은 남는다');
+    assert.strictEqual(h2.manager.control(), c2);
+    assert.strictEqual(c2.isDormant(), false, '남은 제어 세션은 연결한다');
+    assert.strictEqual(h2.socks.length - n0, 1, '새 연결은 남는 세션 하나');
+});
+
+/** §07 "세션이 하나도 안 남으면 첫 항목(없으면 빈 세션)으로" — 열려 있던 탭이 닫아 둔 대화보다 우선이다. */
+test('재시작 — 열려 있던 빈 탭이 있으면 닫아 둔(분리) 대화를 되살리지 않는다 · 빈 탭이 그 키로 짝지어진다', async (t) => {
+    const h1 = setup(t);
+    const a = await h1.boot();
+    const b = await h1.newTab();
+    await h1.turn(b, 'B 대화', { complete: false, commit: false });
+    await h1.closeTab(b);
+    assert.strictEqual(h1.manager.isDetached(b), true, '전제: B는 실행 중에 닫혀 분리');
+    const keyA = a.key;
+    const idB = b.transcriptSync.activeConversationId();
+    await h1.shutdown();
+    const h2 = setup(t, { mem: h1.mem, root: h1.root });
+    await h2.manager.startup();
+    assert.deepStrictEqual(h2.manager.list().map((s) => s.key), [keyA], '열려 있던 A만');
+    assert.strictEqual(h2.manager.surfaceForRestored(keyA, () => false)?.key, keyA, 'VSCode가 복원한 A 탭이 짝을 찾는다');
+    assert.notStrictEqual(h2.manager.list()[0].transcriptSync.activeConversationId(), idB, '닫아 둔 B 대화는 되살리지 않는다');
+});
+
+/** 되돌린 끝내기 — 그 세션이 끝나는 중이라 "마지막 남은 대화"로 막혔던 다른 분리 세션을 다시 본다(아니면 다른 계기까지 상한 한 칸을 쥔다). */
+test('끝내기를 되돌리면 그동안 "마지막 남은 대화"로 막혔던 다른 분리 세션을 다시 본다', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A 작업', { complete: true, commit: false });
+    const b = await h.newTab();
+    await h.turn(b, 'B 작업');
+    h.panels.userCloses(a);
+    await until(() => h.manager.isClosing(a), 2000, 'A가 commit을 기다리는 중');
+    h.panels.userCloses(b);
+    await until(() => h.logs.some((l) => /마지막 남은 대화/.test(l)), 2000, 'B가 막힌다');
+    assert.strictEqual(b.isDisposed(), false, '전제: B는 막혔다');
+    await h.panels.reveal(a);
+    const sid = `4eea7587-12ec-4773-b17c-c5abfb1844${String(a.seq).padStart(2, '0')}`;
+    h.sockOf(a).push('sdk_transcript_commit', { client_turn: 1, resume_session_id: sid, restorable: true,
+        files: [{ session_id: sid, subpath: '', size: LB }] });
+    assert.strictEqual(await h.manager.whenClosed(a), false, '전제: A는 탭이 다시 열려 되돌렸다');
+    await until(() => b.isDisposed(), 3000, 'B를 다시 보고 끝낸다');
+    assert.deepStrictEqual(h.manager.list(), [a]);
 });
