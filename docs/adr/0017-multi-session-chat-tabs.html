@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR-0017 · 다중 대화 탭 — 탭마다 대화 하나 · WS 연결 하나, 채팅 표면은 세션마다 하나</title>
+<link rel="stylesheet" href="adr.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">ADR-0017</span>
+  <h1>다중 대화 탭 — <strong>탭마다 대화 하나 · WS 연결 하나</strong>, 채팅 표면은 <strong>세션마다 하나</strong></h1>
+  <div class="meta">
+    <span class="status accepted">채택됨</span>
+    <span class="tag">기안일 <b>2026-11-27</b></span>
+    <span class="tag">영역 <b>vscode-client</b>(서버 · 와이어 무변경)</span>
+    <span class="tag">구현 <b>클라 v1.4.0 2026-11-27 · 실제 VSCode 점검(설계 §13)은 게시 전</b></span>
+  </div>
+</header>
+
+<h2>맥락 — 창 하나에 대화 하나</h2>
+<p>확장의 <code>activate()</code>는 WSClient · ChatController · 세션 기록 동기화 · 도구 실행기 · 실행 중 표시 · 패널을 하나씩만 만들었다.
+결정 E1(<a href="../design/chat-surface-placement.html">chat-surface-placement.html</a> "채팅 표면은 에디터 패널 하나")이 그 전제였다.
+사용자는 VSCode 안에서 대화를 여럿 열어 동시에 쓰고, 닫은 대화를 다시 열고 싶어 했다. 서버는 이미 연결 하나당 <code>Session</code> 하나로
+여러 연결을 받는다 — 같은 사번의 연결 10개가 서로를 건드리지 않음을 0단계에서 실측했다(서버 35/35).
+설계: <a href="../design/multi-session-tabs.html">docs/design/multi-session-tabs.html</a>.</p>
+
+<h2>결정</h2>
+<ol>
+  <li><b>탭 하나 = 대화 하나 = WS 연결 하나</b>(M1). 연결별 배선은 <code>src/session/chat-session.ts</code>(<code>ChatSession</code>)가, 생성·종료·상한·
+  활성/제어 세션·기록·기동 복원은 <code>src/session/session-manager.ts</code>가 맡는다. 서버와 <code>protocol.py</code>는 고치지 않는다.</li>
+  <li><b>E1 · E18을 대체한다</b>(M2): "채팅 표면은 하나" → "세션마다 하나". 한 세션을 두 탭에 띄우지 않으므로 리플레이·분할 동치 등 컨트롤러와
+  webview의 불변식은 세션 안에서 그대로다. 복원된 탭은 webview 상태의 탭 키(<code>tabKey</code>)로 세션과 짝짓는다.</li>
+  <li><b>상한 10 = 살아 있는 세션 수</b>(M3, <code>features.MAX_CHAT_SESSIONS</code>). 실행 중 턴마다 서버에 CLI가 하나 뜨므로 한 사람이 만드는 부하의 상한이다.</li>
+  <li><b>탭을 닫으면 분리 → 끝낼 수 있으면 기록에 보관하고 연결을 닫는다</b>(M4). 실행 중이면 턴이 끝난 뒤. 마지막 세션과 기록에서 다시 열 수 없는
+  대화는 세션을 유지한다(지금처럼 닫았다 열면 그대로). 끝내는 절차의 순서가 계약이다(마지막 commit 대기 → 재확인 → 화면 저장 → 보관 → 연결 종료).</li>
+  <li><b>실행기 · 실행 표시 · 이미지 광고 · 내 스킬 동기화 · 워크스페이스 포인터는 세션 단위</b>(M8 · M9). 공유하면 한 탭의 끊김이 다른 탭의 Bash를
+  죽이고(C6), 되돌리기 기준이 섞이고(C7), 둘째 탭의 대화가 재시작 때 돌아오지 않는다(C1).</li>
+  <li><b>제어 세션</b>(M10) — 가장 오래 산 세션의 연결을 설정 패널(연결 테스트 · 프로바이더 목록 · 스킬 상태)과 보존 정리가 쓴다. 다른 세션의
+  <code>session_init</code>은 프로바이더 메타가 바뀌었을 때만 설정 패널에 넘긴다(새 탭마다 직접 입력한 모델 칸이 되돌아가던 결함, §10 #13).</li>
+  <li><b>기록 패널은 채팅 webview 안</b>(M6) — 다시 열기 · 이름 · 삭제. 보관함은 없다. 다시 열기는 기존 복원 경로를 그대로 쓴다(M11, 서버 계약 무변경).
+  기록 패널 메시지는 대화가 아니라 버퍼에 남기지 않는다.</li>
+  <li><b><code>agent_complete</code>는 실행 표시를 내리고 <code>onTurnCompleted</code>를 부른 뒤 컨트롤러에 넘긴다</b>(§11 C8). v1.3.x에도 있던 결함 —
+  보류한 추가 지시를 확장이 새 턴으로 보내면 그 턴이 도는데 표시가 꺼지고 "끝난 턴"으로 적혔다.</li>
+  <li><b>채팅 그룹 잠금은 그룹 단위</b>(M17) — 채팅 탭이 있는 동안 한 번만 잠그고 마지막 채팅 탭이 떠날 때 푼다.</li>
+  <li><b>코드 플래그 <code>features.MULTI_TAB_ENABLED</code></b>(M16). 끄면 상한 1 · 버튼 숨김 · 탭 닫기 현행 · 보존 기본값 종전(3일 · 즉시 삭제).</li>
+</ol>
+
+<h2>기각안</h2>
+<ul>
+  <li><b>연결 하나에 여러 대화를 섞기</b> — 모든 메시지에 대화 id가 붙고, 중단·회수·keepalive 불변식을 다시 짜야 하며, 한 번 끊기면 모든 탭의 턴이 죽는다.</li>
+  <li><b>닫는 순간 턴 중지</b> — VSCode는 webview 탭이 닫히기 전에 확인할 방법을 주지 않아 실수로 닫으면 작업을 잃는다.</li>
+  <li><b>QuickPick 대화 목록 재사용</b> — 검색·필터·행 안 편집·확인 줄이 필요하다. <code>gtas.showConversations</code>는 꺼진 채 둔다.</li>
+  <li><b>새 탭을 먼저 연결하고 session_init 뒤에 전환</b> — 컨트롤러가 session_init마다 전환 중 표시를 내려 전송을 막을 틈이 생기고 재연결이 한 번 더 든다.
+  대신 제어 세션이 받은 서버 능력을 먼저 넣는다(<code>seedCaps</code>, C4).</li>
+  <li><b>서버 쪽 사용자당 연결 상한</b> — 지금은 두지 않는다. 클라 상한과 <code>/api/health</code>의 <code>turns_peak</code>로 지켜본다.</li>
+</ul>
+
+<h2>검증</h2>
+<ul>
+  <li>0단계(2026-11-26): 서버 <code>tools/harness/multi_tab_phase0.py</code> 35/35 · 클라 <code>multi_tab_phase0_client.test.js</code> 8/8.</li>
+  <li>단계마다 <code>npm test</code>(최종 730건 중 729 — 실패 1건은 root 전용 기존 항목) · <code>check-types</code> · 음성 대조:
+  세션 격리(C8 순서 · 자기 세션의 실행 여부) · 끝내는 조건(실행 중 · 마지막 세션 · 다시 열 수 없음 — 두 겹을 함께 빼야 실패) · 그룹 잠금 ·
+  기록 패널(IME · 삭제 가능 여부) · 재시작(포인터 공유).</li>
+  <li>실 서버 종단 <code>tools/harness/multi_tab_e2e.py</code>(실제 서버 · SDK 0.2.174 · CLI 2.1.310 · 가짜 LLM · 실제 확장 세션 코드) 25/25 — 탭 셋 동시 턴 ·
+  닫으면 보관 · 기록에서 다시 열면 같은 SDK 세션으로 이어짐 · 재시작 뒤 탭·대화 그대로(휴면 탭은 보일 때 연결) · 끝난 뒤 서버 연결 0 · CLI 0 · 로그 깨끗.
+  음성 대조: <code>seedCaps</code>를 빼면 기록에서 열기가 "서버가 복원을 지원하지 않습니다"로 실패.</li>
+  <li>⚠ 미확인: 실제 VSCode 점검표(설계 §13 — 그룹 잠금 실화면 #18 · 복원 탭 짝짓기 #20 · 탭 10개 부하 #25 · 종료 4초 #28 · webview 메모리 #29 ·
+  Windows · Remote-SSH). 개발 컨테이너에서 VSCode 배포 호스트가 막혀 돌리지 못했다 — 게시 전에 한다.</li>
+</ul>
+
+<h2>확산</h2>
+<p>루트 CLAUDE.md 확산 표 "대화 탭" 행 · "세션 기록의 클라 보존" 행(탭별 포인터 칸) · <code>deepassist-vscode/CLAUDE.md</code>(채팅 표면 · 세션 단위 ·
+끝내는 절차 · 제어 세션 · 기록 패널) · <code>client-owned-transcript.html</code>(포인터 · 보존 기본값 · 목록 UI) · <code>chat-surface-placement.html</code> E1 · E18 ·
+<code>docs/ops/deployment.html</code>(health <code>load.sessions</code>는 연결 수) · <code>memory/onboarding.html</code>. version 1.4.0(서버 <code>__version__</code> 동반).</p>
+
+<h2>되돌리기</h2>
+<p><code>deepassist-vscode/src/features.ts</code>의 <code>MULTI_TAB_ENABLED = false</code> 한 줄 + version 상향. 열린 탭 목록의 첫 항목만 되살리고
+나머지 대화는 기록에 남긴다(지우지 않는다). 와이어는 그대로라 구버전 서버·클라 조합도 종전과 같다.</p>
+
+</div>
+</body>
+</html>

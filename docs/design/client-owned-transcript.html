@@ -157,7 +157,7 @@
       <span class="tag"><b>계약</b> · <code>sdk_transcript_*</code> 8종 신설(초판 7종 + §26의 <code>sdk_transcript_restore_abort</code>)</span>
       <span class="tag"><b>하위호환</b> · 구버전 vsix·구버전 서버 무변경 동작</span>
       <span class="tag"><b>제외</b> · 취소된 query 자체의 재개(ADR-0007 대안 A) — 이어가기는 복원된 기록 위의 새 턴</span>
-      <span class="tag"><b>Status</b> · 설계 · 2026-09-27 · <b>개정 1</b> 2026-10-05(코드 대조·회귀·2차 검토 반영, §18) · <b>개정 2</b> 2026-10-10(스킬 설계 비의존 · 끊김 복구 목적 검증 · 보존 정책 결정, §19) · <b>개정 3</b> 2026-10-10(복원 직후 자동 이어가기 · 열린 결정 모두 결정, §20) · <b>0단계 로컬 실측</b> 2026-10-10(§12 결과 — 관문 S4·S6·S12 참, 운영 재측정 남음) · <b>1단계 동기화 구현</b> 2026-10-10(v1.0.32, 서버 노브 기본 꺼짐, §21) · <b>2단계 복원·자동 이어가기 구현</b> 2026-10-10(v1.0.33, 서버 노브 기본 꺼짐, §22) · <b>2단계 사후 검증·수정</b> 2026-10-11(§23) · <b>3단계 재시작 후 이어가기 설계·구현</b> 2026-10-11(v1.0.34, §24) · <b>3단계 사후 검증·수정</b> 2026-10-11(v1.0.35, §25) · <b>Phase 0~3 전체 검증·수정</b> 2026-10-11(v1.0.35, §26) · <b>4단계 목록 UI · 서버 노브 기본 켬</b> 2026-10-11(v1.0.36, §27) · <b>Phase 0~4 전체 검증·수정</b> 2026-10-11(v1.0.37, §28) · <b>대화 목록 UI 진입점 끔</b> 2026-10-11(v1.1.0, §27) · <b>현행 코드 대조</b> 2026-11-09(<code>c14a77a</code> · 클라 v1.2.8 · SDK <code>==0.2.174</code>)</span>
+      <span class="tag"><b>Status</b> · 설계 · 2026-09-27 · <b>개정 1</b> 2026-10-05(코드 대조·회귀·2차 검토 반영, §18) · <b>개정 2</b> 2026-10-10(스킬 설계 비의존 · 끊김 복구 목적 검증 · 보존 정책 결정, §19) · <b>개정 3</b> 2026-10-10(복원 직후 자동 이어가기 · 열린 결정 모두 결정, §20) · <b>0단계 로컬 실측</b> 2026-10-10(§12 결과 — 관문 S4·S6·S12 참, 운영 재측정 남음) · <b>1단계 동기화 구현</b> 2026-10-10(v1.0.32, 서버 노브 기본 꺼짐, §21) · <b>2단계 복원·자동 이어가기 구현</b> 2026-10-10(v1.0.33, 서버 노브 기본 꺼짐, §22) · <b>2단계 사후 검증·수정</b> 2026-10-11(§23) · <b>3단계 재시작 후 이어가기 설계·구현</b> 2026-10-11(v1.0.34, §24) · <b>3단계 사후 검증·수정</b> 2026-10-11(v1.0.35, §25) · <b>Phase 0~3 전체 검증·수정</b> 2026-10-11(v1.0.35, §26) · <b>4단계 목록 UI · 서버 노브 기본 켬</b> 2026-10-11(v1.0.36, §27) · <b>Phase 0~4 전체 검증·수정</b> 2026-10-11(v1.0.37, §28) · <b>대화 목록 UI 진입점 끔</b> 2026-10-11(v1.1.0, §27) · <b>현행 코드 대조</b> 2026-11-09(<code>c14a77a</code> · 클라 v1.2.8 · SDK <code>==0.2.174</code>) · <b>다중 대화 탭</b> 2026-11-27(클라 v1.4.0 — 포인터가 탭별 칸 · 보존 30일 · 새로고침 보관 · 목록 UI는 기록 패널, <a href="multi-session-tabs.html">multi-session-tabs.html</a> · ADR-0017)</span>
     </div>
   </header>
 
@@ -887,10 +887,10 @@
         <thead><tr><th>설정</th><th>기본값</th></tr></thead>
         <tbody>
           <tr><td><code>gtas.transcript.enabled</code></td><td><code>true</code> (결정 O1)</td></tr>
-          <tr><td><code>gtas.transcript.retentionDays</code></td><td><b>3</b> — 마지막 갱신 후 일수 (결정 O3)</td></tr>
+          <tr><td><code>gtas.transcript.retentionDays</code></td><td><b>3</b> — 마지막 갱신 후 일수 (결정 O3). <b>v1.4.0부터 30</b>(다중 대화 탭이 켜져 있고 사용자가 정하지 않았을 때 — multi-session-tabs.html M14)</td></tr>
           <tr><td><code>gtas.transcript.maxTotalMb</code></td><td>500</td></tr>
           <tr><td><code>gtas.transcript.autoContinue</code></td><td><code>true</code> — 복원 직후 자동 이어가기(D17 ⑤, 개정 3 결정)</td></tr>
-          <tr><td><code>gtas.transcript.onRefresh</code></td><td><code>"delete"</code> — 새로고침한 대화를 지운다. <code>"keep"</code>이면 닫힌 대화로 남겨 보존 기간에 맡긴다(Phase 4, §27). 대화 목록 UI 진입점은 v1.1.0에서 꺼져 있다</td></tr>
+          <tr><td><code>gtas.transcript.onRefresh</code></td><td><code>"delete"</code> — 새로고침한 대화를 지운다(<b>v1.4.0부터 기본 <code>"keep"</code></b> — 기록 패널에서 다시 연다, M14). <code>"keep"</code>이면 닫힌 대화로 남겨 보존 기간에 맡긴다(Phase 4, §27). 대화 목록 UI 진입점은 v1.1.0에서 꺼져 있다</td></tr>
         </tbody>
       </table>
     </div>

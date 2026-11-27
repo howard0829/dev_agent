@@ -13,7 +13,7 @@
 
 - `src/connection/` — `ws-client.ts`(서버 WS), `auth.ts`. 서버는 `ws://<서버-IP>:8000`이다(localhost 아님).
 - `src/executor/` — `tool-executor.ts`(위임 도구를 **자기 OS에서 native 실행**), `shell-detector.ts`, `dangerous-commands.ts`(위험 명령 차단은 **클라 책임**).
-- `src/providers/` — chat·settings·status UI. `webview/`는 순수 JS + 로컬 lib다. **채팅은 에디터 탭(`chat-panel.ts`) 하나, 사이드바에는 Settings만 둔다.**
+- `src/providers/` — chat·settings·status UI. `webview/`는 순수 JS + 로컬 lib다. **채팅은 대화 세션마다 에디터 탭(`chat-panel.ts`) 하나(v1.4.0 — 대화 탭은 최대 10개, `src/session/`), 사이드바에는 Settings만 둔다.**
   Settings 뷰의 `retainContextWhenHidden: true`를 지우지 않는다(뷰를 panel·secondary sidebar로 옮길 때 잠시 hidden을 거쳐 webview가 재생성된다).
 - `src/util/editor-target.ts` — **에디터에 파일을 여는 유일한 경로**(`showFile`·`showDiff`·`focusFileColumn`). ⚠ `vscode.window.showTextDocument`를 직접 부르지 않는다(수정 파일이 채팅 탭을 덮는다).
   채팅 탭이 닫혀 있으면 `fileColumn()`이 `undefined`다. 설계: [`docs/design/chat-surface-placement.html`](../docs/design/chat-surface-placement.html).
@@ -29,16 +29,20 @@
 
 ## A. 채팅 화면 (`providers/` · `webview/chat/`)
 
-### ⚠ 불변식: 채팅 표면은 하나, 대화의 사본은 버퍼 (`providers/`)
+### ⚠ 불변식: 채팅 표면은 세션마다 하나, 대화의 사본은 버퍼 (`providers/`)
 
-채팅은 **에디터 탭 하나**(`ChatPanelProvider`)다. 탭은 X 한 번에 dispose되므로 대화의 사본은 확장의 `TranscriptBuffer`가 들고, 다시 열린 탭에 `ChatController`가 사본을 보낸 뒤
+채팅은 **대화 세션마다 에디터 탭 하나**(`ChatPanelProvider`, v1.4.0 — ADR-0017이 E1 "표면은 하나"를 대체)다. 한 세션을 두 탭에 띄우지 않으므로
+아래 리플레이·ready 규칙은 세션 안에서 그대로다. 탭은 X 한 번에 dispose되므로 대화의 사본은 확장의 `TranscriptBuffer`가 들고, 다시 열린 탭에 `ChatController`가 사본을 보낸 뒤
 (`transcript_replay`) 도는 턴은 live로 잇는다.
 
 **열기**
-- **채팅을 여는 경로는 `ChatPanelProvider.reveal()` 하나다.** 사이드바 시절의 `gtas.chatView.focus`는 뷰가 없으면 조용히 무동작이다(`test/chat-surface.test.js`).
+- **채팅을 여는 경로는 `ChatPanelProvider.reveal(session)` 하나다**(호출부는 `SessionManager.reveal()`을 부른다 — 끝내는 중인 세션은 끝나기를 기다린다). 사이드바 시절의 `gtas.chatView.focus`는 뷰가 없으면 조용히 무동작이다(`test/chat-surface.test.js`).
 - ⚠ `reveal()`에 컬럼을 넘기지 않는다(이미 열린 패널이 부를 때마다 그 컬럼으로 옮겨진다).
-- ⚠ **패널을 만들기 전에 탭 목록을 본다**(`editor-target.chatTabs()`). 복원된 webview 탭은 처음 보일 때까지 provider에 오지 않아 `this.panel`이 비어 있고, 그냥 만들면 탭이 둘이 된다(2026-09-27).
-  그 탭을 닫고 같은 자리에 만들며, 닫기를 기다린 뒤 패널을 다시 확인한다.
+- ⚠ **패널을 만들기 전에 탭 목록을 본다**(`editor-target.chatTabs()`). 복원된 webview 탭은 처음 보일 때까지 provider에 오지 않아 패널이 비어 있고, 그냥 만들면 탭이 둘이 된다(2026-09-27).
+  그 탭을 닫고 같은 자리에 만들며, 닫기를 기다린 뒤 패널을 다시 확인한다. 탭이 여럿이면 어느 탭이 어느 세션의 것인지 탭 API로 알 수 없어 규칙을 나눈다
+  (`_staleTabsFor` — ① 넘겨받지 못한 탭 하나 · 패널 없는 세션 하나면 종전대로 ② 제목이 같은 탭이 정확히 하나일 때만 ③ 아니면 그냥 만들고 겹친 탭은 복원 때 닫는다).
+- ⚠ **복원 탭은 탭 키로 짝짓는다.** webview가 `tab_info.key`를 `vscode.setState`에 넣고 `deserializeWebviewPanel(panel, state)`가 그 키로 세션을 찾는다. 그 세션에 이미 패널이
+  있으면 늦게 온 탭을 닫는다. 키 없는 탭(v1.3.x)은 패널 없는 세션이 하나뿐일 때만 붙인다.
 - `deserializeWebviewPanel`은 `webview.options`를 다시 설정한다(reload 뒤 복원된 패널은 options가 휘발될 수 있다).
 
 **ready와 리플레이**
@@ -69,12 +73,39 @@
 - `panel.active`를 믿지 않는다(`preserveFocus`로 만든 패널도 직후 true다).
 - 비활성 그룹을 파일 URI로 가리키지 않는다(같은 파일이 다른 그룹에도 있으면 그쪽이 풀린다).
 - `onDidDispose` 시점의 탭 목록으로 판단하지 않는다(빈 그룹에 focus를 보내면 그룹이 새로 생긴다). 목록이 따라잡기를 기다리고 `closeEmptyGroups`와 그룹 수로 가린다.
-- 잠긴 그룹도 `viewColumn`을 명시하면 열리므로 `fileColumn()`의 채팅 컬럼 회피를 지우지 않는다. 같은 그룹은 패널 수명 동안 한 번만 잠근다.
+- 잠긴 그룹도 `viewColumn`을 명시하면 열리므로 `fileColumn()`의 채팅 컬럼 회피를 지우지 않는다.
+- ⚠ **그룹 단위다**(M17, v1.4.0): 같은 그룹은 그 그룹에 채팅 탭이 있는 동안 한 번만 잠그고, 마지막 채팅 탭이 떠날 때 푼다. 패널 하나만 추적하던 종전 구현은 같은 그룹에 채팅 탭이
+  남으면 "해제 보류" 뒤 추적을 비워 그룹이 잠긴 채 남았다(§10 #18).
 - 고정 `test/chat-group-lock.test.js`. 단위 테스트가 보는 것은 **우리가 무엇을 부르는가**까지다.
 
 **남겨 둔 것**
 - `session_init.apps`는 서버가 보내지 않는다(전신 g-tas의 개념). `renderAppSwitcher`는 목록이 비면 영역을 접는다. "앱 정보 없음" 안내를 되살리지 않는다.
 - `progress.js`의 `_renderToolTimeline()`은 `render()`에서 부르지 않지만 함수와 `state.toolEntries` 수집을 남긴다(인라인 카드가 깨지면 한 줄로 복구). 되돌릴 일이 없으면 둘을 함께 지운다.
+
+### ⚠ 불변식: 대화 탭 — 탭마다 대화 하나 · WS 연결 하나 (`src/session/` · ADR-0017 · v1.4.0)
+
+설계: [`docs/design/multi-session-tabs.html`](../docs/design/multi-session-tabs.html). 롤백은 `features.MULTI_TAB_ENABLED = false`(상한 1 · 버튼 숨김 · 탭 닫기 현행 · 보존 기본값 종전).
+- **연결별 배선은 `session/chat-session.ts`(`ChatSession`)에 있다**(v1.3.x의 `extension.ts`에서 옮겼다). 배선 순서 불변식은 그대로다 — `onSessionInit`은 webview 전, `onConnection`은 실행 표시를
+  내리기 전이고 **자기 세션의** 실행 여부를 넘긴다(상태바 전체를 넘기면 다른 탭의 실행이 이 탭의 "끊김으로 중단"을 적는다). ⚠ `agent_complete`는 실행 표시를 내리고 `onTurnCompleted`를
+  부른 **뒤에** 컨트롤러에 넘긴다(C8 — 컨트롤러가 보류 지시를 새 턴으로 보내면 그 턴이 "끝난 턴"으로 적혔다). 업데이트 알림의 턴 종료 통지는 컨트롤러 뒤다. 고정 `test/chat-session-isolation.test.js`.
+- ⚠ **세션 단위로 둔다 — 공유하지 말 것**: `WSClient` · `ChatController`(+버퍼) · `SdkTranscriptSync`(자기 포인터 칸) · `ScreenPersister` · `ToolExecutor`(공유하면 한 탭의 끊김이 다른 탭의 Bash를
+  죽이고 되돌리기 기준이 섞인다) · `SkillsState`(서버 사본이 연결마다) · 실행 중 표시(상태바 슬롯) · 이미지 광고. 창이 공유하는 것: 저장소 · 자격증명 · 설정 · 신원(한 번 조회해 모든 소켓에) ·
+  로거(탭이 여럿이면 `[탭 n]` 접두) · 상태바 · 업데이트 알림 · 설정 패널 · 입력 기록 · `SkillActions`(폴더 변경 → 모든 세션 동기화 예약).
+- **제어 세션**(가장 오래 산 세션)의 연결만 설정 패널(연결 테스트 · 스킬 상태)과 보존 정리 · 모두 삭제가 쓴다. ⚠ 다른 세션의 `session_init`은 프로바이더 메타가 바뀌었을 때만 설정 패널에
+  넘긴다(`_resetModelsToServerDefaults`가 새 탭마다 직접 입력한 모델 칸을 되돌린다). 제어 세션이 끝나면 다음으로 오래된 세션이 물려받고 패널을 다시 맞춘다.
+- **상한은 살아 있는 세션 수**(`MAX_CHAT_SESSIONS` 10, 탭이 아니다). 넘으면 열지 않고 `tab_notice`(입력창 위 한 줄, 대화에 남기지 않는다).
+- **탭을 닫으면 분리다. 끝낼 수 있으면 끝낸다**(`SessionManager.endBlocker`): 탭 없음 · 실행 중 아님 · 복원/전환 중 아님 · 보낸 턴 없음 또는 기록에서 다시 열 수 있음(서버 능력은 제어 세션에게
+  묻는다 — 휴면 세션은 모른다) · 세션 둘 이상. ⚠ **끝내는 절차의 순서가 계약이다**: `waitForCommit` → 다시 열 수 있는지 재확인 → `screenPersister.dispose` → `onRefresh('keep')` + `whenIdle` →
+  `cancelAll` → `WSClient.dispose()`(그 뒤 연결 시도 무시 — 정지 안내의 "재연결"이 끝낸 세션을 되살리지 않게) → 목록 저장 → 승계. 판정은 세션마다 한 줄(`evaluations`)이다.
+  보지 않고 닫은 복원 탭은 `onClosed`가 오지 않으므로 넘겨받지 못한 채팅 탭이 남지 않았을 때만 분리로 본다(`reconcileOrphans`).
+- **기록 패널 메시지는 대화가 아니다** — `tab_info` · `tab_notice` · `history_list` · `history_result` · `history_changed` · `history_show`는 `sendOutOfBand`로 보내고 버퍼에 남기지 않는다
+  (분류표 `OUT_OF_BAND_TYPES`, 기록하면 다시 연 탭이 옛 목록을 재생한다). 같은 창의 다른 탭이 쥔 대화는 "다른 창"이 아니라 "열림"이다(잠금 주인이 인스턴스마다 다르다).
+  다시 열기는 기존 경로 — 새 탭은 연결 **전에** `seedCaps` → `switchTo` → `replaceScreen` → 연결, 빈 탭은 목록 전환. 이름 바꾸기는 그 대화를 쥔 세션의 큐로. 열린 대화는 지우지 않는다.
+- **재시작**: `gtas.chat.openTabs`(탭 키 · 대화 · 분리 여부, `open-tabs.ts`). 제어 세션만 곧바로 연결하고 나머지는 탭이 보일 때(M15). 분리 항목은 버리고 대화를 closed/archived로 남긴다.
+- 자동 재연결 정지 안내는 관리자가 **한 번** 띄운다(`WSClient.onReconnectHalted` — 콜백이 없으면 종전대로 클라가 띄운다).
+- 고정 `test/session-manager.test.js`(실물 관리자 · 세션 · 가짜 소켓 — 끝내는 조건 · 기록 · 재시작) · `chat-history-panel.test.js` · `open-tabs.test.js` · `multi-tab-flag.test.js` ·
+  `chat-surface.test.js` · `chat-group-lock.test.js`. 실측 `tools/harness/multi_tab_e2e.py`(실제 서버 + 실제 세션 코드). ⚠ 테스트에서 디스크 작업을 이벤트 루프 틱 수로 기다리지 않는다 —
+  부하에서 실패한다(2026-11-27, 병렬 6회 중 5회). 프레임 대기(`until`)나 반환 Promise로 기다린다.
 
 ### ⚠ 불변식: 실행 중 표시 — "지금 무엇을 하는가"는 `TurnStatus` 하나가 정한다 (`webview/chat/progress.js` · v1.2.6)
 
@@ -208,7 +239,7 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
   - ⚠ **`turn_running`이 없는 pong(구 서버) · 번호 없음 · 모르는 번호 · 열린 턴 없이 보낸 ping의 답은 "모름"이다** — 아무것도 하지 않는다(`test/ws-turn-probe.test.js`).
   - ⚠ **"N초간 무응답"으로 닫지 않는다.** 느린 LLM과 구분되지 않는다. 서버가 "실행 중"이라 답하는 턴은 침묵이 길어도 **로그만** 남긴다(120초, 턴당 1회).
   - ⚠ **원문 프롬프트를 자동 재전송하지 않는다**(서버가 처리하고 통지만 잃었다면 위임 도구의 부수효과가 반복된다). 오류 카드에 원문을 보여 사용자가 판단하게 한다.
-  - `extension.ts`의 배선 두 줄(`setTurnProbe` · `onServerTurnState`)과 `setTurnLostHandler(onTurnEnded)`는 `test/lost-turn-e2e.test.js`가 소스로 확인한다. 고정 `test/ws-turn-probe.test.js` · `test/lost-turn-e2e.test.js`.
+  - `session/chat-session.ts`의 배선 두 줄(`setTurnProbe` · `onServerTurnState`)과 `setTurnLostHandler(onTurnEnded)`는 `test/lost-turn-e2e.test.js`가 소스로 확인한다(v1.4.0 전에는 `extension.ts`). 고정 `test/ws-turn-probe.test.js` · `test/lost-turn-e2e.test.js`.
     실측 `tools/harness/lost_turn_e2e.py`(실제 서버 · 실제 Chromium webview · 손실 주입 프록시 — 재발 시나리오 · 오탐 스트레스 · 버전 조합).
 - `sendPrompt`가 실패하면 컨트롤러는 `noteDisconnected` 뒤 `connected:false`인 `connection_state`를 한 번 보내 열린 턴을 마감시키고, 실제로 연결돼 있었으면 곧바로 실제 상태를 다시 보낸다.
   상태바 "실행 중"은 실제로 나간 턴에만 켠다.
@@ -225,8 +256,9 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
 - ⚠ **저장소 작업은 큐 하나로 한다**(`SdkTranscriptSync.enqueue`). 대화 생성이 큐에 있는 동안 온 턴 확정·commit·닫기·삭제는 **id를 큐 안에서 읽는다**(밖에서 읽으면 첫 턴이 빠지고,
   재접속이 생성보다 빠르면 대화를 통째로 지운다).
 - ⚠ **턴 번호(`client_turn`)는 실제로 전송된 메시지에만 확정한다**(`WSClient.sendPrompt`가 성공 여부를 돌려준다). `busy` 거절은 번호를 무효로 한다.
-- **보존 정책(D16)**: 기본 켬(`gtas.transcript.enabled`) · 마지막 갱신부터 **3일**(`retentionDays`) · 총량 500MB(`maxTotalMb`) 초과 시 오래된 closed부터 · 새로고침한 대화는 **기본 즉시 삭제**
-  (`gtas.transcript.onRefresh`=`keep`이면 남긴다) · 명령 `gtas.deleteTranscripts`. 지울 때는 `transcripts/` 바로 아래의 **uuid 이름 디렉토리만** 지운다.
+- **보존 정책(D16 → M14, v1.4.0)**: 기본 켬(`gtas.transcript.enabled`) · 마지막 갱신부터 **30일**(`retentionDays`) · 총량 500MB(`maxTotalMb`) 초과 시 오래된 closed부터 · 새로고침한 대화는
+  **기본 보관**(기록에서 다시 연다). 둘 다 다중 탭이 켜져 있고 사용자가 값을 정하지 않았을 때의 기본값이다(`extension.ts` `transcriptSetting` — 꺼지면 종전 3일 · 즉시 삭제) · 명령 `gtas.deleteTranscripts`
+  (모든 탭의 대화를 지운다 — 다른 세션은 곧바로 `renewLease`로 디스크 연결을 끊는다). 지울 때는 `transcripts/` 바로 아래의 **uuid 이름 디렉토리만** 지운다.
 
 **재접속 복원(Phase 2, v1.0.33)** — 사용자 조작 없이 한다. `session_init.transcript.restore`를 보면 보존한 메인 기록을 `sdk_transcript_restore_*`로 올리고 `connection_state.restoring`으로 전송을 막는다.
 - ⚠ `extension.ts`는 **`session_init`을 webview에 보내기 전에** `onSessionInit`을 부른다(뒤집히면 그 사이 메시지가 복원보다 먼저 나가 `late`).
@@ -245,7 +277,7 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
 - 첨부가 남아 있으면 보내지 않는다. 걸리면 이유를 단 제안만 띄운다(webview가 거절하면 `continue_declined`로 이유를 저장본에 남긴다).
 - 횟수는 **실제로 나간 것만** 센다(`noteUserMessage(auto)`). 제안의 저장본은 언제나 `auto: false`다. ⚠ **새 서버 세션마다 떠 있던 제안을 내린다.**
 
-**재시작 후 이어가기(Phase 3, v1.0.34, 설계 §24)** — 활성 대화 id를 `workspaceState`(`gtas.transcript.activeConversation`)에 두고 기동 때 `SdkTranscriptSync.adopt()`가 되찾아
+**재시작 후 이어가기(Phase 3, v1.0.34, 설계 §24)** — 활성 대화 id를 `workspaceState`의 **탭별 칸**(`gtas.chat.openTabs` 항목마다 — v1.4.0, 첫 항목은 옛 키 `gtas.transcript.activeConversation`에도 쓴다)에 두고 기동 때 세션마다 `SdkTranscriptSync.adopt()`가 되찾아
 `ChatController.restoreScreen()`으로 되살린다.
 - ⚠ **채팅 패널 serializer 등록보다 먼저** 되살린다.
 - ⚠ **창 간 잠금(`lease.json`)을 쥔 창만** 그 대화를 쓴다(두 창이 되찾으면 서로 4409로 쫓아내는 순환, §18 P10). ⚠ **쥐기는 배타적**(`link`)이다. "쓰고 다시 읽어 확인"으로 되돌리지 않는다
@@ -258,7 +290,7 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
 - v1.0.34 초기 형식(`screen.json`에 `open` 포함)의 읽기 호환(`history.open` 폴백)을 지우지 않는다(그 버전 대화의 열린 턴을 잃는다).
 - 화면 사본은 디스크에서 온 데이터라 항목을 검사하고 `activate`에서 감싼다. `deactivate`는 복원 대기를 먼저 끝내고(`stopWaiting`) 마저 쓰고 잠금을 푼다(상한 4초).
 
-**저장된 대화 목록(Phase 4, v1.0.36, 설계 §27)** — 명령 `gtas.showConversations` · 채팅 헤더 🗂. ⚠ **UI 진입점은 지금 꺼져 있다**(2026-10-11). `src/features.ts`의
+**저장된 대화 목록(Phase 4, v1.0.36, 설계 §27)** — 명령 `gtas.showConversations` · 채팅 헤더 🗂. ⚠ **UI 진입점은 지금 꺼져 있다**(2026-10-11). v1.4.0부터 목록 UI는 채팅 webview의 **기록 패널**이 맡는다(위 "대화 탭"). `src/features.ts`의
 `CONVERSATION_LIST_ENABLED` 하나가 헤더 버튼(`chat-panel.conversationsButton`)·팔레트 노출(context key `gtas.conversationListEnabled`)·명령 가드를 정한다(`test/conversation-list-flag.test.js`).
 - 지금 대화는 지우지 않고 닫아 남긴다. 전환 전에 화면 사본을 `flush`한다(저장이 스로틀이다). 턴·복원 중에는 열지 않는다. 같은 워크스페이스의 대화만 이어간다.
 - ⚠ **전환은 재시작 후 이어가기와 같은 길이다**(`switchTo` → `replaceScreen` → 세션 리셋 + 재연결 → Phase 2). 서버 계약을 늘리지 않는다. 되돌리면 안 되는 것(2026-10-11):
@@ -270,7 +302,8 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
   - 목록 제목은 첫 메시지의 첫 줄이고, 스킬로 시작한 대화는 `/이름 본문`이다(스킬만 보낸 대화도 제목이 비지 않는다).
 
 고정: `test/sdk-transcript-store.test.js` · `test/sdk-transcript-sync.test.js` · `test/transcript-restart.test.js` · `test/screen-persister.test.js` · `test/chat-controller.test.js` ·
-`test/chat-disconnect.test.js` · `test/chat-continue.test.js` · `test/ws-reconnect.test.js`. ⚠ `extension.ts`의 배선 순서 둘(`onSessionInit`·`onConnection`)은 단위 테스트가 덮지 않으므로 확장 호스트에서 확인한다.
+`test/chat-disconnect.test.js` · `test/chat-continue.test.js` · `test/ws-reconnect.test.js`. ⚠ 배선 순서 둘(`onSessionInit`·`onConnection`)은 `session/chat-session.ts`에 있고 `test/chat-session-isolation.test.js`가
+실물 세션으로 고정한다(v1.4.0 전에는 `extension.ts`에 있어 단위 테스트가 덮지 못했다). 확장 호스트 실측은 여전히 필요하다.
 
 ### ⚠ 불변식: 중단 시 클라 리소스 회수
 

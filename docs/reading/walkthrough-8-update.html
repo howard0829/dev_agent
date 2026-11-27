@@ -356,16 +356,17 @@ const execPath = process.execPath || '';</code></pre>
 
 private pendingReload = '';   // 설치는 끝났고 리로드만 남은 상태</code></pre>
   <div class="say">
-    <p>생성자의 네 번째 인자는 지금 turn이 실행 중인지를 돌려주는 함수이다.
+    <p>생성자의 네 번째 인자는 지금 turn이 실행 중인지를 돌려주는 함수이다. v1.4.0부터 대화 탭이 여럿이므로 <b>어느 탭이든</b> 실행 중인지를 본다(<code>statusBar.isAnyRunning()</code>).
     실행 중이면 제안을 보류하고(<code>pendingReload</code>) 나중에 다시 제안한다.</p>
     <p>주석은 “설치는 이미 끝났으므로 급할 이유가 없다.”라고 적는다.</p>
   </div>
   <div class="box warn">
     <b>보류된 제안의 재개 지점 두 곳과 그 필요성</b>
     <p>turn이 끝난 뒤에 제안하면 되므로 <code>agent_complete</code>에서 다시 제안하면 충분해 보인다.</p>
-    <pre><code>wsClient.on('agent_complete', (msg) =&gt; {
+    <pre><code>// session/chat-session.ts (v1.4.0 — 탭마다 한 벌)
+wsClient.on('agent_complete', (msg) =&gt; {
     …
-    void updateNotifier.notifyTurnIdle();       // ① 턴 종료
+    this.events.turnEnded(this);                // ① 턴 종료 → SessionManager.turnEnded → updateNotifier.notifyTurnIdle()
 });</code></pre>
     <p>turn 도중에 연결이 끊기면 그 신호는 오지 않는다.
     설치는 끝났는데 제안은 무기한 보류된다.</p>

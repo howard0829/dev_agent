@@ -160,7 +160,7 @@
 <div class="wrap">
 
   <header class="masthead">
-    <span class="kick">Feature Design · Draft · 초판 2026-11-26 · 개정 1 (2026-11-27 · 최종 검토 — 코드 대조) · 구현 전</span>
+    <span class="kick">Feature Design · 구현됨 · 초판 2026-11-26 · 개정 1 (2026-11-27 · 최종 검토 — 코드 대조) · 구현 v1.4.0 (2026-11-27, §16) · <a href="../adr/0017-multi-session-chat-tabs.html">ADR-0017</a></span>
     <h1>다중 대화 탭 — VSCode 안에서 DeepAssist 대화를 여러 개 열어 동시에 쓴다</h1>
     <p class="lede">지금 확장은 창 하나에 대화 하나만 연다. 이 설계는 채팅 탭마다 독립된 대화를 두어 동시에 일하게 하고, 대화를 PC에 보관해 탭을 닫은 뒤에도 <strong>기록</strong>에서 다시 열거나 지울 수 있게 한다. 서버와 와이어 프로토콜은 고치지 않는다.</p>
     <div class="meta">
@@ -168,7 +168,7 @@
       <span class="tag"><b>대조 기준</b> · <code>main</code> 0d263aa · 클라 v1.3.0 · SDK 0.2.174 / CLI 2.1.310</span>
       <span class="tag"><b>0단계 실측</b> · 서버 35/35 · 클라 8/8 (§11)</span>
       <span class="tag"><b>롤백</b> · 코드 플래그 <code>MULTI_TAB_ENABLED</code></span>
-      <span class="tag"><b>목표 버전</b> · v1.4.0</span>
+      <span class="tag"><b>구현</b> · v1.4.0 · 실 서버 종단 25/25 · 실제 VSCode 점검은 게시 전(§16)</span>
     </div>
   </header>
 
@@ -190,6 +190,7 @@
       <li><a href="#s13"><span class="n">13</span> 테스트 · 실제 VSCode 점검</a></li>
       <li><a href="#s14"><span class="n">14</span> 리스크 · 미결</a></li>
       <li><a href="#s15"><span class="n">15</span> 확산(ripple)</a></li>
+      <li><a href="#s16"><span class="n">16</span> 구현 기록</a></li>
     </ol>
   </nav>
 
@@ -692,6 +693,43 @@ cd deepassist-vscode &amp;&amp; node --test ../tools/harness/multi_tab_phase0_cl
       <li><b><code>memory/onboarding.html</code></b> — 구조 그림과 모듈 표(§11 규칙대로 갱신).</li>
       <li><b>version</b> — <code>package.json</code>과 서버 <code>deepassist/__init__.py</code>를 같은 번호로(<code>tests/test_version_alignment.py</code>).</li>
     </ul>
+    <p class="muted">모두 구현 커밋에서 반영했다(§16).</p>
+  </section>
+
+  <!-- 16 -->
+  <section id="s16">
+    <span class="kick">16 · Implementation</span>
+    <h2>구현 기록 (2026-11-27 · v1.4.0)</h2>
+    <p>§12의 다섯 단계를 순서대로 구현하고 단계마다 <code>npm test</code> · <code>check-types</code> · 음성 대조를 거쳐 따로 커밋했다(1 <code>254aedc</code> · 2 <code>d8b6faf</code> · 3 <code>48e34bf</code> · 4 <code>6db912f</code> · 5 플래그 켬 · v1.4.0 · 문서).
+    1~4단계는 플래그를 끈 채 들어갔고, 1단계는 사용자에게 보이는 동작을 바꾸지 않는다.</p>
+
+    <h3>설계와 달라진 것 · 더한 것</h3>
+    <div class="tablewrap"><table>
+      <thead><tr><th>항목</th><th>설계</th><th>구현 · 이유</th></tr></thead>
+      <tbody>
+        <tr><td>끝낼 수 있는가 판정의 직렬화</td><td>판정 시점만 정했다</td><td>세션마다 판정을 한 줄로 세운다(<code>SessionManager.evaluations</code>). 탭 닫힘과 턴 종료가 겹치면 판정이 둘로 갈려 절차가 두 번 돌 수 있다. 마지막 세션 조건은 <code>end()</code>가 동기로 한 번 더 본다(두 분리 세션이 동시에 통과해 0개가 되지 않게)</td></tr>
+        <tr><td>보지 않고 닫은 복원 탭</td><td>언급 없음</td><td>복원 탭은 처음 보일 때만 패널로 넘어오므로, 보지 않고 닫으면 <code>onClosed</code>가 오지 않아 휴면 세션이 영영 남는다. 넘겨받지 못한 채팅 탭이 하나도 남지 않았을 때만 패널 없는 세션을 분리로 본다(<code>reconcileOrphans</code> — 탭 목록 변화 · 기동 직후)</td></tr>
+        <tr><td>보존 기본값 2건(M14)</td><td>기본값 변경</td><td>플래그가 켜져 있고 사용자가 값을 정하지 않았을 때만 새 값(<code>extension.ts</code> <code>transcriptSetting</code>) — §10 결론 "플래그를 끄면 둘 다 종전대로"를 지키려면 <code>package.json</code> default만 바꿔서는 안 된다</td></tr>
+        <tr><td>실행 아이콘</td><td>미결</td><td>탭 아이콘을 바꾼다(<code>media/deepassist-icon-running.svg</code>). 제목에 기호를 붙이면 §07 ②의 "제목이 같은 탭" 판정이 흔들린다. 탭 제목은 24자</td></tr>
+        <tr><td>제어 세션 승계</td><td>다음으로 오래된 세션</td><td>승계 때 설정 패널의 연결 상태 · 내 스킬 · 마지막 <code>session_init</code>을 새 제어 세션의 것으로 다시 맞춘다(<code>resyncControl</code>)</td></tr>
+        <tr><td>끝내는 절차의 재확인</td><td>복원 불가면 분리로 되돌린다</td><td>재확인에서 "그 사이 탭이 열렸거나 턴이 시작됐다"도 본다 — 판정과 절차 사이에 <code>await</code>가 있다</td></tr>
+        <tr><td>열린 대화 고르기의 "끝내기"</td><td>확인을 거쳐 버린다</td><td>모달 확인 뒤 재확인 없이 끝낸다(<code>end(s, {force})</code>). 다시 열 수 없는 대화라 맥락을 잃는다고 문구에 적는다</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>검증</h3>
+    <ul class="plain">
+      <li><b>단위</b> — <code>npm test</code> 730건 중 729 통과(실패 1건은 root 전용 기존 항목). 신규: <code>session-manager</code> 24 · <code>chat-session-isolation</code> 4 · <code>chat-history-panel</code> 8 · <code>open-tabs</code> 5 · <code>multi-tab-flag</code> 3 · <code>chat-surface</code> +5 · <code>chat-group-lock</code> +3 · <code>ws-reconnect</code> +2 · <code>status-bar</code> +2 · <code>transcript-buffer</code> +1. 서버 <code>pytest</code> 1274 통과.</li>
+      <li><b>음성 대조</b> — C8 순서 · 자기 세션의 실행 여부 · 끝내는 조건 세 항(두 겹을 함께 빼야 실패 — 한 겹은 다른 겹이 막는다) · 그룹 잠금(종전 구현) · 기록 패널(IME · 삭제 가능 여부) · 재시작(포인터 공유).</li>
+      <li><b>실 서버 종단</b> — <code>tools/harness/multi_tab_e2e.py</code>: 실제 서버 · SDK 0.2.174 · CLI 2.1.310 · 가짜 LLM에 실제 확장 세션 코드(<code>SessionManager</code> · <code>ChatSession</code> · 실제 <code>ws</code>)를 붙였다. 25/25 — 탭 셋 동시 턴(도구 위임) · 닫으면 보관 · 기록에서 열면 같은 SDK 세션으로 이어짐 · 재시작 뒤 탭·대화 그대로(휴면 탭은 보일 때 연결) · 끝난 뒤 서버 연결 0 · CLI 0 · 로그 깨끗. 음성 대조: <code>seedCaps</code>를 빼면 "서버가 복원을 지원하지 않습니다"로 실패(C4).</li>
+      <li><b>실제 Chromium</b> — 기록 패널 · 헤더 버튼 · 상한 안내를 360px · 720px에서 렌더해 가로 넘침 0 · 스크립트 오류 0을 확인했다(스크래치, 커밋하지 않음).</li>
+      <li><b>발견 · 수정</b> — 새 탭 복원 테스트가 병렬에서 6회 중 5회 실패했다. 디스크 작업을 틱 수로 기다린 하네스의 결함이었고 프레임 · Promise 대기로 고쳤다(<code>memory/trouble_shootings/vscode-client.md</code>).</li>
+    </ul>
+
+    <h3>미확인 — 게시 전에 할 것</h3>
+    <p>§13의 실제 VSCode 점검 여덟 항목 전부. 개발 컨테이너에서 VSCode 배포 호스트(<code>update.code.visualstudio.com</code>)가 네트워크 정책으로 막혀 확장 호스트를 띄우지 못했다.
+    특히 그룹 잠금 실화면(#18) · 복원 탭 짝짓기와 탭 수 불변(#20) · 탭 10개 부하와 확장 호스트 정체(#25) · 종료 4초(#28) · webview 메모리(#29) · 한글 IME 실입력 · Windows · Remote-SSH.
+    <code>build_client.sh</code> 게시는 하지 않았다 — 게시하면 그 서버 사용자 전원에게 업데이트 알림이 간다.</p>
   </section>
 
   <footer>

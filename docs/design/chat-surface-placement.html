@@ -263,8 +263,8 @@
         <thead><tr><th>#</th><th>결정</th><th>근거 · 기각안</th></tr></thead>
         <tbody>
           <tr>
-            <td><b>E1</b></td>
-            <td>채팅 표면은 <b>에디터 패널 하나</b>. <code>package.json</code>의 <code>views.gtas</code>에서 <code>gtas.chatView</code>를 빼고 <code>ChatViewProvider</code>를 삭제한다</td>
+            <td><b>E1</b><br><span class="chip drop">대체됨 · <a href="../adr/0017-multi-session-chat-tabs.html">ADR-0017</a></span></td>
+            <td>(v1.4.0부터 "세션마다 하나" — <a href="multi-session-tabs.html">multi-session-tabs.html</a> M2) 채팅 표면은 <b>에디터 패널 하나</b>. <code>package.json</code>의 <code>views.gtas</code>에서 <code>gtas.chatView</code>를 빼고 <code>ChatViewProvider</code>를 삭제한다</td>
             <td>표면이 하나면 모드 분기와 상태기계가 없다. <b>기각</b>: <code>when</code> 절로 숨기고 설정값으로 되살리기 — 두 표면을 계속 유지보수하고 호출부마다 분기가 남는다. <b>기각</b>: 사용자가 직접 뷰 숨기기 — 배포는 없지만 사람마다 해야 하고 진입 버튼이 함께 사라진다.</td>
           </tr>
           <tr>
@@ -348,8 +348,8 @@
             <td><code>resume</code>이 진행 패널과 서브에이전트 패널을 되살리려면 필요하다. 끝난 턴에는 패널이 숨겨지므로 남길 이유가 없다. <b>기각</b>: 컨트롤러가 패널 상태를 직접 계산해 넘기기 — 트래커의 누적 규칙을 확장 쪽에 복제하게 되어 한쪽만 고치면 어긋난다.</td>
           </tr>
           <tr>
-            <td><b>E18</b></td>
-            <td><code>reveal()</code>은 패널을 만들기 전에 <b>복원됐지만 아직 넘겨받지 못한 채팅 탭</b>을 닫고, 그 자리에 만든다</td>
+            <td><b>E18</b><br><span class="chip drop">대체됨 · <a href="../adr/0017-multi-session-chat-tabs.html">ADR-0017</a></span></td>
+            <td>(v1.4.0부터 탭이 여럿이면 탭 키로 짝짓고 규칙을 나눈다 — <a href="multi-session-tabs.html">multi-session-tabs.html</a> §07) <code>reveal()</code>은 패널을 만들기 전에 <b>복원됐지만 아직 넘겨받지 못한 채팅 탭</b>을 닫고, 그 자리에 만든다</td>
             <td>VSCode는 복원한 webview 탭을 <b>처음 보일 때</b> provider에 넘긴다. 채팅 탭이 다른 탭 뒤에 있으면 탭은 있는데 패널은 없어, 그냥 만들면 채팅 탭이 <b>둘</b>이 된다(실제 VSCode에서 재현 — §11). 그 탭을 앞으로 가져올 공개 API가 없다. 대화는 버퍼에 있으므로 닫아도 잃는 것이 없다.</td>
           </tr>
           <tr>

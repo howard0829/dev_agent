@@ -136,6 +136,8 @@
 <pre><code># 지금 붙어 있는 사람과 도는 턴 — 재기동은 진행 중인 턴을 끊는다
 curl -s http://localhost:8000/api/health
 #   load.sessions · load.turns_active = 지금 값, *_peak = 기동 이후 최고치
+#   ⚠ load.sessions는 사람 수가 아니라 WS 연결 수다 — 클라 v1.4.0부터 대화 탭마다 연결이 하나다(최대 10/사람).
+#     접속 로그도 탭마다 한 줄이다. 실제 부하의 단위는 실행 중인 턴(turns_active, CLI 프로세스 하나)이다(ADR-0017).
 
 # LiteLLM에 등록된 model_name — 설정 패널의 모델 참고 목록이 이것이다
 curl -s $LITELLM/v1/models -H "Authorization: Bearer $PROXY_KEY"</code></pre>

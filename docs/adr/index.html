@@ -166,6 +166,15 @@
     ③ <code>LITELLM_PROXY_KEY</code>. vLLM을 골라도 OpenAI 칸의 저장 키로 검색. <code>resolve()</code>의 <code>.env</code> 벤더 키 폴백은 쓰지 않는다.
     실패 로그에 <code>키 출처=client|gateway</code>. <em>한계: 사용자 키가 벤더 키인 배포에서는 그 키가 게이트웨이로 간다(명시). 클라 v1.2.2.</em></p>
   </li>
+  <li>
+    <span class="status accepted">채택됨</span>
+    <a href="0017-multi-session-chat-tabs.html"><span class="num">ADR-0017</span>다중 대화 탭 — 탭마다 대화 하나 · WS 연결 하나, 채팅 표면은 세션마다 하나</a>
+    <p>창 하나에 대화 하나였다. → 연결별 배선을 <code>ChatSession</code>으로 옮기고 <code>SessionManager</code>가 상한(살아 있는 세션 10) · 활성/제어 세션 ·
+    탭 닫기 수명(분리 → 끝낼 수 있으면 기록에 보관) · 기록 패널(다시 열기 · 이름 · 삭제) · 재시작 복원(탭 키 · 탭별 포인터 칸 · 휴면)을 맡는다.
+    서버·와이어 무변경. chat-surface-placement E1 · E18을 대체한다. 덤으로 v1.3.x의 <code>agent_complete</code> 처리 순서 결함(C8)과
+    채팅 그룹 잠금의 패널 하나 추적(#18)을 고쳤다. 연결 하나에 대화 여럿 · 닫는 순간 중지 · QuickPick 재사용은 기각.
+    <em>클라 v1.4.0 2026-11-27 · 실 서버 종단 25/25 · 실제 VSCode 점검은 게시 전.</em></p>
+  </li>
 </ul>
 
 <h2>실서버 검증 절차 — ADR-0002 · 0004 (확인 완료)</h2>

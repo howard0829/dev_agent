@@ -17,7 +17,7 @@ export const CONVERSATION_LIST_ENABLED = false;
  * 끄면 상한 1 · 헤더의 ＋ 새 탭 / 기록 버튼 숨김 · 탭 닫기는 종전(세션 유지)이다. 롤백은 이 값 하나다.
  * 켰다가 끈 버전은 열린 탭 목록(`gtas.chat.openTabs`)의 첫 항목만 되살리고 나머지 대화는 기록에 남긴다(지우지 않는다).
  */
-export const MULTI_TAB_ENABLED = false;
+export const MULTI_TAB_ENABLED = true;
 
 /** 동시에 살아 있는 대화(세션) 수의 상한 — 열린 탭이 아니라 세션으로 센다(M3). 실행 중 턴마다 서버에 CLI가 하나 뜬다. */
 export const MAX_CHAT_SESSIONS = 10;
