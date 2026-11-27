@@ -107,6 +107,19 @@ test('agent_complete 처리 도중 예외가 나도 실행 중 표시는 풀리�
     assert.ok(logs.some((l) => l.includes('webview 예외') && l.includes('답변 말풍선')), '확장 출력 채널에 남아야 한다');
 });
 
+test('payload가 없는 agent_complete가 와도 실행 중 표시는 풀린다(격리 밖에서 던지지 않는다)', async () => {
+    const { ctl } = rig();
+    const h = await openTab(ctl);
+    await runningTurn(ctl, h);
+    assert.deepStrictEqual(look(h), RUNNING);
+
+    h.send('agent_complete', undefined);
+    await h.flush();
+
+    assert.deepStrictEqual(look(h), IDLE, '"끝났다"는 통지는 내용이 비어도 상태를 풀어야 한다');
+    assert.deepStrictEqual(h.errors, []);
+});
+
 test('서버가 not_running으로 거절했는데 이 창에 턴이 열려 있으면 닫고, 보류한 지시를 다음 메시지로 보낸다', async () => {
     const { ws, ctl, logs, lost } = rig();
     const h = await openTab(ctl);

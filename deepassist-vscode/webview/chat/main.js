@@ -1026,7 +1026,8 @@
      * `turnRunning=true`로 남아, 입력은 계속 추가 지시로 나가 `not_running`으로 거절되고 중지는 서버가 유휴라 무동작인
      * 막다른 길이 된다. 끝나는 통지는 "이 턴은 끝났다"가 확정된 사실이므로 화면 갱신의 실패와 무관하게 상태를 풀어야 한다.
      */
-    function handleAgentComplete(payload) {
+    function handleAgentComplete(raw) {
+        const payload = raw && typeof raw === 'object' ? raw : {};
         const stopped = !!payload.stopped;
         const outcome = stopped ? 'stopped' : (turnErrored ? 'error' : 'done');
         guarded('agent_complete: 답변 말풍선', () => finishAgentBubble(payload));
