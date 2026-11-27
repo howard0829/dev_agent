@@ -253,6 +253,18 @@
             case 'tab_notice':
                 showTabNotice(msg.payload || {});
                 break;
+            case 'history_list':
+                if (historyPanel) historyPanel.setList(msg.payload || {});
+                break;
+            case 'history_result':
+                if (historyPanel) historyPanel.onResult(msg.payload || {});
+                break;
+            case 'history_changed':
+                if (historyPanel) historyPanel.onChanged();
+                break;
+            case 'history_show':
+                if (historyPanel) historyPanel.show();
+                break;
             case 'app_switched':
                 setActiveApp(msg.payload.app);
                 break;
@@ -2748,6 +2760,11 @@
     });
     $('new-tab-btn').addEventListener('click', () => {
         vscode.postMessage({ type: 'new_tab' });
+    });
+    const historyPanel = window.GtasHistory
+        ? window.GtasHistory.create($('history-panel'), (m) => vscode.postMessage(m)) : null;
+    $('history-btn').addEventListener('click', () => {
+        if (historyPanel) historyPanel.toggle();
     });
 
     // 헤더 액션

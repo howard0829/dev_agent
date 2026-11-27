@@ -33,11 +33,24 @@ function fakeWs() {
     const socks = [];
     class FakeWS {
         constructor(url, opts) {
-            this.url = url; this.opts = opts; this.sent = []; this.closed = false;
+            this.url = url; this.opts = opts; this.sent = []; this.closed = false; this.waiters = [];
             socks.push(this);
             setImmediate(() => this.onopen?.());
         }
-        send(data) { this.sent.push(JSON.parse(data)); }
+        send(data) {
+            const m = JSON.parse(data);
+            this.sent.push(m);
+            for (const w of this.waiters.filter((x) => x.type === m.type)) { this.waiters.splice(this.waiters.indexOf(w), 1); w.resolve(m); }
+        }
+        /** 그 종류의 프레임이 나갈 때까지 기다린다(이미 나갔으면 곧바로) — 틱 수를 세지 않는다(디스크 작업은 부하에 따라 길어진다). */
+        until(type, ms = 20000) {
+            const got = this.sent.find((m) => m.type === type);
+            if (got) return Promise.resolve(got);
+            return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(new Error(`${type} 프레임이 ${ms}ms 안에 나가지 않았다`)), ms);
+                this.waiters.push({ type, resolve: (m) => { clearTimeout(timer); resolve(m); } });
+            });
+        }
         close() { this.closed = true; }
         terminate() {}
         push(type, payload = {}) { this.onmessage?.({ data: JSON.stringify({ type, payload }) }); }
@@ -336,4 +349,132 @@ test('다중 탭이 꺼져 있으면 탭을 닫아도 세션은 그대로다(종
     await h.closeTab(c);
     assert.strictEqual(c.isDisposed(), false);
     assert.strictEqual(h.manager.isDetached(c), false);
+});
+
+// ── 기록(§06) ──
+
+test('기록 목록 — 같은 창의 다른 탭이 쥔 대화는 "다른 창"이 아니라 "열림"이다(C3) · 지금 탭은 "이 탭"', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A의 일');
+    const b = await h.newTab();
+    await h.turn(b, 'B의 일');
+    const items = await h.manager.historyItems(a);
+    const by = Object.fromEntries(items.map((i) => [i.title, i]));
+    assert.strictEqual(by['A의 일'].status, 'here');
+    assert.strictEqual(by['B의 일'].status, 'open');
+    assert.strictEqual(by['A의 일'].deletable, false);
+    assert.strictEqual(by['B의 일'].deletable, false);
+    assert.ok(by['B의 일'].age >= 0 && by['B의 일'].age < 60000, '시각이 아니라 나이를 보낸다');
+});
+
+test('기록에서 열기 — 닫힌 대화를 새 탭에 복원한다(연결 전에 쥐고 첫 session_init이 복원을 올린다)', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A의 일');
+    const b = await h.newTab();
+    await h.turn(b, '보관할 대화');
+    const id = b.transcriptSync.activeConversationId();
+    await h.closeTab(b);
+    assert.strictEqual(b.isDisposed(), true);
+    assert.strictEqual((await h.manager.historyItems(a)).find((i) => i.id === id).status, 'stored');
+
+    const before = h.socks.length;
+    const err = await h.manager.openConversation(id, a);
+    assert.strictEqual(err, '');
+    const c = h.manager.list().find((s) => s.transcriptSync.activeConversationId() === id);
+    assert.ok(c && c !== a, '새 세션이 그 대화를 쥐었다');
+    assert.strictEqual(c.conversationTitle(), '보관할 대화', '탭 제목이 대화 제목이다');
+    assert.ok(h.panels.hasPanel(c), '탭을 열었다');
+    await flush();
+    const sock = h.socks[before];
+    sock.session = c;
+    sock.push('session_init', { ...CAPS, config: {} });
+    await sock.until('sdk_transcript_restore_end');
+    const begin = sock.of('sdk_transcript_restore_begin');
+    assert.strictEqual(begin.length, 1, '첫 session_init이 복원을 올린다');
+    assert.strictEqual(c.transcriptSync.isRestoring(), true, '복원 중에는 전송을 막는다');
+    sock.push('sdk_transcript_restore_result', { id: begin[0].payload.id, ok: true });
+    await c.transcriptSync.whenIdle();
+    assert.strictEqual(c.transcriptSync.isRestoring(), false);
+    assert.strictEqual(h.meta(id).state, 'active');
+});
+
+test('기록에서 열기 — 이미 열려 있으면 그 탭으로 간다(같은 대화는 한 탭에만, M12)', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    const b = await h.newTab();
+    await h.turn(b, 'B의 일');
+    const id = b.transcriptSync.activeConversationId();
+    const n = h.manager.count();
+    h.panels.revealed.length = 0;
+    assert.strictEqual(await h.manager.openConversation(id, a), '');
+    assert.strictEqual(h.manager.count(), n, '세션을 더 만들지 않는다');
+    assert.deepStrictEqual(h.panels.revealed, [b.key]);
+});
+
+test('기록에서 열기 — 지금 탭이 빈 새 대화면 그 자리에서 전환한다(세션 리셋 + 재연결)', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A의 일');
+    const b = await h.newTab();
+    await h.turn(b, '보관할 대화');
+    const id = b.transcriptSync.activeConversationId();
+    await h.closeTab(b);
+    const c = await h.newTab();
+    await h.webview(c);
+    const n = h.manager.count();
+    const sock = h.sockOf(c);
+    assert.strictEqual(await h.manager.openConversation(id, c), '');
+    assert.strictEqual(h.manager.count(), n, '빈 탭을 그대로 쓴다');
+    assert.strictEqual(c.transcriptSync.activeConversationId(), id);
+    assert.strictEqual(sock.of('session_reset').length, 1, '목록 전환과 같은 길 — 세션 리셋 뒤 재연결');
+    assert.strictEqual(c.chatController.isSwitching(), true, '다음 session_init까지 전송을 막는다');
+});
+
+test('기록에서 열기 — 상한이면 열지 않고 안내한다 · 다른 창의 대화는 열지 않는다', async (t) => {
+    const h = setup(t, { cap: 2 });
+    const a = await h.boot();
+    await h.turn(a, 'A의 일');
+    const b = await h.newTab();
+    await h.turn(b, '보관할 대화');
+    const id = b.transcriptSync.activeConversationId();
+    await h.closeTab(b);
+    await h.turn(await h.newTab(), 'C의 일');
+    const err = await h.manager.openConversation(id, a);
+    assert.match(err, /2개까지/);
+    const w = await h.webview(a);
+    assert.ok(w.got.some((m) => m.type === 'tab_notice'));
+});
+
+test('이름 바꾸기 — 열린 대화는 그 세션의 큐로 쓰고 탭 제목도 바뀐다 · 삭제는 열린 대화를 거절한다', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    const b = await h.newTab();
+    await h.turn(b, '옛 제목');
+    const id = b.transcriptSync.activeConversationId();
+    const wa = await h.webview(a);
+    await h.manager.historyRename(a, id, '  새   제목 ');
+    assert.strictEqual(h.meta(id).title, '새 제목');
+    assert.strictEqual(b.conversationTitle(), '새 제목');
+    await h.manager.historyDelete(a, id);
+    const res = wa.got.filter((m) => m.type === 'history_result' && m.payload.op === 'delete');
+    assert.strictEqual(res.length, 1);
+    assert.strictEqual(res[0].payload.ok, false);
+    assert.ok(fs.existsSync(path.join(h.root, id, 'meta.json')), '열린 대화를 지우면 그 탭의 저장이 조용히 멈춘다(C5)');
+    assert.ok(wa.got.some((m) => m.type === 'history_changed'), '목록이 바뀌었다고 알린다');
+});
+
+test('삭제 — 보관된 대화는 지운다', async (t) => {
+    const h = setup(t);
+    await h.boot();
+    const b = await h.newTab();
+    await h.turn(b, '지울 대화');
+    const id = b.transcriptSync.activeConversationId();
+    await h.closeTab(b);
+    const a = h.manager.control();
+    const w = await h.webview(a);
+    await h.manager.historyDelete(a, id);
+    assert.ok(!fs.existsSync(path.join(h.root, id)));
+    assert.ok(w.got.some((m) => m.type === 'history_result' && m.payload.ok));
 });

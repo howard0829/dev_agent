@@ -30,6 +30,9 @@
         <div class="app-switcher" id="app-switcher" hidden></div>
     </div>
 
+    <!-- 기록 패널 — history.js가 채운다(multi-session-tabs.html §04 B). 헤더의 "기록" 버튼으로 연다. -->
+    <div class="history-panel" id="history-panel" hidden></div>
+
     <div class="collapsible-section" id="progress-section">
         <div class="collapsible-header" data-toggle-section="progress">
             <span class="collapsible-chevron">▼</span>
@@ -119,6 +122,7 @@
     <script src="{{SHARED_MARKDOWN}}"></script>
     <script src="{{PROGRESS_JS}}"></script>
     <script src="{{DIFF_RENDERER_JS}}"></script>
+    <script src="{{HISTORY_JS}}"></script>
     <script src="{{MAIN_JS}}"></script>
 </body>
 </html>

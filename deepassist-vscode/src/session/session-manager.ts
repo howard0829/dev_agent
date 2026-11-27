@@ -16,7 +16,26 @@
  * 끝내는 절차의 **순서가 계약이다**: 닫는 중 표시 → `waitForCommit`(마지막 commit) → 다시 열 수 있는지 재확인(아니면 분리로 되돌린다) →
  * 화면 사본 마저 쓰기 → `onRefresh('keep')` + `whenIdle`(closed/archived · 잠금 해제 · 포인터 칸 비움) → 도구 회수 · 연결 종료 →
  * 관리자에서 빼고 목록 저장 → 제어 세션 승계.
+ *
+ * **기록(§06).** 목록은 제어 세션의 저장소 인스턴스로 읽고, 같은 창의 다른 탭이 쥔 대화는 "다른 창"이 아니라 "열림"으로 바꿔 보인다
+ * (잠금 주인이 동기화 인스턴스마다 달라 탭끼리도 배타다, C3). 다시 열기는 기존 경로를 그대로 쓴다(M11) — 새 탭이면 연결하기 **전에**
+ * 대화를 쥐고(`seedCaps` → `switchTo` → `replaceScreen` → 연결, 첫 session_init이 복원), 이미 연결된 빈 탭이면 목록 전환
+ * (`setSwitching` → 화면 저장 → `waitForCommit` → `switchTo` → `replaceScreen` → 세션 리셋 + 재연결). 같은 대화는 한 탭에만 연다(M12).
+ * 이름 바꾸기는 열린 대화면 **그 세션의** 저장 큐로 한다. 열린 대화 · 닫는 중 · 다른 창의 대화는 지우지 않는다.
  */
+
+/** 기록 패널의 행(`history_list.items`). `status`는 here | open | closing | other_window | stored | blocked. */
+export interface HistoryItem {
+    id: string;
+    title: string;
+    turns: number;
+    /** 마지막 갱신으로부터 지난 시간(ms) — webview가 자기 시계로 날짜를 낸다(확장 호스트와 다른 머신일 수 있다). */
+    age: number;
+    status: 'here' | 'open' | 'closing' | 'other_window' | 'stored' | 'blocked';
+    why: string;
+    running: boolean;
+    deletable: boolean;
+}
 
 import * as vscode from 'vscode';
 import { randomUUID } from 'crypto';
@@ -25,6 +44,7 @@ import { UserSkillsView } from '../skills/skill-sync';
 import { ChatPanelProvider, ChatSurface, PanelHost } from '../providers/chat-panel';
 import { ChatSession, SessionEnv, SessionEvents, TabRequests } from './chat-session';
 import { OpenTabs } from './open-tabs';
+import { SWITCHED_INTERRUPTED_REASON } from '../transcript/sdk-transcript-sync';
 import { chatTabs } from '../util/editor-target';
 
 /** 설정 패널의 면(`SettingsViewProvider`) — 제어 세션의 것만 넘긴다. */
@@ -200,6 +220,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         if (!c) return;
         await c.transcriptSync.prune();
         this.renewOthers(c);
+        this.historyChanged();
     }
 
     /** "저장된 대화 기록 모두 삭제" — 열린 대화의 디스크 기록도 지우고 세션은 메모리로 계속한다(현행). */
@@ -208,6 +229,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         if (!c) return 0;
         const n = await c.transcriptSync.deleteAll();
         this.renewOthers(c);
+        this.historyChanged();
         return n ?? 0;
     }
 
@@ -293,6 +315,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
 
     titleChanged(s: ChatSession): void {
         this.panels?.refresh(s);
+        this.historyChanged();
     }
 
     // ── 탭 요청(기록 패널 · ＋ 새 탭) ──
@@ -377,13 +400,149 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         if (picked.session && !picked.session.isDisposed()) void this.reveal(picked.session);
     }
 
-    historyRequest(_from: ChatSession): void { }
+    historyRequest(from: ChatSession): void {
+        void this.historyItems(from).then((items) => {
+            from.chatController.sendOutOfBand({ type: 'history_list' as any, payload: {
+                items, open: this.sessions.length, max: this.deps.cap,
+            } });
+        }).catch((e) => this.deps.env.log(`기록 목록을 만들지 못했다: ${e?.message || e}`));
+    }
 
-    historyOpen(_from: ChatSession, _id: string): void { }
+    /** 기록 패널을 연다(`gtas.showHistory`) — 활성 탭을 열고 그 webview에 패널을 띄운다. */
+    async showHistory(): Promise<void> {
+        const s = this.active();
+        if (!s) return;
+        await this.reveal(s);
+        s.chatController.sendOutOfBand({ type: 'history_show' as any, payload: {} });
+    }
 
-    historyRename(_from: ChatSession, _id: string, _title: string): void { }
+    historyOpen(from: ChatSession, id: string): Promise<void> {
+        return this.openConversation(id, from).then((error) => {
+            this.historyResult(from, 'open', id, error);
+            this.historyChanged();
+        });
+    }
 
-    historyDelete(_from: ChatSession, _id: string): void { }
+    /**
+     * 기록에서 대화를 연다(§06 "다시 열기").
+     * @returns 실패 사유(성공이면 '')
+     */
+    async openConversation(id: string, from?: ChatSession): Promise<string> {
+        if (!this.deps.multi) return '대화 탭 기능이 꺼져 있습니다';
+        const held = this.holderOf(id);
+        if (held) {
+            if (this.closing.has(held.key) && await this.whenClosed(held)) return this.openConversation(id, from);
+            await this.reveal(held);
+            return '';
+        }
+        const item = (await this.historyItems(from)).find((x) => x.id === id);
+        if (!item) return '기록이 없습니다';
+        if (item.status === 'other_window') return '다른 창에서 쓰고 있는 대화입니다';
+        if (item.status === 'blocked') return `이 대화는 이어갈 수 없습니다 — ${item.why}`;
+        const caps = this.sessions.find((s) => s.isConnected() && s.transcriptSync.hasServerCaps());
+        if (!caps) return '서버에 연결된 뒤에 열 수 있습니다';
+        const reuse = from && this.isPristine(from) ? from : undefined;
+        if (!reuse && !this.hasRoom()) {
+            this.notifyCap(from);
+            return `대화 탭은 ${this.deps.cap}개까지 열 수 있습니다`;
+        }
+        return reuse ? this.switchInPlace(reuse, id) : this.openInNewTab(id, caps);
+    }
+
+    /** 이 탭이 빈 새 대화인가(보낸 턴 0 · 화면 비어 있음 · 실행·복원·전환 중 아님) — 기록에서 연 대화를 이 자리에 쓴다. */
+    private isPristine(s: ChatSession): boolean {
+        return !s.isDisposed() && !this.closing.has(s.key) && s.transcriptSync.turnsSent() === 0 && !s.isRunning()
+            && !s.transcriptSync.isRestoring() && !s.chatController.isSwitching() && s.chatController.isEmptyScreen()
+            && !s.transcriptSync.activeConversationId();
+    }
+
+    /** 새 탭 — 연결하기 **전에** 대화를 쥔다(재시작 후 이어가기와 같은 길). 첫 session_init이 복원을 올린다. */
+    private async openInNewTab(id: string, capsFrom: ChatSession): Promise<string> {
+        const s = this.create();
+        s.transcriptSync.seedCaps(capsFrom.transcriptSync.serverCaps());
+        let r: Awaited<ReturnType<ChatSession['transcriptSync']['switchTo']>>;
+        try {
+            r = await s.transcriptSync.switchTo(id);
+        } catch (e: any) {
+            r = { error: e?.message || String(e) };
+        }
+        if ('error' in r) {
+            this.discard(s);
+            return `대화를 열지 못했습니다 — ${r.error}`;
+        }
+        this.loadScreen(s, r.screen, r.title);
+        s.start();
+        this.connectSession(s);
+        await this.reveal(s);
+        this.evaluateAll();
+        return '';
+    }
+
+    /** 이미 연결된 빈 탭 — 기존 목록 전환 그대로(Phase 4). 다음 session_init이 차단을 풀고 복원을 올린다. */
+    private async switchInPlace(s: ChatSession, id: string): Promise<string> {
+        const fresh = s.isDormant();
+        s.chatController.setSwitching(true);
+        await s.screenPersister.flush();
+        await s.transcriptSync.waitForCommit(3000);
+        if (fresh) {
+            const c = this.sessions.find((x) => x.transcriptSync.hasServerCaps());
+            if (c) s.transcriptSync.seedCaps(c.transcriptSync.serverCaps());
+        }
+        const r = await s.transcriptSync.switchTo(id);
+        if ('error' in r) {
+            s.chatController.setSwitching(false);
+            return `대화를 열지 못했습니다 — ${r.error}`;
+        }
+        this.loadScreen(s, r.screen, r.title);
+        await this.reveal(s);
+        if (fresh) {
+            this.connectSession(s);
+        } else {
+            s.wsClient.sendSessionReset();
+            s.wsClient.manualReconnect();
+        }
+        return '';
+    }
+
+    private loadScreen(s: ChatSession, screen: unknown, title?: string): void {
+        try {
+            s.chatController.replaceScreen(screen, SWITCHED_INTERRUPTED_REASON);
+        } catch (e: any) {
+            this.deps.env.log(`[탭 ${s.seq}] 기록 — 화면 사본을 되살리지 못했다(빈 화면으로): ${e?.message || e}`);
+            s.chatController.replaceScreen(null, '');
+        }
+        s.setTitle(title || '');
+    }
+
+    /** 연결하지 않은 채 만든 세션을 버린다(기록에서 열기 실패). */
+    private discard(s: ChatSession): void {
+        s.dispose();
+        this.sessions = this.sessions.filter((x) => x !== s);
+        this.deps.openTabs.remove(s.key);
+        this.updatePrefixes();
+    }
+
+    historyRename(from: ChatSession, id: string, title: string): Promise<void> {
+        const owner = this.holderOf(id) || this.control();
+        if (!owner) return Promise.resolve();
+        return owner.transcriptSync.renameConversation(id, title).then((r) => {
+            if (r.title && this.holderOf(id) === owner) owner.setTitle(r.title);
+            this.historyResult(from, 'rename', id, r.error || '');
+            this.historyChanged();
+        });
+    }
+
+    historyDelete(from: ChatSession, id: string): Promise<void> {
+        return (async () => {
+            const holder = this.holderOf(id);
+            const error = holder === from ? '탭을 닫은 뒤 지울 수 있습니다'
+                : holder ? '열려 있는 대화는 지울 수 없습니다 — 그 탭을 닫은 뒤 지울 수 있습니다'
+                : this.closingConversations().has(id) ? '기록에 보관하는 중입니다 — 끝난 뒤 지울 수 있습니다'
+                : (await this.control()?.transcriptSync.deleteConversation(id))?.error || '';
+            this.historyResult(from, 'delete', id, error);
+            this.historyChanged();
+        })();
+    }
 
     // ── 패널 ──
 
@@ -586,8 +745,49 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         }
     }
 
-    /** 기록 패널에 "목록이 바뀌었다"를 알린다(다음 단계에서 채운다). */
-    private historyChanged(): void { }
+    /** 기록 패널에 "목록이 바뀌었다"를 알린다 — 패널이 열려 있으면 webview가 다시 요청한다. 대화가 아니다(버퍼 밖). */
+    historyChanged(): void {
+        for (const s of this.sessions) {
+            if (s.chatController.hasReadyWebview()) s.chatController.sendOutOfBand({ type: 'history_changed' as any, payload: {} });
+        }
+    }
+
+    /** 대화를 쥐고 있는 세션(없으면 undefined). */
+    private holderOf(id: string): ChatSession | undefined {
+        return this.sessions.find((s) => s.transcriptSync.activeConversationId() === id);
+    }
+
+    /** 기록 목록을 조립한다 — `from` 탭이 보는 관점(지금 탭의 대화는 "이 탭"). */
+    async historyItems(from?: ChatSession): Promise<HistoryItem[]> {
+        const c = this.control();
+        if (!c) return [];
+        const list = await c.transcriptSync.listConversations();
+        const closing = this.closingConversations();
+        const now = Date.now();
+        return list.map((it): HistoryItem => {
+            const holder = this.holderOf(it.id);
+            const status: HistoryItem['status'] = closing.has(it.id) ? 'closing'
+                : holder && holder === from ? 'here'
+                : holder ? 'open'
+                : it.heldByOther ? 'other_window'
+                : it.resumable ? 'stored' : 'blocked';
+            const why = status === 'here' ? '이 탭의 대화입니다'
+                : status === 'open' ? '이 창의 다른 탭에서 열려 있습니다'
+                : status === 'closing' ? '기록에 보관하는 중입니다'
+                : status === 'other_window' ? '다른 창에서 쓰고 있습니다'
+                : status === 'blocked' ? it.why : '';
+            return {
+                id: it.id, title: holder && holder.conversationTitle() ? holder.conversationTitle() : it.title,
+                turns: it.turns, age: Math.max(0, now - it.updatedAt), status, why,
+                running: !!holder && holder.isRunning(),
+                deletable: status === 'stored' || status === 'blocked',
+            };
+        });
+    }
+
+    private historyResult(to: ChatSession | undefined, op: string, id: string, error = ''): void {
+        to?.chatController.sendOutOfBand({ type: 'history_result' as any, payload: { op, id, ok: !error, error } });
+    }
 
     // ── 내부 ──
 

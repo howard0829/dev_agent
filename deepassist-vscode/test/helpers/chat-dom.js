@@ -92,6 +92,7 @@ function loadChat(opts = {}) {
         };
     }
     window.GtasDiff = { render: () => '' };
+    window.eval(fs.readFileSync(path.join(CHAT, 'history.js'), 'utf8'));
 
     if (!window.CSS || typeof window.CSS.escape !== 'function') {
         window.CSS = Object.assign(window.CSS || {}, {

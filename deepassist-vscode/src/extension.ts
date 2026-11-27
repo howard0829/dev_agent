@@ -36,6 +36,24 @@ import { SessionManager } from './session/session-manager';
 import { OpenTabs } from './session/open-tabs';
 import { hasChatTab } from './util/editor-target';
 
+/**
+ * 보존 기본값(multi-session-tabs.html M14) — 기록에서 다시 여는 기능의 전제다. 다중 탭이 켜져 있으면 보존 30일 · 새로고침(새 대화)은
+ * 이전 대화를 기록에 남긴다(Claude Code의 기본 정책: cleanupPeriodDays 30 · /clear는 이전 세션을 남긴다). 꺼져 있으면 종전 값(3일 ·
+ * 즉시 삭제)이다. **사용자가 직접 정한 값은 그대로다**(어느 범위든 값이 있으면 그 값). `package.json`의 default는 켠 쪽의 값이다.
+ */
+const TRANSCRIPT_DEFAULTS: Record<string, { multi: unknown; single: unknown }> = {
+    retentionDays: { multi: 30, single: 3 },
+    onRefresh: { multi: 'keep', single: 'delete' },
+};
+
+function transcriptSetting<T>(key: 'retentionDays' | 'onRefresh', multi: boolean = MULTI_TAB_ENABLED): T {
+    const c = vscode.workspace.getConfiguration('gtas.transcript');
+    const i = c.inspect<T>(key);
+    const explicit = !!i && (i.globalValue !== undefined || i.workspaceValue !== undefined || i.workspaceFolderValue !== undefined);
+    const d = TRANSCRIPT_DEFAULTS[key];
+    return explicit ? c.get<T>(key) as T : (multi ? d.multi : d.single) as T;
+}
+
 /** 확장 종료 시 화면 사본 저장·잠금 해제(Phase 3) — 모든 세션을 병렬로. `deactivate`가 기다린다. */
 let shutdownTranscript: (() => Promise<void>) | undefined;
 
@@ -100,13 +118,12 @@ export async function activate(context: vscode.ExtensionContext) {
     await migrateLegacySettings(context, logger);
     await migrateToProviderScopedSettings(context, logger);
 
-    const refreshPolicy = (): 'keep' | 'delete' => vscode.workspace.getConfiguration('gtas.transcript')
-        .get<string>('onRefresh', 'delete') === 'keep' ? 'keep' : 'delete';
+    const refreshPolicy = (): 'keep' | 'delete' => transcriptSetting<string>('onRefresh') === 'keep' ? 'keep' : 'delete';
     const transcriptSettings = () => {
         const c = vscode.workspace.getConfiguration('gtas.transcript');
         return {
             enabled: c.get<boolean>('enabled', true) !== false,
-            retentionDays: Math.max(0, Number(c.get<number>('retentionDays', 3)) || 0),
+            retentionDays: Math.max(0, Number(transcriptSetting<number>('retentionDays')) || 0),
             maxTotalMb: Math.max(0, Number(c.get<number>('maxTotalMb', 500)) || 0),
             autoContinue: c.get<boolean>('autoContinue', true) !== false,
         };
@@ -115,7 +132,7 @@ export async function activate(context: vscode.ExtensionContext) {
     const pastedStorage = context.globalStorageUri.fsPath;
     void (async () => {
         try {
-            const days = Math.max(0, Number(vscode.workspace.getConfiguration('gtas.transcript').get<number>('retentionDays', 3)) || 0);
+            const days = Math.max(0, Number(transcriptSetting<number>('retentionDays')) || 0);
             const removed = await prunePastedImages(pastedStorage, days);
             if (removed > 0) logger.log(`붙여넣은 이미지 정리 — 보존 기간(${days}일)이 지난 ${removed}개를 지웠다`);
         } catch (e) {
@@ -323,6 +340,10 @@ export async function activate(context: vscode.ExtensionContext) {
         vscode.commands.registerCommand('gtas.newChatTab', () => {
             if (!MULTI_TAB_ENABLED) return manager.reveal();
             manager.newTab(manager.active());
+        }),
+        vscode.commands.registerCommand('gtas.showHistory', () => {
+            if (!MULTI_TAB_ENABLED) return manager.reveal();
+            return manager.showHistory();
         }),
         vscode.commands.registerCommand('gtas.showOpenChats', () => {
             if (manager.count() <= 1) return manager.reveal();

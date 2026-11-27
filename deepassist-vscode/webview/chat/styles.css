@@ -1401,6 +1401,67 @@ body {
 }
 @keyframes agSpin { to { transform: rotate(360deg); } }
 
+/* 기록 패널(multi-session-tabs.html §04 B) — 헤더 아래에 펼친다. 제목은 길고 공백이 없을 수 있다(말줄임). */
+.history-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 60vh;
+    margin: 0 8px 6px;
+    padding: 6px 8px;
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 4px;
+    background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+    font-size: 12px;
+    min-height: 0;
+}
+.history-panel[hidden] { display: none; }
+.hist-head { display: flex; align-items: center; gap: 6px; }
+.hist-heading { font-weight: 600; flex: none; }
+.hist-search {
+    flex: 1; min-width: 0;
+    background: var(--vscode-input-background); color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, transparent); border-radius: 3px; padding: 2px 6px;
+}
+.hist-filters { display: flex; gap: 4px; flex-wrap: wrap; }
+.hist-filter {
+    background: transparent; color: var(--vscode-foreground);
+    border: 1px solid var(--vscode-panel-border); border-radius: 10px; padding: 0 8px; font-size: 11px;
+}
+.hist-filter.active { background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+.hist-list { overflow-y: auto; min-height: 0; flex: 1; }
+.hist-group { margin-top: 6px; opacity: 0.7; font-size: 11px; }
+.hist-row { display: flex; align-items: flex-start; gap: 4px; border-radius: 3px; }
+.hist-row:hover { background: var(--vscode-list-hoverBackground); }
+.hist-main {
+    flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+    background: transparent; border: none; color: var(--vscode-foreground); text-align: left; padding: 3px 4px; cursor: pointer;
+}
+.hist-title { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hist-meta { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; opacity: 0.8; font-size: 11px; }
+.hist-why { opacity: 0.75; font-size: 11px; overflow-wrap: anywhere; }
+.hist-badge {
+    padding: 0 5px; border-radius: 8px; font-size: 10px;
+    background: var(--vscode-badge-background); color: var(--vscode-badge-foreground);
+}
+.hist-badge.running { background: var(--vscode-progressBar-background, var(--vscode-badge-background)); }
+.hist-badge.blocked, .hist-badge.other_window { opacity: 0.75; }
+.hist-actions { flex: none; display: flex; gap: 2px; padding-top: 2px; }
+.hist-delete[aria-disabled="true"] { opacity: 0.4; }
+.hist-rename-input {
+    flex: 1; min-width: 0; margin: 2px 4px;
+    background: var(--vscode-input-background); color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-focusBorder); border-radius: 3px; padding: 2px 6px;
+}
+.hist-confirm {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 4px 4px; padding: 4px 6px;
+    border: 1px solid var(--vscode-inputValidation-warningBorder, var(--vscode-focusBorder)); border-radius: 3px;
+}
+.hist-confirm-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.hist-empty { padding: 8px 4px; opacity: 0.7; }
+.hist-note { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
+.hist-note[hidden] { display: none; }
+
 /* 대화 탭 안내(multi-session-tabs.html §04 C) — 상한에 걸려 새 탭을 열지 않았다. 대화에 남지 않는다. */
 .tab-notice {
     display: flex;

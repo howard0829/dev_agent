@@ -105,7 +105,7 @@ const OUT_OF_BAND_TYPES = new Set([
     'prompt_history',   // 입력창 ↑↓ 기록 — ready 때 따로 보낸다
     'tab_info',         // 탭 키 · 상한 안내
     'tab_notice',       // 상한에 걸려 새 탭을 열지 않았다는 안내(입력창 위 한 줄, 대화에 남기지 않는다)
-    'history_list', 'history_result', 'history_changed',   // 기록 패널
+    'history_list', 'history_result', 'history_changed', 'history_show',   // 기록 패널
 ]);
 /** 타임라인에 남는 렌더를 만드는 메시지. */
 const TIMELINE_TYPES = new Set([
