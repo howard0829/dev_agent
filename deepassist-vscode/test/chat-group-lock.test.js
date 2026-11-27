@@ -331,8 +331,60 @@ test('교체된 옛 패널의 dispose는 무시한다 — 새 패널이 그룹�
     env.active = g1;
     p2.becameActive();
     await lock.whenIdle();
-    assert.deepStrictEqual(env.calls.filter((x) => x.command === LOCK).map((x) => x.activeCol), [2, 2, 1],
-        '새 패널은 새 수명이라 같은 그룹을 한 번 더 잠근다 — 추적이 끊겼다면 마지막 1이 없다');
+    assert.deepStrictEqual(env.calls.filter((x) => x.command === LOCK).map((x) => x.activeCol), [2, 1],
+        '그룹 단위(M17): 채팅 탭이 남아 있는 그룹은 다시 잠그지 않는다 — 추적이 끊겼다면 마지막 1이 없다');
+});
+
+// ── 그룹 단위(multi-session-tabs.html M17 · §10 #18) ──
+// 음성 대조: 종전 구현(패널 하나 추적)에서는 아래 둘째 테스트가 "해제 보류" 뒤 마지막 탭을 닫아도 풀지 않아 실패한다.
+
+test('같은 그룹에 채팅 탭이 둘이면 하나를 닫아도 그룹은 잠긴 채다', async () => {
+    const { stub, env, group, removeTab, panel, lock, commands } = setup();
+    const c1 = chat(), c2 = chat();
+    const g = group(file(stub, 'c.ts'), c1, c2);
+    env.active = g;
+    const p1 = panel(), p2 = panel();
+    lock.attach(p1); lock.attach(p2);
+    await lock.whenIdle();
+    assert.deepStrictEqual(commands(), ['lockEditorGroup'], '한 그룹은 한 번만 잠근다');
+    removeTab(g, c2);
+    p2.disposed();
+    await lock.whenIdle();
+    assert.deepStrictEqual(commands(), ['lockEditorGroup'], '다른 채팅 탭이 남았으면 풀지 않는다');
+    assert.ok(!env.logs.some((m) => m.includes('해제 보류')), '남은 채팅 탭을 "목록이 따라잡지 않음"으로 오판하면 안 된다');
+});
+
+test('그룹의 마지막 채팅 탭이 떠나면 푼다 — 앞서 다른 채팅 탭을 닫았어도', async () => {
+    const { stub, env, group, removeTab, panel, lock, commands } = setup();
+    const c1 = chat(), c2 = chat();
+    const g = group(file(stub, 'c.ts'), c1, c2);
+    env.active = g;
+    const p1 = panel(), p2 = panel();
+    lock.attach(p1); lock.attach(p2);
+    await lock.whenIdle();
+    removeTab(g, c2); p2.disposed();
+    await lock.whenIdle();
+    removeTab(g, c1); p1.disposed();
+    await lock.whenIdle();
+    assert.deepStrictEqual(commands(), ['lockEditorGroup', 'unlockEditorGroup']);
+    assert.strictEqual(String(env.calls[1].args[0]), '/w/c.ts', '남은 파일의 URI로 푼다(포커스 무변경)');
+});
+
+test('채팅 탭 하나를 다른 그룹으로 옮겨도 옛 그룹에 채팅 탭이 남으면 옛 그룹은 잠긴 채다', async () => {
+    const { stub, env, group, removeTab, fire, panel, lock, commands } = setup();
+    const g1 = group(file(stub, 'a.ts'));
+    const c1 = chat(), c2 = chat();
+    const g2 = group(file(stub, 'c.ts'), c1, c2);
+    env.active = g2;
+    const p1 = panel(), p2 = panel();
+    lock.attach(p1); lock.attach(p2);
+    await lock.whenIdle();
+    removeTab(g2, c2);
+    c2.group = g1; g1.tabs.push(c2); g1.activeIndex = g1.tabs.length - 1;
+    env.active = g1;
+    fire();
+    await lock.whenIdle();
+    assert.deepStrictEqual(commands(), ['lockEditorGroup', 'lockEditorGroup'], '옛 그룹은 풀지 않고 새 그룹을 잠근다');
 });
 
 test('명령이 실패해도 예외가 새지 않고 로그에 남는다', async () => {

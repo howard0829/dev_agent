@@ -79,6 +79,7 @@ export interface ImageAttach {
  */
 export interface TabHost {
     newTab(): void;
+    showOpenChats(): void;
     historyRequest(): void;
     historyOpen(id: string): void;
     historyRename(id: string, title: string): void;
@@ -86,7 +87,7 @@ export interface TabHost {
 }
 
 /** 대화 탭 메시지 가운데 webview가 보내는 것 — 와이어가 아니다(서버로 가지 않는다). */
-const TAB_REQUEST_TYPES = new Set(['new_tab', 'history_request', 'history_open', 'history_rename', 'history_delete']);
+const TAB_REQUEST_TYPES = new Set(['new_tab', 'show_open_chats', 'history_request', 'history_open', 'history_rename', 'history_delete']);
 
 export class ChatController {
     /** live 대상 — `webview_ready`를 보낸 webview만 든다. */
@@ -561,6 +562,11 @@ export class ChatController {
         this._broadcast({ type: 'tab_info' as any, payload: { ...this.tabInfo } });
     }
 
+    /** 대화 전환 중인가(전환 · 보관한 새로고침 · 기록에서 열기 — 다음 session_init이 푼다). */
+    isSwitching(): boolean {
+        return this.switching;
+    }
+
     /** 열린 webview가 있는가(ready 기준). */
     hasReadyWebview(): boolean {
         return this.ready.size > 0;
@@ -783,6 +789,7 @@ export class ChatController {
         const id = typeof msg.id === 'string' ? msg.id : '';
         switch (msg.type) {
             case 'new_tab': host.newTab(); break;
+            case 'show_open_chats': host.showOpenChats(); break;
             case 'history_request': host.historyRequest(); break;
             case 'history_open': if (id) host.historyOpen(id); break;
             case 'history_rename': if (id) host.historyRename(id, typeof msg.title === 'string' ? msg.title : ''); break;

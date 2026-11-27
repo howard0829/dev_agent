@@ -98,6 +98,18 @@
         "title": "DeepAssist: Open Chat in Editor",
         "category": "DeepAssist",
         "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "gtas.newChatTab",
+        "title": "DeepAssist: 새 대화 탭"
+      },
+      {
+        "command": "gtas.showOpenChats",
+        "title": "DeepAssist: 열린 대화"
+      },
+      {
+        "command": "gtas.showHistory",
+        "title": "DeepAssist: 대화 기록"
       }
     ],
     "menus": {
@@ -105,6 +117,18 @@
         {
           "command": "gtas.showConversations",
           "when": "gtas.conversationListEnabled"
+        },
+        {
+          "command": "gtas.newChatTab",
+          "when": "gtas.multiTabEnabled"
+        },
+        {
+          "command": "gtas.showOpenChats",
+          "when": "gtas.multiTabEnabled"
+        },
+        {
+          "command": "gtas.showHistory",
+          "when": "gtas.multiTabEnabled"
         }
       ],
       "explorer/context": [

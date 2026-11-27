@@ -80,6 +80,11 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
         return this.panels.has(surface.key);
     }
 
+    /** 이 세션의 패널을 만들고 있는가(넘겨받지 못한 탭을 닫는 중 등). */
+    isOpening(surface: ChatSurface): boolean {
+        return this.opening.has(surface.key);
+    }
+
     /** 패널 수. */
     count(): number {
         return this.panels.size;

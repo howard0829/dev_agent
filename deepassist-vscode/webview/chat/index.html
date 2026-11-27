@@ -16,6 +16,9 @@
                 <span class="status-text" id="status-text">연결 끊김</span>
             </button>
             <div class="header-actions">
+                <!-- ＋ 새 탭 · 기록 — 기본 숨김. 확장이 features.MULTI_TAB_ENABLED일 때만 hidden을 뺀다(chat-panel.tabButtons, multi-session-tabs.html M16). -->
+                <button class="icon-btn text-btn" id="new-tab-btn" hidden title="새 탭 — 빈 대화를 새 탭에서 엽니다">＋ 새 탭</button>
+                <button class="icon-btn text-btn" id="history-btn" hidden title="기록 — 보관된 대화를 다시 열거나 이름을 바꾸거나 지웁니다">기록</button>
                 <!-- 대화 목록 — 기본 숨김. 확장이 features.CONVERSATION_LIST_ENABLED일 때만 hidden을 뺀다(chat-panel._getHtml). -->
                 <button class="icon-btn" id="conversations-btn" hidden title="대화 목록 — 저장된 대화를 골라 이어가기">🗂</button>
                 <button class="icon-btn" id="reset-chat-btn" title="새로고침 — 대화 내용 삭제 + 서버 세션 리셋 + 재연결">🔄</button>
@@ -57,6 +60,15 @@
     </div>
 
     <div class="composer">
+        <!-- 대화 탭 안내(상한 등) — 대화에 남기지 않는 한 줄(multi-session-tabs.html §04 C). -->
+        <div class="tab-notice" id="tab-notice" role="status" hidden>
+            <div class="tab-notice-text">
+                <span id="tab-notice-title"></span>
+                <span class="tab-notice-detail" id="tab-notice-detail"></span>
+            </div>
+            <button type="button" class="tab-notice-btn" id="tab-notice-open">열린 대화 보기</button>
+            <button type="button" class="icon-btn tab-notice-x" id="tab-notice-x" title="닫기" aria-label="닫기">×</button>
+        </div>
         <div class="continue-offer" id="continue-offer" hidden>
             <div class="continue-offer-text">
                 <span>⏸ 연결이 끊겨 중단된 작업이 있습니다.</span>

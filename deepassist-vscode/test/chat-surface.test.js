@@ -203,3 +203,89 @@ test('연달아 불려도 패널은 하나만 만든다', async () => {
     assert.strictEqual(log.created.length, 1, '첫 호출이 탭을 닫는 동안 들어온 reveal이 탭을 더 만들었다');
     assert.deepStrictEqual(groups.map((g) => g.tabs.length), [0], '복원된 탭이 남으면 안 된다');
 });
+
+// ── 대화 탭이 여럿일 때(multi-session-tabs.html §07 · M18) ──
+
+/** 세션 여럿 — 패널 provider는 세션 키로 패널을 든다. */
+function loadMulti(n = 2) {
+    const base = loadPanel({ multi: true });
+    const surfaces = Array.from({ length: n }, (_, i) => ({
+        key: `k${i + 1}`, chatController: { attach: () => ({ dispose() {} }) },
+        displayTitle: () => `대화 ${i + 1}`, isRunning: () => false,
+    }));
+    const closed = [];
+    base.host.surfaceForRestored = (key, hasPanel) => {
+        const byKey = surfaces.find((s) => s.key === key);
+        if (byKey) return byKey;
+        const free = surfaces.filter((s) => !hasPanel(s));
+        return free.length === 1 ? free[0] : undefined;
+    };
+    base.host.surfacesWithoutPanel = () => surfaces.filter((s) => !base.real.hasPanel(s));
+    base.host.onClosed = (s) => closed.push(s.key);
+    const restored = (label = 'DeepAssist Chat') => {
+        const p = { disposed: false, title: label, webview: { html: '', options: {}, asWebviewUri: (u) => u, cspSource: 'csp',
+            postMessage() {}, onDidReceiveMessage: () => ({ dispose() {} }) },
+        reveal() {}, onDidChangeViewState: () => ({ dispose() {} }),
+        onDidDispose: (fn) => { (p.fns = p.fns || []).push(fn); return { dispose() {} }; },
+        dispose() { p.disposed = true; (p.fns || []).forEach((f) => f()); } };
+        return p;
+    };
+    return { ...base, surfaces, closed, restored };
+}
+
+test('탭마다 패널이 하나 — 두 세션은 패널을 둘 만들고, 새 탭은 채팅 탭이 있는 그룹에 연다(M18)', async () => {
+    const { real, log, groups, surfaces } = loadMulti(2);
+    groups.push({ viewColumn: 1, tabs: [fileTab('a.ts')] });
+    await real.reveal(surfaces[0]);
+    groups.push({ viewColumn: 2, tabs: [chatTab()] });
+    await real.reveal(surfaces[1]);
+    assert.strictEqual(log.created.length, 2);
+    assert.strictEqual(log.created[1].showOptions.viewColumn, 2, '두 번째 탭은 첫 채팅 탭의 그룹에 연다');
+    await real.reveal(surfaces[0]);
+    assert.strictEqual(log.created.length, 2, '같은 세션은 패널을 다시 만들지 않는다');
+});
+
+test('복원된 탭은 탭 키로 세션과 짝짓고, 그 세션에 이미 패널이 있으면 늦게 온 탭을 닫는다', async () => {
+    const { real, surfaces, restored } = loadMulti(2);
+    const p1 = restored();
+    await real.deserializeWebviewPanel(p1, { tabKey: 'k2' });
+    assert.strictEqual(real.panelOf(surfaces[1]), p1, '키가 맞는 세션에 붙는다');
+    assert.strictEqual(p1.title, '대화 2', '탭 제목은 대화 제목이다');
+    const late = restored();
+    await real.deserializeWebviewPanel(late, { tabKey: 'k2' });
+    assert.strictEqual(late.disposed, true, '겹친 탭은 닫는다');
+    assert.strictEqual(real.panelOf(surfaces[1]), p1);
+});
+
+test('키 없는 탭(v1.3.x에서 올라온 탭)은 패널 없는 세션이 하나뿐일 때만 붙이고 아니면 닫는다', async () => {
+    const two = loadMulti(2);
+    const orphan = two.restored();
+    await two.real.deserializeWebviewPanel(orphan, {});
+    assert.strictEqual(orphan.disposed, true, '패널 없는 세션이 둘이면 어느 것인지 모른다 — 닫는다');
+    const one = loadMulti(2);
+    await one.real.deserializeWebviewPanel(one.restored(), { tabKey: 'k1' });
+    const v13 = one.restored();
+    await one.real.deserializeWebviewPanel(v13, { mode: 'agent' });
+    assert.strictEqual(one.real.panelOf(one.surfaces[1]), v13, '남은 하나에 붙인다');
+});
+
+test('넘겨받지 못한 탭이 여럿이면 제목이 그 세션과 같은 탭 하나만 닫고 그 자리에 만든다(§07 ②)', async () => {
+    const { real, log, groups, surfaces } = loadMulti(2);
+    groups.push({ viewColumn: 1, tabs: [{ label: '대화 1', input: { viewType: 'mainThreadWebview-gtas.chatPanel' } }] });
+    groups.push({ viewColumn: 2, tabs: [{ label: '대화 2', input: { viewType: 'mainThreadWebview-gtas.chatPanel' } }] });
+    await real.reveal(surfaces[1]);
+    assert.deepStrictEqual(log.closedTabs, ['대화 2']);
+    assert.strictEqual(log.created[0].showOptions.viewColumn, 2, '그 탭의 자리에 만든다');
+    assert.deepStrictEqual(groups[0].tabs.map((t) => t.label), ['대화 1'], '다른 세션의 탭은 건드리지 않는다');
+});
+
+test('사용자가 탭을 닫으면 관리자에게 알린다 — 세션은 관리자가 정한다', async () => {
+    const { real, log, surfaces, closed } = loadMulti(2);
+    await real.reveal(surfaces[0]);
+    const panel = real.panelOf(surfaces[0]);
+    panel.close();
+    assert.deepStrictEqual(closed, ['k1']);
+    assert.strictEqual(real.hasPanel(surfaces[0]), false);
+    await real.reveal(surfaces[0]);
+    assert.strictEqual(log.created.length, 2, '다시 열면 패널을 새로 만든다(리플레이가 화면을 되살린다)');
+});

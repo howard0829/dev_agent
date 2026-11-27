@@ -7,6 +7,15 @@
  *   세션의 연결과 저장소 인스턴스를 쓴다. 설정 패널은 `session_init`마다 직접 입력한 모델 칸을 서버 기본값으로 되돌리므로, 다른 세션의
  *   `session_init`은 프로바이더 메타가 마지막으로 적용한 것과 다를 때만 넘긴다(§10 #13). 업데이트 알림은 어느 세션의 것이든 받는다.
  * - 자동 재연결 정지 안내는 관리자가 **한 번** 띄우고 "재연결"은 멈춘 세션 전부에 건다(§10 #31).
+ *
+ * **탭과 세션의 수명(§05).** 휴면 → 열림 → 분리(탭을 닫았다, 세션은 산다) → 닫는 중 → 끝(기록에만 남는다).
+ * 분리된 세션은 아래가 모두 참일 때만 끝낸다(`endBlocker`) — 판정 시점은 탭 닫힘 · 턴 종료(컨트롤러가 `agent_complete`를 처리한 뒤) ·
+ * 복원 종료 · 자동 재연결 정지 · 세션 수 변화 · 제어 세션의 서버 능력 확인이다.
+ *   ① 탭이 없다 ② 실행 중이 아니다 ③ 복원·전환 중이 아니다 ④ 보낸 턴이 없거나 기록에서 다시 열 수 있다(서버 능력은 제어 세션에게
+ *   묻는다 — 휴면 세션은 스스로는 모른다. 모르면 판정을 미룬다) ⑤ 살아 있는 세션이 둘 이상이다(마지막 세션은 남긴다, M4 ①).
+ * 끝내는 절차의 **순서가 계약이다**: 닫는 중 표시 → `waitForCommit`(마지막 commit) → 다시 열 수 있는지 재확인(아니면 분리로 되돌린다) →
+ * 화면 사본 마저 쓰기 → `onRefresh('keep')` + `whenIdle`(closed/archived · 잠금 해제 · 포인터 칸 비움) → 도구 회수 · 연결 종료 →
+ * 관리자에서 빼고 목록 저장 → 제어 세션 승계.
  */
 
 import * as vscode from 'vscode';
@@ -16,6 +25,7 @@ import { UserSkillsView } from '../skills/skill-sync';
 import { ChatPanelProvider, ChatSurface, PanelHost } from '../providers/chat-panel';
 import { ChatSession, SessionEnv, SessionEvents, TabRequests } from './chat-session';
 import { OpenTabs } from './open-tabs';
+import { chatTabs } from '../util/editor-target';
 
 /** 설정 패널의 면(`SettingsViewProvider`) — 제어 세션의 것만 넘긴다. */
 export interface SettingsSink {
@@ -53,6 +63,12 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
     /** 세션마다 마지막 session_init — 제어 세션이 바뀌면 설정 패널을 새 제어 세션의 것으로 다시 맞춘다. */
     private lastInit: Map<string, any> = new Map();
     private haltNoticeOpen = false;
+    /** 탭을 닫았지만 살아 있는 세션(분리). */
+    private detached: Set<string> = new Set();
+    /** 끝내는 절차를 도는 세션 — 그 대화를 여는 요청은 끝나기를 기다린다. */
+    private closing: Map<string, Promise<boolean>> = new Map();
+    /** 진행 중인 "끝낼 수 있는가" 판정 — 세션마다 한 줄로 세운다(겹친 계기가 판정을 둘로 가르지 않게). */
+    private evaluations: Map<string, Promise<void>> = new Map();
     /** 연결해도 되는가 — 신원을 정한 뒤에 연다(소켓 헤더는 열 때 한 번 정해진다). 그 전에 열린 탭은 이때 붙인다. */
     private connectAllowed = false;
 
@@ -212,6 +228,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
             try { this.deps.settings.setSkillsFromServer(payload || {}); }
             catch (e) { this.deps.env.log(`설정 패널 스킬 반영 실패: ${e instanceof Error ? e.message : String(e)}`); }
             this.applyProviders(payload, true);
+            this.evaluateAll();
         } else {
             this.applyProviders(payload, false);
         }
@@ -228,8 +245,13 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         this.deps.settings.setProvidersFromServer(providers, cfg.default_provider);
     }
 
-    turnEnded(_s: ChatSession): void {
+    turnEnded(s: ChatSession): void {
         void this.deps.updateNotifier.notifyTurnIdle();
+        void this.evaluate(s);
+    }
+
+    restoringChanged(s: ChatSession, on: boolean): void {
+        if (!on) void this.evaluate(s);
     }
 
     runningChanged(s: ChatSession): void {
@@ -240,7 +262,8 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         void this.panels?.reveal(s, { preserveFocus: true });
     }
 
-    reconnectHalted(_s: ChatSession): void {
+    reconnectHalted(s: ChatSession): void {
+        void this.evaluate(s);
         if (this.haltNoticeOpen) return;
         this.haltNoticeOpen = true;
         void vscode.window.showWarningMessage(
@@ -272,9 +295,87 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         this.panels?.refresh(s);
     }
 
-    // ── 탭 요청(기록 패널 · ＋ 새 탭) — 다음 단계에서 채운다 ──
+    // ── 탭 요청(기록 패널 · ＋ 새 탭) ──
 
-    newTab(_from: ChatSession): void { }
+    /** ＋ 새 탭 — 상한을 넘으면 열지 않고 안내한다(§04 C). 빈 대화로 연결해 연다. */
+    newTab(from?: ChatSession): ChatSession | undefined {
+        if (!this.deps.multi) return undefined;
+        if (!this.hasRoom()) {
+            this.notifyCap(from);
+            return undefined;
+        }
+        const s = this.create();
+        s.start();
+        this.connectSession(s);
+        void this.reveal(s);
+        this.evaluateAll();
+        return s;
+    }
+
+    /** 새 세션을 만들 자리가 있는가 — 상한은 열린 탭이 아니라 살아 있는 세션 수다(M3). */
+    hasRoom(): boolean {
+        return this.sessions.length < this.deps.cap;
+    }
+
+    /** 상한 안내 — 그 탭의 입력창 위에 한 줄(대화에 남기지 않는다). 탭이 없으면 알림으로. */
+    notifyCap(from?: ChatSession): void {
+        const target = from && this.panels?.hasPanel(from) ? from : this.active();
+        const text = `대화 탭은 ${this.deps.cap}개까지 열 수 있습니다.`;
+        if (target && this.panels?.hasPanel(target) && target.chatController.hasReadyWebview()) {
+            target.chatController.sendOutOfBand({ type: 'tab_notice' as any, payload: { kind: 'cap', cap: this.deps.cap, text } });
+            void this.reveal(target);
+            return;
+        }
+        void vscode.window.showInformationMessage(`DeepAssist: ${text} 쓰지 않는 탭을 닫으면 새 탭을 열 수 있습니다.`, '열린 대화 보기')
+            .then((c) => { if (c) void this.showOpenChats(); });
+    }
+
+    /**
+     * 열린 대화 고르기(§04 D) — 탭을 닫았지만 아직 일하는 대화도 보이고, 고르면 탭이 다시 열린다. 다시 열 수 없어 남은 분리 세션은
+     * "끝내기"로 확인을 거쳐 버릴 수 있다.
+     */
+    async showOpenChats(_from?: ChatSession): Promise<void> {
+        type Pick = vscode.QuickPickItem & { session?: ChatSession; fresh?: boolean };
+        const endBtn = { iconPath: new vscode.ThemeIcon('close'), tooltip: '이 대화 끝내기' };
+        const build = (): Pick[] => [
+            ...this.sessions.map((s): Pick => {
+                const tabOpen = !!this.panels?.hasPanel(s);
+                const state = this.closing.has(s.key) ? '닫는 중'
+                    : s.isRunning() ? (tabOpen ? '실행 중' : '탭 닫힘 · 실행 중')
+                    : !tabOpen ? '탭 닫힘'
+                    : s.transcriptSync.turnsSent() === 0 && s.chatController.isEmptyScreen() ? '비어 있음' : '';
+                return {
+                    label: `${s.isRunning() ? '$(sync~spin) ' : ''}${s.displayTitle(60)}`,
+                    description: state,
+                    buttons: !tabOpen && !s.isRunning() && !this.closing.has(s.key) && this.sessions.length > 1 ? [endBtn] : [],
+                    session: s,
+                };
+            }),
+            ...(this.hasRoom() ? [{ label: '$(add) 새 탭', fresh: true } as Pick] : []),
+        ];
+        const qp = vscode.window.createQuickPick<Pick>();
+        qp.title = `열린 DeepAssist 대화 — ${this.sessions.length}/${this.deps.cap}`;
+        qp.placeholder = '대화를 고르면 그 탭으로 갑니다';
+        qp.items = build();
+        qp.onDidTriggerItemButton(async (e) => {
+            const s = e.item.session;
+            if (!s) return;
+            const ok = await vscode.window.showWarningMessage(
+                `"${s.displayTitle(60)}" 대화를 끝낼까요? 이 대화는 기록에서 다시 열 수 없습니다 — 맥락을 잃습니다.`, { modal: true }, '끝내기');
+            if (ok !== '끝내기') return;
+            await this.end(s, { force: true });
+            qp.items = build();
+        });
+        const picked = await new Promise<Pick | undefined>((resolve) => {
+            qp.onDidAccept(() => resolve(qp.selectedItems[0]));
+            qp.onDidHide(() => resolve(undefined));
+            qp.show();
+        });
+        qp.dispose();
+        if (!picked) return;
+        if (picked.fresh) { this.newTab(this.active()); return; }
+        if (picked.session && !picked.session.isDisposed()) void this.reveal(picked.session);
+    }
 
     historyRequest(_from: ChatSession): void { }
 
@@ -286,10 +387,13 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
 
     // ── 패널 ──
 
-    /** 이 세션의 채팅을 연다. 세션을 고르지 않으면 활성 세션. */
-    reveal(s?: ChatSession, opts: { preserveFocus?: boolean } = {}): Promise<void> {
+    /** 이 세션의 채팅을 연다. 세션을 고르지 않으면 활성 세션. 끝내는 중인 세션은 끝나기를 기다린다(끝났으면 열지 않는다). */
+    async reveal(s?: ChatSession, opts: { preserveFocus?: boolean } = {}): Promise<void> {
         const target = s || this.active();
-        if (!target || !this.panels) return Promise.resolve();
+        if (!target || !this.panels) return;
+        const closing = this.closing.get(target.key);
+        if (closing && await closing) return;
+        if (target.isDisposed()) return;
         return this.panels.reveal(target, opts);
     }
 
@@ -313,10 +417,177 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
     onOpened(surface: ChatSurface): void {
         this.onFocused(surface);
         const s = this.byKey(surface.key);
-        if (s && s !== this.control()) this.connectSession(s);
+        if (!s) return;
+        if (this.detached.delete(s.key)) this.deps.openTabs.setDetached(s.key, false);
+        if (s !== this.control()) this.connectSession(s);
     }
 
-    onClosed(_surface: ChatSurface): void { }
+    /** 탭을 닫았다 — 분리. 곧바로 "끝낼 수 있는가"를 본다. 다중 탭이 꺼져 있으면 종전대로(세션 유지). */
+    onClosed(surface: ChatSurface): void {
+        if (!this.deps.multi) return;
+        const s = this.byKey(surface.key);
+        if (!s || s.isDisposed()) return;
+        this.detached.add(s.key);
+        this.deps.openTabs.setDetached(s.key, true);
+        this.focusOrder = this.focusOrder.filter((k) => k !== s.key);
+        void this.evaluate(s);
+    }
+
+    /**
+     * 탭이 없는 세션을 분리로 본다 — 복원된 탭은 처음 보일 때만 패널로 넘어오므로, 보지 않고 닫은 탭의 세션은 `onClosed`를 받지 못한다.
+     * 넘겨받지 못한 채팅 탭이 하나도 남지 않았을 때만 판단한다(남아 있으면 어느 세션의 탭인지 모른다). 탭 목록이 바뀔 때와 기동 직후에 부른다.
+     */
+    reconcileOrphans(): void {
+        if (!this.deps.multi || !this.panels) return;
+        if (chatTabs().length > this.panels.count()) return;
+        for (const s of this.sessions) {
+            if (this.panels.hasPanel(s) || this.panels.isOpening(s) || this.detached.has(s.key) || this.closing.has(s.key)) continue;
+            this.onClosed(s);
+        }
+    }
+
+    // ── 끝내기(§05) ──
+
+    isDetached(s: ChatSession): boolean {
+        return this.detached.has(s.key);
+    }
+
+    isClosing(s: ChatSession): boolean {
+        return this.closing.has(s.key);
+    }
+
+    /** 끝내는 중인 대화 — 그 대화 id(기록 패널이 "닫는 중"으로 보인다). */
+    closingConversations(): Set<string> {
+        const ids = new Set<string>();
+        for (const k of this.closing.keys()) {
+            const id = this.byKey(k)?.transcriptSync.activeConversationId();
+            if (id) ids.add(id);
+        }
+        return ids;
+    }
+
+    /** 진행 중인 판정과 끝내는 절차가 끝나기를 기다린다. 끝났으면 true. */
+    async whenClosed(s: ChatSession): Promise<boolean> {
+        await this.evaluations.get(s.key);
+        const p = this.closing.get(s.key);
+        return p ? p : s.isDisposed();
+    }
+
+    /** 분리된 세션 모두를 다시 본다(세션 수 변화 · 제어 세션의 서버 능력 확인). */
+    private evaluateAll(): void {
+        for (const s of this.sessions) if (this.detached.has(s.key)) void this.evaluate(s);
+    }
+
+    /** 분리된 세션을 끝낼 수 있으면 끝낸다. 판정은 세션마다 한 줄이다. */
+    private evaluate(s: ChatSession): Promise<void> {
+        if (!this.deps.multi || !this.detached.has(s.key)) return Promise.resolve();
+        const prev = this.evaluations.get(s.key) || Promise.resolve();
+        const p: Promise<void> = prev.then(() => this.evaluateNow(s)).catch((e) => {
+            this.deps.env.log(`[탭 ${s.seq}] 대화를 끝낼 수 있는지 판정하다 실패 — 분리 상태로 둔다: ${e?.stack || e}`);
+        }).finally(() => { if (this.evaluations.get(s.key) === p) this.evaluations.delete(s.key); });
+        this.evaluations.set(s.key, p);
+        return p;
+    }
+
+    private async evaluateNow(s: ChatSession): Promise<void> {
+        if (!this.deps.multi || !this.detached.has(s.key) || this.closing.has(s.key) || s.isDisposed()) return;
+        const why = await this.endBlocker(s);
+        if (why) {
+            this.deps.env.log(`[탭 ${s.seq}] 탭을 닫았지만 대화를 끝내지 않는다 — ${why}`);
+            return;
+        }
+        await this.end(s);
+    }
+
+    /** 끝낼 수 없는 이유(없으면 ''). */
+    private async endBlocker(s: ChatSession): Promise<string> {
+        if (this.panels?.hasPanel(s)) return '탭이 열려 있다';
+        if (s.isRunning()) return '실행 중이다(끝나면 다시 본다)';
+        if (s.transcriptSync.isRestoring() || s.chatController.isSwitching()) return '복원·전환 중이다';
+        if (this.aliveCount() < 2) return '마지막 남은 대화다(설정 패널·업데이트 알림이 연결 하나를 쓴다)';
+        if (s.transcriptSync.turnsSent() === 0) return '';
+        return this.reopenBlocked(s);
+    }
+
+    /** 기록에서 다시 열 수 없는 이유(없으면 '') — 서버 능력은 그 세션이 모르면 제어 세션의 것을 본다. */
+    private async reopenBlocked(s: ChatSession): Promise<string> {
+        if (!this.deps.env.transcriptSettings().enabled) return '세션 기록 보존이 꺼져 있어 다시 열 수 없다';
+        const c = this.control();
+        const judge = s.transcriptSync.hasServerCaps() ? s : c && c.transcriptSync.hasServerCaps() ? c : undefined;
+        if (!judge) return '서버 능력을 아직 모른다(제어 세션의 session_init 뒤에 다시 본다)';
+        await s.transcriptSync.whenIdle();
+        const id = s.transcriptSync.activeConversationId();
+        if (!id) return '이 PC에 저장된 대화가 없어 다시 열 수 없다';
+        const why = await judge.transcriptSync.reopenBlockedReason(id);
+        return why ? `다시 열 수 없다 — ${why}` : '';
+    }
+
+    /** 끝내는 중이 아닌 살아 있는 세션 수. */
+    private aliveCount(): number {
+        return this.sessions.filter((x) => !this.closing.has(x.key) && !x.isDisposed()).length;
+    }
+
+    /**
+     * 끝내는 절차(§05). `force`는 열린 대화 고르기의 "끝내기"(사용자가 확인했다) — 다시 열 수 있는지 보지 않는다.
+     * @returns 끝냈으면 true(분리로 되돌렸으면 false)
+     */
+    end(s: ChatSession, opts: { force?: boolean } = {}): Promise<boolean> {
+        const pending = this.closing.get(s.key);
+        if (pending) return pending;
+        if (s.isDisposed()) return Promise.resolve(true);
+        if (this.aliveCount() < 2) return Promise.resolve(false);
+        const p = this.runEnd(s, !!opts.force).finally(() => this.closing.delete(s.key));
+        this.closing.set(s.key, p);
+        return p;
+    }
+
+    private async runEnd(s: ChatSession, force: boolean): Promise<boolean> {
+        const log = (m: string) => this.deps.env.log(`[탭 ${s.seq}] ${m}`);
+        this.historyChanged();
+        if (!s.isDormant()) await s.transcriptSync.waitForCommit(3000);
+        if (!force && s.transcriptSync.turnsSent() > 0) {
+            const why = await this.reopenBlocked(s);
+            if (why || this.panels?.hasPanel(s) || s.isRunning()) {
+                log(`대화를 끝내지 않고 분리 상태로 둔다 — ${why || '그 사이 탭이 열렸거나 턴이 시작됐다'}`);
+                this.historyChanged();
+                return false;
+            }
+        }
+        const archived = s.transcriptSync.turnsSent() > 0 && !!s.transcriptSync.activeConversationId();
+        await s.screenPersister.dispose();
+        s.transcriptSync.onRefresh('keep');
+        await s.transcriptSync.whenIdle();
+        const wasControl = s === this.control();
+        s.dispose();
+        this.panels?.close(s);
+        this.sessions = this.sessions.filter((x) => x !== s);
+        this.detached.delete(s.key);
+        this.focusOrder = this.focusOrder.filter((k) => k !== s.key);
+        this.lastInit.delete(s.key);
+        this.deps.openTabs.remove(s.key);
+        this.updatePrefixes();
+        log(`대화를 끝냈다${archived ? ' — 기록에 보관' : ''}`);
+        if (archived) vscode.window.setStatusBarMessage('DeepAssist: 대화를 기록에 보관했습니다 — 기록에서 다시 열 수 있습니다', 5000);
+        if (wasControl) this.resyncControl();
+        this.historyChanged();
+        return true;
+    }
+
+    /** 제어 세션이 바뀌었다 — 설정 패널을 새 제어 세션의 연결·스킬 상태로 다시 맞춘다. */
+    private resyncControl(): void {
+        const c = this.control();
+        if (!c) return;
+        this.deps.settings.setSkillsConnection(c.isConnected());
+        try { this.deps.settings.setUserSkills(c.skillsState.view()); } catch { }
+        const init = this.lastInit.get(c.key);
+        if (init) {
+            try { this.deps.settings.setSkillsFromServer(init || {}); } catch { }
+            this.applyProviders(init, false);
+        }
+    }
+
+    /** 기록 패널에 "목록이 바뀌었다"를 알린다(다음 단계에서 채운다). */
+    private historyChanged(): void { }
 
     // ── 내부 ──
 

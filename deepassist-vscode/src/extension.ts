@@ -166,6 +166,7 @@ export async function activate(context: vscode.ExtensionContext) {
         openSettings: () => { void vscode.commands.executeCommand('gtas.openSettingsView'); },
     });
     void vscode.commands.executeCommand('setContext', 'gtas.conversationListEnabled', CONVERSATION_LIST_ENABLED);
+    void vscode.commands.executeCommand('setContext', 'gtas.multiTabEnabled', MULTI_TAB_ENABLED);
 
     await manager.startup();
     void manager.prune();
@@ -280,6 +281,7 @@ export async function activate(context: vscode.ExtensionContext) {
             { webviewOptions: { retainContextWhenHidden: true } },
         ),
         vscode.window.registerWebviewPanelSerializer(ChatPanelProvider.viewType, chatPanelProvider),
+        vscode.window.tabGroups.onDidChangeTabs(() => manager.reconcileOrphans()),
     );
 
     const noteSkillsDir = () => {
@@ -318,6 +320,14 @@ export async function activate(context: vscode.ExtensionContext) {
             manager.active()?.chatController.focusInput();
         }),
         vscode.commands.registerCommand('gtas.openChatInEditor', () => manager.reveal()),
+        vscode.commands.registerCommand('gtas.newChatTab', () => {
+            if (!MULTI_TAB_ENABLED) return manager.reveal();
+            manager.newTab(manager.active());
+        }),
+        vscode.commands.registerCommand('gtas.showOpenChats', () => {
+            if (manager.count() <= 1) return manager.reveal();
+            return manager.showOpenChats();
+        }),
         vscode.commands.registerCommand('gtas.stop', () => manager.active()?.stop()),
         vscode.commands.registerCommand('gtas.switchApp', async () => {
             const chatController = manager.active()?.chatController;
@@ -396,6 +406,7 @@ export async function activate(context: vscode.ExtensionContext) {
         if (!hasChatTab()) void manager.reveal(undefined, { preserveFocus: true });
         void context.globalState.update(CHAT_AUTO_OPENED_FLAG, true);
     }
+    manager.reconcileOrphans();
 
     try {
         manager.setIdentity(await resolveIdentity(context, logger, wsUrl || serverUrl));

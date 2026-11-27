@@ -247,6 +247,12 @@
             case 'prompt_history':
                 applyPromptHistory(msg.payload);
                 break;
+            case 'tab_info':
+                applyTabInfo(msg.payload || {});
+                break;
+            case 'tab_notice':
+                showTabNotice(msg.payload || {});
+                break;
             case 'app_switched':
                 setActiveApp(msg.payload.app);
                 break;
@@ -2712,6 +2718,36 @@
             setChip(null);
             $('prompt-input').focus();
         }
+    });
+
+    // ── 대화 탭(설계 docs/design/multi-session-tabs.html §06 · §07) ──
+    // 탭 키는 `vscode.setState`에 넣는다 — VSCode가 창을 다시 열 때 복원한 탭을 넘겨주며(`deserializeWebviewPanel(panel, state)`)
+    // 이 값이 돌아와 확장이 그 탭을 자기 세션과 짝짓는다. 이 메시지들은 대화가 아니다(확장이 버퍼에 남기지 않는다).
+    let tabCap = 0;
+    function applyTabInfo(info) {
+        if (typeof info.key === 'string' && info.key) {
+            const s = vscode.getState() || {};
+            if (s.tabKey !== info.key) vscode.setState({ ...s, tabKey: info.key });
+        }
+        tabCap = Number(info.cap) || 0;
+        if (info.multi === true) {
+            $('reset-chat-btn').title = '새 대화 — 이 탭에서 대화를 새로 시작합니다(이전 대화는 기록에 남습니다)';
+        }
+    }
+    function showTabNotice(p) {
+        $('tab-notice-title').textContent = String(p.text || (tabCap ? `대화 탭은 ${tabCap}개까지 열 수 있습니다.` : ''));
+        $('tab-notice-detail').textContent = p.kind === 'cap'
+            ? '쓰지 않는 탭을 닫으면 새 탭을 열 수 있습니다. 닫은 대화는 기록에 남습니다.' : String(p.detail || '');
+        $('tab-notice-open').hidden = p.kind !== 'cap';
+        $('tab-notice').hidden = false;
+    }
+    $('tab-notice-x').addEventListener('click', () => { $('tab-notice').hidden = true; });
+    $('tab-notice-open').addEventListener('click', () => {
+        $('tab-notice').hidden = true;
+        vscode.postMessage({ type: 'show_open_chats' });
+    });
+    $('new-tab-btn').addEventListener('click', () => {
+        vscode.postMessage({ type: 'new_tab' });
     });
 
     // 헤더 액션

@@ -81,11 +81,14 @@ export interface SessionEvents {
     skillAction(action: string): void;
     /** 탭 제목이 바뀌었다(첫 메시지 · 새 대화 · 복원 · 이름 바꾸기). */
     titleChanged(s: ChatSession): void;
+    /** 복원 중 표시가 바뀌었다 — 끝나면 "끝낼 수 있는가"를 다시 본다(§05). */
+    restoringChanged(s: ChatSession, on: boolean): void;
 }
 
 /** webview 기록 패널·탭 버튼이 보내는 것 — 관리자가 받는다(대화 메시지가 아니다, §06). */
 export interface TabRequests {
     newTab(from: ChatSession): void;
+    showOpenChats(from: ChatSession): void;
     historyRequest(from: ChatSession): void;
     historyOpen(from: ChatSession, id: string): void;
     historyRename(from: ChatSession, id: string, title: string): void;
@@ -147,7 +150,10 @@ export class ChatSession {
             sendAck: (id, ack) => { wsClient.send('sdk_transcript_ack', id, ack as any); },
             send: (type, id, payload) => wsClient.send(type as any, id, payload),
             postToChat: (m) => this.chatController.postMessage(m as any),
-            setRestoring: (on) => this.chatController.setRestoring(on),
+            setRestoring: (on) => {
+                this.chatController.setRestoring(on);
+                this.events.restoringChanged(this, on);
+            },
             offerContinue: (offer) => this.chatController.setContinueOffer(offer),
             status: (text) => { vscode.window.setStatusBarMessage(this.statusPrefix() + text, 8000); },
             log,
@@ -194,6 +200,7 @@ export class ChatSession {
         });
         chatController.setTabHost({
             newTab: () => this.tabRequests?.newTab(this),
+            showOpenChats: () => this.tabRequests?.showOpenChats(this),
             historyRequest: () => this.tabRequests?.historyRequest(this),
             historyOpen: (id) => this.tabRequests?.historyOpen(this, id),
             historyRename: (id, t) => this.tabRequests?.historyRename(this, id, t),

@@ -23,17 +23,20 @@
  *   VSCode가 같은 번호의 그룹을 **새로 만든다**(빈 그룹이 하나 남는다 — 통합 실측에서 재현).
  *   그래서 빈 그룹은 "곧 닫힐 그룹"인지를 먼저 가린다(`willClose`).
  *
- * **정책.**
- * - 잠금: 채팅 탭이 활성 그룹의 활성 탭이 된 순간에만, 인자 없이 건다. 처음 연 패널이 포커스를
- *   가져가지 않았다면 잠그지 않는다 — 그 그룹이 활성이 아닌 동안에는 덮일 일도 없다.
- * - 한 패널 수명 동안 같은 그룹은 **한 번만** 잠근다. 사용자가 자물쇠 아이콘으로 풀었으면 존중한다.
- * - 해제: 패널을 닫을 때 · 패널이 다른 그룹으로 옮겨졌을 때 옛 그룹을. 남은 탭 중 **다른 그룹에
- *   없는 파일**의 URI로 푼다(포커스 무변경). 그런 탭이 없을 때만 포커스를 잠시 옮겨 푼다.
+ * **정책(그룹 단위 — docs/design/multi-session-tabs.html M17).** 채팅 탭은 여럿일 수 있다(대화 탭마다 하나).
+ * - 잠금: 채팅 탭이 활성 그룹의 활성 탭이 된 순간에만, 인자 없이 건다. 처음 연 패널이 포커스를 가져가지 않았다면 잠그지 않는다 —
+ *   그 그룹이 활성이 아닌 동안에는 덮일 일도 없다.
+ * - 같은 그룹은 **그 그룹에 채팅 탭이 있는 동안 한 번만** 잠근다. 사용자가 자물쇠 아이콘으로 풀었으면 존중한다.
+ * - 해제: 그 그룹의 **마지막 채팅 탭이 떠날 때**(닫힘 · 다른 그룹으로 옮김). 남은 탭 중 **다른 그룹에 없는 파일**의 URI로
+ *   푼다(포커스 무변경). 그런 탭이 없을 때만 포커스를 잠시 옮겨 푼다.
+ * - 패널을 닫았는데 같은 그룹에 **살아 있는 다른 채팅 패널**이 있으면 그 그룹은 계속 잠근다. 종전(패널 하나 추적)에는 그 경우
+ *   `settle`이 끝내 충족되지 않아 2초 뒤 "해제 보류"를 남기고 추적을 비웠고, 그 뒤 남은 채팅 탭을 다 닫아도 그룹이 잠긴 채였다(§10 #18).
  *
  * ⚠ 남은 한계: 잠금 명령은 확장 호스트→본체 왕복 사이에 사용자가 다른 그룹으로 포커스를 옮기면
  *   그 그룹에 걸린다(ms 단위 창). 그룹 id가 확장 API에 없어 명시적으로 가리킬 방법이 없다.
+ * ⚠ 탭(`vscode.Tab`)과 패널을 잇는 API가 없다 — 패널의 그룹은 `panel.viewColumn`(없으면 채팅 탭이 있는 첫 그룹)으로 어림한다.
  *
- * 설계: `docs/design/chat-surface-placement.html` §08 "그룹 잠금(D7)".
+ * 설계: `docs/design/chat-surface-placement.html` §08 "그룹 잠금(D7)" · `multi-session-tabs.html` M17.
  */
 
 import * as vscode from 'vscode';
@@ -53,13 +56,11 @@ const SETTLE_LIMIT_MS = 2000;
 type Log = (message: string) => void;
 
 export class ChatGroupLock {
-    /** 지금 추적 중인 패널. 교체된 옛 패널의 이벤트는 무시한다. */
-    private current?: vscode.WebviewPanel;
-    /** 채팅이 사는 그룹 — 닫거나 옮길 때 풀 대상. */
-    private home?: vscode.TabGroup;
-    /** 이 패널 수명 동안 잠근 그룹 — 같은 그룹을 다시 잠그지 않는다. */
-    private locked?: vscode.TabGroup;
-    private subs: vscode.Disposable[] = [];
+    /** 살아 있는 채팅 패널과 그 패널이 사는 그룹(마지막으로 본 것). */
+    private panels: Map<vscode.WebviewPanel, { home?: vscode.TabGroup; subs: vscode.Disposable[] }> = new Map();
+    /** 잠근 그룹 — 그 그룹에 채팅 탭이 있는 동안만 든다. 같은 그룹을 다시 잠그지 않는다. */
+    private locked: Set<vscode.TabGroup> = new Set();
+    private globalSubs: vscode.Disposable[] = [];
     /** 잠금·해제는 순서가 의미를 가진다(옮김 = 옛 그룹 해제 → 새 그룹 잠금) — 한 줄로 세운다. */
     private queue: Promise<void> = Promise.resolve();
 
@@ -67,15 +68,13 @@ export class ChatGroupLock {
 
     /** 패널을 넘겨받는다(새로 만든 패널 · 창 복원으로 넘겨받은 패널 모두). */
     attach(panel: vscode.WebviewPanel): void {
-        this.disposeSubs();
-        this.current = panel;
-        this.locked = undefined;
-        const tabs = vscode.window.tabGroups;
-        const check = () => this.run(() => this.observe(panel));
-        this.subs = [
+        if (this.panels.has(panel)) return;
+        this.ensureGlobalSubs();
+        const check = () => this.run(() => this.observe());
+        const entry = { home: undefined as vscode.TabGroup | undefined, subs: [] as vscode.Disposable[] };
+        this.panels.set(panel, entry);
+        entry.subs = [
             panel.onDidChangeViewState(check),
-            tabs.onDidChangeTabs(check),
-            tabs.onDidChangeTabGroups(check),
             panel.onDidDispose(() => this.run(() => this.onDisposed(panel))),
         ];
         check();
@@ -86,37 +85,47 @@ export class ChatGroupLock {
         return this.queue;
     }
 
+    private ensureGlobalSubs(): void {
+        if (this.globalSubs.length) return;
+        const tabs = vscode.window.tabGroups;
+        const check = () => { if (this.panels.size || this.locked.size) this.run(() => this.observe()); };
+        this.globalSubs = [tabs.onDidChangeTabs(check), tabs.onDidChangeTabGroups(check)];
+    }
+
     private run(fn: () => Promise<void>): void {
         this.queue = this.queue.then(fn).catch((e) => this.log(`채팅 그룹 잠금 처리 실패: ${e}`));
     }
 
-    /** 채팅의 현재 그룹을 확인하고, 활성이면 잠근다. */
-    private async observe(panel: vscode.WebviewPanel): Promise<void> {
-        if (panel !== this.current) return;
-        const group = chatGroup();
-        if (group && group !== this.home) {
-            const old = this.home;
-            this.home = group;
-            this.locked = undefined;
-            if (old) await this.unlock(old, '채팅이 다른 그룹으로 옮겨짐');
+    /** 패널들의 그룹을 갱신하고, 채팅 탭이 모두 떠난 잠긴 그룹을 풀고, 활성 그룹이 채팅이면 잠근다. */
+    private async observe(): Promise<void> {
+        const all = vscode.window.tabGroups.all;
+        for (const [panel, e] of this.panels) e.home = groupOf(panel) || e.home;
+        for (const g of Array.from(this.locked)) {
+            if (!all.includes(g)) { this.locked.delete(g); continue; }
+            if (!g.tabs.some(isChatTab)) {
+                this.locked.delete(g);
+                await this.unlock(g, '채팅이 다른 그룹으로 옮겨짐');
+            }
         }
         const active = vscode.window.tabGroups.activeTabGroup;
         if (!active || !isChatTab(active.activeTab)) return;
-        if (this.locked === active) return;
-        this.home = active;
-        this.locked = active;
+        if (this.locked.has(active)) return;
+        this.locked.add(active);
         await this.exec(LOCK);
         this.log(`채팅 그룹 잠금 — 컬럼 ${active.viewColumn}`);
     }
 
     private async onDisposed(panel: vscode.WebviewPanel): Promise<void> {
-        if (panel !== this.current) return;
-        this.disposeSubs();
-        this.current = undefined;
-        this.locked = undefined;
-        const group = this.home;
-        this.home = undefined;
-        if (group) await this.unlock(group, '채팅을 닫음');
+        const e = this.panels.get(panel);
+        if (!e) return;
+        for (const s of e.subs) s.dispose();
+        this.panels.delete(panel);
+        const group = e.home;
+        if (!group || !this.locked.has(group)) return;
+        const stillThere = Array.from(this.panels.values()).some((o) => o.home === group);
+        if (stillThere) return;
+        this.locked.delete(group);
+        await this.unlock(group, '채팅을 닫음');
     }
 
     /** 그룹의 잠금을 푼다. 그룹이 사라졌으면 잠금도 함께 사라졌으므로 할 일이 없다. */
@@ -155,15 +164,14 @@ export class ChatGroupLock {
         }
     }
 
-    private disposeSubs(): void {
-        for (const s of this.subs) s.dispose();
-        this.subs = [];
-    }
 }
 
-/** 채팅 탭이 있는 그룹(탭 목록 기준). 없으면 undefined. */
-function chatGroup(): vscode.TabGroup | undefined {
-    return vscode.window.tabGroups.all.find((g) => g.tabs.some(isChatTab));
+/** 패널이 사는 그룹 — `panel.viewColumn`의 그룹, 없으면(테스트 스텁 · 숨은 패널) 채팅 탭이 있는 첫 그룹. */
+function groupOf(panel: vscode.WebviewPanel): vscode.TabGroup | undefined {
+    const all = vscode.window.tabGroups.all;
+    const col = (panel as { viewColumn?: vscode.ViewColumn }).viewColumn;
+    const byCol = col !== undefined ? all.find((g) => g.viewColumn === col && g.tabs.some(isChatTab)) : undefined;
+    return byCol || all.find((g) => g.tabs.some(isChatTab));
 }
 
 /**
