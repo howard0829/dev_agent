@@ -2,7 +2,7 @@
  * 다중 대화 탭 0단계 실측(클라) — 실물 저장소 · 세션 기록 동기화 · 도구 실행기를 한 프로세스(= VSCode 창 하나)에 여러 벌 올린다.
  *
  * 설계 docs/design/multi-session-tabs.html §10 · §11. 지금 코드를 고치지 않고 "탭마다 한 벌"이 성립하는지, 공유하면 무엇이
- * 깨지는지를 잰다(C1 · C6 · C7은 공유했을 때의 결함을 재현하는 음성 대조다). `npm test`의 대상이 아니다(test/ 밖).
+ * 깨지는지를 잰다(C1 · C6 · C7은 공유했을 때의 결함을, C8은 지금의 `agent_complete` 처리 순서가 가진 결함을 재현하는 음성 대조다). `npm test`의 대상이 아니다(test/ 밖).
  *
  * 실행: cd deepassist-vscode && node --test ../tools/harness/multi_tab_phase0_client.test.js
  */
@@ -214,4 +214,78 @@ test('C7 도구 실행기를 공유하면 "변경 전" 기준이 섞인다 — �
     await exA.revertFile(f);
     assert.strictEqual(fs.readFileSync(f, 'utf8'), 'v0\n');
     console.log('    [정보] 반대 순서(A를 먼저 되돌림)는 B의 수정을 덮는다 — 되돌리기 취소로 복구된다. 잠금은 두지 않는다(결정).');
+});
+
+/**
+ * 탭 없는 세션 하나를 `extension.ts`의 `agent_complete` 처리 순서로 엮는다. `fixed`면 설계의 순서(표시를 내리고 턴 완료를
+ * 적은 뒤 컨트롤러에 넘긴다)다.
+ */
+function openSession(pc, fixed) {
+    const { mod: ctlMod, vscode: v } = loadTs('providers/chat-controller.ts');
+    v.workspace.workspaceFolders = [{ uri: { fsPath: '/w' } }];
+    const st = { running: false };
+    const ws = { prompts: [], sendPrompt(...a) { ws.prompts.push(a); return true; }, send() { return true; }, manualReconnect() {} };
+    let sync;
+    const ctl = new ctlMod.ChatController(ws, () => { st.running = true; }, () => {}, () => sync.onRefresh(), () => {}, () => {}, () => {});
+    sync = new syncMod.SdkTranscriptSync({
+        store: new storeMod.SdkTranscriptStore(pc.root), sendAck: () => {}, send: () => true,
+        postToChat: (m) => ctl.postMessage(m), setRestoring: () => {}, offerContinue: () => {}, log: () => {},
+        settings: () => ({ enabled: true, retentionDays: 30, maxTotalMb: 500, autoContinue: true }),
+        serverUrl: 'ws://srv/ws', workspace: () => '/w', clientVersion: '1.4.0',
+        pointer: { get: () => pc.ptr, set: (x) => { pc.ptr = x; } }, screenTurn: () => ctl.currentTurnId(),
+    });
+    ctl.setTurnCounter(sync);
+    const onAgentComplete = (msg) => {
+        if (fixed) {
+            st.running = false;
+            sync.onTurnCompleted();
+            ctl.postMessage(msg);
+        } else {
+            ctl.postMessage(msg);
+            st.running = false;
+            sync.onTurnCompleted();
+        }
+    };
+    const tab = async () => {
+        const w = { listener: null, postMessage() { return Promise.resolve(true); },
+            onDidReceiveMessage(fn) { w.listener = fn; return { dispose() {} }; } };
+        w.sub = ctl.attach(w);
+        await w.listener({ type: 'webview_ready' });
+        return w;
+    };
+    const connect = () => {
+        sync.onConnection({ connected: true }, false);
+        ctl.notifyConnection({ connected: true, hasEverConnected: true, reconnectAttempt: 0 });
+        sync.onSessionInit(CAPS);
+        ctl.postMessage({ type: 'session_init', payload: { transcript: CAPS.transcript } });
+    };
+    return { ctl, sync, ws, st, tab, connect, onAgentComplete };
+}
+
+async function deferredSteerAfterTabClosed(fixed) {
+    const pc = pcDir();
+    const s = openSession(pc, fixed);
+    s.connect();
+    const t = await s.tab();
+    await t.listener({ type: 'user_message', prompt: '첫 작업', mode: 'agent' });
+    await t.listener({ type: 'user_steer', id: 'aaaaaaaa', prompt: '보안만 봐 줘' });
+    t.sub.dispose();
+    s.ctl.postMessage({ type: 'steer_status', payload: { id: 'aaaaaaaa', state: 'rejected', reason: 'turn_ending' } });
+    s.onAgentComplete({ type: 'agent_complete', payload: { response: '끝' } });
+    await s.sync.whenIdle();
+    const meta = JSON.parse(fs.readFileSync(path.join(pc.root, s.sync.activeConversationId(), 'meta.json'), 'utf8'));
+    return { prompts: s.ws.prompts.length, running: s.st.running, turnsSent: meta.turns_sent, completedTurn: meta.completed_turn };
+}
+
+test('C8 탭을 닫은 세션에서 보류한 추가 지시를 확장이 새 턴으로 보내면 — 지금 순서로는 실행 표시가 내려가고 그 턴이 끝난 것으로 적힌다', async () => {
+    const now = await deferredSteerAfterTabClosed(false);
+    assert.strictEqual(now.prompts, 2, '확장이 보류분을 새 턴으로 보냈다(열린 탭 없음)');
+    assert.strictEqual(now.turnsSent, 2);
+    assert.strictEqual(now.running, false, '지금 순서: 둘째 턴이 도는데 실행 표시는 내려가 있다');
+    assert.strictEqual(now.completedTurn, 2, '지금 순서: 아직 끝나지 않은 둘째 턴이 "끝난 턴"으로 적힌다');
+
+    const fix = await deferredSteerAfterTabClosed(true);
+    assert.strictEqual(fix.prompts, 2);
+    assert.strictEqual(fix.running, true, '설계의 순서: 둘째 턴이 도는 동안 실행 표시가 켜져 있다');
+    assert.strictEqual(fix.completedTurn, 1, '설계의 순서: 끝난 턴은 첫째 턴이다');
 });

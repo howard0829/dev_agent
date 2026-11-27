@@ -160,13 +160,13 @@
 <div class="wrap">
 
   <header class="masthead">
-    <span class="kick">Feature Design · Draft · 초판 2026-11-26 · 구현 전</span>
+    <span class="kick">Feature Design · Draft · 초판 2026-11-26 · 개정 1 (2026-11-27 · 최종 검토 — 코드 대조) · 구현 전</span>
     <h1>다중 대화 탭 — VSCode 안에서 DeepAssist 대화를 여러 개 열어 동시에 쓴다</h1>
     <p class="lede">지금 확장은 창 하나에 대화 하나만 연다. 이 설계는 채팅 탭마다 독립된 대화를 두어 동시에 일하게 하고, 대화를 PC에 보관해 탭을 닫은 뒤에도 <strong>기록</strong>에서 다시 열거나 지울 수 있게 한다. 서버와 와이어 프로토콜은 고치지 않는다.</p>
     <div class="meta">
       <span class="tag"><b>범위</b> · 클라(<code>deepassist-vscode/</code>)만. 서버 무변경</span>
       <span class="tag"><b>대조 기준</b> · <code>main</code> 0d263aa · 클라 v1.3.0 · SDK 0.2.174 / CLI 2.1.310</span>
-      <span class="tag"><b>0단계 실측</b> · 서버 35/35 · 클라 7/7 (§11)</span>
+      <span class="tag"><b>0단계 실측</b> · 서버 35/35 · 클라 8/8 (§11)</span>
       <span class="tag"><b>롤백</b> · 코드 플래그 <code>MULTI_TAB_ENABLED</code></span>
       <span class="tag"><b>목표 버전</b> · v1.4.0</span>
     </div>
@@ -229,7 +229,7 @@
         <tr><td class="k"><code>ChatPanelProvider.panel</code></td><td><code>reveal()</code>은 패널이 있으면 앞으로 가져오기만 한다. 복원된 채팅 탭이 남아 있으면 닫고 다시 만든다(E18)</td></tr>
         <tr><td class="k"><code>WSClient</code> · <code>ChatController</code></td><td>연결 하나, 대화 사본(<code>TranscriptBuffer</code>) 하나. 클래스 자체는 인스턴스 단위라 여러 벌 만들 수 있다</td></tr>
         <tr><td class="k"><code>SdkTranscriptSync</code> · <code>ScreenPersister</code></td><td>활성 대화 하나(<code>conv</code>). 워크스페이스 포인터 <code>gtas.transcript.activeConversation</code>이 값 하나다</td></tr>
-        <tr><td class="k"><code>ToolExecutor</code></td><td>끊김 때 <code>cancelAll()</code>이 실행 중인 도구를 전부 끊는다. "변경 전" 캐시가 파일 경로 단위다</td></tr>
+        <tr><td class="k"><code>ToolExecutor</code></td><td>끊김 때 <code>cancelAll()</code>이 실행 중인 도구 가운데 중단할 수 있는 것(Bash · Glob · Grep · WebSearch · WebFetch)을 전부 끊는다. "변경 전" 캐시가 파일 경로 단위다</td></tr>
         <tr><td class="k"><code>GtasStatusBar.isRunning()</code></td><td>자동 이어가기 판정(<code>onConnection</code>) · 새로고침 정책 · 업데이트 리로드 미루기가 이 값 하나를 본다</td></tr>
         <tr><td class="k"><code>ChatGroupLock</code></td><td>패널 하나를 추적한다. 그룹에 채팅 탭이 하나라는 전제로 해제를 판단한다</td></tr>
         <tr><td class="k">지역 변수 <code>currentImageSupport</code> · <code>serverProviders</code></td><td>연결 단위 값인데 <code>activate()</code>의 변수다</td></tr>
@@ -250,18 +250,18 @@
         <tr><td class="k">M3</td><td>상한 10 = 살아 있는 세션 수. 상수 <code>MAX_CHAT_SESSIONS</code> 한 곳</td><td>열린 탭만 세면 "탭은 닫았지만 일하는 대화"가 상한 밖에서 쌓인다. 실행 중 턴마다 서버에 CLI 프로세스가 하나 뜨므로 이 값이 한 사람이 만드는 부하의 상한이다</td></tr>
         <tr><td class="k">M4</td><td>탭을 닫으면: 실행 중이면 턴이 끝난 뒤, 아니면 곧바로 대화를 보관하고 세션을 끝낸다. <b>단 ① 마지막 남은 세션 ② 기록에서 다시 열 수 없는 대화는 현행대로 세션을 유지한다</b></td><td>①: 설정 패널(연결 테스트·프로바이더 목록)·업데이트 알림·스킬 상태가 연결 하나를 필요로 한다. 탭을 하나만 쓰는 사용자는 지금과 똑같이 닫았다 열어도 대화가 그대로다. ②: 기록 보존이 꺼졌거나 복원 불가 표시가 붙은 대화를 끝내면 영영 잃는다. <b>기각:</b> 닫는 순간 턴 중지. VSCode는 webview 탭이 닫히기 전에 확인할 방법을 주지 않아 실수로 닫으면 작업을 잃는다</td></tr>
         <tr><td class="k">M5</td><td>재시작으로 끊긴 턴은 자동으로 이어가지 않는다</td><td>현행 D17 ① 유지(사용자 결정 ②). 코드 변경 없음</td></tr>
-        <tr><td class="k">M6</td><td>기록은 채팅 webview 안의 패널이다. 삭제만 있고 보관함은 없다. 열려 있는 대화는 지울 수 없다</td><td>검색·필터·행 안 편집·확인 줄이 필요해 QuickPick으로는 부족하다. 기존 QuickPick 목록(<code>gtas.showConversations</code>)은 꺼진 채 둔다. 열린 대화를 지우면 그 탭의 저장이 조용히 멈춘다(§11 C5)</td></tr>
-        <tr><td class="k">M7</td><td>단축키를 기여하지 않는다</td><td>사용자 결정 ④. 명령은 팔레트에 등록하되 <code>keybindings</code>는 두지 않는다</td></tr>
+        <tr><td class="k">M6</td><td>기록은 채팅 webview 안의 패널이다. 삭제만 있고 보관함은 없다. 열려 있는 대화는 지울 수 없다</td><td>검색·필터·행 안 편집·확인 줄이 필요해 QuickPick으로는 부족하다. 기존 QuickPick 목록(<code>gtas.showConversations</code>)은 꺼진 채 둔다. 열린 대화를 지우면 그 탭의 저장이 조용히 멈춘다(§11 C5). 예외는 기존 명령 "모두 삭제"와 보존 정리다 — 지금처럼 열린 대화의 디스크 기록도 지우되, 지운 직후 세션에 알린다(§06)</td></tr>
+        <tr><td class="k">M7</td><td>새 단축키를 기여하지 않는다</td><td>사용자 결정 ④. 새 명령은 팔레트에만 등록한다. 지금 있는 <code>ctrl+shift+g</code>(<code>gtas.sendPrompt</code> — 채팅 열기)는 그대로 둔다</td></tr>
         <tr><td class="k">M8</td><td>워크스페이스 포인터를 탭별 칸으로 나눈다(<code>gtas.chat.openTabs</code>)</td><td><code>SdkTranscriptSync</code>는 포인터를 <code>deps.pointer</code>로 주입받는다. 탭마다 자기 칸을 넘기면 그 클래스를 고치지 않고 탭마다 되찾는다(§11 C2). 공유하면 둘째 탭의 대화가 재시작 때 돌아오지 않는다(C1)</td></tr>
         <tr><td class="k">M9</td><td>도구 실행기 · 실행 중 표시 · 이미지 광고 · 내 스킬 동기화는 세션 단위</td><td>공유 실행기는 한 탭의 끊김이 다른 탭의 Bash를 죽이고(C6), 되돌리기 기준이 섞인다(C7)</td></tr>
         <tr><td class="k">M10</td><td>제어 세션을 둔다: 가장 오래 살아 있는 세션. 설정 패널·업데이트 알림·스킬 패널은 이 세션의 연결만 본다</td><td>설정 패널은 <code>session_init</code>마다 직접 입력한 모델 칸을 서버 기본값으로 되돌린다. 모든 탭의 <code>session_init</code>을 넘기면 새 탭을 열 때마다 되돌아간다(§10 #13)</td></tr>
-        <tr><td class="k">M11</td><td>기록에서 열기는 기존 전환 경로를 그대로 쓴다: <code>switchTo</code> → <code>replaceScreen</code> → 세션 리셋 + 재연결 → Phase 2 복원</td><td>서버 계약을 늘리지 않는다. 새 세션은 첫 <code>session_init</code> 전에는 서버의 복원 지원 여부를 몰라 <code>switchTo</code>가 거절한다(C4). 그래서 순서는 연결 → <code>session_init</code> → 전환이다</td></tr>
+        <tr><td class="k">M11</td><td>기록에서 열기는 기존 경로를 그대로 쓴다. 새 탭에는 재시작 후 이어가기와 같은 길(연결 <b>전에</b> 대화를 쥐고 첫 <code>session_init</code>이 복원), 이미 연결된 빈 탭에는 기존 목록 전환(<code>switchTo</code> → <code>replaceScreen</code> → 세션 리셋 + 재연결)</td><td>서버 계약을 늘리지 않는다. 새 세션은 서버의 복원 지원 여부를 모르면 <code>switchTo</code>가 거절한다(C4). 그래서 제어 세션이 받은 값을 먼저 넣는다(<code>seedCaps</code>). <b>기각:</b> 새 탭을 먼저 연결하고 <code>session_init</code> 뒤에 전환하기 — <code>ChatController</code>는 <code>session_init</code>마다 전환 중 표시를 내리므로 전송을 막을 틈이 생기고, 재연결이 한 번 더 든다</td></tr>
         <tr><td class="k">M12</td><td>같은 대화는 한 탭에만 연다. 이미 열려 있으면 그 탭으로 간다</td><td>두 연결이 같은 세션 id를 복원하면 서버가 앞 연결을 4409로 닫는다(§11 P4). 디스크 잠금도 탭끼리 배타다(C3)</td></tr>
         <tr><td class="k">M13</td><td>다른 창이 쓰는 대화는 열지 않고 "다른 창에서 쓰는 중"을 보인다</td><td>현행 유지. Claude Code의 "Open here anyway"는 잠금 강제 이전 경로가 필요해 후속으로 둔다</td></tr>
         <tr><td class="k">M14</td><td>기본값 2건 변경: 보존 3일 → 30일, 새 대화(새로고침)의 이전 대화 삭제 → 보관</td><td>Claude Code 기본 정책(<code>cleanupPeriodDays</code> 30 · <code>/clear</code>는 이전 세션을 남긴다). 기록에서 다시 여는 기능의 전제다. 설정을 직접 바꾼 사용자의 값은 그대로다. 총량 상한 500MB는 유지</td></tr>
         <tr><td class="k">M15</td><td>재시작 때 제어 세션만 곧바로 연결하고 나머지는 휴면이다. 탭이 처음 보일 때 연결한다</td><td>기동 때 연결 10개와 복원 10건(각 최대 32MB)이 한꺼번에 서버로 가는 것을 피한다. VSCode도 가려진 webview 탭은 처음 보일 때 넘겨준다</td></tr>
         <tr><td class="k">M16</td><td>코드 플래그 <code>features.MULTI_TAB_ENABLED</code>. 꺼져 있으면 상한 1 · ＋와 기록 버튼 숨김 · 탭 닫기 현행</td><td>1단계(리팩터)를 플래그를 끈 채 내보내 동작 변화가 없음을 먼저 확인한다. 문제가 생기면 값 하나로 되돌린다. 켰다가 끈 버전은 <code>openTabs</code>의 첫 항목만 되살리고 나머지 대화는 기록에 남긴다(지우지 않는다)</td></tr>
-        <tr><td class="k">M17</td><td>채팅 그룹 잠금을 패널 단위에서 그룹 단위로 바꾼다: 채팅 탭이 하나라도 있는 그룹은 잠그고, 마지막 채팅 탭이 떠날 때 푼다</td><td>지금 해제 판단은 "그룹에 채팅 탭이 없어질 때까지" 기다린다. 같은 그룹에 다른 채팅 탭이 남으면 2초를 기다린 뒤 "해제 보류"를 남긴다(§10 #18)</td></tr>
+        <tr><td class="k">M17</td><td>채팅 그룹 잠금을 패널 단위에서 그룹 단위로 바꾼다: 채팅 탭이 하나라도 있는 그룹은 잠그고, 마지막 채팅 탭이 떠날 때 푼다</td><td>지금은 마지막에 붙인 패널 하나만 추적하고, 해제 판단은 "그룹에 채팅 탭이 없어질 때까지" 기다린다. 같은 그룹에 다른 채팅 탭이 남으면 2초 뒤 "해제 보류"를 남기고 추적을 비워, 그 뒤로는 잠금이 풀리지 않는다(§10 #18)</td></tr>
         <tr><td class="k">M18</td><td>새 탭은 지금 채팅 탭이 있는 그룹에 연다</td><td>채팅 탭이 한 그룹에 모이면 잠금과 <code>fileColumn()</code>의 채팅 컬럼 회피가 지금 규칙대로 동작한다. 사용자가 탭을 다른 그룹으로 끌어 옮기는 것은 막지 않는다</td></tr>
       </tbody>
     </table></div>
@@ -380,7 +380,7 @@
     <p>아래가 모두 참일 때만 끝낸다. 판정 시점은 탭 닫힘 · <code>agent_complete</code> 처리 뒤 · 복원 종료 · 자동 재연결 정지 · 세션 수 변화다.</p>
     <ul class="plain">
       <li>탭이 없다.</li>
-      <li>실행 중이 아니다. <code>agent_complete</code> 직후에는 컨트롤러가 보류한 추가 지시를 새 턴으로 직접 보낼 수 있다(<code>_settleDeferredSteers</code> — 열린 탭이 없으면 확장이 보낸다). 그래서 컨트롤러가 그 메시지를 다 처리한 <strong>뒤에</strong> 실행 표시를 다시 본다.</li>
+      <li>실행 중이 아니다. <code>agent_complete</code>를 받은 컨트롤러는 보류한 추가 지시를 새 턴으로 직접 보낼 수 있다(<code>_settleDeferredSteers</code> — 열린 탭이 없으면 확장이 보낸다). 지금 <code>extension.ts</code>의 순서(컨트롤러에 넘김 → 실행 표시 내림 → <code>onTurnCompleted</code>)로는 이때 새 턴이 도는데 표시가 내려가고, 끝나지 않은 그 턴이 "끝난 턴"으로 적힌다(§11 C8 — v1.3.0에도 있는 결함이고, 탭을 닫은 세션이 늘면 자주 밟는다). <code>ChatSession</code>은 <strong>표시를 내리고 <code>onTurnCompleted</code>를 부른 뒤에</strong> 컨트롤러에 넘긴다. 판정은 그다음에 한다.</li>
       <li>복원 중·전환 중이 아니다.</li>
       <li>보낸 턴이 없거나, <strong>기록에서 다시 열 수 있다</strong>: 기록 보존이 켜져 있고 · 서버가 복원을 지원하고 · 대화가 저장돼 있고 · 복원 불가 표시가 없다. 기록 목록이 "이어갈 수 있음"을 정하는 식(<code>blockedReason</code>)을 그대로 쓴다 — 새 메서드 <code>reopenBlockedReason(id)</code>. 서버의 복원 지원 여부는 <code>session_init</code>을 받은 세션만 알기 때문에 <strong>제어 세션에게 묻는다</strong>(휴면 세션은 한 번도 연결하지 않아 스스로는 모른다). 제어 세션이 아직 <code>session_init</code>을 받지 못했으면 판정을 미룬다.</li>
       <li>살아 있는 세션이 둘 이상이다(마지막 세션은 남긴다 — M4 ①).</li>
@@ -394,7 +394,7 @@
       <li><b>다시 열 수 있는지 한 번 더 본다.</b><span class="sub">commit이 "복원 불가"를 알렸거나 메인 기록이 한 바이트도 저장되지 않았으면 여기서 멈추고 분리 상태로 되돌린다. 끝내 버리면 다시 열 수 없는 대화가 기록에 남는다.</span></li>
       <li><b><code>screenPersister.dispose()</code></b><span class="sub">화면 사본 저장은 스로틀이라 마지막 판을 마저 쓴다.</span></li>
       <li><b><code>transcriptSync.onRefresh('keep')</code> → <code>whenIdle()</code></b><span class="sub">대화를 <code>closed</code>/<code>archived</code>로 적고 잠금을 풀고 이 탭의 포인터 칸을 비운다(§11 C4). 기존 "보관한 새로고침"과 같은 길이다.</span></li>
-      <li><b>세션의 종료 표시 → <code>toolExecutor.cancelAll()</code> → <code>wsClient.disconnect()</code> → 타이머·스킬 동기화 정리</b><span class="sub"><code>WSClient</code>에는 등록한 핸들러를 떼는 API가 없다. 세션이 종료 표시를 먼저 세우고 그 뒤의 통지를 무시한다 — 안 그러면 닫힘 통지가 버퍼와 meta에 "끊김으로 중단"을 적는다. 서버는 연결이 끝나면 자기 쪽 기록과 스킬 사본을 회수한다(P3).</span></li>
+      <li><b><code>toolExecutor.cancelAll()</code> → <code>wsClient.dispose()</code> → 타이머·스킬 동기화 정리</b><span class="sub"><code>disconnect()</code>는 연결 통지를 내지 않는다(소켓을 먼저 비워 <code>onclose</code>가 걸러진다) — 버퍼와 meta에 "끊김" 표시가 남지 않는다. 다만 그것만으로는 모자란다: 자동 재연결 정지 안내의 "재연결" 버튼이 닫은 뒤에도 <code>manualReconnect()</code>로 소켓을 되살릴 수 있다. 그래서 <code>WSClient</code>에 <code>dispose()</code>를 더한다 — <code>disconnect()</code>에 더해 그 뒤의 연결 시도를 무시한다. 서버는 연결이 끝나면 자기 쪽 기록과 스킬 사본을 회수한다(P3).</span></li>
       <li><b>관리자에서 빼고 <code>openTabs</code>를 저장한다.</b><span class="sub">상태바와 열려 있는 기록 패널을 갱신한다. 제어 세션이었으면 다음으로 오래된 세션이 물려받는다.</span></li>
     </ol>
   </section>
@@ -408,9 +408,9 @@
     <ol class="steps">
       <li><b>이 창의 세션이 그 대화를 쥐고 있으면 그 탭으로 간다.</b><span class="sub">분리 세션이면 탭을 다시 만든다. 닫는 중이면 끝나기를 기다린다. 여기서 끝.</span></li>
       <li><b>대상 세션을 정한다.</b><span class="sub">지금 탭이 빈 새 대화(보낸 턴 0 · 화면 비어 있음)면 그 세션. 아니면 상한을 확인하고 새 세션과 탭을 만든다.</span></li>
-      <li><b><code>setSwitching(true)</code>를 동기로 세운다.</b><span class="sub">전환이 끝날 때까지 그 탭의 전송을 막는다(기존 D15).</span></li>
-      <li><b>대상 세션의 첫 <code>session_init</code>을 기다린다.</b><span class="sub">그 전에는 <code>switchTo</code>가 "서버가 복원을 지원하지 않습니다"로 거절한다(C4). 이미 받았으면 건너뛴다.</span></li>
-      <li><b><code>switchTo(id)</code> → <code>replaceScreen(screen)</code> → <code>sendSessionReset()</code> + <code>manualReconnect()</code></b><span class="sub">기존 대화 목록 전환과 같은 호출 순서다. 다음 <code>session_init</code>이 복원을 올린다. 끝나지 않은 턴이 있으면 이어가기 <b>제안</b>이 뜬다(자동 아님 — 목록에서 고른 대화).</span></li>
+      <li><b>새 세션이면 — 연결하기 전에 대화를 쥔다.</b><span class="sub">제어 세션이 받은 서버 능력을 넣고(<code>seedCaps</code>) → <code>switchTo(id)</code> → <code>replaceScreen(screen)</code> → 연결. 첫 <code>session_init</code>이 복원을 올린다. 재시작 후 이어가기(<code>adopt</code>)와 같은 길이라 복원 중 표시가 <code>session_init</code>을 webview에 넘기기 전에 서고, 그 전에는 탭이 전송을 받지 않는다(<code>session_ready</code>). 연결된 세션이 하나도 없으면 열지 않고 "서버에 연결된 뒤에 열 수 있습니다"를 보인다.</span></li>
+      <li><b>이미 연결된 빈 탭이면 — 기존 목록 전환 그대로.</b><span class="sub"><code>setSwitching(true)</code>(동기) → 화면 저장 <code>flush</code> → <code>waitForCommit</code> → <code>switchTo(id)</code> → <code>replaceScreen(screen)</code> → <code>sendSessionReset()</code> + <code>manualReconnect()</code>. 다음 <code>session_init</code>이 차단을 풀고 복원을 올린다.</span></li>
+      <li><b>어느 쪽이든 끝나지 않은 턴이 있으면 이어가기 <b>제안</b>만 뜬다.</b><span class="sub">자동으로 이어가지 않는다 — 목록에서 고른 대화다(<code>RESUMED_SWITCH</code>).</span></li>
       <li><b>실패하면 그 탭에 사유 카드를 넣고 차단을 푼다.</b><span class="sub">세션은 빈 새 대화로 남는다.</span></li>
     </ol>
     <h3>이름 바꾸기 · 삭제 · 모두 삭제</h3>
@@ -446,10 +446,10 @@
     <ul class="plain">
       <li><b>탭 키</b> — 세션을 만들 때 정한다. webview가 <code>tab_info</code>로 받아 자기 상태에 넣으면 VSCode가 복원한 탭을 넘겨줄 때(<code>deserializeWebviewPanel(panel, state)</code>) 그 키가 돌아온다.</li>
       <li><b>포인터 칸</b> — 각 세션의 <code>SdkTranscriptSync</code>에 <code>pointer: { get, set }</code>으로 자기 항목의 <code>conversation</code>을 넘긴다. 대화를 만들거나 닫을 때 그 클래스가 스스로 칸을 채우고 비운다.</li>
-      <li><b>기동</b> — 항목마다 세션을 만들고 <code>adopt()</code>로 대화와 화면 사본을 되찾는다. serializer 등록보다 먼저 한다(기존 규칙). 되찾지 못한 항목(다른 창이 쥠 · 닫힌 대화 · 보존 기간 지남)과 <code>detached</code> 항목은 버린다 — 대화는 기록에 남는다. <code>detached</code> 항목의 대화는 버릴 때 <code>closed</code>/<code>archived</code>로 적는다(다른 창이 쥐고 있지 않을 때만 — 새 메서드 <code>archiveConversation(id)</code>). <code>active</code>로 남겨 두면 총량 정리가 건너뛴다(총량 초과 때는 닫힌 대화만 지운다). 다만 세션이 하나도 안 남으면 첫 항목(없으면 빈 세션)으로 하나를 만든다(현행: 연결은 언제나 하나 있다).</li>
+      <li><b>기동</b> — 항목마다 세션을 만들고 <code>adopt()</code>로 대화와 화면 사본을 되찾는다. serializer 등록보다 먼저 한다(기존 규칙). 되찾지 못한 항목은 버린다: 닫힌 대화는 기록에 남고, 보존 기간이 지난 대화는 곧이은 보존 정리가 지우고, 다른 창이 쥔 대화는 그 창의 것이다. <code>detached</code> 항목도 버린다 — 재시작은 탭을 닫은 세션을 모두 끝낸다. 다시 열 수 없는 대화(M4 ②)는 이때 맥락을 잃는다(지금도 기록 보존이 꺼져 있으면 창을 다시 열 때 대화가 사라진다 — 같은 한계다). <code>detached</code> 항목의 대화는 버릴 때 <code>closed</code>/<code>archived</code>로 적는다(다른 창이 쥐고 있지 않을 때만 — 새 메서드 <code>archiveConversation(id)</code>). <code>active</code>로 남겨 두면 총량 정리가 건너뛴다(총량 초과 때는 닫힌 대화만 지운다). 다만 세션이 하나도 안 남으면 첫 항목(없으면 빈 세션)으로 하나를 만든다(현행: 연결은 언제나 하나 있다).</li>
       <li><b>연결</b> — 첫 세션(제어)은 기동 때 연결한다. 나머지는 휴면이고 탭이 처음 보일 때 연결한다(M15). 휴면 세션도 잠금을 쥐고 30초마다 갱신한다.</li>
       <li><b>복원 탭 짝짓기</b> — 키가 맞는 세션에 붙인다. 그 세션이 이미 패널을 가졌으면 늦게 온 탭을 닫는다. 키가 없는 탭(v1.3.0에서 올라온 탭)은 패널 없는 세션이 하나뿐일 때 거기에 붙이고, 아니면 닫는다.</li>
-      <li><b>패널이 없는 세션을 열 때</b> — 아직 넘겨받지 못한 채팅 탭 가운데 제목이 그 세션과 같은 것이 정확히 하나면 닫고 그 자리에 만든다(E18 그대로 — 탭을 하나만 쓰면 언제나 이 경우다). 아니면 그냥 만들고, 겹친 탭은 위 규칙이 나중에 닫는다.</li>
+      <li><b>패널이 없는 세션을 열 때</b> — 지금 코드는 넘겨받지 못한 채팅 탭을 <b>전부</b> 닫고 첫 탭의 자리에 만든다(E18 — 탭 제목은 상수다). 탭이 여럿이면 전부 닫을 수 없으므로 규칙을 나눈다. ① 넘겨받지 못한 채팅 탭이 하나이고 패널 없는 세션도 하나면 지금처럼 닫고 그 자리에 만든다(탭을 하나만 쓰면 언제나 이 경우다). ② 그 밖에는 제목이 그 세션과 같은 탭이 정확히 하나일 때만 닫고 그 자리에 만든다. ③ 아니면 그냥 만들고, 겹친 탭은 위 "복원 탭 짝짓기"가 나중에 닫는다.</li>
       <li><b>이관</b> — 새 키가 없고 옛 키 <code>gtas.transcript.activeConversation</code>이 있으면 항목 하나로 옮긴다. 첫 항목의 대화는 옛 키에도 계속 쓴다(구버전 vsix로 되돌려도 그 대화는 이어진다).</li>
       <li><b>종료</b>(<code>deactivate</code>) — 모든 세션을 병렬로: 복원 대기 중단 → 화면 저장 → 잠금 해제. 예산은 지금처럼 합쳐서 4초다.</li>
     </ul>
@@ -472,15 +472,18 @@
     <div class="tablewrap"><table>
       <thead><tr><th>파일</th><th>변경</th></tr></thead>
       <tbody>
-        <tr><td class="k"><code>src/session/chat-session.ts</code> 신설</td><td><code>extension.ts</code>의 연결별 배선을 옮긴다: <code>wsClient.on(...)</code> 등록, <code>onConnectionChange</code>, 도구 요청 처리, 세션 기록 배선. 배선 순서 불변식 둘을 그대로 지킨다 — <code>onSessionInit</code>은 webview로 보내기 <b>전</b>, <code>transcriptSync.onConnection(info, running)</code>은 실행 표시를 내리기 <b>전</b></td></tr>
+        <tr><td class="k"><code>src/session/chat-session.ts</code> 신설</td><td><code>extension.ts</code>의 연결별 배선을 옮긴다: <code>wsClient.on(...)</code> 등록, <code>onConnectionChange</code>, 도구 요청 처리, 세션 기록 배선. 배선 순서 불변식 둘을 그대로 지킨다 — <code>onSessionInit</code>은 webview로 보내기 <b>전</b>, <code>transcriptSync.onConnection(info, running)</code>은 실행 표시를 내리기 <b>전</b>. 하나는 바꾼다 — <code>agent_complete</code>는 표시를 내리고 <code>onTurnCompleted</code>를 부른 <b>뒤에</b> 컨트롤러에 넘긴다(§05 · C8)</td></tr>
         <tr><td class="k"><code>src/session/session-manager.ts</code> 신설</td><td>세션 생성·종료(§05) · 상한 · 활성 세션(마지막으로 포커스된 탭) · 제어 세션 · 기록 목록 조립 · 기동 복원 · 종료</td></tr>
         <tr><td class="k"><code>src/session/open-tabs.ts</code> 신설</td><td><code>openTabs</code> 읽기·쓰기·이관. <code>vscode</code>를 import하지 않는다(node에서 그대로 테스트)</td></tr>
-        <tr><td class="k"><code>extension.ts</code></td><td>공유 객체를 만들고 관리자에 넘긴다. 명령(<code>gtas.stop</code> · <code>gtas.attachToContext</code> · <code>gtas.sendPrompt</code> · <code>gtas.switchApp</code>)은 활성 세션을 향한다</td></tr>
+        <tr><td class="k"><code>extension.ts</code></td><td>공유 객체를 만들고 관리자에 넘긴다. 명령(<code>gtas.stop</code> · <code>gtas.attachToContext</code> · <code>gtas.sendPrompt</code> · <code>gtas.openChatInEditor</code> · <code>gtas.switchApp</code>)은 활성 세션을 향한다</td></tr>
+        <tr><td class="k"><code>connection/ws-client.ts</code></td><td><code>dispose()</code> 추가(§05). 자동 재연결 정지 안내를 클라가 직접 띄우지 않고 콜백으로 넘긴다 — 지금은 <code>scheduleReconnect</code>가 토스트를 띄워 서버가 내려가면 탭 수만큼 뜬다. 관리자가 한 번만 띄우고 "재연결"은 멈춘 세션 전부에 건다. 재연결 상태머신의 규칙 7개는 그대로다</td></tr>
+        <tr><td class="k"><code>providers/settings-view.ts</code></td><td>생성자가 받는 고정 <code>wsClient</code>를 "제어 세션의 연결을 돌려주는 함수"로 바꾼다(연결 테스트). 그 밖은 무변경</td></tr>
+        <tr><td class="k"><code>skills/skill-commands.ts</code></td><td><code>SkillActions</code>가 <code>SkillsState</code> 하나 대신 "모든 세션의 동기화를 예약하는" 대상을 받는다(폴더 변경 → 세션마다 <code>scheduleSync</code>). 상한(<code>currentLimits</code>)은 제어 세션의 것을 쓴다</td></tr>
         <tr><td class="k"><code>providers/chat-panel.ts</code></td><td>패널을 세션마다 관리한다. <code>reveal(session)</code> · 키로 복원 탭 짝짓기 · 제목과 실행 아이콘 · 포커스 추적</td></tr>
         <tr><td class="k"><code>util/chat-group-lock.ts</code></td><td>그룹 단위로(M17). "같은 그룹은 패널 수명 동안 한 번만 잠근다"는 "그 그룹에 채팅 탭이 있는 동안 한 번만"이 된다</td></tr>
         <tr><td class="k"><code>providers/status-bar.ts</code></td><td>세션별 상태를 받아 합계를 그린다. 세션이 하나면 문구·클릭 동작이 지금과 같다</td></tr>
         <tr><td class="k"><code>providers/chat-controller.ts</code></td><td>기록 패널 메시지와 <code>new_tab</code> · <code>tab_info</code> 중계(버퍼 밖). 그 밖은 무변경</td></tr>
-        <tr><td class="k"><code>transcript/sdk-transcript-sync.ts</code></td><td>추가만: <code>renameConversation</code> · <code>reopenBlockedReason</code> · <code>archiveConversation</code>(§07) · <code>adopt</code>/<code>switchTo</code> 결과에 <code>title</code>. 기존 메서드의 동작은 건드리지 않는다</td></tr>
+        <tr><td class="k"><code>transcript/sdk-transcript-sync.ts</code></td><td>추가만: <code>renameConversation</code> · <code>reopenBlockedReason</code> · <code>archiveConversation</code>(§07) · <code>seedCaps</code>(§06) · <code>adopt</code>/<code>switchTo</code> 결과에 <code>title</code>. 기존 메서드의 동작은 건드리지 않는다</td></tr>
         <tr><td class="k"><code>webview/chat/</code></td><td>헤더 버튼(＋ 새 탭 · 기록), 기록 패널(<code>history.js</code> 신설 + 마크업 + 스타일), 상한 안내 줄, 탭 키 저장</td></tr>
         <tr><td class="k"><code>features.ts</code> · <code>package.json</code></td><td><code>MULTI_TAB_ENABLED</code> · 명령 <code>gtas.newChatTab</code> · <code>gtas.showOpenChats</code> · <code>gtas.showHistory</code>(단축키 없음) · 설정 기본값 2건(M14) · version 1.4.0(서버 <code>__version__</code>도 같은 번호)</td></tr>
       </tbody>
@@ -531,19 +534,19 @@
         <tr><td>8</td><td class="k">대화 전환(<code>switchTo</code>)</td><td>새 탭에서 곧바로 부르면 거절된다</td><td>M11 — <code>session_init</code> 뒤에 부른다</td><td><span class="chip ok">실측</span> C4</td></tr>
         <tr><td>9</td><td class="k">모두 삭제 · 보존 정리</td><td>한 세션이 지우면 다른 탭은 30초 동안 모른 채 저장을 거절당한다</td><td>지운 직후 나머지 세션의 <code>renewLease()</code>를 부른다</td><td><span class="chip ok">실측</span> C5</td></tr>
         <tr><td>10</td><td class="k">중단된 턴의 자동 이어가기(D17)</td><td>실행 여부를 상태바 하나로 보면 다른 탭의 실행이 이 탭의 "끊김으로 중단"을 잘못 적는다</td><td>실행 표시를 세션마다. 배선 순서(<code>onConnection</code>이 표시를 내리기 전)를 세션 안에서 유지</td><td><span class="chip read">코드 대조</span></td></tr>
-        <tr><td>11</td><td class="k">실행 중 추가 지시의 재전송</td><td>탭이 없는 세션에서 확장이 보류분을 새 턴으로 직접 보낸다. 그 사이에 세션을 끝내면 지시를 잃는다</td><td>끝내는 조건을 컨트롤러 처리 뒤에 다시 본다(§05)</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>11</td><td class="k">실행 중 추가 지시의 재전송</td><td>탭이 없는 세션에서 확장이 보류분을 새 턴으로 직접 보낸다. 그 사이에 세션을 끝내면 지시를 잃는다</td><td><b>기존 결함 발견.</b> 지금 순서로는 그 새 턴의 실행 표시가 내려가고 "끝난 턴"으로 적힌다. <code>agent_complete</code> 처리 순서를 바꾸고(§05) 판정은 그 뒤에 한다</td><td><span class="chip ok">실측</span> C8</td></tr>
         <tr><td>12</td><td class="k">승인·질문 요청이 오면 채팅 열기</td><td>엉뚱한 탭이 열린다</td><td><code>onNeedSurface</code>가 자기 세션의 탭을 연다</td><td><span class="chip read">코드 대조</span></td></tr>
         <tr><td>13</td><td class="k">설정 패널의 모델 칸</td><td><b>발견.</b> <code>_resetModelsToServerDefaults</code>는 <code>session_init</code>마다 선택지 목록이 없는 프로바이더의 모델 칸을 서버 기본값으로 되돌린다. 새 탭을 열 때마다 직접 입력한 모델이 사라진다</td><td>M10 — 제어 세션의 것만 매번, 나머지는 메타가 달라졌을 때만</td><td><span class="chip read">코드 대조</span></td></tr>
         <tr><td>14</td><td class="k">설정 패널의 연결 테스트 · 스킬 상태</td><td>다른 탭이 끊기면 패널이 "미연결"이 된다</td><td>M10 — 제어 세션의 연결만 본다</td><td><span class="chip read">코드 대조</span></td></tr>
         <tr><td>15</td><td class="k">업데이트 알림 · 리로드 제안</td><td>알림이 탭 수만큼 뜬다. 다른 탭이 일하는 중에 리로드를 제안한다</td><td>같은 버전은 <code>notified</code>가 한 번만. 실행 판정은 "어느 세션이든"</td><td><span class="chip read">코드 대조</span></td></tr>
         <tr><td>16</td><td class="k">상태바</td><td>문구·클릭 동작이 바뀐다</td><td>세션이 하나면 지금과 같다</td><td><span class="chip read">코드 대조</span></td></tr>
         <tr><td>17</td><td class="k">입력 기록 ↑↓</td><td>기록이 탭마다 갈린다</td><td><code>PromptHistory</code>는 상태 없이 <code>workspaceState</code>의 같은 키를 읽고 쓰므로 모든 탭이 한 기록을 본다. 다만 목록은 webview가 준비될 때 한 번 보내므로, 다른 탭에서 방금 보낸 지시는 이 탭을 다시 열어야 ↑로 나온다(지금도 창이 둘이면 같다)</td><td><span class="chip read">코드 대조</span></td></tr>
-        <tr><td>18</td><td class="k">채팅 그룹 잠금</td><td><b>발견.</b> 채팅 탭 하나를 닫으면 <code>settle()</code>이 "그룹에 채팅 탭이 없어질 때"를 기다린다. 같은 그룹에 다른 채팅 탭이 남으면 2초 뒤 "해제 보류" 로그를 남긴다. 추적 패널도 하나뿐이다</td><td>M17 — 그룹 단위로 다시 쓴다</td><td><span class="chip read">코드 대조</span> + <span class="chip todo">구현 후 실측</span></td></tr>
+        <tr><td>18</td><td class="k">채팅 그룹 잠금</td><td><b>발견.</b> 추적 패널이 하나다 — <code>attach()</code>가 앞 패널의 구독을 버려 마지막에 붙인 패널만 본다. 그 패널을 닫으면 <code>settle()</code>이 "그룹에 채팅 탭이 없어질 때"를 기다리는데, 같은 그룹에 다른 채팅 탭이 남아 있으면 2초 뒤 "해제 보류"를 남기고 추적을 비운다. 그 뒤 남은 채팅 탭을 다 닫아도 그룹은 잠긴 채다</td><td>M17 — 그룹 단위로 다시 쓴다</td><td><span class="chip read">코드 대조</span> + <span class="chip todo">구현 후 실측</span></td></tr>
         <tr><td>19</td><td class="k">파일 여는 위치(<code>fileColumn</code>)</td><td>수정 파일이 채팅 탭을 덮는다</td><td><code>chatTabs()</code> · <code>chatColumns()</code>가 이미 채팅 탭 여러 개를 다룬다. 새 탭을 채팅 그룹에 연다(M18)</td><td><span class="chip read">코드 대조</span></td></tr>
         <tr><td>20</td><td class="k">복원된 탭 중복 방지(E18)</td><td>복원 탭이 여럿이면 어느 것이 어느 세션인지 탭 API로 알 수 없다</td><td>§07 — 키로 짝짓고, 제목이 하나만 맞으면 E18대로, 아니면 늦게 온 탭을 닫는다</td><td><span class="chip todo">구현 후 실측</span></td></tr>
         <tr><td>21</td><td class="k">탭 재열기 리플레이 · 분할 동치</td><td>리플레이가 다른 대화의 사본을 재생한다</td><td>버퍼가 세션마다. 컨트롤러와 webview의 리플레이 경로는 무변경</td><td><span class="chip read">코드 대조</span></td></tr>
         <tr><td>22</td><td class="k">이미지 첨부</td><td>다른 탭의 끊김이 이 탭의 광고를 내린다</td><td>광고·모델 판정·칩 이름을 세션마다. 저장 폴더는 공유(uuid 파일명)</td><td><span class="chip read">코드 대조</span></td></tr>
-        <tr><td>23</td><td class="k">내 스킬 동기화</td><td>서버 사본이 연결마다라 한 세션만 올리면 다른 탭에서 <code>mine:*</code>가 없다</td><td><code>SkillsState</code>를 세션마다. 폴더 감시는 하나가 모든 세션의 <code>syncNow()</code>를 부른다</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>23</td><td class="k">내 스킬 동기화</td><td>서버 사본이 연결마다라 한 세션만 올리면 다른 탭에서 <code>mine:*</code>가 없다</td><td><code>SkillsState</code>를 세션마다. 지금 <code>SkillActions</code>는 <code>SkillsState</code> 하나만 안다 — 폴더 감시 하나가 모든 세션의 동기화를 예약하도록 바꾼다(§08)</td><td><span class="chip read">코드 대조</span></td></tr>
         <tr><td>24</td><td class="k">신원 헤더 · 접속 로그</td><td>조회가 탭 수만큼 돈다</td><td>한 번 조회해 모든 소켓에 싣는다. 로그는 연결마다 한 줄(§09)</td><td><span class="chip read">코드 대조</span></td></tr>
         <tr><td>25</td><td class="k">keepalive · 확장 호스트 정체</td><td>확장 호스트가 막히면 모든 탭의 연결이 함께 끊기고 모든 턴이 취소된다</td><td>새 위험이 아니라 영향 범위가 커진다. "동기 spawn 금지"를 그대로 지킨다. 탭 10개의 도구가 한 호스트에서 돈다 — 실측 대상</td><td><span class="chip todo">구현 후 실측</span></td></tr>
         <tr><td>26</td><td class="k">탭을 닫아도 대화가 남는다</td><td>탭을 닫으면 세션이 끝나 "닫았다 열면 그대로"가 깨진다</td><td>M4 — 마지막 세션과 다시 열 수 없는 대화는 현행 유지. 그 밖은 기록에서 다시 연다</td><td><span class="chip chg">의도한 변경</span> + 보호 규칙</td></tr>
@@ -551,9 +554,10 @@
         <tr><td>28</td><td class="k">확장 종료(<code>deactivate</code> 4초)</td><td>세션 10개의 화면 저장이 예산을 넘는다</td><td>병렬로 돌리고 한 예산. 못 쓴 화면 사본은 15초 전 판이 남는다(스로틀 저장)</td><td><span class="chip todo">구현 후 실측</span></td></tr>
         <tr><td>29</td><td class="k">webview 메모리</td><td><code>retainContextWhenHidden</code> 패널 10개</td><td>상한 10. 수치는 재 보고 정한다</td><td><span class="chip todo">구현 후 실측</span></td></tr>
         <tr><td>30</td><td class="k">구버전 서버 · 구버전 클라</td><td>호환이 깨진다</td><td>와이어 무변경. 서버가 기록 동기화·복원을 광고하지 않으면 탭 닫기는 현행(세션 유지)이고 기록에는 "이어갈 수 없음"이 뜬다</td><td><span class="chip read">코드 대조</span></td></tr>
+        <tr><td>31</td><td class="k">자동 재연결 정지 안내</td><td><b>발견.</b> <code>WSClient.scheduleReconnect</code>가 3회 실패 때 토스트를 직접 띄운다. 서버가 내려가면 탭 수만큼 뜨고, 그 "재연결" 버튼은 끝낸 세션의 소켓도 되살린다</td><td>안내는 관리자가 한 번. <code>WSClient.dispose()</code>(§08)</td><td><span class="chip read">코드 대조</span></td></tr>
       </tbody>
     </table></div>
-    <div class="callout"><p class="ct">결론</p><p>서버와 프로토콜에는 부작용이 없다(실측). 클라에서 실제로 깨지는 지점은 다섯(#4 · #5 · #6 · #13 · #18)이고 모두 설계에 대응이 들어 있다. 사용자가 느끼는 동작 변화는 둘이다: 탭을 닫으면 대화가 기록으로 간다(#26, 탭이 둘 이상일 때만), 대화가 30일 남는다(#27). 플래그를 끄면 둘 다 종전대로다. 실제 VSCode에서만 확인할 수 있는 것 다섯(#18 · #20 · #25 · #28 · #29)은 구현 뒤 §13의 점검으로 남긴다.</p></div>
+    <div class="callout"><p class="ct">결론</p><p>서버와 프로토콜에는 부작용이 없다(실측). 클라에서 실제로 깨지는 지점은 일곱(#4 · #5 · #6 · #11 · #13 · #18 · #31)이고 모두 설계에 대응이 들어 있다. 그중 #11은 다중 탭과 무관하게 v1.3.0에도 있는 결함이다. 사용자가 느끼는 동작 변화는 둘이다: 탭을 닫으면 대화가 기록으로 간다(#26, 살아 있는 대화가 둘 이상일 때만), 대화가 30일 남는다(#27). 플래그를 끄면 둘 다 종전대로다. 실제 VSCode에서만 확인할 수 있는 것 다섯(#18 · #20 · #25 · #28 · #29)은 구현 뒤 §13의 점검으로 남긴다.</p></div>
   </section>
 
   <!-- 11 -->
@@ -572,8 +576,8 @@
         <tr><td class="k">정리 · 로그</td><td>시나리오마다 정리 뒤 상태, 서버 로그</td><td>health load 0 · CLI 자식 0 · 세션 기록 0 · Traceback 0 · 루프 지연 경고 0 · WARNING 0</td></tr>
       </tbody>
     </table></div>
-    <h3>클라 — <code>tools/harness/multi_tab_phase0_client.test.js</code> · 7/7 PASS</h3>
-    <p class="muted">실물 <code>SdkTranscriptStore</code> · <code>SdkTranscriptSync</code> · <code>ToolExecutor</code>를 한 프로세스에 여러 벌 올린다. C1 · C6 · C7의 앞부분은 "공유하면 깨진다"를 재현하는 음성 대조다.</p>
+    <h3>클라 — <code>tools/harness/multi_tab_phase0_client.test.js</code> · 8/8 PASS</h3>
+    <p class="muted">실물 <code>SdkTranscriptStore</code> · <code>SdkTranscriptSync</code> · <code>ToolExecutor</code>를 한 프로세스에 여러 벌 올린다. C1 · C6 · C7의 앞부분은 "공유하면 깨진다"를, C8의 앞부분은 지금 순서의 결함을 재현하는 음성 대조다.</p>
     <div class="tablewrap"><table>
       <thead><tr><th>#</th><th>확인한 것</th></tr></thead>
       <tbody>
@@ -584,6 +588,7 @@
         <tr><td class="k">C5</td><td>한 탭의 <code>deleteAll()</code>은 다른 탭의 대화 폴더도 지운다. 그 탭은 조각 저장을 <code>ok:false</code>로 답하다가 <code>renewLease()</code>에서 디스크 연결을 끊는다(카드 없음)</td></tr>
         <tr><td class="k">C6</td><td>실행기 공유: 탭 B의 <code>cancelAll()</code>이 탭 A의 Bash를 중단("서버가 요청을 취소해 명령을 중단했습니다"). 분리: 탭 A의 Bash는 끝까지 돈다</td></tr>
         <tr><td class="k">C7</td><td>실행기 공유: 탭 B의 "변경 전"이 탭 A의 수정 이전이라 B만 되돌려도 A의 수정이 사라진다. 분리: B를 되돌리면 A의 수정이 남는다</td></tr>
+        <tr><td class="k">C8</td><td>탭을 닫은 세션에서 보류한 추가 지시를 확장이 새 턴으로 보낼 때(실물 <code>ChatController</code> + <code>SdkTranscriptSync</code>, <code>extension.ts</code>의 <code>agent_complete</code> 처리 순서 그대로). 지금 순서: 둘째 턴이 도는데 실행 표시가 내려가 있고 <code>completed_turn</code>이 2로 적힌다. 설계의 순서: 표시가 켜져 있고 <code>completed_turn</code>은 1이다</td></tr>
       </tbody>
     </table></div>
     <h3>기준선</h3>
@@ -610,13 +615,13 @@ cd deepassist-vscode &amp;&amp; node --test ../tools/harness/multi_tab_phase0_cl
         <tr><td class="k">세션 단위 분리</td><td><code>chat-session.ts</code> · <code>session-manager.ts</code> · <code>open-tabs.ts</code> 신설, <code>extension.ts</code> 배선 이동</td><td class="num">신규 ~750 · 이동 ~400</td></tr>
         <tr><td class="k">패널 · 그룹 잠금</td><td><code>chat-panel.ts</code> 다중 패널 · <code>chat-group-lock.ts</code> 그룹 단위</td><td class="num">~350</td></tr>
         <tr><td class="k">기록 패널</td><td><code>webview/chat/history.js</code> · 마크업 · 스타일 · 컨트롤러 중계</td><td class="num">~450</td></tr>
-        <tr><td class="k">세션 기록</td><td><code>renameConversation</code> · <code>reopenBlockedReason</code> · <code>archiveConversation</code> · 결과에 <code>title</code></td><td class="num">~100</td></tr>
-        <tr><td class="k">상태바 · 명령 · 설정</td><td>합계 · 열린 대화 고르기 · 명령 3개 · 기본값 2건 · 플래그</td><td class="num">~200</td></tr>
-        <tr><td class="k">테스트</td><td>§13</td><td class="num">~1,100</td></tr>
+        <tr><td class="k">세션 기록</td><td><code>renameConversation</code> · <code>reopenBlockedReason</code> · <code>archiveConversation</code> · <code>seedCaps</code> · 결과에 <code>title</code></td><td class="num">~120</td></tr>
+        <tr><td class="k">상태바 · 명령 · 설정 패널 · 스킬 · 연결</td><td>합계 · 열린 대화 고르기 · 명령 3개 · 기본값 2건 · 플래그 · <code>settings-view</code> · <code>skill-commands</code> · <code>WSClient.dispose</code>와 정지 안내</td><td class="num">~300</td></tr>
+        <tr><td class="k">테스트</td><td>§13</td><td class="num">~1,200</td></tr>
         <tr><td class="k">서버</td><td><code>__version__</code>만 같은 번호로</td><td class="num">1줄</td></tr>
       </tbody>
     </table></div>
-    <p class="muted">제품 코드 약 2,200줄(그중 약 400줄은 옮기기), 테스트 약 1,100줄. 파일 구조를 보고 어림한 값이다.</p>
+    <p class="muted">제품 코드 약 2,300줄(그중 약 400줄은 옮기기), 테스트 약 1,200줄. 파일 구조를 보고 어림한 값이다.</p>
   </section>
 
   <!-- 13 -->
@@ -628,11 +633,12 @@ cd deepassist-vscode &amp;&amp; node --test ../tools/harness/multi_tab_phase0_cl
       <thead><tr><th>테스트(신설)</th><th>고정하는 것</th></tr></thead>
       <tbody>
         <tr><td class="k"><code>test/session-manager.test.js</code></td><td>상한 10(11번째 거절) · 같은 대화는 탭 전환 · 끝내는 조건의 각 항(마지막 세션 · 다시 열 수 없는 대화 · 실행 중 · 보류한 추가 지시 · 복원 중) · 끝내는 절차의 순서 · 제어 세션 승계 · <code>deleteAll</code> 뒤 통지</td></tr>
-        <tr><td class="k"><code>test/chat-session-isolation.test.js</code></td><td>실물 컨트롤러·동기화·실행기 두 벌: 한 세션의 끊김이 다른 세션의 실행 중 도구·실행 표시·버퍼를 건드리지 않는다 · <code>onConnection</code>이 자기 세션의 실행 여부로 "끊김으로 중단"을 적는다</td></tr>
+        <tr><td class="k"><code>test/chat-session-isolation.test.js</code></td><td>실물 컨트롤러·동기화·실행기 두 벌: 한 세션의 끊김이 다른 세션의 실행 중 도구·실행 표시·버퍼를 건드리지 않는다 · <code>onConnection</code>이 자기 세션의 실행 여부로 "끊김으로 중단"을 적는다 · 탭 없는 세션의 보류 지시 재전송 뒤에도 실행 표시가 켜져 있고 <code>completed_turn</code>이 앞 턴이다(C8을 테스트로)</td></tr>
         <tr><td class="k"><code>test/open-tabs.test.js</code></td><td>형식 검사 · 옛 키 이관 · 옛 키 동시 기록 · 손상된 값은 빈 목록</td></tr>
         <tr><td class="k"><code>test/chat-history-panel.test.js</code></td><td>실제 <code>index.html</code>을 jsdom에 띄워: 묶음 · 검색 · 필터 · 상태별 삭제 가능 여부 · 확인 줄 · 이름 편집(Enter/Esc/IME 조합 중 Enter 무시) · <code>history_changed</code> 재요청</td></tr>
         <tr><td class="k"><code>test/transcript-buffer.test.js</code> 추가</td><td>기록 패널 메시지와 <code>tab_info</code>는 버퍼에 남지 않는다(다시 연 탭에 재생되지 않는다)</td></tr>
         <tr><td class="k"><code>test/chat-surface.test.js</code> · <code>chat-group-lock.test.js</code> 개정</td><td>패널 여러 개 · 키 짝짓기 · 늦게 온 탭 닫기 · 그룹에 채팅 탭이 남으면 잠금 유지, 마지막이 떠나면 해제</td></tr>
+        <tr><td class="k"><code>test/ws-reconnect.test.js</code> 추가</td><td><code>dispose()</code> 뒤의 <code>connect</code> · <code>manualReconnect</code>는 소켓을 만들지 않는다 · 정지 안내는 콜백으로 한 번 · 기존 재연결 규칙 7개는 그대로</td></tr>
         <tr><td class="k"><code>test/multi-tab-flag.test.js</code></td><td>플래그가 꺼지면 버튼이 숨고 상한이 1이며 탭 닫기가 현행이다</td></tr>
         <tr><td class="k"><code>test/settings-render.test.js</code> 추가</td><td>제어 세션이 아닌 세션의 <code>session_init</code>은 직접 입력한 모델 칸을 되돌리지 않는다</td></tr>
       </tbody>
