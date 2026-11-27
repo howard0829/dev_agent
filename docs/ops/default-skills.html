@@ -108,7 +108,7 @@ skills/
 └── skills/
     └── code-review/         # 디렉토리 이름 = 스킬 이름 = 사용자가 보는 /code-review
         └── SKILL.md</code></pre>
-<p>리포 밖 경로를 쓰면 <code>git pull</code>과 충돌하지 않는다. <code>.env</code>의 <code>DEEPASSIST_SKILLS_DIR</code>로 정하고, 바꾸면 재기동한다(빈 값도 미설정으로 보아 리포 <code>skills/</code>를 쓴다). 리포 밖 경로에는 출고 스킬이 실리지 않으므로 필요하면 리포 <code>skills/skills/</code>에서 복사한다.</p>
+<p>리포 밖 경로를 쓰면 <code>git pull</code>과 충돌하지 않는다. <code>.env</code>의 <code>DEEPASSIST_SKILLS_DIR</code>로 정하고, 바꾸면 재기동한다(빈 값도 미설정으로 보아 리포 <code>skills/</code>를 쓴다). 리포 밖 경로에는 출고 스킬이 실리지 않으므로 필요하면 리포 <code>skills/skills/</code>에서 복사한다 <code>.env.sample</code>은 <code>DEEPASSIST_SKILLS_DIR=~/.deepassist/skills/</code>를 가리킨다(<code>~</code>는 서버 사용자의 홈). 이 경로에 출고 스킬을 두려면 플러그인 레이아웃째 복사한다 — <code>mkdir -p ~/.deepassist &amp;&amp; cp -r skills ~/.deepassist/skills</code>(<code>.claude-plugin/plugin.json</code>이 네임스페이스 <code>deepassist</code>를 정하므로 <code>skills/</code> 하위만 복사하면 안 된다). 폴더가 없으면 기본 스킬 0개로 뜬다. ⚠ 사용자 PC의 <code>gtas.skillsDir</code>(기본 <code>~/.deepassist/skills</code>, 내 스킬 원본)와 이름이 같지만 <b>다른 머신의 폴더</b>다 — 서버와 클라가 같은 머신·같은 홈이면 하나가 되어 그 사용자의 내 스킬이 전원의 기본 스킬로 보인다.</p>
 <p><b>출고 스킬</b> — <code>karpathy-guidelines</code>: <a href="https://github.com/forrestchang/andrej-karpathy-skills">forrestchang/andrej-karpathy-skills</a>(MIT)의 코딩 지침 4원칙이다. 본문은 원문 그대로이고 frontmatter(한국어 설명·<code>disable-model-invocation: true</code>)와 끝의 <code>$ARGUMENTS</code> 절만 붙였다. 원문을 갱신할 때 이 둘을 유지한다. 사용자는 <code>/karpathy-guidelines</code>로 고른다.</p>
 
 <h2>2. SKILL.md 작성 규칙</h2>
