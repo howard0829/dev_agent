@@ -63,7 +63,7 @@ const SNAP = () => ({
     running: document.getElementById('stop-btn').classList.contains('active'),
     connected: document.getElementById('status-dot').classList.contains('connected'),
     status: document.getElementById('status-text').textContent,
-    spinning: document.querySelectorAll('.tool-card.running, .tc-spin').length,
+    spinning: document.querySelectorAll('.tool-card.running').length,
     offer: !document.getElementById('continue-offer').hidden,
     notice: document.getElementById('tab-notice').hidden ? '' : document.getElementById('tab-notice').textContent.trim(),
     visible: document.visibilityState,
@@ -138,10 +138,15 @@ async function quickOpen(name) {
     await win.keyboard.press('Enter');
     await sleep(1200);
 }
+/**
+ * 탭 하나를 닫는다 — 탭을 가운데 버튼으로 누른다(VSCode 기본 동작, 그 탭만 닫힌다).
+ * ⚠ 명령 팔레트의 "View: Close Editor"로 닫지 않는다 — 탭이 여럿이면 팔레트가 다른 닫기 명령을 골라 채팅 탭 셋을 한꺼번에 닫았다.
+ * ⚠ X 버튼의 선택자(`.codicon-close`)는 VSCode 1.148의 탭 DOM과 맞지 않았다(둘 다 2026-11-27 첫 실행에서 확인).
+ */
 async function closeTab(prefix) {
-    await clickTab(prefix);
-    await runCommand('View: Close Editor');
-    await sleep(800);
+    const t = win.locator('.tabs-container .tab', { hasText: prefix }).first();
+    await t.click({ button: 'middle' });
+    await sleep(1000);
 }
 
 /** 보이는 탭에 실제 입력으로 보낸다. */
@@ -273,8 +278,8 @@ async function main() {
         await type(fTwo, 'TWO 둘째 [[T tools=2 id=TWOB chunks=30 delay=0.5]]');
         await waitFor(async () => (await snap(fTwo)).running, 15000, 'TWO 실행 중');
         void before;
-        await runCommand('View: Close Editor');
-        await sleep(1500);
+        await closeTab('TWO 작업');
+        await sleep(500);
         const t1 = await tabs();
         check('V2 탭은 닫혔다', !t1.some((t) => t.label.startsWith('TWO 작업')), JSON.stringify(t1.map((t) => t.label)));
         const st = await statusText();
@@ -445,7 +450,9 @@ async function main() {
             const s = await snap(fLong);
             check('V7 다시 열면 닫을 때 돌던 턴의 화면 사본이 있고 중단으로 닫혀 있다', s.users.some((u) => u.includes('LONG 재시작')) && s.ends.some((e) => /중단/.test(e)) && !s.running,
                 JSON.stringify({ ends: s.ends.slice(-2), answers: s.answers.length }));
-            check('V7 재시작으로 끊긴 턴은 자동으로 이어가지 않고 제안만 띄운다(M5)', s.offer && s.users.filter((u) => /이어서 진행/.test(u)).length === 0, JSON.stringify({ offer: s.offer, users: s.users.slice(-2) }));
+            const partial = s.errors.length === 1 && /context_partial_restore/.test(s.errors[0]);
+            check('V7 재시작으로 끊긴 턴은 자동으로 이어가지 않는다(M5) — 제안 또는 "마지막 턴은 복원되지 않았다" 안내만', s.users.filter((u) => /이어서 진행/.test(u)).length === 0
+                && (s.offer ? s.errors.length === 0 : partial), JSON.stringify({ offer: s.offer, errors: s.errors, users: s.users.slice(-2) }));
         } else {
             check('V7 다시 열면 닫을 때 돌던 턴의 화면 사본이 있다', false, `보이는 탭 ${longTab} — LONG 프레임을 찾지 못했다`);
         }

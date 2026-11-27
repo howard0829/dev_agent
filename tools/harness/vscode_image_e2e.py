@@ -479,9 +479,9 @@ def main() -> int:
                 import time as _t
                 store = user_data / "User" / "globalStorage" / "gtas.deepassist" / "pasted-images"
                 store.mkdir(parents=True)
-                for key, fname, age_days in (("old", "11111111-2222-3333-4444-555555555555.png", 10),
+                for key, fname, age_days in (("old", "11111111-2222-3333-4444-555555555555.png", 40),
                                              ("fresh", "66666666-7777-8888-9999-aaaaaaaaaaaa.png", 0),
-                                             ("other", "keep-me.png", 30)):
+                                             ("other", "keep-me.png", 60)):
                     f = store / fname
                     f.write_bytes(files["shot.png"].read_bytes())
                     when = _t.time() - age_days * 86400
@@ -512,7 +512,7 @@ def main() -> int:
                 pasted = list(user_data.rglob("pasted-images/*.*"))
                 judge(name, results, rep, len(pasted))
                 if seeded:
-                    rep.check(name, "확장 활성화 때 보존 기간(3일)이 지난 붙여넣기 파일만 지운다",
+                    rep.check(name, "확장 활성화 때 보존 기간(30일 — v1.4.0 기본값, M14)이 지난 붙여넣기 파일만 지운다",
                               not seeded["old"].exists() and seeded["fresh"].exists() and seeded["other"].exists(),
                               json.dumps({k: v.exists() for k, v in seeded.items()}))
                 exthost = "\n".join(p.read_text(errors="replace") for p in user_data.rglob("exthost.log"))

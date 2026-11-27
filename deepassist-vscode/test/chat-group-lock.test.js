@@ -455,3 +455,20 @@ test('해제를 보류한 그룹은 계속 추적해, 남은 채팅 탭이 떠�
     await lock.whenIdle();
     assert.deepStrictEqual(commands(), ['lockEditorGroup', 'unlockEditorGroup']);
 });
+
+/** 실제 VSCode 실측(2026-11-27, 1.148)에서 발견 — 탭 목록 변화가 dispose 통지보다 먼저 처리되면 `observe`가 풀고 `onDisposed`가 또 풀었다
+ *  (로그에 "옮겨짐" · "닫음" 해제가 연달아 찍히고 포커스 우회가 두 번 돈다). 음성 대조: `released` 표시를 빼면 해제가 2회다. */
+test('탭 목록 변화가 dispose보다 먼저 와도 한 번만 푼다', async () => {
+    const { stub, env, group, fire, removeTab, panel, lock, commands } = setup();
+    const c = chat();
+    const g = group(file(stub, 'c.ts'), c);
+    env.active = g;
+    const p = panel();
+    lock.attach(p);
+    await lock.whenIdle();
+    removeTab(g, c);
+    fire();
+    p.disposed();
+    await lock.whenIdle();
+    assert.deepStrictEqual(commands(), ['lockEditorGroup', 'unlockEditorGroup']);
+});

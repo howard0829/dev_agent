@@ -76,6 +76,8 @@
 - 잠긴 그룹도 `viewColumn`을 명시하면 열리므로 `fileColumn()`의 채팅 컬럼 회피를 지우지 않는다.
 - ⚠ **그룹 단위다**(M17, v1.4.0): 같은 그룹은 그 그룹에 채팅 탭이 있는 동안 한 번만 잠그고, 마지막 채팅 탭이 떠날 때 푼다. 패널 하나만 추적하던 종전 구현은 같은 그룹에 채팅 탭이
   남으면 "해제 보류" 뒤 추적을 비워 그룹이 잠긴 채 남았다(§10 #18).
+- ⚠ **같은 그룹을 두 번 풀지 않는다**(`released`). VSCode는 탭 목록 변화를 패널 dispose보다 **먼저** 알릴 수 있고, 그러면 목록 관찰과 dispose 처리가 같은 그룹을 각자 풀었다 —
+  둘째 해제는 그 사이 사용자가 직접 잠근 그룹을 푼다(2026-11-27 실제 VSCode 1.148에서 발견. 단위 테스트의 가짜 워크벤치는 dispose를 먼저 줬다). 다시 잠글 때 표시를 지운다.
 - 고정 `test/chat-group-lock.test.js`. 단위 테스트가 보는 것은 **우리가 무엇을 부르는가**까지다.
 
 **남겨 둔 것**
@@ -95,6 +97,8 @@
   연결하고(`onOpened`), 승계 때 새 제어 세션을 연결한다(`resyncControl` — 휴면이었을 수 있다). 기록 목록 · 판정은 제어 세션이 복원 중이면 다른 세션에게 맡긴다(`librarian`). ⚠ 다른 세션의 `session_init`은 프로바이더 메타가 바뀌었을 때만 설정 패널에
   넘긴다(`_resetModelsToServerDefaults`가 새 탭마다 직접 입력한 모델 칸을 되돌린다). 제어 세션이 끝나면 다음으로 오래된 세션이 물려받고 패널을 다시 맞춘다.
 - **상한은 살아 있는 세션 수**(`MAX_CHAT_SESSIONS` 10, 탭이 아니다). 넘으면 열지 않고 `tab_notice`(입력창 위 한 줄, 대화에 남기지 않는다).
+- ⚠ **헤더에 버튼을 더하면 사이드바 폭(약 210px)에서 넘치는지 본다.** ＋ 새 탭 · 기록 버튼이 늘어 헤더 한 줄이 220px가 됐고 채팅 화면이 가로로 스크롤됐다(2026-11-27).
+  `.header-row` · `.header-actions`는 줄바꿈한다 — `nowrap`으로 되돌리지 않는다(`vscode_image_e2e.py`의 사이드바 폭 시나리오가 잰다).
 - **탭을 닫으면 분리다. 끝낼 수 있으면 끝낸다**(`SessionManager.endBlocker`): 탭 없음 · 실행 중 아님 · 복원/전환 중 아님 · 보낸 턴 없음 또는 기록에서 다시 열 수 있음(서버 능력은 제어 세션에게
   묻는다 — 휴면 세션은 모른다) · 세션 둘 이상. ⚠ **끝내는 절차의 순서가 계약이다**: `waitForCommit` → 다시 열 수 있는지 재확인 → `screenPersister.dispose` → `onRefresh('keep')` + `whenIdle` →
   `cancelAll` → `WSClient.dispose()`(그 뒤 연결 시도 무시 — 정지 안내의 "재연결"이 끝낸 세션을 되살리지 않게) → 목록 저장 → 승계. 판정은 세션마다 한 줄(`evaluations`)이다.
@@ -115,7 +119,7 @@
   `webview_chromium.py` `build_page` · `test/helpers/chat-dom.js`(2026-11-27 — 하네스 하나가 시작도 못 했다).
 - 고정 `test/session-manager.test.js`(실물 관리자 · 세션 · 가짜 소켓 — 끝내는 조건 · 기록 · 재시작) · `chat-history-panel.test.js` · `open-tabs.test.js` · `multi-tab-flag.test.js` ·
   `chat-surface.test.js` · `chat-group-lock.test.js`. 실측 `tools/harness/multi_tab_e2e.py`(실제 서버 + 실제 세션 코드) · `multi_tab_ui_e2e.py`(+ 실제 `ChatPanelProvider` ·
-  실제 Chromium의 실제 webview, VSCode 워크벤치는 흉내) · `vscode_multi_tab_e2e.py`(실제 VSCode — ⚠ 2026-11-27 현재 **한 번도 실행하지 못했다**, 첫 실행에서 하네스부터 의심할 것). ⚠ 테스트에서 디스크 작업을 이벤트 루프 틱 수로 기다리지 않는다 —
+  실제 Chromium의 실제 webview, VSCode 워크벤치는 흉내) · `vscode_multi_tab_e2e.py`(실제 VSCode — Linux 1.148 54/54, 2026-11-27. `xvfb-run` · 비root로 띄운다. ⚠ 드라이버는 탭을 **가운데 클릭**으로 닫는다 — 팔레트의 "View: Close Editor"는 채팅 탭을 모두 닫았다. Windows · macOS · Remote-SSH는 재지 않았다). ⚠ 테스트에서 디스크 작업을 이벤트 루프 틱 수로 기다리지 않는다 —
   부하에서 실패한다(2026-11-27, 병렬 6회 중 5회). 프레임 대기(`until`)나 반환 Promise로 기다린다.
 
 ### ⚠ 불변식: 실행 중 표시 — "지금 무엇을 하는가"는 `TurnStatus` 하나가 정한다 (`webview/chat/progress.js` · v1.2.6)
@@ -380,7 +384,7 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
   110px이던 때는 사이드바 폭(약 210px)에서 칩이 한 줄에 하나씩 쌓여 4개째부터 스크롤 뒤에 숨었다(2026-11-17 실제 VSCode 실측 → 개선). 35vh는 낮은 창에서 대화 영역을 지킨다.
   ⚠ VSCode는 드래그 중에 webview iframe에 `pointer-events: none`을 걸고 창이 드래그 종료를 받아야 푼다(1.143 실측). webview 안에서 쏜 합성 드롭은 창에 가지 않아
   그 뒤 마우스 클릭이 webview에 닿지 않는다 — 하네스는 드롭 뒤 창에 드래그 종료를 보낸다. 실제 OS 드래그 · Shift 오버레이 · Remote-SSH · Windows는 재지 않았다(설계 Q7·Q8).
-  ⚠ Windows는 하네스가 아니라 점검표로 잰다 — `docs/ops/image-input-windows-test.html`(하네스가 띄우는 서버가 Linux 전용). Windows 경로 문자열은 `image_e2e.py` W · `webview_chromium.py` W9가 덮는다. `vscode_image_e2e.py`는 macOS · Linux(Ctrl+V, `xvfb-run`)에서 돈다(Linux VSCode 1.148 80/80, 2026-11-26).
+  ⚠ Windows는 하네스가 아니라 점검표로 잰다 — `docs/ops/image-input-windows-test.html`(하네스가 띄우는 서버가 Linux 전용). Windows 경로 문자열은 `image_e2e.py` W · `webview_chromium.py` W9가 덮는다. `vscode_image_e2e.py`는 macOS · Linux(Ctrl+V, `xvfb-run`)에서 돈다(Linux VSCode 1.148 80/80, 2026-11-26 · v1.4.0에서 79/79, 2026-11-27). ⚠ 보존 정리 시나리오가 심는 파일의 나이는 `gtas.transcript.retentionDays` 기본값(v1.4.0부터 30일)과 한 세트다.
   ⚠ 하네스가 Linux 클립보드에 파일을 쓸 때는 `text/uri-list` 한 형식만 — 이어서 다른 형식을 `writeBuffer`하면 클립보드가 빈다(`vscode_image_driver.js` 머리말).
 - 고정: `test/chat-image-attach.test.js` · `test/pasted-images.test.js` · `test/read-image.test.js` · `test/image-sniff.test.js`.
 

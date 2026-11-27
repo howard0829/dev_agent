@@ -19,10 +19,12 @@ body {
     gap: 8px;
     flex-shrink: 0;
 }
+/* 좁은 폭(사이드바로 옮긴 채팅 등)에서는 버튼 줄이 아래로 접힌다 — ＋ 새 탭 · 기록이 더해지며 214px 폭에서 가로로 넘쳤다(2026-11-27 실제 VSCode 실측). */
 .header-row {
     display: flex;
     align-items: center;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 4px 8px;
 }
 .connection-status {
     display: inline-flex;
@@ -86,6 +88,9 @@ body {
 .header-actions {
     margin-left: auto;
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    min-width: 0;
     gap: 4px;
 }
 .icon-btn {

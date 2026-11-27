@@ -16,7 +16,7 @@
     <span class="status accepted">채택됨</span>
     <span class="tag">기안일 <b>2026-11-27</b></span>
     <span class="tag">영역 <b>vscode-client</b>(서버 · 와이어 무변경)</span>
-    <span class="tag">구현 <b>클라 v1.4.0 2026-11-27 · 실제 VSCode 점검(설계 §13)은 게시 전</b></span>
+    <span class="tag">구현 <b>클라 v1.4.0 2026-11-27 · 실제 VSCode 1.148(Linux) 실측 54/54 · Windows · Remote-SSH는 게시 전</b></span>
   </div>
 </header>
 
@@ -71,9 +71,11 @@
   <code>tools/harness/multi_tab_ui_e2e.py</code>(실제 서버 + 실제 확장 코드 + 실제 Chromium의 실제 webview — VSCode 워크벤치는 흉내)를 붙였다.
   회귀 1건(탭을 닫아 둔 채 재시작하면 대화를 잃는다)과 수명 결함(턴이 끝나도 기록으로 가지 않는 세션 · 승계한 제어 세션이 연결하지 않는다) 등 13건을 찾아
   건마다 재현 테스트(수정 전 실패 확인)와 함께 고쳤다. 결과와 목록은 설계 §16 "사후 검증", 경위는 <code>memory/trouble_shootings/vscode-client.md</code>.</li>
-  <li>⚠ 미확인: 실제 VSCode 점검표(설계 §13 — 그룹 잠금 실화면 #18 · 복원 탭 짝짓기 #20 · 탭 10개 부하 #25 · 종료 4초 #28 · webview 메모리 #29 ·
-  Windows · Remote-SSH). 개발 컨테이너에서 돌리지 못했다(구현 때는 VSCode 배포 호스트가 막혔고, 사후 검증 때는 apt 저장소에서 받았지만 실행 권한이 거부됐다) —
-  게시 전에 한다. 하네스 <code>tools/harness/vscode_multi_tab_e2e.py</code>를 써 두었으나 <b>한 번도 실행하지 못한 코드</b>다.</li>
+  <li><b>실제 VSCode 실측(2026-11-27)</b> — VSCode 1.148(Linux · Xvfb · 비root · 샌드박스 켬)에서 <code>tools/harness/vscode_multi_tab_e2e.py</code> 54/54(3회 연속) ·
+  기존 기능 <code>vscode_image_e2e.py</code> 79/79. 창을 닫아도 열린 탭이 분리로 저장되지 않고(재시작 뒤 탭 수 · 제목 · 탭별 대화 그대로), 재시작 직후 연결은 둘(M15),
+  탭 10개 동시 턴 5.5~6.3초 · <code>turns_peak</code> 10, 턴 도중 종료 0.4초 이내, 그룹 잠금은 화면에서 잠기고 마지막 채팅 탭이 떠날 때 한 번 풀린다.
+  여기서 결함 둘을 더 찾아 고쳤다 — 그룹 잠금 중복 해제(탭 목록 변화가 dispose보다 먼저 온다) · 사이드바 폭에서 헤더가 가로로 넘침. 수치와 목록은 설계 §16 "실제 VSCode 실측".</li>
+  <li>⚠ 미확인: Windows · macOS · Remote-SSH · 한글 IME 실입력 · 탭을 그룹 사이로 끌어 옮기기 · 실제 LLM. 게시 전에 한다.</li>
 </ul>
 
 <h2>확산</h2>

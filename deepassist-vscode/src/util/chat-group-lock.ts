@@ -63,6 +63,11 @@ export class ChatGroupLock {
     private panels: Map<vscode.WebviewPanel, { home?: vscode.TabGroup; subs: vscode.Disposable[] }> = new Map();
     /** 잠근 그룹 — 그 그룹에 채팅 탭이 있는 동안만 든다. 같은 그룹을 다시 잠그지 않는다. */
     private locked: Set<vscode.TabGroup> = new Set();
+    /**
+     * 마지막 채팅 탭이 떠나 이미 푼 그룹 — 다시 잠그기 전까지 또 풀지 않는다. 실제 VSCode(1.148)에서는 탭 목록 변화가 dispose 통지보다 먼저
+     * 처리될 수 있어, `observe`가 푼 그룹을 `onDisposed`가 한 번 더 풀었다(포커스 우회가 두 번 돈다 — 2026-11-27 실측).
+     */
+    private released: WeakSet<vscode.TabGroup> = new WeakSet();
     private globalSubs: vscode.Disposable[] = [];
     /** 잠금·해제는 순서가 의미를 가진다(옮김 = 옛 그룹 해제 → 새 그룹 잠금) — 한 줄로 세운다. */
     private queue: Promise<void> = Promise.resolve();
@@ -112,13 +117,16 @@ export class ChatGroupLock {
             if (!all.includes(g)) { this.locked.delete(g); continue; }
             if (!g.tabs.some(isChatTab)) {
                 this.locked.delete(g);
-                await this.unlock(g, '채팅이 다른 그룹으로 옮겨짐');
+                if (this.released.has(g)) continue;
+                this.released.add(g);
+                await this.unlock(g, '채팅 탭이 그룹을 떠남');
             }
         }
         const active = vscode.window.tabGroups.activeTabGroup;
         if (!active || !isChatTab(active.activeTab)) return;
         if (this.locked.has(active)) return;
         this.locked.add(active);
+        this.released.delete(active);
         await this.exec(LOCK);
         this.log(`채팅 그룹 잠금 — 컬럼 ${active.viewColumn}`);
     }
@@ -133,7 +141,9 @@ export class ChatGroupLock {
         const stillThere = Array.from(this.panels.values()).some((o) => o.home === group);
         if (stillThere) return;
         this.locked.delete(group);
-        if (!await this.unlock(group, '채팅을 닫음')) this.locked.add(group);
+        if (this.released.has(group)) return;
+        if (await this.unlock(group, '채팅을 닫음')) this.released.add(group);
+        else this.locked.add(group);
     }
 
     /**
