@@ -13,4 +13,9 @@ vsc-extension-quickstart.md
 node_modules/**
 esbuild.js
 media/deepassist-icon-source.svg
-**/CLAUDE.md
+**/*.md
+**/*.markdown
+**/*.txt
+**/*.rst
+**/LICENSE*
+**/CHANGELOG*

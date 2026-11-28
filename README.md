@@ -179,6 +179,27 @@ code --install-extension deepassist-vscode/deepassist-<ver>.vsix
 - 명령·뷰·설정 ID는 `gtas.*`다. 설치 후 webview 캐시 때문에 Reload Window가 필요할 수 있다.
 - ⚠ `build_client.sh`는 버전을 올리지 않는다. 확장을 고쳤으면 `deepassist-vscode/package.json`의 `version`을 올린다.
   올리지 않으면 업데이트 알림이 아무에게도 가지 않고 VSCode도 업데이트로 보지 않는다.
+- ⚠ vsix에는 코드와 아이콘만 싣는다 — 문서(README · `CLAUDE.md` 등 `*.md`)는 싣지 않는다(`.vscodeignore` · `deepassist-vscode/test/vsix-contents.test.js`).
+  vsce는 확장 폴더의 `README.md`를 제외 규칙과 무관하게 싣기 때문에 확장 폴더에는 README를 두지 않는다 — 확장 소개는 아래 절에 있다.
+
+### 확장이 하는 일
+
+DeepAssist 서버에 WebSocket으로 연결해, 서버의 에이전트가 요청하는 파일·셸 도구를 **사용자 PC(워크스페이스)에서 직접 실행**하고
+결과만 서버로 돌려준다. 서버는 사용자 파일을 직접 만지지 않는다(Windows/Linux).
+
+- **에이전트/채팅 모드** — 자율 작업 수행 또는 도구 없는 단순 대화
+- **위임 도구 실행** — read/write/edit/glob/grep/bash와 웹 검색·가져오기를 사용자 OS의 native 환경에서 실행
+- **실행 상태 표시** — 입력창 위 상태 줄, 도구 카드, 병렬 서브에이전트 라이브 패널, 턴 끝 줄(완료·중지·오류·중단)
+- **수정 파일 diff**(되돌리기 포함)
+- **대화 탭 · 기록 패널** — 탭마다 대화 하나(최대 10), 지난 대화 다시 열기 · 이름 · 보관 · 삭제
+- **스킬** — 입력창에서 `/`로 서버 스킬과 내 스킬(`~/.deepassist/skills`)을 고른다
+- **실행 중 추가 지시** — 서버가 지원하면 턴이 도는 동안 보낸 글이 진행 중 작업에 전달된다
+- **대화 보존** — 연결이 끊기거나 VSCode를 다시 열어도 이전 대화를 이 PC의 기록으로 복원한다
+- **자동 업데이트** — 서버에 새 버전이 게시되면 알리고 설치한다(`gtas.autoUpdate`)
+- **설정 패널** — LLM 프로바이더(vLLM/OpenAI)·모델 선택, API Key 입력(OS 키체인 보관) 및 연결 테스트(엔드포인트는 서버 `.env`가 정한다)
+
+채팅은 에디터 탭으로 열린다(처음 설치 때 자동). 다시 열려면 활동 표시줄 DeepAssist 아이콘의 Settings 뷰 제목 버튼 또는
+명령 `DeepAssist: Open Chat in Editor`를 쓴다. 확장 개발자: **kdkim** — 문의 [kidong.kim1@sk.com](mailto:kidong.kim1@sk.com)
 
 ### 확장 업데이트 배포 (자동 알림)
 
