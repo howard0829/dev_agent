@@ -879,14 +879,19 @@ cd deepassist-vscode &amp;&amp; node --test ../tools/harness/multi_tab_phase0_cl
       <li><b>Split Editor Right</b>(채팅 탭) — VSCode가 빈 그룹만 만든다. 한 대화가 두 탭에 뜨지 않고 세션도 늘지 않는다(M2).</li>
       <li><b>격자 2×3 · 3×2 · 3×3</b>(채팅 탭 9개) — 각 격자에서 모든 칸이 동시에 보이고 자기 대화 · 연결됨 · 오류 없음, 오른쪽 아래 칸에서 턴이 돈다. Join All Editor Groups로 한 그룹에 모으면 잠긴 채 탭 9개.
       3×3에서 창을 닫았다 열면 아홉 칸 배치가 그대로이고 보이는 아홉 칸이 각자 자기 대화로 다시 붙는다(세션 9 — 보이는 탭만 연결하는 M15대로).</li>
+      <li><b>마우스로 탭 끌기</b>(V13, 실제 X 마우스 이벤트 — Playwright의 합성 마우스로는 VSCode 탭 드래그가 시작되지 않는다) — 그룹 오른쪽 가장자리에 놓으면 분할 · 다른 그룹의 탭 줄에 놓으면 그 그룹으로.
+      옮긴 탭은 자기 대화 · 연결됨 · 두 그룹 모두 잠김 · 세션 그대로.</li>
+      <li><b>새 창으로 떼어내기</b>(V13, Move Editor into New Window) — 탭이 새 창에만 있고 자기 대화 · 연결됨 · 턴이 돌고 그 창의 그룹도 잠긴다. 재시작하면 떼어낸 창까지 돌아와 자기 대화로 다시 붙는다.
+      떼어낸 창을 닫으면 탭을 닫은 것과 같다(대화는 기록에 보관 · 연결 종료). V13 24/24.</li>
+      <li><b>한글 IME 실입력</b>(V14, ibus-hangul + 실제 X 키 입력 — <code>tools/harness/run_ime.sh</code>) — 채팅 입력창에서 마지막 글자를 조합하던 중 Enter: "한글"이 그대로 가고 입력창에 남는 글자가 없다.
+      기록 이름 바꾸기도 "기록" 그대로. V14 14/14. ⚠ Linux ibus의 이벤트 순서만이다 — Windows 한국어 IME · macOS는 조합 중 Enter를 keyCode 229로 먼저 보내기도 하는데, 채팅 입력창의 일반 전송 경로는 조합 중 Enter를 가리지 않는다(추가 지시 경로만 가린다). 그 플랫폼에서 확인이 필요하다.</li>
       <li>VSCode의 규칙(확장과 무관): "옆 그룹"은 화면 위치로 고른다 · 위에 그룹이 없으면 Group Above가 새 그룹을 만든다 · 모든 그룹이 잠겨 있을 때 Quick Open으로 파일을 열면 VSCode가 새 그룹을 만들며 그리드 크기를 다시 나눈다.</li>
     </ul>
 
     <h3>미확인 — 게시 전에 할 것</h3>
     <ul class="plain">
-      <li><b>Windows · macOS · Remote-SSH</b> — 실측은 Linux 한 곳이다. 탭 목록 변화와 dispose의 선후처럼 플랫폼 · 버전에 따라 달라질 수 있는 것이 있다.</li>
-      <li><b>한글 IME 실입력</b>(기록 패널 이름 편집) — jsdom의 <code>isComposing</code> 합성 이벤트로만 고정했다.</li>
-      <li><b>탭을 그룹 사이로 끌어 옮기기</b> · 창 분리(floating window) — 하네스는 명령으로 옮긴다.</li>
+      <li><b>Windows · macOS</b> — 실측은 Linux 한 곳이다(연결된 사용자 PC 없음). 탭 목록 변화와 dispose의 선후 · IME 이벤트 순서(위 V14 주의)처럼 플랫폼에 따라 달라질 수 있는 것이 있다.</li>
+      <li><b>Remote-SSH</b> — 마켓플레이스 · 서버 다운로드 호스트는 열었지만(이 리포 환경), 컨테이너 안에 sshd를 띄우는 단계가 이 세션의 권한 판정에 막혔다.</li>
       <li><b>실제 LLM</b> — 실측은 전부 가짜 LLM이다(탭 10개 동시 턴의 서버 부하는 CLI 10개까지만 확인).</li>
     </ul>
     <p><code>build_client.sh</code> 게시는 하지 않았다 — 게시하면 그 서버 사용자 전원에게 업데이트 알림이 간다.</p>

@@ -932,6 +932,200 @@ async function main() {
         first = await frameWith('G1 작업').catch(() => first);
     });
 
+    // ── V13 마우스로 탭 끌어 옮기기 · 새 창으로 떼어내기(floating window). 요청할 때만(--only V13) ──
+    if (only.has('V13')) await section('V13', async () => {
+        const P = (k) => `D${k} 작업 [[T tools=1 id=D${k}]]`;
+        const framesIn = async (page) => {
+            const found = [];
+            for (const f of page.frames()) {
+                try { if (await f.evaluate(() => !!document.getElementById('prompt-input'))) found.push(f); } catch (_) { }
+            }
+            return found;
+        };
+        const ownIn = async (page, k) => {
+            for (const f of await framesIn(page)) {
+                const s = await snap(f).catch(() => null);
+                if (s && s.users.some((u) => u.startsWith(`D${k} 작업`))) return { f, s };
+            }
+            return null;
+        };
+        await type(first, P(1));
+        await turnDone(first, 0);
+        let cur = first;
+        for (const k of [2, 3, 4]) {
+            const known = await chatFrames();
+            await cur.click('#new-tab-btn');
+            const f = await newFrame(known);
+            cur = f;
+            await ready(f);
+            await type(f, P(k));
+            await turnDone(f, 0);
+        }
+        check('V13 (준비) 채팅 탭 넷 · 한 그룹', (await layout()).length === 1 && (await health()).sessions === 4, JSON.stringify(await layout()));
+
+        // ① 탭을 끌어 그룹 오른쪽 가장자리에 놓는다 → 오른쪽 새 그룹
+        /**
+         * 실제 X 마우스 이벤트로 끈다(xdotool) — Playwright의 합성 마우스는 VSCode 탭의 HTML5 드래그를 시작하지 못했다(2026-11-28 첫 실행).
+         * 페이지 좌표에 창의 화면 위치를 더한다.
+         */
+        const xd = (...args) => execFileSync('xdotool', args.map(String));
+        const drag = async (prefix, target, pos) => {
+            const tab = win.locator('.tabs-container .tab', { hasText: prefix }).first();
+            const a = await tab.boundingBox();
+            const b = await target.boundingBox();
+            const o = await win.evaluate(() => ({ x: window.screenX + (window.outerWidth - window.innerWidth), y: window.screenY + (window.outerHeight - window.innerHeight) }));
+            const from = { x: Math.round(o.x + a.x + a.width / 2), y: Math.round(o.y + a.y + a.height / 2) };
+            const to = { x: Math.round(o.x + b.x + b.width * pos.x), y: Math.round(o.y + b.y + b.height * pos.y) };
+            xd('mousemove', from.x, from.y);
+            await sleep(150);
+            xd('mousedown', 1);
+            for (let i = 1; i <= 25; i++) {
+                xd('mousemove', Math.round(from.x + (to.x - from.x) * i / 25), Math.round(from.y + (to.y - from.y) * i / 25));
+                await sleep(40);
+            }
+            await sleep(500);
+            xd('mouseup', 1);
+            await sleep(1800);
+        };
+        await clickTab('D4 작업');
+        await drag('D4 작업', win.locator('.editor-group-container').first(), { x: 0.92, y: 0.55 });
+        let lay = await layout();
+        info('V13 drag-right', { lay });
+        check('V13 ① 탭을 끌어 그룹 오른쪽 가장자리에 놓으면 오른쪽 새 그룹이 생기고 그 탭이 옮겨진다', lay.length === 2 && lay[1].tabs.some((t) => t.startsWith('D4')) && lay[1].x > lay[0].x,
+            JSON.stringify(lay));
+        await shot('V13-1-drag-right');
+
+        // ② 다른 탭을 끌어 오른쪽 그룹의 탭 줄에 놓는다 → 그 그룹으로 들어간다
+        await clickTab('D3 작업');
+        const rightTabs = win.locator('.editor-group-container').nth(1).locator('.tabs-container');
+        await drag('D3 작업', rightTabs, { x: 0.8, y: 0.5 });
+        lay = await layout();
+        info('V13 drag-into', { lay });
+        check('V13 ② 탭을 끌어 다른 그룹의 탭 줄에 놓으면 그 그룹으로 들어간다', lay.length === 2 && lay[1].tabs.some((t) => t.startsWith('D3')) && lay[1].tabs.some((t) => t.startsWith('D4')),
+            JSON.stringify(lay));
+        check('V13 ② 끌어 옮긴 뒤 — 두 그룹 모두 잠김 · 세션 그대로(4)', lay.every((g) => g.locked) && (await health()).sessions === 4, JSON.stringify({ lay, h: await health() }));
+        for (const k of [3, 4]) {
+            await clickTab(`D${k} 작업`);
+            const r = await ownIn(win, k);
+            check(`V13 ② 끌어 옮긴 D${k} — 자기 대화 · 연결됨`, !!r && r.s.connected && r.s.errors.length === 0, JSON.stringify(r && { users: r.s.users, c: r.s.connected }));
+        }
+        await shot('V13-2-drag-into');
+
+        // ③ 새 창으로 떼어낸다(Move Editor into New Window)
+        await clickTab('D2 작업');
+        const nWin = app.windows().length;
+        await runExact('View: Move Editor into New Window');
+        const aux = await waitFor(async () => (app.windows().length > nWin ? app.windows()[app.windows().length - 1] : null), 20000, '새 창');
+        await aux.waitForLoadState('domcontentloaded').catch(() => {});
+        await sleep(3000);
+        const auxTabs = await aux.evaluate(() => Array.from(document.querySelectorAll('.tabs-container .tab .label-name')).map((e) => e.textContent.trim())).catch(() => []);
+        const mainTabs = (await tabs()).map((t) => t.label);
+        info('V13 aux', { auxTabs, mainTabs, windows: app.windows().length });
+        check('V13 ③ 새 창으로 떼어내면 그 탭은 새 창에만 있다', auxTabs.some((t) => t.startsWith('D2')) && !mainTabs.some((t) => t.startsWith('D2')), JSON.stringify({ auxTabs, mainTabs }));
+        const r2 = await waitFor(async () => ownIn(aux, 2), 30000, '새 창의 채팅').catch(() => null);
+        check('V13 ③ 새 창의 채팅 — 자기 대화 · 연결됨 · 오류 없음 · 세션 그대로', !!r2 && r2.s.connected && r2.s.errors.length === 0 && (await health()).sessions === 4,
+            JSON.stringify({ r: r2 && { users: r2.s.users, c: r2.s.connected, e: r2.s.errors }, h: await health() }));
+        if (r2) {
+            const b = r2.s.ends.length;
+            await r2.f.click('#prompt-input');
+            await r2.f.fill('#prompt-input', 'D2 새 창에서 [[T tools=1 id=D2W]]');
+            await r2.f.press('#prompt-input', 'Enter');
+            const s = await waitFor(async () => { const x = await snap(r2.f); return x.ends.length > b && !x.running ? x : null; }, 60000, '새 창 턴');
+            check('V13 ③ 새 창에서 턴이 돈다(도구 위임 포함)', s.answers.some((x) => x.includes('완료 D2W')) && s.errors.length === 0, JSON.stringify(s.errors));
+            const auxLocked = await aux.evaluate(() => Array.from(document.querySelectorAll('.editor-group-container')).map((g) => g.classList.contains('locked')));
+            check('V13 ③ 새 창의 채팅 그룹도 잠긴다', auxLocked.length > 0 && auxLocked.every(Boolean), JSON.stringify(auxLocked));
+        }
+        await aux.screenshot({ path: path.join(cfg.shots, 'V13-3-aux-window.png') }).catch(() => {});
+        await shot('V13-3-main-after-detach');
+
+        // ④ 재시작 — 떼어낸 창도 돌아오는가, 그 탭이 자기 대화로 다시 붙는가
+        await app.close();
+        await waitFor(async () => (await health()).sessions === 0, 20000, '서버 연결 0').catch(() => {});
+        await launch();
+        await sleep(10000);
+        const wins = app.windows();
+        const all = [];
+        for (const w of wins) {
+            const t = await w.evaluate(() => Array.from(document.querySelectorAll('.tabs-container .tab .label-name')).map((e) => e.textContent.trim())).catch(() => []);
+            all.push(t);
+        }
+        info('V13 restart', { windows: wins.length, tabs: all });
+        const flat = all.flat().filter((t) => /^D\d 작업/.test(t));
+        check('V13 ④ 재시작 — 채팅 탭 넷이 그대로(떼어낸 창 포함)', flat.length === 4, JSON.stringify(all));
+        let auxBack = null;
+        for (const w of app.windows()) { if (w !== win) { const r = await ownIn(w, 2).catch(() => null); if (r) auxBack = { w, r }; } }
+        if (!auxBack) { await clickTab('D2 작업').catch(() => {}); const r = await ownIn(win, 2); if (r) auxBack = { w: win, r }; }
+        check('V13 ④ 재시작 뒤 D2 탭이 자기 대화로 다시 붙는다', !!auxBack && auxBack.r.s.users.some((u) => u.startsWith('D2 작업')) && auxBack.r.s.errors.length === 0,
+            JSON.stringify(auxBack && { users: auxBack.r.s.users, e: auxBack.r.s.errors, inAux: auxBack.w !== win }));
+        if (auxBack) await auxBack.w.screenshot({ path: path.join(cfg.shots, 'V13-4-restart-D2.png') }).catch(() => {});
+
+        // ⑤ 떼어낸 창을 닫는다 — 그 탭이 닫힌 것으로 다뤄진다(끝낼 수 있으면 기록에 보관)
+        if (auxBack && auxBack.w !== win) {
+            const before = (await health()).sessions;
+            await auxBack.w.close().catch(() => {});
+            await sleep(6000);
+            const m = metaByTitle('D2 작업');
+            info('V13 close-aux', { before, after: await health(), meta: m && { state: m.state, why: m.closed_reason } });
+            check('V13 ⑤ 떼어낸 창을 닫으면 그 탭을 닫은 것과 같다 — 대화는 기록에 보관 · 연결은 끝난다', !!m && m.state === 'closed' && (await health()).sessions === before - 1,
+                JSON.stringify({ before, after: await health(), meta: m && { state: m.state, why: m.closed_reason } }));
+        }
+        await shot('V13-5-final');
+        first = await frameWith('D1 작업').catch(() => first);
+    });
+
+    // ── V14 한글 IME 실입력 — 실제 X 키 입력(xdotool) → ibus-hangul → VSCode webview. 하네스를 ibus와 함께 띄울 때만(--only V14, run_ime.sh) ──
+    if (only.has('V14')) await section('V14', async () => {
+        const xd = (...args) => execFileSync('xdotool', args.map(String));
+        const keys = async (seq) => { for (const k of seq.split(' ')) { xd('key', k); await sleep(120); } };
+        const val = (f, sel) => f.evaluate((s) => document.querySelector(s).value, sel);
+        await type(first, 'I0 준비 [[T tools=1 id=I0]]');
+        await turnDone(first, 0);
+        await first.click('#prompt-input');
+        await sleep(300);
+        await keys('g k s r m f');
+        let v = await val(first, '#prompt-input');
+        if (v !== '한글') {
+            await first.fill('#prompt-input', '');
+            await first.click('#prompt-input');
+            xd('key', 'Hangul');
+            await sleep(300);
+            await keys('g k s r m f');
+            v = await val(first, '#prompt-input');
+        }
+        info('V14 ime', { value: v });
+        check('V14 (준비) 실제 IME로 "한글"이 조합된다(ibus-hangul · X 키 입력)', v === '한글', JSON.stringify(v));
+        const before = (await snap(first)).users.length;
+        xd('key', 'Return');
+        await sleep(2500);
+        let s = await snap(first);
+        const left = await val(first, '#prompt-input');
+        const sent = s.users.slice(before);
+        info('V14 enter', { sent, left });
+        check('V14 ① 채팅 입력창 — 마지막 글자를 조합하던 중 Enter: 보낸 글은 "한글" 그대로 · 입력창에 남은 글자 없음',
+            sent.length === 1 && sent[0] === '한글' && left === '', JSON.stringify({ sent, left }));
+        await shot('V14-1-chat-enter');
+        if (s.running) await turnDone(first, s.ends.length).catch(() => {});
+
+        await first.click('#history-btn');
+        await waitFor(async () => (await first.evaluate(() => document.querySelectorAll('.hist-row').length)) > 0 || null, 15000, '기록 목록');
+        await first.locator('.hist-row').first().locator('.hist-rename').click();
+        await sleep(400);
+        await first.evaluate(() => { const i = document.querySelector('.hist-rename-input'); i.focus(); i.select(); });
+        await keys('r l f h r');
+        const rv = await val(first, '.hist-rename-input').catch(() => null);
+        info('V14 rename-typed', { value: rv });
+        xd('key', 'Return');
+        await sleep(1500);
+        let still = await first.evaluate(() => !!document.querySelector('.hist-rename-input'));
+        let pressed = 1;
+        if (still) { xd('key', 'Return'); pressed = 2; await sleep(1500); still = await first.evaluate(() => !!document.querySelector('.hist-rename-input')); }
+        await sleep(1500);
+        const title = await first.evaluate(() => { const r = document.querySelector('.hist-row .hist-title'); return r ? r.textContent : ''; });
+        info('V14 rename', { typed: rv, pressed, still, title });
+        check('V14 ② 기록 이름 바꾸기 — 조합 중 Enter: 이름이 "기록" 그대로(마지막 글자가 잘리지 않는다)', title === '기록' && !still, JSON.stringify({ typed: rv, pressed, title }));
+        await shot('V14-2-rename');
+    });
+
     await shot('final');
     await app.close().catch(() => {});
     out({ done: true });

@@ -46,7 +46,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--playwright", required=True, help="playwright(-core) 패키지 디렉토리")
     ap.add_argument("--code", default=CODE)
-    ap.add_argument("--only", help="V1,V2 … (V0은 언제나 돈다 · V8 · V9 · V10 · V11 · V12는 요청할 때만 — V10은 기록 한도를 2로 낮춰 띄운다 · V11은 4방향 이동 · V12는 2×3 · 3×2 · 3×3 격자)")
+    ap.add_argument("--only", help="V1,V2 … (V0은 언제나 돈다 · V8 · V9 · V10 · V11 · V12 · V13은 요청할 때만 — V10은 기록 한도를 2로 낮춰 띄운다 · V11은 4방향 이동 · V12는 2×3 · 3×2 · 3×3 격자 · V13은 마우스 끌기 · 새 창)")
     ap.add_argument("--keep", help="스크린샷 · 로그를 남길 디렉토리")
     args = ap.parse_args()
 
