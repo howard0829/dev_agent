@@ -1073,6 +1073,159 @@ async function main() {
         first = await frameWith('D1 작업').catch(() => first);
     });
 
+    // ── V16 같은 워크스페이스의 두 창(창마다 확장 호스트 · 같은 기록 저장소) — 요청할 때만(--only V16) ──
+    // 창 A · 창 B에 대화 탭을 셋씩 열고 여섯이 동시에 턴을 돈다 → B의 기록에서 A가 쓰는 대화는 "다른 창에서 쓰는 중"이고 열리지 않는다 →
+    // A가 탭을 닫으면 B가 그 대화를 넘겨받아 같은 SDK 세션으로 잇는다 → B 창을 닫으면 B의 탭이 기록으로 돌아간다.
+    if (only.has('V16')) await section('V16', async () => {
+        const framesIn = async (page) => {
+            const found = [];
+            for (const f of page.frames()) {
+                try { if (await f.evaluate(() => !!document.getElementById('prompt-input'))) found.push(f); } catch (_) { }
+            }
+            return found;
+        };
+        const ownIn = async (page, prefix) => {
+            for (const f of await framesIn(page)) {
+                const s = await snap(f).catch(() => null);
+                if (s && s.users.some((u) => u.startsWith(prefix))) return f;
+            }
+            return null;
+        };
+        const paletteIn = async (page, title) => {
+            await page.keyboard.press(`${MOD}+Shift+P`);
+            await page.waitForSelector('.quick-input-widget input', { state: 'visible' });
+            await page.keyboard.type(title);
+            await sleep(900);
+            const idx = await page.evaluate((t) => Array.from(document.querySelectorAll('.quick-input-list .monaco-list-row'))
+                .findIndex((r) => { const l = r.querySelector('.label-name'); return l && l.textContent.trim() === t; }), title);
+            if (idx < 0) { await page.keyboard.press('Escape'); throw new Error(`명령 "${title}"이 목록에 없다`); }
+            await page.locator('.quick-input-list .monaco-list-row').nth(idx).click();
+            await sleep(1500);
+        };
+        const histRows = (f) => f.evaluate(() => Array.from(document.querySelectorAll('.hist-row')).map((x) => ({
+            title: (x.querySelector('.hist-title') || {}).textContent || '',
+            badges: Array.from(x.querySelectorAll('.hist-badge')).map((b) => b.textContent.trim()),
+        })));
+        const openHistory = async (f) => {
+            const open = await f.evaluate(() => !document.getElementById('history-panel').hidden);
+            if (open) await f.click('#history-btn');
+            await f.click('#history-btn');
+            return waitFor(async () => { const r = await histRows(f); return r.length ? r : null; }, 15000, '기록 목록');
+        };
+        const shotOf = (page, name) => page.screenshot({ path: path.join(cfg.shots, `${name}.png`) }).catch(() => {});
+        const tabsWith = async (page, f, label) => {
+            const known = await framesIn(page);
+            await f.click('#new-tab-btn');
+            const nf = await waitFor(async () => (await framesIn(page)).find((x) => !known.includes(x)) || null, 30000, `${label} 새 탭`);
+            await ready(nf);
+            await type(nf, `${label} 작업 [[T tools=1 id=${label}]]`);
+            await turnDone(nf, 0);
+            return nf;
+        };
+
+        await type(first, 'A1 작업 [[T tools=1 id=A1]]');
+        await turnDone(first, 0);
+        const fa = [first];
+        fa.push(await tabsWith(win, fa[0], 'A2'));
+        fa.push(await tabsWith(win, fa[1], 'A3'));
+        check('V16 (준비) 창 A — 대화 탭 셋 · 연결 3', (await health()).sessions === 3, JSON.stringify(await health()));
+
+        const nWin = app.windows().length;
+        await runExact('Workspaces: Duplicate As Workspace in New Window');
+        const bw = await waitFor(async () => (app.windows().length > nWin ? app.windows()[app.windows().length - 1] : null), 30000, '두 번째 창');
+        bw.setDefaultTimeout(60000);
+        await bw.waitForLoadState('domcontentloaded').catch(() => {});
+        await sleep(6000);
+        let fb1 = await waitFor(async () => (await framesIn(bw))[0] || null, 15000, 'B 자동 열기').catch(() => null);
+        if (!fb1) {
+            await paletteIn(bw, 'DeepAssist: Open Chat in Editor');
+            fb1 = await waitFor(async () => (await framesIn(bw))[0] || null, 30000, 'B 채팅 열기');
+        }
+        await ready(fb1);
+        const bFolder = await bw.evaluate(() => document.title);
+        check('V16 두 번째 창(같은 폴더)에서 채팅이 열리고 연결된다 — 연결 4', (await health()).sessions === 4, JSON.stringify({ h: await health(), title: bFolder }));
+        await type(fb1, 'B1 작업 [[T tools=1 id=B1]]');
+        await turnDone(fb1, 0);
+        const fb = [fb1];
+        fb.push(await tabsWith(bw, fb[0], 'B2'));
+        fb.push(await tabsWith(bw, fb[1], 'B3'));
+        check('V16 (준비) 창 B — 대화 탭 셋 · 연결 6', (await health()).sessions === 6, JSON.stringify(await health()));
+
+        const all = [...fa.map((f, i) => [f, `A${i + 1}`]), ...fb.map((f, i) => [f, `B${i + 1}`])];
+        const befores = await Promise.all(all.map(([f]) => snap(f).then((s) => s.ends.length)));
+        await Promise.all(all.map(([f, k]) => domSend(f, `${k} 동시 [[T tools=2 id=${k}C chunks=40 delay=0.12]]`)));
+        await sleep(2500);
+        const hm = await health();
+        info('V16 동시 턴 중', { health: hm, statusA: await statusText(), statusB: await bw.evaluate(() => Array.from(document.querySelectorAll('.statusbar-item')).map((e) => e.textContent.trim()).filter((t) => /DeepAssist|실행 중|탭 \d/.test(t)).join(' | ')) });
+        await shotOf(win, 'V16-1-A-running');
+        await shotOf(bw, 'V16-1-B-running');
+        check('V16 두 창의 탭 여섯이 동시에 돈다(서버 동시 턴 6 · 연결 6)', hm.turns_active === 6 && hm.sessions === 6, JSON.stringify(hm));
+        await Promise.all(all.map(([f], i) => turnDone(f, befores[i], 180000)));
+        for (const [f, k] of all) {
+            const s = await snap(f);
+            const got = s.answers.join(' ').match(/완료 [AB]\dC/g) || [];
+            check(`V16 ${k} 자기 답만 · 오류 없음`, got.length === 1 && got[0] === `완료 ${k}C` && s.errors.length === 0, JSON.stringify({ got, e: s.errors }));
+        }
+
+        const rows = await openHistory(fb[0]);
+        const aRows = rows.filter((r) => /^A\d 작업/.test(r.title));
+        info('V16 B의 기록', { rows });
+        check('V16 B의 기록 — A가 쓰는 대화 셋은 "다른 창에서 쓰는 중"', aRows.length === 3 && aRows.every((r) => r.badges.includes('다른 창에서 쓰는 중')), JSON.stringify(rows));
+        const nFrames = (await framesIn(bw)).length;
+        await fb[0].locator('.hist-row', { hasText: 'A1 작업' }).locator('.hist-main').click();
+        await sleep(2000);
+        const note = await fb[0].evaluate(() => (document.querySelector('.hist-note') || {}).textContent || '');
+        await shotOf(bw, 'V16-2-B-history-other-window');
+        check('V16 B에서 A의 대화를 누르면 열지 않고 안내한다', (await framesIn(bw)).length === nFrames && (await health()).sessions === 6 && /다른 창/.test(note),
+            JSON.stringify({ note, frames: (await framesIn(bw)).length, h: await health() }));
+
+        const sidA3 = (metaByTitle('A3 작업') || {}).main_session_id;
+        await win.bringToFront();
+        await clickTab('A3 작업');
+        await closeTab('A3 작업');
+        await waitFor(async () => ((metaByTitle('A3 작업') || {}).state === 'closed' && (await health()).sessions === 5) || null, 60000, 'A3 보관');
+        check('V16 A에서 탭을 닫으면 그 대화를 기록에 보관하고 연결을 닫는다(연결 5)', true);
+        await bw.bringToFront();
+        const rows2 = await openHistory(fb[0]);
+        const a3 = rows2.find((r) => r.title.startsWith('A3 작업'));
+        check('V16 B의 기록 — 닫힌 A3은 더 이상 "다른 창"이 아니다', !!a3 && !a3.badges.includes('다른 창에서 쓰는 중'), JSON.stringify(a3));
+        const known = await framesIn(bw);
+        await fb[0].locator('.hist-row', { hasText: 'A3 작업' }).locator('.hist-main').click();
+        const fA3 = await waitFor(async () => {
+            for (const f of await framesIn(bw)) {
+                if (known.includes(f)) continue;
+                const s = await snap(f).catch(() => null);
+                if (s && s.users.some((u) => u.startsWith('A3 작업'))) return f;
+            }
+            return null;
+        }, 60000, 'B에서 연 A3');
+        await ready(fA3);
+        const b0 = (await snap(fA3)).ends.length;
+        await type(fA3, 'A3 B에서 이어서 [[T tools=1 id=A3B]]');
+        const sA3 = await turnDone(fA3, b0);
+        const mA3 = metaByTitle('A3 작업') || {};
+        check('V16 B가 A3을 넘겨받아 같은 SDK 세션으로 잇는다 — 화면 · 답 · 오류 없음',
+            mA3.main_session_id === sidA3 && sA3.users.some((u) => u.startsWith('A3 작업')) && sA3.answers.some((a) => a.includes('완료 A3B')) && sA3.errors.length === 0,
+            JSON.stringify({ sidA3, now: mA3.main_session_id, state: mA3.state, users: sA3.users, e: sA3.errors }));
+        await shotOf(bw, 'V16-3-B-took-A3');
+        await win.bringToFront();
+        await clickTab('A1 작업');
+        const rowsA = await openHistory(fa[0]);
+        const a3inA = rowsA.find((r) => r.title.startsWith('A3 작업'));
+        check('V16 이제 A의 기록에서 A3이 "다른 창에서 쓰는 중"', !!a3inA && a3inA.badges.includes('다른 창에서 쓰는 중'), JSON.stringify(a3inA));
+        await shotOf(win, 'V16-3-A-history');
+        await fa[0].click('#history-btn').catch(() => {});
+
+        await bw.bringToFront();
+        await bw.keyboard.press(`${MOD}+Shift+W`);
+        await waitFor(async () => (await health()).sessions === 2 || null, 60000, 'B 창을 닫은 뒤 연결 2').catch(() => {});
+        const closedB = ['B1', 'B2', 'B3', 'A3'].map((k) => [k, (metaByTitle(`${k} 작업`) || {}).state]);
+        check('V16 B 창을 닫으면 B의 탭(넘겨받은 A3 포함)이 기록으로 돌아가고 A는 그대로(연결 2)',
+            (await health()).sessions === 2 && closedB.every(([, st]) => st === 'closed') && app.windows().length === nWin,
+            JSON.stringify({ h: await health(), closedB, windows: app.windows().length }));
+        await shot('V16-4-A-after-B-closed');
+    });
+
     // ── V14 한글 IME 실입력 — 실제 X 키 입력(xdotool) → ibus-hangul → VSCode webview. 하네스를 ibus와 함께 띄울 때만(--only V14, run_ime.sh) ──
     if (only.has('V14')) await section('V14', async () => {
         const xd = (...args) => execFileSync('xdotool', args.map(String));

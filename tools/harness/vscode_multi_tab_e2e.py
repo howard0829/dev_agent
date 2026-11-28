@@ -73,7 +73,7 @@ def main() -> int:
         "gtas.providerConfigs": {"vLLM": {"model": ss.MODEL}}, "gtas.autoUpdate": "off",
         "security.workspace.trust.enabled": False, "workbench.startupEditor": "none", "update.mode": "none",
         "telemetry.telemetryLevel": "off", "extensions.autoUpdate": False, "workbench.tips.enabled": False,
-        "window.restoreWindows": "all", "workbench.editor.enablePreview": False,
+        "window.restoreWindows": "all", "workbench.editor.enablePreview": False, "window.confirmSaveUntitledWorkspace": False,
         **({"gtas.transcript.maxConversations": 2} if args.only and "V10" in args.only.split(",") else {}),
     }), encoding="utf-8")
     ctl_dir = tmp / "ctl"

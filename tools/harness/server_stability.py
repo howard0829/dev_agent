@@ -235,7 +235,8 @@ def _free_port() -> int:
 
 
 class Server:
-    def __init__(self, llm_port: int, home: Path, tool_timeout: float, port: int | None = None):
+    def __init__(self, llm_port: int, home: Path, tool_timeout: float, port: int | None = None, entry: list[str] | None = None,
+                 extra_env: dict | None = None):
         self.port = port or _free_port()
         self.home = home
         self.log_path = home / "server.log"
@@ -258,8 +259,9 @@ class Server:
             "DEEPASSIST_SKILLS_DIR": "", "DEEPASSIST_SESSION_SKILLS_ROOT": "",
             "DEEPASSIST_CLIENT_DIST_DIR": "",
         })
+        env.update(extra_env or {})
         self.log = open(self.log_path, "w", encoding="utf-8")
-        self.proc = subprocess.Popen([sys.executable, "-m", "deepassist.main"], cwd=str(ROOT), env=env,
+        self.proc = subprocess.Popen([sys.executable, *(entry or ["-m", "deepassist.main"])], cwd=str(ROOT), env=env,
                                      stdout=self.log, stderr=subprocess.STDOUT)
         self.ps = psutil.Process(self.proc.pid)
         deadline = time.time() + 60
