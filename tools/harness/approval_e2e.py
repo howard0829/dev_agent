@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""승인 게이트 실측 — **실제 서버** · 실제 SDK/CLI · 가짜 LLM · 승인 도구를 켠 서버(`DEEPASSIST_APPROVAL_TOOLS=read,write,bash`).
+"""승인 게이트 실측 — **실제 서버** · 실제 SDK/CLI · 가짜 LLM · 승인 도구를 켠 서버(`DEEPASSIST_APPROVAL_TOOLS=read,write,bash,edit,web_search,web_fetch`).
 
 `tests/test_approval_gate.py`는 콜백 · payload까지만 덮는다. 이 하네스는 실제 CLI가 권한 요청을 SDK 제어 채널로 보내는가
 (`--permission-prompt-tool stdio`, SDK `_configure_can_use_tool`) → 서버가 `approval_request`를 클라에 보내는가 → 클라 답이 도구 실행을
 정하는가를 끝에서 끝까지 잰다. 추가 지시 켬(우리가 만든 tap transport) · 꺼짐(같은 옵션 조정을 거친 plain transport) 둘 다.
 
-- A · WA · BA 승인(read · write · bash) — `approval_request`(도구 이름 · 성격 `access` · 파일 · 시간 상한 · 무응답=거부) → approve → 위임 `tool_request` 1회(클라 도구명 Read · Write · Bash) → 답 · 완료 1회
-- R · WR · BR 거절 — reject + 사유 → 위임 0회 · 모델이 받은 도구 결과가 거부(is_error)이고 사유를 담는다 · 완료 1회
+- A · WA · BA · EA · SA · FA 승인(read · write · bash · edit · web_search · web_fetch) — `approval_request`(도구 이름 · 성격 `access` · 파일 · 시간 상한 · 무응답=거부) → approve → 위임 `tool_request` 1회(클라 도구명 Read · Write · Bash · Edit · WebSearch · WebFetch) → 답 · 완료 1회
+- R · WR · BR · ER · SR · FR 거절 — reject + 사유 → 위임 0회 · 모델이 받은 도구 결과가 거부(is_error)이고 사유를 담는다 · 완료 1회
 - T 무응답(read) — 답하지 않으면 `DEEPASSIST_TOOL_MAX_TIMEOUT`에 거부 · `approval_resolved{decision: reject, auto: true}`로 카드를 닫는다 · 위임 0회 · 완료 1회
 - N 승인 대상 아닌 도구(grep) — 승인 요청 없이 위임 1회
   (가짜 LLM의 각본 `tool=` — `server_stability._tool_call`. 이 하네스의 클라는 도구를 실제로 실행하지 않는다 — 실제 파일 · 셸은 `vscode_multi_tab_e2e.py --only V17`)
@@ -35,11 +35,14 @@ import websockets
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import server_stability as H  # noqa: E402
 
-GATED = "read,write,bash"
+GATED = "read,write,bash,edit,web_search,web_fetch"
 EXPECT = {  # 도구 → (access, 클라 도구명, 파일 목록을 만드는 함수)
     "read": ("read", "Read", lambda sid: ["src/mod_0.py"]),
     "write": ("write", "Write", lambda sid: [f"src/approval_{sid}_0.txt"]),
     "bash": ("exec", "Bash", lambda sid: []),
+    "edit": ("write", "Edit", lambda sid: ["src/mod_0.py"]),
+    "web_search": ("web", "WebSearch", lambda sid: []),
+    "web_fetch": ("web", "WebFetch", lambda sid: []),
     "grep": ("read", "Grep", lambda sid: ["src"]),
 }
 
@@ -155,6 +158,8 @@ async def scenario(server: H.Server, llm: H.FakeLLM, rep: H.Report, label: str, 
 
 SCENARIOS = (("A", "read", "approve"), ("R", "read", "reject"), ("T", "read", "ignore"),
              ("WA", "write", "approve"), ("WR", "write", "reject"), ("BA", "bash", "approve"), ("BR", "bash", "reject"),
+             ("EA", "edit", "approve"), ("ER", "edit", "reject"), ("SA", "web_search", "approve"), ("SR", "web_search", "reject"),
+             ("FA", "web_fetch", "approve"), ("FR", "web_fetch", "reject"),
              ("N", "grep", "ungated"))
 
 
@@ -209,7 +214,7 @@ async def main_async(args) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--steer", choices=["on", "off", "both"], default="both")
-    ap.add_argument("--only", default="", help="A,R,T,WA,WR,BA,BR,N")
+    ap.add_argument("--only", default="", help="A,R,T,WA,WR,BA,BR,EA,ER,SA,SR,FA,FR,N")
     ap.add_argument("--max-timeout", type=float, default=8.0, help="무응답 상한(DEEPASSIST_TOOL_MAX_TIMEOUT)")
     ap.add_argument("--json")
     return asyncio.run(main_async(ap.parse_args()))

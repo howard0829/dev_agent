@@ -1277,7 +1277,7 @@ async function main() {
         await shot('V16-5-A-took-A3-back');
     });
 
-    // ── V17 승인 게이트 — 승인 도구를 켠 서버(read · write · bash)에서 실제 webview 카드를 눌러 승인 · 거절. 요청할 때만(--only V17 — 하네스가 서버를 DEEPASSIST_APPROVAL_TOOLS=read,write,bash로 띄운다) ──
+    // ── V17 승인 게이트 — 승인 도구를 켠 서버(read · write · bash · edit · web_search · web_fetch)에서 실제 webview 카드를 눌러 승인 · 거절. 요청할 때만(--only V17 — 하네스가 서버를 DEEPASSIST_APPROVAL_TOOLS=read,write,bash,edit,web_search,web_fetch로 띄운다) ──
     // 서버는 추가 지시 켬(기본)이라 tap transport 경로다 — 2026-11-28 전에는 이 경로에서 승인 요청이 오지 않고 CLI가 곧바로 거부했다(approval_e2e.py 음성 대조).
     if (only.has('V17')) await section('V17', async () => {
         const cardState = (f) => f.evaluate(() => Array.from(document.querySelectorAll('.approval-card')).map((c) => ({
@@ -1287,6 +1287,7 @@ async function main() {
             disabled: Array.from(c.querySelectorAll('.approval-actions button')).every((b) => b.disabled),
             buttons: Array.from(c.querySelectorAll('.approval-actions button')).map((b) => b.textContent.trim()),
             countdown: (c.querySelector('.approval-countdown') || {}).textContent || '',
+            summary: (c.querySelector('.approval-summary') || {}).textContent || '',
             decision: (c.querySelector('.approval-decision') || {}).textContent || '',
         })));
         const toolCards = (f) => f.evaluate(() => Array.from(document.querySelectorAll('.tool-card')).map((c) => ({
@@ -1298,10 +1299,14 @@ async function main() {
          */
         const target = (id) => path.join(cfg.workspace, 'src', `approval_${id}_0.txt`);
         const fileText = (id) => { try { return fs.readFileSync(target(id), 'utf8'); } catch (_) { return null; } };
+        const modText = () => { try { return fs.readFileSync(path.join(cfg.workspace, 'src', 'mod_0.py'), 'utf8'); } catch (_) { return ''; } };
         const EXPECT = {
             read: { title: /read$/, files: () => '읽을 파일 (1개): src/mod_0.py', ran: (id, tools) => tools.some((t) => /\bok\b/.test(t.cls) && /mod_0\.py \(줄 1-/.test(t.text) && /# mod 0/.test(t.text)) },
             write: { title: /write$/, files: (id) => `수정할 파일 (1개): src/approval_${id}_0.txt`, ran: (id) => (fileText(id) || '').startsWith(`written by ${id}`) },
             bash: { title: /bash$/, files: () => '', ran: (id, tools) => (fileText(id) || '').startsWith(`bash-${id}`) && tools.some((t) => t.text.includes(`ran-${id}`)) },
+            edit: { title: /edit$/, files: () => '수정할 파일 (1개): src/mod_0.py', ran: (id) => modText().includes(`print(0)  # ${id}`) },
+            web_search: { title: /web_search$/, files: () => '', summary: (id) => `deepassist approval ${id}`, ran: (id, tools) => tools.some((t) => /WebSearch/.test(t.text)) },
+            web_fetch: { title: /web_fetch$/, files: () => '', summary: () => 'https://example.com/', ran: (id, tools) => tools.some((t) => /WebFetch/.test(t.text)) },
         };
         const run = async (id, decision, tool = 'read') => {
             const want = EXPECT[tool];
@@ -1313,13 +1318,14 @@ async function main() {
             const card = cards[cards.length - 1];
             const h = await health();
             await shot(`V17-${id}-card`);
-            check(`V17 ${id} ${tool} 승인 카드가 뜬다 — 실행 중 · 위임 도구는 아직 돌지 않았다(파일 없음)`,
-                want.title.test(card.title) && !card.resolved && (await snap(first)).running && (await toolCards(first)).length === nTools && fileText(id) === null,
+            check(`V17 ${id} ${tool} 승인 카드가 뜬다 — 실행 중 · 위임 도구는 아직 돌지 않았다`,
+                want.title.test(card.title) && !card.resolved && (await snap(first)).running && (await toolCards(first)).length === nTools && !want.ran(id, [])
+                    && (!want.summary || card.summary.includes(want.summary(id))),
                 JSON.stringify({ card, turns_active: h.turns_active }));
             check(`V17 ${id} ${tool} 카드 문구 — ${want.files(id) || '파일 줄 없음'} · 다른 지시 · 거부 · 자동 거부("중단" 없음)`,
                 card.files === want.files(id) && JSON.stringify(card.buttons) === JSON.stringify(['승인 ▶', '다른 지시…', '거부 ✋'])
                     && /자동 거부/.test(card.countdown) && !/중단/.test(card.files + card.buttons.join('') + card.countdown)
-                    && (tool === 'write' || !/수정/.test(card.files)),
+                    && (['write', 'edit'].includes(tool) || !/수정/.test(card.files)),
                 JSON.stringify(card));
             await first.locator('.approval-card').last().locator(`.approval-actions button[data-decision="${decision}"]`).click();
             const s = await turnDone(first, before.ends.length, 90000);
@@ -1330,11 +1336,12 @@ async function main() {
                 && after[after.length - 1].decision.startsWith(decision === 'approve' ? '✅ 승인' : '✋ 거부'), JSON.stringify(after[after.length - 1]));
             const ran = want.ran(id, tools);
             if (decision === 'approve') {
-                check(`V17 ${id} 승인하면 위임 ${tool}가 실제로 돌고(${tool === 'read' ? '파일 내용' : '워크스페이스에 파일'}) 답이 온다 · 오류 없음`,
+                check(`V17 ${id} 승인하면 위임 ${tool}가 실제로 돌고(${tool === 'read' ? '파일 내용' : /^web/.test(tool) ? '도구 카드' : '워크스페이스에 흔적'}) 답이 온다 · 오류 없음`,
                     ran && s.answers.some((a) => a.includes(`완료 ${id}`)) && s.errors.length === 0,
                     JSON.stringify({ tools, file: fileText(id), errors: s.errors }));
             } else {
-                check(`V17 ${id} 거절하면 위임 ${tool}가 돌지 않고(파일 없음) 턴이 끝난다 · 오류 카드 없음`, !ran && fileText(id) === null && s.errors.length === 0 && !s.running,
+                check(`V17 ${id} 거절하면 위임 ${tool}가 돌지 않고(도구 카드 · 흔적 없음) 턴이 끝난다 · 오류 카드 없음`, !ran && tools.length === 0 && fileText(id) === null
+                    && !modText().includes(`# ${id}`) && s.errors.length === 0 && !s.running,
                     JSON.stringify({ tools, file: fileText(id), errors: s.errors, ends: s.ends.slice(-1) }));
             }
             await shot(`V17-${id}-after`);
@@ -1345,6 +1352,12 @@ async function main() {
         await run('AW2', 'reject', 'write');
         await run('AB1', 'approve', 'bash');
         await run('AB2', 'reject', 'bash');
+        await run('AE1', 'approve', 'edit');
+        await run('AE2', 'reject', 'edit');
+        await run('AS1', 'approve', 'web_search');
+        await run('AS2', 'reject', 'web_search');
+        await run('AF1', 'approve', 'web_fetch');
+        await run('AF2', 'reject', 'web_fetch');
     });
 
     // ── V14 한글 IME 실입력 — 실제 X 키 입력(xdotool) → ibus-hangul → VSCode webview. 하네스를 ibus와 함께 띄울 때만(--only V14, run_ime.sh) ──

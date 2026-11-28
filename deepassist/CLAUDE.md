@@ -411,8 +411,8 @@ core/infra를 바꿔야 하면 단독으로 고치지 않는다. 루트 확산 �
   - 요청 payload는 webview 카드의 계약이다(`orchestrator.approval_request_payload`: `id`=`request_id` · `title` · `summary` · `timeout_seconds` ·
     `on_timeout: "reject"` · 위임 도구면 `access` — 카드가 "읽을 파일" · "거부"처럼 도구의 성격에 맞는 문구를 고른다, 2026-11-28). `id`만 실으면 카드가 그려지지 않는다.
   - 무응답은 거부이고 `approval_resolved`로 카드를 닫는다. 실 CLI 2.1.294 · SDK 0.2.165로 확인했다(2026-10-11, `tests/test_approval_gate.py`,
-    클라 `test/chat-approval-gate.test.js`). 실 CLI 2.1.310 · SDK 0.2.174 재실측(2026-11-28): `tools/harness/approval_e2e.py`(추가 지시 켬 · 꺼짐 × read · write · bash의 승인 · 거절 + read 무응답 + 비대상 grep, 102/102) ·
-    실제 VSCode 카드 `vscode_multi_tab_e2e.py --only V17`(read · write · bash 승인 · 거절 — write · bash는 워크스페이스에 남은 파일로 실행 여부를 잰다, 35/35). SDK·CLI를 올리거나 transport 조립을 바꾸면 둘 다 다시 돌린다.
+    클라 `test/chat-approval-gate.test.js`). 실 CLI 2.1.310 · SDK 0.2.174 재실측(2026-11-28): `tools/harness/approval_e2e.py`(추가 지시 켬 · 꺼짐 × read · write · bash · edit · web_search · web_fetch의 승인 · 거절 + read 무응답 + 비대상 grep, 174/174) ·
+    실제 VSCode 카드 `vscode_multi_tab_e2e.py --only V17`(같은 여섯 도구 승인 · 거절 — write · bash · edit는 워크스페이스에 남은 흔적으로, 웹 도구는 도구 카드로 실행 여부를 잰다, 59/59). SDK·CLI를 올리거나 transport 조립을 바꾸면 둘 다 다시 돌린다.
 
 ## 검증
 
