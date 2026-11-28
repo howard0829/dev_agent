@@ -41,6 +41,7 @@ from .transcript import _dedupe_outputs, harvest_from_transcripts
 from .turn_summary import _PLACEHOLDER_MAX_CHARS, log_turn_summary
 from .prompts import DEEPASSIST_IDENTITY, DEEPASSIST_TOOL_GUIDE, change_feedback_note, image_guide
 from .protocol import MessageType as MT, tool_call_update
+from .tools.registry import DELEGATED_ACCESS
 from .ws.session import Session
 
 logger = logging.getLogger(__name__)
@@ -590,6 +591,8 @@ def approval_request_payload(rid: str, tool_name: str, input_data, timeout: floa
 
     `id`는 브리지가 응답을 짝짓는 키, `request_id`는 카드가 자신을 찾는 키다(같은 값). 카드는 원래 Plan Mode 승인용으로
     만들어져 `title`·`summary`를 그린다 — 도구 이름과 인자를 여기에 담는다. 무응답 처리는 `on_timeout`(거부)으로 알린다.
+    `access`(위임 도구만 — `tools.registry.DELEGATED_ACCESS`: read · write · exec · web)는 카드가 파일 줄 · 거부 문구를 도구의 성격에 맞게 고르는 근거다
+    (2026-11-28 — 읽기 도구에도 "예상 수정 파일" · "중단"이 보였다). 필드 추가만 — 구버전 확장은 무시하고 종전 문구를 그린다.
     """
     try:
         shown = json.dumps(input_data, ensure_ascii=False, indent=2, default=str)
@@ -599,7 +602,9 @@ def approval_request_payload(rid: str, tool_name: str, input_data, timeout: floa
         shown = shown[:_APPROVAL_INPUT_PREVIEW] + "\n…(생략)"
     bare = str(tool_name).split("__")[-1]
     files = [input_data[k] for k in ("file_path", "path") if isinstance(input_data, dict) and isinstance(input_data.get(k), str)]
+    extra = {"access": DELEGATED_ACCESS[bare]} if bare in DELEGATED_ACCESS else {}
     return {
+        **extra,
         "id": rid, "request_id": rid,
         "tool_name": tool_name, "input": input_data,
         "title": f"도구 실행 승인 — {bare}",

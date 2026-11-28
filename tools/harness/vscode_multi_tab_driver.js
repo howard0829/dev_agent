@@ -1285,6 +1285,9 @@ async function main() {
             files: (c.querySelector('.approval-files') || {}).textContent || '',
             resolved: c.classList.contains('resolved'),
             disabled: Array.from(c.querySelectorAll('.approval-actions button')).every((b) => b.disabled),
+            buttons: Array.from(c.querySelectorAll('.approval-actions button')).map((b) => b.textContent.trim()),
+            countdown: (c.querySelector('.approval-countdown') || {}).textContent || '',
+            decision: (c.querySelector('.approval-decision') || {}).textContent || '',
         })));
         const toolCards = (f) => f.evaluate(() => Array.from(document.querySelectorAll('.tool-card')).map((c) => ({
             cls: c.className, text: c.textContent.replace(/\s+/g, ' ').trim().slice(0, 160),
@@ -1302,12 +1305,17 @@ async function main() {
                 /read/.test(card.title) && /mod_0\.py/.test(card.files) && !card.resolved && (await snap(first)).running
                     && (await toolCards(first)).length === nTools,
                 JSON.stringify({ card, turns_active: h.turns_active }));
+            check(`V17 ${id} 카드 문구가 읽기 도구에 맞다 — 읽을 파일 · 다른 지시 · 거부 · 자동 거부("수정" · "중단" 없음)`,
+                card.files.startsWith('읽을 파일 (1개): src/mod_0.py') && JSON.stringify(card.buttons) === JSON.stringify(['승인 ▶', '다른 지시…', '거부 ✋'])
+                    && /자동 거부/.test(card.countdown) && !/수정 파일|중단/.test(card.files + card.buttons.join('') + card.countdown),
+                JSON.stringify(card));
             await first.locator('.approval-card').last().locator(`.approval-actions button[data-decision="${decision}"]`).click();
             const s = await turnDone(first, before.ends.length, 90000);
             const after = await cardState(first);
             const tools = (await toolCards(first)).slice(nTools);
             info(`V17 ${id}`, { decision, card: after[after.length - 1], tools, answers: s.answers.slice(-1), errors: s.errors });
-            check(`V17 ${id} 카드가 닫힌다(버튼 잠김)`, after[after.length - 1].disabled, JSON.stringify(after[after.length - 1]));
+            check(`V17 ${id} 카드가 닫힌다(버튼 잠김) · 결정 표시 ${decision === 'approve' ? '✅ 승인' : '✋ 거부'}`, after[after.length - 1].disabled
+                && after[after.length - 1].decision.startsWith(decision === 'approve' ? '✅ 승인' : '✋ 거부'), JSON.stringify(after[after.length - 1]));
             const ran = tools.some((t) => /\bok\b/.test(t.cls) && /mod_0\.py \(줄 1-/.test(t.text) && /# mod 0/.test(t.text));
             if (decision === 'approve') {
                 check(`V17 ${id} 승인하면 위임 read가 돌고 답이 온다 · 오류 없음`, ran && s.answers.some((a) => a.includes(`완료 ${id}`)) && s.errors.length === 0,

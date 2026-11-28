@@ -37,6 +37,7 @@ class DelegatedTool:
     description: str                     # @tool 설명(모델용)
     params: dict                         # @tool 파라미터 스키마
     shadows_builtin: str | None = None   # 끌 SDK 내장 도구명(DISABLED_BUILTINS)
+    access: str = "exec"                 # 사용자 PC에 하는 일 — read · write · exec · web(승인 카드 문구, `orchestrator.approval_request_payload`)
 
 
 @dataclass(frozen=True)
@@ -125,7 +126,7 @@ DELEGATED: list[DelegatedTool] = [
                   "`ModuleNotFoundError`가 나면 그 패키지가 실행한 인터프리터에 없는 것이다 — "
                   "`<파이썬> -m pip install <패키지>`로 설치하거나, 가상환경의 파이썬을 직접 지정해 "
                   "다시 실행하라(시스템 파이썬과 venv/conda는 서로 다른 환경이다).",
-                  {"command": str}, "Bash"),
+                  {"command": str}, "Bash", access="exec"),
     DelegatedTool("read",  "Read",
                   "파일을 읽는다. file_path는 슬래시 경로(Windows도 D:/... 형식, 공백 허용). "
                   # 서브에이전트가 시스템 프롬프트의 도구 지침을 받는지는 **확인하지 못했다**
@@ -135,11 +136,11 @@ DELEGATED: list[DelegatedTool] = [
                   "줄 번호를 찾고 start_line/end_line으로 그 주변만 읽어라 — 읽은 내용은 전부 "
                   "컨텍스트에 쌓인다. PNG·JPEG·GIF·WebP 이미지 파일은 서버와 지금 모델이 이미지를 지원하면 "
                   "이미지로 보이고, 아니면 그 사실이 결과에 적힌다.",
-                  _READ_SCHEMA, "Read"),
+                  _READ_SCHEMA, "Read", access="read"),
     DelegatedTool("write", "Write", "파일을 생성/덮어쓴다.",
-                  {"file_path": str, "content": str}, "Write"),
+                  {"file_path": str, "content": str}, "Write", access="write"),
     DelegatedTool("edit",  "Edit",  "파일의 문자열을 치환한다. 먼저 read로 현재 내용을 확인할 것.",
-                  {"file_path": str, "old_string": str, "new_string": str}, "Edit"),
+                  {"file_path": str, "old_string": str, "new_string": str}, "Edit", access="write"),
     # ⚠ glob/grep의 `path`는 **선택 인자**다 — 생략하면 클라가 워크스페이스 루트를 쓴다
     #   (`tool-executor.globFiles/grep`: `args.path ? resolvePath(args.path) : this.workspace`).
     #   그래서 스키마를 `_optional_path_schema`로 **JSON Schema dict**로 직접 쓴다.
@@ -150,7 +151,7 @@ DELEGATED: list[DelegatedTool] = [
                       "찾을 파일 glob 패턴 (예: **/*.py)",
                       {"limit": _int_arg("돌려줄 최대 경로 수. 생략하면 앞의 100개만 보인다. "
                                          "목록이 잘렸으면 값을 키우기보다 패턴·폴더를 좁혀라.")}),
-                  "Glob"),
+                  "Glob", access="read"),
     DelegatedTool("grep",  "Grep",
                   "정규식으로 파일 내용을 검색한다. path를 주면 그 폴더(슬래시 경로) 아래에서, "
                   "생략하면 워크스페이스 루트에서 검색한다.",
@@ -161,7 +162,7 @@ DELEGATED: list[DelegatedTool] = [
                                                   "생략하면 모든 파일."},
                        "max_matches": _int_arg("돌려줄 최대 매치 수. 생략하면 200건. 결과가 잘렸으면 "
                                                "값을 키우기보다 패턴·include·path를 좁혀라.")}),
-                  "Grep"),
+                  "Grep", access="read"),
     # ── 웹 도구 (무API키) — 서버는 폐쇄망이라 인터넷이 되는 클라 PC에서 native 실행(위임).
     #    빌트인 WebSearch/WebFetch는 서버에서 실행돼 폐쇄망에서 실패하므로 shadow로 끈다.
     DelegatedTool("web_search", "WebSearch",
@@ -173,11 +174,11 @@ DELEGATED: list[DelegatedTool] = [
                   "⚠ 한 번 실패했다고 검색을 포기하지 마라 — 다른 검색어로 다시 시도하고, "
                   "그래도 안 되면 아는 범위에서 답하되 검색이 실패했다는 사실을 답변에 밝혀라. "
                   "아무 산출물 없이 '나중에 알려주겠다'로 끝내지 마라.",
-                  {"query": str}, "WebSearch"),
+                  {"query": str}, "WebSearch", access="web"),
     DelegatedTool("web_fetch", "WebFetch",
                   "URL의 웹페이지 전문을 읽어 본문 텍스트를 반환한다. url에 대상 주소(http/https)를 "
                   "준다. 검색 스니펫만으로 부족한 근거를 페이지 본문으로 보강할 때 쓴다.",
-                  {"url": str}, "WebFetch"),
+                  {"url": str}, "WebFetch", access="web"),
 ]
 
 # ── 지식(문서 RAG) 도구 (서버직접) ──
@@ -204,6 +205,7 @@ SERVER_SIDE_BUILTINS: list[str] = ["CronCreate", "CronDelete", "CronList", "Sche
 
 # ── 파생 헬퍼 (config가 재노출) ──
 DELEGATED_NAMES: list[str] = [t.mcp_name for t in DELEGATED]
+DELEGATED_ACCESS: dict[str, str] = {t.mcp_name: t.access for t in DELEGATED}
 CLIENT_TOOL_NAME: dict[str, str] = {t.mcp_name: t.client_name for t in DELEGATED}
 DISABLED_BUILTINS: list[str] = [t.shadows_builtin for t in DELEGATED if t.shadows_builtin] + SERVER_SIDE_BUILTINS
 KNOWLEDGE_TOOL_NAMES: tuple[str, ...] = tuple(t.name for t in KNOWLEDGE)

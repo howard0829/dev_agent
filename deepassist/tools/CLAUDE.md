@@ -148,6 +148,7 @@ Agent SDK MCP 도구 정의. **두 종류**를 구분한다.
 `delegated.build_delegated_server`의 `@tool` 정의, `orchestrator._build_options`의 `allowed_tools`까지. 예전엔 손으로 맞췄고 실제로 드리프트했다(`config.py`
 "도구 분류" 주석) — 목록을 되살리지 말 것.
 
+- **`access`(read · write · exec · web)를 정한다** — 승인 카드가 이 값으로 문구를 고른다(`DELEGATED_ACCESS` → `approval_request_payload`). 기본값 `exec`는 가장 조심스러운 문구가 나오는 쪽이다(`tests/test_approval_gate.py`가 값의 집합을 고정한다).
 - **손으로 맞출 곳은 `prompts.py`의 도구 지침 하나.** 인자를 더하거나 빼면 지침과 `orchestrator._ERROR_HINTS`도(위 "범위 인자").
 - ⚠ `CLIENT_TOOL_NAME`은 클라 `tool-executor`가 기대하는 이름과 **정확히** 일치해야 한다(§11 미검증 구간).
 - **위임 대체물이 없는 서버 쪽 내장 도구는 `SERVER_SIDE_BUILTINS`에 적어 끈다**(`DISABLED_BUILTINS`에 더해진다). SDK 내장 도구는 서버에서 실행되고,

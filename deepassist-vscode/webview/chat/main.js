@@ -1402,32 +1402,68 @@
     }
 
     // Plan Mode Approval Card
+    /**
+     * 승인 카드의 문구 — 도구 승인(`tool_name`이 있다)이면 도구의 성격(`access`: read · write · exec · web, 서버 `tools/registry.py`)에 맞춘다.
+     * 카드는 원래 Plan Mode 승인용이라 "예상 수정 파일" · "중단 ⏹" · "Implementation Phase…"를 그렸고, 도구 승인에서는 읽기 도구에도 그 문구가 나왔다
+     * (2026-11-28). 도구 승인의 거부는 그 호출 하나를 거부할 뿐 턴은 이어진다 — "중단"이 아니라 "거부"다. `tool_name`이 없는 카드(Plan Mode)는 종전 문구 그대로다.
+     */
+    function approvalWording(payload) {
+        if (!payload.tool_name) {
+            return {
+                tool: false, filesLabel: '예상 수정 파일', emptyFiles: '예상 수정 파일: 알 수 없음',
+                modifyButton: '수정 요청…', rejectButton: '중단 ⏹',
+                timeoutVerb: payload.on_timeout === 'reject' ? '자동 중단' : '자동 승인',
+                modifyPrompt: 'Implementation Phase 진행 시 추가로 반영할 지시 사항',
+                modifyPlaceHolder: '예: 특정 파일은 건드리지 말 것 / 테스트 먼저 작성',
+            };
+        }
+        const bare = String(payload.tool_name).split('__').pop();
+        const access = payload.access || '';
+        const filesLabel = access === 'read' ? (bare === 'read' ? '읽을 파일' : '찾을 위치')
+            : access === 'write' ? '수정할 파일' : '대상';
+        const hint = {
+            read: '예: 이 파일 말고 src/main.c를 먼저 읽어라',
+            write: '예: 이 파일은 건드리지 말고 새 파일로 만들어라',
+            exec: '예: 설치는 하지 말고 테스트만 실행하라',
+            web: '예: 검색하지 말고 아는 범위에서 답하라',
+        }[access] || '예: 다른 방법을 찾아라';
+        return {
+            tool: true, filesLabel, emptyFiles: '',
+            modifyButton: '다른 지시…', rejectButton: '거부 ✋',
+            timeoutVerb: payload.on_timeout === 'reject' ? '자동 거부' : '자동 승인',
+            modifyPrompt: '이 도구를 실행하지 않고 대신 전할 지시',
+            modifyPlaceHolder: hint,
+        };
+    }
+
     function handleApprovalRequest(payload) {
         const requestId = payload.request_id || payload.id;
         if (!requestId) return;
-        const timeoutVerb = payload.on_timeout === 'reject' ? '자동 중단' : '자동 승인';
+        const words = approvalWording(payload);
+        const timeoutVerb = words.timeoutVerb;
         const chatMessages = $('chat-messages');
         if (!chatMessages) return;
         const card = document.createElement('div');
         card.className = 'approval-card';
         card.dataset.requestId = requestId;
+        if (words.tool) card.dataset.kind = 'tool';
 
         const approvalDeadline = requestDeadline(payload, 120);
         const planItems = (payload.plan || []).slice(0, 20);
         const filesPreview = (payload.estimated_files || []).slice(0, 8);
         const filesText = filesPreview.length > 0
-            ? `예상 수정 파일 (${(payload.estimated_files || []).length}개): ${filesPreview.map(escapeHtml).join(', ')}`
-            : '예상 수정 파일: 알 수 없음';
+            ? `${words.filesLabel} (${(payload.estimated_files || []).length}개): ${filesPreview.map(escapeHtml).join(', ')}`
+            : words.emptyFiles;
 
         card.innerHTML = `
             <div class="approval-title">${escapeHtml(payload.title || 'Implementation Phase 진입 승인')}</div>
             <div class="approval-summary md-body">${mdRender(payload.summary || '')}</div>
             ${planItems.length > 0 ? `<ul class="approval-plan">${planItems.map(p => `<li>${escapeHtml(p)}</li>`).join('')}</ul>` : ''}
-            <div class="approval-files">${filesText}</div>
+            ${filesText ? `<div class="approval-files">${filesText}</div>` : ''}
             <div class="approval-actions">
                 <button data-decision="approve">승인 ▶</button>
-                <button data-decision="modify" class="btn-modify">수정 요청…</button>
-                <button data-decision="reject" class="btn-reject">중단 ⏹</button>
+                <button data-decision="modify" class="btn-modify">${words.modifyButton}</button>
+                <button data-decision="reject" class="btn-reject">${words.rejectButton}</button>
             </div>
             <div class="approval-countdown" data-deadline="${approvalDeadline}">
                 ⏱ ${secondsLeft(approvalDeadline)}초 무응답 시 ${timeoutVerb}
@@ -1443,8 +1479,8 @@
                         payload: {
                             kind: 'approval_modify',
                             requestId,
-                            prompt: 'Implementation Phase 진행 시 추가로 반영할 지시 사항',
-                            placeHolder: '예: 특정 파일은 건드리지 말 것 / 테스트 먼저 작성',
+                            prompt: words.modifyPrompt,
+                            placeHolder: words.modifyPlaceHolder,
                         },
                     });
                     return;
@@ -1475,7 +1511,9 @@
 
     function _markApprovalResolved(card, decision, feedback) {
         card.classList.add('resolved');
-        const labels = { approve: '✅ 승인', reject: '⏹ 중단', modify: '✏️ 수정 요청' };
+        const labels = card.dataset.kind === 'tool'
+            ? { approve: '✅ 승인', reject: '✋ 거부', modify: '✏️ 다른 지시' }
+            : { approve: '✅ 승인', reject: '⏹ 중단', modify: '✏️ 수정 요청' };
         const note = document.createElement('div');
         note.className = 'approval-decision';
         note.textContent = labels[decision] + (feedback ? ` — "${feedback.slice(0, 100)}"` : '');

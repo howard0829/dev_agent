@@ -75,6 +75,19 @@ def test_payload_is_the_card_contract():
     assert len(long) < 2300 and "생략" in long
 
 
+def test_payload_carries_the_tool_access_for_the_card_wording():
+    """카드가 도구의 성격에 맞는 문구를 고르는 근거(`access`) — 위임 도구만, 레지스트리가 SSOT. 필드 추가만(구 확장은 무시).
+    음성 대조: `extra`를 비우면 이 테스트가 실패한다(2026-11-28)."""
+    kinds = {t: approval_request_payload("r", f"mcp__deepassist__{t}", {}, 1).get("access")
+             for t in ("read", "glob", "grep", "write", "edit", "bash", "web_search", "web_fetch")}
+    assert kinds == {"read": "read", "glob": "read", "grep": "read", "write": "write", "edit": "write",
+                     "bash": "exec", "web_search": "web", "web_fetch": "web"}
+    assert "access" not in approval_request_payload("r", "mcp__other__thing", {}, 1)
+    from deepassist.tools.registry import DELEGATED, DELEGATED_ACCESS
+    assert set(DELEGATED_ACCESS) == {t.mcp_name for t in DELEGATED}
+    assert set(DELEGATED_ACCESS.values()) <= {"read", "write", "exec", "web"}
+
+
 def test_approve_and_reject(gate):
     s, can = gate(reply={"decision": "approve"})
     out = asyncio.run(can("mcp__deepassist__bash", {"command": "ls"}, None))

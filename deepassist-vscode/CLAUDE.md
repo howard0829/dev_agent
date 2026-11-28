@@ -67,6 +67,9 @@
 - ⚠ **webview sandbox에는 `window.prompt`가 없다**(즉시 `null`). 카드의 텍스트 입력은 `request_input{kind, requestId}` → 확장 `showInputBox` → `input_result{kind, requestId, cancelled}` 왕복이다.
   응답 전까지 카드 버튼을 잠그고 `cancelled`(ESC)면 버튼만 복원한다.
 - ⚠ **승인·질문 카드의 클릭은 pending만 만들고 `approval_ack`/`clarification_ack{ok}`로 확정한다**(미연결에서 `send`가 조용히 실패하면 서버가 120초 뒤 자동 처리했다). `ok=false`면 재시도 가능으로 둔다.
+- ⚠ **승인 카드의 문구는 요청의 종류를 따른다**(`approvalWording`, 2026-11-28). `tool_name`이 있으면 도구 승인이다 — 파일 줄은 서버의 `access`(read · write · exec · web)로
+  "읽을 파일" · "찾을 위치" · "수정할 파일" · "대상"을 고르고(파일이 없으면 줄을 그리지 않는다), 거부는 "거부 ✋"(그 호출 하나를 거부할 뿐 턴은 이어진다 — "중단"이 아니다), 무응답은 "자동 거부",
+  수정 요청은 "다른 지시…"다. `tool_name`이 없는 Plan Mode 카드는 종전 문구 그대로다. 고정 `test/chat-approval-gate.test.js` · 실측 V17.
 - 답변 복사(`copyAgentMessage`)는 `ClipboardItem`으로 `text/plain`(마크다운)과 `text/html`(렌더)을 함께 쓰고, 미지원이면 `writeText`로 마크다운만 쓴다.
 
 **채팅 그룹 잠금**(`util/chat-group-lock.ts`, 실측 2026-10-10 VSCode 1.137, 설계 §08) — 되돌리면 안 되는 것:
