@@ -11,6 +11,9 @@
 판별: 정체 구간에서 run_ns가 자라면 **서버 자신의 동기 작업**(스택이 범인)이고, wait_ns가 자라면 **다른 프로세스에 CPU를 빼앗긴 것**(머신 포화)이다.
 표본 스레드 자신도 같은 GIL을 쓰므로 메인 스레드가 GIL을 쥔 C 호출 안에 있으면 표본이 비는데, 그 빈 구간 역시 판별 정보다(`gap`).
 분석: `python tools/harness/loop_stall_probe.py --analyze <trace.jsonl> --log <server.log>`
+      `python tools/harness/loop_stall_probe.py --loop-iterations <main.strace>`(`multi_tab_concurrency.py --strace`로 남긴 메인 스레드 시스템 호출)
+개입 실험: 환경 `STALL_PROBE_SPAWN_ONE_PER_TICK=1`(하네스는 `--server-env`)이면 생성을 한 번에 하나씩 · 사이에 루프 한 바퀴 — 2026-11-28 정체 원인 확정에 썼다
+(`memory/trouble_shootings/ws-transport.md`).
 """
 from __future__ import annotations
 
@@ -71,6 +74,33 @@ def _time_spawns(path: str) -> None:
                                   "argv": [os.path.basename(str(argv[0]))] + [str(x)[:20] for x in argv[1:3]]}) + "\n")
 
     anyio.open_process = timed
+    if os.environ.get("STALL_PROBE_SPAWN_ONE_PER_TICK") == "1":
+        _one_spawn_per_tick()
+
+
+def _one_spawn_per_tick() -> None:
+    """**개입 실험**(제품 코드 아님): 생성을 한 번에 하나씩, 생성 사이에 루프가 한 바퀴(epoll) 돌게 한다.
+
+    가설 "동시에 준비된 턴들이 한 루프 바퀴 안에서 연달아 `uv_spawn`(자식 exec까지 동기 대기)을 해 그 합만큼 루프가 막힌다"가 맞다면,
+    이 개입만으로 가장 긴 바퀴가 생성 1회 수준으로 줄고 정체 경고가 사라져야 한다. 잠금은 실행 중인 루프에 매달아 둔다(모듈 전역 아님).
+    """
+    import asyncio
+    import anyio
+    inner = anyio.open_process
+
+    async def gated(command, *a, **kw):
+        loop = asyncio.get_running_loop()
+        lock = getattr(loop, "_probe_spawn_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            loop._probe_spawn_lock = lock
+        async with lock:
+            try:
+                return await inner(command, *a, **kw)
+            finally:
+                await asyncio.sleep(0.001)
+
+    anyio.open_process = gated
 
 
 def run_server(path: str, interval: float) -> None:
@@ -121,7 +151,48 @@ def analyze(path: str, log: str) -> None:
             print(f"전체 프로세스 생성 {len(durs)}회 · 1회 중앙 {durs[len(durs) // 2] * 1000:.1f}ms p95 {durs[int(len(durs) * .95)] * 1000:.1f}ms 최대 {durs[-1] * 1000:.0f}ms")
 
 
+def loop_iterations(strace_path: str, top: int = 6) -> None:
+    """메인 스레드 strace(`multi_tab_concurrency.py --strace`)를 루프 한 바퀴(`epoll_pwait` 사이)로 묶어 가장 긴 바퀴와 그 안의 fork 수를 보인다.
+
+    상태 파이프 읽기(`read(fd, "", 4) = 0`)는 libuv `uv_spawn`이 자식의 exec를 기다린 시간이다.
+    """
+    rx = re.compile(r"^(\d\d:\d\d:\d\d\.\d+) (\w+)\((.*)\)\s+=\s+(.*?)\s+<([\d.]+)>$")
+    rows = []
+    for line in open(strace_path, encoding="utf-8", errors="replace"):
+        m = rx.match(line.strip())
+        if m:
+            rows.append((dt.datetime.strptime(m.group(1), "%H:%M:%S.%f"), m.group(2), m.group(3), m.group(4), float(m.group(5))))
+    its, cur = [], []
+    for r in rows:
+        if r[1] in ("epoll_wait", "epoll_pwait"):
+            if cur:
+                its.append(cur)
+            cur = [r]
+        else:
+            cur.append(r)
+
+    def span(it):
+        a = it[0][0] + dt.timedelta(seconds=it[0][4])
+        return ((it[-1][0] + dt.timedelta(seconds=it[-1][4])) - a).total_seconds(), a
+
+    res = []
+    for it in its:
+        d, a = span(it)
+        forks = sum(1 for r in it if r[1] in ("clone", "clone3", "vfork"))
+        execwait = sum(r[4] for r in it if r[1] == "read" and r[2].endswith(", 4") and r[3] == "0")
+        res.append((d, a, forks, execwait, sum(r[4] for r in it[1:])))
+    print(f"루프 바퀴 {len(res)}개 · fork가 든 바퀴 {sum(1 for x in res if x[2])}개")
+    for d, a, f, ew, insys in sorted(res, key=lambda x: -x[0])[:top]:
+        print(f"  {d:.3f}s @ {a.time()} · fork {f}회 · exec 대기 {ew:.3f}s · 호출 안 {insys:.3f}s")
+    per = sorted(x[0] / x[2] for x in res if x[2])
+    if per:
+        print(f"fork 든 바퀴의 fork 1회당 막힘: 중앙 {per[len(per) // 2] * 1000:.1f}ms · p95 {per[int(len(per) * .95)] * 1000:.1f}ms · 최대 {per[-1] * 1000:.1f}ms")
+
+
 def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] == "--loop-iterations":
+        loop_iterations(sys.argv[2])
+        return
     if len(sys.argv) > 1 and sys.argv[1] == "--analyze":
         ap = argparse.ArgumentParser()
         ap.add_argument("--analyze", required=True)

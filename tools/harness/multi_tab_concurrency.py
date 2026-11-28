@@ -196,6 +196,11 @@ async def main_async(args) -> int:
     llm = H.FakeLLM()
     entry = [str(Path(__file__).resolve().parent / "loop_stall_probe.py"), str(Path(args.stall_trace).resolve())] if args.stall_trace else None
     server = H.Server(llm.port, home, 8.0, entry=entry, extra_env=dict(kv.split("=", 1) for kv in args.server_env))
+    tracer = None
+    if args.strace:
+        tracer = subprocess.Popen(["strace", "-p", str(server.proc.pid), "-tt", "-T", "-o", str(Path(args.strace).resolve())],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1.0)
     rep = H.Report()
     rtts: dict[str, list[float]] = {}
     stop = asyncio.Event()
@@ -239,6 +244,9 @@ async def main_async(args) -> int:
         stop.set()
         sampler.stop.set()
         log = server.log_text()
+        if tracer is not None:
+            tracer.terminate()
+            tracer.wait(timeout=10)
         server.stop()
         llm.close()
         if args.keep:
@@ -268,8 +276,12 @@ def main() -> int:
     ap.add_argument("--keep", help="작업 폴더(구동기 저장소 · 서버 로그)를 이 경로에 남긴다")
     ap.add_argument("--json")
     ap.add_argument("--server-env", action="append", default=[], metavar="K=V", help="서버 프로세스 환경에 더한다(실험용)")
+    ap.add_argument("--strace", help="서버 **메인 스레드**의 시스템 호출을 이 파일에 시각 · 소요 시간과 함께 남긴다(strace -p, -f 없음 — 정체 원인 판별)")
     ap.add_argument("--stall-trace", help="서버를 loop_stall_probe.py로 감싸 메인 스레드 표본을 이 파일에 남긴다(정체 원인 판별)")
-    return asyncio.run(main_async(ap.parse_args()))
+    args = ap.parse_args()
+    if args.win_tabs < 2:
+        ap.error("--win-tabs는 2 이상 — 창 A가 탭 하나를 닫아 넘겨주는데, 세션이 하나뿐이면 탭을 닫아도 끝내지 않는다(설계 §05 \"세션 둘 이상\")")
+    return asyncio.run(main_async(args))
 
 
 if __name__ == "__main__":
