@@ -13,6 +13,7 @@
     V6  상한 10(11번째 안내) · 탭 10개 동시 턴(#25) · 메모리(#29)
     V7  턴 도중 창을 닫는다 — 종료 시간(#28) · 다시 열면 화면 사본 · 자동 이어가기 없음
     V4  다시 열면 탭 수 · 제목 그대로 · 가려 둔 탭은 자기 대화(#20) · 휴면(M15)
+    V16 (요청할 때만) 같은 작업 공간의 두 창 — 창마다 확장 호스트 · 탭 셋씩 동시 턴 · 다른 창 대화 잠금 · 닫으면 넘겨받기 · 창을 닫으면 잠금만 풀린다
 
 ⚠ VSCode 창이 실제로 뜬다(Linux는 Xvfb 권장). 사용자 데이터 · 확장 폴더는 임시 디렉토리다.
 ⚠ 재지 않는 것: OS IME 실입력 · 탭 끌어 옮기기(드래그) · Windows · Remote-SSH.
@@ -46,7 +47,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--playwright", required=True, help="playwright(-core) 패키지 디렉토리")
     ap.add_argument("--code", default=CODE)
-    ap.add_argument("--only", help="V1,V2 … (V0은 언제나 돈다 · V8 · V9 · V10 · V11 · V12 · V13은 요청할 때만 — V10은 기록 한도를 2로 낮춰 띄운다 · V11은 4방향 이동 · V12는 2×3 · 3×2 · 3×3 격자 · V13은 마우스 끌기 · 새 창)")
+    ap.add_argument("--only", help="V1,V2 … (V0은 언제나 돈다 · V8 · V9 · V10 · V11 · V12 · V13은 요청할 때만 — V10은 기록 한도를 2로 낮춰 띄운다 · V11은 4방향 이동 · V12는 2×3 · 3×2 · 3×3 격자 · V13은 마우스 끌기 · 새 창 · V15는 Windows · macOS IME 순서 · V16은 같은 작업 공간의 두 창)")
     ap.add_argument("--keep", help="스크린샷 · 로그를 남길 디렉토리")
     args = ap.parse_args()
 

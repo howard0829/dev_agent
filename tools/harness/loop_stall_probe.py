@@ -51,22 +51,26 @@ def _sampler(path: str, interval: float, main_tid: int, main_ident: int) -> None
 
 
 def _time_spawns(path: str) -> None:
-    """`subprocess.Popen._execute_child`(fork + 자식의 exec까지 기다림)이 부른 스레드를 막은 시간을 한 줄씩 남긴다."""
-    import subprocess
-    out = open(path + ".spawn", "w", encoding="utf-8", buffering=1)
-    orig = subprocess.Popen._execute_child
+    """`anyio.open_process`(SDK가 CLI를 띄우는 곳) 한 번이 걸린 시간을 한 줄씩 남긴다.
 
-    def timed(self, args, *a, **kw):
+    uvicorn은 uvloop가 있으면 그것으로 돈다 — 그때 생성은 libuv `uv_spawn`(C)이라 Python `subprocess`를 거치지 않는다. `uv_spawn`은
+    fork 뒤 자식이 exec할 때까지 **루프 스레드에서** 기다리므로 이 코루틴의 소요 시간이 곧 루프를 막은 시간의 상한이다.
+    """
+    import anyio
+    out = open(path + ".spawn", "w", encoding="utf-8", buffering=1)
+    orig = anyio.open_process
+
+    async def timed(command, *a, **kw):
         t0 = time.monotonic()
         try:
-            return orig(self, args, *a, **kw)
+            return await orig(command, *a, **kw)
         finally:
             t1 = time.monotonic()
-            argv = list(args) if isinstance(args, (list, tuple)) else [str(args)]
-            out.write(json.dumps({"t0": t0, "t1": t1, "thread": threading.current_thread().name,
+            argv = list(command) if isinstance(command, (list, tuple)) else [str(command)]
+            out.write(json.dumps({"t0": t0, "t1": t1, "loop": type(__import__("asyncio").get_running_loop()).__module__,
                                   "argv": [os.path.basename(str(argv[0]))] + [str(x)[:20] for x in argv[1:3]]}) + "\n")
 
-    subprocess.Popen._execute_child = timed
+    anyio.open_process = timed
 
 
 def run_server(path: str, interval: float) -> None:
@@ -109,7 +113,7 @@ def analyze(path: str, log: str) -> None:
             if durs:
                 kinds = collections.Counter(" ".join(x["argv"][1:2]) or "-" for x in inwin)
                 print(f"   프로세스 생성 {len(durs)}회 · 루프 스레드를 막은 합 {sum(durs):.2f}s · 1회 중앙 {durs[len(durs) // 2] * 1000:.0f}ms 최대 {durs[-1] * 1000:.0f}ms"
-                      f" · 인자별 {dict(kinds)} · 스레드 {dict(collections.Counter(x['thread'] for x in inwin))}")
+                      f" · 인자별 {dict(kinds)} · 루프 {dict(collections.Counter(x['loop'] for x in inwin))}")
     if os.path.exists(path + ".spawn"):
         sp = [json.loads(x) for x in open(path + ".spawn", encoding="utf-8")]
         durs = sorted(x["t1"] - x["t0"] for x in sp)

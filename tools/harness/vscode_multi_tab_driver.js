@@ -1091,14 +1091,21 @@ async function main() {
             }
             return null;
         };
+        /** 두 번째 창의 팔레트는 확장 명령을 범주를 한 번 더 붙여 보인다("DeepAssist: DeepAssist: Open Chat in Editor", 1.148 실측) — 그 형태도 같은 명령으로 본다. */
         const paletteIn = async (page, title) => {
             await page.keyboard.press(`${MOD}+Shift+P`);
             await page.waitForSelector('.quick-input-widget input', { state: 'visible' });
             await page.keyboard.type(title);
             await sleep(900);
             const idx = await page.evaluate((t) => Array.from(document.querySelectorAll('.quick-input-list .monaco-list-row'))
-                .findIndex((r) => { const l = r.querySelector('.label-name'); return l && l.textContent.trim() === t; }), title);
-            if (idx < 0) { await page.keyboard.press('Escape'); throw new Error(`명령 "${title}"이 목록에 없다`); }
+                .findIndex((r) => { const l = r.querySelector('.label-name'); const x = l && l.textContent.trim(); return x === t || x === `DeepAssist: ${t}`; }), title);
+            if (idx < 0) {
+                const seen = await page.evaluate(() => Array.from(document.querySelectorAll('.quick-input-list .monaco-list-row .label-name')).map((l) => l.textContent.trim()));
+                const typed = await page.evaluate(() => (document.querySelector('.quick-input-widget input') || {}).value);
+                await page.screenshot({ path: path.join(cfg.shots, 'V16-palette-miss.png') }).catch(() => {});
+                await page.keyboard.press('Escape');
+                throw new Error(`명령 "${title}"이 목록에 없다: ${JSON.stringify({ typed, seen: seen.slice(0, 8) })}`);
+            }
             await page.locator('.quick-input-list .monaco-list-row').nth(idx).click();
             await sleep(1500);
         };
@@ -1111,6 +1118,10 @@ async function main() {
             if (open) await f.click('#history-btn');
             await f.click('#history-btn');
             return waitFor(async () => { const r = await histRows(f); return r.length ? r : null; }, 15000, '기록 목록');
+        };
+        const clickTabIn = async (page, prefix) => {
+            await page.locator('.tabs-container .tab', { hasText: prefix }).first().click();
+            await sleep(700);
         };
         const shotOf = (page, name) => page.screenshot({ path: path.join(cfg.shots, `${name}.png`) }).catch(() => {});
         const tabsWith = async (page, f, label) => {
@@ -1136,6 +1147,8 @@ async function main() {
         bw.setDefaultTimeout(60000);
         await bw.waitForLoadState('domcontentloaded').catch(() => {});
         await sleep(6000);
+        info('V16 창 목록', { windows: await Promise.all(app.windows().map((w) => w.title().catch(() => '?'))), frames: bw.frames().length });
+        await shotOf(bw, 'V16-0-B-opened');
         let fb1 = await waitFor(async () => (await framesIn(bw))[0] || null, 15000, 'B 자동 열기').catch(() => null);
         if (!fb1) {
             await paletteIn(bw, 'DeepAssist: Open Chat in Editor');
@@ -1167,6 +1180,8 @@ async function main() {
             check(`V16 ${k} 자기 답만 · 오류 없음`, got.length === 1 && got[0] === `완료 ${k}C` && s.errors.length === 0, JSON.stringify({ got, e: s.errors }));
         }
 
+        await bw.bringToFront();
+        await clickTabIn(bw, 'B1 작업');
         const rows = await openHistory(fb[0]);
         const aRows = rows.filter((r) => /^A\d 작업/.test(r.title));
         info('V16 B의 기록', { rows });
@@ -1186,7 +1201,13 @@ async function main() {
         await waitFor(async () => ((metaByTitle('A3 작업') || {}).state === 'closed' && (await health()).sessions === 5) || null, 60000, 'A3 보관');
         check('V16 A에서 탭을 닫으면 그 대화를 기록에 보관하고 연결을 닫는다(연결 5)', true);
         await bw.bringToFront();
-        const rows2 = await openHistory(fb[0]);
+        await clickTabIn(bw, 'B1 작업');
+        await openHistory(fb[0]);
+        const rows2 = await waitFor(async () => {
+            const r = await histRows(fb[0]);
+            const x = r.find((y) => y.title.startsWith('A3 작업'));
+            return x && !x.badges.includes('다른 창에서 쓰는 중') ? r : null;
+        }, 15000, '새 기록 목록(A3 잠금 해제)').catch(async () => histRows(fb[0]));
         const a3 = rows2.find((r) => r.title.startsWith('A3 작업'));
         check('V16 B의 기록 — 닫힌 A3은 더 이상 "다른 창"이 아니다', !!a3 && !a3.badges.includes('다른 창에서 쓰는 중'), JSON.stringify(a3));
         const known = await framesIn(bw);
@@ -1216,14 +1237,44 @@ async function main() {
         await shotOf(win, 'V16-3-A-history');
         await fa[0].click('#history-btn').catch(() => {});
 
+        // 창 B를 닫는다 — 창을 닫는 것은 탭을 닫는 것이 아니라 그 창의 종료다: 대화는 그 작업 공간을 다시 열 때 되찾도록 active로 남고 잠금만 풀린다.
         await bw.bringToFront();
         await bw.keyboard.press(`${MOD}+Shift+W`);
         await waitFor(async () => (await health()).sessions === 2 || null, 60000, 'B 창을 닫은 뒤 연결 2').catch(() => {});
-        const closedB = ['B1', 'B2', 'B3', 'A3'].map((k) => [k, (metaByTitle(`${k} 작업`) || {}).state]);
-        check('V16 B 창을 닫으면 B의 탭(넘겨받은 A3 포함)이 기록으로 돌아가고 A는 그대로(연결 2)',
-            (await health()).sessions === 2 && closedB.every(([, st]) => st === 'closed') && app.windows().length === nWin,
-            JSON.stringify({ h: await health(), closedB, windows: app.windows().length }));
-        await shot('V16-4-A-after-B-closed');
+        const leftB = ['B1', 'B2', 'B3', 'A3'].map((k) => [k, (metaByTitle(`${k} 작업`) || {}).state]);
+        check('V16 B 창을 닫으면 B의 연결이 끝나고 A는 그대로(연결 2 · 창 하나)', (await health()).sessions === 2 && app.windows().length === nWin,
+            JSON.stringify({ h: await health(), leftB, windows: app.windows().length }));
+        await win.bringToFront();
+        await clickTab('A1 작업');
+        await openHistory(fa[0]);
+        const rowsA2 = await waitFor(async () => {
+            const r = await histRows(fa[0]);
+            const x = r.find((y) => y.title.startsWith('A3 작업'));
+            return x && !x.badges.includes('다른 창에서 쓰는 중') ? r : null;
+        }, 15000, 'A의 새 기록 목록').catch(async () => histRows(fa[0]));
+        const freed = rowsA2.filter((r) => /^(A3|B\d) 작업/.test(r.title));
+        check('V16 B 창을 닫으면 B가 쥐던 대화 넷(넘겨받은 A3 포함)의 잠금이 풀린다 — A의 기록에서 "다른 창"이 아니다',
+            freed.length === 4 && freed.every((r) => !r.badges.includes('다른 창에서 쓰는 중')), JSON.stringify(rowsA2));
+        await shot('V16-4-A-history-after-B-closed');
+        const knownA = await chatFrames();
+        await fa[0].locator('.hist-row', { hasText: 'A3 작업' }).locator('.hist-main').click();
+        const fA3back = await waitFor(async () => {
+            for (const f of await chatFrames()) {
+                if (knownA.includes(f)) continue;
+                const s2 = await snap(f).catch(() => null);
+                if (s2 && s2.users.some((u) => u.startsWith('A3 작업'))) return f;
+            }
+            return null;
+        }, 60000, 'A에서 다시 연 A3');
+        await ready(fA3back);
+        const bb = (await snap(fA3back)).ends.length;
+        await type(fA3back, 'A3 A로 돌아와서 [[T tools=1 id=A3R]]');
+        const sR = await turnDone(fA3back, bb);
+        const mR = metaByTitle('A3 작업') || {};
+        check('V16 A가 A3을 되찾아 같은 SDK 세션으로 잇는다 — 세 창 거친 화면 그대로 · 답 · 오류 없음',
+            mR.main_session_id === sidA3 && sR.users.some((u) => u.startsWith('A3 B에서 이어서')) && sR.answers.some((x) => x.includes('완료 A3R')) && sR.errors.length === 0,
+            JSON.stringify({ sidA3, now: mR.main_session_id, users: sR.users, e: sR.errors }));
+        await shot('V16-5-A-took-A3-back');
     });
 
     // ── V14 한글 IME 실입력 — 실제 X 키 입력(xdotool) → ibus-hangul → VSCode webview. 하네스를 ibus와 함께 띄울 때만(--only V14, run_ime.sh) ──

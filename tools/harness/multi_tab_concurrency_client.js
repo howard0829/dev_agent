@@ -112,6 +112,7 @@ function boot() {
         webview: (s) => open.get(s.key),
     };
     manager.setPanels(panels);
+    panelsOf = panels;
     manager.setIdentity({ employeeNo: EMP, userName: 'harness', department: 'qa', status: 'ok' });
     return { manager, panels, statusBar };
 }
@@ -119,7 +120,19 @@ function boot() {
 const texts = (w) => w.got.filter((m) => m.type === 'agent_text').map((m) => String(m.payload?.text || m.payload?.delta || '')).join('');
 const completes = (w) => w.got.filter((m) => m.type === 'agent_complete').length;
 const errorCodes = (w) => w.got.filter((m) => m.type === 'error').map((m) => m.payload?.code || m.payload?.message || '?');
-const ready = (s) => s.isConnected() && s.transcriptSync.hasServerCaps() && !s.transcriptSync.isRestoring();
+/**
+ * 실제 webview가 보내기를 허락하는 상태 — 마지막 `connection_state`가 연결됨 · `session_ready` · 복원 중 아님(`main.js` `send()`의 `serverConnected`·`restoring`).
+ * 컨트롤러는 `user_message`를 막지 않고 webview가 막는다 — 이 구동기는 webview 대신 보내므로 같은 규칙을 지켜야 한다(지키지 않으면 새 탭이 `session_init`
+ * 전에 보내 서버가 복원을 `late`로 거절한다 — 2026-11-28 첫 54연결 실행에서 하네스가 만든 실패).
+ */
+function webviewWouldSend(w) {
+    const cs = w && w.got.filter((m) => m.type === 'connection_state').pop();
+    const p = cs && cs.payload;
+    return !!p && !!p.connected && p.session_ready !== false && !p.restoring;
+}
+let panelsOf = null;
+const ready = (s) => s.isConnected() && s.transcriptSync.hasServerCaps() && !s.transcriptSync.isRestoring()
+    && (!panelsOf || !panelsOf.webview(s) || webviewWouldSend(panelsOf.webview(s)));
 const meta = (id) => JSON.parse(fs.readFileSync(path.join(STORE, id, 'meta.json'), 'utf8'));
 const convOf = (s) => s.transcriptSync.activeConversationId();
 const sidOf = (s) => { const id = convOf(s); return id ? meta(id).main_session_id : ''; };
