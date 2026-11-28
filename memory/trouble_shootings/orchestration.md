@@ -6,6 +6,7 @@
 
 | 날짜 | 이슈 | 상태 |
 |---|---|---|
+| 2026-11-28 | [승인 도구를 켜면 승인 카드 없이 거부됐다 — 추가 지시 켬 경로가 우리가 만든 transport에 SDK의 권한 옵션 조정을 빠뜨렸다](#승인-도구를-켜면-승인-카드-없이-거부됐다--추가-지시-켬-경로가-우리가-만든-transport에-sdk의-권한-옵션-조정을-빠뜨렸다) | 해결 `10de232` · 실 CLI 하네스 40/48 → 48/48 · 실제 VSCode V17 수정 전 실패 → 17/17 |
 | 2026-11-17 | [이미지를 읽은 대화에서 비전 미지원 모델로 바꾸면 매 턴 400 — 사용자에게는 업스트림 원문만 보였다](#이미지를-읽은-대화에서-비전-미지원-모델로-바꾸면-매-턴-400--사용자에게는-업스트림-원문만-보였다) | 해결(서버) · `llm_image_unsupported` 안내 · 실제 VSCode · 실제 서버 하네스 · 음성 대조 |
 | 2026-11-17 | [긴 대화가 한도를 넘으면 오류로 끝나고 이후 매 턴 실패했다 — CLI는 창을 200k로 가정하고 vLLM의 초과 문구를 알아보지 못한다](#긴-대화가-한도를-넘으면-오류로-끝나고-이후-매-턴-실패했다--cli는-창을-200k로-가정하고-vllm의-초과-문구를-알아보지-못한다) | 해결(서버) · 실제 CLI 하네스 9개 시나리오 + 음성 대조 · ⚠ 노브 값의 운영 실측과 LiteLLM 콜백의 운영 배치는 남음 |
 | 2026-11-10 | [병렬 서브에이전트를 다 띄우고 "기다리는 중"으로 턴이 끝났다 — 메인 턴 도중 끝난 에이전트의 알림이 대화 중간 `role: system`으로 가 모델에 보이지 않았다](#병렬-서브에이전트를-다-띄우고-기다리는-중으로-턴이-끝났다--메인-턴-도중-끝난-에이전트의-알림이-대화-중간-role-system으로-가-모델에-보이지-않았다) | 해결 (`llm/env.py` `CLAUDE_CODE_MODEL_CAPABILITIES=-mid_conv_system` · 예고문 길이 WARNING) · 실 CLI 재현 전후(`extra=1 sysblind=1` 실패 → 3/3) · 요청 전후 비교 · 음성 대조 · ⚠ 운영 GLM이 중간 system을 못 본다는 것은 정황 — 운영 재확인 필요 |
@@ -59,6 +60,33 @@
 | 2026-07-26 | [모델 조기 `success` 종료 (GLM-5.2)](#모델-조기-success-종료-glm-52) | ⚠ **재해석 필요** — “모델 행동”으로 종결했으나 서브에이전트 ack 오인이 원인이었을 수 있다 |
 
 ---
+
+## 승인 도구를 켜면 승인 카드 없이 거부됐다 — 추가 지시 켬 경로가 우리가 만든 transport에 SDK의 권한 옵션 조정을 빠뜨렸다
+- **날짜** 2026-11-28 · **기준 커밋** `1dceb22` · 수정 `10de232`(CLI 생성 게이트와 같은 변경) · 파일 `deepassist/steer.py`(`build_tap_transport`) · `deepassist/spawn_gate.py`(`transport_options`)
+
+### 증상(재현)
+승인 도구를 켠 서버(`DEEPASSIST_APPROVAL_TOOLS=read`, 기본은 꺼짐)에서 추가 지시가 켜진 턴(2026-10-23부터 기본)은 `approval_request`가 **한 번도 클라에 오지 않았다** —
+CLI가 묻지 않고 곧바로 거부해 모델이 받은 도구 결과가 `"Claude requested permissions to use mcp__deepassist__read, but you haven't granted it yet."`였다. 사용자 화면에는 카드도 도구 카드도 없이
+턴이 "완료"로 끝났다(실제 VSCode V17 수정 전 — 카드 대기 60초 초과). 추가 지시를 끈 턴은 정상이었다.
+`tools/harness/approval_e2e.py`(실 SDK 0.2.174 · CLI 2.1.310 · 가짜 LLM) 수정 전: 추가 지시 켬 승인 · 거절 · 무응답 모두 실패(8건) · 꺼짐 정상 → 40/48.
+
+### 원인
+CLI는 `--permission-prompt-tool stdio`를 받아야 권한 요청을 SDK 제어 채널(`can_use_tool`)로 보낸다. SDK는 transport를 **스스로 만들 때만** 옵션에 이를 넣는다(`_configure_can_use_tool`).
+추가 지시 켬 경로는 lifecycle 프레임을 받으려고 transport를 우리가 만들었는데(`steer.build_tap_transport`, D15) 날 옵션으로 만들어 그 조정이 빠졌다.
+`_sdk_query` docstring은 "transport를 직접 만들면 이 조정이 빠져 승인 게이트가 깨진다"를 이유로 직접 만드는 안을 기각해 두었는데, 추가 지시 경로가 바로 그 일을 했다.
+2026-10-11 승인 게이트 실측은 추가 지시 기본 켬(10-23) 전이라 이 경로를 지나지 않았고, 단위 테스트는 콜백까지만 본다.
+
+### 수정
+우리가 만드는 모든 transport를 SDK와 같은 조정(`spawn_gate.transport_options` = SDK `_configure_can_use_tool`)을 거쳐 만든다 — `build_tap_transport` · `plain_transport`.
+
+### 검증
+- `approval_e2e.py` 수정 후 48/48 × 2(추가 지시 켬 · 꺼짐 × 승인 → 위임 1회 · 거절 → 위임 0 · 사유가 모델에 · 무응답 → `approval_resolved{reject, auto}` · 완료 1회 · 정리 · 로그).
+- 실제 VSCode 1.148 V17(webview 카드를 눌러 승인 · 거절) 17/17 × 2 · 수정 전 서버(`1dceb22`)에서는 카드가 오지 않아 실패.
+- `tests/test_spawn_gate.py::test_built_transports_get_the_options_the_sdk_would_have_given_them`(실물 SDK 하위 프로세스 — 조정을 빼면 실패).
+
+### 교훈
+- **SDK가 "스스로 만들 때만" 하는 일은, 우리가 대신 만드는 순간 우리 책임이 된다.** 대신 만드는 곳마다 SDK의 같은 함수를 거치게 하고, 그 사실을 실물 SDK로 고정한다.
+- **기본값을 바꾸는 변경(추가 지시 기본 켬)은 꺼져 있는 다른 기능과의 조합을 다시 잰다.** 승인 게이트는 기본 꺼짐이라 한 달 동안 아무도 밟지 않았다.
 
 ## 이미지를 읽은 대화에서 비전 미지원 모델로 바꾸면 매 턴 400 — 사용자에게는 업스트림 원문만 보였다
 - **날짜** 2026-11-17 · **기준 커밋** `8c8d9c5+` · 파일 `deepassist/orchestrator.py`(`_image_model_error` · `_augment_prompt`) · `prompts.py`(`image_guide`) ·

@@ -1277,6 +1277,51 @@ async function main() {
         await shot('V16-5-A-took-A3-back');
     });
 
+    // ── V17 승인 게이트 — 승인 도구를 켠 서버(read)에서 실제 webview 카드를 눌러 승인 · 거절. 요청할 때만(--only V17 — 하네스가 서버를 DEEPASSIST_APPROVAL_TOOLS=read로 띄운다) ──
+    // 서버는 추가 지시 켬(기본)이라 tap transport 경로다 — 2026-11-28 전에는 이 경로에서 승인 요청이 오지 않고 CLI가 곧바로 거부했다(approval_e2e.py 음성 대조).
+    if (only.has('V17')) await section('V17', async () => {
+        const cardState = (f) => f.evaluate(() => Array.from(document.querySelectorAll('.approval-card')).map((c) => ({
+            title: (c.querySelector('.approval-title') || {}).textContent || '',
+            files: (c.querySelector('.approval-files') || {}).textContent || '',
+            resolved: c.classList.contains('resolved'),
+            disabled: Array.from(c.querySelectorAll('.approval-actions button')).every((b) => b.disabled),
+        })));
+        const toolCards = (f) => f.evaluate(() => Array.from(document.querySelectorAll('.tool-card')).map((c) => ({
+            cls: c.className, text: c.textContent.replace(/\s+/g, ' ').trim().slice(0, 160),
+        })));
+        const run = async (id, decision) => {
+            const before = await snap(first);
+            const nCards = (await cardState(first)).length;
+            const nTools = (await toolCards(first)).length;
+            await type(first, `${id} 승인 시험 [[T tools=1 id=${id}]]`);
+            const cards = await waitFor(async () => { const c = await cardState(first); return c.length > nCards ? c : null; }, 60000, `${id} 승인 카드`);
+            const card = cards[cards.length - 1];
+            const h = await health();
+            await shot(`V17-${id}-card`);
+            check(`V17 ${id} 승인 카드가 뜬다 — 도구 · 파일 · 실행 중 · 위임 도구는 아직 돌지 않았다`,
+                /read/.test(card.title) && /mod_0\.py/.test(card.files) && !card.resolved && (await snap(first)).running
+                    && (await toolCards(first)).length === nTools,
+                JSON.stringify({ card, turns_active: h.turns_active }));
+            await first.locator('.approval-card').last().locator(`.approval-actions button[data-decision="${decision}"]`).click();
+            const s = await turnDone(first, before.ends.length, 90000);
+            const after = await cardState(first);
+            const tools = (await toolCards(first)).slice(nTools);
+            info(`V17 ${id}`, { decision, card: after[after.length - 1], tools, answers: s.answers.slice(-1), errors: s.errors });
+            check(`V17 ${id} 카드가 닫힌다(버튼 잠김)`, after[after.length - 1].disabled, JSON.stringify(after[after.length - 1]));
+            const ran = tools.some((t) => /\bok\b/.test(t.cls) && /mod_0\.py \(줄 1-/.test(t.text) && /# mod 0/.test(t.text));
+            if (decision === 'approve') {
+                check(`V17 ${id} 승인하면 위임 read가 돌고 답이 온다 · 오류 없음`, ran && s.answers.some((a) => a.includes(`완료 ${id}`)) && s.errors.length === 0,
+                    JSON.stringify({ tools, errors: s.errors }));
+            } else {
+                check(`V17 ${id} 거절하면 위임 read가 돌지 않고 턴이 끝난다 · 오류 카드 없음`, !ran && s.errors.length === 0 && !s.running,
+                    JSON.stringify({ tools, errors: s.errors, ends: s.ends.slice(-1) }));
+            }
+            await shot(`V17-${id}-after`);
+        };
+        await run('AP1', 'approve');
+        await run('AP2', 'reject');
+    });
+
     // ── V14 한글 IME 실입력 — 실제 X 키 입력(xdotool) → ibus-hangul → VSCode webview. 하네스를 ibus와 함께 띄울 때만(--only V14, run_ime.sh) ──
     if (only.has('V14')) await section('V14', async () => {
         const xd = (...args) => execFileSync('xdotool', args.map(String));

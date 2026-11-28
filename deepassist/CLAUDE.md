@@ -404,12 +404,15 @@ core/infra를 바꿔야 하면 단독으로 고치지 않는다. 루트 확산 �
     덮어쓴다. ② `channel`은 answer일 때도 항상 싣는다.
 - **승인 게이트** — `canUseTool` → `approval_request`. **기본은 꺼짐**이다. `config.APPROVAL_TOOLS`(`DEEPASSIST_APPROVAL_TOOLS`)가 비면 경로 전체를
   건너뛴다. 켜면 "묻지 않고 진행"하는 기본 흐름이 바뀐다.
-  - 콜백이 불리려면 **세 조건이 함께** 필요하다. ① 스트리밍 입력(`_as_user_stream`) ② `PreToolUse` keep-alive 훅(`hooks.py`) ③ 대상 도구를
-    `allowed_tools`에서 제외.
+  - 콜백이 불리려면 **네 조건이 함께** 필요하다. ① 스트리밍 입력(`_as_user_stream` · 추가 지시 켬이면 `SteerChannel.stream`) ② `PreToolUse` keep-alive 훅(`hooks.py`) ③ 대상 도구를
+    `allowed_tools`에서 제외 ④ CLI에 `--permission-prompt-tool stdio` — SDK는 transport를 **스스로 만들 때만** 이 조정(`_configure_can_use_tool`)을 한다. 우리가 만드는 transport는
+    `spawn_gate.transport_options`를 거친다. ⚠ 빠지면 승인 요청이 클라에 가지 않고 CLI가 곧바로 거부한다("…haven't granted it yet") — 2026-10-23(추가 지시 기본 켬)부터
+    2026-11-28(`10de232`)까지 그랬다(`memory/trouble_shootings/orchestration.md`).
   - 요청 payload는 webview 카드의 계약이다(`orchestrator.approval_request_payload`: `id`=`request_id` · `title` · `summary` · `timeout_seconds` ·
     `on_timeout: "reject"`). `id`만 실으면 카드가 그려지지 않는다.
   - 무응답은 거부이고 `approval_resolved`로 카드를 닫는다. 실 CLI 2.1.294 · SDK 0.2.165로 확인했다(2026-10-11, `tests/test_approval_gate.py`,
-    클라 `test/chat-approval-gate.test.js`).
+    클라 `test/chat-approval-gate.test.js`). 실 CLI 2.1.310 · SDK 0.2.174 재실측(2026-11-28): `tools/harness/approval_e2e.py`(추가 지시 켬 · 꺼짐 × 승인 · 거절 · 무응답, 48/48) ·
+    실제 VSCode 카드 `vscode_multi_tab_e2e.py --only V17`(17/17). SDK·CLI를 올리거나 transport 조립을 바꾸면 둘 다 다시 돌린다.
 
 ## 검증
 

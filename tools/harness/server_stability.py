@@ -96,6 +96,7 @@ class FakeLLM:
         self.inflight = 0
         self.inflight_peak = 0
         self.errors_sent: dict[str, int] = {}
+        self.tool_results: list[dict] = []
         api = self
 
         class H(BaseHTTPRequestHandler):
@@ -134,6 +135,11 @@ class FakeLLM:
                     if _MARK.search(joined):
                         spec = _spec_of(joined)
                         done_tools = sum(_tool_results(m) for m in msgs[i + 1:])
+                        if msgs and msgs[-1].get("role") == "user" and _tool_results(msgs[-1]):
+                            with api.lock:
+                                api.tool_results.extend({"id": spec.get("id", ""), "is_error": bool(b.get("is_error")),
+                                                         "text": json.dumps(b.get("content"), ensure_ascii=False)[:400]}
+                                                        for b in msgs[-1]["content"] if isinstance(b, dict) and b.get("type") == "tool_result")
                         break
                 if spec is None:
                     with api.lock:
