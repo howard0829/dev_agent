@@ -128,7 +128,9 @@
   `webview_chromium.py` `build_page` · `test/helpers/chat-dom.js`(2026-11-27 — 하네스 하나가 시작도 못 했다).
 - 고정 `test/session-manager.test.js`(실물 관리자 · 세션 · 가짜 소켓 — 끝내는 조건 · 기록 · 재시작) · `chat-history-panel.test.js` · `open-tabs.test.js` · `multi-tab-flag.test.js` ·
   `chat-surface.test.js` · `chat-group-lock.test.js`. 실측 `tools/harness/multi_tab_e2e.py`(실제 서버 + 실제 세션 코드) · `multi_tab_ui_e2e.py`(+ 실제 `ChatPanelProvider` ·
-  실제 Chromium의 실제 webview, VSCode 워크벤치는 흉내) · `vscode_multi_tab_e2e.py`(실제 VSCode — Linux 1.148 54/54, 2026-11-27. `xvfb-run` · 비root로 띄운다. `--only V8`(닫은 탭 다시 열기 감시) · `--only V9`(하네스가 서버를 내렸다 올린다 — 재연결 정지).
+  실제 Chromium의 실제 webview, VSCode 워크벤치는 흉내) · `vscode_multi_tab_e2e.py`(실제 VSCode — Linux 1.148 54/54, 2026-11-27. `xvfb-run` · 비root로 띄운다. `--only V8`(닫은 탭 다시 열기 감시) · `--only V9`(하네스가 서버를 내렸다 올린다 — 재연결 정지) · `V10`(기록 한도) · `V11`(Move Editor into Right/Left Group · Group Below/Above ·
+2×2 · Split Editor Right) · `V12`(2×3 · 3×2 · 3×3 격자 · Join All · 3×3 재시작). ⚠ 명령은 팔레트에서 **제목이 정확히 같은 행**을 누른다(`runExact`). ⚠ 격자는 윗줄의 열을 먼저 모두 만든 뒤
+열마다 아래로 나눈다 — 열이 하나일 때 아래로 나누면 VSCode가 전체 폭의 행을 만든다(2026-11-28).
 ⚠ 하네스는 시작할 때 **작업 트리 소스로 다시 빌드한다** — 음성 대조는 dist가 아니라 소스를 되돌린 채로 돌린다(2026-11-28, 첫 대조가 수정본으로 돌았다). ⚠ 드라이버는 탭을 **가운데 클릭**으로 닫는다 — 팔레트의 "View: Close Editor"는 채팅 탭을 모두 닫았다. Windows · macOS · Remote-SSH는 재지 않았다). ⚠ 테스트에서 디스크 작업을 이벤트 루프 틱 수로 기다리지 않는다 —
   부하에서 실패한다(2026-11-27, 병렬 6회 중 5회). 프레임 대기(`until`)나 반환 Promise로 기다린다.
 

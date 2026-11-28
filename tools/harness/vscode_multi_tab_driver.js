@@ -195,6 +195,31 @@ async function ctl(cmd) {
 }
 const shot = (name) => win.screenshot({ path: path.join(cfg.shots, `${name}.png`) }).catch(() => {});
 
+/** 명령 팔레트에서 제목이 **정확히 같은** 행을 눌러 실행한다(비슷한 명령을 고르지 않게 — "View: Close Editor" 전례). */
+async function runExact(title) {
+    await win.keyboard.press(`${MOD}+Shift+P`);
+    await win.waitForSelector('.quick-input-widget input', { state: 'visible' });
+    await win.keyboard.type(title);
+    await sleep(900);
+    const idx = await win.evaluate((t) => Array.from(document.querySelectorAll('.quick-input-list .monaco-list-row'))
+        .findIndex((r) => { const l = r.querySelector('.label-name'); return l && l.textContent.trim() === t; }), title);
+    if (idx < 0) {
+        const seen = await win.evaluate(() => Array.from(document.querySelectorAll('.quick-input-list .monaco-list-row .label-name')).map((l) => l.textContent.trim()));
+        await win.keyboard.press('Escape');
+        throw new Error(`명령 "${title}"이 목록에 없다: ${JSON.stringify(seen.slice(0, 8))}`);
+    }
+    await win.locator('.quick-input-list .monaco-list-row').nth(idx).click();
+    await sleep(1500);
+}
+const layout = () => win.evaluate(() => Array.from(document.querySelectorAll('.editor-group-container')).map((g) => {
+    const r = g.getBoundingClientRect();
+    return {
+        x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height),
+        locked: g.classList.contains('locked'),
+        tabs: Array.from(g.querySelectorAll('.tabs-container .tab .label-name')).map((e) => e.textContent.trim()),
+    };
+}).filter((g) => g.w > 0 && g.h > 0));
+
 async function section(name, fn) {
     try { await fn(); } catch (e) { check(`${name} 실행`, false, (e && e.stack) || e); }
     await shot(name);
@@ -650,6 +675,261 @@ async function main() {
         check('V10 🗑 — 확인 줄을 거쳐 지운다', !metaByTitle('K2 작업') && !h.rows.some((x) => x.title.startsWith('K2')), JSON.stringify(h));
         await shot('V10-history');
         await closeHist(first);
+    });
+
+    // ── V11 다중 분할 — Move Editor into Right/Left Group · Group Below/Above로 채팅 탭을 여러 그룹에 나눈다. 요청할 때만(--only V11) ──
+    if (only.has('V11')) await section('V11', async () => {
+        const groupOf = (lay, prefix) => lay.findIndex((g) => g.tabs.some((t) => t.startsWith(prefix)));
+        const P = { A: 'MA 작업 [[T tools=1 id=MA]]', B: 'MB 작업 [[T tools=1 id=MB]]', C: 'MC 작업 [[T tools=1 id=MC]]', D: 'MD 작업 [[T tools=1 id=MD]]' };
+        /** 그 탭을 눌러 자기 대화 · 연결 · 오류 없음을 본다. */
+        const own = async (k) => {
+            await clickTab(`M${k} 작업`);
+            const f = await frameWith(`M${k} 작업`, 20000).catch(() => null);
+            if (!f) return { k, ok: false, why: '프레임 없음' };
+            await ready(f, 30000).catch(() => {});
+            const s = await snap(f);
+            const others = s.users.filter((u) => /^M[ABCD] 작업/.test(u) && !u.startsWith(`M${k} 작업`));
+            return { k, ok: s.users.some((u) => u.startsWith(`M${k} 작업`)) && !others.length && s.connected && s.errors.length === 0, users: s.users, errors: s.errors, connected: s.connected };
+        };
+        const ownAll = async (label) => {
+            const r = [];
+            for (const k of 'ABCD') r.push(await own(k));
+            check(`V11 ${label} — 네 탭이 각자 자기 대화 · 연결됨 · 오류 없음`, r.every((x) => x.ok), JSON.stringify(r.filter((x) => !x.ok)));
+            return r;
+        };
+        const sessionsSame = async (label) => {
+            const h = await health();
+            check(`V11 ${label} — 세션 수 그대로(4 — 옮기기가 세션을 새로 만들거나 끝내지 않는다)`, h.sessions === 4, JSON.stringify(h));
+        };
+        const lockedAll = (lay, label) => {
+            const chatGroups = lay.filter((g) => g.tabs.some((t) => /^M[ABCD] 작업/.test(t)));
+            check(`V11 ${label} — 채팅 탭이 있는 그룹은 모두 잠겨 있다`, chatGroups.length > 0 && chatGroups.every((g) => g.locked), JSON.stringify(lay));
+        };
+
+        await type(first, P.A);
+        await turnDone(first, 0);
+        let cur = first;
+        for (const k of 'BCD') {
+            const known = await chatFrames();
+            await cur.click('#new-tab-btn');
+            const f = await newFrame(known);
+            cur = f;
+            await ready(f);
+            await type(f, P[k]);
+            await turnDone(f, 0);
+        }
+        let lay = await layout();
+        info('V11 start', { lay });
+        check('V11 (준비) 채팅 탭 넷이 한 그룹에', lay.length === 1 && lay[0].tabs.filter((t) => /^M[ABCD] 작업/.test(t)).length === 4, JSON.stringify(lay));
+        await shot('V11-0-one-group');
+
+        await clickTab('MD 작업');
+        await runExact('View: Move Editor into Right Group');
+        lay = await layout();
+        info('V11 right', { lay });
+        check('V11 ① Move Editor into Right Group — D가 오른쪽 새 그룹으로', lay.length === 2 && groupOf(lay, 'MD') !== groupOf(lay, 'MA') && lay[groupOf(lay, 'MD')].x > lay[groupOf(lay, 'MA')].x, JSON.stringify(lay));
+        await shot('V11-1-right');
+
+        await clickTab('MC 작업');
+        await runExact('View: Move Editor into Group Below');
+        lay = await layout();
+        info('V11 below', { lay });
+        const a1 = lay[groupOf(lay, 'MA')], c1 = lay[groupOf(lay, 'MC')];
+        check('V11 ② Move Editor into Group Below — C가 A 아래 새 그룹으로', lay.length === 3 && c1 && a1 && c1 !== a1 && c1.y > a1.y && Math.abs(c1.x - a1.x) < 5, JSON.stringify(lay));
+        await shot('V11-2-below');
+
+        await clickTab('MB 작업');
+        await runExact('View: Move Editor into Right Group');
+        await clickTab('MB 작업');
+        await runExact('View: Move Editor into Group Below');
+        lay = await layout();
+        info('V11 grid', { lay });
+        const g = (k) => lay[groupOf(lay, `M${k}`)];
+        const grid = lay.length === 4 && g('A').y < g('C').y && g('D').y < g('B').y && g('A').x < g('D').x && g('C').x < g('B').x;
+        check('V11 ③ 2×2 격자 — [A | D] / [C | B] (오른쪽 → 아래로 두 번 옮겨)', grid, JSON.stringify(lay));
+        lockedAll(lay, '③ 2×2');
+        const vis = [];
+        for (const f of await chatFrames()) { const s = await snap(f); if (s.visible === 'visible') vis.push(s.users[0] || ''); }
+        check('V11 ③ 2×2 — 네 채팅이 동시에 보인다', vis.length >= 4, JSON.stringify(vis));
+        await shot('V11-3-grid');
+        await ownAll('③ 2×2');
+        await sessionsSame('③ 2×2');
+
+        for (const k of 'BD') {
+            await clickTab(`M${k} 작업`);
+            const f = await frameWith(`M${k} 작업`);
+            const b = (await snap(f)).ends.length;
+            await type(f, `M${k} 옮긴 뒤 [[T tools=1 id=M${k}2]]`);
+            const s = await turnDone(f, b);
+            check(`V11 ③ 옮긴 탭 ${k}에서 다음 턴이 돈다(도구 위임 포함)`, s.answers.some((x) => x.includes(`완료 M${k}2`)) && s.errors.length === 0, JSON.stringify(s.errors));
+        }
+        await shot('V11-3b-grid-after-turns');
+
+        await clickTab('MB 작업');
+        await runExact('View: Move Editor into Left Group');
+        lay = await layout();
+        info('V11 left', { lay });
+        check('V11 ④ Move Editor into Left Group — 2×2의 오른쪽 아래 B가 왼쪽(C의 그룹)으로 · 빈 그룹은 닫힌다', groupOf(lay, 'MB') === groupOf(lay, 'MC') && lay.length === 3, JSON.stringify(lay));
+        await shot('V11-4-left');
+
+        await clickTab('MB 작업');
+        await runExact('View: Move Editor into Group Above');
+        lay = await layout();
+        info('V11 above', { lay });
+        check('V11 ⑤ Move Editor into Group Above — B가 위(A의 그룹)로', groupOf(lay, 'MB') === groupOf(lay, 'MA'), JSON.stringify(lay));
+        lockedAll(lay, '⑤');
+        await shot('V11-5-above');
+        await ownAll('⑤ 옮긴 뒤');
+        await sessionsSame('⑤');
+
+        await clickTab('MA 작업');
+        await quickOpen('mod_0.py');
+        lay = await layout();
+        info('V11 file', { lay });
+        const fileG = groupOf(lay, 'mod_0.py');
+        check('V11 ⑥ 채팅에 포커스를 두고 연 파일은 채팅 그룹에 들어가지 않는다(모든 그룹이 채팅이면 새 그룹)', fileG >= 0 && !lay[fileG].tabs.some((t) => /^M[ABCD] 작업/.test(t)), JSON.stringify(lay));
+        await shot('V11-6-file');
+        await win.locator('.tabs-container .tab', { hasText: 'mod_0.py' }).first().click({ button: 'middle' });
+        await sleep(1200);
+
+        await clickTab('MD 작업');
+        const nBefore = (await layout()).length;
+        await runExact('View: Split Editor Right');
+        await sleep(2500);
+        lay = await layout();
+        const dTabs = lay.reduce((n, x) => n + x.tabs.filter((t) => t.startsWith('MD 작업')).length, 0);
+        const dFrames = [];
+        for (const f of await chatFrames()) { const sn = await snap(f).catch(() => null); if (sn && sn.users.some((u) => u.startsWith('MD 작업'))) dFrames.push(sn.visible); }
+        info('V11 split', { nBefore, lay, dTabs, dFrames, health: await health() });
+        check('V11 ⑦ Split Editor Right(채팅 탭) — 한 대화가 두 탭에 뜨지 않고 세션도 늘지 않는다(M2)', dTabs === 1 && dFrames.length === 1 && (await health()).sessions === 4,
+            JSON.stringify({ dTabs, dFrames, lay, health: await health() }));
+        await shot('V11-7-split');
+        const before = (await layout()).map((x) => x.tabs.filter((t) => /^M[ABCD] 작업/.test(t)).map((t) => t.slice(0, 2)).sort().join('+')).filter(Boolean).sort();
+        await app.close();
+        await waitFor(async () => (await health()).sessions === 0, 20000, '서버 연결 0').catch(() => {});
+        await launch();
+        await sleep(9000);
+        lay = await layout();
+        const after = lay.map((x) => x.tabs.filter((t) => /^M[ABCD] 작업/.test(t)).map((t) => t.slice(0, 2)).sort().join('+')).filter(Boolean).sort();
+        info('V11 restart', { before, after, lay });
+        check('V11 ⑧ 재시작 — 그룹 배치 그대로(그룹마다 같은 탭)', JSON.stringify(before) === JSON.stringify(after), `${JSON.stringify(before)} → ${JSON.stringify(after)}`);
+        await shot('V11-8-restart');
+        await ownAll('⑧ 재시작 뒤');
+        const h = await health();
+        check('V11 ⑧ 재시작 뒤 탭 수 · 세션 수 그대로(4)', h.sessions === 4 && lay.reduce((n, x) => n + x.tabs.filter((t) => /^M[ABCD] 작업/.test(t)).length, 0) === 4, JSON.stringify(h));
+        first = await frameWith('MA 작업').catch(() => first);
+    });
+
+    // ── V12 격자 배치 — 2×3 · 3×2 · 3×3(채팅 탭 9개). Move Right/Below로 만들고 Join All로 되돌린다. 요청할 때만(--only V12) ──
+    if (only.has('V12')) await section('V12', async () => {
+        const N = 9;
+        const label = (i) => `G${i} 작업`;
+        const prompt = (i) => `G${i} 작업 [[T tools=1 id=G${i}]]`;
+        await runExact('View: Close Primary Side Bar').catch((e) => info('V12 sidebar', { e: String(e).slice(0, 200) }));
+        await runExact('View: Toggle Secondary Side Bar Visibility').catch((e) => info('V12 auxbar', { e: String(e).slice(0, 200) }));
+        await type(first, prompt(1));
+        await turnDone(first, 0);
+        let cur = first;
+        for (let i = 2; i <= N; i++) {
+            const known = await chatFrames();
+            await cur.click('#new-tab-btn');
+            const f = await newFrame(known);
+            cur = f;
+            await ready(f);
+            await type(f, prompt(i));
+            await turnDone(f, 0);
+        }
+        check('V12 (준비) 채팅 탭 9개 · 세션 9', (await health()).sessions === N && (await layout()).length === 1, JSON.stringify(await health()));
+        const chatGroups = (lay) => lay.filter((g) => g.tabs.some((t) => /^G\d 작업/.test(t)));
+        const near = (vals) => vals.sort((a, b) => a - b).reduce((acc, v) => (acc.length && Math.abs(acc[acc.length - 1] - v) < 6 ? acc : [...acc, v]), []);
+        const move = async (i, cmd) => { await clickTab(label(i)); await runExact(cmd); };
+
+        /**
+         * R×C 격자를 만든다 — 탭 1은 (1,1)에 남는다. ⚠ 윗줄의 열을 **먼저 모두** 만들고 그다음 열마다 아래로 나눈다: 열이 하나일 때 아래로 나누면
+         * VSCode가 아래 행을 전체 폭으로 만들어, 뒤에 만든 열의 "아래로 옮기기"가 모두 그 공용 행으로 들어간다(첫 실행에서 그룹 4~5개).
+         * 칸 (r,c)의 탭은 (1,1)에서 오른쪽으로 c-1번 → 아래로 r-1번 옮긴다.
+         */
+        const build = async (R, C) => {
+            const order = [[1, 1]];
+            for (let c = 2; c <= C; c++) order.push([1, c]);
+            for (let c = 1; c <= C; c++) for (let r = 2; r <= R; r++) order.push([r, c]);
+            const placed = [1];
+            let i = 2;
+            for (const [r, c] of order.slice(1)) {
+                for (let k = 1; k < c; k++) await move(i, 'View: Move Editor into Right Group');
+                for (let k = 1; k < r; k++) await move(i, 'View: Move Editor into Group Below');
+                placed.push(i);
+                i++;
+            }
+            await runExact('View: Reset Editor Group Sizes').catch((e) => info('V12 even', { e: String(e).slice(0, 200) }));
+            for (const p of placed) await clickTab(label(p));
+            return placed;
+        };
+        const verify = async (R, C, placed, name) => {
+            const lay = await layout();
+            const g = chatGroups(lay);
+            const xs = near(g.map((x) => x.x)), ys = near(g.map((x) => x.y));
+            info(`V12 ${name}`, { lay });
+            check(`V12 ${name} — 그룹 ${R * C}개 · 열 ${C} · 행 ${R}`, g.length === R * C && xs.length === C && ys.length === R, JSON.stringify({ groups: g.length, xs, ys }));
+            check(`V12 ${name} — 채팅 그룹은 모두 잠겨 있다`, g.every((x) => x.locked), JSON.stringify(g.map((x) => x.locked)));
+            const vis = [];
+            for (const f of await chatFrames()) {
+                const s = await snap(f).catch(() => null);
+                if (s && s.visible === 'visible') vis.push({ u: (s.users[0] || '').slice(0, 7), c: s.connected, e: s.errors.length });
+            }
+            check(`V12 ${name} — ${R * C}칸이 동시에 보이고 각자 연결 · 오류 없음`, vis.length >= R * C && vis.every((v) => v.c && v.e === 0)
+                && new Set(vis.map((v) => v.u)).size === vis.length, JSON.stringify(vis));
+            const own = [];
+            for (const p of placed) {
+                const f = await frameWith(label(p), 15000).catch(() => null);
+                const s = f ? await snap(f) : null;
+                own.push({ p, ok: !!s && s.users.some((u) => u.startsWith(label(p))) && !s.users.some((u) => /^G\d 작업/.test(u) && !u.startsWith(label(p))) });
+            }
+            check(`V12 ${name} — 칸마다 자기 대화`, own.every((x) => x.ok), JSON.stringify(own.filter((x) => !x.ok)));
+            check(`V12 ${name} — 세션 수 그대로(9)`, (await health()).sessions === N, JSON.stringify(await health()));
+            const last = placed[placed.length - 1];
+            await clickTab(label(last));
+            const f = await frameWith(label(last));
+            const b = (await snap(f)).ends.length;
+            await type(f, `G${last} ${name} [[T tools=1 id=G${last}${name.replace(/\W/g, '')}]]`);
+            const s = await turnDone(f, b);
+            check(`V12 ${name} — 오른쪽 아래 칸(G${last})에서 턴이 돈다`, s.errors.length === 0 && s.answers.length > 1, JSON.stringify(s.errors));
+            await shot(`V12-${name}`);
+        };
+        const joinAll = async (name) => {
+            await runExact('View: Join All Editor Groups');
+            const lay = await layout();
+            check(`V12 ${name} 뒤 Join All Editor Groups — 한 그룹 · 잠김 · 탭 9`, lay.length === 1 && lay[0].locked && lay[0].tabs.filter((t) => /^G\d 작업/.test(t)).length === N, JSON.stringify(lay));
+        };
+
+        let placed = await build(2, 3);
+        await verify(2, 3, placed, '2x3');
+        await joinAll('2x3');
+        placed = await build(3, 2);
+        await verify(3, 2, placed, '3x2');
+        await joinAll('3x2');
+        placed = await build(3, 3);
+        await verify(3, 3, placed, '3x3');
+
+        const shape = (lay) => chatGroups(lay).map((x) => x.tabs.filter((t) => /^G\d 작업/.test(t)).map((t) => t.slice(0, 2)).sort().join('+')).sort();
+        const before = shape(await layout());
+        await app.close();
+        await waitFor(async () => (await health()).sessions === 0, 20000, '서버 연결 0').catch(() => {});
+        await launch();
+        await sleep(10000);
+        const lay = await layout();
+        const after = shape(lay);
+        info('V12 restart', { before, after });
+        check('V12 3x3 재시작 — 아홉 칸 배치 그대로', JSON.stringify(before) === JSON.stringify(after), `${JSON.stringify(before)} → ${JSON.stringify(after)}`);
+        await sleep(3000);
+        const vis = [];
+        for (const f of await chatFrames()) { const s = await snap(f).catch(() => null); if (s && s.visible === 'visible') vis.push({ u: (s.users[0] || '').slice(0, 2), c: s.connected }); }
+        check('V12 3x3 재시작 — 보이는 아홉 칸이 각자 자기 대화로 다시 붙는다', vis.length >= 9 && new Set(vis.map((v) => v.u)).size === vis.length && vis.every((v) => /^G\d/.test(v.u)),
+            JSON.stringify(vis));
+        await waitFor(async () => (await health()).sessions === N, 30000, '세션 9').catch(() => {});
+        check('V12 3x3 재시작 — 보이는 칸이 모두 연결(세션 9)', (await health()).sessions === N, JSON.stringify(await health()));
+        await shot('V12-3x3-restart');
+        first = await frameWith('G1 작업').catch(() => first);
     });
 
     await shot('final');

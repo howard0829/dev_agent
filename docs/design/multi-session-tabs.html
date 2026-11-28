@@ -871,6 +871,17 @@ cd deepassist-vscode &amp;&amp; node --test ../tools/harness/multi_tab_phase0_cl
     </table></div>
     <p>실측: 수정 전 소스로 V9 실패(13/14) → 수정 뒤 14/14 · V8 15/15. 하네스는 시작할 때 작업 트리 소스로 확장을 다시 빌드한다 — 음성 대조는 dist가 아니라 <b>소스를 되돌린 채로</b> 돌려야 한다(처음 대조는 이것을 놓쳐 수정본으로 돌았다).</p>
 
+    <h3>다중 분할 실측 (2026-11-28, 실제 VSCode 1.148)</h3>
+    <p>채팅 탭을 VSCode의 편집기 이동 명령으로 여러 그룹에 나눴다 — 확장 코드는 바꾸지 않았다(관찰만). <code>vscode_multi_tab_e2e.py --only V11</code> 31/31 · <code>--only V12</code> 35/35.</p>
+    <ul class="plain">
+      <li><b>4방향 이동</b> — Move Editor into Right Group · Group Below · Left Group · Group Above로 2×2 격자를 만들고 되돌렸다. 매번 탭은 자기 대화를 보이고 연결이 유지됐다(세션 수 그대로) · 옮긴 탭에서 턴이 돈다 ·
+      채팅 탭이 있는 그룹은 모두 잠긴다 · 채팅에 포커스를 두고 연 파일은 채팅 그룹에 들어가지 않는다(새 그룹).</li>
+      <li><b>Split Editor Right</b>(채팅 탭) — VSCode가 빈 그룹만 만든다. 한 대화가 두 탭에 뜨지 않고 세션도 늘지 않는다(M2).</li>
+      <li><b>격자 2×3 · 3×2 · 3×3</b>(채팅 탭 9개) — 각 격자에서 모든 칸이 동시에 보이고 자기 대화 · 연결됨 · 오류 없음, 오른쪽 아래 칸에서 턴이 돈다. Join All Editor Groups로 한 그룹에 모으면 잠긴 채 탭 9개.
+      3×3에서 창을 닫았다 열면 아홉 칸 배치가 그대로이고 보이는 아홉 칸이 각자 자기 대화로 다시 붙는다(세션 9 — 보이는 탭만 연결하는 M15대로).</li>
+      <li>VSCode의 규칙(확장과 무관): "옆 그룹"은 화면 위치로 고른다 · 위에 그룹이 없으면 Group Above가 새 그룹을 만든다 · 모든 그룹이 잠겨 있을 때 Quick Open으로 파일을 열면 VSCode가 새 그룹을 만들며 그리드 크기를 다시 나눈다.</li>
+    </ul>
+
     <h3>미확인 — 게시 전에 할 것</h3>
     <ul class="plain">
       <li><b>Windows · macOS · Remote-SSH</b> — 실측은 Linux 한 곳이다. 탭 목록 변화와 dispose의 선후처럼 플랫폼 · 버전에 따라 달라질 수 있는 것이 있다.</li>
