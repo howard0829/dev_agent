@@ -115,6 +115,7 @@
     <li><a href="#failures"><span class="n">4</span>실패 경로 강제</a></li>
     <li><a href="#observe"><span class="n">5</span>확인 지점(로그 문구)</a></li>
     <li><a href="#cleanup"><span class="n">6</span>반복 · 원복</a></li>
+    <li><a href="#auto"><span class="n">7</span>자동 실측 — 실제 VSCode에서 구버전 → 새 버전</a></li>
   </ol>
 </nav>
 
@@ -380,6 +381,30 @@ printf 'x' &gt;&gt; /tmp/da-test/client/deepassist-1.0.3.vsix   # ← 이렇게 
   </ul>
 </div>
 
+<h2 id="auto">7. 자동 실측 — 실제 VSCode에서 구버전 → 새 버전</h2>
+
+<p>게시 직전에는 §3의 수동 시나리오 중 사용자 경로 하나(알림 → 설치 → 다시 로드 → 대화가 이어지는가)를
+<code>tools/harness/vscode_upgrade_e2e.py</code>로 돌린다. 실제 VSCode에 구버전 vsix를 CLI로 깔고, <b>실제
+<code>build_client.sh</code></b>로 작업 트리의 버전을 임시 배포 디렉토리에 게시한 뒤 서버를 같은 포트로 재시작한다.
+LLM만 가짜다. 운영 배포 디렉토리는 건드리지 않는다.</p>
+<pre><code>xvfb-run -a python tools/harness/vscode_upgrade_e2e.py --playwright &lt;dir&gt; --code &lt;code 실행 파일&gt; \
+    --from deepassist-vscode/deepassist-1.3.2.vsix --keep /tmp/upgrade      # Linux · 비root</code></pre>
+<table>
+  <tr><th>단계</th><th>본다</th></tr>
+  <tr><td>U1</td><td>구버전 설치 · 한 턴(도구 위임) · 세션 기록 commit · 게시본이 없으니 알림 없음</td></tr>
+  <tr><td>U2</td><td><code>build_client.sh</code>가 매니페스트와 vsix를 게시(sha256)</td></tr>
+  <tr><td>U3</td><td>재연결 뒤 알림 문구와 버튼 셋 · "지금 업데이트" → "v… 설치 완료" · "지금 다시 로드"</td></tr>
+  <tr><td>U4</td><td>새 버전 화면(＋ 새 탭 · 기록) · 같은 대화와 같은 SDK 세션으로 다음 턴 · 알림이 되풀이되지 않음 · 확장 폴더에 새 버전 · 확장 오류 없음</td></tr>
+</table>
+<p>2026-11-28 1.3.2 → 1.4.0: 17/17(2회, VSCode 1.148 Linux). 폐쇄망과 같이 내장 설치는 <code>No Servers</code>로 실패하고
+CLI 폴백으로 올라갔다.</p>
+<div class="warn box">
+  <p><b>확장 폴더를 바꿔 쓰는 창에서는 올라가지 않는다.</b> VSCode를 <code>--extensions-dir</code>로 띄우면 CLI 폴백이
+  기본 위치(<code>~/.vscode/extensions</code>)에 깔아 "설치 완료" 뒤에도 구버전이고 알림이 되풀이된다(첫 실행에서 재현).
+  그래서 하네스는 기본 위치로 띄우고 HOME만 격리한다. 기본이 아닌 프로필은 재지 않았다. 경위와 수정 후보는
+  <code>memory/trouble_shootings/vscode-client.md</code>.</p>
+</div>
+
 <h2>왜 이 문서가 필요한가</h2>
 
 <p>자동 테스트는 <b>서버 계약</b>(매니페스트 검증 · 라우트 · 접속 로그 판정)과 <b>클라 순수 로직</b>
@@ -388,7 +413,8 @@ printf 'x' &gt;&gt; /tmp/da-test/client/deepassist-1.0.3.vsix   # ← 이렇게 
 <b>2026-08-27에 정확히 그 지점이 터졌다</b> — 내장 설치 명령이 폐쇄망에서 갤러리에 붙어
 <code>No Servers</code>로 거부됐고, 스텁 테스트로는 "명령을 이 인자로 부른다"까지만 보였다. <code>installExtension</code>은 공식 API
 문서에 없는 내장 명령이라(코드에 <code>⚠</code>로 표시) 배포판·버전에 따라 실패할 수 있고, 그때
-남는 길이 CLI 폴백과 그 뒤의 수동 경로다(§3-C). <b>그 두 가지가 이 체크리스트의 존재 이유다.</b></p>
+남는 길이 CLI 폴백과 그 뒤의 수동 경로다(§3-C). <b>그 두 가지가 이 체크리스트의 존재 이유다.</b>
+§7의 하네스가 Linux에서 이 지점을 자동으로 본다. Windows · macOS · Remote-SSH는 여전히 손으로 확인한다.</p>
 
 <footer>
   DeepAssist · 확장 자동 업데이트 실기능 점검 · 설계는
