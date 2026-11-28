@@ -5,7 +5,9 @@
  * 고정하는 것: 상한 10(11번째 거절 + 안내) · 끝내는 조건의 각 항(마지막 세션 · 다시 열 수 없는 대화 · 실행 중 · 보류한 추가 지시 ·
  * 복원 중) · 끝내는 절차의 순서(마지막 commit을 기다린 뒤 보관 · 잠금 해제 · 포인터 칸 비움 · 연결 종료) · 제어 세션 승계 ·
  * 모두 삭제 뒤 다른 세션의 통지(renewLease) · 3차 검토(2026-11-27): 닫는 중 틈(대화를 비운 뒤에도 "닫는 중") · 승계는 끝내는 중이 아닌 세션 · 종료 중 연결 없음 ·
- * 재시작은 열린 탭이 분리 항목보다 우선 · 되돌린 끝내기 뒤 재판정(다섯 모두 수정 전 실패 확인).
+ * 재시작은 열린 탭이 분리 항목보다 우선 · 되돌린 끝내기 뒤 재판정(다섯 모두 수정 전 실패 확인) · 남은 추론 2건(2026-11-28): 🔄 뒤 재연결이 멈춘(· 거절된)
+ * 분리 세션을 끝낸다 · 끝내는 절차 중에 다시 붙은 탭을 닫지 않는다 · 보관한 뒤의 복원 탭은 끝난 뒤 그 대화로 다시 연다(수정 전 실패 확인, 경계 둘은 변이로 확인).
+ * 가짜 소켓의 `socks.failOpen`(열리지 않음) · `socks.failCode`(4401 거절)는 실제 WSClient의 재연결 백오프(1·2·4초)를 그대로 탄다.
  * 음성 대조: `endBlocker`에서 각 항을 빼면 그 항의 테스트가 실패한다(실행 중 · 마지막 세션 · 다시 열 수 없음을 확인).
  *
  * 실행: npm test
@@ -36,6 +38,11 @@ function fakeWs() {
         constructor(url, opts) {
             this.url = url; this.opts = opts; this.sent = []; this.closed = false; this.waiters = [];
             socks.push(this);
+            if (socks.failOpen) {
+                const code = socks.failCode || 1006;
+                setImmediate(() => { if (code === 1006) this.onerror?.(new Error('connect ECONNREFUSED')); this.onclose?.({ code }); });
+                return;
+            }
             setImmediate(() => this.onopen?.());
         }
         send(data) {
@@ -1019,4 +1026,169 @@ test('끝내기를 되돌리면 그동안 "마지막 남은 대화"로 막혔던
     assert.strictEqual(await h.manager.whenClosed(a), false, '전제: A는 탭이 다시 열려 되돌렸다');
     await until(() => b.isDisposed(), 3000, 'B를 다시 보고 끝낸다');
     assert.deepStrictEqual(h.manager.list(), [a]);
+});
+
+// ── 남은 추론 2건(2026-11-28) — 재연결이 멈춘 세션의 전환 표시 · 끝내는 절차 중에 다시 열린 탭 ──
+
+/** 🔄(보관 정책)으로 새 대화를 시작한 뒤 탭을 닫았는데 서버에 다시 붙지 못한다 — 전환 표시는 다음 session_init만 내리므로 영영 남는다. */
+async function refreshThenHalt(h, s) {
+    const w = await h.webview(s);
+    h.socks.failOpen = true;
+    await w.listener({ type: 'reset_chat' });
+    assert.strictEqual(s.chatController.isSwitching(), true, '전제: 전환 표시가 섰다');
+}
+
+test('§05 재연결이 멈춘 분리 세션은 끝낸다 — 🔄 뒤 재연결이 멈춰 전환 표시가 남아도(탭을 먼저 닫은 경우)', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A 작업');
+    const b = await h.newTab();
+    await h.turn(b, 'B 작업');
+    await refreshThenHalt(h, b);
+    h.panels.userCloses(b);
+    await until(() => b.isHalted(), 15000, '자동 재연결 정지');
+    assert.strictEqual(b.chatController.isSwitching(), true, '전제: session_init이 오지 않아 전환 표시가 남았다');
+    await until(() => b.isDisposed(), 5000, '재연결이 멈춘 분리 세션을 끝낸다');
+    assert.deepStrictEqual(h.manager.list(), [a]);
+});
+
+test('§05 재연결이 멈춘 분리 세션은 끝낸다 — 재연결이 먼저 멈추고 탭을 나중에 닫은 경우', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A 작업');
+    const b = await h.newTab();
+    await h.turn(b, 'B 작업');
+    await refreshThenHalt(h, b);
+    await until(() => b.isHalted(), 15000, '자동 재연결 정지');
+    await h.closeTab(b);
+    assert.strictEqual(b.isDisposed(), true, '닫은 탭의 멈춘 세션을 끝낸다');
+});
+
+/** 끝내는 절차를 화면 저장에서 붙잡는다(되돌릴 수 없는 단계 — 대화 보관 — 앞). */
+function holdScreenSave(s) {
+    let release, reached;
+    const gate = new Promise((r) => { release = r; });
+    const hit = new Promise((r) => { reached = r; });
+    const sp = s.screenPersister;
+    for (const m of ['flush', 'dispose']) {
+        const orig = sp[m].bind(sp);
+        let once = false;
+        sp[m] = async (...args) => { if (!once) { once = true; reached(); await gate; } return orig(...args); };
+    }
+    return { hit, release };
+}
+
+test('끝내는 절차 중 VSCode가 그 탭을 다시 열면(닫은 탭 다시 열기) 끝내지 않는다 — 보낸 턴이 없는 세션', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A 작업');
+    const b = await h.newTab();
+    assert.strictEqual(b.transcriptSync.turnsSent(), 0, '전제: 보낸 턴 없음');
+    const hold = holdScreenSave(b);
+    h.panels.userCloses(b);
+    await hold.hit;
+    assert.strictEqual(h.manager.isClosing(b), true, '전제: 끝내는 중');
+    assert.strictEqual(h.manager.surfaceForRestored(b.key, () => false), b, '되돌릴 수 있는 단계 — 복원 탭을 그 세션에 붙인다');
+    await h.panels.reveal(b);
+    hold.release();
+    assert.strictEqual(await h.manager.whenClosed(b), false, '다시 열린 탭이 있으면 끝내지 않는다');
+    assert.strictEqual(b.isDisposed(), false);
+    assert.strictEqual(h.panels.hasPanel(b), true, '다시 연 탭을 닫지 않는다');
+    assert.strictEqual(h.manager.isDetached(b), false);
+});
+
+test('끝내는 절차 중 VSCode가 그 탭을 다시 열면 끝내지 않는다 — 다시 열 수 있는지 확인한 뒤에 열려도', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A 작업');
+    const b = await h.newTab();
+    await h.turn(b, 'B 작업');
+    const id = b.transcriptSync.activeConversationId();
+    const hold = holdScreenSave(b);
+    h.panels.userCloses(b);
+    await hold.hit;
+    await h.panels.reveal(b);
+    hold.release();
+    assert.strictEqual(await h.manager.whenClosed(b), false, '되돌린다');
+    assert.strictEqual(b.isDisposed(), false);
+    assert.strictEqual(b.transcriptSync.activeConversationId(), id, '대화를 보관하지 않았다 — 그대로 이어 쓴다');
+    assert.strictEqual(h.panels.hasPanel(b), true);
+});
+
+test('대화를 보관한 뒤(되돌릴 수 없는 단계)에 복원된 탭은 죽어 가는 세션에 붙이지 않고, 끝난 뒤 그 대화를 기록에서 다시 연다', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A 작업');
+    const b = await h.newTab();
+    await h.turn(b, 'B 작업');
+    const id = b.transcriptSync.activeConversationId();
+    const store = b.transcriptSync.deps.store;
+    const orig = store.releaseLease.bind(store);
+    let release, reached;
+    const gate = new Promise((r) => { release = r; });
+    const hit = new Promise((r) => { reached = r; });
+    store.releaseLease = async (...args) => { if (args[0] === id) { reached(); await gate; } return orig(...args); };
+    h.panels.userCloses(b);
+    await hit;
+    assert.strictEqual(b.transcriptSync.activeConversationId(), null, '전제: 대화를 보관했다');
+    assert.strictEqual(h.manager.surfaceForRestored(b.key, () => false), undefined, '끝나는 세션에 붙이지 않는다');
+    const reopening = h.manager.reopenEnding(b.key);
+    assert.ok(reopening, '그 탭은 끝난 뒤 다시 연다');
+    setTimeout(release, 20);
+    await reopening;
+    assert.strictEqual(b.isDisposed(), true);
+    const holder = h.manager.list().find((s) => s.transcriptSync.activeConversationId() === id);
+    assert.ok(holder && holder !== a, '그 대화를 새 탭에서 다시 열었다');
+    assert.strictEqual(h.panels.hasPanel(holder), true);
+});
+
+test('서버가 접속을 거절한(close 4401) 분리 세션도 끝낸다 — 🔄 뒤 전환 표시가 남아도', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A 작업');
+    const b = await h.newTab();
+    await h.turn(b, 'B 작업');
+    h.socks.failCode = 4401;
+    await refreshThenHalt(h, b);
+    h.panels.userCloses(b);
+    await until(() => b.wontReconnect(), 5000, '거절');
+    assert.strictEqual(b.isHalted(), false, '전제: 재연결 정지가 아니라 거절이다');
+    await until(() => b.isDisposed(), 5000, '거절된 분리 세션을 끝낸다');
+});
+
+test('경계 — 재연결을 아직 시도하는 중이면 전환 표시가 남은 분리 세션을 끝내지 않는다', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A 작업');
+    const b = await h.newTab();
+    await h.turn(b, 'B 작업');
+    await refreshThenHalt(h, b);
+    h.panels.userCloses(b);
+    await until(() => !b.isRefreshing(), 5000, '로컬 단계 끝');
+    h.sockOf(a).push('session_init', { ...CAPS, config: {} });
+    await until(() => h.logs.some((l) => /session_init을 기다린다/.test(l)), 5000, '제어 세션의 session_init이 다시 판정하고 전환 표시에 막힌다');
+    assert.strictEqual(b.isHalted(), false, '전제: 아직 재연결 중');
+    assert.strictEqual(h.manager.isClosing(b) || b.isDisposed(), false, '재연결 중에는 끝내지 않는다');
+    h.socks.failOpen = false;
+    await until(() => b.isHalted() || b.isConnected(), 15000, '재연결');
+});
+
+test('경계 — 🔄의 로컬 단계(마지막 commit 대기 · 보관)가 도는 동안에는 재연결이 멈춘 세션도 끝내지 않는다', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A 작업');
+    const b = await h.newTab();
+    await h.turn(b, 'B 작업', { commit: false });
+    h.socks.failOpen = true;
+    h.sockOf(b).drop();
+    await until(() => b.isHalted(), 15000, '먼저 재연결 정지');
+    const w = await h.webview(b);
+    await w.listener({ type: 'reset_chat' });
+    assert.strictEqual(b.isRefreshing(), true, '전제: commit을 기다리는 로컬 단계');
+    h.panels.userCloses(b);
+    await until(() => h.manager.isClosing(b) || b.isDisposed() || h.logs.some((l) => /끝내지 않는다 — 복원·전환 중이다$/.test(l)), 3000, '판정');
+    assert.strictEqual(b.isRefreshing(), true, '전제: 판정은 로컬 단계 중에 났다');
+    assert.strictEqual(h.manager.isClosing(b) || b.isDisposed(), false, '로컬 단계 중에는 끝내지 않는다');
+    await until(() => !b.isRefreshing(), 5000, '로컬 단계 끝');
+    await until(() => b.isDisposed(), 15000, '다시 멈춘 뒤 끝낸다');
 });

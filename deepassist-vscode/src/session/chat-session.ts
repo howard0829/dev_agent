@@ -135,6 +135,8 @@ export class ChatSession {
     private title = '';
     /** 마지막으로 본 연결 상태. */
     private lastInfo: ConnectionInfo | null = null;
+    /** 새로고침(🔄)의 로컬 단계(마지막 commit 대기 → 대화 보관 → 리셋 · 재연결 요청)가 도는 중인가. */
+    private refreshing = false;
     /** 기록 패널·탭 버튼 요청을 받을 곳(관리자). */
     private tabRequests?: TabRequests;
 
@@ -288,6 +290,19 @@ export class ChatSession {
     }
 
     /**
+     * 스스로는 다시 붙지 않는가 — 자동 재연결이 멈췄거나 서버가 접속을 거절했다(close 4401). 사용자가 "재연결"을 누르기 전에는
+     * `session_init`이 오지 않는다(그것만 내리는 전환 표시도 남는다).
+     */
+    wontReconnect(): boolean {
+        return !!this.lastInfo && !this.lastInfo.connected && (!!this.lastInfo.autoReconnectHalted || !!this.lastInfo.rejected);
+    }
+
+    /** 새로고침(🔄)의 로컬 단계가 도는 중인가 — 이 동안 끝내면 두 경로가 같은 대화를 보관한다. */
+    isRefreshing(): boolean {
+        return this.refreshing;
+    }
+
+    /**
      * 연결을 한 번이라도 시도했거나 붙었는가 — 아니면 휴면(재시작으로 되찾았지만 탭이 아직 보이지 않았다, M15). webview의 "재연결"은
      * `WSClient.manualReconnect()`를 직접 부르므로 붙은 사실로도 센다(안 세면 끝낼 때 마지막 commit을 기다리지 않는다).
      */
@@ -382,14 +397,19 @@ export class ChatSession {
     private refresh(): void {
         this.log('새로고침 — UI 초기화 + 서버 세션 리셋 + 재연결');
         this.setTitle('');
+        this.refreshing = true;
         void (async () => {
-            if (this.env.refreshPolicy() === 'keep' && !this.isRunning()) {
-                this.chatController.setSwitching(true);
-                await this.transcriptSync.waitForCommit(3000);
+            try {
+                if (this.env.refreshPolicy() === 'keep' && !this.isRunning()) {
+                    this.chatController.setSwitching(true);
+                    await this.transcriptSync.waitForCommit(3000);
+                }
+                this.transcriptSync.onRefresh();
+                this.wsClient.sendSessionReset();
+                this.wsClient.manualReconnect();
+            } finally {
+                this.refreshing = false;
             }
-            this.transcriptSync.onRefresh();
-            this.wsClient.sendSessionReset();
-            this.wsClient.manualReconnect();
         })();
     }
 

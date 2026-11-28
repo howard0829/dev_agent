@@ -75,10 +75,13 @@ def main() -> int:
         "telemetry.telemetryLevel": "off", "extensions.autoUpdate": False, "workbench.tips.enabled": False,
         "window.restoreWindows": "all", "workbench.editor.enablePreview": False,
     }), encoding="utf-8")
+    ctl_dir = tmp / "ctl"
+    ctl_dir.mkdir()
     cfg = {"playwright": args.playwright, "code": args.code, "ext": str(EXT), "userData": str(user_data),
-           "extDir": str(tmp / "ext"), "workspace": str(ws), "shots": str(keep),
+           "extDir": str(tmp / "ext"), "workspace": str(ws), "shots": str(keep), "ctl": str(ctl_dir),
            "health": f"http://127.0.0.1:{server.port}/api/health", "only": args.only.split(",") if args.only else []}
     infos = []
+    prev_logs: list[str] = []
     try:
         h = server.health()
         print(f"서버 기동: v{h.get('version')} · sdk {h.get('sdk_version')} · VSCode {args.code}", flush=True)
@@ -94,6 +97,13 @@ def main() -> int:
             elif "info" in o:
                 infos.append(o)
                 print(f"    · {o['info']}: {json.dumps({k: v for k, v in o.items() if k != 'info'}, ensure_ascii=False)[:400]}", flush=True)
+            elif o.get("ctl") == "stop_server":
+                prev_logs.append(server.log_text())
+                server.stop()
+                (ctl_dir / "stopped").write_text("1")
+            elif o.get("ctl") == "start_server":
+                server = ss.Server(llm.port, home, 60.0, port=server.port)
+                (ctl_dir / "started").write_text("1")
             elif o.get("done"):
                 done = True
         proc.wait(timeout=120)
@@ -116,12 +126,13 @@ def main() -> int:
         locks = [ln for ln in text.splitlines() if "채팅 그룹 잠금" in ln]
         print("    · 그룹 잠금 로그:", *[ln.split("] ", 1)[-1] for ln in locks[:12]], sep="\n        ")
         rep.check("vscode", "그룹 잠금 '해제 보류'가 없다(#18)", not any("해제 보류" in ln for ln in locks), f"{len(locks)}줄")
-        fails_in_log = [ln for ln in text.splitlines() if re.search(r"실패|판정하다|webview 예외", ln) and "workspace_metadata" not in ln]
+        fails_in_log = [ln for ln in text.splitlines() if re.search(r"실패|판정하다|webview 예외", ln) and "workspace_metadata" not in ln
+                        and not (prev_logs and re.search(r"재연결|연결 실패|ECONNREFUSED", ln))]
         rep.check("vscode", "확장 출력 로그에 실패 · webview 예외 없음", not fails_in_log, f"{len(fails_in_log)}줄", fails_in_log[:8])
         if fails_in_log:
             print("      " + "\n      ".join(fails_in_log[:8]))
     finally:
-        log = server.log_text()
+        log = "\n".join(prev_logs + [server.log_text()])
         server.stop()
         llm.close()
         (keep / "server.log").write_text(log, encoding="utf-8")

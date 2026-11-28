@@ -95,6 +95,11 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
      * 세션만 보아서는 그 대화가 "닫는 중"도 "이 창의 것"도 아니게 보인다(기록 행이 "다른 창"이 되고 열기가 기다리지 않고 실패했다, 2026-11-27).
      */
     private closingIds: Map<string, string> = new Map();
+    /**
+     * 끝내는 절차가 되돌릴 수 없는 단계(대화 보관 `onRefresh('keep')`)를 넘은 세션. 그 뒤 VSCode가 복원한 그 탭(닫은 탭 다시 열기)은
+     * 이 세션에 붙이지 않는다 — 붙이면 곧 패널째 닫힌다. 끝난 뒤 그 대화를 기록에서 다시 연다(`reopenEnding`).
+     */
+    private ending: Set<string> = new Set();
     /** 지정한 제어 세션 — 그 세션이 끝날 때까지 바꾸지 않는다(끝내는 중에도 연결돼 있으므로 설정 패널을 계속 맡는다). */
     private controlKey?: string;
     /** 진행 중인 "끝낼 수 있는가" 판정 — 세션마다 한 줄로 세운다(겹친 계기가 판정을 둘로 가르지 않게). */
@@ -291,6 +296,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
 
     connectionChanged(s: ChatSession, info: ConnectionInfo): void {
         if (s === this.control()) this.deps.settings.setSkillsConnection(info.connected);
+        if (info.rejected) void this.evaluate(s);
     }
 
     sessionInit(s: ChatSession, payload: any): void {
@@ -628,10 +634,30 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
     surfaceForRestored(key: string | undefined, hasPanel: (s: ChatSurface) => boolean): ChatSurface | undefined {
         if (!this.deps.multi) return this.control();
         const byKey = this.byKey(key);
-        if (byKey) return byKey;
+        if (byKey) return this.ending.has(byKey.key) ? undefined : byKey;
         if (key) return undefined;
         const free = this.sessions.filter((s) => !hasPanel(s));
         return free.length === 1 ? free[0] : undefined;
+    }
+
+    /**
+     * 끝내는 절차가 대화를 보관한 뒤에 VSCode가 그 탭을 복원했다(닫은 탭 다시 열기) — 끝나기를 기다려 그 대화를 기록에서 새 탭으로 다시 연다
+     * (보낸 턴이 없던 세션이면 빈 새 탭). 그 세션이 그런 단계에 있지 않으면 undefined(평소처럼 짝짓는다).
+     */
+    reopenEnding(key: string | undefined): Promise<void> | undefined {
+        if (!key || !this.ending.has(key)) return undefined;
+        const id = this.closingIds.get(key);
+        const done = this.closing.get(key) || Promise.resolve(true);
+        return (async () => {
+            const ended = await done.catch(() => true);
+            const alive = this.byKey(key);
+            if (!ended && alive) {
+                await this.reveal(alive);
+                return;
+            }
+            const error = id ? await this.openConversation(id) : (this.newTab(this.active()) ? '' : '새 탭을 열 자리가 없다');
+            if (error) this.active()?.note(`닫은 탭을 다시 열지 못했다 — ${error}`);
+        })();
     }
 
     surfacesWithoutPanel(): ChatSurface[] {
@@ -746,7 +772,8 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
     private async endBlocker(s: ChatSession): Promise<string> {
         if (this.panels?.hasPanel(s)) return '탭이 열려 있다';
         if (s.isRunning()) return '실행 중이다(끝나면 다시 본다)';
-        if (s.transcriptSync.isRestoring() || s.chatController.isSwitching()) return '복원·전환 중이다';
+        if (s.transcriptSync.isRestoring() || s.isRefreshing()) return '복원·전환 중이다';
+        if (s.chatController.isSwitching() && !s.wontReconnect()) return '복원·전환 중이다(새 대화의 session_init을 기다린다)';
         if (this.aliveCount() < 2) return '마지막 남은 대화다(설정 패널·업데이트 알림이 연결 하나를 쓴다)';
         if (s.transcriptSync.turnsSent() === 0) return '';
         return this.reopenBlocked(s);
@@ -771,7 +798,9 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
     }
 
     /**
-     * 끝내는 절차(§05). `force`는 열린 대화 고르기의 "끝내기"(사용자가 확인했다) — 다시 열 수 있는지 보지 않는다.
+     * 끝내는 절차(§05). `force`는 열린 대화 고르기의 "끝내기"(사용자가 확인했다) — 다시 열 수 있는지 · 탭이 다시 열렸는지 보지 않는다.
+     * ⚠ 탭 · 실행 · 복원 · 새로고침 재확인과 대화 보관(`onRefresh('keep')`, 되돌릴 수 없다) 사이에 `await`를 두지 않는다 — 그 틈에 VSCode가 넘겨준 탭을
+     *   패널째 닫았다(보낸 턴이 없는 세션은 재확인도 없었다, 2026-11-28). 보관한 뒤의 복원 탭은 `reopenEnding`이 맡는다.
      * @returns 끝냈으면 true(분리로 되돌렸으면 false)
      */
     end(s: ChatSession, opts: { force?: boolean } = {}): Promise<boolean> {
@@ -784,11 +813,13 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
         const p = this.runEnd(s, !!opts.force).then((ended) => {
             this.closing.delete(s.key);
             this.closingIds.delete(s.key);
+            this.ending.delete(s.key);
             if (!ended) this.evaluateOthers(s);
             return ended;
         }, (e) => {
             this.closing.delete(s.key);
             this.closingIds.delete(s.key);
+            this.ending.delete(s.key);
             throw e;
         });
         this.closing.set(s.key, p);
@@ -812,9 +843,16 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
                 return false;
             }
         }
+        await s.screenPersister.flush();
+        if (!force && (this.panels?.hasPanel(s) || s.isRunning() || s.transcriptSync.isRestoring() || s.isRefreshing())) {
+            log('대화를 끝내지 않고 둔다 — 그 사이 탭이 다시 열렸거나 턴 · 복원 · 새로고침이 시작됐다');
+            this.historyChanged();
+            return false;
+        }
         const archived = s.transcriptSync.turnsSent() > 0 && !!s.transcriptSync.activeConversationId();
-        await s.screenPersister.dispose();
+        this.ending.add(s.key);
         s.transcriptSync.onRefresh('keep');
+        await s.screenPersister.dispose();
         await s.transcriptSync.whenIdle();
         try {
             s.dispose();

@@ -42,6 +42,11 @@ export interface PanelHost {
     onClosed?(s: ChatSurface): void;
     /** 패널이 생겼다(새로 만듦 · 복원 탭을 넘겨받음). `focused` — 사용자가 보게 된 탭인가(포커스 없이 연 탭은 활성 세션이 되지 않는다). */
     onOpened?(s: ChatSurface, focused: boolean): void;
+    /**
+     * 복원된 탭의 세션이 끝내는 절차의 되돌릴 수 없는 단계에 있다(닫은 탭 다시 열기가 그 틈에 왔다) — 그 탭은 닫고, 관리자가 끝난 뒤 그 대화를
+     * 다시 연다. 그런 세션이 아니면 undefined.
+     */
+    reopenEnding?(key: string | undefined): Promise<void> | undefined;
 }
 
 /** 다중 탭이 꺼져 있을 때의 탭 제목(종전 상수) — E18의 "제목이 같은 탭"은 이 값을 본다. */
@@ -171,6 +176,13 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
     async deserializeWebviewPanel(panel: vscode.WebviewPanel, state: unknown): Promise<void> {
         const key = state && typeof state === 'object' && typeof (state as any).tabKey === 'string'
             ? (state as any).tabKey as string : undefined;
+        const reopening = this.host.reopenEnding?.(key);
+        if (reopening) {
+            this.log?.('채팅 탭 복원 — 그 대화를 끝내는 중이라 탭을 닫고, 끝난 뒤 기록에서 다시 연다');
+            panel.dispose();
+            await reopening;
+            return;
+        }
         const surface = this.host.surfaceForRestored(key, (s) => this.hasPanel(s));
         if (!surface) {
             this.log?.(`채팅 탭 복원 — 붙일 대화가 없어 탭을 닫는다(키 ${key || '없음'})`);

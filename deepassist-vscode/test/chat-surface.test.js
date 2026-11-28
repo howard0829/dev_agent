@@ -330,3 +330,21 @@ test('refresh는 실행 아이콘이 바뀔 때만 iconPath를 다시 넣는다 
     assert.strictEqual(sets.length, 2, '유휴로 돌아오면 한 번');
     assert.ok(sets[1].endsWith('deepassist-icon.svg'));
 });
+
+/** 끝내는 절차가 대화를 보관한 뒤 복원된 탭(닫은 탭 다시 열기) — 죽어 가는 세션에 붙이지 않고 닫는다. 다시 여는 것은 관리자 몫이다. */
+test('복원 탭의 세션이 되돌릴 수 없는 끝내기 단계에 있으면 붙이지 않고 닫은 뒤 관리자의 다시 열기를 기다린다', async () => {
+    const { real, surfaces, restored, host } = loadMulti(2);
+    const asked = [];
+    let finish;
+    host.reopenEnding = (key) => { asked.push(key); return key === 'k2' ? new Promise((r) => { finish = r; }) : undefined; };
+    const p = restored();
+    const done = real.deserializeWebviewPanel(p, { tabKey: 'k2' });
+    assert.strictEqual(p.disposed, true, '그 탭은 곧바로 닫는다');
+    assert.strictEqual(real.hasPanel(surfaces[1]), false, '끝나는 세션에 붙이지 않는다');
+    finish();
+    await done;
+    const q = restored();
+    await real.deserializeWebviewPanel(q, { tabKey: 'k1' });
+    assert.strictEqual(real.hasPanel(surfaces[0]), true, '다른 탭은 평소처럼 짝짓는다');
+    assert.deepStrictEqual(asked, ['k2', 'k1']);
+});

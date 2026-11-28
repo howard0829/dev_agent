@@ -186,6 +186,13 @@ function codeMemoryMb() {
         return { total: sum(/./), renderer: sum(/--type=renderer/), exthost: sum(/extensionHost|node\.mojom\.NodeService/), procs: rows.length };
     } catch (e) { return { error: String(e) }; }
 }
+/** 하네스에 서버를 내리거나 올려 달라고 한다(같은 포트) — 표식 파일이 생길 때까지 기다린다. */
+async function ctl(cmd) {
+    out({ ctl: cmd });
+    const flag = path.join(cfg.ctl, cmd === 'stop_server' ? 'stopped' : 'started');
+    await waitFor(async () => fs.existsSync(flag) || null, 90000, cmd);
+    fs.unlinkSync(flag);
+}
 const shot = (name) => win.screenshot({ path: path.join(cfg.shots, `${name}.png`) }).catch(() => {});
 
 async function section(name, fn) {
@@ -480,6 +487,90 @@ async function main() {
             const s = await turnDone(f, b);
             check('V4 재시작 뒤 그 탭에서 다음 턴이 돈다(복원 실패 없음)', s.answers.some((a) => a.includes('완료 AFTER')) && s.errors.length === 0, JSON.stringify(s.errors));
         }
+    });
+
+    // ── V8 감시 — "닫은 편집기 다시 열기"(Ctrl+Shift+T)가 닫은 채팅 탭을 되살리는가. 요청할 때만(--only V8): 다른 시나리오의 탭 수를 바꾼다 ──
+    // VSCode 1.148은 되살리지 않는다(파일 탭은 되살린다 — 대조). 되살리기 시작하면 끝내는 절차 중 · 끝난 뒤의 세션 키로 복원 탭이 오므로
+    // (`SessionManager.reopenEnding` · 끝난 세션 키는 지금 "모르는 키 → 탭을 닫는다") 이 감시가 실패해 알린다(2026-11-28).
+    if (only.has('V8')) await section('V8', async () => {
+        const reopenClosed = async () => {
+            await win.locator('.monaco-workbench .part.sidebar').first().click({ position: { x: 40, y: 300 } }).catch(() => {});
+            await win.keyboard.press(`${MOD}+Shift+T`);
+            await sleep(3000);
+        };
+        await quickOpen('mod_0.py');
+        await win.locator('.tabs-container .tab', { hasText: 'mod_0.py' }).first().click({ button: 'middle' });
+        await sleep(800);
+        const noFile = !(await tabs()).some((t) => t.label === 'mod_0.py');
+        await reopenClosed();
+        const fileBack = (await tabs()).some((t) => t.label === 'mod_0.py');
+        check('V8 (대조) 같은 단축키로 닫은 파일 탭은 다시 열린다', noFile && fileBack, JSON.stringify((await tabs()).map((t) => t.label)));
+        if (fileBack) {
+            await win.locator('.tabs-container .tab', { hasText: 'mod_0.py' }).first().click({ button: 'middle' });
+            await sleep(800);
+        }
+        let known = await chatFrames();
+        await first.click('#new-tab-btn');
+        const f8 = await newFrame(known);
+        await ready(f8);
+        await type(f8, 'EIGHT 작업 [[T tools=1 id=EIGHT]]');
+        await turnDone(f8, 0);
+        await closeTab('EIGHT 작업');
+        await waitFor(async () => (await health()).sessions === 1, 30000, '닫은 탭의 대화를 끝낸다');
+        const m = metaByTitle('EIGHT 작업');
+        check('V8 (준비) 닫은 탭의 대화는 기록에 보관됐다', !!m && m.state === 'closed', JSON.stringify(m && { state: m.state, why: m.closed_reason }));
+        await reopenClosed();
+        await shot('V8-reopen');
+        const back = await frameWith('EIGHT 작업', 5000).catch(() => null);
+        const t8 = (await tabs()).map((t) => t.label);
+        const h8 = await health();
+        info('V8 reopen', { tabs: t8, health: h8 });
+        check('V8 닫은 채팅 탭은 "닫은 편집기 다시 열기"로 돌아오지 않는다(VSCode 1.148 실측 — 다시 열기 기록에 webview 탭이 없다) · 세션 그대로',
+            !back && !t8.some((l) => l.startsWith('EIGHT 작업')) && h8.sessions === 1, JSON.stringify({ tabs: t8, health: h8 }));
+        const n0 = h8.sessions;
+        known = await chatFrames();
+        await first.click('#new-tab-btn');
+        await newFrame(known);
+        await sleep(1500);
+        const beforeEmpty = (await tabs()).map((t) => t.label);
+        await win.locator('.tabs-container .tab', { hasText: '새 대화' }).last().click({ button: 'middle' });
+        await waitFor(async () => (await health()).sessions === n0, 30000, '빈 탭을 끝낸다');
+        await reopenClosed();
+        const t9 = (await tabs()).map((t) => t.label);
+        const h9 = await health();
+        info('V8 reopen empty', { before: beforeEmpty, tabs: t9, health: h9 });
+        check('V8 빈 채팅 탭도 돌아오지 않는다 · 남은 탭과 세션은 그대로',
+            t9.filter((l) => l.startsWith('새 대화')).length === beforeEmpty.filter((l) => l.startsWith('새 대화')).length - 1 && h9.sessions === n0, JSON.stringify({ before: beforeEmpty, tabs: t9, health: h9 }));
+    });
+
+    // ── V9 §05 "재연결이 멈춘 분리 세션도 끝낸다" — 🔄(보관) 뒤 서버에 다시 붙지 못하면 전환 표시가 남는다. 요청할 때만(--only V9): 서버를 내린다 ──
+    if (only.has('V9')) await section('V9', async () => {
+        const known = await chatFrames();
+        await first.click('#new-tab-btn');
+        const f9 = await newFrame(known);
+        await ready(f9);
+        await type(f9, 'NINE 작업 [[T tools=1 id=NINE]]');
+        await turnDone(f9, 0);
+        check('V9 (준비) 탭 둘 · 연결 둘', /탭 2/.test(await statusText()) && (await health()).sessions === 2, await statusText());
+        await ctl('stop_server');
+        await waitFor(async () => !(await snap(f9)).connected, 30000, 'NINE 탭 끊김');
+        await clickTab('NINE 작업');
+        await f9.click('#reset-chat-btn');
+        await sleep(12000);
+        info('V9 halted', { status: await statusText(), nine: (await snap(f9)).status });
+        const before = (await tabs()).map((t) => t.label);
+        await win.locator('.tabs-container .tab', { hasText: '새 대화' }).last().click({ button: 'middle' });
+        const ended = await waitFor(async () => (!/탭 \d/.test(await statusText()) ? true : null), 20000, '세션 수 1').catch(() => false);
+        info('V9 after close', { before, tabs: (await tabs()).map((t) => t.label), status: await statusText() });
+        check('V9 🔄 뒤 재연결이 멈춘 탭을 닫으면 그 세션을 끝낸다(전환 표시가 남아도 · 상태바 "탭 2" → 없음)', ended, await statusText());
+        await shot('V9-ended');
+        await ctl('start_server');
+        await first.click('#connection-status').catch(() => {});
+        await ready(first, 60000);
+        const b = (await snap(first)).ends.length;
+        await type(first, 'AFTER 서버 재기동 [[T tools=1 id=V9AFTER]]');
+        const s = await turnDone(first, b);
+        check('V9 남은 탭은 서버가 돌아오면 다시 붙어 턴이 돈다', s.answers.some((a) => a.includes('완료 V9AFTER')) && s.errors.length === 0, JSON.stringify(s.errors));
     });
 
     await shot('final');

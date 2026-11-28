@@ -101,8 +101,12 @@
 - ⚠ **헤더에 버튼을 더하면 사이드바 폭(약 210px)에서 넘치는지 본다.** ＋ 새 탭 · 기록 버튼이 늘어 헤더 한 줄이 220px가 됐고 채팅 화면이 가로로 스크롤됐다(2026-11-27).
   `.header-row` · `.header-actions`는 줄바꿈한다 — `nowrap`으로 되돌리지 않는다(`vscode_image_e2e.py`의 사이드바 폭 시나리오가 잰다).
 - **탭을 닫으면 분리다. 끝낼 수 있으면 끝낸다**(`SessionManager.endBlocker`): 탭 없음 · 실행 중 아님 · 복원/전환 중 아님 · 보낸 턴 없음 또는 기록에서 다시 열 수 있음(서버 능력은 제어 세션에게
-  묻는다 — 휴면 세션은 모른다) · 세션 둘 이상. ⚠ **끝내는 절차의 순서가 계약이다**: `waitForCommit` → 다시 열 수 있는지 재확인 → `screenPersister.dispose` → `onRefresh('keep')` + `whenIdle` →
-  `cancelAll` → `WSClient.dispose()`(그 뒤 연결 시도 무시 — 정지 안내의 "재연결"이 끝낸 세션을 되살리지 않게) → 목록 저장 → 승계. 판정은 세션마다 한 줄(`evaluations`)이다.
+  묻는다 — 휴면 세션은 모른다) · 세션 둘 이상. ⚠ **전환 표시는 "다음 `session_init`을 기다린다"일 뿐이다** — 스스로 다시 붙지 않는 세션(`wontReconnect` — 재연결 정지 · 거절 4401)에서는 막지 않는다
+  (막으면 영영 끝나지 않는다, 2026-11-28 실제 VSCode V9). 🔄의 로컬 단계(`isRefreshing`)는 언제나 막는다. 서버 거절도 판정 계기다(`connectionChanged`).
+  ⚠ **끝내는 절차의 순서가 계약이다**: `waitForCommit` → 다시 열 수 있는지 재확인 → `screenPersister.flush` → **탭 · 실행 · 복원 · 새로고침 재확인과 `onRefresh('keep')`(되돌릴 수 없는 단계)를 `await` 없이 붙여서**
+  (모든 세션 — 보낸 턴이 없어도, 2026-11-28) → `screenPersister.dispose` + `whenIdle` → `cancelAll` → `WSClient.dispose()`(그 뒤 연결 시도 무시 — 정지 안내의 "재연결"이 끝낸 세션을 되살리지 않게) → 목록 저장 → 승계.
+  보관한 뒤(`ending`)에 그 세션의 복원 탭이 오면 붙이지 않고 닫은 뒤 끝나면 그 대화를 다시 연다(`reopenEnding` · `ChatPanelProvider.deserializeWebviewPanel`). VSCode 1.148의 "닫은 편집기 다시 열기"는
+  채팅 탭을 되살리지 않아 지금은 그 틈에 오는 탭이 없다(V8 감시 — 되살리기 시작하면 끝난 세션 키도 다뤄야 한다). 판정은 세션마다 한 줄(`evaluations`)이다.
   ⚠ **판정 계기를 빼지 말 것**: 탭 닫힘 · 턴 종료 · **그 턴의 commit 도착**(`commitReceived` — 서버는 턴 종료 통지 뒤에 commit을 보낸다. 턴 종료 때 본 "다시 열 수 있는가"는
   직전 commit의 값이다) · **어느 세션이든 `session_init`**(전환 표시가 풀린다) · 복원 종료 · 재연결 정지 · 세션 수 변화. 계기가 빠지면 그 세션은 다른 계기가 올 때까지 연결과
   상한 한 칸을 쥐고 남는다(2026-11-27).
@@ -123,7 +127,8 @@
   `webview_chromium.py` `build_page` · `test/helpers/chat-dom.js`(2026-11-27 — 하네스 하나가 시작도 못 했다).
 - 고정 `test/session-manager.test.js`(실물 관리자 · 세션 · 가짜 소켓 — 끝내는 조건 · 기록 · 재시작) · `chat-history-panel.test.js` · `open-tabs.test.js` · `multi-tab-flag.test.js` ·
   `chat-surface.test.js` · `chat-group-lock.test.js`. 실측 `tools/harness/multi_tab_e2e.py`(실제 서버 + 실제 세션 코드) · `multi_tab_ui_e2e.py`(+ 실제 `ChatPanelProvider` ·
-  실제 Chromium의 실제 webview, VSCode 워크벤치는 흉내) · `vscode_multi_tab_e2e.py`(실제 VSCode — Linux 1.148 54/54, 2026-11-27. `xvfb-run` · 비root로 띄운다. ⚠ 드라이버는 탭을 **가운데 클릭**으로 닫는다 — 팔레트의 "View: Close Editor"는 채팅 탭을 모두 닫았다. Windows · macOS · Remote-SSH는 재지 않았다). ⚠ 테스트에서 디스크 작업을 이벤트 루프 틱 수로 기다리지 않는다 —
+  실제 Chromium의 실제 webview, VSCode 워크벤치는 흉내) · `vscode_multi_tab_e2e.py`(실제 VSCode — Linux 1.148 54/54, 2026-11-27. `xvfb-run` · 비root로 띄운다. `--only V8`(닫은 탭 다시 열기 감시) · `--only V9`(하네스가 서버를 내렸다 올린다 — 재연결 정지).
+⚠ 하네스는 시작할 때 **작업 트리 소스로 다시 빌드한다** — 음성 대조는 dist가 아니라 소스를 되돌린 채로 돌린다(2026-11-28, 첫 대조가 수정본으로 돌았다). ⚠ 드라이버는 탭을 **가운데 클릭**으로 닫는다 — 팔레트의 "View: Close Editor"는 채팅 탭을 모두 닫았다. Windows · macOS · Remote-SSH는 재지 않았다). ⚠ 테스트에서 디스크 작업을 이벤트 루프 틱 수로 기다리지 않는다 —
   부하에서 실패한다(2026-11-27, 병렬 6회 중 5회). 프레임 대기(`until`)나 반환 Promise로 기다린다.
 
 ### ⚠ 불변식: 실행 중 표시 — "지금 무엇을 하는가"는 `TurnStatus` 하나가 정한다 (`webview/chat/progress.js` · v1.2.6)

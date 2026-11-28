@@ -235,8 +235,8 @@ def _free_port() -> int:
 
 
 class Server:
-    def __init__(self, llm_port: int, home: Path, tool_timeout: float):
-        self.port = _free_port()
+    def __init__(self, llm_port: int, home: Path, tool_timeout: float, port: int | None = None):
+        self.port = port or _free_port()
         self.home = home
         self.log_path = home / "server.log"
         env = {k: v for k, v in os.environ.items()
