@@ -202,6 +202,17 @@
   저장 이벤트가 보강한다. ⚠ 저장 판정은 `isInsideDir`(`path.relative`)로 한다(문자열 접두 비교는 Windows의 소문자 드라이브 문자에 어긋난다).
 - 템플릿의 `argument-hint` 값은 따옴표로 감싼다(맨 `[…]`은 YAML 배열이다).
 
+#### IME 조합 중 Enter — 확정되면 보낸다 (`webview/chat/main.js` 입력창 · `history.js` 이름 편집, 2026-11-28)
+
+조합 중 keydown Enter(`isComposing` 또는 keyCode 229)는 **그 자리에서 보내지도 버리지도 않고** 예약했다가 `compositionend`에서 보낸다(`enterAfterComposition`).
+- 플랫폼마다 순서가 다르다: Windows 한국어 IME는 조합 중 Enter(229) → 확정으로 끝나고 Enter가 다시 오지 않는다 · macOS는 그 뒤 일반 Enter가 한 번 더 온다 · Linux ibus는 확정한 뒤 일반 Enter만 온다.
+  그 자리에서 보내면 확정이 마지막 글자를 비운 입력창에 다시 넣었고("한글" 전송 + "글" 남음 · macOS는 그 "글"이 한 번 더 나갔다), 버리면 Windows에서 한 번 누른 Enter가 무시됐다(실행 중 추가 지시 · 이름 편집).
+- ⚠ 한 번만 간다: macOS의 두 번째 Enter는 이미 빈 입력창을 만나 `send()`의 빈 입력 검사에서 끝난다. ⚠ 다른 키가 먼저 오면(조합이 Enter로 끝나지 않았다) 예약을 버린다 · blur도 버린다.
+- `/` 팝업이 열려 있으면 종전대로 팝업이 먼저 받는다(조합 중 Enter 무동작, `handleSkillKey`).
+- 고정 `test/chat-steer.test.js`(Windows · macOS 순서 · 실행 중 · 예약 버리기) · `test/chat-history-panel.test.js`(이름 편집). 실측 `tools/harness/vscode_multi_tab_e2e.py --only V15`
+  (CDP `Input.imeSetComposition` · `insertText`로 실제 Blink 조합 경로에 두 순서를 넣는다 — 수정 전 13/16 · 수정 뒤 16/16) · `run_ime.sh --only V14`(Linux 실제 ibus-hangul).
+  ⚠ Windows · macOS 실기기의 OS 입력기로는 재지 않았다 — 이벤트 순서를 실제 Chromium에 재생한 것이다.
+
 #### 입력 기록 ↑↓ (`providers/prompt-history.ts` · `webview/chat/main.js` 입력 기록 절, v1.2.3~)
 
 보낸 지시를 워크스페이스 단위로 최근 50개(`PROMPT_HISTORY_MAX`, SSOT) 남기고 빈 입력에서 ↑↓로 불러온다. 서버·프로토콜과 무관하다.
@@ -225,7 +236,7 @@
   없으면 확장이 직접(`direct`) 보낸다. 중지한 턴이면 보내지 않고, 모드는 **그 지시가 들어간 턴의 것**을 쓴다(`currentMode` 아님).
 - ⚠ **종결된 칩의 처리 결과는 확장이 기록한다**(`steer_settled{ids, sent, how}`, 버퍼 TIMELINE). webview가 스스로 바꾸면 다시 연 탭에서 "다시 보내기"가 되살아났다(2026-10-12).
   webview는 다시 보내는 메시지에 `settles{ids, how}`를 싣고, 못 보냈으면 `steer_resend_failed`를 보낸다. 중복은 `resendInFlight`가 막는다.
-- ⚠ 턴 도중 입력창이 열려 있으므로 `ta.disabled`만 보던 게이트는 `turnRunning`도 본다. `/`로 시작하는 본문은 보내지 않고 안내한다(D8). 칩이 있으면 거부, IME 조합 중 Enter는 무시,
+- ⚠ 턴 도중 입력창이 열려 있으므로 `ta.disabled`만 보던 게이트는 `turnRunning`도 본다. `/`로 시작하는 본문은 보내지 않고 안내한다(D8). 칩이 있으면 거부, IME 조합 중 Enter는 **조합이 확정되면** 보낸다(아래 "IME 조합 중 Enter"),
   상한(`steer_limits`)은 보내기 전에 본다. 글은 언제나 입력창에 남는다(D15).
 - `steer_status`는 분류표의 **TIMELINE**이다. `extension.ts`에 `on('steer_status')` 등록이 없으면 webview에 닿지 않는다. 토스트는 띄우지 않는다.
 - 고정: `test/chat-steer.test.js` · `test/chat-controller.test.js` · `test/transcript-buffer.test.js` · `test/chat-replay.test.js` · `test/chat-steer-reopen.test.js`(실물 컨트롤러 ↔ 실물 webview).

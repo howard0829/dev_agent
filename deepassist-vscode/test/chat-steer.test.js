@@ -347,3 +347,64 @@ test('"다시 보내기" 버튼은 테두리로 구분된다 — 배경색만으
     assert.strictEqual(cs.borderTopStyle, 'solid', '테두리가 없으면 배경색에만 기대게 된다');
     assert.notStrictEqual(cs.borderTopWidth, '0px');
 });
+
+// ── IME 조합 중 Enter — Windows · macOS의 이벤트 순서(2026-11-28, 실제 VSCode webview 재현 V15) ──
+// 입력창에는 조합 중인 글자가 이미 들어 있다("한글" — "글"이 조합 중). Windows 한국어 IME는 Enter를 조합 중 keydown(229)으로만 보내고
+// 조합을 확정한다(compositionend). macOS는 그 뒤 일반 Enter를 한 번 더 보낸다. 확정은 조합 중이던 글자를 지금 자리에 넣는다 —
+// 입력창이 그사이 비워졌으면 그 글자가 빈 입력창에 다시 들어간다(실제 Chromium의 동작을 흉내 낸다).
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+function composeThenEnter(h, { macSecondEnter = false, secondBeforeTimer = false } = {}) {
+    const ta = h.$('#prompt-input');
+    ta.value = '한글';
+    const KE = h.window.KeyboardEvent;
+    const down229 = new KE('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true });
+    Object.defineProperty(down229, 'keyCode', { value: 229 });
+    ta.dispatchEvent(down229);
+    if (!ta.value.endsWith('글')) ta.value += '글';
+    ta.dispatchEvent(new h.window.CompositionEvent('compositionend', { data: '글', bubbles: true }));
+    const second = () => ta.dispatchEvent(new KE('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    if (macSecondEnter && secondBeforeTimer) second();
+    return tick().then(() => { if (macSecondEnter && !secondBeforeTimer) second(); return tick(); });
+}
+
+test('IME — Windows 순서(조합 중 Enter → 확정): 한 번의 Enter로 "한글"이 한 번 가고 입력창이 빈다(유휴)', async () => {
+    const h = openTab();
+    await composeThenEnter(h);
+    assert.deepStrictEqual(userMessages(h).map((m) => m.prompt), ['한글']);
+    assert.strictEqual(h.$('#prompt-input').value, '', '확정이 마지막 글자를 빈 입력창에 다시 넣으면 안 된다');
+});
+
+test('IME — macOS 순서(조합 중 Enter → 확정 → 일반 Enter): 어느 쪽이 먼저든 한 번만 간다(유휴)', async () => {
+    for (const secondBeforeTimer of [false, true]) {
+        const h = openTab();
+        await composeThenEnter(h, { macSecondEnter: true, secondBeforeTimer });
+        assert.deepStrictEqual(userMessages(h).map((m) => m.prompt), ['한글'], `secondBeforeTimer=${secondBeforeTimer}`);
+        assert.strictEqual(steers(h).length, 0, '남은 글자가 추가 지시로 가면 안 된다');
+        assert.strictEqual(h.$('#prompt-input').value, '');
+    }
+});
+
+test('IME — 실행 중(추가 지시): Windows · macOS 순서 모두 한 번의 Enter로 "한글"이 한 번 간다', async () => {
+    for (const mac of [false, true]) {
+        const h = openTab();
+        say(h, '리뷰해 줘');
+        await composeThenEnter(h, { macSecondEnter: mac });
+        assert.deepStrictEqual(steers(h).map((m) => m.prompt), ['한글'], `mac=${mac}`);
+        assert.strictEqual(h.$('#prompt-input').value, '');
+    }
+});
+
+test('IME — 조합 중 Enter 뒤 다른 키가 먼저 오면(조합이 Enter로 끝나지 않았다) 예약을 버린다', async () => {
+    const h = openTab();
+    const ta = h.$('#prompt-input');
+    ta.value = '한글';
+    const down = new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true });
+    Object.defineProperty(down, 'keyCode', { value: 229 });
+    ta.dispatchEvent(down);
+    ta.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true }));
+    ta.dispatchEvent(new h.window.CompositionEvent('compositionend', { data: '글', bubbles: true }));
+    await tick();
+    assert.strictEqual(userMessages(h).length, 0, '다음 조합이 끝났다고 보내면 안 된다');
+    assert.strictEqual(ta.value, '한글');
+});

@@ -884,13 +884,16 @@ cd deepassist-vscode &amp;&amp; node --test ../tools/harness/multi_tab_phase0_cl
       <li><b>새 창으로 떼어내기</b>(V13, Move Editor into New Window) — 탭이 새 창에만 있고 자기 대화 · 연결됨 · 턴이 돌고 그 창의 그룹도 잠긴다. 재시작하면 떼어낸 창까지 돌아와 자기 대화로 다시 붙는다.
       떼어낸 창을 닫으면 탭을 닫은 것과 같다(대화는 기록에 보관 · 연결 종료). V13 24/24.</li>
       <li><b>한글 IME 실입력</b>(V14, ibus-hangul + 실제 X 키 입력 — <code>tools/harness/run_ime.sh</code>) — 채팅 입력창에서 마지막 글자를 조합하던 중 Enter: "한글"이 그대로 가고 입력창에 남는 글자가 없다.
-      기록 이름 바꾸기도 "기록" 그대로. V14 14/14. ⚠ Linux ibus의 이벤트 순서만이다 — Windows 한국어 IME · macOS는 조합 중 Enter를 keyCode 229로 먼저 보내기도 하는데, 채팅 입력창의 일반 전송 경로는 조합 중 Enter를 가리지 않는다(추가 지시 경로만 가린다). 그 플랫폼에서 확인이 필요하다.</li>
+      기록 이름 바꾸기도 "기록" 그대로. V14 14/14. Linux ibus의 이벤트 순서다.</li>
+      <li><b>Windows · macOS IME 순서</b>(V15, CDP로 실제 Blink 조합 경로에 재생) — 수정 전 재현: Windows 순서(조합 중 Enter → 확정)에서 "한글"을 보내고 "글"이 입력창에 남았고, macOS 순서(+ 일반 Enter)에서는 그 "글"이
+      추가 지시로 한 번 더 나갔고, 실행 중 · 이름 편집에서는 한 번 누른 Enter가 무시됐다(13/16). 조합 중 Enter를 확정 뒤로 미뤄 고쳤다(16/16) — <code>deepassist-vscode/CLAUDE.md</code> "IME 조합 중 Enter".
+      ⚠ 실기기 OS 입력기로는 재지 않았다.</li>
       <li>VSCode의 규칙(확장과 무관): "옆 그룹"은 화면 위치로 고른다 · 위에 그룹이 없으면 Group Above가 새 그룹을 만든다 · 모든 그룹이 잠겨 있을 때 Quick Open으로 파일을 열면 VSCode가 새 그룹을 만들며 그리드 크기를 다시 나눈다.</li>
     </ul>
 
     <h3>미확인 — 게시 전에 할 것</h3>
     <ul class="plain">
-      <li><b>Windows · macOS</b> — 실측은 Linux 한 곳이다(연결된 사용자 PC 없음). 탭 목록 변화와 dispose의 선후 · IME 이벤트 순서(위 V14 주의)처럼 플랫폼에 따라 달라질 수 있는 것이 있다.</li>
+      <li><b>Windows · macOS</b> — 실측은 Linux 한 곳이다(연결된 사용자 PC 없음). 탭 목록 변화와 dispose의 선후 · 실제 OS 입력기(V15는 이벤트 순서를 Chromium에 재생한 것)처럼 플랫폼에 따라 달라질 수 있는 것이 있다.</li>
       <li><b>Remote-SSH</b> — 마켓플레이스 · 서버 다운로드 호스트는 열었지만(이 리포 환경), 컨테이너 안에 sshd를 띄우는 단계가 이 세션의 권한 판정에 막혔다.</li>
       <li><b>실제 LLM</b> — 실측은 전부 가짜 LLM이다(탭 10개 동시 턴의 서버 부하는 CLI 10개까지만 확인).</li>
     </ul>

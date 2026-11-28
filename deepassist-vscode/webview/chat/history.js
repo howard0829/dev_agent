@@ -11,7 +11,8 @@
  *   이전)은 이 화면의 시계로 낸다.
  * ⚠ 제목은 사용자 입력이다 — 언제나 `textContent`로 넣는다.
  * ⚠ 확인은 행 아래 확인 줄이다 — webview sandbox에서 `confirm()`·`prompt()`는 즉시 돌아온다.
- * ⚠ 이름 편집: Enter는 IME 조합 중이면 무시한다(한글 조합 마지막 글자가 잘린다) · Esc는 취소 · 포커스를 잃으면 취소.
+ * ⚠ 이름 편집: IME 조합 중 Enter는 그 자리에서 반영하지 않고 **조합이 확정되면** 반영한다(그 자리에서 반영하면 마지막 글자가 잘리고, 버리면
+ *   Windows 한국어 IME에서는 확정 뒤 Enter가 다시 오지 않아 한 번 누른 Enter가 무시됐다 — 2026-11-28 V15) · Esc는 취소 · 포커스를 잃으면 취소.
  */
 (function () {
     'use strict';
@@ -162,19 +163,33 @@
                 input.value = it.title || '';
                 input.maxLength = 80;
                 input.setAttribute('aria-label', '새 이름');
+                let enterAfterComposition = false;
+                const commit = () => {
+                    if (st.editing !== it.id) return;
+                    const title = input.value.trim();
+                    st.editing = null;
+                    if (title && title !== it.title) post({ type: 'history_rename', id: it.id, title });
+                    render();
+                };
                 input.addEventListener('keydown', (e) => {
                     if (e.key === 'Enter') {
-                        if (e.isComposing || e.keyCode === 229) return;
                         e.preventDefault();
-                        const title = input.value.trim();
-                        st.editing = null;
-                        if (title && title !== it.title) post({ type: 'history_rename', id: it.id, title });
-                        render();
+                        if (e.isComposing || e.keyCode === 229) { enterAfterComposition = true; return; }
+                        enterAfterComposition = false;
+                        commit();
                     } else if (e.key === 'Escape') {
+                        enterAfterComposition = false;
                         e.preventDefault();
                         st.editing = null;
                         render();
+                    } else {
+                        enterAfterComposition = false;
                     }
+                });
+                input.addEventListener('compositionend', () => {
+                    if (!enterAfterComposition) return;
+                    enterAfterComposition = false;
+                    setTimeout(commit, 0);
                 });
                 input.addEventListener('blur', () => {
                     if (st.editing !== it.id) return;

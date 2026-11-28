@@ -2696,15 +2696,36 @@
         vscode.postMessage({ type: 'stop_request' });
     });
 
+    /**
+     * IME 조합 중에 누른 Enter — 조합이 확정되면(compositionend) 보낸다.
+     * Windows 한국어 IME는 마지막 글자를 조합하던 중 누른 Enter를 조합 중 keydown(keyCode 229)으로만 보내고 Enter를 다시 보내지 않는다.
+     * 그 자리에서 보내면 보낸 뒤 확정이 마지막 글자를 빈 입력창에 다시 넣었고(유휴 — "한글"을 보내고 "글"이 남는다),
+     * 버리면 한 번 누른 Enter로는 아무것도 가지 않았다(실행 중 추가 지시). macOS처럼 확정 뒤 일반 Enter가 한 번 더 오면 그때는
+     * 입력창이 이미 비어 있어 아무 일도 하지 않는다(send의 빈 입력 검사) — 어느 순서든 한 번만 간다(2026-11-28 실제 VSCode webview 재현, V15).
+     * Linux ibus는 확정한 뒤 일반 Enter를 보내 이 경로를 타지 않는다(V14). 다른 키가 먼저 오면(조합이 Enter로 끝나지 않았다) 예약을 버린다.
+     */
+    let enterAfterComposition = false;
     $('prompt-input').addEventListener('keydown', (e) => {
         if (handleSkillKey(e)) return;
         if (handleHistoryKey(e)) return;
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
-            if (turnRunning && steerSupported && (e.isComposing || e.keyCode === 229)) return;
+            if (e.isComposing || e.keyCode === 229) {
+                enterAfterComposition = true;
+                return;
+            }
+            enterAfterComposition = false;
             send();
+            return;
         }
+        enterAfterComposition = false;
     });
+    $('prompt-input').addEventListener('compositionend', () => {
+        if (!enterAfterComposition) return;
+        enterAfterComposition = false;
+        setTimeout(send, 0);
+    });
+    $('prompt-input').addEventListener('blur', () => { enterAfterComposition = false; });
 
     // 자동 높이 조절 + `/` 팝업
     $('prompt-input').addEventListener('input', () => {

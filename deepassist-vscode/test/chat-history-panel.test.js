@@ -213,3 +213,31 @@ test('보관한 대화도 직접 지울 수 있다 — 확인 줄이 보관한 �
     h.$('.hist-confirm-yes').click();
     assert.deepStrictEqual(h.posted.filter((m) => m.type === 'history_delete').map((m) => m.id), ['b']);
 });
+
+/** Windows 한국어 IME 순서(조합 중 Enter → 확정, Enter는 다시 오지 않는다) — 한 번의 Enter로 이름이 바뀐다(2026-11-28 V15). */
+test('이름 편집 — Windows IME 순서(조합 중 Enter → 확정): 한 번의 Enter로 반영 · 다른 키가 먼저 오면 반영하지 않는다', async () => {
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    const h = open([item({ id: 'a', title: '옛 이름' })]);
+    h.$('.hist-rename').click();
+    let input = h.$('.hist-rename-input');
+    input.value = '기록';
+    const down = new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true });
+    Object.defineProperty(down, 'keyCode', { value: 229 });
+    input.dispatchEvent(down);
+    assert.strictEqual(h.posted.filter((m) => m.type === 'history_rename').length, 0, '조합 중에는 반영하지 않는다(마지막 글자가 잘린다)');
+    input.dispatchEvent(new h.window.CompositionEvent('compositionend', { data: '록', bubbles: true }));
+    await tick();
+    assert.deepStrictEqual(h.posted.filter((m) => m.type === 'history_rename').map((m) => [m.id, m.title]), [['a', '기록']]);
+    assert.strictEqual(h.$('.hist-rename-input'), null);
+
+    h.$('.hist-rename').click();
+    input = h.$('.hist-rename-input');
+    input.value = '다른';
+    const down2 = new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true });
+    Object.defineProperty(down2, 'keyCode', { value: 229 });
+    input.dispatchEvent(down2);
+    input.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    input.dispatchEvent(new h.window.CompositionEvent('compositionend', { data: '른', bubbles: true }));
+    await tick();
+    assert.strictEqual(h.posted.filter((m) => m.type === 'history_rename').length, 1, '조합이 Enter로 끝나지 않았으면 반영하지 않는다');
+});

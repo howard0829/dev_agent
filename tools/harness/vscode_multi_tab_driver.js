@@ -1126,6 +1126,86 @@ async function main() {
         await shot('V14-2-rename');
     });
 
+    // ── V15 Windows · macOS 한글 IME의 조합 중 Enter 순서 — CDP로 실제 Blink 조합 경로에 넣는다. 요청할 때만(--only V15) ──
+    // W(Windows 한국어 IME): keydown Enter가 조합 중(keyCode 229 · isComposing)으로 먼저 오고 → 조합이 확정된다(compositionend). Enter 자체는 다시 오지 않는다.
+    // M(macOS): 위 순서 뒤에 조합이 끝난 일반 keydown Enter(13)가 한 번 더 온다.
+    // 확인: 한 번 누른 Enter로 "한글"이 **한 번** 가고, 입력창에 남는 글자가 없다. 실행 중(추가 지시)에도 같다.
+    if (only.has('V15')) await section('V15', async () => {
+        const cdp = await win.context().newCDPSession(win);
+        const key = (type, code) => cdp.send('Input.dispatchKeyEvent', {
+            type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: code, nativeVirtualKeyCode: code, text: type === 'keyDown' && code === 13 ? '\r' : undefined,
+        });
+        /** "한"을 확정하고 "글"을 조합 중으로 둔다. */
+        const compose = async (f) => {
+            await f.click('#prompt-input');
+            await f.fill('#prompt-input', '');
+            await cdp.send('Input.insertText', { text: '한' });
+            await cdp.send('Input.imeSetComposition', { text: '글', selectionStart: 1, selectionEnd: 1 });
+            await sleep(150);
+            return f.evaluate(() => document.getElementById('prompt-input').value);
+        };
+        const enterW = async (commit = '글') => {
+            await key('rawKeyDown', 229);
+            await cdp.send('Input.insertText', { text: commit });
+            await key('keyUp', 13);
+        };
+        const enterM = async () => {
+            await enterW();
+            await key('keyDown', 13);
+            await key('keyUp', 13);
+        };
+        const run = async (f, name, how, extra = {}) => {
+            const v = await compose(f);
+            const before = (await snap(f)).users.length;
+            const steersBefore = await f.evaluate(() => document.querySelectorAll('.steer-seg').length);
+            await how();
+            await sleep(1500);
+            const s = await snap(f);
+            const left = await f.evaluate(() => document.getElementById('prompt-input').value);
+            const steers = await f.evaluate(() => Array.from(document.querySelectorAll('.steer-seg')).map((x) => x.textContent.trim()));
+            const sent = [...s.users.slice(before), ...steers.slice(steersBefore)];
+            info(`V15 ${name}`, { composed: v, sent, left });
+            check(`V15 ${name} — 한 번의 Enter로 "한글"이 한 번 가고 입력창에 남은 글자 없음`, v === '한글' && sent.length === 1 && sent[0].includes('한글') && !sent[0].includes('한글글') && left === '',
+                JSON.stringify({ composed: v, sent, left }));
+            if (!extra.steer && s.running) await turnDone(f, s.ends.length).catch(() => {});
+        };
+        await type(first, 'I0 준비 [[T tools=1 id=I0]]');
+        await turnDone(first, 0);
+        await run(first, 'W(Windows식 — 조합 중 Enter → 확정)', enterW);
+        await run(first, 'M(macOS식 — 조합 중 Enter → 확정 → 일반 Enter)', enterM);
+        await shot('V15-1-idle');
+
+        const b = (await snap(first)).ends.length;
+        await type(first, 'I1 긴 작업 [[T tools=1 id=I1 chunks=60 delay=0.3]]');
+        await waitFor(async () => (await snap(first)).running || null, 15000, '실행 중');
+        await run(first, 'W · 실행 중(추가 지시)', enterW, { steer: true });
+        await run(first, 'M · 실행 중(추가 지시)', enterM, { steer: true });
+        await shot('V15-2-steer');
+        await turnDone(first, b, 120000).catch(() => {});
+        const renameW = async (f) => {
+            await f.evaluate(() => { const p = document.getElementById('history-panel'); if (p.hidden) document.getElementById('history-btn').click(); });
+            await waitFor(async () => (await f.evaluate(() => document.querySelectorAll('.hist-row').length)) > 0 || null, 15000, '기록 목록');
+            await f.locator('.hist-row').first().locator('.hist-rename').click();
+            await sleep(300);
+            await f.evaluate(() => { const i = document.querySelector('.hist-rename-input'); i.focus(); i.select(); });
+            await cdp.send('Input.insertText', { text: '기' });
+            await cdp.send('Input.imeSetComposition', { text: '록', selectionStart: 1, selectionEnd: 1 });
+            await sleep(150);
+            const typed = await f.evaluate(() => document.querySelector('.hist-rename-input').value);
+            await enterW('록');
+            await sleep(1500);
+            const still = await f.evaluate(() => !!document.querySelector('.hist-rename-input'));
+            const title = await waitFor(async () => {
+                const t = await f.evaluate(() => { const r = document.querySelector('.hist-row .hist-title'); return r ? r.textContent : ''; });
+                return t === '기록' ? t : null;
+            }, 5000, '이름').catch(async () => f.evaluate(() => { const r = document.querySelector('.hist-row .hist-title'); return r ? r.textContent : ''; }));
+            info('V15 rename', { typed, still, title });
+            check('V15 W · 기록 이름 바꾸기 — 한 번의 Enter로 "기록" 그대로 반영', typed === '기록' && !still && title === '기록', JSON.stringify({ typed, still, title }));
+            await shot('V15-3-rename');
+        };
+        await renameW(first);
+    });
+
     await shot('final');
     await app.close().catch(() => {});
     out({ done: true });

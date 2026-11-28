@@ -782,7 +782,7 @@ CLI: 큐에서 꺼내 새 모델 턴  ──▶ started ──▶ 응답 스트�
     <ul class="plain">
       <li><b>R1 도구 실행 중(경우 A)</b> — 첫 도구 카드 뒤 "보안 이슈만" 지시: 칩 대기 → 전달됨 → 완료, 모델이 "사용자 추가 지시에 따라 보안 이슈만 정리"하고 보안 6건만 답했다.
       실행 중 입력 개방·"추가 지시" 버튼·placeholder·중지 버튼 활성, 칩은 도구 카드 아래, 복사 원본에 지시 원문 없음.</li>
-      <li><b>R2 입력 규칙</b> — 한글 조합 중 Enter는 보내지 않고 글 보존(판별력: 그 keydown이 실제로 <code>key=Enter · keyCode 229 · isComposing=true</code>로 입력창에 닿았다 —
+      <li><b>R2 입력 규칙</b> — 한글 조합 중 Enter는 그 자리에서 보내지 않고 글 보존 → <b>2026-11-28 개정: 조합이 확정되면(compositionend) 보낸다</b>(Windows 한국어 IME는 확정 뒤 Enter를 다시 보내지 않아 한 번 누른 Enter가 무시됐다 — 실제 VSCode webview 재현 V15, <code>deepassist-vscode/CLAUDE.md</code> "IME 조합 중 Enter")(판별력: 그 keydown이 실제로 <code>key=Enter · keyCode 229 · isComposing=true</code>로 입력창에 닿았다 —
       막은 것은 방어 코드다), 확정 뒤 Enter로 전송 · <code>/</code> 시작은 보내지 않고 안내 · 글 보존.</li>
       <li><b>R3 긴 답 중(경우 B)</b> — 지시는 답이 끝날 때까지 "대기"(약 41초), 같은 턴의 후속 응답으로 전달돼 최종 답이 지시대로 3줄 요약.</li>
       <li><b>R4 중지</b> — "대기"인 채 중지(0.62s): "반영되지 않음 — 중지됨" + 다시 보내기 → 누르면 새 턴이 실제로 실행되고 칩 "다시 보냄 ✓"(버튼 없음).</li>
