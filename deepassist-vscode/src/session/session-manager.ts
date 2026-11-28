@@ -39,6 +39,8 @@ export interface HistoryItem {
     why: string;
     running: boolean;
     deletable: boolean;
+    /** 보관 표시 — 기록 한도와 자동 정리가 지우지 않는다(ADR-0018). */
+    kept: boolean;
 }
 
 import * as vscode from 'vscode';
@@ -327,6 +329,18 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
     turnEnded(s: ChatSession): void {
         void this.deps.updateNotifier.notifyTurnIdle();
         void this.evaluate(s);
+        if (s.transcriptSync.turnsSent() === 1) void this.pruneByCount();
+    }
+
+    /**
+     * 기록 개수 한도(ADR-0018) — 대화가 기록에 처음 오를 때(그 대화의 첫 턴이 끝났을 때) 본다. 기간 · 총량 정리는 기동 때와 6시간마다다.
+     * 기록 판정을 맡은 세션의 큐로 돌린다(지금 대화 · 다른 탭이 쥔 대화는 지우지 않는다).
+     */
+    async pruneByCount(): Promise<void> {
+        const c = this.librarian();
+        if (!c) return;
+        await c.transcriptSync.pruneByCount();
+        this.historyChanged();
     }
 
     commitReceived(s: ChatSession): void {
@@ -463,8 +477,10 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
 
     historyRequest(from: ChatSession): void {
         void this.historyItems(from).then((items) => {
+            const max = Math.max(0, Number(this.deps.env.transcriptSettings().maxConversations) || 0);
             from.chatController.sendOutOfBand({ type: 'history_list' as any, payload: {
                 items, open: this.sessions.length, max: this.deps.cap,
+                limit: { used: items.filter((x) => !x.kept).length, max },
             } });
         }).catch((e) => this.deps.env.log(`기록 목록을 만들지 못했다: ${e?.message || e}`));
     }
@@ -599,6 +615,19 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
             const r = await owner.transcriptSync.renameConversation(id, title);
             if (r.title && this.holderOf(id) === owner) owner.setTitle(r.title);
             this.historyResult(from, 'rename', id, r.error || '');
+            this.historyChanged();
+        })();
+    }
+
+    /** 보관 표시를 켜고 끈다(ADR-0018) — 이름 바꾸기와 같은 길(그 대화를 쥔 세션의 큐 · 끝내는 중이면 끝난 뒤). */
+    historyKeep(from: ChatSession, id: string, kept: boolean): Promise<void> {
+        return (async () => {
+            const closingS = this.closingHolder(id);
+            if (closingS) await this.whenClosed(closingS);
+            const owner = this.holderOf(id) || this.control();
+            if (!owner) return;
+            const r = await owner.transcriptSync.setKept(id, kept);
+            this.historyResult(from, 'keep', id, r.error || '');
             this.historyChanged();
         })();
     }
@@ -943,6 +972,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
                 turns: it.turns, age: Math.max(0, now - it.updatedAt), status, why,
                 running: !!holder && holder.isRunning(),
                 deletable: status === 'stored' || status === 'blocked',
+                kept: !!it.kept,
             };
         });
     }

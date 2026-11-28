@@ -170,3 +170,46 @@ test('"이 탭" 행을 누르면 패널만 닫는다', () => {
     assert.strictEqual(h.posted.filter((m) => m.type === 'history_open').length, 0);
     assert.strictEqual(h.$('#history-panel').hidden, true);
 });
+
+// ── 보관 표시 · 기록 한도(ADR-0018) ──
+
+test('보관 설정/해제 — 📌을 누르면 반대 값을 보낸다(화면은 다시 받은 목록으로만 바뀐다) · 보관 배지 · 다른 창의 대화는 누를 수 없다', () => {
+    const h = open([
+        item({ id: 'a', title: '보통' }),
+        item({ id: 'b', title: '보관함', kept: true }),
+        item({ id: 'c', title: '남의 창', status: 'other_window', why: '다른 창에서 쓰고 있습니다', deletable: false }),
+    ]);
+    const keeps = h.$$('.hist-keep');
+    assert.strictEqual(keeps.length, 3, '모든 행에 보관 버튼이 있다');
+    assert.strictEqual(keeps[0].getAttribute('aria-pressed'), 'false');
+    assert.strictEqual(keeps[1].getAttribute('aria-pressed'), 'true');
+    assert.strictEqual(keeps[1].getAttribute('aria-label'), '보관 해제');
+    assert.strictEqual(keeps[2].disabled, true, '다른 창이 쥔 대화는 바꾸지 않는다');
+    keeps[0].click();
+    keeps[1].click();
+    assert.deepStrictEqual(h.posted.filter((m) => m.type === 'history_keep').map((m) => [m.id, m.kept]), [['a', true], ['b', false]]);
+    assert.strictEqual(h.$$('.hist-keep')[0].getAttribute('aria-pressed'), 'false', '확장의 답(history_changed → 목록) 전에는 바꾸지 않는다');
+    const badges = (i) => Array.from(h.$$('.hist-row')[i].querySelectorAll('.hist-badge')).map((b) => b.textContent);
+    assert.ok(badges(1).includes('📌 보관'));
+    assert.ok(!badges(0).some((t) => t.includes('보관')));
+});
+
+test('보관 필터 · 한도 표시("보관 제외 n/50") · 한도 정보가 없으면(구 확장) 숨긴다', () => {
+    const h = open([item({ id: 'a', title: '보통' }), item({ id: 'b', title: '보관함', kept: true })]);
+    h.$('.hist-filter[data-filter="kept"]').click();
+    assert.deepStrictEqual(rows(h), ['보관함']);
+    assert.strictEqual(h.$('.hist-limit').hidden, true, 'limit이 없으면 숨긴다');
+    h.send('history_list', { items: [item({ id: 'a', title: '보통' })], open: 1, max: 10, limit: { used: 37, max: 50 } });
+    assert.strictEqual(h.$('.hist-limit').hidden, false);
+    assert.strictEqual(h.$('.hist-limit').textContent, '보관 제외 37/50');
+    h.send('history_list', { items: [], open: 1, max: 10, limit: { used: 0, max: 0 } });
+    assert.strictEqual(h.$('.hist-limit').hidden, true, '한도 0(없음)이면 숨긴다');
+});
+
+test('보관한 대화도 직접 지울 수 있다 — 확인 줄이 보관한 대화임을 말한다', () => {
+    const h = open([item({ id: 'b', title: '보관함', kept: true })]);
+    h.$('.hist-delete').click();
+    assert.match(h.$('.hist-confirm-text').textContent, /보관한 대화입니다/);
+    h.$('.hist-confirm-yes').click();
+    assert.deepStrictEqual(h.posted.filter((m) => m.type === 'history_delete').map((m) => m.id), ['b']);
+});

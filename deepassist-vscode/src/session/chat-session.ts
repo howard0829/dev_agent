@@ -98,6 +98,7 @@ export interface TabRequests {
     historyOpen(from: ChatSession, id: string): void;
     historyRename(from: ChatSession, id: string, title: string): void;
     historyDelete(from: ChatSession, id: string): void;
+    historyKeep(from: ChatSession, id: string, kept: boolean): void;
 }
 
 export interface SessionOptions {
@@ -215,6 +216,7 @@ export class ChatSession {
             historyOpen: (id) => this.tabRequests?.historyOpen(this, id),
             historyRename: (id, t) => this.tabRequests?.historyRename(this, id, t),
             historyDelete: (id) => this.tabRequests?.historyDelete(this, id),
+            historyKeep: (id, kept) => this.tabRequests?.historyKeep(this, id, kept),
         });
 
         this.screenPersister = new ScreenPersister({

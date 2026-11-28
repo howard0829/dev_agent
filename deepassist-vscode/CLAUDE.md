@@ -116,7 +116,8 @@
   넘겨받지 못한 탭이 남은 세션(`mayHaveRestoredTab`)은 건너뛴다. 확장 종료가 시작된 뒤의 탭 닫힘은 수명에 반영하지 않는다(`shuttingDown`).
 - **기록 패널 메시지는 대화가 아니다** — `tab_info` · `tab_notice` · `history_list` · `history_result` · `history_changed` · `history_show`는 `sendOutOfBand`로 보내고 버퍼에 남기지 않는다
   (분류표 `OUT_OF_BAND_TYPES`, 기록하면 다시 연 탭이 옛 목록을 재생한다). 같은 창의 다른 탭이 쥔 대화는 "다른 창"이 아니라 "열림"이다(잠금 주인이 인스턴스마다 다르다).
-  다시 열기는 기존 경로 — 새 탭은 연결 **전에** `seedCaps` → `switchTo` → `replaceScreen` → 연결, 빈 탭은 목록 전환. 이름 바꾸기는 그 대화를 쥔 세션의 큐로. 열린 대화는 지우지 않는다.
+  다시 열기는 기존 경로 — 새 탭은 연결 **전에** `seedCaps` → `switchTo` → `replaceScreen` → 연결, 빈 탭은 목록 전환. 이름 바꾸기 · 보관 설정/해제(`history_keep`)는 그 대화를 쥔 세션의 큐로.
+  열린 대화는 지우지 않는다. 보관한 대화도 직접 지울 수 있다(확인 줄이 알린다). 패널은 열 때 옛 목록을 먼저 그리고 새 목록을 요청한다 — 하네스는 기대한 목록이 올 때까지 기다린다(V10).
 - **재시작**: `gtas.chat.openTabs`(탭 키 · 대화 · 분리 여부, `open-tabs.ts`). 제어 세션만 곧바로 연결하고 나머지는 탭이 보일 때(M15). 분리 항목은 버리고 대화를 closed/archived로 남긴다.
   ⚠ **항목이 전부 분리였고 세션이 하나도 안 남으면 분리 항목이어도 앞에서부터 대화를 되찾는다** — 탭을 하나만 쓰는 사용자가 탭을 닫아 둔 채 재시작해도 v1.3.x처럼 대화가 돌아온다(전부 버리면 재시작마다
   기록으로 밀려난다, 2026-11-27 회귀). 열린 항목이 하나라도 있으면(빈 탭이어도) 그 탭이 우선이다 — 분리 항목을 되찾으면 복원된 그 탭이 짝을 잃고 닫혔다(2026-11-27).
@@ -283,6 +284,11 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
 - **보존 정책(D16 → M14, v1.4.0)**: 기본 켬(`gtas.transcript.enabled`) · 마지막 갱신부터 **30일**(`retentionDays`) · 총량 500MB(`maxTotalMb`) 초과 시 오래된 closed부터 · 새로고침한 대화는
   **기본 보관**(기록에서 다시 연다). 둘 다 다중 탭이 켜져 있고 사용자가 값을 정하지 않았을 때의 기본값이다(`extension.ts` `transcriptSetting` — 꺼지면 종전 3일 · 즉시 삭제) · 명령 `gtas.deleteTranscripts`
   (모든 탭의 대화를 지운다 — 다른 세션은 곧바로 `renewLease`로 디스크 연결을 끊는다). 지울 때는 `transcripts/` 바로 아래의 **uuid 이름 디렉토리만** 지운다.
+- **기록 개수 한도 · 보관 표시(ADR-0018, 2026-11-28)**: 기록 패널에 오르는 대화(보낸 턴 있음) 가운데 **보관 표시(📌, meta `kept`)가 없는 것**이 `gtas.transcript.maxConversations`(다중 탭 기본 50 ·
+  꺼지면 0=없음)를 넘으면 마지막 갱신이 오래된 것부터 지운다(`SdkTranscriptStore.pruneByCount`). 열린 대화(살아 있는 잠금)와 정리하는 세션의 지금 대화는 **세되 지우지 않는다**.
+  때: 대화의 첫 턴이 끝날 때(`SessionManager.turnEnded`) · 기동 · 6시간마다. 보관한 대화는 기간 · 총량 정리도 건너뛴다. ⚠ 보관 표시는 갱신 시각을 바꾸지 않는다(`update(…, { touch: false })`).
+  ⚠ **지우기 전에 잠금을 쥔다 · 하나 지울 때마다 다시 센다**(두 창이 동시에 정리해도 한도보다 많이 지우지 않는다). ⚠ **`remove`는 디렉토리를 `.del-*`로 옮긴 뒤 지운다** — 제자리 재귀 삭제 중에
+  다른 창이 그 안에 잠금 파일을 만들어 `ENOTEMPTY`로 실패했다(2026-11-28 실측). 끊겨 남은 `.del-*`는 `prune`이 치운다. 쥐는 도중 대화가 사라지면 `acquireLease`는 false다(예외가 아니다).
 
 **재접속 복원(Phase 2, v1.0.33)** — 사용자 조작 없이 한다. `session_init.transcript.restore`를 보면 보존한 메인 기록을 `sdk_transcript_restore_*`로 올리고 `connection_state.restoring`으로 전송을 막는다.
 - ⚠ `extension.ts`는 **`session_init`을 webview에 보내기 전에** `onSessionInit`을 부른다(뒤집히면 그 사이 메시지가 복원보다 먼저 나가 `late`).

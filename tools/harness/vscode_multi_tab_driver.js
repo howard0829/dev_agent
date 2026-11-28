@@ -573,6 +573,83 @@ async function main() {
         check('V9 남은 탭은 서버가 돌아오면 다시 붙어 턴이 돈다', s.answers.some((a) => a.includes('완료 V9AFTER')) && s.errors.length === 0, JSON.stringify(s.errors));
     });
 
+    // ── V10 기록 한도 · 보관 표시(ADR-0018) — 하네스가 한도를 2로 낮춰 띄운다. 요청할 때만(--only V10) ──
+    if (only.has('V10')) await section('V10', async () => {
+        /** 기록 패널의 행 — 패널은 열 때 옛 목록을 먼저 그리고 새 목록을 요청한다. `want`가 맞을 때까지 기다린다(없으면 첫 목록). */
+        const histRows = async (f, want = () => true, what = '기록 목록') => {
+            await f.evaluate(() => { const p = document.getElementById('history-panel'); if (p.hidden) document.getElementById('history-btn').click(); });
+            return waitFor(async () => {
+                const r = await f.evaluate(() => ({
+                    rows: Array.from(document.querySelectorAll('.hist-row')).map((x) => ({
+                        title: x.querySelector('.hist-title') ? x.querySelector('.hist-title').textContent : '',
+                        kept: x.querySelector('.hist-keep') ? x.querySelector('.hist-keep').getAttribute('aria-pressed') === 'true' : null,
+                        badges: Array.from(x.querySelectorAll('.hist-badge')).map((b) => b.textContent),
+                    })),
+                    limit: (() => { const l = document.querySelector('.hist-limit'); return l && !l.hidden ? l.textContent : ''; })(),
+                    loaded: !document.querySelector('.hist-empty') || !/불러오는/.test(document.querySelector('.hist-empty').textContent),
+                }));
+                return r.loaded && want(r) ? r : null;
+            }, 15000, what).catch(async () => f.evaluate(() => ({
+                rows: Array.from(document.querySelectorAll('.hist-row .hist-title')).map((e) => ({ title: e.textContent })), limit: '(기다림 초과)',
+            })));
+        };
+        const closeHist = (f) => f.evaluate(() => { const p = document.getElementById('history-panel'); if (!p.hidden) document.querySelector('.hist-close').click(); });
+        const conversationTab = async (label, prompt) => {
+            const known = await chatFrames();
+            await first.click('#new-tab-btn');
+            const f = await newFrame(known);
+            await ready(f);
+            await type(f, prompt);
+            await turnDone(f, 0);
+            await closeTab(label);
+            await waitFor(async () => { const m = metaByTitle(label); return m && m.state === 'closed' ? m : null; }, 30000, `${label} 보관`);
+        };
+        await type(first, 'K1 작업 [[T tools=1 id=K1]]');
+        await turnDone(first, 0);
+        await conversationTab('K2 작업', 'K2 작업 [[T tools=1 id=K2]]');
+        await clickTab('K1 작업');
+        let h = await histRows(first);
+        info('V10 rows-1', h);
+        check('V10 (준비) 기록 둘 · 한도 표시 "보관 제외 2/2"', h.rows.length === 2 && h.limit === '보관 제외 2/2', JSON.stringify(h));
+        await first.locator('.hist-row', { hasText: 'K2 작업' }).locator('.hist-keep').click();
+        await waitFor(async () => { const r = await histRows(first); return r.rows.some((x) => x.title.startsWith('K2') && x.kept) ? r : null; }, 15000, 'K2 보관');
+        h = await histRows(first);
+        const k2 = h.rows.find((x) => x.title.startsWith('K2'));
+        await shot('V10-kept');
+        check('V10 📌을 누르면 보관 표시가 켜지고 배지가 붙는다 · 한도 표시는 보관 제외로 센다', k2 && k2.kept && k2.badges.includes('📌 보관') && h.limit === '보관 제외 1/2' && metaByTitle('K2 작업').kept === true,
+            JSON.stringify(h));
+        await closeHist(first);
+        await conversationTab('K3 작업', 'K3 작업 [[T tools=1 id=K3]]');
+        const m3 = metaByTitle('K3 작업');
+        check('V10 한도 안이면 지우지 않는다(보관 제외 2개)', !!m3, JSON.stringify(m3 && m3.state));
+        const known = await chatFrames();
+        await first.click('#new-tab-btn');
+        const f4 = await newFrame(known);
+        await ready(f4);
+        await type(f4, 'K4 작업 [[T tools=1 id=K4]]');
+        await turnDone(f4, 0);
+        await waitFor(async () => (!metaByTitle('K3 작업') ? true : null), 15000, 'K3 정리').catch(() => null);
+        check('V10 새 대화가 기록에 오르며 한도를 넘으면 보관하지 않은 가장 오래된 닫힌 대화(K3)를 지운다', !metaByTitle('K3 작업'), 'K3가 남았다');
+        check('V10 보관한 대화(K2) · 열린 대화(K1 — 가장 오래됐다) · 새 대화(K4)는 남는다', !!metaByTitle('K2 작업') && !!metaByTitle('K1 작업') && !!metaByTitle('K4 작업'),
+            JSON.stringify({ k1: !!metaByTitle('K1 작업'), k2: !!metaByTitle('K2 작업'), k4: !!metaByTitle('K4 작업') }));
+        await clickTab('K1 작업');
+        h = await histRows(first, (r) => r.rows.some((x) => x.title.startsWith('K4')) && !r.rows.some((x) => x.title.startsWith('K3')), 'K4가 오르고 K3가 빠진 목록');
+        info('V10 rows-2', h);
+        check('V10 기록 패널 — K1 · K2(보관) · K4만 · 한도 표시 "보관 제외 2/2"', h.rows.length === 3 && !h.rows.some((x) => x.title.startsWith('K3')) && h.limit === '보관 제외 2/2', JSON.stringify(h));
+        await first.locator('.hist-row', { hasText: 'K2 작업' }).locator('.hist-keep').click();
+        await waitFor(async () => { const r = await histRows(first); return r.rows.some((x) => x.title.startsWith('K2') && !x.kept) ? r : null; }, 15000, 'K2 보관 해제');
+        h = await histRows(first);
+        check('V10 보관을 해제해도 곧바로 지우지 않는다(다음 정리가 본다) · 한도 표시 "보관 제외 3/2"', h.rows.some((x) => x.title.startsWith('K2')) && h.limit === '보관 제외 3/2' && !!metaByTitle('K2 작업'),
+            JSON.stringify(h));
+        await first.locator('.hist-row', { hasText: 'K2 작업' }).locator('.hist-delete').click();
+        await first.locator('.hist-confirm-yes').click();
+        await waitFor(async () => (!metaByTitle('K2 작업') ? true : null), 15000, 'K2 삭제').catch(() => null);
+        h = await histRows(first, (r) => !r.rows.some((x) => x.title.startsWith('K2')), 'K2가 빠진 목록');
+        check('V10 🗑 — 확인 줄을 거쳐 지운다', !metaByTitle('K2 작업') && !h.rows.some((x) => x.title.startsWith('K2')), JSON.stringify(h));
+        await shot('V10-history');
+        await closeHist(first);
+    });
+
     await shot('final');
     await app.close().catch(() => {});
     out({ done: true });

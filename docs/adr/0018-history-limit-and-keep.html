@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR-0018 · 기록 개수 한도와 보관 표시 — 보관하지 않은 대화 50개, 넘으면 오래된 것부터</title>
+<link rel="stylesheet" href="adr.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">ADR-0018</span>
+  <h1>기록 개수 한도와 보관 표시 — <strong>보관하지 않은 대화 50개</strong>, 넘으면 <strong>오래된 것부터</strong></h1>
+  <div class="meta">
+    <span class="status accepted">채택됨</span>
+    <span class="tag">기안일 <b>2026-11-28</b></span>
+    <span class="tag">영역 <b>vscode-client</b>(서버 · 와이어 무변경)</span>
+    <span class="tag">구현 <b>클라 v1.4.0(게시 전) 2026-11-28</b></span>
+    <span class="tag">일부 대체 <b>ADR-0017 결정 7 "보관함은 없다"</b></span>
+  </div>
+</header>
+
+<h2>맥락 — 기록은 기간과 총량으로만 줄었다</h2>
+<p>ADR-0017(다중 대화 탭)은 닫은 탭의 대화를 기록에 남기고 기록 패널에서 다시 열게 했다. 기록은 마지막 갱신 뒤 30일(<code>retentionDays</code>)과
+총량 500MB(<code>maxTotalMb</code>)로만 줄어, 탭을 자주 열고 닫으면 목록이 길어진다. 반대로 오래 두고 싶은 대화도 30일이 지나면 지워졌다.
+사용자 요청(2026-11-28): <em>"기록은 보관 설정 제외한 50개 한도로 설정하고, 한도가 넘으면 보관 설정된 것을 빼고 오래된 기록부터 지워 줘.
+기록 항목에서 삭제 및 보관 설정/해제를 할 수 있게."</em></p>
+
+<h2>결정</h2>
+<ol>
+  <li><b>보관 표시</b>(📌, meta <code>kept</code>) — 기록 패널의 각 행에서 켜고 끈다. 보관한 대화는 <b>자동 정리가 지우지 않는다</b>: 개수 한도는 물론
+  기간(30일) · 총량(500MB) 정리도 건너뛴다(총량은 세되 지우지 않는다). 직접 지우기(🗑)는 지운다 — 확인 줄이 "보관한 대화"임을 말한다.</li>
+  <li><b>개수 한도</b> — 기록 패널에 오르는 대화(보낸 턴이 있는 것) 가운데 보관 표시가 없는 것이 <code>gtas.transcript.maxConversations</code>(기본 50)를
+  넘으면 <b>마지막 갱신이 오래된 것부터</b> 지운다. 열려 있는 대화(이 창의 다른 탭 · 다른 창 — 살아 있는 잠금)와 정리하는 세션의 지금 대화는
+  <b>세되 지우지 않는다</b> — 지울 수 있는 것이 없으면 넘은 채로 둔다.</li>
+  <li><b>언제</b> — 대화가 기록에 처음 오를 때(그 대화의 첫 턴이 끝났을 때) · 확장 기동 때 · 6시간마다(기존 보존 정리와 함께). 보관을 해제했다고 곧바로
+  지우지 않는다 — 다음 정리가 본다.</li>
+  <li><b>보관 표시는 갱신 시각을 바꾸지 않는다</b>(<code>update(…, { touch: false })</code>) — 표시를 바꿨다고 목록의 순서 · 나이(정리 순서)가 바뀌면 안 된다.
+  열린 대화는 그 대화를 쥔 세션의 큐로 쓴다(이름 바꾸기와 같은 길). 다른 창이 쥔 대화는 바꾸지 않는다.</li>
+  <li><b>지우기는 잠금을 쥔 뒤</b> — 기록에서 다시 여는 쪽도 잠금을 쥐므로 "열리는 중인 대화를 지운다"가 없다. 하나 지울 때마다 다시 센다(두 창이 동시에
+  정리해도 한도보다 많이 지우지 않는다). 디렉토리는 <b>숨은 이름(<code>.del-*</code>)으로 옮긴 뒤</b> 지운다 — 제자리 재귀 삭제는 그동안 다른 창이 잠금 파일을
+  만들어 <code>ENOTEMPTY</code>로 실패했다(실측). 쥐는 도중 대화가 사라지면 못 쥔 것(false)이다.</li>
+  <li><b>코드 플래그를 따른다</b> — 다중 탭이 켜져 있고 사용자가 값을 정하지 않았으면 50, 꺼져 있으면 0(한도 없음 — 기록 패널이 없는 종전 동작).
+  <code>package.json</code>의 default는 켠 쪽 값이다(<code>test/multi-tab-flag.test.js</code>).</li>
+</ol>
+
+<h2>기각안</h2>
+<ul>
+  <li><b>보관함(별도 목록)</b> — 행마다 표시 하나로 충분하다. 목록을 둘로 나누면 다시 열기 · 검색 · 지우기의 경로가 둘이 된다. 필터 "보관"으로 모아 본다.</li>
+  <li><b>보관을 개수 한도에서만 빼기</b> — 30일이 지나면 보관한 대화도 지워져 표시의 뜻이 없어진다.</li>
+  <li><b>보관 해제 즉시 정리</b> — 오래된 대화의 표시를 끄는 순간 그 대화가 사라진다. 해제는 "다음 정리의 대상이 된다"로 둔다.</li>
+  <li><b>열린 대화를 세지 않기</b> — 기록 패널에 보이는 수와 한도 표시("보관 제외 n/50")가 갈린다.</li>
+</ul>
+
+<h2>알고 둔 것</h2>
+<ul>
+  <li>저장소는 확장 전역(<code>globalStorageUri/transcripts/</code>)이라 한도는 <b>이 PC 전체</b>다 — 다른 워크스페이스 · 다른 서버의 대화도 기록 패널에 오르고(이어갈 수 없음으로)
+  한도에 든다. 기록 패널에 보이는 것과 한도가 세는 것을 같게 둔 결정이다.</li>
+  <li>보관한 대화의 붙여넣은 이미지 파일(<code>pasted-images/</code>)은 종전대로 기간이 지나면 지운다 — 대화 기록에 든 이미지 블록은 남아 다시 열기에는 지장이 없다.</li>
+</ul>
+
+<h2>검증</h2>
+<ul>
+  <li>단위: <code>test/sdk-transcript-store.test.js</code>(개수 한도 · 쥔 대화 건너뛰기 · 두 창 동시 정리 · 보관의 기간/총량 면제 · <code>touch: false</code>) ·
+  <code>test/session-manager.test.js</code>(첫 턴 뒤 정리 · 열린 대화 보존 · 보관 경로 · 목록의 <code>limit</code> · 한도 0 · webview → 관리자 라우팅) ·
+  <code>test/chat-history-panel.test.js</code>(📌 · 배지 · 필터 · 한도 표시 · 보관한 대화 지우기) · <code>test/multi-tab-flag.test.js</code>(기본값). 모두 변경 전 소스에서 실패 확인.</li>
+  <li>실제 VSCode 1.148: <code>tools/harness/vscode_multi_tab_e2e.py --only V10</code>(하네스가 한도를 2로 낮춰 띄운다 — 보관 · 한도 초과 정리 · 열린 대화 보존 · 해제 · 삭제) 19/19.</li>
+</ul>
+
+<h2>확산</h2>
+<p>루트 CLAUDE.md "세션 기록의 클라 보존" 행 · <code>deepassist-vscode/CLAUDE.md</code>(보존 정책 · 기록 패널 · 저장소 삭제) · 설계 <a href="../design/multi-session-tabs.html">multi-session-tabs.html</a>
+§06 · §16 · <a href="../design/client-owned-transcript.html">client-owned-transcript.html</a>(보존 정책) · ADR-0017 결정 7(일부 대체).</p>
+
+<h2>되돌리기</h2>
+<p>사용자는 <code>gtas.transcript.maxConversations: 0</code>으로 한도를 끈다. 코드로는 <code>extension.ts</code> <code>TRANSCRIPT_DEFAULTS.maxConversations</code>의 multi 값을 0으로(+ <code>package.json</code> default).
+보관 표시는 meta의 선택 필드라 구버전 vsix는 무시한다(구버전의 기간 정리는 보관한 대화도 지운다).</p>
+
+</div>
+</body>
+</html>

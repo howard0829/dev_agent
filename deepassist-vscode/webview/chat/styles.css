@@ -1453,6 +1453,12 @@ body {
 .hist-badge.blocked, .hist-badge.other_window { opacity: 0.75; }
 .hist-actions { flex: none; display: flex; gap: 2px; padding-top: 2px; }
 .hist-delete[aria-disabled="true"] { opacity: 0.4; }
+.hist-keep { opacity: 0.5; filter: grayscale(1); }
+.hist-keep.on { opacity: 1; filter: none; }
+.hist-keep:disabled { opacity: 0.25; }
+.hist-badge.kept { background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+.hist-limit { margin-left: auto; align-self: center; font-size: 11px; opacity: 0.75; white-space: nowrap; }
+.hist-limit[hidden] { display: none; }
 .hist-rename-input {
     flex: 1; min-width: 0; margin: 2px 4px;
     background: var(--vscode-input-background); color: var(--vscode-input-foreground);

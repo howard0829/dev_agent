@@ -114,7 +114,7 @@ function setup(t, opts = {}) {
     const kv = { get: (k) => mem.get(k), update: (k, v) => { if (v === undefined) mem.delete(k); else mem.set(k, v); } };
     const settingsCalls = [];
     const settings = new Proxy({}, { get: (_o, name) => (...a) => settingsCalls.push([name, ...a]) });
-    const transcript = { enabled: opts.transcriptEnabled !== false };
+    const transcript = { enabled: opts.transcriptEnabled !== false, maxConversations: opts.maxConversations ?? 0 };
     let keyN = 0;
     const logs = [];
     const store = new storeMod.SdkTranscriptStore(root);
@@ -125,7 +125,8 @@ function setup(t, opts = {}) {
             log: (m) => logs.push(m), store, promptHistory: new histMod.PromptHistory(kv),
             workspace: '/w', pastedStorage: root, statusBar, clientVersion: '1.4.0',
             refreshPolicy: () => 'keep',
-            transcriptSettings: () => ({ enabled: transcript.enabled, retentionDays: 30, maxTotalMb: 500, autoContinue: true }),
+            transcriptSettings: () => ({ enabled: transcript.enabled, retentionDays: 30, maxTotalMb: 500, autoContinue: true,
+                maxConversations: transcript.maxConversations }),
             multi: opts.multi !== false,
         },
         openTabs: new tabsMod.OpenTabs(kv, () => `t${++keyN}`),
@@ -1191,4 +1192,87 @@ test('경계 — 🔄의 로컬 단계(마지막 commit 대기 · 보관)가 도
     assert.strictEqual(h.manager.isClosing(b) || b.isDisposed(), false, '로컬 단계 중에는 끝내지 않는다');
     await until(() => !b.isRefreshing(), 5000, '로컬 단계 끝');
     await until(() => b.isDisposed(), 15000, '다시 멈춘 뒤 끝낸다');
+});
+
+// ── 기록 개수 한도 · 보관 표시(ADR-0018) ──
+
+test('기록 한도 — 대화가 기록에 처음 오르면(첫 턴이 끝나면) 보관하지 않은 오래된 닫힌 대화부터 지운다 · 열린 대화는 지우지 않는다', async (t) => {
+    const h = setup(t, { maxConversations: 2 });
+    const a = await h.boot();
+    await h.turn(a, 'A');
+    const b = await h.newTab();
+    await h.turn(b, 'B');
+    const idB = b.transcriptSync.activeConversationId();
+    await h.closeTab(b);
+    assert.strictEqual(b.isDisposed(), true, '전제: B는 기록에 보관됐다(닫힌 대화)');
+    const c = await h.newTab();
+    await h.turn(c, 'C');
+    await until(() => h.logs.some((l) => /기록 한도\(보관 제외 2개\)를 넘어 오래된 대화 1개 삭제/.test(l)), 3000, '한도를 넘어 정리했다');
+    assert.ok(!fs.existsSync(path.join(h.root, idB)), '가장 오래된 닫힌 대화(B)를 지웠다');
+    assert.ok(fs.existsSync(path.join(h.root, a.transcriptSync.activeConversationId())), '열린 대화(A)는 더 오래됐어도 지우지 않는다');
+    await h.turn(c, 'C 둘째');
+    assert.ok(fs.existsSync(path.join(h.root, c.transcriptSync.activeConversationId())), '둘째 턴은 다시 정리하지 않는다(기록에 이미 있다)');
+});
+
+test('기록 한도 — 보관 표시한 대화는 한도 밖이다 · 보관은 그 대화를 쥔 세션의 큐로 · 갱신 시각을 바꾸지 않는다 · 목록에 보관 여부와 한도를 싣는다', async (t) => {
+    const h = setup(t, { maxConversations: 1 });
+    const a = await h.boot();
+    await h.turn(a, 'A');
+    const b = await h.newTab();
+    await h.turn(b, 'B');
+    const idB = b.transcriptSync.activeConversationId();
+    const wa = await h.webview(a);
+    const before = h.meta(idB).updated_at;
+    await h.manager.historyKeep(a, idB, true);
+    assert.strictEqual(h.meta(idB).kept, true);
+    assert.strictEqual(h.meta(idB).updated_at, before, '보관 표시는 기록의 순서 · 나이를 바꾸지 않는다');
+    assert.ok(wa.got.some((m) => m.type === 'history_result' && m.payload.op === 'keep' && m.payload.ok));
+    await h.closeTab(b);
+    const c = await h.newTab();
+    await h.turn(c, 'C');
+    await h.manager.pruneByCount();
+    assert.ok(fs.existsSync(path.join(h.root, idB)), '보관한 대화는 한도를 넘어도 지우지 않는다');
+    h.manager.historyRequest(a);
+    await until(() => wa.got.some((m) => m.type === 'history_list'), 3000, '목록');
+    const list = wa.got.filter((m) => m.type === 'history_list').pop();
+    const row = list.payload.items.find((x) => x.id === idB);
+    assert.strictEqual(row.kept, true);
+    assert.deepStrictEqual(list.payload.limit, { used: 2, max: 1 }, '보관 제외 개수와 한도(열린 A · C는 세되 지우지 않는다)');
+    await h.manager.historyKeep(a, idB, false);
+    assert.strictEqual(h.meta(idB).kept, false);
+    assert.ok(fs.existsSync(path.join(h.root, idB)), '보관을 해제해도 곧바로 지우지 않는다(다음 정리가 본다)');
+    await h.manager.pruneByCount();
+    assert.ok(!fs.existsSync(path.join(h.root, idB)), '다음 정리에서 한도를 넘은 오래된 닫힌 대화로 지운다');
+});
+
+test('기록 한도 0(다중 탭이 꺼진 기본값)이면 정리하지 않는다', async (t) => {
+    const h = setup(t, { maxConversations: 0 });
+    await h.boot();
+    const b = await h.newTab();
+    await h.turn(b, 'B');
+    const idB = b.transcriptSync.activeConversationId();
+    await h.closeTab(b);
+    const c = await h.newTab();
+    await h.turn(c, 'C');
+    await h.manager.pruneByCount();
+    assert.ok(fs.existsSync(path.join(h.root, idB)));
+});
+
+test('webview의 history_keep은 컨트롤러 → 세션 → 관리자로 간다(와이어로 나가지 않는다 · 버퍼에 남지 않는다)', async (t) => {
+    const h = setup(t);
+    const a = await h.boot();
+    await h.turn(a, 'A');
+    const id = a.transcriptSync.activeConversationId();
+    const w = await h.webview(a);
+    const sock = h.sockOf(a);
+    const sent = sock.sent.length;
+    await w.listener({ type: 'history_keep', id, kept: true });
+    await until(() => h.meta(id).kept === true, 3000, '보관 표시');
+    assert.ok(!sock.sent.slice(sent).some((m) => m.type === 'history_keep'), '서버로 보내지 않는다');
+    await until(() => w.got.some((m) => m.type === 'history_result' && m.payload.op === 'keep'), 3000, '결과');
+    const w2 = { got: [], listener: null, postMessage(m) { w2.got.push(m); return Promise.resolve(true); },
+        onDidReceiveMessage(fn) { w2.listener = fn; return { dispose() {} }; } };
+    a.chatController.attach(w2);
+    await w2.listener({ type: 'webview_ready' });
+    assert.ok(!w2.got.some((m) => /^history_/.test(String(m.type))), '다시 연 탭은 기록 패널 메시지를 재생하지 않는다');
 });

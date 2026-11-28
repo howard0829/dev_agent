@@ -1,10 +1,11 @@
 /*
- * 기록 패널 — 보관된 대화를 다시 열고, 이름을 바꾸고, 지운다(docs/design/multi-session-tabs.html §04 B · §06).
+ * 기록 패널 — 보관된 대화를 다시 열고, 이름을 바꾸고, 보관 표시를 켜고 끄고, 지운다(docs/design/multi-session-tabs.html §04 B · §06 · ADR-0018).
  *
  * 확장과 주고받는 것(와이어가 아니다 — 서버로 가지 않는다):
- *   webview → 확장  history_request · history_open{id} · history_rename{id, title} · history_delete{id}
- *   확장 → webview  history_list{items, open, max} · history_result{op, id, ok, error} · history_changed · history_show
- * 항목: id · title · turns · age(ms) · status(here | open | closing | other_window | stored | blocked) · why · running · deletable.
+ *   webview → 확장  history_request · history_open{id} · history_rename{id, title} · history_keep{id, kept} · history_delete{id}
+ *   확장 → webview  history_list{items, open, max, limit{used, max}} · history_result{op, id, ok, error} · history_changed · history_show
+ * 항목: id · title · turns · age(ms) · status(here | open | closing | other_window | stored | blocked) · why · running · deletable · kept.
+ * 보관 표시(📌)는 기록 한도(보관 제외 `limit.max`개)와 자동 정리에서 빠진다. 켜고 끄는 결과는 확장이 정한다 — 화면은 다시 받은 목록으로만 바뀐다.
  *
  * ⚠ 시각이 아니라 나이(`age`)를 받는다 — 확장 호스트와 webview는 다른 머신일 수 있다(Remote-SSH · WSL). 묶음(오늘 · 어제 · 지난 7일 ·
  *   이전)은 이 화면의 시계로 낸다.
@@ -20,7 +21,7 @@
     };
     const GROUPS = ['오늘', '어제', '지난 7일', '이전'];
     const DAY = 24 * 3600 * 1000;
-    const FILTERS = [['all', '전체'], ['open', '열린 탭'], ['running', '실행 중']];
+    const FILTERS = [['all', '전체'], ['open', '열린 탭'], ['running', '실행 중'], ['kept', '보관']];
 
     function startOfDay(t) {
         const d = new Date(t);
@@ -52,7 +53,7 @@
 
     function create(root, post, opts) {
         const now = (opts && opts.now) || (() => Date.now());
-        const st = { open: false, items: [], filter: 'all', query: '', editing: null, confirming: null, note: '', loaded: false };
+        const st = { open: false, items: [], limit: null, filter: 'all', query: '', editing: null, confirming: null, note: '', loaded: false };
 
         root.textContent = '';
         root.classList.add('history-panel');
@@ -76,6 +77,9 @@
             b.dataset.filter = id;
             filters.appendChild(b);
         }
+        const limitLine = el('span', 'hist-limit');
+        limitLine.hidden = true;
+        filters.appendChild(limitLine);
         const list = el('div', 'hist-list');
         const foot = el('div', 'hist-note');
         foot.setAttribute('aria-live', 'polite');
@@ -98,6 +102,7 @@
             return st.items.filter((it) => {
                 if (st.filter === 'open' && !['here', 'open', 'closing'].includes(it.status)) return false;
                 if (st.filter === 'running' && !it.running) return false;
+                if (st.filter === 'kept' && !it.kept) return false;
                 return !q || String(it.title || '').toLowerCase().includes(q);
             });
         }
@@ -108,7 +113,17 @@
             foot.hidden = !st.note;
         }
 
+        function renderLimit() {
+            const l = st.limit;
+            const show = !!l && Number(l.max) > 0;
+            limitLine.hidden = !show;
+            if (!show) return;
+            limitLine.textContent = `보관 제외 ${Number(l.used) || 0}/${Number(l.max)}`;
+            limitLine.title = `보관(📌)하지 않은 대화는 ${Number(l.max)}개까지 남깁니다 — 넘으면 마지막 갱신이 오래된 것부터 지웁니다(열려 있는 대화는 지우지 않습니다)`;
+        }
+
         function render() {
+            renderLimit();
             for (const b of filters.querySelectorAll('.hist-filter')) {
                 const on = b.dataset.filter === st.filter;
                 b.classList.toggle('active', on);
@@ -171,6 +186,7 @@
             } else {
                 main.appendChild(el('span', 'hist-title', it.title || '(제목 없음)'));
                 const meta = el('span', 'hist-meta', `${it.turns}턴 · ${ago(it.age)}`);
+                if (it.kept) meta.appendChild(el('span', 'hist-badge kept', '📌 보관'));
                 if (it.running) meta.appendChild(el('span', 'hist-badge running', '실행 중'));
                 if (STATUS_LABEL[it.status]) meta.appendChild(el('span', `hist-badge ${it.status}`, STATUS_LABEL[it.status]));
                 main.appendChild(meta);
@@ -186,6 +202,19 @@
             ren.setAttribute('aria-label', '이름 바꾸기');
             ren.disabled = it.status === 'other_window';
             ren.addEventListener('click', () => { st.editing = it.id; st.confirming = null; render(); });
+            const keep = el('button', 'icon-btn hist-keep', '📌');
+            keep.type = 'button';
+            keep.title = it.kept
+                ? '보관 해제 — 기록 한도를 넘으면 오래된 것부터 지워질 수 있습니다'
+                : '보관 설정 — 기록 한도와 자동 정리가 지우지 않습니다';
+            keep.setAttribute('aria-label', it.kept ? '보관 해제' : '보관 설정');
+            keep.setAttribute('aria-pressed', it.kept ? 'true' : 'false');
+            keep.classList.toggle('on', !!it.kept);
+            keep.disabled = it.status === 'other_window';
+            keep.addEventListener('click', () => {
+                st.confirming = null;
+                post({ type: 'history_keep', id: it.id, kept: !it.kept });
+            });
             const del = el('button', 'icon-btn hist-delete', '🗑');
             del.type = 'button';
             del.title = it.deletable ? '지우기' : deleteBlockedReason(it);
@@ -197,6 +226,7 @@
                 render();
             });
             actions.appendChild(ren);
+            actions.appendChild(keep);
             actions.appendChild(del);
             r.appendChild(actions);
             return r;
@@ -211,7 +241,9 @@
 
         function confirmRow(it) {
             const c = el('div', 'hist-confirm');
-            c.appendChild(el('span', 'hist-confirm-text', `"${it.title || '(제목 없음)'}"을(를) 지울까요? 되돌릴 수 없습니다.`));
+            c.appendChild(el('span', 'hist-confirm-text', it.kept
+                ? `"${it.title || '(제목 없음)'}"은(는) 보관한 대화입니다. 지울까요? 되돌릴 수 없습니다.`
+                : `"${it.title || '(제목 없음)'}"을(를) 지울까요? 되돌릴 수 없습니다.`));
             const yes = el('button', 'hist-confirm-yes', '삭제');
             yes.type = 'button';
             yes.addEventListener('click', () => {
@@ -260,6 +292,7 @@
             isOpen: () => st.open,
             setList(p) {
                 st.items = Array.isArray(p && p.items) ? p.items : [];
+                st.limit = p && p.limit && typeof p.limit === 'object' ? p.limit : null;
                 st.loaded = true;
                 if (st.confirming && !st.items.some((i) => i.id === st.confirming)) st.confirming = null;
                 if (st.open) render();

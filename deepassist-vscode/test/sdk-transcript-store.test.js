@@ -312,3 +312,97 @@ test('묵은 잠금을 옮겨 냈는데 그사이 남이 새로 쥔 것이면 �
     store.readLease = real;
     assert.strictEqual((await store.readLease(id)).owner, 'A', '남의 새 잠금을 지우면 둘 다 쥔 것이 된다');
 });
+
+// ── 기록 개수 한도 · 보관 표시(ADR-0018) ──
+
+/** 보낸 턴이 있는 대화 n개 — 오래된 것부터 만들고 갱신 시각을 1초씩 띄운다. */
+async function convs(store, clock, n, patch = {}) {
+    const ids = [];
+    for (let i = 0; i < n; i++) {
+        const { conversation_id: id } = await store.create('ws://s', '/w', '1');
+        await store.update(id, { turns_sent: 1, state: 'closed', ...patch });
+        clock.t += 1000;
+        ids.push(id);
+    }
+    return ids;
+}
+
+test('개수 한도 — 보관 표시가 없는 기록이 한도를 넘으면 마지막 갱신이 오래된 것부터 지운다 · 보관한 것은 세지도 지우지도 않는다', async () => {
+    const clock = { t: 1_000 * DAY };
+    const { store } = fresh(() => clock.t);
+    const kept = await convs(store, clock, 3, { kept: true });
+    const plain = await convs(store, clock, 6);
+    const empty = await store.create('ws://s', '/w', '1');
+    const removed = await store.pruneByCount(4, 'P');
+    assert.deepStrictEqual(removed, plain.slice(0, 2), '가장 오래된 둘(보관 표시 없는 것)');
+    const left = (await store.listAll()).map((m) => m.conversation_id);
+    for (const id of kept) assert.ok(left.includes(id), '보관한 대화는 한도 밖이다(가장 오래됐어도)');
+    assert.ok(left.includes(empty.conversation_id), '보낸 턴이 없는 대화는 기록 목록에 없으므로 세지 않는다');
+    assert.strictEqual((await store.listAll()).filter((m) => m.turns_sent > 0 && !m.kept).length, 4);
+    assert.deepStrictEqual(await store.pruneByCount(4, 'P'), [], '한도 안이면 지우지 않는다');
+    assert.deepStrictEqual(await store.pruneByCount(0, 'P'), [], '0은 한도 없음');
+});
+
+test('개수 한도 — 다른 곳이 쥔 대화(이 창의 다른 탭 · 다른 창)와 부르는 세션의 지금 대화는 지우지 않고 다음으로 오래된 것을 지운다', async () => {
+    const clock = { t: 1_000 * DAY };
+    const { store } = fresh(() => clock.t);
+    const ids = await convs(store, clock, 5);
+    assert.strictEqual(await store.acquireLease(ids[0], 'other-tab'), true);
+    assert.strictEqual(await store.acquireLease(ids[1], 'P'), true);
+    const removed = await store.pruneByCount(2, 'P', ids[1]);
+    assert.deepStrictEqual(removed, [ids[2], ids[3], ids[4]], '쥔 것 둘을 건너뛰고(세기는 한다) 그다음 오래된 것부터');
+    assert.strictEqual((await store.readLease(ids[0])).owner, 'other-tab', '남의 잠금은 그대로');
+    assert.ok(await store.read(ids[1]), '지금 대화는 그대로');
+    assert.deepStrictEqual(await store.pruneByCount(1, 'P', ids[1]), [], '지울 수 있는 것이 없으면 한도를 넘은 채로 멈춘다(무한 반복 없음)');
+    assert.strictEqual((await store.listAll()).length, 2);
+});
+
+test('개수 한도 — 두 창이 동시에 정리해도 한도보다 많이 지우지 않는다', async () => {
+    const clock = { t: 1_000 * DAY };
+    for (let round = 0; round < 20; round++) {
+        const { store } = fresh(() => clock.t);
+        await convs(store, clock, 8);
+        const [a, b] = await Promise.all([store.pruneByCount(5, 'A'), store.pruneByCount(5, 'B')]);
+        const left = (await store.listAll()).filter((m) => m.turns_sent > 0).length;
+        assert.ok(left >= 5, `round ${round}: 한도 아래로 지웠다(남은 ${left} · A ${a.length} · B ${b.length})`);
+        assert.strictEqual(new Set([...a, ...b]).size, a.length + b.length, '같은 대화를 둘이 지웠다고 하지 않는다');
+    }
+});
+
+test('보관 표시 — 기간 정리와 총량 정리도 지우지 않는다', async () => {
+    let now = 1_000 * DAY;
+    const { store } = fresh(() => now);
+    const keptOld = await store.create('ws://s', '/w', 'v');
+    await store.update(keptOld.conversation_id, { kept: true, state: 'closed' });
+    const plainOld = await store.create('ws://s', '/w', 'v');
+    now += 10 * DAY;
+    assert.deepStrictEqual(await store.prune(3, 500), [plainOld.conversation_id], '기간 — 보관한 것은 남는다');
+    const big = 'x'.repeat(400 * 1024);
+    const mk = async (patch) => {
+        const c = await store.create('ws://s', '/w', 'v');
+        await append(store, c.conversation_id, 0, [big]);
+        await store.update(c.conversation_id, { state: 'closed', ...patch });
+        now += 1000;
+        return c.conversation_id;
+    };
+    const keptBig = await mk({ kept: true });
+    const plainBig1 = await mk({});
+    const plainBig2 = await mk({});
+    const removed = await store.prune(30, 1);
+    assert.ok(!removed.includes(keptBig), '총량 — 보관한 것은 가장 오래됐어도 남는다');
+    assert.deepStrictEqual(removed, [plainBig1], '그다음 오래된 닫힌 대화');
+    assert.ok(await store.read(plainBig2));
+});
+
+test('update(touch: false)는 갱신 시각을 바꾸지 않는다 — 보관 표시가 기록의 순서 · 나이를 바꾸지 않게', async () => {
+    let now = 1_000 * DAY;
+    const { store } = fresh(() => now);
+    const c = await store.create('ws://s', '/w', 'v');
+    const at = c.updated_at;
+    now += 5 * DAY;
+    const m = await store.update(c.conversation_id, { kept: true }, { touch: false });
+    assert.strictEqual(m.kept, true);
+    assert.strictEqual((await store.read(c.conversation_id)).updated_at, at);
+    await store.update(c.conversation_id, { title: 'x' });
+    assert.strictEqual((await store.read(c.conversation_id)).updated_at, now, '종전 호출은 그대로 올린다');
+});

@@ -77,6 +77,8 @@ export interface ConversationItem {
     heldByOther: boolean;
     resumable: boolean;
     why: string;
+    /** 보관 표시 — 자동 정리가 지우지 않는다(ADR-0018). */
+    kept: boolean;
 }
 export const CONTINUE_PROMPT = '연결이 끊겨 중단된 작업을 이어서 진행해 줘.';
 /**
@@ -138,6 +140,8 @@ export interface TranscriptSettings {
     enabled: boolean;
     retentionDays: number;
     maxTotalMb: number;
+    /** 기록 개수 한도 — 보관 표시가 없는 대화 수(ADR-0018). 0이거나 없으면 한도 없음. */
+    maxConversations?: number;
     /** 복원 직후 중단된 작업의 자동 이어가기(D17 ⑤). 없으면 켬. */
     autoContinue?: boolean;
 }
@@ -649,7 +653,7 @@ export class SdkTranscriptSync {
                     : this.blockedReason(m, ws);
                 items.push({
                     id: m.conversation_id, title: m.title || '(제목 없음)', updatedAt: m.updated_at,
-                    turns: m.turns_sent, state: m.state, current, heldByOther, resumable: !why, why,
+                    turns: m.turns_sent, state: m.state, current, heldByOther, resumable: !why, why, kept: !!m.kept,
                 });
             }
             return items;
@@ -750,6 +754,21 @@ export class SdkTranscriptSync {
     }
 
     /**
+     * 보관 표시를 켜고 끈다(기록 패널, ADR-0018). 이름 바꾸기와 같은 길 — 열린 대화는 **그 세션의 인스턴스로** 부르고, 다른 창이 쥔 대화는
+     * 바꾸지 않는다. ⚠ 갱신 시각을 올리지 않는다(`touch: false`) — 표시를 바꿨다고 기록의 순서 · 나이(정리 순서)가 바뀌면 안 된다.
+     * 끄더라도 곧바로 지우지 않는다 — 다음 정리(기동 · 6시간마다 · 새 대화가 기록에 오를 때)가 한도를 본다.
+     */
+    setKept(id: string, kept: boolean): Promise<{ kept?: boolean; error?: string }> {
+        return this.enqueue(async (): Promise<{ kept?: boolean; error?: string }> => {
+            if (!UUID_RE.test(id)) return { error: '대화 id 형식이 아닙니다' };
+            if (!await this.deps.store.read(id)) return { error: '기록이 없습니다' };
+            if (await this.deps.store.leaseHeldByOther(id, this.leaseOwner)) return { error: '다른 창에서 쓰고 있습니다' };
+            await this.deps.store.update(id, { kept: !!kept }, { touch: false });
+            return { kept: !!kept };
+        }).then((r) => r || { error: '저장소 오류' });
+    }
+
+    /**
      * 쥐지 않은 대화를 닫힌 대화(`archived`)로 적는다 — 재시작 때 버리는 "탭을 닫았지만 살아 있던" 세션의 대화(§07).
      * `active`로 남겨 두면 총량 정리가 건너뛴다. 다른 창이 쥐고 있으면 그 창의 것이므로 건드리지 않는다.
      */
@@ -776,7 +795,10 @@ export class SdkTranscriptSync {
         }).then((r) => r || { error: '저장소 오류' });
     }
 
-    /** 보존 정책 실행(확장 기동 시와 주기적으로). 지금 쓰는 대화가 지워졌으면 메모리만 남긴다. */
+    /**
+     * 보존 정책 실행(확장 기동 시와 주기적으로) — 기간 · 총량, 그다음 개수 한도(보관 표시 제외, ADR-0018). 지금 쓰는 대화가 지워졌으면 메모리만 남긴다
+     * (기간 정리는 지금 대화도 지운다 — 종전 동작. 개수 한도는 지금 대화와 다른 곳이 쥔 대화를 지우지 않는다).
+     */
     prune(): Promise<unknown> {
         return this.enqueue(async () => {
             const s = this.deps.settings();
@@ -788,7 +810,22 @@ export class SdkTranscriptSync {
                     this.conv.id = null;
                 }
             }
+            await this.pruneCountNow(s);
         });
+    }
+
+    /** 개수 한도만(ADR-0018) — 새 대화가 기록에 처음 오를 때 관리자가 부른다(기간 · 총량은 다시 보지 않는다). */
+    pruneByCount(): Promise<unknown> {
+        return this.enqueue(() => this.pruneCountNow(this.deps.settings()));
+    }
+
+    private async pruneCountNow(s: TranscriptSettings): Promise<void> {
+        const max = Math.max(0, Number(s.maxConversations) || 0);
+        if (!max) return;
+        const removed = await this.deps.store.pruneByCount(max, this.leaseOwner, this.conv?.id || null);
+        if (!removed.length) return;
+        for (const id of removed) this.forget(id);
+        this.deps.log(`세션 기록 — 기록 한도(보관 제외 ${max}개)를 넘어 오래된 대화 ${removed.length}개 삭제`);
     }
 
     /** "저장된 대화 기록 모두 삭제" 명령. */

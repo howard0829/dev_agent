@@ -224,6 +224,12 @@
           "minimum": 0,
           "description": "보존한 대화 기록을 마지막으로 갱신한 때부터 며칠 뒤에 지울지. 0이면 기간으로 지우지 않습니다. 기록 패널에서 다시 여는 대화도 이 기간이 지나면 지웁니다(붙여넣은 이미지도 같은 기간)."
         },
+        "gtas.transcript.maxConversations": {
+          "type": "number",
+          "default": 50,
+          "minimum": 0,
+          "description": "기록 패널에 남길 대화 수의 상한 — 보관 표시(📌)한 대화는 세지 않습니다. 넘으면 보관하지 않은 대화를 마지막 갱신이 오래된 것부터 지웁니다(열려 있는 대화는 지우지 않습니다). 0이면 상한 없음."
+        },
         "gtas.transcript.maxTotalMb": {
           "type": "number",
           "default": 500,

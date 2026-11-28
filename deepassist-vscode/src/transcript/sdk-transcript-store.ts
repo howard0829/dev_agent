@@ -67,6 +67,8 @@ const SUBPATH_PART = /^[A-Za-z0-9._-]+$/;
 const SUBPATH_MAX_DEPTH = 4;
 const DAY_MS = 86_400_000;
 const META = 'meta.json';
+/** 지우는 중인 대화 디렉토리의 이름 앞부분 — uuid가 아니므로 목록에 오르지 않는다(`remove`). */
+const TOMB_PREFIX = '.del-';
 
 export interface FileState { synced_offset: number; committed_offset: number }
 
@@ -99,6 +101,8 @@ export interface ConversationMeta {
     covered_offset?: number;
     /** 첫 사용자 메시지에서 딴 제목(목록 UI, Phase 4). */
     title?: string;
+    /** 보관 표시(기록 패널) — 자동 정리(기간 · 총량 · 개수 한도)가 지우지 않는다. 직접 지우기만 지운다. */
+    kept?: boolean;
     /** 이 대화의 화면 사본이 시작하는 턴 — 그 앞은 이전 대화(맥락을 잃기 전)의 화면이다(Phase 4). */
     screen_from_turn?: number;
     files: Record<string, FileState>;
@@ -197,17 +201,48 @@ export class SdkTranscriptStore {
         }
     }
 
-    /** meta의 일부를 고친다(updated_at 갱신 포함). 대화가 없으면 null. */
-    async update(id: string, patch: Partial<ConversationMeta>): Promise<ConversationMeta | null> {
+    /**
+     * meta의 일부를 고친다(updated_at 갱신 포함). 대화가 없으면 null.
+     * `touch: false`면 갱신 시각을 그대로 둔다 — 보관 표시처럼 대화 내용과 무관한 표시는 기록의 순서와 나이(정리 순서)를 바꾸지 않는다.
+     */
+    async update(id: string, patch: Partial<ConversationMeta>, opts: { touch?: boolean } = {}): Promise<ConversationMeta | null> {
         const meta = await this.read(id);
         if (!meta) return null;
-        Object.assign(meta, patch, { updated_at: this.now() });
+        Object.assign(meta, patch, opts.touch === false ? {} : { updated_at: this.now() });
         await this.writeMeta(meta);
         return meta;
     }
 
+    /**
+     * 대화 디렉토리를 지운다. **먼저 숨은 이름(`.del-*`)으로 옮기고** 지운다 — 제자리에서 재귀 삭제하면 그동안 다른 창이 그 디렉토리에
+     * 잠금 파일을 만들 수 있고(meta가 아직 있다) 삭제가 `ENOTEMPTY`로 실패했다(두 창이 같은 정리를 동시에 돌린 실측, 2026-11-28).
+     * 옮기기는 원자적이라 그 뒤로는 아무도 그 대화를 쥐지 못한다. 옮기지 못하면(이미 없다 · 플랫폼이 거부) 종전대로 제자리에서 지운다.
+     * 지우다 끊긴 `.del-*`는 다음 정리(`prune`)가 치운다 — uuid 이름이 아니라 목록 · 전부 삭제의 대상이 아니다.
+     */
     async remove(id: string): Promise<void> {
-        await fs.promises.rm(this.convDir(id), { recursive: true, force: true });
+        const tomb = path.join(this.root, `${TOMB_PREFIX}${id}.${process.pid}.${Math.random().toString(36).slice(2)}`);
+        try {
+            await fs.promises.rename(this.convDir(id), tomb);
+        } catch (e: any) {
+            if (e?.code === 'ENOENT') return;
+            await fs.promises.rm(this.convDir(id), { recursive: true, force: true });
+            return;
+        }
+        await fs.promises.rm(tomb, { recursive: true, force: true });
+    }
+
+    /** 지우다 끊긴 대화 디렉토리(`.del-*`)를 치운다. */
+    private async sweepTombs(): Promise<void> {
+        let names: string[];
+        try {
+            names = await fs.promises.readdir(this.root);
+        } catch {
+            return;
+        }
+        for (const n of names) {
+            if (!n.startsWith(TOMB_PREFIX)) continue;
+            await fs.promises.rm(path.join(this.root, n), { recursive: true, force: true }).catch(() => undefined);
+        }
     }
 
     /** 저장된 대화 전부의 meta — 최근 갱신 순(목록 UI, Phase 4). 읽을 수 없는 디렉토리는 뺀다. */
@@ -285,6 +320,7 @@ export class SdkTranscriptStore {
      * (2026-10-11 검증, 300회 중 299회).
      * 묵은 잠금은 고유 이름으로 **옮겨 낸 뒤**(rename은 한 쪽만 성공한다) 다시 만든다. 옮겨 낸 것이 방금 본
      * 묵은 잠금이 아니면(그사이 다른 창이 새로 쥐었다) 제자리에 되돌리고 진다.
+     * 쥐는 도중 대화가 지워지면(`remove`가 디렉토리를 옮겼다) 못 쥔 것이다(false) — 예외가 아니다(2026-11-28 동시 정리 실측).
      */
     async acquireLease(id: string, owner: string): Promise<boolean> {
         const dir = this.convDir(id);
@@ -293,19 +329,24 @@ export class SdkTranscriptStore {
         } catch {
             return false;
         }
-        for (let attempt = 0; attempt < 3; attempt++) {
-            if (await this.placeLease(dir, owner)) return true;
-            const cur = await this.readLease(id);
-            if (!cur) continue;
-            if (cur.owner === owner) return this.renewLease(id, owner);
-            if (!this.leaseStale(cur)) return false;
-            const taken = await this.takeLease(dir);
-            if (!taken) continue;
-            if (taken.owner !== cur.owner || taken.renewed_at !== cur.renewed_at) {
-                await this.putBackLease(dir, taken.tomb);
-                return false;
+        try {
+            for (let attempt = 0; attempt < 3; attempt++) {
+                if (await this.placeLease(dir, owner)) return true;
+                const cur = await this.readLease(id);
+                if (!cur) continue;
+                if (cur.owner === owner) return this.renewLease(id, owner);
+                if (!this.leaseStale(cur)) return false;
+                const taken = await this.takeLease(dir);
+                if (!taken) continue;
+                if (taken.owner !== cur.owner || taken.renewed_at !== cur.renewed_at) {
+                    await this.putBackLease(dir, taken.tomb);
+                    return false;
+                }
+                await fs.promises.rm(taken.tomb, { force: true });
             }
-            await fs.promises.rm(taken.tomb, { force: true });
+        } catch (e: any) {
+            if (e?.code === 'ENOENT') return false;
+            throw e;
         }
         return false;
     }
@@ -522,20 +563,22 @@ export class SdkTranscriptStore {
         };
     }
 
-    // ── 보존 정책 (D16) ──
+    // ── 보존 정책 (D16 · 보관 표시는 ADR-0018) ──
     /**
      * 마지막 갱신(`updated_at`)으로부터 `retentionDays`가 지난 대화를 지운다 — active·closed 구분 없이.
      * 그다음 총량이 `maxTotalMb`를 넘으면 오래된 closed부터 지운다(active는 총량 때문에 지우지 않는다).
+     * 보관 표시(`kept`)한 대화는 둘 다 지우지 않는다(총량은 세되 지우지 않는다 — 보관한 것만으로 넘으면 넘은 채로 둔다).
      * @returns 지운 대화 id
      */
     async prune(retentionDays: number, maxTotalMb: number): Promise<string[]> {
+        await this.sweepTombs();
         const removed: string[] = [];
         const now = this.now();
         const alive: { id: string; meta: ConversationMeta | null; size: number; at: number }[] = [];
         for (const id of await this.listIds()) {
             const meta = await this.read(id);
             const at = meta ? meta.updated_at : await mtime(this.convDir(id));
-            if (retentionDays > 0 && now - at > retentionDays * DAY_MS) {
+            if (retentionDays > 0 && now - at > retentionDays * DAY_MS && !meta?.kept) {
                 await this.remove(id);
                 removed.push(id);
                 continue;
@@ -545,7 +588,7 @@ export class SdkTranscriptStore {
         let total = alive.reduce((s, c) => s + c.size, 0);
         const cap = maxTotalMb * 1024 * 1024;
         if (maxTotalMb > 0 && total > cap) {
-            const closed = alive.filter((c) => !c.meta || c.meta.state === 'closed')
+            const closed = alive.filter((c) => (!c.meta || c.meta.state === 'closed') && !c.meta?.kept)
                 .sort((a, b) => a.at - b.at);
             for (const c of closed) {
                 if (total <= cap) break;
@@ -553,6 +596,36 @@ export class SdkTranscriptStore {
                 removed.push(c.id);
                 total -= c.size;
             }
+        }
+        return removed;
+    }
+
+    /**
+     * 개수 한도(ADR-0018) — 기록 목록에 오르는 대화(보낸 턴이 있는 것) 가운데 **보관 표시가 없는 것**이 `maxCount`를 넘으면
+     * 마지막 갱신이 오래된 것부터 지운다. 0이면 한도 없음.
+     * - 지금 다른 곳이 쥔 대화(이 창의 다른 탭 · 다른 창 — 살아 있는 잠금)와 `exclude`(부르는 세션의 지금 대화)는 지우지 않는다 — 세기는 한다.
+     * - 지우기 전에 **잠금을 쥔다**(배타적). 기록에서 다시 여는 쪽도 잠금을 쥐므로 "열리는 중인 대화를 지운다"가 없다.
+     * - 하나 지울 때마다 다시 센다 — 다른 창이 같은 정리를 동시에 돌려도 한도보다 많이 지우지 않는다.
+     * @returns 지운 대화 id
+     */
+    async pruneByCount(maxCount: number, owner: string, exclude?: string | null): Promise<string[]> {
+        const removed: string[] = [];
+        if (!(maxCount > 0)) return removed;
+        const tried = new Set<string>();
+        for (;;) {
+            const listed = (await this.listAll()).filter((m) => m.turns_sent > 0 && !m.kept);
+            if (listed.length <= maxCount) break;
+            const victim = listed.slice().reverse().find((m) => !tried.has(m.conversation_id) && m.conversation_id !== exclude);
+            if (!victim) break;
+            tried.add(victim.conversation_id);
+            if (!await this.acquireLease(victim.conversation_id, owner)) continue;
+            const again = await this.read(victim.conversation_id);
+            if (!again || again.kept) {
+                await this.releaseLease(victim.conversation_id, owner);
+                continue;
+            }
+            await this.remove(victim.conversation_id);
+            removed.push(victim.conversation_id);
         }
         return removed;
     }

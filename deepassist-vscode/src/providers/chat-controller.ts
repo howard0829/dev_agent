@@ -84,10 +84,11 @@ export interface TabHost {
     historyOpen(id: string): void;
     historyRename(id: string, title: string): void;
     historyDelete(id: string): void;
+    historyKeep(id: string, kept: boolean): void;
 }
 
 /** 대화 탭 메시지 가운데 webview가 보내는 것 — 와이어가 아니다(서버로 가지 않는다). */
-const TAB_REQUEST_TYPES = new Set(['new_tab', 'show_open_chats', 'history_request', 'history_open', 'history_rename', 'history_delete']);
+const TAB_REQUEST_TYPES = new Set(['new_tab', 'show_open_chats', 'history_request', 'history_open', 'history_rename', 'history_delete', 'history_keep']);
 
 export class ChatController {
     /** live 대상 — `webview_ready`를 보낸 webview만 든다. */
@@ -812,6 +813,7 @@ export class ChatController {
             case 'history_open': if (id) host.historyOpen(id); break;
             case 'history_rename': if (id) host.historyRename(id, typeof msg.title === 'string' ? msg.title : ''); break;
             case 'history_delete': if (id) host.historyDelete(id); break;
+            case 'history_keep': if (id) host.historyKeep(id, msg.kept === true); break;
         }
     }
 

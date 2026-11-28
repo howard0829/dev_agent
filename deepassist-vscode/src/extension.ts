@@ -40,13 +40,15 @@ import { hasChatTab } from './util/editor-target';
  * 보존 기본값(multi-session-tabs.html M14) — 기록에서 다시 여는 기능의 전제다. 다중 탭이 켜져 있으면 보존 30일 · 새로고침(새 대화)은
  * 이전 대화를 기록에 남긴다(Claude Code의 기본 정책: cleanupPeriodDays 30 · /clear는 이전 세션을 남긴다). 꺼져 있으면 종전 값(3일 ·
  * 즉시 삭제)이다. **사용자가 직접 정한 값은 그대로다**(어느 범위든 값이 있으면 그 값). `package.json`의 default는 켠 쪽의 값이다.
+ * 기록 개수 한도(ADR-0018)도 같다 — 켜져 있으면 보관 표시 제외 50개, 꺼져 있으면 한도 없음(기록 패널이 없다 — 종전 동작).
  */
 const TRANSCRIPT_DEFAULTS: Record<string, { multi: unknown; single: unknown }> = {
     retentionDays: { multi: 30, single: 3 },
     onRefresh: { multi: 'keep', single: 'delete' },
+    maxConversations: { multi: 50, single: 0 },
 };
 
-function transcriptSetting<T>(key: 'retentionDays' | 'onRefresh', multi: boolean = MULTI_TAB_ENABLED): T {
+function transcriptSetting<T>(key: 'retentionDays' | 'onRefresh' | 'maxConversations', multi: boolean = MULTI_TAB_ENABLED): T {
     const c = vscode.workspace.getConfiguration('gtas.transcript');
     const i = c.inspect<T>(key);
     const explicit = !!i && (i.globalValue !== undefined || i.workspaceValue !== undefined || i.workspaceFolderValue !== undefined);
@@ -125,6 +127,7 @@ export async function activate(context: vscode.ExtensionContext) {
             enabled: c.get<boolean>('enabled', true) !== false,
             retentionDays: Math.max(0, Number(transcriptSetting<number>('retentionDays')) || 0),
             maxTotalMb: Math.max(0, Number(c.get<number>('maxTotalMb', 500)) || 0),
+            maxConversations: Math.max(0, Math.floor(Number(transcriptSetting<number>('maxConversations')) || 0)),
             autoContinue: c.get<boolean>('autoContinue', true) !== false,
         };
     };
