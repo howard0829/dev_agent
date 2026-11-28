@@ -82,6 +82,7 @@ CLI는 `--permission-prompt-tool stdio`를 받아야 권한 요청을 SDK 제어
 ### 검증
 - `approval_e2e.py` 수정 후 48/48 × 2(추가 지시 켬 · 꺼짐 × 승인 → 위임 1회 · 거절 → 위임 0 · 사유가 모델에 · 무응답 → `approval_resolved{reject, auto}` · 완료 1회 · 정리 · 로그).
 - 실제 VSCode 1.148 V17(webview 카드를 눌러 승인 · 거절) 17/17 × 2 · 수정 전 서버(`1dceb22`)에서는 카드가 오지 않아 실패.
+- 같은 날 write · bash로 넓힘: `approval_e2e.py` 102/102(read · write · bash × 승인 · 거절 · 비대상 grep) · V17 35/35 × 2 — 승인하면 실제 확장이 파일을 쓰고 셸을 돌리고, 거절하면 워크스페이스에 아무것도 남지 않는다.
 - `tests/test_spawn_gate.py::test_built_transports_get_the_options_the_sdk_would_have_given_them`(실물 SDK 하위 프로세스 — 조정을 빼면 실패).
 
 ### 교훈

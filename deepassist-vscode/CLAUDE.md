@@ -134,7 +134,7 @@
   실제 Chromium의 실제 webview, VSCode 워크벤치는 흉내) · `vscode_multi_tab_e2e.py`(실제 VSCode — Linux 1.148 54/54, 2026-11-27. `xvfb-run` · 비root로 띄운다. `--only V8`(닫은 탭 다시 열기 감시) · `--only V9`(하네스가 서버를 내렸다 올린다 — 재연결 정지) · `V10`(기록 한도) · `V11`(Move Editor into Right/Left Group · Group Below/Above ·
 2×2 · Split Editor Right) · `V12`(2×3 · 3×2 · 3×3 격자 · Join All · 3×3 재시작) · `V13`(마우스로 탭 끌기 · 새 창으로 떼어내기 — ⚠ 끌기는 `xdotool`의 실제 X 마우스로, Playwright 합성 마우스로는 탭 드래그가 시작되지 않는다)
 · `V14`(실제 한글 IME — `tools/harness/run_ime.sh`가 ibus-hangul을 켜고 `xdotool`이 실제 키를 넣는다. Playwright 키 입력은 OS 입력기를 거치지 않는다)
-· `V17`(승인 카드 — 하네스가 서버를 `DEEPASSIST_APPROVAL_TOOLS=read`로 띄우고 실제 webview 카드에서 승인 · 거절, 17/17 · 수정 전 서버에서는 카드가 오지 않는다)
+· `V17`(승인 카드 — 하네스가 서버를 `DEEPASSIST_APPROVAL_TOOLS=read,write,bash`로 띄우고 실제 webview 카드에서 승인 · 거절, 문구(읽을 파일 · 수정할 파일 · bash는 파일 줄 없음)와 실행 여부(write · bash는 워크스페이스에 남은 파일), 35/35 · 수정 전 서버에서는 카드가 오지 않는다)
 · `V16`(같은 작업 공간의 두 창 — "Duplicate As Workspace in New Window", 창마다 확장 호스트 · 같은 기록 저장소: 탭 셋씩 동시 턴 · 다른 창의 대화는 "다른 창에서 쓰는 중" · 닫으면 넘겨받기 · 창을 닫으면 잠금만 풀린다 30/30).
 여러 확장 호스트(사용자 N × 탭 M)의 동시 접속은 `tools/harness/multi_tab_concurrency.py`가 잰다(실제 세션 코드 · 실제 서버). ⚠ 구동기가 webview 대신 `user_message`를 넣을 때는 webview의 전송 규칙(마지막 `connection_state`가 연결됨 · `session_ready` · 복원 중 아님)을 지킨다 —
 컨트롤러는 막지 않고 webview가 막는다. 안 지키면 기록에서 연 새 탭이 `session_init` 전에 보내 서버가 복원을 `late`로 거절하는 **하네스가 만든** 실패가 난다(2026-11-28). ⚠ 명령은 팔레트에서 **제목이 정확히 같은 행**을 누른다(`runExact`). ⚠ 격자는 윗줄의 열을 먼저 모두 만든 뒤

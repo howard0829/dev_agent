@@ -4,7 +4,7 @@
 무엇을 재나
     `python -m deepassist.main`을 자식 프로세스로 띄우고(실행 엔진도 진짜 — SDK `query()`와 번들 CLI),
     LLM만 이 프로세스 안의 가짜 Anthropic Messages API로 바꾼다. 가짜 LLM은 프롬프트의 각본 표식
-    `[[T tools=N chunks=K delay=S mode=...]]`대로 위임 도구(`mcp__deepassist__read`)를 N번 부른 뒤 텍스트를
+    `[[T tools=N chunks=K delay=S mode=... tool=read]]`대로 위임 도구(기본 `mcp__deepassist__read`, `tool=write|edit|bash|glob|grep`)를 N번 부른 뒤 텍스트를
     K조각으로 흘린다. 가짜 클라는 확장처럼 `tool_request`에 답하고 `sdk_transcript_append`에 확인응답한다.
 
     시나리오마다 다음을 판정한다(루트 CLAUDE.md "서버 코드 불변식"·ws/CLAUDE.md "사용자의 중단 조작").
@@ -64,12 +64,27 @@ _ERROR_TYPES = {400: "invalid_request_error", 401: "authentication_error", 403: 
 
 def _spec_of(text: str) -> dict:
     found = _MARK.findall(text)
-    spec = {"tools": 1, "chunks": 8, "delay": 0.0, "mode": "ok", "id": ""}
+    spec = {"tools": 1, "chunks": 8, "delay": 0.0, "mode": "ok", "id": "", "tool": "read"}
     if found:
         for kv in found[-1].split():
             k, _, v = kv.partition("=")
-            spec[k] = v if k in ("mode", "id") else float(v) if "." in v else int(v)
+            spec[k] = v if k in ("mode", "id", "tool") else float(v) if "." in v else int(v)
     return spec
+
+
+def _tool_call(tool: str, n: int, sid: str) -> tuple[str, dict]:
+    """각본의 `tool=`(기본 read)이 부를 위임 도구와 인자. write · edit는 `src/approval_<id>_<n>.txt`, bash는 그 파일을 만드는 셸 명령 —
+    실제 확장이 실행하면 워크스페이스에 흔적이 남아 "정말 돌았는가"를 파일로 잰다."""
+    target = f"src/approval_{sid or 'x'}_{n}.txt"
+    inputs = {
+        "read": {"file_path": f"src/mod_{n}.py"},
+        "write": {"file_path": target, "content": f"written by {sid}\n"},
+        "edit": {"file_path": f"src/mod_{n}.py", "old_string": f"print({n})", "new_string": f"print({n})  # {sid}"},
+        "bash": {"command": f"echo bash-{sid} > {target} && echo ran-{sid}"},
+        "glob": {"pattern": "**/*.py"},
+        "grep": {"pattern": "print", "path": "src"},
+    }
+    return f"mcp__deepassist__{tool}", inputs.get(tool, inputs["read"])
 
 
 def _user_texts(msg: dict) -> list[str]:
@@ -158,8 +173,8 @@ class FakeLLM:
                 if mode == "hang" and done_tools >= spec["tools"]:
                     time.sleep(spec.get("hold", 120))
                 if done_tools < spec["tools"]:
-                    blk = {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex[:16]}", "name": TOOL,
-                           "input": {"file_path": f"src/mod_{done_tools}.py"}}
+                    name, args = _tool_call(spec["tool"], done_tools, spec["id"])
+                    blk = {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex[:16]}", "name": name, "input": args}
                     return self._reply(body, [blk], "tool_use", 1, 0.0)
                 text = f"완료 {spec['id']} — 도구 {done_tools}회 확인. " + "본문 " * 40
                 return self._reply(body, [{"type": "text", "text": text}], "end_turn",

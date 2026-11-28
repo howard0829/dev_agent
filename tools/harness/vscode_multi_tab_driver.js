@@ -1277,7 +1277,7 @@ async function main() {
         await shot('V16-5-A-took-A3-back');
     });
 
-    // ── V17 승인 게이트 — 승인 도구를 켠 서버(read)에서 실제 webview 카드를 눌러 승인 · 거절. 요청할 때만(--only V17 — 하네스가 서버를 DEEPASSIST_APPROVAL_TOOLS=read로 띄운다) ──
+    // ── V17 승인 게이트 — 승인 도구를 켠 서버(read · write · bash)에서 실제 webview 카드를 눌러 승인 · 거절. 요청할 때만(--only V17 — 하네스가 서버를 DEEPASSIST_APPROVAL_TOOLS=read,write,bash로 띄운다) ──
     // 서버는 추가 지시 켬(기본)이라 tap transport 경로다 — 2026-11-28 전에는 이 경로에서 승인 요청이 오지 않고 CLI가 곧바로 거부했다(approval_e2e.py 음성 대조).
     if (only.has('V17')) await section('V17', async () => {
         const cardState = (f) => f.evaluate(() => Array.from(document.querySelectorAll('.approval-card')).map((c) => ({
@@ -1292,42 +1292,59 @@ async function main() {
         const toolCards = (f) => f.evaluate(() => Array.from(document.querySelectorAll('.tool-card')).map((c) => ({
             cls: c.className, text: c.textContent.replace(/\s+/g, ' ').trim().slice(0, 160),
         })));
-        const run = async (id, decision) => {
+        /**
+         * 도구별 기대 — 카드 문구(서버 `access` → `approvalWording`)와 "정말 돌았는가"의 판정. write · bash는 실제 확장이 워크스페이스에 파일을 남긴다
+         * (가짜 LLM 각본 `server_stability._tool_call`: write는 `src/approval_<id>_0.txt`에 "written by <id>", bash는 같은 파일에 "bash-<id>").
+         */
+        const target = (id) => path.join(cfg.workspace, 'src', `approval_${id}_0.txt`);
+        const fileText = (id) => { try { return fs.readFileSync(target(id), 'utf8'); } catch (_) { return null; } };
+        const EXPECT = {
+            read: { title: /read$/, files: () => '읽을 파일 (1개): src/mod_0.py', ran: (id, tools) => tools.some((t) => /\bok\b/.test(t.cls) && /mod_0\.py \(줄 1-/.test(t.text) && /# mod 0/.test(t.text)) },
+            write: { title: /write$/, files: (id) => `수정할 파일 (1개): src/approval_${id}_0.txt`, ran: (id) => (fileText(id) || '').startsWith(`written by ${id}`) },
+            bash: { title: /bash$/, files: () => '', ran: (id, tools) => (fileText(id) || '').startsWith(`bash-${id}`) && tools.some((t) => t.text.includes(`ran-${id}`)) },
+        };
+        const run = async (id, decision, tool = 'read') => {
+            const want = EXPECT[tool];
             const before = await snap(first);
             const nCards = (await cardState(first)).length;
             const nTools = (await toolCards(first)).length;
-            await type(first, `${id} 승인 시험 [[T tools=1 id=${id}]]`);
+            await type(first, `${id} 승인 시험 [[T tools=1 tool=${tool} id=${id}]]`);
             const cards = await waitFor(async () => { const c = await cardState(first); return c.length > nCards ? c : null; }, 60000, `${id} 승인 카드`);
             const card = cards[cards.length - 1];
             const h = await health();
             await shot(`V17-${id}-card`);
-            check(`V17 ${id} 승인 카드가 뜬다 — 도구 · 파일 · 실행 중 · 위임 도구는 아직 돌지 않았다`,
-                /read/.test(card.title) && /mod_0\.py/.test(card.files) && !card.resolved && (await snap(first)).running
-                    && (await toolCards(first)).length === nTools,
+            check(`V17 ${id} ${tool} 승인 카드가 뜬다 — 실행 중 · 위임 도구는 아직 돌지 않았다(파일 없음)`,
+                want.title.test(card.title) && !card.resolved && (await snap(first)).running && (await toolCards(first)).length === nTools && fileText(id) === null,
                 JSON.stringify({ card, turns_active: h.turns_active }));
-            check(`V17 ${id} 카드 문구가 읽기 도구에 맞다 — 읽을 파일 · 다른 지시 · 거부 · 자동 거부("수정" · "중단" 없음)`,
-                card.files.startsWith('읽을 파일 (1개): src/mod_0.py') && JSON.stringify(card.buttons) === JSON.stringify(['승인 ▶', '다른 지시…', '거부 ✋'])
-                    && /자동 거부/.test(card.countdown) && !/수정 파일|중단/.test(card.files + card.buttons.join('') + card.countdown),
+            check(`V17 ${id} ${tool} 카드 문구 — ${want.files(id) || '파일 줄 없음'} · 다른 지시 · 거부 · 자동 거부("중단" 없음)`,
+                card.files === want.files(id) && JSON.stringify(card.buttons) === JSON.stringify(['승인 ▶', '다른 지시…', '거부 ✋'])
+                    && /자동 거부/.test(card.countdown) && !/중단/.test(card.files + card.buttons.join('') + card.countdown)
+                    && (tool === 'write' || !/수정/.test(card.files)),
                 JSON.stringify(card));
             await first.locator('.approval-card').last().locator(`.approval-actions button[data-decision="${decision}"]`).click();
             const s = await turnDone(first, before.ends.length, 90000);
             const after = await cardState(first);
             const tools = (await toolCards(first)).slice(nTools);
-            info(`V17 ${id}`, { decision, card: after[after.length - 1], tools, answers: s.answers.slice(-1), errors: s.errors });
+            info(`V17 ${id}`, { decision, tool, card: after[after.length - 1], tools, file: fileText(id), answers: s.answers.slice(-1), errors: s.errors });
             check(`V17 ${id} 카드가 닫힌다(버튼 잠김) · 결정 표시 ${decision === 'approve' ? '✅ 승인' : '✋ 거부'}`, after[after.length - 1].disabled
                 && after[after.length - 1].decision.startsWith(decision === 'approve' ? '✅ 승인' : '✋ 거부'), JSON.stringify(after[after.length - 1]));
-            const ran = tools.some((t) => /\bok\b/.test(t.cls) && /mod_0\.py \(줄 1-/.test(t.text) && /# mod 0/.test(t.text));
+            const ran = want.ran(id, tools);
             if (decision === 'approve') {
-                check(`V17 ${id} 승인하면 위임 read가 돌고 답이 온다 · 오류 없음`, ran && s.answers.some((a) => a.includes(`완료 ${id}`)) && s.errors.length === 0,
-                    JSON.stringify({ tools, errors: s.errors }));
+                check(`V17 ${id} 승인하면 위임 ${tool}가 실제로 돌고(${tool === 'read' ? '파일 내용' : '워크스페이스에 파일'}) 답이 온다 · 오류 없음`,
+                    ran && s.answers.some((a) => a.includes(`완료 ${id}`)) && s.errors.length === 0,
+                    JSON.stringify({ tools, file: fileText(id), errors: s.errors }));
             } else {
-                check(`V17 ${id} 거절하면 위임 read가 돌지 않고 턴이 끝난다 · 오류 카드 없음`, !ran && s.errors.length === 0 && !s.running,
-                    JSON.stringify({ tools, errors: s.errors, ends: s.ends.slice(-1) }));
+                check(`V17 ${id} 거절하면 위임 ${tool}가 돌지 않고(파일 없음) 턴이 끝난다 · 오류 카드 없음`, !ran && fileText(id) === null && s.errors.length === 0 && !s.running,
+                    JSON.stringify({ tools, file: fileText(id), errors: s.errors, ends: s.ends.slice(-1) }));
             }
             await shot(`V17-${id}-after`);
         };
         await run('AP1', 'approve');
         await run('AP2', 'reject');
+        await run('AW1', 'approve', 'write');
+        await run('AW2', 'reject', 'write');
+        await run('AB1', 'approve', 'bash');
+        await run('AB2', 'reject', 'bash');
     });
 
     // ── V14 한글 IME 실입력 — 실제 X 키 입력(xdotool) → ibus-hangul → VSCode webview. 하네스를 ibus와 함께 띄울 때만(--only V14, run_ime.sh) ──
