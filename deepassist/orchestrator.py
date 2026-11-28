@@ -28,6 +28,7 @@ from .env_notes import session_context_note
 from .transcript_restore import INTERRUPTED_TURN_NOTE
 from .hooks import build_hooks
 from .steer import STEER_IDLE_SECONDS, build_tap_transport
+from . import spawn_gate
 from . import skills as _skills
 from .subagent import (
     _SUBAGENT_HARVEST_TOOLS, _SUBAGENT_READ_TOOLS, _SUBAGENT_TOOL_NAMES,
@@ -996,9 +997,12 @@ class Orchestrator:
             query_kw: dict = {}
             if steer is not None:
                 prompt_arg = steer.stream(steer.first_message(full_prompt))
-                query_kw["transport"] = build_tap_transport(prompt_arg, options, steer.on_lifecycle)
+                query_kw["transport"] = spawn_gate.gated(
+                    build_tap_transport(prompt_arg, options, steer.on_lifecycle), session.spawn_gate)
             else:
                 prompt_arg = self._as_user_stream(full_prompt) if config.APPROVAL_TOOLS else full_prompt
+                if session.spawn_gate is not None:
+                    query_kw["transport"] = spawn_gate.gated(spawn_gate.plain_transport(prompt_arg, options), session.spawn_gate)
             agen = _sdk_query(prompt=prompt_arg, options=options, **query_kw)
             ait = agen.__aiter__() if hasattr(agen, "__aiter__") else agen
             drain_deadline = 0.0
@@ -1280,7 +1284,9 @@ class Orchestrator:
 
         async def _run() -> str:
             out = ""
-            agen = _sdk_query(prompt=prompt, options=options)
+            kw = ({"transport": spawn_gate.gated(spawn_gate.plain_transport(prompt, options), session.spawn_gate)}
+                  if session.spawn_gate is not None else {})
+            agen = _sdk_query(prompt=prompt, options=options, **kw)
             try:
                 async for m in agen:
                     msid = getattr(m, "session_id", None)

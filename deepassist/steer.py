@@ -294,10 +294,14 @@ def build_tap_transport(prompt, options, on_lifecycle: Callable[[Any, Any], Any]
     """`query(transport=…)`에 넘길 transport(D15). ⚠ SDK import — `run()` 안에서만 부른다.
 
     같은 `options`로 **직접 생성**하므로 CLI 플래그는 상속한 생성자가 그대로 만든다(SDK 문서의 "custom transport에는
-    옵션이 적용되지 않는다"는 SDK가 만들어 주지 않는다는 뜻이다). ⚠ 검증(§11): `SubprocessCLITransport(prompt, options)`
+    옵션이 적용되지 않는다"는 SDK가 만들어 주지 않는다는 뜻이다). 옵션은 SDK가 스스로 만들 때와 같은 조정
+    (`spawn_gate.transport_options` — 승인 콜백이 있으면 권한 요청을 stdio로)을 거친다. 2026-11-28 전에는 날 옵션으로 만들어,
+    승인 도구(`DEEPASSIST_APPROVAL_TOOLS`, 기본 꺼짐)를 켠 서버에서 추가 지시가 켜진 턴의 CLI에 `--permission-prompt-tool stdio`가 빠졌다.
+    CLI 생성 차례는 호출자가 `spawn_gate.gated`로 건다. ⚠ 검증(§11): `SubprocessCLITransport(prompt, options)`
     생성자와 `read_messages()`가 dict를 yield하는 것은 0.2.160 소스 기준이다(K11).
     """
     from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
+    from .spawn_gate import transport_options
 
     class LifecycleTapTransport(SubprocessCLITransport):
         async def read_messages(self):
@@ -310,7 +314,7 @@ def build_tap_transport(prompt, options, on_lifecycle: Callable[[Any, Any], Any]
                     continue
                 yield data
 
-    return LifecycleTapTransport(prompt=prompt, options=options)
+    return LifecycleTapTransport(prompt=prompt, options=transport_options(options))
 
 
 def is_lifecycle_frame(data: Any) -> bool:

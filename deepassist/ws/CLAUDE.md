@@ -93,6 +93,7 @@ WebSocket 연결 1개의 **수명주기·메시지 라우팅·위임 왕복 브�
   실효값). ①의 uvicorn 기본값(20s/20s)이 코드에 없어 끊김 원인 후보에 오르지 못했다(2026-08-27).
 - ⚠ ③이 흐른다고 안전하지 않다 — ③은 끊지 않으므로 ③이 도는 동안에도 ①이 끊는다.
 - ⚠ **루프가 막히면 네트워크가 멀쩡해도 끊긴다.** PONG은 이벤트 루프에서 나가므로 정체는 모든 세션을 함께 죽인다.
+  CLI 생성(`uv_spawn`)도 루프 스레드를 잡는다 — 동시에 시작한 턴들의 생성은 `spawn_gate`가 한 바퀴에 하나로 나눈다(`deepassist/CLAUDE.md` `spawn_gate.py`).
   추측하지 말고 `_loop_lag_monitor`(`DEEPASSIST_LOOP_LAG_*`) 실측 경고로 판단한다.
 - 클라 쪽 짝 [`deepassist-vscode/CLAUDE.md`](../../deepassist-vscode/CLAUDE.md) "재연결 상태머신" · 전체 그림 [`docs/concepts/websocket-keepalive-layers.html`](../../docs/concepts/websocket-keepalive-layers.html) ·
   어느 계층이 끊었는지 [`docs/observability/disconnect-triage.html`](../../docs/observability/disconnect-triage.html) · 재개 기각 근거 [ADR-0007](../../docs/adr/0007-interrupt-over-resume.html).

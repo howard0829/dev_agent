@@ -114,6 +114,26 @@ handler가 `to_thread`로 부른다. 되돌리면 안 되는 것은 다음과 �
 
 고정: `tests/test_transcript_restore.py`.
 
+### `spawn_gate.py` — CLI 생성은 한 번에 하나씩, 사이에 루프 한 바퀴
+
+SDK가 CLI를 띄우는 `uv_spawn`(uvloop)은 **루프 스레드에서** 자식 exec까지 동기로 기다린다. 동시에 준비된 턴들이 한 루프 바퀴 안에서 연달아
+생성하면 그 합만큼 모든 사용자의 루프가 멈췄다(54연결 1.4~2.2s, 2026-11-28 — `memory/trouble_shootings/ws-transport.md`). `SpawnGate`(`app.state` 소유)가
+transport의 `connect`를 감싸 생성을 하나씩, 생성 뒤 한 틱 있다가 다음 차례로 넘긴다. 되돌리면 안 되는 것은 다음과 같다.
+
+- **SDK를 부르는 모든 경로가 게이트를 지난다**: `run()`의 추가 지시 켬(`steer.build_tap_transport`) · 꺼짐(`spawn_gate.plain_transport`) · `_synthesize`.
+  새 경로를 만들면 `spawn_gate.gated(…, session.spawn_gate)`로 감싼 transport를 넘긴다. SDK에 transport를 맡기면 감쌀 수 없다.
+- **우리가 만드는 transport는 SDK가 만들 때와 같은 옵션 조정을 거친다**(`spawn_gate.transport_options` = SDK `_configure_can_use_tool`). 빠뜨리면 승인 콜백이 있는
+  턴의 CLI에 `--permission-prompt-tool stdio`가 빠진다(2026-11-28 전 추가 지시 켬 경로가 그랬다). `materialize_resume_session`(옵션 `session_store`)은 transport를
+  주면 SDK가 건너뛴다 — 우리는 `session_store`를 쓰지 않는다. 쓰게 되면 이 경로를 다시 본다.
+- **생성 뒤 양보를 `connect()` 안의 `await`로 하지 않는다.** SDK는 `connect()`를 정리 블록 밖에서 부르므로 거기서 취소되면 띄운 CLI가 남는다. 잠금을 한 틱 뒤에 푼다(`call_later`).
+- **SDK 버전 확인(`claude -v`)은 끈다**(`config._skip_sdk_version_probe` — 서버 프로세스 환경 `CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK=1`, `setdefault`). 켜면 출력을 최대 2초
+  기다리는 그 확인까지 게이트 안에서 직렬화된다. SDK · CLI는 정확히 고정이라 중복이다(`sdk_cli.py`). 운영자가 빈 값으로 두면 다시 켜진다(그때는 이 게이트의 전제가 깨진다).
+- 잠금은 `asyncio.Lock`이다("동기화 객체는 threading 계열"의 예외 — `connect()`는 언제나 서버 루프의 실행 태스크에서 불리고, 기다림이 루프를 막으면 안 된다).
+- 관측: `/api/health`의 `spawn_gate`(`spawned` · `waiting` · `max_waiting` · `max_wait_seconds`) · 차례를 10초 넘게 기다리면 WARNING.
+
+고정: `tests/test_spawn_gate.py`(막힘이 생성 1회 크기 · 게이트 없으면 합 — 파일 안 음성 대조 · 세 경로 배선 · 옵션 조정은 실물 SDK 하위 프로세스) · `tests/test_server_load.py`(핸들러가 게이트를 만들지 않는다).
+실측: `tools/harness/multi_tab_concurrency.py --users 8 --tabs 6`(`--strace` → `loop_stall_probe.py --loop-iterations`).
+
 ### `sdk_cli.py` — SDK·CLI 버전은 고정이다
 
 `requirements.txt`의 `claude-agent-sdk==`가 버전의 유일한 출처다. SDK가 함께 담은 CLI를 `_build_options`가 `cli_path`로 넘긴다. 없으면 SDK가 PATH의

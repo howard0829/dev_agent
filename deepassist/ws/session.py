@@ -137,6 +137,7 @@ class Session:
         self.transcript_sync = TranscriptSync(self)
         self.active_steer = None
         self.registry = None
+        self.spawn_gate = None
         self.restored_interrupted: bool = False
         self.change_feedback: dict[str, dict] = {}
         self.turn_sdk_session_ids: set[str] = set()

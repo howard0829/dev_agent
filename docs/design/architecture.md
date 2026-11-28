@@ -251,7 +251,7 @@ return ClaudeAgentOptions(**opts)
 | `can_use_tool` · `hooks` | 승인 게이트가 켜진 때의 콜백과 `PreToolUse` keep-alive, 스킬 턴의 추가 맥락(`UserPromptSubmit`의 `additionalContext`). 훅 조립은 `hooks.build_hooks` 한 곳이다 | 실을 것이 없으면 `hooks` 키를 넣지 않는다 |
 
 - `agents=`는 넘기지 않는다. 서브에이전트는 허용·차단 도구로만 통제한다.
-- SDK 호출은 `_sdk_query`로만 한다(§11.2). 추가 지시 채널이 있는 턴은 `transport=steer.build_tap_transport(...)`를 함께 넘긴다.
+- SDK 호출은 `_sdk_query`로만 한다(§11.2). transport는 우리가 만들어 넘긴다 — 추가 지시 채널이 있는 턴은 `steer.build_tap_transport(...)`, 없는 턴과 종합은 `spawn_gate.plain_transport(...)` — 그리고 셋 다 `spawn_gate.gated`로 CLI 생성 차례를 건다(서버 전체 한 번에 하나, 2026-11-28).
 - SDK 의존 모듈은 `_build_options()` 안에서 지연 import한다. SDK가 없어도 서버가 부팅돼야 한다.
 
 ---
@@ -337,6 +337,7 @@ grep -rnE '⚠ 검증\(§11\)|§11[ -]미검증' deepassist deepassist-vscode/sr
 | | 동봉 CLI의 버전은 설치된 SDK 패키지 안 `_cli_version.py`의 `__cli_version__`에 있다. CLI 실행 파일은 `_bundled/` 아래에 있다 | `sdk_cli.py` 머리말 · `bundled_cli` | 동봉 CLI를 판독하지 못한다 | SDK 0.2.160·0.2.165·0.2.173·0.2.174 sdist에서 확인. 없으면 기동 ERROR와 `/api/health`의 `cli.bundled=false` |
 | | 공개 `query()`는 `aclose()`돼도 안쪽 `process_query`를 닫지 않는다(PEP 533). 우회에 private `claude_agent_sdk._internal.client.InternalClient`를 쓴다 | `orchestrator._sdk_query` | `agent_complete`와 `Session.release()`가 CLI 종료보다 먼저 돌아, 회수 뒤 CLI가 기록 파일을 다시 쓴다(2026-10-23 실측 10/10) | `_sdk_query`가 안쪽까지 닫아 CLI 종료를 기다린다. `InternalClient`가 없으면 공개 `query()`로 폴백하고 기동 WARNING을 남긴다. `tests/test_sdk_query_close.py`의 특성 테스트가 실패하면 SDK가 고친 것이다 |
 | | private `SubprocessCLITransport(prompt, options)` 생성자가 있고 `read_messages()`가 dict를 yield한다. CLI `command_lifecycle` 프레임은 SDK 파서가 버린다 | `steer.build_tap_transport` | 추가 지시 상태가 갱신되지 않는다 | 첫 `AssistantMessage`까지 lifecycle이 오지 않으면 `SteerChannel.mark_unsupported`가 WARNING을 남기고 채널을 닫는다. 0.2.160 소스 기준 · `tools/harness/steer_phase0.py` |
+| | `InternalClient._process_query_inner`는 transport를 받으면 그것을 쓰고 `transport.connect()`를 **정리 블록 밖에서** 부른다. `connect()`는 CLI 생성(`anyio.open_process`, uvloop `uv_spawn` — 자식 exec까지 루프 스레드에서 동기 대기)을 한 번 한다. SDK가 스스로 만들 때의 옵션 조정은 private `_configure_can_use_tool`이다. 버전 확인은 서버 프로세스 환경 `CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK`로 끈다 | `spawn_gate` · `config._skip_sdk_version_probe` | 게이트가 생성 하나를 감싸지 못해 동시 턴의 생성이 다시 한 바퀴에 몰리거나, 승인 콜백의 stdio가 빠진다 | `tests/test_spawn_gate.py`(옵션 조정은 실물 SDK 하위 프로세스) · 실측 `multi_tab_concurrency.py --strace`. SDK 0.2.174 소스 기준 |
 | | 훅 콜백의 시그니처는 `(input_data, tool_use_id, context)`다. `UserPromptSubmit`의 `additionalContext`는 슬래시 디스패치를 깨지 않고 그 턴의 메시지에 실린다. CLI는 이어가는 세션에서 첫 턴의 시스템 프롬프트를 기록에서 다시 쓴다 | `hooks.py` 머리말 | 복원 뒤 중단 안내가 모델에 닿지 않아 모델이 상태 확인 없이 같은 수정을 다시 적용한다 | SDK 0.2.165 · CLI 2.1.294 실측(새 세션 · resume · 스트리밍 입력). 조립 형태는 `tests/test_sdk_hooks.py`가 고정한다 |
 | | `can_use_tool` 콜백의 시그니처와 반환 타입. 콜백이 불리려면 스트리밍 입력, `PreToolUse` keep-alive 훅, 대상 도구의 `allowed_tools` 제외가 함께 필요하다 | `_make_can_use_tool` · `hooks.keepalive_pre_tool_use` · `_as_user_stream` | 게이트가 동작하지 않거나 턴 전체가 실패한다 | 기본 비활성이다. 2026-10-11 CLI 2.1.294 · SDK 0.2.165로 세 조건에서 승인·거부·무응답(`approval_resolved`)을 확인했다. 요청 payload는 `approval_request_payload`다. SDK·CLI를 올리면 다시 확인한다 |
 | **`@tool` 스키마** | 단순 dict 스키마를 SDK가 모든 키 required로 펼친다(`_build_schema`) | `tools/registry.py` `_optional_path_schema` | 선택 인자를 생략한 정상 호출이 `'path' is a required property`로 거부된다(실측 2026-08-07) | 선택 인자가 있는 도구는 JSON Schema를 직접 쓴다. `tests/test_tool_schema.py`가 required 목록을 값으로 고정한다 |

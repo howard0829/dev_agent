@@ -122,6 +122,8 @@ def run(args, server: H.Server, rep: H.Report, work: Path) -> dict:
     eof: set[str] = set()
     killed_at = None
     sids_turns: dict[str, list[str]] = {}
+    lat_first: list[float] = []
+    lat_done: list[float] = []
     deadline = time.time() + args.timeout
     t_start = time.time()
     go1 = go2 = False
@@ -142,6 +144,10 @@ def run(args, server: H.Server, rep: H.Report, work: Path) -> dict:
                     print(f"  FAIL {o['check']} — {o.get('detail', '')[:300]}", flush=True)
             elif "mark" in o:
                 marks[name][o["mark"]] = o
+                if o["mark"] == "latency":
+                    lat_first.extend(o.get("firstText", []))
+                    if not o.get("fault"):
+                        lat_done.extend(o.get("done", []))
                 if o["mark"] == "turns_done":
                     sids_turns[name] = o.get("sids", [])
                 if o["mark"] in ("ready1", "restored"):
@@ -180,6 +186,12 @@ def run(args, server: H.Server, rep: H.Report, work: Path) -> dict:
             rep.check("client", f"{n} 구동기가 끝까지 돌았다", False, "".join(procs[n].err)[-1500:])
     rep.check("C1", "연결 폭주 — 관문 1 통과", go1, json.dumps({n: list(m) for n, m in marks.items()}, ensure_ascii=False))
     rep.check("C4", "재시작 폭주 — 관문 2 통과", go2)
+    if lat_first:
+        q = lambda xs, p: sorted(xs)[min(len(xs) - 1, int(len(xs) * p))] / 1000
+        rep.check("latency", f"첫 동시 턴 — 보낸 뒤 첫 글자(탭 {len(lat_first)}개, 정보)", True,
+                  f"p50 {q(lat_first, .5):.2f}s p95 {q(lat_first, .95):.2f}s 최대 {max(lat_first) / 1000:.2f}s"
+                  + (f" · 완료(고장 없는 확장 호스트) p50 {q(lat_done, .5):.2f}s p95 {q(lat_done, .95):.2f}s 최대 {max(lat_done) / 1000:.2f}s" if lat_done else ""),
+                  {"first_text_ms": lat_first, "done_ms": lat_done})
     all_sids = [s for n, ss in sids_turns.items() for s in ss if n != killer]
     rep.check("C2", f"모든 확장 호스트 · 탭의 SDK 세션이 서로 다르다({len(all_sids)}개)", len(all_sids) == len(set(all_sids)) and all(all_sids),
               f"{len(all_sids)} / 고유 {len(set(all_sids))}")

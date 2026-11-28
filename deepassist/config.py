@@ -575,6 +575,23 @@ def _pin_claude_config_dir() -> None:
 
 _pin_claude_config_dir()
 
+SDK_SKIP_VERSION_CHECK_ENV = "CLAUDE_AGENT_SDK_SKIP_VERSION_CHECK"
+
+
+def _skip_sdk_version_probe() -> None:
+    """SDK가 턴마다 CLI를 띄우기 전에 하는 버전 확인(`claude -v` 프로세스 하나 + 출력 최대 2초 대기)을 끈다.
+
+    SDK는 이 값을 **서버 프로세스 환경**에서 읽는다(`os.environ`, `options.env`가 아니다). 끄는 이유 둘:
+    ① `spawn_gate`가 transport의 `connect()`를 직렬화하는데, 그 안의 이 기다림까지 직렬화되면 동시에 시작한 턴의 시작이 생성 수 × 최대 2초 늦는다.
+    ② SDK · CLI는 정확히 고정이고 실행 CLI는 함께 든 것이다(`sdk_cli.py` — 버전은 `/api/health`의 `cli`와 턴마다 "CLI init" INFO에 남는다).
+       확인이 알려 줄 수 있는 "CLI가 SDK 최소 버전보다 낮다"는 이 배포에서 일어날 수 없고, 턴마다 node 프로세스 하나를 더 띄울 뿐이다.
+    운영자가 명시한 값이 있으면 그대로 둔다(`setdefault`).
+    """
+    os.environ.setdefault(SDK_SKIP_VERSION_CHECK_ENV, "1")
+
+
+_skip_sdk_version_probe()
+
 # 외부 MCP 서버 (.env로 등록). JSON dict:
 #   stdio : {"name": {"command": "python", "args": ["path/to/server.py"]}}
 #   http  : {"name": {"type": "http", "url": "https://..."}}

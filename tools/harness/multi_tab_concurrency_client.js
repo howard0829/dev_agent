@@ -100,7 +100,7 @@ function boot() {
         hasPanel: (s) => open.has(s.key), isOpening: () => false, count: () => open.size, refresh() {},
         async reveal(s) {
             if (open.has(s.key)) return;
-            const w = { got: [], listener: null, postMessage(m) { w.got.push(m); return Promise.resolve(true); },
+            const w = { got: [], at: [], listener: null, postMessage(m) { w.got.push(m); w.at.push(Date.now()); return Promise.resolve(true); },
                 onDidReceiveMessage(fn) { w.listener = fn; return { dispose() {} }; } };
             w.sub = s.chatController.attach(w);
             open.set(s.key, w);
@@ -181,6 +181,8 @@ async function concurrentTurns(h, tabs, prefix) {
             return send(h, s, `[[T tools=2${long} id=${id}]] 파일을 읽고 요약하라 (${id})`);
         }));
         if (k === 0) mark('turns_started');
+        const sentAt = Date.now();
+        const fromIdx = live.map((s) => h.panels.webview(s).got.length);
         let closed = null;
         let closedId = null;
         if (faultTurn === 'stop') {
@@ -199,6 +201,19 @@ async function concurrentTurns(h, tabs, prefix) {
             h.panels.userCloses(closed);
         }
         await Promise.all(live.map((s, i) => (s === closed ? Promise.resolve() : waitTurn(h, s, befores[i]))));
+        if (k === 0) {
+            const firstText = [];
+            const done = [];
+            live.forEach((s, i) => {
+                if (s === closed) return;
+                const w = h.panels.webview(s);
+                const j = w.got.findIndex((m, x) => x >= fromIdx[i] && m.type === 'agent_text');
+                const c = w.got.findIndex((m, x) => x >= fromIdx[i] && m.type === 'agent_complete');
+                if (j >= 0) firstText.push(w.at[j] - sentAt);
+                if (c >= 0) done.push(w.at[c] - sentAt);
+            });
+            mark('latency', { firstText, done, fault: FAULT || '' });
+        }
         if (closed) {
             const id = closedId;
             await until(() => closed.isDisposed(), 120000, '닫은 탭의 세션 종료');

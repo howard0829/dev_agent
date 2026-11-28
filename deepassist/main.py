@@ -22,6 +22,7 @@ from .skills import build_catalog
 from .ws.access_log import RepeatSuppressor
 from .ws.handler import WSHandler
 from .ws.registry import SessionRegistry
+from .spawn_gate import SpawnGate
 from .ws.session import prune_agent_cwd
 from .llm import registry as llm_registry
 
@@ -126,6 +127,7 @@ async def lifespan(app: FastAPI):
     app.state.load = ServerLoad()
     app.state.access_log = RepeatSuppressor()
     app.state.registry = SessionRegistry()
+    app.state.spawn_gate = SpawnGate()
     app.state.instance_lock = None
     app.state.startup_ready = asyncio.Event()
     prepare_task = asyncio.create_task(_prepare_instance(app))
@@ -167,7 +169,8 @@ app.add_middleware(
 async def ws_endpoint(websocket: WebSocket):
     await WSHandler(websocket, websocket.app.state.load,
                     websocket.app.state.access_log, websocket.app.state.registry,
-                    websocket.app.state.skill_catalog, websocket.app.state.startup_ready).handle()
+                    websocket.app.state.skill_catalog, websocket.app.state.startup_ready,
+                    websocket.app.state.spawn_gate).handle()
 
 
 def _context_window_health() -> dict:
@@ -196,6 +199,7 @@ async def health():
         "ws_ping_interval": config.WS_PING_INTERVAL,
         "ws_ping_timeout": config.WS_PING_TIMEOUT,
         "load": app.state.load.snapshot(),
+        "spawn_gate": app.state.spawn_gate.snapshot(),
         "instance_ready": app.state.startup_ready.is_set(),
         "skills": app.state.skill_catalog.health(),
     }
