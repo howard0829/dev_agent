@@ -1,6 +1,6 @@
 /*
- * vsix에 실리는 파일 — **허용 목록만** 실린다. 코드(번들 · webview 스크립트 · 마크업 · 스타일)와 아이콘 외의 문서는 싣지 않는다
- * (README 포함 — 2026-11-28 사용자 요구. 확장은 어떤 문서도 런타임에 읽지 않는다).
+ * vsix에 실리는 파일 — **허용 목록만** 실린다. 코드(번들 · webview 스크립트 · 마크업 · 스타일)와 아이콘, 그리고 확장 루트의 README.md
+ * (VSCode 확장 뷰의 상세 페이지 원본) 외의 문서는 싣지 않는다(2026-11-28 사용자 요구).
  *
  * 배경: `.vscodeignore`는 빼는 목록이라 새 파일은 기본으로 실린다. 그래서 두 번 새어 나갔다 —
  * 클라 테스트 46개(`test/**`, 2026-11-10 `2b35b28`)와 내부 개발 문서 `CLAUDE.md`(1.2.10 ~ 1.4.0, 2026-11-28 게시 준비에서 발견).
@@ -20,6 +20,7 @@ const { execFileSync } = require('node:child_process');
 const EXT = path.join(__dirname, '..');
 const ALLOWED = [
     /^package\.json$/,
+    /^README\.md$/,
     /^dist\/extension\.js$/,
     /^media\/deepassist-icon(-running)?\.(svg|png)$/,
     /^webview\/(chat|settings|shared|lib)\/[\w.-]+\.(js|html|css)$/,
@@ -32,7 +33,8 @@ test('vsce가 싣는 파일은 허용 목록 안에 있다', () => {
     const files = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((f) => f.replace(/\\/g, '/'));
     const stray = files.filter((f) => !ALLOWED.some((re) => re.test(f)));
     assert.deepStrictEqual(stray, [], `허용 목록 밖의 파일이 vsix에 실린다 — .vscodeignore에 더하거나 ALLOWED에 올릴 것`);
-    const docs = files.filter((f) => /\.(md|markdown|txt|rst|pdf|docx?)$/i.test(f) || /(^|\/)(LICENSE|CHANGELOG|README)[^/]*$/i.test(f));
+    const docs = files.filter((f) => f !== 'README.md'
+        && (/\.(md|markdown|txt|rst|pdf|docx?)$/i.test(f) || /(^|\/)(LICENSE|CHANGELOG|README)[^/]*$/i.test(f)));
     assert.deepStrictEqual(docs, [], '코드 외 문서가 vsix에 실린다');
     for (const f of REQUIRED.filter((r) => fs.existsSync(path.join(EXT, r)))) {
         assert.ok(files.includes(f), `${f}가 빠졌다`);

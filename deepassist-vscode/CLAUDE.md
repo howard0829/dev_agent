@@ -575,10 +575,10 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
   원격 · 개발 모드는 종전 인자다. ⚠ 다시 로드한 창의 버전 대조(`update-notice.checkAppliedAfterReload` — 설치를 보고한 버전을 `globalState`에 두고 다음 활성화에서 대조)를 지우지 않는다 — "명령이 0으로 끝났다" ≠ "새 버전이 돈다".
   고정 `test/update-cli-target.test.js` · `update-install-cli.test.js` · `update-notice.test.js`. 실측 `tools/harness/vscode_upgrade_e2e.py`(실제 VSCode · 실제 `build_client.sh` — 구버전 설치 → 알림 → 설치 → 다시 로드 → 같은 SDK 세션으로 이어짐.
   `--layout default|extdir|profile` · `--to-version`으로 작업 트리의 설치 코드를 잰다 — 설치하는 것은 **구버전의** 코드다). 하네스는 HOME만 격리한다(`--extensions-dir`로 격리하면 그것이 extdir 경우가 된다).
-- ⚠ **vsix에는 코드와 아이콘만 싣는다 — 문서는 하나도 싣지 않는다**(`test/vsix-contents.test.js` — `vsce ls`를 허용 목록과 대조하고 문서 확장자 · README · LICENSE · CHANGELOG를 따로 거른다).
-  `.vscodeignore`는 빼는 목록이라 새 파일이 기본으로 실려 `test/**`(2026-11-10) · `CLAUDE.md`(1.2.10~1.4.0)가 사용자 PC로 나갔다. 문서는 `**/*.md` 등으로 뺀다.
-  ⚠ **vsce(2.32)는 확장 폴더의 `README.md`를 제외 규칙과 무관하게 싣는다**(`collectFiles`가 `!README.md`로 고정) — 그래서 이 폴더에 README를 두지 않는다(소개는 루트 `README.md` "확장이 하는 일").
-  그 대가로 VSCode 확장 뷰의 상세 페이지가 비어 보인다. 실어야 할 새 코드 파일은 그 테스트의 `ALLOWED`에 올린다.
+- ⚠ **vsix에는 코드 · 아이콘과 확장 루트의 `README.md`만 싣는다 — 그 밖의 문서는 싣지 않는다**(`test/vsix-contents.test.js` — `vsce ls`를 허용 목록과 대조하고 문서 확장자 · README · LICENSE · CHANGELOG를 따로 거른다).
+  `.vscodeignore`는 빼는 목록이라 새 파일이 기본으로 실려 `test/**`(2026-11-10) · `CLAUDE.md`(1.2.10~1.4.0)가 사용자 PC로 나갔다. 문서는 `**/*.md` 등으로 빼고 README만 `!README.md`로 남긴다.
+  README는 VSCode 확장 뷰의 상세 페이지 원본이다(vsce 2.32는 어차피 제외 규칙과 무관하게 싣는다 — `collectFiles`의 `!README.md`). 사용자 PC로 가는 문서이므로 내부 정보를 적지 않는다.
+  실어야 할 새 코드 파일은 그 테스트의 `ALLOWED`에 올린다.
 - 동작 노브는 `gtas.autoUpdate` **하나**다(`prompt`/`auto`/`off`, 판정 시점에 읽는다). ⚠ `off`여도 **서버 최소 요구 미달이면 알린다.** `auto`여도 **건너뛴 버전은 설치하지 않는다**(최소 요구
   미달이면 건너뛰기를 무시한다). `auto`의 설치 실패도 알린다(조용히 실패하면 영원히 구버전이다). 수동 확인은 **항상 묻는다.**
 
