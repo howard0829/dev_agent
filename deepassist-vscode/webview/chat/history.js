@@ -205,7 +205,7 @@
             const keep = el('button', 'icon-btn hist-keep', '📌');
             keep.type = 'button';
             keep.title = it.kept
-                ? '보관 해제 — 기록 한도를 넘으면 오래된 것부터 지워질 수 있습니다'
+                ? '보관 해제 — 다시 자동 정리(기록 한도 · 보존 기간)의 대상이 됩니다'
                 : '보관 설정 — 기록 한도와 자동 정리가 지우지 않습니다';
             keep.setAttribute('aria-label', it.kept ? '보관 해제' : '보관 설정');
             keep.setAttribute('aria-pressed', it.kept ? 'true' : 'false');

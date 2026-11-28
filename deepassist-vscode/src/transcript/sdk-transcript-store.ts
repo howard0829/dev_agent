@@ -567,7 +567,8 @@ export class SdkTranscriptStore {
     /**
      * 마지막 갱신(`updated_at`)으로부터 `retentionDays`가 지난 대화를 지운다 — active·closed 구분 없이.
      * 그다음 총량이 `maxTotalMb`를 넘으면 오래된 closed부터 지운다(active는 총량 때문에 지우지 않는다).
-     * 보관 표시(`kept`)한 대화는 둘 다 지우지 않는다(총량은 세되 지우지 않는다 — 보관한 것만으로 넘으면 넘은 채로 둔다).
+     * 보관 표시(`kept`)한 대화는 둘 다 지우지 않고 **총량에도 세지 않는다** — 세면 보관한 것만으로 상한을 넘을 때 보관하지 않은 닫힌 대화를
+     * 전부 지웠다(2026-11-28 독립 검토). 상한은 "보관하지 않은 기록의 총량"이다.
      * @returns 지운 대화 id
      */
     async prune(retentionDays: number, maxTotalMb: number): Promise<string[]> {
@@ -585,7 +586,7 @@ export class SdkTranscriptStore {
             }
             alive.push({ id, meta, size: await dirSize(this.convDir(id)), at });
         }
-        let total = alive.reduce((s, c) => s + c.size, 0);
+        let total = alive.filter((c) => !c.meta?.kept).reduce((s, c) => s + c.size, 0);
         const cap = maxTotalMb * 1024 * 1024;
         if (maxTotalMb > 0 && total > cap) {
             const closed = alive.filter((c) => (!c.meta || c.meta.state === 'closed') && !c.meta?.kept)
@@ -602,35 +603,64 @@ export class SdkTranscriptStore {
 
     /**
      * 개수 한도(ADR-0018) — 기록 목록에 오르는 대화(보낸 턴이 있는 것) 가운데 **보관 표시가 없는 것**이 `maxCount`를 넘으면
-     * 마지막 갱신이 오래된 것부터 지운다. 0이면 한도 없음.
-     * - 지금 다른 곳이 쥔 대화(이 창의 다른 탭 · 다른 창 — 살아 있는 잠금)와 `exclude`(부르는 세션의 지금 대화)는 지우지 않는다 — 세기는 한다.
-     * - 지우기 전에 **잠금을 쥔다**(배타적). 기록에서 다시 여는 쪽도 잠금을 쥐므로 "열리는 중인 대화를 지운다"가 없다.
-     * - 하나 지울 때마다 다시 센다 — 다른 창이 같은 정리를 동시에 돌려도 한도보다 많이 지우지 않는다.
+     * 마지막 갱신이 오래된 **닫힌** 대화부터 지운다. 0이면 한도 없음.
+     * - 세되 지우지 않는 것: `active` 대화(이 창 · 다른 창의 열린 탭 — 창을 닫아 잠금이 풀렸어도 다음 기동에 그 탭이 되찾는다, 다른 워크스페이스도)
+     *   · 잠금이 살아 있는 대화 · `exclude`(부르는 세션의 지금 대화). 지울 수 있는 것이 없으면 넘은 채로 둔다.
+     *   (active를 지우면 닫혀 있던 워크스페이스를 다시 열 때 그 탭이 빈 대화로 열렸다 — 2026-11-28 독립 검토.)
+     * - 지우기 전에 **잠금을 쥐고 다시 센다**(배타적 — 기록에서 다시 여는 쪽도 잠금을 쥔다). 두 창이 같은 순간 정리하면 드물게 하나 적게 남을 수 있다.
+     * - meta는 처음 한 번만 읽는다. 다시 셀 때는 이름 목록만 다시 본다(새로 생긴 것만 읽는다) — 하나마다 전부 다시 읽으면 수백 개에서 수 초간
+     *   저장 큐를 막았다(300 → 50에 8.7초, 2026-11-28 독립 검토).
      * @returns 지운 대화 id
      */
     async pruneByCount(maxCount: number, owner: string, exclude?: string | null): Promise<string[]> {
         const removed: string[] = [];
         if (!(maxCount > 0)) return removed;
-        const tried = new Set<string>();
-        for (;;) {
-            const listed = (await this.listAll()).filter((m) => m.turns_sent > 0 && !m.kept);
-            if (listed.length <= maxCount) break;
-            const victim = listed.slice().reverse().find((m) => !tried.has(m.conversation_id) && m.conversation_id !== exclude);
-            if (!victim) break;
-            tried.add(victim.conversation_id);
-            if (!await this.acquireLease(victim.conversation_id, owner)) continue;
-            const again = await this.read(victim.conversation_id);
-            if (!again || again.kept) {
-                await this.releaseLease(victim.conversation_id, owner);
+        const metas = new Map((await this.listAll()).map((m) => [m.conversation_id, m]));
+        const counts = (m: ConversationMeta) => m.turns_sent > 0 && !m.kept;
+        const countNow = async (): Promise<number> => {
+            let n = 0;
+            for (const id of await this.listIdNames()) {
+                let m = metas.get(id);
+                if (!m) {
+                    const r = await this.read(id);
+                    if (!r) continue;
+                    metas.set(id, r);
+                    m = r;
+                }
+                if (counts(m)) n++;
+            }
+            return n;
+        };
+        const candidates = [...metas.values()]
+            .filter((m) => counts(m) && m.state === 'closed' && m.conversation_id !== exclude)
+            .sort((a, b) => a.updated_at - b.updated_at);
+        for (const c of candidates) {
+            const id = c.conversation_id;
+            if (await countNow() <= maxCount) break;
+            if (!await this.acquireLease(id, owner)) continue;
+            const again = await this.read(id);
+            if (!again || !counts(again) || again.state !== 'closed' || await countNow() <= maxCount) {
+                if (again) metas.set(id, again);
+                await this.releaseLease(id, owner);
                 continue;
             }
-            await this.remove(victim.conversation_id);
-            removed.push(victim.conversation_id);
+            await this.remove(id);
+            metas.delete(id);
+            removed.push(id);
         }
         return removed;
     }
 
     // ── 내부 ──
+    /** 대화 디렉토리 이름(uuid) — 개수만 다시 셀 때(`pruneByCount`). 디렉토리 검사를 하지 않는 가벼운 목록이다. */
+    private async listIdNames(): Promise<string[]> {
+        try {
+            return (await fs.promises.readdir(this.root)).filter((n) => UUID_RE.test(n));
+        } catch {
+            return [];
+        }
+    }
+
     private async listIds(): Promise<string[]> {
         let names: string[];
         try {

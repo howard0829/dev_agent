@@ -311,7 +311,7 @@ export class SdkTranscriptSync {
             if (!meta) return drop('기록 없음');
             if (meta.state !== 'active') return drop(`닫힌 대화: ${meta.closed_reason || '-'}`);
             const days = this.deps.settings().retentionDays;
-            if (days > 0 && this.now() - meta.updated_at > days * DAY_MS) return drop('보존 기간 지남');
+            if (days > 0 && !meta.kept && this.now() - meta.updated_at > days * DAY_MS) return drop('보존 기간 지남');
             if (meta.turns_sent <= 0) return drop('보낸 턴 없음');
             if (meta.server_url !== this.deps.serverUrl) {
                 await this.deps.store.update(id, { state: 'closed', closed_reason: 'server_changed' });

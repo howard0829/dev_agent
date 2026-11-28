@@ -388,10 +388,11 @@ test('보관 표시 — 기간 정리와 총량 정리도 지우지 않는다', 
     const keptBig = await mk({ kept: true });
     const plainBig1 = await mk({});
     const plainBig2 = await mk({});
+    const plainBig3 = await mk({});
     const removed = await store.prune(30, 1);
     assert.ok(!removed.includes(keptBig), '총량 — 보관한 것은 가장 오래됐어도 남는다');
-    assert.deepStrictEqual(removed, [plainBig1], '그다음 오래된 닫힌 대화');
-    assert.ok(await store.read(plainBig2));
+    assert.deepStrictEqual(removed, [plainBig1], '보관하지 않은 것(1.2MB)만으로 넘으면 그 가운데 오래된 닫힌 대화');
+    assert.ok(await store.read(plainBig2) && await store.read(plainBig3));
 });
 
 test('update(touch: false)는 갱신 시각을 바꾸지 않는다 — 보관 표시가 기록의 순서 · 나이를 바꾸지 않게', async () => {
@@ -405,4 +406,62 @@ test('update(touch: false)는 갱신 시각을 바꾸지 않는다 — 보관 �
     assert.strictEqual((await store.read(c.conversation_id)).updated_at, at);
     await store.update(c.conversation_id, { title: 'x' });
     assert.strictEqual((await store.read(c.conversation_id)).updated_at, now, '종전 호출은 그대로 올린다');
+});
+
+// ── 독립 검토(2026-11-28)가 찾은 결함 — 재현 ──
+
+test('총량 — 보관한 대화만으로 상한을 넘어도 보관하지 않은 기록을 지우지 않는다(총량은 보관하지 않은 것으로 센다)', async () => {
+    let now = 1_000 * DAY;
+    const { store } = fresh(() => now);
+    const big = 'x'.repeat(700 * 1024);
+    const keptA = await store.create('ws://s', '/w', 'v');
+    await append(store, keptA.conversation_id, 0, [big]);
+    await append(store, keptA.conversation_id, Buffer.byteLength(big + '\n'), [big]);
+    await store.update(keptA.conversation_id, { kept: true, state: 'closed' });
+    now += 1000;
+    const plain = [];
+    for (let i = 0; i < 5; i++) {
+        const c = await store.create('ws://s', '/w', 'v');
+        await append(store, c.conversation_id, 0, ['small']);
+        await store.update(c.conversation_id, { state: 'closed', turns_sent: 1 });
+        now += 1000;
+        plain.push(c.conversation_id);
+    }
+    assert.deepStrictEqual(await store.prune(30, 1), [], '보관분(1.4MB)이 상한(1MB)을 넘겨도 보관하지 않은 작은 기록 다섯은 그대로');
+    const plainBig = await store.create('ws://s', '/w', 'v');
+    await append(store, plainBig.conversation_id, 0, [big]);
+    await append(store, plainBig.conversation_id, Buffer.byteLength(big + '\n'), [big]);
+    await store.update(plainBig.conversation_id, { state: 'closed' });
+    now += 1000;
+    const removed = await store.prune(30, 1);
+    assert.ok(removed.length >= 1 && !removed.includes(keptA.conversation_id), '보관하지 않은 것만으로 넘으면 그것들 가운데 오래된 것부터');
+    assert.ok(removed.every((id) => plain.includes(id) || id === plainBig.conversation_id));
+});
+
+test('개수 한도 — 잠금이 없어도 active 대화(닫힌 창 · 다른 워크스페이스의 열린 탭)는 세되 지우지 않는다', async () => {
+    const clock = { t: 1_000 * DAY };
+    const { store } = fresh(() => clock.t);
+    const activeOld = [];
+    for (let i = 0; i < 3; i++) {
+        const { conversation_id: id } = await store.create('ws://s', '/other-ws', '1');
+        await store.update(id, { turns_sent: 2 });
+        clock.t += 1000;
+        activeOld.push(id);
+    }
+    const closed = await convs(store, clock, 3);
+    const removed = await store.pruneByCount(2, 'P');
+    assert.deepStrictEqual(removed, closed, '닫힌 것만 지운다(active 셋은 더 오래됐어도 남는다)');
+    for (const id of activeOld) assert.ok(await store.read(id), '다음 기동 때 그 탭이 되찾을 대화다');
+});
+
+test('개수 한도 — 크게 넘어도 meta를 한 번씩만 읽는다(하나 지울 때마다 전체를 다시 읽지 않는다)', async () => {
+    const clock = { t: 1_000 * DAY };
+    const { store } = fresh(() => clock.t);
+    await convs(store, clock, 60);
+    let reads = 0;
+    const orig = store.read.bind(store);
+    store.read = async (id) => { reads++; return orig(id); };
+    const removed = await store.pruneByCount(10, 'P');
+    assert.strictEqual(removed.length, 50);
+    assert.ok(reads <= 60 + 2 * 50, `meta 읽기 ${reads}회 — 대화 수 × 지운 수에 비례하면 안 된다`);
 });

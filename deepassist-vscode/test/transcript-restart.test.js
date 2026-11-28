@@ -736,3 +736,13 @@ test('스킬로 시작한 대화의 제목은 /이름 본문 — 본문이 없�
     const titles = (await w.sync.listConversations()).map((i) => i.title);
     assert.deepStrictEqual(titles, ['/review 이 파일 점검', '/review']);
 });
+
+/** ADR-0018 — 보관 표시한 대화는 자동 정리가 지우지 않으므로, 재시작 때도 보존 기간을 이유로 탭에서 빼지 않는다. */
+test('재시작 — 보존 기간이 지났어도 보관 표시한 대화는 되찾는다', async () => {
+    const old = sharedPc();
+    await workThenClose(old);
+    const meta = path.join(old.root, old.ptr, 'meta.json');
+    const m = JSON.parse(fs.readFileSync(meta));
+    fs.writeFileSync(meta, JSON.stringify({ ...m, kept: true, updated_at: Date.now() - 40 * 86_400_000 }));
+    assert.notStrictEqual(await openWindow(old).sync.adopt(), null, '보관한 대화는 기간이 지나도 되찾는다');
+});

@@ -635,10 +635,12 @@ async function main() {
         await clickTab('K1 작업');
         h = await histRows(first, (r) => r.rows.some((x) => x.title.startsWith('K4')) && !r.rows.some((x) => x.title.startsWith('K3')), 'K4가 오르고 K3가 빠진 목록');
         info('V10 rows-2', h);
+        await shot('V10-pruned');
         check('V10 기록 패널 — K1 · K2(보관) · K4만 · 한도 표시 "보관 제외 2/2"', h.rows.length === 3 && !h.rows.some((x) => x.title.startsWith('K3')) && h.limit === '보관 제외 2/2', JSON.stringify(h));
         await first.locator('.hist-row', { hasText: 'K2 작업' }).locator('.hist-keep').click();
         await waitFor(async () => { const r = await histRows(first); return r.rows.some((x) => x.title.startsWith('K2') && !x.kept) ? r : null; }, 15000, 'K2 보관 해제');
         h = await histRows(first);
+        await shot('V10-unkept');
         check('V10 보관을 해제해도 곧바로 지우지 않는다(다음 정리가 본다) · 한도 표시 "보관 제외 3/2"', h.rows.some((x) => x.title.startsWith('K2')) && h.limit === '보관 제외 3/2' && !!metaByTitle('K2 작업'),
             JSON.stringify(h));
         await first.locator('.hist-row', { hasText: 'K2 작업' }).locator('.hist-delete').click();
