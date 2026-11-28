@@ -98,10 +98,10 @@
   <h1>DeepAssist — 전체 구조 &amp; 동작 가이드</h1>
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터다. 자체 에이전트 루프를 두지 않고 <b>Claude Agent SDK를 core로 감싸며</b>, 워크스페이스 도구는 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조, 개발 환경, query 하나의 처리 흐름을 요약한다. 메커니즘의 상세는 각 절이 링크하는 주 문서에 있다.</p>
   <div class="meta">
-    <span class="tag">제품 버전 <b>v1.3.0</b> (서버·클라 동일)</span>
-    <span class="tag">문서버전 <b>v1.66</b></span>
-    <span class="tag">기준 커밋 <b>8c8d9c5+</b></span>
-    <span class="tag">최종 갱신 <b>2026-11-17</b></span>
+    <span class="tag">제품 버전 <b>v1.4.0</b> (서버·클라 동일)</span>
+    <span class="tag">문서버전 <b>v1.71</b></span>
+    <span class="tag">기준 커밋 <b>fa3316c+</b></span>
+    <span class="tag">최종 갱신 <b>2026-11-28</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
     <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
   </div>
@@ -301,7 +301,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 <tr><td><code>src/transcript/</code></td><td>세션 기록 클라 보존 — <code>sdk-transcript-store.ts</code>(대화 디렉토리: <code>meta.json</code>·<code>*.jsonl</code>·<code>screen.json</code>·<code>lease.json</code>) · <code>sdk-transcript-sync.ts</code>(확인응답·재접속 자동 복원·자동 이어가기) · <code>screen-persister.ts</code>(화면 사본 영속화, Phase 3)</td></tr>
 <tr><td><code>src/skills/</code></td><td>내 스킬 — <code>skill-rules.ts</code>(서버 규칙의 사본, <code>tests/test_skill_rules_pair.py</code>) · <code>skill-folder.ts</code>(PC 폴더 <code>gtas.skillsDir</code>) · <code>skill-sync.ts</code>(<code>SkillsState</code>, 광고가 있을 때만 <code>skills_sync</code>) · <code>skill-commands.ts</code>(명령·와처)</td></tr>
 <tr><td><code>src/features.ts</code></td><td>코드로 끄고 켜는 UI 기능. 현재 <code>CONVERSATION_LIST_ENABLED = false</code> — 대화 목록(Phase 4) UI 진입점만 끄고 보존·복원·이어가기는 돈다</td></tr>
-<tr><td><code>src/update/</code></td><td>확장 자동 업데이트 — <code>version.ts</code>(vscode 비의존 순수 판정: semver 비교·다운로드 주소) · <code>update-notice.ts</code>(<code>session_init</code> 훅·알림·건너뛰기 기억·리로드 제안 시점) · <code>installer.ts</code>(다운로드·sha256/크기 검증, 설치 내장→CLI→수동 3경로). 노브는 <code>gtas.autoUpdate</code>(<code>prompt</code>/<code>auto</code>/<code>off</code>) 하나이고 폴링하지 않는다. ⚠ 턴 실행 중에는 리로드를 제안하지 않는다. 끊기면 그 턴이 취소된다(ADR-0007)</td></tr>
+<tr><td><code>src/update/</code></td><td>확장 자동 업데이트 — <code>version.ts</code>(vscode 비의존 순수 판정: semver 비교·다운로드 주소) · <code>update-notice.ts</code>(<code>session_init</code> 훅·알림·건너뛰기 기억·리로드 제안 시점) · <code>installer.ts</code>(다운로드·sha256/크기 검증, 설치 내장→CLI→수동 3경로) · <code>cli-target.ts</code>(CLI에 이 창의 확장 폴더 · 사용자 데이터 · 프로필을 넘긴다 — 빼면 기본 위치에 깔려 적용되지 않는다). 노브는 <code>gtas.autoUpdate</code>(<code>prompt</code>/<code>auto</code>/<code>off</code>) 하나이고 폴링하지 않는다. ⚠ 턴 실행 중에는 리로드를 제안하지 않는다. 끊기면 그 턴이 취소된다(ADR-0007)</td></tr>
 </table></div>
 
 <!-- ============ 5 ============ -->
@@ -626,6 +626,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.71</b></td><td>2026-11-28</td><td><code>fa3316c+</code></td><td><b>업데이트 CLI 설치의 대상(클라 1.4.0, 게시 전).</b> §4 모듈표에 <code>cli-target.ts</code>. CLI 설치가 기본 확장 폴더 · 기본 프로필에만 깔아 확장 폴더를 바꿔 쓰거나 기본이 아닌 프로필을 쓰는 창은 "설치 완료" 뒤에도 구버전이었다 — 이 창의 확장 폴더 · 사용자 데이터 · 프로필을 넘기고, 다시 로드한 창의 버전을 대조한다. vsix에서 <code>CLAUDE.md</code> · 아이콘 원본을 빼고 허용 목록 테스트(<code>test/vsix-contents.test.js</code>). 경위 <code>memory/trouble_shootings/vscode-client.md</code>.</td></tr>
 <tr><td><b>v1.70</b></td><td>2026-11-28</td><td><code>1dceb22+</code></td><td><b>CLI 생성 게이트(서버, 제품 버전 그대로 — 클라 변경 없음).</b> §4 모듈표에 <code>spawn_gate.py</code>. 동시에 시작한 턴들의 CLI 생성(uvloop <code>uv_spawn</code>)이 한 루프 바퀴에 몰려 54연결에서 루프가 1.4~2.2초 멈추던 것을 서버 전체 한 번에 하나로 나눴다. SDK 버전 확인 프로세스를 끈다(<code>config._skip_sdk_version_probe</code>). 경위 <code>memory/trouble_shootings/ws-transport.md</code>.</td></tr>
 <tr><td><b>v1.69</b></td><td>2026-11-28</td><td><code>e8b15a8+</code></td><td><b>기록 개수 한도(보관 제외 50개)와 보관 표시 — ADR-0018(제품 버전 1.4.0 그대로 — 게시 전).</b> 기록 패널의 행마다 📌 보관 설정/해제 · 🗑 삭제. 보관하지 않은 대화가 <code>gtas.transcript.maxConversations</code>(다중 탭 50)를 넘으면 오래된 닫힌 대화부터 지운다(열린 대화는 세되 지우지 않는다). 보관한 대화는 기간 · 총량 정리에서도 빠진다. 대화 디렉토리 삭제는 <code>.del-*</code>로 옮긴 뒤(두 창 동시 정리의 <code>ENOTEMPTY</code> 실측). 독립 검토가 찾은 데이터 손실 2건(보관분이 총량을 넘기면 전부 삭제 · 닫힌 창의 열린 탭 삭제)을 고쳤다. 실측 V10(실제 VSCode). 상세: ADR-0018 · <code>memory/trouble_shootings/vscode-client.md</code>.</td></tr>
 <tr><td><b>v1.68</b></td><td>2026-11-27</td><td><code>6ca0c5d+</code></td><td><b>다중 대화 탭 사후 검증 — 회귀 1건 · 수명 결함 등 13건 수정(제품 버전 1.4.0 그대로 — 게시 전).</b> 구현 뒤 독립 검토(설계 대조 · v1.3.2 코드 대조)와 실측을 다시 했다. 탭을 닫아 둔 채 재시작하면 대화를 잃는 회귀, 턴이 끝나도 기록으로 가지 않는 세션(commit 도착 뒤 재판정 없음), 승계한 제어 세션이 연결하지 않는 결함 등을 재현 테스트와 함께 고쳤다. 실측 하네스 <code>tools/harness/multi_tab_ui_e2e.py</code>(실제 서버 + 실제 확장 코드 + 실제 Chromium webview) 신설. 실제 VSCode 1.148(Linux) 실측을 이어서 했다 — <code>vscode_multi_tab_e2e.py</code> 54/54 × 3 · <code>vscode_image_e2e.py</code> 79/79, 그룹 잠금 중복 해제와 사이드바 폭 헤더 넘침을 더 고쳤다. ⚠ Windows · macOS · Remote-SSH · IME 실입력은 미확인. 상세: <code>docs/design/multi-session-tabs.html</code> §16 "사후 검증" · <code>memory/trouble_shootings/vscode-client.md</code>.</td></tr>
@@ -704,7 +705,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 </table></div>
 
 <footer>
-  DeepAssist 구조 설명 가이드 · 제품 버전 <code>v1.3.0</code> · 기준 커밋 <code>8c8d9c5+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · <code>docs/concepts/</code> · <code>docs/reading/</code> · <code>docs/observability/</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
+  DeepAssist 구조 설명 가이드 · 제품 버전 <code>v1.4.0</code> · 기준 커밋 <code>fa3316c+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · <code>docs/concepts/</code> · <code>docs/reading/</code> · <code>docs/observability/</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
 </footer>
 
 </div>

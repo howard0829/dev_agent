@@ -237,6 +237,10 @@ curl -s http://localhost:8000/api/client/latest      # 게시 확인(서버 재�
   턴이 도는 중이면 끝날 때까지 미룬다. 동작은 설정 <code>gtas.autoUpdate</code>로 바뀐다:
   <code>prompt</code>(기본) · <code>auto</code>(묻지 않고 설치) · <code>off</code>. <code>off</code>여도 설치본이 게시본의
   <code>min_version</code>보다 낮으면 알린다.</p>
+  <p>⚠ 설치는 <b>사용자 PC에 깔린 구버전</b>의 코드가 한다. 1.4.0 미만의 설치 코드는 VSCode 기본 위치 · 기본 프로필에만 깐다 —
+  확장 폴더를 바꿔 쓰거나(<code>--extensions-dir</code>) 기본이 아닌 프로필에 깐 사용자는 "설치 완료" 뒤에도 구버전이고 알림이 되풀이된다.
+  그 사용자는 1.4.0을 한 번 손으로 깐다(확장 뷰 ··· → "Install from VSIX..."). 1.4.0부터는 그 창의 확장 폴더 · 프로필에 깔고,
+  그래도 다시 로드한 창이 구버전이면 수동 설치를 안내한다(<a href="client-update-test.html#auto">점검표 §7</a>).</p>
   <p>처음 설치하는 사용자는 직접 설치한다.</p>
 <pre><code>code --install-extension deepassist-vscode/deepassist-&lt;ver&gt;.vsix   # 설치 후 Reload Window</code></pre>
 </div>

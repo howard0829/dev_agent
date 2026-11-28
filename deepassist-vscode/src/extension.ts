@@ -114,6 +114,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     const updateNotifier = new UpdateNotifier(
         context, logger, wsUrl || serverUrl, () => statusBar.isAnyRunning());
+    updateNotifier.checkAppliedAfterReload().catch((err) => logger.log(`⚠️ 업데이트: 적용 확인 실패 — ${err?.message || err}`));
 
     effectiveSettings.setLogger(logger);
     await credentials.load(logger);

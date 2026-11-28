@@ -24,6 +24,12 @@ import {
 
 /** "이 버전은 건너뛴다"를 기억하는 globalState 키. 값은 건너뛴 버전 문자열. */
 const SKIP_KEY = 'deepassist.skippedUpdateVersion';
+/**
+ * 설치를 마쳤다고 보고한 업데이트 — `{version, from, via, path}`. 다음 활성화(다시 로드 · 다음 실행)에서 설치본과 대조하고 지운다.
+ * ⚠ "설치 명령이 0으로 끝났다"는 "새 버전이 돈다"가 아니다 — 확장 폴더 · 프로필이 어긋나면 CLI는 성공을 보고하고 이 창은 구버전으로
+ *   뜬다(2026-11-28 실측). 그때 알림이 재접속마다 되풀이됐다. 대조가 그 거짓 성공을 사용자에게 보인다.
+ */
+const PENDING_KEY = 'deepassist.pendingUpdate';
 
 /** `gtas.autoUpdate` — 새 버전이 게시됐을 때 무엇을 할 것인가. */
 export type UpdateMode = 'prompt' | 'auto' | 'off';
@@ -77,6 +83,38 @@ export class UpdateNotifier {
         this.latest = info;
         await this.notifyTurnIdle();
         await this.maybeNotify(false);
+    }
+
+    /**
+     * 활성화 직후 한 번 — 지난번에 설치를 마쳤다고 보고한 버전이 실제로 돌고 있는가.
+     *
+     * 돌고 있으면 기록만 지운다. 아니면 경고하고 받아 둔 파일로 수동 설치를 안내하며, 이 창에서는 같은 버전의 알림을
+     * 다시 띄우지 않는다(같은 경로로 다시 깔아도 같은 곳에 깔린다).
+     */
+    async checkAppliedAfterReload(): Promise<void> {
+        const pending = this.context.globalState.get<any>(PENDING_KEY);
+        if (!pending || !isValidVersion(pending.version)) return;
+        await this.context.globalState.update(PENDING_KEY, undefined);
+        const current = this.current;
+        if (!isNewerVersion(pending.version, current)) {
+            this.logger.log(`업데이트: v${pending.version} 적용 확인 (설치 v${current})`);
+            return;
+        }
+        this.notified = pending.version;
+        const via = pending.via === 'cli' ? 'code CLI' : '내장 명령';
+        this.logger.log(
+            `⚠️ 업데이트: v${pending.version} 설치를 마쳤다고 보고했지만(${via}) 이 창은 아직 v${current}입니다`
+            + ` — 이 창이 쓰는 확장 폴더나 프로필에 설치되지 않았습니다`);
+        const saved = typeof pending.path === 'string' ? pending.path : '';
+        const REVEAL = '파일 위치 열기';
+        const pick = await vscode.window.showWarningMessage(
+            `DeepAssist v${pending.version} 설치를 마쳤다고 보고했지만 이 창은 아직 v${current}입니다. `
+            + '이 창이 쓰는 확장 폴더나 프로필이 기본값이 아니면 그렇게 됩니다 — '
+            + '확장 뷰 ··· → "Install from VSIX..."로 받아 둔 파일을 설치하세요.',
+            ...(saved ? [REVEAL] : []));
+        if (pick === REVEAL && saved) {
+            await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(saved));
+        }
     }
 
     /** `DeepAssist: Check for Update` 명령 — 건너뛰기·중복 억제를 무시하고 다시 판정한다. */
@@ -226,6 +264,9 @@ export class UpdateNotifier {
         const outcome = await this.installer.run(info, url);
 
         if (outcome.ok) {
+            await this.context.globalState.update(PENDING_KEY, {
+                version: info.version, from: this.current, via: outcome.via, path: outcome.path,
+            });
             this.pendingReload = info.version;
             await this.promptReload();
             return;
@@ -259,8 +300,9 @@ export class UpdateNotifier {
             await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(saved));
         } else if (pick === COPY) {
             const cli = outcome.cliPath ? `"${outcome.cliPath}"` : 'code';
+            const target = (outcome.cliArgs || []).map((x) => (x.startsWith('--') ? x : `"${x}"`)).join(' ');
             await vscode.env.clipboard.writeText(
-                `${cli} --install-extension "${saved}" --force`);
+                `${cli} ${target ? `${target} ` : ''}--install-extension "${saved}" --force`);
         }
     }
 

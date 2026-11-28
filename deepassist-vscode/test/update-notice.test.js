@@ -475,3 +475,55 @@ test('재확인 구간에도 표시가 있다 — 버튼을 눌렀는데 무반�
             `내려받기 표시가 사라졌다: ${JSON.stringify(titles)}`);
     } finally { await srv.close(); }
 });
+
+/*
+ * 다시 로드한 뒤의 적용 확인 — "설치 명령이 0으로 끝났다"는 "새 버전이 돈다"가 아니다.
+ * 확장 폴더 · 프로필이 어긋나면 CLI가 성공을 보고하고 창은 구버전으로 떠, 재접속마다 같은 알림이 되풀이됐다(2026-11-28 실제 VSCode 실측).
+ */
+const PENDING = 'deepassist.pendingUpdate';
+
+test('설치가 끝나면 다음 활성화에서 대조할 기록을 남긴다', async () => {
+    const srv = await serve();
+    const { notifier, store } = fixture(srv.wsUrl);
+    try {
+        vscode.__state.picks = ['지금 업데이트', '나중에'];
+        await notifier.handleSessionInit({ client_update: update() });
+        const p = store.get(PENDING);
+        assert.ok(p, '기록이 없다');
+        assert.deepStrictEqual([p.version, p.from, p.via], ['1.0.3', CURRENT, 'command']);
+        assert.ok(p.path && p.path.endsWith('deepassist-1.0.3.vsix'), p.path);
+    } finally { await srv.close(); }
+});
+
+test('다시 로드한 창이 그 버전이면 기록만 지우고 아무것도 띄우지 않는다', async () => {
+    const { notifier, store } = fixture();
+    store.set(PENDING, { version: CURRENT, from: '1.0.1', via: 'cli', path: '/x.vsix' });
+    await notifier.checkAppliedAfterReload();
+    assert.strictEqual(store.get(PENDING), undefined);
+    assert.deepStrictEqual(vscode.__state.messages, []);
+});
+
+test('다시 로드한 창이 아직 구버전이면 경고하고 받아 둔 파일로 안내한다 — 같은 알림을 되풀이하지 않는다', async () => {
+    const { notifier, store } = fixture();
+    store.set(PENDING, { version: '1.0.3', from: CURRENT, via: 'cli', path: '/tmp/deepassist-1.0.3.vsix' });
+    vscode.__state.picks = ['파일 위치 열기'];
+    await notifier.checkAppliedAfterReload();
+    assert.strictEqual(store.get(PENDING), undefined, '다음 활성화에서 또 경고하면 안 된다');
+    const warn = vscode.__state.messages.find((m) => /아직 v1\.0\.2/.test(m.text));
+    assert.ok(warn, JSON.stringify(vscode.__state.messages));
+    assert.match(warn.text, /Install from VSIX/);
+    assert.ok(vscode.__state.calls.some((c) => c.command === 'revealFileInOS'), '파일 위치를 열지 않았다');
+
+    vscode.__state.messages = [];
+    await notifier.handleSessionInit({ client_update: update() });
+    assert.ok(!texts().some((t) => /새 버전 v1\.0\.3/.test(t)), '같은 경로로 다시 깔게 하는 알림이 되풀이됐다');
+});
+
+test('기록이 없거나 형식이 깨졌으면 아무것도 하지 않는다', async () => {
+    for (const bad of [undefined, null, 'x', { version: '' }, { version: 'abc' }]) {
+        const { notifier, store } = fixture();
+        if (bad !== undefined) store.set(PENDING, bad);
+        await notifier.checkAppliedAfterReload();
+        assert.deepStrictEqual(vscode.__state.messages, [], JSON.stringify(bad));
+    }
+});

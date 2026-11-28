@@ -4,7 +4,8 @@
  * 무엇이 실제인가: VSCode 앱 · CLI로 설치한 구버전 vsix · 확장의 업데이트 알림과 설치 경로(update-notice · installer) · 창 다시 로드 · 새 버전의 기동 복원.
  * 흉내: LLM(가짜 Anthropic API). 서버 배포(내리고 · 게시하고 · 올리기)는 하네스가 한다({ctl: 'deploy'}).
  *
- * 입력: argv[2] = JSON {playwright, code, home, workspace, shots, ctl, health, old, new, transcripts} — VSCode는 기본 위치로 띄우고 HOME만 바꾼다
+ * 입력: argv[2] = JSON {playwright, code, home, workspace, shots, ctl, health, old, new, transcripts, layout_args, profile_first} — HOME만 바꾸고
+ *       layout_args(--extensions-dir · --profile)를 창에 그대로 준다. profile_first면 그 프로필로 한 번 띄워 만든 뒤 하네스에 구버전 설치를 맡긴다({ctl: 'install-old'})
  * 출력: 한 줄에 JSON 하나 — {check, ok, detail} · {info, …} · {ctl} · {done}
  */
 const fs = require('fs');
@@ -33,7 +34,7 @@ async function launch() {
     app = await _electron.launch({
         executablePath: cfg.code,
         args: ['--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--disable-telemetry', '--new-window',
-            ...(ROOT ? ['--no-sandbox', `--user-data-dir=${path.join(cfg.home, '.config', 'Code')}`] : []), cfg.workspace],
+            ...(ROOT ? ['--no-sandbox', `--user-data-dir=${path.join(cfg.home, '.config', 'Code')}`] : []), ...(cfg.layout_args || []), cfg.workspace],
         env: { ...process.env, HOME: cfg.home },
         timeout: 90000,
     });
@@ -75,23 +76,55 @@ async function type(f, text) {
 }
 const shot = (name) => win.screenshot({ path: path.join(cfg.shots, `${name}.png`) }).catch(() => {});
 
-/** VSCode 알림 토스트 — 메시지와 버튼. */
-const toasts = () => win.evaluate(() => Array.from(document.querySelectorAll('.notifications-toasts .notification-toast, .notification-list-item')).map((t) => ({
+/**
+ * VSCode 알림 — 토스트와 알림 센터의 항목(메시지 · 버튼).
+ * ⚠ 같은 알림이 토스트로 뜨지 않고 알림 센터로만 갈 때가 있다(2026-11-28 1.148 — 다른 토스트 · 패널이 떠 있을 때). 그래서 센터도 본다.
+ */
+const NOTE_SEL = '.notifications-toasts .notification-toast, .notifications-center .notification-list-item';
+const toasts = () => win.evaluate((sel) => Array.from(document.querySelectorAll(sel)).map((t) => ({
     msg: (t.querySelector('.notification-list-item-message') || t).textContent.trim(),
     buttons: Array.from(t.querySelectorAll('.monaco-button, a.monaco-button')).map((b) => b.textContent.trim()).filter(Boolean),
-})));
+})), NOTE_SEL);
+async function openNotificationCenter() {
+    await win.keyboard.press('Control+Shift+P');
+    await win.waitForSelector('.quick-input-widget input', { state: 'visible' });
+    await win.keyboard.type('Notifications: Show Notifications');
+    await sleep(700);
+    await win.keyboard.press('Enter');
+    await sleep(700);
+}
+async function findNotice(msgRe, label, ms, what) {
+    const t0 = Date.now();
+    let opened = false;
+    return waitFor(async () => {
+        const hit = (await toasts()).find((x) => msgRe.test(x.msg) && (!label || x.buttons.includes(label)));
+        if (hit) return hit;
+        if (!opened && Date.now() - t0 > 10000) { opened = true; await openNotificationCenter(); }
+        return null;
+    }, ms, what);
+}
 async function clickToastButton(msgRe, label, ms = 90000) {
-    const t = await waitFor(async () => (await toasts()).find((x) => msgRe.test(x.msg) && x.buttons.includes(label)) || null, ms, `알림 "${msgRe}"의 "${label}"`);
-    const toast = win.locator('.notifications-toasts .notification-toast', { hasText: t.msg.slice(0, 30) }).first();
-    await toast.locator('.monaco-button', { hasText: label }).first().click();
+    const t = await findNotice(msgRe, label, ms, `알림 "${msgRe}"의 "${label}"`);
+    const item = win.locator(NOTE_SEL, { hasText: t.msg.slice(0, 30) }).first();
+    await item.locator('.monaco-button', { hasText: label }).first().click();
     return t;
 }
 
+/** 세션 기록 저장소 — 기본 프로필은 `User/globalStorage`, 다른 프로필은 `User/profiles/<id>/globalStorage` 아래다. */
+function transcriptDirs() {
+    const user = cfg.transcripts.split(`${path.sep}globalStorage${path.sep}`)[0];
+    const dirs = [cfg.transcripts];
+    const profiles = path.join(user, 'profiles');
+    if (fs.existsSync(profiles)) {
+        for (const id of fs.readdirSync(profiles)) dirs.push(path.join(profiles, id, 'globalStorage', 'gtas.deepassist', 'transcripts'));
+    }
+    return dirs.filter((d) => fs.existsSync(d));
+}
+
 function metaOf(prefix) {
-    if (!fs.existsSync(cfg.transcripts)) return null;
-    for (const id of fs.readdirSync(cfg.transcripts)) {
+    for (const dir of transcriptDirs()) for (const id of fs.readdirSync(dir)) {
         try {
-            const m = JSON.parse(fs.readFileSync(path.join(cfg.transcripts, id, 'meta.json'), 'utf8'));
+            const m = JSON.parse(fs.readFileSync(path.join(dir, id, 'meta.json'), 'utf8'));
             if (String(m.title || '').startsWith(prefix)) return m;
         } catch (_) { /* uuid 폴더가 아닌 것 */ }
     }
@@ -113,12 +146,21 @@ async function openChat() {
 
 async function main() {
     try {
+        if (cfg.profile_first) {
+            await launch();
+            await sleep(5000);
+            await app.close();
+            out({ ctl: 'install-old' });
+            await waitFor(async () => fs.existsSync(path.join(cfg.ctl, 'installed')) || null, 300000, '구버전 설치');
+        }
         await launch();
         // ── U1 구버전에서 한 턴 ──
         let f = await openChat();
         await ready(f);
         const s0 = await snap(f);
-        check(`U1 구버전 v${cfg.old}의 채팅이 열리고 연결된다 — 대화 탭 버튼이 없는 화면`, s0.connected && !s0.newTab, JSON.stringify({ newTab: s0.newTab, history: s0.history }));
+        const tabsExpected = !/^(0\.|1\.[0-3]\.)/.test(cfg.old);
+        check(`U1 구버전 v${cfg.old}의 채팅이 열리고 연결된다 — 대화 탭 버튼이 ${tabsExpected ? '있는' : '없는'} 화면`, s0.connected && s0.newTab === tabsExpected,
+            JSON.stringify({ newTab: s0.newTab, history: s0.history }));
         await type(f, 'UP1 업데이트 전 작업 [[T tools=1 id=UP1]]');
         const s1 = await turnDone(f, 0);
         check('U1 구버전에서 턴이 끝난다(도구 위임 포함) · 오류 없음', s1.answers.some((a) => a.includes('완료 UP1')) && s1.errors.length === 0, JSON.stringify(s1.errors));
@@ -137,7 +179,7 @@ async function main() {
         check(`U3 재연결 뒤 알림이 뜬다 — "새 버전 v${cfg.new} … (설치 v${cfg.old})" · 지금 업데이트 · 나중에 · 이 버전 건너뛰기`,
             notice.msg.includes(`(설치 v${cfg.old})`) && ['지금 업데이트', '나중에', '이 버전 건너뛰기'].every((b) => notice.buttons.includes(b)), JSON.stringify(notice));
         await shot('U3-notice-clicked');
-        const reload = await waitFor(async () => (await toasts()).find((x) => /설치 완료/.test(x.msg)) || null, 180000, '설치 완료 알림');
+        const reload = await findNotice(/설치 완료/, '', 180000, '설치 완료 알림');
         info('U3 reload prompt', reload);
         check(`U3 확장이 v${cfg.new}을 설치하고 다시 로드를 묻는다`, reload.msg.includes(`v${cfg.new} 설치 완료`) && reload.buttons.includes('지금 다시 로드'), JSON.stringify(reload));
         await shot('U3-installed');
@@ -155,7 +197,9 @@ async function main() {
         }, 90000, '다시 로드한 창에서 UP1 대화');
         await ready(f);
         const s2 = await snap(f);
-        check(`U4 다시 로드하면 v${cfg.new} — 대화 탭 버튼(＋ 새 탭 · 기록)이 보인다`, s2.newTab && s2.history, JSON.stringify({ newTab: s2.newTab, history: s2.history }));
+        check('U4 다시 로드한 창 — 대화 탭 버튼(＋ 새 탭 · 기록)이 보인다(버전은 하네스가 서버 접속 로그로 가른다)', s2.newTab && s2.history, JSON.stringify({ newTab: s2.newTab, history: s2.history }));
+        const notApplied = (await toasts()).filter((t) => /설치를 마쳤다고 보고했지만/.test(t.msg));
+        check('U4 "설치를 보고했지만 아직 구버전" 경고가 없다(다시 로드 뒤 적용 확인)', notApplied.length === 0, JSON.stringify(notApplied));
         check('U4 업데이트 전 대화가 그 탭에 그대로(화면 사본) · 오류 없음', s2.users.some((u) => u.startsWith('UP1')) && s2.answers.some((a) => a.includes('완료 UP1')) && s2.errors.length === 0,
             JSON.stringify({ users: s2.users, errors: s2.errors }));
         await shot('U4-new-version-restored');

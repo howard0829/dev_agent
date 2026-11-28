@@ -12,4 +12,5 @@ vsc-extension-quickstart.md
 **/*.tsbuildinfo
 node_modules/**
 esbuild.js
-media/g-tas-icon-source.svg
+media/deepassist-icon-source.svg
+CLAUDE.md

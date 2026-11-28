@@ -111,6 +111,8 @@ const vscode = {
     },
     /** 상태바 정렬 상수. 값은 실물과 같다(Left=1 · Right=2). */
     StatusBarAlignment: { Left: 1, Right: 2 },
+    /** 확장 실행 모드. 값은 실물과 같다(Production=1 · Development=2 · Test=3). */
+    ExtensionMode: { Production: 1, Development: 2, Test: 3 },
 };
 
 vscode.__state = state;
@@ -119,6 +121,7 @@ vscode.__reset = () => {
     state.messages = []; state.clipboard = ''; state.opened = []; state.progress = [];
     state.progressTitles = [];
     state.config = {};
+    vscode.env.remoteName = undefined;
 };
 
 module.exports = vscode;

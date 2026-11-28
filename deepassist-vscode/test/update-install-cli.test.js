@@ -68,7 +68,7 @@ async function serve() {
 }
 
 /** PATH에 가짜 `code`를 심는다 — resolveCodeCli가 실제로 찾아내는지까지 태우기 위함. */
-function fixture(behavior, { withCli = true, disableCli = false } = {}) {
+function fixture(behavior, { withCli = true, disableCli = false, context = {} } = {}) {
     const cp = fakeChildProcess(behavior);
     const { mod, vscode } = loadTs('update/installer.ts', { child_process: cp.module });
     vscode.__reset();
@@ -88,7 +88,7 @@ function fixture(behavior, { withCli = true, disableCli = false } = {}) {
 
     const logs = [];
     const installer = new mod.UpdateInstaller(
-        { globalStorageUri: vscode.Uri.file(dir) }, { log: (m) => logs.push(m) });
+        { globalStorageUri: vscode.Uri.file(dir), ...context }, { log: (m) => logs.push(m) });
 
     return {
         installer, vscode, cp, dir, logs, cliPath: path.join(binDir, exe),
@@ -353,4 +353,99 @@ test('execPath가 절대 경로가 아니면 cwd의 파일을 실행하지 않�
         await srv.close();
         fs.rmSync(base, { recursive: true, force: true });
     }
+});
+
+/*
+ * 이 창의 확장 폴더 · 사용자 데이터 · 프로필 — 빼면 기본 위치에 깔려 "설치 완료" 뒤에도 구버전이다(2026-11-28 실제 VSCode 실측).
+ * 판정 자체는 test/update-cli-target.test.js가 고정하고, 여기서는 **설치기가 그 인자로 CLI를 부르는가**를 본다.
+ */
+function installedContext(root, profile) {
+    const extDir = path.join(root, 'exts');
+    const userData = path.join(root, 'ud');
+    const gs = path.join(userData, 'User', 'globalStorage', 'gtas.deepassist');
+    fs.mkdirSync(gs, { recursive: true });
+    const ws = path.join(root, 'ws');
+    fs.mkdirSync(ws);
+    if (profile) {
+        const { vscode: vs } = loadTs('update/installer.ts');
+        fs.writeFileSync(path.join(userData, 'User', 'globalStorage', 'storage.json'), JSON.stringify({
+            userDataProfiles: profile.name ? [{ location: profile.id, name: profile.name }] : [],
+            profileAssociations: { workspaces: { [vs.Uri.file(ws).toString()]: profile.id }, emptyWindows: {} },
+        }));
+    }
+    return { extDir, userData, gs, ws };
+}
+
+function withWorkspace(vs, ws) {
+    vs.workspace.workspaceFolders = [{ uri: vs.Uri.file(ws) }];
+    return () => { delete vs.workspace.workspaceFolders; };
+}
+
+test('CLI에 이 창의 확장 폴더 · 사용자 데이터 폴더를 넘긴다', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-ctx-'));
+    const c = installedContext(root);
+    const { vscode: vs } = loadTs('update/installer.ts');
+    const f = fixture({ code: 0 }, { context: {
+        extensionPath: path.join(c.extDir, 'gtas.deepassist-1.4.0'), extensionMode: vs.ExtensionMode.Production,
+        globalStorageUri: vs.Uri.file(c.gs),
+    } });
+    const srv = await serve();
+    try {
+        f.vscode.__state.executeThrows = 'No Servers';
+        const out = await f.installer.run(INFO, srv.url);
+        assert.strictEqual(out.ok, true, out.reason);
+        assert.deepStrictEqual(f.cp.calls[0].args, [
+            '--extensions-dir', c.extDir, '--user-data-dir', c.userData,
+            '--install-extension', path.join(c.gs, INFO.filename), '--force']);
+        assert.ok(f.logs.some((l) => /CLI 사용 .* 대상 /.test(l)), f.logs.join('\n'));
+    } finally { await srv.close(); f.restore(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('기본이 아닌 프로필의 워크스페이스면 --profile <이름>까지 넘긴다', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-ctx-'));
+    const c = installedContext(root, { id: '660e65b0', name: 'Work' });
+    const { vscode: vs } = loadTs('update/installer.ts');
+    const f = fixture({ code: 0 }, { context: {
+        extensionPath: path.join(c.extDir, 'gtas.deepassist-1.4.0'), extensionMode: vs.ExtensionMode.Production,
+        globalStorageUri: vs.Uri.file(c.gs),
+    } });
+    const undo = withWorkspace(f.vscode, c.ws);
+    const srv = await serve();
+    try {
+        f.vscode.__state.executeThrows = 'No Servers';
+        const out = await f.installer.run(INFO, srv.url);
+        assert.strictEqual(out.ok, true, out.reason);
+        assert.deepStrictEqual(f.cp.calls[0].args.slice(0, 6),
+            ['--extensions-dir', c.extDir, '--user-data-dir', c.userData, '--profile', 'Work']);
+    } finally { undo(); await srv.close(); f.restore(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('프로필 이름을 못 찾으면 CLI를 부르지 않고 수동 경로로 간다(거짓 "설치 완료" 금지)', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-ctx-'));
+    const c = installedContext(root, { id: 'lost', name: null });
+    const { vscode: vs } = loadTs('update/installer.ts');
+    const f = fixture({ code: 0 }, { context: {
+        extensionPath: path.join(c.extDir, 'gtas.deepassist-1.4.0'), extensionMode: vs.ExtensionMode.Production,
+        globalStorageUri: vs.Uri.file(c.gs),
+    } });
+    const undo = withWorkspace(f.vscode, c.ws);
+    const srv = await serve();
+    try {
+        f.vscode.__state.executeThrows = 'No Servers';
+        const out = await f.installer.run(INFO, srv.url);
+        assert.strictEqual(out.ok, false);
+        assert.strictEqual(out.stage, 'install');
+        assert.ok(out.path, '받아 둔 파일은 남긴다');
+        assert.match(out.reason, /No Servers.*프로필\(lost\)/);
+        assert.strictEqual(f.cp.calls.length, 0, '기본 프로필에 깔면 이 창에는 적용되지 않는다');
+    } finally { undo(); await srv.close(); f.restore(); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('Windows code.cmd — 대상 인자도 따옴표로 감싼다(공백 있는 사용자 폴더 · 프로필 이름)', () => {
+    const { mod } = loadTs('update/installer.ts');
+    const spec = mod.buildCliSpawn('win32', 'C:\\Program Files\\Code\\bin\\code.cmd', 'C:\\t\\a.vsix',
+        ['--extensions-dir', 'C:\\Users\\Kim Lee\\.vscode\\extensions', '--profile', 'My Work']);
+    assert.strictEqual(spec.shell, true);
+    assert.deepStrictEqual(spec.args, ['--extensions-dir', '"C:\\Users\\Kim Lee\\.vscode\\extensions"',
+        '--profile', '"My Work"', '--install-extension', 'C:\\t\\a.vsix', '--force']);
 });

@@ -569,9 +569,14 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
   데스크톱 `appRoot`(`<설치>/resources/app`) → 두 단계 위 `bin/code`, 원격 서버 `<server>/bin/remote-cli/code`. Windows 확장자는 `PATHEXT` 순서다.
 - ⚠ CLI 후보는 **절대 경로만** 쓴다(`execPath`가 비면 `dirname('')`이 `.`이 되어 워크스페이스의 `bin/code`를 실행한다, 실측 재현). 수동 설치 명령도 절대 경로로 주고, CLI를 못 찾았으면 명령 복사 버튼을 주지 않는다.
 - 하위 프로세스는 **반드시 `shell-detector.spawnCapture()`**로 띄운다(동기 spawn 금지).
-- ⚠ **CLI 폴백은 기본 확장 폴더에 깐다**(`--extensions-dir` · `--profile`을 넘기지 않는다). 확장 폴더를 바꿔 쓰는 창은 "설치 완료" 뒤에도 구버전이고 알림이 되풀이된다
-  (2026-11-28 실측, 미해결 — `memory/trouble_shootings/vscode-client.md`). 게시 전 실측은 `tools/harness/vscode_upgrade_e2e.py`(실제 VSCode · 실제 `build_client.sh` — 구버전 설치 → 알림 → 설치 → 다시 로드 → 같은 SDK 세션으로 이어짐,
-  1.3.2→1.4.0 17/17). 하네스는 VSCode를 기본 위치로 띄우고 HOME만 격리한다(`--extensions-dir`로 띄우면 위 분기를 탄다).
+- ⚠ **CLI에는 이 창의 확장 폴더 · 사용자 데이터 · 프로필을 넘긴다**(`update/cli-target.ts` — `extensionPath` · `globalStorageUri` · `storage.json`의 `profileAssociations`(워크스페이스 → 프로필 id)와 `userDataProfiles`(id → 이름)).
+  ⚠ `globalStorageUri`에는 프로필이 없다(1.148 — 기본이 아닌 프로필의 창도 `User/globalStorage/<확장 id>`). 빼면 CLI가 기본 위치 · 기본 프로필에 깔아
+  확장 폴더를 바꿔 쓰거나 기본이 아닌 프로필의 창은 "설치 완료" 뒤에도 구버전이고 알림이 되풀이됐다(2026-11-28 실측). 프로필 이름을 못 찾으면 **깔지 않고** 수동 경로로 간다(기본 프로필에 깔면 거짓 성공).
+  원격 · 개발 모드는 종전 인자다. ⚠ 다시 로드한 창의 버전 대조(`update-notice.checkAppliedAfterReload` — 설치를 보고한 버전을 `globalState`에 두고 다음 활성화에서 대조)를 지우지 않는다 — "명령이 0으로 끝났다" ≠ "새 버전이 돈다".
+  고정 `test/update-cli-target.test.js` · `update-install-cli.test.js` · `update-notice.test.js`. 실측 `tools/harness/vscode_upgrade_e2e.py`(실제 VSCode · 실제 `build_client.sh` — 구버전 설치 → 알림 → 설치 → 다시 로드 → 같은 SDK 세션으로 이어짐.
+  `--layout default|extdir|profile` · `--to-version`으로 작업 트리의 설치 코드를 잰다 — 설치하는 것은 **구버전의** 코드다). 하네스는 HOME만 격리한다(`--extensions-dir`로 격리하면 그것이 extdir 경우가 된다).
+- ⚠ **vsix에는 허용 목록만 실린다**(`test/vsix-contents.test.js` — `vsce ls`를 대조). `.vscodeignore`는 빼는 목록이라 새 파일이 기본으로 실려 `test/**`(2026-11-10) · `CLAUDE.md`(1.2.10~1.4.0)가 사용자 PC로 나갔다.
+  실어야 할 새 파일은 그 테스트의 `ALLOWED`에 올린다.
 - 동작 노브는 `gtas.autoUpdate` **하나**다(`prompt`/`auto`/`off`, 판정 시점에 읽는다). ⚠ `off`여도 **서버 최소 요구 미달이면 알린다.** `auto`여도 **건너뛴 버전은 설치하지 않는다**(최소 요구
   미달이면 건너뛰기를 무시한다). `auto`의 설치 실패도 알린다(조용히 실패하면 영원히 구버전이다). 수동 확인은 **항상 묻는다.**
 

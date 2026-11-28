@@ -13,6 +13,8 @@
  *   폐쇄망에서는 `No Servers`로 거부돼 설치가 통째로 실패했다(사용자 신고).
  *   → 그래서 **CLI 폴백**을 둔다: `code --install-extension <vsix> --force`는 vsix를 직접 풀어
  *     설치하므로 갤러리가 필요 없다. 둘 다 실패할 때만 수동 경로를 연다.
+ *   ⚠ CLI에는 **이 창의** 확장 폴더 · 사용자 데이터 · 프로필을 함께 준다(`cli-target.ts`). 빼면 기본 위치에 깔려
+ *     "설치 완료" 뒤에도 구버전이다(2026-11-28).
  *   경위·교훈: `memory/trouble_shootings/vscode-client.md`
  *
  * 설계: docs/adr/0008-server-hosted-client-update.html
@@ -28,6 +30,7 @@ import * as path from 'path';
 import { OutputChannelLogger } from '../providers/output-channel';
 import { spawnCapture } from '../executor/shell-detector';
 import { ClientUpdateInfo } from './version';
+import { resolveCliTarget } from './cli-target';
 
 /** 응답이 시작되지 않거나 중간에 멎었을 때 포기하는 시간. */
 const IDLE_TIMEOUT_MS = 30_000;
@@ -55,7 +58,7 @@ export type InstallOutcome =
      *   받다가 실패한 것을 보고도 설치 경로를 파게 된다(2026-09-04 실사고).
      */
     | { ok: false; stage: 'download' | 'install'; reason: string;
-        path?: string; cliPath?: string; cancelled?: boolean };
+        path?: string; cliPath?: string; cliArgs?: string[]; cancelled?: boolean };
 
 export class UpdateInstaller {
     constructor(
@@ -102,8 +105,20 @@ export class UpdateInstaller {
             this.logger.log(`⚠️ 업데이트: ${reason}`);
             return { ok: false, stage: 'install', reason, path: saved.fsPath };
         }
-        this.logger.log(`업데이트: CLI 사용 — ${cli}`);
-        const viaCli = await this.installViaCli(cli, saved.fsPath);
+        const target = await resolveCliTarget({
+            extensionPath: this.context.extensionPath,
+            globalStoragePath: this.context.globalStorageUri?.fsPath,
+            workspaceKey: (vscode.workspace.workspaceFile || vscode.workspace.workspaceFolders?.[0]?.uri)?.toString(),
+            production: this.context.extensionMode === vscode.ExtensionMode.Production,
+            remoteName: vscode.env.remoteName,
+        });
+        if (!target.ok) {
+            const reason = `${builtinReason} · ${target.reason}`;
+            this.logger.log(`⚠️ 업데이트: CLI 폴백 불가 — ${reason}`);
+            return { ok: false, stage: 'install', reason, path: saved.fsPath };
+        }
+        this.logger.log(`업데이트: CLI 사용 — ${cli} · 대상 ${target.note}${target.args.length ? ` (${target.args.join(' ')})` : ''}`);
+        const viaCli = await this.installViaCli(cli, saved.fsPath, target.args);
         if (viaCli.ok) {
             this.logger.log(
                 `업데이트: v${info.version} CLI 설치 완료 — 창을 다시 로드하면 적용됩니다`);
@@ -111,7 +126,7 @@ export class UpdateInstaller {
         }
         const reason = `내장 명령: ${builtinReason} / CLI(${cli}): ${viaCli.reason}`;
         this.logger.log(`⚠️ 업데이트: 설치 실패 — ${reason}`);
-        return { ok: false, stage: 'install', reason, path: saved.fsPath, cliPath: cli };
+        return { ok: false, stage: 'install', reason, path: saved.fsPath, cliPath: cli, cliArgs: target.args };
     }
 
     /**
@@ -119,10 +134,10 @@ export class UpdateInstaller {
      * 갤러리가 필요 없다. 폐쇄망에서 이 경로가 사실상의 정상 경로다.
      *
      * `--force`를 주는 이유: 같은 버전을 다시 깔거나(재시도) 확인된 배포본으로 되돌릴 때
-     * 프롬프트 없이 덮어쓰게 하기 위함이다.
+     * 프롬프트 없이 덮어쓰게 하기 위함이다. `target`은 이 창의 확장 폴더 · 사용자 데이터 · 프로필이다(`cli-target.ts`).
      */
-    private async installViaCli(cli: string, vsixPath: string): Promise<{ ok: boolean; reason: string }> {
-        const spec = buildCliSpawn(process.platform, cli, vsixPath);
+    private async installViaCli(cli: string, vsixPath: string, target: string[]): Promise<{ ok: boolean; reason: string }> {
+        const spec = buildCliSpawn(process.platform, cli, vsixPath, target);
         const res = await spawnCapture(
             spec.exe, spec.args, CLI_INSTALL_TIMEOUT_MS,
             { env: { ...process.env, VSCODE_CLI_TEST_NO_GALLERY: '1' }, shell: spec.shell });
@@ -256,9 +271,9 @@ function shellQuote(s: string): string {
  * 수 없다. 플랫폼을 인자로 받는 순수 함수로 떼어 **양쪽을 테스트로 고정**한다.
  */
 export function buildCliSpawn(
-    platform: NodeJS.Platform, cli: string, vsixPath: string,
+    platform: NodeJS.Platform, cli: string, vsixPath: string, target: string[] = [],
 ): { exe: string; args: string[]; shell: boolean } {
-    const args = ['--install-extension', vsixPath, '--force'];
+    const args = [...target, '--install-extension', vsixPath, '--force'];
     const isBatch = platform === 'win32' && /\.(cmd|bat)$/i.test(cli);
     if (!isBatch) return { exe: cli, args, shell: false };
     return { exe: shellQuote(cli), args: args.map(shellQuote), shell: true };

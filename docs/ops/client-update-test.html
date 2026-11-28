@@ -396,13 +396,24 @@ LLM만 가짜다. 운영 배포 디렉토리는 건드리지 않는다.</p>
   <tr><td>U3</td><td>재연결 뒤 알림 문구와 버튼 셋 · "지금 업데이트" → "v… 설치 완료" · "지금 다시 로드"</td></tr>
   <tr><td>U4</td><td>새 버전 화면(＋ 새 탭 · 기록) · 같은 대화와 같은 SDK 세션으로 다음 턴 · 알림이 되풀이되지 않음 · 확장 폴더에 새 버전 · 확장 오류 없음</td></tr>
 </table>
-<p>2026-11-28 1.3.2 → 1.4.0: 17/17(2회, VSCode 1.148 Linux). 폐쇄망과 같이 내장 설치는 <code>No Servers</code>로 실패하고
+<p>2026-11-28 1.3.2 → 1.4.0(<code>default</code>): 19/19(VSCode 1.148 Linux). 폐쇄망과 같이 내장 설치는 <code>No Servers</code>로 실패하고
 CLI 폴백으로 올라갔다.</p>
+<p><b>무엇의 설치 코드를 재는가.</b> 설치는 <b>구버전의</b> 코드가 한다. 1.3.2 → 1.4.0은 1.3.2의 설치 코드를 잰다.
+작업 트리의 설치 코드를 재려면 작업 트리로 구운 vsix를 <code>--from</code>에 주고 <code>--to-version</code>으로 더 높은 버전을 게시한다
+(작업 트리의 사본에 그 버전을 적어 빌드한다 — 작업 트리는 그대로다).</p>
+<pre><code>GTAS_SERVER_URL=ws://… ./build_client.sh --no-publish        # 작업 트리 → deepassist-1.4.0.vsix
+xvfb-run -a python tools/harness/vscode_upgrade_e2e.py … --from deepassist-vscode/deepassist-1.4.0.vsix --to-version 1.4.1 --layout profile</code></pre>
+<table>
+  <tr><th><code>--layout</code></th><th>VSCode를 이렇게 쓰는 사용자</th></tr>
+  <tr><td><code>default</code></td><td>기본 위치 · 기본 프로필(HOME만 격리)</td></tr>
+  <tr><td><code>extdir</code></td><td>VSCode와 CLI에 <code>--extensions-dir</code>(확장 폴더를 바꿔 쓴다)</td></tr>
+  <tr><td><code>profile</code></td><td>기본이 아닌 프로필 <code>--profile Work</code></td></tr>
+</table>
 <div class="warn box">
-  <p><b>확장 폴더를 바꿔 쓰는 창에서는 올라가지 않는다.</b> VSCode를 <code>--extensions-dir</code>로 띄우면 CLI 폴백이
-  기본 위치(<code>~/.vscode/extensions</code>)에 깔아 "설치 완료" 뒤에도 구버전이고 알림이 되풀이된다(첫 실행에서 재현).
-  그래서 하네스는 기본 위치로 띄우고 HOME만 격리한다. 기본이 아닌 프로필은 재지 않았다. 경위와 수정 후보는
-  <code>memory/trouble_shootings/vscode-client.md</code>.</p>
+  <p><b>2026-11-28 실측(VSCode 1.148 Linux).</b> 수정 전 1.4.0의 CLI 설치는 <code>--install-extension</code>만 넘겨 기본 위치 · 기본 프로필에 깔았다 —
+  <code>extdir</code> · <code>profile</code>에서 "설치 완료" 뒤에도 구버전이고 알림이 되풀이됐다. 수정 후(<code>update/cli-target.ts</code>)
+  세 경우 모두 통과(default 19/19 · extdir 19/19 · profile 20/20 — 다시 로드한 창이 새 버전으로 접속하는지를 서버 접속 로그로 가른다). ⚠ 1.3.2 → 1.4.0은 1.3.2의 설치 코드라 <code>extdir</code> · <code>profile</code> 사용자는 1.4.0을 한 번 손으로 깔아야 한다.
+  Windows · macOS 프로필과 Remote-SSH는 재지 않았다. 경위는 <code>memory/trouble_shootings/vscode-client.md</code>.</p>
 </div>
 
 <h2>왜 이 문서가 필요한가</h2>

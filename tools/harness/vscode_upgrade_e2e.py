@@ -10,9 +10,13 @@
   끝: 확장 폴더에 새 버전 · 확장 호스트 · 출력 로그에 확장 오류 없음 · 서버 로그 판독
 
 ⚠ 서버 주소: 구버전 vsix에는 운영 주소가 구워져 있으므로 테스트 서버는 사용자 설정 `gtas.serverUrl`로 가리킨다(두 버전 모두 설정이 우선한다).
-⚠ VSCode는 **기본 위치**(사용자 데이터 `~/.config/Code` · 확장 `~/.vscode/extensions`)로 띄우고 HOME만 임시 디렉토리로 바꿔 격리한다 — 확장의 CLI 설치는
-  `--extensions-dir` 없이 기본 위치에 깔므로, `--extensions-dir`로 띄우면 설치는 "완료"인데 적용되지 않는다(2026-11-28 첫 실행에서 확인 — 사용자가 확장 폴더를
-  바꿔 쓰는 경우의 실제 동작이기도 하다). 배포 디렉토리도 임시 — 실제 배포 디렉토리(서버의 `DEEPASSIST_CLIENT_DIST_DIR`)를 건드리지 않는다.
+⚠ 격리는 HOME 하나로 한다 — VSCode는 기본 위치(사용자 데이터 `~/.config/Code` · 확장 `~/.vscode/extensions`)로 뜬다. 격리하려고 `--extensions-dir`를 주면 그것이
+  사용자가 확장 폴더를 바꿔 쓰는 경우가 되어 다른 분기를 잰다(2026-11-28 첫 실행 — 설치는 "완료"인데 적용되지 않았다). 그 경우는 `--layout extdir`로 일부러 잰다:
+    default  기본 위치 · 기본 프로필
+    extdir   VSCode와 CLI에 `--extensions-dir <임시>/custom-ext`
+    profile  기본이 아닌 프로필 `--profile Work`(드라이버가 그 프로필로 한 번 띄워 만든 뒤 구버전을 그 프로필에 깐다 —
+             새 프로필은 기본 프로필의 설정을 물려받지 않으므로 settings.json(테스트 서버 주소)을 그 프로필에도 둔다)
+  배포 디렉토리도 임시 — 실제 배포 디렉토리(서버의 `DEEPASSIST_CLIENT_DIST_DIR`)를 건드리지 않는다.
 
 실행 (리포 루트 · 서버 의존성 · node 20+ · playwright(-core) · Linux는 `xvfb-run` · 비root)
     xvfb-run -a python tools/harness/vscode_upgrade_e2e.py --playwright <dir> --code <code 실행 파일> --from deepassist-vscode/deepassist-1.3.2.vsix --keep /tmp/upgrade
@@ -39,6 +43,30 @@ EXT = ROOT / "deepassist-vscode"
 DRIVER = Path(__file__).resolve().parent / "vscode_upgrade_driver.js"
 
 
+LAYOUTS = {"default", "extdir", "profile"}
+PROFILE = "Work"
+
+
+def layout_args(layout: str, vhome: Path) -> list[str]:
+    """VSCode 창과 CLI에 함께 주는 인자 — 사용자가 VSCode를 그렇게 쓰는 경우를 그대로 만든다."""
+    if layout == "extdir":
+        return ["--extensions-dir", str(vhome / "custom-ext")]
+    if layout == "profile":
+        return ["--profile", PROFILE]
+    return []
+
+
+def ext_copy(dest: Path, version: str) -> Path:
+    """확장 소스의 사본에 version만 바꿔 적는다 — node_modules는 링크, 빌드 산출물 · vsix는 빼고."""
+    shutil.copytree(EXT, dest, symlinks=True, ignore=shutil.ignore_patterns("node_modules", "dist", "*.vsix", "out"))
+    (dest / "node_modules").symlink_to(EXT / "node_modules")
+    pj = dest / "package.json"
+    d = json.loads(pj.read_text(encoding="utf-8"))
+    d["version"] = version
+    pj.write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return dest
+
+
 def vsix_version(path: Path) -> str:
     with zipfile.ZipFile(path) as z:
         return json.loads(z.read("extension/package.json"))["version"]
@@ -50,9 +78,13 @@ def main() -> int:
     ap.add_argument("--code", required=True, help="VSCode 실행 파일(Electron). CLI는 같은 설치의 bin/code를 쓴다")
     ap.add_argument("--from", dest="old", required=True, help="설치해 둘 구버전 vsix")
     ap.add_argument("--keep", help="스크린샷 · 로그를 남길 디렉토리")
+    ap.add_argument("--to-version", help="게시할 버전을 바꾼다 — 작업 트리의 사본에 이 버전을 적어 빌드한다(작업 트리는 그대로). "
+                                         "설치를 하는 것은 **구버전의 설치 코드**이므로 작업 트리의 설치 코드를 재려면 작업 트리로 구운 vsix를 --from에 주고 더 높은 버전으로 올린다")
+    ap.add_argument("--layout", choices=sorted(LAYOUTS), default="default",
+                    help="VSCode를 어떻게 띄우는가 — default(기본 위치) · extdir(--extensions-dir) · profile(기본이 아닌 프로필 --profile)")
     args = ap.parse_args()
     old = Path(args.old).resolve()
-    new_version = json.loads((EXT / "package.json").read_text(encoding="utf-8"))["version"]
+    new_version = args.to_version or json.loads((EXT / "package.json").read_text(encoding="utf-8"))["version"]
     old_version = vsix_version(old)
     tmp = Path(tempfile.mkdtemp(prefix="vsc-upgrade-"))
     keep = Path(args.keep) if args.keep else tmp / "keep"
@@ -70,7 +102,9 @@ def main() -> int:
     server = ss.Server(llm.port, home, 60.0, extra_env=env)
     rep = ss.Report()
     vhome = tmp / "home"
-    user_data, ext_dir = vhome / ".config" / "Code", vhome / ".vscode" / "extensions"
+    user_data = vhome / ".config" / "Code"
+    ext_dir = vhome / "custom-ext" if args.layout == "extdir" else vhome / ".vscode" / "extensions"
+    lay = layout_args(args.layout, vhome)
     (user_data / "User").mkdir(parents=True)
     (user_data / "User" / "settings.json").write_text(json.dumps({
         "gtas.serverUrl": server.url.removesuffix("/ws"), "gtas.llmProvider": "vLLM",
@@ -80,14 +114,20 @@ def main() -> int:
         "workbench.tips.enabled": False, "window.restoreWindows": "all", "workbench.editor.enablePreview": False,
     }), encoding="utf-8")
     cli = Path(args.code).resolve().parent / "bin" / "code"
-    r = subprocess.run([str(cli), "--install-extension", str(old), "--force"], env={**os.environ, "HOME": str(vhome)},
-                       capture_output=True, text=True, timeout=180)
-    installed = [p.name for p in ext_dir.glob("*deepassist*")] if ext_dir.exists() else []
-    rep.check("U1", f"구버전 v{old_version} vsix를 VSCode CLI로 설치", r.returncode == 0 and installed, (r.stdout + r.stderr)[-400:] + f" · {installed}")
+
+    def install_old() -> None:
+        r = subprocess.run([str(cli), *lay, "--install-extension", str(old), "--force"], env={**os.environ, "HOME": str(vhome)},
+                           capture_output=True, text=True, timeout=180)
+        installed = [p.name for p in ext_dir.glob("*deepassist*")] if ext_dir.exists() else []
+        rep.check("U1", f"구버전 v{old_version} vsix를 VSCode CLI로 설치({args.layout} {' '.join(lay)})", r.returncode == 0 and installed,
+                  (r.stdout + r.stderr)[-400:] + f" · {installed}")
+
+    if args.layout != "profile":
+        install_old()
     ctl = tmp / "ctl"
     ctl.mkdir()
     cfg = {"playwright": args.playwright, "code": args.code, "home": str(vhome), "workspace": str(ws),
-           "shots": str(keep), "ctl": str(ctl), "health": f"http://127.0.0.1:{server.port}/api/health", "old": old_version, "new": new_version,
+           "shots": str(keep), "ctl": str(ctl), "layout_args": lay, "profile_first": args.layout == "profile", "health": f"http://127.0.0.1:{server.port}/api/health", "old": old_version, "new": new_version,
            "transcripts": str(user_data / "User" / "globalStorage" / "gtas.deepassist" / "transcripts")}
     prev_logs: list[str] = []
     try:
@@ -103,9 +143,17 @@ def main() -> int:
                 rep.check("vscode", o["check"], o["ok"], o.get("detail", ""))
             elif "info" in o:
                 print(f"    · {o['info']}: {json.dumps({k: v for k, v in o.items() if k != 'info'}, ensure_ascii=False)[:400]}", flush=True)
+            elif o.get("ctl") == "install-old":
+                for prof in (user_data / "User" / "profiles").glob("*/"):
+                    shutil.copy(user_data / "User" / "settings.json", prof / "settings.json")
+                install_old()
+                (ctl / "installed").write_text("1")
             elif o.get("ctl") == "deploy":
+                build_env = {**os.environ, "PUBLISH_DIR": str(dist), "GTAS_SERVER_URL": server.url}
+                if args.to_version:
+                    build_env["EXT_DIR"] = str(ext_copy(tmp / "ext-src", args.to_version))
                 b = subprocess.run(["bash", str(ROOT / "build_client.sh"), "--notes", "업데이트 실측"], cwd=str(ROOT),
-                                   env={**os.environ, "PUBLISH_DIR": str(dist), "GTAS_SERVER_URL": server.url},
+                                   env=build_env,
                                    capture_output=True, text=True, timeout=600)
                 man = json.loads((dist / "latest.json").read_text(encoding="utf-8")) if (dist / "latest.json").exists() else {}
                 rep.check("U2", f"build_client.sh가 v{new_version}을 테스트 배포 디렉토리에 게시(매니페스트 · vsix · sha256)",
@@ -122,6 +170,11 @@ def main() -> int:
             rep.check("vscode", "드라이버가 끝까지 돌았다", False, proc.stderr.read()[-1500:])
         now = sorted(p.name for p in ext_dir.glob("*deepassist*"))
         rep.check("U4", f"확장 폴더에 v{new_version}이 설치돼 있다", any(n.endswith(new_version) for n in now), json.dumps(now))
+        if args.layout == "profile":
+            lists = {str(p.relative_to(user_data)): p.read_text(errors="replace") for p in (user_data / "User" / "profiles").glob("*/extensions.json")}
+            rep.check("U4", f"프로필 {PROFILE}의 확장 목록이 v{new_version}을 가리킨다",
+                      any(f"gtas.deepassist-{new_version}" in t for t in lists.values()),
+                      json.dumps({k: re.findall(r"gtas\.deepassist-[\d.]+", t) for k, t in lists.items()}))
         exthost = "\n".join(p.read_text(errors="replace") for p in user_data.rglob("exthost.log"))
         bad = [ln for ln in exthost.splitlines() if "deepassist" in ln.lower() and re.search(r"\[error\]|Error:", ln)]
         rep.check("vscode", "확장 호스트 로그에 확장 오류 없음", not bad, f"{len(bad)}줄", bad[:5])
@@ -131,14 +184,18 @@ def main() -> int:
         upd = [ln.split("] ", 1)[-1] for ln in text.splitlines() if "업데이트" in ln]
         print("    · 업데이트 로그:", *upd[:10], sep="\n        ")
     finally:
-        log = "\n".join(prev_logs + [server.log_text()])
+        post = server.log_text()
+        log = "\n".join(prev_logs + [post])
         server.stop()
         llm.close()
         (keep / "server.log").write_text(log, encoding="utf-8")
+    versions = re.findall(r"클라이언트 접속 — v([\d.]+)", post) if prev_logs else []
+    rep.check("U4", f"다시 로드한 창이 v{new_version}으로 접속한다(서버 접속 로그 — 화면 모양으로는 버전을 가를 수 없다)",
+              bool(versions) and versions[-1] == new_version, f"배포 뒤 접속 버전(순서대로) {versions}")
     print("\n== log: 서버 로그 판독")
     ss.scan_log(rep, log)
     fails = [r for r in rep.rows if not r["ok"]]
-    print(f"\n결과: {len(rep.rows) - len(fails)}/{len(rep.rows)} PASS" + (f" · FAIL {len(fails)}" if fails else ""))
+    print(f"\n결과({args.layout}): {len(rep.rows) - len(fails)}/{len(rep.rows)} PASS" + (f" · FAIL {len(fails)}" if fails else ""))
     (keep / "result.json").write_text(json.dumps(rep.rows, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     print(f"스크린샷 · 로그: {keep}")
     if not args.keep:
