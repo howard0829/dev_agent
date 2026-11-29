@@ -222,6 +222,9 @@
     속성의 값을 <code>ALLOWED_URI_REGEXP</code>로 검사한다. 이 줄이 없던 시기에는 <code>type="checkbox"</code>가
     URI가 아니라는 이유로 지워져, 체크박스 목록(<code>- [x]</code>)이 텍스트 입력칸으로 그려졌다(2026-08-21 수정).
     <code>href</code>는 이 목록에 넣지 않으므로 여전히 정규식 검사를 받는다.</p>
+    <p>whitelist에는 대가가 있었다. 마크다운 파서가 <code>vector&lt;int&gt;</code>의 <code>&lt;int&gt;</code>를 태그로 읽으면 sanitize가 지워 답변에서
+    사라진다. v1.4.2부터 파서(<code>marked</code>)는 아는 이름(<code>HTML_TAGS</code>)만 태그로 읽고 나머지는 글자로 둔다. 글자는 이스케이프되고,
+    태그로 읽은 것은 이 함수가 종전대로 거른다. 사용자가 친 글은 <code>renderUser</code>가 모든 태그를 글자로 둔다.</p>
   </div>
   <div class="box ok">
     <b><code>input</code>이 whitelist에 포함된 이유와 그 예외를 다시 제한하는 코드</b>
@@ -389,6 +392,7 @@ restoreIdleState();                  // ← 입력창을 되살린다</code></pr
     <p>마지막의 <code>restoreIdleState()</code>가 입력창을 다시 활성화한다.
     3편에서 종료 notification이 정확히 한 번 나가야 한다고 강조한 이유가 이 한 줄에 있다.
     이 함수가 불리지 않으면 사용자는 다시 입력하지 못한다.</p>
+    <p>스크롤도 같은 원칙이다(v1.4.2). <code>scrollToBottom()</code>은 사용자가 위로 올려 읽는 중이면 내리지 않고 “↓ 새 내용” 버튼만 띄운다.</p>
     <p>그 뒤 입력창에 커서를 두는 것은 사용자가 이 채팅에 있을 때뿐이다(<code>mayTakeFocus()</code>, v1.4.1). 무조건 <code>focus()</code>를
     부르던 시절에는 편집기나 옆 채팅 탭에서 타이핑하던 글자가 이 입력창으로 들어왔다(2026-11-29 실측).</p>
   </div>

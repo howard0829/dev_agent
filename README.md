@@ -264,7 +264,7 @@ SDK·CLI 고정 버전을 올릴 때 돌리는 세트는 `tool_search_probe.py` 
 |---|---|---|
 | `server_stability.py` | 실제 서버·SDK/CLI에 가짜 LLM과 가짜 클라 여럿을 붙여 `agent_complete` 1회 · 중지 반응 · 앱 ping 지연 · 누수를 판정한다 | SDK · `psutil`(requirements에 없다) |
 | `lost_turn_e2e.py` | "생각하는 중"에서 멈춤(잃은 턴)의 종단 실측 — 실제 서버·SDK/CLI · 실제 WSClient/ChatController · **실제 Chromium의 실제 webview** 사이에 손실 주입 프록시(메시지 삭제 · 좀비 연결 · pong 위조 · 필드 제거)를 둔다. 재발 시나리오(사용자 무조작) · 1.3.1 추가 지시 경로 · webview 예외 · 서버 재시작 · 오탐 스트레스(다중 클라 · ping 40ms) · 버전 조합. 수정 전 동작의 음성 대조 포함, 전체 약 10분 | SDK · `psutil` · node 20+ · `deepassist-vscode/node_modules` · playwright(chromium) |
-| `vscode_editing_e2e.py` | **실제 VSCode에서 사용자가 편집기를 함께 쓰는 상황**(ADR-0019) — 타이핑하는 동안 에이전트가 파일을 고치거나 옆 턴이 끝나도 글자가 사용자의 파일에 남는가 · 되돌리기(그 턴만 · 바뀌었으면 확인 창 · 새 대화 · 두 탭 · 끊긴 턴 · 다시 로드). `--vsix`로 설치본을 잰다. 다른 VSCode 하네스와 동시에 돌리지 않는다 | SDK · `psutil` · VSCode · `playwright-core` |
+| `vscode_editing_e2e.py` | **실제 VSCode에서 사용자가 편집기를 함께 쓰는 상황**(ADR-0019) — 타이핑하는 동안 에이전트가 파일을 고치거나 옆 턴이 끝나도 글자가 사용자의 파일에 남는가 · 되돌리기(그 턴만 · 바뀌었으면 확인 창 · 새 대화 · 두 탭 · 끊긴 턴 · 다시 로드) · 읽던 위치 · 내 글과 답변의 `<…>` · 다른 탭의 입력 기록 · 테마 열둘의 대비 · 강제 종료. `--vsix`로 설치본을 잰다. 다른 VSCode 하네스와 동시에 돌리지 않는다 | SDK · `psutil` · VSCode · `playwright-core` |
 | `subagent_parallel.py` | 병렬 서브에이전트의 스폰·회수·종료 게이트를 각본 가짜 LLM으로 판정한다. `--fault all`은 판정 고장을 주입한다. `--only custom --spec "[[MAIN waves=1,4,7,8 … strict=1 sysblind=1]]"`은 웨이브 스폰 · 게이트웨이에 없는 모델 거절 · 대화 중간 `system`을 못 보는 백엔드를 흉내 낸다 | SDK · `psutil` |
 | `tool_search_probe.py` | CLI가 MCP 도구를 첫 요청에 싣는가(`ENABLE_TOOL_SEARCH=false`) | CLI(SDK 번들 또는 PATH) |
 | `server_builtins_probe.py` | 서버에서만 도는 내장 도구가 도구 목록에서 빠졌는가 · 한 대화가 만든 예약(Cron)이 다른 대화에 들어오지 않는가(`CLAUDE_CODE_DISABLE_CRON=1` · `SERVER_SIDE_BUILTINS`). 음성 대조 포함, 약 2분 | CLI(SDK 번들 또는 PATH) |

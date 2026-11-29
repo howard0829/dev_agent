@@ -233,7 +233,7 @@
     </div>
     <div class="callout warn">
       <p class="ct">부수 결함 — <code>&lt;think&gt;</code>가 답변 본문에 섞인다</p>
-      <p>모델이 본문에 <code>&lt;think&gt;…&lt;/think&gt;</code>를 섞어 보내면 채팅 버블에서 DOMPurify가 <strong>태그만 지우고 내용은 남긴다</strong>(<code>webview/shared/markdown.js</code>의 <code>ALLOWED_TAGS</code>에 <code>think</code>가 없어 태그는 제거, 기본 <code>KEEP_CONTENT</code>로 본문은 유지) — 추론이 답변 본문에 섞인다. 제거 규칙이 <code>progress.js</code>의 <code>onAgentText</code>에도 복제돼 있지만 <strong>그 경로는 실행되지 않는다</strong>(서버가 <code>is_final=true</code>를 보낸 적이 없어 <code>tracker.onAgentText</code>가 호출되지 않는다). <strong>규칙이 두 곳에 있는데 동작하는 곳은 없는</strong> 상태다.</p>
+      <p>모델이 본문에 <code>&lt;think&gt;…&lt;/think&gt;</code>를 섞어 보내면 채팅 버블에서 DOMPurify가 <strong>태그만 지우고 내용은 남긴다</strong>(<code>webview/shared/markdown.js</code>의 <code>ALLOWED_TAGS</code>에 <code>think</code>가 없어 태그는 제거, 기본 <code>KEEP_CONTENT</code>로 본문은 유지) — 추론이 답변 본문에 섞인다. 제거 규칙이 <code>progress.js</code>의 <code>onAgentText</code>에도 복제돼 있지만 <strong>그 경로는 실행되지 않는다</strong>(서버가 <code>is_final=true</code>를 보낸 적이 없어 <code>tracker.onAgentText</code>가 호출되지 않는다). <strong>규칙이 두 곳에 있는데 동작하는 곳은 없는</strong> 상태다. (v1.4.2: 답변 렌더는 아는 이름만 태그로 읽는다. <code>think</code> · <code>thinking</code>은 그 목록에 있어 이 동작은 그대로다.)</p>
       <p>⚠ 반대 방향의 함정도 있다 — <b>본문에 등장한 <code>&lt;think&gt;</code></b>(이 기능을 설명하거나 코드 예시를 보여줄 때)를 태그로 오인하면, 닫는 태그가 없을 때 <b>답변의 나머지가 통째로 추론으로 접히고 복사에서 빠진다.</b> 그래서 여는 태그는 <b>블록 맨 앞</b>에서만 인정한다(<code>reasoning.ThinkSplitter</code>).</p>
     </div>
   </section>
