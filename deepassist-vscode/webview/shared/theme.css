@@ -30,6 +30,8 @@ a:hover { color: var(--vscode-textLink-activeForeground); }
 code {
     font-family: var(--vscode-editor-font-family, 'SF Mono', 'Fira Code', monospace);
     font-size: 0.9em;
+    /* 테마의 코드 글자색 그대로. 우리 배경에 묻히는 테마에서만 contrast.js가 --da-code-fg를 준다(고대비 라이트 1.12:1, 2026-11-29). */
+    color: var(--da-code-fg, var(--vscode-textPreformat-foreground, var(--vscode-editor-foreground)));
     background: var(--vscode-textCodeBlock-background);
     padding: 1px 5px;
     border-radius: 3px;

@@ -303,6 +303,8 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
 
     sessionInit(s: ChatSession, payload: any): void {
         this.lastInit.set(s.key, payload);
+        const apps = payload && payload.apps;
+        void vscode.commands.executeCommand('setContext', 'gtas.appsAvailable', Array.isArray(apps) && apps.length > 0);
         void this.evaluate(s);
         void this.deps.updateNotifier.handleSessionInit(payload);
         if (s === this.control()) {

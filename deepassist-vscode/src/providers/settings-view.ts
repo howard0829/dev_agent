@@ -469,6 +469,7 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider {
             extensionUri: extUri,
             resources: {
                 THEME_CSS: ['webview', 'shared', 'theme.css'],
+                CONTRAST_JS: ['webview', 'shared', 'contrast.js'],
                 STYLES_CSS: ['webview', 'settings', 'styles.css'],
                 MAIN_JS: ['webview', 'settings', 'main.js'],
             },

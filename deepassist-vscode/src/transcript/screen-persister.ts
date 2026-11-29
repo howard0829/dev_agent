@@ -8,6 +8,8 @@
  * - **디바운스가 아니라 스로틀**이다. 첫 변경에서 저장을 예약하고 그 사이의 변경은 표시만 한다 — 디바운스면
  *   스트리밍이 이어지는 동안 한 번도 쓰지 않는다. 끝난 턴이 바뀌면 짧게(`historyDelayMs`), 열린 턴만 바뀌면
  *   길게(`openDelayMs`) 기다린다.
+ * - **턴을 열면 곧바로 쓴다**(`turnOpenDelayMs`). 주기만 기다리면 보낸 지 15초 안의 강제 종료에 방금 보낸 질문이 화면에서 사라졌다
+ *   (2026-11-29 실측). 그 턴의 그 뒤 변화는 주기대로다. 쓸 곳이 아직 없었으면(첫 턴 — 활성 대화는 서버가 알릴 때 생긴다) 생긴 뒤 첫 변화에 쓴다.
  * - **쓸 곳이 없으면 직렬화하지 않는다**(`canSave`) — 기능이 꺼져 있거나 활성 대화가 없으면 CPU 비용도 0이다.
  * - 저장은 받은 함수(`save`)가 한다 — 세션 기록 큐에 넣어 새로고침의 삭제와 순서를 지킨다.
  *
@@ -15,6 +17,8 @@
  */
 export interface ScreenSource {
     revisions(): { history: number; open: number };
+    /** 열린 턴의 번호(없으면 0). 없으면 턴을 연 순간의 저장을 하지 않는다. */
+    openTurnId?(): number;
     exportHistory(): unknown;
     exportOpen(): unknown | null;
 }
@@ -26,6 +30,7 @@ export interface ScreenPersisterDeps {
     log(message: string): void;
     historyDelayMs?: number;
     openDelayMs?: number;
+    turnOpenDelayMs?: number;
 }
 
 export class ScreenPersister {
@@ -34,6 +39,8 @@ export class ScreenPersister {
     private saved = { history: 0, open: 0 };
     private saving: Promise<void> = Promise.resolve();
     private disposed = false;
+    /** 마지막으로 저장한 열린 턴 — 다르면 방금 연 턴이다. */
+    private savedTurn = 0;
 
     constructor(private readonly deps: ScreenPersisterDeps) {}
 
@@ -41,7 +48,10 @@ export class ScreenPersister {
     schedule(): void {
         if (this.disposed) return;
         const rev = this.deps.source.revisions();
-        const delay = rev.history !== this.saved.history
+        const turn = this.deps.source.openTurnId?.() || 0;
+        const opened = turn !== 0 && turn !== this.savedTurn;
+        const delay = opened ? this.deps.turnOpenDelayMs ?? 250
+            : rev.history !== this.saved.history
             ? this.deps.historyDelayMs ?? 2000
             : this.deps.openDelayMs ?? 15000;
         const due = Date.now() + delay;
@@ -68,6 +78,7 @@ export class ScreenPersister {
             if (!historyDirty && !openDirty) return;
             if (!this.deps.canSave()) return;
             this.saved = { ...rev };
+            this.savedTurn = this.deps.source.openTurnId?.() || 0;
             if (historyDirty) part.history = this.deps.source.exportHistory();
             if (openDirty || historyDirty) part.open = this.deps.source.exportOpen();
             try {

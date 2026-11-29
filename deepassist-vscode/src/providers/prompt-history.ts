@@ -35,7 +35,15 @@ function isEntry(v: any): v is PromptHistoryEntry {
 }
 
 export class PromptHistory {
+    private listeners: Set<() => void> = new Set();
+
     constructor(private store: PromptHistoryStore) {}
+
+    /** 목록이 바뀔 때마다 — 창의 모든 대화 탭이 같은 목록을 본다(한 탭에서 보낸 지시가 다른 열린 탭의 ↑에도 나온다). @returns 해제 */
+    onChange(fn: () => void): () => void {
+        this.listeners.add(fn);
+        return () => { this.listeners.delete(fn); };
+    }
 
     /** 오래된 것 → 최근 순. 저장값이 깨져 있으면 형식에 맞는 항목만 상한까지. */
     list(): PromptHistoryEntry[] {
@@ -55,6 +63,7 @@ export class PromptHistory {
         if (last && last.text === t && last.skill === s) return false;
         items.push(s ? { text: t, skill: s } : { text: t });
         void this.store.update(PROMPT_HISTORY_KEY, items.slice(-PROMPT_HISTORY_MAX));
+        for (const fn of Array.from(this.listeners)) fn();
         return true;
     }
 }

@@ -149,6 +149,7 @@ export class ChatController {
     private resendInFlight: Set<string> = new Set();
     /** 입력창 ↑↓ 기록(`prompt-history.ts`). 확장이 `setPromptHistory`로 넣는다 — 없으면 기록·전달하지 않는다. */
     private promptHistory?: PromptHistory;
+    private promptHistoryOff?: () => void;
     /**
      * 이미지 첨부(붙여넣기 · 📎 파일 추가 · 드롭) — 확장이 `setImageAttach`로 넣는다(`docs/design/image-input.html` 2·3단계).
      * 없으면 붙여넣기를 이유와 함께 거절한다. 저장 위치·상한·모델 판정은 확장이 정하고 컨트롤러는 결과를 첨부로 올리기만 한다.
@@ -496,8 +497,9 @@ export class ChatController {
     }
 
     /** 화면 사본 저장 쪽이 읽는 면(판번호 · 끝난 턴 · 열린 턴). */
-    screenSource(): { revisions(): { history: number; open: number }; exportHistory(): unknown; exportOpen(): unknown } {
+    screenSource(): { revisions(): { history: number; open: number }; openTurnId(): number; exportHistory(): unknown; exportOpen(): unknown } {
         return {
+            openTurnId: () => this.buffer.openTurnId(),
             revisions: () => this.buffer.revisions(),
             exportHistory: () => this.buffer.exportHistory(),
             exportOpen: () => this.buffer.exportOpen(),
@@ -533,15 +535,24 @@ export class ChatController {
 
     setPromptHistory(history: PromptHistory): void {
         this.promptHistory = history;
+        this.promptHistoryOff?.();
+        this.promptHistoryOff = history.onChange(() => {
+            this._broadcast({ type: 'prompt_history' as any, payload: { items: history.list() } });
+        });
+    }
+
+    /** 세션을 끝낼 때 — 창이 공유하는 기록의 구독을 푼다. */
+    releasePromptHistory(): void {
+        this.promptHistoryOff?.();
+        this.promptHistoryOff = undefined;
     }
 
     /**
      * 사용자가 입력창에서 직접 보낸 글만 기록한다 — 자동 이어가기·"다시 보내기"(`settles`)는 사용자가 친 글이 아니다.
-     * 목록은 대화 메시지가 아니므로 버퍼에 남기지 않고(`_broadcast`) ready 때 따로 보낸다.
+     * 목록은 대화 메시지가 아니므로 버퍼에 남기지 않는다 — 바뀌면 구독(`setPromptHistory`)이 이 창의 모든 탭에, ready 때 따로 보낸다.
      */
     private _notePromptHistory(text: string, skill?: string): void {
-        if (!this.promptHistory?.add(text, skill)) return;
-        this._broadcast({ type: 'prompt_history' as any, payload: { items: this.promptHistory.list() } });
+        this.promptHistory?.add(text, skill);
     }
 
     /** 아직 되돌릴 수 있는 변경 묶음의 목록 — ready 때마다 리플레이 **앞에** 보낸다(카드를 그릴 때 본다). */

@@ -106,6 +106,20 @@
 - `session_init.apps`는 서버가 보내지 않는다(전신 g-tas의 개념). `renderAppSwitcher`는 목록이 비면 영역을 접는다. "앱 정보 없음" 안내를 되살리지 않는다.
 - `progress.js`의 `_renderToolTimeline()`은 `render()`에서 부르지 않지만 함수와 `state.toolEntries` 수집을 남긴다(인라인 카드가 깨지면 한 줄로 복구). 되돌릴 일이 없으면 둘을 함께 지운다.
 
+### ⚠ 불변식: 읽는 사람의 화면 — 끌어내리지 않고, 지우지 않고, 묻히지 않게 (v1.4.2)
+
+- ⚠ **`scrollToBottom()`은 사용자가 위로 올려 읽는 중이면 내리지 않는다.** 새 내용이 오면 `#jump-latest`("↓ 새 내용", 응답을 기다리는 카드가 있으면 "↓ 응답을 기다립니다")를 띄운다.
+  내가 보낸 메시지 · 추가 지시 · 재생 끝에만 `force`다. ⚠ 판정은 "맨 아래인가"가 아니라 **"우리가 놓은 위치보다 위로 갔는가"**다 — 우리 스크롤의 이벤트는 다음 내용이 붙은 뒤에 온다.
+  새 호출부에서 `force`를 주지 말 것(델타마다 끌려 내려간다). 버튼 줄의 높이는 0이다(목록의 크기가 바뀌면 읽던 위치가 흔들린다).
+- ⚠ **사용자가 친 글은 `renderUser`로 그린다**(`mdInto(el, text, renderUser)`) — 원시 HTML을 글자로 둔다. `marked.use`로 하지 말 것(전역이라 답변까지 바뀐다).
+  답변(`render`)은 **아는 이름만 태그로** 읽는다(`HTML_TAGS`) — 모르는 이름(`vector<int>` · `<T>` · `<branch-name>`)과 대문자로 시작하는 이름(`List<Button>`)은 글자다. `<think>` · `<thinking>`은
+  종전대로 태그만 지운다(서버 `reasoning.py` `_OPEN_TAGS`와 같은 이름 — 한쪽에 더하면 다른 쪽도). ⚠ 태그로 읽은 것도 글자로 둔 것도 **마지막은 언제나 DOMPurify**다 — 순서를 바꾸거나
+  건너뛰는 길을 만들지 말 것. `HTML_TAGS`에서 위험한 이름(`script` · `iframe` …)을 빼도 글자가 될 뿐이지만, 지금처럼 지우는 편이 읽기 좋다.
+- ⚠ **버튼 글자색은 `var(--da-button-fg, var(--vscode-button-foreground…))`, 코드 글자색은 `var(--da-code-fg, …)`** — 테마의 짝이 3:1에 못 미칠 때만 `webview/shared/contrast.js`가 값을 준다.
+  모든 테마에 다른 색을 주지 말 것(첫 구현이 Solarized Light의 코드를 6.6 → 3.8로 낮췄다). 두 webview가 모두 싣는다.
+- `gtas.switchApp`은 `gtas.appsAvailable`일 때만 명령 팔레트에 있다(`SessionManager.sessionInit`이 `session_init.apps`로 정한다 — DeepAssist는 보내지 않는다).
+- 고정 `test/chat-scroll.test.js` · `theme-contrast.test.js` · `markdown-sanitize.test.js` · `screen-persister.test.js` · 실측 `tools/harness/vscode_editing_e2e.py`(T).
+
 ### ⚠ 불변식: 대화 탭 — 탭마다 대화 하나 · WS 연결 하나 (`src/session/` · ADR-0017 · v1.4.0)
 
 설계: [`docs/design/multi-session-tabs.html`](../docs/design/multi-session-tabs.html). 롤백은 `features.MULTI_TAB_ENABLED = false`(상한 1 · 버튼 숨김 · 탭 닫기 현행 · 보존 기본값 종전).
@@ -146,7 +160,7 @@
   옛 키가 첫 항목과 다르면 그 사이 구버전이 쓴 것이다 — 옛 키의 대화를 첫 항목으로 삼는다(`OpenTabs.load`). 키가 있는데 맞는 세션이 없는 복원 탭은 닫는다(키 없는 v1.3.x 탭만 남은 세션 하나에 붙인다).
 - 자동 재연결 정지 안내는 관리자가 **장애마다 한 번** 띄운다(`WSClient.onReconnectHalted` — 콜백이 없으면 종전대로 클라가 띄운다). "한 번"은 이미 멈춘 다른 세션이 있는가로
   가른다(토스트가 닫혔는지로 가르면 닫지 않은 토스트가 그 뒤의 안내를 모두 막는다).
-- ⚠ **webview 스크립트 토큰(`{{HISTORY_JS}}` 등)을 더하면 치환하는 곳을 전부 고친다**: `chat-panel.ts` `_loadHtml` · 하네스 `tools/harness/lost_turn_e2e_client.js` `buildPage` ·
+- ⚠ **webview 스크립트 토큰(`{{HISTORY_JS}}` 등)을 더하면 치환하는 곳을 전부 고친다**: `chat-panel.ts` `_loadHtml`(설정 패널과 함께 쓰면 `settings-view.ts`도) · 하네스 `tools/harness/lost_turn_e2e_client.js` `buildPage` ·
   `webview_chromium.py` `build_page` · `test/helpers/chat-dom.js`(2026-11-27 — 하네스 하나가 시작도 못 했다).
 - 고정 `test/session-manager.test.js`(실물 관리자 · 세션 · 가짜 소켓 — 끝내는 조건 · 기록 · 재시작) · `chat-history-panel.test.js` · `open-tabs.test.js` · `multi-tab-flag.test.js` ·
   `chat-surface.test.js` · `chat-group-lock.test.js`. 실측 `tools/harness/multi_tab_e2e.py`(실제 서버 + 실제 세션 코드) · `multi_tab_ui_e2e.py`(+ 실제 `ChatPanelProvider` ·
@@ -247,6 +261,8 @@
 - ⚠ **키 순서는 `handleSkillKey` → `handleHistoryKey` → Enter다.** 여러 줄 편집을 뺏지 않는다: 입력이 비었거나 불러온 항목 그대로일 때, 아니면 커서가 맨 앞(↑)·맨 끝(↓)일 때만 동작하고,
   IME 조합 중·수식키·선택 영역이면 무동작이다.
 - 탐색 중에는 입력창 아래 `#history-pos`에 `이전 지시 n/N`을 보인다(**1이 가장 최근**, ↑마다 커진다, v1.2.4). 표시는 `renderHistoryPos()`가 쓰고 `resetHistoryNav()`가 숨긴다.
+- ⚠ **한 창의 모든 탭이 같은 목록을 본다**(v1.4.2) — `PromptHistory.onChange` 구독으로 보낸 탭과 무관하게 모두에 보낸다. 구독은 세션을 끝낼 때 푼다(`releasePromptHistory`).
+  webview는 **탐색 중에 온 목록을 미뤘다가** 탐색이 끝나면 쓴다(곧바로 바꾸면 보던 위치와 초안을 잃는다). 같은 워크스페이스의 다른 창은 여전히 다시 열어야 보인다.
 - 고정: `test/chat-prompt-history.test.js`.
 
 ### ⚠ 불변식: 실행 중 추가 지시 — 광고한 연결에서만 입력을 연다 (`webview/chat/` · `providers/` · ADR-0015)
@@ -356,7 +372,7 @@ heartbeat는 **응답(`lastPongAt`)까지 확인**해야 half-open을 잡는다.
   (300회 중 299회 둘 다 자기 것으로 읽었다). 갱신은 제자리 원자 교체다.
 - 묵은 잠금: 10분 무갱신 · 주인 프로세스 없음 · 부팅 시각·시작 표식 불일치. 잠금을 **빼앗기면** 대화를 놓고 재연결한다(`onLeaseLost`). 포인터는 살아 있는 다른 창의 대화를 덮지 않는다.
 - ⚠ 재시작으로 끊긴 턴은 **자동으로 이어가지 않는다**(창을 닫은 것은 사용자다, D17 ①).
-- ⚠ 화면 사본 저장은 **스로틀**이다(디바운스면 긴 스트리밍 동안 한 번도 쓰지 않는다). 끝난 턴은 판번호가 바뀔 때만, 열린 턴은 15초마다 쓴다. 쓸 곳이 없으면 직렬화도 하지 않되
+- ⚠ 화면 사본 저장은 **스로틀**이다(디바운스면 긴 스트리밍 동안 한 번도 쓰지 않는다). 끝난 턴은 판번호가 바뀔 때만, 열린 턴은 **열 때 곧바로**(0.25초, v1.4.2 — 보낸 지 15초 안의 강제 종료에 질문이 사라졌다) 그 뒤 15초마다 쓴다. 쓸 곳이 없으면 직렬화도 하지 않되
   **저장한 것으로 치지 않는다**(dirty 유지, 2026-10-11).
 - 끝난 턴의 판번호(`historyRev`)는 `closed` 배열의 정체성·길이·`truncated` 변화로만 오르므로 `closed`는 push·filter·reset(새 배열)으로만 바꾼다.
 - v1.0.34 초기 형식(`screen.json`에 `open` 포함)의 읽기 호환(`history.open` 폴백)을 지우지 않는다(그 버전 대화의 열린 턴을 잃는다).

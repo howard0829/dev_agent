@@ -303,6 +303,7 @@ export class ChatPanelProvider implements vscode.WebviewPanelSerializer {
                 STYLES_CSS:       ['webview', 'chat', 'styles.css'],
                 LIB_MARKED:       ['webview', 'lib', 'marked.min.js'],
                 LIB_PURIFY:       ['webview', 'lib', 'purify.min.js'],
+                CONTRAST_JS:      ['webview', 'shared', 'contrast.js'],
                 SHARED_MARKDOWN:  ['webview', 'shared', 'markdown.js'],
                 PROGRESS_JS:      ['webview', 'chat', 'progress.js'],
                 DIFF_RENDERER_JS: ['webview', 'chat', 'diff-renderer.js'],

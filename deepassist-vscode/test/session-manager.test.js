@@ -211,7 +211,7 @@ function setup(t, opts = {}) {
     };
     const meta = (id) => JSON.parse(fs.readFileSync(path.join(root, id, 'meta.json'), 'utf8'));
     return { manager, panels, socks, boot, newTab, turn, closeTab, webview, meta, kv, mem, settingsCalls, transcript, logs, sockOf, root,
-        shutdown, bindSocks, serverInit };
+        shutdown, bindSocks, serverInit, vscode };
 }
 
 test('상한 10 — 11번째 새 탭은 열지 않고 그 탭에 안내를 보낸다(대화에 남기지 않는다)', async (t) => {
@@ -1275,4 +1275,17 @@ test('webview의 history_keep은 컨트롤러 → 세션 → 관리자로 간다
     a.chatController.attach(w2);
     await w2.listener({ type: 'webview_ready' });
     assert.ok(!w2.got.some((m) => /^history_/.test(String(m.type))), '다시 연 탭은 기록 패널 메시지를 재생하지 않는다');
+});
+
+test('Switch App은 서버가 앱을 보낼 때만 명령 팔레트에 있다', async (t) => {
+    const h = setup(t);
+    const c = await h.boot();
+    const last = () => h.vscode.__state.calls.filter((x) => x.command === 'setContext' && x.args[0] === 'gtas.appsAvailable').pop();
+    assert.deepStrictEqual(last() && last().args[1], false, '앱이 없는 서버(DeepAssist)에서는 숨긴다');
+    h.sockOf(c).push('session_init', { ...CAPS, config: {}, apps: [{ id: 'a', name: 'A' }] });
+    await flush();
+    assert.strictEqual(last().args[1], true);
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+    const item = pkg.contributes.menus.commandPalette.find((x) => x.command === 'gtas.switchApp');
+    assert.strictEqual(item && item.when, 'gtas.appsAvailable');
 });

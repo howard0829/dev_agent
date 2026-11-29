@@ -78,3 +78,36 @@ test('쓸 곳이 없던 동안의 변경은 저장한 것으로 치지 않는다
     assert.strictEqual(saved.length, 1, '쓸 곳이 생기면 새 변경 없이도 써야 한다');
     assert.ok('history' in saved[0], '끝난 턴 파일이 영영 쓰이지 않는다');
 });
+
+test('턴을 열면 곧바로 저장한다 — 주기(운영 15초)를 기다리면 그 사이의 강제 종료에 방금 보낸 질문이 사라진다', async () => {
+    const rev = { history: 0, open: 0 };
+    let turn = 0;
+    const saved = [];
+    const p = new ScreenPersister({
+        source: { revisions: () => ({ ...rev }), openTurnId: () => turn, exportHistory: () => ({}), exportOpen: () => (turn ? { turn } : null) },
+        canSave: () => true, save: async (x) => { saved.push(x); }, log: () => {}, historyDelayMs: 1000, openDelayMs: 1000, turnOpenDelayMs: 10,
+    });
+    turn = 1; rev.open++; p.schedule();
+    await sleep(40);
+    assert.deepStrictEqual(saved.map((x) => x.open), [{ turn: 1 }]);
+    for (let i = 0; i < 5; i++) { rev.open++; p.schedule(); }
+    await sleep(40);
+    assert.strictEqual(saved.length, 1, '같은 턴의 그 뒤 변화는 주기대로다(스트리밍마다 쓰지 않는다)');
+    await p.dispose();
+});
+
+test('턴을 열 때 쓸 곳이 없었으면(대화가 아직 없음) 생기는 대로 저장한다', async () => {
+    const rev = { history: 0, open: 0 };
+    let can = false;
+    const saved = [];
+    const p = new ScreenPersister({
+        source: { revisions: () => ({ ...rev }), openTurnId: () => 1, exportHistory: () => ({}), exportOpen: () => ({ turn: 1 }) },
+        canSave: () => can, save: async (x) => { saved.push(x); }, log: () => {}, historyDelayMs: 1000, openDelayMs: 1000, turnOpenDelayMs: 10,
+    });
+    rev.open++; p.schedule(); await sleep(30);
+    assert.strictEqual(saved.length, 0);
+    can = true;
+    rev.open++; p.schedule(); await sleep(30);
+    assert.strictEqual(saved.length, 1);
+    await p.dispose();
+});

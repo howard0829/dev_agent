@@ -251,3 +251,43 @@ test('탐색 위치 — 불러온 지시를 보내면 숨는다', () => {
     key(h, 'Enter');
     assert.equal(h.$('#history-pos').hidden, true);
 });
+
+// ── 여러 탭(2026-11-29) — 한 탭에서 보낸 지시가 열려 있는 다른 탭의 ↑에도 나온다 ──
+test('여러 컨트롤러 — 한쪽에서 보내면 모든 열린 탭이 새 목록을 받는다 · 놓은 컨트롤러는 받지 않는다', async () => {
+    const shared = new PromptHistory(memento([{ text: '어제' }]));
+    const open = async () => {
+        const ws = { sendPrompt() {}, send() { return true; }, manualReconnect() {} };
+        const ctl = new ChatController(ws, () => {}, () => {}, () => {}, () => {}, () => {});
+        ctl.setPromptHistory(shared);
+        const w = fakeWebview();
+        ctl.attach(w);
+        await w.fire({ type: 'webview_ready' });
+        return { ctl, w };
+    };
+    const a = await open(), b = await open(), c = await open();
+    c.ctl.releasePromptHistory();
+    const before = c.w.posted.filter((m) => m.type === 'prompt_history').length;
+    await a.w.fire({ type: 'user_message', prompt: 'A의 지시', mode: 'agent' });
+    const want = [{ text: '어제' }, { text: 'A의 지시' }];
+    assert.deepStrictEqual(a.w.last('prompt_history').payload.items, want);
+    assert.deepStrictEqual(b.w.last('prompt_history').payload.items, want);
+    assert.strictEqual(c.w.posted.filter((m) => m.type === 'prompt_history').length, before);
+});
+
+test('webview — 기록을 탐색하는 중에 다른 탭의 새 목록이 와도 보던 항목과 초안을 잃지 않는다', () => {
+    const h = loadChat();
+    const ta = h.$('#prompt-input');
+    const key = (k) => ta.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+    h.send('prompt_history', { items: [{ text: '하나' }, { text: '둘' }] });
+    ta.value = '쓰던 글'; ta.setSelectionRange(0, 0);
+    key('ArrowUp'); key('ArrowUp');
+    assert.strictEqual(ta.value, '하나');
+    h.send('prompt_history', { items: [{ text: '하나' }, { text: '둘' }, { text: '다른 탭' }] });
+    assert.strictEqual(ta.value, '하나');
+    assert.match(h.$('#history-pos').textContent, /2\/2/, '탐색 중에는 시작할 때의 목록을 본다');
+    key('ArrowDown'); key('ArrowDown');
+    assert.strictEqual(ta.value, '쓰던 글', '초안을 잃으면 안 된다');
+    ta.value = ''; key('ArrowUp');
+    assert.strictEqual(ta.value, '다른 탭', '탐색이 끝나면 새 목록을 쓴다');
+    h.window.close();
+});

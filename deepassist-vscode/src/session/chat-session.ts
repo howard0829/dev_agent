@@ -468,6 +468,7 @@ export class ChatSession {
         const n = this.toolExecutor.cancelAll();
         if (n > 0) this.log(`대화를 끝냄 — 실행 중이던 위임 도구 ${n}건 중단`);
         this.wsClient.dispose();
+        this.chatController.releasePromptHistory();
         try { this.skillsState.dispose(); } catch { }
         this.slot.dispose();
     }

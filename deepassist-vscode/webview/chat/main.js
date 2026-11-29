@@ -11,7 +11,7 @@
 
     const vscode = acquireVsCodeApi();
     const { ProgressTracker, AgentsTracker, TurnStatus, formatDuration } = window.GtasProgress;
-    const { render: mdRender, escapeHtml } = window.GtasMarkdown;
+    const { render: mdRender, renderUser, escapeHtml } = window.GtasMarkdown;
 
     /** 마크다운을 컨테이너에 렌더한다.
      *  ⚠ **마크다운 본문은 반드시 이 함수(또는 템플릿의 `md-body` 클래스)로만 넣는다.**
@@ -21,9 +21,9 @@
      *  outside` 마커가 패딩 0인 콘텐츠 박스 **왼쪽 바깥**(= 말풍선 밖)에 그려진다.
      *  실제로 v0.1.36에서 본문이 `.message-content` → `.agent-seg`로 옮겨가며 규칙이
      *  적용 대상에서 빠져 불렛·번호가 사이드바 가장자리로 튀어나갔다. */
-    function mdInto(el, text) {
+    function mdInto(el, text, render) {
         el.classList.add('md-body');
-        el.innerHTML = mdRender(text);
+        el.innerHTML = (render || mdRender)(text);
         return el;
     }
 
@@ -347,7 +347,7 @@
         if (failed.length > 0) {
             appendStatusLine(`⚠ 대화 일부를 복원하지 못했습니다 (${failed.length}건)`);
         }
-        scrollToBottom();
+        scrollToBottom(true);
     }
 
     /**
@@ -879,10 +879,10 @@
             badge.textContent = '자동 이어가기';
             div.appendChild(badge);
         }
-        mdInto(content, text);
+        mdInto(content, text, renderUser);
         div.appendChild(content);
         chatMessages.appendChild(div);
-        scrollToBottom();
+        scrollToBottom(true);
     }
 
     function ensureAgentBubble() {
@@ -1587,6 +1587,7 @@
 
     function _markApprovalResolved(card, decision, feedback) {
         card.classList.add('resolved');
+        if (!$('jump-latest').hidden) showJump();
         const labels = card.dataset.kind === 'tool'
             ? { approve: '✅ 승인', reject: '✋ 거부', modify: '✏️ 다른 지시' }
             : { approve: '✅ 승인', reject: '⏹ 중단', modify: '✏️ 수정 요청' };
@@ -1753,6 +1754,7 @@
 
     function _markClarificationResolved(card, answer) {
         card.classList.add('resolved');
+        if (!$('jump-latest').hidden) showJump();
         const note = document.createElement('div');
         note.className = 'clarification-decision';
         note.textContent = '✅ 답변 전송' + (answer ? ` — "${String(answer).slice(0, 100)}"` : '');
@@ -1977,10 +1979,54 @@
         }).join('');
     }
 
-    function scrollToBottom() {
-        if (replayMode) return;
-        chatMessages.scrollTop = chatMessages.scrollHeight;
+    /**
+     * 새 내용을 따라 맨 아래로 — **사용자가 위로 올려 읽는 중이면 따라가지 않는다.** 예전에는 델타마다 무조건 내려, 흐르는 동안 앞을 읽을 수 없었다
+     * (2026-11-29 실측). 따라가지 않을 때 새 내용이 오면 "↓ 새 내용" 버튼을 띄운다. 내가 보낸 메시지 · 재생 끝에는 `force`로 부른다.
+     *
+     * ⚠ "사용자가 올렸는가"를 **맨 아래인가로 판정하지 말 것** — 우리가 내린 스크롤의 이벤트는 다음 내용이 붙은 뒤에 와서 "맨 아래가 아니다"로
+     *   읽힌다(`pinBottomOnResize`의 함정과 같다). 우리가 마지막으로 놓은 위치(`lastTop`)보다 **위로** 갔고 아래에 남은 것이 있을 때만 올린 것이다.
+     *   내용이 줄어(추론 접힘) 위치가 함께 내려간 것은 남은 것이 없으므로 걸리지 않는다.
+     */
+    let following = true;
+    let lastTop = 0;
+    const NEAR_BOTTOM = 24;
+
+    /** 아래에 새 내용이 있다 — 응답을 기다리는 카드가 있으면 그렇게 말한다(제한 시간이 있어 놓치면 안 된다). */
+    function showJump() {
+        const waiting = chatMessages.querySelector('.approval-card:not(.resolved), .clarification-card:not(.resolved)');
+        const btn = $('jump-latest');
+        btn.textContent = waiting ? '↓ 응답을 기다립니다' : '↓ 새 내용';
+        btn.classList.toggle('waiting', !!waiting);
+        btn.hidden = false;
     }
+
+    function bottomGap() {
+        return chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight;
+    }
+
+    function scrollToBottom(force) {
+        if (replayMode) return;
+        if (force) following = true;
+        if (!following) {
+            if (bottomGap() > NEAR_BOTTOM) showJump();
+            return;
+        }
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+        lastTop = chatMessages.scrollTop;
+        $('jump-latest').hidden = true;
+    }
+
+    chatMessages.addEventListener('scroll', () => {
+        const top = chatMessages.scrollTop;
+        if (bottomGap() <= NEAR_BOTTOM) {
+            following = true;
+            $('jump-latest').hidden = true;
+        } else if (top < lastTop - 1) {
+            following = false;
+        }
+        lastTop = top;
+    }, { passive: true });
+    $('jump-latest').addEventListener('click', () => scrollToBottom(true));
 
     /**
      * 맨 아래에 붙어 있던 목록은 **보이는 높이가 바뀐 뒤에도** 맨 아래에 붙어 있게 한다.
@@ -2002,7 +2048,9 @@
         new ResizeObserver(() => {
             const wasAtBottom = chatMessages.scrollHeight - chatMessages.scrollTop - lastHeight < 8;
             lastHeight = chatMessages.clientHeight;
-            if (wasAtBottom) chatMessages.scrollTop = chatMessages.scrollHeight;
+            if (!wasAtBottom) return;
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+            lastTop = chatMessages.scrollTop;
         }).observe(chatMessages);
     }
     pinBottomOnResize();
@@ -2418,9 +2466,17 @@
     let promptHistory = [];
     const histNav = { index: -1, draft: null, shown: null };
 
+    /** 다른 탭에서 보낸 지시가 실린 새 목록 — 탐색 중이면 끝난 뒤에 쓴다(보던 위치와 초안을 잃지 않게). */
+    let nextPromptHistory = null;
+
     function applyPromptHistory(p) {
-        promptHistory = (p && Array.isArray(p.items) ? p.items : [])
+        const items = (p && Array.isArray(p.items) ? p.items : [])
             .filter((e) => e && typeof e.text === 'string');
+        if (histNav.index >= 0) {
+            nextPromptHistory = items;
+            return;
+        }
+        promptHistory = items;
         resetHistoryNav();
     }
 
@@ -2428,6 +2484,10 @@
         histNav.index = -1;
         histNav.draft = null;
         histNav.shown = null;
+        if (nextPromptHistory) {
+            promptHistory = nextPromptHistory;
+            nextPromptHistory = null;
+        }
         renderHistoryPos();
     }
 
@@ -2643,7 +2703,7 @@
         seg.append(head, body);
         ensureTimeline().appendChild(seg);
         renderSteerState(seg, state || 'sending', reason);
-        scrollToBottom();
+        scrollToBottom(true);
         return seg;
     }
 

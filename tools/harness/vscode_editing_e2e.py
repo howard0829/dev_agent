@@ -8,6 +8,8 @@
     B  채팅 탭을 모두 닫고 타이핑하는 동안 에이전트가 파일을 고침. 글자가 에이전트의 파일에 들어가지 않는가
     R  되돌리기 — 그 턴만 · 그 뒤 바뀌었으면 확인 창(실제 클릭) · 차이 보기 · 강행 · 취소의 취소 · 새 대화 · 두 탭 · 빈 파일 · 새 파일 ·
        저장하지 않은 편집 · 모든 그룹이 채팅일 때 "열기" · 끊긴 턴의 카드 · 다시 로드한 뒤 비활성
+    T  읽기 · 입력 · 테마 · 강제 종료 — 위로 올려 읽는 위치(실제 휠) · 내 글의 <…> · 다른 탭의 ↑ 기록 · Switch App 숨김 ·
+       테마 열둘의 코드 · 전송 버튼 대비 · 보낸 지 4초 만의 kill -9
 
 음성 대조: `--vsix <1.4.0 vsix>`로 돌리면 D의 수정 · 종료와 B가 매회 실패한다(대조군은 통과).
 
@@ -43,7 +45,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--playwright", required=True, help="playwright(-core) 패키지 디렉토리")
     ap.add_argument("--code", default=CODE)
-    ap.add_argument("--only", help="D · B · R")
+    ap.add_argument("--only", help="D · B · R · T")
     ap.add_argument("--reps", type=int, default=3, help="타이핑 시행 횟수")
     ap.add_argument("--vsix", help="설치해서 잴 vsix(없으면 개발 중인 확장)")
     ap.add_argument("--keep", help="스크린샷 · 로그를 남길 디렉토리")
@@ -74,7 +76,7 @@ def main() -> int:
         "security.workspace.trust.enabled": False, "workbench.startupEditor": "none", "update.mode": "none",
         "telemetry.telemetryLevel": "off", "extensions.autoUpdate": False, "workbench.tips.enabled": False,
         "window.restoreWindows": "all", "workbench.editor.enablePreview": False, "window.confirmSaveUntitledWorkspace": False,
-        "window.dialogStyle": "custom", "files.autoSave": "off",
+        "window.dialogStyle": "custom", "accessibility.signalOptions.volume": 0, "files.autoSave": "off",
     }), encoding="utf-8")
     if args.vsix:
         base = Path(args.code).resolve().parent

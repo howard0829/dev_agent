@@ -4,7 +4,7 @@
 무엇을 재나
     `python -m deepassist.main`을 자식 프로세스로 띄우고(실행 엔진도 진짜 — SDK `query()`와 번들 CLI),
     LLM만 이 프로세스 안의 가짜 Anthropic Messages API로 바꾼다. 가짜 LLM은 프롬프트의 각본 표식
-    `[[T tools=N chunks=K delay=S wait=W mode=... tool=read]]`대로(`wait` — 도구 호출마다 W초 뒤에 답한다) 위임 도구(기본 `mcp__deepassist__read`, `tool=write|edit|bash|glob|grep|web_search|web_fetch`)를 N번 부른 뒤 텍스트를
+    `[[T tools=N chunks=K delay=S wait=W long=L mode=... tool=read]]`대로(`wait` — 도구 호출마다 W초 뒤에 답한다 · `long` — 목록과 코드가 든 절 L개를 더한다 · `angle=1` — 백틱 없는 제네릭과 HTML을 더한다) 위임 도구(기본 `mcp__deepassist__read`, `tool=write|edit|bash|glob|grep|web_search|web_fetch`)를 N번 부른 뒤 텍스트를
     K조각으로 흘린다. 가짜 클라는 확장처럼 `tool_request`에 답하고 `sdk_transcript_append`에 확인응답한다.
 
     시나리오마다 다음을 판정한다(루트 CLAUDE.md "서버 코드 불변식"·ws/CLAUDE.md "사용자의 중단 조작").
@@ -181,6 +181,12 @@ class FakeLLM:
                     blk = {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex[:16]}", "name": name, "input": args}
                     return self._reply(body, [blk], "tool_use", 1, 0.0)
                 text = f"완료 {spec['id']} — 도구 {done_tools}회 확인. " + "본문 " * 40
+                if spec.get("angle"):
+                    text += "\n\n반환형은 vector<int> 이고 Map<String, List<Foo>> 를 쓴다. <T> 는 제네릭.\n#include <map>\n줄<br>바꿈 H<sub>2</sub>O <img src=x onerror=alert(1)>끝"
+                if spec.get("long"):
+                    text += "\n\n" + "\n\n".join(
+                        f"## 절 {i}\n\n- 항목 **{i}** `code_{i}` 긴 답변의 렌더와 스크롤을 재기 위한 본문.\n\n"
+                        f"```python\ndef f_{i}(x):\n    return x + {i}\n```" for i in range(int(spec["long"])))
                 return self._reply(body, [{"type": "text", "text": text}], "end_turn",
                                    int(spec["chunks"]), float(spec["delay"]))
 

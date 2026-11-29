@@ -84,7 +84,7 @@ body {
 
 .action-btn {
     background: var(--vscode-button-background);
-    color: var(--vscode-button-foreground);
+    color: var(--da-button-fg, var(--vscode-button-foreground));
     border: none;
     padding: 6px 12px;
     border-radius: 3px;
