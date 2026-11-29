@@ -191,7 +191,7 @@ test('C6 도구 실행기를 탭끼리 공유하면 한 탭의 끊김이 다른 
     assert.ok(resA.success && !/중단했습니다/.test(resA.output), `분리: 탭 A의 Bash는 끝까지 돈다 — ${JSON.stringify(resA.output).slice(0, 80)}`);
 });
 
-test('C7 도구 실행기를 공유하면 "변경 전" 기준이 섞인다 — 탭 B의 되돌리기가 탭 A의 수정까지 지운다', async () => {
+test('C7 도구 실행기를 공유하면 턴의 묶음이 섞인다 — 탭 B의 카드에 탭 A의 수정이 실린다(분리하면 섞이지 않는다, ADR-0019)', async () => {
     const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'dp-tabs-ws-'));
     const f = path.join(ws, 'a.txt');
     const write = (ex, id, content) => ex.execute({ id, tool_name: 'Write', arguments: { file_path: f, content } });
@@ -200,20 +200,20 @@ test('C7 도구 실행기를 공유하면 "변경 전" 기준이 섞인다 — �
     const shared = new execMod.ToolExecutor(ws);
     assert.ok((await write(shared, 'A', 'v1 (탭 A)\n')).success);
     assert.ok((await write(shared, 'B', 'v2 (탭 B)\n')).success);
-    assert.strictEqual(shared.getBeforeContent(f), 'v0\n', '공유: 탭 B의 카드가 보는 "변경 전"이 탭 A의 수정 이전이다');
-    assert.deepStrictEqual(await shared.revertFile(f), { ok: true });
+    const mixed = shared.takeTurnChanges(false);
+    assert.deepStrictEqual(await shared.revertChange(mixed.set, f), { ok: true });
     assert.strictEqual(fs.readFileSync(f, 'utf8'), 'v0\n', '공유: B만 되돌렸는데 A의 수정도 사라졌다');
 
     fs.writeFileSync(f, 'v0\n');
     const exA = new execMod.ToolExecutor(ws), exB = new execMod.ToolExecutor(ws);
     assert.ok((await write(exA, 'A', 'v1 (탭 A)\n')).success);
     assert.ok((await write(exB, 'B', 'v2 (탭 B)\n')).success);
-    assert.strictEqual(exB.getBeforeContent(f), 'v1 (탭 A)\n', '분리: 탭 B의 "변경 전"은 탭 A가 고친 뒤의 내용이다');
-    assert.deepStrictEqual(await exB.revertFile(f), { ok: true });
+    const a = exA.takeTurnChanges(false), b = exB.takeTurnChanges(false);
+    assert.deepStrictEqual(await exA.revertChange(a.set, f), { ok: false, conflict: 'changed' }, '반대 순서(A를 먼저)는 B의 수정을 묻지 않고 덮지 않는다');
+    assert.deepStrictEqual(await exB.revertChange(b.set, f), { ok: true });
     assert.strictEqual(fs.readFileSync(f, 'utf8'), 'v1 (탭 A)\n', '분리: B를 되돌려도 A의 수정은 남는다');
-    await exA.revertFile(f);
+    assert.deepStrictEqual(await exA.revertChange(a.set, f), { ok: true });
     assert.strictEqual(fs.readFileSync(f, 'utf8'), 'v0\n');
-    console.log('    [정보] 반대 순서(A를 먼저 되돌림)는 B의 수정을 덮는다 — 되돌리기 취소로 복구된다. 잠금은 두지 않는다(결정).');
 });
 
 /**

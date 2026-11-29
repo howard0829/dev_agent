@@ -106,11 +106,13 @@ const OUT_OF_BAND_TYPES = new Set([
     'tab_info',         // 탭 키 · 상한 안내
     'tab_notice',       // 상한에 걸려 새 탭을 열지 않았다는 안내(입력창 위 한 줄, 대화에 남기지 않는다)
     'history_list', 'history_result', 'history_changed', 'history_show',   // 기록 패널
+    'change_sets',      // 되돌릴 수 있는 변경 묶음의 목록 — 지금 값을 ready 때마다 보낸다(ADR-0019)
 ]);
 /** 타임라인에 남는 렌더를 만드는 메시지. */
 const TIMELINE_TYPES = new Set([
     'agent_text', 'tool_call_start', 'tool_call_update', 'finding_added', 'error',
     'agent_complete', 'modified_file_diff', 'modified_file_reverted', 'modified_file_unreverted',
+    'turn_changes',     // 그 턴이 고친 파일의 묶음 — 턴을 닫는 통지 앞에 온다. 카드가 이 id로 되돌린다(ADR-0019)
     'steer_status',     // 추가 지시 칩의 상태 — 재생이 칩에 다시 적용한다(mid-turn-steering.html §08)
     'steer_settled',    // 종결된 칩을 그 뒤에 어떻게 처리했나(다시 보냄 · 다음 메시지로 보냄 · 보내지 않음) — §15 개정 4
 ]);
@@ -156,10 +158,10 @@ export class TranscriptBuffer {
     private turnSeq = 0;
     private truncated = false;
     /**
-     * 직전 `agent_complete`(또는 reset) 이후의 `modified_file_diff` 항목. 키는 파일 경로.
+     * 직전 `agent_complete` · 끊김(또는 reset) 이후의 `modified_file_diff` 항목. 키는 파일 경로.
      *
-     * ⚠ 구간의 기준이 "이 턴"이 아니라 "직전 agent_complete 이후"다. webview는 끊긴 턴에서
-     *   `pendingDiffs`를 비우지 않으므로, 기준을 턴으로 잡으면 live와 리플레이의 화면이 갈린다.
+     * ⚠ webview가 `pendingDiffs`를 비우는 때와 같아야 한다 — `agent_complete`와 끊김(`markTurnInterrupted`, v1.4.1 — 끊긴 턴도
+     *   그 자리에서 수정 파일 카드를 그린다). 새 세션(`session_init`)이 표식 없이 닫은 턴에서는 webview도 비우지 않는다.
      */
     private diffWindow = new Map<string, MsgEntry>();
     /** 분류표에 없어 기록하지 못한 메시지 종류 — 종류마다 한 번만 알린다. */
@@ -231,7 +233,7 @@ export class TranscriptBuffer {
      *
      * 저장 시점에 열려 있던 턴은 **중단된 턴으로 닫는다**. 그 턴을 돌리던 서버 세션은 VSCode와
      * 함께 끝났다 — 열린 채로 두면 다시 연 탭이 영원히 실행 중으로 남는다(live의 끊김과 같은 처리).
-     * diff 누적 구간은 마지막 `agent_complete` 뒤의 diff로 다시 세운다 — webview가 재생하며
+     * diff 누적 구간은 마지막 `agent_complete` · 끊김 뒤의 diff로 다시 세운다 — webview가 재생하며
      * `pendingDiffs`를 세우는 규칙과 같아야 다음 턴의 수정 파일 카드가 갈리지 않는다.
      * @returns 되살렸는가(형식이 맞지 않으면 아무것도 바꾸지 않는다)
      */
@@ -248,6 +250,7 @@ export class TranscriptBuffer {
         }
         const diffs = new Map<string, MsgEntry>();
         for (const e of closed) {
+            if (e.kind === 'turn_interrupted') diffs.clear();
             if (e.kind !== 'msg') continue;
             if (e.type === 'agent_complete') diffs.clear();
             else if (e.type === 'modified_file_diff' && e.payload?.file_path) diffs.set(String(e.payload.file_path), e);
@@ -650,6 +653,7 @@ export class TranscriptBuffer {
         this.open.entries.push({
             kind: 'turn_interrupted', turn: this.open.id, at: this.now(), reason,
         });
+        this.diffWindow.clear();
         this.closeTurn();
     }
 

@@ -588,6 +588,7 @@ export class SessionManager implements SessionEvents, TabRequests, PanelHost {
     }
 
     private loadScreen(s: ChatSession, screen: unknown, title?: string): void {
+        s.clearChanges();
         try {
             s.chatController.replaceScreen(screen, SWITCHED_INTERRUPTED_REASON);
         } catch (e: any) {

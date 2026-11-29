@@ -35,6 +35,7 @@ import { CONVERSATION_LIST_ENABLED, MULTI_TAB_ENABLED, chatSessionCap } from './
 import { SessionManager } from './session/session-manager';
 import { OpenTabs } from './session/open-tabs';
 import { hasChatTab } from './util/editor-target';
+import { registerChangeDocs } from './util/change-docs';
 
 /**
  * 보존 기본값(multi-session-tabs.html M14) — 기록에서 다시 여는 기능의 전제다. 다중 탭이 켜져 있으면 보존 30일 · 새로고침(새 대화)은
@@ -263,6 +264,7 @@ export async function activate(context: vscode.ExtensionContext) {
             return;
         }
         chatController.setSwitching(true);
+        session.clearChanges();
         await session.screenPersister.flush();
         await transcriptSync.waitForCommit(3000);
         if (picked.fresh) {
@@ -302,6 +304,7 @@ export async function activate(context: vscode.ExtensionContext) {
             { webviewOptions: { retainContextWhenHidden: true } },
         ),
         vscode.window.registerWebviewPanelSerializer(ChatPanelProvider.viewType, chatPanelProvider),
+        registerChangeDocs(),
         vscode.window.tabGroups.onDidChangeTabs(() => manager.reconcileOrphans()),
     );
 

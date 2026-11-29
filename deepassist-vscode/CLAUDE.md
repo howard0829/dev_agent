@@ -27,6 +27,25 @@
 - 되돌리기는 `user_reject_change{files, reason}`, 취소는 `user_unreject_change{files}`(v1.2.7~)다. 서버가 연결 단위로 모아 **다음 턴**에 모델에게 전하고(`Session.note_change_feedback` ·
   `prompts.change_feedback_note`) 아직 전하지 않은 반대 동작과는 상쇄한다. ⚠ **둘 다 보낸다.** 취소를 빠뜨리면 모델이 사실과 다른 피드백을 받는다(`tests/test_change_feedback.py`).
 
+- ⚠ 되돌리기 · 취소는 **다음 사용자 메시지까지 확장도 들고 있다가** 다시 이어지면 다시 보낸다(`ChatSession.resendFeedback`, v1.4.1) — 서버는 연결 단위로만 들어 끊기면 사라진다.
+  복원이 끝난 뒤 · 자동 이어가기 **앞**이다. 같은 파일의 다른 턴이 아직 되돌려져 있으면 취소를 보내지 않는다(서버는 경로로만 세어 상쇄한다).
+
+### ⚠ 불변식: 수정 파일 — 자동으로 열지 않고, 턴 단위로 되돌리고, 바뀌었으면 묻는다 (ADR-0019 · v1.4.1)
+
+- ⚠ **에이전트가 고친 파일을 자동으로 열지 않는다.** 채팅 탭이 닫혀 있으면 사용자의 타이핑이 **에이전트의 파일에 들어갔고**(3/3회, 112자 전부), 열려 있으면 `preserveFocus`를 줘도
+  편집기가 가려지며 유실됐다(4/4회). VSCode에 "뒤에서 열기" 옵션은 없다. 파일을 여는 길은 카드의 "열기" · "VSCode Diff"다.
+- ⚠ **턴이 끝났다고 `focus()`하지 않는다** — `mayTakeFocus()`(webview)가 사용자가 이 채팅에 있을 때만 준다. 무조건 주던 종전에는 편집기 · 옆 채팅의 글자가 이 입력창으로 왔다.
+- 되돌리기의 단위는 **턴의 묶음**(`executor/turn-changes.ts` `TurnChanges`, 세션마다 하나)이다. 확장이 턴을 닫는 통지(`agent_complete` · 끊김 · 잃은 턴) **앞에** `turn_changes{set, files}`를
+  보내고 카드가 `set`으로 되돌린다. ⚠ 순서를 뒤집으면 카드에 `set`이 없어 버튼이 비활성이 된다.
+- ⚠ **지금 파일이 그 턴 직후와 다르면 묻는다**(`ToolExecutor.revertChange` → `conflict`). 대조 없이 쓰는 경로를 만들지 말 것 — 앞 턴 · 사용자 · 이전 대화 · 다른 탭의 수정을 지웠다.
+  비교는 **바이트**다. `before`의 `null`(파일이 없었다)과 빈 바이트(빈 파일)를 섞으면 빈 파일을 지운다.
+- 🔄 · 기록에서 열기는 `clearChanges()`로 묶음을 버린다. 다시 로드한 창에는 묶음이 없다 — `change_sets{alive}`가 리플레이 **앞에** 가고 없는 묶음의 카드는 비활성이다.
+- 끊긴 턴도 `markTurnInterrupted`가 카드를 그리고 `pendingDiffs` · `pendingChanges`를 비운다. ⚠ 버퍼의 diff 구간(`diffWindow`)도 끊김에서 끝난다 — 한쪽만 바꾸면 다시 연 탭이 갈린다.
+- 비교 화면의 내용은 `util/change-docs.ts`의 읽기 전용 문서다. `untitled:`로 만들지 말 것(저장하지 않은 탭이 남는다).
+- `fileColumn()`은 모든 그룹에 채팅이 있으면 **새 그룹**이다(종전의 "둘째 그룹"은 나란히 놓은 채팅을 덮었다).
+- ⚠ `GetDiagnostics`를 모델에 노출하려면 먼저 문서를 열게 할 것 — 언어 서버가 아는 문서의 진단만 읽어, 자동 열기가 없는 지금은 방금 고친 파일이 "진단 없음"이 된다.
+- 고정 `test/turn-changes.test.js` · `chat-file-cards.test.js` · `editor-target.test.js` · 실측 `tools/harness/vscode_editing_e2e.py`.
+
 ## A. 채팅 화면 (`providers/` · `webview/chat/`)
 
 ### ⚠ 불변식: 채팅 표면은 세션마다 하나, 대화의 사본은 버퍼 (`providers/`)
@@ -56,7 +75,7 @@
 **버퍼**
 - ⚠ **기록을 위해 live 메시지를 고치지 않는다.** `postMessage`는 받은 그대로 보낸다(수신 시각을 얹었다가 열어 둔 탭의 카운트다운이 확장 시계를 따랐다).
 - ⚠ **채팅으로 가는 메시지 종류를 새로 만들면 `transcript-buffer.ts`의 분류표에 올린다.** 안 올리면 다시 연 탭에서만 안 보인다. 타임라인에 남는지·라이브 패널만 갱신하는지·스냅샷이 보내는지를 정한다.
-- ⚠ **버퍼의 병합 규칙은 webview의 렌더 규칙을 따른다**(델타 병합 `block_id` · diff 중복 제거 `pendingDiffs`). 한쪽만 고치면 화면이 갈린다.
+- ⚠ **버퍼의 병합 규칙은 webview의 렌더 규칙을 따른다**(델타 병합 `block_id` · diff 중복 제거 `pendingDiffs` — 비우는 때는 `agent_complete`와 끊김). 한쪽만 고치면 화면이 갈린다.
 - ⚠ **webview로 시각이 아니라 나이(`age`, ms)를 보낸다**(확장 호스트와 webview는 다른 머신일 수 있다: Remote-SSH·WSL). `at`은 시각을 포착하는 곳
   (`ProgressTracker.start`·`onToolCall`·`AgentsTracker.onActivity`·`TurnStatus.start`)에만 넘긴다.
 - 버퍼를 디스크에 쓰는 경로는 **`ScreenPersister` 하나**다(`screen.json`=끝난 턴 · `screen-open.json`=열린 턴). 활성 대화는 서버가 동기화를 알릴 때만 생기므로, 동기화가 꺼져 있으면

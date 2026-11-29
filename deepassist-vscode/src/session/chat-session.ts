@@ -18,12 +18,13 @@
  */
 
 import * as vscode from 'vscode';
+import * as fs from 'fs';
 import * as path from 'path';
 import { WSClient, ConnectionInfo } from '../connection/ws-client';
 import { ChatController, TurnCounter } from '../providers/chat-controller';
 import { PromptHistory } from '../providers/prompt-history';
 import { GtasStatusBar, StatusBarSlot } from '../providers/status-bar';
-import { ToolExecutor } from '../executor/tool-executor';
+import { ToolExecutor, type ChangeConflict } from '../executor/tool-executor';
 import { SkillsState, UserSkillsView } from '../skills/skill-sync';
 import { skillsDir } from '../skills/skill-commands';
 import { EffectiveSettings } from '../util/effective-settings';
@@ -32,7 +33,8 @@ import { capToolResult, TOOL_RESULT_MAX_BYTES } from '../util/tool-result-cap';
 import { parseImageSupport, visionAllowed, type ImageSupport } from '../util/image-sniff';
 import { savePastedImage } from '../util/pasted-images';
 import { buildWorkspaceMetadata } from '../util/workspace-metadata';
-import { openEditedFile, showFile, showDiff, focusFileColumn } from '../util/editor-target';
+import { showFile, showDiff, focusFileColumn } from '../util/editor-target';
+import { changeDocUri } from '../util/change-docs';
 import { LEASE_RENEW_MS, SdkTranscriptStore } from '../transcript/sdk-transcript-store';
 import {
     RESTART_INTERRUPTED_REASON, RefreshPolicy, SdkTranscriptSync, TranscriptSettings, conversationTitle,
@@ -151,7 +153,7 @@ export class ChatSession {
         wsClient.onReconnectHalted(() => this.events.reconnectHalted(this));
         this.slot = env.statusBar.slot(this.key);
         const workspace = env.workspace;
-        this.toolExecutor = new ToolExecutor(workspace);
+        this.toolExecutor = new ToolExecutor(workspace, () => this.sendChangeSets());
 
         const transcriptSync = new SdkTranscriptSync({
             store: env.store,
@@ -160,6 +162,7 @@ export class ChatSession {
             postToChat: (m) => this.chatController.postMessage(m as any),
             setRestoring: (on) => {
                 this.chatController.setRestoring(on);
+                if (!on) this.resendFeedback();
                 this.events.restoringChanged(this, on);
             },
             offerContinue: (offer) => this.chatController.setContinueOffer(offer),
@@ -184,8 +187,8 @@ export class ChatSession {
 
         const chatController = new ChatController(
             wsClient,
-            () => this.setRunning('실행 중'),
-            (action, filepath, extra) => handleModifiedFileAction(action, filepath, workspace, this.toolExecutor, wsClient, chatController, extra),
+            () => { this.feedback = []; this.setRunning('실행 중'); },
+            (action, filepath, extra) => this.modifiedFileAction(action, filepath, extra),
             () => this.refresh(),
             () => this.events.openSettings(),
             () => this.events.needSurface(this),
@@ -204,6 +207,7 @@ export class ChatSession {
         };
         chatController.setTurnCounter(counter);
         chatController.setPromptHistory(env.promptHistory);
+        chatController.setChangeSets(() => this.toolExecutor.changes.alive());
         this.setupImageAttach();
         chatController.onShowConversations(() => this.events.showConversations());
         chatController.onBeforeReset((screen) => {
@@ -399,6 +403,7 @@ export class ChatSession {
     private refresh(): void {
         this.log('새로고침 — UI 초기화 + 서버 세션 리셋 + 재연결');
         this.setTitle('');
+        this.clearChanges();
         this.refreshing = true;
         void (async () => {
             try {
@@ -413,6 +418,33 @@ export class ChatSession {
                 this.refreshing = false;
             }
         })();
+    }
+
+    /** 화면이 다른 대화로 바뀐다(새 대화 · 기록에서 열기) — 앞 대화의 변경 묶음을 버린다. 되돌릴 카드가 화면에 없다. */
+    clearChanges(): void {
+        this.toolExecutor.changes.clear();
+        this.feedback = [];
+        this.sendChangeSets();
+    }
+
+    private sendChangeSets(): void {
+        this.chatController.sendOutOfBand({ type: 'change_sets' as any, payload: { alive: this.toolExecutor.changes.alive() } });
+    }
+
+    /**
+     * 열린 턴이 고친 파일의 묶음을 채팅에 보낸다(`turn_changes`) — 카드가 이 id로 되돌린다. ⚠ 턴을 닫는 통지(`agent_complete` · 끊김 · 잃은 턴)
+     * **앞에** 보낸다(webview가 카드를 그릴 때 쥐고 있어야 하고, 버퍼가 그 턴의 항목으로 적어야 다시 연 탭도 같다). 열린 턴이 없으면 닫지 않고
+     * 둔다 — 턴이 끝난 뒤 늦게 끝난 쓰기는 다음 턴의 카드에 실린다(서버의 지각 결과 흡수와 같다).
+     * `withDiffs` — 서버가 diff를 보내지 못하는 끝(끊김 · 잃은 턴)에서는 전부 싣는다.
+     */
+    private postTurnChanges(withDiffs: boolean): void {
+        if (this.chatController.openTurnId() === null) return;
+        try {
+            const changes = this.toolExecutor.takeTurnChanges(withDiffs);
+            if (changes) this.chatController.postMessage({ type: 'turn_changes' as any, payload: changes });
+        } catch (e: any) {
+            this.log(`수정 파일 묶음을 만들지 못했다(턴 종료는 계속): ${e?.stack || e}`);
+        }
     }
 
     /** 확장 종료 — 복원 대기 중단 → 화면 저장 → 잠금 해제(Phase 3). 관리자가 모든 세션을 병렬로 부른다. */
@@ -438,6 +470,105 @@ export class ChatSession {
         this.wsClient.dispose();
         try { this.skillsState.dispose(); } catch { }
         this.slot.dispose();
+    }
+
+    /** 확인 창이 떠 있는 되돌리기 — 같은 카드를 두 번 눌러 창이 겹치지 않게. */
+    private readonly pendingReverts: Set<string> = new Set();
+
+    /**
+     * 수정 파일 카드의 버튼. `open` 파일 열기 · `vscode_diff` 그 턴의 변경 전과 지금 파일의 비교 · `revert`/`unrevert` 되돌리기와 그 취소(ADR-0019).
+     *
+     * 되돌리기는 **그 턴의 변경**이 대상이다. 지금 파일이 그 턴 직후와 다르면 실행기가 `conflict`를 돌려주고 여기서 묻는다(차이 보기 · 강행 · 취소).
+     * 서버에는 되돌리기 · 취소를 **둘 다** 알린다(연결 단위로 모아 다음 턴에 모델에게 전한다) — 취소를 빠뜨리면 모델이 사실과 다른 피드백을 받는다
+     * (v1.2.6까지 그랬다). 다만 같은 파일의 다른 턴이 아직 되돌려져 있으면 취소를 보내지 않는다 — 서버는 경로로만 세어 둘을 상쇄한다.
+     */
+    private async modifiedFileAction(action: string, filepath: string, extra?: { set?: string | null; reason?: string | null }): Promise<void> {
+        const absPath = path.resolve(this.env.workspace, filepath);
+        const set = extra?.set || '';
+        try {
+            if (action === 'revert' || action === 'unrevert') {
+                const key = `${set}|${absPath}`;
+                if (this.pendingReverts.has(key)) return;
+                this.pendingReverts.add(key);
+                try {
+                    await this.revertOrRestore(action === 'unrevert', set, absPath, extra?.reason ?? null);
+                } finally {
+                    this.pendingReverts.delete(key);
+                }
+                return;
+            }
+            const change = this.toolExecutor.changes.get(set, absPath);
+            if (action === 'vscode_diff' && change) {
+                const before = changeDocUri(absPath, this.toolExecutor._textOf(change.before));
+                const exists = fs.existsSync(absPath);
+                const now = exists ? vscode.Uri.file(absPath) : changeDocUri(absPath, '');
+                await showDiff(before, now, `${path.basename(absPath)} (이 턴 전 ↔ ${exists ? '지금' : '지금 — 파일 없음'})`);
+                return;
+            }
+            if (action === 'diff') {
+                try {
+                    await focusFileColumn();
+                    await vscode.commands.executeCommand('git.openChange', vscode.Uri.file(absPath));
+                    return;
+                } catch (_) {
+                }
+            }
+            await showFile(vscode.Uri.file(absPath), { preview: false });
+        } catch (e: any) {
+            vscode.window.showErrorMessage(`파일 열기 실패: ${e.message}`);
+        }
+    }
+
+    /**
+     * 서버에 알린 되돌리기 · 취소 가운데 **아직 모델에게 전해지지 않은 것**(마지막 사용자 메시지 뒤의 것). 서버는 연결 단위로 들고 있다가
+     * 다음 턴에 전하므로, 그 전에 끊기면 사라진다 — 끊긴 동안 되돌린 것도 마찬가지다. 다시 이어지면 순서대로 다시 보낸다.
+     */
+    private feedback: { type: 'user_reject_change' | 'user_unreject_change'; payload: Record<string, any> }[] = [];
+
+    private sendFeedback(type: 'user_reject_change' | 'user_unreject_change', payload: Record<string, any>): void {
+        this.feedback.push({ type, payload });
+        this.wsClient.send(type, '', payload);
+    }
+
+    /** 새 연결이 대화를 이어받았다 — ⚠ 복원이 끝난 뒤, 자동 이어가기보다 먼저 부른다. */
+    private resendFeedback(): void {
+        for (const f of this.feedback) this.wsClient.send(f.type, '', f.payload);
+    }
+
+    private async revertOrRestore(undoing: boolean, set: string, absPath: string, reason: string | null): Promise<void> {
+        const name = path.basename(absPath);
+        const label = undoing ? '되돌리기 취소' : '되돌리기';
+        const run = (force: boolean) => undoing
+            ? this.toolExecutor.restoreChange(set, absPath, force) : this.toolExecutor.revertChange(set, absPath, force);
+        let res = await run(false);
+        if (res.conflict) {
+            const force = undoing ? '그래도 다시 적용' : '그래도 되돌리기';
+            const choice = await vscode.window.showWarningMessage(
+                conflictText(name, res.conflict, undoing), { modal: true }, '차이 보기', force);
+            if (choice === '차이 보기') {
+                const change = this.toolExecutor.changes.get(set, absPath);
+                const target = undoing ? change?.undo : change?.before;
+                const now = fs.existsSync(absPath) ? vscode.Uri.file(absPath) : changeDocUri(absPath, '');
+                await showDiff(now, changeDocUri(absPath, this.toolExecutor._textOf(target)),
+                    `${name} (지금 ↔ ${undoing ? '다시 적용한 뒤' : '되돌린 뒤'})`);
+                return;
+            }
+            if (choice !== force) return;
+            res = await run(true);
+        }
+        if (!res.ok) {
+            vscode.window.showErrorMessage(`${label} 실패: ${res.error || '원인 불명'}`);
+            return;
+        }
+        if (!undoing) {
+            this.sendFeedback('user_reject_change', { files: [absPath], reason, timestamp: Date.now() / 1000 });
+        } else if (!this.toolExecutor.changes.revertedElsewhere(set, absPath)) {
+            this.sendFeedback('user_unreject_change', { files: [absPath], timestamp: Date.now() / 1000 });
+        }
+        this.chatController.postMessage({
+            type: (undoing ? 'modified_file_unreverted' : 'modified_file_reverted') as any,
+            payload: { path: absPath, set },
+        });
     }
 
     // ── 이미지 첨부(붙여넣기 · 📎 · 드롭) — docs/design/image-input.html 2·3단계 ──
@@ -519,12 +650,6 @@ export class ChatSession {
                     + `${Buffer.byteLength(String((result as any)?.output ?? ''), 'utf-8')}바이트 → ${TOOL_RESULT_MAX_BYTES}바이트`);
             }
             wsClient.send('tool_result', requestId, capped);
-            if (['Write', 'Edit'].includes(msg.payload.tool_name) && msg.payload.arguments?.file_path) {
-                try {
-                    const uri = vscode.Uri.file(path.resolve(workspace, msg.payload.arguments.file_path));
-                    await openEditedFile(uri);
-                } catch (_) { }
-            }
         });
 
         wsClient.on('tool_cancel', (msg) => {
@@ -571,6 +696,7 @@ export class ChatSession {
             this.safeTranscript('onTurnCompleted', () => transcriptSync.onTurnCompleted());
         };
         const onTurnEnded = (): void => {
+            this.postTurnChanges(true);
             endTurnState();
             this.events.turnEnded(this);
         };
@@ -578,6 +704,7 @@ export class ChatSession {
         wsClient.setTurnProbe(() => chatController.openTurnId());
         wsClient.onServerTurnState(({ turn, running }) => chatController.noteServerTurnState(turn, running));
         wsClient.on('agent_complete', (msg) => {
+            this.postTurnChanges(false);
             endTurnState();
             chatController.postMessage(msg);
             this.events.turnEnded(this);
@@ -586,6 +713,7 @@ export class ChatSession {
         wsClient.on('session_init', (msg) => {
             chatController.setApps(msg.payload.apps || []);
             this.safeTranscript('onSessionInit', () => transcriptSync.onSessionInit(msg.payload));
+            if (!transcriptSync.isRestoring()) this.resendFeedback();
             chatController.postMessage(msg);
             const cfg = msg.payload.config || {};
             const imageSupport = parseImageSupport(cfg);
@@ -621,6 +749,7 @@ export class ChatSession {
             if (info.connected) this.connectRequested = true;
             this.safeTranscript('onConnection', () => this.transcriptSync.onConnection(info, this.isRunning()));
             this.slot.setConnected(info.connected);
+            if (!info.connected) this.postTurnChanges(true);
             this.chatController.notifyConnection(info);
             this.events.connectionChanged(this, info);
             this.skillsState.onConnection(info.connected);
@@ -650,109 +779,15 @@ export class ChatSession {
     }
 }
 
-/**
- * modified_files 카드의 액션 처리.
- * action: 'open' → 파일 열기, 'diff' → SCM Diff 뷰, 'vscode_diff' → git 무관 임시 비교,
- *         'revert' → 변경 전 콘텐츠로 되돌리고 서버에 `user_reject_change` 송신,
- *         'unrevert' → 되돌리기를 취소하고 서버에 `user_unreject_change` 송신.
- * 서버는 둘을 연결 단위로 모아 **다음 턴**에 모델에게 전한다(`Session.note_change_feedback` · `prompts.change_feedback_note`).
- * ⚠ 둘 다 보내야 한다 — 취소를 알리지 않으면 모델은 "사용자가 거부했다"는 사실과 다른 피드백을 받는다(v1.2.6까지 그랬다).
- * ⚠ "변경 전" 기준은 **그 세션의** 실행기가 든다 — 공유하면 탭 B의 되돌리기가 탭 A의 수정까지 지운다(multi-session-tabs §10 #5).
- */
-async function handleModifiedFileAction(
-    action: string,
-    filepath: string,
-    workspace: string,
-    toolExecutor?: ToolExecutor,
-    wsClient?: any,
-    chatController?: any,
-    extra?: { reason?: string | null },
-): Promise<void> {
-    try {
-        const absPath = path.isAbsolute(filepath)
-            ? filepath
-            : path.resolve(workspace, filepath);
-        const uri = vscode.Uri.file(absPath);
-        if (action === 'revert') {
-            if (!toolExecutor) {
-                vscode.window.showErrorMessage('되돌리기: ToolExecutor 미초기화');
-                return;
-            }
-            const res = await toolExecutor.revertFile(absPath);
-            if (!res.ok) {
-                vscode.window.showErrorMessage(`되돌리기 실패: ${res.error || '원인 불명'}`);
-                return;
-            }
-            if (wsClient && typeof wsClient.send === 'function') {
-                wsClient.send('user_reject_change', '', {
-                    files: [absPath],
-                    reason: extra?.reason ?? null,
-                    timestamp: Date.now() / 1000,
-                });
-            }
-            if (chatController && typeof chatController.postMessage === 'function') {
-                chatController.postMessage({
-                    type: 'modified_file_reverted' as any,
-                    payload: { path: absPath },
-                });
-            }
-            return;
-        }
-        if (action === 'unrevert') {
-            if (!toolExecutor) {
-                vscode.window.showErrorMessage('되돌리기 취소: ToolExecutor 미초기화');
-                return;
-            }
-            const res = await toolExecutor.unrevertFile(absPath);
-            if (!res.ok) {
-                vscode.window.showErrorMessage(`되돌리기 취소 실패: ${res.error || '원인 불명'}`);
-                return;
-            }
-            if (wsClient && typeof wsClient.send === 'function') {
-                wsClient.send('user_unreject_change', '', {
-                    files: [absPath],
-                    timestamp: Date.now() / 1000,
-                });
-            }
-            if (chatController && typeof chatController.postMessage === 'function') {
-                chatController.postMessage({
-                    type: 'modified_file_unreverted' as any,
-                    payload: { path: absPath },
-                });
-            }
-            return;
-        }
-        if (action === 'vscode_diff') {
-            const before = toolExecutor?.getBeforeContent(absPath);
-            if (before !== null && before !== undefined) {
-                try {
-                    const beforeUri = vscode.Uri.parse(`untitled:${absPath}.before`);
-                    const doc = await vscode.workspace.openTextDocument(beforeUri);
-                    const editor = await showFile(doc, { preview: true, preserveFocus: true });
-                    if (doc.getText() !== before) {
-                        await editor.edit((eb) => {
-                            eb.replace(new vscode.Range(0, 0, doc.lineCount, 0), before);
-                        });
-                    }
-                    const title = `${path.basename(absPath)} (변경 전 ↔ 변경 후)`;
-                    await showDiff(beforeUri, uri, title);
-                    return;
-                } catch (e: any) {
-                }
-            }
-            await showFile(uri, { preview: false });
-            return;
-        }
-        if (action === 'diff') {
-            try {
-                await focusFileColumn();
-                await vscode.commands.executeCommand('git.openChange', uri);
-                return;
-            } catch (_) {
-            }
-        }
-        await showFile(uri, { preview: false });
-    } catch (e: any) {
-        vscode.window.showErrorMessage(`파일 열기 실패: ${e.message}`);
+/** 되돌리기 · 되돌리기 취소를 그대로 하면 무엇을 잃는가 — 확인 창의 문구. */
+function conflictText(name: string, conflict: ChangeConflict, undoing: boolean): string {
+    const what = undoing ? '다시 적용하면' : '되돌리면';
+    switch (conflict) {
+        case 'dirty': return `"${name}"에 저장하지 않은 편집이 있습니다. ${what} 그 편집도 덮습니다.`;
+        case 'missing': return `"${name}" 파일이 지워져 있습니다. ${what} 다시 만듭니다.`;
+        case 'mixed': return `"${name}"은(는) 이 턴이 도는 동안 에이전트가 아닌 쪽에서도 바뀌었습니다. ${what} 그 변경도 함께 사라집니다.`;
+        default: return undoing
+            ? `"${name}"은(는) 되돌린 뒤 내용이 바뀌었습니다. 다시 적용하면 그 변경이 사라집니다.`
+            : `"${name}"은(는) 이 턴 뒤에 내용이 바뀌었습니다. 되돌리면 그 뒤의 변경(직접 고친 것 · 다른 턴 · 다른 탭)도 함께 사라집니다.`;
     }
 }

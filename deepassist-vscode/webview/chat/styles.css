@@ -1103,11 +1103,18 @@ body {
 }
 .modified-file-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     width: 100%;
 }
-.modified-file-row .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 파일 이름이 먼저다 — 좁으면 디렉토리부터 줄고, 그래도 모자라면 버튼이 **통째로** 아랫줄로 간다(경로 앞부분만 남아 무슨 파일인지 몰랐다, 2026-11-29).
+   아이콘과 경로는 언제나 한 줄이고(경로의 기준 폭이 크면 아이콘만 남는다) 버튼 글자는 꺾이지 않는다. */
+.modified-file-row .actions { margin-left: auto; flex: 0 0 auto; max-width: 100%; }
+.modified-file-row .action-btn { white-space: nowrap; }
+.modified-file-row .path { flex: 1 1 84px; width: 0; min-width: 0; display: flex; gap: 6px; overflow: hidden; white-space: nowrap; }
+.modified-file-row .path-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.modified-file-row .path-dir { flex: 1 1000 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: 0.65; }
 .modified-file-diff-area {
     margin-top: 4px;
     display: none;
@@ -1331,10 +1338,9 @@ body {
 }
 .modified-file-card.reverted {
     opacity: 0.6;
-    text-decoration: line-through;
 }
+.modified-file-card.reverted .path-name { text-decoration: line-through; }
 .modified-file-card.reverted .reverted-note {
-    text-decoration: none;
     margin-top: 4px;
     font-size: 0.8rem;
     font-style: italic;

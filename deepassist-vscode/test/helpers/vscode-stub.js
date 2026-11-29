@@ -14,6 +14,7 @@ class Uri {
     constructor(fsPath) { this.fsPath = fsPath; this.scheme = 'file'; }
     static file(p) { return new Uri(p); }
     static parse(s) { const u = new Uri(s); u.scheme = String(s).split(':')[0]; return u; }
+    static from(c) { const u = new Uri(c.path); u.scheme = c.scheme; u.query = c.query || ''; return u; }
     static joinPath(base, ...parts) { return new Uri(path.join(base.fsPath, ...parts)); }
     toString() { return this.fsPath; }
 }

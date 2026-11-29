@@ -55,6 +55,10 @@
      *  agent_complete 시 buildModifiedFiles가 이 데이터를 사용해 인라인 diff 렌더.
      *  같은 파일 다회 수정 시 마지막 diff만 보존. clearMessages가 비움. */
     let pendingDiffs = {};
+    /** 이 턴이 고친 파일의 묶음(`turn_changes{set, files}`) — 턴을 닫는 통지 앞에 온다. 카드를 그릴 때 쓰고 비운다(ADR-0019). */
+    let pendingChanges = null;
+    /** 아직 되돌릴 수 있는 묶음의 id. 확장이 ready 때 리플레이 **앞에** 보낸다 — 없는 묶음의 카드는 버튼이 비활성이다. */
+    let aliveSets = new Set();
     /** 진행 중인 approval card. request_id → DOM element.
      *  사용자 결정 전송 후 카드를 'resolved' 상태로 잠금. */
     let activeApprovalCards = {};
@@ -216,6 +220,14 @@
                 break;
             case 'modified_file_diff':
                 pendingDiffs[msg.payload.file_path] = msg.payload.diff;
+                break;
+            case 'turn_changes':
+                pendingChanges = msg.payload || null;
+                if (!replayMode && pendingChanges && pendingChanges.set) aliveSets.add(pendingChanges.set);
+                break;
+            case 'change_sets':
+                aliveSets = new Set((msg.payload && msg.payload.alive) || []);
+                chatMessages.querySelectorAll('.modified-file-card').forEach(refreshFileCard);
                 break;
             case 'modified_file_reverted':
                 handleModifiedFileReverted(msg.payload || {});
@@ -1011,7 +1023,8 @@
 
     /** 답변 말풍선 마감 — 최종 답변 세그먼트 · 도구 호출 접힘 · 수정 파일 카드. */
     function finishAgentBubble(payload) {
-        const el = document.getElementById('agent-current');
+        const hasChanges = !!(pendingChanges && pendingChanges.files && pendingChanges.files.length);
+        const el = document.getElementById('agent-current') || (hasChanges ? ensureAgentBubble() : null);
         if (!el) return;
         const response = (payload.response || '').trim();
         if (response) {
@@ -1030,12 +1043,7 @@
         if (toolCallBuffer.length > 0) {
             el.appendChild(buildToolCallExpander(toolCallBuffer));
         }
-        if (payload.modified_files && payload.modified_files.length > 0) {
-            const diffs = (payload.diffs && Object.keys(payload.diffs).length > 0)
-                ? payload.diffs
-                : pendingDiffs;
-            el.appendChild(buildModifiedFiles(payload.modified_files, diffs));
-        }
+        appendFileCards(el, payload.modified_files, payload.diffs);
     }
 
     /**
@@ -1062,12 +1070,26 @@
         });
         toolCallBuffer = [];
         pendingDiffs = {};
+        pendingChanges = null;
         guarded('agent_complete: 패널 닫기', () => {
             tracker.hide();
             agentsTracker.hide();
         });
         restoreIdleState();
-        if (!replayMode) $('prompt-input').focus();
+        if (!replayMode && mayTakeFocus()) $('prompt-input').focus();
+    }
+
+    /**
+     * 턴이 끝났을 때 입력창에 커서를 둬도 되는가 — **사용자가 이 채팅 안에 있을 때만**이다.
+     *
+     * 무조건 `focus()`하면 편집기 · 터미널 · 옆 채팅 탭에서 타이핑하던 사용자의 커서를 빼앗아, 그 뒤의 글자가 이 입력창에 들어갔다
+     * (v1.4.0까지, 2026-11-29 실제 VSCode 실측 — 나란히 놓은 두 채팅에서는 글이 다른 대화로 갔다). 이 채팅 안에서도 다른 입력란
+     * (기록 검색 · 이름 편집)을 쓰고 있으면 빼앗지 않는다.
+     */
+    function mayTakeFocus() {
+        if (!document.hasFocus()) return false;
+        const a = document.activeElement;
+        return !a || a === $('prompt-input') || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
     }
 
     /**
@@ -1098,6 +1120,9 @@
      *   `agent_complete`도 `tool_call_update`도 **영원히 오지 않는다.** 예전에는 여기서 아무것도
      *   하지 않아, 사용자 PC에서 이미 끝난 도구의 카드가 계속 돌고 진행 패널이 남았다 —
      *   "도구 호출을 완료했는데도 핑이 도는 아이콘"의 정체다(2026-08-27 사내 HCP 환경).
+     * 고친 파일은 이미 사용자 PC에서 바뀌었으므로 여기서도 수정 파일 카드를 그린다(v1.4.1). 예전에는 카드가 `agent_complete`에서만
+     * 그려져, 끊긴 턴이 무엇을 고쳤는지 보이지 않고 되돌릴 길도 없었다(2026-11-29 실측). 재료는 확장이 이 통지 앞에 보낸
+     * `turn_changes`이고, 없으면(창이 닫히며 중단된 턴의 재생) 받아 둔 diff다. 그린 뒤 비운다 — 버퍼의 diff 구간도 여기서 끊는다.
      * ⚠ 재연결의 `session_init`을 기다리지 말 것. 재연결이 몇 분 뒤일 수도, 영영 아닐 수도 있고
      *   그동안 입력창이 잠긴 채 남는다.
      */
@@ -1124,6 +1149,12 @@
             const cd = card.querySelector('.approval-countdown, .clarification-countdown');
             if (cd) cd.textContent = '⏹ 연결이 끊겨 무효';
         });
+        guarded('끊긴 턴의 수정 파일 카드', () => {
+            const changed = Object.keys(pendingDiffs).length > 0 || !!(pendingChanges && pendingChanges.files && pendingChanges.files.length);
+            if (changed) appendFileCards(ensureAgentBubble(), Object.keys(pendingDiffs), null);
+        });
+        pendingDiffs = {};
+        pendingChanges = null;
         const bubble = document.getElementById('agent-current');
         if (bubble) bubble.removeAttribute('id');
         closeOpenSteers('disconnected', true);
@@ -1324,27 +1355,77 @@
         return details;
     }
 
-    function buildModifiedFiles(files, diffs) {
+    /** 경로를 파일 이름과 디렉토리로 — 카드가 좁아도 **이름**이 남게 따로 그린다. */
+    function splitPath(p) {
+        const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
+        return i < 0 ? { name: p, dir: '' } : { name: p.slice(i + 1) || p, dir: p.slice(0, i) };
+    }
+
+    /**
+     * 이 턴의 수정 파일 카드를 붙인다 — `agent_complete`와 끊긴 턴이 함께 쓴다.
+     * 서버의 목록(`files` · `diffs`)에 확장의 묶음(`pendingChanges`)을 합친다: 파일은 합집합, diff는 묶음의 것(한 턴에 여러 번 고친
+     * 파일은 서버가 마지막 수정의 diff만 안다) → 서버의 것 → 받아 둔 것 순이다.
+     */
+    function appendFileCards(el, files, diffs) {
+        const changes = pendingChanges && Array.isArray(pendingChanges.files) ? pendingChanges.files : [];
+        const byPath = new Map(changes.map((f) => [f.path, f]));
+        const paths = Array.from(new Set([...(files || []), ...byPath.keys()]));
+        if (paths.length === 0) return;
+        const fromServer = diffs && Object.keys(diffs).length > 0 ? diffs : pendingDiffs;
+        el.appendChild(buildModifiedFiles(paths.map((path) => {
+            const f = byPath.get(path);
+            return {
+                path, diff: (f && f.diff) || fromServer[path] || pendingDiffs[path] || '',
+                set: f ? pendingChanges.set : '', revertable: !!f && f.revertable !== false,
+            };
+        })));
+    }
+
+    const NO_RECORD_HINT = '변경 전 내용이 남아 있지 않습니다(창을 다시 열었거나 오래된 변경입니다) — git 등으로 되돌리세요';
+
+    /** 카드 버튼의 활성 여부를 지금 상태(묶음이 살아 있는가 · 되돌렸는가)에 맞춘다. */
+    function refreshFileCard(card) {
+        const alive = !!card.dataset.set && aliveSets.has(card.dataset.set);
+        const reverted = card.classList.contains('reverted');
+        const revert = card.querySelector('.btn-revert');
+        const diff = card.querySelector('[data-action="vscode_diff"]');
+        if (revert) {
+            revert.dataset.action = reverted ? 'unrevert' : 'revert';
+            revert.textContent = reverted ? '되돌리기 취소' : '되돌리기';
+            revert.disabled = !alive || card.dataset.revertable !== '1';
+            revert.title = !alive ? NO_RECORD_HINT
+                : card.dataset.revertable !== '1' ? '변경 전 내용을 읽지 못한 파일이라 되돌릴 수 없습니다' : '';
+        }
+        if (diff) {
+            diff.disabled = !alive || reverted;
+            diff.title = alive ? '' : NO_RECORD_HINT;
+        }
+    }
+
+    function buildModifiedFiles(files) {
         const wrap = document.createElement('div');
         wrap.className = 'modified-files';
         wrap.innerHTML = `<div class="modified-files-title">📁 수정된 파일 (${files.length})</div>`;
-        files.forEach((path) => {
+        files.forEach(({ path, diff: diffText, set, revertable }) => {
             const card = document.createElement('div');
             card.className = 'modified-file-card';
-            const diffText = (diffs && diffs[path]) || '';
+            card.dataset.set = set;
+            card.dataset.revertable = revertable ? '1' : '0';
             const hasDiff = !!diffText;
+            const { name, dir } = splitPath(path);
             const row = document.createElement('div');
             row.className = 'modified-file-row';
             row.innerHTML = `
                 <span class="icon">${hasDiff ? '<span class="toggle-diff"></span>' : ''}📄</span>
-                <span class="path" title="${escapeHtml(path)}">${escapeHtml(path)}</span>
+                <span class="path" title="${escapeHtml(path)}"><span class="path-name">${escapeHtml(name)}</span><span class="path-dir">${escapeHtml(dir)}</span></span>
                 <div class="actions">
                     <button class="action-btn" data-action="open">열기</button>
-                    <button class="action-btn" data-action="vscode_diff" ${hasDiff ? '' : 'disabled'}>VSCode Diff</button>
-                    <button class="action-btn btn-revert" data-action="revert" ${hasDiff ? '' : 'disabled'}>되돌리기</button>
+                    <button class="action-btn" data-action="vscode_diff">VSCode Diff</button>
+                    <button class="action-btn btn-revert" data-action="revert">되돌리기</button>
                 </div>
             `;
             card.appendChild(row);
+            refreshFileCard(card);
 
             const diffArea = document.createElement('div');
             diffArea.className = 'modified-file-diff-area';
@@ -1363,12 +1444,7 @@
                 btn.addEventListener('click', (e) => {
                     e.stopPropagation();
                     if (btn.disabled) return;
-                    const action = btn.dataset.action;
-                    vscode.postMessage({
-                        type: 'modified_file_action',
-                        action,
-                        path,
-                    });
+                    vscode.postMessage({ type: 'modified_file_action', action: btn.dataset.action, path, set });
                 });
             });
             row.addEventListener('click', (e) => {
@@ -1376,7 +1452,7 @@
                 if (hasDiff) {
                     card.classList.toggle('expanded');
                 } else {
-                    vscode.postMessage({ type: 'modified_file_action', action: 'open', path });
+                    vscode.postMessage({ type: 'modified_file_action', action: 'open', path, set });
                 }
             });
             wrap.appendChild(card);
@@ -1707,55 +1783,41 @@
         }
     }
 
-    // 해당 path의 modified-file-card에 콜백 적용 (반복 토글 공용 헬퍼).
-    function _forEachCardByPath(targetPath, fn) {
-        if (!targetPath) return;
+    /**
+     * 되돌렸다 · 취소했다는 통지를 받은 카드들 — 같은 파일이어도 **그 턴의 카드만**이다(`set`). `set`이 없는 통지는 v1.4.0 이하의
+     * 화면 사본이 재생하는 것이라 종전처럼 경로로 찾는다.
+     */
+    function _forEachCard(payload, fn) {
+        if (!payload.path) return;
         document.querySelectorAll('.modified-file-card').forEach((card) => {
             const pathSpan = card.querySelector('.path');
-            if (!pathSpan) return;
-            const cardPath = (pathSpan.getAttribute('title') || pathSpan.textContent || '').trim();
-            if (cardPath !== targetPath) return;
+            if (!pathSpan || (pathSpan.getAttribute('title') || '') !== payload.path) return;
+            if (payload.set && card.dataset.set !== payload.set) return;
             fn(card);
         });
     }
 
-    // 되돌리기 후 카드 시각 갱신.
-    // 되돌리기 버튼을 "되돌리기 취소"(data-action=unrevert)로 토글 — 재적용 가능.
-    // VSCode Diff는 비활성(파일이 변경 전 상태라 비교 무의미).
+    /** 되돌린 카드 — 버튼이 "되돌리기 취소"가 되고 VSCode Diff는 잠긴다(파일이 변경 전 상태라 비교할 것이 없다). */
     function handleModifiedFileReverted(payload) {
-        _forEachCardByPath(payload.path, (card) => {
+        _forEachCard(payload, (card) => {
             card.classList.add('reverted');
-            const revertBtn = card.querySelector('.btn-revert');
-            if (revertBtn) {
-                revertBtn.dataset.action = 'unrevert';
-                revertBtn.textContent = '되돌리기 취소';
-                revertBtn.disabled = false;
-            }
-            const diffBtn = card.querySelector('[data-action="vscode_diff"]');
-            if (diffBtn) diffBtn.disabled = true;
             if (!card.querySelector('.reverted-note')) {
                 const note = document.createElement('div');
                 note.className = 'reverted-note';
                 note.textContent = '↩️ 되돌림';
                 card.appendChild(note);
             }
+            refreshFileCard(card);
         });
     }
 
-    // 되돌리기 취소(재적용) 후 카드 원상 복구 — 버튼을 다시 "되돌리기"로 토글.
+    /** 되돌리기를 취소한 카드 — 원래 모양으로. */
     function handleModifiedFileUnreverted(payload) {
-        _forEachCardByPath(payload.path, (card) => {
+        _forEachCard(payload, (card) => {
             card.classList.remove('reverted');
-            const revertBtn = card.querySelector('.btn-revert');
-            if (revertBtn) {
-                revertBtn.dataset.action = 'revert';
-                revertBtn.textContent = '되돌리기';
-                revertBtn.disabled = false;
-            }
-            const diffBtn = card.querySelector('[data-action="vscode_diff"]');
-            if (diffBtn) diffBtn.disabled = false;
             const note = card.querySelector('.reverted-note');
             if (note) note.remove();
+            refreshFileCard(card);
         });
     }
 
@@ -1814,6 +1876,7 @@
         chatMessages.innerHTML = '';
         toolCallBuffer = [];
         pendingDiffs = {};
+        pendingChanges = null;
         activeApprovalCards = {};
         activeClarificationCards = {};
         findingsBuffer = [];

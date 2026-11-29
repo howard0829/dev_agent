@@ -33,6 +33,7 @@ import {
     type DecodedFile,
 } from './text-encoding';
 import { sniffImage, type ImageSupport } from '../util/image-sniff';
+import { TurnChanges } from './turn-changes';
 
 /** 이미지 Read의 결과 필드(설계 D5) — 서버 `tools/delegated._image_block`이 읽는다. base64는 여기에만 싣는다. */
 export interface ImageResult {
@@ -63,22 +64,26 @@ export interface ToolResult {
     image?: ImageResult;
 }
 
-export class ToolExecutor {
-    /**
-     * 같은 세션 내 변경 전 콘텐츠 캐시. VSCode native diff 버튼이
-     * 클릭 시 untitled URI로 변경 전 콘텐츠를 띄우는 데 사용.
-     * 키=절대경로, 값=변경 직전 콘텐츠. 같은 파일이 여러 번 수정되면 *최초 변경 전*
-     * 상태를 보존(가장 보수적인 비교 시점). 단순 in-memory — 세션 종료 시 휘발.
-     * 디스크 기반 영속화는 USER_REJECT_CHANGE 프로토콜과 함께 도입 예정.
-     */
-    private _beforeContentCache: Map<string, string> = new Map();
+/** 카드에 실을 파일 하나. `diff`가 없으면 서버가 보낸 diff를 쓴다. */
+export interface TurnChangeFile {
+    path: string;
+    revertable: boolean;
+    diff?: string;
+}
 
-    /**
-     * 되돌리기 취소(재적용)용 변경 *후* 콘텐츠 캐시. revertFile이 디스크를 변경 전으로
-     * 덮어쓰기 직전, 현재(변경 후) 콘텐츠를 캡처해 보관. unrevertFile이 이 값으로 재적용.
-     * 메모리 only — 세션 종료 시 휘발. _beforeContentCache와 짝.
-     */
-    private _afterContentCache: Map<string, string> = new Map();
+/** 묻지 않고는 되돌릴 수 없는 이유 — 그 뒤 바뀜 · 저장하지 않은 편집 · 지워짐 · 턴 도중 다른 곳에서도 고침. */
+export type ChangeConflict = 'changed' | 'dirty' | 'missing' | 'mixed';
+export interface ChangeResult { ok: boolean; error?: string; conflict?: ChangeConflict }
+
+const NO_RECORD = '변경 전 내용이 남아 있지 않습니다(창을 다시 열었거나 오래된 변경입니다). git 등으로 되돌리세요.';
+
+function sameBytes(a: Buffer | null, b: Buffer | null): boolean {
+    return a === null || b === null ? a === b : a.equals(b);
+}
+
+export class ToolExecutor {
+    /** 턴마다 고친 파일의 전 · 후(되돌리기). 세션마다 하나다 — 탭끼리 공유하지 않는다(ADR-0017 · ADR-0019). */
+    readonly changes: TurnChanges;
     // collectGlobMatches가 walk 예산(시간/방문수) 초과로 부분 결과를 반환했는지 — globFiles가 표기.
     private _lastGlobTruncated = false;
 
@@ -98,7 +103,9 @@ export class ToolExecutor {
      */
     private static readonly ABORTABLE = new Set(['Bash', 'Glob', 'Grep', 'WebSearch', 'WebFetch']);
 
-    constructor(private workspace: string) {}
+    constructor(private workspace: string, onChangesEvicted?: () => void) {
+        this.changes = new TurnChanges(onChangesEvicted);
+    }
 
     /**
      * 서버의 이미지 입력 광고(`session_init.config.image_input`) — 연결 단위다. 광고가 없으면(null) Read는 종전대로
@@ -153,73 +160,113 @@ export class ToolExecutor {
         ]);
     }
 
-    /** 외부(extension)에서 VSCode native diff 표시 시 호출. cache miss → null. */
-    getBeforeContent(absPath: string): string | null {
-        return this._beforeContentCache.has(absPath)
-            ? this._beforeContentCache.get(absPath)!
-            : null;
+    /**
+     * 이 턴이 고친 파일의 묶음을 닫아 카드에 실을 모양으로 내준다. 고친 것이 없으면 null.
+     * `withDiffs`가 아니면 diff는 서버가 모르는 것(한 턴에 여러 번 고친 파일)만 싣는다 — 서버의 `agent_complete.diffs`와 중복하지 않게.
+     */
+    takeTurnChanges(withDiffs: boolean): { set: string; files: TurnChangeFile[] } | null {
+        const taken = this.changes.take();
+        if (!taken) return null;
+        const files = Array.from(taken.files, ([p, c]): TurnChangeFile => {
+            const f: TurnChangeFile = { path: p, revertable: c.before !== undefined };
+            if (withDiffs || c.edits > 1) {
+                f.diff = this._generateUnifiedDiff(c.before ? this._textOf(c.before) : '', this._textOf(c.after), p);
+            }
+            return f;
+        });
+        return { set: taken.set, files };
     }
 
-    private _captureBefore(absPath: string, content: string): void {
-        if (!this._beforeContentCache.has(absPath)) {
-            this._beforeContentCache.set(absPath, content);
+    /** 비교 화면에 쓸 글 — BOM은 보이지 않게 뗀다. */
+    _textOf(buf: Buffer | null | undefined): string {
+        return buf ? decodeFileBuffer(buf).text : '';
+    }
+
+    /** 열려 있고 저장하지 않은 문서. */
+    private _dirtyDoc(absPath: string): vscode.TextDocument | undefined {
+        const target = vscode.Uri.file(absPath).fsPath;
+        return vscode.workspace.textDocuments.find((d) => d.uri.fsPath === target && d.isDirty);
+    }
+
+    private async _diskBytes(absPath: string): Promise<Buffer | null> {
+        try {
+            return await fs.readFile(absPath);
+        } catch (e: any) {
+            if (e?.code === 'ENOENT') return null;
+            throw e;
         }
     }
 
     /**
-     * 변경 전 콘텐츠로 파일 되돌리기.
-     * cache miss 또는 쓰기 실패 시 false 반환.
-     * 되돌린 후 _beforeContentCache 항목은 유지(같은 세션의 후속 native diff 표시용).
+     * 이 턴의 변경을 되돌린다. 지금 파일이 그 턴 직후와 다르면 바꾸지 않고 `conflict`를 돌려준다 — 확장이 사용자에게 물은 뒤
+     * `force`로 다시 부른다. 강행해도 되돌리기 직전 내용(저장하지 않은 편집 포함)은 `undo`에 남아 취소할 수 있다.
      */
-    async revertFile(absPath: string): Promise<{ ok: boolean; error?: string }> {
-        const before = this._beforeContentCache.get(absPath);
-        if (before === undefined) {
-            return { ok: false, error: '되돌릴 변경 전 콘텐츠가 없습니다 (다른 세션에서 변경되었거나 캐시 누락).' };
-        }
-        let current = '';
+    async revertChange(set: string, absPath: string, force = false): Promise<ChangeResult> {
+        const c = this.changes.get(set, absPath);
+        if (!c) return { ok: false, error: NO_RECORD };
+        if (c.before === undefined) return { ok: false, error: '변경 전 내용을 읽지 못한 파일이라 되돌릴 수 없습니다.' };
         try {
-            const dec = decodeFileBuffer(await fs.readFile(absPath));
-            current = this._withBom(dec, dec.text);
-        } catch { current = ''; }
-        if (current !== before) {
-            this._afterContentCache.set(absPath, current);
-        }
-        try {
-            if (before === '') {
-                return await this._deleteFileSynced(absPath);
+            const current = await this._diskBytes(absPath);
+            const dirty = this._dirtyDoc(absPath);
+            if (c.reverted && !dirty && sameBytes(current, c.before)) return { ok: true };
+            if (!force) {
+                const conflict: ChangeConflict | undefined = dirty ? 'dirty'
+                    : current === null ? (c.before === null ? undefined : 'missing')
+                    : !current.equals(c.after) ? (sameBytes(current, c.before) ? undefined : 'changed')
+                    : c.mixed ? 'mixed' : undefined;
+                if (conflict) return { ok: false, conflict };
             }
-            const writeRes = await this._writeFileSynced(absPath, before);
-            if (!writeRes.ok) {
-                return { ok: false, error: writeRes.error };
-            }
+            const undo = dirty ? Buffer.from(dirty.getText(), 'utf-8') : current;
+            const res = await this._putBytes(absPath, c.before);
+            if (!res.ok) return res;
+            c.undo = !dirty && sameBytes(current, c.before) ? c.after : undo;
+            c.revertedTo = await this._diskBytes(absPath);
+            c.reverted = true;
             return { ok: true };
         } catch (e: any) {
-            return { ok: false, error: `되돌리기 실패: ${e?.message || e}` };
+            return { ok: false, error: e?.message || String(e) };
+        }
+    }
+
+    /** 되돌리기를 취소한다. 되돌린 뒤 파일이 바뀌었으면 `conflict`다. */
+    async restoreChange(set: string, absPath: string, force = false): Promise<ChangeResult> {
+        const c = this.changes.get(set, absPath);
+        if (!c) return { ok: false, error: NO_RECORD };
+        if (!c.reverted || c.undo === undefined) return { ok: false, error: '되돌린 적이 없는 변경입니다.' };
+        try {
+            const current = await this._diskBytes(absPath);
+            const dirty = this._dirtyDoc(absPath);
+            if (!force) {
+                if (dirty) return { ok: false, conflict: 'dirty' };
+                if (!sameBytes(current, c.revertedTo ?? null)) return { ok: false, conflict: current === null ? 'missing' : 'changed' };
+            }
+            const res = await this._putBytes(absPath, c.undo);
+            if (!res.ok) return res;
+            c.reverted = false;
+            return { ok: true };
+        } catch (e: any) {
+            return { ok: false, error: e?.message || String(e) };
         }
     }
 
     /**
-     * 되돌린 변경을 다시 적용(되돌리기 취소). revertFile이 캡처한 변경 후 콘텐츠로 복원.
-     * after 캐시는 유지 — revert↔unrevert 반복 토글이 같은 콘텐츠로 계속 동작.
-     * cache miss(되돌린 적 없거나 캐시 누락) 시 false.
+     * 파일을 이 바이트로 만든다(`null`이면 지운다). 열린 문서가 있으면 편집기 버퍼까지 맞추고(`_writeFileSynced`), 저장할 때
+     * 포매터 · 인코딩이 바이트를 바꿨으면 디스크에 원본 바이트를 다시 쓴다 — 되돌린 파일이 원본과 한 바이트라도 다르면 되돌린 것이 아니다.
      */
-    async unrevertFile(absPath: string): Promise<{ ok: boolean; error?: string }> {
-        const after = this._afterContentCache.get(absPath);
-        if (after === undefined) {
-            return { ok: false, error: '재적용할 변경 후 콘텐츠가 없습니다 (되돌린 적이 없거나 캐시 누락).' };
+    private async _putBytes(absPath: string, bytes: Buffer | null): Promise<{ ok: true } | { ok: false; error: string }> {
+        if (bytes === null) {
+            const r = await this._deleteFileSynced(absPath);
+            return r.ok ? { ok: true } : { ok: false, error: r.error || '파일을 지우지 못했습니다.' };
         }
-        try {
-            if (after === '') {
-                return await this._deleteFileSynced(absPath);
-            }
-            const writeRes = await this._writeFileSynced(absPath, after);
-            if (!writeRes.ok) {
-                return { ok: false, error: writeRes.error };
-            }
-            return { ok: true };
-        } catch (e: any) {
-            return { ok: false, error: `되돌리기 취소 실패: ${e?.message || e}` };
+        const target = vscode.Uri.file(absPath).fsPath;
+        if (vscode.workspace.textDocuments.some((d) => d.uri.fsPath === target)) {
+            const r = await this._writeFileSynced(absPath, this._textOf(bytes));
+            if (!r.ok) return r;
+            if (sameBytes(await this._diskBytes(absPath), bytes)) return { ok: true };
+        } else {
+            await fs.mkdir(path.dirname(absPath), { recursive: true });
         }
+        return this._writeFileRobust(absPath, bytes);
     }
 
     async execute(req: { tool_name: string; arguments: Record<string, any>; id?: string }): Promise<ToolResult> {
@@ -454,12 +501,13 @@ export class ToolExecutor {
             if (existing && !existing.editable) return this._encodingBlocked(fullPath, existing);
             if (existing) beforeContent = existing.text;
         }
-        this._captureBefore(fullPath, existing ? this._withBom(existing, beforeContent) : beforeContent);
-        const writeRes = await this._writeFileRobust(
-            fullPath, existing ? this._withBom(existing, content) : content);
+        const written = existing ? this._withBom(existing, content) : content;
+        const writeRes = await this._writeFileRobust(fullPath, written);
         if (!writeRes.ok) {
             return { output: writeRes.error, success: false };
         }
+        this.changes.note(fullPath, isNew ? null : existing ? Buffer.from(this._withBom(existing, beforeContent), 'utf-8') : undefined,
+            Buffer.from(written, 'utf-8'));
         const lineCount = (content.match(/\n/g) || []).length + (content && !content.endsWith('\n') ? 1 : 0);
         const diff = this._generateUnifiedDiff(beforeContent, content, fullPath);
         const sideEffects: NonNullable<ToolResult['side_effects']> = isNew
@@ -557,7 +605,7 @@ export class ToolExecutor {
 
     private async _writeFileRobust(
         fullPath: string,
-        content: string
+        content: string | Buffer
     ): Promise<{ ok: true } | { ok: false; error: string }> {
         const RETRYABLE = new Set(['EPERM', 'EBUSY', 'EACCES']);
         let lastErr: any = null;
@@ -588,7 +636,7 @@ export class ToolExecutor {
             const doc = await vscode.workspace.openTextDocument(uri);
             const edit = new vscode.WorkspaceEdit();
             const fullRange = new vscode.Range(0, 0, doc.lineCount, 0);
-            edit.replace(uri, fullRange, content);
+            edit.replace(uri, fullRange, typeof content === 'string' ? content : this._textOf(content));
             const applied = await vscode.workspace.applyEdit(edit);
             if (applied) {
                 await doc.save();
@@ -637,7 +685,6 @@ export class ToolExecutor {
         catch (e: any) { return { output: `❌ 파일을 찾을 수 없습니다: ${fullPath}`, success: false }; }
         if (!dec.editable) return this._encodingBlocked(fullPath, dec);
         const beforeContent = dec.text;
-        this._captureBefore(fullPath, this._withBom(dec, beforeContent));
 
         const fileEol = this._detectEol(beforeContent);
         const oldText = this._normalizeEol(rawOld, fileEol);
@@ -681,6 +728,7 @@ export class ToolExecutor {
         if (!writeRes.ok) {
             return { output: writeRes.error, success: false };
         }
+        this.changes.note(fullPath, Buffer.from(this._withBom(dec, beforeContent), 'utf-8'), Buffer.from(this._withBom(dec, content), 'utf-8'));
         const diff = this._generateUnifiedDiff(beforeContent, content, fullPath);
         const sideEffects: NonNullable<ToolResult['side_effects']> = { modified_files: [fullPath] };
         if (diff) sideEffects.diffs = { [fullPath]: diff };
@@ -962,7 +1010,6 @@ export class ToolExecutor {
         catch (e: any) { return { output: `❌ 파일을 찾을 수 없습니다: ${fullPath}`, success: false }; }
         if (!dec.editable) return this._encodingBlocked(fullPath, dec);
         const beforeContent = dec.text;
-        this._captureBefore(fullPath, this._withBom(dec, beforeContent));
 
         const fileEol = this._detectEol(beforeContent);
 
@@ -1040,6 +1087,7 @@ export class ToolExecutor {
         if (!writeRes.ok) {
             return { output: writeRes.error, success: false };
         }
+        this.changes.note(fullPath, Buffer.from(this._withBom(dec, beforeContent), 'utf-8'), Buffer.from(this._withBom(dec, simulated), 'utf-8'));
 
         const totalReplaced = validations.reduce((s, v) => s + v.replaced, 0);
         const diff = this._generateUnifiedDiff(beforeContent, simulated, fullPath);

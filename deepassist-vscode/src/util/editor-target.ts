@@ -71,6 +71,9 @@ export function hasChatTab(): boolean {
 /**
  * 파일을 열 컬럼.
  * `undefined` = 채팅 탭이 없다 → 호출부는 옵션을 얹지 않는다(= 종전 동작).
+ *
+ * ⚠ 모든 그룹에 채팅이 있으면(다중 탭 — 채팅을 나란히 놓은 배치) **새 그룹**(그룹 수 + 1)이다. 종전의 "둘째 그룹"은 그 그룹의 채팅을 덮었다
+ *   (v1.4.0, 2026-11-29 실측). `ViewColumn.Beside`도 쓰지 않는다 — 활성 그룹의 옆이 이미 있으면 그 그룹에 연다.
  */
 export function fileColumn(): vscode.ViewColumn | undefined {
     const chat = chatColumns();
@@ -84,9 +87,7 @@ export function fileColumn(): vscode.ViewColumn | undefined {
         .find((col) => !chat.includes(col));
     if (free !== undefined) return free;
 
-    return chat.includes(vscode.ViewColumn.One)
-        ? vscode.ViewColumn.Two
-        : vscode.ViewColumn.One;
+    return Math.min(vscode.window.tabGroups.all.length + 1, vscode.ViewColumn.Nine);
 }
 
 /**
@@ -103,22 +104,6 @@ export async function showFile(
         return vscode.window.showTextDocument(target, o);
     }
     return vscode.window.showTextDocument(target, o);
-}
-
-/**
- * 위임 도구(Write/Edit)가 고친 파일의 **자동 열기** 전용 진입점.
- *
- * ⚠ `preserveFocus`를 **채팅 탭이 열려 있을 때만** 건다. 자동 열기가 포커스를 뺏지 않아야 하는
- * 이유는 “파일이 채팅 옆 다른 그룹에 열리는데 커서까지 끌려간다”이므로, 채팅을 닫아 둔
- * 경우에는 해당하지 않는다. 무조건 걸면 **요청 범위 밖의 동작까지 바뀐다**(초판 구현이 실제로
- * 그랬다) — 채팅 탭이 없을 때는 옵션 객체까지 수정 전과 동일하게 유지한다.
- */
-export async function openEditedFile(uri: vscode.Uri): Promise<vscode.TextEditor> {
-    const viewColumn = fileColumn();
-    if (viewColumn === undefined) {
-        return vscode.window.showTextDocument(uri, { preview: true });
-    }
-    return vscode.window.showTextDocument(uri, { preview: true, preserveFocus: true, viewColumn });
 }
 
 /** `vscode.diff`는 4번째 인자로 `TextDocumentShowOptions`를 받는다 — 같은 규칙을 태운다. */

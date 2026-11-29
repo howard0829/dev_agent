@@ -1241,6 +1241,7 @@ async function main() {
         await bw.bringToFront();
         await bw.keyboard.press(`${MOD}+Shift+W`);
         await waitFor(async () => (await health()).sessions === 2 || null, 60000, 'B 창을 닫은 뒤 연결 2').catch(() => {});
+        await waitFor(async () => app.windows().length === nWin || null, 20000, '창 닫힘').catch(() => {});
         const leftB = ['B1', 'B2', 'B3', 'A3'].map((k) => [k, (metaByTitle(`${k} 작업`) || {}).state]);
         check('V16 B 창을 닫으면 B의 연결이 끝나고 A는 그대로(연결 2 · 창 하나)', (await health()).sessions === 2 && app.windows().length === nWin,
             JSON.stringify({ h: await health(), leftB, windows: app.windows().length }));
@@ -1291,7 +1292,7 @@ async function main() {
             decision: (c.querySelector('.approval-decision') || {}).textContent || '',
         })));
         const toolCards = (f) => f.evaluate(() => Array.from(document.querySelectorAll('.tool-card')).map((c) => ({
-            cls: c.className, text: c.textContent.replace(/\s+/g, ' ').trim().slice(0, 160),
+            cls: c.className, text: c.textContent.replace(/\s+/g, ' ').trim().slice(0, 600),
         })));
         /**
          * 도구별 기대 — 카드 문구(서버 `access` → `approvalWording`)와 "정말 돌았는가"의 판정. write · bash는 실제 확장이 워크스페이스에 파일을 남긴다

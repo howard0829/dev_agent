@@ -20,6 +20,7 @@ const SHARED = path.join(ROOT, 'webview', 'shared');
  * @param opts.realProgress 진행 패널을 스텁 대신 **실물 `progress.js`**로 띄운다. 패널의
  *   상태(경과 시간·호출 수·실행 중 로스터)까지 비교해야 하는 테스트가 쓴다 — 스텁은 호출만
  *   기록하므로 "다시 연 탭의 패널이 처음부터 열려 있던 탭과 같은가"를 물을 수 없다.
+ * @param opts.hasFocus 이 webview에 사용자가 있는가(기본 true). jsdom의 `document.hasFocus()`는 늘 거짓이라 명시한다.
  * @param opts.setup `main.js`를 올리기 **전에** 창을 받아 손본다 — jsdom에 없는 브라우저 API(`ResizeObserver` 등)를
  *   가짜로 넣을 때 쓴다. main.js는 그런 API를 모듈 평가 시점에 한 번 확인한다.
  */
@@ -39,6 +40,8 @@ function loadChat(opts = {}) {
     const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole });
     const { window } = dom;
     window.addEventListener('error', (e) => errors.push(e.error || e.message));
+
+    window.document.hasFocus = () => opts.hasFocus !== false;
 
     const posted = [];
     window.acquireVsCodeApi = () => ({

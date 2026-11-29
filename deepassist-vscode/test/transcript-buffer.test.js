@@ -424,17 +424,20 @@ test('수정 파일이 없으면 누적 diff는 쓰이지 않으므로 버린다
     assert.deepStrictEqual(types(buf.snapshot().history), ['user', 'agent_complete']);
 });
 
-test('diff 구간은 끊긴 턴을 넘어 이어진다 — webview가 끊긴 턴에서 비우지 않으므로', () => {
+test('diff 구간은 끊긴 턴에서 끝난다 — webview가 그 자리에서 카드를 그리고 비운다(v1.4.1)', () => {
     const { buf } = make();
     buf.recordUser('끊길 질문', 'agent');
     buf.record(diff('/a.ts', '끊긴 턴의 diff'));
     buf.noteDisconnected('서버 연결이 끊겼습니다');
     buf.recordUser('다음 질문', 'agent');
-    buf.record({ type: 'agent_complete', payload: { modified_files: ['/a.ts'], diffs: {} } });
+    buf.record(diff('/a.ts', '다음 턴의 diff'));
+    buf.record({ type: 'agent_complete', payload: { modified_files: ['/a.ts'], diffs: { '/a.ts': 'x' } } });
 
     const h = buf.snapshot().history;
     assert.deepStrictEqual(types(h),
-        ['user', 'modified_file_diff', 'turn_interrupted', 'user', 'agent_complete']);
+        ['user', 'modified_file_diff', 'turn_interrupted', 'user', 'agent_complete'],
+        '다음 턴의 diff는 agent_complete가 대신하지만 끊긴 턴의 것은 그 턴의 카드 재료로 남는다');
+    assert.strictEqual(h[1].payload.diff, '끊긴 턴의 diff');
 });
 
 // ── 응답 요청 ──
@@ -592,7 +595,7 @@ test('diff 누적 구간을 다시 세운다 — 되살린 뒤 같은 파일의 
     b.buf.record({ type: 'modified_file_diff', payload: { file_path: '/b.ts', diff: 'b2' } });
     const diffs = b.buf.snapshot().history.concat(b.buf.snapshot().open.entries)
         .filter((e) => e.type === 'modified_file_diff').map((e) => e.payload.diff);
-    assert.deepStrictEqual(diffs, ['v1', 'b2'], '마지막 agent_complete 뒤의 diff만 누적 구간이다');
+    assert.deepStrictEqual(diffs, ['v1', 'b1', 'b2'], '저장할 때 열려 있던 턴은 중단으로 닫힌다 — 그 턴의 diff(b1)는 카드 재료로 남고 구간은 거기서 끝난다');
 });
 
 test('형식이 맞지 않는 상태는 무시하고 버퍼를 바꾸지 않는다 · 변경마다 알린다', () => {

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR-0019 · 되돌리기는 그 턴의 변경을, 바뀌었으면 묻고 — 고친 파일은 자동으로 열지 않는다</title>
+<link rel="stylesheet" href="adr.css">
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <span class="kick">ADR-0019</span>
+  <h1>되돌리기는 <strong>그 턴의 변경</strong>을, 바뀌었으면 <strong>묻고</strong> — 고친 파일은 <strong>자동으로 열지 않는다</strong></h1>
+  <div class="meta">
+    <span class="status accepted">채택됨</span>
+    <span class="tag">기안일 <b>2026-11-29</b></span>
+    <span class="tag">영역 <b>vscode-client</b>(서버 · 와이어 무변경)</span>
+    <span class="tag">구현 <b>클라 v1.4.1</b></span>
+    <span class="tag">대체 <b>chat-surface-placement D8</b> · ADR-0017 C7의 "반대 순서는 덮는다"</span>
+  </div>
+</header>
+
+<h2>맥락 — 사용자가 편집기를 함께 쓰면 글자와 코드를 잃었다</h2>
+<p>1.4.0을 실제 VSCode에 설치해 <b>에이전트가 도는 동안 사용자가 편집기를 쓰는</b> 상황을 쟀다(1.1.0도 같다 — 다중 탭이 더 자주 겪게 했다).</p>
+<ul>
+  <li><b>자동 열기</b> — Write/Edit마다 그 파일을 편집기에 띄웠다. 채팅 탭이 닫혀 있으면 포커스까지 옮겨, 타이핑하던 글자가 <b>에이전트가 고친 소스에 들어갔다</b>(3/3회, 112자 전부).
+  채팅이 열려 있으면 <code>preserveFocus</code>를 주었지만 같은 그룹의 편집기가 가려지며 커서가 사라져 글자가 유실됐다(4/4회).</li>
+  <li><b>되돌리기</b> — 파일마다 <b>세션에서 처음 본 내용 하나</b>만 기억하고 현재 파일과 대조하지 않았다. 카드는 그 턴의 diff를 보이는데 누르면 앞 턴의 수정 · 사용자가 쓴 줄 ·
+  이전 대화(🔄 전) · 다른 탭의 수정까지 사라졌다. 되돌리기 취소는 그 사이 쓴 글을 묻지 않고 덮었고, 원래 있던 빈 파일은 지웠다.</li>
+</ul>
+
+<h2>결정</h2>
+<ol>
+  <li><b>고친 파일을 자동으로 열지 않는다.</b> 수정 파일 카드의 "열기" · "VSCode Diff"가 파일을 여는 길이다. VSCode의 열기 옵션에는 "화면을 바꾸지 않고 뒤에서 열기"가 없어 옵션으로는 풀리지 않는다.</li>
+  <li><b>되돌리기의 단위는 턴이다.</b> 실행기가 턴마다 파일의 고치기 전 · 후 바이트를 묶음(<code>TurnChanges</code>)으로 들고, 턴을 닫는 통지 앞에 <code>turn_changes{set, files}</code>를 채팅에 보낸다. 카드는 그 <code>set</code>으로 되돌린다.</li>
+  <li><b>규칙은 하나다 — 지금 파일이 그 턴 직후와 같으면 바로, 다르면 묻는다.</b> 확인 창은 <code>차이 보기</code> · <code>그래도 되돌리기</code> · 취소다. 묻는 경우: 그 뒤 바뀜(사용자 · 다른 턴 · 다른 탭) ·
+  저장하지 않은 편집 · 파일이 지워짐 · 턴이 도는 동안 다른 쪽에서도 바뀜. 되돌리기 취소도 같은 규칙이다. 강행해도 직전 내용(저장하지 않은 편집 포함)은 취소로 되찾는다.</li>
+  <li><b>카드의 diff는 턴 전체다.</b> 한 턴에 같은 파일을 여러 번 고치면 서버는 마지막 수정의 diff만 안다(<code>Session.diffs</code>). 실행기가 만든 diff를 앞세운다.</li>
+  <li><b>끊겨서 중단된 턴도 카드를 그린다.</b> 파일은 이미 바뀌었다. 끊긴 동안의 되돌리기 피드백은 다시 이어진 뒤(복원이 끝나고 자동 이어가기 전) 다시 보낸다.</li>
+  <li><b>창을 다시 로드하면 되돌릴 수 없다.</b> 버튼을 비활성으로 두고 이유를 말한다. 묶음은 메모리에만 있다(64MB, 넘으면 오래된 턴부터).</li>
+</ol>
+
+<h2>기각안</h2>
+<ul>
+  <li><b>설정(<code>gtas.autoOpenEditedFiles</code>)으로 남기고 기본은 끔</b> — 켠 사람에게 같은 사고가 남는다. 요구가 생기면 다시 본다.</li>
+  <li><b>최근 타이핑이 있으면 열지 않기</b> — 멈췄다 다시 치는 순간에 열리면 재발한다. 터미널과 채팅 입력창의 타이핑은 알 길이 마땅치 않다.</li>
+  <li><b>턴이 끝날 때 한 번만 열기</b> — 횟수만 줄고 끝나는 순간의 사고는 그대로다.</li>
+  <li><b>"최초 상태로"를 유지하고 확인 창만 더하기</b> — 화면의 diff와 실제로 되돌아가는 범위가 계속 다르다.</li>
+  <li><b>나중 변경을 남긴 채 그 턴만 빼기(3-way 병합)</b> — 병합이 틀리면 코드가 조용히 깨진다. 묻는 데서 멈춘다.</li>
+  <li><b>변경 전 내용을 디스크에 남겨 다시 로드한 뒤에도 되돌리기</b> — 소스 원본이 사용자 PC에 평문으로 하나 더 남고 보존 정책이 필요하다. 복구는 git의 몫으로 둔다.</li>
+</ul>
+
+<h2>알고 둔 것</h2>
+<ul>
+  <li><code>bash</code>가 바꾼 파일은 묶음에 없다 — 위임 도구(write · edit)만 안다. 그 파일을 나중에 edit이 고치면 edit 직전이 "전"이다.</li>
+  <li>턴이 끝난 뒤 늦게 끝난 쓰기는 다음 턴의 묶음에 실린다(서버의 지각 결과 흡수와 같다).</li>
+  <li>확인과 쓰기 사이의 짧은 틈에 바뀐 것은 잡지 못한다.</li>
+  <li>자동 열기에 기대던 것: <code>GetDiagnostics</code>는 파일을 스스로 열지 않고 언어 서버가 아는 문서의 진단만 읽는다. 지금은 서버 도구 목록에 없어 영향이 없다 —
+  <b>노출하려면 먼저 문서를 열고(<code>openTextDocument</code>) 진단을 기다리게 할 것</b>(안 하면 방금 고친 파일이 "진단 없음"이 된다).</li>
+</ul>
+
+<h2>검증</h2>
+<ul>
+  <li>단위: <code>test/turn-changes.test.js</code>(실물 세션 + 서버 프레임 + 디스크) · <code>test/chat-file-cards.test.js</code>(카드 · 커서 · 다시 연 탭 동치) · <code>test/editor-target.test.js</code>. v1.4.0 소스에서 실패 확인.</li>
+  <li>실제 VSCode: <code>tools/harness/vscode_editing_e2e.py</code>(설치한 vsix · 실제 서버 · 가짜 LLM). 2026-11-29 VSCode 1.143 macOS 38/38, 1.4.0 vsix에서는 타이핑 항목이 매회 실패(대조군은 통과). ⚠ Windows · Linux · Remote-SSH는 미확인.</li>
+</ul>
+
+<h2>확산</h2>
+<p>루트 CLAUDE.md "수정 파일 카드 · 되돌리기" 행 · <code>deepassist-vscode/CLAUDE.md</code> · 설계 <a href="../design/chat-surface-placement.html">chat-surface-placement.html</a>(D8 · E12 · §08 · §12) ·
+트러블슈팅 <code>memory/trouble_shootings/vscode-client.md</code>(2026-11-29).</p>
+
+<h2>되돌리기</h2>
+<p>와이어는 그대로라 구버전 vsix로 내리면 종전 동작이다. 1.4.1의 화면 사본(<code>turn_changes</code>)은 구버전이 모르는 종류라 재생에서 건너뛴다.</p>
+
+</div>
+</body>
+</html>

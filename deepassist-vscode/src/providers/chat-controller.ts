@@ -157,6 +157,7 @@ export class ChatController {
     /** 붙여넣은 이미지의 칩 이름(경로 → "붙여넣은 이미지 n"). 파일 이름이 uuid라 사람에게는 뜻이 없다. 이 연결 동안만 산다. */
     private pastedLabels: Map<string, string> = new Map();
     private pastedSeq = 0;
+    private changeSets?: () => string[];
     /** 대화 탭·기록 패널 요청을 받을 곳(세션 관리자). 없으면 그 요청을 무시한다. */
     private tabHost?: TabHost;
     /** ready webview가 없을 때 받은 "기록 패널을 열어라" — 다음 ready에서 한 번 보낸다(`pendingFocus`와 같은 예약). */
@@ -167,7 +168,7 @@ export class ChatController {
     constructor(
         private wsClient: WSClient,
         private onUserMessageHandler?: () => void,
-        private onModifiedFileAction?: (action: string, path: string, extra?: { reason?: string | null }) => void,
+        private onModifiedFileAction?: (action: string, path: string, extra?: { set?: string | null; reason?: string | null }) => void,
         private onResetChat?: () => void,
         private onOpenSettings?: () => void,
         /** 채팅을 열어 달라 — 응답이 필요한 요청이 왔는데 보이는 webview가 없을 때. 패널 provider가 나중에 만들어지므로 콜백으로 받는다. */
@@ -543,6 +544,11 @@ export class ChatController {
         this._broadcast({ type: 'prompt_history' as any, payload: { items: this.promptHistory.list() } });
     }
 
+    /** 아직 되돌릴 수 있는 변경 묶음의 목록 — ready 때마다 리플레이 **앞에** 보낸다(카드를 그릴 때 본다). */
+    setChangeSets(alive: () => string[]): void {
+        this.changeSets = alive;
+    }
+
     setSkillAction(fn: (action: string) => void): void {
         this.skillAction = fn;
     }
@@ -704,6 +710,9 @@ export class ChatController {
             type: 'context_update' as any,
             payload: this._buildContextPayload(),
         });
+        if (this.changeSets) {
+            webview.postMessage({ type: 'change_sets', payload: { alive: this.changeSets() } });
+        }
         if (this.appChosen) {
             webview.postMessage({ type: 'app_switched', payload: { app: this.currentApp } });
         }
@@ -939,7 +948,7 @@ export class ChatController {
                 break;
 
             case 'modified_file_action':
-                this.onModifiedFileAction?.(msg.action, msg.path, { reason: msg.reason });
+                this.onModifiedFileAction?.(msg.action, msg.path, { set: typeof msg.set === 'string' ? msg.set : null, reason: msg.reason });
                 break;
 
             case 'request_input': {

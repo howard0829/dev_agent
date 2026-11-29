@@ -4,7 +4,7 @@
 무엇을 재나
     `python -m deepassist.main`을 자식 프로세스로 띄우고(실행 엔진도 진짜 — SDK `query()`와 번들 CLI),
     LLM만 이 프로세스 안의 가짜 Anthropic Messages API로 바꾼다. 가짜 LLM은 프롬프트의 각본 표식
-    `[[T tools=N chunks=K delay=S mode=... tool=read]]`대로 위임 도구(기본 `mcp__deepassist__read`, `tool=write|edit|bash|glob|grep|web_search|web_fetch`)를 N번 부른 뒤 텍스트를
+    `[[T tools=N chunks=K delay=S wait=W mode=... tool=read]]`대로(`wait` — 도구 호출마다 W초 뒤에 답한다) 위임 도구(기본 `mcp__deepassist__read`, `tool=write|edit|bash|glob|grep|web_search|web_fetch`)를 N번 부른 뒤 텍스트를
     K조각으로 흘린다. 가짜 클라는 확장처럼 `tool_request`에 답하고 `sdk_transcript_append`에 확인응답한다.
 
     시나리오마다 다음을 판정한다(루트 CLAUDE.md "서버 코드 불변식"·ws/CLAUDE.md "사용자의 중단 조작").
@@ -175,6 +175,8 @@ class FakeLLM:
                 if mode == "hang" and done_tools >= spec["tools"]:
                     time.sleep(spec.get("hold", 120))
                 if done_tools < spec["tools"]:
+                    if spec.get("wait"):
+                        time.sleep(float(spec["wait"]))
                     name, args = _tool_call(spec["tool"], done_tools, spec["id"])
                     blk = {"type": "tool_use", "id": f"toolu_{uuid.uuid4().hex[:16]}", "name": name, "input": args}
                     return self._reply(body, [blk], "tool_use", 1, 0.0)
