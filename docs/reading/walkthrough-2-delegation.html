@@ -420,10 +420,6 @@ def heartbeat(self, req_id):
         if (heartbeatTimer) clearInterval(heartbeatTimer);
     }
     wsClient.send('tool_result', requestId, result);            // ← 결과를 같은 번호로 돌려보냄
-
-    if (['Write', 'Edit'].includes(msg.payload.tool_name) && …) {
-        await openEditedFile(uri);                              // 수정된 파일을 에디터에 띄운다
-    }
 });</code></pre>
   <div class="say">
     <p>요청 번호(<code>requestId</code>)를 바꾸지 않고 돌려보내는 것이 요점이다.

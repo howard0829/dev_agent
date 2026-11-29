@@ -355,7 +355,7 @@
         <ul>
           <li>webview UI(chat · settings) — 실행 중 표시는 <code>webview/chat/progress.js</code>의 진행 패널(<code>ProgressTracker</code>) · 서브에이전트 패널(<code>AgentsTracker</code>) · 입력창 위 상태 줄(<code>TurnStatus</code>, 받은 프레임만 근거)이 맡고, 턴이 끝나면 턴 끝 표시 줄(<code>.turn-end</code>)을 남긴다</li>
           <li>ws-client(<code>src/connection/ws-client.ts</code>) — 메시지 타입·필드명은 <code>protocol.py</code>와 같아야 한다</li>
-          <li>tool-executor(<code>src/executor/</code>) — 위험명령 판별 · 셸 감지 · 변경 전 내용 캐시 · 되돌리기(<code>user_reject_change</code>/<code>user_unreject_change</code>)</li>
+          <li>tool-executor(<code>src/executor/</code>) — 위험명령 판별 · 셸 감지 · 턴마다 고친 파일의 전 · 후(<code>turn-changes.ts</code>, ADR-0019) · 되돌리기(<code>user_reject_change</code>/<code>user_unreject_change</code>)</li>
           <li>update(<code>src/update/</code>) — 서버 게시본으로 자동 업데이트. 설치는 내장 명령 → <code>code</code> CLI → 수동(ADR-0008)</li>
           <li>transcript(<code>src/transcript/</code>) — 세션 기록 PC 보존 · 재접속 복원 · 이어가기. 대화 목록 UI는 <code>src/features.ts</code>로 꺼 두었다</li>
           <li>skills(<code>src/skills/</code>) — 내 스킬 PC 폴더 관리 · <code>skills_sync</code> · 채팅 <code>/</code> 팝업(ADR-0014)</li>
@@ -575,7 +575,7 @@ hooks = build_hooks(approval_gate=bool(config.APPROVAL_TOOLS), prompt_context=_t
     </div>
     <div class="callout">
       <p class="ct">9.2 · Edit / Read 의미론 재현</p>
-      <p>내장 Edit의 "Read 후 수정" 규약을 위임 도구가 재현한다. 클라 <code>edit</code>는 실행 시점의 파일을 읽어 <code>old_string</code>을 대조한다. 변경 전 내용 캐시(<code>_beforeContentCache</code>) · diff · 되돌리기(<code>user_reject_change</code>)는 클라가 소유한다.</p>
+      <p>내장 Edit의 "Read 후 수정" 규약을 위임 도구가 재현한다. 클라 <code>edit</code>는 실행 시점의 파일을 읽어 <code>old_string</code>을 대조한다. 턴마다 고친 파일의 전 · 후(<code>TurnChanges</code>) · diff · 되돌리기(<code>user_reject_change</code>)는 클라가 소유한다.</p>
     </div>
     <div class="callout">
       <p class="ct">9.3 · 지연 누적</p>

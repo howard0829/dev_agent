@@ -371,10 +371,7 @@ if (response) {
     }
 }
 if (toolCallBuffer.length &gt; 0) el.appendChild(buildToolCallExpander(toolCallBuffer));
-if (payload.modified_files && payload.modified_files.length &gt; 0) {
-    …                                 // diffs: 서버 payload.diffs, 없으면 누적한 pendingDiffs
-    el.appendChild(buildModifiedFiles(payload.modified_files, diffs));
-}
+appendFileCards(el, payload.modified_files, payload.diffs);   // 확장이 보낸 turn_changes와 합쳐 수정 파일 카드를 붙인다(ADR-0019)
 collapseReasoning();
 el.removeAttribute('id');
 appendTurnEnd(payload.stopped ? 'stopped' : (turnErrored ? 'error' : 'done'));   // 턴 끝 줄(7절)
@@ -392,6 +389,8 @@ restoreIdleState();                  // ← 입력창을 되살린다</code></pr
     <p>마지막의 <code>restoreIdleState()</code>가 입력창을 다시 활성화한다.
     3편에서 종료 notification이 정확히 한 번 나가야 한다고 강조한 이유가 이 한 줄에 있다.
     이 함수가 불리지 않으면 사용자는 다시 입력하지 못한다.</p>
+    <p>그 뒤 입력창에 커서를 두는 것은 사용자가 이 채팅에 있을 때뿐이다(<code>mayTakeFocus()</code>, v1.4.1). 무조건 <code>focus()</code>를
+    부르던 시절에는 편집기나 옆 채팅 탭에서 타이핑하던 글자가 이 입력창으로 들어왔다(2026-11-29 실측).</p>
   </div>
   <div class="box ok">
     <b>유휴 상태로 되돌리는 호출처가 네 곳뿐인 이유</b>

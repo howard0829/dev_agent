@@ -245,6 +245,7 @@ t=90s  Δ90 &gt; 65 ? 예   ← 실제 감지 시각</code></pre>
 <ul>
   <li>도는 도구 카드 → <code>failed</code> + "중단됨 (연결 끊김)"</li>
   <li>진행 패널·서브에이전트 패널 <code>hide()</code>, 입력창 해제(<code>restoreIdleState()</code> — 입력창 위 상태 줄도 내린다)</li>
+  <li>그 턴이 고친 파일의 카드를 그린다(v1.4.1). 파일은 이미 사용자 PC에서 바뀌었고, 되돌리기는 서버 없이도 된다</li>
   <li>턴 끝 줄(<code>.turn-end</code>) "✕ 중단됨 (연결 끊김)"을 남긴다(<code>appendTurnEnd('interrupted')</code>)</li>
   <li>대기 중 승인·확인 카드 → <code>resolved</code>를 붙인다. 버튼만 잠그면 카운트다운이 계속 돌며 일어나지 않을
   자동 처리를 약속한다</li>

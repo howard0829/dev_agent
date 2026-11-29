@@ -71,7 +71,7 @@ DeepAssist는 VSCode UI 기반 AI 코딩 에이전트/오케스트레이터다. 
 
 - **webview UI** — `chat/`와 `settings/` 화면이다. 스트리밍 텍스트, 도구 호출, diff 카드, 승인 카드를 그린다. 실행 중 표시는 `webview/chat/progress.js`의 진행 패널(`ProgressTracker`), 서브에이전트 패널(`AgentsTracker`), 입력창 위 상태 줄(`TurnStatus`)이 맡는다. `TurnStatus`는 클라가 실제로 받은 프레임(`tool_call_*` · `agent_activity` · `agent_text` 채널 · `status_update`)만으로 상태를 정한다. 턴이 끝나면 대화에 턴 끝 표시 줄(`.turn-end`)을 남긴다.
 - **ws-client**(`src/connection/ws-client.ts`) — 서버와 WebSocket으로 통신한다. 메시지 타입과 필드명은 `deepassist/protocol.py`와 같아야 한다.
-- **tool-executor**(`src/executor/`) — `tool_request`를 받아 클라 OS와 워크스페이스에서 도구를 실행하고 `tool_result`를 돌려준다. 위험명령 판별(`dangerous-commands`), 셸 감지(`shell-detector`), 변경 전 내용 캐시(`_beforeContentCache`), 되돌리기가 여기 있다. 되돌리기는 `user_reject_change`로, 되돌리기 취소는 `user_unreject_change`로 서버에 알린다. 서버는 `Session.note_change_feedback`으로 모아 다음 턴에 모델에게 전한다.
+- **tool-executor**(`src/executor/`) — `tool_request`를 받아 클라 OS와 워크스페이스에서 도구를 실행하고 `tool_result`를 돌려준다. 위험명령 판별(`dangerous-commands`), 셸 감지(`shell-detector`), 턴마다 고친 파일의 전 · 후(`turn-changes.ts`)와 되돌리기가 여기 있다(ADR-0019). 되돌리기는 `user_reject_change`로, 되돌리기 취소는 `user_unreject_change`로 서버에 알린다. 서버는 `Session.note_change_feedback`으로 모아 다음 턴에 모델에게 전한다.
 - **update**(`src/update/`) — 확장 자동 업데이트다. 서버가 `session_init.client_update`로 알린 배포본이 설치본보다 높으면 알린다. 내려받기 직전에 매니페스트를 다시 읽어(`manifest_path`) 그 값으로 sha256과 크기를 검증한다. 설치 경로는 내장 명령 → `code` CLI → 수동의 셋이다. 폐쇄망에서는 내장 명령이 확장 갤러리에 붙어 실패한다(ADR-0008). 폴링하지 않고 접속 핸드셰이크에 얹는다.
 - **transcript**(`src/transcript/`) — 서버가 복제해 보내는 세션 기록을 PC에 보존하고, 재접속·재시작 때 올려 이전 대화를 이어간다. 저장된 대화 목록 UI는 `src/features.ts`의 `CONVERSATION_LIST_ENABLED = false`로 꺼 두었다. 보존·복원·이어가기는 그와 무관하게 동작한다. 설계: [`client-owned-transcript.html`](client-owned-transcript.html).
 - **skills**(`src/skills/`) — 사용자 PC의 내 스킬 폴더를 관리하고 접속·변경 때 서버로 `skills_sync`한다. 채팅의 `/` 팝업이 서버 카탈로그(기본 스킬 + 내 스킬)를 보여 준다(ADR-0014).
@@ -264,7 +264,7 @@ MCP 도구는 이름이 항상 `mcp__<server>__<name>`이라 `Bash`·`Edit`가 �
 
 ### 9.2 Edit/Read 의미론 재현
 
-설계 의도는 내장 Edit의 "Read 후 수정" 규약을 위임 도구가 재현하는 것이다. 클라 `edit`는 실행 시점의 파일을 읽어 `old_string`을 대조한다. 변경 전 내용 캐시(`_beforeContentCache`), diff, 되돌리기(`user_reject_change`)는 클라가 소유한다.
+설계 의도는 내장 Edit의 "Read 후 수정" 규약을 위임 도구가 재현하는 것이다. 클라 `edit`는 실행 시점의 파일을 읽어 `old_string`을 대조한다. 턴마다 고친 파일의 전 · 후(`TurnChanges`), diff, 되돌리기(`user_reject_change`)는 클라가 소유한다.
 
 ### 9.3 지연 누적
 

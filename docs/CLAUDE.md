@@ -10,7 +10,7 @@
 | `design/client-owned-transcript.html` | 세션 기록의 클라 소유(Phase 0~4) |
 | `design/progress-streaming.html` | 진행 표시 · 스트리밍 |
 | `design/web-search.html` · `web-search-tls-ca.html` | 웹 검색 · TLS/CA |
-| `design/chat-surface-placement.html` | 채팅 표면 배치 |
+| `design/chat-surface-placement.html` | 채팅 표면 배치(D8 자동 열기는 ADR-0019로 대체) |
 | `design/skills-ui.html` | Skills UI |
 | `design/mid-turn-steering.html` | 실행 중 추가 지시(mid-turn steering) — CLI 큐 위임 · 0단계 실측 · 1단계 서버 · 2단계 클라(개정 5) |
 | `design/image-input.html` | 이미지 입력 — 위임 `read`의 이미지 블록 · 붙이기를 첨부 경로로 환원 · 모델 목록 노브 · 크기 예산(1~3단계 구현 2026-11-17 — 하네스 `image_phase0.py` · `image_e2e.py` · `webview_chromium.py`) |
