@@ -230,13 +230,32 @@ echo -e "${CYAN}   🔖 기록된 버전으로 빌드 → v${CUR_VER}${NC}"
 
 # ── .vsix 패키징 ──
 echo -e "\n${CYAN}📦 .vsix 패키지 생성${NC}"
-npx @vscode/vsce package --allow-missing-repository 2>&1 | tail -3
-
-VSIX_FILE=$(ls -t ./*.vsix 2>/dev/null | head -1)
-if [ -z "$VSIX_FILE" ]; then
-    echo -e "\n${RED}❌ .vsix 생성 실패${NC}"; exit 1
+# ⚠ vsce의 종료 코드를 잃지 말 것. `… | tail -3`은 tail의 코드(0)를 돌려줘, 패키징이 실패해도 `set -e`가 멈추지 않았다.
+# ⚠ 산출물을 "가장 새 vsix"로 고르지 말 것. 폴더에 남아 있던 1.2.2 파일이 version 1.4.0 매니페스트로 게시됐다
+#   (2026-11-29 재현). 빈 임시 폴더에 만들고, 안에 든 버전을 확인한 뒤 제자리에 놓는다.
+# ⚠ 아래 `PACKAGE-BEGIN`~`PACKAGE-END` 사이는 `tests/test_client_package.py`가 **잘라내 그대로 실행**한다.
+#   필요한 입력은 `VSCODE_DIR`·`CUR_VER`·색 변수뿐으로 유지할 것.
+# >>> PACKAGE-BEGIN
+VSIX_NAME="deepassist-${CUR_VER}.vsix"
+PKG_TMP=$(mktemp -d "${TMPDIR:-/tmp}/deepassist-vsix.XXXXXX")
+trap 'rm -rf "$PKG_TMP"' EXIT
+if ! PKG_OUT=$(npx @vscode/vsce package --allow-missing-repository -o "$PKG_TMP/$VSIX_NAME" 2>&1); then
+    echo "$PKG_OUT"
+    echo -e "\n${RED}❌ .vsix 패키징 실패 — 게시하지 않습니다.${NC}"; exit 1
 fi
-VSIX_PATH="$VSCODE_DIR/$(basename "$VSIX_FILE")"
+echo "$PKG_OUT" | tail -3
+if [ ! -s "$PKG_TMP/$VSIX_NAME" ]; then
+    echo -e "\n${RED}❌ .vsix 생성 실패 — vsce가 파일을 만들지 않았습니다.${NC}"; exit 1
+fi
+PKG_VER=$(python3 -c 'import json, sys, zipfile; print(json.loads(zipfile.ZipFile(sys.argv[1]).read("extension/package.json"))["version"])' \
+    "$PKG_TMP/$VSIX_NAME") || { echo -e "\n${RED}❌ 패키지를 읽지 못했습니다 — 게시하지 않습니다.${NC}"; exit 1; }
+if [ "$PKG_VER" != "$CUR_VER" ]; then
+    echo -e "\n${RED}❌ 패키지 안의 버전(v${PKG_VER})이 빌드한 버전(v${CUR_VER})과 다릅니다 — 게시하지 않습니다.${NC}"; exit 1
+fi
+mv -f "$PKG_TMP/$VSIX_NAME" "$VSCODE_DIR/$VSIX_NAME"
+VSIX_PATH="$VSCODE_DIR/$VSIX_NAME"
+VSIX_FILE="$VSIX_PATH"
+# <<< PACKAGE-END
 
 # ── 서버 배포 디렉토리에 게시 (기본 동작 · --no-publish로 끈다) ──
 # 서버가 이 디렉토리를 /api/client/* 로 서빙하고, 확장은 session_init.client_update로
