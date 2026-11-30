@@ -99,8 +99,8 @@
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터다. 자체 에이전트 루프를 두지 않고 <b>Claude Agent SDK를 core로 감싸며</b>, 워크스페이스 도구는 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조, 개발 환경, query 하나의 처리 흐름을 요약한다. 메커니즘의 상세는 각 절이 링크하는 주 문서에 있다.</p>
   <div class="meta">
     <span class="tag">제품 버전 <b>v1.4.2</b> (서버·클라 동일)</span>
-    <span class="tag">문서버전 <b>v1.73</b></span>
-    <span class="tag">기준 커밋 <b>36a3047+</b></span>
+    <span class="tag">문서버전 <b>v1.74</b></span>
+    <span class="tag">기준 커밋 <b>8c813eb+</b></span>
     <span class="tag">최종 갱신 <b>2026-11-29</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
     <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
@@ -626,6 +626,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.74</b></td><td>2026-11-29</td><td><code>8c813eb+</code></td><td><b>규칙 문서(<code>CLAUDE.md</code>) 재편 — 문서만, 코드 · 제품 버전 무변경.</b> <code>CLAUDE.md</code>에는 규칙 · 함께 바꿀 짝 · 상세의 위치만 두고 사고 경위 · 날짜 · 실측 수치 · 동작 설명은 뺐다(기준은 루트 “<code>CLAUDE.md</code>에 적는 것 · 적지 않는 것”). 루트 확산 표는 체인 · 한 세트 · 포인터만 남겼다. 클라 규칙은 하위 폴더별 파일(<code>deepassist-vscode/src/{session,providers,connection,transcript,executor,skills,update,util}/</code> · <code>webview/{chat,settings}/</code> · <code>test/</code>)로 나누고 <code>deepassist-vscode/CLAUDE.md</code>는 여러 폴더에 걸친 계약과 색인을 맡는다. llm 규칙은 <code>deepassist/llm/CLAUDE.md</code>로 옮겼다. 다른 문서가 인용하는 절 제목은 그대로다.</td></tr>
 <tr><td><b>v1.73</b></td><td>2026-11-29</td><td><code>36a3047+</code></td><td><b>읽는 사람의 화면 — 검증에서 찾은 일곱 가지(제품 버전 1.4.2, 서버 · 와이어 무변경).</b> 올려 읽는 위치 유지와 “↓ 새 내용” · 내 글의 <code>&lt;…&gt;</code> · 고대비 라이트의 코드와 Solarized Light의 버튼(<code>webview/shared/contrast.js</code> — 문제 있는 테마에서만) · 창의 모든 탭이 보는 입력 기록 · 앱이 있을 때만 보이는 Switch App · 턴을 열 때 곧바로 쓰는 화면 사본. 답변의 백틱 없는 <code>vector&lt;int&gt;</code>도 사라지지 않는다(아는 이름만 태그로 읽는다 — 마지막은 종전대로 DOMPurify).</td></tr>
 <tr><td><b>v1.72</b></td><td>2026-11-29</td><td><code>6020fba+</code></td><td><b>수정 파일 — 자동으로 열지 않고, 턴 단위로 되돌리고, 바뀌었으면 묻는다(ADR-0019, 제품 버전 1.4.1).</b> §4 모듈표에 <code>turn-changes.ts</code> · <code>change-docs.ts</code>. 1.1.0 이후 전체를 설치한 vsix로 실측하다 사용자의 타이핑이 에이전트의 파일 · 옆 채팅으로 새는 것과 되돌리기가 다른 작업을 지우는 것을 찾았다. <code>build_client.sh</code>는 패키징이 실패하면 멈춘다(옛 vsix를 새 버전으로 게시하던 결함). 실측 하네스 <code>vscode_editing_e2e.py</code>. §3 테스트 수 · 머리말의 제품 버전(v1.3.0에 머물러 있었다) · §5 · B-13을 현행에 맞췄다.</td></tr>
 <tr><td><b>v1.71</b></td><td>2026-11-28</td><td><code>fa3316c+</code></td><td><b>업데이트 CLI 설치의 대상(클라 1.4.0, 게시 전).</b> §4 모듈표에 <code>cli-target.ts</code>. CLI 설치가 기본 확장 폴더 · 기본 프로필에만 깔아 확장 폴더를 바꿔 쓰거나 기본이 아닌 프로필을 쓰는 창은 "설치 완료" 뒤에도 구버전이었다 — 이 창의 확장 폴더 · 사용자 데이터 · 프로필을 넘기고, 다시 로드한 창의 버전을 대조한다. vsix에서 <code>CLAUDE.md</code> · 아이콘 원본을 빼고 허용 목록 테스트(<code>test/vsix-contents.test.js</code>). 경위 <code>memory/trouble_shootings/vscode-client.md</code>.</td></tr>
@@ -707,7 +708,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 </table></div>
 
 <footer>
-  DeepAssist 구조 설명 가이드 · 제품 버전 <code>v1.4.2</code> · 기준 커밋 <code>36a3047+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · <code>docs/concepts/</code> · <code>docs/reading/</code> · <code>docs/observability/</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
+  DeepAssist 구조 설명 가이드 · 제품 버전 <code>v1.4.2</code> · 기준 커밋 <code>8c813eb+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · <code>docs/concepts/</code> · <code>docs/reading/</code> · <code>docs/observability/</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
 </footer>
 
 </div>

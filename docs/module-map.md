@@ -57,6 +57,10 @@
 1. **작업 디렉토리를 도메인 폴더로 지정한다.** 예를 들어 `rag`만 볼 세션은 `rag/`를 cwd나 추가 작업 디렉토리로 둔다. 그러면 루트 `CLAUDE.md`와
    그 폴더의 `CLAUDE.md`만 컨텍스트에 얹힌다.
 2. **도메인 `CLAUDE.md`를 읽고 시작한다.** 각 폴더의 `CLAUDE.md`가 그 모듈의 책임 · 계약 · 자주 하는 작업 · 검증 방법을 담는다.
+2-1. **하위 폴더의 `CLAUDE.md`는 그 폴더의 파일을 읽을 때 얹힌다.** `deepassist/ws/` · `deepassist/tools/` · `deepassist/llm/`과 클라의
+   `deepassist-vscode/src/{session,providers,connection,transcript,executor,skills,update,util}/` · `webview/{chat,settings}/` · `test/`가 각자 파일을 둔다.
+   `deepassist-vscode/CLAUDE.md`는 여러 폴더에 걸친 계약과 그 색인이다 — 기능이 폴더를 넘으면 색인이 가리키는 파일을 먼저 읽는다.
+   무엇을 `CLAUDE.md`에 적는지는 루트 `CLAUDE.md` "`CLAUDE.md`에 적는 것 · 적지 않는 것".
 3. **계약층은 읽기만 한다.** core/infra나 다른 도메인의 계약(위 카탈로그)을 바꿔야 하면 단독으로 고치지 않고 확산 표를 전개하거나 교차 작업으로 올린다.
 
 ## 병렬 멀티세션

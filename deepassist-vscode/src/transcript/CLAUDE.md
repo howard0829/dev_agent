@@ -1,0 +1,56 @@
+# 세션 기록 보존 (`deepassist-vscode/src/transcript/`) — `sdk-transcript-store.ts` · `sdk-transcript-sync.ts` · `screen-persister.ts`
+
+> 서버가 복제해 보내는 SDK 세션 기록(`sdk_transcript_append` · `commit`)을 **확장 전역 저장소**(`globalStorageUri/transcripts/` — 워크스페이스에 두지 않는다)에 두고 재접속 · 재시작 때 되올린다.
+> 이 디렉토리 밖의 배선(`session/chat-session.ts` · `ChatController` · webview · `transcript-buffer.ts`)은 부모 [`CLAUDE.md`](../../CLAUDE.md) "세션 기록은 클라가 보존한다" · "대화 탭".
+> 설계 [`docs/design/client-owned-transcript.html`](../../../docs/design/client-owned-transcript.html)(Phase 1~4, 결정 번호 D · P · R) · ADR-0013 · ADR-0018 · 서버 짝
+> [`deepassist/ws/CLAUDE.md`](../../../deepassist/ws/CLAUDE.md) · 경위 [`memory/trouble_shootings/vscode-client.md`](../../../memory/trouble_shootings/vscode-client.md).
+
+## ⚠ 저장 (Phase 1)
+
+- **줄은 불투명 문자열이다** — 받은 그대로 개행을 붙여 쓴다(재직렬화는 바이트를 바꿔 복원 때 서버가 거절한다).
+- **"내 끝"은 파일 크기가 아니라 서버가 준 `next_offset`의 기록이다.** 조각 바이트 수가 오프셋 차이와 다르면 쓰지 않는다(`invalid`). 확인응답 전에 `meta.json`을 원자 교체로 먼저 쓴다.
+- **저장소 작업은 큐 하나로 한다**(`SdkTranscriptSync.enqueue`). 대화 생성이 큐에 있는 동안 온 턴 확정 · commit · 닫기 · 삭제는 **id를 큐 안에서 읽는다**(밖에서 읽으면 첫 턴이 빠지거나 대화를 통째로 지운다).
+- **턴 번호(`client_turn`)는 실제로 전송된 메시지에만 확정한다**(`WSClient.sendPrompt`의 반환값). `busy` 거절은 번호를 무효로 한다.
+- 서버가 `restorable: false`를 알렸거나 메인 기록을 쓰지 못했으면(`client_io_error`) 복원에 올리지 않는다.
+
+## ⚠ 보존 정책 · 정리 (ADR-0018)
+
+- 노브 `gtas.transcript.*`: `enabled` · `retentionDays`(마지막 갱신부터) · `maxTotalMb`(넘으면 오래된 closed부터) · `onRefresh` · `maxConversations` · `autoContinue`.
+  **30일 · 새로고침은 보관 · 한도 50은 다중 탭이 켜져 있고 사용자가 값을 정하지 않았을 때만의 기본값이다**(`extension.ts` `transcriptSetting` ↔ `package.json` default가 한 세트,
+  `test/multi-tab-flag.test.js`).
+- **지울 때는 `transcripts/` 바로 아래의 uuid 이름 디렉토리만 지운다.** `gtas.deleteTranscripts`는 모든 탭의 대화를 지우고 다른 세션은 곧바로 `renewLease`로 디스크 연결을 끊는다.
+- **개수 한도**(`pruneByCount`): 기록 패널에 오르는 대화 중 보관 표시(meta `kept`)가 없는 것이 한도를 넘으면 오래된 **닫힌** 대화부터 지운다. ⚠ `active` 대화 · 잠금이 살아 있는 대화 ·
+  정리하는 세션의 지금 대화는 **세되 지우지 않는다**(잠금만 보면 닫혀 있던 워크스페이스의 탭이 빈 대화로 열린다). 때: 대화의 첫 턴 종료(`SessionManager.turnEnded`) · 기동 · 6시간마다.
+- **보관한 대화(`kept`)는 기간 · 총량 · 개수 정리와 `adopt`의 기간 판정이 건너뛰고 총량에도 세지 않는다.** 보관 표시는 갱신 시각을 바꾸지 않는다(`update(…, { touch: false })`).
+- **지우기 전에 잠금을 쥐고 다시 센다**(두 창의 동시 정리). meta는 한 번만 읽고 다시 셀 때는 이름 목록만 본다.
+- **`remove`는 디렉토리를 `.del-*`로 옮긴 뒤 지운다**(제자리 삭제 중 다른 창이 잠금 파일을 만들면 `ENOTEMPTY`). 남은 `.del-*`는 `prune`이 치운다. 쥐는 도중 대화가 사라지면 `acquireLease`는 false다.
+
+## ⚠ 재접속 복원 (Phase 2) · 대화 전환 (Phase 4)
+
+- `session_init.transcript.restore`를 본 연결에서만 메인 기록을 `sdk_transcript_restore_*`로 올린다. close 4409(퇴거, `EVICTED_CLOSE_CODE`) 뒤에는 복원하지 않는다.
+- **복원 세대**(`restoreGen`): 뒤에 온 재접속 · 새로고침이 앞의 복원을 대신하고 대신된 복원은 결과를 버린다. 결과를 기다리던 중 끊기면 대화를 닫지 않는다.
+- 복원에 실패해 닫힌 대화는 사유를 본다(`PERMANENT_RESTORE_FAILURES`). `evicted` 대화는 이어갈 수 없다.
+- **전환은 재시작 후 이어가기와 같은 길이다**(`switchTo` → `replaceScreen` → 세션 리셋 + 재연결 → Phase 2). 서버 계약을 늘리지 않는다.
+  - 전환 · 보관한 새로고침 뒤 다음 `session_init` 전에 온 조각 · commit은 **이전 대화의 것**이다(`draining`). 전환 · 리셋 전에 `waitForCommit`으로 마지막 commit을 기다리고 화면 사본을 `flush`한다
+    (새로고침은 `onBeforeReset` → `archiveScreen`).
+  - 지금 대화는 지우지 않고 닫아 남긴다. 턴 · 복원 중에는 열지 않고, 같은 워크스페이스의 대화만 이어간다.
+  - 포인터는 `claimPointer`로만 바꾼다. 화면 사본은 대화마다 범위가 있다(`screen_from_turn`).
+
+## ⚠ 중단된 턴의 자동 이어가기 (D14 · D17)
+
+- `continue_offer{auto}`의 조건: **끊김**으로 중단(중지한 턴은 아니다 — `noteStopRequested`) · 10분 이내 · 연속 2회 미만 · `gtas.transcript.autoContinue`와 서버 노브 모두 켬. 입력창 · 첨부는 받는 쪽이 본다(부모).
+- 횟수는 **실제로 나간 것만** 센다(`noteUserMessage(auto)`). 제안의 저장본은 언제나 `auto: false`다. 새 서버 세션마다 떠 있던 제안을 내린다.
+- 재시작으로 끊긴 턴은 자동으로 이어가지 않는다(창을 닫은 것은 사용자다).
+
+## ⚠ 재시작 후 이어가기 (Phase 3) — 포인터 · 창 간 잠금 · 화면 사본
+
+- 활성 대화 id는 `workspaceState`의 **탭별 칸**(`gtas.chat.openTabs`의 항목마다 — 첫 항목은 옛 키 `gtas.transcript.activeConversation`에도 쓴다)에 두고 기동 때 세션마다 `adopt()`가 되찾는다.
+  포인터는 살아 있는 다른 창의 대화를 덮지 않는다.
+- **창 간 잠금(`lease.json`)을 쥔 창만 그 대화를 쓴다**(두 창이 되찾으면 서로 4409로 쫓아낸다). **쥐기는 배타적(`link`)이다** — "쓰고 다시 읽어 확인"으로 되돌리지 않는다. 갱신은 제자리 원자 교체.
+  **빼앗기면** 대화를 놓고 재연결한다(`onLeaseLost`).
+- **화면 사본 저장은 스로틀이다**(디바운스면 긴 스트리밍 동안 한 번도 쓰지 않는다). 끝난 턴은 판번호가 바뀔 때만, 열린 턴은 **열 때 곧바로**(보낸 직후의 강제 종료에 질문이 사라진다) 그 뒤 주기적으로 쓴다.
+  쓸 곳이 없으면 직렬화하지 않되 **저장한 것으로 치지 않는다**(dirty 유지).
+- 초기 형식(`screen.json`에 `open` 포함)의 읽기 호환(`history.open` 폴백)을 지우지 않는다. 화면 사본은 디스크에서 온 데이터라 항목을 검사한다.
+- `deactivate`는 복원 대기를 먼저 끝내고(`stopWaiting`) 마저 쓰고 잠금을 푼다.
+
+고정: `test/sdk-transcript-store.test.js` · `sdk-transcript-sync.test.js` · `transcript-restart.test.js` · `screen-persister.test.js` · `chat-continue.test.js`. 확장 호스트 실측은 여전히 필요하다.

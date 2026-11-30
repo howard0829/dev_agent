@@ -12,10 +12,10 @@
 | `design/web-search.html` · `web-search-tls-ca.html` | 웹 검색 · TLS/CA |
 | `design/chat-surface-placement.html` | 채팅 표면 배치(D8 자동 열기는 ADR-0019로 대체) |
 | `design/skills-ui.html` | Skills UI |
-| `design/mid-turn-steering.html` | 실행 중 추가 지시(mid-turn steering) — CLI 큐 위임 · 0단계 실측 · 1단계 서버 · 2단계 클라(개정 5) |
-| `design/image-input.html` | 이미지 입력 — 위임 `read`의 이미지 블록 · 붙이기를 첨부 경로로 환원 · 모델 목록 노브 · 크기 예산(1~3단계 구현 2026-11-17 — 하네스 `image_phase0.py` · `image_e2e.py` · `webview_chromium.py`) |
-| `design/multi-session-tabs.html` | 다중 대화 탭(v1.4.0 구현 2026-11-27 · ADR-0017 — 실제 VSCode 1.148(Linux) 실측 54/54, Windows · Remote-SSH는 게시 전) — 탭마다 WS 연결 하나 · 상한 10 · 기록 패널(다시 열기 · 이름 · 삭제) · 탭과 세션의 수명 · 기존 기능 부작용 검증 31항 · 0단계 실측(하네스 `multi_tab_phase0.py` · `multi_tab_phase0_client.test.js`) · 실 서버 종단(`multi_tab_e2e.py`) · 사후 검증(§16 — 독립 검토 2건 + UI 종단 `multi_tab_ui_e2e.py`, 13건 수정 · 실제 VSCode `vscode_multi_tab_e2e.py`, 2건 수정) |
-| `design/context-window.html` | 컨텍스트 한도 — 프로바이더별 `.env` 서빙 길이 → `CLAUDE_CODE_MAX_CONTEXT_TOKENS`(A) · LiteLLM 초과 문구 변환(B) · 압축 알림(C) · 점유 안내 · 사전 재현 결과(1단계 A·C 구현 2026-11-17 · B는 콜백 원본만 · ADR-0009의 구현 설계) |
+| `design/mid-turn-steering.html` | 실행 중 추가 지시(mid-turn steering) — CLI 큐 위임(ADR-0015) |
+| `design/image-input.html` | 이미지 입력 — 위임 `read`의 이미지 블록 · 붙여넣기 · 모델 목록 노브 · 크기 예산 |
+| `design/multi-session-tabs.html` | 다중 대화 탭(ADR-0017) — 탭마다 WS 연결 하나 · 기록 패널 · 탭과 세션의 수명 · 사후 검증 |
+| `design/context-window.html` | 컨텍스트 한도(ADR-0009) — 서빙 길이 노브 · LiteLLM 초과 문구 변환 · 압축 알림 · 점유 안내 |
 | `design/adoption-strategy.html` | 사내 확산 전략 |
 | `adr/` | 결정 기록 `NNNN-<주제>.html`(근거·기각안). 목록은 `adr/index.html` |
 | `concepts/` | 메커니즘 하나를 서사로 — 브리지 왕복 · 브리지 계약 테스트 · BYOK 인증 · 서브에이전트 스폰과 회수 · keepalive 3계층 · webview 렌더 테스트 · 스킬 한 턴의 흐름(`skill-turn-flow.html`) |
