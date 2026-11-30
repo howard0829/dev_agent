@@ -168,6 +168,7 @@ def build_delegated_server(session):
             max_timeout=config.TOOL_MAX_TIMEOUT,   # heartbeat 무한 연장 방어(절대 상한)
         )
     except (TimeoutError, ConnectionError) as e:
+        _forget_searches_after_mutation(session, mcp_name)           # 결과를 못 받아도 명령은 돌았을 수 있다
         msg = f"도구 위임 실패: {e}"
         await _emit_tool_end(session, call_id, client_tool, args, ok=False, preview=f"❌ {msg}")
         return _text(msg, is_error=True)
@@ -191,9 +192,7 @@ def build_delegated_server(session):
         output += _read_continuation_hint(output)                    # 일부만 읽혔으면 이어 읽는 법
     elif mcp_name in _SEARCH_TOOLS:
         output += _track_search_repeat(session, mcp_name, args, output)  # 같은 검색 반복·빈 검색 연속(8절 ③)
-    if mcp_name in _MUTATING_TOOLS:                                  # write/edit/bash — 성공·실패 무관
-        session.turn_repeat_calls.clear()
-        session.turn_empty_searches = 0
+    _forget_searches_after_mutation(session, mcp_name)               # write/edit/bash 뒤에는 검색 계수를 비운다(성공·실패 무관)
     output += _unknown_args_hint(mcp_name, dropped_args)             # 버린 인자가 있으면 알린다
     await session.apply_side_effects(result.get("side_effects") or {}, op=client_tool)
 
@@ -609,7 +608,7 @@ def _maybe_bash_hint(output):
     패턴을 변형하는 대신 전제를 바꾸도록(파일의 존재를 <code>glob</code>으로 먼저 확인, 없으면 그 사실을 결론으로 삼아 사용자에게 보고) 안내한다.</p>
     <p>계수는 turn 단위이되 세션이 공유한다. MCP handler는 어느 에이전트가 불렀는지 모르므로, 병렬 서브에이전트 둘이 같은 검색을 한 번씩 하면 2회 반복으로 센다.
     그래서 문구는 “네가 이미 받았다”가 아니라 “지금 받은 이 결과를 쓰라”이다. 어느 에이전트에게든 맞는 말이기 때문이다(루트 CLAUDE.md의 멀티 에이전트 불변식).</p>
-    <p><code>write</code>·<code>edit</code>·<code>bash</code>가 실행되면 성공 여부와 무관하게 두 계수를 비운다(3절 발췌의 <code>_MUTATING_TOOLS</code>). 작업 공간이 바뀐 뒤의 같은 검색은 반복이 아니다.
+    <p><code>write</code>·<code>edit</code>·<code>bash</code>가 나간 뒤에는 성공 여부와 무관하게 두 계수를 비운다(3절 발췌의 <code>_forget_searches_after_mutation</code> — 대상은 <code>_MUTATING_TOOLS</code>). 위임이 타임아웃이나 연결 오류로 끝나도 비운다. 결과를 받지 못했을 뿐 명령은 클라에서 돌았을 수 있다. 작업 공간이 바뀐 뒤의 같은 검색은 반복이 아니다.
     <code>read</code>의 반복은 세지 않는다. 같은 구간을 다시 읽는 것은 이어 읽기와 수정 후 확인에서 흔한 정상 동작이다.</p>
     <p>turn은 끊지 않는다. 판단은 에이전트의 몫이고, 서버가 끊으면 그것이 또 하나의 “조용한 중단”이 된다.
     사후에 무엇이 반복되었는지 볼 수 있도록 위임 로그는 경로와 함께 <code>pattern</code>·<code>include</code>·<code>start_line</code>·<code>end_line</code>을 남긴다(<code>_LOG_KEYS</code>).</p>

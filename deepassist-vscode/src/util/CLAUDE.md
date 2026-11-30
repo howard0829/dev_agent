@@ -19,8 +19,8 @@
 ## `http-dispatcher.ts` — 부모 "egress HTTP는 한 곳에서"
 
 - CA 조립(`buildConnectOptions`)은 여기 한 곳이다. undici의 `connect.ca`는 기본 저장소를 **대체**하므로 직접 연결에도 사내 CA를 싣는다. `getDirectDispatcher`는 `http:`면 조립하지 않는다(`getProxyDispatcher`는 스킴과 무관하게 조립한다).
-- **정상 경로에서 `undefined`를 돌려주지 않는다**(`http:`도 빈 `Agent` — 남의 확장이 깐 전역 dispatcher를 타지 않게). ⚠ 남은 구멍: dispatcher 생성이 던지면
-  `catch`가 `undefined`를 돌려주고 호출부는 전역 dispatcher로 나간다. 고정 `test/http-dispatcher.test.js`는 `getDirectDispatcher`의 정상 경로만 본다.
+- **`undefined`를 돌려주지 않는다**(`http:`도 빈 `Agent` — 남의 확장이 깐 전역 dispatcher를 타지 않게). **못 만들면 던진다** — `catch`로 낮추면 프록시를 타야 할 요청이
+  전역 dispatcher로 직접 나간다. 쓸 수 없는 프록시 주소(스킴 없음 · `socks5://`)는 고쳐 쓰지 않고 오류로 올린다(메시지에는 출처만 — 주소 원문에는 자격증명이 있을 수 있다).
 - **프록시 선택은 대상 스킴을 따른다**(`resolveProxy(targetUrl)` SSOT). 대문자 `HTTP_PROXY`도 계속 받는다. 결과의 `source`(프록시를 탔는가)를 지우지 않는다.
 - **`NO_PROXY` 판정에는 대상 URL이 필요하다**(`getProxyDispatcher(targetUrl)` — 안 넘기면 우회가 조용히 꺼진다). 판정부는 순수 함수 `bypassesProxy`다. 규칙을 넓히지 않는다
   (과잉 우회는 정책 누출). CIDR은 지원하지 않는다.

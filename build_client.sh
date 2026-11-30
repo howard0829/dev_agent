@@ -224,7 +224,7 @@ echo -e "${GREEN}   ✅ dist/extension.js (의존성 인라인)${NC}"
 # ── 버전 = package.json에 기록된 값 그대로 사용 ──
 # 자동 증가는 하지 않는다. 버전 상향은 코드 수정 시 직접 package.json을 편집한다.
 # (VSCode는 같은 버전 vsix를 업데이트로 인식하지 않으므로, 확장을 바꿨으면 커밋 전에
-#  version을 올려둘 것 — 루트 CLAUDE.md "클라 빌드 시 revision 상향" 규칙.)
+#  version을 올려둘 것 — deepassist-vscode/CLAUDE.md "`version`은 배포 조건이다" · 루트 CLAUDE.md 확산 표 서두의 공통 규칙 ②.)
 CUR_VER=$(node -e 'process.stdout.write(require("./package.json").version)')
 echo -e "${CYAN}   🔖 기록된 버전으로 빌드 → v${CUR_VER}${NC}"
 

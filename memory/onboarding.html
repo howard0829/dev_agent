@@ -98,16 +98,16 @@
   <h1>DeepAssist — 전체 구조 &amp; 동작 가이드</h1>
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터다. 자체 에이전트 루프를 두지 않고 <b>Claude Agent SDK를 core로 감싸며</b>, 워크스페이스 도구는 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조, 개발 환경, query 하나의 처리 흐름을 요약한다. 메커니즘의 상세는 각 절이 링크하는 주 문서에 있다.</p>
   <div class="meta">
-    <span class="tag">제품 버전 <b>v1.4.2</b> (서버·클라 동일)</span>
-    <span class="tag">문서버전 <b>v1.74</b></span>
-    <span class="tag">기준 커밋 <b>8c813eb+</b></span>
-    <span class="tag">최종 갱신 <b>2026-11-29</b></span>
+    <span class="tag">제품 버전 <b>v1.4.3</b> (서버·클라 동일)</span>
+    <span class="tag">문서버전 <b>v1.75</b></span>
+    <span class="tag">기준 커밋 <b>7afaed2+</b></span>
+    <span class="tag">최종 갱신 <b>2026-11-30</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
     <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
   </div>
 </header>
 
-<div class="callout warn"><span class="label">제품 버전 <code>v1.4.2</code> · 정식 릴리스 <code>v1.0.0</code>(2026-08-27) · 릴리스 태그 <code>v1.2.10</code></span>
+<div class="callout warn"><span class="label">제품 버전 <code>v1.4.3</code> · 정식 릴리스 <code>v1.0.0</code>(2026-08-27) · 릴리스 태그 <code>v1.2.10</code></span>
 서버 <code>deepassist/__init__.py</code>의 <code>__version__</code>과 클라 <code>deepassist-vscode/package.json</code>의 <code>version</code>은 같은 번호다(<code>tests/test_version_alignment.py</code>). <code>v1.0.0</code> 이후 세션 기록의 클라 보존(Phase 1~4), Skills, 실행 중 추가 지시(<code>v1.2.0</code>), SDK·CLI 버전 고정, 입력 기록 ↑↓(<code>v1.2.3</code>~<code>v1.2.4</code>), 실행 중 표시(<code>v1.2.6</code>), 되돌리기 피드백(<code>v1.2.7</code>), 스킬 마켓 링크(<code>v1.2.8</code>), 병렬 서브에이전트 종료 정비(<code>v1.2.10</code>), 이미지 입력(<code>v1.3.0</code>), 다중 대화 탭(<code>v1.4.0</code>), 턴 단위 되돌리기와 자동 열기 제거(<code>v1.4.1</code>), 읽는 화면 정비(<code>v1.4.2</code>)가 들어왔다. 베타 라인의 내역은 §12에 있다.<br>
 ⚠ 정식 표기는 운영 투입 결정이다. 베타에서 이월된 미해결 이슈(B-N)는 그대로 열려 있다(<a href="#limits" style="color:inherit;text-decoration:underline">§10-0</a>). 그중 B-12(모델 드롭다운 실환경)는 실측 외에 판별 수단이 없다(B-11 토큰 스트리밍의 다중 클라 부하는 운영에서 검증됐다, 2026-11-17 기록). 다중 클라 문제는 단일 클라 테스트를 모두 통과하므로, 운영 투입 초기에 <b>여러 명이 동시에 붙은 상태</b>를 직접 확인한다.</div>
 
@@ -626,6 +626,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.75</b></td><td>2026-11-30</td><td><code>7afaed2+</code></td><td><b>규칙 문서 대조에서 찾은 코드 결함 넷(제품 버전 1.4.3, 와이어 무변경).</b> ① 클라 <code>util/http-dispatcher.ts</code>: dispatcher를 못 만들면 <code>undefined</code>를 돌려주던 것을 던지게 했다 — 쓸 수 없는 프록시 주소(스킴 없음 · <code>socks5://</code>)에서 웹 요청이 전역 dispatcher로 조용히 직접 나가던 경로다. ② 클라 <code>update/installer.ts</code>: PATH 폴백이 절대 경로인 항목만 본다(워크스페이스의 <code>bin/code</code> 실행 방지). ③ 서버 <code>tools/delegated.py</code>: 위임이 타임아웃 · 연결 오류로 끝난 <code>write</code>/<code>edit</code>/<code>bash</code> 뒤에도 검색 반복 계수를 비운다(거짓 안내 방지). ④ <code>tests/test_tool_range_args.py</code>의 <code>_POINTER</code> 경계를 <code>\b</code>에서 영문자 경계로. 낡은 주석 다섯 곳과 <code>CLAUDE.md</code>의 해당 한계 표기를 함께 고쳤다. 경위: <code>memory/trouble_shootings/vscode-client.md</code> · <code>tools.md</code>.</td></tr>
 <tr><td><b>v1.74</b></td><td>2026-11-29</td><td><code>8c813eb+</code></td><td><b>규칙 문서(<code>CLAUDE.md</code>) 재편 — 문서만, 코드 · 제품 버전 무변경.</b> <code>CLAUDE.md</code>에는 규칙 · 함께 바꿀 짝 · 상세의 위치만 두고 사고 경위 · 날짜 · 실측 수치 · 동작 설명은 뺐다(기준은 루트 “<code>CLAUDE.md</code>에 적는 것 · 적지 않는 것”). 루트 확산 표는 체인 · 한 세트 · 포인터만 남겼다. 클라 규칙은 하위 폴더별 파일(<code>deepassist-vscode/src/{session,providers,connection,transcript,executor,skills,update,util}/</code> · <code>webview/{chat,settings}/</code> · <code>test/</code>)로 나누고 <code>deepassist-vscode/CLAUDE.md</code>는 여러 폴더에 걸친 계약과 색인을 맡는다. llm 규칙은 <code>deepassist/llm/CLAUDE.md</code>로 옮겼다. 다른 문서가 인용하는 절 제목은 그대로다.</td></tr>
 <tr><td><b>v1.73</b></td><td>2026-11-29</td><td><code>36a3047+</code></td><td><b>읽는 사람의 화면 — 검증에서 찾은 일곱 가지(제품 버전 1.4.2, 서버 · 와이어 무변경).</b> 올려 읽는 위치 유지와 “↓ 새 내용” · 내 글의 <code>&lt;…&gt;</code> · 고대비 라이트의 코드와 Solarized Light의 버튼(<code>webview/shared/contrast.js</code> — 문제 있는 테마에서만) · 창의 모든 탭이 보는 입력 기록 · 앱이 있을 때만 보이는 Switch App · 턴을 열 때 곧바로 쓰는 화면 사본. 답변의 백틱 없는 <code>vector&lt;int&gt;</code>도 사라지지 않는다(아는 이름만 태그로 읽는다 — 마지막은 종전대로 DOMPurify).</td></tr>
 <tr><td><b>v1.72</b></td><td>2026-11-29</td><td><code>6020fba+</code></td><td><b>수정 파일 — 자동으로 열지 않고, 턴 단위로 되돌리고, 바뀌었으면 묻는다(ADR-0019, 제품 버전 1.4.1).</b> §4 모듈표에 <code>turn-changes.ts</code> · <code>change-docs.ts</code>. 1.1.0 이후 전체를 설치한 vsix로 실측하다 사용자의 타이핑이 에이전트의 파일 · 옆 채팅으로 새는 것과 되돌리기가 다른 작업을 지우는 것을 찾았다. <code>build_client.sh</code>는 패키징이 실패하면 멈춘다(옛 vsix를 새 버전으로 게시하던 결함). 실측 하네스 <code>vscode_editing_e2e.py</code>. §3 테스트 수 · 머리말의 제품 버전(v1.3.0에 머물러 있었다) · §5 · B-13을 현행에 맞췄다.</td></tr>
@@ -708,7 +709,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 </table></div>
 
 <footer>
-  DeepAssist 구조 설명 가이드 · 제품 버전 <code>v1.4.2</code> · 기준 커밋 <code>8c813eb+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · <code>docs/concepts/</code> · <code>docs/reading/</code> · <code>docs/observability/</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
+  DeepAssist 구조 설명 가이드 · 제품 버전 <code>v1.4.3</code> · 기준 커밋 <code>7afaed2+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · <code>docs/concepts/</code> · <code>docs/reading/</code> · <code>docs/observability/</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
 </footer>
 
 </div>

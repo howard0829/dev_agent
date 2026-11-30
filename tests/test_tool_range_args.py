@@ -327,7 +327,7 @@ class TestWire:
 # "<도구>의 <인자>" 또는 "<도구>(… <인자>=…)" 형태로 인자를 가리키는 자리를 찾는다.
 _TOOLS = "|".join(_RANGE_ARGS)
 _ALL_ARGS = sorted({a for args in _RANGE_ARGS.values() for a in args})
-_POINTER = re.compile(rf"\b({_TOOLS})(?:은|는|의)?\s+((?:{'|'.join(_ALL_ARGS)})(?:/(?:{'|'.join(_ALL_ARGS)}))*)")
+_POINTER = re.compile(rf"(?<![A-Za-z_])({_TOOLS})(?:은|는|의)?\s+((?:{'|'.join(_ALL_ARGS)})(?:/(?:{'|'.join(_ALL_ARGS)}))*)")
 
 
 def _pointers(text: str) -> set[tuple[str, str]]:
@@ -343,6 +343,15 @@ def test_pointer_pattern_has_teeth():
     assert _pointers("read의 start_line/end_line · grep의 max_matches · glob의 limit") == {
         ("read", "start_line"), ("read", "end_line"), ("grep", "max_matches"), ("glob", "limit")}
     assert _pointers("grep은 include로 범위 축소") == {("grep", "include")}
+
+
+def test_pointer_pattern_sees_a_tool_name_glued_to_hangul():
+    """도구명 앞 경계에 `\\b`를 쓰면 한글에 붙은 도구명을 놓친다(한글도 `\\w`) — `_guide_pointers`와 같은 경계를 쓴다.
+
+    음성 대조: `\\b`였던 변경 전 패턴에서 첫 단언이 실패한다.
+    """
+    assert _pointers("이때read의 start_line을 준다") == {("read", "start_line")}
+    assert _pointers("thread의 limit") == set()
 
 
 # 지침은 인자를 두 형태로 가리킨다 — 도구 목록의 항목(`- mcp__deepassist__read : … start_line …`)과

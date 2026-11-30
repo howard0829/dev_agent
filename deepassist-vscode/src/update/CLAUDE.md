@@ -26,7 +26,7 @@
 
 - `workbench.extensions.installExtension`은 **폐쇄망에서 실패한다**(갤러리에 붙는다). 세 경로의 순서와 실패 경로(파일 보존 + `Install from VSIX...` 안내 + 명령 복사)를 지우지 않는다.
 - **오류 문구로 갈라 태우지 않는다**(`No Servers`는 버전에 따라 바뀐다). 언제나 CLI(`code --install-extension <vsix> --force`)를 시도하고 실패하면 **양쪽 사유를 합쳐서** 낸다.
-- **CLI 탐색의 출발점은 `process.execPath`**다(PATH가 아니다). **`execPath` · `appRoot`에서 만든 후보는 절대 경로만 쓴다**(`execPath`가 비면 워크스페이스의 `bin/code`를 실행한다). ⚠ PATH 폴백(`whichOnPath`)은 이 검사를 거치지 않는다 — PATH에 상대 항목이 있으면 상대 경로가 나올 수 있다(미확인 한계). CLI를 못 찾았으면 명령 복사 버튼을 주지 않는다.
+- **CLI 탐색의 출발점은 `process.execPath`**다(PATH가 아니다). **`execPath` · `appRoot`에서 만든 후보는 절대 경로만 쓴다**(`execPath`가 비면 워크스페이스의 `bin/code`를 실행한다). PATH 폴백(`whichOnPath`)도 절대 경로인 항목만 본다(`test/update-install-cli.test.js`). CLI를 못 찾았으면 명령 복사 버튼을 주지 않는다.
 - **CLI에는 이 창의 확장 폴더 · 사용자 데이터 · 프로필을 넘긴다**(`cli-target.ts` — `extensionPath` · `globalStorageUri` · `storage.json`의 `profileAssociations` · `userDataProfiles`). 빼면 기본 위치 ·
   기본 프로필에 깔려 "설치 완료" 뒤에도 구버전이다. `globalStorageUri`에는 프로필이 없다. 프로필 이름을 못 찾으면 **깔지 않고** 수동 경로로 간다(거짓 성공 방지). 원격 · 개발 모드는 종전 인자다.
 - 하위 프로세스는 `shell-detector.spawnCapture()`로 띄운다(동기 spawn 금지).

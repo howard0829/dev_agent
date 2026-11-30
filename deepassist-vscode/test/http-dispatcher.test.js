@@ -100,11 +100,12 @@ test('주소를 못 읽으면 우회하지 않는다 — 판단 불가를 우회
 const PROXY = 'http://proxy.corp.example:3128';
 
 /** undici를 목으로 바꿔 어떤 dispatcher가 만들어졌는지 본다(네트워크·OS 저장소 접근 없음). */
-function loadWithFakeUndici() {
+function loadWithFakeUndici(undiciOverrides = {}) {
     const { mod, vscode } = loadTs('util/http-dispatcher.ts', {
         undici: {
             Agent: class { constructor(o) { this.kind = 'Agent'; this.o = o; } },
             ProxyAgent: class { constructor(o) { this.kind = 'ProxyAgent'; this.o = o; } },
+            ...undiciOverrides,
         },
         tls: { rootCertificates: ['-----BEGIN CERTIFICATE-----\nR\n-----END CERTIFICATE-----'] },
         child_process: { execFile: (_c, _a, _o, cb) => cb(new Error('mocked')) },
@@ -340,4 +341,69 @@ test('getDirectDispatcher는 절대 undefined를 주지 않는다 — 전역 dis
     for (const u of ['http://hr.corp.example/a', 'https://hr.corp.example/a', undefined]) {
         assert.ok(await mod.getDirectDispatcher(u), `dispatcher가 없다: ${u}`);
     }
+});
+
+
+// ── dispatcher를 못 만들면 **던진다** ────────────────────────────────────────
+//
+// 예전에는 생성이 던지면 `undefined`를 돌려줬다. 호출부는 dispatcher 없이 요청을 보내고, undici는
+// 전역 dispatcher로 나간다 — 프록시를 타야 할 외부 요청이 직접(사내 CA도 없이) 나가고, 증상은
+// 원인 없는 `timeout`이나 TLS 실패다. 실제 undici는 스킴 없는 주소(`proxy.corp:8080`)와
+// `socks5://`에 던진다(둘 다 흔한 설정이다).
+//
+// ⚠ 음성 대조: 아래 테스트들은 변경 전 코드에서 `undefined`가 돌아와 **실패한다**.
+
+/** 실제 undici `ProxyAgent`의 거절을 흉내 낸다 — http(s)가 아닌 주소에 던진다. */
+class PickyProxyAgent {
+    constructor(o) {
+        if (!/^https?:\/\//.test(o.uri)) {
+            throw new Error('Invalid URL protocol: the URL must start with `http:` or `https:`.');
+        }
+        this.kind = 'ProxyAgent';
+        this.o = o;
+    }
+}
+
+test('쓸 수 없는 프록시 주소면 던진다 — 조용히 직접 접속으로 바꾸지 않는다', async () => {
+    const { mod } = loadWithFakeUndici({ ProxyAgent: PickyProxyAgent });
+    await withProxyEnv({ HTTPS_PROXY: 'proxy.corp.example:3128' }, async () => {
+        await assert.rejects(
+            mod.getProxyDispatcher('https://outside.example/x'),
+            (e) => {
+                assert.match(e.message, /프록시 주소/);
+                assert.match(e.message, /env HTTPS_PROXY/, '어느 설정이 틀렸는지 알려 줘야 고칠 수 있다');
+                return true;
+            });
+    });
+});
+
+/** 이 메시지는 도구 결과로 모델과 서버 로그에 간다 — 프록시 주소에 실린 자격증명이 따라가면 안 된다. */
+test('프록시 오류 메시지에 주소 원문(자격증명)을 싣지 않는다', async () => {
+    const { mod } = loadWithFakeUndici({ ProxyAgent: PickyProxyAgent });
+    await withProxyEnv({ HTTPS_PROXY: 'socks5://alice:s3cret@proxy.corp.example:1080' }, async () => {
+        await assert.rejects(
+            mod.getProxyDispatcher('https://outside.example/x'),
+            (e) => {
+                assert.doesNotMatch(e.message, /s3cret|alice/);
+                return true;
+            });
+    });
+});
+
+test('쓸 수 있는 프록시 주소는 종전대로 ProxyAgent다', async () => {
+    const { mod } = loadWithFakeUndici({ ProxyAgent: PickyProxyAgent });
+    await withProxyEnv({ HTTPS_PROXY: PROXY }, async () => {
+        const d = await mod.getProxyDispatcher('https://outside.example/x');
+        assert.strictEqual(d.kind, 'ProxyAgent');
+    });
+});
+
+test('Agent 생성이 던지면 두 함수 모두 던진다 — undefined로 낮추지 않는다', async () => {
+    const Broken = class { constructor() { throw new Error('boom'); } };
+    const { mod } = loadWithFakeUndici({ Agent: Broken });
+    await withProxyEnv({}, async () => {
+        await assert.rejects(mod.getDirectDispatcher('https://hr.corp.example/a'), /boom/);
+        await assert.rejects(mod.getDirectDispatcher('http://hr.corp.example/a'), /boom/);
+        await assert.rejects(mod.getProxyDispatcher('https://outside.example/x'), /boom/);
+    });
 });

@@ -59,7 +59,7 @@
   `CLAUDE_CODE_AUTO_COMPACT_WINDOW`를 쓰지 않는 이유: 그 값은 `min(모델 창, 값)`이라 창을 내리기만 한다.
   노브가 비면 키를 넣지 않고, `base_env`에 있던 값도 지운다 — 다른 프로바이더용 값이 이 턴에 걸리지 않게. 다만 SDK가
   `os.environ`을 다시 합치므로 **프로세스 환경에 남은 값은 여기서 지워도 되살아난다.** 그쪽은 `config._drop_inherited_context_window`가
-  import 시점에 지운다. 실측: `tools/harness/context_overflow.py`. 고정: `tests/test_agent_env.py` · `tests/test_context_window.py`.
+  import 시점에 지운다. 실측: `tools/harness/context_overflow.py`. 고정: `tests/test_context_window.py`.
   CLI를 올리면 하네스를 다시 돌린다(env 이름과 압축 임계는 CLI 내부 계약, §11).
 """
 

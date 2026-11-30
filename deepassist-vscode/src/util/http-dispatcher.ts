@@ -241,23 +241,7 @@ export function resolveProxy(targetUrl?: string): ProxyDecision {
     return { proxy, source, bypassed: false };
 }
 
-/**
- * undici dispatcher — 신뢰 CA 풀(buildCaBundle)을 connect.ca로 주입한다. 프록시가 없어도 CA를
- * 실어야 하므로 항상 Agent를 반환(직접 접속). VSCode `http.proxy`/`http.noProxy`/
- * `http.proxyStrictSSL`·프록시 환경변수·확장 `deepassist.tls.rejectUnauthorized`를 존중.
- * 사내 SSL 인터셉션 TLS 검증 실패를 근본 해결하는 지점(undici가 시스템 CA를 안 봐서 나던
- * unable to verify the first certificate).
- *
- * @param targetUrl 요청 대상. `NO_PROXY` 판정에 쓴다. ⚠ **주지 않으면 우회 판정을 못 한다** —
- *   호출부는 요청 주소를 넘길 것(생략 시 종전대로 프록시를 그대로 탄다).
- *
- * ⚠ **남은 한계(우회임을 명시): dispatcher는 요청당 한 번 고른다.** 호출부가 `redirect: 'follow'`
- *   이므로, 리다이렉트가 **다른 호스트**로 가면 그 홉도 처음 결정을 그대로 쓴다 — curl은 홉마다
- *   `NO_PROXY`를 다시 본다. 사내→외부 리다이렉트면 외부 요청이 프록시를 우회하고(정책 누수),
- *   외부→사내면 사내 요청이 프록시로 나가 매달린다. undici가 홉별 dispatcher 교체를 주지 않아
- *   지금은 닫지 못한다. 닫으려면 리다이렉트를 직접 따라가며(`redirect: 'manual'`) 홉마다
- *   dispatcher를 다시 고르는 수밖에 없다 — 그 비용이 정당해지면 그때 한다.
- */
+/** 두 dispatcher가 공유하는 TLS 옵션 — 신뢰 CA 풀과 `rejectUnauthorized`(설정 둘 중 하나라도 끄면 끈다). */
 async function buildConnectOptions(): Promise<any> {
     const ca = await buildCaBundle();
     const cfgBool = (section: string, key: string, dflt: boolean) => {
@@ -289,20 +273,48 @@ async function buildConnectOptions(): Promise<any> {
  *   확장이 한 프로세스를 공유**하므로 남의 확장이 `setGlobalDispatcher`로 사내 프록시를
  *   깔아 두면 우리 사내 조회가 **그 프록시를 탄다** — 방금 없앤 경로가 뒷문으로 돌아오고,
  *   증상은 또 원인 없는 `timeout`이다. 명시적으로 주는 것이 곧 이 고정의 실효다.
+ *   같은 이유로 **생성이 던지면 그대로 던진다** — `undefined`로 낮추면 같은 뒷문이 열린다.
  */
-export async function getDirectDispatcher(targetUrl?: string): Promise<Dispatcher | undefined> {
+export async function getDirectDispatcher(targetUrl?: string): Promise<Dispatcher> {
     const plainHttp = schemeOf(targetUrl) === 'http:';
-    try {
-        return new Agent(plainHttp ? {} : { connect: await buildConnectOptions() });
-    } catch { return undefined; }
+    return new Agent(plainHttp ? {} : { connect: await buildConnectOptions() });
 }
 
-export async function getProxyDispatcher(targetUrl?: string): Promise<Dispatcher | undefined> {
+/**
+ * undici dispatcher — 신뢰 CA 풀(buildCaBundle)을 connect.ca로 주입한다. 프록시가 없어도 CA를
+ * 실어야 하므로 항상 Agent를 반환(직접 접속). VSCode `http.proxy`/`http.noProxy`/
+ * `http.proxyStrictSSL`·프록시 환경변수·확장 `deepassist.tls.rejectUnauthorized`를 존중.
+ * 사내 SSL 인터셉션 TLS 검증 실패를 근본 해결하는 지점(undici가 시스템 CA를 안 봐서 나던
+ * unable to verify the first certificate).
+ *
+ * @param targetUrl 요청 대상. `NO_PROXY` 판정에 쓴다. ⚠ **주지 않으면 우회 판정을 못 한다** —
+ *   호출부는 요청 주소를 넘길 것(생략 시 종전대로 프록시를 그대로 탄다).
+ *
+ * ⚠ **남은 한계(우회임을 명시): dispatcher는 요청당 한 번 고른다.** 호출부가 `redirect: 'follow'`
+ *   이므로, 리다이렉트가 **다른 호스트**로 가면 그 홉도 처음 결정을 그대로 쓴다 — curl은 홉마다
+ *   `NO_PROXY`를 다시 본다. 사내→외부 리다이렉트면 외부 요청이 프록시를 우회하고(정책 누수),
+ *   외부→사내면 사내 요청이 프록시로 나가 매달린다. undici가 홉별 dispatcher 교체를 주지 않아
+ *   지금은 닫지 못한다. 닫으려면 리다이렉트를 직접 따라가며(`redirect: 'manual'`) 홉마다
+ *   dispatcher를 다시 고르는 수밖에 없다 — 그 비용이 정당해지면 그때 한다.
+ *
+ * ⚠ **dispatcher를 못 만들면 던진다 — `undefined`로 낮추지 않는다.** 낮추면 호출부가 dispatcher
+ *   없이 보내고 undici는 **전역 dispatcher**로 나간다: 프록시를 타야 할 외부 요청이 직접(사내 CA도
+ *   없이) 나가고, 증상은 원인 없는 `timeout`이나 TLS 실패다. undici `ProxyAgent`는 `http:` ·
+ *   `https:`가 아닌 주소에 던진다 — 스킴 없는 `proxy.corp:8080`(curl은 받는다)과 `socks5://`
+ *   (VSCode `http.proxy`는 받는다)가 실제로 그렇다. 그 주소를 고쳐 쓰지 않는다(curl처럼 `http://`를
+ *   붙이면 직접 나가던 트래픽이 프록시를 타게 된다 — `ALL_PROXY`를 안 읽는 것과 같은 이유).
+ *   메시지에는 **출처만** 싣는다(주소 원문에는 자격증명이 들어 있을 수 있고, 이 문구는 도구 결과로
+ *   모델과 서버 로그까지 간다).
+ */
+export async function getProxyDispatcher(targetUrl?: string): Promise<Dispatcher> {
     const connect = await buildConnectOptions();
-    const { proxy } = resolveProxy(targetUrl);
+    const { proxy, source } = resolveProxy(targetUrl);
+    if (!proxy) return new Agent({ connect });
     try {
-        return proxy
-            ? new ProxyAgent({ uri: proxy, requestTls: connect, proxyTls: connect })
-            : new Agent({ connect });
-    } catch { return undefined; }
+        return new ProxyAgent({ uri: proxy, requestTls: connect, proxyTls: connect });
+    } catch (e: any) {
+        const reason = String(e?.message || e).split(proxy).join('<주소>').replace(/\.+$/, '');
+        throw new Error(`프록시 주소를 쓸 수 없습니다(출처: ${source} · ${reason}).`
+            + ' http:// 또는 https://로 시작하는 주소로 고치거나 그 설정을 비우세요.');
+    }
 }

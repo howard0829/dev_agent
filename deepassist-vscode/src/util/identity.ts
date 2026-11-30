@@ -328,7 +328,7 @@ export async function lookupDirectory(
             signal: controller.signal,
             headers: { 'Accept': 'application/json, */*;q=0.8' },
         };
-        if (dispatcher) (init as any).dispatcher = dispatcher;
+        (init as any).dispatcher = dispatcher;
         const res = await undiciFetch(url, init);
         const buf = Buffer.from(await res.arrayBuffer()).subarray(0, LOOKUP_MAX_BYTES);
         body = buf.toString('utf8');

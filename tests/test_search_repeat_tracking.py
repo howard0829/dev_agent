@@ -175,6 +175,32 @@ def test_failed_bash_also_clears_the_counters():
     assert STREAK not in run(session, "grep", {"pattern": "c"})
 
 
+class TimeoutOnBashBridge(FakeBridge):
+    """`Bash` 위임만 서버 쪽 대기 상한에 걸린 것처럼 던진다 — 명령은 클라에서 이미 돌았을 수 있다."""
+
+    async def request(self, msg_type, payload, timeout=None, max_timeout=None):
+        if payload.get("tool_name") == "Bash":
+            self.requests.append(payload)
+            raise TimeoutError("도구 응답 타임아웃")
+        return await super().request(msg_type, payload, timeout=timeout, max_timeout=max_timeout)
+
+
+def test_bash_that_timed_out_also_clears_the_counters():
+    """결과를 못 받은 bash도 파일을 바꿨을 수 있다 — 위임이 타임아웃으로 끝나도 비운다.
+
+    비우지 않으면 뒤의 같은 검색에 "그 사이 파일을 바꾸지 않았으므로 결과는 같다"가 붙는다(거짓 안내).
+    음성 대조: 변경 전 `delegated.py`에서 실패한다.
+    """
+    session = Session(TimeoutOnBashBridge([MISS, MISS, MISS]))       # type: ignore[arg-type]
+    session.begin_turn()
+    run(session, "grep", {"pattern": "a"})
+    run(session, "grep", {"pattern": "b"})
+    assert "도구 위임 실패" in run(session, "bash", {"command": "make -j8"})
+    out = run(session, "grep", {"pattern": "a"})
+    assert REPEAT not in out and STREAK not in out
+    assert session.turn_repeat_calls == {delegated._call_key("grep", {"pattern": "a"}): 1}
+
+
 def test_begin_turn_resets_counts():
     session = make_session([])
     session.turn_repeat_calls["grep:{}"] = 5

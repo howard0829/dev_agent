@@ -64,7 +64,7 @@ export interface SnippetAttachment {
     text: string;        // 선택 영역 본문 (서버가 prompt에 직접 임베드)
 }
 
-/** 이미지 첨부 동작 — `extension.ts`가 만든다. `paste`는 webview가 줄여 보낸 이미지를 저장하고 경로를 돌려준다. */
+/** 이미지 첨부 동작 — 세션마다 `session/chat-session.ts`의 `setupImageAttach`가 만든다. `paste`는 webview가 줄여 보낸 이미지를 저장하고 경로를 돌려준다. */
 export interface ImageAttach {
     paste(image: { media_type?: unknown; data?: unknown }): Promise<{ ok: true; path: string } | { ok: false; reason: string }>;
     /** 파일 선택 창 — 고른 파일의 절대 경로들(취소면 빈 배열). */

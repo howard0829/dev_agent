@@ -355,6 +355,46 @@ test('execPath가 절대 경로가 아니면 cwd의 파일을 실행하지 않�
     }
 });
 
+/** PATH의 상대 항목(`.` · `bin`)은 확장 호스트 cwd 기준으로 풀린다 — execPath 후보와 같은 함정이 PATH 폴백으로 돌아온다. 음성 대조: 변경 전 installer.ts에서 실패한다. */
+test('PATH에 상대 항목이 있어도 cwd의 파일을 실행하지 않는다', async () => {
+    const cp = fakeChildProcess({ code: 0 });
+    const { mod, vscode } = loadTs('update/installer.ts', { child_process: cp.module });
+    vscode.__reset();
+    vscode.env.appRoot = '';
+    vscode.__state.executeThrows = 'No Servers';
+
+    const exe = process.platform === 'win32' ? 'code.cmd' : 'code';
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'trap-'));
+    const ws = path.join(base, 'workspace');
+    fs.mkdirSync(path.join(ws, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(ws, 'bin', exe), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(ws, exe), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const store = path.join(base, 'gs');
+    fs.mkdirSync(store);
+
+    const prevExec = process.execPath;
+    const prevCwd = process.cwd();
+    const prevPath = process.env.PATH;
+    const srv = await serve();
+    try {
+        process.execPath = '';
+        process.chdir(ws);
+        process.env.PATH = ['bin', '.', '/nonexistent'].join(path.delimiter);
+        const out = await new mod.UpdateInstaller(
+            { globalStorageUri: vscode.Uri.file(store) }, { log() {} }).run(INFO, srv.url);
+
+        assert.strictEqual(cp.calls.length, 0, `워크스페이스의 파일을 실행했다: ${cp.calls[0] && cp.calls[0].exe}`);
+        assert.strictEqual(out.ok, false, 'cwd의 스크립트를 CLI로 오인해 설치에 성공했다');
+        assert.match(out.reason, /CLI를 찾지 못해/);
+    } finally {
+        process.chdir(prevCwd);
+        process.execPath = prevExec;
+        process.env.PATH = prevPath;
+        await srv.close();
+        fs.rmSync(base, { recursive: true, force: true });
+    }
+});
+
 /*
  * 이 창의 확장 폴더 · 사용자 데이터 · 프로필 — 빼면 기본 위치에 깔려 "설치 완료" 뒤에도 구버전이다(2026-11-28 실제 VSCode 실측).
  * 판정 자체는 test/update-cli-target.test.js가 고정하고, 여기서는 **설치기가 그 인자로 CLI를 부르는가**를 본다.

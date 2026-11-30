@@ -779,6 +779,18 @@ def _track_search_repeat(session: Session, mcp_name: str, args: dict[str, Any],
     return ""
 
 
+def _forget_searches_after_mutation(session: Session, mcp_name: str) -> None:
+    """워크스페이스를 바꿀 수 있는 도구(`_MUTATING_TOOLS`)가 **나간 뒤**에는 검색 계수를 비운다.
+
+    결과를 받았는가와 무관하다 — 위임이 타임아웃·연결 오류로 끝나도 명령은 클라에서 이미 돌았을 수
+    있다. 받은 경우에만 비우면 그 뒤의 같은 검색에 "그 사이 파일을 바꾸지 않았으므로 결과는 같다"는
+    거짓 안내가 붙는다(`tests/test_search_repeat_tracking.py`).
+    """
+    if mcp_name in _MUTATING_TOOLS:
+        session.turn_repeat_calls.clear()
+        session.turn_empty_searches = 0
+
+
 # 위임 로그에 남길 인자 — 경로만 찍던 시절엔 grep/glob이 **무엇을** 검색했는지, read가 **어느
 # 구간**을 요청했는지 사후에 볼 수 없었다(2026-10-05 신고 두 건 모두 로그로는 보이지 않았다).
 _LOG_KEYS = ("file_path", "path", "pattern", "include", "start_line", "end_line")
@@ -819,6 +831,7 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
         )
     except (TimeoutError, ConnectionError) as e:
         logger.warning("도구 위임 실패 ← %s: %s", client_tool, e)
+        _forget_searches_after_mutation(session, mcp_name)
         msg = f"도구 위임 실패: {e}"
         await _emit_tool_end(session, call_id, client_tool, args, ok=False, preview=f"❌ {msg}")
         return _text(msg, is_error=True)
@@ -852,9 +865,7 @@ async def _delegate(session: Session, mcp_name: str, args: dict[str, Any]) -> di
         output += image_note
     if mcp_name in _SEARCH_TOOLS and success:
         output += _track_search_repeat(session, mcp_name, args, output)
-    if mcp_name in _MUTATING_TOOLS:
-        session.turn_repeat_calls.clear()
-        session.turn_empty_searches = 0
+    _forget_searches_after_mutation(session, mcp_name)
     output += _unknown_args_hint(mcp_name, dropped_args)
     await session.apply_side_effects(result.get("side_effects") or {}, op=client_tool)
 

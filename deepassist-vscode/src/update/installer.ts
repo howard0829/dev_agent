@@ -304,11 +304,17 @@ async function isExecutable(p: string): Promise<boolean> {
     }
 }
 
-/** PATH에서 실행 파일을 찾는다. ⚠ 동기 fs를 쓰지 않는다(확장 호스트 단일 스레드). */
+/**
+ * PATH에서 실행 파일을 찾는다. ⚠ 동기 fs를 쓰지 않는다(확장 호스트 단일 스레드).
+ *
+ * ⚠ **절대 경로인 항목만 본다.** 상대 항목(`.` · `bin`)은 확장 호스트 cwd 기준으로 풀리는데 그 cwd는
+ *   사용자 워크스페이스일 수 있다 — 저장소에 든 같은 이름의 스크립트를 CLI로 오인해 실행하게 된다
+ *   (`resolveCodeCli`가 `execPath` · `appRoot` 후보에 거는 검사와 같은 이유).
+ */
 async function whichOnPath(exe: string): Promise<string | null> {
     const sep = process.platform === 'win32' ? ';' : ':';
     for (const dir of (process.env.PATH || '').split(sep)) {
-        if (!dir) continue;
+        if (!dir || !path.isAbsolute(dir)) continue;
         const full = path.join(dir, exe);
         if (await isExecutable(full)) return full;
     }

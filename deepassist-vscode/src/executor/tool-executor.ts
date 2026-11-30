@@ -2176,7 +2176,7 @@ export class ToolExecutor {
                     'Accept-Language': 'ko,en;q=0.8',
                 },
             };
-            if (dispatcher) (init as any).dispatcher = dispatcher;
+            (init as any).dispatcher = dispatcher;
             const res = await undiciFetch(url, init);
             const contentType = res.headers.get('content-type') || '';
             const bytes = await this._readCappedBytes(res, opts.maxBytes);

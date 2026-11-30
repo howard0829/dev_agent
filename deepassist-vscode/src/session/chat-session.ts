@@ -68,7 +68,10 @@ export interface SessionEnv {
 export interface SessionEvents {
     connectionChanged(s: ChatSession, info: ConnectionInfo): void;
     sessionInit(s: ChatSession, payload: any): void;
-    /** 턴이 끝났다(정상 종료 · 잃은 턴을 닫음). 컨트롤러가 `agent_complete`를 처리한 뒤다. */
+    /**
+     * 턴이 끝났다(정상 종료 · 잃은 턴을 닫음). 정상 종료에서는 컨트롤러에 `agent_complete`를 넘긴 뒤이고, 잃은 턴에서는 합성
+     * `agent_complete`보다 **먼저**다(`ChatController._closeLostTurn` — 상태 정리가 완료 통지보다 앞선다).
+     */
     turnEnded(s: ChatSession): void;
     /** 실행 중 표시가 바뀌었다. */
     runningChanged(s: ChatSession): void;

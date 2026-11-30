@@ -45,7 +45,7 @@ Agent SDK MCP 도구 정의. `delegated.py`(**위임형** — 워크스페이스
   `파일을 찾을 수 없습니다` 류(`_MISSING_HINTS`) · `read` 헤더 `📄 <경로> (줄 1-500/3000)` · `(줄 1-500, 대용량 …` ↔ `_READ_RANGE` · `_READ_RANGE_LARGE`). 0건 · 없는 경로 문구는
   클라 소스와 대조하는 테스트가 없다. 클라 포맷을 바꾸면 **같은 커밋에서** 여기도 — 어긋나면 안내가 조용히 사라진다.
 - 안내는 그 자리에서 실행 가능한 다음 수로 쓰고 **아무 실패에나 붙이지 않는다**(`tests/test_bash_hint.py` `TestSilence`). 다 읽은 파일에는 이어 읽기 안내를 붙이지 않는다.
-- 검색 반복(`_track_search_repeat`): 성공한 결과에도 센다. `write`/`edit`/`bash`가 **결과를 돌려주면 성공·실패 무관**하게 계수를 비운다(위임 타임아웃·연결 오류로 끝난 호출은 비우지 않는다 — 미확인 한계). `read`는 세지 않는다.
+- 검색 반복(`_track_search_repeat`): 성공한 결과에도 센다. `write`/`edit`/`bash`가 **나간 뒤에는 성공·실패 · 위임 타임아웃 · 연결 오류 무관**하게 계수를 비운다(`_forget_searches_after_mutation` — 결과를 못 받아도 명령은 돌았을 수 있다). `read`는 세지 않는다.
   **턴은 끊지 않는다.** 경계 고정 `tests/test_search_repeat_tracking.py` · `test_missing_path_tracking.py`.
 
 ## ⚠ 불변식: 모델은 내장 도구의 인자명으로도 부른다 — 접거나, 버리되 알린다
@@ -108,8 +108,7 @@ Agent SDK MCP 도구 정의. `delegated.py`(**위임형** — 워크스페이스
 - ⚠ **`read`만 `max_lines`를 언제나 실어 보낸다.** `grep`·`glob`은 명시했을 때만(생략을 채우면 `glob` 동작이 바뀐다). `start_line` > `end_line`이면 끝을 버린다.
 - ⚠ **`read` 결과 헤더는 클라 문구이자 서버 계약이다**(`_read_continuation_hint` ↔ `_READ_RANGE`). 클라는 줄 수를 `split('\n')`으로 세어 개행으로 끝나는
   500줄 파일이 `(줄 1-500/501)`로 온다.
-- ⚠ 지침 문구 검사의 인자 이름 경계에 `\b`를 쓰지 않는다(한글도 `\w`) — `(?<![A-Za-z_])…(?![A-Za-z_])` 유지(`_guide_pointers`). 오류 안내 검사 `_POINTER`의
-  도구명 앞에는 `\b`가 남아 있다 — `_ERROR_HINTS`에서 도구명을 한글에 붙여 쓰면 검사가 놓친다.
+- ⚠ 지침 · 오류 안내 문구 검사의 이름 경계에 `\b`를 쓰지 않는다(한글도 `\w`) — `(?<![A-Za-z_])…(?![A-Za-z_])` 유지(`_guide_pointers` · `_POINTER`).
 - 남은 것: `web_search`의 `max_results`는 아직 선언하지 않았다. 내장 Bash의 `timeout`은 밀리초라는 단위 차이도 미확인이다.
 
 ## 넘으면 안 되는 계약 (읽기만)
