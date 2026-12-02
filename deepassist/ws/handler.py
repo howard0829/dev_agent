@@ -335,18 +335,14 @@ def pong_payload(ping_payload, turn_running: bool) -> dict:
     return out
 
 
-def format_turn_received_line(identity: dict, session_id: str, client_turn, prompt_chars: int) -> str:
-    """턴 수신 한 줄 — **프롬프트 본문은 남기지 않는다**(길이만). 접속 로거(`deepassist.ws.access`)가 INFO로 내므로 기본 로그
-    레벨(WARNING)에서도 남는다. 이 줄이 없던 때는 "서버가 그 메시지를 받았는가"를 사후에 가릴 수 없었다(2026-11-27)."""
-    emp = (identity or {}).get("emp_no") or "-"
-    turn = client_turn if isinstance(client_turn, int) and not isinstance(client_turn, bool) else "-"
-    return f"턴 수신 — 사번 {emp} · 세션 {session_id} · client_turn={turn} · 프롬프트 {prompt_chars}자"
-
-
 def format_connection_end_line(identity: dict, session_id: str, turns_received: int,
                                last_notice_sent, turn_running: bool) -> str:
     """연결 종료 요약 한 줄. 받은 턴 수와 **마지막 턴의 종료 통지를 보냈는가**가 핵심이다 — "끊기는 순간 실행 중인 턴이 있었다"와
-    "받은 턴이 하나도 없다"(클라는 보냈다고 믿는데 서버에는 안 온 것)를 가른다."""
+    "받은 턴이 하나도 없다"(클라는 보냈다고 믿는데 서버에는 안 온 것)를 가른다. 접속 로거(`deepassist.ws.access`)가 INFO로 내므로
+    기본 로그 레벨(WARNING)에서도 남는다.
+
+    턴마다 남기던 `턴 수신` 줄은 2026-12-02에 뺐다 — 연결당 이 한 줄의 `받은 턴` 수로 "서버가 받았는가"를 가린다. 그 대가로 턴별 수신
+    시각은 남지 않는다(연결 중 확인은 `/api/health`의 `load.turns_total`)."""
     emp = (identity or {}).get("emp_no") or "-"
     notice = "해당 없음" if turns_received == 0 else ("예" if last_notice_sent else "아니오")
     return (f"연결 종료 — 사번 {emp} · 세션 {session_id} · 받은 턴 {turns_received}건 · "
@@ -690,8 +686,6 @@ class WSHandler:
                     await _drain_retired(retired)
                     session.update_from_user_message(payload)
                     turns_received += 1
-                    _log_access_line(format_turn_received_line(
-                        identity, session.id, session.client_turn, len(str(payload.get("prompt", "") or ""))))
                     if payload.get("auto"):
                         logger.info("자동 이어가기 턴 — 복원된 대화의 중단된 작업 (세션 %s)",
                                     session.sdk_session_id or "-")

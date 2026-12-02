@@ -312,7 +312,7 @@ export class ChatController {
      * 닿지 않았고 사용자는 추가 지시를 보낼 이유가 없었다).
      * ⚠ **원문 프롬프트를 자동으로 다시 보내지 않는다.** 서버가 처리하고도 완료 통지만 잃은 것일 수 있어, 다시 보내면 위임 도구의
      * 부수효과가 반복된다(ADR-0007과 같은 이유). 대신 오류 카드에 원문을 보여 사용자가 판단하게 한다.
-     * 판별 수단: 이 로그 줄과 서버의 `not_running` WARNING · `턴 수신`/`연결 종료` 접속 로그를 같은 시각에 대조한다.
+     * 판별 수단: 이 로그 줄과 서버의 `not_running` WARNING · `연결 종료` 접속 로그(`받은 턴` 수 · 종료 통지 전송 여부)를 같은 시각에 대조한다.
      * 경위: memory/trouble_shootings/vscode-client.md.
      */
     private _closeLostTurn(cause: { kind: 'steer'; id: string } | { kind: 'pong' }): void {

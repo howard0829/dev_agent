@@ -113,7 +113,6 @@ def wait_for(node, pred, timeout, s=0, every=0.4):
 
 
 def log_text(server) -> str: return server.log_text()
-def count(server, needle) -> int: return sum(1 for l in log_text(server).splitlines() if needle in l)
 def turns_total(server) -> int: return server.health()["load"]["turns_total"]
 def new_server(llm, tag): return ss.Server(llm.port, Path(tempfile.mkdtemp(prefix=f"e2e-{tag}-")), tool_timeout=30)
 
@@ -141,7 +140,7 @@ def s0_baseline():
         w = st["web"]
         check("S0 답변 렌더 + 턴 끝 줄 '완료'", bool(w["lastAgent"]) and w["turnEnds"] == ["done"], f"lastAgent={w['lastAgent'][:30]!r} ends={w['turnEnds']}")
         check("S0 오류 카드·JS 예외 없음", not w["errorCards"] and not st["jsErrors"], f"cards={w['errorCards']} js={st['jsErrors']}")
-        check("S0 서버가 턴을 받았다 — 접속 로그 '턴 수신' 1줄(WARNING 레벨)", count(e.server, "턴 수신") == 1 and turns_total(e.server) == 1)
+        check("S0 서버가 턴을 받았다(turns_total 1)", turns_total(e.server) == 1)
         d = e.node.call("proxy")
         check("S0 정상 경로에 turn_lost 오류 카드 없음", not any("turn_lost" in c for c in w["errorCards"]), f"c2s={d['c2s']}")
     finally:
@@ -168,7 +167,7 @@ def s1_lost_message():
                 e.node.call("stop"); time.sleep(1.5)
                 st = e.node.state()
                 check("S1c 중지 버튼도 효과가 없다(서버는 유휴라 no-op) — 막다른 길 재현", is_running(st))
-                check("S1c 서버는 그 메시지를 받은 적이 없다('턴 수신' 0 · turns_total 0)", count(e.server, "턴 수신") == 0 and turns_total(e.server) == 0)
+                check("S1c 서버는 그 메시지를 받은 적이 없다(turns_total 0)", turns_total(e.server) == 0)
             else:
                 ok, dt, st = wait_for(e.node, lambda s: is_idle(s), 45)
                 check("S1 사용자 조작 없이 화면이 풀린다", ok, f"{dt + 1:.1f}s (ping 주기 15s + 생존 판정 틱 5s 이내여야 한다)")
@@ -179,7 +178,7 @@ def s1_lost_message():
                 check("S1 턴 끝 줄이 '오류'로 남는다(정상 완료처럼 보이지 않는다)", w["turnEnds"] == ["error"], str(w["turnEnds"]))
                 lg = e.node.call("logs")["logs"]
                 check("S1 확장 로그에 판별 줄", any("pong turn_running=false" in l and "완료 통지(agent_complete)를 받지 못한 것이다" in l for l in lg), f"{len(lg)}줄")
-                check("S1 서버는 그 메시지를 받은 적이 없다(접속 로그 '턴 수신' 0)", count(e.server, "턴 수신") == 0 and turns_total(e.server) == 0)
+                check("S1 서버는 그 메시지를 받은 적이 없다(turns_total 0)", turns_total(e.server) == 0)
                 before = e.node.state()
                 c0 = before["completes"]
                 check("S1 재전송 전 서버 완료 통지는 0건(= 합성 완료와 서버 완료를 구분해 센다)", c0 == 0 and not before["web"]["lastAgent"], f"completes={c0} lastAgent={before['web']['lastAgent']!r}")
@@ -187,7 +186,7 @@ def s1_lost_message():
                 e.node.call("say", text="hi again [[T tools=0 chunks=2]]")
                 ok2, dt2, st2 = wait_for(e.node, lambda s: s["completes"] == c0 + 1 and is_idle(s) and "본문" in s["web"]["lastAgent"], 90, every=0.1)
                 check("S1 풀린 뒤 다시 보낸 메시지가 서버의 실제 응답(agent_complete + 답변 본문)으로 정상 처리된다", ok2, f"{time.time() - tsend:.1f}s lastAgent={st2['web']['lastAgent'][:24]!r}")
-                check("S1 이번에는 서버가 받았다('턴 수신' 1 · turns_total 1)", count(e.server, "턴 수신") == 1 and turns_total(e.server) == 1)
+                check("S1 이번에는 서버가 받았다(turns_total 1)", turns_total(e.server) == 1)
                 check("S1 JS 예외·추가 지시 새어 나감 없음", not st2["jsErrors"] and e.node.call("proxy")["c2s"].get("user_steer", 0) == 0,
                       f"js={st2['jsErrors']} steer={e.node.call('proxy')['c2s'].get('user_steer', 0)}")
         finally:
@@ -212,7 +211,7 @@ def s2_steer_path():
         warn = [l for l in lg.splitlines() if "추가 지시 거절(not_running)" in l]
         check("S2 서버 WARNING(기본 레벨)에 not_running 진단이 남았다", len(warn) >= 1, (warn[0][-170:] if warn else "없음"))
         check("S2 진단에 '직전 턴 종료 통지 전송=False · 받은 적 없음'이 드러난다", bool(warn) and "직전 턴 종료 통지 전송=False" in warn[0], "")
-        check("S2 서버는 resend된 한 건만 받았다('턴 수신' 1)", count(e.server, "턴 수신") == 1 and turns_total(e.server) == 1)
+        check("S2 서버는 resend된 한 건만 받았다(turns_total 1)", turns_total(e.server) == 1)
     finally:
         e.close()
 
@@ -271,7 +270,7 @@ def s4_restart():
         node.call("say", text="재시작 뒤 첫 메시지 [[T tools=0 chunks=2]]")
         ok2, dt2, st2 = wait_for(node, lambda s: s["web"]["lastAgent"] and is_idle(s) and s["completes"] >= 1, 90)
         check("S4-1 재시작 뒤 첫 메시지가 정상 처리된다", ok2, f"{dt2:.1f}s lastAgent={st2['web']['lastAgent'][:20]!r}")
-        check("S4-1 새 서버가 그 메시지를 받았다('턴 수신' ≥ 1 · turns_total ≥ 1)", count(b, "턴 수신") >= 1 and turns_total(b) >= 1, f"turns_total={turns_total(b)}")
+        check("S4-1 새 서버가 그 메시지를 받았다(turns_total ≥ 1)", turns_total(b) >= 1, f"turns_total={turns_total(b)}")
         node.call("logs")
         node.call("proxy", zombie=True)
         t0 = time.time()

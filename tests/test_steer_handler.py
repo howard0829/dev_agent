@@ -185,7 +185,7 @@ def test_idle_pong_always_follows_the_completion_notice(wired):
     assert any(running for _, running in pongs), "양성 대조: 턴이 도는 동안의 pong은 true여야 한다"
 
 
-def test_turn_received_and_connection_end_are_logged_without_the_prompt_text(wired, caplog):
+def test_connection_end_is_logged_once_without_per_turn_lines_or_prompt_text(wired, caplog):
     _steer_on(wired, True)
     ws = FakeWS(FakeClient())
 
@@ -196,9 +196,8 @@ def test_turn_received_and_connection_end_are_logged_without_the_prompt_text(wir
     with caplog.at_level("INFO", logger="deepassist.ws.access"):
         asyncio.run(_drive(ws, script))
     lines = [r.getMessage() for r in caplog.records if r.name == "deepassist.ws.access"]
-    received = [l for l in lines if l.startswith("턴 수신")]
     ended = [l for l in lines if l.startswith("연결 종료")]
-    assert len(received) == 1 and "client_turn=5" in received[0] and "프롬프트 12자" in received[0], lines
+    assert not any(l.startswith("턴 수신") for l in lines), "턴마다 남기는 줄은 없앴다 — 연결 종료 요약만 남긴다"
     assert "abc123" not in " ".join(lines), "프롬프트 본문을 로그에 남기면 안 된다"
     assert len(ended) == 1 and "받은 턴 1건" in ended[0] and "마지막 턴 종료 통지 전송=예" in ended[0], ended
 

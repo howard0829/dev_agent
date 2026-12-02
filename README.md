@@ -135,7 +135,7 @@ curl http://localhost:8000/api/health
 
 1. 서버 담당자: `curl -s localhost:8000/api/health`에서 `instance_ready`가 `true`이고, 리스너가 **하나뿐**인지 본다(`ss -ltnp | grep :8000` — 옛 프로세스가 같은 포트를 쥐고 있으면 안 된다).
 2. 클라이언트에서 테스트 메시지 1건(예: "hi")을 보내 **답이 오는지** 확인한다. 같은 시각 `/api/health`의 `load.turns_total`이 1 오르는지 본다.
-3. 서버 로그(`deepassist.ws.access`)에 `턴 수신 — 사번 … · client_turn=…` 줄이 찍혔는지 본다. 없으면 메시지가 서버에 닿지 않은 것이다.
+3. 클라이언트 창을 닫거나 새로고침한 뒤 서버 로그(`deepassist.ws.access`)의 `연결 종료 — 사번 … · 받은 턴 N건` 줄을 본다. `받은 턴 0건`이면 메시지가 서버에 닿지 않은 것이다.
 4. 클라 v1.3.2+는 서버가 실행 중인 턴이 없다고 답하면 15초 안에 그 턴을 스스로 닫고 오류 카드(`turn_lost`)로 원문을 보여 준다. 그 카드가 보이면 위 2·3을 같은 시각으로 대조해 알려 준다.
 
 ### 4) LLM 프로바이더 · 키 운영
@@ -290,7 +290,7 @@ SDK·CLI 고정 버전을 올릴 때 돌리는 세트는 `tool_search_probe.py` 
 | 증상 | 확인 |
 |---|---|
 | 응답 없음 / 모델 오류 | 먼저 `DEEPASSIST_LOG_LEVEL=INFO`. 턴마다 남는 `query 시작 —` 줄이 에이전트가 실제로 어디로 나갔는가의 유일한 관측 지점이다(자격증명은 마스킹) |
-| 메시지를 보냈는데 "생각하는 중"에서 멈춘다(서버 재시작 직후) | 서버 로그의 `턴 수신`이 그 시각에 있는지 본다. 없으면 메시지가 서버에 닿지 않은 것이다(클라 v1.3.2+는 15초 안에 `turn_lost` 카드로 풀린다). 있는데 `연결 종료`의 `마지막 턴 종료 통지 전송=아니오`면 서버가 끝내지 못한 턴이다. 확장 출력 채널의 `완료 통지(agent_complete)를 받지 못한 것이다` 줄과 대조한다 → [`vscode-client.md`](memory/trouble_shootings/vscode-client.md) |
+| 메시지를 보냈는데 "생각하는 중"에서 멈춘다(서버 재시작 직후) | 서버 로그에서 그 연결의 `연결 종료` 줄을 본다. `받은 턴 0건`이면 메시지가 서버에 닿지 않은 것이다(클라 v1.3.2+는 15초 안에 `turn_lost` 카드로 풀린다). 받았는데 `마지막 턴 종료 통지 전송=아니오`면 서버가 끝내지 못한 턴이다. 확장 출력 채널의 `완료 통지(agent_complete)를 받지 못한 것이다` 줄과 대조한다 → [`vscode-client.md`](memory/trouble_shootings/vscode-client.md) |
 | 턴이 쓰다 말고 멈추고 이후 입력이 무반응 | 로그에서 `maximum buffer size`(`sdk_stream_broken`) 또는 `실행 중 세션에 새 요청이 들어옴 — 진행 중인 턴이 N초째다`를 찾는다. 전자는 SDK↔CLI 스트림 파손으로 그 턴은 회복되지 않는다(새 대화로 시작). 후자는 앞 턴이 멈춰 다음 입력을 막고 있다 → [`sdk-stream-broken.html`](docs/observability/sdk-stream-broken.html) |
 | 위임 도구 실패 | `DEEPASSIST_BRIDGE_DIAG=1`과 `DEEPASSIST_LOG_LEVEL=INFO`를 함께 켠다(진단 로그가 INFO다) |
 | `알 수 없는 도구`로 도구 실패 | 배포 불일치다. 설치된 확장이 구버전이므로 `./build_client.sh` 후 재설치한다 |

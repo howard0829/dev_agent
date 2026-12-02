@@ -84,8 +84,8 @@ WebSocket 연결 1개의 수명주기 · 메시지 라우팅 · 위임 왕복 �
 - 추가 지시(`user_steer`)를 광고한 연결에서 `busy`는 구버전 클라 경로다. 광고와 수신은 같은 판정값(`steer_supported()`), 중지·리셋은 `_cancel_once` 직후
   **동기로** 채널을 닫는다 → [`deepassist/CLAUDE.md`](../CLAUDE.md) `steer.py`.
 - **`not_running` 거절도 WARNING**(`turn_done` · `client_turn` · 실행 태스크 상태) — `agent_complete`가 닿지 않았다는 신호다(클라 `_closeLostTurn`의 짝).
-- 접속 로거(`deepassist.ws.access`, INFO)에 **`턴 수신`**(사번 · 세션 · client_turn · 프롬프트 **길이**, 본문 금지)과 **`연결 종료`** 요약을 남긴다 —
-  "서버가 그 메시지를 받았는가"의 유일한 기록.
+- 접속 로거(`deepassist.ws.access`, INFO)에 연결이 끝날 때 **`연결 종료`** 요약 한 줄(받은 턴 수 · 마지막 턴 종료 통지 · 종료 시 실행 중 턴, 본문 금지)을 남긴다 —
+  "서버가 그 메시지를 받았는가"의 유일한 기록. 턴마다 남기던 `턴 수신` 줄은 2026-12-02에 뺐다(연결 중 확인은 `/api/health`의 `load.turns_total`).
 - `MT.ERROR` 표시는 클라 계약 → [`deepassist-vscode/CLAUDE.md`](../../deepassist-vscode/CLAUDE.md) "오류는 대화에 남긴다".
 
 ## ⚠ 불변식: 부가 정보는 핸드셰이크를 볼모로 잡지 않는다 (`session_init` 규칙)
