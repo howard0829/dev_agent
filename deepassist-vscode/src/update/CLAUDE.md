@@ -32,4 +32,4 @@
 - 하위 프로세스는 `shell-detector.spawnCapture()`로 띄운다(동기 spawn 금지).
 
 고정: `test/update-version.test.js` · `update-notice.test.js` · `update-install.test.js` · `update-install-cli.test.js` · `update-cli-target.test.js`.
-실측: `tools/harness/vscode_upgrade_e2e.py`(실제 VSCode · 실제 `build_client.sh`, `--layout default|extdir|profile` · `--to-version`. ⚠ 설치를 수행하는 것은 **구버전의** 코드다 · 하네스는 HOME만 격리한다).
+실측: `tools/harness/vscode_upgrade_e2e.py`(실제 VSCode · 실제 `build_client.sh`, `--layout default|extdir|profile` · `--scenario legacy`(구버전의 보관 대화 · 활성 대화 · 입력 기록을 새 버전이 읽고 복원한 맥락이 모델에 들어가는가) · `--to-version`. ⚠ 설치를 수행하는 것은 **구버전의** 코드다 · 하네스는 HOME만 격리한다).

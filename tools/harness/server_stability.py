@@ -104,7 +104,10 @@ def _tool_results(msg: dict) -> int:
 
 
 class FakeLLM:
-    """각본 표식을 읽어 답하는 Anthropic Messages API. 요청 수·모드별 집계만 남긴다."""
+    """각본 표식을 읽어 답하는 Anthropic Messages API. 요청 수·모드별 집계만 남긴다.
+
+    `contexts[id]`는 그 표식의 턴에서 마지막으로 받은 요청에 실린 사용자 텍스트 전부다 — 복원한 대화의 맥락이
+    실제로 모델에 들어갔는지(이전 턴의 프롬프트가 있는가 · 다른 대화의 것이 섞이지 않았는가)를 하네스가 본다."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -114,6 +117,7 @@ class FakeLLM:
         self.inflight_peak = 0
         self.errors_sent: dict[str, int] = {}
         self.tool_results: list[dict] = []
+        self.contexts: dict[str, list[str]] = {}
         api = self
 
         class H(BaseHTTPRequestHandler):
@@ -152,6 +156,8 @@ class FakeLLM:
                     if _MARK.search(joined):
                         spec = _spec_of(joined)
                         done_tools = sum(_tool_results(m) for m in msgs[i + 1:])
+                        with api.lock:
+                            api.contexts[spec.get("id", "")] = [t for m in msgs if m.get("role") == "user" for t in _user_texts(m)]
                         if msgs and msgs[-1].get("role") == "user" and _tool_results(msgs[-1]):
                             with api.lock:
                                 api.tool_results.extend({"id": spec.get("id", ""), "is_error": bool(b.get("is_error")),

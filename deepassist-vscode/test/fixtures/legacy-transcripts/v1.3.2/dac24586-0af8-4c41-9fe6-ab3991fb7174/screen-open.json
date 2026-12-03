@@ -1,0 +1,1 @@
+{"id":2,"started_at":1793502011000,"entries":[{"kind":"user","turn":2,"at":1793502011000,"text":"두 번째 — 테스트를 돌려 줘","mode":"agent"},{"kind":"msg","turn":2,"at":1793502013000,"type":"agent_text","payload":{"text":"테스트를 돌리는 중","block_id":"b2","channel":"text","delta":false}}]}

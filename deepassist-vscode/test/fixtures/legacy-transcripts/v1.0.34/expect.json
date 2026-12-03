@@ -1,0 +1,15 @@
+{
+ "version": "1.0.34",
+ "commit": "41bcabb",
+ "conversation_id": "d55bfb58-ff56-43ab-887c-6965e7517c68",
+ "session_id": "11111111-2222-4333-8444-555555555555",
+ "server_url": "ws://10.0.0.5:8000/ws",
+ "workspace": "/home/u/proj",
+ "main_bytes": 506,
+ "committed_bytes": 350,
+ "prompts": [
+  "첫 질문 — README를 읽어 줘",
+  "두 번째 — 테스트를 돌려 줘"
+ ],
+ "title": ""
+}

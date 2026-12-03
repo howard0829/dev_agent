@@ -9,6 +9,11 @@
   U4  다시 로드한 창 — 새 버전이 활성 · 그 대화가 탭으로 돌아와(화면 사본) 같은 SDK 세션으로 다음 턴이 이어진다 · 새 버전 기능(＋ 새 탭 · 기록)
   끝: 확장 폴더에 새 버전 · 확장 호스트 · 출력 로그에 확장 오류 없음 · 서버 로그 판독
 
+`--scenario legacy` — 구버전이 남긴 기록을 늘려 새 버전이 그것을 읽는가를 잰다(드라이버 `legacyMain` 머리말). 구버전에서 보관한 대화(LA) ·
+활성 대화(LB 두 턴) · 입력 기록을 만들고 업데이트한 뒤: LB가 탭으로 이어지고 · ↑가 구버전 입력 기록을 내고 · 기록 패널에서 LA를 열어 구버전이 쓴
+SDK 기록으로 복원해 이어간다. 끝에 가짜 LLM이 받은 요청으로 **맥락이 실제로 들어갔는지**(LA2에 LA1이 있고 LB가 없다 · LB3에 LB1 · LB2) 본다.
+⚠ 이 시나리오는 `gtas.transcript.onRefresh: keep`을 명시한다 — 1.3.x 기본(delete)에서는 새로고침한 대화가 지워져 남는 것이 활성 대화 하나다(기본 시나리오).
+
 ⚠ 서버 주소: 구버전 vsix에는 운영 주소가 구워져 있으므로 테스트 서버는 사용자 설정 `gtas.serverUrl`로 가리킨다(두 버전 모두 설정이 우선한다).
 ⚠ 격리는 HOME 하나로 한다 — VSCode는 기본 위치(사용자 데이터 `~/.config/Code` · 확장 `~/.vscode/extensions`)로 뜬다. 격리하려고 `--extensions-dir`를 주면 그것이
   사용자가 확장 폴더를 바꿔 쓰는 경우가 되어 다른 분기를 잰다(2026-11-28 첫 실행 — 설치는 "완료"인데 적용되지 않았다). 그 경우는 `--layout extdir`로 일부러 잰다:
@@ -80,6 +85,8 @@ def main() -> int:
     ap.add_argument("--keep", help="스크린샷 · 로그를 남길 디렉토리")
     ap.add_argument("--to-version", help="게시할 버전을 바꾼다 — 작업 트리의 사본에 이 버전을 적어 빌드한다(작업 트리는 그대로). "
                                          "설치를 하는 것은 **구버전의 설치 코드**이므로 작업 트리의 설치 코드를 재려면 작업 트리로 구운 vsix를 --from에 주고 더 높은 버전으로 올린다")
+    ap.add_argument("--scenario", choices=["basic", "legacy"], default="basic",
+                    help="basic(활성 대화 하나가 이어진다) · legacy(보관 대화 · 입력 기록까지 구버전 기록을 새 버전이 읽는다)")
     ap.add_argument("--layout", choices=sorted(LAYOUTS), default="default",
                     help="VSCode를 어떻게 띄우는가 — default(기본 위치) · extdir(--extensions-dir) · profile(기본이 아닌 프로필 --profile)")
     args = ap.parse_args()
@@ -112,6 +119,7 @@ def main() -> int:
         "security.workspace.trust.enabled": False, "workbench.startupEditor": "none", "update.mode": "none",
         "telemetry.telemetryLevel": "off", "extensions.autoUpdate": False, "extensions.autoCheckUpdates": False,
         "workbench.tips.enabled": False, "window.restoreWindows": "all", "workbench.editor.enablePreview": False,
+        **({"gtas.transcript.onRefresh": "keep"} if args.scenario == "legacy" else {}),
     }), encoding="utf-8")
     cli = Path(args.code).resolve().parent / "bin" / "code"
 
@@ -126,7 +134,7 @@ def main() -> int:
         install_old()
     ctl = tmp / "ctl"
     ctl.mkdir()
-    cfg = {"playwright": args.playwright, "code": args.code, "home": str(vhome), "workspace": str(ws),
+    cfg = {"scenario": args.scenario, "playwright": args.playwright, "code": args.code, "home": str(vhome), "workspace": str(ws),
            "shots": str(keep), "ctl": str(ctl), "layout_args": lay, "profile_first": args.layout == "profile", "health": f"http://127.0.0.1:{server.port}/api/health", "old": old_version, "new": new_version,
            "transcripts": str(user_data / "User" / "globalStorage" / "gtas.deepassist" / "transcripts")}
     prev_logs: list[str] = []
@@ -189,13 +197,20 @@ def main() -> int:
         server.stop()
         llm.close()
         (keep / "server.log").write_text(log, encoding="utf-8")
+    if args.scenario == "legacy":
+        ctx = {k: "\n".join(v) for k, v in llm.contexts.items()}
+        la2, lb3 = ctx.get("LA2", ""), ctx.get("LB3", "")
+        rep.check("L4", "기록에서 연 LA의 다음 턴 요청에 구버전의 LA1이 실려 있고 LB는 없다(복원한 맥락이 모델에 들어갔다)",
+                  "LA1 보관될 대화" in la2 and "LB1" not in la2 and "LB2" not in la2, json.dumps({"LA2": [t[:40] for t in llm.contexts.get("LA2", [])]}, ensure_ascii=False))
+        rep.check("L4", "탭으로 돌아온 LB의 다음 턴 요청에 구버전의 LB1 · LB2가 실려 있고 LA는 없다",
+                  "LB1 열린 대화" in lb3 and "LB2 두 번째 지시" in lb3 and "LA1" not in lb3, json.dumps({"LB3": [t[:40] for t in llm.contexts.get("LB3", [])]}, ensure_ascii=False))
     versions = re.findall(r"클라이언트 접속 — v([\d.]+)", post) if prev_logs else []
     rep.check("U4", f"다시 로드한 창이 v{new_version}으로 접속한다(서버 접속 로그 — 화면 모양으로는 버전을 가를 수 없다)",
               bool(versions) and versions[-1] == new_version, f"배포 뒤 접속 버전(순서대로) {versions}")
     print("\n== log: 서버 로그 판독")
     ss.scan_log(rep, log)
     fails = [r for r in rep.rows if not r["ok"]]
-    print(f"\n결과({args.layout}): {len(rep.rows) - len(fails)}/{len(rep.rows)} PASS" + (f" · FAIL {len(fails)}" if fails else ""))
+    print(f"\n결과({args.scenario} · {args.layout}): {len(rep.rows) - len(fails)}/{len(rep.rows)} PASS" + (f" · FAIL {len(fails)}" if fails else ""))
     (keep / "result.json").write_text(json.dumps(rep.rows, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     print(f"스크린샷 · 로그: {keep}")
     if not args.keep:

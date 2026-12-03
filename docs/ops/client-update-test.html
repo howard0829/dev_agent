@@ -405,6 +405,20 @@ CLI 폴백으로 올라갔다.</p>
 (작업 트리의 사본에 그 버전을 적어 빌드한다 — 작업 트리는 그대로다).</p>
 <pre><code>GTAS_SERVER_URL=ws://… ./build_client.sh --no-publish        # 작업 트리 → deepassist-&lt;version&gt;.vsix
 xvfb-run -a python tools/harness/vscode_upgrade_e2e.py … --from deepassist-vscode/deepassist-1.4.2.vsix --to-version 1.4.3 --layout profile</code></pre>
+<h3 id="legacy">구버전이 남긴 기록을 새 버전이 읽는가 — <code>--scenario legacy</code></h3>
+<p>기본 시나리오는 구버전의 <b>활성 대화 하나</b>가 이어지는지만 본다. <code>--scenario legacy</code>는 구버전에서 기록을 더 남긴다 —
+보관(닫힘)한 대화 LA · 활성 대화 LB 두 턴 · 입력 기록 셋 — 그리고 새 버전이 그것을 모두 읽는지 본다.
+⚠ 이 시나리오는 <code>gtas.transcript.onRefresh: keep</code>을 명시한다(1.3.x 기본 delete에서는 새로고침한 대화가 지워져 남는 것이 활성 대화 하나다 — 그 경우가 기본 시나리오다).</p>
+<table>
+  <tr><th>단계</th><th>본다</th></tr>
+  <tr><td>L1</td><td>구버전: LA 한 턴 → 🔄 새로고침(LA 닫힘 · <code>refreshed</code>) → LB 두 턴(활성)</td></tr>
+  <tr><td>L4</td><td>LB가 탭으로 돌아와 같은 SDK 세션으로 LB3 · ↑가 구버전 입력 기록(LB2 → LB1 → LA1)을 낸다 ·
+    기록 패널에 LA가 이어갈 수 있는 보관 대화로 오른다 · LA를 열면 구버전의 화면 사본이 새 탭에 보이고 같은 SDK 세션으로 LA2가 이어진다</td></tr>
+  <tr><td>맥락</td><td>가짜 LLM이 받은 요청 — LA2에 LA1이 있고 LB가 없다 · LB3에 LB1 · LB2가 있고 LA가 없다(복원한 맥락이 실제로 모델에 들어갔다)</td></tr>
+</table>
+<p>2026-12-03(VSCode 1.148 Linux): legacy 1.3.2 → 1.4.0 21/21 · 1.2.10 → 1.4.0 21/21. 기본 시나리오 1.3.2 · 1.3.1 · 1.2.10 → 1.4.0 각 19/19.
+음성 대조 — 옛 포인터 키 이관(<code>OpenTabs.load</code>)을 끈 빌드에서 legacy 12/15(LB를 되찾지 못한다).
+디스크 형식 자체는 단위 테스트 <code>test/legacy-transcripts.test.js</code>가 <b>그 버전의 실제 코드로 만든</b> 고정 자료(v1.0.34 · v1.3.2)로 고정한다.</p>
 <table>
   <tr><th><code>--layout</code></th><th>VSCode를 이렇게 쓰는 사용자</th></tr>
   <tr><td><code>default</code></td><td>기본 위치 · 기본 프로필(HOME만 격리)</td></tr>

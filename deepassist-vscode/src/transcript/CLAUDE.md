@@ -52,5 +52,7 @@
   쓸 곳이 없으면 직렬화하지 않되 **저장한 것으로 치지 않는다**(dirty 유지).
 - 초기 형식(`screen.json`에 `open` 포함)의 읽기 호환(`history.open` 폴백)을 지우지 않는다. 화면 사본은 디스크에서 온 데이터라 항목을 검사한다.
 - `deactivate`는 복원 대기를 먼저 끝내고(`stopWaiting`) 마저 쓰고 잠금을 푼다.
+- ⚠ **구버전이 쓴 디스크 형식은 고정 자료로 지킨다**(`test/legacy-transcripts.test.js` — v1.0.34 · v1.3.2를 **그 커밋의 실제 코드로** 만든 `test/fixtures/legacy-transcripts/`).
+  저장소 · 화면 버퍼 · 포인터 형식을 바꾸면 이 테스트가 옛 기록을 읽는지 본다. 고정 자료를 다시 만들지 말고(옛 형식을 잃는다) 새 형식이 생기면 생성기에 그 버전을 더한다.
 
-고정: `test/sdk-transcript-store.test.js` · `sdk-transcript-sync.test.js` · `transcript-restart.test.js` · `screen-persister.test.js` · `chat-continue.test.js`. 확장 호스트 실측은 여전히 필요하다.
+고정: `test/sdk-transcript-store.test.js` · `sdk-transcript-sync.test.js` · `transcript-restart.test.js` · `screen-persister.test.js` · `chat-continue.test.js` · `legacy-transcripts.test.js`. 확장 호스트 실측은 여전히 필요하다.
