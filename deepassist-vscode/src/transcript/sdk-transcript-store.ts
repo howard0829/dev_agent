@@ -32,8 +32,20 @@ export const LEASE_STALE_MS = 10 * 60_000;
  * 창 간 잠금(Phase 3) — 같은 대화를 두 창이 쥐면 서로를 4409로 퇴거하는 순환이 된다(§18 P10).
  * `boot_at`·`proc_start`는 pid 재사용을 가린다 — 재부팅 뒤나(모든 OS) 다른 프로세스가 같은 pid를 받았으면
  * (Linux `/proc`) 그 잠금의 주인은 이미 없다.
+ * `beacon`·`host`(v1.4.4~)는 시작 표식이 없는 OS(Windows · macOS)의 pid 재사용을 가린다 — 주인 확장 호스트가 살아 있는 동안만 있는
+ * 생존 표지(`lease-beacon.ts`)와 그것을 연 호스트 이름이다. 구버전 잠금에는 없다(종전 판정).
  */
-export interface Lease { owner: string; pid: number; renewed_at: number; boot_at?: number; proc_start?: string }
+export interface Lease {
+    owner: string; pid: number; renewed_at: number; boot_at?: number; proc_start?: string;
+    beacon?: string; host?: string;
+}
+
+/** 잠금 판정에 쓰는 생존 표지 — 이 프로세스의 표지 이름과 남의 표지 확인(`LeaseBeacon` · `probeBeacon`). */
+export interface LeaseLiveness {
+    endpoint(): string | undefined;
+    probe(endpoint: string): Promise<'alive' | 'dead' | 'unknown'>;
+    isEndpoint(v: unknown): v is string;
+}
 
 /** 그 pid의 프로세스가 살아 있는가. 판정할 수 없으면 살아 있다고 본다(남의 잠금을 빼앗지 않는 쪽). */
 export function pidAlive(pid: number): boolean {
@@ -159,6 +171,7 @@ export class SdkTranscriptStore {
     constructor(
         private readonly root: string,
         private readonly now: () => number = Date.now,
+        private readonly liveness?: LeaseLiveness,
     ) {}
 
     // ── 경로 ──
@@ -335,7 +348,7 @@ export class SdkTranscriptStore {
                 const cur = await this.readLease(id);
                 if (!cur) continue;
                 if (cur.owner === owner) return this.renewLease(id, owner);
-                if (!this.leaseStale(cur)) return false;
+                if (!await this.leaseStale(cur)) return false;
                 const taken = await this.takeLease(dir);
                 if (!taken) continue;
                 if (taken.owner !== cur.owner || taken.renewed_at !== cur.renewed_at) {
@@ -361,10 +374,7 @@ export class SdkTranscriptStore {
         const cur = await this.readLease(id);
         if (!cur) return 'gone';
         if (cur.owner !== owner) return 'taken';
-        const lease: Lease = {
-            owner, pid: process.pid, renewed_at: this.now(), boot_at: bootAt(), proc_start: procStart(process.pid),
-        };
-        await this.writeAtomic(this.convDir(id), LEASE, JSON.stringify(lease));
+        await this.writeAtomic(this.convDir(id), LEASE, JSON.stringify(this.leaseBody(owner)));
         return 'ok';
     }
 
@@ -388,27 +398,50 @@ export class SdkTranscriptStore {
     /** 다른 주인이 **살아서** 쥐고 있는가(포인터를 넘겨받을지 판단할 때). */
     async leaseHeldByOther(id: string, owner: string): Promise<boolean> {
         const cur = await this.readLease(id);
-        return !!cur && cur.owner !== owner && !this.leaseStale(cur);
+        return !!cur && cur.owner !== owner && !await this.leaseStale(cur);
     }
 
-    private leaseStale(l: Lease): boolean {
+    /**
+     * 묵은 잠금인가. 종전 판정(10분 무갱신 · 주인 pid 없음 · 부팅 시각 · 시작 표식) **그대로에** 하나를 더한다:
+     * 시작 표식이 없는 잠금(Windows · macOS)은 pid가 살아 있어도 **생존 표지가 확정적으로 없으면** 묵은 것이다 — 그 pid는 다른 프로세스가
+     * 받은 것이다(2026-12-04 크래시 뒤 "다른 창에서 쓰는 중"). 표지는 같은 호스트가 적은 것만 보고, 판정 불가(`unknown`)는 종전대로 둔다.
+     */
+    private async leaseStale(l: Lease): Promise<boolean> {
         if (this.now() - (l.renewed_at || 0) > LEASE_STALE_MS) return true;
         if (!pidAlive(l.pid)) return true;
         if (l.boot_at && Math.abs(l.boot_at - bootAt()) > 2 * 60_000) return true;
         if (l.proc_start) {
             const now = procStart(l.pid);
             if (now && now !== l.proc_start) return true;
+            return false;
         }
-        return false;
+        return this.beaconGone(l);
+    }
+
+    private async beaconGone(l: Lease): Promise<boolean> {
+        const lv = this.liveness;
+        if (!lv || !lv.isEndpoint(l.beacon) || !l.host || l.host !== os.hostname()) return false;
+        if (l.beacon === lv.endpoint()) return false;
+        return (await lv.probe(l.beacon)) === 'dead';
+    }
+
+    /** 잠금 내용 — 표지가 열려 있을 때만 `beacon`·`host`를 싣는다(없으면 종전 형식). */
+    private leaseBody(owner: string): Lease {
+        const lease: Lease = {
+            owner, pid: process.pid, renewed_at: this.now(), boot_at: bootAt(), proc_start: procStart(process.pid),
+        };
+        const beacon = this.liveness?.endpoint();
+        if (beacon) {
+            lease.beacon = beacon;
+            lease.host = os.hostname();
+        }
+        return lease;
     }
 
     /** 내용을 다 쓴 임시 파일을 `link`로 놓는다 — 이미 있으면 false. */
     private async placeLease(dir: string, owner: string): Promise<boolean> {
-        const lease: Lease = {
-            owner, pid: process.pid, renewed_at: this.now(), boot_at: bootAt(), proc_start: procStart(process.pid),
-        };
         const tmp = path.join(dir, `${LEASE}.${randomUUID()}.tmp`);
-        await fs.promises.writeFile(tmp, JSON.stringify(lease), { mode: 0o600 });
+        await fs.promises.writeFile(tmp, JSON.stringify(this.leaseBody(owner)), { mode: 0o600 });
         try {
             await fs.promises.link(tmp, path.join(dir, LEASE));
             return true;

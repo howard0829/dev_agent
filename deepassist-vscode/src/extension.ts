@@ -30,6 +30,7 @@ import { prunePastedImages } from './util/pasted-images';
 import { resolveIdentity } from './util/identity';
 import { UpdateNotifier } from './update/update-notice';
 import { SdkTranscriptStore } from './transcript/sdk-transcript-store';
+import { LeaseBeacon, isBeaconEndpoint, probeBeacon } from './transcript/lease-beacon';
 import { ConversationItem, SWITCHED_INTERRUPTED_REASON } from './transcript/sdk-transcript-sync';
 import { CONVERSATION_LIST_ENABLED, MULTI_TAB_ENABLED, chatSessionCap } from './features';
 import { SessionManager } from './session/session-manager';
@@ -167,11 +168,17 @@ export async function activate(context: vscode.ExtensionContext) {
     };
     settingsProvider.setSkillAction(runSkillAction);
 
+    const leaseBeacon = new LeaseBeacon((m) => logger.log(m));
+    await Promise.race([leaseBeacon.start(), new Promise<void>((r) => setTimeout(r, 2000))]);
     const manager: SessionManager = new SessionManager({
         env: {
             context, wsUrl, serverUrl, token, credentials, effectiveSettings,
             log: (m) => logger.log(m),
-            store: new SdkTranscriptStore(path.join(context.globalStorageUri.fsPath, 'transcripts')),
+            store: new SdkTranscriptStore(path.join(context.globalStorageUri.fsPath, 'transcripts'), Date.now, {
+                endpoint: () => leaseBeacon.endpoint(),
+                probe: (e) => probeBeacon(e),
+                isEndpoint: (v): v is string => isBeaconEndpoint(v),
+            }),
             promptHistory: new PromptHistory(context.workspaceState),
             workspace, pastedStorage, statusBar,
             clientVersion: String(context.extension?.packageJSON?.version || ''),
@@ -197,7 +204,7 @@ export async function activate(context: vscode.ExtensionContext) {
         { dispose: () => clearInterval(transcriptPruneTimer) },
         { dispose: () => { for (const s of manager.list()) s.releaseTimers(); } },
     );
-    shutdownTranscript = () => manager.shutdown();
+    shutdownTranscript = () => manager.shutdown().finally(() => leaseBeacon.dispose());
 
     async function showConversationList(): Promise<void> {
         if (!CONVERSATION_LIST_ENABLED) return;

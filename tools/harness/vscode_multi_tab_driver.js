@@ -1494,6 +1494,67 @@ async function main() {
         await renameW(first);
     });
 
+    // ── V18 크래시 뒤 재실행 — 남은 잠금의 pid를 다른 프로세스가 받은 경우(Windows · macOS 형태) — 요청할 때만(--only V18) ──
+    // 신고(2026-12-04): 턴 도중 VSCode가 비정상 종료 → 다시 열면 그 대화가 기록에서 "다른 창에서 쓰는 중"이고 열리지 않았다.
+    // 메인 프로세스를 SIGKILL하면 확장 호스트도 곧 죽고 잠금 파일만 남는다. 그 잠금을 Windows · macOS의 형태(시작 표식 없음)로 두고 pid를 살아 있는
+    // 다른 프로세스에 준다(pid 재사용 — 그 OS들에는 그것을 가려 줄 시작 표식이 없다). 수정 전(1.4.0)에는 3/3 재현했다.
+    if (only.has('V18')) await section('V18', async () => {
+        const { spawn } = require('child_process');
+        const { loadTs } = require(path.join(cfg.ext, 'test', 'helpers', 'load-ts'));
+        const S = loadTs('transcript/sdk-transcript-store.ts').mod;
+        const Bc = loadTs('transcript/lease-beacon.ts').mod;
+        const root = path.join(cfg.userData, 'User', 'globalStorage', 'gtas.deepassist', 'transcripts');
+        const judge = new S.SdkTranscriptStore(root, Date.now, { endpoint: () => undefined, probe: (e) => Bc.probeBeacon(e), isEndpoint: (v) => Bc.isBeaconEndpoint(v) });
+        const histRows = (f) => f.evaluate(() => Array.from(document.querySelectorAll('.hist-row')).map((x) => ({
+            title: (x.querySelector('.hist-title') || {}).textContent || '',
+            badges: Array.from(x.querySelectorAll('.hist-badge')).map((b) => b.textContent.trim()),
+        })));
+
+        const pre = await snap(first);
+        await type(first, 'CRASH 작업 [[T tools=1 id=CRASH chunks=200 delay=1]]');
+        await waitFor(async () => (await snap(first)).answers.length > pre.answers.length, 30000, 'CRASH 답변 시작');
+        await waitFor(async () => {
+            const x = metaByTitle('CRASH 작업');
+            return x && Object.values(x.files || {}).some((f) => f.synced_offset > 0) ? x : null;
+        }, 60000, 'CRASH 기록 동기화(이 PC에 받은 기록이 있어야 복원할 것이 있다)');
+        const m = metaByTitle('CRASH 작업');
+        const leaseFile = path.join(root, m.conversation_id, 'lease.json');
+        const lease0 = JSON.parse(fs.readFileSync(leaseFile, 'utf8'));
+        check('V18 (준비) 잠금에 생존 표지와 호스트가 실린다', !!lease0.beacon && !!lease0.host, JSON.stringify(lease0));
+        fs.writeFileSync(leaseFile, JSON.stringify({ ...lease0, proc_start: undefined }));
+        check('V18 살아 있는 창의 잠금은 시작 표식이 없어도 "다른 창"이다 — 표지가 살아 있다(빼앗지 않는다)',
+            await judge.leaseHeldByOther(m.conversation_id, 'another-window'), JSON.stringify(await judge.readLease(m.conversation_id)));
+
+        const mainPid = app.process().pid;
+        process.kill(mainPid, 'SIGKILL');
+        await waitFor(async () => { try { process.kill(lease0.pid, 0); return null; } catch (_) { return true; } }, 20000, '확장 호스트 종료').catch(() => {});
+        await waitFor(async () => (await health()).sessions === 0, 20000, '서버 연결 0').catch(() => {});
+        const left = JSON.parse(fs.readFileSync(leaseFile, 'utf8'));
+        check('V18 (준비) 크래시 뒤 잠금이 남는다(풀 기회가 없었다)', left.owner === lease0.owner, JSON.stringify(left));
+        const squat = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 600000)'], { stdio: 'ignore' });
+        try {
+            const winLease = { owner: left.owner, pid: squat.pid, renewed_at: left.renewed_at, boot_at: left.boot_at, beacon: left.beacon, host: left.host };
+            fs.writeFileSync(leaseFile, JSON.stringify(winLease));
+            info('V18 크래시 뒤 잠금(Windows · macOS 형태 + pid 재사용)', winLease);
+
+            await launch();
+            await sleep(6000);
+            if (!(await chatFrames()).length) await runCommand('DeepAssist: Open Chat in Editor');
+            const fCrash = await frameWith('CRASH 작업', 40000).catch(() => null);
+            check('V18 다시 열면 크래시한 대화를 되찾는다(빈 탭이 아니다)', !!fCrash, JSON.stringify(await tabs()));
+            const f = fCrash || (await chatFrames())[0];
+            await f.click('#history-btn');
+            const rows = await waitFor(async () => { const r = await histRows(f); return r.length ? r : null; }, 15000, '기록 목록');
+            const row = rows.find((r) => r.title.startsWith('CRASH 작업'));
+            info('V18 기록', { rows });
+            check('V18 기록에서 그 대화가 "다른 창에서 쓰는 중"이 아니다', !!row && !row.badges.includes('다른 창에서 쓰는 중') && row.badges.includes('이 탭'), JSON.stringify(row));
+            await shot('V18-history');
+            await f.click('#history-btn');
+        } finally {
+            try { squat.kill('SIGKILL'); } catch (_) { }
+        }
+    });
+
     await shot('final');
     await app.close().catch(() => {});
     out({ done: true });

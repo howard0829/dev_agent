@@ -15,6 +15,7 @@
     V4  다시 열면 탭 수 · 제목 그대로 · 가려 둔 탭은 자기 대화(#20) · 휴면(M15)
     V17 (요청할 때만) 승인 게이트 — 서버를 DEEPASSIST_APPROVAL_TOOLS=read,write,bash,edit,web_search,web_fetch로 띄우고 실제 webview 카드에서 승인 · 거절(write · bash · edit는 워크스페이스의 파일로, 웹 도구는 도구 카드로 실행 여부를 잰다)
     V16 (요청할 때만) 같은 작업 공간의 두 창 — 창마다 확장 호스트 · 탭 셋씩 동시 턴 · 다른 창 대화 잠금 · 닫으면 넘겨받기 · 창을 닫으면 잠금만 풀린다
+    V18 (요청할 때만) 크래시 뒤 재실행 — 턴 도중 메인 프로세스 SIGKILL · 남은 잠금을 Windows · macOS 형태(시작 표식 없음)로 두고 pid를 살아 있는 다른 프로세스에 준다 → 대화를 되찾고 기록이 "다른 창"이 아니다 · 살아 있는 창의 표지는 빼앗지 않는다
 
 ⚠ VSCode 창이 실제로 뜬다(Linux는 Xvfb 권장). 사용자 데이터 · 확장 폴더는 임시 디렉토리다.
 ⚠ 재지 않는 것: OS IME 실입력 · 탭 끌어 옮기기(드래그) · Windows · Remote-SSH.
@@ -48,7 +49,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--playwright", required=True, help="playwright(-core) 패키지 디렉토리")
     ap.add_argument("--code", default=CODE)
-    ap.add_argument("--only", help="V1,V2 … (V0은 언제나 돈다 · V8 · V9 · V10 · V11 · V12 · V13은 요청할 때만 — V10은 기록 한도를 2로 낮춰 띄운다 · V11은 4방향 이동 · V12는 2×3 · 3×2 · 3×3 격자 · V13은 마우스 끌기 · 새 창 · V15는 Windows · macOS IME 순서 · V16은 같은 작업 공간의 두 창 · V17은 승인 카드 — 서버를 승인 도구 read · write · bash · edit · web_search · web_fetch로 띄운다)")
+    ap.add_argument("--only", help="V1,V2 … (V0은 언제나 돈다 · V8 · V9 · V10 · V11 · V12 · V13은 요청할 때만 — V10은 기록 한도를 2로 낮춰 띄운다 · V11은 4방향 이동 · V12는 2×3 · 3×2 · 3×3 격자 · V13은 마우스 끌기 · 새 창 · V15는 Windows · macOS IME 순서 · V16은 같은 작업 공간의 두 창 · V17은 승인 카드 — 서버를 승인 도구 read · write · bash · edit · web_search · web_fetch로 띄운다 · V18은 크래시 뒤 재실행)")
     ap.add_argument("--keep", help="스크린샷 · 로그를 남길 디렉토리")
     args = ap.parse_args()
 

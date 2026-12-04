@@ -1,0 +1,177 @@
+/**
+ * 창 간 잠금의 생존 표지(beacon) — 이 확장 호스트가 살아 있는 동안만 존재하는 로컬 IPC 엔드포인트.
+ *
+ * 왜: 잠금(`lease.json`)의 주인이 살아 있는지를 pid로만 보면, 비정상 종료 뒤 **그 pid를 다른 프로세스가 받으면**
+ * 죽은 주인이 살아 있는 것으로 보인다. Linux는 `/proc`의 시작 표식(`proc_start`)이 가려 주지만 Windows · macOS에는 그것이 없어
+ * 크래시 뒤 재실행에서 대화가 최대 10분 "다른 창에서 쓰는 중"으로 막혔다(2026-12-04, 실제 VSCode에서 재현).
+ * 표지는 프로세스가 죽으면 OS가 함께 거둔다 — Windows named pipe는 마지막 핸들과 함께 사라지고(ENOENT),
+ * Unix 소켓은 크래시로 파일이 남아도 듣는 쪽이 없다(ECONNREFUSED). pid 재사용과 무관하다.
+ *
+ * 판정(`probeBeacon`): 접속되면 `alive` · ENOENT/ECONNREFUSED면 `dead` · 그 밖(권한 · 바쁨 · 시간 초과)은 `unknown`.
+ * ⚠ `dead`만 판정에 쓴다 — `unknown`은 종전 판정(pid)으로 넘긴다. 남의 살아 있는 잠금을 빼앗는 쪽으로 틀리지 않게.
+ * ⚠ 엔드포인트는 **듣기 시작한 뒤에만** 내준다(`endpoint()`). 듣기 전에 잠금에 적으면 그 사이 다른 창이 `dead`로 읽는다.
+ * ⚠ Unix 소켓 파일이 지워지면(사용자 · 정리 도구) 살아 있는데 `dead`로 읽힌다 — 30초마다 파일을 보고 없으면 다시 연다(`heal`).
+ *   위치는 `~/.deepassist/run`이다(`/tmp` · macOS `$TMPDIR` · `XDG_RUNTIME_DIR`는 정리 도구나 로그아웃이 지운다).
+ * ⚠ 경로가 소켓 길이 상한을 넘거나 듣기에 실패하면 표지 없이 간다(`endpoint()`가 undefined → 잠금은 종전 형식).
+ * ⚠ `vscode`를 import하지 않는다 — 확장 호스트 없이 테스트한다.
+ */
+import * as fs from 'fs';
+import * as net from 'net';
+import * as os from 'os';
+import * as path from 'path';
+import { randomBytes } from 'crypto';
+
+export type BeaconVerdict = 'alive' | 'dead' | 'unknown';
+
+const PIPE_PREFIX = '\\\\.\\pipe\\deepassist-lease-';
+const PIPE_RE = /^\\\\\.\\pipe\\deepassist-lease-[0-9a-f]{16}$/;
+const SOCK_RE = /^lease-[0-9a-f]{16}\.sock$/;
+/** Unix 소켓 경로 상한(바이트) — macOS `sun_path`는 104, Linux는 108이다. 여유를 둔다. */
+const SOCK_PATH_MAX = 100;
+const HEAL_MS = 30_000;
+export const PROBE_TIMEOUT_MS = 1500;
+
+/** 이 플랫폼에서 표지 엔드포인트 이름. Unix에서 경로가 너무 길면 undefined(표지 없이 간다). */
+export function beaconEndpoint(id: string, platform: NodeJS.Platform = process.platform, home: string = os.homedir()): string | undefined {
+    if (platform === 'win32') return PIPE_PREFIX + id;
+    if (!home || !path.isAbsolute(home)) return undefined;
+    const p = path.join(home, '.deepassist', 'run', `lease-${id}.sock`);
+    return Buffer.byteLength(p) <= SOCK_PATH_MAX ? p : undefined;
+}
+
+/** 잠금 파일에서 읽은 엔드포인트가 이 플랫폼의 표지 형식인가(디스크에서 온 값이다 — 아무 곳에나 접속하지 않는다). */
+export function isBeaconEndpoint(v: unknown, platform: NodeJS.Platform = process.platform): v is string {
+    if (typeof v !== 'string' || !v) return false;
+    if (platform === 'win32') return PIPE_RE.test(v);
+    return path.isAbsolute(v) && SOCK_RE.test(path.basename(v)) && path.basename(path.dirname(v)) === 'run';
+}
+
+/** 표지에 접속해 본다. 접속은 곧바로 닫는다. */
+export function probeBeacon(endpoint: string, timeoutMs: number = PROBE_TIMEOUT_MS): Promise<BeaconVerdict> {
+    return new Promise((resolve) => {
+        let done = false;
+        let sock: net.Socket | undefined;
+        const finish = (v: BeaconVerdict) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            try { sock?.destroy(); } catch { }
+            resolve(v);
+        };
+        const timer = setTimeout(() => finish('unknown'), timeoutMs);
+        try {
+            sock = net.createConnection(endpoint);
+        } catch {
+            finish('unknown');
+            return;
+        }
+        sock.once('connect', () => finish('alive'));
+        sock.once('error', (e: any) => finish(e?.code === 'ENOENT' || e?.code === 'ECONNREFUSED' ? 'dead' : 'unknown'));
+    });
+}
+
+/** 이 확장 호스트의 표지. 창(프로세스)마다 하나 — 저장소가 잠금에 그 이름을 적는다. */
+export class LeaseBeacon {
+    private server?: net.Server;
+    private listening = false;
+    private disposed = false;
+    private healTimer?: ReturnType<typeof setInterval>;
+    private healing?: Promise<void>;
+    private readonly name?: string;
+    private readonly platform: NodeJS.Platform;
+
+    constructor(
+        private readonly log: (m: string) => void = () => undefined,
+        opts: { platform?: NodeJS.Platform; home?: string; id?: string } = {},
+    ) {
+        this.platform = opts.platform || process.platform;
+        this.name = beaconEndpoint(opts.id || randomBytes(8).toString('hex'), this.platform, opts.home ?? os.homedir());
+    }
+
+    /** 듣기 시작한다. 실패해도 던지지 않는다(표지 없이 간다 — 잠금 판정은 종전대로). */
+    async start(): Promise<void> {
+        if (!this.name) {
+            this.log('창 간 잠금 — 생존 표지를 만들 수 없다(경로가 길다) — pid 판정만 쓴다');
+            return;
+        }
+        await this.listen();
+        if (this.platform !== 'win32' && !this.disposed) {
+            this.healTimer = setInterval(() => { void this.heal(); }, HEAL_MS);
+            this.healTimer.unref?.();
+        }
+    }
+
+    /** 잠금에 적을 이름 — 듣는 중일 때만. */
+    endpoint(): string | undefined {
+        return this.listening && !this.disposed ? this.name : undefined;
+    }
+
+    /**
+     * Unix 소켓 파일이 사라졌으면 다시 연다(주기 타이머 · 테스트). 듣고 있던 표지만 되살린다 — 처음부터 열지 못했으면
+     * 다시 시도하지 않는다(같은 실패를 30초마다 로그에 남기지 않게).
+     */
+    heal(): Promise<void> {
+        if (this.disposed || !this.listening || !this.name || this.platform === 'win32') return Promise.resolve();
+        if (this.healing) return this.healing;
+        this.healing = (async () => {
+            try {
+                await fs.promises.stat(this.name!);
+                return;
+            } catch (e: any) {
+                if (e?.code !== 'ENOENT') return;
+            }
+            this.log('창 간 잠금 — 생존 표지가 사라져 다시 연다');
+            await this.closeServer();
+            await this.listen();
+        })().finally(() => { this.healing = undefined; });
+        return this.healing;
+    }
+
+    /** 닫는다 — ⚠ 잠금을 모두 푼 **뒤에** 부른다(먼저 닫으면 다른 창이 살아 있는 잠금을 `dead`로 읽는다). */
+    async dispose(): Promise<void> {
+        this.disposed = true;
+        if (this.healTimer) clearInterval(this.healTimer);
+        this.healTimer = undefined;
+        await this.closeServer();
+    }
+
+    private async listen(): Promise<void> {
+        const name = this.name!;
+        try {
+            if (this.platform !== 'win32') await fs.promises.mkdir(path.dirname(name), { recursive: true, mode: 0o700 });
+            const server = net.createServer((s) => {
+                s.on('error', () => undefined);
+                s.destroy();
+            });
+            server.on('error', (e: any) => {
+                if (this.server === server && this.listening) this.log(`창 간 잠금 — 생존 표지 오류: ${e?.code || e?.message || e}`);
+            });
+            await new Promise<void>((resolve, reject) => {
+                server.once('error', reject);
+                server.listen(name, () => {
+                    server.off('error', reject);
+                    resolve();
+                });
+            });
+            if (this.disposed) {
+                await new Promise<void>((r) => server.close(() => r()));
+                return;
+            }
+            this.server = server;
+            this.listening = true;
+        } catch (e: any) {
+            this.listening = false;
+            this.log(`창 간 잠금 — 생존 표지를 열지 못했다(${e?.code || e?.message || e}) — pid 판정만 쓴다`);
+        }
+    }
+
+    private async closeServer(): Promise<void> {
+        const s = this.server;
+        this.server = undefined;
+        this.listening = false;
+        if (!s) return;
+        await new Promise<void>((r) => {
+            try { s.close(() => r()); } catch { r(); }
+        });
+    }
+}

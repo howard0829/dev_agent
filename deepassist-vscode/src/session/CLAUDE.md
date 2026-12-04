@@ -46,6 +46,6 @@
 
 - 고정: `test/session-manager.test.js` · `chat-session-isolation.test.js` · `open-tabs.test.js` · `chat-history-panel.test.js` · `multi-tab-flag.test.js`. ⚠ 디스크 작업을 이벤트 루프 틱 수로 기다리지 않는다(`until`이나 반환 Promise).
 - 실측(`tools/harness/`): `multi_tab_e2e.py`(실제 서버 + 세션 코드) · `multi_tab_ui_e2e.py`(+ Chromium webview · 실제 패널 provider) · `multi_tab_phase0.py` · `multi_tab_concurrency.py`(`--stall-trace`) ·
-  `vscode_multi_tab_e2e.py`(실제 VSCode — Linux는 `xvfb-run`, root면 `--no-sandbox`로 뜬다, `--only V8` · `V9`(서버를 내려 재연결 정지) · `V16`(같은 작업 공간의 두 창) 등, 시나리오는 설계 §16). Windows · macOS · Remote-SSH 미실측.
+  `vscode_multi_tab_e2e.py`(실제 VSCode — Linux는 `xvfb-run`, root면 `--no-sandbox`로 뜬다, `--only V8` · `V9`(서버를 내려 재연결 정지) · `V16`(같은 작업 공간의 두 창) · `V18`(크래시 뒤 재실행 — 남은 잠금의 pid를 다른 프로세스가 받아도 대화를 되찾는다) 등, 시나리오는 설계 §16). Windows · macOS · Remote-SSH 미실측.
 - ⚠ 하네스는 시작할 때 **작업 트리 소스로 다시 빌드한다**(음성 대조는 소스를 되돌린 채로). `user_message`를 직접 넣는 구동기는 webview의 전송 규칙(연결됨 · `session_ready` · 복원 중 아님)을 지킨다.
   실제 입력이 필요한 것(탭 끌기 `xdotool` · IME `run_ime.sh`)을 Playwright 합성 입력으로 바꾸지 않는다.
