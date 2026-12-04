@@ -184,6 +184,9 @@ def run(args, server: H.Server, rep: H.Report, work: Path) -> dict:
             continue
         if n not in done:
             rep.check("client", f"{n} 구동기가 끝까지 돌았다", False, "".join(procs[n].err)[-1500:])
+        elif "beacon" in done[n]:
+            rep.check("C3", f"{n} 창 간 잠금의 생존 표지가 열려 있었다", bool(done[n]["beacon"]),
+                      "작업 경로가 길면(소켓 경로 100바이트 초과) 표지 없이 돈다 — --keep을 짧게")
     rep.check("C1", "연결 폭주 — 관문 1 통과", go1, json.dumps({n: list(m) for n, m in marks.items()}, ensure_ascii=False))
     rep.check("C4", "재시작 폭주 — 관문 2 통과", go2)
     if lat_first:

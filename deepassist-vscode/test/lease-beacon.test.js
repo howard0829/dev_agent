@@ -19,7 +19,9 @@ const { loadTs } = require('./helpers/load-ts');
 const { mod: B } = loadTs('transcript/lease-beacon.ts');
 const { mod: S } = loadTs('transcript/sdk-transcript-store.ts');
 
-const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+/** Unix는 짧은 `/tmp` 아래에 — macOS `$TMPDIR`(`/var/folders/…/T/`)는 소켓 경로 상한(100바이트)을 넘겨 표지 없이 돈다(독립 리뷰). */
+const TMP_BASE = process.platform === 'win32' ? os.tmpdir() : '/tmp';
+const tmp = (p) => fs.mkdtempSync(path.join(TMP_BASE, p));
 const liveness = (beacon) => ({
     endpoint: () => beacon ? beacon.endpoint() : undefined,
     probe: (e) => B.probeBeacon(e),
@@ -33,12 +35,15 @@ function otherProcess(t) {
     return c;
 }
 
-/** 닫힌 표지의 이름 — 크래시한 창이 잠금에 남긴 것. */
+/** 크래시한 창이 잠금에 남긴 표지 이름 — 다른 프로세스가 듣다가 SIGKILL로 죽는다(Unix는 소켓 파일이 남는다). */
 async function closedBeacon() {
-    const b = new B.LeaseBeacon(() => {}, { home: tmp('dp-beacon-') });
-    await b.start();
-    const e = b.endpoint();
-    await b.dispose();
+    const home = tmp('dp-beacon-');
+    const e = B.beaconEndpoint([...Array(16)].map(() => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join(''), process.platform, home);
+    if (process.platform !== 'win32') fs.mkdirSync(path.dirname(e), { recursive: true });
+    const c = spawn(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(e)}, () => console.log('up'))`], { stdio: ['ignore', 'pipe', 'ignore'] });
+    await new Promise((r) => c.stdout.once('data', r));
+    c.kill('SIGKILL');
+    await new Promise((r) => c.once('exit', r));
     return e;
 }
 
@@ -72,7 +77,7 @@ test('디스크에서 읽은 표지 이름은 형식을 본다 — 아무 경로
 
 // ── 표지 수명 ──
 
-test('표지 — 듣는 동안 alive · 닫으면 dead · 닫힌 뒤에는 이름을 내주지 않는다', async () => {
+test('표지 — 듣는 동안 alive · 닫힌 뒤에는 이름을 내주지 않는다', async () => {
     const b = new B.LeaseBeacon(() => {}, { home: tmp('dp-beacon-') });
     assert.strictEqual(b.endpoint(), undefined, '듣기 전에는 이름을 내주지 않는다(잠금에 적으면 다른 창이 dead로 읽는다)');
     await b.start();
@@ -82,7 +87,17 @@ test('표지 — 듣는 동안 alive · 닫으면 dead · 닫힌 뒤에는 이�
     assert.strictEqual(await B.probeBeacon(e), 'alive', '접속을 받아도 표지는 계속 듣는다');
     await b.dispose();
     assert.strictEqual(b.endpoint(), undefined);
-    assert.strictEqual(await B.probeBeacon(e), 'dead');
+    assert.strictEqual(await B.probeBeacon(e), process.platform === 'win32' ? 'dead' : 'unknown',
+        'Unix에서 정상 종료는 파일을 지운다(ENOENT) — 죽음의 증거가 아니다(정상 종료는 잠금을 먼저 푼다)');
+});
+
+test('죽음의 확정 증거는 OS마다 다르다 — Windows는 pipe 없음(ENOENT) · Unix는 듣는 쪽 없음(ECONNREFUSED)뿐', () => {
+    assert.ok(B.isDeadCode('ENOENT', 'win32'));
+    assert.ok(!B.isDeadCode('ENOENT', 'linux') && !B.isDeadCode('ENOENT', 'darwin'), 'Unix의 파일 없음은 "누가 지웠다"일 수 있다');
+    assert.ok(B.isDeadCode('ECONNREFUSED', 'linux') && B.isDeadCode('ECONNREFUSED', 'darwin'));
+    for (const c of ['EACCES', 'EBUSY', 'EAGAIN', 'ETIMEDOUT', undefined]) {
+        assert.ok(!B.isDeadCode(c, 'win32') && !B.isDeadCode(c, 'linux'), String(c));
+    }
 });
 
 test('크래시로 남은 소켓 파일은 dead다(ECONNREFUSED) — 프로세스가 죽으면 듣는 쪽이 없다', { skip: process.platform === 'win32' }, async () => {
@@ -98,14 +113,14 @@ test('크래시로 남은 소켓 파일은 dead다(ECONNREFUSED) — 프로세�
     assert.strictEqual(await B.probeBeacon(e), 'dead');
 });
 
-test('표지 소켓 파일이 지워지면 다시 연다(heal) — 살아 있는데 dead로 읽히는 틈을 닫는다', { skip: process.platform === 'win32' }, async (t) => {
+test('표지 소켓 파일이 지워지면 다시 연다(heal) — 그동안에도 dead로 읽지 않는다', { skip: process.platform === 'win32' }, async (t) => {
     const logs = [];
     const b = new B.LeaseBeacon((m) => logs.push(m), { home: tmp('dp-beacon-') });
     t.after(() => b.dispose());
     await b.start();
     const e = b.endpoint();
     fs.rmSync(e);
-    assert.strictEqual(await B.probeBeacon(e), 'dead', '전제: 파일이 없으면 접속할 수 없다');
+    assert.strictEqual(await B.probeBeacon(e), 'unknown', '파일이 없으면 모름 — 주인은 살아 있다');
     await b.heal();
     assert.strictEqual(b.endpoint(), e, '같은 이름으로 다시 연다(이미 적힌 잠금이 그대로 맞다)');
     assert.strictEqual(await B.probeBeacon(e), 'alive');
@@ -192,6 +207,19 @@ test('살아 있는 주인의 잠금은 빼앗지 않는다 — 표지가 살아
         assert.strictEqual(await store.leaseHeldByOther(id, 'B'), true, name);
         assert.strictEqual(await store.acquireLease(id, 'B'), false, name);
     }
+});
+
+test('살아 있는 창의 표지 파일이 지워져도 그 잠금을 빼앗지 않는다(heal 전의 틈)', { skip: process.platform === 'win32' }, async (t) => {
+    const other = otherProcess(t);
+    const b = new B.LeaseBeacon(() => {}, { home: tmp('dp-beacon-') });
+    t.after(() => b.dispose());
+    await b.start();
+    const e = b.endpoint();
+    fs.rmSync(e);
+    const lease = { owner: 'A', pid: other.pid, renewed_at: Date.now(), boot_at: S.bootAt(), beacon: e, host: os.hostname() };
+    const { store, id } = await storeWithLease(t, lease, liveness(null));
+    assert.strictEqual(await store.leaseHeldByOther(id, 'B'), true, '기록 패널은 여전히 "다른 창에서 쓰는 중"');
+    assert.strictEqual(await store.acquireLease(id, 'B'), false, '다른 창이 되찾지 않는다(살아 있는 창의 맥락을 잃게 하지 않는다)');
 });
 
 test('시작 표식이 있는 잠금(Linux)은 종전 판정 그대로 — 표지를 보지 않는다', { skip: process.platform !== 'linux' }, async (t) => {

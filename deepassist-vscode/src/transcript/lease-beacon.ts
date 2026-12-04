@@ -7,10 +7,17 @@
  * 표지는 프로세스가 죽으면 OS가 함께 거둔다 — Windows named pipe는 마지막 핸들과 함께 사라지고(ENOENT),
  * Unix 소켓은 크래시로 파일이 남아도 듣는 쪽이 없다(ECONNREFUSED). pid 재사용과 무관하다.
  *
- * 판정(`probeBeacon`): 접속되면 `alive` · ENOENT/ECONNREFUSED면 `dead` · 그 밖(권한 · 바쁨 · 시간 초과)은 `unknown`.
+ * 판정(`probeBeacon`): 접속되면 `alive` · 주인이 죽었다는 확정 증거면 `dead` · 그 밖(권한 · 바쁨 · 시간 초과)은 `unknown`.
+ * 확정 증거는 OS마다 다르다 — Windows는 pipe가 없음(ENOENT), Unix는 **파일은 있는데 듣는 쪽이 없음**(ECONNREFUSED)뿐이다.
+ * Unix에서 파일이 없음(ENOENT)은 `unknown`이다: 크래시는 파일을 남기므로 ENOENT는 죽음이 아니라 "누가 지웠다"일 수 있고,
+ * 그때 주인은 살아 있다(독립 리뷰, 2026-12-04 — 지운 뒤 `heal`까지 최대 30초 살아 있는 잠금을 빼앗을 수 있었다).
  * ⚠ `dead`만 판정에 쓴다 — `unknown`은 종전 판정(pid)으로 넘긴다. 남의 살아 있는 잠금을 빼앗는 쪽으로 틀리지 않게.
  * ⚠ 엔드포인트는 **듣기 시작한 뒤에만** 내준다(`endpoint()`). 듣기 전에 잠금에 적으면 그 사이 다른 창이 `dead`로 읽는다.
- * ⚠ Unix 소켓 파일이 지워지면(사용자 · 정리 도구) 살아 있는데 `dead`로 읽힌다 — 30초마다 파일을 보고 없으면 다시 연다(`heal`).
+ * ⚠ Unix 소켓 파일이 지워지면(사용자 · 정리 도구) 그동안은 `unknown`(종전 pid 판정)이다 — 30초마다 파일을 보고 없으면 다시 연다(`heal`).
+ * ⚠ 남은 한계(추정, 미실측): macOS에서 주인의 이벤트 루프가 오래 멈춰 접속 대기열(backlog)이 차면 BSD는 ECONNREFUSED를 돌려준다
+ *   (Linux는 대기). 표지 접속은 잠금 판정 때 대화마다 한 번이라 대기열을 채울 만큼 쌓이기 어렵다.
+ * ⚠ 크래시 · 종료 시간 초과로 남은 소켓 파일은 지우지 않는다(0바이트 · 이름이 무작위라 다시 쓰이지 않는다). 지우면 그 이름을 적은
+ *   잠금의 판정이 ECONNREFUSED(죽음)에서 ENOENT(모름)로 바뀌어 이 사고가 되살아난다.
  *   위치는 `~/.deepassist/run`이다(`/tmp` · macOS `$TMPDIR` · `XDG_RUNTIME_DIR`는 정리 도구나 로그아웃이 지운다).
  * ⚠ 경로가 소켓 길이 상한을 넘거나 듣기에 실패하면 표지 없이 간다(`endpoint()`가 undefined → 잠금은 종전 형식).
  * ⚠ `vscode`를 import하지 않는다 — 확장 호스트 없이 테스트한다.
@@ -46,8 +53,13 @@ export function isBeaconEndpoint(v: unknown, platform: NodeJS.Platform = process
     return path.isAbsolute(v) && SOCK_RE.test(path.basename(v)) && path.basename(path.dirname(v)) === 'run';
 }
 
+/** 이 오류 코드가 "주인이 죽었다"의 확정 증거인가 — 머리말 "판정" 참고. */
+export function isDeadCode(code: unknown, platform: NodeJS.Platform = process.platform): boolean {
+    return platform === 'win32' ? code === 'ENOENT' : code === 'ECONNREFUSED';
+}
+
 /** 표지에 접속해 본다. 접속은 곧바로 닫는다. */
-export function probeBeacon(endpoint: string, timeoutMs: number = PROBE_TIMEOUT_MS): Promise<BeaconVerdict> {
+export function probeBeacon(endpoint: string, timeoutMs: number = PROBE_TIMEOUT_MS, platform: NodeJS.Platform = process.platform): Promise<BeaconVerdict> {
     return new Promise((resolve) => {
         let done = false;
         let sock: net.Socket | undefined;
@@ -66,7 +78,7 @@ export function probeBeacon(endpoint: string, timeoutMs: number = PROBE_TIMEOUT_
             return;
         }
         sock.once('connect', () => finish('alive'));
-        sock.once('error', (e: any) => finish(e?.code === 'ENOENT' || e?.code === 'ECONNREFUSED' ? 'dead' : 'unknown'));
+        sock.once('error', (e: any) => finish(isDeadCode(e?.code, platform) ? 'dead' : 'unknown'));
     });
 }
 

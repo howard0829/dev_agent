@@ -70,6 +70,10 @@ const { mod: barMod } = loadTs('providers/status-bar.ts');
 const { mod: storeMod } = loadTs('transcript/sdk-transcript-store.ts');
 const { mod: histMod } = loadTs('providers/prompt-history.ts');
 const { mod: tabsMod } = loadTs('session/open-tabs.ts');
+const { mod: beaconMod } = loadTs('transcript/lease-beacon.ts');
+/** 창 간 잠금의 생존 표지 — `extension.ts`와 같은 배선(프로세스 하나 = 확장 호스트 하나, 재시작 폭주는 같은 프로세스 안의 재기동이라 표지를 이어 쓴다). */
+const beacon = new beaconMod.LeaseBeacon((m) => logs.push(m));
+const liveness = { endpoint: () => beacon.endpoint(), probe: (e) => beaconMod.probeBeacon(e), isEndpoint: (v) => beaconMod.isBeaconEndpoint(v) };
 
 const mem = new Map();
 const kv = { get: (k) => mem.get(k), update: (k, v) => { if (v === undefined) mem.delete(k); else mem.set(k, v); } };
@@ -82,7 +86,7 @@ function boot() {
         env: {
             context: {}, wsUrl: URL, serverUrl: URL, token: '',
             credentials: { get: () => '', all: () => ({}) }, effectiveSettings: { get: (_k, d) => d },
-            log: (m) => logs.push(m), store: new storeMod.SdkTranscriptStore(STORE),
+            log: (m) => logs.push(m), store: new storeMod.SdkTranscriptStore(STORE, Date.now, liveness),
             promptHistory: new histMod.PromptHistory(kv),
             workspace: WS_ROOT, pastedStorage: WORK, statusBar, clientVersion: '1.4.0',
             refreshPolicy: () => 'keep',
@@ -324,6 +328,7 @@ async function windowLeases(h, tabs, sent) {
 }
 
 async function main() {
+    await beacon.start();
     let h = boot();
     await h.manager.startup();
     await h.manager.allowConnect();
@@ -344,7 +349,9 @@ async function main() {
     await h.manager.shutdown();
     for (const s of h.manager.list()) s.dispose();
     h.statusBar.dispose();
-    process.stdout.write(JSON.stringify({ done: true, name: NAME, sids, fails: results.filter((r) => !r.ok).length }) + '\n');
+    const beaconUp = !!beacon.endpoint();
+    await beacon.dispose();
+    process.stdout.write(JSON.stringify({ done: true, name: NAME, sids, beacon: beaconUp, fails: results.filter((r) => !r.ok).length }) + '\n');
 }
 
 main().catch((e) => {
