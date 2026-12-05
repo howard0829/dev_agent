@@ -34,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import server_stability as ss  # noqa: E402
+from vscode_multi_tab_e2e import beacon_snapshot, reap_beacons  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 EXT = ROOT / "deepassist-vscode"
@@ -50,6 +51,7 @@ def main() -> int:
     ap.add_argument("--vsix", help="설치해서 잴 vsix(없으면 개발 중인 확장)")
     ap.add_argument("--keep", help="스크린샷 · 로그를 남길 디렉토리")
     args = ap.parse_args()
+    beacons = beacon_snapshot() if sys.platform != "win32" else None
 
     build = subprocess.run(["node", "esbuild.js"], cwd=EXT, capture_output=True, text=True)
     if build.returncode != 0:
@@ -146,6 +148,10 @@ def main() -> int:
         server.stop()
         llm.close()
         (keep / "server.log").write_text(log, encoding="utf-8")
+        if beacons is not None:
+            reaped = reap_beacons(beacons)
+            if reaped:
+                print(f"  · 이 실행이 ~/.deepassist/run에 남긴 죽은 표지 {len(reaped)}개를 거뒀다(T의 kill -9)")
     print("\n== log: 서버 로그 판독")
     ss.scan_log(rep, log)
     fails = [r for r in rep.rows if not r["ok"]]

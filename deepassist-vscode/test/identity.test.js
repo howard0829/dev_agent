@@ -703,6 +703,23 @@ test('프록시가 설정돼 있었다는 사실은 사유에 남는다 — dire
     });
 });
 
+/** 프록시 주소에는 자격증명이 들어 있을 수 있다 — 웹 도구의 오류 문구처럼 신원 로그도 출처만 남긴다(2026-12-05). */
+test('프록시 주소 원문(자격증명)은 신원 로그에 남지 않는다 — 출처만', async () => {
+    for (const proxy of ['http://alice:S3cretPw@proxy.corp.example:3128', 'alice:S3cretPw@proxy.corp.example:8080']) {
+        for (const respond of [reply(okBody()), () => { throw new Error('ENOTFOUND'); }]) {
+            await withProxyEnv({ HTTPS_PROXY: proxy }, async () => {
+                const { lookupDirectory, undici } = load({ curl: fakeSpawn('missing') });
+                undici.state.respond = respond;
+                const lines = [];
+                const got = await lookupDirectory(DIR_URL, '12345', { log: (l) => lines.push(l) });
+                const all = lines.join('\n') + '\n' + got.detail;
+                assert.ok(!all.includes('S3cretPw') && !all.includes('alice'), `자격증명이 남았다: ${all}`);
+                assert.ok(lines.some((l) => l.includes('env HTTPS_PROXY')), `출처가 로그에 없다: ${lines.join(' | ')}`);
+            });
+        }
+    }
+});
+
 /** detail은 120자에서 뒤부터 잘린다 — 표식이 URL 뒤에 있으면 원인을 가르는 그 한 단어가 먼저 사라진다. */
 test('표식은 URL보다 앞이라 detail이 잘려도 살아남는다', async () => {
     const longUrl = `https://very-long-internal-directory-host.corp.example/api/v2/employee/lookup/${'x'.repeat(80)}`;

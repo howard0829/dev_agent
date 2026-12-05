@@ -837,10 +837,11 @@ class Orchestrator:
         client_os = session.client_os()
         meta = session.workspace_meta or {}
         shell = meta.get("shell", "")
-        logger.info("클라이언트 OS 인식: %s (shell=%s, runtimes=%s)", client_os, shell or "-",
-                    env_notes.format_interpreters(meta.get("interpreters")) or "-")
+        rules = env_notes.project_rules_note(meta.get("deepassist_md"))
+        logger.info("클라이언트 OS 인식: %s (shell=%s, runtimes=%s, DeepAssist.md=%s)", client_os, shell or "-",
+                    env_notes.format_interpreters(meta.get("interpreters")) or "-", f"{len(rules)}자" if rules else "-")
         note = session_context_note(client_os, session.workspace, shell, meta.get("interpreters"))
-        guide = "\n\n".join(p for p in (DEEPASSIST_IDENTITY, DEEPASSIST_TOOL_GUIDE, image_guide(session.turn_model), note)
+        guide = "\n\n".join(p for p in (DEEPASSIST_IDENTITY, DEEPASSIST_TOOL_GUIDE, image_guide(session.turn_model), note, rules)
                             if p)
         opts = dict(
             model=model,
@@ -865,6 +866,8 @@ class Orchestrator:
             opts["cli_path"] = bundled.path
         if session.sdk_session_id:
             opts["resume"] = session.sdk_session_id
+        else:
+            opts["session_id"] = session.reserve_sdk_session()
         plugins = _plugins_option(session)
         if plugins is not None:
             opts["plugins"] = plugins

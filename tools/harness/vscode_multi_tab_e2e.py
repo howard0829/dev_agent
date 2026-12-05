@@ -30,6 +30,7 @@ import argparse
 import json
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,43 @@ DRIVER = Path(__file__).resolve().parent / "vscode_multi_tab_driver.js"
 CODE = "/Applications/Visual Studio Code.app/Contents/MacOS/Code" if sys.platform == "darwin" else "/usr/share/code/code"
 
 
+RUN_DIR = Path.home() / ".deepassist" / "run"
+
+
+def beacon_snapshot() -> tuple[bool, set[str]]:
+    """실행 전 실제 `~/.deepassist/run` — 확장(1.4.4~)은 그 창의 HOME에 생존 표지를 연다. macOS에서는 HOME을 바꿔 격리할 수 없다(키체인 창)."""
+    return RUN_DIR.exists(), ({p.name for p in RUN_DIR.iterdir()} if RUN_DIR.exists() else set())
+
+
+def reap_beacons(snap: tuple[bool, set[str]]) -> list[str]:
+    """이 실행이 남긴 죽은 표지(V18의 SIGKILL)만 거둔다 — 새로 생겼고 · 이름이 표지 형식이고 · 듣는 쪽이 없는(ECONNREFUSED) 파일.
+
+    같은 PC에서 사용자의 실제 VSCode가 그동안 연 표지는 살아 있으므로 남는다. 제품은 크래시 소켓을 지우지 않는다(`lease-beacon.ts` 머리말) —
+    이것은 하네스가 만든 시험 흔적의 정리다.
+    """
+    existed, before = snap
+    removed: list[str] = []
+    if not RUN_DIR.exists():
+        return removed
+    for f in RUN_DIR.iterdir():
+        if f.name in before or not re.fullmatch(r"lease-[0-9a-f]{16}\.sock", f.name):
+            continue
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.settimeout(1.0)
+            s.connect(str(f))
+        except ConnectionRefusedError:
+            f.unlink(missing_ok=True)
+            removed.append(f.name)
+        except OSError:
+            pass
+        finally:
+            s.close()
+    if not existed and not any(RUN_DIR.iterdir()):
+        RUN_DIR.rmdir()
+    return removed
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--playwright", required=True, help="playwright(-core) 패키지 디렉토리")
@@ -52,6 +90,7 @@ def main() -> int:
     ap.add_argument("--only", help="V1,V2 … (V0은 언제나 돈다 · V8 · V9 · V10 · V11 · V12 · V13은 요청할 때만 — V10은 기록 한도를 2로 낮춰 띄운다 · V11은 4방향 이동 · V12는 2×3 · 3×2 · 3×3 격자 · V13은 마우스 끌기 · 새 창 · V15는 Windows · macOS IME 순서 · V16은 같은 작업 공간의 두 창 · V17은 승인 카드 — 서버를 승인 도구 read · write · bash · edit · web_search · web_fetch로 띄운다 · V18은 크래시 뒤 재실행)")
     ap.add_argument("--keep", help="스크린샷 · 로그를 남길 디렉토리")
     args = ap.parse_args()
+    beacons = beacon_snapshot() if sys.platform != "win32" else None
 
     build = subprocess.run(["node", "esbuild.js"], cwd=EXT, capture_output=True, text=True)
     if build.returncode != 0:
@@ -141,6 +180,10 @@ def main() -> int:
         server.stop()
         llm.close()
         (keep / "server.log").write_text(log, encoding="utf-8")
+        if beacons is not None:
+            reaped = reap_beacons(beacons)
+            if reaped:
+                print(f"  · 이 실행이 ~/.deepassist/run에 남긴 죽은 표지 {len(reaped)}개를 거뒀다")
     print("\n== log: 서버 로그 판독")
     ss.scan_log(rep, log)
     fails = [r for r in rep.rows if not r["ok"]]

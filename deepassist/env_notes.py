@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+import unicodedata
+
 
 # 클라가 실측해 보고하는 인터프리터. 여기 없는 키는 프롬프트에 싣지 않는다.
 INTERPRETER_KEYS = ("python3", "python", "node")
@@ -126,3 +128,27 @@ def session_context_note(client_os: str, workspace: str, shell: str, interpreter
     elif client_os in ("linux", "macos"):
         note += "\n사용자 PC는 POSIX(경로 `/...`)다. 위임 도구로 접근하라."
     return note + interpreter_note(interpreters)
+
+
+# ── 프로젝트 규칙 문단 (워크스페이스 루트의 DeepAssist.md) ──
+# 서버 쪽 상한(문자). 클라도 20000자에서 자르지만 와이어 값은 신뢰 경계 밖이다. 달라도 깨지지 않는다(한 세트 아님).
+PROJECT_RULES_MAX = 20000
+
+
+def project_rules_note(raw: object) -> str:
+    """클라가 보낸 `DeepAssist.md`(프로젝트 규칙) → 시스템 프롬프트 문단. 없거나 비면 빈 문자열.
+
+    ⚠ 지시문이라 줄바꿈은 살리고 제어 문자(Cc)와 짝 없는 서로게이트(Cs)만 지운다 — 공백류 · 결합 문자(NBSP · 전각 공백 · ZWJ)는 둔다. 그 연결의 세션에만 들어간다.
+    ⚠ `append`라 이어 가는 대화에서는 첫 턴의 것만 닿는다(`hooks.py`와 같은 제약).
+    ⚠ 상한을 넘으면 자르고 잘렸다고 적는다.
+    """
+    if not isinstance(raw, str):
+        return ""
+    text = raw.replace("\r\n", "\n").replace("\r", "\n")
+    cleaned = "".join(ch for ch in text if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cs")).strip()
+    if not cleaned:
+        return ""
+    if len(cleaned) > PROJECT_RULES_MAX:
+        cleaned = cleaned[:PROJECT_RULES_MAX] + f"\n\n... (DeepAssist.md가 {PROJECT_RULES_MAX}자에서 잘렸습니다)"
+    return ("[프로젝트 규칙 — 사용자 워크스페이스 루트의 DeepAssist.md]\n"
+            "아래는 사용자가 이 프로젝트에 대해 정해 둔 규칙이다. 작업할 때 따르라.\n\n" + cleaned)

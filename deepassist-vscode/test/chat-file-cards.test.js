@@ -91,12 +91,39 @@ test('기억이 없는 카드(다시 로드한 창)의 되돌리기 · Diff는 �
     assert.match(btn(c, '.btn-revert').title, /다시 열었거나/);
     assert.strictEqual(btn(c, '[data-action="vscode_diff"]').disabled, true);
     assert.strictEqual(btn(c, '[data-action="open"]').disabled, false);
+    const note = c.querySelector('.modified-file-note');
+    assert.strictEqual(note.hidden, false, '이유가 카드에 보이지 않는다(툴팁뿐)');
+    assert.match(note.textContent, /git 등으로 되돌리세요/);
+});
+
+test('오래된 턴의 원본이 버려지면 그 턴의 카드만 비활성 · 안내 — 최근 턴의 카드는 그대로', () => {
+    const h = open();
+    say(h, '일1'); h.send('turn_changes', CHANGES); h.send('agent_complete', DONE);
+    say(h, '일2'); h.send('turn_changes', { set: 's-2', files: [{ path: '/w/src/b.ts', revertable: true, diff: '-p\n+q' }] });
+    h.send('agent_complete', { ...DONE, modified_files: ['/w/src/b.ts'], diffs: { '/w/src/b.ts': '-p\n+q' } });
+    const [old, cur] = h.$$('.modified-file-card');
+    assert.strictEqual(old.querySelector('.modified-file-note').hidden, true, '살아 있는 카드에 안내가 보인다');
+    h.send('change_sets', { alive: ['s-2'] });
+    assert.strictEqual(btn(old, '.btn-revert').disabled, true);
+    assert.strictEqual(btn(old, '[data-action="vscode_diff"]').disabled, true);
+    assert.strictEqual(btn(old, '[data-action="open"]').disabled, false);
+    assert.strictEqual(old.querySelector('.modified-file-note').hidden, false);
+    assert.strictEqual(btn(cur, '.btn-revert').disabled, false, '최근 턴의 되돌리기까지 꺼졌다');
+    assert.strictEqual(btn(cur, '[data-action="vscode_diff"]').disabled, false);
+    assert.strictEqual(cur.querySelector('.modified-file-note').hidden, true);
+    const color = (el) => h.window.getComputedStyle(el).color;
+    assert.notStrictEqual(color(btn(old, '.btn-revert')), color(btn(cur, '.btn-revert')),
+        '꺼진 되돌리기가 켜진 것과 같은 경고색이다 — 눌리는 버튼처럼 보인다');
 });
 test('변경 전을 읽지 못한 파일은 되돌릴 수 없다고 말한다', () => {
     const h = open(); say(h, '일');
     h.send('turn_changes', { set: 's-1', files: [{ path: '/w/src/a.ts', revertable: false }] }); h.send('agent_complete', DONE);
     assert.strictEqual(btn(card(h), '.btn-revert').disabled, true);
     assert.match(btn(card(h), '.btn-revert').title, /읽지 못한/);
+    assert.strictEqual(btn(card(h), '[data-action="vscode_diff"]').disabled, true, '변경 전을 모르는데 Diff가 열린다');
+    const note = card(h).querySelector('.modified-file-note');
+    assert.strictEqual(note.hidden, false);
+    assert.match(note.textContent, /읽지 못한.*git 등으로 되돌리세요/);
 });
 test('끊겨서 중단된 턴도 수정 파일 카드를 보이고, 다음 턴의 카드에 섞이지 않는다', () => {
     const h = open(); say(h, '일');

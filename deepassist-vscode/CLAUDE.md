@@ -42,7 +42,7 @@
 - ⚠ **에이전트가 고친 파일을 자동으로 열지 않는다**(사용자의 타이핑이 그 파일에 들어가거나 유실된다). 여는 길은 카드의 "열기" · "VSCode Diff"다. **턴이 끝났다고 `focus()`하지도 않는다**(webview `mayTakeFocus()`).
 - ⚠ **`turn_changes{set, files}`는 턴을 닫는 통지(`agent_complete` · 끊김 · 잃은 턴) 앞에 보낸다**(뒤집으면 카드에 `set`이 없어 되돌리기가 비활성이 된다).
 - ⚠ **지금 파일이 그 턴 직후와 다르면 묻는다**(`ToolExecutor.revertChange` → `conflict`). 대조 없이 쓰는 경로를 만들지 않는다. 비교는 **바이트**다 — `before`의 `null`(없던 파일)과 빈 바이트(빈 파일)를 섞지 않는다.
-- 🔄 · 기록에서 열기는 `clearChanges()`로 묶음을 버린다. 다시 로드한 창에는 묶음이 없다 — `change_sets{alive}`가 리플레이 **앞에** 가고 없는 묶음의 카드는 비활성이다.
+- 🔄 · 기록에서 열기는 `clearChanges()`로 묶음을 버린다. 다시 로드한 창에는 묶음이 없다 — `change_sets{alive}`가 리플레이 **앞에** 가고 없는 묶음의 카드는 비활성이다. ⚠ 되돌릴 수 없는 카드는 이유를 카드에 보인다(`.modified-file-note` — 툴팁만으로 두지 않는다).
 - 끊긴 턴도 `markTurnInterrupted`가 카드를 그리고 `pendingDiffs` · `pendingChanges`를 비운다. ⚠ 버퍼의 `diffWindow`도 끊김에서 끝난다(한쪽만 바꾸면 다시 연 탭이 갈린다).
 - 비교 화면의 내용은 `util/change-docs.ts`의 읽기 전용 문서다(`untitled:`로 만들지 않는다).
 - ⚠ `GetDiagnostics`를 모델에 노출하려면 먼저 문서를 열게 한다(언어 서버는 아는 문서의 진단만 읽는다).

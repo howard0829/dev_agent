@@ -335,6 +335,7 @@ self.registry.attach(session.id, _evict, identity.get("emp_no", ""))   # 세션 
     <code>spool_dirs()</code>가 세 겹으로 막는다. 이름이 UUID 형식인지(<code>_SDK_SESSION_ID</code>), 심볼릭 링크가 아닌지
     (<code>os.path.islink</code>), realpath가 <code>projects/</code> 아래인지(<code>os.path.commonpath</code>)를 확인하고,
     하나라도 애매하면 지우지 않는다. 실패의 방향을 한쪽으로 고정하는 설계이다. 최악의 결과는 남의 것 삭제가 아니라 하나 남김이다.</p>
+    <p>CLI가 실행마다 남기는 MCP 로그도 그 세션 id의 것만 지운다(<code>cli_cache.py</code>). 모든 사용자의 로그를 훑으므로 루프가 아니라 전용 스레드에서 한다.</p>
   </div>
 </div>
 

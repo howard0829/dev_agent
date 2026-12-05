@@ -10,9 +10,9 @@
  *   - Linux/macOS: /bin/bash 고정
  *   - Windows: WSL → Git Bash → PowerShell. 모두 부재면 cmd
  *
- * 서버는 이 메타를 시스템 프롬프트(클라이언트 OS·셸 안내)와 DeepAssist.md
- * 로드, test_loop 자동 감지에 활용. 서버는 클라이언트 워크스페이스를
- * 직접 만지지 않으므로 이 메시지가 유일한 메타 채널.
+ * 서버는 이 메타를 시스템 프롬프트에 쓴다 — 클라이언트 OS · 셸 · 실측 런타임 안내(`env_notes.session_context_note`)와
+ * DeepAssist.md 프로젝트 규칙(`env_notes.project_rules_note`). `test_runner_hint`는 서버가 읽지 않는다.
+ * 서버는 클라이언트 워크스페이스를 직접 만지지 않으므로 이 메시지가 유일한 메타 채널.
  */
 
 import * as fs from 'fs';

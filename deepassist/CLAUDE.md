@@ -77,7 +77,7 @@ SDK 메시지는 `type(msg).__name__` + `getattr`로 읽는다.
 - **경로는 서버가 계산한다**(`project_key_for_directory(AGENT_CWD)`, D7). 대상이 있으면 **덮어쓰지 않는다**(`exists`).
 - 복원 가능 판정은 **설치 버전**으로(`_SDK_MIN_FOR_RESTORE` ↔ `requirements.txt`). 패키지 존재만 보지 않는다.
 - **인스턴스 잠금(`acquire_instance_lock`)은 노브·SDK와 무관하게 모든 인스턴스가 기동 때 쥔다**(`prepare_at_startup`, `app.state` 소유).
-  기동 정리(`sweep_orphans`)는 잠금을 쥔 인스턴스만, 그 **앞에서** 이 `AGENT_CWD`의 남의 SDK CLI를 끝낸다(`reap_orphan_clis`).
+  기동 정리(`sweep_orphans`)는 잠금을 쥔 인스턴스만, 그 **앞에서** 이 `AGENT_CWD`의 남의 SDK CLI를 끝낸다(`reap_orphan_clis`). MCP 로그 정리(`sweep_mcp_logs`)는 노브와 무관하게 돈다.
 - ⚠ 기동 정리는 `AGENT_CWD`의 uuid 세션을 주인과 무관하게 지운다 — 거기서 손으로 `claude`를 돌리지 않는다.
 - 잠금이 바쁘면 `config.INSTANCE_LOCK_WAIT`초 기다린다. 준비는 lifespan을 막지 않는 태스크(`main._prepare_instance`)이고 접속은 `session_init`
   전에 `app.state.startup_ready`를 기다린다 — 포트를 닫아 두지 않는다(클라 자동 재연결이 먼저 멈춘다).
@@ -108,7 +108,7 @@ CLI 생성(`uv_spawn`)은 루프 스레드를 잡는다. `SpawnGate`(`app.state`
 - **하한(`>=`)으로 풀지 않는다. `cli_path`를 빼지 않는다**(재설치 한 번에 CLI가 바뀐다).
 - **올리는 절차**(한 커밋): 고정 버전 변경 → 기능별 하한 상수(`subagent._SDK_RECOMMENDED` · `steer._SDK_MIN_FOR_STEER` ·
   `transcript_restore._SDK_MIN_FOR_RESTORE`) 대조 → `tools/harness/`의 `tool_search_probe.py` · `server_builtins_probe.py` · `skills_phase0.py` ·
-  `steer_phase0.py`(끝에서만 출력한다 — 오래 걸려도 멈춘 것이 아니다) · `subagent_parallel.py` · `context_overflow.py` · `image_phase0.py` · `approval_e2e.py` → 운영 GLM에서
+  `steer_phase0.py`(끝에서만 출력한다 — 오래 걸려도 멈춘 것이 아니다) · `subagent_parallel.py` · `context_overflow.py` · `image_phase0.py` · `approval_e2e.py` → `cli_cache.py` 가정(캐시 위치 · 슬러그 · `sessionId`) 대조 → 운영 GLM에서
   `first_turn_ab.js` → 결과를 커밋 `검증`에. SDK↔CLI 짝은 설치된 SDK의 `_cli_version.py`.
 - 고정 `tests/test_sdk_cli.py` · `test_sdk_version_gate.py`.
 
@@ -139,7 +139,7 @@ ADR-0014 · [`docs/design/skills-ui.html`](../docs/design/skills-ui.html) · 운
 - `ClaudeAgentOptions(hooks=...)`는 `build_hooks` 하나가 조립한다. 오케스트레이터에서 직접 만들지 않는다(이벤트 이름이 키인 dict라 두 곳에서 만들면
   덮는다, `tests/test_sdk_hooks.py`).
 - **턴마다 달라야 하는 글을 `system_prompt.append`에 두지 않는다**(이어가는 세션에서는 첫 턴의 것만 모델에 닿는다). `append`에 싣는
-  `session_context_note` · `image_guide`도 같은 제약을 받는다(대화 도중 바뀌어도 첫 턴의 것이 남는다).
+  `session_context_note` · `image_guide` · `project_rules_note`(DeepAssist.md)도 같은 제약을 받는다(대화 도중 바뀌어도 첫 턴의 것이 남는다).
 - 지금 싣는 글은 둘: 복원 뒤 첫 스킬 턴의 중단 안내 · 되돌리기 피드백(`orchestrator._turn_prompt_context`). 일반 턴은 `_augment_prompt`가 프롬프트
   앞에 붙인다.
 - `prompt_context_hook`은 **1회만 발화한다**(추가 지시가 큐에서 꺼내질 때 CLI가 `UserPromptSubmit`을 다시 울린다, D16).

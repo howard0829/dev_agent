@@ -10,7 +10,7 @@
  * - 같은 턴이 같은 파일을 여러 번 고치면 `before`는 처음 것, `after`는 마지막 것이다. 그 사이 파일이 우리 모르게 바뀌었으면 `mixed`로 적고
  *   되돌릴 때 언제나 묻는다.
  * - `before`: 바이트 · `null`(파일이 없었다 — 되돌리면 지운다) · `undefined`(읽지 못했다 — 되돌릴 수 없다). 빈 파일은 빈 바이트이지 `null`이 아니다.
- * - 메모리 상한을 넘으면 오래된 묶음부터 버리고 `onEvict`로 알린다(카드가 비활성이 된다). 마지막 묶음은 버리지 않는다.
+ * - 메모리 상한(탭마다 256MB)을 넘으면 오래된 묶음부터 버리고 `onEvict`로 알린다(카드가 비활성이 되고 이유를 보인다). 마지막 묶음은 버리지 않는다.
  *
  * ⚠ `vscode`를 import하지 말 것 — 순수 모듈이다. 파일 쓰기와 확인은 호출자 몫이다.
  * ⚠ 서브에이전트의 병렬 수정도 같은 턴의 묶음에 들어간다 — 호출자를 구분하지 않는다(서버 불변식 "멀티 에이전트").
@@ -36,7 +36,7 @@ export interface TurnChangeSet {
     files: Map<string, FileChange>;
 }
 
-const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
+const DEFAULT_MAX_BYTES = 256 * 1024 * 1024;
 
 function sizeOf(c: FileChange): number {
     return (c.before?.length || 0) + c.after.length + (c.undo?.length || 0);

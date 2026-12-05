@@ -14,8 +14,9 @@
  * ⚠ `dead`만 판정에 쓴다 — `unknown`은 종전 판정(pid)으로 넘긴다. 남의 살아 있는 잠금을 빼앗는 쪽으로 틀리지 않게.
  * ⚠ 엔드포인트는 **듣기 시작한 뒤에만** 내준다(`endpoint()`). 듣기 전에 잠금에 적으면 그 사이 다른 창이 `dead`로 읽는다.
  * ⚠ Unix 소켓 파일이 지워지면(사용자 · 정리 도구) 그동안은 `unknown`(종전 pid 판정)이다 — 30초마다 파일을 보고 없으면 다시 연다(`heal`).
- * ⚠ 남은 한계(추정, 미실측): macOS에서 주인의 이벤트 루프가 오래 멈춰 접속 대기열(backlog)이 차면 BSD는 ECONNREFUSED를 돌려준다
- *   (Linux는 대기). 표지 접속은 잠금 판정 때 대화마다 한 번이라 대기열을 채울 만큼 쌓이기 어렵다.
+ * ⚠ **같은 표지의 확인은 `BeaconProber`로 묶는다**(진행 중인 확인 공유 · `alive`만 `ALIVE_REUSE_MS` 재사용). 멈춘 주인은 접속을 받지 못해
+ *   대기열에 쌓이고, macOS는 대기열(somaxconn 128)이 차면 ECONNREFUSED를 낸다 — 판정마다 새로 접속하면 살아 있는 잠금이 `dead`가 된다.
+ *   남은 한계: 주인이 약 10분 넘게 멈추면 같은 일이 난다.
  * ⚠ 크래시 · 종료 시간 초과로 남은 소켓 파일은 지우지 않는다(0바이트 · 이름이 무작위라 다시 쓰이지 않는다). 지우면 그 이름을 적은
  *   잠금의 판정이 ECONNREFUSED(죽음)에서 ENOENT(모름)로 바뀌어 이 사고가 되살아난다.
  *   위치는 `~/.deepassist/run`이다(`/tmp` · macOS `$TMPDIR` · `XDG_RUNTIME_DIR`는 정리 도구나 로그아웃이 지운다).
@@ -37,6 +38,8 @@ const SOCK_RE = /^lease-[0-9a-f]{16}\.sock$/;
 const SOCK_PATH_MAX = 100;
 const HEAL_MS = 30_000;
 export const PROBE_TIMEOUT_MS = 1500;
+/** `alive` 판정을 다시 쓰는 기간 — 머리말 "`BeaconProber`". 크래시 직후 이 기간 동안은 살아 있다고 보지만 그쪽으로 틀리면 빼앗지 않을 뿐이다. */
+export const ALIVE_REUSE_MS = 5000;
 
 /** 이 플랫폼에서 표지 엔드포인트 이름. Unix에서 경로가 너무 길면 undefined(표지 없이 간다). */
 export function beaconEndpoint(id: string, platform: NodeJS.Platform = process.platform, home: string = os.homedir()): string | undefined {
@@ -80,6 +83,36 @@ export function probeBeacon(endpoint: string, timeoutMs: number = PROBE_TIMEOUT_
         sock.once('connect', () => finish('alive'));
         sock.once('error', (e: any) => finish(isDeadCode(e?.code, platform) ? 'dead' : 'unknown'));
     });
+}
+
+/** 같은 표지의 확인을 묶는다(창마다 하나). 기억은 재사용 기간 안의 `alive`와 진행 중인 확인뿐이다(쌓이지 않는다). */
+export class BeaconProber {
+    private readonly inflight = new Map<string, Promise<BeaconVerdict>>();
+    private readonly aliveAt = new Map<string, number>();
+
+    constructor(
+        private readonly probeFn: (endpoint: string) => Promise<BeaconVerdict> = (e) => probeBeacon(e),
+        private readonly now: () => number = Date.now,
+    ) { }
+
+    probe(endpoint: string): Promise<BeaconVerdict> {
+        const t = this.now();
+        for (const [k, at] of this.aliveAt) if (t - at >= ALIVE_REUSE_MS) this.aliveAt.delete(k);
+        if (this.aliveAt.has(endpoint)) return Promise.resolve('alive');
+        const cur = this.inflight.get(endpoint);
+        if (cur) return cur;
+        const p = this.probeFn(endpoint).then((v) => {
+            if (v === 'alive') this.aliveAt.set(endpoint, this.now());
+            return v;
+        }).finally(() => { this.inflight.delete(endpoint); });
+        this.inflight.set(endpoint, p);
+        return p;
+    }
+
+    /** 기억하는 표지 수(테스트 · 진단). */
+    size(): number {
+        return this.aliveAt.size + this.inflight.size;
+    }
 }
 
 /** 이 확장 호스트의 표지. 창(프로세스)마다 하나 — 저장소가 잠금에 그 이름을 적는다. */

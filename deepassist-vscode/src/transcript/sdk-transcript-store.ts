@@ -40,7 +40,7 @@ export interface Lease {
     beacon?: string; host?: string;
 }
 
-/** 잠금 판정에 쓰는 생존 표지 — 이 프로세스의 표지 이름과 남의 표지 확인(`LeaseBeacon` · `probeBeacon`). */
+/** 잠금 판정에 쓰는 생존 표지 — 이 프로세스의 표지 이름과 남의 표지 확인(`LeaseBeacon` · `BeaconProber` — 같은 표지의 확인을 묶는다). */
 export interface LeaseLiveness {
     endpoint(): string | undefined;
     probe(endpoint: string): Promise<'alive' | 'dead' | 'unknown'>;

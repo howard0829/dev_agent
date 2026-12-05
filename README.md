@@ -257,6 +257,9 @@ WS 동작, SDK 계약, 다중 클라 문제는 문법 검사와 아래 실측 �
 
 ### 실측 하네스 (`tools/harness/`)
 
+⚠ macOS에서 돌릴 때: 서버 하네스가 띄우는 번들 CLI는 `security find-generic-password`로 로그인 키체인을 읽는다 — `PATH` 앞에 가짜 `security`를 두고 돌린다.
+HOME을 바꿔 VSCode 같은 GUI 앱을 띄우지 않는다(키체인 창이 뜬다). `vscode_upgrade_e2e.py`는 Linux 전용이다.
+
 SDK·CLI 고정 버전을 올릴 때 돌리는 세트는 `tool_search_probe.py` · `server_builtins_probe.py` · `skills_phase0.py` · `steer_phase0.py` · `subagent_parallel.py` · `first_turn_ab.js`다
 ([`deepassist/CLAUDE.md`](deepassist/CLAUDE.md) "SDK·CLI 버전은 고정이다"). 모두 리포 루트에서 서버와 같은 venv로 실행한다.
 

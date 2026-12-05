@@ -203,6 +203,8 @@ DeepAssist의 몫은 SDK에 넘길 옵션의 조립이며, 그 조립이 이 함
         opts["cli_path"] = bundled.path             # SDK가 함께 담은 CLI로 실행(버전 고정)
     if session.sdk_session_id:
         opts["resume"] = session.sdk_session_id     # 지난 턴 대화 이어가기
+    else:
+        opts["session_id"] = session.reserve_sdk_session()  # 새 대화의 id는 서버가 정한다(CLI 보고 전에 끊겨도 회수)
     plugins = _plugins_option(session)              # 스킬을 고른 턴에만 값이 있다
     if plugins is not None:
         opts["plugins"] = plugins                   # 기본 스킬 폴더 또는 내 스킬 사본 — 스킬 턴 한정

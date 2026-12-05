@@ -12,10 +12,11 @@ import logging
 import os
 import re
 import shutil
+import threading
 import time
 import uuid
 
-from .. import config
+from .. import cli_cache, config
 from ..protocol import MessageType as MT
 from ..transcript_sync import TranscriptSync
 from ..textstream import AgentTextEmitter
@@ -118,6 +119,15 @@ def prune_agent_cwd() -> int:
     return removed
 
 
+
+def _agent_cwd_slug() -> set[str]:
+    """`AGENT_CWD`의 CLI 슬러그(`project_key_for_directory`). SDK가 없거나 실패하면 빈 집합(그만큼 덜 지운다)."""
+    try:
+        from claude_agent_sdk import project_key_for_directory
+        return {project_key_for_directory(config.AGENT_CWD)}
+    except Exception:  # noqa: BLE001 — 회수는 부가 기능이다. 연결 종료를 막지 않는다
+        return set()
+
 class Session:
     def __init__(self, bridge: AsyncBridge):
         self.bridge = bridge
@@ -133,6 +143,7 @@ class Session:
         self.attached_snippets: list[dict] = []
         self.sdk_session_id: str | None = None
         self.sdk_session_ids: set[str] = set()
+        self.created_at: float = time.time()
         self.client_turn: int | None = None
         self.transcript_sync = TranscriptSync(self)
         self.active_steer = None
@@ -468,6 +479,17 @@ class Session:
         if self.registry is not None:
             self.registry.claim(sid, self.id)
 
+    def reserve_sdk_session(self) -> str:
+        """새 대화의 SDK 세션 id를 서버가 정하고 회수 대상에 먼저 올린다 — 반환값을 `ClaudeAgentOptions.session_id`로 넘긴다.
+
+        ⚠ CLI가 id를 보고(init)하기 전에 연결이 끊기면 회수할 id를 몰라, CLI가 이미 쓴 기록(프롬프트 원문)이 다음 기동까지 남았다.
+        resume 대상(`sdk_session_id`)은 건드리지 않는다 — CLI가 같은 id를 보고하면 `note_sdk_session`이 세운다.
+        ⚠ 검증(§11): SDK `session_id` 옵션 → CLI `--session-id=<uuid>`(SDK 0.2.174 · CLI 2.1.310).
+        """
+        sid = str(uuid.uuid4())
+        self.sdk_session_ids.add(sid)
+        return sid
+
     def lock_sdk_session(self) -> None:
         """터미널 ResultMessage를 본 시점에 호출 — 이후 id 갱신을 막는다."""
         self._sid_locked = True
@@ -566,12 +588,16 @@ class Session:
             except OSError as e:
                 logger.warning("복원 임시 파일 회수 실패: %s (%s)", part, e)
         removed = 0
-        for path in self.transcript_paths(mine):
+        transcripts = self.transcript_paths(mine)
+        slugs = {os.path.basename(os.path.dirname(p)) for p in transcripts} | _agent_cwd_slug()
+        for path in transcripts:
             try:
                 os.remove(path)
                 removed += 1
             except OSError as e:
                 logger.warning("세션 트랜스크립트 회수 실패: %s (%s)", path, e)
+        if mine:
+            self._reclaim_mcp_logs(slugs, set(mine))
         removed_dirs = 0
         for path in self.spool_dirs(mine):
             try:
@@ -582,3 +608,18 @@ class Session:
         if removed or removed_dirs:
             logger.info("세션 산출물 회수: 트랜스크립트 %d개 · 스풀 디렉토리 %d개 (세션 %s)",
                         removed, removed_dirs, ", ".join(sorted(self.sdk_session_ids)))
+
+    def _reclaim_mcp_logs(self, slugs: set[str], sids: set[str]) -> None:
+        """그 세션 id의 CLI MCP 로그를 **전용 스레드에서** 지운다(`cli_cache`, 훑기는 한 번에 하나). 이 연결보다 오래된 파일은 열지 않는다.
+
+        ⚠ 슬러그의 로그를 훑으므로 비용이 서버 전체 사용량에 비례한다 — 루프에서 돌리면 동시 끊김 30개 · 로그 3000개에 루프가 1.5초
+          멈췄다(2026-12-05 리뷰 실측). 기본 executor에 넣지 않는다 — 잠금을 기다리는 작업이 `to_thread`(도구 IO · 복원)의 자리를 막는다.
+        """
+        def work() -> None:
+            try:
+                n = cli_cache.remove_logs(slugs, sids, since=self.created_at)
+                if n:
+                    logger.info("세션 산출물 회수: MCP 로그 %d개 (세션 %s)", n, ", ".join(sorted(sids)))
+            except Exception:  # noqa: BLE001 — 회수는 부가 기능이다. 남은 것은 기동 정리가 지운다
+                logger.exception("MCP 로그 회수 실패")
+        threading.Thread(target=work, name="mcp-log-reclaim", daemon=True).start()

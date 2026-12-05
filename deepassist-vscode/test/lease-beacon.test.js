@@ -243,3 +243,53 @@ test('이 창이 연 표지는 접속해 보지 않는다 — 같은 창의 다�
     assert.strictEqual(await store.acquireLease(id, 'B'), false);
     assert.strictEqual(probes, 0);
 });
+
+/**
+ * 주인 창의 이벤트 루프가 멈춘 동안 — 접속은 커널의 대기열에 쌓이고 주인이 받아 가지 못한다. macOS는 대기열(`kern.ipc.somaxconn`, 128)이
+ * 차면 ECONNREFUSED를 돌려준다(Linux는 대기 → 시간 초과 → unknown). 판정마다 · 대화마다 새로 접속하면 살아 있는 잠금이 `dead`가 됐다
+ * (2026-12-05 실측: 300회 중 129번째부터 dead). 같은 표지의 확인은 묶는다 — 진행 중인 확인을 나누고 `alive`는 잠시 다시 쓴다(`BeaconProber`).
+ */
+test('주인 루프가 멈춘 동안 여러 대화를 거듭 판정해도 살아 있는 잠금을 빼앗지 않는다(접속 대기열)', { skip: process.platform === 'win32' }, async (t) => {
+    const home = tmp('dp-beacon-');
+    const e = B.beaconEndpoint('feedfacefeedface', process.platform, home);
+    fs.mkdirSync(path.dirname(e), { recursive: true });
+    const owner = spawn(process.execPath, ['-e',
+        `require('net').createServer((s) => s.destroy()).listen(${JSON.stringify(e)}, () => { console.log('up'); setTimeout(() => { const end = Date.now() + 8000; while (Date.now() < end) {} }, 50); })`],
+    { stdio: ['ignore', 'pipe', 'ignore'] });
+    t.after(() => { try { owner.kill('SIGKILL'); } catch (_) { } });
+    await new Promise((r) => owner.stdout.once('data', r));
+    await new Promise((r) => setTimeout(r, 300));
+
+    const prober = new B.BeaconProber();
+    const lv = { endpoint: () => undefined, probe: (x) => prober.probe(x), isEndpoint: (v) => B.isBeaconEndpoint(v) };
+    const lease = { owner: 'A', pid: owner.pid, renewed_at: Date.now(), boot_at: S.bootAt(), beacon: e, host: os.hostname() };
+    const convs = [];
+    for (let i = 0; i < 10; i++) convs.push(await storeWithLease(t, lease, lv));
+    const verdicts = [];
+    for (let round = 0; round < 20; round++) {
+        verdicts.push(...await Promise.all(convs.map(({ store, id }) => store.leaseHeldByOther(id, 'B'))));
+    }
+    assert.strictEqual(verdicts.length, 200);
+    assert.ok(verdicts.every(Boolean), `살아 있는 잠금을 빼앗았다: ${verdicts.filter((v) => !v).length}/200`);
+});
+
+test('BeaconProber — 진행 중인 확인을 나누고 alive만 잠시 다시 쓴다(dead · unknown은 다시 묻는다)', async () => {
+    let calls = 0;
+    let answer = 'alive';
+    let clock = 0;
+    const p = new B.BeaconProber(async () => { calls += 1; await new Promise((r) => setTimeout(r, 5)); return answer; }, () => clock);
+    assert.deepStrictEqual(await Promise.all([p.probe('a'), p.probe('a'), p.probe('a')]), ['alive', 'alive', 'alive']);
+    assert.strictEqual(calls, 1, '동시에 온 확인이 하나로 묶이지 않았다');
+    assert.strictEqual(await p.probe('a'), 'alive');
+    assert.strictEqual(calls, 1, 'alive를 다시 쓰지 않았다');
+    clock = B.ALIVE_REUSE_MS + 1;
+    answer = 'dead';
+    assert.strictEqual(await p.probe('a'), 'dead', '재사용 기간이 지나면 다시 묻는다');
+    assert.strictEqual(await p.probe('a'), 'dead');
+    assert.strictEqual(calls, 3, 'dead를 다시 썼다 — 죽음은 매번 확인한다');
+    answer = 'unknown';
+    assert.strictEqual(await p.probe('b'), 'unknown');
+    assert.strictEqual(await p.probe('b'), 'unknown');
+    assert.strictEqual(calls, 5, 'unknown을 다시 썼다');
+    assert.ok(p.size() <= 1, `기억이 쌓인다: ${p.size()}`);
+});

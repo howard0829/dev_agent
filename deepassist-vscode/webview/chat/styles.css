@@ -1119,6 +1119,15 @@ body {
     margin-top: 4px;
     display: none;
 }
+/* 되돌릴 수 없는 이유 — 카드에 늘 보인다(툴팁은 마우스를 올려야 보인다). 좁은 폭에서는 줄을 바꾼다. */
+.modified-file-note {
+    margin-top: 2px;
+    font-size: 0.72rem;
+    color: var(--vscode-descriptionForeground);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.modified-file-note[hidden] { display: none; }
 .modified-file-card.expanded .modified-file-diff-area { display: block; }
 .modified-file-card .toggle-diff::before {
     content: "▶ ";
@@ -1335,6 +1344,10 @@ body {
 }
 .modified-file-card .btn-revert:hover:not(:disabled) {
     background: rgba(248, 113, 113, 0.12);
+}
+/* 꺼진 되돌리기는 경고색을 버린다 — 투명도만 낮추면 빨간 테두리가 남아 눌리는 버튼처럼 보였다(2026-12-05 실제 VSCode). */
+.modified-file-card .btn-revert:disabled {
+    color: var(--vscode-disabledForeground, var(--vscode-descriptionForeground));
 }
 .modified-file-card.reverted {
     opacity: 0.6;

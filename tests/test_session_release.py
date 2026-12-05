@@ -156,3 +156,23 @@ class TestSpoolDirsSelection:
     def test_transcript_file_is_not_a_spool_dir(self, projects):
         (projects / f"{SID}.jsonl").write_text("{}", encoding="utf-8")
         assert _make_session(SID).spool_dirs() == []
+
+
+class TestReservedSessionId:
+    """새 대화의 id를 서버가 미리 정한다 — CLI가 id를 보고하기 전에 끊겨도 그 기록을 회수한다(2026-12-05: 60회 중 6~11회 남음)."""
+
+    def test_reserved_id_is_reclaimed_without_cli_report(self, projects):
+        s = Session(bridge=None)        # type: ignore[arg-type]
+        sid = s.reserve_sdk_session()
+        _seed(projects, sid)
+        assert s.sdk_session_id is None, "보고 전에는 resume 대상이 아니다"
+        s.release()
+        assert not (projects / f"{sid}.jsonl").exists()
+        assert not (projects / sid).exists()
+
+    def test_reserved_id_becomes_resume_target_only_when_cli_reports_it(self):
+        s = Session(bridge=None)        # type: ignore[arg-type]
+        sid = s.reserve_sdk_session()
+        s.note_sdk_session(sid)
+        assert s.sdk_session_id == sid
+        assert s.sdk_session_ids == {sid}

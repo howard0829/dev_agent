@@ -297,6 +297,8 @@ async function fetchViaCurl(
  * ⚠ **Content-Type으로 게이트하지 않는다.** 사내 포털은 미인증 시 로그인 페이지 HTML을 200으로
  *   돌려주는 일이 흔하다 — 그 경우 `JSON.parse`가 던지고 상태는 `not-json`이 되며, 본문 앞부분을
  *   로그에 남겨 "로그인 페이지인가 / 차단 페이지인가 / 빈 응답인가"가 한 줄로 갈린다.
+ * ⚠ **로그에 프록시 주소 원문을 싣지 않는다 — 출처(`via.source`)만.** 주소에는 자격증명(`user:pass@`)이 들어 있을 수 있다.
+ *   `http-dispatcher.getProxyDispatcher`의 오류 문구와 같은 규칙이다(2026-12-05, 이 함수만 원문을 찍고 있었다).
  */
 export async function lookupDirectory(
     baseUrl: string, employeeNo: string, logger?: Logger,
@@ -312,8 +314,7 @@ export async function lookupDirectory(
     try {
         via = resolveProxy(url);
         if (via.proxy) {
-            logger?.log(`신원: 프록시 ${via.proxy}가 설정돼 있으나 사내 조회라 직접 접속합니다`
-                + ` (출처: ${via.source})`);
+            logger?.log(`신원: 프록시가 설정돼 있으나 사내 조회라 직접 접속합니다 (출처: ${via.source})`);
         }
         const caStarted = Date.now();
         const dispatcher = await getDirectDispatcher(url);
@@ -338,7 +339,7 @@ export async function lookupDirectory(
         }
     } catch (e: any) {
         failure = e?.name === 'AbortError' ? 'timeout' : String(e?.message || e);
-        logger?.log(`⚠️ 신원 조회 실패(${failure}) — ${url} [경로: ${via ? (via.proxy || '직접') : '판정 전'}]`);
+        logger?.log(`⚠️ 신원 조회 실패(${failure}) — ${url} [경로: ${via ? (via.proxy ? `직접(프록시 설정 무시 · 출처: ${via.source})` : '직접') : '판정 전'}]`);
     } finally {
         if (timer) clearTimeout(timer);
     }

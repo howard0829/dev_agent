@@ -28,10 +28,10 @@ WebSocket 연결 1개의 수명주기 · 메시지 라우팅 · 위임 왕복 �
 | 종료 | 클라 PC의 도구 · 턴 상태 | 서버 `tool_cancel` · `finish_turn()` 1회 |
 | 재연결 | 클라 PC의 도구 | 클라가 스스로 `toolExecutor.cancelAll()` |
 | 재연결 | 세션 기록 동기화 | `session.transcript_sync.close()` — `release()` **전에** |
-| 재연결 | 트랜스크립트 + 부산물 디렉토리 · `.restore-<연결id>.part` | `Session.release()`(파일과 디렉토리는 한 쌍) |
+| 재연결 | 트랜스크립트 + 부산물 디렉토리 · `.restore-<연결id>.part` · 그 세션 id의 CLI MCP 로그 | `Session.release()`(파일과 디렉토리는 한 쌍 · 로그는 `cli_cache`를 전용 스레드에서 — 루프 · 기본 executor 금지) |
 | 재연결 | 내 스킬 세션 사본 | `UserSkills.release(skills_settled)` — `release()` 다음 |
 | 재연결 | 세션 id 소유 등록 | `registry.detach()` — `finally`의 **맨 끝**(앞당기면 새 연결이 복원한 파일을 지운다) |
-| 기동 | 죽은 인스턴스가 남긴 CLI · 잔여 기록 | 인스턴스 잠금을 쥔 쪽이 `reap_orphan_clis` → `sweep_orphans` 순서로 |
+| 기동 | 죽은 인스턴스가 남긴 CLI · 잔여 기록 · MCP 로그 | 인스턴스 잠금을 쥔 쪽이 `reap_orphan_clis` → `sweep_mcp_logs` → `sweep_orphans` 순서로 |
 
 **회수 경계** — 넘지도 모자라지도 말 것.
 
@@ -75,7 +75,7 @@ WebSocket 연결 1개의 수명주기 · 메시지 라우팅 · 위임 왕복 �
 | 집합 | 목적 | 규칙 |
 |---|---|---|
 | `sdk_session_id` | 다음 턴 `resume` | 메인 세션 id **하나만**. 터미널 이후 관측된 id(서브에이전트)로 **갱신 금지** — `note_sdk_session()`의 `_sid_locked`를 풀지 않는다 |
-| `sdk_session_ids` | 트랜스크립트 회수 | 이 연결에서 **본 id 전부**(누락이 손해). 새로고침에도 비우지 않는다 |
+| `sdk_session_ids` | 트랜스크립트 회수 | 이 연결에서 **본 id 전부**(누락이 손해). 새로고침에도 비우지 않는다. 새 대화의 id는 CLI 보고 전에 미리 넣는다(`reserve_sdk_session`) |
 
 ## ⚠ 불변식: 거절(`busy`)은 무응답으로 체감된다 — 이유와 다음 수를 함께 준다
 

@@ -23,7 +23,7 @@ SDK 기록으로 복원해 이어간다. 끝에 가짜 LLM이 받은 요청으�
              새 프로필은 기본 프로필의 설정을 물려받지 않으므로 settings.json(테스트 서버 주소)을 그 프로필에도 둔다)
   배포 디렉토리도 임시 — 실제 배포 디렉토리(서버의 `DEEPASSIST_CLIENT_DIST_DIR`)를 건드리지 않는다.
 
-실행 (리포 루트 · 서버 의존성 · node 20+ · playwright(-core) · Linux는 `xvfb-run` · 비root)
+실행 (**Linux 전용** — macOS · Windows에서는 곧바로 끝낸다(`main` 첫머리의 이유) · 리포 루트 · 서버 의존성 · node 20+ · playwright(-core) · `xvfb-run` · 비root)
     xvfb-run -a python tools/harness/vscode_upgrade_e2e.py --playwright <dir> --code <code 실행 파일> --from deepassist-vscode/deepassist-1.3.2.vsix --keep /tmp/upgrade
 """
 from __future__ import annotations
@@ -90,6 +90,11 @@ def main() -> int:
     ap.add_argument("--layout", choices=sorted(LAYOUTS), default="default",
                     help="VSCode를 어떻게 띄우는가 — default(기본 위치) · extdir(--extensions-dir) · profile(기본이 아닌 프로필 --profile)")
     args = ap.parse_args()
+    if not sys.platform.startswith("linux"):
+        print("이 하네스는 Linux 전용이다(xvfb-run 권장). 격리를 HOME 하나로 하는데 macOS에서 HOME을 바꿔 띄운 VSCode가"
+              " 키체인 접근 창을 띄웠고(2026-12-05 — 바뀐 HOME에서 로그인 키체인을 찾은 것으로 추정), VSCode CLI 위치(`bin/code`)와 단축키(Control)도 Linux 기준이다."
+              " macOS · Windows는 docs/ops/client-update-test.html의 수동 절차로 잰다.")
+        return 2
     old = Path(args.old).resolve()
     new_version = args.to_version or json.loads((EXT / "package.json").read_text(encoding="utf-8"))["version"]
     old_version = vsix_version(old)

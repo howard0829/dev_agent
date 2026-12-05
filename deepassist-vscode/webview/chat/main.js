@@ -1382,23 +1382,33 @@
     }
 
     const NO_RECORD_HINT = '변경 전 내용이 남아 있지 않습니다(창을 다시 열었거나 오래된 변경입니다) — git 등으로 되돌리세요';
+    const UNREADABLE_HINT = '변경 전 내용을 읽지 못한 파일이라 되돌릴 수 없습니다 — git 등으로 되돌리세요';
 
-    /** 카드 버튼의 활성 여부를 지금 상태(묶음이 살아 있는가 · 되돌렸는가)에 맞춘다. */
+    /**
+     * 카드 버튼의 활성 여부를 지금 상태(묶음이 살아 있는가 · 되돌렸는가)에 맞춘다. 되돌릴 수 없는 카드는 그 카드의 되돌리기 · Diff만 끄고
+     * **이유를 카드에 보인다**(`.modified-file-note` — 툴팁만으로는 마우스를 올리기 전에 모른다). "열기"는 언제나 쓸 수 있다.
+     */
     function refreshFileCard(card) {
         const alive = !!card.dataset.set && aliveSets.has(card.dataset.set);
+        const unreadable = card.dataset.revertable !== '1';
         const reverted = card.classList.contains('reverted');
         const revert = card.querySelector('.btn-revert');
         const diff = card.querySelector('[data-action="vscode_diff"]');
+        const reason = !alive ? NO_RECORD_HINT : unreadable ? UNREADABLE_HINT : '';
         if (revert) {
             revert.dataset.action = reverted ? 'unrevert' : 'revert';
             revert.textContent = reverted ? '되돌리기 취소' : '되돌리기';
-            revert.disabled = !alive || card.dataset.revertable !== '1';
-            revert.title = !alive ? NO_RECORD_HINT
-                : card.dataset.revertable !== '1' ? '변경 전 내용을 읽지 못한 파일이라 되돌릴 수 없습니다' : '';
+            revert.disabled = !!reason;
+            revert.title = reason;
         }
         if (diff) {
-            diff.disabled = !alive || reverted;
-            diff.title = alive ? '' : NO_RECORD_HINT;
+            diff.disabled = !!reason || reverted;
+            diff.title = reason;
+        }
+        const note = card.querySelector('.modified-file-note');
+        if (note) {
+            note.textContent = reason;
+            note.hidden = !reason;
         }
     }
 
@@ -1425,6 +1435,11 @@
                 </div>
             `;
             card.appendChild(row);
+            const note = document.createElement('div');
+            note.className = 'modified-file-note';
+            note.setAttribute('role', 'note');
+            note.hidden = true;
+            card.appendChild(note);
             refreshFileCard(card);
 
             const diffArea = document.createElement('div');

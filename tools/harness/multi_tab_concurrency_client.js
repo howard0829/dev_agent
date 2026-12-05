@@ -73,7 +73,8 @@ const { mod: tabsMod } = loadTs('session/open-tabs.ts');
 const { mod: beaconMod } = loadTs('transcript/lease-beacon.ts');
 /** 창 간 잠금의 생존 표지 — `extension.ts`와 같은 배선(프로세스 하나 = 확장 호스트 하나, 재시작 폭주는 같은 프로세스 안의 재기동이라 표지를 이어 쓴다). */
 const beacon = new beaconMod.LeaseBeacon((m) => logs.push(m));
-const liveness = { endpoint: () => beacon.endpoint(), probe: (e) => beaconMod.probeBeacon(e), isEndpoint: (v) => beaconMod.isBeaconEndpoint(v) };
+const prober = new beaconMod.BeaconProber();
+const liveness = { endpoint: () => beacon.endpoint(), probe: (e) => prober.probe(e), isEndpoint: (v) => beaconMod.isBeaconEndpoint(v) };
 
 const mem = new Map();
 const kv = { get: (k) => mem.get(k), update: (k, v) => { if (v === undefined) mem.delete(k); else mem.set(k, v); } };

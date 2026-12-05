@@ -14,7 +14,7 @@
   폴백의 `family`는 숫자 4/6과 문자열을 둘 다 받고 APIPA(169.254.x)는 뺀다.
 - **전송 단계 실패에만 OS `curl`로 한 번 더 시도한다**(`fetchViaCurl` — HTTP 상태 · JSON 아닌 본문은 서버가 준 답이다). `--noproxy *` · **`-k` 금지** · 인자 배열(셸 금지).
   우회이므로 **성공해도 남긴다**(`status: ok` + `detail: 'via-curl'`).
-- 조회는 `getDirectDispatcher()`로 나간다(프록시를 타지 않는다). 고정: `test/identity.test.js`.
+- 조회는 `getDirectDispatcher()`로 나간다(프록시를 타지 않는다). ⚠ **로그에 프록시 주소 원문을 싣지 않는다 — 출처만**(자격증명). 고정: `test/identity.test.js`.
 
 ## `http-dispatcher.ts` — 부모 "egress HTTP는 한 곳에서"
 

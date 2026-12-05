@@ -384,7 +384,7 @@ printf 'x' &gt;&gt; /tmp/da-test/client/deepassist-1.0.3.vsix   # ← 이렇게 
 <h2 id="auto">7. 자동 실측 — 실제 VSCode에서 구버전 → 새 버전</h2>
 
 <p>게시 직전에는 §3의 수동 시나리오 중 사용자 경로 하나(알림 → 설치 → 다시 로드 → 대화가 이어지는가)를
-<code>tools/harness/vscode_upgrade_e2e.py</code>로 돌린다. 실제 VSCode에 구버전 vsix를 CLI로 깔고, <b>실제
+<code>tools/harness/vscode_upgrade_e2e.py</code>로 돌린다(Linux 전용 — 다른 OS에서는 이유를 말하고 끝낸다). 실제 VSCode에 구버전 vsix를 CLI로 깔고, <b>실제
 <code>build_client.sh</code></b>로 작업 트리의 버전을 임시 배포 디렉토리에 게시한 뒤 서버를 같은 포트로 재시작한다.
 LLM만 가짜다. 운영 배포 디렉토리는 건드리지 않는다.</p>
 <pre><code>xvfb-run -a python tools/harness/vscode_upgrade_e2e.py --playwright &lt;dir&gt; --code &lt;code 실행 파일&gt; \

@@ -31,7 +31,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 
-from . import config
+from . import cli_cache, config
 
 logger = logging.getLogger(__name__)
 
@@ -464,6 +464,10 @@ async def prepare_at_startup(sdk_version: str):
             await asyncio.to_thread(reap_orphan_clis)
         except Exception:  # noqa: BLE001 — 정리는 부가 기능이다. 기동을 막지 않는다
             logger.exception("기동 시 고아 CLI 정리 실패")
+        try:
+            await asyncio.to_thread(sweep_mcp_logs)
+        except Exception:  # noqa: BLE001 — 정리는 부가 기능이다. 기동을 막지 않는다
+            logger.exception("기동 시 MCP 로그 정리 실패")
     if not (config.TRANSCRIPT_SYNC and config.TRANSCRIPT_RESTORE):
         return lock
     if not restore_available():
@@ -480,3 +484,15 @@ async def prepare_at_startup(sdk_version: str):
     except Exception:  # noqa: BLE001 — 정리는 부가 기능이다. 기동을 막지 않는다
         logger.exception("기동 시 세션 기록 정리 실패")
     return lock
+
+
+def sweep_mcp_logs() -> int:
+    """기동 — 이 `AGENT_CWD` 슬러그의 MCP 로그를 모두 지운다(`cli_cache` 머리말). 잠금을 쥔 = 유일한 인스턴스라 남은 것은 지난 실행의 것이다."""
+    try:
+        from claude_agent_sdk import project_key_for_directory
+    except ImportError:
+        return 0
+    n = cli_cache.remove_logs({project_key_for_directory(config.AGENT_CWD)}, None)
+    if n:
+        logger.info("기동 정리: 지난 실행의 MCP 로그 %d개", n)
+    return n
