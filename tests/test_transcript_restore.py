@@ -839,3 +839,122 @@ def test_startup_always_takes_lock_and_sweeps_only_when_held_and_restore_on(tmp_
     finally:
         other.close()
     assert swept == [0], "잠금을 못 얻으면 남의 기록을 지울 수 있다 — 정리하지 않는다"
+
+
+# ── 정리 제한 시간을 넘긴 연결(2026-12-08) — 등록부는 CLI가 끝날 때까지 그 세션 id를 놓지 않는다 ──
+
+class StuckOrch(Orch):
+    """취소를 받고도 끝나지 않는 CLI 흉내 — `go`가 울리면 종료하면서 기록에 한 줄을 더 쓴다(CLI 종료 시 메타데이터)."""
+    go: asyncio.Event | None = None
+
+    async def run(self, session, prompt, steer=None):
+        session.note_sdk_session(SID)
+        (Orch.proj / f"{SID}.jsonl").open("a").write(L(100) + "\n")
+        (Orch.proj / SID).mkdir(exist_ok=True)
+        await session.bridge.send(MT.AGENT_TEXT, {"text": "작업 중"})
+        while True:
+            try:
+                await StuckOrch.go.wait()
+                break
+            except asyncio.CancelledError:
+                continue
+        (Orch.proj / f"{SID}.jsonl").open("a").write(L(101) + "\n")
+
+
+def _released(go):
+    """실패해도 흉내 CLI를 풀어 준다 — 취소를 삼키는 태스크가 남으면 `asyncio.run`의 정리가 끝나지 않는다."""
+    async def wrapped():
+        try:
+            await go()
+        finally:
+            if StuckOrch.go is not None:
+                StuckOrch.go.set()
+            await asyncio.sleep(0.05)
+    return wrapped()
+
+
+@pytest.fixture
+def stuck(wired, monkeypatch):
+    monkeypatch.setattr(handler, "Orchestrator", StuckOrch)
+    monkeypatch.setattr(handler, "_RUN_TASK_CLEANUP_SECONDS", 0.2)
+    return wired
+
+
+def test_unsettled_connection_reclaims_its_files_once_cli_ends(stuck):
+    """정리 제한 시간 안에 CLI가 끝나지 않으면 회수를 보류했고, 그 뒤 CLI가 끝나도 아무도 회수하지 않았다 — 기록 · 스풀이 재기동까지 남았다."""
+    proj = stuck
+
+    async def go():
+        StuckOrch.go = asyncio.Event()
+        reg = SessionRegistry()
+        ws = WS()
+        task = start(ws, reg)
+        ws.put(MT.USER_MESSAGE, {"prompt": "hi"})
+        await until(lambda: (proj / SID).exists())
+        ws.inbox.put_nowait(None)
+        await asyncio.wait_for(task, 5)
+        assert (proj / f"{SID}.jsonl").exists(), "CLI가 살아 있는 동안은 지우지 않는다"
+        assert reg.owner_of(SID) is not None, "CLI가 살아 있는 동안은 등록부가 그 세션 id를 놓지 않는다"
+        StuckOrch.go.set()
+        await until(lambda: not (proj / f"{SID}.jsonl").exists() and not (proj / SID).exists())
+        assert reg.owner_of(SID) is None, "회수 뒤에 등록부가 놓는다"
+    asyncio.run(_released(go))
+
+
+def test_restore_waits_for_unsettled_old_connection_instead_of_failing_exists(stuck):
+    """옛 연결의 CLI가 정리 제한 시간을 넘기면 등록부가 먼저 풀려, 새 연결의 복원이 기다리지 않고 옛 기록에 부딪혀 `exists`로 거절됐다."""
+    proj = stuck
+
+    async def go():
+        StuckOrch.go = asyncio.Event()
+        reg = SessionRegistry()
+        old = WS("E1")
+        t_old = start(old, reg)
+        old.put(MT.USER_MESSAGE, {"prompt": "hi"})
+        await until(lambda: (proj / SID).exists())
+        old.inbox.put_nowait(None)
+        await asyncio.wait_for(t_old, 5)
+        new = WS("E1")
+        t_new = start(new, reg)
+        restore_msgs(new, "rs-s", [L(1), L(2)])
+        await asyncio.sleep(0.3)
+        assert not new.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT), "옛 CLI가 끝나기 전에 답하지 않는다(퇴거 대기)"
+        StuckOrch.go.set()
+        await until(lambda: new.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT), timeout=5)
+        res = new.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT)[0]
+        assert res["ok"], res
+        assert (proj / f"{SID}.jsonl").read_bytes() == body([L(1), L(2)]), "새 작업 사본에 옛 CLI의 기록이 섞이면 안 된다"
+        assert not (proj / SID).exists(), "옛 연결의 스풀은 회수된다"
+        new.inbox.put_nowait(None)
+        await asyncio.wait_for(t_new, 5)
+    asyncio.run(_released(go))
+
+
+def test_restore_is_busy_not_exists_while_old_cli_outlives_evict_timeout(stuck, monkeypatch):
+    """옛 CLI가 퇴거 대기보다도 오래 살면 `busy`(다시 시도하면 된다) — 옛 기록은 건드리지 않는다."""
+    proj = stuck
+    monkeypatch.setattr(config, "TRANSCRIPT_EVICT_TIMEOUT", 0.3)
+
+    async def go():
+        StuckOrch.go = asyncio.Event()
+        reg = SessionRegistry()
+        old = WS("E1")
+        t_old = start(old, reg)
+        old.put(MT.USER_MESSAGE, {"prompt": "hi"})
+        await until(lambda: (proj / SID).exists())
+        old.inbox.put_nowait(None)
+        await asyncio.wait_for(t_old, 5)
+        new = WS("E1")
+        t_new = start(new, reg)
+        restore_msgs(new, "rs-b", [L(1)])
+        await until(lambda: new.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT), timeout=5)
+        assert new.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT)[0]["reason"] == "busy"
+        assert (proj / f"{SID}.jsonl").exists()
+        StuckOrch.go.set()
+        await until(lambda: not (proj / f"{SID}.jsonl").exists())
+        restore_msgs(new, "rs-b2", [L(1)])
+        await until(lambda: len(new.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT)) == 2, timeout=5)
+        assert new.of(MT.SDK_TRANSCRIPT_RESTORE_RESULT)[1]["ok"], "옛 CLI가 끝나면 다시 시도한 복원은 성공한다"
+        new.inbox.put_nowait(None)
+        await asyncio.wait_for(t_new, 5)
+    asyncio.run(_released(go))

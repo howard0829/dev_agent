@@ -30,14 +30,14 @@ WebSocket 연결 1개의 수명주기 · 메시지 라우팅 · 위임 왕복 �
 | 재연결 | 세션 기록 동기화 | `session.transcript_sync.close()` — `release()` **전에** |
 | 재연결 | 트랜스크립트 + 부산물 디렉토리 · `.restore-<연결id>.part` · 그 세션 id의 CLI MCP 로그 | `Session.release()`(파일과 디렉토리는 한 쌍 · 로그는 맨 끝에 `app.state`의 `LogReclaimer`에 맡긴다 — 서버에 스레드 하나 · 구간은 `[연결 시작, 연결 종료]` · 예외를 내지 않는다. 루프 · 기본 executor · 연결마다 스레드 금지, `tests/test_cli_cache.py`) |
 | 재연결 | 내 스킬 세션 사본 | `UserSkills.release(skills_settled)` — `release()` 다음 |
-| 재연결 | 세션 id 소유 등록 | `registry.detach()` — `finally`의 **맨 끝**(앞당기면 새 연결이 복원한 파일을 지운다) |
+| 재연결 | 세션 id 소유 등록 | `registry.detach()` — `finally`의 **맨 끝**(앞당기면 새 연결이 복원한 파일을 지운다). 정리 제한 시간을 넘기면 남은 실행 태스크가 끝날 때 `release()` 다음에(`_release_when_done`) |
 | 기동 | 죽은 인스턴스가 남긴 CLI · 잔여 기록 · MCP 로그 | 인스턴스 잠금을 쥔 쪽이 `reap_orphan_clis` → `sweep_mcp_logs` → `sweep_orphans` 순서로 |
 
 **회수 경계** — 넘지도 모자라지도 말 것.
 
 - **`AGENT_CWD`는 모든 세션이 공유한다. 절대 지우지 않는다.** 세션 상태는 `<CLAUDE_CONFIG_DIR>/projects/<cwd 슬러그>/`에 있다.
 - 회수 대상은 **서버가 만든 것**뿐이다. 클라 워크스페이스의 파일은 되돌리지 않는다(`absorb_late_result`로 보고만).
-- `release()`는 **CLI가 실제로 끝난 뒤에만**, 제한 시간 안에 안 끝나면 보류한다. "실행 태스크 종료 = CLI 종료"는 `orchestrator._sdk_query`가
+- `release()`는 **CLI가 실제로 끝난 뒤에만**, 제한 시간 안에 안 끝나면 끝날 때까지 미루고 **`detach`도 함께 미룬다**(먼저 풀면 새 연결의 복원이 퇴거 대기 없이 옛 기록에 부딪혀 `exists`로 지고, 아무도 회수하지 않는다 — `tests/test_transcript_restore.py`). "실행 태스크 종료 = CLI 종료"는 `orchestrator._sdk_query`가
   성립시킨다 — 공개 `query()`를 직접 부르지 않는다.
 - `finally`는 실행 태스크와 `retired`를 **한 예산**(`_RUN_TASK_CLEANUP_SECONDS`)으로 기다린다. 내 스킬 동기화 태스크는 **취소하지 않고** 같은 대기에
   더한다(`to_thread`는 취소돼도 쓴다). 판정 `skills_settled`는 `settled`와 따로.

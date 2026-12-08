@@ -118,7 +118,11 @@ class SessionRegistry:
                 self._pending.pop(sid, None)
 
     def detach(self, conn_id: str) -> None:
-        """연결의 `finally` 맨 끝 — `release()`가 끝난 뒤. 대기 중인 퇴거를 깨운다."""
+        """연결의 `finally` 맨 끝 — `release()`가 끝난 뒤. 대기 중인 퇴거를 깨운다.
+
+        정리 제한 시간을 넘긴 연결은 남은 실행 태스크(CLI)가 끝난 뒤에 부른다(`handler._release_when_done`) — 그 전에
+        부르면 CLI가 살아 있는데 이 세션 id가 비었다고 말한다.
+        """
         with self._lock:
             conn = self._conns.pop(conn_id, None)
             for sid in [s for s, c in self._owner.items() if c == conn_id]:

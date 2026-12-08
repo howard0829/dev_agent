@@ -295,11 +295,13 @@ self.registry.attach(session.id, _evict, identity.get("emp_no", ""))   # 세션 
             t.add_done_callback(_swallow_result)
     if settled:
         session.release()                    # ④ 이 세션의 트랜스크립트와 스풀 디렉토리를 지운다
-    else:
-        logger.warning("실행 태스크 정리 미완 — 세션 트랜스크립트 회수 보류 …")
     if session.user_skills is not None:
         session.user_skills.release(skills_settled)   # ⑤ 이 연결의 내 스킬 사본을 지운다
-    self.registry.detach(session.id)         # ⑦ 등록부에서 뺀다 — release() 뒤에</code></pre>
+    if settled:
+        self.registry.detach(session.id)     # ⑦ 등록부에서 뺀다 — release() 뒤에
+    else:
+        logger.warning("실행 태스크 정리 미완 — CLI가 끝날 때까지 … 미룬다 …")
+        _release_when_done(session, self.registry, run_alive)   # ④·⑦을 CLI가 끝난 뒤로</code></pre>
   <div class="say">
     <p><b>①</b> 연결이 끊기면 그 turn은 취소되고 이어서 실행되지 않는다. 의도된 결정이다(아래 상자).
     중지·퇴거가 이미 취소한 task는 <code>_cancel_once</code>가 다시 취소하지 않는다. 두 번째 취소가 <code>run()</code>의 정리 경로에 떨어지면
@@ -311,7 +313,7 @@ self.registry.attach(session.id, _evict, identity.get("emp_no", ""))   # 세션 
     Python이 확인되지 않은 예외가 있다는 긴 문구를 터미널에 찍는다.
     정상 종료가 오류처럼 보여 실제 버그와 구분되지 않는다. 그래서 예외를 확인했다고 미리 표시한다.</p>
     <p><b>④</b> 이 세션의 산출물을 지운다. 다만 ③에서 task가 <code>_RUN_TASK_CLEANUP_SECONDS</code>(10초) 안에 모두 끝나지 않았으면 지우지 않는다.
-    아직 실행 중인 CLI가 쓰고 있는 파일을 지우면 그쪽에서 오류가 나거나 지운 파일이 되살아난다. 파일 하나를 남기는 편이 안전하다는 판단이다.
+    아직 실행 중인 CLI가 쓰고 있는 파일을 지우면 그쪽에서 오류가 나거나 지운 파일이 되살아난다. 그때는 <code>_release_when_done</code>이 남은 task에 완료 콜백을 걸어, 모두 끝나면 <code>release()</code>와 ⑦ <code>detach()</code>를 차례로 부른다. ⑦까지 미루는 이유는 등록부가 먼저 풀리면 같은 대화를 복원하는 새 연결이 기다리지 않고 옛 파일에 부딪혀 <code>exists</code>로 지기 때문이다.
     task가 끝났다는 것이 CLI가 끝났다는 뜻이 되는 것은 <code>orchestrator._sdk_query</code>가 CLI 종료를 기다리기 때문이다.</p>
     <p><b>⑤</b> 내 스킬 사본(<code>&lt;SESSION_SKILLS_ROOT&gt;/&lt;연결 id&gt;/</code>)은 동기화 태스크가 스레드에서 쓴다.
     <code>to_thread</code>는 태스크를 취소해도 스레드가 계속 돌아, 취소한 뒤 지우면 지운 디렉토리가 되살아난다. 그래서 취소하지

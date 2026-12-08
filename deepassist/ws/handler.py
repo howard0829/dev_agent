@@ -68,6 +68,36 @@ def _swallow_result(task: asyncio.Task) -> None:
         task.exception()
 
 
+def _release_when_done(session: Session, registry: SessionRegistry, alive: set[asyncio.Task]) -> None:
+    """정리 제한 시간을 넘긴 연결 — 남은 실행 태스크가 **모두 끝난 뒤에** `release()` → `registry.detach()`.
+
+    등록부를 먼저 풀면 CLI가 살아 있는데 그 세션 id가 비었다고 말한다. 그러면 같은 id를 복원하려는 새 연결이 퇴거 대기 없이
+    옛 기록에 부딪혀 `exists`로 거절됐고, 나중에 CLI가 끝나도 회수할 주체가 없어 기록 · 스풀이 재기동까지 남았다(2026-12-08 재현).
+    detach를 미루면 새 연결은 퇴거 대기(`TRANSCRIPT_EVICT_TIMEOUT`)로 옛 CLI의 종료를 기다리고, 넘기면 `busy`(다시 시도)를 받는다.
+    ⚠ "실행 태스크 종료 = CLI 종료"는 `orchestrator._sdk_query`가 성립시킨다(`release()` docstring).
+    ⚠ CLI가 끝내 끝나지 않으면 그 세션 id는 재기동까지 `busy`다 — 기록이 남아 `exists`로 거절되던 종전과 같은 범위이고,
+      남은 것은 기동 정리가 지운다. detach는 회수가 실패해도 부른다(콜백의 예외는 루프가 삼켜 detach를 건너뛴다).
+    """
+    remaining = set(alive)
+    t0 = time.monotonic()
+
+    def _done(task: asyncio.Task) -> None:
+        remaining.discard(task)
+        if remaining:
+            return
+        logger.info("미뤄 둔 세션 정리 — 실행 태스크가 %.1fs 뒤에 끝나 회수한다 (세션 %s)",
+                    time.monotonic() - t0, session.sdk_session_id or "-")
+        try:
+            session.release()
+        except Exception:  # noqa: BLE001 — 아래 detach를 건너뛰면 그 세션 id가 재기동까지 busy다
+            logger.exception("미뤄 둔 세션 산출물 회수 실패 (세션 %s)", session.sdk_session_id or "-")
+        finally:
+            registry.detach(session.id)
+
+    for task in alive:
+        task.add_done_callback(_done)
+
+
 async def _drain_retired(retired: list[asyncio.Task]) -> None:
     """중지되어 정리 중인 실행 태스크를 회수한다(예외 회수 포함).
 
@@ -889,9 +919,11 @@ class WSHandler:
                     t.add_done_callback(_swallow_result)
             if settled:
                 session.release()
-            else:
-                logger.warning("실행 태스크 정리 미완 — 세션 트랜스크립트 회수 보류 (세션 %s)",
-                               session.sdk_session_id or "-")
             if session.user_skills is not None:
                 session.user_skills.release(skills_settled)
-            self.registry.detach(session.id)
+            if settled:
+                self.registry.detach(session.id)
+            else:
+                logger.warning("실행 태스크 정리 미완 — CLI가 끝날 때까지 세션 산출물 회수와 세션 id 반환을 미룬다 (세션 %s)",
+                               session.sdk_session_id or "-")
+                _release_when_done(session, self.registry, run_alive)

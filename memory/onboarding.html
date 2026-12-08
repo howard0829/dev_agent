@@ -99,8 +99,8 @@
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터다. 자체 에이전트 루프를 두지 않고 <b>Claude Agent SDK를 core로 감싸며</b>, 워크스페이스 도구는 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조, 개발 환경, query 하나의 처리 흐름을 요약한다. 메커니즘의 상세는 각 절이 링크하는 주 문서에 있다.</p>
   <div class="meta">
     <span class="tag">제품 버전 <b>v1.4.3</b> (서버·클라 동일)</span>
-    <span class="tag">문서버전 <b>v1.78</b></span>
-    <span class="tag">기준 커밋 <b>2a9fb06+</b></span>
+    <span class="tag">문서버전 <b>v1.79</b></span>
+    <span class="tag">기준 커밋 <b>5af292d+</b></span>
     <span class="tag">최종 갱신 <b>2026-12-08</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
     <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
@@ -628,6 +628,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.79</b></td><td>2026-12-08</td><td><code>5af292d+</code></td><td><b>정리 제한 시간을 넘긴 연결은 CLI가 끝날 때까지 세션 id를 쥔다(제품 버전 1.4.6 그대로, 서버만 · 와이어 무변경).</b> <code>handler._release_when_done</code>이 남은 실행 태스크가 모두 끝난 뒤 <code>release()</code> → <code>registry.detach()</code>를 부른다. 전에는 회수만 미루고 detach는 곧바로 해, 같은 대화의 복원이 <code>exists</code>로 졌고 기록 · 스풀이 재기동까지 남았다. 경위: <code>memory/trouble_shootings/ws-transport.md</code>.</td></tr>
 <tr><td><b>v1.78</b></td><td>2026-12-08</td><td><code>2a9fb06+</code></td><td><b>MCP 로그 회수 리뷰 지적을 실측으로 가려 고친다(제품 버전 1.4.6 그대로, 서버만 · 와이어 무변경).</b> <code>cli_cache.LogReclaimer</code>(<code>app.state</code> 소유, 스레드 하나)가 연결 종료 요청을 모아 한 번에 훑는다 · 연결의 회수 구간을 <code>[연결 시작, 연결 종료]</code>로 묶어 같은 대화를 복원한 다음 연결의 로그를 지우지 않는다 · 스레드 생성 실패가 <code>release()</code> 밖으로 새지 않는다 · 폴더 하나의 오류가 훑기를 멈추지 않는다. health에 <code>mcp_log_reclaim</code>.</td></tr>
 <tr><td><b>v1.77</b></td><td>2026-12-08</td><td><code>6644277+</code></td><td><b>되돌리기 원본 상한을 탭마다 128MB로 낮춘다(제품 버전 1.4.6, 클라만 · 서버 · 와이어 무변경).</b> <code>executor/turn-changes.ts</code> <code>DEFAULT_MAX_BYTES</code> 256MB → 128MB — 탭 10개 최악 메모리가 창당 약 2.5GB에서 약 1.3GB로 준다. 상한을 넘은 이전 턴 카드는 종전대로 이유와 “git 등으로 되돌리세요”를 보인다.</td></tr>
 <tr><td><b>v1.76</b></td><td>2026-12-05</td><td><code>a208551+</code></td><td><b>심층 검증에서 찾은 결함(제품 버전 1.4.5, 와이어 무변경).</b> 서버: <code>DeepAssist.md</code>를 시스템 프롬프트에 싣는다(전에는 버렸다) · 새 대화의 SDK 세션 id를 서버가 정한다(<code>reserve_sdk_session</code> — CLI 보고 전에 끊겨도 기록을 회수) · <code>cli_cache.py</code>로 MCP 로그 회수. 클라: 신원 로그에 프록시 주소 대신 출처만 · 창 간 잠금 표지 확인을 묶는다(<code>BeaconProber</code>, 1.4.4의 생존 표지 위) · 되돌리기 원본 상한 탭마다 256MB · 되돌릴 수 없는 카드에 이유를 보인다.</td></tr>
