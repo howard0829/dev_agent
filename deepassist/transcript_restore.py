@@ -492,7 +492,7 @@ def sweep_mcp_logs() -> int:
         from claude_agent_sdk import project_key_for_directory
     except ImportError:
         return 0
-    n = cli_cache.remove_logs({project_key_for_directory(config.AGENT_CWD)}, None)
+    n = cli_cache.remove_all({project_key_for_directory(config.AGENT_CWD)})
     if n:
         logger.info("기동 정리: 지난 실행의 MCP 로그 %d개", n)
     return n

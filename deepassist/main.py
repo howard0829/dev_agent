@@ -23,6 +23,7 @@ from .ws.access_log import RepeatSuppressor
 from .ws.handler import WSHandler
 from .ws.registry import SessionRegistry
 from .spawn_gate import SpawnGate
+from .cli_cache import LogReclaimer
 from .ws.session import prune_agent_cwd
 from .llm import registry as llm_registry
 
@@ -128,6 +129,7 @@ async def lifespan(app: FastAPI):
     app.state.access_log = RepeatSuppressor()
     app.state.registry = SessionRegistry()
     app.state.spawn_gate = SpawnGate()
+    app.state.log_reclaimer = LogReclaimer()
     app.state.instance_lock = None
     app.state.startup_ready = asyncio.Event()
     prepare_task = asyncio.create_task(_prepare_instance(app))
@@ -170,7 +172,7 @@ async def ws_endpoint(websocket: WebSocket):
     await WSHandler(websocket, websocket.app.state.load,
                     websocket.app.state.access_log, websocket.app.state.registry,
                     websocket.app.state.skill_catalog, websocket.app.state.startup_ready,
-                    websocket.app.state.spawn_gate).handle()
+                    websocket.app.state.spawn_gate, websocket.app.state.log_reclaimer).handle()
 
 
 def _context_window_health() -> dict:
@@ -200,6 +202,7 @@ async def health():
         "ws_ping_timeout": config.WS_PING_TIMEOUT,
         "load": app.state.load.snapshot(),
         "spawn_gate": app.state.spawn_gate.snapshot(),
+        "mcp_log_reclaim": app.state.log_reclaimer.snapshot(),
         "instance_ready": app.state.startup_ready.is_set(),
         "skills": app.state.skill_catalog.health(),
     }

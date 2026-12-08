@@ -39,6 +39,7 @@ from .. import transcript_restore
 from ..transcript_restore import RestoreError, Upload
 from .registry import EVICT_CLOSE_CODE, SessionRegistry
 from ..spawn_gate import SpawnGate
+from ..cli_cache import LogReclaimer
 from .access_log import RepeatSuppressor
 from .session import Session
 from .skills_sync import UserSkills
@@ -418,14 +419,16 @@ class _RestoreJob:
 class WSHandler:
     def __init__(self, websocket: WebSocket, load: ServerLoad, access_log: RepeatSuppressor,
                  registry: SessionRegistry, skills: SkillCatalog, startup: asyncio.Event | None = None,
-                 spawn_gate: SpawnGate | None = None):
+                 spawn_gate: SpawnGate | None = None, log_reclaimer: LogReclaimer | None = None):
         """`startup` — 기동 정리(잠금 대기·고아 CLI 회수·세션 기록 정리)가 끝나면 서는 신호(`main._prepare_instance`).
-        세션은 그 뒤에 만든다 — 정리 전에 만든 기록은 정리가 지운다. None이면 기다리지 않는다(테스트)."""
+        세션은 그 뒤에 만든다 — 정리 전에 만든 기록은 정리가 지운다. None이면 기다리지 않는다(테스트).
+        `log_reclaimer` — 연결 종료의 MCP 로그 회수기(`cli_cache.LogReclaimer`, 서버에 하나). None이면 회수하지 않는다(테스트 — 기동 정리가 지운다)."""
         self.ws = websocket
         self.load = load
         self.access_log = access_log
         self.registry = registry
         self.spawn_gate = spawn_gate
+        self.log_reclaimer = log_reclaimer
         self.skills = skills
         self.startup = startup
 
@@ -653,6 +656,7 @@ class WSHandler:
         self.load.session_opened()
         session.registry = self.registry
         session.spawn_gate = self.spawn_gate
+        session.log_reclaimer = self.log_reclaimer
         self.registry.attach(session.id, _evict, identity.get("emp_no", ""))
         try:
             in_loop = True

@@ -182,7 +182,7 @@ ADR-0014 · [`docs/design/skills-ui.html`](../docs/design/skills-ui.html) · 운
 
 - 가변 상태는 **`Session`/`AsyncBridge`가 소유한다.** `deepassist/` 어디에도 모듈 수준 가변 상태(전역 dict · 캐시 · 카운터)를 만들지 않는다 —
   세션 간에 새고 단일 클라 테스트는 전부 통과한다. `rag/`의 전역 상태는 호출측에서 직렬화한다([`tools/CLAUDE.md`](tools/CLAUDE.md)).
-- 세션을 가로지르는 상태(`serverload.ServerLoad` · `RepeatSuppressor` · `SessionRegistry` · `SkillCatalog` · `SpawnGate` · 기동 준비 신호 `startup_ready`)는
+- 세션을 가로지르는 상태(`serverload.ServerLoad` · `RepeatSuppressor` · `SessionRegistry` · `SkillCatalog` · `SpawnGate` · `cli_cache.LogReclaimer` · 기동 준비 신호 `startup_ready`)는
   `main.py`의 `app.state`가 소유하고 `WSHandler`가 **생성자로 받는다**(`tests/test_server_load.py`). 인스턴스 잠금은 `app.state`만 쥔다.
 - 게이지를 **줄이는 자리**도 계약이다: 접속은 `handle()`의 `finally`, 턴은 `run_task`의 done 콜백.
 

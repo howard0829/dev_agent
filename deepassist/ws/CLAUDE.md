@@ -28,7 +28,7 @@ WebSocket 연결 1개의 수명주기 · 메시지 라우팅 · 위임 왕복 �
 | 종료 | 클라 PC의 도구 · 턴 상태 | 서버 `tool_cancel` · `finish_turn()` 1회 |
 | 재연결 | 클라 PC의 도구 | 클라가 스스로 `toolExecutor.cancelAll()` |
 | 재연결 | 세션 기록 동기화 | `session.transcript_sync.close()` — `release()` **전에** |
-| 재연결 | 트랜스크립트 + 부산물 디렉토리 · `.restore-<연결id>.part` · 그 세션 id의 CLI MCP 로그 | `Session.release()`(파일과 디렉토리는 한 쌍 · 로그는 `cli_cache`를 전용 스레드에서 — 루프 · 기본 executor 금지) |
+| 재연결 | 트랜스크립트 + 부산물 디렉토리 · `.restore-<연결id>.part` · 그 세션 id의 CLI MCP 로그 | `Session.release()`(파일과 디렉토리는 한 쌍 · 로그는 맨 끝에 `app.state`의 `LogReclaimer`에 맡긴다 — 서버에 스레드 하나 · 구간은 `[연결 시작, 연결 종료]` · 예외를 내지 않는다. 루프 · 기본 executor · 연결마다 스레드 금지, `tests/test_cli_cache.py`) |
 | 재연결 | 내 스킬 세션 사본 | `UserSkills.release(skills_settled)` — `release()` 다음 |
 | 재연결 | 세션 id 소유 등록 | `registry.detach()` — `finally`의 **맨 끝**(앞당기면 새 연결이 복원한 파일을 지운다) |
 | 기동 | 죽은 인스턴스가 남긴 CLI · 잔여 기록 · MCP 로그 | 인스턴스 잠금을 쥔 쪽이 `reap_orphan_clis` → `sweep_mcp_logs` → `sweep_orphans` 순서로 |

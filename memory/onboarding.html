@@ -99,8 +99,8 @@
   <p class="lede">VSCode UI 기반 AI 코딩 에이전트/오케스트레이터다. 자체 에이전트 루프를 두지 않고 <b>Claude Agent SDK를 core로 감싸며</b>, 워크스페이스 도구는 WebSocket으로 클라이언트에 위임한다. 이 문서는 전체 구조, 개발 환경, query 하나의 처리 흐름을 요약한다. 메커니즘의 상세는 각 절이 링크하는 주 문서에 있다.</p>
   <div class="meta">
     <span class="tag">제품 버전 <b>v1.4.3</b> (서버·클라 동일)</span>
-    <span class="tag">문서버전 <b>v1.77</b></span>
-    <span class="tag">기준 커밋 <b>6644277+</b></span>
+    <span class="tag">문서버전 <b>v1.78</b></span>
+    <span class="tag">기준 커밋 <b>2a9fb06+</b></span>
     <span class="tag">최종 갱신 <b>2026-12-08</b></span>
     <span class="tag">서버 <b>Python / FastAPI</b></span>
     <span class="tag">클라 <b>VSCode 확장 / TS</b></span>
@@ -281,7 +281,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 <tr><td><code>transcript_restore.py</code></td><td>세션 기록 복원(Phase 2). 클라가 올린 줄을 검증해 서버가 계산한 표준 위치에 쓰고 기존 resume 경로를 탄다. 기동 때 인스턴스 잠금·고아 CLI 회수(<code>reap_orphan_clis</code>)·지난 실행의 MCP 로그 정리(<code>sweep_mcp_logs</code>)·고아 정리(<code>prepare_at_startup</code>), 중단 안내 <code>INTERRUPTED_TURN_NOTE</code>. 노브 <code>DEEPASSIST_TRANSCRIPT_RESTORE</code>(기본 켬)</td></tr>
 <tr><td><code>skills.py</code></td><td>스킬 SSOT(ADR-0014) — 운영자 기본 스킬 카탈로그(<code>SkillCatalog</code>·<code>build_catalog</code>, <code>app.state</code> 소유), 점검 명령 <code>python -m deepassist.skills check</code>, 내 스킬 규칙(<code>validate_user_skill</code>/<code>validate_sync</code>)과 세션 사본 쓰기·회전·회수·sweep(루트 잠금)</td></tr>
 <tr><td><code>spawn_gate.py</code></td><td>CLI 생성 차례(2026-11-28). SDK의 CLI 생성(uvloop <code>uv_spawn</code>)은 루프 스레드에서 자식 exec까지 기다리므로, 서버 전체에서 한 번에 하나 · 사이에 루프 한 바퀴로 나눈다. <code>SpawnGate</code>(<code>app.state</code> 소유) · <code>gated</code>(transport의 <code>connect</code>를 감싼다) · <code>plain_transport</code>/<code>transport_options</code>(SDK가 만들 때와 같은 옵션). SDK 버전 확인은 <code>config._skip_sdk_version_probe</code>가 끈다</td></tr>
-<tr><td><code>cli_cache.py</code></td><td>CLI가 실행마다 남기는 MCP 로그(<code>mcp-logs-*/*.jsonl</code>) 회수 — 연결 종료 때 그 세션 id의 것(전용 스레드) · 기동 때 이 서버 슬러그의 전부. CLI 스스로는 지우지 않는다(§11 미검증 가정)</td></tr>
+<tr><td><code>cli_cache.py</code></td><td>CLI가 실행마다 남기는 MCP 로그(<code>mcp-logs-*/*.jsonl</code>) 회수 — 연결 종료 때 그 세션 id · 그 연결 구간의 것(<code>app.state</code>의 <code>LogReclaimer</code>, 서버에 스레드 하나) · 기동 때 이 서버 슬러그의 전부. CLI 스스로는 지우지 않는다(§11 미검증 가정)</td></tr>
 <tr><td><code>steer.py</code></td><td>실행 중 추가 지시(ADR-0015). 전달은 CLI 명령 큐가 한다. <code>SteerChannel</code>(실행 태스크 소유, SDK 입력 스트림 <code>stream()</code>을 턴 수명 동안 연다) · <code>build_tap_transport</code>(SDK 파서가 버리는 <code>command_lifecycle</code> 프레임을 먼저 받아 <code>steer_status</code>로 중계하고 SDK로 넘기지 않는다) · <code>steer_supported()</code>(노브 + SDK 하한 <code>_SDK_MIN_FOR_STEER</code>). 노브 <code>DEEPASSIST_STEER</code>(기본 켬)</td></tr>
 <tr><td><code>sdk_cli.py</code></td><td>SDK가 함께 담은 CLI의 경로·버전을 SDK import 없이 찾는다(<code>bundled_cli</code>·<code>describe</code>). <code>_build_options</code>가 <code>cli_path</code>로 넘기고, 기동 로그와 <code>/api/health</code>의 <code>cli</code>에 남긴다. 버전의 유일한 출처는 <code>requirements.txt</code>의 정확 고정(<code>claude-agent-sdk==0.2.174</code> = CLI 2.1.310)이다</td></tr>
 <tr><td rowspan="3"><span class="pill p-server">tools</span></td><td><code>tools/registry.py</code></td><td>도구 SSOT — DelegatedTool/KnowledgeTool 리스트. config·delegated·knowledge·orchestrator가 여기서 파생한다(이름·스키마 단일 출처)</td></tr>
@@ -628,6 +628,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 <h2 id="changelog">12. 변경 이력</h2>
 <div class="scroll"><table>
 <tr><th>문서버전</th><th>날짜</th><th>기준 커밋</th><th>내용</th></tr>
+<tr><td><b>v1.78</b></td><td>2026-12-08</td><td><code>2a9fb06+</code></td><td><b>MCP 로그 회수 리뷰 지적을 실측으로 가려 고친다(제품 버전 1.4.6 그대로, 서버만 · 와이어 무변경).</b> <code>cli_cache.LogReclaimer</code>(<code>app.state</code> 소유, 스레드 하나)가 연결 종료 요청을 모아 한 번에 훑는다 · 연결의 회수 구간을 <code>[연결 시작, 연결 종료]</code>로 묶어 같은 대화를 복원한 다음 연결의 로그를 지우지 않는다 · 스레드 생성 실패가 <code>release()</code> 밖으로 새지 않는다 · 폴더 하나의 오류가 훑기를 멈추지 않는다. health에 <code>mcp_log_reclaim</code>.</td></tr>
 <tr><td><b>v1.77</b></td><td>2026-12-08</td><td><code>6644277+</code></td><td><b>되돌리기 원본 상한을 탭마다 128MB로 낮춘다(제품 버전 1.4.6, 클라만 · 서버 · 와이어 무변경).</b> <code>executor/turn-changes.ts</code> <code>DEFAULT_MAX_BYTES</code> 256MB → 128MB — 탭 10개 최악 메모리가 창당 약 2.5GB에서 약 1.3GB로 준다. 상한을 넘은 이전 턴 카드는 종전대로 이유와 “git 등으로 되돌리세요”를 보인다.</td></tr>
 <tr><td><b>v1.76</b></td><td>2026-12-05</td><td><code>a208551+</code></td><td><b>심층 검증에서 찾은 결함(제품 버전 1.4.5, 와이어 무변경).</b> 서버: <code>DeepAssist.md</code>를 시스템 프롬프트에 싣는다(전에는 버렸다) · 새 대화의 SDK 세션 id를 서버가 정한다(<code>reserve_sdk_session</code> — CLI 보고 전에 끊겨도 기록을 회수) · <code>cli_cache.py</code>로 MCP 로그 회수. 클라: 신원 로그에 프록시 주소 대신 출처만 · 창 간 잠금 표지 확인을 묶는다(<code>BeaconProber</code>, 1.4.4의 생존 표지 위) · 되돌리기 원본 상한 탭마다 256MB · 되돌릴 수 없는 카드에 이유를 보인다.</td></tr>
 <tr><td><b>v1.75</b></td><td>2026-11-30</td><td><code>7afaed2+</code></td><td><b>규칙 문서 대조에서 찾은 코드 결함 넷(제품 버전 1.4.3, 와이어 무변경).</b> ① 클라 <code>util/http-dispatcher.ts</code>: dispatcher를 못 만들면 <code>undefined</code>를 돌려주던 것을 던지게 했다 — 쓸 수 없는 프록시 주소(스킴 없음 · <code>socks5://</code>)에서 웹 요청이 전역 dispatcher로 조용히 직접 나가던 경로다. ② 클라 <code>update/installer.ts</code>: PATH 폴백이 절대 경로인 항목만 본다(워크스페이스의 <code>bin/code</code> 실행 방지). ③ 서버 <code>tools/delegated.py</code>: 위임이 타임아웃 · 연결 오류로 끝난 <code>write</code>/<code>edit</code>/<code>bash</code> 뒤에도 검색 반복 계수를 비운다(거짓 안내 방지). ④ <code>tests/test_tool_range_args.py</code>의 <code>_POINTER</code> 경계를 <code>\b</code>에서 영문자 경계로. 낡은 주석 다섯 곳과 <code>CLAUDE.md</code>의 해당 한계 표기를 함께 고쳤다. 경위: <code>memory/trouble_shootings/vscode-client.md</code> · <code>tools.md</code>.</td></tr>
@@ -713,7 +714,7 @@ cd deepassist-vscode && npm test                   # 클라 (node --test · jsdo
 </table></div>
 
 <footer>
-  DeepAssist 구조 설명 가이드 · 제품 버전 <code>v1.4.6</code> · 기준 커밋 <code>6644277+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · <code>docs/concepts/</code> · <code>docs/reading/</code> · <code>docs/observability/</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
+  DeepAssist 구조 설명 가이드 · 제품 버전 <code>v1.4.6</code> · 기준 커밋 <code>2a9fb06+</code> · 관련 문서: <code>docs/design/architecture.md</code> · <code>docs/module-map.md</code> · <code>docs/concepts/</code> · <code>docs/reading/</code> · <code>docs/observability/</code> · 루트 및 도메인별 <code>CLAUDE.md</code>(규칙 상세) · <code>memory/trouble_shootings/</code> · <code>docs/rev_history/</code>
 </footer>
 
 </div>

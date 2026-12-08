@@ -12,7 +12,6 @@ import logging
 import os
 import re
 import shutil
-import threading
 import time
 import uuid
 
@@ -149,6 +148,7 @@ class Session:
         self.active_steer = None
         self.registry = None
         self.spawn_gate = None
+        self.log_reclaimer = None
         self.restored_interrupted: bool = False
         self.change_feedback: dict[str, dict] = {}
         self.turn_sdk_session_ids: set[str] = set()
@@ -578,6 +578,7 @@ class Session:
           뜻하는 것은 `orchestrator._sdk_query`가 CLI 종료를 기다리기 때문이다 — 공개 `query()`를 쓰던 때는 CLI가 이 회수
           **뒤에** 종료하며 기록 파일(사용자 프롬프트 원문 포함)을 다시 써 서버에 남았다(2026-10-23).
         """
+        released_at = time.time()
         mine = {s for s in self.sdk_session_ids
                 if self.registry is None or not self.registry.owned_by_other(s, self.id)}
         for part in self._restore_parts():
@@ -596,8 +597,6 @@ class Session:
                 removed += 1
             except OSError as e:
                 logger.warning("세션 트랜스크립트 회수 실패: %s (%s)", path, e)
-        if mine:
-            self._reclaim_mcp_logs(slugs, set(mine))
         removed_dirs = 0
         for path in self.spool_dirs(mine):
             try:
@@ -608,18 +607,21 @@ class Session:
         if removed or removed_dirs:
             logger.info("세션 산출물 회수: 트랜스크립트 %d개 · 스풀 디렉토리 %d개 (세션 %s)",
                         removed, removed_dirs, ", ".join(sorted(self.sdk_session_ids)))
+        if mine:
+            self._reclaim_mcp_logs(slugs, mine, released_at)
 
-    def _reclaim_mcp_logs(self, slugs: set[str], sids: set[str]) -> None:
-        """그 세션 id의 CLI MCP 로그를 **전용 스레드에서** 지운다(`cli_cache`, 훑기는 한 번에 하나). 이 연결보다 오래된 파일은 열지 않는다.
+    def _reclaim_mcp_logs(self, slugs: set[str], sids: set[str], released_at: float) -> None:
+        """그 세션 id의 CLI MCP 로그 회수를 서버의 회수기(`cli_cache.LogReclaimer`)에 맡긴다 — 막지 않고 예외를 내지 않는다.
 
-        ⚠ 슬러그의 로그를 훑으므로 비용이 서버 전체 사용량에 비례한다 — 루프에서 돌리면 동시 끊김 30개 · 로그 3000개에 루프가 1.5초
-          멈췄다(2026-12-05 리뷰 실측). 기본 executor에 넣지 않는다 — 잠금을 기다리는 작업이 `to_thread`(도구 IO · 복원)의 자리를 막는다.
+        구간은 `[연결 시작, 연결 종료]`다 — 종료 뒤의 파일은 같은 세션 id를 복원한 다음 연결의 것이다(`cli_cache` 머리말).
+        ⚠ 슬러그의 로그를 훑으므로 비용이 서버 전체 사용량에 비례한다 — 루프에서 돌리지 않는다(동시 끊김 30개 · 로그 3000개에 루프 1.5초
+          정지, 2026-12-05). 연결마다 스레드를 띄우지 않는다(대량 끊김에 스레드 · 훑기가 끊김 수만큼, 2026-12-08).
+        ⚠ 이 호출은 `release()`의 맨 끝이다 — 여기서 새는 예외가 스풀 회수 · `registry.detach`를 건너뛰게 하면 안 된다.
+        회수기가 없으면(테스트 · 배선 전) 하지 않는다 — 기동 정리가 지운다.
         """
-        def work() -> None:
-            try:
-                n = cli_cache.remove_logs(slugs, sids, since=self.created_at)
-                if n:
-                    logger.info("세션 산출물 회수: MCP 로그 %d개 (세션 %s)", n, ", ".join(sorted(sids)))
-            except Exception:  # noqa: BLE001 — 회수는 부가 기능이다. 남은 것은 기동 정리가 지운다
-                logger.exception("MCP 로그 회수 실패")
-        threading.Thread(target=work, name="mcp-log-reclaim", daemon=True).start()
+        if self.log_reclaimer is None:
+            return
+        try:
+            self.log_reclaimer.submit(cli_cache.Claim(frozenset(slugs), frozenset(sids), self.created_at, released_at))
+        except Exception:  # noqa: BLE001 — 회수는 부가 기능이다. 연결 종료를 막지 않는다
+            logger.exception("MCP 로그 회수 요청 실패")
