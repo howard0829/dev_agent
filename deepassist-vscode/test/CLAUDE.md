@@ -21,4 +21,4 @@
   (`hide()`는 내용을 지우지 않는다).
 - jsdom(cssstyle)은 `border: none`을 longhand로 푼다 — `borderStyle === 'none'`으로 묻는다.
 - `loadChat({ realProgress })`는 실물 progress.js 전에 `setInterval` / `clearInterval`을 무효화한다(1초 interval이 살아 있으면 프로세스가 끝나지 않는다).
-- root로 돌리면 `sdk-transcript-sync.test.js`의 쓰기 실패 테스트 1건이 실패한다(`chmod 400`이 root를 막지 못한다 — 회귀가 아니다).
+- I/O 실패는 권한 비트(`chmod`)로 만들지 않는다 — 클라우드 세션은 root로 돌고 root는 모드 비트를 무시해 실패가 일어나지 않는다. `fs.promises`의 해당 호출을 **대상 경로에만** 실패하도록 바꿔 끼우고(`finally`에서 원복) 실패가 실제로 났는지를 전제 단언으로 센다(`sdk-transcript-sync.test.js`).

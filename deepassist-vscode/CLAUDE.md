@@ -252,4 +252,4 @@ npm run check-types        # tsc --noEmit
 ```
 
 ⚠ 렌더를 바꾸면 **음성 대조**로 판별력을 확인한다([`docs/concepts/webview-render-testing.html`](../docs/concepts/webview-render-testing.html)). 기능별 고정 테스트는 각 절과 자식 `CLAUDE.md` 끝에 있다.
-공통 렌더 · 설정 · sanitize 테스트의 대상과 **하네스의 함정**(vscode 스텁 채우는 순서 · `console.log` · jsdom realm · root 실행의 1건 실패 등)은 [`test/CLAUDE.md`](test/CLAUDE.md) — 테스트를 쓰거나 고칠 때 읽는다.
+공통 렌더 · 설정 · sanitize 테스트의 대상과 **하네스의 함정**(vscode 스텁 채우는 순서 · `console.log` · jsdom realm · I/O 실패 유도 등)은 [`test/CLAUDE.md`](test/CLAUDE.md) — 테스트를 쓰거나 고칠 때 읽는다.

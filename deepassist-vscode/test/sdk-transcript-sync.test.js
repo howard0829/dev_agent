@@ -539,10 +539,22 @@ test('이 PC에 메인 기록을 쓰지 못했으면 다음 commit 전이라도 
     await oneTurn(r, { commit: true });
     assert.strictEqual(r.meta().restorable, true, '전제');
     const file = path.join(r.root, r.conversations()[0], `${SID}.jsonl`);
-    fs.chmodSync(file, 0o400);
-    r.sync.onAppend(appendPayload(LINE_BYTES));
-    await r.sync.whenIdle();
-    fs.chmodSync(file, 0o600);
+    const realAppend = fs.promises.appendFile;
+    let refused = 0;
+    fs.promises.appendFile = async (target, ...rest) => {
+        if (path.resolve(String(target)) === path.resolve(file)) {
+            refused += 1;
+            throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), { code: 'EACCES' });
+        }
+        return realAppend.call(fs.promises, target, ...rest);
+    };
+    try {
+        r.sync.onAppend(appendPayload(LINE_BYTES));
+        await r.sync.whenIdle();
+    } finally {
+        fs.promises.appendFile = realAppend;
+    }
+    assert.strictEqual(refused, 1, '전제: 메인 기록 쓰기가 실패해야 한다(권한으로 막으면 root에서는 쓰기가 성공한다)');
     assert.strictEqual(r.acks.at(-1).reason, 'io_error');
     assert.strictEqual(r.meta().restorable, false);
     assert.strictEqual(r.meta().reason, 'client_io_error');
