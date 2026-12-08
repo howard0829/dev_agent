@@ -137,6 +137,9 @@ async def p1(server, rep, n, turns):
     rep.check(sc, "자기 턴 텍스트만 받음(탭 간 섞임 없음)", not mixed and not miss, f"섞임 {mixed} · 누락 {miss}")
     rep.check(sc, "오류 프레임 없음 · 닫힌 연결 없음", not any(t.errors for t in tabs) and all(t.closed_code is None for t in tabs),
               f"errors={sum(len(t.errors) for t in tabs)} closed={[t.closed_code for t in tabs if t.closed_code]}")
+    committed = await asyncio.gather(*(t.wait_commit(turns) for t in tabs))
+    rep.check(sc, "탭마다 턴 수만큼 commit 도착(agent_complete 뒤 run_task 완료 콜백에서 온다)", all(committed),
+              str([len(t.commits) for t in tabs]))
     sids = [t.commits[-1].get("resume_session_id") for t in tabs if t.commits]
     rep.check(sc, "탭마다 SDK 세션 id가 다르다", len(sids) == n and len(set(sids)) == n, f"{len(set(sids))}/{len(sids)}")
     r = probe.rtts
