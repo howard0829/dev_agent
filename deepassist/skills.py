@@ -5,6 +5,10 @@
 - 기본 스킬은 **플러그인 레이아웃** 폴더 하나다(`config.SKILLS_DIR`):
   `.claude-plugin/plugin.json`(`{"name": "deepassist"}`) + `skills/<이름>/SKILL.md`.
   CLI에는 스킬 턴에만 `plugins=[{"type": "local", "path": SKILLS_DIR}]`로 넘긴다(D2).
+- 스킬을 묶음 폴더로 나누려면 `plugin.json`의 `skills`에 경로를 선언한다(`{"skills": ["./skills/review"]}` →
+  `skills/review/<이름>/SKILL.md`). CLI는 하위 폴더를 스스로 찾지 않는다. 스캔은 CLI의 탐색 규칙을 그대로 따른다
+  (`_skill_candidates` — 순서 · 한 단계 깊이 · 이름 충돌 · 스키마 밖 형식이면 플러그인 전체 거부). 묶음은 파일 정리일 뿐
+  id에 남지 않는다(`deepassist:<이름>`) — 묶음이 달라도 이름이 같으면 충돌이다.
 - 카탈로그(`/` 팝업 목록 · `run()` 검증)는 **이 모듈의 스캔으로만** 만든다. CLI `init.skills`로 만들지
   않는다 — 그러면 CLI 내장 스킬이 섞인다(D14: 내장 스킬은 현상 유지, `/`에 노출하지 않는다).
 - 스킬 id는 `<네임스페이스>:<디렉토리 이름>`이다. CLI가 `init.skills`에 디렉토리 이름을 싣는다
@@ -124,10 +128,123 @@ def _tool_names(v: str) -> list[str]:
 
 # ─────────────────────────────── 스캔 ───────────────────────────────
 
+def _load_manifest(path: str):
+    """`.claude-plugin/plugin.json`을 읽는다. 없으면 FileNotFoundError, 깨졌으면 OSError·ValueError."""
+    with open(os.path.join(path, ".claude-plugin", "plugin.json"), encoding="utf-8-sig") as f:
+        return json.load(f)
+
+
+def _declared_skill_paths(manifest) -> tuple[list[str], str | None]:
+    """`plugin.json`의 `skills` 필드 → 선언 경로 목록. 형식이 CLI 스키마 밖이면 `([], 오류 문구)`.
+
+    CLI 스키마(2.1.310 번들에서 확인): 문자열 하나 또는 그 목록이고, 각 항목은 `"."`이거나 `"./"`로 시작하는
+    플러그인 폴더 기준 상대 경로다. 어기면 CLI가 매니페스트 전체를 거부해 **플러그인이 통째로 로드되지 않는다**
+    (`skills/`의 스킬까지 사라진다, 2026-12-09 실측) — 그래서 호출측은 이 오류로 `plugin_ok`를 내린다.
+    필드가 없으면 빈 목록이다(기본 `skills/`만 훑는다).
+    """
+    if not isinstance(manifest, dict) or "skills" not in manifest:
+        return [], None
+    value = manifest["skills"]
+    items = [value] if isinstance(value, str) else value
+    if isinstance(items, list) and all(isinstance(x, str) and (x == "." or x.startswith("./")) for x in items):
+        return items, None
+    shown = json.dumps(value, ensure_ascii=False)
+    shown = shown if len(shown) <= 80 else shown[:77] + "…"
+    return [], (f"plugin.json의 skills({shown})가 형식에 맞지 않는다 — \".\" 또는 \"./\"로 시작하는 상대 경로"
+                f"(또는 그 목록)여야 한다. CLI가 플러그인 전체를 읽지 않는다")
+
+
+def _read_declared(path: str) -> list[str]:
+    """`_signature`용 — 매니페스트를 못 읽거나 형식이 틀리면 빈 목록(판정은 `scan_plugin`이 한다)."""
+    try:
+        return _declared_skill_paths(_load_manifest(path))[0]
+    except (OSError, ValueError):
+        return []
+
+
+def _inside(root_real: str, p: str) -> bool:
+    real = os.path.realpath(p)
+    return real == root_real or real.startswith(root_real.rstrip(os.sep) + os.sep)
+
+
+def _label(path: str, sdir: str) -> str:
+    """오류·경고에 쓰는 스킬 폴더 이름 — 기본 `skills/` 아래면 그 기준(종전 문구와 같다), 밖이면 `./플러그인 기준`."""
+    rel = os.path.relpath(sdir, os.path.join(path, "skills"))
+    if rel != os.curdir and not rel.startswith(os.pardir):
+        return rel.replace(os.sep, "/")
+    return "./" + os.path.relpath(sdir, path).replace(os.sep, "/")
+
+
+def _skill_candidates(path: str, declared: list[str], errors: list[str]) -> list[tuple[str, str, str]]:
+    """CLI가 스킬을 찾는 순서대로 `(표시 이름, 디렉토리 이름, 스킬 폴더)` 후보를 만든다. 파일 IO.
+
+    CLI 규칙(2.1.310, 2026-12-09 실측 — `tools/harness/skills_phase0.py` V4가 대조한다):
+    - 순서는 기본 `skills/`의 하위 폴더 → `plugin.json` `skills`에 선언한 경로(선언 순)다. 같은 이름은 먼저 읽은 쪽이
+      이긴다(호출측이 가린다). 같은 폴더를 두 번 가리키면 한 번만 읽는다.
+    - 선언 경로에 `SKILL.md`가 있으면 그 폴더가 스킬 하나다. 없으면 **바로 아래** 폴더들이 스킬이다(묶음 폴더).
+      어느 쪽이든 더 깊이는 읽지 않는다.
+    - 플러그인 폴더 밖으로 나가는 경로(`./../x` · 밖을 가리키는 심볼릭 링크)와 없는 경로는 CLI가 건너뛴다 — 오류로 알린다.
+    - 기본 `skills/` 아래의 묶음 폴더는 스킬 후보에서 뺀다(그 자체는 스킬이 아니다).
+    """
+    root_real = os.path.realpath(path)
+    skills_root = os.path.join(path, "skills")
+    groups = {os.path.realpath(skills_root)}
+    resolved: list[tuple[bool, str]] = []
+    for rel in declared:
+        p = os.path.normpath(os.path.join(path, rel))
+        if not _inside(root_real, p):
+            errors.append(f"plugin.json skills {rel!r}: 플러그인 폴더 밖이다 — CLI가 읽지 않는다")
+            continue
+        if not os.path.isdir(p):
+            errors.append(f"plugin.json skills {rel!r}: 폴더가 없거나 폴더가 아니다 — CLI가 건너뛴다")
+            continue
+        single = os.path.isfile(os.path.join(p, "SKILL.md"))
+        if not single:
+            groups.add(os.path.realpath(p))
+        resolved.append((single, p))
+
+    def children(d: str, shown: str) -> list[tuple[str, str, str]]:
+        try:
+            entries = sorted(os.listdir(d)) if os.path.isdir(d) else []
+        except OSError as e:
+            errors.append(f"{shown}를 나열하지 못했다: {e}")
+            return []
+        out = []
+        for entry in entries:
+            sdir = os.path.join(d, entry)
+            if entry.startswith(".") or not os.path.isdir(sdir) or os.path.islink(sdir):
+                continue
+            if os.path.realpath(sdir) in groups:
+                continue
+            out.append((_label(path, sdir), entry, sdir))
+        return out
+
+    found = children(skills_root, "skills/")
+    for single, p in resolved:
+        if single:
+            found.append((_label(path, p), os.path.basename(p), p))
+        else:
+            found.extend(children(p, _label(path, p) + "/"))
+    return found
+
+
+def _nested_skill_hint(path: str, sdir: str) -> str:
+    """`SKILL.md`가 없는 폴더 아래에 `SKILL.md`가 있으면 등록 방법을 덧붙인다(CLI는 하위 폴더를 읽지 않는다)."""
+    try:
+        nested = any(os.path.isfile(os.path.join(sdir, x, "SKILL.md")) for x in os.listdir(sdir))
+    except OSError:
+        return ""
+    if not nested:
+        return ""
+    rel = "./" + os.path.relpath(sdir, path).replace(os.sep, "/")
+    return f" — 하위 폴더의 SKILL.md는 CLI가 읽지 않는다. 스킬 묶음이면 plugin.json의 skills에 {rel!r}를 등록할 것"
+
+
 def scan_plugin(path: str, namespace: str = DEFAULT_NAMESPACE, *, source: str = "default",
                 disabled_builtins: tuple[str, ...] = (), allow_subagents: bool = True) -> ScanResult:
     """플러그인 폴더를 읽어 카탈로그와 점검 결과를 만든다(§05 표). 파일 IO — 루프 밖에서 부를 것.
 
+    스킬 후보는 CLI와 같은 규칙으로 찾는다(`_skill_candidates` — 기본 `skills/` + `plugin.json` `skills` 선언 경로).
     오류인 스킬은 카탈로그에서 뺀다(CLI가 못 읽거나 다른 id로 읽어 목록과 실제가 갈린다).
     경고는 싣되 사유를 남긴다. 폴더가 없으면 빈 결과(오류 아님 — 기능을 안 쓰는 상태).
     """
@@ -137,112 +254,125 @@ def scan_plugin(path: str, namespace: str = DEFAULT_NAMESPACE, *, source: str = 
         return ScanResult()
 
     plugin_ok = False
-    manifest = os.path.join(path, ".claude-plugin", "plugin.json")
+    declared: list[str] = []
     try:
-        with open(manifest, encoding="utf-8-sig") as f:
-            pname = (json.load(f) or {}).get("name")
+        data = _load_manifest(path)
+        pname = (data or {}).get("name")
         if pname == namespace:
             plugin_ok = True
         else:
             errors.append(f"plugin.json의 name이 {namespace!r}가 아니다({pname!r}) — 스킬 id가 갈린다")
+        declared, bad = _declared_skill_paths(data)
+        if bad:
+            errors.append(bad)
+            plugin_ok = False
     except FileNotFoundError:
         errors.append(".claude-plugin/plugin.json이 없다 — CLI가 플러그인으로 읽지 않는다")
     except (OSError, ValueError, AttributeError) as e:
         errors.append(f"plugin.json을 읽지 못했다: {type(e).__name__}: {e}")
 
-    skills_root = os.path.join(path, "skills")
-    try:
-        entries = sorted(os.listdir(skills_root)) if os.path.isdir(skills_root) else []
-    except OSError as e:
-        errors.append(f"skills/를 나열하지 못했다: {e}")
-        entries = []
-
     metas: list[SkillMeta] = []
-    for entry in entries:
-        sdir = os.path.join(skills_root, entry)
-        if entry.startswith(".") or not os.path.isdir(sdir) or os.path.islink(sdir):
+    seen: set[str] = set()
+    owners: dict[str, str] = {}
+    for label, entry, sdir in _skill_candidates(path, declared, errors):
+        real = os.path.realpath(sdir)
+        if real in seen:
             continue
+        seen.add(real)
         if len(metas) >= MAX_SKILLS:
             warnings.append(f"스킬이 {MAX_SKILLS}개를 넘어 나머지는 읽지 않았다")
             break
-        sid = f"{namespace}:{entry}"
-        if not NAME_RE.match(entry):
-            errors.append(f"{entry}: 디렉토리 이름이 규칙(소문자·숫자·하이픈, 48자 이내)에 맞지 않는다")
-            continue
-        skill_md = os.path.join(sdir, "SKILL.md")
-        try:
-            with open(skill_md, encoding="utf-8") as f:
-                text = f.read()
-        except FileNotFoundError:
-            errors.append(f"{entry}: SKILL.md가 없다")
-            continue
-        except (OSError, UnicodeDecodeError) as e:
-            errors.append(f"{entry}: SKILL.md를 읽지 못했다({type(e).__name__})")
-            continue
-        parsed = parse_frontmatter(text)
-        if parsed is None:
-            errors.append(f"{entry}: frontmatter(--- … ---)를 읽지 못했다")
-            continue
-        fm, _body = parsed
-        name = fm.get("name", "").strip() or entry
-        if name != entry:
-            errors.append(f"{entry}: frontmatter name({name!r})이 디렉토리 이름과 다르다 — "
-                          f"CLI는 디렉토리 이름을 id로 싣는다")
-            continue
-        desc = " ".join(fm.get("description", "").split())
-        if not desc:
-            warnings.append(f"{entry}: description이 없다 — / 목록에 설명이 비어 보인다")
-        elif len(desc) > DESC_MAX:
-            warnings.append(f"{entry}: description이 {DESC_MAX}자를 넘어 잘린다")
-            desc = desc[:DESC_MAX - 1] + "…"
-        size = len(text.encode("utf-8"))
-        if size > BODY_WARN_BYTES:
-            warnings.append(f"{entry}: SKILL.md가 {size // 1024}KB — 컨텍스트 창을 누른다(권장 64KB 이하)")
-        dmi = _truthy(fm.get("disable-model-invocation"))
-        if not dmi:
-            warnings.append(f"{entry}: disable-model-invocation: true가 없다 — 스킬 턴에 모델이 이 스킬을 "
-                            f"스스로 부를 수 있고 설명이 컨텍스트에 실린다")
-        tools = _tool_names(fm.get("allowed-tools", ""))
-        off = [t for t in tools if t in disabled_builtins]
-        if off:
-            warnings.append(f"{entry}: allowed-tools의 {', '.join(off)}는 서버에서 꺼진 내장 도구다 — "
-                            f"위임 도구 이름(mcp__deepassist__…)으로 지시할 것")
-        if fm.get("context", "").strip() == "fork" and not allow_subagents:
-            warnings.append(f"{entry}: context: fork인데 DEEPASSIST_ALLOW_SUBAGENTS=0이다")
-        if fm.get("model", "").strip():
-            warnings.append(f"{entry}: model 지정 — LiteLLM model_name이어야 한다(ADR-0004)")
-        extra = sorted(x for x in os.listdir(sdir) if x != "SKILL.md" and not x.startswith("."))
-        if extra:
-            warnings.append(f"{entry}: 동반 파일({', '.join(extra[:5])}) — 모델은 서버 경로로 읽으려 하고 "
-                            f"위임 도구는 클라 PC에서 돌아 찾지 못한다. 본문에 직접 넣을 것")
-        metas.append(SkillMeta(
-            id=sid, name=entry, description=desc, argument_hint=fm.get("argument-hint", "").strip(),
-            source=source, user_invocable=not (fm.get("user-invocable", "").strip().lower() == "false"),
-            disable_model_invocation=dmi))
+        meta = _scan_skill(path, label, entry, sdir, namespace, source, owners, warnings, errors,
+                           disabled_builtins, allow_subagents)
+        if meta is not None:
+            metas.append(meta)
     return ScanResult(tuple(metas), tuple(warnings), tuple(errors), plugin_ok)
 
 
+def _scan_skill(path: str, label: str, entry: str, sdir: str, namespace: str, source: str, owners: dict[str, str],
+                warnings: list[str], errors: list[str], disabled_builtins: tuple[str, ...],
+                allow_subagents: bool) -> SkillMeta | None:
+    """스킬 폴더 하나를 점검한다. 오류면 None(사유는 `errors`에). `owners`는 이름 → 먼저 읽은 폴더(CLI가 그쪽을 쓴다)."""
+    if not NAME_RE.match(entry):
+        errors.append(f"{label}: 디렉토리 이름이 규칙(소문자·숫자·하이픈, 48자 이내)에 맞지 않는다")
+        return None
+    try:
+        with open(os.path.join(sdir, "SKILL.md"), encoding="utf-8") as f:
+            text = f.read()
+    except FileNotFoundError:
+        errors.append(f"{label}: SKILL.md가 없다" + _nested_skill_hint(path, sdir))
+        return None
+    except (OSError, UnicodeDecodeError) as e:
+        errors.append(f"{label}: SKILL.md를 읽지 못했다({type(e).__name__})")
+        return None
+    if entry in owners:
+        errors.append(f"{label}: 스킬 이름({entry!r})이 {owners[entry]}와 겹친다 — CLI는 먼저 읽은 {owners[entry]}를 쓴다")
+        return None
+    owners[entry] = label
+    parsed = parse_frontmatter(text)
+    if parsed is None:
+        errors.append(f"{label}: frontmatter(--- … ---)를 읽지 못했다")
+        return None
+    fm, _body = parsed
+    name = fm.get("name", "").strip() or entry
+    if name != entry:
+        errors.append(f"{label}: frontmatter name({name!r})이 디렉토리 이름과 다르다 — "
+                      f"CLI는 디렉토리 이름을 id로 싣는다")
+        return None
+    desc = " ".join(fm.get("description", "").split())
+    if not desc:
+        warnings.append(f"{label}: description이 없다 — / 목록에 설명이 비어 보인다")
+    elif len(desc) > DESC_MAX:
+        warnings.append(f"{label}: description이 {DESC_MAX}자를 넘어 잘린다")
+        desc = desc[:DESC_MAX - 1] + "…"
+    size = len(text.encode("utf-8"))
+    if size > BODY_WARN_BYTES:
+        warnings.append(f"{label}: SKILL.md가 {size // 1024}KB — 컨텍스트 창을 누른다(권장 64KB 이하)")
+    dmi = _truthy(fm.get("disable-model-invocation"))
+    if not dmi:
+        warnings.append(f"{label}: disable-model-invocation: true가 없다 — 스킬 턴에 모델이 이 스킬을 "
+                        f"스스로 부를 수 있고 설명이 컨텍스트에 실린다")
+    tools = _tool_names(fm.get("allowed-tools", ""))
+    off = [t for t in tools if t in disabled_builtins]
+    if off:
+        warnings.append(f"{label}: allowed-tools의 {', '.join(off)}는 서버에서 꺼진 내장 도구다 — "
+                        f"위임 도구 이름(mcp__deepassist__…)으로 지시할 것")
+    if fm.get("context", "").strip() == "fork" and not allow_subagents:
+        warnings.append(f"{label}: context: fork인데 DEEPASSIST_ALLOW_SUBAGENTS=0이다")
+    if fm.get("model", "").strip():
+        warnings.append(f"{label}: model 지정 — LiteLLM model_name이어야 한다(ADR-0004)")
+    extra = sorted(x for x in os.listdir(sdir) if x != "SKILL.md" and not x.startswith("."))
+    if extra:
+        warnings.append(f"{label}: 동반 파일({', '.join(extra[:5])}) — 모델은 서버 경로로 읽으려 하고 "
+                        f"위임 도구는 클라 PC에서 돌아 찾지 못한다. 본문에 직접 넣을 것")
+    return SkillMeta(
+        id=f"{namespace}:{entry}", name=entry, description=desc, argument_hint=fm.get("argument-hint", "").strip(),
+        source=source, user_invocable=not (fm.get("user-invocable", "").strip().lower() == "false"),
+        disable_model_invocation=dmi)
+
+
 def _signature(path: str) -> tuple:
-    """재스캔이 필요한지 가르는 값 — 폴더 · plugin.json · 각 SKILL.md의 mtime과 크기."""
+    """재스캔이 필요한지 가르는 값 — 폴더 · plugin.json · 선언 경로 · 각 스킬 폴더와 SKILL.md의 mtime과 크기."""
     sig: list = []
-    for p in (path, os.path.join(path, ".claude-plugin", "plugin.json"), os.path.join(path, "skills")):
+
+    def add(p: str) -> None:
         try:
             st = os.stat(p)
             sig.append((p, st.st_mtime_ns, st.st_size))
         except OSError:
             sig.append((p, None))
-    root = os.path.join(path, "skills")
-    try:
-        for entry in sorted(os.listdir(root))[:MAX_SKILLS + 1]:
-            sdir = os.path.join(root, entry)
-            for p in (sdir, os.path.join(sdir, "SKILL.md")):
-                try:
-                    st = os.stat(p)
-                    sig.append((p, st.st_mtime_ns, st.st_size))
-                except OSError:
-                    sig.append((p, None))
-    except OSError:
-        pass
+
+    for p in (path, os.path.join(path, ".claude-plugin", "plugin.json"), os.path.join(path, "skills")):
+        add(p)
+    declared = _read_declared(path)
+    for rel in declared:
+        p = os.path.normpath(os.path.join(path, rel))
+        add(p)
+        add(os.path.join(p, "SKILL.md"))
+    if os.path.isdir(path):
+        for _label_, _entry, sdir in _skill_candidates(path, declared, [])[:MAX_SKILLS + 1]:
+            add(sdir)
+            add(os.path.join(sdir, "SKILL.md"))
     return tuple(sig)
 
 

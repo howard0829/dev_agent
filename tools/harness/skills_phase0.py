@@ -15,6 +15,9 @@
     D2  `plugins` 없이 보낸 `/deepassist:…` 글자는 평문인가(스킬 없는 턴이 바뀌지 않는다는 전제)
     D10 없는 스킬 이름은 오류 없이 평문으로 가는가(서버 사전 검증이 필요하다는 전제)
     S22 슬래시 앞에 다른 글(복원 뒤 중단 안내)이 있으면 디스패치되지 않는가(안내를 옮겨야 하는 이유)
+    V4  서버 스캐너(`skills.scan_plugin`)가 CLI와 같은 스킬을 찾는가 — `plugin.json` `skills` 선언 경로(묶음 폴더 ·
+        스킬 하나 · `skills/` 밖) · 한 단계 깊이 · 없는/밖 경로 · 이름 충돌(먼저 읽은 쪽 — 디스패치된 본문으로 확인) ·
+        스키마 밖 형식(CLI가 플러그인 전체를 버린다 — 스캐너는 `plugin_ok=False`)
 
 실행 (리포 루트에서, 서버와 같은 venv)
     python tools/harness/skills_phase0.py
@@ -38,6 +41,7 @@ import asyncio
 import dataclasses
 import json
 import os
+import re
 import shutil
 import socket
 import sys
@@ -162,6 +166,38 @@ MULTILINE_ARGS = ("## 첨부된 코드\n```\nprint('ATTACH-LINE-1')\nprint('ATTA
                   "[경로 확인 규칙] PATHRULE\n\n본문 첫 줄 BODY-L1\n본문 둘째 줄 BODY-L2")
 
 
+TREE_SKILLS = {
+    "skills/flat": "flat", "skills/review/code-check": "code-check", "skills/review/dup": "dup",
+    "skills/review/deep/nested": "nested", "skills/docs/dup": "dup", "skills/undeclared/hidden": "hidden",
+    "custom/one": "one", "custom/one/inner": "inner", "outside/ext": "ext",
+}
+TREE_DECLARED = ["./skills/review", "./skills/docs", "./custom/one", "./nope", "./../outside"]
+
+
+def tree_skill(name: str, rel: str) -> str:
+    tag = rel.replace("/", "_").upper()
+    return (f"---\nname: {name}\ndescription: TREE-DESC-{tag}\ndisable-model-invocation: true\n---\n"
+            f"TREE-BODY-{tag}\n")
+
+
+def prepare_tree(root: Path) -> tuple[Path, Path]:
+    """V4 픽스처 — 선언 경로가 있는 플러그인 하나와 스키마 밖 형식(`./` 없는 경로)의 플러그인 하나."""
+    tree, bad = root / "tree" / "plugin", root / "tree_bad"
+    for rel, name in TREE_SKILLS.items():
+        d = (root / "tree" / rel) if rel.startswith("outside/") else (tree / rel)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "SKILL.md").write_text(tree_skill(name, rel), encoding="utf-8")
+    (tree / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+    (tree / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "deepassist", "skills": TREE_DECLARED}), encoding="utf-8")
+    (bad / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+    (bad / "skills" / "flat").mkdir(parents=True, exist_ok=True)
+    (bad / "skills" / "flat" / "SKILL.md").write_text(tree_skill("flat", "bad/flat"), encoding="utf-8")
+    (bad / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "deepassist", "skills": ["skills/flat"]}), encoding="utf-8")
+    return tree, bad
+
+
 def prepare(root: Path, decoy_port: int, env_port: int) -> dict:
     home, cwd, plugin = root / "home", root / "agent_cwd", root / "plugin"
     decoy = json.dumps({"env": {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{decoy_port}",
@@ -214,12 +250,13 @@ class Probe:
         s.workspace, s.os = "/home/probe/proj", "linux"
         return s
 
-    async def turn(self, prompt: str, *, plugins: bool = False, stream: bool = False, overrides=None) -> dict:
+    async def turn(self, prompt: str, *, plugins: bool = False, stream: bool = False, overrides=None,
+                   plugin: Path | None = None) -> dict:
         from claude_agent_sdk import query
         opts = self.Orchestrator()._build_options(self._session())
         changes = dict(overrides or {})
         if plugins:
-            changes["plugins"] = [{"type": "local", "path": str(self.plugin)}]
+            changes["plugins"] = [{"type": "local", "path": str(plugin or self.plugin)}]
         stderr: list[str] = []
         changes["stderr"] = stderr.append
         opts = dataclasses.replace(opts, **changes)
@@ -323,7 +360,28 @@ async def run_all(probe: Probe) -> list[dict]:
           "슬래시 앞에 중단 안내가 있으면 디스패치되지 않는다(안내를 system prompt로 옮겨야 한다)"
           if not dispatched(noted) else "앞에 글이 있어도 디스패치됐다 — S22의 전제가 바뀌었다")
 
-    runs = [base, plug, s_str, s_stream, s_empty, no_plug, unknown, noted]
+    from deepassist.skills import scan_plugin
+    tree = await probe.turn("일반 질문", plugins=True, plugin=probe.tree)
+    cli_ids = sorted(x for x in ((tree["init"] or {}).get("skills") or []) if str(x).startswith("deepassist:"))
+    scan = scan_plugin(str(probe.tree))
+    our_ids = sorted(m.id for m in scan.metas)
+    dup = await probe.turn("/deepassist:dup", plugins=True, plugin=probe.tree)
+    body = re.search(r"TREE-BODY-(\S+)", dup["messages"])
+    ours_dup = next((m.description.removeprefix("TREE-DESC-") for m in scan.metas if m.name == "dup"), None)
+    bad = await probe.turn("일반 질문", plugins=True, plugin=probe.tree_bad)
+    bad_cli = [x for x in ((bad["init"] or {}).get("skills") or []) if str(x).startswith("deepassist:")]
+    bad_ok = scan_plugin(str(probe.tree_bad)).plugin_ok
+    same = (cli_ids == our_ids and body is not None and body.group(1) == ours_dup
+            and not bad_cli and not bad_ok and tree["error"] is None)
+    check("V4", "PASS" if same else "FAIL",
+          (f"스캐너와 CLI가 같은 스킬을 찾는다 {cli_ids} · 이름 충돌은 둘 다 {ours_dup} · "
+           f"스키마 밖 형식은 CLI 0개 · 스캐너 plugin_ok=False") if same
+          else (f"스캐너와 CLI가 갈린다 — CLI={cli_ids} 스캐너={our_ids} · 충돌 본문 CLI="
+                f"{body.group(1) if body else None} 스캐너={ours_dup} · 스키마 밖 CLI={bad_cli} 스캐너 plugin_ok={bad_ok}"
+                f" · {tree['error'] or ''}"),
+          {"cli": cli_ids, "scanner": our_ids, "scanner_errors": list(scan.errors)})
+
+    runs = [base, plug, s_str, s_stream, s_empty, no_plug, unknown, noted, tree, dup, bad]
     leaked = sum(o["decoy_requests"] for o in runs)
     neg = await probe.turn("음성 대조", overrides={"setting_sources": None})
     if leaked:
@@ -354,6 +412,7 @@ def main() -> int:
             print(f"claude-agent-sdk가 필요합니다(requirements.txt): {e}")
             return 2
         probe = Probe(env_api, decoy_api, paths["plugin"])
+        probe.tree, probe.tree_bad = prepare_tree(root)
         try:
             checks = asyncio.run(run_all(probe))
         except Exception as e:  # noqa: BLE001 — 판정 불가로 끝낸다(트레이스백 대신 원인과 다음 수)

@@ -412,6 +412,15 @@ disable-model-invocation: true      <span class="c"># 권장 — 같은 플러�
 <span class="c"># 본문. $ARGUMENTS 에 칩 뒤의 입력(첨부 블록 포함)이 들어온다.</span>
 <span class="c"># 도구는 위임 도구 이름으로 지시한다 — mcp__deepassist__read / grep / glob / bash …</span></pre>
 
+    <p><b>묶음 폴더</b>(2026-12-09 추가) — CLI는 <code>skills/</code> 바로 아래만 읽는다. 스킬을 <code>skills/review/code-check/</code>처럼 나누려면
+    <code>plugin.json</code>의 <code>skills</code>에 묶음 경로를 선언한다(<code>"skills": ["./skills/review"]</code>). 이 필드는 CLI가 제공하는 플러그인 매니페스트 기능이고,
+    서버 스캔은 CLI의 탐색 규칙을 그대로 따른다(<code>skills._skill_candidates</code>). CLI 2.1.310 실측: ① 문자열 하나 또는 목록, 각 항목은 <code>.</code>이거나
+    <code>./</code>로 시작 — 어기면 매니페스트 전체가 거부되어 플러그인이 통째로 빠진다(서버는 <code>plugin_ok=false</code>) ② 기본 <code>skills/</code>에 <b>더해서</b> 읽고,
+    순서는 <code>skills/</code> → 선언 순 ③ 선언 폴더에 <code>SKILL.md</code>가 있으면 그 폴더 하나, 없으면 바로 아래 폴더들(한 단계) ④ 같은 이름은 먼저 읽은 쪽이 이긴다
+    ⑤ 플러그인 폴더 밖·없는 경로는 건너뛴다. 묶음은 id에 남지 않는다(<code>deepassist:code-check</code>) — 와이어 · 클라 · 스킬 id 형식(D14 접두 필터)은 그대로다.
+    묶음 이름을 id에 드러내려면 네임스페이스를 여럿 두어야 하는데, 이는 D14의 접두 필터와 <code>plugin.json</code> 이름 고정(§05 표)을 바꾸는 별도 결정이다.
+    CLI를 올릴 때 <code>tools/harness/skills_phase0.py</code> V4가 스캐너와 CLI의 결과를 맞대 본다.</p>
+
     <h3>설정 · 반영 · 확인</h3>
     <div class="tablewrap">
       <table class="k1">

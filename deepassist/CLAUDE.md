@@ -119,6 +119,8 @@ ADR-0014 · [`docs/design/skills-ui.html`](../docs/design/skills-ui.html) · 운
 - **`plugins`는 스킬을 고른 턴에만 싣는다**(`orchestrator._plugins_option`). `setting_sources=[]`는 그대로(B절 ⑤).
 - 카탈로그는 **서버 스캔으로만** 만든다(CLI `init.skills`에는 내장 스킬이 섞인다).
 - 스킬 id는 `<네임스페이스>:<디렉토리 이름>`(frontmatter `name`이 다르면 오류). 형식은 클라와 한 쌍(`tests/test_skill_id_pair.py`).
+- **스캔은 CLI의 스킬 탐색과 같게 찾는다**(`plugin.json` `skills` 선언 경로 · 순서 · 깊이 · 이름 충돌 · 형식). 어긋나면 목록과 CLI가
+  갈린다. SDK·CLI를 올리면 `skills_phase0.py` V4로 다시 대조한다.
 - `context: fork` 스킬은 서브에이전트가 꺼져 있으면(`config.ALLOW_SUBAGENTS`) 점검이 경고한다 — 노브를 바꾸면 이 점검도 본다.
 - 검증은 `run()`의 **바깥 `try` 안**에서(`_skill_rejection` — 밖이면 예외가 종료 통지 없이 턴을 죽인다).
 - 슬래시는 프롬프트 **0번 위치**여야 디스패치된다. 복원 뒤 첫 스킬 턴의 중단 안내는 `UserPromptSubmit` 훅으로 — system prompt로 되돌리지 않는다.

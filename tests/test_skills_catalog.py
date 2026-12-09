@@ -11,6 +11,8 @@ CLI와 다르게 읽으면 ① 목록에 있는데 CLI가 모르는 스킬(평�
   · 모듈이 없던 시점에는 import부터 실패한다. 규칙별 판별력은 변이로 확인했다(2026-10-11): 이름 불일치를
     통과시킨 버전 · `filter_by_skills_option`이 그대로 돌려주는 버전 · `user-invocable`을 무시한 버전에서
     각각 해당 테스트 1건이 실패한다.
+  · `plugin.json` `skills` 선언 경로 절(2026-12-09)은 선언 경로를 읽지 않던 스캐너(`skills/` 한 단계)에서
+    형식 오류 · 밖 경로 · 이름 충돌 · 등록 안내 · 묶음 재스캔 테스트가 실패한다(`.`·`./`·빈 목록 등 CLI가 받는 형식은 통과).
 """
 
 from __future__ import annotations
@@ -131,6 +133,124 @@ def test_plugin_json_missing_or_wrong_name_disables_plugin(tmp_path, manifest):
 def test_missing_folder_is_empty_not_error(tmp_path):
     r = sk.scan_plugin(str(tmp_path / "nope"))
     assert r == sk.ScanResult()
+
+
+# ── 스캔: plugin.json `skills` 선언 경로 — CLI 2.1.310 실측 규칙(skills_phase0.py V4가 CLI와 대조) ──
+
+def declare(root: Path, skills_field) -> None:
+    (root / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"name": "deepassist", "skills": skills_field}), encoding="utf-8")
+
+
+def at(root: Path, rel: str, name: str | None = None) -> Path:
+    d = root / rel
+    d.mkdir(parents=True, exist_ok=True)
+    n = name or d.name
+    (d / "SKILL.md").write_text(GOOD.replace("name: review", f"name: {n}"), encoding="utf-8")
+    return d
+
+
+def ids(r) -> list[str]:
+    return [m.id for m in r.metas]
+
+
+def test_declared_group_folder_loads_its_children_and_is_not_itself_an_error(tmp_path):
+    root = plugin(tmp_path)
+    at(root, "skills/flat")
+    at(root, "skills/review/code-check")
+    at(root, "skills/review/sec-check")
+    declare(root, ["./skills/review"])
+    r = sk.scan_plugin(str(root))
+    assert r.plugin_ok and r.errors == ()
+    assert ids(r) == ["deepassist:flat", "deepassist:code-check", "deepassist:sec-check"]
+
+
+def test_declared_string_form_single_skill_path_and_path_outside_skills_dir(tmp_path):
+    root = plugin(tmp_path)
+    at(root, "custom/one")
+    at(root, "custom/one/inner")
+    at(root, "grouped/two")
+    declare(root, "./custom/one")
+    r = sk.scan_plugin(str(root))
+    assert r.plugin_ok and r.errors == () and ids(r) == ["deepassist:one"]
+    assert any("./custom/one: 동반 파일(inner)" in w for w in r.warnings)
+    declare(root, ["./custom/one", "./grouped"])
+    assert ids(sk.scan_plugin(str(root))) == ["deepassist:one", "deepassist:two"]
+
+
+@pytest.mark.parametrize("field", [["skills/review"], ["../outside"], ["/abs/path"], [".\\skills\\review"],
+                                   [""], [123], {}, True, None])
+def test_declared_paths_outside_cli_schema_disable_whole_plugin(tmp_path, field):
+    root = plugin(tmp_path)
+    at(root, "skills/flat")
+    declare(root, field)
+    r = sk.scan_plugin(str(root))
+    assert not r.plugin_ok and any("plugin.json의 skills" in e for e in r.errors)
+    cat = sk.SkillCatalog(str(root))
+    cat.refresh()
+    assert cat.snapshot() == () and cat.plugin_path() is None
+
+
+@pytest.mark.parametrize("field", [".", "./", [], ["./skills"], ["./skills/review", "./skills/review"]])
+def test_declared_paths_cli_accepts_without_duplicate_errors(tmp_path, field):
+    root = plugin(tmp_path)
+    at(root, "skills/review/a")
+    at(root, "skills/flat")
+    declare(root, field)
+    r = sk.scan_plugin(str(root))
+    assert r.plugin_ok and not any("겹친다" in e for e in r.errors)
+    assert "deepassist:flat" in ids(r)
+
+
+def test_declared_paths_escaping_plugin_or_missing_are_errors_not_loaded(tmp_path):
+    root = plugin(tmp_path / "p")
+    at(tmp_path, "outside/ext")
+    at(root, "skills/flat")
+    os.symlink(tmp_path / "outside", root / "lnk")
+    (root / "file.md").write_text("x", encoding="utf-8")
+    declare(root, ["./../outside", "./lnk", "./nope", "./file.md"])
+    r = sk.scan_plugin(str(root))
+    assert r.plugin_ok and ids(r) == ["deepassist:flat"]
+    assert sum("플러그인 폴더 밖" in e for e in r.errors) == 2
+    assert sum("폴더가 없거나" in e for e in r.errors) == 2
+
+
+def test_duplicate_names_first_read_wins_default_then_declared_order(tmp_path):
+    root = plugin(tmp_path)
+    at(root, "skills/a")
+    at(root, "skills/review/a")
+    at(root, "skills/review/dup")
+    at(root, "skills/docs/dup")
+    declare(root, ["./skills/docs", "./skills/review"])
+    r = sk.scan_plugin(str(root))
+    assert ids(r) == ["deepassist:a", "deepassist:dup"]
+    assert any(e.startswith("review/a:") and "먼저 읽은 a를" in e for e in r.errors)
+    assert any(e.startswith("review/dup:") and "먼저 읽은 docs/dup를" in e for e in r.errors)
+
+
+def test_only_one_level_below_group_and_undeclared_group_gets_registration_hint(tmp_path):
+    root = plugin(tmp_path)
+    at(root, "skills/review/a")
+    at(root, "skills/review/deep/x")
+    at(root, "skills/undeclared/y")
+    declare(root, ["./skills/review"])
+    r = sk.scan_plugin(str(root))
+    assert ids(r) == ["deepassist:a"]
+    assert any(e.startswith("review/deep: SKILL.md가 없다") and "'./skills/review/deep'" in e for e in r.errors)
+    assert any(e.startswith("undeclared: SKILL.md가 없다") and "'./skills/undeclared'" in e for e in r.errors)
+
+
+def test_refresh_sees_changes_inside_declared_group(tmp_path):
+    root = plugin(tmp_path)
+    at(root, "groups/review/a")
+    declare(root, ["./groups/review"])
+    cat = sk.SkillCatalog(str(root))
+    assert cat.refresh() is True and cat.has("deepassist:a")
+    assert cat.refresh() is False
+    at(root, "groups/review/b")
+    assert cat.refresh() is True and cat.has("deepassist:b")
+    (root / "groups" / "review" / "b" / "SKILL.md").write_text("깨짐", encoding="utf-8")
+    assert cat.refresh() is True and not cat.has("deepassist:b")
 
 
 # ── 스캔: 경고는 싣고 사유를 남긴다(§05 표) ──
